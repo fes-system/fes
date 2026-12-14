@@ -5,8 +5,8 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type partsController interface {
@@ -37,7 +37,7 @@ func registerPartsRoutes(mux *http.ServeMux, token string, controller Developmen
 			writeAPIError(w, statusForError(apiErr.Code), apiErr)
 			return
 		}
-		writeJSON(w, http.StatusOK, status)
+		writeStatus(w, r, status)
 	}))))
 	for _, path := range []string{"/v1/development/core/parts", "/v1/development/core/parts/inspect"} {
 		mux.Handle(path, authenticate(token, exactMethod(http.MethodPost, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -64,6 +64,10 @@ func registerPartsRoutes(mux *http.ServeMux, token string, controller Developmen
 			if apiErr != nil {
 				setRequestError(r, apiErr.Code)
 				writeAPIError(w, statusForError(apiErr.Code), apiErr)
+				return
+			}
+			if status, ok := result.(protocol.Status); ok {
+				writeStatus(w, r, status)
 				return
 			}
 			writeJSON(w, http.StatusOK, result)

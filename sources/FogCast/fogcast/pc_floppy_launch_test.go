@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // floppyMachineClient is a kit that stages images by digest and starts a

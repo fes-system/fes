@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 const idleStatusJSON = `{"state":"idle","game_id":null,"system":null,"expected_core":null,"observed_core":null,"last_error":null}`

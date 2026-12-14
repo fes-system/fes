@@ -54,7 +54,7 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
     logic [3:1][31:0] sprite_z;
     logic signed [26:0] abx, aby, acx, acy, adx, ady;
     plane_t sprite_plane;
-    logic signed [32:0] plane_vertex, plane_a, plane_ab, plane_ac;
+    logic signed [32:0] plane_vertex, plane_ab, plane_ac;
     logic signed [53:0] cross_product, previous_cross_product;
     logic signed [54:0] area, weight_b, weight_c;
     logic signed [87:0] plane_product;
@@ -198,27 +198,42 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
         if (reset_packet || (state == RETAIN && strip_end)) strip_base <= 0;
         else if (state == RETAIN) strip_base <= strip_base + (strip_size[2:0] - 3'd2);
     end
-    wire untextured_sprite = (list inside {3'd0, 3'd2, 3'd4}) && words[0][7:0] == 0 &&
-        (words[1][31:29] == 0 || (list == 0 && (words[1][31:29] inside {3'd4, 3'd6}) &&
-         words[1][28:27] <= 1 && !words[1][26] && (words[2] & 32'hfff0_0000) == 32'h2080_0000));
+    // UV_16 has no effect when the sprite does not fetch a texture.
+    // SRCALPHA/INVSRCALPHA is replacement on the opaque list only
+    // when the flat face alpha is unity. The translucent list blends it.
+    wire sprite_alpha = (words[2] & 32'hfff0_0000) == 32'h9490_0000;
+    wire untextured_sprite = (list inside {3'd0, 3'd2, 3'd4}) && words[0][7:1] == 0 &&
+        (words[1][31:29] == 0 || ((words[1][31:29] inside {3'd4, 3'd6}) &&
+         words[1][28:27] <= 1 && !words[1][26] &&
+         ((list == 0 && ((words[2] & 32'hfff0_0000) == 32'h2080_0000 ||
+                         (sprite_alpha && &words[4][31:24]))) ||
+          (list == 2 && sprite_alpha))));
     wire textured_sprite = words[0][7:0] == 8'h09 && texture_mode;
     // The region walker checks ColorClamp against the range captured
     // at STARTRENDER, after all parameter lists have been submitted.
-    wire opaque_replace = (words[2] & 32'hff40_0000) == 32'h2000_0000;
-    // Opaque replacement with table fog or disabled fog. Keep TSP intact so
-    // a renderer implementing the fog table can use the original selection.
-    assign opaque_mode = list == 0 && (words[1][31:29] inside {3'd4, 3'd6}) &&
-                        words[1][28:27] <= 1 && !words[1][26] &&
+    // Vertex fog uses interpolated offset alpha. Keep modes with
+    // table fog, disabled fog and no-offset polygons distinct.
+    wire vertex_fog = words[2][23:22] == 1 && words[0][3:2] == 2'b11 && !sprite_header;
+    wire opaque_replace = words[2][31:24] == 8'h20 && (!words[2][22] || vertex_fog);
+    // Untextured polygons use the same strip parity and winding test as
+    // textured polygons. PCW bit 7 requests a shadow independently of
+    // the vertex format, and is carried into the object pointer.
+    wire untextured_depth = (words[1][31:29] inside {3'd4, 3'd6}) && (list == 2 || !words[1][26]);
+    assign opaque_mode = list == 0 && untextured_depth &&
                         ((words[0] & 32'h0700_007f) inside {32'h0, 32'h10, 32'h2, 32'h12, 32'h22}) &&
                         opaque_replace;
     // Both textured and untextured source-alpha blends can use the fog
     // table (00) or disabled fog (10). Other fog selections stay gated.
-    wire source_alpha_blend = (words[2] & 32'hff50_0000) inside {32'h9410_0000, 32'h8410_0000};
-    // The shadow request is an independent OPB flag.
-    assign translucent_mode = list == 2 && (words[0][6:0] inside {7'h00, 7'h02}) &&
-                              (words[1][31:29] inside {3'd4, 3'd6}) &&
-                              words[1][28:27] <= 1 && !words[1][26] &&
-                              (source_alpha_blend ||
+    wire source_alpha_blend = (words[2] & 32'hff40_0000) inside {32'h9400_0000, 32'h8400_0000};
+    wire inverse_source_color = (words[2] & 32'hff70_0000) == 32'h0c10_0000;
+    wire one_one = (words[2] & 32'hff60_0000) == 32'h2400_0000;
+    // ZERO/ONE still participates in the depth test and presorted writes.
+    wire clear_color = (words[2] & 32'hffc0_0000) == 32'h0080_0000;
+    wire keep_color = (words[2] & 32'hff40_0000) == 32'h0400_0000;
+    assign translucent_mode = list == 2 && untextured_depth &&
+                              (words[0][6:0] inside {7'h00, 7'h02, 7'h10, 7'h12}) &&
+                              (keep_color || clear_color || inverse_source_color || one_one ||
+                               (source_alpha_blend && words[2][20]) ||
                                // ONE/SRCALPHA with vertex fog. No offset
                                // colour means no vertex fog contribution.
                                (words[2] & 32'hfff0_0000) == 32'h3050_0000);
@@ -227,22 +242,21 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
     wire texture_object = (words[0][6:0] inside {7'h08, 7'h09, 7'h0a, 7'h0b,
                                                  7'h0e, 7'h0f, 7'h28, 7'h2a, 7'h2b}) ||
                           (words[0][6:3] inside {4'b0011, 4'b0111}) || words[0][6:2] == 5'b01011;
-    // Palette selectors overlap scan order and stride. These formats and
-    // YUV422 currently use uncompressed, non-mipmapped images only.
-    wire indexed_texture = words[3][29:27] inside {3'd5,3'd6} && words[3][31:30] == 0;
+    // Palette selectors overlap scan order and stride. Linear YUV422
+    // may use StrideSel. Indexed mipmaps are twiddled and uncompressed.
+    wire indexed_texture = words[3][29:27] inside {3'd5,3'd6} && !words[3][30];
     wire yuv_texture = words[3][29:27] == 3'd3 && words[3][31:30] == 0;
     wire direct_texture = words[3][29:27] <= 3'd2 && (!(|words[3][31:30]) || !words[3][26]);
     // DECAL and MODULATE use texture alpha. DECAL_ALPHA instead
     // mixes RGB by texture alpha and retains the vertex alpha.
     wire modulate = words[2][7:6] == 1;
     wire decal = !words[2][6];
-    // With IgnoreTexA, MODULATE gives alpha 1 even after table fog.
-    // Only then does the existing SRCALPHA/ONE path implement ONE/ONE.
-    wire unity_add = modulate && (words[2] & 32'hff68_0000) == 32'h2408_0000;
-    wire source_alpha_no_vertex = (words[2] & 32'hff50_0000) inside {32'h9400_0000, 32'h8400_0000};
-    wire translucent_texture = !words[2][12] && (source_alpha_blend ||
-        (words[2] & 32'hff70_0000) == 32'h0c10_0000 || unity_add ||
-        ((modulate || decal) && source_alpha_no_vertex));
+    // With UseAlpha clear, MODULATE_ALPHA also uses unity vertex alpha.
+    // Neither modulation instruction uses texture alpha for RGB.
+    wire unity_add = one_one && (modulate || (words[2][7:6] == 3 && !words[2][20]));
+    wire multiply_color = words[2][31:24] == 8'h08 && (!words[2][22] || vertex_fog);
+    wire translucent_texture = !words[2][12] && (source_alpha_blend || inverse_source_color || unity_add ||
+        multiply_color || (vertex_fog && words[2][31:24] inside {8'h94, 8'h84}));
     // Punch-through tests texture alpha before applying table fog.
     wire punch_texture = (words[2] & 32'hfff8_1000) inside {32'h9490_0000, 32'h2090_0000} ||
                          (modulate && (words[2] & 32'hfff8_1000) == 32'h9400_0000);
@@ -252,10 +266,11 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
                           texture_object &&
                           ((words[1][31:29] inside {3'd4, 3'd6}) ||
                            (words[1][31:29] == 7 && (list == 2 || (list == 0 && sprite_header)))) &&
-                          (!sprite_header || !words[1][28]) && !words[1][26] &&
+                          (!sprite_header || !words[1][28]) && (list == 2 || !words[1][26]) &&
                           words[2][14:13] <= 1 && (!decal || list == 0 ||
                                (list == 2 && words[2][31:24] inside {8'h94, 8'h84})) &&
-                          (indexed_texture || ((yuv_texture || direct_texture) && words[3][25:21] == 0));
+                          (indexed_texture || ((yuv_texture || direct_texture) && words[3][24:21] == 0 &&
+                              (!words[3][25] || (yuv_texture && words[3][26]))));
     assign intensity_color[31:24] = face_color[31:24];
     assign intensity_offset[31:24] = face_offset[31:24];
     for (genvar lane = 0; lane < 3; ++lane) begin : intensity
@@ -356,11 +371,6 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
             4: {cross_lhs,cross_rhs} = {abx,ady};
             default: {cross_lhs,cross_rhs} = {aby,adx};
         endcase
-        case (product_index)
-            0: {plane_lhs,plane_rhs} = {area,plane_a};
-            1: {plane_lhs,plane_rhs} = {weight_b,plane_ab};
-            default: {plane_lhs,plane_rhs} = {weight_c,plane_ac};
-        endcase
     end
     // Reconstruct the fourth corner on the same screen-space Z, U and V
     // planes as A/B/C. Reuse the cross products and divider for each plane.
@@ -394,9 +404,14 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
             end
             SPRITE_PLANE: begin
                 case (product_index)
-                    0: plane_a <= plane_vertex;
-                    1: plane_ab <= plane_vertex - plane_a;
-                    default: plane_ac <= plane_vertex - plane_a;
+                    // Preload the first multiply. Keep A in the RHS register
+                    // until both differences have been formed.
+                    0: begin
+                        plane_lhs <= area;
+                        plane_rhs <= plane_vertex;
+                    end
+                    1: plane_ab <= plane_vertex - plane_rhs;
+                    default: plane_ac <= plane_vertex - plane_rhs;
                 endcase
                 product_index <= product_index == 2 ? 3'd0 : product_index + 1'b1;
             end
@@ -404,6 +419,12 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
                 // Accumulate the previous product while issuing the next.
                 // DIV_LOAD sees the first two terms in partial and the last in product.
                 plane_product <= plane_lhs * plane_rhs;
+                // Select the next operands in parallel with this multiply.
+                case (product_index)
+                    0: {plane_lhs, plane_rhs} <= {weight_b, plane_ab};
+                    1: {plane_lhs, plane_rhs} <= {weight_c, plane_ac};
+                    default: ;
+                endcase
                 plane_partial <= product_index == 0 ? '0 : 89'(plane_numerator);
                 product_index <= product_index + 1'b1;
             end
@@ -619,14 +640,16 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
                     end
                 end
                 VERTEX: begin
-                    strip_size <= strip_size + 1'b1;
-                    if ((strip_end || strip_size + 4'd1 == strip_limit) && strip_size >= 2) begin
-                        state <= EMIT;
-                    end else if (strip_end) begin
-                        fault <= 1;
+                    // An explicitly ended strip with fewer than three
+                    // vertices has no triangle. Keep the polygon header
+                    // for the next strip and emit nothing to the binner.
+                    if (strip_end && strip_size < 2) begin
                         strip_size <= 0;
                         state <= RECEIVE;
-                    end else state <= RECEIVE;
+                    end else begin
+                        strip_size <= strip_size + 1'b1;
+                        state <= strip_end || strip_size + 4'd1 == strip_limit ? EMIT : RECEIVE;
+                    end
                 end
                 EMIT: if (strip_ready) state <= RETAIN;
                 RETAIN: begin

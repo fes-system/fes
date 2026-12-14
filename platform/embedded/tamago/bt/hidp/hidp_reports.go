@@ -6,7 +6,7 @@ import (
 	"encoding/binary"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/input/controllers"
+	"github.com/fes-system/fes/platform/embedded/tamago/input/controllers"
 )
 
 func parseBootMouseReport(report []byte) (dx, dy int8, buttons uint8, ok bool) {

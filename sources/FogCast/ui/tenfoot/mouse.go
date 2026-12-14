@@ -3,7 +3,7 @@ package tenfoot
 import (
 	"math"
 
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 type playMouse struct {

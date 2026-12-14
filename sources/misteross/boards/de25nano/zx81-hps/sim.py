@@ -3,6 +3,7 @@
 from pathlib import Path
 import argparse
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -10,6 +11,10 @@ from build import load, retarget_ram, retarget_tape
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.verilator_waivers import lint_config  # noqa: E402
 ZX81 = ROOT / "cores/fes-zx81/rtl"
 SHARED_RTL = ROOT / "boards/de25nano/shared-rtl"
 COMMON = ROOT / "cores/fes-common"
@@ -65,7 +70,7 @@ def run(bench):
     observers.write_text('`verilator_config\npublic_flat_rd -module "*" -var "*"\n')
     parameters = ["-GBUILD_ID=128'h00112233445566778899aabbccddeeff"] if bench == "endpoint" else []
     testbench = HERE / ("endpoint_tb.cpp" if bench == "endpoint" else "computer_tb.cpp")
-    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "2",
+    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-j", "2",
                     str(observers), "-O3", "--top-module", "fes_de25_computer",
                     "-Wno-UNOPTFLAT", "-Wno-CASEINCOMPLETE", "-Wno-WIDTHTRUNC",
                     "-Wno-WIDTHEXPAND", "-Wno-PINCONNECTEMPTY", "-Wno-IMPLICITSTATIC",
@@ -112,7 +117,7 @@ def run_standard():
         SHARED_RTL / "fes_menu_control.v", SHARED_RTL / "fes_menu_video.v", reader]
     waivers = ("UNUSEDSIGNAL", "UNUSEDPARAM", "UNOPTFLAT", "CASEINCOMPLETE", "WIDTHTRUNC",
         "WIDTHEXPAND", "SYNCASYNCNET", "PINCONNECTEMPTY", "DECLFILENAME", "IMPLICITSTATIC", "VARHIDDEN", "CASEX", "BLKSEQ")
-    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "2", "--public-flat-rw",
+    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-j", "2", "--public-flat-rw",
         "-O3", "-Wall", *["-Wno-" + name for name in waivers],
         "--top-module", "fes_de25_standard_session_harness", "--Mdir", str(output),
         "-I" + str(HERE), "-I" + str(COMMON / "generated"), "-I" + str(ZX81),

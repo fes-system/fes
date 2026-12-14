@@ -279,8 +279,8 @@ class SelectTestModesTests(unittest.TestCase):
 
 
 class HostCommandTests(unittest.TestCase):
-    PACKAGES = ('github.com/DeanoC/FogCast/catalog', 'github.com/DeanoC/FogCast/fogcast',
-                'github.com/DeanoC/FogCast/corepackage', 'github.com/DeanoC/FogCast/internal/x')
+    PACKAGES = ('github.com/fes-system/fes/sources/software/catalog', 'github.com/fes-system/fes/sources/software/fogcast',
+                'github.com/fes-system/fes/sources/software/corepackage', 'github.com/fes-system/fes/sources/software/internal/x')
 
     def test_routine_command_shape_and_race_exclusions(self):
         root, others = [], []
@@ -290,8 +290,8 @@ class HostCommandTests(unittest.TestCase):
                                          './fogcast', './corepackage'])
         self.assertEqual(root[0]['label'], 'host artifact functional suites')
         self.assertEqual(root[1]['argv'],
-                         [*RACE, 'github.com/DeanoC/FogCast/catalog',
-                          'github.com/DeanoC/FogCast/internal/x'])
+                         [*RACE, 'github.com/fes-system/fes/sources/software/catalog',
+                          'github.com/fes-system/fes/sources/software/internal/x'])
         self.assertEqual(root[2]['argv'],
                          [*RACE, '-run', test_policy.HOST_RACE_FOCUS, './fogcast', './corepackage'])
         by_dir = {c['cwd']: c['argv'] for c in others}
@@ -302,13 +302,13 @@ class HostCommandTests(unittest.TestCase):
                           [*RACE, '-run', test_policy.HOST_RACE_FOCUS, './...']])
         # Functional coverage is partitioned exactly once: the two expensive
         # packages non-race, every other listed package under race.
-        covered = ({'github.com/DeanoC/FogCast/' + arg.removeprefix('./')
+        covered = ({'github.com/fes-system/fes/sources/software/' + arg.removeprefix('./')
                     for arg in root[0]['argv'][5:]} |
                    set(root[1]['argv'][len(RACE):]))
         self.assertEqual(covered, set(self.PACKAGES))
 
     def test_shards_partition_commands_and_ordinary_packages_exactly(self):
-        packages = (*self.PACKAGES, *(f'github.com/DeanoC/FogCast/p{i}' for i in range(7)))
+        packages = (*self.PACKAGES, *(f'github.com/fes-system/fes/sources/software/p{i}' for i in range(7)))
         commands = test_policy.host_test_commands(packages=packages)
         for count in (1, 2, 3, 5):
             shards = [test_policy.shard_host_commands(commands, i, count) for i in range(count)]
@@ -376,7 +376,7 @@ class HostCommandTests(unittest.TestCase):
         def run(argv, cwd=None, env=None, stdout=None, stderr=None):
             calls.append((argv, cwd, env, stdout, stderr))
             return subprocess.CompletedProcess(argv, 9 if len(calls) == 2 else 0)
-        packages = 'github.com/DeanoC/FogCast/catalog\ngithub.com/DeanoC/FogCast/fogcast\n'
+        packages = 'github.com/fes-system/fes/sources/software/catalog\ngithub.com/fes-system/fes/sources/software/fogcast\n'
         with patch.object(host_tests.subprocess, 'check_output', return_value=packages), \
                 patch.object(host_tests.subprocess, 'run', side_effect=run), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
@@ -397,8 +397,8 @@ class HostCommandTests(unittest.TestCase):
         seen = {}
         def listing(argv, cwd=None, env=None, text=None):
             seen['env'] = env
-            return ('github.com/DeanoC/FogCast/catalog\n'
-                    'github.com/DeanoC/FogCast/fogcast\n')
+            return ('github.com/fes-system/fes/sources/software/catalog\n'
+                    'github.com/fes-system/fes/sources/software/fogcast\n')
         runs = []
         def run(argv, cwd=None, env=None, stdout=None, stderr=None):
             runs.append(env)

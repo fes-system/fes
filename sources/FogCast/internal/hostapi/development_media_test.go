@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/host"
-	"github.com/DeanoC/FogCast/internal/hostapi"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/host"
+	"github.com/fes-system/fes/sources/software/internal/hostapi"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type mediaService struct {

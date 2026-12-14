@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/rebootguard"
+	"github.com/fes-system/fes/sources/software/internal/rebootguard"
 )
 
 func TestGuardedReboot(t *testing.T) {

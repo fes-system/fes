@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/remoteinput"
-	"github.com/DeanoC/FogCast/ui/gfx"
+	"github.com/fes-system/fes/sources/software/remoteinput"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 func TestConfiguredAppOnlyDisablesKitLocalKeyboardOnSDLWindows(t *testing.T) {
@@ -138,8 +138,8 @@ func TestSDLUnavailableStatusReachesRoomRenderSelectors(t *testing.T) {
 	snap.Health.Line = "host unreachable"
 	snap.Health.HostUnreachable = true
 	snap.KitLease.Line = "kit busy"
-	if got := heroFooterStatus(snap); got != kitLocalKeyboardUnavailableStatus {
-		t.Fatalf("hero footer hides unavailable notice: %q", got)
+	if got := roomFooterStatus(snap); got != kitLocalKeyboardUnavailableStatus {
+		t.Fatalf("room footer hides unavailable notice: %q", got)
 	}
 	if got := hardwareRoomStatus(snap); got != kitLocalKeyboardUnavailableStatus {
 		t.Fatalf("hardware footer hides unavailable notice: %q", got)

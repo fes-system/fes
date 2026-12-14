@@ -6,9 +6,9 @@ module fes_holly_gouraud_shared(
     input logic clk, reset, cancel, in_valid, tex, out_take,
     input logic [34:0] area,
     input logic [104:0] weights,
-    input logic [167:0] channels,
+    input logic [191:0] channels,
     output logic in_ready, out_valid, out_zero,
-    output logic [55:0] result
+    output logic [63:0] result
 );
     typedef enum logic [1:0] {IDLE, FILL, U_DRAW, DONE} state_t;
     state_t state;
@@ -65,8 +65,8 @@ module fes_holly_gouraud_shared(
         logic [31:0] tail;
         wire [34:0] u_operand [3];
         for (genvar z=0;z<3;z++) begin : vertex
-            wire [7:0] c = channel_id==7 ? 8'd0 : channels[z*56+8*channel_id+:8];
-            wire [7:0] u_c = channels[z*56+8*u_channel+:8];
+            wire [7:0] c = channels[z*64+8*channel_id+:8];
+            wire [7:0] u_c = channels[z*64+8*u_channel+:8];
             assign u_operand[z] = u_c[u_bit_offset] ? held_weights[z*35+:35] : 35'd0;
             always_ff @(posedge clk) if (issue) history[z] <= c * held_weights[z*35+:24];
         end
@@ -124,7 +124,7 @@ module fes_holly_gouraud_shared(
                 // Texture's existing material/offset mux owns zero output.
                 // Area=0 always takes the stock restoring digit 2. Eight 2s give 254 modulo 256.
                 if (tex ? normalized_total==0 : area==0) begin
-                    result<=tex ? 56'd0 : 56'h000000fefefefe;state<=DONE;
+                    result<=tex ? 64'd0 : 64'h00000000fefefefe;state<=DONE;
                 end else begin result<=0;state<=tex ? FILL : U_DRAW; end
             end else case (state)
                 FILL: if (v5) begin
@@ -132,7 +132,7 @@ module fes_holly_gouraud_shared(
                         0:result[15:0]<={shade[1],shade[0]};
                         1:result[31:16]<={shade[1],shade[0]};
                         2:result[47:32]<={shade[1],shade[0]};
-                        3:begin result[55:48]<=shade[0];state<=DONE; end
+                        3:begin result[63:48]<={shade[1],shade[0]};state<=DONE; end
                     endcase
                 end
                 U_DRAW:begin

@@ -148,7 +148,7 @@ function draw()
 end
 `
 	pack := memPack(t, "test.catalog-api", luaSrc, nil)
-	inst, err := New(pack, Options{Width: 640, Height: 360, Catalog: svc})
+	inst, err := New(pack, withPresentations(Options{Width: 640, Height: 360, Catalog: svc}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ function draw()
   if done then log("onboarding-done") end
 end
 `, nil)
-	onbInst, err := New(onbPack, Options{Width: 640, Height: 360, Catalog: onbSvc})
+	onbInst, err := New(onbPack, withPresentations(Options{Width: 640, Height: 360, Catalog: onbSvc}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +259,7 @@ function load()
 end
 function draw() gfx.clear("#000000") end
 `, nil)
-	nilInst, err := New(nilPack, Options{Width: 640, Height: 360})
+	nilInst, err := New(nilPack, withPresentations(Options{Width: 640, Height: 360}))
 	if err != nil {
 		t.Fatal(err)
 	}

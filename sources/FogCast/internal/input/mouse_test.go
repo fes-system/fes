@@ -3,8 +3,8 @@ package input
 import (
 	"context"
 	"errors"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 	"testing"
 )
 

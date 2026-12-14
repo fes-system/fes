@@ -34,7 +34,7 @@ struct De25PrIdentity {
 class De25PrControl final {
 public:
 	using ConfigurePersona = std::function<Error()>;
-	De25PrControl(Mmio&, Clock&);
+	explicit De25PrControl(Mmio&, Clock&, bool allow_core_personas = false);
 	bool Poisoned() const;
 	Error Identify(const std::string& expected_build_id,
 		std::uint64_t absolute_deadline_ms, De25PrIdentity*);
@@ -57,8 +57,10 @@ private:
 	Error ReadSnapshot(Snapshot*);
 	Error VerifyIdentity(Snapshot*);
 	Error Command(std::uint32_t opcode, std::uint32_t argument);
+	bool ValidPersona(std::uint32_t persona) const;
 	Mmio& io_;
 	Clock& clock_;
+	bool allow_core_personas_ = false;
 	mutable std::mutex mutex_;
 	bool poisoned_ = false;
 	bool identified_ = false;

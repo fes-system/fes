@@ -12,12 +12,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/hostapi"
-	"github.com/DeanoC/FogCast/libraryuser"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/hostapi"
+	"github.com/fes-system/fes/sources/software/libraryuser"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func TestPlatformsEndpointIsEmptyWithoutLibraryQuery(t *testing.T) {

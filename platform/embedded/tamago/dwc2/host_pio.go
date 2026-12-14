@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/usb"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
 )
 
 func (h *Host) begin(ep uint8, mps uint16, kind uint32, in bool, pid uint32, out []byte, limit int, deadline time.Time) error {

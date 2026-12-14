@@ -100,6 +100,9 @@ def entry(entry_build):
             [0x95a00000, 0x95c00000] not in receipt.get('staging_exclusions', [])):
         raise ValueError('cold SD ADMA2 pool must be bound to fpgaload and excluded from entry staging')
     expected_sd_profile = 'sd-dma-profile.json' if sd_adma2 else 'sd-profile.json'
+    sd_shared = receipt.get('sd_shared', False)
+    if type(sd_shared) is not bool or (sd_shared and (sd_adma2 or receipt.get('native_program') != 'fpgaload' or profile.name != 'sd-profile.json')):
+        raise ValueError('SD shared mode requires fpgaload with sd-profile.json and without SD ADMA2')
     if context is not None and profile.name != (expected_sd_profile if receipt.get('native_program') == 'fpgaload' else 'probe-profile.json'):
         raise ValueError('HPS context diagnostic requires its source-derived serial/SD profile')
     if configuration is not None and [configuration['base'],configuration['base']+configuration['size']] not in receipt.get('staging_exclusions',[]):
@@ -140,7 +143,7 @@ def sources():
                             'build_terasic.py','build_terasic_uboot.py','verify.py')] + capability.inputs() + sdm_probe.inputs() + sdm_fault.inputs() + sdm_input.inputs()
 
 
-def make(entry_build, *, firmware_ram=False, firmware_mmu=False, capability_observe=False,sdm_arm_probe=False,sdm_fault64=False,sdm_input_transfer=False,sdm_source_rearm=False,sdm_source_recovery=False,mac_handoff=False,mac_table_trial=False,mac_coexistence_trial=False,mac_menu_supplier=False,mac_c64_scope_supplier=False):
+def make(entry_build, *, firmware_ram=False, firmware_mmu=False, capability_observe=False,sdm_arm_probe=False,sdm_fault64=False,sdm_input_transfer=False,sdm_source_rearm=False,sdm_source_recovery=False,mac_handoff=False,mac_table_trial=False,mac_coexistence_trial=False,mac_menu_supplier=False,mac_c64_scope_supplier=False,worker_cpus=False,shared_sd=False):
     if type(sdm_input_transfer) is not bool:raise ValueError('explicit boolean SDM input selection required')
     if type(sdm_source_rearm) is not bool or sdm_source_rearm and not sdm_input_transfer:raise ValueError('explicit source rearm requires SDM input transfer')
     if type(mac_table_trial) is not bool or mac_table_trial and not mac_handoff:raise ValueError('table trial requires explicit MAC handoff')
@@ -158,6 +161,10 @@ def make(entry_build, *, firmware_ram=False, firmware_mmu=False, capability_obse
     if type(firmware_ram) is not bool:raise ValueError('explicit firmware RAM selection required')
     if type(firmware_mmu) is not bool or firmware_mmu and not firmware_ram:
         raise ValueError('explicit firmware MMU selection requires the OCRAM profile')
+    if type(worker_cpus) is not bool:
+        raise ValueError('explicit boolean worker CPU selection required')
+    if type(shared_sd) is not bool:
+        raise ValueError('explicit boolean shared SD selection required')
     mmu_args={'firmware_mmu':True} if firmware_mmu else {}
     if capability_observe:mmu_args['capability_observe']=True
     if sdm_arm_probe:mmu_args['sdm_arm_probe']=True
@@ -170,6 +177,8 @@ def make(entry_build, *, firmware_ram=False, firmware_mmu=False, capability_obse
     if mac_c64_scope_supplier:mmu_args['mac_c64_scope_supplier']=True
     if mac_handoff:mmu_args['mac_handoff']=True
     if sdm_source_recovery:mmu_args['sdm_source_recovery']=True
+    if worker_cpus:mmu_args['worker_cpus']=True
+    if shared_sd:mmu_args['shared_sd']=True
     record=json.loads((entry_build/'result.json').read_text())
     if record.get('hps_project') is None:
         return _make(entry_build,firmware_ram=firmware_ram,**mmu_args)
@@ -203,7 +212,7 @@ def make(entry_build, *, firmware_ram=False, firmware_mmu=False, capability_obse
         return _make(entry_build,firmware_ram=firmware_ram,**mmu_args)
 
 
-def _make(entry_build, *, firmware_ram=False, firmware_mmu=False, capability_observe=False,sdm_arm_probe=False,sdm_fault64=False,sdm_input_transfer=False,sdm_source_rearm=False,sdm_source_recovery=False,mac_handoff=False,mac_table_trial=False,mac_coexistence_trial=False,mac_menu_supplier=False,mac_c64_scope_supplier=False):
+def _make(entry_build, *, firmware_ram=False, firmware_mmu=False, capability_observe=False,sdm_arm_probe=False,sdm_fault64=False,sdm_input_transfer=False,sdm_source_rearm=False,sdm_source_recovery=False,mac_handoff=False,mac_table_trial=False,mac_coexistence_trial=False,mac_menu_supplier=False,mac_c64_scope_supplier=False,worker_cpus=False,shared_sd=False):
     if type(sdm_input_transfer) is not bool:raise ValueError('explicit boolean SDM input selection required')
     if type(sdm_source_rearm) is not bool or sdm_source_rearm and not sdm_input_transfer:raise ValueError('explicit source rearm requires SDM input transfer')
     if type(mac_table_trial) is not bool or mac_table_trial and not mac_handoff:raise ValueError('table trial requires explicit MAC handoff')
@@ -241,9 +250,13 @@ def _make(entry_build, *, firmware_ram=False, firmware_mmu=False, capability_obs
     inputs={str(p.relative_to(ROOT)):sha(p) for p in selected}
     sd_dma = profile.name == 'sd-dma-profile.json'
     sd_owned = profile.name in ('sd-profile.json', 'sd-dma-profile.json')
+    if shared_sd and (sd_dma or not sd_owned or build.get('sd_shared', False) is not True):
+        raise ValueError('--nano-shared-sd requires a PIO owned-SD entry built with --sd-shared')
+    if not shared_sd and build.get('sd_shared', False) is True:
+        raise ValueError('--sd-shared entry requires --nano-shared-sd')
     identity={'format':1,'profile':'cold-smmu-preloaded' if profile.name=='smmu-profile.json' else 'cold-sd-dma-preloaded' if sd_dma else 'cold-sd-pio-preloaded' if sd_owned else 'cold-serial-preloaded',
               **({'launcher_ethernet':build['launcher_ethernet']} if build.get('launcher_ethernet') else {}),
-              'sd_pio':sd_owned,**({'sd_dma':True} if sd_dma else {}),'usb_pio':build.get('usb_control',False),'firmware_profile_sha256':sha(profile),
+              'sd_pio':sd_owned,**({'sd_dma':True} if sd_dma else {}),**({'sd_shared':True} if shared_sd else {}),**({'worker_cpus':True} if worker_cpus else {}),'usb_pio':build.get('usb_control',False),'firmware_profile_sha256':sha(profile),
               'usb_input':build.get('usb_input'),'usb_shared':build.get('usb_shared',False),
               'configuration_retained':build.get('configuration_retained',False),
               'usb_probe':hps_context.usb_selection.contained_probe(build,program_key='native_program'),
@@ -526,6 +539,12 @@ def header(profile):
     sd_dma=profile.get('sd_dma',False)
     if type(sd_dma) is not bool or (sd_dma and not profile['sd_pio']):
         raise ValueError('controlled SD DMA requires owned SD profile')
+    sd_shared=profile.get('sd_shared',False)
+    if type(sd_shared) is not bool or (sd_shared and (sd_dma or not profile['sd_pio'])):
+        raise ValueError('shared SD requires PIO owned SD profile without DMA')
+    worker_cpus=profile.get('worker_cpus',False)
+    if type(worker_cpus) is not bool:
+        raise ValueError('explicit boolean worker CPU selection required')
     return ('/* Generated, same source-bound diagnostic chain in SPL and BL31. */\n'
             +extra+
             ('#define FES_NANO_FIRMWARE_MMU 1\n' if profile.get('firmware_mmu') is not None else '')+
@@ -533,6 +552,8 @@ def header(profile):
             '#define FES_NANO_SMMU_BOOT_OBSERVE '+str(int(smmu))+'\n'+
             '#define FES_NANO_CONTROLLED_SD '+str(int(profile['sd_pio']))+'\n'+
             '#define FES_NANO_SD_DMA '+str(int(sd_dma))+'\n'+
+            '#define FES_NANO_SD_SHARED '+str(int(sd_shared))+'\n'+
+            '#define FES_NANO_WORKER_CPUS '+str(int(worker_cpus))+'\n'+
             '#define FES_NANO_COLD_CHAIN '+array(profile['chain_sha256'])+'\n'
             '#define FES_NANO_COLD_OWNER_SEED '+hex(profile['owner_seed'])+'ULL\n'
             '#define FES_NANO_HPS_CONTEXT_SHA '+(array(profile['hps_context_sha256']) if profile.get('hps_context_sha256') else '{0}')+'\n'

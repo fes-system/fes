@@ -5,7 +5,7 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 func (r *Instance) installGfx() *lua.LTable {
@@ -15,6 +15,7 @@ func (r *Instance) installGfx() *lua.LTable {
 		"clear":   r.gfxClear,
 		"rect":    r.gfxRect,
 		"rects":   r.gfxRects,
+		"bevel":   r.gfxBevel,
 		"image":   r.gfxImage,
 		"text":    r.gfxText,
 		"measure": r.gfxMeasure,
@@ -86,6 +87,32 @@ func (r *Instance) gfxRects(L *lua.LState) int {
 	return 0
 }
 
+// gfx.bevel(x, y, w, h, fill, light, dark [, edge]) records a raised panel:
+// fill inside, edge-wide light lines along the top and left and dark lines
+// along the bottom and right (edge defaults to 1). Swap light and dark for a
+// sunken panel. It is five gfx.rect ops.
+func (r *Instance) gfxBevel(L *lua.LState) int {
+	f := r.drawing(L, "bevel")
+	x, y, w, h := num(L, 1), num(L, 2), num(L, 3), num(L, 4)
+	fill, light, dark := checkColor(L, 5), checkColor(L, 6), checkColor(L, 7)
+	edge := float32(L.OptNumber(8, 1))
+	if edge <= 0 {
+		L.ArgError(8, "edge must be positive")
+	}
+	if len(f.Ops)+5 > r.budget.MaxOps {
+		L.RaiseError("gfx.bevel: frame exceeds %d draw ops", r.budget.MaxOps)
+	}
+	edge = min(edge, w/2, h/2)
+	f.Ops = append(f.Ops,
+		Op{Kind: OpRect, X: x + edge, Y: y + edge, W: w - 2*edge, H: h - 2*edge, Color: fill},
+		Op{Kind: OpRect, X: x, Y: y, W: w, H: edge, Color: light},
+		Op{Kind: OpRect, X: x, Y: y + edge, W: edge, H: h - edge, Color: light},
+		Op{Kind: OpRect, X: x + edge, Y: y + h - edge, W: w - edge, H: edge, Color: dark},
+		Op{Kind: OpRect, X: x + w - edge, Y: y + edge, W: edge, H: h - 2*edge, Color: dark},
+	)
+	return 0
+}
+
 // gfx.image(img, x, y [, w, h [, sx, sy, sw, sh]])
 func (r *Instance) gfxImage(L *lua.LState) int {
 	f := r.drawing(L, "image")
@@ -109,7 +136,8 @@ func (r *Instance) gfxImage(L *lua.LState) int {
 	return 0
 }
 
-// gfx.text(str, x, y [, opts{size, bold|weight, color, max_w, align}])
+// gfx.text(str, x, y [, opts{size, bold|weight|face, color, max_w, align}])
+// face is regular, bold, pixel or terminal; bold = true is face = "bold".
 func (r *Instance) gfxText(L *lua.LState) int {
 	f := r.drawing(L, "text")
 	text := L.CheckString(1)
@@ -118,11 +146,14 @@ func (r *Instance) gfxText(L *lua.LState) int {
 		if v, ok := opts.RawGetString("size").(lua.LNumber); ok && v > 0 {
 			op.Size = int(v)
 		}
-		if v, ok := opts.RawGetString("bold").(lua.LBool); ok {
-			op.Bold = bool(v)
+		if v, ok := opts.RawGetString("bold").(lua.LBool); ok && bool(v) {
+			op.Face = gfx.WeightBold
 		}
-		if v, ok := opts.RawGetString("weight").(lua.LString); ok {
-			op.Bold = strings.EqualFold(string(v), "bold")
+		if v, ok := opts.RawGetString("weight").(lua.LString); ok && strings.EqualFold(string(v), "bold") {
+			op.Face = gfx.WeightBold
+		}
+		if v := opts.RawGetString("face"); v != lua.LNil {
+			op.Face = checkFace(L, 4, v)
 		}
 		if c := opts.RawGetString("color"); c != lua.LNil {
 			L.Push(c)
@@ -151,7 +182,7 @@ func (r *Instance) gfxText(L *lua.LState) int {
 	return 0
 }
 
-// gfx.measure(str, size [, bold]) -> width, height
+// gfx.measure(str, size [, bold|face]) -> width, height
 func (r *Instance) gfxMeasure(L *lua.LState) int {
 	r.measures++
 	text := L.CheckString(1)
@@ -163,8 +194,14 @@ func (r *Instance) gfxMeasure(L *lua.LState) int {
 		size = 256
 	}
 	w := gfx.WeightRegular
-	if L.OptBool(3, false) {
-		w = gfx.WeightBold
+	switch v := L.Get(3).(type) {
+	case lua.LBool:
+		if v {
+			w = gfx.WeightBold
+		}
+	case *lua.LNilType:
+	default:
+		w = checkFace(L, 3, v)
 	}
 	L.Push(lua.LNumber(gfx.MeasureTextWeight(text, size, w)))
 	L.Push(lua.LNumber(gfx.TextHeightWeight(size, w)))
@@ -225,7 +262,7 @@ func (r *Instance) gfxReuse(L *lua.LState) int {
 
 // gfx.paint(commands) records a whole frame in one call. Each command is a
 // table: {"c", color}, {"r", x, y, w, h, color}, {"t", text, x, y, size,
-// color, max_w, bold, align}, {"i", image, x, y, w, h} or {"h", id, x, y, w, h}.
+// color, max_w, bold|face, align}, {"i", image, x, y, w, h} or {"h", id, x, y, w, h}.
 // A finished paint is still presented when the draw misses the soft budget.
 func (r *Instance) gfxPaint(L *lua.LState) int {
 	f := r.drawing(L, "paint")
@@ -308,8 +345,14 @@ func (r *Instance) applyPaint(L *lua.LState, f *Frame, cmds *lua.LTable) {
 			if w, ok := row.RawGetInt(7).(lua.LNumber); ok && w > 0 {
 				op.MaxW = int(w)
 			}
-			if b, ok := row.RawGetInt(8).(lua.LBool); ok {
-				op.Bold = bool(b)
+			switch v := row.RawGetInt(8).(type) {
+			case lua.LBool:
+				if v {
+					op.Face = gfx.WeightBold
+				}
+			case *lua.LNilType:
+			default:
+				op.Face = checkFace(L, 1, v)
 			}
 			if a, ok := row.RawGetInt(9).(lua.LString); ok {
 				switch strings.ToLower(string(a)) {
@@ -367,4 +410,17 @@ func paintColor(L *lua.LState, row *lua.LTable, idx int) gfx.Color {
 	c := checkColor(L, L.GetTop())
 	L.Pop(1)
 	return c
+}
+
+// checkFace is the UI face a script names: regular, bold, pixel or terminal.
+func checkFace(L *lua.LState, arg int, v lua.LValue) gfx.Weight {
+	name, ok := v.(lua.LString)
+	if !ok {
+		L.ArgError(arg, "face must be regular, bold, pixel or terminal")
+	}
+	w, ok := gfx.ParseWeight(strings.ToLower(string(name)))
+	if !ok {
+		L.ArgError(arg, "face must be regular, bold, pixel or terminal")
+	}
+	return w
 }

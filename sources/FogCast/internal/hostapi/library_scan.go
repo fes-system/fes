@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type libraryScanService interface {

@@ -49,10 +49,19 @@ class RegistryTests(unittest.TestCase):
         self.assertIn('build_pc386_firmware.py', sealer)
         self.assertIn('FES_HOST_ROOT=${FES_HOST_ROOT:-$HOME}', sealer)
         producer_loop = sealer.index('while IFS=$', sealer.index('RESULTS=()'))
-        self.assertLess(sealer.index("grep -q 'build_pc386_package'"), producer_loop)
+        self.assertLess(sealer.index("grep -qE 'build_pc(386|p5)_package'"), producer_loop)
         self.assertIn('ROUTER=${FES_GPU_ROUTER:-OFF}', sealer)
+        self.assertIn('if [ "$CORE" = fes.pc386 ] || [ "$CORE" = fes.pcp5 ]; then', sealer)
         self.assertNotIn('ROUTER=HIP', sealer)
         self.assertNotIn('command -v nvcc', sealer)
+
+    def test_pcp5_recipe_is_one_package_named_by_its_core(self):
+        # The pcp5 smoke requires the slug fes.pcp5, and the seed of the reviewed bring-up fit.
+        recipes = sp.registered()
+        self.assertEqual(recipes['fes.pcp5'].front_end, 'yosys')
+        self.assertEqual(recipes['fes.pcp5'].quartus['seeds'], [2])
+        self.assertEqual(sp.parse_selection('fes.pcp5', recipes), [('fes.pcp5', None)])
+        self.assertEqual(sp.slug('fes.pcp5', None), 'fes.pcp5')
 
     def test_a_non_pro_recipe_is_refused(self):
         recipe = sp.registered()['fes.menu']

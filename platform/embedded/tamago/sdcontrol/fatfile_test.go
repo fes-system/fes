@@ -16,9 +16,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fatcheck"
-	"github.com/DeanoC/fes/platform/embedded/tamago/sdhci"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/platform/embedded/tamago/fatcheck"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
 )
 
 type checkedMedia struct{ *Session }

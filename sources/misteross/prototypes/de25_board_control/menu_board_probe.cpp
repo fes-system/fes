@@ -21,8 +21,8 @@ struct Bench {
     const std::array<std::vector<uint8_t>,2>& frames;
     std::deque<Burst> queue;
     uint64_t time=0,cpu_next=297,pixel_next=417,cpu_edges=0,replies=0,pixels=0,acks=0,offers=0;
-    uint32_t h=0,v=720,last_sequence=0,last_data=0,read_index=0,held_address=0,held_length=0;
-    bool pixel_run=true,allow_ar=true,allow_r=true,strict=true,have_frame=false,held=false,error=false;
+    uint32_t h=0,v=720,prev_h=0,prev_v=720,last_sequence=0,last_data=0,read_index=0,held_address=0,held_length=0;
+    bool pixel_run=true,allow_ar=true,allow_r=true,strict=true,have_frame=false,held=false,error=false,prev_active=false,first_line_blank=true;
     unsigned fetch_slot=0;
     explicit Bench(const std::array<std::vector<uint8_t>,2>& images):frames(images) {
         d.clk=0;d.pixel_clk=0;d.reset_n=0;d.pixel_reset_n=0;
@@ -71,11 +71,16 @@ struct Bench {
                 if(!read_index){fetch_slot=slot;have_frame=true;}else check(fetch_slot==slot,"slot changed in flight");
                 read_index=(read_index+offer.beats)%115200;offers++;
             }
-            if(active) {
-                check(bool(d.video_de)==(h<1280&&v<720) && bool(d.video_hs)==(h>=1390&&h<1430) &&
-                      bool(d.video_vs)==(v>=725&&v<730),"independent 720p raster differs");
-                if(d.video_de && d.running && have_frame && !d.fault && strict) {
-                    check(d.video_rgb==(word(0x95000000+fetch_slot*(4<<20)+(v*1280+h)*4)&0xffffff),"wrong Tenfoot pixel at FPGA HDMI pins");pixels++;
+            if(prev_active) {
+                if(first_line_blank) {
+                    check(!d.video_de && !d.video_hs && !d.video_vs && !d.video_rgb,"HDMI unblanked before first line boundary");
+                    if(prev_v==720 && prev_h==1430)first_line_blank=false;
+                } else {
+                    check(bool(d.video_de)==(prev_h<1280&&prev_v<720) && bool(d.video_hs)==(prev_h>=1390&&prev_h<1430) &&
+                          bool(d.video_vs)==(prev_v>=725&&prev_v<730),"independent 720p raster differs");
+                    if(d.video_de && d.running && have_frame && !d.fault && strict) {
+                        check(d.video_rgb==(word(0x95000000+fetch_slot*(4<<20)+(prev_v*1280+prev_h)*4)&0xffffff),"wrong Tenfoot pixel at FPGA HDMI pins");pixels++;
+                    }
                 }
             }
             held=d.ddr_arvalid&&!d.ddr_arready;held_address=d.ddr_araddr;held_length=d.ddr_arlen;
@@ -88,10 +93,11 @@ struct Bench {
             if(d.readdatavalid||d.writeresponsevalid){replies++;error=d.response!=0;last_data=d.readdata;}
         }
         if(pr) {
-            if(d.displayed_sequence!=sequence){check(active&&h==1279&&v==719 && d.displayed_sequence>last_sequence,"early frame acknowledgement");last_sequence=d.displayed_sequence;acks++;}
+            if(d.displayed_sequence!=sequence){check(active&&h==1649&&v==749 && d.displayed_sequence>last_sequence,"early frame acknowledgement");last_sequence=d.displayed_sequence;acks++;}
             if(r){check(!queue.empty(),"unowned DDR reply");if(++queue.front().index==queue.front().beats)queue.pop_front();}
             if(ar)queue.push_back(offer);
-            if(!active){h=0;v=720;}else if(++h==1650){h=0;if(++v==750)v=0;}
+            prev_active=active;prev_h=h;prev_v=v;
+            if(!active){h=0;v=720;first_line_blank=true;}else if(++h==1650){h=0;if(++v==750)v=0;}
         }
         time=next;check(time<12000000000ULL,"board model time cap");return accepted;
     }
@@ -125,7 +131,9 @@ int main(int argc,char** argv) {
         for(unsigned i=0;i<4;i++)check(b.read(FES_EMBEDDED_REG_BUILD0+i*4)==std::stoul(build.substr(24-i*8,8),nullptr,16),"sealed build word");
         check(b.read(0xb4)==8U<<20 && b.read(0xcc)==1,"compiled geometry/maintenance identity");
         b.write(FES_EMBEDDED_REG_REQUEST_GENERATION_LO,1);b.write(FES_EMBEDDED_REG_REQUEST_GENERATION_HI,0);b.write(FES_EMBEDDED_REG_COMMAND,FES_EMBEDDED_COMMAND_ENABLE);
-        b.frame(1,0);b.frame(2,1);b.frame(3,0);check(b.acks==3 && b.pixels>=2764800,"missing exact displayed pixels");
+        b.frame(1,0);b.frame(2,1);b.frame(3,0);
+        for(unsigned n=0;n<200 && b.pixels<2764800;n++)b.advance(70000);
+        check(b.acks==3 && b.pixels>=2764800,"missing exact displayed pixels");
         b.strict=false;b.write(0x80,3);for(unsigned n=0;n<30000&&!b.d.stopped;n++)b.step();
         check(b.d.stopped && b.queue.empty() && !b.d.ddr_arvalid,"local stop left DDR traffic");
         b.write(FES_EMBEDDED_REG_REQUEST_COOKIE_LO,9);b.write(FES_EMBEDDED_REG_REQUEST_COOKIE_HI,0);b.write(FES_EMBEDDED_REG_COMMAND,FES_EMBEDDED_COMMAND_DISABLE);

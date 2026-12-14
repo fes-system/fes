@@ -6,11 +6,11 @@ package de25nano
 import (
 	"context"
 	"fmt"
-	"github.com/DeanoC/fes/platform/embedded/tamago/board/arm64map"
-	"github.com/DeanoC/fes/platform/embedded/tamago/dwc2"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input"
-	"github.com/DeanoC/fes/platform/embedded/tamago/usb"
-	"github.com/DeanoC/fes/platform/embedded/tamago/usbcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/arm64map"
+	"github.com/fes-system/fes/platform/embedded/tamago/dwc2"
+	"github.com/fes-system/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
+	"github.com/fes-system/fes/platform/embedded/tamago/usbcontrol"
 	"time"
 )
 

@@ -2,7 +2,7 @@
 
 package tenfoot
 
-import "github.com/DeanoC/FogCast/internal/localhid"
+import "github.com/fes-system/fes/sources/software/internal/localhid"
 
 // Native evdev recovery is available only on Linux. SDL's shared recovery
 // service must not promote a native source on other platforms.

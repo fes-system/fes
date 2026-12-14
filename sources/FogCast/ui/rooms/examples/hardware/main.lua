@@ -36,14 +36,16 @@ local systems = require "systems"
 local initial_core_id = room.initial_core_id or "fes.zx81"
 local function model()
   local id = machine and machine.core_id or initial_core_id
+  if id == "" then id = "fes.zx81" end
   local family = systems.family_by_core[id]
-  return family and family.id == "zx81" and systems.by_id[id] or systems.by_id["fes.zx81"]
+  if not family then return systems.row(id) end
+  return family.id == "zx81" and systems.by_id[id] or systems.row("fes.zx81")
 end
 local function workshop_title() return model().label .. " setup" end
 -- The launcher shows the family's firmware card: once on its first opening,
 -- and again from the Firmware button.
 local function firmware_info(first_use)
-  local family = systems.family_by_core[model().id]
+  local family = systems.family(model().id)
   local ids = {}
   for _, variant in ipairs(family.variants) do ids[#ids + 1] = variant.id end
   hardware.firmware_info({core_id=model().id, family_id=family.id, family_label=family.label, core_ids=ids, first_use=first_use})

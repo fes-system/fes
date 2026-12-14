@@ -21,7 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
 )
 
 // Agilex 5 FPGA-to-HPS GIC-600 SPI range (socfpga_agilex5.dtsi).

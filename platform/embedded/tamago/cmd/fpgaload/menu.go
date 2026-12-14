@@ -10,9 +10,10 @@ import (
 	"image"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/framefixture"
-	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
-	"github.com/DeanoC/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/de25nano"
+	"github.com/fes-system/fes/platform/embedded/tamago/framefixture"
+	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 )
 
 // This initial cold menu uses the actual presenter and independent secure
@@ -22,12 +23,22 @@ func presentMenuFrames(v *nativefabric.HPSContextVerifier, control, access []byt
 	ctx := context.Background()
 	limits := scanout.MenuLimits{PublicationTimeout: 4 * time.Second,
 		ReaderLimits: scanout.ReaderLimits{Timeout: time.Second, MaxPolls: 64, Now: time.Now, Yield: func() { time.Sleep(time.Millisecond) }}}
+	var bandConverter scanout.RGBABandConverter
+	if workerPool, poolErr := de25nano.OpenWorkerPool(); poolErr != nil {
+		fmt.Printf("FES_NATIVE_SMP_WORKERS WARN err=%v\n", poolErr)
+	} else {
+		fmt.Printf("FES_NATIVE_SMP_WORKERS online=%d a76=%d\n", workerPool.OnlineCount(), len(workerPool.CortexA76Workers()))
+		defer func() {
+			_ = workerPool.Shutdown()
+		}()
+		bandConverter = workerPool
+	}
 	started := time.Now()
 	step := func(index int, phase string) {
 		fmt.Printf("FES_NATIVE_FPGA_MENU_PRESENT STEP index=%d phase=%s elapsed_us=%d\n", index+1, phase, time.Since(started)/time.Microsecond)
 	}
 	step(0, "open_begin")
-	session, err := v.OpenMenuSession(ctx, control, access, retained, limits)
+	session, err := v.OpenMenuSessionWithConverter(ctx, control, access, retained, limits, bandConverter)
 	if err != nil {
 		return err // OpenMenuSession already attempts its known independent closure.
 	}

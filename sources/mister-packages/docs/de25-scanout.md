@@ -44,8 +44,12 @@ last accepted sequence, have no existing pending submission, and select the
 slot other than the last fully displayed slot.
 
 Accepted sequence acknowledges the command. Current sequence/slot describe the
-frame selected for scanout. Displayed sequence/slot advance only after a complete
-frame has reached the final active pixel without underflow or memory error.
+frame selected for scanout. Under standalone DE25 MENU (`COMPLETE_FRAME_ACK=0`),
+displayed sequence/slot acknowledge early back-slot handoff once `FETCH ->
+DISPLAY` latches active scan cleanly (`presentable` and error/underflow free),
+allowing 60.0 Hz tear-free double-buffered flips on the two-slot grant while
+still fencing every active pixel against underflow or memory error (`COMPLETE_FRAME_ACK=1`
+retains end-of-frame acknowledgement where selected).
 There is one pending submission. The previous slot becomes reusable only when
 accepted, current and displayed identities agree with that pending submission
 and Pending is clear. Reading accepted identity alone never releases a slot.

@@ -5,11 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/internal/meshcontent"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func TestProjectMeshLibraryRepresentativeTitles(t *testing.T) {
@@ -187,7 +187,7 @@ func TestProjectMeshLibraryROMLessApplication(t *testing.T) {
 		t.Fatalf("entries %+v skipped %+v", entries, skipped)
 	}
 	entry := entries[0]
-	if entry.System != string(catalog.CorePlatform) || !entry.Launchable || len(entry.Execute) != 1 || entry.Execute[0].Kind != meshcontent.ExecuteFPGANative {
+	if entry.System != "riscv" || !entry.Launchable || len(entry.Execute) != 1 || entry.Execute[0].Kind != meshcontent.ExecuteFPGANative {
 		t.Fatalf("application shape %+v", entry)
 	}
 	if len(entry.Slots) != 1 || entry.Slots[0].Kind != meshcontent.SlotPackageABI {

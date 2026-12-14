@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/internal/applianceupdate"
+	"github.com/fes-system/fes/sources/software/internal/applianceupdate"
 )
 
 func TestSnapshotReadsSealedBuildInputs(t *testing.T) {

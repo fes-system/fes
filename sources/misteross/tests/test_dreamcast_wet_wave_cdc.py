@@ -10,6 +10,15 @@ from boards.de25nano.dreamcast import wet_wave_cdc as wave
 
 
 class WetWaveCDCTests(unittest.TestCase):
+    def test_combined_launches_require_both_physical_inventories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"bulk-launch-cmp.tsv").write_text("wrong\tfeedback\n"*32)
+            with self.assertRaisesRegex(ValueError, "changed combined wave completion"):
+                wave.combined_launches(root)
+            with self.assertRaisesRegex(ValueError, "ambiguous wave timing"):
+                wave.review_paths(root, combined=True, disc=True)
+
     def setUp(self):
         stack=tempfile.TemporaryDirectory()
         self.addCleanup(stack.cleanup)

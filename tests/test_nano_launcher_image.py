@@ -135,6 +135,23 @@ class LauncherImageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'staged install input differs'):
             image.staging(self.staged)
 
+    def test_core_records_survive_fat_assembly_and_are_checked(self):
+        records = encoded({'format': 1, 'scope': 'fes-core-records-v1', 'records': [{'source_id': 'org.fes.official', 'package_id': '', 'core': {'core_id': 'fes.zx81'}}]})
+        self.payload[image.CORE_RECORDS] = records
+        self.write_staging()
+        result = self.prepare()
+        self.assertEqual(result['files'][image.CORE_RECORDS]['sha256'], digest(records))
+        for bad in (encoded({'format': 1, 'scope': 'other', 'records': []}), b'broken', b' ' * 65537):
+            (self.staged/image.CORE_RECORDS).write_bytes(bad)
+            with self.assertRaises(ValueError):
+                image.staging(self.staged)
+        (self.staged/image.CORE_RECORDS).write_bytes(records)
+        manifest = json.loads(self.payload['FES/INSTALL.JSN'])
+        manifest['programs'][0]['files'][image.CORE_RECORDS] = digest(records)
+        (self.staged/'FES/INSTALL.JSN').write_bytes(encoded(manifest))
+        with self.assertRaisesRegex(ValueError, 'staged install input differs'):
+            image.staging(self.staged)
+
     def test_packaging_readback_rejects_substituted_payloads_and_extra_files(self):
         receipt = self.prepare()
         disk = self.output/'native-launcher-sd.img'

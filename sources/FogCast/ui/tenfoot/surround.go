@@ -3,9 +3,9 @@ package tenfoot
 import (
 	"image"
 
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/menudisplay"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/menudisplay"
 )
 
 // SurroundSnapshot is the kit HDMI frame drawn around a running machine

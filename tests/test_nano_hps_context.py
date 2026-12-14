@@ -469,6 +469,121 @@ assert callable(prepare_nano_owned.function)
         self.assertIn('#define FES_NANO_CONTROL_BASE 0x20010400UL',header)
         self.assertIn('#define FES_NANO_CONTROL_BUILD {0x0ea033e5U,0xbddf4c77U,0x1d14a2bbU,0xe25bb65aU}',header)
 
+    def test_computer_accepts_ip_10_and_11_with_abi_minor_header_0_or_1(self):
+        def make_project(root, version, abi_minor_hdr, create_ip_dir=True):
+            project = Path(root)
+            hps = project/'board/hps'
+            local = hps/'project/fes_mailbox'
+            (local/'generated').mkdir(parents=True)
+            (hps/'project/qsys_top').mkdir(parents=True)
+            ip_dir = 'fes_de25_computer_11' if version == '1.1' else 'fes_de25_computer_10'
+            periph = hps/'project/peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_computer'
+            (periph/'synth').mkdir(parents=True)
+            if create_ip_dir:
+                (periph/ip_dir/'synth/generated').mkdir(parents=True)
+
+            files = {
+                'fes_de25_computer.v': (
+                    "module fes_de25_computer;\n"
+                    "fes_computer_mailbox #(\n"
+                    "  .ENABLE_KEYBOARD(1),\n"
+                    "  .ENABLE_ZX81_TAPE(1),\n"
+                    "  .MEDIA_AW(14),\n"
+                    "  .UNIT0_MIN(`FES_COMPUTER_ZX81_TAPE_MIN_BYTES),\n"
+                    "  .UNIT0_MAX(`FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES)\n"
+                    ") gp_mailbox();\n"
+                    "endmodule\n"
+                ),
+                'fes_de25_computer_hw.tcl': f"set_module_property VERSION {version}\n",
+                'fes_computer_mailbox.v': "module fes_computer_mailbox; endmodule\n",
+                'generated/fes_de25_computer.vh': (
+                    "`define FES_DE25_COMPUTER_PERIPHERAL_OFFSET 32'h00010300\n"
+                    "`define FES_DE25_COMPUTER_SPAN 32'h00000020\n"
+                    "`define FES_DE25_COMPUTER_VERSION 32'h00010001\n"
+                    "`define FES_DE25_COMPUTER_FETCH_COUNT_OFFSET 32'h00000018\n"
+                    "`define FES_DE25_COMPUTER_FETCH_ADDRESS_OFFSET 32'h0000001c\n"
+                ),
+                'generated/fes_computer.vh': f"`define FES_COMPUTER_ABI_MINOR 32'h{abi_minor_hdr:08x}\n",
+            }
+            hashes = {}
+            for name, content in files.items():
+                raw = content.encode()
+                (local/name).write_bytes(raw)
+                hashes[name] = hashlib.sha256(raw).hexdigest()
+                if create_ip_dir and name in ('fes_de25_computer.v', 'generated/fes_de25_computer.vh'):
+                    (periph/ip_dir/'synth'/name).write_bytes(raw)
+
+            wrapper = periph/'synth/peripheral_subsys_fes_computer.v'
+            wrapper.write_text("module peripheral_subsys_fes_computer;\nfes_de25_computer #(.EXTERNAL_RAM(0)) fes_computer();\nendmodule\n")
+            (hps/'inputs.json').write_text(json.dumps({
+                'computer': {'new_dma_master': False, 'source_sha256': hashes}
+            }))
+
+            addr_map = (
+                "<address-map>"
+                "<slave name='subsys_periph.fes_computer.avs' start='0x10300' end='0x10320' datawidth='32' />"
+                "</address-map>"
+            )
+            xml_text = f"""<?xml version='1.0' encoding='utf-8'?>
+<EnsembleReport>
+  <module name="subsys_periph_fes_computer" path="subsys_periph.fes_computer" kind="fes_de25_computer" version="{version}" />
+  <connection kind="avalon" start="subsys_hps_agilex_hps.lwhps2fpga" end="subsys_periph_pb_cpu_0.s0">
+    <parameter name="addressMapSysInfo"><value>{ET.tostring(ET.Element('x'), encoding='unicode')}</value></parameter>
+  </connection>
+  <connection kind="avalon" start="subsys_periph_pb_cpu_0.m0" end="subsys_periph_fes_computer.avs">
+    <parameter name="baseAddress"><value>0x00010300</value></parameter>
+  </connection>
+  <connection kind="reset" start="subsys_periph_periph_rst_in.out_reset" end="subsys_periph_fes_computer.reset" />
+  <connection kind="clock" start="subsys_periph_periph_clk.out_clk" end="subsys_periph_fes_computer.clk">
+    <parameter name="clockRateSysInfo"><value>100000000</value></parameter>
+  </connection>
+  <connection kind="clock" start="subsys_periph_fes_computer_pixel_clk.out_clk" end="subsys_periph_fes_computer.pixel_clk">
+    <parameter name="clockRateSysInfo"><value>74250000</value></parameter>
+  </connection>
+</EnsembleReport>"""
+            root_xml = ET.fromstring(xml_text)
+            lw = root_xml.find("./connection[@start='subsys_hps_agilex_hps.lwhps2fpga']")
+            lw.find("./parameter[@name='addressMapSysInfo']/value").text = addr_map
+            sopc_raw = ET.tostring(root_xml)
+            (hps/'project/qsys_top/qsys_top.sopcinfo').write_bytes(sopc_raw)
+            control_map = {
+                'architectural_lw_base': 0x20000000,
+                'bridge_base': 0,
+                'handoff_sha256': hashlib.sha256(sopc_raw).hexdigest(),
+            }
+            return project, control_map
+
+        for version, abi_minor_hdr in (('1.0', 0), ('1.1', 1)):
+            with self.subTest(version=version, abi_minor_hdr=abi_minor_hdr), tempfile.TemporaryDirectory() as tmp:
+                project, control_map = make_project(tmp, version, abi_minor_hdr)
+                with patch.object(context, '_control', return_value=control_map), \
+                        patch.object(context, '_derive', return_value=self.descriptor):
+                    result = context._computer(project)
+                self.assertEqual(result['abi_minor'], 0)
+                self.assertEqual(result['capabilities'], 0x803)
+                self.assertEqual(result['cpu_base'], 0x20010300)
+
+        with self.subTest(reject='abi_minor_2'), tempfile.TemporaryDirectory() as tmp:
+            project, control_map = make_project(tmp, '1.1', 2)
+            with patch.object(context, '_control', return_value=control_map), \
+                    patch.object(context, '_derive', return_value=self.descriptor), \
+                    self.assertRaisesRegex(ValueError, 'CSR/ABI version'):
+                context._computer(project)
+
+        with self.subTest(reject='module_version_1_2'), tempfile.TemporaryDirectory() as tmp:
+            project, control_map = make_project(tmp, '1.2', 1)
+            with patch.object(context, '_control', return_value=control_map), \
+                    patch.object(context, '_derive', return_value=self.descriptor), \
+                    self.assertRaisesRegex(ValueError, 'endpoint/version'):
+                context._computer(project)
+
+        with self.subTest(reject='missing_ip_11_dir'), tempfile.TemporaryDirectory() as tmp:
+            project, control_map = make_project(tmp, '1.1', 1, create_ip_dir=False)
+            with patch.object(context, '_control', return_value=control_map), \
+                    patch.object(context, '_derive', return_value=self.descriptor), \
+                    self.assertRaises((ValueError, OSError)):
+                context._computer(project)
+
 
 if __name__ == '__main__':
     unittest.main()

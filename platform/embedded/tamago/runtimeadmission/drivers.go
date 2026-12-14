@@ -4,7 +4,7 @@ package runtimeadmission
 import (
 	"strings"
 
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 // DriverSupport is an immutable inventory supplied by platform integration.

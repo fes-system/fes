@@ -36,7 +36,7 @@ an L1D and a bus interface on HPS DDR port 0, with an uncached path to MMIO
 | `fes_i386_shflags.sv` | WB | The 386EX's shift CF and OF, from the result and the shifter bits EX keeps |
 | `fes_i386_exctl.sv` | M2 | EX's controls, decoded a stage ahead into registered one-hot selects, and its operands cut to size |
 | `fes_i386_ex.sv` | EX | The late ALU (one adder, a second chain for OF and SF, ZF from the operands), the result's merge into its register, flags and branch resolution |
-| `fes_i386_muldiv.sv` | EX | MUL, IMUL, DIV, IDIV, AAM and AAD over several cycles: four DSP products and a restoring divider, with the 386EX's flags and its divide error |
+| `fes_i386_muldiv.sv` | EX | MUL, IMUL, DIV, IDIV, AAM and AAD over several cycles: 4-cycle pipelined DSP multiplier and leading-zero-skip radix-4 restoring divider, with the 386EX's flags and its divide error |
 | `fes_i386_tlb.sv` | F1, M1 | A TLB in flip-flops: the DTLB (16 entries, two lookups) and the ITLB (8, one) |
 | `fes_i386_l1i.sv` | F1, F2 | L1I: 16 KiB, 4 ways, fills from the bus interface, the self-modifying-code snoop of each store, the ITLB |
 | `fes_i386_l1d.sv` | M1, M2, WB | L1D: 16 KiB, 4 ways, two dword banks, write-through; the slow path for misses, line-crossing and uncached loads; each store's probe; the page walker |
@@ -604,27 +604,36 @@ between the unit and EX:
   a fault on it comes before anything is written; then the divide writes
   EAX and HI the remainder into EDX (`SEQ_DIV`). HI takes the kept half
   into its record as it leaves M2, and EX's lanes merge it.
-- **Multiply.** The operands, registered (E0), four 18x18 DSP products of
-  the 33-bit operands (E1), their sum as a 3:2 row and one carry chain
-  (E2), the result halves and CF/OF (E3), and the undefined flags (E4): 5
-  cycles.
+- **Multiply.** The operands, registered (`E0`), four 18x18 DSP products of
+  the 33-bit operands and multiplier bit/zero scans (`M1`), their sum as a
+  3:2 row and one carry chain with result halves, `CF`/`OF`, and flag
+  shift/add controls (`M2`), and `W`'s shift plus the undefined flags
+  (`LAST`): 4 cycles total.
   The 386EX multiplies a bit per cycle, right to left, and stops once the
   multiplier's remaining bits are all zeros, or all ones for a negative
   IMUL multiplier; SF, ZF, AF and PF are its last step's, which come out of
   the product shifted right by that step. AAD multiplies AH by imm, then
   adds AL with the ADD's flags.
-- **Divide.** Restoring, a bit per cycle, as the 386EX's microcode, whose
-  flags are its last step's trial subtract at the operand size. DIV first
-  compares the dividend's high half with the divisor; if it is not below,
-  the quotient overflows, and the 386EX keeps the subtract and takes one
-  step fewer, so the flags a divide error pushes are those steps'. IDIV
-  divides a negative dividend's one's complement by the divisor's magnitude,
-  adds the one the complement owes and checks the quotient for its sign's
-  range. On an overflowing dividend the steps leave a garbage quotient that
-  now and then passes, as the 386EX's does (8-bit quotients of 80h).
-  Its flags are those of the remainder's sign fix. The unit works 36 cycles
-  on DIV r/m32 and 37 on IDIV r/m32, 12 and 13 on a byte (one fewer for a
-  DIV that overflows). AAM divides AL by imm.
+- **Divide.** Restoring, 2 bits per cycle (radix-4), with a guaranteed
+  zero-quotient leading-zero skip when the upper dividend is zero and
+  divisor is nonzero, keeping the 386EX's exact flags and remainder. `D1`
+  prepares the dividend/divisor magnitudes and low-dividend leading zeros;
+  `D2` runs DIV's initial high-half compare and the leading-zero skip
+  alignment; `DSTEP` steps two trial subtracts per cycle while `rem >= 2`
+  (or one final step when `rem == 1`, so the trial-subtract flags match a
+  1-bit/cycle restoring divider). DIV first compares the dividend's high
+  half with the divisor; if it is not below, the quotient overflows, and
+  the unit keeps the subtract and takes one step fewer, so the flags a
+  divide error pushes stay exact. IDIV divides a negative dividend's one's
+  complement by the divisor's magnitude, adds the one the complement owes
+  and checks the quotient for its sign's range in `DQ1`. On an overflowing
+  dividend the steps leave a garbage quotient that now and then passes, as
+  the 386EX's does (8-bit quotients of 80h). Its flags are those of the
+  remainder's sign fix. Including `E0` and `LAST`, `DIV r/m32` takes 20
+  cycles unskipped (down to 5 cycles on maximum skip) and `IDIV r/m32`
+  takes 21 cycles unskipped (down to 6 cycles); byte `DIV` and `IDIV` take
+  8 and 9 cycles unskipped (5 and 6 cycles on maximum skip). AAM divides AL
+  by imm.
 - **#DE.** A divisor of zero or an overflowing quotient raises `FAULT_DE`
   in EX, delivered at WB as vector 0 like any other fault, with the flags
   the divide changed.
@@ -1433,19 +1442,20 @@ entries with byte masks, in order. A committed store is registered on the
 edge it retires (the commit register) and enters on the next, so nothing in
 the buffer waits on the freeze; the commit register counts as part of the
 buffer for every read, DMA, FLUSH and I/O access that waits on it. Its RAM
-bytes coalesce into the newest entry for the same line unless it is being
-written (the newest entry's line is kept in a register for that compare), or
-take a new one; its MMIO bytes take an entry of their own, so the device sees each
-store as the instruction made it; its bytes in read-only RAM or a hole are
-dropped. A store needs two free entries (its lanes may run into the next
-line) once the store committing ahead of it has entered, counted as entries
-of its own though it may coalesce, so WB holds a store while the buffer will
-not have them (`st_wait`).
+bytes coalesce into the newest active matching entry that is not currently
+being written and has no younger MMIO entry ahead of it, or take a new one;
+its MMIO bytes take an entry of their own, so the device sees each store as
+the instruction made it; its bytes in read-only RAM or a hole are dropped. A
+store needs two free entries (its lanes may run into the next line) once the
+store committing ahead of it has entered, counted as entries of its own
+though it may coalesce, so WB holds a store while the buffer will not have
+them (`st_wait`).
 The oldest entry is written once a newer one exists, once it is full, an MMIO
-store or two cycles old, or whenever something waits on the buffer: a RAM
-entry as one two-beat burst on port 0, an MMIO one as a write per dword with
-bytes, lowest first. Reads go one at a time, the L1D's first, then DMA's,
-then the L1I's: a line read once no entry holds its line, an MMIO read once
+store, 31 cycles old without a newer store, or whenever something waits on the
+buffer (read, DMA, FLUSH, reset, or `drain` for I/O, HLT or page-walker A/D wait): a
+RAM entry as one two-beat burst on port 0, an MMIO one as a write per dword
+with bytes, lowest first. Reads go one at a time, the L1D's first, then DMA's,
+then the L1I's (unless the buffer needs to drain for `drain` or FLUSH): a line read once no entry holds its line, an MMIO read once
 the buffer is empty. I/O waits until the buffer is empty (`io_req`), so a DMA
 buffer written before the OUT that starts the DMA, or a VGA store before a VGA
 register write, is there first. DMA reads and writes a byte through port 0
@@ -1708,7 +1718,7 @@ lockstep under a preset and fails on any architectural difference from max.
 ## Synthesis notes
 
 The i386 RTL has its own toolchain lock, [`toolchain.lock`](toolchain.lock)
-here: the DeanoC Yosys fork at `d273c1cb` (yosys#81), with nextpnr `bd7a1c0d`
+here: the DeanoC Yosys fork at `a4f4f071` (single pin, bumped from `d273c1cb` / yosys#81; gcc-14/g++-14), with nextpnr `bd7a1c0d`
 and Mistral `8fcc4cb4`. It is the pc386 lock's Yosys pin, so lockstep, the
 Quartus spikes and the pc386 seal read the CPU with one Yosys (#1581 D2, S4,
 [record](../../../../../../docs/validation/2026-11-10-1581-d2-yosys-lock/README.md)).

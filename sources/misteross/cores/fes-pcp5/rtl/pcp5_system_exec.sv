@@ -9,25 +9,50 @@ module pcp5_system_exec (
     input logic [7:0] irq_vector,
     output logic irq_shadow, protected_irq_enable, x87_irq13,
     output logic [7:0] last_vector,
-    output logic [31:0] fetch_addr, eip, fetch_base,
+    // eip addresses the fetched head. commit_eip is the oldest instruction
+    // not yet retired, which differs while speculative is high.
+    output logic [31:0] fetch_addr, eip, commit_eip, fetch_base,
     input logic [127:0] insn_bytes,
 `ifdef PCP5_HIGH_CLOCK
     output logic [4:0] scalar_fetch_low,
     input logic [71:0] scalar_meta_bytes,
 `endif
     input logic [4:0] insn_count,
-    input logic [55:0] insn_tail,
+    input logic [247:0] insn_window,
     input logic [5:0] insn_extent,
     input logic insn_any, insn_full, insn_locked,
     input logic [4:0] insn_held_count,
+    // The line the fetch window takes on this edge, holding pc or following
+    // the line that does.
+    input logic insn_arriving_head, insn_arriving_ahead,
+    input logic [127:0] insn_arriving_line,
     input logic front_block, fetch_invalidate,
     output logic [4:0] fetch_required,
-    output logic mem_valid, mem_write, mem_write_intent, mem_lock, mem_user,
+    // The fast head will transfer to this line of the page of fetch_addr.
+    output logic fetch_target_valid,
+    output logic [7:0] fetch_target,
+    // mem_fetch_hold marks a request whose owner still decodes from the
+    // fetched head. speculative marks a fetch PC ahead of the committed one.
+    output logic mem_valid, mem_write, mem_write_intent, mem_lock, mem_user, mem_fetch_hold, speculative,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
     output logic [6:0] mem_span,
+    // A flat integer transfer one clock before its mem_valid.
+    output logic mem_announce, mem_announce_write, mem_announce_write_intent, mem_announce_void,
+    output logic [31:0] mem_announce_addr,
+    output logic [3:0] mem_announce_be,
+    output logic mem_announce_pair,
+    output logic [3:0] mem_announce_second,
+    output logic [31:0] mem_second_wdata,
+    input logic mem_pair_done,
+    input logic [31:0] mem_second_rdata,
     input logic mem_ready, mem_fault,
     input logic [31:0] mem_rdata,
+    // The response without the same-clock answer to an announced load. Only
+    // the integer pipes and the string loop announce, so the scalar
+    // sequencer and x87 transfers take this pair.
+    input logic mem_late_ready,
+    input logic [31:0] mem_late_rdata,
     input logic fetch_exception,
     input logic [31:0] fault_linear,
     input logic [3:0] fault_code,
@@ -46,15 +71,15 @@ module pcp5_system_exec (
     output logic tlb_flush
 );
 `ifdef PCP5_HIGH_CLOCK
-    localparam bit STAGE_INTEGER_DECODE = 1, LATE_FP_ADMISSION = 1, STAGE_FP_GEOMETRY = 1;
+    localparam bit STAGE_FP_GEOMETRY = 1;
 `else
-    localparam bit STAGE_INTEGER_DECODE = 0, LATE_FP_ADMISSION = 0, STAGE_FP_GEOMETRY = 0;
+    localparam bit STAGE_FP_GEOMETRY = 0;
 `endif
-    logic [31:0] boot_fetch, boot_ip, handoff_pc, flat_fetch, cs_base, cs_limit, ds_base;
+    logic [31:0] boot_fetch, boot_ip, handoff_pc, flat_fetch, flat_commit, cs_base, cs_limit, ds_base;
     logic [31:0] ds_limit, bounded_offset;
     logic [6:0] bounded_size;
-    logic bounded_x87, fp_mem_ss, fp_mem_valid;
-    logic handoff, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy, wide_operand_active, flat_fp_unavailable;
+    logic bounded_x87, fp_mem_ss, fp_mem_valid, flat_discard;
+    logic handoff, handoff_next, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy, wide_operand_active, flat_fp_unavailable;
     logic fp_error_pending, flat_fp_error_wait;
     logic [1:0] boot_reason, flat_reason, flat_retire;
     logic gpr_we, flags_we;
@@ -69,75 +94,107 @@ module pcp5_system_exec (
     logic [4:0] flat_need, boot_need;
     wire [32:0] to_code_end = {1'b0,cs_limit} - {1'b0,flat_fetch};
     wire [5:0] code_room = to_code_end[32] ? 6'd0 :
-                           (|to_code_end[31:5] || to_code_end[4:0] >= 5'd22) ? 6'd23 :
+                           |to_code_end[31:5] ? 6'd32 :
                            {1'b0,to_code_end[4:0]} + 6'd1;
-    logic front_valid, front_claimed, front_reusable, flat_start, flat_finish;
-    logic [31:0] front_eip;
-    logic [28:0] front_next_group;
-    logic [183:0] front_window;
-    logic [7:0][4:0] front_counts, front_rooms;
-    logic [7:0][3:0] front_lengths;
-    logic [7:0] front_forward;
-    logic [7:0][2:0] front_heads;
-    wire [183:0] live_window = {insn_tail,insn_bytes};
-    wire [7:0][3:0] live_lengths;
-    wire [7:0][4:0] live_counts, live_rooms;
-    wire [7:0] live_forward;
-    pcp5_fp_geometry_pkg::geometry_t live_fp_geometry[8], front_fp_geometry[8];
-    for (genvar n=0; n<8; n++) begin : predecode
-        pcp5_u_length length (.bytes(live_window[n*8+:40]),.u_length(live_lengths[n]));
-        assign live_counts[n] = n == 0 ? insn_count : insn_extent >= 6'(16+n) ? 5'd16 :
+    logic front_claimed, flat_start, flat_finish, flat_pair, flat_fp, integer_busy, fp_owner;
+    // The fast engine resumes on the clock a reclaimed instruction retires,
+    // rather than a clock later when the scalar sequencer reports it.
+    wire resume = handoff || handoff_next;
+    // A REP MOVSD admission in the fast engine. It claims no head, and the
+    // registers it owns are architectural only once it has written them back.
+    logic string_plain, string_plain_q, string_busy, string_partial;
+    always_ff @(posedge clk) string_plain_q <= string_plain;
+    logic [3:0] flat_fp_length;
+    // Decode reads one registered packet: the bytes at head_eip with their
+    // fetched count, segment room and first length. While it decodes, the
+    // packets that would follow it alone or as a pair are cut from the live
+    // window at pc, and the one decode took becomes the next head. A transfer
+    // elsewhere leaves a head that is not at pc, replaced from the window.
+    localparam int TAPS = 16;
+    logic head_valid;
+    logic [31:0] head_eip;
+    logic [127:0] head_bytes;
+    logic [4:0] head_count, head_room;
+    logic [3:0] head_length;
+    pcp5_fp_geometry_pkg::geometry_t head_fp_geometry;
+    wire [TAPS-1:0][3:0] live_lengths;
+    wire [TAPS-1:0][4:0] live_counts, live_rooms;
+    pcp5_fp_geometry_pkg::geometry_t live_fp_geometry[TAPS];
+    for (genvar n=0; n<TAPS; n++) begin : predecode
+        pcp5_u_length length (.bytes(insn_window[n*8+:40]),.u_length(live_lengths[n]));
+        assign live_counts[n] = insn_extent >= 6'(16+n) ? 5'd16 :
                                 insn_extent <= 6'(n) ? 5'd0 : 5'(insn_extent - 6'(n));
         assign live_rooms[n] = code_room >= 6'(16+n) ? 5'd16 :
                                code_room <= 6'(n) ? 5'd0 : 5'(code_room - 6'(n));
-        // Avoid issuing through a very short saved suffix while the live
-        // window may have grown enough to supply a V instruction as well.
-        assign live_forward[n] = n != 0 && insn_extent >= 6'(10+n);
         if (STAGE_FP_GEOMETRY) begin : x87
-            pcp5_fp_geometry decode (.bytes(live_window[n*8+:32]),
+            pcp5_fp_geometry decode (.bytes(insn_window[n*8+:32]),
                 .count(live_counts[n]),.room(live_rooms[n]),.geometry(live_fp_geometry[n]));
         end else begin : no_x87
             assign live_fp_geometry[n] = '0;
         end
     end
-    // The architectural EIP selects a preshifted tap of the registered
-    // window. Stage the low address of every tap so the full-width byte mux
-    // has neither an offset subtractor nor an operand-hold dependence.
-    // An operand owns its EIP until the completion edge clears the claim.
-    wire [7:0] select_head;
-    for (genvar n=0; n<8; n++) begin : select_packet
-        assign select_head[n] = flat_fetch[2:0] == front_heads[n];
+    // A line reaches the head on the edge the window takes it. The line
+    // holding pc gives a head as far as its own end. The line after it
+    // completes a head at pc that ended there, or the packet that follows
+    // one instruction of that head.
+    wire [3:0] arriving_offset = fetch_addr[3:0];
+    wire [4:0] arriving_count = 5'd16 - {1'b0,arriving_offset};
+    // The arriving line turned to put its byte at pc's offset first. The
+    // bytes from there to its end are a head in the line holding pc. The
+    // rest, the bytes before that offset, are those the line after pc gives
+    // a head that ended with pc's own line.
+    wire [127:0] arriving_turned = 128'({insn_arriving_line,insn_arriving_line} >> {arriving_offset,3'b000});
+    wire [127:0] arriving_absent = {128{1'b1}} << {arriving_count,3'b000};
+    wire [127:0] arriving_bytes = arriving_turned & ~arriving_absent;
+    // A head ending its line has arriving_count bytes. Its own bytes, then
+    // the whole of the arriving line.
+    wire [127:0] joined_bytes = (head_bytes & ~arriving_absent) | (arriving_turned & arriving_absent);
+    wire [255:0] joined_wide = {arriving_bytes,joined_bytes};
+    wire [3:0] arriving_length, joined_length;
+    pcp5_u_length arriving_predecode (.bytes(arriving_bytes[39:0]),.u_length(arriving_length));
+    pcp5_u_length joined_predecode (.bytes(joined_bytes[39:0]),.u_length(joined_length));
+    pcp5_fp_geometry_pkg::geometry_t arriving_fp_geometry, joined_fp_geometry;
+    if (STAGE_FP_GEOMETRY) begin : arriving_x87
+        pcp5_fp_geometry arriving_decode (.bytes(arriving_bytes[31:0]),
+            .count(arriving_count),.room(live_rooms[0]),.geometry(arriving_fp_geometry));
+        pcp5_fp_geometry joined_decode (.bytes(joined_bytes[31:0]),
+            .count(5'd16),.room(head_room),.geometry(joined_fp_geometry));
+    end else begin : no_arriving_x87
+        assign arriving_fp_geometry = '0;
+        assign joined_fp_geometry = '0;
     end
-    wire within_window = flat_fetch[2:0] < front_eip[2:0] ?
-                         flat_fetch[31:3] == front_next_group && !(&front_eip[31:3]) :
-                         flat_fetch[31:3] == front_eip[31:3];
-    wire front_matches = front_valid &&
-                         (front_claimed || (within_window &&
-                          (select_head[0] || (front_reusable && |(select_head & front_forward)))));
-    logic [127:0] front_bytes;
-    logic [4:0] front_count, front_room;
-    logic [3:0] front_u_length;
-    pcp5_fp_geometry_pkg::geometry_t selected_fp_geometry;
-    always_comb begin
-        front_bytes = 0;
-        front_count = 0;
-        front_room = 0;
-        front_u_length = 0;
-        selected_fp_geometry = '0;
-        for (int n=0; n<8; n++) begin
-            front_bytes |= front_window[n*8+:128] & {128{select_head[n]}};
-            front_count |= front_counts[n] & {5{select_head[n]}};
-            front_room |= front_rooms[n] & {5{select_head[n]}};
-            front_u_length |= front_lengths[n] & {4{select_head[n]}};
-            if (STAGE_FP_GEOMETRY && select_head[n]) selected_fp_geometry |= front_fp_geometry[n];
-        end
+    // An operand owns its packet until the completion edge clears the claim.
+    wire front_matches = head_valid && (front_claimed || head_eip == flat_fetch);
+    wire [127:0] front_bytes = head_bytes;
+    wire [4:0] front_count = head_count, front_room = head_room;
+    wire [3:0] front_u_length = head_length;
+    wire pcp5_fp_geometry_pkg::geometry_t selected_fp_geometry = head_fp_geometry;
+    // The head's own length, or its x87 length, reaches the packet after it;
+    // that packet's length reaches the one after a pair. A pair ending
+    // sixteen or more bytes on leaves no successor here.
+    wire [3:0] step_one = flat_fp ? flat_fp_length : head_length;
+    wire [4:0] step_two = {1'b0,step_one} + {1'b0,live_lengths[step_one]};
+    wire [3:0] step = flat_pair ? step_two[3:0] : step_one;
+    wire head_ends_line = front_matches && head_count == arriving_count;
+    wire join_head = insn_arriving_ahead && head_ends_line && head_count != 5'd16;
+    wire join_next = insn_arriving_ahead && head_ends_line;
+    wire [127:0] next_joined_bytes = 128'(joined_wide >> {step_one,3'b000});
+    wire [3:0] next_joined_length;
+    pcp5_u_length next_joined_predecode (.bytes(next_joined_bytes[39:0]),.u_length(next_joined_length));
+    pcp5_fp_geometry_pkg::geometry_t next_joined_fp_geometry;
+    if (STAGE_FP_GEOMETRY) begin : next_joined_x87
+        pcp5_fp_geometry decode (.bytes(next_joined_bytes[31:0]),
+            .count(5'd16),.room(live_rooms[step_one]),.geometry(next_joined_fp_geometry));
+    end else begin : no_next_joined_x87
+        assign next_joined_fp_geometry = '0;
     end
     wire front_visible = flat_active && front_matches &&
                          (front_claimed || !(front_block || fetch_invalidate));
     wire [4:0] fast_raw_count = front_visible ? front_count : 5'd0;
-    wire [4:0] presented_count = front_count < front_room ? front_count : front_room;
-    wire [4:0] fast_count = front_visible ? presented_count : 5'd0;
-    wire [4:0] fp_decode_count = LATE_FP_ADMISSION ? presented_count : fast_count;
+    // Decode the saved x87 bytes within the segment limit while fetch
+    // permission is being checked. Only packet_admit can grant new work.
+    wire [4:0] fp_decode_count = front_count < front_room ? front_count : front_room;
+    wire [4:0] fast_count = front_visible ? fp_decode_count : 5'd0;
     wire [7:0] first_opcode = front_bytes[7:0];
     wire [7:0] cw_modrm = front_bytes[23:16];
     wire cw_prefix = fp_decode_count >= 2 && front_bytes[15:0] == 16'hd966 &&
@@ -145,7 +202,10 @@ module pcp5_system_exec (
     wire x87_opcode = STAGE_FP_GEOMETRY ? selected_fp_geometry.x87_opcode :
                       first_opcode[7:3]==5'b11011 || first_opcode==8'h9b || cw_prefix;
     wire allow_fast_head = !bounded_x87 || x87_opcode || wide_operand_active;
-    wire code_limit_fault = flat_active &&
+    // The fetch PC runs ahead of the packet in integer execute. Nothing
+    // about the head at that PC is architectural until execute is empty.
+    assign speculative = flat_active && integer_busy;
+    wire code_limit_fault = flat_active && !integer_busy &&
                             (code_room == 0 || (allow_fast_head && fast_raw_count != 0 && flat_need > front_room));
     wire bounded_code_fault = bounded_x87 && code_limit_fault && protected_irq_enable;
     wire [6:0] fp_last_byte = bounded_size - 7'd1;
@@ -163,10 +223,12 @@ module pcp5_system_exec (
     wire [7:0] third_opcode_byte = operand_prefix ? front_bytes[31:24] : front_bytes[23:16];
     wire [4:0] opcode_count = operand_prefix ? 5'd2 : 5'd1;
     wire memory_mode = second_opcode_byte[7:6]!=3;
-    wire memory_alu_head = memory_mode &&
-                            ((opcode[7:6]==0 && opcode[2:1]==0 && opcode[5:3]!=7) ||
-                             ((opcode inside {8'h80,8'h81,8'h83}) && second_opcode_byte[5:3]!=7) ||
-                             (opcode[7:1]==7'h7f && second_opcode_byte[5:4]==0));
+    // The pipes run byte and dword read-modify-writes. A word one costs the
+    // Pentium a prefix decode clock more, so the sequencer runs it.
+    wire word_memory_alu_head = operand_prefix && memory_mode &&
+                                ((opcode[7:6]==0 && opcode[2:1]==0 && opcode[5:3]!=7) ||
+                                 ((opcode inside {8'h80,8'h81,8'h83}) && second_opcode_byte[5:3]!=7) ||
+                                 (opcode[7:1]==7'h7f && second_opcode_byte[5:4]==0));
     wire memory_stack_head = !operand_prefix && opcode==8'hff && memory_mode && second_opcode_byte[5:3]==6;
     wire near_transfer_head = opcode==8'hff && (second_opcode_byte[5:3] inside {3'd2,3'd4});
     wire far_transfer_head = opcode==8'hff && memory_mode &&
@@ -199,7 +261,7 @@ module pcp5_system_exec (
                          (opcode[7:2] inside {6'h39,6'h3b}) ||
                          (opcode inside {8'h60,8'h61,8'h8c,8'h8e,8'h9a,8'h9c,8'h9d,8'hca,8'hcb,8'hcd,8'hcf,
                                          8'hea,8'hfa,8'hfb}))) ||
-                       (fast_raw_count > opcode_count && (memory_alu_head || memory_stack_head ||
+                       (fast_raw_count > opcode_count && (word_memory_alu_head || memory_stack_head ||
                         near_transfer_head || far_transfer_head ||
                         divide_head || modrm_multiply_head || shift_head || double_shift_head || bit_test_head ||
                         repeated_string_head ||
@@ -219,54 +281,92 @@ module pcp5_system_exec (
     logic [31:0] flat_fault_linear;
     logic [3:0] flat_fault_code;
     wire reclaim_exception = flat_fault_pending || bounded_code_fault ||
-                             (fetch_exception && !flat_stop && !wide_operand_active);
+                             (fetch_exception && !flat_stop && !wide_operand_active && !integer_busy);
     wire [7:0] reclaim_vector = flat_fault_pending ? flat_fault_vector :
                                  bounded_code_fault ? 8'd13 : 8'd14;
     wire reclaim_fp_unavailable = flat_fp_unavailable && protected_irq_enable;
     wire reclaim_fp_error = flat_fp_error_wait && cr0[5] && protected_irq_enable;
     wire reclaim = (flat_active && irq_enter) ||
-                   (!fast_fp_busy && (awaiting_scalar ||
+                   (!fast_fp_busy && !string_busy && (awaiting_scalar ||
                    (flat_active && (reclaim_exception || reclaim_fp_unavailable || reclaim_fp_error))));
     assign x87_irq13 = fp_error_pending && !cr0[5];
 
-    // Refresh from the live window while the decoder uses registered bytes.
-    // The extra bytes cover a short advance within the translated window.
-    // A short residual window is restaged rather than denying U/V bytes.
     // Invalidation can precede completion by several cycles. Drop the
-    // unissued tail immediately without tearing down a claimed operand.
+    // unissued head immediately without tearing down a claimed operand.
+`ifdef PCP5_HIGH_CLOCK
+    wire resume_head = 1'b0;
+`else
+    // The fast engine resumes at the instruction the window already shows
+    // the scalar sequencer, so that is its head on its first clock.
+    wire resume_head = !flat_active && resume;
+`endif
+    wire [32:0] to_resume_end = {1'b0,cs_limit} - {1'b0,handoff_pc};
+    wire [4:0] resume_room = to_resume_end[32] ? 5'd0 : |to_resume_end[31:4] ? 5'd16 : to_resume_end[4:0] + 5'd1;
     always_ff @(posedge clk) begin
-        if (reset || !flat_active || reclaim) begin
-            front_valid <= 0;
+        if (reset || reclaim || (!flat_active && !resume_head)) begin
+            head_valid <= 0;
             front_claimed <= 0;
-            front_reusable <= 0;
-            if (reset) begin
-                for (int n=0; n<8; n++) front_heads[n] <= 3'(n);
-                front_lengths <= {8{4'd1}};
-            end
+            if (reset) head_length <= 4'd1;
+        end else if (!flat_active) begin
+            front_claimed <= 0;
+            head_valid <= !front_block && !fetch_invalidate && live_counts[0] != 0;
+            head_eip <= handoff_pc;
+            head_bytes <= insn_window[127:0];
+            head_count <= live_counts[0];
+            head_room <= resume_room;
+            head_length <= live_lengths[0];
         end else begin
             if (flat_finish) front_claimed <= 0;
             else if (flat_start) front_claimed <= 1;
             if (front_block || fetch_invalidate) begin
-                front_reusable <= 0;
-                if (!front_claimed || flat_finish) front_valid <= 0;
-            end else if (front_claimed) begin
-                if (flat_finish && !front_reusable) front_valid <= 0;
-            end else if (!flat_start && (flat_finish || !front_matches || front_count != insn_count)) begin
-                front_valid <= insn_count != 0;
-                front_reusable <= insn_count != 0;
-                if (insn_count != 0) begin
-                    front_eip <= flat_fetch;
-                    front_next_group <= flat_fetch[31:3] + 29'd1;
-                    front_window <= live_window;
-                    front_counts <= live_counts;
-                    front_rooms <= live_rooms;
-                    front_lengths <= live_lengths;
-                    // The byte extent and x87 interpretation are one snapshot.
-                    // Refresh and revoke both on exactly the same edges.
-                    if (STAGE_FP_GEOMETRY) front_fp_geometry <= live_fp_geometry;
-                    front_forward <= live_forward;
-                    for (int n=0; n<8; n++) front_heads[n] <= flat_fetch[2:0] + 3'(n);
+                if (!front_claimed || flat_finish) head_valid <= 0;
+            end else if (flat_finish) begin
+                head_eip <= flat_fetch + 32'(step);
+                // The byte extent and x87 interpretation are one snapshot.
+                if (flat_pair) begin
+                    head_valid <= !step_two[4] && live_counts[step_two[3:0]] != 0;
+                    head_bytes <= 128'(insn_window >> {step_two[3:0],3'b000});
+                    head_count <= live_counts[step_two[3:0]];
+                    head_room <= live_rooms[step_two[3:0]];
+                    head_length <= live_lengths[step_two[3:0]];
+                    if (STAGE_FP_GEOMETRY) head_fp_geometry <= live_fp_geometry[step_two[3:0]];
+                end else if (join_next) begin
+                    head_valid <= 1;
+                    head_bytes <= next_joined_bytes;
+                    head_count <= 5'd16;
+                    head_room <= live_rooms[step_one];
+                    head_length <= next_joined_length;
+                    if (STAGE_FP_GEOMETRY) head_fp_geometry <= next_joined_fp_geometry;
+                end else begin
+                    head_valid <= live_counts[step_one] != 0;
+                    head_bytes <= 128'(insn_window >> {step_one,3'b000});
+                    head_count <= live_counts[step_one];
+                    head_room <= live_rooms[step_one];
+                    head_length <= live_lengths[step_one];
+                    if (STAGE_FP_GEOMETRY) head_fp_geometry <= live_fp_geometry[step_one];
                 end
+            end else if (!front_claimed && !flat_start && insn_arriving_head) begin
+                head_valid <= 1;
+                head_eip <= flat_fetch;
+                head_bytes <= arriving_bytes;
+                head_count <= arriving_count;
+                head_room <= live_rooms[0];
+                head_length <= arriving_length;
+                if (STAGE_FP_GEOMETRY) head_fp_geometry <= arriving_fp_geometry;
+            end else if (!front_claimed && !flat_start && join_head) begin
+                head_bytes <= joined_bytes;
+                head_count <= 5'd16;
+                head_length <= joined_length;
+                if (STAGE_FP_GEOMETRY) head_fp_geometry <= joined_fp_geometry;
+            end else if (!front_claimed && !flat_start && (!front_matches || head_count != live_counts[0])) begin
+                // Not at pc, or the window has since fetched more of it.
+                head_valid <= live_counts[0] != 0;
+                head_eip <= flat_fetch;
+                head_bytes <= insn_window[127:0];
+                head_count <= live_counts[0];
+                head_room <= live_rooms[0];
+                head_length <= live_lengths[0];
+                if (STAGE_FP_GEOMETRY) head_fp_geometry <= live_fp_geometry[0];
             end
         end
     end
@@ -274,7 +374,7 @@ module pcp5_system_exec (
     always_ff @(posedge clk) begin
         if (reset || reclaim || !flat_active) flat_fault_pending <= 0;
         else if (protected_irq_enable &&
-                 (bounded_operand_fault || (cr0[31] && flat_mem && mem_ready && mem_fault))) begin
+                 (bounded_operand_fault || (cr0[31] && flat_mem && !flat_discard && mem_ready && mem_fault))) begin
             // U may retire before a faulting V. Wait for the fast path's
             // registered EIP before handing this operand fault to the gate.
             flat_fault_pending <= 1;
@@ -285,7 +385,7 @@ module pcp5_system_exec (
     end
     always_ff @(posedge clk) begin
         if (reset || reclaim) flat_active <= 0;
-        else if (handoff) flat_active <= 1;
+        else if (resume) flat_active <= 1;
     end
     always_ff @(posedge clk) begin
         if (reset) begin flat_shadow<=0; flat_stopped<=0; end
@@ -294,21 +394,34 @@ module pcp5_system_exec (
             if (flat_stop && !flat_fp_error_wait) flat_stopped<=1;
         end else begin
             flat_stopped<=0;
-            if (handoff) flat_shadow<=boot_shadow;
+            if (resume) flat_shadow<=boot_shadow;
         end
     end
     assign irq_shadow = flat_active ? flat_shadow && flat_retire==0 : boot_shadow;
+    // The shadow covers exactly one instruction. Hold decode behind it until
+    // it retires and a pending interrupt has had its boundary.
+    wire shadow_packet = flat_shadow && integer_busy;
     assign boundary = flat_active ?
                       !flat_stopped && !stopped_system_head && !flat_fault_pending &&
-                      !wide_operand_active && !fast_fp_busy : boot_boundary;
+                      !wide_operand_active && !fast_fp_busy && !string_busy && !integer_busy : boot_boundary;
     assign fetch_addr = flat_active ? cs_base + flat_fetch : boot_fetch;
     assign eip = flat_active ? flat_fetch : boot_ip;
+    assign commit_eip = flat_active ? flat_commit : boot_ip;
     assign fetch_base = cs_base;
     assign mem_valid = flat_active ? flat_mem && !bounded_operand_fault : boot_mem;
+    assign mem_fetch_hold = mem_valid && (!flat_active || fp_owner);
     assign mem_write = flat_active ? flat_store : boot_store;
-    assign mem_write_intent = !flat_active && boot_write_intent;
+    logic flat_write_intent;
+    assign mem_write_intent = flat_active ? flat_write_intent : boot_write_intent;
     assign mem_user = flat_active ? cs[1:0]==3 : boot_mem_user;
     assign mem_addr = flat_active ? ds_base + flat_addr : boot_addr;
+    logic flat_announce;
+    logic [31:0] flat_announce_addr;
+    assign mem_announce = flat_active && flat_announce;
+    // Two offsets share a line only if the segment base keeps its alignment.
+    logic flat_announce_pair;
+    assign mem_announce_pair = flat_announce_pair && ds_base[3:0] == 0;
+    assign mem_announce_addr = ds_base + flat_announce_addr;
     assign mem_wdata = flat_active ? flat_wdata : boot_wdata;
     assign mem_be = flat_active ? flat_be : boot_be;
     wire unhandled_fp_exception = (flat_fp_unavailable || flat_fp_error_wait) && !protected_irq_enable;
@@ -361,19 +474,36 @@ module pcp5_system_exec (
                                                  !insn_any || (insn_full ? boot_count != 5'd16 : !packet_equals_head));
 `else
     wire [4:0] scalar_need = boot_need;
-    wire boot_extent_enough = boot_live_count >= boot_count;
-    wire boot_extent_changed = boot_live_count != boot_count;
+    // An unlocked window has no bytes at pc, the rest of pc's line, or all
+    // sixteen. Compare the saved count with each before the window says
+    // which it is, as that follows the live instruction translation.
+    wire [4:0] head_line_count = 5'd16 - {1'b0,fetch_addr[3:0]};
+    wire boot_extent_enough = front_block || (!insn_locked && !insn_any) ? boot_count == 0 :
+                              insn_locked ? insn_held_count >= boot_count :
+                              insn_full || head_line_count >= boot_count;
+    wire boot_extent_changed = front_block || (!insn_locked && !insn_any) ? boot_count != 0 :
+                               insn_locked ? insn_held_count != boot_count :
+                               insn_full ? boot_count != 5'd16 : head_line_count != boot_count;
 `endif
+    logic flat_target_valid;
+    assign fetch_target_valid = flat_active && flat_target_valid;
     assign fetch_required = flat_active ? (front_visible && flat_need <= front_room ? flat_need : 5'd0) : scalar_need;
+`ifdef PCP5_HIGH_CLOCK
+    wire packet_reclaim = 1'b0;
+`else
+    // The head the fast engine stopped at is the window's live instruction
+    // on the clock of the reclaim, so the sequencer starts with its packet.
+    wire packet_reclaim = flat_active && reclaim;
+`endif
     always_ff @(posedge clk) begin
-        if (reset || flat_active) begin
+        if (reset || (flat_active && !packet_reclaim)) begin
             packet_valid <= 0;
             io_held <= 0;
         end else begin
             io_held <= io_valid && !io_ready;
-            if (!matching_packet || boot_retire || (boot_boundary && !io_held && boot_extent_changed)) begin
+            if (flat_active || !matching_packet || boot_retire || (boot_boundary && !io_held && boot_extent_changed)) begin
                 packet_valid <= boot_live_count != 0;
-                packet_pc <= boot_fetch;
+                packet_pc <= fetch_addr;
                 boot_count <= boot_live_count;
                 boot_bytes <= insn_bytes;
                 packet_mode <= boot_mode;
@@ -394,7 +524,7 @@ module pcp5_system_exec (
     wire [4:0] scalar_count = matching_packet && !boot_retire && (io_held || boot_extent_enough) ? boot_count : 5'd0;
 `endif
     pcp5_boot16 scalar (
-        .clk,.reset,.irq_enter,.irq_vector,.protected_irq_enable,.reclaim,.reclaim_ip(flat_fetch),.reclaim_shadow(flat_shadow),.irq_shadow(boot_shadow),.last_vector,.fetch_addr(boot_fetch),.insn_bytes(boot_bytes),.fetch_required(boot_need),.reg_a(read_a),.reg_b(read_b),
+        .clk,.reset,.irq_enter,.irq_vector,.protected_irq_enable,.reclaim,.reclaim_during_rep(string_partial),.reclaim_ip(flat_fetch),.reclaim_shadow(flat_shadow),.irq_shadow(boot_shadow),.last_vector,.fetch_addr(boot_fetch),.insn_bytes(boot_bytes),.fetch_required(boot_need),.reg_a(read_a),.reg_b(read_b),
         .packet_read_a,.packet_read_b,.code32(boot_code32),
 `ifdef PCP5_HIGH_CLOCK
         .insn_count(boot_count),.insn_admitted(scalar_admitted),.packet_addr_shape,
@@ -408,28 +538,42 @@ module pcp5_system_exec (
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
         .mem_valid(boot_mem),.mem_write(boot_store),.mem_write_intent(boot_write_intent),.mem_lock,
         .mem_user(boot_mem_user),.mem_be(boot_be),.mem_span(boot_span),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
-        .mem_ready,.mem_fault,.mem_rdata,.io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
-        .stopped(boot_stop),.boundary(boot_boundary),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.flat_pc(handoff_pc),
+        .mem_ready(mem_late_ready),.mem_fault,.mem_rdata(mem_late_rdata),.io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
+        .stopped(boot_stop),.boundary(boot_boundary),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.handoff_next,.flat_pc(handoff_pc),
         .cs,.ds_sel,.ss_sel,.ip(boot_ip),.cr0,.cr2(),.cr3,.cr4,.tlb_flush,
-        .cs_base,.cs_limit,.ds_base,.ds_limit,.bounded_x87,.ss_base(),.ds_full(),.ss_full()
+        .cs_base,.cs_limit,.ds_base,.ds_limit,.bounded_x87,.string_plain,.ss_base(),.ds_full(),.ss_full()
     );
-    pcp5_exec #(.REGISTERED_U_LENGTH(1'b1), .REGISTERED_DECODE(STAGE_INTEGER_DECODE),
-                .LATE_FP_ADMISSION(LATE_FP_ADMISSION), .REGISTERED_FP_GEOMETRY(STAGE_FP_GEOMETRY)) fast (
-        .bounded_x87(bounded_x87),.fp_cr0(cr0[3:1]),.fp_cs(cs),.fp_ds(ds_sel),.fp_ss(ss_sel),.fp_unavailable(flat_fp_unavailable),
+    pcp5_exec #(.REGISTERED_U_LENGTH(1'b1),
+                .LATE_FP_ADMISSION(1'b1), .REGISTERED_FP_GEOMETRY(STAGE_FP_GEOMETRY),
+                .SCALAR_HOLDS_ISSUE(1'b1)) fast (
+        .bounded_x87(bounded_x87),
+        // The shadow of STI or a load of SS ends only at a retirement.
+        .string_admit(string_plain_q && !flat_shadow),.string_busy,.string_partial,.fp_cr0(cr0[3:1]),.fp_cs(cs),.fp_ds(ds_sel),.fp_ss(ss_sel),.fp_unavailable(flat_fp_unavailable),
         .fp_error_pending,.fp_error_wait(flat_fp_error_wait),
-        .clk,.reset,.pair_enable(pair_enable && !flat_shadow),.cancel_packet(front_block || fetch_invalidate),
+        .clk,.reset,.pair_enable(pair_enable && !flat_shadow),.integer_busy,.fp_owner,
         .scalar_active(!flat_active),.scalar_read_a(read_a),.scalar_read_b(read_b),
         .scalar_a(operand_a),.scalar_b(operand_b),.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
-        .redirect_valid(handoff && !flat_active),.redirect_pc(handoff_pc),.insn_bytes(front_bytes),
+        .redirect_valid(resume && !flat_active),.redirect_pc(handoff_pc),.insn_bytes(front_bytes),
         .registered_u_length(front_u_length),.packet_start(flat_start),.packet_finish(flat_finish),
+        .packet_pair(flat_pair),.packet_fp(flat_fp),.packet_fp_length(flat_fp_length),
         .registered_fp_geometry(selected_fp_geometry),
-        .insn_count(allow_fast_head ? fast_count : 5'd0),.fp_decode_count,
-        .packet_admit(front_visible && allow_fast_head),.fetch_required(flat_need),.pc(flat_fetch),
-        .mem_valid(flat_mem),.mem_write(flat_store),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
+        .insn_count(allow_fast_head && !shadow_packet ? fast_count : 5'd0),.fp_decode_count,
+        .packet_admit(front_visible && allow_fast_head && !shadow_packet),.fetch_required(flat_need),.fetch_target_valid(flat_target_valid),.fetch_target,.pc(flat_fetch),.commit_pc(flat_commit),
+        .mem_valid(flat_mem),.mem_write(flat_store),.mem_write_intent(flat_write_intent),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
+.mem_announce(flat_announce),.mem_announce_void,.mem_announce_write,.mem_announce_write_intent,.mem_announce_addr(flat_announce_addr),.mem_announce_be,
+        .mem_announce_pair(flat_announce_pair),.mem_announce_second,.mem_second_wdata,.mem_pair_done,.mem_second_rdata,
         .mem_ready(mem_ready || bounded_operand_fault),.mem_fault(mem_fault || bounded_operand_fault),
+        .mem_late_ready(mem_late_ready || bounded_operand_fault),.mem_late_rdata,
         .mem_rdata,.stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),
         .retire_pc0(),.retire_pc1(),.eflags,.debug_reg,.debug_data,.fp_busy(fast_fp_busy),.wide_operand_active,.fp_st0_valid(),.fp_st0(),
-        .fp_status(),.fp_control(),.bounded_offset,.bounded_size,.fp_mem_ss,.fp_mem_valid
+        .fp_status(),.fp_control(),.bounded_offset,.bounded_size,.fp_mem_ss,.fp_mem_valid,
+        .mem_discard(flat_discard)
     );
+`ifndef SYNTHESIS
+    // While the scalar sequencer owns the port, both responses are the same.
+    always_ff @(posedge clk)
+        if (!reset && !flat_active)
+            assert (mem_ready == mem_late_ready && (!mem_ready || mem_rdata == mem_late_rdata));
+`endif
 endmodule

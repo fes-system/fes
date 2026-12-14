@@ -10,7 +10,7 @@ import (
 	"os"
 	"sync"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"golang.org/x/sys/unix"
 )
 

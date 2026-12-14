@@ -1,38 +1,78 @@
 // SPDX-License-Identifier: MIT
 #include "Vpcp5_at_memory.h"
+#include "Vpcp5_at_memory___024root.h"
 #include <array>
+#include <deque>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
 #include <vector>
 
+// One refill burst: the aligned group of cache lines the RAM unit reads.
+static constexpr unsigned group_lines=8, group_bytes=16*group_lines;
+// Physical lines this far apart share a set of the two-way data cache.
+static constexpr uint32_t data_cache_bytes=256*1024;
+// A write-back data cache completes stores to its resident lines in place.
+static const bool write_back=Vpcp5_at_memory___024root::pcp5_at_memory__DOT__ram__DOT__WRITE_BACK;
 static void check(bool ok, const char *message) {
     if (!ok) throw std::runtime_error(message);
 }
 
 struct Machine {
     Vpcp5_at_memory rtl;
-    std::vector<uint8_t> mem = std::vector<uint8_t>(1u << 24, 0);
+    // DDR as the bus sees it, and mem, memory as the program sees it: a
+    // write-back data cache's modified lines and queued victims read in place
+    // of DDR, which they are not yet in (at_memory_peek.vlt exposes them).
+    // Writes through mem go to DDR, as DMA's would.
+    std::vector<uint8_t> dram = std::vector<uint8_t>(1u << 24, 0);
+    uint8_t program_byte(uint32_t a) {
+        const auto& r=*rtl.rootp;
+        const uint32_t line=a>>4, set=line&8191;
+        const uint32_t modified_tag=0x18000|(line>>13);  // {modified, valid, tag}
+        const uint32_t *found=nullptr;
+        for (unsigned n=0;n<r.pcp5_at_memory__DOT__ram__DOT__victim_count;++n)
+            if (r.pcp5_at_memory__DOT__ram__DOT__victim_lines[(r.pcp5_at_memory__DOT__ram__DOT__victim_head+n)&7]==line)
+                found=r.pcp5_at_memory__DOT__ram__DOT__victim_datas[(r.pcp5_at_memory__DOT__ram__DOT__victim_head+n)&7].data();
+        if (r.pcp5_at_memory__DOT__ram__DOT__d_victim_valid && r.pcp5_at_memory__DOT__ram__DOT__d_victim_line==line) found=r.pcp5_at_memory__DOT__ram__DOT__d_victim_data.data();
+        if (r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__tags0[set]==modified_tag)
+            found=r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__lines0[set].data();
+        if (r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__tags1[set]==modified_tag)
+            found=r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__lines1[set].data();
+        return found ? uint8_t(found[(a>>2)&3]>>(8*(a&3))) : dram[a];
+    }
+    struct ProgramByte {
+        Machine *m; uint32_t a;
+        operator uint8_t() const { return m->program_byte(a); }
+        ProgramByte &operator=(uint8_t v) { m->dram[a]=v; return *this; }
+        ProgramByte &operator|=(uint8_t v) { m->dram[a]=uint8_t(*this)|v; return *this; }
+    };
+    struct ProgramView {
+        Machine *m;
+        ProgramByte operator[](uint32_t a) const { return {m,a}; }
+    } mem{this};
     std::array<uint8_t, 1u << 17> vga{};
-    std::array<uint32_t,4> response{};
+    // Beats owed by the accepted burst, one a clock from ram_return.
+    std::deque<std::array<uint32_t,4>> beats;
     unsigned clock = 0, ram_return = 0, io_return = 0, io_cycles = 0;
     std::vector<uint32_t> ram_reads;
     unsigned ram_writes = 0;
     uint32_t io_response = 0, data = 0;
-    bool cpu_done = false, dma_done = false, cpu_faulted = false;
-    bool no_ram_wait = false;
+    bool cpu_done = false, dma_done = false, cpu_faulted = false, fetch_invalidated = false;
+    bool no_ram_wait = false, force_ram_wait = false;
     uint32_t page_fault_at = 0, page_error = 0;
 
     void step() {
         rtl.clk = 0;
-        rtl.av_wait = !no_ram_wait && clock % 5 == 0;
-        rtl.av_rvalid = ram_return && ram_return == clock;
+        rtl.cpu_fetch_hold = rtl.cpu_valid;
+        rtl.av_wait = force_ram_wait || (!no_ram_wait && clock % 5 == 0);
+        rtl.av_rvalid = !beats.empty() && ram_return <= clock;
         rtl.mmio_ready = clock % 3 != 0;
         rtl.mmio_rvalid = io_return && io_return == clock;
         rtl.mmio_rdata = rtl.mmio_rvalid ? io_response : 0xdeadbeef;
-        for (unsigned i = 0; i != 4; ++i) rtl.av_rdata[i] = response[i];
+        if (rtl.av_rvalid) for (unsigned i = 0; i != 4; ++i) rtl.av_rdata[i] = beats.front()[i];
         rtl.eval();
         cpu_done = rtl.cpu_ready;
+        fetch_invalidated = rtl.fetch_invalidate;
         cpu_faulted = rtl.cpu_fault;
         if (rtl.fetch_page_fault || rtl.cpu_fault) {
             page_fault_at = rtl.fault_linear;
@@ -49,13 +89,20 @@ struct Machine {
                       "write to ROM reached DDR");
             if (rtl.av_read) {
                 ram_reads.push_back(address);
-                check(ram_return <= clock, "multiple outstanding RAM reads");
-                response.fill(0);
+                check(beats.empty(), "multiple outstanding RAM reads");
+                check(rtl.av_burst == group_lines && address%group_bytes == 0 && address+group_bytes <= dram.size(),
+                      "refill is not one aligned group");
                 ram_return = clock + 3;
-            } else ++ram_writes;
-            for (unsigned i = 0; i != 16; ++i) {
-                if (rtl.av_read) response[i/4] |= uint32_t(mem[address+i]) << (8*(i%4));
-                if (rtl.av_write && (rtl.av_be & (1u<<i))) mem[address+i] = rtl.av_wdata[i/4] >> (8*(i%4));
+                for (unsigned n = 0; n != rtl.av_burst; ++n) {
+                    beats.emplace_back();
+                    for (unsigned i = 0; i != 16; ++i)
+                        beats.back()[i/4] |= uint32_t(dram[address+16*n+i]) << (8*(i%4));
+                }
+            } else {
+                check(rtl.av_burst == 1, "store is not one beat");
+                ++ram_writes;
+                for (unsigned i = 0; i != 16; ++i)
+                    if (rtl.av_be & (1u<<i)) dram[address+i] = rtl.av_wdata[i/4] >> (8*(i%4));
             }
         }
         if (rtl.mmio_valid && rtl.mmio_ready) {
@@ -70,6 +117,7 @@ struct Machine {
                 io_response |= uint32_t(vga[address+i]) << (8*i);
             }
         }
+        if (rtl.av_rvalid) beats.pop_front();
         rtl.clk=1; rtl.eval();
         ++clock;
     }
@@ -135,15 +183,21 @@ static void paged_l1_latency() {
     put(0x4100,0x5067);
     put(0x5000,0x7067);
     put(0x5004,0x7067);     // a second virtual mapping of the same RAM
-    put(0x5008,0xb067);     // same cache set, different physical tag
+    put(0x5008,0x7067+data_cache_bytes);    // same cache set, different physical tag
     put(0x500c,0xa0067);    // VGA
     put(0x5010,0x107067);   // masked A20 aliases RAM at 7000h
     put(0x5014,0x7063);     // supervisor-only
     put(0x5018,0x7065);     // read-only user
+    put(0x5020,0x8067);     // two VAs select the same predictor entry
+    // Same predictor entry and physical tag as the mapping above, in a set
+    // whose colour differs in the lowest and the highest predicted bit.
+    put(0x5000+4*(8+data_cache_bytes/4096),0x29067);
+    put(0x8200,0x12345678);
+    put(0x29200,0xabcd9032);
     std::array<uint32_t,4> pattern{0xf3192042,0xe29aa71b,0x276ff890,0x1254a547};
     for (unsigned i=0;i<4;i++) put(0x7200+4*i,pattern[i]);
     put(0x7210,0x235a8d91);
-    put(0xb200,0x2fb76103);
+    put(0x7200+data_cache_bytes,0x2fb76103);
     put(0x107200,0xabe16041);
     m.rtl.paging = 1; m.rtl.directory = 4; m.rtl.fetch_user = 1; m.rtl.data_user = 1;
     m.rtl.fetch_required = 4;
@@ -160,23 +214,76 @@ static void paged_l1_latency() {
             const auto before=m.clock;
             const uint32_t value=0xb728d100+mode*256+i;
             const auto observed=m.transfer(line+4*lane,15,write,value);
-            check(!m.cpu_faulted && m.clock-before==(write ? slow_clocks : hit_clocks),
+            check(!m.cpu_faulted && m.clock-before==hit_clocks,
                   "warm aligned paged response took the wrong number of clocks");
             if (write) pattern[lane]=value;
             else check(observed==pattern[lane],"early hit returned the wrong dword or stale store data");
         }
         check(m.ram_reads.size()==warm_reads && !m.io_cycles &&
-              m.ram_writes-writes==(mode==0 ? 0u : mode==1 ? 256u : 128u),
+              m.ram_writes-writes==(mode==0 || write_back ? 0u : mode==1 ? 256u : 128u),
               "warm paged hit test unexpectedly reached DDR or MMIO");
         std::cout<<"PCP5 paged aligned same-line "<<label<<": 256 requests, "<<m.clock-start<<" clocks\n";
     }
 
+    if (write_back) {
+        // The store completes in its resident line without reaching Avalon,
+        // and a DMA read of that line sees it there.
+        m.force_ram_wait=true;
+        const auto writes_before=m.ram_writes; const uint8_t original_byte=m.dram[0x7200];
+        m.rtl.cpu_valid=1; m.rtl.cpu_addr=line; m.rtl.cpu_be=15; m.rtl.cpu_write=1;
+        m.rtl.cpu_wdata=0x944a5ef3; m.rtl.cpu_write_intent=0; m.rtl.cpu_span=0;
+        for (unsigned i=0;i==0 || (!m.cpu_done && i<12);++i) {
+            m.step(); check(!m.rtl.av_write,"store to a resident line reached Avalon");
+        }
+        check(m.cpu_done,"store to a resident line did not complete in the cache");
+        m.rtl.cpu_valid=0; m.force_ram_wait=false;
+        m.rtl.dma_valid=1; m.rtl.dma_write=0; m.rtl.dma_addr=0x7200;
+        for (int i=0;i<20 && !m.dma_done;i++) m.step();
+        check(m.dma_done && (m.data&255)==0xf3 && m.ram_writes==writes_before && m.dram[0x7200]==original_byte &&
+              m.mem[0x7200]==0xf3,"DMA read missed a modified line or the line reached DDR early");
+        m.rtl.dma_valid=0;
+    } else {
+        // Hold a translated write on Avalon while a physical DMA read arrives.
+        // External acceptance, the single CPU ACK, and instruction invalidation coincide.
+        m.force_ram_wait=true;
+        m.rtl.cpu_valid=1; m.rtl.cpu_addr=line; m.rtl.cpu_be=15; m.rtl.cpu_write=1;
+        m.rtl.cpu_wdata=0x944a5ef3; m.rtl.cpu_write_intent=0; m.rtl.cpu_span=0;
+        for (unsigned i=0;!m.rtl.av_write && i<12;++i) {
+            m.step(); check(!m.cpu_done && !m.dma_done,"write acknowledged before acceptance");
+        }
+        check(m.rtl.av_write,"timed out waiting for pending write");
+        auto bus_address=m.rtl.av_address; auto bus_byte_enables=m.rtl.av_be; auto writes_before=m.ram_writes;
+        auto original_byte=m.mem[0x7200]; std::array<uint32_t,4> bus_data{};
+        for (int i=0;i<4;++i) bus_data[i]=m.rtl.av_wdata[i];
+        m.rtl.dma_valid=1; m.rtl.dma_write=0; m.rtl.dma_addr=0x7200;
+        for (int i=0;i<8;i++) {
+            m.step();
+            check(m.rtl.av_write && !m.rtl.av_read && m.rtl.av_address==bus_address &&
+                  m.rtl.av_be==bus_byte_enables && !m.cpu_done && !m.dma_done &&
+                  !m.fetch_invalidated && m.ram_writes==writes_before && m.mem[0x7200]==original_byte,
+                  "stalled ordered write or DMA changed");
+            for(int lane=0;lane<4;++lane)
+                check(m.rtl.av_wdata[lane]==bus_data[lane],"stalled write data changed");
+        }
+        m.force_ram_wait=false;
+        m.step();
+        check(m.cpu_done && !m.dma_done && !m.fetch_invalidated && m.ram_writes==writes_before+1 && m.mem[0x7200]==0xf3,
+              "RAM store did not synchronously retire on its one Avalon acceptance");
+        m.rtl.cpu_valid=0;
+        for(int i=0;i<20 && !m.dma_done;i++) m.step();
+        check(m.dma_done && (m.data&255)==0xf3 && m.ram_writes==writes_before+1,
+              "DMA overtook or duplicated an accepted CPU store");
+        m.rtl.dma_valid=0;
+    }
+    pattern[0]=0x944a5ef3;
+    std::cout<<(write_back ? "PASS paged CPU store completed in its resident line, seen by a following DMA read\n"
+                           : "PASS paged CPU store stalled eight clocks with held Avalon payload and following DMA read\n");
     auto before=m.clock;
-    check((m.transfer(line+1,3)&0xffff)==((pattern[0]>>8)&0xffff) && m.clock-before==slow_clocks,
-          "halfword did not retain the ordinary response path");
+    check((m.transfer(line+1,3)&0xffff)==((pattern[0]>>8)&0xffff) && m.clock-before==hit_clocks,
+          "contained halfword missed its qualified cache hit");
     before=m.clock;
-    check(m.transfer(line+1,15)==((pattern[0]>>8)|(pattern[1]<<24)) && m.clock-before==slow_clocks,
-          "unaligned dword did not retain the ordinary response path");
+    check(m.transfer(line+1,15)==((pattern[0]>>8)|(pattern[1]<<24)) && m.clock-before==hit_clocks,
+          "contained unaligned dword missed its qualified cache hit");
     before=m.clock;
     check(m.transfer(line,15,false,0,false,4)==pattern[0] && m.clock-before==slow_clocks,
           "explicit-span read did not retain the ordinary response path");
@@ -187,15 +294,15 @@ static void paged_l1_latency() {
     before=m.clock;
     auto reads=m.ram_reads.size();
     for (auto addr:{line,line+16,line,line+16}) {
-        check(m.transfer(addr,15)==(addr==line ? pattern[0] : 0x235a8d91) && m.clock-before==slow_clocks,
-              "different resident line did not retain the ordinary four-clock path");
+        check(m.transfer(addr,15)==(addr==line ? pattern[0] : 0x235a8d91) && m.clock-before==hit_clocks,
+              "alternating resident lines missed their qualified cache hits");
         before=m.clock;
     }
     check(m.ram_reads.size()==reads,"already resident line refetched on a prefetch mismatch");
     m.transfer(line+0x2080,15); // warm the conflicting mapping without evicting the tested line
     reads=m.ram_reads.size();
     check(m.transfer(line+0x2000,15)==0x2fb76103 && m.ram_reads.size()==reads+1 &&
-          m.ram_reads.back()==0xb200,"wrong physical tag was accepted or not refilled");
+          m.ram_reads.back()==0x7200+data_cache_bytes,"wrong physical tag was accepted or not refilled");
     check(m.transfer(line+0x1000,15)==pattern[0],"physical alias did not return the original RAM");
     check(m.transfer(line,15)==pattern[0],"second mapping did not warm the shared physical line");
     before=m.clock;
@@ -245,6 +352,50 @@ static void paged_l1_latency() {
     check(m.cpu_faulted && m.page_fault_at==line+0x6000 && m.page_error==7 &&
           m.ram_reads.size()==reads && m.ram_writes==writes,
           "cached RMW preflight ignored write permission");
+
+    check(m.transfer(line+0x8000,15)==0x12345678 && m.transfer(line+0x8000+data_cache_bytes,15)==0xabcd9032,
+          "failed to warm two differently colored physical pages");
+    const auto resident_reads = m.ram_reads.size();
+    for (unsigned i=0; i<4; ++i) {
+        const bool upper = (i&1) != 0;
+        const uint32_t address = line + 0x8000 + (upper ? data_cache_bytes : 0);
+        const uint32_t expected = upper ? 0xabcd9032 : 0x12345678;
+        before=m.clock;
+        check(m.transfer(address,15)==expected && m.clock-before==slow_clocks,
+              "set misprediction accepted a matching tag from the wrong bank");
+        before=m.clock;
+        check((m.transfer(address+1,1)&255)==((expected>>8)&255) && m.clock-before==hit_clocks,
+              "contained byte did not benefit from the learned physical set");
+    }
+    check(m.ram_reads.size()==resident_reads,"correcting a set prediction caused a DDR refill");
+
+    // A store to a line that is not resident leaves the line sharing its
+    // set in place. The stored line itself is still read from DDR.
+    {
+        const uint32_t resident=m.transfer(line,15);
+        m.transfer(line+0x2000,15,true,0x5a5a1234);
+        for (unsigned i=0;i<20;i++) m.step();
+        auto reads_before=m.ram_reads.size();
+        check(m.transfer(line,15)==resident && m.ram_reads.size()==reads_before,
+              "store to an absent line evicted the resident line of its set");
+        check(m.transfer(line+0x2000,15)==0x5a5a1234 && m.ram_reads.size()==reads_before+1,
+              "stored line was not read back from DDR");
+        std::cout<<"PASS store to an absent line keeps its set's resident line\n";
+    }
+
+    // A store away from the lines held for decode left them alone above. One
+    // into the line at the fetch address or the line after it revokes them.
+    for (uint32_t target : {page+8, page+0x18}) {
+        m.fetch(page,0);
+        m.rtl.cpu_valid=1; m.rtl.cpu_addr=target; m.rtl.cpu_be=15; m.rtl.cpu_write=1; m.rtl.cpu_wdata=0;
+        bool revoked=false, done=false;
+        for (unsigned i=0; i<12; ++i) {
+            m.step(); revoked|=m.fetch_invalidated;
+            if (m.cpu_done) { done=true; m.rtl.cpu_valid=0; }
+        }
+        check(done && revoked,"store into a fetched line left its instruction bytes visible");
+    }
+    std::cout<<"PASS stores revoke decode bytes only in the lines fetch holds\n";
 }
 
 static void paging() {
@@ -304,9 +455,52 @@ static void paging() {
     m.rtl.tlb_flush=1; m.step(); m.rtl.tlb_flush=0;
     const auto read_only = m.transfer(0x10001000,1);
     check((read_only&0xff)==0xbc && !m.cpu_faulted, "read-only operand should still be readable");
+    const auto rejected_writes=m.ram_writes;
+    m.transfer(0x10001000,1,true,0xef);
+    check(m.cpu_faulted && m.page_fault_at==0x10001000 && m.page_error==7 &&
+          m.ram_writes==rejected_writes && m.mem[0x9000]==0xbc,"read-only write reached the bus");
     m.transfer(0x10001000,1,false,0,false,0,true);
     check(m.cpu_faulted && m.page_fault_at==0x10001000 && m.page_error==7 && m.mem[0x9000]==0xbc,
           "RMW preflight ignored write permission on a cached page");
+}
+
+// The data cache has two ways: lines data_cache_bytes apart share a set,
+// and both stay resident until a third replaces the one used less recently.
+static void two_way_data_cache(Machine& m) {
+    const uint32_t g = 0x200000, h = g + data_cache_bytes, i = g + 2*data_cache_bytes;
+    for (uint32_t base : {g, h, i})
+        for (uint32_t n = 0; n != group_bytes; ++n) m.mem[base+n] = uint8_t((base >> 16) + 7*n);
+    auto word = [&](uint32_t a) {
+        return uint32_t(m.mem[a]) | uint32_t(m.mem[a+1])<<8 | uint32_t(m.mem[a+2])<<16 | uint32_t(m.mem[a+3])<<24;
+    };
+    auto reads = [&] { return m.ram_reads.size(); };
+    auto settle = [&] { for (unsigned n = 0; n != 20; ++n) m.step(); };
+    check(m.transfer(g,15)==word(g) && m.transfer(h,15)==word(h),"same-set lines did not read");
+    auto before = reads();
+    check(m.transfer(g,15)==word(g) && m.transfer(h,15)==word(h) && reads()==before,
+          "two lines of one set did not both stay resident");
+    // With g used last in set 0, i replaces h there. h's group filled the
+    // group's other sets after g's, so i replaces g's lines in those.
+    check(m.transfer(g,15)==word(g),"resident line lost");
+    check(m.transfer(i,15)==word(i) && reads()==before+1,"third line of a set was not refilled");
+    before = reads();
+    check(m.transfer(g,15)==word(g) && reads()==before,"refill replaced the line used last");
+    check(m.transfer(h,15)==word(h) && reads()==before+1,"refill kept the line used less recently");
+    std::cout<<"PASS two-way data cache keeps two lines a set and replaces the less recent\n";
+    // Set 0 holds g and h, the other sets i and h. With g used last, set 0
+    // would replace h, but refilling g's group (for g+16) must rewrite g in
+    // its own way and keep h beside it.
+    check(m.transfer(g,15)==word(g),"resident line lost before the group refill");
+    settle();
+    before = reads();
+    check(m.transfer(g+16,15)==word(g+16) && reads()==before+1,"absent line of a partly resident group not refilled");
+    check(m.transfer(g,15)==word(g) && m.transfer(h,15)==word(h) && reads()==before+1,
+          "group refill displaced its resident line's set-mate");
+    m.transfer(g,15,true,0x13572468);
+    settle();
+    check(m.transfer(g,15)==0x13572468 && word(g)==0x13572468 && reads()==before+1,
+          "store to a refilled group's resident line read back stale");
+    std::cout<<"PASS group refill leaves resident lines in their ways\n";
 }
 
 int main() {
@@ -348,6 +542,29 @@ int main() {
         m.fetch(0x200,0xccbbaa90);
         m.transfer(0x200,1,true,0x75,true);
         m.fetch(0x200,0xccbbaa75);
+        // Reset must forget every resident line, whatever replaced its bytes.
+        check((m.transfer(0x200,15))==0xccbbaa75,"data line did not warm before reset");
+        for (unsigned i=0;i<40 && !m.rtl.idle;i++) m.step();
+        m.rtl.reset=1; m.step(); m.rtl.reset=0;
+        m.mem[0x200]=0x31; m.mem[0x201]=0x42;
+        const auto reads_before_reset=m.ram_reads.size();
+        for (unsigned i=0;i<20000 && !m.rtl.idle;i++) m.step();
+        check(m.rtl.idle,"caches never became ready after reset");
+        check(m.transfer(0x200,15)==0xccbb4231,"data cache served a line from before reset");
+        m.fetch(0x200,0xccbb4231);
+        check(m.ram_reads.size()>=reads_before_reset+2,"reset left an instruction or data line resident");
+        std::cout<<"PASS reset empties both caches\n";
+        // A data store sharing a resident instruction line's set leaves that
+        // line cached. Leaving and returning to it needs no DDR read.
+        m.fetch(0x600,0);
+        m.transfer(0x10200,15,true,0x11111111);
+        for (unsigned i=0;i<20;i++) m.step();
+        const auto reads_before_return=m.ram_reads.size();
+        m.fetch(0x200,0xccbb4231);
+        for (unsigned i=0;i<20;i++) m.step();
+        check(m.ram_reads.size()==reads_before_return,"data store evicted an instruction line it did not write");
+        std::cout<<"PASS data store keeps the instruction line of its set\n";
+        two_way_data_cache(m);
         m.rtl.a20m=0;
         check(m.transfer(0x1000000,15)==0xffffffff,"top of RAM aliased");
         m.rtl.pc=m.rtl.fetch_eip=0x9000; m.step(); m.step();

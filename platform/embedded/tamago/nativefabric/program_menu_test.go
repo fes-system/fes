@@ -8,13 +8,15 @@ import (
 	"errors"
 	stdimage "image"
 	"maps"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
-	"github.com/DeanoC/fes/platform/embedded/tamago/scanout"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 )
 
 // Actual retained packages, service, drivers and secure C publication decoder;
@@ -398,5 +400,170 @@ func TestProgramServiceLaunchWaitsForInFlightPresentMenu(t *testing.T) {
 	}
 	if f.s.Status().State != ProgramRunning {
 		t.Fatalf("expected ProgramRunning, got %+v", f.s.Status())
+	}
+}
+
+func TestProgramServiceLaunchDoesNotStarveUnderTightPresentMenuLoop(t *testing.T) {
+	prevProcs := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(prevProcs)
+
+	f := newProgramMenuFixture(t, "")
+	request, _, _ := addROMProgram(t, f.r, 0, 8192)
+	frame := menuFrame(0x41)
+
+	started := make(chan struct{})
+	stop := make(chan struct{})
+	loopDone := make(chan error, 1)
+	go func() {
+		var once sync.Once
+		for {
+			select {
+			case <-stop:
+				loopDone <- nil
+				return
+			default:
+			}
+			if err := f.s.presentMenu(context.Background(), frame, func(context.Context) error {
+				once.Do(func() { close(started) })
+				time.Sleep(time.Millisecond)
+				return nil
+			}); err != nil {
+				select {
+				case <-stop:
+					loopDone <- nil
+				default:
+					loopDone <- err
+				}
+				return
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		if err := <-loopDone; err != nil {
+			t.Fatalf("presentMenu loop failed: %v", err)
+		}
+	}()
+	<-started
+
+	launchCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := f.s.Launch(launchCtx, 0, request); err != nil {
+		t.Fatalf("Launch starved under tight presentMenu loop: %v", err)
+	}
+	if f.s.Status().State != ProgramRunning {
+		t.Fatalf("expected ProgramRunning, got %+v", f.s.Status())
+	}
+}
+
+func TestParkMenuWithStorageResumesClosedBridgeSDAndQuiesces(t *testing.T) {
+	f := newProgramMenuFixture(t, "")
+	if f.r.f.lease.r.Active {
+		t.Fatal("expected closed-bridge SD quiesced while MENU is active")
+	}
+	ran := false
+	var sawActiveSD bool
+	err := f.s.ParkMenuWithStorage(context.Background(), func(ctx context.Context) error {
+		ran = true
+		sawActiveSD = f.r.f.lease.r.Active
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("ParkMenuWithStorage failed: %v", err)
+	}
+	if !ran || !sawActiveSD {
+		t.Fatalf("expected action to run with active SD lease: ran=%t sawActiveSD=%t", ran, sawActiveSD)
+	}
+	if f.r.f.lease.r.Active || f.s.Status().State != ProgramParked {
+		t.Fatalf("expected SD quiesced and ProgramParked, got active=%t state=%+v", f.r.f.lease.r.Active, f.s.Status())
+	}
+
+	fFail := newProgramMenuFixture(t, "")
+	wantErr := errors.New("bootconfig write failed")
+	err = fFail.s.ParkMenuWithStorage(context.Background(), func(ctx context.Context) error {
+		if !fFail.r.f.lease.r.Active {
+			return errors.New("SD not active")
+		}
+		return wantErr
+	})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("expected action error %v, got %v", wantErr, err)
+	}
+	if fFail.r.f.lease.r.Active || fFail.s.Status().State != ProgramRebootRequired {
+		t.Fatalf("expected SD quiesced and ProgramRebootRequired on action failure, got active=%t state=%+v",
+			fFail.r.f.lease.r.Active, fFail.s.Status())
+	}
+}
+
+func TestRunWithStoragePausesNetworkClosesMenuResumesAndRestores(t *testing.T) {
+	f := newProgramMenuFixture(t, "")
+	n, control := newProgramNetwork(t)
+	if err := f.s.AttachNetwork(control); err != nil {
+		t.Fatalf("AttachNetwork failed: %v", err)
+	}
+	if f.r.f.lease.r.Active {
+		t.Fatal("expected closed-bridge SD quiesced while MENU is active")
+	}
+	ran := false
+	var sawActiveSD bool
+	err := f.s.RunWithStorage(context.Background(), func(ctx context.Context) error {
+		ran = true
+		sawActiveSD = f.r.f.lease.r.Active
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("RunWithStorage failed: %v", err)
+	}
+	if !ran || !sawActiveSD {
+		t.Fatalf("expected action to run with active SD lease: ran=%t sawActiveSD=%t", ran, sawActiveSD)
+	}
+	if f.r.f.lease.r.Active || f.s.Status().State != ProgramReady {
+		t.Fatalf("expected SD quiesced and ProgramReady after RunWithStorage, got active=%t state=%+v",
+			f.r.f.lease.r.Active, f.s.Status())
+	}
+	if n.stops != 1 || n.starts != 1 {
+		t.Fatalf("expected RunWithStorage to pause and resume network once, got stops=%d starts=%d", n.stops, n.starts)
+	}
+}
+
+type copyCapableConverter struct {
+	copyCalls int
+	lastDst   uintptr
+	lastSrc   uintptr
+	lastBytes int
+}
+
+func (*copyCapableConverter) ConvertRGBAToXRGB(uintptr, int, uintptr, int, int, int) error {
+	return nil
+}
+
+func (c *copyCapableConverter) CopyBytes(dst, src uintptr, n int) error {
+	c.copyCalls++
+	c.lastDst = dst
+	c.lastSrc = src
+	c.lastBytes = n
+	return nil
+}
+
+func TestPresentMenuUsesBandConverterCopyBytesWhenAvailable(t *testing.T) {
+	conv := &copyCapableConverter{}
+	f := newProgramMenuFixtureContext(t, context.Background(), "", func(fix *programMenuFixture) {
+		origConfigure := fix.configureC64
+		fix.configureC64 = func(opts *ProgramMenuOptions) {
+			if origConfigure != nil {
+				origConfigure(opts)
+			}
+			opts.BandConverter = conv
+		}
+	})
+	frame := menuFrame(0x55)
+	if err := f.s.PresentMenu(context.Background(), frame); err != nil {
+		t.Fatal(err)
+	}
+	wantSrc := uintptr(unsafe.Pointer(&frame.Pix[0]))
+	runtime.KeepAlive(frame.Pix)
+	if conv.copyCalls != 1 || conv.lastBytes != 5120*720 || conv.lastDst == 0 || conv.lastSrc != wantSrc {
+		t.Fatalf("expected PresentMenu to offload full-frame copy via CopyBytes, got calls=%d bytes=%d dst=%#x src=%#x wantSrc=%#x",
+			conv.copyCalls, conv.lastBytes, conv.lastDst, conv.lastSrc, wantSrc)
 	}
 }

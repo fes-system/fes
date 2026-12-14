@@ -8,9 +8,9 @@ import (
 	"runtime"
 	"strings"
 
-	release "github.com/DeanoC/FogCast/appliance"
-	"github.com/DeanoC/FogCast/appliance/store"
-	"github.com/DeanoC/FogCast/internal/applianceupdate"
+	release "github.com/fes-system/fes/sources/software/appliance"
+	"github.com/fes-system/fes/sources/software/appliance/store"
+	"github.com/fes-system/fes/sources/software/internal/applianceupdate"
 )
 
 // GatePaths are the files GET /v1/update reads to report trial, pending, and

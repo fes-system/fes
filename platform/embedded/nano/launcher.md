@@ -3,14 +3,15 @@
 This guide covers building, assembling, and using the opt-in Linux-free Tenfoot
 SD launcher on DE25-Nano (`FES_EXPERIMENTAL_DE25_EMBEDDED=1`). For system
 architecture, delegation, and launch/return diagrams, see
-[../ARCHITECTURE.md](../ARCHITECTURE.md).
+[../ARCHITECTURE.md](../ARCHITECTURE.md). To boot TamaGo alongside DE25-Nano Linux
+on one SD card without QSPI reflashing, see [../../../docs/de25-dualboot.md](../../../docs/de25-dualboot.md).
 
 ## How startup and persistence work
 
 | Subsystem | Role in the native SD launcher |
 | --- | --- |
 | Startup boot | `--native-autoboot` runs guarded U-Boot `fesboot` after a 2-second UART abort window; SPL verifies `FES/UPLOAD.BIN` before entering BL31 → `entry` → `cmd/fpgaload`. |
-| Startup reader | `nativefabric.ReadProgramStartup` reads bootstrap, installed records, menu selection, `FES/PREFS.JSON`, and optional staged installs through `packagestore.Store` while SD is open and before MENU construction closes SD. Missing/corrupt required files fail startup; no startup reader writes the card. |
+| Startup reader | `nativefabric.ReadProgramStartup` reads bootstrap, installed records, menu selection, `FES/PREFS.JSON`, and optional staged installs and core records (`FES/COREINFO.JSN`, handed to `tenfoot.App.SetCoreRecords`) through `packagestore.Store` while SD is open and before MENU construction closes SD. Missing/corrupt required files fail startup; corrupt core records are reported on serial (`FES_NANO_CORE_RECORDS ignored`) and ignored; no startup reader writes the card. |
 | Tenfoot display | Paired FPGA MENU presents the 1280×720 `gfx.Software` renderer via `scanout` (two DDR slots) and restores it on every core return. |
 | Input | Shared owned USB keyboard (`usbcontrol` + `dwc2`, GICv3 SPI 125 wakeup) drives Tenfoot and running-core keys; `Ctrl+Alt+Escape` returns to MENU; neutral all-keys-up fences prevent held keys crossing boot or return. |
 | Installed library | `packagestore.Store.Install` writes content-addressed payloads (`FES/CONTENT/<sha256>.BIN`) and publishes catalogue records (`FES/INSTALLED/<sha256>.JSN`) last. Fresh boots discover installed records without rewriting bootstrap. |
@@ -29,6 +30,15 @@ GOWORK=off go -C platform/embedded/tamago run ./cmd/stage-installer \
 ```
 
 - Output directory must not exist.
+- Optional `--catalog-index index.json --catalog-signature index.json.sig`
+  (the official catalog's signed index, e.g. from
+  `https://catalog.fes-system.org/v2/stable/`) verifies the index against the
+  pinned key and writes `FES/COREINFO.JSN`: the catalog entry of each offered
+  core, matched by package id and then by the package's platform. Tenfoot
+  reads it at startup for names, families, release scope and presentation.
+  Without it, Tenfoot lists every installed core with no catalog copy. A core
+  the index does not list gets no entry and shows only under Show all cores.
+  When the index lists none of the offered cores, no file is written.
 - Emits verified `FES/MENU.FCP`, `FES/MENU.JSN`, `FES/MENUSEL.JSN`, and a
   64 KiB preallocated `FES/PREFS.JSON` (library open, attract off), keeping the
   bootstrap empty so first boot installs only on explicit user action.
@@ -85,8 +95,16 @@ Build all linked artifacts from the same checked contracts:
    `50000000` for SD High-Speed when supported by the card), plus optional
    fast-loading flags `--arm64-features`, `--sd-bus-width 4`, `--sd-multi-block`,
    `--sd-cmd23`, and `--sd-adma2` (add `--initial-tape` when the package
-   supplies tape, or `--shared-core-shell` for Spectrum 48K / C64). `--sd-adma2`
-   maps a disjoint 2 MiB uncached DDR pool at `0x95a00000..0x95c00000` and
+   supplies tape, or `--shared-core-shell` for Spectrum 48K / C64). For
+   dual-boot appliance builds without build-time card pinning, pass
+   `--appliance-writable-storage` (optionally with `--fesdata3-writable` to
+   mount the shared `FESDATA3` ext4 partition read-write and `--panic-reboot`
+   for PSCI reset fallback on unhandled panics) or pass `--de25-parity-profile`
+   to enable the dual-boot parity defaults (`--shared-core-shell`,
+   `--de25-standard-cores`, `--appliance-writable-storage`,
+   `--fesdata3-writable`, `--panic-reboot`, 50 MHz 4-bit multi-block/CMD23 SD,
+   20s L4WD0 watchdog at 100 MHz, shared USB, and DHCP when networked).
+   `--sd-adma2` maps a disjoint 2 MiB uncached DDR pool at `0x95a00000..0x95c00000` and
    requires `--profile platform/embedded/nano/sd-dma-profile.json`
    (`sd_control.service = "fes-owned-sd-dma-v1"`), which `entry/build.py` and
    `cold_profile.py` propagate so `build_terasic.py` compiles BL31 with
@@ -241,5 +259,6 @@ launched it, returned to the library and parked the board.
 [Factory recovery and native reinstall](../../../docs/validation/2026-11-27-de25-r1-factory-recovery/README.md) ·
 [R1 trial](https://github.com/DeanoC/fes/pull/2026) ·
 [Lifecycle qualification](https://github.com/DeanoC/fes/issues/1867)
-Standard DE25 HIL uses Kit D25 (`TRWU8J8G`) on Linux; never access `TRWU8CBL`
-without an explicit assignment and lease.
+Bare-metal TamaGo needs exact-head HIL on a DE25 kit (J8G or CBL). SD boot
+trials need no separate human approval. Flash, JTAG and QSPI writes still
+need the owner's direct message.

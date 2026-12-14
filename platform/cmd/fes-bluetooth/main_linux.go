@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/DeanoC/fes/platform/internal/btagent"
+	"github.com/fes-system/fes/platform/internal/btagent"
 )
 
 func main() {

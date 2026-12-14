@@ -27,7 +27,11 @@ module fes_holly_texture_tb;
     localparam logic [28:0] CHANGED_WORD = 29'h0400_0110;
     logic format_test = 0, linear_layout = 0, uniform_texel = 0;
     logic expect_clamp_fault = 0;
+    bit checking_layers;
+    int layer_cycles = 0;
     logic [15:0] format_texel;
+    logic check_video_row = 0;
+    logic [28:0] video_row;
     logic overlap_test = 0;
     logic [15:0] first_order[32][32];
     int shaded_winners = 0, tag_reads = 0;
@@ -95,7 +99,10 @@ module fes_holly_texture_tb;
                 shaded_winners <= shaded_winners + 1;
             end
             if (texture_valid && texture_ready) begin
-                if (overlap_test) begin
+                if (check_video_row) begin
+                    assert (texture_address == video_row)
+                        else $fatal(1, "YUV422 line %h expected %h", texture_address, video_row);
+                end else if (overlap_test) begin
                     assert (texture_address == 29'h0400_0100);
                 end else if (format_test) begin
                     assert (texture_address == (linear_layout ? 29'h0400_0140 : 29'h0400_0180));
@@ -188,6 +195,44 @@ module fes_holly_texture_tb;
         assert (reads == previous_reads + 1 && primitive_count == 1 && pixels[1][1] == expected_pixel)
             else $fatal(1, "layout %d format %d texel %h got %h expected %h",
                         linear, fmt, texel, pixels[1][1], expected_pixel);
+    endtask
+
+    task automatic check_video_pitch(input bit selected);
+        // Every vertex samples row four of a 512 by 8 YUV422 texture.
+        // Check the cache line at every read and the decoded grey pixel.
+        list_init = 1;
+        texture_invalidate = 1;
+        check_video_row = 1;
+        uniform_texel = 1;
+        format_texel = 16'h8080;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        packet('{32'h808c000a, 32'hc8800000, 32'h208000f0,
+                 selected ? 32'h1e000020 : 32'h1c000020, 0, 0, 0, 0});
+        packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 32'h3f000000, '1, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h3f800000, 0, 32'h3f000000, '1, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 32'h3f000000, '1, 0});
+        packet('{default:0});
+        reg_write('h39, 10);
+        video_row = 29'h04000100 + (selected ? 320 : 512) * 8;
+        start = 1;
+        @(negedge clk);
+        start = 0;
+        reg_write('h39, 0);
+        wait (frame_done);
+        @(negedge clk);
+        assert (pixels[1][1] == 16'h8410)
+            else $fatal(1, "YUV422 pitch selection %b produced %h", selected, pixels[1][1]);
+        video_row = 29'h04000100 + 512 * 8;
+        texture_invalidate = 1;
+        @(negedge clk);
+        texture_invalidate = 0;
+        render_frame();
+        assert (pixels[1][1] == 16'h8410)
+            else $fatal(1, "Zero pitch did not restore natural width");
+        check_video_row = 0;
+        uniform_texel = 0;
     endtask
 
     task automatic check_split_intensity_and_additive();
@@ -376,6 +421,32 @@ module fes_holly_texture_tb;
                                 negative_face, split, tsp, x, y, pixels[y][x], expected_pixel);
     endtask
 
+    task automatic check_untextured_cull(input bit translucent, reverse_xy, negative_face);
+        // A three-vertex limit splits this quad after the first triangle.
+        // Both halves must keep the original facing, including when the
+        // header requests a shadow (PCW bit 7) as in MDK2's save dialog.
+        logic [15:0] expected_pixel;
+        expected_pixel = reverse_xy != negative_face ? 0 : (translucent ? 16'h7800 : 16'hf800);
+        list_init = 1;
+        @(negedge clk);
+        list_init = 0;
+        packet('{translucent ? 32'h82800082 : 32'h80800082,
+                 negative_face ? 32'hd8800000 : 32'hd0800000,
+                 translucent ? 32'h94b004c0 : 32'h20a00440, 0, 0, 0, 0, 0});
+        for (int j = 0; j < 4; j++)
+            packet('{j == 3 ? 32'hf0000000 : 32'he0000000,
+                     (reverse_xy ? j[1] : j[0]) ? 32'h41000000 : 0,
+                     (reverse_xy ? j[0] : j[1]) ? 32'h41000000 : 0,
+                     32'h3f800000, 0, 0, 32'h80ff0000, 0});
+        packet('{default:0});
+        render_frame();
+        for (int y = 0; y < 8; ++y)
+            for (int x = 0; x < 8; ++x)
+                assert (pixels[y][x] == expected_pixel)
+                    else $fatal(1,"Untextured strip blend=%b reverse=%b facing=%b at %0d,%0d got %h",
+                                translucent, reverse_xy, negative_face, x, y, pixels[y][x]);
+    endtask
+
     task automatic check_translucent_fog();
         // The zeroed fog table leaves half-alpha green for the blend.
         list_init = 1;
@@ -391,24 +462,118 @@ module fes_holly_texture_tb;
             else $fatal(1,"untextured table fog blend produced %h",pixels[1][1]);
     endtask
 
-    task automatic check_one_src_alpha();
-        // Lay down green, then add red while scaling the destination by
-        // source alpha. The two factors must not be interchanged.
+    task automatic check_zero_one(input bit presorted, disable_write);
+        // Green at 0.25, a smaller ZERO/ONE triangle at 1, blue at 0.5.
+        // Presorted lists must keep green under the depth-only triangle.
+        // Autosort draws blue first and the final blend must preserve it.
+        scene_ram['hc00][29] = presorted;
+        list_init = 1;
+        @(negedge clk);
+        list_init = 0;
+        for (int layer = 0; layer < 3; layer++) begin
+            logic [31:0] z, size, color;
+            z = layer == 0 ? 32'h3e800000 : layer == 1 ? 32'h3f800000 : 32'h3f000000;
+            size = layer == 1 ? 32'h40800000 : 32'h41000000;
+            color = layer == 0 ? 32'hff00ff00 : 32'hff0000ff;
+            if (layer == 1)
+                packet('{32'h828c0012, disable_write ? 32'hcc800000 : 32'hc8800000, 32'h0411a4d2, 0, 0, 0, 0, 0});
+            else
+                packet('{32'h828c0002, 32'hc8000000, 32'h94900000, 0, 0, 0, 0, 0});
+            for (int j = 0; j < 3; j++) begin
+                logic [31:0] pcw, x, y;
+                pcw = j == 2 ? 32'hf0000000 : 32'he0000000;
+                x = j == 1 ? size : 0;
+                y = j == 2 ? size : 0;
+                if (layer == 1)
+                    packet('{pcw, x, y, z, j == 0 ? 32'h3f000000 : 32'h3f800000, 32'h3f800000, 0, 0});
+                else
+                    packet('{pcw, x, y, z, 0, 0, color, 0});
+            end
+        end
+        packet('{default:0});
+        render_frame();
+        assert (pixels[1][1] == (presorted && !disable_write ? 16'h07e0 : 16'h001f) && pixels[1][4] == 16'h001f)
+            else $fatal(1,"ZERO/ONE presort=%b inside=%h outside=%h", presorted, pixels[1][1], pixels[1][4]);
+        scene_ram['hc00][29] = 0;
+    endtask
+
+    task automatic check_untextured_blend(input logic [31:0] tsp, input logic [15:0] expected_pixel);
+        // ONE/SRCALPHA uses half alpha. The other modes must ignore
+        // varying Gouraud alpha, even on a vertex with zero alpha.
         list_init = 1;
         @(negedge clk);
         list_init = 0;
         for (int layer = 0; layer < 2; layer++) begin
             logic [31:0] color;
-            color = layer == 0 ? 32'hff00ff00 : 32'h80400000;
-            packet('{32'h828c0002, 32'hc8000000, layer == 0 ? 32'h94900000 : 32'h30580440, 0, 0, 0, 0, 0});
+            color = layer == 0 ? 32'hff20ff80 : 32'h804080ff;
+            packet('{32'h828c0002, 32'hc0800000, layer == 0 ? 32'h94900000 : tsp, 0, 0, 0, 0, 0});
+            if (layer == 1 && tsp[31:24] != 8'h30) color[31:24] = 0;
             packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, color, 0});
+            if (layer == 1 && tsp[31:24] != 8'h30) color[31:24] = 8'hff;
             packet('{32'he0000000, 32'h41000000, 0, 32'h3f800000, 0, 0, color, 0});
             packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 0, color, 0});
         end
         packet('{default:0});
         render_frame();
-        assert (pixels[1][1] == 16'h43e0 && pixels[31][31] == 0)
-            else $fatal(1,"ONE/SRCALPHA produced %h",pixels[1][1]);
+        assert (pixels[1][1] == expected_pixel && pixels[31][31] == 0)
+            else $fatal(1,"TSP %h produced %h expected %h",tsp,pixels[1][1],expected_pixel);
+    endtask
+
+    task automatic check_sprite_layers();
+        // UV_16 is ignored on untextured quads. An opaque blue sprite,
+        // a half-alpha red overlay, then a red texture multiplied by
+        // the destination on the left. The right edge keeps the blend.
+        list_init = 1;
+        texture_invalidate = 1;
+        format_test = 0;
+        uniform_texel = 1;
+        format_texel = 16'hff00;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        for (int layer=0; layer<3; layer++) begin
+            logic [31:0] width, z;
+            width = layer == 2 ? 32'h40800000 : 32'h41000000;
+            z = layer == 0 ? 32'h3e800000 : layer == 1 ? 32'h3f000000 : 32'h3f800000;
+            if (layer==2)
+                packet('{32'ha28c0009,32'h86400000,32'h089180f6,32'h10000020,32'hffffffff,0,0,0});
+            else
+                packet('{layer==0 ? 32'ha08c0001 : 32'ha28c0001,32'h80400000,32'h9491a4c0,0,
+                         layer==0 ? 32'hff0000ff : 32'h80ff0000,0,0,0});
+            packet('{32'hf0000000,0,0,z,width,0,z,width});
+            packet('{32'h41000000,z,0,32'h41000000,0,0,0,0});
+            if (layer==0) packet('{default:0});
+        end
+        packet('{default:0});
+        render_frame();
+        uniform_texel = 0;
+        assert (pixels[1][1] == 16'h7800 && pixels[1][6] == 16'h780f)
+            else $fatal(1,"sprite layers %h %h", pixels[1][1],pixels[1][6]);
+    endtask
+
+    task automatic check_vertex_fog();
+        // Use the vertex fog register, not table fog. The saturated red
+        // texture becomes green, then blends with its original alpha.
+        reg_write('h2f, '1);
+        reg_write('h30, 0);
+        reg_write('h2d, 32'h0000ff00);
+        list_init = 1;
+        texture_invalidate = 1;
+        format_test = 0;
+        uniform_texel = 1;
+        format_texel = 16'h8f00;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        packet('{32'h828c000e,32'h83800000,32'h947024c0,32'h10000020,0,0,0,0});
+        for (int i=0; i<3; i++)
+            packet('{i == 2 ? 32'hf0000000 : 32'he0000000,
+                     i == 1 ? 32'h41000000 : 0, i == 2 ? 32'h41000000 : 0,
+                     32'h3f800000,0,0,32'hffffffff,32'hff000000});
+        packet('{default:0});
+        render_frame();
+        uniform_texel = 0;
+        assert (pixels[1][1] == 16'h0420) else $fatal(1,"vertex fog %h",pixels[1][1]);
     endtask
 
     task automatic check_punch_through(input logic [31:0] tsp);
@@ -605,6 +770,8 @@ module fes_holly_texture_tb;
             check_direct_format(layout_index[0], 0, 16'h7fff, 16'hffff, 1);
             check_direct_format(layout_index[0], 2, 16'hacf3, 16'h8544);
         end
+        check_video_pitch(1);
+        check_video_pitch(0);
         check_split_intensity_and_additive();
         check_mirrored_uv_range();
         check_visibility(0);
@@ -621,6 +788,10 @@ module fes_holly_texture_tb;
         check_shading(0, 0, 32'h94880048, 16'hf800);
         check_shading(0, 0, 32'h24080048, 16'hf800);
         check_shading(0, 0, 32'h949000c8, 16'h0000);
+        // MODULATE_ALPHA with UseAlpha clear ignores zero vertex alpha.
+        // SRCALPHA still uses half texture alpha, while ONE/ONE does not.
+        check_shading(0, 0, 32'h948020c8, 16'h8000);
+        check_shading(0, 0, 32'h248020c8, 16'h7800, 0, 32'h0080ffff);
         // DECAL ignores vertex RGB. DECAL_ALPHA mixes red and blue
         // with texture alpha 136, producing red 135 and blue 119. With
         // UseAlpha enabled, vertex alpha then scales the whole result.
@@ -635,7 +806,17 @@ module fes_holly_texture_tb;
         check_shading(0, 0, 32'h94902088, 16'h4007, 0, 32'h800000ff);
         check_shading(0, 0, 32'h94882088, 16'hf800, 0, 32'h000000ff);
         check_translucent_fog();
-        check_one_src_alpha();
+        check_zero_one(0, 0);
+        check_zero_one(1, 0);
+        checking_layers = 1;
+        check_zero_one(1, 1);
+        check_untextured_blend(32'h009020c1, 16'h0000); // ZERO/ZERO
+        check_sprite_layers();
+        check_vertex_fog();
+        checking_layers = 0;
+        check_untextured_blend(32'h30580440, 16'h57ff); // ONE/SRCALPHA
+        check_untextured_blend(32'h24918440, 16'h67ff); // ONE/ONE
+        check_untextured_blend(32'h0c918440, 16'h1be0); // ZERO/INVSRCCOLOR
         check_punch_through(32'h949000c8);
         check_punch_through(32'h94000048);
 
@@ -644,6 +825,8 @@ module fes_holly_texture_tb;
         configure_scene(1);
         reg_write('h2f, '1);
         reg_write('h30, 0);
+        for (int mode = 0; mode < 8; mode++)
+            check_untextured_cull(mode[2], mode[1], mode[0]);
         check_shading(0, 0, 32'h94a00048, 16'h8000);
         start = 1;
         @(negedge clk);
@@ -662,8 +845,11 @@ module fes_holly_texture_tb;
         $finish;
     end
 
-    initial begin
-        repeat (200000) @(posedge clk);
-        $fatal(1, "textured frame timed out");
+    // Give the four layer and fog frames their own budget while
+    // retaining the original bound for the rest of the sequence.
+    always @(posedge clk) begin
+        if (checking_layers) layer_cycles <= layer_cycles + 1;
+        if (layer_cycles >= 20000) $fatal(1, "layer checks timed out");
+        if (cycles - layer_cycles >= 200000) $fatal(1, "textured frame timed out");
     end
 endmodule

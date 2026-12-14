@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/hidkeys"
-	"github.com/DeanoC/FogCast/internal/kitlease"
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/internal/hidkeys"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 type v2BackendFixture struct {
@@ -334,16 +334,16 @@ func TestDelegatedV2RejectsTransitionQueuedDuringHIDWait(t *testing.T) {
 	}
 	hid := f.c.ports.hid
 	hid.mu.Lock()
+	locked := make(chan struct{})
+	var lockedOnce sync.Once
+	f.c.onLocalLifecycleLocked = func() { lockedOnce.Do(func() { close(locked) }) }
 	done := make(chan error, 1)
 	go func() { done <- backend.Edge(context.Background(), w, &localhid.Delta{Usage: 4, Down: true}) }()
-	deadline := time.Now().Add(time.Second)
-	for f.c.lifecycle.TryLock() {
-		f.c.lifecycle.Unlock()
-		if time.Now().After(deadline) {
-			hid.mu.Unlock()
-			t.Fatal("edge did not take lifecycle")
-		}
-		time.Sleep(time.Millisecond)
+	select {
+	case <-locked:
+	case err = <-done:
+		hid.mu.Unlock()
+		t.Fatalf("edge returned before taking lifecycle: %v", err)
 	}
 	transition := f.c.beginLifecycleTransition()
 	hid.mu.Unlock()

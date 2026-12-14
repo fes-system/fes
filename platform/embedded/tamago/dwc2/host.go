@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
-	"github.com/DeanoC/fes/platform/embedded/tamago/usb"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
 )
 
 // Register identities were checked against Linux v6.12 drivers/usb/dwc2/hw.h.

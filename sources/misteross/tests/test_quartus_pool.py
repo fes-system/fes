@@ -3,6 +3,7 @@ import contextlib
 import errno
 import fcntl
 import io
+import json
 import os
 from pathlib import Path
 import stat
@@ -188,11 +189,14 @@ class AdmissionBudgetTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
+        self.slot = self.root / "pro-next"
+        self.slot.touch()
         self.pool = qt.QuartusPool(
             slots={"pro": ("/fake/pro-1", "/fake/pro-2"), "lite": ("/fake/lite-1",)},
-            peaks={"pro": 26, "lite": 6}, ram_gib=62, reserve_gib=24, hostname="powerboat")
+            peaks={"pro": 26, "lite": 6}, ram_gib=62, reserve_gib=20, hostname="powerboat")
 
-    def attempt(self, *, available_gib: int, job_peaks_gib: dict[int, int], rss_gib: dict[int, int]):
+    def attempt(self, *, available_gib: int, job_peaks_gib: dict[int, int], rss_gib: dict[int, int],
+                command=None):
         """Run real admit() against fake meminfo and fake held-job observations."""
         stderr = io.StringIO()
         ticks = iter((0.0, 0.0, 2.0))
@@ -211,7 +215,7 @@ class AdmissionBudgetTests(unittest.TestCase):
                 mock.patch.object(quartus_jobs.time, "monotonic", side_effect=lambda: next(ticks)), \
                 mock.patch.object(quartus_jobs.time, "sleep"), \
                 contextlib.redirect_stderr(stderr):
-            admitted = quartus_jobs.admit("pro", "/fake/pro-next", deadline=1.0)
+            admitted = quartus_jobs.admit("pro", str(self.slot), deadline=1.0, command=command)
         return admitted, stderr.getvalue()
 
     def test_powerboat_two_pro_jobs_preserve_reserve_while_first_is_still_growing(self):
@@ -222,9 +226,9 @@ class AdmissionBudgetTests(unittest.TestCase):
         self.assertFalse(admitted)
         self.assertIn("62.0 GiB available", message)
         self.assertIn("26.0 GiB reserved by running jobs", message)
-        self.assertIn("24 GiB host reserve", message)
+        self.assertIn("20 GiB host reserve", message)
         self.assertIn("26 GiB needed", message)
-        self.assertIn("committed peaks would be 52 GiB, above the 38 GiB pool cap", message)
+        self.assertIn("committed peaks would be 52 GiB, above the 42 GiB pool cap", message)
 
     def test_powerboat_pool_cap_blocks_second_pro_even_when_first_reached_peak(self):
         # With the first job at peak, live memory alone would allow another
@@ -233,13 +237,91 @@ class AdmissionBudgetTests(unittest.TestCase):
 
         self.assertFalse(admitted)
         self.assertIn("0.0 GiB reserved by running jobs", message)
-        self.assertIn("committed peaks would be 52 GiB, above the 38 GiB pool cap", message)
+        self.assertIn("committed peaks would be 52 GiB, above the 42 GiB pool cap", message)
 
     def test_powerboat_admits_one_pro_job_at_the_reserve_boundary(self):
-        admitted, message = self.attempt(available_gib=50, job_peaks_gib={}, rss_gib={})
+        admitted, message = self.attempt(available_gib=46, job_peaks_gib={}, rss_gib={})
 
         self.assertTrue(admitted)
         self.assertEqual(message, "")
+
+    def test_small_probe_fits_alongside_full_pro_fit(self):
+        admitted, message = self.attempt(
+            available_gib=62, job_peaks_gib={101: 26}, rss_gib={101: 26},
+            command=["quartus_sh", "--version"])
+
+        self.assertTrue(admitted, message)
+        metadata = json.loads(quartus_jobs._holder_metadata_path(str(self.slot)).read_text())
+        self.assertEqual(metadata["class"], "identity-probe")
+        self.assertEqual(metadata["reserved_peak_gib"], 1)
+
+    def test_unknown_command_cannot_claim_identity_probe_reservation(self):
+        admitted, message = self.attempt(
+            available_gib=62, job_peaks_gib={101: 26}, rss_gib={101: 26},
+            command=["sh", "-c", "quartus_sh --version"])
+
+        self.assertFalse(admitted)
+        self.assertIn("26 GiB needed", message)
+
+    def test_peak_growth_promotes_small_holder_to_full_peak(self):
+        workload = quartus_jobs.quartus_workloads.classify(["quartus_sh", "--version"], "pro", 26)
+        slot = self.root / "growth.lock"
+        slot.touch()
+        with mock.patch.object(quartus_jobs, "_start_time", return_value="owned-start"), \
+                mock.patch.object(quartus_jobs.quartus_tools, "peak_rss_gib", return_value=26):
+            quartus_jobs._write_holder_metadata(str(slot), "pro", workload)
+            quartus_jobs._update_holder_growth(str(slot), "pro", workload, 2 * self.GIB_KIB)
+
+        metadata = json.loads(quartus_jobs._holder_metadata_path(str(slot)).read_text())
+        self.assertEqual((metadata["class"], metadata["reserved_peak_gib"]), ("observed-growth", 2))
+        self.assertEqual(metadata["evidence"]["kind"], "observed-peak-growth")
+
+    def test_stale_and_old_format_holder_metadata_use_full_peak(self):
+        slot = self.root / "stale.lock"
+        slot.touch()
+        path = quartus_jobs._holder_metadata_path(str(slot))
+        path.write_text(json.dumps({"pid": 42, "start_time": "old", "reserved_peak_gib": 1}))
+        with mock.patch.object(quartus_jobs, "_start_time", return_value="new"):
+            peak = quartus_jobs._holder_peak_gib(str(slot), 42, "pro", 26)
+        self.assertEqual(peak, 26)
+
+    def test_worker_and_dispatch_probe_read_new_metadata_and_conservatively_read_old_format(self):
+        slot = self.root / "probe.lock"
+        slot.touch()
+        holder = subprocess.Popen(["flock", str(slot), "sleep", "20"])
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.terminate)
+        deadline = time.monotonic() + 10
+        while not qt.flock_holders(str(slot)) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertIn(holder.pid, qt.flock_holders(str(slot)))
+        path = quartus_jobs._holder_metadata_path(str(slot))
+        config = {"slots": [str(slot)], "peaks": {str(slot): {"edition": "pro", "full_peak_gib": 26}},
+                  "waiters": str(self.root / "waiters"), "pool_cap_kib": 42 * self.GIB_KIB}
+        command = [sys.executable, "-c", quartus_jobs.PROBE, json.dumps(config)]
+
+        old_format = {"pid": holder.pid, "start_time": quartus_jobs._start_time(holder.pid),
+                      "reserved_peak_gib": 1}
+        path.write_text(json.dumps(old_format))
+        old_probe = json.loads(subprocess.check_output(command, text=True))
+        self.assertEqual(quartus_jobs._holder_peak_gib(str(slot), holder.pid, "pro", 26), 26)
+        self.assertEqual(old_probe["committed_kib"], 26 * self.GIB_KIB)
+
+        current = {"schema_version": 1, "pid": holder.pid,
+                   "start_time": quartus_jobs._start_time(holder.pid), "edition": "pro",
+                   "class": "identity-probe", "reserved_peak_gib": 1,
+                   "evidence": {"kind": "recorded-rss-measurement"}}
+        path.write_text(json.dumps(current))
+        new_probe = json.loads(subprocess.check_output(command, text=True))
+        self.assertEqual(quartus_jobs._holder_peak_gib(str(slot), holder.pid, "pro", 26), 1)
+        self.assertEqual(new_probe["committed_kib"], self.GIB_KIB)
+
+        # A syntactically current record still cannot claim a reduced full class.
+        forged_full = {**current, "class": "full-pro"}
+        path.write_text(json.dumps(forged_full))
+        forged_probe = json.loads(subprocess.check_output(command, text=True))
+        self.assertEqual(quartus_jobs._holder_peak_gib(str(slot), holder.pid, "pro", 26), 26)
+        self.assertEqual(forged_probe["committed_kib"], 26 * self.GIB_KIB)
 
 
 def _slot_file(path: Path, text: str = "old checkout lock\n") -> Path:

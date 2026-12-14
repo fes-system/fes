@@ -6,7 +6,7 @@ package theme
 import (
 	"strings"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 const (
@@ -14,6 +14,7 @@ const (
 	NamePaper   = "paper"
 	NameArcade  = "arcade"
 	NameNight   = "night"
+	NameRetro   = "retro"
 )
 
 // Theme is one complete (or partial) look. Zero-alpha colours and non-positive
@@ -42,6 +43,14 @@ type Theme struct {
 	OnAccent          gfx.Color
 	CoverFrame        gfx.Color
 	CoverFrameWidth   int
+	// BackgroundEnd is where a room's background gradient ends; zero
+	// alpha means a flat Background. BevelLight and BevelDark edge raised
+	// panels (zero alpha inherits Raised and Divider). HighlightEnd is the
+	// far end of the selection bar (zero alpha: a flat Highlight).
+	BackgroundEnd gfx.Color
+	BevelLight    gfx.Color
+	BevelDark     gfx.Color
+	HighlightEnd  gfx.Color
 	// Vignette is the edge-darken colour. VignetteA is peak alpha at the
 	// outer stage edge (0 disables). Zero-alpha Vignette inherits Default.
 	Vignette  gfx.Color
@@ -87,6 +96,11 @@ type Theme struct {
 	BodyBold    bool
 	CaptionBold bool
 	StatusBold  bool
+	// TitleFace and BodyFace name the UI faces (regular, bold, pixel,
+	// terminal) for the title and header roles and for the body, caption
+	// and status roles. Empty keeps the *_bold choice.
+	TitleFace string
+	BodyFace  string
 
 	titleBoldSet   bool
 	headerBoldSet  bool
@@ -97,6 +111,10 @@ type Theme struct {
 	audioChromeSet bool
 
 	Systems map[string]gfx.Color
+	// Classes are the accent colours of the core classes (computers,
+	// consoles, handhelds, arcade, utilities) on system marks and
+	// generated box art.
+	Classes map[string]gfx.Color
 }
 
 // Default is today's kit cover-grid look. SofaBackground and AttractBackground
@@ -300,6 +318,55 @@ func Paper() Theme {
 	return t
 }
 
+// Retro is the late-90s front-end look: a dithered navy-to-indigo field,
+// grey bevelled panels, white and pale-cyan text, a yellow-to-orange
+// selection bar and the pixel faces, sized for a 2× pixel grid.
+func Retro() Theme {
+	t := Default()
+	t.Name = NameRetro
+	t.Background = gfx.RGB(16, 20, 64)
+	t.BackgroundEnd = gfx.RGB(40, 24, 96)
+	t.SofaBackground = gfx.RGB(16, 20, 64)
+	t.AttractBackground = gfx.RGB(8, 8, 16)
+	t.Highlight = gfx.RGB(255, 214, 64)
+	t.HighlightEnd = gfx.RGB(255, 140, 32)
+	t.Flash = gfx.RGB(240, 240, 250)
+	t.LabelBar = gfx.RGB(8, 8, 16)
+	t.Label = gfx.RGB(240, 240, 250)
+	t.Status = gfx.RGB(240, 240, 250)
+	t.Header = gfx.RGB(240, 240, 250)
+	t.HeaderBar = gfx.RGB(8, 8, 16)
+	t.FooterBar = gfx.RGB(8, 8, 16)
+	t.Surface = gfx.RGB(150, 150, 166)
+	t.Raised = gfx.RGB(150, 150, 166)
+	t.BevelLight = gfx.RGB(214, 214, 226)
+	t.BevelDark = gfx.RGB(70, 70, 90)
+	t.Text = gfx.RGB(240, 240, 250)
+	t.Secondary = gfx.RGB(150, 220, 255)
+	t.Divider = gfx.RGB(150, 220, 255)
+	t.Accent = gfx.RGB(255, 214, 64)
+	t.OnAccent = gfx.RGB(8, 8, 16)
+	t.Bezel = gfx.RGB(150, 220, 255)
+	t.Transition = "wipe"
+	t.TitleSize = 16
+	t.BodySize = 16
+	t.CaptionSize = 16
+	t.StatusSize = 16
+	t.TitleFace = gfx.WeightPixel.String()
+	t.BodyFace = gfx.WeightTerminal.String()
+	return t
+}
+
+func defaultClasses() map[string]gfx.Color {
+	return map[string]gfx.Color{
+		"computers": gfx.RGB(32, 160, 160),
+		"consoles":  gfx.RGB(208, 56, 56),
+		"handhelds": gfx.RGB(64, 176, 80),
+		"arcade":    gfx.RGB(200, 64, 200),
+		"utilities": gfx.RGB(150, 150, 166),
+	}
+}
+
 func defaultSystems() map[string]gfx.Color {
 	return map[string]gfx.Color{
 		"pong":      gfx.RGB(196, 148, 36),
@@ -322,6 +389,8 @@ func Builtin(name string) (Theme, bool) {
 		return Arcade(), true
 	case NameNight, PackSofaDim, "sofa", "sofadim":
 		return Night(), true
+	case NameRetro:
+		return Retro(), true
 	default:
 		return Theme{}, false
 	}
@@ -440,8 +509,30 @@ func (t Theme) Complete() Theme {
 		t.AudioChrome = d.AudioChrome
 		t.audioChromeSet = true
 	}
+	t.BevelLight = completeColor(t.BevelLight, t.Raised)
+	t.BevelDark = completeColor(t.BevelDark, t.Divider)
+	t.TitleFace = completeFace(t.TitleFace)
+	t.BodyFace = completeFace(t.BodyFace)
 	t.Systems = mergeSystems(d.Systems, t.Systems)
+	t.Classes = mergeSystems(defaultClasses(), t.Classes)
 	return t
+}
+
+// completeFace keeps a known face name and drops anything else.
+func completeFace(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if _, ok := gfx.ParseWeight(name); ok {
+		return name
+	}
+	return ""
+}
+
+// face is the named face, or the *_bold choice when none is named.
+func face(name string, bold bool) gfx.Weight {
+	if w, ok := gfx.ParseWeight(name); ok && name != "" {
+		return w
+	}
+	return faceWeight(bold)
 }
 
 // TitlePx is the header UI-face size. An explicit title_px wins; otherwise
@@ -498,32 +589,32 @@ func faceWeight(bold bool) gfx.Weight {
 // attract title). Built-ins use Bold.
 func (t Theme) TitleWeight() gfx.Weight {
 	t = t.Complete()
-	return faceWeight(t.TitleBold)
+	return face(t.TitleFace, t.TitleBold)
 }
 
 // HeaderWeight is the UI-face weight for chrome headers. It follows
 // TitleWeight when header_bold is omitted.
 func (t Theme) HeaderWeight() gfx.Weight {
 	t = t.Complete()
-	return faceWeight(t.HeaderBold)
+	return face(t.TitleFace, t.HeaderBold)
 }
 
 // BodyWeight is the UI-face weight for tile names and detail meta.
 func (t Theme) BodyWeight() gfx.Weight {
 	t = t.Complete()
-	return faceWeight(t.BodyBold)
+	return face(t.BodyFace, t.BodyBold)
 }
 
 // CaptionWeight is the UI-face weight for placeholder lettermarks.
 func (t Theme) CaptionWeight() gfx.Weight {
 	t = t.Complete()
-	return faceWeight(t.CaptionBold)
+	return face(t.BodyFace, t.CaptionBold)
 }
 
 // StatusWeight is the UI-face weight for footer chrome.
 func (t Theme) StatusWeight() gfx.Weight {
 	t = t.Complete()
-	return faceWeight(t.StatusBold)
+	return face(t.BodyFace, t.StatusBold)
 }
 
 // SystemColor is the solid-tile fallback for a catalog system id.
@@ -587,14 +678,24 @@ func (t Theme) Equal(o Theme) bool {
 		t.BodyBold != o.BodyBold ||
 		t.CaptionBold != o.CaptionBold ||
 		t.StatusBold != o.StatusBold ||
+		t.TitleFace != o.TitleFace ||
+		t.BodyFace != o.BodyFace ||
+		t.BackgroundEnd != o.BackgroundEnd ||
+		t.BevelLight != o.BevelLight ||
+		t.BevelDark != o.BevelDark ||
+		t.HighlightEnd != o.HighlightEnd ||
 		t.AudioChrome != o.AudioChrome {
 		return false
 	}
-	if len(t.Systems) != len(o.Systems) {
+	return sameColors(t.Systems, o.Systems) && sameColors(t.Classes, o.Classes)
+}
+
+func sameColors(a, b map[string]gfx.Color) bool {
+	if len(a) != len(b) {
 		return false
 	}
-	for k, v := range t.Systems {
-		if o.Systems[k] != v {
+	for k, v := range a {
+		if b[k] != v {
 			return false
 		}
 	}

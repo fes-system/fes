@@ -798,11 +798,13 @@ proc set_instance_parameter_value {instance name value} {
 
     def test_interconnect_requires_generated_standalone_raster_selection(self):
         helper = B.load(B.HERE / "interconnect_sim.py", "scanout_interconnect_endpoint_tests")
-        selected = "fes_de25_scanout #(\n .BUILD_ID(BUILD_ID),\n .EXTERNAL_RASTER(0)\n) fes_scanout (\n);"
+        selected = "fes_de25_scanout #(\n .BUILD_ID(BUILD_ID),\n .EXTERNAL_RASTER(0),\n .COMPLETE_FRAME_ACK(0)\n) fes_scanout (\n);"
         helper.guard_endpoint_wrapper(selected)
         for changed in (selected.replace("EXTERNAL_RASTER(0)", "EXTERNAL_RASTER(1)"),
                         selected.replace(",\n .EXTERNAL_RASTER(0)", ""),
-                        selected.replace(".EXTERNAL_RASTER(0)", ".EXTERNAL_RASTER(0), .MAX_BURST_BEATS(16)"),
+                        selected.replace("COMPLETE_FRAME_ACK(0)", "COMPLETE_FRAME_ACK(1)"),
+                        selected.replace(",\n .COMPLETE_FRAME_ACK(0)", ""),
+                        selected.replace(".COMPLETE_FRAME_ACK(0)", ".COMPLETE_FRAME_ACK(0), .MAX_BURST_BEATS(16)"),
                         selected + "\n" + selected):
             with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, "endpoint wrapper"):
                 helper.guard_endpoint_wrapper(changed)
@@ -818,31 +820,102 @@ proc set_instance_parameter_value {instance name value} {
         # Small elaboration-format fixture: this tests refusal of stale or
         # different generated storage, not actual vendor generation evidence.
         def fixture(command_width=186, response_depth=512):
-            root = ET.Element("verilator_xml")
             shapes = (("fes_ctrl_cdc", "cmd", 47, 4), ("fes_ctrl_cdc", "rsp", 35, 4),
                       ("fes_mem_cdc", "cmd", command_width, 4), ("fes_mem_cdc", "rsp", 131, response_depth),
                       (None, None, 8, 4))
+            modules = [{"name": helper.TOP, "origName": helper.TOP, "topLevel": True, "addr": "(TOP)", "stmtsp": []}]
+            by_name = {helper.TOP: modules[0]}
             for index, (bridge, role, width, depth) in enumerate(shapes):
-                name = "ram_" + str(index)
-                module = ET.SubElement(root, "module", {"name": name, "origName": "altera_syncram"})
+                mod_name = "ram_" + str(index)
+                addr = f"(R{index})"
                 hierarchy = (f"{helper.TOP}.periph.{bridge}.{bridge}.{role}_fifo."
                              f"my_altera_avalon_dc_fifo_{role}_fifo.altera_syncram_component" if bridge
                              else helper.TOP + ".ram_contract_test")
-                ET.SubElement(root, "cell", {"submodname": name, "hier": hierarchy})
+                parts = hierarchy.split(".")[1:]
+                parent = helper.TOP
+                for step in parts[:-1]:
+                    child_name = f"{parent}_{step}"
+                    if child_name not in by_name:
+                        child_addr = f"(M_{child_name})"
+                        node = {"name": child_name, "origName": child_name, "addr": child_addr, "stmtsp": []}
+                        modules.append(node)
+                        by_name[child_name] = node
+                        by_name[parent]["stmtsp"].append({"type": "CELL", "name": step, "modp": child_addr, "modName": child_name})
+                    parent = child_name
+                by_name[parent]["stmtsp"].append({"type": "CELL", "name": parts[-1], "modp": addr, "modName": mod_name})
                 values = fixed | {"width_a": width, "width_b": width, "widthad_a": depth.bit_length() - 1,
                                   "widthad_b": depth.bit_length() - 1, "numwords_a": depth, "numwords_b": depth}
+                stmts = []
                 for key, value in values.items():
                     encoded = value.encode() if isinstance(value, str) else value.to_bytes(4, "big")
-                    variable = ET.SubElement(module, "var", {"name": key, "param": "true"})
-                    ET.SubElement(variable, "const", {"name": f"{len(encoded) * 8}'h{encoded.hex()}"})
-            path = self.root / "elaboration.xml"
-            ET.ElementTree(root).write(path)
+                    stmts.append({"type": "VAR", "name": key, "isParam": True,
+                                  "valuep": [{"type": "CONST", "name": f"{len(encoded) * 8}'h{encoded.hex()}"}]})
+                modules.append({"name": mod_name, "origName": "altera_syncram", "addr": addr, "stmtsp": stmts})
+            path = self.root / "elaboration.json"
+            path.write_text(json.dumps({"modulesp": modules}))
             return path
         checked = helper.guard_elaborated_ram(fixture())
         self.assertEqual(len(checked), 5)
         for width, depth in ((184, 512), (186, 256), (184, 256), (186, 1024)):
             with self.subTest(width=width, depth=depth), self.assertRaisesRegex(ValueError, "RAM parameters differ"):
                 helper.guard_elaborated_ram(fixture(width, depth))
+
+    def test_minimal_scanout_removes_cdc_bridges_and_connects_directly(self):
+        min_sources = B.capture(None, minimal_scanout=True)
+        min_sources.update(self.fixture.sources)
+        with mock.patch.object(B, "capture", return_value=min_sources):
+            output, _, hps, _ = B.prepare(
+                self.fixture.archive, self.root / "prepared-min", None,
+                hps_first=True, linux_dma=False, minimal_scanout=True)
+        project = output / "combined/hps/project"
+        script = (project / "integrate-mailbox.tcl").read_text()
+        self.assertIn("add_instance fes_scanout fes_de25_min_scanout 1.0", script)
+        self.assertIn("add_connection periph_clk.out_clk fes_scanout.clk_sys", script)
+        self.assertIn("add_connection fes_pixel_clk.out_clk fes_scanout.pixel_clk", script)
+        self.assertIn("add_connection fes_scanout_guard.avm fes_scanout.avs", script)
+        self.assertIn("set_interface_property fes_scanout_mem EXPORT_OF fes_scanout.avm", script)
+        self.assertNotIn("add_instance fes_ctrl_cdc", script)
+        self.assertNotIn("add_instance fes_mem_cdc", script)
+        sdc = (project / "fes_mailbox/clocks.sdc").read_text()
+        self.assertNotIn("clock_fault_meta", sdc)
+        self.assertIn("wr_gray_sys", sdc)
+        self.assertIn("_min_scanout_logical_regs", sdc)
+        self.assertIn("~DUPLICATE[0-9]*$", sdc)
+        inputs = json.loads((project.parent / "inputs.json").read_text())
+        self.assertTrue(inputs["scanout"]["minimal_scanout"])
+        for name, value in inputs["scanout"]["source_sha256"].items():
+            self.assertEqual(hps.digest(project / "fes_mailbox" / name), value)
+
+    def test_canonical_minimal_scanout_reset_timing_verifies_six_files(self):
+        min_sources = B.capture(None, minimal_scanout=True)
+        min_sources.update(self.fixture.sources)
+        with mock.patch.object(B, "capture", return_value=min_sources):
+            output, _, _, _ = B.prepare(
+                self.fixture.archive, self.root / "prepared-min-canon", None,
+                hps_first=True, linux_dma=False, minimal_scanout=True)
+        directory = output / "combined/hps"
+        inputs = json.loads((directory / "inputs.json").read_text())
+        inputs["f2sdram_master_profile"] = "scanout-only"
+        inputs["scanout"].update(build_identity_scheme="canonical-functional-record-v2",
+                                 reset_timing=B.TIMED_RESET_RELEASE, managed_fabric=B.MANAGED_FABRIC)
+        (directory / "inputs.json").write_text(json.dumps(inputs))
+        vendor = gzip.decompress((B.HERE.parents[2] /
+            "tests/fixtures/de25_reset_controller.sdc.gz").read_bytes())
+        for i in range(6):
+            p = directory / f"project/generated-{i}/altera_reset_controller.sdc"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(vendor)
+        record = B.repair_generated_reset_timing(directory)
+        self.assertEqual(len(record["files"]), 6)
+        self.assertEqual(B.verify_generated_reset_timing(directory), record)
+        sdc = directory / "project/fes_mailbox/clocks.sdc"
+        original_sdc = sdc.read_bytes()
+        try:
+            sdc.write_text(original_sdc.decode() + "\n# clock_fault_meta\n")
+            with self.assertRaisesRegex(ValueError, "SDC"):
+                B.verify_generated_reset_timing(directory)
+        finally:
+            sdc.write_bytes(original_sdc)
 
 
 if __name__ == "__main__": unittest.main()

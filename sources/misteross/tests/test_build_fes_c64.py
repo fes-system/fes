@@ -334,7 +334,7 @@ class BuildFesC64Tests(unittest.TestCase):
                     "rom": {"id": "c64-firmware", "role": "firmware", "source_size": 36864,
                             "file": "rom-map.json", "size": 100, "sha256": "d" * 64}}
         manifest = tomllib.loads(producer._manifest(
-            record, evidence, "https://github.com/DeanoC/fes.git", "e" * 40,
+            record, evidence, "https://github.com/fes-system/fes.git", "e" * 40,
             {"yosys": "y", "nextpnr": "n", "mistral": "m"}).decode())
         self.assertEqual(manifest["format"], 3)
         self.assertEqual(manifest["core"]["id"], "fes.c64")

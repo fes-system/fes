@@ -3,7 +3,7 @@ package tenfoot
 import (
 	"context"
 	"errors"
-	"github.com/DeanoC/FogCast/ui/shared"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 	"image"
 	"io"
 	"time"

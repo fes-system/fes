@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"net/netip"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type nativeCaptureControl interface {

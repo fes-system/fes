@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 type pc386FixtureControl struct{ response Protocol2Response }

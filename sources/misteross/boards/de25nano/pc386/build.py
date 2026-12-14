@@ -72,9 +72,12 @@ I486 = 1
 VBE = 1
 # VBE's 800 x 600 dot clock, a guest rate the DE10 does not have.
 VBE_RATES = {"DOT2": Fraction(40_000_000)}
+# pc386_system's STATUS_RING: the HPS status ring (pc386_status) on port 2. A
+# debugging aid, off by default; set 1 here for a build that
+# scripts/pc386_cpu_status.py can read.
+STATUS_RING = 0
 # The 486DX model: pc386_system's CPU is i486dx/'s, with the 387 on.
 DX_MODEL = "486dx"
-CAPTURE_MODEL = "486sx"
 # The board: its own machine PLL on CLOCK1_50. Each model has its own machine
 # clock (pc386/model_clocks.py: C0 on the one VCO, the model's PLL IP and the
 # reviewed Qsys parent digest its clock generates); model_clock() gives it to
@@ -82,19 +85,22 @@ CAPTURE_MODEL = "486sx"
 # builds). No board SDRAM; a window.
 BOARD_SDRAM = False
 WINDOW = True
-# pc386_system's presenter and pixel-reset synchronizers (pc386_presenter.sv,
-# pc386_machine.sv) carry only async_reg in the Yosys netlist. Name them
-# synchronizers on the board, as the board's own chains name themselves, so
-# Quartus Pro's design assistant sees each chain. Each stage 0 drives only
-# stage 1; pc386-clocks.sdc names the launch into each stage 0.
-ASSIGNMENTS = tuple(("SYNCHRONIZER_IDENTIFICATION", "FORCED_IF_ASYNCHRONOUS", "system|" + name) for name in (
-    "machine_presenter_sequence_sync[*]", "machine_presenter_request_sync[*]",
-    "machine_presenter_loaded_sync[*]", "machine_pixel_reset_sync[*]")) + (
-    # q16 samples the queue mode on a BIU reset, which also clears other
-    # state. Implement q16's hold in its data path, not a physical enable
-    # on the same reset net. This changes mapping, not the RTL or checks.
-    ("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "system|cpu_q16"),
-)
+# q16 samples the queue mode on a BIU reset, which also clears other
+# state. Implement q16's hold in its data path, not a physical enable
+# on the same reset net. This changes mapping, not the RTL or checks.
+ASSIGNMENTS = (("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "system|cpu_q16"),)
+# In fes_i386_x87.sv (`ub_mul <= 64'd1 << sh_pow`), Quartus synthesis maps
+# data bit cpu_x87_sh_pow[5] onto opposite-polarity physical SCLR pins of
+# cpu_x87_mul_p[*] (LNT-30023). Implement that clear in the LUT data path
+# instead of SCLR; this changes mapping, not the RTL or checks.
+DX_ASSIGNMENTS = (("ALLOW_SYNCH_CTRL_USAGE", "OFF", "system|cpu_x87_mul_p[*]"),)
+
+
+def assignments(model=None):
+    """Keep the q16 clock-enable assignment; 486dx also disables SCLR inference on x87 mul_p."""
+    if selected(model) == DX_MODEL:
+        return ASSIGNMENTS + DX_ASSIGNMENTS
+    return ASSIGNMENTS
 # Qsys writes this peripheral subsystem for the component. Reviewed against the
 # Spectrum's (a08edf0b...): no SDRAM conduit; the window's master, control
 # slave and bridge (fes_win_cdc) added; one more reset controller, which
@@ -414,18 +420,17 @@ def selected(model=None):
     return model
 
 
-def capture_parameters(model):
-    if model != CAPTURE_MODEL:
-        return {}
+def capture_parameters(model=None):
+    model = selected(model)
     # Use the exact PLL rational, not the rounded MHz in the Quartus IP.
     pcm = Fraction(48_000) / model_clock(model)["clock"]
     return {"NATIVE_CAPTURE": 1, "CAPTURE_AUDIO_N": pcm.numerator, "CAPTURE_AUDIO_D": pcm.denominator}
 
 
 def machine_parameters(model=None):
-    """Top parameters: guest rates, the 486 identity, VBE, the DX's 387 and the SX capture publisher."""
+    """Top parameters: guest rates, the 486 identity, VBE, native capture, the status ring and the DX's 387."""
     model = selected(model)
-    return {**guest_rates(model), "I486": I486, "VBE": VBE, **capture_parameters(model),
+    return {**guest_rates(model), "I486": I486, "VBE": VBE, **capture_parameters(model), "STATUS_RING": STATUS_RING,
             **({"X87_PRESENT": 1} if model == DX_MODEL else {})}
 
 
@@ -453,21 +458,57 @@ def authenticate_front_end(*, cache_root=None, gpu_router=None):
 
 def record_parameters(root, model=None):
     """A producer record's machine parameters, from the source module at root: guest rates, the
-    linked firmware, the CPU and x87 identity and the presenter re-arm interval."""
+    linked firmware, the CPU and x87 identity and native capture with presenter removed."""
     root, model = Path(root), selected(model)
     parameters = {"front_end": "yosys-seal-netlist", "guest_rates": json.dumps(guest_rates(model), sort_keys=True),
                   "i486": I486, "vbe": VBE,
                   "firmware": json.dumps({**sealer.firmware_digests(root), "rom_hex": sealer.pinned_rom_digest(root)},
                                          sort_keys=True),
-                  "x87_present": False, "signoff_findings_review_policy": "de25-pc386-reviewed-signoff-findings-v1"}
-    derive = load(root / DERIVE.removeprefix(MISTEROSS), "de25_pc386_record_derive")
-    parameters["loaded_rearm_cycles"] = derive.LOADED_REARM_CYCLES
-    if capture := capture_parameters(model):
-        parameters["native_capture"] = json.dumps(capture, sort_keys=True)
+                  "x87_present": False, "presenter_removed": True,
+                  "native_capture": json.dumps(capture_parameters(model), sort_keys=True),
+                  "signoff_findings_review_policy": "de25-pc386-reviewed-signoff-findings-v1"}
     if model == DX_MODEL:
         selected_dx = load(root / dx.BOARD / "derive.py", "de25_pc386_record_i486dx")
         parameters.update(cpu=selected_dx.TOP, x87_present=True, x87_queue_depth=selected_dx.QUEUE_DEPTH)
     return parameters
+
+
+# Where machine_netlist stages its derived sources, relative to the checkout's
+# sources/misteross.
+ELABORATION = "build/de25-pc386/elaboration"
+
+
+def elaborate(root, yosys, staged, sources, *, top, includes, parameters):
+    """Write staged ({name: bytes}) into root/ELABORATION and elaborate top from sources with the seal's
+    Yosys program, run in root; the netlist's bytes.
+
+    Yosys's names follow the paths it is given: a function's result wire carries
+    its file's path (DeanoC/yosys#80) and the module keeps a src attribute. Every
+    path it is given is relative to root, so the checkout's location never
+    reaches the netlist: the same sources elaborate to the same bytes in any
+    checkout, which an RBF reproduction, the envelope fits and a fit seed need.
+    The staging directory is shared within a checkout, so it is held under a lock.
+    """
+    root = Path(root)
+    paths = [*sources, *includes]
+    if any(Path(path).is_absolute() for path in paths):
+        raise ValueError("the elaboration's sources and includes must be relative to the checkout")
+    work = root / ELABORATION
+    work.parent.mkdir(parents=True, exist_ok=True)
+    netlist = f"{ELABORATION}/{top}.v"
+    program = yosys_netlist.program(yosys_netlist.SEAL, top=top, sources=sources, includes=includes,
+                                    parameters=parameters, netlist=netlist)
+    with open(work.parent / "elaboration.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir()
+        for name, data in staged.items():
+            (work / name).write_bytes(data)
+        yosys_netlist.run(yosys, program, cwd=root, program_file=work / "machine.ys", log=work / "yosys.log")
+        log = (work / "yosys.log").read_text(errors="replace")
+        if "implicitly declared" in log:
+            raise ValueError("the seal's Yosys reported implicit declarations (DeanoC/yosys#79)")
+        return (root / netlist).read_bytes()
 
 
 def machine_netlist(sources, derived_files, model=None, cpu=None):
@@ -484,66 +525,61 @@ def machine_netlist(sources, derived_files, model=None, cpu=None):
         raise ValueError("the 486DX, and only it, elaborates the i486DX's CPU")
     sealer.check_rom(root)
     yosys = FRONT_END or authenticate_front_end()
-    # Yosys's auto-generated names follow every path it is given (the derived
-    # sources, the program, the log, the netlist; DeanoC/yosys#80), so it runs
-    # at one fixed path, held under a lock: a revision always elaborates to the
-    # same bytes, which an RBF reproduction and the envelope fits need.
-    work = root / "build/de25-pc386/elaboration"
-    work.parent.mkdir(parents=True, exist_ok=True)
-    with open(work.parent / "elaboration.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        shutil.rmtree(work, ignore_errors=True)
-        work.mkdir()
-        swap = {}
-        by_name = {Path(path).name: path for path in sealer.MACHINE_SOURCES}
-        added = []
-        for name, data in derived_files.items():
-            (work / name).write_bytes(data)
-            if name in by_name:
-                swap[by_name[name]] = str(work / name)
-            else:
-                added.append(str(work / name))
-        if cpu is not None:
-            # The 486DX: its derived CPU (written under fes_i386_cpu.sv's name) and the forks in place of
-            # the integer core's files.
-            (work / Path(dx.CPU_UPSTREAM).name).write_bytes(cpu)
-            replaced = dx.cpu_sources(yosys_netlist.CPU_SOURCES, str(work / Path(dx.CPU_UPSTREAM).name))
-            swap.update({old: new for old, new in zip(yosys_netlist.CPU_SOURCES, replaced) if old != new})
-        drop = {"cores/fes-pc386/rtl/pc386_disk.sv"} if "pc386_de25_ata_paged.sv" in derived_files else set()
-        machine = tuple(swap.get(path, path) for path in sealer.MACHINE_SOURCES if path not in drop) + tuple(added)
-        netlist = work / "pc386_system.v"
-        includes = (*sealer.INCLUDE_DIRS, "boards/de25nano/pc386/generated")
-        program = yosys_netlist.program(yosys_netlist.SEAL, top=sealer.MACHINE_TOP, sources=machine,
-                                        includes=includes, parameters=machine_parameters(model),
-                                        netlist=netlist.as_posix())
-        yosys_netlist.run(yosys.path, program, cwd=root, program_file=work / "machine.ys", log=work / "yosys.log")
-        log = (work / "yosys.log").read_text(errors="replace")
-        if "implicitly declared" in log:
-            raise ValueError("the seal's Yosys reported implicit declarations (DeanoC/yosys#79)")
-        data = netlist.read_bytes()
+    swap = {}
+    by_name = {Path(path).name: path for path in sealer.MACHINE_SOURCES}
+    added = []
+    staged = dict(derived_files)
+    for name in derived_files:
+        if name in by_name:
+            swap[by_name[name]] = f"{ELABORATION}/{name}"
+        else:
+            added.append(f"{ELABORATION}/{name}")
+    if cpu is not None:
+        # The 486DX: its derived CPU (written under fes_i386_cpu.sv's name) and the forks in place of
+        # the integer core's files.
+        staged[Path(dx.CPU_UPSTREAM).name] = cpu
+        replaced = dx.cpu_sources(yosys_netlist.CPU_SOURCES, f"{ELABORATION}/{Path(dx.CPU_UPSTREAM).name}")
+        swap.update({old: new for old, new in zip(yosys_netlist.CPU_SOURCES, replaced) if old != new})
+    drop = {"cores/fes-pc386/rtl/pc386_disk.sv"} if "pc386_de25_ata_paged.sv" in derived_files else set()
+    if "pc386_presenter.sv" not in derived_files:
+        drop |= {"cores/fes-pc386/rtl/pc386_presenter.sv", "cores/fes-pc386/rtl/pc386_snapshot.sv"}
+    machine = tuple(swap.get(path, path) for path in sealer.MACHINE_SOURCES if path not in drop) + tuple(added)
+    data = elaborate(root, yosys.path, staged, machine, top=sealer.MACHINE_TOP,
+                     includes=(*sealer.INCLUDE_DIRS, "boards/de25nano/pc386/generated"),
+                     parameters=machine_parameters(model))
     # As every Agilex 5 fit of this netlist prepares it (fit_i386_device): M20K
     # where the RTL names Cyclone V's M10K, and no bare attribute repeated beside
     # its valued form, which Quartus Pro 26.3 refuses (Error 22074).
     text, renamed = fit.retarget_ram_attribute(data.decode())
     text, duplicates = fit.drop_duplicate_attributes(text)
-    return text.encode(), {"m10k_to_m20k": renamed, "duplicate_attributes_dropped": duplicates}
+    # Function result wires carry a counter that differs between Yosys builds of
+    # the same lock; their rank among the same call site's results does not.
+    text, results = yosys_netlist.canonical_function_results(text)
+    return text.encode(), {"m10k_to_m20k": renamed, "duplicate_attributes_dropped": duplicates,
+                           "function_results_ranked": results}
 
 
-def elaboration(sources, model=None):
+def elaboration(sources, model=None, *, drop_presenter=False):
     """A model's derived machine files (keyed by name, as machine_netlist takes them), the 486DX's derived
     CPU (None for the 486SX) and their records, without running Yosys."""
     model = selected(model)
     derive = board.module(sources, DERIVE, "pc386_selected_derive")
     derived = {}
-    machine, derived["pc386_machine.sv"] = derive.retarget_machine(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_machine.sv"])
-    system, derived["pc386_system.sv"] = derive.retarget_system(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"])
+    machine, derived["pc386_machine.sv"] = derive.retarget_machine(
+        sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_machine.sv"], drop_presenter=drop_presenter)
+    system, derived["pc386_system.sv"] = derive.retarget_system(
+        sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"], drop_presenter=drop_presenter)
     at_core, derived["pc386_at_core.sv"] = derive.retarget_at_core(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_at_core.sv"])
     ata, derived["pc386_ata.sv"] = derive.retarget_ata(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_ata.sv"])
     rtc, derived["pc386_rtc.sv"] = derive.retarget_rtc(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_rtc.sv"])
+    vga, derived["pc386_vga.sv"] = derive.retarget_vga(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_vga.sv"])
+    vga_scanout, derived["pc386_vga_scanout.sv"] = derive.retarget_vga_scanout(
+        sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_vga_scanout.sv"])
     storage, derived["fes_computer_storage.v"] = derive.retarget_storage(
         sources[MISTEROSS + "cores/fes-common/rtl/fes_computer_storage.v"])
     files = {"pc386_machine.sv": machine, "pc386_system.sv": system, "pc386_at_core.sv": at_core,
-             "pc386_ata.sv": ata, "pc386_rtc.sv": rtc, "fes_computer_storage.v": storage,
+             "pc386_ata.sv": ata, "pc386_rtc.sv": rtc, "pc386_vga.sv": vga,
+             "pc386_vga_scanout.sv": vga_scanout, "fes_computer_storage.v": storage,
              "pc386_de25_ata_paged.sv": sources[BOARD + "pc386/pc386_de25_ata_paged.sv"]}
     cpu = None
     if model == DX_MODEL:
@@ -556,9 +592,10 @@ def elaboration(sources, model=None):
         files["pc386_system.sv"], derived["pc386_system_486dx_cpu"] = derive.retarget_system_cpu(system)
         files[DX_READ_CACHE] = sources[BOARD + "pc386/i486dx/" + DX_READ_CACHE]
         cpu, derived[i486dx.CPU_FILE] = i486dx.derive_cpu(sources[MISTEROSS + i486dx.CPU_UPSTREAM])
-    presenter = Path(derive.PRESENTER_UPSTREAM).name
-    files[presenter], derived[presenter] = derive.retarget_presenter_loaded(
-        sources[MISTEROSS + derive.PRESENTER_UPSTREAM])
+    if not drop_presenter:
+        presenter = Path(derive.PRESENTER_UPSTREAM).name
+        files[presenter], derived[presenter] = derive.retarget_presenter_loaded(
+            sources[MISTEROSS + derive.PRESENTER_UPSTREAM])
     return files, cpu, derived
 
 
@@ -570,7 +607,7 @@ def component_files(sources, model=None):
     for name in LOCAL_FILES:
         if name.endswith((".v", ".tcl", ".vh")):
             files[name] = sources[BOARD + "pc386/" + name]
-    machine_files, cpu, derived = elaboration(sources, model)
+    machine_files, cpu, derived = elaboration(sources, model, drop_presenter=True)
     derive = board.module(sources, BOARD + "pc386/derive.py", "pc386_selected_derive")
     guard = "fes_hps_ddr_guard.v"
     files[guard], derived[guard] = derive.retarget_window_guard(

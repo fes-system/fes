@@ -22,8 +22,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 func buildRemoteTestFCore(t *testing.T, coreID string, payload []byte) ([]byte, corepackage.Inspection, string) {

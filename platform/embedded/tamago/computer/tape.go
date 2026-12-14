@@ -7,7 +7,7 @@ import (
 	"hash/crc32"
 	"time"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
 
 // InitialTapeRequest supplies one private source copy and selected identity.

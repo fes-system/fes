@@ -5,8 +5,8 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type DevelopmentController interface {
@@ -66,7 +66,7 @@ func developmentCoreHandler(controller DevelopmentController) http.Handler {
 			writeAPIError(w, statusForError(apiErr.Code), apiErr)
 			return
 		}
-		writeJSON(w, http.StatusOK, status)
+		writeStatus(w, r, status)
 	})
 }
 
@@ -85,7 +85,7 @@ func developmentRebootHandler(controller DevelopmentController) http.Handler {
 			writeAPIError(w, statusForError(apiErr.Code), apiErr)
 			return
 		}
-		writeJSON(w, http.StatusOK, status)
+		writeStatus(w, r, status)
 	})
 }
 
@@ -104,6 +104,6 @@ func developmentRBFHandler(controller DevelopmentController) http.Handler {
 			writeAPIError(w, statusForError(apiErr.Code), apiErr)
 			return
 		}
-		writeJSON(w, http.StatusOK, status)
+		writeStatus(w, r, status)
 	})
 }

@@ -4,9 +4,9 @@ import (
 	"context"
 	"sort"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // ShelfComputer is one host-launched computer Home can offer beside the
@@ -114,7 +114,7 @@ func (s *Service) computerPackage(packageID string, d corepackage.Descriptor) Co
 	}
 	out := ComputerPackage{PackageID: packageID, Media: media}
 	if pcxtWritableFloppyPackage(d) {
-		if boot, ok := s.bundledDisk(pcxtCoreID); ok && boot.Size == protocol.PcxtFloppyBytes {
+		if boot, ok := s.bundledDisk(d.Core.ID); ok && boot.Size == protocol.PcxtFloppyBytes {
 			out.StartDisk = boot.Name
 		}
 	}

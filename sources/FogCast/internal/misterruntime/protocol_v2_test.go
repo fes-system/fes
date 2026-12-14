@@ -13,7 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const fixturePackageID = "b131f98291e946c63d94a4b73f13f7ef9efe1bafda9f96ae1a13a2bff5f2a2f0"
@@ -230,6 +231,43 @@ func TestProtocol2DecoderRejectsClosedShapeAndSemanticViolations(t *testing.T) {
 				t.Fatalf("error = %v", err)
 			}
 		})
+	}
+}
+
+// A package's [source] comes back from the runtime inside its descriptor.
+func TestProtocol2DecoderAcceptsTheDescriptorSource(t *testing.T) {
+	inspection := fixtureLines(t, "protocol-v2.jsonl")[3]
+	if !strings.Contains(inspection, `"toolchain":"synthetic fixture generator 1.0 (test-only)"}}`) {
+		t.Fatal("fixture descriptor no longer ends with its build")
+	}
+	with := func(source string) string {
+		return strings.Replace(inspection, `"toolchain":"synthetic fixture generator 1.0 (test-only)"}}`,
+			`"toolchain":"synthetic fixture generator 1.0 (test-only)"},"source":`+source+`}`, 1)
+	}
+	revision := strings.Repeat("3", 40)
+	port := `{"license":"GPL-2.0-or-later","repository":"https://example.invalid/port","revision":"` + revision +
+		`","upstream_repository":"https://example.invalid/upstream","upstream_revision":"` + strings.Repeat("4", 40) +
+		`","notice":"Source: port\nCopyright"}`
+	native := `{"license":"MIT","repository":"https://example.invalid/core","revision":"` + revision + `","notice":"n"}`
+	for name, line := range map[string]string{"port": with(port), "native": with(native)} {
+		response, err := decodeProtocol2Response([]byte(line))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if response.InspectedPackage == nil || response.InspectedPackage.Descriptor.Source == nil ||
+			response.InspectedPackage.Descriptor.Source.Revision != revision {
+			t.Fatalf("%s: source lost: %#v", name, response.InspectedPackage)
+		}
+	}
+	for name, source := range map[string]string{
+		"extra field":    strings.Replace(native, `"notice":"n"`, `"notice":"n","extra":0`, 1),
+		"missing notice": strings.Replace(native, `,"notice":"n"`, ``, 1),
+		"number licence": strings.Replace(native, `"license":"MIT"`, `"license":1`, 1),
+		"not an object":  `"MIT"`,
+	} {
+		if _, err := decodeProtocol2Response([]byte(with(source))); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
 	}
 }
 
@@ -836,6 +874,91 @@ func TestProtocol2ROMLinkingCapabilityIsTyped(t *testing.T) {
 		malformed := strings.Replace(advertised, `"rom_linking":1`, `"rom_linking":`+bad, 1)
 		if _, err := decodeProtocol2Response([]byte(malformed)); err == nil {
 			t.Fatalf("invalid capability accepted: %s", bad)
+		}
+	}
+}
+
+// A MiSTer port runs behind the DE25 shell; the runtime proves the shell and
+// reports no observed build, as it does for the DE10 MiSTer profiles.
+func misterShellResponse(t *testing.T) Protocol2Response {
+	t.Helper()
+	r := computerResponse(t)
+	active := r.ActivePackage
+	active.Descriptor.Core.ID = "mister.template"
+	active.Descriptor.Core.System = ""
+	active.Descriptor.Target = corepackage.Target{Platform: "de25_nano", Device: "A5EB013BB23BE4SCS", ProgrammingProfile: "de25-mister-shell-v1"}
+	active.Descriptor.ABI = corepackage.Contract{ID: "fes.mister-shell", Major: 1}
+	active.Observed = Protocol2Observed{}
+	active.Descriptor.Interfaces = []corepackage.Interface{
+		{ID: "fes.video.fixed-720p60", Major: 1, Required: true}, {ID: "fes.audio.pcm-s16-stereo-48k", Major: 1, Required: true},
+		{ID: "fes.video.session-display", Major: 1, Required: true}, {ID: "fes.fabric.video.display-plane", Major: 1, Required: true},
+		{ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3, Required: true},
+	}
+	supported := []Protocol2Interface{{ID: "fes.audio.pcm-s16-stereo-48k", Major: 1}, {ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3},
+		{ID: "fes.fabric.video.display-plane", Major: 1}, {ID: "fes.video.fixed-720p60", Major: 1}, {ID: "fes.video.session-display", Major: 1}}
+	r.Capabilities.ABIs = []Protocol2ABI{{ID: "fes.mister-shell", Major: 1, Interfaces: supported}}
+	r.Capabilities.ActiveInterfaces = append([]Protocol2Interface(nil), supported...)
+	r.Capabilities.ProgrammingProfiles = []string{"de25-mister-shell-v1"}
+	r.Capabilities.MediaUnits = nil
+	core := "mister.template"
+	r.Core = &core
+	return r
+}
+
+func TestProtocol2AcceptsAMisterShellPort(t *testing.T) {
+	r := misterShellResponse(t)
+	if !validActivePackage(*r.ActivePackage, r.Capabilities) {
+		t.Fatal("MiSTer shell port rejected")
+	}
+	if _, err := decodeProtocol2Response([]byte(responseLine(t, r))); err != nil {
+		t.Fatalf("MiSTer shell status rejected: %v", err)
+	}
+	for name, mutate := range map[string]func(*Protocol2ActivePackage){
+		"observed build": func(a *Protocol2ActivePackage) {
+			id := strings.Repeat("0", 32)
+			a.Observed = Protocol2Observed{ABI: &Protocol2Contract{ID: "fes.mister-shell", Major: 1}, BuildID: &id}
+		},
+		"DE10 target":   func(a *Protocol2ActivePackage) { a.Descriptor.Target.Platform = "de10_nano" },
+		"computer ABI":  func(a *Protocol2ActivePackage) { a.Descriptor.ABI = corepackage.Contract{ID: "fes.computer", Major: 1} },
+		"shell major 2": func(a *Protocol2ActivePackage) { a.Descriptor.ABI.Major = 2 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := misterShellResponse(t)
+			mutate(bad.ActivePackage)
+			if validActivePackage(*bad.ActivePackage, bad.Capabilities) {
+				t.Fatal("accepted")
+			}
+		})
+	}
+}
+
+func TestDreamcastFaultOnRuntimeSocket(t *testing.T) {
+	idle := currentDE25Fixture(t, fixtureLines(t, "protocol-v2-de25-idle.jsonl")[0]) + "\n"
+	const failure = `"error":{"code":"io_failed","phase":"transport","message":"private","expected":"dreamcast_memory_ok","observed":"dreamcast_memory_fault"}`
+	stopped := strings.Replace(idle, `"error":null`, failure, 1)
+	recovering := strings.Replace(stopped, `"state":"idle"`, `"state":"starting"`, 1)
+	unrelated := strings.Replace(stopped, "dreamcast_memory_fault", "other", 1)
+	server := newSequenceSocketFixture(t, []string{recovering, recovering, stopped, unrelated, idle})
+	rt := NewRuntime(NewClient(server.path), "", time.Millisecond, time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	live, err := rt.ObserveRuntimeStatus(ctx)
+	if err != nil || live.State != protocol.StateStopping || live.LastError == nil || live.LastError.Code != protocol.CodeDreamcastMemoryFault {
+		t.Fatalf("recovery %+v, %v", live, err)
+	}
+	status := rt.Reconcile(ctx)
+	if status.State != protocol.StateIdle || status.LastError == nil || status.LastError.Code != protocol.CodeDreamcastMemoryFault {
+		t.Fatalf("startup reconciliation %+v", status)
+	}
+	if unrelated, err := rt.ObserveRuntimeStatus(ctx); err == nil || unrelated.LastError != nil {
+		t.Fatalf("unrelated transport error misclassified: %+v", unrelated)
+	}
+	if clean, err := rt.ObserveRuntimeStatus(ctx); err != nil || clean.State != protocol.StateIdle || clean.LastError != nil {
+		t.Fatalf("clean observation %+v, %v", clean, err)
+	}
+	for _, request := range server.wait(t) {
+		if strings.TrimSpace(request) != `{"protocol":2,"operation":"status"}` {
+			t.Fatalf("observation attempted mutation %q", request)
 		}
 	}
 }

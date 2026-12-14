@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/bridge"
-	"github.com/DeanoC/FogCast/internal/kitlease"
+	"github.com/fes-system/fes/sources/software/internal/bridge"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
 )
 
 // beginLifecycleTransition announces a queued lifecycle mutation before it

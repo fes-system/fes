@@ -414,7 +414,7 @@ func TestSMCCCVersionAffinityInfoAndProbe(t *testing.T) {
 			return 0x00010002, 0, 0, 0 // SMCCC 1.2
 		case FuncFeatures:
 			switch uint32(x1) {
-			case FuncSMCCCVersion, FuncSystemOff, FuncSystemReset, FuncSystemReset2, FuncAffinityInfo:
+			case FuncSMCCCVersion, FuncSystemOff, FuncSystemReset, FuncSystemReset2, FuncCPUOn, FuncAffinityInfo:
 				return 0, 0, 0, 0
 			default:
 				return ^uint64(0), 0, 0, 0
@@ -510,6 +510,7 @@ func TestSMCCCVersionAffinityInfoAndProbe(t *testing.T) {
 		SystemOff:    true,
 		SystemReset:  true,
 		SystemReset2: true,
+		CPUOn:        true,
 		AffinityInfo: true,
 		TRNGMajor:    1,
 		TRNGMinor:    0,
@@ -556,9 +557,59 @@ func TestSMCCCVersionAffinityInfoAndProbe(t *testing.T) {
 		t.Fatalf("Probe(0.2): %v", err)
 	}
 	if caps02.PSCIMajor != 0 || caps02.PSCIMinor != 2 || caps02.HasSMCCC ||
-		!caps02.SystemOff || !caps02.SystemReset || !caps02.AffinityInfo || caps02.SystemReset2 ||
+		!caps02.SystemOff || !caps02.SystemReset || !caps02.CPUOn || !caps02.AffinityInfo || caps02.SystemReset2 ||
 		caps02.TRNG64 || caps02.TRNG32 {
 		t.Fatalf("Probe(0.2) mismatch: %+v", caps02)
+	}
+}
+
+func TestPSCICPUOnAndCPUOff(t *testing.T) {
+	if err := New(nil).CPUOn(0x200, 0x84000000, 0x1234); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("nil CPUOn=%v, want ErrUnsupported", err)
+	}
+	if err := New(nil).CPUOff(); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("nil CPUOff=%v, want ErrUnsupported", err)
+	}
+	var gotX1, gotX2, gotX3 uint64
+	ret := uint64(0)
+	c := New(&mockConduit{fn: func(x0, x1, x2, x3 uint64) (uint64, uint64, uint64, uint64) {
+		switch uint32(x0) {
+		case FuncCPUOn:
+			gotX1, gotX2, gotX3 = x1, x2, x3
+			return ret, 0, 0, 0
+		case FuncCPUOff:
+			return ret, 0, 0, 0
+		default:
+			return ^uint64(0), 0, 0, 0
+		}
+	}})
+	if err := c.CPUOn(0x300, 0x40021000, 0x40050000); err != nil {
+		t.Fatalf("CPUOn success err=%v", err)
+	}
+	if gotX1 != 0x300 || gotX2 != 0x40021000 || gotX3 != 0x40050000 {
+		t.Fatalf("CPUOn forwarded (%#x, %#x, %#x)", gotX1, gotX2, gotX3)
+	}
+	for code, wantErr := range map[int32]error{
+		statusNotSupported:      ErrUnsupported,
+		statusInvalidParameters: ErrInvalidParameters,
+		statusDenied:            ErrDenied,
+		statusAlreadyOn:         ErrAlreadyOn,
+		statusOnPending:         ErrOnPending,
+		statusInternalFailure:   ErrInternalFailure,
+	} {
+		ret = uint64(uint32(code))
+		if err := c.CPUOn(0x300, 0x40021000, 0); !errors.Is(err, wantErr) {
+			t.Fatalf("CPUOn(%d)=%v, want %v", code, err, wantErr)
+		}
+	}
+	ret = 0
+	if err := c.CPUOff(); !errors.Is(err, ErrReturned) {
+		t.Fatalf("CPUOff(0)=%v, want ErrReturned", err)
+	}
+	denied := statusDenied
+	ret = uint64(uint32(denied))
+	if err := c.CPUOff(); !errors.Is(err, ErrDenied) {
+		t.Fatalf("CPUOff(-3)=%v, want ErrDenied", err)
 	}
 }
 

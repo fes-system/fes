@@ -235,6 +235,35 @@ def run(yosys: Path | str, script: str, *, cwd: Path, program_file: Path, log: P
         raise NetlistError(f'Yosys failed (exit {result.returncode}); see {log}\n{tail}')
 
 
+# A function call's result wire, after rename -unescape: the function and its
+# file and line, then the global counter value Yosys had when it elaborated the
+# call (\$func\$file:line\$N\$result).
+_FUNCTION_RESULT = re.compile(r'\b(\w*_func_\w*)_(\d+)__result\b')
+
+
+def canonical_function_results(verilog: str) -> tuple[str, int]:
+    """verilog with each function result wire's counter replaced by its rank
+    among the calls with the same function, file and line, and how many wires
+    were renamed.
+
+    The counter is the only name that differed between two hosts' Yosys builds
+    of one lock (gcc 14.2 on Debian and Ubuntu); the logic was identical. Ranks
+    keep the creation order of the calls, so the same sources give the same
+    names whichever build elaborated them, and a fit seed carries across hosts.
+    """
+    groups: dict[str, set[int]] = {}
+    for match in _FUNCTION_RESULT.finditer(verilog):
+        groups.setdefault(match.group(1), set()).add(int(match.group(2)))
+    ranks = {(prefix, number): rank for prefix, numbers in groups.items()
+             for rank, number in enumerate(sorted(numbers))}
+    renamed = _FUNCTION_RESULT.sub(
+        lambda m: f'{m.group(1)}_fn{ranks[m.group(1), int(m.group(2))]}__result', verilog)
+    taken = set(re.findall(r'\b\w+_fn\d+__result\b', verilog))
+    if taken:
+        raise NetlistError(f'netlist already names a canonical function result: {sorted(taken)[0]}')
+    return renamed, len(ranks)
+
+
 _HDLNAME = re.compile(r'\(\*.*\bhdlname = "([^"]*)".*\*\)')
 _DECLARED = re.compile(r'^\s*(?:wire|reg|input|output|inout)\b(?:\s+signed)?(?:\s+\[[^\]]*\])?\s+(\\\S+|\w+)')
 

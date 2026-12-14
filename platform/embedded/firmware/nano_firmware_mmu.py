@@ -137,6 +137,11 @@ def install(source, profile, ram_binding=None):
     original_entry=entry
     entry = entry.replace(anchor, '\tfes_ram_uart_text fes_nano_ram_runtime_exit_before\n'
         '\tbl\tfes_nano_mmu_platform_boot\n\tcbnz\tx0, .Lfes_ram_park\n\tb\tel3_exit\n')
+    if profile.get('worker_cpus', False):
+        warm_anchor = '\tbl\tbl31_plat_enable_mmu\n'
+        if entry.count(warm_anchor) != 1:
+            raise ValueError('warm EL3 MMU enable context changed')
+        entry = entry.replace(warm_anchor, '\tbl\tfes_nano_mmu_platform_secondary_boot\n')
     include = source/'plat/intel/soc/common/include'
     cache = restore_vendor_cache((source/VENDOR_CACHE).read_text())
     files = [LD, COMMON_LD, VENDOR_CACHE, entry_name]
@@ -168,13 +173,18 @@ def verify_installed(source, binding):
         raise ValueError('installed MMU sources differ from the selected binding')
 
 
-def verify_live_image(image, chain):
+def verify_live_image(image, chain, worker_cpus=False):
     proof=verify_image(image, chain)
     symbols=ram.symbols(image)
     address,size=symbols.get('fes_nano_mmu_witness',(0,0))
     if (size!=64 or address&63 or not proof['layout']['data_start']<=address<=proof['layout']['data_end']-size or
             file_bytes(image,address,size)[0]!=bytes(64) or 'fes_nano_mmu_platform_boot' not in symbols):
         raise ValueError('MMU witness must be initialized private cached DDR data')
+    has_secondary='fes_nano_mmu_platform_secondary_boot' in symbols
+    if worker_cpus and not has_secondary:
+        raise ValueError('worker CPU MMU secondary boot hook missing from BL31 ELF')
+    if not worker_cpus and has_secondary:
+        raise ValueError('unexpected worker CPU MMU secondary boot hook in single-CPU BL31 ELF')
     helper,helper_size=symbols.get('invalidate_cache_low_el',(0,0))
     if helper_size!=len(VENDOR_CACHE_CODE) or helper&3 or not DDR_BASE<=helper<helper+helper_size<=proof['layout']['ro_end']:
         raise ValueError('selected lower-EL cache helper is missing/outside executable firmware')

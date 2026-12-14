@@ -6,7 +6,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 const maxCacheBytes int64 = 128 << 20
@@ -33,6 +33,7 @@ type cacheKey struct {
 	PartCount      uint8
 	Parts          [2]Part
 	Tape           TapeRequest
+	Disk           TapeRequest
 }
 
 type cacheEntry struct {
@@ -42,6 +43,9 @@ type cacheEntry struct {
 	metadata   []byte
 	tape       []byte
 	tapeFormat string
+	disk       []byte
+	diskFormat string
+	diskMeta   TapeRequest
 	sizeBytes  int64
 }
 
@@ -74,6 +78,7 @@ func makeCacheKey(request Request) cacheKey {
 		SourceCount:    uint8(len(request.Sources)),
 		PartCount:      uint8(len(request.Parts)),
 		Tape:           request.Tape,
+		Disk:           request.Disk,
 	}
 	for i, src := range request.Sources {
 		key.Sources[i] = src
@@ -89,7 +94,7 @@ func selectionSizeBytes(selection *Selection) int64 {
 		return 0
 	}
 	d := selection.archive.Inspection().Descriptor
-	size := d.Payload.Size + int64(len(selection.metadata)) + int64(len(selection.tape))
+	size := d.Payload.Size + int64(len(selection.metadata)) + int64(len(selection.tape)) + int64(len(selection.disk))
 	if d.ROM != nil {
 		size += d.ROM.Size
 	}
@@ -153,6 +158,9 @@ func (c *retainCache) put(key cacheKey, selection *Selection, sizeBytes int64) {
 		metadata:   selection.metadata,
 		tape:       selection.tape,
 		tapeFormat: selection.tapeFormat,
+		disk:       selection.disk,
+		diskFormat: selection.diskFormat,
+		diskMeta:   selection.diskMeta,
 		sizeBytes:  sizeBytes,
 	}
 	c.entries[key] = c.order.PushFront(entry)

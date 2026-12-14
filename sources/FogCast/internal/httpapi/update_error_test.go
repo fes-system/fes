@@ -9,8 +9,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/DeanoC/FogCast/appliance/store"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/appliance/store"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func TestUpdateErrorDistinguishesInsufficientStorage(t *testing.T) {

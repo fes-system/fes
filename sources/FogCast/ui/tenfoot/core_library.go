@@ -8,13 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/corenames"
-	"github.com/DeanoC/FogCast/internal/zx81family"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/storage"
-	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/FogCast/ui/shared"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/storage"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 type coreLibraryState struct {
@@ -72,8 +70,13 @@ func (a *App) coreLibraryRowsLocked() []FirmwarePickerRow {
 	}
 	if s.Ref == nil {
 		if s.InstalledSetup && s.SetupFamilyPicker && s.FilterCoreID == "" {
-			for _, variant := range zx81family.Variants() {
-				add(variant.Label+" · "+variant.Detail, "variant:"+variant.CoreID)
+			family := a.coreInfo.Family(zx81FamilyID)
+			for _, e := range family {
+				label := e.Core.Label
+				if detail := strings.TrimSpace(e.Core.Description); detail != "" {
+					label += " · " + detail
+				}
+				add(label, "variant:"+e.Core.CoreID)
 			}
 			return rows
 		}
@@ -153,14 +156,12 @@ func (a *App) coreLibrarySnapshotLocked() FirmwarePickerSnapshot {
 	if s.InstalledSetup && s.Ref == nil {
 		if s.FilterCoreID == "" {
 			title = "ZX81 family"
-		} else if variant, ok := zx81family.ByID(s.FilterCoreID); ok {
-			title = variant.Label
 		} else {
-			title = corenames.Name(s.FilterCoreID, "")
+			title = a.coreInfo.Name(s.FilterCoreID, "")
 		}
 	}
 	if s.Ref != nil {
-		title = "Set up " + corenames.Name(s.Ref.CoreID, s.Label)
+		title = "Set up " + a.coreInfo.Name(s.Ref.CoreID, s.Label)
 	}
 	if s.PickID != "" {
 		title = "Choose " + strings.TrimPrefix(strings.TrimPrefix(s.PickID, "rom:"), "media:")
@@ -418,7 +419,7 @@ func (a *App) handleCoreLibraryLocked(cmd Command) {
 	}
 	if strings.HasPrefix(row.Kind, "variant:") {
 		id := strings.TrimPrefix(row.Kind, "variant:")
-		if _, ok := zx81family.ByID(id); !ok {
+		if !a.coreInfo.InFamily(id, zx81FamilyID) {
 			return
 		}
 		s.FilterCoreID = id
@@ -457,8 +458,8 @@ func (a *App) handleCoreLibraryLocked(cmd Command) {
 		s.Setup = nil
 		s.Index = 0
 		s.ROMs = map[string]string{}
-		s.Title = corenames.Name(r.CoreID, r.Label)
-		s.Label = corenames.Name(r.CoreID, r.Label)
+		s.Title = a.coreInfo.Name(r.CoreID, r.Label)
+		s.Label = a.coreInfo.Name(r.CoreID, r.Label)
 		s.MediaID = ""
 		s.MediaRole = ""
 		s.SetDisks = nil

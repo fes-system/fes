@@ -5,22 +5,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/DeanoC/FogCast/corecatalog"
-	"github.com/DeanoC/FogCast/internal/coreinfo"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo/coreinfotest"
 )
-
-// releaseFixture is the release plan as the official catalog publishes it
-// (config/catalog-v2/official.toml). Tests that expect the default view to
-// list release cores record these entries, as a kit does after installing
-// from the catalog.
-var releaseFixture = map[string]corecatalog.ReleaseScope{
-	"fes.zx81": corecatalog.ReleaseV1, "fes.zx80": corecatalog.ReleaseV1,
-	"fes.ts1000": corecatalog.ReleaseV1, "fes.ts1500": corecatalog.ReleaseV1,
-	"fes.spectrum": corecatalog.ReleaseV1, "fes.spectrum128": corecatalog.ReleaseV1,
-	"fes.spectrum-plus3": corecatalog.ReleaseV1, "fes.pentagon": corecatalog.ReleaseV1,
-	"fes.c64": corecatalog.ReleaseV1, "fes.atari-st": corecatalog.ReleaseV1,
-	"fes.pc386": corecatalog.ReleaseV2, "fes.pcxt-dos": corecatalog.ReleaseV2,
-}
 
 var releaseFixtureDir string
 
@@ -35,10 +23,12 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// recordReleaseFixture records the release plan in store.
+// recordReleaseFixture records the catalog entries of the first-party cores
+// (config/catalog-v2/official.toml) in store, as a kit does after installing
+// from the catalog.
 func recordReleaseFixture(store *coreinfo.Store) {
-	for id, scope := range releaseFixture {
-		if err := store.Put(coreinfo.Entry{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: id, ReleaseScope: scope}}); err != nil {
+	for _, core := range coreinfotest.Cores() {
+		if err := store.Put(coreinfo.Entry{SourceID: corecatalog.OfficialSourceID, Core: core}); err != nil {
 			panic(err)
 		}
 	}
@@ -90,3 +80,12 @@ func TestStrictReleaseScopeHidesCoresWithoutEntries(t *testing.T) {
 		t.Fatal("saved entries did not decide release scope")
 	}
 }
+
+// firmwareFixture is each first-party core's catalog firmware_file.
+var firmwareFixture = func() map[string]string {
+	files := map[string]string{}
+	for _, core := range coreinfotest.Cores() {
+		files[core.CoreID] = core.MediaProfile.FirmwareFile
+	}
+	return files
+}()

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // Session loads GET /api/v1/session using the normal polling client.

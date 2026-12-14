@@ -8,20 +8,22 @@ import (
 	"io/fs"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/coreinfo"
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/remoteinput"
-	"github.com/DeanoC/FogCast/storage"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/inputmap"
-	"github.com/DeanoC/FogCast/ui/localfeed"
-	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/FogCast/ui/shared"
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/remoteinput"
+	"github.com/fes-system/fes/sources/software/storage"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/inputmap"
+	"github.com/fes-system/fes/sources/software/ui/localfeed"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/shared"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 const (
@@ -186,11 +188,19 @@ type App struct {
 	catalogSourcesSvc    CatalogSourcesService
 	catalogClose         func() error
 	catalogSetChannel    func(string)
-	thumbCache           ArtworkThumbCache
-	jobs                 chan workItem
-	results              chan workResult
-	maxGames             int
-	pageLimit            int
+	// kitSoftware, kitSoftwareView and the flags beside it back the Settings
+	// row for kit software from the catalog.
+	kitSoftware         kitSoftwareService
+	kitSoftwareView     kitSoftwareView
+	kitSoftwareHaveView bool
+	kitSoftwareLoading  bool
+	kitSoftwareBusy     bool
+	kitSoftwareErr      string
+	thumbCache          ArtworkThumbCache
+	jobs                chan workItem
+	results             chan workResult
+	maxGames            int
+	pageLimit           int
 
 	platforms                 []hostclient.Platform
 	platformID                string
@@ -390,6 +400,7 @@ type App struct {
 	roomStack           []*rooms.Instance
 	roomFrame           rooms.Frame
 	roomErr             string
+	roomStartup         roomStartup
 	homeRecovery        homeRecovery
 	roomWasParked       bool
 	roomDuringPlay      bool
@@ -403,11 +414,8 @@ type App struct {
 	frameTrace *frameTrace
 	// frameLua is the room Step from the Tick in progress. Tick clears it,
 	// and only a Step that actually ran this iteration fills it again.
-	frameLua rooms.StepTiming
-	// roomHeroDetail is heroDetailKey of the destination whose Details the
-	// hero is showing: an installed package or a family.
-	roomHeroDetail string
-	browseActions  browseActionState
+	frameLua      rooms.StepTiming
+	browseActions browseActionState
 	// libraryReturn is the suspended room the Library was opened from.
 	libraryReturn *libraryOrigin
 	// firmwarePickerFromDetail reopens Library Details when the picker is
@@ -432,6 +440,13 @@ type App struct {
 	startupFrameNextCheck    time.Time
 	sessionDisplayUncertain  bool
 	surround, surroundFailed bool
+	cpuHdmiMode              string
+	cpuHdmiCRT               string
+	cpuHdmiScale             string
+	cpuHdmiAppliedKey        string
+	cpuHdmiBusy              bool
+	cpuHdmiResync            bool
+	cpuHdmiFailed            bool
 	sessionDisplayEpoch      uint64
 	sessionDisplayBinding    hostclient.SessionResult
 	sessionDisplayWait       chan struct{}
@@ -599,6 +614,8 @@ type App struct {
 	settingsConfirm string
 	// settingsWired is the kit's wired link, read as Settings or Network opens.
 	settingsWired string
+	// storage is the host library storage shown by Settings → Storage.
+	storage settingsStorageState
 	// settingsFirmware is the host's bundled firmware for Settings › Firmware.
 	settingsFirmware settingsFirmware
 	// Settings › Updates live snapshot, Update all compatible, and custom sources wizard.
@@ -616,6 +633,10 @@ type App struct {
 	// kitDisplay is the kit's own menu display; kitID is its target ID.
 	kitDisplay bool
 	kitID      string
+	// kitName is the name Settings › About saves; empty shows kitDefaultName.
+	// kitShown is the name rooms read (room.kit_name) without a.mu.
+	kitName  string
+	kitShown atomic.Value
 }
 
 // SetTheme installs the sofa look. Zero Theme is Default.
@@ -732,13 +753,29 @@ func (a *App) padProfile(guid string) (inputmap.Profile, error) {
 
 // coreReleased reports whether the default (not "all cores") view lists a
 // core: its recorded catalog entry puts it in a planned release, and a core
-// with no entry is held back. An app with no catalog store (TamaGo, which has
-// no catalog wiring yet) cannot record entries, so it lists every core.
+// with no entry is held back. An app with no catalog store (no preferences
+// directory, or a TamaGo card staged with no core records) cannot know, so it
+// lists every core.
 func (a *App) coreReleased(coreID string) bool {
 	if a.coreInfo == nil {
 		return true
 	}
 	return a.coreInfo.Released(coreID)
+}
+
+// SetCoreRecords gives an app with no catalog client (TamaGo) the verified
+// catalog entries its host staged beside the cores. Names, families, release
+// scope and presentation then come from them as on a Linux kit, and a core
+// with no record is held back, even when the set is empty. nil (the card has
+// no records file) keeps no store, so the app lists every core. Call before
+// Start.
+func (a *App) SetCoreRecords(records []corecatalog.CoreRecord) {
+	if records == nil {
+		return
+	}
+	a.mu.Lock()
+	a.coreInfo = coreinfo.FromRecords(records)
+	a.mu.Unlock()
 }
 
 // NewApp builds a launcher model bound to the host API client.
@@ -774,6 +811,9 @@ func NewApp(client *Client, width, height, maxGames int) *App {
 		sessionKick:        make(chan struct{}, 1),
 		nativeKeyboardWake: make(chan struct{}, 1),
 		stopPhase:          "idle",
+		cpuHdmiMode:        "beam",
+		cpuHdmiCRT:         "none",
+		cpuHdmiScale:       "bilinear",
 		attractPrefEnabled: true,
 		attractIdle:        attractIdleDuration(defaultAttractIdleSeconds),
 		attractCycle:       defaultAttractCycle,

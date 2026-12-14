@@ -18,9 +18,9 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/kitlease"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/kitlease"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (

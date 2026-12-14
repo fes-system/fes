@@ -14,22 +14,24 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/DeanoC/FogCast/kitlease"
-	"github.com/DeanoC/FogCast/targethttp"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/tenfoot"
-	"github.com/DeanoC/fes/platform/embedded/tamago/adv7513"
-	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
-	"github.com/DeanoC/fes/platform/embedded/tamago/board"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fabricmodel"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
-	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input"
-	"github.com/DeanoC/fes/platform/embedded/tamago/modelbackend"
-	"github.com/DeanoC/fes/platform/embedded/tamago/ota"
-	"github.com/DeanoC/fes/platform/embedded/tamago/runtimeadmission"
-	"github.com/DeanoC/fes/platform/embedded/tamago/serial"
+	"github.com/fes-system/fes/sources/software/kitlease"
+	"github.com/fes-system/fes/sources/software/targethttp"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
+	"github.com/fes-system/fes/platform/embedded/tamago/adv7513"
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/board"
+	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/platform/embedded/tamago/modelbackend"
+	"github.com/fes-system/fes/platform/embedded/tamago/ota"
+	"github.com/fes-system/fes/platform/embedded/tamago/psci"
+	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/serial"
 )
 
 type bootConfig struct {
@@ -563,6 +565,19 @@ func run() (result error) {
 	screen, err := board.OpenDisplay(width, height, frameMemory)
 	if err != nil {
 		return err
+	}
+	if workerPool, poolErr := board.OpenWorkerPool(4); poolErr != nil {
+		if !errors.Is(poolErr, psci.ErrUnsupported) {
+			fmt.Printf("FES_SMP_WORKERS WARN err=%v\n", poolErr)
+		}
+	} else {
+		defer func() {
+			_ = workerPool.Shutdown()
+		}()
+		if bc, ok := screen.(interface{ SetBandConverter(scanout.RGBABandConverter) }); ok {
+			bc.SetBandConverter(workerPool)
+		}
+		fmt.Printf("FES_SMP_WORKERS online=%d a76=%d\n", workerPool.OnlineCount(), len(workerPool.CortexA76Workers()))
 	}
 	app := tenfoot.NewApp(client, width, height, 400)
 	if err := app.SetPreferenceStore(preferenceStore{volume}); err != nil {

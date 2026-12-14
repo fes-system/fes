@@ -129,6 +129,18 @@ class ManagedBaseTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'artifact differs'):
                     BASE.verify_receipt(output)
 
+    def test_kernel_from_other_driver_sources_is_refused_before_any_copy(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'cache').mkdir()
+            with mock.patch.object(BASE.owner, 'selected_kernel', return_value={}), \
+                    mock.patch.object(BASE.kernel_sources, 'kernel_matches_tree',
+                                      side_effect=ValueError('owner kernel driver sources differ')) as tree:
+                with self.assertRaisesRegex(ValueError, 'driver sources differ'):
+                    BASE.stage_kernel_sdk(root / 'kernel', root / 'sdk.tar.gz', root / 'output', root / 'cache')
+            tree.assert_called_once_with((root / 'kernel').resolve(), BASE.ROOT)
+            self.assertEqual(list((root / 'cache').iterdir()), [])
+
     def test_container_network_and_inputs_are_scoped_to_the_stage(self):
         with mock.patch.object(BASE.image, 'run') as run:
             for action, network in (('base-fetch', 'bridge'), ('base-build', 'none'), ('base-verify', 'none')):

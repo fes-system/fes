@@ -26,15 +26,17 @@ module fes_holly_framebuffer (
                            FRAME_BASE = 7'h18, FIELD_BASE = 7'h19, CLIP_X = 7'h1a, CLIP_Y = 7'h1b;
     typedef struct packed {
         logic rgb24;
-        logic [22:2] base, field_base;
+        logic [22:2] base;
         logic [8:0] stride;
         logic [9:0] x_min, x_max, y_min, y_max;
     } config_t;
     config_t programmed, pending, active;
-    logic pending_fields, active_fields;
-    logic [22:2] row_base;
-    // At 2:1 vertical scale with interlace enabled the two fields have
-    // independent start addresses. Clipping still uses raster coordinates.
+    logic [22:2] field_base, row_base;
+    logic pending_fields, active_fields, pending_odd, active_odd;
+    // Type B interlace stores one field per render. Select its base at
+    // STARTRENDER and apply clipping in the original raster coordinates.
+    wire field_mode = scaler_control[17:0] == 18'h20800;
+    wire selected_row = !active_fields || pixel_y[0] == active_odd;
     wire [8:0] row_index = active_fields ? {1'b0, pixel_y[8:1]} : pixel_y;
     typedef enum logic [2:0] {EMPTY, OFFSET, FIRST_PIXEL, COLLECT, QUEUE_ROW} state_t;
     state_t state;
@@ -81,7 +83,7 @@ module fes_holly_framebuffer (
     end
 
     assign frame_done = completed && !isp_reset;
-    assign inside_clip = active.stride != 0 &&
+    assign inside_clip = active.stride != 0 && selected_row &&
                          pixel_x >= active.x_min && pixel_x <= active.x_max &&
                          {1'b0, pixel_y} >= active.y_min && {1'b0, pixel_y} <= active.y_max;
     assign pixel_ready = !reset && !isp_reset && (state == EMPTY || state == COLLECT);
@@ -89,9 +91,12 @@ module fes_holly_framebuffer (
     always_ff @(posedge clk) begin
         completed <= 0;
         if (reset) begin
-            programmed <= '{rgb24:0, base:0, field_base:0, stride:0, x_min:0, x_max:639, y_min:0, y_max:479};
+            programmed <= '{rgb24:0, base:0, stride:0, x_min:0, x_max:639, y_min:0, y_max:479};
             pending <= '0;
             active <= '0;
+            field_base <= 0;
+            pending_odd <= 0;
+            active_odd <= 0;
             pending_fields <= 0;
             active_fields <= 0;
             state <= EMPTY;
@@ -105,12 +110,14 @@ module fes_holly_framebuffer (
                     FB_W_CTRL: programmed.rgb24 <= reg_data[2:0] == 4;
                     LINESTRIDE: programmed.stride <= reg_data[8:0];
                     FRAME_BASE: programmed.base <= reg_data[22:2];
-                    FIELD_BASE: programmed.field_base <= reg_data[22:2];
+                    FIELD_BASE: field_base <= reg_data[22:2];
                     CLIP_X: {programmed.x_max, programmed.x_min} <= {reg_data[25:16], reg_data[9:0]};
                     CLIP_Y: {programmed.y_max, programmed.y_min} <= {reg_data[25:16], reg_data[9:0]};
                     START_RENDER: begin
                         pending <= programmed;
-                        pending_fields <= scaler_control == 19'h20800;
+                        if (field_mode && scaler_control[18]) pending.base <= field_base;
+                        pending_fields <= field_mode;
+                        pending_odd <= scaler_control[18];
                     end
                     default: ;
                 endcase
@@ -118,6 +125,7 @@ module fes_holly_framebuffer (
             if (frame_begin) begin
                 active <= pending;
                 active_fields <= pending_fields;
+                active_odd <= pending_odd;
             end
             if (frame_end)
                 end_pending <= 1;
@@ -135,7 +143,7 @@ module fes_holly_framebuffer (
             end else case (state)
                 EMPTY: if (pixel_valid && inside_clip) begin
                     row_words <= row_index * active.stride;
-                    row_base <= active_fields && pixel_y[0] ? active.field_base : active.base;
+                    row_base <= active.base;
                     first_x <= pixel_x;
                     first_color <= incoming;
                     single_pixel <= row_end;

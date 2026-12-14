@@ -251,7 +251,7 @@ CITY_SLOTS = (2,16,17,20,21,23,50,51,52,53,54,55,56,58,59,60,61,67,68,69)
 ROAD_NORMALIZED_SHA = 'dd51969d8ff74bbdf5556d73b3dcea4bdc826d8160ce7f3afe2c573e9f39029c'
 
 
-def city_equations(net, physical, *, road=False, opb=False, disc=False):
+def city_equations(net, physical, *, road=False, opb=False, disc=False, combined=False):
     """Prove both reset words and the abort fanout from the registered SH-4 write.
 
     Use the checked vendor LUT order, FF mode and bypass equations. A bypass
@@ -259,6 +259,7 @@ def city_equations(net, physical, *, road=False, opb=False, disc=False):
     """
     from functools import cache
     from boards.de25nano.dreamcast.wet_pvr_folded_physical import CITY_TA, CITY_CARRIER, CITY_ABORT, ROAD_CARRIER
+    need(not combined or not (road or opb or disc), 'ambiguous combined City reset')
     isp_carrier = ROAD_CARRIER if road or opb else CITY_CARRIER
     b = net.b
     var, inv, both, either = b.var, b.invert, b.both, b.either
@@ -282,16 +283,25 @@ def city_equations(net, physical, *, road=False, opb=False, disc=False):
         need(net.signal(pins['d'])==d and net.signal(pins['ena'])==1 and net.signal(pins['sclr'])==0,
              'wrong City register input or hold '+n)
 
-    reset = comb(R_LUT)
-    if road or opb or disc:
+    reset = inv(comb(G+'console|i397~0')) if combined else comb(R_LUT)
+    if road or opb or disc or combined:
         ready = {n.removesuffix('~q') for n in READY}
-        if road or disc:
+        if combined:
+            ready.remove(G+'console|boot_loader|running')
+            ready.add(G+'console|boot_loader|running~DUPLICATE')
+        if road or disc or combined:
             ready.remove(G+'controller_sync[1]')
             ready.add(G+'controller_sync[1]~DUPLICATE')
         need(reset==inv(both(*(var(n) for n in ready))), 'wrong City common reset')
-        net.replicas({MACHINE+f'system_cpu|wdt|reset_request[{i}]' for i in range(2 if disc else 1)},CLOCK)
+        if combined:
+            net.replicas({G+'console|boot_loader|running',G+'controller_sync[1]',MACHINE+'wstrb[2]'},CLOCK)
+            alternate = inv(both(*(var(n.removesuffix('~DUPLICATE') if n.startswith(G+'controller_sync') else n)
+                                   for n in ready)))
+            need(comb(G+'console|i397~0_Duplicate')==alternate, 'changed second reset tree')
+        else:
+            net.replicas({MACHINE+f'system_cpu|wdt|reset_request[{i}]' for i in range(2 if disc else 1)},CLOCK)
         # Check every repeated address register before normalizing its Q.
-        selected = inv(comb(PVR+('reg_selected~1' if disc else 'reg_selected~0')))
+        selected = inv(comb(PVR+('reg_selected~1' if disc or combined else 'reg_selected~0')))
         addr = {25:0}
         copies = set()
         for n in b.support(selected):
@@ -301,7 +311,8 @@ def city_equations(net, physical, *, road=False, opb=False, disc=False):
             addr[int(m[1])] = var(orig)
             if m[2]:
                 copies.add(orig)
-        replicas = ((2,3,4,5,8,10,11,14,15,17,18,19,21,26,28) if disc else
+        replicas = ((3,5,6,8,9,10,12,14,17,18,20,21,22,23,27) if combined else
+                    (2,3,4,5,8,10,11,14,15,17,18,19,21,26,28) if disc else
                     (5,6,8,9,11,12,13,15,17,21,28) if opb else (5,6,8,9,10,18,20))
         need(copies=={MACHINE+f'addr[{i}]' for i in replicas}, 'wrong PVR decode copies')
         net.replicas(copies,CLOCK)
@@ -339,10 +350,10 @@ def city_equations(net, physical, *, road=False, opb=False, disc=False):
     slots = either(*(match(range(2,10),slot<<2) for slot in CITY_SLOTS))
     need(selected_logical==both(slots,match(range(10,29),0x17e0<<10)), 'wrong City PVR register select')
     accept = comb(MACHINE+'c2dma|write_reg~0')
-    full = both(*(var(MACHINE+f'wstrb[{i}]') for i in range(4)))
+    full = both(*(var(MACHINE+f'wstrb[{i}]'+('~DUPLICATE' if combined and i==2 else '')) for i in range(4)))
     need(accept and not both(accept,either(reset,inv(full))), 'partial or reset write accepted')
     follower(PENDING,both(accept,selected))
-    if road:
+    if road or combined:
         need(PENDING_COPY not in net.where,'unexpected pending copy')
     else:
         net.replicas({PENDING},CLOCK)
@@ -362,7 +373,7 @@ def city_equations(net, physical, *, road=False, opb=False, disc=False):
             copies.add(source)
 
     pending = PENDING_COPY if opb else PENDING
-    enable = comb(PVR+('i1084~0' if road or opb or disc else 'i1083~1'))
+    enable = comb(PVR+('i1086~1' if combined else 'i1084~0' if road or opb or disc else 'i1083~1'))
     word = {}
     for n in b.support(enable) - b.support(reset) - {pending}:
         m = re.fullmatch(re.escape(MACHINE)+r'(?:g2\|write_word|pvr_config\|write_slot|pvr_display\|write_slot)\[(\d)\].*',n)
@@ -374,6 +385,64 @@ def city_equations(net, physical, *, road=False, opb=False, disc=False):
     soft = both(*(v if i==1 else inv(v) for i,v in word.items()))
     write = both(var(pending),soft)
     need(enable==either(reset,write),'wrong City SOFTRESET write enable')
+
+    if combined:
+        from boards.de25nano.dreamcast.wet_pvr_folded_physical import COMBINED_FANOUT as fanout
+        net.replicas({MACHINE+'g2|write_data[0]'},CLOCK)
+        isp = PVR+'soft_reset[1]'
+        regs = (CITY_TA,isp,PVR+'soft_reset[2]')
+        for i,n in enumerate(regs):
+            data = MACHINE+f'g2|write_data[{i}]'+('~DUPLICATE' if i==0 else '')
+            staged(data,MACHINE+f'wdata[{i}]')
+            expected = b.select(reset,1,b.select(write,var(data),var(n)))
+            if i==1:
+                follower(n,expected)
+                next_isp = expected
+            else:
+                pins = ff(n)
+                value = net.signal(pins['d'])
+                need(net.signal(pins['ena'])==enable and net.signal(pins['sclr'])==0 and
+                     value==either(reset,var(data)) and b.select(enable,value,var(n))==expected,
+                     'wrong reset word recurrence '+n)
+        net.replicas(copies,CLOCK)
+        need({n for n in net.where if n.startswith(PVR+'soft_reset[')}==
+             set(regs)|set(fanout)|set(fanout.values())|{isp+'~RTMUX'},'incomplete reset fanout')
+        # Quantify independently over the port handshakes and texture validity.
+        keys = [FRAME+'texture_valid~0', MACHINE+'renderer.port_done~0xsyn', MACHINE+'renderer.port_open~0']
+        saved = net.cutpoints.copy()
+        try:
+            net.cutpoints.update({net.cell(n)[2]['combout']:n for n in keys})
+            net.signal.cache_clear()
+            valid_n,done,closed = map(var,keys)
+            blocked = both(inv(valid_n),inv(both(done,inv(closed),var(MACHINE+'renderer.select_texture~_Duplicate_3'))))
+            need(comb(FRAME+'i139')==blocked,'wrong flush interlock')
+            held = var(FRAME+'abort_pending')
+            flush = FRAME+'raster_flush~.comb'
+            busy = both(inv(var(FRAME+'bin_owner~BLOCK_INPUT_MUX_PASSTHROUGH_X60_Y18_N0_I1_dff')),
+                        var(FRAME+'scene_valid~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X60_Y18_N0_I3_dff'))
+            outstanding = var(MACHINE+'renderer.framebuffer|write_valid~R4_X60_Y21_N0_I15_dff')
+            retain = either(outstanding,busy,inv(var(FRAME+'raster_flush~_Duplicate_2')))
+            pending_d = both(inv(alternate),either(var(isp),both(held,retain)))
+            flush_d = both(inv(alternate),either(var(isp),held),inv(blocked))
+            follower(FRAME+'abort_pending',pending_d)
+            abort_d = either(next_isp,pending_d,flush_d)
+            need(comb(CITY_ABORT)==abort_d, 'wrong retimed abort')
+            for n in {flush,*fanout.values()}:
+                pins = net.clocked(n,CLOCK,bypass=True)
+                need(net.cell(n)[1]['power_up']=='"dont_care"' and (pins['ena'],pins['sclr'])==('vcc','gnd')
+                     and net.signal(pins['d'])==(flush_d if n==flush else abort_d),'wrong bypass '+n)
+            for n,driver_name in fanout.items():
+                follower(n,var(driver_name))
+            for tail in ('','_1','_2'):
+                follower(FRAME+'raster_flush~_Duplicate'+tail,var(flush))
+        finally:
+            net.cutpoints = saved
+            net.signal.cache_clear()
+        need(set(physical['abort_receivers'])==set(fanout) and physical['isp_receivers']==[isp],
+             'wrong physical abort receivers')
+        return {'address_cases':1<<26,'slot_count':len(CITY_SLOTS),'registered_address_bits':len(word),
+                'verified_replicas':sorted(copies),'reset_word_bits':3,'isp_receivers':[isp],
+                'abort_receivers':sorted(fanout),'requires_startup_reset_edge':True,'assumes_equal_power_up':False}
 
     # The bypassed ISP source retains its previous value on a disabled
     # edge. Compare each next-state function with the RTL reset priority.
@@ -390,12 +459,13 @@ def city_equations(net, physical, *, road=False, opb=False, disc=False):
         need(d==either(reset,var(data)) and actual==expected, 'wrong City soft reset recurrence '+n)
         next_bits.append(actual)
     if road or opb:
-        direct = ff(PVR+'soft_reset[1]')
+        primary = PVR+'soft_reset[1]'
+        direct = ff(primary)
         alternate = ff(isp_carrier,bypass=True)
         need(all(net.resolve(direct[k])==net.resolve(alternate[k]) for k in direct if k!='q'),'ISP D, controls differ')
         net.replicas(copies,CLOCK)
         aliases = set(physical['isp_receivers'])
-        need({n for n in net.where if n.startswith(PVR+'soft_reset[')}==set(reset_regs)|aliases|{PVR+'soft_reset[1]'},
+        need({n for n in net.where if n.startswith(PVR+'soft_reset[')}==set(reset_regs)|aliases|{primary},
              'wrong fitted SOFTRESET receiver inventory')
     else:
         net.replicas(copies,CLOCK)
@@ -428,16 +498,34 @@ def city_equations(net, physical, *, road=False, opb=False, disc=False):
                 follower(n,var(source))
             abort_inputs.append(var(second if disc and family=='raster_flush' else name))
     else:
-        for family,carrier,direct in (('abort_pending','~DUPLICATE.comb',''),('raster_flush','~.comb','~DUPLICATE')):
+        flush = ('raster_flush','~.comb','~DUPLICATE')
+        pending = ('abort_pending','~.comb','') if combined else ('abort_pending','~DUPLICATE.comb','')
+        for family,carrier,direct in (pending,flush):
             prefix = FRAME+family
             name = prefix+carrier
             pins = ff(name,bypass=True)
-            other = ff(prefix+direct)
-            need(pins['d']==other['d'] and all(net.signal(p['sclr'])==reset and net.signal(p['ena'])==1
-                 for p in (pins,other)), 'wrong City abort/flush source')
+            if combined and family=='abort_pending':
+                need(prefix not in net.where and net.signal(pins['sclr'])==reset and net.signal(pins['ena'])==1,
+                     'wrong joint abort controls')
+                def leaf(suffix):
+                    return var(FRAME+suffix)
+                isp = var(PVR+'soft_reset[1]~BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y23_N0_I44_dff')
+                old = leaf('abort_pending~BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y23_N0_I42_dff')
+                flush_q = leaf('raster_flush~BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y23_N0_I45_dff')
+                row = var(MACHINE+'renderer.framebuffer|write_valid~R4_X67_Y15_N0_I10_dff')
+                scene = leaf('scene_valid~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y23_N0_I47_dff')
+                owner = leaf('bin_owner~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y23_N0_I43_dff')
+                need(net.signal(pins['d'])==either(isp,both(old,either(inv(flush_q),row,both(scene,inv(owner))))),
+                     'joint abort pending recurrence')
+            else:
+                other = ff(prefix+direct)
+                need(pins['d']==other['d'] and all(net.signal(p['sclr'])==reset and net.signal(p['ena'])==1
+                     for p in (pins,other)), 'wrong City abort/flush source')
             routed = {n for n in net.where if n.startswith(prefix) and n not in (name,prefix+direct)
                       and net.cell(n)[0]=='tennm_ff'}
             need(routed,'missing registered City abort/flush peer')
+            if combined:
+                need(len(routed)==(2 if family=='abort_pending' else 6), 'combined abort/flush receiver inventory')
             for n in routed:
                 follower(n,var(name))
             abort_inputs.append(var(name))
@@ -454,7 +542,7 @@ def city_equations(net, physical, *, road=False, opb=False, disc=False):
             'requires_startup_reset_edge':True,'assumes_equal_power_up':False}
 
 
-def inspect_city(vo, model, primitives, physical, sinks, advisories, edges, *, road=False, opb=False, disc=False, fitter=None):
+def inspect_city(vo, model, primitives, physical, sinks, advisories, edges, *, road=False, opb=False, disc=False, combined=False, fitter=None):
     from boards.de25nano.dreamcast import wet_area_netlist, wet_area_routes, wet_pvr_folded_physical
 
     hashes, _, _ = _checked_models(model,primitives)
@@ -470,11 +558,22 @@ def inspect_city(vo, model, primitives, physical, sinks, advisories, edges, *, r
         if disc:
             need(not (road or opb) and fitter is not None, 'disc reset needs its own packing report')
             size, expected = 259465212, '9cfcddab54c24e525e92e67a3ea00f9d56b231bfac732dacb83dbddece9849f8'
+        if combined:
+            need(not (road or opb or disc) and fitter is not None, 'combined reset needs a separate packing report')
+            size, expected = 258770026, '85e15a0e0008100a4220255aef4e4d61af8ea512ea71e918b055739990ecf45e'
         need(count==1 and len(net.raw)==size and digest.hexdigest()==expected,
              'different City final export')
-        function = city_equations(net,physical,road=road,opb=opb,disc=disc)
+        function = city_equations(net,physical,road=road,opb=opb,disc=disc,combined=combined)
         packed = None
-        if disc:
+        if combined:
+            packed = wet_pvr_folded_physical.disc_packed_inputs(net,fitter,combined=True)
+            geometry = wet_pvr_folded_physical.mapped_geometry(
+                net,{n:targets-{n} for n,targets in sinks.items()},
+                wet_pvr_folded_physical.COMBINED_ADVISORIES,packed=packed)
+            for n in (PVR+'soft_reset[1]',PVR+'soft_reset[1]~RTM_Duplicate'):
+                geometry[n]['feedback_timed'] = n in sinks[n]
+                need(geometry[n]['feedback_timed'], 'missing reset feedback')
+        elif disc:
             packed = wet_pvr_folded_physical.disc_packed_inputs(net,fitter)
             geometry = wet_pvr_folded_physical.mapped_geometry(
                 net,sinks,wet_pvr_folded_physical.DISC_ADVISORIES,packed=packed)
@@ -483,9 +582,9 @@ def inspect_city(vo, model, primitives, physical, sinks, advisories, edges, *, r
             geometry = wet_pvr_folded_physical.mapped_geometry(net,sinks,wet_pvr_folded_physical.OPB_ADVISORIES)
         else:
             geometry = wet_pvr_folded_physical.city_geometry(net,sinks,road=road)
-        links = (disc_link_logic(net,physical['connections']) if disc else
+        links = (combined_link_logic(net) if combined else disc_link_logic(net,physical['connections']) if disc else
                  road_link_logic(net,physical['connections'],opb=opb) if road or opb else city_link_logic(net))
-        roles = wet_area_routes.city_route_function(net,edges,road=road,opb=opb,disc=disc)
+        roles = wet_area_routes.city_route_function(net,edges,road=road,opb=opb,disc=disc,combined=combined)
         # Native register fanout includes feedback. The placement rule
         # counts only other destinations. Keep feedback in the cone and
         # timing checks, and remove it only from this distance calculation.
@@ -1092,3 +1191,61 @@ def road_link_logic(net, physical, *, opb=False):
         net.signal.cache_clear()
     return {'registers':c.roles,'mux_copies':copies,'reply_bits':bits,'response_ram':ram,
             'no_loader_read_in_flight':True,'trace_index_bits':8,'selected':{c.sample:16,c.snapshot:26}}
+
+
+def combined_link_logic(net):
+    """Prove the two retimed grant cones and all three region bank captures."""
+    from boards.de25nano.dreamcast.wet_pvr_folded_physical import CombinedLinks as c
+    b = net.b
+    var,both,inv,either = b.var,b.both,b.invert,b.either
+    def comb(n):
+        return net.signal(net.cell(MACHINE+n)[2]['combout'])
+
+    def carrier(name,lut,value):
+        n = MACHINE+name
+        pins = net.clocked(n,CLOCK,bypass=True)
+        need((pins['ena'],pins['sclr'])==('vcc','gnd') and net.resolve(pins['d'])[2]==(MACHINE+lut,'combout')
+             and net.signal(pins['d'])==value, 'changed bank carrier '+name)
+        return var(n)
+
+    # Model independent grant requests and port inputs. Prove the hold,
+    # reset, high-address OR and bank selection on their actual physical LUTs.
+    saved = net.cutpoints.copy()
+    try:
+        ports = {1:6,2:9,3:7,4:8}
+        inputs = ['i1580','i1627~0','i1629~0','i1629~2','i1629~3',
+                  'renderer.frame|texture_valid~0','renderer.port_granted~1',
+                  *(f'pvr_bus|port_address[24]~{i}' for i in ports.values())]
+        net.cutpoints.update({net.cell(MACHINE+n)[2]['combout']:MACHINE+n for n in inputs})
+        net.signal.cache_clear()
+        enable,direct,retire,inhibit,scene,invalid,granted = [var(MACHINE+n) for n in inputs[:7]]
+        live = inv(net.signal(net.cell(G+'console|i397~0_Duplicate')[2]['combout']))
+        bank = {}
+        for bit,idx in ports.items():
+            n = f'renderer.port_bank[{bit}]'
+            bank[bit] = b.select(enable,var(MACHINE+f'pvr_bus|port_address[24]~{idx}'),var(MACHINE+n))
+            need(comb(n+'~RTMUX')==bank[bit], 'wrong held port bank bit')
+        def keep(role,copy):
+            return both(inv(retire),var(MACHINE+f'renderer.select_{role}~_Duplicate_{copy}'))
+        valid = var(MACHINE+'renderer.framebuffer|write_valid~BLOCK_INPUT_MUX_PASSTHROUGH_X63_Y21_N0_I5_dff')
+        grant = {'writer':either(both(valid,inv(granted)),keep('writer',9)),
+                 'texture':either(both(inv(inhibit),inv(invalid)),keep('texture',3)),
+                 'port':either(enable,keep('port',18)), 'scene':scene,'direct':direct}
+        for role,value in grant.items():
+            name = 'renderer.select_'+role+'~RTMUX'+('' if role in ('scene','direct') else 'MERGE')
+            grant[role] = both(live,value)
+            need(comb(name)==grant[role], 'wrong retimed grant '+name)
+        high = either(grant['writer'],grant['direct'],grant['texture'],grant['scene'],both(grant['port'],bank[2]))
+        low = both(grant['port'],either(bank[1],bank[3],bank[4]))
+        hi = carrier('renderer.select_direct~RTM_1.comb','pvr_mem_address[26]~0',high)
+        carrier('renderer.select_direct~RTM_1DUPLICATE.comb','pvr_mem_address[26]~0',high)
+        lo = carrier('renderer.select_port~RTM_1.comb','i2078~0',low)
+        for name in c.banks:
+            pins = net.clocked(name,CLOCK)
+            need((pins['ena'],pins['sclr'])==('vcc','gnd') and
+                 net.resolve(pins['d'])[2]==(MACHINE+'i2078~1','combout') and
+                 net.signal(pins['d'])==either(inv(hi),lo),'wrong region capture '+name)
+    finally:
+        net.cutpoints = saved
+        net.signal.cache_clear()
+    return {'decodes':list(c.decodes),'banks':list(c.banks),'grants':sorted(grant)}

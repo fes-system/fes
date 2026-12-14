@@ -147,6 +147,33 @@ func ValidateDescriptor(d Descriptor) error {
 	if err := text(d.Build.Toolchain, "build.toolchain", true, 1024); err != nil {
 		return err
 	}
+	if d.Source != nil {
+		return validateSource(*d.Source)
+	}
+	return nil
+}
+
+func validateSource(s Source) error {
+	if err := text(s.License, "source.license", true, 512); err != nil {
+		return err
+	}
+	if !validRepository(s.Repository) || !hex40RE.MatchString(s.Revision) {
+		return errors.New("core package: source needs a repository and 40-hex revision")
+	}
+	if (s.UpstreamRepository == "") != (s.UpstreamRevision == "") {
+		return errors.New("core package: source.upstream_repository and upstream_revision go together")
+	}
+	if s.UpstreamRepository != "" && (!validRepository(s.UpstreamRepository) || !hex40RE.MatchString(s.UpstreamRevision)) {
+		return errors.New("core package: invalid source upstream")
+	}
+	if s.Notice == "" || escapedNoticeSize(s.Notice) > MaxSourceNotice {
+		return fmt.Errorf("core package: source.notice must be 1 through %d bytes", MaxSourceNotice)
+	}
+	for _, character := range s.Notice {
+		if (character < 32 && character != '\n' && character != '\t') || (character >= 127 && character <= 159) {
+			return errors.New("core package: source.notice contains a control character")
+		}
+	}
 	return nil
 }
 
@@ -337,4 +364,17 @@ func packageIdentity(manifest, payload []byte, maps ...[]byte) string {
 		_, _ = digest.Write(mapping)
 	}
 	return hex.EncodeToString(digest.Sum(nil))
+}
+
+// escapedNoticeSize is the notice's size once JSON-escaped; validateSource
+// already refuses every other control character.
+func escapedNoticeSize(notice string) int {
+	size := len(notice)
+	for i := 0; i < len(notice); i++ {
+		switch notice[i] {
+		case '"', '\\', '\n', '\t':
+			size++
+		}
+	}
+	return size
 }

@@ -3,8 +3,8 @@ package rooms
 import (
 	"strings"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/localcores"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 )
 
 // Availability is the play-availability family rooms, tenfoot, and the
@@ -69,7 +69,7 @@ func ValidPackageID(id string) bool {
 // validCoreID reports a safe manifest core id. Callers allow an empty id;
 // a present id must match the room-id token rule.
 func validCoreID(id string) bool {
-	return id != "" && roomIDPattern.MatchString(id)
+	return id != "" && ValidRoomID(id)
 }
 
 // launcherActions is the fixed set of launcher-internal operations a room
@@ -282,7 +282,7 @@ func (d Destination) Set() bool {
 func displayDestination(d Destination) Destination {
 	if game, ok := d.Game(); ok {
 		game.Title = d.Label
-		d.Label = preparedGameTitle(game)
+		d.Label = game.Title
 	}
 	return d
 }

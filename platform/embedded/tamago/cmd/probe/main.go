@@ -14,12 +14,12 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/board"
-	"github.com/DeanoC/fes/platform/embedded/tamago/dmaops"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fpgairq"
-	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
-	"github.com/DeanoC/fes/platform/embedded/tamago/psci"
-	"github.com/DeanoC/fes/platform/embedded/tamago/rtc"
+	"github.com/fes-system/fes/platform/embedded/tamago/board"
+	"github.com/fes-system/fes/platform/embedded/tamago/dmaops"
+	"github.com/fes-system/fes/platform/embedded/tamago/fpgairq"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/psci"
+	"github.com/fes-system/fes/platform/embedded/tamago/rtc"
 )
 
 func main() {

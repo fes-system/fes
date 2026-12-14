@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/DeanoC/FogCast/internal/systems"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // Platform is a host-owned browse/scan identity. It is not a host/target

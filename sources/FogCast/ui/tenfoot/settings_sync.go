@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 func (a *App) settingsTargetNamesLocked() []string {
@@ -153,6 +153,10 @@ func (a *App) patchSettingsAndScanLocked(patch hostclient.LibrarySettingsPatch) 
 func (a *App) patchSettingsWithScanLocked(patch hostclient.LibrarySettingsPatch, scanAfter bool) {
 	if a.settingsBusy {
 		return
+	}
+	if patch.Libraries != nil && patch.ExpectedLibrariesRevision == nil && a.hostSettings.LibrariesRevision != "" {
+		rev := a.hostSettings.LibrariesRevision
+		patch.ExpectedLibrariesRevision = &rev
 	}
 	a.settingsBusy = true
 	a.settingsStatus = "saving"

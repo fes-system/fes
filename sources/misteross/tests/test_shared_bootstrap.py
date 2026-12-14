@@ -23,7 +23,7 @@ def _prepare_fixture(
     root: Path,
     log: Path,
     *,
-    yosys_commit: str = "d273c1cb774f70d58c890745ac1b7dd106d32a26",
+    yosys_commit: str = "a4f4f071d05121a0c961dacd49fe7403b56bf8de",
     nextpnr_commit: str = "9128800fa6e77c4138088a7107a95376ba47ff15",
 ) -> Path:
     scripts = root / "scripts"
@@ -244,7 +244,9 @@ fi
         "help2man": "#!/bin/sh\necho help2man-fake\n",
         "pkg-config": "#!/bin/sh\ncase \"$1\" in --exists) exit 0;; --modversion) echo 1.0;; --cflags|--libs) :;; esac\n",
         "cc": "#!/bin/sh\nif [ \"${1:-}\" = --version ]; then echo cc-fake; exit 0; fi\ndepfile=\nwhile [ $# -gt 0 ]; do case \"$1\" in -MF) depfile=$2; shift 2;; *) shift;; esac; done\nif [ -n \"$depfile\" ]; then printf 'probe: /etc/hosts\\n' >\"$depfile\"; else cat >/dev/null; fi\n",
+        "gcc-14": "#!/bin/sh\nif [ \"${1:-}\" = --version ]; then echo cc-fake; exit 0; fi\ndepfile=\nwhile [ $# -gt 0 ]; do case \"$1\" in -MF) depfile=$2; shift 2;; *) shift;; esac; done\nif [ -n \"$depfile\" ]; then printf 'probe: /etc/hosts\\n' >\"$depfile\"; else cat >/dev/null; fi\n",
         "c++": "#!/bin/sh\nif [ \"${1:-}\" = --version ]; then echo cxx-fake; exit 0; fi\ndepfile=\nwhile [ $# -gt 0 ]; do case \"$1\" in -MF) depfile=$2; shift 2;; *) shift;; esac; done\nif [ -n \"$depfile\" ]; then printf 'probe: /etc/hosts\\n' >\"$depfile\"; else cat >/dev/null; fi\n",
+        "g++-14": "#!/bin/sh\nif [ \"${1:-}\" = --version ]; then echo cxx-fake; exit 0; fi\ndepfile=\nwhile [ $# -gt 0 ]; do case \"$1\" in -MF) depfile=$2; shift 2;; *) shift;; esac; done\nif [ -n \"$depfile\" ]; then printf 'probe: /etc/hosts\\n' >\"$depfile\"; else cat >/dev/null; fi\n",
         "hipcc": "#!/bin/sh\necho hipcc-fake\n",
     }
     for command, body in commands.items():
@@ -577,7 +579,7 @@ class SharedBootstrapEnvironmentTests(unittest.TestCase):
                 "FES_TOOLCHAIN_HIP_ARCHITECTURES": "gfx1100;gfx1201",
                 "ROCM_PATH": "/opt/rocm",
                 "HIPCC": "hipcc",
-                "REPO": "DeanoC/fes",
+                "REPO": "fes-system/fes",
                 "COMMIT": "not-a-pin",
                 "ORDER": "not-a-pin",
                 "TOOLS": "not-a-tool-list",

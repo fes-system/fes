@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/httpapi"
-	"github.com/DeanoC/FogCast/internal/input"
-	"github.com/DeanoC/FogCast/internal/kitlease"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/internal/httpapi"
+	"github.com/fes-system/fes/sources/software/internal/input"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 type leaseProbeController struct{}

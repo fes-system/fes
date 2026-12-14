@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 func remoteInputCanAttach(session hostclient.SessionResult) bool {

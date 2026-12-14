@@ -93,6 +93,22 @@ func Verify(ramBase, ramSize uint64, ranges []Range) (Observation, error) {
 	return m.Inspect(ranges)
 }
 
+// LiveCPUState reads the calling CPU's EL1 translation/control registers.
+func LiveCPUState() CPUState {
+	v := cpuState()
+	return CPUState{v[0], v[1], v[2], v[3], v[4], v[5], v[6]}
+}
+
+// EnsureUncachedAttribute configures MAIR slot 2 (Normal Non-Cacheable) before
+// bringing secondary CPUs online so all cores run with the same MAIR_EL1 value.
+func EnsureUncachedAttribute(ramBase, ramSize uint64) error {
+	m, err := mapper(ramBase, ramSize)
+	if err != nil {
+		return err
+	}
+	return m.EnsureAttribute()
+}
+
 func cpuState() (values [7]uint64)
 func translateRead(address uint64) (par uint64)
 func translateWrite(address uint64) (par uint64)

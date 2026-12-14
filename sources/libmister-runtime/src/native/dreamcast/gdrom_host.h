@@ -17,6 +17,8 @@ public:
         Reply = 0x10, Complete = 0x14, DmaData = 0x18, Consumed = 0x1c,
         DmaPush = 0x20, Interrupt = 0x24, Address = 0x28,
         TraceIndex = 0x2c, TraceData = 0x30,
+        // Write-only. Reads at these offsets still return trace metadata.
+        AudioData = 0x34, AudioControl = 0x38,
     };
 
     struct Transaction {
@@ -54,7 +56,7 @@ public:
     // Called between complete host polls. Pending hardware DMA words have
     // a corresponding issued/consumed position in the host drive state.
     template<class Archive> void checkpoint(Archive& archive) {
-        archive(sample_, arm_release_sample_, epoch_, consumed_, irq_, issued_, native_aica_);
+        archive(sample_, arm_release_sample_, epoch_, consumed_, irq_, issued_, native_aica_, queued_);
         drive_.checkpoint(archive);
         aica_.checkpoint(archive);
         modem_.checkpoint(archive);
@@ -70,6 +72,7 @@ public:
             epoch_ = epoch;
             failure_[0] = 0;
             native_aica_ = (status & 8) != 0;
+            queued_ = 0;
             issued_ = false;
             irq_ = 0;
             consumed_ = io.read(Consumed);
@@ -81,7 +84,20 @@ public:
         if (!(status & 1))
             return true;
 
-        drive_.tick(cycle);
+        const bool pcm = (status & 0x10) != 0;
+        const bool playing = drive_.playing();
+        const bool paused = drive_.paused();
+        const auto serial = drive_.play_serial();
+        if (pcm) {
+            const unsigned fill = (status >> 6) & 1023;
+            if (fill > queued_) {
+                std::snprintf(failure_, sizeof failure_, "CD-DA FIFO holds %u after issuing %u", fill, queued_);
+                return false;
+            }
+            drive_.consume_audio(queued_ - fill);
+            queued_ = fill;
+        }
+        drive_.tick(cycle, pcm);
         // A poll can submit only one GD-ROM DMA word. Service the mailbox
         // between individual AICA ticks during a read; retain the larger
         // catch-up slice otherwise. Timer ticks still cover all elapsed time,
@@ -103,6 +119,7 @@ public:
             consumed_ = consumed;
         }
 
+        uint32_t completion = 0;
         if (status & 2) {
             const uint32_t request = io.read(Request);
             const uint32_t address = io.read(Address);
@@ -133,7 +150,7 @@ public:
                 issued_ = false;
             irq_ = interrupts();
             io.write(Reply, reply);
-            io.write(Complete, (request & 0xffff0000) | (discard ? 4 : 0) | irq_);
+            completion = (request & 0xffff0000) | (discard ? 4 : 0) | irq_;
         } else {
             if (irq_ != interrupts()) {
                 irq_ = interrupts();
@@ -147,6 +164,32 @@ public:
                 issued_ = (io.read(Status) & 4) || io.read(Consumed) != consumed_;
             }
         }
+        if (pcm) {
+            // A new play replaces the entire range, including a replay of
+            // the same track. Pause retains prefetched words for resume.
+            if (serial != drive_.play_serial()) {
+                io.write(AudioControl, epoch | 3);
+                queued_ = 0;
+            } else if (playing != drive_.playing() || paused != drive_.paused()) {
+                io.write(AudioControl, epoch | (drive_.playing() ? 1 : drive_.paused() ? 2 : 0));
+                if (!drive_.paused() && !drive_.playing()) queued_ = 0;
+            }
+            // Bound the burst so a guest task-file or G2 request can
+            // progress during a refill. Only the mixer removes words.
+            for (unsigned i = 0; i < 8 && queued_ < 512 && drive_.playing(); ++i) {
+                uint32_t word;
+                bool available;
+                if (!drive_.audio_word(queued_, word, available)) {
+                    std::snprintf(failure_, sizeof failure_, "GD-ROM audio sector read failed");
+                    return false;
+                }
+                if (!available) break;
+                io.write(AudioData, word);
+                ++queued_;
+            }
+        }
+        // Publish the response only once its playback controls are visible.
+        if (status & 2) io.write(Complete, completion);
         if (drive_.unsupported()) {
             if (drive_.command() == 0xa0)
                 std::snprintf(failure_, sizeof failure_, "Unsupported GD-ROM packet %02x",
@@ -168,5 +211,6 @@ private:
     OfflineModem modem_;
     uint64_t sample_ = 0, arm_release_sample_ = 0;
     uint32_t epoch_ = ~0u, consumed_ = 0, irq_ = 0;
+    unsigned queued_ = 0;
     bool issued_ = false, native_aica_ = false;
 };

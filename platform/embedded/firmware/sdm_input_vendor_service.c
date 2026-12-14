@@ -2325,7 +2325,9 @@ uintptr_t sip_smc_handler_v1(uint32_t smc_fid,
 #include "generated/fes_embedded_tape.h"
 #ifdef FES_NANO_COLD_SERIAL
 #include "fes_nano_cold_profile.h"
-#if defined(FES_NANO_MAC_C64_SCOPE_SUPPLIER) && FES_NANO_MAC_C64_SCOPE_SUPPLIER
+#if (defined(FES_NANO_MAC_C64_SCOPE_SUPPLIER) && FES_NANO_MAC_C64_SCOPE_SUPPLIER) || \
+    (defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER && \
+     defined(FES_NANO_SHARED_CORE_SHELL) && FES_NANO_SHARED_CORE_SHELL)
 #include "generated/fes_embedded_c64_scope.h"
 #endif
 static const uint8_t fes_nano_hps_context[32] = FES_NANO_HPS_CONTEXT_SHA;
@@ -2369,7 +2371,9 @@ static void fes_nano_owned_call(uint32_t fid, uint64_t x1, uint64_t x2,
      * queries. A damaged/partial CPU profile retains resources and exposes no
      * success fields. Do not run reset/recovery writes in an unknown context. */
     if (!fes_nano_mmu_platform_scope()) {
-#if defined(FES_NANO_MAC_C64_SCOPE_SUPPLIER) && FES_NANO_MAC_C64_SCOPE_SUPPLIER
+#if (defined(FES_NANO_MAC_C64_SCOPE_SUPPLIER) && FES_NANO_MAC_C64_SCOPE_SUPPLIER) || \
+    (defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER && \
+     defined(FES_NANO_SHARED_CORE_SHELL) && FES_NANO_SHARED_CORE_SHELL)
         if(fid==FES_EMBEDDED_C64_SCOPE_CALL) {r[0]=5;r[1]=(uint64_t)FES_EMBEDDED_C64_SCOPE_TAG<<32;}
 #endif
         fes_nano_owned_bridges.failed=1;
@@ -2385,12 +2389,21 @@ static void fes_nano_owned_call(uint32_t fid, uint64_t x1, uint64_t x2,
         goto out;
     }
 #endif
-#if defined(FES_NANO_MAC_C64_SCOPE_SUPPLIER) && FES_NANO_MAC_C64_SCOPE_SUPPLIER
+#if (defined(FES_NANO_MAC_C64_SCOPE_SUPPLIER) && FES_NANO_MAC_C64_SCOPE_SUPPLIER) || \
+    (defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER && \
+     defined(FES_NANO_SHARED_CORE_SHELL) && FES_NANO_SHARED_CORE_SHELL)
     if(fid==FES_EMBEDDED_C64_SCOPE_CALL){
         r[0]=2;r[1]=(uint64_t)FES_EMBEDDED_C64_SCOPE_TAG<<32;
         if(x3==FES_EMBEDDED_C64_SCOPE_COOKIE && request_type==NO_REQUEST &&
            !fes_nano_configuration_busy(configuration)){
-            int ok=fes_nano_c64_mac_scope(x1,x2,x4);
+            int ok=0;
+#if defined(FES_NANO_MAC_C64_SCOPE_SUPPLIER) && FES_NANO_MAC_C64_SCOPE_SUPPLIER
+            ok=fes_nano_c64_mac_scope(x1,x2,x4);
+#endif
+#if defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER && \
+    defined(FES_NANO_SHARED_CORE_SHELL) && FES_NANO_SHARED_CORE_SHELL
+            if(ok==0) ok=fes_nano_standard_mac_scope(x1,x2,x4);
+#endif
             if(ok>0){r[0]=0;r[2]=x4;r[3]=fes_nano_owned_mac.generation;}else r[0]=5;
         }
         goto out;
@@ -2441,12 +2454,24 @@ static void fes_nano_owned_call(uint32_t fid, uint64_t x1, uint64_t x2,
         if (fes_nano_owned_mac.failed) fes_nano_owned_bridges.failed=1;
         goto out;
     }
-#if defined(FES_NANO_MAC_C64_SCOPE_SUPPLIER) && FES_NANO_MAC_C64_SCOPE_SUPPLIER
+#if (defined(FES_NANO_MAC_C64_SCOPE_SUPPLIER) && FES_NANO_MAC_C64_SCOPE_SUPPLIER) || \
+    (defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER && \
+     defined(FES_NANO_SHARED_CORE_SHELL) && FES_NANO_SHARED_CORE_SHELL)
     /* The original full-containment bridge snapshot remains meaningful only
-     * with MAC0 retired. Active C64 callers use the independently scoped API. */
-    if(fid==FES_EMBEDDED_BRIDGE_CALL && x3==FES_EMBEDDED_BRIDGE_COOKIE && x1==FES_EMBEDDED_BRIDGE_SNAPSHOT &&
-       fes_nano_c64_mac_reserved()){
-        r[0]=INTEL_SIP_SMC_STATUS_BUSY;r[1]=(uint64_t)FES_EMBEDDED_BRIDGE_TAG<<32;goto out;
+     * with MAC0 retired. Active C64/standard callers use the independently scoped API. */
+    {
+        int mac_reserved=0;
+#if defined(FES_NANO_MAC_C64_SCOPE_SUPPLIER) && FES_NANO_MAC_C64_SCOPE_SUPPLIER
+        mac_reserved|=fes_nano_c64_mac_reserved();
+#endif
+#if defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER && \
+    defined(FES_NANO_SHARED_CORE_SHELL) && FES_NANO_SHARED_CORE_SHELL
+        mac_reserved|=fes_nano_standard_mac_reserved();
+#endif
+        if(fid==FES_EMBEDDED_BRIDGE_CALL && x3==FES_EMBEDDED_BRIDGE_COOKIE && x1==FES_EMBEDDED_BRIDGE_SNAPSHOT &&
+           mac_reserved){
+            r[0]=INTEL_SIP_SMC_STATUS_BUSY;r[1]=(uint64_t)FES_EMBEDDED_BRIDGE_TAG<<32;goto out;
+        }
     }
 #endif
     /* Read-only observations permit a confirmed MAC. When shared MAC
@@ -2707,7 +2732,9 @@ uintptr_t sip_smc_handler(uint32_t smc_fid,
 {
 	uint32_t cmd = smc_fid & INTEL_SIP_SMC_CMD_MASK;
 
-#if defined(FES_NANO_MAC_C64_SCOPE_SUPPLIER) && FES_NANO_MAC_C64_SCOPE_SUPPLIER
+#if (defined(FES_NANO_MAC_C64_SCOPE_SUPPLIER) && FES_NANO_MAC_C64_SCOPE_SUPPLIER) || \
+    (defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER && \
+     defined(FES_NANO_SHARED_CORE_SHELL) && FES_NANO_SHARED_CORE_SHELL)
     if(smc_fid==FES_EMBEDDED_C64_SCOPE_CALL){
         uint64_t result[4]={2,(uint64_t)FES_EMBEDDED_C64_SCOPE_TAG<<32,0,0};
         if(x3==FES_EMBEDDED_C64_SCOPE_COOKIE && !SMC_GET_GP(handle,CTX_GPREG_X5) && !SMC_GET_GP(handle,CTX_GPREG_X6))

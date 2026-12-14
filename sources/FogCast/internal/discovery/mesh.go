@@ -8,7 +8,7 @@ import (
 
 	"github.com/brutella/dnssd"
 
-	"github.com/DeanoC/FogCast/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
 )
 
 const (

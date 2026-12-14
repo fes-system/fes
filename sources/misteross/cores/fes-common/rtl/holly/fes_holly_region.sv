@@ -5,6 +5,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     input logic [22:0] region_base,
     input logic [3:0] render_context,
     input logic six_words, feed_presort, full_color_range,
+    input logic [4:0] stride_32,
     input logic [26:0] background_tag,
     input logic [31:0] background_depth,
     output logic valid,
@@ -47,10 +48,10 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
 `endif
     output logic wide_coordinates,
     output logic [268:0] triangle,
-    output logic [86:0] material,
+    output logic [88:0] material,
     output logic [2:0][23:0] texture_depth,
     output logic [2:1][31:0] argb,
-    output logic [2:0][23:0] offset_rgb,
+    output logic [2:0][31:0] offset_argb,
     output logic [1:0] uv_half,
     output logic [2:0][17:0] u,v,
     input logic caption_enable, caption_allow_vq, caption_begin_ready,
@@ -75,6 +76,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     logic [5:0] mask_bits;
     logic six, presort, last_region, no_writeout;
     logic [31:0] isp,tsp,tcw;
+    logic [4:0] texture_stride;
     logic [2:0][31:0] colors;
     logic signed [2:0][31:0] x,y;
     logic [2:0] wide_x, wide_y;
@@ -105,14 +107,16 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     wire discarded;
     assign {vertex_twice,discarded} = shift_with_sticky({1'b1,batch_vertex_data[22:0],9'd0},vertex_shift);
     wire round_up = vertex_twice[0] && (discarded || vertex_twice[1]);
-    // Exponent 118 starts at exactly half of one grid unit.
-    wire [25:0] grid_units = vertex_exponent < 8'd118 ? 26'd0 :
-                             vertex_exponent == 8'd118 ? 26'(|batch_vertex_data[22:0]) :
-                             vertex_twice[26:1] + 26'(round_up);
-    wire signed [31:0] grid_coordinate = $signed({grid_units,6'd0});
+    // Exponent 118 starts at exactly half of one grid unit. Fold sign
+    // into the rounding carry so both signs need only one addition.
+    // For a negative magnitude m and increment r, -(m+r) = ~m + (1-r).
+    wire [25:0] grid_floor = vertex_exponent <= 8'd118 ? 26'd0 : vertex_twice[26:1];
+    wire grid_increment = vertex_exponent == 8'd118 ? |batch_vertex_data[22:0] :
+                          vertex_exponent > 8'd118 && round_up;
+    wire negative = batch_vertex_data[31];
+    wire [25:0] signed_grid = (grid_floor ^ {26{negative}}) + 26'(grid_increment ^ negative);
     wire signed [31:0] screen_coordinate = vertex_exponent >= 8'd144 ?
-        (batch_vertex_data[31] ? 32'sh80000000 : 32'sh7fffffc0) :
-        (batch_vertex_data[31] ? -grid_coordinate : grid_coordinate);
+        (negative ? 32'sh80000000 : 32'sh7fffffc0) : $signed({signed_grid,6'd0});
 `else
     // Within each consumer's unclamped range the shift fits five bits.
     // At screen E=112 the old shift of 32 rounded the magnitude to one.
@@ -287,22 +291,34 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // Bits 70:69 carry mip chain and VQ, and bit 80 is ALWAYS depth.
     // The blend mode in {79,71} selects SRCALPHA/INVSRCALPHA (00),
     // SRCALPHA/ONE (01), ZERO/INVSRCCOLOR (10) or ONE/SRCALPHA (11).
+    wire zero_zero = list_word == 3 && tsp[31:24] == 8'h00;
     wire dst_src_alpha = list_word == 3 && tsp[31:24] == 8'h30;
-    // Bits 78:72 retain the palette enable and bank. Bit 26 of a
-    // paletted TCW selects the bank, never linear addressing.
+    // Use SRCALPHA/ONE with a constant alpha for ONE/ONE and ZERO/ONE.
+    // Textured ONE/ONE is limited to modulation, where substituting
+    // unity texture alpha leaves RGB unchanged.
+    wire unity_add = list_word == 3 && tsp[31:24] == 8'h24;
+    wire keep_color = list_word == 3 && tsp[31:24] == 8'h04;
+    // Bits 78:72 retain the palette enable and bank. Linear textures
+    // reuse bits 76:72 for the selected pitch in units of 32 texels.
     // Alternate the facing for odd triangles of the original strip,
     // even if the tile mask or the sort skipped intervening triangles.
     // 84:83 retains the TSP shading instruction. 82 and 81 select
     // unity texture and vertex alpha respectively.
-    assign material = bg ? {24'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} :
-                       {isp[28],isp[27] ^ tri_index[0],tsp[7:6],tsp[19],!tsp[20] || !tsp[7],
+    // Preserve ZWriteDis on presorted translucent lists. Bit 87
+    // selects ZERO/SRCCOLOR (100) and ZERO/ZERO (101).
+    assign material = bg ? {26'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} :
+                       {list_word == 3 && isp[26],zero_zero || (list_word == 3 && tsp[31:24] == 8'h08),
+                       isp[28],isp[27] ^ tri_index[0],tsp[7:6],tsp[19] || unity_add,!tsp[20] || !tsp[7],
                        (list_word inside {1,3}) && isp[31:29] == 7,dst_src_alpha || (list_word == 3 && tsp[31:24] == 8'h0c),
-                       tcw[29],tcw[26:21],dst_src_alpha || (list_word == 3 && tsp[28:26] == 1),tcw[31:30],
+                       tcw[29],tcw[26:21],zero_zero || dst_src_alpha || (list_word == 3 && tsp[28:26] == 1),tcw[31:30],
                        list_word == 1 && isp[25],tcw[28:27],!tcw[29] && tcw[26],isp[25] ? isp[23] : list_word == 3,
                        isp[25],isp[25] ? tsp[13] : isp[23],tsp[18:15],tsp[5:0],
                        isp[23] ? colors[0] : colors[2],tcw[19:0]};
-    logic [2:0][23:0] offsets;
-    assign offset_rgb = isp[24] && skip == 4 ? offsets : '0;
+    logic [2:0][31:0] offsets;
+    for (genvar n = 0; n < 3; n++) begin : offset_color
+        assign offset_argb[n] = isp[24] && skip == 4 ?
+            {tsp[23:22] == 1 ? offsets[n][31:24] : 8'd0, offsets[n][23:0]} : '0;
+    end
     assign argb = bg ? {bg_colors[2], (second ? bg_colors[2] : bg_colors[1])} : colors[2:1];
     logic resolving, saw_opaque;
     logic object_shadow;
@@ -548,7 +564,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     assign caption_word_data=batch_vertex_data;
     assign caption_constant=state==DRAW && drawing_sorted && !mod_active &&
         colors[0]==colors[1] && colors[0]==colors[2] &&
-        offset_rgb[0]==offset_rgb[1] && offset_rgb[0]==offset_rgb[2];
+        offset_argb[0]==offset_argb[1] && offset_argb[0]==offset_argb[2];
     assign caption_hazard=!batch_line_available || (batch_snoop &&
         (caption_snoop_page==caption_pg_header || caption_snoop_page==caption_pg_start ||
          caption_snoop_page==caption_pg_end));
@@ -569,7 +585,9 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     wire batch_hit_word = state == VERTEX && !mod_decode && batch_cached_valid && batch_allow_hit;
     wire batch_raw_word = state == VERTEX && !mod_decode && batch_raw && ready;
     wire batch_wait_lookup = state == VERTEX && !mod_decode && !batch_raw && !batch_cached_valid;
-    assign batch_vertex_data = batch_hit_word ? batch_cached_data : rdata;
+    // Raw refills and modifier vertices take the region word. A stalled
+    // batch hit keeps its cache data selected until the hazard clears.
+    assign batch_vertex_data = (batch_raw || mod_active) ? rdata : batch_cached_data;
     fes_holly_vertex_batch_payload batch_cache (
         .clk, .reset,
         .flush_request(start || !batch_line_available), .abort_batch(1'b0),
@@ -597,6 +615,10 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // These payloads retain history through all other states. Express the
     // enables independently of the state machine's transition muxes.
     wire vertex_word = batch_raw_word || batch_hit_word || (mod_decode && ready);
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        vertex_word |-> batch_vertex_data == (batch_hit_word ? batch_cached_data : rdata));
+`endif
 `ifdef FES_DE25_HOLLY_FP_DEPTH
     // Keep the submitted FP32 geometry until the raster accepts this triangle.
     // The clipping engine publishes screen coordinates in Q12.14 and depth in Q8.24.
@@ -680,6 +702,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 origin <= {render_context[2:0],20'd0};
                 six <= six_words;
                 presort <= feed_presort;
+                texture_stride <= stride_32;
                 bg_enabled <= 0;
                 bg_z <= background_depth;
                 word_ptr <= {render_context[2:0],20'd0} + {background_tag[23:3],2'b00};
@@ -826,7 +849,13 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 case (header_word)
                     0: isp <= rdata;
                     1: tsp <= rdata;
-                    default: tcw <= rdata;
+                    default: begin
+                        tcw <= rdata;
+                        // StrideSel overlaps the palette bank. Resolve it
+                        // only for linear, non-indexed textures.
+                        if (!rdata[29] && rdata[26] && rdata[25])
+                            tcw[25:21] <= texture_stride;
+                    end
                 endcase
                 word_ptr <= next_word_ptr;
                 header_word <= header_word + 1'b1;
@@ -921,12 +950,17 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                     end
                     3: if (isp[25]) begin
                         over_u[vertex_index] <= over_uv;
-                    end else colors[vertex_index] <= batch_vertex_data;
+                    end else begin
+                        // Override every untextured vertex before Gouraud
+                        // interpolation. The original depth and TSP survive.
+                        colors[vertex_index] <= {keep_color ? 8'd0 : unity_add ? 8'hff : batch_vertex_data[31:24],
+                                                 batch_vertex_data[23:0]};
+                    end
                     4: begin
                         over_v[vertex_index] <= over_uv;
                     end
                     5: colors[vertex_index] <= batch_vertex_data;
-                    6: offsets[vertex_index] <= batch_vertex_data[23:0];
+                    6: offsets[vertex_index] <= batch_vertex_data;
                     default: ;
                 endcase
                 if (depth_only ? field_index == 2 : field_index == skip+3'd2) begin

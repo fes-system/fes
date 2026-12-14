@@ -1,21 +1,35 @@
 name: FES nightly regression
 # Every core's full simulation suite (and every other lane) on main, nightly.
-# Pull requests and pushes to main run only smoke sims for affected cores; this
-# is the only scheduled run of the full suite.
+# Pull requests run smoke sims for affected cores and pushes to main run none;
+# this is the only scheduled run of the full suite.
 on:
   schedule:
     - cron: '17 1 * * *'
   workflow_dispatch:
+    inputs:
+      rebuild:
+        description: Space-separated board/core cells to rebuild even though nothing they own changed (e.g. de10-nano/fes.zx81)
+        required: false
+        default: ''
 permissions:
   contents: read
 jobs:
   regression:
     uses: ./.github/workflows/check.yml
+    # A called workflow cannot exceed its caller's permissions; check.yml reads
+    # pull requests and checks for push narrowing (unused on nightly events).
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
   pcxt-com:
     # Configure this environment to allow protected main only before enabling
     # this job. A dispatchable workflow on another ref must not use this host.
+    # The local runners are not part of GitHub CI yet (Deano, 2026-12-06): this
+    # job and qualification stay off until the FES_LOCAL_RUNNERS variable is
+    # set to 'true' on the repository or organization.
     if: >-
-      github.repository == 'DeanoC/fes' && github.ref == 'refs/heads/main' &&
+      vars.FES_LOCAL_RUNNERS == 'true' && github.repository == 'fes-system/fes' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     environment: pcxt-nightly-main
     runs-on: [self-hosted, linux, x64, chip-3090]
@@ -122,9 +136,13 @@ jobs:
   qualification:
     needs: [regression, pcxt-com]
     if: >-
-      !cancelled() && github.repository == 'DeanoC/fes' && github.ref == 'refs/heads/main' &&
-      needs.regression.outputs.simulated_sha == github.sha && needs.pcxt-com.result == 'success'
+      !cancelled() && vars.FES_LOCAL_RUNNERS == 'true' && github.repository == 'fes-system/fes' && github.ref == 'refs/heads/main' &&
+      needs.regression.outputs.producers_sha == github.sha
     environment: pcxt-nightly-main
+    permissions:
+      contents: read
+      # Reads this run's fpga-simulation job results for the per-family receipt.
+      actions: read
     runs-on: [self-hosted, linux, x64, "${{ vars.FES_QUALIFICATION_RUNNER || 'fes-build' }}"]
     timeout-minutes: 1440
     concurrency:
@@ -132,7 +150,10 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Remove stale qualification checkout
-        run: rm -rf -- qualification
+        # Sealed package outputs are read-only; make the stale tree writable first.
+        run: |
+          if [ -e qualification ]; then chmod -R u+w -- qualification; fi
+          rm -rf -- qualification
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}
@@ -142,7 +163,9 @@ jobs:
       - name: Qualify frozen main and publish release selections
         working-directory: qualification
         env:
-          SIMULATED_SHA: ${{ needs.regression.outputs.simulated_sha }}
+          PRODUCERS_SHA: ${{ needs.regression.outputs.producers_sha }}
+          GH_TOKEN: ${{ github.token }}
+          REBUILD: ${{ inputs.rebuild }}
           PCXT_COM: ${{ needs.pcxt-com.result }}
           STORE: ${{ vars.FES_QUALIFICATION_STORE }}
           CONFIG: ${{ vars.FES_QUALIFICATION_CONFIG }}
@@ -152,13 +175,23 @@ jobs:
           : "${STORE:?configure FES_QUALIFICATION_STORE}" "${CONFIG:?configure FES_QUALIFICATION_CONFIG}"
           : "${FES_CACHE_ROOT:?configure the durable FES_QUALIFICATION_CACHE}"
           receipt=$(mktemp "$RUNNER_TEMP/fes-full-sims-XXXXXXXX.json")
+          families=$(mktemp "$RUNNER_TEMP/fes-sim-families-XXXXXXXX.json")
           (while sleep 60; do echo "Core qualification still running at $(date -u +%FT%TZ) for $GITHUB_SHA"; done) &
           heartbeat=$!
-          trap 'kill "$heartbeat" 2>/dev/null || true; wait "$heartbeat" 2>/dev/null || true; rm -f -- "$receipt"' EXIT
-          jq -n --arg main "$GITHUB_SHA" --arg sims "$SIMULATED_SHA" --arg com "$PCXT_COM" \
+          trap 'kill "$heartbeat" 2>/dev/null || true; wait "$heartbeat" 2>/dev/null || true; rm -f -- "$receipt" "$families"' EXIT
+          # Each cell needs only its own simulation families; one failing
+          # family holds back the cells that compile it, not every core.
+          python3 -m scripts.nightly_simulations --output "$families"
+          jq -n --arg main "$GITHUB_SHA" --arg producers "$PRODUCERS_SHA" --arg com "$PCXT_COM" \
+            --slurpfile families "$families" \
             --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" \
-            '{main:$main,full_simulations_and_producers_sha:$sims,pcxt_com:$com,run_url:$url}' > "$receipt"
-          python3 scripts/nightly_qualification.py --store "$STORE" run --config "$CONFIG" --sha "$GITHUB_SHA" --simulations "$receipt"
+            '{main:$main,producers_sha:$producers,families:$families[0],pcxt_com:$com,run_url:$url}' > "$receipt"
+          rebuild=()
+          for cell in $REBUILD; do
+            [[ "$cell" =~ ^de(10|25)-nano/fes\.[a-z0-9-]+$ ]] || { echo "invalid rebuild cell: $cell" >&2; exit 1; }
+            rebuild+=(--rebuild "$cell")
+          done
+          python3 scripts/nightly_qualification.py --store "$STORE" run --config "$CONFIG" --sha "$GITHUB_SHA" --simulations "$receipt" "${rebuild[@]}"
   report:
     # Lander owns nightly triage: open or update one tracking issue on failure.
     # A cancelled run is not a regression, so it files nothing.
@@ -189,5 +222,5 @@ jobs:
             gh issue comment "$number" --body "$body"
           else
             gh label create nightly-regression --color B60205 --description 'Nightly full regression failure' 2>/dev/null || true
-            gh issue create --title "$title" --label nightly-regression --label lane:lander --body "$body"
+            gh issue create --title "$title" --label nightly-regression --body "$body"
           fi

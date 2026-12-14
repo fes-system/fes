@@ -1,10 +1,12 @@
 // Simulation observer for the two locked CL_GetDemoMessage instructions.
-// Both U/V slots qualify. A data-store wait may outlast its fetch window.
+// Both U/V slots qualify. An instruction is matched against the fetched
+// bytes when its packet issues and reported when that packet retires, which
+// a data-store wait in execute can delay.
 module quake_pc_probe (
-    input logic clk, reset, paged_game, stopped, issue_terminal,
+    input logic clk, reset, paged_game, stopped, issue_terminal, executing,
     input logic [15:0] cs,
     input logic [31:0] linear_pc, cr0, cr3, cr4,
-    input logic [31:0] eip, retired_u, retired_v, host_frame,
+    input logic [31:0] eip, fetch_eip, retired_u, retired_v, host_frame,
     input logic [1:0] retired,
     input logic [127:0] bytes, issue_bytes,
     input logic [4:0] count, issue_count
@@ -16,8 +18,8 @@ module quake_pc_probe (
     function automatic logic signature(input logic [31:0] address,
                                        input logic [47:0] opcode, input int length);
         logic [31:0] distance;
-        distance = address - eip;
-        return issue_terminal && address >= eip && distance < 16 &&
+        distance = address - fetch_eip;
+        return issue_terminal && address >= fetch_eip && distance < 16 &&
                distance + length <= 32'(issue_count) &&
                ((48'(issue_bytes >> (8 * distance)) ^ opcode) &
                 (length == 6 ? 48'hffffffffffff : 48'h00ffffffffff)) == 0;
@@ -53,9 +55,9 @@ module quake_pc_probe (
             if (message_fetched && committed(Message))
                 $display("QUAKE-ANCHOR message %0d %0d", cycle, host_frame);
             gate_fetched <= signature(Gate, 48'h0006c98c1589, 6) ||
-                            (gate_fetched && eip == Gate && !committed(Gate));
+                            (gate_fetched && executing && !committed(Gate));
             message_fetched <= signature(Message, 48'h0000000001b8, 5) ||
-                               (message_fetched && eip == Message && !committed(Message));
+                               (message_fetched && executing && !committed(Message));
         end
     end
 endmodule
@@ -63,7 +65,8 @@ endmodule
 bind pcp5_at_cpu quake_pc_probe original_quake (
     .clk, .reset(reset || cpu_reset), .stopped, .cs, .linear_pc(pc), .cr0, .cr3, .cr4,
     .paged_game(flat_active && cr0[31] && pc == 32'h10000000 + eip),
-    .eip, .retired_u(engine.fast.retire_pc0), .retired_v(engine.fast.retire_pc1),
+    .eip, .fetch_eip, .executing(engine.integer_busy),
+    .retired_u(engine.fast.retire_pc0), .retired_v(engine.fast.retire_pc1),
     .retired(retire_count), .host_frame(engine.fast.integer_pipes.gpr[2]), .bytes, .count,
     .issue_terminal(engine.flat_finish), .issue_bytes(engine.fast.insn_bytes), .issue_count(engine.fast.insn_count)
 );

@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const defaultMaxSuggestedGameCount = 500
@@ -52,6 +52,29 @@ var defaultComputerFamilies = []protocol.System{"zx81", "spectrum", "atari-st", 
 // games-folder suggestions.
 func ComputerFamilies() []protocol.System {
 	return append([]protocol.System(nil), defaultComputerFamilies...)
+}
+
+// SuggestionSystems returns the systems games-folder suggestions look for:
+// the computer families first, then every other system in the table that
+// reads game files, in table order, so a kit's consoles and MiSTer ports get
+// suggestions too.
+func SuggestionSystems() []protocol.System {
+	out := ComputerFamilies()
+	seen := make(map[protocol.System]struct{}, len(out))
+	for _, id := range out {
+		seen[id] = struct{}{}
+	}
+	for _, row := range table {
+		if len(row.Extensions) == 0 {
+			continue
+		}
+		if _, ok := seen[row.PlatformID]; ok {
+			continue
+		}
+		seen[row.PlatformID] = struct{}{}
+		out = append(out, row.PlatformID)
+	}
+	return out
 }
 
 // SuggestedFolders returns deduplicated folder names (case-insensitively)

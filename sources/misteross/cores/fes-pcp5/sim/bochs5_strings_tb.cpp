@@ -1,13 +1,16 @@
 // String instructions under the Pentium oracle and the cached AT memory bus.
 #include "Vat_irq_probe.h"
 #include "i386_oracle.h"
+#include <deque>
 #include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <set>
 #include <utility>
+#include <set>
 #include <vector>
 
 namespace {
@@ -15,6 +18,8 @@ using namespace fes_i386;
 using Bytes=std::vector<uint8_t>;
 constexpr uint32_t bios=0xf0000, handler=0x800, es_base=0x30000;
 constexpr unsigned vector=8;
+// One refill burst: the aligned group of cache lines the RAM unit reads.
+constexpr unsigned group_lines=8, group_bytes=16*group_lines;
 
 void check(bool ok,const char *why) { if (!ok) throw std::runtime_error(why); }
 struct Port {
@@ -137,28 +142,87 @@ unsigned install(Memory &bus,const Example &x) {
 struct Machine {
     Vat_irq_probe cpu;
     Memory mem;
-    std::array<uint32_t,4> response{};
+    std::deque<std::array<uint32_t,4>> beats;   // owed by the accepted burst, one a clock
     std::vector<uint32_t> written, reads;
+    // DDR as the bus leaves it: refills read it and every accepted bus write,
+    // a store's or a write-back data cache's victim, lands in it. mem.ram holds
+    // what the CPU reports it stored, and stored_lines the lines it stored to.
+    std::vector<uint8_t> ddr;
+    std::set<uint32_t> stored_lines;
+    unsigned limit=12000;
     unsigned now=0,reply=0,destination_bytes=0,held_acks=0;
     bool acked=false,pending_io=false;
+    // The operand store the CPU had acknowledged on the last clock, under
+    // that clock's bus wait, and the instruction it belonged to.
+    bool operand_stored=false;
+    uint32_t operand_store_pc=0;
     Port held_io{};
     std::vector<Port> cycles;
     explicit Machine(Memory &image) {
         std::copy_n(image.ram.data(),image.ram.size(),mem.ram.data());
+        ddr.assign(image.ram.data(),image.ram.data()+image.ram.size());
         cpu.fixture_io=0; cpu.fixture_rdata=0;
         cpu.manual=1; cpu.manual_intr=0; cpu.manual_ack=0; cpu.irq0=0; cpu.hold=0; cpu.cpu_reset=0;
         cpu.reset=1; cpu.clk=0; cpu.eval(); cpu.clk=1; cpu.eval(); cpu.clk=0; cpu.reset=0; cpu.eval();
     }
     uint32_t reg(unsigned r) { cpu.debug_reg=r; cpu.eval(); return cpu.debug_data; }
+    // A line as the program sees it: a write-back data cache's modified copy
+    // or queued victim, else DDR.
+    std::array<uint8_t,16> program_line(uint32_t line) {
+        std::array<uint8_t,16> v;
+        cpu.peek_line=line; cpu.eval();
+        for (unsigned b=0;b<16;++b) v[b]=cpu.peek_hit ? uint8_t(cpu.peek_data[b/4]>>((b%4)*8)) : ddr[16*line+b];
+        return v;
+    }
+    // Every line the CPU has stored to holds, as the program sees it, what the
+    // CPU reports it stored (and, for stores still on the bus, may lag it).
+    void memory_holds_stores(const char *why) {
+        for (uint32_t line : stored_lines) {
+            if (cpu.store_on_bus && cpu.store_line==line) continue;
+            const auto v=program_line(line);
+            check(std::equal(v.begin(),v.end(),mem.ram.data()+16*line),why);
+        }
+    }
+    // At the end: memory as the program sees it equals the reference's (not
+    // after a fault, which the reference has delivered and the RTL has not),
+    // and a flush leaves exactly that in DDR.
+    void memory_matches(const char *where,const uint8_t *reference,const Example &x,bool compare=true) {
+        std::vector<uint8_t> seen(ddr);
+        for (uint32_t line : stored_lines) {
+            const auto v=program_line(line);
+            std::copy(v.begin(),v.end(),seen.begin()+16*line);
+        }
+        if (compare) {
+            const auto at=std::mismatch(seen.begin(),seen.end(),reference).first-seen.begin();
+            if (size_t(at)<seen.size())
+                fprintf(stderr,"memory differs from Bochs at %05zx: RTL %02x Bochs %02x (DDR %02x) in %s\n",size_t(at),seen[at],reference[at],ddr[at],where);
+            check(size_t(at)==seen.size(),"memory as the program sees it differs from Bochs");
+        }
+        // As a warm reset does, hold the CPU (a program may stop mid-run) while
+        // the cache writes its modified lines back.
+        const bool held=cpu.hold;
+        cpu.hold=1; cpu.flush=1; limit=now+40000;
+        do tick(x); while (!cpu.flushed);
+        cpu.flush=0; cpu.hold=held;
+        if (ddr!=seen) {
+            const auto at=std::mismatch(ddr.begin(),ddr.end(),seen.begin()).first-ddr.begin();
+            fprintf(stderr,"flushed DDR differs at %05zx: DDR %02x seen %02x (line stored %d) in %s\n",size_t(at),ddr[at],seen[at],int(stored_lines.count(uint32_t(at>>4))),where);
+        }
+        check(ddr==seen,"DDR after a flush differs from memory as the program saw it");
+    }
     void tick(const Example &x,unsigned ip=0) {
-        check(++now<12000,"MOVS fixture timeout");
-        cpu.clk=0; cpu.av_wait=now%9<5; cpu.av_rvalid=now==reply;
-        for (unsigned i=0;i<4;++i) cpu.av_rdata[i]=response[i];
+        check(++now<limit,"MOVS fixture timeout");
+        cpu.clk=0; cpu.av_wait=now%9<5; cpu.av_rvalid=!beats.empty() && now>=reply;
+        if (cpu.av_rvalid) {
+            for (unsigned i=0;i<4;++i) cpu.av_rdata[i]=beats.front()[i];
+            beats.pop_front();
+        }
         // Keep INTA pending for multiple clocks before acknowledging once.
         cpu.manual_ack=cpu.inta_req && !acked && ++held_acks==5;
         cpu.fixture_io=x.io!=Example::None;
         cpu.fixture_rdata=device_input(cpu.device_port,2,mem.ports.size());
         cpu.eval();
+        operand_stored=cpu.operand_store; operand_store_pc=cpu.pc;
         if (cpu.device_access && cpu.fixture_io) {
             const unsigned n=cpu.device_word ? 2 : 1;
             unsigned value=cpu.device_write ? cpu.device_wdata : cpu.fixture_rdata;
@@ -188,21 +252,44 @@ struct Machine {
         if (cpu.inta_req && cpu.manual_ack) { acked=true; cpu.manual_intr=0; }
         if (!cpu.av_wait && (cpu.av_read || cpu.av_write)) {
             uint32_t base=(cpu.av_address-0x3400000)<<4;
-            check(base+16<=mem.ram.size(),"invalid physical bus address");
+            // Sequential fetch may run past the fixture's megabyte into extended
+            // memory the machine has and the fixture does not. Those lines
+            // read as zero; a store there is still an error.
+            const bool beyond=cpu.av_read && base>=mem.ram.size() && base<(16u<<20);
+            check(base+16<=mem.ram.size() || beyond,"invalid physical bus address");
             // Zero-count fixtures execute in F000 and use operands in the
             // conventional RAM segments between 1000 and 5000.
             if (!x.count && x.repeated())
                 check(base<0x10000 || base>=0x60000,"zero-count REP touched operand memory");
+            if (cpu.av_write)
+                for (unsigned b=0;b<16;++b) if (cpu.av_be & (1u<<b)) ddr[base+b]=cpu.av_wdata[b/4]>>((b%4)*8);
             if (cpu.av_read) {
-                reads.push_back(base);
-                check(now>=reply,"overlapping Avalon reads");
-                reply=now+5; response.fill(0);
+                // A refill reads its whole group. Only the line the CPU
+                // asked for counts as a read of operand memory.
+                check(beats.empty(),"overlapping Avalon reads");
+                check(cpu.av_burst==group_lines && base%group_bytes==0 && mem.ram.size()%group_bytes==0,"refill is not one aligned group");
+                reads.push_back(base+16*cpu.av_demand);
+                reply=now+5;
+                for (unsigned n=0;n<cpu.av_burst;++n) {
+                    beats.emplace_back();
+                    for (unsigned b=0;b<16 && !beyond;++b) beats.back()[b/4]|=uint32_t(ddr[base+16*n+b])<<((b%4)*8);
+                }
             }
-            for (unsigned b=0;b<16;++b) {
+        }
+        // A store completes on the bus or, in a write-back data cache, in its
+        // resident line; memory here is as the program sees it, so the cache's
+        // later write of the modified line (a victim) changes nothing.
+        if (cpu.store_event) {
+            const uint32_t base=cpu.store_line<<4;
+            check(base+16<=mem.ram.size(),"invalid physical store address");
+            stored_lines.insert(cpu.store_line);
+            // writes() already counted an acknowledged store it found waiting here.
+            const bool counted=counted_early;
+            counted_early=false;
+            for (unsigned b=0;b<16 && !counted;++b) {
                 const unsigned a=base+b,shift=(b%4)*8;
-                if (cpu.av_read) response[b/4]|=uint32_t(mem.ram[a])<<shift;
-                else if (cpu.av_be & (1u<<b)) {
-                    mem.ram[a]=cpu.av_wdata[b/4]>>shift;
+                if (cpu.store_be & (1u<<b)) {
+                    mem.ram[a]=cpu.store_wdata[b/4]>>shift;
                     written.push_back(a);
                     if (a>=es_base && a<es_base+65536) {
                         ++destination_bytes;
@@ -221,6 +308,7 @@ struct Machine {
         }
         cpu.clk=1; cpu.eval(); cpu.clk=0; cpu.eval();
     }
+    bool counted_early=false;
     void state(const State &s,uint32_t flag_mask=UINT32_MAX) {
         check(cpu.pc==s.seg[SEG_CS].base+s.eip && cpu.cs==s.seg[SEG_CS].selector &&
               !((cpu.eflags^s.eflags)&flag_mask) && cpu.cr0==s.cr0,"PC, CS, flags or CR0 differ");
@@ -233,6 +321,16 @@ struct Machine {
         for (size_t i=0;i<n;++i) {
             const auto &w=step.writes.at(i);
             for (unsigned j=0;j<w.length;++j) bytes.push_back(w.physical+j);
+        }
+        // A retired store may still be waiting for the bus. It belongs to this step.
+        if (cpu.store_on_bus && !counted_early && bytes.size()>written.size()) {
+            const uint32_t base=cpu.store_line<<4;
+            stored_lines.insert(cpu.store_line);
+            for (unsigned b=0;b<16;++b) if (cpu.store_be & (1u<<b)) {
+                mem.ram[base+b]=cpu.store_wdata[b/4]>>((b%4)*8);
+                written.push_back(base+b);
+            }
+            counted_early=true;
         }
         check(bytes==written,"MOVS write addresses or order differ");
         for (auto a:written) check(mem.ram[a]==oracle_mem.ram[a],"MOVS written data differs");
@@ -260,6 +358,7 @@ bool run(Oracle &ref,Memory &memory,const Example &x) {
             check(!step.retired && step.events.size()==1 && step.events[0].kind==EventKind::ExternalInterrupt &&
                   step.events[0].vector==vector && memory.acks==1,"independent Pentium missed REP interrupt");
             m.writes(step,step.writes.size(),memory); m.state(ref.get_state());
+            m.memory_holds_stores("a reported store is missing from memory");
             check(m.mem.ram[0x27ffa]==(ip&255) && m.mem.ram[0x27ffb]==ip>>8 &&
                   m.destination_bytes==(x.comparison() || x.io==Example::Output ? 0 : x.irq_after*x.width),"IRQ frame did not point at REP prefix");
             delivered=true;
@@ -269,6 +368,7 @@ bool run(Oracle &ref,Memory &memory,const Example &x) {
             const auto before=ref.get_state(); const auto step=ref.step();
             check(step.retired && step.events.empty(),"unexpected event at RTL retirement");
             m.writes(step,step.writes.size(),memory); m.state(ref.get_state());
+            m.memory_holds_stores("a reported store is missing from memory");
             if (before.seg[SEG_CS].selector==0xf000 && before.eip==ip) ++moves;
             if (before.seg[SEG_CS].selector==0 && before.eip==handler+1) {
                 check(ref.get_state().eip==ip,"IRET skipped first prefix"); ++returns;
@@ -319,6 +419,7 @@ bool run(Oracle &ref,Memory &memory,const Example &x) {
         check(delivered==bool(x.irq_after) && returns==unsigned(delivered) &&
               m.acked==delivered,"REP restart or interrupt acknowledge count differs");
     }
+    m.memory_matches(__func__,memory.ram.data(),x,!x.fault);
     return reference_flag_difference;
 }
 unsigned not_registers(Oracle &ref,Memory &mem) {
@@ -359,6 +460,7 @@ unsigned not_registers(Oracle &ref,Memory &mem) {
     }
     check(retired==checks && m.cpu.pc==bios+bytes.size()-1 && m.cpu.stop_reason==1,"register NOT forms incomplete");
     return retired;
+    m.memory_matches(__func__,mem.ram.data(),Example{});   // what the program left in memory, before and after a flush
 }
 
 void protected_compare(Oracle &ref,Memory &bus,bool cmps,unsigned width,bool backwards,
@@ -458,6 +560,7 @@ void protected_compare(Oracle &ref,Memory &bus,bool cmps,unsigned width,bool bac
           m.reg(REG_ECX)==0x10000-(repeat ? elements : 0) &&
           m.reg(REG_EDI)==dst+elements*stride && m.reg(REG_ESI)==src+(cmps ? elements*stride : 0),
           "protected comparison missed its REP termination");
+    m.memory_matches(__func__,bus.ram.data(),Example{});   // what the program left in memory, before and after a flush
 }
 
 void comparison_suite(Oracle &ref,Memory &bus,bool cmps) {

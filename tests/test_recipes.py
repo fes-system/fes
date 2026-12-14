@@ -288,7 +288,7 @@ class RecipeRegistryTest(unittest.TestCase):
         self.assertEqual(recipe.producer_arguments, ())
         self.assertEqual(dict(recipe.producer_options), {})
         self.assertEqual(recipe.hil_check, "scripts/pcxt_dos_hil_acceptance.py")
-        self.assertEqual(recipe.hil_kits, ("B", "A"))
+        self.assertEqual(recipe.hil_kits, ("DE10",))
         self.assertEqual(recipe.quartus["seeds"], [1, 2, 3])
 
     def test_atari_st_registered_producer_has_bounded_selection(self):
@@ -508,7 +508,7 @@ class RecipeDataTest(unittest.TestCase):
         self.assertEqual(self.load_document(document), recipes.FORMAT2_RECIPES)
         self.assertEqual(set(self.load_document(document, board='de25-nano')),
                          {'fes.menu', 'fes.zx81', 'fes.spectrum', 'fes.atari-st', 'fes.c64',
-                          'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386'})
+                          'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386', 'fes.pcp5'})
         variant = next(r for r in document['recipes'] if r.get('board') == 'de25-nano')
         # The same core/selection/environment names on different boards are
         # intentional. Duplicates within either board remain an error.
@@ -705,6 +705,22 @@ class RecipeDataTest(unittest.TestCase):
         document["recipes"][0]["gpu_router"] = "CUDA"
         self.assertEqual(self.load_document(document)[document["recipes"][0]["core_id"]].gpu_router,
                          "CUDA")
+        document["recipes"][0]["gpu_router"] = "Metal"
+        document["recipes"][0]["pnr"]["backend"] = "Metal"
+        loaded = self.load_document(document)[document["recipes"][0]["core_id"]]
+        self.assertEqual(loaded.gpu_router, "Metal")
+        self.assertEqual(loaded.pnr["backend"], "Metal")
+        document["recipes"][0]["pnr"]["backend"] = "CPU"
+        with self.assertRaises(ValueError):
+            self.load_document(document)
+        document = self.document()
+        document["recipes"][0]["hil_check"] = "scripts/pcxt_dos_hil_acceptance.py"
+        document["recipes"][0]["hil_kits"] = ["DE25", "TRWU8CBL"]
+        self.assertEqual(self.load_document(document)[document["recipes"][0]["core_id"]].hil_kits,
+                         ("DE25", "TRWU8CBL"))
+        document["recipes"][0]["hil_kits"] = ["C"]
+        with self.assertRaises(ValueError):
+            self.load_document(document)
 
     def test_duplicate_identifiers_rejected(self):
         for field in ("core_id", "selection_filename", "package_dir_env",
@@ -794,7 +810,7 @@ class RecipeResolverTest(unittest.TestCase):
         recipe = recipes.recipe_for("fes.sms")
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary)
-            payload = b'{"format":2,"repository":"https://github.com/DeanoC/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
+            payload = b'{"format":2,"repository":"https://github.com/fes-system/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
             caller = {"ROCM_PATH": "/opt/rocm", "HIPCC": "/opt/rocm/bin/hipcc", "PYTHON": "python3"}
             with patch.object(module, "authenticate_misteross_origin"), \
                  patch.object(module.subprocess, "check_output", return_value=payload) as check:
@@ -818,7 +834,7 @@ class RecipeResolverTest(unittest.TestCase):
             store = source / "build/packages"
             store.mkdir(parents=True)
             identity = "a" * 64
-            record = b'{"format":2,"repository":"https://github.com/DeanoC/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
+            record = b'{"format":2,"repository":"https://github.com/fes-system/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
             sidecar = store / f"{identity}.build-inputs.json"
             sidecar.write_bytes(record)
             sidecar.chmod(0o444)
@@ -852,7 +868,7 @@ class RecipeResolverTest(unittest.TestCase):
             source = Path(temporary)
             store = source / "build/packages"
             identity = "a" * 64
-            record = b'{"format":2,"repository":"https://github.com/DeanoC/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
+            record = b'{"format":2,"repository":"https://github.com/fes-system/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
             payload_sha = __import__("hashlib").sha256(b"payload").hexdigest()
             inspected = {
                 "package_id": identity,
@@ -893,7 +909,7 @@ class RecipeResolverTest(unittest.TestCase):
             store = source / "build/packages"
             store.mkdir(parents=True)
             identity = "a" * 64
-            record = b'{"format":2,"repository":"https://github.com/DeanoC/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
+            record = b'{"format":2,"repository":"https://github.com/fes-system/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
             sidecar = store / f"{identity}.build-inputs.json"
             sidecar.write_bytes(record)
             sidecar.chmod(0o444)

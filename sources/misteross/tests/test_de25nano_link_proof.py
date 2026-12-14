@@ -8,6 +8,11 @@ import tempfile
 import unittest
 
 BOARD = Path(__file__).resolve().parents[1] / "boards/de25nano/link-proof"
+ROOT = BOARD.parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.verilator_waivers import path_env as verilator_path_env  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("de25_link_recipe_tests", BOARD / "build_test.py")
 recipe_tests = importlib.util.module_from_spec(spec)
@@ -53,6 +58,7 @@ class LinkProofTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="de25-pr-proof-") as directory:
             result = subprocess.run([sys.executable, str(BOARD / "build.py"), "sim",
                                      "--output", str(Path(directory) / "simulation")],
+                                    env=verilator_path_env(Path(directory)),
                                     capture_output=True, text=True, timeout=240)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             log = (Path(directory) / "simulation/simulation.log").read_text()

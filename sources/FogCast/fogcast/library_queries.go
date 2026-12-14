@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/internal/metadata"
-	"github.com/DeanoC/FogCast/libraryuser"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/internal/metadata"
+	"github.com/fes-system/fes/sources/software/libraryuser"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func (s *Service) queryCustomCollection(ctx context.Context, query catalog.Query) (catalog.Page, error) {
@@ -73,6 +73,13 @@ func (s *Service) queryContinue(ctx context.Context, query catalog.Query) (catal
 	for _, game := range games {
 		if !matchesCoreEntryGameID(game, coreEntryGameIDs) {
 			continue
+		}
+		if query.ByGame {
+			// A game across systems resumes the release that was played.
+			if !catalog.MatchesQueryFilters(game, query) {
+				continue
+			}
+			return catalog.Page{Games: []catalog.Game{game}}, nil
 		}
 		if hasGroup && query.Grouped && game.GroupKey != "" {
 			variants, err := grouped.GamesInGroup(ctx, game.GroupKey, catalog.UnboundedVariantLimit)
@@ -151,6 +158,22 @@ func (s *Service) GamesInGroup(ctx context.Context, groupKey string) ([]catalog.
 		return []catalog.Game{}, nil
 	}
 	games, err := grouped.GamesInGroup(ctx, groupKey, catalog.UnboundedVariantLimit)
+	if err != nil {
+		return nil, canonicalError(protocol.CodeInternal, safeContextError(err))
+	}
+	return games, nil
+}
+
+// GameReleases lists one game's releases across systems (see
+// catalog.GameKey), each the preferred variant of its system group.
+func (s *Service) GameReleases(ctx context.Context, gameKey string) ([]catalog.Game, error) {
+	lister, ok := s.catalog.(interface {
+		GameReleases(context.Context, string, []string) ([]catalog.Game, error)
+	})
+	if !ok {
+		return []catalog.Game{}, nil
+	}
+	games, err := lister.GameReleases(ctx, gameKey, s.currentPreferredRegions())
 	if err != nil {
 		return nil, canonicalError(protocol.CodeInternal, safeContextError(err))
 	}
@@ -258,6 +281,15 @@ func (s *Service) queryRecents(ctx context.Context, query catalog.Query) (catalo
 	seenGroups := map[string]struct{}{}
 	for _, game := range games {
 		if !matchesCoreEntryGameID(game, coreEntryGameIDs) {
+			continue
+		}
+		if query.ByGame {
+			// One row per game: its most recently played release.
+			if _, seen := seenGroups[game.GameKey]; seen || !catalog.MatchesQueryFilters(game, query) {
+				continue
+			}
+			seenGroups[game.GameKey] = struct{}{}
+			filtered = append(filtered, game)
 			continue
 		}
 		if hasGroup && query.Grouped && game.GroupKey != "" {

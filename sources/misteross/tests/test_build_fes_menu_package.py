@@ -67,7 +67,7 @@ class MenuPackageProducerTest(unittest.TestCase):
             root = Path(directory)
             (root/self.producer.OUTPUT).mkdir(parents=True)
             (root/self.producer.OUTPUT/'core.rbf').write_bytes(b'synthetic-only')
-            fields = tomllib.loads(self.producer.create_manifest(root,'https://github.com/DeanoC/fes','a'*40,b'{"recipe_sha256":"'+b'a'*64+b'","tools":{"yosys":"synthetic"}}').decode())
+            fields = tomllib.loads(self.producer.create_manifest(root,'https://github.com/fes-system/fes','a'*40,b'{"recipe_sha256":"'+b'a'*64+b'","tools":{"yosys":"synthetic"}}').decode())
         self.assertEqual(fields['core']['id'],'fes.menu')
         self.assertNotIn('system',fields['core'])
         self.assertEqual(fields['abi']['id'],'fes.application')

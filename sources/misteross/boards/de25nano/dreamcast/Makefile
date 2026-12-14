@@ -9,6 +9,7 @@ MANAGED_NATIVE_AICA ?= 0
 MANAGED_AICA_SDRAM ?= 0
 MANAGED_LIVE_VIDEO ?= 0
 MANAGED_WIP ?= 0
+MANAGED_MINIMAL_SCANOUT ?= 0
 HPS_CXX ?= aarch64-linux-g++
 VERILATOR ?= verilator
 VERILATOR_WAIVERS = $(shell $(PYTHON) ../../../scripts/verilator_waivers.py "$(VERILATOR)")
@@ -18,7 +19,7 @@ JOBS := ../../../scripts/quartus_jobs.py
 SH4 := ../../../cores/fes-common/rtl/sh4
 RUNTIME := $(abspath ../../../../libmister-runtime)
 
-.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-aica-boot-io test-aica-boot test-aica-mixer test-aica-wet test-aica-wet-arm test-aica-wave-service test-aica-sdram test-aica-mixer-sdram test-aica-i2s test-live-video test-frameburst gdrom-hps
+.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-aica-boot-io test-aica-boot test-aica-arm-spsr test-aica-mixer test-aica-wet test-aica-wet-arm test-aica-wave-service test-aica-sdram test-aica-mixer-sdram test-aica-i2s test-live-video test-frameburst gdrom-hps
 project:
 	$(PYTHON) build.py project --output "$(BUILD)/project" --vendor-archive "$(VENDOR_ARCHIVE)"
 
@@ -39,7 +40,8 @@ fit-managed:
 		$(if $(filter 1,$(MANAGED_PACKAGE)),--package) $(if $(filter 1,$(MANAGED_GDROM)),--gdrom) \
 		$(if $(filter 1,$(MANAGED_NATIVE_AICA)),--native-aica) \
 		$(if $(filter 1,$(MANAGED_AICA_SDRAM)),--aica-sdram) \
-		$(if $(filter 1,$(MANAGED_LIVE_VIDEO)),--live-video) $(if $(filter 1,$(MANAGED_WIP)),--wip)
+		$(if $(filter 1,$(MANAGED_LIVE_VIDEO)),--live-video) $(if $(filter 1,$(MANAGED_WIP)),--wip) \
+		$(if $(filter 1,$(MANAGED_MINIMAL_SCANOUT)),--minimal-scanout)
 
 test-frameburst:
 	mkdir -p "$(BUILD)/frameburst"
@@ -70,6 +72,11 @@ test-gdrom-mailbox:
 		fes_dreamcast_gdrom.sv fes_dreamcast_profile_m20k.sv sim/altsyncram.sv \
 		fes_dreamcast_aica_trace.sv fes_dreamcast_menu_controller.sv "$(abspath gdrom_mailbox_test.cpp)"
 	"$(BUILD)/gdrom-mailbox-m20k/Vfes_dreamcast_gdrom" "$(BUILD)/gdrom-mailbox-m20k/diagnostic.gdi"
+	$(VERILATOR) --assert --cc --exe --build -j 2 -Wall -DFES_DC_LEAN_TELEMETRY -DFES_DE25_GDROM_SNAPSHOT_M20K \
+		--top-module fes_dreamcast_gdrom --Mdir "$(BUILD)/gdrom-mailbox-lean" \
+		-CFLAGS "-UNDEBUG -DFES_DC_LEAN_TELEMETRY -I$(RUNTIME)/src" \
+		fes_dreamcast_gdrom.sv fes_dreamcast_menu_controller.sv "$(abspath gdrom_mailbox_test.cpp)"
+	"$(BUILD)/gdrom-mailbox-lean/Vfes_dreamcast_gdrom" "$(BUILD)/gdrom-mailbox-lean/diagnostic.gdi"
 
 
 test-aica-boot-io:
@@ -79,7 +86,7 @@ test-aica-boot-io:
 		"$(SH4)/fes_aica_boot_io.sv" "$(abspath aica_boot_io_test.cpp)"
 	"$(BUILD)/aica-boot-io/Vfes_aica_boot_io"
 
-AICA_SRC = $(addprefix $(SH4)/,fes_aica_boot_io.sv fes_aica_arm_boot.sv fes_aica_boot.sv fes_aica_mixer.sv)
+AICA_SRC = $(addprefix $(SH4)/,fes_aica_boot_io.sv fes_aica_arm_boot.sv fes_aica_boot.sv fes_aica_mixer.sv fes_aica_cdda.sv)
 AICA_WET_SRC = $(addprefix $(SH4)/,fes_aica_boot_wet.sv wet_voice_mixer.sv fes_aica_attack_divide.sv \
 	observed_aica_dsp.sv aica_dsp_regs.sv banked_dsp.sv mixs_epoch_ram.sv aica_wet_pcm.sv)
 
@@ -106,7 +113,15 @@ test-aica-wet: test-aica-wet-arm
 	"$(BUILD)/aica-wet-memory/Vaica_dsp_memory_tb"
 
 
-test-aica-boot:
+test-aica-arm-spsr:
+	mkdir -p "$(BUILD)/aica-arm-spsr"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall -j 2 \
+		-Wno-UNUSEDSIGNAL -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND -Wno-BLKSEQ \
+		--top-module fes_aica_arm_spsr_tb --Mdir "$(BUILD)/aica-arm-spsr" \
+		"$(SH4)/fes_aica_arm_boot.sv" sim/fes_aica_arm_spsr_tb.sv
+	"$(BUILD)/aica-arm-spsr/Vfes_aica_arm_spsr_tb"
+
+test-aica-boot: test-aica-arm-spsr
 	mkdir -p "$(BUILD)/aica-boot"
 	$(VERILATOR) --cc --exe --build -j 2 -Wall --top-module fes_aica_boot \
 		--Mdir "$(BUILD)/aica-boot" -CFLAGS -UNDEBUG \

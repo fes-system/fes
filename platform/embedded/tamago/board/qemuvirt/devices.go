@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/board/arm64map"
-	"github.com/DeanoC/fes/platform/embedded/tamago/dmaops"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/arm64map"
+	"github.com/fes-system/fes/platform/embedded/tamago/dmaops"
 	"github.com/usbarmory/tamago/dma"
 )
 

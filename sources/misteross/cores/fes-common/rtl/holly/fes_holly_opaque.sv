@@ -17,7 +17,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     input logic [1:0] palette_format,
     input  logic [1:0] fog_mode, fog_table_wstrb,
     input  logic [3:0] mip_d_adjust,
-    input  logic [23:0] fog_rgb,
+    input  logic [23:0] fog_rgb, vertex_fog_rgb,
     input  logic [15:0] fog_density, fog_table_data,
     input  logic [6:0] fog_table_word,
     input logic tag_read,
@@ -38,9 +38,9 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     input  logic [2:0][23:0] texture_depth,
     input  logic [1:0] tri_uv_half,
     input  logic signed [2:0][17:0] tri_u, tri_v,
-    input  logic [86:0] material,
+    input  logic [88:0] material,
     input  logic [2:1][31:0] tri_argb,
-    input  logic [2:0][23:0] tri_offset,
+    input  logic [2:0][31:0] tri_offset,
     input  logic texture_half_offset, texture_invalidate, texture_write,
     input  logic [24:2] texture_write_word,
     input  logic [2:0] texture_write_span,
@@ -76,7 +76,9 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     logic [2:0][34:0] fragment_weights;
     logic [31:0] shaded_color, untextured_argb;
     logic blend_fragment, always_depth;
-    logic [1:0] blend_mode;
+    logic [2:0] blend_mode;
+    logic [7:0] shaded_fog_alpha;
+    logic keep_depth, extended_blend;
     logic [34:0] triangle_area;
     logic gouraud, rgb_valid;
     logic fragment_ready, shaded_valid, textured, texture_busy, texture_input_ready;
@@ -173,6 +175,8 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             sorted_pass <= TEXTURES && sorted_translucent;
             punch_pass <= TEXTURES && punch_through;
             active_fog_mode <= fog_mode;
+            keep_depth <= TEXTURES && material[88];
+            extended_blend <= TEXTURES && material[87];
             active_tag <= primitive_tag;
             triangle_color <= cmd_color;
             triangle_depth_equal <= cmd_depth_equal;
@@ -321,6 +325,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
 `ifdef VERILATOR
         assert property (@(posedge clk) disable iff (reset)
             resident_repeat && cmd_ready |-> !visibility && !punch_through && !sorted_translucent && mip_metric_ready &&
+                keep_depth == material[88] && extended_blend == material[87] &&
                 active_material == material[84:0] && u == tri_u && v == tri_v && uv_half == tri_uv_half && depth == texture_depth &&
                 active_bias == mip_d_adjust && active_fog_mode == fog_mode);
         assert property (@(posedge clk) disable iff (reset)
@@ -365,7 +370,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         // the untextured walker pixel. Texture address/filter and tile color
         // ownership stay where they were. A resident repeat retains its inputs.
         logic [2:1][31:0] other_colors;
-        logic [2:0][23:0] offsets;
+        logic [2:0][31:0] offsets;
         logic [2:0][31:0] colors;
         assign colors = {other_colors, active_material[51:20]};
         always_ff @(posedge clk) if (load_context) begin
@@ -375,9 +380,9 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
 
         logic shade_request_valid, shade_request_ready, shade_response_valid, shade_response_ready;
         logic [2:0][23:0] shade_request_weights;
-        logic [55:0] shade_response_color;
+        logic [63:0] shade_response_color;
         logic shared_shade_owner_tex, shared_shade_ready, shared_shade_valid, shared_shade_zero;
-        logic [2:0][55:0] shared_channels;
+        logic [2:0][63:0] shared_channels;
         logic [2:0][34:0] shared_weights;
         // The extra request qualifier avoids accepting the old untextured
         // pixel again on the same edge that the walker accepts its result.
@@ -396,7 +401,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         assign rgb_valid = shared_shade_valid && !shared_shade_owner_tex;
         assign untextured_argb = gouraud ? shade_response_color[31:0] : active_material[51:20];
         assign blend_fragment = textured ? !active_material[68] : active_material[64];
-        assign blend_mode = {active_material[79], active_material[71]};
+        assign blend_mode = {extended_blend, active_material[79], active_material[71]};
         assign always_depth = active_material[80] && !sorted_pass;
         assign gouraud = !textured && interpolate_color;
         always_ff @(posedge clk) begin
@@ -415,7 +420,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
 `ifdef VERILATOR
         logic shared_shade_pending_check;
         wire shade_consumed_check = shared_shade_take && shared_shade_valid;
-        logic [55:0] shared_shade_expected_check;
+        logic [63:0] shared_shade_expected_check;
         logic shared_shade_zero_check;
         function automatic logic [7:0] check_u_lane(input logic [34:0] area,
             input logic [2:0][34:0] w, input logic [2:0][7:0] c);
@@ -448,7 +453,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                     sum={2'b0,shade_request_weights[0]}+{2'b0,shade_request_weights[1]}+
                         {2'b0,shade_request_weights[2]};
                     shared_shade_zero_check<=shade_request_valid && sum==0;
-                    for(int i=0;i<7;i=i+1) begin
+                    for(int i=0;i<8;i=i+1) begin
                         logic [33:0] product_sum;
                         logic [2:0][7:0] input_color;
                         product_sum=0;
@@ -694,7 +699,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             .read_address(texture_address), .read_data(texture_data),
             .caption_direct,.caption_req_ready,.caption_req_fire,.caption_req_x,.caption_req_y,
             .caption_result_valid,.caption_result_u,.caption_result_v,.caption_result_ready,
-            .color_valid(shaded_valid), .color_ready(draw && tile_ready), .color(shaded_color)
+            .color_valid(shaded_valid), .color_ready(draw && tile_ready), .color(shaded_color), .fog_alpha(shaded_fog_alpha)
         );
     end else begin : opaque_only
         assign {winner_prefetch,winner_carried} = 2'b0;
@@ -704,11 +709,11 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         assign repeat_context_ready = 1'b0;
         assign perspective_dividing = 0;
         logic unused;
-        assign unused = &{1'b0, palette_wstrb, palette_word, palette_data, palette_format,
+        assign unused = &{1'b0, extended_blend, palette_wstrb, palette_word, palette_data, palette_format,
                             texture_depth, fragment_weights, triangle_area, tri_argb, tri_offset, tri_u, tri_v, tri_uv_half, material, texture_half_offset,
                           regular_bilinear, mip_d_adjust, mip_setup_valid, mip_area, mip_dx, mip_dy,
                           texture_ready, texture_data, texture_invalidate, texture_write, texture_write_word, texture_write_span};
-        assign {untextured_argb, blend_mode, always_depth, blend_fragment, gouraud, rgb_valid, textured, shaded_valid, shaded_color, texture_valid, texture_address,
+        assign {untextured_argb, shaded_fog_alpha, blend_mode, always_depth, blend_fragment, gouraud, rgb_valid, textured, shaded_valid, shaded_color, texture_valid, texture_address,
                 texture_busy, texture_input_ready, shaded_x, shaded_y, shaded_depth} = '0;
     end
 
@@ -723,12 +728,13 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         .cmd_y(draw ? (textured && !visibility_pass && !live_modifier ? shaded_y : fragment_y) : cmd_y),
         .cmd_color(draw ? triangle_color : cmd_color),
         .cmd_depth_equal(draw && (triangle_depth_equal || sorted_pass || punch_pass)),
-        .cmd_keep_depth(draw && sorted_pass),
+        .cmd_keep_depth(draw && (sorted_pass || keep_depth)),
         .cmd_blend(draw && blend_fragment && !punch_pass),
         .cmd_blend_mode(blend_mode), .cmd_depth_always(draw && always_depth),
         .cmd_argb(draw ? (textured ? {punch_pass ? 8'hff : shaded_color[31:24], shaded_color[23:0]} :
                          untextured_argb) : clear_argb),
-        .cmd_fog_mode(active_fog_mode), .fog_rgb, .fog_density,
+        .cmd_fog_mode(active_fog_mode), .cmd_fog_alpha(textured ? shaded_fog_alpha : 8'd0),
+        .fog_rgb, .vertex_fog_rgb, .fog_density,
         .fog_table_wstrb, .fog_table_data, .fog_table_word,
         .cmd_depth(draw ? (textured && !visibility_pass && !live_modifier ? shaded_depth : fragment_depth) : clear_depth), .cmd_dx(32'sd0), .cmd_dy(32'sd0),
         .draw_bank, .drain_bank, .drain_read, .drain_address,

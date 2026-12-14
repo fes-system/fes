@@ -56,14 +56,19 @@ func TestPcFloppyUnitStatus(t *testing.T) {
 	}
 }
 
-func TestPcFloppyRecordUnitIsPc386Only(t *testing.T) {
-	id := MediaRecordIdentity{CoreID: Pc386CoreID, GameID: "freedos", BaseMediaID: strings.Repeat("d", 64), Unit: PcFloppyRecordUnit}
+func TestPcFloppyRecordUnitIsTheNamespaceUnit(t *testing.T) {
+	id := MediaRecordIdentity{CoreID: "fes.pc386", GameID: "freedos", BaseMediaID: strings.Repeat("d", 64), Unit: PcFloppyRecordUnit}
 	if !id.Valid() {
 		t.Fatal(id)
 	}
+	// The unit follows the declared fes.media.pc-floppy, not the core id.
+	renamed := id
+	renamed.CoreID = "community.dos-pc"
+	if !renamed.Valid() {
+		t.Fatal(renamed)
+	}
 	for _, change := range []func(*MediaRecordIdentity){
 		func(i *MediaRecordIdentity) { i.Unit = PcFloppyUnitB },
-		func(i *MediaRecordIdentity) { i.CoreID = "fes.atari-st" },
 	} {
 		bad := id
 		change(&bad)

@@ -7,24 +7,25 @@
 // The write buffer holds four 32-byte line entries with byte masks, in
 // order. A store WB commits is registered on that edge (the commit
 // register, c_*) and enters the buffer on the next, so nothing in the buffer
-// waits on D to WB's freeze: its bytes in RAM coalesce into the newest entry
-// when that is the same line and not yet being written, else take a new
-// entry; its bytes in MMIO take an entry of their own, never coalesced, so
-// each store reaches the MMIO port as the instruction made it. Bytes in
-// read-only RAM or a hole are dropped. A store whose lanes run past its line
-// takes a second entry for the next line. So a store needs two free entries
-// once the one committing now has entered; the CPU holds a store in WB while
-// the buffer will not have them (wb_room_next). The commit register counts
-// as part of the buffer for everything that waits on it.
+// waits on D to WB's freeze: its bytes in RAM coalesce into the newest active
+// matching entry that is not being written and has no younger MMIO entry ahead
+// of it, else take a new entry; its bytes in MMIO take an entry of their own,
+// never coalesced, so each store reaches the MMIO port as the instruction
+// made it. Bytes in read-only RAM or a hole are dropped. A store whose lanes
+// run past its line takes a second entry for the next line. So a store needs
+// two free entries once the one committing now has entered; the CPU holds a
+// store in WB while the buffer will not have them (wb_room_next). The commit
+// register counts as part of the buffer for everything that waits on it.
 //
 // The oldest entry is written once a newer one exists, once it is full, an
-// MMIO store, or two cycles old, or whenever something waits for the buffer:
-// a read, DMA, FLUSH or an I/O access (drain). A RAM entry is one two-beat
-// burst on port 0 with byte enables; an MMIO entry is one MMIO write per
-// dword it has bytes in, lowest first.
+// MMIO store, 31 cycles old without a newer store, or whenever something waits
+// for the buffer: a read, DMA, FLUSH, reset, I/O, HLT or page-walker A/D wait
+// (drain). A RAM entry is one two-beat burst on port 0 with byte enables; an
+// MMIO entry is one MMIO write per dword it has bytes in, lowest first.
 //
 // Reads are served one at a time, the L1D's first, then DMA's, then the
-// L1I's. A line read (two beats) waits until no entry holds bytes of its
+// L1I's, except that a pending drain or FLUSH writes buffered entries before
+// starting a new L1I read. A line read (two beats) waits until no entry holds bytes of its
 // line, so DDR has every committed store of it; an MMIO read waits until
 // the buffer is empty, so every older store has reached its device. A DMA
 // byte waits as a line read does, and a DMA write then invalidates the line's
@@ -113,11 +114,10 @@ module fes_i386_biu import fes_i386_pkg::*; #(
     logic [3:0][31:0][7:0] e_data;
     logic [1:0]            head;
     logic [2:0]            count;
-    logic [1:0]            age;      // cycles since the newest entry last took bytes
+    logic [4:0]            age;      // cycles since the newest store arrived
     logic                  writing;  // the head entry is being written: it takes no more bytes
 
-    logic [1:0] tail, tail1;
-    assign tail = head + 2'(count) - 2'd1;
+    logic [1:0] tail1;
     assign tail1 = head + 2'(count);
 
     // The committing store's two parts, placed in their lines, and the commit
@@ -148,20 +148,43 @@ module fes_i386_biu import fes_i386_pkg::*; #(
         data0 <= s_data0;
         data1 <= s_data1;
     end
-    // The newest entry's line and kind, kept beside it for the coalescing
-    // compare (the tail entry's whenever the buffer holds one).
-    logic [LW-1:0] t_line;
-    logic          t_mmio;
-    always_ff @(posedge clk) begin
-        if (take1) begin
-            t_line <= c_line1;
-            t_mmio <= c_mmio1;
-        end else if (take0) begin
-            t_line <= c_line0;
-            t_mmio <= c_mmio0;
-        end
+    // All-entry non-MMIO coalescing: compare each physical slot's tag directly
+    // (constant-indexed to avoid Yosys slot*LW multiplier inference), then pick
+    // the newest active RAM entry that is not currently writing and has no
+    // younger MMIO barrier above it.
+    logic [3:0] k_cand;
+    for (genvar k = 0; k < 4; k++) begin : g_kcand
+        assign k_cand[k] = part0 && !c_mmio0 && !e_mmio[k]
+                        && !(writing && head == 2'(k))
+                        && (e_line[k] == c_line0);
     end
-    assign merge0 = part0 && !c_mmio0 && count != 3'd0 && !t_mmio && t_line == c_line0 && !(writing && count == 3'd1);
+    logic [3:0] ord_mmio, ord_match, ord_elig, ord_pick, merge_hit;
+    for (genvar o = 0; o < 4; o++) begin : g_ord
+        logic [1:0] slot;
+        logic       s_mmio, s_cand;
+        assign slot = head + 2'(o);
+        assign s_mmio = slot[1] ? (slot[0] ? e_mmio[3] : e_mmio[2])
+                                : (slot[0] ? e_mmio[1] : e_mmio[0]);
+        assign s_cand = slot[1] ? (slot[0] ? k_cand[3] : k_cand[2])
+                                : (slot[0] ? k_cand[1] : k_cand[0]);
+        assign ord_mmio[o] = (3'(o) < count) && s_mmio;
+        assign ord_match[o] = (3'(o) < count) && s_cand;
+    end
+    assign ord_elig[3] = ord_match[3];
+    assign ord_elig[2] = ord_match[2] && !ord_mmio[3];
+    assign ord_elig[1] = ord_match[1] && !ord_mmio[3] && !ord_mmio[2];
+    assign ord_elig[0] = ord_match[0] && !ord_mmio[3] && !ord_mmio[2] && !ord_mmio[1];
+    assign ord_pick[3] = ord_elig[3];
+    assign ord_pick[2] = ord_elig[2] && !ord_elig[3];
+    assign ord_pick[1] = ord_elig[1] && !ord_elig[3] && !ord_elig[2];
+    assign ord_pick[0] = ord_elig[0] && !ord_elig[3] && !ord_elig[2] && !ord_elig[1];
+    for (genvar k = 0; k < 4; k++) begin : g_mhit
+        logic [1:0] ord_k;
+        assign ord_k = 2'(k) - head;
+        assign merge_hit[k] = ord_k[1] ? (ord_k[0] ? ord_pick[3] : ord_pick[2])
+                                       : (ord_k[0] ? ord_pick[1] : ord_pick[0]);
+    end
+    assign merge0 = |ord_elig;
     assign take0 = part0 && !merge0;
     assign take1 = part1;
 
@@ -203,7 +226,7 @@ module fes_i386_biu import fes_i386_pkg::*; #(
                 e_line[k] <= c_line0;
                 e_mask[k] <= mask0;
                 e_data[k] <= data0;
-            end else if (!cold_reset && merge0 && tail == 2'(k)) begin
+            end else if (!cold_reset && merge_hit[k]) begin
                 for (int b = 0; b < 32; b++) if (mask0[b]) e_data[k][b] <= data0[b];
                 e_mask[k] <= e_mask[k] | mask0;
             end
@@ -237,8 +260,8 @@ module fes_i386_biu import fes_i386_pkg::*; #(
                                            {st_line1, st_line0});
 
     logic eligible;
-    assign eligible = count != 3'd0 && (count >= 3'd2 || e_mmio[head] || &e_mask[head] || age == 2'd2 || drain
-                                        || flush_request || d_req || i_req || dma_busy);
+    assign eligible = count != 3'd0 && (count >= 3'd2 || e_mmio[head] || &e_mask[head] || age == 5'd31
+                                        || drain || reset || flush_request || d_req || i_req || dma_busy);
 
     // ---- The port sequencer -------------------------------------------------------
     typedef enum logic [3:0] {
@@ -269,6 +292,10 @@ module fes_i386_biu import fes_i386_pkg::*; #(
     assign i_beat = who == WHO_I && state == S_RDATA && ddr_readdatavalid;
     assign rdata = state == S_MRDATA ? {96'd0, mmio_rdata} : ddr_readdata;
 
+    logic [LW-1:0] head_line;
+    assign head_line = head[1] ? (head[0] ? e_line[3] : e_line[2])
+                               : (head[0] ? e_line[1] : e_line[0]);
+
     // Port outputs, from the state.
     always_comb begin
         ddr_read = state == S_RCMD;
@@ -280,7 +307,7 @@ module fes_i386_biu import fes_i386_pkg::*; #(
                        : state == S_DW ? 16'(16'd1 << dma_a[3:0]) : 16'hffff;
         mmio_valid = state == S_MW || state == S_MRCMD;
         mmio_write = state == S_MW;
-        mmio_address = state == S_MW ? {e_line[head], mw_k} : d_addr;
+        mmio_address = state == S_MW ? {head_line, mw_k} : d_addr;
         mmio_byteenable = state == S_MW ? e_mask[head][4 * mw_k +: 4] : d_be;
         mmio_wdata = e_data[head][4 * mw_k +: 4];
     end
@@ -288,7 +315,7 @@ module fes_i386_biu import fes_i386_pkg::*; #(
     always_ff @(posedge clk) begin
         // The read's or write's word address, registered as its command starts.
         if (state == S_IDLE) begin
-            wr_address <= BASE_WORD + {{(28-LW-1){1'b0}}, e_line[head], 1'b0};
+            wr_address <= BASE_WORD + {{(28-LW-1){1'b0}}, head_line, 1'b0};
         end
     end
     assign ddr_address = state == S_W0 || state == S_W1 ? wr_address : rd_address;
@@ -303,7 +330,7 @@ module fes_i386_biu import fes_i386_pkg::*; #(
             who <= WHO_NONE;
             count <= 3'd0;
             head <= 2'd0;
-            age <= 2'd0;
+            age <= 5'd0;
             writing <= 1'b0;
             dma_busy <= 1'b0;
         end else begin
@@ -317,8 +344,8 @@ module fes_i386_biu import fes_i386_pkg::*; #(
             end
 
             // The buffer: pops at the head, the store's entries at the tail.
-            if (part0 || part1) age <= 2'd0;
-            else if (age != 2'd2) age <= age + 2'd1;
+            if (part0 || part1) age <= 5'd0;
+            else if (age != 5'd31) age <= age + 5'd1;
             count <= count - 3'(pop) + 3'(take0) + 3'(take1);
             if (pop) begin
                 head <= head + 2'd1;
@@ -343,7 +370,7 @@ module fes_i386_biu import fes_i386_pkg::*; #(
                         single <= 1'b1;
                         state <= dma_w ? S_DW : S_RCMD;
                         rd_address <= BASE_WORD + {{(28-PA+4){1'b0}}, dma_p[PA-1:4]};
-                    end else if (i_ok) begin
+                    end else if (i_ok && !(count != 3'd0 && (drain || flush_request))) begin
                         who <= WHO_I;
                         state <= S_RCMD;
                         rd_address <= BASE_WORD + {{(28-LW-1){1'b0}}, i_line, 1'b0};

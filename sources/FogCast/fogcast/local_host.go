@@ -3,7 +3,7 @@ package fogcast
 import (
 	"context"
 
-	"github.com/DeanoC/FogCast/catalog"
+	"github.com/fes-system/fes/sources/software/catalog"
 )
 
 const (

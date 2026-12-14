@@ -174,10 +174,16 @@ class KernelPlatformTests(unittest.TestCase):
                 platform.verify_config(data, mode)
         self.assertFalse(platform.static_expansion_mode({}))
         self.assertTrue(platform.static_expansion_mode({
-            'static_expansion_enabled': True, 'static_expansion_contract': platform.STATIC_CONTRACT}))
-        for record in ({'static_expansion_enabled': True}, {'static_expansion_enabled': 1},
+            'static_expansion_enabled': True,
+            'static_expansion_contract': platform.STATIC_CONTRACT,
+            'hdmi_pr_shell_contract': platform.PERSISTENT_SHELL_CONTRACT}))
+        for record in ({'static_expansion_enabled': True},
+                       {'static_expansion_enabled': True, 'static_expansion_contract': platform.STATIC_CONTRACT},
+                       {'static_expansion_enabled': True, 'static_expansion_contract': platform.STATIC_CONTRACT, 'hdmi_pr_shell_contract': 'wrong'},
+                       {'static_expansion_enabled': 1},
                        {'static_expansion_enabled': 'true'},
-                       {'static_expansion_enabled': False, 'static_expansion_contract': platform.STATIC_CONTRACT}):
+                       {'static_expansion_enabled': False, 'static_expansion_contract': platform.STATIC_CONTRACT},
+                       {'static_expansion_enabled': False, 'hdmi_pr_shell_contract': platform.PERSISTENT_SHELL_CONTRACT}):
             with self.subTest(record=record), self.assertRaisesRegex(ValueError, 'static-expansion'):
                 platform.static_expansion_mode(record)
 

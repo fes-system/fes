@@ -132,7 +132,31 @@ def source_selection(root, record, sources, selected, package, payload):
     return value
 
 
-def candidate_arguments(receipt_path, provenance=None):
+def _archive_board(archive_path):
+    """Return the target board declared in a tar archive's manifest, if readable."""
+    from recipes import BOARDS
+    try:
+        if not tarfile.is_tarfile(archive_path):
+            return None
+        with tarfile.open(archive_path, "r:") as package_archive:
+            member = package_archive.getmember("manifest.toml")
+            if not member.isfile() or not 0 < member.size <= 65536:
+                return None
+            with package_archive.extractfile(member) as stream:
+                descriptor = tomllib.loads(stream.read(65537).decode("utf-8"))
+    except (tarfile.TarError, KeyError, OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return None
+    target = descriptor.get("target")
+    if not isinstance(target, dict):
+        return None
+    platform = target.get("platform")
+    if not isinstance(platform, str):
+        return None
+    board = platform.replace("_", "-")
+    return board if board in BOARDS else None
+
+
+def candidate_arguments(receipt_path, provenance=None, *, board=None):
     path = Path(receipt_path).absolute()
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
@@ -156,8 +180,15 @@ def candidate_arguments(receipt_path, provenance=None):
     archive = _object(data["archive"], {"path", "sha256", "size"})
     archive_path = _file(path.parent, archive, "archive", 65 * 1024 * 1024, fixed="core.fcore")
     if data['format'] == 2:
-        from recipes import recipe_for
-        if recipe_for(core).video_profiles:
+        from recipes import DEFAULT_BOARD, recipe_for
+        archive_board = _archive_board(archive_path)
+        if board is not None:
+            if archive_board is not None and archive_board != board:
+                raise ValueError("prepared archive target differs from selected board")
+            selected_board = board
+        else:
+            selected_board = archive_board or DEFAULT_BOARD
+        if recipe_for(core, board=selected_board).video_profiles:
             try:
                 with tarfile.open(archive_path, 'r:') as package_archive:
                     member = package_archive.getmember('manifest.toml')

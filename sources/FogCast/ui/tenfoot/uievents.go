@@ -2,7 +2,7 @@ package tenfoot
 
 import (
 	"context"
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"strconv"
 	"strings"
 	"time"

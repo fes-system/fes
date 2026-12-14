@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/appliance"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/appliance"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type ApplianceStatus struct {

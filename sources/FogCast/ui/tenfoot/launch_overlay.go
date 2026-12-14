@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 // LaunchOverlayCopy is the FES-owned launch chrome shown over a room.

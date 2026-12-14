@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/hostapi"
-	"github.com/DeanoC/FogCast/internal/httpapi"
-	"github.com/DeanoC/FogCast/internal/kitlease"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/hostapi"
+	"github.com/fes-system/fes/sources/software/internal/httpapi"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
 )
 
 // A kit host restarted while another owner is playing may observe that play,

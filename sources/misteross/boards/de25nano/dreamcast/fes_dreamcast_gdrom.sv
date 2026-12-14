@@ -1,5 +1,8 @@
-// Headless read-only GD-ROM transport. The host polls one ordered PIO request
+// Read-only GD-ROM transport. The host polls one ordered PIO request
 // and stages one DMA word at a time. All ports are on the Holly bus clock.
+// FES_DC_LEAN_TELEMETRY removes the passive PRF1/TAT1/VBT1 history/C2D1 capture
+// and the AICA reset trace. The transport, menu controller, 239-line control
+// and three live counters remain; selector 0x99 then reads LTM1.
 module fes_dreamcast_gdrom (
 `ifdef FES_DC_GAPC_DIAGNOSTIC
     input logic [31:0] diag_trace_value,
@@ -13,6 +16,7 @@ module fes_dreamcast_gdrom (
     input  logic [3:0] trace_fault,
     input  logic [27:0] trace_bus_flags,
     input  logic [31:0] trace_bus_address, trace_bus_rdata,
+    input  logic [3:0] mvc_bus,
     input  logic [95:0] trace_c2dma,
     input  logic [5:0] trace_render,
     input  logic [32:0] trace_fb_register,
@@ -42,6 +46,8 @@ module fes_dreamcast_gdrom (
     output logic g2_ready,
     output logic [31:0] g2_rdata,
     input  logic aica_native, aica_running, aica_fault, aica_release,
+    input  logic cdda_enabled, cdda_tick,
+    output logic [31:0] cdda_sample,
     input  logic [31:0] aica_pc, aica_mailbox, aica_fault_op,
     output logic [1:0] irq,
     output logic dma_valid,
@@ -64,8 +70,47 @@ module fes_dreamcast_gdrom (
     logic [31:0] request_data, pio_reply, dma_staging, consumed;
     wire host_full_write = host_write && host_byteenable == 4'hf;
     wire current_epoch = host_writedata[31:16] == epoch;
+    // The existing trace offsets are read-only from the host's perspective.
+    // Use their write direction for signed stereo pairs and epoch-tagged
+    // control. 0 stops, 1 resumes, 2 pauses, 3 starts a new range.
+    (* ramstyle = "M20K, no_rw_check" *) logic [31:0] audio_fifo [0:511];
+    logic [8:0] audio_read, audio_write;
+    logic [9:0] audio_fill;
+    logic audio_playing, audio_valid;
+    logic [31:0] audio_head;
+    wire audio_control = running && was_running && host_full_write && host_address == 'h38 &&
+                         current_epoch && host_writedata[15:2] == 0;
+    wire audio_flush = audio_control && (host_writedata[1] == host_writedata[0]);
+    wire audio_push = !reset && running && cdda_enabled && host_full_write &&
+                      host_address == 'h34 && audio_playing && !audio_fill[9];
+    wire audio_present = running && cdda_enabled && audio_playing && audio_valid && !audio_control;
+    wire audio_pop = audio_present && cdda_tick;
+    assign cdda_sample = audio_present ? audio_head : 32'd0;
+
+    // Refill the synchronous read port after a pop. The next AICA sample
+    // is over 2,000 clocks away. Empty reads are silent and consume nothing.
+    always_ff @(posedge clk) begin
+        if (audio_push) audio_fifo[audio_write] <= host_writedata;
+        if (audio_fill != 0 && !audio_pop) audio_head <= audio_fifo[audio_read];
+        if (reset || !running || !cdda_enabled || audio_flush) begin
+            audio_read <= 0;
+            audio_write <= 0;
+            audio_fill <= 0;
+            audio_valid <= 0;
+            audio_playing <= !reset && running && cdda_enabled && audio_control && host_writedata[0];
+        end else begin
+            if (audio_control) audio_playing <= host_writedata[0];
+            audio_valid <= audio_fill != 0 && !audio_pop;
+            if (audio_push) audio_write <= audio_write + 1'b1;
+            if (audio_pop) audio_read <= audio_read + 1'b1;
+            if (audio_push != audio_pop)
+                audio_fill <= audio_push ? audio_fill + 1'b1 : audio_fill - 1'b1;
+        end
+    end
     logic [7:0] trace_index;
+`ifndef FES_DC_LEAN_TELEMETRY
     logic [95:0] c2_snapshot;
+`endif
     logic [31:0] selected_trace;
     logic [31:0] menu_input;
     logic [15:0] last_menu_buttons;
@@ -90,6 +135,7 @@ module fes_dreamcast_gdrom (
 `else
     wire select_trace = host_full_write && host_address == 'h2c;
 `endif
+`ifndef FES_DC_LEAN_TELEMETRY
     wire [31:0] trace_data, trace_status, trace_identity;
     wire trace_trigger = aica_release || (g2_ready && g2_valid && request_info[5:0] == 6'h3f &&
                          request_address == 29'h00702c00 && request_data == 32'h00000300);
@@ -359,10 +405,43 @@ module fes_dreamcast_gdrom (
             ta_snapshot <= {ta_requests, ta_raster};
 `endif
     end
+`else // FES_DC_LEAN_TELEMETRY
+    // Live Holly-clock time, render starts and HDMI source acquisitions.
+    // The host reads each word directly and derives rates from the deltas.
+    logic [31:0] ticks, frame_seq, scan_seq;
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    assign diag_holly_tick = ticks;
+`endif
+    always_ff @(posedge clk)
+        if (reset || !running)
+            {ticks, frame_seq, scan_seq} <= '0;
+        else begin
+            ticks <= ticks + 32'd1;
+            if (trace_render[0]) frame_seq <= frame_seq + 32'd1;
+            if (scanout_latch) scan_seq <= scan_seq + 32'd1;
+        end
+    wire [31:0] mvc_meta,mvc_anchor,mvc_previous;
+    wire [26:0] mvc_stalls,mvc_waits;
+    wire [71:0] mvc_row;
+    mvc2 marvel(.clk,.reset,.running,.ticks,.seq(frame_seq),.pc(trace_c2dma[31:0]),
+        .render(trace_render),.bus_state(mvc_bus),.clear_code(trace_c2dma[35:34]),
+        .gate(trace_c2dma[33:32]),.kick(trace_fb_register[32] && trace_fb_register[31:25]==7'h05),
+        .vbi(trace_video_events[2]),.select_row(select_trace),.addr(host_writedata[16:8]),
+        .meta(mvc_meta),.anchor(mvc_anchor),.previous(mvc_previous),.stalls(mvc_stalls),
+        .waits(mvc_waits),.row(mvc_row));
+    // The machine keeps its trace ports. Without a load here, synthesis
+    // removes their producers.
+    wire unused_lean_telemetry = &{1'b0, cpu_clk, trace_retired_pc, trace_fault_pc, trace_fault,
+        trace_bus_flags, trace_bus_address, trace_bus_rdata, trace_c2dma, trace_render[5:1],
+        trace_fb_register, trace_ta, trace_video_events, trace_fb_control[31:1],
+        trace_fb_size[31:20], trace_fb_size[9:0], scanout_field, scanout_address,
+        aica_release};
+`endif
 
     // Bits [1:0] denote applied FB_R_CTRL/FB_R_SIZE writes, [3:2] VBlank
     // out/in IRQ pulses. Keep the first mode writes, even repeated values,
     // so the host cannot miss a transient mode between polls.
+`ifndef FES_DC_LEAN_TELEMETRY
     logic [15:0] vblank_in_count, vblank_out_count;
     logic [31:0] vblank_in_tick, vblank_out_tick;
     logic [4:0] boot_length, boot_committed_length;
@@ -378,7 +457,11 @@ module fes_dreamcast_gdrom (
     logic [3:0][31:0] boot_history_word;
     logic [1:0] boot_history_bank;
     logic boot_history_response;
+`endif
     logic [31:0] host_other_readdata;
+`ifdef FES_DC_LEAN_TELEMETRY
+    assign host_readdata = host_other_readdata;
+`else
 `ifdef FES_DE25_GDROM_SNAPSHOT_M20K
     assign host_readdata = boot_history_response ? boot_history_word[boot_history_bank] :
                            profile_response ? profile_output[profile_response_group] :
@@ -387,6 +470,8 @@ module fes_dreamcast_gdrom (
     assign host_readdata = boot_history_response ?
         boot_history_word[boot_history_bank] : host_other_readdata;
 `endif
+`endif
+`ifndef FES_DC_LEAN_TELEMETRY
     for (genvar bank = 0; bank < 4; bank++) begin : gen_boot_history
         (* ramstyle = "M20K" *) logic [31:0] words [0:15];
         always_ff @(posedge clk) begin
@@ -400,17 +485,24 @@ module fes_dreamcast_gdrom (
     (* preserve *) logic [3:0] boot_pending_slot;
     (* preserve *) logic [127:0] boot_pending_value;
     logic [4:0][31:0] boot_snapshot;
+`endif
     localparam logic [1:0] SCANOUT_239_ON_DEMAND = 2'd2;
     logic [1:0] scanout_239_mode;
+`ifdef FES_DC_LEAN_TELEMETRY
+    logic guest_239_active;
+`else
     logic guest_239_active, saw_239_request, saw_239_latch;
     logic [15:0] first_239_request_vblank, first_239_latch_vblank;
+`endif
     wire guest_239_request = running && trace_fb_control[0] && trace_fb_size[19:10] == 10'd238;
     assign scanout_239_enable = scanout_239_mode == 2'd1 ||
                                 (scanout_239_mode == SCANOUT_239_ON_DEMAND && guest_239_active);
     // Reset invalidates every history slot via boot_length. Do not feed the
     // fabric reset into the RAM write logic: any write on the reset edge can
     // only hit an unpublished slot and is unreachable after reset.
+`ifndef FES_DC_LEAN_TELEMETRY
     wire boot_history_write = running && was_running && (|trace_video_events[1:0]) && !boot_length[4];
+`endif
     always_ff @(posedge clk) begin
         if (reset) scanout_239_mode <= SCANOUT_239_ON_DEMAND;
         else if (!running && host_full_write && host_address == 'h30 &&
@@ -420,6 +512,7 @@ module fes_dreamcast_gdrom (
         // The PVR descriptor and scanout reader are in the same clock domain.
         // Register the guest's request before it reaches framebuffer fetch.
         guest_239_active <= !reset && guest_239_request;
+`ifndef FES_DC_LEAN_TELEMETRY
         if (reset || (running && !was_running)) begin
             saw_239_request <= 0;
             saw_239_latch <= 0;
@@ -467,8 +560,10 @@ module fes_dreamcast_gdrom (
         else if (select_trace && host_writedata[7:0] == 8'ha1)
             boot_snapshot <= {ticks, vblank_out_tick, vblank_in_tick, vblank_in_count, vblank_out_count,
                               24'b0, running, scanout_239_enable, boot_full, boot_length};
+`endif
     end
 
+`ifndef FES_DC_LEAN_TELEMETRY
     always_ff @(posedge clk) begin
         boot_pending <= boot_history_write;
         if (boot_history_write) begin
@@ -477,7 +572,34 @@ module fes_dreamcast_gdrom (
                 vblank_in_count[14:0], vblank_out_count[14:0], trace_video_events[1:0], ticks};
         end
     end
+`endif
 
+`ifdef FES_DC_LEAN_TELEMETRY
+    always_comb
+        case (trace_index)
+            8'h90: selected_trace = ticks;
+            8'h91: selected_trace = frame_seq;
+            8'h92: selected_trace = scan_seq;
+            8'h93: selected_trace = mvc_meta;
+            8'h94: selected_trace = 32'h4d564332;
+            8'h95: selected_trace = mvc_anchor;
+            8'h96: selected_trace = mvc_previous;
+            8'h97: selected_trace = {5'b0,mvc_stalls};
+            8'h98: selected_trace = {5'b0,mvc_waits};
+            8'h9a: selected_trace = mvc_row[31:0];
+            8'h9b: selected_trace = mvc_row[63:32];
+            8'h9c: selected_trace = {24'b0,mvc_row[71:64]};
+            8'h99: selected_trace = 32'h4c544d31; // LTM1
+            8'ha0: selected_trace = 32'h56425431; // VBT1 control and live status
+            8'ha1: selected_trace = {24'b0, running, scanout_239_enable, 6'b0};
+            8'ha6: selected_trace = {27'b0, scanout_239_enable, 2'b0, scanout_239_mode};
+            8'hac: selected_trace = aica_pc;
+            8'had: selected_trace = aica_mailbox;
+            8'hae: selected_trace = {30'b0, aica_fault, aica_running};
+            8'haf: selected_trace = aica_fault_op;
+            default: selected_trace = '0;
+        endcase
+`else
     always_comb
         casez (trace_index)
             8'h88: selected_trace = c2_snapshot[31:0];
@@ -513,6 +635,7 @@ module fes_dreamcast_gdrom (
             8'b11??????: selected_trace = '0; // invalid slot or synchronous history read
             default: selected_trace = trace_data;
         endcase
+`endif
 
     fes_dreamcast_menu_controller menu_controller (
         .clk, .reset(reset || !running), .cancel(maple_cancel),
@@ -541,30 +664,41 @@ module fes_dreamcast_gdrom (
             host_readdatavalid <= 0;
             host_writeresponsevalid <= 0;
             host_other_readdata <= 0;
+`ifndef FES_DC_LEAN_TELEMETRY
             boot_history_response <= 0;
             boot_history_bank <= '0;
+`endif
             trace_index <= 0;
+`ifndef FES_DC_LEAN_TELEMETRY
             c2_snapshot <= 0;
+`endif
         end else begin
             host_readdatavalid <= host_read;
             host_writeresponsevalid <= host_write;
             if (select_trace) begin
                 trace_index <= host_writedata[7:0];
+`ifndef FES_DC_LEAN_TELEMETRY
                 if (host_writedata[7:0] == 8'h88)
                     c2_snapshot <= trace_c2dma;
+`endif
             end
+`ifndef FES_DC_LEAN_TELEMETRY
 `ifdef FES_DE25_GDROM_SNAPSHOT_M20K
             // The RAM supplies the read response for one cycle. Capture
             // it in the existing holding register if the host goes idle.
             if (profile_response && !host_read)
                 host_other_readdata <= profile_output[profile_response_group];
 `endif
+`endif
             if (host_read) begin
+`ifndef FES_DC_LEAN_TELEMETRY
                 boot_history_response <= boot_history_read;
                 if (boot_history_read) boot_history_bank <= trace_index[1:0];
+`endif
                 case (host_address)
                     'h00: host_other_readdata <= 32'h44434731; // DCG1
-                    'h04: host_other_readdata <= {epoch, 12'b0, aica_native, dma_pending, state == REQUEST, running};
+                    'h04: host_other_readdata <= {epoch, audio_fill, 1'b0, cdda_enabled,
+                                                   aica_native, dma_pending, state == REQUEST, running};
                     'h08: host_other_readdata <= {request_token, 9'b0, request_info};
                     'h0c: host_other_readdata <= request_data;
                     'h1c: host_other_readdata <= consumed;
@@ -574,8 +708,10 @@ module fes_dreamcast_gdrom (
 `else
                     'h30: host_other_readdata <= selected_trace;
 `endif
+`ifndef FES_DC_LEAN_TELEMETRY
                     'h34: host_other_readdata <= trace_status;
                     'h38: host_other_readdata <= trace_identity;
+`endif
                     'h3c: host_other_readdata <= {last_menu_buttons, menu_input[15:0]};
                     default: host_other_readdata <= 0;
                 endcase
@@ -654,3 +790,87 @@ module fes_dreamcast_gdrom (
         end
     end
 endmodule
+`ifdef FES_DC_LEAN_TELEMETRY
+// One sample per 100 MHz edge. Keep simultaneous events in one row.
+module mvc2 #(
+    parameter logic [31:0] TARGET = 540,
+    parameter logic [26:0] LAST = 99999999
+)(
+    input wire clk,reset,running,
+    input wire [31:0] ticks,seq,pc,
+    input wire [5:0] render,
+    input wire [3:0] bus_state, // WRITE_REPLY, burst, BREADY, BVALID
+    input wire [1:0] clear_code,gate,
+    input wire kick,vbi,select_row,
+    input wire [8:0] addr,
+    output wire [31:0] meta,
+    output reg [31:0] anchor,previous,
+    output reg [26:0] stalls,waits,
+    output reg [71:0] row
+);
+    // Pipeline related-clock PC, events and free-running ticks together.
+    reg [31:0] t,p;
+    reg [12:0] f;
+    reg arm,valid,gate_d,gn;
+    always @(posedge clk) begin
+        valid <= running && !reset;
+        t <= ticks;
+        p <= pc;
+        arm <= render[0] && seq == TARGET-1;
+        gate_d <= gate[1];
+        gn <= gate[0];
+        f <= {gate[1]!=gate_d, vbi,kick,clear_code,bus_state,
+              render[2],render[1],render[5],render[0]};
+    end
+    reg active,closed,overflow,ended,first_done,seen_wait,seen_vector;
+    reg [9:0] n;
+    reg [1:0] gate_seen;
+    reg [26:0] deadline;
+    wire start = arm && !active && !closed;
+    wire finish = active && t[26:0]==deadline;
+    wire capture = valid && (start || active) && running && !reset;
+    wire fb_wait = f[7:4]==4'b1110;
+    wire drain = !first_done && (ended || f[1]);
+    wire vector_wait = fb_wait && p==32'h8c00fa00;
+    wire record = capture && (finish || |f[12:8] || |f[2:0] ||
+        t[20:0]==0 || (vector_wait && !seen_vector) ||
+        (drain && ((fb_wait && !seen_wait) || &f[7:4])));
+    (* ramstyle="M20K" *) reg [71:0] history [0:511];
+    always @(posedge clk) begin
+        if (record && !n[9]) history[n[8:0]] <= {f,p,t[26:0]};
+        if (select_row) row <= history[addr];
+    end
+    always @(posedge clk) begin
+        if (reset || !running || !valid) begin
+            active<=0; closed<=0; overflow<=0; n<=0;
+            anchor<=0; previous<=0; stalls<=0; waits<=0;
+            ended<=0; first_done<=0; seen_wait<=0; seen_vector<=0; gate_seen<=0;
+        end else begin
+            if (f[0] && !active && !closed && !start) previous<=t;
+            if (start) begin
+                active<=1;
+                anchor<=t;
+                deadline<=t[26:0]+LAST;
+            end
+            if (finish) begin active<=0; closed<=1; end
+            if (capture) begin
+                if (f[1]) ended<=1;
+                if (f[2]) first_done<=1;
+                if (f[3]) stalls<=stalls+1'b1;
+                if (drain && fb_wait) begin
+                    waits<=waits+1'b1;
+                    seen_wait<=1;
+                end
+                if (vector_wait) seen_vector<=1;
+                if (f[12]) gate_seen[gn]<=1;
+                if (record) begin
+                    if (n[9]) overflow<=1;
+                    else n<=n+1'b1;
+                end
+            end
+        end
+    end
+    assign meta={TARGET[13:0],gate_seen,seen_vector,first_done,ended,overflow,closed,active,n};
+endmodule
+
+`endif

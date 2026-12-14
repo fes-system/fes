@@ -95,7 +95,7 @@ class WrapperSelectionTests(unittest.TestCase):
             session_archive = root / 'session.fcore'; session_archive.write_bytes(files['core.fcore'])
             args = Namespace(selected_prepared=prepared, selected_prepared_sha256=digest(prepared.read_bytes()),
                 selected_source_checkout=selected_checkout, producer_source_checkout=producer_checkout,
-                source_repository='DeanoC/fes', source_historical_main=True, source_main=False,
+                source_repository='fes-system/fes', source_historical_main=True, source_main=False,
                 source_pr=None, source_commit=PRODUCER, source_observed_tip=CURRENT, source_minimum_tip=CURRENT,
                 archive=session_archive, archive_sha256=digest(files['core.fcore']), package_id=PACKAGE, rbf_sha256=RBF)
             evidence = {'producer_commit': PRODUCER, 'selected_commit': CURRENT,
@@ -138,7 +138,7 @@ class WrapperSelectionTests(unittest.TestCase):
     def test_unpaired_options_and_pr_mode_rejected(self):
         from argparse import Namespace
         for a in (Namespace(selected_prepared=Path('/x')), Namespace(selected_prepared=Path('/x'),
-            selected_prepared_sha256='0'*64, selected_source_checkout=Path('/x'),producer_source_checkout=Path('/y'),source_repository='DeanoC/fes',
+            selected_prepared_sha256='0'*64, selected_source_checkout=Path('/x'),producer_source_checkout=Path('/y'),source_repository='fes-system/fes',
             source_historical_main=False,source_main=True,source_pr=None,source_minimum_tip='x',source_observed_tip='x')):
             with self.assertRaises(floppy.pa.AcceptanceError):floppy.selected_source_admission({},a,root=Path('/tmp'))
     def test_selected_policy_rejects_other_github_repository(self):

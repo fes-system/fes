@@ -5,9 +5,10 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/internal/zx81tapes"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/zx81tapes"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // zx81TapeView is a starter cassette or a program captured by SAVE.
@@ -23,6 +24,7 @@ type zx81SavedTapeLister interface {
 
 type zx81TapeCoreEntryReader interface {
 	CoreEntry(context.Context, string) (catalog.CoreEntry, error)
+	CorePackage(context.Context, string) (corepackage.Inspection, error)
 }
 
 func registerZX81Tapes(mux *http.ServeMux, service Service) {
@@ -79,7 +81,10 @@ func zx81TapeShelf(w http.ResponseWriter, service Service, r *http.Request) ([]z
 			writeCoreLibraryError(w, err)
 			return nil, false
 		}
-		if entry.CoreID != "fes.zx81" {
+		// Starters are ZX81 .p programs: offered only where the entry's
+		// package declares a cassette unit that takes them.
+		inspection, err := reader.CorePackage(r.Context(), entry.PackageID)
+		if err != nil || !protocol.ReadsZX81ProgramTapes(inspection.Descriptor) {
 			starters = nil
 		}
 	}

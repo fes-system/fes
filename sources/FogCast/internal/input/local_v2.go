@@ -5,12 +5,12 @@ import (
 	"errors"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/hidkeys"
-	"github.com/DeanoC/FogCast/internal/kitlease"
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/internal/playhid"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/internal/hidkeys"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/playhid"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 // delegatedV2Backend is owned by one local reader. It holds no manager lease
@@ -68,6 +68,9 @@ func (b delegatedV2Backend) withCore(ctx context.Context, identity localDelegati
 		}
 	}
 	defer c.lifecycle.Unlock()
+	if c.onLocalLifecycleLocked != nil {
+		c.onLocalLifecycleLocked()
+	}
 	if op.Err() != nil || leaseCtx.Err() != nil || c.transitionPending.Load() != 0 || c.transitionEpoch.Load() != epoch {
 		return errNoCore
 	}

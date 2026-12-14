@@ -7,7 +7,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 var errMediaRecordRequest = &protocol.APIError{Code: protocol.CodeBadRequest, Message: "saved media request is invalid", Phase: "request"}

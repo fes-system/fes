@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
 )
 
 // EnableIRQ binds MultiHost to a GICv3 SPI (de25nano.IRQUSB0 = 125) so callers

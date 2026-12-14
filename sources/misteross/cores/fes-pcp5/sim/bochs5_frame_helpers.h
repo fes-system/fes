@@ -24,6 +24,10 @@ static void frame_fault(Oracle &ref,Memory &bus,unsigned width,bool leave,bool f
     }
     auto initial=ref.get_state(); m.state(initial);
     check(m.cpu.pc==bios+ip && m.cpu.stop_reason==3,"frame fault reported an incorrect PC or reason");
+    // What the program left in memory, then DDR after a flush, before Bochs
+    // delivers the fault; the partial frame the RTL wrote ahead of it is
+    // checked against Bochs's pre-fault writes below instead.
+    m.memory_matches(__func__,bus.ram.data(),Example{},m.written.empty());
     const auto step=ref.step();
     check(!step.retired && !step.events.empty() && step.events[0].vector==12,"incorrect frame exception");
     std::vector<uint32_t> addresses;

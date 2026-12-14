@@ -11,8 +11,9 @@ import subprocess
 import sys
 import tempfile
 
-REPO = Path.home() / "fes"
 BASE = Path.home() / ".local/share/fes-qualification"
+# The farm's own fes-system/fes clone; ~/fes on Powerboat tracks the retired DeanoC/fes.
+REPO = BASE / "fes-system"
 
 
 def run_snapshot(checkout, policy, binding):

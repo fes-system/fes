@@ -5,9 +5,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/DeanoC/FogCast/internal/discovery"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/internal/discovery"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 // MeshNodes returns the last collected advertisement inventory. The slice is

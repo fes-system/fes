@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/DeanoC/FogCast/internal/appliancedata"
+	"github.com/fes-system/fes/sources/software/internal/appliancedata"
 )
 
 // OpenPersistent positively verifies the existing FESDATA3 mount before

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/bt/hidp"
-	"github.com/DeanoC/fes/platform/embedded/tamago/bt/l2cap"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input/controllers"
+	"github.com/fes-system/fes/platform/embedded/tamago/bt/hidp"
+	"github.com/fes-system/fes/platform/embedded/tamago/bt/l2cap"
+	"github.com/fes-system/fes/platform/embedded/tamago/input/controllers"
 )
 
 // StartPairing opens a bounded SSP pairing window in menu mode.

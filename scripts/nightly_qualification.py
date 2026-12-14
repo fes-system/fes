@@ -12,11 +12,17 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 
 import bundle
 import core_dev
+import core_ownership
 from core_dev_accept import candidate_arguments
 import recipes
+try:
+    from kit_types import DE10, DE25, kit_matches
+except ImportError:  # loaded as scripts.nightly_qualification
+    from scripts.kit_types import DE10, DE25, kit_matches
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -188,7 +194,7 @@ def tree_identity(root, flush=False):
 
 
 def hil_requirements(recipe):
-    kits = list(recipe.hil_kits) or (["TRWU8J8G"] if recipe.board == "de25-nano" else ["B", "A"])
+    kits = list(recipe.hil_kits) or ([DE25] if recipe.board == "de25-nano" else [DE10])
     if recipe.board == "de10-nano" and recipe.core_id == "fes.pc386" and not recipe.hil_check:
         kits = ["N/A"]
     check = recipe.hil_check
@@ -236,34 +242,46 @@ def release_admission_identity():
     return dict(worker_sha256=worker, policy_sha256=policy)
 
 
-def build_key(source, recipe):
-    """Identify everything that decides a cell's prepared package bytes.
-
-    Acceptance requirements are deliberately absent: a changed HIL check, kit
-    order, worker or smoke adapter re-runs acceptance on the already built
-    package instead of rebuilding it.
-    """
-    record = json.loads(bundle.canonical_package_record(
-        source, env=recipes.producer_environment(recipe=recipe), recipe=recipe, selection_only=True))
-    # The canonical reader already validated all identity projections. Recording
-    # identity includes the commit; design, toolchain and evidence do not.
-    identities = dict(record["identities"])
-    del identities["record"]
-    inputs = {"producer": identities, "product_options": recipe.producer_arguments,
-              "profiles": recipe.video_profiles, "route": recipe.pnr, "quartus": recipe.quartus}
-    if recipe.video_profiles:
-        # Independent companion producers are outside the shell's source closure.
-        inputs["companions"] = git("rev-parse", "HEAD:sources/misteross")
-    return digest(encoded(inputs))
+def build_identity(sha, recipe):
+    """A package build: the commit it is built from plus the recipe that builds it."""
+    return digest(encoded({"built": sha, "recipe": core_ownership.recipe_digest(recipe)}))
 
 
 def acceptance_key(build, recipe):
-    """Identify a cell's qualification: its package inputs plus how it is accepted."""
+    """Identify a cell's qualification: the package build plus how it is accepted."""
     return digest(encoded({"build": build, "hil": hil_requirements(recipe)}))
 
 
-def cell_key(source, recipe):
-    return acceptance_key(build_key(source, recipe), recipe)
+def package_manifest(directory):
+    with tarfile.open(directory / "core.fcore", "r:") as archive:
+        member = archive.getmember("manifest.toml")
+        if not member.isfile() or not 0 < member.size <= 1 << 20:
+            raise ValueError("invalid package manifest member")
+        return tomllib.loads(archive.extractfile(member).read().decode("utf-8"))
+
+
+def rebuild_reasons(store, sha, recipe, base, requested, registry):
+    """Why this cell's package must be rebuilt at sha; empty keeps the package.
+
+    `base` is the build the cell holds (or is still qualifying): its commit,
+    recipe digest and candidate directory. Shared inputs are not consulted.
+    """
+    if base is None:
+        return ["no package built yet"]
+    reasons = []
+    if recipe.board + "/" + recipe.core_id in requested:
+        reasons.append("rebuild requested")
+    if base["recipe"] != core_ownership.recipe_digest(recipe):
+        reasons.append("recipe changed")
+    changed = core_ownership.owned_changes(recipe, base["built"], sha, root=ROOT)
+    if changed:
+        reasons.append("owned paths changed: " + ", ".join(changed[:5]) + (" ..." if len(changed) > 5 else ""))
+    candidate = store / "candidates" / digest(encoded([recipe.board, recipe.core_id, base["build"]]))
+    if not candidate.exists():
+        # Preparation failed (a route failure or tool outage): build again.
+        return [*reasons, "package not prepared"]
+    reasons.extend(core_ownership.incompatibilities(package_manifest(candidate), registry))
+    return reasons
 
 
 def materialize_menu(root, receipt):
@@ -317,7 +335,7 @@ def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, 
             sync_directory(candidate.parent)
     prepared = candidate / "prepared.json"
     provenance = {}
-    candidate_arguments(prepared, provenance)
+    candidate_arguments(prepared, provenance, board=recipe.board)
     result = read(prepared)
     if result["core_id"] != recipe.core_id:
         raise ValueError("prepared candidate names a different core")
@@ -337,12 +355,20 @@ def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, 
     policy = policy_revision(request["main"], sha, hil)
     if policy:
         request["policy_main"] = policy
+    # A byte-identical build reuses the package an earlier main sealed, and the
+    # package records that main. The kit tests it at its recorded revision.
+    recorded = package_manifest(candidate).get("build", {}).get("revision", request["main"])
+    if recorded != request["main"]:
+        if not is_ancestor(recorded, request["main"]):
+            raise ValueError("package records a revision outside the nightly main")
+        request["package_revision"] = recorded
     if replaces is not None:
         original = read(store / "requests" / hex_digest(replaces))["request"]
         if (digest(encoded(original)) != replaces or original["main"] != sha
                 # A retained package's original names an older policy_main;
                 # the replacement binds the corrected policy instead.
-                or dict(request, hil=original["hil"]) != {k: v for k, v in original.items() if k != "policy_main"}):
+                or ({k: v for k, v in dict(request, hil=original["hil"]).items() if k != "package_revision"}
+                    != {k: v for k, v in original.items() if k not in ("policy_main", "package_revision")})):
             raise ValueError("superseded request does not match the staged candidate")
         request["replaces"] = replaces
         request["policy_main"] = git("rev-parse", "HEAD")
@@ -352,19 +378,19 @@ def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, 
                   locations=dict(FES_NIGHTLY_PREPARED=str(prepared)))))
             return binding
     receipt = gate(store, accept, request, FES_NIGHTLY_PREPARED=str(prepared))
-    if receipt.get("kit") not in hil["kits"] or (
-            receipt["kit"] != "N/A" and receipt.get("restored") is not True):
+    if not kit_matches(receipt.get("kit"), hil["kits"]) or (
+            receipt.get("kit") != "N/A" and receipt.get("restored") is not True):
         raise ValueError("missing designated-kit acceptance and restore")
     if hil["check"] and receipt.get("hil_check_sha256") != hil["sha256"]:
         raise ValueError("missing registered HIL check result")
-    candidate_arguments(prepared)
+    candidate_arguments(prepared, board=recipe.board)
     if digest(prepared.read_bytes()) != request["prepared_sha256"]:
         raise ValueError("prepared identity changed during acceptance")
     with tempfile.TemporaryDirectory(dir=store / "objects") as tmp:
         root = Path(tmp) / "result"
         shutil.copytree(candidate, root, symlinks=True)
         copied = {}
-        candidate_arguments(root / "prepared.json", copied)
+        candidate_arguments(root / "prepared.json", copied, board=recipe.board)
         if copied != provenance:
             raise ValueError("qualified copy differs from the tested candidate")
         if digest((root / "simulations.json").read_bytes()) != request["simulations_sha256"]:
@@ -392,7 +418,7 @@ def selection(store, release, objects):
             raise ValueError("missing or corrupt qualified object " + identity)
         prepared = root / "prepared.json"
         provenance = {}
-        candidate_arguments(prepared, provenance)
+        candidate_arguments(prepared, provenance, board=release["board"])
         qualification = read(root / "qualification.json")
         q = qualification["request"]
         verify_evidence(store, qualification["receipt"])
@@ -474,19 +500,79 @@ def load_lock(store, identity):
     return json.loads(raw)
 
 
+# Simulation families (scripts/ci_simulations.py) each core's package depends
+# on: its own family plus the benches of shared units it compiles (the
+# consumer edges in scripts/affected.py). A failing family holds back only
+# these cells; an unlisted core needs every family.
+_AUDIO = ("application",)
+SIMULATION_FAMILIES = {
+    "fes.menu": ("menu", "application"),
+    "fes.pong": ("pong",),
+    "fes.riscv": ("riscv", "pong", "application"),
+    "fes.coleco": ("coleco", *_AUDIO),
+    "fes.sms": ("sms", "coleco", *_AUDIO),
+    "fes.sg1000": ("sg1000", "coleco", "z80", *_AUDIO),
+    "fes.apple2": ("apple2", *_AUDIO),
+    "fes.atari-st": ("atari-st", *_AUDIO),
+    "fes.pcxt-dos": ("pcxt", *_AUDIO),
+    "fes.pc286": ("pc286", *_AUDIO),
+    "fes.pc386": ("pc386", "pcp5", "de25-x87", *_AUDIO),
+    # The P5 on the pc386 AT motherboard, with the shared x87.
+    "fes.pcp5": ("pcp5", "pc386", "de25-x87", *_AUDIO),
+    **{core: ("zx81", "z80", *_AUDIO) for core in ("fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500")},
+    **{core: ("c64", *_AUDIO) for core in ("fes.c64", "fes.c64-ntsc", "fes.c64-early-ntsc", "fes.c64-pal-n",
+                                           "fes.c64c", "fes.c64c-ntsc")},
+    **{core: ("spectrum", "z80", *_AUDIO) for core in ("fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3",
+                                                       "fes.pentagon")},
+}
+BOARD_SIMULATION_FAMILIES = {
+    # The DE10 top instantiates fes_application_gp and fes_video_720p.
+    ("de10-nano", "fes.ramtest"): ("ramtest", "sdram", "application", "pong"),
+    ("de25-nano", "fes.ramtest"): ("de25-ramtest", "sdram"),
+}
+
+
+def simulation_families(recipe, known):
+    families = BOARD_SIMULATION_FAMILIES.get((recipe.board, recipe.core_id),
+                                             SIMULATION_FAMILIES.get(recipe.core_id))
+    return tuple(families) if families is not None else tuple(sorted(known))
+
+
+def simulation_blocker(receipt, recipe):
+    """Name what holds this cell back, or None when its own simulations passed."""
+    families = receipt["families"]
+    failed = [family for family in simulation_families(recipe, families) if families.get(family) != "success"]
+    if failed:
+        return "full simulations did not pass for " + ", ".join(failed)
+    if recipe.core_id == "fes.pcxt-dos" and receipt["pcxt_com"] != "success":
+        return "PC/XT COM simulation did not pass"
+    return None
+
+
 def record_simulations(store, sha, receipt):
     path = store / "simulations" / sha
     value = read(receipt or path)
-    if (value.get("main") != sha or value.get("full_simulations_and_producers_sha") != sha or
-            value.get("pcxt_com") != "success" or
-            not re.fullmatch(r"https://github\.com/DeanoC/fes/actions/runs/[0-9]+/attempts/[0-9]+",
+    families = value.get("families")
+    if (value.get("main") != sha or value.get("producers_sha") != sha or
+            not isinstance(families, dict) or not families or
+            any(status not in ("success", "failure") for status in families.values()) or
+            not isinstance(value.get("pcxt_com"), str) or
+            not re.fullmatch(r"https://github\.com/fes-system/fes/actions/runs/[0-9]+/attempts/[0-9]+",
                              value.get("run_url", ""))):
-        raise ValueError("missing full simulation evidence for the frozen main SHA")
-    if not path.exists():
+        raise ValueError("missing nightly simulation evidence for the frozen main SHA")
+    # Candidates carry their own copy of the receipt, so a fresh receipt for
+    # the same SHA may replace a failing one; a fully passing one is kept.
+    if not path.exists() or (receipt and not passed(read(path))):
         write(path, encoded(value))
+    return read(path)
 
 
-def batch(store, sha, config, simulations=None):
+def passed(receipt):
+    return (all(status == "success" for status in receipt["families"].values()) and
+            receipt["pcxt_com"] == "success")
+
+
+def batch(store, sha, config, simulations=None, requested=()):
     for key in ("accept", "admit"):
         if key not in config:
             continue
@@ -507,7 +593,7 @@ def batch(store, sha, config, simulations=None):
         (store / name).mkdir(parents=True, exist_ok=True)
     with (store / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        record_simulations(store, sha, simulations)
+        receipt = record_simulations(store, sha, simulations)
         state_path = store / "state.json"
         state = read(state_path) if state_path.exists() else dict(cells={}, releases={})
         if state.get("main"):
@@ -516,22 +602,38 @@ def batch(store, sha, config, simulations=None):
         source = ROOT / "sources/misteross"
         failed = False
         registry = {board: recipes.load_recipes(board=board) for board in recipes.BOARDS}
+        contracts = core_ownership.contract_registry()
         for board, registered in registry.items():
             for core, recipe in registered.items():
                 name = board + "/" + core
                 cell = state["cells"].setdefault(name, {})
                 key = None
                 try:
-                    build = build_key(source, recipe)
-                    key = acceptance_key(build, recipe)
-                    if key == cell.get("key") and "pending" not in cell:
+                    pending = cell.get("pending") or {}
+                    base = pending.get("base") or (cell.get("build") and
+                                                   {key: cell[key] for key in ("build", "built", "recipe")})
+                    reasons = rebuild_reasons(store, sha, recipe, base, requested, contracts)
+                    if reasons:
+                        blocker = simulation_blocker(receipt, recipe)
+                        if blocker:
+                            # Keep this cell's previous qualified object; other
+                            # cells qualify independently of this failure.
+                            raise ValueError(blocker)
+                        print(f"{name}: rebuilding: {'; '.join(reasons)}", flush=True)
+                        base = dict(build=build_identity(sha, recipe), built=sha,
+                                    recipe=core_ownership.recipe_digest(recipe))
+                    key = acceptance_key(base["build"], recipe)
+                    if not reasons and key == cell.get("key") and not pending:
                         continue
-                    identity = qualify(store, sha, recipe, config.get("accept"), build, key, cell.get("object"))
+                    cell["pending"] = dict(pending, base=base)
+                    identity = qualify(store, sha, recipe, config.get("accept"), base["build"], key,
+                                       cell.get("object"))
                     state["cells"][name] = dict(key=key, object=identity, main=sha,
-                                                previous_main=cell.get("main"))
+                                                previous_main=cell.get("main"), **base)
                     print(f"{name}: qualified {identity}", flush=True)
                 except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
-                    cell["pending"] = dict(main=sha, inputs=key, error=str(error))
+                    cell["pending"] = dict(cell.get("pending") or {}, main=sha, error=str(error),
+                                           **({"inputs": key} if key else {}))
                     print(f"{name}: {error}", file=sys.stderr, flush=True)
                     failed = True
                 write(state_path, encoded(state))
@@ -572,8 +674,10 @@ def publish_releases(store, sha, config, state, registry):
 
 
 def require_pending_request(cell, original):
-    """Only the cell's current pending request may be retried."""
-    if cell.get("pending", {}).get("inputs", original["inputs"]) != original["inputs"]:
+    """Only the cell's current pending build and request may be retried."""
+    pending = cell.get("pending") or {}
+    base = pending.get("base")
+    if (base and base["build"] != original["build"]) or pending.get("inputs", original["inputs"]) != original["inputs"]:
         raise ValueError("a newer request is pending for this cell; retry it instead")
 
 
@@ -613,7 +717,8 @@ def retry_staged(store, binding, config):
         obj = qualify(*args, replaces=binding)
         if cell.get("object") != obj:
             cell.update(object=obj, main=checkpoint, previous_main=cell.get("main"),
-                        key=digest(encoded([original["inputs"], hil_requirements(recipe)])))
+                        key=digest(encoded([original["inputs"], hil_requirements(recipe)])),
+                        **((cell.get("pending") or {}).get("base") or {}))
         cell.pop("pending", None)
         write(store / "state.json", encoded(state))
         return int(publish_releases(store, checkpoint, config, state, registry))
@@ -628,6 +733,8 @@ def main():
     run.add_argument("--sha", required=True)
     run.add_argument("--simulations", type=Path, help="trusted nightly CI receipt; retries use the stored receipt")
     run.add_argument("--config", type=Path, required=True)
+    run.add_argument("--rebuild", action="append", default=[], metavar="BOARD/CORE",
+                     help="rebuild this cell at --sha even though nothing it owns changed")
     retry = commands.add_parser("retry-staged")
     retry.add_argument("--request", required=True)
     retry.add_argument("--config", required=True, type=Path)
@@ -641,7 +748,7 @@ def main():
     args = parser.parse_args()
     store = args.store.resolve()
     if args.command == "run":
-        return batch(store, args.sha, read(args.config), args.simulations)
+        return batch(store, args.sha, read(args.config), args.simulations, set(args.rebuild))
     if args.command == "retry-staged":
         return retry_staged(store, args.request, read(args.config))
     if args.command == "record":

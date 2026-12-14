@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/usb"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
 )
 
 // ControlTransfer executes a synchronous bounded EP0 control transfer on CH0,

@@ -1,6 +1,6 @@
 package protocol
 
-import "github.com/DeanoC/FogCast/corepackage"
+import "github.com/fes-system/fes/sources/software/corepackage"
 
 // DescriptorMediaWrite reports a package that binds medium as a writable
 // floppy: the ST drive A, or the PC/XT drive A on ABI 1.1 and later. The

@@ -13,6 +13,10 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 BOARD = HERE.parent
 ROOT = BOARD.parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.verilator_waivers import lint_config  # noqa: E402
 SPECTRUM = ROOT / "cores/fes-spectrum/rtl"
 SHARED = BOARD / "shared-rtl"
 COMMON = ROOT / "cores/fes-common"
@@ -101,7 +105,7 @@ def run(model, native_mailbox=False, build_id=NATIVE_BUILD_ID):
                             "-c", str(firmware_root / (name + ".c")), "-o", str(obj)], check=True)
             objects.append(str(obj))
         link = ["-LDFLAGS", " ".join(objects)]
-    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
+    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
                     "-Wall", *["-Wno-" + name for name in WAIVERS], *MODELS[model],
                     *(["-DFES_DE25_NATIVE_SPECTRUM48=1"] if native_mailbox else []),
                     "--top-module", "fes_de25_spectrum_standard", "--Mdir", str(output),

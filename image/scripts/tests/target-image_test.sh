@@ -69,6 +69,9 @@ done
 mkdir -p "$fixture/recipe/scripts"
 cp "$build_script" "$fixture/recipe/scripts/build-target-image.sh"
 cp "$repo/scripts/toolchain_cache.py" "$fixture/recipe/scripts/toolchain_cache.py"
+cp "$repo/scripts/image-sources-archive.py" "$fixture/recipe/scripts/"
+mkdir -p "$fixture/recipe/kernel"
+cp -R "$repo/kernel/fes-window" "$fixture/recipe/kernel/"
 cp "$repo/scripts/target-image-container.sh" \
   "$repo/scripts/fetch-target-image-sources.sh" \
   "$repo/scripts/verify-target-image-source-cache.sh" \
@@ -115,6 +118,11 @@ set -eu
 printf '%s\n' "$2" >> "$BUILD_LOG"
 mkdir -p "$2/images"
 printf 'native-image\n' > "$2/images/rootfs.ext4"
+mkdir -p "$2/legal-info/licenses/busybox-1.33.1"
+printf 'PACKAGE,VERSION\nbusybox,1.33.1\n' > "$2/legal-info/manifest.csv"
+printf 'PACKAGE,VERSION\n' > "$2/legal-info/host-manifest.csv"
+printf 'GPL-2.0\n' > "$2/legal-info/licenses/busybox-1.33.1/LICENSE"
+case "$2:${DIFFER_LEGAL:-0}" in *work-2-native-dev:1) printf 'busybox,1.33.2\n' >> "$2/legal-info/manifest.csv" ;; esac
 printf '%s\n' "$TARGET_IMAGE_TOOLCHAIN_PATH" >> "${TARGET_IMAGE_TOOLCHAIN_PATH_LOG:?}"
 printf '%s\n' "${CCACHE_DISABLE-unset}" >> "${CCACHE_LOG:?}"
 case "$2:${DIFFER:-0}" in *work-2-native-dev:1) printf changed >> "$2/images/rootfs.ext4" ;; esac
@@ -127,6 +135,15 @@ export TARGET_IMAGE_TOOLCHAIN_PATH_LOG="$fixture/toolchain-paths.log"
 export CCACHE_LOG="$fixture/ccache.log"
 sh "$fixture/recipe/scripts/build-target-image.sh" native-dev
 test "$(cat "$fixture/output/native-dev/linux.img")" = native-image
+sources_sha=$(shasum -a 256 "$fixture/output/native-dev/linux-sources.tar" | awk '{print $1}')
+grep -Fxq "sources_sha256=$sources_sha" "$fixture/output/native-dev/reproducibility.txt"
+tar -tf "$fixture/output/native-dev/linux-sources.tar" > "$fixture/sources.list"
+for member in fes-linux-sources/SOURCE.md fes-linux-sources/legal-info/manifest.csv \
+    fes-linux-sources/legal-info/licenses/busybox-1.33.1/LICENSE fes-linux-sources/fes-window/fes_window.c; do
+  grep -Fxq "$member" "$fixture/sources.list"
+done
+tar -xOf "$fixture/output/native-dev/linux-sources.tar" fes-linux-sources/SOURCE.md |
+  grep -Fq d7adb20b4ca595838289406c083fff78f004a8c3
 test "$(head -n 1 "$fixture/toolchain-paths.log")" = /target-image-output/external-toolchain/host
 test "$(sed -n '2p' "$fixture/toolchain-paths.log")" = /target-image-output/external-toolchain/host
 test "$(wc -l < "$fixture/recipe/toolchain-builds.log")" -eq 1
@@ -446,6 +463,10 @@ if DIFFER=1 sh "$fixture/recipe/scripts/build-target-image.sh" native-dev >"$fix
   echo 'native image accepted differing two-pass bytes' >&2; exit 1
 fi
 grep -Fq 'not reproducible' "$fixture/differ.log"
+if DIFFER_LEGAL=1 sh "$fixture/recipe/scripts/build-target-image.sh" native-dev >"$fixture/legal-differ.log" 2>&1; then
+  echo 'native image accepted differing two-pass legal-info' >&2; exit 1
+fi
+grep -Fq 'legal-info manifest.csv differs' "$fixture/legal-differ.log"
 test "$(cat "$fixture/output/native-dev/linux.img")" = native-image
 shared=$(mktemp -d "${TMPDIR:-/tmp}/fogcast-shared-cache.XXXXXX")
 shared=$(CDPATH= cd -- "$shared" && pwd -P)  # the cache root is resolved (macOS /var symlink)

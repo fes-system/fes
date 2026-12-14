@@ -68,7 +68,7 @@ module menu_board_model #(
     // by the verifier; this does not model the transmitter or an HDMI receiver.
     fes_de25_zx81_board hdmi (
         .CLOCK0_50(refclk),.ninit_done(!reset_n),
-        .pixel_clk(unused_pixel_clock),.pixel_reset_n(hdmi_reset_n),
+        .pixel_clk(unused_pixel_clock),.pixel_reset_n(hdmi_reset_n),.video_ready(),
         .video_rgb(menu_rgb),.video_de(menu_de),.video_hs(menu_hs),.video_vs(menu_vs),
         .HDMI_TX_INT(1'b1),.HDMI_TX_CLK(hdmi_clk),.HDMI_TX_DE(video_de),
         .HDMI_TX_HS(video_hs),.HDMI_TX_VS(video_vs),.HDMI_TX_D(video_rgb),

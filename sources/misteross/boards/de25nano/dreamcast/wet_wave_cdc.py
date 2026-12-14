@@ -130,8 +130,20 @@ def nonnegative(s):
     return n
 
 
+def combined_launches(root):
+    # The bulk toggle feeds back and drives stage zero. The sole bridge reply
+    # on CLOCK0_50 drives reply_sync[0] and the i4482~2xsyn feedback LUT.
+    for name, count, expected in (
+            ('bulk-launch-cmp.tsv',28,'2882cc3d9f9584b5db084b75e38f038e99faf6b9f93275d920082b9edb12d741'),
+            ('reply-launch-cmp.tsv',6,'a9534630b11e97a483dea1fe81f1ec6bae0f56a6d195162e9cf7d600d671462c')):
+        raw=tsv(root/name)
+        contents=''.join('\t'.join(row)+'\n' for row in sorted(raw)).encode()
+        need(len(raw)==count and hashlib.sha256(contents).hexdigest()==expected,
+             'changed combined wave completion or bridge reply launch')
+
+
 def numeric_paths(report, bulk_outputs=(), reply_outputs=OUTPUTS, *, fab_outputs=None, fab_live=None,
-                  init_outputs=(), request_source=REQ_BASE, city=False, road=False, opb=False):
+                  init_outputs=(), request_source=REQ_BASE, city=False, road=False, opb=False, combined=False):
     fab_outputs={FAB_BASE} if fab_outputs is None else fab_outputs
     fab_live=dict.fromkeys(FAB_LIVE,FAB_BASE) if fab_live is None else fab_live
     arcs=[(role,fab_live[b] if role=='live_cross' and a==FAB_BASE else a,b,x,y)
@@ -394,7 +406,7 @@ def reply_topology(root):
     return outputs
 
 
-def review_request(root, *, city=False, road=False, opb=False, disc=False):
+def review_request(root, *, city=False, road=False, opb=False, disc=False, combined=False):
     """Prove a single physical Holly launch and its exact REF stage-0 D."""
     rows=tsv(root/'request-topology.tsv')
     entries=set(map(tuple,rows))
@@ -465,11 +477,11 @@ def review_request(root, *, city=False, road=False, opb=False, disc=False):
          'wrong fitted request clock, data or clear')
     need({(e[0],*e[-3:]) for e in edges if e[-3].startswith(REQ_BRIDGE+'request_sync')}==
          {(source,REQ_STAGE0,'FF','D')},'unexpected fitted request synchronizer Q receiver')
-    if disc:
+    if disc or combined:
         driver = REQ_BRIDGE+'Select_101~0'
         need(members=={REQ_BASE} and source==REQ_BASE and base['D'][2:]==(driver,driver) and
              fanouts=={('FANOUT',source,n) for n in (REQ_STAGE0,source)} and len(edges)==2 and
-             {(e[2],*e[-3:]) for e in edges if e[-2]=='LCELL_COMB'}=={(base['D'][0],driver,'LCELL_COMB','DATAB')},
+             {(e[2],*e[-3:]) for e in edges if e[-2]=='LCELL_COMB'}=={(base['D'][0],driver,'LCELL_COMB','DATAD' if combined else 'DATAB')},
              'unexpected disc request feedback or synchronizer')
     if REQ_COPY in members:
         need(base==pins[REQ_COPY],'request replica has different physical input driver')
@@ -587,13 +599,17 @@ def review_initialized(root, sinks, seen, *, city=False, road=False, opb=False):
     return {'sites':sites,'reports':sorted(reports.values())}
 
 
-def review_paths(root, *, city=False, road=False, opb=False, disc=False):
-    need(sum((city,road,opb,disc))<=1, 'ambiguous wave timing layout')
-    request=review_request(root,city=city,road=road,opb=opb,disc=disc)
+def review_paths(root, *, city=False, road=False, opb=False, disc=False, combined=False):
+    need(sum((city,road,opb,disc,combined))<=1, 'ambiguous wave timing layout')
+    request=review_request(root,city=city,road=road,opb=opb,disc=disc,combined=combined)
     init_outputs=initialized_topology(root)
     fab_outputs,fab_live=fabric_topology(root)
     bulk_outputs=bulk_topology(root,fab_outputs)
     outputs=reply_topology(root)
+    if combined:
+        combined_launches(root)
+        need(request['source']==REQ_BASE and fab_outputs=={FAB_BASE} and bulk_outputs=={BULK_BASE} and
+             outputs=={BASE,BASE+'~DUPLICATE'} and init_outputs=={INIT_BASE}, 'changed combined wave synchronizer layout')
     if disc:
         need(request['source']==REQ_BASE and fab_outputs=={FAB_BASE} and bulk_outputs=={BULK_BASE} and
              outputs=={BASE,BASE+'~DUPLICATE'} and init_outputs=={INIT_BASE},
@@ -605,7 +621,7 @@ def review_paths(root, *, city=False, road=False, opb=False, disc=False):
         need(fab_outputs=={FAB_BASE} and bulk_outputs=={BULK_BASE} and outputs=={BASE,BASE+'~DUPLICATE'},
              'changed road reset, completion or reply stages')
     seen=numeric_paths(root/'paths.tsv',bulk_outputs,outputs,fab_outputs=fab_outputs,fab_live=fab_live,
-                       init_outputs=init_outputs,request_source=request['source'],city=city,road=road,opb=opb)
+                       init_outputs=init_outputs,request_source=request['source'],city=city,road=road,opb=opb,combined=combined)
     initialized=review_initialized(root,init_outputs,seen,city=city,road=road,opb=opb)
     bulk=review_bulk(root,bulk_outputs,seen)
     clocks=tsv(root/'clocks.tsv')
@@ -644,6 +660,7 @@ def review_paths(root, *, city=False, road=False, opb=False, disc=False):
     return {'arcs':len(seen)//(len(CORNERS)*len(KINDS)),'rows':len(seen),'bulk':bulk,'request':request,'initialized':initialized,'fabric_live_d_sources':fab_live,
             **({'bulk_live_release':BULK_LIVE_RELEASE if opb or disc else BULK_LIVE_RELEASE+'~DUPLICATE',
                 'bulk_completion_source':PREFIX+'bulk_completion'} if road or opb or disc else {}),
+            **({'bulk_completion_source':PREFIX+'bulk_completion'} if combined else {}),
             **({'fabric_clear_copy_used':FAB_COPY} if FAB_COPY in fab_outputs else {}),
             'sites':dict((n,{'source':a,'destination':b}) for n,a,b in next(iter(all_sites))),
             'minimum_ns':{k:str(min(v for key,v in seen.items() if key[1]==k)) for k in sorted(KINDS)},
@@ -690,16 +707,20 @@ def _inventory():
 
 def _receipt(output, build, tool, profile, constraint, bindings):
     reports=output/'reports'
+    from boards.de25nano.dreamcast.wet_routes_signoff import combined_fit
+    combined=combined_fit(bindings)
     need((output/'expected-arcs.tsv').read_text()==_inventory(),'fitted wave CDC query inventory changed')
     need(isinstance(bindings,dict) and bool(bindings),'missing independent enclosing fit bindings')
     from boards.de25nano.dreamcast.wet_routes_signoff import area_fit, opb_fit, city_record, CITY_RECORD, ROAD_RECORD, DISC_RECORD
     opb=opb_fit(bindings)
     record=city_record(bindings)
     city, road = record==CITY_RECORD, record==ROAD_RECORD
-    paths=review_paths(reports,city=city,road=road,opb=opb,disc=record==DISC_RECORD)
+    paths=review_paths(reports,city=city,road=road,opb=opb,disc=record==DISC_RECORD,combined=combined)
     skew=review_skew(reports)
     names=set(paths['reports'])|set(skew['reports'])|set(paths['bulk']['reports'])|BULK_REPORTS|FAB_REPORTS|REQ_REPORTS|INIT_REPORTS|set(paths['initialized']['reports'])|{'paths.tsv','clocks.tsv','reply-reports.tsv','reply-topology.tsv','skew-reports.tsv',
                                                         'exceptions.rpt','ignored.rpt'}
+    if combined:
+        names.update(('bulk-launch-cmp.tsv','reply-launch-cmp.tsv'))
     if paths['request']['source']==REQ_COPY:
         need(city or road or opb or area_fit(bindings),'wave release proof requires its authenticated fitted payload')
         names.update(release_inventory(city,road,opb))
@@ -719,12 +740,16 @@ def collect(directory, project_copy, output, tool, bindings):
     need(not output.is_relative_to(project),'wave CDC reports must be outside fitted project')
     output.mkdir()
     inventory=output/'expected-arcs.tsv'
+    from boards.de25nano.dreamcast.wet_routes_signoff import combined_fit
+    combined=combined_fit(bound)
     inventory.write_text(_inventory())
     identity=(sha(tool),sha(TCL),sha(build),sha(inventory))
     from boards.de25nano.dreamcast.wet_routes_signoff import opb_fit, city_record, CITY_RECORD, ROAD_RECORD
     command=[str(tool),'-t',str(TCL),str(project),str(output/'reports'),str(inventory)]
     layout='opb' if opb_fit(bound) else {CITY_RECORD:'city', ROAD_RECORD:'road'}.get(city_record(bound))
-    if layout:
+    if combined:
+        command.append('combined')
+    elif layout:
         command.append(layout)
     with (output/'quartus-sta.log').open('xb') as log:
         subprocess.run(command,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)

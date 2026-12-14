@@ -143,7 +143,9 @@ func (b DevelopmentMediaBinding) MatchesSessionDisplay(s Status) bool {
 		return true
 	}
 	// Preserve the existing blob and ZX81 tape paths. Other supported computers
-	// use the same plane when their unit-0 interface and limits are observed.
+	// use the same plane when their unit-0 interface and limits are observed;
+	// MediaUnit only returns the pc386 ATA disk on fes.computer 1.1 with the
+	// DE10 or DE25 paged size ceiling its active interfaces imply.
 	if liveBlobCapable(s.CorePackage) || liveComputerZx81TapeCapable(s.CorePackage) {
 		return true
 	}
@@ -152,7 +154,7 @@ func (b DevelopmentMediaBinding) MatchesSessionDisplay(s Status) bool {
 		return false
 	}
 	switch unit.Interface {
-	case Apple2FloppyInterface(), C64DiskInterface(), AtariStFloppyInterface(), PcxtFloppyInterface(), SpectrumTapeInterface():
+	case Apple2FloppyInterface(), C64DiskInterface(), AtariStFloppyInterface(), PcxtFloppyInterface(), SpectrumTapeInterface(), AtaDiskInterface():
 		return true
 	}
 	return false

@@ -66,6 +66,94 @@ class WetRouteSignoff(unittest.TestCase):
         with self.assertRaisesRegex(BuildError, 'bit totals'):
             signoff.reconcile_m20ks({'x': ([a], 1024, 1), 'y': ([b], 256, 1)}, physical, warnings)
 
+    def test_combined_bus_needs_all_retimed_banks_and_renderer_grants(self):
+        from boards.de25nano.dreamcast.wet_pvr_folded_physical import CombinedLinks as c
+        pairs = c.pairs_for_fit()
+        self.assertEqual(len(set(pairs)), 25)
+        self.assertEqual((len(c.decodes), len(c.banks)), (0, 3))
+        self.assertTrue(all(any(n in pair for pair in pairs) for n in c.decodes + c.banks))
+        clients = {signoff.PVR_MACHINE+'renderer.select_'+name
+                   for name in ('direct', 'port', 'scene', 'texture', 'writer')}
+        grants = {name: clients for name in c.banks}
+        bus = [[str(i), z, '-to', 'setup', a, z, '0', 'clock', 'clock']
+               for i, (a, z) in enumerate((pairs[:18]*4)[:60])]
+        links = dict(controller=c.ready, paths=568, pairs=25, async_loads=0, bus=bus)
+        self.assertEqual(len(signoff.city_bus_timings(links, grants, combined=True)), 60)
+        for bad in (links | {'paths':567}, links | {'bus':bus[:-1]},
+                    links | {'bus':[bus[0]]*60}, links | {'async_loads':1}):
+            with self.assertRaises(BuildError):
+                signoff.city_bus_timings(bad, grants, combined=True)
+        for bad in (grants | {signoff.PVR_MACHINE+'unreviewed_decode':clients}, grants | {c.banks[0]:set()}):
+            with self.assertRaises(BuildError):
+                signoff.city_bus_timings(links, bad, combined=True)
+
+    def test_combined_reset_layout_is_distinct_from_existing_city_pairs(self):
+        from boards.de25nano.dreamcast import wet_pvr_reset as reset, wet_pvr_folded_physical as ph
+        rows = [list(r) for r in ph.COMBINED_ADVISORIES]
+        self.assertTrue(reset.city_pair(rows, combined=True))
+        self.assertFalse(reset.city_pair(rows))
+        self.assertFalse(reset.city_pair(rows, combined=True, disc=True))
+        rows[1][2] = str(int(rows[1][2]) + 1)
+        self.assertFalse(reset.city_pair(rows, combined=True))
+
+    def test_combined_resource_review_is_bound_to_both_selectors_and_exact_fit(self):
+        fit = {"fit": {"artifacts": {"linux-boot.core.rbf": w.COMBINED_RBF},
+                       "build_record_sha256": w.COMBINED_RECORD},
+               "dreamcast_wet_wip_profile": "de25-wet-wip-v1",
+               "dreamcast_loader_host": "hps-boot-only-v1",
+               "dreamcast_lean_telemetry": "de25-gdrom-live-counters-v1",
+               "city_compiled_sha256": {"sampler": "fixture"}}
+        with patch.object(w, "COMBINED_SOURCES", hashlib.sha256(b'{"sampler":"fixture"}').hexdigest()):
+            self.assertTrue(w.combined_fit(fit))
+            self.assertIsNone(w.city_record(fit))
+            for key in fit:
+                self.assertFalse(w.combined_fit(fit | {key: None}))
+            for changes in ({"build_record_sha256": w.DISC_RECORD},
+                            {"artifacts": {"linux-boot.core.rbf": w.DISC_RBF}}):
+                self.assertFalse(w.combined_fit(fit | {"fit": fit["fit"] | changes}))
+            self.assertFalse(w.combined_fit(fit | {"city_compiled_sha256": {"sampler": "changed"}}))
+
+    def test_combined_missing_enable_rejected_even_with_matching_export(self):
+        class Export:
+            def replicas(self, roles, clock):
+                return None
+
+        role = w.A+"access_address[3]"
+        clone = role+w.COPY
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/"mixer-cmp.tsv"
+            path.write_text(cmp_rows({role}).replace(role+"~comb", w.A+"i52720~18").replace(role+"~ena", w.A+"i52699~0"))
+            self.assertEqual(w.inspect_copies(path, {role}, combined_net=Export()), [clone])
+            rows = [r for r in path.read_text().splitlines() if not ("\tENA\t" in r and clone in r)]
+            path.write_text("\n".join(rows)+"\n")
+            with self.assertRaisesRegex(ValueError, "different physical inputs"):
+                w.inspect_copies(path, {role}, combined_net=Export())
+
+    def test_combined_sampler_lerp_dsp_channels(self):
+        header = ['Name', 'Mode', 'Register Usage'] + [''] * 23
+        header[5:10] = ['AX/CoefSelA', 'AY/ScanIn', 'AZ', 'BX/CoefSelB', 'BY/ScanIn']
+        header[25] = 'Output Register'
+        rows = [[f'other_{n}'] + [''] * 25 for n in range(110)]
+        for axis in ('filter_sum', 'vertical_sum'):
+            for lane in range(4):
+                signal = signoff.SAMPLER + f'{axis}[{lane}][5..12]'
+                row = [signoff.SAMPLER + f'add_{len(rows)}~DATAOUTA0',
+                       'Sum of two 18x18', 'partially registered'] + [''] * 22 + [signal]
+                if axis == 'vertical_sum' and lane == 3:
+                    for col in (5, 6, 8, 9):
+                        row[col] = signal
+                    row[25] = signoff.SAMPLER + 'blended_texel[24..31]'
+                rows.append(row)
+        with patch.object(signoff, 'fitter_ram_table', return_value=(header, rows)):
+            self.assertEqual(len(signoff.combined_lerp_dsps('')), 8)
+            for index, col, wrong in ((-1, 5, 'other'), (-1, 25, rows[-2][25]),
+                                      (-2, 1, 'Independent 27x27'), (-3, 0, rows[-4][0])):
+                old = rows[index][col]
+                rows[index][col] = wrong
+                with self.assertRaises(BuildError):
+                    signoff.combined_lerp_dsps('')
+                rows[index][col] = old
+
     def test_m20k_review_requires_the_exact_city_reports(self):
         with TemporaryDirectory() as tmp:
             project = Path(tmp)

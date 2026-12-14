@@ -15,8 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/DeanoC/FogCast/internal/testsock"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/testsock"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // Exercise both forms allowed by io.Reader: EOF accompanying the last bytes,

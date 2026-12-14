@@ -26,6 +26,9 @@ module gate32_tb;
     logic [15:0] ss=16, tr=24, next_ss, next_ss_ar;
     logic tr_valid=0, tr_is_32=1, change_stack;
     logic [31:0] tr_base=0, tr_limit=0, next_ss_base, next_ss_limit;
+    logic call_gate=0;
+    logic [63:0] call_descriptor=0;
+    logic [15:0] call_selector=0;
     pcp5_gate32 gate(.*);
 
     byte unsigned ram [0:65535];
@@ -193,7 +196,34 @@ module gate32_tb;
         inject_page_fault=0; perform();
         assert (!fault && !unsupported && change_stack && next_ss=='h23 && next_esp=='h6200 &&
                 writes==0 && upper_ss_reads==1) else $fatal(1,"outer restore");
-        $display("PASS same-privilege 16-bit and 32-bit protected interrupt/trap gates and returns");
+        // Far CALL through a DPL3 386 call gate from CPL3 to a DPL0 code segment:
+        // SS, ESP, CS and EIP on the TSS stack, with no EFLAGS slot or flag change.
+        iret=0; cpl=3; cs='h1b; ss='h23; esp='h6200; eflags='h3202; eip='h10e5; ss_big=1;
+        call_gate=1; call_selector='h83; call_descriptor={32'h0000ec00,32'h00081234};
+        perform();
+        assert (!fault && !unsupported && change_stack && next_cs==8 && next_eip=='h1234 && next_ss=='h10 &&
+                next_esp=='h5004 && next_flags==eflags && writes==4 && word_at('h5010)=='h23 &&
+                word_at('h500c)=='h6200 && word_at('h5008)=='h1b && word_at('h5004)=='h10e5)
+            else $fatal(1,"outer call-gate frame");
+        call_descriptor={32'h00008c00,32'h00081234}; perform(); // gate DPL0 < CPL3
+        assert (fault && fault_vector==13 && fault_error=='h80 && writes==0) else $fatal(1,"call-gate DPL");
+        call_descriptor={32'h00006c00,32'h00081234}; perform();
+        assert (fault && fault_vector==11 && fault_error=='h80 && writes==0) else $fatal(1,"absent call gate");
+        call_descriptor={32'h0000e400,32'h00081234}; perform();
+        assert (unsupported && !fault && writes==0) else $fatal(1,"286 call gate");
+        call_descriptor={32'h0000ec01,32'h00081234}; perform();
+        assert (unsupported && !fault && writes==0) else $fatal(1,"call gate parameter copy");
+        // Same privilege: CS and EIP on the caller's stack.
+        cpl=0; cs=8; ss='h10; esp='h5000; eflags='h0246; call_selector='h80;
+        call_descriptor={32'h00008c00,32'h00085678}; perform();
+        assert (!fault && !unsupported && !change_stack && next_cs==8 && next_eip=='h5678 &&
+                next_esp=='h4ff8 && next_flags==eflags && writes==2 &&
+                word_at('h4ffc)==8 && word_at('h4ff8)=='h10e5)
+            else $fatal(1,"same-privilege call-gate frame");
+        call_selector='h83; perform(); // RPL3 above the gate's DPL0
+        assert (fault && fault_vector==13 && fault_error=='h80 && writes==0) else $fatal(1,"call-gate RPL");
+        call_gate=0;
+        $display("PASS same-privilege 16-bit and 32-bit protected interrupt/trap gates and returns, and 386 call gates");
         $finish;
     end
 endmodule

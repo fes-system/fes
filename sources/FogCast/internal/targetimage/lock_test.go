@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/internal/targetimage"
+	"github.com/fes-system/fes/sources/software/internal/targetimage"
 )
 
 const validSourceLock = `format = 1

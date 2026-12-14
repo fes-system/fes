@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/agent"
+	"github.com/fes-system/fes/sources/software/internal/agent"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func TestCoreSaveFailureKeepsOnlyConfirmedResumedGenerationActive(t *testing.T) {

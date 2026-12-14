@@ -197,3 +197,59 @@ func TestSessionDisplayAdmitsAnApplicationMachineWithoutMedia(t *testing.T) {
 		}
 	}
 }
+
+// The pc386 hard disk is unit 0 on fes.computer 1.1. A DE10 package admits
+// the 128 MiB window disk with reserved DDR; a DE25 package admits the 2 GiB
+// paged disk on its allocated scanout. Either size on the other transport, or
+// the disk on fes.computer 1.0, is not the observed pc386 identity.
+func TestSessionDisplayAdmitsObservedPc386HardDisk(t *testing.T) {
+	disk := AtaDiskInterface()
+	diskActive := RuntimeInterface{ID: disk.ID, Major: disk.Major, Minor: disk.Minor}
+	paged := De25AtaPagedInterface()
+	pagedActive := RuntimeInterface{ID: paged.ID, Major: paged.Major, Minor: paged.Minor}
+	for _, tc := range []struct {
+		name     string
+		active   []RuntimeInterface
+		maxBytes int64
+	}{
+		{"de10 window", []RuntimeInterface{diskActive, {ID: "fes.memory.hps-ddr", Major: 1}, {ID: "fes.video.session-display", Major: 1}}, AtaDiskMaxBytes},
+		{"de25 paged", []RuntimeInterface{diskActive, pagedActive, {ID: "fes.video.session-display", Major: 1},
+			{ID: "fes.fabric.video.display-plane", Major: 1}, {ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3}}, AtaDiskPagedMaxBytes},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := DevelopmentMediaBinding{PackageID: strings.Repeat("d", 64), Generation: 11}
+			noSave := false
+			p := &CorePackageStatus{PackageID: b.PackageID, Generation: b.Generation, ABI: RuntimeContract{ID: "fes.computer", Major: 1, Minor: 1},
+				ActiveInterfaces: tc.active,
+				MediaUnits: []MediaUnitStatus{{Unit: AtaDiskUnit, Interface: disk, MinBytes: uint32(AtaDiskMinBytes),
+					MaxBytes: uint32(tc.maxBytes), ChunkBytes: AtaDiskChunkBytes, State: MediaUnitEmpty, Saveable: &noSave}}}
+			s := Status{State: StateActive, Development: true, CorePackage: p}
+			if !SessionDisplayCapable(p) || !b.MatchesSessionDisplay(s) {
+				t.Fatal("observed pc386 hard-disk session rejected")
+			}
+			for name, mutate := range map[string]func(*CorePackageStatus){
+				"fes.computer 1.0": func(p *CorePackageStatus) { p.ABI.Minor = 0 },
+				"wrong ceiling": func(p *CorePackageStatus) {
+					if tc.maxBytes == AtaDiskMaxBytes {
+						p.MediaUnits[0].MaxBytes = uint32(AtaDiskPagedMaxBytes)
+					} else {
+						p.MediaUnits[0].MaxBytes = uint32(AtaDiskMaxBytes)
+					}
+				},
+				"disk not active": func(p *CorePackageStatus) { p.ActiveInterfaces = p.ActiveInterfaces[1:] },
+				"no unit":         func(p *CorePackageStatus) { p.MediaUnits = nil },
+				"other unit":      func(p *CorePackageStatus) { p.MediaUnits[0].Unit = 1 },
+				"replaced":        func(p *CorePackageStatus) { p.Generation++ },
+			} {
+				copy := *p
+				copy.MediaUnits = CloneMediaUnits(p.MediaUnits)
+				copy.ActiveInterfaces = append([]RuntimeInterface(nil), p.ActiveInterfaces...)
+				mutate(&copy)
+				s.CorePackage = &copy
+				if b.MatchesSessionDisplay(s) {
+					t.Fatalf("%s admitted: %+v", name, copy)
+				}
+			}
+		})
+	}
+}

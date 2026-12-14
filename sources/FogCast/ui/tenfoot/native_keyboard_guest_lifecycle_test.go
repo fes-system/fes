@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func nativeGuestTestSource(t *testing.T) (*nativeGuestLifecycle, nativeGuestBinding, localhid.DeviceID) {

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/host"
+	"github.com/fes-system/fes/sources/software/host"
 )
 
 type sessionDeadlineTransport func(*http.Request) (*http.Response, error)

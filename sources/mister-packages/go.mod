@@ -1,4 +1,4 @@
-module github.com/DeanoC/mister-packages
+module github.com/fes-system/fes/sources/contracts
 
 go 1.22.0
 

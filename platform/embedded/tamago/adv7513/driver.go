@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/i2c"
+	"github.com/fes-system/fes/platform/embedded/tamago/i2c"
 )
 
 const defaultMaxEDIDPolls = 10_000

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/sessiondisplayipc"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/ui/gfx"
+	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 // beginCoordinatedSessionDisplayLocked sends a normal host request without
@@ -52,6 +52,7 @@ func (a *App) beginCoordinatedSessionDisplayLocked(target protocol.SessionDispla
 			a.beginColecoCartridgeControlsLocked()
 			a.openTapePickerLocked()
 		}
+		a.syncCpuHdmiLocked()
 		a.kickSessionPollLocked()
 	}()
 }
@@ -96,23 +97,28 @@ func (a *App) prepareExternalSessionDisplay(ctx context.Context, request session
 	needsSetup := request.Display == protocol.SessionDisplayFocused && !a.colecoSessionLocked() &&
 		!(a.needsSessionDisplayLocked() && a.sessionLiveMediaOfferedLocked()) && a.playingSetupCoreLocked() == ""
 	if needsSetup {
-		client := a.client
-		a.mu.Unlock()
-		if client == nil {
-			return nil, errors.New("launcher package metadata is unavailable")
-		}
-		pkg, err := client.CorePackage(ctx, request.PackageID)
-		if err != nil {
-			return nil, err
-		}
-		a.mu.Lock()
-		if !a.externalDisplayAdmittedLocked(ctx, request) || !samePlayHIDSession(a.session, prior) {
-			a.mu.Unlock()
-			return nil, errors.New("running machine changed while resolving launcher controls")
-		}
-		if a.playingSetupCoreLocked() == "" {
-			a.rememberPlayingSetupLocked(pkg.Descriptor.Core.ID)
+		if coreID := strings.TrimSpace(prior.CorePackage.CoreID); coreID != "" {
+			a.rememberPlayingSetupLocked(coreID)
 			a.playingSetupRoom = nil
+		} else {
+			client := a.client
+			a.mu.Unlock()
+			if client == nil {
+				return nil, errors.New("launcher package metadata is unavailable")
+			}
+			pkg, err := client.CorePackage(ctx, request.PackageID)
+			if err != nil {
+				return nil, err
+			}
+			a.mu.Lock()
+			if !a.externalDisplayAdmittedLocked(ctx, request) || !samePlayHIDSession(a.session, prior) {
+				a.mu.Unlock()
+				return nil, errors.New("running machine changed while resolving launcher controls")
+			}
+			if a.playingSetupCoreLocked() == "" {
+				a.rememberPlayingSetupLocked(pkg.Descriptor.Core.ID)
+				a.playingSetupRoom = nil
+			}
 		}
 	}
 	from := a.sessionDisplayLocked()

@@ -3,8 +3,8 @@ package tenfoot
 import (
 	"context"
 	"encoding/json"
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/testwait"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"image"
 	"image/color"
 	"io"

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/rtc"
+	"github.com/fes-system/fes/platform/embedded/tamago/rtc"
 )
 
 // QEMU virt ARM PrimeCell PL031 RTC MMIO base (mapped as device memory by cpu.Init).

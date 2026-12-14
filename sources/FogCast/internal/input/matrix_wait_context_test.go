@@ -7,9 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/internal/zx81keys"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/internal/joymatrix"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/zx81keys"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 func TestMatrixCanceledWaitDoesNotOvertakeInFlightPost(t *testing.T) {
@@ -88,7 +89,7 @@ func TestMatrixObservationWaitHonorsContext(t *testing.T) {
 	defer cancel()
 	result := make(chan error, 1)
 	go func() {
-		result <- ports.setObservationContext(ctx, CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", RuntimeInstance: binding.RuntimeInstance, PackageID: binding.PackageID, Generation: binding.Generation})
+		result <- ports.setObservationContext(ctx, CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick, RuntimeInstance: binding.RuntimeInstance, PackageID: binding.PackageID, Generation: binding.Generation})
 	}()
 	select {
 	case err := <-result:
@@ -106,7 +107,7 @@ func TestMatrixObservationWaitHonorsContext(t *testing.T) {
 func TestMatrixObservationWaitsForPortsPosterWithoutOvertaking(t *testing.T) {
 	sink, binding := matrixFixture(t)
 	ports := &controllerPortsSink{keys: sink}
-	obs := CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", RuntimeInstance: binding.RuntimeInstance, PackageID: binding.PackageID, Generation: binding.Generation}
+	obs := CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick, RuntimeInstance: binding.RuntimeInstance, PackageID: binding.PackageID, Generation: binding.Generation}
 	if err := ports.setObservationContext(context.Background(), obs); err != nil {
 		t.Fatal(err)
 	}

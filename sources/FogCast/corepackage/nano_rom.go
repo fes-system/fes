@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"slices"
 	"unicode/utf8"
 )
 
@@ -51,30 +50,14 @@ func FirmwareUpload(d Descriptor) bool {
 	return nanoROM(d) && d.ROM != nil && ok && encoding == "gp-firmware-upload-v1"
 }
 
-// DE25ComputerABI is the exact fes.computer contract a DE25 machine runs. The
-// PC/XT's floppy and the pc386's ATA disk, machine words and wall clock are
-// fes.computer 1.1 interfaces; every other machine is 1.0.
-func DE25ComputerABI(coreID string) Contract {
-	return Contract{ID: "fes.computer", Major: 1, Minor: map[string]int64{"fes.pcxt-dos": 1, "fes.pc386": 1}[coreID]}
-}
-
-// firmwareUploadMachine admits the machines the DE25 runtime launches this
-// way, each with its endpoint's exact image sizes. The package format allows
-// any 1 KiB multiple; a launch does not.
+// firmwareUploadMachine admits a DE25 computer package the runtime launches
+// this way: a fes.computer 1.x this host supports (a minor bump is
+// compatible) and the firmware size the sealed package declares, which its
+// producer built the endpoint for. ROM input already requires the image to
+// be exactly that size.
 func firmwareUploadMachine(d Descriptor) error {
-	sizes := map[string][]int64{
-		"fes.spectrum":       {16384, 32768},
-		"fes.spectrum128":    {32768},
-		"fes.spectrum-plus3": {65536},
-		"fes.pentagon":       {49152},
-		"fes.atari-st":       {196608},
-		"fes.c64":            {36864},
-		// The 64 KiB system ROM window, then the 4 KiB CGA font.
-		"fes.pcxt-dos": {73728},
-	}[d.Core.ID]
-	if !FirmwareUpload(d) || d.Target.ProgrammingProfile != "de25-linux-computer-v1" ||
-		d.ABI != DE25ComputerABI(d.Core.ID) || !slices.Contains(sizes, d.ROM.SourceSize) {
-		return errors.New("firmware upload requires a DE25 Spectrum-family, Atari ST, C64 or PC/XT computer package and its exact image size")
+	if !FirmwareUpload(d) || d.Target.ProgrammingProfile != "de25-linux-computer-v1" || !SupportedComputerABI(d.ABI) {
+		return errors.New("firmware upload requires a DE25 fes.computer package this host supports")
 	}
 	return nil
 }

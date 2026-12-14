@@ -736,6 +736,7 @@ class MediaTests(unittest.TestCase):
     def test_failed_restoration_retains_recoverable_backup(self):
         staged = self.image / 'build/output/target-image/media-verify'
         staged.mkdir(mode=0o750)
+        staged.chmod(0o750)
         (staged / 'keep').write_text('preserved')
         replace = os.replace
         def fail_restore(source, destination):
@@ -785,6 +786,7 @@ class MediaTests(unittest.TestCase):
     def test_signal_before_container_identity_cannot_leave_daemon_writer(self):
         staged = self.image / 'build/output/target-image/media-verify'
         staged.mkdir(mode=0o750)
+        staged.chmod(0o750)
         (staged / 'keep').write_text('preserved')
         scripts = self.image / 'scripts'
         scripts.mkdir()
@@ -918,6 +920,7 @@ media.main()
     def test_cli_signals_stop_live_child_before_restoring_scratch(self):
         staged = self.image / 'build/output/target-image/media-verify'
         staged.mkdir(mode=0o750)
+        staged.chmod(0o750)
         (staged / 'keep').write_text('preserved')
         (staged / 'keep').chmod(0o640)
         ready, stopped = self.root / 'ready', self.root / 'stopped'

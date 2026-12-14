@@ -9,10 +9,10 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type coreROMCatalog interface {
@@ -171,11 +171,15 @@ func (s *Service) readCoreEntryROM(ctx context.Context, entry catalog.CoreEntry,
 	if descriptor.Core.ID == entry.CoreID && descriptor.Format == 3 && descriptor.ROM != nil && descriptor.ROM.Role == protocol.FirmwareRole {
 		bundled, hasBundled := s.bundledFirmwareFor(entry.CoreID, descriptor.ROM)
 		stale := selected.MediaID != "" && selected.PackageID != entry.PackageID && selected.ROMID == reqID && selected.SourceSize == reqSize
-		zx81 := entry.CoreID == "fes.zx81" && reqID == "machine-rom" && reqSize == 8192
+		// A chosen 8 KiB machine-rom is the machine's own BASIC ROM, not tied
+		// to one package build, so it follows the entry to any package that
+		// declares the same ROM. Other firmware carries over only when it is
+		// the bundled image.
+		portable := reqID == "machine-rom" && reqSize == 8192
 		switch {
 		case selected.MediaID == "" && hasBundled:
 			selected = bundledFirmwareSelection(entry, descriptor.ROM, bundled)
-		case stale && (zx81 || hasBundled && selected.MediaID == bundled.MediaID):
+		case stale && (portable || hasBundled && selected.MediaID == bundled.MediaID):
 			selected, err = s.rebindCoreFirmware(ctx, entry, selected, descriptor.ROM)
 		}
 		if err != nil {
@@ -232,9 +236,10 @@ func (s *Service) rebindCoreFirmware(ctx context.Context, entry catalog.CoreEntr
 }
 
 func (s *Service) romLaunchSource(ctx context.Context, entry catalog.CoreEntry, descriptor corepackage.Descriptor, base []byte, initial *corepackage.InitialMedia) (coreLoadSource, error) {
-	// Format 4 is Coleco only: the 8 KiB BIOS with the 16 KiB cartridge
-	// shell or the 128 KiB MegaCart lane.
-	if descriptor.Format == 4 && (descriptor.Core.ID != "fes.coleco" || len(descriptor.ROMs) != 2 || descriptor.ROMs[0].SourceSize != 8192 || (descriptor.ROMs[1].SourceSize != 16384 && descriptor.ROMs[1].SourceSize != 131072)) {
+	// Format 4 is the Coleco shell only, known by its declared Coleco CPU
+	// bus: the 8 KiB BIOS with the 16 KiB cartridge shell or the 128 KiB
+	// MegaCart lane.
+	if descriptor.Format == 4 && (!corepackage.DeclaresColecoBus(descriptor) || len(descriptor.ROMs) != 2 || descriptor.ROMs[0].SourceSize != 8192 || (descriptor.ROMs[1].SourceSize != 16384 && descriptor.ROMs[1].SourceSize != 131072)) {
 		return coreLoadSource{}, romAdmissionError()
 	}
 	selected, rom, err := s.readCoreEntryROM(ctx, entry, descriptor)

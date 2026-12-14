@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/DeanoC/FogCast/appliance/software"
+	"github.com/fes-system/fes/sources/software/appliance/software"
 )
 
 func TestPackInspectDeterministic(t *testing.T) {

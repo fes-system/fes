@@ -164,6 +164,8 @@ def main():
     native_menu_program = native_spectrum_program = None
     native_ethernet = None
     native_shared_shell = False
+    native_de25_standard = False
+    native_agent_controllable = False
     native_tenfoot_serial = False
     native_initial_tape = False
     native_tape_memory = None
@@ -223,6 +225,12 @@ def main():
         native_spectrum_program = compiled_program_option(
             receipt, hps.spectrum48.checked(receipt), 'main.expectedCompiledSpectrum48')
         native_shared_shell = hps.spectrum48.shared_shell(receipt)
+        native_de25_standard = receipt.get('de25_standard_cores', False)
+        if type(native_de25_standard) is not bool:
+            raise ValueError('DE25 standard cores selection must be boolean')
+        native_agent_controllable = receipt.get('agent_controllable', False)
+        if type(native_agent_controllable) is not bool:
+            raise ValueError('agent controllable selection must be boolean')
         command = receipt['command']
         tokens = shlex.split(command[command.index('-ldflags')+1])
         shell_options = [i for i, word in enumerate(tokens) if 'main.expectedSharedCoreShell' in word]
@@ -230,6 +238,16 @@ def main():
         if len(shell_options) != int(native_shared_shell) or any(
                 i == 0 or tokens[i-1:i+1] != expected for i in shell_options):
             raise ValueError('shared core shell differs from the exact native link assignment')
+        de25_std_options = [i for i, word in enumerate(tokens) if 'main.expectedDE25StandardCores' in word]
+        expected_de25_std = ['-X', 'main.expectedDE25StandardCores=1']
+        if len(de25_std_options) != int(native_de25_standard) or any(
+                i == 0 or tokens[i-1:i+1] != expected_de25_std for i in de25_std_options):
+            raise ValueError('DE25 standard cores differs from the exact native link assignment')
+        ctrl_options = [i for i, word in enumerate(tokens) if 'main.expectedAgentControllable' in word]
+        expected_ctrl = ['-X', 'main.expectedAgentControllable=1']
+        if len(ctrl_options) != int(native_agent_controllable) or any(
+                i == 0 or tokens[i-1:i+1] != expected_ctrl for i in ctrl_options):
+            raise ValueError('agent controllable selection differs from the exact native link assignment')
         if native_spectrum_program is not None and (
                 not native_menu_program or base64.b64encode(hps.encode(native_spectrum_program)) not in payload.read_bytes()):
             raise ValueError('compiled Spectrum companion differs from the native ELF')
@@ -271,6 +289,13 @@ def main():
             raise ValueError('SD ADMA2 requires a DMA-capable firmware profile (fes-owned-sd-dma-v1)')
         if not native_sd_adma2 and control_service == 'fes-owned-sd-dma-v1':
             raise ValueError('DMA firmware profile requires --sd-adma2')
+        native_sd_shared = receipt.get('sd_shared', False)
+        if type(native_sd_shared) is not bool:
+            raise ValueError('SD shared selection must be boolean')
+        if native_sd_shared != ('-X main.expectedSDShared=1' in flags):
+            raise ValueError('SD shared selection differs from the native link command')
+        if native_sd_shared and (native_sd_adma2 or control_service != 'fes-owned-sd-pio-v1'):
+            raise ValueError('SD shared requires a PIO firmware profile (fes-owned-sd-pio-v1) without SD ADMA2')
         native_sd_dma_base, native_sd_dma_bytes = module.device_dma_layout(
             native_sd_adma2, start, size, profile, native_configuration, native_cpu_map, native_tape_memory, network, display, fpga)
         if native_sd_adma2 and (receipt.get('sd_dma_base') != native_sd_dma_base or receipt.get('sd_dma_bytes') != native_sd_dma_bytes):
@@ -499,7 +524,10 @@ def main():
               "initial_tape_memory":native_tape_memory,
               "initial_tape_memory_sha256":hps.initial_tape.memory_digest(native_tape_memory) if native_tape_memory else None,
               **({"shared_core_shell": True} if native_shared_shell else {}),
+              **({"de25_standard_cores": True} if native_de25_standard else {}),
+              **({"agent_controllable": True} if native_agent_controllable else {}),
               **({"sd_adma2": True, "sd_dma_base": native_sd_dma_base, "sd_dma_bytes": native_sd_dma_bytes} if native_sd_adma2 else {}),
+              **({"sd_shared": True} if native_sd_shared else {}),
               **({"spectrum48_program": native_spectrum_program,
                   "spectrum48_program_sha256": hps.digest(native_spectrum_program)} if native_spectrum_program else {}),
               "hps_menu_project":receipt.get('hps_menu_project'),"hps_menu_program":native_menu_program,

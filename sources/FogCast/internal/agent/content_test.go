@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/agent"
-	"github.com/DeanoC/FogCast/internal/targetcache"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/agent"
+	"github.com/fes-system/fes/sources/software/internal/targetcache"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const cachedDigest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

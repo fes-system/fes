@@ -5,7 +5,3 @@ description = "First-run setup, step 2: find your pad, try its buttons, and swap
 version = 1
 main = "main.lua"
 destination_panel = "none"
-
-[theme]
-background = "#F4F0E8"
-accent = "#235A46"

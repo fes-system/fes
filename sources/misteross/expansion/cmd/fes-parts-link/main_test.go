@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 func fixtureInputs(t *testing.T, archive bool) ([]string, expansion.PartsShell, expansion.Asset) {

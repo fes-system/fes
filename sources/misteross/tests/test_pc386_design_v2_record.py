@@ -21,7 +21,7 @@ from scripts import input_identity, source_closure
 from scripts.export_core_package import build_identity
 
 ROOT = Path(__file__).resolve().parents[1]
-REPOSITORY = 'https://github.com/DeanoC/fes.git'
+REPOSITORY = 'https://github.com/fes-system/fes.git'
 TOOLS = {'yosys': 'synthetic-yosys', 'quartus': 'synthetic-quartus'}
 EXECUTION = {'toolchain': 'quartus', 'gpu_device': 'lease'}
 SEALED_1951 = (ROOT.parents[1] / 'docs/validation/2026-11-18-1984-pc386-identity-scope'

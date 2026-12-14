@@ -7,8 +7,8 @@ package de25nano
 import (
 	"errors"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/fpgairq"
-	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/fpgairq"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
 )
 
 // Agilex 5 (GIC-600) base addresses and hardware interrupt IDs

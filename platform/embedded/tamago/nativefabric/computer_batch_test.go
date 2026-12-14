@@ -4,7 +4,7 @@ package nativefabric
 import (
 	"testing"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 )
 
 type romBatchFunc func(uint64, func(computer.IO) error) error

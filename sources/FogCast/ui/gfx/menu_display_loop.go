@@ -5,7 +5,7 @@ import (
 	"image"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/menudisplay"
+	"github.com/fes-system/fes/sources/software/ui/menudisplay"
 )
 
 func (d *MenuDisplay) run() {
@@ -156,7 +156,11 @@ func (d *MenuDisplay) run() {
 			d.flight = nil
 			close(flight)
 			sink := d.traceSink
+			ackSink := d.presentAckSink
 			d.mu.Unlock()
+			if ackSink != nil && presented && !abandoned {
+				ackSink(MenuPresentAck{Seq: frame.seq, Generation: status.Generation, DisplayedSequence: result.DisplayedSequence})
+			}
 			if sink != nil {
 				trace := MenuPresentTrace{Seq: frame.seq, Queued: frame.queuedAt, Presented: presented,
 					FrameCopyUS: frame.copyUS, QueueWaitUS: started.Sub(frame.queuedAt).Microseconds(),
@@ -277,6 +281,18 @@ func (d *MenuDisplay) runProbe(frame queuedMenuFrame) {
 	// go up as a complete present, never as an acknowledgment.
 	result, _, _, err := d.presentFrame(frame, status, false)
 	d.finishProbeLocked(frame, status, result.DisplayedSequence, err, err == nil)
+	if err != nil {
+		return
+	}
+	d.mu.Lock()
+	ackSink := d.presentAckSink
+	if frame.epoch != d.bindingEpoch {
+		ackSink = nil
+	}
+	d.mu.Unlock()
+	if ackSink != nil {
+		ackSink(MenuPresentAck{Seq: frame.seq, Generation: status.Generation, DisplayedSequence: result.DisplayedSequence, Probe: true})
+	}
 }
 
 func (d *MenuDisplay) acceptStatusLocked(frame queuedMenuFrame, status menudisplay.Status) error {

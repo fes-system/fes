@@ -35,12 +35,12 @@ func (a *App) resolveKitHostSessionTitleLocked() {
 			return
 		}
 		a.sessionTitlePending = false
-		if err != nil || game.ID != prior.GameID || strings.TrimSpace(displayGameTitle(game)) == "" {
+		if err != nil || game.ID != prior.GameID || strings.TrimSpace(game.Title) == "" {
 			a.sessionTitleNext = time.Now().Add(time.Second)
 			return
 		}
 		a.resolvedSessionGameID = game.ID
-		a.resolvedSessionTitle = displayGameTitle(game)
+		a.resolvedSessionTitle = game.Title
 	}()
 }
 

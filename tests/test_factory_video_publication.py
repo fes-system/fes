@@ -49,8 +49,8 @@ import (
     "fmt"
     "io"
     "os"
-    "github.com/DeanoC/FogCast/corecatalog"
-    "github.com/DeanoC/FogCast/corepackage"
+    "github.com/fes-system/fes/sources/software/corecatalog"
+    "github.com/fes-system/fes/sources/software/corepackage"
 )
 func check() error {
     catalog, err := corecatalog.Load(os.Args[1])
@@ -155,9 +155,9 @@ class FactoryVideoPublicationTests(unittest.TestCase):
                      f'mister_packages_revision = "{self.revision}"\npayload_sha256 = "{payload_sha}"\n').encode()
         selection_name = "fes-coleco.package-selection.toml"
         (self.candidate / selection_name).write_bytes(selection)
-        provenance = dict(format=1, selected_repository="https://github.com/DeanoC/fes.git",
+        provenance = dict(format=1, selected_repository="https://github.com/fes-system/fes.git",
                           selected_revision=self.revision, selected_source_path="sources/misteross",
-                          original_repository="https://github.com/DeanoC/fes.git",
+                          original_repository="https://github.com/fes-system/fes.git",
                           original_revision=self.revision, original_source_path="sources/misteross",
                           functional_inputs_sha256="f" * 64, original_record_sha256="1" * 64,
                           selected_record_sha256="2" * 64, package_id=self.package_id,

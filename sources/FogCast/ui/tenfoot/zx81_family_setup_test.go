@@ -149,3 +149,17 @@ func TestInstalledSystemSetupStartsWithNeutralStatus(t *testing.T) {
 		t.Fatalf("system setup started with a core-specific status: %q", snap.Status)
 	}
 }
+
+func TestZX81SetupFamilyWithoutCatalogEntriesListsNoModelsByID(t *testing.T) {
+	a := NewApp(NewClient("http://host.invalid", http.DefaultClient), 1280, 720, 10)
+	t.Cleanup(a.Stop)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.openInstalledCoreSetupLocked("")
+	snap := a.coreLibrarySnapshotLocked()
+	for _, row := range snap.Rows {
+		if strings.HasPrefix(row.Kind, "variant:") {
+			t.Fatalf("family picker listed %q without a catalog entry", row.Kind)
+		}
+	}
+}

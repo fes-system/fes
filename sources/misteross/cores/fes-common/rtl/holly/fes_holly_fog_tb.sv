@@ -2,6 +2,8 @@ module fes_holly_fog_tb;
     logic clk = 0, reset = 1;
     always #5 clk <= !clk;
     logic [23:0] fog_rgb = 24'hf0_40_10;
+    logic [23:0] vertex_fog_rgb = 24'h16_9f_34;
+    logic [7:0] vertex_alpha;
     logic [15:0] fog_density = 16'h8000;
     logic [6:0] table_word;
     logic [1:0] table_wstrb = 0;
@@ -25,15 +27,18 @@ module fes_holly_fog_tb;
 
     task automatic fragment(input logic [31:0] z, input logic [1:0] selection,
                             input logic [31:0] color, input int coefficient);
+        logic [23:0] target;
+        target = selection == 1 ? vertex_fog_rgb : fog_rgb;
+        vertex_alpha = selection == 1 ? 8'(coefficient) : 8'h9b;
         depth = z;
         mode = selection;
         argb = color;
         metadata = 4'(sent);
         expected[sent] = color;
-        if (selection == 0) begin
+        if (selection == 0 || selection == 1) begin
             for (int i=0;i<3;i++)
                 expected[sent][i*8+:8] = 8'((int'(color[i*8+:8]) * (255-coefficient) +
-                                           int'(fog_rgb[i*8+:8]) * coefficient + 127) / 255);
+                                           int'(target[i*8+:8]) * coefficient + 127) / 255);
         end else if (selection == 3)
             expected[sent] = {8'(coefficient),fog_rgb};
         sent++;
@@ -64,6 +69,8 @@ module fes_holly_fog_tb;
         fragment(32'h0210_0000,3,COLOR,128); // Midpoint on a decreasing interval.
         fragment(32'hffff_ffff,0,COLOR,0);   // Largest table index and fraction.
         fragment(32'h0100_0000,1,COLOR,0);
+        fragment(32'h0100_0000,1,COLOR,115);
+        fragment(32'h0200_0000,1,COLOR,255);
         fragment(32'h0100_0000,2,COLOR,0);
         fragment(32'h0100_0000,0,32'h12_34_56_78,64);
         @(negedge clk); // Bubble after the color RAM pointer wraps.

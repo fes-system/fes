@@ -3,7 +3,7 @@ package input
 
 import (
 	"fmt"
-	"github.com/DeanoC/fes/platform/embedded/tamago/usb"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
 )
 
 // USBGamepadReports delivers gamepad reports under the selected USB owner.

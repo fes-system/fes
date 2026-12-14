@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/flightdiag"
-	"github.com/DeanoC/FogCast/internal/httpapi"
-	"github.com/DeanoC/FogCast/internal/kitlease"
+	"github.com/fes-system/fes/sources/software/internal/flightdiag"
+	"github.com/fes-system/fes/sources/software/internal/httpapi"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
 )
 
 const testFlightID = "de305d54-75b4-431b-adb2-eb6b9e546014"

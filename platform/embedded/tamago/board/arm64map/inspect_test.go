@@ -161,6 +161,32 @@ func TestLiveHeapDeviceAndDMAUseActualReadWriteTranslations(t *testing.T) {
 	}
 }
 
+func TestMapperEnsureAttributeBeforeMap(t *testing.T) {
+	m := tables()
+	mapper, err := NewMapper(m, 0x84000000, 256<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mapper.EnsureAttribute(); err != nil {
+		t.Fatal(err)
+	}
+	if m.cpu.MAIR != 0x44ff00 || m.sets != 1 {
+		t.Fatalf("EnsureAttribute MAIR=%#x sets=%d", m.cpu.MAIR, m.sets)
+	}
+	if err := mapper.EnsureAttribute(); err != nil {
+		t.Fatalf("idempotent EnsureAttribute failed: %v", err)
+	}
+	if m.sets != 1 {
+		t.Fatalf("EnsureAttribute re-applied MAIR (%d sets)", m.sets)
+	}
+	if _, err := mapper.Map(dmaRange().Base, dmaRange().Bytes); err != nil {
+		t.Fatalf("Map after EnsureAttribute failed: %v", err)
+	}
+	if m.sets != 1 {
+		t.Fatalf("Map reinitialized MAIR (%d sets)", m.sets)
+	}
+}
+
 func TestUnsupportedCPUStateRejectsBeforeAnyTableOrTargetAccess(t *testing.T) {
 	for _, change := range []func(*CPUState){
 		func(s *CPUState) { s.EL = 8 }, func(s *CPUState) { s.SCTLR &^= 1 }, func(s *CPUState) { s.SCTLR &^= 4 }, func(s *CPUState) { s.SCTLR |= 2 },

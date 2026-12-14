@@ -24,7 +24,7 @@ struct Operations final : De25MenuOperations {
  bool retirement_valid=false,retirement_missing=false;
  unsigned retirement_mutation=0,retirement_queries=0;
  std::uint32_t abi=3;
- int abi_calls=0,allocations=0,infos=0,polls=0,reaps=0,idles=0,closes=0,shares=0;
+ int abi_calls=0,allocations=0,infos=0,polls=0,reaps=0,grant_revokes=0,idles=0,closes=0,shares=0;
  int drain_waits=0,peer_waits=0,peers=0,ready_waits=0,pending_polls=0;
  bool allocated=false,grant_open=false,ready=true,wrong_build=false,wrong_generation=false;
  bool never_complete=false,reap_error=false,late_publish=false;
@@ -89,6 +89,17 @@ struct Operations final : De25MenuOperations {
   }
   return {};
  }
+ Error RevokeGrant(int fd,bool* done) override {
+  assert(fd==100&&grant_open);
+  ++grant_revokes;
+  if(reap_error)return {ErrorCode::io_failed,"uncertain kernel drain","menu"};
+  if(drain_waits){--drain_waits;*done=false;return {};}
+  state.displayed_sequence=state.accepted_sequence=state.pending_sequence=0;
+  state.state=0;state.pending_slot=~std::uint32_t(0);
+  state.hardware_status=FesDe25ScanoutStatusDrained|(ready?FesDe25ScanoutStatusDisplayReady:0);
+  *done=true;
+  return {};
+ }
  Error Reap(bool* done) override {
   ++reaps;if(reap_error)return {ErrorCode::io_failed,"uncertain kernel drain","menu"};
   if(drain_waits){--drain_waits;*done=false;return {};}
@@ -129,10 +140,11 @@ struct Operations final : De25MenuOperations {
 struct SessionControl final : MenuDisplay {
  Operations& operations;
  bool configured=false,enabled=false,quiesced=true,fail_quiesce=false,stale_retired_counter=false;
- unsigned enables=0,quiesces=0,submits=0;
+ unsigned enables=0,quiesces=0,submits=0,reads=0;
  std::function<void(MenuDisplayInfo*)> on_info;
  explicit SessionControl(Operations& o):operations(o) {}
  Error ReadInfo(std::uint64_t,MenuDisplayInfo* out) override {
+  ++reads;
   *out={};out->geometry={FesDe25ScanoutFrameWidth,FesDe25ScanoutFrameHeight,FesDe25ScanoutFrameStride,FesDe25ScanoutFrameBytes,FesDe25ScanoutSlotBytes};
   out->configured=configured;out->enabled=enabled;out->quiesced=quiesced;
   out->pending=operations.state.state&8;

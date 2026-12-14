@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // ReadC64DiskSet retains a small read-only disk set under one active SD lease.

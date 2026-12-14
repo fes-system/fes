@@ -12,7 +12,7 @@ import (
 	"runtime"
 	"sort"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
 )
 
 // ErrReplaced is returned when reading from an open file handle whose underlying

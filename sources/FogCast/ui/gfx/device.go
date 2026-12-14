@@ -96,25 +96,45 @@ type Device interface {
 }
 
 // Weight selects the embedded UI face. Wire value 0 is Regular so existing
-// FC2D DrawText streams stay Regular.
+// FC2D DrawText streams stay Regular. Pixel and Terminal are the hard-edged
+// pixel faces (see PixelGrid).
 type Weight uint8
 
 const (
-	WeightRegular Weight = 0
-	WeightBold    Weight = 1
+	WeightRegular  Weight = 0
+	WeightBold     Weight = 1
+	WeightPixel    Weight = 2
+	WeightTerminal Weight = 3
 )
 
-// NormalizeWeight maps unknown values to Regular. Bold is the only other face.
+// NormalizeWeight maps unknown values to Regular.
 func NormalizeWeight(w Weight) Weight {
-	if w == WeightBold {
-		return WeightBold
+	switch w {
+	case WeightBold, WeightPixel, WeightTerminal:
+		return w
 	}
 	return WeightRegular
 }
 
+// ParseWeight maps a face name (regular, bold, pixel, terminal) to its
+// Weight; ok is false for any other name.
+func ParseWeight(name string) (Weight, bool) {
+	for _, w := range []Weight{WeightRegular, WeightBold, WeightPixel, WeightTerminal} {
+		if w.String() == name {
+			return w, true
+		}
+	}
+	return WeightRegular, false
+}
+
 func (w Weight) String() string {
-	if NormalizeWeight(w) == WeightBold {
+	switch NormalizeWeight(w) {
+	case WeightBold:
 		return "bold"
+	case WeightPixel:
+		return "pixel"
+	case WeightTerminal:
+		return "terminal"
 	}
 	return "regular"
 }

@@ -100,7 +100,7 @@ class SimJobsTests(unittest.TestCase):
                     mock.patch.object(sim_jobs, "_wake_burst_host", side_effect=fake_wake) as wake_mock, \
                     mock.patch.object(sim_jobs, "resolve_pushed", return_value="a" * 40), \
                     mock.patch.object(sim_jobs, "local_host", return_value="powerboat"), \
-                    mock.patch.object(sim_jobs.subprocess, "check_output", return_value="https://github.com/DeanoC/fes\n"), \
+                    mock.patch.object(sim_jobs.subprocess, "check_output", return_value="https://github.com/fes-system/fes\n"), \
                     mock.patch.object(sim_jobs, "_dispatch", side_effect=lambda target, script="": FakeDispatch(0)) as launched, \
                     mock.patch.dict(os.environ, {sim_jobs.NOTIFY_ENV: f"cat > {sink}"}):
                 rc = sim_jobs.remote("auto", "HEAD", ["pcxt"], [], tier="smoke")
@@ -124,7 +124,7 @@ class SimJobsTests(unittest.TestCase):
             with mock.patch.object(sim_jobs, "probe", return_value=clean_boat), \
                     mock.patch.object(sim_jobs, "resolve_pushed", return_value="a" * 40), \
                     mock.patch.object(sim_jobs, "local_host", return_value="elsewhere"), \
-                    mock.patch.object(sim_jobs.subprocess, "check_output", return_value="https://github.com/DeanoC/fes\n"), \
+                    mock.patch.object(sim_jobs.subprocess, "check_output", return_value="https://github.com/fes-system/fes\n"), \
                     mock.patch.object(sim_jobs, "_dispatch", side_effect=lambda target, script="": FakeDispatch(2)), \
                     mock.patch.dict(os.environ, {sim_jobs.FALLBACK_NOTIFY_ENV: f"cat > {sink}"}):
                 os.environ.pop(sim_jobs.NOTIFY_ENV, None)
@@ -136,7 +136,7 @@ class SimJobsTests(unittest.TestCase):
             with mock.patch.object(sim_jobs, "probe", side_effect=lambda h, timeout=30: {"host": h, "error": "down"}), \
                     mock.patch.object(sim_jobs, "active_burst_hosts", return_value=()), \
                     mock.patch.object(sim_jobs, "resolve_pushed", return_value="a" * 40), \
-                    mock.patch.object(sim_jobs.subprocess, "check_output", return_value="https://github.com/DeanoC/fes\n"), \
+                    mock.patch.object(sim_jobs.subprocess, "check_output", return_value="https://github.com/fes-system/fes\n"), \
                     mock.patch.dict(os.environ, {sim_jobs.NOTIFY_ENV: f"cat > {sink}"}):
                 rc = sim_jobs.remote("auto", "HEAD", [], ["sim-fes-pong"])
             self.assertEqual(rc, 255)
@@ -149,7 +149,7 @@ class SimJobsTests(unittest.TestCase):
                     mock.patch.object(sim_jobs, "active_burst_hosts", return_value=()), \
                     mock.patch.object(sim_jobs, "REPROBE_SECONDS", 0), \
                     mock.patch.object(sim_jobs, "resolve_pushed", return_value="a" * 40), \
-                    mock.patch.object(sim_jobs.subprocess, "check_output", return_value="https://github.com/DeanoC/fes\n"), \
+                    mock.patch.object(sim_jobs.subprocess, "check_output", return_value="https://github.com/fes-system/fes\n"), \
                     mock.patch.dict(os.environ, {sim_jobs.NOTIFY_ENV: f"cat > {sink}"}):
                 rc = sim_jobs.remote("powerboat", "HEAD", [], ["sim-fes-pong"], cap_minutes=0.0001)
             self.assertEqual(rc, 124)
@@ -176,7 +176,7 @@ class SimJobsTests(unittest.TestCase):
             host="fes-gcp-burst",
             home="/home/u",
             targets=["sim-fes-pcxt-dos", "sim-fes-pc386"],
-            origin="https://github.com/DeanoC/fes",
+            origin="https://github.com/fes-system/fes",
             stamp="20261202T120000Z",
             jobs=2,
             inner_jobs=4,

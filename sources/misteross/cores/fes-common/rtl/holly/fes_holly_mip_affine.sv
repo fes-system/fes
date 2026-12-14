@@ -102,7 +102,9 @@ module fes_holly_mip_affine (
                 // Match Flycast's approximate D=1 texture LOD bias.
                 base_power <= $signed({7'b0,base_size,1'b1}) -
                               (bias == 4'd1 ? 11'sd30 : 11'sd26);
-                bias_squared <= bias*bias;
+                // Flycast uses one finer mip for D=3 than for neutral D=4.
+                // Halving the footprint multiplies its square by 1/4.
+                bias_squared <= bias == 4'd3 ? 8'd4 : bias*bias;
                 tag_q <= tag;
             end
             DOT: begin

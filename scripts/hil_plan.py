@@ -31,6 +31,7 @@ def _import_rules():
 _rules = _import_rules()
 _scripts = _rules.load_sibling('hil_plan_scripts', __package__)
 _go = _rules.load_sibling('hil_plan_go', __package__)
+_kit_types = _rules.load_sibling('kit_types', __package__)
 
 RULES = _rules.RULES
 SHARED_CONSUMERS = _rules.SHARED_CONSUMERS
@@ -122,24 +123,32 @@ def plan(paths, texts=None, go_inventories=None, go_graph_changes=None, inventor
         decision = 'NO_DEPLOY_CHANGE'
     result = {'rows': rows, 'class': worst, 'components': components,
               'decision': decision}
-    # Each deploying row picks its own kit family, and a mixed plan keeps
-    # both: a DE25 path, or a component on a DE25 core, runs on Kit D25; any
-    # other component runs on Kits A/B.
-    targets = set()
+    # Each deploying row picks a kit type. DE25 is a de25 path, a de25 core,
+    # the DE25 Linux image, or bare-metal TamaGo. Anything else is DE10.
+    # A row that names both families (shared RTL with DE10 and DE25 consumers)
+    # keeps both. kit_targets also lists the historical individual names
+    # (A, B, D25) so readers that match those strings still see them.
+    def de25_component(component):
+        return (component == 'tamago' or component == 'de25-nano-linux'
+                or component.startswith('core:de25-'))
+
+    types = set()
     for row in rows:
         if row['class'] == 'none':
             continue
-        if 'de25' in row['path'].lower():
-            targets.add('D25')
-            continue
         row_components = [component for component in (row['component'], *row.get('consumers', ()))
                           if component] if row['class'] == 'overlay' else []
-        if any(component.startswith('core:de25-') for component in row_components):
-            targets.add('D25')
-        if not row_components or any(not component.startswith('core:de25-') for component in row_components):
-            targets.add('A')
-            targets.add('B')
-    result['kit_targets'] = sorted(targets)
+        if 'de25' in row['path'].lower():
+            types.add('DE25')
+            continue
+        de25_components = [component for component in row_components if de25_component(component)]
+        other = [component for component in row_components if not de25_component(component)]
+        if de25_components:
+            types.add('DE25')
+        if not row_components or other:
+            types.add('DE10')
+    result['kit_types'] = sorted(types)
+    result['kit_targets'] = _kit_types.target_names(types)
     relevant = [row for row in rows if go_input(row) and
                 row['path'] not in EMBEDDED_ONLY_GO_INPUTS]
     if relevant or commands or inventory_errors:
@@ -267,6 +276,8 @@ def show(plan_data, as_json=False):
               f"targets={','.join(command['targets'])}")
     for path in plan_data.get('go_graph_unverified', []):
         print('VERIFY GO GRAPH: ' + path)
+    if plan_data.get('kit_types'):
+        print('KITS: ' + ' '.join(plan_data['kit_types']))
     print('DECISION: ' + plan_data['decision'])
 
 

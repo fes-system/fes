@@ -68,6 +68,20 @@ module fes_holly_mip_affine_tb;
         submit(4);
         expect_result(4,2);
 
+        // At D=3 the same nearest-level transition is one level finer.
+        // Straddle the boundary and then verify the next level.
+        bias = 3;
+        ddx = {28'sd0,-28'sd45,28'sd45};
+        submit(5);
+        expect_result(5,0);
+        ddx = {28'sd0,-28'sd46,28'sd46};
+        submit(6);
+        expect_result(6,1);
+        ddx = {28'sd0,-28'sd92,28'sd92};
+        submit(7);
+        expect_result(7,2);
+
+        bias = 4;
         ddx = 0;
         ddy = {28'sd0,-28'sd128,28'sd128};
         u = 0;

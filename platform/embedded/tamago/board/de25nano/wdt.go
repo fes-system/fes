@@ -7,7 +7,7 @@ package de25nano
 import (
 	"fmt"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/wdt"
+	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
 )
 
 // Agilex 5 HPS DesignWare APB Watchdog MMIO base addresses (socfpga_agilex5.dtsi).

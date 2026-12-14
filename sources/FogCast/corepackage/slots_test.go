@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 // apple2Fixture builds a synthetic fes.computer 1.0 shell with the optional

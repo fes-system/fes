@@ -17,12 +17,12 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/fogcast"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/fogcast"
 
-	"github.com/DeanoC/FogCast/internal/version"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/version"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const usageText = "usage: fogcast [--config path] [--api origin] [--json] {scan|games|search <text>|launch <game-id>|favorite <game-id>|unfavorite <game-id>|recents|media-scan|facets-sync|health|status|stop|recording start|recording status [<capture-id>]|recording stop <capture-id>|change-tape <media-id-or-.p-path>|eject-tape|change-disk <media-id-or-.dsk/.do/.d64/.st/.img/.ima/.trd/.scl-path>|eject-disk|save-disk|mouse <dx> <dy> <buttons>|insert-library-disk <game-id> <base-media-id>|insert-floppy <A|B> <game-id> <base-media-id> [write-protected]|eject-floppy <A|B>|change-cassette <media-id-or-.tzx/.tap/.pzx/.csw-path>|eject-cassette|core-inspect <path>|core-load <path>|core-media <path>|core-install <path>|core-media-install <path>|core-hard-disk-install <path>|core-disk-geometry <game-id> <expected-package-id> <expected-media-id> <cylinders/heads/sectors|infer>|core-media-capabilities <package-id>|core-media-select <game-id> <expected-package-id> <expected-media-id-or-none> <media-id-or-none> [blob|disk|cassette|hard-disk|floppy]|core-disk-set <game-id> <expected-package-id> <disk-1-media-id> <expected-more-media-ids-or-none> <media-id=name,...-or-none>|video-parts|video-part-install <direct|scanlines> <path>|video-profile [direct|scanlines]|core-video <game-id>|core-list|core-check <package-id>|core-entry <title> <package-id> [<role> <media-id>] [firmware]|core-select <game-id> <expected-package-id> <package-id>|core-remove <game-id>|core-settings <game-id>|core-settings-set <game-id> <expected-package-id> <expected-revision> <speed>|core-progress <game-id>|create-blank-st-disk <name> [<tracks> <heads> <sectors>] [bind <game-id> <expected-package-id> <expected-media-id-or-none>]|shelf <core-id>|shelf-new <core-id> <title> <package-id> [<tracks> <heads> <sectors>|blank|freedos]|shelf-copy <core-id> <game-id> <title>|shelf-revert <core-id> <game-id> <kept-revision>|shelf-rename <core-id> <game-id> <kept-revision-or-none> <title>|shelf-delete <core-id> <game-id> <kept-revision-or-none>}\n       fogcast --version [--json]\n"

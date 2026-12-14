@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/DeanoC/mister-packages/internal/bitfield"
+	"github.com/fes-system/fes/sources/contracts/internal/bitfield"
 )
 
 func (r *Resolved) Symbols() ([]Symbol, error) {

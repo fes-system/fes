@@ -10,7 +10,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
 )
 
 // FSStats reports FAT32 volume geometry, free/used cluster accounting, dirty

@@ -102,7 +102,6 @@ SpanResult run(const std::vector<uint8_t>& exe, bool paired) {
     for (unsigned i=0;i<10000 && m.rtl.guest_eip!=end && !m.rtl.stopped;++i) m.step();
     check(m.rtl.guest_eip==end && m.rtl.flat_active && !m.rtl.fp_busy,"incorrect 16-pixel branch or pending arithmetic");
     check_state(m,final_gpr,0x3283);
-    check(m.mem==expected,"16-pixel writes, pixels or guards differ from Pentium");
     uint64_t stream=0xcbf29ce484222325ULL;
     for (auto pc:m.record.retired) for (int i=0;i<4;++i)
         stream=(stream ^ uint8_t(pc>>(8*i))) * 0x100000001b3ULL;
@@ -110,6 +109,8 @@ SpanResult run(const std::vector<uint8_t>& exe, bool paired) {
           "16-pixel retirement sequence differs from Pentium");
     SpanResult result{m.tick-start,unsigned(m.record.retired.size()),m.pairs-previous_pairs,m.integer_during_fp};
     m.measuring=false;
+    m.settle_store();
+    check(m.mem==expected,"16-pixel writes, pixels or guards differ from Pentium");
     m.run();
     check((m.word(result_environment+8)&0xffff)==0x00ff,"16-pixel x87 tags differ from Pentium");
     for (unsigned i=0;i<4;++i) {

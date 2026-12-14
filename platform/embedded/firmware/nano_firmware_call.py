@@ -6,6 +6,7 @@ from pathlib import Path
 HERE=Path(__file__).resolve().parent
 PSCI='lib/psci/psci_main.c'
 PSCI_SHA='6fb15f8a4f45a92401845437121e7798502c16f21d74cf64213b57884c2af56e'
+PSCI_WORKER_SHA='88af33a91cf5e6523381f9bc413b21f455e9657c7f50830d761e06251b177fe4'
 FWCALL='arch/arm/cpu/armv8/fwcall.c'
 FWCALL_SHA='cff4269b09f794b4ea4d486c32c4d5f23da2d87c1a7e114ea51177b5fe029408'
 INCLUDE='plat/intel/soc/common/include'
@@ -97,8 +98,10 @@ def fwcall_source(text):
     return text[:start]+body+text[end:]
 
 
-def psci_source(text):
-    if hashlib.sha256(text.encode()).hexdigest()!=PSCI_SHA:
+def psci_source(text, expected_sha=None):
+    if expected_sha is None:
+        expected_sha = PSCI_SHA
+    if hashlib.sha256(text.encode()).hexdigest()!=expected_sha:
         raise ValueError('unreviewed selected PSCI affinity source')
     start=text.index('int psci_affinity_info(');end=text.index('\n}\n',start)+3
     original=text[start:end];body=original
@@ -131,9 +134,10 @@ def assembly():
     return '\n'.join(lines)+'\n'
 
 
-def install(source):
+def install(source, worker_cpus=False):
     psci=source/PSCI;entry=source/'bl31/aarch64/bl31_entrypoint.S'
-    text=psci_source(psci.read_text());body=entry.read_text()+'\n'+assembly()
+    expected_sha=PSCI_WORKER_SHA if worker_cpus else PSCI_SHA
+    text=psci_source(psci.read_text(), expected_sha=expected_sha);body=entry.read_text()+'\n'+assembly()
     psci.write_text(text);entry.write_text(body)
     (source/INCLUDE/'nano_firmware_call.h').write_text(header())
     return [PSCI,'bl31/aarch64/bl31_entrypoint.S',INCLUDE+'/nano_firmware_call.h']

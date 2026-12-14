@@ -480,7 +480,7 @@ class RecordTests(unittest.TestCase):
             producer.create_build_record(ROOT, "x", "0" * 40, {}, execution={"toolchain": "oss"})
 
     def test_manifest_matches_the_oss_interfaces_without_the_socket(self) -> None:
-        record = json.dumps({"repository": "https://github.com/DeanoC/fes", "revision": "0" * 40,
+        record = json.dumps({"repository": "https://github.com/fes-system/fes", "revision": "0" * 40,
                              "recipe_sha256": "0" * 64, "tools": {"quartus": "q"},
                              "parameters": {"core_id": "fes.zx80", "model": "zx80"}}).encode()
         payload = ROOT / producer.ROM_LINK

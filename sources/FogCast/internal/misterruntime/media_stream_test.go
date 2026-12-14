@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/misterruntime"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/misterruntime"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type streamControl struct {

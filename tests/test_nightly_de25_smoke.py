@@ -14,6 +14,16 @@ ADAPTER = Path(__file__).resolve().parents[1] / "scripts/powerboat/nightly-de25-
 
 class NightlyDe25SmokeTest(unittest.TestCase):
     def test_records_claim_software_and_runs_checker_on_required_frames(self):
+        for kit in ("D25", "CBL"):
+            with self.subTest(kit=kit):
+                self.check_kit(kit)
+
+    def test_refuses_a_kit_that_is_not_de25(self):
+        with (patch.dict(os.environ, dict(C_KIT="B", C_OUT="/nonexistent"), clear=True),
+              self.assertRaisesRegex(SystemExit, "C_KIT=D25 or CBL")):
+            runpy.run_path(str(ADAPTER))
+
+    def check_kit(self, kit):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             out = root / "out"
@@ -31,14 +41,14 @@ class NightlyDe25SmokeTest(unittest.TestCase):
             package.write_bytes(b"sealed MENU")
             digest = hashlib.sha256(package.read_bytes()).hexdigest()
             result = out / "menu-result.json"
-            smoke = dict(verdict="PASS", kit="D25", head="b" * 40, core_id="fes.menu",
+            smoke = dict(verdict="PASS", kit=kit, head="b" * 40, core_id="fes.menu",
                          package_id=package.stem, package=str(package))
             result.write_text(json.dumps(smoke))
 
             def fake_run(argv, **kwargs):
                 invocations.append((argv, kwargs))
                 if argv[0] == Path(root) / "lander-hilq/kits/kssh":
-                    self.assertEqual(argv[1], "D25")
+                    self.assertEqual(argv[1], kit)
                     self.assertIn("active-$name", argv[2])
                     return subprocess.CompletedProcess(argv, 0, b"running-software\n", b"")
                 self.assertEqual(Path(argv[1]), checker)
@@ -48,7 +58,7 @@ class NightlyDe25SmokeTest(unittest.TestCase):
                 Path(argv[3]).write_text('{"verdict":"PASS"}\n')
                 return subprocess.CompletedProcess(argv, 0)
 
-            env = dict(C_KIT="D25", C_OUT=str(out), FES_NIGHTLY_CORE="fes.menu",
+            env = dict(C_KIT=kit, C_OUT=str(out), FES_NIGHTLY_CORE="fes.menu",
                        C_HEAD=smoke["head"], C_PKG=str(package), C_PKG_SHA256=digest,
                        FES_NIGHTLY_CHECKER=str(checker))
             with (patch.dict(os.environ, env, clear=True),

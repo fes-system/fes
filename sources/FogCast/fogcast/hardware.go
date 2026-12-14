@@ -4,11 +4,10 @@ import (
 	"context"
 	"os"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/internal/zx81family"
-	"github.com/DeanoC/FogCast/internal/zx81tapes"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/zx81tapes"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // HardwareMachine is a saved library setup. Ready describes local package,
@@ -85,10 +84,17 @@ func (s *Service) Hardware(ctx context.Context) ([]HardwareMachine, error) {
 		return nil, expansionError(err)
 	}
 	result := make([]HardwareMachine, 0)
+	cassetteMachines := map[string]bool{}
 	for _, entry := range entries {
-		// ZX81, ZX80 and the Timex models share this rear connector. Other
+		// The machines with a ZX81 cassette unit (ZX81, ZX80 and the Timex
+		// models) share this rear connector, whatever their core id. Other
 		// families use their own admitted topology when added to this projection.
-		if !zx81family.Known(entry.CoreID) {
+		cassette, seen := cassetteMachines[entry.PackageID]
+		if !seen {
+			cassette = s.declaresZX81Cassette(ctx, entry.PackageID)
+			cassetteMachines[entry.PackageID] = cassette
+		}
+		if !cassette {
 			continue
 		}
 		machine := HardwareMachine{
@@ -167,8 +173,11 @@ func (s *Service) Hardware(ctx context.Context) ([]HardwareMachine, error) {
 	return result, nil
 }
 
-// zx81SessionDisplayCandidates returns installed packages for the same ZX81
-// target that can open the running media selector. The caller checks firmware
+// zx81SessionDisplayCandidates returns installed packages of the same core,
+// for the same target, that can open the running media selector: they declare
+// the ZX81 rear socket, the session display and a ZX81 tape unit, and take the
+// same machine ROM. No core id is named; the entry's own core id must match
+// because a saved entry only selects packages of its core. The caller checks firmware
 // and selected media for each candidate in order, continuing after rejection.
 func zx81SessionDisplayCandidates(packages []corepackage.Inspection, selected string, current corepackage.Descriptor) []corepackage.Inspection {
 	// Static bases contain sealed firmware and bind their own frozen PR roots;
@@ -178,7 +187,7 @@ func zx81SessionDisplayCandidates(packages []corepackage.Inspection, selected st
 	}
 	var candidates []corepackage.Inspection
 	for _, candidate := range packages { // CorePackageStore.List is sorted by package ID.
-		if candidate.PackageID == selected || candidate.Descriptor.Core.ID != "fes.zx81" || candidate.Descriptor.Target != current.Target ||
+		if candidate.PackageID == selected || candidate.Descriptor.Core.ID != current.Core.ID || candidate.Descriptor.Target != current.Target ||
 			!zx81SessionDisplayDescriptor(candidate.Descriptor, nil) || !sameZX81MachineROM(current.ROM, candidate.Descriptor.ROM) {
 			continue
 		}
@@ -196,7 +205,7 @@ func sameZX81MachineROM(current, candidate *corepackage.ROM) bool {
 }
 
 func zx81SessionDisplayDescriptor(descriptor corepackage.Descriptor, activeInterfaces []protocol.RuntimeInterface) bool {
-	if descriptor.Core.ID != "fes.zx81" || !corepackage.RearExpansionSocket(descriptor) {
+	if !corepackage.RearExpansionSocket(descriptor) {
 		return false
 	}
 	interfaceAvailable := func(id string) bool {
@@ -300,4 +309,28 @@ func hardwareTapeName(entry catalog.CoreEntry) string {
 		return entry.MediaName
 	}
 	return "Imported cassette " + id[:8]
+}
+
+// declaresZX81Cassette reports whether an installed package is a ZX81-family
+// machine: it declares the ZX81 cassette unit or the rear expansion socket.
+// A package that cannot be read is not listed: it has no declared machine to
+// show.
+func (s *Service) declaresZX81Cassette(ctx context.Context, packageID string) bool {
+	if s.installedCoreRequest(packageID) != nil {
+		return false
+	}
+	inspection, err := s.corePackages.Inspect(ctx, packageID)
+	if err != nil {
+		return false
+	}
+	if corepackage.RearExpansionSocket(inspection.Descriptor) {
+		return true
+	}
+	tape := protocol.Zx81TapeInterface()
+	for _, contract := range inspection.Descriptor.Interfaces {
+		if contract.ID == tape.ID && contract.Major == int64(tape.Major) {
+			return true
+		}
+	}
+	return false
 }

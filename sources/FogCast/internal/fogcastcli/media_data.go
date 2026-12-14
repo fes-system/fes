@@ -6,8 +6,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func diskDataThroughHostAPI(ctx context.Context, origin, gameID, baseID string) commandResult {

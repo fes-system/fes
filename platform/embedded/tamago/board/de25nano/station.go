@@ -6,7 +6,7 @@ import (
 	"errors"
 	"net"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/mdns"
+	"github.com/fes-system/fes/platform/embedded/tamago/mdns"
 )
 
 // pairedStation derives a stable local unicast address from the provisioned

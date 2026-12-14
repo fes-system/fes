@@ -79,12 +79,13 @@ class ParentWorkflowTests(unittest.TestCase):
         self.assertIn('the strictest SDRAM mask delay (2)', readme)
         self.assertIn('each runs at DQM delay 2', readme)
 
-    def test_pc386_image_simulations_install_mtools_on_their_runner(self):
+    def test_pc_image_simulations_install_mtools_on_their_runner(self):
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/check.yml').read_text()
-        step = workflow.split('      - name: Install PC/XT and PC386 image tools\n', 1)[1].split(
+        step = workflow.split('      - name: Install PC image tools\n', 1)[1].split(
             '      - name: Simulate selected core scenarios\n', 1)[0]
         condition = ' '.join(step.split('if: >-', 1)[1].split('run:', 1)[0].split())
-        self.assertEqual(condition, "matrix.target == 'sim-fes-pcxt-dos' || matrix.target == 'sim-fes-pc386-fesenv' "
+        self.assertEqual(condition, "matrix.target == 'sim-fes-pcxt-dos' || matrix.target == 'sim-fes-pc286-native' "
+                                    "|| matrix.target == 'sim-fes-pc386-fesenv' "
                                     "|| matrix.target == 'sim-fes-pc386-mem' "
                                     "|| matrix.target == 'sim-fes-pc386-a20' || matrix.target == 'sim-fes-pc386-c2xx' "
                                     "|| matrix.target == 'sim-fes-pc386-wait' || matrix.target == 'sim-fes-pc386-scroll' "
@@ -114,9 +115,13 @@ class ParentWorkflowTests(unittest.TestCase):
             '      - name: Run selected parent partition\n', 1)[0]
         self.assertIn("if: matrix.partition == 'software'", step)
         self.assertIn('timeout --signal=TERM --kill-after=30s 600s', step)
-        self.assertIn('install --no-install-recommends -y mtools verilator', step)
+        self.assertIn('install --no-install-recommends -y mtools', step)
+        self.assertNotIn('install --no-install-recommends -y mtools verilator', parent)
+        self.assertIn('actions/cache@', step)
+        self.assertIn("hashFiles('scripts/ci_verilator.sh')", step)
+        self.assertIn('bash scripts/ci_verilator.sh "$RUNNER_TEMP/fes-verilator" "$RUNNER_TEMP/fes-verilator-build"', step)
         self.assertIn('mformat -V', step)
-        self.assertIn('verilator --version', step)
+        self.assertIn('verilator" --version', step)
 
     def test_pcxt_com_nightly_is_main_only_and_reports_failure(self):
         repository = Path(__file__).resolve().parents[1]
@@ -125,7 +130,8 @@ class ParentWorkflowTests(unittest.TestCase):
         report = nightly.split('  report:\n', 1)[1]
         self.assertEqual(workflow_events(repository / '.github/workflows/nightly.yml'),
                          {'schedule', 'workflow_dispatch'})
-        for condition in ("github.repository == 'DeanoC/fes'", "github.ref == 'refs/heads/main'",
+        for condition in ("vars.FES_LOCAL_RUNNERS == 'true'", "github.repository == 'fes-system/fes'",
+                          "github.ref == 'refs/heads/main'",
                           "github.event_name == 'schedule'", "github.event_name == 'workflow_dispatch'"):
             self.assertIn(condition, job)
         self.assertIn('environment: pcxt-nightly-main', job)
@@ -140,23 +146,31 @@ class ParentWorkflowTests(unittest.TestCase):
         self.assertNotIn('sudo ', job)
         self.assertIn('needs: [regression, pcxt-com, qualification]', report)
         self.assertIn("needs.regression.result == 'failure' || needs.pcxt-com.result == 'failure'", report)
+        # Labels are not set up on fes-system/fes; filing must not depend on one it lacks.
+        self.assertNotIn('lane:lander', report)
         for tier in ('smoke', 'full'):
             self.assertNotIn('sim-fes-pcxt-com',
                              [row['target'] for row in simulation_matrix(['pcxt'], tier)['include']])
 
-    def test_qualification_requires_combined_simulations_and_frozen_main(self):
+    def test_qualification_requires_per_family_simulations_and_frozen_main(self):
         root = Path(__file__).resolve().parents[1] / '.github/workflows'
         nightly = (root / 'nightly.yml').read_text()
         job = nightly.split('  qualification:\n', 1)[1].split('  report:\n', 1)[0]
-        for text in ("github.ref == 'refs/heads/main'", "needs.regression.outputs.simulated_sha == github.sha",
-                     "needs.pcxt-com.result == 'success'", "ref: ${{ github.sha }}",
+        for text in ("vars.FES_LOCAL_RUNNERS == 'true'",
+                     "github.ref == 'refs/heads/main'", "needs.regression.outputs.producers_sha == github.sha",
+                     "ref: ${{ github.sha }}", 'actions: read', 'python3 -m scripts.nightly_simulations',
                      "environment: pcxt-nightly-main", 'cancel-in-progress: false', '--sha "$GITHUB_SHA"'):
             self.assertIn(text, job)
-        self.assertLess(job.index('run: rm -rf -- qualification'), job.index('path: qualification'))
+        # A failing family or PC/XT COM holds back only the cells that need it.
+        self.assertNotIn("needs.pcxt-com.result == 'success'", job)
+        # Sealed outputs are read-only, so the stale tree is made writable before removal.
+        self.assertLess(job.index('chmod -R u+w -- qualification'), job.index('rm -rf -- qualification'))
+        self.assertLess(job.index('rm -rf -- qualification'), job.index('path: qualification'))
         workflow = (root / 'check.yml').read_text()
-        for text in ("needs.plan.outputs.sim_tier == 'full'", "needs.fpga-simulation.result == 'success'",
-                     "needs.fpga-producer.result == 'success'"):
-            self.assertIn(text, workflow)
+        output = workflow.split('      producers_sha: ${{ needs.plan', 1)[1].split('\n', 1)[0]
+        for text in ("needs.plan.outputs.sim_tier == 'full'", "needs.fpga-producer.result == 'success'"):
+            self.assertIn(text, output)
+        self.assertNotIn('fpga-simulation', output)
 
     def test_pcxt_com_preflight_and_cleanup_are_scoped(self):
         nightly = (Path(__file__).resolve().parents[1] / '.github/workflows/nightly.yml').read_text()

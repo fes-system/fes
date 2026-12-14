@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /* Private helpers, included only by the permanent owner's implementation. */
 #define STATIC_PROFILE "fes,de25-linux-static-expansion"
+#define PERSISTENT_SHELL_PROFILE "fes,de25-linux-hdmi-pr-shell"
 #define STATIC_SLOT "fes-expansion"
 
 static void owner_clear_static(struct fes_de25_owner *owner)
@@ -9,6 +10,7 @@ static void owner_clear_static(struct fes_de25_owner *owner)
 	owner->static_slot = NULL;
 	owner->static_started = false;
 	owner->static_pending = false;
+	owner->persistent_shell = false;
 }
 
 static int owner_arm_guard(struct fes_de25_owner *owner)
@@ -42,17 +44,27 @@ static int owner_arm_guard(struct fes_de25_owner *owner)
 	return ret;
 }
 
-static bool static_profile(struct device_node *overlay)
+static bool static_overlay_has_profile(struct device_node *overlay, const char *compat)
 {
 	struct device_node *profile;
 
 	if (!overlay)
 		return false;
-	profile = of_get_compatible_child(overlay, STATIC_PROFILE);
+	profile = of_get_compatible_child(overlay, compat);
 	if (!profile)
 		return false;
 	of_node_put(profile);
 	return true;
+}
+
+static bool static_profile(struct device_node *overlay)
+{
+	return static_overlay_has_profile(overlay, STATIC_PROFILE);
+}
+
+static bool persistent_shell_profile(struct device_node *overlay)
+{
+	return static_overlay_has_profile(overlay, PERSISTENT_SHELL_PROFILE);
 }
 
 static bool static_properties(struct device_node *node, const char *first, const char *second)
@@ -78,7 +90,7 @@ static bool static_properties(struct device_node *node, const char *first, const
 	return true;
 }
 
-static bool static_base_valid(struct device_node *overlay)
+static bool static_base_shape_valid(struct device_node *overlay, const char *compat)
 {
 	struct device_node *slot, *profile;
 	const char *firmware;
@@ -89,7 +101,7 @@ static bool static_base_valid(struct device_node *overlay)
 	    of_property_read_string(overlay, "firmware-name", &firmware) || !*firmware ||
 	    of_get_child_count(overlay) != 2)
 		return false;
-	profile = of_get_compatible_child(overlay, STATIC_PROFILE);
+	profile = of_get_compatible_child(overlay, compat);
 	if (!profile)
 		return false;
 	valid = static_properties(profile, "compatible", NULL) &&
@@ -105,6 +117,16 @@ static bool static_base_valid(struct device_node *overlay)
 		!of_get_child_count(slot) && static_properties(slot, "compatible", NULL);
 	of_node_put(slot);
 	return valid;
+}
+
+static bool static_base_valid(struct device_node *overlay)
+{
+	return static_base_shape_valid(overlay, STATIC_PROFILE);
+}
+
+static bool persistent_base_valid(struct device_node *overlay)
+{
+	return static_base_shape_valid(overlay, PERSISTENT_SHELL_PROFILE);
 }
 
 static bool static_persona_valid(struct device_node *overlay)
@@ -148,6 +170,41 @@ static int owner_static_notify(struct fes_de25_owner *owner,
 		owner->static_pending = false;
 		owner->ready = false;
 		owner_retire_guard(owner);
+		break;
+	}
+	return 0;
+}
+
+/* Persistent HDMI+PR shell child overlay lifecycle: keeps owner->ready and
+ * owner->guard armed across PR hot-swaps even while static HDMI scanout
+ * (owner->leased) is open, while still vetoing PR swap if a core's DDR
+ * window lease (owner->window_leased) is active.
+ */
+static int owner_persistent_shell_notify(struct fes_de25_owner *owner,
+		unsigned long action, struct of_overlay_notify_data *nd)
+{
+	switch (action) {
+	case OF_OVERLAY_PRE_APPLY:
+		if (!owner->persistent_shell || !owner->ready || !owner->guard)
+			return -EIO;
+		if (owner->window_leased || owner->static_pending)
+			return -EBUSY;
+		if (!static_persona_valid(nd->overlay))
+			return -EINVAL;
+		owner->static_pending = true;
+		break;
+	case OF_OVERLAY_POST_APPLY:
+		if (!owner->persistent_shell || !owner->static_pending || !owner->ready || !owner->guard)
+			return -EIO;
+		owner->static_pending = false;
+		break;
+	case OF_OVERLAY_PRE_REMOVE:
+		if (owner->window_leased)
+			return -EBUSY;
+		owner->static_pending = true;
+		break;
+	case OF_OVERLAY_POST_REMOVE:
+		owner->static_pending = false;
 		break;
 	}
 	return 0;

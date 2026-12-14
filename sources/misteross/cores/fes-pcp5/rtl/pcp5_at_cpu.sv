@@ -11,7 +11,8 @@ module pcp5_at_cpu #(
     parameter bit FETCH_PIPELINE = 0
 `endif
 ) (
-    input logic clk, reset, cpu_reset, hold, pair_enable, a20m, intr,
+    // flush: write the data cache's modified lines back before a warm reset.
+    input logic clk, reset, cpu_reset, hold, flush, pair_enable, a20m, intr,
     output logic idle, inta_req, x87_irq13,
     input logic inta_ack,
     input logic [7:0] inta_vector,
@@ -36,6 +37,7 @@ module pcp5_at_cpu #(
     output logic [27:0] av_address,
     output logic av_read, av_write,
     output logic [15:0] av_be,
+    output logic [7:0] av_burst,            // beats of this read; one for a write
     output logic [127:0] av_wdata,
     input logic av_wait, av_rvalid,
     input logic [127:0] av_rdata,
@@ -47,23 +49,37 @@ module pcp5_at_cpu #(
 );
     logic [127:0] bytes;
     logic [4:0] count, fetch_required;
+    logic fetch_target_valid;
+    logic [7:0] fetch_target;
 `ifdef PCP5_HIGH_CLOCK
     logic [4:0] scalar_fetch_low;
     logic [71:0] scalar_meta_bytes;
 `endif
-    logic [55:0] insn_tail;
+    logic [247:0] insn_window;
     logic [5:0] insn_extent;
     logic insn_any, insn_full, insn_locked;
     logic [4:0] insn_held_count;
-    logic fetch_mmio, fetch_page_fault, cpu_fault, cpu_valid, cpu_write, cpu_write_intent, cpu_ready, exec_stopped;
+    logic insn_arriving_head, insn_arriving_ahead;
+    logic [127:0] insn_arriving_line;
+    logic fetch_mmio, fetch_page_fault, cpu_fault, cpu_valid, cpu_write, cpu_write_intent, cpu_ready, cpu_late_ready, exec_stopped;
     logic fetch_class_ready, fetch_executable;
-    logic [31:0] cpu_addr, cpu_rdata, cpu_wdata;
+    logic [31:0] cpu_addr, cpu_rdata, cpu_late_rdata, cpu_wdata;
     logic [31:0] cr3, cr4, fault_linear, fetch_base;
     logic [6:0] cpu_span;
     logic [3:0] cpu_be, fault_code;
     logic [1:0] exec_reason;
     logic cpu_user, tlb_flush;
     logic boundary, cpu_inflight, protected_irq_enable, access_wait, irq_shadow, interrupt_stop, inta_pending;
+    logic cpu_fetch_hold, speculative;
+    logic cpu_announce, cpu_announce_write, cpu_announce_write_intent, cpu_announce_void;
+    logic [31:0] cpu_announce_addr;
+    logic [3:0] cpu_announce_be, cpu_announce_second;
+    logic cpu_announce_pair, cpu_pair_done;
+    logic [31:0] cpu_second_rdata, cpu_second_wdata;
+    // pc and eip report the oldest instruction not yet retired. Fetch runs
+    // ahead of it while a packet occupies integer execute.
+    logic [31:0] fetch_pc, fetch_eip;
+    assign pc = speculative ? fetch_base + eip : fetch_pc;
     // Capture a level at a free architectural boundary. Once acknowledged by
     // the PIC the level may drop before the motherboard returns its vector.
     wire irq_eligible = !hold && !reset && !cpu_reset && !interrupt_stop &&
@@ -88,7 +104,8 @@ module pcp5_at_cpu #(
             access_wait <= (io_valid && !io_ready) || (cpu_valid && !cpu_ready);
         end
     end
-    assign stopped = fetch_mmio || unhandled_fetch_fault || protected_irq || interrupt_stop || exec_stopped;
+    assign stopped = ((fetch_mmio || unhandled_fetch_fault) && !speculative) ||
+                     protected_irq || interrupt_stop || exec_stopped;
     // A registered CPU fault retains its reason if an interrupt arrives on
     // the edge immediately after the fault. Keep live decode out of IRQ admission.
     assign stop_reason = fetch_mmio ? 2'd1 : unhandled_fetch_fault ? 2'd2 : exec_stopped ? exec_reason :
@@ -97,22 +114,34 @@ module pcp5_at_cpu #(
     // At a page/context transition, an older packet cannot provide
     // permission for the new head. The existing claim bypass still lets a
     // bus operand already accepted by the machine finish.
-    // Executable fetch is already classified and not MMIO. For the staged
-    // front, check IRQ eligibility in parallel with that fetch check. PIC
-    // acknowledgement still uses the fully qualified architectural boundary.
-    wire front_irq = FETCH_PIPELINE ? irq_eligible : irq_boundary;
-    wire front_block = interrupt_stop || front_irq || inta_pending ||
+    // Block decode for an eligible request in parallel with the fetch
+    // check, not after it: a head fetched from MMIO stops the CPU anyway,
+    // so whether its decode is blocked changes nothing. PIC acknowledgement
+    // still uses the fully qualified architectural boundary.
+    wire front_irq = irq_eligible;
+    // A boundary exists only once integer execute is empty. Stop decode for
+    // an enabled request so a continuous packet stream still presents one.
+    wire irq_drain = flat_active && intr && eflags[9] && !irq_shadow && !hold;
+    logic code_store_hazard;
+    wire front_block = interrupt_stop || front_irq || irq_drain || inta_pending || code_store_hazard ||
                        (FETCH_PIPELINE && !fetch_executable);
     pcp5_system_exec engine (
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
-        .clk,.reset(reset || cpu_reset),.pair_enable(pair_enable && !a20m),.fetch_addr(pc),.eip,.fetch_base,.insn_bytes(bytes),
-        .insn_count(count),.insn_tail,.insn_extent,.insn_any,.insn_full,.insn_locked,.insn_held_count,
+        .clk,.reset(reset || cpu_reset),.pair_enable(pair_enable && !a20m),.fetch_addr(fetch_pc),.eip(fetch_eip),.commit_eip(eip),.fetch_base,.insn_bytes(bytes),
+        .insn_count(count),.insn_window,.insn_extent,.insn_any,.insn_full,.insn_locked,.insn_held_count,
+        .insn_arriving_head,.insn_arriving_ahead,.insn_arriving_line,
         .front_block,.fetch_invalidate,.mem_valid(cpu_valid),.mem_write(cpu_write),.mem_lock,
+        .mem_fetch_hold(cpu_fetch_hold),.speculative,
         .mem_write_intent(cpu_write_intent),
-        .mem_addr(cpu_addr),.mem_wdata(cpu_wdata),.mem_be(cpu_be),.mem_span(cpu_span),.fetch_required,
+        .mem_addr(cpu_addr),.mem_wdata(cpu_wdata),.mem_be(cpu_be),.mem_span(cpu_span),.fetch_required,.fetch_target_valid,.fetch_target,
+        .mem_announce(cpu_announce),.mem_announce_write(cpu_announce_write),.mem_announce_write_intent(cpu_announce_write_intent),.mem_announce_void(cpu_announce_void),
+        .mem_announce_addr(cpu_announce_addr),.mem_announce_be(cpu_announce_be),
+        .mem_announce_pair(cpu_announce_pair),.mem_announce_second(cpu_announce_second),
+        .mem_pair_done(cpu_pair_done),.mem_second_rdata(cpu_second_rdata),.mem_second_wdata(cpu_second_wdata),
         .mem_ready(cpu_ready),.mem_fault(cpu_fault),.mem_user(cpu_user),.mem_rdata(cpu_rdata),
+        .mem_late_ready(cpu_late_ready),.mem_late_rdata(cpu_late_rdata),
         .fetch_exception,.fault_linear,.fault_code,
         .io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
         .irq_enter(take_vector),.irq_vector(inta_vector),.irq_shadow,.protected_irq_enable,.x87_irq13,.last_vector,
@@ -123,16 +152,19 @@ module pcp5_at_cpu #(
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
-        .clk,.reset(reset || (cpu_reset && idle)),.hold(hold || cpu_reset),.a20m,.idle,.cpu_inflight,.pc,
-        .fetch_eip(eip),.fetch_base,.insn_bytes(bytes),.insn_count(count),.insn_tail,.insn_extent,
+        .clk,.reset(reset || (cpu_reset && idle)),.hold(hold || cpu_reset),.flush(flush || cpu_reset),.a20m,.idle,.cpu_inflight,.pc(fetch_pc),
+        .fetch_eip,.fetch_base,.insn_bytes(bytes),.insn_count(count),.insn_window,.insn_extent,
         .insn_any,.insn_full,.insn_locked,.insn_held_count,
+        .insn_arriving_head,.insn_arriving_ahead,.insn_arriving_line,
         .paging(cr0[31]),.tlb_flush,.fetch_user(cs[1:0]==3),.data_user(cpu_user),
-        .write_protect(cr0[16]),.page_size_extensions(cr4[4]),.directory(cr3[31:12]),.fetch_required,
-        .fetch_page_fault,.cpu_fault,.fetch_invalidate,.fault_linear,.fault_code,
+        .write_protect(cr0[16]),.page_size_extensions(cr4[4]),.directory(cr3[31:12]),.fetch_required,.fetch_target_valid,.fetch_target,
+        .fetch_page_fault,.cpu_fault,.fetch_invalidate,.code_store_hazard,.fault_linear,.fault_code,
         .fetch_mmio,.fetch_class_ready,.fetch_executable,
-        .cpu_valid,.cpu_write,.cpu_write_intent,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_span,.cpu_ready,.cpu_rdata,
+        .cpu_valid,.cpu_fetch_hold,.cpu_write,.cpu_write_intent,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_span,.cpu_ready,.cpu_rdata,.cpu_late_ready,.cpu_late_rdata,
+        .cpu_announce,.cpu_announce_void,.cpu_announce_write,.cpu_announce_write_intent,.cpu_announce_addr,.cpu_announce_be,
+        .cpu_announce_pair,.cpu_announce_second,.cpu_pair_done,.cpu_second_rdata,.cpu_second_wdata,
         .dma_valid(dma_valid && !mem_lock),.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
         .mmio_valid,.mmio_write,.mmio_addr,.mmio_wdata,.mmio_be,.mmio_ready,.mmio_rvalid,.mmio_rdata,
-        .av_address,.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata
+        .av_address,.av_read,.av_write,.av_be,.av_burst,.av_wdata,.av_wait,.av_rvalid,.av_rdata
     );
 endmodule

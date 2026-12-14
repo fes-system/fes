@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Non-speculative, masked x87 fast path. Stack names change at dispatch;
+// Non-speculative x87 fast path. Stack names change at dispatch;
 // arithmetic results use the physical destination captured before FXCH/pop.
 // Only the head of the queue applies condition codes and sticky exceptions.
+// With an exception unmasked, an operation that might raise it holds every
+// younger instruction until it has retired.
 package pcp5_fp_format_pkg;
     typedef enum logic [2:0] {REAL32, REAL64, REAL80, INT16, INT32, INT64} format_t;
 
@@ -24,7 +26,199 @@ package pcp5_fp_format_pkg;
         endcase
         return REAL32;
     endfunction
+
+    // What an instruction that may wait in the issue queue needs of the
+    // register stack and does to it when it raises nothing unmasked. A
+    // load moves one or two dwords; a word operand does not queue, and
+    // neither does a store to memory.
+    // The stack fields follow the unit's own decode: supported exactly
+    // when the needed registers are valid and the pushed one is free.
+    typedef struct packed {
+        logic eligible, load, two_words;
+        logic need_st0, need_sti, need_free, sets_sti, push;
+        logic [1:0] pops;
+    } queue_class_t;
+
+    function automatic queue_class_t queue_class(input logic [7:0] op, rm_byte);
+        queue_class_t c;
+        logic memory;
+        logic [2:0] group;
+        c = '0;
+        memory = rm_byte[7:6] != 3;
+        group = rm_byte[5:3];
+        case (op)
+            8'hd8, 8'hda, 8'hdc, 8'hde: begin
+                if (memory) begin
+                    c.eligible = op != 8'hde;
+                    c.load = 1;
+                    c.need_st0 = 1;
+                    c.two_words = op == 8'hdc;
+                    c.pops = {1'b0,group == 3};
+                end else if (group inside {3'd2,3'd3}) begin
+                    // A register compare reports an empty operand itself.
+                    if (op == 8'hd8) begin
+                        c.eligible = 1;
+                        c.pops = {1'b0,group == 3};
+                    end else if (op == 8'hde && rm_byte == 8'hd9) begin
+                        c.eligible = 1;
+                        c.pops = 2'd2;
+                    end
+                end else if (op == 8'hda) begin
+                    if (rm_byte == 8'he9) begin
+                        c.eligible = 1;
+                        c.pops = 2'd2;
+                    end
+                end else begin
+                    c.eligible = 1;
+                    c.need_st0 = 1;
+                    c.need_sti = 1;
+                    c.pops = {1'b0,op == 8'hde};
+                end
+            end
+            8'hd9: begin
+                if (memory) begin
+                    if (group == 0) begin
+                        c.eligible = 1; c.load = 1; c.need_free = 1; c.push = 1;
+                    end
+                end else if (rm_byte[7:3] == 5'b11000) begin
+                    c.eligible = 1; c.need_sti = 1; c.need_free = 1; c.push = 1;
+                end else if (rm_byte[7:3] == 5'b11001) begin
+                    c.eligible = 1; c.need_st0 = 1; c.need_sti = 1;
+                end else if (rm_byte inside {8'he0,8'he1}) begin
+                    c.eligible = 1; c.need_st0 = 1;
+                end else if (rm_byte inside {8'he8,8'hee}) begin
+                    c.eligible = 1; c.need_free = 1; c.push = 1;
+                end
+            end
+            8'hdb: if (memory) begin
+                if (group == 0) begin
+                    c.eligible = 1; c.load = 1; c.need_free = 1; c.push = 1;
+                end
+            end
+            8'hdd: begin
+                if (memory) begin
+                    if (group == 0) begin
+                        c.eligible = 1; c.load = 1; c.two_words = 1; c.need_free = 1; c.push = 1;
+                    end
+                end else if (rm_byte[5:4] == 2'b01) begin
+                    c.eligible = 1; c.sets_sti = 1; c.pops = {1'b0,rm_byte[3]};
+                end else if (rm_byte[5:4] == 2'b10) begin
+                    c.eligible = 1; c.pops = {1'b0,rm_byte[3]};
+                end
+            end
+            8'hdf: if (memory) begin
+                if (group == 5) begin
+                    c.eligible = 1; c.load = 1; c.two_words = 1; c.need_free = 1; c.push = 1;
+                end
+            end
+            default: ;
+        endcase
+        return c;
+    endfunction
 endpackage
+
+// The shared rounding (fes_x87_round) in one stage: at this core's machine
+// clock the denormalising shift, the increment and the packing fit in one
+// clock, so a result returns two clocks sooner. Same inputs, same results.
+module pcp5_fp_round (
+    input logic clk, reset, in_valid,
+    input fes_x87_pkg::raw_t raw,
+    output logic out_valid,
+    output fes_x87_pkg::result_t res
+);
+    import fes_x87_pkg::*;
+    raw_t denorm;
+    logic [63:0] truncated, ulp, mantissa;
+    logic guard_bit, tail, inexact, increment, tiny, precision_carry, discarded_raw, to_infinity;
+    logic [64:0] rounded;
+    logic signed [17:0] exponent;
+    logic [5:0] flags;
+    logic [79:0] packed_value;
+    always_comb begin
+        // x87 tests tininess after rounding to PC with an unbounded exponent.
+        case (raw.pc)
+            2'b00: begin
+                discarded_raw = |raw.significand[42:0];
+                precision_carry = &raw.significand[66:43] && (raw.rc != 0 || raw.significand[42]);
+            end
+            2'b10: begin
+                discarded_raw = |raw.significand[13:0];
+                precision_carry = &raw.significand[66:14] && (raw.rc != 0 || raw.significand[13]);
+            end
+            default: begin
+                discarded_raw = |raw.significand[2:0];
+                precision_carry = &raw.significand[66:3] && (raw.rc != 0 || raw.significand[2]);
+            end
+        endcase
+        if (raw.rc != 0)
+            precision_carry = precision_carry && discarded_raw &&
+                ((raw.rc == 1 && raw.sign) || (raw.rc == 2 && !raw.sign));
+        tiny = raw.exponent < 0 || (raw.exponent == 0 && !precision_carry);
+        denorm = raw;
+        if (raw.exponent < 1) begin
+            denorm.significand = shr_sticky(raw.significand,18'(18'sd1-raw.exponent));
+            denorm.exponent = 18'sd1;
+        end
+        case (denorm.pc)
+            2'b00: begin
+                truncated = denorm.significand[66:3] & 64'hffffff0000000000;
+                ulp = 64'h0000010000000000;
+                guard_bit = denorm.significand[42];
+                tail = |denorm.significand[41:0];
+            end
+            2'b10: begin
+                truncated = denorm.significand[66:3] & 64'hfffffffffffff800;
+                ulp = 64'h0000000000000800;
+                guard_bit = denorm.significand[13];
+                tail = |denorm.significand[12:0];
+            end
+            default: begin // PC=01 is reserved; deterministically use PC64.
+                truncated = denorm.significand[66:3];
+                ulp = 64'd1;
+                guard_bit = denorm.significand[2];
+                tail = |denorm.significand[1:0];
+            end
+        endcase
+        inexact = guard_bit | tail;
+        case (denorm.rc)
+            2'b00: increment = guard_bit && (tail || |(truncated & ulp));
+            2'b01: increment = denorm.sign && inexact;
+            2'b10: increment = !denorm.sign && inexact;
+            default: increment = 0;
+        endcase
+        rounded = {1'b0,truncated} + (increment ? {1'b0,ulp} : 65'd0);
+        mantissa = rounded[64] ? rounded[64:1] : rounded[63:0];
+        exponent = denorm.exponent + (rounded[64] ? 18'sd1 : 18'sd0);
+        flags = denorm.flags;
+        flags[5] = flags[5] | inexact;
+        // Masked underflow: tiny after PC rounding AND lost precision.
+        if (tiny && inexact) flags[4] = 1;
+        packed_value = {denorm.sign,exponent[14:0],mantissa};
+        if (mantissa == 0 || (exponent == 1 && !mantissa[63])) packed_value[78:64] = 0;
+        to_infinity = denorm.rc == 0 || (denorm.rc == 1 && denorm.sign) || (denorm.rc == 2 && !denorm.sign);
+        if (exponent >= 18'sd32767) begin
+            flags[3] = 1;
+            flags[5] = 1;
+            if (to_infinity) packed_value = {denorm.sign,15'h7fff,64'h8000000000000000};
+            else begin
+                case (denorm.pc)
+                    2'b00: mantissa = 64'hffffff0000000000;
+                    2'b10: mantissa = 64'hfffffffffffff800;
+                    default: mantissa = 64'hffffffffffffffff;
+                endcase
+                packed_value = {denorm.sign,15'h7ffe,mantissa};
+            end
+        end
+    end
+    always_ff @(posedge clk) begin
+        out_valid <= in_valid && !reset;
+        res.slot <= denorm.slot;
+        res.cc <= denorm.cc;
+        res.value <= denorm.special ? denorm.value : packed_value;
+        res.flags <= denorm.special ? denorm.flags : flags;
+        res.incremented <= !denorm.special && (exponent >= 18'sd32767 ? to_infinity : increment);
+    end
+endmodule
 
 module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     input logic clk, reset,
@@ -39,6 +233,12 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     input logic [31:0] instruction_offset, data_offset,
     input logic [15:0] code_selector, data_selector,
     input logic issue, register_issue,
+    // An FXCH paired behind this issue: it exchanges ST(0) with
+    // ST(exchange_index) of the stack this instruction leaves, unless this
+    // instruction holds younger issue, when it is left to run on its own.
+    input logic exchange,
+    input logic [2:0] exchange_index,
+    input logic [31:0] exchange_ip,
     output logic supported, ready, busy, error_pending, waits_for_error,
     output logic [3:0] mem_be,
     output logic [2:0] mem_extra_words,
@@ -48,7 +248,15 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     output logic [47:0] mem_upper_wdata,
     output logic [15:0] status, control_word,
     output logic [79:0] st0,
-    output logic st0_valid
+    output logic st0_valid,
+    // The stack as the next issue finds it: its top, and which positions
+    // hold a value. queue_open: nothing outstanding can change the stack or
+    // the status word except an issue that does not hold younger ones.
+    // issue_holds: this instruction, issuing now, does hold them, and its
+    // effect on the stack is not yet known.
+    output logic [2:0] stack_top,
+    output logic [7:0] stack_valid,
+    output logic queue_open, issue_holds
 );
     import fes_x87_pkg::*;
     import fes_x87_trans_pkg::*;
@@ -76,6 +284,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     assign destination = to_i ? srci : src0;
 
     assign format = PREDECODED_FORMAT ? predecoded_format : decode_format(format_opcode,format_modrm);
+    assign stack_top = top;
+    for (genvar position=0; position<8; position++) begin : stack_position
+        assign stack_valid[position] = valid[names[position]];
+    end
 
     always_comb begin
         action = INVALID;
@@ -302,9 +514,11 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     logic [5:0] incoming_flags [8];
     logic [6:0] flags [8], sticky;  // SF and the six exception bits
     logic [2:0] cc [8], condition_codes;
-    logic [7:0] increments, writes_c1;
+    logic [7:0] increments, writes_c1, clears_c1;
     logic c1, raw_valid, result_valid, arith_ready, retire;
     logic deferred_pop, deferred_pop_two;
+    logic exception_hold;
+    logic [2:0] hold_slot;
     logic trig_active, trig_push, trig_cosine, trig_done, trig_req, trig_zero, trig_sign;
     logic trig_denormal;
     logic [2:0] trig_slot, trig_backend_op;
@@ -317,18 +531,20 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire [2:0] returned = result_dest[result_slot];
     wire [5:0] unmasked = ~control_word[5:0];
     // Quake's DOS runtime unmasks invalid operations and divide by zero.
-    // These exceptions suppress the result and any associated stack pop.
+    // These exceptions suppress the result and any associated stack pop, so
+    // nothing younger may issue until the raising operation has retired.
     wire serial = |unmasked;
     wire masks_supported = (unmasked & 6'b111010) == 0;
+    assign queue_open = masks_supported && !pending_error && !trig_active && !exception_hold;
     wire [5:0] result_flags = result.flags | incoming_flags[result_slot];
     wire result_unmasked = |(result_flags & unmasked);
     wire returning_value = result_valid && !trig_active && writes_value[result_slot];
     wire commit_forward = returning_value && !result_unmasked;
 `ifdef PCP5_HIGH_CLOCK
-    // When an exception is unmasked, ready already waits for the queue to
-    // drain. Only masked dispatch consumes a same-cycle return. Keep result
-    // flags out of its operand bypass while preserving exception-aware commit.
-    wire dispatch_forward = returning_value && !serial;
+    // Only an operation holding younger issue can return an unmasked
+    // exception, and nothing dispatches behind it. Keep result flags out of
+    // the operand bypass while preserving exception-aware commit.
+    wire dispatch_forward = returning_value && !exception_hold;
 `else
     wire dispatch_forward = commit_forward;
 `endif
@@ -349,7 +565,20 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     assign retire = busy && done[head];
     wire pending_error = |(sticky[5:0] & unmasked);
     assign error_pending = pending_error;
-    assign status = {pending_error,condition_codes[2],top,condition_codes[1],c1,condition_codes[0],pending_error,sticky};
+    // FNSTSW reads the status word its one outstanding operation leaves, on
+    // the clock that operation retires or its result returns, when it
+    // raises nothing unmasked.
+    wire retiring_last = count == 4'd1 && retire && !(|(flags[head][5:0] & unmasked));
+    wire returning_last = count == 4'd1 && result_valid && !trig_active && !done[head] &&
+                          !result_unmasked && !deferred_pop;
+    wire status_settled = !busy || retiring_last || returning_last;
+    wire [6:0] sticky_now = retiring_last ? sticky | flags[head] :
+                            returning_last ? sticky | {1'b0,result_flags} : sticky;
+    wire [2:0] cc_now = !writes_cc[head] ? condition_codes :
+                        retiring_last ? cc[head] : returning_last ? result.cc : condition_codes;
+    wire c1_now = !writes_c1[head] ? c1 :
+                  retiring_last ? increments[head] : returning_last ? result.incremented && !clears_c1[head] : c1;
+    assign status = {pending_error,cc_now[2],top,cc_now[1],c1_now,cc_now[0],pending_error,sticky_now};
     wire st0_forward = commit_forward && returned == src0;
     assign st0 = st0_forward ? result.value : regs[src0];
     assign st0_valid = valid[src0] && (!pending[src0] || st0_forward);
@@ -404,17 +633,19 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     logic [31:0] last_ip, last_data;
     logic [15:0] last_cs, last_ds;
     logic [10:0] last_opcode;
-    function automatic logic [1:0] register_tag(input logic [2:0] name);
-        logic [79:0] value;
-        value = regs[name];
-        if (!valid[name]) return 2'b11;
+    // Tag each physical register, then order the 2-bit tags by stack name,
+    // so the tag word selects tags rather than whole 80-bit registers.
+    function automatic logic [1:0] register_tag(input logic [79:0] value, input logic in_use);
+        if (!in_use) return 2'b11;
         if (is_zero(value)) return 2'b01;
         if (value[63] && value[78:64] != 0 && value[78:64] != 15'h7fff) return 2'b00;
         return 2'b10;
     endfunction
+    logic [1:0] physical_tag [8];
     logic [15:0] tag_word;
     always_comb begin
-        for (int i=0; i<8; i++) tag_word[2*i+:2] = register_tag(names[i]);
+        for (int i=0; i<8; i++) physical_tag[i] = register_tag(regs[i], valid[i]);
+        for (int i=0; i<8; i++) tag_word[2*i+:2] = physical_tag[names[i]];
     end
     assign mem_load_env = action == LOAD_ENV;
     assign mem_env = mem_load_env || action == STORE_ENV;
@@ -480,7 +711,6 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
 
     wire [63:0] rounded_magnitude = integer_magnitude + 64'(round_increment);
     wire invalid_integer_operand = !valid[src0] || is_unsupported(arg0);
-`ifdef PCP5_HIGH_CLOCK
     // Test the signed bounds on the unshifted extended-real significand.
     wire [14:0] int_exponent = arg0[78:64];
     wire [63:0] int_significand = arg0[63:0];
@@ -513,14 +743,6 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire invalid_integer = invalid_integer_operand ||
                            (int_exponent[14] && (high_exp || (int_exponent[5] && !qword_integer_store))) ||
                            ((&at_band) && mode_equal && low_out);
-`else
-    wire invalid_int32 = invalid_integer_operand || arg0[78:64] > 15'd16414 ||
-                         |rounded_magnitude[63:32] ||
-                         (rounded_magnitude[31] && (!arg0[79] || |rounded_magnitude[30:0]));
-    wire invalid_int64 = invalid_integer_operand || arg0[78:64] > 15'd16446 ||
-                         (rounded_magnitude[63] && (!arg0[79] || |rounded_magnitude[62:0]));
-    wire invalid_integer = qword_integer_store ? invalid_int64 : invalid_int32;
-`endif
 
 `ifdef PCP5_HIGH_CLOCK
     // Form the incremented signed base in parallel with guard/sticky.
@@ -623,7 +845,6 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                                 real_store_flags : nonreal_dispatch_flags;
     // FISTP m64 still stores and pops for unmasked precision. It reports
     // that exception at the next waiting x87 instruction.
-`ifdef PCP5_HIGH_CLOCK
     // Dispatch only suppresses supported instructions for flags they can
     // unmask. Preserve all conversion flags independently for the ROB.
     wire converted_real_invalid = !valid[src0] || is_unsupported(arg0) || is_snan(arg0);
@@ -631,11 +852,40 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                              (action == STORE_REAL || action == ROUND_INTEGER) ? converted_real_invalid && unmasked[0] :
                              dispatch_stack_fault ? unmasked[0] :
                              action == LOAD && memory && (|(operand_flags & unmasked));
-`else
-    wire dispatch_unmasked = qword_integer_store ? invalid_int64 && unmasked[0] :
-                             |(dispatch_flags[5:0] & unmasked);
-`endif
-    wire await_arithmetic = serial && action == ARITH && !empty_compare;
+    // Invalid operation and zero divide follow from the operands alone, and
+    // every result-dependent exception must stay masked. Arithmetic on normal
+    // or zero operands (a divide on normal operands only) therefore cannot
+    // raise an unmasked exception and overlaps as it does fully masked.
+    // Register, real-store and integer-store dispatch flags are final, so a clean move is
+    // safe too. Classify the bypassed operands; this feeds registers only.
+    function automatic logic is_normal(input logic [79:0] x);
+        return x[63] && x[78:64] != 0 && x[78:64] != 15'h7fff;
+    endfunction
+    wire real_operand = format == REAL32 || format == REAL64;
+    wire memory_normal = integer_format ? integer_value != 0 : real_operand && exponent_real != 0 && !special_real;
+    wire memory_zero = integer_format ? integer_value == 0 :
+                       real_operand && exponent_real == 0 && fraction_real == 0;
+    wire first_normal = valid[src0] && is_normal(arg0);
+    wire first_zero = valid[src0] && is_zero(arg0);
+    wire second_normal = memory ? memory_normal : valid[srci] && is_normal(argi);
+    wire second_zero = memory ? memory_zero : valid[srci] && is_zero(argi);
+    logic arithmetic_safe;
+    always_comb case (operation)
+        OP_ADD, OP_SUB, OP_MUL, OP_CMP, OP_UCMP:
+            arithmetic_safe = (first_normal || first_zero) && (second_normal || second_zero);
+        OP_DIV: arithmetic_safe = first_normal && second_normal;
+        default: arithmetic_safe = 0;
+    endcase
+    wire risky_arithmetic = action == ARITH && !empty_compare && !(masks_supported && arithmetic_safe);
+    wire clean_move = (action inside {LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL,STORE_REGISTER}) &&
+                      masks_supported && !(|(dispatch_flags[5:0] & unmasked & 6'b000101));
+    wire hold_issue = serial && (action == ARITH ? empty_compare || risky_arithmetic : !clean_move);
+    wire await_arithmetic = serial && risky_arithmetic;
+    assign issue_holds = hold_issue;
+    // The stack the issuing instruction leaves, and the paired FXCH on it.
+    wire exchanging = exchange && !hold_issue;
+    wire [2:0] left_top = action == LOAD ? top - 3'd1 : pop ? top + (compare_pop2 ? 3'd2 : 3'd1) : top;
+    wire [2:0] exchanged = left_top + exchange_index;
     wire nonwaiting = action inside {STORE_STATUS,STORE_CONTROL,STORE_ENV,INIT,CLEAR_FLAGS};
     assign waits_for_error = pending_error && action != INVALID && !nonwaiting;
     // Segment bounds depend on the encoded operand. An unmasked store
@@ -648,7 +898,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                           (!mem_env && env_index==2) || operand_be==3 ? 7'd2 : 7'd4;
     always_comb begin
         supported = action != INVALID;
-        ready = count < 8 && !trig_active && (!serial || !busy);
+        ready = count < 8 && !trig_active && !exception_hold;
         operand_be = 0;
         mem_store = 0;
         mem_wdata = 0;
@@ -696,7 +946,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             end
             SIGN_CHANGE: begin supported = valid[src0]; ready &= available(src0); end
             LOAD_CONTROL, STORE_CONTROL, STORE_STATUS: begin
-                ready &= !busy;
+                ready &= action == STORE_STATUS ? status_settled : !busy;
                 operand_be = memory ? 4'b0011 : 4'b0000;
                 mem_store = memory && action != LOAD_CONTROL;
                 mem_wdata = {16'b0, action == STORE_STATUS ? status : control_word};
@@ -732,7 +982,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         end
     end
 
-    fes_x87_core #(.PIPELINED(1)) arithmetic (
+    fes_x87_core #(.PIPELINED(0), .SHORT_NORMALIZE(1), .NORMAL_BYPASS(1)) arithmetic (
         .clk, .reset, .flush(1'b0),
         .req_valid(trig_active ? trig_req : issue && action == ARITH && !empty_compare),
         .ext_ready(count < 8), .req_ready(arith_ready),
@@ -743,8 +993,23 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         .req_rc(trig_active ? 2'b00 : control_word[11:10]),
         .req_slot({1'b0,tail}), .raw_valid, .raw
     );
-    fes_x87_round rounding(.clk, .reset, .flush(1'b0), .in_valid(trig_active ? trig_done : raw_valid),
+    pcp5_fp_round rounding(.clk, .reset, .in_valid(trig_active ? trig_done : raw_valid),
                            .raw(round_input), .out_valid(result_valid), .res(result));
+`ifndef SYNTHESIS
+    // The shared three-stage rounding gives the same results two clocks later.
+    result_t reference_result, earlier_result [2];
+    logic reference_valid;
+    logic [1:0] earlier_valid;
+    fes_x87_round reference_rounding(.clk, .reset, .flush(1'b0), .in_valid(trig_active ? trig_done : raw_valid),
+                                     .raw(round_input), .out_valid(reference_valid), .res(reference_result));
+    always_ff @(posedge clk) begin
+        earlier_result[0] <= result;
+        earlier_result[1] <= earlier_result[0];
+        earlier_valid <= reset ? 2'b00 : {earlier_valid[0],result_valid};
+        if (!reset) assert (reference_valid == earlier_valid[1] &&
+                            (!reference_valid || reference_result == earlier_result[1]));
+    end
+`endif
 
     always_ff @(posedge clk) begin
         if (reset || (register_issue && action == INIT)) begin
@@ -761,6 +1026,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             count <= 0;
             deferred_pop <= 0;
             deferred_pop_two <= 0;
+            exception_hold <= 0;
             trig_active <= 0;
             last_ip <= 0; last_data <= 0; last_cs <= 0; last_ds <= 0; last_opcode <= 0;
             if (reset) for (int i = 0; i < 8; i++) names[i] <= 3'(i);
@@ -770,6 +1036,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 if (writes_c1[head]) c1 <= increments[head];
                 if (writes_cc[head]) condition_codes <= cc[head];
                 head <= head + 1'b1;
+                // The holder is the youngest operation; its flags are sticky now.
+                if (head == hold_slot) exception_hold <= 0;
             end
             case ({issue,retire})
                 2'b10: count <= count + 1'b1;
@@ -793,14 +1061,18 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 done[result_slot] <= 1;
                 flags[result_slot] <= {1'b0,result_flags};
                 cc[result_slot] <= result.cc;
-                increments[result_slot] <= result.incremented && !result_unmasked;
+                increments[result_slot] <= result.incremented && !result_unmasked && !clears_c1[result_slot];
                 if (result_unmasked) writes_cc[result_slot] <= 0;
-                if (deferred_pop && !result_unmasked) begin
-                    valid[src0] <= 0;
-                    if (deferred_pop_two) valid[names[top+3'd1]] <= 0;
-                    top <= top + (deferred_pop_two ? 3'd2 : 3'd1);
+                // Older safe results may return first. The stack names are
+                // unchanged since the holder issued.
+                if (deferred_pop && result_slot == hold_slot) begin
+                    if (!result_unmasked) begin
+                        valid[src0] <= 0;
+                        if (deferred_pop_two) valid[names[top+3'd1]] <= 0;
+                        top <= top + (deferred_pop_two ? 3'd2 : 3'd1);
+                    end
+                    deferred_pop <= 0;
                 end
-                deferred_pop <= 0;
             end
             // These two dispatch results belong to register instructions.
             // They can share the result port without waiting for operand memory.
@@ -810,9 +1082,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             if (issue) begin
                 if (action inside {LOAD,EXCHANGE,ARITH,STORE_INT,SIGN_CHANGE,STORE_REAL,STORE_REGISTER,
                                    ROUND_INTEGER,STORE_REAL80,TRIG}) begin
-                    last_ip <= instruction_offset;
+                    last_ip <= exchanging ? exchange_ip : instruction_offset;
                     last_cs <= code_selector;
-                    last_opcode <= {opcode[2:0],modrm};
+                    last_opcode <= exchanging ? {8'h39,exchange_index} : {opcode[2:0],modrm};
                     if (memory) begin
                         last_data <= data_offset;
                         last_ds <= data_selector;
@@ -822,13 +1094,18 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 incoming_flags[tail] <= memory && action == ARITH ? operand_flags : 6'b0;
                 flags[tail] <= dispatch_flags;
                 writes_cc[tail] <= (compare_op && !dispatch_unmasked) || action == TRIG;
-                writes_c1[tail] <= action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL,
+                clears_c1[tail] <= exchanging;
+                writes_c1[tail] <= exchanging || action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL,
                                                  STORE_REGISTER,ROUND_INTEGER,STORE_REAL80,TRIG};
-                increments[tail] <= action == STORE_REAL ? real_store_increment :
+                increments[tail] <= exchanging ? 1'b0 : action == STORE_REAL ? real_store_increment :
                                     action == ROUND_INTEGER ? integral_up : action == STORE_INT && int_increment;
                 writes_value[tail] <= action == ARITH && !compare_op;
                 result_dest[tail] <= destination;
                 tail <= tail + 1'b1;
+                if (hold_issue) begin
+                    exception_hold <= 1;
+                    hold_slot <= tail;
+                end
                 if (await_arithmetic) begin
                     deferred_pop <= pop;
                     deferred_pop_two <= compare_pop2;
@@ -888,9 +1165,35 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                     if (compare_pop2) valid[names[top + 3'd1]] <= 0;
                     top <= top + (compare_pop2 ? 3'd2 : 3'd1);
                 end
+                // Only loads, arithmetic and sign changes pair with FXCH,
+                // and none of them renames, so the names are still these.
+                if (exchanging) begin
+                    names[left_top] <= names[exchanged];
+                    names[exchanged] <= names[left_top];
+                end
             end
         end
     end
+`ifndef SYNTHESIS
+    // An unmasked exception reaches the status word only from the operation
+    // that holds younger issue, so the classification above has no hole.
+    always_ff @(posedge clk) if (!reset) begin
+        assert (!(result_valid && !trig_active && result_unmasked) || (exception_hold && result_slot == hold_slot));
+        assert (!(retire && |(flags[head][5:0] & unmasked)) || (exception_hold && head == hold_slot));
+        assert (!exception_hold || (busy && hold_slot == tail - 3'd1));
+        assert (!issue || !exception_hold);
+        assert (!deferred_pop || exception_hold);
+        // A paired FXCH finds both of its registers full once its partner
+        // has issued, raises nothing, and follows no other partner.
+        if (issue && exchanging) begin
+            assert (action inside {LOAD,ARITH,SIGN_CHANGE} && !dispatch_unmasked && !await_arithmetic);
+            assert ((action == LOAD && names[left_top] == push_reg) || (valid[names[left_top]] && !(pop && names[left_top] == src0)));
+            assert ((action == LOAD && names[exchanged] == push_reg) ||
+                    (valid[names[exchanged]] && !(pop && names[exchanged] == src0) &&
+                     !(compare_pop2 && names[exchanged] == names[top + 3'd1])));
+        end
+    end
+`endif
 endmodule
 
 

@@ -7,10 +7,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/DeanoC/FogCast/internal/meshplace"
-	"github.com/DeanoC/FogCast/kitlease"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/internal/meshplace"
+	"github.com/fes-system/fes/sources/software/kitlease"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 func (s *Service) selectedClientSnapshot() (serviceClient, bool) {

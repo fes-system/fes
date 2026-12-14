@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/DeanoC/FogCast/appliance/blockprobe"
+	"github.com/fes-system/fes/sources/software/appliance/blockprobe"
 )
 
 const (

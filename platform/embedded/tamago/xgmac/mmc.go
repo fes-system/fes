@@ -3,7 +3,7 @@
 package xgmac
 
 import (
-	"github.com/DeanoC/fes/platform/embedded/tamago/network"
+	"github.com/fes-system/fes/platform/embedded/tamago/network"
 )
 
 // Synopsys DesignWare XGMAC 2.10 MAC Management Counter (MMC) register offsets

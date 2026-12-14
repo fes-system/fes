@@ -58,7 +58,7 @@ module de25nano_display #(
             .presentation_ready(1'b1), .frame_presented(), .dma_fault(), .clk(pixel_clk), .rst(!pixel_reset_n), .enable(pixel_reset_n), .quiesce(1'b0),
             .raster_h(11'd0), .raster_v(10'd0),
             .submit_valid(desired_sequence != displayed_sequence),
-            .submit_slot(desired_sequence[0]), .submit_sequence(desired_sequence),
+            .submit_slot(desired_sequence[0]), .crop_960(1'b0), .submit_sequence(desired_sequence),
             .submit_ready(), .displayed_sequence(displayed_sequence),
             .underflows(underflows), .quiesced(), .rgb(rgb), .alpha(), .de(de), .hs(hs), .vs(vs),
             .address(), .burstcount(), .read(), .waitrequest(1'b0),

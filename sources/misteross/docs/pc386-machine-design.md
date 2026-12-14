@@ -344,7 +344,11 @@ it; for SB 2.0 it accepts only 1.
 | `0x08000000` | 128 MiB | ATA disk image | 2 |
 
 **The status ring** lets the HPS see the running system without the
-mailbox, which the runtime owns. `pc386_status` latches `pc386_system`'s six
+mailbox, which the runtime owns. It is a build option, `pc386_system`'s
+`STATUS_RING`, off by default because it is a debugging aid that costs
+fabric; set `STATUS_RING = 1` in `boards/de25nano/pc386/build.py` (DE25) or
+`scripts/pc386_quartus.py` (DE10) to build it in. `system_tb` always builds
+it, since it checks the records. `pc386_status` latches `pc386_system`'s six
 status words in one clock every 2^16 clocks (1.07 ms at 61.44 MHz) and writes
 them as single beats on port 2, in front of the disk, which keeps the port
 first. Record n goes to slot n mod 256, then the head takes n + 1:

@@ -5,6 +5,10 @@
 #include "native/de25_core_contract.hpp"
 #include "native/hardware.hpp"
 #include "native/generated/fes_de25_scanout.hpp"
+#include "native/generated/fes_display_plane.hpp"
+#ifdef __linux__
+#include "../../tools/de25_menu_frame.hpp"
+#endif
 #include <cassert>
 #include <limits>
 #include <utility>
@@ -383,6 +387,22 @@ void SelectedSessionContractBindsBeforeAnyExposure() {
  assert(m.Quiesce(100,&d,&info).ok()&&gp.submits==0);
 }
 
+// A MiSTer port's shell drives the same session display plane (fes.mister-shell 1.0),
+// through its own registers rather than the core's GP mailbox.
+void MisterShellSessionBindsTheDisplayPlane() {
+ Operations o;SessionControl gp(o),shell(o);LinuxDe25Menu m(o.clock,o,gp);
+ auto d=mister_test::De25MisterShellDescriptor();
+ assert(!m.BindSession(d,100).ok()&&o.abi_calls==0&&o.allocations==0);
+ m.SetMisterShellEndpoint(shell);
+ auto fes=d;fes.core.id="fes.template";
+ auto other=d;other.target.programming_profile="de25-linux-menu-v1";
+ auto missing=d;missing.interfaces.pop_back();
+ for(const auto& bad:{fes,other,missing})assert(!m.BindSession(bad,100).ok()&&o.abi_calls==0&&o.allocations==0);
+ assert(m.BindSession(d,100).ok()&&o.allocations==1&&o.published.empty());
+ assert(m.Activate(true,false).ok()&&m.Configure(100).ok());
+ assert(shell.configured&&!gp.configured);
+}
+
 void SessionReopenUsesNewStorageAndMonotonicLogicalFrames() {
  Operations o;SessionControl gp(o);LinuxDe25Menu m(o.clock,o);MenuDisplayInfo info;
  assert(m.Bind(build,100,&gp).ok()&&m.Activate(true,false).ok()&&m.Configure(100).ok());
@@ -494,6 +514,23 @@ void SelectedMenuDriverUsesItsOwnReadiness() {
  assert(driver.Quiesce(context,100).error.ok()&&o.reaps==1&&!o.allocated);
  driver.BeginSession();assert(!driver.Start(context,100).error.ok());
 }
+void PollScanoutUsesKernelOnlyWithoutGpReadInfo() {
+ Operations o;SessionControl gp(o);LinuxDe25Menu m(o.clock,o);
+ assert(m.Bind(build,100,&gp).ok()&&m.Activate(true,false).ok()&&m.Configure(100).ok()&&m.Enable(100).ok());
+ const auto gp_reads_before=gp.reads;
+ MenuDisplayInfo info;
+ assert(m.PollScanout(100,&info).ok());
+ assert(gp.reads==gp_reads_before);
+ assert(info.configured&&info.enabled&&!info.pending&&!info.quiesced&&!info.faulted);
+ assert(info.pixel_format==FesDisplayPlanePixelFormatPremultipliedRgba);
+ assert(m.Submit(1,1,100).ok());
+ o.never_complete=true;
+ assert(m.PollScanout(100,&info).ok()&&info.pending&&info.displayed_sequence==0&&gp.reads==gp_reads_before);
+ o.never_complete=false;
+ do {assert(m.PollScanout(100,&info).ok()&&gp.reads==gp_reads_before);} while(info.pending);
+ assert(!info.pending&&info.displayed_sequence==1&&gp.reads==gp_reads_before);
+ assert(m.Quiesce(100,nullptr,&info).ok());
+}
 void AllocatedMenuContractRejectsFixedDdrAndOldIdentity() {
  auto d=MenuDescriptor();assert(CheckDe25MenuContract(d).ok());
  std::array<std::uint32_t,4> parsed{};assert(De25BuildWords(d.build.id,&parsed).ok()&&parsed==build);
@@ -515,6 +552,61 @@ void AllocatedMenuContractRejectsFixedDdrAndOldIdentity() {
   assert(!driver.Identify(context,100).error.ok()&&o.allocations==0&&o.abi_calls==0);
  }
 }
+void StopExposureDrainsGrantWithoutReapingOwner() {
+ Operations o;SessionControl gp(o);LinuxDe25Menu m(o.clock,o);
+ assert(m.Bind(build,100,&gp).ok()&&m.Activate(true,false).ok()&&m.Configure(100).ok()&&m.Enable(100).ok());
+ assert(m.Submit(1,1,100).ok());
+ MenuDisplayInfo info;
+ do {assert(m.PollScanout(100,&info).ok());} while(info.pending);
+ o.drain_waits=2;
+ const auto start=o.clock.now;
+ assert(m.StopExposure(100).ok());
+ assert(o.clock.now>=start+2&&o.grant_revokes==3&&o.reaps==0&&o.allocated);
+ assert(m.Revoke().ok()&&o.reaps==1&&!o.allocated&&!o.grant_open);
+}
 
 }
-int main(){ConfigurationDeadlineDuringSessionInfoRequiresCleanRetirement();ConfigurationCancellationPreservesNonzeroLogicalHistory();ConfigurationTimeoutRequiresExactCleanRetirementReceipt();ConfigurationIntervalPreservesExactRunningGrant();RetainedAllocationRequiresIndependentDrainAndLastPeer();SessionRetirementConfirmsPendingFrameBeforeClear();SessionRetirementRefusesUnconfirmedOrUnclearedCounters();SelectedSessionContractBindsBeforeAnyExposure();SessionReopenUsesNewStorageAndMonotonicLogicalFrames();SessionPinnedPeerAndUncertainCloseBlockReopen();SessionUncertainPublicationIsNotRetried();SelectedMenuDriverUsesItsOwnReadiness();AllocatedMenuContractRejectsFixedDdrAndOldIdentity();AbiAndIdentityBeforeExposure();ConfirmBlackAndReuseOneAllocation();WaitForReadyBeforeAnyDma();RetainOnIdentityFaultAndUseKernelRetirement();FailedPollReportsCachedFaultWithoutRecovery();FailedPollReportsOnlyVerifiedFirstFault();LatePublicationDoesNotAcknowledgeOrReplay();FailedRetirementRemainsSticky();PeerReferencesCannotBecomeIdleByClosingRuntimeFd();UnsupportedPathsAndBounds();}
+void VerifyDisplayedSlot()
+{
+#ifdef __linux__
+    using namespace de25_framebuffer;
+    fes_de25_dma_info info{};
+    info.version = FES_DE25_DMA_ABI_VERSION;
+    info.generation = 3;
+    info.allocation_bytes = 8388608;
+    info.slot_bytes = 4194304;
+    info.frame_bytes = 3686400;
+    info.width = 1280;
+    info.height = 720;
+    info.stride = 5120;
+    info.slots = 2;
+    info.state = FES_DE25_DMA_EXPOSED;
+    info.hardware_status = 67;
+    info.accepted_sequence = info.displayed_sequence = 4;
+    info.pending_slot = FES_DE25_DMA_NO_SLOT;
+    info.back_slot = 1;
+    info.build_id[0] = 17;
+    assert(SameFrame(info, info, 2));
+    assert(!Displayed(info, 0) && !Displayed(info, 1));
+    for (auto field : {&fes_de25_dma_info::version, &fes_de25_dma_info::state, &fes_de25_dma_info::stride,
+            &fes_de25_dma_info::hardware_errors, &fes_de25_dma_info::underflows, &fes_de25_dma_info::displayed_slot,
+            &fes_de25_dma_info::pending_sequence, &fes_de25_dma_info::accepted_sequence,
+            &fes_de25_dma_info::hardware_status, &fes_de25_dma_info::slot_bytes}) {
+        auto changed = info;
+        ++(changed.*field);
+        assert(!SameFrame(info, changed, 2));
+    }
+    auto other = info;
+    other.displayed_slot = 1;
+    other.back_slot = 0;
+    assert(Displayed(other, 2) && !SameFrame(info, other, 2));
+    other = info;
+    ++other.generation;
+    assert(!SameFrame(info, other, 2));
+    other = info;
+    ++other.build_id[3];
+    assert(!SameFrame(info, other, 2));
+#endif
+}
+
+int main(){VerifyDisplayedSlot();ConfigurationDeadlineDuringSessionInfoRequiresCleanRetirement();ConfigurationCancellationPreservesNonzeroLogicalHistory();ConfigurationTimeoutRequiresExactCleanRetirementReceipt();ConfigurationIntervalPreservesExactRunningGrant();RetainedAllocationRequiresIndependentDrainAndLastPeer();SessionRetirementConfirmsPendingFrameBeforeClear();SessionRetirementRefusesUnconfirmedOrUnclearedCounters();SelectedSessionContractBindsBeforeAnyExposure();MisterShellSessionBindsTheDisplayPlane();SessionReopenUsesNewStorageAndMonotonicLogicalFrames();SessionPinnedPeerAndUncertainCloseBlockReopen();SessionUncertainPublicationIsNotRetried();SelectedMenuDriverUsesItsOwnReadiness();AllocatedMenuContractRejectsFixedDdrAndOldIdentity();PollScanoutUsesKernelOnlyWithoutGpReadInfo();StopExposureDrainsGrantWithoutReapingOwner();AbiAndIdentityBeforeExposure();ConfirmBlackAndReuseOneAllocation();WaitForReadyBeforeAnyDma();RetainOnIdentityFaultAndUseKernelRetirement();FailedPollReportsCachedFaultWithoutRecovery();FailedPollReportsOnlyVerifiedFirstFault();LatePublicationDoesNotAcknowledgeOrReplay();FailedRetirementRemainsSticky();PeerReferencesCannotBecomeIdleByClosingRuntimeFd();UnsupportedPathsAndBounds();}

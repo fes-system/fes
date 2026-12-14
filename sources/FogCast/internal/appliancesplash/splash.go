@@ -28,9 +28,9 @@ import (
 	"strconv"
 	"strings"
 
-	release "github.com/DeanoC/FogCast/appliance"
-	store "github.com/DeanoC/FogCast/appliance/store"
-	"github.com/DeanoC/FogCast/internal/atomicwrite"
+	release "github.com/fes-system/fes/sources/software/appliance"
+	store "github.com/fes-system/fes/sources/software/appliance/store"
+	"github.com/fes-system/fes/sources/software/internal/atomicwrite"
 	"golang.org/x/sys/unix"
 )
 

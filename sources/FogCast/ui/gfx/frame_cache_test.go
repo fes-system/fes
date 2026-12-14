@@ -223,6 +223,45 @@ type backdropPainter struct {
 
 func (d *backdropPainter) Clear(color Color) { d.clears++; d.Software.Clear(color) }
 
+func TestFrameCacheBlinkReusesBackdropAcrossIdleTicks(t *testing.T) {
+	plain, _ := NewSoftware(64, 48)
+	sw, _ := NewSoftware(64, 48)
+	painter := &backdropPainter{Software: sw}
+	cache := NewFrameCache(painter)
+	cursor := &Mask{W: 3, H: 2, Pix: []byte{0, 130, 190, 220, 0, 255}}
+	scene := func(d Device, on bool, red uint8) {
+		d.BeginFrame()
+		d.Clear(RGB(9, 20, 33))
+		d.SetBlend(BlendAlpha)
+		d.FillRect(Rect{W: 64, H: 48}, RGBA(60, 10, 30, 180))
+		if on {
+			d.DrawMask(cursor, cursor.Bounds(), -1, 12, RGBA(250, 230, 120, 194))
+		}
+		// Overlap the cursor and leave a different blend mode for the next tick.
+		d.FillRect(Rect{Y: 12, W: 1, H: 3}, RGBA(red, 180, 90, 90))
+		d.SetBlend(BlendNone)
+		d.Present()
+	}
+	check := func(on bool, red uint8) {
+		t.Helper()
+		scene(plain, on, red)
+		scene(cache, on, red)
+		if !bytes.Equal(plain.fb.Pix, sw.fb.Pix) {
+			t.Fatalf("cursor=%t red=%d differs from uncached raster", on, red)
+		}
+	}
+	for _, on := range []bool{true, false, false, true, true, false, false, true} {
+		check(on, 70)
+	}
+	if painter.clears != 2 || cache.revision != 5 {
+		t.Fatalf("got %d clears and %d revisions, want two clears and five revisions", painter.clears, cache.revision)
+	}
+	check(false, 80)
+	if cache.backdropValid || painter.clears != 3 {
+		t.Fatal("a change after the cursor was treated as a blink")
+	}
+}
+
 func TestFrameCacheBackdropRestoresPixelsAndInvalidates(t *testing.T) {
 	plain, _ := NewSoftware(64, 48)
 	sw, _ := NewSoftware(64, 48)

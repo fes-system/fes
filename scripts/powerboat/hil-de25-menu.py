@@ -164,7 +164,7 @@ def configure_runtime():
     OUT.mkdir(parents=True, exist_ok=True)
     FRAMES = OUT / 'frames'
     FRAMES.mkdir(parents=True, exist_ok=True)
-    RESULT = {'kit': 'D25', 'head': os.environ['C_HEAD'], 'package': str(PKG), 'checks': {}}
+    RESULT = {'kit': os.environ.get('C_KIT', 'D25'), 'head': os.environ['C_HEAD'], 'package': str(PKG), 'checks': {}}
 
 
 def run():

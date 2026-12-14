@@ -1839,6 +1839,8 @@ def main():
             if any(value is None for value in (args.kernel, args.sdk, args.de25_image)):
                 raise ValueError('DE25 source builds require --kernel, --sdk and --de25-image')
             sys.path.insert(0, str(ROOT))
+            from scripts import de25_kernel_sources
+            de25_kernel_sources.kernel_matches_tree(Path(args.kernel), ROOT)
             from native_dev import build_de25_development
             return build_de25_development(ROOT, args)
     if any(value is not None for value in (args.kernel, args.sdk, args.output, args.de25_image)):
@@ -1976,7 +1978,7 @@ def main():
                 if artifacts:
                     # These are assembly validators, not target software producers.
                     run_stage(diagnostics, "image subprocess", fogcast_make + ["build-fes-kit-bundle-container"], env=env)
-                    staged, _ = image_artifacts.stage(args.artifacts, fogcast)
+                    staged, _ = image_artifacts.stage(args.artifacts, fogcast, revision=revisions["FogCast"])
                     if staged != artifacts:
                         raise ValueError('bootstrap artifacts changed before staging')
                     env['FES_PREBUILT_RUNTIME_SHA256'] = artifacts['binaries']['mister-runtime']
@@ -1999,7 +2001,7 @@ def main():
                 run_stage(diagnostics, "image subprocess", image_make + ["target-image-native-verify"],
                     env=verify_env)
                 built = IMAGE / "build/output/target-image/native-dev"
-                names = ["linux.img", "reproducibility.txt", "manifest.tsv", "library-report.tsv"]
+                names = ["linux.img", "linux-sources.tar", "reproducibility.txt", "manifest.tsv", "library-report.tsv"]
                 (output / "SINGLE-PASS-SCRATCH.txt").unlink(missing_ok=True)
                 for name in names:
                     publish_file(built / name, output / name)

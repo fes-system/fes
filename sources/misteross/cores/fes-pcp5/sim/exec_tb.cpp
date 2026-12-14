@@ -28,11 +28,11 @@ struct Machine : GuestMemory {
         check(pc <= mem.size()-16, "instruction fetch out of bounds");
         for (unsigned i = 0; i < 4; i++) rtl.insn_bytes[i] = word(pc+4*i);
         rtl.insn_count = 16;
-        rtl.mem_ready = delay == 0 || cycles % delay == 0;
+        rtl.mem_ready = rtl.mem_late_ready = delay == 0 || cycles % delay == 0;
         rtl.eval();
         uint32_t addr = rtl.mem_addr;
         rtl.mem_fault = addr == fault_addr;
-        rtl.mem_rdata = addr <= mem.size()-4 ? word(addr) : 0;
+        rtl.mem_rdata = rtl.mem_late_rdata = addr <= mem.size()-4 ? word(addr) : 0;
         rtl.eval();
         if (inspect) inspect(rtl);
         bool fp_outstanding = rtl.fp_busy;
@@ -241,6 +241,68 @@ static void check_trig_snapshot() {
     std::cout<<"x87 trig snapshot sequence: "<<clocks<<" clocks\n";
 }
 
+// FNSTSW m16 behind one multiply stores the status that multiply leaves,
+// with its inexact flag and rounding direction, whichever clock of that
+// multiply it arrives on and however long the store holds the head.
+static void check_status_store() {
+    for (uint32_t operand : {0x3f8ccccdu, 0x3fd55555u}) // squares round down, then up
+    for (unsigned delay=0; delay<5; ++delay) {
+        Machine m;
+        m.word(0x800,0x007f);               // single precision, all masked
+        m.word(0x804,operand);
+        m.word(0x900,0xffffffff);
+        m.bytes({0xdb,0xe3});               // FNINIT
+        m.bytes({0xd9,0x2d}); m.imm(0x800); // FLDCW
+        m.fld(0x804);
+        m.bytes({0xd8,0x0d}); m.imm(0x804); // FMUL m32
+        for (unsigned n=0; n<delay; ++n) m.bytes({0x90});
+        m.bytes({0xdd,0x3d}); m.imm(0x900); // FNSTSW m16
+        m.bytes({0xd8,0x0d}); m.imm(0x804); // FMUL m32
+        m.bytes({0xdf,0xe0});               // FNSTSW AX
+        m.bytes({0xa3}); m.imm(0x910);      // MOV [0x910],EAX
+        m.bytes({0x9b,0x0f,0x0b});
+        m.run();
+        const uint32_t expected = operand == 0x3fd55555u ? 0xffff3a20 : 0xffff3820;
+        check(m.word(0x900)==expected,"FNSTSW m16 behind a multiply stored the wrong status");
+        check((m.word(0x910)&0xfdff)==0x3820,"FNSTSW AX behind a second multiply read the wrong status");
+    }
+}
+
+// A denormal operand goes through the normalizing stage; a normal one
+// issued with nothing ahead of it skips that stage. Both orders, back to
+// back, give the same products.
+static void check_denormal_operands() {
+    Machine m;
+    m.word(0x800,0x00000001);           // 2^-149, a single-precision denormal
+    m.word(0x804,0x40400000);           // 3.0
+    m.bytes({0xd9,0xe8});               // FLD1
+    m.bytes({0xd8,0x0d}); m.imm(0x800); // FMUL m32 denormal
+    m.bytes({0xd8,0x0d}); m.imm(0x804); // FMUL m32 normal, behind it
+    m.bytes({0xdb,0x3d}); m.imm(0x900); // FSTP m80
+    m.fld(0x804);
+    m.bytes({0xd8,0x0d}); m.imm(0x804); // FMUL m32 normal, nothing ahead
+    m.bytes({0xd8,0x0d}); m.imm(0x800); // FMUL m32 denormal, behind it
+    m.bytes({0xdb,0x3d}); m.imm(0x910);
+    m.fld(0x804);
+    m.bytes({0xd8,0x35}); m.imm(0x800); // FDIV m32 denormal, nothing ahead
+    m.bytes({0xdb,0x3d}); m.imm(0x920);
+    m.word(0x810,1); m.word(0x814,0); m.word(0x818,0); // 2^-16445, an extended denormal
+    m.word(0x820,0x71800000);           // 2^100
+    m.bytes({0xdb,0x2d}); m.imm(0x810); // FLD m80
+    m.bytes({0xd8,0x0d}); m.imm(0x820); // FMUL m32 of the denormal register, nothing ahead
+    m.bytes({0xdb,0x3d}); m.imm(0x930);
+    m.bytes({0x9b,0x0f,0x0b});
+    m.run();
+    check(m.word(0x930)==0 && m.word(0x934)==0x80000000 && (m.word(0x938)&0xffff)==0x0026,
+          "a multiply of a denormal register computed the wrong product");
+    check(m.word(0x920)==0 && m.word(0x924)==0xc0000000 && (m.word(0x928)&0xffff)==0x4095,
+          "a divide by a denormal computed the wrong quotient");
+    check(m.word(0x900)==0 && m.word(0x904)==0xc0000000 && (m.word(0x908)&0xffff)==0x3f6b,
+          "a normal multiply behind a denormal one computed the wrong product");
+    check(m.word(0x910)==0 && m.word(0x914)==0x90000000 && (m.word(0x918)&0xffff)==0x3f6d,
+          "a denormal multiply behind a normal one computed the wrong product");
+}
+
 static void check_store_forwarding() {
     for (bool serial : {false,true}) {
         Machine m;
@@ -266,8 +328,172 @@ static void check_store_forwarding() {
         }
         check(m.rtl.stopped && m.word(0x900)==2 && value_cycle && value_busy,
               "x87 return or ST0 visibility changed");
-        check(serial ? store_cycle>value_cycle && !store_busy : store_cycle==value_cycle && store_busy,
-              "x87 conversion did not honor its masked/serial forwarding cadence");
+        // A conversion that raises nothing unmasked stores on the clock its operand returns.
+        check(store_cycle==value_cycle && store_busy,"x87 conversion did not store its forwarded operand");
+    }
+}
+
+// Quake's DOS runtime clears the invalid and zero-divide masks. Operations
+// that provably cannot raise either still overlap as they do fully masked.
+static unsigned quake_mask_chain(unsigned control, unsigned delay) {
+    Machine m;
+    m.delay=delay;
+    constexpr unsigned a=0x800, b=0x804, c=0x808, d=0x80c, e=0x810, cw=0x820, out=0x900, blocks=6;
+    m.word(a,0x3fc00000); m.word(b,0x40000000); m.word(c,0x40400000); // 1.5, 2, 3
+    m.word(d,0x40800000); m.word(e,0x3f000000);                       // 4, 0.5
+    m.word(cw,control);
+    m.bytes({0xd9,0x2d}); m.imm(cw);      // FLDCW
+    for (unsigned n=0; n<blocks; ++n) {
+        m.fld(a); m.fld(b); m.fld(c);
+        m.bytes({0xd8,0x35}); m.imm(d);   // FDIV m32: c/d, b, a
+        m.bytes({0xd9,0xc9});             // FXCH ST(1) passes the divide
+        m.bytes({0xd8,0x0d}); m.imm(e);   // FMUL m32: b*e, c/d, a
+        m.bytes({0xd9,0xca});             // FXCH ST(2)
+        m.bytes({0xd8,0x05}); m.imm(c);   // FADD m32: a+c, c/d, b*e
+        m.bytes({0xde,0xc2});             // FADDP ST(2),ST: c/d, a+c+b*e
+        m.bytes({0xde,0xc9});             // FMULP ST(1),ST waits for the divide
+        m.bytes({0xd9,0x1d}); m.imm(out+4*n); // FSTP m32
+    }
+    m.bytes({0x9b,0x0f,0x0b});
+    const unsigned start=m.cycles;
+    m.run();
+    check(m.rtl.stop_reason==1 && m.rtl.pc==m.cursor-2,"exception-mask chain boundary");
+    for (unsigned n=0; n<blocks; ++n) check(m.word(out+4*n)==0x40840000,"exception-mask chain result"); // 4.125
+    check(m.rtl.fp_control==((control&0x1f3f)|0x40) && (m.rtl.fp_status&0xb8ff)==0 && !m.rtl.fp_st0_valid,
+          "exception-mask chain status or stack depth");
+    return m.cycles-start;
+}
+
+static void check_quake_mask_overlap() {
+    bool overlapped=true;
+    for (unsigned delay : {0u,3u}) {
+        const unsigned masked=quake_mask_chain(0x127f,delay), quake=quake_mask_chain(0x127a,delay);
+        std::cout<<"x87 chain, memory ready every "<<(delay ? delay : 1)<<": masked "<<masked
+                 <<" clocks, IE/ZE unmasked "<<quake<<" clocks\n";
+        overlapped&=quake==masked;
+    }
+    check(overlapped,"operations that cannot raise an unmasked exception did not overlap");
+}
+
+// An unmasked exception stays precise while older safe operations are in
+// flight: it suppresses its own result and pop, FNSTSW AX and the next
+// waiting instruction see it, and nothing younger takes effect.
+static void check_quake_mask_precision() {
+    struct Value { uint64_t significand; uint16_t exponent; };
+    struct Case {
+        const char* name;
+        std::vector<uint8_t> code; // operands and the operation under test
+        unsigned flags;            // sticky exception bits, zero when the operation completes
+        std::vector<Value> stack;  // ST(0) first, after the operation
+        unsigned codes=0;          // C3..C0 as status bits
+    };
+    constexpr unsigned a=0x800, b=0x804, c=0x808, d=0x80c, zero=0x810, negative=0x814, quiet=0x818,
+                       signalling=0x81c, infinity=0x820, huge=0x824, cw=0x830, younger=0x900, integer=0x910,
+                       dump=0xa00, resume=0x400;
+    constexpr Value A{0xc000000000000000,0x3fff}, B{0x8000000000000000,0x4000}, Q{0xc000000000000000,0x3ffe},
+                    Z{0,0}, N{0x8000000000000000,0xc000}, I{0x8000000000000000,0x7fff},
+                    H{0x8000000000000000,0x4027}, QB{0xc000000000000000,0x3ffd};
+    auto at = [](std::initializer_list<uint8_t> op, unsigned address) {
+        std::vector<uint8_t> v(op);
+        for (unsigned i=0; i<4; ++i) v.push_back(address>>(8*i));
+        return v;
+    };
+    auto join = [](std::initializer_list<std::vector<uint8_t>> parts) {
+        std::vector<uint8_t> v;
+        for (const auto& part : parts) v.insert(v.end(),part.begin(),part.end());
+        return v;
+    };
+    const std::vector<uint8_t> fldz{0xd9,0xee}, fxch{0xd9,0xc9};
+    const auto fld_b=at({0xd9,0x05},b);
+    const Case cases[] = {
+        {"FDIVRP by a zero register",join({fldz,fld_b,{0xde,0xf1}}),4,{B,Z,Q,A}},
+        {"FDIVP by a zero register",join({fld_b,fldz,{0xde,0xf9}}),4,{Z,B,Q,A}},
+        {"FDIV ST,ST(i) by a zero register",join({fldz,fld_b,{0xd8,0xf1}}),4,{B,Z,Q,A}},
+        {"FDIVR ST,ST(i) by a zero register",join({fld_b,fldz,{0xd8,0xf9}}),4,{Z,B,Q,A}},
+        {"FDIV ST(i),ST by a zero register",join({fld_b,fldz,{0xdc,0xf9}}),4,{Z,B,Q,A}},
+        {"FDIVR ST(i),ST by a zero register",join({fldz,fld_b,{0xdc,0xf1}}),4,{B,Z,Q,A}},
+        {"FDIV m32 by zero",join({fld_b,at({0xd8,0x35},zero)}),4,{B,Q,A}},
+        {"FDIVR m32 of a zero register",join({fldz,at({0xd8,0x3d},b)}),4,{Z,Q,A}},
+        {"FIDIV m32 by zero",join({fld_b,at({0xda,0x35},zero)}),4,{B,Q,A}},
+        {"FDIVP of the pending quotient by zero",join({fldz,{0xde,0xf9}}),4,{Z,Q,A}},
+        {"FDIVP zero by zero",join({fldz,fldz,{0xde,0xf9}}),1,{Z,Z,Q,A}},
+        {"FSQRT of a negative",join({at({0xd9,0x05},negative),{0xd9,0xfa}}),1,{N,Q,A}},
+        {"FCOMP m32 quiet NaN",join({fld_b,at({0xd8,0x1d},quiet)}),1,{B,Q,A}},
+        {"FLD m32 signalling NaN",at({0xd9,0x05},signalling),1,{Q,A}},
+        {"FSUB m32 infinity from infinity",join({at({0xd9,0x05},infinity),at({0xd8,0x25},infinity)}),1,{I,Q,A}},
+        {"FMUL m32 infinity by a zero register",join({fldz,at({0xd8,0x0d},infinity)}),1,{Z,Q,A}},
+        {"FISTP m32 out of range",join({at({0xd9,0x05},huge),at({0xdb,0x1d},integer)}),1,{H,Q,A}},
+        {"FCOMP with an empty register",{0xd8,0xdd},0x41,{Q,A}},
+        {"FUCOMPP with an empty register",join({fxch,{0xdd,0xd8},{0xda,0xe9}}),0x41,{Q}},
+        {"FSTP ST(i) of an empty ST(0)",join({{0xdd,0xd8},{0xdd,0xd8},{0xdd,0xd9}}),0x41,{}},
+        // The same shapes complete, pop and release younger work when nothing is raised.
+        {"FDIVP zero by a nonzero register",join({fldz,fld_b,{0xde,0xf9}}),0,{Z,Q,A}},
+        {"FDIVP of the pending quotient",join({fld_b,{0xde,0xf9}}),0,{QB,A}},
+        {"FCOMP m32",join({fld_b,at({0xd8,0x1d},b)}),0,{Q,A},0x4000},
+        {"FISTP m32",join({fld_b,at({0xdb,0x1d},integer)}),0,{Q,A}},
+    };
+    for (unsigned delay : {0u,3u}) for (const auto& test : cases) {
+        Machine m;
+        m.delay=delay;
+        m.word(a,0x3fc00000); m.word(b,0x40000000); m.word(c,0x40400000); m.word(d,0x40800000);
+        m.word(zero,0); m.word(negative,0xc0000000); m.word(quiet,0x7fc00000); m.word(signalling,0x7fa00000);
+        m.word(infinity,0x7f800000); m.word(huge,0x53800000); m.word(cw,0x127a);
+        m.word(younger,0xdeadbeef); m.word(integer,0xdeadbeef);
+        m.bytes({0xd9,0x2d}); m.imm(cw);    // FLDCW
+        m.fld(a); m.fld(c);
+        m.bytes({0xd8,0x35}); m.imm(d);     // An older FDIV m32 is still in flight.
+        for (auto byte : test.code) m.mem.at(m.cursor++)=byte;
+        m.bytes({0xdf,0xe0});               // FNSTSW AX waits for both and reports the summary.
+        const unsigned waiting=m.cursor;
+        m.bytes({0xd9,0x1d}); m.imm(younger); // FSTP m32 is the next waiting instruction.
+        m.bytes({0xd9,0xe8,0xd9,0xe8});     // Two FLD1 must never run behind an exception.
+        m.bytes({0x0f,0x0b});
+        const unsigned end=m.cursor-2;
+        m.run();
+        const unsigned depth=test.stack.size();
+        const unsigned top=(8-depth)&7;
+        const unsigned status=(test.flags ? 0x8080|test.flags : 0)|(top<<11)|test.codes;
+        if ((m.reg(0)&0xffff)!=status || m.rtl.pc!=(test.flags ? waiting : end))
+            std::cerr<<test.name<<" delay "<<delay<<": AX "<<std::hex<<(m.reg(0)&0xffff)<<" expected "<<status
+                     <<" status "<<m.rtl.fp_status<<" pc "<<m.rtl.pc<<std::dec<<'\n';
+        check((m.reg(0)&0xffff)==status,"FNSTSW AX after an operation under Quake's exception masks");
+        if (test.flags) {
+            check(m.rtl.stop_reason==1 && m.rtl.pc==waiting && m.rtl.fp_status==status,
+                  "unmasked exception was not reported at the next waiting instruction");
+            check(m.word(younger)==0xdeadbeef && m.word(integer)==0xdeadbeef,
+                  "an instruction behind an unmasked exception stored");
+        } else {
+            // The younger FSTP popped the first value and both FLD1 ran.
+            check(m.rtl.stop_reason==1 && m.rtl.pc==end &&
+                  (m.rtl.fp_status&0xb8ff)==(((top-1)&7)<<11),
+                  "exception-free risky operation did not release younger instructions");
+            check(m.rtl.fp_st0_valid && m.rtl.fp_st0[2]==0x3fff && m.rtl.fp_st0[1]==0x80000000,
+                  "younger FLD1 after an exception-free risky operation");
+            const auto& first=test.stack.at(0);
+            check(m.word(younger)==(first.exponent==0 ? 0u : first.exponent==0x3ffe ? 0x3f400000 : 0x3ec00000),
+                  "younger FSTP after an exception-free risky operation");
+        }
+        // Clear the exception and read back every register the stack holds.
+        m.rtl.redirect_valid=1; m.rtl.redirect_pc=resume; m.step(); m.rtl.redirect_valid=0;
+        m.cursor=resume;
+        m.bytes({0xdb,0xe2});               // FNCLEX
+        const unsigned extra=test.flags ? 0 : 1;
+        for (unsigned n=0; n<depth+extra; ++n) { m.bytes({0xdb,0x3d}); m.imm(dump+16*n); } // FSTP m80
+        m.bytes({0x9b,0x0f,0x0b});
+        m.run();
+        check(m.rtl.pc==m.cursor-2 && !m.rtl.fp_st0_valid && (m.rtl.fp_status&0xb8ff)==0,
+              "stack depth after an operation under Quake's exception masks");
+        for (unsigned n=0; n<depth+extra; ++n) {
+            // Without an exception the FSTP consumed ST(0) and two ones were pushed.
+            const Value one{0x8000000000000000,0x3fff};
+            const Value expected=test.flags ? test.stack[n] : n<2 ? one : test.stack[n-1];
+            const uint64_t significand=m.word(dump+16*n)|(uint64_t(m.word(dump+16*n+4))<<32);
+            if (significand!=expected.significand || (m.word(dump+16*n+8)&0xffff)!=expected.exponent)
+                std::cerr<<test.name<<" delay "<<delay<<": ST("<<n<<") "<<std::hex<<(m.word(dump+16*n+8)&0xffff)
+                         <<':'<<significand<<std::dec<<'\n';
+            check(significand==expected.significand && (m.word(dump+16*n+8)&0xffff)==expected.exponent,
+                  "register contents after an operation under Quake's exception masks");
+        }
     }
 }
 
@@ -393,7 +619,11 @@ int main(int argc, char** argv) {
         check_signed_integer_store();
         check_trig_snapshot();
         check_store_forwarding();
+        check_denormal_operands();
+        check_status_store();
         check_compare_and_stack();
+        check_quake_mask_precision();
+        check_quake_mask_overlap();
         if (argc==2) benchmark<Machine>(argv[1]);
         std::cout << "PASS PCP5 integer/x87 execution and restart\n";
         return 0;

@@ -344,9 +344,10 @@ only the combined design will ship. A cache helps identical inputs; successive
 RTL revisions legitimately produce different inputs. Batching removes the
 demand to qualify intermediate designs.
 
-The [D12 merge rule](../../AGENTS.md#shared-rtl-under-d12) admits shared RTL
-after affected simulations and synthesis. The measured no-RTL exception
-continues to govern closure-only changes.
+Superseded 2026-12-06 by the OS + app model: the [D12 merge
+rule](../../AGENTS.md#shared-rtl-under-d12) now admits shared RTL after its
+shared-unit benches, and a core picks the change up at its next build. The
+measured no-RTL exception and the table below are history.
 
 | Decision point | Required evidence and effect |
 | --- | --- |
@@ -725,9 +726,10 @@ Subsequent decisions recorded 15–22 November 2026:
    family (ZX81, ZX80, TS1000, TS1500) moved to Quartus Lite as primary, with
    nextpnr advisory (`config/advisory-pnr-recipes.toml`).
 8. **Reduced closure-sweep checks for non-shipped cores (15 Nov, #1863).**
-   `check_level: reduced` applies to held-back/utility cores on closure sweeps
-   that do not touch their RTL, programs, lock or placement recipe (enforced in
-   `AGENTS.md` and `docs/support-matrix.md`).
+   `check_level: reduced` applied to held-back/utility cores on closure sweeps
+   that did not touch their RTL, programs, lock or placement recipe. Retired
+   2026-12-06 with closure sweeps themselves: under the OS + app model a shared
+   change rebuilds no other core.
 9. **`design-v2` identity policy (18 Nov #1984; 22 Nov #2097).** `evidence` and
    `firmware-generator` inputs leave the design ID while staying in the record
    identity, adopted for `fes.pc386` and `fes.pcxt-dos`.

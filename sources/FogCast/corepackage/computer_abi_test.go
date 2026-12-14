@@ -3,7 +3,7 @@ package corepackage
 import (
 	"testing"
 
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 func TestComputerMinorAcrossExactShellAdmission(t *testing.T) {

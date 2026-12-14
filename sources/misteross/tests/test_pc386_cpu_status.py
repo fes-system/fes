@@ -15,7 +15,7 @@ def lines(n: int, s0: int, s1: int, name_last: int | None = None) -> list[str]:
     head = MAGIC << 32 | (n + 1)
     name = n << 32 | MAGIC
     return ['S 123.45 0x%016X' % head, 'W 0 0x%016X' % name, 'W 1 0x%016X' % s0, 'W 2 0x%016X' % s1,
-            'W 3 0x%016X' % (7 << 32 | 1234), 'W 5 0x%016X' % (48000 << 32), 'W 7 0x%016X' % 61440000,
+            'W 3 0x%016X' % (7 << 32 | 1234), 'W 5 0x%016X' % (48000 << 32), 'W 7 0x%016X' % 67584000,
             'W 0 0x%016X' % (name if name_last is None else name_last), 'E']
 
 

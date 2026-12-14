@@ -1322,6 +1322,9 @@ def compiler_inventory(
             "git",
             "cc",
             "c++",
+            # build_yosys compiles with these by name (bootstrap-build.sh).
+            "gcc-14",
+            "g++-14",
             "cmake",
             "ninja",
             "make",

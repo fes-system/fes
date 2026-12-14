@@ -20,7 +20,7 @@ func TestDiskShelfChangesOutlastTheOrdinaryTimeout(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/library/disk-shelves/fes.atari-st":
 			if r.Method == http.MethodGet {
-				_ = json.NewEncoder(w).Encode(DiskShelf{KeptKnown: true, Disks: []ShelfDisk{}})
+				_ = json.NewEncoder(w).Encode(DiskShelf{Drive: ShelfDriveAtariSt, KeptKnown: true, Disks: []ShelfDisk{}})
 				return
 			}
 			w.WriteHeader(http.StatusCreated)
@@ -38,13 +38,13 @@ func TestDiskShelfChangesOutlastTheOrdinaryTimeout(t *testing.T) {
 	short.Timeout = 50 * time.Millisecond
 	client := NewClient(server.URL, short)
 	ctx := context.Background()
-	if _, err := client.DiskShelf(ctx, AtariStShelfCore); err != nil {
+	if _, err := client.DiskShelf(ctx, "fes.atari-st"); err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if _, err := client.NewShelfDisk(ctx, AtariStShelfCore, NewShelfDiskRequest{Title: "work", PackageID: pkg}); err != nil {
+	if _, err := client.NewShelfDisk(ctx, "fes.atari-st", NewShelfDiskRequest{Drive: ShelfDriveAtariSt, Title: "work", PackageID: pkg}); err != nil {
 		t.Fatalf("new disk: %v", err)
 	}
-	if err := client.DeleteShelfDisk(ctx, AtariStShelfCore, "fpga-work", ""); err != nil {
+	if err := client.DeleteShelfDisk(ctx, "fes.atari-st", "fpga-work", ""); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if _, err := client.Health(ctx); err == nil {

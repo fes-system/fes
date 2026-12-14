@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/rtc"
+	"github.com/fes-system/fes/platform/embedded/tamago/rtc"
 )
 
 var (

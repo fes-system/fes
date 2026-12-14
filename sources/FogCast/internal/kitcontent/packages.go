@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/DeanoC/FogCast/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
 	"github.com/pelletier/go-toml/v2"
 )
 

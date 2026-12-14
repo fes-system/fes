@@ -3,7 +3,7 @@ package hostapi
 import (
 	"net/http"
 
-	"github.com/DeanoC/FogCast/fogcast"
+	"github.com/fes-system/fes/sources/software/fogcast"
 )
 
 func registerLibraryTitles(mux *http.ServeMux, service Service) {

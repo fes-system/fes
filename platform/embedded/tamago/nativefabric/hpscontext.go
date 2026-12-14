@@ -12,8 +12,8 @@ import (
 	"strings"
 	"sync"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fabricmodel"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
 )
 
 const hpsContextScope = "source-bound-hps-first-context-v1"

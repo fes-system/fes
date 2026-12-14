@@ -305,6 +305,41 @@ class PreparedAcceptanceTest(unittest.TestCase):
         self.assertEqual(recorded["prepared_sha256"], expected)
         self.assertEqual(recorded["package_id"], self.package)
 
+    def test_v2_de25_only_core_resolves_board_from_archive_and_rejects_mismatch(self):
+        self.make_v2()
+        self.data["core_id"] = "fes.pcp5"
+        self.selection = ('format = 2\nkind = "core-package"\ncore_id = "fes.pcp5"\n'
+                          f'package_id = "{self.package}"\npayload_sha256 = "{"c" * 64}"\n'
+                          f'misteross_revision = "{self.revision}"\n'
+                          f'mister_packages_revision = "{self.revision}"\n')
+        selection = self.file("fes-pcp5.package-selection.toml", self.selection.encode())
+        selection.pop("size")
+        self.data["selection"] = {**selection, "manifest_sha256": "d" * 64, "payload_sha256": "c" * 64}
+        sidecar = json.loads((self.root / "fes-pong.package-selection.provenance.json").read_text())
+        prov_record = self.file("fes-pcp5.package-selection.provenance.json", json.dumps(sidecar).encode())
+        prov_record.pop("size")
+        self.data["source_selection"] = prov_record
+        archive = io.BytesIO()
+        manifest = b'format = 5\n\n[target]\nplatform = "de25_nano"\n'
+        with tarfile.open(fileobj=archive, mode="w") as stream:
+            member = tarfile.TarInfo("manifest.toml")
+            member.size = len(manifest)
+            stream.addfile(member, io.BytesIO(manifest))
+        self.data["archive"] = self.file("core.fcore", archive.getvalue())
+        self.write()
+
+        provenance = {}
+        args = accept.candidate_arguments(self.receipt, provenance)
+        self.assertEqual(provenance["core_id"], "fes.pcp5")
+        self.assertEqual(args[args.index("--expected-core-id") + 1], "fes.pcp5")
+
+        explicit_provenance = {}
+        accept.candidate_arguments(self.receipt, explicit_provenance, board="de25-nano")
+        self.assertEqual(explicit_provenance, provenance)
+
+        with self.assertRaisesRegex(ValueError, "differs from selected board"):
+            accept.candidate_arguments(self.receipt, board="de10-nano")
+
 
 if __name__ == "__main__":
     unittest.main()

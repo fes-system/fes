@@ -5,19 +5,36 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/DeanoC/FogCast/appliance/store"
-	"github.com/DeanoC/FogCast/internal/appliancedata"
-	"github.com/DeanoC/FogCast/internal/applianceupdate"
+	"github.com/fes-system/fes/sources/software/appliance/store"
+	"github.com/fes-system/fes/sources/software/internal/appliancedata"
+	"github.com/fes-system/fes/sources/software/internal/applianceupdate"
 	"os"
 )
 
 func main() {
 	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: fes-kit-data status|mount|prepare")
+		fmt.Fprintln(os.Stderr, "usage: fes-kit-data status|mount|prepare|expand-status|expand")
 		os.Exit(2)
 	}
 	var err error
 	switch os.Args[1] {
+	case "expand-status":
+		var st appliancedata.DataPartitionStatus
+		st, err = appliancedata.InspectDataPartition(appliancedata.ExpandConfig{})
+		if err == nil {
+			err = json.NewEncoder(os.Stdout).Encode(st)
+		}
+	case "expand":
+		var res appliancedata.ExpandResult
+		res, err = appliancedata.ExpandDataPartition(appliancedata.ExpandConfig{})
+		if err != nil {
+			if errors.Is(err, appliancedata.ErrExpandBlocked) {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(4)
+			}
+		} else {
+			err = json.NewEncoder(os.Stdout).Encode(res)
+		}
 	case "identity":
 		var identity applianceupdate.BootIdentity
 		identity, err = applianceupdate.ReadBootIdentity(appliance.DefaultRoot+"/boot.json", "/proc/sys/kernel/random/boot_id")

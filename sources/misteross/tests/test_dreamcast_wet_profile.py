@@ -43,6 +43,23 @@ WET_POLICY = "dreamcast_aica_wet_dsp"
 
 
 class DreamcastWetProfileTests(unittest.TestCase):
+    def test_cdda_fifo_is_clocked_only_by_an_enabled_native_mixer(self):
+        for native, audio, wet in ((False, False, False), (True, False, False),
+                                   (True, True, False), (True, True, True)):
+            with self.subTest(native=native, audio=audio, wet=wet), tempfile.TemporaryDirectory() as temp:
+                tree = Path(temp)
+                build.prepare_system(tree, board_loader=True, board_gdrom=True, hps_boot=True,
+                                     native_aica=native, aica_sdram=native, aica_audio=audio,
+                                     aica_wet_dsp=wet, aica_wave_service=wet)
+                rtl = (tree / (build.SYSTEM + ".sv")).read_text()
+                self.assertIn(f".cdda_enabled(1'b{int(audio)})", rtl)
+                for port in ("cdda_sample", "cdda_tick"):
+                    self.assertEqual(rtl.count(f".{port}({port})"), 2 if audio else 0)
+                if not audio:
+                    self.assertIn(".cdda_tick(1'b0)", rtl)
+                    if native:
+                        self.assertIn(".cdda_sample(32'b0)", rtl)
+
     def test_fixed_wet_wip_profile_selects_only_the_routed_combination(self):
         opts = ["--output", "unused-result", "--vendor-archive", "unused-vendor.zip"]
         fixed = ["--wet-wip-profile", managed.WET_WIP_PROFILE]
@@ -583,9 +600,9 @@ class DreamcastWetProfileTests(unittest.TestCase):
         raw = (build.HERE / copy.RTL).read_bytes()
         wrapper = (build.HERE / deps).read_bytes()
         hash_of = lambda data: sha256(data).hexdigest()
-        self.assertEqual(hash_of(raw), "4d949a5e9df070656c0eaabaa6b987cef0d7c76533a6fe7e6fd42d73c49960a7")
+        self.assertEqual(hash_of(raw), "e66bbd426e4b47b2a1d9f340c26531f299cdad2ccdcd408fcd62f2578e0910cf")
         derived = copy.derive(raw)
-        self.assertEqual(hash_of(derived), "f3d0aab9f50c48f0931154086e89c5cb2d6071f30e38e3afe871688cb8346a66")
+        self.assertEqual(hash_of(derived), "19cc8a2c03215de754b686d239043f5754c4ba800399e0bfbe1eff4d4197e984")
         with self.assertRaisesRegex(ValueError, "raw GD-ROM source"):
             copy.derive(raw + b"\n")
 
@@ -795,7 +812,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
         g = build.holly_gouraud
         selected = g.derive(stream)
         self.assertEqual(sha256(selected).hexdigest(),
-                         "3b5f981ccff55c36ae2666906323d1dee961b8249e59246ffeb5190fa468c3a7")
+                         "4c1a525af92de385c8eb54c2eaba3808d9662783e498349f7c485edd6734a112")
         self.assertEqual(sha256(rgba_bytes).hexdigest(),
                          "3361cead2e3eca3e3831c3c836ebf78720b3e68f0ac8cbb46ffa26cade9d6fb0")
         with self.assertRaisesRegex(ValueError, "reviewed streaming sampler"):

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 // releaseOwnedIdleLease posts the shell-exit release when this shell still

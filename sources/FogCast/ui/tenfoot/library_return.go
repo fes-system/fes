@@ -1,6 +1,6 @@
 package tenfoot
 
-import "github.com/DeanoC/FogCast/ui/rooms"
+import "github.com/fes-system/fes/sources/software/ui/rooms"
 
 // libraryOrigin is the room, and its nested parents, that the Library was
 // opened from. It is suspended rather than closed, so Back from the Library
@@ -27,12 +27,12 @@ func (a *App) suspendRoomsForLibraryLocked() {
 	a.closeRoomOverlaysLocked()
 	a.libraryReturn = &libraryOrigin{room: a.room, stack: a.roomStack}
 	id := a.room.ID()
+	a.roomStartup = roomStartup{}
 	a.room = nil
 	a.roomStack = nil
 	a.roomErr = ""
 	a.roomFrame = rooms.Frame{}
 	a.roomWaitAck = false
-	a.roomHeroDetail = ""
 	a.postUIEventLocked("ui.nav", map[string]string{"reason": "room-suspend", "view": "room:" + id})
 }
 

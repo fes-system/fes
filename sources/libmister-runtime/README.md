@@ -12,10 +12,21 @@ The opt-in `de25-linux-dreamcast-v1` profile uses the ordinary package
 admission and Stop lifecycle with a separate local launch request for private
 BIOS and read-only GDI inputs. It must be selected explicitly and is not
 available through ordinary library Play. See the [DE25 Dreamcast WIP workflow](../misteross/boards/de25nano/dreamcast/README.md#opt-in-de25-wip-package).
+During play the disc service also checks the loader for memory faults. A fault
+retires that session and starts a return to MENU. After status confirms
+`idle`, repeat `dreamcast-launch` with the original package and media for a
+cold start. In-game progress in memory is lost. No failed write is retried.
+For a guest screenshot on a build offering FBR1, use the local
+`dreamcast_framebuffer` request through `make de25-framebuffer` and the
+[claimed-kit procedure](../../docs/de25-kit-hil.md#dreamcast-framebuffer-diagnostics).
+Only the disc worker accesses the loader cursor during play. Do not start a
+second MMIO reader. Use HDMI to inspect scanout or record live physical output.
+
 The WIP input recipe forwards the virtual gamepad's left stick to Maple,
 keeps D-pad input separate, and centers the stick when input retires.
-The GD-ROM service supports Q subcode and CD-DA transport status. It does
-not send CD audio samples to the mixer.
+The GD-ROM service reports Q subcode and delivers 44.1 kHz stereo CD-DA
+from GDI audio tracks when the diagnostic has a native AICA mixer. Headless
+diagnostics advance playback on the drive clock.
 
 The package reader recognizes format5's sealed full base and default empty
 persona, retains both open artifacts and rechecks their exact bytes. Its package
@@ -46,10 +57,13 @@ root-only permanent owner and Linux DMA ABI3. Unknown or malformed identities
 fail before preparation. The same production wrapper and NativeHardware lifecycle
 serve both boards; DE25 constructs no Cyclone V manager, fixed DDR window or
 Linux I2C recipe. Its fes.memory.hps-ddr is a per-session window the kernel owner
-allocates (window ABI 1, fes.fabric.de25-hps-window): offered only where the
-owner reports that ABI, programmed with the window's overlay child, opened after
-identity while the machine is held, and released before anything else is
-programmed. The daemon keeps its unavailable adapter on preparation failure.
+allocates (window ABI 2, fes.fabric.de25-hps-window): offered only where the
+owner reports exactly that ABI, programmed with the window's overlay child, opened
+after identity while the machine is held, and released by `WINDOW_REVOKE` then
+`OWNER_WINDOW_REAP` before anything else is programmed. A kernel that reports
+window ABI 1 lacks `OWNER_WINDOW_REAP`, so the runtime offers no window on it and
+refuses window machines at admission; DE25 images need the matching ABI 2 owner
+kernel. The daemon keeps its unavailable adapter on preparation failure.
 AArch64 compilation does not establish physical support.
 
 DE25 configfs submission runs in an owned worker so a blocked write or close
@@ -89,14 +103,36 @@ Software admission does not establish a sealed standard package or hardware
 acceptance. The ZX81-family models use the same shell: `fes.ts1000` and
 `fes.ts1500` declare the ZX81 cassette and SAVE, and `fes.zx80` declares the
 cassette only, with no `fes.media.zx81-tape-write`. None of the three accepts a
-firmware upload or the static expansion profile.
+firmware upload, and only the ZX81 package uses the static expansion profile.
 
 The same profile also admits the ROM-less DE25 `fes.ramtest` board-SDRAM
 test with the standard shell interfaces. This admission does not imply a
 sealed package, LPDDR coverage or hardware acceptance.
 
-The same profile admits seven firmware machines from a per-core contract table
-(`src/native/de25_core_contract.hpp`): `fes.spectrum` and `fes.spectrum128`
+The `de25-mister-shell-v1` profile runs an upstream-shaped MiSTer core (ADR
+0011) behind `fes.mister-shell` 1.0, admitted by `CheckDe25MisterShellContract`
+by the interfaces the shell declares, not by core id. `De25MisterShellCoreDriver`
+is a generic `hps_io` driver over the shell's registers at
+`De25MisterShellCpuBase`: Identify proves the shell, the core magic and a
+configuration string read over user I/O, Start releases the core from reset and
+Quiesce holds it; the GP exchange uses the shell's GPO/GPI words, one in flight.
+It selects the allocated scanout overlay like the computer profile, and its
+session display binds through the shell's own DISPLAY/REPLY command channel
+(`De25MisterShellDisplay`, one display-plane command in flight). Host tests
+cover the driver, the display channel and admission; the hardware evidence is a
+lifecycle smoke only (support matrix), not conformance of any port or of its
+OSD, file or input paths.
+
+A package's optional `[source]` table (license, repository, revision, optional
+upstream repository and revision, notice) is parsed with
+`corepackage.validateSource`'s rules and echoed whole in the descriptor, which the
+agent compares with the host's. The notice's limit, 16 KiB, counts its JSON
+escapes, so a response carrying both the running and an inspected package's
+descriptors fits one 64 KiB protocol response.
+
+The same profile admits any machine by the interfaces it declares, not by its
+core id (`kDe25MachineInterfaces` in `src/native/de25_core_contract.hpp`; see
+ARCHITECTURE.md). Today's packages are `fes.spectrum` and `fes.spectrum128`
 (the shell plus `fes.media.spectrum-tape` 2.0), `fes.spectrum-plus3` and
 `fes.pentagon` (the same plus `fes.media.spectrum-disk` 1.0 and, optional as on DE10,
 the controller that names the disk format: `fes.media.spectrum-disk-plus3` 1.0 or
@@ -110,14 +146,17 @@ plus relative mouse and the floppy with its write and geometry interfaces),
 `fes.pcxt-dos` (the shell plus `fes.media.pcxt-floppy` 1.0, its writable
 `fes.media.pcxt-floppy-write` 1.0, `fes.persistence.words` 1.0 and
 `fes.pcxt.machine` 1.0, on `fes.computer` 1.1; the other machines
-declare 1.0).
-Each adds `fes.fabric.firmware-upload` 1.0 and uses format 3: an Agilex
+declare 1.0). The same interfaces under another core id, or in another
+combination, are admitted the same way.
+Each firmware machine adds `fes.fabric.firmware-upload` 1.0 and uses format 3: an Agilex
 bitstream is programmed unchanged and the sealed ROM requirement names the
-image its upload endpoint takes (`fes.spectrum`: 16384 or 32768 bytes,
-`fes.spectrum128`: 32768 bytes, `fes.spectrum-plus3`: 65536, `fes.pentagon`:
-49152, Atari ST: 196608, C64: 36864, PC/XT: 73728, the 64 KiB system ROM window,
-4 KiB CGA font, and 4 KiB MDA font). Any other interface set, `fes.computer` minor,
-size, format or version is refused before programming. The DE25 PC/XT's
+image its upload endpoint takes (the PC/XT's is the 64 KiB system ROM window,
+4 KiB CGA font, and 4 KiB MDA font). Admission takes the declared size up to
+the upload limit and the launch checks it against the endpoint's FirmwareInfo.
+A package may declare any supported `fes.computer` minor from the lowest that
+has its interfaces. An unknown required interface, a missing shell interface,
+an interface without the ones it extends, or any other format or version is
+refused before programming. The DE25 PC/XT's
 writable floppy restores its bound library disk before CPU release and saves
 it like the DE10 one; its active capabilities report the binding.
 `misteross/boards/de25nano/machine/driver_proof.py` runs this driver and its
@@ -137,8 +176,9 @@ an unordered capability list leaves the agent unavailable even when MENU is idle
 
 `LinuxDe25FpgaManager` selects the overlay from the described programming
 profile: `de25-hps-first-v1` is the BRAM computer, and `de25-linux-menu-v1` is the
-allocated MENU application. `de25-linux-computer-v1` also selects that allocated
-scanout overlay, then uses the shared computer control path. It retains the actual outgoing overlay bytes before
+allocated MENU application. `de25-linux-computer-v1` and `de25-mister-shell-v1`
+also select that allocated scanout overlay; the computer then uses the shared
+computer control path and the MiSTer shell its own driver. It retains the actual outgoing overlay bytes before
 MENU/computer replacement; an unverified or modified overlay is refused. Firmware
 comes from the retained Artifact and is closed before the kernel reads it.
 Staging uses the root-only `/run/fes-de25-firmware` directory so the factory
@@ -174,9 +214,40 @@ maintenance lease. Every control access checks that lease, deadline and exact
 applied base/initial-persona overlays. The mapping closes before success or
 failure returns; failed unmap/close is never retried and poisons the programming
 context. Borrowed register injection exists only in test builds. No process-wide
-mapping escapes into a later base epoch. Physical clock/bridge qualification,
-qualified static package production and physical acceptance remain required;
-the normal factory build leaves static dispatch disabled.
+mapping escapes into a later base epoch. Physical clock/bridge qualification, qualified static package production and
+physical acceptance remain required; the normal factory build leaves static
+dispatch disabled.
+
+The same `LinuxDe25FpgaManager` also implements the two-tier persistent
+HDMI+PR shell entrypoint (`ProgramTwoTierSlot` / `TwoTierStatus`, with
+`De25OverlayProfile::persistent_hdmi_pr_base` emitting `fes,de25-linux-hdmi-pr-shell`
+and `fes-expansion`, `De25PrControl` `allow_core_personas=true`, and
+`De25KernelWindowOwner::Release` using `FES_DE25_DMA_OWNER_WINDOW_REAP` with no
+older-kernel fallback). It requires `hdmi_pr_shell_contract = "de25-hdmi-pr-shell-v1"`
+in the matched running-kernel receipt, hot-swaps core personas without tearing
+down live HDMI scanout when base/control identities match, and cleanly tears
+down via `ReleaseConfiguration`/`Program` for full-FPGA exceptions (e.g.
+Dreamcast). Production package/daemon admission remains closed pending managed
+Kit D25 qualification.
+
+For sealed `de25-hdmi-pr-shell-v1` bundles, `OpenDe25HdmiPrShellBundle` validates
+directory/entry read-only permissions, no-symlink opening, STA timing sign-off
+records, POF0 consistency, optional `signature.json` digest bindings, and SHA-256
+digests (`De25HdmiPrShellBundle::Recheck`); daemon `ProductionHardware` further
+enforces trusted-root confinement (`/usr/share/mister-runtime/hdmi-pr-shells`,
+`/run/fogcast/fesdata3/hdmi-pr-shells`,
+`/tmp/fogcast-development/hdmi-pr-shells`) and optional `package_id` binding.
+`De25HdmiPrShellSession` coordinates persistent 720p60 scanout startup
+(`Start`), live persona hot-swaps (`SwitchPersona`) with `before_resume` HPS DDR
+window granting while `fes_pr_control` is verified frozen and GP validation
+over `De25PrBridgeMmio` (`0x20010300`, `FesGpTransport::de25_pr_bridge`),
+quiesced `StopToIdle`, and full Tier-2 `Shutdown`. `make de25-hdmi-pr-shell` builds
+the `de25-hdmi-pr-shell` CLI wrapper over these runtime APIs. `Runtime::HdmiPrShell`
+and `mister-runtime` (`hdmi_pr_shell_status`, `hdmi_pr_shell_start`,
+`hdmi_pr_shell_switch`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`,
+plus `hdmi-pr-shell-*` CLI subcommands) expose this opt-in session over protocol
+2 with automatic Tier-1 teardown before Tier-2 full-FPGA transitions and idle
+MENU restoration on `shutdown` / `stop`.
 Partial, failed or late programming poisons the context and retains the
 configuration. Software deadlines cannot abort an opaque configfs/SDM call.
 On DE25, TERM/INT request a normal server stop. Once socket workers have ended,
@@ -511,3 +582,30 @@ The DE25 PC/XT has J8G HIL diagnostics booting FreeDOS from its bound disk
 The `native_hardware_test --session-display` selection runs the allocated MENU
 and retained/fresh-slot session lifecycle regressions without unrelated core
 fixtures. It uses injected hardware and is not native-board acceptance.
+
+Default-on DE25 `fes.pc386` CPU HDMI presentation (auto-started at core load
+with `beam`/`bilinear`/`none`/`stripes=8` and reconfigured in place via
+`cpu-hdmi-start`, `cpu-hdmi-status`, `cpu-hdmi-stop`) requests compact `FVI1` (`INDEX8`) capture
+and active-box `crop_960` (`960x720` packed scanout, `-25%` scanout DDR bandwidth
+when no Tenfoot overlay is active) via `MENU_CONTROL(1, 7)` (switching atomically
+to full `1280x720` via `MENU_CONTROL(1, 3)` when an overlay opens), maps the
+kernel owner's capture slots (`FVC1` `BGRX8888`, `FV56`
+`RGB565`, and `FVI1` `INDEX8` with 1 KiB palette at `+0x1FF800`) read-only,
+scales frames directly into the allocated `de25-dma` session
+scanout slots (`PixelFormatPremultipliedRgba`), and stays active across Tenfoot
+surround and focused launcher overlays by routing `ShareMenuWindow`,
+`BeginMenuFrame`, and `PresentMenuFrame` through an 8 MiB 2-slot `memfd` and
+compositing premultiplied `ARGB8888` overlay pixels directly on CPU, reporting
+stage timings and frame counters without modifying existing `status` fields. When `--cpu N` is omitted (`cpu < 0`) and any CRT preset (`scanlines`,
+`grille`, `shadow_mask`, or `crt_full`) is requested with at least two
+Cortex-A76 cores (`MIDR_EL1` `0x41`/`0xD0B`) in process affinity,
+`CpuHdmiWorker` pins its primary thread to the highest Cortex-A76 core and
+pairs a companion `CpuHdmiBandHelper` thread (with `WindowWriteFence()`
+`dsb sy` on helper band completion) on the second Cortex-A76 core (both
+attempting `SCHED_FIFO` priority `50` unless `--no-rt` is set). For `--crt none`
+(or when fewer than two Cortex-A76 cores are in affinity), `CpuHdmiWorker` runs
+single-core on the highest Cortex-A76 core; passing `--cpu N` pins a single
+worker thread to CPU `N` with no helper thread even for CRT presets. This
+software-first path has host, sanitizer, QEMU, and standalone `/tmp` Kit D25
+(`de25-j8g`) Cortex-A76 benchmark coverage; managed Kit D25 (`de25-j8g`)
+exact-artifact acceptance remains pending.

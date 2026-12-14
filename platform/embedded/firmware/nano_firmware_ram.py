@@ -276,7 +276,7 @@ def install(source, profile):
     c.write_text('#include "fes_nano_ram_entry.h"\n#include "nano_firmware_ram.h"\n' +
                  entry_assertions() + c.read_text())
     runtime_sources = nano_firmware_runtime.install(source)
-    call_sources = nano_firmware_call.install(source)
+    call_sources = nano_firmware_call.install(source, worker_cpus=bool(profile.get('worker_cpus', False)))
     percpu_sources = nano_firmware_percpu.install(source)
     names = [ENTRY, COMMON, CACHE, PLATFORM, INCLUDE+'/fes_nano_ram_entry.h', INCLUDE+'/nano_vendor_entry.inc', INCLUDE+'/nano_firmware_entry.inc', INCLUDE+'/nano_firmware_fault.inc', INCLUDE+'/nano_firmware_decode.inc', INCLUDE+'/nano_firmware_cache.inc', INCLUDE+'/nano_firmware_exit_cache.inc', INCLUDE+'/nano_firmware_status.inc',
              INCLUDE+'/nano_firmware_ram.h', INCLUDE+'/nano_cpu_mode.h', 'plat/intel/soc/common/nano_cold_platform.c']

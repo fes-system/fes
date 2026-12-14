@@ -5,7 +5,7 @@ package sdhci
 import (
 	"testing"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/dmaops"
+	"github.com/fes-system/fes/platform/embedded/tamago/dmaops"
 )
 
 func TestDeviceStatsTelemetry(t *testing.T) {

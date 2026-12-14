@@ -10,7 +10,7 @@ from unittest.mock import patch
 from boards.de25nano.dreamcast.signoff import (
     ControllerFunctionalProof as f, ControllerPhysicalProof as c, controller_eda_binding,
     ControllerReplicaPhysicalProof as replica, CityControllerPhysicalProof as city,
-    DiscClearProof as clear,
+    DiscClearProof as clear, CombinedClearProof as combined_clear,
     RoadControllerPhysicalProof as road, DiscControllerPhysicalProof as disc, controller_selection, wet_routes_signoff as routes,
 )
 from boards.de25nano.dreamcast.wet_area_netlist import Decisions
@@ -26,14 +26,14 @@ class DiscClearTests(unittest.TestCase):
     def test_driver_loads_and_unwaived_counts(self):
         text = ("; LNT-30023 - Reset Polarity ; Medium ; 2 ; 0 ;\nStatus: FAIL\n; LNT-30023 - Reset Polarity ;\n"
                 + "".join("; " + " ; ".join(r) + " ;\n" for r in [clear.HEADER, *clear.ROWS]))
-        with patch.object(disc, "DRC_SHA", hashlib.sha256(text.encode()).hexdigest()):
+        with patch.object(clear, "DRC_SHA", hashlib.sha256(text.encode()).hexdigest()):
             clear.check_drc(text)
             with self.assertRaises(BuildError):
                 clear.check_drc(text + "\n")
         for bad in (text.replace("2 ; 0 ;", "2 ; 1 ;"), text.replace("34 ;", "33 ;"),
                     text.replace("state.POST", "state.IDLE"), text.replace("17]", "16]"),
                     text.replace("SCLR", "ACLR"), text.replace("Number of Inverted", "Number of Other")):
-            with patch.object(disc, "DRC_SHA", hashlib.sha256(bad.encode()).hexdigest()), self.assertRaises(BuildError):
+            with patch.object(clear, "DRC_SHA", hashlib.sha256(bad.encode()).hexdigest()), self.assertRaises(BuildError):
                 clear.check_drc(bad)
         self.assertEqual(len(clear.FILES), 1160)
         self.assertEqual(disc.report_names() - clear.FILES - {"polarity-cmp.tsv", "polarity-grid.tsv"},
@@ -41,6 +41,18 @@ class DiscClearTests(unittest.TestCase):
         for layout in (road, city):
             self.assertNotIn("polarity-grid.tsv", layout.report_names())
             self.assertNotIn("polarity-cmp.tsv", layout.report_names())
+
+    def test_combined_post_clear_is_not_the_disc_inventory(self):
+        text = ("; LNT-30023 - Reset Polarity ; Medium ; 2 ; 0 ;\nStatus: FAIL\n; LNT-30023 - Reset Polarity ;\n"
+                + "".join("; " + " ; ".join(r) + " ;\n" for r in [combined_clear.HEADER, *combined_clear.ROWS]))
+        with patch.object(combined_clear, "DRC_SHA", hashlib.sha256(text.encode()).hexdigest()):
+            combined_clear.check_drc(text)
+        for bad in (text.replace("Medium ; 2 ; 0", "Medium ; 2 ; 1"),
+                    text.replace("state[3]", "state[5]"), text.replace("written[1]", "written[2]"), text.replace("SCLR", "ACLR")):
+            with patch.object(combined_clear, "DRC_SHA", hashlib.sha256(bad.encode()).hexdigest()), self.assertRaises(BuildError):
+                combined_clear.check_drc(bad)
+        self.assertEqual(len(combined_clear.FILES), 448)
+        self.assertNotEqual(combined_clear.DRC_SHA, clear.DRC_SHA)
 
     def test_both_polarities_for_arbitrary_enable_data_and_previous_value(self):
         b = Decisions()

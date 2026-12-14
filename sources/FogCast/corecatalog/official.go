@@ -17,6 +17,12 @@ const (
 	OfficialCatalogPublicKeyHex = "1baed1704c5c99ee0a269e235d1568bf30f509e64ee5c81c6fd064e97c08e27e"
 )
 
+// OfficialDelegatedChannels are the official channels signed by the farm's
+// online key rather than the pinned key (ADR 0010). The pinned key certifies
+// that key in the channel's channel-key.json; kits accept it for these
+// channels and nothing else.
+var OfficialDelegatedChannels = []string{"nightly"}
+
 // DefaultOfficialSource returns the built-in pinned FES official catalog source
 // configured for channel ("stable", "experimental", or "nightly").
 func DefaultOfficialSource(channel string) Source {
@@ -31,12 +37,13 @@ func DefaultOfficialSource(channel string) Source {
 		panic("catalog v2: invalid built-in official public key")
 	}
 	return Source{
-		ID:        OfficialSourceID,
-		Label:     OfficialSourceLabel,
-		BaseURL:   OfficialCatalogBaseURL,
-		Channel:   ch,
-		PublicKey: ed25519.PublicKey(pub),
-		Official:  true,
-		Enabled:   true,
+		ID:                OfficialSourceID,
+		Label:             OfficialSourceLabel,
+		BaseURL:           OfficialCatalogBaseURL,
+		Channel:           ch,
+		PublicKey:         ed25519.PublicKey(pub),
+		DelegatedChannels: append([]string(nil), OfficialDelegatedChannels...),
+		Official:          true,
+		Enabled:           true,
 	}
 }

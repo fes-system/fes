@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 // Home row kinds. The overlay lists pinned rooms, recently played games,
@@ -49,7 +49,7 @@ func userFacingRoom(id string) bool {
 	if slices.ContainsFunc(setupSteps, func(s setupStep) bool { return s.room == id }) {
 		return false
 	}
-	return id != systemRoomID && id != hardwareRoomID && id != coreRoomID && id != colecoArcadeRoomID
+	return id != systemRoomID && id != hardwareRoomID && id != coreRoomID && id != colecoArcadeRoomID && id != gameInfoRoomID
 }
 
 func (a *App) hasColecoRoomOpenLocked() bool {
@@ -191,7 +191,7 @@ func (a *App) roomPickerRowsLocked() []RoomPickerRow {
 		if id == "" {
 			continue
 		}
-		label := strings.TrimSpace(displayGameTitle(game))
+		label := strings.TrimSpace(game.Title)
 		if label == "" {
 			label = id
 		}

@@ -4,7 +4,7 @@
 
 package qemuvirt
 
-import "github.com/DeanoC/fes/platform/embedded/tamago/gic"
+import "github.com/fes-system/fes/platform/embedded/tamago/gic"
 
 // QEMU virt (gic-version=3) GICv3 base addresses and interrupt IDs.
 const (

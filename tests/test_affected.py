@@ -15,7 +15,7 @@ from scripts.affected import (changed_paths, plan, fpga_cores, BENCH_INPUTS, LAN
                                tamago_fogcast_input, tamago_fogcast_packages)
 
 
-from scripts.affected import native_compatibility_input
+from scripts.affected import native_compatibility_input, skew_plan
 
 
 def graph(paths):
@@ -349,7 +349,7 @@ class AffectedTests(unittest.TestCase):
 
     def test_de25_machine_paths_select_their_machines(self):
         board = 'sources/misteross/boards/de25nano/'
-        for path, cores in (('spectrum/derive.py', ['c64', 'pc386', 'spectrum']), ('spectrum/spectrum-clocks.sdc', ['spectrum']),
+        for path, cores in (('spectrum/derive.py', ['c64', 'pc386', 'pcp5', 'spectrum']), ('spectrum/spectrum-clocks.sdc', ['spectrum']),
                             ('atari-st/derive.py', ['atari-st', 'pcxt']), ('atari-st/sim.py', ['atari-st']),
                             ('atari-st/build.py', ['atari-st']),
                             ('c64/derive.py', ['c64']), ('c64/c64-clocks.sdc', ['c64']),
@@ -358,33 +358,37 @@ class AffectedTests(unittest.TestCase):
                             ('producers/build_pcxt_package.py', ['pcxt']),
                             ('pc386/derive.py', ['pc386', 'pcp5']), ('pc386/pc386-clocks.sdc', ['pc386']),
                             ('producers/build_pc386_package.py', ['pc386']),
-                            ('producers/build_machine_package.py', ['atari-st', 'c64', 'de25-ramtest', 'pc386', 'pcxt', 'spectrum']),
-                            ('machine/board.py', ['atari-st', 'c64', 'pc386', 'pcxt', 'spectrum']),
+                            ('producers/build_machine_package.py', ['atari-st', 'c64', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
+                            ('machine/board.py', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
+                            ('machine/machine_pll.ip', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum']),
+                            ('ramtest/build.py', ['de25-ramtest', 'sh4']), ('ramtest/emif-b.tcl', ['de25-ramtest', 'sh4']),
                             ('shared-rtl/fes_spectrum_core.v', ['spectrum']),
                             ('shared-rtl/fes_atari_st_core.v', ['atari-st']),
                             ('shared-rtl/fes_c64_core.v', ['c64']),
                             ('shared-rtl/fes_c64_firmware_rom.v', ['c64']),
                             ('shared-rtl/fes_pcxt_core.v', ['pcxt']),
                             ('shared-rtl/fes_media_sdram.v', ['atari-st', 'spectrum']),
-                            ('shared-rtl/generated/fes_firmware_upload.vh', ['atari-st', 'c64', 'pc386', 'pcxt', 'spectrum']),
-                            ('shared-rtl/fes_firmware_upload.v', ['atari-st', 'c64', 'pc386', 'pcxt', 'spectrum']),
-                            ('shared-rtl/fes_gp_crossing.v', ['atari-st', 'c64', 'pc386', 'pcxt', 'spectrum']),
-                            ('shared-rtl/fes_de25_machine_audio.v', ['atari-st', 'c64', 'pc386', 'pcxt', 'spectrum']),
-                            ('shared-rtl/fes_menu_reader.v', ['atari-st', 'c64', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('shared-rtl/fes_menu_video.v', ['atari-st', 'c64', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('shared-rtl/fes_menu_control.v', ['atari-st', 'c64', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('shared-rtl/fes_computer_mailbox.v', ['atari-st', 'c64', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('shared-rtl/fes_display_plane.v', ['atari-st', 'c64', 'pc386', 'pcxt', 'spectrum', 'zx81']),
+                            ('shared-rtl/generated/fes_firmware_upload.vh', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
+                            ('shared-rtl/fes_firmware_upload.v', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
+                            ('shared-rtl/fes_gp_crossing.v', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
+                            ('shared-rtl/fes_de25_machine_audio.v', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
+                            ('shared-rtl/fes_menu_reader.v', ['atari-st', 'c64', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('shared-rtl/fes_menu_video.v', ['atari-st', 'c64', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('shared-rtl/fes_menu_control.v', ['atari-st', 'c64', 'menu', 'pc386', 'pcp5', 'pcxt', 'spectrum', 'zx81']),
+                            ('shared-rtl/fes_computer_mailbox.v', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'spectrum', 'zx81']),
+                            ('shared-rtl/fes_display_plane.v', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'spectrum', 'zx81']),
                             ('shared-rtl/fes_zx81_core.v', ['zx81']),
-                            ('scanout/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('scanout/fes_de25_scanout.v', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('zx81-hps/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('zx81-hps/fes_de25_computer.v', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('display/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('combined/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('hps/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('quartus.lock', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81'])):
+                            ('scanout/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('scanout/fes_de25_scanout.v', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('zx81/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'spectrum', 'zx81']),
+                            ('producers/__init__.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('zx81-hps/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('zx81-hps/fes_de25_computer.v', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('display/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('combined/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('hps/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('quartus.lock', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81'])):
             with self.subTest(path=path):
                 self.assertEqual(sorted(graph([board + path])['cores']), cores)
 
@@ -692,10 +696,10 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/rtl/fes_application_gp.v': {'application', 'coleco', 'sg1000', 'menu', 'ramtest', 'riscv'},
             'cores/fes-common/rtl/fes_video_720p.v': {'pong', 'ramtest', 'riscv'},
             'cores/fes-common/rtl/fes_audio_i2s.v': {'application', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
-                                                 'pc386', 'pcxt'},
-            'cores/fes-common/rtl/fes_audio_pll.v': {'pcxt'},
+                                                 'pc286', 'pc386', 'pcxt'},
+            'cores/fes-common/rtl/fes_audio_pll.v': {'pcxt', 'pc286'},
             'cores/fes-common/rtl/fes_audio_output.v': {'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
-                                                    'pc386', 'pcxt'},
+                                                    'pc286', 'pc386', 'pcxt'},
             'cores/fes-common/rtl/fes_sn76489.sv': {'coleco', 'sg1000'},
             'cores/fes-common/rtl/fes_z80_ce.sv': {'coleco', 'sg1000', 'sms'},
             'cores/fes-pong/sim/board_models.v': {'pong', 'riscv'},
@@ -710,9 +714,9 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/generated/exchanges.json': {'application'},
             'cores/fes-common/generated/controller-exchanges.json': {'application'},
             'cores/fes-common/generated/fes_application.vh': set(CORES),
-            'cores/fes-menu/rtl/fes_menu_reader.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'},
-            'cores/fes-menu/rtl/fes_menu_control.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'},
-            'cores/fes-menu/rtl/fes_menu_video.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'},
+            'cores/fes-menu/rtl/fes_menu_reader.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-menu/rtl/fes_menu_control.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-menu/rtl/fes_menu_video.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
             'cores/fes-menu/rtl/fes_menu_ddr.v': {'menu'},
             'cores/fes-menu/sim/ddr_model.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco'},
             'scripts/sim_fes_menu.py': {'menu'},
@@ -721,14 +725,14 @@ class AffectedTests(unittest.TestCase):
             'scripts/build_zx81_openrom.py': {'zx81'},
             'scripts/z80asm.py': {'zx81'},
             'cores/fes-zx81/openrom/core.asm': {'zx81'},
-            'cores/fes-common/rtl/fes_display_plane.v': {'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'},
-            'cores/fes-common/rtl/fes_display_cdc.v': {'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'},
+            'cores/fes-common/rtl/fes_display_plane.v': {'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-common/rtl/fes_display_cdc.v': {'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
             'cores/fes-common/sim/display_plane_tb.cpp': {'zx81'},
-            'cores/fes-common/generated/fes_display_plane.vh': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'},
+            'cores/fes-common/generated/fes_display_plane.vh': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
             'cores/fes-apple2/rtl/apple2_machine.sv': {'apple2'},
             'cores/fes-c64/rtl/c64_machine.sv': {'c64'},
             'cores/fes-common/rtl/cpu6502/cpu6502.v': {'apple2', 'c64'},
-            'cores/fes-common/rtl/fes_computer_mailbox.v': {'apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc386', 'pcp5', 'pcxt'},
+            'cores/fes-common/rtl/fes_computer_mailbox.v': {'apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'},
             'cores/fes-common/rtl/t80pa.v': {'coleco', 'sms'},
             'scripts/apple2_slots.py': {'apple2'},
             'scripts/build_apple2_slot_card.py': {'apple2'},
@@ -763,20 +767,20 @@ class AffectedTests(unittest.TestCase):
             'scripts/sim_fes_pcxt_dos.py': {'pcxt'},
             'scripts/build_pcxt_freedos_image.py': {'pcxt'},
             'scripts/pcxt_acceptance_media.py': {'pcxt'},
-            'cores/fes-common/vendor/kf8259/KF8259.sv': {'pcxt', 'pc386', 'pcp5'},
-            'cores/fes-common/vendor/kf8253/read_back.patch': {'pcxt', 'pc386', 'pcp5'},
-            'cores/fes-common/vendor/kf8253/control_word_reset.patch': {'pcxt', 'pc386', 'pcp5'},
-            'cores/fes-common/vendor/kf8253/terminal_count_wrap.patch': {'pcxt', 'pc386', 'pcp5'},
+            'cores/fes-common/vendor/kf8259/KF8259.sv': {'pcxt', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-common/vendor/kf8253/read_back.patch': {'pcxt', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-common/vendor/kf8253/control_word_reset.patch': {'pcxt', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-common/vendor/kf8253/terminal_count_wrap.patch': {'pcxt', 'pc286', 'pc386', 'pcp5'},
             'cores/fes-common/rtl/fes_dma8237.sv': {'pcxt', 'pc386', 'pcp5'},
             'cores/fes-pc386/rtl/pc386_at_core.sv': {'pc386', 'pcp5'},
-            'cores/fes-pc386/sim/pc386.vlt': {'pc386', 'pcp5'},
+            'cores/fes-pc386/sim/pc386.vlt': {'pc286', 'pc386', 'pcp5'},
             'cores/fes-common/rtl/i386/fes_x87_round.sv': {'pc386', 'pcp5', 'de25-x87'},
             'cores/fes-pcp5/rtl/pcp5_fp.sv': {'pcp5'},
             'boards/de25nano/pcp5/fit_shell.py': {'pcp5'},
             'cores/fes-pc386/firmware/rombios/rombios.c': {'pc386', 'pcp5'},
             'scripts/sim_fes_pc386.py': {'pc386', 'pcp5'},
-            'scripts/build_pc386_firmware.py': {'pc386', 'pcp5'},
-            'scripts/build_pc386_freedos_image.py': {'pc386', 'pcp5'},
+            'scripts/build_pc386_firmware.py': {'pc286', 'pc386', 'pcp5'},
+            'scripts/build_pc386_freedos_image.py': {'pc286', 'pc386', 'pcp5'},
             'scripts/pc386_quartus.py': {'pc386'},
             'scripts/yosys_netlist.py': {'pc386'},
             # The pc386 sealer's lockstep gate pins it (#1581 S5).
@@ -818,15 +822,15 @@ class AffectedTests(unittest.TestCase):
                 self.assertEqual(result['cores'], [])
 
     def test_de25_local_producers_select_only_their_package_consumers(self):
-        standard = {'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'de25-ramtest'}
+        standard = {'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest'}
         cases = {
-            'boards/de25nano/producers/build_menu_package.py': {'menu', 'zx81', *standard},
+            'boards/de25nano/producers/build_menu_package.py': {'menu', 'zx81', 'sh4', *standard},
             'boards/de25nano/producers/build_zx81_package.py': {'zx81'},
             'boards/de25nano/producers/build_zx81_static_package.py': {'zx81'},
             'boards/de25nano/producers/export_static_persona.py': {'zx81'},
             'boards/de25nano/producers/review_audio_clocks.py': {'zx81', *standard},
-            'boards/de25nano/package/core_package.py': {'menu', 'zx81', *standard},
-            'boards/de25nano/package/export_core_package.py': {'menu', 'zx81', *standard},
+            'boards/de25nano/package/core_package.py': {'menu', 'zx81', 'sh4', *standard},
+            'boards/de25nano/package/export_core_package.py': {'menu', 'zx81', 'sh4', *standard},
         }
         for path, consumers in cases.items():
             with self.subTest(path=path):
@@ -883,6 +887,50 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             with self.subTest(source=source):
                 self.assertIn('pcp5', graph(['sources/misteross/' + source])['cores'])
 
+    def test_pcp5_and_sh4_select_their_de25_board_inputs(self):
+        # Literal board paths that pc386's machine board (which pcp5 builds
+        # through) and the Dreamcast producer read. Directory roots stand for
+        # a file inside them; Dreamcast's own directory is already sh4.
+        board = Path(__file__).resolve().parents[1] / 'sources/misteross/boards/de25nano'
+        literal = re.compile(r'BOARD \+ "([A-Za-z0-9_./-]+)"')
+        text = (board / 'machine/board.py').read_text()
+        machine = set(literal.findall(text))
+        shell = re.search(r'SHELL_FILES = \(([^)]*)\)', text).group(1)
+        machine.update('shared-rtl/' + name for name in re.findall(r'"([\w.]+)"', shell))
+        self.assertIn('shared-rtl/fes_computer_mailbox.v', machine)
+        machine.update(('scanout/build.py', 'combined/build.py', 'display/build.py', 'hps/build.py',
+                        'producers/build_machine_package.py', 'producers/build_menu_package.py',
+                        'producers/review_audio_clocks.py', 'package/core_package.py'))
+        dreamcast = set(literal.findall((board / 'dreamcast/managed.py').read_text()))
+        dreamcast.update(re.findall(r"'boards/de25nano/([A-Za-z0-9_./-]+)'",
+                                    (board / 'producers/build_menu_package.py').read_text()))
+        dreamcast.update(('scanout/build.py', 'combined/build.py', 'display/build.py', 'hps/build.py',
+                          'zx81-hps/managed_bram.py', 'producers/__init__.py',
+                          'package/core_package.py', 'package/export_core_package.py'))
+        self.assertIn('machine/machine_pll.ip', machine & dreamcast)
+        self.assertIn('ramtest/build.py', dreamcast)
+        for core, paths in (('pcp5', machine), ('sh4', dreamcast)):
+            for path in sorted(paths):
+                if path.endswith('/') or (board / path).is_dir():
+                    continue
+                with self.subTest(core=core, path=path):
+                    self.assertTrue((board / path).exists(), path)
+                    self.assertIn(core, graph(['sources/misteross/boards/de25nano/' + path])['cores'])
+        # What CI runs: shared inputs keep both families and every producer
+        # suite; the EMIF helpers run the ramtest and Dreamcast producer suites.
+        for path in ('scanout/build.py', 'machine/machine_pll.ip', 'shared-rtl/fes_menu_reader.v'):
+            with self.subTest(plan=path):
+                result = plan(['sources/misteross/boards/de25nano/' + path])
+                self.assertTrue({'pcp5', 'sh4'} <= set(result['cores']))
+                self.assertEqual(result['producer_tests'], 'all')
+        result = plan(['sources/misteross/boards/de25nano/ramtest/build.py'])
+        self.assertEqual(result['producer_tests'], {'families': ['de25-ramtest', 'sh4'], 'modules': []})
+        # Dreamcast reads neither the ZX81 board nor the standard machine shell.
+        for path in ('zx81/build.py', 'machine/board.py', 'shared-rtl/fes_menu_control.v',
+                     'shared-rtl/fes_firmware_upload.v', 'shared-rtl/fes_computer_mailbox.v'):
+            with self.subTest(path=path):
+                self.assertNotIn('sh4', graph(['sources/misteross/boards/de25nano/' + path])['cores'])
+
     def test_pcp5_selects_shared_paging_and_x87_simulation_inputs(self):
         # A dependency-only edit must select PCP5 without any PCP5 path in the diff.
         i386 = 'sources/misteross/cores/fes-common/rtl/i386/'
@@ -909,6 +957,22 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         mixed = plan(['sources/misteross/cores/fes-common/rtl/i386/fes_i386_cpu.sv',
                       'sources/misteross/cores/fes-zx81/rtl/zx81.v'])
         self.assertEqual(set(mixed['cores']), {'pc386', 'zx81'})
+
+    def test_pc286_package_and_shared_at_dependencies(self):
+        for path in ('rtl/pc286_cpu.sv', 'rtl/pc286_at.sv', 'vendor/spk286/rtl/timed/spk286_profiled.sv', 'sim/speaker.S'):
+            with self.subTest(path=path):
+                result = plan(['sources/misteross/cores/fes-pc286/' + path])
+                self.assertEqual(result['cores'], ['pc286'])
+                self.assertEqual(result['producer_tests'], {'families': ['pc286'], 'modules': []})
+        for script in ('build_fes_pc286_quartus.py', 'pc286_diagnostic.py', 'pc286_pipeline.py', 'build_pc286_vgabios.py'):
+            self.assertEqual(graph(['sources/misteross/scripts/' + script])['cores'], ['pc286'])
+        for source in ('pc386_vga.sv', 'pc386_disk.sv', 'pc386_rate.sv', 'pc386_io.sv', 'pc386_sysctl.sv',
+                       'pc386_ata.sv', 'pc386_kbc.sv', 'pc386_pic.sv', 'pc386_ram.sv', 'pc386_rtc.sv'):
+            with self.subTest(source=source):
+                result = graph(['sources/misteross/cores/fes-pc386/rtl/' + source])
+                self.assertEqual(set(result['cores']), {'pc286', 'pc386', 'pcp5'})
+        boot_disk = 'sources/misteross/cores/fes-pcxt/firmware/freedos-1.4-xt-360.img'
+        self.assertEqual(set(graph([boot_disk])['cores']), {'pcxt', 'pc286'})
 
     def test_pc386_cpu_profile_only_selects_its_simulation_family(self):
         result = plan(['sources/misteross/scripts/pc386_cpu_profile.py'])
@@ -1251,18 +1315,18 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             (embedded_host / 'main.go').write_text('package main\n')
             (tamago / 'imports.go').write_text(
                 'package main\n'
-                'import `github.com/DeanoC/FogCast/rawpkg`\n'
-                'import "github.com/DeanoC/FogCast/escaped\\x50kg"\n'
+                'import `github.com/fes-system/fes/sources/software/rawpkg`\n'
+                'import "github.com/fes-system/fes/sources/software/escaped\\x50kg"\n'
                 'import (\n'
                 '    // The alias is part of this import spec.\n'
-                '    alias "github.com/DeanoC/FogCast/grouped"\n'
+                '    alias "github.com/fes-system/fes/sources/software/grouped"\n'
                 '    /* A comment between grouped specs. */\n'
-                '    . "github.com/DeanoC/FogCast/dotpkg"\n'
-                '    _ `github.com/DeanoC/FogCast/blankpkg`\n'
+                '    . "github.com/fes-system/fes/sources/software/dotpkg"\n'
+                '    _ `github.com/fes-system/fes/sources/software/blankpkg`\n'
                 ')\n'
-                '// import "github.com/DeanoC/FogCast/commented"\n'
-                '/* import "github.com/DeanoC/FogCast/block-commented" */\n'
-                'var _ = "import \\"github.com/DeanoC/FogCast/quoted-text\\""\n')
+                '// import "github.com/fes-system/fes/sources/software/commented"\n'
+                '/* import "github.com/fes-system/fes/sources/software/block-commented" */\n'
+                'var _ = "import \\"github.com/fes-system/fes/sources/software/quoted-text\\""\n')
             packages = ('rawpkg', 'escapedPkg', 'grouped', 'dotpkg', 'blankpkg',
                         'commented', 'block-commented', 'quoted-text')
             for package in packages:
@@ -1288,7 +1352,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             embedded_host.mkdir(parents=True)
             (embedded_host / 'main.go').write_text('package main\n')
             (tamago / 'bad_import.go').write_text(
-                'package main\nimport (\n alias "github.com/DeanoC/FogCast/known"\n broken\n)\n')
+                'package main\nimport (\n alias "github.com/fes-system/fes/sources/software/known"\n broken\n)\n')
             self.assertIsNone(tamago_fogcast_packages(root))
 
         with patch('scripts.affected.tamago_fogcast_packages', return_value=None):
@@ -1385,6 +1449,98 @@ class PullRequestNarrowingTests(unittest.TestCase):
     def test_unclassified_inputs_still_select_every_core(self):
         self.assertEqual(set(self.cores('cores/fes-common/generated/fes_application.vh')), set(CORES))
         self.assertEqual(set(plan(['<new-branch>'])['cores']), set(CORES))
+
+
+class PushSkewTests(unittest.TestCase):
+    """A merged pull request reruns only lanes main's later changes also reach."""
+    ZX81 = 'sources/misteross/cores/fes-zx81/rtl/fes_zx81_top.v'
+    C64 = 'sources/misteross/cores/fes-c64/rtl/c64_top.v'
+    TENFOOT = 'sources/FogCast/internal/httpapi/server.go'
+
+    def test_no_skew_reruns_nothing(self):
+        result = skew_plan(plan([self.ZX81, self.TENFOOT]), [], 'a' * 40)
+        self.assertFalse(any(result['lanes'].values()))
+        self.assertEqual(result['cores'], [])
+        self.assertEqual(result['skew'], {'tested_head': 'a' * 40, 'paths': []})
+
+    def test_disjoint_lanes_and_cores_are_not_rerun(self):
+        merged = plan([self.TENFOOT])
+        result = skew_plan(merged, [self.ZX81], 'a' * 40)
+        self.assertTrue(result['lanes']['parent'])
+        self.assertFalse(result['lanes']['host'])
+        self.assertFalse(result['lanes']['fpga'])
+        self.assertEqual(result['cores'], [])
+        self.assertFalse(result['test_modes']['full_race'])
+        # Two core changes share the fpga lane but not a simulation.
+        result = skew_plan(plan([self.ZX81]), [self.C64], 'a' * 40)
+        self.assertTrue(result['lanes']['fpga'])
+        self.assertEqual(result['cores'], [])
+
+    def test_shared_lanes_and_cores_rerun_with_the_merged_selection(self):
+        merged = plan([self.ZX81, self.TENFOOT])
+        result = skew_plan(merged, [self.ZX81.replace('top', 'video'), 'sources/FogCast/ui/tenfoot/app.go'], 'a' * 40)
+        self.assertEqual(result['lanes'], merged['lanes'] | {'tamago': False})
+        self.assertIn('zx81', result['cores'])
+        self.assertEqual(result['paths'], merged['paths'])
+
+    def test_unknown_skew_input_keeps_the_whole_merged_plan(self):
+        merged = plan([self.ZX81, self.TENFOOT])
+        result = skew_plan(merged, ['some-new-root/file'], 'a' * 40)
+        self.assertEqual(result['lanes'], merged['lanes'])
+        self.assertEqual(result['cores'], merged['cores'])
+        self.assertEqual(result['test_modes'], merged['test_modes'])
+
+
+    def test_producer_tests_widen_for_cores_main_changed_later(self):
+        shared = 'sources/misteross/cores/fes-common/rtl/fes_audio_i2s.v'
+        merged = plan([self.ZX81])
+        self.assertEqual(merged['producer_tests'], {'families': ['zx81'], 'modules': []})
+        # Main later changed another core: the fpga lane reruns, so c64's suites join zx81's.
+        result = skew_plan(merged, [self.C64], 'a' * 40)
+        self.assertTrue(result['lanes']['fpga'])
+        self.assertEqual(result['producer_tests'], {'families': ['c64', 'zx81'], 'modules': []})
+        # Main later changed shared RTL: every producer suite runs.
+        result = skew_plan(merged, [shared], 'a' * 40)
+        self.assertTrue(result['lanes']['fpga'])
+        self.assertEqual(result['producer_tests'], 'all')
+        # Main later changed nothing in the fpga lane: the merged selection stays.
+        result = skew_plan(merged, [self.TENFOOT], 'a' * 40)
+        self.assertEqual(result['producer_tests'], {'families': ['zx81'], 'modules': []})
+        # The merged pull request already ran every suite: stays 'all'.
+        result = skew_plan(plan([shared]), [self.C64], 'a' * 40)
+        self.assertEqual(result['producer_tests'], 'all')
+
+    def test_skew_exception_falls_back_to_the_full_push_plan(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            def git(*args):
+                return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
+            git('init', '-q', '-b', 'main')
+            git('config', 'user.email', 'ci@example.invalid')
+            git('config', 'user.name', 'CI')
+            revisions = []
+            for name in ('a.txt', self.ZX81):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(name + '\n')
+                git('add', name)
+                git('commit', '-q', '-m', name)
+                revisions.append(git('rev-parse', 'HEAD'))
+            base, head = revisions
+            script = Path(__file__).resolve().parents[1] / 'scripts' / 'affected.py'
+            def run(*extra):
+                return subprocess.run([sys.executable, str(script), '--root', str(root),
+                                       '--base', base, '--head', head, *extra],
+                                      text=True, capture_output=True)
+            full = run()
+            self.assertEqual(full.returncode, 0, full.stderr)
+            # An unknown tested head makes the skew diff raise.
+            narrowed = run('--tested-head', 'f' * 40)
+            self.assertEqual(narrowed.returncode, 0, narrowed.stderr)
+            self.assertEqual(json.loads(narrowed.stdout), json.loads(full.stdout))
+            self.assertTrue(any(json.loads(full.stdout)['lanes'].values()))
+            self.assertIn('push runs its full plan: skew narrowing against tested head', narrowed.stderr)
+            self.assertNotIn('push runs its full plan', full.stderr)
 
 
 if __name__ == '__main__':

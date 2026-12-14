@@ -39,7 +39,7 @@ class NanoROMOwnerTests(unittest.TestCase):
                 'nano_usb_platform.c', 'nano_usb_board.c', 'nano_mac.c', 'nano_usb_service.c', 'nano_usb_composition.c',
                 'tests/nano_rom_owner_test.c')]
             subprocess.run([*argv, '-o', str(binary)], check=True, timeout=30)
-            for fault in range(47):
+            for fault in range(48):
                 with self.subTest(fault=fault):
                     result = subprocess.run([str(binary), str(fault)], capture_output=True, text=True, timeout=15)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

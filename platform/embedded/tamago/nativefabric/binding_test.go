@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
 )
 
 func fixtureProfile() IdentityProfile {

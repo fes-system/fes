@@ -18,9 +18,10 @@ with zero in the upper halfword. The same endpoint serves the Area-0 mirror
 and PVR DMA.
 
 Holly queues a 32-pixel RGB565 row or up to 16 packed RGB888 pixels per
-request. With the 2:1 interlaced scaler enabled, successive lines alternate
-between two field buffers. Each buffer advances by one programmed stride
-per pair of lines. The writer uses the low two mask bits to suppress the
+request. With 2:1 interlacing, a render writes only the selected field
+and advances one stride per pair of raster lines. SCALER_CTL bit 18
+selects the second field and FB_W_SOF2 when set. Vertical filtering
+remains unimplemented. The writer uses the low two mask bits to suppress the
 first and last byte of a clipped halfword. Address, payload, last lane and
 mask stay fixed through the final AXI write response. Holly can fill the
 next row in parallel. Even and odd halfword lanes have separate write paths.
@@ -493,8 +494,8 @@ updates the drive interrupt, and presents one G1 DMA word at a time.
 The host advances the mounted image only after Holly accepts the word.
 Device reset discards staged DMA data and keeps the disc mounted.
 GET SCD format 1 reports the Q position. CD PLAY and pause/resume track
-the audio range and repeat count at 75 frames per second. This transport
-does not mix CD-DA samples into the audio output.
+the audio range and repeat count at 75 sectors per second. Native audio
+profiles deliver [CD audio](#cd-audio) to AICA.
 The same mailbox serves the AICA wave RAM, ARM reset, sample timers and
 disconnected modem registers. The HPS diagnostic interprets ARM-state sound
 code from shared wave RAM. The always-available wave RAM asserts the AICA DMA
@@ -555,7 +556,7 @@ replay the local City Escape V59 reference checkpoint against signed stereo
 PCM, with no game or firmware data in the test. `make test-aica-mixer-sdram`
 runs the mixer and G2 traffic through the shared SDRAM controller and pin model.
 The engine does not yet model envelopes, the voice low-pass filter, LFO,
-noise, CDDA or the effects DSP. Its PCM valid can move within a sample period,
+noise or the effects DSP. Its PCM valid can move within a sample period,
 so the board audio path still needs an output buffer and rate conversion.
 
 The managed `project` and `synth` diagnostics can select the experimental wet
@@ -563,8 +564,8 @@ path with `--wip --native-aica --aica-sdram --aica-audio --aica-wet-dsp`.
 It is not enabled for ordinary builds or packages. `make test-aica-wet` checks
 synthetic PCM, MIXS register accesses, DSP register polling at the sample
 boundary, and default-off behavior. It also runs a synthetic ARM driver that
-programs the voice and DSP while G2 accesses wave RAM. CDDA and external
-inputs are still missing. The wet path's fitted area and timing have not been qualified.
+programs the voice and DSP while G2 accesses wave RAM. The wet path's fitted
+area and timing have not been qualified.
 
 For wave-memory experiments, add `--aica-wave-service` to that diagnostic
 configuration. It uses speculative voice and DSP reads, posted DSP stores,
@@ -640,9 +641,40 @@ guest, then checks signature `0x46455344` and the loaded payload bytes.
 Use the flash settings from `gdrom-boot-test`, which match the diagnostic
 RTC at power-on. The BIOS and generated media remain local user inputs.
 
+### CD audio
+
+When native audio is enabled, the HPS streams signed 16-bit stereo pairs
+from raw GDI audio tracks. Each accepted AICA frame takes one pair at
+44.1 kHz. The direct mixer snapshots EFSDL and EFPAN at offsets `0x2040`
+and `0x2044`, applies the two Q15 gains, and sums both channels with the
+voices before mono, master volume and clipping. EXTS0 and EXTS1 at
+`0x45c0` and `0x45c4` expose the unscaled samples. The wet path also
+holds this pair for DSP inputs 48 and 49 when it publishes the frame.
+
+The private GD-ROM mailbox uses the following offsets. Reads of the two
+write ports still return the [AICA startup trace](#aica-startup-trace).
+
+| Offset and direction | Value |
+| --- | --- |
+| `0x04` read | Bit 4 advertises CD-DA. Bits 15–6 give FIFO occupancy from 0 to 512 stereo pairs. Bits 31–16 hold the run epoch. |
+| `0x34` write | Left sample in bits 15–0 and right sample in bits 31–16. Accepted only during playback with space available. |
+| `0x38` write | Current epoch in bits 31–16. Write 0 to stop and flush, 1 to resume, 2 to pause, or 3 to replace the range and start. Bits 15–2 are zero. |
+
+Pause preserves queued pairs. An empty FIFO yields silence until the
+next pair arrives. The Q position follows consumption, so an underrun
+does not skip disc samples. A headless profile keeps drive-clock timing.
+`make test-gdrom-mailbox` checks the transport with generated GDI samples.
+`make test-aica-mixer` checks all level and pan codes. `make test-aica-wet`
+combines an active voice with both direct and DSP external inputs.
+`make test-aica-i2s` decodes nine voices and a stereo CD pair from
+the simulated output pins after reset.
+
 ### Diagnostic menu input
 
 The managed GD-ROM wrapper exposes a single Maple controller on port A.
+Its replies address the host (0x00) and identify the controller (0x20)
+as the sender. The [Maple command and reply layouts](https://segaretro.org/images/7/78/DreamcastDevBoxSystemArchitecture.pdf#page=249)
+put the destination byte first in both directions.
 It consumes transmit frames for the disconnected ports and leaves them to
 time out normally. A full 32-bit HPS write to `0x2001043c` sets active-high
 buttons in bits 15–0, signed main-stick X in bits 23–16 and signed Y in
@@ -759,6 +791,36 @@ DMA, read replies, or full instruction stall time. Synthetic packet tests
 do not establish the causes of the gap in a live game.
 
 
+### Lean telemetry fit
+
+`managed.py build --wet-wip-profile de25-wet-wip-v1 --lean-telemetry` (with or
+without `--holly-city`) defines `FES_DC_LEAN_TELEMETRY` for the GD-ROM endpoint.
+It is an area measurement, not a product: the build stops after `timing.json`
+with no fitted review, signoff or package, because those reviews name the
+removed capture registers. Without the flag the profile is unchanged.
+
+The lean endpoint keeps the PIO/DMA transport, the menu controller, the
+239-line control (`0xa0`, `0xa1`, `0xa6`) and the AICA status words
+(`0xac`–`0xaf`). It removes the PRF1 frame profile, the TAT1 bank trace, their
+18 RAM banks, the VBT1 history and snapshot, the C2D1 snapshot and the AICA
+reset trace. Offsets `0x34` and `0x38` and every removed selector read zero.
+
+Selector `0x99` reads `LTM1` (`0x4c544d31`) in place of `PRF1`. `0xa1` is then
+live status: bit 7 is the running guest and bit 6 the 239-line enable. Three
+live words remain for frame rates:
+
+| Selector | Value |
+| --- | --- |
+| `0x90` | Holly clock ticks at 100 MHz while the guest runs |
+| `0x91` | Accepted render starts |
+| `0x92` | HDMI source acquisitions |
+
+`gdrom-hps --fps` samples them once a second for 60 seconds and prints both
+rates. On an LTM1 bitstream `--frame-profile`, `--ta-bank-trace` and
+`--video-boot-report` say the report is not in this bitstream and exit zero.
+`--boot-trace` prints one `BOOT_AICA_TRACE` line when `0x38` has no `0xa1ca`
+identifier.
+
 ### Cube frame profiling
 
 On the leased kit, run `gdrom-hps --frame-profile` alongside the media service
@@ -817,6 +879,16 @@ signoff. It uses 200 MHz SH-4 and 100 MHz Holly. It neither replaces
 `fes.menu` nor adds a catalog entry. Diagnostic builds retain their JTAG boot
 path. The WIP package stages firmware through the HPS and does not use JTAG.
 
+The fixed wet profile still compiles the bank B JTAG-to-Avalon master.
+`--no-jtag-loader`, valid only with `--wet-wip-profile`, omits that master:
+`prepare-emif.tcl` does not source `loader-jtag.tcl`, the project does not
+assign `jtag.sdc`, and the wrapper connects the HPS boot stager straight to
+the loader. The build record carries `dreamcast_loader_host` so the design
+identity differs from the sealed profile. This variant fits and must meet
+timing, but it has no fitted signoff and exports no package: the fitted
+reviews name the JTAG reset chains, IP sources and RAM. `boot.tcl` readback
+does not work on it.
+
 During a running WIP session, `gdrom-hps --framebuffer` writes one raw guest
 field as PPM to stdout without using HDMI or JTAG. RGB565, packed RGB888 and
 XRGB8888 are supported. The first metadata read latches the size, base and parity
@@ -839,7 +911,7 @@ the producer. The HPS still boots the firmware and services disc requests.
 The FPGA runs the AICA ARM boot subset and uses the board SDRAM for its
 2 MiB wave RAM. This variant does not add a catalog entry.
 
-The board-SDRAM WIP build selects M20K storage for the HPS scanout
+With the standard display path, the board-SDRAM WIP build selects M20K storage for the HPS scanout
 interconnect’s 193-entry, 274-bit response FIFO. The producer checks the
 generated FIFO and its parent against the reviewed sources, records the
 original and derived parent digests in `combined/hps/generation.json`, and
@@ -849,6 +921,12 @@ The same build enables inferred RAM for the HPS SDRAM adapter’s 16-entry,
 441-bit AXI read-response FIFO. It checks the generated adapter, interconnect
 and FIFO sources and records the derived wrapper digest. The change applies
 inside the read FIFO wrapper, leaving the adapter and write FIFO settings intact.
+
+To build the managed variant with the minimal clk_sys scanout IP
+(`fes_de25_min_scanout`, eliminating `fes_ctrl_cdc` and `fes_mem_cdc`), pass
+`--minimal-scanout` (or `MANAGED_MINIMAL_SCANOUT=1` with `make fit-managed`).
+When `--gdrom` is also selected, `shared_resets.py` derives only the two
+100 MHz reset-release delays for `fes_gdrom_cdc`.
 
 On the managed Linux DE25 kit, use kit software built from the same revision.
 Stage the sealed core package under the runtime's existing package root (for

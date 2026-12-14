@@ -66,6 +66,10 @@ module fes_sh7091 #(
     output logic        sdram_mode_set,
     output logic [11:0] sdram_mode_address,
     output logic        retired,
+`ifdef FES_DC_LEAN_TELEMETRY
+    output logic [31:0] mvc_pc,
+    output logic [1:0] mvc_gate,
+`endif
     output logic [31:0] retired_pc,
     output logic [3:0]  fault,
     output logic [31:0] fault_pc,
@@ -148,6 +152,9 @@ module fes_sh7091 #(
         .mem_rmask(cpu_rmask), .mem_addr(cpu_addr), .mem_wstrb(cpu_wstrb), .mem_wdata(cpu_wdata),
         .mem_read_line(cpu_read_line), .mem_r_last,
         .mem_rvalid(bus_edge && cpu_rvalid), .mem_rdata(cpu_rdata),
+`ifdef FES_DC_LEAN_TELEMETRY
+        .mvc_pc, .mvc_gate,
+`endif
         .retired, .retired_pc, .fault, .fault_pc
     );
 

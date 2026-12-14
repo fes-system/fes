@@ -14,9 +14,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/localcores"
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 	lua "github.com/yuin/gopher-lua"
 )
 
@@ -139,6 +140,18 @@ type Options struct {
 	// Released reports whether a core's catalog entry puts it in a planned
 	// release. Nil releases nothing.
 	Released func(coreID string) bool
+	// CoreName names a core from its catalog entry, falling back to the
+	// package's own name. Nil uses the package name.
+	CoreName func(coreID, fallback string) string
+	// CorePresentations lists installed cores whose catalog entry carries a
+	// presentation block, in catalog order. Nil lists none.
+	CorePresentations func() []corecatalog.CoreV2
+	// CoreIcon returns the stored catalog icon of an installed core
+	// (image.core_icon). Nil has none.
+	CoreIcon func(coreID string) ([]byte, bool)
+	// KitName returns the kit's name for room.kit_name(); nil or empty when
+	// the launcher is not a kit's own display.
+	KitName func() string
 	// InitialGameID carries the selected library entry into a nested setup
 	// room. Direct room opens leave it empty and use saved room navigation.
 	InitialGameID string
@@ -161,6 +174,9 @@ type Options struct {
 // launcher calls every method while holding its own state lock. Only
 // DeliverCover may be called from another goroutine.
 type Instance struct {
+	// modal is set by room.modal while the room shows a menu of its own:
+	// the launcher then gives it Back and Details (see Modal).
+	modal  bool
 	pack   Pack
 	opts   Options
 	budget Budget
@@ -203,6 +219,8 @@ type Instance struct {
 	gameVersion  map[string]uint64
 	gameEpoch    uint64
 	images       map[string]*Image
+	stdlibImages map[string]*stdlibIcon // process-wide embedded icon decoders
+	prefetch     map[string]func() Image
 	store        *store
 	logs         []string
 
@@ -244,30 +262,30 @@ type Instance struct {
 }
 
 type asyncResult struct {
-	cb           *lua.LFunction
-	err          error
-	libraryQuery bool
-	transient    bool
-	more         bool
-	games        []hostclient.Game
-	homeFamily   bool
-	cancelled    *atomic.Bool
-	gameTable    *lua.LTable
-	gameIndex    int
-	partialGame  *lua.LTable
-	partialList  *lua.LTable
-	variantIndex int
-	queryEpoch   uint64
-	variants     []hostclient.Game
-	windowPage   *GameWindowPage
-	platforms    []hostclient.Platform
-	collections  []hostclient.Collection
-	game         *hostclient.Game
-	imageKey     string
-	img          *image.RGBA
-	hardware     *hostclient.HardwareSnapshot
-	selection    *hostclient.CoreEntryExpansion
-	cores        []localcores.Core
+	cb             *lua.LFunction
+	err            error
+	libraryQuery   bool
+	transient      bool
+	more           bool
+	games          []hostclient.Game
+	homeFamily     bool
+	cancelled      *atomic.Bool
+	gameTable      *lua.LTable
+	gameIndex      int
+	partialGame    *lua.LTable
+	partialList    *lua.LTable
+	variantIndex   int
+	queryEpoch     uint64
+	variants       []hostclient.Game
+	windowPage     *GameWindowPage
+	platforms      []hostclient.Platform
+	collections    []hostclient.Collection
+	game           *hostclient.Game
+	imageKey       string
+	img            *image.RGBA
+	hardware       *hostclient.HardwareSnapshot
+	selection      *hostclient.CoreEntryExpansion
+	cores          []localcores.Core
 	catalogSnap    *CatalogSnapshot
 	catalogJob     *CatalogJobItem
 	catalogFolders *[]CatalogFolderMatch
@@ -276,7 +294,7 @@ type asyncResult struct {
 	savedSettings  *hostclient.LibrarySettings
 	scanStatus     *hostclient.LibraryScanStatus
 	hardwareRead   bool
-	hardwareSave bool
+	hardwareSave   bool
 	// api is the room API whose result this is, such as library.platforms,
 	// named in callback errors. library.query results carry libraryQuery.
 	api string
@@ -434,10 +452,14 @@ func (r *Instance) Load() error {
 	if _, err := r.call(fn, r.budget.Load, 0); err != nil {
 		return r.fail(fmt.Errorf("%s chunk: %w", r.pack.Main, err))
 	}
-	r.loaded = true
 	if err := r.callGlobal("load", r.budget.Load); err != nil {
 		return r.fail(err)
 	}
+	for _, decode := range r.prefetch {
+		decode()
+	}
+	r.prefetch = nil
+	r.loaded = true
 	return nil
 }
 

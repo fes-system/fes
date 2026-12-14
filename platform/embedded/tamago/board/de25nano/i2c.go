@@ -7,8 +7,8 @@ package de25nano
 import (
 	"fmt"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/adv7513"
-	"github.com/DeanoC/fes/platform/embedded/tamago/i2c"
+	"github.com/fes-system/fes/platform/embedded/tamago/adv7513"
+	"github.com/fes-system/fes/platform/embedded/tamago/i2c"
 )
 
 // OpenI2C releases reset for Agilex 5 DesignWare APB I2C controller index (0..4)

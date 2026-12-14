@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	release "github.com/DeanoC/FogCast/appliance"
-	store "github.com/DeanoC/FogCast/appliance/store"
+	release "github.com/fes-system/fes/sources/software/appliance"
+	store "github.com/fes-system/fes/sources/software/appliance/store"
 )
 
 // ReadBootIdentity accepts only the bootstrap's ticket for this actual boot.

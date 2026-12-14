@@ -6,8 +6,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/ui/localfeed"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/ui/localfeed"
 )
 
 // runNativeKeyboardWorker drives an injected, bounded step until its own

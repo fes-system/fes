@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	lua "github.com/yuin/gopher-lua"
 )
 
@@ -200,7 +200,6 @@ func (r *Instance) Resize(width, height int) {
 	r.seg.drop()
 	r.roomTable.RawSetString("width", lua.LNumber(width))
 	r.roomTable.RawSetString("height", lua.LNumber(height))
-	r.setHeroTable()
 	if r.fatal != nil || !r.loaded {
 		return
 	}
@@ -234,6 +233,17 @@ func (r *Instance) coreShown(coreID string) bool {
 	return !r.opts.ReleaseOnly || (r.opts.Released != nil && r.opts.Released(coreID)) ||
 		strings.HasPrefix(coreID, "mister.") || strings.HasPrefix(coreID, "community.") ||
 		(coreID != "" && coreID == r.opts.InitialCoreID)
+}
+
+// coreName is the display name of an installed core.
+func (r *Instance) coreName(coreID, packageName string) string {
+	if r.opts.CoreName != nil {
+		return r.opts.CoreName(coreID, packageName)
+	}
+	if packageName != "" {
+		return packageName
+	}
+	return coreID
 }
 
 // ReleaseOnly reports whether the room was opened hiding held-back cores.

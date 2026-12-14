@@ -113,7 +113,7 @@ The exact media SHA-256 is
 The embedded bytes and license are retained under
 `catalog/seeds/coleco-controllers.{hex,LICENSE}` for migration. The diagnostic
 continuously displays both players' joystick and keypad bytes, making
-directions, Fire 1, and Fire 2 visible through the existing keyboard transport.
+directions, Fire 1, and Fire 2 visible through the controller ports.
 It is a controls diagnostic, not a retail-game compatibility claim. The
 explicit `core-media` operation remains available for development uploads.
 No default ZX81 tape is selected.
@@ -491,8 +491,8 @@ Selection verifies the binary's digest and exact declared source size. It
 binds the package ID and ROM name; replacing a title's package normally
 requires an explicit new ROM selection. The host rebinds a saved media ID
 after a package switch only when the saved ROM ID and exact source size match
-the new firmware requirement and the title is a format-3 ZX81 (`machine-rom`)
-or still on [bundled firmware](../../../docs/bundled-firmware.md), using the
+the new firmware requirement and the requirement is an 8 KiB `machine-rom`
+(the machine's own BASIC ROM, whatever the core id) or the title is still on [bundled firmware](../../../docs/bundled-firmware.md), using the
 media ID as the compare-and-swap value. Other mismatched selections remain
 stale and block launch. A firmware-role title with no saved selection gets the
 current bundled image for its core, ROM ID and size, when the host has one.
@@ -783,13 +783,19 @@ is not overwritten.
 A shelf is one computer's disks a person made on the kit, plus its game disks
 that have saved changes. A game disk that was only played is not on it.
 There is one shelf per computer, named by its core ID, so a disk is never
-offered to another computer: `fes.atari-st` and `fes.pcxt-dos` have one.
-Any other core answers `UNSUPPORTED_OPERATION`. Saved changes live on a kit,
+offered to another computer. A core has a shelf when one of its installed
+packages declares a writable floppy the host can make disks for: the ST
+floppy (`fes.media.atari-st-floppy` with `-write`, on a format-3 firmware
+package) or the PC/XT floppy (`fes.media.pcxt-floppy` with `-write`). The
+core ID itself is not checked, so a new core that declares one of these gets
+a shelf without a host change. Any other core answers
+`UNSUPPORTED_OPERATION`. Saved changes live on a kit,
 not in the host library, so a shelf is read for one kit: the session's
 target, or the selected one.
 
-`GET /api/v1/library/disk-shelves/{core_id}` returns `target`, `target_id`,
-`kept_known` and `disks`. Each disk has `game_id`, `title`, `package_id`,
+`GET /api/v1/library/disk-shelves/{core_id}` returns `drive`
+(`atari-st-floppy` or `pcxt-floppy`, the floppy those packages declare),
+`target`, `target_id`, `kept_known` and `disks`. Each disk has `game_id`, `title`, `package_id`,
 `media_id`, `size`, `made`, `kept`, `kept_revision` and `in_drive`.
 
 - `made` is true for a new disk or a copy.
@@ -808,7 +814,7 @@ only the disks made here are listed.
 
 | Request | Body | Does |
 | --- | --- | --- |
-| `POST /api/v1/library/disk-shelves/{core_id}` | `title`, `package_id`; for an ST disk optional `tracks`, `heads`, `sectors`; for a PC/XT disk `contents` | Makes a new disk under that name for an installed package of that core. Answers 201. |
+| `POST /api/v1/library/disk-shelves/{core_id}` | `title`, `package_id`; for an ST-floppy shelf optional `tracks`, `heads`, `sectors`; for a PC/XT-floppy shelf `contents` | Makes a new disk under that name for an installed package of that core. Answers 201. |
 | `POST .../disk-shelves/{core_id}/{game_id}/copy` | `title` | Makes a new disk from the disk as it stands: its saved changes when it has any, otherwise its image. Answers 201. |
 | `POST .../disk-shelves/{core_id}/{game_id}/revert` | `expected_revision` | Discards the saved changes, so the disk is again the image it was imported or made as. |
 | `POST .../disk-shelves/{core_id}/{game_id}/rename` | `expected_revision`, `title` | Renames a disk made here. |
@@ -1000,6 +1006,10 @@ list. Disk 1's name is the entry's `media_name`, set through
   disk shelf lists disk 1's saved changes only.
 
 ## pc386 hard-disk entries
+
+The experimental PC286 follows these same hard-disk commands. Its fixed
+12 MHz profile needs no machine settings. Use Stop to save disk changes
+and reopen the same game with the same base disk to restore them.
 
 A pc386 library entry binds one immutable raw hard-disk image (`.img`): 1 to
 128 MiB in whole 512-byte sectors, with the `hard-disk` media role. Import it

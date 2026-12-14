@@ -29,7 +29,7 @@ WINDOW_FILES = tuple(prefix + name for prefix in (
 ) for name in ("fes_embedded_window_reader.sv", "fes_embedded_window_control.sv"))
 COMPUTER_FILES = tuple(prefix + name for prefix in (
     "fes_mailbox/",
-    "peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_computer/fes_de25_computer_10/synth/",
+    "peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_computer/fes_de25_computer_11/synth/",
 ) for name in ("fes_de25_computer.v", "generated/fes_de25_computer.vh"))
 
 

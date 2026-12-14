@@ -3,8 +3,8 @@ package tenfoot
 import (
 	"testing"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/inputmap"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/inputmap"
 )
 
 func promptWords(p PadPrompts, hint string) string { return gfx.PromptWords(p.apply(hint)) }

@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/appliance/blockprobe"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/appliance/blockprobe"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const defaultMaxZIPEntries = 4096

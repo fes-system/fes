@@ -55,9 +55,18 @@ module fes_holly_modifier_roster (
     wire render_claim = accept_render && context_present[render_context] && context_sealed[render_context];
     wire own_write = bin_write_context == build_context && build_active && !context_frozen[build_context] &&
                      !(accept_render && render_context == build_context);
+    // A producer can place the descending OPB above its ascending ISP
+    // stream in one page. Require strictly disjoint 1 KiB blocks on
+    // every write in either order. Other contexts still lose the page.
+    logic [10:0] opb_floor;
+    wire [10:0] write_block = {1'b0,bin_write_address[19:10]};
+    wire opb_above_isp = bin_write_address[1:0] == 0 &&
+                         (!have_parameter_write || write_block[9:0] > last_parameter_word[17:8]);
     wire bad_owned_write = !writer_users[build_context] ||
-                           (bin_write_parameter ? (write_page!=build_context || !new_parameter_word) :
-                                                  write_page==build_context);
+        (write_page == build_context ?
+         (producer_context != build_context || restart ||
+          (bin_write_parameter ? (!new_parameter_word || write_block >= opb_floor) : !opb_above_isp)) :
+         bin_write_parameter);
     wire [7:0] foreign_mask = own_write ? ~build_bit : '1;
     wire [7:0] own_mask = own_write && bad_owned_write ? build_bit : '0;
     wire [7:0] bin_kill = bin_write_valid ? ((writer_users & foreign_mask) | own_mask) : '0;
@@ -187,7 +196,11 @@ module fes_holly_modifier_roster (
                 in_header<=0;
                 header_has_record<=0;
                 in_scope<=0;
+                opb_floor<=11'd1024;
             end else if (build_ready) begin
+                if (bin_write_valid && !bin_write_parameter && bin_write_context == build_context &&
+                    write_page == build_context && write_block < opb_floor)
+                    opb_floor<=write_block;
                 if (bin_write_valid && bin_write_parameter && bin_write_context == build_context) begin
                     last_parameter_word<=bin_write_address[19:2];
                     have_parameter_write<=1;

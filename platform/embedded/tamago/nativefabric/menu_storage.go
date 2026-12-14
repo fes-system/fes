@@ -5,8 +5,8 @@ import (
 	"errors"
 	"math"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
-	"github.com/DeanoC/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 )
 
 // ResumeStorageAfterReturn resumes only the completed transfer's original

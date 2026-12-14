@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package nativefabric
+
+import (
+	"context"
+	"testing"
+
+	"github.com/fes-system/fes/platform/embedded/tamago/ext4"
+	"github.com/fes-system/fes/sources/software/hostclient"
+)
+
+type stubProgramStorageHandler struct {
+	status hostclient.LibraryStorage
+	err    error
+	calls  int
+}
+
+func (s *stubProgramStorageHandler) StorageStatus(context.Context) (hostclient.LibraryStorage, error) {
+	if s.err != nil {
+		return hostclient.LibraryStorage{}, s.err
+	}
+	return s.status, nil
+}
+
+func (s *stubProgramStorageHandler) ExpandDataPartition(context.Context) (hostclient.DataPartitionExpandResult, error) {
+	s.calls++
+	if s.err != nil {
+		return hostclient.DataPartitionExpandResult{}, s.err
+	}
+	if s.status.DataPartition == nil || !s.status.DataPartition.CanExpand {
+		return hostclient.DataPartitionExpandResult{}, ext4.ErrNothingToExpand
+	}
+	next := s.status
+	dp := *s.status.DataPartition
+	action := dp.Action
+	dp.CurrentBytes = dp.TargetBytes
+	dp.ExpandableBytes = 0
+	dp.CanExpand = false
+	dp.Action = "none"
+	dp.Reason = "data partition already fills disk"
+	next.DataPartition = &dp
+	next.DiskTotalBytes = int64(dp.TargetBytes)
+	next.DiskFreeBytes = int64(dp.TargetBytes) - 1024
+	s.status = next
+	return hostclient.DataPartitionExpandResult{
+		Action:  action,
+		Storage: next,
+	}, nil
+}
+
+func TestProgramBackendStorageStatusAndExpand(t *testing.T) {
+	_, b, c := backendFixture(t)
+	ctx := context.Background()
+
+	// Without handler attached, routes return 404 unsupported.
+	if _, err := c.LibraryStorage(ctx); err == nil {
+		t.Fatal("expected LibraryStorage to fail when no handler is set")
+	}
+
+	h := &stubProgramStorageHandler{
+		status: hostclient.LibraryStorage{
+			DiskFreeBytes:  4 << 30,
+			DiskTotalBytes: 8 << 30,
+			DataPartition: &hostclient.DataPartitionStatus{
+				Available:       true,
+				Action:          "expand",
+				CanExpand:       true,
+				PartitionIndex:  3,
+				CurrentBytes:    8 << 30,
+				TargetBytes:     64 << 30,
+				DiskBytes:       64 << 30,
+				ExpandableBytes: 56 << 30,
+			},
+		},
+	}
+	b.SetStorageHandler(h)
+
+	st, err := c.LibraryStorage(ctx)
+	if err != nil {
+		t.Fatalf("LibraryStorage: %v", err)
+	}
+	if st.DataPartition == nil || !st.DataPartition.CanExpand || st.DataPartition.Action != "expand" {
+		t.Fatalf("unexpected storage status: %+v", st)
+	}
+
+	res, err := c.ExpandDataPartition(ctx)
+	if err != nil {
+		t.Fatalf("ExpandDataPartition: %v", err)
+	}
+	if res.Action != "expand" || res.Storage.DiskTotalBytes != 64<<30 || res.Storage.DataPartition == nil || res.Storage.DataPartition.CanExpand {
+		t.Fatalf("unexpected expand result: %+v", res)
+	}
+	if h.calls != 1 {
+		t.Fatalf("expand calls = %d, want 1", h.calls)
+	}
+
+	// Second expand returns conflict because partition already fills disk.
+	if _, err := c.ExpandDataPartition(ctx); err == nil {
+		t.Fatal("expected second ExpandDataPartition to fail with conflict")
+	}
+
+	// While a core is running, ProgramBackend refuses expand with NOT_READY.
+	h.status.DataPartition.CanExpand = true
+	h.status.DataPartition.Action = "expand"
+	if _, err := c.Launch(ctx, "native-0"); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if _, err := c.ExpandDataPartition(ctx); err == nil {
+		t.Fatal("expected ExpandDataPartition while running core to fail")
+	}
+	if _, err := c.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}

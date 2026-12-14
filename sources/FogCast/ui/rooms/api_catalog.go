@@ -19,18 +19,26 @@ type CatalogSourceItem struct {
 }
 
 type CatalogCoreItem struct {
-	SourceID           string
-	CoreID             string
-	System             string
-	FamilyID           string
-	Label              string
-	Description        string
-	CoreClass          string
-	SystemGroup        string
-	Origin             string
-	Standing           string
-	Version            string
-	License            string
+	SourceID    string
+	CoreID      string
+	System      string
+	FamilyID    string
+	Label       string
+	Description string
+	CoreClass   string
+	SystemGroup string
+	Origin      string
+	Standing    string
+	Version     string
+	License     string
+	Homepage    string
+	// Source names where the core was built from and, for a port, its
+	// upstream; zero when the entry names none. Credits list its authors.
+	SourceRepo         string
+	SourceCommit       string
+	UpstreamRepo       string
+	UpstreamCommit     string
+	Credits            []string
 	Size               int64
 	SupportsSaves      bool
 	RequiresMedia      bool
@@ -321,6 +329,16 @@ func (r *Instance) catalogSnapshotTable(snap CatalogSnapshot) *lua.LTable {
 		row.RawSetString("standing", lua.LString(c.Standing))
 		row.RawSetString("version", lua.LString(c.Version))
 		row.RawSetString("license", lua.LString(c.License))
+		row.RawSetString("homepage", lua.LString(c.Homepage))
+		row.RawSetString("source_repo", lua.LString(c.SourceRepo))
+		row.RawSetString("source_commit", lua.LString(c.SourceCommit))
+		row.RawSetString("upstream_repo", lua.LString(c.UpstreamRepo))
+		row.RawSetString("upstream_commit", lua.LString(c.UpstreamCommit))
+		credits := L.NewTable()
+		for _, credit := range c.Credits {
+			credits.Append(lua.LString(credit))
+		}
+		row.RawSetString("credits", credits)
 		row.RawSetString("size", lua.LNumber(c.Size))
 		row.RawSetString("supports_saves", lua.LBool(c.SupportsSaves))
 		row.RawSetString("requires_media", lua.LBool(c.RequiresMedia))

@@ -69,8 +69,8 @@ brief already names "Games for this machine" as undesigned.
 | 386 PC | 386 PC with FreeDOS | Show all cores, until the release scope changes |
 
 PC/XT and pc386 are v2 in the [release scope](../../../support-matrix.md#release-scope)
-and have no row in `stdlib/systems.lua`, so they have no workbench at all
-today. These screens do not add them to v1 Home.
+and are left out of v1 Home by their catalog `release_scope`. These screens
+do not add them to v1 Home.
 
 The ZX81 gets the same screen as the others, with one extra button,
 **Expansions**, which opens the existing Sinclair workshop (`example.hardware`)
@@ -373,6 +373,11 @@ Family marks are the Home placeholders; original icons are
 their colours are new placeholders.
 
 ### Reproduce
+
+The tooling room uses the hero destination panel, which Tenfoot no longer
+has, so it renders only from a revision before that panel was removed (the
+parent of the commit that removed `ui/tenfoot/room_hero.go`). The committed
+PNGs are the record.
 
 Use a FES worktree and the Go toolchain from `sources/FogCast/go.mod`. From the
 repository root:

@@ -26,8 +26,8 @@ TA_RESET_ASSIGNMENTS = tuple(
     for name, value in (("PRESERVE_REGISTER", "ON"), ("ALLOW_REGISTER_RETIMING", "OFF"))
 )
 SAMPLER_PATCH = "holly_city_sampler.patch"
-SAMPLER_PATCH_SHA256 = "8f9a534a00497ab97cb63d56759b57fdc988ccfeea591d76418f9dc076d6d96b"
-SAMPLER_SHA256 = "8630fc79269f3d84e69e8d6af3fca323e8c7692e825179095f36307e2ffbadc8"
+SAMPLER_PATCH_SHA256 = "2cdce958cfd715348308eb1abc46dc6209bfa8865ecf4f8401eac951d628b8ae"
+SAMPLER_SHA256 = "5ae7dd0c72faeaf7886ddc3eb307abf3408b33588a6e4ea3955b9930eab1f470"
 VIEWPORT = "holly-caption-viewport.hex"
 VIEWPORT_SHA256 = "1b47cee259e61ce7e22f3fa3b35c6e8419b089290a2cc6073ee0d64253e1006e"
 IP_INPUTS = {
@@ -157,7 +157,26 @@ SAMPLER_RTL = "fes_holly_texture.sv"
 # The wet system wrapper carries the 128-bit framebuffer row beat and its
 # read strobe and beat index between the machine and the VRAM adapter.
 SYSTEM_RTL = "fes_de25_dreamcast_system.sv"
-SYSTEM_SHA256 = "8259c0ef94cd5e3c0dbbe0a8d886000b5739da6ebe1473963cfa8bfc25dad15e"
+SYSTEM_SHA256 = "bb9df0eb7b71efaefe6cb52086ce5574a1795908fc15f78c09fa0b01002d6487"
+# The same wrapper when the HPS boot stager is the loader's only host.
+HPS_ONLY_SYSTEM_SHA256 = "2f6ed5438533204e3b18528f6515f0a5a37910443241026a416d261577ef7f98"
+MVC2_SYSTEM_SHA256 = "c05739819224248f5969411f09bea5872ef93fc945d4fadf08a1c8f38a015b49"
+MVC2_SOURCES = {
+    "boards/de25nano/dreamcast/build.py": "34de20ab09724c791fb9c3b7acadeeecaf1ffcc172f1b0c9b7b385ef3e8e0e0a",
+    "boards/de25nano/dreamcast/fes_dreamcast_gdrom.sv": "b79e18c8482d0ea79b9e0f52297fbf9a80cad26bfce843b1b9bc800929d9c3b5",
+    "boards/de25nano/dreamcast/fes_dreamcast_vram_axi.sv": "93bb7e496fc1eddd098d4520e02c2f636ada5a081624ef446e6bbfe78c17148b",
+    "cores/fes-common/rtl/sh4/fes_sh4.sv": "0b1d87cb10dc4764169962c984baa0a3349efd9652ab51e7c4ea2c889714ff51",
+    "cores/fes-common/rtl/sh4/fes_sh4_bram_system.sv": "9b5ac917ef4e3b7a22ed2520dd7eb4911d587a692a25fd362c3d2c226a2decab",
+    "cores/fes-common/rtl/sh4/fes_sh7091.sv": "c6d682c27a656b7e08103703dde54131bb295c0f82e05e973f247eddca8338ec"
+}
+MVC2_POLYGON_READ_SOURCES = {
+    **MVC2_SOURCES,
+    BOARD + "build.py": "18da6f2a4a4496f6ae0dcc44b82d6d6449e262f3620382628f01dc3744a60389",
+}
+MVC2_SYSTEM_VARIANTS = (
+    (MVC2_SOURCES, MVC2_SYSTEM_SHA256),
+    (MVC2_POLYGON_READ_SOURCES, "2759dab2d14fcbd3fecaf01ac93225a46fa589f8258c441bdf89ead1f44b8432"),
+)
 SIDECAR_SOURCES = {"dreamcast/" + SYSTEM_RTL: SYSTEM_SHA256, "dreamcast/" + SAMPLER_RTL: SAMPLER_SHA256}
 OPT_INPUTS = {VIEWPORT: VIEWPORT_SHA256, **IP_INPUTS}
 COMPILED_SOURCES = {
@@ -199,9 +218,9 @@ def verify_reset_assignments(qsf, *, selected):
         raise ValueError("unexpected City Escape PVR TA RESET preservation assignments")
 
 
-def board_source_hashes(sources):
+def board_source_hashes(sources, *, hps_only_loader=False):
     return {**{name: sources[path] for name, path in COMPILED_SOURCES.items()},
-            SYSTEM_RTL: SYSTEM_SHA256, SAMPLER_RTL: SAMPLER_SHA256}
+            SYSTEM_RTL: HPS_ONLY_SYSTEM_SHA256 if hps_only_loader else SYSTEM_SHA256, SAMPLER_RTL: SAMPLER_SHA256}
 
 
 def fitted_source_hashes(sources):
@@ -209,7 +228,7 @@ def fitted_source_hashes(sources):
     return {**{"dreamcast/" + name: digest for name, digest in compiled.items()}, VIEWPORT: VIEWPORT_SHA256}
 
 
-def verify_stage(project, fields, receipt):
+def verify_stage(project, fields, receipt, *, hps_only_loader=False):
     local = project / "dreamcast"
     board = receipt["board_inputs"]
     parameters = fields["parameters"]
@@ -225,7 +244,15 @@ def verify_stage(project, fields, receipt):
     expected = record_fields(sources, preserve_ta_reset=preserve)
     if any(parameters.get(key) != value for key, value in expected.items()):
         raise ValueError("mismatched City Escape source record")
-    source_hashes = board_source_hashes(sources)
+    source_hashes = board_source_hashes(sources, hps_only_loader=hps_only_loader)
+    # Private MVC2 diagnostic adds one four-bit AXI tap and its two connections.
+    for expected_sources, wrapper_sha in MVC2_SYSTEM_VARIANTS:
+        if sources.get(BOARD + "build.py") == expected_sources[BOARD + "build.py"]:
+            if (not hps_only_loader or parameters.get("minimal_scanout") is not True
+                    or parameters.get("dreamcast_lean_telemetry") != "de25-gdrom-live-counters-v1"
+                    or any(sources.get(path) != digest for path, digest in expected_sources.items())):
+                raise ValueError("MVC2 requires the exact lean diagnostic sources")
+            source_hashes[SYSTEM_RTL] = wrapper_sha
     for name, digest in source_hashes.items():
         if board["source_sha256"].get(name) != digest:
             raise ValueError("City Escape staged digest changed: " + name)

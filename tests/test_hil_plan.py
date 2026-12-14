@@ -32,6 +32,16 @@ def deployment(data):
     return data.get('deployment_decision', data['decision'])
 
 
+def kit_names(*types):
+    """Type names plus the legacy individual ids the planner still emits."""
+    names = set(types)
+    if 'DE10' in types:
+        names.update(('A', 'B'))
+    if 'DE25' in types:
+        names.add('D25')
+    return sorted(names)
+
+
 class HilPlanTest(unittest.TestCase):
     def test_diagnostic_source_view_has_no_deployed_consumer(self):
         planner = hil_module()
@@ -71,21 +81,24 @@ class HilPlanTest(unittest.TestCase):
         # Kit D25 for the DE25 tester and Dreamcast's SDRAM profile.
         shared = planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v'], texts={})
         self.assertEqual(shared['components'], ['core:de25-dreamcast', 'core:de25-ramtest', 'core:ramtest'])
-        self.assertEqual(shared['kit_targets'], ['A', 'B', 'D25'])
+        self.assertEqual(shared['kit_types'], ['DE10', 'DE25'])
+        self.assertEqual(shared['kit_targets'], kit_names('DE10', 'DE25'))
         for name, components in (
                 ('fes_sdram_de25.v', ['core:de25-dreamcast', 'core:de25-ramtest']),
                 ('fes_sdram_de25_avalon.v', ['core:de25-ramtest'])):
             with self.subTest(name=name):
                 result = planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/' + name], texts={})
                 self.assertEqual(result['components'], components)
-                self.assertEqual(result['kit_targets'], ['D25'])
+                self.assertEqual(result['kit_types'], ['DE25'])
+                self.assertEqual(result['kit_targets'], kit_names('DE25'))
         de10 = planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de10.v'], texts={})
         self.assertEqual(de10['components'], ['core:ramtest'])
-        self.assertEqual(de10['kit_targets'], ['A', 'B'])
+        self.assertEqual(de10['kit_types'], ['DE10'])
+        self.assertEqual(de10['kit_targets'], kit_names('DE10'))
         # Separate DE10 and DE25 rows in one plan keep both families too.
         self.assertEqual(planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de10.v',
                                        'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25.v'],
-                                      texts={})['kit_targets'], ['A', 'B', 'D25'])
+                                      texts={})['kit_targets'], kit_names('DE10', 'DE25'))
         # Benches, part tables and the controller's own sim script deploy nothing.
         paths = ['sources/misteross/cores/fes-common/rtl/sdram/parts.toml',
                  'sources/misteross/cores/fes-common/sim/sdram/fes_sdram_bench.v',
@@ -110,21 +123,35 @@ class HilPlanTest(unittest.TestCase):
         self.assertEqual(result['decision'], 'NO_DEPLOY_CHANGE')
         self.assertEqual(result['rows'][0]['class'], 'none')
 
-    def test_bare_metal_tamago_paths_do_not_require_linux_kit_hil(self):
+    def test_bare_metal_tamago_requires_de25_kit_hil(self):
         planner = hil_module()
-        paths = [
+        sources = [
             'platform/embedded/firmware/nano_sd_platform.c',
             'platform/embedded/tamago/nativefabric/program_service.go',
-            'platform/embedded/tamago/nativefabric/plan_cache_test.go',
             'sources/FogCast/corepackage/archive.go',
+        ]
+        exempt = [
+            'platform/embedded/tamago/nativefabric/plan_cache_test.go',
+            'platform/embedded/README.md',
+            'platform/embedded/dualboot/trampoline/tests/trampoline_test.c',
             'docs/design/de25-native-secure-lifecycle.md',
         ]
-        for path in paths:
+        for path in sources:
+            with self.subTest(path=path):
+                row = planner.classify_path(path)
+                self.assertEqual((row['class'], row['component']), ('overlay', 'tamago'))
+        for path in exempt:
             with self.subTest(path=path):
                 self.assertEqual(planner.classify_path(path)['class'], 'none')
-        result = planner.plan(paths, texts={}, go_inventories=[{}], go_graph_changes=[])
-        self.assertEqual(result['decision'], 'NO_DEPLOY_CHANGE')
-        self.assertEqual(result['kit_targets'], [])
+        result = planner.plan(sources, texts={}, go_inventories=[{}], go_graph_changes=[])
+        self.assertEqual(result['components'], ['tamago'])
+        self.assertEqual(result['kit_types'], ['DE25'])
+        self.assertEqual(result['kit_targets'], kit_names('DE25'))
+        self.assertNotIn('DE10', result['kit_targets'])
+        self.assertNotIn('A', result['kit_targets'])
+        docs = planner.plan(exempt, texts={}, go_inventories=[{}], go_graph_changes=[])
+        self.assertEqual(docs['decision'], 'NO_DEPLOY_CHANGE')
+        self.assertEqual(docs['kit_targets'], [])
 
     def test_documentation_path_does_not_select_d25_for_an_overlay(self):
         planner = hil_module()
@@ -134,7 +161,8 @@ class HilPlanTest(unittest.TestCase):
         ]
         result = planner.plan(paths, texts={}, go_inventories=[{}], go_graph_changes=[])
         self.assertEqual(result['deployment_decision'], 'OVERLAY kit-go+host')
-        self.assertEqual(result['kit_targets'], ['A', 'B'])
+        self.assertEqual(result['kit_types'], ['DE10'])
+        self.assertEqual(result['kit_targets'], kit_names('DE10'))
 
     def test_retained_archive_api_is_used_only_by_bare_metal_tamago(self):
         import re
@@ -873,9 +901,10 @@ class HilPlanTest(unittest.TestCase):
             'from boards.de25nano.producers import build_menu_package as common\nX = common.X\n'})
         self.assertEqual(result['components'], ['core:de25-menu', 'core:de25-zx81'])
         self.assertEqual(result['class'], 'overlay')
-        self.assertEqual(result['kit_targets'], ['D25'])
+        self.assertEqual(result['kit_types'], ['DE25'])
+        self.assertEqual(result['kit_targets'], kit_names('DE25'))
         self.assertEqual(planner.plan([zx81], texts={})['decision'], 'OVERLAY core:de25-zx81')
-        self.assertEqual(planner.plan([zx81], texts={})['kit_targets'], ['D25'])
+        self.assertEqual(planner.plan([zx81], texts={})['kit_targets'], kit_names('DE25'))
         self.assertEqual(planner.plan([
             'sources/misteross/boards/de25nano/producers/review_audio_clocks.py'], texts={})[
                 'decision'], 'OVERLAY core:de25-zx81')
@@ -884,10 +913,10 @@ class HilPlanTest(unittest.TestCase):
         planner = hil_module()
         self.assertEqual(planner.plan([
             'sources/misteross/boards/de25nano/producers/build_menu_package.py'], texts={})[
-                'kit_targets'], ['D25'])
+                'kit_targets'], kit_names('DE25'))
         self.assertEqual(planner.plan([
             'sources/misteross/boards/fes-c64/producers/build_package.py'], texts={})[
-                'kit_targets'], ['A', 'B'])
+                'kit_targets'], kit_names('DE10'))
         self.assertEqual(planner.plan(['docs/de25-kit-hil.md'], texts={})['kit_targets'], [])
 
     def test_board_local_de25_inputs_select_their_package_consumers(self):

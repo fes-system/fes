@@ -6,8 +6,8 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
-	a "github.com/DeanoC/fes/platform/embedded/tamago/runtimeadmission/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	a "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
 )
 
 // StopWithDisplay retires the local scanout reader, verifies the GP display

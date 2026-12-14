@@ -5,8 +5,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/internal/kithost"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/internal/kithost"
 )
 
 func TestOtherKitInvocationsFail(t *testing.T) {

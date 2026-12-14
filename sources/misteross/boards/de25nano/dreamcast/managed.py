@@ -1,6 +1,7 @@
 """Build a managed DE25 MENU shell with the headless Dreamcast diagnostic."""
 from argparse import ArgumentParser
 from contextlib import ExitStack
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -47,6 +48,9 @@ WET_WIP_FLAGS = (
     "holly_stream_reciprocal", "holly_gouraud_reciprocal",
 )
 WET_WIP_EXCLUDED = ("gapc_diagnostic", "gdrom_copy_publish", "gdrom_copy_publish_storage", "aica_live_trace_ram")
+LOADER_HOST_KEY = signoff.LOADER_HOST_KEY
+LOADER_HOST_HPS_ONLY = signoff.LOADER_HOST_HPS_ONLY
+JTAG_LOADER_IP = "dreamcast_emif_b_loader_jtag"
 
 
 def validate_wet_wip_profile(profile, seed, options, *, action=None, package=False):
@@ -99,6 +103,13 @@ RESET_SDCS = (
     "dreamcast/ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0/altera_reset_controller_1925/synth/altera_reset_controller.sdc",
     "dreamcast/ip/dreamcast_emif_b/dreamcast_emif_b_loader_jtag/altera_reset_controller_1925/synth/altera_reset_controller.sdc",
 )
+
+
+def reset_sdcs(*, jtag_loader=True):
+    """Without the JTAG master only the bank B reset controller is generated."""
+    return RESET_SDCS if jtag_loader else tuple(name for name in RESET_SDCS if JTAG_LOADER_IP not in name)
+
+
 RESPONSE_FIFO_POLICY = "dreamcast-scanout-response-m20k-v1"
 PERIPHERAL = "peripheral_subsys/peripheral_subsys/"
 RESPONSE_FIFO_MODULE = "peripheral_subsys_altera_avalon_sc_fifo_1932_22gxxgi"
@@ -119,13 +130,28 @@ HPS_READ_FIFO_SOURCE_HASHES = {
     "qsys_top/altera_avalon_sc_fifo_1932/synth/qsys_top_altera_avalon_sc_fifo_1932_22gxxgi.v":
         "c564a429fc05dd521d9000ba7c696247266d952ab33103849f7e95dbc38b9881",
 }
+MINIMAL_HPS_READ_FIFO_WRAPPER = HPS_NI + "qsys_top_altera_merlin_axi_slave_ni_altera_avalon_sc_fifo_19135_vfga2oi.v"
+MINIMAL_HPS_READ_FIFO_SOURCE_HASHES = {
+    MINIMAL_HPS_READ_FIFO_WRAPPER: "1a809a5ad7109f32416416f0c9290c12be52aa98b098f471c91b770249f4aeb7",
+    HPS_NI + "qsys_top_altera_merlin_axi_slave_ni_19135_p6utb6i.sv":
+        "6839a3a5353c280f84287e960519c79ba73baf406925d8d19d04e12fce38293a",
+    "qsys_top/altera_mm_interconnect_1920/synth/qsys_top_altera_mm_interconnect_1920_gxfm4ny.v":
+        "730d7a7f470d77ecf720a3221b0bd157f061ba81fa323ca823e61d8083da592c",
+    "qsys_top/altera_avalon_sc_fifo_1932/synth/qsys_top_altera_avalon_sc_fifo_1932_22gxxgi.v":
+        "c564a429fc05dd521d9000ba7c696247266d952ab33103849f7e95dbc38b9881",
+}
 
 
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
-                 wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None,
+                 wip=False, *, minimal_scanout=False, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None,
                  mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False, aica_live_trace_ram=False,
-                 wet_wip_profile=None, pfg_native_identity=None, city_renderer=False, city_preserve_ta_reset=False):
+                 wet_wip_profile=None, pfg_native_identity=None, city_renderer=False, city_preserve_ta_reset=False,
+                 jtag_loader=True, lean_telemetry=False):
     validate_wet_wip_profile(wet_wip_profile, seed, locals())
+    if not jtag_loader and wet_wip_profile is None:
+        raise ValueError("removing the JTAG loader requires the fixed wet WIP profile")
+    if lean_telemetry and wet_wip_profile is None:
+        raise ValueError("lean telemetry requires the fixed wet WIP profile")
     if city_renderer and wet_wip_profile is None:
         raise ValueError("City Escape source record requires the wet profile")
     if city_preserve_ta_reset and not city_renderer:
@@ -141,7 +167,7 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         raise ValueError("Holly Gouraud reciprocal requires the streaming sampler")
     if gapc_diagnostic and not all((wip, gdrom, live_video, native_aica, aica_sdram, aica_audio)):
         raise ValueError("GAPC requires the managed boot, video, and audio diagnostic")
-    captured = scanout.capture(revision)
+    captured = scanout.capture(revision, minimal_scanout=True) if minimal_scanout else scanout.capture(revision)
     fields = json.loads(menu.create_build_record(ROOT, repository, revision, tools, execution, captured))
     sh4 = dreamcast.RTL / "sh4"
     core_qsf = sh4 / (dreamcast.CORE + ".qsf")
@@ -232,10 +258,13 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         fields["parameters"]["dreamcast_aica_wave_service"] = "experimental-open-dma-v1"
         fields["parameters"]["dreamcast_gdrom_snapshot_storage"] = (
             dreamcast.gdrom_copy_publish.SNAPSHOT_STORAGE if gdrom_copy_publish_storage else dreamcast.GDROM_SNAPSHOT_STORAGE)
+    if minimal_scanout:
+        fields["parameters"]["minimal_scanout"] = True
     if aica_wet_dsp:
         fields["parameters"]["dreamcast_aica_wet_dsp"] = "experimental-g2-wet-v1"
     if wip and gdrom and live_video and native_aica and aica_sdram:
-        fields["parameters"]["dreamcast_response_fifo"] = RESPONSE_FIFO_POLICY
+        if not minimal_scanout:
+            fields["parameters"]["dreamcast_response_fifo"] = RESPONSE_FIFO_POLICY
         fields["parameters"]["dreamcast_hps_read_fifo"] = HPS_READ_FIFO_POLICY
     if gapc_diagnostic:
         if not isinstance(synthesis_entrypoint_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", synthesis_entrypoint_sha256):
@@ -255,6 +284,10 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         fields["parameters"]["optimization_technique"] = signoff.WET_OPTIMIZATION_TECHNIQUE
         fields["parameters"]["dreamcast_hps_io_compatibility"] = signoff.wet_hps_compat.POLICY
         fields["parameters"][DREAMCAST_WET_REVIEW_ROLE_KEY] = DREAMCAST_WET_REVIEW_ROLE_V1
+    if not jtag_loader:
+        fields["parameters"][LOADER_HOST_KEY] = LOADER_HOST_HPS_ONLY
+    if lean_telemetry:
+        fields["parameters"][dreamcast.LEAN_TELEMETRY_KEY] = dreamcast.LEAN_TELEMETRY_POLICY
     return encode_build_record(with_identities(fields, root=ROOT, policy=DESIGN_V2))
 
 
@@ -296,16 +329,19 @@ def response_fifo_storage(scanout, directory, *, apply=False):
         raise ValueError("Dreamcast response FIFO source or generation receipt differs")
 
 
-def hps_read_fifo_storage(scanout, directory, *, apply=False):
+def hps_read_fifo_storage(scanout, directory, *, apply=False, minimal_scanout=False):
+    wrapper_path = MINIMAL_HPS_READ_FIFO_WRAPPER if minimal_scanout else HPS_READ_FIFO_WRAPPER
+    sources = MINIMAL_HPS_READ_FIFO_SOURCE_HASHES if minimal_scanout else HPS_READ_FIFO_SOURCE_HASHES
     project = directory / "project"
-    wrapper = checked_file(project, HPS_READ_FIFO_WRAPPER)
+    wrapper = checked_file(project, wrapper_path)
     original_path = checked_file(directory, "dreamcast-hps-read-fifo-original.v")
     original = (wrapper if apply else original_path).read_bytes()
-    # The generated parents select the registered 441-bit, 16-entry read
-    # queue. Change only the inner FIFO parameter to leave the AXI NI's
+    # The generated parents select the registered 16-entry read
+    # queue (441 bits normally, 447 with minimal scanout).
+    # Change only the inner FIFO parameter to leave the AXI NI's
     # separate R-channel logic and write queue on their existing paths.
-    for path, digest in HPS_READ_FIFO_SOURCE_HASHES.items():
-        source = original if path == HPS_READ_FIFO_WRAPPER else checked_file(project, path).read_bytes()
+    for path, digest in sources.items():
+        source = original if path == wrapper_path else checked_file(project, path).read_bytes()
         if hashlib.sha256(source).hexdigest() != digest:
             raise ValueError(f"Dreamcast HPS read FIFO generated source differs: {path}")
     derived = scanout.replace_once(original.decode(), ".USE_MEMORY_BLOCKS   (USE_MEMORY_BLOCKS),",
@@ -314,7 +350,7 @@ def hps_read_fifo_storage(scanout, directory, *, apply=False):
     generation = json.loads(generation_path.read_text())
     key = "dreamcast_hps_read_fifo"
     receipt = {"policy": HPS_READ_FIFO_POLICY, "instance": "read_rsp_fifo.my_altera_avalon_sc_fifo_rd",
-               "path": HPS_READ_FIFO_WRAPPER, "source_sha256": HPS_READ_FIFO_SOURCE_HASHES,
+               "path": wrapper_path, "source_sha256": sources,
                "compiled_sha256": hashlib.sha256(derived).hexdigest()}
     if apply:
         if key in generation:
@@ -366,7 +402,7 @@ set_interface_property fes_gdrom_media EXPORT_OF subsys_periph.fes_gdrom_media
     return scanout.replace_once(top, "qsys_top soc_inst (\n", nets + "qsys_top soc_inst (\n" + connection)
 
 
-def verify_gdrom_route(project, hps):
+def verify_gdrom_route(project, hps, *, minimal_scanout=False):
     sopc = ET.parse(project / "qsys_top/qsys_top.sopcinfo")
     for master, slave, offset in (
             ("subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_gdrom_cdc.s0", 0x10400),
@@ -375,7 +411,8 @@ def verify_gdrom_route(project, hps):
         if (len(routes) != 1 or routes[0].get("kind") != "avalon" or routes[0].get("start") != master or
                 int(routes[0].findtext("parameter[@name='baseAddress']/value") or "-1", 0) != offset):
             raise ValueError("Dreamcast GD-ROM LW bridge route differs")
-    handoff = hps.verify_scanout_memory_handoff(project)
+    master = "subsys_periph_fes_scanout.avm" if minimal_scanout else "subsys_periph_fes_mem_cdc.m0"
+    handoff = hps.verify_scanout_memory_handoff(project, scanout_master=master)
     regions = [r for r in handoff["peripheral_slave_map"] if r["base"] == 0x10400]
     if (len(regions) != 1 or regions[0]["name"] != "subsys_periph.fes_gdrom_port.avs" or
             regions[0]["span"] != 64):
@@ -448,7 +485,9 @@ def verify_holly_reciprocal_inputs(project, fields, *, staged_qsf=None, previous
         raise ValueError("City Escape sampler requires the exact Gouraud source")
     if not city_selected and any(holly_city.KEY in data for data in (receipt, board)):
         raise ValueError("unselected staged City Escape sources")
-    city_hashes = holly_city.verify_stage(project, fields, receipt) if city_selected else {}
+    city_hashes = holly_city.verify_stage(
+        project, fields, receipt,
+        **({"hps_only_loader": True} if signoff.record_hps_only_loader(fields) else {})) if city_selected else {}
     def read(path):
         if not path.is_file() or path.is_symlink():
             raise ValueError("missing or linked managed Dreamcast Holly reciprocal input: " + str(path))
@@ -774,6 +813,31 @@ def verify_aica_live_trace_inputs(project, fields, *, staged_qsf=None, previous_
     return {**compiled, "staged_golden_top.qsf": digest(initial), "dreamcast/" + qsf_name: digest(local_qsf)}
 
 
+def lean_telemetry_qsf(local_qsf, shell_qsf, *, selected):
+    macro = dreamcast.LEAN_TELEMETRY_MACRO
+    name = macro.partition("VERILOG_MACRO ")[2].partition("=")[0]
+    local = [line for line in local_qsf.splitlines() if name in line]
+    if local != ([macro] if selected else []) or name in shell_qsf:
+        raise ValueError("unexpected Dreamcast lean telemetry macro")
+    return local
+
+
+def verify_lean_telemetry_inputs(project, fields):
+    """Bind the lean GD-ROM selection to the record, both receipts and both QSFs."""
+    key, policy = dreamcast.LEAN_TELEMETRY_KEY, dreamcast.LEAN_TELEMETRY_POLICY
+    receipt = json.loads((project.parent / "inputs.json").read_text())["dreamcast"]
+    selected = key in fields["parameters"]
+    marker = {key: policy} if selected else {}
+    for location in (fields["parameters"], receipt, receipt["board_inputs"]):
+        if {name: location[name] for name in location.keys() & {key}} != marker:
+            raise ValueError("mismatched managed Dreamcast lean telemetry identity")
+    for path in (project / "dreamcast" / (dreamcast.PROJECT + ".qsf"), project / "golden_top.qsf"):
+        if not path.is_file() or path.is_symlink():
+            raise ValueError("missing or linked lean telemetry QSF: " + str(path))
+        lean_telemetry_qsf(path.read_text(), "", selected=selected)
+    return selected
+
+
 def gapc_qsf(local_qsf, shell_qsf, *, selected):
     gapc_macro = dreamcast.GAPC_MACRO
     gapc_macro_name = gapc_macro.partition("VERILOG_MACRO ")[2].partition("=")[0]
@@ -836,12 +900,16 @@ def gapc_audio_pll_bytes(archive):
 
 
 def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False,
-            wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, gapc_build_id=None,
+            wip=False, *, minimal_scanout=False, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, gapc_build_id=None,
             mmu_cam_m20k=False, icache_validity_tdp=False, icache_validity_build_id=None, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False,
             holly_gouraud_build_id=None, gdrom_copy_publish_storage=False, gdrom_copy_publish_build_id=None,
             aica_live_trace_ram=False, aica_live_trace_build_id=None, wet_wip_profile=None, city_renderer=False,
-            city_preserve_ta_reset=False):
+            city_preserve_ta_reset=False, jtag_loader=True, lean_telemetry=False):
     validate_wet_wip_profile(wet_wip_profile, seed, locals(), package=package_build_id is not None)
+    if not jtag_loader and wet_wip_profile is None:
+        raise ValueError("removing the JTAG loader requires the fixed wet WIP profile")
+    if lean_telemetry and wet_wip_profile is None:
+        raise ValueError("lean telemetry requires the fixed wet WIP profile")
     if city_preserve_ta_reset and not city_renderer:
         raise ValueError("TA reset preservation requires the City renderer")
     if city_renderer and (wet_wip_profile is None or package_build_id is not None):
@@ -892,7 +960,10 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                                        gdrom_copy_publish_storage=gdrom_copy_publish_storage,
                                        aica_live_trace_ram=aica_live_trace_ram,
                                        **({"wet_audio_ref": True} if wet_wip_profile is not None else {}),
-                                       **({"city_renderer": True} if city_renderer else {}))
+                                       **({"city_renderer": True} if city_renderer else {}),
+                                       **({} if jtag_loader else {"jtag_loader": False}),
+
+                                       **({"lean_telemetry": True} if lean_telemetry else {}))
     inputs_path = staging / "inputs.json"
     if city_preserve_ta_reset:
         data = json.loads(inputs_path.read_bytes())
@@ -904,14 +975,15 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                 hashlib.sha256(revision.encode() + inputs + str(seed).encode() +
                                (b"\x00" + wet_wip_profile.encode() if wet_wip_profile else b"")).hexdigest()[:32])
     selected, combined, hps, display = scanout.prepare(
-        archive, output / "managed", revision, hps_first=True, linux_dma=True, package_build_id=build_id)
+        archive, output / "managed", revision, hps_first=True, linux_dma=True, package_build_id=build_id,
+        minimal_scanout=minimal_scanout)
     directory = selected / "combined/hps"
     project = directory / "project"
     local = project / "dreamcast"
     staging.rename(local)
     emif_script = local / "prepare-emif.tcl"
     script = emif_script.read_text()
-    for filename in ("EMIF_Qsys.qsys", "loader-jtag.tcl", "dreamcast_emif_b.qsys"):
+    for filename in ("EMIF_Qsys.qsys", *(("loader-jtag.tcl",) if jtag_loader else ()), "dreamcast_emif_b.qsys"):
         script = scanout.replace_once(script, filename, hps.tcl_word(local / filename))
     emif_script.write_text(script)
 
@@ -971,6 +1043,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     assignments.extend(gdrom_snapshot_qsf(local_qsf, qsf, selected=aica_wave_service))
     assignments.extend(gdrom_copy_publish_qsf(local_qsf, qsf, selected=gdrom_copy_publish_storage))
     assignments.extend(gapc_qsf(local_qsf, qsf, selected=gapc_diagnostic))
+    assignments.extend(lean_telemetry_qsf(local_qsf, qsf, selected=lean_telemetry))
     clocks = (local / "clocks.sdc").read_text()
     clocks = scanout.replace_once(clocks, "create_clock -name board_ref50 -period 20.000 [get_ports CLOCK0_50]\n", "")
     clocks = scanout.replace_once(clocks, "foreach dc_reset_chain {fabric_reset calibration_reset}",
@@ -1006,13 +1079,22 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     if aica_audio:
         shutil.copyfile(dreamcast.HERE / audio.CDC_CONSTRAINTS, local / audio.CDC_CONSTRAINTS)
         assignments.append("set_global_assignment -name SDC_FILE dreamcast/" + audio.CDC_CONSTRAINTS)
-    assignments.append("set_global_assignment -name SDC_FILE jtag.sdc")
+    if jtag_loader:
+        # These constraints only have objects while the fabric holds a JTAG node.
+        assignments.append("set_global_assignment -name SDC_FILE jtag.sdc")
     qsf = qsf + "\n" + "\n".join(assignments) + "\n"
     if wet_wip_profile is not None:
         qsf = wet_audio_locations(qsf)
         scanout.managed_fabric_helper(directory).add_wet_audio_reference(project)
     if city_preserve_ta_reset:
         qsf += "\n".join(holly_city.TA_RESET_ASSIGNMENTS) + "\n"
+    if minimal_scanout and wet_wip_profile is not None:
+        # Keep each HDMI bit on its own terminal output register. Moving
+        # logic across the gate also changes its asynchronous reset loads.
+        for bit in range(24):
+            target = f"{{fes_video_inst|HDMI_TX_D[{bit}]}}"
+            qsf += f"set_instance_assignment -name PRESERVE_REGISTER -to {target} ON\n"
+            qsf += f"set_instance_assignment -name ALLOW_REGISTER_RETIMING -to {target} OFF\n"
     holly_city.verify_reset_assignments(qsf, selected=city_preserve_ta_reset)
     qsf_path.write_text(qsf)
     shutil.copyfile(local / "fes_sh4_fsca.hex", project / "fes_sh4_fsca.hex")
@@ -1034,7 +1116,10 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     receipt["dreamcast"] = {"board_inputs": json.loads(inputs), "clock_constraints_sha256": hps.digest(local / "clocks.sdc"),
                             "emif_script_sha256": hps.digest(emif_script),
                             "qsf_sha256": hps.digest(qsf_path), "memory": "dedicated FPGA LPDDR4 B",
-                            "host_access": "separate JTAG loader; managed HPS initiators unchanged"}
+                            "host_access": "separate JTAG loader; managed HPS initiators unchanged" if jtag_loader else
+                                           "HPS boot aperture only, no fabric JTAG loader; managed HPS initiators unchanged"}
+    if not jtag_loader:
+        receipt["dreamcast"][LOADER_HOST_KEY] = LOADER_HOST_HPS_ONLY
     if wet_wip_profile is not None:
         receipt["dreamcast"][WET_WIP_KEY] = wet_wip_profile
     if holly_stream_reciprocal:
@@ -1055,6 +1140,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
         receipt["dreamcast"].update(dreamcast.icache_validity_record(hps.digest(local / dreamcast.ICACHE_VALIDITY_RTL)))
         if icache_validity_build_id is not None:
             receipt["dreamcast"]["icache_validity_build_id"] = icache_validity_build_id
+    if lean_telemetry:
+        receipt["dreamcast"][dreamcast.LEAN_TELEMETRY_KEY] = dreamcast.LEAN_TELEMETRY_POLICY
     if gapc_diagnostic:
         receipt["dreamcast"]["gapc_diagnostic"] = dreamcast.GAPC_PROFILE
         if gapc_build_id is not None:
@@ -1073,6 +1160,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
             dreamcast.gdrom_copy_publish.SNAPSHOT_STORAGE if gdrom_copy_publish_storage else dreamcast.GDROM_SNAPSHOT_STORAGE)
     if gdrom:
         receipt["dreamcast"]["gdrom_integration_sha256"] = hps.digest(project / "integrate-mailbox.tcl")
+        if minimal_scanout:
+            receipt["scanout"]["shared_fifo_resets"] = scanout.SHARED_FIFO_RESETS
     if aica_sdram:
         receipt["dreamcast"]["aica_wave_memory"] = "2 MiB board SDRAM, 50 MHz, shared DE25 PHY"
         board = project / "fes_mailbox/fes_de25_scanout_board.v"
@@ -1237,18 +1326,50 @@ def wet_audio_locations(qsf, *, staged=False):
         for atom, site in WET_AUDIO_PLL_SITES.items())
 
 
+def verify_loader_host(project, fields, receipt, qsf):
+    """Bind the loader's host selection to the record, receipts and staged project."""
+    local = project / "dreamcast"
+    board = receipt["board_inputs"]
+    hps_only = signoff.record_hps_only_loader(fields)
+    expected = LOADER_HOST_HPS_ONLY if hps_only else None
+    if any(data.get(LOADER_HOST_KEY) != expected or (LOADER_HOST_KEY in data) == (not hps_only)
+           for data in (receipt, board)):
+        raise ValueError("mismatched Dreamcast loader host selection")
+    script = (local / "prepare-emif.tcl").read_text()
+    jtag_sdc = [line for line in qsf.splitlines() if re.search(r"-name\s+SDC_FILE\s+jtag\.sdc\s*$", line)]
+    staged = {
+        "script": "loader-jtag.tcl" in script or "loader_jtag" in script,
+        "file": (local / "loader-jtag.tcl").exists() or (local / "loader-jtag.tcl").is_symlink(),
+        "receipt": "loader-jtag.tcl" in board["source_sha256"],
+        "sdc": jtag_sdc == ["set_global_assignment -name SDC_FILE jtag.sdc"],
+    }
+    if any(present == hps_only for present in staged.values()) or (hps_only and (jtag_sdc or JTAG_LOADER_IP in qsf)):
+        raise ValueError("staged Dreamcast JTAG loader differs from the selected loader host")
+    # The wrapper exports the loader bus only for the bank B JTAG master.
+    for name, port in ((dreamcast.SYSTEM, "    input wire host_read,\n"),
+                       (dreamcast.PROJECT, "        .loader_read(host_read),\n")):
+        if (local / (name + ".sv")).read_text().count(port) != (0 if hps_only else 1):
+            raise ValueError("compiled Dreamcast loader bus differs from the selected loader host")
+
+
 def verify_wet_wip_inputs(project, fields):
     """Bind the profile selection and stock trace across the native stages."""
     inputs = json.loads((project.parent / "inputs.json").read_text())
     receipt = inputs["dreamcast"]
     identity = build_identity(encode_build_record(fields))
     tcl = (project / "integrate-mailbox.tcl").read_text()
-    if (not signoff.record_wet_profile(fields) or
+    minimal = fields['parameters'].get('minimal_scanout', False)
+    if inputs["scanout"].get("minimal_scanout", False) is not minimal:
+        raise ValueError("scanout selection differs from the wet build record")
+    if (not signoff.record_wet_profile(fields, diagnostic_minimal=minimal) or
             receipt.get(WET_WIP_KEY) != WET_WIP_PROFILE or
             inputs["scanout"].get("build_id") != identity or
             re.findall(r"^set_instance_parameter_value fes_scanout BUILD_ID (\S+)$", tcl, re.M) != ["0x" + identity]):
         raise ValueError("wrong fixed wet WIP profile staging identity")
-    wet_audio_locations((project / "golden_top.qsf").read_text(), staged=True)
+    qsf = (project / "golden_top.qsf").read_text()
+    wet_audio_locations(qsf, staged=True)
+    verify_loader_host(project, fields, receipt, qsf)
+    verify_lean_telemetry_inputs(project, fields)
     trace = dreamcast.aica_live_trace
     verify_aica_live_trace_inputs(project, fields)
     signoff.verify_reviewed_source(project, "dreamcast/" + trace.RTL, trace.RAW_SHA256)
@@ -1259,8 +1380,15 @@ def build(args, scanout, archive, output):
     wet = wet_wip_profile is not None
     city_renderer = getattr(args, "holly_city", False)
     city_preserve_ta_reset = getattr(args, "city_preserve_ta_reset", False)
+    jtag_loader = not getattr(args, "no_jtag_loader", False)
+    loader_option = {} if jtag_loader else {"jtag_loader": False}
+    if not jtag_loader and not wet:
+        raise ValueError("removing the JTAG loader requires the fixed wet WIP profile")
+    lean_telemetry = getattr(args, "lean_telemetry", False)
     if city_renderer and not wet:
         raise ValueError("City Escape compilation requires the fixed wet WIP profile")
+    if lean_telemetry and not wet:
+        raise ValueError("lean telemetry requires the fixed wet WIP profile")
     if wet:
         validate_wet_wip_profile(wet_wip_profile, args.seed, vars(args), action=args.action, package=args.package)
     aica_live_trace_ram = getattr(args, "aica_live_trace_ram", False)
@@ -1308,7 +1436,8 @@ def build(args, scanout, archive, output):
         env = menu.execution_environment(Path(home), tools, license_file=args.license_file)
         execution = menu.execution_inputs(tools, env)
         record_args = (scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video, args.wip)
-        record_options = dict(native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio,
+        record_options = dict(minimal_scanout=getattr(args, "minimal_scanout", False),
+                native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio,
                               aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
                               gapc_diagnostic=args.gapc_diagnostic, synthesis_entrypoint_sha256=synthesis_sha,
                               gapc_av_pll_sha256=gapc_av_pll_sha, mmu_cam_m20k=args.mmu_cam_m20k,
@@ -1316,7 +1445,9 @@ def build(args, scanout, archive, output):
                               holly_gouraud_reciprocal=holly_gouraud_reciprocal, gdrom_copy_publish_storage=gdrom_copy_publish_storage,
                               aica_live_trace_ram=aica_live_trace_ram, wet_wip_profile=wet_wip_profile,
                               pfg_native_identity=pfg_native_identity, city_renderer=city_renderer,
-                              city_preserve_ta_reset=city_preserve_ta_reset)
+                              city_preserve_ta_reset=city_preserve_ta_reset, **loader_option,
+
+                              **({"lean_telemetry": True} if lean_telemetry else {}))
         record = build_record(*record_args, **record_options)
         with menu.controlled_environment(env):
             identity = build_identity(record)
@@ -1330,6 +1461,7 @@ def build(args, scanout, archive, output):
                 holly_gouraud_build_id=identity if holly_gouraud_reciprocal else None,
                 gapc_diagnostic=args.gapc_diagnostic,
                 gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
+                minimal_scanout=getattr(args, "minimal_scanout", False),
                 native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
                 mmu_cam_m20k=args.mmu_cam_m20k, holly_stream_reciprocal=args.holly_stream_reciprocal,
                 holly_gouraud_reciprocal=holly_gouraud_reciprocal,
@@ -1338,7 +1470,9 @@ def build(args, scanout, archive, output):
                 aica_live_trace_ram=aica_live_trace_ram,
                 aica_live_trace_build_id=identity if aica_live_trace_ram else None,
                 wet_wip_profile=wet_wip_profile, city_renderer=city_renderer,
-                city_preserve_ta_reset=city_preserve_ta_reset)
+                city_preserve_ta_reset=city_preserve_ta_reset, **loader_option,
+
+                **({"lean_telemetry": True} if lean_telemetry else {}))
             fields = json.loads(record)
             if wet_wip_profile is not None:
                 verify_wet_wip_inputs(local.parent, fields)
@@ -1365,7 +1499,7 @@ def build(args, scanout, archive, output):
                                                wip=args.wip, native_aica=args.native_aica,
                                                aica_sdram=args.aica_sdram, aica_audio=args.aica_audio,
                                                source_inputs=fields["source_inputs"] if args.aica_audio else None,
-                                               wet=wet, city_renderer=city_renderer)
+                                               wet=wet, city_renderer=city_renderer, **loader_option)
             (output / "build-inputs.json").write_bytes(record)
             (output / "execution.json").write_text(json.dumps(execution, indent=2, sort_keys=True) + "\n")
             version = identities["quartus"].split(" sha256:")[0]
@@ -1373,7 +1507,7 @@ def build(args, scanout, archive, output):
                            local.parent, output / "emif-generation.log")
             managed_clock_options = {"wet_audio_ref": True} if wet else {}
             scanout.generate(selected, combined, hps, display, tools["quartus"], version,
-                             extra_reset_sdcs=RESET_SDCS, **managed_clock_options)
+                             extra_reset_sdcs=reset_sdcs(**loader_option), **managed_clock_options)
             if wet_wip_profile is not None:
                 verify_wet_wip_inputs(local.parent, fields)
             verify_mmu_cam_inputs(local.parent, fields)
@@ -1382,14 +1516,15 @@ def build(args, scanout, archive, output):
             parameters = fields["parameters"]
             fifo_recipes = (
                 ("dreamcast_response_fifo", RESPONSE_FIFO_POLICY, response_fifo_storage),
-                ("dreamcast_hps_read_fifo", HPS_READ_FIFO_POLICY, hps_read_fifo_storage),
+                ("dreamcast_hps_read_fifo", HPS_READ_FIFO_POLICY,
+                 partial(hps_read_fifo_storage, minimal_scanout=parameters.get("minimal_scanout") is True)),
             )
             generated_fifos = [storage for key, policy, storage in fifo_recipes if parameters.get(key) == policy]
             for storage in generated_fifos:
                 storage(scanout, selected / "combined/hps", apply=True)
                 storage(scanout, selected / "combined/hps")
             if args.gdrom:
-                verify_gdrom_route(local.parent, hps)
+                verify_gdrom_route(local.parent, hps, minimal_scanout=getattr(args, "minimal_scanout", False))
             if aica_live_trace_ram and verify_aica_live_trace_inputs(
                     local.parent, fields, staged_qsf=staged_qsf, build_id=identity) != trace_inputs:
                 raise ValueError("AICA live trace inputs changed during IP generation")
@@ -1455,6 +1590,7 @@ def build(args, scanout, archive, output):
                     **({"mmu_cam_input_sha256": mmu_cam_sha} if args.mmu_cam_m20k else {}),
                     **({holly_city.KEY: holly_city.POLICY, "city_fp_generated_sha256": city_ip}
                        if city_renderer else {}),
+                    **({dreamcast.LEAN_TELEMETRY_KEY: dreamcast.LEAN_TELEMETRY_POLICY} if lean_telemetry else {}),
                     **({**dreamcast.icache_validity_record(icache_sha),
                         "icache_validity_input_sha256": icache_sha,
                         "icache_validity_build_id": identity,
@@ -1489,7 +1625,7 @@ def build(args, scanout, archive, output):
                 return
             prefit_qsf = qsf_path.read_bytes() if wet else None
             scanout.compile_project(selected, hps, display, tools["quartus"],
-                                    extra_reset_sdcs=RESET_SDCS, **managed_clock_options)
+                                    extra_reset_sdcs=reset_sdcs(**loader_option), **managed_clock_options)
             if wet:
                 verify_wet_wip_inputs(local.parent, fields)
                 if city_renderer and holly_city.verify_generated_ip(local.parent) != city_ip:
@@ -1505,7 +1641,7 @@ def build(args, scanout, archive, output):
             for storage in generated_fifos:
                 storage(scanout, selected / "combined/hps")
             if args.gdrom:
-                verify_gdrom_route(local.parent, hps)
+                verify_gdrom_route(local.parent, hps, minimal_scanout=getattr(args, "minimal_scanout", False))
             timing_path = output / "timing.json"
             timing = menu.timing_evidence(selected)
             timing_path.write_text(json.dumps(timing, indent=2, sort_keys=True) + "\n")
@@ -1518,6 +1654,17 @@ def build(args, scanout, archive, output):
             if args.package and not timing["all_reported_timing_pass"]:
                 raise ValueError("managed Dreamcast timing did not meet the clock targets; retained timing.json")
             if not args.package:
+                return
+            if lean_telemetry:
+                # Only the retained 0146e2914 fit has a reviewed record.
+                # A fresh compile cannot inherit its placement or admission.
+                raise ValueError("lean telemetry fit met timing but has no fitted review: "
+                                 "no signoff or package; retained timing.json")
+            if not jtag_loader:
+                # The fitted reviews still name the JTAG master's reset chains,
+                # IP sources and RAM. Stop before them until they are re-authored.
+                print("fitted the Dreamcast HPS-only loader variant for measurement; "
+                      "it has no fitted signoff and exports no package", flush=True)
                 return
             review = menu.async_inputs.collect(selected, tools["quartus"].with_name("quartus_sta"), vendor_archive=archive)
             signoff.collect(selected, review, tools["quartus"].with_name("quartus_sta"))
@@ -1545,8 +1692,9 @@ def build(args, scanout, archive, output):
 def package_manifest(record, payload, *, wip, live_video, timing=None):
     fields = json.loads(record)
     wet = signoff.record_wet_profile(fields)
-    if wet:
-        signoff.require_wet_admission(fields, timing, payload, wip=wip, live_video=live_video)
+    combined = wet and signoff.require_wet_admission(fields, timing, payload, wip=wip, live_video=live_video)
+    if dreamcast.LEAN_TELEMETRY_KEY in fields["parameters"] and combined is not True:
+        raise ValueError("lean telemetry records cannot export a package")
     if dreamcast.aica_live_trace.RECORD_KEYS & fields["parameters"].keys():
         raise ValueError("AICA live trace diagnostic records cannot export a package")
     if dreamcast.gdrom_copy_publish.RECORD_KEYS & fields["parameters"].keys():
@@ -1585,6 +1733,7 @@ def parse_args(argv=None):
     parser.add_argument("--seed", type=int)
     parser.add_argument("--license-file", type=Path)
     parser.add_argument("--package", action="store_true", help="Export a private volatile-load package after signoff")
+    parser.add_argument("--minimal-scanout", action="store_true", help="Use the direct clk_sys scanout master")
     parser.add_argument("--gdrom", action="store_true", help="Add the private HPS read-only GD-ROM transport")
     parser.add_argument("--native-aica", action="store_true", help="Enable the fabric ARM/AICA boot endpoint")
     parser.add_argument("--aica-sdram", action="store_true", help="Route the fabric AICA wave memory to board SDRAM")
@@ -1611,8 +1760,16 @@ def parse_args(argv=None):
                         help="Select the City Escape renderer in the fixed wet profile")
     parser.add_argument("--city-preserve-ta-reset", action="store_true",
                         help="Measure the one-bit PVR TA reset preservation assignment")
+    parser.add_argument("--no-jtag-loader", action="store_true",
+                        help="Omit the bank B JTAG loader master from the fixed wet profile; fits without signoff or a package")
+    parser.add_argument("--lean-telemetry", action="store_true",
+                        help="Fit the wet profile without the GD-ROM profile, history and trace captures; no package")
     args = parser.parse_args(argv)
     wet = args.wet_wip_profile is not None
+    if args.no_jtag_loader and not wet:
+        parser.error("--no-jtag-loader requires --wet-wip-profile")
+    if args.lean_telemetry and not wet:
+        parser.error("--lean-telemetry requires --wet-wip-profile")
     if args.city_preserve_ta_reset and not args.holly_city:
         parser.error("--city-preserve-ta-reset requires --holly-city")
     if args.holly_city and not wet:
@@ -1680,6 +1837,7 @@ def main():
     else:
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dreamcast.HERE, text=True).strip()
         prepare(scanout, output, archive, revision, args.seed, gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
+                minimal_scanout=getattr(args, "minimal_scanout", False),
                 native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
                 gapc_diagnostic=args.gapc_diagnostic, mmu_cam_m20k=args.mmu_cam_m20k,
                 icache_validity_tdp=args.icache_validity_tdp,
@@ -1689,7 +1847,10 @@ def main():
                 aica_live_trace_ram=args.aica_live_trace_ram,
                 wet_wip_profile=args.wet_wip_profile,
                 **({"city_renderer": True} if args.holly_city else {}),
-                **({"city_preserve_ta_reset": True} if args.city_preserve_ta_reset else {}))
+                **({"city_preserve_ta_reset": True} if args.city_preserve_ta_reset else {}),
+                **({"jtag_loader": False} if args.no_jtag_loader else {}),
+
+                **({"lean_telemetry": True} if args.lean_telemetry else {}))
 
 
 if __name__ == "__main__":

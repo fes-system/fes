@@ -34,9 +34,10 @@ PRODUCER_MODULES = ("build_pc386_product", "pc386_execution", "pc386_owned_job",
 # and the firmware recipe. yosys_netlist.py is in the suite list but is also
 # the seal's Yosys program, so it stays in the seal.
 SEAL_EXCLUDED = (
-    quartus.ORACLE_PROVISIONER, quartus.FIRMWARE_RECIPE,
+    quartus.ORACLE_PROVISIONER, quartus.I486_ORACLE_PROVISIONER, quartus.FIRMWARE_RECIPE,
     "cores/fes-pc386/tools/build_pc386_with_lockstep.py", "cores/fes-pc386/tools/pc386_run_lockstep.py",
-    *(name for name in quartus.SUITE_SOURCES if name.endswith(".py") and name != "scripts/yosys_netlist.py"),
+    *(name for name in (*quartus.SUITE_SOURCES, *quartus.I486_SUITE_SOURCES)
+      if name.endswith(".py") and name != "scripts/yosys_netlist.py"),
 )
 # The ROM hex digest firmware.lock pins. #1951's seal recorded 815620361ef2...;
 # #2353's POST change (power-on ignores CMOS 0Fh) moved the ROM hex to
@@ -155,8 +156,24 @@ class OracleAsDataTest(unittest.TestCase):
             "suite_sha256": oracle.suite_source_sha256(oracle.ROOT),
         })
 
+    def test_the_seal_hashes_the_i486_oracle_as_the_provisioner_does(self):
+        from scripts import fes_i386_oracle as oracle
+        from scripts import fes_i486_oracle as i486_oracle
+        from scripts import test_fes_i486_lockstep as i486_suite
+        self.assertEqual((quartus.BOCHS_REVISION, quartus.I486_LINKED_NAMES),
+                         (i486_oracle.BOCHS_REVISION, i486_oracle.LINKED_NAMES))
+        self.assertEqual(quartus.i486_oracle_identity(ROOT), {
+            "cpu_level": i486_oracle.LEVEL,
+            "revision": i486_oracle.BOCHS_REVISION,
+            "provisioner_sha256": i486_oracle.PROVISIONER_SHA256,
+            "level3_provisioner_sha256": oracle.PROVISIONER_SHA256,
+            "adapter_sha256": oracle.adapter_source_sha256(oracle.SIM),
+            "suite_sha256": i486_suite.suite_source_sha256(ROOT),
+        })
+
     def test_the_data_file_and_everything_it_names_are_pinned(self):
         for relative in (quartus.ORACLE_SOURCES_FILE, quartus.ORACLE_PROVISIONER, quartus.BOCHS_PATCH,
+                         quartus.I486_ORACLE_PROVISIONER, *quartus.I486_SUITE_SOURCES,
                          *(f"{quartus.ORACLE_SIM}/{name}" for name in quartus.ORACLE_SOURCES),
                          *quartus.SUITE_SOURCES):
             self.assertIn(relative, quartus.PINNED_INPUTS)

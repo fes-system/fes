@@ -5,7 +5,8 @@ set road [expr {[llength $quartus(args)]==109 && [lindex $quartus(args) 2] eq "r
 set opb [expr {[llength $quartus(args)]==126 && [lindex $quartus(args) 2] eq "opb"}]
 # The disc profile has 55 routes, 35 bus pairs, three read pairs and five launches.
 set disc [expr {[llength $quartus(args)]==139 && [lindex $quartus(args) 2] eq "disc"}]
-set city [expr {$disc || $opb || $road || ([llength $quartus(args)]==63 && [lindex $quartus(args) 2] eq "city")}]
+set combined [expr {[llength $quartus(args)]==125 && [lindex $quartus(args) 2] eq "combined"}]
+set city [expr {$combined || $disc || $opb || $road || ([llength $quartus(args)]==63 && [lindex $quartus(args) 2] eq "city")}]
 if {!$city && [llength $quartus(args)] != 2} {error "need project and new reports directory"}
 lassign $quartus(args) project output
 set output [file normalize $output]
@@ -24,6 +25,10 @@ if {$road || $opb} {
     set isp $base
 }
 set groups [list {dreamcast_guest|console|machine|pvr_display|soft_reset[0]} $isp]
+if {$combined} {
+    set groups [list {dreamcast_guest|console|machine|pvr_display|soft_reset[0]} \
+        "${base}~RTM_Duplicate_3" "${base}~RTM_Duplicate" "${base}~RTMDUPLICATE_Duplicate_5" $base]
+}
 if {$opb} {lappend groups "${base}~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X63_Y28_N0_I73_dff"}
 set f [open [file join $output physical.tsv] {WRONLY CREAT EXCL}]
 proc atom_info {atom key} {get_atom_node_info -node $atom -key $key}
@@ -96,7 +101,7 @@ if {$city} {
         if {[regexp {\|renderer\.frame\|aborting~.*_dff$} [node $x]]} {lappend seen [node $x]}
     }
     set regs_seen [lsort $seen]
-    if {[llength $regs_seen]!=($disc ? 28 : ($opb ? 16 : ($road ? 21 : 25))) || [llength [lsort -unique $regs_seen]] != [llength $regs_seen]} {error "missing or repeated City SOFTRESET register"}
+    if {[llength $regs_seen]!=($combined ? 13 : ($disc ? 28 : ($opb ? 16 : ($road ? 21 : 25)))) || [llength [lsort -unique $regs_seen]] != [llength $regs_seen]} {error "missing or repeated City SOFTRESET register"}
 } else {
     foreach_in_collection r [get_registers -nowarn "${base}*"] {lappend seen [node $r]}
     set regs_seen [lsort $seen]
@@ -185,6 +190,7 @@ foreach_in_collection corner [get_available_operating_conditions] {
         if {$city} {
             if {[string first "|renderer.frame|aborting~" $name]>=0} {set bit 1} elseif {![regexp {soft_reset\[([012])\]} $name -> bit]} {error "ambiguous data source $name"}
             set data_node [format {dreamcast_guest|console|machine|g2|write_data[%d]} $bit]
+            if {$combined && $bit==0} {append data_node ~DUPLICATE}
             set src [exact_reg $data_node]
             set r $regs($name)
             if {[llength $models]==1 && $name in $groups} {
@@ -199,9 +205,22 @@ foreach_in_collection corner [get_available_operating_conditions] {
             set r $regs($name)
         }
         foreach kind {setup hold} {
-            timing $stream $model from $name $kind -from $r
-            timing $stream $model to $name $kind -to $r
-            timing $stream $model data $name $kind -from $src -to $d_pins($name)
+            if {$combined && $name in [list "${base}~RTM.comb" "${base}~RTMDUPLICATE.comb"]} {
+                foreach dir {from to} {
+                    if {[get_collection_size [get_timing_paths -$kind -$dir $r -npaths 1]]!=0} {error "bypass became a timing boundary $name"}
+                    emit $stream no_path $model $dir $name $kind
+                }
+                set group [string range $name 0 end-5]
+                set tails [expr {$group eq "${base}~RTM" ? [list "" _1 _2 _3] : [list "" _4 _5 _6]}]
+                foreach tail $tails {
+                    set dst "${group}_Duplicate$tail"
+                    timing $stream $model through $dst $kind -from $src -through $d_pins($name) -to $d_pins($dst)
+                }
+            } else {
+                timing $stream $model from $name $kind -from $r
+                timing $stream $model to $name $kind -to $r
+                timing $stream $model data $name $kind -from $src -to $d_pins($name)
+            }
         }
     }
     flush $stream
@@ -309,7 +328,7 @@ proc city_cones {stream selected aps} {
     flush $stream
 }
 proc city_routes {directory selected aps} {
-    if {[llength [lsort -unique $selected]]!=($::disc ? 55 : ($::opb ? 48 : ($::road ? 47 : 60)))} {error "missing or duplicate City route group"}
+    if {[llength [lsort -unique $selected]]!=($::combined ? 72 : ($::disc ? 55 : ($::opb ? 48 : ($::road ? 47 : 60))))} {error "missing or duplicate City route group"}
     set stream [open [file join $directory routes.tsv] {WRONLY CREAT EXCL}]
     city_cones $stream $selected $aps
     foreach_in_collection corner [get_available_operating_conditions] {
@@ -404,7 +423,10 @@ proc road_pins {output} {
     }
     close $stream
 }
-if {$disc} {
+if {$combined} {
+    city_routes $output [lrange $quartus(args) 3 74] $aps
+    road_pairs $output pairs.tsv [lrange $quartus(args) 75 end] {} $aps
+} elseif {$disc} {
     city_routes $output [lrange $quartus(args) 3 57] $aps
     road_pairs $output pairs.tsv [lrange $quartus(args) 58 127] {} $aps
     road_pairs $output readback.tsv [lrange $quartus(args) 128 133] [lrange $quartus(args) 134 end] $aps

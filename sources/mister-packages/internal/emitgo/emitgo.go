@@ -7,7 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/DeanoC/mister-packages/internal/pack"
+	"github.com/fes-system/fes/sources/contracts/internal/pack"
 )
 
 // GenerateFabric emits the same typed constants consumed by target hardware

@@ -13,8 +13,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/DeanoC/FogCast/corecatalog"
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 var blobExtRE = regexp.MustCompile(`^\.[a-z0-9]{1,8}$`)
@@ -32,6 +32,7 @@ func normalizeMediaProfile(m MediaProfileSpec) corecatalog.MediaProfileV2 {
 		SystemMenuLabel:  strings.TrimSpace(m.SystemMenuLabel),
 		SupportsSaves:    m.SupportsSaves,
 		FirmwareRequired: fw,
+		FirmwareFile:     strings.TrimSpace(m.FirmwareFile),
 		SuggestedFolders: dirs,
 	}
 }

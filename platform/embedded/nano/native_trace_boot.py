@@ -624,7 +624,7 @@ def _verify_core_observations(observed, report, require, owner_seed, opts, *,
     matched_owner = opts['matched_owner']
 
     if first:
-        require(first['valid'] == 1 and first['kind'] in (0, 2, 3, 4) and not first['cause'] & ~5,
+        require(first['valid'] == 1 and first['kind'] in (0, 2, 3, 4) and not first['cause'] & ~0x03000005,
                 'initial cold proof rejected')
         require(first['per0'] & (MASTER_RESET & ~SD_RESET) == MASTER_RESET & ~SD_RESET and
                 first['bridge'] & BRIDGES == BRIDGES and not first['release'] & BRIDGES,

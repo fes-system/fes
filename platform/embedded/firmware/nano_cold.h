@@ -9,9 +9,12 @@
 #define FES_NANO_COLD_VERSION 2U
 #define FES_NANO_COLD_COOKIE 0x464e433200000002ULL
 #define FES_NANO_COLD_FLAGS 15U /* secure entry, matched entry, SD drained, initial CPU parking */
-/* CS/R1 register map RC28: STAT[0] SDM cold, STAT[2] sticky last POR.
+/* CS/R1 register map RC28 Reset_Mgr::stat: STAT[0] sdmcoldrst, STAT[2] sdmlastporrst,
+ * STAT[24] debugrst, STAT[25] csdaprst. After a cold reset is complete, RC28
+ * preserves only these four sticky bits (cleared only on POR), while warm and
+ * watchdog reset bits (STAT[1], STAT[20:16]) and all reserved bits remain 0.
  * These flags are not boot-history proof; the SDM boot kind is independent. */
-#define FES_NANO_COLD_CAUSE_ALLOWED 0x5U
+#define FES_NANO_COLD_CAUSE_ALLOWED 0x03000005U
 /* RC28 PER0MODRST: bit7 resets the controller; bit15 resets SDMMC ECC OCP
  * diagnostics. The PIO SPL releases only bit7. Keep unused diagnostics held,
  * independently of proving the controller idle and stopping its card clock. */
@@ -80,23 +83,29 @@ struct fes_nano_cold_device_ops {
     int (*snapshot)(void *, uint32_t *released);
     int (*usb_contained)(void *); /* exactly 1: fresh bus-clock/owner/reset,
                                   * DMA/IRQ disabled and AHB idle; no PHY grant */
+    /* Read-only admission view. A mismatch denies CPU_ON without retiring the
+     * cold owner or the device composition. */
+    int (*admission_snapshot)(void *, uint32_t *released);
 };
 struct fes_nano_cold {
     struct fes_nano_cold_io io;
     struct fes_nano_cold_record record;
-    unsigned attempted, valid, failed;
+    struct fes_nano_cold_device_ops devices;
+    struct fes_nano_cold_sample before;
+    uint32_t sd_clock_before, reset_readback;
+    /* Authorized non-primary worker CPUs released after cold-boot proof.
+     * Mutated only under the BL31 platform lock for validated targets. */
+    uint32_t worker_cpu_mask;
+    uint8_t attempted, valid, failed;
     /* Secure read-only control transaction only. The trusted raw driver arms
      * the expected mask before its write, then owns() verifies the readback.
      * No non-secure operation can supply this field or open a data path. */
-    unsigned control_expected;
+    uint8_t control_expected;
     /* Private bounded DDR diagnostic only. The raw driver arms this exact
      * F2SDRAM0 bit while control is open; no SiP caller can supply it. */
-    unsigned ddr_expected;
-    struct fes_nano_cold_device_ops devices;
-    unsigned devices_attempted, devices_bound;
-    struct fes_nano_cold_sample before;
-    unsigned finish_stage;
-    uint32_t sd_clock_before, reset_readback;
+    uint8_t ddr_expected;
+    uint8_t devices_attempted, devices_bound;
+    uint8_t finish_stage;
 };
 uint32_t fes_nano_cold_checksum(const struct fes_nano_cold_record *);
 int fes_nano_cold_begin(struct fes_nano_cold *, struct fes_nano_cold_io,
@@ -106,6 +115,13 @@ int fes_nano_cold_finish(struct fes_nano_cold *, unsigned entry_verified,
 int fes_nano_cold_consume(struct fes_nano_cold *, const struct fes_nano_cold_record *,
                            struct fes_nano_cold_io, const uint8_t chain[32], uint64_t owner);
 int fes_nano_cold_owns(void *, uint64_t owner, uint64_t epoch);
+int fes_nano_cold_allow_worker_cpu(struct fes_nano_cold *,uint64_t owner,uint64_t epoch,unsigned cpu);
+int fes_nano_cold_worker_cpu_authorized(const struct fes_nano_cold *, unsigned cpu);
+#if defined(FES_NANO_WORKER_CPUS) && FES_NANO_WORKER_CPUS
+int fes_nano_platform_worker_cpu_on_admit(uint64_t target_mpidr);
+int fes_nano_platform_worker_cpu_authorized(uint64_t target_mpidr);
+int fes_nano_platform_worker_cpu_self_authorized(void);
+#endif
 /* Trusted shared-master observation only. Sample the independent producer
  * bitmap between fresh cold samples, before the live USB containment audit.
  * The callback must be bounded/read-only; no NS argument supplies it. Publish

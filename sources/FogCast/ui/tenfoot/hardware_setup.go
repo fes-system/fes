@@ -8,19 +8,22 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/corenames"
-	"github.com/DeanoC/FogCast/internal/zx81family"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/storage"
-	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/storage"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 type hardwareExpansionFamily struct {
 	label, description string
 	inProgress         bool
 }
+
+// zx81FamilyID is the catalog family_id of the machines built from the ZX81
+// shell. The setup family picker lists the installed members from their
+// saved catalog entries.
+const zx81FamilyID = "zx81"
 
 var hardwareExpansionFamilies = []hardwareExpansionFamily{
 	{"16K RAM", "Memory expansion for the Sinclair ZX81 rear connector. Select a compatible RAM archive.", false},
@@ -54,16 +57,11 @@ func (a *App) openHardwarePickerLocked(action rooms.Action) {
 		s.Status = "Choose an expansion type, then import its archive. Fitting is a separate action."
 		return
 	}
+	// The hardware room lists only machines whose package declares the ZX81
+	// cassette unit. The host offers starter tapes only to a package that
+	// takes ZX81 .p programs, whatever its core id.
 	s.HardwareMode = "tapes"
-	if !zx81family.Known(action.CoreID) {
-		s.Status = "Choose a cassette for the next start."
-		return
-	}
 	s.Status = "Loading cassettes…"
-	done := "Choose a cassette for the next start. After starting, type LOAD \"\", then RUN."
-	if action.CoreID == "fes.zx81" {
-		done += " Each starter tape shows its recommended RAM."
-	}
 	var tapes []hostclient.HardwareTape
 	a.coreLibraryAsyncLocked(func(ctx context.Context) error {
 		var err error
@@ -71,7 +69,10 @@ func (a *App) openHardwarePickerLocked(action rooms.Action) {
 		return err
 	}, func() {
 		s.Tapes = tapes
-		s.Status = done
+		s.Status = "Choose a cassette for the next start. After starting, type LOAD \"\", then RUN."
+		if len(tapes) > 0 {
+			s.Status += " Each starter tape shows its recommended RAM."
+		}
 	})
 }
 
@@ -239,6 +240,8 @@ func (a *App) importHardwareFileLocked(path string) {
 	})
 }
 
+// admitHardwareCassette checks a picked cassette file. The ZX80's .o format is
+// a named exception keyed by core id (docs/core-packages.md).
 func admitHardwareCassette(coreID, name string, size int64) error {
 	if coreID == "fes.zx80" {
 		if protocol.AdmitZx80TapeMediaName(name) && protocol.AdmitTapeMediaSize(size) {
@@ -286,7 +289,7 @@ func (a *App) refreshInstalledCoreSetupLocked() {
 	if coreID == "" {
 		return
 	}
-	label := corenames.Name(coreID, "")
+	label := a.coreInfo.Name(coreID, "")
 	s.Online = false
 	s.Ref = nil
 	s.Setup = nil
@@ -295,11 +298,8 @@ func (a *App) refreshInstalledCoreSetupLocked() {
 	var cores []hostclient.AvailableCore
 	skipped := 0
 	standing := "installed"
-	if variant, ok := zx81family.ByID(coreID); ok && variant.CoreID != "fes.zx81" {
-		standing = "experimental"
-	}
-	if coreID == "fes.zx81" {
-		standing = "supported"
+	if e, ok, err := a.coreInfo.Get(coreID); err == nil && ok && e.Core.Standing != "" {
+		standing = string(e.Core.Standing)
 	}
 	a.coreLibraryAsyncLocked(func(ctx context.Context) error {
 		library, err := a.client.CoreLibrary(ctx)
@@ -322,7 +322,7 @@ func (a *App) refreshInstalledCoreSetupLocked() {
 				skipped++
 				continue
 			}
-			packageLabel := corenames.Name(coreID, p.Name)
+			packageLabel := a.coreInfo.Name(coreID, p.Name)
 			if packageLabel == "" {
 				packageLabel = coreID
 			}

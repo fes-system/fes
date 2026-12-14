@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/internal/catalogcheckpoint"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/internal/catalogcheckpoint"
 )
 
 // catalogMain is an offline helper for the software supervisor. The caller

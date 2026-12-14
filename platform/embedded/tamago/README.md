@@ -1,6 +1,6 @@
 # Native Go embedded base (`tamago/`)
 
-This module (`github.com/DeanoC/fes/platform/embedded/tamago`) contains the
+This module (`github.com/fes-system/fes/platform/embedded/tamago`) contains the
 bare-metal AArch64 TamaGo runtime, board BSPs (`qemuvirt` and `de25nano`),
 device drivers, Tenfoot launcher wiring, and QEMU regression harnesses.
 

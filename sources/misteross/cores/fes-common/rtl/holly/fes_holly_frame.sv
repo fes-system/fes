@@ -59,11 +59,11 @@ module fes_holly_frame #(
     logic [268:0] stored;
     logic [2:0][23:0] texture_depth;
     logic [2:1][31:0] stored_argb;
-    logic [2:0][23:0] stored_offset;
+    logic [2:0][31:0] stored_offset;
     logic [107:0] stored_uv;
     logic [1:0] stored_uv_half;
     logic regular_bilinear;
-    logic [86:0] stored_material;
+    logic [88:0] stored_material;
     logic [3:0] pending_render_context;
     logic [19:0] counts [8];
     logic [5:0] tile_x, tile_y;
@@ -86,9 +86,11 @@ module fes_holly_frame #(
     logic [2:0] submit_context, active_context;
     logic dither, pending_dither, active_dither;
     logic feed_presort, pending_feed_presort;
+    logic [4:0] texture_stride, pending_texture_stride;
     logic six_words,pending_six,continuation,continue_pending;
     logic [7:0] alpha_ref, pending_alpha_ref, active_alpha_ref;
     logic [23:0] fog_rgb, pending_fog_rgb, active_fog_rgb;
+    logic [23:0] vertex_fog_rgb, pending_vertex_fog_rgb, active_vertex_fog_rgb;
     logic [1:0] palette_format, pending_palette_format, active_palette_format;
     logic [15:0] fog_density, pending_fog_density, active_fog_density;
     logic [1:0] fog_mode;
@@ -207,6 +209,10 @@ module fes_holly_frame #(
                         (!scene_valid || bin_owner) && !bin_writing_line;
     wire request_region = region_active && !local_region && (lookup_known || !region_line_available);
     wire external_region = scene_valid && scene_ready && !bin_owner && !scene_cancelled && !aborting;
+    // The registered owner selects the data. A hit can retire alongside a
+    // bin transfer, but never while the external port belongs to the walker.
+    // Keep the address and hit comparison on the enable path only.
+    wire [31:0] region_word = (scene_valid && !bin_owner) ? scene_rdata : cached_word;
     fes_holly_region_line region_line (
         .clk, .reset(reset || isp_reset || !region_line_available),
         .fill(external_region && region_line_available), .fill_line(scene_address[21:4]),
@@ -417,8 +423,9 @@ module fes_holly_frame #(
     fes_holly_region #(.TILES_X(TILES_X), .TILES_Y(TILES_Y), .TAG_LANES(4), .MODIFIER_VOLUMES(MODIFIER_VOLUMES)) regions (
         .clk,.reset(reset || isp_reset),.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
         .full_color_range(active_full_range),
+        .stride_32(pending_texture_stride),
         .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(external_region || local_region),
-        .rdata(local_region ? cached_word : scene_rdata),
+        .rdata(region_word),
         .batch_line_available(region_line_available), .batch_snoop(region_snoop),
         .batch_snoop_line(region_snoop_line), .batch_allow_hit(!aborting && !bin_writing_line),
         .shadow_roster_valid(shadow_frame),.shadow_scope_count,.shadow_lookup_en,.shadow_lookup_index,
@@ -429,7 +436,7 @@ module fes_holly_frame #(
         .depth_read_address,.depth_read_data,.depth_background,.depth_clipped,
 `endif
         .clear_argb,.clear_depth,.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
-        .accepted,.sorted_translucent,.punch_through,.fog_mode,.mip_d_adjust,.regular_bilinear,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.repeat_decoded,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
+        .accepted,.sorted_translucent,.punch_through,.fog_mode,.mip_d_adjust,.regular_bilinear,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.repeat_decoded,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_argb(stored_offset),
         .caption_enable(cap_enable),.caption_allow_vq(CAPTION_VQ_ENABLE),.caption_begin_ready(cap_begin_ready),
         .caption_begin_valid(cap_probe_valid),.caption_anchor_second(cap_anchor),.caption_point_vq(cap_probe_vq),
         .caption_vq_clamp_u(cap_probe_vq_clamp_u),
@@ -513,7 +520,7 @@ module fes_holly_frame #(
         .shadow_enable(shadow_frame),.modifier_draw,.modifier_or,.shadow_receiver,.shadow_scale(active_shadow_scale[7:0]),
         .shadow_command_valid(shadow_command_valid && !bank_conflict && !aborting && state==REGIONS),
         .shadow_command,.shadow_command_ready,
-        .fog_mode, .mip_d_adjust, .regular_bilinear, .fog_rgb(active_fog_rgb), .fog_density(active_fog_density),
+        .fog_mode, .mip_d_adjust, .regular_bilinear, .fog_rgb(active_fog_rgb), .vertex_fog_rgb(active_vertex_fog_rgb), .fog_density(active_fog_density),
         .palette_wstrb, .palette_word, .palette_data, .palette_format(active_palette_format),
         .fog_table_wstrb, .fog_table_data, .fog_table_word,
         .tag_read, .tag_address, .tag_data, .span_first, .span_last_x, .primitive_tag, .clear_argb, .clear_depth, .cmd_depth_equal(stored[268]),
@@ -548,12 +555,14 @@ module fes_holly_frame #(
             defer_list_clear <= 0;
             six_words <= 0;
             feed_presort <= 0;
+            texture_stride <= 0;
             dither <= 0;
             background_tag <= 0;
             background_depth <= 0;
             alpha_ref <= 8'hff;
             shadow_scale <= 0;
             fog_rgb <= 0;
+            vertex_fog_rgb <= 0;
             fog_density <= 0;
             // PVR config resets both clamp registers to zero.
             clamp_min_zero <= 1;
@@ -576,9 +585,11 @@ module fes_holly_frame #(
                 7'h23: background_tag <= reg_data[26:0];
                 7'h26: feed_presort <= reg_data[0];
                 7'h2c: fog_rgb <= reg_data[23:0];
+                7'h2d: vertex_fog_rgb <= reg_data[23:0];
                 7'h2e: fog_density <= reg_data[15:0];
                 7'h2f: clamp_max_full <= &reg_data;
                 7'h30: clamp_min_zero <= reg_data == 0;
+                7'h39: texture_stride <= reg_data[4:0];
                 7'h42: palette_format <= reg_data[1:0];
                 7'h47: alpha_ref <= reg_data[7:0];
                 7'h49: programmed.ol_base <= reg_data[22:0];
@@ -598,10 +609,12 @@ module fes_holly_frame #(
                 pending_background_depth <= background_depth;
                 pending_six <= six_words;
                 pending_feed_presort <= feed_presort;
+                pending_texture_stride <= texture_stride;
                 pending_dither <= dither;
                 pending_alpha_ref <= alpha_ref;
                 pending_shadow_scale <= shadow_scale;
                 pending_fog_rgb <= fog_rgb;
+                pending_vertex_fog_rgb <= vertex_fog_rgb;
                 pending_fog_density <= fog_density;
                 pending_full_range <= clamp_min_zero && clamp_max_full;
                 pending_palette_format <= palette_format;
@@ -645,6 +658,7 @@ module fes_holly_frame #(
                     active_alpha_ref <= pending_alpha_ref;
                     active_shadow_scale <= pending_shadow_scale;
                     active_fog_rgb <= pending_fog_rgb;
+                    active_vertex_fog_rgb <= pending_vertex_fog_rgb;
                     active_fog_density <= pending_fog_density;
                     active_full_range <= pending_full_range;
                     active_palette_format <= pending_palette_format;
@@ -677,6 +691,8 @@ module fes_holly_frame #(
 `ifdef VERILATOR
     assert property (@(posedge clk) disable iff (reset || isp_reset)
         frame_valid && !frame_ready |=> frame_valid && $stable({frame_x, frame_y, frame_color, frame_rgb}));
+    assert property (@(posedge clk) disable iff (reset)
+        (local_region || external_region) |-> region_word == (local_region ? cached_word : scene_rdata));
     // Soft reset cancels the consumer. An already published VRAM transaction
     // retains its owner, address and payload until the ordinary acknowledgement.
     assert property (@(posedge clk) disable iff (reset)

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/host"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/host"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 func TestRemoteInputSourceExclusiveAndSessionBound(t *testing.T) {

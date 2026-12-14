@@ -4,7 +4,7 @@ package dwc2
 import (
 	"bytes"
 	"encoding/binary"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/platform/embedded/tamago/input"
 	"testing"
 	"time"
 )

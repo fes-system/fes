@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/platform/embedded/tamago/input"
 )
 
 var ErrPollingUnsupported = errors.New("usbcontrol: report driver cannot pause polling")

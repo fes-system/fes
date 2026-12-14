@@ -1,17 +1,16 @@
--- First-run setup, last step (#1345): one row per computer with the chip
--- Home will show and what it has: its games and whether it needs the
--- user's firmware. Finish writes the first-run marker and opens Home; Back
--- (or B) returns to the step before.
---
--- The games folders arrive with their own setup step (#1346).
+-- First-run setup, last step (#1345): a summary of what setup found: the
+-- games in the library, the machines ready to start, which machines still
+-- need the user's firmware files, and the games per machine. Finish writes
+-- the first-run marker and opens Home; Back (or B) returns to the step
+-- before.
 
 local F = require "families"
 local S = require "setup"
-local C = F.colors
+local retro = require "retro"
 
 local BUTTONS = {
-  { prompt = "A", label = "Finish", filled = true, action = "setup_finish" },
-  { prompt = "B", label = "Back", action = "setup_back" },
+  { label = "Finish", action = "setup_finish" },
+  { label = "Back", action = "setup_back" },
 }
 
 local focus = 1
@@ -74,59 +73,85 @@ local function detail(f)
   return F.games(f) or "Ready"
 end
 
-local painted = nil
+
+-- The summary, rebuilt each draw from the families (a handful of tables).
+local function summary()
+  local out = { checking = not F.settled(), games = 0, more = false, known = false, ready = 0, on_kit = 0, firmware = {}, by_system = {} }
+  for _, f in ipairs(F.list) do
+    local state = F.state(f)
+    if state ~= "missing" and state ~= "checking" then out.on_kit = out.on_kit + 1 end
+    if state == "ready" then out.ready = out.ready + 1 end
+    if state == "firmware" then out.firmware[#out.firmware + 1] = f end
+    local n, capped = F.title_count(f)
+    if n then
+      out.known = true
+      out.games = out.games + n
+      if capped then out.more = true end
+      if n > 0 then out.by_system[#out.by_system + 1] = { fam = f, line = F.games(f) } end
+    end
+  end
+  return out
+end
+
+local function stat_box(g, x, y, w, h, number, label, sub)
+  local t = room.theme
+  retro.bevel(g, x, y, w, h)
+  retro.text(g, number, x + 8, y + 6, { title = true, size = 16, color = t.on_accent, on = "raised" })
+  retro.text(g, label, x + 8, y + 26, { title = true, color = t.on_accent, on = "raised" })
+  retro.text(g, retro.fit(g, sub, w - 16), x + 8, y + 36, { color = t.on_accent, on = "raised", dim = true })
+end
 
 function draw()
-  if room.presented and painted and painted.focus == focus and painted.generation == generation
-    and painted.w == room.width and painted.h == room.height and gfx.reuse() then
-    return
-  end
-  local lay = S.layout()
-  local m = lay.margin
-  S.header(lay, room.title)
-  local big = room.height >= 648 and 40 or 34
-  local y = lay.top
-  gfx.text(skipped_any() and "You can play now" or "You're ready to play", m, y, { size = big, bold = true, color = C.text })
-  y = y + math.floor(big * 1.6)
+  local g = S.grid()
+  local t = room.theme
+  S.frame(g, room.title, "A Choose   B Back   D-pad Move")
+  local x, y = g.left, g.top
+  local w = g.right - g.left
+  y = S.title(g, skipped_any() and "YOU CAN PLAY NOW" or "YOU'RE READY TO PLAY", x, y, w)
+  y = S.text(g, "Finish opens Home. Change any of this later in Settings.", x, y, w, { color = t.secondary, dim = true })
+  y = y + 4
 
-  local buttons_y = lay.bottom - 24 - 48
-  local gap = 10
-  local shown = math.min(6, #F.list)
-  local row_h = math.min(90, math.floor((buttons_y - 16 - y - gap * (shown - 1)) / shown))
-  if row_h < 38 then
-    gap = 4
-    row_h = math.floor((buttons_y - 16 - y - gap * (shown - 1)) / shown)
+  local sum = summary()
+  local bw = math.floor((w - 16) / 3)
+  local bh = 54
+  local games = sum.checking and "…" or (sum.known and (sum.games .. (sum.more and "+" or "")) or "?")
+  local games_sub = sum.known and (sum.games == 0 and "Add folders later" or "in your library") or "Library not reachable"
+  stat_box(g, x, y, bw, bh, games, sum.games == 1 and "GAME FOUND" or "GAMES FOUND", games_sub)
+  stat_box(g, x + bw + 8, y, bw, bh, sum.checking and "…" or tostring(sum.ready), "READY TO START", "of " .. sum.on_kit .. " on this kit")
+  stat_box(g, x + (bw + 8) * 2, y, w - (bw + 8) * 2, bh, sum.checking and "…" or tostring(#sum.firmware), "NEED FIRMWARE", #sum.firmware > 0 and "see below" or "none")
+  y = y + bh + 10
+
+  local buttons_y = g.bottom - S.BUTTON_H
+  if #sum.firmware > 0 then
+    retro.text(g, "NEEDS YOUR FIRMWARE FILES", x, y, { title = true, color = t.secondary, on = "background" })
+    y = y + 12
+    local hint = "Open it on SYSTEMS, then Y Menu › Firmware says which files and where they go."
+    for _, f in ipairs(sum.firmware) do
+      if y + 22 > buttons_y - 30 then break end
+      retro.bevel(g, x, y, w, 18)
+      S.mark(g, F, f, x + 2, y + 2, 20, 14)
+      retro.text(g, retro.fit(g, f.label, 120), x + 28, y + 2, { color = t.on_accent, on = "raised" })
+      retro.text(g, retro.fit(g, detail(f), w - 160), x + 154, y + 2, { color = t.on_accent, on = "raised", dim = true })
+      y = y + 22
+    end
+    y = S.text(g, hint, x, y, w, { color = t.text, max_lines = 2 }) + 4
   end
-  local w = room.width - m * 2
-  local compact = row_h < 55
-  local name = compact and 16 or (row_h >= 80 and 22 or 20)
-  for i = 1, shown do
-    local f = F.list[i]
-    local ry = y + (i - 1) * (row_h + gap)
-    gfx.rect(m, ry, w, row_h, C.surface)
-    F.outline(m, ry, w, row_h, 1, C.divider)
-    local single_line = row_h < 38
-    local pad = compact and 4 or 7
-    local mw = single_line and 0 or math.floor((row_h - pad * 2) * 1.4)
-    if not single_line then F.mark(f, m + pad, ry + pad, mw, row_h - pad * 2) end
-    local tx = single_line and m + 12 or m + pad + mw + 18
-    local text_y = single_line and ry + (row_h - name) / 2 or ry + (compact and 1 or row_h * 0.18)
-    local name_w = single_line and math.floor(w * 0.29) or w - (tx - m) - 160
-    gfx.text(f.label, tx, text_y, { size = name, bold = true, color = C.text, max_w = name_w })
-    local detail_x = single_line and tx + name_w + 12 or tx
-    local detail_y = single_line and text_y + 1 or text_y + name + (compact and 0 or 8)
-    gfx.text(detail(f), detail_x, detail_y, { size = compact and 13 or name - 2, color = C.secondary, max_w = w - (detail_x - m) - (single_line and 130 or 160) })
-    local chip = F.tile(f)
-    local chip_size = single_line and 14 or 18
-    local cw = gfx.measure(chip, chip_size, true) + 24
-    F.chip(chip, m + w - cw - 16, ry + (row_h - (single_line and 21 or 30)) / 2, chip_size)
+  if #sum.by_system > 0 and y + 30 <= buttons_y - 4 then
+    retro.text(g, "GAMES BY MACHINE", x, y, { title = true, color = t.secondary, on = "background" })
+    y = y + 12
+    local cx = x
+    for _, item in ipairs(sum.by_system) do
+      local label = item.fam.label .. "  " .. (item.line or "")
+      local lw = retro.measure(g, label, 8, t.body_face) + 30
+      if cx + lw > g.right then
+        cx, y = x, y + 18
+        if y + 16 > buttons_y - 4 then break end
+      end
+      S.mark(g, F, item.fam, cx, y, 20, 14)
+      retro.text(g, label, cx + 24, y, { color = t.text, on = "background" })
+      cx = cx + lw + 8
+    end
   end
 
-  S.buttons(m, buttons_y, BUTTONS, focus)
-  local later = "Change any of this later in Settings."
-  local _, lh = gfx.measure(later, 20)
-  gfx.text(later, m, buttons_y + (48 - lh) / 2, { size = 20, color = C.secondary, max_w = room.width - m * 2, align = "right" })
-  S.footer(lay, "D-pad move  ·  A finish  ·  B back")
-  painted = { focus = focus, generation = generation, w = room.width, h = room.height }
-  gfx.paint({ { "c", C.background } })
+  S.buttons(g, x, buttons_y, BUTTONS, focus)
 end

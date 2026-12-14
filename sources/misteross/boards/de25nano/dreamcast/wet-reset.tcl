@@ -1,8 +1,9 @@
 # In a private clone of the exact fitted project (no fitting or netlist write):
 # quartus_sta -t wet-reset.tcl PROJECT_DIRECTORY OUTPUT_DIRECTORY
 load_package sta
-if {[llength $quartus(args)] ni {2 3}} {error "need project directory, new output directory and optional wide mode"}
-lassign $quartus(args) project output pending_mode
+if {[llength $quartus(args)] ni {2 3 4}} {error "need project directory, new output directory and optional wide mode"}
+lassign $quartus(args) project output pending_mode loader_mode
+if {[llength $quartus(args)] == 4 && $loader_mode ne "hps-only"} {error "unknown loader mode"}
 if {$pending_mode ni {{} wide-pending single-pending}} {error "unknown wet reset pending mode"}
 set output [file normalize $output]
 if {[file exists $output]} {error "audit output already exists"}
@@ -83,6 +84,9 @@ foreach r $regs {
     lappend raw_cuts [list $lock_name $p]
 }
 set sdm {auto_fab_0|alt_sld_fab_0|alt_sld_fab_0|configresetfabric|conf_reset_src|ag.sdm_gpo_out_user_reset~internal_ctrl_clock.reg}
+if {$loader_mode eq "hps-only"} {
+    set sdm {auto_fab_0|alt_sld_fab_0|alt_sld_fab_0|agilexconfigreset|user_reset|sdm_gpo_out_user_reset~internal_ctrl_clock.reg}
+}
 foreach r [list $w0 $w1] {
     set p [clear_pin $r]
     set c [endpoint pin $p]

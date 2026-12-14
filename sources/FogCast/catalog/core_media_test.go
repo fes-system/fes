@@ -15,8 +15,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/DeanoC/FogCast/libraryuser"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/libraryuser"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func mediaTestStore(t *testing.T) (*Store, string) {

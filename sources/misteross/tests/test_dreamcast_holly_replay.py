@@ -11,19 +11,52 @@ CONVERTER = (Path(__file__).resolve().parents[1] /
 
 
 class DreamcastHollyReplayTests(unittest.TestCase):
-    def convert(self, fog_bytes):
+    def convert(self, fog_bytes, *, context="0", render=None, ta_regs=None):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         directory = Path(tmp.name)
-        (directory / "capture.ta-0").write_bytes(struct.pack("<8I", *range(8)))
+        (directory / f"capture.ta-{context}").write_bytes(struct.pack("<8I", *range(8)))
         with (directory / "capture.vram64").open("wb") as target:
             target.truncate(8 << 20)
-        (directory / "capture.pvr_regs").write_bytes(bytes(0x200) + fog_bytes)
+        (directory / "capture.pvr_regs").write_bytes((render or bytes(0x200)) + fog_bytes)
+        if ta_regs is not None:
+            (directory / "capture.ta_regs").write_bytes(ta_regs)
         result = subprocess.run(
             [sys.executable, str(CONVERTER), "capture", "scene"],
             cwd=directory, text=True, capture_output=True, timeout=15,
         )
         return result, directory
+
+    def test_list_config_comes_from_the_submitted_bank_before_background_relocation(self):
+        # MDK2 has configured bank zero by the time bank four renders.
+        render = [0] * 128
+        render[8], render[0x0B], render[0x23] = 0x400000, 0x4E83C8, 0x01000000
+        render[0x49], render[0x4C] = 0xD3200, 0xAF700
+        init = [0] * 128
+        init[0x49:0x4D] = [0x4D3200, 0x400000, 0x4AF800, 0x4AF700]
+        init[0x4F], init[0x50], init[0x59] = 0xE0013, 0x120213, 0x4D3200
+        result, directory = self.convert(bytes(0x200), context="004d3200",
+                                         render=struct.pack("<128I", *render),
+                                         ta_regs=struct.pack("<128I", *init))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = (directory / "scene.events").read_text().splitlines()
+        written = {int(i, 16): int(v, 16) for _, i, v in
+                   (line.split() for line in lines if line.startswith("S "))}
+        self.assertEqual([written[i] for i in (8, 0x0B, 0x23)], [0x400000, 0x4E83C8, 0x01000000])
+        self.assertEqual([written[i] for i in (0x49, 0x4A, 0x4B, 0x4C, 0x4F, 0x50, 0x59)],
+                         [0x4D3200, 0x400040, 0x4AF800, 0x4AF700, 0xE0013, 0x120213, 0x4D3200])
+
+    def test_rejects_missing_stale_or_truncated_list_config(self):
+        for context, image, message in (("4d3200", None, "TA_OL_BASE"),
+                                        ("4d3200", bytes(0x200), "TA_OL_BASE"),
+                                        ("0", bytes(0x1FC), "first 0x200 bytes"),
+                                        ("xyz", None, "hexadecimal TA context")):
+            with self.subTest(context=context, error=message):
+                result, directory = self.convert(bytes(0x200), context=context, ta_regs=image)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertFalse((directory / "scene.events").exists())
+                self.assertFalse((directory / "scene.vram64").exists())
 
     def test_replays_all_fog_entries_before_ta(self):
         fog = [0] * 128

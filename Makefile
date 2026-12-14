@@ -40,6 +40,8 @@ TEST_CHANGED_ARGS ?= --base origin/main
 DE25_LINUX_ARGS ?=
 DE25_EMBEDDED_ARGS ?=
 DE25_EMBEDDED_OUTPUT ?= out/de25-nano-embedded
+DE25_DUALBOOT_ARGS ?=
+DE25_DUALBOOT_OUTPUT ?= out/de25-nano-dualboot
 EMBEDDED_ARGS ?=
 # The native experiment is never selected by BOARD, build, image or release.
 .PHONY: embedded
@@ -56,6 +58,7 @@ help:
 	@printf '%s\n' 'make kit-software KIT_SOFTWARE_BASE=/absolute/linux.img KIT_SOFTWARE_BASE_SHA256=SHA256 KIT_SOFTWARE_VERSION=VERSION: build compatible kit userspace without an OS rebuild.'
 	@printf '%s\n' 'make fetch-de25-linux | de25-linux | verify-de25-linux | smoke-de25-linux: separate headless DE25-Nano AArch64 Linux diagnostic; see docs/de25-linux.md.'
 	@printf '%s\n' 'make de25-embedded-image builds the TamaGo launcher SD image with FES_EXPERIMENTAL_DE25_EMBEDDED=1. Run make verify-de25-embedded-image with the same inputs to verify it.' 'Supply --uboot-build, --entry-build, --native-build, --recovery-kit and --launcher-staging in DE25_EMBEDDED_ARGS. DE25_EMBEDDED_OUTPUT defaults to out/de25-nano-embedded. See platform/embedded/nano/launcher.md.'
+	@printf '%s\n' 'make de25-dualboot-image builds the Zero-QSPI Linux + TamaGo dual-boot SD image with FES_EXPERIMENTAL_DE25_EMBEDDED=1. Run make verify-de25-dualboot-image with the same inputs to verify it.' 'Supply --linux-image, --selector-uboot-build and --tamago-uboot-build in DE25_DUALBOOT_ARGS. DE25_DUALBOOT_OUTPUT defaults to out/de25-nano-dualboot. See docs/de25-dualboot.md.'
 	@printf '%s\n' 'make smoke-de25-runtime DE25_RUNTIME_ARGS="--help": cross-build AArch64 runtime/agent and exercise software under QEMU without a board.'
 	@printf '%s\n' 'make release | bootstrap | appliance-media APPLIANCE_BOARD=de25-nano APPLIANCE_FACTORY=/absolute/factory: require the verified DE25 factory; card commands also need APPLIANCE_VENDOR_BOOT=/absolute/vendor-boot.'
 	@printf '%s\n' 'make image BOARD=de25-nano IMAGE_ARTIFACTS=/absolute/artifacts IMAGE_KERNEL=/absolute/kernel IMAGE_SDK=/absolute/owner-sdk.tar.gz: assemble the DE25 factory; make verify checks its recorded inputs. IMAGE_OUTPUT overrides out/de25-nano/factory.'
@@ -84,6 +87,13 @@ de25-embedded-image:
 verify-de25-embedded-image:
 	$(PYTHON) platform/embedded/nano/launcher_image_verify.py $(DE25_EMBEDDED_ARGS) --output "$(DE25_EMBEDDED_OUTPUT)"
 
+.PHONY: de25-dualboot-image verify-de25-dualboot-image
+de25-dualboot-image:
+	@$(PYTHON) platform/embedded/experiment.py
+	$(PYTHON) platform/embedded/nano/dualboot_image.py $(DE25_DUALBOOT_ARGS) --output "$(DE25_DUALBOOT_OUTPUT)"
+verify-de25-dualboot-image:
+	$(PYTHON) platform/embedded/nano/dualboot_image_verify.py $(DE25_DUALBOOT_ARGS) --output "$(DE25_DUALBOOT_OUTPUT)"
+
 .PHONY: smoke-de25-runtime
 smoke-de25-runtime:
 	$(PYTHON) scripts/de25_runtime.py $(DE25_RUNTIME_ARGS)
@@ -106,6 +116,11 @@ deadcode:
 .PHONY: media-test-provision
 media-test-provision:
 	$(PYTHON) -c 'import os; from pathlib import Path; from scripts.media_container import ensure_media_container; from scripts.media_inputs import MediaLock; ensure_media_container(Path("."), os.environ.get("CONTAINER_RUNTIME", "docker"), MediaLock.load(Path("boot-media.lock.toml")))'
+# Scaffold a MiSTer port fork (ADR 0011): make port-init PORT_TREE=../NES_MiSTer
+# PORT_CORE_ID=mister.nes PORT_UPSTREAM=https://github.com/MiSTer-devel/NES_MiSTer
+.PHONY: port-init
+port-init:
+	$(PYTHON) sources/misteross/scripts/port_init.py --tree "$(PORT_TREE)" --core-id "$(PORT_CORE_ID)" --upstream "$(PORT_UPSTREAM)" $(PORT_INIT_ARGS)
 .PHONY: test-changed
 test-changed:
 	$(PYTHON) scripts/test_changed.py $(TEST_CHANGED_ARGS)
@@ -149,7 +164,7 @@ appliance-media verify-appliance-media:
 	$(if $(strip $(RELEASE)),,$(error appliance media requires RELEASE=/absolute/path/to/release-directory))
 	$(if $(strip $(BOOTSTRAP)),,$(error appliance media requires BOOTSTRAP=/absolute/path/to/bootstrap-directory))
 	$(if $(strip $(OUTPUT)),,$(error appliance media requires OUTPUT=/absolute/path/to/card-directory))
-	$(PYTHON) scripts/appliance_media.py $(if $(filter appliance-media,$@),build,verify) --profile "$(APPLIANCE_PROFILE)" $(APPLIANCE_SELECTION) $(if $(APPLIANCE_VENDOR_BOOT),--vendor-boot "$(APPLIANCE_VENDOR_BOOT)") --release "$(RELEASE)" --bootstrap "$(BOOTSTRAP)" --output "$(OUTPUT)"
+	$(PYTHON) scripts/appliance_media.py $(if $(filter appliance-media,$@),build,verify) --profile "$(APPLIANCE_PROFILE)" $(APPLIANCE_SELECTION) $(if $(APPLIANCE_VENDOR_BOOT),--vendor-boot "$(APPLIANCE_VENDOR_BOOT)") $(if $(APPLIANCE_PR_BL31_BUNDLE),--pr-bl31-bundle "$(APPLIANCE_PR_BL31_BUNDLE)") --release "$(RELEASE)" --bootstrap "$(BOOTSTRAP)" --output "$(OUTPUT)"
 
 .PHONY: source-status
 SOURCE_STATUS_ARGS ?=

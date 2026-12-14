@@ -20,7 +20,7 @@ WRAPPER='''module hdmi_control_model(input wire clk, reset, raw_irq, ack_low,
     tri1 bus;
     assign bus = ack_low ? 1'b0 : 1'bz;
     assign sda = bus;
-    fes_de25_zx81_board dut(.CLOCK0_50(clk),.ninit_done(reset),.pixel_clk(),
+    fes_de25_zx81_board dut(.CLOCK0_50(clk),.ninit_done(reset),.pixel_clk(),.video_ready(),
         .video_rgb(24'd0),.video_de(1'b0),.video_hs(1'b0),.video_vs(1'b0),
         .HDMI_TX_INT(raw_irq),.HDMI_TX_CLK(),.HDMI_TX_DE(),.HDMI_TX_HS(),
         .HDMI_TX_VS(),.HDMI_TX_D(),.HDMI_I2C_SCL(scl),.HDMI_I2C_SDA(bus),
@@ -52,7 +52,7 @@ def main():
         parser.error('fresh private output beneath out required')
     if shutil.disk_usage(ROOT).free<30*(1<<30):parser.error('30 GiB free required')
     if args.yosys is None:parser.error('Yosys required for vendor process synthesis')
-    original=subprocess.check_output(['git','show','79d616e85e19d65f0d645b67a85ffe7e142dcdfc:'+hdmi_control.BOARD_SOURCE],cwd=ROOT)
+    original=subprocess.check_output(['git','show',menu_transport.BOARD_REVISION+':'+hdmi_control.BOARD_SOURCE],cwd=ROOT)
     inputs=json.loads((project.parent/'inputs.json').read_text())
     menu=menu_transport.enabled(inputs)
     menu_transport.parameters(inputs)

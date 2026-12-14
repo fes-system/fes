@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""DOS PC smoke and Quake benchmarks inside the managed Kit D25 claim."""
+"""DOS PC smoke and Quake benchmarks inside a managed DE25 kit claim (J8G as D25, or CBL)."""
 
 import argparse
 import hashlib
@@ -55,16 +55,17 @@ def package_contract(package, head, slug):
     if descriptor["core"]["id"] == "fes.pcp5":
         require(descriptor["target"]["platform"] == "de25_nano" and slug == "fes.pcp5",
                 "pcp5 requires the DE25 pcp5 package and slug")
-        require(not markers, "native capture marker requires the fixed DE25 486SX contract")
-        return "pcp5", False
+        require(not markers or markers == [CAPTURE],
+                "native capture marker requires the fixed DE25 pc386-native contract")
+        return "pcp5", bool(markers)
     require(descriptor["core"]["id"] == "fes.pc386" and descriptor["target"]["platform"] == "de25_nano",
             "expected a DE25 pc386 package")
     models = set(re.findall(r"\bi?(486sx|486dx)\b", descriptor["core"]["description"].lower()))
     require(len(models) == 1, "pc386 manifest must identify one supported CPU model")
     model = models.pop()
     require(slug in {"fes.pc386", f"fes.pc386-{model}"}, f"pc386 slug {slug} disagrees with manifest model {model}")
-    require(not markers or (model == "486sx" and markers == [CAPTURE]),
-            "native capture marker requires the fixed DE25 486SX contract")
+    require(not markers or markers == [CAPTURE],
+            "native capture marker requires the fixed DE25 pc386-native contract")
     return model, bool(markers)
 
 
@@ -148,6 +149,22 @@ def read_region(frame, video_filter, psm):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(frame), "-vf",
                     video_filter, "-frames:v", "1", str(cropped)], check=True, timeout=15)
     return tesseract(cropped, psm)
+
+
+MARKER_OCR_FILTER = "scale=iw*2:ih*2:flags=lanczos,format=gray,negate"
+
+
+def marker_visible(frame, marker):
+    """Match a standalone marker line, falling back to 2x dark-on-light OCR for VGA glyphs."""
+    def has_line(text):
+        return marker in {line.strip() for line in text.splitlines()}
+
+    if has_line(tesseract(frame, 11)):
+        return True
+    for psm in (6, 11):
+        if has_line(read_region(frame, MARKER_OCR_FILTER, psm)):
+            return True
+    return False
 
 
 class Smoke:
@@ -282,7 +299,7 @@ class Smoke:
         self.record(name, {"state": live["state"]})
 
     def readers(self, name):
-        reply = subprocess.run([self.args.kssh, "D25", READERS], text=True,
+        reply = subprocess.run([self.args.kssh, self.args.kit, READERS], text=True,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=15)
         (self.args.out / f"{name}-readers.txt").write_text(reply.stdout)
         return reply.stdout
@@ -353,7 +370,7 @@ class Smoke:
         capture = self.start_capture(name + "_native") if native else None
         audio_out = self.args.out if name == "doom" else self.args.out / f"{name}-audio"
         audio_out.mkdir(exist_ok=True)
-        recorder = AudioRecorder(audio_out, "D25")
+        recorder = AudioRecorder(audio_out, self.args.kit)
         recorder.start()
         try:
             self.keys("up", "up", "up", "left", "left", "leftctrl", "leftctrl")
@@ -380,11 +397,11 @@ class Smoke:
 
     def sample_quake_audio(self, prefix, delay):
         # The sample opens during the demo, well before its completion on
-        # both the control and 20 FPS candidate. Each arm owns a fresh WAV.
+        # both the control and the sound-on runs. Each arm owns a fresh WAV.
         time.sleep(delay)
         audio_dir = self.args.out / prefix
         audio_dir.mkdir()
-        recorder = AudioRecorder(audio_dir, "D25")
+        recorder = AudioRecorder(audio_dir, self.args.kit)
         recorder.start()
         try:
             before = self.frame(f"{prefix}-demo-before")
@@ -405,7 +422,7 @@ class Smoke:
         deadline = time.monotonic() + QUAKE_RECORD_TIMEOUT_SECONDS
         while True:
             try:
-                return benchmark.saved_logs(image, DISKS["bench"][0], core, game)
+                return benchmark.saved_logs(image, DISKS["bench"][0], core, game, kit=self.args.kit)
             except (subprocess.CalledProcessError, ValueError):
                 if time.monotonic() >= deadline:
                     raise
@@ -473,8 +490,10 @@ class Smoke:
 
         def complete(frame):
             screen = tesseract(frame, 6)
+            if not timedemo_visible(screen):
+                screen = tesseract(frame, 3)
             if not timedemo_visible(screen) and arm:
-                screen = read_region(frame, "crop=iw*0.85:ih*0.62:iw*0.07:0,scale=1280:-1", 6)
+                screen = read_region(frame, "crop=iw*0.85:ih*0.95:iw*0.07:0,scale=1280:-1", 6)
             return {"timedemo_complete": True} if timedemo_visible(screen) else None
 
         completion = self.wait_for(f"{prefix}-console", complete, 210, timestamp=console_timing)
@@ -491,10 +510,14 @@ class Smoke:
         def dos_prompt(frame):
             # Quake exits to a red credits screen with a low-contrast
             # black DOS prompt just below the credits. Isolate that row.
-            text = read_region(frame, "crop=iw*0.23:ih*0.035:iw*0.12:ih*0.88,"
-                                      "extractplanes=r,negate,scale=900:-1", 7)
-            if r"c:\marks\quakes>" in "".join(text.lower().split()):
-                return {"prompt": "C:\\MARKS\\QUAKES>"}
+            for video_filter in (
+                "crop=iw*0.23:ih*0.035:iw*0.12:ih*0.88,extractplanes=r,negate,scale=900:-1",
+                "crop=iw*0.155:ih*0.036:iw*0.125:ih*0.882,extractplanes=r,eq=contrast=3:brightness=0.3,"
+                "scale=900:-1:flags=neighbor,pad=iw+80:ih+80:40:40:white",
+            ):
+                text = read_region(frame, video_filter, 7)
+                if r"c:\marks\quakes>" in "".join(text.lower().split()):
+                    return {"prompt": "C:\\MARKS\\QUAKES>"}
             return None
 
         self.record(f"{prefix}_return_to_dos", self.wait_for(f"{prefix}-return-to-dos", dos_prompt, 35))
@@ -526,17 +549,23 @@ class Smoke:
             if model == "pcp5" and not self.args.quake_pair:
                 self.quake("sound_on", "_repeat")
                 checks = self.receipt["checks"]
-                passed = benchmark.met_target([checks["quake_sound_on_demo1"], checks["quake_sound_on_repeat_demo1"]])
-                self.record("quake_20fps", {"pass": passed, "required_sound_on_runs": 2, "min_fps": 20})
-                require(passed, "20 FPS requires two independently timed sound-on runs of 969 frames in at most 48.45 seconds")
+                scores = [checks["quake_sound_on_demo1"], checks["quake_sound_on_repeat_demo1"]]
+                # The >= 20 FPS gate is temporarily disabled (Deano, 7 Dec 2026, #38): FPS is recorded,
+                # not gated. Each audible run must still complete all 969 frames, and the muted
+                # control must stay silent (record_quake_arm).
+                completed = benchmark.completed_pair(scores)
+                self.record("quake_fps", {"pass": completed, "fps_gated": False, "required_sound_on_runs": 2,
+                                          "fps": [row["fps"] for row in scores],
+                                          "control_fps": checks["quake_sound_off_demo1"]["fps"],
+                                          "target_fps": 20, "met_target": benchmark.met_target(scores)})
+                require(completed, "pcp5 requires two independently timed audible sound-on runs of all 969 frames")
             return
         game = self.entry("pmode")
         self.boot(game, "freedos")
         marker = str(secrets.randbelow(89999999) + 10000000)
 
         def read_marker(frame):
-            content = tesseract(frame, 11)
-            return {"value": marker} if marker in {line.strip() for line in content.splitlines()} else None
+            return {"value": marker} if marker_visible(frame, marker) else None
 
         self.dos_command(f"echo {marker} > feshil.txt")
         self.dos_command("type feshil.txt")
@@ -581,6 +610,7 @@ def main():
     parser.add_argument("--video", default="/dev/v4l/by-id/fes-ms2109-hil")
     parser.add_argument("--recordings", type=Path)
     parser.add_argument("--kssh", default="/home/deano/lander-hilq/kits/kssh")
+    parser.add_argument("--kit", choices=("D25", "CBL"), default="D25", help="claimed DE25 kit")
     args = parser.parse_args()
     model, native = package_contract(args.package, args.head, args.slug)
     if args.console_timing and not args.quake_pair and model != "pcp5":
@@ -597,10 +627,10 @@ def main():
         parser.error("execution requires --api, --fogcast, --target-id and --out")
     if native and (not args.recordings or not args.recordings.is_dir()):
         parser.error("native capture requires this run's private FogCast recording directory")
-    receipt = {"kit": "D25", "head": args.head, "package_id": args.package.stem,
+    receipt = {"kit": args.kit, "head": args.head, "package_id": args.package.stem,
                "model": model, "checks": {}, "pass": False}
     if args.quake_pair or model == "pcp5":
-        receipt["benchmark_mode"] = "sound_on_20fps_gate" if model == "pcp5" and not args.quake_pair else "measurement"
+        receipt["benchmark_mode"] = "sound_on_complete_runs" if model == "pcp5" and not args.quake_pair else "measurement"
         with args.package.open("rb") as stream:
             receipt["package_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
     smoke = Smoke(args, receipt)
@@ -616,12 +646,26 @@ def main():
         if native and smoke.launched:
             try:
                 reply = subprocess.run(
-                    [args.kssh, "D25", 'grep -E "/v1/session/recording|pc386-capture-v1|pc386 capture:|operation=capture" '
+                    [args.kssh, args.kit, 'grep -E "/v1/session/recording|pc386-capture-v1|pc386 capture:|operation=capture" '
                      '/run/fogcast/software/supervisor.log | tail -n 50'],
                     text=True, capture_output=True, timeout=15, check=True)
                 (args.out / "capture-failure-target.txt").write_text(reply.stdout)
             except (OSError, subprocess.SubprocessError) as error:
                 print(f"could not retain capture diagnostics: {error}", flush=True)
+        if smoke.launched:
+            try:
+                reply = subprocess.run(
+                    [args.kssh, args.kit,
+                     'RT=$(for d in /proc/[0-9]*; do [ "$(cat "$d/comm" 2>/dev/null)" = "mister-runtime" ] '
+                     '&& readlink -f "$d/exe" && break; done); '
+                     'echo "=== cpu-hdmi-status ==="; '
+                     'if [ -n "$RT" ]; then "$RT" cpu-hdmi-status || true; fi; '
+                     'echo "=== supervisor tail 60 ==="; '
+                     'tail -n 60 /run/fogcast/software/supervisor.log || true'],
+                    text=True, capture_output=True, timeout=15, check=True)
+                (args.out / "cpu-hdmi-failure-target.txt").write_text(reply.stdout)
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f"could not retain CPU HDMI diagnostics: {error}", flush=True)
     finally:
         if smoke.launched:
             try:

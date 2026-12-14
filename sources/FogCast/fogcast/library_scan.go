@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/appliance/blockprobe"
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/internal/systems"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/appliance/blockprobe"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const defaultSuggestionMaxCount = 500
@@ -357,7 +357,8 @@ func (s *Service) LibraryScanStatus() LibraryScanStatus {
 }
 
 // SuggestLibraryFolders searches configured or inferred parent roots for
-// directories matching computer-family aliases and returns deduplicated matches.
+// directories matching each system's folder aliases (computer families
+// first) and returns deduplicated matches.
 func (s *Service) SuggestLibraryFolders(ctx context.Context, system protocol.System, searchRoots []string) ([]LibraryFolderSuggestion, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -368,7 +369,7 @@ func (s *Service) SuggestLibraryFolders(ctx context.Context, system protocol.Sys
 		}
 	}
 	configured := s.libraryRootsSnapshot()
-	targetSystems := systems.ComputerFamilies()
+	targetSystems := systems.SuggestionSystems()
 	if system != "" {
 		targetSystems = []protocol.System{system}
 	}

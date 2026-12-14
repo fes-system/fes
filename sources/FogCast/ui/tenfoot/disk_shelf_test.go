@@ -10,9 +10,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 // shelfHost is a host whose disk shelf the picker reads and changes: the
@@ -99,7 +99,7 @@ func (h *shelfHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if disks == nil {
 			disks = []hostclient.ShelfDisk{}
 		}
-		json.NewEncoder(w).Encode(hostclient.DiskShelf{Target: "kit", KeptKnown: h.keptKnown, Disks: disks})
+		json.NewEncoder(w).Encode(hostclient.DiskShelf{Drive: format, Target: "kit", KeptKnown: h.keptKnown, Disks: disks})
 		return
 	}
 	if !strings.HasPrefix(r.URL.Path, base) || r.Method != http.MethodPost {

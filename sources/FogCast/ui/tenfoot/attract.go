@@ -3,9 +3,9 @@ package tenfoot
 import (
 	"context"
 	"fmt"
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/ui/inputmap"
-	"github.com/DeanoC/FogCast/ui/shared"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/inputmap"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 	"image"
 	"os"
 	"strings"
@@ -135,6 +135,12 @@ func (a *App) persistPrefsLocked(field string) error {
 		existing.ReducedMotion = a.reducedMotion
 	case "surround":
 		existing.Surround = boolPtr(a.surround)
+	case "cpu-hdmi-mode":
+		existing.CpuHdmiMode = normalizeCpuHdmiMode(a.cpuHdmiMode)
+	case "cpu-hdmi-crt":
+		existing.CpuHdmiCRT = normalizeCpuHdmiCRT(a.cpuHdmiCRT)
+	case "cpu-hdmi-scale":
+		existing.CpuHdmiScale = normalizeCpuHdmiScale(a.cpuHdmiScale)
 	case "firmware-info":
 		existing.FirmwareInfoSeen = a.firmwareCardSeenListLocked()
 	case "controllers":
@@ -147,6 +153,8 @@ func (a *App) persistPrefsLocked(field string) error {
 		}
 	case "all-cores":
 		existing.AllCores = a.allCores
+	case "kit-name":
+		existing.KitName = a.kitName
 	case "setup":
 		existing.SetupDone = a.setup.done
 		existing.SetupSkipped = append([]string(nil), a.setup.skipped...)
@@ -290,6 +298,9 @@ func (a *App) currentAttractItemLocked() (hostclient.AttractItem, bool) {
 	return a.attractItems[a.attractIndex%len(a.attractItems)], true
 }
 
+// attractBlockedLocked keeps attract off while anything but Home has the
+// screen. The configured Home room at the root of the room stack is Home, so
+// attract runs over it; any other room, or a room nested on Home, blocks it.
 func (a *App) attractBlockedLocked() bool {
 	switch a.session.State {
 	case "active", "launching", "stopping":
@@ -302,7 +313,7 @@ func (a *App) attractBlockedLocked() bool {
 	if a.developmentLoadingLocked() {
 		return true
 	}
-	return a.coreLibrary.Open || a.attractDisabled || a.stopPhase == "stopping" || a.inputBusy || a.searchOpen || a.viewPickerOpen || a.settingsOpen || a.filtersOpen || a.nameEntryOpenLocked() || a.collectionManageOpen || a.collectionConfirmOpen || a.detailOpen || a.roomPickerOpen || a.room != nil
+	return a.coreLibrary.Open || a.attractDisabled || a.stopPhase == "stopping" || a.inputBusy || a.searchOpen || a.viewPickerOpen || a.settingsOpen || a.filtersOpen || a.nameEntryOpenLocked() || a.collectionManageOpen || a.collectionConfirmOpen || a.detailOpen || a.roomPickerOpen || (a.room != nil && !a.rootHomeLocked())
 }
 
 func (a *App) tickAttractLocked(now time.Time) {

@@ -44,43 +44,33 @@ if rt.name ~= "" and rt.name ~= "default" then
 end
 local C = M.colors
 
+-- Picks a readable ink for text on a drawn #hex surface across themes.
+function M.ink(color, surface, dim)
+  if room.ink then
+    return room.ink(color, surface, dim)
+  end
+  return color
+end
+
 -- Muted motif grounds. A family without its own art picks one by id.
 local GROUNDS = { "#7097A8", "#9690B5", "#E08A63", "#8DB07A", "#D9B45A", "#6E8F80" }
 M.grounds = GROUNDS
 
--- The default families, in order. The four v1 families use original hardware
--- icons embedded under stdlib/icons (#1351); other families use a fallback mark.
--- Family ids are systems.lua's.
-local DEFAULTS = {
-  { id = "zx81", mark = "ZX81", short = "ZX81", ground = "#7097A8", icon = "icons/zx81.png" },
-  { id = "spectrum", mark = "ZX", short = "Spectrum", ground = "#9690B5", icon = "icons/spectrum.png" },
-  { id = "fes.atari-st", mark = "ST", short = "Atari ST", ground = "#8DB07A", icon = "icons/atari-st.png" },
-  { id = "fes.c64", mark = "64", short = "C64", ground = "#E08A63", icon = "icons/c64.png" },
-  { id = "fes.pcxt-dos", mark = "XT", short = "PC/XT", ground = "#D9B45A" },
-  { id = "fes.pc386", mark = "386", short = "PC 386", ground = "#6E8F80" },
+-- Art for the families that have their own: original hardware icons
+-- embedded under stdlib/icons (#1351), mark, short name and ground. Art is
+-- UI, keyed by catalog family id; a family without art draws its mark.
+local ART = {
+  zx81 = { mark = "ZX81", short = "ZX81", ground = "#7097A8", icon = "icons/zx81.png" },
+  spectrum = { mark = "ZX", short = "Spectrum", ground = "#9690B5", icon = "icons/spectrum.png" },
+  ["fes.atari-st"] = { mark = "ST", short = "Atari ST", ground = "#8DB07A", icon = "icons/atari-st.png" },
+  ["fes.c64"] = { mark = "64", short = "C64", ground = "#E08A63", icon = "icons/c64.png" },
+  ["fes.pcxt-dos"] = { mark = "XT", short = "PC/XT", ground = "#D9B45A" },
+  ["fes.pc386"] = { mark = "386", short = "PC 386", ground = "#6E8F80" },
 }
 
--- Rooms by core: the families with a core screen open it; Coleco opens its
--- arcade room; everything else, PC 386 included, uses the shared system
--- setup until its core screen is built.
-local SYSTEM_SETUP = "example.system"
-local CORE_SCREEN = { zx81 = true, spectrum = true, ["fes.atari-st"] = true, ["fes.c64"] = true, ["fes.pcxt-dos"] = true }
-local WORKBENCH = {
-  ["fes.coleco"] = "example.coleco-arcade",
-}
-local function room_for(core_id)
-  local family = systems.family_by_core[core_id]
-  if family and CORE_SCREEN[family.id] then return "example.core" end
-  return WORKBENCH[core_id] or SYSTEM_SETUP
-end
-
-function M.room_for(core_id, core_class)
-  if core_class == "arcade" then return "example.arcade" end
-  if core_class == "console" or core_class == "handheld" or string.sub(core_id or "", 1, 7) == "mister." then
-    return "example.console"
-  end
-  return room_for(core_id)
-end
+-- Every family tile opens the system view (example.core), with or without
+-- a catalog presentation.
+local SYSTEM_VIEW = "example.core"
 
 function M.hash(s)
   local h = 7
@@ -90,29 +80,51 @@ function M.hash(s)
   return h
 end
 
--- Families, in order.
+-- A family without embedded art gets a ground picked by hashing its id,
+-- worked out when first drawn: hashing every family on load costs more
+-- than drawing the few in view.
+local LAZY_GROUND = {
+  __index = function(art, key)
+    if key ~= "ground" then return nil end
+    local ground = GROUNDS[(M.hash(art.ground_key) % #GROUNDS) + 1]
+    rawset(art, "ground", ground)
+    return ground
+  end,
+}
+
+-- Families, in order. build_list refills list in place, so Home's
+-- reference stays current when systems refreshes. M.generation counts the
+-- changes to list and to extra_cores, so a room rebuilds what it derives
+-- from them only when they change.
+M.generation = 0
 local list = {}
-do
-  local placed = {}
-  for _, art in ipairs(DEFAULTS) do
-    for _, family in ipairs(systems.families) do
-      if family.id == art.id then
-        list[#list + 1] = { id = family.id, label = family.label, variants = family.variants, art = art }
-        placed[family.id] = true
+local function build_list()
+  M.generation = M.generation + 1
+  for i = #list, 1, -1 do list[i] = nil end
+  for _, family in ipairs(systems.families) do
+    local art = ART[family.id]
+    if art and art.icon then
+      -- The catalog icon can still be downloading at the first draw.
+      image.prefetch_stdlib(art.icon)
+    elseif not art then
+      art = setmetatable({ mark = family.variants[1].mark, short = family.label, ground_key = family.id }, LAZY_GROUND)
+    end
+    -- The catalog icon of the family's first model that has one wins over
+    -- embedded art.
+    for _, variant in ipairs(family.variants) do
+      if variant.icon then
+        local copy = {}
+        for k, v in pairs(art) do copy[k] = v end
+        copy.core_icon = variant.id
+        copy.core_icon_digest = variant.icon
+        art = setmetatable(copy, getmetatable(art))
         break
       end
     end
-  end
-  for _, family in ipairs(systems.families) do
-    if not placed[family.id] then
-      local first = family.variants[1]
-      list[#list + 1] = {
-        id = family.id, label = family.label, variants = family.variants,
-        art = { mark = first.mark, short = family.label, ground = GROUNDS[(M.hash(family.id) % #GROUNDS) + 1] },
-      }
-    end
+    list[#list + 1] = { id = family.id, label = family.label, variants = family.variants, art = art }
   end
 end
+build_list()
 M.list = list
 
 -- Data. A table per source; nil while it is still loading.
@@ -191,6 +203,9 @@ local LIBRARY_LIMIT = 2000
 -- A 256-row reduction exceeds 12ms of CPU on the Cortex-A9. Keep each
 -- update below that soft budget without changing the callback deadline.
 local FAMILY_BATCH = 64
+-- Family reads are sent at most SEND_BATCH per callback: a kit with a
+-- hundred families would otherwise send them all from one load.
+local SEND_BATCH = 8
 
 local function count_line(n, more)
   if n == 0 and more then return "1+ games" end
@@ -205,6 +220,13 @@ function M.games(f)
   local n = titles[f.id] or 0
   if n == 0 and not capped[f.id] then return "No games yet" end
   return count_line(n, capped[f.id])
+end
+
+-- The family's number of titles and whether the count is capped, or nil
+-- while the library is unknown.
+function M.title_count(f)
+  if not titles or not known[f.id] then return nil end
+  return titles[f.id] or 0, capped[f.id] == true
 end
 
 -- "4 models: ZX81, ZX80, TS1000, TS1500", or the one model's name.
@@ -307,7 +329,7 @@ function M.publish(f)
   destination.set{
     kind = "family",
     label = f.label,
-    room_id = room_for(core_id),
+    room_id = SYSTEM_VIEW,
     core_id = core_id,
     game_id = machine and machine.game_id or "",
     availability = availability,
@@ -376,12 +398,49 @@ function M.ground(core_id, fallback)
   return GROUNDS[(M.hash(key) % #GROUNDS) + 1]
 end
 
+-- One library read per family; start_reload replaces them.
+local requests = {}
+-- work_left is false once no read is queued or unprocessed, so an idle
+-- update does not walk every family's request each frame.
+local work_left = true
+
+-- families_added rebuilds the family list after systems gained bare rows,
+-- and queues a library read for each family that has none yet.
+local function families_added()
+  build_list()
+  local have = {}
+  for _, req in ipairs(requests) do have[req.family.id] = true end
+  for _, f in ipairs(list) do
+    if not have[f.id] then requests[#requests + 1] = { family = f, retries = 0, queued = true } work_left = true end
+  end
+end
+
+-- extras_changed bumps M.generation when the cores extra_cores lists
+-- changed, which is rare: most kit answers change readiness only.
+local extras_seen = ""
+local function extras_changed()
+  local ids = {}
+  if kit_rows then
+    local fb = systems.family_by_core
+    for core_id, r in pairs(kit_rows) do
+      if not fb[core_id] then ids[#ids + 1] = core_id .. "\1" .. (r.name or "") .. "\1" .. tostring(r.launchable) .. "\1" .. (r.needs or "") .. "\1" .. (r.block or "") end
+    end
+    table.sort(ids)
+  end
+  local seen = table.concat(ids, "\0")
+  if seen ~= extras_seen then
+    extras_seen = seen
+    M.generation = M.generation + 1
+  end
+end
+
 local kit_generation = 0
 local function load_kit()
   kit_generation = kit_generation + 1
   local gen = kit_generation
   kit_rows = nil
   kit_error = false
+  extras_changed()
   if kit == nil or kit.cores == nil then
     kit_rows = {}
     return
@@ -390,11 +449,19 @@ local function load_kit()
     if gen ~= kit_generation then return end
     kit_error = err ~= nil
     kit_rows = {}
+    local added = false
     if not err then
       for _, r in ipairs(rows or {}) do
-        if r.core_id and r.core_id ~= "" then kit_rows[r.core_id] = r end
+        if r.core_id and r.core_id ~= "" then
+          kit_rows[r.core_id] = r
+          -- An installed computer with no catalog presentation still gets
+          -- a family tile and computer screens.
+          if r.abi == "fes.computer" and systems.add_bare(r.core_id, r.name) then added = true end
+        end
       end
     end
+    if added then families_added() end
+    extras_changed()
     on_change()
   end)
 end
@@ -442,7 +509,6 @@ end
 -- family's row limit. A title counts once; its editions never add a count.
 local library_generation = 0
 local retry_enabled = false
-local requests = {}
 local RETRY_DELAYS = { 1, 2, 4 }
 local next_retry = nil
 
@@ -505,6 +571,7 @@ local function query_family(req, gen)
       req.answered = false
       req.data, req.index = games or {}, 1
       req.pending, req.count = req.data, 0
+      work_left = true
       req.more = more or nil
     end
     schedule_next_retry()
@@ -536,6 +603,9 @@ local function start_reload(stagger)
   for _, req in ipairs(requests) do
     if req.cancel then req.cancel() end
   end
+  -- Cores installed while Home was away (Get More) bring their catalog
+  -- presentation with them.
+  if systems.refresh() then build_list() end
   machines, titles, capped, known, overfull, library_err = nil, nil, {}, {}, {}, nil
   load_kit()
   load_hardware()
@@ -544,10 +614,11 @@ local function start_reload(stagger)
   local gen = library_generation
   requests = {}
   next_retry = nil
-  for _, f in ipairs(list) do
-    local req = { family = f, retries = 0, queued = stagger or nil }
+  work_left = true
+  for i, f in ipairs(list) do
+    local req = { family = f, retries = 0, queued = (stagger or i > SEND_BATCH) or nil }
     requests[#requests + 1] = req
-    if not stagger then
+    if not req.queued then
       query_family(req, gen)
     end
   end
@@ -561,18 +632,24 @@ end
 -- Called only by Home while it is active; no timer or retry worker survives
 -- a closed or suspended room. A reload discards the previous schedule.
 function M.update()
-  for _, req in ipairs(requests) do
-    if req.pending then
-      process_family(req)
-      return
+  if work_left then
+    for _, req in ipairs(requests) do
+      if req.pending then
+        process_family(req)
+        return
+      end
     end
-  end
-  for _, req in ipairs(requests) do
-    if req.queued then
-      req.queued = nil
-      query_family(req, library_generation)
-      return
+    local sent = 0
+    for _, req in ipairs(requests) do
+      if req.queued then
+        req.queued = nil
+        query_family(req, library_generation)
+        sent = sent + 1
+        if sent == SEND_BATCH then return end
+      end
     end
+    if sent > 0 then return end
+    work_left = false
   end
   if not next_retry or room.time < next_retry then return end
   for _, req in ipairs(requests) do
@@ -600,23 +677,30 @@ function M.outline(x, y, w, h, t, color)
 end
 
 -- gfx.measure, remembered: the same few labels are measured on every
--- redraw. Results are kept by weight, then by the size as given, so sizes
+-- redraw. Results are kept by face, then by the size as given, so sizes
 -- gfx.measure would round or clamp to one size are only separate entries.
+-- face is a face name, or true for bold and false or nil for regular.
 -- Dropped when it grows, so changing titles cannot fill it.
-local measured, measured_n = { [false] = {}, [true] = {} }, 0
-function M.measure(text, size, bold)
-  bold = bold and true or false
+local measured, measured_n = {}, 0
+function M.measure(text, size, face)
+  if face == true then face = "bold" elseif not face then face = "regular" end
   size = size or 18
-  local by_size = measured[bold][size]
+  local by_face = measured[face]
+  if not by_face then
+    by_face = {}
+    measured[face] = by_face
+  end
+  local by_size = by_face[size]
   local m = by_size and by_size[text]
   if m then return m[1], m[2] end
   if measured_n >= 256 then
-    measured, measured_n, by_size = { [false] = {}, [true] = {} }, 0, nil
+    measured, measured_n, by_size = { [face] = by_face }, 0, nil
+    for k in pairs(by_face) do by_face[k] = nil end
   end
-  local w, h = gfx.measure(text, size, bold)
+  local w, h = gfx.measure(text, size, face)
   if not by_size then
     by_size = {}
-    measured[bold][size] = by_size
+    by_face[size] = by_size
   end
   by_size[text] = { w, h }
   measured_n = measured_n + 1
@@ -691,8 +775,18 @@ local function icon_handle(path)
   return cached
 end
 
+-- Core icons are asked for on every draw: the launcher keeps the handle,
+-- and asking again lets an icon that was still downloading appear.
+local function core_icon_handle(core_id, digest)
+  if not core_id or not image or not image.core_icon then return nil end
+  local handle = image.core_icon(core_id, digest or "")
+  if not handle or not handle.ready or handle.err then return nil end
+  return handle
+end
+
 function M.icon(f)
-  return icon_handle(f and f.art and f.art.icon)
+  local art = f and f.art
+  return core_icon_handle(art and art.core_icon, art and art.core_icon_digest) or icon_handle(art and art.icon)
 end
 
 function M.icon_for(core_id)
@@ -753,30 +847,32 @@ function M.plain_mark(f, x, y, w, h, min_size)
   gfx.rect(x, y, w, h, art.ground)
   local size = math.max(min_size or 20, math.min(math.floor(h * 0.55), math.floor(w / (#art.mark * 0.62 + 0.5))))
   local tw, th = M.measure(art.mark, size, true)
-  M.text(art.mark, x + (w - tw) / 2, y + (h - th) / 2, size, true, FALLBACK_INK)
+  -- A theme's own grounds can be dark, so the mark takes an ink that reads.
+  M.text(art.mark, x + (w - tw) / 2, y + (h - th) / 2, size, true, M.ink(FALLBACK_INK, art.ground))
 end
 
 -- The shared state chip: Ready filled, Unavailable a raised plate with a
--- leading bar, Checking outlined.
-function M.chip(label, x, y, size)
+-- leading bar, Checking outlined. bg is the surface under an outlined chip.
+function M.chip(label, x, y, size, bg)
   local tw, th = M.measure(label, size, true)
   local pad = math.floor(size * 0.55)
   local h = th + math.floor(size * 0.5)
   if label == "Ready" then
     gfx.rect(x, y, tw + pad * 2, h, C.accent)
-    M.text(label, x + pad, y + (h - th) / 2, size, true, C.on_accent)
+    M.text(label, x + pad, y + (h - th) / 2, size, true, M.ink(C.on_accent, C.accent))
   elseif label == "Unavailable" then
     gfx.rect(x, y, tw + pad * 2 + 5, h, C.raised)
     gfx.rect(x, y, 5, h, C.dark)
-    M.text(label, x + 5 + pad, y + (h - th) / 2, size, true, C.text)
+    M.text(label, x + 5 + pad, y + (h - th) / 2, size, true, M.ink(C.text, C.raised))
   else
     M.outline(x, y, tw + pad * 2, h, 2, C.secondary)
-    M.text(label, x + pad, y + (h - th) / 2, size, true, C.text)
+    M.text(label, x + pad, y + (h - th) / 2, size, true, M.ink(C.text, bg or C.surface))
   end
 end
 
 -- The FES wordmark and a screen name, as Home's header draws them, from the
--- left edge m in a header hd.h high. Returns the wordmark's right edge.
+-- left edge m in a header hd.h high, then the kit's name (room.kit_name()),
+-- small and quiet, so several kits on one desk can be told apart.
 function M.header(m, hh, title)
   gfx.rect(0, hh - 2, room.width, 2, C.divider)
   local bar = math.floor(hh * 0.11)
@@ -785,11 +881,16 @@ function M.header(m, hh, title)
   gfx.rect(m, my + bar * 1.5, bar * 3, bar, C.accent)
   gfx.rect(m, my + bar * 3, bar * 1.6, bar, C.accent)
   local fw, th = M.measure("FES", 28, true)
-  M.text("FES", m + bar * 3 + 12, (hh - th) / 2, 28, true, C.text)
+  M.text("FES", m + bar * 3 + 12, (hh - th) / 2, 28, true, M.ink(C.text, C.background))
   local fx = m + bar * 3 + 12 + fw + 18
   gfx.rect(fx, hh * 0.3, 2, hh * 0.4, C.divider)
-  local _, rh = M.measure(title, 22)
-  M.text(title, fx + 18, (hh - rh) / 2, 22, nil, C.text)
+  local tw, rh = M.measure(title, 22)
+  M.text(title, fx + 18, (hh - rh) / 2, 22, nil, M.ink(C.text, C.background))
+  local kit = room.kit_name()
+  if kit ~= "" then
+    local _, kh = M.measure(kit, 16)
+    M.text(kit, fx + 18 + tw + 16, (hh - kh) / 2 + 2, 16, nil, M.ink(C.secondary, C.background, true))
+  end
 end
 
 return M

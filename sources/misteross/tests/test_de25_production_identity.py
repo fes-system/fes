@@ -62,7 +62,7 @@ class ProductionIdentityTests(unittest.TestCase):
 
     def record(self, producer, root, captured):
         revision = self.git(root, 'rev-parse', 'HEAD')
-        return producer.create_build_record(root, 'https://github.com/DeanoC/fes', revision,
+        return producer.create_build_record(root, 'https://github.com/fes-system/fes', revision,
             {name: 'explicit identity fixture ' + name for name in ('quartus', 'qsys', 'ipgenerate', 'pfg')},
             {'toolchain': 'quartus', 'identity_fixture': True}, captured)
 
@@ -171,7 +171,7 @@ class ProductionIdentityTests(unittest.TestCase):
             directory = Path(temp)
             root, captured = self.repository(zx81, directory)
             def record():
-                return static.create_build_record(root, 'https://github.com/DeanoC/fes',
+                return static.create_build_record(root, 'https://github.com/fes-system/fes',
                     self.git(root, 'rev-parse', 'HEAD'),
                     {name: 'explicit identity fixture ' + name for name in ('quartus', 'qsys', 'ipgenerate', 'pfg')},
                     {'toolchain': 'quartus', 'identity_fixture': True}, captured,

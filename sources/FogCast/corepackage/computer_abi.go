@@ -1,6 +1,6 @@
 package corepackage
 
-import "github.com/DeanoC/FogCast/corepackage/internal/generated"
+import "github.com/fes-system/fes/sources/software/corepackage/internal/generated"
 
 // SupportedComputerABI accepts only computer versions understood by this host.
 func SupportedComputerABI(abi Contract) bool {

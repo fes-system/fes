@@ -17,7 +17,7 @@ The recipe registry supports the described DE10 HIP/nextpnr producers
 `fes.c64c-ntsc`, `fes.spectrum`, `fes.spectrum128`,
 `fes.spectrum-plus3`, `fes.pentagon`, `fes.riscv`, `fes.ramtest` and
 `fes.atari-st`), the DE10 Quartus Lite producers for the ZX81 family
-(`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`), `fes.pcxt-dos` and
+(`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`), `fes.pcxt-dos`, `fes.pc286` and
 `fes.pc386`, and the DE25 Quartus Pro 26.3 producers (`fes.menu`, `fes.zx81`,
 `fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`,
 `fes.pc386`). The default
@@ -42,9 +42,8 @@ A successful package-only C64 preparation would use
 The selected FPGA sources are the tracked
 `sources/misteross` module at the selected FES commit. Each registered
 producer selects the per-core lock in its `config/core-recipes.toml` entry.
-The locks currently contain the same Mistral commit. C64, PC/XT and the
-ZX81 family pin Yosys `3a5accbd`, and Coleco pins `5391eeb1`, which has its
-own Yosys install; the other registered locks pin `d273c1cb`. Use the matching
+The locks currently contain the same Mistral commit and the same Yosys
+`a4f4f071` (one pin, gcc-14/g++-14). Use the matching
 `make toolchain-fes-<core>` target when provisioning a selected core. Inspect
 `config/core-recipes.toml` for each registered producer's current lock and HIP
 settings. Freeze-scaffold
@@ -59,7 +58,7 @@ The FES image route is package-only. The accepted product policy allows a
 labelled `quartus` variant alongside an `oss` (HIP/nextpnr) build; see
 [Quartus-built cores](design/quartus-cores.md). The recipe registry selects
 exactly one producer per core and board: on DE10, Quartus Lite for the ZX81
-family, `fes.pcxt-dos` and `fes.pc386`, and OSS for every other core; on DE25,
+family, `fes.pcxt-dos`, `fes.pc286` and `fes.pc386`, and OSS for every other core; on DE25,
 Quartus Pro 26.3 for its registered recipes. It does not yet choose between OSS
 and Quartus variants of one core, and other Quartus recipes are bring-up or
 oracle checks. There is no `FES_OSS_ONLY` control in this tree. Each package can be
@@ -134,6 +133,11 @@ and `fes.ts1500` an 8192-byte `ts1500-firmware`. All four keep
 `fes.media.zx81-tape`. `fes.zx81`, `fes.ts1000` and `fes.ts1500` also require
 `fes.media.zx81-tape-write` for the ZX81 ROM BASIC SAVE path. `fes.zx80` loads
 a raw image at `$4000`.
+Two checks still key on core id, as named exceptions: whether the tape unit
+takes ZX80 `.o` or ZX81 `.p` images (`fes.zx80` is `.o`), and the DE25 tape
+size limit (`protocol.Zx81TapeMaxBytesFor`). `fes.media.zx81-tape` 1.0 carries
+neither. Both move to a declared tape format and size when the ZX81 shell is
+next rebuilt; packages already sealed keep working until then.
 Hardware evidence is tied to the exact tested package and software; rebuilding
 a package does not inherit earlier acceptance. Cartridge ROM packages must remove redundant reset-held application
 blob/stream mailboxes; firmware ROM packages may retain separate tape/disk input.

@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
-"""Reassemble an offline Holly replay from Flycast's STARTRENDER state."""
+"""Reassemble an offline Holly replay from a Flycast TA list and render state."""
 
 import argparse
+import re
 import shutil
 import struct
 from pathlib import Path
 
 
+# Registers latched by Holly at TA_LIST_INIT. The region, background,
+# framebuffer, fog and palette still belong to STARTRENDER.
+TA_CONFIG = (0x49, 0x4A, 0x4B, 0x4C, 0x4F, 0x50, 0x59)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("capture", type=Path, help="prefix of .pvr_regs, .vram64 and .ta-<context>")
+    parser.add_argument("capture", type=Path, help="prefix of .pvr_regs, .vram64, .ta-<context> and optional .ta_regs")
     parser.add_argument("scene", type=Path, help="new prefix for .events and .vram64")
     args = parser.parse_args()
     capture, scene = args.capture, args.scene
@@ -24,6 +30,22 @@ def main():
     if len(pvr) < 0x400:
         parser.error("PVR register image must include all 128 fog-table words at 0x200–0x3fc")
     regs = list(struct.unpack_from("<128I", pvr))
+
+    # A game can prepare the next list before starting this render. The
+    # context in the packet filename is Flycast's original TA_OL_BASE.
+    context = files[0].name.removeprefix(capture.name + ".ta-")
+    if not re.fullmatch(r"[0-9a-fA-F]{1,8}", context):
+        parser.error("expected a hexadecimal TA context address")
+    init = Path(str(capture) + ".ta_regs")
+    if init.exists():
+        image = init.read_bytes()
+        if len(image) < 0x200:
+            parser.error("TA register image must include the first 0x200 bytes of PVR registers")
+        list_regs = struct.unpack_from("<128I", image)
+        for index in TA_CONFIG:
+            regs[index] = list_regs[index]
+    if regs[0x49] != int(context, 16):
+        parser.error("TA_OL_BASE differs from the packet context, supply matching TA_LIST_INIT registers in .ta_regs")
 
     # Flycast does not write the TA's ISP parameters into guest VRAM.
     # Its STARTRENDER snapshot does contain the CPU's background strip,

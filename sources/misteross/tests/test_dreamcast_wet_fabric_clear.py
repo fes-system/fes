@@ -11,13 +11,19 @@ def write_rows(root, name, rows):
     (root / name).write_text(''.join('\t'.join(row) + '\n' for row in rows))
 
 
-def reports(root, *, wet):
+def reports(root, *, wet, hps_only=False):
     emif = {s.ARCH + 'lock_sync_inst|' + name for name in ('din_s1', 'dreg[0]', 'dreg[1]')}
     endpoints = {role: {((prefix if isinstance(prefix, str) else prefix[0]) + '|test')} for role,
                  (_, prefix, _) in s.RELEASES.items()}
     endpoints['fabric'] = emif | (s.WAVE_CLEAR_CLOCKS.keys() if wet else set())
     loads = [(role, s.RELEASES[role][0], target) for role, targets in endpoints.items() for target in targets]
     loads.extend(('jtag_controller', s.RELEASES['jtag_controller'][0], node) for node in s.JTAG_SYNC_INPUTS)
+    if hps_only:
+        endpoints = {k: v for k, v in endpoints.items() if k in s.HPS_RELEASES}
+        loads = [row for row in loads if row[0] in s.HPS_RELEASES]
+        gdrom = s.GDROM_LOCAL_RELEASE | {s.GDROM_CDC + name + '|test' for name in ('cmd_fifo', 'rsp_fifo')}
+        endpoints['fabric'].update(gdrom)
+        loads.extend(('fabric', s.FABRIC_RELEASE, target) for target in gdrom | {s.GDROM_REMOTE_SAMPLE})
     paths = []
     for model in s.video_outputs.MODELS:
         for role, targets in endpoints.items():
@@ -44,6 +50,22 @@ def reports(root, *, wet):
 
 
 class WetFabricClearTest(unittest.TestCase):
+    def test_hps_only_keeps_each_remaining_reset_and_all_four_corners(self):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            reports(root, wet=True, hps_only=True)
+            loads, _ = s.review_reports(root, gdrom=True, wet=True, hps_only=True)
+            self.assertEqual(loads.keys(), s.HPS_RELEASES.keys() | {'divider'})
+            with self.assertRaises(BuildError):
+                s.review_reports(root, gdrom=True, wet=True)
+            paths = s.report_rows(root, 'paths.tsv', 8)
+            write_rows(root, 'paths.tsv', paths[1:])
+            with self.assertRaises(BuildError):
+                s.review_reports(root, gdrom=True, wet=True, hps_only=True)
+            reports(root, wet=True)
+            with self.assertRaisesRegex(BuildError, 'reset load'):
+                s.review_reports(root, gdrom=True, wet=True, hps_only=True)
+
     def test_wave_cdc_and_reset_copy_must_describe_the_same_receivers(self):
         copy = s.wet_reset.F_COPY
         s.verify_wave_clear_join({}, {})

@@ -1,7 +1,7 @@
 package protocol
 
 import (
-	"github.com/DeanoC/FogCast/protocol/internal/generated"
+	"github.com/fes-system/fes/sources/software/protocol/internal/generated"
 	"net/http"
 	"regexp"
 )

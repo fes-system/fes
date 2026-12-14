@@ -8,9 +8,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/internal/zx81tapes"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/internal/zx81tapes"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func launcherMeshContentRead(method, path string) bool {
@@ -50,7 +50,7 @@ func launcherPairedRead(method, path string) bool {
 		return false
 	}
 	switch path {
-	case "/api/v1/core-catalog", "/api/v1/core-expansions", "/api/v1/library/firmware/bundled", "/api/v1/kit/software/releases", "/api/v1/games", "/api/v1/games/window", "/api/v1/platforms", "/api/v1/health", "/api/v1/status", "/api/v1/session/input", "/api/v1/launcher/kit-lease", "/api/v1/library/attract", "/api/v1/library/cache", "/api/v1/library/collections", "/api/v1/library/core-entries", "/api/v1/library/facets", "/api/v1/library/hardware", "/api/v1/library/titles", "/api/v1/library/zx81-tapes", "/api/v1/core-packages", "/api/v1/target/capabilities", "/api/v1/target/core-packages", "/api/v1/target/core-selections":
+	case "/api/v1/core-catalog", "/api/v1/core-expansions", "/api/v1/library/firmware/bundled", "/api/v1/kit/software/releases", "/api/v1/games", "/api/v1/games/window", "/api/v1/platforms", "/api/v1/health", "/api/v1/status", "/api/v1/session/input", "/api/v1/launcher/kit-lease", "/api/v1/library/attract", "/api/v1/library/cache", "/api/v1/library/collections", "/api/v1/library/core-entries", "/api/v1/library/facets", "/api/v1/library/hardware", "/api/v1/library/releases", "/api/v1/library/titles", "/api/v1/library/zx81-tapes", "/api/v1/core-packages", "/api/v1/target/capabilities", "/api/v1/target/core-packages", "/api/v1/target/core-selections":
 		return true
 	}
 	return launcherArtworkPath(path) || launcherPresentationGamePath(path) || launcherGamePath(path) || launcherCoreEntryPath(path) || launcherCorePackageReadPath(path) || launcherROMSelectionPath(path) || launcherExpansionReadPath(path) || launcherCoreCatalogSetupPath(path)
@@ -214,7 +214,7 @@ func launcherOperation(method, path string) bool {
 		return true
 	}
 	switch method + " " + path {
-	case "GET /api/v1/core-catalog", "POST /api/v1/core-catalog/install", "POST /api/v1/core-catalog/entries", "POST /api/v1/library/atari-st-disks", "GET /api/v1/core-expansions", "POST /api/v1/core-expansions", "GET /api/v1/library/firmware/bundled", "GET /api/v1/kit/software/releases", "GET /api/v1/games", "GET /api/v1/games/window", "GET /api/v1/platforms", "GET /api/v1/health", "GET /api/v1/launcher/kit-lease", "GET /api/v1/status", "GET /api/v1/session", "GET /api/v1/session/input", "GET /api/v1/library/attract", "GET /api/v1/library/cache", "GET /api/v1/library/collections", "GET /api/v1/library/core-entries", "GET /api/v1/library/facets", "GET /api/v1/library/hardware", "GET /api/v1/library/titles", "GET /api/v1/library/zx81-tapes", "GET /api/v1/core-packages", "POST /api/v1/core-packages", "POST /api/v1/core-packages/with-video-parts", "POST /api/v1/target/core-packages/prune", "GET /api/v1/target/capabilities", "GET /api/v1/target/core-packages", "GET /api/v1/target/core-selections", "GET /api/v1/mesh/content/source", "GET /api/v1/mesh/content/object", "POST /api/v1/session/launch", "POST /api/v1/session/stop", "POST /api/v1/core-media", "POST /api/v1/library/core-entries":
+	case "GET /api/v1/core-catalog", "POST /api/v1/core-catalog/install", "POST /api/v1/core-catalog/entries", "POST /api/v1/library/atari-st-disks", "GET /api/v1/core-expansions", "POST /api/v1/core-expansions", "GET /api/v1/library/firmware/bundled", "GET /api/v1/kit/software/releases", "GET /api/v1/games", "GET /api/v1/games/window", "GET /api/v1/platforms", "GET /api/v1/health", "GET /api/v1/launcher/kit-lease", "GET /api/v1/status", "GET /api/v1/session", "GET /api/v1/session/input", "GET /api/v1/library/attract", "GET /api/v1/library/cache", "GET /api/v1/library/collections", "GET /api/v1/library/core-entries", "GET /api/v1/library/facets", "GET /api/v1/library/hardware", "GET /api/v1/library/releases", "GET /api/v1/library/titles", "GET /api/v1/library/zx81-tapes", "GET /api/v1/core-packages", "POST /api/v1/core-packages", "POST /api/v1/core-packages/with-video-parts", "POST /api/v1/target/core-packages/prune", "GET /api/v1/target/capabilities", "GET /api/v1/target/core-packages", "GET /api/v1/target/core-selections", "GET /api/v1/mesh/content/source", "GET /api/v1/mesh/content/object", "POST /api/v1/session/launch", "POST /api/v1/session/stop", "POST /api/v1/core-media", "POST /api/v1/library/core-entries":
 		return true
 	}
 	return method == http.MethodGet && (launcherArtworkPath(path) || launcherPresentationGamePath(path) || launcherGamePath(path) || launcherCoreEntryPath(path) || launcherCorePackageReadPath(path) || launcherROMSelectionPath(path) || launcherExpansionReadPath(path) || launcherCoreCatalogSetupPath(path))
@@ -371,7 +371,7 @@ func launcherSlotExpansionSelectionPath(path string) bool {
 }
 
 func launcherLiveMutation(method, path string) bool {
-	return method == http.MethodPost && (path == "/api/v1/session/display" || path == "/api/v1/session/recording" || path == "/api/v1/session/live-media" ||
+	return method == http.MethodPost && (path == "/api/v1/session/display" || path == "/api/v1/session/cpu-hdmi" || path == "/api/v1/session/recording" || path == "/api/v1/session/live-media" ||
 		path == "/api/v1/session/live-media/clear" || path == "/api/v1/session/cartridge")
 }
 

@@ -39,7 +39,9 @@ static int computer_rom_step_guard(uint64_t owner,uint64_t generation)
        computer_rom.bytes!=configuration_program.rom_bytes || computer_rom_step.phase>7 ||
        (computer_rom_step.offset&15U) || computer_rom_step.offset!=computer_rom_step.next ||
        computer_rom_step.offset>=computer_rom.bytes || computer_rom.bytes-computer_rom_step.offset<16 ||
-       usb_platform.active!=1 || usb_platform.confirmed!=1 ||
+       usb_platform.active>1 || usb_platform.confirmed>1 ||
+       usb_platform.active!=usb_platform.confirmed ||
+       (usb_platform.active ? usb_platform.generation==0 : usb_platform.generation!=0) ||
        usb_platform.generation!=computer_rom_step.usb_generation ||
        b->state.owner!=owner || b->state.generation!=generation ||
        b->state.reset!=FES_NANO_BRIDGES_DATA || !b->state.masters_contained)

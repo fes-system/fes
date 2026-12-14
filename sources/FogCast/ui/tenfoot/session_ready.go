@@ -5,7 +5,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // This marker proves a responsive paused launcher adopted a fresh host session.

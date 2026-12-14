@@ -19,11 +19,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/corecatalog"
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/internal/catalogmanager"
-	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/catalogmanager"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 func TestSettingsUpdatesThemeChannelAndCatalogOpen(t *testing.T) {
@@ -46,8 +46,8 @@ func TestSettingsUpdatesThemeChannelAndCatalogOpen(t *testing.T) {
 	app.focusSettingsRowLocked("theme")
 	app.mu.Unlock()
 
-	// Cycle default -> paper -> arcade -> night -> amber (installed).
-	for _, want := range []string{theme.NamePaper, theme.NameArcade, theme.NameNight, "Amber"} {
+	// Cycle default -> paper -> arcade -> night -> retro -> amber (installed).
+	for _, want := range []string{theme.NamePaper, theme.NameArcade, theme.NameNight, theme.NameRetro, "Amber"} {
 		app.HandleCommand(CmdRight, now)
 		if got := app.Snapshot().Theme.Name; got != want {
 			t.Fatalf("after theme cycle got %q, want %q", got, want)

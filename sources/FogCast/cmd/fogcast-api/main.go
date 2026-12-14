@@ -18,16 +18,18 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/host"
-	"github.com/DeanoC/FogCast/internal/hostapi"
-	"github.com/DeanoC/FogCast/internal/kithost"
-	"github.com/DeanoC/FogCast/internal/mediasession"
-	"github.com/DeanoC/FogCast/internal/metadata"
-	"github.com/DeanoC/FogCast/internal/remotemedia"
-	"github.com/DeanoC/FogCast/storage"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/host"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/appliancedata"
+	"github.com/fes-system/fes/sources/software/internal/hostapi"
+	"github.com/fes-system/fes/sources/software/internal/kithost"
+	"github.com/fes-system/fes/sources/software/internal/mediasession"
+	"github.com/fes-system/fes/sources/software/internal/metadata"
+	"github.com/fes-system/fes/sources/software/internal/remotemedia"
+	"github.com/fes-system/fes/sources/software/storage"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 type service interface {
@@ -514,6 +516,7 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 	configPath := flags.String("config", "", "FogCast configuration path")
 	launcherPath := flags.String("launcher-config", "", "private JSON configuration for the optional paired-kit listener")
 	sourceListen := flags.String("source-listen", "", "optional read-only library source listen address")
+	contentListen := flags.String("content-listen", "", "kit mode: LAN address of the PIN-protected page for adding and deleting games")
 	metadataConfigPath := flags.String("metadata-config", "", "FogCast configuration path supplying the metadata section")
 	previewCaptureDevice := flags.String("preview-capture-device", "", "local capture device shown in the FPGA Play surface")
 	headless := flags.Bool("headless", false, "API-only: do not start local capture or session preview")
@@ -614,6 +617,11 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 		fmt.Fprintln(stderr, "fogcast-api: service load failed")
 		return 1
 	}
+	if *kitMode {
+		if setter, ok := fogcastService.(interface{ SetDataPartitionExpander(fogcast.DataPartitionExpander) }); ok {
+			setter.SetDataPartitionExpander(kitDataPartitionExpander{indexPath: paths.Index})
+		}
+	}
 	closers = append(closers, runCloser{label: "service cleanup", close: fogcastService.Close})
 	watchCtx, watchCancel := context.WithCancel(ctx)
 	watchDone := make(chan struct{})
@@ -651,9 +659,41 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 	}
 	defer listener.Close()
 
+	serveErrors := make(chan error, 4)
+	serveCount := 1
 	mux := http.NewServeMux()
 	mux.Handle("/", hostapi.UIHandler())
 	mux.Handle("/api/", handler)
+	var contentServer *http.Server
+	if *contentListen != "" {
+		content, ok := fogcastService.(hostapi.ContentPageService)
+		if !*kitMode || !ok {
+			fmt.Fprintln(stderr, "fogcast-api: the content page runs only on a kit host")
+			return 2
+		}
+		page, err := hostapi.NewContentPage(ctx, content, appliancedata.DefaultLibraryFATRoot)
+		if err != nil {
+			fmt.Fprintln(stderr, "fogcast-api: content page setup failed")
+			return 1
+		}
+		contentListener, err := net.Listen("tcp", *contentListen)
+		if err != nil {
+			// The kit still plays without its LAN page; the screen shows none.
+			fmt.Fprintf(stderr, "fogcast-api: content page listen on %s failed: %v\n", *contentListen, err)
+			contentListener = nil
+		}
+		if contentListener != nil {
+			defer contentListener.Close()
+			page.SetPort(contentListener.Addr().(*net.TCPAddr).Port)
+			contentServer = &http.Server{Handler: page.Handler(), BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
+			defer contentServer.Close()
+			go func() { serveErrors <- contentServer.Serve(contentListener) }()
+			serveCount++
+			fmt.Fprintf(stdout, "FogCast content page listening on http://%s\n", contentListener.Addr())
+		}
+		// The PIN is read only by the kit's own screen, over loopback.
+		mux.Handle("GET /api/v1/content-page", page.LoopbackHandler())
+	}
 	server := &http.Server{
 		Handler:           mux,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
@@ -665,8 +705,6 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 		MaxHeaderBytes: 16 << 10,
 	}
 	defer server.Close()
-	serveErrors := make(chan error, 3)
-	serveCount := 1
 	var launcherServer *http.Server
 	if launcherConfig != nil {
 		launcherHandler, err := hostapi.NewLauncherHandler(handler, launcherConfig.LauncherConfig)
@@ -712,6 +750,12 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if contentServer != nil {
+			if err := contentServer.Shutdown(shutdownCtx); err != nil {
+				fmt.Fprintln(stderr, "fogcast-api: content page shutdown failed")
+				return 1
+			}
+		}
 		if sourceServer != nil {
 			if err := sourceServer.Shutdown(shutdownCtx); err != nil {
 				fmt.Fprintln(stderr, "fogcast-api: library source shutdown failed")
@@ -783,4 +827,55 @@ func normalizeListenAddress(address string) (string, error) {
 		return "", errors.New("listen address is not loopback")
 	}
 	return net.JoinHostPort(ip.String(), port), nil
+}
+
+type kitDataPartitionExpander struct {
+	indexPath string
+}
+
+func dataPartitionStatusToClient(st appliancedata.DataPartitionStatus) hostclient.DataPartitionStatus {
+	return hostclient.DataPartitionStatus{
+		Available:       st.Available,
+		Action:          st.Action,
+		CanExpand:       st.CanExpand,
+		BlockedReason:   st.BlockedReason,
+		Reason:          st.Reason,
+		PartitionIndex:  st.PartitionIndex,
+		CurrentBytes:    st.CurrentBytes,
+		TargetBytes:     st.TargetBytes,
+		DiskBytes:       st.DiskBytes,
+		ExpandableBytes: st.ExpandableBytes,
+		DiskFreeBytes:   st.DiskFreeBytes,
+		DiskTotalBytes:  st.DiskTotalBytes,
+	}
+}
+
+func (k kitDataPartitionExpander) InspectDataPartition(context.Context) (hostclient.DataPartitionStatus, error) {
+	st, err := appliancedata.InspectDataPartition(appliancedata.ExpandConfig{})
+	if err != nil {
+		return hostclient.DataPartitionStatus{}, err
+	}
+	return dataPartitionStatusToClient(st), nil
+}
+
+func (k kitDataPartitionExpander) ExpandDataPartition(context.Context) (hostclient.DataPartitionExpandResult, error) {
+	res, err := appliancedata.ExpandDataPartition(appliancedata.ExpandConfig{})
+	if err != nil {
+		if errors.Is(err, appliancedata.ErrExpandBlocked) {
+			return hostclient.DataPartitionExpandResult{}, fmt.Errorf("%w: %v", fogcast.ErrDataPartitionExpandBlocked, err)
+		}
+		if errors.Is(err, appliancedata.ErrNothingToExpand) {
+			return hostclient.DataPartitionExpandResult{}, fmt.Errorf("%w: %v", fogcast.ErrDataPartitionNothingToExpand, err)
+		}
+		return hostclient.DataPartitionExpandResult{}, err
+	}
+	dp := dataPartitionStatusToClient(res.Status)
+	rebootRequired := res.Action == "create" && !strings.HasPrefix(filepath.Clean(k.indexPath), appliancedata.DefaultMountPoint+string(filepath.Separator))
+	return hostclient.DataPartitionExpandResult{
+		Action:         res.Action,
+		RebootRequired: rebootRequired,
+		Storage: hostclient.LibraryStorage{
+			DataPartition: &dp,
+		},
+	}, nil
 }

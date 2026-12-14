@@ -9,8 +9,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 )
 
 type programChoice struct {
@@ -21,6 +21,7 @@ type programChoice struct {
 	Sources          []programROMSource        `json:"sources,omitempty"`
 	ROMReceiptSHA256 string                    `json:"rom_receipt_sha256,omitempty"`
 	Tape             *packagestore.TapeRequest `json:"tape,omitempty"`
+	Disk             *packagestore.TapeRequest `json:"disk,omitempty"`
 }
 
 type programROMSource struct {
@@ -140,6 +141,12 @@ func requestForProgramChoice(p programChoice) (packagestore.Request, error) {
 			return packagestore.Request{}, errors.New("native fabric: complete bounded tape choice required")
 		}
 		r.Tape = *p.Tape
+	}
+	if p.Disk != nil {
+		if !validProgramFile(p.Disk.Path) || p.Disk.Validate() != nil {
+			return packagestore.Request{}, errors.New("native fabric: complete bounded disk choice required")
+		}
+		r.Disk = *p.Disk
 	}
 	if len(p.Sources) != 0 || p.ROMReceiptSHA256 != "" {
 		if len(p.Sources) != 1 || !nonzeroDigest(p.ROMReceiptSHA256) {

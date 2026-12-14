@@ -114,7 +114,7 @@ id = 'fes.ramtest'
 [payload]
 sha256 = '$(sha256sum "$package/core.rbf" | awk '{print $1}')'
 [build]
-repository = 'https://github.com/DeanoC/fes.git'
+repository = 'https://github.com/fes-system/fes.git'
 revision = '1111111111111111111111111111111111111111'
 EOF
   fi

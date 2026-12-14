@@ -8,13 +8,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/storage"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/storage"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func settingsLabels(snap Snapshot) string {
@@ -64,12 +65,12 @@ func TestSettingsKitSectionsShowTheKitsOwnFacts(t *testing.T) {
 		t.Fatalf("network = %#v", snap.Settings)
 	}
 	focusSettingsRow(t, app, "resolution", now)
-	if snap := app.Snapshot(); settingsLabels(snap) != "Resolution, Safe area, Theme, Reduced motion, TV surround · kit HDMI" || snap.Settings.Rows[0].Value != "1280×720" {
+	if snap := app.Snapshot(); settingsLabels(snap) != "Resolution, Safe area, Theme, Reduced motion, TV surround · kit HDMI, CPU HDMI · DE25 pc386, CPU HDMI CRT · DE25 pc386, CPU HDMI scale · DE25 pc386" || snap.Settings.Rows[0].Value != "1280×720" {
 		t.Fatalf("display = %#v", snap.Settings)
 	}
 	focusSettingsRow(t, app, "versions", now)
 	snap = app.Snapshot()
-	if got := settingsLabels(snap); got != "Versions, Kit ID, Run setup again, Diagnostics, Factory reset" {
+	if got := settingsLabels(snap); got != "Versions, Kit name, Kit ID, Run setup again, Diagnostics, Factory reset" {
 		t.Fatalf("about = %q", got)
 	}
 	if got := settingsRowByID(t, app, "versions").Value; got != "Software 0123456789ab  ·  image fedcba987654" {
@@ -137,7 +138,7 @@ func TestSettingsFactoryResetAsksTwiceThenErasesMenuSettings(t *testing.T) {
 	app := startFirstRun(t, dir, 1280, 720)
 	app.SetSafeAreaPct(0.08)
 	app.SetReducedMotion(true)
-	waitFor(t, app, "Home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == installedCoresHomeID })
+	waitFor(t, app, "Home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == defaultHomeID })
 	app.mu.Lock()
 	manager := app.driveManagerLocked()
 	app.mu.Unlock()
@@ -203,7 +204,7 @@ func TestSettingsFactoryResetWithoutTheGateGoesHome(t *testing.T) {
 	focusSettingsRow(t, app, "factory-reset", now)
 	app.HandleCommand(CmdSelect, now)
 	app.HandleCommand(CmdSelect, now)
-	snap := waitFor(t, app, "Home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == installedCoresHomeID })
+	snap := waitFor(t, app, "Home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == defaultHomeID })
 	if snap.Settings.Open {
 		t.Fatal("reset left Settings open")
 	}
@@ -214,8 +215,8 @@ func TestSettingsFactoryResetWithoutTheGateGoesHome(t *testing.T) {
 
 func TestSettingsFirmwareListsEachFamilyAndOpensItsCard(t *testing.T) {
 	bundled := protocol.BundledFirmwareList{Firmware: []protocol.BundledFirmware{
-		{ID: "emutos", Name: "EmuTOS", Version: "1.3", CoreID: "fes.atari-st", ROMID: "atari-st-firmware", Size: 192 * 1024, MediaID: strings.Repeat("a", 64), Licence: "GPL-2.0-or-later", LicenceName: "GNU GPL 2.0 or later", Notice: "EmuTOS notice", OriginURL: "https://emutos.sourceforge.io"},
-		{ID: "spectrum48", Name: "Spectrum ROM", Version: "1", CoreID: "fes.spectrum", ROMID: "spectrum-firmware", Size: 16 * 1024, MediaID: strings.Repeat("b", 64), Licence: "Amstrad", LicenceName: "Amstrad permission", Notice: "Amstrad notice", OriginURL: "https://example.invalid"},
+		{ID: "emutos", Name: "EmuTOS", Version: "1.3", CoreID: "fes.atari-st", ROMID: "atari-st-firmware", Size: 192 * 1024, MediaID: strings.Repeat("a", 64), Licence: "GPL-2.0-or-later", LicenceName: "GNU GPL 2.0 or later", Notice: "EmuTOS notice", OriginURL: "https://emutos.sourceforge.io", FitsInstalled: true},
+		{ID: "spectrum48", Name: "Spectrum ROM", Version: "1", CoreID: "fes.spectrum", ROMID: "spectrum-firmware", Size: 16 * 1024, MediaID: strings.Repeat("b", 64), Licence: "Amstrad", LicenceName: "Amstrad permission", Notice: "Amstrad notice", OriginURL: "https://example.invalid", FitsInstalled: true},
 	}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/library/firmware/bundled" {
@@ -286,7 +287,7 @@ func TestSettingsSectionsNativeRender(t *testing.T) {
 			app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 			app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 			app.SetHomeRooms(true)
-			app.SetHomeRoom(installedCoresHomeID)
+			app.SetHomeRoom(defaultHomeID)
 			app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
 			app.SetFirstRun(true)
 			app.Start(t.Context())
@@ -391,5 +392,34 @@ func TestSettingsCloseDropsAFirmwareCardStillLoading(t *testing.T) {
 	defer app.mu.Unlock()
 	if app.firmwareCard.Loading || app.firmwareCard.Open {
 		t.Fatal("closing Settings kept the firmware card request")
+	}
+}
+
+// Settings lists the catalog families whose shown models name a user
+// firmware file, in catalog order; Show all cores adds held-back models, and
+// a kit with no catalog store lists none.
+func TestSettingsFirmwareFamiliesComeFromTheCatalog(t *testing.T) {
+	app := newTestApp(nil, 1280, 720, 4)
+	got := app.settingsFirmwareFamiliesLocked()
+	want := []settingsFirmwareFamily{
+		{"zx81", "Sinclair ZX81", []string{"fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500"}},
+		{"spectrum", "ZX Spectrum", []string{"fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3", "fes.pentagon"}},
+		{"fes.atari-st", "Atari ST", []string{"fes.atari-st"}},
+		{"fes.c64", "Commodore 64", []string{"fes.c64"}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("families = %+v, want %+v", got, want)
+	}
+	app.allCores = true
+	if all := app.settingsFirmwareFamiliesLocked(); len(all) != 4 || len(all[3].Cores) != 6 {
+		t.Fatalf("all cores = %+v", all)
+	}
+	app.coreInfo = nil
+	if none := app.settingsFirmwareFamiliesLocked(); len(none) != 0 {
+		t.Fatalf("no catalog store = %+v", none)
+	}
+	app.settingsFirmware = settingsFirmware{Known: true}
+	if got := app.settingsFirmwareSummaryLocked(); got != "No systems need firmware files" {
+		t.Fatalf("summary = %q", got)
 	}
 }

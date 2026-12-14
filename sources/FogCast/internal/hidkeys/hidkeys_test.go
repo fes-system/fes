@@ -3,8 +3,8 @@ package hidkeys
 import (
 	"testing"
 
-	"github.com/DeanoC/FogCast/internal/zx81keys"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/internal/zx81keys"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 func TestEncodeFollowsTheRowLayout(t *testing.T) {

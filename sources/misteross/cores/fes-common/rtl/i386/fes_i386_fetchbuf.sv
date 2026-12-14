@@ -328,16 +328,20 @@ module fes_i386_fetchbuf import fes_i386_pkg::*; (
         end
 
         if (l2_fire) begin
-            half_block[half] <= l2_block;
-            half_tag[half] <= l2_tag;
-            half_info[half] <= l2_info;
-            half_seq[half] <= l2_seq;
             // Slots 4-15 cover this block's bytes 0-11; slots 0-3 the other
             // half's bytes 12-15.
             if (half) begin
+                half_block[1] <= l2_block;
+                half_tag[1] <= l2_tag;
+                half_info[1] <= l2_info;
+                half_seq[1] <= l2_seq;
                 bytes[31:16] <= l2_bytes;
                 {dec[27:16], dec[15:12]} <= new_dec;
             end else begin
+                half_block[0] <= l2_block;
+                half_tag[0] <= l2_tag;
+                half_info[0] <= l2_info;
+                half_seq[0] <= l2_seq;
                 bytes[15:0] <= l2_bytes;
                 {dec[11:0], dec[31:28]} <= new_dec;
             end

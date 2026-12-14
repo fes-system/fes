@@ -524,8 +524,12 @@ Holly's normal and error interrupt registers. A stop drains the accepted
 transfer unit.
 
 Maple DMA reads command descriptors from main RAM and returns replies through
-SH7091 channel 0. It can start through SB_MDST or at VBlank-in, honors the
-keyed main RAM protection range and supports both SB_MMSEL byte orders.
+SH7091 channel 0. With SB_MDEN enabled, SB_MDTSEL selects software (0)
+or VBlank-out (1). Only software mode accepts a start by writing one to
+SB_MDST. Reads report busy in either mode. Hardware mode uses the scan
+generator OUT pulse or external normal event bit 4 (System Architecture,
+pp. 299–300). Maple honors the keyed main RAM protection range and supports
+both SB_MMSEL byte orders.
 Each word address passes a protection check before the DMA request is issued.
 The board endpoint exchanges framed 32-bit words with ready/valid handshakes,
 port selection, control operations, frame boundaries and cancellation. The
@@ -607,8 +611,14 @@ generator advances on a 27 MHz reference enable and uses FB_R_CTRL to select
 the full or divided pixel rate. Programmable line and field totals, wrapped
 blanking windows, and sync widths drive SPG_STATUS and the scan outputs.
 Bit 13 reports the vertical sync pulse. Bit 11 reports horizontal or vertical
-blanking.
-The generator raises Holly's three blanking events and supplies VBlank-in to
+blanking. The programmed FB_R_SOF registers read back independently of
+FB_C_SOF. The latter and the scanout port keep the base chosen for the
+current field. A field rollover takes the already committed address for
+the incoming field. The initial scan starts with field 1. See the Sega
+[framebuffer read registers](https://segaretro.org/images/7/78/DreamcastDevBoxSystemArchitecture.pdf#page=344)
+and [current address](https://segaretro.org/images/7/78/DreamcastDevBoxSystemArchitecture.pdf#page=361).
+
+The generator raises Holly's three blanking events and supplies VBlank-out to
 Maple. Framebuffer and video-output settings are available for a scanout
 backend. External genlock and pixel rendering remain board integration work.
 
@@ -733,7 +743,7 @@ A focused test covers stop and resume with backpressure and interrupt
 priority. Sort-DMA guests cover both link widths, shifted links, control and
 global parameters, interrupt acknowledgment, and malformed parameter data.
 Maple guests cover a software-started exchange with transmit backpressure,
-a VBlank-started timeout with swapped byte order, response visibility at
+a VBlank-out timeout with swapped byte order, response visibility at
 completion and rejection of a command table outside the protected range.
 G1 guests check both DMA directions with a stalled endpoint, the Area-0
 mirror, the post-transfer counters, and Holly's address and overrun errors.

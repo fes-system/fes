@@ -8,7 +8,7 @@ import (
 	"sync"
 	"unsafe"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/sdm"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdm"
 )
 
 var fpgaOnce sync.Once

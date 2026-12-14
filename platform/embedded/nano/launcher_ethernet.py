@@ -27,16 +27,19 @@ def board_network():
 
 
 def selection(args, profile_bytes, pio_profile):
+    c64_scope = getattr(args, 'c64_network_scope', False)
     if not getattr(args, 'paired_ethernet', False):
-        if getattr(args, 'c64_network_scope', False):
+        if c64_scope:
             raise ValueError('--c64-network-scope requires --paired-ethernet')
         return None
     if (profile_bytes != pio_profile or args.program != 'fpgaload' or
             not all(getattr(args, k, False) for k in
-                    ('selected_programs', 'tenfoot_serial', 'c64_disk_swap', 'shared_core_shell', 'network_dhcp')) or
+                    ('selected_programs', 'tenfoot_serial', 'shared_core_shell', 'network_dhcp')) or
             any(getattr(args, k, False) for k in
-                ('sd_adma2', 'tenfoot_uart_only', 'network_allow_100m', 'network_recover_link_flap'))):
-        raise ValueError('--paired-ethernet requires the matched DHCP, gigabit, C64 picker and PIO launcher')
+                ('sd_adma2', 'network_allow_100m', 'network_recover_link_flap'))):
+        raise ValueError('--paired-ethernet requires the matched DHCP, gigabit and shared-shell PIO launcher')
+    if c64_scope and (not getattr(args, 'c64_disk_swap', False) or getattr(args, 'tenfoot_uart_only', False)):
+        raise ValueError('--c64-network-scope requires the matched C64 picker with shared USB')
     return contract()
 
 
@@ -91,7 +94,9 @@ def checked(receipt, elf, *, entry=False):
     else:
         command = receipt['command']
         flags = shlex.split(command[command.index('-ldflags') + 1])
-        if (receipt.get('network_dhcp') is not True or receipt.get('c64_disk_swap') is not True or
+        if (receipt.get('network_dhcp') is not True or
                 not any(flags[i:i+2] == ['-X', 'main.expectedNetworkDHCP=1'] for i in range(len(flags)))):
-            raise ValueError('paired Ethernet requires the linked DHCP and C64 picker selections')
+            raise ValueError('paired Ethernet requires the linked DHCP selection')
+        if isinstance(selected, dict) and 'c64_scope' in selected and receipt.get('c64_disk_swap') is not True:
+            raise ValueError('C64 scope requires the linked C64 picker selection')
     return selected

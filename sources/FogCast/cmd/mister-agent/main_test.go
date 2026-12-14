@@ -17,18 +17,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/agent"
-	"github.com/DeanoC/FogCast/internal/agentconfig"
-	"github.com/DeanoC/FogCast/internal/appliancedata"
-	"github.com/DeanoC/FogCast/internal/applianceupdate"
-	"github.com/DeanoC/FogCast/internal/discovery"
-	"github.com/DeanoC/FogCast/internal/httpapi"
-	"github.com/DeanoC/FogCast/internal/input"
-	"github.com/DeanoC/FogCast/internal/kitpackages"
-	"github.com/DeanoC/FogCast/internal/misterruntime"
-	"github.com/DeanoC/FogCast/internal/rebootguard"
-	"github.com/DeanoC/FogCast/internal/targetcache"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/agent"
+	"github.com/fes-system/fes/sources/software/internal/agentconfig"
+	"github.com/fes-system/fes/sources/software/internal/appliancedata"
+	"github.com/fes-system/fes/sources/software/internal/applianceupdate"
+	"github.com/fes-system/fes/sources/software/internal/discovery"
+	"github.com/fes-system/fes/sources/software/internal/httpapi"
+	"github.com/fes-system/fes/sources/software/internal/input"
+	"github.com/fes-system/fes/sources/software/internal/kitpackages"
+	"github.com/fes-system/fes/sources/software/internal/misterruntime"
+	"github.com/fes-system/fes/sources/software/internal/rebootguard"
+	"github.com/fes-system/fes/sources/software/internal/targetcache"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func TestRunDoesNotExposeMalformedConfigurationContents(t *testing.T) {
@@ -835,5 +835,32 @@ func TestStartupJoinsPackageRecoveryOnCacheFailure(t *testing.T) {
 	case <-finished:
 	default:
 		t.Fatal("startup returned while package recovery remained active")
+	}
+}
+
+func TestOpenHdmiPrShellStoreConfiguresTrustPolicyAndFallbackRoot(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "shells")
+	factoryDir := filepath.Join(t.TempDir(), "factory")
+	keyHex := strings.Repeat("11", 32)
+	opts, store, err := openHdmiPrShellStore(agentconfig.Config{
+		HdmiPrShellTrustKeys:        []string{keyHex},
+		HdmiPrShellRequireSignature: false,
+	}, false, dir, factoryDir)
+	if err != nil {
+		t.Fatalf("openHdmiPrShellStore: %v", err)
+	}
+	if !opts.RequireSignature || len(opts.TrustedKeys) != 1 || !store.PolicyRequired() {
+		t.Fatalf("expected PolicyRequired when trust keys are configured (opts=%+v)", opts)
+	}
+	inv, err := store.List(context.Background())
+	if err != nil || !inv.RequireSignature || len(inv.TrustedKeyIDs) != 1 {
+		t.Fatalf("inventory = %+v err=%v", inv, err)
+	}
+
+	badOpts, _, err := openHdmiPrShellStore(agentconfig.Config{
+		HdmiPrShellTrustKeys: []string{"bad-key"},
+	}, false, filepath.Join(t.TempDir(), "bad"), factoryDir)
+	if err == nil || !badOpts.RequireSignature {
+		t.Fatalf("expected invalid trust key to fail closed with RequireSignature=true, got err=%v opts=%+v", err, badOpts)
 	}
 }

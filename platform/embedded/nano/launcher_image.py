@@ -21,6 +21,9 @@ CONTROL = {'FES/CORESEL.JSN', 'FES/UI.JSON', 'FES/INSTALL.JSN',
            'FES/MENU.FCP', 'FES/MENU.JSN', 'FES/MENUSEL.JSN', 'FES/PREFS.JSON'}
 PROTECTED = {'u-boot.itb', 'FES/RECOVERY.JSON', EXPERIMENTAL_FILE, 'FES/BOOTCHAIN.JSON'}
 AGENT_CONFIG = 'FES/AGENT.JSN'
+# Optional verified catalog entries for the staged cores (stage-installer
+# --catalog-index); Tenfoot reads them as corecatalog.DecodeCoreRecords.
+CORE_RECORDS = 'FES/COREINFO.JSN'
 BOOT_SEED = 'FES/BOOTSEED.BIN'
 
 
@@ -102,11 +105,20 @@ def staging(directory):
             if len(payload[BOOT_SEED]) != 32 or not any(payload[BOOT_SEED]):
                 raise ValueError('invalid boot seed')
             required.add(BOOT_SEED)
+    if CORE_RECORDS in payload:
+        if len(payload[CORE_RECORDS]) > 65536:
+            raise ValueError('core records exceed their native bound')
+        records = record(payload[CORE_RECORDS])
+        if (not isinstance(records, dict) or set(records) != {'format', 'scope', 'records'} or
+                type(records['format']) is not int or records['format'] != 1 or
+                records['scope'] != 'fes-core-records-v1' or not isinstance(records['records'], list)):
+            raise ValueError('invalid core records')
+        required.add(CORE_RECORDS)
     for program in catalog['programs']:
         if not isinstance(program, dict) or not isinstance(program.get('files'), dict):
             raise ValueError('complete install source file inventory required')
         for name, expected in program['files'].items():
-            if (name not in payload or name in CONTROL or name.casefold() in (AGENT_CONFIG.casefold(), BOOT_SEED.casefold()) or
+            if (name not in payload or name in CONTROL or name.casefold() in (AGENT_CONFIG.casefold(), BOOT_SEED.casefold(), CORE_RECORDS.casefold()) or
                     hashlib.sha256(payload[name]).hexdigest() != expected):
                 raise ValueError('staged install input differs')
             required.add(name)
