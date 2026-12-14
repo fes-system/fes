@@ -112,7 +112,9 @@ def model_for(key):
         raise BuildError('DE25 ZX81-family model must be one of ' + ', '.join(MODELS)) from None
 
 
-def _require_clean_source(root, *, identity_version=2, pinned_inputs=(RECIPE, ABI)):
+def _require_clean_source(root, *, identity_version=2, pinned_inputs=(RECIPE, ABI), model='zx81'):
+    # The recipe's producer_options carry --model, as the DE10 ZX81-family producer takes them.
+    model_for(model)
     if tuple(pinned_inputs) != (RECIPE, ABI):
         raise BuildError('DE25 ZX81 requires its pinned recipe and ABI inputs')
     return require_clean_source(Path(root), identity_version=identity_version, pinned_inputs=pinned_inputs)

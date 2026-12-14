@@ -247,6 +247,14 @@ class ZX81ProducerTests(unittest.TestCase):
                 producer.build(quartus_root='',vendor_archive=None)
             with self.assertRaisesRegex(producer.BuildError,'pinned recipe'):
                 producer._require_clean_source(self.root,pinned_inputs=('foreign','ABI'))
+            with self.assertRaisesRegex(producer.BuildError,'must be one of'):
+                producer._require_clean_source(self.root,model='spectrum')
+
+    def test_source_check_takes_the_recipe_model_option(self):
+        with mock.patch.object(producer,'require_clean_source',return_value='checked') as check:
+            for model in producer.MODELS:
+                self.assertEqual(producer._require_clean_source(self.root,model=model),'checked')
+        self.assertEqual(check.call_count,len(producer.MODELS))
 
     def test_static_record_has_independent_control_identity_and_no_constant_pcm_policy(self):
         def record(controller='1' * 32, placement='X2 Y7 X26 Y12'):
