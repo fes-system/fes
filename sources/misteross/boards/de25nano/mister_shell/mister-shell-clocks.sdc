@@ -272,9 +272,12 @@ if {[get_collection_size $sdram_reference] == 1} {
     if {[get_collection_size $sdram_outputs] != 39 || [get_collection_size $sdram_data] != 16} {
         error "DE25 MiSTer shell SDRAM pins changed"
     }
+    set fes_variant [expr {[info exists ::env(FES_SDC_VARIANT)] ? $::env(FES_SDC_VARIANT) : ""}]
+    post_message -type info "DE25 MiSTer shell SDC variant '$fes_variant', SDRAM clocks $sdram_clocks"
     foreach clock $sdram_clocks {
         set_output_delay -clock $clock -max 2.000 -add_delay $sdram_outputs
         set_output_delay -clock $clock -min -1.000 -add_delay $sdram_outputs
+        if {$fes_variant eq "in0" && $clock ne [lindex $sdram_clocks 0]} continue
         set_input_delay -clock $clock -max 8.000 -add_delay $sdram_data
         set_input_delay -clock $clock -min 2.100 -add_delay $sdram_data
     }
@@ -285,7 +288,7 @@ if {[llength $core_settings] > 1} {
     set setting 0
     foreach clocks $core_settings {
         set dram [get_clocks -nowarn DRAM_CLK_s${setting}]
-        if {[get_collection_size $dram] == 1} {set clocks [add_to_collection $clocks $dram]}
+        if {[get_collection_size $dram] == 1 && $fes_variant ne "nogroupdram"} {set clocks [add_to_collection $clocks $dram]}
         lappend groups -group $clocks
         incr setting
     }
