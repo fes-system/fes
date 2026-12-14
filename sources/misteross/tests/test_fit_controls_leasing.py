@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +38,7 @@ class FitControlsLeaseTests(unittest.TestCase):
         self.delay = self.base / 'delay'
         self.started = self.base / 'started'
         self.release = self.base / 'release'
-        self.fail = self.base / 'fail'
+        self.fail_marker = self.base / 'fail'
         self.cap = self.base / 'cap'
         self.shim = self.base / 'shim.so'
         self.shim.write_text('test-only invalid preload file')
@@ -78,7 +79,7 @@ except BlockingIOError:
 with open({str(self.invocations)!r}, 'a') as stream:
     stream.write(json.dumps({{"held": held, "argv": sys.argv[1:], "env": dict(os.environ)}}) + "\\n")
 pathlib.Path({str(self.started)!r}).touch()
-if pathlib.Path({str(self.fail)!r}).exists():
+if pathlib.Path({str(self.fail_marker)!r}).exists():
     raise SystemExit(9)
 if pathlib.Path({str(self.delay)!r}).exists():
     while not pathlib.Path({str(self.release)!r}).exists(): time.sleep(0.05)
@@ -156,7 +157,7 @@ print('Processing started fake')
         self.assertTrue(all(item['held'] for item in records))
         self.assertEqual(sum('--plan' in item['argv'] for item in records), 4)
         self.assertEqual(sum('--place' in item['argv'] for item in records), 8)
-        self.fail.touch()
+        self.fail_marker.touch()
         result = self._run('fes2182-planonce3.sh')
         self.assertEqual(result.returncode, 9, result.stderr)
         self.assertIn('fit failed; reports not read', (self.outputs / 'fit-planonce3/results.txt').read_text())
@@ -211,6 +212,26 @@ raise SystemExit(jobs.run('pro', 'outer', ['bash', {str(self.controls / 'fes2182
         capped = self._run('fes2182-detfit.sh', OUT='capped', REPS='1')
         self.assertEqual(capped.returncode, 124, capped.stderr)
         self.assertIn('fit failed; reports not read', (self.outputs / 'capped/results.txt').read_text())
+
+    def test_run_timeout_reports_diagnostics(self):
+        run_out = self.outputs / 'fit-planonce3'
+        run_out.mkdir(parents=True, exist_ok=True)
+        (run_out / 'results.txt').write_text('plan failed early\n')
+        timeout_exc = subprocess.TimeoutExpired(
+            cmd=['bash', 'fes2182-planonce3.sh'],
+            timeout=80,
+            output='out-line\n',
+            stderr='err-line\n',
+        )
+        with mock.patch.object(subprocess, 'run', side_effect=timeout_exc):
+            with self.assertRaises(self.failureException) as ctx:
+                self._run('fes2182-planonce3.sh')
+        msg = str(ctx.exception)
+        self.assertIn('timed out after', msg)
+        self.assertIn('invocations=0', msg)
+        self.assertIn('fit-planonce3: plan failed early', msg)
+        self.assertIn('out-line', msg)
+        self.assertIn('err-line', msg)
 
 
 if __name__ == '__main__':
