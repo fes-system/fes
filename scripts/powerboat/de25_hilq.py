@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import re
 
 
@@ -26,22 +27,52 @@ def kit_target(paths: list[str], labels: list[str] | None = None) -> str | None:
 
 
 def de25_producer(paths: list[str], labels: list[str] | None = None) -> str | None:
-    """Return the seal selection for D25 work; the exact head's recipes decide.
+    """Return the seal selection for a D25 pull request.
 
-    `core:de25-<name>` labels name registered recipes (`fes.<name>`) and
-    `core:de25-all` names every one. Otherwise D25 work seals `de25:auto`:
-    scripts/de25_seal_plan.py at the exact head builds each registered DE25
-    recipe and model whose producer identity moved since the merge base. The
-    sealer refuses anything that is not a registered DE25 Quartus Pro recipe.
+    The poller always asks for ``de25:pr``. The exact head's
+    ``scripts/de25_seal_plan.py`` then keeps the cores the diff directly
+    targets (one model each, capped) and does not fan a shared file out
+    across the fleet. ``de25:auto`` and ``de25:all`` stay available to the
+    nightly sealer; this function does not return them. A ``core:de25-all``
+    label is not a full-fleet seal.
     """
-    labels = labels or []
-    named = sorted({label.removeprefix("core:de25-").lower() for label in labels
-                    if label.startswith("core:de25-")})
-    if "all" in named:
-        return "de25:all"
-    if named:
-        return "de25:" + ",".join("fes." + name for name in named)
-    return "de25:auto" if kit_target(paths, labels) == "D25" else None
+    return "de25:pr" if kit_target(paths, labels) == "D25" else None
+
+
+def build_dir(builds_root, pr, head):
+    """``builds/<pr>-<sha8>`` for one exact head, matching de25-seal-auto.sh."""
+    return Path(builds_root) / f"{pr}-{str(head)[:8]}"
+
+
+def needs_seal(builds_root, pr, head) -> bool:
+    """False once ``seal.result`` exists, including ``FAIL CANCELLED by Lander``.
+
+    A cancel, a failure, and a finished seal are all results. The poller must
+    not set ``seal_producer`` again for that head.
+    """
+    return not (build_dir(builds_root, pr, head) / "seal.result").is_file()
+
+
+def arm_seal(entry: dict, builds_root) -> dict:
+    """Set ``seal_producer`` to ``de25:pr``, or leave it unset when a result exists.
+
+    Clears a producer that was already written for a head whose ``seal.result``
+    is present, so a later poll does not queue that seal again.
+    """
+    pr = entry.get("pr", entry.get("number"))
+    head = entry.get("head", entry.get("sha"))
+    if pr is None or not head:
+        raise ValueError("queue entry needs pr and head")
+    if not needs_seal(builds_root, pr, head):
+        entry.pop("seal_producer", None)
+        entry["seal_skipped"] = "seal.result already exists"
+        return entry
+    selection = de25_producer(list(entry.get("paths") or []), list(entry.get("labels") or []))
+    if selection:
+        entry["seal_producer"] = selection
+    else:
+        entry.pop("seal_producer", None)
+    return entry
 
 
 def selected_kits(target: str | None) -> tuple[str, ...]:

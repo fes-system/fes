@@ -254,6 +254,12 @@ class PowerboatScriptTests(unittest.TestCase):
         self.assertNotIn('build_menu_package.py', sealer)
         self.assertIn('build-summary.json', sealer)
         self.assertIn('git -C "$R" merge-base', sealer)
+        self.assertIn('def pr_selection', sealer)
+        self.assertIn('--paths-file', sealer)
+        self.assertIn('--queue-entry', sealer)
+        self.assertIn('not re-arming', sealer)
+        self.assertIn('DE25 PR SEAL SCOPE CAPPED', sealer)
+        self.assertIn('[ "$SELECT" = full ]', sealer)
 
     def test_sealer_admits_the_planned_per_model_core_id(self):
         sealer = (self.dir / 'de25-seal-auto.sh').read_text()
@@ -277,13 +283,162 @@ class PowerboatScriptTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('de25_hilq', self.dir / 'de25_hilq.py')
         hilq = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(hilq)
-        self.assertEqual(hilq.de25_producer(['sources/misteross/boards/de25nano/spectrum/build.py']), 'de25:auto')
-        self.assertEqual(hilq.de25_producer([], ['core:de25-spectrum', 'core:de25-atari-st']),
-                         'de25:fes.atari-st,fes.spectrum')
-        self.assertEqual(hilq.de25_producer([], ['core:de25-ALL']), 'de25:all')
+        self.assertEqual(hilq.de25_producer(['sources/misteross/boards/de25nano/spectrum/build.py']), 'de25:pr')
+        self.assertEqual(hilq.de25_producer([], ['core:de25-spectrum', 'core:de25-atari-st']), 'de25:pr')
+        self.assertEqual(hilq.de25_producer([], ['core:de25-ALL']), 'de25:pr')
         self.assertIsNone(hilq.de25_producer(['sources/FogCast/internal/zx81machine/rom.go']))
+
+    def test_poller_does_not_rearm_when_seal_result_exists(self):
+        spec = importlib.util.spec_from_file_location('de25_hilq', self.dir / 'de25_hilq.py')
+        hilq = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hilq)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pr, head = '260', 'a' * 40
+            build = root / f'{pr}-{head[:8]}'
+            build.mkdir()
+            (build / 'seal.result').write_text('FAIL CANCELLED by Lander operator stop\n')
+            entry = {'pr': pr, 'head': head, 'seal_producer': 'de25:auto',
+                     'paths': ['sources/misteross/boards/de25nano/c64/fes_de25_c64_standard.v'],
+                     'labels': ['core:de25-ALL']}
+            hilq.arm_seal(entry, root)
+            self.assertNotIn('seal_producer', entry)
+            self.assertEqual(entry['seal_skipped'], 'seal.result already exists')
+            self.assertFalse(hilq.needs_seal(root, pr, head))
+            (build / 'seal.result').unlink()
+            hilq.arm_seal(entry, root)
+            self.assertEqual(entry['seal_producer'], 'de25:pr')
+            self.assertTrue(hilq.needs_seal(root, pr, 'b' * 40))
         promoter = (self.dir / 'de25-baseline-auto.sh').read_text()
         self.assertIn('menu:fes.menu zx81:fes.zx81', promoter)
+
+
+def scope_head():
+    family = {model: ids() for model in ('zx81', 'zx80', 'ts1000', 'ts1500')}
+    return probed(**{
+        'fes.menu': {None: ids()},
+        'fes.zx81': family, 'fes.zx80': family, 'fes.ts1000': family, 'fes.ts1500': family,
+        'fes.c64': {'pal': ids(), 'nativepal': ids()},
+        'fes.spectrum': {'48': ids(), '128': ids(), 'plus3': ids(), 'pentagon': ids(), 'native48': ids()},
+        'fes.atari-st': {'520st': ids()},
+        'fes.pc386': {'486sx': ids(), '486dx': ids()},
+    })
+
+
+class PrScopeTests(unittest.TestCase):
+    def setUp(self):
+        self.recipes = sp.registered()
+        self.head = scope_head()
+
+    def jobs(self, paths, **kwargs):
+        jobs, scope = sp.plan_pr(self.recipes, self.head, paths, **kwargs)
+        return jobs, scope
+
+    def test_zx81_producer_plans_one_model(self):
+        jobs, scope = self.jobs([
+            'sources/misteross/boards/de25nano/producers/build_zx81_package.py',
+            'sources/misteross/tests/test_build_de25_zx81_package.py'])
+        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.zx81', 'zx81')])
+        self.assertEqual(jobs[0]['slug'], 'fes.zx81-zx81')
+        self.assertFalse(scope['capped'])
+        self.assertEqual(len(scope['selection']), 1)
+
+    def test_c64_cpu_change_plans_only_that_core(self):
+        cpu = 'sources/misteross/boards/de25nano/c64/fes_de25_c64_standard.v'
+        jobs, _ = self.jobs([cpu])
+        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.c64', 'pal')])
+        # Shared scanout and fes-common ride along on the same PR and must not add cores.
+        mixed, scope = self.jobs([
+            cpu,
+            'sources/misteross/boards/de25nano/producers/build_c64_package.py',
+            'sources/misteross/boards/de25nano/scanout/machine_findings.py',
+            'sources/misteross/boards/de25nano/shared-rtl/fes_c64_core.v',
+            'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v',
+            'sources/misteross/boards/de25nano/machine/board.py'])
+        self.assertEqual([(j['core_id'], j['model']) for j in mixed], [('fes.c64', 'pal')])
+        self.assertFalse(scope['capped'])
+
+    def test_a_named_model_is_the_only_model(self):
+        jobs, _ = self.jobs(['sources/misteross/boards/de25nano/c64/nativepal/top.v'])
+        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.c64', 'nativepal')])
+        jobs, _ = self.jobs(['sources/misteross/boards/de25nano/spectrum/model-128.v'])
+        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.spectrum', '128')])
+
+    def test_shared_scanout_and_board_plan_one_representative(self):
+        for path in (
+                'sources/misteross/boards/de25nano/scanout/machine_findings.py',
+                'sources/misteross/boards/de25nano/machine/board.py',
+                'sources/mister-packages/packages/board/de25_nano.yaml'):
+            jobs, scope = self.jobs([path])
+            self.assertEqual([j['slug'] for j in jobs], ['fes.menu'], path)
+            self.assertEqual(scope['representative'], 'fes.menu')
+            self.assertFalse(scope['capped'])
+
+    def test_unrecognised_path_plans_one_representative(self):
+        jobs, scope = self.jobs(['vendor/no-such-component.bin'])
+        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.menu', None)])
+        self.assertIn('representative', jobs[0]['reason'])
+        self.assertFalse(scope['capped'])
+
+    def test_cap_truncates_and_records_the_drop(self):
+        paths = [
+            'sources/misteross/boards/de25nano/atari-st/build.py',
+            'sources/misteross/boards/de25nano/c64/fes_de25_c64_standard.v',
+            'sources/misteross/boards/de25nano/spectrum/build.py']
+        jobs, scope = self.jobs(paths)
+        self.assertEqual([(j['core_id'], j['model']) for j in jobs],
+                         [('fes.atari-st', '520st'), ('fes.c64', 'pal')])
+        self.assertTrue(scope['capped'])
+        self.assertEqual(scope['cap'], 2)
+        self.assertEqual(scope['dropped'], ['fes.spectrum@48'])
+        self.assertIn(sp.CAP_BANNER, scope['note'])
+        self.assertIn('nightly', scope['note'])
+        jobs, scope = self.jobs(paths, cap=4)
+        self.assertEqual([j['core_id'] for j in jobs], ['fes.atari-st', 'fes.c64', 'fes.spectrum'])
+        self.assertFalse(scope['capped'])
+        with mock.patch.dict('os.environ', {'DE25_PR_SEAL_CAP': '1'}, clear=False):
+            scoped = sp.pr_selection(paths, self.recipes,
+                                     {core: self.head[core]['models'] for core in self.head})
+        self.assertEqual(scoped['cap'], 1)
+        self.assertEqual(scoped['jobs'], ['fes.atari-st@520st'])
+        self.assertTrue(scoped['capped'])
+
+    def test_nightly_full_plan_is_unchanged(self):
+        base = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids()},
+                         'fes.spectrum': {'48': ids('a'), '128': ids('b')}, 'fes.atari-st': {'520st': ids()}})
+        head = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids(toolchain='t2')},
+                         'fes.spectrum': {'48': ids('a2'), '128': ids('b'), 'plus3': ids('c')},
+                         'fes.atari-st': {'520st': ids()}})
+        recipes = {core: self.recipes[core] for core in head}
+        jobs = sp.plan(recipes, head, None, base)
+        self.assertEqual([(j['slug'], j['reason']) for j in jobs], [
+            ('fes.zx81', 'toolchain selection changed'),
+            ('fes.spectrum-48', 'design identity changed'),
+            ('fes.spectrum-plus3', 'new or undescribed at the merge base')])
+        self.assertIsNone(sp.parse_selection('auto', self.recipes))
+        self.assertEqual({core for core, _ in sp.parse_selection('all', self.recipes)}, set(self.recipes))
+        # The same shared path that the nightly identity plan would spread is one PR job.
+        shared, scope = self.jobs(['sources/misteross/boards/de25nano/scanout/fes_de25_scanout.v'])
+        self.assertEqual([j['slug'] for j in shared], ['fes.menu'])
+        self.assertGreater(len(jobs), len(shared))
+        self.assertNotEqual(scope['jobs'], [j['slug'] for j in jobs])
+
+    def test_scope_record_is_not_a_package_line(self):
+        _, scope = self.jobs([
+            'sources/misteross/boards/de25nano/atari-st/build.py',
+            'sources/misteross/boards/de25nano/c64/fes_de25_c64_standard.v',
+            'sources/misteross/cores/fes-pc386/rtl/cpu.v'])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sp.write_scope(root, scope)
+            text = (root / 'seal.scope').read_text()
+            self.assertIn('capped=yes', text)
+            self.assertNotIn('DONE ', text)
+            entry = {'seal_producer': 'de25:pr'}
+            sp.record_scope(entry, scope)
+            self.assertTrue(entry['seal_scope_capped'])
+            self.assertEqual(entry['seal_scope']['mode'], 'pr')
+            self.assertEqual(entry['seal_scope']['cap'], 2)
 
 
 if __name__ == '__main__':
