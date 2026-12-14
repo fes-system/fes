@@ -77,12 +77,20 @@ inline mister::CoreDescriptor De25SpectrumDiskDescriptor(const char* id,std::uin
   1,0,false});
  De25FirmwareRequirement(&d,bytes);return d;
 }
-// Live capability word 0x278f (boards/de25nano/atari-st/standard_tb.cpp).
+// Live capability word 0x278f (legacy non-window Atari ST bench / mock fixtures).
 inline mister::CoreDescriptor De25AtariStDescriptor() {
  auto d=De25StandardShellDescriptor("fes.atari-st");
  for(const char* id:{"fes.mouse.relative","fes.media.atari-st-floppy","fes.media.atari-st-floppy-write",
      "fes.media.atari-st-floppy-geometry"})d.interfaces.push_back({id,1,0,true});
  De25FirmwareRequirement(&d,196608);return d;
+}
+// Live capability word 0x378f: standard Atari ST with HPS DDR capture window.
+inline mister::CoreDescriptor De25AtariStCaptureDescriptor() {
+ auto d=De25AtariStDescriptor();
+ d.interfaces.push_back({"fes.memory.hps-ddr",1,0,true});
+ d.interfaces.push_back({"fes.fabric.de25-hps-window",1,0,true});
+ d.interfaces.push_back({"fes.capture.de25-native",1,0,false});
+ return d;
 }
 // The pc386 package (boards/de25nano/producers/build_pc386_package.py):
 // fes.computer 1.1, the DE10 package's interfaces in its order, no gamepad,
