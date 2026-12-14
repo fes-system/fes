@@ -28,7 +28,8 @@ MACHINE = Machine(
         'xt': 'Standard DE25 PC/XT with uploaded GLaBIOS, CGA/MDA fonts, board SDRAM, '
               'a writable 360 KiB floppy, CGA/MDA/Hercules video selection, and the XT keyboard'},
     interfaces=(('fes.media.pcxt-floppy', 1, 0), ('fes.media.pcxt-floppy-write', 1, 0),
-                ('fes.persistence.words', 1, 0), ('fes.pcxt.machine', 1, 0)),
+                ('fes.persistence.words', 1, 0), ('fes.pcxt.machine', 1, 0),
+                ('fes.memory.hps-ddr', 1, 0), ('fes.capture.de25-native', 1, 0, False)),
     abi_minor=1)
 
 

@@ -112,7 +112,7 @@ class MachineProducerTests(unittest.TestCase):
                 self.assertEqual((parameters['model'], parameters['firmware_bytes']), (model, size))
                 self.assertEqual(parameters['firmware_delivery'], 'gp-firmware-upload-v1')
                 self.assertEqual(parameters['guest_memory'],
-                                 'hps-window' if producer in (spectrum, c64) else 'board-sdram')
+                                 'hps-window' if producer in (spectrum, c64, pcxt) else 'board-sdram')
                 self.assertEqual(parameters['programming_profile'], 'de25-linux-computer-v1')
                 self.assertEqual(parameters['machine_clock_hz'], MACHINE_CLOCK[producer])
                 self.assertFalse(parameters['expansion_socket'])
@@ -143,7 +143,7 @@ class MachineProducerTests(unittest.TestCase):
                                                       'programming_profile': 'de25-linux-computer-v1'})
                 self.assertEqual(manifest['abi'], {'id': 'fes.computer', 'major': 1, 'minor': ABI_MINOR[producer]})
                 window_ifaces = ({'fes.memory.hps-ddr', 'fes.fabric.de25-hps-window', 'fes.capture.de25-native'}
-                                 if producer in (spectrum, c64) else set())
+                                 if producer in (spectrum, c64, pcxt) else set())
                 self.assertEqual({i['id'] for i in manifest['interfaces']}, SHELL | media | window_ifaces)
                 # Only a disk controller, declared beside its disk unit, and the
                 # snapshot classes the cassette unit runs are optional.
@@ -151,7 +151,7 @@ class MachineProducerTests(unittest.TestCase):
                                  (media & {'fes.media.spectrum-disk-plus3', 'fes.media.spectrum-disk-trdos',
                                            'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128',
                                            'fes.media.spectrum-snapshot-plus3'}) |
-                                 ({'fes.capture.de25-native'} if producer in (spectrum, c64) else set()))
+                                 ({'fes.capture.de25-native'} if producer in (spectrum, c64, pcxt) else set()))
                 versions = {i['id']: (i['major'], i['minor']) for i in manifest['interfaces']}
                 self.assertEqual(versions['fes.fabric.de25-scanout'], (1, 3))
                 self.assertEqual(versions['fes.fabric.firmware-upload'], (1, 0))
@@ -478,10 +478,10 @@ class MachineProducerTests(unittest.TestCase):
                       pc386.MACHINE.spec(ROOT).board.capture(spec))
         self.assertIn('maximumPendingWriteTransactions 16',
                       (ROOT / 'boards/de25nano/pc386/fes_de25_pc386_standard_hw.tcl').read_text())
-        for non_min in (pcxt,):
-            rec = json.loads(self.record(non_min, next(iter(non_min.MACHINE.descriptions))))['parameters']
-            self.assertNotIn('minimal_scanout', rec)
-            self.assertEqual(rec['fifo_reset_sharing'], 'shared-fifo-reset-release-v2')
+        for min_machine in (pcxt,):
+            rec = json.loads(self.record(min_machine, next(iter(min_machine.MACHINE.descriptions))))['parameters']
+            self.assertTrue(rec['minimal_scanout'])
+            self.assertNotIn('fifo_reset_sharing', rec)
 
     def test_fitter_seed_reaches_the_record_and_the_qsf_and_seed_one_changes_nothing(self):
         """--seed: the record carries it and the QSF's one SEED assignment takes it. Seed 1, the
