@@ -1047,12 +1047,11 @@ static int configuration_return_generation(uint64_t owner,uint64_t generation)
     uint64_t returned;
 #if defined(FES_NANO_WINDOW_STORAGE_RETURN) && FES_NANO_WINDOW_STORAGE_RETURN
 #if defined(FES_NANO_PROGRAM_ROLES) && FES_NANO_PROGRAM_ROLES
+    if(active_program_role==FES_NANO_PROGRAM_ROLE_MENU
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
-    if(active_program_role==FES_NANO_PROGRAM_ROLE_MENU ||
-       active_program_role==FES_NANO_PROGRAM_ROLE_PR_SHELL) {
-#else
-    if(active_program_role==FES_NANO_PROGRAM_ROLE_MENU) {
+       || active_program_role==FES_NANO_PROGRAM_ROLE_PR_SHELL
 #endif
+       ) {
 #endif
     struct fes_nano_sd *s=&fes_nano_owned_sd;
     if(s->shared.valid) {
