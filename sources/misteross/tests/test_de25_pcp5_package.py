@@ -163,12 +163,12 @@ class Pcp5GateParsingTests(unittest.TestCase):
 
 
 class Pcp5ProducerTests(unittest.TestCase):
-    def test_one_model_named_by_its_core_and_sealed_at_seed_2(self):
+    def test_one_model_named_by_its_core_and_its_seal_seed(self):
         self.assertEqual(pcp5.MODELS, ())
         self.assertEqual(tuple(pcp5.MACHINE.descriptions), ('pcp5',))
         self.assertEqual(pcp5.MACHINE.core_id, 'fes.pcp5')
         self.assertEqual(pcp5.MACHINE.abi_minor, 1)
-        self.assertEqual(pcp5.SEED, 2)
+        self.assertEqual(pcp5.SEED, 11)
         self.assertNotIn(('fes.media.pc-floppy', 1, 0), pcp5.MACHINE.interfaces)
         self.assertIn(('fes.fabric.de25-ata-paged', 1, 0), pcp5.MACHINE.interfaces)
         self.assertIn(('fes.capture.pc386-native', 1, 0, False), pcp5.MACHINE.interfaces)
