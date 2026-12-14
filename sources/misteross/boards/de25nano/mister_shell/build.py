@@ -156,6 +156,46 @@ def rename_pll_instance(files):
     return result, renamed[0]
 
 
+# The emu outputs of the memories 1.0 holds idle (fes_de25_mister_shell.v).
+# A core may only tie them to constants outside any `ifdef, as Template_MiSTer
+# does: a core that uses SDRAM or DDRAM would build and then not run. The
+# refusal goes with the shell version that connects that memory.
+IDLE_MEMORIES = {
+    "SDRAM": ("SDRAM_CLK", "SDRAM_CKE", "SDRAM_A", "SDRAM_BA", "SDRAM_DQ", "SDRAM_DQML", "SDRAM_DQMH",
+              "SDRAM_nCS", "SDRAM_nCAS", "SDRAM_nRAS", "SDRAM_nWE"),
+    "DDRAM": ("DDRAM_CLK", "DDRAM_BURSTCNT", "DDRAM_ADDR", "DDRAM_DIN", "DDRAM_BE", "DDRAM_RD", "DDRAM_WE"),
+}
+EMU_MODULE = re.compile(r"\bmodule\s+emu\b")
+COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+CONDITIONAL = re.compile(r"^\s*`(ifdef|ifndef|elsif|else|endif)\b")
+TIE_OFF = re.compile(r"\bassign\s+(\{[^}]*\}|\w+)\s*=\s*(?:'[01zZ]|\d*'[bBhHdD][0-9a-fA-FzZxX_]+|\d+)\s*;")
+
+
+def _unconditional(text):
+    """The text outside every `ifdef/`ifndef block: a tie-off the preprocessor may drop does not count."""
+    depth, kept = 0, []
+    for line in text.splitlines():
+        directive = CONDITIONAL.match(line)
+        if directive:
+            depth += {"ifdef": 1, "ifndef": 1, "endif": -1}.get(directive.group(1), 0)
+        elif depth == 0:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+def _memory_problems(tree):
+    """A problem for each memory 1.0 holds idle whose emu outputs the core does not tie to constants."""
+    tops = [path for path in port.core_sources(tree)
+            if path.suffix.lower() in (".v", ".sv") and EMU_MODULE.search(COMMENTS.sub("", path.read_text(errors="replace")))]
+    if len(tops) != 1:
+        return ["fes.mister-shell 1.0 needs exactly one module emu in the listed files; found " + str(len(tops))]
+    text = _unconditional(COMMENTS.sub("", tops[0].read_text(errors="replace")))
+    tied = {name for match in TIE_OFF.finditer(text) for name in re.findall(r"\w+", match.group(1))}
+    return [f"{tops[0].relative_to(tree)}: the core uses {memory} ({', '.join(n for n in names if n not in tied)} "
+            f"not tied off); fes.mister-shell 1.0 holds {memory} idle"
+            for memory, names in IDLE_MEMORIES.items() if not set(names) <= tied]
+
+
 def _constraint_problems(tree):
     return [f"{path.relative_to(tree)}:{number}: a port's own timing constraints "
             "need review before fes.mister-shell 1.0 applies them"
@@ -170,6 +210,10 @@ def _inspect(tree):
     try:
         files = _port_files(tree)
     except (port.PortError, PortSpecError) as error:
+        problems.append(str(error))
+    try:
+        problems += _memory_problems(tree)
+    except port.PortError as error:
         problems.append(str(error))
     try:
         problems += _constraint_problems(tree)
@@ -480,15 +524,26 @@ def main(argv=None, *, port_build=None):
     if port_build is not None:
         return producer_main(argv, port_build)
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("action", choices=("project", "generate", "build"))
+    parser.add_argument("action", choices=("check", "project", "generate", "build"),
+                        help="check: list every reason 1.0 refuses the port, and build nothing")
     parser.add_argument("--port", type=Path, required=True,
                         help="the port's tree (upstream-shaped, its sys/ removed or ignored)")
     parser.add_argument("--core-id", default=None, help="mister.<name>")
     parser.add_argument("--vendor-archive", type=Path, default=os.environ.get("FES_DE25_VENDOR_ARCHIVE") or None)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--quartus-root", default=os.environ.get("QUARTUS_ROOTDIR", ""))
     parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args(argv)
+    if args.action == "check":
+        problems = check_port(args.port)
+        for problem in problems:
+            print("de25-mister-shell: " + problem, file=sys.stderr)
+        if problems:
+            parser.exit(1)
+        print("fes.mister-shell " + ".".join(map(str, INTERFACE[1:])) + " accepts " + str(args.port), flush=True)
+        return
+    if args.output is None:
+        parser.error("the " + args.action + " action needs --output")
     try:
         if args.vendor_archive is None:
             raise ValueError("a DE25 build needs --vendor-archive or FES_DE25_VENDOR_ARCHIVE")

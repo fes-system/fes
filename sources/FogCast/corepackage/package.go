@@ -86,9 +86,13 @@ type Source struct {
 	Notice             string `toml:"notice" json:"notice"`
 }
 
-// MaxSourceNotice bounds source.notice; the whole manifest stays within
-// MaxManifestSize.
-const MaxSourceNotice = 48 << 10
+// MaxSourceNotice bounds source.notice as JSON escapes it (each quote,
+// backslash, newline and tab counts twice). The kit runtime echoes a
+// descriptor whole, and one 64 KiB protocol response can carry two (the
+// running package and an inspected one), so two admitted notices and the rest
+// of the response fit together. A notice holds copyright lines, not licence
+// texts, so this is far above any real one.
+const MaxSourceNotice = 16 << 10
 
 type Core struct {
 	ID          string `toml:"id" json:"id"`

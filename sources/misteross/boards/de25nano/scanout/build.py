@@ -94,6 +94,11 @@ def timed_reset_release(inputs):
     return canonical or standard
 
 
+def needs_shared_fifo_resets(inputs):
+    return (not bool(inputs.get("scanout", {}).get("minimal_scanout")) or
+            "gdrom_integration_sha256" in inputs.get("dreamcast", {}))
+
+
 def timed_scanout_reset_ingress(source):
     # The system reset source and receiver both use the 100 MHz system PLL.
     # Keep the independent reference configuration and pixel bridge ingress cut.
@@ -783,10 +788,9 @@ def generate(output, combined, hps, display, tool, version, *, extra_reset_sdcs=
     combined.generate(output / "combined", hps, display, tool, version)
     directory = output / "combined/hps"
     inputs = json.loads((directory / "inputs.json").read_text())
-    is_minimal = bool(inputs.get("scanout", {}).get("minimal_scanout"))
     if timed_reset_release(inputs):
         repair_generated_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
-        if not is_minimal:
+        if needs_shared_fifo_resets(inputs):
             shared_reset_helper(directory).apply(directory)
     verify_generated(output, hps, extra_reset_sdcs=extra_reset_sdcs)
 
@@ -797,12 +801,11 @@ def verify_generated(output, hps, verifier_revision=None, *, extra_reset_sdcs=()
     generation = json.loads(path.read_text())
     generation["combined_display"]["ddr_scanout"] = True
     inputs = json.loads((directory / "inputs.json").read_text())
-    is_minimal = bool(inputs.get("scanout", {}).get("minimal_scanout"))
     generation["scanout"] = verify_handoff(directory / "project", hps,
                                            split_first_lock=inputs['scanout'].get('split_first_lock', False))
     if timed_reset_release(inputs):
         generation["scanout"]["reset_timing"] = verify_generated_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
-        if not is_minimal:
+        if needs_shared_fifo_resets(inputs):
             generation["scanout"]["shared_fifo_resets"] = shared_reset_helper(directory).verify(directory)
     generation["scanout"]["hdmi_inputs"] = verify_hdmi_inputs(directory / "project", inputs, hps)
     if timed_reset_release(inputs):
@@ -860,11 +863,10 @@ def shared_reset_helper(directory):
 def compile_project(output, hps, display, tool, *, extra_reset_sdcs=()):
     directory = output / "combined/hps"
     inputs = json.loads((directory / "inputs.json").read_text())
-    is_minimal = bool(inputs.get("scanout", {}).get("minimal_scanout"))
     managed_fabric = None
     if timed_reset_release(inputs):
         verify_generated_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
-        if not is_minimal:
+        if needs_shared_fifo_resets(inputs):
             sharing = shared_reset_helper(directory).verify(directory)
             if json.loads((directory / "generation.json").read_text())["scanout"]["shared_fifo_resets"] != sharing:
                 raise ValueError("shared FIFO reset wiring differs from the generated receipt")
@@ -876,7 +878,7 @@ def compile_project(output, hps, display, tool, *, extra_reset_sdcs=()):
         checked = verify_generated_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
         if json.loads((directory / "generation.json").read_text())["scanout"]["reset_timing"] != checked:
             raise ValueError("compiled reset timing differs from the generated receipt")
-        if not is_minimal:
+        if needs_shared_fifo_resets(inputs):
             sharing = shared_reset_helper(directory).verify(directory)
             if json.loads((directory / "generation.json").read_text())["scanout"]["shared_fifo_resets"] != sharing:
                 raise ValueError("compiled shared FIFO reset wiring differs from the generated receipt")

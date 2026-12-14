@@ -63,6 +63,10 @@ I486 = 1
 VBE = 1
 # VBE's 800 x 600 dot clock, a guest rate the DE10 does not have.
 VBE_RATES = {"DOT2": Fraction(40_000_000)}
+# pc386_system's STATUS_RING: the HPS status ring (pc386_status) on port 2. A
+# debugging aid, off by default; set 1 here for a build that
+# scripts/pc386_cpu_status.py can read.
+STATUS_RING = 0
 # The 486DX model: pc386_system's CPU is i486dx/'s, with the 387 on.
 DX_MODEL = "486dx"
 # The board: its own machine PLL on CLOCK1_50. Each model has its own machine
@@ -414,9 +418,9 @@ def capture_parameters(model=None):
 
 
 def machine_parameters(model=None):
-    """Top parameters: guest rates, the 486 identity, VBE, native capture and the DX's 387."""
+    """Top parameters: guest rates, the 486 identity, VBE, native capture, the status ring and the DX's 387."""
     model = selected(model)
-    return {**guest_rates(model), "I486": I486, "VBE": VBE, **capture_parameters(model),
+    return {**guest_rates(model), "I486": I486, "VBE": VBE, **capture_parameters(model), "STATUS_RING": STATUS_RING,
             **({"X87_PRESENT": 1} if model == DX_MODEL else {})}
 
 

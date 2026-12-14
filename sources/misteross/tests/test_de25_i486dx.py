@@ -282,10 +282,13 @@ class De25SystemBenchTest(unittest.TestCase):
             with self.subTest(model):
                 # pc386_system's parameters the producer sets beyond its guest rates: the CPU identity and, for
                 # the 486DX, the 387; the 486SX's X87_PRESENT is pc386_system's own 0.
+                # The status ring is the bench's own: on, since system_tb checks it. The producer leaves it off.
+                self.assertEqual(producer.machine_parameters(model)['STATUS_RING'], 0)
                 identity = {name: value for name, value in producer.machine_parameters(model).items()
-                            if name not in producer.guest_rates(model)}
+                            if name not in producer.guest_rates(model) and name != 'STATUS_RING'}
                 identity.setdefault('X87_PRESENT', 0)
                 system, modules = self.elaborate(model)
+                self.assertEqual(system.get('STATUS_RING'), 1)
                 for name, value in identity.items():
                     self.assertEqual(system.get(name), value, name)
                 # Its guest rates are the model's own, as the producer synthesizes them, not the DE10's.
