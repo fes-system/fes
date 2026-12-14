@@ -710,39 +710,48 @@ remains separate integration work.
 The canonical `timed-system-reset-release-v3` profile times the three generated
 reset receivers released by the same 100 MHz system clock. It removes their
 clear exceptions from the private board/generated SDC copies, preserving pixel,
-FIFO and debug exceptions. The six generated reset SDC files must match the
-reviewed Quartus 26.3 input bytes. Original and derived bytes are retained and
-rechecked after generation and compilation, before Linux phase conversion;
-the canonical record binds the policy. The standalone diagnostic recipe keeps
-its original reset constraints.
+minimal-scanout CDC and debug exceptions; under `minimal_scanout = true`,
+`fes_mailbox/clocks.sdc` is staged from `scanout/clocks_min.sdc`, which scopes
+async clear false paths strictly to `rst_controller_001` so same-clock
+`clk_sys` reset controllers stay timed. The six generated reset SDC files must
+match the reviewed Quartus 26.3 input bytes. Original and derived bytes are
+retained and rechecked after generation and compilation, before Linux phase
+conversion; the canonical record binds the policy. The standalone diagnostic
+recipe keeps its original reset constraints.
 
-Canonical MENU also selects `shared-fifo-reset-release-v2`. The pinned eleven
-generated bridge files are retained before a checked derivation shares one
-five-register release flag per receiving clock. Every functional FIFO register
-uses its existing local parent as its sole asynchronous reset, followed by a
-synchronous hold of the same reset values while the shared flag remains set.
-The flag itself asserts asynchronously from that same local parent; only the
-peer reset enters its first data stage. Actual parent-controller models prove
-the original five-edge effective release for arbitrary clock stops and phases;
-a four-edge control produces a counterexample. That reset-envelope proof does
-not establish full FIFO, metastability or hardware acceptance.
+Canonical MENU selects `minimal_scanout = true` (`fes_de25_min_scanout`): direct
+100 MHz `clk_sys` Avalon-MM control and 128-bit F2SDRAM read-master ports with
+an internal dual-clock 3-M20K pixel FIFO bridging `clk_sys` to the 74.25 MHz
+pixel clock. This removes the external `fes_ctrl_cdc` and `fes_mem_cdc`
+clock-crossing bridges and drops `fifo_reset_sharing` (`shared-fifo-reset-release-v2`
+remains only for non-minimal scanout builds and diagnostics that still
+instantiate those bridges). Canonical MENU also selects
+`menu_scanout_reset = first-lock-split-v1` (`output_reset.separate_scanout_reset`),
+splitting the first-lock scanout reset release from the `system_ack` clock
+enable in `fes_de25_scanout_board.v` so `first_lock_seen` does not drive both
+an asynchronous reset and a clock enable (`LNT-30010`), and recording the
+derived board digest and `split_first_lock = true` in `inputs.json`.
 
-Command/response polarity and both clock mappings remain checked. Pointer,
-storage, credit and transport equations are unchanged. Canonical preparation
-adds exactly two registered peer-source to first-D exceptions, with unique
-endpoint checks. Local parent release, all later stages and functional fanout
-stay timed. Vendor reset and pointer SDCs remain unchanged. Generation and
-compilation rederive all eleven files from the pinned originals and reject any
-source or receipt change. The captured helper, policy and constraints enter the
-canonical record before generation. Global-reset allocation epochs and native
+Under `minimal_scanout_cdc_review_policy = de25-reviewed-minimal-scanout-cdc-v1`
+(`boards/de25nano/scanout/min_scanout_findings.py`), golden-top signoff binds
+the compiled `fes_de25_min_scanout.v` and `clocks_min.sdc` bytes against
+`build-inputs.json`, verifies the exact bounded SDC constraints (`set_max_skew`
+and `set_net_delay` on the Gray-code FIFO pointers, plus `set_false_path` on
+the single-bit and gated crossings), and fail-closed verifies the exact eight
+reviewed minimal-scanout CDC crossings (`CDC-50001` ×2, `CDC-50008` ×2,
+`CDC-50102` ×4, zero waivers). Global-reset allocation epochs and native
 recovery remain separate acceptance gates.
 
 Canonical MENU also selects `managed-scanout-initiators-v4` before generation.
 It removes the vendor JTAG Avalon masters, their separate ACE5-Lite F2H
 translator and the vendor on-chip memory, which nothing in FES addresses and
 which held 128 M20K blocks. The normal HPS lightweight control path and sole
-SID13 scanout-to-F2SDRAM path remain required. The generator checks the exact
-seven initiator endpoints (including the CPU bridge and relay stages), every
+SID13 scanout-to-F2SDRAM path remain required. For minimal-scanout canonical
+MENU, the generator checks the exact five initiator endpoints (`lwhps2fpga`,
+`pb_cpu_0.m0`, `fes_scanout_guard.avm`, `fes_scanout.avm`,
+`f2sdram_adapter.axi4_man`) and the direct
+`fes_scanout_guard.avm -> fes_scanout.avs` control route (non-minimal scanout
+builds with external CDC bridges check seven initiator endpoints), every
 control ingress and the sole fabric-to-HPS route. It also checks the actual
 generated parent RTL: removed instances and unused HPS F2H and H2F ports must be absent.
 The supported HPS `f2s_data_width=0` and `H2F_Width=0` (Unused) settings disable
