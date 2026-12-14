@@ -1,7 +1,7 @@
-# The fixture retunes its PLL to K 0.8888889 * 2**32 after its first pass:
-# 55.5556 MHz, M 16 to 20 and C 16 to 18 at N 1, one charge-pump band.
+# The fixture retunes its PLL to K 0.75 * 2**32 after its first pass:
+# 43.75 MHz, M 12 to 14 and C 15 to 16 at N 1, one charge-pump band.
 version = 1
 
 [[setting]]
 name = "fast"
-k = 3817748708
+k = 3221225472

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The fixture's PLL settings: fractional, N bypassed, M 8 and K 0 (a 400 MHz
-// VCO), C 8: 50 MHz. fes/pll.toml lists K 3817748708 (55.5556 MHz) beside it.
+// VCO), C 10: 40 MHz. fes/pll.toml lists K 3221225472 (43.75 MHz) beside it.
 `timescale 1ns/10ps
 module pll_0002 (
 	input  wire        refclk,
@@ -16,7 +16,7 @@ module pll_0002 (
 		.pll_fractional_cout(32),
 		.operation_mode("direct"),
 		.number_of_clocks(1),
-		.output_clock_frequency0("50.000000 MHz"),
+		.output_clock_frequency0("40.000000 MHz"),
 		.phase_shift0("0 ps"),
 		.duty_cycle0(50),
 		.pll_type("General"),
@@ -27,8 +27,8 @@ module pll_0002 (
 		.n_cnt_lo_div(256),
 		.m_cnt_bypass_en("false"),
 		.n_cnt_bypass_en("true"),
-		.c_cnt_hi_div0(4),
-		.c_cnt_lo_div0(4),
+		.c_cnt_hi_div0(5),
+		.c_cnt_lo_div0(5),
 		.c_cnt_bypass_en0("false"),
 		.pll_fractional_division("0")
 	) altera_pll_i (

@@ -439,6 +439,9 @@ class PortSpecTest(unittest.TestCase):
     def test_the_sdram_bench_fixture_is_a_port_the_shell_accepts(self):
         # sim.py --sdram builds it as the shell's core; it must stay one.
         self.assertEqual(build.check_port(HERE / "sim/sdram_probe"), [])
+        # Its synchronisers' cuts are reviewed constraints of its own.
+        spec = build.port_spec(HERE / "sim/sdram_probe", "mister.sdram-probe")
+        self.assertIn(b"set_false_path -to $first", spec.sdc(shell_sources()))
 
     def test_refuses_a_core_id_outside_mister(self):
         with tempfile.TemporaryDirectory() as directory:

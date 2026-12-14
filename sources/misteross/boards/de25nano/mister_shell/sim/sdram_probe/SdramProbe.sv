@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // fes.mister-shell bench fixture: an upstream-shaped MiSTer emu whose only
-// work is an SDRAM write/read-back through SDRAM_* (rtl/probe.sv), at 50 MHz
+// work is an SDRAM write/read-back through SDRAM_* (rtl/probe.sv), at 40 MHz
 // and then, after it retunes its PLL through upstream's sys/pll_cfg (1.2) as
-// NES does, at 55.5556 MHz: a retune that changes both the IOPLL's M and C
+// NES does, at 43.75 MHz: a retune that changes both the IOPLL's M and C
 // counters. Each pass also counts its clock against CLK_50M. It has upstream's
 // hps_io and a 320x240 picture that shows the result (blue running, green
 // both passes matched at their expected rates, red a mismatch or a rate
 // outside 1000 ppm of the setting's), so the shell builds it as it would a
 // core. It is the fixture for sim.py --sdram and a
-// diagnostic build of the SDRAM pins, not a port. It never refreshes after
+// diagnostic build of the SDRAM pins, not a port. Its clock crossings with
+// CLK_50M are cut in its reviewed constraints, as upstream cuts CLK_50M from
+// a core's clocks: config/port-sdc/mister.sdram-probe.sdc. It never refreshes after
 // its first two refreshes: the whole test takes well under a millisecond.
 module emu
 (
@@ -77,7 +79,7 @@ always @(posedge CLK_50M) begin
 		cfg_write <= 1;
 		case (cfg_state)
 			1: begin cfg_address <= 0; cfg_data <= 0; end
-			2: begin cfg_address <= 7; cfg_data <= 32'd3817748708; end
+			2: begin cfg_address <= 7; cfg_data <= 32'd3221225472; end
 			3: begin cfg_address <= 2; cfg_data <= 0; retuned <= 1; end
 		endcase
 	end
@@ -111,13 +113,13 @@ assign VGA_DE = h < 320 && v < 240;
 assign VGA_HS = h >= 340 && h < 370;
 assign VGA_VS = v >= 245 && v < 248;
 // Each pass's clock rate: the probe's clock cycles while CLK_50M holds a gate
-// open for 5000 cycles (100 us) once the PLL is locked and the core out of reset. 50 MHz counts 5000,
-// 55.5556 MHz 5556; the two-register crossing costs at most two. The bench's
+// open for 5000 cycles (100 us) once the PLL is locked and the core out of reset. 40 MHz counts 4000,
+// 43.75 MHz 4375; the two-register crossing costs at most two. The bench's
 // stand-in pll passes CLK_50M through, so there both passes count 5000.
 `ifdef VERILATOR
 localparam [12:0] RATE0 = 13'd5000, RATE1 = 13'd5000;
 `else
-localparam [12:0] RATE0 = 13'd5000, RATE1 = 13'd5556;
+localparam [12:0] RATE0 = 13'd4000, RATE1 = 13'd4375;
 `endif
 reg  [1:0] locked_50 = 0;
 reg [12:0] gate_count = 0;
