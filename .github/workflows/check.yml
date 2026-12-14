@@ -154,6 +154,8 @@ jobs:
           if [ -f /etc/apt/apt-mirrors-security.txt ]; then
             printf '%s\n' 'https://security.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors-security.txt >/dev/null
           fi
+          # Avoid intermittent 403 Forbidden from unused third-party Microsoft apt repo.
+          (sudo grep -rlZ 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null || true) | sudo xargs -0r rm -f
       - name: Install capture test dependencies
         if: matrix.partition == 'software'
         run: |
@@ -273,7 +275,9 @@ jobs:
             platform/go.sum
       - name: UI boundary dependency
         if: matrix.shard == 3
-        run: sudo apt-get update && sudo apt-get install -y ripgrep
+        run: |
+          (sudo grep -rlZ 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null || true) | sudo xargs -0r rm -f
+          sudo apt-get update && sudo apt-get install -y ripgrep
       - env:
           TEST_FULL_RACE: ${{ fromJSON(needs.plan.outputs.test_modes).full_race }}
           SHARD: ${{ matrix.shard }}
@@ -335,6 +339,8 @@ jobs:
           if [ -f /etc/apt/apt-mirrors-security.txt ]; then
             printf '%s\n' 'https://security.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors-security.txt >/dev/null
           fi
+          # Avoid intermittent 403 Forbidden from unused third-party Microsoft apt repo.
+          (sudo grep -rlZ 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null || true) | sudo xargs -0r rm -f
       - name: Compiler read-audit dependency
         run: sudo apt-get update && sudo apt-get install -y strace
       - name: PC/XT acceptance image dependencies
@@ -364,6 +370,7 @@ jobs:
           persist-credentials: false
       - name: Simulation build dependencies
         run: |
+          (sudo grep -rlZ 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null || true) | sudo xargs -0r rm -f
           sudo apt-get update
           sudo apt-get install -y autoconf bison flex g++ make help2man libfl-dev zlib1g-dev strace
       - name: Cache pinned simulation compiler
@@ -417,7 +424,9 @@ jobs:
           matrix.target == 'sim-fes-pc386-wait' ||
           matrix.target == 'sim-fes-pc386-scroll' || matrix.target == 'sim-fes-pc386-speaker' ||
           matrix.target == 'sim-fes-pc386-cpu-profile'
-        run: sudo apt-get update && sudo apt-get install -y mtools
+        run: |
+          (sudo grep -rlZ 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null || true) | sudo xargs -0r rm -f
+          sudo apt-get update && sudo apt-get install -y mtools
       - name: Simulate selected core scenarios
         env:
           TARGETS: ${{ matrix.target }}
@@ -453,6 +462,8 @@ jobs:
           if [ -f /etc/apt/apt-mirrors-security.txt ]; then
             printf '%s\n' 'https://security.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors-security.txt >/dev/null
           fi
+          # Avoid intermittent 403 Forbidden from unused third-party Microsoft apt repo.
+          (sudo grep -rlZ 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null || true) | sudo xargs -0r rm -f
       - name: Install TamaGo QEMU and FAT32 dependencies
         run: |
           sudo timeout --signal=TERM --kill-after=30s 600s bash -e -c '
