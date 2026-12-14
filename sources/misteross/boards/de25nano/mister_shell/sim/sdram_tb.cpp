@@ -169,15 +169,23 @@ int main(int argc, char** argv)
 	check(b.t.dram_dq__en == 0, "the core drove DQ while held in reset");
 	b.write(kControl, 1);
 	auto& root = *b.t.rootp;
-	for (int i = 0; i < 200000 && root.fes_de25_mister_shell__DOT__emu__DOT__probe__DOT__status == 0; ++i)
-		b.sys_cycle();
-	const unsigned result = root.fes_de25_mister_shell__DOT__emu__DOT__probe__DOT__status;
-	check(result != 0, "the probe never finished");
-	check(result == 1, "read-back mismatch at word " +
-	      std::to_string(root.fes_de25_mister_shell__DOT__emu__DOT__probe__DOT__failed_index));
-	check(b.chip.writes == 17 && b.chip.reads == 16, "unexpected SDRAM traffic: " + std::to_string(b.chip.writes) +
+	// Two passes: the probe retunes its PLL through sys/pll_cfg after the first,
+	// which drops locked and runs it again.
+	auto& status = root.fes_de25_mister_shell__DOT__emu__DOT__probe__DOT__status;
+	auto finish = [&](const char* pass) {
+		for (int i = 0; i < 200000 && status == 0; ++i) b.sys_cycle();
+		check(status != 0, std::string("the probe never finished its ") + pass + " pass");
+		check(status == 1, std::string(pass) + " pass: read-back mismatch at word " +
+		      std::to_string(root.fes_de25_mister_shell__DOT__emu__DOT__probe__DOT__failed_index));
+	};
+	finish("first");
+	for (int i = 0; i < 2000 && status != 0; ++i) b.sys_cycle();
+	check(root.fes_de25_mister_shell__DOT__emu__DOT__retuned && status == 0,
+	      "the probe did not retune its PLL and start again");
+	finish("second");
+	check(b.chip.writes == 34 && b.chip.reads == 32, "unexpected SDRAM traffic: " + std::to_string(b.chip.writes) +
 	      " writes, " + std::to_string(b.chip.reads) + " reads");
 	std::cout << "MiSTer shell SDRAM bench: PASS (" << b.chip.commands << " commands, " << b.chip.writes
-	          << " writes, " << b.chip.reads << " reads, masked byte kept)\n";
+	          << " writes, " << b.chip.reads << " reads, masked byte kept, two passes around a PLL retune)\n";
 	return 0;
 }

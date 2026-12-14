@@ -1,0 +1,6 @@
+# The bench's PLL settings: NES_MiSTer's PAL multiplier.
+version = 1
+
+[[setting]]
+name = "pal"
+k = 2201376898

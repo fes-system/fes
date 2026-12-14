@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The bench's core PLL settings: NES_MiSTer's rtl/pll/pll_0002.v counters.
+altera_pll #(
+		.fractional_vco_multiplier("true"),
+		.reference_clock_frequency("50.0 MHz"),
+		.pll_fractional_cout(32),
+		.number_of_clocks(3),
+		.output_clock_frequency0("85.909088 MHz"),
+		.phase_shift0("0 ps"),
+		.duty_cycle0(50),
+		.output_clock_frequency1("42.954544 MHz"),
+		.phase_shift1("0 ps"),
+		.duty_cycle1(50),
+		.output_clock_frequency2("21.477272 MHz"),
+		.phase_shift2("0 ps"),
+		.duty_cycle2(50),
+		.m_cnt_hi_div(4),
+		.m_cnt_lo_div(4),
+		.n_cnt_hi_div(256),
+		.n_cnt_lo_div(256),
+		.m_cnt_bypass_en("false"),
+		.n_cnt_bypass_en("true"),
+		.c_cnt_hi_div0(3),
+		.c_cnt_lo_div0(2),
+		.c_cnt_bypass_en0("false"),
+		.c_cnt_hi_div1(5),
+		.c_cnt_lo_div1(5),
+		.c_cnt_bypass_en1("false"),
+		.c_cnt_hi_div2(10),
+		.c_cnt_lo_div2(10),
+		.c_cnt_bypass_en2("false"),
+		.pll_fractional_division("2537933971")
+	) altera_pll_i ();

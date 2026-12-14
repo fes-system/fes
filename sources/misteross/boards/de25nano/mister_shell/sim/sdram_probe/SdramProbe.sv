@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// fes.mister-shell 1.1 bench fixture: an upstream-shaped MiSTer emu whose
-// only work is an SDRAM write/read-back through SDRAM_* (rtl/probe.sv). It
-// has upstream's hps_io and a 320x240 picture that shows the result (blue
-// running, green every word matched, red a mismatch), so the shell builds
-// it as it would a core. It is the fixture for sim.py --sdram and a
+// fes.mister-shell bench fixture: an upstream-shaped MiSTer emu whose only
+// work is an SDRAM write/read-back through SDRAM_* (rtl/probe.sv), at 50 MHz
+// and then, after it retunes its PLL through upstream's sys/pll_cfg (1.2) as
+// NES does, at 53.125 MHz. It has upstream's hps_io and a 320x240 picture
+// that shows the result (blue running, green both passes matched, red a
+// mismatch), so the shell builds it as it would a core. It is the fixture for sim.py --sdram and a
 // diagnostic build of the SDRAM pins, not a port. It never refreshes after
 // its first two refreshes: the whole test takes well under a millisecond.
 module emu
@@ -29,13 +30,56 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 );
 
 wire clk, locked;
+wire [63:0] reconfig_to_pll, reconfig_from_pll;
 pll pll
 (
 	.refclk(CLK_50M),
 	.rst(0),
 	.outclk_0(clk),
-	.locked(locked)
+	.locked(locked),
+	.reconfig_to_pll(reconfig_to_pll),
+	.reconfig_from_pll(reconfig_from_pll)
 );
+
+// After the first pass, NES's pll_cfg sequence (mode 0, K, start) on CLK_50M.
+// The retune drops locked, which resets the probe for its second pass.
+wire        cfg_waitrequest;
+reg         cfg_write = 0;
+reg   [5:0] cfg_address = 0;
+reg  [31:0] cfg_data = 0;
+pll_cfg pll_cfg
+(
+	.mgmt_clk(CLK_50M),
+	.mgmt_reset(0),
+	.mgmt_waitrequest(cfg_waitrequest),
+	.mgmt_read(0),
+	.mgmt_readdata(),
+	.mgmt_write(cfg_write),
+	.mgmt_address(cfg_address),
+	.mgmt_writedata(cfg_data),
+	.reconfig_to_pll(reconfig_to_pll),
+	.reconfig_from_pll(reconfig_from_pll)
+);
+
+reg [1:0] passed_sync = 0;  // the first pass's result, into CLK_50M
+reg       retuned /*verilator public_flat_rd*/ = 0;
+reg [2:0] cfg_state = 0;
+always @(posedge CLK_50M) begin
+	passed_sync <= {passed_sync[0], result == 2'd1};
+	cfg_write <= 0;
+	if (passed_sync[1] && !retuned && cfg_state == 0) cfg_state <= 1;
+	if (!cfg_waitrequest && cfg_state != 0 && !cfg_write) begin
+		cfg_state <= cfg_state == 3 ? 3'd0 : cfg_state + 1'd1;
+		cfg_write <= 1;
+		case (cfg_state)
+			1: begin cfg_address <= 0; cfg_data <= 0; end
+			2: begin cfg_address <= 7; cfg_data <= 32'h80000000; end
+			3: begin cfg_address <= 2; cfg_data <= 0; retuned <= 1; end
+		endcase
+	end
+end
+reg [1:0] retuned_sync = 0;  // into the probe's clock
+always @(posedge clk) retuned_sync <= {retuned_sync[0], retuned};
 
 wire [1:0] result;
 probe probe
@@ -62,7 +106,8 @@ end
 assign VGA_DE = h < 320 && v < 240;
 assign VGA_HS = h >= 340 && h < 370;
 assign VGA_VS = v >= 245 && v < 248;
+wire done = result == 2'd1 && retuned_sync[1] && locked;
 assign VGA_R = VGA_DE && result == 2'd2 ? 8'hff : 8'h00;
-assign VGA_G = VGA_DE && result == 2'd1 ? 8'hff : 8'h00;
-assign VGA_B = VGA_DE && result == 2'd0 ? 8'hff : 8'h00;
+assign VGA_G = VGA_DE && done ? 8'hff : 8'h00;
+assign VGA_B = VGA_DE && result != 2'd2 && !done ? 8'hff : 8'h00;
 endmodule

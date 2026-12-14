@@ -1,25 +1,42 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// The fixture's PLL settings: fractional, N bypassed, M 8 and K 0 (a 400 MHz
+// VCO), C 8: 50 MHz. fes/pll.toml lists K 2**31 (53.125 MHz) beside it.
 `timescale 1ns/10ps
 module pll_0002 (
-	input  wire refclk,
-	input  wire rst,
-	output wire outclk_0,
-	output wire locked
+	input  wire        refclk,
+	input  wire        rst,
+	output wire        outclk_0,
+	output wire        locked,
+	input  wire [63:0] reconfig_to_pll,
+	output wire [63:0] reconfig_from_pll
 );
 	altera_pll #(
-		.fractional_vco_multiplier("false"),
+		.fractional_vco_multiplier("true"),
 		.reference_clock_frequency("50.0 MHz"),
+		.pll_fractional_cout(32),
 		.operation_mode("direct"),
 		.number_of_clocks(1),
 		.output_clock_frequency0("50.000000 MHz"),
 		.phase_shift0("0 ps"),
 		.duty_cycle0(50),
 		.pll_type("General"),
-		.pll_subtype("General")
+		.pll_subtype("General"),
+		.m_cnt_hi_div(4),
+		.m_cnt_lo_div(4),
+		.n_cnt_hi_div(256),
+		.n_cnt_lo_div(256),
+		.m_cnt_bypass_en("false"),
+		.n_cnt_bypass_en("true"),
+		.c_cnt_hi_div0(4),
+		.c_cnt_lo_div0(4),
+		.c_cnt_bypass_en0("false"),
+		.pll_fractional_division("0")
 	) altera_pll_i (
 		.rst(rst),
 		.outclk({outclk_0}),
 		.locked(locked),
+		.reconfig_to_pll(reconfig_to_pll),
+		.reconfig_from_pll(reconfig_from_pll),
 		.fboutclk(),
 		.fbclk(1'b0),
 		.refclk(refclk)

@@ -8,6 +8,10 @@ does. The bench is sim/shell_tb.cpp.
 
 --sdram runs sim/sdram_tb.cpp instead, with the shell's own fixture core
 (sim/sdram_probe) on a model of the board's SDRAM chip.
+
+--pll runs sim/pll_switch: upstream's pll_cfg protocol, as NES drives it,
+into the shell's stand-in and the module pll build.py generates for the
+bench's retuned PLL (sim/pll_switch/port, NES's settings).
 """
 from pathlib import Path
 import argparse
@@ -55,7 +59,7 @@ def run(core, bench="shell_tb.cpp"):
     reader.write_bytes(display.retarget_menu_ram((SHARED / "fes_menu_reader.v").read_bytes())[0])
     (output / "build_id.v").write_text('`define BUILD_DATE "000000"\n')
     sources = [*(HERE / name for name in SHELL_RTL), HERE / "sim/models.v", HERE / "sys/hps_io.sv",
-               HERE / "sys/altddio_out.v",
+               HERE / "sys/altddio_out.v", HERE / "sys/pll_cfg.v",
                SHARED / "fes_display_plane.v", SHARED / "fes_menu_control.v", SHARED / "fes_menu_video.v",
                reader, BOARD / "scanout/fes_de25_session_display.v", BOARD / "scanout/fes_de25_scanout.v",
                COMMON / "rtl/fes_display_cdc.v", *core_sources(core)]
@@ -69,14 +73,35 @@ def run(core, bench="shell_tb.cpp"):
     subprocess.run([str(output / "Vfes_de25_mister_shell")], cwd=output, check=True)
 
 
+def run_pll():
+    parent = ROOT / "build/sim/de25-mister-shell"
+    parent.mkdir(parents=True, exist_ok=True)
+    output = Path(tempfile.mkdtemp(prefix="pll-switch-", dir=parent))
+    bench = HERE / "sim/pll_switch"
+    build = load(HERE / "build.py", "de25_mister_shell_build")
+    pll = build.port.core_pll(bench / "port")
+    wrapper = output / "fes_mister_core_pll.v"
+    wrapper.write_text(build.core_pll_switch(pll, build.port.pll_settings(bench / "port", pll)))
+    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "-Wall",
+                    *["-Wno-" + name for name in WAIVERS],
+                    "--top-module", "pll_switch_bench", "--Mdir", str(output),
+                    str(bench / "bench.v"), str(HERE / "sys/pll_cfg.v"), str(HERE / "fes_mister_pll_switch.v"),
+                    str(wrapper),
+                    str(bench / "bench.cpp")], cwd=ROOT, check=True)
+    subprocess.run([str(output / "Vpll_switch_bench")], cwd=output, check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
     choice.add_argument("--core", type=Path, help="checkout of Template_MiSTer (or a fork of it)")
     choice.add_argument("--sdram", action="store_true",
                         help="the SDRAM bench, with the shell's own fixture core")
+    choice.add_argument("--pll", action="store_true", help="the PLL reconfiguration bench")
     args = parser.parse_args()
-    if args.sdram:
+    if args.pll:
+        run_pll()
+    elif args.sdram:
         run(HERE / "sim/sdram_probe", "sdram_tb.cpp")
     else:
         run(args.core.resolve())

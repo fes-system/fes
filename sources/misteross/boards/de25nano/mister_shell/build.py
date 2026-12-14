@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a MiSTer core port on the DE25 behind fes.mister-shell 1.1 (ADR 0011).
+"""Build a MiSTer core port on the DE25 behind fes.mister-shell 1.2 (ADR 0011).
 
 A port is an upstream-shaped MiSTer core (port.py reads it). The shell
 replaces its sys/ and its sys_top: the core's `emu` runs as the managed
@@ -7,7 +7,8 @@ board's machine component (fes_de25_mister_shell.v), with the shared machine
 board's HDMI, display plane, audio and HPS bridge (../machine/board.py). The
 core's own PLL is regenerated for Agilex 5 from its altera_pll settings as an
 IOPLL whose reference is CLOCK1_50, the 50 MHz machine clock, through the
-core clock network.
+core clock network. A core that retunes its PLL through sys/pll_cfg gets one
+IOPLL for each setting fes/pll.toml lists, and a switch between them (1.2).
 
 `project`, `generate` and `build` select, generate and compile one port as a
 diagnostic candidate, as the standard machines' build.py do. The port
@@ -36,7 +37,7 @@ SHELL = BOARD + "mister_shell/"
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
-INTERFACE = ("fes.mister-shell", 1, 1)
+INTERFACE = ("fes.mister-shell", 1, 2)
 PROGRAMMING_PROFILE = "de25-mister-shell-v1"
 SDC = SHELL + "mister-shell-clocks.sdc"
 MODELS = {"port": None}
@@ -69,12 +70,17 @@ PARENT_SHA256 = "28d42219cb73e00a36009587f1ebdeea9c19dd03c93769869926adc241fdfae
 LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_gp_crossing.v",
                "fes_mister_hps_link.v", "fes_mister_scaler.v", "fes_de25_mister_shell_hw.tcl",
                "mister-shell-clocks.sdc", "machine_pll.ip", "generated/fes_mister_shell.vh",
-               "sys/hps_io.sv", "sys/emu_ports.vh", "sys/altddio_out.v", "port.py", "build.py")
+               "sys/hps_io.sv", "sys/emu_ports.vh", "sys/altddio_out.v", "sys/pll_cfg.v",
+               "fes_mister_pll_switch.v", "port.py", "build.py")
 # The shell's reviewed signoff findings (../scanout/machine_findings.py) are in
 # its closure, so the record pins the table the package gate reads.
 SOURCES = {SHELL + name for name in (*LOCAL_FILES, "signoff_bases.py")}
-# Files the shell writes into the project for the core's PLL; the board's QSF names them.
+# Files the shell writes into the project for the core's PLL; the board's QSF
+# names them. A retuned PLL has one IOPLL per setting and a clock switch
+# instead (core_pll_ip_files).
 IP_FILES = ("fes_mister_core_pll.ip",)
+# The Clock Control IP that switches each of a retuned PLL's outputs.
+CORE_PLL_MUX = "fes_mister_core_pll_mux"
 # The device the IOPLL is generated for (the board's machine PLL is the same part).
 DEVICE_PART = "A5EB013BB23BE4SCS"
 # The component's own RTL; the board adds the session display and its plane.
@@ -113,7 +119,7 @@ sha = board.sha
 
 
 class PortSpecError(ValueError):
-    """The port cannot be built behind fes.mister-shell 1.1."""
+    """The port cannot be built behind fes.mister-shell 1.2."""
 
 
 def _port_files(tree):
@@ -150,10 +156,10 @@ def rename_pll_instance(files):
             data, count = PLL_INSTANCE.subn(rb"\1" + CORE_PLL_MODULE.encode() + rb"\2", data)
             renamed += [name] * count
         elif kind == "VHDL" and re.search(rb"(?im)^\s*\w+\s*:\s*(entity\s+\w+\.)?pll\b", data):
-            raise PortSpecError(name + ": fes.mister-shell 1.1 renames a Verilog pll instance only")
+            raise PortSpecError(name + ": fes.mister-shell 1.2 renames a Verilog pll instance only")
         result[name] = (kind, data)
     if len(renamed) != 1:
-        raise PortSpecError("fes.mister-shell 1.1 needs exactly one instance of module pll; found " +
+        raise PortSpecError("fes.mister-shell 1.2 needs exactly one instance of module pll; found " +
                             str(len(renamed)) + (" in " + ", ".join(renamed) if renamed else ""))
     return result, renamed[0]
 
@@ -204,7 +210,7 @@ def _emu_tie_offs(tree):
     tops = [path for path in port.core_sources(tree)
             if path.suffix.lower() in (".v", ".sv") and EMU_MODULE.search(COMMENTS.sub("", path.read_text(errors="replace")))]
     if len(tops) != 1:
-        raise PortSpecError("fes.mister-shell 1.1 needs exactly one module emu in the listed files; found " + str(len(tops)))
+        raise PortSpecError("fes.mister-shell 1.2 needs exactly one module emu in the listed files; found " + str(len(tops)))
     text = _unconditional(COMMENTS.sub("", tops[0].read_text(errors="replace")))
     return tops[0], {name for match in TIE_OFF.finditer(text) for name in re.findall(r"\w+", match.group(1))}
 
@@ -216,7 +222,7 @@ def _memory_problems(tree):
     except PortSpecError as error:
         return [str(error)]
     return [f"{top.relative_to(tree)}: the core uses {memory} ({', '.join(n for n in names if n not in tied)} "
-            f"not tied off); fes.mister-shell 1.1 holds {memory} idle"
+            f"not tied off); fes.mister-shell 1.2 holds {memory} idle"
             for memory, names in IDLE_MEMORIES.items() if not set(names) <= tied]
 
 
@@ -273,10 +279,10 @@ def _ddio_problems(tree):
             bad += sorted(name for name, allowed in DDIO_PORTS.items()
                           if ports.get(name, "").strip() and ports[name].strip() not in allowed)
             if bad:
-                problems.append(f"{where}: fes.mister-shell 1.1 forwards SDRAM_CLK only as the inverted clock "
+                problems.append(f"{where}: fes.mister-shell 1.2 forwards SDRAM_CLK only as the inverted clock "
                                 f"(datain_h 0, datain_l 1, width 1); {', '.join(bad)} differ")
     if len(found) > 1:
-        problems.append("fes.mister-shell 1.1 forwards one SDRAM clock; found " + "; ".join(found))
+        problems.append("fes.mister-shell 1.2 forwards one SDRAM clock; found " + "; ".join(found))
     try:
         _, tied = _emu_tie_offs(tree)
     except PortSpecError:
@@ -285,20 +291,20 @@ def _ddio_problems(tree):
         # Without the cell the shell's constraints cannot find the SDRAM
         # clock, and the pins would go untimed.
         problems.append("the core drives SDRAM_* but forwards SDRAM_CLK without upstream's altddio_out; "
-                        "fes.mister-shell 1.1 times the pins against that cell")
+                        "fes.mister-shell 1.2 times the pins against that cell")
     return problems
 
 
 def _constraint_problems(tree):
     return [f"{path.relative_to(tree)}:{number}: a port's own timing constraints "
-            "need review before fes.mister-shell 1.1 applies them"
+            "need review before fes.mister-shell 1.2 applies them"
             for path in port.core_constraints(tree)
             for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1)
             if not SDC_ALLOWED.match(line)]
 
 
 def _inspect(tree):
-    """The port's staged files, its PLL and every problem fes.mister-shell 1.1 finds in it."""
+    """The port's staged files, its PLL and every problem fes.mister-shell 1.2 finds in it."""
     problems, files, pll = [], None, None
     try:
         files = _port_files(tree)
@@ -319,6 +325,7 @@ def _inspect(tree):
     try:
         pll = port.core_pll(tree)
         pll_request(pll)
+        port.pll_settings(tree, pll)
     except (port.PortError, PortSpecError) as error:
         problems.append(str(error))
     if files is not None:
@@ -332,21 +339,23 @@ def _inspect(tree):
 
 
 def check_port(tree):
-    """Every reason fes.mister-shell 1.1 would refuse the port at tree; empty when it accepts it.
+    """Every reason fes.mister-shell 1.2 would refuse the port at tree; empty when it accepts it.
 
     The port farm's --check-only and a fork's CI call this, so the rules live here alone."""
     return _inspect(Path(tree).resolve())[2]
 
 
-def pll_request(pll):
-    """The IOPLL parameters that stand in for the core's altera_pll."""
+def pll_request(pll, setting=None):
+    """The IOPLL parameters that stand in for the core's altera_pll, or for one of its settings."""
     if abs(pll.reference_mhz - 50.0) > 1e-9:
         raise PortSpecError("the core's PLL reference is not CLK_50M (50 MHz)")
+    # A retuned PLL's switch waits for each setting's IOPLL to lock.
+    locked = "locked" in pll.ports or setting is not None
     parameters = {"gui_reference_clock_frequency": "50.0", "gui_use_coreclk": "true",
                   "gui_pll_mode": "Integer-N PLL", "gui_operation_mode": "direct",
                   "gui_number_of_clocks": str(len(pll.outputs)),
-                  "gui_use_locked": "true" if "locked" in pll.ports else "false"}
-    for output in pll.outputs:
+                  "gui_use_locked": "true" if locked else "false"}
+    for output in (setting.outputs if setting is not None else pll.outputs):
         parameters[f"gui_output_clock_frequency{output.index}"] = repr(output.frequency_mhz)
         parameters[f"gui_ps_units{output.index}"] = "ps"
         parameters[f"gui_phase_shift{output.index}"] = repr(output.phase_ps)
@@ -384,6 +393,7 @@ def port_spec(tree, core_id):
     pll_files = {path.relative_to(tree).as_posix(): path.read_bytes()
                  for path in [tree / "rtl/pll.v", *sorted((tree / "rtl/pll").glob("*_0002.v"))]}
     request = pll_request(pll)
+    settings = port.pll_settings(tree, pll)
     spec = types.ModuleType("de25_mister_port_" + core_id.replace(".", "_").replace("-", "_"))
     spec.__doc__ = __doc__
     for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MODELS", "ASSIGNMENTS", "BOARD_SDRAM", "SDRAM_PADS",
@@ -399,10 +409,16 @@ def port_spec(tree, core_id):
     spec.port_files = files
     spec.pll = pll
     spec.pll_request = request
+    spec.pll_settings = settings
+    if pll.reconfigurable:
+        # One IOPLL per setting, then the switch; the build record names them all.
+        spec.pll_request = {setting.name: pll_request(pll, setting) for setting in settings}
+        spec.IP_FILES = core_pll_ip_files(settings)
+        pll_files["fes/pll.toml"] = (tree / port.PLL_SETTINGS_FILE).read_bytes()
     # What identifies the port in a build, beside the board's captured sources.
     spec.EXTERNAL_SHA256 = {"port/" + name: sha(data) for name, (_, data) in sorted(files.items())}
     spec.EXTERNAL_SHA256.update({"port-pll/" + name: sha(data) for name, data in sorted(pll_files.items())})
-    spec.EXTERNAL_SHA256["port-pll/request.json"] = sha(json.dumps(request, sort_keys=True).encode())
+    spec.EXTERNAL_SHA256["port-pll/request.json"] = sha(json.dumps(spec.pll_request, sort_keys=True).encode())
     spec.component_files = lambda sources: component_files(spec, sources)
     spec.project_files = lambda sources: {}
     spec.generate_ip = lambda project, tool: generate_core_pll(spec, project, tool)
@@ -431,6 +447,10 @@ def component_files(spec, sources):
     port_files["sys/hps_io.sv"] = ("SYSTEM_VERILOG", sources[SHELL + "sys/hps_io.sv"])
     port_files["sys/emu_ports.vh"] = ("VERILOG_INCLUDE", sources[SHELL + "sys/emu_ports.vh"])
     port_files["sys/altddio_out.v"] = ("VERILOG", sources[SHELL + "sys/altddio_out.v"])
+    if spec.pll.reconfigurable:
+        port_files["sys/pll_cfg.v"] = ("VERILOG", sources[SHELL + "sys/pll_cfg.v"])
+        port_files["sys/fes_mister_pll_switch.v"] = ("VERILOG", sources[SHELL + "fes_mister_pll_switch.v"])
+        port_files["sys/fes_mister_core_pll.v"] = ("VERILOG", core_pll_switch(spec.pll, spec.pll_settings).encode())
     port_files["build_id.v"] = ("VERILOG_INCLUDE", ('`define BUILD_DATE "' + BUILD_DATE + '"\n').encode())
     for name, (_, data) in port_files.items():
         files["port/" + name] = data
@@ -475,31 +495,107 @@ def ip_clock_rates(data):
     return rates
 
 
-def generate_core_pll(spec, project, quartus):
-    """Write the core's IOPLL (module pll) into the project; return what it achieved."""
-    target = project / (CORE_PLL_MODULE + ".ip")
+def _deploy(quartus, project, component, name, request):
+    """One ip-deploy into the project; the .ip it wrote, its parameters checked against the request."""
+    target = project / (name + ".ip")
     if target.exists():
-        raise ValueError("the core PLL is generated once per project")
-    arguments = [str(ip_deploy(quartus)), "--component-name=altera_iopll", "--output-name=" + CORE_PLL_MODULE,
+        raise ValueError(name + " is generated once per project")
+    arguments = [str(ip_deploy(quartus)), "--component-name=" + component, "--output-name=" + name,
                  "--family=Agilex 5", "--part=" + DEVICE_PART, "--output-directory=" + str(project)]
-    arguments += ["--component-parameter=" + key + "=" + value for key, value in sorted(spec.pll_request.items())]
+    arguments += ["--component-parameter=" + key + "=" + value for key, value in sorted(request.items())]
     # The board calls this inside its Quartus lease.
     subprocess.run(arguments, cwd=project, check=True)
     if not target.is_file():
         raise ValueError("ip-deploy wrote no " + target.name)
     parameters = ip_parameters(target.read_bytes())
-    for key, value in spec.pll_request.items():
+    for key, value in request.items():
         if parameters.get(key) != value:
-            raise ValueError(f"generated core PLL differs from its request: {key}={parameters.get(key)!r}")
+            raise ValueError(f"generated {name} differs from its request: {key}={parameters.get(key)!r}")
+    return target
+
+
+def _achieved(target, outputs):
     rates = ip_clock_rates(target.read_bytes())
     achieved = []
-    for output in spec.pll.outputs:
+    for output in outputs:
         if output.index not in rates:
-            raise ValueError(f"generated core PLL has no output {output.index}")
+            raise ValueError(f"generated {target.stem} has no output {output.index}")
         requested = round(output.frequency_mhz * 1e6)
         achieved.append({"index": output.index, "requested_hz": requested, "achieved_hz": rates[output.index],
                          "error_ppm": round((rates[output.index] - requested) * 1e6 / requested, 1)})
-    return {"sha256": sha(target.read_bytes()), "request": dict(spec.pll_request), "outputs": achieved}
+    return achieved
+
+
+def generate_core_pll(spec, project, quartus):
+    """Write the core's IOPLL (module pll) into the project, or one per setting and
+    the clock switch for a retuned PLL; return what each achieved."""
+    if not spec.pll.reconfigurable:
+        target = _deploy(quartus, project, "altera_iopll", CORE_PLL_MODULE, spec.pll_request)
+        return {"sha256": sha(target.read_bytes()), "request": dict(spec.pll_request),
+                "outputs": _achieved(target, spec.pll.outputs)}
+    settings = []
+    for index, setting in enumerate(spec.pll_settings):
+        request = spec.pll_request[setting.name]
+        target = _deploy(quartus, project, "altera_iopll", f"{CORE_PLL_MODULE}_s{index}", request)
+        settings.append({"name": setting.name, "k": setting.k, "sha256": sha(target.read_bytes()),
+                         "request": dict(request), "outputs": _achieved(target, setting.outputs)})
+    mux = _deploy(quartus, project, "intelclkctrl", CORE_PLL_MUX, core_pll_mux_request(spec.pll_settings))
+    return {"settings": settings, "switch": {"sha256": sha(mux.read_bytes()),
+                                             "request": core_pll_mux_request(spec.pll_settings)}}
+
+
+def core_pll_ip_files(settings):
+    """The project's IP for a retuned PLL: an IOPLL per setting, then the clock switch."""
+    return tuple(f"{CORE_PLL_MODULE}_s{index}.ip" for index in range(len(settings))) + (CORE_PLL_MUX + ".ip",)
+
+
+def core_pll_mux_request(settings):
+    """The Clock Control IP over the settings' clocks: two inputs, or four for three or four settings."""
+    return {"NUM_CLOCKS": "2" if len(settings) == 2 else "4", "GLITCH_FREE_SWITCHOVER": "true"}
+
+
+def core_pll_switch(pll, settings):
+    """Module pll for a retuned PLL (named fes_mister_core_pll, as the core's
+    instance is renamed): each setting's IOPLL, fes_mister_pll_switch, and one
+    glitch-free clock switch per output. Its ports are the core's pll's."""
+    inputs = 2 if len(settings) == 2 else 4
+    ports = []
+    for name in pll.ports:
+        if name == "reconfig_to_pll":
+            ports.append("    input  wire [63:0] reconfig_to_pll")
+        elif name == "reconfig_from_pll":
+            ports.append("    output wire [63:0] reconfig_from_pll")
+        elif name in ("refclk", "rst"):
+            ports.append("    input  wire " + name)
+        else:
+            ports.append("    output wire " + name)
+    reset = "rst" if "rst" in pll.ports else "1'b0"
+    count = len(pll.outputs)
+    table = ", ".join([f"{128 - 32 * len(settings)}'d0"] * (len(settings) < 4) +
+                      [f"32'd{setting.k}" for setting in reversed(settings)])
+    lines = ["// Generated by fes.mister-shell 1.2 build.py: the core's retuned PLL.",
+             "// Settings: " + "; ".join(f"{index} {setting.name} K={setting.k}"
+                                         for index, setting in enumerate(settings)),
+             f"module {CORE_PLL_MODULE} (", ",\n".join(ports), ");",
+             f"    wire [{len(settings) - 1}:0] pll_locked;", "    wire [1:0] select;", "    wire switched_locked;"]
+    for index in range(len(settings)):
+        outputs = ", ".join(f".outclk_{output.index}(s{index}[{output.index}])" for output in pll.outputs)
+        lines += [f"    wire [{count - 1}:0] s{index};",
+                  f"    {CORE_PLL_MODULE}_s{index} pll_s{index} (.refclk(refclk), .rst({reset}), {outputs}, "
+                  f".locked(pll_locked[{index}]));"]
+    lines += [f"    fes_mister_pll_switch #(.SETTINGS({len(settings)}), .K_TABLE({{{table}}})) switch (",
+              "        .clk(refclk), .reconfig_to_pll(reconfig_to_pll), .reconfig_from_pll(reconfig_from_pll),",
+              "        .pll_locked(pll_locked), .select(select), .locked(switched_locked));"]
+    for output in pll.outputs:
+        sources = [f"s{index if index < len(settings) else 0}[{output.index}]" for index in range(inputs)]
+        clocks = ", ".join(f".inclk{index}x({source})" for index, source in enumerate(sources))
+        select = "select[0]" if inputs == 2 else "select"
+        lines.append(f"    {CORE_PLL_MUX} switch_{output.index} ({clocks}, .clkselect({select}), "
+                     f".outclk(outclk_{output.index}));")
+    if "locked" in pll.ports:
+        lines.append("    assign locked = switched_locked;")
+    lines.append("endmodule")
+    return "\n".join(lines) + "\n"
 
 
 def prepare(spec, archive, output, revision=None, *, package_build_id=None, seed=1):
@@ -603,7 +699,7 @@ def build_port(port_tree, *, core_id, port, root, repository=None, revision=None
 
 
 def producer_main(argv, port_build):
-    parser = argparse.ArgumentParser(description="Build one MiSTer port for the DE25 (fes.mister-shell 1.1)")
+    parser = argparse.ArgumentParser(description="Build one MiSTer port for the DE25 (fes.mister-shell 1.2)")
     parser.add_argument("--quartus-root", default=os.environ.get("QUARTUS_ROOTDIR", ""))
     parser.add_argument("--license-file", type=Path)
     parser.add_argument("--vendor-archive", type=Path, default=os.environ.get("FES_DE25_VENDOR_ARCHIVE") or None)
@@ -626,7 +722,7 @@ def main(argv=None, *, port_build=None):
         return producer_main(argv, port_build)
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("action", choices=("check", "project", "generate", "build"),
-                        help="check: list every reason 1.1 refuses the port, and build nothing")
+                        help="check: list every reason 1.2 refuses the port, and build nothing")
     parser.add_argument("--port", type=Path, required=True,
                         help="the port's tree (upstream-shaped, its sys/ removed or ignored)")
     parser.add_argument("--core-id", default=None, help="mister.<name>")

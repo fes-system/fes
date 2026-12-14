@@ -1,0 +1,6 @@
+# The fixture retunes its PLL to K 2**31 after its first pass: 53.125 MHz.
+version = 1
+
+[[setting]]
+name = "fast"
+k = 2147483648

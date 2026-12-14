@@ -41,6 +41,66 @@ PLL_SETTINGS = """altera_pll #(
 \t) altera_pll_i ();
 """
 
+# NES_MiSTer's PLL (rtl/pll/pll_0002.v): fractional, N bypassed, M 8, C 5/10/20,
+# with the reconfiguration ports sys/pll_cfg drives.
+NTSC_K, PAL_K = 2537933971, 2201376898
+RETUNED_WRAPPER = """module pll (
+\tinput  wire        refclk,
+\tinput  wire        rst,
+\toutput wire        outclk_0,
+\toutput wire        outclk_1,
+\toutput wire        outclk_2,
+\toutput wire        locked,
+\tinput  wire [63:0] reconfig_to_pll,
+\toutput wire [63:0] reconfig_from_pll
+);
+endmodule
+"""
+RETUNED_SETTINGS = """altera_pll #(
+\t\t.fractional_vco_multiplier("true"),
+\t\t.reference_clock_frequency("50.0 MHz"),
+\t\t.pll_fractional_cout(32),
+\t\t.number_of_clocks(3),
+\t\t.output_clock_frequency0("85.909088 MHz"),
+\t\t.phase_shift0("0 ps"),
+\t\t.duty_cycle0(50),
+\t\t.output_clock_frequency1("42.954544 MHz"),
+\t\t.phase_shift1("0 ps"),
+\t\t.duty_cycle1(50),
+\t\t.output_clock_frequency2("21.477272 MHz"),
+\t\t.phase_shift2("0 ps"),
+\t\t.duty_cycle2(50),
+\t\t.m_cnt_hi_div(4),
+\t\t.m_cnt_lo_div(4),
+\t\t.n_cnt_hi_div(256),
+\t\t.n_cnt_lo_div(256),
+\t\t.m_cnt_bypass_en("false"),
+\t\t.n_cnt_bypass_en("true"),
+\t\t.c_cnt_hi_div0(3),
+\t\t.c_cnt_lo_div0(2),
+\t\t.c_cnt_bypass_en0("false"),
+\t\t.c_cnt_hi_div1(5),
+\t\t.c_cnt_lo_div1(5),
+\t\t.c_cnt_bypass_en1("false"),
+\t\t.c_cnt_hi_div2(10),
+\t\t.c_cnt_lo_div2(10),
+\t\t.c_cnt_bypass_en2("false"),
+\t\t.pll_fractional_division("2537933971")
+\t) altera_pll_i ();
+"""
+PAL_SETTINGS = 'version = 1\n\n[[setting]]\nname = "pal"\nk = 2201376898\n'
+
+
+def retuned(root, settings=PAL_SETTINGS):
+    """Give the tree NES's retuned PLL and, unless None, its fes/pll.toml."""
+    (root / "rtl/pll.v").write_text(RETUNED_WRAPPER)
+    (root / "rtl/pll/pll_0002.v").write_text(RETUNED_SETTINGS)
+    if settings is not None:
+        (root / "fes").mkdir(exist_ok=True)
+        (root / "fes/pll.toml").write_text(settings)
+    return root
+
+
 # Template_MiSTer's tie-offs of SDRAM (offered since 1.1) and DDRAM (held idle).
 TIE_OFFS = ("assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML, SDRAM_DQMH, "
             "SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;\n"
@@ -126,6 +186,77 @@ class PortSpecTest(unittest.TestCase):
         self.assertEqual(spec.pll_request["gui_output_clock_frequency0"], "21.477272")
         self.assertEqual(spec.pll_request["gui_phase_shift1"], "5820.0")
         self.assertEqual(spec.pll_request["gui_use_locked"], "true")
+
+    def test_a_retuned_pll_builds_an_iopll_per_setting_and_a_switch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = retuned(tree(directory))
+            self.assertEqual(build.check_port(root), [])
+            spec = build.port_spec(root, "mister.core")
+        self.assertEqual([(setting.name, setting.k) for setting in spec.pll_settings],
+                         [("start", NTSC_K), ("pal", PAL_K)])
+        self.assertEqual(spec.pll_request["start"]["gui_output_clock_frequency0"], "85.909088")
+        # PAL is the same counters with K 2201376898: the VCO, and every output, scale together.
+        self.assertEqual(spec.pll_request["pal"]["gui_output_clock_frequency0"], "85.12548")
+        self.assertEqual(spec.pll_request["pal"]["gui_output_clock_frequency2"], "21.28137")
+        self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_s0.ip", "fes_mister_core_pll_s1.ip",
+                                         "fes_mister_core_pll_mux.ip"))
+        self.assertIn("port-pll/fes/pll.toml", spec.EXTERNAL_SHA256)
+        files, _ = build.component_files(spec, shell_sources())
+        wrapper = files["port/sys/fes_mister_core_pll.v"].decode()
+        self.assertIn(f"K_TABLE({{64'd0, 32'd{PAL_K}, 32'd{NTSC_K}}})", wrapper)
+        for index in range(3):
+            self.assertIn(f"fes_mister_core_pll_mux switch_{index} (.inclk0x(s0[{index}]), .inclk1x(s1[{index}]), "
+                          f".clkselect(select[0]), .outclk(outclk_{index}));", wrapper)
+        self.assertIn("port/sys/pll_cfg.v", files)
+        self.assertIn("port/sys/fes_mister_pll_switch.v", files)
+        self.assertEqual(build.core_pll_mux_request(spec.pll_settings),
+                         {"NUM_CLOCKS": "2", "GLITCH_FREE_SWITCHOVER": "true"})
+
+    def test_a_pll_without_reconfig_ports_keeps_one_iopll_and_no_switch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            spec = build.port_spec(tree(directory), "mister.core")
+            files, _ = build.component_files(spec, shell_sources())
+        self.assertEqual(len(spec.pll_settings), 1)
+        self.assertNotIn("port/sys/pll_cfg.v", files)
+        self.assertNotIn("port/sys/fes_mister_core_pll.v", files)
+
+    def test_refuses_retuning_without_its_listed_settings(self):
+        bad = {
+            None: "must list each K",
+            "version = 1\n": "version 1 and",
+            'version = 1\n[[setting]]\nname = "pal"\nk = 2537933971\n': "repeats a name or a K",
+            'version = 1\n[[setting]]\nname = "pal"\nk = 4294967296\n': "32-bit",
+            'version = 1\n[[setting]]\nname = "Pal"\nk = 1\n': "each setting is",
+            "version = 1\n" + "".join(f'[[setting]]\nname = "s{index}"\nk = {index}\n' for index in range(4)):
+                "one to 3 settings",
+        }
+        for settings, message in bad.items():
+            with self.subTest(message), tempfile.TemporaryDirectory() as directory:
+                problems = build.check_port(retuned(tree(directory), settings))
+                self.assertTrue(any(message in problem for problem in problems), problems)
+
+    def test_refuses_settings_for_a_pll_it_does_not_retune(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            (root / "fes").mkdir()
+            (root / "fes/pll.toml").write_text(PAL_SETTINGS)
+            self.assertTrue(any("no reconfig ports" in problem for problem in build.check_port(root)))
+
+    def test_refuses_retuning_an_integer_pll_or_counters_that_disagree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = retuned(tree(directory))
+            (root / "rtl/pll/pll_0002.v").write_text(RETUNED_SETTINGS.replace('multiplier("true")',
+                                                                              'multiplier("false")'))
+            self.assertTrue(any("not a fractional PLL" in problem for problem in build.check_port(root)))
+            (root / "rtl/pll/pll_0002.v").write_text(RETUNED_SETTINGS.replace("c_cnt_lo_div0(2)", "c_cnt_lo_div0(3)"))
+            self.assertTrue(any("its counters give" in problem for problem in build.check_port(root)))
+
+    def test_refuses_half_the_reconfig_ports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = retuned(tree(directory))
+            (root / "rtl/pll.v").write_text(RETUNED_WRAPPER.replace(
+                ",\n\toutput wire [63:0] reconfig_from_pll", ""))
+            self.assertTrue(any("one of reconfig_to_pll" in problem for problem in build.check_port(root)))
 
     def test_refuses_a_port_sdc_that_needs_review(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -220,7 +351,7 @@ class PortSpecTest(unittest.TestCase):
         self.assertEqual([p.split(" (")[0] for p in problems],
                          ["Core.sv: the core uses DDRAM",
                           "the core drives SDRAM_* but forwards SDRAM_CLK without upstream's altddio_out; "
-                          "fes.mister-shell 1.1 times the pins against that cell"])
+                          "fes.mister-shell 1.2 times the pins against that cell"])
 
     def test_check_action_reports_problems_and_builds_nothing(self):
         import subprocess
@@ -231,7 +362,7 @@ class PortSpecTest(unittest.TestCase):
             (root / "Core.sdc").write_text("set_false_path -from *\n")
             refused = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        self.assertIn("fes.mister-shell 1.1 accepts", accepted.stdout)
+        self.assertIn("fes.mister-shell 1.2 accepts", accepted.stdout)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("Core.sdc:1: a port's own timing constraints", refused.stderr)
 
