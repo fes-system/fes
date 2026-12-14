@@ -715,7 +715,9 @@ module pcp5_boot16 (
     wire memory_stack=(group_push || group_pop) && mr[7:6]!=3;
     logic group_push_mem, group_pop_mem;
     wire near_ret=op==8'hc2 || op==8'hc3;
-    wire protected_relative=pm && (code32 || prefix) && (op==8'he8 || op==8'he9 || op==8'heb);
+    // A relative branch takes the staged path in protected mode, and with a
+    // 32-bit displacement in real-mode code.
+    wire staged_relative=(pm ? code32 || prefix : !code32 && prefix) && (op==8'he8 || op==8'he9 || op==8'heb);
     wire protected_leave=pm && op==8'hc9;
     wire protected_enter=pm && op==8'hc8 && bytes[28:24]==0;
     logic allocating_frame;
@@ -865,13 +867,13 @@ module pcp5_boot16 (
     endfunction
     // Real-mode code with an address-size override uses the staged 32-bit EA.
     wire checked_alu=memory_alu && (pm || address_prefix);
-    wire protected_stack_mem32=pm && code32 && ss_valid && ss_ar[14] && memory_stack;
-    wire protected_near=pm && near_branch;
+    wire checked_stack_mem=memory_stack && ((pm && code32 && ss_valid && ss_ar[14]) || address_prefix);
+    wire checked_near=near_branch && (pm || address_prefix);
     wire checked_divisor=divide && mr[7:6]!=3 && (pm || address_prefix);
     wire protected_far_immediate_call=pm && op==8'h9a;
     wire protected_far_return=pm && (op==8'hcb || op==8'hca);
     wire protected_far_operand=pm && far_mem;
-    wire protected_extend=pm && ext_move && addr_mr[7:6]!=3;
+    wire checked_extend=ext_move && addr_mr[7:6]!=3 && (pm || address_prefix);
     // Both protected code and MS-DOS in the HMA use the staged XCHG path.
     // In real mode its address-size override selects the 32-bit EA decoder.
     wire checked_xchg=memory_xchg && (pm || address_prefix);
@@ -880,11 +882,11 @@ module pcp5_boot16 (
     wire sequencer_x87=(!pm || !code32) && (op[7:3]==5'b11011 || op==8'h9b);
     wire sequencer_x87_memory=sequencer_x87 && op!=8'h9b && mr[7:6]!=3;
     logic [7:0] scalar_x87_opcode, scalar_x87_modrm;
-    // Its ring-0 IRET helper loads DS:ESI with LDS through 32-bit addressing.
-    // 0F-prefixed LSS/LFS/LGS keep 16-bit addressing only.
-    wire protected_pointer=pm && (op==8'hc4 || op==8'hc5 || ext_ptr);
-    wire pm_operand=protected_far_operand || protected_extend || checked_mov || checked_alu || checked_shift || checked_xchg || protected_pointer ||
-                    memory_bit || bit_scan || memory_setcc || sequencer_x87_memory || table_memory || protected_stack_mem32 || protected_near || checked_multiply || checked_divisor || memory_double || probe_operand || arpl_memory || checked_msw;
+    // LES, LDS, LSS, LFS and LGS check their pointer's segment in protected
+    // mode, and under an address-size prefix in real mode.
+    wire checked_pointer=(pm || address_prefix) && (op==8'hc4 || op==8'hc5 || ext_ptr);
+    wire pm_operand=protected_far_operand || checked_extend || checked_mov || checked_alu || checked_shift || checked_xchg || checked_pointer ||
+                    memory_bit || bit_scan || memory_setcc || sequencer_x87_memory || table_memory || checked_stack_mem || checked_near || checked_multiply || checked_divisor || memory_double || probe_operand || arpl_memory || checked_msw;
     wire ea32=(pm_operand || lea || invlpg) && (code32 ^ address_prefix);
     // Two-byte opcodes place ModR/M and any SIB/displacement one byte later.
     wire [63:0] operand_encoding=late_modrm ? bytes[71:8] : bytes[63:0];
@@ -1186,7 +1188,7 @@ module pcp5_boot16 (
                     reg_we=1; write_reg=reg_a; write_data=merge(data_a,rhs,1,addr_rm[2],0);
                 end
             end else if (memory_stack) begin
-                supported=protected_stack_mem32 || !code32; length=length+1+5'(modrm_extra);
+                supported=checked_stack_mem || !code32; length=length+1+5'(modrm_extra);
             end else if (memory_xchg) begin
                 supported=pm || !code32; byte_mode=!op[0]; length=length+1+5'(modrm_extra);
                 rhs=source(data_b,byte_mode,field[2],wide);
@@ -1200,7 +1202,7 @@ module pcp5_boot16 (
                 supported=pm || !code32;
                 length=length+(op[0] ? 0 : 2);
             end else if (pointer_load) begin
-                supported=(!code32 || protected_pointer) && addr_mr[7:6]!=3;
+                supported=(!code32 || checked_pointer) && addr_mr[7:6]!=3;
                 length=length+(ext_ptr ? 2 : 1)+5'(modrm_extra);
             end else if (stack_frame) begin
                 supported=protected_leave || protected_enter || (!code32 && !pm && (op[0] || bytes[28:24]==0));
@@ -1233,7 +1235,7 @@ module pcp5_boot16 (
                 supported=pm || !code32;
                 byte_mode=!string_op[0];
             end else if (near_branch) begin
-                supported=protected_near || (!code32 && !pm); length=length+1+5'(modrm_extra);
+                supported=checked_near || (!code32 && !pm); length=length+1+5'(modrm_extra);
             end else if (far_mem) begin
                 supported=protected_far_operand || (!code32 && !pm && (!wide || field==5));
                 length=length+1+5'(modrm_extra);
@@ -1372,7 +1374,7 @@ module pcp5_boot16 (
                 end
                 8'h60,8'h61: supported=pm || !code32;
                 8'hcd,8'hcf: begin
-                    supported=cr0[0] && !(vm && op==8'hcf) ? protected_irq_enable : !wide && !code32;
+                    supported=cr0[0] && !(vm && op==8'hcf) ? protected_irq_enable : (op==8'hcd || !wide) && !code32;
                     if (op==8'hcd) length=length+1;
                 end
                 // INT3, and INTO, which traps only with OF set.
@@ -1396,7 +1398,7 @@ module pcp5_boot16 (
                 8'hfa,8'hfb: begin supported=direct_io_privilege; flags[9]=op[0]; flag_we=1; end
                 8'hfc,8'hfd: begin flags[10]=op[0]; flag_we=1; end
                 8'hac,8'had: begin
-                    supported=pm || (!code32 && !address_prefix); byte_mode=!op[0];
+                    supported=pm || !code32; byte_mode=!op[0];
                 end
                 8'h9e: begin // SAHF
                     flag_we=1; flags=(eflags & ~32'hd5) | {24'd0,(data_a[15:8] & 8'hd5)};
@@ -1555,9 +1557,9 @@ module pcp5_boot16 (
                     end else supported=0;
                 end
                 8'he8,8'heb,8'he9: begin
-                    supported=protected_relative || (!wide && !code32);
+                    supported=staged_relative || (!wide && !code32);
                     length=length+(op==8'heb ? 5'd1 : wide ? 5'd4 : 5'd2);
-                    if (op==8'he8 && !protected_relative) begin
+                    if (op==8'he8 && !staged_relative) begin
                         write_reg=4; reg_we=1; mem_valid=1;
                         mem_write=1; stack_bus_offset=stack_offset(data_a-32'd2);
                         mem_addr=ss_base+stack_bus_offset;
@@ -2254,7 +2256,7 @@ module pcp5_boot16 (
                         saved<=data_a; mem_alu_operand<=data_b; mem_alu_dest<=bytes[18:16]; double_memory<=0;
                         funnel_right<=mr[3]; funnel_count<=mr[3] ? bytes[28:24] : 5'd0-bytes[28:24];
                         pending_ip<=n_ip; phase<=mr[0] ? DOUBLE_COUNT : DOUBLE_SHIFT;
-                    end else if (protected_relative) begin
+                    end else if (staged_relative) begin
                         // A faulting CALL may have written its return address, while ESP and EIP
                         // still identify the faulting instruction. NEAR_TRANSFER stages that write.
                         branch_call<=op==8'he8; pref32<=wide; target_ip<=n_ip;
