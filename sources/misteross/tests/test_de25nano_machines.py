@@ -84,13 +84,14 @@ def _child_subreaper():
     """Adopt orphaned grandchildren in the test process when supported by Linux prctl."""
     PR_SET_CHILD_SUBREAPER = 36
     prctl = None
-    try:
-        libc = ctypes.CDLL(None)
-        prctl = libc.prctl
-        if prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+    if sys.platform.startswith("linux"):
+        try:
+            libc = ctypes.CDLL(None)
+            candidate = libc.prctl
+            if candidate(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == 0:
+                prctl = candidate
+        except (OSError, AttributeError):
             prctl = None
-    except OSError:
-        prctl = None
     try:
         yield
     finally:
