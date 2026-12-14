@@ -160,6 +160,15 @@ SYSTEM_RTL = "fes_de25_dreamcast_system.sv"
 SYSTEM_SHA256 = "bb9df0eb7b71efaefe6cb52086ce5574a1795908fc15f78c09fa0b01002d6487"
 # The same wrapper when the HPS boot stager is the loader's only host.
 HPS_ONLY_SYSTEM_SHA256 = "2f6ed5438533204e3b18528f6515f0a5a37910443241026a416d261577ef7f98"
+MVC2_SYSTEM_SHA256 = "c05739819224248f5969411f09bea5872ef93fc945d4fadf08a1c8f38a015b49"
+MVC2_SOURCES = {
+    "boards/de25nano/dreamcast/build.py": "34de20ab09724c791fb9c3b7acadeeecaf1ffcc172f1b0c9b7b385ef3e8e0e0a",
+    "boards/de25nano/dreamcast/fes_dreamcast_gdrom.sv": "b79e18c8482d0ea79b9e0f52297fbf9a80cad26bfce843b1b9bc800929d9c3b5",
+    "boards/de25nano/dreamcast/fes_dreamcast_vram_axi.sv": "93bb7e496fc1eddd098d4520e02c2f636ada5a081624ef446e6bbfe78c17148b",
+    "cores/fes-common/rtl/sh4/fes_sh4.sv": "0b1d87cb10dc4764169962c984baa0a3349efd9652ab51e7c4ea2c889714ff51",
+    "cores/fes-common/rtl/sh4/fes_sh4_bram_system.sv": "9b5ac917ef4e3b7a22ed2520dd7eb4911d587a692a25fd362c3d2c226a2decab",
+    "cores/fes-common/rtl/sh4/fes_sh7091.sv": "c6d682c27a656b7e08103703dde54131bb295c0f82e05e973f247eddca8338ec"
+}
 SIDECAR_SOURCES = {"dreamcast/" + SYSTEM_RTL: SYSTEM_SHA256, "dreamcast/" + SAMPLER_RTL: SAMPLER_SHA256}
 OPT_INPUTS = {VIEWPORT: VIEWPORT_SHA256, **IP_INPUTS}
 COMPILED_SOURCES = {
@@ -228,6 +237,13 @@ def verify_stage(project, fields, receipt, *, hps_only_loader=False):
     if any(parameters.get(key) != value for key, value in expected.items()):
         raise ValueError("mismatched City Escape source record")
     source_hashes = board_source_hashes(sources, hps_only_loader=hps_only_loader)
+    # Private MVC2 diagnostic adds one four-bit AXI tap and its two connections.
+    if sources.get(BOARD + "build.py") == MVC2_SOURCES[BOARD + "build.py"]:
+        if (not hps_only_loader or parameters.get("minimal_scanout") is not True
+                or parameters.get("dreamcast_lean_telemetry") != "de25-gdrom-live-counters-v1"
+                or any(sources.get(path) != digest for path, digest in MVC2_SOURCES.items())):
+            raise ValueError("MVC2 requires the exact lean diagnostic sources")
+        source_hashes[SYSTEM_RTL] = MVC2_SYSTEM_SHA256
     for name, digest in source_hashes.items():
         if board["source_sha256"].get(name) != digest:
             raise ValueError("City Escape staged digest changed: " + name)
