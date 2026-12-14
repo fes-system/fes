@@ -1,11 +1,14 @@
 """Exercise the isolated DE25 PR proof software and real transition RTL."""
 import importlib.util
+import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 BOARD = Path(__file__).resolve().parents[1] / "boards/de25nano/link-proof"
 ROOT = BOARD.parents[2]
@@ -86,12 +89,35 @@ class LinkProofTests(unittest.TestCase):
             self.assertNotIn("VIRTUAL_PIN", base)
             self.assertIn("FES_DE25_PR_BUILD_ID", base)
 
+    def test_control_proof_socket_directory_handles_long_tmpdir(self):
+        spec = importlib.util.spec_from_file_location("de25_control_proof", BOARD / "control_proof.py")
+        proof = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(proof)
+        with tempfile.TemporaryDirectory() as root:
+            long_tmp = Path(root) / ("0" * 75)
+            long_tmp.mkdir(mode=0o700)
+            with patch.dict(os.environ, {"TMPDIR": str(long_tmp)}), patch.object(proof.tempfile, "tempdir", None):
+                with proof.socket_directory() as sock_dir:
+                    endpoint = Path(sock_dir) / "endpoint"
+                    self.assertLessEqual(len(str(endpoint)), proof.MAX_SOCKET_PATH)
+                    self.assertEqual(stat.S_IMODE(Path(sock_dir).stat().st_mode), 0o700)
+                self.assertFalse(Path(sock_dir).exists())
+            short_tmp = Path(root) / "s"
+            short_tmp.mkdir(mode=0o700)
+            with patch.dict(os.environ, {"TMPDIR": str(short_tmp)}), patch.object(proof.tempfile, "tempdir", None):
+                with proof.socket_directory() as sock_dir:
+                    expected_parent = short_tmp if len(str(short_tmp / f"{proof.SOCKET_DIR_PREFIX}01234567" / "endpoint")) <= proof.MAX_SOCKET_PATH else Path("/tmp")
+                    self.assertEqual(Path(sock_dir).parent, expected_parent)
+
     @unittest.skipUnless(shutil.which("verilator") and shutil.which("c++"), "requires Verilator and C++")
     def test_native_runtime_controls_actual_endpoint_rtl(self):
         with tempfile.TemporaryDirectory(prefix="de25-pr-control-") as directory:
+            long_tmp = Path(directory) / ("0" * 75)
+            long_tmp.mkdir(mode=0o700)
+            env = {**os.environ, "TMPDIR": str(long_tmp)}
             result = subprocess.run([sys.executable, str(BOARD / "control_proof.py"), "--native-only",
                                      "--allow-working-copy", "--output", str(Path(directory) / "proof")],
-                                    capture_output=True, text=True, timeout=240)
+                                    env=env, capture_output=True, text=True, timeout=240)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('"scenarios": 7', result.stdout)
 

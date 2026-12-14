@@ -33,8 +33,8 @@ module pc386_native_pcm (
     reg fill_bank, drain_bank, discard;
     reg [7:0] position;
     reg [31:0] source_seq, source_drops;
-    reg [63:0] first_tick [0:1];
-    reg [31:0] bank_seq [0:1], bank_drops [0:1];
+    reg [63:0] first_tick0, first_tick1;
+    reg [31:0] bank_seq0, bank_seq1, bank_drops0, bank_drops1;
     wire bank_free = published[fill_bank] == released[fill_bank];
 
     reg [47:0] pack;
@@ -58,9 +58,15 @@ module pc386_native_pcm (
             if (position == 0) begin
                 discard <= !bank_free;
                 if (bank_free) begin
-                    bank_seq[fill_bank] <= source_seq;
-                    bank_drops[fill_bank] <= source_drops;
-                    first_tick[fill_bank] <= system_clocks;
+                    if (fill_bank) begin
+                        bank_seq1 <= source_seq;
+                        bank_drops1 <= source_drops;
+                        first_tick1 <= system_clocks;
+                    end else begin
+                        bank_seq0 <= source_seq;
+                        bank_drops0 <= source_drops;
+                        first_tick0 <= system_clocks;
+                    end
                 end else source_drops <= source_drops + 32'd1;
             end
             if (position == 8'hff) begin
@@ -88,7 +94,9 @@ module pc386_native_pcm (
     reg [5:0] word_index, bit_index;
     reg [63:0] pcm_word, crc_shift;
     reg [31:0] crc;
-    wire [31:0] sequence_number = bank_seq[drain_bank];
+    wire [31:0] sequence_number = drain_bank ? bank_seq1 : bank_seq0;
+    wire [63:0] drain_first_tick = drain_bank ? first_tick1 : first_tick0;
+    wire [31:0] drain_drops = drain_bank ? bank_drops1 : bank_drops0;
     wire [5:0] slot = sequence_number[5:0] - 6'd1;
     wire [28:0] slot_word = BASE_WORD + {16'd0, slot, 7'd0};
     reg [28:0] address;
@@ -97,8 +105,8 @@ module pc386_native_pcm (
         address = slot_word;
         word = {MAGIC, 32'd0};
         case (state)
-            STAMP: begin address = slot_word + 29'd1; word = first_tick[drain_bank]; end
-            INFO: begin address = slot_word + 29'd2; word = {32'd48000, bank_drops[drain_bank]}; end
+            STAMP: begin address = slot_word + 29'd1; word = drain_first_tick; end
+            INFO: begin address = slot_word + 29'd2; word = {32'd48000, drain_drops}; end
             CHECKSUM: begin address = slot_word + 29'd3; word = {32'd0, ~crc}; end
             PCM: begin address = slot_word + 29'd8 + {23'd0, word_index}; word = pcm_word; end
             COMMIT: word = {MAGIC, sequence_number};

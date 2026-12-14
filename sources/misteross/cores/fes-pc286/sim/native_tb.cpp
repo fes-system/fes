@@ -216,6 +216,7 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
     }
     if (divide_faults) {
         std::array<unsigned, 256> expected{};
+        expected[0xd4] = 11;
         expected[0xf6] = 4939;
         expected[0xf7] = 5115;
         Require(dos == expected, "missing or extra divide-error captures");
@@ -2054,16 +2055,17 @@ void SignedMultiplyDivide(Vfes_286 &dut) {
 
 void DivideErrorEntry(Vfes_286 &dut) {
     struct Case {
-        uint8_t opcode, modrm;
+        uint8_t opcode, operand_byte;
         uint16_t ax, cx, dx, bx, flags, saved_flags;
         unsigned first_stack_clock;
         uint8_t prefix = 0;
     };
-    // Register cases from Harris F6.6 cases 5 and 84, F6.7 case 0,
-    // F7.6 case 1 and F7.7 case 8. Repeat the latter with an ES
-    // prefix. The final case is F7.7 case 5
-    // with an odd memory operand and an aligned exception stack.
+    // AAM uses D4 case 862. Register DIV and IDIV use F6.6 cases 5
+    // and 84, F6.7 case 0, F7.6 case 1 and F7.7 case 8. Repeat the
+    // latter with an ES prefix. The final case is F7.7 case 5 with an
+    // odd memory operand and an aligned exception stack.
     const Case cases[] = {
+        {0xd4, 0x00, 0xb09a, 0xf435, 0x987a, 0x31a5, 0x0c43, 0x0406, 25},
         {0xf6, 0xf7, 0xfff7, 0x42d3, 0xfefd, 0x857d, 0x0487, 0x0c83, 24},
         {0xf6, 0xf5, 0x4c3d, 0x00ea, 0xffff, 0x2ea5, 0x0016, 0x0006, 24},
         {0xf6, 0xf9, 0x950a, 0xffff, 0x1d81, 0x8d5c, 0x0c83, 0x0c17, 29},
@@ -2088,8 +2090,8 @@ void DivideErrorEntry(Vfes_286 &dut) {
         unsigned next_byte = code_address;
         if (test.prefix) mem.bytes[next_byte++] = test.prefix;
         mem.bytes[next_byte++] = test.opcode;
-        mem.bytes[next_byte++] = test.modrm;
-        if (test.modrm < 0xc0) mem.bytes[next_byte++] = 0xa5;
+        mem.bytes[next_byte++] = test.operand_byte;
+        if (test.opcode != 0xd4 && test.operand_byte < 0xc0) mem.bytes[next_byte++] = 0xa5;
         mem.bytes[next_byte++] = 0xf4;
         mem.bytes[next_byte] = 0xcc;
         BeginRegisters(dut, true, cs, ip, {test.ax,test.cx,test.dx,test.bx,sp,0,si,0x06c3},

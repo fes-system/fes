@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -202,17 +203,19 @@ class BuildFesColecoTests(unittest.TestCase):
             )
             commit = manifest.tools["nextpnr"].record["commit"]
             configuration_path = manifest.tools["nextpnr"].evidence / f".config-{commit}.txt"
-            configuration_path.chmod(0o644)
+            configuration_mode = stat.S_IMODE(configuration_path.stat().st_mode)
+            configuration_path.chmod(configuration_mode | 0o200)
             configuration_path.write_text("gpu-router=OFF; hip-architectures=unused\n", encoding="utf-8")
-            configuration_path.chmod(0o444)
+            configuration_path.chmod(configuration_mode)
             ready = toolchain_cache.ready_path(request, "nextpnr")
-            ready.chmod(0o644)
+            ready_mode = stat.S_IMODE(ready.stat().st_mode)
+            ready.chmod(ready_mode | 0o200)
             data = json.loads(ready.read_text(encoding="utf-8"))
             entry = data["files"][f"evidence/{configuration_path.name}"]
             entry["sha256"] = hashlib.sha256(configuration_path.read_bytes()).hexdigest()
             entry["size"] = configuration_path.stat().st_size
             ready.write_text(json.dumps(data, sort_keys=True) + "\n", encoding="utf-8")
-            ready.chmod(0o444)
+            ready.chmod(ready_mode)
 
             with patch.dict(
                 os.environ,

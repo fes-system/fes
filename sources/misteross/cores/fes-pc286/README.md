@@ -360,9 +360,10 @@ undefined. The offline sample
 includes decimal and other bases. A separate queued test round-trips
 all 256 inputs in 16 + 14 clocks, using the execution times in the
 [80286 reference manual, pp. B-16 and B-17](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=224).
-AAM with radix zero takes the divide-error path. The directed test
-checks the faulting IP, preserved operands and IRET. Exception timing
-is outside the replay.
+AAM with radix zero takes the divide-error path. The directed tests
+check the faulting IP, preserved operands, IRET and exception entry.
+In all 11 pinned D4 captures, the first stack write starts at T25,
+one clock after an unprefixed byte DIV with a register operand.
 
 #### Stack transfers and FLAGS
 
@@ -448,10 +449,11 @@ input values. The saved frame contains the faulting IP and the status
 flags the Harris part exposes on the failing divide. In unsigned
 high-part overflow, those flags come from the penultimate subtraction.
 
-The directed bench checks the bus slots and saved frame for seven byte
-and word faults, including an odd RAM operand and a register operand with
-an ES override. Strict replay matches 10,035 of 10,054 divide errors from
-the four pinned F6/F7 divide groups, including cases with a segment override.
+The directed bench checks the bus slots and saved frame for eight
+faults, including AAM with radix zero, DIV and IDIV with byte and word
+operands, an odd RAM operand and a register operand with an ES override.
+Strict replay matches 10,046 of 10,065 divide errors, including all 11
+AAM cases and the four pinned F6/F7 divide groups.
 The other 19 differ by one extra idle clock. The captured address and
 status pins identify the first difference in all 18 unprefixed cases.
 Replay still reports each differing row as a failure.
@@ -1608,8 +1610,10 @@ phase patterns for some OUT and LOOP cases. The native refill and dispatch
 rules are provisional and these other patterns are open. Explicit LOCK,
 general DMA arbitration, protection and remaining opcodes are also open.
 The first-party core reaches a FreeDOS prompt and plays from a private
-Ultima VI character save in AT simulation. The DE10 diagnostic still
-needs external I/O timing, packaging and board validation.
+Ultima VI character save in AT simulation. The package from
+[PR #321](https://github.com/fes-system/fes/pull/321#issuecomment-7680895460)
+passed two cold MS-DOS 6.22 boots, divide-error frames and file persistence
+on DE10 Kit A. External I/O timing remains open.
 
 FreeDOS checks compatibility. Instruction and bus timing need longer
 warm-prefetch and mixed-instruction captures. The lute comparison needs a
