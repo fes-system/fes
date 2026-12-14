@@ -232,6 +232,24 @@ class CompanionRelaunchTest(unittest.TestCase):
         self.assertFalse(de25.vga_line_visible(frame, "FESWFW BAD ", nonce))
 
 
+    def test_waits_for_dos_prompt_instead_of_a_black_boot_frame(self):
+        def frame_with(line):
+            canvas = Canvas(960, 540, BLACK)
+            font = de25.vga_glyphs()
+            for col, char in enumerate(line):
+                for dot in range(128):
+                    if font[char] & 1 << (127 - dot):
+                        x = int(120 + (col + (dot % 8 + 0.5) / 8) * 9)
+                        y = int((7 + (dot // 8 + 0.5) / 16) * 21.6)
+                        canvas.box(x, y, x, y, (170, 170, 170))
+            return canvas.frame()
+
+        self.assertFalse(de25.dos_prompt_visible(frame_with("")))
+        self.assertFalse(de25.dos_prompt_visible(frame_with("C:\\>C:\\DOS")))
+        self.assertTrue(de25.dos_prompt_visible(frame_with("C:\\>")))
+        self.assertTrue(de25.dos_prompt_visible(frame_with("C:\\>_")))
+
+
 class KitGoalTest(unittest.TestCase):
     def test_the_nonce_lines_are_plain_dos_text(self):
         nonce = kit.make_nonce()
