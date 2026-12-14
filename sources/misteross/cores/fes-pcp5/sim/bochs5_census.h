@@ -52,7 +52,7 @@ void flat32_census(Oracle &ref,Memory &bus) {
     auto skipped=[&](unsigned escape,unsigned op) {
         // 0F 38 and 0F 3A open opcode maps the Pentium does not have, and the
         // oracle's Pentium decoder does not survive them.
-        if (escape) return op==0 || op==1 || op==0x22 || op==0x23 || between(op,0x30,0x32) || op==0xb2 || op==0xaa ||
+        if (escape) return op==0 || op==1 || op==0x22 || op==0x23 || between(op,0x30,0x32) || op==0xaa ||
                            op==0x38 || op==0x3a;
         return op==0x0f || op==0x26 || op==0x2e || op==0x36 || op==0x3e || between(op,0x64,0x67) || op==0xf0 || op==0xf2 ||
                op==0xf3 || op==0x9a || op==0xea || op==0xc2 || op==0xc3 || op==0xca || op==0xcb || between(op,0xcc,0xcf) ||
@@ -266,11 +266,21 @@ void flat32_census(Oracle &ref,Memory &bus) {
         if (verbose) std::fprintf(stderr,"form %s\n",f.name.c_str());
         const auto a=on_oracle(f);
         if (a.kind==CensusOutcome::Lost) { ++uncovered; if (verbose) std::fprintf(stderr,"uncovered %s\n",f.name.c_str()); continue; }
-        const auto b=on_rtl(f);
-        const std::string line=f.name+": Pentium "+a.text()+", RTL "+b.text();
+        auto b=on_rtl(f);
+        // The RTL's CPUID names the features it has: the FPU and PSE.
+        if (f.escape && f.op==0xa2 && b.kind==CensusOutcome::End && b.gpr[REG_EDX]==9) b.gpr[REG_EDX]=a.gpr[REG_EDX];
+        // CENSUS_BYTES lists each form by its bytes instead of by its kind.
+        std::string label=f.name;
+        if (std::getenv("CENSUS_BYTES")) { label+=" ["; for (uint8_t byte:f.bytes) label+=hex(byte); label+="]"; }
+        const std::string line=label+": Pentium "+a.text()+", RTL "+b.text();
         if (b.kind==CensusOutcome::Stop) ++stops[line];
         else if (a.kind!=b.kind || a.detail!=b.detail) ++differs[line];
-        else if (a.kind==CensusOutcome::End && a.gpr!=b.gpr) ++registers[line];
+        else if (a.kind==CensusOutcome::End && a.gpr!=b.gpr) {
+            unsigned r=0;
+            while (a.gpr[r]==b.gpr[r]) ++r;
+            char text[64]; std::snprintf(text,sizeof text," register %u %08x, RTL %08x",r,a.gpr[r],b.gpr[r]);
+            ++registers[line+text];
+        }
         else if (a.kind==CensusOutcome::End && ((a.eflags^b.eflags)&~undefined(f))) {
             char text[64]; std::snprintf(text,sizeof text," EFLAGS %08x, RTL %08x",a.eflags,b.eflags);
             ++flags[line+text];

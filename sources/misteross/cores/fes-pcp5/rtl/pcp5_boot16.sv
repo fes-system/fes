@@ -95,14 +95,14 @@ package pcp5_scalar_decode;
         h.stack_frame = h.op==8'hc8 || h.op==8'hc9;
         // 00..3D encode the operation, direction and width in the opcode.
         h.alu_binary = h.op[7:6]==0 && !h.op[2];
-        h.alu_group = h.op==8'h80 || h.op==8'h81 || h.op==8'h83;
+        h.alu_group = h.op[7:2]==6'h20;   // 82 is 80
         h.group_incdec = h.op[7:1]==7'h7f && h.field[2:1]==0;
         group3 = h.op==8'hf6 || h.op==8'hf7;
         h.divide = group3 && h.field[2:1]==2'b11;
         h.imm_test = group3 && h.field[2:1]==0;
         h.unary_group = group3 && (h.field==2 || h.field==3);
         h.binary_test = h.op==8'h84 || h.op==8'h85;
-        h.cpuid = !pe && !code32 && h.op==8'h0f && h.mr==8'ha2;
+        h.cpuid = h.op==8'h0f && h.mr==8'ha2;
         h.bit_imm = h.mr==8'hba;
         h.memory_bit = h.op==8'h0f && h.after_mr[7:6]!=3 &&
                        ((pe && code32 && (h.mr & 8'he7)==8'ha3) || (h.bit_imm && h.after_mr[5]));
@@ -837,12 +837,13 @@ module pcp5_boot16 (
     logic [7:0] scalar_x87_opcode, scalar_x87_modrm;
     // Its ring-0 IRET helper loads DS:ESI with LDS through 32-bit addressing.
     // 0F-prefixed LSS/LFS/LGS keep 16-bit addressing only.
-    wire protected_pointer=pm && (op==8'hc4 || op==8'hc5);
+    wire protected_pointer=pm && (op==8'hc4 || op==8'hc5 || (code32 && ext_ptr));
     wire pm_operand=protected_far_operand || protected_extend || checked_mov || checked_alu || protected_shift || checked_xchg || protected_pointer ||
                     memory_bit || bit_scan || memory_setcc || real_x87_memory || table_memory || protected_stack_mem32 || protected_near || protected_multiply || protected_divisor;
     wire ea32=(pm_operand || lea) && (code32 ^ address_prefix);
     // Two-byte opcodes place ModR/M and any SIB/displacement one byte later.
-    wire [63:0] operand_encoding=memory_bit || imul_two || ext_move || bit_scan || setcc || table_memory ? bytes[71:8] : bytes[63:0];
+    wire [63:0] operand_encoding=memory_bit || imul_two || ext_move || bit_scan || ext_ptr || setcc || machine_status || table_memory ?
+                                 bytes[71:8] : bytes[63:0];
 `ifdef PCP5_HIGH_CLOCK
     wire [2:0] disp_len=packet_addr_shape.disp16_len;
     wire sib=ea32 && packet_addr_shape.sib32;
@@ -1258,7 +1259,7 @@ module pcp5_boot16 (
                 8'hd5: length=length+1; // AAD with its immediate radix.
                 8'hd7: ; // XLAT computes the table offset before the read.
                 8'h27,8'h2f: begin // DAA / DAS
-                    supported=!code32 && !pm; reg_we=1; flag_we=1;
+                    reg_we=1; flag_we=1;
                     // Both adjustments examine the original AL, AF and CF.
                     flags[4]=data_a[3:0]>9 || eflags[4];
                     if (flags[4]) write_data[7:0]=op[3] ? data_a[7:0]-8'h06 : data_a[7:0]+8'h06;
