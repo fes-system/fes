@@ -240,6 +240,7 @@ if {[get_collection_size $sdram_reference] == 1} {
         }
         set setting 0
         foreach clocks $core_settings {
+            if {[info exists ::env(FES_SDC_VARIANT)] && $::env(FES_SDC_VARIANT) eq "s0only" && $setting > 0} break
             set masters {}
             foreach_in_collection clock $clocks {
                 foreach_in_collection target [get_clock_info -targets $clock] {
@@ -278,6 +279,7 @@ if {[get_collection_size $sdram_reference] == 1} {
         set_output_delay -clock $clock -max 2.000 -add_delay $sdram_outputs
         set_output_delay -clock $clock -min -1.000 -add_delay $sdram_outputs
         if {$fes_variant eq "in0" && $clock ne [lindex $sdram_clocks 0]} continue
+        if {$fes_variant eq "noin"} continue
         set_input_delay -clock $clock -max 8.000 -add_delay $sdram_data
         set_input_delay -clock $clock -min 2.100 -add_delay $sdram_data
     }
