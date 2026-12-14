@@ -1,6 +1,9 @@
 # Diagnostic only (removed before the PR): what Quartus 26.3's STA makes of the
 # switched core clocks. Run from the built project with FES_EXP set.
 project_open golden_top
+if {[string match "ccpp_off*" $::env(FES_EXP)]} {
+    set_global_assignment -name TIMING_ANALYZER_DO_CCPP_REMOVAL OFF
+}
 create_timing_netlist
 read_sdc
 set exp $::env(FES_EXP)
@@ -19,7 +22,7 @@ if {$exp eq "list"} {
     exit
 }
 set data [get_ports {DRAM_DQ[*]}]
-if {$exp eq "in_s0"} {
+if {$exp eq "in_s0" || $exp eq "ccpp_off_in_s0"} {
     set_input_delay -clock DRAM_CLK_s0 -max 8.0 -add_delay $data
 } elseif {$exp eq "in_s0_minonly"} {
     set_input_delay -clock DRAM_CLK_s0 -min 2.1 -add_delay $data
@@ -34,3 +37,8 @@ update_timing_netlist
 say "updated"
 report_timing -from $data -setup -npaths 3 -detail full_path -file "$::env(FES_OUT)/$exp.rpt"
 say done
+if {[string match "ccpp_off*" $exp]} {
+    report_timing -to [get_ports {DRAM_ADDR[0]}] -setup -npaths 1 -detail full_path -file "$::env(FES_OUT)/$exp.out.rpt"
+    create_timing_summary -setup -file "$::env(FES_OUT)/$exp.setup.rpt"
+    create_timing_summary -hold -file "$::env(FES_OUT)/$exp.hold.rpt"
+}
