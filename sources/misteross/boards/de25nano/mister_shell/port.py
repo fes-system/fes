@@ -236,6 +236,6 @@ def pll_settings(tree: Path, pll: CorePll) -> tuple[PllSetting, ...]:
         result.append(PllSetting(entry["name"], entry["k"], tuple(
             PllOutput(output.index, round(output.frequency_mhz * scale, 6),
                       # A phase is VCO taps, so it scales with the period.
-                      round(output.phase_ps / scale), output.duty_cycle)
+                      float(round(output.phase_ps / scale)), output.duty_cycle)
             for output in pll.outputs)))
     return tuple(result)

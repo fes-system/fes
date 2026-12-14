@@ -198,6 +198,7 @@ class PortSpecTest(unittest.TestCase):
         # PAL is the same counters with K 2201376898: the VCO, and every output, scale together.
         self.assertEqual(spec.pll_request["pal"]["gui_output_clock_frequency0"], "85.12548")
         self.assertEqual(spec.pll_request["pal"]["gui_output_clock_frequency2"], "21.28137")
+        self.assertEqual(spec.pll_request["pal"]["gui_phase_shift0"], "0.0")
         self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_s0.ip", "fes_mister_core_pll_s1.ip",
                                          "fes_mister_core_pll_mux.ip"))
         self.assertIn("port-pll/fes/pll.toml", spec.EXTERNAL_SHA256)
