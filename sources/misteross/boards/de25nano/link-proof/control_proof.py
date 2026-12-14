@@ -24,6 +24,26 @@ from scripts.verilator_waivers import lint_config  # noqa: E402
 SCENARIOS = ("success", "program-failure", "wrong-persona", "ambiguous-write", "missing-response", "late-reset", "wrong-build")
 EXPECTED_COUNTS = {"success": (14, 3), "program-failure": (2, 0), "wrong-persona": (4, 1),
                    "ambiguous-write": (2, 0), "missing-response": (4, 1), "late-reset": (0, 0), "wrong-build": (0, 0)}
+# Leave headroom under Linux sun_path (108 bytes) and macOS/BSD (104 bytes).
+MAX_SOCKET_PATH = 100
+SOCKET_DIR_PREFIX = "fes-pr-control-"
+
+
+def socket_directory() -> tempfile.TemporaryDirectory[str]:
+    """Return a private temp directory short enough for the Unix endpoint socket."""
+    base = Path(tempfile.gettempdir())
+    if len(str(base / f"{SOCKET_DIR_PREFIX}01234567" / "endpoint")) > MAX_SOCKET_PATH:
+        base = Path("/tmp")
+    directory = tempfile.TemporaryDirectory(prefix=SOCKET_DIR_PREFIX, dir=str(base))
+    try:
+        os.chmod(directory.name, 0o700)
+        endpoint = Path(directory.name) / "endpoint"
+        if len(str(endpoint)) > MAX_SOCKET_PATH:
+            raise ValueError(f"Unix socket path is {len(str(endpoint))} bytes: {endpoint}")
+    except BaseException:
+        directory.cleanup()
+        raise
+    return directory
 
 
 def validate_result(value: dict, scenario: str) -> None:
@@ -147,7 +167,7 @@ def execute(args: argparse.Namespace) -> dict:
     results = []
     for architecture, client in clients.items():
         for scenario in SCENARIOS:
-            with tempfile.TemporaryDirectory(prefix="fes-pr-control-") as directory:
+            with socket_directory() as directory:
                 endpoint = Path(directory) / "endpoint"
                 with (logs / f"{architecture}-{scenario}-server.log").open("wb") as log:
                     server = subprocess.Popen([str(obj / "Vfes_link_sim"), str(endpoint),
