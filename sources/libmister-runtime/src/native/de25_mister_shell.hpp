@@ -44,9 +44,10 @@ public:
 	Error Identify(std::uint16_t declared_minor, std::uint64_t absolute_deadline_ms);
 	Error SetRun(bool run, std::uint64_t absolute_deadline_ms);
 	Error WaitVideoReady(std::uint64_t absolute_deadline_ms);
-	// The core's UART_TXD bytes the shell has received (1.2), oldest first:
-	// at most max_bytes, and whether the shell dropped any before them. An
-	// image older than 1.2 has no UART register and yields none.
+	// The core's UART_TXD bytes the shell has received (1.2), oldest first,
+	// at most max_bytes. overflow means a newer byte was dropped while the
+	// FIFO was full, so the loss is after the bytes the FIFO kept. An image
+	// older than 1.2 has no UART register and yields none.
 	Error ReadUart(std::size_t max_bytes, std::string* bytes, bool* overflow);
 private:
 	Error WriteGpo(std::uint32_t, std::uint64_t deadline);
@@ -113,6 +114,8 @@ private:
 	bool identified_ = false;
 	std::string config_;
 	std::string uart_line_;
+	// After a reported loss, drop bytes through the next newline.
+	bool uart_skip_ = false;
 };
 
 } } // namespace mister::native

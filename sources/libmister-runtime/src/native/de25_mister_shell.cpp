@@ -269,6 +269,7 @@ void De25MisterShellCoreDriver::BeginSession()
 	shell_seen_ = identified_ = false;
 	config_.clear();
 	uart_line_.clear();
+	uart_skip_ = false;
 	if (display_) display_->BeginSession();
 }
 
@@ -346,13 +347,23 @@ Error De25MisterShellCoreDriver::ServiceConsole(std::uint64_t, std::vector<Conso
 	std::string bytes;
 	bool overflow = false;
 	Error error = shell_.ReadUart(kUartStepBytes, &bytes, &overflow);
-	// The shell dropped bytes before these: what came before them ends here.
-	if (overflow) EndUartLine(true, lines);
+	// The FIFO keeps the oldest bytes and drops the newest, so a loss sits
+	// after the bytes just read. Finish those first, then cut the line they
+	// left open. Bytes until the next newline are the tail past the gap and
+	// must not join it. A loss with nothing open is not an empty line.
 	for (const char byte : bytes) {
+		if (uart_skip_) {
+			if (byte == '\n') uart_skip_ = false;
+			continue;
+		}
 		if (byte == '\r') continue;
 		if (byte == '\n') { EndUartLine(false, lines); continue; }
 		uart_line_.push_back(byte);
 		if (uart_line_.size() == kUartLineBytes) EndUartLine(false, lines);
+	}
+	if (overflow) {
+		if (!uart_line_.empty()) EndUartLine(true, lines);
+		uart_skip_ = true;
 	}
 	return error;
 }

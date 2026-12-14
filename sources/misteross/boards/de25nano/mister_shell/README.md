@@ -40,7 +40,8 @@ records why ports are forks behind one versioned shell. The contract is
   8N1 at upstream's default 115200 baud on the 100 MHz peripheral clock,
   through a two-register synchroniser, into a 256-byte FIFO. Reading the
   UART register takes the oldest byte (bit 31 VALID); bit 30 OVERFLOW says
-  bytes were dropped before it. A core that ties `UART_TXD` low sends
+  a newer byte was dropped while the FIFO was full, after the bytes it
+  still holds. The flag clears on that read. A core that ties `UART_TXD` low sends
   nothing: every frame it makes has a low stop bit and is dropped. The
   other UART pins stay idle.
 - **SDRAM (1.1).** The core's `SDRAM_*` drive the board's own SDRAM pins:
