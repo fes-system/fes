@@ -8,7 +8,7 @@ struct CensusOutcome {
     enum Kind { End, Fault, Stop, Lost } kind=Lost;
     unsigned detail=0;
     std::array<uint32_t,8> gpr{};
-    uint32_t eflags=0;
+    uint32_t eflags=0, where=0;
     std::string text() const {
         return kind==End ? "runs" : kind==Fault ? "#"+std::to_string(detail) :
                kind==Stop ? "stops("+std::to_string(detail)+")" : "lost";
@@ -257,7 +257,10 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         try {
             for (unsigned settled=0;;) {
                 m.tick(inputs);
-                if (m.cpu.stopped) { out.kind=CensusOutcome::Stop; out.detail=unsigned(m.cpu.stop_reason); return out; }
+                if (m.cpu.stopped) {
+                    out.kind=CensusOutcome::Stop; out.detail=unsigned(m.cpu.stop_reason); out.where=m.cpu.pc;
+                    return out;
+                }
                 CensusOutcome here;
                 if (landed(m.cpu.cs,m.cpu.pc,here)) {
                     if (++settled==40) {
@@ -283,6 +286,11 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
     {
         const Form nop{{0x90},"90"};
         const auto a=on_oracle(nop), b=on_rtl(nop);
+        if (a.kind!=CensusOutcome::End || b.kind!=CensusOutcome::End || a.gpr!=b.gpr || a.eflags!=b.eflags || memory_differs>=0) {
+            std::fprintf(stderr,"census prologue: Pentium %s EFLAGS %08x, RTL %s at %x EFLAGS %08x, memory differs at %lx\n",
+                         a.text().c_str(),a.eflags,b.text().c_str(),b.where,b.eflags,memory_differs);
+            for (unsigned r=0;r<8;++r) std::fprintf(stderr,"  register %u: %08x, RTL %08x\n",r,a.gpr[r],b.gpr[r]);
+        }
         check(a.kind==CensusOutcome::End && b.kind==CensusOutcome::End && a.gpr==b.gpr && a.eflags==b.eflags && memory_differs<0,
               "the census prologue does not run");
     }

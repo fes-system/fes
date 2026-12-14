@@ -855,14 +855,16 @@ module pcp5_boot16 (
     // Both protected code and MS-DOS in the HMA use the staged XCHG path.
     // In real mode its address-size override selects the 32-bit EA decoder.
     wire checked_xchg=memory_xchg && (pm || address_prefix);
-    wire real_x87=!pm && (op[7:3]==5'b11011 || op==8'h9b);
-    wire real_x87_memory=real_x87 && op!=8'h9b && mr[7:6]!=3;
+    // The pipes run the x87 for flat 32-bit code. The sequencer runs it for
+    // real mode, virtual 8086 tasks and 16-bit protected code.
+    wire sequencer_x87=(!pm || !code32) && (op[7:3]==5'b11011 || op==8'h9b);
+    wire sequencer_x87_memory=sequencer_x87 && op!=8'h9b && mr[7:6]!=3;
     logic [7:0] scalar_x87_opcode, scalar_x87_modrm;
     // Its ring-0 IRET helper loads DS:ESI with LDS through 32-bit addressing.
     // 0F-prefixed LSS/LFS/LGS keep 16-bit addressing only.
     wire protected_pointer=pm && (op==8'hc4 || op==8'hc5 || (code32 && ext_ptr));
     wire pm_operand=protected_far_operand || protected_extend || checked_mov || checked_alu || protected_shift || checked_xchg || protected_pointer ||
-                    memory_bit || bit_scan || memory_setcc || real_x87_memory || table_memory || protected_stack_mem32 || protected_near || protected_multiply || protected_divisor || memory_double || probe_operand;
+                    memory_bit || bit_scan || memory_setcc || sequencer_x87_memory || table_memory || protected_stack_mem32 || protected_near || protected_multiply || protected_divisor || memory_double || probe_operand;
     wire ea32=(pm_operand || lea) && (code32 ^ address_prefix);
     // Two-byte opcodes place ModR/M and any SIB/displacement one byte later.
     wire [63:0] operand_encoding=memory_bit || memory_double || descriptor_probe || imul_two || ext_move || bit_scan || ext_ptr || setcc || machine_status || table_memory ?
@@ -1121,10 +1123,10 @@ module pcp5_boot16 (
             logic short_cc_taken, short_relative, direct_near;
             logic [31:0] relative_delta;
             if (cpuid) length=length+1;
-            else if (real_x87) begin
+            else if (sequencer_x87) begin
                 if (op!=8'h9b) length=length+1+5'(modrm_extra);
                 // The shared unit's environment format is protected-mode only.
-                supported=!(real_x87_memory && op==8'hd9 && (field inside {3'd4,3'd6}));
+                supported=!(sequencer_x87_memory && op==8'hd9 && (field inside {3'd4,3'd6}));
             end else if (table_memory) length=length+2+5'(modrm_extra);
             else if (memory_bit) length=length+2+5'(modrm_extra)+5'(bit_imm);
             else if (descriptor_probe) length=length+2+(probe_operand ? 5'(modrm_extra) : 5'd0);
@@ -1925,9 +1927,9 @@ module pcp5_boot16 (
         if (phase==FAR_PTR_CS && !mem_checked && mem_alu_disp==16'hffff) range_error=1;
         if (!stack_addr32 && ((phase==PUSH_STACK && !(pm && code32)) || (!pm && phase==NEAR_TRANSFER && branch_call)) &&
             push_wraps) range_error=1;
-        if (phase==RUN && has_seg && !table_memory && !real_x87 && !xlat && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !bit_scan && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bit && !memory_double && !descriptor_probe && !memory_xchg && !memory_shift && !machine_status) supported=0;
-        if (phase==RUN && has_seg && !table_memory && !real_x87 && !xlat && seg_id[2] && !staged_mov && !checked_alu && !(memory_alu && !pm) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !bit_scan && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bit && !memory_double && !descriptor_probe && !memory_xchg && !memory_shift && !machine_status) supported=0;
-        if (phase==RUN && address_prefix && !real_x87 && !cpuid && !aad && !xlat && !bit_register && !register_setcc && !pm_operand && !lea && !addr_movs && !lods && !all_stack && !loop_branch && op!=8'h90) supported=0;
+        if (phase==RUN && has_seg && !table_memory && !sequencer_x87 && !xlat && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !bit_scan && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bit && !memory_double && !descriptor_probe && !memory_xchg && !memory_shift && !machine_status) supported=0;
+        if (phase==RUN && has_seg && !table_memory && !sequencer_x87 && !xlat && seg_id[2] && !staged_mov && !checked_alu && !(memory_alu && !pm) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !bit_scan && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bit && !memory_double && !descriptor_probe && !memory_xchg && !memory_shift && !machine_status) supported=0;
+        if (phase==RUN && address_prefix && !sequencer_x87 && !cpuid && !aad && !xlat && !bit_register && !register_setcc && !pm_operand && !lea && !addr_movs && !lods && !all_stack && !loop_branch && op!=8'h90) supported=0;
         if ((phase==LODS_READ || phase==MOVS_READ || phase==MOVS_WRITE || phase==STRING_READ_DST || phase==INS_PORT) &&
             (checked_string ? !segment_permits :
              string_addr32 ? string_past_limit :
@@ -2167,7 +2169,7 @@ module pcp5_boot16 (
                     sti_shadow<=op==8'hfb && !eflags[9];
                     io_granted<=0;
                     hardware_interrupt<=0; processor_exception<=0; page_exception<=0; desc_write_gpr<=0;
-                    if (real_x87) begin
+                    if (sequencer_x87) begin
                         scalar_x87_opcode<=op;
                         scalar_x87_modrm<=mr;
                     end
@@ -2248,9 +2250,9 @@ module pcp5_boot16 (
                         saved<=op==8'hca ? {16'd0,bytes[23:8]} : 0;
                     end else if (near_branch && mr[7:6]==3) begin
                         target_ip<=source(data_a,0,0,wide); pending_ip<=n_ip; phase<=NEAR_TRANSFER;
-                    end else if (real_x87 && !real_x87_memory) begin
+                    end else if (sequencer_x87 && !sequencer_x87_memory) begin
                         pending_ip<=n_ip; phase<=X87_EXEC;
-                    end else if (table_memory || real_x87_memory || memory_alu || far_mem || near_branch || staged_mov || lods || xlat || string_transfer || divide || lea || multiply_memory || memory_bit || memory_xchg || memory_shift || msw_memory || memory_stack || pointer_load || ((ext_move || bit_scan || setcc) && addr_mr[7:6]!=3) ||
+                    end else if (table_memory || sequencer_x87_memory || memory_alu || far_mem || near_branch || staged_mov || lods || xlat || string_transfer || divide || lea || multiply_memory || memory_bit || memory_xchg || memory_shift || msw_memory || memory_stack || pointer_load || ((ext_move || bit_scan || setcc) && addr_mr[7:6]!=3) ||
                                  (memory_double && (mr[0] || memory_bit_imm!=0)) || probe_operand) begin
                         address_only<=lea; read_far_pointer<=far_mem; read_near_pointer<=near_branch; read_multiply<=multiply_memory; memory_extend<=ext_move || bit_scan;
                         scan_operand<=bit_scan; scan_reverse<=mr[0]; setcc_store<=memory_setcc;
@@ -2296,7 +2298,7 @@ module pcp5_boot16 (
                         endcase
                         pending_ip<=n_ip;
                         group_push_mem<=memory_stack && group_push; group_pop_mem<=memory_stack && group_pop;
-                        if (real_x87_memory) phase<=X87_EA;
+                        if (sequencer_x87_memory) phase<=X87_EA;
                         else if (xlat) begin first_ea_offset<=xlat_offset; phase<=XLAT_EA; end
                         // An immediate selects a bit within the addressed operand.
                         else if (memory_bit && !bit_imm) phase<=BIT_DISPLACEMENT;
