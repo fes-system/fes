@@ -94,6 +94,9 @@ I486_SUITE_SOURCES = (
     "cores/fes-common/sim/i386/i486-expected-stops-486sx.txt",
 )
 CPU_PARAMETERS = {"I486": 1}
+# pc386_system's STATUS_RING: the HPS status ring (pc386_status). A debugging
+# aid, off by default; set 1 for a build scripts/pc386_cpu_status.py can read.
+STATUS_RING = 0
 
 
 def _oracle_sources(root: Path) -> dict:
@@ -317,7 +320,7 @@ def machine_program(netlist: Path, sources: str | None = None, x87: dict[str, in
     pc386_system's X87_PRESENT for a diagnostic fit; the DE10 seal passes none, so
     its machine keeps the RTL's 0."""
     parameters = {**guest_rates(), "NATIVE_CAPTURE": 1, **CPU_PARAMETERS, "VBE": 1,
-                  "L2_INDEX_BITS": 12, "L2_WAYS": 2}
+                  "L2_INDEX_BITS": 12, "L2_WAYS": 2, "STATUS_RING": STATUS_RING}
     if x87:
         if set(x87) - {"X87_PRESENT"} or set(x87.values()) - {0, 1}:
             raise board.BuildError(f"the x87 setting is X87_PRESENT, 0 or 1: {x87!r}")

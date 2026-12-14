@@ -85,6 +85,9 @@ public:
  Error CheckOwnerAbi(std::uint64_t deadline);
  Error Bind(const std::array<std::uint32_t,4>&,std::uint64_t deadline,
             MenuDisplay* session_control=nullptr);
+ // A MiSTer port's session display is driven through its shell's own
+ // registers, not the core's GP mailbox.
+ void SetMisterShellEndpoint(MenuDisplay& display) {mister_shell_endpoint_=&display;}
  Error BindSession(const CoreDescriptor&,std::uint64_t deadline) override;
  Error Activate(bool clear,bool blitter) override;
  bool FrameMapping() const override {return true;}
@@ -128,6 +131,7 @@ private:
  std::array<std::uint32_t,4> expected_{};
  // Session GP control owns visibility; the kernel remains the sole publisher.
  MenuDisplay* session_endpoint_=nullptr;
+ MenuDisplay* mister_shell_endpoint_=nullptr;
  MenuDisplay* session_control_=nullptr;
  bool session_quiesced_=false;
  std::uint32_t sequence_base_=0;

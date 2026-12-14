@@ -918,8 +918,8 @@ private:
         bool busy = s & 1, own = s & 2, aux = s & 12, verify = s & 16;
 #else
         const auto *root = top.rootp;
-        bool busy = root->pc386_system__DOT__status_ring__DOT__busy;
-        bool own = root->pc386_system__DOT__status_ring__DOT__own;
+        bool busy = root->pc386_system__DOT__ring__DOT__status_ring__DOT__busy;
+        bool own = root->pc386_system__DOT__ring__DOT__status_ring__DOT__own;
         bool aux = root->pc386_system__DOT__disk_aux_read || root->pc386_system__DOT__disk_aux_write;
         bool verify = root->pc386_system__DOT__verifying;
 #endif

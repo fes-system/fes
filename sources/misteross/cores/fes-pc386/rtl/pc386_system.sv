@@ -11,8 +11,8 @@
 //           ROM (pc386_rom) in front of it
 //   port 1  VRAM
 //   port 2  plane, presenter, capture; pc386_disk: the ATA image at window
-//           offset 0x08000000 and its CRC pass; pc386_status: the status
-//           ring at window offset 0x01000000; pc386_fdc: the floppy images
+//           offset 0x08000000 and its CRC pass; pc386_status (STATUS_RING):
+//           the status ring at window offset 0x01000000; pc386_fdc: the floppy images
 //           at window offsets 0x01800000 (A:) and 0x01C00000 (B:)
 //
 // The mailbox (fes_computer_mailbox_core) answers identity, execution, mouse
@@ -42,6 +42,10 @@
 // from the sealed frequency.
 module pc386_system #(
     parameter bit NATIVE_CAPTURE = 0,
+    // 1 puts the status ring (pc386_status) on port 2 for the HPS to read.
+    // Off by default: it is a debugging aid, not guest-visible, and costs
+    // fabric. The status words below stay either way.
+    parameter bit STATUS_RING = 0,
     parameter integer ISA_N = 1, ISA_D = 12,
     parameter integer PIT_N = 21, PIT_D = 880,
     parameter integer RTC_N = 256, RTC_D = 781250,
@@ -81,7 +85,7 @@ module pc386_system #(
     // Mixer output at 48 kHz
     output wire signed [15:0] sample,
     // What the system does, for system_tb, and in the status ring
-    // (pc386_status) for the HPS.
+    // (pc386_status, when STATUS_RING) for the HPS.
     //   0  flags [7:0] (halted, stopped, A20M, INTR, running, governor held D
     //      since the machine's reset), last POST code
     //      [15:8], CPU resets [23:16], instructions retired [63:32]
@@ -318,7 +322,10 @@ module pc386_system #(
     wire [63:0] disk_wdata, disk_rdata;
     wire frame_start, frame_done, start_latched;
     wire [15:0] frame_count;
-    wire [63:0] system_clocks;
+    // The clock count from configuration, never reset: the capture
+    // timestamps' time base, and the status ring's stamp.
+    reg [63:0] system_clocks = 64'd0;
+    always @(posedge clk) system_clocks <= system_clocks + 64'd1;
     wire [1:0] frame_buffer;
     wire [9:0] frame_width, frame_height;
     wire [31:0] scanout_underflows, capture_drops, present_underflows, plane_underflows, frames_shown;
@@ -718,15 +725,26 @@ module pc386_system #(
         assign disk_master_waitrequest = disk_aux_waitrequest;
         assign disk_master_readdatavalid = disk_aux_readdatavalid;
     end endgenerate
-    pc386_status status_ring (
-        .clk(clk), .reset(p2_reset), .clocks(system_clocks), .status(status),
-        .s_address(disk_aux_address), .s_burstcount(disk_aux_burstcount), .s_read(disk_aux_read),
-        .s_write(disk_aux_write), .s_writedata(disk_aux_writedata), .s_byteenable(disk_aux_byteenable),
-        .s_waitrequest(disk_aux_waitrequest), .s_readdatavalid(disk_aux_readdatavalid),
-        .m_address(aux_address), .m_burstcount(aux_burstcount), .m_read(aux_read), .m_write(aux_write),
-        .m_writedata(aux_writedata), .m_byteenable(aux_byteenable), .m_waitrequest(aux_waitrequest),
-        .m_readdatavalid(aux_readdatavalid)
-    );
+    generate if (STATUS_RING) begin : ring
+        pc386_status status_ring (
+            .clk(clk), .reset(p2_reset), .clocks(system_clocks), .status(status),
+            .s_address(disk_aux_address), .s_burstcount(disk_aux_burstcount), .s_read(disk_aux_read),
+            .s_write(disk_aux_write), .s_writedata(disk_aux_writedata), .s_byteenable(disk_aux_byteenable),
+            .s_waitrequest(disk_aux_waitrequest), .s_readdatavalid(disk_aux_readdatavalid),
+            .m_address(aux_address), .m_burstcount(aux_burstcount), .m_read(aux_read), .m_write(aux_write),
+            .m_writedata(aux_writedata), .m_byteenable(aux_byteenable), .m_waitrequest(aux_waitrequest),
+            .m_readdatavalid(aux_readdatavalid)
+        );
+    end else begin : no_ring
+        assign aux_address = disk_aux_address;
+        assign aux_burstcount = disk_aux_burstcount;
+        assign aux_read = disk_aux_read;
+        assign aux_write = disk_aux_write;
+        assign aux_writedata = disk_aux_writedata;
+        assign aux_byteenable = disk_aux_byteenable;
+        assign disk_aux_waitrequest = aux_waitrequest;
+        assign disk_aux_readdatavalid = aux_readdatavalid;
+    end endgenerate
 
     wire unused = ^{fdc_fenced, dma_ack_tc, mouse_dx[15:8], mouse_dy[15:8], start_latched, frame_start, frame_done, presenter_video, debug_port, opl2_sample,
                     dsp_dac, frame_count, frame_buffer, frame_width, frame_height,

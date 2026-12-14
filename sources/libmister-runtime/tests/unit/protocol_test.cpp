@@ -1169,6 +1169,50 @@ void TestStaticPackageInspectionSerialization()
 	assert(mister::daemon::EncodeResponse(2, true, Status{}, "fixture", &inspection).find("static_expansion") == std::string::npos);
 }
 
+void TestSourceProvenanceSerialization()
+{
+	mister::CorePackageInspection inspection;
+	inspection.package_id = std::string(64, 'a');
+	inspection.descriptor = FixtureDescriptor();
+	const auto plain = mister::daemon::EncodeResponse(2, true, Status{}, "fixture", &inspection);
+	assert(plain.find("\"source\"") == std::string::npos);
+	auto& d = inspection.descriptor;
+	d.has_source = true;
+	d.source = {"GPL-2.0-or-later", "https://example.invalid/port", std::string(40, '3'), "", "", "Source: port\nCopyright"};
+	auto response = mister::daemon::EncodeResponse(2, true, Status{}, "fixture", &inspection);
+	mister::daemon::json::Value parsed; std::string message;
+	assert(mister::daemon::json::ParseResponse(response, &parsed, &message));
+	assert(response.find("\"toolchain\":\"" + d.build.toolchain + "\"},\"source\":{\"license\":\"GPL-2.0-or-later\","
+		"\"repository\":\"https://example.invalid/port\",\"revision\":\"" + std::string(40, '3') +
+		"\",\"notice\":\"Source: port\\nCopyright\"}}") != std::string::npos);
+	d.source.upstream_repository = "https://example.invalid/upstream";
+	d.source.upstream_revision = std::string(40, '4');
+	response = mister::daemon::EncodeResponse(2, true, Status{}, "fixture", &inspection);
+	assert(mister::daemon::json::ParseResponse(response, &parsed, &message));
+	assert(response.find("\"upstream_repository\":\"https://example.invalid/upstream\",\"upstream_revision\":\"" +
+		std::string(40, '4') + "\",\"notice\"") != std::string::npos);
+	// The largest admitted notice (16 KiB once escaped) on both the running
+	// package and an inspected one still fits one response.
+	d.source.license = std::string(512, 'L');
+	d.source.notice = std::string(8u * 1024u, '\\');
+	Status running;
+	running.state = State::running_development;
+	running.execution = Execution::development;
+	running.core = "fes.pong";
+	running.generation = 1;
+	running.active_package.package_id = std::string(64, 'b');
+	running.active_package.descriptor = d;
+	running.active_package.observed.abi = {"fes.simple-game", 1, 0};
+	running.active_package.observed.build_id = "0123456789abcdef0123456789abcdef";
+	response = mister::daemon::EncodeResponse(2, true, running, "fixture", &inspection);
+	assert(response.size() <= 65536u);
+	assert(mister::daemon::json::ParseResponse(response, &parsed, &message));
+	assert(response.find("io_failed") == std::string::npos);
+	const std::string echoed = "\"notice\":\"" + std::string(16u * 1024u, '\\') + "\"}";
+	const auto first = response.find(echoed);
+	assert(first != std::string::npos && response.find(echoed, first + 1) != std::string::npos);
+}
+
 void TestMouseRelativeRequests()
 {
 	Request r;
@@ -2020,6 +2064,7 @@ int main(int argc, char** argv)
 	TestFormat3InspectionSerialization();
 	TestStaticCompositionProtocol();
 	TestStaticPackageInspectionSerialization();
+	TestSourceProvenanceSerialization();
 	TestROMLoadProtocol();
 	TestFirmwareUploadLoadProtocol();
 	TestPcxtInitialLoadProtocol();

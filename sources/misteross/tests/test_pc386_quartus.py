@@ -84,6 +84,10 @@ class SourcesTest(unittest.TestCase):
         self.assertRegex(program, r"-chparam VBE 1[ ;]")
         self.assertRegex(program, r"-chparam L2_INDEX_BITS 12[ ;]")
         self.assertRegex(program, r"-chparam L2_WAYS 2[ ;]")
+        # The status ring is a debugging build option, off unless STATUS_RING is set.
+        self.assertRegex(program, r"-chparam STATUS_RING 0[ ;]")
+        with mock.patch.object(quartus, "STATUS_RING", 1):
+            self.assertRegex(quartus.machine_program(Path("out/pc386_system.v")), r"-chparam STATUS_RING 1[ ;]")
         for name, value in quartus.guest_rates().items():
             self.assertRegex(program, rf"-chparam {name} {value}[ ;]")
         self.assertIn(f"hierarchy -top {quartus.MACHINE_TOP} ", program)
