@@ -3,7 +3,7 @@
 package pcp5_scalar_decode;
     typedef struct packed {
         logic lock_prefix, has_seg, prefix, address_prefix, rep_prefix, post_seg, post_size, post_address,
-            addr_movs, scas, cmps, stos, string_io, string_transfer, far_mem, near_branch, ext_seg_stack,
+            scas, cmps, stos, string_io, string_transfer, far_mem, near_branch, ext_seg_stack,
             seg_stack, xchg_acc, xchg, group_push, group_pop, register_stack, stack_frame, alu_binary,
             alu_group, group_incdec, divide, imm_test, unary_group, binary_test, cpuid, memory_bit,
             bit_imm, bit_register, bit_scan, memory_alu, double_shift, memory_double, descriptor_probe, imul_two, setcc, ext_ptr, ext_move,
@@ -72,13 +72,11 @@ package pcp5_scalar_decode;
         h.post_address = (q0 && h.mr==8'h67) || (q1 && h.after_mr==8'h67) || (q2 && h.bytes[31:24]==8'h67);
         h.post_count = q2 ? 3 : q1 ? 2 : {1'b0,q0};
         h.string_op = !h.rep_prefix ? h.op : q2 ? h.bytes[39:32] : q1 ? h.bytes[31:24] : q0 ? h.after_mr : h.mr;
-        h.addr_movs = (h.address_prefix || h.post_address) && h.string_op[7:1]==7'h52 && !code32;
         h.scas = h.string_op[7:1]==7'h57;
         h.cmps = h.string_op[7:1]==7'h53;
         h.stos = h.string_op[7:1]==7'h55;
         h.string_io = h.string_op[7:2]==6'h1b;
         h.string_transfer = (h.string_op[7:1]==7'h52 || h.scas || h.cmps || h.stos || h.string_io) &&
-                         (!(h.address_prefix || h.post_address) || h.addr_movs) &&
                          !(h.rep_prefix && ((h.has_seg && h.post_seg) || (h.prefix && h.post_size) || (h.address_prefix && h.post_address)));
         h.post_segment = q2 && seg_prefix(h.bytes[31:24]) ? h.bytes[31:24] : q1 && seg_prefix(h.after_mr) ? h.after_mr : h.mr;
         h.rm = h.mr[2:0];
@@ -618,7 +616,7 @@ module pcp5_boot16 (
     wire lock_prefix = run_header.lock_prefix, has_seg = run_header.has_seg, prefix = run_header.prefix,
         address_prefix = run_header.address_prefix, rep_prefix = run_header.rep_prefix,
         post_seg = run_header.post_seg, post_size = run_header.post_size,
-        post_address = run_header.post_address, addr_movs = run_header.addr_movs, scas = run_header.scas,
+        post_address = run_header.post_address, scas = run_header.scas,
         cmps = run_header.cmps, stos = run_header.stos, string_io = run_header.string_io,
         string_transfer = run_header.string_transfer, far_mem = run_header.far_mem,
         near_branch = run_header.near_branch, ext_seg_stack = run_header.ext_seg_stack,
@@ -663,11 +661,9 @@ module pcp5_boot16 (
     wire prefixed_d9 = prefix_count == 1 && prefix && op == 8'hd9;
     wire prefixed_cw = prefixed_d9 && mr[7:6] != 3 && (mr[5:3] inside {3'd5,3'd7});
     typedef enum logic [2:0] {STR_MOVS, STR_SCAS, STR_INS, STR_OUTS, STR_STOS, STR_CMPS} string_kind_t;
-    wire protected_stos=op==8'hf3 && !has_seg &&
-                        (mr==8'hab || (!prefix && mr==8'h66 && after_mr==8'hab));
-    wire protected_string32=pm && code32 && !address_prefix && !post_address &&
-                           (stos || scas || cmps || string_op[7:1]==7'h52 || string_io);
-    wire full_index_string=addr_movs || protected_string32;
+    // A string indexes and counts at the address size, whatever the mode.
+    wire string_address32=code32 ^ (address_prefix || post_address);
+    wire string_count_zero=string_address32 ? data_a==0 : data_a[15:0]==0;
     wire string_kind_t decoded_string=cmps ? STR_CMPS : stos ? STR_STOS : scas ? STR_SCAS : !string_io ? STR_MOVS :
                                          string_op[1] ? STR_OUTS : STR_INS;
     string_kind_t active_string;
@@ -938,7 +934,7 @@ module pcp5_boot16 (
                               ea32 ? (!no_base32 && (ea_base_reg==4 || ea_base_reg==5) ? 3'd2 : 3'd3) :
                                      {1'b0,mem_alu_default_seg};
     wire [2:0] staged_segment=string_transfer ? string_segment : (lods || xlat) && !has_seg ? 3'd3 : selected_segment;
-    wire checked_string=pm && (phase==LODS_READ || (string_addr32 && (phase==MOVS_READ || string_destination)));
+    wire checked_string=pm && (phase==LODS_READ || phase==MOVS_READ || string_destination);
     logic seg_valid;
     logic [15:0] access_ar;
     logic [31:0] access_limit;
@@ -1197,7 +1193,7 @@ module pcp5_boot16 (
                 mem_wdata={16'd0,selector_value(stack_segment)}; reg_we=!pm || !pop_segment; write_reg=4;
                 wanted_segment=stack_segment; wanted_selector=mem_rdata[15:0]; load_segment=pop_segment;
             end else if (string_transfer) begin
-                supported=protected_string32 || (!code32 && (!pm || protected_stos || addr_movs));
+                supported=pm || !code32;
                 byte_mode=!string_op[0];
             end else if (near_branch) begin
                 supported=protected_near || (!code32 && !pm); length=length+1+5'(modrm_extra);
@@ -1929,7 +1925,7 @@ module pcp5_boot16 (
             push_wraps) range_error=1;
         if (phase==RUN && has_seg && !table_memory && !sequencer_x87 && !xlat && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !bit_scan && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bit && !memory_double && !descriptor_probe && !memory_xchg && !memory_shift && !machine_status) supported=0;
         if (phase==RUN && has_seg && !table_memory && !sequencer_x87 && !xlat && seg_id[2] && !staged_mov && !checked_alu && !(memory_alu && !pm) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !bit_scan && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bit && !memory_double && !descriptor_probe && !memory_xchg && !memory_shift && !machine_status) supported=0;
-        if (phase==RUN && address_prefix && !sequencer_x87 && !cpuid && !aad && !xlat && !bit_register && !register_setcc && !pm_operand && !lea && !addr_movs && !lods && !all_stack && !loop_branch && op!=8'h90) supported=0;
+        if (phase==RUN && address_prefix && !sequencer_x87 && !cpuid && !aad && !xlat && !bit_register && !register_setcc && !pm_operand && !lea && !string_transfer && !lods && !all_stack && !loop_branch && op!=8'h90) supported=0;
         if ((phase==LODS_READ || phase==MOVS_READ || phase==MOVS_WRITE || phase==STRING_READ_DST || phase==INS_PORT) &&
             (checked_string ? !segment_permits :
              string_addr32 ? string_past_limit :
@@ -2015,10 +2011,10 @@ module pcp5_boot16 (
             (phase==RUN && (bit_register || register_setcc || (ext_move && addr_mr[7:6]==3))))) begin
             flag_we=1; flags[16]=0;
         end
-        if (pm && eflags[16] && string_addr32 && (phase==MOVS_WRITE || phase==STRING_COMPARE)) begin
+        if (pm && eflags[16] && (phase==MOVS_WRITE || phase==STRING_COMPARE)) begin
             flag_we=1; flags[16]=0;
         end
-        if (phase==RUN && pm && full_index_string && rep_prefix && data_a==0) begin flag_we=1; flags[16]=0; end
+        if (phase==RUN && pm && string_transfer && rep_prefix && string_count_zero) begin flag_we=1; flags[16]=0; end
         scalar_gpr_we=complete && reg_we;
         // A repeated string comparison restores entry flags on a synchronous operand fault.
         // RF covers one instruction, and a monitor returns to its task with
@@ -2125,7 +2121,7 @@ module pcp5_boot16 (
         end else if (valid && range_error && protected_irq_enable && phase==RUN && code32 && loop_taken) begin
             enter_exception(ip,8'd13,32'd0,4'd0);
         end else if (valid && range_error && (phase==XLAT_READ || table_access || (first_ea_access && (bit_memory_active || scan_operand || setcc_store)) ||
-                                              (string_addr32 && (phase==MOVS_READ || string_destination)))) begin
+                                              ((string_addr32 || pm) && (phase==MOVS_READ || string_destination)))) begin
             // Restart the faulting instruction at its first prefix.
             // Completed REP elements stay committed.
             if (cr0[0]) begin
@@ -2258,7 +2254,7 @@ module pcp5_boot16 (
                         scan_operand<=bit_scan; scan_reverse<=mr[0]; setcc_store<=memory_setcc;
                         table_pending<=table_memory;
                         if (table_memory) begin load_idt_pending<=after_mr[3]; pref32<=wide; end
-                        string_addr32<=lods ? code32 ^ address_prefix : full_index_string;
+                        string_addr32<=lods ? code32 ^ address_prefix : string_address32;
                         bit_memory_active<=memory_bit; bit_lock<=memory_bit_write && lock_prefix;
                         double_memory<=memory_double; double_by_cl<=mr[0];
                         probe_memory<=descriptor_probe; probe_limit<=mr[0];
@@ -2315,7 +2311,7 @@ module pcp5_boot16 (
                             end else phase<=DIV_EA;
                         end else if (string_transfer) begin
                             string_repeated<=rep_prefix; active_string<=decoded_string; repeat_equal<=op==8'hf3;
-                            if (rep_prefix && (full_index_string ? data_a==0 : data_a[15:0]==0)) begin ip<=n_ip; retired<=1; end
+                            if (rep_prefix && string_count_zero) begin ip<=n_ip; retired<=1; end
                             else phase<=first_string_phase(decoded_string);
                         end else phase<=lods ? LODS_READ : ALU_EA;
                     end else if (multiply) begin
