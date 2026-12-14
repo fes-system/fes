@@ -202,3 +202,24 @@ set_false_path -hold -from $i2s_launch -to $i2s_data
 set i2s_lock [get_registers {fes_machine_pll|machine_pll|tennm_ph2_iopll~pll_ctrl_reg}]
 if {[get_collection_size $i2s_lock] != 1} {error "DE25 C64 I2S lock gate changed"}
 set_false_path -from $i2s_lock -to $i2s_data
+
+# The SDRAM clock pin is the inverted machine clock: the chips sample half a
+# machine period after the fabric launches a command.
+set machine_clock_source [get_pins {fes_machine_pll|machine_pll|tennm_ph2_iopll|out_clk[0]}]
+if {[get_collection_size $machine_clock_source] != 1} {error "DE25 C64 machine clock source changed"}
+create_generated_clock -name DRAM_CLK -source $machine_clock_source -invert [get_ports {DRAM_CLK}]
+# ISSI IS42/45VM16320G data sheet Rev. 0A, Table 11, taking the worst of the
+# -5, -6 and -75 grades: command, address and data-in setup 2.0 ns and hold
+# 1.0 ns; at CAS latency 2, access time tAC <= 8 ns and data-out hold
+# tOH >= 2.1 ns. No board trace delay is documented, so the pin budget assumes
+# zero external flight time for the clock and for every signal.
+set sdram_outputs [get_ports {DRAM_ADDR[*] DRAM_BA[*] DRAM_CS_n[*] DRAM_CKE DRAM_RAS_n DRAM_CAS_n DRAM_WE_n
+    DRAM_LDQM DRAM_UDQM DRAM_DQ[*]}]
+set sdram_data [get_ports {DRAM_DQ[*]}]
+if {[get_collection_size $sdram_outputs] != 39 || [get_collection_size $sdram_data] != 16} {
+    error "DE25 C64 SDRAM pins changed"
+}
+set_output_delay -clock DRAM_CLK -max 2.000 $sdram_outputs
+set_output_delay -clock DRAM_CLK -min -1.000 $sdram_outputs
+set_input_delay -clock DRAM_CLK -max 8.000 $sdram_data
+set_input_delay -clock DRAM_CLK -min 2.100 $sdram_data
