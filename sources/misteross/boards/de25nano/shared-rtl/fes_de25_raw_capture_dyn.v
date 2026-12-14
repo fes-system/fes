@@ -55,6 +55,8 @@ module fes_de25_raw_capture_dyn #(
     reg [31:0] seq = 32'd1;
     reg        frame_open = 1'b0;
     reg        frame_valid = 1'b0;
+    reg        eof_valid = 1'b0;
+    reg        slot_dirty = 1'b0;
     reg        sof_pending = 1'b0;
     reg        eof_pending = 1'b0;
     reg        beacon_pending = 1'b0;
@@ -150,6 +152,8 @@ module fes_de25_raw_capture_dyn #(
             seq <= 32'd1;
             frame_open <= 1'b0;
             frame_valid <= 1'b0;
+            eof_valid <= 1'b0;
+            slot_dirty <= 1'b0;
             sof_pending <= 1'b0;
             eof_pending <= 1'b0;
             beacon_pending <= 1'b0;
@@ -199,10 +203,12 @@ module fes_de25_raw_capture_dyn #(
                         frame_stamp <= clocks;
                     end else begin
                         frame_valid <= 1'b0;
+                        sof_pending <= 1'b0;
                     end
                 end else if (line_y < active_height && line_beat < active_beats) begin
                     if (bank_in_use) begin
                         frame_valid <= 1'b0;
+                        sof_pending <= 1'b0;
                     end
                 end
             end
@@ -216,12 +222,14 @@ module fes_de25_raw_capture_dyn #(
                     q_wr <= ~q_wr;
                 end else begin
                     frame_valid <= 1'b0;
+                    sof_pending <= 1'b0;
                 end
             end
 
             if (frame_done && frame_open) begin
                 frame_open <= 1'b0;
                 eof_pending <= 1'b1;
+                eof_valid <= frame_valid;
             end
 
             case (state)
@@ -257,7 +265,7 @@ module fes_de25_raw_capture_dyn #(
                     avm_write <= 1'b0;
                     if (eof_pending && !line_q_valid[q_rd]) begin
                         eof_pending <= 1'b0;
-                        if (frame_valid) begin
+                        if (eof_valid) begin
                             write_kind <= 2'd1;
                             avm_write <= 1'b1;
                             avm_burstcount <= 8'd1;
@@ -265,16 +273,31 @@ module fes_de25_raw_capture_dyn #(
                             avm_byteenable <= 16'hFFFF;
                             avm_writedata <= {1'b1, 1'b1, active_height, active_width, active_height, seq, 32'd0, FVI1_MAGIC};
                             state <= ST_WRITE_ONE;
+                        end else if (slot_dirty) begin
+                            // Aborted frame already touched active_base: clear published
+                            // progress/format headers and retire slot + seq cleanly.
+                            write_kind <= 2'd1;
+                            avm_write <= 1'b1;
+                            avm_burstcount <= 8'd1;
+                            avm_address <= active_base + 28'h0001FFFD;
+                            avm_byteenable <= 16'hFFFF;
+                            avm_writedata <= 128'd0;
+                            state <= ST_WRITE_ONE;
+                        end else begin
+                            seq <= (seq == 32'hFFFFFFFF) ? 32'd1 : (seq + 32'd1);
                         end
                     end else if (sof_pending) begin
                         sof_pending <= 1'b0;
-                        sof_step <= 2'd0;
-                        avm_write <= 1'b1;
-                        avm_burstcount <= 8'd1;
-                        avm_address <= active_base + 28'h0001FFFC;
-                        avm_byteenable <= 16'hFFFF;
-                        avm_writedata <= 128'd0;
-                        state <= ST_SOF_WRITE;
+                        if (frame_valid) begin
+                            slot_dirty <= 1'b1;
+                            sof_step <= 2'd0;
+                            avm_write <= 1'b1;
+                            avm_burstcount <= 8'd1;
+                            avm_address <= active_base + 28'h0001FFFC;
+                            avm_byteenable <= 16'hFFFF;
+                            avm_writedata <= 128'd0;
+                            state <= ST_SOF_WRITE;
+                        end
                     end else if (beacon_pending) begin
                         beacon_pending <= 1'b0;
                         write_kind <= 2'd3;
@@ -370,7 +393,7 @@ module fes_de25_raw_capture_dyn #(
                             avm_write <= 1'b0;
                             line_q_valid[q_rd] <= 1'b0;
                             q_rd <= ~q_rd;
-                            if (active_y[3:0] == 4'hF || active_y == (active_height - 10'd1)) begin
+                            if (frame_valid && (active_y[3:0] == 4'hF || active_y == (active_height - 10'd1))) begin
                                 write_kind <= 2'd0;
                                 avm_write <= 1'b1;
                                 avm_burstcount <= 8'd1;
@@ -403,12 +426,19 @@ module fes_de25_raw_capture_dyn #(
                             write_kind <= 2'd2;
                             avm_write <= 1'b1;
                             avm_burstcount <= 8'd1;
-                            avm_address <= active_base + 28'h0001FFFC;
-                            avm_byteenable <= 16'hFFFF;
-                            avm_writedata <= {frame_stamp, 6'd0, active_height, 6'd0, active_width, seq};
+                            if (eof_valid) begin
+                                avm_address <= active_base + 28'h0001FFFC;
+                                avm_byteenable <= 16'hFFFF;
+                                avm_writedata <= {frame_stamp, 6'd0, active_height, 6'd0, active_width, seq};
+                            end else begin
+                                avm_address <= active_base + 28'h0001FFFE;
+                                avm_byteenable <= 16'hFF00;
+                                avm_writedata <= 128'd0;
+                            end
                         end else begin
                             avm_write <= 1'b0;
                             if (write_kind == 2'd2) begin
+                                slot_dirty <= 1'b0;
                                 slot <= (slot == 2'd2) ? 2'd0 : (slot + 2'd1);
                                 seq <= (seq == 32'hFFFFFFFF) ? 32'd1 : (seq + 32'd1);
                             end

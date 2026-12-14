@@ -163,7 +163,8 @@ struct TestHarness {
         cycles++;
     }
 
-    void drive_line(unsigned y, unsigned width, unsigned beats, unsigned meta, std::uint8_t seed) {
+    void drive_line(unsigned y, unsigned width, unsigned beats, unsigned meta, std::uint8_t seed,
+                    bool stall_ddr = false) {
         dut.frame_width = width;
         dut.frame_height = (meta >> 2) == 0 ? 200u : ((meta >> 2) == 2 ? 348u : 350u);
         dut.frame_beats = beats;
@@ -181,11 +182,11 @@ struct TestHarness {
                 }
                 dut.line_data[w] = word;
             }
-            step();
+            step(stall_ddr);
         }
         dut.line_we = 0;
         for (int c = 0; c < 64; ++c) {
-            step((c % 7) == 0);
+            step(stall_ddr || ((c % 7) == 0));
         }
     }
 
@@ -260,7 +261,37 @@ int main(int argc, char** argv) {
     equal(tb.read8(2, 347u * kStrideBytes + 719u), (9u + 347u + 719u) & 0xFu, "Hercules bottom-right pixel");
     equal(tb.read32(0, kTrailerOffset + 36), kRastMagic, "slot 0 RAST beacon preserved");
 
-    std::cout << "raw-capture-dyn PASS: " << tb.total_bursts << " bursts across 3 mode-switched frames in "
+    // Frame 4 (slot 0, seq=4): CGA 640x200 aborted mid-frame by sustained DDR
+    // backpressure so bank_in_use fires after SOF + stripe progress have been published.
+    tb.dut.frame_width = 640u;
+    tb.dut.frame_height = 200u;
+    tb.dut.frame_beats = 40u;
+    tb.dut.frame_meta = 0x0u;
+    for (unsigned y = 0; y < 24u; ++y) {
+        tb.drive_line(y, 640u, 40u, 0x0u, 11u, y >= 18u);
+    }
+    tb.dut.frame_done = 1;
+    tb.step();
+    tb.dut.frame_done = 0;
+    for (int c = 0; c < 200; ++c) tb.step();
+    require(tb.dut.window_idle == 1, "window should settle idle after aborted CGA frame");
+    equal(tb.read32(0, kTrailerOffset + 0), 0u, "aborted slot 0 seq cleared");
+    equal(tb.read32(0, kTrailerOffset + 24), 0u, "aborted slot 0 progress token invalidated");
+    equal(tb.read32(0, kTrailerOffset + 28), 0u, "aborted slot 0 progress hi invalidated");
+    equal(tb.read32(0, kTrailerOffset + 40), 0u, "aborted slot 0 fmt token invalidated");
+    equal(tb.read32(0, kTrailerOffset + 44), 0u, "aborted slot 0 fmt magic invalidated");
+    equal(tb.read32(0, kTrailerOffset + 36), kRastMagic, "slot 0 RAST beacon preserved across abort");
+
+    // Frame 5 (slot 1, seq=5): same-mode retry must receive a fresh slot and progress token.
+    tb.send_frame(640u, 200u, 40u, 0x0u, 13u);
+    require(tb.dut.window_idle == 1, "window should settle idle after CGA retry");
+    equal(tb.read32(1, kTrailerOffset + 0), 5u, "retry CGA seq advances past aborted seq 4");
+    equal(tb.read32(1, kTrailerOffset + 4), (200u << 16) | 640u, "retry CGA dims");
+    equal(tb.read32(1, kTrailerOffset + 24), 5u, "retry CGA progress token");
+    equal(tb.read32(1, kTrailerOffset + 40), 5u, "retry CGA fmt token");
+    equal(tb.read8(1, 199u * kStrideBytes + 639u), (13u + 199u + 639u) & 0xFu, "retry CGA pixel");
+
+    std::cout << "raw-capture-dyn PASS: " << tb.total_bursts << " bursts across 5 mode-switched/abort-retry frames in "
               << tb.cycles << " cycles\n";
     return 0;
 }
