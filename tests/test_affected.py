@@ -1432,7 +1432,8 @@ class PullRequestNarrowingTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(graph(['sources/misteross/' + path])['cores'], ['clock', 'de25-clktest'])
         for path in ('cores/fes-common/rtl/clock/fes_dps_frac_stepper.v',
-                     'cores/fes-common/rtl/clock/fes_dps_native_phy.v'):
+                     'cores/fes-common/rtl/clock/fes_dps_native_phy.v',
+                     'cores/fes-common/rtl/clock/fes_pll_reconfig_hvio.v'):
             with self.subTest(path=path):
                 self.assertEqual(graph(['sources/misteross/' + path])['cores'], ['clock'])
         self.assertEqual(graph(['sources/misteross/boards/de25nano/clktest/build.py'])['cores'],

@@ -33,6 +33,9 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 BOARD = "sources/misteross/boards/de25nano/"
 SHELL = BOARD + "mister_shell/"
+COMMON = "sources/misteross/cores/fes-common/"
+CLOCK = COMMON + "rtl/clock/"
+CLOCK_RTL = ("fes_clock_cascade_ctrl.v", "fes_hvio_cdiv_mod.v", "fes_dps_hvio_avl.v", "fes_pll_reconfig_hvio.v")
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
@@ -72,8 +75,10 @@ LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_
                "sys/hps_io.sv", "sys/emu_ports.vh", "sys/altddio_out.v", "port.py", "build.py")
 # The shell's reviewed signoff findings (../scanout/machine_findings.py) are in
 # its closure, so the record pins the table the package gate reads.
-SOURCES = {SHELL + name for name in (*LOCAL_FILES, "signoff_bases.py")}
-# Files the shell writes into the project for the core's PLL; the board's QSF names them.
+SOURCES = {SHELL + name for name in (*LOCAL_FILES, "signoff_bases.py")} | {
+    CLOCK + name for name in (*CLOCK_RTL, "pll_calc.py")
+}
+# Default IP file written for a single-IOPLL port; cascade/hvio-cdiv set per-spec IP_FILES.
 IP_FILES = ("fes_mister_core_pll.ip",)
 # The device the IOPLL is generated for (the board's machine PLL is the same part).
 DEVICE_PART = "A5EB013BB23BE4SCS"
@@ -96,7 +101,10 @@ BUILD_DATE = "000000"
 # instantiates `pll` names it instead: the only change the shell makes to a
 # port's own source.
 CORE_PLL_MODULE = "fes_mister_core_pll"
+CORE_PLL_CFG_MODULE = "fes_mister_core_pll_cfg"
+RECONFIG_PROFILES_FILE = "fes/pll_reconfig_profiles.json"
 PLL_INSTANCE = re.compile(rb"(?m)^([ \t]*)pll(\s+\w+\s*\()")
+PLL_CFG_INSTANCE = re.compile(rb"(?m)^([ \t]*)pll_cfg(\s+(?:#\s*\((?:[^()]|\([^()]*\))*\)\s*)?\w+\s*\()")
 
 
 def load(path, name):
@@ -109,6 +117,7 @@ def load(path, name):
 
 board = load(HERE.parent / "machine/board.py", "de25_mister_shell_machine_board")
 port = load(HERE / "port.py", "de25_mister_shell_port")
+pll_calc = load(HERE.parents[2] / "cores/fes-common/rtl/clock/pll_calc.py", "de25_mister_shell_pll_calc")
 sha = board.sha
 
 
@@ -127,7 +136,7 @@ def _port_files(tree):
         if not path.is_file() or path.is_symlink() or parts[0] in ("sys", "releases") or parts[0].startswith("."):
             continue
         name = relative.as_posix()
-        if name == "rtl/pll.v" or name.startswith("rtl/pll/"):
+        if name == "rtl/pll.v" or name.startswith("rtl/pll/") or name == "rtl/pll_cfg.v" or name.startswith("rtl/pll_cfg/"):
             continue
         suffix = path.suffix.lower()
         if name in listed:
@@ -156,6 +165,25 @@ def rename_pll_instance(files):
         raise PortSpecError("fes.mister-shell 1.1 needs exactly one instance of module pll; found " +
                             str(len(renamed)) + (" in " + ", ".join(renamed) if renamed else ""))
     return result, renamed[0]
+
+
+def rename_pll_cfg_instance(files, *, expected=None):
+    """Rewrite `pll_cfg` instances to the generated HVIO reconfiguration bridge when present."""
+    renamed, result = [], {}
+    for name, (kind, data) in files.items():
+        if kind in ("VERILOG", "SYSTEM_VERILOG", "VERILOG_INCLUDE"):
+            data, count = PLL_CFG_INSTANCE.subn(rb"\1" + CORE_PLL_CFG_MODULE.encode() + rb"\2", data)
+            renamed += [name] * count
+        elif kind == "VHDL" and re.search(rb"(?im)^\s*\w+\s*:\s*(entity\s+\w+\.)?pll_cfg\b", data):
+            raise PortSpecError(name + ": fes.mister-shell 1.1 renames a Verilog pll_cfg instance only")
+        result[name] = (kind, data)
+    if expected is True and len(renamed) != 1:
+        raise PortSpecError("fes.mister-shell 1.1 needs one pll_cfg instance when pll exposes reconfig ports; found " +
+                            str(len(renamed)) + (" in " + ", ".join(renamed) if renamed else ""))
+    if expected is False and renamed:
+        raise PortSpecError("pll_cfg instance found in " + ", ".join(renamed) +
+                            " without reconfig_to_pll/reconfig_from_pll on module pll")
+    return result, (renamed[0] if renamed else None)
 
 
 # The emu outputs of the memories the shell holds idle (fes_de25_mister_shell.v).
@@ -297,9 +325,34 @@ def _constraint_problems(tree):
             if not SDC_ALLOWED.match(line)]
 
 
-def _inspect(tree):
+def load_reconfig_profiles(tree, path=None):
+    """Load Cyclone V K -> target Hz profiles from fes/pll_reconfig_profiles.json or explicit path."""
+    source = Path(path) if path is not None else (Path(tree) / RECONFIG_PROFILES_FILE)
+    if path is not None:
+        if not source.is_file():
+            raise PortSpecError("missing reconfig profiles file: " + str(source))
+    elif not source.is_file():
+        return None
+    try:
+        raw = json.loads(source.read_text())
+    except (OSError, ValueError) as error:
+        raise PortSpecError(f"invalid reconfig profiles JSON in {source}: {error}") from error
+    entries = raw.get("profiles") if isinstance(raw, dict) else raw
+    if not isinstance(entries, list):
+        raise PortSpecError(f"reconfig profiles in {source} must be a list or {{\"profiles\": [...]}}")
+    for idx, entry in enumerate(entries):
+        if not isinstance(entry, dict) or "k" not in entry or "targets_hz" not in entry:
+            raise PortSpecError(f"reconfig profile #{idx} in {source} must define 'k' and 'targets_hz'")
+        if not isinstance(entry["k"], int) or isinstance(entry["k"], bool):
+            raise PortSpecError(f"reconfig profile #{idx} in {source} has non-integer k")
+        if not isinstance(entry["targets_hz"], list) or not entry["targets_hz"]:
+            raise PortSpecError(f"reconfig profile #{idx} in {source} must list 1..7 targets_hz")
+    return entries
+
+
+def _inspect(tree, *, reconfig_profiles=None):
     """The port's staged files, its PLL and every problem fes.mister-shell 1.1 finds in it."""
-    problems, files, pll = [], None, None
+    problems, files, pll, profiles = [], None, None, reconfig_profiles
     try:
         files = _port_files(tree)
     except (port.PortError, PortSpecError) as error:
@@ -316,9 +369,17 @@ def _inspect(tree):
         problems += _constraint_problems(tree)
     except port.PortError as error:
         problems.append(str(error))
+    if profiles is None:
+        try:
+            profiles = load_reconfig_profiles(tree)
+        except PortSpecError as error:
+            problems.append(str(error))
     try:
         pll = port.core_pll(tree)
         pll_request(pll)
+        if pll.has_reconfig and profiles is not None or (pll.has_reconfig and not any(
+                "reconfig profiles" in p for p in problems)):
+            pll_plan(pll, mode="hvio-reconfig", reconfig_profiles=profiles)
     except (port.PortError, PortSpecError) as error:
         problems.append(str(error))
     if files is not None:
@@ -326,20 +387,21 @@ def _inspect(tree):
             problems.append("the shell writes build_id.v and sys/; a port carries neither")
         try:
             files, _ = rename_pll_instance(files)
+            files, _ = rename_pll_cfg_instance(files, expected=pll.has_reconfig if pll is not None else None)
         except PortSpecError as error:
             problems.append(str(error))
     return files, pll, problems
 
 
-def check_port(tree):
+def check_port(tree, *, reconfig_profiles=None):
     """Every reason fes.mister-shell 1.1 would refuse the port at tree; empty when it accepts it.
 
     The port farm's --check-only and a fork's CI call this, so the rules live here alone."""
-    return _inspect(Path(tree).resolve())[2]
+    return _inspect(Path(tree).resolve(), reconfig_profiles=reconfig_profiles)[2]
 
 
 def pll_request(pll):
-    """The IOPLL parameters that stand in for the core's altera_pll."""
+    """The single-IOPLL parameters that stand in for the core's altera_pll."""
     if abs(pll.reference_mhz - 50.0) > 1e-9:
         raise PortSpecError("the core's PLL reference is not CLK_50M (50 MHz)")
     parameters = {"gui_reference_clock_frequency": "50.0", "gui_use_coreclk": "true",
@@ -354,11 +416,369 @@ def pll_request(pll):
     return parameters
 
 
+def _cv_cnt_bits(val):
+    """Encode an integer counter >=1 into Cyclone V altera_pll_reconfig 18-bit {odd, bypass, high, low}."""
+    val = int(val)
+    if val <= 1:
+        return (1 << 16) | (1 << 8) | 1
+    high = (val + 1) // 2
+    low = val // 2
+    odd = val & 1
+    return (odd << 17) | (high << 8) | low
+
+
+def _encode_hvio_profile(entry, *, expected_outputs=None, ref_hz=50_000_000.0):
+    """Solve integer Agilex 5 SG4 N/M/C parameters for one Cyclone V K-reconfig profile."""
+    k_val = int(entry["k"])
+    targets = tuple(float(hz) for hz in entry["targets_hz"])
+    if not targets or len(targets) > 7:
+        raise PortSpecError("reconfig profile must define 1..7 targets_hz")
+    if expected_outputs is not None and len(targets) != expected_outputs:
+        raise PortSpecError(
+            f"reconfig profile K={k_val} defines {len(targets)} outputs, expected {expected_outputs}"
+        )
+    sol = pll_calc.best_single_multi(
+        targets, ref_hz=ref_hz, vco_max_hz=pll_calc.VCO_MAX_SG4_HZ
+    )
+    n, m = sol["n"], sol["m"]
+    c_divs = list(sol["c_divs"])
+    return {
+        "k": k_val,
+        "err_ppm": sol["max_err_ppm"],
+        "n": n,
+        "m": m,
+        "vco_hz": sol["vco_hz"],
+        "c_divs": c_divs,
+        "n_bits": _cv_cnt_bits(n),
+        "m_bits": _cv_cnt_bits(m),
+        "c_mask": (1 << len(c_divs)) - 1,
+        "c_bits": [_cv_cnt_bits(c) for c in c_divs] + [0] * (7 - len(c_divs)),
+        "cdiv_en": 1 if entry.get("cdiv_en") else 0,
+        "cdiv_num": int(entry.get("cdiv_num", 0)),
+        "cdiv_den": int(entry.get("cdiv_den", 1)),
+    }
+
+
+def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
+    """Select single integer-N, two-stage cascade, HVIO C-div modulation, or HVIO reconfig bridge."""
+    if abs(pll.reference_mhz - 50.0) > 1e-9:
+        raise PortSpecError("the core's PLL reference is not CLK_50M (50 MHz)")
+    targets = tuple(output.frequency_mhz * 1e6 for output in pll.outputs)
+    if getattr(pll, "has_reconfig", False):
+        if mode not in ("auto", "hvio-reconfig"):
+            raise PortSpecError(f"pll exposes reconfig_to_pll/reconfig_from_pll; pll_mode={mode!r} is incompatible")
+        if len(targets) > 7:
+            raise PortSpecError("hvio-reconfig supports at most 7 PLL outputs")
+        sol = pll_calc.best_single_multi(
+            targets, ref_hz=50_000_000.0, vco_max_hz=pll_calc.VCO_MAX_SG4_HZ
+        )
+        profiles = [_encode_hvio_profile(entry, expected_outputs=len(targets))
+                    for entry in (reconfig_profiles or ())]
+        if len(profiles) > 16:
+            raise PortSpecError("hvio-reconfig supports at most 16 K profiles")
+        seen_k = set()
+        for prof in profiles:
+            if prof["k"] in seen_k:
+                raise PortSpecError(f"duplicate reconfig profile K={prof['k']}")
+            seen_k.add(prof["k"])
+        uses_fractional_k = getattr(pll, "fractional_vco", False) or getattr(pll, "fractional_k", None) is not None
+        if uses_fractional_k and not profiles:
+            raise PortSpecError(
+                "module pll uses fractional_vco_multiplier with dynamic reconfiguration; "
+                f"provide K profiles in {RECONFIG_PROFILES_FILE} or --reconfig-profiles"
+            )
+        return {
+            "mode": "hvio-reconfig",
+            "hvio_reconfig": {
+                "base": {
+                    "err_ppm": sol["max_err_ppm"],
+                    "n": sol["n"],
+                    "m": sol["m"],
+                    "vco_hz": sol["vco_hz"],
+                    "c_divs": list(sol["c_divs"]),
+                },
+                "profiles": profiles,
+            },
+        }
+    if mode == "hvio-reconfig":
+        raise PortSpecError("pll_mode='hvio-reconfig' requires reconfig_to_pll and reconfig_from_pll on module pll")
+    return pll_calc.choose_mister_pll_plan(targets, ref_hz=50_000_000.0, single_tol_ppm=single_tol_ppm, mode=mode)
+
+
+def pll_ip_requests(pll, plan):
+    """Ordered {ip_base_name: altera_iopll parameter dict} needed to realize plan."""
+    mode = plan["mode"]
+    if mode == "single":
+        return {"fes_mister_core_pll": pll_request(pll)}
+    if mode == "cascade":
+        c = plan["cascade"]
+        s1 = {
+            "gui_reference_clock_frequency": "50.0",
+            "gui_use_coreclk": "true",
+            "gui_pll_mode": "Integer-N PLL",
+            "gui_operation_mode": "direct",
+            "gui_number_of_clocks": "1",
+            "gui_use_locked": "true",
+            "gui_enable_upstream_out_clk": "true",
+            "gui_en_adv_params": "true",
+            "gui_divide_factor_n": str(c["n1"]),
+            "gui_multiply_factor": str(c["m1"]),
+            "gui_divide_factor_c0": str(c["c_mid"]),
+        }
+        s2 = {
+            "gui_reference_clock_frequency": f"{c['mid_hz'] / 1e6:.6f}",
+            "gui_use_coreclk": "true",
+            "gui_pll_mode": "Integer-N PLL",
+            "gui_operation_mode": "direct",
+            "gui_number_of_clocks": str(len(pll.outputs)),
+            "gui_use_locked": "true",
+            "gui_enable_permit_cal": "true",
+            "gui_en_adv_params": "true",
+            "gui_divide_factor_n": str(c["n2"]),
+            "gui_multiply_factor": str(c["m2"]),
+        }
+        for output in pll.outputs:
+            idx = output.index
+            s2[f"gui_divide_factor_c{idx}"] = str(c["c_divs"][idx])
+            s2[f"gui_ps_units{idx}"] = "ps"
+            s2[f"gui_phase_shift{idx}"] = repr(output.phase_ps)
+            s2[f"gui_duty_cycle{idx}"] = repr(float(output.duty_cycle))
+        return {"fes_mister_core_pll_s1": s1, "fes_mister_core_pll_s2": s2}
+    if mode == "hvio-cdiv":
+        h = plan["hvio_cdiv"]
+        out0 = pll.outputs[0]
+        p = {
+            "gui_reference_clock_frequency": "50.0",
+            "gui_use_coreclk": "true",
+            "gui_pll_mode": "Integer-N PLL",
+            "gui_operation_mode": "direct",
+            "gui_number_of_clocks": "2",
+            "gui_use_locked": "true",
+            "gui_en_hvio_reconf": "true",
+            "gui_en_adv_params": "true",
+            "gui_divide_factor_n": str(h["n"]),
+            "gui_multiply_factor": str(h["m"]),
+            "gui_divide_factor_c0": str(h["c_ctrl"]),
+            "gui_divide_factor_c1": str(h["c_base"]),
+            "gui_ps_units0": "ps",
+            "gui_phase_shift0": "0.0",
+            "gui_duty_cycle0": "50.0",
+            "gui_ps_units1": "ps",
+            "gui_phase_shift1": repr(out0.phase_ps),
+            "gui_duty_cycle1": repr(float(out0.duty_cycle)),
+        }
+        return {"fes_mister_core_pll_hvio": p}
+    if mode == "hvio-reconfig":
+        b = plan["hvio_reconfig"]["base"]
+        p = {
+            "gui_reference_clock_frequency": "50.0",
+            "gui_use_coreclk": "true",
+            "gui_pll_mode": "Integer-N PLL",
+            "gui_operation_mode": "direct",
+            "gui_number_of_clocks": str(len(pll.outputs)),
+            "gui_use_locked": "true",
+            "gui_en_hvio_reconf": "true",
+            "gui_en_adv_params": "true",
+            "gui_divide_factor_n": str(b["n"]),
+            "gui_multiply_factor": str(b["m"]),
+        }
+        for output in pll.outputs:
+            idx = output.index
+            p[f"gui_divide_factor_c{idx}"] = str(b["c_divs"][idx])
+            p[f"gui_ps_units{idx}"] = "ps"
+            p[f"gui_phase_shift{idx}"] = repr(output.phase_ps)
+            p[f"gui_duty_cycle{idx}"] = repr(float(output.duty_cycle))
+        return {"fes_mister_core_pll_hvio": p}
+    raise ValueError(f"unsupported pll plan mode: {mode!r}")
+
+
+def render_core_pll_wrapper(pll, plan):
+    """Verilog wrapper named fes_mister_core_pll when plan uses multiple or modulated IOPLLs."""
+    mode = plan["mode"]
+    if mode == "single":
+        return None
+    out_ports = [f"    output wire outclk_{o.index}" for o in pll.outputs]
+    header_ports = ["    input  wire refclk", "    input  wire rst", *out_ports, "    output wire locked"]
+    header = "module fes_mister_core_pll (\n" + ",\n".join(header_ports) + "\n);\n"
+    if mode == "cascade":
+        s2_outs = ", ".join(f".outclk_{o.index}(outclk_{o.index})" for o in pll.outputs)
+        return (
+            "// Generated by fes.mister-shell: cascaded integer Agilex 5 IOPLLs\n"
+            + header
+            + "    wire mid_clk, s1_locked, s2_locked, s1_rst, s2_rst;\n"
+            + "    fes_mister_core_pll_s1 u_s1 (\n"
+            + "        .refclk(refclk), .rst(s1_rst), .outclk_0(mid_clk), .locked(s1_locked)\n"
+            + "    );\n"
+            + "    fes_clock_cascade_ctrl #(.LOCK_SETTLE_CYCLES(128), .CAL_SETTLE_CYCLES(64)) u_casc (\n"
+            + "        .ref_clk(refclk), .rst_n(!rst), .pll1_locked(s1_locked), .pll2_locked(s2_locked),\n"
+            + "        .pll1_rst(s1_rst), .pll2_permit_cal(), .pll2_rst(s2_rst),\n"
+            + "        .cascade_locked(locked), .lock_loss_count()\n"
+            + "    );\n"
+            + "    fes_mister_core_pll_s2 u_s2 (\n"
+            + f"        .refclk(mid_clk), .rst(s2_rst), .permit_cal(s1_locked), .locked(s2_locked), {s2_outs}\n"
+            + "    );\n"
+            + "endmodule\n"
+        ).encode("utf-8")
+    if mode == "hvio-cdiv":
+        h = plan["hvio_cdiv"]
+        return (
+            "// Generated by fes.mister-shell: HVIO C <-> C+1 divider-modulated IOPLL\n"
+            + header
+            + "    wire ctrl_clk, hvio_locked, step_req, step_ack, init_done;\n"
+            + "    wire [8:0] avl_addr;\n"
+            + "    wire       avl_rd, avl_wr;\n"
+            + "    wire [7:0] avl_wdata, avl_rdata, c_delta;\n"
+            + "    fes_mister_core_pll_hvio u_hvio (\n"
+            + "        .refclk(refclk), .rst(rst), .locked(hvio_locked),\n"
+            + "        .core_avl_address(avl_addr), .core_avl_clk(ctrl_clk), .core_avl_read(avl_rd),\n"
+            + "        .core_avl_readdata(avl_rdata), .core_avl_write(avl_wr), .core_avl_writedata(avl_wdata),\n"
+            + "        .outclk_0(ctrl_clk), .outclk_1(outclk_0)\n"
+            + "    );\n"
+            + '    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)\n'
+            + "    reg [1:0] dps_rst_sync = 2'b00;\n"
+            + "    always @(posedge ctrl_clk or posedge rst) begin\n"
+            + "        if (rst) dps_rst_sync <= 2'b00;\n"
+            + "        else     dps_rst_sync <= {dps_rst_sync[0], 1'b1};\n"
+            + "    end\n"
+            + f"    fes_hvio_cdiv_mod #(.SLOT_CYCLES({h['slot_cycles']})) u_mod (\n"
+            + "        .clk(ctrl_clk), .rst_n(dps_rst_sync[1]), .enable(init_done),\n"
+            + f"        .mod_num(32'd{h['mod_num']}), .mod_den(32'd{h['mod_den']}),\n"
+            + "        .step_req(step_req), .c_delta(c_delta), .step_ack(step_ack),\n"
+            + "        .step_count(), .overrun()\n"
+            + "    );\n"
+            + "    fes_dps_hvio_avl #(.COUNTER_INDEX(1), .PRODUCTION_WORD_ADDR(1'b1), .C_DIV_MOD(1'b1)) u_avl (\n"
+            + "        .clk(ctrl_clk), .rst_n(dps_rst_sync[1]), .pll_locked(hvio_locked),\n"
+            + "        .step_req(step_req), .phase_mux(3'd0), .counter_preset(c_delta),\n"
+            + "        .step_ack(step_ack), .init_done(init_done), .busy(),\n"
+            + "        .shadow_word(), .init_shadow_word(), .init_rd_raw(),\n"
+            + "        .core_avl_address(avl_addr), .core_avl_read(avl_rd),\n"
+            + "        .core_avl_write(avl_wr), .core_avl_writedata(avl_wdata), .core_avl_readdata(avl_rdata)\n"
+            + "    );\n"
+            + "    assign locked = hvio_locked & init_done;\n"
+            + "endmodule\n"
+        ).encode("utf-8")
+    if mode == "hvio-reconfig":
+        out_ports = [f"    output wire        outclk_{o.index}" for o in pll.outputs]
+        reconf_ports = [
+            "    input  wire        refclk",
+            "    input  wire        rst",
+            *out_ports,
+            "    output wire        locked",
+            "    input  wire [63:0] reconfig_to_pll",
+            "    output wire [63:0] reconfig_from_pll",
+        ]
+        hvio_outs = ", ".join(f".outclk_{o.index}(outclk_{o.index})" for o in pll.outputs)
+        return (
+            "// Generated by fes.mister-shell: HVIO reconfigurable IOPLL + Cyclone V conduit adapter\n"
+            + "module fes_mister_core_pll (\n"
+            + ",\n".join(reconf_ports)
+            + "\n);\n"
+            + "    wire [7:0] avl_rdata;\n"
+            + "    fes_mister_core_pll_hvio u_hvio (\n"
+            + "        .refclk(refclk), .rst(rst), .locked(locked),\n"
+            + "        .core_avl_clk(reconfig_to_pll[0]),\n"
+            + "        .core_avl_read(reconfig_to_pll[1]),\n"
+            + "        .core_avl_write(reconfig_to_pll[2]),\n"
+            + "        .core_avl_address(reconfig_to_pll[11:3]),\n"
+            + "        .core_avl_writedata(reconfig_to_pll[19:12]),\n"
+            + "        .core_avl_readdata(avl_rdata),\n"
+            + f"        {hvio_outs}\n"
+            + "    );\n"
+            + "    assign reconfig_from_pll = {55'd0, locked, avl_rdata};\n"
+            + "endmodule\n"
+        ).encode("utf-8")
+    raise ValueError(f"unsupported pll plan mode: {mode!r}")
+
+
+def render_pll_cfg_wrapper(pll, plan):
+    """Verilog wrapper named fes_mister_core_pll_cfg bridging altera_pll_reconfig to HVIO."""
+    if plan["mode"] != "hvio-reconfig":
+        return None
+    profiles = plan["hvio_reconfig"]["profiles"]
+    n_prof = len(profiles)
+    param_lines = [
+        "        .PRODUCTION_WORD_ADDR(1'b1),",
+        f"        .NUM_OUTPUTS({len(pll.outputs)}),",
+        f"        .NUM_PROFILES({n_prof})",
+    ]
+    if n_prof > 0:
+        ks = ", ".join(f"32'd{p['k']}" for p in reversed(profiles))
+        ns = ", ".join(f"18'h{p['n_bits']:05x}" for p in reversed(profiles))
+        ms = ", ".join(f"18'h{p['m_bits']:05x}" for p in reversed(profiles))
+        cm = ", ".join(f"7'h{p['c_mask']:02x}" for p in reversed(profiles))
+        cs = ", ".join(f"18'h{cb:05x}" for p in reversed(profiles) for cb in reversed(p["c_bits"]))
+        ce = "".join("1" if p["cdiv_en"] else "0" for p in reversed(profiles))
+        cn = ", ".join(f"16'd{p['cdiv_num']}" for p in reversed(profiles))
+        cd = ", ".join(f"16'd{p['cdiv_den']}" for p in reversed(profiles))
+        param_lines[-1] += ","
+        param_lines.extend([
+            f"        .PROFILE_K({{{ks}}}),",
+            f"        .PROFILE_N({{{ns}}}),",
+            f"        .PROFILE_M({{{ms}}}),",
+            f"        .PROFILE_C_MASK({{{cm}}}),",
+            f"        .PROFILE_C({{{cs}}}),",
+            f"        .PROFILE_CDIV_EN({n_prof}'b{ce}),",
+            f"        .PROFILE_CDIV_NUM({{{cn}}}),",
+            f"        .PROFILE_CDIV_DEN({{{cd}}})",
+        ])
+    params_block = "\n".join(param_lines)
+    return (
+        "// Generated by fes.mister-shell: Cyclone V altera_pll_reconfig -> Agilex 5 HVIO bridge\n"
+        + "module fes_mister_core_pll_cfg #(\n"
+        + "    parameter integer ENABLE_WAITREQUEST = 1\n"
+        + ") (\n"
+        + "    input  wire        mgmt_clk,\n"
+        + "    input  wire        mgmt_reset,\n"
+        + "    output wire        mgmt_waitrequest,\n"
+        + "    input  wire        mgmt_read,\n"
+        + "    input  wire        mgmt_write,\n"
+        + "    output wire [31:0] mgmt_readdata,\n"
+        + "    input  wire [5:0]  mgmt_address,\n"
+        + "    input  wire [31:0] mgmt_writedata,\n"
+        + "    input  wire [63:0] reconfig_from_pll,\n"
+        + "    output wire [63:0] reconfig_to_pll\n"
+        + ");\n"
+        + "    wire [8:0] avl_addr;\n"
+        + "    wire       avl_rd, avl_wr;\n"
+        + "    wire [7:0] avl_wdata;\n"
+        + "    fes_pll_reconfig_hvio #(\n"
+        + f"{params_block}\n"
+        + "    ) u_reconfig (\n"
+        + "        .mgmt_clk(mgmt_clk),\n"
+        + "        .mgmt_reset(mgmt_reset),\n"
+        + "        .mgmt_waitrequest(mgmt_waitrequest),\n"
+        + "        .mgmt_read(mgmt_read),\n"
+        + "        .mgmt_write(mgmt_write),\n"
+        + "        .mgmt_readdata(mgmt_readdata),\n"
+        + "        .mgmt_address(mgmt_address),\n"
+        + "        .mgmt_writedata(mgmt_writedata),\n"
+        + "        .pll_locked(reconfig_from_pll[8]),\n"
+        + "        .core_avl_address(avl_addr),\n"
+        + "        .core_avl_read(avl_rd),\n"
+        + "        .core_avl_write(avl_wr),\n"
+        + "        .core_avl_writedata(avl_wdata),\n"
+        + "        .core_avl_readdata(reconfig_from_pll[7:0]),\n"
+        + "        .init_done(),\n"
+        + "        .reconfig_busy(),\n"
+        + "        .active_profile(),\n"
+        + "        .cdiv_enable(),\n"
+        + "        .cdiv_pulse_num(),\n"
+        + "        .cdiv_pulse_den(),\n"
+        + "        .reconfig_count(),\n"
+        + "        .unmapped_k(),\n"
+        + "        .lock_timeout()\n"
+        + "    );\n"
+        + "    assign reconfig_to_pll = {44'd0, avl_wdata, avl_addr, avl_wr, avl_rd, mgmt_clk};\n"
+        + "endmodule\n"
+    ).encode("utf-8")
+
+
 def record_parameters(spec, provenance=None):
     """The build record's parameters, which are flat strings: the core PLL
     request as canonical JSON, a digest of the port's source map (its files
     are build inputs already), and each provenance field as port_<field>."""
-    parameters = {"core_pll_request": json.dumps(spec.pll_request, sort_keys=True, separators=(",", ":")),
+    parameters = {"core_pll_mode": getattr(spec, "pll_mode", "single"),
+                  "core_pll_request": json.dumps(spec.pll_request, sort_keys=True, separators=(",", ":")),
                   "port_sources_sha256": sha(json.dumps(spec.EXTERNAL_SHA256, sort_keys=True,
                                                         separators=(",", ":")).encode())}
     for field, value in (provenance or {}).items():
@@ -373,17 +793,26 @@ def record_parameters(spec, provenance=None):
     return parameters
 
 
-def port_spec(tree, core_id):
+def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
     """The machine board spec of one port: this module's constants with the port's files."""
     tree = Path(tree).resolve()
     if not re.fullmatch(r"mister\.[a-z0-9][a-z0-9-]*", core_id or ""):
         raise PortSpecError("a port's core id is mister.<name>")
-    files, pll, problems = _inspect(tree)
+    profiles = reconfig_profiles if reconfig_profiles is not None else load_reconfig_profiles(tree)
+    files, pll, problems = _inspect(tree, reconfig_profiles=profiles)
     if problems:
         raise PortSpecError("; ".join(problems))
-    pll_files = {path.relative_to(tree).as_posix(): path.read_bytes()
-                 for path in [tree / "rtl/pll.v", *sorted((tree / "rtl/pll").glob("*_0002.v"))]}
-    request = pll_request(pll)
+    pll_sources = [tree / "rtl/pll.v", *sorted((tree / "rtl/pll").glob("*_0002.v"))]
+    if (tree / "rtl/pll_cfg.v").is_file():
+        pll_sources.append(tree / "rtl/pll_cfg.v")
+    if (tree / "rtl/pll_cfg").is_dir():
+        pll_sources.extend(sorted(p for p in (tree / "rtl/pll_cfg").rglob("*") if p.is_file()))
+    if reconfig_profiles is None and (tree / RECONFIG_PROFILES_FILE).is_file():
+        pll_sources.append(tree / RECONFIG_PROFILES_FILE)
+    pll_files = {path.relative_to(tree).as_posix(): path.read_bytes() for path in pll_sources}
+    plan = pll_plan(pll, mode=pll_mode, single_tol_ppm=single_tol_ppm, reconfig_profiles=profiles)
+    ip_requests = pll_ip_requests(pll, plan)
+    request = ip_requests["fes_mister_core_pll"] if plan["mode"] == "single" else ip_requests
     spec = types.ModuleType("de25_mister_port_" + core_id.replace(".", "_").replace("-", "_"))
     spec.__doc__ = __doc__
     for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MODELS", "ASSIGNMENTS", "BOARD_SDRAM", "SDRAM_PADS",
@@ -398,11 +827,19 @@ def port_spec(tree, core_id):
     spec.port_tree = tree
     spec.port_files = files
     spec.pll = pll
+    spec.pll_mode = plan["mode"]
+    spec.pll_plan = plan
+    spec.pll_requests = ip_requests
     spec.pll_request = request
+    spec.IP_FILES = tuple(name + ".ip" for name in ip_requests)
     # What identifies the port in a build, beside the board's captured sources.
     spec.EXTERNAL_SHA256 = {"port/" + name: sha(data) for name, (_, data) in sorted(files.items())}
     spec.EXTERNAL_SHA256.update({"port-pll/" + name: sha(data) for name, data in sorted(pll_files.items())})
     spec.EXTERNAL_SHA256["port-pll/request.json"] = sha(json.dumps(request, sort_keys=True).encode())
+    if plan["mode"] == "hvio-reconfig" and plan["hvio_reconfig"]["profiles"]:
+        spec.EXTERNAL_SHA256["port-pll/reconfig-profiles.json"] = sha(
+            json.dumps(plan["hvio_reconfig"]["profiles"], sort_keys=True, separators=(",", ":")).encode()
+        )
     spec.component_files = lambda sources: component_files(spec, sources)
     spec.project_files = lambda sources: {}
     spec.generate_ip = lambda project, tool: generate_core_pll(spec, project, tool)
@@ -432,6 +869,18 @@ def component_files(spec, sources):
     port_files["sys/emu_ports.vh"] = ("VERILOG_INCLUDE", sources[SHELL + "sys/emu_ports.vh"])
     port_files["sys/altddio_out.v"] = ("VERILOG", sources[SHELL + "sys/altddio_out.v"])
     port_files["build_id.v"] = ("VERILOG_INCLUDE", ('`define BUILD_DATE "' + BUILD_DATE + '"\n').encode())
+    mode = getattr(spec, "pll_mode", "single")
+    if mode == "cascade":
+        port_files["sys/fes_clock_cascade_ctrl.v"] = ("VERILOG", sources[CLOCK + "fes_clock_cascade_ctrl.v"])
+        port_files["sys/fes_mister_core_pll.v"] = ("VERILOG", render_core_pll_wrapper(spec.pll, spec.pll_plan))
+    elif mode == "hvio-cdiv":
+        port_files["sys/fes_hvio_cdiv_mod.v"] = ("VERILOG", sources[CLOCK + "fes_hvio_cdiv_mod.v"])
+        port_files["sys/fes_dps_hvio_avl.v"] = ("VERILOG", sources[CLOCK + "fes_dps_hvio_avl.v"])
+        port_files["sys/fes_mister_core_pll.v"] = ("VERILOG", render_core_pll_wrapper(spec.pll, spec.pll_plan))
+    elif mode == "hvio-reconfig":
+        port_files["sys/fes_pll_reconfig_hvio.v"] = ("VERILOG", sources[CLOCK + "fes_pll_reconfig_hvio.v"])
+        port_files["sys/fes_mister_core_pll.v"] = ("VERILOG", render_core_pll_wrapper(spec.pll, spec.pll_plan))
+        port_files["sys/fes_mister_core_pll_cfg.v"] = ("VERILOG", render_pll_cfg_wrapper(spec.pll, spec.pll_plan))
     for name, (_, data) in port_files.items():
         files["port/" + name] = data
     template = sources[SHELL + "fes_de25_mister_shell_hw.tcl"].decode()
@@ -476,30 +925,76 @@ def ip_clock_rates(data):
 
 
 def generate_core_pll(spec, project, quartus):
-    """Write the core's IOPLL (module pll) into the project; return what it achieved."""
-    target = project / (CORE_PLL_MODULE + ".ip")
-    if target.exists():
-        raise ValueError("the core PLL is generated once per project")
-    arguments = [str(ip_deploy(quartus)), "--component-name=altera_iopll", "--output-name=" + CORE_PLL_MODULE,
-                 "--family=Agilex 5", "--part=" + DEVICE_PART, "--output-directory=" + str(project)]
-    arguments += ["--component-parameter=" + key + "=" + value for key, value in sorted(spec.pll_request.items())]
-    # The board calls this inside its Quartus lease.
-    subprocess.run(arguments, cwd=project, check=True)
-    if not target.is_file():
-        raise ValueError("ip-deploy wrote no " + target.name)
-    parameters = ip_parameters(target.read_bytes())
-    for key, value in spec.pll_request.items():
-        if parameters.get(key) != value:
-            raise ValueError(f"generated core PLL differs from its request: {key}={parameters.get(key)!r}")
-    rates = ip_clock_rates(target.read_bytes())
+    """Write the core's IOPLL IP(s) into the project; return what they achieved."""
+    ip_requests = getattr(spec, "pll_requests", None) or {CORE_PLL_MODULE: spec.pll_request}
+    deployed = {}
+    for module_name, request_params in ip_requests.items():
+        target = project / (module_name + ".ip")
+        if target.exists():
+            raise ValueError("the core PLL is generated once per project: " + target.name)
+        arguments = [str(ip_deploy(quartus)), "--component-name=altera_iopll", "--output-name=" + module_name,
+                     "--family=Agilex 5", "--part=" + DEVICE_PART, "--output-directory=" + str(project)]
+        arguments += ["--component-parameter=" + key + "=" + value for key, value in sorted(request_params.items())]
+        # The board calls this inside its Quartus lease.
+        subprocess.run(arguments, cwd=project, check=True)
+        if not target.is_file():
+            raise ValueError("ip-deploy wrote no " + target.name)
+        parameters = ip_parameters(target.read_bytes())
+        for key, value in request_params.items():
+            if parameters.get(key) != value:
+                raise ValueError(f"generated core PLL {target.name} differs from its request: {key}={parameters.get(key)!r}")
+        deployed[module_name] = {
+            "sha256": sha(target.read_bytes()),
+            "request": dict(request_params),
+            "rates": ip_clock_rates(target.read_bytes()),
+        }
+    mode = getattr(spec, "pll_mode", "single")
     achieved = []
-    for output in spec.pll.outputs:
-        if output.index not in rates:
-            raise ValueError(f"generated core PLL has no output {output.index}")
-        requested = round(output.frequency_mhz * 1e6)
-        achieved.append({"index": output.index, "requested_hz": requested, "achieved_hz": rates[output.index],
-                         "error_ppm": round((rates[output.index] - requested) * 1e6 / requested, 1)})
-    return {"sha256": sha(target.read_bytes()), "request": dict(spec.pll_request), "outputs": achieved}
+    if mode == "single":
+        rates = deployed[CORE_PLL_MODULE]["rates"]
+        for output in spec.pll.outputs:
+            if output.index not in rates:
+                raise ValueError(f"generated core PLL has no output {output.index}")
+            requested = round(output.frequency_mhz * 1e6)
+            achieved.append({"index": output.index, "requested_hz": requested, "achieved_hz": rates[output.index],
+                             "error_ppm": round((rates[output.index] - requested) * 1e6 / requested, 1)})
+        return {"mode": mode, "sha256": deployed[CORE_PLL_MODULE]["sha256"],
+                "request": deployed[CORE_PLL_MODULE]["request"], "outputs": achieved}
+    if mode == "cascade":
+        rates = deployed["fes_mister_core_pll_s2"]["rates"]
+        for output in spec.pll.outputs:
+            if output.index not in rates:
+                raise ValueError(f"generated cascade PLL has no output {output.index}")
+            requested = round(output.frequency_mhz * 1e6)
+            achieved.append({"index": output.index, "requested_hz": requested, "achieved_hz": rates[output.index],
+                             "error_ppm": round((rates[output.index] - requested) * 1e6 / requested, 3)})
+    elif mode == "hvio-cdiv":
+        h = spec.pll_plan["hvio_cdiv"]
+        requested = round(spec.pll.outputs[0].frequency_mhz * 1e6)
+        achieved.append({"index": 0, "requested_hz": requested, "achieved_hz": round(h["achieved_hz"]),
+                         "error_ppm": round(h["err_ppm"], 3),
+                         "slot_cycles": h["slot_cycles"], "mod_num": h["mod_num"], "mod_den": h["mod_den"]})
+    elif mode == "hvio-reconfig":
+        rates = deployed["fes_mister_core_pll_hvio"]["rates"]
+        for output in spec.pll.outputs:
+            if output.index not in rates:
+                raise ValueError(f"generated HVIO reconfig PLL has no output {output.index}")
+            requested = round(output.frequency_mhz * 1e6)
+            achieved.append({"index": output.index, "requested_hz": requested, "achieved_hz": rates[output.index],
+                             "error_ppm": round((rates[output.index] - requested) * 1e6 / requested, 3)})
+        return {
+            "mode": mode,
+            "ip_files": {name + ".ip": {"sha256": info["sha256"], "request": info["request"]}
+                         for name, info in deployed.items()},
+            "profiles": len(spec.pll_plan["hvio_reconfig"]["profiles"]),
+            "outputs": achieved,
+        }
+    return {
+        "mode": mode,
+        "ip_files": {name + ".ip": {"sha256": info["sha256"], "request": info["request"]}
+                     for name, info in deployed.items()},
+        "outputs": achieved,
+    }
 
 
 def prepare(spec, archive, output, revision=None, *, package_build_id=None, seed=1):
@@ -634,9 +1129,16 @@ def main(argv=None, *, port_build=None):
     parser.add_argument("--output", type=Path)
     parser.add_argument("--quartus-root", default=os.environ.get("QUARTUS_ROOTDIR", ""))
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--pll-mode", choices=("auto", "single", "cascade", "hvio-cdiv", "hvio-reconfig"), default="auto")
+    parser.add_argument("--reconfig-profiles", type=Path, default=None,
+                        help="JSON list of {k, targets_hz} profiles for fractional hvio-reconfig cores")
     args = parser.parse_args(argv)
     if args.action == "check":
-        problems = check_port(args.port)
+        try:
+            profiles = load_reconfig_profiles(args.port, args.reconfig_profiles) if args.reconfig_profiles is not None else None
+            problems = check_port(args.port, reconfig_profiles=profiles)
+        except PortSpecError as error:
+            problems = [str(error)]
         for problem in problems:
             print("de25-mister-shell: " + problem, file=sys.stderr)
         if problems:
@@ -653,7 +1155,8 @@ def main(argv=None, *, port_build=None):
         if args.action != "project" and not revision:
             raise ValueError("a board build requires clean committed source")
         core_id = args.core_id or "mister." + re.sub(r"[^a-z0-9-]+", "-", args.port.resolve().name.lower()).strip("-")
-        spec = port_spec(args.port, core_id)
+        profiles = load_reconfig_profiles(args.port, args.reconfig_profiles) if args.reconfig_profiles is not None else None
+        spec = port_spec(args.port, core_id, pll_mode=args.pll_mode, reconfig_profiles=profiles)
         result = build(spec, args.vendor_archive, args.output, revision, args.quartus_root,
                        action=args.action, seed=args.seed)
         print("fes.mister-shell " + args.action + ": " + str(result), flush=True)

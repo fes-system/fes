@@ -48,6 +48,36 @@ module clock_unit_top (
     output wire [31:0] cdiv_shadow,
     output wire        cdiv_protocol_error,
 
+    // altera_pll_reconfig -> HVIO bridge channel
+    input  wire        reconf_reset,
+    input  wire        reconf_read,
+    input  wire        reconf_write,
+    input  wire [5:0]  reconf_address,
+    input  wire [31:0] reconf_writedata,
+    output wire        reconf_waitrequest,
+    output wire [31:0] reconf_readdata,
+    output wire        reconf_init_done,
+    output wire        reconf_busy,
+    output wire [3:0]  reconf_active_profile,
+    output wire        reconf_cdiv_enable,
+    output wire [15:0] reconf_cdiv_num,
+    output wire [15:0] reconf_cdiv_den,
+    output wire [15:0] reconf_count,
+    output wire        reconf_unmapped_k,
+    output wire        reconf_lock_timeout,
+    output wire        reconf_sim_locked,
+    output wire [31:0] reconf_n_reg,
+    output wire [31:0] reconf_m_reg,
+    output wire [31:0] reconf_c0_reg,
+    output wire [31:0] reconf_c1_reg,
+    output wire [31:0] reconf_c2_reg,
+    output wire [31:0] reconf_recal_en_reg,
+    output wire [31:0] reconf_cal_stat_reg,
+    output wire [15:0] reconf_reset_count,
+    output wire [15:0] reconf_recal_count,
+    output wire        reconf_protocol_error,
+    output wire [3:0]  reconf_error_code,
+
     // Frequency meter channel
     input  wire        meas_clk,
     output wire [31:0] meas_freq_count,
@@ -142,7 +172,19 @@ module clock_unit_top (
         .cur_shadow(),
         .write_count(hvio_write_count),
         .protocol_error(hvio_protocol_error),
-        .last_error_code(hvio_error_code)
+        .last_error_code(hvio_error_code),
+        .sim_locked(),
+        .cur_n_reg(),
+        .cur_m_reg(),
+        .cur_c0_reg(),
+        .cur_c1_reg(),
+        .cur_c2_reg(),
+        .recal_en_reg(),
+        .cal_stat_reg(),
+        .pll_rst_reg(),
+        .cal_req_reg(),
+        .reset_count(),
+        .recal_count()
     );
 
     wire        nat_req, nat_updn_out, nat_ack, nat_busy;
@@ -279,6 +321,114 @@ module clock_unit_top (
         .cur_shadow(cdiv_shadow),
         .write_count(cdiv_write_count),
         .protocol_error(cdiv_protocol_error),
-        .last_error_code()
+        .last_error_code(),
+        .sim_locked(),
+        .cur_n_reg(),
+        .cur_m_reg(),
+        .cur_c0_reg(),
+        .cur_c1_reg(),
+        .cur_c2_reg(),
+        .recal_en_reg(),
+        .cal_stat_reg(),
+        .pll_rst_reg(),
+        .cal_req_reg(),
+        .reset_count(),
+        .recal_count()
+    );
+
+    wire [8:0] reconf_avl_addr;
+    wire       reconf_avl_rd, reconf_avl_wr;
+    wire [7:0] reconf_avl_wdata, reconf_avl_rdata;
+
+    localparam [125:0] PROF0_C = {
+        {18'd0}, {18'd0}, {18'd0}, {18'd0},
+        {1'b0, 1'b0, 8'd20, 8'd20}, // C2=40
+        {1'b0, 1'b0, 8'd10, 8'd10}, // C1=20
+        {1'b0, 1'b0, 8'd5,  8'd5}   // C0=10
+    };
+    localparam [125:0] PROF1_C = {
+        {18'd0}, {18'd0}, {18'd0}, {18'd0},
+        {1'b0, 1'b0, 8'd34, 8'd34}, // C2=68
+        {1'b0, 1'b0, 8'd17, 8'd17}, // C1=34
+        {1'b1, 1'b0, 8'd9,  8'd8}   // C0=17
+    };
+
+    fes_pll_reconfig_hvio #(
+        .PRODUCTION_WORD_ADDR(1'b1),
+        .IDLE_CYCLES(5),
+        .RST_PULSE_CYCLES(4),
+        .LOCK_TIMEOUT_CYCLES(500),
+        .NUM_OUTPUTS(3),
+        .NUM_PROFILES(2),
+        .PROFILE_K({32'd2201376898, 32'd2537933971}),
+        .PROFILE_N({{1'b1, 1'b0, 8'd3, 8'd2}, {1'b0, 1'b0, 8'd1, 8'd1}}),
+        .PROFILE_M({{1'b0, 1'b0, 8'd16, 8'd16}, {1'b1, 1'b0, 8'd11, 8'd10}}),
+        .PROFILE_C_MASK({7'b000_0111, 7'b000_0111}),
+        .PROFILE_C({PROF1_C, PROF0_C}),
+        .PROFILE_CDIV_EN(2'b01),
+        .PROFILE_CDIV_NUM({16'd0, 16'd12}),
+        .PROFILE_CDIV_DEN({16'd1, 16'd100})
+    ) u_reconfig (
+        .mgmt_clk(ref_clk),
+        .mgmt_reset(reconf_reset),
+        .mgmt_waitrequest(reconf_waitrequest),
+        .mgmt_read(reconf_read),
+        .mgmt_write(reconf_write),
+        .mgmt_readdata(reconf_readdata),
+        .mgmt_address(reconf_address),
+        .mgmt_writedata(reconf_writedata),
+        .pll_locked(reconf_sim_locked),
+        .core_avl_address(reconf_avl_addr),
+        .core_avl_read(reconf_avl_rd),
+        .core_avl_write(reconf_avl_wr),
+        .core_avl_writedata(reconf_avl_wdata),
+        .core_avl_readdata(reconf_avl_rdata),
+        .init_done(reconf_init_done),
+        .reconfig_busy(reconf_busy),
+        .active_profile(reconf_active_profile),
+        .cdiv_enable(reconf_cdiv_enable),
+        .cdiv_pulse_num(reconf_cdiv_num),
+        .cdiv_pulse_den(reconf_cdiv_den),
+        .reconfig_count(reconf_count),
+        .unmapped_k(reconf_unmapped_k),
+        .lock_timeout(reconf_lock_timeout)
+    );
+
+    fes_sim_hvio_iopll #(
+        .COUNTER_INDEX(0),
+        .INIT_HIGH_CNT(8'd42),
+        .INIT_LOW_CNT(8'd41),
+        .INIT_ODD(1'b1),
+        .PRODUCTION_WORD_ADDR(1'b1),
+        .ALLOW_FULL_RECONFIG(1'b1),
+        .RELOCK_CYCLES(12)
+    ) u_sim_reconf (
+        .core_avl_clk(ref_clk),
+        .rst_n(rst_n),
+        .locked(pll1_locked),
+        .core_avl_address(reconf_avl_addr),
+        .core_avl_read(reconf_avl_rd),
+        .core_avl_write(reconf_avl_wr),
+        .core_avl_writedata(reconf_avl_wdata),
+        .core_avl_readdata(reconf_avl_rdata),
+        .rw_enabled(),
+        .cur_phase_mux(),
+        .cur_counter_preset(),
+        .cur_shadow(),
+        .write_count(),
+        .protocol_error(reconf_protocol_error),
+        .last_error_code(reconf_error_code),
+        .sim_locked(reconf_sim_locked),
+        .cur_n_reg(reconf_n_reg),
+        .cur_m_reg(reconf_m_reg),
+        .cur_c0_reg(reconf_c0_reg),
+        .cur_c1_reg(reconf_c1_reg),
+        .cur_c2_reg(reconf_c2_reg),
+        .recal_en_reg(reconf_recal_en_reg),
+        .cal_stat_reg(reconf_cal_stat_reg),
+        .pll_rst_reg(),
+        .cal_req_reg(),
+        .reset_count(reconf_reset_count),
+        .recal_count(reconf_recal_count)
     );
 endmodule
