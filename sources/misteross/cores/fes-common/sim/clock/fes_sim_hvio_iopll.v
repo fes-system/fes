@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Behavioral model and strict protocol checker for the Agilex 5 HVIO I/O PLL
 // core_avl_* dynamic reconfiguration interface (production word addressing).
+// With ALLOW_FULL_RECONFIG it also checks the order of Altera's Agilex 5 Clocking
+// and PLL User Guide (813671, 6.2.2) for N or M changes: calibration statuses
+// cleared before the counters are written (error 11), a reset pulse after the
+// counters and before recalibration is permitted (error 12), recalibration
+// requested only while permitted and out of reset (error 13), and the permit
+// withdrawn before the next counter write (error 11).
 module fes_sim_hvio_iopll #(
     parameter integer COUNTER_INDEX        = 3,
     parameter [7:0]   INIT_HIGH_CNT        = 8'd42,
@@ -100,6 +106,8 @@ module fes_sim_hvio_iopll #(
     reg        relock_pending = 1'b0;
     reg [7:0]  relock_cnt     = 8'd0;
     reg        internal_unlock = 1'b0;
+    reg        mn_written      = 1'b0; // N/M written, reset pulse not yet seen
+    reg        mn_reset_done   = 1'b0; // reset pulsed since the N/M write
 
     wire       locked_eff = locked && !internal_unlock;
 
@@ -151,6 +159,8 @@ module fes_sim_hvio_iopll #(
             internal_unlock <= 1'b0;
             relock_pending  <= 1'b0;
             relock_cnt      <= 8'd0;
+            mn_written      <= 1'b0;
+            mn_reset_done   <= 1'b0;
             rw_enabled      <= 1'b0;
             write_count     <= 32'd0;
             protocol_error  <= 1'b0;
@@ -170,6 +180,7 @@ module fes_sim_hvio_iopll #(
                 if (relock_cnt >= RELOCK_CYCLES[7:0] - 8'd1) begin
                     relock_pending  <= 1'b0;
                     internal_unlock <= 1'b0;
+                    cal_stat_reg    <= cal_stat_reg | 32'h0020_0080; // calibration sets its statuses again
                 end else begin
                     relock_cnt <= relock_cnt + 8'd1;
                 end
@@ -182,7 +193,7 @@ module fes_sim_hvio_iopll #(
                 if (core_avl_write || core_avl_read) begin
                     if (seen_xfer && idle_cyc < 8'd5)
                         flag_error(4'd2);
-                    if (!locked_eff && !(ALLOW_FULL_RECONFIG && ((core_avl_address == ADDR_PLL_RST) || (core_avl_address == ADDR_CAL_REQ))))
+                    if (!locked_eff && !(ALLOW_FULL_RECONFIG && ((core_avl_address == ADDR_PLL_RST) || (core_avl_address == ADDR_RECAL_EN) || (core_avl_address == ADDR_CAL_REQ))))
                         flag_error(4'd3);
                     latched_addr <= core_avl_address;
                     xfer_cyc     <= 4'd1;
@@ -238,20 +249,30 @@ module fes_sim_hvio_iopll #(
                                 write_count <= write_count + 32'd1;
                             end else if (ALLOW_FULL_RECONFIG && (latched_addr == ADDR_N)) begin
                                 if (!rw_enabled) flag_error(4'd7);
+                                if (((cal_stat_reg & 32'h0020_0080) != 32'd0) || recal_en_reg[14]) flag_error(4'd11);
+                                mn_written    <= 1'b1;
+                                mn_reset_done <= 1'b0;
                                 cur_n_reg   <= wr_accum;
                                 write_count <= write_count + 32'd1;
                             end else if (ALLOW_FULL_RECONFIG && (latched_addr == ADDR_M)) begin
                                 if (!rw_enabled) flag_error(4'd7);
+                                if (((cal_stat_reg & 32'h0020_0080) != 32'd0) || recal_en_reg[14]) flag_error(4'd11);
+                                mn_written    <= 1'b1;
+                                mn_reset_done <= 1'b0;
                                 cur_m_reg   <= wr_accum;
                                 write_count <= write_count + 32'd1;
                             end else if (ALLOW_FULL_RECONFIG && (latched_addr == ADDR_RECAL_EN)) begin
                                 if (!rw_enabled) flag_error(4'd7);
+                                if (wr_accum[14] && !recal_en_reg[14] && mn_written && !mn_reset_done) flag_error(4'd12);
                                 recal_en_reg <= wr_accum;
                             end else if (ALLOW_FULL_RECONFIG && (latched_addr == ADDR_CAL_STAT)) begin
                                 if (!rw_enabled) flag_error(4'd7);
                                 cal_stat_reg <= wr_accum;
                             end else if (ALLOW_FULL_RECONFIG && (latched_addr == ADDR_PLL_RST)) begin
                                 if (!rw_enabled) flag_error(4'd7);
+                                if (pll_rst_reg[2] && !wr_accum[2] && mn_written) begin
+                                    mn_reset_done <= 1'b1;
+                                end
                                 if (!pll_rst_reg[2] && wr_accum[2]) begin
                                     reset_count     <= reset_count + 16'd1;
                                     internal_unlock <= 1'b1;
@@ -261,6 +282,9 @@ module fes_sim_hvio_iopll #(
                             end else if (ALLOW_FULL_RECONFIG && (latched_addr == ADDR_CAL_REQ)) begin
                                 if (!rw_enabled) flag_error(4'd7);
                                 if (wr_accum[11]) begin
+                                    if (!recal_en_reg[14] || pll_rst_reg[2] || (mn_written && !mn_reset_done)) flag_error(4'd13);
+                                    mn_written     <= 1'b0;
+                                    mn_reset_done  <= 1'b0;
                                     recal_count    <= recal_count + 16'd1;
                                     relock_pending <= 1'b1;
                                     relock_cnt     <= 8'd0;
