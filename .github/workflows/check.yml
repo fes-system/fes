@@ -273,11 +273,12 @@ jobs:
           cache-dependency-path: |
             sources/FogCast/go.sum
             platform/go.sum
+      - name: Drop unused Microsoft apt repo
+        if: matrix.shard == 3
+        run: (sudo grep -rlZ 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null || true) | sudo xargs -0r rm -f
       - name: UI boundary dependency
         if: matrix.shard == 3
-        run: |
-          (sudo grep -rlZ 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null || true) | sudo xargs -0r rm -f
-          sudo apt-get update && sudo apt-get install -y ripgrep
+        run: sudo apt-get update && sudo apt-get install -y ripgrep
       - env:
           TEST_FULL_RACE: ${{ fromJSON(needs.plan.outputs.test_modes).full_race }}
           SHARD: ${{ matrix.shard }}
