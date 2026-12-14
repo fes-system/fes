@@ -1,0 +1,8 @@
+[Unit]
+Description=Prune completed Quartus runs and aged ad-hoc build directories
+
+[Service]
+Type=oneshot
+Nice=19
+TimeoutStartSec=30min
+ExecStart=/usr/bin/python3 /usr/local/lib/fes/misteross/scripts/quartus_jobs.py prune --slim
