@@ -275,7 +275,7 @@ module pcp5_system_exec (
                         divide_head || modrm_multiply_head || shift_head || double_shift_head || bit_test_head ||
                         repeated_string_head ||
                         (opcode == 8'h0f &&
-                         (second_opcode_byte inside {8'h00,8'h01,8'h06,8'h20,8'h21,8'h22,8'h23,
+                         (second_opcode_byte[7:4]==4'h9 || second_opcode_byte inside {8'h00,8'h01,8'h06,8'h20,8'h21,8'h22,8'h23,
                                                      8'ha0,8'ha1,8'ha8,8'ha9,8'hbc,8'hbd}))));
     logic stopped_system_head;
     always_ff @(posedge clk) begin

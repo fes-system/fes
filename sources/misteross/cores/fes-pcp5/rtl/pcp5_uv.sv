@@ -377,9 +377,16 @@ module pcp5_uv #(
                         d.op = SETCC;
                         d.byte_size = 1;
                         d.dst = sib[2:0];
-                        d.writes_reg = 1;
-                    end
-                    if (modrm inside {8'hb6,8'hb7,8'hbc,8'hbd,8'hbe,8'hbf}) begin
+                        d.writes_reg = d.supported;
+                        if (!d.supported) begin
+                            modrm = sib;
+                            sib = bytes[31:24];
+                            mode = modrm[7:6];
+                            rm = modrm[2:0];
+                            has_modrm = 1;
+                            modrm_end = 3;
+                        end
+                    end else if (modrm inside {8'hb6,8'hb7,8'hbc,8'hbd,8'hbe,8'hbf}) begin
                         d.supported = modrm[7:1]!=7'h5e;
                         d.op = modrm[3] ? MOV_SX : MOV_ZX;
                         d.byte_src = !modrm[0];
@@ -1102,7 +1109,7 @@ module pcp5_u_length (
                         (op inside {8'h8d,8'h8f,8'hc6,8'hc7,8'hc1,8'hd1,8'h80,8'h81,8'h83,8'h84,8'h85}) ||
                         (op[7:1] == 7'h7f && (second[5:4] == 0 || (op[0] && (second[5:3] == 4 || second[5:3] == 6)))) ||
                         test_group;
-        extended_modrm = escaped && (second inside {8'hb6,8'hb7,8'hbc,8'hbd,8'hbe,8'hbf});
+        extended_modrm = escaped && (second[7:4]==4'h9 || second inside {8'hb6,8'hb7,8'hbc,8'hbd,8'hbe,8'hbf});
         primary_address = address_shape(second,third);
         extended_address = address_shape(third,fourth);
         address_bytes = primary_modrm ? primary_address.bytes : extended_modrm ? extended_address.bytes : 3'd0;

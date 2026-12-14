@@ -762,6 +762,8 @@ module pcp5_boot16 (
     wire lea=op==8'h8d;
     logic address_only;
     wire register_setcc=setcc && after_mr[7:6]==3;
+    wire memory_setcc=setcc && !register_setcc;
+    logic setcc_store;
     wire pointer_load=op==8'hc4 || op==8'hc5 || ext_ptr;
     logic signed_extend, memory_extend;
     logic scan_operand, scan_reverse;
@@ -823,10 +825,10 @@ module pcp5_boot16 (
     // 0F-prefixed LSS/LFS/LGS keep 16-bit addressing only.
     wire protected_pointer=cr0[0] && (op==8'hc4 || op==8'hc5);
     wire pm_operand=protected_far_operand || protected_extend || checked_mov || checked_alu || protected_shift || checked_xchg || protected_pointer ||
-                    memory_bit || bit_scan || real_x87_memory || store_table || protected_stack_mem32 || protected_near || protected_multiply || protected_divisor;
+                    memory_bit || bit_scan || memory_setcc || real_x87_memory || store_table || protected_stack_mem32 || protected_near || protected_multiply || protected_divisor;
     wire ea32=(pm_operand || lea) && (code32 ^ address_prefix);
     // Two-byte opcodes place ModR/M and any SIB/displacement one byte later.
-    wire [63:0] operand_encoding=memory_bit || imul_two || ext_move || bit_scan || store_table ? bytes[71:8] : bytes[63:0];
+    wire [63:0] operand_encoding=memory_bit || imul_two || ext_move || bit_scan || setcc || store_table ? bytes[71:8] : bytes[63:0];
 `ifdef PCP5_HIGH_CLOCK
     wire [2:0] disp_len=packet_addr_shape.disp16_len;
     wire sib=ea32 && packet_addr_shape.sib32;
@@ -1080,7 +1082,7 @@ module pcp5_boot16 (
             end else if (lea) begin
                 supported=mr[7:6]!=3; length=length+1+5'(modrm_extra);
             end else if (setcc) begin
-                supported=register_setcc || (!code32 && !cr0[0]); byte_mode=1; length=length+2+5'(disp_len);
+                byte_mode=1; length=length+2+5'(modrm_extra);
                 rhs={31'd0,condition(mr[3:0],eflags)};
                 if (register_setcc) begin
                     reg_we=1; write_reg=reg_a; write_data=merge(data_a,rhs,1,addr_rm[2],0);
@@ -1918,7 +1920,7 @@ module pcp5_boot16 (
         if ((stack_addr32 || (cr0[0] && (code32 || (phase==RUN && seg_stack)))) && eflags[16] && ((direct_stack_access && !pop_segment) ||
             phase==RET_NEAR || (phase==MOV_MEM && group_pop_mem))) begin flag_we=1; flags[16]=0; end
         if (cr0[0] && eflags[16] && phase==ALU_EXEC) begin flag_we=1; flags[16]=0; end
-        if (cr0[0] && eflags[16] && (phase==EXT_WRITE ||
+        if (cr0[0] && eflags[16] && (phase==EXT_WRITE || (phase==MOV_MEM && setcc_store) ||
             (phase==RUN && (bit_register || register_setcc || (ext_move && addr_mr[7:6]==3))))) begin
             flag_we=1; flags[16]=0;
         end
@@ -2021,7 +2023,7 @@ module pcp5_boot16 (
             enter_exception(ip,(phase!=RET_NEAR && mem_segment_id==2) ? 8'd12 : 8'd13,32'd0,4'd0);
         end else if (valid && range_error && protected_irq_enable && phase==RUN && code32 && loop_taken) begin
             enter_exception(ip,8'd13,32'd0,4'd0);
-        end else if (valid && range_error && (phase==XLAT_READ || table_access || (first_ea_access && (bit_memory_active || scan_operand)) ||
+        end else if (valid && range_error && (phase==XLAT_READ || table_access || (first_ea_access && (bit_memory_active || scan_operand || setcc_store)) ||
                                               (string_addr32 && (phase==MOVS_READ || string_destination)))) begin
             // Restart the faulting instruction at its first prefix.
             // Completed REP elements stay committed.
@@ -2030,11 +2032,11 @@ module pcp5_boot16 (
                 else begin stopped<=1; stop_reason<=3; end
             end else begin
                 pending_ip<=ip; int_vector<=(phase==XLAT_READ || phase==MOVS_READ || table_access ||
-                                            (first_ea_access && (bit_memory_active || scan_operand))) && mem_segment_id==2 ? 12 : 13;
+                                            (first_ea_access && (bit_memory_active || scan_operand || setcc_store))) && mem_segment_id==2 ? 12 : 13;
                 interrupt_during_rep<=phase==STRING_BOUNDARY; hardware_interrupt<=1; processor_exception<=0; page_exception<=0; phase<=IRQ_STACK;
             end
         end else if (valid && phase==RUN && lock_prefix && !memory_bit_write) begin
-            if (protected_irq_enable && (memory_bit || bit_register || bit_scan || all_stack)) enter_exception(ip,8'd6,32'd0,4'd0);
+            if (protected_irq_enable && (memory_bit || bit_register || bit_scan || setcc || all_stack)) enter_exception(ip,8'd6,32'd0,4'd0);
             else begin stopped<=1; stop_reason<=1; end
         end else if (valid && phase==RUN && protected_irq_enable && user_privileged) begin
             enter_exception(ip,8'd13,32'd0,4'd0);
@@ -2130,7 +2132,7 @@ module pcp5_boot16 (
                         pending_ip<=n_ip; phase<=X87_EXEC;
                     end else if (store_table || real_x87_memory || memory_alu || far_mem || near_branch || staged_mov || lods || xlat || string_transfer || divide || lea || multiply_memory || memory_bit || memory_xchg || memory_shift || msw_memory || memory_stack || pointer_load || ((ext_move || bit_scan || setcc) && addr_mr[7:6]!=3)) begin
                         address_only<=lea; read_far_pointer<=far_mem; read_near_pointer<=near_branch; read_multiply<=multiply_memory; memory_extend<=ext_move || bit_scan;
-                        scan_operand<=bit_scan; scan_reverse<=mr[0];
+                        scan_operand<=bit_scan; scan_reverse<=mr[0]; setcc_store<=memory_setcc;
                         table_store_pending<=store_table;
                         if (store_table) load_idt_pending<=after_mr[3];
                         string_addr32<=lods ? code32 ^ address_prefix : full_index_string;
@@ -2155,7 +2157,7 @@ module pcp5_boot16 (
                         mem_has_index<=sib && operand_encoding[21:19]!=4; mem_index_reg<=operand_encoding[21:19]; mem_scale<=operand_encoding[23:22];
                         mem_disp32<=mov_moffs ? bytes[39:8] : disp32_len==4 ? ea32_displacement :
                                    disp32_len==1 ? {{24{ea32_displacement[7]}},ea32_displacement[7:0]} : 32'd0;
-                        mem_store<=checked_mov ? (store_selector || mov_imm || (!load_selector_mem && (mov_moffs ? op[1] : !op[1]))) : store_table || memory_bit_write || alu_store || memory_shift || (memory_stack && group_pop) || memory_xchg;
+                        mem_store<=checked_mov ? (store_selector || mov_imm || (!load_selector_mem && (mov_moffs ? op[1] : !op[1]))) : store_table || memory_bit_write || memory_setcc || alu_store || memory_shift || (memory_stack && group_pop) || memory_xchg;
                         case (staged_segment)
                             0: mem_alu_segment<=es_base;
                             1: mem_alu_segment<=cs_base;
