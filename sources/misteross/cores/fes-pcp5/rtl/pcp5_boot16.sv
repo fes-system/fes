@@ -297,7 +297,7 @@ module pcp5_boot16 (
                               MOVS_READ, MOVS_WRITE, MOVS_INDEX, STRING_COUNT, STRING_BOUNDARY, STRING_READ_DST, STRING_COMPARE, INS_PORT, OUTS_PORT,
                               DIV_EA, DIV_READ, DIV_START, DIV_WAIT, DIV_REMAINDER, EXT_READ, EXT_WRITE, FRAME_SP, FRAME_BP, PTR_EA, PTR_SELECTOR, PTR_OFFSET, RET_NEAR, XCHG_WRITE, POP_MEM_READ, PUSH_MEM_READ, PM_EVENT, CPUID_WRITE, LEA_WRITE, BIT_DISPLACEMENT,
                               AAD_WRITE, XLAT_EA, XLAT_READ, ROTATE_STEP, ROTATE_WRITE, X87_EA, X87_EXEC,
-                              TABLE_LIMIT, TABLE_BASE, IO_MAP_BASE, IO_MAP_BITS} phase_t;
+                              TABLE_LIMIT, TABLE_BASE, IO_MAP_PORT, IO_MAP_BASE, IO_MAP_BITS} phase_t;
     phase_t phase;
     logic needs_gpr;
     logic [31:0] data_a, data_b;
@@ -1044,6 +1044,7 @@ module pcp5_boot16 (
             LODS_READ,LODS_INDEX,MOVS_READ,MOVS_INDEX: reg_b=6;
             STRING_COUNT,DOUBLE_COUNT: reg_a=1;
             INS_PORT,OUTS_PORT: begin reg_a=2; reg_b=7; end
+            IO_MAP_PORT: reg_a=2;
             DIV_START: reg_b=2;
             DIV_REMAINDER: reg_a=2;
             EXT_WRITE,PTR_OFFSET: reg_a=mem_alu_dest;
@@ -1918,7 +1919,8 @@ module pcp5_boot16 (
 `endif
         if (phase==RUN && lock_prefix && !memory_bit_write) supported=0;
         if (phase==RUN && (user_privileged || v86_undefined)) supported=0;
-        if (phase==RUN && string_io && io_map_needed) supported=0; // INS and OUTS do not read the bitmap yet
+        // INS and OUTS ask before their first element, whatever the count is.
+        if (phase==RUN && string_io && io_map_needed && !io_granted) supported=0;
         // The gate sequencer checks each frame slot against its selected SS.
         // Select its bus request after the ordinary scalar stack-limit checks.
         if (event_gate) begin
@@ -2075,6 +2077,10 @@ module pcp5_boot16 (
             io_map_port<=io_port; io_map_size<=io_size;
             if (!tr_valid || !tr_is_32 || tr_limit<32'h67) enter_exception(ip,8'd13,32'd0,4'd0);
             else phase<=IO_MAP_BASE;
+        end else if (valid && phase==RUN && protected_irq_enable && string_io && io_map_needed && !io_granted) begin
+            io_map_size<=!string_op[0] ? 2'd0 : wide ? 2'd2 : 2'd1;
+            if (!tr_valid || !tr_is_32 || tr_limit<32'h67) enter_exception(ip,8'd13,32'd0,4'd0);
+            else phase<=IO_MAP_PORT;
         end else if (phase==IO_MAP_BITS && io_map_outside) begin
             enter_exception(ip,8'd13,32'd0,4'd0);
         end else if (valid && phase==RUN && bounded_x87 &&
@@ -2541,6 +2547,7 @@ module pcp5_boot16 (
                 LODS_READ: phase<=LODS_INDEX;
                 LODS_INDEX: begin ip<=pending_ip; retired<=1; phase<=RUN; end
                 POP_WRITE,LEA_WRITE: begin phase<=RUN; ip<=pending_ip; retired<=1; end
+                IO_MAP_PORT: begin io_map_port<=data_a[15:0]; phase<=IO_MAP_BASE; end
                 IO_MAP_BASE: begin io_map_base<=mem_rdata[15:0]; phase<=IO_MAP_BITS; end
                 IO_MAP_BITS: begin
                     if (io_map_denied) enter_exception(ip,8'd13,32'd0,4'd0);

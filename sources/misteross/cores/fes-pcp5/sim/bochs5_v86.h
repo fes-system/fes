@@ -83,6 +83,12 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
         };
         software(8); fault(13,0x42); add({0xcd,0x08,0x90});             // INT 8: its gate is ring 0's
         software(0x22); add({0xcd,0x22});                                 // the handler reads DS, ES, FS and GS
+        // String port instructions ask the bitmap once, before the first element.
+        add({0xba,0x70,0,0xbe,0,0,0xbf,0,1}); fault(13,0); add({0x6e,0x90,0x90});   // OUTSB to the trapped port
+        fault(13,0); add({0x6c,0x90,0x90});                                // INSB from it
+        add({0xba,0x80,0,0x6e,0x6c});                                      // OUTSB and INSB on an admitted port
+        add({0xb9,2,0,0xf3,0x6e});                                         // REP OUTSB of two bytes
+        add({0xba,0x70,0,0xb9,0,0}); fault(13,0); add({0xf3,0x6e,0x90});   // REP OUTSB of none to the trapped port
         fault(7,0); add({0xdb,0xe3});                                     // FNINIT with TS set
         add({0xd9,0xe8});                                                 // FLD1
         add({0xd9,0x1e,0x60,0x00});                                       // FSTP dword [0060h]
@@ -262,7 +268,7 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
         if (finished(after)) break;
     }
     check(seen==expected && interrupted==(scenario==0),"the RTL's V86 events differ from the oracle's");
-    if (!(m.mem.ports==bus.ports && bus.ports.size()==(paged ? 0 : 1) && (paged || (bus.ports[0].address==0x80 && bus.ports[0].write)))) {
+    if (!(m.mem.ports==bus.ports && bus.ports.size()==(paged ? 4 : 1) && bus.ports[0].address==0x80 && bus.ports[0].write)) {
         for (const auto &x:m.mem.ports) std::fprintf(stderr,"RTL port %04x size %u data %x write %d\n",x.address,x.size,x.data,x.write);
         for (const auto &x:bus.ports) std::fprintf(stderr,"Pentium port %04x size %u data %x write %d\n",x.address,x.size,x.data,x.write);
         throw std::runtime_error("the ports a V86 task reached differ from Pentium");
