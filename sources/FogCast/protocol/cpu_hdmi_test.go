@@ -25,6 +25,13 @@ func TestCpuHdmiCapableRequiresExactDE25CaptureContracts(t *testing.T) {
 	if !CpuHdmiCapable(p) {
 		t.Fatal("expected DE25 pc386 capture package to be CPU HDMI capable")
 	}
+	spec := testCpuHdmiPackage()
+	spec.CoreID = "fes.spectrum"
+	spec.ABI = RuntimeContract{ID: ComputerABIID, Major: 1, Minor: 0}
+	spec.ActiveInterfaces[1] = RuntimeInterface{ID: "fes.capture.de25-native", Major: 1, Minor: 0}
+	if !CpuHdmiCapable(spec) {
+		t.Fatal("expected DE25 fes.spectrum fes.capture.de25-native package to be CPU HDMI capable")
+	}
 	p.ProgrammingProfile = ""
 	if !CpuHdmiCapable(p) {
 		t.Fatal("expected omitted hostclient profile with DE25 scanout 1.3 + capture to be capable")

@@ -22,6 +22,7 @@
 #include "generated/fes_de25_ddr_probe.h"
 #endif
 
+#include <array>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
@@ -41,8 +42,20 @@ constexpr uint32_t kInfo = 29, kBegin = 30, kData = 31, kCommit = 32;
 constexpr uint32_t kDisplayGrantBase = 0x95000000;
 #else
 constexpr uint32_t kDisplayGrantBase = 0x00100000;
+constexpr uint32_t kWindowGrantBase = 0x40000000;
+constexpr uint32_t kWindowGrantSpan = 0x10000000;
+constexpr uint32_t kCaptureOffset = 0x00A00000;
+constexpr uint32_t kCaptureSlotBytes = 2u * 1024u * 1024u;
+constexpr uint32_t kCaptureTotalBytes = 3u * kCaptureSlotBytes;
+constexpr uint32_t kFvi1Magic = 0x31495646u;
 #endif
 constexpr uint32_t kErrorIndex = 2, kErrorArgument = 3, kErrorState = 4;
+#ifndef SPECTRUM_BUILD_0
+#define SPECTRUM_BUILD_0 0xccddeeffu
+#define SPECTRUM_BUILD_1 0x8899aabbu
+#define SPECTRUM_BUILD_2 0x44556677u
+#define SPECTRUM_BUILD_3 0x00112233u
+#endif
 
 [[noreturn]] void fail(const std::string& message) {
     std::cerr << "de25 spectrum standard: " << message << '\n';
@@ -76,6 +89,12 @@ struct Board {
     unsigned display_pending = 0;
     bool display_reply = false;
     bool machine_clock_stopped = false;
+#ifndef SPECTRUM_NATIVE48
+    std::vector<uint32_t> capture_ddr = std::vector<uint32_t>(kCaptureTotalBytes / 4u, 0);
+    uint32_t win_cur_addr = 0;
+    uint8_t win_rem = 0;
+    bool win_resp_next = false;
+#endif
 
     Board() : root(*dut.rootp) {
         dut.clk_sys = 0;
@@ -83,6 +102,20 @@ struct Board {
         dut.pixel_clk = 0;
         dut.reset_n = 0;
         dut.pixel_reset_n = 0;
+#ifndef SPECTRUM_NATIVE48
+        dut.scanout_reset_n = 0;
+        dut.machine_reset_n = 0;
+        dut.window_address = 0;
+        dut.window_read = 0;
+        dut.window_write = 0;
+        dut.window_byteenable = 0;
+        dut.window_writedata = 0;
+        dut.win_waitrequest = 0;
+        dut.win_readdata = {};
+        dut.win_readdatavalid = 0;
+        dut.win_writeresponsevalid = 0;
+        dut.win_response = 0;
+#endif
         dut.video_ready = 1;
         dut.stream_ready = 1;
         dut.clock_fault = 0;
@@ -97,7 +130,14 @@ struct Board {
         run_clocks(8);
         dut.reset_n = 1;
         dut.pixel_reset_n = 1;
-        run_clocks(8);
+#ifndef SPECTRUM_NATIVE48
+        dut.scanout_reset_n = 1;
+        dut.machine_reset_n = 1;
+#endif
+        run_clocks(16);
+#ifndef SPECTRUM_NATIVE48
+        grant_window(kWindowGrantBase, 1);
+#endif
     }
     // Advance to the next edge of the three unrelated clocks: 0 pixel or a
     // falling edge, 1 a machine rise, 2 a peripheral (computer slave) rise.
@@ -105,24 +145,66 @@ struct Board {
         if (next_pixel < next_sys && next_pixel < next_bus) {
             next_pixel += kPixelHalfPs;
             dut.pixel_clk = !dut.pixel_clk;
+#ifdef SPECTRUM_NATIVE48
             if (dut.pixel_clk) {
                 dut.avm_readdatavalid = display_reply && display_pending != 0;
                 dut.avm_response = 0;
                 if (dut.avm_readdatavalid) --display_pending;
                 if (dut.avm_read && !dut.avm_waitrequest) display_pending += dut.avm_burstcount;
             }
+#endif
             dut.eval();
             return 0;
         }
         if (next_bus < next_sys) {
             next_bus += kBusHalfPs;
             dut.clk_sys = !dut.clk_sys;
+#ifndef SPECTRUM_NATIVE48
+            if (dut.clk_sys) {
+                dut.avm_readdatavalid = display_reply && display_pending != 0;
+                dut.avm_response = 0;
+                if (dut.avm_readdatavalid) --display_pending;
+                if (dut.avm_read && !dut.avm_waitrequest) display_pending += dut.avm_burstcount;
+            }
+#endif
             dut.eval();
             return dut.clk_sys ? 2 : 0;
         }
         next_sys += kSysHalfPs;
         if (machine_clock_stopped) return 0;
         dut.machine_clk = !dut.machine_clk;
+#ifndef SPECTRUM_NATIVE48
+        if (dut.machine_clk) {
+            dut.win_writeresponsevalid = win_resp_next ? 1 : 0;
+            win_resp_next = false;
+            if (dut.win_write && !dut.win_waitrequest) {
+                if (win_rem == 0) {
+                    win_cur_addr = dut.win_address;
+                    win_rem = dut.win_burstcount;
+                }
+                const uint32_t offset = win_cur_addr - kWindowGrantBase;
+                if (offset >= kCaptureOffset && offset + 16u <= kCaptureOffset + kCaptureTotalBytes) {
+                    const uint32_t word_base = (offset - kCaptureOffset) / 4u;
+                    const uint32_t mask = dut.win_byteenable;
+                    for (unsigned lane = 0; lane < 4; ++lane) {
+                        uint32_t existing = capture_ddr[word_base + lane];
+                        const uint32_t val = dut.win_writedata[lane];
+                        uint32_t next = existing;
+                        for (unsigned b = 0; b < 4; ++b) {
+                            if ((mask >> (lane * 4 + b)) & 1u) {
+                                const uint32_t bmask = 0xFFu << (b * 8);
+                                next = (next & ~bmask) | (val & bmask);
+                            }
+                        }
+                        capture_ddr[word_base + lane] = next;
+                    }
+                }
+                win_cur_addr += 16u;
+                --win_rem;
+                if (win_rem == 0) win_resp_next = true;
+            }
+        }
+#endif
         dut.eval();
         if (!dut.machine_clk) sdram.falling(dut, require);
         return dut.machine_clk ? 1 : 0;
@@ -133,6 +215,62 @@ struct Board {
     void run_bus(int clocks) {
         for (int i = 0; i < clocks;) i += step() == 2;
     }
+#ifndef SPECTRUM_NATIVE48
+    void window_write(uint32_t address, uint32_t value) {
+        dut.window_address = address;
+        dut.window_writedata = value;
+        dut.window_byteenable = 0xf;
+        dut.window_write = 1;
+        dut.eval();
+        for (int i = 0; i < 16; ++i) {
+            const bool accepted = !dut.window_waitrequest;
+            run_bus(1);
+            if (accepted) {
+                dut.window_write = 0;
+                require(dut.window_writeresponsevalid && dut.window_response == 0,
+                        "window write refused");
+                return;
+            }
+        }
+        fail("window write stalled");
+    }
+    uint32_t window_read(uint32_t address) {
+        dut.window_address = address;
+        dut.window_read = 1;
+        dut.eval();
+        for (int i = 0; i < 16; ++i) {
+            const bool accepted = !dut.window_waitrequest;
+            run_bus(1);
+            if (accepted) {
+                dut.window_read = 0;
+                require(dut.window_readdatavalid && dut.window_response == 0,
+                        "window read refused");
+                return dut.window_readdata;
+            }
+        }
+        fail("window read stalled");
+    }
+    void grant_window(uint32_t base, uint32_t generation) {
+        bool ready = false;
+        for (int i = 0; i < 128; ++i) {
+            if ((window_read(0x08) & 0x06u) == 0x06u) { ready = true; break; }
+            run_bus(2);
+        }
+        require(ready, "window never reported held+drained before grant");
+        window_write(0x10, base);
+        window_write(0x14, 0);
+        window_write(0x18, kWindowGrantSpan);
+        window_write(0x1c, generation);
+        window_write(0x20, 0);
+        window_write(0x0c, 1);
+        require((window_read(0x08) & 0x09u) == 0x01u, "window grant failed");
+        require(window_read(0x24) == 0, "window reported fault on initial grant");
+        run_clocks(16);
+    }
+    uint32_t capture_word(unsigned slot, uint32_t byte_offset) const {
+        return capture_ddr[(slot * kCaptureSlotBytes + byte_offset) / 4u];
+    }
+#endif
     uint32_t scanout(uint32_t address, bool write, uint32_t value = 0) {
         dut.scanout_address = address;
         dut.scanout_byteenable = 0xf;
@@ -141,9 +279,13 @@ struct Board {
         dut.scanout_writedata = value;
         dut.eval();
         require(!dut.scanout_waitrequest, "scanout stalled a CSR access");
+#ifdef SPECTRUM_NATIVE48
         // Move from either level to the next actual pixel rising edge.
         while (dut.pixel_clk) step();
         while (!dut.pixel_clk) step();
+#else
+        run_bus(1);
+#endif
         require(dut.scanout_response == 0 &&
                 (write ? dut.scanout_writeresponsevalid : dut.scanout_readdatavalid),
                 "scanout CSR rejected");
@@ -448,12 +590,20 @@ int main(int argc, char** argv) {
     require(board.ok(1, 4, 0, "tag") == 4, "ABI tag");
     require(board.ok(1, 6, 0, "minor") == 0, "ABI minor");
     // video, keyboard, gamepad, audio, spectrum tape (bits 0-3 and 5), the
-    // session display (bit 13) and, on a disk model, the spectrum disk (bit
-    // 15). There is no HPS DDR media window (bit 12).
+    // HPS DDR window (bit 12), the session display (bit 13) and, on a disk
+    // model, the spectrum disk (bit 15).
+#ifdef SPECTRUM_NATIVE48
 #if defined(SPECTRUM_DISK_BETA) || defined(SPECTRUM_DISK_UPD765)
     require(board.ok(1, 7, 0, "capabilities") == 0xa02f, "capability word");
 #else
     require(board.ok(1, 7, 0, "capabilities") == 0x202f, "capability word");
+#endif
+#else
+#if defined(SPECTRUM_DISK_BETA) || defined(SPECTRUM_DISK_UPD765)
+    require(board.ok(1, 7, 0, "capabilities") == 0xb02f, "capability word");
+#else
+    require(board.ok(1, 7, 0, "capabilities") == 0x302f, "capability word");
+#endif
 #endif
     constexpr uint16_t first_build_word = (SPECTRUM_BUILD_3 >> 24) |
                                           ((SPECTRUM_BUILD_3 >> 8) & 0xff00);
@@ -623,6 +773,25 @@ int main(int argc, char** argv) {
     board.ok(2, 0, 0, "hold");
     require(board.ok(kInfo, 2, 0, "state") == 2, "a hold dropped the firmware");
     board.ok(2, 0, 1, "second release");
+#ifndef SPECTRUM_NATIVE48
+    // Verify at least 1 committed FVI1 (320x240 INDEX8) raw capture frame in HPS DDR.
+    bool captured_fvi1 = false;
+    for (uint64_t clocks = 0; clocks < 2000000 && !captured_fvi1; clocks += 5000) {
+        board.run_clocks(5000);
+        const uint32_t seq = board.capture_word(0, kCaptureSlotBytes - 64u);
+        const uint32_t dims = board.capture_word(0, kCaptureSlotBytes - 60u);
+        const uint32_t fmt_seq = board.capture_word(0, kCaptureSlotBytes - 24u);
+        const uint32_t fmt_magic = board.capture_word(0, kCaptureSlotBytes - 20u);
+        const uint32_t pal0 = board.capture_word(0, 0x1FF800u);
+        const uint32_t pal7 = board.capture_word(0, 0x1FF800u + 7u * 4u);
+        if (seq >= 1 && dims == ((240u << 16) | 320u) && fmt_seq == seq && fmt_magic == kFvi1Magic &&
+            pal0 == 0x00000000u && pal7 == 0x00CDCDCDu) {
+            captured_fvi1 = true;
+        }
+    }
+    require(captured_fvi1, "raw capture did not commit a valid 320x240 FVI1 frame to HPS DDR");
+    require(board.window_read(0x24) == 0, "window reported fault during capture");
+#endif
     require(board.read(kFault) == 0, "transport fault");
     std::cout << "de25 spectrum standard: ok\n";
     return 0;
