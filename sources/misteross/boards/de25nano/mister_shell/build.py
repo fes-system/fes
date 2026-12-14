@@ -90,6 +90,13 @@ PORT_FILES_MARKER = "# fes.mister-shell port files\n"
 # already provides. Anything else names the core's hierarchy under sys_top
 # and needs its own review before the shell can apply it.
 SDC_ALLOWED = re.compile(r"^\s*(#.*)?$|^\s*derive_pll_clocks\s*$|^\s*derive_clock_uncertainty\s*$")
+# A port's reviewed constraints: config/port-sdc/<core_id>.sdc in the fes
+# repository, beside its signoff table and reviewed in the PR that adds or
+# changes it. The shell appends it to its own, so it reads the shell's $base
+# and names the core's nodes as "${base}|emu|...". A port's own SDC stays
+# refused: upstream's names sys_top paths and cuts clock groups wholesale.
+PORT_SDC = "config/port-sdc"
+REPOSITORY = HERE.parents[4]
 BUILD_DATE = "000000"
 # The board's own GHRD already has a module `pll` (its system PLL). The core's
 # PLL is generated as this module, and the one line of the core that
@@ -370,7 +377,25 @@ def record_parameters(spec, provenance=None):
     table = machine_findings.port_table_sha256(spec.CORE_ID)
     if table is not None:
         parameters["port_signoff_sha256"] = table
+    if spec.PORT_SDC is not None:
+        parameters["port_sdc_sha256"] = sha(spec.PORT_SDC)
     return parameters
+
+
+def port_sdc(core_id):
+    """A port's reviewed constraints (config/port-sdc/<core_id>.sdc), or None when it has none."""
+    path = REPOSITORY / PORT_SDC / (core_id + ".sdc")
+    if path.is_symlink():
+        raise PortSpecError(f"{PORT_SDC}/{core_id}.sdc is a link")
+    return path.read_bytes() if path.is_file() else None
+
+
+def shell_sdc(shell, core_id, reviewed):
+    """The constraints the build applies: the shell's, then the port's reviewed ones."""
+    if reviewed is None:
+        return shell
+    return (shell + f"\n# {core_id}'s reviewed constraints ({PORT_SDC}/{core_id}.sdc).\n".encode()
+            + reviewed)
 
 
 def port_spec(tree, core_id):
@@ -405,6 +430,8 @@ def port_spec(tree, core_id):
     spec.EXTERNAL_SHA256["port-pll/request.json"] = sha(json.dumps(request, sort_keys=True).encode())
     spec.component_files = lambda sources: component_files(spec, sources)
     spec.project_files = lambda sources: {}
+    spec.PORT_SDC = port_sdc(core_id)
+    spec.sdc = lambda sources: shell_sdc(sources[SDC], core_id, spec.PORT_SDC)
     spec.generate_ip = lambda project, tool: generate_core_pll(spec, project, tool)
     spec.record_parameters = lambda root: record_parameters(spec)
     # What the shared producer's tool locator reads from a spec.

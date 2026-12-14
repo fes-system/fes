@@ -75,6 +75,12 @@ A port must meet all of these:
   `derive_clock_uncertainty`. Upstream constraints name `sys_top` paths and
   cut clock groups wholesale. Every crossing the shell adds is named in
   `mister-shell-clocks.sdc` instead.
+- A port whose core needs constraints of its own (a multicycle on its SDRAM
+  reads, a false path into one of its synchronisers) has them reviewed in
+  fes as `config/port-sdc/<core_id>.sdc`, beside its signoff table. The
+  build appends that file to the shell's constraints, so it names the core's
+  nodes as `"${base}|emu|..."`, and records its digest as the build
+  parameter `port_sdc_sha256`. It names nodes inside `emu` only.
 
 ## Building
 
