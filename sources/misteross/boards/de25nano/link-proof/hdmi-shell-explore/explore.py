@@ -1397,12 +1397,8 @@ def stage_spectrum_sources(project: Path, output: Path) -> str:
         "spectrum_upd765.sv",
         "spectrum_machine.sv",
         "fes_computer_mailbox.v",
-    ):
-        qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_spectrum/{sv}')
-    for v in (
         "fes_firmware_upload.v",
         "fes_spectrum_firmware_rom.v",
-        "spectrum_pr_tape_store.v",
         "spectrum_ram.v",
         "spectrum_tape.v",
         "spectrum_snapshot.v",
@@ -1410,6 +1406,10 @@ def stage_spectrum_sources(project: Path, output: Path) -> str:
         "spectrum_audio.v",
         "spectrum_video.v",
         "zonx_ay.v",
+    ):
+        qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_spectrum/{sv}')
+    for v in (
+        "spectrum_pr_tape_store.v",
         "persona_spectrum_wrapper.v",
     ):
         qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_spectrum/{v}')
