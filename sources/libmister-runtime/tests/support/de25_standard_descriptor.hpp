@@ -50,12 +50,20 @@ inline void De25SpectrumSnapshots(mister::CoreDescriptor* d) {
  if(id!="fes.spectrum")d->interfaces.push_back({"fes.media.spectrum-snapshot-128",1,0,false});
  if(id=="fes.spectrum-plus3")d->interfaces.push_back({"fes.media.spectrum-snapshot-plus3",1,0,false});
 }
-// Live capability word 0x202f (boards/de25nano/spectrum/standard_tb.cpp).
+// Live capability word 0x202f (legacy non-window Spectrum bench / mock fixtures).
 inline mister::CoreDescriptor De25SpectrumDescriptor(std::uint64_t bytes=16384,const char* id="fes.spectrum") {
  auto d=De25StandardShellDescriptor(id);
  d.interfaces.push_back({"fes.media.spectrum-tape",2,0,true});
  De25SpectrumSnapshots(&d);
  De25FirmwareRequirement(&d,bytes);return d;
+}
+// Live capability word 0x302f: standard Spectrum with HPS DDR capture window.
+inline mister::CoreDescriptor De25SpectrumCaptureDescriptor(std::uint64_t bytes=16384,const char* id="fes.spectrum") {
+ auto d=De25SpectrumDescriptor(bytes,id);
+ d.interfaces.push_back({"fes.memory.hps-ddr",1,0,true});
+ d.interfaces.push_back({"fes.fabric.de25-hps-window",1,0,true});
+ d.interfaces.push_back({"fes.capture.de25-native",1,0,false});
+ return d;
 }
 // Live capability word 0xa02f: the Spectrum's with the disk (bit 15), media
 // unit 1 (boards/de25nano/spectrum/standard_tb.cpp, disk models).

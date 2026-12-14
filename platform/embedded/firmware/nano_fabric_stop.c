@@ -134,9 +134,21 @@ enum { SC_ID, SC_VERSION, SC_BUILD0, SC_BUILD1, SC_BUILD2, SC_BUILD3, SC_SERIAL,
 #define SC_COMMAND_SNAPSHOT UINT32_C(8)
 #define SC_STOPPED_MASK (SC_RETIRED|SC_DRAINED|SC_DISPLAY_READY|SC_CONFIGURED|SC_DMA_REJECTED)
 static int is_scanout_abi(uint32_t abi)
-{ return fes_nano_program_is_upload_shell_abi(abi); }
+{
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    return fes_nano_program_is_upload_shell_abi(abi) || abi==FES_NANO_PROGRAM_PR_SHELL_ABI;
+#else
+    return fes_nano_program_is_upload_shell_abi(abi);
+#endif
+}
 static int is_standard_abi(uint32_t abi)
-{ return abi==FES_NANO_PROGRAM_STANDARD_ABI; }
+{
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    return abi==FES_NANO_PROGRAM_STANDARD_ABI || abi==FES_NANO_PROGRAM_PR_SHELL_ABI;
+#else
+    return abi==FES_NANO_PROGRAM_STANDARD_ABI;
+#endif
+}
 static int scanout_identity(struct fes_nano_fabric_stop *s,struct fes_nano_fabric_snapshot *v)
 {
     const uint32_t offsets[]={0x00,0x04,FES_NANO_SCANOUT_BUILD0,FES_NANO_SCANOUT_BUILD0+4,
@@ -193,7 +205,12 @@ static int scanout_stop(struct fes_nano_fabric_stop *s)
     uint32_t status,serial;
     if(scanout_identity(s,&v) || read_word(s,SC_STATUS_OFFSET,&status))return s->first_error;
     unsigned std=is_standard_abi(s->abi);
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    unsigned pr_shell=s->abi==FES_NANO_PROGRAM_PR_SHELL_ABI;
+    uint32_t allowed=std ? ((pr_shell ? SC_CONFIGURED : 0U)|SC_DRAINED|SC_DISPLAY_READY|SC_BUSY) : (SC_STOPPED_MASK|SC_BUSY);
+#else
     uint32_t allowed=std ? (SC_DRAINED|SC_DISPLAY_READY|SC_BUSY) : (SC_STOPPED_MASK|SC_BUSY);
+#endif
     if((status&~allowed))return fail(s,-71);
     if(std ? !s->disable_issued : !(status&SC_RETIRED)) {
         s->disable_issued=1;
@@ -204,6 +221,13 @@ static int scanout_stop(struct fes_nano_fabric_stop *s)
         if(read_word(s,SC_STATUS_OFFSET,&status))return s->first_error;
         if((status&~allowed) || (!std && !(status&SC_RETIRED)))return fail(s,-71);
         if((status&(SC_DRAINED|SC_BUSY))==SC_DRAINED) {
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+            if(pr_shell && (status&SC_CONFIGURED)) {
+                if(write_word(s,SC_COMMAND_OFFSET,4U))return s->first_error;
+                s->io.wait(s->io.context);
+                continue;
+            }
+#endif
             if(read_word(s,SC_SERIAL_OFFSET,&serial))return s->first_error;
             if(serial==UINT32_MAX)return fail(s,-75);
             if(write_word(s,SC_COMMAND_OFFSET,SC_COMMAND_SNAPSHOT) || scanout_snapshot(s,&v))return s->first_error;

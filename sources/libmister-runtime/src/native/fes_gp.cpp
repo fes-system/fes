@@ -1854,7 +1854,8 @@ Error FesGpCoreDriver::EnsureRetainedComputerSaved(const CoreDescriptor& descrip
 	// window, and its dirty chunks were that session's to store. Until a
 	// retained window and its save state can be recovered, nothing may
 	// replace the machine: its guest disk writes would be lost.
-	if (DeclaresDe25HpsWindow(descriptor))
+	if (DeclaresDe25HpsWindow(descriptor) &&
+		(DeclaresDe25AtaPaged(descriptor) || De25Declares(descriptor, FesComputerInterfacePc386MachineID)))
 		return {ErrorCode::save_failed, "a retained window machine's disk cannot be checked for unsaved changes", "save"};
 	// Normal Identify discovers a newly programmed empty unit. A lost image
 	// can have media loaded: verify its live identity/capabilities only, then

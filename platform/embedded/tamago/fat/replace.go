@@ -31,12 +31,25 @@ var ErrReplaced = errors.New("FAT32 file replaced after open")
 // at most unreferenced/dirty clusters to external repair), and never exposes
 // torn half-written file contents. Cancellation or I/O failure after the first
 // write retires the volume with ErrMutation.
-func (v *Volume) ReplaceFile(ctx context.Context, name string, data []byte) (err error) {
+func (v *Volume) ReplaceFile(ctx context.Context, name string, data []byte) error {
+	return v.ReplaceFileChunks(ctx, name, [][]byte{data}, len(data))
+}
+
+// ReplaceFileChunks atomically replaces name (or creates it if absent) from
+// chunked byte slices totalling total bytes without flattening chunks first.
+func (v *Volume) ReplaceFileChunks(ctx context.Context, name string, chunks [][]byte, total int) (err error) {
 	if ctx == nil || !fs.ValidPath(name) || name == "." {
 		return fs.ErrInvalid
 	}
-	if len(data) > maxFileBytes {
+	if total < 0 || total > maxFileBytes {
 		return ErrCapacity
+	}
+	var chunkSum int64
+	for _, c := range chunks {
+		chunkSum += int64(len(c))
+	}
+	if chunkSum != int64(total) {
+		return fs.ErrInvalid
 	}
 	if err = ctx.Err(); err != nil {
 		return err
@@ -56,7 +69,7 @@ func (v *Volume) ReplaceFile(ctx context.Context, name string, data []byte) (err
 		if err != nil {
 			return err
 		}
-		return v.createLocked(ctx, name, units, data, false)
+		return v.createLockedChunks(ctx, name, units, chunks, total, false)
 	}
 	if err != nil {
 		return &fs.PathError{Op: "replace", Path: name, Err: err}
@@ -70,7 +83,7 @@ func (v *Volume) ReplaceFile(ctx context.Context, name string, data []byte) (err
 		return err
 	}
 	clusterBytes := int(v.sectorsPerCluster) * block.SectorSize
-	newClusters := (len(data) + clusterBytes - 1) / clusterBytes
+	newClusters := (total + clusterBytes - 1) / clusterBytes
 	newChain, err := v.freeClusters(ctx, newClusters)
 	if err != nil {
 		return err
@@ -200,7 +213,7 @@ func (v *Volume) ReplaceFile(ctx context.Context, name string, data []byte) (err
 
 	// 2. Write and flush new data blocks into fresh clusters (old chain untouched).
 	if len(newChain) > 0 {
-		if err = v.writeChain(newChain, data, write); err != nil {
+		if err = v.writeChainChunks(newChain, chunks, total, write); err != nil {
 			return err
 		}
 		if err = flush(); err != nil {
@@ -225,7 +238,7 @@ func (v *Volume) ReplaceFile(ctx context.Context, name string, data []byte) (err
 	}
 	binary.LittleEndian.PutUint16(d[20:], uint16(first>>16))
 	binary.LittleEndian.PutUint16(d[26:], uint16(first))
-	binary.LittleEndian.PutUint32(d[28:], uint32(len(data)))
+	binary.LittleEndian.PutUint32(d[28:], uint32(total))
 	if now := v.currentTimeLocked(); !now.IsZero() {
 		date, clockTime, _ := encodeFATTimestamp(now)
 		binary.LittleEndian.PutUint16(d[18:], date)

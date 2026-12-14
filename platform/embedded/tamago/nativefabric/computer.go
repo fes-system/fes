@@ -482,3 +482,28 @@ func (v *HPSContextVerifier) ResumeStorageAfterReturn(store *packagestore.Store)
 	}
 	return store.ResumeAfterReturn(returned.Owner, returned.Generation)
 }
+
+// ResumeStorageAfterPRShellReturn consumes this verifier's closed static
+// PR shell return before reopening non-shared SD storage.
+func (v *HPSContextVerifier) ResumeStorageAfterPRShellReturn(store *packagestore.Store) error {
+	if v == nil || store == nil {
+		return errors.New("native fabric: owned PR shell return and store required")
+	}
+	v.computerMu.Lock()
+	if !v.prShellClosed || v.prShellSDResumed || v.prShellGeneration > math.MaxUint64-3 ||
+		v.prShellReturn.Generation != v.prShellGeneration+3 {
+		v.computerMu.Unlock()
+		return errors.New("native fabric: successful PR shell return unavailable or already consumed for SD")
+	}
+	returned := v.prShellReturn
+	v.prShellSDResumed = true
+	v.computerMu.Unlock()
+	observed, err := v.Verify(v.Identity())
+	if err != nil {
+		return err
+	}
+	if observed.Bridges != returned || !v.reconfigurationSource(observed) {
+		return errors.New("native fabric: live PR shell closure changed before SD ownership transfer")
+	}
+	return store.ResumeAfterReturn(returned.Owner, returned.Generation)
+}

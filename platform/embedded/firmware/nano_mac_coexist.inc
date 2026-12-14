@@ -130,8 +130,14 @@ static int mac_window_role(unsigned phase,uint64_t gen,const struct fes_nano_bri
     if(configuration_program.role==FES_NANO_PROGRAM_ROLE_STANDARD)
         return phase==WINDOW_RUNNING && gen==configuration.generation && standard_mac_platform();
 #endif
-    return configuration_program.role==FES_NANO_PROGRAM_ROLE_MENU &&
-        configuration_program.control_abi==FES_NANO_PROGRAM_MENU_ABI && identity_probe.abi==FES_NANO_PROGRAM_MENU_ABI &&
+    return ((configuration_program.role==FES_NANO_PROGRAM_ROLE_MENU &&
+             configuration_program.control_abi==FES_NANO_PROGRAM_MENU_ABI && identity_probe.abi==FES_NANO_PROGRAM_MENU_ABI)
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+            || (configuration_program.role==FES_NANO_PROGRAM_ROLE_PR_SHELL &&
+                configuration_program.control_abi==FES_NANO_PROGRAM_PR_SHELL_ABI &&
+                identity_probe.abi==FES_NANO_PROGRAM_PR_SHELL_ABI)
+#endif
+           ) &&
         identity_probe.bridges==b && identity_probe.active && !identity_probe.failed && !identity_probe.first_error &&
         !identity_probe.cleanup_error && identity_probe.reader==FES_NANO_READER_WINDOW &&
         identity_probe.stage==(phase==WINDOW_CLOSE ? FES_ID_CLOSE:phase==WINDOW_RUNNING ? FES_ID_DDR_READ:FES_ID_DDR_RELEASE) && provider.control_expected==1 &&
@@ -167,12 +173,28 @@ static int mac_window_owner(unsigned phase)
         fes_nano_cold_owns(&provider,r->binding.owner,r->binding.epoch)==1;
 }
 
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+static int fes_nano_pr_ste_word_lookup(unsigned offset,uint64_t *value);
+static int fes_nano_pr_scanout_ste_word_lookup(unsigned offset,uint64_t *value);
+static int fes_nano_pr_scanout_tables_install(void);
+static void fes_nano_pr_scanout_tables_clear(void);
+#endif
 static uint64_t mac_window_word(unsigned offset)
 {
 #if defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER
     if(offset>=64 && offset<128 && menu_mac.vmid){
         if(offset==64 && menu_mac.withdrawn)return 0;
         return nano_stage2_ste_word((offset-64)/8,menu_mac.vmid,NANO_MAC_TABLE_BASE+0x4000);
+    }
+#endif
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    if(offset>=640 && offset<704) {
+        uint64_t pr_word=0;
+        if(fes_nano_pr_ste_word_lookup(offset-640,&pr_word))return pr_word;
+    }
+    if(offset>=832 && offset<896) {
+        uint64_t pr_word=0;
+        if(fes_nano_pr_scanout_ste_word_lookup(offset-832,&pr_word))return pr_word;
     }
 #endif
     return mac_table_word(offset);
@@ -286,8 +308,16 @@ static int mac_window_tables(struct mac_transaction *t)
     }
     return mac_window_stable(t);
 }
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+static int fes_nano_pr_mac_window_frame(struct mac_transaction *t,uint32_t *sequence);
+static int fes_nano_pr_mac_window_progress(void);
+#endif
 static int mac_window_frame(struct mac_transaction *t,uint32_t *sequence)
 {
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    if(configuration_program.role==FES_NANO_PROGRAM_ROLE_PR_SHELL)
+        return fes_nano_pr_mac_window_frame(t,sequence);
+#endif
     /* Do not refresh STATUS at close: the real presenter latches its final
      * generation/sequence atomically on STATUS before disabling the endpoint.
      * Generic reader disable cannot modify these FMS1 snapshot registers. */
@@ -328,10 +358,19 @@ __attribute__((noinline)) static int mac_window_open(void)
        !mac_handoff_view(&source_retirement) || !mac_window_tables(&t) || !mac_window_frame(&t,&seq))
         return mac_window_failed(1);
     mac_window.generation=mac_handoff.generation;mac_window.completed=0;mac_window.displayed=0;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    if(configuration_program.role==FES_NANO_PROGRAM_ROLE_PR_SHELL && !fes_nano_pr_scanout_tables_install())
+        return mac_window_failed(2);
+#endif
     if(!mac_window_base(&t,0x80,&t.table,NANO_MAC_TABLE_BASE) ||
        !mac_window_base(&t,0x90,&t.cmd,MAC_CMD) || !mac_window_base(&t,0xa0,&t.evt,MAC_EVT) ||
        !mac_window_enable(&t,8) || !mac_window_invalidate(&t) || !mac_window_enable(&t,12) ||
-       !mac_window_enable(&t,13) || !mac_window_tables(&t))return mac_window_failed(2);
+       !mac_window_enable(&t,13) || !mac_window_tables(&t)) {
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+        if(configuration_program.role==FES_NANO_PROGRAM_ROLE_PR_SHELL)fes_nano_pr_scanout_tables_clear();
+#endif
+        return mac_window_failed(2);
+    }
     mac_window.completed=t.commands;mac_window.active=1;
     NOTICE("FES_NANO_MAC_COEXIST_OPEN generation=%llu baseline=%u cursor=%u commands=%u cr0=13 secure_cr0=0 mac_reset=1 grant=0\n",
         (unsigned long long)mac_window.generation,mac_handoff.cursor,t.cursor,t.commands);
@@ -343,6 +382,10 @@ int fes_nano_mac_window_progress(void)
 {
     if(mac_handoff.failed)return -1;
     if(!mac_window.active || identity_probe.stage!=FES_ID_DDR_READ)return 0;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    if(configuration_program.role==FES_NANO_PROGRAM_ROLE_PR_SHELL)
+        return fes_nano_pr_mac_window_progress();
+#endif
     struct mac_transaction t={.table=NANO_MAC_TABLE_BASE,.cmd=MAC_CMD,.evt=MAC_EVT,.control=13,
         .cursor=(mac_handoff.cursor+6U)&15U,.commands=6,.phase=WINDOW_RUNNING};
     t.start=t.last=FES_PROBE_COUNTER()/400U;
@@ -395,7 +438,12 @@ __attribute__((noinline)) static int mac_window_close(void)
        !mac_window_enable(&t,0) || !mac_window_base(&t,0x80,&t.table,NANO_SDM_INPUT_ARENA) ||
        !mac_window_enable(&t,8) || !mac_window_invalidate(&t) || !mac_window_enable(&t,0) ||
        t.commands!=16 || t.cursor!=mac_handoff.cursor || !mac_window_base(&t,0x90,&t.cmd,0x94008000) ||
-       !mac_window_base(&t,0xa0,&t.evt,0x94009000) || !mac_window_tables(&t) || !mac_handoff_view(&source_retirement))
+       !mac_window_base(&t,0xa0,&t.evt,0x94009000))
+        return mac_window_failed(4);
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    if(configuration_program.role==FES_NANO_PROGRAM_ROLE_PR_SHELL)fes_nano_pr_scanout_tables_clear();
+#endif
+    if(!mac_window_tables(&t) || !mac_handoff_view(&source_retirement))
         return mac_window_failed(4);
     mac_window.active=0;mac_window.completed=t.commands;
     NOTICE("FES_NANO_MAC_COEXIST_CLOSE generation=%llu frame=%u cursor=%u commands=%u restored=1 mac_reset=1 grant=0\n",

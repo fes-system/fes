@@ -272,6 +272,9 @@ func (d *Device) ReadSectors(lba uint64, dst []byte) error {
 		copy(dst[n:n+512], sector[:])
 		d.recordChunkLocked(false, false, false, 1)
 		lba++
+		if (n/512)&15 == 15 {
+			runtime.Gosched()
+		}
 	}
 	if len(dst) > 0 {
 		d.stats.readOps++
@@ -329,6 +332,7 @@ func (d *Device) readMultiPIOLocked(lba uint64, dst []byte) error {
 		d.recordChunkLocked(false, false, usedCMD23, blocks)
 		lba += uint64(blocks)
 		offset += chunkBytes
+		runtime.Gosched()
 	}
 	if len(dst) > 0 {
 		d.stats.readOps++

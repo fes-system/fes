@@ -798,14 +798,18 @@ endpoint's reported FirmwareInfo size to equal it. A package may declare any
 supported `fes.computer` minor from the lowest one its interfaces need (1.1
 for capability bits 16..31, such as the PC/XT and pc386 ones), so a compatible
 minor rebuild needs no runtime change. The static profile needs the optional
-`fes.expansion.zx81-bus` 2.0 and the ZX81 cassette, and native recording
-(`fes.capture.pc386-native`, optional) needs `fes.pc386.machine`.
+`fes.expansion.zx81-bus` 2.0 and the ZX81 cassette, native PC recording
+(`fes.capture.pc386-native`, optional) needs `fes.pc386.machine`, and DE25
+native capture (`fes.capture.de25-native` 1.0, optional; permitted on
+`fes.computer` 1.0 and 1.1) needs `fes.fabric.de25-hps-window` 1.0.
 `NativeHardware::capabilities()` lists the shell and every machine interface
 (the window ones only where a window backend exists). Lost-process recovery
 picks a retained machine's guard from what it declares: the ZX81 SAVE check
 for cassette SAVE, the same unit-0 snapshot check for a writable floppy (a
-dirty disk blocks retirement, as a dirty SAVE does), refusal for a window
-machine, or identity alone for a read-only machine.
+dirty disk blocks retirement, as a dirty SAVE does), refusal for retained
+disk-backed window machines (`fes.pc386.ata-disk` 1.0 or `fes.pc386.machine`),
+or identity alone for read-only and capture-only window machines such as DE25
+`fes.spectrum`.
 
 `fes.simple-computer` also accepts mid-session `replace_live_media` /
 `clear_media` on an active generation without holding execution reset. Tape
@@ -1906,9 +1910,15 @@ the released window and the next launch allocates a different grant.
 
 ## DE25 CPU HDMI capture-to-scanout
 
-For an active DE25 `fes.pc386` (`486sx`/`486dx`) or `fes.pcp5` session declaring
-`fes.capture.pc386-native` 1.0 and `fes.video.session-display` 1.0,
-`Runtime::CpuHdmi` manages an
+For an active DE25 session declaring `fes.video.session-display` 1.0 plus
+either `fes.capture.pc386-native` 1.0 (`fes.pc386` `486sx`/`486dx`, `fes.pcp5`)
+or `fes.capture.de25-native` 1.0 (standalone Linux `fes.spectrum` models
+`48`, `128`, `plus3`, and `pentagon` on `fes.computer` 1.0 +
+`fes.fabric.de25-hps-window` 1.0 + `fes.memory.hps-ddr` 1.0, where
+`fes_de25_raw_capture` + `fes_de25_hps_window_capture` write compact
+`320x240` `FVI1` (`INDEX8`) frames to the shared HPS DDR ring and
+`fes_de25_min_scanout` scans out the 3-slot buffer), `Runtime::CpuHdmi`
+manages an
 in-process `CpuHdmiWorker` (`src/linux/cpu_hdmi.cpp`) that auto-starts at
 core load (`beam`, `bilinear`, `none`, `stripes=8`; non-fatal fallback if
 start fails) and is controlled over protocol 2

@@ -125,12 +125,14 @@ class Pcp5PolicyTests(unittest.TestCase):
     def test_policy_selects_a_table_per_core(self):
         self.assertTrue(self.selected('fes.pc386'))
         self.assertTrue(self.selected('fes.pcp5'))
+        self.assertTrue(self.selected('fes.spectrum'))
         with self.assertRaisesRegex(mf.BuildError, 'another core'):
-            self.selected('fes.spectrum')
+            self.selected('fes.atari-st')
         self.assertEqual(mf.TABLES['fes.pcp5'], TABLE.TABLE)
         self.assertEqual(mf.TABLES['fes.pc386'], PC386.TABLE)
+        self.assertIn('fes.spectrum', mf.TABLES)
         with self.assertRaisesRegex(mf.BuildError, 'no reviewed basis table'):
-            mf.bases('fes.spectrum')
+            mf.bases('fes.atari-st')
 
     def test_sources_bind_the_pcp5_table(self):
         inputs = {**TABLE.SOURCES, TABLE.TABLE: common.sha(ROOT / TABLE.TABLE)}

@@ -125,6 +125,15 @@ std::string NewRuntimeInstance()
 }
 
 constexpr char PC386CaptureID[] = "fes.capture.pc386-native";
+constexpr char De25NativeCaptureID[] = "fes.capture.de25-native";
+
+bool HasCaptureInterface(const std::vector<SupportedInterface>& interfaces)
+{
+	return std::any_of(interfaces.begin(), interfaces.end(), [](const SupportedInterface& item) {
+		return (item.id == PC386CaptureID || item.id == De25NativeCaptureID) &&
+			item.major == 1 && item.minor == 0;
+	});
+}
 
 bool SameCpuHdmiConfig(const CpuHdmiRequest& a, const CpuHdmiRequest& b)
 {
@@ -203,6 +212,25 @@ void OfferPC386Capture(const CoreDescriptor& descriptor, const std::string& test
 	}
 }
 
+void OfferDe25NativeCapture(const CoreDescriptor& descriptor, SupportedABI& abi)
+{
+	if (!IsDe25PC386CaptureTarget(descriptor) ||
+		abi.id != native::generated::FesComputerABIID ||
+		descriptor.abi.major != 1 || descriptor.abi.minor > native::generated::FesComputerABIMinor ||
+		std::none_of(descriptor.interfaces.begin(), descriptor.interfaces.end(), [](const CoreInterface& item) {
+			return item.id == "fes.fabric.de25-hps-window" && item.required &&
+				item.major == 1 && item.minor == 0;
+		})) return;
+	for (const auto& declared : descriptor.interfaces) {
+		if (declared.id != De25NativeCaptureID || declared.required || declared.major != 1 || declared.minor != 0)
+			continue;
+		const auto position = std::lower_bound(abi.interfaces.begin(), abi.interfaces.end(), declared.id,
+			[](const SupportedInterface& item, const std::string& id) { return item.id < id; });
+		abi.interfaces.insert(position, {De25NativeCaptureID, 1, 0});
+		return;
+	}
+}
+
 void NegotiateActiveInterfaces(const CoreDescriptor& descriptor, const std::string& test_reader,
 	Capabilities& capabilities)
 {
@@ -213,6 +241,7 @@ void NegotiateActiveInterfaces(const CoreDescriptor& descriptor, const std::stri
 			(abi.minor != descriptor.abi.minor &&
 				!(abi.id == native::generated::FesComputerABIID && descriptor.abi.minor < abi.minor))) continue;
 		OfferPC386Capture(descriptor, test_reader, abi);
+		OfferDe25NativeCapture(descriptor, abi);
 		for (const CoreInterface& declared : descriptor.interfaces) {
 			for (const SupportedInterface& supported : abi.interfaces) {
 				if (declared.id == supported.id &&
@@ -1823,10 +1852,7 @@ public:
 			return item.id == native::generated::FesComputerInterfaceVideoSessionDisplayID &&
 				item.major == 1 && item.minor == 0;
 		});
-		const bool has_capture = std::any_of(ifaces.begin(), ifaces.end(), [](const SupportedInterface& item) {
-			return item.id == PC386CaptureID && item.major == 1 && item.minor == 0;
-		});
-		return desc.target.platform == "de25_nano" && has_session && has_capture;
+		return desc.target.platform == "de25_nano" && has_session && HasCaptureInterface(ifaces);
 	}
 
 	void MaybeAutoStartCpuHdmi(std::uint64_t generation, bool caller_holds_busy = false)

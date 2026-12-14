@@ -36,18 +36,26 @@ MACHINE = Machine(
     # ones on every model, 128K ones on the paged models and +2A/+3 ones on
     # the +2A/+3. The disk models add the disk unit and the controller that
     # names its image format.
-    model_interfaces={'48': (('fes.media.spectrum-snapshot', 1, 0, False),),
+    model_interfaces={'48': (('fes.media.spectrum-snapshot', 1, 0, False),
+                             ('fes.memory.hps-ddr', 1, 0),
+                             ('fes.capture.de25-native', 1, 0, False)),
                       '128': (('fes.media.spectrum-snapshot', 1, 0, False),
-                              ('fes.media.spectrum-snapshot-128', 1, 0, False)),
+                              ('fes.media.spectrum-snapshot-128', 1, 0, False),
+                              ('fes.memory.hps-ddr', 1, 0),
+                              ('fes.capture.de25-native', 1, 0, False)),
                       'plus3': (('fes.media.spectrum-disk', 1, 0),
                                 ('fes.media.spectrum-disk-plus3', 1, 0, False),
                                 ('fes.media.spectrum-snapshot', 1, 0, False),
                                 ('fes.media.spectrum-snapshot-128', 1, 0, False),
-                                ('fes.media.spectrum-snapshot-plus3', 1, 0, False)),
+                                ('fes.media.spectrum-snapshot-plus3', 1, 0, False),
+                                ('fes.memory.hps-ddr', 1, 0),
+                                ('fes.capture.de25-native', 1, 0, False)),
                       'pentagon': (('fes.media.spectrum-disk', 1, 0),
                                    ('fes.media.spectrum-disk-trdos', 1, 0, False),
                                    ('fes.media.spectrum-snapshot', 1, 0, False),
-                                   ('fes.media.spectrum-snapshot-128', 1, 0, False))},
+                                   ('fes.media.spectrum-snapshot-128', 1, 0, False),
+                                   ('fes.memory.hps-ddr', 1, 0),
+                                   ('fes.capture.de25-native', 1, 0, False))},
     model_profiles={'native48': 'de25-native-spectrum48-v1'})
 
 

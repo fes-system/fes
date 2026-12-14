@@ -61,3 +61,47 @@ func reserveReaderMemory(source []byte, arenaBytes uint64, sourceBytes int) (*na
 	}
 	return readerMemoryRegion, nil
 }
+
+// MenuArenaBytes returns the pinned 8 MiB dual-slot scanout arena (0x95000000),
+// reusing an existing standalone MENU reservation when already initialized.
+func MenuArenaBytes() (uint64, []byte, error) {
+	readerMemoryMu.Lock()
+	defer readerMemoryMu.Unlock()
+	if profileReaderMemoryBase != 0x95000000 || profileReaderMemoryArenaBytes != 8<<20 {
+		return 0, nil, errors.New("DE25: menu scanout arena unavailable")
+	}
+	if err := InitDevices(); err != nil {
+		return 0, nil, err
+	}
+	ranges := []arm64map.Range{{Base: profileReaderMemoryBase, Bytes: profileReaderMemoryArenaBytes, Kind: arm64map.Uncached}}
+	before, err := arm64map.Verify(profileRAMStart, profileRAMSize, ranges)
+	if err != nil {
+		return 0, nil, err
+	}
+	if readerMemoryRegion != nil {
+		if uint64(len(readerMemoryRegion.Bytes)) != profileReaderMemoryArenaBytes {
+			return 0, nil, errors.New("DE25: existing menu arena size mismatch")
+		}
+		return readerMemoryRegion.Address, readerMemoryRegion.Bytes, nil
+	}
+	if readerMemoryAttempted {
+		return 0, nil, errors.New("DE25: cold reader reservation unavailable")
+	}
+	readerMemoryAttempted = true
+	data := unsafe.Slice((*byte)(unsafe.Pointer(uintptr(profileReaderMemoryBase))), int(profileReaderMemoryArenaBytes))
+	clear(data)
+	memoryBarrier()
+	readerMemoryRegion = &nativefabric.Region{
+		Address:          profileReaderMemoryBase,
+		Bytes:            data,
+		OrderFrameStores: func() error { memoryBarrier(); return nil },
+	}
+	after, err := arm64map.Verify(profileRAMStart, profileRAMSize, ranges)
+	if err != nil {
+		return 0, nil, err
+	}
+	if before != after {
+		return 0, nil, errors.New("DE25: reader mapping changed while publishing memory")
+	}
+	return readerMemoryRegion.Address, readerMemoryRegion.Bytes, nil
+}
