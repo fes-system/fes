@@ -115,12 +115,13 @@ def dps_params(target_hz: int | float, vco_hz: int | float, c_div: int,
                ctrl_hz: int | float, max_den: int = (1 << 24)) -> dict:
     """Compute exact or bounded rational Bresenham (step_num, step_den, updn) for DPS pulling.
 
-    For f_base = vco_hz / c_div:
-      1 / f_target - 1 / f_base = (+1 or -1) * (r_step / r_ctrl) * (1 / (8 * vco_hz)) * (ctrl_hz / ...)
-    More precisely, the average output frequency with r_step = (ctrl_hz * step_num / step_den)
-    1/8-VCO-period shifts per second satisfies:
-      f_base > target_hz (delay, updn=0): r_step = 8 * vco_hz * (f_base - target_hz) / target_hz
-      f_base < target_hz (advance, updn=1): r_step = 8 * vco_hz * (target_hz - f_base) / target_hz
+    For f_base = vco_hz / c_div, each 1/8-VCO-period phase step shifts output
+    phase by +/- 1 / (8 * c_div) output cycles, so at fixed control-clock rate
+    r_step = ctrl_hz * step_num / step_den steps/s:
+      f_out = f_base +/- r_step / (8 * c_div)
+    Therefore:
+      f_base > target_hz (delay, updn=0): r_step = 8 * c_div * (f_base - target_hz)
+      f_base < target_hz (advance, updn=1): r_step = 8 * c_div * (target_hz - f_base)
     """
     vco_frac = Fraction(vco_hz)
     target_frac = Fraction(target_hz)
@@ -130,15 +131,15 @@ def dps_params(target_hz: int | float, vco_hz: int | float, c_div: int,
         return {"updn": 0, "step_num": 0, "step_den": 1,
                 "step_rate_hz": 0.0, "achieved_hz": float(f_base), "err_ppm": 0.0}
     updn = 1 if f_base < target_frac else 0
-    r_step = 8 * vco_frac * abs(f_base - target_frac) / target_frac
+    r_step = 8 * c_div * abs(f_base - target_frac)
     ratio = r_step / ctrl_frac
     if ratio >= 1:
         raise ValueError(f"Required step rate {float(r_step):.1f} Hz exceeds ctrl_hz {float(ctrl_frac):.1f} Hz")
     approx = ratio.limit_denominator(max_den)
     actual_r_step = ctrl_frac * approx
-    # f_out = f_base / (1 +/- actual_r_step / (8 * vco))
-    sign = Fraction(-1) if updn else Fraction(1)
-    achieved = f_base / (1 + sign * actual_r_step / (8 * vco_frac))
+    # f_out = f_base +/- actual_r_step / (8 * c_div)
+    sign = Fraction(1) if updn else Fraction(-1)
+    achieved = f_base + sign * actual_r_step / (8 * c_div)
     err_ppm = float((achieved - target_frac) / target_frac) * 1e6
     return {
         "updn": updn,

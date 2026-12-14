@@ -63,8 +63,8 @@ foreach meter {meter_base meter_cascade meter_dps} {
         }
         set_false_path -from $launches -to $first_d
     }
-    set launches [get_registers "${base}|${meter}|held_count[*]"]
-    set captures [get_registers "${base}|${meter}|captured[*]"]
+    set launches [get_registers "${base}|${meter}|held_count\[*\]"]
+    set captures [get_registers "${base}|${meter}|captured\[*\]"]
     if {[get_collection_size $launches] != 32 || [get_collection_size $captures] != 32} {
         error "DE25 Clock Test ${meter} held_count bundle endpoints changed"
     }
@@ -91,8 +91,8 @@ foreach {src dst} {
     dps_en_src     dps_en_sync
 } {
     set launch [get_registers "${base}|status_video|${src}"]
-    set first_d [get_pins -compatibility_mode -nocase "${base}|status_video|${dst}[0]|d"]
-    set next_stage [get_registers "${base}|status_video|${dst}[1]"]
+    set first_d [get_pins -compatibility_mode -nocase "${base}|status_video|${dst}\[0\]|d"]
+    set next_stage [get_registers "${base}|status_video|${dst}\[1\]"]
     if {[get_collection_size $launch] != 1 || [get_collection_size $first_d] != 1 ||
         [get_collection_size $next_stage] != 1} {
         error "DE25 Clock Test status_video ${src} synchronizer endpoints changed"
@@ -101,8 +101,8 @@ foreach {src dst} {
 }
 
 # Held 128-bit BCD snapshot bundle (clk_sys -> pixel_clk).
-set snap_launch [get_registers "${base}|status_video|snap_payload[*]"]
-set snap_capture [get_registers "${base}|status_video|px_bcd[*]"]
+set snap_launch [get_registers "${base}|status_video|snap_payload\[*\]"]
+set snap_capture [get_registers "${base}|status_video|px_bcd\[*\]"]
 if {[get_collection_size $snap_launch] != 128 || [get_collection_size $snap_capture] != 128} {
     error "DE25 Clock Test status_video snap_payload bundle changed"
 }
@@ -229,7 +229,7 @@ for {set i 0} {$i < 40} {incr i} {
     lappend rd_capture_pats [format {%s|init_rd_raw_sys[%d]} $base $i]
 }
 foreach {label launches captures width} [list \
-    hvio_init_shadow [get_registers {fes_clktest_pll|dps_hvio|init_shadow_word[*]}] [get_registers "${base}|init_shadow_sys[*]"] 32 \
+    hvio_init_shadow [get_registers {fes_clktest_pll|dps_hvio|init_shadow_word[*]}] [get_registers "${base}|init_shadow_sys\[*\]"] 32 \
     hvio_init_rd_raw [get_registers $rd_launch_pats] [get_registers $rd_capture_pats] 40 \
 ] {
     if {[get_collection_size $launches] != $width ||
