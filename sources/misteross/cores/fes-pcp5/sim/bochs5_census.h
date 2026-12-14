@@ -70,7 +70,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
     std::vector<Form> forms;
     // escape: 0 for the one-byte map, 1 for the 0F map.
     auto modrm=[&](unsigned escape,unsigned op) {
-        if (escape) return op<4 || op==0x20 || op==0x21 || between(op,0x90,0x9f) ||
+        if (escape) return op<4 || op==0x0d || op==0x20 || op==0x21 || between(op,0x90,0x9f) ||
                            (between(op,0xa3,0xbf) && op!=0xa6 && op!=0xa7 && op!=0xa8 && op!=0xa9 && op!=0xaa &&
                             op!=0xae && op!=0xb8 && op!=0xb9) || op==0xc0 || op==0xc1 || op==0xc7;
         return (op<0x40 && (op&7)<4) || op==0x62 || op==0x63 || op==0x69 || op==0x6b || between(op,0x80,0x8f) ||
@@ -151,7 +151,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
     };
     auto counted=[&](unsigned escape,unsigned op) {
         if (escape) return op==0xa3 || op==0xa4 || op==0xa5 || op==0xab || op==0xac || op==0xad || op==0xaf || op==0xb3 ||
-                           between(op,0xba,0xbd);
+                           between(op,0xba,0xbd) || op==0xb0 || op==0xb1 || op==0xc0 || op==0xc1;
         return op==0xc0 || op==0xc1 || between(op,0xd0,0xd5) || op==0xf6 || op==0xf7 || op==0x69 || op==0x6b ||
                op==0x27 || op==0x2f || op==0x37 || op==0x3f || (op<0x20 && (op&7)<6 && op>=0x10);
     };
@@ -201,6 +201,157 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             if (!escape && between(op,0xa0,0xa3)) { add({0x64},0,op,-1,nullptr); add({0x67},0,op,-1,nullptr); }
             if (!escape && op==0xd7) add({0x64},0,op,-1,nullptr);
             if (!escape && between(op,0xe0,0xe3)) add({0x67},0,op,-1,nullptr);
+        }
+    }
+
+    // CMPXCHG, CMPXCHG8B, XADD and BOUND choose between two outcomes, and the
+    // operands above reach one of them: memory holds one value everywhere,
+    // and no register holds it. Code before the form sets the other up. The
+    // same forms run under LOCK, which only a memory destination may take,
+    // through CS, which protected code may not write, and at the end of a
+    // 64 KiB segment.
+    {
+        variant=0;
+        struct Use { Bytes prefixes; const Operand *operand; };
+        std::vector<Use> uses, stores;
+        for (const auto &operand:natural) {
+            uses.push_back({{},&operand}); uses.push_back({{0x66},&operand});
+            if (operand.memory) uses.push_back({{0x64},&operand});
+        }
+        for (const auto &operand:other) uses.push_back({{0x67},&operand});
+        for (const auto &use:uses) if (use.operand->memory) stores.push_back(use);
+        auto prefixed=[](uint8_t first,const Bytes &rest) { Bytes all={first}; all.insert(all.end(),rest.begin(),rest.end()); return all; };
+        auto extra=[&](const Bytes &prefixes,unsigned escape,unsigned op,unsigned field,const Operand &operand,
+                       const Bytes &setup,const std::string &text) {
+            add(prefixes,escape,op,int(field),&operand);
+            forms.back().setup=setup;
+            if (!text.empty()) forms.back().name+=" "+text;
+        };
+        // A whole register, whatever the code's operand size.
+        auto load=[&](Bytes &code,unsigned reg,uint32_t value) {
+            if (code16) code.push_back(0x66);
+            code.push_back(uint8_t(0xb8+reg));
+            for (unsigned byte=0;byte<4;++byte) code.push_back(uint8_t(value>>(8*byte)));
+        };
+        auto wide=[&](const Bytes &prefixes) {
+            bool word=code16;
+            for (uint8_t p:prefixes) word^=p==0x66;
+            return !word;
+        };
+        // A word or a doubleword at an absolute address of the mode's own size.
+        auto store=[&](Bytes &code,unsigned address,uint32_t value,bool dword) {
+            if (dword==code16) code.push_back(0x66);
+            code.push_back(0xc7); code.push_back(code16 ? 0x06 : 0x05);
+            for (unsigned byte=0;byte<(code16 ? 2u : 4u);++byte) code.push_back(uint8_t(address>>(8*byte)));
+            for (unsigned byte=0;byte<(dword ? 4u : 2u);++byte) code.push_back(uint8_t(value>>(8*byte)));
+        };
+        // MOV from the form's own destination makes the accumulator equal to it.
+        auto accumulator=[&](const Use &use,bool byte) {
+            Bytes code=use.prefixes;
+            code.push_back(byte ? 0x8a : 0x8b);
+            code.push_back(uint8_t(use.operand->mod<<6 | use.operand->rm));
+            code.insert(code.end(),use.operand->tail.begin(),use.operand->tail.end());
+            return code;
+        };
+        // What the fill leaves in each half of a quadword.
+        auto filled=[&](const Bytes &prefixes) { return wide(prefixes) ? based : based*0x10001u; };
+        for (unsigned op:{0xb0u,0xb1u}) for (unsigned field:{1u,6u}) for (const auto &use:uses)
+            extra(use.prefixes,1,op,field,*use.operand,accumulator(use,op==0xb0),"equal");
+        for (const auto &use:stores) {
+            Bytes both, low, high;
+            load(both,0,filled(use.prefixes)); load(both,2,filled(use.prefixes));
+            load(low,0,filled(use.prefixes)); load(high,2,filled(use.prefixes));
+            extra(use.prefixes,1,0xc7,1,*use.operand,both,"equal");
+            extra(use.prefixes,1,0xc7,1,*use.operand,low,"low half equal");
+            extra(use.prefixes,1,0xc7,1,*use.operand,high,"high half equal");
+            extra(prefixed(0xf0,use.prefixes),1,0xc7,1,*use.operand,{},"");
+            extra(prefixed(0xf0,use.prefixes),1,0xc7,1,*use.operand,both,"equal");
+        }
+        // LOCK with a register destination is undefined, as it is on BOUND
+        // and on 0F 0D.
+        for (unsigned op:{0xb0u,0xb1u,0xc0u,0xc1u}) for (const auto &use:uses) {
+            extra(prefixed(0xf0,use.prefixes),1,op,1,*use.operand,{},"");
+            if (op<0xc0) extra(prefixed(0xf0,use.prefixes),1,op,1,*use.operand,accumulator(use,op==0xb0),"equal");
+        }
+        for (const auto &use:uses) {
+            extra(prefixed(0xf0,use.prefixes),1,0x0d,1,*use.operand,{},"");
+            if (use.operand->memory) extra(prefixed(0xf0,use.prefixes),0,0x62,1,*use.operand,{},"");
+        }
+        // BOUND with its index on each bound, and a step below the lower one.
+        for (const auto &use:stores) for (unsigned field:{1u,6u}) for (uint32_t index:{based,based-1}) {
+            Bytes code;
+            load(code,field,index);
+            extra(use.prefixes,0,0x62,field,*use.operand,code,index==based ? "on the bounds" : "below");
+        }
+        // Signed bounds that differ, stored at the mode's absolute address.
+        {
+            const Operand direct=code16 ? Operand{"mem16",0,6,{0x10,0x30},true} : Operand{"mem",0,5,{0x10,0x30,0,0},true};
+            struct Bounds { int32_t lower, upper; uint32_t index; };
+            for (const Bytes &prefixes:{Bytes{},Bytes{0x66}}) {
+                const bool dword=wide(prefixes);
+                for (const Bounds &b:{Bounds{-5,5,uint32_t(-6)},Bounds{-5,5,uint32_t(-5)},Bounds{-5,5,0},Bounds{-5,5,5},
+                                      Bounds{-5,5,6},Bounds{-5,5,0x10000},Bounds{-5,5,0x7fff7fff},Bounds{-5,5,0x80008000},
+                                      Bounds{5,-5,0},Bounds{-0x7000,0x7000,0x7001},Bounds{-0x7000,0x7000,uint32_t(-0x7001)}}) {
+                    Bytes code;
+                    store(code,0x3010,uint32_t(b.lower),dword); store(code,0x3010+(dword ? 4 : 2),uint32_t(b.upper),dword);
+                    load(code,1,b.index);
+                    char text[64];
+                    std::snprintf(text,sizeof text,"bounds %d to %d index %x",b.lower,b.upper,b.index);
+                    extra(prefixes,0,0x62,1,direct,code,text);
+                }
+            }
+        }
+        // Through CS: readable in every mode, writable only outside protected mode.
+        {
+            const Use &use=stores.front();
+            const Bytes prefixes=prefixed(0x2e,use.prefixes);
+            for (unsigned op:{0xb0u,0xb1u,0xc0u,0xc1u,0x0du}) extra(prefixes,1,op,1,*use.operand,{},"");
+            for (unsigned op:{0xb0u,0xb1u}) extra(prefixes,1,op,1,*use.operand,accumulator({prefixes,use.operand},op==0xb0),"equal");
+            extra(prefixes,1,0xc7,1,*use.operand,{},"");
+            extra(prefixes,0,0x62,1,*use.operand,{},"");
+        }
+        // The last bytes of a 64 KiB segment, through BX in DS and BP in SS,
+        // and past it with a 32-bit address. A 16-bit address does not wrap
+        // within an operand, and BOUND's second bound starts at a wrapped one:
+        // offset 0 holds an upper bound that admits the index, and the memory
+        // above 64 KiB one that does not.
+        {
+            const Operand at_bx={"mem16",0,7,{},true}, at_bp={"mem16",1,6,{8},true}, at_ebx={"mem",0,3,{},true};
+            const Bytes address16=code16 ? Bytes{} : Bytes{0x67}, address32=code16 ? Bytes{0x67} : Bytes{};
+            auto ending=[&](const Bytes &prefixes,unsigned escape,unsigned op,const Operand &operand,unsigned reg,uint32_t value) {
+                Bytes code;
+                load(code,reg,value);
+                if (op==0x62) { store(code,0,0x7000,true); load(code,1,0x100); }
+                char text[32];
+                std::snprintf(text,sizeof text,"at %x",value);
+                extra(prefixes,escape,op,1,operand,code,text);
+            };
+            for (const Bytes &size:{Bytes{},Bytes{0x66}}) {
+                Bytes prefixes=address16;
+                prefixes.insert(prefixes.end(),size.begin(),size.end());
+                for (unsigned op:{0xb0u,0xb1u,0xc0u,0xc1u}) for (uint32_t end:{0xfffbu,0xfffcu,0xfffdu,0xfffeu,0xffffu}) {
+                    ending(prefixes,1,op,at_bx,3,end);
+                    ending(prefixes,1,op,at_bp,5,end-8);
+                }
+                for (uint32_t end:{0xfff7u,0xfff8u,0xfff9u,0xfffbu,0xfffcu,0xfffdu,0xffffu}) {
+                    ending(prefixes,1,0xc7,at_bx,3,end);
+                    ending(prefixes,1,0xc7,at_bp,5,end-8);
+                }
+                for (uint32_t end:{0xfff7u,0xfff8u,0xfffbu,0xfffcu,0xfffdu,0xfffeu,0xffffu}) {
+                    ending(prefixes,0,0x62,at_bx,3,end);
+                    ending(prefixes,0,0x62,at_bp,5,end-8);
+                }
+                // Only a segment that ends at 64 KiB refuses these, and the
+                // flat one would reach memory the machine does not have.
+                if (code16) {
+                    Bytes wide_address=address32;
+                    wide_address.insert(wide_address.end(),size.begin(),size.end());
+                    for (uint32_t end:{0xfff9u,0xfffdu,0xffffu,0x10000u,0x12340000u,0xfffffffcu}) {
+                        for (unsigned op:{0xb0u,0xb1u,0xc0u,0xc1u,0xc7u}) ending(wide_address,1,op,at_ebx,3,end);
+                        ending(wide_address,0,0x62,at_ebx,3,end);
+                    }
+                }
+            }
         }
     }
 
