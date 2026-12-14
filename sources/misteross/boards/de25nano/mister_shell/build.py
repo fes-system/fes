@@ -550,14 +550,19 @@ def core_pll_ip_files(settings):
 
 
 def core_pll_mux_request(settings):
-    """The Clock Control IP over the settings' clocks: two inputs, or four for three or four settings."""
-    return {"NUM_CLOCKS": "2" if len(settings) == 2 else "4", "GLITCH_FREE_SWITCHOVER": "true"}
+    """The Clock Control IP over the settings' clocks: two inputs, or four for
+    three or four settings, then a clock gate. The switch (fes_mister_pll_switch.v)
+    moves the mux only while the gate holds the clock low, so the IP's own
+    glitch-free switchover logic, which Quartus 26.3's timing analyser cannot
+    time I/O through, is left out."""
+    return {"NUM_CLOCKS": "2" if len(settings) == 2 else "4", "GLITCH_FREE_SWITCHOVER": "false",
+            "ENABLE": "true", "ENABLE_REGISTER_TYPE": "1"}
 
 
 def core_pll_switch(pll, settings):
     """Module pll for a retuned PLL (named fes_mister_core_pll, as the core's
     instance is renamed): each setting's IOPLL, fes_mister_pll_switch, and one
-    glitch-free clock switch per output. Its ports are the core's pll's."""
+    clock switch (mux and gate) per output. Its ports are the core's pll's."""
     inputs = 2 if len(settings) == 2 else 4
     ports = []
     for name in pll.ports:
@@ -577,7 +582,8 @@ def core_pll_switch(pll, settings):
              "// Settings: " + "; ".join(f"{index} {setting.name} K={setting.k}"
                                          for index, setting in enumerate(settings)),
              f"module {CORE_PLL_MODULE} (", ",\n".join(ports), ");",
-             f"    wire [{len(settings) - 1}:0] pll_locked;", "    wire [1:0] select;", "    wire switched_locked;"]
+             f"    wire [{len(settings) - 1}:0] pll_locked;", "    wire [1:0] select;", "    wire enable;",
+             "    wire switched_locked;"]
     for index in range(len(settings)):
         outputs = ", ".join(f".outclk_{output.index}(s{index}[{output.index}])" for output in pll.outputs)
         lines += [f"    wire [{count - 1}:0] s{index};",
@@ -585,12 +591,12 @@ def core_pll_switch(pll, settings):
                   f".locked(pll_locked[{index}]));"]
     lines += [f"    fes_mister_pll_switch #(.SETTINGS({len(settings)}), .K_TABLE({{{table}}})) switch (",
               "        .clk(refclk), .reconfig_to_pll(reconfig_to_pll), .reconfig_from_pll(reconfig_from_pll),",
-              "        .pll_locked(pll_locked), .select(select), .locked(switched_locked));"]
+              "        .pll_locked(pll_locked), .select(select), .enable(enable), .locked(switched_locked));"]
     for output in pll.outputs:
         sources = [f"s{index if index < len(settings) else 0}[{output.index}]" for index in range(inputs)]
         clocks = ", ".join(f".inclk{index}x({source})" for index, source in enumerate(sources))
         select = "select[0]" if inputs == 2 else "select"
-        lines.append(f"    {CORE_PLL_MUX} switch_{output.index} ({clocks}, .clkselect({select}), "
+        lines.append(f"    {CORE_PLL_MUX} switch_{output.index} ({clocks}, .clkselect({select}), .ena(enable), "
                      f".outclk(outclk_{output.index}));")
     if "locked" in pll.ports:
         lines.append("    assign locked = switched_locked;")

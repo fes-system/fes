@@ -16,16 +16,20 @@ static void fail(const char* what) {
     std::exit(1);
 }
 
-// Every core clock comes from the selected setting's IOPLL.
+// Every core clock comes from the selected setting's IOPLL, or is held low by its gate.
 static void check_clocks() {
     top->eval();
-    if (top->outclk != (top->select == 0 ? 7 : 0)) fail("a core clock is not the selected setting's");
+    if (top->gated ? top->outclk != 0 : top->outclk != (top->select == 0 ? 7 : 0))
+        fail("a core clock is not the selected setting's");
+    if (top->gated && top->locked) fail("a clock was gated while locked");
 }
 
 // The switch moves only well inside a lock drop: locked low for at least
 // four clocks on each side of any change of select.
 static int unlocked_for, last_select = 0, since_switch = 100;
+static bool gated_before;
 static void tick() {
+    gated_before = top->gated;
     top->clk = 0; top->eval();
     top->clk = 1; top->eval();
     ++cycles;
@@ -33,6 +37,7 @@ static void tick() {
     check_clocks();
     if (top->select != last_select) {
         if (top->locked || unlocked_for < 4) fail("select moved outside a lock drop");
+        if (!gated_before) fail("select moved while the clocks ran");
         last_select = top->select;
         since_switch = 0;
     }

@@ -207,11 +207,12 @@ class PortSpecTest(unittest.TestCase):
         self.assertIn(f"K_TABLE({{64'd0, 32'd{PAL_K}, 32'd{NTSC_K}}})", wrapper)
         for index in range(3):
             self.assertIn(f"fes_mister_core_pll_mux switch_{index} (.inclk0x(s0[{index}]), .inclk1x(s1[{index}]), "
-                          f".clkselect(select[0]), .outclk(outclk_{index}));", wrapper)
+                          f".clkselect(select[0]), .ena(enable), .outclk(outclk_{index}));", wrapper)
         self.assertIn("port/sys/pll_cfg.v", files)
         self.assertIn("port/sys/fes_mister_pll_switch.v", files)
         self.assertEqual(build.core_pll_mux_request(spec.pll_settings),
-                         {"NUM_CLOCKS": "2", "GLITCH_FREE_SWITCHOVER": "true"})
+                         {"NUM_CLOCKS": "2", "GLITCH_FREE_SWITCHOVER": "false", "ENABLE": "true",
+                          "ENABLE_REGISTER_TYPE": "1"})
 
     def test_a_pll_without_reconfig_ports_keeps_one_iopll_and_no_switch(self):
         with tempfile.TemporaryDirectory() as directory:
