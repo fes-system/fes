@@ -1,4 +1,4 @@
-# fes.mister-shell 1.1 on the managed DE25 board (see ../machine/board.py).
+# fes.mister-shell 1.2 on the managed DE25 board (see ../machine/board.py).
 #
 # The shell uses the same qualified board, reset and fabric shell as MENU and
 # the standard machines: select only its display hierarchy in that shared
@@ -206,6 +206,18 @@ set i2s_lock [get_registers {fes_machine_pll|machine_pll|tennm_ph2_iopll~pll_ctr
 if {[get_collection_size $i2s_lock] != 1} {error "DE25 MiSTer shell I2S lock gate changed"}
 set_false_path -from $i2s_lock -to $i2s_data
 
+# Core PLL settings (1.2). A core that retunes its PLL through sys/pll_cfg has
+# one IOPLL per setting (emu|pll|pll_s<i>) and a glitch-free clock switch per
+# output, every switch on the same select (fes_mister_pll_switch.v): one
+# setting's clocks never share a net with another's. Each setting's clocks are
+# physically exclusive with every other setting's; nothing else is cut.
+set core_settings {}
+for {set setting 0} {$setting < 4} {incr setting} {
+    set clocks [get_clocks -nowarn "${base}|emu|pll|pll_s${setting}|fes_mister_core_pll_s${setting}_*"]
+    if {[get_collection_size $clocks] > 0} {lappend core_settings $clocks}
+}
+if {[llength $core_settings] == 1} {error "DE25 MiSTer shell found one core PLL setting"}
+
 # SDRAM (1.1). The core drives the pins itself and forwards SDRAM_CLK through
 # the shell's altddio_out (sys/altddio_out.v), whose one form the port check
 # admits: the pin is the controller clock inverted, so the chips sample on the
@@ -215,7 +227,36 @@ set_false_path -from $i2s_lock -to $i2s_data
 set sdram_reference [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|fes_sdram_clock_reference|clk"]
 if {[get_collection_size $sdram_reference] > 1} {error "DE25 MiSTer shell forwards more than one SDRAM clock"}
 if {[get_collection_size $sdram_reference] == 1} {
-    create_generated_clock -name DRAM_CLK -source $sdram_reference -invert [get_ports {DRAM_CLK}]
+    # The pin's clock, once per core PLL setting when the PLL is retuned: the
+    # setting's output that reaches the reference register through its switch.
+    set sdram_clocks {}
+    if {[llength $core_settings] == 0} {
+        create_generated_clock -name DRAM_CLK -source $sdram_reference -invert [get_ports {DRAM_CLK}]
+        lappend sdram_clocks DRAM_CLK
+    } else {
+        set sources {}
+        foreach_in_collection node [get_fanins -clock -stop_at_clocks $sdram_reference] {
+            lappend sources [get_node_info -name $node]
+        }
+        set setting 0
+        foreach clocks $core_settings {
+            set masters {}
+            foreach_in_collection clock $clocks {
+                foreach_in_collection target [get_clock_info -targets $clock] {
+                    if {[lsearch -exact $sources [get_node_info -name $target]] >= 0} {
+                        lappend masters [get_clock_info -name $clock]
+                    }
+                }
+            }
+            if {[llength $masters] != 1} {
+                error "DE25 MiSTer shell SDRAM clock has [llength $masters] masters in setting $setting: $masters (clock sources [lrange $sources 0 7])"
+            }
+            create_generated_clock -name DRAM_CLK_s${setting} -source $sdram_reference \
+                -master_clock [lindex $masters 0] -invert -add [get_ports {DRAM_CLK}]
+            lappend sdram_clocks DRAM_CLK_s${setting}
+            incr setting
+        }
+    }
     # ISSI IS42/45VM16320G data sheet Rev. 0A, Table 11, taking the worst of
     # the -5, -6 and -75 grades, as the DE25's own SDRAM machines do (see
     # ../atari-st/atari-st-clocks.sdc): command, address and data-in setup
@@ -231,8 +272,22 @@ if {[get_collection_size $sdram_reference] == 1} {
     if {[get_collection_size $sdram_outputs] != 39 || [get_collection_size $sdram_data] != 16} {
         error "DE25 MiSTer shell SDRAM pins changed"
     }
-    set_output_delay -clock DRAM_CLK -max 2.000 $sdram_outputs
-    set_output_delay -clock DRAM_CLK -min -1.000 $sdram_outputs
-    set_input_delay -clock DRAM_CLK -max 8.000 $sdram_data
-    set_input_delay -clock DRAM_CLK -min 2.100 $sdram_data
+    foreach clock $sdram_clocks {
+        set_output_delay -clock $clock -max 2.000 -add_delay $sdram_outputs
+        set_output_delay -clock $clock -min -1.000 -add_delay $sdram_outputs
+        set_input_delay -clock $clock -max 8.000 -add_delay $sdram_data
+        set_input_delay -clock $clock -min 2.100 -add_delay $sdram_data
+    }
+}
+# The settings' groups, each with its SDRAM pin clock when the core has one.
+if {[llength $core_settings] > 1} {
+    set groups {}
+    set setting 0
+    foreach clocks $core_settings {
+        set dram [get_clocks -nowarn DRAM_CLK_s${setting}]
+        if {[get_collection_size $dram] == 1} {set clocks [add_to_collection $clocks $dram]}
+        lappend groups -group $clocks
+        incr setting
+    }
+    set_clock_groups -physically_exclusive {*}$groups
 }
