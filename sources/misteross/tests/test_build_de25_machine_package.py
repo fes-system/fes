@@ -66,7 +66,7 @@ class MachineProducerTests(unittest.TestCase):
             spec = producer.MACHINE.spec(ROOT)
             cls.captured[producer] = spec.board.capture(spec)
         c64_spec = c64.MACHINE.spec(ROOT)
-        cls.native_c64_captured = c64_spec.board.capture(c64_spec, native=True)
+        cls.native_c64_captured = c64_spec.board.capture(c64_spec, model='nativepal')
         spectrum_spec = spectrum.MACHINE.spec(ROOT)
         cls.native_spectrum_captured = spectrum_spec.board.capture(spectrum_spec, native=True, model='native48')
         data = {}
@@ -112,7 +112,7 @@ class MachineProducerTests(unittest.TestCase):
                 self.assertEqual((parameters['model'], parameters['firmware_bytes']), (model, size))
                 self.assertEqual(parameters['firmware_delivery'], 'gp-firmware-upload-v1')
                 self.assertEqual(parameters['guest_memory'],
-                                 'fabric-bram' if producer is c64 else 'hps-window' if producer is spectrum else 'board-sdram')
+                                 'hps-window' if producer in (spectrum, c64) else 'board-sdram')
                 self.assertEqual(parameters['programming_profile'], 'de25-linux-computer-v1')
                 self.assertEqual(parameters['machine_clock_hz'], MACHINE_CLOCK[producer])
                 self.assertFalse(parameters['expansion_socket'])
@@ -143,7 +143,7 @@ class MachineProducerTests(unittest.TestCase):
                                                       'programming_profile': 'de25-linux-computer-v1'})
                 self.assertEqual(manifest['abi'], {'id': 'fes.computer', 'major': 1, 'minor': ABI_MINOR[producer]})
                 window_ifaces = ({'fes.memory.hps-ddr', 'fes.fabric.de25-hps-window', 'fes.capture.de25-native'}
-                                 if producer is spectrum else set())
+                                 if producer in (spectrum, c64) else set())
                 self.assertEqual({i['id'] for i in manifest['interfaces']}, SHELL | media | window_ifaces)
                 # Only a disk controller, declared beside its disk unit, and the
                 # snapshot classes the cassette unit runs are optional.
@@ -151,7 +151,7 @@ class MachineProducerTests(unittest.TestCase):
                                  (media & {'fes.media.spectrum-disk-plus3', 'fes.media.spectrum-disk-trdos',
                                            'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128',
                                            'fes.media.spectrum-snapshot-plus3'}) |
-                                 ({'fes.capture.de25-native'} if producer is spectrum else set()))
+                                 ({'fes.capture.de25-native'} if producer in (spectrum, c64) else set()))
                 versions = {i['id']: (i['major'], i['minor']) for i in manifest['interfaces']}
                 self.assertEqual(versions['fes.fabric.de25-scanout'], (1, 3))
                 self.assertEqual(versions['fes.fabric.firmware-upload'], (1, 0))

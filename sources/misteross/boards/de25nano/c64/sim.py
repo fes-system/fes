@@ -35,8 +35,9 @@ def load(path, name):
 def sources(output, native):
     """The compiled source set: DE10 machine files as they are, plus the DE25 derivations."""
     build = load(HERE / "build.py", "de25_c64_build_sources")
-    captured = build.board.capture(build, native=native)
-    staged, _, _ = build.board.component_files(build, captured, native=native)
+    model = "nativepal" if native else "pal"
+    captured = build.board.capture(build, native=native, model=model)
+    staged, _, _ = build.board.component_files(build, captured, native=native, model=model)
     paths = []
     for name, data in staged.items():
         path = output / name
@@ -47,9 +48,12 @@ def sources(output, native):
     return paths
 
 
-def includes():
-    return [C64, COMMON / "generated", COMMON / "rtl", SHARED / "generated",
-            BOARD / "zx81-hps", BOARD / "scanout", BOARD / "scanout/generated"]
+def includes(native=False):
+    paths = [C64, COMMON / "generated", COMMON / "rtl", SHARED / "generated",
+             BOARD / "zx81-hps", BOARD / "scanout", BOARD / "scanout/generated"]
+    if not native:
+        paths.append(BOARD / "pc386/generated")
+    return paths
 
 
 def _stop_child(proc, own_group):
@@ -169,7 +173,7 @@ def main():
                "-Wall", *["-Wno-" + name for name in WAIVERS],
                *defines, "--top-module", "fes_de25_c64_standard", "--Mdir", str(output),
                "-GBUILD_ID=128'h00112233445566778899aabbccddeeff", "-GSDRAM_POWERUP_CYCLES=16",
-               *["-I" + str(path) for path in ([output] + includes())],
+               *["-I" + str(path) for path in ([output] + includes(native))],
                "-CFLAGS", flags, *link,
                *map(str, staged_sources), str(HERE / "standard_tb.cpp")],
               cwd=ROOT)
