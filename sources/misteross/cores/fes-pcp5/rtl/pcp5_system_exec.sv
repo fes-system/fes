@@ -256,14 +256,15 @@ module pcp5_system_exec (
     wire bit_test_head = fast_raw_count>opcode_count+1'b1 && opcode==8'h0f &&
                          ((second_opcode_byte & 8'he7)==8'ha3 || (second_opcode_byte==8'hba && third_opcode_byte[5]));
     wire scalar_prefix_head = opcode inside {8'h26,8'h2e,8'h36,8'h3e,8'h64,8'h65,8'h67,8'hf0};
-    function automatic logic is_buffer_string_opcode(input logic [7:0] op);
-        return op[7:1] inside {7'h52,7'h53,7'h55,7'h57};
+    // MOVS, CMPS, STOS and SCAS, and the port strings INS and OUTS.
+    function automatic logic is_string_opcode(input logic [7:0] op);
+        return (op[7:1] inside {7'h52,7'h53,7'h55,7'h57}) || op[7:2]==6'h1b;
     endfunction
-    wire string_head = is_buffer_string_opcode(opcode);
+    wire string_head = is_string_opcode(opcode);
     wire repeated_string_head = (opcode inside {8'hf2,8'hf3}) &&
-                                (is_buffer_string_opcode(second_opcode_byte) ||
+                                (is_string_opcode(second_opcode_byte) ||
                                  (!operand_prefix && second_opcode_byte==8'h66 &&
-                                  fast_raw_count>=3 && is_buffer_string_opcode(front_bytes[23:16])));
+                                  fast_raw_count>=3 && is_string_opcode(front_bytes[23:16])));
     wire system_head = (fast_raw_count >= opcode_count &&
                         (string_head || opcode[7:1]==7'h56 || segment_stack_head || immediate_multiply_head || scalar_prefix_head ||
                          (opcode[7:3]==5'b10010 && opcode[2:0]!=0) ||

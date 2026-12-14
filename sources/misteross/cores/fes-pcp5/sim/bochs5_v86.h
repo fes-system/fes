@@ -161,6 +161,10 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
                        0xbc,0,0x80,0,0,                                   // MOV ESP,8000h
                        0xb8,0x18,0,0,0,0x0f,0x00,0xd8,                    // LTR
                        0xc4,0x3d,0x10,3,0,0,0xc5,0x35,0x18,3,0,0,         // LES EDI,[310h]; LDS ESI,[318h], as a flat monitor loads far pointers
+                       // Port strings in flat ring-0 code, as a 32-bit disk driver reads sectors.
+                       0xba,0x80,0,0,0,0xbf,0,0x30,0,0,0xb9,2,0,0,0,0xf3,0x66,0x6d,  // REP INSW to 3000h
+                       0xbe,0x10,3,0,0,0xb9,2,0,0,0,0xf3,0x66,0x6f,                  // REP OUTSW from 310h
+                       0x6c,0x6e,0xb9,1,0,0,0,0xf3,0x6d,                             // INSB; OUTSB; REP INSD
                        0xb8,0,0x90,0,0,0x0f,0x22,0xd8,                    // CR3
                        0xb8,uint8_t(paged ? 0x19 : 0x11),0,1,0xe0,0x0f,0x22,0xc0}; // paging and WP; TS for the x87 case
         // The V86 frame, from GS down to EIP.
@@ -279,7 +283,8 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
         if (finished(after)) break;
     }
     check(seen==expected && interrupted==(scenario==0),"the RTL's V86 events differ from the oracle's");
-    if (!(m.mem.ports==bus.ports && bus.ports.size()==(paged ? 4 : 1) && bus.ports[0].address==0x80 && bus.ports[0].write)) {
+    // The monitor's seven port transfers, then the task's.
+    if (!(m.mem.ports==bus.ports && bus.ports.size()==7+(paged ? 4 : 1))) {
         for (const auto &x:m.mem.ports) std::fprintf(stderr,"RTL port %04x size %u data %x write %d\n",x.address,x.size,x.data,x.write);
         for (const auto &x:bus.ports) std::fprintf(stderr,"Pentium port %04x size %u data %x write %d\n",x.address,x.size,x.data,x.write);
         throw std::runtime_error("the ports a V86 task reached differ from Pentium");
