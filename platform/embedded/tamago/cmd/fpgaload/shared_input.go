@@ -7,8 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
 	"github.com/fes-system/fes/platform/embedded/tamago/input"
 	"github.com/fes-system/fes/platform/embedded/tamago/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
@@ -18,24 +20,27 @@ import (
 // The backend serializes report polls and transition callbacks. These local
 // counters distinguish successful polling calls from delivered reports. An
 // idle keyboard can NAK every request. Neither counter grants authority.
-type programUSBMetrics struct{ reports, polls uint64 }
+type programUSBMetrics struct {
+	reports atomic.Uint64
+	polls   atomic.Uint64
+}
 
 var sharedInputMetrics programUSBMetrics
 
 func (m *programUSBMetrics) count(report []byte, err error) ([]byte, error) {
 	if err == nil {
-		m.polls++
+		m.polls.Add(1)
 		if report != nil {
-			m.reports++
+			m.reports.Add(1)
 		}
 	}
 	return report, err
 }
 func (m *programUSBMetrics) countInto(n int, err error) (int, error) {
 	if err == nil {
-		m.polls++
+		m.polls.Add(1)
 		if n > 0 {
-			m.reports++
+			m.reports.Add(1)
 		}
 	}
 	return n, err
@@ -58,8 +63,61 @@ func (m *programUSBMetrics) boundary(ctx context.Context, source input.PollingCo
 		(v.State != nativefabric.ProgramReady && v.State != nativefabric.ProgramRunning) {
 		return errors.New("shared USB boundary lost owned input or native session")
 	}
-	fmt.Printf("FES_NATIVE_SHARED_USB INPUT phase=%s state=%s native_generation=%d owner=%x generation=%d reports=%d polls=%d\n", phase, v.State, v.Generation, r.Owner, r.Generation, m.reports, m.polls)
+	fmt.Printf("FES_NATIVE_SHARED_USB INPUT phase=%s state=%s native_generation=%d owner=%x generation=%d reports=%d polls=%d\n", phase, v.State, v.Generation, r.Owner, r.Generation, m.reports.Load(), m.polls.Load())
 	return nil
+}
+
+type programInputDiagnostics struct {
+	modeName atomic.Pointer[string]
+	snap     atomic.Pointer[agentapi.InputDiagnosticsSnapshot]
+	metrics  *programUSBMetrics
+}
+
+var sharedInputDiagnostics = programInputDiagnostics{metrics: &sharedInputMetrics}
+
+func (d *programInputDiagnostics) setMode(mode string) {
+	if d == nil {
+		return
+	}
+	m := mode
+	d.modeName.Store(&m)
+	d.store(agentapi.InputDiagnosticsSnapshot{Mode: mode})
+}
+
+func (d *programInputDiagnostics) mode() string {
+	if d == nil {
+		return ""
+	}
+	if p := d.modeName.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
+func (d *programInputDiagnostics) store(s agentapi.InputDiagnosticsSnapshot) {
+	if d == nil {
+		return
+	}
+	cp := s
+	d.snap.Store(&cp)
+}
+
+func (d *programInputDiagnostics) InputDiagnostics() agentapi.InputDiagnosticsSnapshot {
+	if d == nil {
+		return agentapi.InputDiagnosticsSnapshot{}
+	}
+	var out agentapi.InputDiagnosticsSnapshot
+	if cur := d.snap.Load(); cur != nil {
+		out = *cur
+	}
+	if out.Mode == "" {
+		out.Mode = d.mode()
+	}
+	if d.metrics != nil {
+		out.Polls = d.metrics.polls.Load()
+		out.Reports = d.metrics.reports.Load()
+	}
+	return out
 }
 
 type sharedProgramKeyboard struct {
@@ -109,35 +167,133 @@ func (s *sharedProgramGamepad) Ready() <-chan struct{} {
 }
 
 type sharedProgramMulti struct {
-	hub     *usbhub.Hub
-	metrics *programUSBMetrics
+	hub         *usbhub.Hub
+	metrics     *programUSBMetrics
+	diag        *programInputDiagnostics
+	initialized bool
+	lastKB      int
+	lastMouse   int
+	lastPad     int
+	lastBTGen   uint64
+	lastPads    int
+	lastPadMeta [usbhub.MaxGamepadDevices]struct {
+		id      int
+		player  uint8
+		vendor  uint16
+		product uint16
+	}
+	padBuf [usbhub.MaxGamepadDevices]usbhub.GamepadDevice
+}
+
+func (s *sharedProgramMulti) syncDiagnostics() {
+	if s == nil || s.diag == nil || s.hub == nil {
+		return
+	}
+	kb, mouse, pad := s.hub.WiredCounts()
+	btGen := s.hub.BluetoothGeneration()
+	nPads := s.hub.GamepadDevicesInto(s.padBuf[:])
+	changed := !s.initialized || kb != s.lastKB || mouse != s.lastMouse || pad != s.lastPad || btGen != s.lastBTGen || nPads != s.lastPads
+	if !changed {
+		for i := 0; i < nPads; i++ {
+			dev := &s.padBuf[i]
+			prev := &s.lastPadMeta[i]
+			if dev.ID != prev.id || uint8(dev.Player) != prev.player || dev.Vendor != prev.vendor || dev.Product != prev.product {
+				changed = true
+				break
+			}
+		}
+	}
+	if !changed {
+		return
+	}
+	s.initialized = true
+	s.lastKB, s.lastMouse, s.lastPad = kb, mouse, pad
+	s.lastBTGen, s.lastPads = btGen, nPads
+	for i := 0; i < nPads; i++ {
+		s.lastPadMeta[i].id = s.padBuf[i].ID
+		s.lastPadMeta[i].player = uint8(s.padBuf[i].Player)
+		s.lastPadMeta[i].vendor = s.padBuf[i].Vendor
+		s.lastPadMeta[i].product = s.padBuf[i].Product
+	}
+
+	snap := agentapi.InputDiagnosticsSnapshot{
+		Mode:           s.diag.mode(),
+		WiredKeyboards: kb,
+		WiredMice:      mouse,
+		WiredGamepads:  pad,
+	}
+	if nPads > 0 {
+		snap.Gamepads = make([]agentapi.InputGamepadSnapshot, 0, nPads)
+		for i := 0; i < nPads; i++ {
+			dev := s.padBuf[i]
+			var vendor, product string
+			if dev.Vendor != 0 || dev.Product != 0 {
+				vendor = fmt.Sprintf("%04x", dev.Vendor)
+				product = fmt.Sprintf("%04x", dev.Product)
+			}
+			snap.Gamepads = append(snap.Gamepads, agentapi.InputGamepadSnapshot{
+				ID:        dev.ID,
+				Name:      dev.Name,
+				Vendor:    vendor,
+				Product:   product,
+				Kind:      dev.Kind.String(),
+				Bluetooth: dev.Bluetooth,
+				Player:    dev.Player,
+			})
+		}
+	}
+	bt := s.hub.BluetoothSnapshot()
+	btSnap := &agentapi.BluetoothDiagnosticsSnapshot{
+		DongleConnected: bt.DongleConnected,
+		DongleName:      bt.DongleName,
+		PairingActive:   bt.PairingActive,
+		ConnectedCount:  bt.ConnectedCount,
+		BondedCount:     len(bt.Devices),
+		BondsPending:    bt.BondsPending,
+		BondsSaveFailed: bt.BondsSaveFailed,
+	}
+	if len(bt.Devices) > 0 {
+		btSnap.Devices = make([]agentapi.BluetoothDeviceSnapshot, 0, len(bt.Devices))
+		for _, d := range bt.Devices {
+			btSnap.Devices = append(btSnap.Devices, agentapi.BluetoothDeviceSnapshot{
+				Address:   d.Address,
+				Name:      d.Name,
+				Kind:      d.Kind.String(),
+				Connected: d.Connected,
+				Slot:      d.Slot,
+			})
+		}
+	}
+	snap.Bluetooth = btSnap
+	s.diag.store(snap)
 }
 
 func (s *sharedProgramMulti) Service() error {
 	err := s.hub.Service()
 	if err == nil {
-		s.metrics.polls++
+		s.metrics.polls.Add(1)
 	}
+	s.syncDiagnostics()
 	return err
 }
 func (s *sharedProgramMulti) NextKeyboardReport() ([8]byte, bool) {
 	rep, ok := s.hub.NextKeyboardReport()
 	if ok {
-		s.metrics.reports++
+		s.metrics.reports.Add(1)
 	}
 	return rep, ok
 }
 func (s *sharedProgramMulti) NextGamepadUpdate() (usbhub.GamepadUpdate, bool) {
 	upd, ok := s.hub.NextGamepadUpdate()
 	if ok {
-		s.metrics.reports++
+		s.metrics.reports.Add(1)
 	}
 	return upd, ok
 }
 func (s *sharedProgramMulti) NextMouseUpdate() (usbhub.MouseUpdate, bool) {
 	upd, ok := s.hub.NextMouseUpdate()
 	if ok {
-		s.metrics.reports++
+		s.metrics.reports.Add(1)
 	}
 	return upd, ok
 }

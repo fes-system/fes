@@ -42,7 +42,17 @@ func OpenMultiWithControl(ctx context.Context, client *usbcontrol.Client) (*usbc
 	}
 	var err error
 	ownedBusHost, err = usbcontrol.OpenBus(ctx, client, func() (usb.BusHost, error) {
-		return dwc2.OpenMulti(usbRegisters{}, dwc2.Config{PHYClockHz: 60000000})
+		regs := usbRegisters{}
+		host, err := dwc2.OpenMulti(regs, dwc2.Config{PHYClockHz: 60000000})
+		if err != nil {
+			return host, err
+		}
+		otg, intSts, vbusErr := dwc2.CheckUSB3320VBUS(regs, 50*time.Millisecond)
+		if vbusErr != nil {
+			fmt.Printf("FES_NATIVE_SHARED_USB VBUS_ABSENT otg=0x%02x int_sts=0x%02x hprt=0x%08x\n", otg, intSts, regs.Read32(0x440))
+			return host, vbusErr
+		}
+		return host, nil
 	})
 	if err != nil {
 		return ownedBusHost, err

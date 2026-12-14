@@ -86,6 +86,55 @@ type IRQDiagnosticsSnapshot struct {
 	ActiveLines []IRQLineSnapshot `json:"active_lines,omitempty"`
 }
 
+// InputDiagnosticsProvider returns a race-free live snapshot of USB/Bluetooth input telemetry.
+type InputDiagnosticsProvider interface {
+	InputDiagnostics() InputDiagnosticsSnapshot
+}
+
+// InputGamepadSnapshot describes one active wired USB or Classic Bluetooth gamepad.
+type InputGamepadSnapshot struct {
+	ID        int    `json:"id"`
+	Name      string `json:"name"`
+	Vendor    string `json:"vendor,omitempty"`
+	Product   string `json:"product,omitempty"`
+	Kind      string `json:"kind"`
+	Bluetooth bool   `json:"bluetooth"`
+	Player    int    `json:"player"`
+}
+
+// BluetoothDeviceSnapshot describes one bonded or connected Classic Bluetooth device.
+type BluetoothDeviceSnapshot struct {
+	Address   string `json:"address"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	Connected bool   `json:"connected"`
+	Slot      uint8  `json:"slot"`
+}
+
+// BluetoothDiagnosticsSnapshot summarizes Classic Bluetooth dongle and controller state.
+type BluetoothDiagnosticsSnapshot struct {
+	DongleConnected bool                      `json:"dongle_connected"`
+	DongleName      string                    `json:"dongle_name,omitempty"`
+	PairingActive   bool                      `json:"pairing_active"`
+	ConnectedCount  int                       `json:"connected_count"`
+	BondedCount     int                       `json:"bonded_count"`
+	BondsPending    bool                      `json:"bonds_pending"`
+	BondsSaveFailed bool                      `json:"bonds_save_failed"`
+	Devices         []BluetoothDeviceSnapshot `json:"devices,omitempty"`
+}
+
+// InputDiagnosticsSnapshot summarizes active input mode, poll/report counters, and attached devices.
+type InputDiagnosticsSnapshot struct {
+	Mode           string                        `json:"mode"`
+	Polls          uint64                        `json:"polls"`
+	Reports        uint64                        `json:"reports"`
+	WiredKeyboards int                           `json:"wired_keyboards"`
+	WiredMice      int                           `json:"wired_mice"`
+	WiredGamepads  int                           `json:"wired_gamepads"`
+	Gamepads       []InputGamepadSnapshot        `json:"gamepads,omitempty"`
+	Bluetooth      *BluetoothDiagnosticsSnapshot `json:"bluetooth,omitempty"`
+}
+
 func consoleLogDiagnostics(r ConsoleLogReader) *ConsoleLogDiagnosticsSnapshot {
 	if r == nil {
 		return nil
@@ -218,4 +267,12 @@ func irqDiagnostics(g *gic.Controller) *IRQDiagnosticsSnapshot {
 		}
 	}
 	return snap
+}
+
+func inputDiagnostics(p InputDiagnosticsProvider) *InputDiagnosticsSnapshot {
+	if p == nil {
+		return nil
+	}
+	snap := p.InputDiagnostics()
+	return &snap
 }

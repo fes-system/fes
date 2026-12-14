@@ -9,6 +9,7 @@ import (
 	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/input"
 	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
 )
 
 func sharedCall(t *testing.T, p *rpc, fid, op, cookie uint32, owner, generation uint64) [4]uint64 {
@@ -330,5 +331,46 @@ func TestSharedDecoderRequiresOneExplicitScopeAndNeverChangesMode(t *testing.T) 
 	})
 	if err := c.Observe(ctx); !errors.Is(err, ErrRetired) {
 		t.Fatal("firmware mode changed under a shared source", err)
+	}
+}
+
+func TestSharedOpenBusDriverFailureStopsCleanlyWithoutConfirm(t *testing.T) {
+	p := newSharedRPC(t)
+	ctx := context.Background()
+	var confirms int
+	cpu := callerFunc(func(a [7]uint64) ([4]uint64, error) {
+		if a[0] == uint64(g.FesEmbeddedUsbCall) && a[1] == uint64(g.FesEmbeddedUsbConfirm) {
+			confirms++
+		}
+		return p.Invoke(a)
+	})
+	c, err := NewSharedPIO(ctx, cpu, 17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noVBUS := errors.New("dwc2: USB3320 VBUS not valid")
+	bus, err := OpenBus(ctx, c, func() (usb.BusHost, error) {
+		return &busTestHost{}, noVBUS
+	})
+	var failure *StartupFailure
+	if bus == nil || !errors.As(err, &failure) || !errors.Is(err, noVBUS) {
+		t.Fatalf("expected StartupFailure wrapping noVBUS, got bus=%v err=%v", bus, err)
+	}
+	stopped, known := failure.StopReceipt()
+	if confirms != 0 || failure.Stage() != "driver" || !failure.StopAttempted() || !known ||
+		stopped.Owner != 17 || stopped.Generation != 2 || stopped.Active || stopped.Confirmed {
+		t.Fatalf("expected verified Stop without Confirm, confirms=%d failure=%+v stopped=%+v known=%t",
+			confirms, failure, stopped, known)
+	}
+	if _, valid := c.LastReceipt(); valid {
+		t.Fatal("retired client still reported valid receipt")
+	}
+	// Shared SD must remain usable after a verified USB stop.
+	sd, err := sdcontrol.NewClient(p)
+	if err != nil {
+		t.Fatalf("sdcontrol.NewClient after verified USB stop failed: %v", err)
+	}
+	if err := sd.Resume(); err != nil || p.metrics[0] != 0 || p.metrics[2] != 1 {
+		t.Fatalf("verified USB stop blocked SD resume: err=%v metrics=%v", err, p.metrics)
 	}
 }

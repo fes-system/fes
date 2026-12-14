@@ -186,13 +186,19 @@ func (h *MultiHost) enumerateDevice(speed usb.Speed, parentHub, parentPort uint8
 		return err
 	}
 	ep0 := uint16(8)
+	hdrLen := 8
 	if speed == usb.SpeedHigh {
 		ep0 = 64
+	} else if speed == usb.SpeedFull {
+		ep0 = 64
+		hdrLen = 64
 	}
-	// 1. Read first 8 bytes of device descriptor at address 0 to learn bMaxPacketSize0.
-	var hdr [8]byte
-	n, err := h.controlTransferTarget(0, speed, ep0, route, 0x80, 6, 0x0100, 0, hdr[:])
-	if err != nil || n != 8 || hdr[0] != 18 || hdr[1] != 1 {
+	// 1. Read device descriptor header at address 0 to learn bMaxPacketSize0.
+	// Full-Speed devices use an initial 64-byte request (matching Linux's
+	// use_new_scheme), which handles FS devices with bMaxPacketSize0=64.
+	var hdr [64]byte
+	n, err := h.controlTransferTarget(0, speed, ep0, route, 0x80, 6, 0x0100, 0, hdr[:hdrLen])
+	if err != nil || n < 8 || hdr[0] != 18 || hdr[1] != 1 {
 		return fmt.Errorf("dwc2: invalid device header err=%v n=%d", err, n)
 	}
 	mps0 := uint16(hdr[7])
@@ -560,6 +566,27 @@ func (h *MultiHost) handleHubPortChange(hub *multiHub, port uint8, depth int) {
 		h.detachDevice(existing)
 	}
 
+	if status&(1<<16) != 0 {
+		if err := h.delay(100 * time.Millisecond); err != nil {
+			h.scheduleHubPortRetry(hub, port)
+			return
+		}
+		if n, err := h.ControlTransfer(hub.addr, 0xa3, 0, 0, uint16(port), raw[:]); err != nil || n != 4 {
+			h.scheduleHubPortRetry(hub, port)
+			return
+		}
+		status = binary.LittleEndian.Uint32(raw[:])
+		for feat := uint16(16); feat <= 20; feat++ {
+			if status&(1<<feat) != 0 {
+				_, _ = h.ControlTransfer(hub.addr, 0x23, 1, feat, uint16(port), nil)
+			}
+		}
+		if status&1 == 0 || status&(1<<3) != 0 {
+			hub.retryCount[port] = 0
+			return
+		}
+	}
+
 	// Reset downstream port and wait for enable.
 	if _, err := h.ControlTransfer(hub.addr, 0x23, 3, 4, uint16(port), nil); err != nil {
 		h.scheduleHubPortRetry(hub, port)
@@ -580,7 +607,7 @@ func (h *MultiHost) handleHubPortChange(hub *multiHub, port uint8, depth int) {
 			hub.retryCount[port] = 0
 			return
 		}
-		if status&(1<<4) == 0 && status&2 != 0 {
+		if status&(1<<4) == 0 && status&2 != 0 && status&(1<<20) != 0 {
 			break
 		}
 		if !h.io.Now().Before(deadline) {

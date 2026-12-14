@@ -77,7 +77,7 @@ flowchart LR
   `package.py`, and `hps_boot.py` accept a `multi` build. The header does not
   depend on the protocol. SD assembly and verification accept each shared
   protocol when the native SDK and entry agree. The optional
-  `--initial-tape` requires `boot-keyboard` or `gamepad`, and the serial
+  `--initial-tape` accepts `boot-keyboard`, `gamepad`, or `multi`, and the serial
   observers (`shared_input_trace.py` and its callers) do not parse `multi`
   runs yet.
 

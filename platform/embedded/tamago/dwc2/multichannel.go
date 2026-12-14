@@ -167,6 +167,7 @@ type MultiHost struct {
 	rootExhausted  bool
 	paused         bool
 	draining       bool
+	inConsumeRX    bool
 	fault          error // controller-level fatal fault only (e.g. foreign DMA)
 
 	slots       [maxMultiChannels]multiChannel

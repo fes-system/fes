@@ -228,6 +228,44 @@ class TamagoDeployTests(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_build_fpgaload_command_usb_and_parity_flags(self) -> None:
+        out_dir = Path("/tmp/test-tamago-deploy-out")
+
+        default_cmd = deploy.build_fpgaload_command(
+            deploy.parse_args(["--target", "http://127.0.0.1:8182"]),
+            out_dir,
+        )
+        self.assertIn("--tenfoot-uart-only", default_cmd)
+        idx = default_cmd.index("--shared-usb-input")
+        self.assertEqual(default_cmd[idx + 1], "boot-keyboard")
+        self.assertNotIn("--de25-parity-profile", default_cmd)
+
+        parity_cmd = deploy.build_fpgaload_command(
+            deploy.parse_args(["--target", "http://127.0.0.1:8182", "--parity-profile", "--pr-shell"]),
+            out_dir,
+        )
+        for flag in (
+            "--de25-parity-profile",
+            "--initial-tape",
+            "--retain-configuration",
+            "--paired-ethernet",
+            "--network-dhcp",
+            "--pr-shell",
+            "--sd-shared",
+        ):
+            self.assertIn(flag, parity_cmd)
+        self.assertNotIn("--tenfoot-uart-only", parity_cmd)
+        self.assertNotIn("--shared-usb-input", parity_cmd)
+
+        parity_uart_cmd = deploy.build_fpgaload_command(
+            deploy.parse_args(
+                ["--target", "http://127.0.0.1:8182", "--parity-profile", "--usb-input", "uart-only"]
+            ),
+            out_dir,
+        )
+        self.assertIn("--de25-parity-profile", parity_uart_cmd)
+        self.assertIn("--tenfoot-uart-only", parity_uart_cmd)
+
 
 if __name__ == "__main__":
     unittest.main()
