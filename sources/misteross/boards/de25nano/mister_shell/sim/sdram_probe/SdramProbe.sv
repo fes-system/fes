@@ -48,22 +48,19 @@ probe probe
 	.SDRAM_DQ(SDRAM_DQ), .SDRAM_DQML(SDRAM_DQML), .SDRAM_DQMH(SDRAM_DQMH), .SDRAM_nCS(SDRAM_nCS),
 	.SDRAM_nCAS(SDRAM_nCAS), .SDRAM_nRAS(SDRAM_nRAS), .SDRAM_nWE(SDRAM_nWE)
 );
-// The result on UART_TXD, once, at 115200 baud 8N1 from CLK_50M (shell 1.2):
+// The result on UART_TXD, once, at 115200 baud 8N1 from the probe's 50 MHz
+// clock (shell 1.2):
 // "SDRAM probe: match" or "SDRAM probe: mismatch", and a newline.
 localparam [8*22-1:0] MATCH = "SDRAM probe: match\n";  // zeros before it
 localparam [8*22-1:0] MISMATCH = "SDRAM probe: mismatch\n";
-reg  [1:0] result_50 [0:1];
-initial begin result_50[0] = 0; result_50[1] = 0; end
 reg  [8:0] baud = 0;
 reg  [3:0] bit_index = 0;   // 0 idle, 1 start, 2..9 data, 10 stop
 reg  [4:0] char_index = 0;
 reg        printed = 0, txd = 1;
-wire [8*22-1:0] text = result_50[1] == 2'd1 ? MATCH : MISMATCH;
+wire [8*22-1:0] text = result == 2'd1 ? MATCH : MISMATCH;
 wire [7:0] char = text[8*(21 - char_index) +: 8];
 assign UART_TXD = txd;
-always @(posedge CLK_50M) begin
-	result_50[0] <= result;
-	result_50[1] <= result_50[0];
+always @(posedge clk) begin
 	if (baud != 0) baud <= baud - 1'd1;
 	else if (bit_index != 0) begin
 		baud <= 9'd433;
@@ -73,7 +70,7 @@ always @(posedge CLK_50M) begin
 			char_index <= char_index + 1'd1;
 			printed <= char == 8'h0a;
 		end else bit_index <= bit_index + 1'd1;
-	end else if (!printed && result_50[1] != 0) begin
+	end else if (!printed && result != 0) begin
 		if (char == 0) char_index <= char_index + 1'd1;
 		else bit_index <= 1;
 	end
