@@ -1,0 +1,226 @@
+"""Source-bound review of minimal dual-clock scanout CDC findings (fes_de25_min_scanout).
+
+fes_de25_min_scanout splits clk_sys (100 MHz) and pixel_clk (74.25 MHz) directly
+inside the M20K pixel FIFO rather than through Qsys Avalon mm_ccb bridges. Quartus
+Design Assistant always flags the two Gray-coded FIFO pointer crossings (CDC-50008),
+the four held multi-bit/control CDC paths (CDC-50102: arm_crop_sys and the three
+sticky fault-coordinate capture buses), and the two 1-bit held frame-status flags
+(CDC-50001: frame_started_ok_pix and frame_underflow_pix).
+
+This module binds both compiled RTL and SDC bytes to build-inputs.json and requires
+the DRC rows to match those exact eight reviewed crossings with zero waivers.
+"""
+import hashlib
+import json
+from pathlib import Path
+
+from boards.de25nano.scanout import machine_findings
+from scripts.fes_build_common import BuildError
+
+HERE = Path(__file__).resolve().parent
+POLICY = 'de25-reviewed-minimal-scanout-cdc-v1'
+SYS_CLOCK = 'pll_inst|iopll_0_outclk0'
+PIXEL_CLOCK = 'fes_video_inst|video_clock|iopll_0_outclk0'
+BASE = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|'
+
+GRAY_QUALIFIER = (
+    'Dual-clock M20K pixel FIFO pointer crossing in fes_de25_min_scanout.v (clk_sys '
+    '100 MHz <-> pixel_clk 74.25 MHz): 10-bit Gray-coded write/read pointers change at '
+    'most one bit per source clock and cross two-stage synchronisers (wr_gray_sync0/1, '
+    'rd_gray_sync0/1). clocks_min.sdc cuts launch->stage0 D and bounds total net_delay, '
+    'data_delay, and max_skew within 8.000 ns (under one 9.9 ns 100 MHz clock).'
+)
+ARM_CROP_QUALIFIER = (
+    'Sys-to-pixel held crop control in fes_de25_min_scanout.v: arm_crop_sys is captured '
+    'only on the synchronous clk_sys frame-arm edge that flips frame_arm_toggle_sys, held '
+    'steady across the frame-arm toggle round trip, and sampled into armed_crop_pix two '
+    'pixel clocks after frame_arm_sync reaches stage 2 (before active raster starts). '
+    'clocks_min.sdc bounds net_delay, data_delay, max_skew, and max_delay to 9.500 ns.'
+)
+FAULT_META_QUALIFIER = (
+    'Pixel-to-sys held fault-coordinate metadata in fes_de25_min_scanout.v: fault_h_pix, '
+    'fault_v_pix, and fault_lane_pix are latched on the first underflow in pixel_clk and '
+    'stay constant while the sticky fault flag is held across the frame_end_toggle_pix '
+    'synchroniser; clk_sys captures *_cap only after frame_end_sync completes two-stage '
+    'synchronisation. clocks_min.sdc bounds net_delay, data_delay, max_skew, and max_delay '
+    'to 9.500 ns.'
+)
+FRAME_STATUS_QUALIFIER = (
+    'Pixel-to-sys 1-bit held frame-status flag in fes_de25_min_scanout.v: '
+    'frame_started_ok_pix and frame_underflow_pix are updated strictly before toggling '
+    'frame_started_toggle_pix or frame_end_toggle_pix, held steady across the toggle '
+    'synchroniser round trip, and sampled into *_cap on the clk_sys edge edge-detecting '
+    'two-stage synchronization. clocks_min.sdc bounds frame_start_ok and frame_end_meta '
+    'net_delay, data_delay, max_skew, and max_delay to 9.500 ns.'
+)
+
+CDC_50001_HEADER = ['From', 'To', 'From Clock', 'To Clock', 'Reason', 'Waived']
+CDC_50001_ROWS = (
+    (BASE + 'frame_started_ok_pix', BASE + 'frame_started_ok_cap', PIXEL_CLOCK, SYS_CLOCK, 'Asynchronous transfer', ''),
+    (BASE + 'frame_underflow_pix', BASE + 'frame_underflow_cap', PIXEL_CLOCK, SYS_CLOCK, 'Asynchronous transfer', ''),
+)
+
+CDC_50008_HEADER = ['Source Nodes', 'Synchronization Nodes', 'From Clock', 'To Clock', 'Chain Length', 'Waived']
+CDC_50008_ROWS = (
+    (BASE + 'wr_gray_sys[*]', BASE + 'wr_gray_sync0[*]', SYS_CLOCK, PIXEL_CLOCK, '2', ''),
+    (BASE + 'rd_gray_pix[*]', BASE + 'rd_gray_sync0[*]', PIXEL_CLOCK, SYS_CLOCK, '2', ''),
+)
+
+CDC_50102_HEADER = [
+    'Source Nodes', 'Synchronization Nodes', 'From Clock', 'To Clock',
+    'Chain Length', 'CDC Type', 'Transfer Width', 'Waived',
+]
+CDC_50102_ROWS = (
+    (BASE + 'arm_crop_sys', BASE + 'armed_crop_pix', SYS_CLOCK, PIXEL_CLOCK, '2', 'CE-Type CDC Bus', '1', ''),
+    (BASE + 'fault_h_pix[*]', BASE + 'fault_h_cap[*]', PIXEL_CLOCK, SYS_CLOCK, '2', 'CE-Type CDC Bus', '11', ''),
+    (BASE + 'fault_v_pix[*]', BASE + 'fault_v_cap[*]', PIXEL_CLOCK, SYS_CLOCK, '2', 'CE-Type CDC Bus', '10', ''),
+    (BASE + 'fault_lane_pix[*]', BASE + 'fault_lane_cap[*]', PIXEL_CLOCK, SYS_CLOCK, '2', 'CE-Type CDC Bus', '2', ''),
+)
+
+
+def _require(condition, message):
+    if not condition:
+        raise BuildError('DE25 minimal scanout CDC review: ' + message)
+
+
+def _sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _read_record(directory):
+    path = Path(directory).parent / 'build-inputs.json'
+    if not path.is_file() or path.is_symlink():
+        return None
+    return json.loads(path.read_text())
+
+
+def selected(directory):
+    record = _read_record(directory)
+    if record is None:
+        return False
+    params = record.get('parameters', {})
+    policy = params.get('minimal_scanout_cdc_review_policy')
+    _require(policy in (None, POLICY), 'unknown policy ' + str(policy))
+    if policy == POLICY:
+        _require(params.get('minimal_scanout') is True, 'policy requires minimal_scanout=True')
+        return True
+    return False
+
+
+def _bind_compiled_sources(directory, record):
+    directory = Path(directory)
+    mailbox = directory / 'combined/hps/project/fes_mailbox'
+    inputs = record.get('source_inputs', {})
+    digests = {}
+    pairs = (
+        ('fes_de25_min_scanout.v', 'boards/de25nano/scanout/fes_de25_min_scanout.v', HERE / 'fes_de25_min_scanout.v'),
+        ('clocks.sdc', 'boards/de25nano/scanout/clocks_min.sdc', HERE / 'clocks_min.sdc'),
+    )
+    sdc_text = None
+    for compiled_name, input_key, reference_path in pairs:
+        compiled_path = mailbox / compiled_name
+        _require(compiled_path.is_file() and not compiled_path.is_symlink(),
+                 'missing or symlinked compiled source: ' + compiled_name)
+        _require(not any(parent.is_symlink() for parent in compiled_path.parents if parent.is_relative_to(directory)),
+                 'symlinked parent in compiled project: ' + compiled_name)
+        compiled_bytes = compiled_path.read_bytes()
+        reference_bytes = reference_path.read_bytes()
+        _require(compiled_bytes == reference_bytes,
+                 'compiled ' + compiled_name + ' differs from reviewed source ' + reference_path.name)
+        digest = _sha(compiled_bytes)
+        _require(inputs.get(input_key) == digest,
+                 'compiled ' + compiled_name + ' differs from build-inputs.json source_inputs')
+        digests[compiled_name] = digest
+        if compiled_name == 'clocks.sdc':
+            sdc_text = compiled_bytes.decode()
+    for token in (
+        'wr_gray {wr_gray_sys[*]} {wr_gray_sync0[*]}',
+        'rd_gray {rd_gray_pix[*]} {rd_gray_sync0[*]}',
+        'set_false_path -from $src_regs -to $dst_pins',
+        'set_net_delay -max 8.000 -from $src_regs -to $dst_regs',
+        'set_data_delay 8.000 -from $src_regs -to $dst_regs',
+        'set_max_skew 8.000 -from $src_regs -to $dst_regs',
+        'arm_crop       {arm_crop_sys} {armed_crop_pix} 1',
+        'frame_start_ok {frame_started_ok_pix} {frame_started_ok_cap} 1',
+        'frame_end_meta {frame_complete_ok_pix frame_underflow_pix fault_h_pix[*] fault_v_pix[*] fault_lane_pix[*]}',
+        '{frame_complete_ok_cap frame_underflow_cap fault_h_cap[*] fault_v_cap[*] fault_lane_cap[*]} 25',
+        'set_net_delay -max 9.500 -from $launches -to $captures',
+        'set_data_delay 9.500 -from $launches -to $captures',
+        'set_max_skew 9.500 -from $launches -to $captures',
+        'set_max_delay 9.500 -from $launches -to $captures',
+        'set_min_delay 0.000 -from $launches -to $captures',
+    ):
+        _require(token in sdc_text, 'compiled clocks.sdc missing minimal CDC constraint: ' + token)
+    return digests
+
+
+def _verify_rule_table(drc, rule, expected_header, expected_rows, qualifiers):
+    header, rows = machine_findings.table(drc, rule)
+    _require(header == expected_header, rule + ' detail columns changed')
+    _require(len(rows) == len(expected_rows), f'{rule} expected {len(expected_rows)} rows, got {len(rows)}')
+    _require(all(not r[-1] for r in rows), rule + ' findings must not be waived')
+    actual_tuples = [tuple(r) for r in rows]
+    _require(len(set(actual_tuples)) == len(expected_rows) and set(actual_tuples) == set(expected_rows),
+             rule + ' rows differ from reviewed minimal scanout crossings')
+    result = []
+    for row in expected_rows:
+        entry = {
+            'source_nodes': row[0],
+            'synchronization_nodes': row[1],
+            'from_clock': row[2],
+            'to_clock': row[3],
+            'qualifier': qualifiers[row[0]],
+        }
+        if rule != 'CDC-50001':
+            entry['chain_length'] = int(row[4])
+        result.append(entry)
+    return result
+
+
+def findings(directory, drc):
+    _require(selected(directory), 'minimal scanout CDC review policy not selected')
+    record = _read_record(directory)
+    digests = _bind_compiled_sources(directory, record)
+    single_bit_crossings = _verify_rule_table(
+        drc, 'CDC-50001', CDC_50001_HEADER, CDC_50001_ROWS,
+        {
+            BASE + 'frame_started_ok_pix': FRAME_STATUS_QUALIFIER,
+            BASE + 'frame_underflow_pix': FRAME_STATUS_QUALIFIER,
+        },
+    )
+    gray_crossings = _verify_rule_table(
+        drc, 'CDC-50008', CDC_50008_HEADER, CDC_50008_ROWS,
+        {BASE + 'wr_gray_sys[*]': GRAY_QUALIFIER, BASE + 'rd_gray_pix[*]': GRAY_QUALIFIER},
+    )
+    held_crossings = _verify_rule_table(
+        drc, 'CDC-50102', CDC_50102_HEADER, CDC_50102_ROWS,
+        {
+            BASE + 'arm_crop_sys': ARM_CROP_QUALIFIER,
+            BASE + 'fault_h_pix[*]': FAULT_META_QUALIFIER,
+            BASE + 'fault_v_pix[*]': FAULT_META_QUALIFIER,
+            BASE + 'fault_lane_pix[*]': FAULT_META_QUALIFIER,
+        },
+    )
+    return [
+        {
+            'id': 'CDC-50001',
+            'violations': len(CDC_50001_ROWS),
+            'basis': POLICY,
+            'compiled_files_sha256': digests,
+            'crossings': single_bit_crossings,
+        },
+        {
+            'id': 'CDC-50008',
+            'violations': len(CDC_50008_ROWS),
+            'basis': POLICY,
+            'compiled_files_sha256': digests,
+            'crossings': gray_crossings,
+        },
+        {
+            'id': 'CDC-50102',
+            'violations': len(CDC_50102_ROWS),
+            'basis': POLICY,
+            'compiled_files_sha256': digests,
+            'crossings': held_crossings,
+        },
+    ]

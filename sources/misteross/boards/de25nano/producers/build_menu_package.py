@@ -41,7 +41,7 @@ from scripts.source_closure import imports as script_imports
 from scripts.compiler_read_audit import POLICY as SOURCE_POLICY
 from scripts import quartus_tools
 from scripts.quartus_tools import tree_digest
-from boards.de25nano.scanout import async_inputs
+from boards.de25nano.scanout import async_inputs, min_scanout_findings
 from boards.de25nano.scanout.build import TIMED_RESET_RELEASE, MANAGED_FABRIC, SHARED_FIFO_RESETS
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -63,6 +63,7 @@ REVIEW_INPUTS = ('boards/de25nano/scanout/async_inputs.py',
                  'boards/de25nano/scanout/output_reset.tcl',
                  'boards/de25nano/scanout/vendor_reference.py',
                  'boards/de25nano/scanout/machine_findings.py',
+                 'boards/de25nano/scanout/min_scanout_findings.py',
                  'boards/de25nano/scanout/bridge_reset.py',
                  'boards/de25nano/scanout/bridge_reset.tcl')
 DEVICE = 'A5EB013BB23BE4SCS'
@@ -248,7 +249,7 @@ def create_build_record(root, repository, revision, identities, execution, captu
         raise BuildError('DE25 MENU requires actual controlled Quartus execution inputs')
     root = Path(root).resolve()
     if captured is None:
-        captured = scanout(root).capture(revision)
+        captured = scanout(root).capture(revision, minimal_scanout=True)
     top = Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], cwd=root, text=True).strip())
     roots, closure = captured_source_closure(root, SOURCE_ROOTS, captured, RECIPE, REVIEW_INPUTS)
     fields = {'format': 2, 'toolchain': 'quartus', 'repository': repository, 'revision': revision,
@@ -265,7 +266,9 @@ def create_build_record(root, repository, revision, identities, execution, captu
             'hdmi_output_reset_review_policy': async_inputs.output_reset.POLICY,
             'reset_release_timing': TIMED_RESET_RELEASE,
             'fabric_initiator_policy': MANAGED_FABRIC,
-            'fifo_reset_sharing': SHARED_FIFO_RESETS,
+            'minimal_scanout': True,
+            'minimal_scanout_cdc_review_policy': min_scanout_findings.POLICY,
+            'menu_scanout_reset': async_inputs.output_reset.SPLIT_RELEASE,
             'pixel_clock_hz': 74250000, 'system_clock_hz': 100000000,
             'execution_sha256': execution_digest(execution)}}
     if execution.get("selection_only"):
@@ -457,6 +460,8 @@ def timing_evidence(directory, *, async_review=None, audio_review=None, revision
     from boards.de25nano.scanout import machine_findings
     if machine_findings.selected(directory):
         reviewed.extend(machine_findings.findings(directory, drc))
+    if revision == 'golden_top' and min_scanout_findings.selected(directory):
+        reviewed.extend(min_scanout_findings.findings(directory, drc))
     unreviewed = unreviewed_rules(reviewed, rows)
     return {'signoff_rules': total, 'failed_rules': failed,
         'unreviewed_failed_rules': unreviewed, 'reviewed_findings': reviewed,
@@ -511,7 +516,7 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         raise BuildError('package build output must remain inside its declared source module')
     repository, revision = _require_clean_source(root, pinned_inputs=(RECIPE, ABI))
     builder = scanout(root)
-    captured = builder.capture(revision)
+    captured = builder.capture(revision, minimal_scanout=True)
     paths, identities = authenticate_tools(builder, quartus_root)
     with tempfile.TemporaryDirectory(prefix='fes-de25-menu-home-') as home:
         env = execution_environment(Path(home), paths, license_file=license_file)
@@ -530,7 +535,14 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         print('DE25 MENU build: ' + str(output), flush=True)
         with controlled_environment(env):
             selected, combined, hps, display = builder.prepare(vendor_archive, output / 'signoff', revision,
-                hps_first=True, linux_dma=True, package_build_id=selected_id)
+                hps_first=True, linux_dma=True, package_build_id=selected_id, minimal_scanout=True)
+            board = selected / 'combined/hps/project/fes_mailbox/fes_de25_scanout_board.v'
+            board.write_text(async_inputs.output_reset.separate_scanout_reset(board.read_text()))
+            receipt_path = selected / 'combined/hps/inputs.json'
+            receipt = json.loads(receipt_path.read_text())
+            receipt['scanout']['source_sha256'][board.name] = hps.digest(board)
+            receipt['scanout']['split_first_lock'] = True
+            receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
             version = identities['quartus'].split(' sha256:')[0]
             builder.generate(selected, combined, hps, display, paths['quartus'], version)
             builder.compile_project(selected, hps, display, paths['quartus'])
@@ -544,7 +556,8 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         if (_require_clean_source(root, pinned_inputs=(RECIPE, ABI)) != (repository, revision) or
                 authenticate_tools(builder, quartus_root) != (paths, identities) or
                 execution_inputs(paths, env) != execution or
-                create_build_record(root, repository, revision, identities, execution, builder.capture(revision)) != record):
+                create_build_record(root, repository, revision, identities, execution,
+                                    builder.capture(revision, minimal_scanout=True)) != record):
             raise BuildError('DE25 MENU source/tool/execution inputs changed during build')
         # The generic exporter requires the payload under its declared module.
         payload = output / 'core.rbf'

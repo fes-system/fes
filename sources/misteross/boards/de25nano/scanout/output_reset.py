@@ -48,10 +48,17 @@ def separate_scanout_reset(source):
 def split_release(params):
     from boards.de25nano.scanout import async_inputs as a
     requested = params.get('dreamcast_scanout_reset')
+    menu_split = params.get('menu_scanout_reset')
+    a.require(requested is None or menu_split is None, 'ambiguous split first-lock profile')
     if requested is not None:
         a.require(requested == SPLIT_RELEASE and a.dreamcast_parameters(params) and
                   params.get('dreamcast_aica') == 'fabric-arm-boot-board-sdram-v1',
                   'unknown Dreamcast split first-lock profile')
+        return True
+    if menu_split is not None:
+        a.require(menu_split == SPLIT_RELEASE and params.get('core_id') == 'fes.menu' and
+                  params.get('minimal_scanout') is True,
+                  'unknown MENU split first-lock profile')
         return True
     return a.native_upload_shell(params)
 

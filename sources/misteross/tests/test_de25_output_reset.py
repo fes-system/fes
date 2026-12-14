@@ -77,6 +77,19 @@ class OutputResetTests(unittest.TestCase):
             with self.assertRaises(BuildError):
                 reset.bindings(candidate)
 
+            menu_params = {'core_id': 'fes.menu', 'minimal_scanout': True,
+                           'menu_scanout_reset': reset.SPLIT_RELEASE,
+                           'hdmi_output_reset_review_policy': reset.POLICY}
+            record.write_text(json.dumps({'parameters': menu_params}))
+            self.assertEqual(reset.bindings(candidate)['compiled_board_sha256'], async_inputs.sha(board))
+            for bad in ({**menu_params, 'minimal_scanout': False},
+                        {**menu_params, 'core_id': 'fes.zx81'},
+                        {**menu_params, 'menu_scanout_reset': 'other'},
+                        {**menu_params, 'dreamcast_scanout_reset': reset.SPLIT_RELEASE}):
+                record.write_text(json.dumps({'parameters': bad}))
+                with self.assertRaises(BuildError):
+                    reset.bindings(candidate)
+
     def test_only_the_approved_single_rdc_domain_and_two_heads_are_reviewed(self):
         raw = ('Status: FAIL\n; RDC-50003 - Multiple Asynchronous Reset Synchronizers in the Same Clock Domain ;\n'
                '; Reset Clock Domain ; Number of Reset Chains ; Reset Chain Register Heads ; Reset Sources ; Waived ;\n'

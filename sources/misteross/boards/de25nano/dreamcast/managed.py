@@ -172,6 +172,10 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
     else:
         captured = scanout.capture(revision, minimal_scanout=True) if minimal_scanout else scanout.capture(revision)
     fields = json.loads(menu.create_build_record(ROOT, repository, revision, tools, execution, captured))
+    for key in ("minimal_scanout", "minimal_scanout_cdc_review_policy", "menu_scanout_reset"):
+        fields["parameters"].pop(key, None)
+    if not minimal_scanout or gdrom:
+        fields["parameters"]["fifo_reset_sharing"] = menu.SHARED_FIFO_RESETS
     sh4 = dreamcast.RTL / "sh4"
     core_qsf = sh4 / (dreamcast.CORE + ".qsf")
     rtl_files = re.findall(r"^set_global_assignment -name SYSTEMVERILOG_FILE (\S+)$", core_qsf.read_text(), re.M)
@@ -263,6 +267,7 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
             dreamcast.gdrom_copy_publish.SNAPSHOT_STORAGE if gdrom_copy_publish_storage else dreamcast.GDROM_SNAPSHOT_STORAGE)
     if minimal_scanout:
         fields["parameters"]["minimal_scanout"] = True
+        fields["parameters"]["minimal_scanout_cdc_review_policy"] = menu.min_scanout_findings.POLICY
     if aica_wet_dsp:
         fields["parameters"]["dreamcast_aica_wet_dsp"] = "experimental-g2-wet-v1"
     if wip and gdrom and live_video and native_aica and aica_sdram:
