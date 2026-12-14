@@ -14,6 +14,8 @@ for spec in "a 134 3 26 52 104" "b 143 3 28 56 112" "c 189 5 22 44 88"; do
     --component-parameter=gui_divide_factor_c0=$4 --component-parameter=gui_divide_factor_c1=$5 \
     --component-parameter=gui_divide_factor_c2=$6 > deploy_$1.log 2>&1
   echo "== $1 deploy $?"
-  grep -o -E '"(gui_en_adv_params|multiply_factor|m_cnt_hi_div|m_cnt_lo_div|n_cnt_hi_div|n_cnt_lo_div|pll_cp_current|pll_bwctrl|pll_ripplecap_ctrl|c_cnt_hi_div[0-2]|c_cnt_lo_div[0-2]|c_cnt_odd_div_duty_en[0-2]|gui_output_clock_frequency[0-2]|gui_actual_output_clock_frequency[0-2]|pll_vco_freq_band[^"]*)"[^<]*<[^>]*>[^<]*' p_$1.ip | head -40
-  grep -i "error" deploy_$1.log | head -5
+  QG=$(ls /data/altera_pro/*/qsys/bin/qsys-generate | tail -1)
+  "$QG" p_$1.ip --synthesis=VERILOG --output-directory="$O/gen_$1" --family="Agilex 5" --part=A5EB013BB23BE4SCS > gen_$1.log 2>&1
+  echo "gen $?"
+  grep -h -E "^ *(multiply_factor|m_cnt_hi_div|m_cnt_lo_div|n_cnt_hi_div|n_cnt_lo_div|pll_cp_current|pll_bwctrl|pll_ripplecap_ctrl|c_cnt_hi_div[0-2]|c_cnt_lo_div[0-2]|c_cnt_odd_div_duty_en[0-2]|gui_pll_bandwidth_preset|output_clock_frequency[0-2]|pll_vco_freq_band[^ ]*) " $(find "$O/gen_$1" -name "*all_ip_params.tcl") | sort -u
 done
