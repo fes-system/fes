@@ -183,6 +183,14 @@ int main(int argc, char** argv)
 	check(root.fes_de25_mister_shell__DOT__emu__DOT__retuned && status == 0,
 	      "the probe did not retune its PLL and start again");
 	finish("second");
+	// The second pass's rate: the bench's stand-in pll passes CLK_50M through.
+	auto& emu_rate_done = root.fes_de25_mister_shell__DOT__emu__DOT__rate_done;
+	for (int i = 0; i < 20000 && !emu_rate_done; ++i) b.sys_cycle();
+	check(emu_rate_done && root.fes_de25_mister_shell__DOT__emu__DOT__rate0_ok,
+	      "the probe did not measure both passes' clock rates (rate " +
+	      std::to_string(root.fes_de25_mister_shell__DOT__emu__DOT__rate) + ")");
+	const int rate = root.fes_de25_mister_shell__DOT__emu__DOT__rate;
+	check(rate >= 4995 && rate <= 5005, "second pass rate " + std::to_string(rate) + ", not 5000");
 	check(b.chip.writes == 34 && b.chip.reads == 32, "unexpected SDRAM traffic: " + std::to_string(b.chip.writes) +
 	      " writes, " + std::to_string(b.chip.reads) + " reads");
 	std::cout << "MiSTer shell SDRAM bench: PASS (" << b.chip.commands << " commands, " << b.chip.writes

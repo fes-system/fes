@@ -9,9 +9,10 @@ does. The bench is sim/shell_tb.cpp.
 --sdram runs sim/sdram_tb.cpp instead, with the shell's own fixture core
 (sim/sdram_probe) on a model of the board's SDRAM chip.
 
---pll runs sim/pll_switch: upstream's pll_cfg protocol, as NES drives it,
+--pll runs sim/pll_retune: upstream's pll_cfg protocol, as NES drives it,
 into the shell's stand-in and the module pll build.py generates for the
-bench's retuned PLL (sim/pll_switch/port, NES's settings).
+bench's retuned PLL (sim/pll_retune/port, NES's settings and an odd-C one),
+with a model of the Agilex 5 HVIO IOPLL's reconfiguration port.
 """
 from pathlib import Path
 import argparse
@@ -76,19 +77,20 @@ def run(core, bench="shell_tb.cpp"):
 def run_pll():
     parent = ROOT / "build/sim/de25-mister-shell"
     parent.mkdir(parents=True, exist_ok=True)
-    output = Path(tempfile.mkdtemp(prefix="pll-switch-", dir=parent))
-    bench = HERE / "sim/pll_switch"
+    output = Path(tempfile.mkdtemp(prefix="pll-retune-", dir=parent))
+    bench = HERE / "sim/pll_retune"
     build = load(HERE / "build.py", "de25_mister_shell_build")
     pll = build.port.core_pll(bench / "port")
+    settings = build.port.pll_settings(bench / "port", pll)
     wrapper = output / "fes_mister_core_pll.v"
-    wrapper.write_text(build.core_pll_switch(pll, build.port.pll_settings(bench / "port", pll)))
+    wrapper.write_text(build.core_pll_retune(pll, settings, build.port.pll_counters(settings)))
     subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "-Wall",
                     *["-Wno-" + name for name in WAIVERS],
-                    "--top-module", "pll_switch_bench", "--Mdir", str(output),
-                    str(bench / "bench.v"), str(HERE / "sys/pll_cfg.v"), str(HERE / "fes_mister_pll_switch.v"),
+                    "--top-module", "pll_retune_bench", "--Mdir", str(output),
+                    str(bench / "bench.v"), str(HERE / "sys/pll_cfg.v"), str(HERE / "fes_mister_pll_retune.v"),
                     str(wrapper),
                     str(bench / "bench.cpp")], cwd=ROOT, check=True)
-    subprocess.run([str(output / "Vpll_switch_bench")], cwd=output, check=True)
+    subprocess.run([str(output / "Vpll_retune_bench")], cwd=output, check=True)
 
 
 def main():

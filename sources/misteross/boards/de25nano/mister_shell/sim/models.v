@@ -3,7 +3,7 @@
 // generated `pll` passes CLK_50M through: the bench checks protocol and
 // picture shape, not the core's clock rates. A retune request from the
 // shell's sys/pll_cfg drops locked for 16 clocks, then is answered, as the
-// shell's setting switch does (fes_mister_pll_switch.v).
+// shell's retune controller does (fes_mister_pll_retune.v).
 module pll (
     input  wire        refclk,
     input  wire        rst,

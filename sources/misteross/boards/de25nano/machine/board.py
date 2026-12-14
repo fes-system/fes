@@ -38,8 +38,10 @@ OFFSET = 0x10300
 # A spec may also bring generated IP and sources from outside the repo (the
 # MiSTer shell's ports): IP_FILES names IP the project adds beside its machine
 # PLL, generate_ip(project, quartus) writes them during generation and returns
-# what it records in generated-ip.json, and EXTERNAL_SHA256 maps each outside
-# file to its digest, which joins the build identity.
+# what it records in generated-ip.json, time_settings(project, quartus) times
+# clock settings the compile does not (setting-timing.json), and
+# EXTERNAL_SHA256 maps each outside file to its digest, which joins the build
+# identity.
 MACHINE_HZ = 52222222
 PLL_IP = BOARD + "machine/machine_pll.ip"
 PLL_PARAMETERS = {"gui_number_of_clocks": "2", "gui_output_clock_frequency0": "52.222222",
@@ -759,6 +761,12 @@ def compile_board(spec, output, scanout, hps, display, tool):
     with quartus_lease():
         artifact = hps.compile_project(directory, tool)
         check()
+        # A spec whose clocks have settings the compile does not time (a
+        # MiSTer port's retuned PLL) times each of them here, and fails the
+        # build if any check fails.
+        if hasattr(spec, "time_settings"):
+            (directory / "setting-timing.json").write_text(json.dumps(
+                spec.time_settings(directory / "project", tool), indent=2, sort_keys=True) + "\n")
         artifacts = hps.linux_configuration_artifacts(directory, tool, artifact, hps_initialization="HPS FIRST")
     record = {"format": 1, "classification": "unadmitted-HPS-first-standard-computer",
               "inputs_sha256": hps.digest(directory / "inputs.json"),

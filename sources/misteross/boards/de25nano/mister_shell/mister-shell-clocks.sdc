@@ -206,31 +206,36 @@ set i2s_lock [get_registers {fes_machine_pll|machine_pll|tennm_ph2_iopll~pll_ctr
 if {[get_collection_size $i2s_lock] != 1} {error "DE25 MiSTer shell I2S lock gate changed"}
 set_false_path -from $i2s_lock -to $i2s_data
 
-# Core PLL settings (1.2). A core that retunes its PLL through sys/pll_cfg has
-# one IOPLL per setting (emu|pll|pll_s<i>) and a glitch-free clock switch per
-# output, every switch on the same select (fes_mister_pll_switch.v): one
-# setting's clocks never share a net with another's. Each setting's clocks are
-# physically exclusive with every other setting's; nothing else is cut.
-if {[info exists ::env(FES_SDC_VARIANT)] && $::env(FES_SDC_VARIANT) eq "muxclk"} {
-    for {set output 0} {$output < 32} {incr output} {
-        set switched [get_pins -compatibility_mode -nowarn "${base}|emu|pll|switch_${output}|*|reduce_or_0|combout"]
-        if {[get_collection_size $switched] == 0} continue
-        for {set setting 0} {$setting < 4} {incr setting} {
-            set master [get_clocks -nowarn "${base}|emu|pll|pll_s${setting}|fes_mister_core_pll_s${setting}_outclk${output}"]
-            if {[get_collection_size $master] != 1} continue
-            set name [get_clock_info -name $master]
-            create_generated_clock -name "${base}|emu|pll|pll_s${setting}|fes_mister_core_pll_s${setting}_switched${output}" \
-                -source [get_clock_info -targets $master] -master_clock $name -add $switched
-            post_message -type info "DE25 MiSTer shell switched clock $output setting $setting from $name"
-        }
+# Core PLL settings (1.2). A core that retunes its PLL through sys/pll_cfg
+# has one IOPLL (emu|pll|iopll) built at its start setting, which the compile
+# times, and a controller that rewrites its M and C counters in place
+# (fes_mister_pll_retune.v). The build times each other setting in an
+# analysis of its own (build.py time_settings), FES_CORE_PLL_SETTING naming
+# it: each of the IOPLL's output clocks is made again at that setting's M and
+# C. N is every setting's, so the ratio of the two is the whole change.
+if {[info exists ::env(FES_CORE_PLL_SETTING)]} {
+    source fes_mister_core_pll_settings.tcl
+    set setting $::env(FES_CORE_PLL_SETTING)
+    if {![string is integer -strict $setting] || $setting < 1 || $setting >= [llength $fes_core_pll_settings]} {
+        error "DE25 MiSTer shell has no core PLL setting $setting"
+    }
+    lassign [lindex $fes_core_pll_settings 0] start_m start_c
+    lassign [lindex $fes_core_pll_settings $setting] m c
+    foreach output $fes_core_pll_outputs start_divider $start_c divider $c {
+        set clock [get_clocks -nowarn "${base}|emu|pll|iopll|*_outclk${output}"]
+        if {[get_collection_size $clock] != 1} {error "DE25 MiSTer shell core PLL output $output clock changed"}
+        set name [get_clock_info -name $clock]
+        set master [get_clock_info -master_clock $clock]
+        set source [get_clock_info -master_clock_pin $clock]
+        set targets [get_clock_info -targets $clock]
+        set multiply [expr {[get_clock_info -multiply_by $clock] * $m * $start_divider}]
+        set divide [expr {[get_clock_info -divide_by $clock] * $start_m * $divider}]
+        remove_clock $clock
+        create_generated_clock -name $name -source $source -master_clock $master \
+            -multiply_by $multiply -divide_by $divide $targets
+        post_message -type info "DE25 MiSTer shell core PLL setting $setting: $name x$multiply/$divide"
     }
 }
-set core_settings {}
-for {set setting 0} {$setting < 4} {incr setting} {
-    set clocks [get_clocks -nowarn "${base}|emu|pll|pll_s${setting}|fes_mister_core_pll_s${setting}_*"]
-    if {[get_collection_size $clocks] > 0} {lappend core_settings $clocks}
-}
-if {[llength $core_settings] == 1} {error "DE25 MiSTer shell found one core PLL setting"}
 
 # SDRAM (1.1). The core drives the pins itself and forwards SDRAM_CLK through
 # the shell's altddio_out (sys/altddio_out.v), whose one form the port check
@@ -241,37 +246,7 @@ if {[llength $core_settings] == 1} {error "DE25 MiSTer shell found one core PLL 
 set sdram_reference [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|fes_sdram_clock_reference|clk"]
 if {[get_collection_size $sdram_reference] > 1} {error "DE25 MiSTer shell forwards more than one SDRAM clock"}
 if {[get_collection_size $sdram_reference] == 1} {
-    # The pin's clock, once per core PLL setting when the PLL is retuned: the
-    # setting's output that reaches the reference register through its switch.
-    set sdram_clocks {}
-    if {[llength $core_settings] == 0} {
-        create_generated_clock -name DRAM_CLK -source $sdram_reference -invert [get_ports {DRAM_CLK}]
-        lappend sdram_clocks DRAM_CLK
-    } else {
-        set sources {}
-        foreach_in_collection node [get_fanins -clock -stop_at_clocks $sdram_reference] {
-            lappend sources [get_node_info -name $node]
-        }
-        set setting 0
-        foreach clocks $core_settings {
-            if {[info exists ::env(FES_SDC_VARIANT)] && $::env(FES_SDC_VARIANT) eq "s0only" && $setting > 0} break
-            set masters {}
-            foreach_in_collection clock $clocks {
-                foreach_in_collection target [get_clock_info -targets $clock] {
-                    if {[lsearch -exact $sources [get_node_info -name $target]] >= 0} {
-                        lappend masters [get_clock_info -name $clock]
-                    }
-                }
-            }
-            if {[llength $masters] != 1} {
-                error "DE25 MiSTer shell SDRAM clock has [llength $masters] masters in setting $setting: $masters (clock sources [lrange $sources 0 7])"
-            }
-            create_generated_clock -name DRAM_CLK_s${setting} -source $sdram_reference \
-                -master_clock [lindex $masters 0] -invert -add [get_ports {DRAM_CLK}]
-            lappend sdram_clocks DRAM_CLK_s${setting}
-            incr setting
-        }
-    }
+    create_generated_clock -name DRAM_CLK -source $sdram_reference -invert [get_ports {DRAM_CLK}]
     # ISSI IS42/45VM16320G data sheet Rev. 0A, Table 11, taking the worst of
     # the -5, -6 and -75 grades, as the DE25's own SDRAM machines do (see
     # ../atari-st/atari-st-clocks.sdc): command, address and data-in setup
@@ -287,26 +262,8 @@ if {[get_collection_size $sdram_reference] == 1} {
     if {[get_collection_size $sdram_outputs] != 39 || [get_collection_size $sdram_data] != 16} {
         error "DE25 MiSTer shell SDRAM pins changed"
     }
-    set fes_variant [expr {[info exists ::env(FES_SDC_VARIANT)] ? $::env(FES_SDC_VARIANT) : ""}]
-    post_message -type info "DE25 MiSTer shell SDC variant '$fes_variant', SDRAM clocks $sdram_clocks"
-    foreach clock $sdram_clocks {
-        set_output_delay -clock $clock -max 2.000 -add_delay $sdram_outputs
-        set_output_delay -clock $clock -min -1.000 -add_delay $sdram_outputs
-        if {$fes_variant eq "in0" && $clock ne [lindex $sdram_clocks 0]} continue
-        if {$fes_variant eq "noin"} continue
-        set_input_delay -clock $clock -max 8.000 -add_delay $sdram_data
-        set_input_delay -clock $clock -min 2.100 -add_delay $sdram_data
-    }
-}
-# The settings' groups, each with its SDRAM pin clock when the core has one.
-if {[llength $core_settings] > 1} {
-    set groups {}
-    set setting 0
-    foreach clocks $core_settings {
-        set dram [get_clocks -nowarn DRAM_CLK_s${setting}]
-        if {[get_collection_size $dram] == 1 && $fes_variant ne "nogroupdram"} {set clocks [add_to_collection $clocks $dram]}
-        lappend groups -group $clocks
-        incr setting
-    }
-    set_clock_groups -physically_exclusive {*}$groups
+    set_output_delay -clock DRAM_CLK -max 2.000 $sdram_outputs
+    set_output_delay -clock DRAM_CLK -min -1.000 $sdram_outputs
+    set_input_delay -clock DRAM_CLK -max 8.000 $sdram_data
+    set_input_delay -clock DRAM_CLK -min 2.100 $sdram_data
 }

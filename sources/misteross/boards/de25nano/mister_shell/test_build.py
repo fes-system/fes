@@ -187,34 +187,59 @@ class PortSpecTest(unittest.TestCase):
         self.assertEqual(spec.pll_request["gui_phase_shift1"], "5820.0")
         self.assertEqual(spec.pll_request["gui_use_locked"], "true")
 
-    def test_a_retuned_pll_builds_an_iopll_per_setting_and_a_switch(self):
+    def test_a_retuned_pll_builds_one_iopll_and_its_retune_controller(self):
         with tempfile.TemporaryDirectory() as directory:
             root = retuned(tree(directory))
             self.assertEqual(build.check_port(root), [])
             spec = build.port_spec(root, "mister.core")
+            project = spec.project_files({})
         self.assertEqual([(setting.name, setting.k) for setting in spec.pll_settings],
                          [("start", NTSC_K), ("pal", PAL_K)])
-        self.assertEqual(spec.pll_request["start"]["gui_output_clock_frequency0"], "85.909088")
-        # PAL is the same counters with K 2201376898: the VCO, and every output, scale together.
-        self.assertEqual(spec.pll_request["pal"]["gui_output_clock_frequency0"], "85.12548")
-        self.assertEqual(spec.pll_request["pal"]["gui_output_clock_frequency2"], "21.28137")
-        self.assertEqual(spec.pll_request["pal"]["gui_phase_shift0"], "0.0")
-        self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_s0.ip", "fes_mister_core_pll_s1.ip",
-                                         "fes_mister_core_pll_mux.ip"))
+        # One N and loop band for both: only M and the C counters are retuned.
+        self.assertEqual((spec.pll_counters.n, spec.pll_counters.m), (3, (134, 143)))
+        self.assertEqual(spec.pll_request["gui_en_hvio_reconf"], "true")
+        self.assertEqual(spec.pll_request["gui_en_adv_params"], "true")
+        self.assertEqual(spec.pll_request["gui_divide_factor_n"], "3")
+        self.assertEqual(spec.pll_request["gui_multiply_factor"], "134")
+        self.assertEqual(spec.pll_request["gui_divide_factor_c0"], "26")
+        self.assertEqual(spec.pll_request["gui_use_locked"], "true")
+        self.assertNotIn("gui_output_clock_frequency0", spec.pll_request)
+        self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_iopll.ip",))
         self.assertIn("port-pll/fes/pll.toml", spec.EXTERNAL_SHA256)
+        self.assertEqual(project[build.PLL_SETTINGS_TCL].decode().splitlines()[-1],
+                         "set fes_core_pll_settings {{134 {26 52 104}} {143 {28 56 112}}}")
+        self.assertTrue(hasattr(spec, "time_settings"))
         files, _ = build.component_files(spec, shell_sources())
         wrapper = files["port/sys/fes_mister_core_pll.v"].decode()
         self.assertIn(f"K_TABLE({{64'd0, 32'd{PAL_K}, 32'd{NTSC_K}}})", wrapper)
-        for index in range(3):
-            self.assertIn(f"fes_mister_core_pll_mux switch_{index} (.inclk0x(s0[{index}]), .inclk1x(s1[{index}]), "
-                          f".clkselect(select[0]), .ena(enable), .outclk(outclk_{index}));", wrapper)
+        self.assertIn("M_TABLE({18'd0, 9'd143, 9'd134})", wrapper)
+        self.assertIn("C_TABLE({126'd0, 9'd0, 9'd0, 9'd0, 9'd0, 9'd112, 9'd56, 9'd28, "
+                      "9'd0, 9'd0, 9'd0, 9'd0, 9'd104, 9'd52, 9'd26})", wrapper)
+        self.assertIn("fes_mister_core_pll_iopll iopll (.refclk(refclk)", wrapper)
         self.assertIn("port/sys/pll_cfg.v", files)
-        self.assertIn("port/sys/fes_mister_pll_switch.v", files)
-        self.assertEqual(build.core_pll_mux_request(spec.pll_settings),
-                         {"NUM_CLOCKS": "2", "GLITCH_FREE_SWITCHOVER": "false", "ENABLE": "true",
-                          "ENABLE_REGISTER_TYPE": "1"})
+        self.assertIn("port/sys/fes_mister_pll_retune.v", files)
+        self.assertIn("fes_mister_setting_timing.tcl", files)
 
-    def test_a_pll_without_reconfig_ports_keeps_one_iopll_and_no_switch(self):
+    def test_setting_timing_fails_on_any_check_it_cannot_read(self):
+        text = "FES-TIMING setup clk 1.5\nFES-TIMING hold clk 0.1\nFES-TIMING-CORNERS 1\nFES-TIMING-DONE\n"
+        pulse = "; 2.345 ; clk ; x\n; 1.2 ; y ; z\n"
+        self.assertEqual([check["slack"] for check in build.setting_timing(text, [pulse])], [1.2, 1.5, 0.1])
+        with self.assertRaises(ValueError):
+            build.setting_timing(text.replace("FES-TIMING-DONE\n", ""), [pulse])
+        with self.assertRaises(ValueError):
+            build.setting_timing(text.replace("FES-TIMING hold clk 0.1\n", ""), [pulse])
+        with self.assertRaises(ValueError):
+            build.setting_timing(text, ["nothing\n"])
+
+    def test_refuses_settings_one_iopll_cannot_retune_between(self):
+        # A second setting at 300 MHz beside 1 MHz: no one N and charge-pump
+        # band reaches both through C, so the port is refused.
+        out = lambda mhz: (build.port.PllOutput(0, mhz, 0.0, 50),)
+        settings = (build.port.PllSetting("start", 0, out(1.0)), build.port.PllSetting("fast", 1, out(300.0)))
+        with self.assertRaisesRegex(build.port.PortError, "one N and one charge-pump band"):
+            build.port.pll_counters(settings)
+
+    def test_a_pll_without_reconfig_ports_keeps_one_iopll_and_no_controller(self):
         with tempfile.TemporaryDirectory() as directory:
             spec = build.port_spec(tree(directory), "mister.core")
             files, _ = build.component_files(spec, shell_sources())

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The fixture's PLL settings: fractional, N bypassed, M 8 and K 0 (a 400 MHz
-// VCO), C 8: 50 MHz. fes/pll.toml lists K 2**31 (53.125 MHz) beside it.
+// VCO), C 8: 50 MHz. fes/pll.toml lists K 3817748708 (55.5556 MHz) beside it.
 `timescale 1ns/10ps
 module pll_0002 (
 	input  wire        refclk,

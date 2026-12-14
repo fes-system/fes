@@ -24,8 +24,21 @@ PLL_MODULE = "pll"
 # The PLL settings a core retunes to through sys/pll_cfg, beside its port.toml.
 PLL_SETTINGS_FILE = "fes/pll.toml"
 PLL_SETTINGS_VERSION = 1
-# The Clock Control IP switches between at most four clocks.
+# The start and up to three more: the retune controller's table.
 MAX_PLL_SETTINGS = 4
+# The Agilex 5 integer IOPLL a retuned PLL becomes (../../../cores/fes-common/
+# rtl/clock/pll_calc.py): 50 MHz in, N 1-5 for a 10 MHz phase detector, M
+# and each C from its reconfiguration fields. All of a core's settings share N
+# and the charge-pump band of M (Agilex 5 Clocking and PLL User Guide 25.1.1,
+# table 23), so retuning writes only M and the C counters; build.py checks
+# that Quartus gives every setting the same loop settings.
+REFERENCE_HZ = 50_000_000
+PFD_MIN_HZ, VCO_MIN_HZ, VCO_MAX_HZ = 10_000_000, 600_000_000, 2_400_000_000
+M_RANGE, C_RANGE = (4, 320), (2, 510)
+CHARGE_PUMP_BANDS = ((2, 2), (3, 5), (6, 7), (8, 10), (11, 15), (16, 20), (21, 23), (24, 43), (44, 64),
+                     (65, 85), (86, 124), (125, 160), (161, 320))
+# The worst error a retuned output may have: a crystal's.
+MAX_ERROR_PPM = 200.0
 RECONFIG_PORTS = ("reconfig_to_pll", "reconfig_from_pll")
 
 
@@ -123,6 +136,58 @@ class PllSetting:
     outputs: tuple[PllOutput, ...]
 
 
+@dataclass(frozen=True)
+class PllCounters:
+    """A retuned PLL's IOPLL: one N, then each setting's M and output C counters."""
+    n: int
+    m: tuple[int, ...]
+    c: tuple[tuple[int, ...], ...]
+    error_ppm: tuple[tuple[float, ...], ...]
+
+
+def _band(m):
+    return next(index for index, (low, high) in enumerate(CHARGE_PUMP_BANDS) if low <= m <= high)
+
+
+def pll_counters(settings: tuple[PllSetting, ...]) -> PllCounters:
+    """The counters that come closest to every setting's outputs at once."""
+    for setting in settings:
+        for output in setting.outputs:
+            if output.phase_ps != 0 or output.duty_cycle != 50:
+                raise PortError("module pll is reconfigured; fes.mister-shell 1.2 retunes only outputs "
+                                "with no phase shift and a 50% duty cycle")
+    best = None
+    for n in range(1, REFERENCE_HZ // PFD_MIN_HZ + 1):
+        pfd = REFERENCE_HZ / n
+        low = max(M_RANGE[0], -(-VCO_MIN_HZ // int(pfd)))
+        high = min(M_RANGE[1], int(VCO_MAX_HZ // pfd))
+        for band in range(len(CHARGE_PUMP_BANDS)):
+            chosen = []
+            for setting in settings:
+                candidates = []
+                for m in range(max(low, CHARGE_PUMP_BANDS[band][0]), min(high, CHARGE_PUMP_BANDS[band][1]) + 1):
+                    vco = pfd * m
+                    counters = tuple(round(vco / (output.frequency_mhz * 1e6)) for output in setting.outputs)
+                    if not all(C_RANGE[0] <= c <= C_RANGE[1] for c in counters):
+                        continue
+                    errors = tuple(round((vco / c / (output.frequency_mhz * 1e6) - 1) * 1e6, 1)
+                                   for c, output in zip(counters, setting.outputs))
+                    candidates.append((max(abs(e) for e in errors), m, counters, errors))
+                if not candidates:
+                    break
+                chosen.append(min(candidates))
+            else:
+                key = (max(choice[0] for choice in chosen), chosen[0][0], n)
+                if best is None or key < best[0]:
+                    best = (key, n, chosen)
+    if best is None or best[0][0] > MAX_ERROR_PPM:
+        raise PortError(f"module pll is reconfigured, but no Agilex 5 IOPLL with one N and one charge-pump "
+                        f"band comes within {MAX_ERROR_PPM:g} ppm of every setting's outputs")
+    _, n, chosen = best
+    return PllCounters(n, tuple(choice[1] for choice in chosen), tuple(choice[2] for choice in chosen),
+                       tuple(choice[3] for choice in chosen))
+
+
 _PARAMETER = re.compile(r"\.(\w+)\s*\(\s*\"?([^\")]*)\"?\s*\)")
 
 
@@ -202,8 +267,8 @@ def pll_settings(tree: Path, pll: CorePll) -> tuple[PllSetting, ...]:
 
     A port whose pll has reconfig ports retunes it through sys/pll_cfg; the
     shell offers only new fractional multipliers K (register 7), each listed
-    here and each built as its own IOPLL. Without reconfig ports there is one
-    setting and no file."""
+    here, and the shell rewrites one IOPLL's counters in place (pll_counters).
+    Without reconfig ports there is one setting and no file."""
     path = Path(tree).resolve() / PLL_SETTINGS_FILE
     start = PllSetting("start", pll.k if pll.k is not None else 0, pll.outputs)
     if not pll.reconfigurable:

@@ -19,8 +19,9 @@ TOGGLE_ASSIGNMENT = ()
 
 SYS = re.escape('pll_inst|iopll_0_outclk0')
 PIXEL = re.escape('fes_video_inst|video_clock|iopll_0_outclk0')
-# The core's clocks are its own IOPLL's outputs, as the shell names that IOPLL.
-CORE = E + re.escape('emu|pll|fes_mister_core_pll_outclk') + r'\d+'
+# The core's clocks are its own IOPLL's outputs, as the shell names that IOPLL:
+# the core's pll itself, or for a retuned PLL the IOPLL inside it (1.2).
+CORE = E + r'emu\|pll\|(?:iopll\|fes_mister_core_pll_iopll|fes_mister_core_pll)_outclk\d+'
 # A port names its hps_io instance; it is one level below emu.
 CALC = E + r'emu\|[A-Za-z_][A-Za-z0-9_]*\|video_calc\|'
 

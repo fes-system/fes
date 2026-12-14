@@ -4,20 +4,21 @@
 // A MiSTer core retunes its Cyclone V fractional PLL through sys/pll_cfg
 // (Altera PLL Reconfig): it writes the mode register (0) with 0, the
 // fractional multiplier K (7), then start (2). Agilex 5 IOPLLs have no
-// fractional mode, so the shell builds one IOPLL for each K the port lists in
-// fes/pll.toml and switches the core's clocks between them
-// (fes_mister_pll_switch.v, inside the shell's generated module pll).
+// fractional mode, so the shell finds integer counters for each K the port
+// lists in fes/pll.toml, all with one N and charge-pump band, and rewrites one
+// IOPLL's M and C counters in place (fes_mister_pll_retune.v, inside the
+// shell's generated module pll).
 //
 // This module keeps upstream's ports and register protocol. At start it hands
-// the K written since the last start to the switch, and holds waitrequest
-// until the switch has answered, as upstream holds it until the PLL relocks.
+// the K written since the last start to the retune controller, and holds waitrequest
+// until it has answered, as upstream holds it until the PLL relocks.
 // It offers waitrequest mode only: a write of any other register, or of a
 // nonzero mode, makes the next start do nothing. A K the port did not list
 // leaves the clocks as they are.
 //
 // reconfig_to_pll:   [31:0] K, [32] request toggle, [33] K written.
 // reconfig_from_pll: [0] answer toggle, [1] the PLL's locked.
-// The request word is held from its toggle until the answer: the switch reads
+// The request word is held from its toggle until the answer: the controller reads
 // it only after seeing the toggle through two registers.
 module pll_cfg #(
     parameter ENABLE_BYTEENABLE   = 0,
