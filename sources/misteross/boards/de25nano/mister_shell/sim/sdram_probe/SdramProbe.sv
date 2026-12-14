@@ -72,6 +72,14 @@ reg [1:0] passed_sync = 0;  // the first pass's result and rate, into CLK_50M
 reg       rate_done /*verilator public_flat_rd*/ = 0;
 reg       retuned /*verilator public_flat_rd*/ = 0;
 reg [2:0] cfg_state = 0;
+// On a kit the retune waits about ten seconds after the first pass, so a
+// captured frame can show that pass before the retune and the second after it.
+`ifdef VERILATOR
+localparam HOLD = 30'd64;
+`else
+localparam HOLD = 30'd536870912;
+`endif
+reg [29:0] hold = 0;
 always @(posedge CLK_50M) begin
 	passed_sync <= {passed_sync[0], result == 2'd1 && rate_done};
 	if (cfg_write) begin
@@ -80,7 +88,10 @@ always @(posedge CLK_50M) begin
 			if (cfg_state == 4) retuned <= 1;
 		end
 	end else case (cfg_state)
-		0: if (passed_sync[1]) cfg_state <= 1;
+		0: if (passed_sync[1]) begin
+			hold <= hold + 1'd1;
+			if (hold == HOLD) cfg_state <= 1;
+		end
 		1: begin cfg_address <= 0; cfg_data <= 0; cfg_write <= 1; cfg_state <= 2; end
 		2: begin cfg_address <= 7; cfg_data <= 32'd3221225472; cfg_write <= 1; cfg_state <= 3; end
 		3: begin cfg_address <= 2; cfg_data <= 0; cfg_write <= 1; cfg_state <= 4; end
@@ -163,10 +174,11 @@ always @(posedge clk) begin
 end
 wire rate_bad = rate0_bad || (rate_done && second && !rate_ok);
 wire done = result == 2'd1 && second && locked && rate0_ok && rate_ok;
-// The left fifth shows ten state bits as bands 24 lines high, top first, white
-// when set: locked, RESET, pass matched, mismatch, rate counted, first rate
-// right, retune requested, second pass, pll_cfg waiting, retune sequence
-// running (the last two from CLK_50M through two registers each).
+// The left fifth shows eleven state bits as bands 20 lines high, top first,
+// white when set: locked, RESET, pass matched, mismatch, rate counted, first
+// rate right, retune requested, second pass, pll_cfg waiting, retune sequence
+// running (the last two from CLK_50M through two registers each), and a
+// heartbeat that toggles about every 0.4 s while the probe's clock runs.
 reg [1:0] wait_sync = 0, busy_sync = 0;
 always @(posedge clk) begin
 	wait_sync <= {wait_sync[0], cfg_waitrequest};
@@ -174,17 +186,19 @@ always @(posedge clk) begin
 end
 // The picture reads only registers of the probe's clock: RESET and locked
 // reach it through them, as through any core's own logic.
-reg  [9:0] bits = 0;
+reg [24:0] beat = 0;
+reg [10:0] bits = 0;
 reg        red = 0, green = 0, blue = 0;
 always @(posedge clk) begin
-	bits <= {busy_sync[1], wait_sync[1], second, retuned_sync[1], rate0_ok, rate_done,
+	beat <= beat + 1'd1;
+	bits <= {beat[24], busy_sync[1], wait_sync[1], second, retuned_sync[1], rate0_ok, rate_done,
 	         result == 2'd2, result == 2'd1, RESET, locked};
 	red <= result == 2'd2 || rate_bad;
 	green <= done;
 	blue <= result != 2'd2 && !rate_bad && !done;
 end
 wire       band = h < 64 && v < 240;
-wire       lit = band && bits[v / 24];
+wire       lit = band && v / 20 < 11 && bits[v / 20];
 assign VGA_R = VGA_DE && (band ? lit : red) ? 8'hff : 8'h00;
 assign VGA_G = VGA_DE && (band ? lit : green) ? 8'hff : 8'h00;
 assign VGA_B = VGA_DE && (band ? lit : blue) ? 8'hff : 8'h00;
