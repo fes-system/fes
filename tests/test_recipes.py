@@ -135,7 +135,12 @@ class RecipeRegistryTest(unittest.TestCase):
             self.assertEqual((machine.toolchain, machine.board), ('quartus', 'de25-nano'))
             self.assertEqual(recipes.recipe_for(core).board, 'de10-nano')
         self.assertEqual(recipes.recipe_for('fes.pc386', board='de25-nano').front_end, 'yosys')
-        for core, board in (('fes.zx80', 'de25-nano'), ('fes.menu', 'unknown')):
+        for model in ('zx80', 'ts1000', 'ts1500'):
+            variant = recipes.recipe_for(f'fes.{model}', board='de25-nano')
+            self.assertEqual(variant.producer_module, 'boards.de25nano.producers.build_zx81_package')
+            self.assertEqual(variant.producer_arguments, ('--model', model))
+            self.assertEqual((variant.toolchain, variant.board), ('quartus', 'de25-nano'))
+        for core, board in (('fes.pong', 'de25-nano'), ('fes.menu', 'unknown')):
             with self.subTest(core=core, board=board), self.assertRaises(ValueError):
                 recipes.recipe_for(core, board=board)
         env = recipes.producer_environment({'FES_TOOLCHAIN_GPU_ROUTER': 'HIP',
@@ -507,8 +512,8 @@ class RecipeDataTest(unittest.TestCase):
         document = self.document()
         self.assertEqual(self.load_document(document), recipes.FORMAT2_RECIPES)
         self.assertEqual(set(self.load_document(document, board='de25-nano')),
-                         {'fes.menu', 'fes.zx81', 'fes.spectrum', 'fes.atari-st', 'fes.c64',
-                          'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386', 'fes.pcp5'})
+                         {'fes.menu', 'fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500', 'fes.spectrum',
+                          'fes.atari-st', 'fes.c64', 'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386', 'fes.pcp5'})
         variant = next(r for r in document['recipes'] if r.get('board') == 'de25-nano')
         # The same core/selection/environment names on different boards are
         # intentional. Duplicates within either board remain an error.
