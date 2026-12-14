@@ -57,9 +57,9 @@ def luma(p):
 def decode(path: str, width: int = WIDTH, height: int = HEIGHT) -> bytes:
     """A frame as rgb24 at width x height, area-averaged."""
     raw = subprocess.run(
-        ["ffmpeg", "-loglevel", "error", "-i", path, "-vf", f"scale={width}:{height}:flags=area",
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", path, "-vf", f"scale={width}:{height}:flags=area",
          "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
-        capture_output=True, check=True, timeout=60).stdout
+        stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=60).stdout
     if len(raw) != width * height * 3:
         raise ValueError(f"{path}: decoded {len(raw)} bytes, expected {width * height * 3}")
     return raw
