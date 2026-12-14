@@ -169,9 +169,9 @@ int main(int argc, char** argv)
 	check(b.t.dram_dq__en == 0, "the core drove DQ while held in reset");
 	b.write(kControl, 1);
 	auto& root = *b.t.rootp;
-	for (int i = 0; i < 200000 && root.fes_de25_mister_shell__DOT__emu__DOT__probe__DOT__result == 0; ++i)
+	for (int i = 0; i < 200000 && root.fes_de25_mister_shell__DOT__emu__DOT__probe__DOT__status == 0; ++i)
 		b.sys_cycle();
-	const unsigned result = root.fes_de25_mister_shell__DOT__emu__DOT__probe__DOT__result;
+	const unsigned result = root.fes_de25_mister_shell__DOT__emu__DOT__probe__DOT__status;
 	check(result != 0, "the probe never finished");
 	check(result == 1, "read-back mismatch at word " +
 	      std::to_string(root.fes_de25_mister_shell__DOT__emu__DOT__probe__DOT__failed_index));

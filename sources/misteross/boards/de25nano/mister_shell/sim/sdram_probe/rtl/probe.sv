@@ -3,7 +3,7 @@
 // drives SDRAM_DQ itself, as upstream controllers do ('Z when not writing),
 // and forwards its clock through upstream's altddio_out form.
 //
-// After reset: precharge all, two refreshes, mode CAS latency 2, burst 1,
+// After reset: 100 us with CKE low, precharge all, two refreshes, mode CAS latency 2, burst 1,
 // single writes. Then it writes WORDS words across banks, rows and columns,
 // rewrites word 0 with its upper byte masked, and reads every word back. A
 // read word is the bus value CAS_LATENCY clocks after the READ is issued,
@@ -14,6 +14,7 @@ module probe #(parameter integer WORDS = 16, parameter integer CAS_LATENCY = 2)
 (
 	input  wire        clk,
 	input  wire        reset,
+	output wire  [1:0] result,
 	output wire        SDRAM_CLK,
 	output reg         SDRAM_CKE = 1'b0,
 	output reg  [12:0] SDRAM_A = 13'd0,
@@ -30,7 +31,8 @@ module probe #(parameter integer WORDS = 16, parameter integer CAS_LATENCY = 2)
 	                 PRECHARGE = 3'b010, REFRESH = 3'b001, LOAD_MODE = 3'b000;
 	localparam [12:0] MODE = {3'b000, 1'b1, 2'b00, 3'(CAS_LATENCY), 1'b0, 3'b000};
 
-	reg [1:0] result /*verilator public_flat_rd*/ = 2'd0;
+	reg [1:0] status /*verilator public_flat_rd*/ = 2'd0;
+	assign result = status;
 	reg [7:0] failed_index /*verilator public_flat_rd*/ = 8'd0;
 
 	reg [15:0] dq_out = 16'd0;
@@ -48,7 +50,8 @@ module probe #(parameter integer WORDS = 16, parameter integer CAS_LATENCY = 2)
 	localparam [3:0] S_WAIT = 0, S_PRECHARGE = 1, S_REFRESH = 2, S_MODE = 3, S_WRITE = 4, S_MASK = 5,
 	                 S_READ = 6, S_DONE = 7;
 	reg [3:0] state = S_WAIT;
-	reg [7:0] index = 8'd0, delay = 8'd0;
+	reg [7:0] index = 8'd0;
+	reg [15:0] delay = 16'd0;
 	reg [3:0] step = 4'd0;
 	reg [CAS_LATENCY:0] capture = '0;
 	reg [7:0] read_index = 8'd0;
@@ -65,34 +68,34 @@ module probe #(parameter integer WORDS = 16, parameter integer CAS_LATENCY = 2)
 		capture <= {capture[CAS_LATENCY-1:0], 1'b0};
 		if (capture[CAS_LATENCY - 1]) begin
 			// The word the READ CAS_LATENCY clocks ago returned.
-			if (SDRAM_DQ !== (read_index == 0 ? {pattern(0)[15:8], 8'hff} : pattern(read_index)) && result == 0) begin
-				result <= 2'd2;
+			if (SDRAM_DQ !== (read_index == 0 ? {pattern(0)[15:8], 8'hff} : pattern(read_index)) && status == 0) begin
+				status <= 2'd2;
 				failed_index <= read_index;
-			end else if (read_index == WORDS - 1 && result == 0) result <= 2'd1;
+			end else if (read_index == WORDS - 1 && status == 0) status <= 2'd1;
 		end
 		if (delay != 0) delay <= delay - 1'd1;
 		else if (reset) begin
 			state <= S_WAIT;
-			delay <= 8'd16;
+			delay <= 16'd6000;  // the chip's 100 us power-up wait, at up to 60 MHz
 			SDRAM_CKE <= 1'b0;
-			result <= 2'd0;
+			status <= 2'd0;
 		end else case (state)
 			S_WAIT: begin
 				SDRAM_CKE <= 1'b1;
 				state <= S_PRECHARGE;
-				delay <= 8'd4;
+				delay <= 16'd4;
 			end
 			S_PRECHARGE: begin
 				command(PRECHARGE);
 				SDRAM_A <= 13'h400;
 				state <= S_REFRESH;
-				delay <= 8'd3;
+				delay <= 16'd3;
 			end
 			S_REFRESH: begin
 				command(REFRESH);
 				refreshed <= 1'b1;
 				if (refreshed) state <= S_MODE;
-				delay <= 8'd7;
+				delay <= 16'd7;
 			end
 			S_MODE: begin
 				command(LOAD_MODE);
@@ -101,7 +104,7 @@ module probe #(parameter integer WORDS = 16, parameter integer CAS_LATENCY = 2)
 				state <= S_WRITE;
 				index <= 8'd0;
 				step <= 4'd0;
-				delay <= 8'd3;
+				delay <= 16'd3;
 			end
 			// ACTIVE, one NOP (tRCD), WRITE with auto-precharge, three NOPs.
 			S_WRITE, S_MASK: begin

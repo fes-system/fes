@@ -212,7 +212,7 @@ set_false_path -from $i2s_lock -to $i2s_data
 # controller's falling edge. The cell's reference register is the only node
 # that names the controller clock behind the pin, whatever the core calls it.
 # A core that ties SDRAM_* off has no cell, and its pins stay undriven.
-set sdram_reference [get_pins -compatibility_mode -nocase "${base}|emu|*|fes_sdram_clock_reference|clk"]
+set sdram_reference [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|fes_sdram_clock_reference|clk"]
 if {[get_collection_size $sdram_reference] > 1} {error "DE25 MiSTer shell forwards more than one SDRAM clock"}
 if {[get_collection_size $sdram_reference] == 1} {
     create_generated_clock -name DRAM_CLK -source $sdram_reference -invert [get_ports {DRAM_CLK}]
