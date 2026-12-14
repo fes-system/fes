@@ -13,6 +13,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts.verilator_waivers import path_env as verilator_path_env  # noqa: E402
+from zx81_proof_runner import format_diagnostics, run_proof_with_phase_budgets
 
 
 def module(name, filename):
@@ -44,15 +45,27 @@ class ComputerSimulationTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("verilator") and shutil.which("c++"), "requires Verilator and C++")
     def test_actual_native_client_and_rtl_transport(self):
         directory = Path(tempfile.mkdtemp(prefix="fes-de25-client-proof-"))
+        output_dir = directory / "proof"
+        scenarios = ("tape-bounds", "wrong-build", "bad-signature", "missing-ack", "late-ack",
+                     "post-write-reset", "ambiguous-write", "held-word-change", "late-reset")
         args = [sys.executable, "client_proof.py", "--native-only", "--allow-working-copy",
-                "--output", str(directory / "proof")]
-        for scenario in ("tape-bounds", "wrong-build", "bad-signature", "missing-ack", "late-ack",
-                         "post-write-reset", "ambiguous-write", "held-word-change", "late-reset"):
+                "--output", str(output_dir)]
+        for scenario in scenarios:
             args += ["--scenario", scenario]
-        result = subprocess.run(args, cwd=BOARD, env=verilator_path_env(directory), capture_output=True, text=True, timeout=180)
-        if result.returncode == 0:
+        result = run_proof_with_phase_budgets(
+            args,
+            cwd=BOARD,
+            output_dir=output_dir,
+            server_binary_rel="obj/Vfes_de25_computer",
+            scenarios=scenarios,
+            build_timeout=600,
+            scenario_timeout=180,
+            env=verilator_path_env(directory),
+        )
+        if not result.timed_out and result.returncode == 0:
             shutil.rmtree(directory)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr + "\nretained " + str(directory))
+        self.assertFalse(result.timed_out, format_diagnostics(result, output_dir) + "\nretained " + str(directory))
+        self.assertEqual(result.returncode, 0, format_diagnostics(result, output_dir) + "\nretained " + str(directory))
 
     @unittest.skipUnless(shutil.which("verilator") and shutil.which("c++"), "requires Verilator and C++")
     def test_keyboard_tape_and_transport_faults_on_real_machine(self):

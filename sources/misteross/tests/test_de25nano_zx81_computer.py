@@ -8,6 +8,8 @@ import sys
 import tempfile
 import unittest
 
+from zx81_proof_runner import format_diagnostics, run_proof_with_phase_budgets
+
 BOARD = Path(__file__).resolve().parents[1] / 'boards/de25nano/link-proof'
 
 
@@ -66,10 +68,24 @@ class CombinedComputerTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('verilator') and shutil.which('c++'),'requires Verilator/C++')
     def test_actual_both_clients_and_combined_persona_fault_containment(self):
-        with tempfile.TemporaryDirectory(prefix='fes-zx81-pr-combined-') as tmp:
-            command=[sys.executable,str(BOARD/'zx81-computer/proof.py'),'--native-only','--allow-working-copy','--output',str(Path(tmp)/'proof')]
-            for scenario in ('wrong-build','wrong-persona','program-failure','ambiguous-write','missing-response','late-reset'):
-                command+=['--scenario',scenario]
-            result=subprocess.run(command,capture_output=True,text=True,timeout=240)
-            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-            self.assertIn('"cases": 6',result.stdout)
+        directory=Path(tempfile.mkdtemp(prefix='fes-zx81-pr-combined-'))
+        output_dir=directory/'proof'
+        scenarios=('wrong-build','wrong-persona','program-failure','ambiguous-write','missing-response','late-reset')
+        command=[sys.executable,str(BOARD/'zx81-computer/proof.py'),'--native-only','--allow-working-copy','--output',str(output_dir)]
+        for scenario in scenarios:
+            command+=['--scenario',scenario]
+        result=run_proof_with_phase_budgets(
+            command,
+            cwd=BOARD.parents[2],
+            output_dir=output_dir,
+            server_binary_rel='obj/Vfes_de25_combined_sim',
+            scenarios=scenarios,
+            build_timeout=600,
+            scenario_timeout=240,
+        )
+        ok=not result.timed_out and result.returncode==0 and '"cases": 6' in result.stdout
+        if ok:
+            shutil.rmtree(directory)
+        self.assertFalse(result.timed_out,format_diagnostics(result,output_dir)+'\nretained '+str(directory))
+        self.assertEqual(result.returncode,0,format_diagnostics(result,output_dir)+'\nretained '+str(directory))
+        self.assertIn('"cases": 6',result.stdout)
