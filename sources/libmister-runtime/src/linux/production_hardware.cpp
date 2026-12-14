@@ -522,6 +522,12 @@ public:
 			PopulateShellStatusLocked(output);
 			return {{ErrorCode::unsupported_interface, "HPS DDR window is unavailable", "admission"}, false, ""};
 		}
+		const Error fw_precheck = PrevalidateDe25PrPersonaFirmware(
+			*candidate, firmware_path, clock_, clock_.NowMs() + timeouts_.core_io_ms);
+		if (!fw_precheck.ok()) {
+			PopulateShellStatusLocked(output);
+			return {fw_precheck, false, ""};
+		}
 		const bool had_driver = shell_has_active_descriptor_;
 		const Error detached = hardware_->DetachPersistentShellDriver(clock_.NowMs() + timeouts_.core_io_ms);
 		shell_has_active_descriptor_ = false;

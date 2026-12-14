@@ -228,6 +228,52 @@ Error ZeroPc386GuestMemory(DiskWindow& disk_window)
 
 } // namespace
 
+Error PrevalidateDe25PrPersonaFirmware(const De25HdmiPrShellPersona& persona,
+	const std::string& firmware_path, Clock& clock, std::uint64_t deadline,
+	ComputerMediaSnapshot* out_snapshot)
+{
+	if (persona.id == "idle" || persona.hardware_id == kIdlePersonaId) {
+		if (!firmware_path.empty()) {
+			return SessionFailure(ErrorCode::invalid_request,
+				"idle persona cannot accept firmware_path", "admission");
+		}
+		return {};
+	}
+	if (persona.core_id == "fes.spectrum") {
+		if (firmware_path.empty()) {
+			return SessionFailure(ErrorCode::invalid_request,
+				"PR persona requires firmware_path", "firmware");
+		}
+		if (firmware_path[0] != '/') {
+			return SessionFailure(ErrorCode::invalid_request,
+				"firmware_path must be an absolute path", "firmware");
+		}
+		ComputerMediaSnapshot local_snapshot;
+		ComputerMediaSnapshot* target_snapshot = out_snapshot ? out_snapshot : &local_snapshot;
+		const Error err = target_snapshot->Prepare(firmware_path, 16384u, 16384u, clock, deadline);
+		if (!err.ok()) {
+			return {ErrorCode::invalid_request,
+				"firmware source cannot be admitted at its declared size: " + err.message, "firmware"};
+		}
+		return {};
+	}
+	if (!firmware_path.empty()) {
+		if (firmware_path[0] != '/') {
+			return SessionFailure(ErrorCode::invalid_request,
+				"firmware_path must be an absolute path", "firmware");
+		}
+		ComputerMediaSnapshot local_snapshot;
+		ComputerMediaSnapshot* target_snapshot = out_snapshot ? out_snapshot : &local_snapshot;
+		const Error err = target_snapshot->Prepare(
+			firmware_path, 1u, generated::FesFirmwareUploadMaxBytes, clock, deadline);
+		if (!err.ok()) {
+			return {ErrorCode::invalid_request,
+				"firmware source cannot be admitted: " + err.message, "firmware"};
+		}
+	}
+	return {};
+}
+
 Error DiscoverDe25PrPersonaDescriptor(FesGp& gp, const De25HdmiPrShellPersona& persona,
 	bool window_open, std::uint64_t deadline, CoreDescriptor* out_descriptor,
 	std::uint32_t* out_caps, std::uint32_t* out_firmware_bytes)
@@ -574,7 +620,12 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 	if (requires_hps_window && !hps_window_)
 		return SessionFailure(ErrorCode::unsupported_interface, "HPS DDR window is unavailable", "admission");
 
-	Error error = bundle_->Recheck();
+	ComputerMediaSnapshot prevalidated_fw;
+	Error error = PrevalidateDe25PrPersonaFirmware(
+		*target, firmware_path, clock_, deadline, &prevalidated_fw);
+	if (!error.ok()) return error;
+
+	error = bundle_->Recheck();
 	if (!error.ok()) return error;
 
 	// Step A: cleanly quiesce outgoing core and release its HPS DDR window
@@ -633,11 +684,17 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 				poisoned_ = true;
 				return error;
 			}
-			ComputerMediaSnapshot firmware_snapshot;
-			error = PrepareFirmwareSnapshot(firmware_path, fw_bytes, clock_, deadline, &firmware_snapshot);
-			if (!error.ok()) {
-				active_persona_id_ = target->hardware_id;
-				return error;
+			ComputerMediaSnapshot fallback_fw;
+			const ComputerMediaSnapshot* upload_fw = nullptr;
+			if (fw_bytes > 0 && prevalidated_fw.size() == fw_bytes) {
+				upload_fw = &prevalidated_fw;
+			} else {
+				error = PrepareFirmwareSnapshot(firmware_path, fw_bytes, clock_, deadline, &fallback_fw);
+				if (!error.ok()) {
+					active_persona_id_ = target->hardware_id;
+					return error;
+				}
+				if (fw_bytes > 0) upload_fw = &fallback_fw;
 			}
 			CoreDriverContext drv_ctx;
 			drv_ctx.descriptor = &discovered;
@@ -662,8 +719,8 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 				}
 				error = gp_driver_->SetWallClock(local, deadline);
 			}
-			if (error.ok() && fw_bytes > 0) {
-				error = gp_driver_->UploadFirmware(firmware_snapshot, clock_, deadline);
+			if (error.ok() && upload_fw) {
+				error = gp_driver_->UploadFirmware(*upload_fw, clock_, deadline);
 			}
 			if (error.ok()) {
 				error = gp_driver_->Start(drv_ctx, deadline).error;
@@ -717,14 +774,20 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 				poisoned_ = true;
 				return error;
 			}
-			ComputerMediaSnapshot firmware_snapshot;
-			error = PrepareFirmwareSnapshot(firmware_path, fw_bytes, clock_, deadline, &firmware_snapshot);
-			if (!error.ok()) {
-				active_persona_id_ = target->hardware_id;
-				return error;
+			ComputerMediaSnapshot fallback_fw;
+			const ComputerMediaSnapshot* upload_fw = nullptr;
+			if (fw_bytes > 0 && prevalidated_fw.size() == fw_bytes) {
+				upload_fw = &prevalidated_fw;
+			} else {
+				error = PrepareFirmwareSnapshot(firmware_path, fw_bytes, clock_, deadline, &fallback_fw);
+				if (!error.ok()) {
+					active_persona_id_ = target->hardware_id;
+					return error;
+				}
+				if (fw_bytes > 0) upload_fw = &fallback_fw;
 			}
-			if (fw_bytes > 0) {
-				error = SendRawFirmwareOverGp(*gp_, firmware_snapshot, clock_, deadline);
+			if (upload_fw) {
+				error = SendRawFirmwareOverGp(*gp_, *upload_fw, clock_, deadline);
 			}
 			if (error.ok()) {
 				error = gp_->Exchange(generated::FesSimpleComputerOpcodeExecution,

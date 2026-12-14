@@ -5902,8 +5902,12 @@ permits transitions while a shell persona is active, and `internal/misterruntime
 Switch requests (`POST /v1/session/hdmi-pr-shell` with `action="switch"`,
 Protocol 2 `hdmi_pr_shell_switch`, and `misterruntime` `HdmiPrShellSwitch`) accept
 an optional `firmware_path` string carrying a target-local absolute filesystem path
-to the persona's firmware binary. `mister-runtime` opens, bounds-checks, and reads
-that file on the target host before freezing the PR slot: `spectrum` requires an
-exact 16 KiB firmware image uploaded via `fes.fabric.firmware-upload` `1.0` while
-held under reset, and a missing, non-absolute, unreadable, or wrong-size firmware
-file is rejected upfront as `invalid_request` without poisoning the running shell.
+to the persona's firmware binary. Upfront pre-validation (`PrevalidateDe25PrPersonaFirmware`)
+opens, bounds-checks, and reads that file on the target host before detaching any
+active core driver or freezing the PR slot: `spectrum` requires an exact 16 KiB
+firmware image uploaded via `fes.fabric.firmware-upload` `1.0` while held under
+reset, so a missing, non-absolute, unreadable, or wrong-size Spectrum firmware file
+is rejected upfront as `invalid_request` without poisoning or disturbing the
+running persona; if a non-Spectrum persona unexpectedly rejects a supplied
+`firmware_path` after probing live capabilities, the detached shell returns
+cleanly to idle without poisoning.

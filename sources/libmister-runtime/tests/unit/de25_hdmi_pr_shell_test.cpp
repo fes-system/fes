@@ -1292,7 +1292,27 @@ void PersonaDriverTests()
 	assert(drv.SetButtons(ctx, FesGpButtonStart, clk.NowMs() + 500).error.ok());
 	assert(phys_gp.buttons_seen && phys_gp.last_buttons == FesGpButtonStart);
 
-	// 4b. spectrum persona: firmware-upload + 128 KiB BRAM tape store; missing firmware refuses without poisoning.
+	// 4b. spectrum persona: upfront firmware validation preserves running riscv persona
+	// before freezing the PR slot, then valid 16 KiB upload + 128 KiB M20K store succeed.
+	const std::string bad_fw = root + "/spectrum-short.rom";
+	{
+		std::vector<unsigned char> bad(1024u, 0x11u);
+		std::ofstream fw_out(bad_fw, std::ios::binary);
+		fw_out.write(reinterpret_cast<const char*>(bad.data()), static_cast<std::streamsize>(bad.size()));
+		assert(fw_out.good());
+	}
+	const std::uint64_t swaps_before_fw_err = session.Status().hot_swap_count;
+	for (const std::string& invalid_path :
+		{std::string(), std::string("relative.rom"), root + "/missing.rom", bad_fw}) {
+		const Error no_fw = session.SwitchPersona(
+			"spectrum", false, clk.NowMs() + 500, &caps, &active_desc, &caps32, invalid_path);
+		assert(no_fw.code == ErrorCode::invalid_request);
+		const auto st_after_reject = session.Status();
+		assert(!st_after_reject.poisoned && st_after_reject.core_running);
+		assert(st_after_reject.active_persona_id == b.specs[4].hardware_id);
+		assert(st_after_reject.hot_swap_count == swaps_before_fw_err);
+		assert(session.ActiveDescriptor(&active_desc) && active_desc.core.id == "fes.riscv");
+	}
 	ops.expected_persona = b.specs[5].bytes;
 	ops.loaded_hw_persona = b.specs[5].hardware_id;
 	phys_gp.abi_tag = FesComputerAbiTag;
@@ -1307,8 +1327,6 @@ void PersonaDriverTests()
 	phys_gp.firmware_state = FesFirmwareUploadStateEmpty;
 	phys_gp.firmware_received = 0;
 	phys_gp.firmware_upload_words = 0;
-	const Error no_fw = session.SwitchPersona("spectrum", false, clk.NowMs() + 500, &caps, &active_desc, &caps32);
-	assert(no_fw.code == ErrorCode::invalid_request && !session.Status().poisoned && !session.Status().core_running);
 	const std::string spec_fw = root + "/spectrum-48k.rom";
 	{
 		std::vector<unsigned char> rom(16384u, 0x5au);

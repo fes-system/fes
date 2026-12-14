@@ -14,6 +14,7 @@ namespace mister {
 namespace native {
 
 class Clock;
+class ComputerMediaSnapshot;
 class De25HpsWindow;
 class DiskWindow;
 class FesGp;
@@ -73,6 +74,10 @@ struct De25HdmiPrShellSessionStatus {
 Error DiscoverDe25PrPersonaDescriptor(FesGp& gp, const De25HdmiPrShellPersona& persona,
 	bool window_open, std::uint64_t deadline, CoreDescriptor* out_descriptor,
 	std::uint32_t* out_caps = nullptr, std::uint32_t* out_firmware_bytes = nullptr);
+
+Error PrevalidateDe25PrPersonaFirmware(const De25HdmiPrShellPersona& persona,
+	const std::string& firmware_path, Clock& clock, std::uint64_t deadline,
+	ComputerMediaSnapshot* out_snapshot = nullptr);
 
 // Coordinates the two-tier persistent HDMI+PR shell lifecycle:
 //   - Start(): loads shell + idle once and brings up persistent 720p scanout
