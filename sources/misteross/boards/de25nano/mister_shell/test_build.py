@@ -131,6 +131,37 @@ class PortSpecTest(unittest.TestCase):
         self.assertEqual(spec.pll_request["gui_phase_shift1"], "5820.0")
         self.assertEqual(spec.pll_request["gui_use_locked"], "true")
 
+    def test_appends_a_ports_reviewed_constraints_to_the_shells(self):
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as repository:
+            reviewed = b'set_false_path -to [get_registers "${base}|emu|core|sync[0]"]\n'
+            (Path(repository) / build.PORT_SDC).mkdir(parents=True)
+            (Path(repository) / build.PORT_SDC / "mister.core.sdc").write_bytes(reviewed)
+            saved, build.REPOSITORY = build.REPOSITORY, Path(repository)
+            try:
+                spec = build.port_spec(tree(directory), "mister.core")
+                other = build.port_spec(tree(Path(directory) / "other"), "mister.other")
+            finally:
+                build.REPOSITORY = saved
+        sources = shell_sources()
+        shell = sources[build.SDC]
+        combined = spec.sdc_bytes(sources)
+        self.assertTrue(combined.startswith(shell))
+        self.assertTrue(combined.endswith(b"(config/port-sdc/mister.core.sdc).\n" + reviewed))
+        self.assertEqual(other.sdc_bytes(sources), shell)
+        self.assertEqual(build.record_parameters(spec)["port_sdc_sha256"], build.sha(reviewed))
+        self.assertNotIn("port_sdc_sha256", build.record_parameters(other))
+
+    def test_refuses_a_linked_reviewed_sdc(self):
+        with tempfile.TemporaryDirectory() as repository:
+            (Path(repository) / build.PORT_SDC).mkdir(parents=True)
+            (Path(repository) / build.PORT_SDC / "mister.core.sdc").symlink_to("/dev/null")
+            saved, build.REPOSITORY = build.REPOSITORY, Path(repository)
+            try:
+                with self.assertRaisesRegex(build.PortSpecError, "is a link"):
+                    build.port_sdc("mister.core")
+            finally:
+                build.REPOSITORY = saved
+
     def test_refuses_a_port_sdc_that_needs_review(self):
         with tempfile.TemporaryDirectory() as directory:
             root = tree(directory, sdc="set_false_path -to {emu|foo}\n")

@@ -439,7 +439,9 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
         path = local / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-    (local / "machine-clocks.sdc").write_bytes(sources[sdc_path(spec, model)])
+    # A spec may extend its constraints (a MiSTer port's reviewed ones).
+    (local / "machine-clocks.sdc").write_bytes(
+        spec.sdc_bytes(sources) if hasattr(spec, "sdc_bytes") else sources[sdc_path(spec, model)])
     # Memory initialisation a machine's sources read by bare name.
     for name, data in spec.project_files(sources).items():
         (project / name).write_bytes(data)
