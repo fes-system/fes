@@ -14,15 +14,22 @@
 module fes_c64_core #(
     parameter [127:0] BUILD_ID = 128'd0
 ) (
-    input wire clk_sys, pixel_clk, reset_hold,
+    input wire clk_sys, reset_hold,
     input wire [31:0] gpo,
     output wire [31:0] gpi,
     output wire exec_reset,
 `ifdef FES_DE25_NATIVE_C64
+    input wire pixel_clk,
     output reg [31:0] fetch_count = 32'd0,
     output reg [15:0] fetch_address = 16'd0,
-`endif
     output wire [27:0] machine_video,
+`else
+    output wire raw_pixel_valid,
+    output wire [8:0] raw_pixel_x,
+    output wire [8:0] raw_pixel_y,
+    output wire [3:0] raw_pixel_color,
+    output wire raw_frame_done,
+`endif
     output wire signed [15:0] audio_sample,
     output wire display_request,
     output wire [6:0] display_opcode,
@@ -64,7 +71,12 @@ module fes_c64_core #(
     wire media_write_ready;
     fes_computer_mailbox_core #(
         .ENABLE_KEYBOARD(1), .ENABLE_PORTS(1), .ENABLE_AUDIO(1), .ENABLE_C64_DISK(1),
-        .ENABLE_SESSION_DISPLAY(1), .ENABLE_HPS_DDR_WINDOW(0),
+        .ENABLE_SESSION_DISPLAY(1),
+`ifdef FES_DE25_NATIVE_C64
+        .ENABLE_HPS_DDR_WINDOW(0),
+`else
+        .ENABLE_HPS_DDR_WINDOW(1),
+`endif
         .ENABLE_MEDIA_BACKPRESSURE(1),
         .MEDIA_AW(18),
         .UNIT0_MIN(`FES_COMPUTER_C64_DISK_BYTES),
@@ -131,16 +143,25 @@ module fes_c64_core #(
         .disk_ready(!sdram_reset && unit0_state == 2'(`FES_COMPUTER_MEDIA_STATE_READY)),
         .slot1_request(), .slot2_request(),
         .slot1_response(`C64_BUS_RSP'd0), .slot2_response(`C64_BUS_RSP'd0),
+`ifdef FES_DE25_NATIVE_C64
         .video_clk(pixel_clk),
         .red(red), .green(green), .blue(blue), .de(machine_de), .hsync(machine_hs), .vsync(machine_vs),
+        .decoded(decoded), .decoded_address(decoded_address),
+`else
+        .video_clk(1'b0),
+        .red(red), .green(green), .blue(blue), .de(machine_de), .hsync(machine_hs), .vsync(machine_vs),
+        .raw_pixel_valid(raw_pixel_valid), .raw_pixel_x(raw_pixel_x), .raw_pixel_y(raw_pixel_y),
+        .raw_pixel_color(raw_pixel_color), .raw_frame_done(raw_frame_done),
+`endif
         .audio_sample(audio_sample),
         .debug_stage(), .debug_error(), .debug_iec(), .debug_pc(),
-`ifdef FES_DE25_NATIVE_C64
-        .decoded(decoded), .decoded_address(decoded_address),
-`endif
         .firmware_write_addr(firmware_write_addr), .firmware_write_data(firmware_write_data),
         .firmware_write_enable(firmware_write_enable)
     );
     /* verilator lint_on PINCONNECTEMPTY */
+`ifdef FES_DE25_NATIVE_C64
     assign machine_video = {1'b1, machine_vs, machine_hs, machine_de, red, green, blue};
+`else
+    wire unused_machine_video = ^{machine_vs, machine_hs, machine_de, red, green, blue};
+`endif
 endmodule
