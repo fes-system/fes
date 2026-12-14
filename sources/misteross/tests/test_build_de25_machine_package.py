@@ -59,7 +59,7 @@ class MachineProducerTests(unittest.TestCase):
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory(prefix='de25-machine-producer-test-')
         cls.addClassCleanup(cls.temp.cleanup)
-        cls.root = Path(cls.temp.name)
+        cls.root = Path(cls.temp.name) / 'sources/misteross'
         # The real captured closure of both machines, laid out as a source module.
         cls.captured = {}
         for producer in PRODUCERS:

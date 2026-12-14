@@ -27,7 +27,9 @@ RECIPE = 'boards/de25nano/producers/build_pc386_package.py'
 class Pc386Machine(Machine):
     def selected_spec(self, root, fes_bios):
         # Both registered 486 models link the same ROM pair.
-        return super().selected_spec(root, fes_bios=True)
+        spec = super().selected_spec(root, fes_bios=True)
+        spec.SOURCES.add('sources/misteross/scripts/build_pc386_firmware.py')
+        return spec
 
 
 # The board uses fes.computer 1.1 and exposes only the ATA disk. It adds the
