@@ -211,6 +211,20 @@ set_false_path -from $i2s_lock -to $i2s_data
 # output, every switch on the same select (fes_mister_pll_switch.v): one
 # setting's clocks never share a net with another's. Each setting's clocks are
 # physically exclusive with every other setting's; nothing else is cut.
+if {[info exists ::env(FES_SDC_VARIANT)] && $::env(FES_SDC_VARIANT) eq "muxclk"} {
+    for {set output 0} {$output < 32} {incr output} {
+        set switched [get_pins -compatibility_mode -nowarn "${base}|emu|pll|switch_${output}|*|reduce_or_0|combout"]
+        if {[get_collection_size $switched] == 0} continue
+        for {set setting 0} {$setting < 4} {incr setting} {
+            set master [get_clocks -nowarn "${base}|emu|pll|pll_s${setting}|fes_mister_core_pll_s${setting}_outclk${output}"]
+            if {[get_collection_size $master] != 1} continue
+            set name [get_clock_info -name $master]
+            create_generated_clock -name "${base}|emu|pll|pll_s${setting}|fes_mister_core_pll_s${setting}_switched${output}" \
+                -source [get_clock_info -targets $master] -master_clock $name -add $switched
+            post_message -type info "DE25 MiSTer shell switched clock $output setting $setting from $name"
+        }
+    }
+}
 set core_settings {}
 for {set setting 0} {$setting < 4} {incr setting} {
     set clocks [get_clocks -nowarn "${base}|emu|pll|pll_s${setting}|fes_mister_core_pll_s${setting}_*"]
