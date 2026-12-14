@@ -23,7 +23,11 @@ module fes_aica_arm_boot (
     logic [31:0] reg_wd, reg_read;
     logic [31:0] reg_n, reg_m, reg_d, reg_s;
     logic [2:0] operand_slot;
-    logic [31:0] saved_psr [0:5];
+    // A single write port and synchronous bank-prefetch read port.
+    (* ramstyle = "M20K" *) logic [31:0] saved_psr [0:5];
+    logic [31:0] spsr_q, spsr_wd;
+    logic [2:0] spsr_wa;
+    logic spsr_we;
     logic [31:0] cpsr, op;
     logic [31:0] mem_address, mem_data;
     logic [31:0] writeback_value;
@@ -171,6 +175,52 @@ module fes_aica_arm_boot (
         reg_read <= registers[reg_ra];
     end
 
+    // These are the exact priority conditions of the existing state machine.
+    // INIT clears the six banks before any instruction can observe them;
+    // reset or fault suppresses all writes, including an interrupted INIT.
+    always_comb begin
+        spsr_we = 0;
+        spsr_wa = 0;
+        spsr_wd = 0;
+        if (!reset && !fault) begin
+            if (state == INIT && init_index < 5'd6) begin
+                spsr_we = 1;
+                spsr_wa = init_index[2:0];
+                spsr_wd = 0;
+            end else if (state == BOUNDARY && arm_cycle && delay_cycles == 0 && fiq && !cpsr[6]) begin
+                spsr_we = 1;
+                spsr_wa = 1;
+                spsr_wd = cpsr;
+            end else if (state == EXECUTE && passes(op[31:28], cpsr[31:28])) begin
+                if ((op & 32'h0fff_fff0) == 32'h012f_ff10) begin
+                    // BX precedes MSR.
+                end else if (op[27:25] == 3'b101) begin
+                end else if ((op & 32'h0fbf_0fff) == 32'h010f_0000) begin
+                end else if ((op & 32'h0db0_f000) == 32'h0120_f000 && (op[25] || op[11:4] == 0)) begin
+                    if (op[22] && mode_bank != 0) begin
+                        spsr_we = 1;
+                        spsr_wa = mode_bank;
+                        spsr_wd = (spsr_q & ~psr_byte_mask) | (operand & psr_byte_mask);
+                    end
+                end else if ((op & 32'h0fc0_00f0) == 32'h0000_0090) begin
+                end else if (op[27:25] == 3'b100) begin
+                end else if (is_half || op[27:26] == 2'b01) begin
+                end else if (op[27:26] == 0 && (op[25] || {op[7], op[4]} != 2'b11)) begin
+                end else if (op[27:24] == 4'hf) begin
+                    spsr_we = 1;
+                    spsr_wa = 3;
+                    spsr_wd = cpsr;
+                end
+            end
+        end
+    end
+    always_ff @(posedge clk) begin
+        if (spsr_we) saved_psr[spsr_wa] <= spsr_wd;
+        // Reads and writes may collide. Architectural consumers occur only
+        // after a subsequent, non-colliding prefetch of the selected bank.
+        spsr_q <= saved_psr[mode_bank];
+    end
+
     assign valid = !fault && !reset && (state == FETCH || state == TRANSFER || state == BLOCK);
     assign write = state == BLOCK ? !load : state == TRANSFER && mem_write;
     assign address = state == FETCH ? pc[23:0] : mem_address[23:0];
@@ -199,7 +249,6 @@ module fes_aica_arm_boot (
             state <= INIT;
             init_index <= 0;
             reg_we <= 0;
-            for (int i = 0; i < 6; i++) saved_psr[i] <= 0;
             cpsr <= 32'h000000d3;
             pc <= 0;
             fault <= 0;
@@ -218,7 +267,6 @@ module fes_aica_arm_boot (
                 end
                 BOUNDARY: if (arm_cycle && delay_cycles == 0) begin
                     if (fiq && !cpsr[6]) begin
-                        saved_psr[1] <= cpsr;
                         write_reg(22, pc + 32'd4);
                         cpsr <= (cpsr & 32'hffffff00) | 32'hd1;
                         pc <= 32'h1c;
@@ -257,12 +305,10 @@ module fes_aica_arm_boot (
                         pc <= pc + 32'd8 + {{6{op[23]}}, op[23:0], 2'b0};
                         delay_cycles <= 2;
                     end else if ((op & 32'h0fbf_0fff) == 32'h010f_0000) begin
-                        putreg(rd, op[22] ? saved_psr[mode_bank] : cpsr);
+                        putreg(rd, op[22] ? spsr_q : cpsr);
                     end else if ((op & 32'h0db0_f000) == 32'h0120_f000 && (op[25] || op[11:4] == 0)) begin
-                        if (op[22]) begin
-                            if (mode_bank != 0)
-                                saved_psr[mode_bank] <= (saved_psr[mode_bank] & ~psr_byte_mask) | (operand & psr_byte_mask);
-                        end else cpsr <= (cpsr & ~cpsr_write_mask) | (operand & cpsr_write_mask);
+                        // SPSR writes are issued directly to its RAM port below.
+                        if (!op[22]) cpsr <= (cpsr & ~cpsr_write_mask) | (operand & cpsr_write_mask);
                     end else if ((op & 32'h0fc0_00f0) == 32'h0000_0090) begin
                         putreg(rn, multiplier_result);
                         if (op[20]) cpsr[31:30] <= {multiplier_result[31], multiplier_result == 0};
@@ -302,12 +348,11 @@ module fes_aica_arm_boot (
                             if (!alu_test) begin
                                 putreg(rd, alu_result);
                                 if (rd == 15 && op[20] && mode_bank != 0)
-                                    cpsr <= saved_psr[mode_bank];
+                                    cpsr <= spsr_q;
                             end
                             delay_cycles <= {4'b0, register_shift} + (rd == 15 && !alu_test ? 5'd2 : 5'd0);
                         end
                     end else if (op[27:24] == 4'hf) begin
-                        saved_psr[3] <= cpsr;
                         write_reg(26, pc + 32'd4);
                         cpsr <= (cpsr & 32'hffffff40) | 32'h93;
                         pc <= 8;
@@ -331,7 +376,7 @@ module fes_aica_arm_boot (
                 end
                 WRITEBACK: begin
                     if (base_writeback) putreg(rn, writeback_value);
-                    if (block_return) cpsr <= saved_psr[mode_bank];
+                    if (block_return) cpsr <= spsr_q;
                     state <= BOUNDARY;
                 end
                 default: state <= BOUNDARY;

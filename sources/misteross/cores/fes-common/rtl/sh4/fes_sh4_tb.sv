@@ -127,7 +127,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
     fes_sh4_icache_tb cache_cancel (.clk, .done(cache_cancel_done));
     logic check_warm_loop = 0, check_alias_load = 1;
 
-    logic unused_restart_pending, unused_restart;
+    logic unused_restart_pending, unused_restart, unused_core_read_line, unused_ext_read_line;
     fes_sh4 #(.RESET_PC(0), .RESET_CCR(16'h0103), .STOP_ON_RESET_EXCEPTION(1),
               .ONE_HOT_STAGE(ONE_HOT_STAGE)) dut (
         .clk, .reset, .peripheral_restart_ready(1'b1),
@@ -136,18 +136,21 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         .irq_above_mask, .irq_event, .nmi, .nmi_while_blocked, .irq_ack, .nmi_ack,
         .mem_valid(valid), .mem_lock(locked), .mem_sq(queue_write), .mem_rmask(rmask), .mem_ready(ready),
         .mem_addr(addr), .mem_wstrb(wstrb), .mem_wdata(wdata),
-        .mem_rvalid(rvalid), .mem_rdata(rdata),
+        .mem_rvalid(rvalid), .mem_rdata(rdata), .mem_r_last(1'b1), .mem_read_line(unused_core_read_line),
         .retired, .retired_pc, .fault, .fault_pc
     );
 
     logic [49:0] unused_holly_outputs;
     logic unused_fb_write;
-    logic [511:0] unused_fb_pixels;
+    logic [127:0] unused_fb_row_beat;
     logic [4:0] unused_fb_last;
-    logic [4:0] unused_trace_render;
+    logic [5:0] unused_trace_render;
+    logic [12:0] unused_trace_ta;
+    logic [32:0] unused_trace_fb_register;
     logic [3:0] unused_trace_video_events;
     logic [95:0] unused_trace_c2dma;
     fes_sh4_bram_system #(.ONE_HOT_STAGE(ONE_HOT_STAGE)) bram (
+        .ext_mem_read_line(unused_ext_read_line), .ext_mem_r_last(1'b1),
         .ddt_valid(1'b0), .ddt_kind(2'b0), .ddt_command(64'b0), .ddt_ready(unused_ddt_ready),
         .device_valid(unused_device_valid), .device_write(unused_device_write), .device_last(unused_device_last),
         .device_channel(unused_device_channel), .device_mask(unused_device_mask),
@@ -160,7 +163,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         .holly_primitive_count({unused_count_high,unused_holly_outputs[34:25]}), .holly_frame_y(unused_holly_outputs[24:16]),
         .holly_frame_color(unused_holly_outputs[15:0]),
         .pvr_mem_valid, .pvr_mem_write, .pvr_mem_pio, .pvr_mem_last, .pvr_mem_address, .pvr_mem_mask,
-        .pvr_mem_wdata, .pvr_mem_ready, .pvr_mem_rdata, .texture_line('0), .pvr_sdram_config, .pvr_sdram_refresh, .pvr_sdram_arb_config,
+        .pvr_mem_wdata, .pvr_mem_ready, .pvr_mem_rdata, .texture_line('0), .pvr_region_line_available(1'b0), .pvr_region_snoop(1'b0), .pvr_region_snoop_line('0), .pvr_sdram_config, .pvr_sdram_refresh, .pvr_sdram_arb_config,
         .pvr_render_update, .pvr_render_word, .pvr_render_data, .pvr_ta_progress, .pvr_ta_next_opb, .pvr_ta_itp_current,
         .pvr_reference_tick, .pvr_soft_reset, .pvr_pixel_tick, .pvr_hblank, .pvr_vblank, .pvr_hsync(unused_pvr_hsync),
         .pvr_vsync(unused_pvr_vsync), .pvr_field_number, .pvr_raster_x, .pvr_raster_y,
@@ -197,9 +200,17 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         .scif_txd(unused_scif_txd), .scif_txd_enable(unused_scif_txd_enable), .scif_rts_n(unused_scif_rts_n),
         .nmi(bram_nmi), .nmi_while_blocked(1'b0), .irq_ack(bram_irq_ack), .load_we, .load_word_addr, .load_data,
         .retired(bram_retired), .retired_pc(bram_retired_pc),
-        .fault(bram_fault), .fault_pc(bram_fault_pc), .framebuffer_write(unused_fb_write), .framebuffer_last_lane(unused_fb_last), .framebuffer_pixels(unused_fb_pixels),
-        .trace_render(unused_trace_render), .trace_c2dma(unused_trace_c2dma)
+        .fault(bram_fault), .fault_pc(bram_fault_pc), .framebuffer_write(unused_fb_write), .framebuffer_last_lane(unused_fb_last),
+        .framebuffer_read(1'b0), .framebuffer_read_beat(2'b00), .framebuffer_row_beat(unused_fb_row_beat),
+        .trace_render(unused_trace_render), .trace_ta(unused_trace_ta), .trace_fb_register(unused_trace_fb_register),
+        .trace_c2dma(unused_trace_c2dma)
     );
+
+    // A held or faulting EXECUTE must leave both scalar units idle.
+    always @(posedge clk)
+        if (!dut.core_reset && (dut.fp_arithmetic.start || dut.fp_trig.start))
+            assert (!dut.execute_fault && !dut.ubc_wait && !dut.ubc_trap)
+                else $fatal(1, "Rejected FP instruction launched at %h", dut.pc);
 
     assign ready = cycle % 5 == 4;
     always @(posedge clk)
@@ -518,12 +529,64 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         start_bus();
         for (int i = 2; i <= 8; i++) begin
             do @(negedge clk); while (!(retired && retired_pc == 2*i));
-            assert (cycle - previous_retire_cycle == 6 && dut.gpr[1] == 'h60 - 4*i)
+            assert (cycle - previous_retire_cycle == 5 && dut.gpr[1] == 'h60 - 4*i)
                 else $fatal(1, "Warm MOV.L at %h took %0d clocks, R1=%h",
                             retired_pc, cycle - previous_retire_cycle, dut.gpr[1]);
         end
         expect_stop(1, 'h12);
         assert (read_count == 16) else $fatal(1, "Warm pointer loads reread the line");
+
+        // The second word of a paired FMOV gets its own prepared lookup.
+        // Check the first hit after a cold fill and consecutive warm pairs.
+        image = '{default:32'hfffd_fffd};
+        emit('h00, 'he140); // MOV #0x40,R1
+        emit('h02, 'hf019); // FMOV.S @R1+,FR0
+        emit('h04, 'hf119); // FMOV.S @R1+,FR1
+        emit('h06, 'hf3fd); // FSCHG
+        emit('h08, 'hf419); // FMOV @R1+,DR4
+        emit('h0a, 'hf619); // FMOV @R1+,DR6
+        for (int i = 0; i < 6; i++)
+            image[16+i] = 'h1234_5670 + i;
+        start_bus();
+        for (int i = 2; i <= 5; i++) begin
+            do @(negedge clk); while (!(retired && retired_pc == 2*i));
+            if (i != 3)
+                assert (cycle - previous_retire_cycle == (i == 2 ? 5 : 7))
+                    else $fatal(1, "Warm FMOV at %h took %0d clocks", retired_pc, cycle - previous_retire_cycle);
+        end
+        expect_stop(1, 'h0c);
+        assert (read_count == 16 && dut.gpr[1] == 'h58 &&
+                dut.fpu_regs.fr_even[0] == 'h1234_5670 && dut.fpu_regs.fr_odd[0] == 'h1234_5671 &&
+                dut.fpu_regs.fr_even[2] == 'h1234_5672 && dut.fpu_regs.fr_odd[2] == 'h1234_5673 &&
+                dut.fpu_regs.fr_even[3] == 'h1234_5674 && dut.fpu_regs.fr_odd[3] == 'h1234_5675)
+            else $fatal(1, "Warm FMOV lost register order, postincrement or cache residency");
+
+        // A prepared copy-back store skips the tag check stage but still
+        // writes the selected byte and dirties the line before retirement.
+        image = '{default:32'hfffd_fffd};
+        literal('h00, 1, 'h80);
+        literal('h02, 2, 'h84);
+        emit('h04, 'h2122); // CCR=ICE|OCE
+        emit('h06, 'he140);
+        emit('h08, 'he55a);
+        emit('h0a, 'h6312); // fill 0x40
+        emit('h0c, 'h2150); // MOV.B R5,@R1
+        emit('h0e, 'h6412); // MOV.L @R1,R4
+        literal('h10, 7, 'h88);
+        emit('h12, 'h6672); // evict the dirty line
+        image['h80 >> 2] = 'hff00_001c;
+        image['h84 >> 2] = 'h101;
+        image['h88 >> 2] = 'h4040;
+        image['h40 >> 2] = 'h1122_3344;
+        image['h4040 >> 2] = 'h5566_7788;
+        start_bus();
+        do @(negedge clk); while (!(retired && retired_pc == 'h0c));
+        assert (cycle - previous_retire_cycle == 7 && ext_mem['h40 >> 2] == 'h1122_3344)
+            else $fatal(1, "Warm copy-back store took %0d clocks or wrote through", cycle - previous_retire_cycle);
+        expect_stop(1, 'h14);
+        assert (dut.gpr[3] == 'h1122_3344 && dut.gpr[4] == 'h1122_335a &&
+                dut.gpr[6] == 'h5566_7788 && ext_mem['h40 >> 2] == 'h1122_335a)
+            else $fatal(1, "Dirty byte or tag lost on a prepared store hit");
 
         // These taken branches and a register jump all target the existing
         // fetch address. The prefetched instruction remains valid.
@@ -1914,13 +1977,17 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
                 dut.fpu_regs.fr_even[0] == 0)
             else $fatal(1, "FD exception failed to resume FLDI0 through RTE");
 
-        emit('h04, 'ha002); // BRA 0x0c
-        emit('h06, 'hf09d); // FLDI1 FR0, initially disabled in the slot
+        // Exercise the arithmetic launch itself in a disabled slot.
+        emit('h00, 'hf09d); // FLDI1 FR0
+        literal('h02, 1, 'h80);
+        emit('h04, 'h410e); // LDC R1,SR
+        emit('h06, 'ha001);
+        emit('h08, 'hf000); // FADD FR0,FR0
         start_bus();
-        wait (retired && retired_pc == 'h06);
-        assert (dut.gpr[8] == 'h820 && dut.spc == 'h04 && dut.sr[15] == 0 &&
-                dut.fpu_regs.fr_even[0] == 'h3f80_0000)
-            else $fatal(1, "FD delay-slot exception failed to replay its branch");
+        wait (retired && retired_pc == 'h08);
+        assert (dut.gpr[8] == 'h820 && dut.spc == 'h06 && !dut.sr[15] &&
+                dut.fpu_regs.fr_even[0] == 'h4000_0000)
+            else $fatal(1, "Disabled slot must retry FADD exactly once");
 
         // A misaligned paired load must change neither the FPR pair nor the
         // postincrement register.
@@ -2187,13 +2254,14 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
             // A register move can consume its successor on its own write edge.
             while (!(dut.fetch_consume && dut.fetch_pc == fp_pc) && fault == 0 && cycle < 500)
                 @(negedge clk);
-            repeat (3) @(negedge clk);
+            repeat (fp_pc == 4 ? 3 : 2) @(negedge clk);
             assert (dut.pc == fp_pc && (fp_pc == 4 ? dut.fp_write_register : dut.fp_arithmetic.start))
                 else $fatal(1, "Expected scalar FP launch or move at %h, got PC %h stage %h", fp_pc, dut.pc, dut.stage);
         end
-        @(negedge clk); // First FMAC has accepted both factors and captured the addend.
+        // EXECUTE accepts both factors. CLASSIFY reads the old destination.
+        repeat (2) @(negedge clk);
         assert (dut.fp_addend == 'h4000_0000 && dut.fpu_regs.fr_odd[1] == 'h4000_0000)
-            else $fatal(1, "FMAC lost the old destination at launch");
+            else $fatal(1, "FMAC lost the old destination during classification");
         while (!dut.fp_arith_done && cycle < 500)
             @(negedge clk);
         @(negedge clk);
@@ -2271,21 +2339,28 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         image['h25c >> 2] = 'h4100_0000;
         start_bus();
         begin : measure_vector_latency
-            int cycles, lower_terms, upper_terms;
+            int cycles, lower_terms, upper_terms, writes;
             wait (retired && retired_pc == 'h3a);
+            writes = 0;
             cycles = 0;
             lower_terms = 0;
             upper_terms = 0;
             do begin
                 @(negedge clk);
                 cycles++;
+                if (dut.pc == 'h3c && dut.fp_write_register) begin
+                    assert (dut.fpu_regs.write_pair && dut.fp_write_number == (writes == 0 ? 4 : 6))
+                        else $fatal(1, "FTRV wrote the wrong pair or bank");
+                    writes++;
+                end
                 if (dut.fp_dot_low_offer && dut.fp_dot_low_ready)
                     lower_terms++;
                 if (dut.fp_dot_high_offer && dut.fp_dot_high_ready)
                     upper_terms++;
-            end while (!(retired && retired_pc == 'h3c) && fault == 0 && cycles <= 90);
-            assert (retired && retired_pc == 'h3c && cycles <= 90)
-                else $fatal(1, "Paired FTRV missed 90 clocks after FIPR (%0d clocks)", cycles);
+            end while (!(retired && retired_pc == 'h3c) && fault == 0 && cycles <= 44);
+            assert (retired && retired_pc == 'h3c && cycles <= 44)
+                else $fatal(1, "Paired FTRV missed 44 clocks after FIPR (%0d clocks)", cycles);
+            assert (writes == 2) else $fatal(1, "FTRV used %0d write edges", writes);
             assert (lower_terms == 8 && upper_terms == 8)
                 else $fatal(1, "Wrong per-lane accepted term count %0d/%0d", lower_terms, upper_terms);
             $display("PAIRED_FTRV_CYCLES %0d LOWER %0d UPPER %0d", cycles, lower_terms, upper_terms);
@@ -2296,6 +2371,23 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
                 dut.fpu_regs.fr_even[3] == 'h3f80_0000 && dut.fpu_regs.fr_odd[3] == 'h4080_0000 &&
                 dut.gpr[8] == 'h1004 && dut.fpscr == 'h1804)
             else $fatal(1, "Vector execution or precise FTRV software trap failed");
+
+        // Reuse the initialized matrix and FV4. Reset clears FPSCR but
+        // leaves both register banks intact. Abort the next FTRV while
+        // its second pair is starting and its first pair is still busy.
+        emit('h00, 'hf5fd);
+        start_bus();
+        while (!(dut.fp_vector_offer && dut.fp_matrix_upper &&
+                 dut.fp_vector_lane == 1) && fault == 0 && cycle < 100)
+            @(negedge clk);
+        assert (fault == 0 && cycle < 100 && dut.fp_matrix_first_done == 0)
+            else $fatal(1, "Second matrix pair failed to overlap the first");
+        reset = 1;
+        repeat (3) @(negedge clk);
+        assert (!dut.fp_dot_low_done && !dut.fp_dot_high_done && !dut.fp_write_register &&
+                dut.fpu_regs.fr_even[2] == 'h4188_0000 && dut.fpu_regs.fr_odd[2] == 'h4080_0000 &&
+                dut.fpu_regs.fr_even[3] == 'h3f80_0000 && dut.fpu_regs.fr_odd[3] == 'h4080_0000)
+            else $fatal(1, "Reset failed to cancel the overlapping rows");
 
         // A special row can finish term 3 before the other row even
         // accepts it (DN=0, minsub * minsub in term 2). Exercise both
@@ -3582,7 +3674,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
             emit('h20, 'h1804);     // SB_MDTSEL
             emit('h22, 'he001);
             emit('h24, 'h1805);     // SB_MDEN
-            emit('h26, kind == 1 ? 16'h0009 : 16'h1806); // SB_MDST or VBlank
+            emit('h26, 'h1806);     // SB_MDST must be ignored in hardware mode
             emit('h28, 'h5986);     // Poll SB_MDST
             emit('h2a, 'h2998);
             emit('h2c, 'h8bfc);     // BF 0x28
@@ -3625,8 +3717,12 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
             if (kind == 1) begin
                 wait (bram_retired && bram_retired_pc == 'h26);
                 @(negedge clk);
-                holly_normal_event[3] = 1;
+                holly_normal_event[3] = 1; // IN cannot start Maple.
                 @(negedge clk);
+                assert (!bram.maple.trigger_pending && !bram.maple_ddt_valid);
+                holly_normal_event = 22'h10; // OUT
+                @(negedge clk);
+                assert (bram.maple.trigger_pending);
                 holly_normal_event = 0;
             end
             if (kind < 2) begin
@@ -3662,7 +3758,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
             assert (bram_fault == 0 && !maple_tx_valid &&
                     bram.system_cpu.cpu.gpr[10] == (kind == 0 ? 'h8765_4321 : kind == 1 ? '1 : 'h0020_8000) &&
                     bram.system_cpu.cpu.gpr[11] == (kind == 0 ? 'h8765_4322 : 'h0020_8001) &&
-                    bram.system_cpu.cpu.gpr[12] == (kind == 0 ? 'h1000 : kind == 1 ? 'h1008 : 'h100) &&
+                    bram.system_cpu.cpu.gpr[12] == (kind == 0 ? 'h1000 : kind == 1 ? 'h1018 : 'h100) &&
                     bram.system_cpu.cpu.gpr[13] == 0)
                 else $fatal(1, "Maple guest %d response %h %h interrupt %h", kind,
                             bram.system_cpu.cpu.gpr[10], bram.system_cpu.cpu.gpr[11], bram.system_cpu.cpu.gpr[12]);
@@ -4524,6 +4620,8 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         pvr_reference_tick = 1;
         for (int tick = 1; tick <= 32; tick++) begin
             @(negedge clk);
+            // The internal Maple trigger follows OUT at line 0, not IN at line 2.
+            assert (bram.maple.vblank == (tick == 32));
             assert (pvr_pixel_tick && !pvr_field_number &&
                     pvr_raster_x == 10'(tick % 8) && pvr_raster_y == 10'((tick / 8) % 4) &&
                     pvr_hblank == (tick % 8 >= 6 || tick % 8 == 0) && pvr_vblank == ((tick / 8) % 4 >= 2))

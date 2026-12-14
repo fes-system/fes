@@ -311,6 +311,11 @@ InputRecipe GamepadRecipe(ProgrammingProfile profile)
 	recipe.b = generated::FesGpButtonB;
 	recipe.select = generated::FesGpButtonSelect;
 	recipe.start = generated::FesGpButtonStart;
+	if (profile == ProgrammingProfile::de25_linux_dreamcast_v1) {
+		recipe.x = kDreamcastInputX;
+		recipe.y = kDreamcastInputY;
+		recipe.analog_stick = true;
+	}
 	if (IsMisterCartridgeProfile(profile)) {
 		recipe.player_command = 2;
 		recipe.up = 8; recipe.down = 4; recipe.left = 2; recipe.right = 1;
@@ -332,6 +337,14 @@ InputRecipe GamepadRecipe(ProgrammingProfile profile)
 		}
 	}
 	return recipe;
+}
+
+Error SendControllerInput(CoreDriver& driver, const CoreDriverContext& context,
+	const InputSnapshot& input, std::uint64_t deadline)
+{
+	if (auto* dreamcast = dynamic_cast<De25DreamcastCoreDriver*>(&driver))
+		return dreamcast->SetControllerInput(input.buttons, input.x, input.y).error;
+	return driver.SetButtons(context, input.buttons, deadline).error;
 }
 
 struct PreparedInitialMedia {
@@ -524,11 +537,11 @@ Error NativeHardware::AttachPersistentShellDriver(CoreDriver* driver,
 		CoreDriverContext input_context = active_context_;
 		Error error = input_.Open(input_identity_, recipe, deadline,
 			[input_driver, input_context, identity_verified, input_delivery_enabled](
-				std::uint16_t map, std::uint64_t write_deadline) {
+				const InputSnapshot& input, std::uint64_t write_deadline) {
 				if (!identity_verified->load() ||
-					(map != 0 && !input_delivery_enabled->load()))
+					(!input.IsNeutral() && !input_delivery_enabled->load()))
 					return Error{};
-				return input_driver->SetButtons(input_context, map, write_deadline).error;
+				return SendControllerInput(*input_driver, input_context, input, write_deadline);
 			});
 		if (!error.ok()) {
 			active_driver_ = nullptr;
@@ -769,11 +782,11 @@ Error NativeHardware::RestoreInput(std::uint64_t generation)
 		std::make_shared<std::atomic<bool>>(!session_display_focused_);
 	Error error = input_.Open(input_identity_, active_input_recipe_,
 		Deadline(clock_, timeouts_.core_io_ms),
-		[driver, context, identity_verified, delivery_enabled](std::uint16_t map,
+		[driver, context, identity_verified, delivery_enabled](const InputSnapshot& input,
 			std::uint64_t deadline) {
 			if (!identity_verified->load() ||
-				(map != 0 && !delivery_enabled->load())) return Error{};
-			return driver->SetButtons(context, map, deadline).error;
+				(!input.IsNeutral() && !delivery_enabled->load())) return Error{};
+			return SendControllerInput(*driver, context, input, deadline);
 		});
 	if (!error.ok()) return WithPhase(std::move(error), "input");
 	input_open_ = true;
@@ -3050,13 +3063,13 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		input_context.generation = generation;
 		error = input_.Open(input_identity_, GamepadRecipe(admitted->profile_),
 			Deadline(clock_, timeouts_.core_io_ms),
-			[input_driver, input_context, identity_verified, input_delivery_enabled](std::uint16_t map,
+			[input_driver, input_context, identity_verified, input_delivery_enabled](const InputSnapshot& input,
 				std::uint64_t deadline) {
 				// Identity admission gates every write. Focus suppresses nonzero
 				// snapshots but still permits neutralization.
 				if (!identity_verified->load() ||
-					(map != 0 && !input_delivery_enabled->load())) return Error{};
-				return input_driver->SetButtons(input_context, map, deadline).error;
+					(!input.IsNeutral() && !input_delivery_enabled->load())) return Error{};
+				return SendControllerInput(*input_driver, input_context, input, deadline);
 			});
 		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
 			admitted->opened_.descriptor.core.id, "input_open", error});

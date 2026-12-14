@@ -16,3 +16,8 @@ sources/misteross/boards/de25nano/mister_shell/machine_pll.ip -whitespace
 sources/misteross/boards/de25nano/mister_shell/sys/* -whitespace
 # Locked Terasic TF-A unified diff preserves upstream tab-indented context lines.
 image/de25-nano/pr-isolation-fix/*.patch -whitespace
+
+# Keep the hashed Dreamcast DSP recipes and exact unified-diff context.
+sources/misteross/boards/de25nano/dreamcast/caption_ip/dsp_add.ip -whitespace
+sources/misteross/boards/de25nano/dreamcast/caption_ip/dsp_mul.ip -whitespace
+sources/misteross/boards/de25nano/dreamcast/holly_city_sampler.patch -whitespace

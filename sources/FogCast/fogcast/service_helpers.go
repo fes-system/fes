@@ -88,6 +88,14 @@ func canonicalError(code protocol.ErrorCode, cause error) error {
 		message = "game source is unavailable"
 	case protocol.CodeCorePackageStoreUnavailable:
 		message = coreStoreUnavailableMessage
+	case protocol.CodeCorePackageNotFound:
+		message = "core package is not installed"
+	case protocol.CodeCoreSelectionConflict:
+		message = "core selection changed; refresh before selecting"
+	case protocol.CodeCorePackageSelected:
+		message = "core package is currently selected"
+	case protocol.CodeCorePackageInUse:
+		message = "core package is currently in use"
 	case protocol.CodeInvalidArchive:
 		message = "game archive is invalid"
 	case protocol.CodeTransferFailed:

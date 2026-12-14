@@ -1129,6 +1129,7 @@ def producer_main(argv, port_build):
     parser.add_argument("--quartus-root", default=os.environ.get("QUARTUS_ROOTDIR", ""))
     parser.add_argument("--license-file", type=Path)
     parser.add_argument("--vendor-archive", type=Path, default=os.environ.get("FES_DE25_VENDOR_ARCHIVE") or None)
+    parser.add_argument("--identity-version", type=int, choices=(2,), default=2)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--package-output", type=Path)
     parser.add_argument("--compile-only", action="store_true")

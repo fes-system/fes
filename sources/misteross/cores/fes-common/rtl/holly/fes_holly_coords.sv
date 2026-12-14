@@ -32,21 +32,33 @@ package fes_holly_coords;
         return bits[31] ? -rounded : rounded;
     endfunction
 
+    // Keep the 14 subpixel bits until the region walker has seen all three
+    // vertices. Near-plane intersections can project far outside the viewport.
+    function automatic logic signed [31:0] screen_fixed_wide(input logic [31:0] bits);
+        logic [7:0] exponent;
+        logic [32:0] twice_magnitude;
+        logic signed [31:0] rounded;
+        exponent = bits[30:23];
+        if (exponent < 112) return 0;
+        if (exponent >= 144) return bits[31] ? 32'sh80000000 : 32'sh7fffffff;
+        twice_magnitude = {1'b1, bits[22:0], 9'b0} >> (144 - exponent);
+        rounded = 32'((twice_magnitude + 1'b1) >> 1);
+        return bits[31] ? -rounded : rounded;
+    endfunction
+
     // Convert positive guest reciprocal W to unsigned Q8.24 for the depth plane.
     function automatic logic [31:0] depth_fixed(input logic [31:0] bits);
         logic [7:0] exponent;
-        logic [31:0] significand;
         exponent = bits[30:23];
-        significand = {8'b0, 1'b1, bits[22:0]};
         if (bits[31] || exponent < 103) return 0;
         if (exponent > 134) return '1;
-        if (exponent >= 126) return significand << (exponent - 126);
-        return significand >> (126 - exponent);
+        // The surviving exponents span exactly 32 shifts. Align to the
+        // largest one first so both ends share a single right shifter.
+        return {1'b1,bits[22:0],8'b0} >> (5'd6 - exponent[4:0]);
     endfunction
 
-    function automatic logic signed [17:0] uv_fixed(input logic [31:0] bits);
-        logic signed [25:0] value;
-        value = scaled(bits, 14);
+
+    function automatic logic signed [17:0] clamp_uv(input logic signed [25:0] value);
         if (value > 26'sd131071)
             return 18'sd131071;
         if (value < -26'sd131072)
