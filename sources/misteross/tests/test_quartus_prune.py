@@ -1,5 +1,6 @@
 """Hermetic policy tests for Quartus run retention and slimming."""
 import fcntl
+import io
 import json
 import os
 from pathlib import Path
@@ -24,7 +25,8 @@ class QuartusPruneTests(unittest.TestCase):
         self.root.mkdir()
         self.now = 2_000_000_000.0
         self.idle_pid = lambda _pid, _start: False
-        self.clear_leases = lambda: True
+        # False: this run does not hold a lease, even if another slot is held.
+        self.clear_leases = lambda _run: False
 
     def run_dir(self, name, *, result=True, age=0, pid="999999 1\n"):
         path = self.root / name
@@ -61,16 +63,26 @@ class QuartusPruneTests(unittest.TestCase):
     def test_live_pid_and_held_or_unknown_lease_skip_deletion(self):
         live = self.run_dir("live", age=10000)
         held = self.run_dir("held", age=10000, pid="999998 1\n")
-        with mock.patch.object(quartus_jobs, "_leases_clear", return_value=False):
-            result = quartus_jobs.prune_runs(
-                self.root, keep_last=0, max_age=None, now=self.now,
-                lease_check=lambda: False,
-                pid_check=lambda pid, start: True if pid == 999999 else False)
+        unknown = self.run_dir("unknown-lease", age=10000, pid="finished\n")
+
+        def lease_check(run):
+            if run.name == "held":
+                return True
+            if run.name == "unknown-lease":
+                return None
+            return False
+
+        result = quartus_jobs.prune_runs(
+            self.root, keep_last=0, max_age=None, now=self.now,
+            lease_check=lease_check,
+            pid_check=lambda pid, start: True if pid == 999999 else False)
         self.assertTrue(live.exists())
         self.assertTrue(held.exists())
-        self.assertEqual(len(result["skipped"]), 2)
-        self.assertIn("live", result["skipped"][0]["reason"])
-        self.assertIn("lease held", result["skipped"][1]["reason"])
+        self.assertTrue(unknown.exists())
+        reasons = {Path(item["path"]).name: item["reason"] for item in result["skipped"]}
+        self.assertIn("live", reasons["live"])
+        self.assertEqual(reasons["held"], "run holds Quartus lease")
+        self.assertEqual(reasons["unknown-lease"], "lease state unknown")
 
     def test_missing_result_and_unverifiable_pid_are_preserved(self):
         no_result = self.run_dir("no-result", result=False)
@@ -223,6 +235,7 @@ class QuartusPruneTests(unittest.TestCase):
         lite_slot = Path(self.temp.name) / "missing-lite.lock"
         slots = {"pro": (str(pro_slot),), "lite": (str(lite_slot),)}
         with mock.patch.object(quartus_jobs, "_prune_settings", return_value=(True, 1, None)), \
+                mock.patch.object(quartus_jobs, "_extra_root_settings", return_value=()), \
                 mock.patch.object(quartus_jobs.quartus_tools, "lease_pool",
                                   side_effect=lambda edition: slots[edition]), \
                 mock.patch.dict(os.environ, {
@@ -267,6 +280,163 @@ class QuartusPruneTests(unittest.TestCase):
         result = self.prune(keep_last=0, max_age=None, dry_run=True)
         self.assertTrue(old.exists())
         self.assertEqual(result["deleted"][0]["action"], "would-delete")
+
+    def test_slim_unlinks_a_read_only_package_out_directory(self):
+        run = self.run_dir("readonly-out", age=100)
+        nested = run / "result" / "package-out" / ("ab" * 32)
+        nested.mkdir(parents=True)
+        manifest = nested / "manifest.toml"
+        manifest.write_text("manifest")
+        nested.chmod(0o555)
+        manifest.chmod(0o444)
+        try:
+            self.prune(keep_last=1, max_age=None, slim=True)
+        finally:
+            for path in (nested, nested.parent, nested.parent.parent):
+                if path.exists():
+                    path.chmod(0o755)
+        self.assertFalse(nested.exists())
+        self.assertTrue((run / "result.json").exists())
+        self.assertTrue((run / "run.pid").exists())
+
+    def test_one_run_error_does_not_abort_the_pass(self):
+        good = self.run_dir("good", age=10000)
+        bad = self.run_dir("bad", age=50)
+        real_slim = quartus_jobs._slim_run
+
+        def boom(path):
+            if path.name == "bad":
+                raise PermissionError("denied")
+            return real_slim(path)
+
+        with mock.patch.object(quartus_jobs, "_slim_run", side_effect=boom):
+            result = self.prune(keep_last=1, max_age=None, slim=True)
+        self.assertFalse(good.exists())
+        self.assertTrue(bad.exists())
+        self.assertTrue(any("PermissionError" in item["reason"] for item in result["skipped"]))
+
+    def test_another_slots_lease_does_not_keep_an_idle_run(self):
+        idle = self.run_dir("idle", age=10000, pid="finished\n")
+        attributed = self.run_dir("attributed", age=10000, pid=f"{os.getpid()} 1\n")
+        slot = Path(self.temp.name) / "pro.lock"
+        slot.touch()
+        descriptor = os.open(slot, os.O_RDWR)
+        self.addCleanup(os.close, descriptor)
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        metadata = Path(str(slot) + ".quartus-job.json")
+        metadata.write_text(json.dumps({"pid": os.getpid(), "start_time": "1"}))
+        with mock.patch.object(quartus_jobs.quartus_tools, "lease_pool", return_value=(str(slot),)):
+            result = quartus_jobs.prune_runs(
+                self.root, keep_last=0, max_age=None, now=self.now,
+                pid_check=lambda _pid, _start: False, live_paths=set())
+        self.assertFalse(idle.exists())
+        self.assertTrue(attributed.exists())
+        reasons = {Path(item["path"]).name: item["reason"] for item in result["skipped"]}
+        self.assertEqual(reasons["attributed"], "run holds Quartus lease")
+
+    def test_extra_roots_stay_a_dry_run_until_apply(self):
+        builds = Path(self.temp.name) / "k38-v2-builds"
+        old = builds / "old-build"
+        young = builds / "young-build"
+        old.mkdir(parents=True)
+        young.mkdir()
+        os.utime(old, (self.now - 100000, self.now - 100000))
+        os.utime(young, (self.now - 10, self.now - 10))
+        reported = self.prune(
+            keep_last=0, max_age=None, live_paths=set(),
+            extra_roots=(quartus_jobs.ExtraRoot(str(builds), 3600, False),))
+        self.assertTrue(old.exists())
+        actions = {Path(item["path"]).name: item["action"] for item in reported["extra_roots"]}
+        self.assertEqual(actions.get("old-build"), "would-delete")
+        self.assertNotIn("young-build", actions)
+        applied = self.prune(
+            keep_last=0, max_age=None, live_paths=set(),
+            extra_roots=(quartus_jobs.ExtraRoot(str(builds), 3600, True),))
+        self.assertFalse(old.exists())
+        self.assertTrue(young.exists())
+        self.assertTrue(any(item["action"] == "delete" for item in applied["extra_roots"]))
+
+    def test_extra_root_glob_and_live_paths_are_selective(self):
+        parent = Path(self.temp.name) / "projects"
+        old = parent / "fes-pcp5-dx-old"
+        young = parent / "fes-pcp5-dx-young"
+        other = parent / "unrelated"
+        for path, age in ((old, 100000), (young, 10), (other, 100000)):
+            path.mkdir(parents=True)
+            os.utime(path, (self.now - age, self.now - age))
+        busy = parent / "fes-pcp5-dx-busy"
+        busy.mkdir()
+        (busy / "marker").write_text("open")
+        os.utime(busy, (self.now - 100000, self.now - 100000))
+        os.utime(busy / "marker", (self.now - 100000, self.now - 100000))
+        spec = quartus_jobs.ExtraRoot(str(parent / "fes-pcp5-dx-*"), 3600, True)
+        result = self.prune(
+            keep_last=0, max_age=None, extra_roots=(spec,),
+            live_paths={busy.resolve()})
+        self.assertFalse(old.exists())
+        self.assertTrue(young.exists())
+        self.assertTrue(other.exists())
+        self.assertTrue(busy.exists())
+        reasons = {Path(item["path"]).name: item["reason"] for item in result["extra_roots"]
+                   if item["action"] == "skip"}
+        self.assertIn("live path", reasons["fes-pcp5-dx-busy"])
+
+    def test_extra_roots_do_not_delete_inside_the_runs_root(self):
+        kept = self.run_dir("kept", age=10000)
+        result = self.prune(
+            keep_last=5, max_age=None, live_paths=set(),
+            extra_roots=(quartus_jobs.ExtraRoot(str(self.root), 0, True),))
+        self.assertTrue(kept.exists())
+        self.assertTrue(any(item["reason"] == "inside runs root" for item in result["extra_roots"]))
+
+    def test_cli_prune_uses_host_keep_last_when_the_flag_is_omitted(self):
+        config = Path(self.temp.name) / "quartus-pool.toml"
+        config.write_text("[runs]\nkeep_last = 0\nmax_age_hours = 0\n")
+        old = self.run_dir("old", age=10000)
+        # The CLI uses the real clock. The fixture stamp is a fixed future time.
+        real_now = time.time()
+        os.utime(old / "result.json", (real_now - 10000, real_now - 10000))
+
+        def report(argv):
+            stdout = io.StringIO()
+            with mock.patch.object(quartus_jobs.quartus_tools, "pool_file_candidates", return_value=(config,)), \
+                    mock.patch.object(quartus_jobs.quartus_tools, "lease_pool", return_value=()), \
+                    mock.patch.dict(os.environ, {}, clear=True), \
+                    mock.patch("sys.stdout", stdout):
+                code = quartus_jobs.main(argv)
+            self.assertEqual(code, 0, stdout.getvalue())
+            return json.loads(stdout.getvalue())
+
+        omitted = report(["prune", "--dry-run", "--json", "--runs-root", str(self.root)])
+        self.assertEqual(omitted["keep_last"], 0)
+        self.assertEqual(omitted["deleted"][0]["action"], "would-delete")
+        self.assertTrue(old.exists())
+        explicit = report([
+            "prune", "--dry-run", "--json", "--runs-root", str(self.root), "--keep-last", "1"])
+        self.assertEqual(explicit["keep_last"], 1)
+        self.assertEqual(explicit["deleted"], [])
+        self.assertIn(str(old), explicit["kept"])
+
+    def test_bad_extra_root_config_is_ignored(self):
+        config = Path(self.temp.name) / "quartus-pool.toml"
+        config.write_text("[runs]\nkeep_last = 1\nextra_roots = 1\n")
+        with mock.patch.object(quartus_jobs.quartus_tools, "pool_file_candidates", return_value=(config,)), \
+                mock.patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, "extra_roots"):
+                quartus_jobs._extra_root_settings(None)
+            stderr = io.StringIO()
+            with mock.patch("sys.stderr", stderr), mock.patch("sys.stdout", io.StringIO()):
+                code = quartus_jobs.main(["prune", "--json", "--runs-root", str(self.root)])
+        self.assertEqual(code, 0)
+        self.assertIn("extra-root config ignored", stderr.getvalue())
+
+    def test_scheduled_prune_units_are_persistent_and_slim(self):
+        root = Path(__file__).resolve().parents[3]
+        service = (root / "scripts/gcp-burst/systemd/fes-quartus-prune.service").read_text(encoding="utf-8")
+        timer = (root / "scripts/gcp-burst/systemd/fes-quartus-prune.timer").read_text(encoding="utf-8")
+        self.assertIn("quartus_jobs.py prune --slim", service)
+        self.assertIn("Persistent=true", timer)
+        self.assertIn("OnCalendar=hourly", timer)
 
     def test_auto_prune_failure_does_not_change_successful_job_status(self):
         with mock.patch.object(quartus_jobs, "run", return_value=0), \
