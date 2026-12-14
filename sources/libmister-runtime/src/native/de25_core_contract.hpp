@@ -153,9 +153,10 @@ constexpr std::array<De25MachineInterface, 25> kDe25MachineInterfaces = {{
 	{{generated::FesComputerInterfacePc386MachineID, 1, 0}, 1, {}, true},
 }};
 // Not machine interfaces: the static profile's optional expansion bus, and
-// the runtime-negotiated native recording a pc386 machine may add.
+// runtime-negotiated capture interfaces a DE25 machine may add.
 constexpr const char* kDe25StaticBusInterfaceID = "fes.expansion.zx81-bus";
 constexpr const char* kDe25NativeCaptureInterfaceID = "fes.capture.pc386-native";
+constexpr const char* kDe25RawCaptureInterfaceID = "fes.capture.de25-native";
 inline const De25MachineInterface* FindDe25MachineInterface(const std::string& id)
 {
 	for (const auto& entry : kDe25MachineInterfaces)
@@ -220,6 +221,11 @@ inline Error CheckDe25DeclaredInterfaces(const CoreDescriptor& descriptor, std::
 		if (interface.id == kDe25NativeCaptureInterfaceID) {
 			if (static_profile || !matches({kDe25NativeCaptureInterfaceID, 1, 0, false}) ||
 				!De25Declares(descriptor, FesComputerInterfacePc386MachineID)) return differ();
+			continue;
+		}
+		if (interface.id == kDe25RawCaptureInterfaceID) {
+			if (static_profile || !matches({kDe25RawCaptureInterfaceID, 1, 0, false}) ||
+				!DeclaresDe25HpsWindow(descriptor)) return differ();
 			continue;
 		}
 		const De25StandardInterface* shell = nullptr;

@@ -42,30 +42,41 @@ def load(path, name):
     return module
 
 
-def sources(output, native_mailbox):
+def sources(output, native_mailbox=False):
     """The compiled source set: DE10 machine files as they are, plus the DE25 derivations."""
     derive = load(HERE / "derive.py", "de25_spectrum_derive")
-    display = load(BOARD / "display/build.py", "de25_spectrum_display_ram")
     machine = output / "spectrum_machine_de25.sv"
     machine.write_bytes(derive.retarget_machine((SPECTRUM / "spectrum_machine.sv").read_bytes())[0])
     derived = [machine]
     for name in derive.RAM_FILES:
+        if not native_mailbox and name == "spectrum_video.v":
+            continue
         path = output / name.replace(".v", "_de25.v")
         path.write_bytes(derive.retarget_ram(name, (SPECTRUM / name).read_bytes())[0])
         derived.append(path)
-    reader = output / "fes_menu_reader_de25.v"
-    reader.write_bytes(display.retarget_menu_ram((SHARED / "fes_menu_reader.v").read_bytes())[0])
     transport = output / "fes_de25_computer_transport.v"
     transport.write_bytes(derive.transport((BOARD / "zx81-hps/fes_de25_computer.v").read_bytes(), native=native_mailbox)[0])
-    (output / "generated").mkdir()
-    native_header = ROOT / "prototypes/de25_board_control/generated/fes_de25_computer.vh"
-    (output / "generated/fes_native_de25_computer.vh").write_bytes(native_header.read_bytes())
-    return [HERE / "fes_de25_spectrum_standard.v", transport, BOARD / "ramtest/sdram.v",
+    (output / "generated").mkdir(exist_ok=True)
+    if native_mailbox:
+        display = load(BOARD / "display/build.py", "de25_spectrum_display_ram")
+        reader = output / "fes_menu_reader_de25.v"
+        reader.write_bytes(display.retarget_menu_ram((SHARED / "fes_menu_reader.v").read_bytes())[0])
+        native_header = ROOT / "prototypes/de25_board_control/generated/fes_de25_computer.vh"
+        (output / "generated/fes_native_de25_computer.vh").write_bytes(native_header.read_bytes())
+        extra = [HERE / "fes_de25_spectrum_native.v", SHARED / "fes_display_plane.v",
+                 SHARED / "fes_menu_video.v", reader,
+                 BOARD / "scanout/fes_de25_session_display.v", BOARD / "scanout/fes_de25_scanout.v"]
+    else:
+        window_header = BOARD / "pc386/generated/fes_de25_hps_window.vh"
+        (output / "generated/fes_de25_hps_window.vh").write_bytes(window_header.read_bytes())
+        extra = [HERE / "fes_de25_spectrum_standard.v",
+                 SHARED / "fes_de25_hps_window_capture.v", SHARED / "fes_de25_raw_capture.v",
+                 BOARD / "pc386/fes_de25_hps_window_control.v", COMMON / "rtl/fes_hps_ddr_guard.v",
+                 BOARD / "scanout/fes_de25_min_session_display.v", BOARD / "scanout/fes_de25_min_scanout.v"]
+    return [*extra, transport, BOARD / "ramtest/sdram.v",
             SHARED / "fes_spectrum_core.v", SHARED / "fes_gp_crossing.v", SHARED / "fes_firmware_upload.v",
             SHARED / "fes_media_sdram.v", SHARED / "fes_spectrum_firmware_rom.v",
-            SHARED / "fes_computer_mailbox.v", SHARED / "fes_display_plane.v",
-            SHARED / "fes_menu_control.v", SHARED / "fes_menu_video.v", reader,
-            BOARD / "scanout/fes_de25_session_display.v", BOARD / "scanout/fes_de25_scanout.v",
+            SHARED / "fes_computer_mailbox.v", SHARED / "fes_menu_control.v",
             COMMON / "rtl/fes_display_cdc.v", *derived,
             *(SPECTRUM / name for name in (
                 "spectrum_ula.sv", "spectrum_contention.sv", "spectrum_snapshot.v",
@@ -78,7 +89,8 @@ def sources(output, native_mailbox):
 
 def includes():
     return [SPECTRUM, COMMON / "generated", COMMON / "rtl", SHARED / "generated",
-            BOARD / "zx81-hps", BOARD / "scanout", BOARD / "scanout/generated", Z80]
+            BOARD / "zx81-hps", BOARD / "scanout", BOARD / "scanout/generated",
+            BOARD / "pc386", Z80]
 
 
 def run(model, native_mailbox=False, build_id=NATIVE_BUILD_ID):

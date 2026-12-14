@@ -13,15 +13,20 @@
 // Board wrappers own clocks, HPS transport, the SDRAM controller and pads,
 // HDMI and audio serialization. No FPGA-family primitive belongs here.
 module fes_spectrum_core #(
-    parameter [127:0] BUILD_ID = 128'd0
+    parameter [127:0] BUILD_ID = 128'd0,
+    parameter bit CAPTURE_RAW = 0
 ) (
-    input wire clk_sys, pixel_clk, reset_hold,
+    input wire clk_sys, reset_hold,
     input wire [31:0] gpo,
     output wire [31:0] gpi,
     output wire exec_reset,
     output wire [31:0] fetch_count,
     output wire [15:0] fetch_address,
-    output wire [27:0] machine_video,
+    output wire raw_pixel_we,
+    output wire [7:0] raw_pixel_row,
+    output wire [5:0] raw_pixel_chunk,
+    output wire [15:0] raw_pixel_data,
+    output wire raw_frame_done,
     output wire signed [15:0] audio_sample,
     output wire display_request,
     output wire [6:0] display_opcode,
@@ -71,7 +76,7 @@ module fes_spectrum_core #(
     wire media_write_ready, media_write_unit;
     fes_computer_mailbox_core #(
         .ENABLE_KEYBOARD(1), .ENABLE_PORTS(1), .ENABLE_AUDIO(1),
-        .ENABLE_SPECTRUM_TAPE(1), .ENABLE_SESSION_DISPLAY(1), .ENABLE_HPS_DDR_WINDOW(0),
+        .ENABLE_SPECTRUM_TAPE(1), .ENABLE_SESSION_DISPLAY(1), .ENABLE_HPS_DDR_WINDOW(CAPTURE_RAW),
         .ENABLE_SPECTRUM_DISK(DISK),
         .ENABLE_MEDIA_BACKPRESSURE(1), .MEDIA_AW(24),
         .UNIT0_MIN(`FES_COMPUTER_SPECTRUM_TAPE_MIN_BYTES),
@@ -186,15 +191,11 @@ module fes_spectrum_core #(
         .firmware_write_enable(firmware_write_enable)
     );
 
-    wire [7:0] red, green, blue;
-    wire machine_de, machine_hs, machine_vs;
-    spectrum_video video (
-        .clk_sys(clk_sys), .pixel_we(pixel_we), .pixel_row(pixel_row),
-        .pixel_chunk(pixel_chunk), .pixel_data(pixel_data), .frame_done(frame_done),
-        .pixel_clk(pixel_clk), .red(red), .green(green), .blue(blue),
-        .de(machine_de), .hsync(machine_hs), .vsync(machine_vs)
-    );
-    assign machine_video = {1'b1, machine_vs, machine_hs, machine_de, red, green, blue};
+    assign raw_pixel_we = pixel_we;
+    assign raw_pixel_row = pixel_row;
+    assign raw_pixel_chunk = pixel_chunk;
+    assign raw_pixel_data = pixel_data;
+    assign raw_frame_done = frame_done;
 
     spectrum_audio audio_mix (
         .clk(clk_sys), .reset(machine_reset), .tick(tick), .mute(turbo), .speaker(speaker), .mic(mic),
