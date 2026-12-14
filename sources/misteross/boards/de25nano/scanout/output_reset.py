@@ -48,10 +48,17 @@ def separate_scanout_reset(source):
 def split_release(params):
     from boards.de25nano.scanout import async_inputs as a
     requested = params.get('dreamcast_scanout_reset')
+    menu_split = params.get('menu_scanout_reset')
+    a.require(requested is None or menu_split is None, 'ambiguous split first-lock profile')
     if requested is not None:
         a.require(requested == SPLIT_RELEASE and a.dreamcast_parameters(params) and
                   params.get('dreamcast_aica') == 'fabric-arm-boot-board-sdram-v1',
                   'unknown Dreamcast split first-lock profile')
+        return True
+    if menu_split is not None:
+        a.require(menu_split == SPLIT_RELEASE and params.get('core_id') == 'fes.menu' and
+                  params.get('minimal_scanout') is True,
+                  'unknown MENU split first-lock profile')
         return True
     return a.native_upload_shell(params)
 
@@ -125,11 +132,11 @@ def review_reports(directory):
     return {'policy': POLICY, 'loads': sorted(LOADS), 'path_count': len(paths), 'paths': paths}
 
 
-def bindings(directory):
+def bindings(directory, *, retained_source_inputs=None):
     from boards.de25nano.scanout import async_inputs as a
     directory = Path(directory)
     a.require(selected(directory), 'output-reset policy not selected')
-    fit = a.bindings(directory)
+    fit = a.bindings(directory, retained_source_inputs=retained_source_inputs)
     params = json.loads((directory.parent / 'build-inputs.json').read_bytes())['parameters']
     board = directory / 'combined/hps/project/fes_mailbox/fes_de25_scanout_board.v'
     reference = (HERE / board.name).read_bytes()
@@ -158,16 +165,13 @@ def collect(directory, copied_project, output, quartus_sta):
     (output / 'receipt.json').write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
 
 
-def verify(directory, output, *, dreamcast_reset_rows=()):
+def verify(directory, output, *, dreamcast_reset_rows=(), retained_source_inputs=None):
     from boards.de25nano.scanout import async_inputs as a
     output = Path(output); receipt = json.loads((output / 'receipt.json').read_text())
-    a.require(receipt['bindings'] == bindings(directory), 'output-reset fitted binding changed')
-    command = receipt['command']
-    a.require(command == [command[0], '-t', str(HERE / 'output_reset.tcl'),
-                         str(output.parent / 'project-inputs/combined/hps/project'), str(output / 'reports')]
-              and set(receipt['tools_sha256']) == {command[0], str(HERE / 'output_reset.py'), str(HERE / 'output_reset.tcl')}
-              and all(a.sha(p) == digest for p, digest in receipt['tools_sha256'].items()),
-              'output-reset query/source binding changed')
+    a.require(receipt['bindings'] == bindings(directory, retained_source_inputs=retained_source_inputs),
+              'output-reset fitted binding changed')
+    a.verify_query_sources(receipt['command'], receipt['tools_sha256'], output, 'output_reset',
+                           retained_source_inputs)
     reports = output / 'reports'
     a.require(receipt['reports_sha256'] == {p.name: a.sha(p) for p in sorted(reports.iterdir())},
               'output-reset report binding changed')

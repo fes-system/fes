@@ -640,18 +640,18 @@ def pending_interfaces(steps: list[dict], interfaces: list[str], not_applicable:
 
 def grab(video: str, dest: Path) -> bool:
     for attempt in range(6):
-        cmd = ["timeout", "-k", "5", "25", "ffmpeg", "-loglevel", "error", "-y", "-f", "v4l2"]
+        cmd = ["timeout", "-k", "5", "25", "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "v4l2"]
         cmd += ["-input_format", "mjpeg"] if attempt % 2 else []
         cmd += ["-i", video, "-vf", "select=gte(n\\,15)", "-frames:v", "1", str(dest)]
-        if subprocess.run(cmd, capture_output=True).returncode == 0 and dest.exists() and dest.stat().st_size > 2000:
+        if subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True).returncode == 0 and dest.exists() and dest.stat().st_size > 2000:
             return True
         time.sleep(1.5)
     return False
 
 
 def rgb(path: Path) -> bytes:
-    return subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(path), "-f", "rawvideo",
-                           "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
+    return subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(path), "-f", "rawvideo",
+                           "-pix_fmt", "rgb24", "-"], stdin=subprocess.DEVNULL, capture_output=True).stdout
 
 
 def frame_delta(a: bytes, b: bytes) -> float | None:
@@ -720,15 +720,16 @@ def ocr(path: Path) -> str:
     texts = []
     for n, filt in enumerate(("format=gray", "format=gray,negate", "format=gray,scale=iw/2:-1:flags=area")):
         png = work / f"frame-{n}.png"
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(path), "-vf", filt, str(png)],
-                       capture_output=True)
+        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(path), "-vf", filt, str(png)],
+                       stdin=subprocess.DEVNULL, capture_output=True)
         texts.append(tesseract(png, 6))
     raw = rgb(path)
     width = 1920 if len(raw) >= 1920 * 1080 * 3 else 1280
     for top, bottom in text_rows(raw, width):
         png = work / f"row-{top:04d}.png"
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(path), "-vf",
-                        f"crop=iw:{bottom - top}:0:{top},format=gray", str(png)], capture_output=True)
+        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(path), "-vf",
+                        f"crop=iw:{bottom - top}:0:{top},format=gray", str(png)],
+                       stdin=subprocess.DEVNULL, capture_output=True)
         texts.append(tesseract(png, 7))
     return "\n".join(texts)
 

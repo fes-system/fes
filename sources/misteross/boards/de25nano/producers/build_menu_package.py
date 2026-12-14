@@ -41,7 +41,7 @@ from scripts.source_closure import imports as script_imports
 from scripts.compiler_read_audit import POLICY as SOURCE_POLICY
 from scripts import quartus_tools
 from scripts.quartus_tools import tree_digest
-from boards.de25nano.scanout import async_inputs
+from boards.de25nano.scanout import async_inputs, min_scanout_findings
 from boards.de25nano.scanout.build import TIMED_RESET_RELEASE, MANAGED_FABRIC, SHARED_FIFO_RESETS
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -63,6 +63,7 @@ REVIEW_INPUTS = ('boards/de25nano/scanout/async_inputs.py',
                  'boards/de25nano/scanout/output_reset.tcl',
                  'boards/de25nano/scanout/vendor_reference.py',
                  'boards/de25nano/scanout/machine_findings.py',
+                 'boards/de25nano/scanout/min_scanout_findings.py',
                  'boards/de25nano/scanout/bridge_reset.py',
                  'boards/de25nano/scanout/bridge_reset.tcl')
 DEVICE = 'A5EB013BB23BE4SCS'
@@ -248,7 +249,7 @@ def create_build_record(root, repository, revision, identities, execution, captu
         raise BuildError('DE25 MENU requires actual controlled Quartus execution inputs')
     root = Path(root).resolve()
     if captured is None:
-        captured = scanout(root).capture(revision)
+        captured = scanout(root).capture(revision, minimal_scanout=True)
     top = Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], cwd=root, text=True).strip())
     roots, closure = captured_source_closure(root, SOURCE_ROOTS, captured, RECIPE, REVIEW_INPUTS)
     fields = {'format': 2, 'toolchain': 'quartus', 'repository': repository, 'revision': revision,
@@ -265,7 +266,9 @@ def create_build_record(root, repository, revision, identities, execution, captu
             'hdmi_output_reset_review_policy': async_inputs.output_reset.POLICY,
             'reset_release_timing': TIMED_RESET_RELEASE,
             'fabric_initiator_policy': MANAGED_FABRIC,
-            'fifo_reset_sharing': SHARED_FIFO_RESETS,
+            'minimal_scanout': True,
+            'minimal_scanout_cdc_review_policy': min_scanout_findings.POLICY,
+            'menu_scanout_reset': async_inputs.output_reset.SPLIT_RELEASE,
             'pixel_clock_hz': 74250000, 'system_clock_hz': 100000000,
             'execution_sha256': execution_digest(execution)}}
     if execution.get("selection_only"):
@@ -296,7 +299,29 @@ def timing_evidence(directory, *, async_review=None, audio_review=None, revision
         raise BuildError('unknown DE25 timing revision')
     if revision != 'golden_top' and (async_review is not None or audio_review is not None):
         raise BuildError('standard PR revisions cannot inherit internal16K timing reviews')
-    reports = Path(directory) / 'combined/hps/project/output_files'
+    directory = Path(directory)
+    reports = directory / 'combined/hps/project/output_files'
+    # The record selects policy, but it does not get to hide staged or fitted
+    # Dreamcast audio. Look for its exclusive physical clock/hierarchy and
+    # staged sources independently. Stock and other machine HDMI audio use
+    # separate clock names and never stage these Dreamcast files.
+    from boards.de25nano.dreamcast import audio as aica, audio_signoff, signoff
+    record_path = directory.parent / 'build-inputs.json'
+    record = json.loads(record_path.read_text()) if record_path.is_file() else {}
+    parameters = record.get('parameters', {})
+    audio_record = {'dreamcast_audio', 'dreamcast_aica_wet_dsp'} & parameters.keys()
+    if audio_record and record_path.is_symlink():
+        raise BuildError('DE25 Dreamcast stereo requires its canonical audio build record')
+    dreamcast_audio = bool(audio_record) and signoff.record_audio(record)
+    if dreamcast_audio and (revision != 'golden_top' or audio_review is not None):
+        raise BuildError('DE25 Dreamcast stereo requires its native fitted audio sidecar')
+    project = reports.parent
+    audio_sources = ('dreamcast/' + aica.CDC_CONSTRAINTS, 'dreamcast/' + aica.MODULE + '.sv')
+    qsf = project / 'golden_top.qsf'
+    staged_audio = (any((project / name).exists() or (project / name).is_symlink() for name in audio_sources) or
+                    (qsf.is_file() and any(name in qsf.read_text() for name in audio_sources)))
+    if staged_audio and not dreamcast_audio:
+        raise BuildError('DE25 Dreamcast stereo requires its canonical audio build record')
     drc = (reports / (revision + '.tq.drc.signoff.rpt')).read_text()
     declared = set(re.findall(r'Design Assistant \(Signoff\) Results - (\d+) of (\d+) Rules Failed', drc))
     if len(declared) != 1:
@@ -354,9 +379,14 @@ def timing_evidence(directory, *, async_review=None, audio_review=None, revision
         passing = all(Decimal(v).is_finite() and Decimal(v) >= 0 for r in checks for v in r[2:4])
     except InvalidOperation as error:
         raise BuildError('invalid DE25 timing number') from error
+    fitted_audio = any(clock in {audio_signoff.BCLK, audio_signoff.BOUT} or
+                       clock.startswith(audio_signoff.BASE + '|') for _, clock in standard)
+    if fitted_audio and not dreamcast_audio:
+        raise BuildError('DE25 Dreamcast stereo requires its canonical audio build record')
     reviewed = []
     proof = None
     audio_proof = None
+    dreamcast_audio_proof = None
     if audio_review is not None:
         if async_review is None:
             raise BuildError('DE25 audio-clock reference requires the existing input/vendor review')
@@ -367,8 +397,16 @@ def timing_evidence(directory, *, async_review=None, audio_review=None, revision
         if async_inputs.managed_dreamcast(directory):
             from boards.de25nano.dreamcast import signoff
             dreamcast = signoff.verify(directory, async_review)
+        if dreamcast_audio:
+            dreamcast_audio_proof = (dreamcast or {}).get('aica_audio_timing')
+            if not dreamcast_audio_proof or dreamcast_audio_proof.get('policy') != audio_signoff.POLICY:
+                raise BuildError('DE25 Dreamcast stereo requires its native fitted audio sidecar')
+            if not {('Setup', audio_signoff.BOUT), ('Hold', audio_signoff.BOUT)} <= standard:
+                raise BuildError('missing numerical Dreamcast HDMI audio-clock timing')
+        retained_sources = record['source_inputs'] if dreamcast and signoff.mvc_record(record) else None
         proof = async_inputs.verify(directory, async_review,
-                                    dreamcast_reset_rows=dreamcast['reset_rows'] if dreamcast else ())
+                                    dreamcast_reset_rows=dreamcast['reset_rows'] if dreamcast else (),
+                                    retained_source_inputs=retained_sources)
         if dreamcast:
             if 'output_reset_review' not in proof:
                 raise BuildError('DE25 Dreamcast review requires the standard HDMI reset review')
@@ -396,23 +434,34 @@ def timing_evidence(directory, *, async_review=None, audio_review=None, revision
                 raise BuildError('DE25 reviewed input finding count/waivers changed')
             reviewed.append({'id': 'TMC-20011', 'violations': 2,
                              'ports': async_inputs.input_findings(drc)})
+        if dreamcast_audio:
+            reference = proof.get('vendor_hdmi_reference', {})
+            if reference.get('transmitter_audio', {}).get('policy') != aica.POLICY or 'video_output_timing' not in proof:
+                raise BuildError('DE25 Dreamcast stereo requires the fitted HDMI video and stereo transmitter reviews')
         if 'vendor_hdmi_reference' in proof:
             timed_video = 'video_output_timing' in proof
             if timed_video and not {('Setup', 'HDMI_TX_CLK'), ('Hold', 'HDMI_TX_CLK')} <= standard:
                 raise BuildError('missing numerical HDMI output-clock timing')
             outputs = next(r for r in rows if r[0] == 'TMC-20012')
-            if int(outputs[2]):
-                count = (32 if audio_proof is not None else 30) - (27 if timed_video else 0)
+            if int(outputs[2]) or dreamcast_audio:
+                # Other profiles retain their original allowances. The
+                # verified dry AICA profile adds only the forwarded HDMI_SCLK.
+                count = (32 if audio_proof is not None else 31 if dreamcast_audio else 30) - (27 if timed_video else 0)
                 if outputs[2:] != (str(count), '0'):
                     raise BuildError('DE25 vendor HDMI output finding count/waivers changed')
-                reviewed.append({'id': 'TMC-20012', 'violations': count,
-                    'ports': audio_reference.output_findings(drc, timed_video=timed_video) if audio_proof is not None else
-                             async_inputs.vendor_reference.output_findings(drc, timed_video=timed_video),
-                    'basis': audio_proof['policy'] if audio_proof is not None else
-                             async_inputs.vendor_reference.POLICY})
+                if audio_proof is not None:
+                    ports = audio_reference.output_findings(drc, timed_video=timed_video)
+                    basis = audio_proof['policy']
+                else:
+                    ports = async_inputs.vendor_reference.output_findings(drc, timed_video=timed_video,
+                                                                         dreamcast_stereo=dreamcast_audio)
+                    basis = (dreamcast_audio_proof['policy'] if dreamcast_audio else async_inputs.vendor_reference.POLICY)
+                reviewed.append({'id': 'TMC-20012', 'violations': count, 'ports': ports, 'basis': basis})
     from boards.de25nano.scanout import machine_findings
     if machine_findings.selected(directory):
         reviewed.extend(machine_findings.findings(directory, drc))
+    if revision == 'golden_top' and min_scanout_findings.selected(directory):
+        reviewed.extend(min_scanout_findings.findings(directory, drc))
     unreviewed = unreviewed_rules(reviewed, rows)
     return {'signoff_rules': total, 'failed_rules': failed,
         'unreviewed_failed_rules': unreviewed, 'reviewed_findings': reviewed,
@@ -423,7 +472,8 @@ def timing_evidence(directory, *, async_review=None, audio_review=None, revision
             **({'tns_ns': n} if t not in ('Max Skew', 'Net Delay') else {}),
             **({'corner': k} if k != 'not-reported' else {})} for t, c, s, n, k in checks],
         'all_reported_timing_pass': passing,
-        'package_timing_admission': passing and unreviewed == 0 and all(int(r[3]) == 0 for r in rows),
+        'package_timing_admission': (passing and unreviewed == 0 and all(int(r[3]) == 0 for r in rows) and
+                                     (not dreamcast_audio or dreamcast_audio_proof is not None)),
         'reports_sha256': {name: sha(reports / name) for name in
                           (revision + '.sta.summary', revision + '.tq.drc.signoff.rpt')}}
 
@@ -466,7 +516,7 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         raise BuildError('package build output must remain inside its declared source module')
     repository, revision = _require_clean_source(root, pinned_inputs=(RECIPE, ABI))
     builder = scanout(root)
-    captured = builder.capture(revision)
+    captured = builder.capture(revision, minimal_scanout=True)
     paths, identities = authenticate_tools(builder, quartus_root)
     with tempfile.TemporaryDirectory(prefix='fes-de25-menu-home-') as home:
         env = execution_environment(Path(home), paths, license_file=license_file)
@@ -485,7 +535,14 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         print('DE25 MENU build: ' + str(output), flush=True)
         with controlled_environment(env):
             selected, combined, hps, display = builder.prepare(vendor_archive, output / 'signoff', revision,
-                hps_first=True, linux_dma=True, package_build_id=selected_id)
+                hps_first=True, linux_dma=True, package_build_id=selected_id, minimal_scanout=True)
+            board = selected / 'combined/hps/project/fes_mailbox/fes_de25_scanout_board.v'
+            board.write_text(async_inputs.output_reset.separate_scanout_reset(board.read_text()))
+            receipt_path = selected / 'combined/hps/inputs.json'
+            receipt = json.loads(receipt_path.read_text())
+            receipt['scanout']['source_sha256'][board.name] = hps.digest(board)
+            receipt['scanout']['split_first_lock'] = True
+            receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
             version = identities['quartus'].split(' sha256:')[0]
             builder.generate(selected, combined, hps, display, paths['quartus'], version)
             builder.compile_project(selected, hps, display, paths['quartus'])
@@ -499,7 +556,8 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         if (_require_clean_source(root, pinned_inputs=(RECIPE, ABI)) != (repository, revision) or
                 authenticate_tools(builder, quartus_root) != (paths, identities) or
                 execution_inputs(paths, env) != execution or
-                create_build_record(root, repository, revision, identities, execution, builder.capture(revision)) != record):
+                create_build_record(root, repository, revision, identities, execution,
+                                    builder.capture(revision, minimal_scanout=True)) != record):
             raise BuildError('DE25 MENU source/tool/execution inputs changed during build')
         # The generic exporter requires the payload under its declared module.
         payload = output / 'core.rbf'

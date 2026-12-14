@@ -34,6 +34,7 @@ module pcp5_system_exec (
     // mem_fetch_hold marks a request whose owner still decodes from the
     // fetched head. speculative marks a fetch PC ahead of the committed one.
     output logic mem_valid, mem_write, mem_write_intent, mem_lock, mem_user, mem_fetch_hold, speculative,
+    output wire mem_probe,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
     output logic [6:0] mem_span,
@@ -79,6 +80,10 @@ module pcp5_system_exec (
     logic [31:0] ds_limit, bounded_offset;
     logic [6:0] bounded_size;
     logic bounded_x87, fp_mem_ss, fp_mem_valid, flat_discard;
+    logic scalar_x87_active, scalar_x87_limit_fault;
+    pcp5_fp_format_pkg::scalar_x87_t scalar_x87;
+    logic [31:0] scalar_x87_base;
+    logic [6:0] scalar_x87_span;
     logic handoff, handoff_next, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy, wide_operand_active, flat_fp_unavailable;
     logic fp_error_pending, flat_fp_error_wait;
     logic [1:0] boot_reason, flat_reason, flat_retire;
@@ -212,7 +217,8 @@ module pcp5_system_exec (
     wire [32:0] fp_mem_last = {1'b0,bounded_offset} + {26'd0,fp_last_byte};
     wire bounded_operand_fault = flat_active && bounded_x87 && fp_mem_valid &&
                                  fp_mem_last>{1'b0,ds_limit};
-    assign mem_span = flat_active ? flat_span : boot_span;
+    wire use_fp_port = flat_active || scalar_x87_active;
+    assign mem_span = use_fp_port ? flat_span : boot_span;
     logic boot_shadow, flat_shadow, flat_stopped;
     // Keep decode and address generation in U/V. A system instruction the
     // scalar sequencer implements may reclaim the shared register file after
@@ -229,7 +235,9 @@ module pcp5_system_exec (
                                 ((opcode[7:6]==0 && opcode[2:1]==0 && opcode[5:3]!=7) ||
                                  ((opcode inside {8'h80,8'h81,8'h83}) && second_opcode_byte[5:3]!=7) ||
                                  (opcode[7:1]==7'h7f && second_opcode_byte[5:4]==0));
-    wire memory_stack_head = !operand_prefix && opcode==8'hff && memory_mode && second_opcode_byte[5:3]==6;
+    wire memory_stack_head = !operand_prefix && memory_mode &&
+                            ((opcode==8'hff && second_opcode_byte[5:3]==6) ||
+                             (opcode==8'h8f && second_opcode_byte[5:3]==0));
     wire near_transfer_head = opcode==8'hff && (second_opcode_byte[5:3] inside {3'd2,3'd4});
     wire far_transfer_head = opcode==8'hff && memory_mode &&
                              (second_opcode_byte[5:3] inside {3'd3,3'd5});
@@ -242,11 +250,11 @@ module pcp5_system_exec (
     wire double_shift_head = fast_raw_count>opcode_count+1'b1 && opcode==8'h0f && third_opcode_byte[7:6]==3 &&
                              (second_opcode_byte inside {8'ha4,8'ha5,8'hac,8'had});
     wire shift_head = (opcode[7:1]==7'h60 || opcode[7:2]==6'h34) &&
-                      (second_opcode_byte[5:3] inside {3'd4,3'd5,3'd7});
+                      ((second_opcode_byte[5:3] inside {3'd4,3'd5,3'd7}) ||
+                       (!memory_mode && (second_opcode_byte[5:4]==2'b00 ||
+                        (opcode[7:1]==7'h68 && second_opcode_byte[5:4]==2'b01))));
     wire bit_test_head = fast_raw_count>opcode_count+1'b1 && opcode==8'h0f &&
-                         (second_opcode_byte==8'hab ||
-                          (third_opcode_byte[7:6]==3 && ((second_opcode_byte & 8'he7)==8'ha3 ||
-                           (second_opcode_byte==8'hba && third_opcode_byte[5]))));
+                         ((second_opcode_byte & 8'he7)==8'ha3 || (second_opcode_byte==8'hba && third_opcode_byte[5]));
     wire scalar_prefix_head = opcode inside {8'h26,8'h2e,8'h36,8'h3e,8'h64,8'h65,8'h67,8'hf0};
     function automatic logic is_buffer_string_opcode(input logic [7:0] op);
         return op[7:1] inside {7'h52,7'h53,7'h55,7'h57};
@@ -257,17 +265,19 @@ module pcp5_system_exec (
                                  (!operand_prefix && second_opcode_byte==8'h66 &&
                                   fast_raw_count>=3 && is_buffer_string_opcode(front_bytes[23:16])));
     wire system_head = (fast_raw_count >= opcode_count &&
-                        (string_head || segment_stack_head || immediate_multiply_head || scalar_prefix_head ||
+                        (string_head || opcode[7:1]==7'h56 || segment_stack_head || immediate_multiply_head || scalar_prefix_head ||
+                         (opcode[7:3]==5'b10010 && opcode[2:0]!=0) ||
                          (opcode[7:2] inside {6'h39,6'h3b}) ||
-                         (opcode inside {8'h60,8'h61,8'h8c,8'h8e,8'h9a,8'h9c,8'h9d,8'hca,8'hcb,8'hcd,8'hcf,
-                                         8'hea,8'hfa,8'hfb}))) ||
+                         (opcode inside {8'h60,8'h61,8'h8c,8'h8e,8'h9a,8'h9c,8'h9d,8'hc8,8'hca,8'hcb,8'hcd,8'hcf,
+                                         8'hd5,8'hd7,8'hea,8'hf5,8'hf8,8'hf9,8'hfa,8'hfb}))) ||
                        (fast_raw_count > opcode_count && (word_memory_alu_head || memory_stack_head ||
+                        opcode[7:1]==7'h43 || opcode[7:2]==6'h38 ||
                         near_transfer_head || far_transfer_head ||
                         divide_head || modrm_multiply_head || shift_head || double_shift_head || bit_test_head ||
                         repeated_string_head ||
                         (opcode == 8'h0f &&
-                         (second_opcode_byte inside {8'h00,8'h01,8'h06,8'h20,8'h21,8'h22,8'h23,
-                                                     8'ha0,8'ha1,8'ha8,8'ha9}))));
+                         (second_opcode_byte[7:4]==4'h9 || second_opcode_byte inside {8'h00,8'h01,8'h06,8'h20,8'h21,8'h22,8'h23,
+                                                     8'ha0,8'ha1,8'ha8,8'ha9,8'hbc,8'hbd}))));
     logic stopped_system_head;
     always_ff @(posedge clk) begin
         if (reset || !flat_active) stopped_system_head <= 0;
@@ -408,13 +418,13 @@ module pcp5_system_exec (
     assign eip = flat_active ? flat_fetch : boot_ip;
     assign commit_eip = flat_active ? flat_commit : boot_ip;
     assign fetch_base = cs_base;
-    assign mem_valid = flat_active ? flat_mem && !bounded_operand_fault : boot_mem;
+    assign mem_valid = use_fp_port ? flat_mem && !bounded_operand_fault && !scalar_x87_limit_fault : boot_mem;
     assign mem_fetch_hold = mem_valid && (!flat_active || fp_owner);
-    assign mem_write = flat_active ? flat_store : boot_store;
+    assign mem_write = use_fp_port ? flat_store : boot_store;
     logic flat_write_intent;
     assign mem_write_intent = flat_active ? flat_write_intent : boot_write_intent;
     assign mem_user = flat_active ? cs[1:0]==3 : boot_mem_user;
-    assign mem_addr = flat_active ? ds_base + flat_addr : boot_addr;
+    assign mem_addr = use_fp_port ? (scalar_x87_active ? scalar_x87_base : ds_base) + flat_addr : boot_addr;
     logic flat_announce;
     logic [31:0] flat_announce_addr;
     assign mem_announce = flat_active && flat_announce;
@@ -422,8 +432,8 @@ module pcp5_system_exec (
     logic flat_announce_pair;
     assign mem_announce_pair = flat_announce_pair && ds_base[3:0] == 0;
     assign mem_announce_addr = ds_base + flat_announce_addr;
-    assign mem_wdata = flat_active ? flat_wdata : boot_wdata;
-    assign mem_be = flat_active ? flat_be : boot_be;
+    assign mem_wdata = use_fp_port ? flat_wdata : boot_wdata;
+    assign mem_be = use_fp_port ? flat_be : boot_be;
     wire unhandled_fp_exception = (flat_fp_unavailable || flat_fp_error_wait) && !protected_irq_enable;
     wire pending_fp_exception = flat_fp_error_wait && protected_irq_enable;
     assign stopped = flat_active ?
@@ -536,7 +546,10 @@ module pcp5_system_exec (
         .fault_code(flat_fault_pending ? flat_fault_code : bounded_code_fault ? 4'd0 : fault_code),
         .scalar_owner(!flat_active),.raw_data_a(operand_a),.raw_data_b(operand_b),.eflags,.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
-        .mem_valid(boot_mem),.mem_write(boot_store),.mem_write_intent(boot_write_intent),.mem_lock,
+        .scalar_x87_active,.scalar_x87,.scalar_x87_base,.scalar_x87_span,.scalar_x87_limit_fault,
+        .scalar_x87_done(flat_retire!=0),.scalar_x87_stopped(flat_stop),
+        .scalar_x87_unavailable(flat_fp_unavailable),.scalar_x87_error(flat_fp_error_wait),.scalar_x87_memory(fp_mem_valid),
+        .mem_valid(boot_mem),.mem_write(boot_store),.mem_write_intent(boot_write_intent),.mem_lock,.mem_probe,
         .mem_user(boot_mem_user),.mem_be(boot_be),.mem_span(boot_span),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
         .mem_ready(mem_late_ready),.mem_fault,.mem_rdata(mem_late_rdata),.io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
         .stopped(boot_stop),.boundary(boot_boundary),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.handoff_next,.flat_pc(handoff_pc),
@@ -554,6 +567,7 @@ module pcp5_system_exec (
         .scalar_active(!flat_active),.scalar_read_a(read_a),.scalar_read_b(read_b),
         .scalar_a(operand_a),.scalar_b(operand_b),.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
+        .scalar_x87_active,.scalar_x87,.scalar_x87_span,
         .redirect_valid(resume && !flat_active),.redirect_pc(handoff_pc),.insn_bytes(front_bytes),
         .registered_u_length(front_u_length),.packet_start(flat_start),.packet_finish(flat_finish),
         .packet_pair(flat_pair),.packet_fp(flat_fp),.packet_fp_length(flat_fp_length),

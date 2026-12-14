@@ -156,6 +156,7 @@ class DE25MenuPackageTests(unittest.TestCase):
         fields = json.loads(record)
         fields['parameters'].pop('hdmi_video_timing_policy')
         fields['parameters'].pop('hdmi_output_reset_review_policy')
+        fields['parameters'].pop('minimal_scanout_cdc_review_policy')
         record = producer.encode_build_record(producer.with_identities(fields))
         (self.root.parent / 'build-inputs.json').write_bytes(record)
         hps = self.root / 'combined/hps'
@@ -351,6 +352,128 @@ class DE25MenuPackageTests(unittest.TestCase):
             self.assertFalse(producer.timing_evidence(self.root, async_review='unit-input',
                 audio_review='unit-audio')['package_timing_admission'])
 
+    def test_missing_renamed_or_silent_record_cannot_hide_dreamcast_audio(self):
+        from boards.de25nano.dreamcast import audio, audio_signoff, signoff
+        raw = self.passing_signoff()
+        base = self.fixture['golden_top.sta.summary']
+        def timing(clock):
+            return ''.join(f"\nType  : {kind} '{clock}'\nSlack : 0.125\nTNS   : 0.000\nCorner: Test Model\n"
+                           for kind in ('Setup', 'Hold'))
+        record = self.root.parent / 'build-inputs.json'
+        qsf = self.reports.parent / 'golden_top.qsf'
+        cdc = self.reports.parent / 'dreamcast' / audio.CDC_CONSTRAINTS
+        cdc.parent.mkdir()
+        audio_assignment = f'set_global_assignment -name SDC_FILE dreamcast/{audio.CDC_CONSTRAINTS}\n'
+        states = ('absent', 'renamed', 'silent')
+        for state in states:
+            record.unlink(missing_ok=True)
+            if state == 'renamed':
+                record.with_suffix('.renamed').write_text('{}')
+            elif state == 'silent':
+                record.write_text(json.dumps({'recipe': signoff.RECIPE, 'parameters': {'core_id': 'fes.dreamcast'}}))
+            for marker in ('both', 'staged QSF only', 'staged file only', 'fitted clock only'):
+                with self.subTest(state=state, marker=marker):
+                    qsf.unlink(missing_ok=True)
+                    cdc.unlink(missing_ok=True)
+                    if marker in ('both', 'staged QSF only'):
+                        qsf.write_text(audio_assignment)
+                    if marker == 'staged file only':
+                        cdc.write_text('audio constraints')
+                    extra = timing(audio_signoff.BOUT) if marker in ('both', 'fitted clock only') else ''
+                    self.write_reports(signoff=raw, summary=base + extra)
+                    with self.assertRaisesRegex(producer.BuildError, 'canonical audio build record'):
+                        producer.timing_evidence(self.root)
+        qsf.unlink(missing_ok=True)
+        cdc.unlink(missing_ok=True)
+        # Stock/reference audio clocks and generic HDMI pins are not the
+        # Dreamcast source/hierarchy witnesses.
+        qsf.write_text('set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to HDMI_SCLK\n')
+        for clock in ('fes_audio_inst|audio_clock|iopll_0_outclk0', 'hdmi_audio_bclk_output'):
+            self.write_reports(signoff=raw, summary=base + timing(clock))
+            self.assertTrue(producer.timing_evidence(self.root)['package_timing_admission'])
+
+    def test_dreamcast_dry_audio_needs_exact_native_proof_and_only_sclk(self):
+        from boards.de25nano.dreamcast import audio, audio_signoff, signoff
+        raw = self.passing_signoff()
+        selected = {'core_id': 'fes.dreamcast', 'programming_profile': 'de25-linux-dreamcast-v1',
+                    'hps_initialization': 'HPS FIRST', 'firmware_transport': 'de25-hps-boot-v1',
+                    'gdrom_transport': 'de25-hps-readonly-v1', 'dreamcast_video': 'bank-b-rgb565-rgb888-xrgb8888-720p-v3',
+                    'dreamcast_aica': 'fabric-arm-boot-board-sdram-v1', 'dreamcast_audio': audio.POLICY}
+        record = self.root.parent / 'build-inputs.json'
+        record.write_text(json.dumps({'recipe': signoff.RECIPE, 'parameters': selected}))
+        clocks = ''.join(f"\nType  : {kind} '{clock}'\nSlack : 0.125\nTNS   : 0.000\nCorner: Slow test Model\n"
+                         for kind in ('Setup', 'Hold') for clock in ('HDMI_TX_CLK', audio_signoff.BOUT))
+        summary = self.fixture['golden_top.sta.summary'] + clocks
+        self.write_reports(signoff=raw, summary=summary)
+        self.assertFalse(producer.timing_evidence(self.root)['package_timing_admission'])
+        with self.assertRaisesRegex(producer.BuildError, 'native fitted audio sidecar'):
+            producer.timing_evidence(self.root, async_review='review', audio_review='stock-audio')
+        with self.assertRaisesRegex(producer.BuildError, 'native fitted audio sidecar'):
+            producer.timing_evidence(self.root, revision='base')
+
+        names = ('LED[7]', 'HDMI_I2C_SCL', 'HDMI_I2C_SDA', 'HDMI_SCLK')
+        details = {'TMC-20012': (4, '; Port ; Reason ; Waived ;\n' + ''.join(
+            f'; {name} ; No output delay was set on the output port. ; ;\n' for name in names)),
+                   'RDC-50003': (3, '')}
+        sections = re.split(r'(?m)^Status:', raw)
+        for i, section in enumerate(sections[1:], 1):
+            for name, (count, body) in details.items():
+                if f'; {name} - ' in section:
+                    header = re.search(rf'(?m)^; {name} - [^;]+;', section)[0]
+                    severity = 'High' if name == 'TMC-20012' else 'Medium'
+                    sections[i] = f' FAIL\nSeverity: {severity}\nNumber of violations: {count}\n{header}\n{body}\n'
+        drc = 'Status:'.join(sections).replace('0 of 85 Rules Failed', '2 of 85 Rules Failed')
+        for name, (count, _) in details.items():
+            drc = re.sub(rf'(?m)^(; {name} - [^;]+; (?:High|Medium)\s*;)\s*0\s*;',
+                         lambda match: match[1] + f' {count} ;', drc)
+        self.write_reports(signoff=drc, summary=summary)
+        dreamcast = {'reset_rows': ['existing reset proof'], 'findings': [], 'policy': signoff.POLICY,
+                     'aica_audio_timing': {'policy': audio_signoff.POLICY}}
+        shared = {'vendor_hdmi_reference': {'transmitter_audio': {'policy': audio.POLICY}},
+                  'video_output_timing': {}, 'output_reset_review': {'finding': {}}}
+        with mock.patch.object(signoff, 'verify', return_value=dreamcast), \
+                mock.patch.object(producer.async_inputs, 'verify', return_value=shared):
+            evidence = producer.timing_evidence(self.root, async_review='review')
+            self.assertTrue(evidence['package_timing_admission'])
+            findings = {f['id']: f for f in evidence['reviewed_findings']}
+            self.assertEqual(findings['TMC-20012']['ports'], sorted(names))
+            self.assertEqual(findings['RDC-50003']['violations'], 3)
+            for replacement in ('HDMI_MCLK', 'HDMI_I2S', 'HDMI_LRCLK', 'LED[7]'):
+                self.write_reports(signoff=drc.replace('HDMI_SCLK', replacement), summary=summary)
+                with self.assertRaisesRegex(producer.BuildError, 'vendor-reference output findings'):
+                    producer.timing_evidence(self.root, async_review='review')
+            self.write_reports(signoff=drc.replace('HDMI_SCLK ; No output delay was set on the output port. ; ;',
+                                                   'HDMI_SCLK ; No output delay was set on the output port. ; yes ;'), summary=summary)
+            with self.assertRaises(producer.BuildError):
+                producer.timing_evidence(self.root, async_review='review')
+            for broken in (
+                ' ; HDMI_I2S ; No output delay was set on the output port. ; extra ; extra ; ;\n',
+                '; HDMI_I2S ; No output delay was set on the output port. ;\n',
+                '; HDMI_I2S ; No output delay was set on the output port. ; extra\n',
+                '; Port ; Reason ; Waived ;\n',
+            ):
+                self.write_reports(signoff=drc.replace(details['TMC-20012'][1], details['TMC-20012'][1] + broken),
+                                   summary=summary)
+                with self.assertRaisesRegex(producer.BuildError, 'malformed Dreamcast output finding'):
+                    producer.timing_evidence(self.root, async_review='review')
+            self.write_reports(signoff=drc, summary=summary.replace('Slack : 0.125', 'Slack : -0.125'))
+            self.assertFalse(producer.timing_evidence(self.root, async_review='review')['package_timing_admission'])
+            self.write_reports(signoff=drc, summary=summary.replace(f"'{audio_signoff.BOUT}'", "'other_clock'"))
+            with self.assertRaisesRegex(producer.BuildError, 'numerical Dreamcast HDMI audio-clock'):
+                producer.timing_evidence(self.root, async_review='review')
+            self.write_reports(signoff=drc, summary=summary)
+            vendor = shared.pop('vendor_hdmi_reference')
+            with self.assertRaisesRegex(producer.BuildError, 'stereo transmitter reviews'):
+                producer.timing_evidence(self.root, async_review='review')
+            shared['vendor_hdmi_reference'] = vendor
+            dreamcast.pop('aica_audio_timing')
+            with self.assertRaisesRegex(producer.BuildError, 'native fitted audio sidecar'):
+                producer.timing_evidence(self.root, async_review='review')
+        selected['dreamcast_aica_wet_dsp'] = 'experimental-g2-wet-v1'
+        record.write_text(json.dumps({'recipe': signoff.RECIPE, 'parameters': selected}))
+        with self.assertRaisesRegex(producer.BuildError, 'wet DSP cannot be packaged'):
+            producer.timing_evidence(self.root)
+
     def prepare_repository(self):
         paths = {producer.RECIPE: b'# actual recipe\n', producer.ABI: b'actual ABI',
                  'boards/de25nano/producers/__init__.py': b'',
@@ -387,8 +510,13 @@ class DE25MenuPackageTests(unittest.TestCase):
                          producer.TIMED_RESET_RELEASE)
         self.assertEqual(json.loads(original)['parameters']['fabric_initiator_policy'],
                          producer.MANAGED_FABRIC)
-        self.assertEqual(json.loads(original)['parameters']['fifo_reset_sharing'],
-                         producer.SHARED_FIFO_RESETS)
+        params = json.loads(original)['parameters']
+        self.assertNotIn('fifo_reset_sharing', params)
+        self.assertTrue(params['minimal_scanout'])
+        self.assertEqual(params['minimal_scanout_cdc_review_policy'],
+                         producer.min_scanout_findings.POLICY)
+        self.assertEqual(params['menu_scanout_reset'],
+                         producer.async_inputs.output_reset.SPLIT_RELEASE)
         self.assertEqual(verify_record_source_at_revision(self.root, original)['source_inputs'], json.loads(original)['source_inputs'])
         self.assertEqual(build_identity(original), build_identity(record(selected='b' * 40)))
         changed = dict(identities, quartus='different actual compiler')
@@ -403,7 +531,13 @@ class DE25MenuPackageTests(unittest.TestCase):
         revision, captured, identities, execution = self.prepare_repository()
         expected = producer.create_build_record(self.root, 'https://github.com/fes-system/fes',
             revision, identities, execution, captured)
-        builder = SimpleNamespace(capture=lambda selected: captured if selected == revision else None)
+        capture_calls = []
+
+        def fake_capture(selected, *, minimal_scanout=False):
+            capture_calls.append(minimal_scanout)
+            return captured if selected == revision else None
+
+        builder = SimpleNamespace(capture=fake_capture)
         paths = {name: self.root / name for name in identities}
         with patch.object(producer, 'scanout', return_value=builder), \
                 patch.object(producer, 'authenticate_tools', return_value=(paths, identities)) as authenticate, \
@@ -411,6 +545,7 @@ class DE25MenuPackageTests(unittest.TestCase):
             actual = producer.create_build_record(self.root, 'https://github.com/fes-system/fes', revision,
                 identities, execution=execution, identity_version=2)
             self.assertEqual(actual, expected)
+            self.assertEqual(capture_calls, [True])
             tools = producer._authenticate_tools(self.root, cache_root=self.root / 'unrelated-oss-cache')
             authenticate.assert_called_once_with(builder, '/explicit-pro')
             self.assertEqual({name: tool.path for name, tool in tools.items()}, paths)

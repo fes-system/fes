@@ -128,6 +128,13 @@ start-up exercise. `make sim-fes-pc386-scroll` assembles and runs SCROLLT.COM
 against the FreeDOS BIOS on the Bochs oracle CPU. See the
 [core README](cores/fes-pc386/README.md).
 
+The DE25 486SX, 486DX and Pentium host simulators also accept
+`--fes-bios probe` or `--fes-bios boot` for the experimental
+[FES AT and Super VGA BIOS](cores/fes-pc386/firmware/fes_at/README.md).
+The 64 KiB system and 32 KiB VGA/VESA ROMs build with NASM and Python 3.
+The pc386 `vga`, `vbe` and `wfw` machine suites select the pair with
+`--fes-bios` on the 486 with DISPI.
+
 ## What builds now
 
 Run the commands below from `sources/misteross/`. Preparing one registered

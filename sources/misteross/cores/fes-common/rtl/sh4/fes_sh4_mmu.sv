@@ -54,7 +54,12 @@ module fes_sh4_mmu (
     localparam logic [3:0] MISS = 4'd5, MULTIPLE = 4'd6, PROTECTION = 4'd7, INITIAL_WRITE = 4'd8;
 
     state_t state;
+`ifdef FES_DE25_MMU_CAM_M20K
+    logic [31:0] wave_match;
+    logic first_half, first_half_q, read_half, lookup_half, read_keys;
+`else
     utlb_key_t utlb_key [0:63];
+`endif
     (* ramstyle = "M20K" *) logic [29:0] utlb_key_address_ram [0:63];
     (* ramstyle = "M20K" *) logic [2:0] utlb_key_flags_ram [0:63];
     (* ramstyle = "M20K" *) utlb_data_t utlb_data [0:63];
@@ -198,18 +203,34 @@ module fes_sh4_mmu (
         // The write masks alone carry the late CPU qualification. IDLE is
         // sufficient to choose the LDTLB data source for a live write.
         queued_utlb_index <= ready ? urc : uindex;
+`ifdef FES_DE25_MMU_CAM_M20K
+        // Indexed writes have already read the raw key in SELECT,
+        // including for an invalid entry. Preserve the untouched fields so
+        // the comparison copy can use one full-word write instead of bytes.
+        queued_key_address <= ready ? {pteh_vpn, asid} :
+                              data_array ? {selected_key.vpn, selected_key.asid} :
+                                           {array_wdata[31:10], array_wdata[7:0]};
+        queued_key_flags <= ready ? {ptel[7], ptel[4], ptel[1]} :
+                            data_array ? {array_wdata[7], array_wdata[4], array_wdata[1]} :
+                                         {selected_key.size, selected_key.shared_page};
+`else
         queued_key_address <= ready ? {pteh_vpn, asid} : {array_wdata[31:10], array_wdata[7:0]};
         queued_key_flags <= ready ? {ptel[7], ptel[4], ptel[1]} : {array_wdata[7], array_wdata[4], array_wdata[1]};
+`endif
         queued_data <= ready ? {ptel[28:10], ptel[6:5], ptel[3], ptel[0]} :
                                {array_wdata[28:10], array_wdata[6:5], array_wdata[3], array_wdata[0]};
         queued_attributes <= ready ? ptea : array_wdata[3:0];
 
         if (queued_address_write) begin
+`ifndef FES_DE25_MMU_CAM_M20K
             {utlb_key[queued_utlb_index].vpn, utlb_key[queued_utlb_index].asid} <= queued_key_address;
+`endif
             utlb_key_address_ram[queued_utlb_index] <= queued_key_address;
         end
         if (queued_data_write) begin
+`ifndef FES_DE25_MMU_CAM_M20K
             {utlb_key[queued_utlb_index].size, utlb_key[queued_utlb_index].shared_page} <= queued_key_flags;
+`endif
             utlb_key_flags_ram[queued_utlb_index] <= queued_key_flags;
             utlb_data[queued_utlb_index] <= queued_data;
         end
@@ -222,21 +243,76 @@ module fes_sh4_mmu (
             selected_dirty <= utlb_dirty[uway];
         end
     end
+`ifdef FES_DE25_MMU_CAM_M20K
+    // Start the first key read on the request acceptance edge. A
+    // pending LDTLB or array write can retire on this edge. Read the other
+    // half first, then read the written half on MATCH. No comparison RAM
+    // sees a read and write of the same word. Comparisons occupy MATCH
+    // and GROUP, leaving SELECT to read the separate indexed key and data.
+    assign first_half = (queued_address_write || queued_data_write) && !queued_utlb_index[5];
+    assign read_half = state == MATCH ? !first_half_q : first_half;
+    assign lookup_half = state == MATCH ? first_half_q : !first_half_q;
+    assign read_keys = state == IDLE || state == MATCH;
+    always_ff @(posedge clk)
+        if (state == IDLE)
+            first_half_q <= first_half;
+    for (genvar lane = 0; lane < 32; lane++) begin : cam_lane
+        utlb_key_t key;
+        wire lane_write = (queued_address_write || queued_data_write) &&
+                          queued_utlb_index[4:0] == 5'(lane);
+        fes_sh4_mmu_cam_m20k keys (
+            .clk, .write_enable(lane_write), .write_half(queued_utlb_index[5]),
+            .write_word({queued_key_address, queued_key_flags}),
+            .read_enable(read_keys), .read_half, .read_word(key)
+        );
+        assign wave_match[lane] = indexed ?
+            unified && uindex == {lookup_half,5'(lane)} :
+            utlb_valid[{lookup_half,5'(lane)}] &&
+                page_matches(key.vpn, comparison_vpn, key.size, key.asid, asid,
+                             key.shared_page || (sv && privileged));
+    end
+
+`endif
+
+`ifdef FES_DE25_MMU_CAM_M20K
+    for (genvar bank = 0; bank < 4; bank++) begin : banks
+        wire [7:0] mask = wave_match[bank * 8 +: 8];
+        logic [2:0] way;
+        // A multiple match is two hits in either half, or one in each.
+        wire [3:0] lo = mask[3:0], hi = mask[7:4];
+        wire many = |(lo & (lo - 4'd1)) || |(hi & (hi - 4'd1)) || ((|lo) && (|hi));
+`else
     for (genvar bank = 0; bank < 8; bank++) begin : banks
         logic [7:0] mask;
         logic [2:0] way;
         assign mask = umatch[bank * 8 +: 8];
+`endif
         always_comb begin
             way = '0;
             for (int i = 0; i < 8; i++)
                 if (mask[i])
                     way |= 3'(i);
         end
+`ifdef FES_DE25_MMU_CAM_M20K
+        always_ff @(posedge clk) begin
+            if ((state == MATCH || state == GROUP) && !lookup_half) begin
+                group_way[bank] <= way;
+                group_hit[bank] <= |mask;
+                group_multi[bank] <= many;
+            end
+            if ((state == MATCH || state == GROUP) && lookup_half) begin
+                group_way[bank+4] <= way;
+                group_hit[bank+4] <= |mask;
+                group_multi[bank+4] <= many;
+            end
+        end
+`else
         always_ff @(posedge clk) if (state == GROUP) begin
             group_way[bank] <= way;
             group_hit[bank] <= |mask;
             group_multi[bank] <= |(mask & (mask - 8'd1));
         end
+`endif
     end
 
     always_ff @(posedge clk) begin
@@ -314,17 +390,31 @@ module fes_sh4_mmu (
                     // incoming address into a second indexed lookup.
                     if (array_active)
                         array_valid <= unified ? utlb_valid[uindex] : itlb_valid[iindex];
+`ifndef FES_DE25_MMU_CAM_M20K
                     for (int i = 0; i < 64; i++)
                         umatch[i] <= indexed ? unified && uindex == 6'(i) :
                                      utlb_valid[i] && page_matches(utlb_key[i].vpn, comparison_vpn, utlb_key[i].size,
                                                  utlb_key[i].asid, asid, utlb_key[i].shared_page || (sv && privileged));
+`endif
                     for (int i = 0; i < 4; i++)
                         imatch[i] <= indexed ? !unified && iindex == 2'(i) :
                                      itlb_valid[i] && page_matches(itlb[i].vpn, comparison_vpn, itlb[i].size,
                                                  itlb[i].asid, asid, itlb[i].shared_page || (sv && privileged));
+`ifdef FES_DE25_MMU_CAM_M20K
+                    if (lookup_half) umatch[63:32] <= wave_match;
+                    else umatch[31:0] <= wave_match;
+`endif
                     state <= GROUP;
                 end
+`ifdef FES_DE25_MMU_CAM_M20K
+                GROUP: begin
+                    if (lookup_half) umatch[63:32] <= wave_match;
+                    else umatch[31:0] <= wave_match;
+                    state <= SELECT;
+                end
+`else
                 GROUP: state <= SELECT;
+`endif
                 SELECT: begin
                     use_utlb <= !ihit && !(probing && fetch);
                     selected_utlb <= !ihit && !(indexed && !unified);
@@ -425,3 +515,42 @@ module fes_sh4_mmu (
         end
     end
 endmodule
+
+`ifdef FES_DE25_MMU_CAM_M20K
+// One 33-bit logical key per half in the Agilex 5 diagnostic path.
+/* verilator lint_off DECLFILENAME */
+module fes_sh4_mmu_cam_m20k (
+    input logic clk, write_enable, write_half,
+    input logic [32:0] write_word,
+    input logic read_enable, read_half,
+    output logic [32:0] read_word
+);
+    /* verilator lint_on DECLFILENAME */
+    /* verilator lint_off PINCONNECTEMPTY */
+    altsyncram #(
+        .intended_device_family("Agilex 5"), .ram_block_type("M20K"),
+        .operation_mode("DUAL_PORT"), .lpm_type("altsyncram"),
+        .width_a(33), .widthad_a(1), .numwords_a(2), .width_byteena_a(1),
+        .width_b(33), .widthad_b(1), .numwords_b(2), .width_byteena_b(1),
+        .address_reg_b("CLOCK0"), .rdcontrol_reg_b("CLOCK0"),
+        .outdata_reg_a("UNREGISTERED"), .outdata_reg_b("UNREGISTERED"),
+        .outdata_aclr_a("NONE"), .outdata_aclr_b("NONE"),
+        .clock_enable_input_a("BYPASS"), .clock_enable_input_b("BYPASS"),
+        .clock_enable_output_a("BYPASS"), .clock_enable_output_b("BYPASS"),
+        .power_up_uninitialized("TRUE"), .read_during_write_mode_mixed_ports("DONT_CARE")
+    ) ram (
+        .clock0(clk), .clock1(1'b1),
+        .address_a(write_half), .data_a(write_word), .wren_a(write_enable), .rden_a(1'b0), .q_a(),
+        .address_b(read_half), .data_b(33'd0), .wren_b(1'b0), .rden_b(read_enable), .q_b(read_word),
+        .aclr0(1'b0), .aclr1(1'b0), .addressstall_a(1'b0), .addressstall_b(1'b0),
+        .byteena_a(1'b1), .byteena_b(1'b1),
+        .clocken0(1'b1), .clocken1(1'b1), .clocken2(1'b1), .clocken3(1'b1), .eccstatus()
+    );
+    /* verilator lint_on PINCONNECTEMPTY */
+`ifdef VERILATOR
+    always_ff @(posedge clk)
+        assert (!(write_enable && read_enable && write_half == read_half))
+            else $fatal(1, "CAM hard-RAM mixed-port address collision");
+`endif
+endmodule
+`endif

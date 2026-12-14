@@ -71,14 +71,21 @@ def derived_sources(output: Path, model: str = MODELS[0], *, drop_presenter: boo
     return result
 
 
+def at_bios():
+    return importlib.import_module('cores.fes-pc386.firmware.fes_at.build')
+
+
 def system_testbench(args) -> Path:
     """system_tb on pc386_de25_sim, at the model's own DE25 rates, as sim.system_testbench builds pc386_system."""
     # The producer's own module, loaded here and not at import: it brings the board and the toolchain with it.
     spec = importlib.util.spec_from_file_location('de25_pc386_build', HERE / 'build.py')
     build = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(build)
-    images = sim.firmware.images(args.download, args.jobs)
-    rom = sim.firmware.write_rom_hex(images)
+    if getattr(args, 'fes_bios', False):
+        rom = at_bios().simulation_rom(sim.OUTPUT, args.download, args.jobs)
+    else:
+        images = sim.firmware.images(args.download, args.jobs)
+        rom = sim.firmware.write_rom_hex(images)
     # The model's parameters as the producer elaborates them (build.py machine_parameters: its guest rates at
     # its own machine clock, the CPU identity, VBE, and for the 486DX the 387), except that the top declares
     # I486 and VBE as bits; pc386_de25_sim passes them to pc386_system (tests/test_de25_i486dx.py elaborates
@@ -102,11 +109,15 @@ def system_testbench(args) -> Path:
         ROOT / 'cores/fes-pc386/rtl/pc386_snapshot.sv',
     }
     rtl = tuple(swap.get(path, path) for path in sim.SYSTEM_RTL if path not in excluded) + DE25_RTL + (derived_guard,)
+    board_lint = ()
     if args.model == '486dx':
         rtl += (HERE / 'i486dx' / build.DX_READ_CACHE,)
+        if getattr(args, 'fes_bios', False):
+            board_lint = (str(HERE / 'fes_at.vlt'),)
     sim.verilate(args.verilator, 'system', 'pc386_de25_sim', rtl, sim.CORE / 'sim/system_tb.cpp', [], args.jobs,
                  parameters, include=(HERE / 'generated',),
-                 flags=('-Wno-TIMESCALEMOD', '-Wno-SYNCASYNCNET', f'-I{HERE / "generated"}', '--prefix', 'Vpc386_system', '-CFLAGS', '-DFES_PC386_DE25'),
+                 flags=(*board_lint, '-Wno-TIMESCALEMOD', '-Wno-SYNCASYNCNET', f'-I{HERE / "generated"}',
+                        '--prefix', 'Vpc386_system', '-CFLAGS', '-DFES_PC386_DE25'),
                  defines=('FES_PC386_DE25',))
     return sim.OUTPUT / 'system' / 'obj' / 'Vpc386_system'
 
@@ -162,6 +173,8 @@ def run_at_model_clock(args) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--model', choices=MODELS, default=MODELS[0], help='the producer model to build (default 486sx)')
+    parser.add_argument('--fes-bios', choices=('probe', 'boot'),
+                        help='experimental FES AT ROM with a short Setup/IDE probe or a full boot')
     parser.add_argument('--download', action='store_true')
     parser.add_argument('--jobs', type=int, default=min(os.cpu_count() or 2, 16))
     parser.add_argument('--verilator', default=os.environ.get('VERILATOR', 'verilator'))
@@ -170,6 +183,12 @@ def main() -> int:
     args.limit_seconds = args.limit_seconds or sim.default_limit_seconds('system')
     args.rebuild_image, args.preset, args.frequency, args.turbo = False, 0, 0, 0
     sim.OUTPUT = ROOT / ('build/sim/de25-pc386' if args.model == MODELS[0] else 'build/sim/de25-pc386-' + args.model)
+    if args.fes_bios:
+        sim.OUTPUT /= 'fes-at'
+    if args.fes_bios == 'probe':
+        from boards.de25nano.pc386 import build
+        return at_bios().run_probe(system_testbench(args), sim.OUTPUT, args.model.upper(),
+                                    build.model_clock(args.model)['hz'], args)
     sim.system_testbench = system_testbench
     try:
         report = run_at_model_clock(args)

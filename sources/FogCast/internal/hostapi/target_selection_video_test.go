@@ -186,15 +186,30 @@ func TestHostAPIVideoPartsImportAndPairedTargetSelection(t *testing.T) {
 		t.Fatalf("target delete package code=%d target=%q pkg=%q body=%s", delRec.Code, svc.selectTarget, svc.removedPkgID, delRec.Body.String())
 	}
 
-	svc.removeErr = &protocol.APIError{Code: protocol.CodeCorePackageInUse, Message: "running"}
-	inUseReq := launcherRequest(http.MethodDelete, "http://192.0.2.1:8789/api/v1/target/core-packages/"+pkgID, nil)
-	inUseReq.Header.Set("Authorization", "Bearer "+launcherTokenB)
-	inUseReq.Header.Set("X-FogCast-Target-ID", launcherIDB)
-	inUseRec := httptest.NewRecorder()
-	handler.ServeHTTP(inUseRec, inUseReq)
-	if inUseRec.Code != http.StatusConflict {
-		t.Fatalf("target delete in-use code=%d body=%s", inUseRec.Code, inUseRec.Body.String())
+	for _, tc := range []struct {
+		code       protocol.ErrorCode
+		wantStatus int
+		wantMsg    string
+	}{
+		{protocol.CodeCorePackageInUse, http.StatusConflict, "core package is currently in use"},
+		{protocol.CodeCorePackageNotFound, http.StatusNotFound, "core package is not installed"},
+		{protocol.CodeCorePackageSelected, http.StatusConflict, "core package is currently selected"},
+		{protocol.CodeCoreSelectionConflict, http.StatusConflict, "core selection changed; refresh before selecting"},
+		{protocol.CodeKitLeaseBusy, http.StatusConflict, "Another session owns the kit; release it from that session before retrying."},
+		{protocol.CodeKitLeaseDenied, http.StatusForbidden, "kit lease is foreign; HID is fail-closed"},
+	} {
+		svc.removeErr = &protocol.APIError{Code: tc.code, Message: tc.wantMsg}
+		errReq := launcherRequest(http.MethodDelete, "http://192.0.2.1:8789/api/v1/target/core-packages/"+pkgID, nil)
+		errReq.Header.Set("Authorization", "Bearer "+launcherTokenB)
+		errReq.Header.Set("X-FogCast-Target-ID", launcherIDB)
+		errRec := httptest.NewRecorder()
+		handler.ServeHTTP(errRec, errReq)
+		body := errRec.Body.String()
+		if errRec.Code != tc.wantStatus || !strings.Contains(body, string(tc.code)) || !strings.Contains(body, tc.wantMsg) || strings.Contains(body, "failed internally") {
+			t.Fatalf("target delete %s: code=%d body=%s", tc.code, errRec.Code, body)
+		}
 	}
+	svc.removeErr = nil
 
 	svc.selectTarget = ""
 	svc.prunedIDs = []string{pkgID}

@@ -49,7 +49,7 @@ module fes_sh7091_dmac (
     logic [3:0] eligible;
     logic have_request, write_reg, read_reg, op_register, channel_write;
     logic [31:0] source, destination;
-    logic [31:0] buffer [0:7];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] buffer [0:7];
     logic [3:0] resource_mode;
     logic [2:0] size_code, beat, last_beat;
     logic [5:0] unit_bytes;
@@ -210,6 +210,18 @@ module fes_sh7091_dmac (
     assign mem_rmask = source_mask;
     assign mem_wdata = buffer[beat] << {dest_lane, 3'b0};
 
+    // All three producers occupy different states and consumer ports are
+    // inactive during writes. One write port lets the eight words use MLAB.
+    wire buffer_capture = !reset && state == CHECK && !stop_unit && !address_error && captured_source;
+    wire buffer_device = !reset && state == DEVICE_READ && device_ready;
+    wire buffer_memory = !reset && state == READ_REPLY && mem_rvalid;
+    wire [2:0] buffer_write_index = buffer_capture ? 3'd0 : beat;
+    wire [31:0] buffer_write_value = buffer_capture ? capture_value :
+        buffer_device ? device_rdata : mem_rdata >> {source_lane, 3'b0};
+    always_ff @(posedge clk)
+        if (buffer_capture || buffer_device || buffer_memory)
+            buffer[buffer_write_index] <= buffer_write_value;
+
     always_ff @(posedge clk) begin
         if (reset) begin
             state <= IDLE;
@@ -333,13 +345,11 @@ module fes_sh7091_dmac (
                     if (resource_mode inside {4'd12, 4'd14})
                         capture_accept <= 1;
                     if (captured_source) begin
-                        buffer[0] <= capture_value;
                         state <= WRITE_REQUEST;
                     end else
                         state <= single_write ? DEVICE_READ : READ_REQUEST;
                 end
                 DEVICE_READ: if (device_ready) begin
-                    buffer[beat] <= device_rdata;
                     if (device_last) begin
                         beat <= 0;
                         state <= WRITE_REQUEST;
@@ -354,7 +364,6 @@ module fes_sh7091_dmac (
                 READ_REQUEST: if (mem_ready)
                     state <= READ_REPLY;
                 READ_REPLY: if (mem_rvalid) begin
-                    buffer[beat] <= mem_rdata >> {source_lane, 3'b0};
                     if (beat == last_beat) begin
                         beat <= 0;
                         state <= single_read ? DEVICE_WRITE : WRITE_REQUEST;

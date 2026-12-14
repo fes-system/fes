@@ -47,7 +47,7 @@ module scalar_fetch_tb;
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
-        .mem_lock(),.mem_user(),.mem_write_intent(),.mem_fetch_hold,.speculative(),
+        .mem_lock(),.mem_user(),.mem_write_intent(),.mem_probe(),.mem_fetch_hold,.speculative(),
         .irq_enter(1'b0),.irq_vector(8'd0),.irq_shadow(),.x87_irq13(),.last_vector(),
         .clk,.protected_irq_enable(),.fetch_required(),.fetch_target_valid(),.fetch_target(),.reset,.pair_enable(1'b0),.fetch_addr(pc),.eip,.commit_eip(),.fetch_base(),.insn_bytes(bytes),.insn_count(count),
         .insn_window,.insn_extent,.insn_any,.insn_full,.insn_locked,.insn_held_count,

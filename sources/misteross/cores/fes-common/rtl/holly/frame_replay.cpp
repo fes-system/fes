@@ -1,6 +1,7 @@
 // Feed captured bus words to the RTL ingress without decoding TA parameters.
 #include "Vfes_holly_frame.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -21,22 +22,30 @@ uint32_t linear_word(unsigned address) {
 void write_word(unsigned address, uint32_t value) {
     std::memcpy(&vram.at(linear_word(address)), &value, 4);
 }
-void read_texture_line(Vfes_holly_frame& renderer) {
-    const uint32_t offset = renderer.texture_address - vram_base;
+void read_beat(Vfes_holly_frame& renderer, uint32_t offset) {
     if (offset >= vram_size || (offset & 31))
-        throw std::runtime_error("Invalid texture line address");
-    for (unsigned w = 0; w < 8; ++w) {
-        const auto* p = vram.data() + offset + w * 4;
-        renderer.texture_data[w] = uint32_t(p[0]) | (uint32_t(p[1]) << 8) |
-                                   (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
-    }
+        throw std::runtime_error("Invalid VRAM line address");
+    for (unsigned w = 0; w < 8; ++w)
+        std::memcpy(&renderer.texture_data[w], &vram.at(offset + w * 4), 4);
 }
 void tick(Vfes_holly_frame& renderer) {
-    renderer.scene_ready = ++clocks % 5 != 0;
+    // Scene and texture clients share the LPDDR4 read response on DE25.
+    renderer.eval();
+    const bool texture_read = renderer.texture_valid && renderer.texture_ready;
+    renderer.region_snoop = 0;
+    renderer.scene_ready = ++clocks % 5 != 0 && (!texture_read || renderer.scene_write);
+    if (texture_read) read_beat(renderer, renderer.texture_address - vram_base);
     renderer.eval();
     if (renderer.scene_valid && renderer.scene_ready) {
-        if (renderer.scene_write) write_word(renderer.scene_address, renderer.scene_wdata);
-        else std::memcpy(&renderer.scene_rdata, &vram.at(linear_word(renderer.scene_address)), 4);
+        const uint32_t offset = linear_word(renderer.scene_address);
+        if (renderer.scene_write) {
+            write_word(renderer.scene_address, renderer.scene_wdata);
+            renderer.region_snoop = 1;
+            renderer.region_snoop_line = offset >> 5;
+        } else {
+            read_beat(renderer, offset & ~31u);
+            std::memcpy(&renderer.scene_rdata, &vram.at(offset), 4);
+        }
         renderer.eval();
     }
     renderer.clk = 1;
@@ -45,21 +54,53 @@ void tick(Vfes_holly_frame& renderer) {
     renderer.eval();
 }
 
+void palette_entry(Vfes_holly_frame& renderer, unsigned word, uint32_t value) {
+    if (word >= 1024) throw std::runtime_error("Invalid palette entry");
+    renderer.palette_word = word;
+    renderer.palette_data = value;
+    renderer.palette_wstrb = 15;
+    tick(renderer);
+    renderer.palette_wstrb = 0;
+}
+
+void fog_entry(Vfes_holly_frame& renderer, unsigned word, uint32_t value) {
+    if (word >= 128 || value > 0xffff)
+        throw std::runtime_error("Invalid fog table entry");
+    renderer.fog_table_word = word;
+    renderer.fog_table_data = value;
+    renderer.fog_table_wstrb = 3;
+    tick(renderer);
+    renderer.fog_table_wstrb = 0;
+}
+
 // A captured initialization may precede a STARTRENDER for the previous bank.
 // Service that render from the saved VRAM while the new TA stream waits.
-int replay_scene(Vfes_holly_frame& r, const std::string& prefix) {
+int replay_scene(Vfes_holly_frame& r, const std::string& prefix, const char* output) {
     std::ifstream events(prefix + ".events");
     if (!events) throw std::runtime_error("Cannot open scene event log");
     events >> std::hex;
     r.frame_ready = 1;
     r.texture_ready = 1;
     unsigned words = 0;
+    std::vector<uint16_t> frame(width * height);
+    std::vector<bool> seen(frame.size());
+    unsigned pixels = 0, renders = 0, completed = 0;
     auto advance = [&] {
         r.eval();
-        if (r.texture_valid) {
-            read_texture_line(r);
+        if (output && r.frame_begin) {
+            std::fill(seen.begin(), seen.end(), false);
+            pixels = 0;
+        }
+        if (output && r.frame_valid) {
+            const unsigned x = r.frame_x, y = r.frame_y;
+            if (x >= width || y >= height || seen[y * width + x])
+                throw std::runtime_error("Unexpected or repeated pixel in scene render");
+            seen[y * width + x] = true;
+            frame[y * width + x] = r.frame_color;
+            ++pixels;
         }
         tick(r);
+        if (output && r.frame_done) ++completed;
         if (r.fault)
             throw std::runtime_error("Captured Holly fault after " + std::to_string(words) +
                                      " TA words (" + std::to_string(words / 8) + " full packets)");
@@ -69,7 +110,8 @@ int replay_scene(Vfes_holly_frame& r, const std::string& prefix) {
     while (events >> tag) {
         uint64_t cycle = 0;
         uint32_t a,b;
-        if (tag != 'S' && !(events >> cycle)) throw std::runtime_error("Missing event cycle");
+        if (tag != 'S' && tag != 'F' && tag != 'P' && !(events >> cycle))
+            throw std::runtime_error("Missing event cycle");
         if (!(events >> a >> b)) throw std::runtime_error("Incomplete scene event");
         if (cycle && previous_cycle) {
             if (cycle < previous_cycle || (cycle-previous_cycle)%2)
@@ -87,8 +129,15 @@ int replay_scene(Vfes_holly_frame& r, const std::string& prefix) {
             if (a == 0x20) r.texture_half_offset = (b >> 2) & 1;
             r.list_init = a == 0x51;
             r.start = a == 5;
+            if (r.start) ++renders;
             advance();
             r.reg_valid = r.list_init = r.start = 0;
+        } else if (tag == 'P') {
+            if (previous_cycle) throw std::runtime_error("Palette must precede timed scene events");
+            palette_entry(r, a, b);
+        } else if (tag == 'F') {
+            if (previous_cycle) throw std::runtime_error("Fog table must precede timed scene events");
+            fog_entry(r, a, b);
         } else if (tag == 'T') {
             if (b != (words%8 == 7)) throw std::runtime_error("Unexpected TA word boundary");
             r.eval();
@@ -105,26 +154,37 @@ int replay_scene(Vfes_holly_frame& r, const std::string& prefix) {
         } else throw std::runtime_error("Unknown scene event");
     }
     if (!events.eof()) throw std::runtime_error("Malformed scene event");
+    if (output && !renders) throw std::runtime_error("Scene contains no STARTRENDER");
     for (unsigned wait=0; wait<100000000; ++wait) {
         advance();
-        if (r.ta_ready && wait >= 32) {
+        if (r.ta_ready && wait >= 32 && (!output || completed == renders)) {
             std::cout << "Accepted " << words << " captured TA words without a fault\n";
+            if (output) {
+                if (pixels != frame.size())
+                    throw std::runtime_error("Incomplete scene render: " + std::to_string(pixels) + " pixels");
+                std::ofstream file(output, std::ios::binary);
+                if (!file.write(reinterpret_cast<const char*>(frame.data()), frame.size() * sizeof(frame[0])))
+                    throw std::runtime_error("Cannot write scene image");
+                std::cout << "Rendered " << pixels << " pixels after " << clocks << " replay cycles\n";
+            }
             return 0;
         }
     }
-    throw std::runtime_error("Scene drain timeout");
+    throw std::runtime_error("Scene drain timeout after " + std::to_string(clocks) +
+                             " cycles, " + std::to_string(completed) + "/" +
+                             std::to_string(renders) + " renders and " + std::to_string(pixels) + " pixels");
 }
 } // namespace
 
 int main(int argc, char** argv) {
     const bool snapshot = argc == 4 && std::string(argv[1]) == "--snapshot";
-    if (!snapshot && argc != 2 && argc != 3 && argc != 10 && argc != 11 && argc != 12) {
-        std::cerr << "Usage: frame_replay --snapshot capture-prefix frame.rgb565\n       frame_replay --scene capture-prefix\n       frame_replay frame.rgb565 [vram64.bin [isp region ol ol_limit isp_limit next_opb alloc [fb_w_ctrl [pt_alpha_ref]]]] < packets.hex\n";
+    const bool scene = (argc == 3 || argc == 4) && std::string(argv[1]) == "--scene";
+    if (!scene && !snapshot && argc != 2 && argc != 3 && argc != 10 && argc != 11 && argc != 12) {
+        std::cerr << "Usage: frame_replay --snapshot capture-prefix frame.rgb565\n       frame_replay --scene capture-prefix [frame.rgb565]\n       frame_replay frame.rgb565 [vram64.bin [isp region ol ol_limit isp_limit next_opb alloc [fb_w_ctrl [pt_alpha_ref]]]] < packets.hex\n";
         return 1;
     }
 
     try {
-        const bool scene = argc == 3 && std::string(argv[1]) == "--scene";
         if (argc >= 3) {
             std::ifstream input((scene || snapshot) ? std::string(argv[2])+".vram64" : argv[2], std::ios::binary);
             if (!input.read(reinterpret_cast<char*>(vram.data()), vram.size()) ||
@@ -135,13 +195,24 @@ int main(int argc, char** argv) {
         renderer.clk = 0;
         renderer.reset = 1;
         renderer.ta_reset = 0;
+        renderer.isp_reset = 0;
+        renderer.region_line_available = 1;
+        renderer.region_snoop = 0;
+        renderer.region_snoop_line = 0;
+        renderer.row_pending = 0;
         renderer.list_init = 0;
         renderer.render_context = 0;
         renderer.start = 0;
         renderer.ta_valid = 0;
+        renderer.reg_valid = 0;
+        renderer.palette_wstrb = 0;
+        renderer.fog_table_word = 0;
+        renderer.fog_table_data = 0;
+        renderer.fog_table_wstrb = 0;
         renderer.frame_ready = 0;
         renderer.texture_half_offset = 1;
         renderer.texture_invalidate = 0;
+        renderer.opb_external_write_pages = 0;
         renderer.texture_write = 0;
         renderer.texture_write_word = 0;
         renderer.texture_write_span = 0;
@@ -152,7 +223,7 @@ int main(int argc, char** argv) {
         renderer.reset = 0;
         renderer.eval();
 
-        if (scene) return replay_scene(renderer, argv[2]);
+        if (scene) return replay_scene(renderer, argv[2], argc == 4 ? argv[3] : nullptr);
 
         unsigned words = 0;
         auto reg = [&](unsigned word, uint32_t value) {
@@ -167,9 +238,17 @@ int main(int argc, char** argv) {
             char kind;
             unsigned word, value;
             bool has_region = false;
-            while (events >> std::hex >> kind && kind == 'S') {
-                if (!(events >> word >> value) || word >= 128)
+            while (events >> std::hex >> kind && (kind == 'S' || kind == 'F' || kind == 'P')) {
+                if (!(events >> word >> value) || (kind != 'P' && word >= 128))
                     throw std::runtime_error("Invalid snapshot register");
+                if (kind == 'P') {
+                    palette_entry(renderer, word, value);
+                    continue;
+                }
+                if (kind == 'F') {
+                    fog_entry(renderer, word, value);
+                    continue;
+                }
                 reg(word, value);
                 if (word == 8) renderer.render_context = (value >> 20) & 15;
                 if (word == 0x20) renderer.texture_half_offset = (value >> 2) & 1;
@@ -235,7 +314,6 @@ int main(int argc, char** argv) {
                 ++texture_reads;
                 if (argc < 3)
                     throw std::runtime_error("Textured replay requires a VRAM image");
-                read_texture_line(renderer);
             }
             renderer.eval();
             if (renderer.frame_valid && renderer.frame_ready) {
