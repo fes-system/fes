@@ -40,7 +40,7 @@ class VideoMailboxTests(unittest.TestCase):
         display = video_mailboxes.DISPLAY_CDC
         files = {
             "fes_de25_pc386_standard.v": (HERE.parent / "pc386/fes_de25_pc386_standard.v").read_bytes(),
-            "fes_de25_session_display.v": (HERE.parent / "scanout/fes_de25_session_display.v").read_bytes(),
+            "fes_de25_min_session_display.v": (HERE.parent / "scanout/fes_de25_min_session_display.v").read_bytes(),
             display: video_mailboxes.derive_display_reply((RTL.parents[1] / "fes-common/rtl" / display).read_bytes()),
         }
         video_mailboxes.check_display_clocks(files)
