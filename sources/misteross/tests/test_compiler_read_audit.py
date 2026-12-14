@@ -215,3 +215,9 @@ class ReadAuditTests(unittest.TestCase):
             trace.write_text(data)
             with self.assertRaises(audit.ReadAuditError):
                 audit.verify_traces(self.root, self.root)
+
+    def test_timeout_trace_inspection_error_retains_timeout_context(self):
+        with patch.object(audit, 'verify_traces', side_effect=audit.ReadAuditError('incomplete or unrecognized compiler open trace (open.1:2): partial')):
+            with self.assertRaisesRegex(audit.ReadAuditError, r'audit trace inspection failed after timeout \(0\.2s\): .*incomplete or unrecognized'):
+                audit.audited_run([sys.executable, '-c', 'import time; time.sleep(30)'], source_root=self.root,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=0.2, check=False)
