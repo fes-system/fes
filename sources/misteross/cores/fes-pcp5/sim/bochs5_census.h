@@ -29,16 +29,25 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         Bytes bytes, setup; std::string name; unsigned escape=0, op=0x90; int field=-1; unsigned variant=0, relative=0;
         bool pointers=false, wide=false;
     };
-    // Where every transfer goes: below the program, within a short branch of it.
-    const uint32_t target=0x1f0;
+    // Where every transfer goes: below the program, within a short branch of
+    // it. The table registers' images sit below the GDT.
+    const uint32_t target=0x1f0, tables=0x4e0;
+    // The data segment whose base is 2000h: FS, and the selector that memory holds.
+    const unsigned based=real ? 0x200 : code16 ? 0x30 : 0x18;
     // The arithmetic that depends on a count or on the carry runs with four
     // sets of operands: EAX, ECX, EDX, the 8-bit immediate and CF.
-    struct Operands { uint32_t eax, ecx, edx; uint8_t imm8; bool carry; };
+    struct Operands { uint32_t eax, ecx, edx; uint8_t imm8; bool carry, high=false, backward=false; };
     // The fifth set is for the instructions that take a selector: ECX names
-    // the code segment and EAX the flat data segment.
-    const std::array<Operands,5> variants={{{7,0x302,0,3,false},{0x80000081,0x1f09,0,0x11,true},
+    // the code segment and EAX the flat data segment. The last two are for
+    // 16-bit addresses: the index and count registers, and in 16-bit code the
+    // stack pointer, hold more above their low word, which such an address
+    // and a 16-bit count must not use. The last counts to zero in CX and
+    // runs the strings backwards.
+    const std::array<Operands,7> variants={{{7,0x302,0,3,false},{0x80000081,0x1f09,0,0x11,true},
                                            {0xffffff80,0x100,0xffffffff,0,true},{0x12345678,0x11f,0,1,false},
-                                           {0x10,8,0x13,7,false}}};
+                                           {0x10,8,0x13,7,false},
+                                           {0x12345678,0x00030001,0x9abc0000,3,false,true},
+                                           {0x12345678,0x00030000,0x9abc0000,3,true,true,true}}};
     unsigned variant=0;
     struct Operand { const char *name; unsigned mod, rm; Bytes tail; bool memory; };
     const std::vector<Operand> flat={
@@ -109,6 +118,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         f.escape=escape; f.op=op; f.field=field; f.variant=variant;
         bool word=code16, address16=code16;
         for (uint8_t p:prefixes) { f.bytes.push_back(p); f.name+=hex(p)+" "; word^=p==0x66; address16^=p==0x67; }
+        if (variants[variant].high && !address16) return;
         if (escape) { f.bytes.push_back(0x0f); f.name+="0f "; }
         f.bytes.push_back(op); f.name+=hex(op);
         if (operand) {
@@ -142,7 +152,10 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
     };
     auto selects=[&](unsigned escape,unsigned op) { return escape ? op==0 || op==2 || op==3 : op==0x63 || op==0x8e; };
     for (variant=0;variant<variants.size();++variant) for (unsigned escape=0;escape<2;++escape) for (unsigned op=0;op<256;++op) {
-        if (skipped(escape,op) || (variant && (variant==4 ? !selects(escape,op) : !counted(escape,op)))) continue;
+        const bool string=!escape && (between(op,0xa4,0xa7) || between(op,0xaa,0xaf)), loop=!escape && between(op,0xe0,0xe3);
+        if (skipped(escape,op)) continue;
+        if (variants[variant].backward ? !string && !loop :
+            !variants[variant].high && variant && (variant==4 ? !selects(escape,op) : !counted(escape,op))) continue;
         const bool x87=!escape && between(op,0xd8,0xdf), control=escape && (op==0x20 || op==0x21);
         if (modrm(escape,op)) {
             const std::vector<unsigned> fields=group(escape,op) ? std::vector<unsigned>{0,1,2,3,4,5,6,7} : std::vector<unsigned>{1,6};
@@ -159,8 +172,17 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                     add({},escape,op,int(field),&operand);
                     if (!x87) add({0x66},escape,op,int(field),&operand);
                     if (operand.memory) add({0x64},escape,op,int(field),&operand);
+                    // Two prefixes, in both orders.
+                    if (operand.memory && !x87 && !variant) {
+                        add({0x64,0x66},escape,op,int(field),&operand); add({0x66,0x64},escape,op,int(field),&operand);
+                    }
                 }
-                if (!control) for (const auto &operand:other) if (usable(operand)) add({0x67},escape,op,int(field),&operand);
+                if (!control) for (const auto &operand:other) if (usable(operand)) {
+                    add({0x67},escape,op,int(field),&operand);
+                    if (!x87 && !variant) {
+                        add({0x66,0x67},escape,op,int(field),&operand); add({0x67,0x64,0x66},escape,op,int(field),&operand);
+                    }
+                }
             }
         } else {
             const bool known=!escape || op==6 || op==8 || op==9 || between(op,0x80,0x8f) || op==0xa0 || op==0xa1 || op==0xa2 ||
@@ -168,8 +190,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             if (!known) { const Operand reg={"reg",3,1,{},false}; add({},escape,op,0,&reg); continue; }
             add({},escape,op,-1,nullptr);
             add({0x66},escape,op,-1,nullptr);
-            const bool string=!escape && (between(op,0xa4,0xa7) || between(op,0xaa,0xaf));
-            if (string) for (const Bytes &p:{Bytes{0xf3},Bytes{0xf3,0x66},Bytes{0xf2},Bytes{0xf2,0x66},Bytes{0x64},Bytes{0x67},Bytes{0xf3,0x64}})
+            if (string) for (const Bytes &p:{Bytes{0xf3},Bytes{0xf3,0x66},Bytes{0xf2},Bytes{0xf2,0x66},Bytes{0x64},Bytes{0x67},Bytes{0xf3,0x64},
+                                             Bytes{0xf3,0x67},Bytes{0xf2,0x67},Bytes{0x66,0x67},Bytes{0x67,0xf3,0x66},Bytes{0x64,0xf3,0x67}})
                 add(p,0,op,-1,nullptr);
             if (!escape && between(op,0xa0,0xa3)) { add({0x64},0,op,-1,nullptr); add({0x67},0,op,-1,nullptr); }
             if (!escape && op==0xd7) add({0x64},0,op,-1,nullptr);
@@ -204,10 +226,10 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
 
     auto prologue=[&](const Form &f) {
         const auto &v=variants[f.variant];
-        // FS is the segment an override names. Its base is 1000h, so an
+        // FS is the segment an override names. Its base is 2000h, so an
         // access through the wrong segment reads or writes the wrong place.
         // Data segments, then FS: selectors in protected mode, paragraphs in real mode.
-        Bytes code=real ? Bytes{0xb8,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb8,0,1,0x8e,0xe0} :
+        Bytes code=real ? Bytes{0xb8,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb8,0,2,0x8e,0xe0} :
                    code16 ? Bytes{0xb8,0x28,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb0,0x30,0x8e,0xe0} :
                             Bytes{0xb8,0x10,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb0,0x18,0x8e,0xe0};
         // Every register is loaded whole, whatever the code's operand size.
@@ -216,36 +238,43 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             code.push_back(uint8_t(0xb8+reg));
             for (unsigned byte=0;byte<4;++byte) code.push_back(uint8_t(value>>(8*byte)));
         };
-        load(4,0x7f00);
+        load(4,v.high && code16 ? 0x00057f00 : 0x7f00);
         code.insert(code.end(),{0xdb,0xe3,0xd9,0xe8,0xd9,0xe8});                            // FNINIT; FLD1; FLD1
-        load(3,0x3000); load(5,0x3100); load(6,0x3200); load(7,0x3300);
-        load(0,v.eax); load(1,f.pointers ? target : v.ecx); load(2,v.edx);
+        const uint32_t above=v.high ? 0xabcd0000 : 0;
+        load(3,above+0x3000); load(5,above+0x3100); load(6,above+0x3200); load(7,above+0x3300);
+        load(0,v.eax); load(1,f.pointers ? target+(v.ecx&0xffff0000) : v.ecx); load(2,v.edx);
         code.push_back(v.carry ? 0xf9 : 0xf8);                                              // STC or CLC
+        if (v.backward) code.push_back(0xfd);                                               // STD
         return code;
     };
-    uint32_t end=0;
+    uint32_t end=0, arrived=0;
     auto install=[&](const Form &f) {
         std::fill_n(bus.ram.data(),bus.ram.size(),0);
         auto put=[&](unsigned address,const Bytes &bytes) { std::copy(bytes.begin(),bytes.end(),bus.ram.data()+address); };
         if (real) put(0xffff0,{0xea,0,2,0,0});
         else {
             put(0xffff0,{0xea,0,0,0,0xf0});
-            put(bios,{0x0f,0x01,0x16,0,3,0x0f,0x01,0x1e,8,3,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0});
+            put(bios,{0x0f,0x01,0x16,uint8_t(tables),uint8_t(tables>>8),0x0f,0x01,0x1e,uint8_t(tables+8),uint8_t(tables>>8),
+                      0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0});
             put(bios+18,code16 ? Bytes{0xea,0,2,0x20,0} : Bytes{0x66,0xea,0,2,0,0,8,0});
         }
-        put(0x300,{0x37,0,0,5,0,0,0,0,0xff,0,0,0x10,0,0});
-        // 08 and 10 are flat 32-bit code and data, and 18 data at 1000h. 20,
+        put(tables,{0x37,0,0,5,0,0,0,0,0xff,0,0,0x10,0,0});
+        // 08 and 10 are flat 32-bit code and data, and 18 data at 2000h. 20,
         // 28 and 30 are their 16-bit, 64 KiB counterparts.
-        put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0, 0xff,0xff,0,0,0,0x92,0xcf,0, 0xff,0xff,0,0x10,0,0x92,0xcf,0,
-                   0xff,0xff,0,0,0,0x9a,0,0,    0xff,0xff,0,0,0,0x92,0,0,    0xff,0xff,0,0x10,0,0x92,0,0});
-        // Every operand, far pointer and stack word reads 00100010h: a valid
-        // data selector wherever an instruction takes one from memory. An
-        // x87 instruction reads 1.5 instead, and an indirect transfer a
-        // pointer to the target, near or far, of its operand size.
+        put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0, 0xff,0xff,0,0,0,0x92,0xcf,0, 0xff,0xff,0,0x20,0,0x92,0xcf,0,
+                   0xff,0xff,0,0,0,0x9a,0,0,    0xff,0xff,0,0,0,0x92,0,0,    0xff,0xff,0,0x20,0,0x92,0,0});
+        // Every operand and stack word holds the selector of the segment at
+        // 2000h, and so does the selector of a far pointer of the form's
+        // operand size: what a form loads from memory shows where it then
+        // points. An x87 instruction reads 1.5 instead, and an indirect
+        // transfer a pointer to the target, near or far.
         const bool x87=!f.escape && f.op>=0xd8 && f.op<=0xdf;
         const uint8_t low=uint8_t(target), high=uint8_t(target>>8), cs=uint8_t(code_cs);
-        const Bytes fill=x87 ? Bytes{0,0,0xc0,0x3f,0,0,0xc0,0x3f} : !f.pointers ? Bytes{0x10,0,0x10,0,0x10,0,0x10,0} :
-                         f.wide ? Bytes{low,high,0,0,cs,0,0,0} : Bytes{low,high,cs,0,low,high,cs,0};
+        const uint8_t data=uint8_t(based), data_high=uint8_t(based>>8);
+        const Bytes fill=x87 ? Bytes{0,0,0xc0,0x3f,0,0,0xc0,0x3f} :
+                         f.pointers ? (f.wide ? Bytes{low,high,0,0,cs,0,0,0} : Bytes{low,high,cs,0,low,high,cs,0}) :
+                         f.wide ? Bytes{data,data_high,0,0,data,data_high,0,0} :
+                                  Bytes{data,data_high,data,data_high,data,data_high,data,data_high};
         for (unsigned a=0x3000;a<0x8000;a+=8) put(a,fill);
         for (unsigned vector=0;vector<32;++vector) {
             const uint32_t target=handlers+4*vector;
@@ -258,15 +287,44 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         program.insert(program.end(),f.bytes.begin(),f.bytes.end());
         const uint32_t displacement=target-(start+uint32_t(program.size()));
         for (unsigned byte=0;byte<f.relative;++byte) program[program.size()-f.relative+byte]=uint8_t(displacement>>(8*byte));
-        put(target,{0xeb,0xfe});
-        program.insert(program.end(),8,0x90);
-        end=start+program.size();
-        program.push_back(0xeb); program.push_back(0xfe);
+        // Eight exchanges follow the form. A decoder that takes too many
+        // bytes for the form skips some, and the registers end up elsewhere.
+        program.insert(program.end(),{0x91,0x92,0x93,0x95,0x96,0x97,0x91,0x92});
+        // What the general registers do not show goes to memory: the segment
+        // registers, the machine status word, LDTR, TR, GDTR and IDTR on the
+        // stack, then a byte through each data segment at its base.
+        // The stack pointer is kept first, and the stack moved to where a
+        // form that changed the pointer cannot have left it.
+        Bytes closing=code16 ? Bytes{0x66,0x89,0x26,0x80,0x2e,0x66,0xbc,0,0x7e,0,0} : Bytes{0x89,0x25,0x80,0x2e,0,0,0xbc,0,0x7e,0,0};
+        closing.insert(closing.end(),{0x06,0x0e,0x16,0x1e,0x0f,0xa0,0x0f,0xa8,0x0f,0x01,0xe0,0x50});
+        if (!real) closing.insert(closing.end(),{0x0f,0x00,0xc0,0x50,0x0f,0x00,0xc8,0x50});
+        for (uint8_t table:{0x04,0x0c}) {
+            if (code16) closing.insert(closing.end(),{0x66,0x50,0x66,0x50,0x67,0x0f,0x01,table,0x24});
+            else closing.insert(closing.end(),{0x50,0x50,0x0f,0x01,table,0x24});
+        }
+        unsigned mark=0x2e00;
+        for (uint8_t segment:{0x26,0x36,0x3e,0x64,0x65}) {
+            closing.insert(closing.end(),{segment,0xc6,uint8_t(code16 ? 0x06 : 0x05),uint8_t(mark),uint8_t(mark>>8)});
+            if (!code16) closing.insert(closing.end(),{0,0});
+            closing.push_back(0xa5);
+            mark+=0x10;
+        }
+        closing.insert(closing.end(),{0xeb,0xfe});
+        // A form that falls through closes here, and a transfer in a copy.
+        program.insert(program.end(),closing.begin(),closing.end());
+        end=start+uint32_t(program.size())-2;
+        const uint32_t copy=start+uint32_t(program.size());
+        program.insert(program.end(),closing.begin(),closing.end());
+        arrived=start+uint32_t(program.size())-2;
+        check(start+program.size()<=tables,"the census program runs into its tables");
         put(start,program);
+        const uint32_t hop=copy-(target+(code16 ? 3 : 5));
+        put(target,code16 ? Bytes{0xe9,uint8_t(hop),uint8_t(hop>>8)} :
+                            Bytes{0xe9,uint8_t(hop),uint8_t(hop>>8),uint8_t(hop>>16),uint8_t(hop>>24)});
     };
     auto landed=[&](unsigned selector,uint32_t pc,CensusOutcome &out) {
         if (selector==code_cs && pc==end) { out.kind=CensusOutcome::End; return true; }
-        if (selector==code_cs && pc==target) { out.kind=CensusOutcome::Target; return true; }
+        if (selector==code_cs && pc==arrived) { out.kind=CensusOutcome::Target; return true; }
         if (selector==handler_cs && pc>=handlers && pc<handlers+4*32 && !(pc&3)) {
             out.kind=CensusOutcome::Fault; out.detail=(pc-handlers)/4; return true;
         }
@@ -278,7 +336,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         install(f);
         ref.reset(); ref.set_a20(true); ref.set_intr(false); ref.set_iteration_hook({});
         ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
-        for (unsigned steps=0;steps<6000;++steps) {
+        try { for (unsigned steps=0;steps<6000;++steps) {
             const auto s=ref.get_state();
             if (bool(s.cr0&1)!=real && landed(s.seg[SEG_CS].selector,s.eip,out)) {
                 for (unsigned r=0;r<8;++r) out.gpr[r]=s.gpr[r];
@@ -288,7 +346,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             }
             const auto step=ref.step();
             if (step.shutdown || step.halted) break;
-        }
+        } } catch (const std::exception &) {}
         return out;
     };
     long memory_differs=-1;
@@ -351,8 +409,16 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         const auto a=on_oracle(f);
         if (a.kind==CensusOutcome::Lost) { ++uncovered; if (verbose) std::fprintf(stderr,"uncovered %s\n",f.name.c_str()); continue; }
         auto b=on_rtl(f);
-        // The RTL's CPUID names the features it has: the FPU and PSE.
-        if (f.escape && f.op==0xa2 && b.kind==CensusOutcome::End && b.gpr[REG_EDX]==9) b.gpr[REG_EDX]=a.gpr[REG_EDX];
+        // The RTL's CPUID names the features it has: the FPU and PSE. The
+        // exchanges after the form leave that word in EBX, and 16-bit code
+        // leaves its upper half in EDX.
+        if (f.escape && f.op==0xa2 && b.kind==CensusOutcome::End) {
+            if (!code16 && b.gpr[REG_EBX]==9) b.gpr[REG_EBX]=a.gpr[REG_EBX];
+            if (code16 && (b.gpr[REG_EBX]&0xffff)==9 && !(b.gpr[REG_EDX]>>16)) {
+                b.gpr[REG_EBX]=(b.gpr[REG_EBX]&0xffff0000)|(a.gpr[REG_EBX]&0xffff);
+                b.gpr[REG_EDX]=(b.gpr[REG_EDX]&0xffff)|(a.gpr[REG_EDX]&0xffff0000);
+            }
+        }
         // CENSUS_BYTES lists each form by its bytes instead of by its kind.
         std::string label=f.name;
         if (std::getenv("CENSUS_BYTES")) { label+=" ["; for (uint8_t byte:f.bytes) label+=hex(byte); label+="]"; }
