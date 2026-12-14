@@ -57,7 +57,7 @@ SOURCES = {
     'boards/de25nano/pc386/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
-        'e276f5c80cc3c01b6f0d4af420bb13489e6575d7c1a9137686d27fec4d447cbf',
+        '0eb532e5dd90e711809826184bdacb5f6c30354e8a38924f4f26fc62364c6dc2',
     'boards/de25nano/scanout/clocks_min.sdc':
         '4498ad7f507ae05a601dba960d798ff95f5b3e00df947d3dd19f56e0416a0dd8',
 }

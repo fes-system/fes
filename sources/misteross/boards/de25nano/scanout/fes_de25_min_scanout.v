@@ -9,7 +9,8 @@ module fes_de25_min_scanout #(
     parameter [8:0] MAX_OUTSTANDING_BEATS = 9'd256,
     parameter integer FIFO_ADDR_BITS = 9,
     parameter [31:0] FIXED_GRANT_BASE = 32'd0,
-    parameter [0:0] COMPLETE_FRAME_ACK = 1'b0
+    parameter [0:0] COMPLETE_FRAME_ACK = 1'b0,
+    parameter [0:0] CROP_RESET_SYNC = 1'b0
 ) (
     input  wire         clk_sys,
     input  wire         reset_n,
@@ -728,12 +729,23 @@ module fes_de25_min_scanout #(
     wire arm_frame_now = (sys_state == SYS_IDLE && will_enable && vblank_pref_sync[1]) ||
         (sys_state == SYS_WAIT_DRAIN && drain_ack_edge && !drain_for_stop && !frame_underflow_cap && will_enable);
 
-    always @(posedge clk_sys) begin
-        if (!reset_n)
-            arm_crop_sys <= 1'b0;
-        else if (arm_frame_now)
-            arm_crop_sys <= crop_960;
-    end
+    generate
+        if (CROP_RESET_SYNC) begin : g_arm_crop_sync
+            always @(posedge clk_sys) begin
+                if (!reset_n)
+                    arm_crop_sys <= 1'b0;
+                else if (arm_frame_now)
+                    arm_crop_sys <= crop_960;
+            end
+        end else begin : g_arm_crop_async
+            always @(posedge clk_sys or negedge reset_n) begin
+                if (!reset_n)
+                    arm_crop_sys <= 1'b0;
+                else if (arm_frame_now)
+                    arm_crop_sys <= crop_960;
+            end
+        end
+    endgenerate
 
     // ---- pixel_clk 720p60 raster, M20K FWFT consumer, and CDC drain ----
     reg [10:0] h = 11'd0;

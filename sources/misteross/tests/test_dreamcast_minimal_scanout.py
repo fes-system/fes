@@ -17,7 +17,7 @@ if str(DREAMCAST_DIR) not in sys.path:
     sys.path.insert(0, str(DREAMCAST_DIR))
 
 from boards.de25nano.producers import build_menu_package as menu  # noqa: E402
-from boards.de25nano.scanout import build as B, shared_resets as S  # noqa: E402
+from boards.de25nano.scanout import build as B, output_reset, shared_resets as S  # noqa: E402
 import managed  # noqa: E402
 
 
@@ -157,7 +157,41 @@ class DreamcastMinimalScanoutTests(unittest.TestCase):
         rec_min = json.loads(raw_min)
         self.assertNotIn("minimal_scanout", rec_std["parameters"])
         self.assertTrue(rec_min["parameters"]["minimal_scanout"])
+        self.assertEqual(rec_min["parameters"]["minimal_scanout_cdc_review_policy"], menu.min_scanout_findings.POLICY)
         self.assertNotEqual(hashlib.sha256(raw_std).hexdigest(), hashlib.sha256(raw_min).hexdigest())
+
+    def test_build_record_real_menu_isolates_dreamcast_parameters(self):
+        fake_tools = {"quartus": "26.3 sha256:" + "1" * 64, "qsys": "26.3 sha256:" + "2" * 64,
+                      "ipgenerate": "26.3 sha256:" + "3" * 64, "pfg": "26.3 sha256:" + "4" * 64}
+        fake_exec = {"toolchain": "quartus", "host": "test", "tools": {}}
+        cases = (
+            (False, True, True, True),
+            (True, True, True, True),
+            (True, False, False, False),
+        )
+        for minimal, gdrom, aica_sdram, wip in cases:
+            with self.subTest(minimal=minimal, gdrom=gdrom, aica_sdram=aica_sdram, wip=wip):
+                captured = B.capture(None, minimal_scanout=minimal)
+                with mock.patch.object(B, "capture", return_value=captured):
+                    raw = managed.build_record(
+                        B, "https://github.com/fes-system/fes", "a" * 40, fake_tools, fake_exec, 4,
+                        gdrom=gdrom, live_video=gdrom, wip=wip,
+                        native_aica=aica_sdram, aica_sdram=aica_sdram, minimal_scanout=minimal)
+                params = json.loads(raw)["parameters"]
+                self.assertNotIn("menu_scanout_reset", params)
+                if aica_sdram:
+                    self.assertTrue(output_reset.split_release(params))
+                if minimal:
+                    self.assertIs(params.get("minimal_scanout"), True)
+                    self.assertEqual(params.get("minimal_scanout_cdc_review_policy"),
+                                     menu.min_scanout_findings.POLICY)
+                else:
+                    self.assertNotIn("minimal_scanout", params)
+                    self.assertNotIn("minimal_scanout_cdc_review_policy", params)
+                if not minimal or gdrom:
+                    self.assertEqual(params.get("fifo_reset_sharing"), menu.SHARED_FIFO_RESETS)
+                else:
+                    self.assertNotIn("fifo_reset_sharing", params)
 
     def test_managed_prepare_minimal_scanout_gdrom_and_non_gdrom(self):
         fixture_module = B.load(ROOT / "boards/de25nano/combined/test_build.py", "dc_min_combined_fixture")
