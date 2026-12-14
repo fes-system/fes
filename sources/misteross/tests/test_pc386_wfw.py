@@ -220,7 +220,10 @@ class CompanionRelaunchTest(unittest.TestCase):
                     if bits & 1 << (127 - dot):
                         x = int(120 + (col + (dot % 8 + 0.5) / 8) * 9) - 1
                         y = int((row + (dot // 8 + 0.5) / 16) * 21.6)
-                        canvas.box(x, y, x, y, (170, 170, 170))
+                        # Mimic a dim stroke in one glyph, while the rest
+                        # of both lines keeps its normal contrast.
+                        level = 90 if row == 24 and col == len(note) + 2 else 170
+                        canvas.box(x, y, x, y, (level, level, level))
         frame = canvas.frame()
         self.assertTrue(de25.vga_line_visible(frame, dos, nonce))
         self.assertTrue(de25.vga_line_visible(frame, note, nonce))

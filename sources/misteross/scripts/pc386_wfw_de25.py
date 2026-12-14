@@ -42,14 +42,14 @@ def vga_line_visible(frame, prefix, nonce):
     cell_height = frame.height / 25
     glyphs = vga_glyphs()
 
-    def sample(column, xs, ys):
+    def sample(column, xs, ys, threshold):
         word = 0
         x = tuple(int(left + column * cell_width + point) for point in xs)
         for row_offset in ys:
             for col in x:
                 # DOS uses neutral text on black. Sample at the center
                 # of each VGA dot to avoid edges blended by HDMI scaling.
-                word = (word << 1) | (frame.rgb[(row_offset + col) * 3 + 1] >= 100)
+                word = (word << 1) | (frame.rgb[(row_offset + col) * 3 + 1] >= threshold)
         return word
 
     def read_cell(word):
@@ -70,11 +70,14 @@ def vga_line_visible(frame, prefix, nonce):
                 xs = tuple((dot + 0.5) * cell_width / 8 + dx for dot in range(8))
                 if left + xs[0] < 0:
                     continue
-                if any(read_cell(sample(col, xs, ys)) != char for col, char in enumerate(prefix)):
-                    continue
-                if all(read_cell(sample(col, xs, ys)) == char
-                       for col, char in enumerate(nonce + " ", start=len(prefix))):
-                    return True
+                # Some captured strokes fall below the normal threshold.
+                # Test the label and the entire token at the same threshold.
+                for threshold in (100, 80):
+                    if any(read_cell(sample(col, xs, ys, threshold)) != char for col, char in enumerate(prefix)):
+                        continue
+                    if all(read_cell(sample(col, xs, ys, threshold)) == char
+                           for col, char in enumerate(nonce + " ", start=len(prefix))):
+                        return True
     return False
 
 
