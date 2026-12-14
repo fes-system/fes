@@ -709,7 +709,9 @@ int main(int argc,char **argv) {
         if (std::string(argv[1])=="helpers") { bios_helpers(*ref,bus); return 0; }
         if (std::string(argv[1])=="mode-controls") { mode_controls(*ref,bus); return 0; }
         if (std::string(argv[1])=="v86") { v86_suite(*ref,bus); return 0; }
-        if (std::string(argv[1])=="census") { flat32_census(*ref,bus); return 0; }
+        if (std::string(argv[1])=="census") { instruction_census(*ref,bus,CensusMode::Flat32); return 0; }
+        if (std::string(argv[1])=="census16") { instruction_census(*ref,bus,CensusMode::Protected16); return 0; }
+        if (std::string(argv[1])=="census-real") { instruction_census(*ref,bus,CensusMode::Real); return 0; }
         if (std::string(argv[1])=="dos-helpers") { dos_helpers(*ref,bus); return 0; }
         if (std::string(argv[1])=="kernel") { kernel_helpers(*ref,bus); return 0; }
         if (std::string(argv[1])=="scas" || std::string(argv[1])=="cmps") {

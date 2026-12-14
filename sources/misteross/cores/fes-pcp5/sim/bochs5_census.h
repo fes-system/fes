@@ -1,5 +1,7 @@
-// A census of flat ring-0 32-bit code: every instruction form such code can
-// hold runs once on the oracle and once on the RTL. The RTL may not stop the
+// A census of the code a mode can hold: every instruction form runs once on
+// the oracle and once on the RTL, in flat ring-0 32-bit code, in ring-0
+// 16-bit protected code, or in real mode, whose forms a virtual 8086 task
+// shares. The RTL may not stop the
 // CPU on a form a Pentium runs or faults on, and has to end where the Pentium
 // ends, with its general registers, its defined flags and its memory.
 struct CensusOutcome {
@@ -13,8 +15,13 @@ struct CensusOutcome {
     }
 };
 
-void flat32_census(Oracle &ref,Memory &bus) {
+enum class CensusMode { Flat32, Protected16, Real };
+
+void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
     const uint32_t start=0x200, handlers=0x7000;
+    const bool code16=mode!=CensusMode::Flat32, real=mode==CensusMode::Real;
+    // The selectors of the code under test and of the fault handlers.
+    const unsigned code_cs=real ? 0 : code16 ? 0x20 : 8, handler_cs=real ? 0 : 8;
     struct Form { Bytes bytes; std::string name; unsigned escape=0, op=0x90; int field=-1; unsigned variant=0; };
     // The arithmetic that depends on a count or on the carry runs with four
     // sets of operands: EAX, ECX, EDX, the 8-bit immediate and CF.
@@ -29,6 +36,11 @@ void flat32_census(Oracle &ref,Memory &bus) {
         {"mem",1,4,{0x24,4},true},{"mem",2,3,{0x10,0,0,0},true},{"mem",0,4,{0x8d,0,0x30,0,0},true}};
     const std::vector<Operand> narrow={
         {"mem16",0,7,{},true},{"mem16",1,6,{8},true},{"mem16",0,6,{0x10,0x30},true},{"mem16",0,0,{},true}};
+    // A mode's own address size, and the one an address-size prefix selects.
+    const std::vector<Operand> register_operands(flat.begin(),flat.begin()+2), memory32(flat.begin()+2,flat.end());
+    std::vector<Operand> natural=code16 ? register_operands : flat;
+    if (code16) natural.insert(natural.end(),narrow.begin(),narrow.end());
+    const std::vector<Operand> other=code16 ? memory32 : narrow;
     auto hex=[](unsigned v) { char b[8]; std::snprintf(b,sizeof b,"%02x",v); return std::string(b); };
     auto between=[](unsigned v,unsigned a,unsigned b) { return v>=a && v<=b; };
     std::vector<Form> forms;
@@ -78,8 +90,8 @@ void flat32_census(Oracle &ref,Memory &bus) {
     auto add=[&](const Bytes &prefixes,unsigned escape,unsigned op,int field,const Operand *operand) {
         Form f;
         f.escape=escape; f.op=op; f.field=field; f.variant=variant;
-        bool word=false, address16=false;
-        for (uint8_t p:prefixes) { f.bytes.push_back(p); f.name+=hex(p)+" "; word|=p==0x66; address16|=p==0x67; }
+        bool word=code16, address16=code16;
+        for (uint8_t p:prefixes) { f.bytes.push_back(p); f.name+=hex(p)+" "; word^=p==0x66; address16^=p==0x67; }
         if (escape) { f.bytes.push_back(0x0f); f.name+="0f "; }
         f.bytes.push_back(op); f.name+=hex(op);
         if (operand) {
@@ -106,14 +118,14 @@ void flat32_census(Oracle &ref,Memory &bus) {
             for (unsigned field:fields) {
                 if (!escape && op==0xff && between(field,2,5)) continue;   // indirect transfers
                 if (x87) for (unsigned rm=0;rm<8;++rm) { const Operand st={"reg",3,rm,{},false}; add({},0,op,int(field),&st); }
-                for (const auto &operand:flat) {
+                for (const auto &operand:natural) {
                     if (control && operand.rm!=1) continue;
                     if (x87 && !operand.memory) continue;
                     add({},escape,op,int(field),&operand);
                     if (!x87) add({0x66},escape,op,int(field),&operand);
                     if (operand.memory) add({0x64},escape,op,int(field),&operand);
                 }
-                if (!control) for (const auto &operand:narrow) add({0x67},escape,op,int(field),&operand);
+                if (!control) for (const auto &operand:other) add({0x67},escape,op,int(field),&operand);
             }
         } else {
             const bool known=!escape || op==6 || op==8 || op==9 || between(op,0x80,0x8f) || op==0xa0 || op==0xa1 || op==0xa2 ||
@@ -158,14 +170,20 @@ void flat32_census(Oracle &ref,Memory &bus) {
         const auto &v=variants[f.variant];
         // FS is the segment an override names. Its base is 1000h, so an
         // access through the wrong segment reads or writes the wrong place.
-        Bytes code={0xb8,0x10,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb0,0x18,0x8e,0xe0,   // flat data segments; FS
-                    0xbc,0,0x7f,0,0,0xdb,0xe3,0xd9,0xe8,0xd9,0xe8,                          // ESP; FNINIT; FLD1; FLD1
-                    0xbb,0,0x30,0,0,0xbd,0,0x31,0,0,0xbe,0,0x32,0,0,0xbf,0,0x33,0,0};      // EBX EBP ESI EDI
-        unsigned opcode=0xb8;
-        for (uint32_t value:{v.eax,v.ecx,v.edx}) {
-            code.push_back(uint8_t(opcode++));
+        // Data segments, then FS: selectors in protected mode, paragraphs in real mode.
+        Bytes code=real ? Bytes{0xb8,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb8,0,1,0x8e,0xe0} :
+                   code16 ? Bytes{0xb8,0x28,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb0,0x30,0x8e,0xe0} :
+                            Bytes{0xb8,0x10,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb0,0x18,0x8e,0xe0};
+        // Every register is loaded whole, whatever the code's operand size.
+        auto load=[&](unsigned reg,uint32_t value) {
+            if (code16) code.push_back(0x66);
+            code.push_back(uint8_t(0xb8+reg));
             for (unsigned byte=0;byte<4;++byte) code.push_back(uint8_t(value>>(8*byte)));
-        }
+        };
+        load(4,0x7f00);
+        code.insert(code.end(),{0xdb,0xe3,0xd9,0xe8,0xd9,0xe8});                            // FNINIT; FLD1; FLD1
+        load(3,0x3000); load(5,0x3100); load(6,0x3200); load(7,0x3300);
+        load(0,v.eax); load(1,v.ecx); load(2,v.edx);
         code.push_back(v.carry ? 0xf9 : 0xf8);                                              // STC or CLC
         return code;
     };
@@ -173,10 +191,17 @@ void flat32_census(Oracle &ref,Memory &bus) {
     auto install=[&](const Form &f) {
         std::fill_n(bus.ram.data(),bus.ram.size(),0);
         auto put=[&](unsigned address,const Bytes &bytes) { std::copy(bytes.begin(),bytes.end(),bus.ram.data()+address); };
-        put(0xffff0,{0xea,0,0,0,0xf0});
-        put(bios,{0x0f,0x01,0x16,0,3,0x0f,0x01,0x1e,8,3,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,2,0,0,8,0});
-        put(0x300,{31,0,0,5,0,0,0,0,0xff,0,0,0x10,0,0});
-        put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0, 0xff,0xff,0,0,0,0x92,0xcf,0, 0xff,0xff,0,0x10,0,0x92,0xcf,0});
+        if (real) put(0xffff0,{0xea,0,2,0,0});
+        else {
+            put(0xffff0,{0xea,0,0,0,0xf0});
+            put(bios,{0x0f,0x01,0x16,0,3,0x0f,0x01,0x1e,8,3,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0});
+            put(bios+18,code16 ? Bytes{0xea,0,2,0x20,0} : Bytes{0x66,0xea,0,2,0,0,8,0});
+        }
+        put(0x300,{0x37,0,0,5,0,0,0,0,0xff,0,0,0x10,0,0});
+        // 08 and 10 are flat 32-bit code and data, and 18 data at 1000h. 20,
+        // 28 and 30 are their 16-bit, 64 KiB counterparts.
+        put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0, 0xff,0xff,0,0,0,0x92,0xcf,0, 0xff,0xff,0,0x10,0,0x92,0xcf,0,
+                   0xff,0xff,0,0,0,0x9a,0,0,    0xff,0xff,0,0,0,0x92,0,0,    0xff,0xff,0,0x10,0,0x92,0,0});
         // Every operand, far pointer and stack word reads 00100010h: a valid
         // data selector wherever an instruction takes one from memory. An
         // x87 instruction reads 1.5 instead.
@@ -184,7 +209,8 @@ void flat32_census(Oracle &ref,Memory &bus) {
         for (unsigned a=0x3000;a<0x8000;a+=4) put(a,x87 ? Bytes{0,0,0xc0,0x3f} : Bytes{0x10,0,0x10,0});
         for (unsigned vector=0;vector<32;++vector) {
             const uint32_t target=handlers+4*vector;
-            put(0x1000+8*vector,{uint8_t(target),uint8_t(target>>8),8,0,0,0x8e,0,0});
+            if (real) put(4*vector,{uint8_t(target),uint8_t(target>>8),0,0});
+            else put(0x1000+8*vector,{uint8_t(target),uint8_t(target>>8),8,0,0,0x8e,0,0});
             put(target,{0xeb,0xfe});
         }
         Bytes program=prologue(f);
@@ -194,9 +220,11 @@ void flat32_census(Oracle &ref,Memory &bus) {
         program.push_back(0xeb); program.push_back(0xfe);
         put(start,program);
     };
-    auto landed=[&](uint32_t pc,CensusOutcome &out) {
-        if (pc==end) { out.kind=CensusOutcome::End; return true; }
-        if (pc>=handlers && pc<handlers+4*32 && !(pc&3)) { out.kind=CensusOutcome::Fault; out.detail=(pc-handlers)/4; return true; }
+    auto landed=[&](unsigned selector,uint32_t pc,CensusOutcome &out) {
+        if (selector==code_cs && pc==end) { out.kind=CensusOutcome::End; return true; }
+        if (selector==handler_cs && pc>=handlers && pc<handlers+4*32 && !(pc&3)) {
+            out.kind=CensusOutcome::Fault; out.detail=(pc-handlers)/4; return true;
+        }
         return false;
     };
     std::vector<uint8_t> pentium_ram;
@@ -207,7 +235,7 @@ void flat32_census(Oracle &ref,Memory &bus) {
         ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
         for (unsigned steps=0;steps<6000;++steps) {
             const auto s=ref.get_state();
-            if ((s.cr0&1) && s.seg[SEG_CS].selector==8 && landed(s.eip,out)) {
+            if (bool(s.cr0&1)!=real && landed(s.seg[SEG_CS].selector,s.eip,out)) {
                 for (unsigned r=0;r<8;++r) out.gpr[r]=s.gpr[r];
                 out.eflags=s.eflags;
                 pentium_ram.assign(bus.ram.data(),bus.ram.data()+bus.ram.size());
@@ -231,7 +259,7 @@ void flat32_census(Oracle &ref,Memory &bus) {
                 m.tick(inputs);
                 if (m.cpu.stopped) { out.kind=CensusOutcome::Stop; out.detail=unsigned(m.cpu.stop_reason); return out; }
                 CensusOutcome here;
-                if (m.cpu.cs==8 && landed(m.cpu.pc,here)) {
+                if (landed(m.cpu.cs,m.cpu.pc,here)) {
                     if (++settled==40) {
                         out=here;
                         for (unsigned r=0;r<8;++r) out.gpr[r]=m.reg(r);
@@ -297,6 +325,6 @@ void flat32_census(Oracle &ref,Memory &bus) {
     for (const auto &x:registers) { std::fprintf(stderr,"GPR  %3u  %s\n",x.second,x.first.c_str()); wrong+=x.second; }
     for (const auto &x:flags) { std::fprintf(stderr,"FLAG %3u  %s\n",x.second,x.first.c_str()); flagged+=x.second; }
     for (const auto &x:memory) { std::fprintf(stderr,"MEM  %3u  %s\n",x.second,x.first.c_str()); stored+=x.second; }
-    std::printf("{\"flat32_census\":{\"forms\":%zu,\"agreed\":%u,\"stopped\":%u,\"differed\":%u,\"registers\":%u,\"flags\":%u,\"memory\":%u,\"uncovered\":%u}}\n",
-                forms.size(),agreed,stopped,different,wrong,flagged,stored,uncovered);
+    std::printf("{\"%s_census\":{\"forms\":%zu,\"agreed\":%u,\"stopped\":%u,\"differed\":%u,\"registers\":%u,\"flags\":%u,\"memory\":%u,\"uncovered\":%u}}\n",
+                real ? "real" : code16 ? "pm16" : "flat32",forms.size(),agreed,stopped,different,wrong,flagged,stored,uncovered);
 }
