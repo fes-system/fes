@@ -289,3 +289,45 @@ func TestReplaceFileInvalidatesOpenHandlesAndSerializesConcurrentCreate(t *testi
 		}
 	}
 }
+
+func TestReplaceFileChunksCreateAndReplace(t *testing.T) {
+	_, v := newRecordingDisk(t, 2)
+	ctx := context.Background()
+	if err := v.Mkdir(ctx, "FES"); err != nil {
+		t.Fatal(err)
+	}
+
+	makePayload := func(size int, seed byte) ([]byte, [][]byte) {
+		full := make([]byte, size)
+		for i := range full {
+			full[i] = byte(i) ^ seed
+		}
+		var chunks [][]byte
+		for off := 0; off < len(full); off += 64 << 10 {
+			end := min(off+(64<<10), len(full))
+			chunks = append(chunks, full[off:end])
+		}
+		return full, chunks
+	}
+
+	full1, chunks1 := makePayload(200*1024+333, 0x3a)
+	if err := v.ReplaceFileChunks(ctx, "FES/CHUNKED.BIN", chunks1, len(full1)+1); !errors.Is(err, fs.ErrInvalid) {
+		t.Fatalf("mismatched total err=%v, want fs.ErrInvalid", err)
+	}
+	if err := v.ReplaceFileChunks(ctx, "FES/CHUNKED.BIN", chunks1, len(full1)); err != nil {
+		t.Fatalf("ReplaceFileChunks create: %v", err)
+	}
+	got1, err := v.ReadFile("FES/CHUNKED.BIN")
+	if err != nil || !bytes.Equal(got1, full1) {
+		t.Fatalf("create readback mismatch: err=%v len=%d want=%d", err, len(got1), len(full1))
+	}
+
+	full2, chunks2 := makePayload(140*1024+17, 0xc5)
+	if err := v.ReplaceFileChunks(ctx, "FES/CHUNKED.BIN", chunks2, len(full2)); err != nil {
+		t.Fatalf("ReplaceFileChunks overwrite: %v", err)
+	}
+	got2, err := v.ReadFile("FES/CHUNKED.BIN")
+	if err != nil || !bytes.Equal(got2, full2) {
+		t.Fatalf("overwrite readback mismatch: err=%v len=%d want=%d", err, len(got2), len(full2))
+	}
+}

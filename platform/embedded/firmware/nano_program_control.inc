@@ -31,6 +31,10 @@ static int fes_nano_program_role_resources(uint32_t role,uint32_t abi,
 {
     if(role==FES_NANO_PROGRAM_ROLE_MENU)
         return abi==FES_NANO_PROGRAM_MENU_ABI && !p->rom_bytes;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    if(role==FES_NANO_PROGRAM_ROLE_PR_SHELL)
+        return abi==FES_NANO_PROGRAM_PR_SHELL_ABI && !p->rom_bytes && p->shared_core_shell;
+#endif
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
     if(fes_nano_program_is_upload_shell_role(role))
         return fes_nano_program_has_spectrum48_resources(p);
@@ -45,7 +49,12 @@ int fes_nano_program_control_activate(struct fes_nano_configuration *c,
     struct fes_nano_bridge_snapshot state;
     uint32_t role=0,abi=0,build[4];
     unsigned previous_closed=
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+        (fes_nano_program_active_role==FES_NANO_PROGRAM_ROLE_MENU ||
+         fes_nano_program_active_role==FES_NANO_PROGRAM_ROLE_PR_SHELL) ?
+#else
         fes_nano_program_active_role==FES_NANO_PROGRAM_ROLE_MENU ?
+#endif
             fes_nano_window_phase==FES_WINDOW_RECONFIGURING :
             fes_nano_program_uses_held_control(fes_nano_program_active_role) && fes_nano_computer_phase==2;
     if(fes_nano_program_control_failed || !c || c!=fes_nano_platform_configuration() ||
@@ -87,7 +96,11 @@ static int fes_nano_program_control(uint32_t fid,uint64_t operation,uint64_t own
     if(fid==FES_EMBEDDED_BRIDGE_CALL && cookie==FES_EMBEDDED_BRIDGE_COOKIE &&
        (operation==FES_EMBEDDED_BRIDGE_PROBE_IDENTITY || operation==FES_EMBEDDED_BRIDGE_PROBE_READER ||
         operation==FES_EMBEDDED_BRIDGE_CONFIGURATION))return 1;
-    if(fes_nano_program_active_role==FES_NANO_PROGRAM_ROLE_MENU)
+    if(fes_nano_program_active_role==FES_NANO_PROGRAM_ROLE_MENU
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+       || fes_nano_program_active_role==FES_NANO_PROGRAM_ROLE_PR_SHELL
+#endif
+       )
         return fes_nano_window_control(fid,operation,owner,cookie,generation,c,busy,r);
     if(fes_nano_program_uses_held_control(fes_nano_program_active_role))
         return fes_nano_computer_control(fid,operation,owner,cookie,generation,c,busy,r);

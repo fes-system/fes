@@ -131,7 +131,7 @@ class Machine:
 
     def memory_parameters(self, root, spec, model, native_shell):
         """Guest memory and firmware: the parameters that differ between machines."""
-        if spec.board.has_window(spec):
+        if spec.board.has_window(spec, model):
             memory = {'f2sdram_master_profile': 'scanout+window', 'f2sdram_data_width': 128,
                       'guest_memory': 'hps-window',
                       'window_contract': '%s %d.%d' % WINDOW_INTERFACE,
@@ -140,7 +140,11 @@ class Machine:
             memory = {'f2sdram_master_profile': 'native-scanout-and-probe' if native_shell else 'scanout-only',
                       'f2sdram_data_width': 256, 'guest_memory': self.guest_memory}
         if uploads_firmware(spec):
-            return {**memory, 'firmware_delivery': UPLOAD_ENCODING, 'firmware_bytes': spec.FIRMWARE_BYTES[model]}
+            from boards.de25nano.scanout import machine_findings
+            core_id = self.core_id_for(model)
+            extra = ({'signoff_findings_review_policy': machine_findings.POLICY}
+                     if spec.board.minimal_scanout(spec, model) and core_id in machine_findings.TABLES else {})
+            return {**memory, **extra, 'firmware_delivery': UPLOAD_ENCODING, 'firmware_bytes': spec.FIRMWARE_BYTES[model]}
         # A machine whose models have their own clocks records the model's guest rates.
         record = spec.record_parameters(root, model) if spec.board.per_model_clocks(spec) else spec.record_parameters(root)
         return {**memory, **record}
@@ -156,7 +160,8 @@ class Machine:
         model = self.model(spec, model)
         profile = self.model_profiles.get(model, 'de25-linux-computer-v1')
         if captured is None:
-            captured = spec.board.capture(spec, revision, native=profile == NATIVE_C64_PROFILE, model=model)
+            captured = spec.board.capture(
+                spec, revision, native=profile in (NATIVE_C64_PROFILE, NATIVE_SPECTRUM_PROFILE), model=model)
         if profile == NATIVE_C64_PROFILE and not spec.NATIVE_SOURCES.issubset(captured):
             raise BuildError("native C64 requires the captured upload-shell sources")
         top = Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], cwd=root, text=True).strip())
@@ -178,7 +183,7 @@ class Machine:
                 'programming_profile': profile, 'standard_core': True, 'linux_dma': not native_shell,
                 'expansion_socket': False, **self.memory_parameters(root, spec, model, native_shell),
                 'machine_clock_hz': spec.board.clocks(spec, model)[0], 'audio_clock_requested_hz': 12288000,
-                **({'minimal_scanout': True} if spec.board.minimal_scanout(spec) else
+                **({'minimal_scanout': True} if spec.board.minimal_scanout(spec, model) else
                    {'fifo_reset_sharing': common.SHARED_FIFO_RESETS}),
                 'f2s_data_width': 0, 'scanout_master_data_width': 128,
                 'hps_warm_reset_handshake': True, 'reset_timing_policy': common.TIMED_RESET_RELEASE,
@@ -242,7 +247,7 @@ class Machine:
         board = spec.board
         model = self.model(spec, model)
         profile = self.model_profiles.get(model)
-        captured = board.capture(spec, revision, native=profile == NATIVE_C64_PROFILE, model=model)
+        captured = board.capture(spec, revision, native=profile in (NATIVE_C64_PROFILE, NATIVE_SPECTRUM_PROFILE), model=model)
         paths, identities = common.authenticate_tools(spec, quartus_root)
 
         def front_end():
@@ -312,7 +317,10 @@ class Machine:
                     {**common.authenticate_tools(spec, quartus_root)[1], **front_end()} != identities or
                     common.execution_inputs(paths, env) != execution or
                     self.create_build_record(root, repository, revision, identities, execution,
-                                             board.capture(spec, revision, native=profile == NATIVE_C64_PROFILE, model=model),
+                                             board.capture(
+                                                 spec, revision,
+                                                 native=profile in (NATIVE_C64_PROFILE, NATIVE_SPECTRUM_PROFILE),
+                                                 model=model),
                                              model=model, seed=seed, fes_bios=fes_bios) != record):
                 raise BuildError(self.label + ' source/tool/execution inputs changed during build')
             shutil.copyfile(payload, output / 'core.rbf')

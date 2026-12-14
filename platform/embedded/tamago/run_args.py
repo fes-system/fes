@@ -43,6 +43,8 @@ def build_parser(root, doc):
     parser.add_argument("--shared-core-shell", action="store_true", help="opt-in fixed upload shell for trusted SD packages")
     parser.add_argument("--de25-standard-cores", action="store_true",
                         help="opt in to loading and running all 13 DE25 standard cores on the shared native upload shell")
+    parser.add_argument("--pr-shell", action="store_true",
+                        help="opt in to persistent HDMI+PR static shell support (de25-hdmi-pr-shell-v1)")
     parser.add_argument("--hps-window-base", default="",
                         help="optional physical HPS DDR base address for DE25 HPS window cores")
     parser.add_argument("--hps-window-span", default="",
@@ -164,7 +166,7 @@ def parse_and_validate_args(root, require_experiment, doc, argv=None):
         except (ValueError, OSError, subprocess.CalledProcessError) as error:
             parser.error(str(error))
         return None, None, None
-    if any((args.shared_core_shell, args.de25_standard_cores, args.spectrum48_build, args.spectrum48_package, args.spectrum48_rom, args.spectrum48_tape,
+    if any((args.shared_core_shell, args.de25_standard_cores, args.pr_shell, args.spectrum48_build, args.spectrum48_package, args.spectrum48_rom, args.spectrum48_tape,
             args.c64_build, args.c64_package, args.c64_rom, args.c64_d64, args.c64_disk_swap, args.zx81_tape, args.tenfoot_uart_only)):
         parser.error("native upload shell requires --board de25-nano")
     if args.arm64_features:

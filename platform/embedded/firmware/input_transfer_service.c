@@ -210,6 +210,10 @@ int fes_nano_sdm_entropy_finish(unsigned submitted)
 }
 #endif
 
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+extern int fes_nano_pr_active(void);
+#endif
+
 int fes_nano_sdm_transfer_peek_header(uint32_t header)
 {
  if(service_error)return service_error;
@@ -221,6 +225,14 @@ int fes_nano_sdm_transfer_peek_header(uint32_t header)
      (header & UINT32_C(0xff800800))!=UINT32_C(0x1e000000) ||
      ((header>>12)&0x7ffU)>entropy_capacity)return stop(-13);
   entropy_seen=1;
+  return 0;
+ }
+#endif
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+ if(fes_nano_pr_active()){
+  if(prepare_active || control_pending || !completion_record() ||
+     (header & UINT32_C(0xf0000000)) != (NANO_SDM_CONTROL_HEADER & UINT32_C(0xf0000000)))
+   return stop(-13);
   return 0;
  }
 #endif

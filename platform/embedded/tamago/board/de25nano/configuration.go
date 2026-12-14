@@ -52,6 +52,41 @@ func ReserveConfiguration(source []byte) (*nativefabric.Region, error) {
 	return configurationArena.Reserve(source)
 }
 
+// StagePRPersona stages a partial-reconfiguration persona payload at the
+// pinned uncached configuration base while a static PR shell holds the retainable
+// arena, leaving the final 4 KiB metadata page untouched.
+func StagePRPersona(payload []byte) (uint64, error) {
+	configurationMu.Lock()
+	defer configurationMu.Unlock()
+	if profileConfigurationBase != 0x94800000 || profileConfigurationBytes != 8<<20 ||
+		configurationArena == nil || len(payload) < 64 || len(payload) > nativefabric.MaxProgramBytes {
+		return 0, errors.New("DE25: PR persona staging unavailable")
+	}
+	if err := configurationPublication(); err != nil {
+		return 0, err
+	}
+	dst := unsafe.Slice((*byte)(unsafe.Pointer(uintptr(profileConfigurationBase))), len(payload))
+	copy(dst, payload)
+	if err := configurationPublication(); err != nil {
+		return 0, err
+	}
+	return profileConfigurationBase, nil
+}
+
+// RestorePRStaticShell restores the retained static PR shell bitstream bytes at
+// 0x94800000 before RELEASE_SOURCE and standalone MENU reconfiguration run.
+func RestorePRStaticShell(shell []byte) error {
+	configurationMu.Lock()
+	defer configurationMu.Unlock()
+	if profileConfigurationBase != 0x94800000 || profileConfigurationBytes != 8<<20 ||
+		configurationArena == nil || len(shell) == 0 || len(shell) > nativefabric.MaxProgramBytes {
+		return errors.New("DE25: static PR shell restore unavailable")
+	}
+	dst := unsafe.Slice((*byte)(unsafe.Pointer(uintptr(profileConfigurationBase))), len(shell))
+	copy(dst, shell)
+	return configurationPublication()
+}
+
 func configurationMapping() (arm64map.Observation, error) {
 	if profileConfigurationBase != 0x94800000 || profileConfigurationBytes != 8<<20 {
 		return arm64map.Observation{}, errors.New("DE25: configuration mapping unavailable")

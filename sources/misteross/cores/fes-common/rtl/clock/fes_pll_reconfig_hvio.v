@@ -1,0 +1,724 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Cyclone V altera_pll_reconfig (mgmt_*) -> Agilex 5 HVIO IOPLL (core_avl_*) bridge.
+//
+// Translates standard Cyclone V altera_pll_reconfig writes into Agilex 5 HVIO
+// 5-cycle core_avl_* read-modify-write transactions (production word addressing
+// byte_offset >> 2 with >=5 idle cycles between transfers):
+//   - Waitrequest mode (0x00 bit[0]=0) and polling mode (0x00 bit[0]=1, 0x01 status).
+//   - Direct integer writes: N (0x03), M (0x04), C0..C6 (0x05), plus MIF/BW no-ops (0x08/0x09).
+//   - Fractional K (0x07) matched against parameterized Cyclone V K-profile LUTs
+//     to select pre-solved Agilex 5 (N, M, C0..C6) and optional C-divider modulation.
+//   - Glitch-free C-only updates skip reset (0x80) and recalibration (0x48/0x58/0x88);
+//     N or M changes run the full Agilex 5 HVIO recalibration and relock sequence.
+module fes_pll_reconfig_hvio #(
+    parameter                  PRODUCTION_WORD_ADDR = 1'b1,
+    parameter integer          IDLE_CYCLES          = 5,
+    parameter integer          RST_PULSE_CYCLES     = 8,
+    parameter integer          LOCK_TIMEOUT_CYCLES  = 200000,
+    parameter integer          NUM_OUTPUTS          = 7,
+    parameter integer          NUM_PROFILES         = 0,
+    parameter integer          P_SLOTS              = (NUM_PROFILES > 0) ? NUM_PROFILES : 1,
+    parameter [32*P_SLOTS-1:0] PROFILE_K            = {32*P_SLOTS{1'b0}},
+    parameter [18*P_SLOTS-1:0] PROFILE_N            = {18*P_SLOTS{1'b0}},
+    parameter [18*P_SLOTS-1:0] PROFILE_M            = {18*P_SLOTS{1'b0}},
+    parameter [7*P_SLOTS-1:0]  PROFILE_C_MASK       = {7*P_SLOTS{1'b0}},
+    parameter [126*P_SLOTS-1:0] PROFILE_C           = {126*P_SLOTS{1'b0}},
+    parameter [P_SLOTS-1:0]    PROFILE_CDIV_EN      = {P_SLOTS{1'b0}},
+    parameter [16*P_SLOTS-1:0] PROFILE_CDIV_NUM     = {16*P_SLOTS{1'b0}},
+    parameter [16*P_SLOTS-1:0] PROFILE_CDIV_DEN     = {16*P_SLOTS{1'b0}}
+) (
+    // Cyclone V altera_pll_reconfig Avalon-MM interface
+    input  wire        mgmt_clk,
+    input  wire        mgmt_reset,
+    output wire        mgmt_waitrequest,
+    input  wire        mgmt_read,
+    input  wire        mgmt_write,
+    output wire [31:0] mgmt_readdata,
+    input  wire [5:0]  mgmt_address,
+    input  wire [31:0] mgmt_writedata,
+
+    // Agilex 5 HVIO IOPLL Avalon-MM interface + lock
+    input  wire        pll_locked,
+    output reg  [8:0]  core_avl_address,
+    output reg         core_avl_read,
+    output reg         core_avl_write,
+    output reg  [7:0]  core_avl_writedata,
+    input  wire [7:0]  core_avl_readdata,
+
+    // Telemetry and optional C-divider modulator metadata
+    output reg         init_done,
+    output wire        reconfig_busy,
+    output reg  [3:0]  active_profile,
+    output reg         cdiv_enable,
+    output reg  [15:0] cdiv_pulse_num,
+    output reg  [15:0] cdiv_pulse_den,
+    output reg  [15:0] reconfig_count,
+    output reg         unmapped_k,
+    output reg         lock_timeout
+);
+    localparam [8:0] BYTE_ENABLE_RW = 9'h010;
+    localparam [8:0] BYTE_N_CNT     = 9'h03C;
+    localparam [8:0] BYTE_M_CNT     = 9'h040;
+    localparam [8:0] BYTE_RECAL_EN  = 9'h048;
+    localparam [8:0] BYTE_CAL_STAT  = 9'h058;
+    localparam [8:0] BYTE_C0_CNT    = 9'h05C;
+    localparam [8:0] BYTE_PLL_RST   = 9'h080;
+    localparam [8:0] BYTE_CAL_REQ   = 9'h088;
+
+    function [8:0] hvio_addr;
+        input [8:0] byte_off;
+        begin
+            hvio_addr = PRODUCTION_WORD_ADDR ? (byte_off >> 2) : byte_off;
+        end
+    endfunction
+
+    function [31:0] pack_hvio_n;
+        input [31:0] cur_word;
+        input [17:0] cv_n; // {odd, bypass, high[7:0], low[7:0]}
+        begin
+            pack_hvio_n = {cur_word[31:18], cv_n[17], cv_n[7:0], cv_n[16], cv_n[15:8]};
+        end
+    endfunction
+
+    function [31:0] pack_hvio_m;
+        input [31:0] cur_word;
+        input [17:0] cv_m; // {odd, bypass, high[7:0], low[7:0]}
+        begin
+            pack_hvio_m = {
+                cv_m[16],
+                cur_word[30:29],
+                (cv_m[16] ? 9'd1 : ({1'b0, cv_m[15:8]} + {1'b0, cv_m[7:0]})),
+                cur_word[19:0]
+            };
+        end
+    endfunction
+
+    function [31:0] pack_hvio_c;
+        input [31:0] cur_word;
+        input [17:0] cv_c; // {odd, bypass, high[7:0], low[7:0]}
+        begin
+            pack_hvio_c = {cv_c[17], cv_c[7:0], cur_word[22:9], cv_c[16], cv_c[15:8]};
+        end
+    endfunction
+
+    localparam integer BUS_GAP_CYC = (IDLE_CYCLES < 1) ? 1 : IDLE_CYCLES;
+    localparam integer EFF_OUTPUTS = (NUM_OUTPUTS < 1) ? 1 : ((NUM_OUTPUTS > 7) ? 7 : NUM_OUTPUTS);
+
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg [1:0] lock_sync = 2'b00;
+    always @(posedge mgmt_clk or posedge mgmt_reset) begin
+        if (mgmt_reset) lock_sync <= 2'b00;
+        else            lock_sync <= {lock_sync[0], pll_locked};
+    end
+    wire locked_s = lock_sync[1];
+
+    // Low-level 5-cycle HVIO Avalon-MM engine with mandatory inter-transaction idle gap.
+    localparam [2:0] BUS_IDLE = 3'd0,
+                     BUS_WR   = 3'd1,
+                     BUS_RD   = 3'd2,
+                     BUS_GAP  = 3'd3;
+
+    reg [2:0]  bus_state   = BUS_IDLE;
+    reg [2:0]  bus_cyc     = 3'd0;
+    reg [7:0]  bus_gap_cnt = 8'd0;
+    reg [31:0] bus_tx_word = 32'd0;
+    reg [31:0] bus_rx_word = 32'd0;
+    reg        bus_done    = 1'b0;
+
+    // Upper sequencer FSM
+    localparam [4:0] FSM_WAIT_INIT_LOCK = 5'd0,
+                     FSM_INIT_EN_WR     = 5'd1,
+                     FSM_INIT_N_RD      = 5'd2,
+                     FSM_INIT_M_RD      = 5'd3,
+                     FSM_INIT_C_RD      = 5'd4,
+                     FSM_READY          = 5'd5,
+                     FSM_APPLY_START    = 5'd6,
+                     FSM_APPLY_N_WR     = 5'd7,
+                     FSM_APPLY_M_WR     = 5'd8,
+                     FSM_APPLY_C_LOOP   = 5'd9,
+                     FSM_RECAL_EN_RD    = 5'd10,
+                     FSM_RECAL_EN_WR    = 5'd11,
+                     FSM_CAL_CLR_RD     = 5'd12,
+                     FSM_CAL_CLR_WR     = 5'd13,
+                     FSM_RST_RD         = 5'd14,
+                     FSM_RST_SET_WR     = 5'd15,
+                     FSM_RST_HOLD       = 5'd16,
+                     FSM_RST_CLR_WR     = 5'd17,
+                     FSM_CAL_REQ_RD     = 5'd18,
+                     FSM_CAL_REQ_WR     = 5'd19,
+                     FSM_WAIT_RELOCK    = 5'd20,
+                     FSM_WR_ACK         = 5'd21;
+
+    reg [4:0]  fsm_state = FSM_WAIT_INIT_LOCK;
+    reg [2:0]  c_idx     = 3'd0;
+    reg [31:0] wait_cnt  = 32'd0;
+    reg        saw_unlock = 1'b0;
+
+    // Management register shadow & pending updates
+    reg        polling_mode = 1'b0;
+    reg [31:0] pend_k       = 32'd0;
+    reg [17:0] pend_n       = 18'd0;
+    reg [17:0] pend_m       = 18'd0;
+    reg [17:0] pend_c [0:6];
+    reg        dirty_k      = 1'b0;
+    reg        dirty_n      = 1'b0;
+    reg        dirty_m      = 1'b0;
+    reg [6:0]  dirty_c      = 7'd0;
+    reg        need_recal   = 1'b0;
+
+    // HVIO register shadows
+    reg [31:0] shadow_n     = 32'd0;
+    reg [31:0] shadow_m     = 32'd0;
+    reg [31:0] shadow_c [0:6];
+    reg [31:0] rmw_word     = 32'd0;
+    reg [31:0] rd_latch     = 32'd0;
+
+    wire       start_write_hit = mgmt_write && (mgmt_address == 6'h02);
+    wire       status_ready    = init_done && (fsm_state == FSM_READY);
+
+    assign reconfig_busy = !status_ready;
+    assign mgmt_waitrequest = start_write_hit &&
+        ((fsm_state != FSM_WR_ACK) && (!polling_mode || !init_done || (fsm_state != FSM_READY)));
+
+    wire [31:0] live_readdata = (mgmt_address == 6'h01) ? {31'd0, status_ready} :
+                                (mgmt_address == 6'h00) ? {31'd0, polling_mode} :
+                                (mgmt_address == 6'h07) ? pend_k : 32'd0;
+    assign mgmt_readdata = mgmt_read ? live_readdata : rd_latch;
+
+    integer i;
+    integer lut_p;
+    reg [17:0] lut_n;
+    reg [17:0] lut_m;
+    reg [6:0]  lut_cmask;
+    reg [17:0] lut_c [0:6];
+    reg        lut_cdiv_en;
+    reg [15:0] lut_cdiv_num;
+    reg [15:0] lut_cdiv_den;
+    reg [3:0]  lut_idx;
+    reg        lut_found_k;
+
+    always @* begin
+        lut_found_k  = 1'b0;
+        lut_idx      = 4'd0;
+        lut_n        = 18'd0;
+        lut_m        = 18'd0;
+        lut_cmask    = 7'd0;
+        lut_cdiv_en  = 1'b0;
+        lut_cdiv_num = 16'd0;
+        lut_cdiv_den = 16'd1;
+        for (lut_p = 0; lut_p < 7; lut_p = lut_p + 1) begin
+            lut_c[lut_p] = 18'd0;
+        end
+        if (NUM_PROFILES > 0) begin
+            for (lut_p = 0; lut_p < NUM_PROFILES; lut_p = lut_p + 1) begin
+                if (!lut_found_k && (pend_k == PROFILE_K[32*lut_p +: 32])) begin
+                    lut_found_k  = 1'b1;
+                    lut_idx      = lut_p[3:0];
+                    lut_n        = PROFILE_N[18*lut_p +: 18];
+                    lut_m        = PROFILE_M[18*lut_p +: 18];
+                    lut_cmask    = PROFILE_C_MASK[7*lut_p +: 7];
+                    lut_cdiv_en  = PROFILE_CDIV_EN[lut_p];
+                    lut_cdiv_num = PROFILE_CDIV_NUM[16*lut_p +: 16];
+                    lut_cdiv_den = PROFILE_CDIV_DEN[16*lut_p +: 16];
+                    lut_c[0]     = PROFILE_C[126*lut_p + 0*18 +: 18];
+                    lut_c[1]     = PROFILE_C[126*lut_p + 1*18 +: 18];
+                    lut_c[2]     = PROFILE_C[126*lut_p + 2*18 +: 18];
+                    lut_c[3]     = PROFILE_C[126*lut_p + 3*18 +: 18];
+                    lut_c[4]     = PROFILE_C[126*lut_p + 4*18 +: 18];
+                    lut_c[5]     = PROFILE_C[126*lut_p + 5*18 +: 18];
+                    lut_c[6]     = PROFILE_C[126*lut_p + 6*18 +: 18];
+                end
+            end
+        end
+    end
+
+    wire [31:0] eff_n_word    = pack_hvio_n(shadow_n, dirty_n ? pend_n : lut_n);
+    wire [31:0] eff_m_word    = pack_hvio_m(shadow_m, dirty_m ? pend_m : lut_m);
+    wire        n_will_change = dirty_k ? (eff_n_word != shadow_n) : (dirty_n && (pack_hvio_n(shadow_n, pend_n) != shadow_n));
+    wire        m_will_change = dirty_k ? (eff_m_word != shadow_m) : (dirty_m && (pack_hvio_m(shadow_m, pend_m) != shadow_m));
+    wire [31:0] next_n_word   = pack_hvio_n(shadow_n, pend_n);
+    wire [31:0] next_m_word   = pack_hvio_m(shadow_m, pend_m);
+    wire [31:0] next_c_word   = pack_hvio_c(shadow_c[c_idx], pend_c[c_idx]);
+    wire [31:0] rst_set_word  = rmw_word | 32'h0000_0004;
+    wire [31:0] rst_clr_word  = rmw_word & ~(32'h0000_0004);
+
+    always @(posedge mgmt_clk or posedge mgmt_reset) begin
+        if (mgmt_reset) begin
+            core_avl_address   <= 9'd0;
+            core_avl_read      <= 1'b0;
+            core_avl_write     <= 1'b0;
+            core_avl_writedata <= 8'd0;
+            bus_state          <= BUS_IDLE;
+            bus_cyc            <= 3'd0;
+            bus_gap_cnt        <= 8'd0;
+            bus_tx_word        <= 32'd0;
+            bus_rx_word        <= 32'd0;
+            bus_done           <= 1'b0;
+
+            fsm_state          <= FSM_WAIT_INIT_LOCK;
+            c_idx              <= 3'd0;
+            wait_cnt           <= 32'd0;
+            saw_unlock         <= 1'b0;
+
+            polling_mode       <= 1'b0;
+            pend_k             <= 32'd0;
+            pend_n             <= 18'd0;
+            pend_m             <= 18'd0;
+            dirty_k            <= 1'b0;
+            dirty_n            <= 1'b0;
+            dirty_m            <= 1'b0;
+            dirty_c            <= 7'd0;
+            need_recal         <= 1'b0;
+
+            shadow_n           <= 32'd0;
+            shadow_m           <= 32'd0;
+            rmw_word           <= 32'd0;
+            rd_latch           <= 32'd0;
+
+            init_done          <= 1'b0;
+            active_profile     <= 4'd0;
+            cdiv_enable        <= 1'b0;
+            cdiv_pulse_num     <= 16'd0;
+            cdiv_pulse_den     <= 16'd1;
+            reconfig_count     <= 16'd0;
+            unmapped_k         <= 1'b0;
+            lock_timeout       <= 1'b0;
+
+            for (i = 0; i < 7; i = i + 1) begin
+                pend_c[i]   <= 18'd0;
+                shadow_c[i] <= 32'd0;
+            end
+        end else begin
+            bus_done <= 1'b0;
+
+            if (mgmt_read) begin
+                rd_latch <= live_readdata;
+            end
+
+            // Capture configuration register writes while ready
+            if (mgmt_write && !mgmt_waitrequest) begin
+                case (mgmt_address)
+                    6'h00: polling_mode <= mgmt_writedata[0];
+                    6'h03: begin
+                        pend_n  <= mgmt_writedata[17:0];
+                        dirty_n <= 1'b1;
+                    end
+                    6'h04: begin
+                        pend_m  <= mgmt_writedata[17:0];
+                        dirty_m <= 1'b1;
+                    end
+                    6'h05: begin
+                        if (mgmt_writedata[22:18] < 5'd7) begin
+                            pend_c[mgmt_writedata[20:18]]  <= mgmt_writedata[17:0];
+                            dirty_c[mgmt_writedata[20:18]] <= 1'b1;
+                        end
+                    end
+                    6'h07: begin
+                        pend_k  <= mgmt_writedata;
+                        dirty_k <= 1'b1;
+                    end
+                    default: begin
+                        // 0x02 (Start) and 0x08/0x09 (BW/CP no-ops) handled below or accepted cleanly
+                    end
+                endcase
+            end
+
+            // Low-level 5-cycle HVIO Avalon-MM engine
+            case (bus_state)
+                BUS_WR: begin
+                    if (bus_cyc < 3'd4) begin
+                        bus_cyc <= bus_cyc + 3'd1;
+                        case (bus_cyc)
+                            3'd0: core_avl_writedata <= bus_tx_word[15:8];
+                            3'd1: core_avl_writedata <= bus_tx_word[23:16];
+                            3'd2: core_avl_writedata <= bus_tx_word[31:24];
+                            default: core_avl_writedata <= 8'h00;
+                        endcase
+                    end else begin
+                        core_avl_write     <= 1'b0;
+                        core_avl_writedata <= 8'h00;
+                        bus_gap_cnt        <= 8'd0;
+                        bus_state          <= BUS_GAP;
+                    end
+                end
+
+                BUS_RD: begin
+                    case (bus_cyc)
+                        3'd1: bus_rx_word[7:0]   <= core_avl_readdata;
+                        3'd2: bus_rx_word[15:8]  <= core_avl_readdata;
+                        3'd3: bus_rx_word[23:16] <= core_avl_readdata;
+                        3'd4: bus_rx_word[31:24] <= core_avl_readdata;
+                        default: ;
+                    endcase
+                    if (bus_cyc < 3'd4) begin
+                        bus_cyc <= bus_cyc + 3'd1;
+                    end else begin
+                        core_avl_read <= 1'b0;
+                        bus_gap_cnt   <= 8'd0;
+                        bus_state     <= BUS_GAP;
+                    end
+                end
+
+                BUS_GAP: begin
+                    if (bus_gap_cnt >= BUS_GAP_CYC[7:0] - 8'd1) begin
+                        bus_state <= BUS_IDLE;
+                        bus_done  <= 1'b1;
+                    end else begin
+                        bus_gap_cnt <= bus_gap_cnt + 8'd1;
+                    end
+                end
+
+                default: ;
+            endcase
+
+            // Upper reconfiguration sequencer
+            case (fsm_state)
+                FSM_WAIT_INIT_LOCK: begin
+                    if (locked_s && (bus_state == BUS_IDLE) && !bus_done) begin
+                        core_avl_address   <= hvio_addr(BYTE_ENABLE_RW);
+                        core_avl_write     <= 1'b1;
+                        core_avl_read      <= 1'b0;
+                        core_avl_writedata <= 8'h01;
+                        bus_tx_word        <= 32'h0000_0001;
+                        bus_cyc            <= 3'd0;
+                        bus_state          <= BUS_WR;
+                        fsm_state          <= FSM_INIT_EN_WR;
+                    end
+                end
+
+                FSM_INIT_EN_WR: begin
+                    if (bus_done) begin
+                        core_avl_address <= hvio_addr(BYTE_N_CNT);
+                        core_avl_read    <= 1'b1;
+                        core_avl_write   <= 1'b0;
+                        bus_rx_word      <= 32'd0;
+                        bus_cyc          <= 3'd0;
+                        bus_state        <= BUS_RD;
+                        fsm_state        <= FSM_INIT_N_RD;
+                    end
+                end
+
+                FSM_INIT_N_RD: begin
+                    if (bus_done) begin
+                        shadow_n         <= bus_rx_word;
+                        core_avl_address <= hvio_addr(BYTE_M_CNT);
+                        core_avl_read    <= 1'b1;
+                        core_avl_write   <= 1'b0;
+                        bus_rx_word      <= 32'd0;
+                        bus_cyc          <= 3'd0;
+                        bus_state        <= BUS_RD;
+                        fsm_state        <= FSM_INIT_M_RD;
+                    end
+                end
+
+                FSM_INIT_M_RD: begin
+                    if (bus_done) begin
+                        shadow_m         <= bus_rx_word;
+                        c_idx            <= 3'd0;
+                        core_avl_address <= hvio_addr(BYTE_C0_CNT);
+                        core_avl_read    <= 1'b1;
+                        core_avl_write   <= 1'b0;
+                        bus_rx_word      <= 32'd0;
+                        bus_cyc          <= 3'd0;
+                        bus_state        <= BUS_RD;
+                        fsm_state        <= FSM_INIT_C_RD;
+                    end
+                end
+
+                FSM_INIT_C_RD: begin
+                    if (bus_done) begin
+                        shadow_c[c_idx] <= bus_rx_word;
+                        if ({29'd0, c_idx} + 32'd1 < EFF_OUTPUTS) begin
+                            c_idx            <= c_idx + 3'd1;
+                            core_avl_address <= hvio_addr(BYTE_C0_CNT + (({6'd0, c_idx} + 9'd1) << 2));
+                            core_avl_read    <= 1'b1;
+                            core_avl_write   <= 1'b0;
+                            bus_rx_word      <= 32'd0;
+                            bus_cyc          <= 3'd0;
+                            bus_state        <= BUS_RD;
+                        end else begin
+                            init_done <= 1'b1;
+                            fsm_state <= FSM_READY;
+                        end
+                    end
+                end
+
+                FSM_READY: begin
+                    if (start_write_hit) begin
+                        fsm_state <= FSM_APPLY_START;
+                    end
+                end
+
+                FSM_APPLY_START: begin
+                    if (dirty_k && !lut_found_k) begin
+                        unmapped_k <= 1'b1;
+                        dirty_k    <= 1'b0;
+                        dirty_n    <= 1'b0;
+                        dirty_m    <= 1'b0;
+                        dirty_c    <= 7'd0;
+                        fsm_state  <= polling_mode ? FSM_READY : FSM_WR_ACK;
+                    end else begin
+                        if (dirty_k && lut_found_k) begin
+                            unmapped_k     <= 1'b0;
+                            active_profile <= lut_idx;
+                            cdiv_enable    <= lut_cdiv_en;
+                            cdiv_pulse_num <= lut_cdiv_num;
+                            cdiv_pulse_den <= lut_cdiv_den;
+                            if (!dirty_n) begin
+                                pend_n <= lut_n;
+                            end
+                            if (!dirty_m) begin
+                                pend_m <= lut_m;
+                            end
+                            dirty_n <= (eff_n_word != shadow_n);
+                            dirty_m <= (eff_m_word != shadow_m);
+                            for (i = 0; i < 7; i = i + 1) begin
+                                if (!dirty_c[i] && lut_cmask[i]) begin
+                                    pend_c[i]  <= lut_c[i];
+                                    dirty_c[i] <= (pack_hvio_c(shadow_c[i], lut_c[i]) != shadow_c[i]);
+                                end
+                            end
+                            need_recal <= n_will_change || m_will_change;
+                        end else begin
+                            dirty_n    <= n_will_change;
+                            dirty_m    <= m_will_change;
+                            need_recal <= n_will_change || m_will_change;
+                        end
+                        dirty_k        <= 1'b0;
+                        c_idx          <= 3'd0;
+                        reconfig_count <= reconfig_count + 16'd1;
+                        fsm_state      <= FSM_APPLY_N_WR;
+                    end
+                end
+
+                FSM_APPLY_N_WR: begin
+                    if ((bus_state == BUS_IDLE) && !bus_done) begin
+                        if (dirty_n) begin
+                            shadow_n           <= next_n_word;
+                            dirty_n            <= 1'b0;
+                            core_avl_address   <= hvio_addr(BYTE_N_CNT);
+                            core_avl_write     <= 1'b1;
+                            core_avl_read      <= 1'b0;
+                            core_avl_writedata <= next_n_word[7:0];
+                            bus_tx_word        <= next_n_word;
+                            bus_cyc            <= 3'd0;
+                            bus_state          <= BUS_WR;
+                        end else begin
+                            fsm_state <= FSM_APPLY_M_WR;
+                        end
+                    end else if (bus_done) begin
+                        fsm_state <= FSM_APPLY_M_WR;
+                    end
+                end
+
+                FSM_APPLY_M_WR: begin
+                    if ((bus_state == BUS_IDLE) && !bus_done) begin
+                        if (dirty_m) begin
+                            shadow_m           <= next_m_word;
+                            dirty_m            <= 1'b0;
+                            core_avl_address   <= hvio_addr(BYTE_M_CNT);
+                            core_avl_write     <= 1'b1;
+                            core_avl_read      <= 1'b0;
+                            core_avl_writedata <= next_m_word[7:0];
+                            bus_tx_word        <= next_m_word;
+                            bus_cyc            <= 3'd0;
+                            bus_state          <= BUS_WR;
+                        end else begin
+                            c_idx     <= 3'd0;
+                            fsm_state <= FSM_APPLY_C_LOOP;
+                        end
+                    end else if (bus_done) begin
+                        c_idx     <= 3'd0;
+                        fsm_state <= FSM_APPLY_C_LOOP;
+                    end
+                end
+
+                FSM_APPLY_C_LOOP: begin
+                    if (bus_done) begin
+                        if (c_idx < 3'd6) begin
+                            c_idx <= c_idx + 3'd1;
+                        end else begin
+                            fsm_state <= need_recal ? FSM_RECAL_EN_RD : (polling_mode ? FSM_READY : FSM_WR_ACK);
+                        end
+                    end else if (bus_state == BUS_IDLE) begin
+                        if (dirty_c[c_idx]) begin
+                            shadow_c[c_idx]    <= next_c_word;
+                            dirty_c[c_idx]     <= 1'b0;
+                            core_avl_address   <= hvio_addr(BYTE_C0_CNT + ({6'd0, c_idx} << 2));
+                            core_avl_write     <= 1'b1;
+                            core_avl_read      <= 1'b0;
+                            core_avl_writedata <= next_c_word[7:0];
+                            bus_tx_word        <= next_c_word;
+                            bus_cyc            <= 3'd0;
+                            bus_state          <= BUS_WR;
+                        end else if (c_idx < 3'd6) begin
+                            c_idx <= c_idx + 3'd1;
+                        end else begin
+                            fsm_state <= need_recal ? FSM_RECAL_EN_RD : (polling_mode ? FSM_READY : FSM_WR_ACK);
+                        end
+                    end
+                end
+
+                FSM_RECAL_EN_RD: begin
+                    if ((bus_state == BUS_IDLE) && !bus_done) begin
+                        core_avl_address <= hvio_addr(BYTE_RECAL_EN);
+                        core_avl_read    <= 1'b1;
+                        core_avl_write   <= 1'b0;
+                        bus_rx_word      <= 32'd0;
+                        bus_cyc          <= 3'd0;
+                        bus_state        <= BUS_RD;
+                    end else if (bus_done) begin
+                        rmw_word  <= bus_rx_word | 32'h0000_4000; // bit[14] = 1
+                        fsm_state <= FSM_RECAL_EN_WR;
+                    end
+                end
+
+                FSM_RECAL_EN_WR: begin
+                    if ((bus_state == BUS_IDLE) && !bus_done) begin
+                        core_avl_address   <= hvio_addr(BYTE_RECAL_EN);
+                        core_avl_write     <= 1'b1;
+                        core_avl_read      <= 1'b0;
+                        core_avl_writedata <= rmw_word[7:0];
+                        bus_tx_word        <= rmw_word;
+                        bus_cyc            <= 3'd0;
+                        bus_state          <= BUS_WR;
+                    end else if (bus_done) begin
+                        fsm_state <= FSM_CAL_CLR_RD;
+                    end
+                end
+
+                FSM_CAL_CLR_RD: begin
+                    if ((bus_state == BUS_IDLE) && !bus_done) begin
+                        core_avl_address <= hvio_addr(BYTE_CAL_STAT);
+                        core_avl_read    <= 1'b1;
+                        core_avl_write   <= 1'b0;
+                        bus_rx_word      <= 32'd0;
+                        bus_cyc          <= 3'd0;
+                        bus_state        <= BUS_RD;
+                    end else if (bus_done) begin
+                        rmw_word  <= bus_rx_word & ~(32'h0020_0080); // clear bits [21] and [7]
+                        fsm_state <= FSM_CAL_CLR_WR;
+                    end
+                end
+
+                FSM_CAL_CLR_WR: begin
+                    if ((bus_state == BUS_IDLE) && !bus_done) begin
+                        core_avl_address   <= hvio_addr(BYTE_CAL_STAT);
+                        core_avl_write     <= 1'b1;
+                        core_avl_read      <= 1'b0;
+                        core_avl_writedata <= rmw_word[7:0];
+                        bus_tx_word        <= rmw_word;
+                        bus_cyc            <= 3'd0;
+                        bus_state          <= BUS_WR;
+                    end else if (bus_done) begin
+                        fsm_state <= FSM_RST_RD;
+                    end
+                end
+
+                FSM_RST_RD: begin
+                    if ((bus_state == BUS_IDLE) && !bus_done) begin
+                        core_avl_address <= hvio_addr(BYTE_PLL_RST);
+                        core_avl_read    <= 1'b1;
+                        core_avl_write   <= 1'b0;
+                        bus_rx_word      <= 32'd0;
+                        bus_cyc          <= 3'd0;
+                        bus_state        <= BUS_RD;
+                    end else if (bus_done) begin
+                        rmw_word  <= bus_rx_word;
+                        fsm_state <= FSM_RST_SET_WR;
+                    end
+                end
+
+                FSM_RST_SET_WR: begin
+                    if ((bus_state == BUS_IDLE) && !bus_done) begin
+                        core_avl_address   <= hvio_addr(BYTE_PLL_RST);
+                        core_avl_write     <= 1'b1;
+                        core_avl_read      <= 1'b0;
+                        core_avl_writedata <= rst_set_word[7:0];
+                        bus_tx_word        <= rst_set_word;
+                        bus_cyc            <= 3'd0;
+                        bus_state          <= BUS_WR;
+                    end else if (bus_done) begin
+                        wait_cnt  <= 32'd0;
+                        fsm_state <= FSM_RST_HOLD;
+                    end
+                end
+
+                FSM_RST_HOLD: begin
+                    if (wait_cnt >= RST_PULSE_CYCLES) begin
+                        fsm_state <= FSM_RST_CLR_WR;
+                    end else begin
+                        wait_cnt <= wait_cnt + 32'd1;
+                    end
+                end
+
+                FSM_RST_CLR_WR: begin
+                    if ((bus_state == BUS_IDLE) && !bus_done) begin
+                        core_avl_address   <= hvio_addr(BYTE_PLL_RST);
+                        core_avl_write     <= 1'b1;
+                        core_avl_read      <= 1'b0;
+                        core_avl_writedata <= rst_clr_word[7:0];
+                        bus_tx_word        <= rst_clr_word;
+                        bus_cyc            <= 3'd0;
+                        bus_state          <= BUS_WR;
+                    end else if (bus_done) begin
+                        fsm_state <= FSM_CAL_REQ_RD;
+                    end
+                end
+
+                FSM_CAL_REQ_RD: begin
+                    if ((bus_state == BUS_IDLE) && !bus_done) begin
+                        core_avl_address <= hvio_addr(BYTE_CAL_REQ);
+                        core_avl_read    <= 1'b1;
+                        core_avl_write   <= 1'b0;
+                        bus_rx_word      <= 32'd0;
+                        bus_cyc          <= 3'd0;
+                        bus_state        <= BUS_RD;
+                    end else if (bus_done) begin
+                        rmw_word  <= bus_rx_word | 32'h0000_0800; // bit[11] = 1
+                        fsm_state <= FSM_CAL_REQ_WR;
+                    end
+                end
+
+                FSM_CAL_REQ_WR: begin
+                    if ((bus_state == BUS_IDLE) && !bus_done) begin
+                        core_avl_address   <= hvio_addr(BYTE_CAL_REQ);
+                        core_avl_write     <= 1'b1;
+                        core_avl_read      <= 1'b0;
+                        core_avl_writedata <= rmw_word[7:0];
+                        bus_tx_word        <= rmw_word;
+                        bus_cyc            <= 3'd0;
+                        bus_state          <= BUS_WR;
+                    end else if (bus_done) begin
+                        wait_cnt   <= 32'd0;
+                        saw_unlock <= 1'b0;
+                        fsm_state  <= FSM_WAIT_RELOCK;
+                    end
+                end
+
+                FSM_WAIT_RELOCK: begin
+                    if (!locked_s) begin
+                        saw_unlock <= 1'b1;
+                    end
+                    if ((wait_cnt >= 32'd4) && locked_s && (saw_unlock || (wait_cnt >= 32'd16))) begin
+                        lock_timeout <= 1'b0;
+                        need_recal   <= 1'b0;
+                        fsm_state    <= polling_mode ? FSM_READY : FSM_WR_ACK;
+                    end else if (wait_cnt >= LOCK_TIMEOUT_CYCLES) begin
+                        lock_timeout <= 1'b1;
+                        need_recal   <= 1'b0;
+                        fsm_state    <= polling_mode ? FSM_READY : FSM_WR_ACK;
+                    end else begin
+                        wait_cnt <= wait_cnt + 32'd1;
+                    end
+                end
+
+                FSM_WR_ACK: begin
+                    fsm_state <= FSM_READY;
+                end
+
+                default: fsm_state <= FSM_READY;
+            endcase
+        end
+    end
+endmodule

@@ -113,6 +113,10 @@ type HPSContextVerifier struct {
 	computerClosed         bool
 	computerReturn         BridgeSnapshot
 	computerSDResumed      bool
+	prShellGeneration      uint64
+	prShellClosed          bool
+	prShellReturn          BridgeSnapshot
+	prShellSDResumed       bool
 	rom                    *romControlMap
 	configurationMu        sync.Mutex
 	completedConfiguration *ConfigurationTransfer

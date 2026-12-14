@@ -104,12 +104,22 @@ def sdram_pads(spec):
     return pads
 
 
-def has_window(spec):
-    return getattr(spec, "WINDOW", False)
+def has_window(spec, model=None):
+    if hasattr(spec, "has_window"):
+        return bool(spec.has_window(model))
+    return bool(getattr(spec, "WINDOW", False))
 
 
-def minimal_scanout(spec):
+def minimal_scanout(spec, model=None):
+    if hasattr(spec, "minimal_scanout"):
+        return bool(spec.minimal_scanout(model))
     return bool(getattr(spec, "MINIMAL_SCANOUT", False))
+
+
+def sdc_path(spec, model=None):
+    if hasattr(spec, "sdc"):
+        return spec.sdc(model)
+    return spec.SDC
 
 
 def selected_scanout(source):
@@ -132,16 +142,25 @@ def capture(spec, revision=None, *, native=False, model=None):
     def read(path):
         return (ROOT / path).read_bytes() if revision is None else subprocess.check_output(
             ["git", "show", revision + ":" + path], cwd=ROOT)
-    is_minimal = minimal_scanout(spec)
+    is_minimal = minimal_scanout(spec, model)
+    is_window = has_window(spec, model)
     sources = selected_scanout(read(BOARD + "scanout/build.py")).capture(revision, minimal_scanout=is_minimal)
-    paths = set(spec.SOURCES)
+    paths = set(spec.sources(model) if hasattr(spec, "sources") else spec.SOURCES)
     if native:
         paths |= getattr(spec, "NATIVE_SOURCES", set())
-    paths |= {BOARD + "shared-rtl/" + name for name in SHELL_FILES + ("fes_menu_reader.v", "fes_de25_machine_audio.v")}
-    paths |= {BOARD + "machine/board.py", clocks(spec, model)[1],
+    paths |= {BOARD + "shared-rtl/" + name for name in SHELL_FILES
+              if not (is_minimal and name in ("fes_display_plane.v", "fes_menu_video.v"))}
+    if not is_minimal:
+        paths.add(BOARD + "shared-rtl/fes_menu_reader.v")
+    paths.add(BOARD + "shared-rtl/fes_de25_machine_audio.v")
+    paths |= {BOARD + "machine/board.py", clocks(spec, model)[1], sdc_path(spec, model),
               BOARD + "shared-rtl/generated/fes_firmware_upload.vh",
               BOARD + "zx81-hps/fes_de25_computer.v", BOARD + "zx81-hps/generated/fes_de25_computer.vh",
               BOARD + "zx81-hps/build.py", BOARD + "zx81/build.py", COMMON + "rtl/fes_display_cdc.v"}
+    if is_window:
+        paths |= {BOARD + "pc386/generated/fes_de25_hps_window.vh",
+                  BOARD + "pc386/fes_de25_hps_window_control.v",
+                  COMMON + "rtl/fes_hps_ddr_guard.v"}
     paths |= {COMMON + "rtl/" + name for name in ("fes_audio_output.v", "fes_audio_i2s.v")}
     paths |= {COMMON + "generated/" + name for name in
               ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh")}
@@ -155,17 +174,21 @@ def capture(spec, revision=None, *, native=False, model=None):
 
 def component_files(spec, sources, *, native=False, model=None):
     """Every file of the Qsys component, and the record of each derivation."""
-    is_minimal = minimal_scanout(spec)
+    is_minimal = minimal_scanout(spec, model)
+    is_native = native or (hasattr(spec, "is_native_model") and spec.is_native_model(model))
     display = module(sources, BOARD + "display/build.py", "machine_selected_display")
     if per_model_clocks(spec):
         files, derived = spec.component_files(sources, model)
     else:
-        files, derived = spec.component_files(sources, native=True) if native else spec.component_files(sources)
+        files, derived = spec.component_files(sources, native=True) if is_native else spec.component_files(sources)
     for name in SHELL_FILES:
+        if is_minimal and name in ("fes_display_plane.v", "fes_menu_video.v"):
+            continue
         files[name] = sources[BOARD + "shared-rtl/" + name]
     files["fes_display_cdc.v"] = sources[COMMON + "rtl/fes_display_cdc.v"]
-    files["fes_menu_reader_de25.v"], derived["fes_menu_reader_de25.v"] = display.retarget_menu_ram(
-        sources[BOARD + "shared-rtl/fes_menu_reader.v"])
+    if not is_minimal:
+        files["fes_menu_reader_de25.v"], derived["fes_menu_reader_de25.v"] = display.retarget_menu_ram(
+            sources[BOARD + "shared-rtl/fes_menu_reader.v"])
     for name in ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh"):
         files["generated/" + name] = sources[COMMON + "generated/" + name]
     files["generated/fes_firmware_upload.vh"] = sources[BOARD + "shared-rtl/generated/fes_firmware_upload.vh"]
@@ -400,10 +423,11 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     scanout.capture = lambda revision=None, *, minimal_scanout=False: sources.copy()
     observed = identity() if revision is None else {}
     selected_revision = revision or observed.get("base_revision", observed.get("fes_revision"))
-    is_minimal = minimal_scanout(spec)
+    is_minimal = minimal_scanout(spec, model)
+    is_window = has_window(spec, model)
     output, combined, hps, display = scanout.prepare(archive, output, selected_revision,
         hps_first=True, linux_dma=not native_hps, package_build_id=None if native_hps else build_id,
-        window=has_window(spec), minimal_scanout=is_minimal)
+        window=is_window, minimal_scanout=is_minimal)
     if native_hps:
         # The projection uses the diagnostic scanout's retained vendor HPS,
         # JTAG and probe. Adopt the project-only identity produced by it.
@@ -415,7 +439,7 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
         path = local / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-    (local / "machine-clocks.sdc").write_bytes(sources[spec.SDC])
+    (local / "machine-clocks.sdc").write_bytes(sources[sdc_path(spec, model)])
     # Memory initialisation a machine's sources read by bare name.
     for name, data in spec.project_files(sources).items():
         (project / name).write_bytes(data)
@@ -447,7 +471,7 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     exports = "".join(f"add_interface fes_scanout_{name} conduit end\n"
                       f"set_interface_property fes_scanout_{name} EXPORT_OF fes_scanout.{name}\n"
                       for name in conduits)
-    if has_window(spec):
+    if is_window:
         exports += window_script(window_offset(sources))
     script = replace_once(script, anchor, exports + anchor)
     anchor = ("add_interface fes_scanout_video conduit end\n"
@@ -455,7 +479,7 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     exports = "".join(f"add_interface fes_scanout_{name} conduit end\n"
                       f"set_interface_property fes_scanout_{name} EXPORT_OF subsys_periph.fes_scanout_{name}\n"
                       for name in conduits)
-    if has_window(spec):
+    if is_window:
         exports += WINDOW_TOP
     exports += ("add_instance fes_scanout_machine_clock altera_clock_bridge 19.2.0\n"
                 f"set_instance_parameter_value fes_scanout_machine_clock EXPLICIT_CLOCK_RATE {machine_hz}\n"
@@ -467,7 +491,7 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     top = top_path.read_text()
     for pin in ("HDMI_MCLK", "HDMI_SCLK", "HDMI_LRCLK", "HDMI_I2S"):
         top = replace_once(top, f".{pin}({pin})", f".{pin}()")
-    if has_window(spec):
+    if is_window:
         top = connect_window_reset(top)
     top_path.write_text(replace_once(top, TOP_BEFORE, top_after(spec, model)))
     machine_ip = sources[pll_ip]
@@ -523,7 +547,7 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
         "staged_source_sha256": ZX81.standard_staged_sources(project)}
     if external:
         inputs[RECORD]["external_sha256"] = dict(external)
-    if has_window(spec):
+    if is_window:
         inputs[RECORD]["window"] = {"contract": "fes.fabric.de25-hps-window 1.0",
                                     "control_offset": window_offset(sources), "bridge": dict(WINDOW_BRIDGE),
                                     "max_additional_latency": WINDOW_MAX_ADDITIONAL_LATENCY}
@@ -674,14 +698,15 @@ def verify(spec, output, scanout, hps, display):
         if any(item.findtext("name") == "sdram" for item in definition.findall("boundary/interfaces/interface")):
             raise ValueError("generated machine has SDRAM pins it does not declare")
     connections = {(c.get("kind"), c.get("start"), c.get("end")): c for c in tree.findall("connection")}
-    is_minimal = minimal_scanout(spec)
+    is_minimal = minimal_scanout(spec, model)
+    is_window = has_window(spec, model)
     pixel_clock_port = "subsys_periph_fes_scanout.pixel_clk" if is_minimal else "subsys_periph_fes_scanout.clk"
     for kind, start, end, value in (
         ("clock", "subsys_periph_periph_clk.out_clk", "subsys_periph_fes_scanout.clk_sys", 100000000),
         ("clock", "subsys_periph_fes_pixel_clk.out_clk", pixel_clock_port, 74250000),
         ("clock", "subsys_periph_fes_machine_clk.out_clk", "subsys_periph_fes_scanout.machine_clk", clocks(spec, model)[0]),
         ("avalon", "subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_scanout.computer", OFFSET),
-    ) + (window_routes(selected["window"]["control_offset"], clocks(spec, model)[0]) if has_window(spec) else ()):
+    ) + (window_routes(selected["window"]["control_offset"], clocks(spec, model)[0]) if is_window else ()):
         connection = connections.get((kind, start, end))
         parameter = "clockRateSysInfo" if kind == "clock" else "baseAddress"
         if connection is None or int(connection.findtext("parameter[@name='" + parameter + "']/value"), 0) != value:
@@ -700,7 +725,7 @@ def verify(spec, output, scanout, hps, display):
     if (display.pll_parameters((project / "fes_mailbox/machine_pll.ip").read_bytes()) !=
             selected["machine_pll"]["parameters"]):
         raise ValueError("generation changed the machine PLL")
-    window = verify_window(project, modules, endpoint, connections, hps, scanout) if has_window(spec) else None
+    window = verify_window(project, modules, endpoint, connections, hps, scanout) if is_window else None
     return {"build_identity": build_identity, "standard_sdc_sha256": selected["standard_sdc_sha256"],
             **({"window": window} if window is not None else {}),
             "computer_offset": OFFSET, "managed_fabric": scanout.verify_managed_fabric(directory, hps),
@@ -740,7 +765,7 @@ def generate(spec, output, scanout, combined, hps, display, tool, version):
                 spec.generate_ip(directory / "project", tool), indent=2, sort_keys=True) + "\n")
         combined.generate(output / "combined", hps, display, tool, version)
     scanout.repair_generated_reset_timing(directory)
-    if not minimal_scanout(spec):
+    if not minimal_scanout(spec, inputs[RECORD]["model"]):
         shared_resets(spec, scanout, directory, inputs[RECORD]["model"]).apply(directory)
     path = directory / "generation.json"
     generation = json.loads(path.read_text())

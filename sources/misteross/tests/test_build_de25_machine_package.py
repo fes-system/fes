@@ -67,8 +67,10 @@ class MachineProducerTests(unittest.TestCase):
             cls.captured[producer] = spec.board.capture(spec)
         c64_spec = c64.MACHINE.spec(ROOT)
         cls.native_c64_captured = c64_spec.board.capture(c64_spec, native=True)
+        spectrum_spec = spectrum.MACHINE.spec(ROOT)
+        cls.native_spectrum_captured = spectrum_spec.board.capture(spectrum_spec, native=True, model='native48')
         data = {}
-        for captured in (*cls.captured.values(), cls.native_c64_captured):
+        for captured in (*cls.captured.values(), cls.native_c64_captured, cls.native_spectrum_captured):
             data.update({Path(name).relative_to('sources/misteross').as_posix(): value
                          for name, value in captured.items()})
         for name in (spectrum.RECIPE, atari_st.RECIPE, c64.RECIPE, pcxt.RECIPE, pc386.RECIPE, shared.SHARED, shared.ABI, 'boards/de25nano/build.py',
@@ -109,7 +111,8 @@ class MachineProducerTests(unittest.TestCase):
                 self.assertEqual(parameters['rom_id'], rom_id)
                 self.assertEqual((parameters['model'], parameters['firmware_bytes']), (model, size))
                 self.assertEqual(parameters['firmware_delivery'], 'gp-firmware-upload-v1')
-                self.assertEqual(parameters['guest_memory'], 'fabric-bram' if producer is c64 else 'board-sdram')
+                self.assertEqual(parameters['guest_memory'],
+                                 'fabric-bram' if producer is c64 else 'hps-window' if producer is spectrum else 'board-sdram')
                 self.assertEqual(parameters['programming_profile'], 'de25-linux-computer-v1')
                 self.assertEqual(parameters['machine_clock_hz'], MACHINE_CLOCK[producer])
                 self.assertFalse(parameters['expansion_socket'])
@@ -139,13 +142,16 @@ class MachineProducerTests(unittest.TestCase):
                 self.assertEqual(manifest['target'], {'platform': 'de25_nano', 'device': shared.DEVICE,
                                                       'programming_profile': 'de25-linux-computer-v1'})
                 self.assertEqual(manifest['abi'], {'id': 'fes.computer', 'major': 1, 'minor': ABI_MINOR[producer]})
-                self.assertEqual({i['id'] for i in manifest['interfaces']}, SHELL | media)
+                window_ifaces = ({'fes.memory.hps-ddr', 'fes.fabric.de25-hps-window', 'fes.capture.de25-native'}
+                                 if producer is spectrum else set())
+                self.assertEqual({i['id'] for i in manifest['interfaces']}, SHELL | media | window_ifaces)
                 # Only a disk controller, declared beside its disk unit, and the
                 # snapshot classes the cassette unit runs are optional.
                 self.assertEqual({i['id'] for i in manifest['interfaces'] if not i['required']},
-                                 media & {'fes.media.spectrum-disk-plus3', 'fes.media.spectrum-disk-trdos',
-                                          'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128',
-                                          'fes.media.spectrum-snapshot-plus3'})
+                                 (media & {'fes.media.spectrum-disk-plus3', 'fes.media.spectrum-disk-trdos',
+                                           'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128',
+                                           'fes.media.spectrum-snapshot-plus3'}) |
+                                 ({'fes.capture.de25-native'} if producer is spectrum else set()))
                 versions = {i['id']: (i['major'], i['minor']) for i in manifest['interfaces']}
                 self.assertEqual(versions['fes.fabric.de25-scanout'], (1, 3))
                 self.assertEqual(versions['fes.fabric.firmware-upload'], (1, 0))
@@ -190,7 +196,9 @@ class MachineProducerTests(unittest.TestCase):
         payload = build / 'native48.rbf'
         payload.write_bytes(b'unqualified native payload fixture')
         self.addCleanup(payload.unlink)
-        record = self.record(spectrum, 'native48')
+        record = spectrum.create_build_record(self.root, REPOSITORY, self.revision,
+                                              self.tools, self.execution, self.native_spectrum_captured,
+                                              model='native48')
         fields = verify_record_source_at_revision(self.root, record)
         self.assertIn(shared.NATIVE_SPECTRUM_COMPOSER, fields['source_inputs'])
         self.assertEqual(fields['parameters']['f2sdram_master_profile'], 'native-scanout-and-probe')
@@ -200,7 +208,9 @@ class MachineProducerTests(unittest.TestCase):
         linux = json.loads(self.record(spectrum, '48'))
         self.assertNotIn(shared.NATIVE_SPECTRUM_COMPOSER, linux['source_inputs'])
         self.assertTrue(linux['parameters']['linux_dma'])
-        self.assertEqual(linux['parameters']['f2sdram_data_width'], 256)
+        self.assertEqual(linux['parameters']['f2sdram_data_width'], 128)
+        self.assertEqual(linux['parameters']['guest_memory'], 'hps-window')
+        self.assertTrue(linux['parameters']['minimal_scanout'])
         manifest = tomllib.loads(spectrum.manifest(record, payload).decode())
         self.assertEqual(manifest['target']['programming_profile'], 'de25-native-spectrum48-v1')
         self.assertNotEqual(build_identity(record), build_identity(self.record(spectrum, '48')))
@@ -468,7 +478,7 @@ class MachineProducerTests(unittest.TestCase):
                       pc386.MACHINE.spec(ROOT).board.capture(spec))
         self.assertIn('maximumPendingWriteTransactions 16',
                       (ROOT / 'boards/de25nano/pc386/fes_de25_pc386_standard_hw.tcl').read_text())
-        for non_min in (spectrum, pcxt):
+        for non_min in (pcxt,):
             rec = json.loads(self.record(non_min, next(iter(non_min.MACHINE.descriptions))))['parameters']
             self.assertNotIn('minimal_scanout', rec)
             self.assertEqual(rec['fifo_reset_sharing'], 'shared-fifo-reset-release-v2')

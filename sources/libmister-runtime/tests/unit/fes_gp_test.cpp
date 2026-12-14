@@ -3842,6 +3842,12 @@ void TestRetainedStandardMachineGuards()
 	const auto refused = pc386.driver.EnsureRetainedComputerSaved(pc386.descriptor, kComputerDeadline);
 	assert(refused.code == mister::ErrorCode::save_failed && refused.phase == "save");
 	assert(pc386.bridge.endpoint.requests.empty());
+	// A capture-only window core (Spectrum on fes.capture.de25-native) has no
+	// writable guest disk in HPS DDR, so retained recovery still succeeds.
+	FirmwareFixture spec_cap(kSpectrumCapabilities | 0x1000u, kSpectrumTapeLimits,
+		mister_test::De25SpectrumCaptureDescriptor(), 16384);
+	spec_cap.driver.BeginSession();
+	assert(spec_cap.driver.EnsureRetainedComputerSaved(spec_cap.descriptor, kComputerDeadline).ok());
 }
 
 int main()

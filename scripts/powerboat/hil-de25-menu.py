@@ -82,12 +82,12 @@ def frame(name, attempts=6, capture_timeout=25, settle_visible=True,
         nonlocal capture_attempt
         attempt = capture_attempt
         capture_attempt += 1
-        args = ['timeout', '-k', '1', str(capture_timeout), 'ffmpeg', '-loglevel', 'error', '-y', '-f', 'v4l2']
+        args = ['timeout', '-k', '1', str(capture_timeout), 'ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-f', 'v4l2']
         if attempt % 2:
             args += ['-input_format', 'mjpeg']
         args += ['-i', VIDEO, '-vf', 'select=gte(n\\,15)', '-frames:v', '1', str(path)]
-        if subprocess.run(args, capture_output=True).returncode == 0 and path.exists() and path.stat().st_size > 2000:
-            raw = subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', str(path), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], capture_output=True).stdout
+        if subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True).returncode == 0 and path.exists() and path.stat().st_size > 2000:
+            raw = subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-i', str(path), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdin=subprocess.DEVNULL, capture_output=True).stdout
             count = len(raw) // 3
             width = 1920 if count >= 1920 * 1080 else 1280
             height = count // width

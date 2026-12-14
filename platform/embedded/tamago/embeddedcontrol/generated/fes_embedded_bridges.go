@@ -33,6 +33,8 @@ const (
 	FesEmbeddedBridgeHpsIoTag             uint32 = 0x46484931
 	FesEmbeddedBridgeReleaseSource        uint32 = 0xe
 	FesEmbeddedBridgeSourceReleaseTag     uint32 = 0x46535231
+	FesEmbeddedBridgePreparePr            uint32 = 0xf
+	FesEmbeddedBridgePrTag                uint32 = 0x46505231
 	FesEmbeddedBridgeRequestFabric        uint32 = 0x100
 	FesEmbeddedBridgeRequestHeld          uint32 = 0x200
 	FesEmbeddedBridgeNotReady             uint32 = 0x5
