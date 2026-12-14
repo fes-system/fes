@@ -1337,7 +1337,10 @@ def verify_wet_wip_inputs(project, fields):
     receipt = inputs["dreamcast"]
     identity = build_identity(encode_build_record(fields))
     tcl = (project / "integrate-mailbox.tcl").read_text()
-    if (not signoff.record_wet_profile(fields) or
+    minimal = fields['parameters'].get('minimal_scanout', False)
+    if inputs["scanout"].get("minimal_scanout", False) is not minimal:
+        raise ValueError("scanout selection differs from the wet build record")
+    if (not signoff.record_wet_profile(fields, diagnostic_minimal=minimal) or
             receipt.get(WET_WIP_KEY) != WET_WIP_PROFILE or
             inputs["scanout"].get("build_id") != identity or
             re.findall(r"^set_instance_parameter_value fes_scanout BUILD_ID (\S+)$", tcl, re.M) != ["0x" + identity]):

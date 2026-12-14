@@ -1502,7 +1502,7 @@ def record_hps_only_loader(record):
     return True
 
 
-def record_wet_profile(record):
+def record_wet_profile(record, *, diagnostic_minimal=False):
     p = record['parameters']
     city_keys = {holly_city.KEY, holly_city.TA_RESET_KEY, 'holly_city_sampler_sha256'}
     if WET_WIP_KEY not in p:
@@ -1526,6 +1526,13 @@ def record_wet_profile(record):
         build.holly_gouraud.OUTPUT_KEY: build.holly_gouraud.SAMPLER_SHA256,
         'linux_dma': True,
     }
+    if diagnostic_minimal:
+        require(p.get('minimal_scanout') is True and 'dreamcast_response_fifo' not in p,
+                'minimal scanout diagnostic requires direct AVM without the CDC response FIFO')
+        del selected['dreamcast_response_fifo']
+        selected['minimal_scanout'] = True
+    else:
+        require('minimal_scanout' not in p, 'minimal scanout is not admitted for wet packaging')
     if city_keys.intersection(p):
         selected.update(holly_city.record_fields(record.get('source_inputs', {}),
                                                  preserve_ta_reset=holly_city.TA_RESET_KEY in p))
