@@ -429,6 +429,7 @@ def port_spec(tree, core_id):
         pll_files["fes/pll.toml"] = (tree / port.PLL_SETTINGS_FILE).read_bytes()
         project_files[PLL_SETTINGS_TCL] = core_pll_settings_tcl(pll, counters)
         spec.time_settings = lambda project, tool: time_settings(spec, project, tool)
+        spec.setting_admission = lambda hps: setting_admission(spec, hps)
     # What identifies the port in a build, beside the board's captured sources.
     spec.EXTERNAL_SHA256 = {"port/" + name: sha(data) for name, (_, data) in sorted(files.items())}
     spec.EXTERNAL_SHA256.update({"port-pll/" + name: sha(data) for name, data in sorted(pll_files.items())})
@@ -610,11 +611,13 @@ def core_pll_settings_tcl(pll, counters):
 def time_settings(spec, project, tool):
     """Time each setting but the start, which the compile timed: one timing
     analysis each with the core's clocks at that setting (FES_CORE_PLL_SETTING,
-    fes_mister_setting_timing.tcl). Any failing check fails the build."""
+    fes_mister_setting_timing.tcl). A failing check blocks the package, as the
+    start's do (setting_admission)."""
     script = project / "fes_mailbox" / "fes_mister_setting_timing.tcl"
     analyser = Path(tool).with_name("quartus_sta")
     results = {}
-    for index, setting in enumerate(spec.pll_settings[1:], start=1):
+    # The start too, as a record beside the others: the compile's gate admits it.
+    for index, setting in enumerate(spec.pll_settings):
         summary = project / "output_files" / f"golden_top.setting{index}.timing.txt"
         environment = dict(os.environ, FES_CORE_PLL_SETTING=str(index), FES_SETTING_TIMING=str(summary))
         log = project.parent / f"setting{index}-timing.log"
@@ -630,7 +633,10 @@ def time_settings(spec, project, tool):
         checks = setting_timing(text, pulses)
         failing = [check for check in checks if check["slack"] < 0]
         if failing:
-            # The project is not kept after a failed build: its reports go to the log.
+            # A failing setting but the start blocks the package, as the start's own gate does
+            # (setting_admission); the project is not kept, so its reports go to the log.
+            print(f"de25-mister-shell: PLL setting {setting.name} has failing timing checks: " + "; ".join(
+                f"{check['kind']} {check['clock']} {check['slack']}" for check in failing[:6]), file=sys.stderr)
             print("\n".join(line for line in log.read_text().splitlines()
                             if "DE25 MiSTer shell" in line or "Error" in line or "Critical" in line)[:20000],
                   file=sys.stderr)
@@ -638,13 +644,23 @@ def time_settings(spec, project, tool):
                     summary.with_name(summary.name + f".paths{corner}") for corner in range(1, len(pulses) + 1)]:
                 print(f"--- {report.name}", file=sys.stderr)
                 print(report.read_text()[:60000], file=sys.stderr)
-            raise ValueError(f"PLL setting {setting.name} fails timing: " + "; ".join(
-                f"{check['kind']} {check['clock']} {check['slack']}" for check in failing[:4]))
         results[setting.name] = {"checks": checks, "summary_sha256": sha(summary.read_bytes())}
     return results
 
 
 SETTING_KINDS = ("setup", "hold", "recovery", "removal", "pulse")
+
+
+def setting_admission(spec, hps):
+    """Whether every retuned setting's analysis passed: the compile's own
+    timing gate covers only the start setting. True for a PLL without settings."""
+    if not hasattr(spec, "time_settings"):
+        return True
+    results = json.loads((Path(hps) / "setting-timing.json").read_text())
+    if set(results) != {setting.name for setting in spec.pll_settings}:
+        raise ValueError("setting timing does not cover every PLL setting")
+    return all(check["slack"] >= 0 for setting in spec.pll_settings[1:]
+               for check in results[setting.name]["checks"])
 
 
 def setting_timing(text, pulses=()):

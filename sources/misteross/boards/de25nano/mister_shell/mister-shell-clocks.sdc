@@ -213,7 +213,7 @@ set_false_path -from $i2s_lock -to $i2s_data
 # analysis of its own (build.py time_settings), FES_CORE_PLL_SETTING naming
 # it: each of the IOPLL's output clocks is made again at that setting's M and
 # C. N is every setting's, so the ratio of the two is the whole change.
-if {[info exists ::env(FES_CORE_PLL_SETTING)]} {
+if {[info exists ::env(FES_CORE_PLL_SETTING)] && $::env(FES_CORE_PLL_SETTING) ne "0"} {
     source fes_mister_core_pll_settings.tcl
     set setting $::env(FES_CORE_PLL_SETTING)
     if {![string is integer -strict $setting] || $setting < 1 || $setting >= [llength $fes_core_pll_settings]} {

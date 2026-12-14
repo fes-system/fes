@@ -4,7 +4,8 @@
 # in the project directory with FES_CORE_PLL_SETTING naming the setting, which
 # mister-shell-clocks.sdc reads, and FES_SETTING_TIMING the file it writes:
 # one line per clock and check kind, its worst slack over every corner,
-# and beside it each corner's minimum pulse width report.
+# and beside it each corner's minimum pulse width report and its failing
+# clocks' worst paths. Setting 0 is the start, as the compile timed it.
 project_open golden_top
 create_timing_netlist
 read_sdc
@@ -30,9 +31,18 @@ foreach corner [get_available_operating_conditions] {
     }
     incr corners
     report_min_pulse_width -nworst 1 -file "$::env(FES_SETTING_TIMING).pulse$corners"
-    # The worst paths, for the build log when a check fails.
-    report_timing -setup -npaths 6 -detail path_and_clock -file "$::env(FES_SETTING_TIMING).paths$corners"
-    report_timing -hold -npaths 6 -detail path_and_clock -append -file "$::env(FES_SETTING_TIMING).paths$corners"
+    # Each failing clock's worst paths, for the build log.
+    set report "$::env(FES_SETTING_TIMING).paths$corners"
+    close [open $report w]
+    foreach {kind option} {setup -setup hold -hold recovery -recovery removal -removal} {
+        foreach_in_collection clock [get_clocks *] {
+            set paths [get_timing_paths $option -to_clock $clock -npaths 1]
+            if {[get_collection_size $paths] == 0} continue
+            foreach_in_collection path $paths {set slack [get_path_info -slack $path]}
+            if {$slack >= 0} continue
+            report_timing $option -to_clock $clock -npaths 8 -detail summary -append -file $report
+        }
+    }
 }
 dict for {key slack} $worst {
     puts $out "FES-TIMING [lindex $key 0] [string map {{ } _} [lindex $key 1]] $slack"

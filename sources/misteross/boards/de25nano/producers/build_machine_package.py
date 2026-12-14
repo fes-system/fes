@@ -289,6 +289,12 @@ class Machine:
                     audio = None if compile_only else audio_reference.collect(
                         selected, paths['quartus'].with_name('quartus_sta'), vendor_archive)
                     timing = common.timing_evidence(selected, async_review=review, audio_review=audio)
+                    # A spec with clock settings the compile does not time
+                    # (a MiSTer port's retuned PLL) admits only if each passed.
+                    if hasattr(spec, 'setting_admission'):
+                        timing['settings_timing_admission'] = spec.setting_admission(selected / 'combined/hps')
+                        timing['package_timing_admission'] = (timing['package_timing_admission'] and
+                                                              timing['settings_timing_admission'])
                     (output / (name + '-timing.json')).write_text(
                         json.dumps(timing, indent=2, sort_keys=True) + '\n')
                     return selected / 'combined/hps/linux-boot.core.rbf', timing
