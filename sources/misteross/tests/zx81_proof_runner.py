@@ -27,6 +27,44 @@ class ProofPhaseRunResult:
     stderr: str
 
 
+def is_zombie_pid(pid: int) -> bool:
+    """Return True when /proc reports pid as a terminated zombie ('Z')."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    after = stat.rsplit(")", 1)
+    return len(after) == 2 and after[1].lstrip().startswith("Z")
+
+
+def _pgid_has_live_process(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    proc_root = Path("/proc")
+    if proc_root.is_dir():
+        found_any = False
+        for entry in proc_root.iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            after = stat.rsplit(")", 1)
+            if len(after) != 2:
+                continue
+            fields = after[1].split()
+            if len(fields) >= 3 and fields[2] == str(pgid):
+                found_any = True
+                if fields[0] != "Z":
+                    return True
+        if found_any:
+            return False
+    return True
+
+
 def _stop_and_reap_process_group(proc: subprocess.Popen, grace_seconds: float) -> None:
     """Stop and reap only the owned process group rooted at proc.pid."""
     try:
@@ -44,20 +82,14 @@ def _stop_and_reap_process_group(proc: subprocess.Popen, grace_seconds: float) -
         except ProcessLookupError:
             pass
         deadline = time.monotonic() + 1.0
-        while time.monotonic() < deadline:
-            try:
-                os.killpg(proc.pid, 0)
-            except ProcessLookupError:
-                break
+        while time.monotonic() < deadline and _pgid_has_live_process(proc.pid):
             time.sleep(0.05)
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
         for _ in range(40):
-            try:
-                os.killpg(proc.pid, 0)
-            except ProcessLookupError:
+            if not _pgid_has_live_process(proc.pid):
                 break
             time.sleep(0.05)
     finally:
