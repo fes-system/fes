@@ -67,8 +67,10 @@ or model.
 `scripts/powerboat/de25_hilq.py` gives every D25 pull request the selection
 `de25:pr`. A `core:de25-<name>` or `core:de25-all` label does not widen that
 selection. The poller does not set `seal_producer` again when
-`builds/<pr>-<sha8>/seal.result` already exists, including a line that starts
-`FAIL CANCELLED by Lander`.
+`builds/<pr>-<sha8>/seal.result` is a finished `DONE` or `FAIL` line,
+including `FAIL CANCELLED by Lander`. The `RUNNING` marker is in progress.
+`de25-seal-remote.sh` writes it before the 3090 license fallback re-invokes
+the sealer on that same directory, and that retry still runs.
 
 `de25:pr` reads the pull request's changed paths and applies four rules:
 

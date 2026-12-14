@@ -309,8 +309,43 @@ class PowerboatScriptTests(unittest.TestCase):
             hilq.arm_seal(entry, root)
             self.assertEqual(entry['seal_producer'], 'de25:pr')
             self.assertTrue(hilq.needs_seal(root, pr, 'b' * 40))
+            (build / 'seal.result').write_text('RUNNING\n')
+            entry.pop('seal_skipped', None)
+            hilq.arm_seal(entry, root)
+            self.assertEqual(entry['seal_producer'], 'de25:pr')
+            self.assertNotIn('seal_skipped', entry)
+            self.assertTrue(hilq.needs_seal(root, pr, head))
+            (build / 'seal.result').write_text('DONE /tmp/a.fcore ' + 'a' * 64 + ' fes.menu\n')
+            self.assertFalse(hilq.needs_seal(root, pr, head))
         promoter = (self.dir / 'de25-baseline-auto.sh').read_text()
         self.assertIn('menu:fes.menu zx81:fes.zx81', promoter)
+
+    def test_running_marker_does_not_block_the_license_fallback(self):
+        """de25-seal-remote.sh writes RUNNING, then re-invokes the sealer locally."""
+        sealer = (self.dir / 'de25-seal-auto.sh').read_text()
+        remote = (self.dir / 'de25-seal-remote.sh').read_text()
+        self.assertLess(remote.index('echo RUNNING > "$B/seal.result"'),
+                        remote.index('bash "$Q/de25-seal-auto.sh"'))
+        start = sealer.index('# BEGIN seal_result_is_complete')
+        end = sealer.index('# END seal_result_is_complete')
+        function = sealer[start:end]
+        with tempfile.TemporaryDirectory() as directory:
+            result = Path(directory) / 'seal.result'
+            def decide(text):
+                result.write_text(text)
+                script = function + f'''
+if seal_result_is_complete {result}; then echo BLOCK; else echo PROCEED; fi
+'''
+                return subprocess.check_output(['bash', '-c', script], text=True).strip()
+            self.assertEqual(decide('RUNNING\n'), 'PROCEED')
+            self.assertEqual(decide('FAIL CANCELLED by Lander operator stop\n'), 'BLOCK')
+            self.assertEqual(decide('FAIL DE25 producer plan failed\n'), 'BLOCK')
+            self.assertEqual(decide('DONE /tmp/a.fcore ' + 'ab' * 32 + ' fes.menu\n'), 'BLOCK')
+            result.unlink()
+            missing = function + f'''
+if seal_result_is_complete {result}; then echo BLOCK; else echo PROCEED; fi
+'''
+            self.assertEqual(subprocess.check_output(['bash', '-c', missing], text=True).strip(), 'PROCEED')
 
 
 def scope_head():

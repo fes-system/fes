@@ -44,13 +44,29 @@ def build_dir(builds_root, pr, head):
     return Path(builds_root) / f"{pr}-{str(head)[:8]}"
 
 
+def seal_result_is_complete(path) -> bool:
+    """True when ``seal.result`` starts with a finished ``DONE`` or ``FAIL`` line.
+
+    ``FAIL CANCELLED`` counts. The ``RUNNING`` marker written before a build,
+    and before the 3090 license fallback re-invokes the sealer, does not.
+    """
+    file = Path(path)
+    if not file.is_file():
+        return False
+    lines = file.read_text().splitlines()
+    if not lines:
+        return False
+    return lines[0].startswith(("DONE", "FAIL"))
+
+
 def needs_seal(builds_root, pr, head) -> bool:
-    """False once ``seal.result`` exists, including ``FAIL CANCELLED by Lander``.
+    """False once ``seal.result`` is a finished DONE or FAIL line.
 
     A cancel, a failure, and a finished seal are all results. The poller must
-    not set ``seal_producer`` again for that head.
+    not set ``seal_producer`` again for that head. An in-progress ``RUNNING``
+    marker does not block.
     """
-    return not (build_dir(builds_root, pr, head) / "seal.result").is_file()
+    return not seal_result_is_complete(build_dir(builds_root, pr, head) / "seal.result")
 
 
 def arm_seal(entry: dict, builds_root) -> dict:

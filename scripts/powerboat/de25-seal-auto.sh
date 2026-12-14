@@ -16,9 +16,24 @@ Q=${SEAL_Q:-$FES_HOST_ROOT/fes-hil-work/hilq}
 R=${SEAL_R:-$FES_HOST_ROOT/fes-hil-work/fes}
 B=$Q/builds/$PR-${HEAD:0:8} W=$Q/builds/$PR-${HEAD:0:8}/wt-seal BW=$Q/builds/$PR-${HEAD:0:8}/wt-base
 PRODUCER_TIME_CAP=10800
-# A PR seal that already recorded a result, including "FAIL CANCELLED by Lander",
-# is not run again. Nightly auto/full/all selections are unchanged.
-if [ "${SELECTION#de25:}" = pr ] && [ -f "$B/seal.result" ]; then
+# BEGIN seal_result_is_complete
+# 0 when the file's first line is a finished DONE or FAIL result. CANCELLED is
+# a FAIL line. 1 when the file is missing or is the in-progress RUNNING marker.
+# de25-seal-remote.sh writes RUNNING on Powerboat before the 3090 license
+# fallback re-invokes this script against that same build directory.
+seal_result_is_complete() {
+  local file=$1 line
+  [ -f "$file" ] || return 1
+  IFS= read -r line < "$file" || true
+  case "$line" in
+    DONE*|FAIL*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+# END seal_result_is_complete
+# A finished PR result is not run again. RUNNING does not count. Nightly
+# auto/full/all selections are unchanged.
+if [ "${SELECTION#de25:}" = pr ] && seal_result_is_complete "$B/seal.result"; then
   printf 'PR seal %s already exists; not re-arming\n' "$B/seal.result" >&2
   exit 0
 fi
