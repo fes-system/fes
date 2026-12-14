@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import io
 import json
@@ -951,6 +952,49 @@ class Main(unittest.TestCase):
             info.size = len(raw)
             archive.addfile(info, io.BytesIO(raw))
         self.assertEqual(conf.package_interfaces(package), ["fes.media.c64-disk"])
+
+    def test_hil_ffmpeg_invocations_disable_stdin(self):
+        root = Path(__file__).resolve().parents[1]
+        for rel in (
+            "scripts/de25_conformance.py",
+            "scripts/de25_boot_screen.py",
+            "scripts/de25_pc386_smoke.py",
+            "scripts/powerboat/hil-de25-menu.py",
+        ):
+            tree = ast.parse((root / rel).read_text())
+            cmd_lists = [
+                [elt.value for elt in node.elts if isinstance(elt, ast.Constant) and isinstance(elt.value, str)]
+                for node in ast.walk(tree)
+                if isinstance(node, ast.List)
+                and any(isinstance(elt, ast.Constant) and elt.value == "ffmpeg" for elt in node.elts)
+            ]
+            self.assertTrue(cmd_lists, f"expected ffmpeg invocation list in {rel}")
+            for cmds in cmd_lists:
+                self.assertIn("-nostdin", cmds, f"missing -nostdin in {rel}: {cmds}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            png = Path(tmp) / "frame.png"
+            png.write_bytes(b"fake")
+            recorded = []
+
+            def fake_run(cmd, **kwargs):
+                recorded.append((cmd, kwargs.get("stdin")))
+                if "-rawvideo" in cmd or "rawvideo" in cmd:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=b"\x00" * (1280 * 16 * 3))
+                return subprocess.CompletedProcess(cmd, 1, stdout="")
+
+            with mock.patch("scripts.de25_conformance.subprocess.run", side_effect=fake_run):
+                self.assertFalse(conf.grab("/dev/video0", Path(tmp) / "missing.png"))
+                conf.rgb(png)
+            with mock.patch("scripts.de25_conformance.subprocess.run", side_effect=fake_run), \
+                 mock.patch("scripts.de25_conformance.tesseract", return_value=""), \
+                 mock.patch("scripts.de25_conformance.text_rows", return_value=[(0, 16)]):
+                conf.ocr(png)
+
+        self.assertTrue(recorded)
+        for cmd, stdin_arg in recorded:
+            self.assertEqual(stdin_arg, subprocess.DEVNULL, f"expected DEVNULL stdin for {cmd}")
+            self.assertIn("-nostdin", cmd, f"missing -nostdin for {cmd}")
 
 
 if __name__ == "__main__":
