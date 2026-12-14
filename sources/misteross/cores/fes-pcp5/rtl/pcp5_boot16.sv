@@ -1053,15 +1053,44 @@ module pcp5_boot16 (
     wire v86_sensitive=vm && eflags[13:12]!=3 && (op inside {8'h9c,8'h9d,8'hcd,8'hcf,8'hfa,8'hfb});
     wire v86_privileged=vm && (op==8'hf4 || (op==8'h0f && (mr==8'h06 || mr==8'h08 || mr==8'h09 || mr[7:2]==6'h08 ||
                          mr==8'h30 || mr==8'h32 || (mr==8'h01 && (after_mr[5:3] inside {3'd2,3'd3,3'd6,3'd7})))));
-    // The protected-mode selector instructions are not recognized there.
-    wire v86_undefined=vm && (op==8'h63 || (op==8'h0f && (mr==8'h00 || mr==8'h02 || mr==8'h03)));
+    // The opcodes a Pentium does not define raise #UD in every mode. The
+    // one-byte map's ModRM follows the opcode, and the 0F map's the second
+    // opcode byte. undefined_bytes counts the bytes that decide.
+    wire [2:0] map_field=mr[5:3], late_field=after_mr[5:3];
+    wire map_register=mr[7:6]==3, late_register=after_mr[7:6]==3;
+    wire undefined_one=
+        ((op==8'h62 || op==8'h8d || op==8'hc4 || op==8'hc5) && map_register) ||
+        (op==8'h8c && map_field>=6) || (op==8'h8e && (map_field==1 || map_field>=6)) ||
+        ((op==8'h8f || op==8'hc6 || op==8'hc7) && map_field!=0) ||
+        (op==8'hfe && map_field>=2) || (op==8'hff && (map_field==7 || (map_register && (map_field==3 || map_field==5)))) ||
+        (op==8'hd9 && (map_register ? (mr inside {[8'hd1:8'hd7],8'he2,8'he3,8'he6,8'he7,8'hef}) : map_field==1)) ||
+        (op==8'hda && map_register && mr!=8'he9) ||
+        (op==8'hdb && (map_register ? !(mr inside {[8'he0:8'he4]}) : (map_field inside {3'd1,3'd4,3'd6}))) ||
+        (op==8'hdd && (map_register ? map_field>=6 : (map_field==1 || map_field==5))) ||
+        (op==8'hde && map_register && map_field==3 && mr!=8'hd9) ||
+        (op==8'hdf && (map_register ? (map_field>=5 || (map_field==4 && mr!=8'he0)) : map_field==1));
+    wire defined_two=mr<=8'h03 || (mr inside {8'h06,8'h08,8'h09,8'h0d,8'h30,8'h31,8'h32,8'h38,8'h3a,8'hc0,8'hc1,8'hc7}) ||
+                     mr[7:2]==6'h08 || mr[7:5]==3'b100 ||
+                     (mr[7:4]==4'ha && !(mr inside {8'ha6,8'ha7,8'hae})) || (mr[7:4]==4'hb && mr!=8'hb8 && mr!=8'hb9) ||
+                     mr[7:3]==5'b11001;
+    wire undefined_late=op==8'h0f &&
+        ((mr==8'h00 && late_field>=6) ||
+         (mr==8'h01 && (late_field==5 || (late_register && (late_field inside {3'd0,3'd1,3'd2,3'd3,3'd7})))) ||
+         ((mr==8'h20 || mr==8'h22) && (late_field inside {3'd1,3'd5,3'd6,3'd7})) ||
+         ((mr==8'hb2 || mr==8'hb4 || mr==8'hb5) && late_register) ||
+         (mr==8'hba && !late_field[2]) ||
+         (mr==8'hc7 && (late_field!=1 || late_register)));
+    // Real mode and a virtual 8086 task do not recognize the selector instructions.
+    wire undefined_real=(!cr0[0] || vm) && (op==8'h63 || (op==8'h0f && (mr==8'h00 || mr==8'h02 || mr==8'h03)));
+    wire undefined_opcode=undefined_one || (op==8'h0f && !defined_two) || undefined_late || undefined_real;
+    wire [2:0] undefined_bytes=undefined_late ? 3'd3 : 3'd2;
     // Privileged instructions fault before register or memory side effects.
     wire user_privileged=cr0[0] && current_cpl!=0 && (vm ? v86_sensitive || v86_privileged :
          (table_load || (current_cpl==3 && (op==8'hf4 || ((op==8'hfa || op==8'hfb) && !direct_io_privilege) ||
           (op==8'h0f && (mr==8'h06 || mr==8'h08 || mr==8'h09 ||
            ((mr[7:2]==6'h08) && after_mr[7:6]==3 && (mr[0] || (after_mr[5:3] inside {3'd0,3'd2,3'd3,3'd4}))) ||
            (mr==8'h00 && (after_mr[5:3] inside {3'd2,3'd3})) ||
-           (mr==8'h01 && (after_mr[5:3] inside {3'd6,3'd7}))))))));
+           (mr==8'h01 && (after_mr[5:3]==6 || (after_mr[5:3]==7 && after_mr[7:6]!=3)))))))));
     assign io_port=string_port ? data_a[15:0] : op[3] ? data_b[15:0] : {8'd0,mr};
     assign io_size=string_port ? (mem_alu_byte ? 2'd0 : mem_alu_wide ? 2'd2 : 2'd1) :
                              !op[0] ? 2'd0 : wide ? 2'd2 : 2'd1;
@@ -2021,6 +2050,7 @@ module pcp5_boot16 (
                 range_error=1;
         end
         if (phase==RUN && bounded_x87 && prefixed_d9) length=3;
+        if (phase==RUN && undefined_opcode) length=5'(prefix_count)+5'(undefined_bytes);
         valid=!reset && !stopped && !handoff && operands_ready &&
 `ifdef PCP5_HIGH_CLOCK
               // Preserve the comparison with zero for a blocked packet.
@@ -2031,7 +2061,7 @@ module pcp5_boot16 (
               (phase!=STRING_BOUNDARY || insn_count!=0);
 `endif
         if (phase==RUN && lock_prefix && !memory_bit_write) supported=0;
-        if (phase==RUN && (user_privileged || v86_undefined)) supported=0;
+        if (phase==RUN && (user_privileged || undefined_opcode)) supported=0;
         // INS and OUTS ask before their first element, whatever the count is.
         if (phase==RUN && string_io && io_map_needed && !io_granted) supported=0;
         // The gate sequencer checks each frame slot against its selected SS.
@@ -2157,12 +2187,20 @@ module pcp5_boot16 (
         end else if (protected_irq_enable && cr0[31] &&
                      ((fetch_exception && boundary) || (valid && memory_fault))) begin
             enter_exception(ip,8'd14,fault_linear,fault_code);
+        end else if (valid && phase==RUN && undefined_opcode && (protected_irq_enable || !cr0[0])) begin
+            if (cr0[0]) enter_exception(ip,8'd6,32'd0,4'd0);
+            else begin
+                pending_ip<=ip; int_vector<=6;
+                interrupt_during_rep<=0; hardware_interrupt<=1; processor_exception<=0; page_exception<=0; phase<=IRQ_STACK;
+            end
         end else if (valid && protected_irq_enable &&
                      (all_access || stack_addr32 || code32 || protected_call_write || protected_return_read || (phase==RUN && (seg_stack || flags_stack))) && stack_limit_fault) begin
             enter_exception(ip,8'd12,32'd0,4'd0);
         end else if (valid && range_error && protected_irq_enable &&
                      (phase==LODS_READ || phase==XLAT_READ || (checked_far_transfer && (phase==FAR_PTR_IP || phase==FAR_PTR_CS)) ||
                       phase==RET_NEAR || phase==DIV_READ ||
+                      // A checked operand faults at its first access, before the instruction changes anything.
+                      (mem_checked && (first_ea_access || phase==PTR_OFFSET || phase==PTR_SELECTOR)) ||
                       (first_ea_access && (group_push_mem || read_near_pointer || read_multiply || shifted_memory || double_memory || bit_memory_active ||
                                         memory_extend || table_access || stack_addr32 && group_pop_mem)))) begin
             enter_exception(ip,(phase!=RET_NEAR && mem_segment_id==2) ? 8'd12 : 8'd13,32'd0,4'd0);
@@ -2185,8 +2223,6 @@ module pcp5_boot16 (
             else begin stopped<=1; stop_reason<=1; end
         end else if (valid && phase==RUN && protected_irq_enable && user_privileged) begin
             enter_exception(ip,8'd13,32'd0,4'd0);
-        end else if (valid && phase==RUN && protected_irq_enable && v86_undefined) begin
-            enter_exception(ip,8'd6,32'd0,4'd0);
         end else if (valid && phase==RUN && protected_irq_enable && port_instruction && io_map_needed && !io_granted) begin
             // A TSS too short to hold the map's offset admits no port.
             io_map_port<=io_port; io_map_size<=io_size;
