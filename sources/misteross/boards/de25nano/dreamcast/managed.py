@@ -1,6 +1,7 @@
 """Build a managed DE25 MENU shell with the headless Dreamcast diagnostic."""
 from argparse import ArgumentParser
 from contextlib import ExitStack
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -126,6 +127,16 @@ HPS_READ_FIFO_SOURCE_HASHES = {
         "a083fd14d1933b7bc38c51b29d0a491a87430e0bfb1a5670d81ad5d9dd20edb7",
     "qsys_top/altera_mm_interconnect_1920/synth/qsys_top_altera_mm_interconnect_1920_j4hjxli.v":
         "60bf2b6577ab5e33b67a2e7a70e251940e25fbdcd4b8bd6ff5081dba7e28b334",
+    "qsys_top/altera_avalon_sc_fifo_1932/synth/qsys_top_altera_avalon_sc_fifo_1932_22gxxgi.v":
+        "c564a429fc05dd521d9000ba7c696247266d952ab33103849f7e95dbc38b9881",
+}
+MINIMAL_HPS_READ_FIFO_WRAPPER = HPS_NI + "qsys_top_altera_merlin_axi_slave_ni_altera_avalon_sc_fifo_19135_vfga2oi.v"
+MINIMAL_HPS_READ_FIFO_SOURCE_HASHES = {
+    MINIMAL_HPS_READ_FIFO_WRAPPER: "1a809a5ad7109f32416416f0c9290c12be52aa98b098f471c91b770249f4aeb7",
+    HPS_NI + "qsys_top_altera_merlin_axi_slave_ni_19135_p6utb6i.sv":
+        "6839a3a5353c280f84287e960519c79ba73baf406925d8d19d04e12fce38293a",
+    "qsys_top/altera_mm_interconnect_1920/synth/qsys_top_altera_mm_interconnect_1920_gxfm4ny.v":
+        "730d7a7f470d77ecf720a3221b0bd157f061ba81fa323ca823e61d8083da592c",
     "qsys_top/altera_avalon_sc_fifo_1932/synth/qsys_top_altera_avalon_sc_fifo_1932_22gxxgi.v":
         "c564a429fc05dd521d9000ba7c696247266d952ab33103849f7e95dbc38b9881",
 }
@@ -318,16 +329,19 @@ def response_fifo_storage(scanout, directory, *, apply=False):
         raise ValueError("Dreamcast response FIFO source or generation receipt differs")
 
 
-def hps_read_fifo_storage(scanout, directory, *, apply=False):
+def hps_read_fifo_storage(scanout, directory, *, apply=False, minimal_scanout=False):
+    wrapper_path = MINIMAL_HPS_READ_FIFO_WRAPPER if minimal_scanout else HPS_READ_FIFO_WRAPPER
+    sources = MINIMAL_HPS_READ_FIFO_SOURCE_HASHES if minimal_scanout else HPS_READ_FIFO_SOURCE_HASHES
     project = directory / "project"
-    wrapper = checked_file(project, HPS_READ_FIFO_WRAPPER)
+    wrapper = checked_file(project, wrapper_path)
     original_path = checked_file(directory, "dreamcast-hps-read-fifo-original.v")
     original = (wrapper if apply else original_path).read_bytes()
-    # The generated parents select the registered 441-bit, 16-entry read
-    # queue. Change only the inner FIFO parameter to leave the AXI NI's
+    # The generated parents select the registered 16-entry read
+    # queue (441 bits normally, 447 with minimal scanout).
+    # Change only the inner FIFO parameter to leave the AXI NI's
     # separate R-channel logic and write queue on their existing paths.
-    for path, digest in HPS_READ_FIFO_SOURCE_HASHES.items():
-        source = original if path == HPS_READ_FIFO_WRAPPER else checked_file(project, path).read_bytes()
+    for path, digest in sources.items():
+        source = original if path == wrapper_path else checked_file(project, path).read_bytes()
         if hashlib.sha256(source).hexdigest() != digest:
             raise ValueError(f"Dreamcast HPS read FIFO generated source differs: {path}")
     derived = scanout.replace_once(original.decode(), ".USE_MEMORY_BLOCKS   (USE_MEMORY_BLOCKS),",
@@ -336,7 +350,7 @@ def hps_read_fifo_storage(scanout, directory, *, apply=False):
     generation = json.loads(generation_path.read_text())
     key = "dreamcast_hps_read_fifo"
     receipt = {"policy": HPS_READ_FIFO_POLICY, "instance": "read_rsp_fifo.my_altera_avalon_sc_fifo_rd",
-               "path": HPS_READ_FIFO_WRAPPER, "source_sha256": HPS_READ_FIFO_SOURCE_HASHES,
+               "path": wrapper_path, "source_sha256": sources,
                "compiled_sha256": hashlib.sha256(derived).hexdigest()}
     if apply:
         if key in generation:
@@ -1495,7 +1509,8 @@ def build(args, scanout, archive, output):
             parameters = fields["parameters"]
             fifo_recipes = (
                 ("dreamcast_response_fifo", RESPONSE_FIFO_POLICY, response_fifo_storage),
-                ("dreamcast_hps_read_fifo", HPS_READ_FIFO_POLICY, hps_read_fifo_storage),
+                ("dreamcast_hps_read_fifo", HPS_READ_FIFO_POLICY,
+                 partial(hps_read_fifo_storage, minimal_scanout=parameters.get("minimal_scanout") is True)),
             )
             generated_fifos = [storage for key, policy, storage in fifo_recipes if parameters.get(key) == policy]
             for storage in generated_fifos:
