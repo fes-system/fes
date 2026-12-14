@@ -374,6 +374,14 @@ func (s *Store) ResolvePath(ctx context.Context, rawPath string) (*Bundle, error
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if info, err := fs.Stat(s.fsys, cleaned); err == nil {
+		if info.IsDir() {
+			return VerifyDir(s.fsys, cleaned, s.opts, "installed")
+		}
+		return s.openArchiveFileLocked(ctx, cleaned, "installed")
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
 	if b, err := VerifyDir(s.fsys, cleaned, s.opts, "installed"); err == nil {
 		return b, nil
 	} else if !errors.Is(err, ErrBundleNotFound) {

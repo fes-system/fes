@@ -124,6 +124,21 @@ func (c *Controller) Poisoned() bool {
 	return c.poisoned
 }
 
+// Reset clears identified and poisoned controller state after verified full
+// FPGA teardown so a subsequent static-shell load can re-identify cleanly.
+func (c *Controller) Reset() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.identified = false
+	c.poisoned = false
+	c.expectedBuild = ""
+	c.sequence = 0
+	c.lastTime = time.Time{}
+	c.mu.Unlock()
+}
+
 func canonicalBuild32(input string) (string, bool) {
 	if len(input) != 32 {
 		return "", false

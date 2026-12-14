@@ -370,6 +370,7 @@ func (s *Session) Shutdown(ctx context.Context) error {
 		s.poisoned = true
 		return err
 	}
+	s.prControl.Reset()
 	s.active = false
 	s.poisoned = false
 	s.bundle = nil

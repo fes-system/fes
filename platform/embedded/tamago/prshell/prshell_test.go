@@ -502,10 +502,16 @@ type fakeSessionHardware struct {
 	partialLoads int
 	released     int
 	failPartial  bool
+	nextBuildID  string
 }
 
-func (h *fakeSessionHardware) ProgramStaticShell(context.Context, []byte, [4]uint32) error {
+func (h *fakeSessionHardware) ProgramStaticShell(_ context.Context, _ []byte, buildWords [4]uint32) error {
 	h.staticLoads++
+	if h.nextBuildID != "" {
+		h.pr.buildWords = newFakePrIO(h.nextBuildID).buildWords
+		h.nextBuildID = ""
+	}
+	_ = buildWords
 	h.pr.status = cg.FesDe25PrControlStatusReady | cg.FesDe25PrControlStatusFrozen
 	h.pr.seq = 0
 	h.pr.persona = 0
@@ -798,3 +804,86 @@ func TestStoreInfoCacheListAndSelect(t *testing.T) {
 	}
 }
 
+type fatLikeReadDirInvalidFS struct {
+	*memFS
+}
+
+func (f *fatLikeReadDirInvalidFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	cleaned := path.Clean(name)
+	if _, ok := f.files[cleaned]; ok {
+		return nil, fs.ErrInvalid
+	}
+	return f.memFS.ReadDir(name)
+}
+
+func TestSessionRestartAndResolveArchivePath(t *testing.T) {
+	ctx := context.Background()
+	members := makeSyntheticBundleMembers(t, nil)
+	archive, err := BuildTestArchive(members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := VerifyArchive(ctx, int64(len(archive)), bytes.NewReader(archive), VerifyOptions{}, "installed")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify Start -> SwitchPersona -> Shutdown -> Start works across reloads
+	// including when control build ID changes on the new static shell.
+	prIO := newFakePrIO(bundle.ControlBuildID)
+	bridgeIO := &fakeBridgeIO{pr: prIO, gpi: cg.FesComputerSignature}
+	hw := &fakeSessionHardware{pr: prIO, bridge: bridgeIO}
+	prCtrl, err := NewController(ControllerConfig{IO: prIO, AllowCorePersonas: true, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gp, err := NewBridgeGP(BridgeGPConfig{IO: bridgeIO, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := NewSession(SessionConfig{
+		FPGA:      hw,
+		PRControl: prCtrl,
+		Scanout:   hw,
+		HPSWindow: hw,
+		GP:        gp,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.Start(ctx, bundle); err != nil {
+		t.Fatalf("first Start: %v", err)
+	}
+	if _, err := sess.SwitchPersona(ctx, "zx81", false); err != nil {
+		t.Fatalf("first SwitchPersona: %v", err)
+	}
+	if err := sess.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+
+	otherBuild := "fedcba9876543210fedcba9876543210"
+	bundle2 := *bundle
+	bundle2.ControlBuildID = otherBuild
+	bundle2.ControlWords = newFakePrIO(otherBuild).buildWords
+	hw.nextBuildID = otherBuild
+	if err := sess.Start(ctx, &bundle2); err != nil {
+		t.Fatalf("second Start after Shutdown: %v", err)
+	}
+
+	// Verify Store.ResolvePath handles regular .fhshell files when ReadDir returns fs.ErrInvalid (matching fat.file.ReadDir).
+	rawFS := newMemFS()
+	if err := rawFS.CreateFile(ctx, "FES/CUSTOM.FHSHELL", archive); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenStore(&fatLikeReadDirInvalidFS{memFS: rawFS}, StoreConfig{Root: "FES/PRSHELL"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := store.ResolvePath(ctx, "FES/CUSTOM.FHSHELL")
+	if err != nil {
+		t.Fatalf("ResolvePath archive with ErrInvalid ReadDir: %v", err)
+	}
+	if resolved.PackageID != bundle.PackageID {
+		t.Fatalf("ResolvePath package_id=%q want %q", resolved.PackageID, bundle.PackageID)
+	}
+}
