@@ -2023,10 +2023,16 @@ module pcp5_boot16 (
         if (set_logic) begin
             operand_mask=byte_mode ? 32'hff : operand_mask;
             sum={1'b0,lhs}+{1'b0,rhs}+33'(carry_in);
+            alu_zero=(result&operand_mask)==0;
+            // A CMP's signed less-than, for the two sizes BOUND has.
+            alu_less=flag_wide ? (lhs[31]!=rhs[31] ? lhs[31] : result[31]) : (lhs[15]!=rhs[15] ? lhs[15] : result[15]);
+        end
+        // BOUND and CMPXCHG8B compare as CMP does and keep its flags out.
+        if (set_logic && !(phase==ALU_EXEC && pair_operand)) begin
             if (!keep_carry)
                 flags[0]=compare ? {1'b0,lhs}<({1'b0,rhs}+33'(carry_in)) : add_flags && (byte_mode ? sum[8] : flag_wide ? sum[32] : sum[16]);
             flags[4]=(compare || add_flags) && (lhs[4]^rhs[4]^result[4]);
-            flags[2]=~^result[7:0]; flags[6]=(result&operand_mask)==0;
+            flags[2]=~^result[7:0]; flags[6]=alu_zero;
             flags[7]=byte_mode ? result[7] : flag_wide ? result[31] : result[15];
             if (byte_mode)
                 flags[11]=(compare || add_flags) && (compare==(lhs[7]^rhs[7])) && (lhs[7]^result[7]);
@@ -2035,13 +2041,8 @@ module pcp5_boot16 (
             else flags[11]=(compare || add_flags) && (compare==(lhs[15]^rhs[15])) && (lhs[15]^result[15]);
             flag_we=1;
         end
-        // BOUND compares as CMP does, signed, and leaves every flag alone.
-        // CMPXCHG8B sets ZF alone, once both halves have compared.
-        if (phase==ALU_EXEC && pair_operand) begin
-            alu_less=flags[7]!=flags[11]; alu_zero=flags[6];
-            flags=eflags; flag_we=0;
-            if (exchange_compare && pair_second) begin flags[6]=first_test && alu_zero; flag_we=1; end
-        end
+        // CMPXCHG8B changes ZF alone, as it stores or loads.
+        if (phase==MOV_MEM && pair_operand) begin flag_we=1; flags[6]=!mem_alu_write; flags[16]=0; end
         // A 16-bit segment-limit fault requires system exception delivery
         // beyond this slice. Hold at the offending instruction before any
         // partial data write, segment change, or wrap into an adjacent segment.
@@ -2752,21 +2753,29 @@ module pcp5_boot16 (
                             // Equal, ECX:EBX is stored. Otherwise EDX:EAX is loaded
                             // from a destination that both reads found writable.
                             mem_alu_operand<=data_b; mem_alu_write<=!(first_test && alu_zero); phase<=MOV_MEM;
-                        end else if (first_test || alu_less) instruction_fault(8'd5);
+                        end else if (!mem_alu_reverse) begin
+                            // The verdict waits a step in a register, off the comparison.
+                            first_test<=first_test || alu_less; mem_alu_reverse<=1;
+                        end else if (first_test) instruction_fault(8'd5);
                         else begin ip<=pending_ip; retired<=1; phase<=RUN; end
                     end else if (exchange_compare) begin
-                        // The flags are CMP's. A Pentium then stores to the destination
-                        // whatever the comparison found: the source, or the value it
-                        // read, which the accumulator takes with it. The read asked for
-                        // write access, so the store cannot fault.
-                        if (mem_store) begin
-                            if (!flags[6]) mem_alu_operand<=saved;
-                            exchange_memory<=1; phase<=MOV_MEM;
-                        end else begin
-                            // Between registers one write is enough: the source into
-                            // the destination, or the destination into the accumulator.
-                            if (flags[6]) begin saved<=mem_alu_operand; mem_alu_dest<=mem_alu_rm; end
-                            phase<=XCHG_WRITE;
+                        // The flags are CMP's and are stored first, so that the next
+                        // step reads ZF from its register. A Pentium then stores to
+                        // the destination whatever the comparison found: the source,
+                        // or the value it read, which the accumulator takes with it.
+                        // The read asked for write access, so the store cannot fault.
+                        if (!pair_second) pair_second<=1;
+                        else begin
+                            pair_second<=0;
+                            if (mem_store) begin
+                                if (!eflags[6]) mem_alu_operand<=saved;
+                                exchange_memory<=1; phase<=MOV_MEM;
+                            end else begin
+                                // Between registers one write is enough: the source into
+                                // the destination, or the destination into the accumulator.
+                                if (eflags[6]) begin saved<=mem_alu_operand; mem_alu_dest<=mem_alu_rm; end
+                                phase<=XCHG_WRITE;
+                            end
                         end
                     // XADD's register takes the old destination once the sum is stored.
                     end else if (exchange_add && mem_rmw) phase<=XCHG_WRITE;
