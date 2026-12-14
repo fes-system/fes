@@ -285,9 +285,12 @@ module pcp5_system_exec (
     end
     // The sequencer takes every instruction the pipes refuse, and stops the
     // CPU itself on one it does not run either. stopped_system_head names the
-    // heads the pipes are known to refuse before they stop on them.
+    // heads the pipes are known to refuse before they stop on them. Pipes
+    // held at an x87 instruction by a pending exception have refused nothing:
+    // they wait for the exception's own route.
     wire awaiting_scalar = flat_active &&
-                           ((flat_stop && flat_reason == 1) ||
+                           ((flat_stop && flat_reason == 1 &&
+                             (stopped_system_head || !(flat_fp_error_wait || flat_fp_unavailable))) ||
                             (fast_raw_count != 0 && !allow_fast_head));
     logic flat_fault_pending;
     logic [7:0] flat_fault_vector;
