@@ -6,7 +6,7 @@ package pcp5_scalar_decode;
             scas, cmps, stos, string_io, string_transfer, far_mem, near_branch, ext_seg_stack,
             seg_stack, xchg_acc, xchg, group_push, group_pop, register_stack, stack_frame, alu_binary,
             alu_group, group_incdec, divide, imm_test, unary_group, binary_test, cpuid, memory_bit,
-            bit_imm, bit_register, bit_scan, memory_alu, double_shift, memory_double, descriptor_probe, arpl, imul_two, setcc, ext_ptr, ext_move,
+            bit_imm, bit_register, bit_scan, memory_alu, double_shift, memory_double, descriptor_probe, arpl, table_selector, invlpg, late_modrm, imul_two, setcc, ext_ptr, ext_move,
             multiply_one, multiply_imm, multiply, machine_status, table_memory, simple_ea, store_selector,
             load_selector_mem, selector_memory, mov_imm, mov_moffs, checked_mov, staged_mov;
         logic [2:0] seg_id, prefix_count, rm, field, addr_rm;
@@ -124,15 +124,20 @@ package pcp5_scalar_decode;
         h.multiply_one = (h.op==8'hf6 || h.op==8'hf7) && (h.field==4 || h.field==5);
         h.multiply_imm = h.op==8'h69 || h.op==8'h6b;
         h.multiply = h.multiply_one || h.multiply_imm || h.imul_two;
-        h.machine_status = h.op==8'h0f && h.mr==8'h01 &&
-                        (h.bytes[21:19]==4 || h.bytes[21:19]==6) && !code32 && !pe;
-        // Two-byte opcodes move ModR/M by a byte.
+        // SMSW and LMSW.
+        h.machine_status = h.op==8'h0f && h.mr==8'h01 && (h.bytes[21:19]==4 || h.bytes[21:19]==6);
         h.table_memory = h.op==8'h0f && h.mr==8'h01 && h.after_mr[7:6]!=3 && h.after_mr[5]==0;
-        h.addr_mr = (h.memory_bit || h.memory_double || h.descriptor_probe || h.imul_two || h.ext_move || h.bit_scan || h.ext_ptr || h.setcc || h.machine_status || h.table_memory) ? h.bytes[23:16] : h.mr;
+        // SLDT, STR, LLDT and LTR with a memory operand.
+        h.table_selector = pe && h.op==8'h0f && h.mr==8'h00 && h.after_mr[7:6]!=3 && !h.after_mr[5];
+        h.invlpg = h.op==8'h0f && h.mr==8'h01 && h.after_mr[7:6]!=3 && h.after_mr[5:3]==7;
+        // Two-byte opcodes move ModR/M by a byte.
+        h.late_modrm = h.memory_bit || h.memory_double || h.descriptor_probe || h.imul_two || h.ext_move || h.bit_scan ||
+                       h.ext_ptr || h.setcc || h.machine_status || h.table_memory || h.table_selector || h.invlpg;
+        h.addr_mr = h.late_modrm ? h.bytes[23:16] : h.mr;
         h.addr_rm = h.addr_mr[2:0];
         h.simple_ea = !code32 && h.addr_mr[7:6]!=3 && h.addr_rm[2];
-        h.store_selector = h.op==8'h8c && h.mr[7:6]!=3;
-        h.load_selector_mem = h.op==8'h8e && h.mr[7:6]!=3 && (!code32 || pe);
+        h.store_selector = (h.op==8'h8c && h.mr[7:6]!=3) || (h.table_selector && !h.after_mr[4]);
+        h.load_selector_mem = (h.op==8'h8e && h.mr[7:6]!=3 && (!code32 || pe)) || (h.table_selector && h.after_mr[4]);
         h.selector_memory = h.store_selector || h.load_selector_mem;
         h.mov_imm = h.op==8'hc6 || h.op==8'hc7;
         h.mov_moffs = h.op[7:2]==6'b101000;
@@ -199,7 +204,7 @@ package pcp5_scalar_decode;
                 if (h.double_shift) h.read_b=h.bytes[21:19];
             end
             8'hf3: begin h.read_a=1; h.read_b=7; end
-            8'h9c,8'h9d,8'he8,8'hc2,8'hc3,8'hcd,8'hcf,8'h60,8'h61,8'h9a,8'hca,8'hcb: h.read_a=4;
+            8'h9c,8'h9d,8'he8,8'hc2,8'hc3,8'hcc,8'hcd,8'hce,8'hcf,8'h60,8'h61,8'h9a,8'hca,8'hcb: h.read_a=4;
             default: ;
         endcase
 
@@ -221,7 +226,7 @@ package pcp5_scalar_decode;
         // Compute both encodings before execution selects the legal address size.
         shape.sib32 = !h.mov_moffs && h.addr_rm==4 && mod_bits!=3;
         base32 = !shape.sib32 ? h.addr_rm :
-                 (h.memory_bit || h.imul_two || h.ext_move || h.bit_scan || h.setcc || h.table_memory) ? h.bytes[26:24] : h.bytes[18:16];
+                 h.late_modrm ? h.bytes[26:24] : h.bytes[18:16];
         no_base32 = h.mov_moffs || (mod_bits==0 && base32==5);
         disp32_len = no_base32 || mod_bits==2 ? 3'd4 : mod_bits==1 ? 3'd1 : 3'd0;
         shape.extra32 = disp32_len + 3'(shape.sib32);
@@ -635,6 +640,7 @@ module pcp5_boot16 (
         bit_register = run_header.bit_register, bit_scan = run_header.bit_scan, memory_alu = run_header.memory_alu,
         double_shift = run_header.double_shift, memory_double = run_header.memory_double,
         descriptor_probe = run_header.descriptor_probe, arpl = run_header.arpl,
+        table_selector = run_header.table_selector, invlpg = run_header.invlpg, late_modrm = run_header.late_modrm,
         imul_two = run_header.imul_two, setcc = run_header.setcc,
         ext_ptr = run_header.ext_ptr, ext_move = run_header.ext_move,
         multiply_one = run_header.multiply_one, multiply_imm = run_header.multiply_imm,
@@ -837,6 +843,7 @@ module pcp5_boot16 (
                              {{16{sign_extend && val[15]}},val[15:0]};
     endfunction
     wire msw_memory=machine_status && bytes[23:22]!=3;
+    wire checked_msw=msw_memory && (pm || address_prefix);
     logic active_msw, load_msw;
     wire checked_multiply=multiply && addr_mr[7:6]!=3 && (pm || address_prefix);
     wire multiply_memory=checked_multiply || (multiply && addr_mr[7:6]!=3 && !code32);
@@ -844,7 +851,7 @@ module pcp5_boot16 (
     wire table_memory=run_header.table_memory;
     wire table_load=table_memory && after_mr[4];
     logic table_pending;
-    wire [15:0] displacement=(memory_bit || memory_double || descriptor_probe || imul_two || ext_move || bit_scan || ext_ptr || setcc || machine_status || table_memory) ? bytes[39:24] : bytes[31:16];
+    wire [15:0] displacement=late_modrm ? bytes[39:24] : bytes[31:16];
 `ifdef PCP5_HIGH_CLOCK
     wire direct16=packet_addr_shape.direct16;
 `else
@@ -859,7 +866,7 @@ module pcp5_boot16 (
     // Real-mode code with an address-size override uses the staged 32-bit EA.
     wire checked_alu=memory_alu && (pm || address_prefix);
     wire protected_stack_mem32=pm && code32 && ss_valid && ss_ar[14] && memory_stack;
-    wire protected_near=pm && code32 && near_branch;
+    wire protected_near=pm && near_branch;
     wire checked_divisor=divide && mr[7:6]!=3 && (pm || address_prefix);
     wire protected_far_immediate_call=pm && op==8'h9a;
     wire protected_far_return=pm && (op==8'hcb || op==8'hca);
@@ -875,13 +882,12 @@ module pcp5_boot16 (
     logic [7:0] scalar_x87_opcode, scalar_x87_modrm;
     // Its ring-0 IRET helper loads DS:ESI with LDS through 32-bit addressing.
     // 0F-prefixed LSS/LFS/LGS keep 16-bit addressing only.
-    wire protected_pointer=pm && (op==8'hc4 || op==8'hc5 || (code32 && ext_ptr));
+    wire protected_pointer=pm && (op==8'hc4 || op==8'hc5 || ext_ptr);
     wire pm_operand=protected_far_operand || protected_extend || checked_mov || checked_alu || checked_shift || checked_xchg || protected_pointer ||
-                    memory_bit || bit_scan || memory_setcc || sequencer_x87_memory || table_memory || protected_stack_mem32 || protected_near || checked_multiply || checked_divisor || memory_double || probe_operand || arpl_memory;
-    wire ea32=(pm_operand || lea) && (code32 ^ address_prefix);
+                    memory_bit || bit_scan || memory_setcc || sequencer_x87_memory || table_memory || protected_stack_mem32 || protected_near || checked_multiply || checked_divisor || memory_double || probe_operand || arpl_memory || checked_msw;
+    wire ea32=(pm_operand || lea || invlpg) && (code32 ^ address_prefix);
     // Two-byte opcodes place ModR/M and any SIB/displacement one byte later.
-    wire [63:0] operand_encoding=memory_bit || memory_double || descriptor_probe || imul_two || ext_move || bit_scan || ext_ptr || setcc || machine_status || table_memory ?
-                                 bytes[71:8] : bytes[63:0];
+    wire [63:0] operand_encoding=late_modrm ? bytes[71:8] : bytes[63:0];
 `ifdef PCP5_HIGH_CLOCK
     wire [2:0] disp_len=packet_addr_shape.disp16_len;
     wire sib=ea32 && packet_addr_shape.sib32;
@@ -1052,7 +1058,8 @@ module pcp5_boot16 (
          (table_load || (current_cpl==3 && (op==8'hf4 || ((op==8'hfa || op==8'hfb) && !direct_io_privilege) ||
           (op==8'h0f && (mr==8'h06 || mr==8'h08 || mr==8'h09 ||
            ((mr[7:2]==6'h08) && after_mr[7:6]==3 && (mr[0] || (after_mr[5:3] inside {3'd0,3'd2,3'd3,3'd4}))) ||
-           (mr==8'h00 && (after_mr[5:3] inside {3'd2,3'd3}) && after_mr[7:6]==3)))))));
+           (mr==8'h00 && (after_mr[5:3] inside {3'd2,3'd3})) ||
+           (mr==8'h01 && (after_mr[5:3] inside {3'd6,3'd7}))))))));
     assign io_port=string_port ? data_a[15:0] : op[3] ? data_b[15:0] : {8'd0,mr};
     assign io_size=string_port ? (mem_alu_byte ? 2'd0 : mem_alu_wide ? 2'd2 : 2'd1) :
                              !op[0] ? 2'd0 : wide ? 2'd2 : 2'd1;
@@ -1144,6 +1151,11 @@ module pcp5_boot16 (
             end else if (table_memory) length=length+2+5'(modrm_extra);
             else if (memory_bit) length=length+2+5'(modrm_extra)+5'(bit_imm);
             else if (descriptor_probe) length=length+2+(probe_operand ? 5'(modrm_extra) : 5'd0);
+            else if (invlpg) length=length+2+5'(modrm_extra);
+            else if (table_selector) begin
+                length=length+2+5'(modrm_extra);
+                rhs={16'd0,after_mr[3] ? tr_sel : ldt_sel};
+            end
             else if (arpl) begin
                 length=length+1+(arpl_memory ? 5'(modrm_extra) : 5'd0);
                 if (!arpl_memory) begin
@@ -1161,7 +1173,7 @@ module pcp5_boot16 (
                 reg_we=bit_action!=0; write_reg=reg_a; write_data=data_a;
                 write_data[bit_index]=bit_action==1 || (bit_action==3 && !data_a[bit_index]);
             end else if (machine_status) begin
-                length=length+2+(msw_memory ? 5'(disp_len) : 0);
+                length=length+2+(msw_memory ? 5'(modrm_extra) : 0);
                 if (!msw_memory && !bytes[20]) begin
                     reg_we=1; write_reg=reg_a; write_data=merge(data_a,cr0,0,0,wide);
                 end
@@ -1185,7 +1197,7 @@ module pcp5_boot16 (
                     write_data={data_a[31:16],data_a[7:0],data_a[15:8]};
                 else write_data=merge(data_a,source(data_b,byte_mode,field[2],wide),byte_mode,rm[2],wide);
             end else if (near_ret) begin
-                supported=(pm && code32) || (!code32 && (!pm || !wide));
+                supported=pm || !code32;
                 length=length+(op[0] ? 0 : 2);
             end else if (pointer_load) begin
                 supported=(!code32 || protected_pointer) && addr_mr[7:6]!=3;
@@ -1363,6 +1375,8 @@ module pcp5_boot16 (
                     supported=cr0[0] && !(vm && op==8'hcf) ? protected_irq_enable : !wide && !code32;
                     if (op==8'hcd) length=length+1;
                 end
+                // INT3, and INTO, which traps only with OF set.
+                8'hcc,8'hce: supported=cr0[0] ? protected_irq_enable : !code32;
                 8'h9c,8'h9d: begin
                     supported=cr0[0] || !code32;
                     mem_valid=1; mem_write=!op[0]; mem_be=wide ? 15 : 3;
@@ -1955,9 +1969,9 @@ module pcp5_boot16 (
         if (phase==FAR_PTR_CS && !mem_checked && mem_alu_disp==16'hffff) range_error=1;
         if (!stack_addr32 && ((phase==PUSH_STACK && !(pm && code32)) || (!pm && phase==NEAR_TRANSFER && branch_call)) &&
             push_wraps) range_error=1;
-        if (phase==RUN && has_seg && !table_memory && !sequencer_x87 && !xlat && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !bit_scan && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bit && !memory_double && !descriptor_probe && !arpl && !memory_xchg && !memory_shift && !machine_status) supported=0;
-        if (phase==RUN && has_seg && !table_memory && !sequencer_x87 && !xlat && seg_id[2] && !staged_mov && !checked_alu && !(memory_alu && !pm) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !bit_scan && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bit && !memory_double && !descriptor_probe && !arpl && !memory_xchg && !memory_shift && !machine_status) supported=0;
-        if (phase==RUN && address_prefix && !sequencer_x87 && !cpuid && !aad && !xlat && !bit_register && !register_setcc && !pm_operand && !lea && !string_transfer && !lods && !all_stack && !loop_branch && op!=8'h90) supported=0;
+        if (phase==RUN && has_seg && !table_memory && !sequencer_x87 && !xlat && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !bit_scan && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bit && !memory_double && !descriptor_probe && !arpl && !invlpg && !memory_xchg && !memory_shift && !machine_status) supported=0;
+        if (phase==RUN && has_seg && !table_memory && !sequencer_x87 && !xlat && seg_id[2] && !staged_mov && !checked_alu && !(memory_alu && !pm) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !bit_scan && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bit && !memory_double && !descriptor_probe && !arpl && !invlpg && !memory_xchg && !memory_shift && !machine_status) supported=0;
+        if (phase==RUN && address_prefix && !sequencer_x87 && !cpuid && !aad && !xlat && !bit_register && !register_setcc && !pm_operand && !lea && !invlpg && !string_transfer && !lods && !all_stack && !loop_branch && op!=8'h90) supported=0;
         if ((phase==LODS_READ || phase==MOVS_READ || phase==MOVS_WRITE || phase==STRING_READ_DST || phase==INS_PORT) &&
             (checked_string ? !segment_permits :
              string_addr32 ? string_past_limit :
@@ -2095,7 +2109,7 @@ module pcp5_boot16 (
             for (int i=0; i<4; i++) debug_addr[i]<=0;
             dr6<=32'hffff0ff0; dr7<=32'h00000400;
             cr0<=32'h60000010; code32<=0; stopped<=0; stop_reason<=0; handoff<=0; reclaimed<=0;
-            es_sel<=0; ds_sel<=0; ss_sel<=0; fs_sel<=0; gs_sel<=0; es_base<=0; ds_base<=0; ss_base<=0; gdt_base<=0; gdt_limit<=0;
+            es_sel<=0; ds_sel<=0; ss_sel<=0; fs_sel<=0; gs_sel<=0; es_base<=0; ds_base<=0; ss_base<=0; gdt_base<=0; gdt_limit<=16'hffff;
             cr2<=0; cr3<=0; cr4<=0; current_cpl<=0;
             cs_limit<=32'hffff; ds_limit<=32'hffff; ss_limit<=32'hffff; es_limit<=32'hffff;
             ds_ar<=16'h93; ss_ar<=16'h93; es_ar<=16'h93;
@@ -2103,7 +2117,7 @@ module pcp5_boot16 (
             fs_valid<=1; gs_valid<=1; fs_limit<=32'hffff; gs_limit<=32'hffff; cs_ar<=16'h9b; fs_ar<=16'h93; gs_ar<=16'h93;
             fs_base<=0; gs_base<=0; ldt_base<=0; ldt_limit<=0; ldt_sel<=0; ldt_valid<=0;
             tr_base<=0; tr_limit<=0; tr_sel<=0; tr_valid<=0; tr_is_32<=0;
-            idt_base<=0; idt_limit<=16'h03ff; idt_loaded<=0;
+            idt_base<=0; idt_limit<=16'hffff; idt_loaded<=0;
             protected_call<=0; io_granted<=0;
             pending_ip<=0; pending_addr<=0; saved<=0; target_ip<=0; selector<=0; segment<=0; pref32<=0;
             first_ea_offset<=0;
@@ -2146,7 +2160,7 @@ module pcp5_boot16 (
             enter_exception(ip,8'd12,32'd0,4'd0);
         end else if (valid && range_error && protected_irq_enable &&
                      (phase==LODS_READ || phase==XLAT_READ || (checked_far_transfer && (phase==FAR_PTR_IP || phase==FAR_PTR_CS)) ||
-                      ((stack_addr32 || code32) && phase==RET_NEAR) || phase==DIV_READ ||
+                      phase==RET_NEAR || phase==DIV_READ ||
                       (first_ea_access && (group_push_mem || read_near_pointer || read_multiply || shifted_memory || double_memory || bit_memory_active ||
                                         memory_extend || table_access || stack_addr32 && group_pop_mem)))) begin
             enter_exception(ip,(phase!=RET_NEAR && mem_segment_id==2) ? 8'd12 : 8'd13,32'd0,4'd0);
@@ -2257,13 +2271,14 @@ module pcp5_boot16 (
                     end else if (all_stack) begin
                         stack_cursor<=stack_offset(data_a); pending_ip<=n_ip; all_wide<=wide;
                         all_reg<=op[0] ? 3'd7 : 3'd0; phase<=op[0] ? POP_ALL_READ : PUSH_ALL;
-                    end else if (op==8'hcd || op==8'hcf) begin
-                        stack_cursor<={16'd0,data_a[15:0]}; pending_ip<=n_ip; int_vector<=mr;
+                    end else if (op==8'hcd || op==8'hcf || op==8'hcc || (op==8'hce && eflags[11])) begin
+                        stack_cursor<={16'd0,data_a[15:0]}; pending_ip<=n_ip;
+                        int_vector<=op==8'hcc ? 8'd3 : op==8'hce ? 8'd4 : mr;
                         if (cr0[0] && !(vm && op==8'hcf)) begin
                             protected_iret<=op==8'hcf;
                             protected_iret_wide<=wide;
                             phase<=PM_EVENT;
-                        end else phase<=op==8'hcd ? INT_FLAGS : IRET_IP;
+                        end else phase<=op==8'hcf ? IRET_IP : INT_FLAGS;
                     end else if (protected_far_immediate_call) begin
                         // The inline pointer joins FF /3 after its operand read.
                         // Keep the original IP/SP until the checked transfer commits.
@@ -2304,9 +2319,9 @@ module pcp5_boot16 (
                         complement_mem<=unary_group && field==2;
                         if (far_mem && field==3) stack_cursor<=pm ? data_a : {16'd0,data_a[15:0]};
                         mem_alu_rm<=mov_moffs ? 6 : addr_rm; mem_alu_direct<=direct16 || mov_moffs; mem_alu_wide<=string_transfer ? code32 ^ (prefix || post_size) : wide && !selector_memory && !ext_move && !msw_memory && !xlat && !table_memory && !descriptor_probe && !arpl; mem_alu_byte<=byte_mode || xlat;
-                        mem_alu_reverse<=register_from_memory || unary_group; mem_alu_dest<=mov_moffs ? 0 : addr_mr[5:3];
+                        mem_alu_reverse<=register_from_memory || unary_group; mem_alu_dest<=mov_moffs ? 0 : table_selector ? {2'b11,after_mr[3]} : addr_mr[5:3];
                         mem_alu_op<=memory_shift ? shift_kind : unary_group ? 3'd5 : imm_test || binary_test ? 3'd4 : alu_op;
-                        mem_alu_write<=staged_mov ? (mov_moffs ? !op[1] : op[1] && !mov_imm) :
+                        mem_alu_write<=staged_mov ? (mov_moffs ? !op[1] : op[1] && !mov_imm && !table_selector) :
                                        register_from_memory && alu_op!=7;
                         mem_alu_operand<=memory_double || arpl ? data_b : memory_bit ? (bit_imm ? {27'd0,memory_bit_imm} : data_b) :
                                          string_transfer && (scas || cmps) ? eflags : source(rhs,byte_mode,0,wide);
@@ -2317,7 +2332,7 @@ module pcp5_boot16 (
                         mem_has_index<=sib && operand_encoding[21:19]!=4; mem_index_reg<=operand_encoding[21:19]; mem_scale<=operand_encoding[23:22];
                         mem_disp32<=mov_moffs ? bytes[39:8] : disp32_len==4 ? ea32_displacement :
                                    disp32_len==1 ? {{24{ea32_displacement[7]}},ea32_displacement[7:0]} : 32'd0;
-                        mem_store<=checked_mov ? (store_selector || mov_imm || (!load_selector_mem && (mov_moffs ? op[1] : !op[1]))) : (table_memory && !table_load) || memory_bit_write || memory_setcc || alu_store || memory_shift || (memory_stack && group_pop) || memory_xchg || arpl;
+                        mem_store<=checked_mov ? (store_selector || mov_imm || (!load_selector_mem && (mov_moffs ? op[1] : !op[1]))) : (table_memory && !table_load) || memory_bit_write || memory_setcc || alu_store || memory_shift || (memory_stack && group_pop) || memory_xchg || arpl || (msw_memory && !bytes[20]);
                         case (staged_segment)
                             0: mem_alu_segment<=es_base;
                             1: mem_alu_segment<=cs_base;
@@ -2371,8 +2386,9 @@ module pcp5_boot16 (
                             else dr6<=(data_a & 32'h0000e00f) | 32'hffff0ff0;
                         end
                         if (op==8'h0f && mr==8'h06) cr0[3]<=0;
+                        if (invlpg) tlb_flush<=1;
                         if (machine_status && bytes[20]) begin
-                            cr0[3:0]<=data_a[3:0]; tlb_flush<=data_a[0];
+                            cr0[3:0]<={data_a[3:1],data_a[0] || cr0[0]}; tlb_flush<=data_a[0] && !cr0[0];
                         end
                         if (write_cr0) case (bytes[21:19])
                             0: begin
@@ -2588,10 +2604,10 @@ module pcp5_boot16 (
                 end
                 MOV_MEM: if (read_selector && pm) begin
                     selector<=wanted_selector; segment<=wanted_segment;
-                    desc_operation<=wanted_segment==2 ? 1 : 0; phase<=DESCRIPTOR_LOAD;
+                    desc_operation<=wanted_segment==2 ? 1 : wanted_segment==6 ? 3 : wanted_segment==7 ? 4 : 0; phase<=DESCRIPTOR_LOAD;
                 end else begin
                     if (active_msw && load_msw) begin
-                        cr0[3:0]<=mem_rdata[3:0]; tlb_flush<=mem_rdata[0];
+                        cr0[3:0]<={mem_rdata[3:1],mem_rdata[0] || cr0[0]}; tlb_flush<=mem_rdata[0] && !cr0[0];
                     end
                     ip<=pending_ip; retired<=1; phase<=RUN;
                 end
@@ -2787,7 +2803,7 @@ module pcp5_boot16 (
                 DESCRIPTOR_LOAD,TASK_SEGMENT: if (desc_done) begin
                     if (desc_fault) begin
                         if (desc_vector==14 && protected_irq_enable && cr0[31]) enter_exception(ip,8'd14,system_fault_linear,system_fault_code);
-                        else if ((checked_far_transfer || protected_segment_pop) && protected_irq_enable &&
+                        else if ((phase==DESCRIPTOR_LOAD || checked_far_transfer || protected_segment_pop) && protected_irq_enable &&
                                  (desc_vector==11 || desc_vector==12 || desc_vector==13)) begin
                             enter_exception(ip,{3'd0,desc_vector},32'd0,4'd0); exception_code<=desc_error[15:0];
                         end else begin stopped<=1; stop_reason<=3; end

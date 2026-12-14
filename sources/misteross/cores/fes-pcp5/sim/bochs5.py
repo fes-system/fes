@@ -110,6 +110,7 @@ def main() -> None:
     group.add_argument('--string-io', action='store_true', help='check Pentium INS and OUTS through the AT ISA sequencer')
     group.add_argument('--mode-controls', action='store_true', help='check live 16-bit DPMI control state and mode entry/exit')
     group.add_argument('--v86', action='store_true', help='check virtual 8086 entry, exits, IOPL traps and the I/O bitmap')
+    parser.add_argument('--high-clock', action='store_true', help='build the RTL as the 100 MHz profile does')
     group.add_argument('--census', action='store_true', help='run every flat ring-0 32-bit instruction form on the Pentium oracle and the RTL')
     group.add_argument('--census16', action='store_true', help='run every 16-bit protected-mode instruction form on the Pentium oracle and the RTL')
     group.add_argument('--census-real', action='store_true', help='run every real-mode instruction form on the Pentium oracle and the RTL')
@@ -220,6 +221,9 @@ def main() -> None:
             board_parameters = at_system.build.machine_parameters('486dx')
             disk_parameters = {name: board_parameters[name] for name in ('RTC_N', 'RTC_D', 'ATA_RESET_CLOCKS')}
             verilator_options.extend(['-DPCP5_DISK_BOOT', *(f'-G{k}={v}' for k, v in disk_parameters.items())])
+    if args.high_clock:
+        verilator_options.append('-DPCP5_HIGH_CLOCK')
+        label += '-high-clock'
     obj = sim / (label + '-obj')
     command = [os.environ.get('VERILATOR', 'verilator'), '--cc', '--exe', '--build', '-j', str(args.jobs),
                *verilator_options, '--top-module', top, '--Mdir', str(obj), '-CFLAGS', f'-I{shared.SIM} -I{directory}/bochs -I{directory}/bochs/instrument/fes -I{ROOT}/cores/fes-pc386/sim',
