@@ -2416,19 +2416,22 @@ void protected_immediate_far_call(ImmediateFarCall form) {
     m.put(0x200,{0x2f,0,0,3,0,0});
     m.put(0x210,{0xff,0x07,0,4,0,0});
     m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
-    if (stack_limit) m.put(0x310,{0xf8,0x6f,0,0,0,0x97,0x40,0}); // expand-down SS
+    if (stack_limit) {
+        m.put(0x310,{0xf8,0x6f,0,0,0,0x97,0x40,0}); // expand-down SS
+        m.put(0x318,{0xff,0xff,0,0,0,0x92,0xcf,0}); // flat data, including the IDT pointer
+    }
     m.put(0x320,{0xff,0,0,8,0,0x82,0,0}); // GDT 20h: LDTR at 800h
     m.put(0x328,{0xff,0xff,0xb0,0x16,2,0x9a,0,0}); // GDT 28h: CS16 at 216B0h
     m.put(0x8a0,{0xff,0xff,0,0,0,uint8_t(not_present ? 0x1a : 0x9a),
                  uint8_t(limit ? 0x40 : 0xcf),uint8_t(target_base>>24)}); // LDT A4h: CS32
     if (gate) m.put(0x8a0,{0,8,8,0,1,0x8c,0,0}); // call gate with a parameter copy (unsupported)
-    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0, // load full flat data and stack
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd0,0xb0,uint8_t(stack_limit ? 0x18 : 0x10),0x8e,0xd8,0x8e,0xc0,
                  0xbc,uint8_t(sp),uint8_t(sp>>8),0,0,            // MOV ESP
                  0xb8,0x20,0,0,0,0x0f,0x00,0xd0,               // LLDT AX
                  0x0f,0x01,0x1d,0x10,0x02,0,0,                 // LIDT [210h]
                  0xb8,0,0x90,0,0,0x0f,0x22,0xd8,               // MOV CR3,9000h
                  0xb8,0x11,0,1,0xe0,0x0f,0x22,0xc0});          // MOV CR0, PG|WP|PE
-    m.put(0x12f,{0xea,uint8_t(callback ? ip-4 : ip),uint8_t((callback ? ip-4 : ip)>>8),0,0,
+    m.put(0x131,{0xea,uint8_t(callback ? ip-4 : ip),uint8_t((callback ? ip-4 : ip)>>8),0,0,
                   uint8_t(selector),0});
     m.put_dword(0x9000,0xa003);
     if (!word) {
@@ -3411,20 +3414,25 @@ void flat_scalar_fallback() {
                  0xbc,0,0x80,1,0,0x68,0xea,0x1d,0xad,0xab,
                  0x8f,0x44,0x24,0x04, // POP [ESP+4] uses the incremented ESP
                  0x97,0x66,0x97,    // XCHG EAX,EDI; XCHG AX,DI
+                 0x0f,0x01,0x9b,0x16,0x60,1,0, // LIDT [EBX+16016h]
+                 0x0f,0x01,0x0d,0x20,0x60,1,0, // SIDT [16020h]
                  0xf4});
     m.put_dword(0x4004,0x1234dcba);
     m.put_dword(0x14000,0x01235678); m.put_dword(0x15000,0xdeadbeef);
     m.put_dword(0x16f48,0xbecabeca);
+    m.put_dword(0x16018,0x54320123); m.put_dword(0x1601c,0x76);
     m.until([&]{return m.cpu.flat_active || m.cpu.stopped;});
     check(m.cpu.flat_active,"flat XCHG fixture did not enter the fast engine");
     m.until([&]{return bool(m.cpu.stopped);});
-    check(m.cpu.pc==0x1016b && m.reg(0)==0x00015678 && m.reg(7)==0x56785002,
+    check(m.cpu.pc==0x10179 && m.reg(0)==0x00015678 && m.reg(7)==0x56785002,
           "flat accumulator XCHG did not preserve the unswapped upper halves");
     check(m.dword(0x4004)==0xbeefdcba && m.reg(3)==2 && m.reg(6)==0x14002 &&
           m.dword(0x15000)==0xdead5678,"flat word XCHG, LOOP, LODSW or STOSW did not retire through the scalar sequencer");
     check(m.word(0x16000)==0x17 && m.dword(0x16002)==0x500 &&
           m.word(0x16008)==0x3ff && m.dword(0x1600a)==0,
           "flat SGDT or SIDT did not write the six-byte table register");
+    check(m.word(0x16020)==0x123 && m.dword(0x16022)==0x00765432,
+          "flat LIDT did not load both fields through a register-based address");
     check(m.reg(1)==0x16f48 && m.reg(5)==0x12345678 &&
           m.dword(0x16ffc)==0x12345678 && m.dword(0x16f48)==0xbecabeca,
           "flat ENTER or LEAVE lost the 32-bit stack frame");
