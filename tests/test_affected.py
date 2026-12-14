@@ -992,6 +992,8 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         self.assertEqual(result['cores'], ['pc386'])
         result = plan(['sources/misteross/scripts/pc386_wfw_kit_acceptance.py'])
         self.assertEqual(result['cores'], [])
+        result = plan(['sources/misteross/scripts/pc386_cpu_status.py'])
+        self.assertEqual(result['cores'], [])
 
     def test_quartus_host_dispatch_selects_no_cores(self):
         result = plan(['sources/misteross/scripts/quartus_jobs.py'])
