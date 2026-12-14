@@ -1,6 +1,7 @@
 // Shared Dreamcast memory in FPGA-side LPDDR4. Drain queued framebuffer tile rows
 // into AXI bursts of up to four physically interleaved 256-bit beats.
 module fes_dreamcast_vram_axi (
+    output logic [3:0] mvc_bus,
     input  logic clk, reset, memory_ready,
     input  logic valid, write, framebuffer_write,
     output logic framebuffer_read,
@@ -218,6 +219,7 @@ module fes_dreamcast_vram_axi (
     assign axi_wlast = !burst || send_beat == last_beat;
     assign axi_awvalid = !reset && state == WRITE_BEAT && aw_pending;
     assign axi_wvalid = !reset && state == WRITE_BEAT && w_pending;
+    assign mvc_bus = {state == WRITE_REPLY, burst, axi_bready, axi_bvalid};
     assign axi_bready = !reset && state == WRITE_REPLY;
     assign axi_arvalid = !reset && state == READ_ADDR && !video_hit;
     assign axi_rready = !reset && state == READ_REPLY;

@@ -822,6 +822,10 @@ module fes_sh4_bram_system #(
     logic trace_cpu_owner, trace_gap_cpu_abort;
     assign trace_ext_cpu_owner = ext_mem_valid && trace_cpu_owner;
 `endif
+`ifdef FES_DC_LEAN_TELEMETRY
+    wire [31:0] mvc_pc;
+    wire [1:0] mvc_gate;
+`endif
     fes_sh7091 #(
         .RESET_PC(EXTERNAL_MEMORY ? 32'ha000_0000 : 32'b0),
         .RESET_CCR(EXTERNAL_MEMORY ? 16'b0 : 16'h0103),
@@ -860,6 +864,9 @@ module fes_sh4_bram_system #(
         .mem_rvalid(cpu_mem_rvalid), .mem_rdata(cpu_mem_rdata),
         .refresh_irq(unused_refresh_irq), .sdram_command(unused_sdram_command),
         .sdram_mode_set(unused_sdram_mode_set), .sdram_mode_address(unused_sdram_mode_address),
+`ifdef FES_DC_LEAN_TELEMETRY
+        .mvc_pc, .mvc_gate,
+`endif
         .retired, .retired_pc, .fault, .fault_pc, .trace_channel2
     );
 
@@ -896,12 +903,19 @@ module fes_sh4_bram_system #(
     // SB_C2DST is internal to Holly and does not appear on the external trace.
     // After the read is accepted, keep the same OR-combined reply the CPU sees.
     assign c2_start_address = holly_reg_address == 27'h017da02;
+`ifdef FES_DC_LEAN_TELEMETRY
+    wire mvc_clear = valid && wstrb == 4'hf && holly_reg_address == 27'h017da40;
+    wire [1:0] mvc_code = !mvc_clear ? 0 :
+        wdata == 32'h7 ? 2'd1 : wdata == 32'h200000 ? 2'd2 : wdata == 32'h8 ? 2'd3 : 2'd0;
+    assign trace_c2dma = {60'b0,mvc_code,mvc_gate,mvc_pc};
+`else
     assign trace_c2dma = {c2_last_reply, trace_channel2, 5'b0, pvr_mem_ready, pvr_mem_valid,
                          pvr_valid, pvr_target_ready, pvr_source, pvr_owner, pvr_owned,
                          c2_pvr_valid, c2_device_ready, routed_device_ready, sys_device_last,
                          sys_device_write, sys_device_valid, c2_device, dbreq_mask,
                          sys_ddt_ready, grant_c2, c2_ddt_valid, c2_busy, c2_unit_seen,
                          c2_ddt_seen, c2_poll_busy, c2_poll_seen, c2_stop_seen, c2_start_seen};
+`endif
     always_ff @(posedge clk) begin
         if (reset) begin
             {c2_start_seen, c2_stop_seen, c2_poll_seen, c2_poll_busy, c2_ddt_seen, c2_unit_seen} <= '0;

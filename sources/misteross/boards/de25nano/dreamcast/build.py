@@ -200,6 +200,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     exposed_core.pop("g2_retire_pending")
     exposed_core.pop("g2_retired")
     text = header(SYSTEM, {**exposed_core, **extras, **host_ports, **media})
+    text += "    wire [3:0] mvc_bus;\n"
     text += wire("trace_c2dma" if board_gdrom else "unused_trace_c2dma", core["trace_c2dma"])
     text += wire("trace_render" if board_gdrom else "unused_trace_render", core["trace_render"])
     text += wire("trace_ta" if board_gdrom else "unused_trace_ta", core["trace_ta"])
@@ -563,7 +564,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
             "trace_video_events": "trace_video_events", "trace_fb_control": "pvr_fb_read_control",
             "trace_fb_size": "pvr_fb_read_size", "scanout_239_enable": "scanout_239_enable",
             "scanout_address": "pvr_fb_read_address", "scanout_field": "pvr_field_number",
-            "trace_c2dma": "trace_c2dma",
+            "trace_c2dma": "trace_c2dma", "mvc_bus": "mvc_bus",
             "trace_bus_flags": "{" + ", ".join((
                 "core_ext_mem_valid ? ext_mem_rmask : 4'b0", "core_ext_mem_valid ? ext_mem_wstrb : 4'b0",
                 "running", "memory_ready", "core_pvr_mem_ready && core_pvr_mem_valid", "core_pvr_mem_valid",
@@ -610,6 +611,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
 """
     text += instance(CORE, "machine", machine_ports, f" #({parameters})")
     text += instance(AXI, "vram", {
+        "mvc_bus": "mvc_bus",
         "clk": "clk", "reset": "reset || memory_reset" if board_loader else "reset",
         "memory_ready": "memory_ready",
         "framebuffer_write": "framebuffer_write", "framebuffer_last_lane": "framebuffer_last_lane",

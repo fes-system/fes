@@ -16,6 +16,7 @@ module fes_dreamcast_gdrom (
     input  logic [3:0] trace_fault,
     input  logic [27:0] trace_bus_flags,
     input  logic [31:0] trace_bus_address, trace_bus_rdata,
+    input  logic [3:0] mvc_bus,
     input  logic [95:0] trace_c2dma,
     input  logic [5:0] trace_render,
     input  logic [32:0] trace_fb_register,
@@ -419,6 +420,15 @@ module fes_dreamcast_gdrom (
             if (trace_render[0]) frame_seq <= frame_seq + 32'd1;
             if (scanout_latch) scan_seq <= scan_seq + 32'd1;
         end
+    wire [31:0] mvc_meta,mvc_anchor,mvc_previous;
+    wire [26:0] mvc_stalls,mvc_waits;
+    wire [71:0] mvc_row;
+    mvc2 marvel(.clk,.reset,.running,.ticks,.seq(frame_seq),.pc(trace_c2dma[31:0]),
+        .render(trace_render),.bus_state(mvc_bus),.clear_code(trace_c2dma[35:34]),
+        .gate(trace_c2dma[33:32]),.kick(trace_fb_register[32] && trace_fb_register[31:25]==7'h05),
+        .vbi(trace_video_events[2]),.select_row(select_trace),.addr(host_writedata[16:8]),
+        .meta(mvc_meta),.anchor(mvc_anchor),.previous(mvc_previous),.stalls(mvc_stalls),
+        .waits(mvc_waits),.row(mvc_row));
     // The machine keeps its trace ports. Without a load here, synthesis
     // removes their producers.
     wire unused_lean_telemetry = &{1'b0, cpu_clk, trace_retired_pc, trace_fault_pc, trace_fault,
@@ -570,6 +580,15 @@ module fes_dreamcast_gdrom (
             8'h90: selected_trace = ticks;
             8'h91: selected_trace = frame_seq;
             8'h92: selected_trace = scan_seq;
+            8'h93: selected_trace = mvc_meta;
+            8'h94: selected_trace = 32'h4d564332;
+            8'h95: selected_trace = mvc_anchor;
+            8'h96: selected_trace = mvc_previous;
+            8'h97: selected_trace = {5'b0,mvc_stalls};
+            8'h98: selected_trace = {5'b0,mvc_waits};
+            8'h9a: selected_trace = mvc_row[31:0];
+            8'h9b: selected_trace = mvc_row[63:32];
+            8'h9c: selected_trace = {24'b0,mvc_row[71:64]};
             8'h99: selected_trace = 32'h4c544d31; // LTM1
             8'ha0: selected_trace = 32'h56425431; // VBT1 control and live status
             8'ha1: selected_trace = {24'b0, running, scanout_239_enable, 6'b0};
@@ -771,3 +790,87 @@ module fes_dreamcast_gdrom (
         end
     end
 endmodule
+`ifdef FES_DC_LEAN_TELEMETRY
+// One sample per 100 MHz edge. Keep simultaneous events in one row.
+module mvc2 #(
+    parameter logic [31:0] TARGET = 540,
+    parameter logic [26:0] LAST = 99999999
+)(
+    input wire clk,reset,running,
+    input wire [31:0] ticks,seq,pc,
+    input wire [5:0] render,
+    input wire [3:0] bus_state, // WRITE_REPLY, burst, BREADY, BVALID
+    input wire [1:0] clear_code,gate,
+    input wire kick,vbi,select_row,
+    input wire [8:0] addr,
+    output wire [31:0] meta,
+    output reg [31:0] anchor,previous,
+    output reg [26:0] stalls,waits,
+    output reg [71:0] row
+);
+    // Pipeline related-clock PC, events and free-running ticks together.
+    reg [31:0] t,p;
+    reg [12:0] f;
+    reg arm,valid,gate_d,gn;
+    always @(posedge clk) begin
+        valid <= running && !reset;
+        t <= ticks;
+        p <= pc;
+        arm <= render[0] && seq == TARGET-1;
+        gate_d <= gate[1];
+        gn <= gate[0];
+        f <= {gate[1]!=gate_d, vbi,kick,clear_code,bus_state,
+              render[2],render[1],render[5],render[0]};
+    end
+    reg active,closed,overflow,ended,first_done,seen_wait,seen_vector;
+    reg [9:0] n;
+    reg [1:0] gate_seen;
+    reg [26:0] deadline;
+    wire start = arm && !active && !closed;
+    wire finish = active && t[26:0]==deadline;
+    wire capture = valid && (start || active) && running && !reset;
+    wire fb_wait = f[7:4]==4'b1110;
+    wire drain = !first_done && (ended || f[1]);
+    wire vector_wait = fb_wait && p==32'h8c00fa00;
+    wire record = capture && (finish || |f[12:8] || |f[2:0] ||
+        t[20:0]==0 || (vector_wait && !seen_vector) ||
+        (drain && ((fb_wait && !seen_wait) || &f[7:4])));
+    (* ramstyle="M20K" *) reg [71:0] history [0:511];
+    always @(posedge clk) begin
+        if (record && !n[9]) history[n[8:0]] <= {f,p,t[26:0]};
+        if (select_row) row <= history[addr];
+    end
+    always @(posedge clk) begin
+        if (reset || !running || !valid) begin
+            active<=0; closed<=0; overflow<=0; n<=0;
+            anchor<=0; previous<=0; stalls<=0; waits<=0;
+            ended<=0; first_done<=0; seen_wait<=0; seen_vector<=0; gate_seen<=0;
+        end else begin
+            if (f[0] && !active && !closed && !start) previous<=t;
+            if (start) begin
+                active<=1;
+                anchor<=t;
+                deadline<=t[26:0]+LAST;
+            end
+            if (finish) begin active<=0; closed<=1; end
+            if (capture) begin
+                if (f[1]) ended<=1;
+                if (f[2]) first_done<=1;
+                if (f[3]) stalls<=stalls+1'b1;
+                if (drain && fb_wait) begin
+                    waits<=waits+1'b1;
+                    seen_wait<=1;
+                end
+                if (vector_wait) seen_vector<=1;
+                if (f[12]) gate_seen[gn]<=1;
+                if (record) begin
+                    if (n[9]) overflow<=1;
+                    else n<=n+1'b1;
+                end
+            end
+        end
+    end
+    assign meta={TARGET[13:0],gate_seen,seen_vector,first_done,ended,overflow,closed,active,n};
+endmodule
+
+`endif

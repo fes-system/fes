@@ -31,6 +31,10 @@ module fes_sh4 #(
     input  logic        mem_rvalid, mem_r_last,
     input  logic [31:0] mem_rdata,
     output logic        retired,
+`ifdef FES_DC_LEAN_TELEMETRY
+    output logic [31:0] mvc_pc,
+    output logic [1:0] mvc_gate,
+`endif
     output logic [31:0] retired_pc,
     output logic [3:0]  fault,
     output logic [31:0] fault_pc
@@ -2454,4 +2458,12 @@ gapc_cpu_roles gapc_roles (
             stage[STAGE_CAPTURE_BIT] <= commit_next || issue_capture_next;
         end
     end
+`ifdef FES_DC_LEAN_TELEMETRY
+    assign mvc_pc = pc;
+    // Toggle at the specific MOV.L @R3,R2 writeback in Marvel US v1.001.
+    always_ff @(posedge clk)
+        if (reset) mvc_gate <= 0;
+        else if (gpr_write_dst && pc == 32'h8c1931e6 && ir == 16'h6232)
+            mvc_gate <= {~mvc_gate[1], |wb_value};
+`endif
 endmodule
