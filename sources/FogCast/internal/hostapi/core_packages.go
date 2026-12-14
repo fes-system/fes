@@ -496,9 +496,11 @@ func writeCoreLibraryError(w http.ResponseWriter, err error) {
 			code = http.StatusBadRequest
 		case protocol.CodeROMNotFound, protocol.CodeCorePackageNotFound:
 			code = http.StatusNotFound
-		case protocol.CodeBusy, protocol.CodeCorruptData, protocol.CodeIncompatibleData, protocol.CodeStaleRevision,
+		case protocol.CodeBusy, protocol.CodeKitLeaseBusy, protocol.CodeCorruptData, protocol.CodeIncompatibleData, protocol.CodeStaleRevision,
 			protocol.CodeCoreSelectionConflict, protocol.CodeCorePackageSelected, protocol.CodeCorePackageInUse:
 			code = http.StatusConflict
+		case protocol.CodeKitLeaseDenied:
+			code = http.StatusForbidden
 		case protocol.CodeMiSTerUnavailable, protocol.CodeCorePackageStoreUnavailable:
 			code = http.StatusServiceUnavailable
 		case protocol.CodeCoreTimeout:
