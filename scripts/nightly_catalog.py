@@ -154,12 +154,17 @@ def nightly_spec(spec_path, cells, extra_rows=()):
     spec = tomllib.loads(Path(spec_path).read_text())
     if spec.get("publisher_id") != SOURCE_ID:
         raise ValueError("spec is not the official catalog")
+    # The publisher reads the spec from a temporary directory, so a file the
+    # official spec names relative to its own directory is made absolute here.
+    spec_dir = Path(spec_path).resolve().parent
+    official = [dict(row, icon=str(spec_dir / row["icon"])) if row.get("icon") else row
+                for row in spec.get("cores", [])]
     rows, used = [], set()
-    listed = {row["core_id"] for row in spec.get("cores", [])}
+    listed = {row["core_id"] for row in official}
     clash = sorted(listed & {row["core_id"] for row in extra_rows})
     if clash:
         raise ValueError("ports take their catalog row from their fork, not official.toml: " + ", ".join(clash))
-    for row in [*spec.get("cores", []), *extra_rows]:
+    for row in [*official, *extra_rows]:
         platform = row.get("compatibility", {}).get("platform", "de10_nano")
         cell = cells.get((platform, row["core_id"]))
         if cell is None:

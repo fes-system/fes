@@ -5,6 +5,7 @@
 #include <cassert>
 #include <filesystem>
 #include <fstream>
+#include <string>
 
 static void check_aica_release_irq() {
     AicaStartup aica;
@@ -71,9 +72,16 @@ static void check_arm_fiq_return() {
     }
 }
 
+static uint32_t audio_pair(unsigned frame) {
+    // Distinct signed channels detect swapped halfwords and byte order.
+    return (0x8021 + frame) | ((0x7012 - frame) << 16);
+}
+
 class Test {
 public:
-    explicit Test(bool native_aica = false) {
+    explicit Test(bool native_aica = false, bool pcm = false) {
+        dut_.cdda_enabled = pcm;
+        dut_.cdda_tick = 0;
         dut_.reset = 1;
         dut_.running = 0;
         dut_.host_address = dut_.host_read = dut_.host_write = 0;
@@ -89,6 +97,7 @@ public:
         dut_.maple_port = dut_.maple_tx_operation = dut_.maple_tx_data = 0;
         dut_.trace_retired_pc = dut_.trace_fault_pc = dut_.trace_fault = 0;
         dut_.trace_render = dut_.scanout_latch = dut_.scanout_field = dut_.scanout_address = 0;
+        dut_.trace_fb_register = dut_.trace_ta = 0;
         dut_.trace_video_events = dut_.trace_fb_control = dut_.trace_fb_size = 0;
         dut_.trace_bus_flags = dut_.trace_bus_address = dut_.trace_bus_rdata = 0;
         for (unsigned word = 0; word < 3; ++word)
@@ -161,6 +170,13 @@ public:
         return reply;
     }
 
+    void check_unsupported_command() {
+        access(0x9c, 1, true, 0xfd);
+        cycle_ += 128;
+        assert(!drive_.poll(*this, cycle_, &transaction_));
+        assert(std::string(drive_.failure()) == "Unsupported GD-ROM ATA fd");
+    }
+
     void send(bool dma, const std::array<uint8_t, 12>& packet) {
         access(0x84, 1, true, dma);
         access(0x9c, 1, true, 0xa0);
@@ -170,6 +186,87 @@ public:
         assert(access(0x18, 1) == 0x48);
         for (unsigned index = 0; index < packet.size(); index += 2)
             access(0x80, 3, true, packet[index] | (packet[index + 1] << 8));
+    }
+
+    uint32_t audio_sample(bool service = true) {
+        if (service) poll();
+        // Synchronous FIFO read precedes the next 44.1 kHz edge.
+        tick();
+        const uint32_t pair = dut_.cdda_sample;
+        dut_.cdda_tick = 1;
+        tick();
+        dut_.cdda_tick = 0;
+        return pair;
+    }
+
+    void check_cd_audio() {
+        auto fill = [&] { return (read(DreamcastGdromHost::Status) >> 6) & 1023; };
+        assert(read(DreamcastGdromHost::Status) & 16);
+        assert(audio_sample() == 0);
+        const std::array<uint8_t, 12> first{0x20, 1, 0, 2, 88, 0, 1, 0, 0, 2, 89};
+        send(false, first); // FAD 600, one repeat
+        assert(access(0x9c, 1) == 0x40);
+        for (unsigned i = 0; i < 80; ++i) poll();
+        assert(fill() == 512);
+        // Full writes cannot corrupt the first queued pair.
+        write(DreamcastGdromHost::AudioData, 0xdeadbeef);
+        for (unsigned i = 0; i < 512; ++i)
+            assert(audio_sample(false) == audio_pair(i));
+        assert(fill() == 0 && audio_sample(false) == 0);
+        cycle_ += 200000000;
+        assert(audio_sample() == audio_pair(512)); // no skip on starvation
+        send(false, {0x21, 4});
+        const auto held = fill();
+        assert(held > 0 && access(0x8c, 1) == 0x81);
+        for (unsigned i = 0; i < 4; ++i) assert(audio_sample() == 0);
+        assert(fill() == held);
+        send(false, {0x20, 7});
+        for (unsigned i = 513; i < 2 * 588; ++i)
+            assert(audio_sample() == audio_pair(i % 588));
+        assert(audio_sample() == 0 && fill() == 0 && access(0x8c, 1) == 0x81);
+
+        // Prefetch crosses into the next sector early. Q changes only
+        // after the 588th pair has reached AICA.
+        send(false, {0x20, 1, 0, 2, 88, 0, 0, 0, 0, 2, 90});
+        auto subcode_fad = [&] {
+            send(false, {0x40, 1, 0, 0, 14});
+            assert(access(0x9c, 1) == 0x48);
+            for (unsigned i = 0; i < 5; ++i) access(0x80, 3);
+            const auto upper = access(0x80, 3) >> 8;
+            const auto lower = access(0x80, 3);
+            return (upper << 16) | ((lower & 255) << 8) | (lower >> 8);
+        };
+        for (unsigned i = 0; i < 587; ++i) assert(audio_sample() == audio_pair(i));
+        assert(subcode_fad() == 600);
+        assert(audio_sample() == audio_pair(587));
+        assert(subcode_fad() == 601 && audio_sample() == audio_pair(588));
+        send(false, {0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 1});
+        assert(fill() == 0 && audio_sample() == 0);
+        check_word(false, 0x65, 0);
+        reset_drive(false);
+
+        send(false, {0x20, 1, 0, 2, 89, 0, 15, 0, 0, 2, 90});
+        for (unsigned i = 0; i < 3 * 588 + 13; ++i)
+            assert(audio_sample() == audio_pair(588 + i % 588));
+        send(false, first);
+        assert(audio_sample() == audio_pair(0));
+        send(false, first);
+        assert(audio_sample() == audio_pair(0));
+        reset_drive(false);
+        assert(fill() == 0 && audio_sample() == 0);
+        send(false, first);
+        assert(audio_sample() == audio_pair(0));
+        reset_drive(false, true);
+        assert(fill() == 0 && audio_sample() == 0);
+
+        send(false, first);
+        const auto epoch = read(DreamcastGdromHost::Status) & 0xffff0000;
+        dut_.running = 0;
+        tick();
+        dut_.running = 1;
+        write(DreamcastGdromHost::AudioControl, epoch | 3);
+        write(DreamcastGdromHost::AudioData, 0xdeadbeef);
+        assert(fill() == 0 && audio_sample() == 0);
     }
 
     void check_word(bool dma, unsigned pattern, unsigned offset) {
@@ -338,6 +435,7 @@ public:
         check_word(true, 0x65, 0);
     }
 
+#ifndef FES_DC_LEAN_TELEMETRY
     void check_aica_trace() {
         assert(read(0x34) == 0 && read(0x38) == 0xa1ca0000);
         g2(0x00702c00, true, 0x301);
@@ -388,6 +486,8 @@ public:
         tick();
         dut_.trace_render = 4;
         tick();
+        dut_.trace_render = 0x20;
+        tick();
         dut_.trace_render = 2;
         tick();
         dut_.trace_render = 0;
@@ -397,13 +497,220 @@ public:
         dut_.scanout_latch = 0;
         assert(word(0x90) == 1);
         const uint32_t start = word(0x91);
-        assert(word(0x92) - start == 4);
+        assert(word(0x92) - start == 5);
         assert(word(0x93) == 3 && word(0x94) == 2 && word(0x95) == 2);
         dut_.scanout_latch = 1;
         tick();
         dut_.scanout_latch = 0;
-        assert(word(0x96) == 1 && word(0x97) - start == 5 && word(0x98) == 0x14f6780);
+        assert(word(0x96) == 1 && word(0x97) - start == 6 && word(0x98) == 0x14f6780);
         assert(word(0x90) == 1 && word(0x96) == 2);
+    }
+
+    void check_profile_timestamp_slots() {
+        constexpr unsigned start = 1, written = 2, drained = 0x20;
+        auto events = [&](unsigned mask) {
+            dut_.trace_render = mask;
+            tick();
+            dut_.trace_render = 0;
+        };
+        auto capture = [&] { write(0x2c, 0x90); };
+        auto start_tick = [&] { write(0x2c, 0x91); return read(0x30); };
+
+        events(start);
+        events(drained);
+        events(written);
+        capture();
+        assert(read(0x30) == 1);
+        const uint32_t first = start_tick();
+
+        events(start);
+        // All three events overlap. The writer still completes raster 1,
+        // raster 2 retires, raster 3 starts, and the host sees the old profile.
+        dut_.trace_render = start | drained | written;
+        capture();
+        dut_.trace_render = 0;
+        assert(read(0x30) == 1 && start_tick() == first);
+        capture();
+        assert(read(0x30) == 1 && start_tick() == first);
+
+        events(start | drained | written);
+        capture();
+        assert(read(0x30) == 2);
+        const uint32_t second = start_tick();
+        events(written);
+        capture();
+        assert(read(0x30) == 3 && start_tick() == second + 1);
+
+        events(drained);
+        events(written);
+        capture();
+        assert(read(0x30) == 4 && start_tick() > second + 1);
+
+        // A restart while already active replaces that unretired timestamp.
+        events(start);
+        events(start);
+        events(drained);
+        events(written);
+        capture();
+        assert(read(0x30) == 6);
+
+        // The !running edge clears both slots but the host snapshot on that
+        // edge still observes the most recently completed old record.
+        dut_.running = 0;
+        dut_.trace_render = start | drained | written;
+        capture();
+        dut_.trace_render = 0;
+        assert(read(0x30) == 6);
+        dut_.running = 1;
+        events(written);
+        capture();
+        assert(read(0x30) == 0 && start_tick() == 0);
+    }
+
+    void check_profile_snapshot_wrap() {
+        auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
+        assert(word(0x96) == 0 && word(0xab) == 0);
+        for (unsigned i = 1; i <= 36; ++i) {
+            dut_.scanout_latch = 1;
+            dut_.scanout_field = i & 1;
+            dut_.scanout_address = 32 * i;
+            dut_.trace_fb_register = (uint64_t{1} << 32) | (uint64_t{5} << 25);
+            tick();
+            dut_.scanout_latch = 0;
+            dut_.trace_fb_register = 0;
+            write(0x2c, 0x90);
+            assert(read(0x30) == 0);
+            assert(word(0x96) == i && word(0xab) == i);
+            assert(word(0x98) == (((i & 1) << 24) | (32 * i)));
+        }
+        const uint32_t held = word(0x98);
+        assert(held == 32 * 36);
+        // Observe the response throughout more than one full slot wrap,
+        // including writes to the original read slot. No new read occurs.
+        for (unsigned i = 0; i < 20; ++i) {
+            dut_.scanout_latch = 1;
+            dut_.scanout_address = 0x123400 + i;
+            tick();
+            dut_.scanout_latch = 0;
+            assert(dut_.host_readdata == held);
+            write(0x2c, 0x90);
+            assert(dut_.host_readdata == held);
+        }
+        dut_.reset = 1;
+        tick();
+        dut_.reset = 0;
+        assert(word(0x96) == 0 && word(0x98) == 0 && word(0xab) == 0);
+    }
+
+    void check_ta_bank_trace() {
+        auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
+        auto pvr = [&](unsigned reg, uint32_t data) {
+            dut_.trace_fb_register = (uint64_t{1} << 32) | (uint64_t(reg) << 25) | data;
+            tick();
+            dut_.trace_fb_register = 0;
+        };
+        auto render = [&](unsigned events) {
+            dut_.trace_render = events;
+            tick();
+            dut_.trace_render = 0;
+        };
+        auto ta = [&](unsigned events) {
+            dut_.trace_ta = events;
+            tick();
+            dut_.trace_ta = 0;
+        };
+        constexpr unsigned init = 8, upper_init = 4, upper_submit = 2;
+        constexpr unsigned packet = 0x20, strip = 1, dma = 0x80, soft_reset = 0x40, cont = 0x10;
+        constexpr unsigned begin = 1, written = 2, drained = 0x20, write_stall = 4;
+        assert(word(0xa8) == 0x54415431);
+        const uint32_t before = word(0x90);
+
+        ta(init);
+        ta(packet | strip | dma | (5u << 8));
+        ta(packet);
+        pvr(0x18, 0x1600000); // Keep the RTT bit even though the writer ignores it.
+        pvr(0x0b, 0x1403c8);
+        pvr(0x05, 1);
+        ta(packet);
+        render(begin);
+        render(0x1c);
+        render(0x18);
+        assert(word(0x90) == before && word(0x9a) == before + 1);
+        assert(word(0x9b) == 1 && word(0x9c) == 0x1600000 && word(0x9d) == 0x1403c8);
+        assert(word(0x9e) == 0x00010002 && word(0x9f) == 0x05010001);
+        assert(word(0xa9) == 0x00010003 && word(0xaa) == 0x05010001 && word(0xab) == 1);
+
+        // A reset on the shared TA prepares the other physical bank. It does
+        // not clear the first bank's recorded counts. The held level is one reset.
+        ta(soft_reset);
+        ta(soft_reset);
+        ta(init | upper_init);
+        ta(upper_submit | packet);
+        ta(upper_submit | packet);
+        pvr(0x08, 0x400000);
+        pvr(0x0b, 0x5403c8);
+        pvr(0x18, 0x200000);
+        pvr(0x05, 1);
+        ta(upper_submit | cont);
+        ta(upper_submit | strip | dma | (16u << 8));
+        render(drained | begin);
+        assert(word(0x9a) == before + 1); // The earlier frozen host sample is intact.
+        assert(word(0x90) == before && word(0x9a) == before + 2);
+        assert(word(0x9b) == 2 && word(0x9c) == 0x200000 && word(0x9d) == 0x025403c8);
+        assert(word(0x9e) == 2 && word(0x9f) == 0x00000101);
+        assert(word(0xa9) == 0x00010002 && word(0xaa) == 0x30010101 && word(0xab) == 2);
+
+        // The old framebuffer row can be outstanding after the new raster
+        // starts. Retire the old profile by its own sequence and stall counts.
+        render(write_stall);
+        render(written);
+        assert(word(0x90) == before + 1 && word(0x9a) == before + 2);
+        assert(word(0x93) == 2 && word(0x94) == 2 && word(0x95) == 2);
+        render(drained);
+        render(written);
+        assert(word(0x90) == before + 2 && word(0x93) == 0);
+
+        // Reinitializing this bank after kick destroys its submission. A real
+        // observation must distinguish that from an empty kick.
+        pvr(0x05, 1);
+        ta(init | upper_init | upper_submit);
+        render(begin);
+        assert(word(0x90) == before + 2 && word(0x9a) == before + 3);
+        assert(word(0x9e) == 0x00010002 && word(0x9f) == 0x30010101);
+        assert(word(0xa9) == 0 && word(0xaa) == 0x00000102);
+
+        // A kick freezes the three register versions independently. Later
+        // writes, including a write concurrent with raster begin, cannot
+        // change its original address tuple or TA bank.
+        pvr(0x18, 0x1000080);
+        pvr(0x08, 0);
+        pvr(0x05, 1);
+        pvr(0x0b, 0x123456);
+        pvr(0x0b, 0x235678);
+        pvr(0x08, 0x500000);
+        dut_.trace_render = begin;
+        pvr(0x18, 0x1400000);
+        dut_.trace_render = 0;
+        word(0x90);
+        assert(word(0x9b) == 4 && word(0x9c) == 0x1000080 && word(0x9d) == 0x005403c8);
+        assert(word(0xa9) == 0x00010003);
+
+        // Kick and raster begin share an edge. Begin still uses the
+        // old pending tuple; the following begin sees the new one.
+        dut_.trace_render = begin;
+        pvr(0x05, 1);
+        dut_.trace_render = 0;
+        word(0x90);
+        assert(word(0x9b) == 4 && word(0x9c) == 0x1000080 && word(0x9d) == 0x005403c8);
+        render(begin);
+        word(0x90);
+        assert(word(0x9b) == 5 && word(0x9c) == 0x1400000 && word(0x9d) == 0x02a35678);
+        assert(word(0xa9) == 0);
+
+        pvr(0x05, 1);
+        render(begin);
+        word(0x90);
+        assert(word(0x9b) == 6 && word(0x9c) == 0x1400000 && word(0x9d) == 0x02a35678);
     }
 
     void check_boot_video() {
@@ -467,6 +774,28 @@ public:
         tick();
         dut_.trace_video_events = 0;
         assert(word(0xa1) == 0x81 && word(0xc3) == 0x1413b53f && word(0xc7) == 0);
+
+        // The newly staged slot is still hidden at the exact edge the RAM
+        // writes it. The next accepted request can see the same full word.
+        write(0x2c, 0xc7);
+        dut_.trace_video_events = 2;
+        dut_.trace_fb_size = 0x1413b93f;
+        tick();
+        dut_.trace_video_events = 0;
+        assert(read(0x30) == 0);
+        assert(read(0x30) == 0x1413b93f);
+
+        // A published slot remains readable while another slot writes.
+        // Idle and index-select edges keep the prior read data available.
+        write(0x2c, 0xc3);
+        dut_.trace_video_events = 2;
+        dut_.trace_fb_size = 0x1413bd3f;
+        tick();
+        dut_.trace_video_events = 0;
+        assert(read(0x30) == 0x1413b53f);
+        write(0x2c, 0xcb);
+        assert(!dut_.host_readdatavalid && dut_.host_readdata == 0x1413b53f);
+        assert(read(0x30) == 0x1413bd3f);
     }
 
     void check_on_demand_scanout() {
@@ -520,11 +849,84 @@ public:
         assert(read(0x34) >> 16 == 2);
     }
 
+#else
+    // The lean image keeps the 239-line control, its live status and three
+    // free-running counters. Every removed report reads as absent.
+    void check_lean_telemetry() {
+        auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
+        assert(word(0x99) == 0x4c544d31 && word(0xa0) == 0x56425431);
+        assert(word(0xa8) == 0 && word(0x8b) == 0 && read(0x34) == 0 && read(0x38) == 0);
+        dut_.trace_retired_pc = 0x8c00b9ac;
+        dut_.trace_bus_address = 0x0021a000;
+        dut_.trace_bus_flags = 0x03080181;
+        dut_.trace_c2dma[0] = 0x04400072;
+        g2(0x00702c00, true, 0x300);
+        assert(read(0x34) == 0 && read(0x38) == 0);
+        for (unsigned index = 0; index < 256; ++index) {
+            const bool kept = (index >= 0x90 && index <= 0x92) || index == 0x99 || index == 0xa0 ||
+                              index == 0xa1 || index == 0xa6 || (index >= 0xac && index <= 0xaf);
+            assert(kept || word(index) == 0);
+        }
+        dut_.trace_retired_pc = dut_.trace_bus_address = dut_.trace_bus_flags = dut_.trace_c2dma[0] = 0;
+
+        const uint32_t first = word(0x90), frames = word(0x91), scans = word(0x92);
+        dut_.trace_render = 1;
+        tick();
+        dut_.trace_render = 0x3e; // Only a render start counts a frame.
+        dut_.scanout_latch = 1;
+        tick();
+        tick();
+        dut_.trace_render = dut_.scanout_latch = 0;
+        assert(word(0x91) == frames + 1 && word(0x92) == scans + 2);
+        const uint32_t later = word(0x90);
+        assert(word(0x90) - later == 2 && later - first > 4); // One select and one read per sample.
+
+        dut_.aica_pc = 0x1234;
+        dut_.aica_mailbox = 0x89abcdef;
+        dut_.aica_fault_op = 0xe7f000f0;
+        dut_.aica_running = dut_.aica_fault = 1;
+        assert(word(0xac) == 0x1234 && word(0xad) == 0x89abcdef && word(0xae) == 3 && word(0xaf) == 0xe7f000f0);
+        dut_.aica_pc = dut_.aica_mailbox = dut_.aica_fault_op = dut_.aica_running = dut_.aica_fault = 0;
+
+        // The mode commands read live status: running in bit 7, enable in bit 6.
+        assert(word(0xa1) == 0x80 && word(0xa6) == 2);
+        write(0x30, 0x56494401);
+        assert(word(0xa6) == 2); // Live writes are ignored.
+        dut_.running = 0;
+        tick();
+        assert(word(0xa1) == 0 && word(0x90) == 0 && word(0x91) == 0 && word(0x92) == 0);
+        dut_.host_byteenable = 1;
+        write(0x30, 0x56494401);
+        dut_.host_byteenable = 15;
+        assert(word(0xa6) == 2);
+        write(0x30, 0x56494401);
+        assert(word(0xa6) == 0x11 && word(0xa1) == 0x40 && dut_.scanout_239_enable);
+        write(0x30, 0x56494400);
+        assert(word(0xa6) == 0 && !dut_.scanout_239_enable);
+        write(0x30, 0x56494402);
+        write(0x30, 0x56494403); // Reserved command does not change policy.
+        assert(word(0xa6) == 2);
+        dut_.trace_fb_control = 5;
+        dut_.trace_fb_size = 0x1413b53f; // 238 lines do not arm the 239-line path.
+        dut_.running = 1;
+        tick();
+        assert(word(0xa6) == 2 && word(0xa1) == 0x80 && !dut_.scanout_239_enable);
+        dut_.trace_fb_size = 0x1413b93f;
+        tick();
+        assert(word(0xa6) == 0x12 && word(0xa1) == 0xc0 && dut_.scanout_239_enable);
+        dut_.trace_fb_size = 0x1413bd3f; // A switch back to 240 lines disarms the gate.
+        tick();
+        assert(word(0xa6) == 2 && !dut_.scanout_239_enable);
+        dut_.trace_fb_control = dut_.trace_fb_size = 0;
+        tick();
+    }
+#endif
+
     void check_menu_controller() {
         maple_request(0x00002001, true, 1);
         assert(!dut_.maple_rx_valid);
         maple_request(0x00002001, true);
-        assert(maple_reply(false) == 0x1c002005);
+        assert(maple_reply(false) == 0x1c200005);
         assert(maple_reply(false) == 0x01000000);
         assert(maple_reply(false) == 0xfe060f00);
         assert(maple_reply(false) == 0 && maple_reply(false) == 0);
@@ -534,24 +936,24 @@ public:
         assert(maple_reply(true) == 0x01f401ae);
         assert(!dut_.maple_rx_valid);
 
-        write(0x3c, 0x80);
+        write(0x3c, 0x40800080); // signed X=-128, Y=64, Right held
         assert(read(0x3c) == 0x00000080);
         maple_request(0x01002009, false);
         assert(!dut_.maple_rx_valid);
         maple_request(0x01000000, true);
-        assert(maple_reply(false) == 0x03002008);
+        assert(maple_reply(false) == 0x03200008);
         assert(read(0x3c) == 0x00800080);
         write(0x3c, 0);
         assert(maple_reply(false) == 0x01000000);
         assert(maple_reply(false) == 0x0000ff7f);
-        assert(maple_reply(true) == 0x80808080);
+        assert(maple_reply(true) == 0x8080c000); // Snapshot survives HPS release mid-reply.
         maple_request(0x01002009, false);
         dut_.maple_cancel = 1;
         tick();
         dut_.maple_cancel = 0;
         maple_request(0x01002009, false);
         maple_request(0x01000000, true);
-        assert(maple_reply(false) == 0x03002008);
+        assert(maple_reply(false) == 0x03200008);
         assert(maple_reply(false) == 0x01000000);
         assert(maple_reply(false) == 0x0000ffff);
         assert(maple_reply(true) == 0x80808080);
@@ -617,17 +1019,42 @@ int main(int argc, char** argv) {
     const auto media = std::filesystem::path(argv[1]);
     {
         std::ofstream gdi(media);
-        gdi << "3\n1 0 4 2048 low.bin 0\n2 450 0 2352 audio.raw 0\n3 45000 4 2048 high.bin 0\n";
+        gdi << "3\n1 0 4 2048 low.bin 0\n2 450 0 2352 audio.raw 16\n3 45000 4 2048 high.bin 0\n";
         std::ofstream low(media.parent_path() / "low.bin", std::ios::binary);
         std::ofstream audio(media.parent_path() / "audio.raw", std::ios::binary);
         std::ofstream high(media.parent_path() / "high.bin", std::ios::binary);
         low.seekp(450 * 2048 - 1);
         low.put(0);
-        audio.seekp(750 * 2352 - 1);
+        audio.seekp(16); // GDI file offset
+        for (unsigned frame = 0; frame < 2 * 588; ++frame)
+            for (unsigned byte = 0; byte < 4; ++byte)
+                audio.put(static_cast<char>(audio_pair(frame) >> (byte * 8)));
+        audio.seekp(16 + 750 * 2352 - 1);
         audio.put(0);
         for (unsigned pattern : {0x65u, 0x3cu})
             for (unsigned index = 0; index < 2048; ++index)
                 high.put(static_cast<char>(index ^ pattern));
+    }
+    {
+        Test pcm(true, true);
+        pcm.mount(argv[1]);
+        pcm.check_cd_audio();
+    }
+    {
+        Test audio(true);
+        audio.mount(argv[1]);
+        audio.send(true, {0x21, 4});
+        assert(audio.access(0x9c, 1) == 0x40);
+        audio.send(true, {0x20, 1, 0, 2, 88, 0, 0, 0, 0, 3, 0});
+        assert(audio.access(0x9c, 1) == 0x40 && audio.access(0x8c, 1) == 0x83);
+        audio.send(false, {0x40, 1, 0, 0, 14});
+        assert(audio.access(0x9c, 1) == 0x48 && audio.access(0x90, 1) == 14);
+        for (unsigned word : {0x1100u, 0x0e00u, 0x0201u, 1u, 0u, 0u, 0x5802u})
+            assert(audio.access(0x80, 3) == word);
+        assert(audio.access(0x9c, 1) == 0x40);
+        audio.send(false, {0x21, 4});
+        assert(audio.access(0x9c, 1) == 0x40 && audio.access(0x8c, 1) == 0x81);
+        audio.check_unsupported_command();
     }
     Test test;
     test.mount(argv[1]);
@@ -667,14 +1094,30 @@ int main(int argc, char** argv) {
         native.mount(argv[1]);
         native.check_native_aica();
     }
+#ifdef FES_DC_LEAN_TELEMETRY
+    {
+        Test lean;
+        lean.check_lean_telemetry();
+    }
+#else
     test.check_aica_trace();
     test.check_c2_trace();
     test.check_frame_profile();
+    test.check_ta_bank_trace();
+    {
+        Test profile;
+        profile.check_profile_timestamp_slots();
+    }
+    {
+        Test profile;
+        profile.check_profile_snapshot_wrap();
+    }
     {
         Test boot;
         boot.check_boot_video();
         boot.check_on_demand_scanout();
     }
+#endif
     test.check_menu_controller();
     const std::array<uint8_t, 12> read_sectors{0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 2};
     for (bool dma : {false, true}) {
@@ -699,5 +1142,9 @@ int main(int argc, char** argv) {
         }
         assert(test.access(0x9c, 1) == 0x40);
     }
+#ifdef FES_DC_LEAN_TELEMETRY
+    std::puts("PASS Dreamcast lean-telemetry HPS GDI PIO and DMA sector reads with reset-and-retry");
+#else
     std::puts("PASS Dreamcast HPS GDI PIO and DMA sector reads with reset-and-retry");
+#endif
 }

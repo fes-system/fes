@@ -39,7 +39,8 @@ module fes_holly_gouraud_tb;
             dut.raster.draw && dut.raster.tile_buffer.write_enable)
             overlapped <= 1;
     logic unused_dividing;
-    fes_holly_frame #(.TILES_X(3), .TILES_Y(1)) dut (.perspective_dividing(unused_dividing), .*);
+    logic [4:0] unused_trace_bin;
+    fes_holly_frame #(.TILES_X(3), .TILES_Y(1)) dut (.opb_external_write_pages(8'd0), .perspective_dividing(unused_dividing), .trace_bin(unused_trace_bin), .*);
 
     // One continuous RGB888 plane over the two triangles of a strip.
     function automatic logic [23:0] rgb(input int x, y);
@@ -57,8 +58,8 @@ module fes_holly_gouraud_tb;
             assert (!fault && !texture_valid);
             if (parameter_progress) begin
                 progress <= progress + 1;
-                if (progress == 4) begin
-                    assert (itp == 24'h10003c);
+                if (progress >= 4) begin
+                    assert (32'(itp) == 'h100000 + (progress-3)*60);
                 end else begin
                     assert (32'(itp) == (progress < 2 ? (progress+1)*60 : 196 + (progress-2)*76));
                 end
@@ -151,7 +152,11 @@ module fes_holly_gouraud_tb;
         reg_write('h22,32'h3f800000);
         reg_write('h23,32'h01001001);
         // Three-vertex group limit forces the TA to retain the last two vertices.
-        packet('{32'h80800002, 32'h88800000, 32'h20800000, 0, 0, 0, 0, 0});
+        // The pad word is ignored. The first header keeps tiles 0 and 1 even
+        // after the rectangle is changed for subsequent polygons.
+        packet('{32'h20000000, 0, 0, 32'hffffffff, 0, 0, 1, 0});
+        packet('{32'h80820002, 32'h88800000, 32'h20800000, 0, 0, 0, 0, 0});
+        packet('{32'h20000000, 0, 0, 0, 1, 0, 1, 0});
         packet('{32'he0000000, 32'h41800000, 0, 32'h3f800002, 0, 0, COLOR_0, 0});
         packet('{32'he0000000, 32'h42400000, 0, 32'h3f800002, 0, 0, COLOR_1, 0});
         packet('{32'he0000000, 32'h41800000, 32'h41800000, 32'h3f800002, 0, 0, COLOR_2, 0});
@@ -159,18 +164,23 @@ module fes_holly_gouraud_tb;
         packet('{default:0});
         // Live BIOS translucent header. Colors vary across a 16x16
         // rectangle covering the left half of the opaque Gouraud strip.
-        packet('{32'h828c0002, 32'hc8800000, 32'h949024db, 0, 0, 0, 0, 0});
+        packet('{32'h828f0002, 32'hc8800000, 32'h949024db, 0, 0, 0, 0, 0});
         packet('{32'he0000000, 32'h41800000, 0, 32'h3f800002, 0, 0, 32'h10e01020, 0});
         packet('{32'he0000000, 32'h42000000, 0, 32'h3f800002, 0, 0, 32'h90601060, 0});
         packet('{32'he0000000, 32'h41800000, 32'h41800000, 32'h3f800002, 0, 0, 32'h50e09060, 0});
         packet('{32'hf0000000, 32'h42000000, 32'h41800000, 32'h3f800002, 0, 0, 32'hd06090a0, 0});
         // Frame 95 header. Each triangle takes its newest vertex's ARGB.
-        packet('{32'h828c0000, 32'hc8800000, 32'h949024db, 32'hbf4b96e5, 0, 0, 0, 0});
+        packet('{32'h828e0000, 32'hc8800000, 32'h949024db, 32'hbf4b96e5, 0, 0, 0, 0});
         packet('{32'he0000000, 32'h42000000, 0, 32'h3f800002, 0, 0, 32'hffff0000, 0});
         packet('{32'he0000000, 32'h42400000, 0, 32'h3f800002, 0, 0, 32'hff0000ff, 0});
         packet('{32'he0000000, 32'h42000000, 32'h41800000, 32'h3f800002, 0, 0, 32'h4080e020, 0});
         packet('{32'hf0000000, 32'h42400000, 32'h41800000, 32'h3f800002, 0, 0, 32'hc0105090, 0});
         packet('{default:0});
+        // A timeout can reinitialize the submitted list without replacing
+        // it. Check the same image, including the translucent lists.
+        list_init = 1;
+        @(negedge clk);
+        list_init = 0;
         reg_write('h12,9);
         start = 1;
         @(negedge clk);
@@ -183,17 +193,38 @@ module fes_holly_gouraud_tb;
         list_init = 1;
         @(negedge clk);
         list_init = 0;
-        packet('{32'h80800002, 32'h88800000, 32'h20800000, 0, 0, 0, 0, 0});
-        packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, COLOR_0, 0});
-        packet('{32'he0000000, 32'h41800000, 0, 32'h3f800000, 0, 0, COLOR_1, 0});
-        packet('{32'hf0000000, 0, 32'h41800000, 32'h3f800000, 0, 0, COLOR_2, 0});
+        // LIST_INIT does not replace the user rectangle. Tile 0 is still
+        // outside the rectangle set in the previous context.
+        packet('{32'h80830002, 32'h88800000, 32'h20800000, 0, 0, 0, 0, 0});
+        // Ten vertices at a three-vertex group limit wrap the TA's strip
+        // slots. Let only the first three groups touch the tile so its
+        // object pointer block does not have to grow during this fixture.
+        for (int i=0; i<10; i++) begin
+            packet('{i == 9 ? 32'hf0000000 : 32'he0000000,
+                i == 1 ? 32'h41800000 : i >= 3 ? 32'hc1800000 : 32'd0,
+                i == 2 ? 32'h41800000 : 32'd0, 32'h3f800000, 0, 0, 32'hff000000 | 32'(i), 0});
+        end
         packet('{default:0});
         assert (!finished && !frame_done);
         wait (frame_done);
         @(negedge clk);
-        assert (progress == 5 && lists == 3 && primitive_count == 6 && written == 3072);
+        assert (progress == 12 && lists == 3 && primitive_count == 6 && written == 3072);
+        assert (scene_ram['h1400] == 32'h40200000);
+        for (int strip=0; strip<8; strip++)
+            for (int vertex=0; vertex<3; vertex++)
+                assert (scene_ram['h1006+strip*15+vertex*4] == (32'hff000000 | 32'(strip+vertex)))
+                    else $fatal(1, "Retained vertex mismatch in strip %0d slot %0d", strip, vertex);
         assert (overlapped);
-        $display("Gouraud, dither and translucent strips with a stalled tile drain PASS");
+        // The other context is populated but not rendered. A repeat init
+        // must leave its head alone, then the first real packet replaces it.
+        list_init = 1;
+        @(negedge clk);
+        list_init = 0;
+        repeat (128) @(negedge clk);
+        assert (scene_ram['h1400] == 32'h40200000);
+        packet('{32'h80830002, 32'h88800000, 32'h20800000, 0, 0, 0, 0, 0});
+        assert (scene_ram['h1400] == 32'hf0000000);
+        $display("Gouraud, dither, stalled tile drain and TA reinitialization PASS");
         $finish;
     end
 endmodule

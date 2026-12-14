@@ -129,7 +129,8 @@ module fes_sh4_fp_arithmetic_tb(input logic clk, output logic finished);
         finished = 0;
         @(negedge clk);
         reset = 0;
-        check(0, 64'h3f80_0000, 64'h3f80_0000, 64'h4000_0000, 0, 9);
+        check(0, 64'h3f80_0000, 64'h3f80_0000, 64'h4000_0000, 0, 7);
+        check(0, 64'h3f80_0000, 64'h3f00_0000, 64'h3fc0_0000, 0, 7);
         check(4, 64'h3f80_0000, 64'hbfc0_0000, 64'h4020_0000, 0);
         check(4, 64'h3f80_0001, 64'h3f80_0000, 64'h3400_0000, 0);
         check(4, 64'h3f80_0000, 64'h3f80_0001, 64'hb400_0000, 0);
@@ -216,6 +217,8 @@ module fes_sh4_fp_arithmetic_tb(input logic clk, output logic finished);
         check(8, 64'h4010_0000_0000_0000, 0, 64'h4000_0000_0000_0000, 0);
         square_root = 0;
         transfer = 1; // FCMP/EQ
+        check(1, 64'h807f_ffff, 64'h0000_0001, 1, 0, 3);
+        check(8, 64'hbff0_0000_0000_0001, 64'hbff0_0000_0000_0001, 1, 0, 3);
         check(0, 64'h8000_0000, 0, 1, 0);
         check(0, 64'h7fbf_ffff, 64'h3f80_0000, 0, 0);
         check(0, 64'h3f80_0000, 64'h7fc0_0000, 0, 16);
@@ -224,12 +227,17 @@ module fes_sh4_fp_arithmetic_tb(input logic clk, output logic finished);
         check(8, 64'h3ff0_0000_0000_0001, 64'h3ff0_0000_0000_0000, 0, 0);
 
         transfer = 2; // FCMP/GT
+        check(1, 64'h007f_ffff, 64'h8000_0001, 0, 0, 3);
+        check(0, 64'h007f_ffff, 64'h8000_0001, 1, 0, 3);
+        check(8, 64'hbff0_0000_0000_0000, 64'hbff0_0000_0000_0001, 1, 0, 3);
+        check(8, 64'hbff0_0000_0000_0001, 64'hbff0_0000_0000_0000, 0, 0, 3);
         check(0, 64'h7fbf_ffff, 64'h3f80_0000, 0, 16);
         check(0, 64'hbf80_0000, 64'hc000_0000, 1, 0);
         check(0, 64'h8000_0000, 0, 0, 0);
         check(8, 64'h3ff0_0000_0000_0001, 64'h3ff0_0000_0000_0000, 1, 0);
 
         transfer = 3; // FLOAT
+        check(0, 0, 0, 0, 0, 2);
         check(0, 64'h0100_0001, 0, 64'h4b80_0000, 1);
         check(0, 64'h0100_0003, 0, 64'h4b80_0002, 1);
         check(2, 64'h0100_0003, 0, 64'h4b80_0001, 1);
@@ -238,7 +246,7 @@ module fes_sh4_fp_arithmetic_tb(input logic clk, output logic finished);
 
         transfer = 4; // FTRC
         check(0, 64'hbfff_ffff, 0, 64'hffff_ffff, 0);
-        check(0, 64'h7f80_0000, 0, 64'h7fff_ffff, 16);
+        check(0, 64'h7f80_0000, 0, 64'h7fff_ffff, 16, 3);
         check(0, 64'hff80_0000, 0, 64'h8000_0000, 16);
         check(0, 64'h7fbf_ffff, 0, 64'h8000_0000, 16);
         check(0, 64'h0000_0001, 0, 0, 0);
@@ -249,7 +257,7 @@ module fes_sh4_fp_arithmetic_tb(input logic clk, output logic finished);
         check(8, 64'h41e0_0000_0000_0000, 0, 64'h7fff_ffff, 16);
 
         transfer = 5; // FCNVSD
-        check(8, 64'h3fc0_0000, 0, 64'h3ff8_0000_0000_0000, 0);
+        check(8, 64'h3fc0_0000, 0, 64'h3ff8_0000_0000_0000, 0, 3);
         check(8, 64'h8000_0000, 0, 64'h8000_0000_0000_0000, 0);
         check(8, 64'h7fc0_0000, 0, 64'h7ff7_ffff_ffff_ffff, 16);
         check(8, 64'h8000_0001, 0, 0, 32);
@@ -332,6 +340,10 @@ module fes_sh4_fp_arithmetic_tb(input logic clk, output logic finished);
         transfer = 7;
         addend = 32'hbf80_0000;
         reset_sweep(0, 64'h3f80_0001, 64'h3f80_0000, 64'h3400_0000, 0);
+        transfer = 2;
+        reset_sweep(8, 64'hbff0_0000_0000_0000, 64'hbff0_0000_0000_0001, 1, 0, 3);
+        transfer = 3;
+        reset_sweep(0, 64'h0100_0003, 0, 64'h4b80_0002, 1);
         transfer = 4;
         reset_sweep(8, 64'h41d0_0000_0070_0000, 0, 64'h4000_0001, 0);
         transfer = 0;

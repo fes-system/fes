@@ -1,0 +1,158 @@
+# Minimal DE25 scanout timing constraints (clk_sys 100 MHz + pixel_clk 74.25 MHz,
+# direct M20K dual-clock pixel FIFO with zero Qsys Avalon CDC bridges).
+set hdmi_config_clock [get_registers {fes_video_inst|hdmi_config|mI2C_CTRL_CLK}]
+if {[get_collection_size $hdmi_config_clock] != 1} {error "DE25 scanout I2C clock register changed"}
+create_generated_clock -name adv7513_config -source [get_ports CLOCK0_50] -divide_by 5002 $hdmi_config_clock
+
+foreach {port head} {HDMI_I2C_SDA hdmi_sda_sync HDMI_TX_INT hdmi_int_sync} {
+    set hdmi_input [get_ports $port]
+    set hdmi_input_name [format {fes_video_inst|%s[0]|d} $head]
+    set hdmi_input_head [get_pins -compatibility_mode -nocase -nowarn $hdmi_input_name]
+    if {[get_collection_size $hdmi_input] != 1 || [get_collection_size $hdmi_input_head] != 1} {
+        error "DE25 HDMI input synchronizer ingress changed: $port"
+    }
+    set_false_path -from $hdmi_input -to $hdmi_input_head
+}
+
+# Only configuration and pixel reset release cross clock domains.
+# The clk_sys reset controller (002) must retain recovery/removal checks.
+foreach clear_root {
+    fes_video_inst|config_reset|sync_regs
+    soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain
+    soc_inst|rst_controller_002|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain
+} {
+    foreach bit {0 1} {
+        set reset_stage [format {%s[%d]} $clear_root $bit]
+        set reset_pin [get_pins -compatibility_mode -nocase -nowarn [list "$reset_stage|aclr" "$reset_stage|clrn"]]
+        if {[get_collection_size $reset_pin] != 1} {error "DE25 missing or ambiguous reset pin on $reset_stage"}
+        if {$clear_root ne {soc_inst|rst_controller_002|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain}} {
+            set_false_path -to $reset_pin
+        }
+    }
+}
+
+set scanout_visible_clear [get_pins -compatibility_mode -nocase -nowarn {fes_video_inst|visible_sync*|aclr fes_video_inst|visible_sync*|clrn fes_video_inst|video_active|aclr fes_video_inst|video_active|clrn}]
+if {[get_collection_size $scanout_visible_clear] != 0} {error "DE25 minimal scanout retained visibility must not have asynchronous clear pins"}
+
+# Board visibility/HDMI-ready/retained protocol CDCs
+set scanout_visible_source [get_registers {fes_video_inst|visible_request}]
+set scanout_visible_head [get_pins -compatibility_mode -nocase -nowarn {fes_video_inst|visible_sync[0]|d}]
+if {[get_collection_size $scanout_visible_source] != 1 || [get_collection_size $scanout_visible_head] != 1} {error "DE25 scanout visibility synchronizer ingress changed"}
+set_false_path -from $scanout_visible_source -to $scanout_visible_head
+
+set scanout_ready_source [get_registers {fes_video_inst|hdmi_ready_source}]
+set scanout_ready_head [get_pins -compatibility_mode -nocase -nowarn {fes_video_inst|hdmi_ready_sync[0]|d}]
+if {[get_collection_size $scanout_ready_source] != 1 || [get_collection_size $scanout_ready_head] != 1} {error "DE25 scanout HDMI-ready synchronizer ingress changed"}
+set_false_path -from $scanout_ready_source -to $scanout_ready_head
+
+foreach {name source head} {
+    system_ack {fes_video_inst|system_ack} system_ack_sync
+    pixel_ack {fes_video_inst|pixel_ack} pixel_ack_sync
+    pixel_active {fes_video_inst|video_active} pixel_active_sync
+    system_epoch {fes_video_inst|epoch} system_epoch_sync
+    monitor_ready {fes_video_inst|monitor_ready_source} monitor_ready_sync
+    visible_allow {fes_video_inst|visible_allow} allow_sync
+    pixel_epoch {fes_video_inst|epoch} pixel_epoch_sync
+    pixel_qualified {fes_video_inst|config_reset|sync_regs[1]} qualified_sync
+} {
+    set retained_source [get_registers $source]
+    set retained_head [get_pins -compatibility_mode -nocase -nowarn [format {fes_video_inst|%s[0]|d} $head]]
+    if {[get_collection_size $retained_source] != 1 || [get_collection_size $retained_head] != 1} {
+        error "DE25 scanout retained crossing source/stage0 D changed: $name"
+    }
+    set_false_path -from $retained_source -to $retained_head
+}
+
+# Dual-clock fes_de25_min_scanout CDCs (100 MHz clk_sys <-> 74.25 MHz pixel_clk).
+set min_base {soc_inst|subsys_periph|fes_scanout|fes_scanout}
+
+# Quartus Router may clone CDC launch/capture FFs as foo~DUPLICATE[0-9]* for routability.
+# Verify the logical register set equals $expected fail-closed while returning all physical
+# copies so every replica inherits the same cross-clock constraints.
+proc _min_scanout_logical_regs {base patterns expected err_msg} {
+    set full_patterns {}
+    foreach pat $patterns {
+        lappend full_patterns "${base}|${pat}" "${base}|${pat}~DUPLICATE*"
+    }
+    set col [get_registers -nowarn $full_patterns]
+    set logical_seen {}
+    foreach_in_collection node $col {
+        set name [get_node_info -name $node]
+        regsub {~DUPLICATE[0-9]*$} $name {} logical
+        if {[string first "~" $logical] >= 0} {
+            error "${err_msg} (unexpected replica suffix: ${name})"
+        }
+        dict set logical_seen $logical 1
+    }
+    if {[dict size $logical_seen] != $expected} {
+        error "${err_msg} (expected ${expected} logical regs, got [dict size $logical_seen], physical [get_collection_size $col])"
+    }
+    return $col
+}
+
+# Gray-coded FIFO pointers: cut raw launch->stage0 setup/hold while bounding total skew/flight below 9.9 ns.
+foreach {label src dst} {
+    wr_gray {wr_gray_sys[*]} {wr_gray_sync0[*]}
+    rd_gray {rd_gray_pix[*]} {rd_gray_sync0[*]}
+} {
+    set src_regs [_min_scanout_logical_regs $min_base [list $src] 10 "DE25 minimal scanout Gray pointer launch registers changed: $label"]
+    set dst_regs [get_registers "${min_base}|${dst}"]
+    set dst_pins [get_pins -compatibility_mode -nocase "${min_base}|${dst}|d"]
+    if {[get_collection_size $dst_regs] != 10 || [get_collection_size $dst_pins] != 10} {
+        error "DE25 minimal scanout Gray pointer sync0 registers changed: $label"
+    }
+    set_false_path -from $src_regs -to $dst_pins
+    set_net_delay -max 8.000 -from $src_regs -to $dst_regs
+    set_data_delay 8.000 -from $src_regs -to $dst_regs
+    set_max_skew 8.000 -from $src_regs -to $dst_regs
+}
+
+# Single-bit level & toggle synchronizer stage-0 D inputs
+foreach {label src dst_pin dst_next} {
+    stop_now       {stop_now_sys}             {stop_now_sync[0]|d}       {stop_now_sync[1]}
+    drain_req      {drain_req_toggle_sys}     {drain_req_sync[0]|d}      {drain_req_sync[1]}
+    frame_arm      {frame_arm_toggle_sys}     {frame_arm_sync[0]|d}      {frame_arm_sync[1]}
+    display_ready  {display_ready_src_pix}    {display_ready_sync[0]|d}  {display_ready_sync[1]}
+    stream_ready   {stream_ready_src_pix}     {stream_ready_sync[0]|d}   {stream_ready_sync[1]}
+    vblank_pref    {vblank_prefetch_pix}      {vblank_pref_sync[0]|d}    {vblank_pref_sync[1]}
+    frame_started  {frame_started_toggle_pix} {frame_started_sync[0]|d}  {frame_started_sync[1]}
+    frame_end      {frame_end_toggle_pix}     {frame_end_sync[0]|d}      {frame_end_sync[1]}
+    drain_ack      {drain_ack_toggle_pix}     {drain_ack_sync[0]|d}      {drain_ack_sync[1]}
+} {
+    set sreg [_min_scanout_logical_regs $min_base [list $src] 1 "DE25 minimal scanout single-bit CDC launch changed: $label"]
+    set dpin [get_pins -compatibility_mode -nocase "${min_base}|${dst_pin}"]
+    set dnext [get_registers "${min_base}|${dst_next}"]
+    if {[get_collection_size $dpin] != 1 || [get_collection_size $dnext] != 1} {
+        error "DE25 minimal scanout single-bit CDC sync changed: $label"
+    }
+    set_false_path -from $sreg -to $dpin
+}
+
+# Held multi-cycle CDC payloads sampled >= 2 destination clocks after toggle edge
+foreach {label src dst expected} {
+    arm_crop       {arm_crop_sys} {armed_crop_pix} 1
+    frame_start_ok {frame_started_ok_pix} {frame_started_ok_cap} 1
+    frame_end_meta {frame_complete_ok_pix frame_underflow_pix fault_h_pix[*] fault_v_pix[*] fault_lane_pix[*]}
+        {frame_complete_ok_cap frame_underflow_cap fault_h_cap[*] fault_v_cap[*] fault_lane_cap[*]} 25
+} {
+    set launches [_min_scanout_logical_regs $min_base $src $expected "DE25 minimal scanout held $label bundle launch endpoints changed"]
+    set captures [_min_scanout_logical_regs $min_base $dst $expected "DE25 minimal scanout held $label bundle capture endpoints changed"]
+    set_net_delay -max 9.500 -from $launches -to $captures
+    set_data_delay 9.500 -from $launches -to $captures
+    set_max_skew 9.500 -from $launches -to $captures
+    set_max_delay 9.500 -from $launches -to $captures
+    set_min_delay 0.000 -from $launches -to $captures
+}
+
+# Analog Devices ADV7513 output timing
+set hdmi_pixel_clock_source [get_pins {fes_video_inst|video_clock|iopll_0|tennm_ph2_iopll|out_clk[0]}]
+if {[get_collection_size $hdmi_pixel_clock_source] != 1} {error "DE25 HDMI pixel clock source changed"}
+create_generated_clock -name HDMI_TX_CLK -source $hdmi_pixel_clock_source \
+    -master_clock {fes_video_inst|video_clock|iopll_0_outclk0} -divide_by 1 -invert [get_ports {HDMI_TX_CLK}]
+set hdmi_video_ports [get_ports {HDMI_TX_D[*] HDMI_TX_DE HDMI_TX_HS HDMI_TX_VS}]
+set_output_delay -clock HDMI_TX_CLK -max 1.800 $hdmi_video_ports
+set_output_delay -clock HDMI_TX_CLK -min -1.300 $hdmi_video_ports
+
+set hdmi_output_release [get_pins -compatibility_mode -nocase -nowarn {fes_video_inst|output_release[*]|aclr fes_video_inst|output_release[*]|clrn}]
+if {[get_collection_size $hdmi_output_release] != 2} {error "DE25 HDMI requires two output-reset ingress pins"}
+set_false_path -to $hdmi_output_release

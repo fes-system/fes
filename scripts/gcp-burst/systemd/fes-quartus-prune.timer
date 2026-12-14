@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly Quartus prune on the burst host
+
+[Timer]
+OnBootSec=2min
+OnCalendar=hourly
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
