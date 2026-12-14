@@ -158,6 +158,12 @@ run's ATA disk delta on the kit), and reads the delta back over SSH. It applies
 the delta to a private copy of the drive. Both files must hold the nonce: the
 DOS window's write and Notepad's save reached the disk.
 
+On DE25 CBL, the companion BIOS check also stops and relaunches DOS, displays
+both saved files with `TYPE`, and compares each complete run token using the
+FES VGA BIOS font. The managed runner records the host checker revision
+alongside the package and runtime revision so a checker fix can be tested
+against the same sealed packages.
+
 The kit rules apply ([CLAUDE.md](../../../CLAUDE.md), "Shared kits"):
 - Claim the kit in its status file before the run. The script refuses to start
   unless the latest state line is an IN USE claim naming `--owner`.

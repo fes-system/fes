@@ -9,6 +9,7 @@ from unittest import mock
 
 from scripts import build_pc386_game_drive as drives
 from scripts import pc386_wfw as wfw
+from scripts import pc386_wfw_de25 as de25
 from scripts import pc386_wfw_kit_acceptance as kit
 from scripts import sim_fes_pc386 as sim
 
@@ -205,6 +206,29 @@ class SuiteTest(unittest.TestCase):
         self.assertEqual(sim.wfw_failures(report, 'oracle'), [])
 
 
+class CompanionRelaunchTest(unittest.TestCase):
+    def test_reads_both_files_after_dos_scroll_with_the_exact_nonce(self):
+        canvas = Canvas(960, 540, BLACK)
+        nonce = "0O1I2Z5S8B6G"
+        dos = "FESWFW DOS "
+        note = "FESWFW NOTE "
+        font = de25.vga_glyphs()
+        for row, output in ((21, dos + nonce), (24, note + nonce)):
+            for col, char in enumerate(output):
+                bits = font[char]
+                for dot in range(128):
+                    if bits & 1 << (127 - dot):
+                        x = int(120 + (col + (dot % 8 + 0.5) / 8) * 9) - 1
+                        y = int((row + (dot // 8 + 0.5) / 16) * 21.6)
+                        canvas.box(x, y, x, y, (170, 170, 170))
+        frame = canvas.frame()
+        self.assertTrue(de25.vga_line_visible(frame, dos, nonce))
+        self.assertTrue(de25.vga_line_visible(frame, note, nonce))
+        self.assertFalse(de25.vga_line_visible(frame, dos, "OO1I2Z5S8B6G"))
+        self.assertFalse(de25.vga_line_visible(frame, note, nonce[:-1]))
+        self.assertFalse(de25.vga_line_visible(frame, "FESWFW BAD ", nonce))
+
+
 class KitGoalTest(unittest.TestCase):
     def test_the_nonce_lines_are_plain_dos_text(self):
         nonce = kit.make_nonce()
@@ -339,6 +363,15 @@ class KitGoalTest(unittest.TestCase):
             status.write_text('## KIT D25 IN USE (de25-j8g) — owner Claude-pc386\n## KIT D25 FREE\n')
             with self.assertRaises(kit.AcceptanceError):
                 kit.check_claim(status, 'D25', 'Claude-pc386')
+
+
+class DiskAccessDisplayTest(unittest.TestCase):
+    def test_reads_active_disk_access_separately_from_file_access(self):
+        from scripts.pc386_wfw_de25 import active_disk_mode
+
+        self.assertEqual(active_disk_mode("disk access: using bios\nfile access: 32-bit"), "BIOS")
+        self.assertEqual(active_disk_mode("disk access:\nusing 32-bit access\nfile access: 16-bit"), "32-bit")
+        self.assertEqual(active_disk_mode("disk access:\nfile access: 32-bit"), "unknown")
 
 
 if __name__ == '__main__':

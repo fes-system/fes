@@ -60,6 +60,7 @@ struct Machine {
     bool cpu_done = false, dma_done = false, cpu_faulted = false, fetch_invalidated = false;
     bool no_ram_wait = false, force_ram_wait = false;
     uint32_t page_fault_at = 0, page_error = 0;
+    Machine() { rtl.cpu_probe = 0; }
 
     void step() {
         rtl.clk = 0;
@@ -122,15 +123,16 @@ struct Machine {
         ++clock;
     }
     uint32_t transfer(uint32_t a, unsigned be, bool write=false, uint32_t v=0, bool dma=false,
-                      unsigned span=0, bool write_intent=false) {
+                      unsigned span=0, bool write_intent=false, bool probe=false) {
         rtl.cpu_valid = !dma; rtl.dma_valid = dma;
         rtl.dma_addr = a; rtl.dma_write = write; rtl.dma_wdata = v;
         rtl.cpu_addr = a; rtl.cpu_write = write; rtl.cpu_wdata = v; rtl.cpu_be = be; rtl.cpu_span = span;
         rtl.cpu_write_intent = write_intent;
+        rtl.cpu_probe = probe;
         for (unsigned i = 0; i != 200; ++i) {
             step();
             if (dma ? dma_done : cpu_done) {
-                rtl.dma_valid = 0; rtl.cpu_valid = 0;
+                rtl.dma_valid = 0; rtl.cpu_valid = 0; rtl.cpu_probe = 0;
                 return data;
             }
         }
@@ -424,6 +426,11 @@ static void paging() {
           m.mem[0x9000]==0xbc && m.mem[0x9001]==0x9a &&
           (m.mem[0x5000]&0x60)==0x60 && (m.mem[0x5004]&0x60)==0x60, "split paged store or dirty bits");
     m.fetch(0x10000ffe,0x9abcdef0); // physical data writes invalidated both instruction lines
+    const auto probe_reads=m.ram_reads.size();
+    const auto probe_writes=m.ram_writes;
+    m.transfer(0x10000ffe,15,false,0,false,0,true,true);
+    check(!m.cpu_faulted && m.ram_reads.size()==probe_reads && m.ram_writes==probe_writes &&
+          m.mem[0x7ffe]==0xf0 && m.mem[0x9000]==0xbc,"write probe transferred data");
     m.transfer(0x5004,1,true,0x66,true); // DMA is physical and marks the second PTE absent
     m.rtl.pc=m.rtl.fetch_eip=0x10000ff0;
     m.rtl.tlb_flush=1; m.step(); m.rtl.tlb_flush=0;
@@ -431,6 +438,9 @@ static void paging() {
     check(m.cpu_faulted && m.page_fault_at==0x10001000 && m.page_error==6 &&
           m.mem[0x7ffe]==0xf0 && m.mem[0x9000]==0xbc,
           "RMW preflight lost the write bit on a missing second page");
+    m.transfer(0x10000ffe,15,false,0,false,0,true,true);
+    check(m.cpu_faulted && m.page_fault_at==0x10001000 && m.page_error==6,
+          "write probe skipped its second page or lost the write bit");
     m.transfer(0x10000ffe,15,true,0xdeadbeef);
     check(m.cpu_faulted && m.page_fault_at==0x10001000 && m.page_error==6 &&
           m.mem[0x7ffe]==0xf0 && m.mem[0x7fff]==0xde && m.mem[0x9000]==0xbc,

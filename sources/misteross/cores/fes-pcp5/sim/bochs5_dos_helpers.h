@@ -13,6 +13,130 @@ void dos_helpers(Oracle &ref,Memory &bus) {
         ++runs; faults+=bool(h.fault);
     };
     auto little=[](uint32_t v,unsigned n) { Bytes b; while (n--) { b.push_back(v); v>>=8; } return b; };
+    // The Windows loader probes the shared x87 in real mode through both
+    // memory and AX. Check control changes and implicit SS as well.
+    {
+        HelperCase h; h.code=segments;
+        mov32(h.code,REG_ESI,0x720);
+        mov32(h.code,REG_EBP,0x100);
+        h.code.insert(h.code.end(),{0xdb,0xe3,0x9b,              // FNINIT; FWAIT
+                                  0xdd,0x3c,0xd9,0x7c,0x02,  // FNSTSW [SI]; FNSTCW [SI+2]
+                                  0xd9,0x6c,0x04,0xd9,0xe8,  // FLDCW [SI+4]; FLD1
+                                  0xdf,0xe0,0xd9,0x5a,0x08,  // FNSTSW AX; FSTP [BP+SI+8]
+                                  0x3e,0x67,0x66,0xd9,0x7e,0x06}); // FNSTCW DS:[ESI+6]
+        h.initial_memory={{0x10724,{0x7f,0x0b}}};
+        run(h);
+    }
+    {
+        HelperCase h; h.code=segments;
+        h.code.insert(h.code.end(),{0x0f,0x20,0xc0,0x0c,0x04,0x0f,0x22,0xc0}); // CR0.EM = 1
+        h.code.insert(h.code.end(),{0xdb,0xe3});
+        h.delivered_vector=7; h.handler_linear=bios+0x800; h.stop=0x800;
+        h.initial_memory={{7*4,{0,8,0,0xf0}}};
+        run(h);
+    }
+    for (bool stack:{false,true}) {
+        HelperCase h; h.code=segments;
+        if (stack) h.code.push_back(0x36);
+        h.code.insert(h.code.end(),{0xd9,0x3e,0xff,0xff}); // FNSTCW [FFFFh]
+        h.delivered_vector=stack ? 12 : 13; h.handler_linear=bios+0x800; h.stop=0x800;
+        h.initial_memory={{4*h.delivered_vector,{0,8,0,0xf0}}};
+        run(h);
+    }
+    {
+        HelperCase h; h.code=segments;
+        h.code.insert(h.code.end(),{0x0f,0x01,0x16,0,0x10, // LGDT [1000h]
+                                  0x0f,0x01,0x1e,6,0x10, // LIDT [1006h]
+                                  0x0f,0x01,0x06,0,0x13, // SGDT [1300h]
+                                  0x67,0x0f,0x01,0x0d,8,0x13,0,0}); // SIDT [00001308h]
+        h.initial_memory={{0x11000,{0x34,0x12,0x21,0x43,0x65,0,0x78,0x56,0xef,0xcd,0xab,0}}};
+        run(h);
+    }
+    // WIN sets a bit in a real-mode word. Large immediates must stay within
+    // that word, and a second BTS must return the old set bit in CF.
+    for (uint8_t index:{1,0x31}) {
+        HelperCase h; h.code=segments;
+        h.code.insert(h.code.end(),{0x0f,0xba,0x2e,0x2a,0x07,index,0x9c,0x5a,
+                                  0xf0,0x0f,0xba,0x2e,0x2a,0x07,index});
+        h.initial_memory={{0x1072a,{0x04,0x91,0x40,0x80}}};
+        run(h);
+    }
+    {
+        HelperCase h; h.code=segments;
+        mov32(h.code,REG_EBX,0x700);
+        mov32(h.code,REG_ECX,0x10);
+        // BTS dword [EBX+ECX*2+10h], 3Fh.
+        h.code.insert(h.code.end(),{0x67,0x66,0x0f,0xba,0x6c,0x4b,0x10,0x3f});
+        h.initial_memory={{0x10730,{0x04,0x91,0x40,0x00,0x01,0x02,0x03,0x04}}};
+        run(h);
+    }
+    // MS-DOS IO.SYS executes AAD 10 during startup. Check other radices,
+    // modulo-256 wrap, flags and preservation of the upper half of EAX.
+    for (auto [ax,base]:std::array<std::pair<uint16_t,uint8_t>,5>{{
+            {0x0909,10},{0x1906,10},{0x01fa,10},{0x0201,0},{0x02ff,0xd1}}}) {
+        HelperCase h; h.code=segments;
+        mov32(h.code,REG_EAX,0x89ab0000|ax);
+        h.code.insert(h.code.end(),{0xd5,base});
+        run(h);
+    }
+    // The startup character table uses CS:XLAT. Check the segment override,
+    // unsigned AL, 16-bit address wrap, and an address-size override.
+    for (bool code_table:{false,true}) {
+        HelperCase h; h.code=segments;
+        mov32(h.code,REG_EAX,0xabcd4080);
+        mov32(h.code,REG_EBX,code_table ? 0x220 : 0xcafefff0);
+        if (code_table) h.code.insert(h.code.end(),{0x2e,0x67});
+        h.code.push_back(0xd7);
+        h.initial_memory={{code_table ? bios+0x2a0 : 0x10070,{0x5e}}};
+        run(h);
+    }
+    // HIMEM uses ROL AX,CL. Also exercise ROR, the zero-count no-op, full
+    // rotations, and register aliasing at all three operand sizes.
+    for (unsigned width:{1u,2u,4u}) for (bool right:{false,true}) {
+        for (unsigned count:{0u,1u,3u,16u,31u,32u}) {
+            HelperCase h; h.code=segments;
+            mov32(h.code,REG_EAX,0x89ab93e1); mov32(h.code,REG_ECX,count);
+            h.code.push_back(0xf9);
+            if (width==4) h.code.push_back(0x66);
+            h.code.insert(h.code.end(),{uint8_t(width==1 ? 0xd2 : 0xd3),
+                                       uint8_t(0xc0|(unsigned(right)<<3)|(width==1 ? 4 : 0))});
+            if ((count&31)>1) h.flags_mask&=~(1u<<11); // OF is undefined.
+            run(h);
+        }
+    }
+    // DOS launches WIN through an ES override and a 32-bit direct address.
+    {
+        HelperCase h; h.code=segments;
+        h.code.insert(h.code.end(),{0xb8,0,0x30,0x8e,0xc0}); // ES = 3000h
+        mov32(h.code,REG_EAX,0x4a19205b);
+        h.code.insert(h.code.end(),{0x26,0x67,0x66,0x87,0x05,0x34,0,0,0});
+        h.code.insert(h.code.end(),{0x26,0x67,0x66,0xa3,0x34,0,0,0});
+        mov32(h.code,REG_EAX,0);
+        h.code.insert(h.code.end(),{0x26,0x67,0x66,0xa1,0x34,0,0,0});
+        mov32(h.code,REG_EBX,0x220);
+        h.code.insert(h.code.end(),{0x26,0x67,0x66,0x89,0x5b,0x06});
+        h.code.insert(h.code.end(),{0x26,0x67,0x66,0x8b,0x43,0x06});
+        h.initial_memory={{0x30034,little(0x9fe5b653,4)}};
+        run(h);
+    }
+    {
+        HelperCase h; h.code=segments;
+        mov32(h.code,REG_EAX,0x90000007);
+        mov32(h.code,REG_EDI,0x720);
+        mov32(h.code,REG_EBX,0x100);
+        h.code.insert(h.code.end(),{0x67,0x66,0x03,0x07, // ADD EAX, [EDI]
+                                  0x67,0x66,0x83,0x44,0x5f,0x10,0xfe}); // ADD dword [EDI+EBX*2+10h], -2
+        h.initial_memory={{0x10720,little(0x7ffffff9,4)},{0x10930,little(0x80000001,4)}};
+        run(h);
+    }
+    // The address override selects ECX in JECXZ and LOOP, including a
+    // decrement across a 16-bit boundary. The branch records its path in BX.
+    for (uint8_t op:{0xe0,0xe1,0xe2,0xe3}) for (unsigned count:{0u,1u,0x10000u,0x10001u}) {
+        HelperCase h; h.code=segments;
+        mov32(h.code,REG_ECX,count);
+        h.code.insert(h.code.end(),{0xbb,0x00,0x00,0x67,op,0x01,0x43});
+        run(h);
+    }
     for (bool wide:{false,true}) {
         unsigned size=wide ? 4 : 2;
         auto prefix=[&](Bytes &b) { if (wide) b.push_back(0x66); };

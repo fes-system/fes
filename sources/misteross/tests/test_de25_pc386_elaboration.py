@@ -106,6 +106,35 @@ class ProgramTest(unittest.TestCase):
             self.assertEqual('fes_i386_cpu.sv' in staged, cpu is not None)
 
 
+    def test_fes_at_rom_is_staged_with_the_selected_parameter(self):
+        sources = build.board.capture(build, model='486sx')
+        files, cpu, _ = build.elaboration(sources, '486sx', drop_presenter=True)
+        with mock.patch.object(build, 'elaborate', return_value=b'module pc386_system; endmodule\n') as elaborate, \
+                mock.patch.object(build, 'checked_fes_bios', return_value=b'selected hex'), \
+                mock.patch.object(build.sealer, 'check_rom') as locked_rom, \
+                mock.patch.object(build, 'FRONT_END', SimpleNamespace(path='yosys')):
+            build.machine_netlist(sources, files, '486sx', cpu, fes_bios=True)
+        locked_rom.assert_not_called()
+        staged = elaborate.call_args.args[2]
+        self.assertEqual(staged['fes-at.hex'], b'selected hex')
+        rom_argument = f'"{build.ELABORATION}/fes-at.hex"'
+        self.assertIn(f'parameter ROM_HEX = {rom_argument}'.encode(), staged['pc386_rom.sv'])
+        self.assertIn(f'{build.ELABORATION}/pc386_rom.sv', elaborate.call_args.args[3])
+        self.assertIn(f'parameter ROM_HEX = {rom_argument}'.encode(), staged['pc386_system.sv'])
+
+    def test_fes_at_rejects_mismatched_firmware_before_elaboration(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            lock = root / build.FES_BIOS_LOCK
+            lock.parent.mkdir(parents=True)
+            lock.write_bytes((ROOT / build.FES_BIOS_LOCK).read_bytes())
+            images = root / build.FES_BIOS_OUTPUT
+            images.mkdir(parents=True)
+            (images / 'fes-at.bin').write_bytes(b'wrong system BIOS')
+            with self.assertRaisesRegex(ValueError, 'fes-at.bin differs'):
+                build.checked_fes_bios(root)
+
+
 @unittest.skipUnless(YOSYS, "set FES_YOSYS to the pc386 lock's Yosys")
 class YosysTest(unittest.TestCase):
     def test_two_checkouts_elaborate_identical_bytes(self):

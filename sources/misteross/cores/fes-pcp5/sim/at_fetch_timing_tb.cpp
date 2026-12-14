@@ -21,6 +21,7 @@ struct Fetch {
     unsigned clock = 0, return_at = 0;
 
     explicit Fetch(uint32_t pc) {
+        rtl.cpu_probe = 0;
         position(pc);
         rtl.reset = 1;
         step();

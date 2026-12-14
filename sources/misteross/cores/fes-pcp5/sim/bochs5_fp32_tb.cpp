@@ -77,6 +77,7 @@ class Comparison {
 
     Comparison() {
         d.bounded_x87 = 0;
+        d.scalar_x87_active = 0;
         require(ref->name() == "bochs-level5-pentium", "wrong oracle model");
         // Ring 0 code/data GDT and an interrupt gate for the #GP fault cases.
         const uint8_t descriptors[] = {0xff, 0xff, 0, 0, 0, 0x9b, 0xcf, 0,

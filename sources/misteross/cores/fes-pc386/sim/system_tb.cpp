@@ -225,7 +225,7 @@ public:
 #endif
     }
 
-    std::string run() {
+    std::string run(const std::string &bios_cpu) {
         // The 1.1 build ID is the package's; the bench's is a pattern.
         for (int word = 0; word < 4; ++word) top.build_id[word] = 0x01234567u * (word + 1);
         top.gpo = 0;
@@ -234,6 +234,7 @@ public:
         top.pixel_locked = 1;
         try {
             launch();
+            if (!bios_cpu.empty()) return bios_probe(bios_cpu);
             while (reason.empty()) {
                 clock();
                 if (cycles % 16 == 0) watch();
@@ -667,6 +668,32 @@ private:
         return false;
     }
 
+    // A separate short ROM test. The guest is the disposable probe.asm
+    // image, never a user's disk. Send ordinary mailbox key events. A guest
+    // PASS is distinct from the FreeDOS, video and Stop checks in run().
+    std::string bios_probe(const std::string &cpu) {
+        const auto contains = [&](const std::string &text) {
+            for (int row = 0; row < 25; ++row)
+                if (screen_row(row).find(text) != std::string::npos) return true;
+            return false;
+        };
+        bool post = run_until(0.5, [&] { return last_post == 0x51; }) &&
+                    contains("FES AT System BIOS") && contains("Main Processor  : " + cpu);
+        check(post, "FES AT POST identifies " + cpu);
+        bool setup = post && tap(0x4c, false) && contains("CMOS SETUP UTILITY");
+        check(setup, "Delete opens Setup");
+        bool saved = setup && tap(0x51, false) && tap(0x28, false) && contains("[Off]") &&
+                     tap(0x43, false) && contains("Save to CMOS") && tap(0x1c, false);
+        check(saved, "Down, Enter, F10, Y disable NumLock and save");
+        bool guest = saved && run_until(0.2, [&] { return debug_seen("AT "); }) && debug_seen("AT BIOS PASS");
+        check(guest, "guest BIOS services and CHS write / packet read");
+        check(counters[4] == 1, "8042 CPU reset and CMOS 0Ah resume");
+        if (!guest)
+            for (int row = 0; row < 25; ++row) std::printf("SCREEN %d |%s|\n", row, screen_row(row).c_str());
+        print_status();
+        return guest && !checks_failed ? "bios-pass" : "bios-failed";
+    }
+
     // Keyboard and mouse at the prompt, as the runtime delivers them.
     void exercise_input() {
         booted = true;
@@ -1060,7 +1087,7 @@ private:
 
 int main(int argc, char **argv) {
     std::setvbuf(stdout, nullptr, _IOLBF, 0);  // the log fills as the boot runs
-    std::string disk, prompt = "C:\\>";
+    std::string disk, bios_cpu, prompt = "C:\\>";
     double limit_seconds = 12;
     uint32_t clock_hz = 61440000;
     uint64_t seed = 0;
@@ -1071,6 +1098,7 @@ int main(int argc, char **argv) {
         if (flag == "--disk") disk = value;
         else if (flag == "--clock-hz") clock_hz = uint32_t(std::stoul(value));
         else if (flag == "--limit-seconds") limit_seconds = std::stod(value);
+        else if (flag == "--bios-probe") bios_cpu = value;
         else if (flag == "--prompt") prompt = value;
         else if (flag == "--seed") seed = std::stoull(value, nullptr, 0);
         else if (flag == "--preset") governor[0] = uint16_t(std::stoul(value));
@@ -1081,12 +1109,13 @@ int main(int argc, char **argv) {
     }
     if (disk.empty()) {
         std::fprintf(stderr, "usage: system_tb --disk F [--clock-hz N] [--limit-seconds S] [--prompt TEXT] [--seed N] "
-                             "[--preset N] [--frequency N] [--turbo N] [--exercise-input 0|1]\n");
+                             "[--preset N] [--frequency N] [--turbo N] [--exercise-input 0|1] [--bios-probe CPU]\n");
         return 2;
     }
     try {
         Bench bench(read_file(disk), clock_hz, limit_seconds, prompt, seed, governor, do_input_exercise);
-        const auto result = bench.run();
+        const auto result = bench.run(bios_cpu);
+        if (!bios_cpu.empty()) return result == "bios-pass" ? 0 : 1;
         return result == "prompt" || result == "quake-finished" ? 0 : 1;
     } catch (const std::exception &error) {
         std::fprintf(stderr, "system_tb: %s\n", error.what());
