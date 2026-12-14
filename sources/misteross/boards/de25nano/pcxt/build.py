@@ -45,17 +45,18 @@ PLL_COMMENT = """// One PLL on CLOCK1_50 in place of the stock audio PLL, whose 
 // phases, as the DE10 PC/XT board makes them, and /122 for the audio master
 // clock (12.295082 MHz, +564 ppm, unrelated to the machine as on the DE10).
 """
-# Synthesis choices in unchanged DE10 sources that the signoff lint refuses:
-# the machine reset register (core|system|machine_reset) fans out across the
-# whole PC/XT motherboard with Hercules enabled (>5400 endpoints), tripping
-# Design Assistant TMC-20602 unless duplicated with MAX_FANOUT 256; and the
-# 8088 bus unit leaves 248 registers out of its reset branch, so synthesis
-# made the same reset net their clock enable, which the signoff lint refuses
-# (LNT-30010). As for the DE25 C64's SID, the bus unit's holds are built in
-# logic instead.
+# Synthesis choices in unchanged DE10/shared sources that the signoff lint
+# refuses: the machine reset register (core|system|machine_reset) fans out across
+# the whole PC/XT motherboard with Hercules enabled (>5400 endpoints), tripping
+# Design Assistant TMC-20602 unless duplicated with MAX_FANOUT 256; the 8088 bus
+# unit leaves 248 registers out of its reset branch and sdram_addon_port leaves
+# sdram_a_r[10] out of its synchronous reset branch, so synthesis makes the
+# reset net their clock enable alongside synchronous clears (LNT-30010). Force
+# normal LUT gating on both so DE10/shared sources stay untouched.
 ASSIGNMENTS = (
     ("MAX_FANOUT", "256", "core|system|machine_reset"),
     ("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "core|system|machine|cpu|cpu|u_biu_core"),
+    ("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "core|system|storage|controller|sdram_a_r[10]"),
 )
 # PC/XT machine sources compiled as they are on the DE10 (less pcxt_system.sv,
 # whose unused direct-video output is stripped in derive.strip_unused_video).

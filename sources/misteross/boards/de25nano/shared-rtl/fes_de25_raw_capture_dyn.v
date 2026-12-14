@@ -41,7 +41,7 @@ module fes_de25_raw_capture_dyn #(
     localparam [31:0] FVI1_MAGIC = 32'h31495646;
     localparam [31:0] RAST_MAGIC = 32'h52415354;
 
-    (* ramstyle = "M20K" *) reg [127:0] line_buf [0:BUF_DEPTH-1];
+    (* ramstyle = "M20K, no_rw_check" *) reg [127:0] line_buf [0:BUF_DEPTH-1];
     reg [127:0] line_buf_q = 128'd0;
 
     // 2-entry pending line queue (one entry per ping-pong bank).
@@ -118,6 +118,28 @@ module fes_de25_raw_capture_dyn #(
                               ((state == ST_LINE_PREP || state == ST_LINE_READ || state == ST_LINE_BURST) &&
                                (active_buf == line_y[0]));
 
+    // Separate pure synchronous dual-port M20K access (no reset on line_buf_q;
+    // ping-pong bank_in_use keeps writes strictly disjoint from reads).
+    wire        line_wr_en = !reset && line_we && (frame_start
+        ? (!bank_in_use && !eof_pending && valid_geom)
+        : (line_y < active_height && line_beat < active_beats && !bank_in_use && frame_valid));
+    wire [LINE_BEAT_BITS:0] line_wr_addr = {line_y[0], line_beat[LINE_BEAT_BITS-1:0]};
+    wire [LINE_BEAT_BITS-1:0] line_rd_beat =
+        (state == ST_LINE_PREP) ? cur_beat[LINE_BEAT_BITS-1:0] :
+        (state == ST_LINE_READ) ? (cur_beat[LINE_BEAT_BITS-1:0] + {{(LINE_BEAT_BITS-1){1'b0}}, 1'b1}) :
+                                  (cur_beat[LINE_BEAT_BITS-1:0] + {{(LINE_BEAT_BITS-2){1'b0}}, 2'd2});
+    wire [LINE_BEAT_BITS:0] line_rd_addr = {active_buf, line_rd_beat};
+    wire        line_rd_en = (state == ST_LINE_PREP) ||
+                             (state == ST_LINE_READ && (line_rem > 6'd1)) ||
+                             (state == ST_LINE_BURST && !avm_waitrequest && (burst_rem != 6'd1) && (line_rem > 6'd2));
+
+    always @(posedge clk) begin
+        if (line_wr_en)
+            line_buf[line_wr_addr] <= line_data;
+        if (line_rd_en)
+            line_buf_q <= line_buf[line_rd_addr];
+    end
+
     always @(posedge clk) begin
         if (reset) begin
             line_q_valid[0] <= 1'b0;
@@ -155,7 +177,6 @@ module fes_de25_raw_capture_dyn #(
             avm_write <= 1'b0;
             avm_writedata <= 128'd0;
             avm_byteenable <= 16'd0;
-            line_buf_q <= 128'd0;
         end else begin
             if (beacon_valid) begin
                 beacon_pending <= 1'b1;
@@ -169,7 +190,6 @@ module fes_de25_raw_capture_dyn #(
                 if (frame_start) begin
                     frame_open <= 1'b1;
                     if (!bank_in_use && !eof_pending && valid_geom) begin
-                        line_buf[{line_y[0], line_beat[LINE_BEAT_BITS-1:0]}] <= line_data;
                         active_width <= frame_width;
                         active_height <= frame_height;
                         active_beats <= frame_beats;
@@ -183,8 +203,6 @@ module fes_de25_raw_capture_dyn #(
                 end else if (line_y < active_height && line_beat < active_beats) begin
                     if (bank_in_use) begin
                         frame_valid <= 1'b0;
-                    end else if (frame_valid) begin
-                        line_buf[{line_y[0], line_beat[LINE_BEAT_BITS-1:0]}] <= line_data;
                     end
                 end
             end
@@ -333,7 +351,6 @@ module fes_de25_raw_capture_dyn #(
                 end
 
                 ST_LINE_PREP: begin
-                    line_buf_q <= line_buf[{active_buf, cur_beat[LINE_BEAT_BITS-1:0]}];
                     burst_rem <= next_burst_len;
                     avm_address <= cur_addr;
                     avm_burstcount <= {2'd0, next_burst_len};
@@ -344,9 +361,6 @@ module fes_de25_raw_capture_dyn #(
                 ST_LINE_READ: begin
                     avm_write <= 1'b1;
                     avm_writedata <= line_buf_q;
-                    if (line_rem > 6'd1) begin
-                        line_buf_q <= line_buf[{active_buf, cur_beat[LINE_BEAT_BITS-1:0] + {{(LINE_BEAT_BITS-1){1'b0}}, 1'b1}}];
-                    end
                     state <= ST_LINE_BURST;
                 end
 
@@ -379,9 +393,6 @@ module fes_de25_raw_capture_dyn #(
                             line_rem <= line_rem - 6'd1;
                             burst_rem <= burst_rem - 6'd1;
                             avm_writedata <= line_buf_q;
-                            if (line_rem > 6'd2) begin
-                                line_buf_q <= line_buf[{active_buf, cur_beat[LINE_BEAT_BITS-1:0] + {{(LINE_BEAT_BITS-2){1'b0}}, 2'd2}}];
-                            end
                         end
                     end
                 end
