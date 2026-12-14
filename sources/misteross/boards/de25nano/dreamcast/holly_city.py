@@ -177,7 +177,8 @@ MVC2_POLYGON_READ_SOURCES = {
 # path in this generator. Older fitted source bindings remain separate.
 MVC2_SCOPED_WRAPPER_SOURCES = {
     **MVC2_POLYGON_READ_SOURCES,
-    BOARD + "build.py": "5529b788c8ac8a753867a19d74b46dbc22dc7ec94d08be1064047dc5e6c37cf1",
+    BOARD + "build.py": "1123ce4d86a5893661339d89b83e4d82e3c3e846c49959050a7ccdf07f413c2e",
+    "cores/fes-common/rtl/sh4/fes_sh4.sv": "1d3b9038f43d85f2e593e682648287be18d177cbda617e3db99c82efd32b2e49",
 }
 MVC2_SYSTEM_VARIANTS = (
     (MVC2_SOURCES, MVC2_SYSTEM_SHA256),
