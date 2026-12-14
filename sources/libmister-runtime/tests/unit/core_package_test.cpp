@@ -1470,6 +1470,23 @@ void TestDe25StandardProfileAdmitsPc386Contract()
  assert(!CheckDe25StandardComputerContract(with_capture).ok());
  auto windowed=st;windowed.interfaces.push_back({"fes.fabric.de25-hps-window",1,0,true});
  assert(!CheckDe25StandardComputerContract(windowed).ok());
+ // Standard window-capture cores (fes.spectrum) declare fes.memory.hps-ddr,
+ // fes.fabric.de25-hps-window, and optional fes.capture.de25-native 1.0 on fes.computer 1.0.
+ auto spec_cap=mister_test::De25SpectrumCaptureDescriptor();
+ assert(CheckDe25StandardComputerContract(spec_cap).ok());
+ assert(CheckCoreCompatibility(spec_cap,NativePlatform::de25_nano).ok());
+ for(unsigned fault=0;fault<5;++fault) {
+  auto bad=spec_cap;
+  if(fault==0)bad.interfaces.back().required=true;
+  if(fault==1)bad.interfaces.back().major=2;
+  if(fault==2)bad.interfaces.back().minor=1;
+  if(fault==3)bad.interfaces.push_back(bad.interfaces.back());
+  if(fault==4){
+   bad.interfaces.erase(bad.interfaces.end()-2); // capture without hps-window
+   bad.interfaces.erase(bad.interfaces.end()-2); // nor hps-ddr
+  }
+  assert(!CheckDe25StandardComputerContract(bad).ok());
+ }
  // The gamepad ports are the one shell interface a machine may leave out,
  // and a window machine may have them.
  auto padless=st;

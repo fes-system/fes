@@ -37,6 +37,7 @@ def main(argv=None):
         str(RTL / 'fes_dps_frac_stepper.v'),
         str(RTL / 'fes_hvio_cdiv_mod.v'),
         str(RTL / 'fes_dps_hvio_avl.v'),
+        str(RTL / 'fes_pll_reconfig_hvio.v'),
         str(RTL / 'fes_dps_native_phy.v'),
         str(RTL / 'fes_clock_measure.v'),
         str(SIM / 'fes_sim_hvio_iopll.v'),

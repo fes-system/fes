@@ -5,6 +5,7 @@ package de25nano
 
 import (
 	"errors"
+	"sync"
 	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/board/arm64map"
@@ -62,19 +63,44 @@ func (m *hpsWindowMemory) Barrier() {
 	memoryBarrier()
 }
 
+var (
+	hpsWindowMapMu      sync.Mutex
+	hpsWindowMappedBase uint64
+	hpsWindowMappedSpan uint64
+)
+
 // OpenHPSWindow validates the LWHPS2FPGA window peripheral mapping and the
 // uncached HPS DDR backing range, then opens and grants the bounded window.
 func OpenHPSWindow(cfg HPSWindowConfig) (*hpswindow.Window, error) {
-	if cfg.Base == 0 || cfg.Span == 0 || cfg.Span > uint64(cg.FesDe25HpsWindowSpan) || cfg.Base+cfg.Span < cfg.Base {
+	mmioBase := uint64(profileFabricControlBase)
+	if mmioBase == 0 {
+		mmioBase = 0x20000000 + uint64(cg.FesDe25HpsWindowPeripheralOffset)
+	}
+	return OpenHPSWindowAt(mmioBase, cfg)
+}
+
+// OpenHPSWindowAt opens the bounded HPS window controller at mmioBase,
+// promoting the backing DDR range to Normal Non-Cacheable once on first use.
+func OpenHPSWindowAt(mmioBase uint64, cfg HPSWindowConfig) (*hpswindow.Window, error) {
+	if mmioBase == 0 || cfg.Base == 0 || cfg.Span == 0 || cfg.Span > uint64(cg.FesDe25HpsWindowSpan) || cfg.Base+cfg.Span < cfg.Base {
 		return nil, errors.New("DE25: HPS window base and span must be configured")
 	}
 	if err := InitDevices(); err != nil {
 		return nil, err
 	}
-	mmioBase := uint64(profileFabricControlBase)
-	if mmioBase == 0 {
-		mmioBase = 0x20000000 + uint64(cg.FesDe25HpsWindowPeripheralOffset)
+	hpsWindowMapMu.Lock()
+	if hpsWindowMappedBase == 0 {
+		if err := arm64map.NormalUncached(cfg.Base, cfg.Span, profileRAMStart, profileRAMSize); err != nil {
+			hpsWindowMapMu.Unlock()
+			return nil, err
+		}
+		hpsWindowMappedBase = cfg.Base
+		hpsWindowMappedSpan = cfg.Span
+	} else if cfg.Base != hpsWindowMappedBase || cfg.Span != hpsWindowMappedSpan {
+		hpsWindowMapMu.Unlock()
+		return nil, errors.New("DE25: HPS window base/span cannot change after initial mapping")
 	}
+	hpsWindowMapMu.Unlock()
 	ranges := []arm64map.Range{
 		{Base: mmioBase, Bytes: uint64(cg.FesDe25HpsWindowControlSpan), Kind: arm64map.Device},
 		{Base: cfg.Base, Bytes: cfg.Span, Kind: arm64map.Uncached},

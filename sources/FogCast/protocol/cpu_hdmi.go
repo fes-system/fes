@@ -5,10 +5,11 @@ package protocol
 // plus pc386 native capture on fes.computer 1.1).
 func CpuHdmiCapable(p *CorePackageStatus) bool {
 	return p != nil &&
-		p.ABI == (RuntimeContract{ID: ComputerABIID, Major: 1, Minor: 1}) &&
+		p.ABI.ID == ComputerABIID && p.ABI.Major == 1 && (p.ABI.Minor == 0 || p.ABI.Minor == 1) &&
 		(p.ProgrammingProfile == "" || p.ProgrammingProfile == "de25-linux-computer-v1") &&
 		activeInterface(p, RuntimeContract{ID: "fes.video.session-display", Major: 1, Minor: 0}) &&
-		activeInterface(p, RuntimeContract{ID: "fes.capture.pc386-native", Major: 1, Minor: 0}) &&
+		(activeInterface(p, RuntimeContract{ID: "fes.capture.pc386-native", Major: 1, Minor: 0}) ||
+			activeInterface(p, RuntimeContract{ID: "fes.capture.de25-native", Major: 1, Minor: 0})) &&
 		activeInterface(p, RuntimeContract{ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3})
 }
 

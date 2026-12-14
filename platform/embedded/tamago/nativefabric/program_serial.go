@@ -234,7 +234,7 @@ func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput
 		return tenfoot.PlatformInput{}, err
 	}
 	interval := 50 * time.Millisecond
-	if p.menuFrameInterval > 0 && p.service.Status().State == ProgramReady {
+	if p.menuFrameInterval > 0 && p.service.shouldPaceFastMenu() {
 		interval = p.menuFrameInterval
 	}
 	delay := interval - time.Since(p.last)

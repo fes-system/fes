@@ -154,7 +154,12 @@ int fes_nano_program_capture(struct fes_nano_program *p, uint64_t owner, uint64_
            (role==FES_NANO_PROGRAM_ROLE_SPECTRUM48 && abi==FES_NANO_PROGRAM_SPECTRUM48_ABI &&
             (p->shared_core_shell || fes_nano_program_matches_upload(p,bytes,p->spectrum48))) ||
            (role==FES_NANO_PROGRAM_ROLE_STANDARD && abi==FES_NANO_PROGRAM_STANDARD_ABI &&
-            p->shared_core_shell)) {
+            p->shared_core_shell)
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+           || (role==FES_NANO_PROGRAM_ROLE_PR_SHELL && abi==FES_NANO_PROGRAM_PR_SHELL_ABI &&
+               p->shared_core_shell)
+#endif
+           ) {
             if(capture_extension(p) || nonzero(p->rom_header,sizeof(p->rom_header)))return fail(p);
         } else if(role==FES_NANO_PROGRAM_ROLE_COMPUTER && abi==FES_NANO_PROGRAM_COMPUTER_ABI) {
             if(capture_rom(p,bytes))return -1;

@@ -61,6 +61,11 @@ def _is_pll(path: Path, tree: Path) -> bool:
     return relative == "rtl/pll.v" or relative.startswith("rtl/pll/")
 
 
+def _is_pll_cfg(path: Path, tree: Path) -> bool:
+    relative = path.relative_to(tree).as_posix()
+    return relative == "rtl/pll_cfg.v" or relative.startswith("rtl/pll_cfg/")
+
+
 def listed_files(tree: Path):
     """(kind, path) for every assignment files.qip reaches, the core's own only."""
     tree = Path(tree).resolve()
@@ -68,7 +73,7 @@ def listed_files(tree: Path):
     if not root.is_file():
         raise PortError("core tree has no files.qip")
     for kind, path in _walk(root, tree, set()):
-        if _in_sys(path, tree) or _is_pll(path, tree):
+        if _in_sys(path, tree) or _is_pll(path, tree) or _is_pll_cfg(path, tree):
             continue
         if not path.is_file():
             raise PortError(f"files.qip names a missing file: {path.relative_to(tree)}")
@@ -97,6 +102,9 @@ class CorePll:
     reference_mhz: float
     outputs: tuple[PllOutput, ...]
     ports: tuple[str, ...]
+    has_reconfig: bool = False
+    fractional_k: int | None = None
+    fractional_vco: bool = False
 
 
 _PARAMETER = re.compile(r"\.(\w+)\s*\(\s*\"?([^\")]*)\"?\s*\)")
@@ -127,14 +135,20 @@ def core_pll(tree: Path) -> CorePll:
     if not header:
         raise PortError("rtl/pll.v does not declare module pll")
     ports = tuple(re.findall(r"\b(?:input|output)\s+wire\s+(?:\[[^]]*\]\s*)?(\w+)", header.group(1)))
-    allowed = re.compile(r"refclk|rst|locked|outclk_\d+")
+    allowed = re.compile(r"refclk|rst|locked|outclk_\d+|reconfig_to_pll|reconfig_from_pll")
     extra = [port for port in ports if not allowed.fullmatch(port)]
     if extra:
-        raise PortError("fes.mister-shell 1.1 does not offer PLL ports " + ", ".join(extra) +
-                        " (dynamic reconfiguration is not in 1.1)")
+        raise PortError("fes.mister-shell 1.1 does not offer PLL ports " + ", ".join(extra))
+    has_reconfig_to = "reconfig_to_pll" in ports
+    has_reconfig_from = "reconfig_from_pll" in ports
+    if has_reconfig_to != has_reconfig_from:
+        raise PortError("module pll dynamic reconfiguration requires both reconfig_to_pll and reconfig_from_pll")
     parameters = dict(_PARAMETER.findall(settings[0].read_text(errors="replace")))
     if parameters.get("fractional_vco_multiplier", "false") not in ("false", "true"):
         raise PortError("unreadable fractional_vco_multiplier")
+    raw_k = parameters.get("k_fractional_division")
+    fractional_vco = parameters.get("fractional_vco_multiplier") == "true"
+    fractional_k = int(raw_k) if (fractional_vco and raw_k and raw_k.isdigit()) else None
     reference = _mhz(parameters["reference_clock_frequency"])
     count = int(parameters["number_of_clocks"])
     outputs = []
@@ -145,4 +159,4 @@ def core_pll(tree: Path) -> CorePll:
     used = {int(port.split("_")[1]) for port in ports if port.startswith("outclk_")}
     if used != set(range(count)):
         raise PortError("module pll's outclk ports do not match number_of_clocks")
-    return CorePll(reference, tuple(outputs), ports)
+    return CorePll(reference, tuple(outputs), ports, has_reconfig_to, fractional_k, fractional_vco)

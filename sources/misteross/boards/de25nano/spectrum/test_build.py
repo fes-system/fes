@@ -82,17 +82,24 @@ class Derivations(unittest.TestCase):
 
     def test_component_lists_every_staged_file(self):
         build = load("build")
-        files, derived, _ = build.board.component_files(build, build.board.capture(build))
-        tcl = files["fes_de25_spectrum_standard_hw.tcl"].decode()
-        named = set()
-        for group in __import__("re").findall(r"foreach file \{([^}]*)\}", tcl):
-            named |= set(group.split())
-        named.add("fes_de25_spectrum_standard.v")
-        staged = {Path(name).name for name in files} - {"fes_de25_spectrum_standard_hw.tcl"}
-        self.assertEqual(named, staged)
-        self.assertEqual(set(derived), {"spectrum_machine_de25.sv", "spectrum_ram_de25.v",
-            "spectrum_video_de25.v", "spectrum_tape_de25.v", "fes_de25_computer_transport.v",
-            "fes_menu_reader_de25.v"})
+        for model, derived_expected in (
+            ("48", {"spectrum_machine_de25.sv", "spectrum_ram_de25.v", "spectrum_tape_de25.v",
+                    "fes_de25_computer_transport.v"}),
+            ("native48", {"spectrum_machine_de25.sv", "spectrum_ram_de25.v",
+                          "spectrum_video_de25.v", "spectrum_tape_de25.v",
+                          "fes_de25_computer_transport.v", "fes_menu_reader_de25.v"}),
+        ):
+            with self.subTest(model=model):
+                files, derived, _ = build.board.component_files(
+                    build, build.board.capture(build, model=model), model=model)
+                tcl = files["fes_de25_spectrum_standard_hw.tcl"].decode()
+                named = set()
+                for group in __import__("re").findall(r"foreach file \{([^}]*)\}", tcl):
+                    named |= set(group.split())
+                named.add("fes_de25_spectrum_standard.v")
+                staged = {Path(name).name for name in files} - {"fes_de25_spectrum_standard_hw.tcl"}
+                self.assertEqual(named, staged)
+                self.assertEqual(set(derived), derived_expected)
 
 
 if __name__ == "__main__":

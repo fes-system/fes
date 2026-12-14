@@ -1,0 +1,750 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package nativefabric
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	stdimage "image"
+	"io/fs"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/prshell"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/sources/software/protocol"
+)
+
+type prShellMemFS struct {
+	mu    sync.Mutex
+	files map[string][]byte
+	dirs  map[string]struct{}
+}
+
+func newPrShellMemFS() *prShellMemFS {
+	return &prShellMemFS{
+		files: make(map[string][]byte),
+		dirs:  map[string]struct{}{".": {}},
+	}
+}
+
+type prShellMemInfo struct {
+	name string
+	size int64
+	dir  bool
+}
+
+func (i prShellMemInfo) Name() string               { return i.name }
+func (i prShellMemInfo) Size() int64                { return i.size }
+func (i prShellMemInfo) Mode() fs.FileMode          { return 0o444 }
+func (i prShellMemInfo) ModTime() time.Time         { return time.Time{} }
+func (i prShellMemInfo) IsDir() bool                { return i.dir }
+func (i prShellMemInfo) Sys() any                   { return nil }
+func (i prShellMemInfo) Type() fs.FileMode          { return 0 }
+func (i prShellMemInfo) Info() (fs.FileInfo, error) { return i, nil }
+
+type prShellMemFile struct {
+	*bytes.Reader
+	name string
+	size int64
+}
+
+func (f *prShellMemFile) Stat() (fs.FileInfo, error) {
+	return prShellMemInfo{name: f.name, size: f.size}, nil
+}
+func (f *prShellMemFile) Close() error { return nil }
+
+func (m *prShellMemFS) Open(name string) (fs.File, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cleaned := path.Clean(name)
+	data, ok := m.files[cleaned]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return &prShellMemFile{Reader: bytes.NewReader(data), name: path.Base(cleaned), size: int64(len(data))}, nil
+}
+
+func (m *prShellMemFS) CreateFile(_ context.Context, name string, data []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cleaned := path.Clean(name)
+	if _, ok := m.files[cleaned]; ok {
+		return fs.ErrExist
+	}
+	m.files[cleaned] = append([]byte(nil), data...)
+	return nil
+}
+
+func (m *prShellMemFS) ReplaceFile(_ context.Context, name string, data []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.files[path.Clean(name)] = append([]byte(nil), data...)
+	return nil
+}
+
+func (m *prShellMemFS) RemoveFile(_ context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cleaned := path.Clean(name)
+	if _, ok := m.files[cleaned]; !ok {
+		return fs.ErrNotExist
+	}
+	delete(m.files, cleaned)
+	return nil
+}
+
+func (m *prShellMemFS) MkdirAll(_ context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.dirs[path.Clean(name)] = struct{}{}
+	return nil
+}
+
+func (m *prShellMemFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cleaned := path.Clean(name)
+	if _, ok := m.dirs[cleaned]; !ok {
+		return nil, fs.ErrNotExist
+	}
+	prefix := cleaned + "/"
+	var out []fs.DirEntry
+	for k, v := range m.files {
+		if strings.HasPrefix(k, prefix) && !strings.ContainsRune(strings.TrimPrefix(k, prefix), '/') {
+			out = append(out, prShellMemInfo{name: strings.TrimPrefix(k, prefix), size: int64(len(v))})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name() < out[j].Name() })
+	return out, nil
+}
+
+func (m *prShellMemFS) FreeBytes() (int64, error) { return 64 << 20, nil }
+
+func buildTestFHShellArchive(t *testing.T, shellBytes []byte) []byte {
+	t.Helper()
+	idleBytes := bytes.Repeat([]byte{0x11, 0x22, 0x33, 0x44}, 64)
+	zxBytes := bytes.Repeat([]byte{0x55, 0x66, 0x77, 0x88}, 64)
+	sxBytes := bytes.Repeat([]byte{0x99, 0xaa, 0xbb, 0xcc}, 64)
+	shaHex := func(b []byte) string {
+		s := sha256.Sum256(b)
+		return hex.EncodeToString(s[:])
+	}
+	domHex := func(domain string, data []byte) string {
+		h := sha256.New()
+		h.Write([]byte(domain))
+		h.Write([]byte{0})
+		h.Write(data)
+		return hex.EncodeToString(h.Sum(nil))
+	}
+	recStr := `{"format":2,"parameters":{"identity_policy":"design-v1","personas":"idle,zx81,486sx"},"source_inputs":{"a.v":"` + strings.Repeat("0", 64) + `"}}` + "\n"
+	recHash := shaHex([]byte(recStr))
+	desStr := strings.TrimSpace(recStr)
+	desHash := domHex("fes-design-v1", []byte(desStr))
+	buildID := desHash[:32]
+	ctrlBuildID := domHex("fes-de25-hdmi-pr-control-v1", []byte(buildID))[:32]
+	biFull := `{"format":2,"identities":{"design":"` + desHash + `","record":"` + recHash + `"},"parameters":{"identity_policy":"design-v1","personas":"idle,zx81,486sx"},"source_inputs":{"a.v":"` + strings.Repeat("0", 64) + `"}}`
+	biSHA := shaHex([]byte(biFull))
+	shellSHA := shaHex(shellBytes)
+	pofHash := strings.Repeat("a", 64)
+	rootQDB := strings.Repeat("b", 64)
+	const expIfaceSHA = "065439cd6a8ba612b0d71e14b5069b6d8238fce8b250b9f9a5cc05929322f015"
+	const expClockResetSHA = "b3c7fb4298eef9ea81ed983633dd4eb527fb55423d73d0d605f24129c774ccc6"
+
+	mkSel := func(b []byte, id uint32) map[string]any {
+		return map[string]any{
+			"base_sha256":        shellSHA,
+			"clock_reset_sha256": expClockResetSHA,
+			"control_build_id":   ctrlBuildID,
+			"hardware_id":        id,
+			"interface_sha256":   expIfaceSHA,
+			"persona_sha256":     shaHex(b),
+			"pof0_hash":          pofHash,
+			"root_qdb_sha256":    rootQDB,
+		}
+	}
+	manObj := map[string]any{
+		"board":              "de25-nano",
+		"build_id":           buildID,
+		"build_inputs":       map[string]any{"file": "build-inputs.json", "sha256": biSHA},
+		"clock_reset_sha256": expClockResetSHA,
+		"contract":           "de25-hdmi-pr-shell-v1",
+		"control_build_id":   ctrlBuildID,
+		"csr_offsets": map[string]any{
+			"fes_pr_bridge_computer": "0x10300",
+			"fes_pr_bridge_win_ctrl": "0x10400",
+			"fes_pr_control":         "0x10700",
+		},
+		"device":           "A5EB013BB23BE4SCS",
+		"format":           1,
+		"interface_sha256": expIfaceSHA,
+		"kind":             "de25-hdmi-pr-shell-bundle",
+		"personas": []any{
+			map[string]any{"id": "idle", "core_id": "fes.menu", "file": "persona_idle.rbf", "sha256": shaHex(idleBytes), "size": len(idleBytes), "hardware_id": prshell.IdlePersonaID, "selection": mkSel(idleBytes, prshell.IdlePersonaID)},
+			map[string]any{"id": "zx81", "core_id": "fes.zx81", "file": "persona_zx81.rbf", "sha256": shaHex(zxBytes), "size": len(zxBytes), "hardware_id": uint32(0xc0030002), "selection": mkSel(zxBytes, 0xc0030002)},
+			map[string]any{"id": "486sx", "core_id": "fes.pc386", "file": "persona_486sx.rbf", "sha256": shaHex(sxBytes), "size": len(sxBytes), "hardware_id": uint32(0xc0030003), "selection": mkSel(sxBytes, 0xc0030003)},
+		},
+		"pof0":                map[string]any{"region_id": "0x01000000", "hash": pofHash},
+		"programming_profile": "de25-linux-computer-v1",
+		"root_qdb_sha256":     rootQDB,
+		"shell":               map[string]any{"file": "shell.core.rbf", "sha256": shellSHA, "size": len(shellBytes)},
+	}
+	canon, err := canonicalProgramRecord(manObj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgID := domHex("fes-hdmi-pr-shell-bundle-v1", bytes.TrimSpace(canon))
+	manObj["package_id"] = pkgID
+	manRaw, _ := json.Marshal(manObj)
+
+	mkRev := func(persona bool) map[string]any {
+		r := map[string]any{
+			"pof0":              map[string]any{"region_id": "0x01000000", "hash": pofHash},
+			"sta_negative_rows": 0,
+			"sta_rows":          10,
+			"sta_worst_slack":   0.1,
+			"status":            "pass",
+		}
+		if persona {
+			r["integrity"] = "OK"
+			r["root_partition_reused"] = true
+		}
+		return r
+	}
+	tsRaw, _ := json.Marshal(map[string]any{
+		"contract":                 "de25-hdmi-pr-shell-v1",
+		"format":                   1,
+		"package_timing_admission": true,
+		"pof0":                     map[string]any{"region_id": "0x01000000", "hash": pofHash},
+		"revisions": map[string]any{
+			"pr_base_b2":       mkRev(false),
+			"persona_idle_b2":  mkRev(true),
+			"persona_zx81_b2":  mkRev(true),
+			"persona_486sx_b2": mkRev(true),
+		},
+	})
+
+	members := map[string][]byte{
+		"build-inputs.json":   []byte(biFull),
+		"manifest.json":       manRaw,
+		"timing-signoff.json": tsRaw,
+		"shell.core.rbf":      shellBytes,
+		"persona_idle.rbf":    idleBytes,
+		"persona_zx81.rbf":    zxBytes,
+		"persona_486sx.rbf":   sxBytes,
+	}
+	names := make([]string, 0, len(members))
+	for k := range members {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, n := range names {
+		data := members[n]
+		if err := tw.WriteHeader(&tar.Header{Name: n, Size: int64(len(data)), Mode: 0o444}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+type fakePRShellHardware struct {
+	mu          sync.Mutex
+	s           *ProgramService
+	progStatic  func(context.Context, []byte, [4]uint32) (uint64, uint64, error)
+	relStatic   func(context.Context) error
+	buildWords  [4]uint32
+	ctrlStatus  uint32
+	ctrlSeq     uint32
+	ctrlPersona uint32
+	gpCaps      uint32
+	gpGpo       uint32
+	gpGpi       uint32
+	scanoutOn   bool
+	winOpen     bool
+	zeroed      int
+	staticLoads int
+	swaps       int
+	releases    int
+}
+
+type fakePRCtrlIO struct{ hw *fakePRShellHardware }
+
+func (io fakePRCtrlIO) Read32(off uint32) (uint32, error) {
+	io.hw.mu.Lock()
+	defer io.hw.mu.Unlock()
+	switch off {
+	case cg.FesDe25PrControlIdOffset:
+		return cg.FesDe25PrControlIdentity, nil
+	case cg.FesDe25PrControlVersionOffset:
+		return cg.FesDe25PrControlVersion, nil
+	case cg.FesDe25PrControlStatusOffset:
+		return io.hw.ctrlStatus, nil
+	case cg.FesDe25PrControlCompletedSeqOffset:
+		return io.hw.ctrlSeq, nil
+	case cg.FesDe25PrControlPersonaIdOffset:
+		return io.hw.ctrlPersona, nil
+	case cg.FesDe25PrControlBuildId0Offset:
+		return io.hw.buildWords[3], nil
+	case cg.FesDe25PrControlBuildId1Offset:
+		return io.hw.buildWords[2], nil
+	case cg.FesDe25PrControlBuildId2Offset:
+		return io.hw.buildWords[1], nil
+	case cg.FesDe25PrControlBuildId3Offset:
+		return io.hw.buildWords[0], nil
+	case cg.FesDe25PrControlTimeoutCyclesOffset:
+		return cg.FesDe25PrControlTimeoutCycles, nil
+	default:
+		return 0, nil
+	}
+}
+
+func (io fakePRCtrlIO) Write32(off, val uint32) error {
+	if off != cg.FesDe25PrControlCommandOffset {
+		return nil
+	}
+	io.hw.mu.Lock()
+	defer io.hw.mu.Unlock()
+	op := val >> cg.FesDe25PrControlCommandShift
+	seq := val & cg.FesDe25PrControlSequenceMask
+	switch op {
+	case cg.FesDe25PrControlCommandFreeze:
+		io.hw.ctrlStatus = cg.FesDe25PrControlStatusReady | cg.FesDe25PrControlStatusFrozen
+		io.hw.ctrlSeq = seq
+	case cg.FesDe25PrControlCommandResume:
+		io.hw.ctrlStatus = cg.FesDe25PrControlStatusReady | cg.FesDe25PrControlStatusRunning
+		io.hw.ctrlSeq = seq
+	}
+	return nil
+}
+
+type fakePRBridgeIO struct{ hw *fakePRShellHardware }
+
+func (io fakePRBridgeIO) Read32(off uint32) (uint32, error) {
+	io.hw.mu.Lock()
+	defer io.hw.mu.Unlock()
+	switch off {
+	case 0x00:
+		return io.hw.gpGpo, nil
+	case 0x04:
+		return io.hw.gpGpi, nil
+	case 0x08:
+		v := uint32(0x4)
+		if io.hw.ctrlStatus&cg.FesDe25PrControlStatusFrozen == 0 {
+			v |= 0x1
+		}
+		if io.hw.winOpen {
+			v |= 0x2
+		}
+		return v, nil
+	default:
+		return 0, nil
+	}
+}
+
+func (io fakePRBridgeIO) Write32(off, val uint32) error {
+	if off != 0x00 {
+		return errors.New("unexpected bridge offset")
+	}
+	io.hw.mu.Lock()
+	defer io.hw.mu.Unlock()
+	io.hw.gpGpo = val
+	req := val & cg.FesComputerRequestMask
+	opcode := (val & cg.FesComputerOpcodeMask) >> 24
+	index := (val & cg.FesComputerIndexMask) >> 16
+	var ackMask uint32
+	if req != 0 {
+		ackMask = cg.FesComputerAckMask
+	}
+	var resp uint16
+	switch opcode {
+	case cg.FesComputerOpcodeIdentity:
+		bhex := make([]byte, 16)
+		p := io.hw.ctrlPersona
+		raw, _ := hex.DecodeString(strings.Repeat("0", 24) + hex.EncodeToString([]byte{byte(p >> 24), byte(p >> 16), byte(p >> 8), byte(p)}))
+		copy(bhex, raw)
+		switch index {
+		case cg.FesComputerIdentityMagic0Index:
+			resp = uint16(cg.FesComputerIdentityMagic0)
+		case cg.FesComputerIdentityMagic1Index:
+			resp = uint16(cg.FesComputerIdentityMagic1)
+		case cg.FesComputerIdentityTransportMajorIndex:
+			resp = uint16(cg.FesComputerTransportMajor)
+		case cg.FesComputerIdentityTransportMinorIndex:
+			resp = uint16(cg.FesComputerTransportMinor)
+		case cg.FesComputerIdentityAbiTagIndex:
+			resp = uint16(cg.FesComputerABITag)
+		case cg.FesComputerIdentityAbiMajorIndex:
+			resp = uint16(cg.FesComputerABIMajor)
+		case cg.FesComputerIdentityAbiMinorIndex:
+			resp = uint16(cg.FesComputerABIMinor)
+		case cg.FesComputerIdentityCapabilitiesIndex:
+			resp = uint16(io.hw.gpCaps)
+		case cg.FesComputerIdentityCapabilitiesHighIndex:
+			resp = uint16(io.hw.gpCaps >> 16)
+		default:
+			if idx := int(index) - int(cg.FesComputerIdentityBuildIDStartIndex); idx >= 0 && idx < 8 {
+				resp = uint16(bhex[idx*2]) | uint16(bhex[idx*2+1])<<8
+			}
+		}
+	case cg.FesComputerOpcodeExecution:
+		resp = 0
+	}
+	io.hw.gpGpi = cg.FesComputerSignature | ackMask | uint32(resp)
+	return nil
+}
+
+type fakePRFPGA struct{ hw *fakePRShellHardware }
+
+func (f fakePRFPGA) ProgramStaticShell(ctx context.Context, shell []byte, buildWords [4]uint32) error {
+	if _, _, err := f.hw.progStatic(ctx, shell, buildWords); err != nil {
+		return err
+	}
+	f.hw.mu.Lock()
+	defer f.hw.mu.Unlock()
+	f.hw.staticLoads++
+	f.hw.buildWords = buildWords
+	f.hw.ctrlStatus = cg.FesDe25PrControlStatusReady | cg.FesDe25PrControlStatusFrozen
+	f.hw.ctrlSeq = 0
+	f.hw.ctrlPersona = 0
+	f.hw.gpGpi = cg.FesComputerSignature
+	return nil
+}
+
+func (f fakePRFPGA) ProgramPersona(_ context.Context, p prshell.Persona) error {
+	f.hw.mu.Lock()
+	defer f.hw.mu.Unlock()
+	f.hw.swaps++
+	f.hw.ctrlPersona = p.HardwareID
+	if p.HardwareID == 0xc0030003 {
+		f.hw.gpCaps = cg.FesComputerCapabilityMemoryHpsDdr | cg.FesComputerCapabilityPc386Machine
+	} else {
+		f.hw.gpCaps = cg.FesComputerCapabilityVideoFixed720p60 | cg.FesComputerCapabilityKeyboardHid
+	}
+	return nil
+}
+
+func (f fakePRFPGA) ReleaseConfiguration(ctx context.Context) error {
+	f.hw.mu.Lock()
+	f.hw.releases++
+	f.hw.mu.Unlock()
+	return f.hw.relStatic(ctx)
+}
+
+type fakePRScanout struct{ hw *fakePRShellHardware }
+
+func (s fakePRScanout) Start(context.Context, [4]uint32) error {
+	s.hw.mu.Lock()
+	s.hw.scanoutOn = true
+	s.hw.mu.Unlock()
+	return nil
+}
+func (s fakePRScanout) PollScanout(context.Context) (scanout.SessionScanoutInfo, error) {
+	s.hw.mu.Lock()
+	on := s.hw.scanoutOn
+	s.hw.mu.Unlock()
+	return scanout.SessionScanoutInfo{Configured: on, Enabled: on}, nil
+}
+func (s fakePRScanout) PublishSlot(context.Context, uint8) (scanout.SessionScanoutInfo, error) {
+	s.hw.mu.Lock()
+	on := s.hw.scanoutOn
+	s.hw.mu.Unlock()
+	return scanout.SessionScanoutInfo{Configured: on, Enabled: on}, nil
+}
+func (s fakePRScanout) Revoke(context.Context) error {
+	s.hw.mu.Lock()
+	s.hw.scanoutOn = false
+	s.hw.mu.Unlock()
+	return nil
+}
+
+type fakePRWindow struct{ hw *fakePRShellHardware }
+
+func (w fakePRWindow) IsOpen() bool {
+	w.hw.mu.Lock()
+	defer w.hw.mu.Unlock()
+	return w.hw.winOpen
+}
+func (w fakePRWindow) Open(context.Context, [4]uint32) error {
+	w.hw.mu.Lock()
+	w.hw.winOpen = true
+	w.hw.mu.Unlock()
+	return nil
+}
+func (w fakePRWindow) ZeroPc386GuestMemory(context.Context) error {
+	w.hw.mu.Lock()
+	w.hw.zeroed++
+	w.hw.mu.Unlock()
+	return nil
+}
+func (w fakePRWindow) ReleaseAfterQuiesce(context.Context) error {
+	w.hw.mu.Lock()
+	w.hw.winOpen = false
+	w.hw.mu.Unlock()
+	return nil
+}
+
+func buildPRShellDecoder(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "prshell-decoder")
+	argv := []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-fsanitize=undefined", "-fno-sanitize-recover=all", "-DFES_NANO_PR_SHELL=1", "-I../../firmware"}
+	for _, name := range []string{"nano_program.c", "nano_configuration.c", "nano_bridges.c", "tests/nano_program_test.c"} {
+		argv = append(argv, filepath.Join("../../firmware", name))
+	}
+	argv = append(argv, "-o", bin)
+	if out, err := exec.Command("cc", argv...).CombinedOutput(); err != nil {
+		t.Fatalf("prshell decoder build: %v\n%s", err, out)
+	}
+	return bin
+}
+
+func TestProgramServiceHdmiPrShellLifecycleAndNetworkCoexistence(t *testing.T) {
+	f, _, netState := newSharedMenuFixture(t)
+	ctx := context.Background()
+
+	prDecoder := buildPRShellDecoder(t)
+	f.r.cpu.decoder = prDecoder
+	f.cpu.selectedMenuCPU.configuration.decoder = prDecoder
+	f.cpu.selectedMenuCPU.configuration.sharedShell = true
+
+	shellPayload := make([]byte, f.r.f.loader.configuration.CoreSize)
+	copy(shellPayload, []byte("pr-shell-static"))
+	archive := buildTestFHShellArchive(t, shellPayload)
+
+	memFS := newPrShellMemFS()
+	store, err := prshell.OpenStore(memFS, prshell.StoreConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, created, err := store.Install(ctx, int64(len(archive)), bytes.NewReader(archive))
+	if err != nil || !created {
+		t.Fatalf("Install: created=%t err=%v", created, err)
+	}
+	if _, err := store.Select(ctx, info.PackageID); err != nil {
+		t.Fatal(err)
+	}
+
+	progStatic, relStatic := f.s.PRShellStaticCallbacks()
+	hw := &fakePRShellHardware{s: f.s, progStatic: progStatic, relStatic: relStatic}
+	prCtrl, err := prshell.NewController(prshell.ControllerConfig{IO: fakePRCtrlIO{hw}, AllowCorePersonas: true, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gp, err := prshell.NewBridgeGP(prshell.BridgeGPConfig{IO: fakePRBridgeIO{hw}, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := prshell.NewSession(prshell.SessionConfig{
+		FPGA:      fakePRFPGA{hw},
+		PRControl: prCtrl,
+		Scanout:   fakePRScanout{hw},
+		HPSWindow: fakePRWindow{hw},
+		GP:        gp,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prFrames int
+	if err := f.s.SetHdmiPrShell(store, sess, func(context.Context, *stdimage.RGBA) error {
+		prFrames++
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Capabilities advertise de25-hdmi-pr-shell-v1 sorted & unique.
+	target := programTarget{f.s, f.s.Status().Owner, "de25-test"}
+	caps, apiErr := target.Capabilities(ctx)
+	if apiErr != nil {
+		t.Fatalf("Capabilities: %v", apiErr)
+	}
+	if !slices.Contains(caps.ProgrammingProfiles, "de25-hdmi-pr-shell-v1") {
+		t.Fatalf("missing de25-hdmi-pr-shell-v1 in %v", caps.ProgrammingProfiles)
+	}
+	if !sort.StringsAreSorted(caps.ProgrammingProfiles) {
+		t.Fatalf("ProgrammingProfiles not sorted: %v", caps.ProgrammingProfiles)
+	}
+
+	pausesBefore := netState.stops
+
+	// 1. Start static shell -> idle.
+	st, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "start"})
+	if apiErr != nil || !st.Active || st.ActivePersona != "idle" || !st.ScanoutActive {
+		t.Fatalf("start st=%+v err=%v", st, apiErr)
+	}
+	if got := netState.stops - pausesBefore; got != 1 {
+		t.Fatalf("start network stops=%d, want 1", got)
+	}
+	if f.cpu.kind != programRolePRShell {
+		t.Fatalf("expected role=5 (programRolePRShell), got %d", f.cpu.kind)
+	}
+
+	// PresentMenu while active & idle routes to PR shell frame callback.
+	if err := f.s.PresentMenu(ctx, menuFrame(0x33)); err != nil || prFrames != 1 {
+		t.Fatalf("PresentMenu idle prFrames=%d err=%v", prFrames, err)
+	}
+
+	// Normal core Launch is rejected while PR shell owns FPGA.
+	coreReq, _, _ := addROMProgram(t, f.r, 0, 8192)
+	if _, err := f.s.Launch(ctx, f.s.Status().Generation, coreReq); !errors.Is(err, ErrProgramSession) {
+		t.Fatalf("expected ErrProgramSession launching normal core while PR shell active, got %v", err)
+	}
+
+	// 2. Live persona swaps (zx81 -> 486sx -> stop_to_idle) do NOT pause EMAC0.
+	st, apiErr = f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "switch", Persona: "zx81"})
+	if apiErr != nil || st.ActivePersona != "zx81" || st.WindowOpen || !st.CoreRunning || st.HotSwapCount != 1 {
+		t.Fatalf("switch zx81 st=%+v err=%v", st, apiErr)
+	}
+	if err := f.s.PresentMenu(ctx, menuFrame(0x44)); err != nil || prFrames != 1 {
+		t.Fatalf("PresentMenu during zx81 should skip, prFrames=%d err=%v", prFrames, err)
+	}
+	st, apiErr = f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "switch", Persona: "486sx", RequiresHpsWindow: true})
+	if apiErr != nil || st.ActivePersona != "486sx" || !st.WindowOpen || hw.zeroed != 1 || st.HotSwapCount != 2 {
+		t.Fatalf("switch 486sx st=%+v zeroed=%d err=%v", st, hw.zeroed, apiErr)
+	}
+	st, apiErr = f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "stop_to_idle"})
+	if apiErr != nil || st.ActivePersona != "idle" || st.WindowOpen || st.HotSwapCount != 3 {
+		t.Fatalf("stop_to_idle st=%+v err=%v", st, apiErr)
+	}
+	if got := netState.stops - pausesBefore; got != 1 {
+		t.Fatalf("live swaps must not pause Ethernet (stops=%d, want 1)", got)
+	}
+
+	// 3. Shutdown returns cleanly to standalone MENU.
+	st, apiErr = f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "shutdown"})
+	if apiErr != nil || st.Active || st.ScanoutActive {
+		t.Fatalf("shutdown st=%+v err=%v", st, apiErr)
+	}
+	if got := netState.stops - pausesBefore; got != 2 {
+		t.Fatalf("shutdown network stops=%d, want 2", got)
+	}
+	if f.s.Status().State != ProgramReady || f.cpu.kind != programRoleMenu || f.menu.cpu.displayed != 1 {
+		t.Fatalf("expected restored Ready MENU, got state=%s role=%d displayed=%d", f.s.Status().State, f.cpu.kind, f.menu.cpu.displayed)
+	}
+}
+
+func TestPRShellMenuFrameIntervalBackoff(t *testing.T) {
+	f, _, _ := newSharedMenuFixture(t)
+	ctx := context.Background()
+
+	prDecoder := buildPRShellDecoder(t)
+	f.r.cpu.decoder = prDecoder
+	f.cpu.selectedMenuCPU.configuration.decoder = prDecoder
+	f.cpu.selectedMenuCPU.configuration.sharedShell = true
+
+	shellPayload := make([]byte, f.r.f.loader.configuration.CoreSize)
+	copy(shellPayload, []byte("pr-shell-backoff"))
+	archive := buildTestFHShellArchive(t, shellPayload)
+
+	memFS := newPrShellMemFS()
+	store, err := prshell.OpenStore(memFS, prshell.StoreConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, created, err := store.Install(ctx, int64(len(archive)), bytes.NewReader(archive))
+	if err != nil || !created {
+		t.Fatalf("Install: created=%t err=%v", created, err)
+	}
+	if _, err := store.Select(ctx, info.PackageID); err != nil {
+		t.Fatal(err)
+	}
+
+	progStatic, relStatic := f.s.PRShellStaticCallbacks()
+	hw := &fakePRShellHardware{s: f.s, progStatic: progStatic, relStatic: relStatic}
+	prCtrl, err := prshell.NewController(prshell.ControllerConfig{IO: fakePRCtrlIO{hw}, AllowCorePersonas: true, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gp, err := prshell.NewBridgeGP(prshell.BridgeGPConfig{IO: fakePRBridgeIO{hw}, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := prshell.NewSession(prshell.SessionConfig{
+		FPGA:      fakePRFPGA{hw},
+		PRControl: prCtrl,
+		Scanout:   fakePRScanout{hw},
+		HPSWindow: fakePRWindow{hw},
+		GP:        gp,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SetHdmiPrShell(store, sess, func(context.Context, *stdimage.RGBA) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	sp, err := NewProgramSerialPlatform(f.s, func() (byte, bool) { return 0, false }, func(context.Context, []byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp.SetMenuFrameInterval(time.Nanosecond)
+
+	// Reset pacing baseline before timing backoff calls.
+	if _, err := sp.Next(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// While prShellBusy is true, shouldPaceFastMenu is false and Next() waits ~50ms.
+	f.s.state.prShellBusy.Store(true)
+	if f.s.shouldPaceFastMenu() {
+		t.Fatal("expected shouldPaceFastMenu=false while prShellBusy is true")
+	}
+	start := time.Now()
+	if _, err := sp.Next(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed < 40*time.Millisecond {
+		t.Fatalf("expected >=40ms 50ms backoff while prShellBusy=true, took %v", elapsed)
+	}
+	f.s.state.prShellBusy.Store(false)
+
+	// Start PR shell -> idle persona: shouldPaceFastMenu is true.
+	if st, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "start"}); apiErr != nil || st.ActivePersona != "idle" {
+		t.Fatalf("start st=%+v err=%v", st, apiErr)
+	}
+	if !f.s.shouldPaceFastMenu() {
+		t.Fatal("expected shouldPaceFastMenu=true while PR shell is in idle persona")
+	}
+
+	// Switch to non-idle persona zx81: shouldPaceFastMenu is false and Next() waits ~50ms.
+	if st, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "switch", Persona: "zx81"}); apiErr != nil || st.ActivePersona != "zx81" {
+		t.Fatalf("switch zx81 st=%+v err=%v", st, apiErr)
+	}
+	if _, err := sp.Next(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.s.shouldPaceFastMenu() {
+		t.Fatal("expected shouldPaceFastMenu=false while PR shell is in non-idle persona zx81")
+	}
+	start = time.Now()
+	if _, err := sp.Next(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed < 40*time.Millisecond {
+		t.Fatalf("expected >=40ms 50ms backoff during non-idle persona zx81, took %v", elapsed)
+	}
+
+	if st, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "shutdown"}); apiErr != nil || st.Active {
+		t.Fatalf("shutdown st=%+v err=%v", st, apiErr)
+	}
+}

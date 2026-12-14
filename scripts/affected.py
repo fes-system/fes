@@ -940,7 +940,8 @@ BENCH_INPUTS = {
         'fes_x87_round.sv', 'fes_x87_pipe.sv')),
     'clock': frozenset(COMMON + 'rtl/clock/' + name for name in (
         'fes_clock_cascade_ctrl.v', 'fes_hvio_cdiv_mod.v', 'fes_dps_frac_stepper.v',
-        'fes_dps_hvio_avl.v', 'fes_dps_native_phy.v', 'fes_clock_measure.v')),
+        'fes_dps_hvio_avl.v', 'fes_pll_reconfig_hvio.v', 'fes_dps_native_phy.v',
+        'fes_clock_measure.v')),
 }
 # DE25 board directories and the family that owns each one.
 DE25_BOARD_OWNERS = {

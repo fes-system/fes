@@ -17,6 +17,9 @@
 #include "nano_mac_coexist.inc"
 #if defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER
 #include "nano_mac_menu.inc"
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+#include "nano_pr_shell.inc"
+#endif
 #endif
 #endif
 #endif

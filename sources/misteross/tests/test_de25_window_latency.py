@@ -31,16 +31,22 @@ class WindowLatencyTests(unittest.TestCase):
 
     def test_only_the_window_integration_sets_the_latency(self):
         # The window's qsys_top additions are the only integration text that names it,
-        # and prepare appends them only for a spec with WINDOW.
+        # and prepare appends them only when has_window(spec, model) holds.
         self.assertIn('set_domain_assignment {$system} qsys_mm.maxAdditionalLatency 0\n', B.WINDOW_TOP)
         source = (ROOT / 'boards/de25nano/machine/board.py').read_text()
         self.assertEqual(source.count('exports += WINDOW_TOP'), 1)
-        self.assertIn('    if has_window(spec):\n        exports += WINDOW_TOP\n', source)
-        self.assertIn('def has_window(spec):\n    return getattr(spec, "WINDOW", False)\n', source)
-        # Every other machine on this builder has no window: none sets WINDOW, so it defaults to False.
-        for name in ('spectrum', 'atari-st', 'c64', 'pcxt'):
-            self.assertNotRegex((ROOT / f'boards/de25nano/{name}/build.py').read_text(), r'(?m)^WINDOW\b')
+        self.assertIn('    is_window = has_window(spec, model)\n', source)
+        self.assertIn('    if is_window:\n        exports += WINDOW_TOP\n', source)
+        self.assertIn('def has_window(spec, model=None):\n', source)
+        # Non-window machines keep no window; Spectrum enables window only for Linux models.
+        for name in ('atari-st', 'c64', 'pcxt'):
+            text = (ROOT / f'boards/de25nano/{name}/build.py').read_text()
+            self.assertNotRegex(text, r'(?m)^WINDOW\b')
+            self.assertNotRegex(text, r'(?m)^def has_window\b')
         self.assertIn('\nWINDOW = True\n', (ROOT / 'boards/de25nano/pc386/build.py').read_text())
+        spec_mod = B.load(ROOT / 'boards/de25nano/spectrum/build.py', 'de25_window_latency_spectrum')
+        self.assertTrue(B.has_window(spec_mod, '48'))
+        self.assertFalse(B.has_window(spec_mod, 'native48'))
 
     def test_generated_latency_is_checked(self):
         self.assertEqual(B.verify_window_latency(self.project(['0'] * 4, 0))['pipeline_stages'], 0)

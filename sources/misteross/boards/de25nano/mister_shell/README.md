@@ -64,8 +64,20 @@ A port must meet all of these:
 - There is no `sys/` directory and no `build_id.v`. The shell writes both.
 - There is exactly one Verilog instance of module `pll`, whose reference is
   `CLK_50M` at 50 MHz. The DE25 GHRD already has a module named `pll`, so the
-  shell renames that one instance to `fes_mister_core_pll`. This rename is
-  the only change the shell makes to a port's source.
+  shell renames that one instance to `fes_mister_core_pll`. In `auto` mode,
+  `build.py` keeps a single integer-N IOPLL when all outputs fit within
+  50 ppm on Agilex 5 (`A5EB013BB23BE4SCS`), and otherwise selects either two
+  cascaded integer IOPLLs (`fes_clock_cascade_ctrl`) or single-output HVIO
+  `C <-> C+1` divider modulation (`fes_hvio_cdiv_mod` + `fes_dps_hvio_avl`).
+  If the port exposes `reconfig_to_pll` / `reconfig_from_pll` and one
+  `pll_cfg` instance, the shell selects `hvio-reconfig` mode, renames
+  `pll_cfg` to `fes_mister_core_pll_cfg` (`fes_pll_reconfig_hvio`), and
+  packs the HVIO `core_avl_*` control signals across the 64-bit conduits;
+  ports using `fractional_vco_multiplier = "true"` with dynamic reconfig
+  supply their Cyclone V `K` -> `targets_hz` table in
+  `fes/pll_reconfig_profiles.json` (or `--reconfig-profiles`).
+  These wrapper renames are the only edits the shell makes to a port's
+  source.
 - `DDRAM_*` are tied to constants outside any `` `ifdef ``, as
   Template_MiSTer does. A core that drives `SDRAM_*` forwards `SDRAM_CLK`
   through exactly one `altddio_out`, width 1 with `datain_h` 0 and
