@@ -1294,22 +1294,26 @@ def _environ_value(pid: int, key: str) -> str | None:
     return None
 
 
-def _paths_overlap(path: Path, other: Path) -> bool:
-    """True when either path contains the other. Unresolvable paths fail closed."""
+def _path_is_inside(tree: Path, live: Path) -> bool:
+    """True when live is tree or a path inside it.
+
+    A process whose working directory is an ancestor, including ``/``, does
+    not count: that would skip every candidate. Unresolvable paths fail closed.
+    """
     try:
-        left = path.resolve()
-        right = other.resolve()
+        root = tree.resolve()
+        child = live.resolve()
     except OSError:
         return True
-    return left == right or left in right.parents or right in left.parents
+    return child == root or root in child.parents
 
 
 def _process_uses_tree(pid: int, root: Path) -> bool:
     cwd = _proc_cwd(pid)
-    if cwd is not None and _paths_overlap(cwd, root):
+    if cwd is not None and _path_is_inside(root, cwd):
         return True
     named = _environ_value(pid, "FES_QUARTUS_RUN_DIR")
-    return bool(named) and _paths_overlap(Path(named), root)
+    return bool(named) and _path_is_inside(root, Path(named))
 
 
 def _run_holds_lease(run_dir: Path) -> bool | None:
@@ -1527,7 +1531,7 @@ def _prune_extra_roots(specs: tuple[ExtraRoot, ...], *, runs_root: Path, now: fl
                 continue
             blocked = None
             for busy in live_paths:
-                if _paths_overlap(path, busy):
+                if _path_is_inside(path, busy):
                     blocked = f"live path {busy}"
                     break
             if blocked is None:

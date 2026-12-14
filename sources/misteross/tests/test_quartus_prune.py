@@ -381,6 +381,23 @@ class QuartusPruneTests(unittest.TestCase):
                    if item["action"] == "skip"}
         self.assertIn("live path", reasons["fes-pcp5-dx-busy"])
 
+    def test_ancestor_cwd_does_not_block_extra_roots(self):
+        builds = Path(self.temp.name) / "k38-v2-builds"
+        old = builds / "old-build"
+        nested = old / "work"
+        nested.mkdir(parents=True)
+        for path in (builds, old, nested):
+            os.utime(path, (self.now - 100000, self.now - 100000))
+        spec = quartus_jobs.ExtraRoot(str(builds), 3600, True)
+        blocked = self.prune(keep_last=0, max_age=None, extra_roots=(spec,),
+                             live_paths={nested})
+        self.assertTrue(old.exists())
+        self.assertTrue(any("live path" in item.get("reason", "") for item in blocked["extra_roots"]))
+        cleared = self.prune(keep_last=0, max_age=None, extra_roots=(spec,),
+                             live_paths={Path("/"), builds})
+        self.assertFalse(old.exists())
+        self.assertFalse(any(item["action"] == "skip" for item in cleared["extra_roots"]))
+
     def test_extra_roots_do_not_delete_inside_the_runs_root(self):
         kept = self.run_dir("kept", age=10000)
         result = self.prune(
