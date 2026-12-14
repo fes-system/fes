@@ -149,8 +149,17 @@ class Pc386SmokeTests(unittest.TestCase):
                                    ("486dx", "Standard DE25 pc386: the i486DX (387 on)")):
             with self.subTest(model=model), tempfile.TemporaryDirectory() as tmp:
                 package = Path(tmp) / "test.fcore"
-                content = (f'[core]\nid = "fes.pc386"\ndescription = "{description}"\n'
-                           '[target]\nplatform = "de25_nano"\n[build]\nrevision = "head"\n').encode()
+                base_toml = (f'[core]\nid = "fes.pc386"\ndescription = "{description}"\n'
+                             '[target]\nplatform = "de25_nano"\n[build]\nrevision = "head"\n')
+                with tarfile.open(package, "w") as archive:
+                    member = tarfile.TarInfo("manifest.toml")
+                    raw = base_toml.encode()
+                    member.size = len(raw)
+                    archive.addfile(member, io.BytesIO(raw))
+                with self.assertRaisesRegex(RuntimeError, "fes.media.pc-floppy"):
+                    smoke.package_contract(package, "head", f"fes.pc386-{model}")
+                content = (base_toml + '\n[[interfaces]]\nid = "fes.media.pc-floppy"\n'
+                           'major = 1\nminor = 0\nrequired = true\n').encode()
                 with tarfile.open(package, "w") as archive:
                     member = tarfile.TarInfo("manifest.toml")
                     member.size = len(content)
@@ -173,12 +182,13 @@ class Pc386SmokeTests(unittest.TestCase):
             case['interfaces'] = [{**smoke.CAPTURE, 'required': True}]
             with self.assertRaisesRegex(RuntimeError, 'fixed DE25 pc386-native contract'):
                 smoke.package_contract(None, 'head', 'fes.pcp5')
-            case['interfaces'] = [smoke.CAPTURE]
+            case['interfaces'] = [smoke.CAPTURE, {'id': 'fes.media.pc-floppy', 'major': 1, 'minor': 0, 'required': True}]
             case['core'] = {'id': 'fes.pc386', 'description': '486SX'}
             self.assertEqual(smoke.package_contract(None, 'head', 'fes.pc386-486sx'), ('486sx', True))
             case['core'] = {'id': 'fes.pc386', 'description': '486DX'}
             self.assertEqual(smoke.package_contract(None, 'head', 'fes.pc386-486dx'), ('486dx', True))
-            case['interfaces'] = [{**smoke.CAPTURE, 'required': True}]
+            case['interfaces'] = [{**smoke.CAPTURE, 'required': True},
+                                  {'id': 'fes.media.pc-floppy', 'major': 1, 'minor': 0, 'required': True}]
             with self.assertRaisesRegex(RuntimeError, 'fixed DE25 pc386-native contract'):
                 smoke.package_contract(None, 'head', 'fes.pc386-486dx')
 

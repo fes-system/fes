@@ -4,11 +4,13 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tarfile
 import time
 import tomllib
@@ -36,7 +38,8 @@ DISKS = {
 }
 QUAKE_SOUND_ON = "quake -condebug -nocdaudio +exec mode0.cfg +timedemo demo1"
 QUAKE_COMMAND = QUAKE_SOUND_ON.replace(" -nocdaudio", " -nosound -nocdaudio")
-DOS_KEYS = {**TEXT_KEYS, ";": "semicolon", ">": "shift+period", "+": "shift+equal", "_": "shift+minus", "\\": "backslash"}
+DOS_KEYS = {**TEXT_KEYS, ";": "semicolon", ":": "shift+semicolon", ">": "shift+period",
+            "+": "shift+equal", "_": "shift+minus", "\\": "backslash"}
 SCORE = re.compile(r"\b969\s+frames\s+(\d+\.\d)\s+seconds\s+(\d+\.\d)\s+fps\b", re.I)
 QUAKE_RECORD_TIMEOUT_SECONDS = 30
 QUAKE_RECORD_RETRY_SECONDS = 0.25
@@ -60,6 +63,8 @@ def package_contract(package, head, slug):
         return "pcp5", bool(markers)
     require(descriptor["core"]["id"] == "fes.pc386" and descriptor["target"]["platform"] == "de25_nano",
             "expected a DE25 pc386 package")
+    interfaces = {entry["id"] for entry in descriptor.get("interfaces", [])}
+    require("fes.media.pc-floppy" in interfaces, "DE25 pc386 package must declare fes.media.pc-floppy")
     models = set(re.findall(r"\bi?(486sx|486dx)\b", descriptor["core"]["description"].lower()))
     require(len(models) == 1, "pc386 manifest must identify one supported CPU model")
     model = models.pop()
@@ -105,6 +110,9 @@ def preflight(drives, model, pair=False):
                     f"fixture identity mismatch: {path}")
     for tool in ("ffmpeg", "tesseract"):
         require(shutil.which(tool), f"required capture tool missing: {tool}")
+    if not pair:
+        for tool in ("mformat", "mcopy"):
+            require(shutil.which(tool), f"required floppy tool missing: {tool}")
 
 
 def quake_console_ready(text):
@@ -245,22 +253,9 @@ class Smoke:
             time.sleep(0.1 if timestamp else 3)
         raise RuntimeError(f"HDMI evidence timed out: {name}")
 
-    def boot(self, game, name):
-        self.launched = True
-        response = self.host.req("/api/v1/session/launch", {"game_id": game, "target": "de25"}, timeout=180)
-        require(response.get("state") == "active", f"launch failed: {response}")
-        live = self.host.req("/api/v1/session")
-        core = live.get("core_package") or {}
-        generation = core.get("generation", 0)
-        require(live.get("state") == "active" and live.get("game_id") == game and
-                live.get("target_id") == self.args.target_id and core.get("package_id") == self.package
-                and type(generation) is int and generation > self.generation,
-                f"expected a new generation of the requested pc386 entry: {live}")
-        self.generation = generation
-        self.session = self.host.input_session()
-        require(self.session, "pc386 HID session unavailable")
-
+    def wait_for_dos(self, name, drive="c", timeout=90):
         menu_frames = 0
+        prompt_re = re.compile(rf"(?im)^\s*{re.escape(drive)}[1i:][\\/n].{{0,3}}[>_d]")
 
         def dos(frame):
             nonlocal menu_frames
@@ -277,13 +272,30 @@ class Smoke:
                     self.record(name + "_selected_game_profile", {"frame": frame.name, "key": "1"})
             else:
                 menu_frames = 0
-            return {"session": live["id"], "generation": generation} if re.search(
-                r"free\s*com", text, re.I
-            ) and re.search(
-                r"(?im)^\s*c[1i:][\\/n].{0,3}[>_d]", text
-            ) else None
+            if re.search(r"free\s*com", text, re.I) and prompt_re.search(text):
+                live = self.host.req("/api/v1/session")
+                return {"session": live.get("id", ""), "generation": (live.get("core_package") or {}).get("generation", 0)}
+            return None
 
-        self.record(name, self.wait_for(name, dos, 90))
+        result = self.wait_for(name, dos, timeout)
+        self.record(name, result)
+        return result
+
+    def boot(self, game, name, *, drive="c"):
+        self.launched = True
+        response = self.host.req("/api/v1/session/launch", {"game_id": game, "target": "de25"}, timeout=180)
+        require(response.get("state") == "active", f"launch failed: {response}")
+        live = self.host.req("/api/v1/session")
+        core = live.get("core_package") or {}
+        generation = core.get("generation", 0)
+        require(live.get("state") == "active" and live.get("game_id") == game and
+                live.get("target_id") == self.args.target_id and core.get("package_id") == self.package
+                and type(generation) is int and generation > self.generation,
+                f"expected a new generation of the requested pc386 entry: {live}")
+        self.generation = generation
+        self.session = self.host.input_session()
+        require(self.session, "pc386 HID session unavailable")
+        self.wait_for_dos(name, drive=drive)
 
     def stop(self, name):
         deadline = time.monotonic() + 90
@@ -541,6 +553,133 @@ class Smoke:
         self.record("quake_demo1", {**score, "command": QUAKE_COMMAND})
         self.stop("quake_stop")
 
+    def wait_ocr(self, name, pattern, timeout=20):
+        regex = re.compile(pattern, re.I | re.M)
+
+        def check(frame):
+            text = tesseract(frame, 11)
+            return {"matched": pattern} if regex.search(text) else None
+
+        evidence = self.wait_for(name, check, timeout)
+        self.record(name, evidence)
+        return evidence
+
+    def _build_floppy_fixtures(self):
+        floppy_dir = self.args.out / "floppies"
+        stage_dir = floppy_dir / "stage"
+        floppy_dir.mkdir(parents=True, exist_ok=True)
+        stage_dir.mkdir(parents=True, exist_ok=True)
+        mtools_env = dict(os.environ, MTOOLS_SKIP_CHECK="1", MTOOLSRC="/dev/null", TZ="UTC")
+
+        def make_floppy(filename, size_kb, label, files, *, bootable=True):
+            path = floppy_dir / filename
+            path.write_bytes(bytes(size_kb * 1024))
+            subprocess.run(["mformat", "-i", str(path), "-f", str(size_kb), "-v", label, "::"],
+                           check=True, env=mtools_env, capture_output=True, text=True, timeout=20)
+            for dest_name, content in files.items():
+                staged = stage_dir / dest_name
+                staged.write_bytes(content)
+                subprocess.run(["mcopy", "-m", "-i", str(path), str(staged), "::" + dest_name],
+                               check=True, env=mtools_env, capture_output=True, text=True, timeout=20)
+            if not bootable:
+                data = bytearray(path.read_bytes())
+                data[510:512] = b"\x00\x00"
+                path.write_bytes(data)
+            installed = self.cli("core-media-install", str(path))
+            media_id = installed.get("media_id", "")
+            require(re.fullmatch(r"[0-9a-f]{64}", media_id) is not None,
+                    f"core-media-install returned invalid media_id for {filename}: {installed}")
+            return {"path": str(path), "media_id": media_id}
+
+        repo_root = Path(__file__).resolve().parents[1]
+        boot_src = repo_root / "sources/misteross/build/sim/fes-pc386/freedos-floppy.img"
+        if not boot_src.is_file():
+            subprocess.run([sys.executable, str(repo_root / "sources/misteross/scripts/build_pc386_freedos_image.py"),
+                            "--profile", "floppy-boot", "--download"],
+                           check=True, cwd=repo_root / "sources/misteross", timeout=300)
+        boot_dst = floppy_dir / "boot-1440.img"
+        shutil.copyfile(boot_src, boot_dst)
+        boot_installed = self.cli("core-media-install", str(boot_dst))
+        boot_id = boot_installed.get("media_id", "")
+        require(re.fullmatch(r"[0-9a-f]{64}", boot_id) is not None, f"invalid boot floppy media_id: {boot_installed}")
+
+        # 15-byte COM: xor ax,ax; mov ds,ax; mov word [0472h],0; jmp ffff:0000
+        reboot_com = b"\x31\xc0\x8e\xd8\xc7\x06\x72\x04\x00\x00\xea\x00\x00\xff\xff"
+        fixtures = {
+            "boot": {"path": str(boot_dst), "media_id": boot_id},
+            "a_noboot": make_floppy("a-1440-noboot.img", 1440, "DISK1",
+                                    {"HELLO.TXT": b"hello a1440\r\n", "REBOOT.COM": reboot_com}, bootable=False),
+            "a_720": make_floppy("a-720.img", 720, "DISK2", {"D720.TXT": b"floppy 720k ok\r\n"}),
+            "a_wp": make_floppy("a-1440-wp.img", 1440, "WPDISK", {"WP.TXT": b"write protected\r\n"}),
+            "b_1200": make_floppy("b-1200.img", 1200, "B1200", {"B12.TXT": b"drive b 1200\r\n"}),
+            "b_360": make_floppy("b-360.img", 360, "B360", {"B360.TXT": b"drive b 360\r\n"}),
+        }
+        self.record("floppy_fixtures", fixtures)
+        return fixtures
+
+    def floppy_boot_smoke(self, boot_media_id):
+        entry = self.cli("core-entry", f"D25 pc386 HIL floppy-boot {self.run_id}",
+                         self.package, "floppy", boot_media_id)
+        game = entry["game_id"]
+        self.record("floppy_boot_entry", {"game_id": game, "media_id": boot_media_id})
+        self.boot(game, "floppy_boot_first", drive="a")
+        self.dos_command("dir")
+        self.wait_ocr("floppy_boot_dir", r"\bFDBOOT\b")
+        self.dos_command("echo d25flop > a:\\persist.txt")
+        self.wait_ocr("floppy_boot_prompt_after_write", r"(?m)^\s*a[1i:][\\/n].{0,3}[>_d]")
+        self.stop("floppy_boot_stop")
+        self.boot(game, "floppy_boot_relaunch", drive="a")
+        self.dos_command("type a:\\persist.txt")
+        self.wait_ocr("floppy_boot_persist", r"\bd25flop\b")
+        self.stop("floppy_boot_relaunch_stop")
+
+    def floppy_live_smoke(self, game, fixtures):
+        a_noboot = fixtures["a_noboot"]["media_id"]
+        a_720 = fixtures["a_720"]["media_id"]
+        a_wp = fixtures["a_wp"]["media_id"]
+        b_1200 = fixtures["b_1200"]["media_id"]
+        b_360 = fixtures["b_360"]["media_id"]
+
+        self.cli("insert-floppy", "A", game, a_noboot)
+        self.dos_command("dir a:")
+        self.wait_ocr("floppy_a_dir", r"\bDISK1\b")
+        self.dos_command("echo awrite > a:\\out.txt")
+        self.dos_command("type a:\\out.txt")
+        self.wait_ocr("floppy_a_write", r"\bawrite\b")
+
+        # Reset with non-bootable A: still present; BIOS must fall through to C:.
+        self.dos_command("a:\\reboot")
+        self.wait_for_dos("floppy_fallback_to_c", drive="c", timeout=90)
+
+        self.cli("insert-floppy", "A", game, a_720)
+        self.dos_command("dir a:")
+        self.wait_ocr("floppy_a_swap_720", r"\bDISK2\b.*\bD720\b|\bD720\b")
+
+        self.cli("insert-floppy", "A", game, a_noboot)
+        self.dos_command("type a:\\out.txt")
+        self.wait_ocr("floppy_a_swap_persist", r"\bawrite\b")
+
+        self.cli("insert-floppy", "A", game, a_wp, "write-protected")
+        self.dos_command("echo no > a:\\wp.txt")
+        self.wait_ocr("floppy_a_wp_error", r"(?:write.?protect|abort)")
+        self.keys("a")
+        self.wait_ocr("floppy_a_wp_abort", r"(?m)^\s*c[1i:][\\/n].{0,3}[>_d]")
+
+        self.cli("insert-floppy", "B", game, b_1200)
+        self.dos_command("dir b:")
+        self.wait_ocr("floppy_b_1200_dir", r"\bB1200\b")
+        self.dos_command("echo bwrite > b:\\bout.txt")
+        self.dos_command("type b:\\bout.txt")
+        self.wait_ocr("floppy_b_write", r"\bbwrite\b")
+
+        self.cli("insert-floppy", "B", game, b_360)
+        self.dos_command("dir b:")
+        self.wait_ocr("floppy_b_360_dir", r"\bB360\b")
+
+        self.cli("eject-floppy", "A")
+        self.cli("eject-floppy", "B")
+        self.record("floppy_live_ejected", {"A": True, "B": True})
+
     def run(self, model, native=False):
         installed = self.cli("core-install", str(self.args.package))
         require(installed.get("package_id") == self.package, "installed pc386 package ID mismatch")
@@ -562,6 +701,8 @@ class Smoke:
                                           "target_fps": 20, "met_target": benchmark.met_target(scores)})
                 require(completed, "pcp5 requires two independently timed audible sound-on runs of all 969 frames")
             return
+        floppies = self._build_floppy_fixtures()
+        self.floppy_boot_smoke(floppies["boot"]["media_id"])
         game = self.entry("pmode")
         self.boot(game, "freedos")
         marker = str(secrets.randbelow(89999999) + 10000000)
@@ -572,6 +713,7 @@ class Smoke:
         self.dos_command(f"echo {marker} > feshil.txt")
         self.dos_command("type feshil.txt")
         self.record("save_before_stop", self.wait_for("save-before-stop", read_marker, 15))
+        self.floppy_live_smoke(game, floppies)
         self.doom("doom", native)
         abandoned = self.start_capture("live_at_core_stop") if native else None
         self.stop("doom_stop")

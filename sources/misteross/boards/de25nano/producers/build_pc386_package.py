@@ -22,8 +22,9 @@ from boards.de25nano.producers.build_menu_package import execution_environment, 
 from scripts.pc386_quartus import INTERFACES
 
 RECIPE = 'boards/de25nano/producers/build_pc386_package.py'
-# The board uses fes.computer 1.1 and exposes only the ATA disk. It adds the
-# window and scanout interfaces to the shared pc386 interface set.
+# The board uses fes.computer 1.1 with demand-paged ATA and AT floppy drives.
+# It adds the paged-ATA, window, scanout, and optional native-capture interfaces
+# to the shared pc386 interface set.
 MACHINE = Machine(
     recipe=RECIPE, directory='pc386', core_id='fes.pc386', rom_id=None,
     name='FES pc386', version='0.1.0',
@@ -32,7 +33,7 @@ MACHINE = Machine(
                   '486dx': 'Standard DE25 pc386: the i486DX (fes_i486dx_cpu: the 486 identity, the 387 on, '
                            '8 KiB two-way L1I, 16 KiB four-way L1D, no load forwarding), the Bochs BIOS and LGPL VGABios, all memory '
                            'in a window in HPS DDR. Development only.'},
-    interfaces=tuple((name, 1, 0) for name in INTERFACES if name != 'fes.media.pc-floppy') + (
+    interfaces=tuple((name, 1, 0) for name in INTERFACES) + (
         ('fes.fabric.de25-ata-paged', 1, 0), ('fes.capture.pc386-native', 1, 0, False)),
     shell=(), abi_minor=1, gpu_router='OFF')
 
