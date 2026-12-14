@@ -122,8 +122,8 @@ ORACLE_SOURCES = tuple(_ORACLE["oracle_sources"])
 SUITE_SOURCES = tuple(_ORACLE["suite_sources"])
 LINKED_NAMES = tuple(_ORACLE["linked_names"])
 I486_LINKED_NAMES = (*LINKED_NAMES, "cpudb")
-SYSTEM_CLOCK_HZ = 67_584_000
-SYSTEM_CLOCK = "67.584 MHz"
+SYSTEM_CLOCK_HZ = 69_632_000
+SYSTEM_CLOCK = "69.632 MHz"
 PIXEL_CLOCK_MHZ = 74.25
 AUDIO_CLOCK_MHZ = 12.288
 I2C_SITE = "HPSINTERFACEPERIPHERALI2C_X52_Y60_N111"
@@ -205,10 +205,10 @@ UNANALYSED_CLOCKS = ("Illegal Clocks", "Unconstrained Clocks")
 UNANALYSED_ROW_RE = re.compile(r"^; (Illegal Clocks|Unconstrained Clocks)\s*; (\d+)\s*; (\d+)\s*;", re.M)
 # TimeQuest's clock table: name, type, period, frequency, ...
 CLOCK_ROW_RE = re.compile(r"^; (\S+)\s*; (Base|Generated)\s*; ([0-9.]+)\s*; ([0-9.]+) MHz\s*;", re.M)
-# The PLLs' fractional synthesis lands the pixel clock at 74.27 MHz.
+# The PLLs' fractional synthesis lands the system clock at 69.65 MHz (4279/512 x 50/6) and the pixel clock at 74.27 MHz.
 COUNTER = ".gpll~PLL_OUTPUT_COUNTER|divclk"
 CLOCKS = (
-    ("system", f"system_clock|pll|general[0]{COUNTER}", SYSTEM_CLOCK_HZ / 1e6, 0.01),
+    ("system", f"system_clock|pll|general[0]{COUNTER}", SYSTEM_CLOCK_HZ / 1e6, 0.03),
     ("audio", f"system_clock|pll|general[1]{COUNTER}", AUDIO_CLOCK_MHZ, 0.01),
     ("pixel", f"video_clock|pll|general[0]{COUNTER}", PIXEL_CLOCK_MHZ, 0.03),
 )
@@ -319,8 +319,8 @@ def machine_program(netlist: Path, sources: str | None = None, x87: dict[str, in
     reads ROM_HEX while it is read in. sources stands in for MACHINE_SOURCES. x87 sets
     pc386_system's X87_PRESENT for a diagnostic fit; the DE10 seal passes none, so
     its machine keeps the RTL's 0."""
-    parameters = {**guest_rates(), "NATIVE_CAPTURE": 1, **CPU_PARAMETERS, "VBE": 1, "L2_INDEX_BITS": 12,
-                  "STATUS_RING": STATUS_RING}
+    parameters = {**guest_rates(), "NATIVE_CAPTURE": 1, **CPU_PARAMETERS, "VBE": 1,
+                  "L2_INDEX_BITS": 12, "L2_WAYS": 2, "STATUS_RING": STATUS_RING}
     if x87:
         if set(x87) - {"X87_PRESENT"} or set(x87.values()) - {0, 1}:
             raise board.BuildError(f"the x87 setting is X87_PRESENT, 0 or 1: {x87!r}")
@@ -371,6 +371,9 @@ def project_qsf(root: Path, project: Path, build_id: str, seed: int, *, threads:
         'set_global_assignment -name PROJECT_OUTPUT_DIRECTORY "output_files"',
         "set_global_assignment -name GENERATE_RBF_FILE ON",
         "set_global_assignment -name IGNORE_PARTITIONS ON",
+        "set_global_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF",
+        'set_global_assignment -name FITTER_EFFORT "STANDARD FIT"',
+        "set_global_assignment -name FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION ALWAYS",
         f"set_global_assignment -name NUM_PARALLEL_PROCESSORS {threads}",
         f"set_global_assignment -name SEED {_check_seed(seed)}",
         "set_global_assignment -name VERILOG_INPUT_VERSION SYSTEMVERILOG_2005",

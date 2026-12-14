@@ -127,8 +127,8 @@ def derive_display_reply(source):
 def check_display_clocks(files):
     """Bind the native reply's clock pins through both board hierarchy levels."""
     bindings = (
-        ("fes_de25_pc386_standard.v", b" display (\n        .clk_sys(machine_clk), .pixel_clk(pixel_clk),"),
-        ("fes_de25_session_display.v", b"fes_display_cdc crossing (\n        .clk_sys(clk_sys), .pixel_clk(pixel_clk),"),
+        ("fes_de25_pc386_standard.v", b" display (\n        .machine_clk(machine_clk), .clk_sys(clk_sys), .reset_n(scanout_reset_n),"),
+        ("fes_de25_min_session_display.v", b"fes_display_cdc crossing (\n        .clk_sys(machine_clk), .pixel_clk(clk_sys),"),
         (DISPLAY_CDC, b".wr_clk(pixel_clk), .wr(pixel_request && pixel_response_valid),"),
         (DISPLAY_CDC, b".rd_clk(clk_sys), .rd(reply_read), .rd_addr(request_tag),"),
     )

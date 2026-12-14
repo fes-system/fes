@@ -110,10 +110,12 @@ test with the standard shell interfaces. This admission does not imply a
 sealed package, LPDDR coverage or hardware acceptance.
 
 The `de25-mister-shell-v1` profile runs an upstream-shaped MiSTer core (ADR
-0011) behind `fes.mister-shell` 1.0, admitted by `CheckDe25MisterShellContract`
+0011) behind `fes.mister-shell` 1.x, admitted by `CheckDe25MisterShellContract`
 by the interfaces the shell declares, not by core id. `De25MisterShellCoreDriver`
 is a generic `hps_io` driver over the shell's registers at
-`De25MisterShellCpuBase`: Identify proves the shell, the core magic and a
+`De25MisterShellCpuBase`: Identify proves the shell (its VERSION offering at
+least the minor the package declares, so a 1.0 package still runs on a newer
+runtime), the core magic and a
 configuration string read over user I/O, Start releases the core from reset and
 Quiesce holds it; the GP exchange uses the shell's GPO/GPI words, one in flight.
 It selects the allocated scanout overlay like the computer profile, and its

@@ -113,15 +113,15 @@ Error De25MisterShellSpi::Expired(std::uint64_t deadline) const
 	return clock_.NowMs() >= deadline ? Deadline() : Error{};
 }
 
-Error De25MisterShellSpi::Identify(std::uint64_t deadline)
+Error De25MisterShellSpi::Identify(std::uint16_t declared_minor, std::uint64_t deadline)
 {
 	std::uint32_t id = 0, version = 0, fault = 0;
 	Error error = mmio_.Read32(FesMisterShellIdOffset, &id);
 	if (error.ok()) error = mmio_.Read32(FesMisterShellVersionOffset, &version);
 	if (!error.ok()) return error;
 	if (id != FesMisterShellIdentity || (version >> 16) != FesMisterShellABIMajor ||
-		(version & 0xffffu) < FesMisterShellABIMinor)
-		return {ErrorCode::core_mismatch, "FPGA image is not a fes.mister-shell 1.0 endpoint", "identity"};
+		(version & 0xffffu) < declared_minor)
+		return {ErrorCode::core_mismatch, "FPGA image is not the fes.mister-shell its package declares", "identity"};
 	// A fresh image starts with nothing in flight and no recorded fault.
 	error = mmio_.Read32(FesMisterShellFaultOffset, &fault);
 	if (error.ok() && fault) error = mmio_.Write32(FesMisterShellFaultOffset, fault);
@@ -269,7 +269,7 @@ CoreDriverResult De25MisterShellCoreDriver::Identify(const CoreDriverContext& co
 	config_.clear();
 	if (!context.descriptor || context.descriptor->abi.id != FesMisterShellABIID)
 		return {{ErrorCode::unsupported_abi, "MiSTer shell driver selected for another contract", "compatibility"}, false, {}};
-	Error error = shell_.Identify(deadline);
+	Error error = shell_.Identify(context.descriptor->abi.minor, deadline);
 	if (!error.ok()) return {error, false, {}};
 	// The shell is proven: holding the core in reset is always safe now.
 	shell_seen_ = true;

@@ -11,7 +11,7 @@
 module fes_de25_pc386_standard #(
     parameter [127:0] BUILD_ID = 128'd0
 ) (
-    input wire clk_sys, machine_clk, pixel_clk, reset_n, pixel_reset_n, machine_reset_n,
+    input wire clk_sys, machine_clk, pixel_clk, reset_n, scanout_reset_n, pixel_reset_n, machine_reset_n,
     input wire video_ready, stream_ready, clock_fault,
     input wire [4:0] computer_address,
     input wire computer_read, computer_write,
@@ -77,7 +77,6 @@ module fes_de25_pc386_standard #(
         else if (video_ready) video_initialized <= 1'b1;
         video_ready_source <= pixel_reset_n && stream_ready && (video_initialized || video_ready);
     end
-    assign {video_vs, video_hs, video_de, video_rgb} = video[26:0];
     fes_de25_computer_transport transport (
         .clk(clk_sys), .reset_n(reset_n), .video_ready(video_ready_source),
         .address(computer_address), .read(computer_read), .write(computer_write),
@@ -135,39 +134,14 @@ module fes_de25_pc386_standard #(
     assign p0_reset = p0_guard_reset || restart_held[1];
     assign p1_reset = p1_guard_reset || restart_held[2];
     assign p2_reset = p2_guard_reset || restart_held[3];
-    wire [27:0] machine_video;
     wire display_request, response_valid, response_error;
     wire [6:0] display_opcode;
     wire [7:0] display_index;
     wire [15:0] display_argument, response_data;
-    // Pixel-clock HDMI raster progress (VSYNC + every 16 active lines) crossed into
-    // machine_clk as 1-cycle beacon pulses so pc386_vga_scanout mirrors it into
-    // slot 0 TRAILER+4 for CPU beam-racing without touching any other core or kernel.
-    reg hdmi_vs_prev = 1'b0, hdmi_de_prev = 1'b0;
-    reg [9:0] hdmi_line = 10'd720;
-    (* preserve, dont_merge *) reg hdmi_vsync_toggle = 1'b0;
-    (* preserve, dont_merge *) reg hdmi_line16_toggle = 1'b0;
-    wire hdmi_vs_rise = machine_video[26] && !hdmi_vs_prev;
-    wire hdmi_de_rise = machine_video[24] && !hdmi_de_prev;
-    always @(posedge pixel_clk) begin
-        hdmi_vs_prev <= machine_video[26];
-        hdmi_de_prev <= machine_video[24];
-        if (!pixel_reset_n) begin
-            hdmi_line <= 10'd720;
-        end else if (hdmi_vs_rise) begin
-            hdmi_line <= 10'd725;
-            hdmi_vsync_toggle <= ~hdmi_vsync_toggle;
-        end else if (hdmi_de_rise) begin
-            if (hdmi_line >= 10'd720) begin
-                hdmi_line <= 10'd0;
-                hdmi_line16_toggle <= ~hdmi_line16_toggle;
-            end else begin
-                if (hdmi_line < 10'd719 && hdmi_line[3:0] == 4'hF)
-                    hdmi_line16_toggle <= ~hdmi_line16_toggle;
-                hdmi_line <= hdmi_line + 10'd1;
-            end
-        end
-    end
+    // Pixel-clock HDMI raster progress (VSYNC + every 16 active lines) from
+    // fes_de25_min_scanout crossed into machine_clk as 1-cycle beacon pulses so
+    // pc386_vga_scanout mirrors it into slot 0 TRAILER+4 for CPU beam-racing.
+    wire hdmi_vsync_toggle, hdmi_line16_toggle;
     // noprune/preserve: non-native configurations ignore the beacon and synthesis would
     // otherwise remove these stages; pc386-clocks.sdc names both stages on every model.
     (* preserve, noprune, async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] hdmi_vsync_sync = 2'b00;
@@ -261,18 +235,18 @@ module fes_de25_pc386_standard #(
     wire [15:0] display_mux_response_data = cpu_hdmi_ctrl_req ? cpu_hdmi_resp_data : response_data;
     (* preserve, noprune, async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] cpu_hdmi_owns_sync = 2'b00;
     (* preserve, noprune, async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] cpu_hdmi_crop_sync = 2'b00;
-    (* preserve, noprune *) reg suppress_presenter_pixel = 1'b0;
-    (* preserve, noprune *) reg crop_960_pixel = 1'b0;
-    always @(posedge pixel_clk) begin
+    (* preserve, noprune *) reg suppress_presenter_sys = 1'b0;
+    (* preserve, noprune *) reg crop_960_sys = 1'b0;
+    always @(posedge clk_sys) begin
         // Keep stage 0 reset-free (matching hdmi_vsync_sync / hdmi_line16_sync) so Quartus recognizes a pure 2-FF synchronizer.
         cpu_hdmi_owns_sync <= {cpu_hdmi_owns_sync[0], cpu_hdmi_owns_scanout};
         cpu_hdmi_crop_sync <= {cpu_hdmi_crop_sync[0], cpu_hdmi_crop_960};
-        if (!pixel_reset_n) begin
-            suppress_presenter_pixel <= 1'b0;
-            crop_960_pixel <= 1'b0;
+        if (!scanout_reset_n) begin
+            suppress_presenter_sys <= 1'b0;
+            crop_960_sys <= 1'b0;
         end else begin
-            suppress_presenter_pixel <= cpu_hdmi_owns_sync[1] && ui_active;
-            crop_960_pixel <= cpu_hdmi_crop_sync[1] && cpu_hdmi_owns_sync[1];
+            suppress_presenter_sys <= cpu_hdmi_owns_sync[1] && ui_active;
+            crop_960_sys <= cpu_hdmi_crop_sync[1] && cpu_hdmi_owns_sync[1];
         end
     end
     /* verilator lint_off PINCONNECTEMPTY */
@@ -281,13 +255,13 @@ module fes_de25_pc386_standard #(
         .gpo(held_gpo), .build_id(BUILD_ID), .gpi(machine_gpi),
         .exec_reset(exec_reset), .ddr_hold(ddr_hold),
         .p0_reset(p0_reset), .p1_reset(p1_reset), .p2_reset(p2_reset),
-        .video(machine_video), .sample(audio_sample), .status(), .debug_valid(), .debug_byte(),
+        .video(), .sample(audio_sample), .status(), .debug_valid(), .debug_byte(),
         .display_request(display_request), .display_opcode(display_opcode), .display_index(display_index),
         .display_argument(display_argument), .display_response_valid(display_mux_response_valid),
         .display_response_error(display_mux_response_error), .display_response_data(display_mux_response_data),
         .display_quiesced(display_quiesced),
         // Suppress presenter DDR fetches only while CPU HDMI explicitly owns the active session plane.
-        .suppress_presenter(suppress_presenter_pixel), .compact_index8(cpu_hdmi_compact_index8),
+        .suppress_presenter(suppress_presenter_sys), .compact_index8(cpu_hdmi_compact_index8),
         .beacon_valid(beacon_valid), .beacon_word(beacon_word),
         .p0_address(p0_address), .p0_burstcount(p0_burstcount), .p0_read(p0_read), .p0_write(p0_write),
         .p0_writedata(p0_writedata), .p0_byteenable(p0_byteenable), .p0_waitrequest(p0_waitrequest),
@@ -363,16 +337,19 @@ module fes_de25_pc386_standard #(
     // The pc386 picture is 960x720 at the left 160, as on the DE10.
     // Early back-slot handoff (COMPLETE_FRAME_ACK=0) enables tear-free 60.0 Hz CPU scanout.
     /* verilator lint_off PINCONNECTEMPTY */
-    fes_de25_session_display #(.BUILD_ID(BUILD_ID),
+    fes_de25_min_session_display #(.BUILD_ID(BUILD_ID),
         .PICTURE_LEFT(16'd160), .PICTURE_TOP(16'd0),
         .PICTURE_WIDTH(16'd960), .PICTURE_HEIGHT(16'd720),
         .COMPLETE_FRAME_ACK(1'b0)) display (
-        .clk_sys(machine_clk), .pixel_clk(pixel_clk), .reset_n(pixel_reset_n), .exec_reset(exec_reset),
+        .machine_clk(machine_clk), .clk_sys(clk_sys), .reset_n(scanout_reset_n),
+        .pixel_clk(pixel_clk), .pixel_reset_n(pixel_reset_n), .exec_reset(exec_reset),
         .clock_fault(display_clock_fault), .display_ready(video_ready), .stream_ready(stream_ready),
-        .machine(machine_video), .crop_960(crop_960_pixel), .request(display_forward_request), .opcode(display_opcode),
+        .crop_960(crop_960_sys), .request(display_forward_request), .opcode(display_opcode),
         .index(display_index), .argument(display_argument), .response_valid(response_valid),
         .response_error(response_error), .response_data(response_data), .quiesced_sys(display_quiesced),
-        .video(video), .ui_active(ui_active), .locked(), .faulted(display_faulted),
+        .video(video), .video_rgb(video_rgb), .video_de(video_de), .video_hs(video_hs), .video_vs(video_vs),
+        .hdmi_vsync_toggle(hdmi_vsync_toggle), .hdmi_line16_toggle(hdmi_line16_toggle),
+        .ui_active(ui_active), .locked(), .faulted(display_faulted),
         .address(scanout_address), .read(scanout_read), .write(scanout_write),
         .byteenable(scanout_byteenable), .writedata(scanout_writedata),
         .readdata(scanout_readdata), .readdatavalid(scanout_readdatavalid),

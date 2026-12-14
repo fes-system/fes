@@ -489,9 +489,10 @@ default tests match 1,340 selected Harris captures. The [six wider
 replays](../sources/misteross/cores/fes-pc286/README.md#independent-check-of-idle-clock-differences)
 match 354,355 of 355,113, including all 91 port 61h records and the
 three byte IDIV overflow results. All 758 remaining differences include
-an extra idle clock. Three also differ on write data or the HALT address.
+an extra idle clock. One also differs on I/O write data.
 The [divide-error replay](../sources/misteross/cores/fes-pc286/README.md#divide-error-entry)
-matches 10,035 of 10,054 exception traces, including segment overrides.
+matches 10,046 of 10,065 exception traces, including AAM with radix
+zero and segment overrides.
 The other 19 differ by one extra idle clock.
 The [12 MHz NEAT model](../sources/misteross/cores/fes-pc286/README.md#at-bus-and-refresh)
 with one RAM wait falls inside the published ranges for three of four

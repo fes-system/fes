@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// fes.mister-shell 1.0 on the DE25: one upstream MiSTer `emu` behind the
+// fes.mister-shell 1.1 on the DE25: one upstream MiSTer `emu` behind the
 // board's managed HDMI, display-plane and HPS bridge, in place of sys_top.
 //
 // Clocks. machine_clk is the board's 50 MHz CLOCK1_50 and becomes the
@@ -10,12 +10,13 @@
 // transport and the session display control run on clk_sys (100 MHz); the
 // picture and the display plane on pixel_clk (74.25 MHz).
 //
-// Offered in 1.0: CLK_50M, RESET, HPS_BUS (user and file I/O, the core magic,
-// the sys_top replies in fes_mister_hps_link), native video at any CE_PIXEL
-// rate up to 1280x720 and MAX_PIXELS, AUDIO_L/R. Not offered in 1.0, and
-// held idle: SDRAM, DDRAM, CLK_AUDIO, SD-SPI, UART, USER port, ADC, the
-// framebuffer ports. A core that needs one of these waits for the minor that
-// adds it.
+// Offered: CLK_50M, RESET, HPS_BUS (user and file I/O, the core magic, the
+// sys_top replies in fes_mister_hps_link), native video at any CE_PIXEL rate
+// up to 1280x720 and MAX_PIXELS, AUDIO_L/R (1.0), and SDRAM_* on the board's
+// first SDRAM chip (1.1): the core drives the pins itself, DQ's output enable
+// included, and the second chip stays deselected. Not offered yet, and held
+// idle: DDRAM, CLK_AUDIO, SD-SPI, UART, USER port, ADC, the framebuffer
+// ports. A core that needs one of these waits for the minor that adds it.
 module fes_de25_mister_shell #(
     parameter [127:0] BUILD_ID = 128'd0,
     parameter integer MAX_PIXELS = 131072,
@@ -50,7 +51,12 @@ module fes_de25_mister_shell #(
     output wire video_de, video_hs, video_vs,
     output reg signed [15:0] audio_sample = 16'sd0,
     output wire exec_reset,
-    output wire ui_active, display_faulted, display_quiesced
+    output wire ui_active, display_faulted, display_quiesced,
+    output wire dram_clk, dram_cke,
+    output wire [12:0] dram_addr,
+    output wire [1:0] dram_ba, dram_cs_n, dram_dqm,
+    output wire dram_ras_n, dram_cas_n, dram_we_n,
+    inout wire [15:0] dram_dq
 );
     // ------------------------------------------------------------ transport
     // HDMI readiness as the Spectrum's wrapper qualifies it: once the
@@ -128,7 +134,8 @@ module fes_de25_mister_shell #(
     assign hps_bus[35:33] = {io_fpga, io_uio, io_strobe};
     assign hps_bus[31:16] = io_din;
 
-    wire [15:0] sdram_dq_unused;
+    wire sdram_ncs;
+    assign dram_cs_n = {1'b1, sdram_ncs};
     wire [3:0] adc_unused;
     /* verilator lint_off PINCONNECTEMPTY */
     emu emu (
@@ -144,8 +151,9 @@ module fes_de25_mister_shell #(
         .SD_SCK(), .SD_MOSI(), .SD_MISO(1'b1), .SD_CS(), .SD_CD(1'b1),
         .DDRAM_CLK(), .DDRAM_BUSY(1'b1), .DDRAM_BURSTCNT(), .DDRAM_ADDR(), .DDRAM_DOUT(64'd0),
         .DDRAM_DOUT_READY(1'b0), .DDRAM_RD(), .DDRAM_DIN(), .DDRAM_BE(), .DDRAM_WE(),
-        .SDRAM_CLK(), .SDRAM_CKE(), .SDRAM_A(), .SDRAM_BA(), .SDRAM_DQ(sdram_dq_unused),
-        .SDRAM_DQML(), .SDRAM_DQMH(), .SDRAM_nCS(), .SDRAM_nCAS(), .SDRAM_nRAS(), .SDRAM_nWE(),
+        .SDRAM_CLK(dram_clk), .SDRAM_CKE(dram_cke), .SDRAM_A(dram_addr), .SDRAM_BA(dram_ba),
+        .SDRAM_DQ(dram_dq), .SDRAM_DQML(dram_dqm[0]), .SDRAM_DQMH(dram_dqm[1]), .SDRAM_nCS(sdram_ncs),
+        .SDRAM_nCAS(dram_cas_n), .SDRAM_nRAS(dram_ras_n), .SDRAM_nWE(dram_we_n),
         .UART_CTS(1'b0), .UART_RTS(), .UART_RXD(1'b1), .UART_TXD(), .UART_DTR(), .UART_DSR(1'b0),
         .USER_IN(7'h7f), .USER_OUT(), .OSD_STATUS(1'b0)
     );

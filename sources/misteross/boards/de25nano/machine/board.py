@@ -94,8 +94,22 @@ def board_sdram(spec):
     return getattr(spec, "BOARD_SDRAM", True)
 
 
+def sdram_pads(spec):
+    """How the component drives DQ: split (dq_i, dq_o, dq_oe; the top owns the
+    tri-state) or bidir (one inout the component drives itself: a MiSTer
+    core's SDRAM_DQ, whose output enable is the core's own)."""
+    pads = getattr(spec, "SDRAM_PADS", "split")
+    if pads not in ("split", "bidir") or (pads == "bidir" and not board_sdram(spec)):
+        raise ValueError(spec.NAME + " names an unknown SDRAM pad scheme")
+    return pads
+
+
 def has_window(spec):
     return getattr(spec, "WINDOW", False)
+
+
+def minimal_scanout(spec):
+    return bool(getattr(spec, "MINIMAL_SCANOUT", False))
 
 
 def selected_scanout(source):
@@ -118,7 +132,8 @@ def capture(spec, revision=None, *, native=False, model=None):
     def read(path):
         return (ROOT / path).read_bytes() if revision is None else subprocess.check_output(
             ["git", "show", revision + ":" + path], cwd=ROOT)
-    sources = selected_scanout(read(BOARD + "scanout/build.py")).capture(revision)
+    is_minimal = minimal_scanout(spec)
+    sources = selected_scanout(read(BOARD + "scanout/build.py")).capture(revision, minimal_scanout=is_minimal)
     paths = set(spec.SOURCES)
     if native:
         paths |= getattr(spec, "NATIVE_SOURCES", set())
@@ -130,8 +145,9 @@ def capture(spec, revision=None, *, native=False, model=None):
     paths |= {COMMON + "rtl/" + name for name in ("fes_audio_output.v", "fes_audio_i2s.v")}
     paths |= {COMMON + "generated/" + name for name in
               ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh")}
-    paths |= {BOARD + "scanout/" + name for name in
-              ("fes_de25_session_display.v", "fes_de25_scanout.v", "generated/fes_de25_scanout.vh")}
+    display_rtl = ("fes_de25_min_session_display.v", "fes_de25_min_scanout.v") if is_minimal else (
+        "fes_de25_session_display.v", "fes_de25_scanout.v")
+    paths |= {BOARD + "scanout/" + name for name in (*display_rtl, "generated/fes_de25_scanout.vh")}
     for path in sorted(paths):
         sources.setdefault(path, read(path))
     return sources
@@ -139,6 +155,7 @@ def capture(spec, revision=None, *, native=False, model=None):
 
 def component_files(spec, sources, *, native=False, model=None):
     """Every file of the Qsys component, and the record of each derivation."""
+    is_minimal = minimal_scanout(spec)
     display = module(sources, BOARD + "display/build.py", "machine_selected_display")
     if per_model_clocks(spec):
         files, derived = spec.component_files(sources, model)
@@ -153,7 +170,9 @@ def component_files(spec, sources, *, native=False, model=None):
         files["generated/" + name] = sources[COMMON + "generated/" + name]
     files["generated/fes_firmware_upload.vh"] = sources[BOARD + "shared-rtl/generated/fes_firmware_upload.vh"]
     files["generated/fes_de25_computer.vh"] = sources[BOARD + "zx81-hps/generated/fes_de25_computer.vh"]
-    for name in ("fes_de25_session_display.v", "fes_de25_scanout.v", "generated/fes_de25_scanout.vh"):
+    display_rtl = ("fes_de25_min_session_display.v", "fes_de25_min_scanout.v") if is_minimal else (
+        "fes_de25_session_display.v", "fes_de25_scanout.v")
+    for name in (*display_rtl, "generated/fes_de25_scanout.vh"):
         files[name] = sources[BOARD + "scanout/" + name]
     return files, derived, display
 
@@ -214,6 +233,9 @@ TOP_SDRAM_PORTS = """
 .fes_scanout_sdram_ras_n(DRAM_RAS_n), .fes_scanout_sdram_cas_n(DRAM_CAS_n),
 .fes_scanout_sdram_we_n(DRAM_WE_n), .fes_scanout_sdram_dq_i(DRAM_DQ),
 .fes_scanout_sdram_dq_o(fes_dram_dq_o), .fes_scanout_sdram_dq_oe(fes_dram_dq_oe),"""
+TOP_SDRAM_SPLIT_DQ = """.fes_scanout_sdram_we_n(DRAM_WE_n), .fes_scanout_sdram_dq_i(DRAM_DQ),
+.fes_scanout_sdram_dq_o(fes_dram_dq_o), .fes_scanout_sdram_dq_oe(fes_dram_dq_oe),"""
+TOP_SDRAM_BIDIR_DQ = """.fes_scanout_sdram_we_n(DRAM_WE_n), .fes_scanout_sdram_dq(DRAM_DQ),"""
 TOP_AFTER = TOP_WIRES + TOP_SDRAM_WIRES + TOP_PLL + TOP_SDRAM_PADS + TOP_SOC + TOP_SDRAM_PORTS
 
 
@@ -231,6 +253,12 @@ def top_after(spec, model=None):
         return TOP_AFTER
     top = (TOP_WIRES + (TOP_SDRAM_WIRES if sdram else "") + TOP_PLL + (TOP_SDRAM_PADS if sdram else "") +
            TOP_SOC + (TOP_SDRAM_PORTS if sdram else ""))
+    if sdram and sdram_pads(spec) == "bidir":
+        # The component drives DRAM_DQ through its own inout; only the masks
+        # keep a top-level wire.
+        top = replace_once(top, TOP_SDRAM_WIRES, "wire [1:0] fes_dram_dqm;\n")
+        top = replace_once(top, TOP_SDRAM_PADS, "assign {DRAM_UDQM, DRAM_LDQM} = fes_dram_dqm;\n")
+        top = replace_once(top, TOP_SDRAM_SPLIT_DQ, TOP_SDRAM_BIDIR_DQ)
     if own:
         top = replace_once(top, SHARED_PLL_COMMENT,
                            spec.model_clock(model)["pll_comment"] if per_model_clocks(spec) else spec.PLL_COMMENT)
@@ -369,12 +397,13 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     build_id = package_build_id or sha(json.dumps(
         {"sources": {name: sha(data) for name, data in sorted(sources.items())},
          "model": model, **({"external": external} if external else {})}, sort_keys=True).encode())[:32]
-    scanout.capture = lambda revision=None: sources.copy()
+    scanout.capture = lambda revision=None, *, minimal_scanout=False: sources.copy()
     observed = identity() if revision is None else {}
     selected_revision = revision or observed.get("base_revision", observed.get("fes_revision"))
+    is_minimal = minimal_scanout(spec)
     output, combined, hps, display = scanout.prepare(archive, output, selected_revision,
         hps_first=True, linux_dma=not native_hps, package_build_id=None if native_hps else build_id,
-        window=has_window(spec))
+        window=has_window(spec), minimal_scanout=is_minimal)
     if native_hps:
         # The projection uses the diagnostic scanout's retained vendor HPS,
         # JTAG and probe. Adopt the project-only identity produced by it.
@@ -393,12 +422,16 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     # The standalone reader component definition is unused; its implementation
     # remains selected by the machine component's fileset.
     (local / "fes_de25_scanout_hw.tcl").unlink()
+    if is_minimal:
+        (local / "fes_de25_min_scanout_hw.tcl").unlink()
     script_path = project / "integrate-mailbox.tcl"
     script = script_path.read_text()
+    instance_before = "add_instance fes_scanout fes_de25_min_scanout 1.0" if is_minimal else "add_instance fes_scanout fes_de25_scanout 1.0"
+    conn_before = "add_connection periph_clk.out_clk fes_scanout.clk_sys" if is_minimal else "add_connection fes_pixel_clk.out_clk fes_scanout.clk"
     for before, after in (
-        ("add_instance fes_scanout fes_de25_scanout 1.0", "add_instance fes_scanout " + spec.COMPONENT + " 1.0"),
-        ("add_connection fes_pixel_clk.out_clk fes_scanout.clk", "add_connection fes_pixel_clk.out_clk fes_scanout.clk\n"
-            "add_connection periph_clk.out_clk fes_scanout.clk_sys\n"
+        (instance_before, "add_instance fes_scanout " + spec.COMPONENT + " 1.0"),
+        (conn_before, conn_before + "\n" +
+            ("" if is_minimal else "add_connection periph_clk.out_clk fes_scanout.clk_sys\n") +
             "add_connection periph_rst_in.out_reset fes_scanout.system_reset\n"
             "add_connection pb_cpu_0.m0 fes_scanout.computer\n"
             f"set_connection_parameter_value pb_cpu_0.m0/fes_scanout.computer baseAddress {OFFSET:#x}\n"
@@ -630,6 +663,9 @@ def verify(spec, output, scanout, hps, display):
                     (("clk", 1), ("cke", 1), ("addr", 13), ("ba", 2), ("cs_n", 2), ("dqm", 2), ("ras_n", 1),
                      ("cas_n", 1), ("we_n", 1), ("dq_o", 16), ("dq_oe", 1))}
         expected["dq_i"] = ("Input", 16)
+        if sdram_pads(spec) == "bidir":
+            del expected["dq_o"], expected["dq_oe"], expected["dq_i"]
+            expected["dq"] = ("Bidir", 16)
         expected.update({role: ("Input", 1) for role, _ in clocks(spec, model)[3]})
         if sdram != expected:
             raise ValueError("generated machine SDRAM pin geometry differs")
@@ -638,9 +674,11 @@ def verify(spec, output, scanout, hps, display):
         if any(item.findtext("name") == "sdram" for item in definition.findall("boundary/interfaces/interface")):
             raise ValueError("generated machine has SDRAM pins it does not declare")
     connections = {(c.get("kind"), c.get("start"), c.get("end")): c for c in tree.findall("connection")}
+    is_minimal = minimal_scanout(spec)
+    pixel_clock_port = "subsys_periph_fes_scanout.pixel_clk" if is_minimal else "subsys_periph_fes_scanout.clk"
     for kind, start, end, value in (
         ("clock", "subsys_periph_periph_clk.out_clk", "subsys_periph_fes_scanout.clk_sys", 100000000),
-        ("clock", "subsys_periph_fes_pixel_clk.out_clk", "subsys_periph_fes_scanout.clk", 74250000),
+        ("clock", "subsys_periph_fes_pixel_clk.out_clk", pixel_clock_port, 74250000),
         ("clock", "subsys_periph_fes_machine_clk.out_clk", "subsys_periph_fes_scanout.machine_clk", clocks(spec, model)[0]),
         ("avalon", "subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_scanout.computer", OFFSET),
     ) + (window_routes(selected["window"]["control_offset"], clocks(spec, model)[0]) if has_window(spec) else ()):
@@ -648,10 +686,15 @@ def verify(spec, output, scanout, hps, display):
         parameter = "clockRateSysInfo" if kind == "clock" else "baseAddress"
         if connection is None or int(connection.findtext("parameter[@name='" + parameter + "']/value"), 0) != value:
             raise ValueError("generated machine route differs: " + end)
-    for start, end in (
+    reset_checks = (
+        ("subsys_periph_periph_rst_in.out_reset", "subsys_periph_fes_scanout.system_reset"),
+        ("subsys_periph_fes_scanout_system_reset.out_reset", "subsys_periph_fes_scanout.reset"),
+        ("subsys_periph_fes_scanout_pixel_reset.out_reset", "subsys_periph_fes_scanout.pixel_reset"),
+    ) if is_minimal else (
         ("subsys_periph_periph_rst_in.out_reset", "subsys_periph_fes_scanout.system_reset"),
         ("subsys_periph_fes_scanout_pixel_reset.out_reset", "subsys_periph_fes_scanout.reset"),
-    ):
+    )
+    for start, end in reset_checks:
         if ("reset", start, end) not in connections:
             raise ValueError("generated machine reset differs: " + end)
     if (display.pll_parameters((project / "fes_mailbox/machine_pll.ip").read_bytes()) !=
@@ -662,7 +705,8 @@ def verify(spec, output, scanout, hps, display):
             **({"window": window} if window is not None else {}),
             "computer_offset": OFFSET, "managed_fabric": scanout.verify_managed_fabric(directory, hps),
             "reset_timing": scanout.verify_generated_reset_timing(directory),
-            "shared_fifo_resets": shared_resets(spec, scanout, directory, model).verify(directory),
+            **({"minimal_scanout": True} if is_minimal else
+               {"shared_fifo_resets": shared_resets(spec, scanout, directory, model).verify(directory)}),
             "hdmi_inputs": scanout.verify_hdmi_inputs(project, inputs, hps),
             "scope": "whole-GHRD-IP-generation", "fit_and_timing": "not-run", "hardware_acceptance": "not-run"}
 
@@ -696,7 +740,8 @@ def generate(spec, output, scanout, combined, hps, display, tool, version):
                 spec.generate_ip(directory / "project", tool), indent=2, sort_keys=True) + "\n")
         combined.generate(output / "combined", hps, display, tool, version)
     scanout.repair_generated_reset_timing(directory)
-    shared_resets(spec, scanout, directory, inputs[RECORD]["model"]).apply(directory)
+    if not minimal_scanout(spec):
+        shared_resets(spec, scanout, directory, inputs[RECORD]["model"]).apply(directory)
     path = directory / "generation.json"
     generation = json.loads(path.read_text())
     generation[RECORD] = verify(spec, output, scanout, hps, display)

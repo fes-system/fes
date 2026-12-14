@@ -265,7 +265,7 @@ module pc386_fdc #(
     reg [63:0] gathered;
     reg [63:0] gathered_word;
     wire [63:0] buffer_word;
-    pc386_ram #(.WIDTH(64), .DEPTH(64)) buffer (
+    pc386_ram #(.WIDTH(64), .DEPTH(64), .MLAB(1)) buffer (
         .clk(clk), .write(buffer_write), .waddress(buffer_waddress), .wdata(buffer_wdata),
         .wbyteenable(1'b1), .read(1'b1), .raddress(buffer_raddress), .rdata(buffer_word)
     );
