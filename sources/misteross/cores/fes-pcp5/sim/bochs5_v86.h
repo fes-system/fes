@@ -56,7 +56,9 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
     const unsigned end_ip=task.size()-2;
     const std::vector<V86Event> expected=trapping ? std::vector<V86Event>{
         {EventKind::Exception,13,0,0x00},{EventKind::Exception,13,0,0x03},{EventKind::Exception,13,0,0x06},
-        {EventKind::Exception,13,0,0x09},{EventKind::Exception,13,0,0x0c},{EventKind::Exception,13,0,0x0f},
+        {EventKind::Exception,13,0,0x09},
+        {EventKind::SoftwareInterrupt,0x21,0,0x0c},{EventKind::Exception,13,0,0x0c}, // the refused INT, then its #GP
+        {EventKind::Exception,13,0,0x0f},
         {EventKind::Exception,13,0,0x12}
     } : std::vector<V86Event>{
         {EventKind::SoftwareInterrupt,0x21,0,0x18},{EventKind::Exception,13,0,0x2d},
@@ -90,6 +92,10 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
         // supervisor pages, and the page at 30000h arrives on demand.
         dword(0x9000,0xa007);
         for (unsigned page=0;page<256;++page) dword(0xa000+4*page,page==0x30 ? 0 : (page<<12)|(page<16 ? 3u : 7u));
+        // The oracle reads POPF's stack word before it refuses the instruction;
+        // Intel documents the IOPL check first, which is the RTL's order. The
+        // stack page starts accessed so the two orders leave the same tables.
+        if (trapping) dword(0xa000+4*0x51,(0x51u<<12)|0x27u);
         Bytes monitor={0xb8,0x10,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,    // data segments
                        0xbc,0,0x80,0,0,                                   // MOV ESP,8000h
                        0xb8,0x18,0,0,0,0x0f,0x00,0xd8,                    // LTR
@@ -111,7 +117,7 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
         bus.ram[0x44000]=0xcb;                                       // RETF
     };
     auto restart=[&] {
-        install();
+        install(); bus.acks=0; bus.ports.clear();
         ref.reset(); ref.set_a20(true); ref.set_intr(false); ref.set_iteration_hook({});
         auto start=ref.get_state(); start.gpr[REG_EDX]=0x543; ref.set_state(start);
         ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
@@ -139,6 +145,7 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
     Machine m(bus);
     m.limit=400000;
     Example inputs;
+    inputs.io=Example::Output;   // record the ISA cycles of the ports the bitmap admits
     std::vector<V86Event> seen;
     bool interrupted=false, raised=false;
     for (;;) {
@@ -173,14 +180,15 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
         if (external) ref.set_intr(false);
         const auto after=ref.get_state();
         if (fault || external) {
-            check(!step.retired && !m.cpu.retire_count && step.events.size()==1,"a V86 event retired an instruction");
-            const auto &event=step.events[0];
+            check(!step.retired && !m.cpu.retire_count && !step.events.empty(),"a V86 event retired an instruction");
             if (external) {
-                check(event.kind==EventKind::ExternalInterrupt && !interrupted,"V86 hardware interrupt differs from Pentium");
+                check(step.events.size()==1 && step.events[0].kind==EventKind::ExternalInterrupt && !interrupted,
+                      "V86 hardware interrupt differs from Pentium");
                 interrupted=true;
             } else {
-                check(event.kind==EventKind::Exception,"V86 fault differs from Pentium");
-                seen.push_back({event.kind,event.vector,event.error_code,before.eip});
+                // The oracle reports a refused INT n ahead of its #GP.
+                check(step.events.back().kind==EventKind::Exception,"V86 fault differs from Pentium");
+                for (const auto &event:step.events) seen.push_back({event.kind,event.vector,event.error_code,before.eip});
             }
         }
         try { m.state(after); }
@@ -204,6 +212,11 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
         if (finished(after)) break;
     }
     check(seen==expected && interrupted==!trapping,"the RTL's V86 events differ from the oracle's");
+    if (!(m.mem.ports==bus.ports && bus.ports.size()==1 && bus.ports[0].address==0x80 && bus.ports[0].write)) {
+        for (const auto &x:m.mem.ports) std::fprintf(stderr,"RTL port %04x size %u data %x write %d\n",x.address,x.size,x.data,x.write);
+        for (const auto &x:bus.ports) std::fprintf(stderr,"Pentium port %04x size %u data %x write %d\n",x.address,x.size,x.data,x.write);
+        throw std::runtime_error("the ports a V86 task reached differ from Pentium");
+    }
     m.memory_matches(__func__,bus.ram.data(),Example{});   // what the program left in memory, before and after a flush
 }
 
