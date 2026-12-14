@@ -1,0 +1,161 @@
+{
+ "common": {
+  "kit": "B (DE10-Nano)",
+  "date": "2026-12-14",
+  "baseline": "core-only: image good 145ad0daa84c804e2706ce1e952a3465febf71c8c8760eecacb9d79d60f0599a, software f4b41bc5419920438caefd9dbf29d0cc7d3ef3f737620869bb5a1ab08dd91158, launcher 5d4ee551f9aa36be, fat_idle 64f1f16d, boot_id 546dcb6f-1717-4fd4-be5a-77d6c51523ea; nothing installed, no image change, no reboot, no flash/JTAG/QSPI write",
+  "host": "private FogCast host, promoted host d99615ebeae4f1f87a96dde9aeab1f797deeb8f9, private state, targeting Kit B only",
+  "claimed": "2026-12-14 09:03:43 EET",
+  "released": "2026-12-14 10:00:17 EET",
+  "restore": "HIL_VERDICT PASS; baseline restored (same boot_id, no reboot); KIT B FREE at 10:00 EET",
+  "package": {
+   "core": "fes.pentagon",
+   "version": "0.5.0",
+   "package_id": "2d72fff661865ef635930b6b333c08082731b6df4c0eae462f82fe6bf5afc6a4",
+   "fcore_sha256": "77c66f8a964f7e6bf5a5880cda191b83df3dfb66fc056c075d03185ce4a9e819",
+   "rbf_sha256": "7be06030e0c2560d9019334f8a6a2623ba994ece451c476e50d7e122e19e4fbc",
+   "build_id": "c5235b3a9db5d0b74db2efdd0141f17d",
+   "built_from": "14c39545a8ec97c27f6e66232048b4136dc2b1ed"
+  },
+  "firmware_sha256": "3ef7872a0769ddf55a207b0178277fbb39d446169886c1c2f7a8b5d662b5f16f",
+  "media": {
+   "file": "lost_ru.trd",
+   "bytes": 655360,
+   "sha256": "cb579c828a9b381db3ce1a643be0fad07c0de7f4379c76116897ec951d151a68",
+   "source": "https://zxart.ee/releasefile/id:607079/lost_ru.trd"
+  },
+  "library_game_id": "fpga-lost-orbit-syndrome-2026-tr-dos-f0cf2a303f86",
+  "reference": "none: no Fuse build with a Pentagon model was available on Powerboat",
+  "capture": "Kit B 4KPRO (fes-4kpro-hil) 1920x1080; 20 s 60 fps windows stored as 480x270 grey; per-second HDMI audio RMS",
+  "evidence_dir": "~/bob-jobs/lost-orbit-20261214/runs/lo2-a1"
+ },
+ "load": {
+  "launch": "09:05:14-09:05:44 EET, 29.4 s",
+  "title_seen_by": "about 20 s after launch",
+  "gameplay_started": "09:10:38 EET",
+  "frames_sha256": {
+   "00-home": "87eb9daf007f014d58f3040f6ee7f6a3a4dcff34d835d1a9c717b2c36ad92e8f",
+   "01-after-launch": "ca8806740402adefb5c0cfb6664006dd38b0a37ddc816868930e53511930735e",
+   "02-t+10": "11096c8ded109fe46dc7e8ccce9eea5e3cf28446ae9d0e14c8e51204c31d7db9",
+   "04-t+35-title": "200328093529900f33b20ad57dcab1db249bb9b2306b3bd42d89df7960f9510d",
+   "07-intro-a": "08b8aa025385c6e12848131f81ccf366dd0d0ffde9c2e34655091d93af1faca2",
+   "11-enter-b": "87e630fb7eead8ee81c80dcf0ab087237d154aca889edcba7b0a56e8a806083e",
+   "12-controls": "10e4efd910406852a409a6e4c30dffd5c96e6a6eef4bed3d30db5524f2ce4957",
+   "26-menu": "6534c82d6bb9c544bab6ee5d9b451cb5d7c51a54fa2fb1c2e1bfa9fdb282ec16",
+   "28-game-start": "1ccc605a77ff70089d91ffc6490a445126220308ab3fcacb36132e66b1a695e4",
+   "31-after-right": "5c3450ad39f51b678a4c81c9d08d0e66063cda8d900f615a97ef8978a323aef8",
+   "33-jump": "22f30a71d4f0981e0f32aa5cb6eb7b929017f33c7fd2a5613508a34810b889f1"
+  },
+  "audio_rms_per_s": {
+   "load": {
+    "sha256": "9df7d71c2705fb75f90f1f0abbbf4a2c16450907fb4b3c08d40ebd9773eef7d3",
+    "s": 240,
+    "median": 467,
+    "p90": 1787,
+    "max": 2100,
+    "above_floor_s": 240
+   }
+  }
+ },
+ "lo-kbd-a": {
+  "case": "Lost Orbit, fes.pentagon",
+  "controls": "keyboard, redefined to O P Q A Space",
+  "play_window": "09:15:14-09:25:44 EET",
+  "loop_seconds": 630,
+  "presses": 1204,
+  "grabs": 42,
+  "grab_every_s": 15,
+  "cadence_capture": {
+   "sha256": "87c925cf191187f5589a7699bb3ef2cbb7d43b9f74e57db7cb7a19256371c028",
+   "frames": 1200,
+   "fps": 60.0,
+   "updates_per_s": 54.6,
+   "longest_static_run_frames": 12,
+   "black_frames": 0
+  },
+  "audio_rms_per_s": {
+   "play": {
+    "sha256": "7665fa8411ff7716f549d1ab859a614a9cd59c79eb688292049a4c4e0885865a",
+    "s": 739,
+    "median": 1765,
+    "p90": 1964,
+    "max": 2155,
+    "above_floor_s": 739
+   }
+  },
+  "result": "not counted",
+  "notes": "gameplay in the early grabs; blind presses later reached the menu and opened the key-definition screen, which redefined the keys; under 10 min stayed in gameplay"
+ },
+ "lo-kbd-b": {
+  "case": "Lost Orbit, fes.pentagon",
+  "controls": "keyboard, redefined to O P Q A Space M N; '1' pressed after each step to restart from the menu",
+  "play_window": "09:28:09-09:39:09 EET",
+  "loop_seconds": 660,
+  "presses": 1646,
+  "grabs": 44,
+  "distinct_grabs": 44,
+  "grab_every_s": 15,
+  "audio_rms_per_s": {
+   "play": {
+    "sha256": "adc6406a2d0ae2f3b8b7ee115021cf6a85195923f50ddccef9ea3ec018c5b6b8",
+    "s": 659,
+    "median": 1784,
+    "p90": 1967,
+    "max": 2136,
+    "above_floor_s": 659
+   }
+  },
+  "result": "pass",
+  "notes": "every 15 s grab shows gameplay: ship room, cave rooms, enemies, respawns at the ship; fuel-cell counter 00/30 in retained grabs"
+ },
+ "lo-kemp": {
+  "case": "Lost Orbit, fes.pentagon",
+  "controls": "Kempston, controller 0; menu shows KEMPSTON on; '1' pressed after each step",
+  "play_window": "09:47:05-09:57:25 EET",
+  "loop_seconds": 620,
+  "presses": 1470,
+  "grabs": 42,
+  "distinct_grabs": 42,
+  "grab_every_s": 15,
+  "cadence_capture": {
+   "sha256": "1f7f6f53602330468afd2d062fe4a95febf75e5827181fd61dbf5ea9194b5913",
+   "frames": 1200,
+   "fps": 60.0,
+   "updates_per_s": 56.1,
+   "longest_static_run_frames": 4,
+   "black_frames": 0,
+   "window": "09:58:24-09:58:48 EET"
+  },
+  "audio_rms_per_s": {
+   "play": {
+    "sha256": "c4adce48b50ec7d05d5c678d4969d60c8a7a3f7fcb307a9ef21800525f48275f",
+    "s": 620,
+    "median": 1774,
+    "p90": 1960,
+    "max": 2160,
+    "above_floor_s": 620
+   }
+  },
+  "result": "pass",
+  "notes": "probe: right walks, up jumps, fire shoots; every 15 s grab shows gameplay in the ship room and cave rooms"
+ },
+ "stop_relaunch": {
+  "first_stop": "09:40:03 EET, kit menu",
+  "first_relaunch": "09:40:37 EET, session active, disk unit ready; audio played load and title music; capture black for about 3 min; Space, Enter, 1 no change",
+  "second_stop": "09:43:55 EET, kit menu, picture normal",
+  "second_relaunch": "09:44:30 EET, cold boot: TR-DOS 5.03, Lost Orbit title, press any key, menu",
+  "cold_boot_video": {
+   "sha256": "273201663d86e2391bf48416a0bb39a9bbf224d81338c9fa4f5c77decfa9efa3",
+   "frames": 1125,
+   "fps": 15.0,
+   "black_frames": 61
+  },
+  "frames_sha256": {
+   "50-after-stop": "585803da1138c07c9571033fb8dad53d39bd8145138c74f6ec7e6fb8ee3c4ce9",
+   "62-stop2": "585803da1138c07c9571033fb8dad53d39bd8145138c74f6ec7e6fb8ee3c4ce9",
+   "63-cold2-end-title": "ad661a958bad300c2f9d922d76a25323187949f33de76ff527b96fbe17449135",
+   "65-cold-menu": "b6b97a129747b6d4d94196a221ad6767cc5098fb6ab42221550c295337162533",
+   "69-final-stop": "852f452f9e9fc1d7f252e51a8609a0e9c24446816b3fec8f46190724230c4575"
+  },
+  "final_stop": "09:59:01 EET"
+ }
+}
