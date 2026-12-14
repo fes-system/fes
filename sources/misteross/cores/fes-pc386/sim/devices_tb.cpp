@@ -1428,6 +1428,77 @@ void disk_and_record(Bench &b) {
           hex(b.in(0x1f6)) + " " + hex(b.in(0x1f4)) + " " + hex(b.in(0x1f3)) + " " + hex(b.in(0x1f2)));
 }
 
+void gameport(Bench &b) {
+    b.top.controller_buttons = 0;
+    b.run(4);
+    check("Gameport idle reads F0h across 200h-207h",
+          b.in(0x200) == 0xf0 && b.in(0x201) == 0xf0 && b.in(0x207) == 0xf0,
+          hex(b.in(0x201)));
+
+    // Port 0 A/B/Select/Start -> active-low buttons 1-4; Port 1 A/B -> buttons 3-4.
+    b.top.controller_buttons = 0x0010;  // P0 A
+    b.run(2);
+    check("Gameport button 1 active low", b.in(0x201) == 0xe0, hex(b.in(0x201)));
+    b.top.controller_buttons = 0x0020;  // P0 B
+    b.run(2);
+    check("Gameport button 2 active low", b.in(0x201) == 0xd0, hex(b.in(0x201)));
+    b.top.controller_buttons = 0x0040;  // P0 Select -> B3
+    b.run(2);
+    check("Gameport button 3 (P0 Select) active low", b.in(0x201) == 0xb0, hex(b.in(0x201)));
+    b.top.controller_buttons = 0x1000;  // P1 A -> B3
+    b.run(2);
+    check("Gameport button 3 (P1 A) active low", b.in(0x201) == 0xb0, hex(b.in(0x201)));
+    b.top.controller_buttons = 0x2080;  // P0 Start | P1 B -> B4
+    b.run(2);
+    check("Gameport button 4 active low", b.in(0x201) == 0x70, hex(b.in(0x201)));
+    b.top.controller_buttons = 0;
+    b.run(2);
+    check("Gameport button release restores F0h", b.in(0x201) == 0xf0, hex(b.in(0x201)));
+
+    // Measure axis timer durations at 100 MHz (1 us = 100 clocks):
+    // Neutral -> 560 us on all 4 axes.
+    b.out(0x201, 0xff);
+    check("Gameport trigger sets all four axis bits", (b.in(0x201) & 0x0f) == 0x0f, hex(b.in(0x201)));
+    b.run(55000);
+    check("Gameport center still active at 551 us", (b.in(0x201) & 0x0f) == 0x0f, hex(b.in(0x201)));
+    b.run(2000);
+    check("Gameport center clears by 572 us", (b.in(0x201) & 0x0f) == 0x00, hex(b.in(0x201)));
+
+    // P0 Left/Up -> X1/Y1 MIN (32 us); P1 Right/Down -> X2/Y2 MAX (1100 us).
+    // P0 Left+Right+Up+Down opposing neutral stays tested separately below.
+    b.top.controller_buttons = uint16_t((1u << 2) | (1u << 0) | (1u << 11) | (1u << 9));
+    b.run(2);
+    b.out(0x201, 0x00);
+    b.run(2400);
+    uint8_t early = b.in(0x201) & 0x0f;
+    b.run(1200);
+    uint8_t mid = b.in(0x201) & 0x0f;
+    b.run(106000);
+    uint8_t late_on = b.in(0x201) & 0x0f;
+    b.run(2000);
+    uint8_t late_off = b.in(0x201) & 0x0f;
+    check("Gameport MIN (32 us) and MAX (1100 us) axis timing",
+          early == 0x0f && mid == 0x0c && late_on == 0x0c && late_off == 0x00,
+          hex(early) + " " + hex(mid) + " " + hex(late_on) + " " + hex(late_off));
+
+    // Opposing directions cancel to CENTER (560 us) and mid-pulse write is non-retriggerable.
+    b.top.controller_buttons = uint16_t((1u << 2) | (1u << 3) | (1u << 0));  // X1 opposing (560 us), Y1 Up (32 us)
+    b.run(2);
+    b.out(0x201, 0x00);
+    b.run(4000);  // ~40 us: X1 still active (~520 us left), Y1 finished (0)
+    b.out(0x201, 0x00);  // retriggers Y1 (32 us) only, must not extend X1
+    uint8_t retriggered = b.in(0x201) & 0x03;
+    b.run(49000);  // ~530 us total since first trigger: Y1 long done, X1 still active
+    uint8_t x1_pre = b.in(0x201) & 0x03;
+    b.run(4000);   // ~570 us total since first trigger: X1 must now be clear
+    uint8_t x1_post = b.in(0x201) & 0x03;
+    check("Gameport opposing-dir center and non-retriggerable NE558 one-shot",
+          retriggered == 0x03 && x1_pre == 0x01 && x1_post == 0x00,
+          hex(retriggered) + " " + hex(x1_pre) + " " + hex(x1_post));
+
+    b.top.controller_buttons = 0;
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -1443,6 +1514,7 @@ int main(int argc, char **argv) {
         ata(b);
         pit(b);
         disk_and_record(b);
+        gameport(b);
     }
     std::printf("%s %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;

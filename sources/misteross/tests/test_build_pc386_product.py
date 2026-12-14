@@ -227,7 +227,7 @@ class ResourcesTest(unittest.TestCase):
 class ManifestTest(unittest.TestCase):
     # The mailbox enables pc386_system sets, by the interface each one serves.
     MAILBOX_INTERFACES = {
-        "KEYBOARD_EVENTS": "fes.keyboard.events", "MOUSE": "fes.mouse.relative", "AUDIO": "fes.audio.pcm-s16-stereo-48k",
+        "KEYBOARD_EVENTS": "fes.keyboard.events", "PORTS": "fes.gamepad.ports", "MOUSE": "fes.mouse.relative", "AUDIO": "fes.audio.pcm-s16-stereo-48k",
         "SESSION_DISPLAY": "fes.video.session-display", "ATA_DISK": "fes.media.ata-disk",
         "PERSISTENCE": "fes.persistence.words", "PC386_MACHINE": "fes.pc386.machine",
         "WALL_CLOCK": "fes.rtc.wall-clock", "PC_FLOPPY": "fes.media.pc-floppy",
