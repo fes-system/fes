@@ -87,6 +87,9 @@ public:
 	// *pending says whether another is needed.
 	virtual Error ServiceKeyboard(std::uint64_t, bool* pending)
 	{ *pending = false; return {}; }
+	// One step of the core's console, for a driver that has one: the lines
+	// the core has finished since the last step.
+	virtual Error ServiceConsole(std::uint64_t, std::vector<ConsoleLine>*) { return {}; }
 	virtual Error LoadMedia(const std::vector<std::uint8_t>&, std::uint64_t)
 	{ return {ErrorCode::unsupported_interface, "computer media unavailable", "request"}; }
 	virtual Error LoadCartridge(const std::vector<std::uint8_t>&, std::vector<std::uint8_t>*, std::uint64_t)

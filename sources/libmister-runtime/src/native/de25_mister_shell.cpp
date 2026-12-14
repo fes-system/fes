@@ -10,6 +10,10 @@ constexpr std::uint32_t kOwned = FesMisterShellGpStrobeMask | FesMisterShellGpFi
 	FesMisterShellGpOsdSelectMask | FesMisterShellGpUserSelectMask | FesMisterShellGpDataMask;
 // The longest configuration string the driver reads, in bytes.
 constexpr std::size_t kConfigBytes = 4096;
+// A core.uart event carries at most this many bytes of one line.
+constexpr std::size_t kUartLineBytes = 160;
+// The shell's UART FIFO holds 256 bytes; one service step drains it.
+constexpr std::size_t kUartStepBytes = 256;
 
 Error Deadline() { return {ErrorCode::io_failed, "deadline exceeded", "transport"}; }
 Error Unidentified() { return {ErrorCode::core_mismatch, "MiSTer shell core is not identified", "identity"}; }
@@ -17,7 +21,7 @@ Error Unidentified() { return {ErrorCode::core_mismatch, "MiSTer shell core is n
 
 Error De25MisterShellMmio::Read32(std::uint32_t offset, std::uint32_t* value)
 {
-	if (!value || (offset & 3u) || offset > FesMisterShellPictureOffset)
+	if (!value || (offset & 3u) || offset > FesMisterShellUartOffset)
 		return {ErrorCode::io_failed, "outside MiSTer shell registers", "transport"};
 	__sync_synchronize();
 	Error error = physical_.Read32(De25MisterShellCpuBase + offset, value);
@@ -122,6 +126,7 @@ Error De25MisterShellSpi::Identify(std::uint16_t declared_minor, std::uint64_t d
 	if (id != FesMisterShellIdentity || (version >> 16) != FesMisterShellABIMajor ||
 		(version & 0xffffu) < declared_minor)
 		return {ErrorCode::core_mismatch, "FPGA image is not the fes.mister-shell its package declares", "identity"};
+	minor_ = static_cast<std::uint16_t>(version & 0xffffu);
 	// A fresh image starts with nothing in flight and no recorded fault.
 	error = mmio_.Read32(FesMisterShellFaultOffset, &fault);
 	if (error.ok() && fault) error = mmio_.Write32(FesMisterShellFaultOffset, fault);
@@ -225,6 +230,23 @@ Error De25MisterShellSpi::WaitVideoReady(std::uint64_t deadline)
 	}
 }
 
+Error De25MisterShellSpi::ReadUart(std::size_t max_bytes, std::string* bytes, bool* overflow)
+{
+	*overflow = false;
+	if (minor_ < 2) return {};
+	for (std::size_t count = 0; count < max_bytes; ++count) {
+		std::uint32_t word = 0;
+		Error error = mmio_.Read32(FesMisterShellUartOffset, &word);
+		if (!error.ok()) return error;
+		if (word & ~(FesMisterShellUartValid | FesMisterShellUartOverflow | FesMisterShellUartDataMask))
+			return {ErrorCode::io_failed, "MiSTer shell UART word has unknown bits", "transport"};
+		if (!(word & FesMisterShellUartValid)) break;
+		*overflow = *overflow || (word & FesMisterShellUartOverflow);
+		bytes->push_back(static_cast<char>(word & FesMisterShellUartDataMask));
+	}
+	return {};
+}
+
 std::string MisterConfigString(const std::vector<std::uint16_t>& words)
 {
 	std::string config;
@@ -246,6 +268,7 @@ void De25MisterShellCoreDriver::BeginSession()
 	std::lock_guard<std::mutex> lock(mutex_);
 	shell_seen_ = identified_ = false;
 	config_.clear();
+	uart_line_.clear();
 	if (display_) display_->BeginSession();
 }
 
@@ -304,6 +327,34 @@ CoreDriverResult De25MisterShellCoreDriver::SetButtons(const CoreDriverContext&,
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!identified_) return {Unidentified(), false, {}};
 	return {shell_.Exchange(kUserIoTarget, {0x02, map}, nullptr, deadline), true, {}};
+}
+
+void De25MisterShellCoreDriver::EndUartLine(bool overflow, std::vector<ConsoleLine>* lines)
+{
+	ConsoleLine line;
+	for (const char byte : uart_line_)
+		line.text.push_back(byte >= 0x20 && byte < 0x7f ? byte : '?');
+	line.overflow = overflow;
+	lines->push_back(std::move(line));
+	uart_line_.clear();
+}
+
+Error De25MisterShellCoreDriver::ServiceConsole(std::uint64_t, std::vector<ConsoleLine>* lines)
+{
+	std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+	if (!lock.owns_lock() || !identified_) return {};
+	std::string bytes;
+	bool overflow = false;
+	Error error = shell_.ReadUart(kUartStepBytes, &bytes, &overflow);
+	// The shell dropped bytes before these: what came before them ends here.
+	if (overflow) EndUartLine(true, lines);
+	for (const char byte : bytes) {
+		if (byte == '\r') continue;
+		if (byte == '\n') { EndUartLine(false, lines); continue; }
+		uart_line_.push_back(byte);
+		if (uart_line_.size() == kUartLineBytes) EndUartLine(false, lines);
+	}
+	return error;
 }
 
 CoreDriverResult De25MisterShellCoreDriver::Start(const CoreDriverContext&, std::uint64_t deadline)

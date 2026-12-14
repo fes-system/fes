@@ -44,12 +44,17 @@ public:
 	Error Identify(std::uint16_t declared_minor, std::uint64_t absolute_deadline_ms);
 	Error SetRun(bool run, std::uint64_t absolute_deadline_ms);
 	Error WaitVideoReady(std::uint64_t absolute_deadline_ms);
+	// The core's UART_TXD bytes the shell has received (1.2), oldest first:
+	// at most max_bytes, and whether the shell dropped any before them. An
+	// image older than 1.2 has no UART register and yields none.
+	Error ReadUart(std::size_t max_bytes, std::string* bytes, bool* overflow);
 private:
 	Error WriteGpo(std::uint32_t, std::uint64_t deadline);
 	Error Expired(std::uint64_t deadline) const;
 	Mmio& mmio_;
 	Clock& clock_;
 	std::uint32_t gpo_ = 0;
+	std::uint16_t minor_ = 0;
 };
 
 // The session display's command channel: the shell's DISPLAY and REPLY
@@ -94,15 +99,20 @@ public:
 	CoreDriverResult NeutralizeButtons(const CoreDriverContext&, std::uint64_t) override;
 	CoreDriverResult SetButtons(const CoreDriverContext&, std::uint16_t, std::uint64_t) override;
 	CoreDriverResult Start(const CoreDriverContext&, std::uint64_t) override;
+	// The lines the core has finished on UART_TXD since the last step. A
+	// step that finds the driver in another call takes nothing.
+	Error ServiceConsole(std::uint64_t, std::vector<ConsoleLine>* lines) override;
 	const std::string& config() const { return config_; }
 private:
 	Error Status(bool reset, std::uint64_t deadline);
+	void EndUartLine(bool overflow, std::vector<ConsoleLine>* lines);
 	De25MisterShellSpi& shell_;
 	De25MisterShellDisplay* display_;
 	std::mutex mutex_;
 	bool shell_seen_ = false;
 	bool identified_ = false;
 	std::string config_;
+	std::string uart_line_;
 };
 
 } } // namespace mister::native
