@@ -237,12 +237,13 @@ if {[get_collection_size $sdram_reference] == 1} {
     set_input_delay -clock DRAM_CLK -min 2.100 $sdram_data
 }
 
-# Fractional-clock wrapper CDC paths (present only when fes_mister_core_pll
-# selects cascade or hvio-cdiv mode; guarded with -nowarn so single mode stays quiet).
+# Fractional-clock and dynamic-reconfig wrapper CDC paths (guarded with -nowarn
+# so single-IOPLL mode stays quiet).
 foreach {src dst} {
     u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll1_lock_sync\[0\]|d}
     u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll2_lock_sync\[0\]|d}
     u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_avl|lock_sync\[0\]|d}
+    u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_reconfig|lock_sync\[0\]|d}
 } {
     set launch [get_registers -nowarn "${base}|emu|*|${src}"]
     set first_d [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|${dst}"]

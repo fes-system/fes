@@ -44,6 +44,11 @@ struct SimEnv {
         top->cdiv_enable = 0;
         top->cdiv_mod_num = 84;
         top->cdiv_mod_den = 10625;
+        top->reconf_reset = 1;
+        top->reconf_read = 0;
+        top->reconf_write = 0;
+        top->reconf_address = 0;
+        top->reconf_writedata = 0;
         top->eval();
     }
 
@@ -236,6 +241,113 @@ int main(int argc, char **argv) {
             "CDIV expected 168 total transitions (84 up + 84 down including disable restore)");
     require(cdiv_sim.top->cdiv_shadow == 0x94C00C2Au, "CDIV must restore C3=83 shadow on disable");
 
-    std::cout << "PASS: clock_unit_top (cascade, HVIO AVL DPS, C-div mod, native DPS, freq meter)\n";
+    // 9. Test fes_pll_reconfig_hvio (C-only waitrequest, N/M/C polling + recal, K-profile LUT, unmapped K)
+    SimEnv rsim;
+    auto mgmt_write = [&](uint8_t addr, uint32_t data, int max_wait = 1000) {
+        rsim.top->reconf_address = addr;
+        rsim.top->reconf_writedata = data;
+        rsim.top->reconf_write = 1;
+        rsim.top->eval();
+        int waited = 0;
+        while (rsim.top->reconf_waitrequest && waited < max_wait) {
+            rsim.step_ref_cycle();
+            ++waited;
+            require(rsim.top->reconf_protocol_error == 0, "HVIO protocol error while waiting on mgmt_waitrequest");
+        }
+        require(!rsim.top->reconf_waitrequest, "mgmt_waitrequest timed out");
+        rsim.step_ref_cycle();
+        rsim.top->reconf_write = 0;
+        rsim.top->eval();
+    };
+    auto mgmt_read = [&](uint8_t addr) -> uint32_t {
+        rsim.top->reconf_address = addr;
+        rsim.top->reconf_read = 1;
+        rsim.top->eval();
+        uint32_t val = rsim.top->reconf_readdata;
+        rsim.step_ref_cycle();
+        rsim.top->reconf_read = 0;
+        rsim.top->eval();
+        return val;
+    };
+
+    rsim.top->rst_n = 1;
+    rsim.top->reconf_reset = 0;
+    rsim.top->pll1_locked = 1;
+    for (int i = 0; i < 120 && !rsim.top->reconf_init_done; ++i) rsim.step_ref_cycle();
+    require(rsim.top->reconf_init_done == 1, "reconfig bridge init must complete after lock");
+    require(rsim.top->reconf_protocol_error == 0, "reconfig bridge init triggered protocol error");
+    require(rsim.top->reconf_c0_reg == 0x94C00C2Au, "initial C0 shadow mismatch");
+
+    // 9a. Glitch-free C0-only update in waitrequest mode (mode=0)
+    mgmt_write(0x00, 0);
+    // C0 = 15 -> odd=1, bypass=0, high=8, low=7 -> {1,0,8,7} = 0x20807
+    mgmt_write(0x05, (0u << 18) | (1u << 17) | (0u << 16) | (8u << 8) | 7u);
+    mgmt_write(0x02, 0);
+    require(rsim.top->reconf_protocol_error == 0, "C-only update triggered protocol error");
+    require(rsim.top->reconf_reset_count == 0 && rsim.top->reconf_recal_count == 0,
+            "C-only update must skip reset and recalibration");
+    require(rsim.top->reconf_c0_reg == 0x83C00C08u,
+            "C0 update must set odd/low/high and preserve reserved [22:8]");
+
+    // 9b. Full N+M+C update in polling mode (mode=1) with recalibration & status=0->1
+    mgmt_write(0x00, 1);
+    // N = 3 -> odd=1, bypass=0, high=2, low=1; M = 40 -> odd=0, bypass=0, high=20, low=20
+    mgmt_write(0x03, (1u << 17) | (2u << 8) | 1u);
+    mgmt_write(0x04, (20u << 8) | 20u);
+    mgmt_write(0x05, (1u << 18) | (10u << 8) | 10u); // C1=20
+    mgmt_write(0x02, 0);
+    require(mgmt_read(0x01) == 0, "Polling mode status must read 0 while recalibrating");
+    bool done_poll = false;
+    for (int i = 0; i < 600; ++i) {
+        rsim.step_ref_cycle();
+        require(rsim.top->reconf_protocol_error == 0, "Polling reconfig triggered protocol error");
+        if (mgmt_read(0x01) == 1) {
+            done_poll = true;
+            break;
+        }
+    }
+    require(done_poll, "Polling mode status did not return to 1");
+    require(rsim.top->reconf_reset_count == 1 && rsim.top->reconf_recal_count == 1,
+            "N+M reconfig must assert 1 reset and 1 recalibration");
+    require(rsim.top->reconf_sim_locked == 1 && rsim.top->reconf_lock_timeout == 0,
+            "PLL must relock cleanly after recalibration");
+    require((rsim.top->reconf_recal_en_reg & 0x4000u) == 0x4000u, "0x48[14] permit_cal must be set");
+    require((rsim.top->reconf_cal_stat_reg & 0x00200080u) == 0u, "0x58[21,7] status must be cleared");
+    require(rsim.top->reconf_n_reg == 0xA55A0202u, "N register update/shadow preserve mismatch");
+    require(rsim.top->reconf_m_reg == 0x0280ABCDu, "M register update/shadow preserve mismatch");
+    require(rsim.top->reconf_c1_reg == 0x05400C0Au, "C1 register update/shadow preserve mismatch");
+
+    // 9c. K-profile LUT switch (Profile 0 -> Profile 1) in waitrequest mode
+    mgmt_write(0x00, 0);
+    mgmt_write(0x07, 2537933971u);
+    mgmt_write(0x02, 0);
+    require(rsim.top->reconf_unmapped_k == 0 && rsim.top->reconf_active_profile == 0,
+            "Profile 0 (NTSC K) should match index 0");
+    require(rsim.top->reconf_cdiv_enable == 1 && rsim.top->reconf_cdiv_num == 12 && rsim.top->reconf_cdiv_den == 100,
+            "Profile 0 cdiv metadata mismatch");
+    require(rsim.top->reconf_reset_count == 2 && rsim.top->reconf_recal_count == 2,
+            "Returning N/M from (3,40) back to (2,21) must recalibrate");
+    require(rsim.top->reconf_n_reg == 0xA5580201u && rsim.top->reconf_m_reg == 0x0150ABCDu,
+            "Profile 0 failed to restore N=2, M=21");
+    require(rsim.top->reconf_c2_reg == 0x0A400C14u, "Profile 0 C2=40 mismatch");
+
+    mgmt_write(0x07, 2201376898u);
+    mgmt_write(0x02, 0);
+    require(rsim.top->reconf_unmapped_k == 0 && rsim.top->reconf_active_profile == 1,
+            "Profile 1 (PAL K) should match index 1");
+    require(rsim.top->reconf_cdiv_enable == 0 && rsim.top->reconf_reset_count == 3,
+            "Profile 1 should disable cdiv and recalibrate N/M");
+    require(rsim.top->reconf_c0_reg == 0x84400C09u && rsim.top->reconf_c2_reg == 0x11400C22u,
+            "Profile 1 C0=17 / C2=68 mismatch");
+
+    // 9d. Negative control: unmapped K fails cleanly without protocol error or modifying PLL
+    const uint32_t saved_m = rsim.top->reconf_m_reg;
+    mgmt_write(0x07, 0xDEADBEEFu);
+    mgmt_write(0x02, 0);
+    require(rsim.top->reconf_unmapped_k == 1, "Unmapped K should flag unmapped_k");
+    require(rsim.top->reconf_m_reg == saved_m && rsim.top->reconf_protocol_error == 0,
+            "Unmapped K must not alter PLL or cause protocol error");
+
+    std::cout << "PASS: clock_unit_top (cascade, HVIO AVL DPS, C-div mod, reconfig bridge, native DPS, freq meter)\n";
     return 0;
 }

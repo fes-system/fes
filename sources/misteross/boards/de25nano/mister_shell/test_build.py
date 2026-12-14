@@ -313,6 +313,96 @@ class PortSpecTest(unittest.TestCase):
         self.assertIn("add_fileset_file port/sys/altddio_out.v VERILOG", tcl)
         self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 9)
 
+    def test_nes_shaped_reconfig_port_auto_selects_hvio_reconfig_and_stages_cfg(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            (root / "Core.sv").write_text(
+                "module emu;\n" + TIE_OFFS +
+                "wire [63:0] reconfig_to_pll, reconfig_from_pll;\n"
+                "pll pll (\n\t.refclk(CLK_50M),\n\t.reconfig_to_pll(reconfig_to_pll),\n"
+                "\t.reconfig_from_pll(reconfig_from_pll)\n);\n"
+                "pll_cfg #(.ENABLE_WAITREQUEST(1)) pll_cfg (\n\t.mgmt_clk(CLK_50M)\n);\nendmodule\n"
+            )
+            (root / "rtl/pll.v").write_text(
+                "module pll (\n\tinput wire refclk,\n\tinput wire rst,\n"
+                "\toutput wire outclk_0,\n\toutput wire outclk_1,\n\toutput wire outclk_2,\n"
+                "\toutput wire locked,\n"
+                "\tinput wire [63:0] reconfig_to_pll,\n\toutput wire [63:0] reconfig_from_pll\n);\nendmodule\n"
+            )
+            (root / "rtl/pll/pll_0002.v").write_text(
+                'altera_pll #(.fractional_vco_multiplier("true"), .k_fractional_division(2537933971), '
+                '.reference_clock_frequency("50.0 MHz"), .number_of_clocks(3), '
+                '.output_clock_frequency0("85.909088 MHz"), .phase_shift0("0 ps"), .duty_cycle0(50), '
+                '.output_clock_frequency1("42.954544 MHz"), .phase_shift1("0 ps"), .duty_cycle1(50), '
+                '.output_clock_frequency2("21.477272 MHz"), .phase_shift2("0 ps"), .duty_cycle2(50)) '
+                'altera_pll_i ();\n'
+            )
+            (root / "rtl/pll_cfg.v").write_text("module pll_cfg; endmodule\n")
+            (root / "rtl/pll_cfg").mkdir(parents=True, exist_ok=True)
+            (root / "rtl/pll_cfg/pll_cfg_0002.v").write_text("altera_pll_reconfig u(); \n")
+            self.assertEqual(build.check_port(root), [])
+            spec = build.port_spec(
+                root,
+                "mister.nes",
+                reconfig_profiles=[
+                    {"k": 2537933971, "targets_hz": [85909088.0, 42954544.0, 21477272.0]},
+                    {"k": 2201376898, "targets_hz": [53203424.0, 26601712.0, 13300856.0]},
+                ],
+            )
+        self.assertEqual(spec.pll_mode, "hvio-reconfig")
+        self.assertTrue(spec.pll.has_reconfig)
+        self.assertEqual(spec.pll.fractional_k, 2537933971)
+        self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_hvio.ip",))
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_en_hvio_reconf"], "true")
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_number_of_clocks"], "3")
+        self.assertIn(b"fes_mister_core_pll_cfg #(.ENABLE_WAITREQUEST(1)) pll_cfg (", spec.port_files["Core.sv"][1])
+        self.assertNotIn("rtl/pll_cfg.v", spec.port_files)
+        self.assertIn("port-pll/rtl/pll_cfg.v", spec.EXTERNAL_SHA256)
+        files, derived = build.component_files(spec, shell_sources())
+        tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
+        self.assertIn("port/sys/fes_pll_reconfig_hvio.v", files)
+        self.assertIn("port/sys/fes_mister_core_pll.v", files)
+        self.assertIn("port/sys/fes_mister_core_pll_cfg.v", files)
+        self.assertEqual(tcl.count("add_fileset_file port/sys/fes_mister_core_pll_cfg.v VERILOG"), 1)
+        pll_v = files["port/sys/fes_mister_core_pll.v"].decode()
+        cfg_v = files["port/sys/fes_mister_core_pll_cfg.v"].decode()
+        self.assertIn(".core_avl_address(reconfig_to_pll[11:3])", pll_v)
+        self.assertIn("assign reconfig_from_pll = {55'd0, locked, avl_rdata};", pll_v)
+        self.assertIn(".NUM_PROFILES(2)", cfg_v)
+        self.assertIn("32'd2537933971", cfg_v)
+        self.assertIn("32'd2201376898", cfg_v)
+        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 12)
+
+    def test_refuses_mismatched_reconfig_ports_and_pll_cfg(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            # Stray pll_cfg without reconfig_* on module pll
+            (root / "Core.sv").write_text(
+                "module emu;\n" + TIE_OFFS +
+                "pll pll (.refclk(CLK_50M));\npll_cfg u_cfg (.mgmt_clk(CLK_50M));\nendmodule\n"
+            )
+            problems = build.check_port(root)
+            self.assertTrue(any("without reconfig_to_pll/reconfig_from_pll" in p for p in problems), problems)
+
+            # reconfig_to_pll/from_pll without pll_cfg instance
+            (root / "Core.sv").write_text("module emu;\n" + TIE_OFFS + "pll pll (.refclk(CLK_50M));\nendmodule\n")
+            (root / "rtl/pll.v").write_text(
+                "module pll (input wire refclk, input wire rst, output wire outclk_0, "
+                "output wire outclk_1, output wire locked, "
+                "input wire [63:0] reconfig_to_pll, output wire [63:0] reconfig_from_pll);\nendmodule\n"
+            )
+            problems = build.check_port(root)
+            self.assertTrue(any("needs one pll_cfg instance" in p for p in problems), problems)
+
+            # One-sided reconfig_to_pll without reconfig_from_pll
+            (root / "rtl/pll.v").write_text(
+                "module pll (input wire refclk, input wire rst, output wire outclk_0, "
+                "output wire outclk_1, output wire locked, "
+                "input wire [63:0] reconfig_to_pll);\nendmodule\n"
+            )
+            problems = build.check_port(root)
+            self.assertTrue(any("requires both reconfig_to_pll and reconfig_from_pll" in p for p in problems), problems)
+
 
 if __name__ == "__main__":
     unittest.main()
