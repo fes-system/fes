@@ -175,14 +175,23 @@ MVC2_POLYGON_READ_SOURCES = {
 }
 # Only the lean diagnostic wires the MVC trace and polygon compatibility
 # path in this generator. Older fitted source bindings remain separate.
-MVC2_SCOPED_WRAPPER_SOURCES = {
+MVC2_LOADER_SCOPE_SOURCES = {
     **MVC2_POLYGON_READ_SOURCES,
-    BOARD + "build.py": "1123ce4d86a5893661339d89b83e4d82e3c3e846c49959050a7ccdf07f413c2e",
+    BOARD + "build.py": "5529b788c8ac8a753867a19d74b46dbc22dc7ec94d08be1064047dc5e6c37cf1",
+}
+# The current generator still emits that wrapper. fes_sh7091.sv gained the
+# serial-stub branch and fes_sh4.sv gained the user-break branch; each
+# default text is the previous controller.
+MVC2_SCOPED_WRAPPER_SOURCES = {
+    **MVC2_LOADER_SCOPE_SOURCES,
+    BOARD + "build.py": "ae86628c1526a20f5e004926233641a17c0e4cc557b7448b4f74871afbf10abe",
     "cores/fes-common/rtl/sh4/fes_sh4.sv": "1d3b9038f43d85f2e593e682648287be18d177cbda617e3db99c82efd32b2e49",
+    "cores/fes-common/rtl/sh4/fes_sh7091.sv": "18a9d76fcb7df7db7a58a3b6622399a86c956af84f1f5ef6f269a8ce83dc97ab",
 }
 MVC2_SYSTEM_VARIANTS = (
     (MVC2_SOURCES, MVC2_SYSTEM_SHA256),
     (MVC2_POLYGON_READ_SOURCES, "2759dab2d14fcbd3fecaf01ac93225a46fa589f8258c441bdf89ead1f44b8432"),
+    (MVC2_LOADER_SCOPE_SOURCES, "2759dab2d14fcbd3fecaf01ac93225a46fa589f8258c441bdf89ead1f44b8432"),
     (MVC2_SCOPED_WRAPPER_SOURCES, "2759dab2d14fcbd3fecaf01ac93225a46fa589f8258c441bdf89ead1f44b8432"),
 )
 SIDECAR_SOURCES = {"dreamcast/" + SYSTEM_RTL: SYSTEM_SHA256, "dreamcast/" + SAMPLER_RTL: SAMPLER_SHA256}
@@ -256,7 +265,7 @@ def verify_stage(project, fields, receipt, *, hps_only_loader=False):
     # Private MVC2 diagnostic adds one four-bit AXI tap and its two connections.
     for expected_sources, wrapper_sha in MVC2_SYSTEM_VARIANTS:
         if sources.get(BOARD + "build.py") == expected_sources[BOARD + "build.py"]:
-            if (expected_sources is MVC2_SCOPED_WRAPPER_SOURCES
+            if (expected_sources in (MVC2_LOADER_SCOPE_SOURCES, MVC2_SCOPED_WRAPPER_SOURCES)
                     and "dreamcast_lean_telemetry" not in parameters):
                 continue
             if (not hps_only_loader or parameters.get("minimal_scanout") is not True

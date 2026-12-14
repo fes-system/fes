@@ -70,6 +70,11 @@ LEAN_TELEMETRY_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DC_LEAN_TE
 NO_USER_BREAK_KEY = "dreamcast_user_break"
 NO_USER_BREAK_POLICY = "sh7091-ubc-registers-only-v1"
 NO_USER_BREAK_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DC_NO_USER_BREAK=1"
+# SCI and SCIF as register stubs: the DE25 image connects neither port. This
+# variant has no fitted review and cannot be sealed.
+STUB_SERIAL_KEY = "dreamcast_sh7091_serial"
+STUB_SERIAL_POLICY = "sci-scif-register-stub-v1"
+STUB_SERIAL_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DC_STUB_SERIAL=1"
 GAPC_PROFILE = "gapc-owned-related-domains-v1"
 GAPC_RTL = ("gapc_roles", "fes_dreamcast_gap_related", "fes_dreamcast_gap_bridge",
             "fes_dreamcast_gap_histogram", "fes_dreamcast_gap_cpu_profile", "fes_dreamcast_gap_cpu_transport")
@@ -919,7 +924,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
             aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False,
             mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False,
             aica_live_trace_ram=False, wet_audio_ref=False, city_renderer=False, jtag_loader=True,
-            lean_telemetry=False, no_user_break=False):
+            lean_telemetry=False, no_user_break=False, stub_serial=False):
     if not jtag_loader and not (managed and hps_boot and wet_audio_ref):
         raise ValueError("Removing the JTAG loader requires the wet managed HPS boot profile")
     if lean_telemetry and (not (managed and board_gdrom and wet_audio_ref) or gapc_diagnostic or
@@ -927,6 +932,8 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         raise ValueError("lean telemetry requires the wet managed profile without another GD-ROM diagnostic")
     if no_user_break and not (managed and wet_audio_ref):
         raise ValueError("no user break requires the wet managed profile")
+    if stub_serial and not (managed and wet_audio_ref):
+        raise ValueError("serial stubs require the wet managed profile")
     if city_renderer and not (managed and wet_audio_ref and holly_gouraud_reciprocal):
         raise ValueError("City Escape requires the wet managed Gouraud profile")
     if aica_live_trace_ram and not (managed and board_gdrom and hps_boot and aica_audio and aica_wet_dsp and aica_wave_service):
@@ -1092,6 +1099,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         *([GAPC_MACRO] if gapc_diagnostic else []),
         *([LEAN_TELEMETRY_MACRO] if lean_telemetry else []),
         *([NO_USER_BREAK_MACRO] if no_user_break else []),
+        *([STUB_SERIAL_MACRO] if stub_serial else []),
         *(f'set_global_assignment -name {"VERILOG" if name.endswith(".v") else "SYSTEMVERILOG"}_FILE {name}'
           for name in (*files, *rtl_files)),
         *pins,
@@ -1119,6 +1127,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         **({} if jtag_loader else {LOADER_HOST_KEY: LOADER_HOST_HPS_ONLY}),
         **({LEAN_TELEMETRY_KEY: LEAN_TELEMETRY_POLICY} if lean_telemetry else {}),
         **({NO_USER_BREAK_KEY: NO_USER_BREAK_POLICY} if no_user_break else {}),
+        **({STUB_SERIAL_KEY: STUB_SERIAL_POLICY} if stub_serial else {}),
         "source_sha256": {name: sha256((directory / name).read_bytes()).hexdigest()
                           for name in (*files, *rtl_files, "fes_sh4_fsca.hex", "clocks.sdc", "prepare-emif.tcl",
                                        *(("loader-jtag.tcl",) if jtag_loader else ()),

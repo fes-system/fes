@@ -1,10 +1,13 @@
 #!/bin/bash
 # Exact-head DE25 producers. Quartus Pro 26.3 only; no OSS or local fallback.
 #   de25-seal-auto.sh PR HEAD SELECTION [KIND]
-# SELECTION is de25:auto, de25:all or de25:<core_id>[@model][,...]. The exact
-# head's scripts/de25_seal_plan.py turns it into one job per registered DE25
-# recipe and model; anything that is not a registered DE25 Quartus Pro producer
-# is refused. Each admitted package is one line of core-build.result:
+# SELECTION is de25:pr, de25:auto, de25:full, de25:all, or
+# de25:<core_id>[@model][,...]. The PR poller always passes de25:pr. The exact
+# head's scripts/de25_seal_plan.py then keeps only the cores that diff targets.
+# de25:auto and de25:full are the nightly identity plan and are not capped.
+# de25:all is the explicit full fleet. Anything that is not a registered DE25
+# Quartus Pro producer is refused. Each admitted package is one line of
+# core-build.result:
 #   DONE <fcore> <sha256> <slug>
 set -euo pipefail
 PR=$1 HEAD=$2 SELECTION=$3 KIND=${4:-core}
@@ -13,6 +16,27 @@ Q=${SEAL_Q:-$FES_HOST_ROOT/fes-hil-work/hilq}
 R=${SEAL_R:-$FES_HOST_ROOT/fes-hil-work/fes}
 B=$Q/builds/$PR-${HEAD:0:8} W=$Q/builds/$PR-${HEAD:0:8}/wt-seal BW=$Q/builds/$PR-${HEAD:0:8}/wt-base
 PRODUCER_TIME_CAP=10800
+# BEGIN seal_result_is_complete
+# 0 when the file's first line is a finished DONE or FAIL result. CANCELLED is
+# a FAIL line. 1 when the file is missing or is the in-progress RUNNING marker.
+# de25-seal-remote.sh writes RUNNING on Powerboat before the 3090 license
+# fallback re-invokes this script against that same build directory.
+seal_result_is_complete() {
+  local file=$1 line
+  [ -f "$file" ] || return 1
+  IFS= read -r line < "$file" || true
+  case "$line" in
+    DONE*|FAIL*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+# END seal_result_is_complete
+# A finished PR result is not run again. RUNNING does not count. Nightly
+# auto/full/all selections are unchanged.
+if [ "${SELECTION#de25:}" = pr ] && seal_result_is_complete "$B/seal.result"; then
+  printf 'PR seal %s already exists; not re-arming\n' "$B/seal.result" >&2
+  exit 0
+fi
 mkdir -p "$B/logs" "$B/package-out" "$Q/heartbeats"
 fail(){ echo "FAIL $*" > "$B/seal.result"; echo "FAIL $*" > "$B/core-build.result"; [[ "$KIND" == core || "$KIND" == de25-core ]] && echo "FAIL $*" > "$B/build.result"; exit 1; }
 [[ "$HEAD" =~ ^[0-9a-f]{40}$ ]] || fail "full exact HEAD required"
@@ -37,7 +61,11 @@ if [ ! -d "$W" ]; then
 fi
 [ "$(git -C "$W" rev-parse HEAD)" = "$HEAD" ] && [ -z "$(git -C "$W" status --porcelain)" ] || fail "worktree not clean at exact head"
 [ -f "$W/scripts/de25_seal_plan.py" ] || fail "exact head has no scripts/de25_seal_plan.py"
-# auto compares the head's producer identities with the merge base's.
+# auto/full compare the head's producer identities with the merge base's.
+# pr scopes the diff and does not. full is the nightly identity plan.
+if [ "$SELECT" = full ]; then
+  SELECT=auto
+fi
 BASE_ARGS=()
 if [ "$SELECT" = auto ]; then
   git -C "$R" fetch -q origin main || fail fetch_main
@@ -46,6 +74,19 @@ if [ "$SELECT" = auto ]; then
   git -C "$R" worktree add -q --detach "$BW" "$BASE" || fail base_worktree
   BASE_ARGS=(--base-root "$BW")
   printf 'merge-base %s\n' "$BASE" > "$B/logs/de25-plan-base.txt"
+elif [ "$SELECT" = pr ]; then
+  grep -q 'def pr_selection' "$W/scripts/de25_seal_plan.py" || fail "PR seal needs scripts/de25_seal_plan.py pr scope; merge main into this PR (refusing to cascade)"
+  git -C "$R" fetch -q origin main || fail fetch_main
+  BASE=$(git -C "$R" merge-base FETCH_HEAD "$HEAD") || fail "no merge base with origin/main"
+  git -C "$W" diff --name-only --no-renames "$BASE" "$HEAD" > "$B/de25-pr-paths.txt" || fail "PR path diff failed"
+  BASE_ARGS=(--paths-file "$B/de25-pr-paths.txt")
+  if [ -n "${DE25_PR_SEAL_CAP:-}" ]; then
+    BASE_ARGS+=(--cap "$DE25_PR_SEAL_CAP")
+  fi
+  if [ -n "${SEAL_QUEUE_ENTRY:-}" ]; then
+    BASE_ARGS+=(--queue-entry "$SEAL_QUEUE_ENTRY")
+  fi
+  printf 'merge-base %s\npr-scope\n' "$BASE" > "$B/logs/de25-plan-base.txt"
 fi
 set +e
 python3 -I "$W/scripts/de25_seal_plan.py" --select "$SELECT" "${BASE_ARGS[@]}" --output-dir "$B" > "$B/logs/de25-plan.log" 2>&1
@@ -53,6 +94,10 @@ rc=$?
 set -e
 [ -d "$BW" ] && git -C "$R" worktree remove --force "$BW"
 [ "$rc" -eq 0 ] && [ -s "$B/de25-jobs.tsv" ] || fail "DE25 producer plan failed: $(tail -n 1 "$B/logs/de25-plan.log")"
+if [ "$SELECT" = pr ] && [ -f "$B/seal.scope" ] && grep -q '^capped=yes$' "$B/seal.scope"; then
+  echo 'DE25 PR SEAL SCOPE CAPPED' >&2
+  cat "$B/seal.scope" >&2
+fi
 printf 'RUNNING\n' > "$B/seal.result"
 (
   while :; do date -Is > "$Q/heartbeats/de25-$PR-${HEAD:0:8}.heartbeat"; sleep 30; done
