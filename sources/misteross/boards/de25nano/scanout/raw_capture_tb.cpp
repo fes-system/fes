@@ -268,7 +268,74 @@ int main(int argc, char** argv) {
     equal(tb.dut.fault_port, 0u, "fault_port cleared");
     equal(tb.dut.fault_no_grant, 0u, "fault_no_grant cleared");
 
-    std::cout << "raw-capture PASS: " << tb.total_bursts << " bursts across 2 frames in "
+    // 6. Ping-pong line-buffer bank-in-use overwrite hazard under DDR backpressure:
+    // Test 4's hold pulse asserted p0_reset (resetting slot=0, seq=1, and clearing trailers).
+    // Drain into idle, poison slot 0 line 0 tail byte, drive line 0 into ST_LINE_BURST
+    // (active_buf == 0, freeing line_q_valid[0]), stall win_waitrequest while line 1 fills
+    // line_q_valid[1] (bank 1) and line 2 (bank 0) arrives. Line 2 must NOT overwrite bank 0
+    // while DDR still reads line 0; the pressured frame must drop cleanly without corrupting
+    // committed DDR or advancing seq, and the following unpressured frame must commit cleanly.
+    for (int i = 0; i < 40 && !tb.dut.window_idle; ++i) tb.step(false);
+    require(tb.dut.window_idle == 1, "window should settle idle before bank-in-use test");
+    tb.ddr[0u * kStrideBytes + 319u] = 0xAAu;
+
+    auto drive_line_beats = [&](unsigned y, std::uint8_t seed, bool waitrequest) {
+        for (unsigned beat = 0; beat < 20; ++beat) {
+            tb.dut.line_we = 1;
+            tb.dut.line_y = y;
+            tb.dut.line_beat = beat;
+            for (int w = 0; w < 4; ++w) {
+                std::uint32_t word = 0;
+                for (int b = 0; b < 4; ++b) {
+                    const unsigned px = beat * 16 + w * 4 + b;
+                    const std::uint8_t idx = static_cast<std::uint8_t>((seed + y + px) & 0xFu);
+                    word |= static_cast<std::uint32_t>(idx) << (b * 8);
+                }
+                tb.dut.line_data[w] = word;
+            }
+            tb.step(waitrequest);
+        }
+        tb.dut.line_we = 0;
+    };
+
+    drive_line_beats(0u, 11u, false);
+    // Advance until line 0's DDR burst to slot 0 starts (after SOF + 64-beat palette burst),
+    // leaving active_buf==0 and line_q_valid[0] free when waitrequest stalls DDR.
+    for (int i = 0;
+         i < 160 && !(tb.dut.win_write && tb.dut.win_address == kGrantBase + kCaptureOffset &&
+                      tb.dut.win_burstcount == 20u);
+         ++i) {
+        tb.step(false);
+    }
+    require(tb.dut.win_write && tb.dut.win_address == kGrantBase + kCaptureOffset &&
+                tb.dut.win_burstcount == 20u,
+            "expected line 0 DDR burst in flight before bank-in-use stall");
+    // Stall DDR across line 1 (queued into bank 1) and line 2 (bank 0 hazard).
+    drive_line_beats(1u, 11u, true);
+    for (int i = 0; i < 8; ++i) tb.step(true);
+    drive_line_beats(2u, 11u, true);
+    // Finish remaining scanlines under normal cadence while DDR drains lines 0 and 1.
+    for (unsigned y = 3u; y < 240u; ++y) {
+        tb.drive_line(y, 11u);
+    }
+    tb.dut.frame_done = 1;
+    tb.step();
+    tb.dut.frame_done = 0;
+    for (int i = 0; i < 150; ++i) tb.step();
+    require(tb.dut.window_idle == 1, "window should return idle after dropped hazard frame");
+    // Line 0 tail pixel must keep seed 11 + y=0 (never overwritten by y=2).
+    equal(tb.read8(0, 0u * kStrideBytes + 319u), (11u + 0u + 319u) & 0xFu,
+          "line 0 bank 0 tail preserved under backpressure");
+    // Slot 0 trailer seq must still be 0 because the pressured frame was dropped.
+    equal(tb.read32(0, kTrailerOffset + 0), 0u, "dropped hazard frame must not advance slot 0 seq");
+
+    // Next unpressured frame commits cleanly to slot 0 with seq=1.
+    tb.send_frame(13u);
+    require(tb.dut.window_idle == 1, "window should become idle after recovery frame");
+    equal(tb.read32(0, kTrailerOffset + 0), 1u, "recovery frame seq");
+    equal(tb.read8(0, 123u * kStrideBytes + 201u), (13u + 123u + 201u) & 0xFu, "recovery frame pixel");
+
+    std::cout << "raw-capture PASS: " << tb.total_bursts << " bursts across 3 committed frames in "
               << tb.cycles << " cycles\n";
     return 0;
 }

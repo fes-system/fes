@@ -101,6 +101,10 @@ module fes_de25_raw_capture #(
     wire [5:0]  next_burst_len = ({3'd0, line_rem} <= page_space) ? line_rem : page_space[5:0];
     wire        last_line_beat = line_we && (line_y < HEIGHT_10) &&
                                  (line_beat[LINE_BEAT_BITS-1:0] == (BEATS_PER_LINE[LINE_BEAT_BITS-1:0] - {{(LINE_BEAT_BITS-1){1'b0}}, 1'b1}));
+    wire        bank_in_use = (line_q_valid[0] && (line_q_buf[0] == line_y[0])) ||
+                              (line_q_valid[1] && (line_q_buf[1] == line_y[0])) ||
+                              ((state == ST_LINE_PREP || state == ST_LINE_READ || state == ST_LINE_BURST) &&
+                               (active_buf == line_y[0]));
 
     always @(posedge clk) begin
         if (reset) begin
@@ -143,19 +147,28 @@ module fes_de25_raw_capture #(
                 beacon_latched <= beacon_word;
             end
 
-            // Line buffer writes (host never stalled).
+            // Line buffer writes (host never stalled). Preserve active/queued bank contents
+            // under DDR backpressure; drop the frame cleanly if a bank overwrite hazard occurs.
             if (line_we && (line_y < HEIGHT_10)) begin
-                line_buf[{line_y[0], line_beat[LINE_BEAT_BITS-1:0]}] <= line_data;
                 if (line_y == 10'd0 && line_beat == 6'd0) begin
                     frame_open <= 1'b1;
-                    frame_valid <= 1'b1;
-                    sof_pending <= 1'b1;
-                    frame_stamp <= clocks;
+                    if (!bank_in_use) begin
+                        line_buf[{line_y[0], line_beat[LINE_BEAT_BITS-1:0]}] <= line_data;
+                        frame_valid <= 1'b1;
+                        sof_pending <= 1'b1;
+                        frame_stamp <= clocks;
+                    end else begin
+                        frame_valid <= 1'b0;
+                    end
+                end else if (bank_in_use) begin
+                    frame_valid <= 1'b0;
+                end else if (frame_valid) begin
+                    line_buf[{line_y[0], line_beat[LINE_BEAT_BITS-1:0]}] <= line_data;
                 end
             end
 
             if (last_line_beat) begin
-                if (!line_q_valid[q_wr]) begin
+                if (!bank_in_use && frame_valid && !line_q_valid[q_wr]) begin
                     line_q_valid[q_wr] <= 1'b1;
                     line_q_y[q_wr] <= line_y;
                     line_q_buf[q_wr] <= line_y[0];
@@ -211,8 +224,6 @@ module fes_de25_raw_capture #(
                             avm_byteenable <= 16'hFFFF;
                             avm_writedata <= {1'b1, 1'b1, HEIGHT_10, WIDTH_10, HEIGHT_10, seq, 32'd0, FVI1_MAGIC};
                             state <= ST_WRITE_ONE;
-                        end else begin
-                            frame_valid <= 1'b1;
                         end
                     end else if (sof_pending) begin
                         sof_pending <= 1'b0;
