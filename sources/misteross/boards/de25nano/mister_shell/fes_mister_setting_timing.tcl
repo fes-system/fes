@@ -9,6 +9,7 @@ project_open golden_top
 create_timing_netlist
 read_sdc
 update_timing_netlist
+report_clocks -file "$::env(FES_SETTING_TIMING).clocks"
 set out [open $::env(FES_SETTING_TIMING) w]
 puts $out "FES-TIMING-SETTING $::env(FES_CORE_PLL_SETTING)"
 set worst [dict create]
@@ -29,6 +30,9 @@ foreach corner [get_available_operating_conditions] {
     }
     incr corners
     report_min_pulse_width -nworst 1 -file "$::env(FES_SETTING_TIMING).pulse$corners"
+    # The worst paths, for the build log when a check fails.
+    report_timing -setup -npaths 6 -detail path_and_clock -file "$::env(FES_SETTING_TIMING).paths$corners"
+    report_timing -hold -npaths 6 -detail path_and_clock -append -file "$::env(FES_SETTING_TIMING).paths$corners"
 }
 dict for {key slack} $worst {
     puts $out "FES-TIMING [lindex $key 0] [string map {{ } _} [lindex $key 1]] $slack"

@@ -630,6 +630,14 @@ def time_settings(spec, project, tool):
         checks = setting_timing(text, pulses)
         failing = [check for check in checks if check["slack"] < 0]
         if failing:
+            # The project is not kept after a failed build: its reports go to the log.
+            print("\n".join(line for line in log.read_text().splitlines()
+                            if "DE25 MiSTer shell" in line or "Error" in line or "Critical" in line)[:20000],
+                  file=sys.stderr)
+            for report in [summary.with_name(summary.name + ".clocks")] + [
+                    summary.with_name(summary.name + f".paths{corner}") for corner in range(1, len(pulses) + 1)]:
+                print(f"--- {report.name}", file=sys.stderr)
+                print(report.read_text()[:60000], file=sys.stderr)
             raise ValueError(f"PLL setting {setting.name} fails timing: " + "; ".join(
                 f"{check['kind']} {check['clock']} {check['slack']}" for check in failing[:4]))
         results[setting.name] = {"checks": checks, "summary_sha256": sha(summary.read_bytes())}

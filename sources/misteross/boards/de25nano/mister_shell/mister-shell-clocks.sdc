@@ -228,6 +228,10 @@ if {[info exists ::env(FES_CORE_PLL_SETTING)]} {
         set master [get_clock_info -master_clock $clock]
         set source [get_clock_info -master_clock_pin $clock]
         set targets [get_clock_info -targets $clock]
+        post_message -type info "DE25 MiSTer shell core PLL output $output was: master $master source $source\
+            x[get_clock_info -multiply_by $clock]/[get_clock_info -divide_by $clock]\
+            phase [get_clock_info -phase $clock] offset [get_clock_info -offset $clock]\
+            period [get_clock_info -period $clock]"
         set multiply [expr {[get_clock_info -multiply_by $clock] * $m * $start_divider}]
         set divide [expr {[get_clock_info -divide_by $clock] * $start_m * $divider}]
         remove_clock $clock
