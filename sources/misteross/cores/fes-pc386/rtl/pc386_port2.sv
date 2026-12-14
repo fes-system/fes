@@ -101,7 +101,7 @@ module pc386_port2 (
     wire [4:0] owners_count;
     reg [7:0] returned;
     wire last_beat = readdatavalid && returned + 8'd1 == head[7:0];
-    pc386_fifo #(.WIDTH(11), .DEPTH(16)) owners (
+    pc386_fifo #(.WIDTH(11), .DEPTH(16), .MLAB(1)) owners (
         .clk(clk), .reset(reset), .push(read_taken), .din({owner, burstcount}), .full(owners_full),
         .pop(last_beat), .dout(head), .empty(owners_empty), .count(owners_count)
     );

@@ -21,6 +21,9 @@ JTAG controller permits destructive local-memory tests and refuses HPS writes;
 physical Linux DMA binding and board acceptance remain open.
 The separate [managed board-SDRAM test](ramtest_managed/README.md) scans the
 128 MiB board SDRAM and explicitly leaves both LPDDR banks untested.
+The [dual fractional-clock test](clktest/README.md) demonstrates both Agilex 5
+fractional synthesis techniques (cascaded integer IOPLLs and HVIO `core_avl_*`
+Dynamic Phase Shifting) side-by-side on the managed 720p HDMI shell.
 
 The [HPS-controlled ZX81 diagnostic](zx81-hps/README.md) connects the preserved
 GHRD lightweight bridge to the current computer mailbox for keyboard and

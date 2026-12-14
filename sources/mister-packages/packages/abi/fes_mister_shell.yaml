@@ -8,20 +8,23 @@ description: >-
   a DE25 MMIO block at the board's computer offset, and the core magic is
   upstream's single-SDRAM generic core. 1.0 offers CLK_50M, RESET, HPS_BUS
   user and file I/O, the sys_top replies the shell answers itself, native
-  video up to 1280x720 shown in 720p60, and AUDIO_L/R. SDRAM, DDRAM,
-  CLK_AUDIO, SD-SPI, UART, the user port, the ADC and the framebuffer are not
-  offered in 1.0; a minor adds each. Every port declares the major it was
+  video up to 1280x720 shown in 720p60, and AUDIO_L/R. 1.1 adds SDRAM_* on
+  the board's own SDRAM (its first chip, the core's SDRAM_CLK forwarded as
+  upstream's inverted clock). DDRAM, CLK_AUDIO, SD-SPI, UART, the user port,
+  the ADC and the framebuffer are not offered yet; a minor adds each. The
+  VERSION register gives the minor the image offers, which is at least the
+  minor its package declares. Every port declares the major it was
   built against, and a major bump rebuilds every port. The tag is this ABI's
   registry number; the wire carries no FES identity words.
 major: 1
-minor: 0
+minor: 1
 tag: 5
 constants:
   # The DE25 MMIO block, peripheral-relative.
   - name: FesMisterShellIdentity
     value: 0x44324d53
   - name: FesMisterShellVersion
-    value: 0x00010000
+    value: 0x00010001
   - name: FesMisterShellPeripheralOffset
     value: 0x00010300
   - name: FesMisterShellSpan

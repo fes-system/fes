@@ -17,10 +17,10 @@ add_fileset_file fes_de25_pc386_standard.v VERILOG PATH fes_de25_pc386_standard.
 # seal compiles it; the rest is the board's own RTL.
 foreach file {pc386_system.v fes_de25_hps_window.v fes_de25_hps_window_control.v fes_de25_window_arbiter.v
     fes_de25_window_unpack.v fes_hps_ddr_guard.v fes_de25_computer_transport.v
-    fes_gp_crossing.v fes_de25_scanout.v fes_display_cdc.v fes_menu_video.v fes_menu_reader_de25.v} {
+    fes_gp_crossing.v fes_de25_min_scanout.v fes_display_cdc.v} {
     add_fileset_file $file VERILOG PATH $file
 }
-foreach file {fes_computer_mailbox.v fes_de25_session_display.v fes_display_plane.v fes_menu_control.v} {
+foreach file {fes_computer_mailbox.v fes_de25_min_session_display.v fes_menu_control.v} {
     add_fileset_file $file SYSTEM_VERILOG PATH $file
 }
 foreach file {fes_de25_computer.vh fes_de25_scanout.vh fes_de25_hps_window.vh} {
@@ -29,7 +29,7 @@ foreach file {fes_de25_computer.vh fes_de25_scanout.vh fes_de25_hps_window.vh} {
 foreach file {fes_computer.vh fes_application.vh fes_display_plane.vh} {
     add_fileset_file $file VERILOG_INCLUDE PATH generated/$file
 }
-foreach {clock port reset reset_port} {clk_sys clk_sys system_reset reset_n clk pixel_clk reset pixel_reset_n
+foreach {clock port reset reset_port} {clk_sys clk_sys system_reset reset_n pixel_clk pixel_clk pixel_reset pixel_reset_n
         machine_clk machine_clk machine_reset machine_reset_n} {
     add_interface $clock clock sink
     add_interface_port $clock $port clk Input 1
@@ -38,10 +38,14 @@ foreach {clock port reset reset_port} {clk_sys clk_sys system_reset reset_n clk 
     set_interface_property $reset synchronousEdges DEASSERT
     add_interface_port $reset $reset_port reset_n Input 1
 }
+add_interface reset reset sink
+set_interface_property reset associatedClock clk_sys
+set_interface_property reset synchronousEdges DEASSERT
+add_interface_port reset scanout_reset_n reset_n Input 1
 foreach {name prefix clock reset bits span} {
     computer computer_ clk_sys system_reset 5 32
     window window_ clk_sys system_reset 6 64
-    avs scanout_ clk reset 7 128
+    avs scanout_ clk_sys reset 7 128
 } {
     add_interface $name avalon end
     set_interface_property $name associatedClock $clock
@@ -61,7 +65,7 @@ foreach {name prefix clock reset bits span} {
     }
 }
 add_interface avm avalon start
-set_interface_property avm associatedClock clk
+set_interface_property avm associatedClock clk_sys
 set_interface_property avm associatedReset reset
 foreach {key value} {addressUnits SYMBOLS bitsPerSymbol 8 burstcountUnits WORDS maximumPendingReadTransactions 16
     waitrequestAllowance 0 linewrapBursts false burstOnBurstBoundariesOnly false doStreamReads false doStreamWrites false} {
@@ -79,7 +83,7 @@ foreach {name width} {win 128} {
     set_interface_property $name associatedClock machine_clk
     set_interface_property $name associatedReset machine_reset
     foreach {key value} {addressUnits SYMBOLS bitsPerSymbol 8 burstcountUnits WORDS
-        maximumPendingReadTransactions 32 maximumPendingWriteTransactions 255 waitrequestAllowance 0 linewrapBursts false
+        maximumPendingReadTransactions 32 maximumPendingWriteTransactions 16 waitrequestAllowance 0 linewrapBursts false
         burstOnBurstBoundariesOnly false doStreamReads false doStreamWrites false} {
         set_interface_property $name $key $value
     }

@@ -198,7 +198,9 @@ def full_registers(directory, revoked, args):
     ports = args.ports or args.port_sample
     branches = args.branches or args.branch_sample
     dos = args.dos_ops or args.dos_sample
-    if dos:
+    if args.divide_faults:
+        counts = {}
+    elif dos:
         counts = {0x27: 5000, 0x2f: 5000, 0x37: 5000, 0x3f: 5000,
                   0x60: 4853, 0x61: 4831, 0x6c: 1652, 0x6d: 1559, 0x6e: 1652, 0x6f: 1563,
                   0x9b: 5000, 0x9c: 4847, 0x9d: 4850,
@@ -218,7 +220,9 @@ def full_registers(directory, revoked, args):
     # addresses, all segment selectors and all eight general registers.
     order = ("ax", "cx", "dx", "bx", "sp", "bp", "si", "di")
     files = {f"{op:02X}": expected for op, expected in counts.items()}
-    if dos:
+    if args.divide_faults:
+        files.update({"D4": 11, "F6.6": 2271, "F6.7": 2668, "F7.6": 2298, "F7.7": 2817})
+    elif dos:
         # Keep each F6/F7 extension separate for input checks and sample selection.
         files.update({"69": 3950, "6B": 3946,
                       "F6.4": 3968, "F6.5": 3967, "F6.6": 1904, "F6.7": 1552,
@@ -236,7 +240,7 @@ def full_registers(directory, revoked, args):
             digest = parts[b"HASH"].hex()
             code = parts[b"BYTS"][4:]
             prefix = int(code[0] in (0x26, 0x2e, 0x36, 0x3e))
-            if dos and prefix and opcode != 0xd7:
+            if prefix and dos and opcode != 0xd7:
                 continue
             if 0x6c <= opcode <= 0x6f:
                 prefix = int(code[0] in (0xf2, 0xf3))
@@ -253,7 +257,10 @@ def full_registers(directory, revoked, args):
                 continue
             if ports and (prefix or len(code) != (2 if opcode & 8 else 3)):
                 continue
-            if digest in revoked or b"EXCP" in parts or code[prefix] != opcode or code[-1] != 0xf4:
+            exception = parts.get(b"EXCP")
+            if digest in revoked or code[prefix] != opcode or code[-1] != 0xf4:
+                continue
+            if args.divide_faults != (exception is not None) or (exception is not None and exception[0] != 0):
                 continue
             initial = registers(parts[b"INIT"])
             final = {**initial, **registers(parts[b"FINA"])}
@@ -292,6 +299,8 @@ def full_registers(directory, revoked, args):
                 seen.add(key)
             values = [initial[k] for k in ("cs", "ip", "flags", "ds", "ss", "es", *order)]
             values.extend(final[k] for k in ("ip", "flags", *order))
+            if args.divide_faults:
+                values.append(final["cs"])
             print(f"{opcode:02x} {index} {digest}", *(f"{v:04x}" for v in values), *cycles)
         if emitted != expected:
             raise ValueError(f"incomplete captures for {name}: {emitted}")
@@ -315,10 +324,15 @@ def main():
     mode.add_argument("--mov-sample", action="store_true", help="compact offline MOV r/m regression")
     mode.add_argument("--dos-ops", action="store_true", help="stack, flags, arithmetic, string I/O, XLAT, WAIT and ESC captures")
     mode.add_argument("--dos-sample", action="store_true", help="compact offline DOS opcode regression")
+    mode.add_argument("--divide-faults", action="store_true", help="AAM, DIV and IDIV divide-error bus cycles and saved state")
     args = parser.parse_args()
     directory = args.capture_directory
     revoked = set(checked(directory / "revocation_list.txt").decode("ascii").splitlines())
     print(f"# SingleStepTests/80286 {REV}")
+    if args.divide_faults:
+        print("# opcode index hash CS IP FLAGS DS SS ES GPRs final_IP final_FLAGS final_GPRs final_CS per-clock-T-state records")
+        full_registers(directory, revoked, args)
+        return
     if (args.mov_rm or args.mov_sample or args.mov_imm or args.ports or args.port_sample
             or args.branches or args.branch_sample or args.dos_ops or args.dos_sample):
         print("# opcode index hash CS IP FLAGS DS SS ES GPRs final_IP final_FLAGS final_GPRs per-clock-T-state records")

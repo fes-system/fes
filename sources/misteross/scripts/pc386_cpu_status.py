@@ -2,8 +2,12 @@
 # SPDX-License-Identifier: MIT
 """Read the running pc386 core's status ring on a kit.
 
+The ring is a build option (pc386_system's STATUS_RING), off by default: the
+core must be built with it on (STATUS_RING = 1 in boards/de25nano/pc386/build.py
+or scripts/pc386_quartus.py). Without it every sample reads "no status ring".
+
 pc386_status (cores/fes-pc386/rtl/pc386_status.sv) writes the system's status
-words into the DDR window every 2^16 clocks (0.97 ms at 67.584 MHz): the head
+words into the DDR window every 2^16 clocks (0.94 ms at 69.632 MHz): the head
 at physical 0x31000000 holds {MAGIC, records written}, and record n holds
 {n, MAGIC}, the six status words and the clock count at the latch, 64 bytes at
 0x31001000 + 64 x (n mod 256). This reads them from the kit's HPS with busybox
@@ -41,7 +45,7 @@ HEAD = WINDOW_BASE + 0x01000000
 RECORDS = WINDOW_BASE + 0x01001000
 SLOTS = 256
 MAGIC = 0x50333836
-SYSTEM_CLOCK_HZ = 67.584e6
+SYSTEM_CLOCK_HZ = 69.632e6
 # The record's words a sample reads: 0 (the name) first and last, 1 (flags,
 # POST, resets, retired), 2 (CS, vector, EIP), 3 (frames, scanout
 # underflows), 5 (plane underflows, mixer samples), 7 (the clock count).
@@ -152,7 +156,7 @@ def run(ssh: list[str], command: str):
 
 def line(sample: dict) -> str:
     if not sample['magic']:
-        return f"{sample['host_time']:.3f} {sample['kit_uptime']:.2f} no status ring (head {sample['count']:#x})"
+        return f"{sample['host_time']:.3f} {sample['kit_uptime']:.2f} no status ring (head {sample['count']:#x}; is the core built with STATUS_RING?)"
     if not sample['whole']:
         return f"{sample['host_time']:.3f} {sample['kit_uptime']:.2f} torn record {sample['record']}"
     flags = ''.join(c for c, key in (('H', 'halted'), ('S', 'stopped'), ('R', 'running'), ('I', 'intr'))

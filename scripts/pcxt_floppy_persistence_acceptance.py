@@ -34,6 +34,8 @@ MARKER = 'FES PC/XT DOS BOOT'
 GAME_PATTERN = re.compile(r'fpga-pcxt-persist-test-[0-9a-f]{16}-[0-9a-f]{12}\Z')
 HEX64 = re.compile(r'[0-9a-f]{64}\Z')
 HEALTH_UNSAFE = False
+_PR_SET_CHILD_SUBREAPER = 36
+_GROUP_DRAIN_SECONDS = 1.0
 
 
 class PhaseDeadline:
@@ -67,7 +69,9 @@ def bounded_source_command(argv, deadline, *, cwd=None, maximum_seconds=20, safe
                 parent_dead[0] = True
             signal.signal(signal.SIGTERM, cancel)
             libc = app.ctypes.CDLL(None, use_errno=True)
-            if libc.prctl(1, signal.SIGTERM, 0, 0, 0) != 0 or os.getppid() != parent_pid:
+            if (libc.prctl(1, signal.SIGTERM, 0, 0, 0) != 0
+                    or libc.prctl(_PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0
+                    or os.getppid() != parent_pid):
                 os._exit(1)
             os.write(app._OBSERVER_GUARD_FD, b'S')
             cleanup_verified = [True]  # no command has started yet
@@ -75,7 +79,8 @@ def bounded_source_command(argv, deadline, *, cwd=None, maximum_seconds=20, safe
                 value = _bounded_source_command(argv, deadline, cwd=cwd, maximum_seconds=maximum_seconds,
                     safe_python=safe_python, cache_prefix=cache_prefix, cancelled=lambda: parent_dead[0],
                     started=lambda: cleanup_verified.__setitem__(0, False),
-                    cleaned=lambda: cleanup_verified.__setitem__(0, True))
+                    cleaned=lambda: cleanup_verified.__setitem__(0, True),
+                    reap_descendants=True)
                 if parent_dead[0]:
                     raise pa.AcceptanceError('source observer exited')
                 if not cleanup_verified[0]:
@@ -94,9 +99,35 @@ def bounded_source_command(argv, deadline, *, cwd=None, maximum_seconds=20, safe
         return result_file.read(16*1024*1024+1)
 
 
+def _reap_ready_children():
+    while True:
+        try:
+            done, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return
+        if done == 0:
+            return
+
+
+def _wait_group_gone(pgid, *, reap_descendants=False):
+    group_deadline = time.monotonic() + _GROUP_DRAIN_SECONDS
+    while True:
+        if reap_descendants:
+            _reap_ready_children()
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return
+        remaining = group_deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError('source process group remains')
+        time.sleep(min(0.01, remaining))
+
+
 def _bounded_source_command(argv, deadline, *, cwd=None, maximum_seconds=20, safe_python=False,
                             cache_prefix=None, cancelled=lambda: False,
-                            started=lambda: None, cleaned=lambda: None):
+                            started=lambda: None, cleaned=lambda: None,
+                            reap_descendants=False):
     deadline.remaining(1)
     with tempfile.TemporaryFile() as output:
         environment = dict(os.environ, GIT_NO_REPLACE_OBJECTS='1')
@@ -136,10 +167,9 @@ def _bounded_source_command(argv, deadline, *, cwd=None, maximum_seconds=20, saf
                     try:os.killpg(proc.pid,signal.SIGKILL)
                     except ProcessLookupError:pass
                     proc.wait(timeout=5)
-                    # A deadline or cancellation must not skip group proof.
-                    try:os.killpg(proc.pid,0)
-                    except ProcessLookupError:pass
-                    else:raise RuntimeError('source process group remains')
+                    # A deadline or cancellation must not skip group proof. Wait for
+                    # killed descendants to finish exiting/reaping before probing pgid 0.
+                    _wait_group_gone(proc.pid, reap_descendants=reap_descendants)
                     cleaned()
                 except BaseException as exc:
                     failure = SourceCleanupError('source process cleanup unverified')

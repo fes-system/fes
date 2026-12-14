@@ -378,6 +378,11 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 			active.Descriptor.ABI != (corepackage.Contract{ID: "fes.application", Major: 1, Minor: 0}) {
 			return false
 		}
+	case "de25-mister-shell-v1":
+		// A MiSTer port runs behind the shell; the runtime proves the shell, not
+		// a per-core build, so it reports no observed identity.
+		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de25_nano" &&
+			active.Descriptor.ABI.ID == "fes.mister-shell" && active.Descriptor.ABI.Major == 1
 	case "de25-hps-first-v1", "de25-linux-menu-v1", "de25-linux-computer-v1", "de25-linux-static-computer-v1":
 		// MENU is fes.application 1.0; a machine is any fes.computer 1.x this
 		// host supports, as package admission accepts.

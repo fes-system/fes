@@ -47,6 +47,9 @@ version = 1
 # Board-specific integration a core owns on that board, added to the above.
 [boards.de25-nano]
 "fes.zx81" = ["boards/de25nano/zx81", "boards/de25nano/zx81-hps"]
+"fes.zx80" = ["boards/de25nano/zx81", "boards/de25nano/zx81-hps"]
+"fes.ts1000" = ["boards/de25nano/zx81", "boards/de25nano/zx81-hps"]
+"fes.ts1500" = ["boards/de25nano/zx81", "boards/de25nano/zx81-hps"]
 "fes.spectrum" = ["boards/de25nano/spectrum"]
 "fes.atari-st" = ["boards/de25nano/atari-st"]
 "fes.c64" = ["boards/de25nano/c64"]

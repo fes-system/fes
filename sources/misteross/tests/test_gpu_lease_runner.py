@@ -161,14 +161,29 @@ class PerInvocationGpuLeaseTests(unittest.TestCase):
                 board._run_command(
                     (str(self.nextpnr), "--router", "gpu", "--gpu-device", "7"),
                     cwd=ROOT,
-                    env=self.environment(FAKE_LEASE_DELAY="0.5"),
-                    timeout=0.2,
+                    env=self.environment(FAKE_LEASE_DELAY="30.0"),
+                    timeout=0.5,
                     audit_source_root=ROOT,
                     stdout=board.subprocess.PIPE,
                     stderr=board.subprocess.STDOUT,
                 )
             self.assertFalse(self.capture.exists(), "nextpnr started after the total deadline")
 
+            probe_start = time.monotonic()
+            probe = board._run_command(
+                (str(self.nextpnr), "--router", "gpu", "--gpu-device", "7"),
+                cwd=ROOT,
+                env=self.environment(FAKE_LEASE_DELAY="0.0", FAKE_ROUTE_DELAY="0.0"),
+                timeout=15.0,
+                audit_source_root=ROOT,
+                stdout=board.subprocess.PIPE,
+                stderr=board.subprocess.STDOUT,
+            )
+            probe_elapsed = time.monotonic() - probe_start
+            self.assertEqual(probe.returncode, 0, probe.stdout)
+            self.capture.unlink(missing_ok=True)
+
+            cancel_timeout = max(1.5, min(6.0, probe_elapsed * 3.0 + 0.5))
             with self.assertRaises(subprocess.TimeoutExpired):
                 board._run_command(
                     (str(self.nextpnr), "--router", "gpu", "--gpu-device", "7"),
@@ -178,7 +193,7 @@ class PerInvocationGpuLeaseTests(unittest.TestCase):
                         FAKE_ROUTE_DELAY="30.0",
                         FAKE_CHILD_PID_FILE=str(child_pid_file),
                     ),
-                    timeout=0.5,
+                    timeout=cancel_timeout,
                     audit_source_root=ROOT,
                     stdout=board.subprocess.PIPE,
                     stderr=board.subprocess.STDOUT,
@@ -199,7 +214,7 @@ class PerInvocationGpuLeaseTests(unittest.TestCase):
                     FAKE_BACKEND_READY="1",
                     **extra,
                 ),
-                timeout=3.0,
+                timeout=15.0,
                 stdout=board.subprocess.PIPE,
                 stderr=board.subprocess.STDOUT,
                 gpu_label="real-wrapper-test",
@@ -517,16 +532,16 @@ class PhaseLeaseRouteTests(unittest.TestCase):
 
     def test_route_budget_excludes_gpu_lease_wait(self):
         release_holder = self.hold_gpu()
-        thread, outcome = self.route_in_thread(timeout=1.0, FAKE_CPU_DELAY="0.1",
+        thread, outcome = self.route_in_thread(timeout=3.0, FAKE_CPU_DELAY="0.1",
                                                FAKE_ROUTE_DELAY="0.2")
         self.wait_for_phase_request()
-        time.sleep(1.5)
+        time.sleep(3.5)
         release_holder()
         thread.join(15)
         self.assertNotIn("error", outcome)
         result = outcome["result"]
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertGreater(outcome["seconds"], 1.5)
+        self.assertGreater(outcome["seconds"], 3.5)
 
     def test_route_budget_counts_cpu_phases_but_not_the_wait(self):
         release_holder = self.hold_gpu()

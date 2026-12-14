@@ -178,7 +178,8 @@ class Machine:
                 'programming_profile': profile, 'standard_core': True, 'linux_dma': not native_shell,
                 'expansion_socket': False, **self.memory_parameters(root, spec, model, native_shell),
                 'machine_clock_hz': spec.board.clocks(spec, model)[0], 'audio_clock_requested_hz': 12288000,
-                'fifo_reset_sharing': common.SHARED_FIFO_RESETS,
+                **({'minimal_scanout': True} if spec.board.minimal_scanout(spec) else
+                   {'fifo_reset_sharing': common.SHARED_FIFO_RESETS}),
                 'f2s_data_width': 0, 'scanout_master_data_width': 128,
                 'hps_warm_reset_handshake': True, 'reset_timing_policy': common.TIMED_RESET_RELEASE,
                 'signoff_policy': async_inputs.POLICY, 'seed': seed, 'threads': 8,

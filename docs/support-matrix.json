@@ -2382,6 +2382,52 @@
         "catalog_standing": null
       },
       "quality_tier": null
+    },
+    {
+      "id": "clock",
+      "label": "`fes_clock`",
+      "tier": "shared",
+      "covers": [],
+      "paths": [
+        "sources/misteross/cores/fes-common/rtl/clock"
+      ],
+      "recipe": false,
+      "library_standing": null,
+      "in_bootstrap_image": false,
+      "oss_lock": null,
+      "board": "none",
+      "router": "No place-and-route producer. Consumers authenticate their own locks.",
+      "quartus": "No Quartus flow for the shared library. Each consumer qualifies it in its own build; verified live in `boards/de25nano/clktest` on DE25-Nano (`A5EB013BB23BE4SCS`).",
+      "features": "Not a system package. Reusable fractional clock synthesis RTL and Python solver for FPGAs without hardware fractional PLLs: cascaded IOPLL lock/reset sequencer (`fes_clock_cascade_ctrl`), Agilex 5 HVIO 5-cycle `core_avl_*` controller (`fes_dps_hvio_avl`), glitch-free Bresenham `C <-> C+1` divider modulator (`fes_hvio_cdiv_mod`), Bresenham phase stepper (`fes_dps_frac_stepper`), legacy native DPS PHY adapter (`fes_dps_native_phy`), and asynchronous frequency meter (`fes_clock_measure`).",
+      "notes": "Shared RTL under `cores/fes-common/rtl/clock`, checked by `make -C sources/misteross sim-fes-clock` and, through the DE25 clock synthesis diagnostic, by `make -C sources/misteross sim-fes-de25-clktest`. No toolchain lock of its own. Each consumer needs its own timing and hardware qualification.",
+      "evidence": [
+        "sources/misteross/cores/fes-common/rtl/clock/README.md",
+        "sources/misteross/boards/de25nano/clktest/README.md"
+      ],
+      "oss_note": "No bitstream and no toolchain lock of its own.",
+      "tier_role": "shared",
+      "family": null,
+      "variant": null,
+      "signals": {
+        "as_of": "2026-10-29",
+        "window_start": "2026-08-30",
+        "recent_cutoff": "2026-10-16",
+        "catalog_weight": "weak",
+        "last_rtl_change": null,
+        "last_rtl_sha": null,
+        "last_rtl_subject": null,
+        "last_host_change": null,
+        "last_host_sha": null,
+        "last_host_subject": null,
+        "last_hil_pass": null,
+        "hil_note": null,
+        "hil_scope": null,
+        "open_issues": [],
+        "media_gen": "none",
+        "image_role": "none",
+        "catalog_standing": null
+      },
+      "quality_tier": null
     }
   ],
   "unverified": [

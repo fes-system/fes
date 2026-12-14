@@ -434,7 +434,7 @@ def verify_probe_handoff(project, *, maintenance=True):
 
 
 
-def verify_scanout_memory_handoff(project, window_master=None):
+def verify_scanout_memory_handoff(project, window_master=None, scanout_master="subsys_periph_fes_mem_cdc.m0"):
     """Require the actual fabric memory masters, not merely a selected SID.
 
     The scanout's bridge is always one. A machine with a window in HPS DDR
@@ -464,7 +464,7 @@ def verify_scanout_memory_handoff(project, window_master=None):
         if connection is None or (kind == "clock" and
                 connection.findtext("parameter[@name='clockRateSysInfo']/value") != "100000000"):
             raise ValueError("scanout-only F2SDRAM clock/reset route differs")
-    masters = ["subsys_periph_fes_mem_cdc.m0"] + ([window_master] if window_master is not None else [])
+    masters = [scanout_master] + ([window_master] if window_master is not None else [])
     ingress = sorted(ingress, key=lambda c: masters.index(c.get("start")) if c.get("start") in masters else -1)
     expected = [([route], start, "subsys_hps_f2sdram_adapter.axi4_sub") for route, start in zip(ingress, masters)]
     expected.append((egress, "subsys_hps_f2sdram_adapter.axi4_man", "subsys_hps_agilex_hps.f2sdram"))
@@ -510,11 +510,12 @@ def verify_memory_handoff(project, inputs):
             raise ValueError("Linux DMA requires the scanout-only master profile")
         return "ddr_probe", verify_probe_handoff(project)
     dma = inputs.get("scanout", {}).get("linux_dma", {})
+    scanout_master = "subsys_periph_fes_scanout.avm" if inputs.get("scanout", {}).get("minimal_scanout") else "subsys_periph_fes_mem_cdc.m0"
     if profile == "scanout+window" and dma.get("master_ownership") == "scanout+window":
-        return "scanout_memory", verify_scanout_memory_handoff(project, dma.get("window_master"))
+        return "scanout_memory", verify_scanout_memory_handoff(project, dma.get("window_master"), scanout_master=scanout_master)
     if profile != "scanout-only" or dma.get("master_ownership") != "scanout-only":
         raise ValueError("unsupported F2SDRAM master profile")
-    return "scanout_memory", verify_scanout_memory_handoff(project)
+    return "scanout_memory", verify_scanout_memory_handoff(project, scanout_master=scanout_master)
 
 
 def bram_computer_helper(inputs):

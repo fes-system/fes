@@ -837,6 +837,63 @@ proc set_instance_parameter_value {instance name value} {
             with self.subTest(width=width, depth=depth), self.assertRaisesRegex(ValueError, "RAM parameters differ"):
                 helper.guard_elaborated_ram(fixture(width, depth))
 
+    def test_minimal_scanout_removes_cdc_bridges_and_connects_directly(self):
+        min_sources = B.capture(None, minimal_scanout=True)
+        min_sources.update(self.fixture.sources)
+        with mock.patch.object(B, "capture", return_value=min_sources):
+            output, _, hps, _ = B.prepare(
+                self.fixture.archive, self.root / "prepared-min", None,
+                hps_first=True, linux_dma=False, minimal_scanout=True)
+        project = output / "combined/hps/project"
+        script = (project / "integrate-mailbox.tcl").read_text()
+        self.assertIn("add_instance fes_scanout fes_de25_min_scanout 1.0", script)
+        self.assertIn("add_connection periph_clk.out_clk fes_scanout.clk_sys", script)
+        self.assertIn("add_connection fes_pixel_clk.out_clk fes_scanout.pixel_clk", script)
+        self.assertIn("add_connection fes_scanout_guard.avm fes_scanout.avs", script)
+        self.assertIn("set_interface_property fes_scanout_mem EXPORT_OF fes_scanout.avm", script)
+        self.assertNotIn("add_instance fes_ctrl_cdc", script)
+        self.assertNotIn("add_instance fes_mem_cdc", script)
+        sdc = (project / "fes_mailbox/clocks.sdc").read_text()
+        self.assertNotIn("clock_fault_meta", sdc)
+        self.assertIn("wr_gray_sys", sdc)
+        self.assertIn("_min_scanout_logical_regs", sdc)
+        self.assertIn("~DUPLICATE[0-9]*$", sdc)
+        inputs = json.loads((project.parent / "inputs.json").read_text())
+        self.assertTrue(inputs["scanout"]["minimal_scanout"])
+        for name, value in inputs["scanout"]["source_sha256"].items():
+            self.assertEqual(hps.digest(project / "fes_mailbox" / name), value)
+
+    def test_canonical_minimal_scanout_reset_timing_verifies_six_files(self):
+        min_sources = B.capture(None, minimal_scanout=True)
+        min_sources.update(self.fixture.sources)
+        with mock.patch.object(B, "capture", return_value=min_sources):
+            output, _, _, _ = B.prepare(
+                self.fixture.archive, self.root / "prepared-min-canon", None,
+                hps_first=True, linux_dma=False, minimal_scanout=True)
+        directory = output / "combined/hps"
+        inputs = json.loads((directory / "inputs.json").read_text())
+        inputs["f2sdram_master_profile"] = "scanout-only"
+        inputs["scanout"].update(build_identity_scheme="canonical-functional-record-v2",
+                                 reset_timing=B.TIMED_RESET_RELEASE, managed_fabric=B.MANAGED_FABRIC)
+        (directory / "inputs.json").write_text(json.dumps(inputs))
+        vendor = gzip.decompress((B.HERE.parents[2] /
+            "tests/fixtures/de25_reset_controller.sdc.gz").read_bytes())
+        for i in range(6):
+            p = directory / f"project/generated-{i}/altera_reset_controller.sdc"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(vendor)
+        record = B.repair_generated_reset_timing(directory)
+        self.assertEqual(len(record["files"]), 6)
+        self.assertEqual(B.verify_generated_reset_timing(directory), record)
+        sdc = directory / "project/fes_mailbox/clocks.sdc"
+        original_sdc = sdc.read_bytes()
+        try:
+            sdc.write_text(original_sdc.decode() + "\n# clock_fault_meta\n")
+            with self.assertRaisesRegex(ValueError, "SDC"):
+                B.verify_generated_reset_timing(directory)
+        finally:
+            sdc.write_bytes(original_sdc)
+
 
 if __name__ == "__main__": unittest.main()
 

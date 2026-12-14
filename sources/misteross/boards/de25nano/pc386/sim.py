@@ -91,8 +91,10 @@ def system_testbench(args) -> Path:
     # I486 and VBE as bits; pc386_de25_sim passes them to pc386_system (tests/test_de25_i486dx.py elaborates
     # them). The 486SX's X87_PRESENT is pc386_system's own 0, which the producer leaves unset; the bench's top
     # defaults to 1, so the bench sets it for both models.
+    # The status ring is on, whatever the producer's STATUS_RING: system_tb checks its records.
     parameters = {**build.machine_parameters(args.model), 'ROM_HEX': f'"{rom}"', 'I486': f"1'b{I486}",
-                  'VBE': f"1'b{build.VBE}", 'X87_PRESENT': 1 if args.model == '486dx' else 0}
+                  'VBE': f"1'b{build.VBE}", 'X87_PRESENT': 1 if args.model == '486dx' else 0,
+                  'STATUS_RING': "1'b1"}
     # Under rtl/, so the bench's .vlt waivers for those files apply as they do on the DE10.
     swap = derived_sources(sim.OUTPUT / 'derived' / 'rtl', args.model, drop_presenter=True)
     missing = set(swap) - set(sim.SYSTEM_RTL)
