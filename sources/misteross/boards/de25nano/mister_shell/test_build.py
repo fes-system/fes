@@ -144,10 +144,10 @@ class PortSpecTest(unittest.TestCase):
                 build.REPOSITORY = saved
         sources = shell_sources()
         shell = sources[build.SDC]
-        combined = spec.sdc(sources)
+        combined = spec.sdc_bytes(sources)
         self.assertTrue(combined.startswith(shell))
         self.assertTrue(combined.endswith(b"(config/port-sdc/mister.core.sdc).\n" + reviewed))
-        self.assertEqual(other.sdc(sources), shell)
+        self.assertEqual(other.sdc_bytes(sources), shell)
         self.assertEqual(build.record_parameters(spec)["port_sdc_sha256"], build.sha(reviewed))
         self.assertNotIn("port_sdc_sha256", build.record_parameters(other))
 

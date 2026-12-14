@@ -868,7 +868,7 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     spec.component_files = lambda sources: component_files(spec, sources)
     spec.project_files = lambda sources: {}
     spec.PORT_SDC = port_sdc(core_id)
-    spec.sdc = lambda sources: shell_sdc(sources[SDC], core_id, spec.PORT_SDC)
+    spec.sdc_bytes = lambda sources: shell_sdc(sources[SDC], core_id, spec.PORT_SDC)
     spec.generate_ip = lambda project, tool: generate_core_pll(spec, project, tool)
     spec.record_parameters = lambda root: record_parameters(spec)
     # What the shared producer's tool locator reads from a spec.
