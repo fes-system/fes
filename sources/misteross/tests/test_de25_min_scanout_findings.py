@@ -1,0 +1,211 @@
+"""Unit tests for source-bound minimal scanout CDC signoff review."""
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+import unittest
+from unittest import mock
+
+from boards.de25nano.producers import build_menu_package as producer
+from boards.de25nano.scanout import min_scanout_findings
+
+
+def _sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _format_cdc_sections():
+    gray_rows = '\n'.join(
+        '; ' + ' ; '.join(row) + ' ;' for row in min_scanout_findings.CDC_50008_ROWS
+    )
+    held_rows = '\n'.join(
+        '; ' + ' ; '.join(row) + ' ;' for row in min_scanout_findings.CDC_50102_ROWS
+    )
+    cdc_50008 = (
+        '\t\tFAIL\nSeverity:\t\tLow\nNumber of violations:\t2\n'
+        '; CDC-50008 - CDC Bus Constructed with Multi-bit Synchronizer Chains ;\n'
+        '; ' + ' ; '.join(min_scanout_findings.CDC_50008_HEADER) + ' ;\n'
+        + gray_rows + '\n'
+    )
+    cdc_50102 = (
+        '\t\tFAIL\nSeverity:\t\tLow\nNumber of violations:\t4\n'
+        '; CDC-50102 - Synchronizer after CDC Topology with Control Signal ;\n'
+        '; ' + ' ; '.join(min_scanout_findings.CDC_50102_HEADER) + ' ;\n'
+        + held_rows + '\n'
+    )
+    return cdc_50008, cdc_50102
+
+
+def _replace_section(report, rule_id, new_section):
+    sections = re.split(r'(?m)^Status:', report)
+    replaced = False
+    for idx, sec in enumerate(sections[1:], start=1):
+        if f'; {rule_id} - ' in sec:
+            sections[idx] = new_section
+            replaced = True
+            break
+    if not replaced:
+        raise AssertionError('missing section ' + rule_id)
+    return 'Status:'.join(sections)
+
+
+class MinimalScanoutFindingsTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix='de25-min-cdc-test-')
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name) / 'fit'
+        self.reports = self.root / 'combined/hps/project/output_files'
+        self.mailbox = self.root / 'combined/hps/project/fes_mailbox'
+        self.reports.mkdir(parents=True)
+        self.mailbox.mkdir(parents=True)
+        self.fixture = json.loads(gzip.decompress((Path(__file__).parent /
+            'fixtures/de25_menu_timing.json.gz').read_bytes()))
+        self.scanout_dir = Path(__file__).resolve().parents[1] / 'boards/de25nano/scanout'
+        self.rtl_src = self.scanout_dir / 'fes_de25_min_scanout.v'
+        self.sdc_src = self.scanout_dir / 'clocks_min.sdc'
+        (self.mailbox / 'fes_de25_min_scanout.v').write_bytes(self.rtl_src.read_bytes())
+        (self.mailbox / 'clocks.sdc').write_bytes(self.sdc_src.read_bytes())
+        self.write_record()
+        (self.reports / 'golden_top.sta.summary').write_text(self.fixture['golden_top.sta.summary'])
+
+    def write_record(self, *, minimal_scanout=True, policy=min_scanout_findings.POLICY, extra_inputs=None):
+        source_inputs = {
+            'boards/de25nano/scanout/fes_de25_min_scanout.v': _sha(self.rtl_src),
+            'boards/de25nano/scanout/clocks_min.sdc': _sha(self.sdc_src),
+        }
+        if extra_inputs:
+            source_inputs.update(extra_inputs)
+        params = {'core_id': 'fes.menu'}
+        if minimal_scanout is not None:
+            params['minimal_scanout'] = minimal_scanout
+        if policy is not None:
+            params['minimal_scanout_cdc_review_policy'] = policy
+        record = {'format': 2, 'recipe': producer.RECIPE, 'parameters': params, 'source_inputs': source_inputs}
+        (self.root.parent / 'build-inputs.json').write_text(json.dumps(record))
+
+    def minimal_signoff_report(self):
+        raw = self.fixture['golden_top.tq.drc.signoff.rpt']
+        clean = re.sub(r'4 of (85|88) Rules Failed', r'0 of \1 Rules Failed', raw)
+        clean = re.sub(r'(?m)^(; [A-Z]+-\d+ - [^;]+; (?:Critical|High|Medium|Low|Info)\s*;)\s*\d+\s*;', r'\1 0 ;', clean)
+        clean = re.sub(r'(?m)^Status:\s*FAIL', 'Status:\t\tPASS', clean)
+        clean = re.sub(r'(?m)^Number of violations:\s*\d+', 'Number of violations:\t0', clean)
+        for name, count in (('TMC-20011', 2), ('TMC-20012', 30)):
+            sec = next(s for s in re.split(r'(?m)^Status:', raw)[1:] if '; ' + name + ' - ' in s)
+            clean = _replace_section(clean, name, sec)
+            clean = re.sub(r'(?m)^(; ' + name + r' - [^;]+; High\s*;)\s*\d+\s*;', rf'\g<1> {count} ;', clean)
+        rdc = (
+            '\t\tFAIL\nSeverity:\t\tMedium\nNumber of violations:\t1\n'
+            '; RDC-50003 - Multiple Asynchronous Reset Synchronizers in the Same Clock Domain ;\n'
+            '; Reset Clock Domain ; Number of Reset Chains ; Reset Chain Register Heads ; Reset Sources ; Waived ;\n'
+            '; fes_video_inst|video_clock|iopll_0_outclk0 ; 2 ; fes_video_inst|output_release[0] '
+            'soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain[1] ; '
+            'fes_video_inst|first_lock_seen fes_video_inst|config_reset|sync_regs[1] fes_video_inst|visible_allow ; ;\n'
+        )
+        clean = _replace_section(clean, 'RDC-50003', rdc)
+        clean = re.sub(r'(?m)^(; RDC-50003 - [^;]+; Medium\s*;)\s*\d+\s*;', r'\g<1> 1 ;', clean)
+        cdc_50008, cdc_50102 = _format_cdc_sections()
+        clean = _replace_section(clean, 'CDC-50008', cdc_50008)
+        clean = _replace_section(clean, 'CDC-50102', cdc_50102)
+        clean = re.sub(r'(?m)^(; CDC-50008 - [^;]+; Low\s*;)\s*\d+\s*;', r'\g<1> 2 ;', clean)
+        clean = re.sub(r'(?m)^(; CDC-50102 - [^;]+; Low\s*;)\s*\d+\s*;', r'\g<1> 4 ;', clean)
+        return clean.replace('0 of 85 Rules Failed', '5 of 85 Rules Failed')
+
+    def test_admits_minimal_cdc_rows_and_full_menu_signoff(self):
+        drc = 'Status:' + '\nStatus:'.join(_format_cdc_sections())
+        entries = min_scanout_findings.findings(self.root, drc)
+        self.assertEqual([e['id'] for e in entries], ['CDC-50008', 'CDC-50102'])
+        self.assertEqual([e['violations'] for e in entries], [2, 4])
+        self.assertTrue(all(e['basis'] == min_scanout_findings.POLICY for e in entries))
+
+        (self.reports / 'golden_top.tq.drc.signoff.rpt').write_text(self.minimal_signoff_report())
+        proof = {
+            'vendor_hdmi_reference': {'policy': producer.async_inputs.vendor_reference.POLICY,
+                                      'independent_pcb_timing_qualified': False},
+            'output_reset_review': {'finding': {'id': 'RDC-50003', 'violations': 1}},
+        }
+        with mock.patch.object(producer.async_inputs, 'verify', return_value=proof):
+            evidence = producer.timing_evidence(self.root, async_review='unit-wiring')
+        self.assertTrue(evidence['package_timing_admission'])
+        self.assertEqual(evidence['failed_rules'], 5)
+        self.assertEqual(evidence['unreviewed_failed_rules'], 0)
+        self.assertEqual({r['id'] for r in evidence['reviewed_findings']},
+                         {'TMC-20011', 'TMC-20012', 'RDC-50003', 'CDC-50008', 'CDC-50102'})
+
+    def test_rejects_unknown_policy_or_missing_minimal_flag(self):
+        self.write_record(policy='wrong-policy')
+        with self.assertRaisesRegex(producer.BuildError, 'unknown policy'):
+            min_scanout_findings.selected(self.root)
+        self.write_record(minimal_scanout=False)
+        with self.assertRaisesRegex(producer.BuildError, 'minimal_scanout=True'):
+            min_scanout_findings.selected(self.root)
+        self.write_record(minimal_scanout=None)
+        with self.assertRaisesRegex(producer.BuildError, 'minimal_scanout=True'):
+            min_scanout_findings.selected(self.root)
+        self.write_record(policy=None)
+        self.assertFalse(min_scanout_findings.selected(self.root))
+
+    def test_rejects_mutated_missing_extra_or_waived_cdc_rows(self):
+        cdc_50008, cdc_50102 = _format_cdc_sections()
+        base = 'Status:' + cdc_50008 + '\nStatus:' + cdc_50102
+        mutations = (
+            base.replace('wr_gray_sys[*]', 'wr_gray_other[*]'),
+            base.replace('arm_crop_sys', 'other_crop_sys'),
+            base.replace('|fault_lane_cap[*]', '|other_cap[*]'),
+            base.replace('Transfer Width ; Waived ;\n',
+                         'Transfer Width ; Waived ;\n; extra ; row ; a ; b ; 2 ; CE-Type CDC Bus ; 1 ; ;\n'),
+            base.replace('; CE-Type CDC Bus ; 1 ;  ;', '; CE-Type CDC Bus ; 1 ; Yes ;'),
+            base.replace('; pll_inst|iopll_0_outclk0 ; 2 ;  ;', '; pll_inst|iopll_0_outclk0 ; 3 ;  ;'),
+            'Status:' + cdc_50008,
+        )
+        for changed in mutations:
+            self.assertNotEqual(changed, base)
+            with self.subTest(changed=changed[:80]), self.assertRaises(producer.BuildError):
+                min_scanout_findings.findings(self.root, changed)
+
+    def test_rejects_modified_or_symlinked_compiled_sources(self):
+        drc = 'Status:' + '\nStatus:'.join(_format_cdc_sections())
+        for name in ('fes_de25_min_scanout.v', 'clocks.sdc'):
+            target = self.mailbox / name
+            original = target.read_bytes()
+            try:
+                target.write_bytes(original + b'\n')
+                with self.assertRaisesRegex(producer.BuildError, 'differs from reviewed source'):
+                    min_scanout_findings.findings(self.root, drc)
+                target.unlink()
+                os.symlink(self.rtl_src if name.endswith('.v') else self.sdc_src, target)
+                with self.assertRaisesRegex(producer.BuildError, 'missing or symlinked'):
+                    min_scanout_findings.findings(self.root, drc)
+            finally:
+                if target.is_symlink() or target.exists():
+                    target.unlink()
+                target.write_bytes(original)
+
+        self.write_record(extra_inputs={'boards/de25nano/scanout/clocks_min.sdc': '0' * 64})
+        with self.assertRaisesRegex(producer.BuildError, 'build-inputs.json source_inputs'):
+            min_scanout_findings.findings(self.root, drc)
+
+    def test_pr_revision_cannot_inherit_minimal_scanout_review(self):
+        static_fixture = json.loads(gzip.decompress((Path(__file__).parent /
+            'fixtures/de25_static_timing.json.gz').read_bytes()))
+        raw = static_fixture['golden_top.tq.drc.signoff.rpt']
+        drc = re.sub(r'\d+ of (85|88) Rules Failed', r'2 of \1 Rules Failed', raw)
+        drc = re.sub(r'(?m)^(; [A-Z]+-\d+ - [^;]+; (?:Critical|High|Medium|Low|Info)\s*;)\s*\d+\s*;', r'\1 0 ;', drc)
+        drc = re.sub(r'(?m)^Status:\s*FAIL', 'Status:\t\tPASS', drc)
+        drc = re.sub(r'(?m)^Number of violations:\s*\d+', 'Number of violations:\t0', drc)
+        cdc_50008, cdc_50102 = _format_cdc_sections()
+        drc = _replace_section(drc, 'CDC-50008', cdc_50008)
+        drc = _replace_section(drc, 'CDC-50102', cdc_50102)
+        drc = re.sub(r'(?m)^(; CDC-50008 - [^;]+; Low\s*;)\s*\d+\s*;', r'\g<1> 2 ;', drc)
+        drc = re.sub(r'(?m)^(; CDC-50102 - [^;]+; Low\s*;)\s*\d+\s*;', r'\g<1> 4 ;', drc)
+        (self.reports / 'base.tq.drc.signoff.rpt').write_text(drc)
+        (self.reports / 'base.sta.summary').write_text(static_fixture['golden_top.sta.summary'])
+        evidence = producer.timing_evidence(self.root, revision='base')
+        self.assertEqual(evidence['reviewed_findings'], [])
+        self.assertFalse(evidence['package_timing_admission'])
+
+
+if __name__ == '__main__':
+    unittest.main()

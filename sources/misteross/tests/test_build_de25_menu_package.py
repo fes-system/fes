@@ -156,6 +156,7 @@ class DE25MenuPackageTests(unittest.TestCase):
         fields = json.loads(record)
         fields['parameters'].pop('hdmi_video_timing_policy')
         fields['parameters'].pop('hdmi_output_reset_review_policy')
+        fields['parameters'].pop('minimal_scanout_cdc_review_policy')
         record = producer.encode_build_record(producer.with_identities(fields))
         (self.root.parent / 'build-inputs.json').write_bytes(record)
         hps = self.root / 'combined/hps'
@@ -387,8 +388,11 @@ class DE25MenuPackageTests(unittest.TestCase):
                          producer.TIMED_RESET_RELEASE)
         self.assertEqual(json.loads(original)['parameters']['fabric_initiator_policy'],
                          producer.MANAGED_FABRIC)
-        self.assertEqual(json.loads(original)['parameters']['fifo_reset_sharing'],
-                         producer.SHARED_FIFO_RESETS)
+        params = json.loads(original)['parameters']
+        self.assertNotIn('fifo_reset_sharing', params)
+        self.assertTrue(params['minimal_scanout'])
+        self.assertEqual(params['minimal_scanout_cdc_review_policy'],
+                         producer.min_scanout_findings.POLICY)
         self.assertEqual(verify_record_source_at_revision(self.root, original)['source_inputs'], json.loads(original)['source_inputs'])
         self.assertEqual(build_identity(original), build_identity(record(selected='b' * 40)))
         changed = dict(identities, quartus='different actual compiler')
@@ -403,7 +407,13 @@ class DE25MenuPackageTests(unittest.TestCase):
         revision, captured, identities, execution = self.prepare_repository()
         expected = producer.create_build_record(self.root, 'https://github.com/fes-system/fes',
             revision, identities, execution, captured)
-        builder = SimpleNamespace(capture=lambda selected: captured if selected == revision else None)
+        capture_calls = []
+
+        def fake_capture(selected, *, minimal_scanout=False):
+            capture_calls.append(minimal_scanout)
+            return captured if selected == revision else None
+
+        builder = SimpleNamespace(capture=fake_capture)
         paths = {name: self.root / name for name in identities}
         with patch.object(producer, 'scanout', return_value=builder), \
                 patch.object(producer, 'authenticate_tools', return_value=(paths, identities)) as authenticate, \
@@ -411,6 +421,7 @@ class DE25MenuPackageTests(unittest.TestCase):
             actual = producer.create_build_record(self.root, 'https://github.com/fes-system/fes', revision,
                 identities, execution=execution, identity_version=2)
             self.assertEqual(actual, expected)
+            self.assertEqual(capture_calls, [True])
             tools = producer._authenticate_tools(self.root, cache_root=self.root / 'unrelated-oss-cache')
             authenticate.assert_called_once_with(builder, '/explicit-pro')
             self.assertEqual({name: tool.path for name, tool in tools.items()}, paths)
