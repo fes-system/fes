@@ -73,13 +73,13 @@ reg       rate_done /*verilator public_flat_rd*/ = 0;
 reg       retuned /*verilator public_flat_rd*/ = 0;
 reg [2:0] cfg_state = 0;
 // On a kit the retune waits about ten seconds after the first pass, and
-// eight seconds before each pll_cfg write (the start about 35 s after RUN,
-// between the kit test's two frame grabs), so captured frames can show how far it
+// three seconds before each pll_cfg write (the start about 20 s after RUN,
+// before both of the kit test's frame grabs), so captured frames can show how far it
 // got if the probe's clock (and so its picture) stops.
 `ifdef VERILATOR
 localparam HOLD = 30'd64, GAP = 30'd16;
 `else
-localparam HOLD = 30'd536870912, GAP = 30'd400000000;
+localparam HOLD = 30'd536870912, GAP = 30'd150000000;
 `endif
 reg [29:0] hold = 0;
 wire       gap_over = hold == HOLD + GAP;
