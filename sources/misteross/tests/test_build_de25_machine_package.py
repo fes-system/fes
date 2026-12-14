@@ -509,7 +509,7 @@ class MachineProducerTests(unittest.TestCase):
             'cores/fes-common/generated/fes_pcxt_isa.vh': (ROOT / 'cores/fes-common/generated/fes_pcxt_isa.vh').read_bytes(),
         }
         with tempfile.TemporaryDirectory(prefix='de25-machine-isolation-') as temp:
-            isolated = Path(temp)
+            isolated = Path(temp) / "sources/misteross"
             shutil.copytree(self.root, isolated, dirs_exist_ok=True)
             for name, content in extras.items():
                 path = isolated / name
