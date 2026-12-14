@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +38,7 @@ class FitControlsLeaseTests(unittest.TestCase):
         self.delay = self.base / 'delay'
         self.started = self.base / 'started'
         self.release = self.base / 'release'
-        self.fail = self.base / 'fail'
+        self.fail_marker = self.base / 'fail'
         self.cap = self.base / 'cap'
         self.shim = self.base / 'shim.so'
         self.shim.write_text('test-only invalid preload file')
@@ -51,6 +52,7 @@ tools.LEASE_POOLS = {{}}
 tools.DEFAULT_POOL = {{"pro": ({str(self.slot)!r},), "lite": ({str(self.slot)!r},)}}
 jobs.ADMISSION_LOCK = {str(self.base / 'admission.lock')!r}
 jobs.ADMISSION_WAITERS = {str(self.base / 'waiters')!r}
+jobs.RUNS_ROOT = __import__('pathlib').Path({str(self.base / 'runs')!r})
 jobs._mem_available_kib = lambda: 500 * 1024 ** 2
 jobs.shutil.disk_usage = lambda path: __import__('types').SimpleNamespace(free=100 * 2**30)
 jobs.KILL_GRACE_SECONDS = 0.2
@@ -77,7 +79,7 @@ except BlockingIOError:
 with open({str(self.invocations)!r}, 'a') as stream:
     stream.write(json.dumps({{"held": held, "argv": sys.argv[1:], "env": dict(os.environ)}}) + "\\n")
 pathlib.Path({str(self.started)!r}).touch()
-if pathlib.Path({str(self.fail)!r}).exists():
+if pathlib.Path({str(self.fail_marker)!r}).exists():
     raise SystemExit(9)
 if pathlib.Path({str(self.delay)!r}).exists():
     while not pathlib.Path({str(self.release)!r}).exists(): time.sleep(0.05)
@@ -107,7 +109,21 @@ print('Processing started fake')
 
     def _run(self, name, **extra):
         env = self._environment(**extra)
-        return subprocess.run(['bash', str(self.controls / name)], env=env, text=True, capture_output=True, timeout=80)
+        started = time.monotonic()
+        try:
+            return subprocess.run(['bash', str(self.controls / name)], env=env, text=True, capture_output=True, timeout=80)
+        except subprocess.TimeoutExpired as exc:
+            elapsed = time.monotonic() - started
+            invocations = len(self._records(self.invocations)) if self.invocations.exists() else 0
+            results_files = sorted(self.outputs.glob('*/results.txt'))
+            results_text = '\n'.join(f'{p.parent.name}: {p.read_text()}' for p in results_files)
+            stdout = exc.stdout.decode(errors='replace') if isinstance(exc.stdout, bytes) else (exc.stdout or '')
+            stderr = exc.stderr.decode(errors='replace') if isinstance(exc.stderr, bytes) else (exc.stderr or '')
+            self.fail(
+                f'{name} timed out after {elapsed:.2f}s (limit={exc.timeout}s, '
+                f'invocations={invocations})\nresults:\n{results_text[-1000:]}\n'
+                f'stdout tail:\n{stdout[-1000:]}\nstderr tail:\n{stderr[-1000:]}'
+            )
 
     def _records(self, path):
         return [json.loads(line) for line in path.read_text().splitlines()]
@@ -135,12 +151,13 @@ print('Processing started fake')
     def test_plan_and_place_use_pro_lease_and_stop_before_reports_on_failure(self):
         result = self._run('fes2182-planonce3.sh')
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('automatic prune', result.stderr)
         records = self._records(self.invocations)
         self.assertEqual(len(records), 12)
         self.assertTrue(all(item['held'] for item in records))
         self.assertEqual(sum('--plan' in item['argv'] for item in records), 4)
         self.assertEqual(sum('--place' in item['argv'] for item in records), 8)
-        self.fail.touch()
+        self.fail_marker.touch()
         result = self._run('fes2182-planonce3.sh')
         self.assertEqual(result.returncode, 9, result.stderr)
         self.assertIn('fit failed; reports not read', (self.outputs / 'fit-planonce3/results.txt').read_text())
@@ -154,6 +171,7 @@ tools.LEASE_POOLS = {{}}
 tools.DEFAULT_POOL = {{'pro': ({str(self.slot)!r},), 'lite': ({str(self.slot)!r},)}}
 jobs.ADMISSION_LOCK = {str(self.base / 'admission.lock')!r}
 jobs.ADMISSION_WAITERS = {str(self.base / 'waiters')!r}
+jobs.RUNS_ROOT = __import__('pathlib').Path({str(self.base / 'runs')!r})
 jobs._mem_available_kib = lambda: 500 * 1024 ** 2
 jobs.shutil.disk_usage = lambda path: __import__('types').SimpleNamespace(free=100 * 2**30)
 raise SystemExit(jobs.run('pro', 'outer', ['bash', {str(self.controls / 'fes2182-detfit.sh')!r}],
@@ -194,6 +212,26 @@ raise SystemExit(jobs.run('pro', 'outer', ['bash', {str(self.controls / 'fes2182
         capped = self._run('fes2182-detfit.sh', OUT='capped', REPS='1')
         self.assertEqual(capped.returncode, 124, capped.stderr)
         self.assertIn('fit failed; reports not read', (self.outputs / 'capped/results.txt').read_text())
+
+    def test_run_timeout_reports_diagnostics(self):
+        run_out = self.outputs / 'fit-planonce3'
+        run_out.mkdir(parents=True, exist_ok=True)
+        (run_out / 'results.txt').write_text('plan failed early\n')
+        timeout_exc = subprocess.TimeoutExpired(
+            cmd=['bash', 'fes2182-planonce3.sh'],
+            timeout=80,
+            output='out-line\n',
+            stderr='err-line\n',
+        )
+        with mock.patch.object(subprocess, 'run', side_effect=timeout_exc):
+            with self.assertRaises(self.failureException) as ctx:
+                self._run('fes2182-planonce3.sh')
+        msg = str(ctx.exception)
+        self.assertIn('timed out after', msg)
+        self.assertIn('invocations=0', msg)
+        self.assertIn('fit-planonce3: plan failed early', msg)
+        self.assertIn('out-line', msg)
+        self.assertIn('err-line', msg)
 
 
 if __name__ == '__main__':
