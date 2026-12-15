@@ -5,7 +5,7 @@ built around [`fes_i386_cpu`](../fes-common/rtl/i386/). This directory holds
 phases M1 to M5: the AT core, the firmware build, the register-level VGA with
 its capture writer, the 720p presenter, the display plane on DDR port 2, and a
 simulation of the machine with the Bochs oracle standing in for the CPU. The
-speaker, OPL2, Sound Blaster 2.0 DSP and mixer are checked beside the AT core.
+speaker, OPL2, Sound Blaster 16 DSP (4.05), CT1745 mixer and stereo L/R mixer are checked beside the AT core.
 Phase M5 (CPU Phase 3) is the [system](#m5-system): the machine with
 `fes_i386_cpu` on DDR port 0 in a DE10-Nano package, `fes.pc386`, sealed with
 Quartus 17.0.2.
@@ -33,8 +33,8 @@ Quartus 17.0.2.
 | [`rtl/pc386_ram.sv`](rtl/pc386_ram.sv) | Inferred RAMs and FIFOs: one clock, two clocks, show-ahead |
 | [`rtl/pc386_audio.sv`](rtl/pc386_audio.sv) | Audio beside the AT core: the OPL2 and DSP on its sound port, IRQ routing, the mixer |
 | [`rtl/pc386_opl2.sv`](rtl/pc386_opl2.sv) | OPL2: the [opl2_fpga import](vendor/opl2_fpga/README.md) behind the AdLib port, with status, timers and the 49,715.9 Hz enable |
-| [`rtl/pc386_sb.sv`](rtl/pc386_sb.sv) | Sound Blaster 2.0 DSP, version 2.01: commands, DMA on channel 1, IRQ |
-| [`rtl/pc386_mixer.sv`](rtl/pc386_mixer.sv) | Box-filter resampler of speaker, OPL2 and DSP to 48 kHz, gains, DC blocker |
+| [`rtl/pc386_sb.sv`](rtl/pc386_sb.sv) | Sound Blaster 16 DSP (version 4.05) and CT1745 mixer: SB 2.01 / ADPCM backwards compatibility, 8-bit ch1 and 16-bit ch5 DMA, split 8/16-bit IRQ acks |
+| [`rtl/pc386_mixer.sv`](rtl/pc386_mixer.sv) | Stereo L/R 48 kHz box-filter resampler for speaker, OPL2 and SB16 DSP with zero-DSP CT1745 attenuation, DC blocker and unity-exact mono downmix for DE25 |
 | [`rtl/top.sv`](rtl/top.sv) | The board shell: PLLs, the HPS GP interface, HDMI I2C, `fes_hps_ddr`, 720p HDMI and I2S |
 | [`rtl/pc386_system.sv`](rtl/pc386_system.sv) | The `fes.computer` 1.1 mailbox and [storage endpoint](../fes-common/rtl/fes_computer_storage.v), the machine, its audio and `fes_i386_cpu`: Hold and the DDR ports' hold, the record's settings, the CPU's resets, I/O and INTA handshake, attribute map, the status words |
 | [`rtl/pc386_rom.sv`](rtl/pc386_rom.sv) | The BIOS and VGA BIOS in M10K, answering the CPU's port 0 reads of their ranges |

@@ -61,7 +61,7 @@ The scope is the CPU design's list and nothing more:
 | --- | --- | --- |
 | AT core | Two 8259 PICs, an 8254 PIT, two 8237 DMA controllers, an 8042 with A20, reset and a PS/2 aux port, port 92h, an MC146818 RTC with CMOS, an 82077AA-subset floppy controller and its CMOS configuration ([removable media](../../../docs/design/pc386-removable-media.md), slices F1 and F2) | Serial and parallel ports, game port |
 | Video | Register-level VGA: text modes, mode 13h, unchained 256-colour | SVGA, VESA BIOS extensions |
-| Audio | PC speaker (PIT channel 2 and direct port 61h), OPL2, Sound Blaster 2.0-class DSP with 8-bit PCM and ADPCM DMA | OPL3 and Sound Blaster Pro, MT-32, CMS, Sound Source |
+| Audio | PC speaker (PIT channel 2 and direct port 61h), OPL2, Sound Blaster 16 DSP (4.05) + CT1745 stereo mixer with 8-bit ch1 and 16-bit ch5 PCM/ADPCM DMA (true L/R stereo on DE10; mono downmix on DE25) | OPL3, MT-32, CMS, Sound Source |
 | Input | Host key events through the 8042, PS/2 mouse from `fes.mouse.relative` | Joystick, wheel mouse |
 | Storage | One ATA hard-disk image in HPS DDR; floppy drives in simulation (`machine_tb`) | Second disk, CD-ROM, floppy media on the kit ([removable media](../../../docs/design/pc386-removable-media.md) slices F3–F4 and C1–C5) |
 
@@ -110,7 +110,7 @@ controller, not its bus.
 | --- | --- | --- |
 | KF8259 (MIT import) | Master at 20h and slave at A0h in cascade, slave INT on master IR2 | None to the import. New wrapper: the CPU's INTA request runs both acknowledge cycles inside the machine and returns the vector; the slave supplies it for IR2. |
 | KF8253 (MIT import) | 8254 at 40h | Add the 8254 read-back command (control word bits 7:6 = 11) and the status byte as a recorded local change, with an equivalence test of the unchanged paths, as the existing counter change has. Channel 0 drives IRQ0, channel 1 the refresh toggle on port 61h bit 4, channel 2 the speaker. |
-| [`fes_dma8237.sv`](../cores/fes-common/rtl/fes_dma8237.sv) (was `pcxt_dma.sv`) | Two 8237s: 8-bit channels 0–3 at 00h, 16-bit channels 4–7 at C0h | Keep the register model, priority, modes and auto-init. Replace the ISA memory half with the CPU's DMA port and the ISA peripheral half with direct on-board DREQ/DACK. Add AT page registers (81h–8Fh, eight bits, 24-bit addresses) and cascade on channel 4. The second controller is not this module: it is [`pc386_dma2_registers.sv`](../cores/fes-pc386/rtl/pc386_dma2_registers.sv), its register file with no transfer engine, since no device in this scope uses channels 5–7 (see [Interrupts and DMA](#interrupts-and-dma)). DMA0 refresh service goes away. |
+| [`fes_dma8237.sv`](../cores/fes-common/rtl/fes_dma8237.sv) (was `pcxt_dma.sv`) | Two 8237s: 8-bit channels 0–3 at 00h, 16-bit channels 4–7 at C0h | Keep the register model, priority, modes and auto-init. Replace the ISA memory half with the CPU's DMA port and the ISA peripheral half with direct on-board DREQ/DACK. Add AT page registers (81h–8Fh, eight bits, 24-bit addresses) and cascade on channel 4. Controller 2 instantiates the same module inside [`pc386_at_core.sv`](../cores/fes-pc386/rtl/pc386_at_core.sv) with `WORD_ADDRESS = 1` and serves 16-bit SB16 transfers on channel 5 through a word-splitting bridge onto the 8-bit DMA bus (see [Interrupts and DMA](#interrupts-and-dma)). DMA0 refresh service goes away. |
 | [`pcxt_speaker.sv`](../cores/fes-pcxt/rtl/pcxt_speaker.sv) | PC speaker source in the mixer | Its 48 kHz window becomes a rational enable of the sealed clock instead of fixed 100 MHz constants. |
 | KF8255 PPI | Not used | The AT has no 8255. Port 61h is a small register (below). |
 | XT keyboard transport | Not used | The 8042 replaces it. |
@@ -134,7 +134,7 @@ contract when a card needs it.
 - 8042 keyboard controller, host key events and PS/2 aux mouse.
 - MC146818-compatible RTC with 128 bytes of CMOS.
 - Register-level VGA, frame capture and the 720p presenter.
-- OPL2 wrapper around an imported core, Sound Blaster 2.0 DSP, mixer.
+- OPL2 wrapper around an imported core, Sound Blaster 16 DSP 4.05 + CT1745 mixer, stereo L/R mixer.
 - ATA device with a DDR-resident image, CRC check and dirty tracking.
 - HPS DDR port plan, arbiters and a 128-to-64-bit beat splitter for the
   display plane.
@@ -228,11 +228,11 @@ Unclaimed ports read FFh and drop writes, like a floating ISA bus.
 | 081–08F | DMA page registers | |
 | 092 | System control port A | Bit 0 fast CPU reset, bit 1 A20 |
 | 0A0–0A1 | PIC 2 | |
-| 0C0–0DF | DMA controller 2 | 16-bit channels; channel 4 is the cascade. Registers only: it runs no transfer |
+| 0C0–0DF | DMA controller 2 | 16-bit channels 4–7 (`fes_dma8237` with `WORD_ADDRESS = 1`); channel 4 is the cascade, channel 5 serves SB16 16-bit DMA via a word-splitting bridge onto the 8-bit DMA bus |
 | 0F0–0FF | x87 | Reads FFh until the x87 milestone |
 | 1F0–1F7, 3F6 | ATA primary channel | IRQ14 |
 | 3F2, 3F4, 3F5, 3F7 | [Floppy controller](../../../docs/design/pc386-removable-media.md#controller) (`pc386_fdc`) | IRQ6, DMA channel 2. 3F0h, 3F1h and 3F3h read FFh. No drive is fitted until slice F3 commits disks |
-| 220–22F by default, or 240–24F | Sound Blaster, base set by the [setting](#sound-blaster-setting) | Base+6 reset, base+8–9 OPL2, base+A read, base+C write and status, base+E read status and IRQ acknowledge |
+| 220–22F by default, or 240–24F | Sound Blaster 16, base set by the [setting](#sound-blaster-setting) | Base+0–1 OPL2 alias, base+4–5 CT1745 mixer index/data, base+6 reset, base+8–9 OPL2, base+A DSP read, base+C DSP write/status, base+E 8-bit read status and 8-bit IRQ ack, base+F 16-bit IRQ ack |
 | 260–263 | [EMS board](#ems-board) page registers | Write-only; read FFh |
 | 388–389 | OPL2 (AdLib) | Same chip as base+8–9 |
 | 3B0–3DF | VGA | Mono or colour CRTC and status addresses follow misc output bit 0 |
@@ -255,50 +255,45 @@ count 18, so bit 4 changes every 15.09 µs
 | --- | --- | --- | --- |
 | 0 | PIT channel 0 | 8 | RTC |
 | 1 | 8042 keyboard | 9 | Sound Blaster if set to IRQ 2 (the card's IRQ 2 line), else free |
-| 2 | Cascade | 10–11 | Free |
-| 3 | Sound Blaster if set to 3, else free (no serial) | 12 | 8042 aux mouse |
-| 4 | Free (no serial) | 13 | x87, later |
-| 5 | Sound Blaster if set to 5, else free | 14 | ATA |
-| 6 | Floppy controller | 15 | Free |
-| 7 | Sound Blaster by default | | |
+| 2 | Cascade | 10 | Sound Blaster 16 if selected via CT1745 mixer register 80h, else free |
+| 3 | Sound Blaster if set to 3, else free (no serial) | 11 | Free |
+| 4 | Free (no serial) | 12 | 8042 aux mouse |
+| 5 | Sound Blaster if set to 5, else free | 13 | x87, later |
+| 6 | Floppy controller | 14 | ATA |
+| 7 | Sound Blaster by default | 15 | Free |
 
-DMA channel 1 is the Sound Blaster's and channel 2 the floppy controller's
-([removable media](../../../docs/design/pc386-removable-media.md)). No other device uses DMA.
+DMA channel 1 is the Sound Blaster's 8-bit channel, channel 2 is the floppy
+controller's ([removable media](../../../docs/design/pc386-removable-media.md)),
+and channel 5 is the Sound Blaster 16's 16-bit channel. No other device uses DMA.
 
-Controller 2 (channels 4–7) is its register file only
-(`pc386_dma2_registers.sv`), on the DE10 386 and on both DE25 models. Base
-addresses and counts read back through the byte flip-flop, the status
-register shows software request bits, the temporary register reads 0, and
-mode, mask and page writes are accepted. It never runs a cycle. This differs
-from `fes_dma8237` in one guest-visible way. The full controller serves a
-block-mode software request (request register D2h) on an unmasked channel,
-and every unmasked channel once command bit 6 inverts the DREQ sense. Here
-such a request is latched and readable but never served, so the channel's
-address and count do not move, no terminal-count status bit is set, and the
-request bit stays set until the guest clears it. No device raises a
-controller-2 DREQ, so nothing else can start a transfer there. The DE10
-carried the full controller until #2590; those transfers ran there (with no
-data path) and no longer do.
+Controller 2 (channels 4–7) instantiates a full `fes_dma8237` with
+`ADDRESS_BITS = 24`, `AT_PAGES = 1`, `REFRESH = 0`, and `WORD_ADDRESS = 1` inside
+[`pc386_at_core.sv`](../cores/fes-pc386/rtl/pc386_at_core.sv), paired with AT
+page registers (`8Fh` ch4, `8Bh` ch5, `89h` ch6, `8Ah` ch7). Channel 4 provides
+the cascade link; channels 5–7 perform 16-bit word-addressed DMA (`128 KiB` page
+aligned), arbitrated alongside controller 1 and transferred over the existing
+8-bit CPU/EMS DMA bus by a 16-bit word-splitting bridge (`DMA_CTL2_MEM_LO`,
+`DMA_CTL2_MEM_GAP`, `DMA_CTL2_MEM_HI`, `DMA_CTL2_DEV`). When Sound Blaster 16
+requests 16-bit playback or recording (`dma16_req`), controller 2 asserts DACK5
+and transfers 16-bit samples at two byte beats per sample period.
 
 ### Sound Blaster setting
 
-On a real card the base port, IRQ and DMA channel were jumpers, and DOS games
-asked the player for them in their setup programs. pc386 makes them a machine
-setting, with the choices the SB 2.0's jumpers allowed. The CT1350B user
-reference manual (pages 1-7, 1-8 and 1-11, [scan](https://theretroweb.com/expansioncards/s/creative-sound-blaster-2-0-ct1350))
-gives them:
+On a real card the base port, IRQ and DMA channels were configured by jumpers
+or software mixer registers, and DOS games asked the player for them in their
+setup programs. pc386 sets the card base port, IRQ and 8-bit DMA channel via a
+machine setting (`H5` 16-bit DMA is fixed on channel 5, matching CT1745 default):
 
 | Resource | Choices | Default |
 | --- | --- | --- |
-| Base port | 220h or 240h ("Only two I/O addresses are selectable") | 220h |
-| IRQ | 2, 3, 5 or 7 | 7 |
-| DMA channel | 1 only ("You can not change the DMA channel") | 1 |
+| Base port | 220h or 240h | 220h |
+| IRQ | 2, 3, 5, 7 (plus 10 via CT1745 `80h`) | 7 |
+| DMA channels | 8-bit: 1 (`D1`), 16-bit: 5 (`H5`) | `D1 H5` |
 
-The manual's factory line is `SET BLASTER=A220 I7 D1 T3`. Some secondary
-listings give other DMA choices (1, 3 or 5) or IRQ 9; the manual and the
-Total Hardware 99 jumper table for the CT1350 agree with the table above, so
-it stands. The setting keeps a DMA field so a later Pro-class card can widen
-it; for SB 2.0 it accepts only 1.
+The games disk environment reports `SET BLASTER=A220 I7 D1 H5 T6` (matching
+Sound Blaster 16 Type 6 hardware). CT1745 mixer registers `80h` and `81h` read
+back and allow software reprogramming of IRQ selection (2/9, 5, 7, 10) and DMA
+channel selection (ch1, ch5).
 
 - **Stored** in the per-game `fes.pc386.machine` record
   ([persistence](#persistence)), written by FogCast's settings, like the speed
@@ -1126,11 +1121,11 @@ reproduce the games' music. The committed log comes from a start-up exercise
 program, and Ultima VII waits for a fixture with HIMEMX
 ([2026-10-26 record](../../../docs/validation/2026-10-26-pc386-m3-audio/summary.md)).
 
-### Sound Blaster 2.0 DSP
+### Sound Blaster 16 DSP and CT1745 mixer
 
-An original RTL model of DSP version 2.01, written from Creative's hardware
-programming guide, with DOSBox-X's emulation as the behavioural reference for
-cases the guide leaves open.
+An original RTL model of Sound Blaster 16 DSP version 4.05 and the CT1745
+stereo mixer, preserving full SB 2.01 / ADPCM backwards compatibility with
+DOSBox-X as the behavioural reference for undocumented corner cases.
 
 | Command | Function |
 | --- | --- |
@@ -1138,72 +1133,55 @@ cases the guide leaves open.
 | 10h | Direct 8-bit DAC |
 | 14h, 91h | Single-cycle 8-bit DMA playback, normal and high speed |
 | 1Ch, 90h, 48h | Auto-init 8-bit DMA, normal and high speed, block size |
-| DAh, D0h, D4h | Exit auto-init, halt, continue DMA |
-| 40h | Time constant: rate = 1,000,000 / (256 − TC); high speed up to 44.1 kHz |
+| `41h`, `42h` | Output/input sample rate in Hz (big-endian 16-bit, fractional phase accumulator, 5000–48000 Hz) |
+| `Bx`, `Cx` (`b6/b0–b7`, `c6/c0–c7`) | SB16 16-bit (ch5) & 8-bit (ch1) DMA playback/record: mono/stereo, signed/unsigned, single-cycle/auto-init, 16-bit length |
+| DAh, D0h, D4h, `D5h`, `D6h`, `D9h` | Exit 8-bit/16-bit auto-init (`DAh`/`D9h`), halt/continue 8-bit (`D0h`/`D4h`) and 16-bit (`D5h`/`D6h`) DMA |
+| 40h | Legacy time constant: rate = 1,000,000 / (256 − TC) |
 | D1h, D3h, D8h | Speaker on, off, status |
-| 20h, 24h, 2Ch, 98h, 99h | Recording: returns silence (80h) at the programmed rate so DMA and IRQs complete |
-| E0h, E1h, E2h | DSP identification (inverted byte), version (02h 01h), DMA identification |
-| F2h | Force IRQ, 10 µs later as in DOSBox-X, which IRQ-probing detection code uses |
-| 80h | Silence for a sample count, then IRQ (some games time with it) |
+| 20h, 24h, 2Ch, 98h, 99h | Legacy recording: returns silence (80h) at the programmed rate so DMA and IRQs complete |
+| E0h, E1h, E2h, `E3h` | DSP identification (inverted byte), version (`04h 05h`), DMA identification, Creative copyright string (45 bytes) |
+| F2h, `F3h` | Force 8-bit IRQ (`F2h`) or 16-bit IRQ (`F3h`), 10 µs later as in DOSBox-X |
+| 80h | Silence for a sample count, then IRQ |
 | 74h–77h, 16h, 17h | Single-cycle 4-, 2.6- and 2-bit ADPCM DMA playback, without and with a reference byte |
 | 7Dh, 7Fh, 1Fh | Auto-init 4-, 2.6- and 2-bit ADPCM with a reference byte |
 | E4h, E8h | Write and read the test register |
 
-- During a high-speed transfer the DSP ignores commands until the block ends,
-  as the real DSP does.
-- Write-status bit 7 reads busy for 1-2 µs after each command byte
-  (estimate), so detection code that waits for not-busy sees the edge. The
-  status ports read AAh (busy or data ready) and 2Ah otherwise, the values
-  DOSBox-X records from a real SB 2.0; odd ports alias the even one below.
-- Reset completes 20 µs after release, not the guide's "about 100 µs":
-  detection loops that poll base+E a fixed number of times at 720 ns per read
-  give up before 100 µs, and DOSBox-X's 20 µs is what the game library has
-  been run against.
-- DREQ on channel 1 at the sample rate; the IRQ at block end on the set line,
-  acknowledged by reading base+E.
-- The DAC holds the last sample, muted while the speaker is off.
-- ADPCM DMA decodes as DOSBox-X's `decode_ADPCM_4/3/2_sample` do, high
-  bits first. Serpent Isle's intro narration is 4-bit ADPCM (75h then 74h,
-  #1455), and the game waits for each block's IRQ. The card takes one byte
-  per 2, 3 or 4 sample periods; the first code plays as its byte arrives.
-  The IRQ comes with the block's last byte, after length + 1 bytes, and that
-  byte's later codes still play: a block started at that IRQ, as Serpent
-  Isle's driver chains them, takes its first byte after them. A reference byte plays as itself for its
-  byte's periods (DOSBox-X plays no sample for it), and auto-init takes one
-  only at the start. Forms without one continue the previous reference and
-  step, which a DSP reset sets to 80h and 0 (DOSBox-X keeps them). Creative's
-  ADPCM rate limits (12 kHz for 4-bit) are not applied, as for PCM.
-- Unknown commands are consumed and ignored, with the argument bytes
-  DOSBox-X's command table gives them, so a length is not taken for a
-  command.
-- E2h writes DOSBox-X's identification byte (a running sum seeded AAh with a
-  rotating XOR seeded 96h) by DMA; it raises no IRQ.
-
-Ultima VII also lists the Sound Blaster Pro. The acceptance setups choose SB
-2.0 (mono) settings in their install programs; Pro stereo comes with OPL3.
+- During legacy high-speed DMA (`90h`/`91h`/`98h`/`99h`), command writes pause
+  until the block ends; SB16 `Bx`/`Cx` transfers remain responsive to pause,
+  continue, and exit auto-init commands.
+- Write-status bit 7 reads busy for 1–2 µs after each command byte. Read and
+  status ports return DOSBox-X status patterns; `base+E` acknowledges 8-bit
+  IRQs and `base+F` acknowledges 16-bit IRQs.
+- CT1745 stereo mixer (`base+4` index, `base+5` data): implements reset (`00h`),
+  legacy mirrors (`04h` voice, `22h` master, `26h` FM), independent L/R
+  5-bit gains (`30h–35h` master, voice, FM), PC speaker gain (`3Bh`), IRQ
+  select (`80h`: bit0=IRQ2/9, bit1=IRQ5, bit2=IRQ7, bit3=IRQ10), DMA select
+  (`81h`: ch1 + ch5), and IRQ status (`82h`: bit0=8-bit, bit1=16-bit, bit2=MPU).
+- Reset completes 20 µs after release, keeping DOSBox-X timing for fixed-loop
+  detection code.
+- DREQ uses channel 1 for 8-bit (`Cx` and legacy commands) and channel 5 for
+  16-bit (`Bx` commands), wired through `pc386_at_core` `dma2` (`WORD_ADDRESS = 1`).
+- The stereo DAC holds left and right samples separately (`sample_left`, `sample_right`)
+  and supports signed (`mode[4]`), unsigned, mono (duplicated to L/R), and
+  interleaved L/R stereo formats; speaker gate muting applies when speaker is off.
+- ADPCM DMA decodes identically to DOSBox-X's `decode_ADPCM_4/3/2_sample`,
+  preserving Serpent Isle intro speech compatibility.
 
 ### Mixer
 
-Each source is held at its current value and integrated over every 48 kHz
-output period at system-clock resolution, then scaled by the period length:
-one resampler design for a 1-bit speaker, a 49.7 kHz OPL2 and a DSP at up to
-44.1 kHz. It is a box filter. A polyphase filter replaces it only if
-measurements show audible aliasing. The 48 kHz tick comes from the shared
-output's frame request, synchronised into the machine clock, so the mixer
-never drifts against the I2S transmitter in `fes_audio_output`.
+Each source (PC speaker, OPL2, SB16 DSP left/right) is held at its current
+value and box-integrated over every 48 kHz output period at system-clock
+resolution (`fes_audio_output` frame strobe). A time-shared zero-DSP shift-add
+attenuator applies CT1745 master, voice, and FM L/R gains plus PC speaker gain
+while adding zero Cyclone V DSP blocks (`34/112` unchanged). A sequential
+29-bit divider normalizes each L/R integral by period clocks, followed by
+per-channel 30 Hz DC blockers.
 
-Fixed gains put the OPL2 and DSP at about −6 dBFS peak and the speaker at about
-−12 dBFS, with saturation on the sum. The audio contract has no volume control;
-these are constants, tuned by ear against period recordings in Phase M3.
-
-**As built in M3** ([`pc386_mixer.sv`](../cores/fes-pc386/rtl/pc386_mixer.sv)):
-OPL2 and DSP at half scale, the speaker at 16384 when on, so a full speaker
-square wave swings ±8192 (−12 dBFS). The area of each period is divided by
-its length in clocks with a 33-clock serial divider. One DC blocker near 30 Hz
-follows the sum rather than the speaker alone; the OPL2 and an idle DSP are
-zero-mean, so it only removes static cone drive and DAC offsets. The gains are
-the design's starting values; tuning them by ear against period recordings
-needs a listener and stays open.
+- **DE10 (`top.sv`):** drives `fes_audio_output` with true stereo
+  `sample_left` and `sample_right` over HDMI I2S.
+- **DE25 / native capture (`pc386_native_pcm`):** uses the unity-exact mono
+  downmix `sample = (sample_left + sample_right) >>> 1` (`0` added M10Ks/DSPs,
+  preserving DE25 Qsys interfaces).
 
 ## Disk
 
@@ -1756,7 +1734,7 @@ replaces each row.
 | CPU glue: memory router, ROM port, attribute map, VGA FIFO, I/O decoder and timing | 900 | 2 | 0 |
 | PIC pair | 600 | 0 | 0 |
 | 8254 | 600 | 0 | 0 |
-| DMA: full controller 1, register-only controller 2, page registers | 1,000 | 0 | 0 |
+| DMA: full controller 1 and controller 2 (`fes_dma8237`), page registers | 1,000 | 0 | 0 |
 | Port 61h, 92h, POST and debug | 100 | 0 | 0 |
 | 8042, keyboard model and table, aux mouse | 1,100 | 2 | 0 |
 | RTC and CMOS | 500 | 1 | 0 |

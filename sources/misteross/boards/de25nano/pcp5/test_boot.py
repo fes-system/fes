@@ -153,9 +153,10 @@ class BootTests(unittest.TestCase):
             self.assertNotIn("pc386_disk.sv", sim_files)
             self.assertNotIn("pc386_presenter.sv", sim_files)
             self.assertNotIn("pc386_snapshot.sv", sim_files)
-            dma2 = "cores/fes-pc386/rtl/pc386_dma2_registers.sv"
-            self.assertIn(dma2, pc.sealer.MACHINE_SOURCES)
-            self.assertEqual(sim_files[Path(dma2).name], fit.MODULE / dma2)
+            dma = "cores/fes-common/rtl/fes_dma8237.sv"
+            self.assertIn(dma, pc.sealer.MACHINE_SOURCES)
+            self.assertEqual(sim_files[Path(dma).name], fit.MODULE / dma)
+            self.assertNotIn("pc386_dma2_registers.sv", sim_files)
             cpu = {"pcp5_at_cpu.sv": sim_files["pcp5_at_cpu.sv"].read_bytes()}
             digests = {}
 
