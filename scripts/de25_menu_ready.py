@@ -12,6 +12,8 @@ zero. Two ready polls settle when the later sequence is equal or greater.
 
 The serial line is ``FES_MENU_READY seq=<n> package=<id>``, printed by
 tenfoot when the menu first displays, including the first-run screen.
+A restore accepts that line only from bytes written after the pre-restore
+log boundary, and only when ``package`` is the baseline menu package.
 """
 
 from __future__ import annotations
@@ -88,16 +90,36 @@ def statuses_settled(docs: list[object]) -> tuple[bool, str]:
     return True, f"displayed_sequence {previous} then {current}"
 
 
-def serial_ready(text: str) -> tuple[bool, str]:
-    """True when the console text contains a menu-ready line."""
-    found = READY_LINE.findall(text or "")
-    if not found:
-        return False, "no FES_MENU_READY line"
-    seq, package = found[-1]
-    return True, f"FES_MENU_READY seq={seq} package={package}"
+def serial_ready(text: str, *, after_seq: int = 0, package: str | None = None) -> tuple[bool, str]:
+    """True when a menu-ready line is new enough and for the restored package.
+
+    ``after_seq`` drops a line at or below the last sequence seen before the
+    restore. The runner does not use that as its age check: a restarted
+    tenfoot prints the marker once with a displayed sequence that may be
+    lower than the one from before the restore. The runner instead passes
+    only the bytes written after the pre-restore log boundary, and sets
+    ``package`` to the menu package id captured while the kit was still on
+    that baseline. ``package is None`` skips the package check. An empty
+    package rejects every line, so a missing baseline id cannot match a
+    stale or candidate marker.
+    """
+    accepted: list[tuple[str, str]] = []
+    for seq, pkg in READY_LINE.findall(text or ""):
+        if int(seq) <= after_seq:
+            continue
+        if package is not None and pkg != package:
+            continue
+        accepted.append((seq, pkg))
+    if not accepted:
+        if package == "":
+            return False, "no baseline menu package to match"
+        return False, "no new FES_MENU_READY line for the restored package"
+    seq, pkg = accepted[-1]
+    return True, f"FES_MENU_READY seq={seq} package={pkg}"
 
 
-def judge(docs: list[object], serial_text: str = "") -> tuple[bool, str]:
+def judge(docs: list[object], serial_text: str = "", *, after_seq: int = 0,
+          package: str | None = None) -> tuple[bool, str]:
     """Status JSON first. A sample that was read and is not ready fails closed.
 
     The serial marker covers a missing status only. An old console line must
@@ -109,7 +131,7 @@ def judge(docs: list[object], serial_text: str = "") -> tuple[bool, str]:
     if any(isinstance(doc, dict) for doc in docs):
         return False, detail
     if serial_text:
-        return serial_ready(serial_text)
+        return serial_ready(serial_text, after_seq=after_seq, package=package)
     return False, detail
 
 
@@ -130,12 +152,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--statuses", type=Path, help="JSON lines of runtime status samples")
     parser.add_argument("--serial", type=Path, help="console or supervisor log text")
+    parser.add_argument("--after-seq", type=int, default=0,
+                        help="ignore FES_MENU_READY lines at or below this sequence")
+    parser.add_argument("--package", default=None,
+                        help="accept only this restored baseline menu package id")
     args = parser.parse_args(argv)
     docs = _load_statuses(args.statuses) if args.statuses and args.statuses.is_file() else []
     serial_text = ""
     if args.serial and args.serial.is_file():
         serial_text = args.serial.read_text(errors="replace")
-    ready, detail = judge(docs, serial_text)
+    ready, detail = judge(docs, serial_text, after_seq=args.after_seq, package=args.package)
     print(detail)
     return 0 if ready else 1
 

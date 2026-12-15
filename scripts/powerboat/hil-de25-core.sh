@@ -461,6 +461,128 @@ if ! before_check; then
   CLAIMED=0
   echo NOTSTARTED > "$D/verdict"; exit 3
 fi
+# Print supervisor.log bytes written after the pre-restore boundary.
+# LOG_DIR holds supervisor.log and, after a rotation, supervisor.log.1.
+# BOUNDARY_PRESENT=0 means the log did not exist yet, so the current file is new.
+# BOUNDARY_PRESENT=1 plus inode and offset keeps the tail of that inode and,
+# when rotation replaced it, the whole new file. An older .1 is not read.
+menu_log_since_boundary(){
+  local log="$LOG_DIR/supervisor.log" old="$LOG_DIR/supervisor.log.1"
+  local present="${BOUNDARY_PRESENT:-}" ino="${BOUNDARY_INODE:-}" off="${BOUNDARY_OFFSET:-0}"
+  local cur_ino old_ino
+  case "$off" in ''|*[!0-9]*) return 1;; esac
+  if [ "$present" = 0 ]; then
+    if [ -f "$log" ]; then cat "$log"; fi
+    return 0
+  fi
+  case "$ino" in ''|0|*[!0-9]*) return 1;; esac
+  old_ino=$(stat -c %i "$old" 2>/dev/null || echo none)
+  cur_ino=$(stat -c %i "$log" 2>/dev/null || echo none)
+  if [ "$old_ino" = "$ino" ]; then
+    tail -c +$((off + 1)) "$old" 2>/dev/null || true
+  fi
+  if [ "$cur_ino" = "$ino" ]; then
+    tail -c +$((off + 1)) "$log" 2>/dev/null || true
+  elif [ -f "$log" ]; then
+    cat "$log"
+  fi
+}
+# end menu_log_since_boundary
+
+# The serial reader is installed even when the status reader cannot be built.
+# A missing status tool leaves the menu smoke on its HDMI frame. The restore
+# check then uses only a post-boundary serial line, or fails closed.
+write_menu_serial_cmd(){
+  [ -n "${HIL_DE25_MENU_SERIAL_CMD:-}" ] && return 0
+  [ -x "$D/out/menu-serial.sh" ] && return 0
+  declare -f menu_log_since_boundary > "$D/out/menu-log-since.sh"
+  printf '\nmenu_log_since_boundary\n' >> "$D/out/menu-log-since.sh"
+  chmod 700 "$D/out/menu-log-since.sh"
+  # $? in the remote command must stay for the kit shell. The host expands
+  # only the boundary values, then single-quotes the remote status check.
+  python3 - "$D/out/menu-serial.sh" "$D/out/menu-log-boundary" "$D/out/menu-log-since.sh" "$KIT" <<'PY'
+import shlex, sys
+dest, boundary, since, kit = sys.argv[1:]
+script = """#!/bin/sh
+set -eu
+boundary=%s
+since=%s
+[ -f "$boundary" ] || { echo "menu log boundary missing" >&2; exit 1; }
+present=$(sed -n 's/^present=//p' "$boundary")
+ino=$(sed -n 's/^inode=//p' "$boundary")
+off=$(sed -n 's/^offset=//p' "$boundary")
+case "$present" in 0|1) ;; *) echo "menu log boundary is incomplete" >&2; exit 1;; esac
+case "$off" in ''|*[!0-9]*) echo "menu log boundary offset is not a number" >&2; exit 1;; esac
+case "$ino" in ''|*[!0-9]*) echo "menu log boundary inode is not a number" >&2; exit 1;; esac
+qpresent=$(printf %%q "$present")
+qino=$(printf %%q "$ino")
+qoff=$(printf %%q "$off")
+exec /home/deano/lander-hilq/kits/kssh %s -i "cat > /tmp/fes-menu-log.sh && chmod 700 /tmp/fes-menu-log.sh && LOG_DIR=/run/fogcast/software BOUNDARY_PRESENT=$qpresent BOUNDARY_INODE=$qino BOUNDARY_OFFSET=$qoff sh /tmp/fes-menu-log.sh; "'rc=$?; rm -f /tmp/fes-menu-log.sh; exit $rc' < "$since"
+""" % (shlex.quote(boundary), shlex.quote(since), shlex.quote(kit))
+open(dest, "w").write(script)
+PY
+  chmod 700 "$D/out/menu-serial.sh"
+}
+install_menu_marker_cmds(){
+  write_menu_serial_cmd
+  [ -n "${HIL_DE25_MENU_STATUS_CMD:-}" ] && return 0
+  [ -x "$D/out/menu-status.sh" ] && return 0
+  local bin=$D/out/de25-menu-status src=$POLICY_DIR/de25_menu_status
+  if [ ! -d "$src" ]; then
+    echo "de25_menu_status tool is missing: $src" | tee -a "$D/logs/driver.log"
+    return 0
+  fi
+  if ! (cd "$src" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOFLAGS=-mod=mod \
+      go build -buildvcs=false -trimpath -o "$bin" .) >"$D/logs/menu-status-build.log" 2>&1; then
+    echo "de25-menu-status build failed; restore marker will use the serial line only" | tee -a "$D/logs/driver.log"
+    return 0
+  fi
+  printf '%s\n' '#!/bin/sh' \
+    "exec /home/deano/lander-hilq/kits/kssh $(printf %q "$KIT") -i 'cat > /tmp/fes-menu-status && chmod 700 /tmp/fes-menu-status && /tmp/fes-menu-status; rc=\$?; rm -f /tmp/fes-menu-status; exit \$rc' < $(printf %q "$bin")" \
+    > "$D/out/menu-status.sh"
+  chmod 700 "$D/out/menu-status.sh"
+}
+# end install_menu_marker_cmds
+
+# Last FES_MENU_READY package while the kit is still the recorded baseline.
+# This is the package a post-restore marker must name. It is not the pass/fail
+# read: the whole log is allowed here because nothing under test has run.
+capture_baseline_menu_marker(){
+  local line pkg
+  line=$(/home/deano/lander-hilq/kits/kssh "$KIT" 'grep -h -o "FES_MENU_READY seq=[0-9][0-9]* package=[A-Za-z0-9._:-][A-Za-z0-9._:-]*" /run/fogcast/software/supervisor.log /run/fogcast/software/supervisor.log.1 2>/dev/null | tail -n 1' || true)
+  pkg=${line##* package=}
+  [ "$pkg" != "$line" ] || pkg=
+  printf '%s\n' "$pkg" > "$D/out/menu-baseline-package.txt"
+  echo "baseline menu package before mutation: ${pkg:-none}" | tee -a "$D/logs/driver.log"
+}
+
+# Inode and size of supervisor.log immediately before restore. Missing file is
+# present=0, so the log created by the restored menu counts as new. A failed
+# read leaves no boundary file and the serial check fails closed.
+record_menu_restore_boundary(){
+  local line ino off
+  if ! line=$(/home/deano/lander-hilq/kits/kssh "$KIT" 'if [ -f /run/fogcast/software/supervisor.log ]; then stat -c "%i %s" /run/fogcast/software/supervisor.log; else echo absent; fi'); then
+    echo "menu log boundary was not recorded; serial marker will not pass" | tee -a "$D/logs/driver.log"
+    rm -f "$D/out/menu-log-boundary"
+    return 0
+  fi
+  if [ "$line" = absent ]; then
+    printf 'present=0\ninode=\noffset=0\n' > "$D/out/menu-log-boundary"
+  else
+    ino=${line%% *}
+    off=${line##* }
+    case "$ino" in *[!0-9]*) ino=0;; esac
+    case "$off" in *[!0-9]*) off=0;; esac
+    printf 'present=1\ninode=%s\noffset=%s\n' "$ino" "$off" > "$D/out/menu-log-boundary"
+  fi
+  echo "menu log boundary $(tr '\n' ' ' < "$D/out/menu-log-boundary")" | tee -a "$D/logs/driver.log"
+}
+
+# The kit is still the recorded baseline. Remember the menu package tenfoot
+# already printed, and install the serial reader before anything is mutated.
+# The status reader is optional: its build failure must not skip the serial reader.
+install_menu_marker_cmds || true
+capture_baseline_menu_marker || true
 # Install and activate the exact-head managed software before either smoke.
 SOFTWARE_CLI=(go run ./cmd/fes-software --config "$SWAP_HOME/.config/fogcast/config.toml")
 SW_READY=0
@@ -497,30 +619,6 @@ fi
 # Every package runs under this one claim and software activation; the run
 # passes only if every package passes. A single package keeps the $D/out
 # layout; several packages each get $D/out/<slug>.
-# The MENU-up marker reads runtime status on the kit. Build the one-shot
-# reader once. A build failure leaves the scripts unset; the menu smoke then
-# keeps its HDMI frame as a diagnostic, and the restore check uses the serial
-# line or fails closed.
-install_menu_marker_cmds(){
-  [ -n "${HIL_DE25_MENU_STATUS_CMD:-}" ] && return 0
-  local bin=$D/out/de25-menu-status src=$POLICY_DIR/de25_menu_status
-  if [ ! -d "$src" ]; then
-    echo "de25_menu_status tool is missing: $src" | tee -a "$D/logs/driver.log"
-    return 0
-  fi
-  if ! (cd "$src" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOFLAGS=-mod=mod \
-      go build -buildvcs=false -trimpath -o "$bin" .) >"$D/logs/menu-status-build.log" 2>&1; then
-    echo "de25-menu-status build failed; restore marker will use the serial line only" | tee -a "$D/logs/driver.log"
-    return 0
-  fi
-  printf '%s\n' '#!/bin/sh' \
-    "exec /home/deano/lander-hilq/kits/kssh $(printf %q "$KIT") -i 'cat > /tmp/fes-menu-status && chmod 700 /tmp/fes-menu-status && /tmp/fes-menu-status; rc=\$?; rm -f /tmp/fes-menu-status; exit \$rc' < $(printf %q "$bin")" \
-    > "$D/out/menu-status.sh"
-  printf '%s\n' '#!/bin/sh' \
-    "exec /home/deano/lander-hilq/kits/kssh $(printf %q "$KIT") 'grep -h FES_MENU_READY /run/fogcast/software/supervisor.log /run/fogcast/software/supervisor.log.1 2>/dev/null || true'" \
-    > "$D/out/menu-serial.sh"
-  chmod 700 "$D/out/menu-status.sh" "$D/out/menu-serial.sh"
-}
 install_menu_marker_cmds || true
 ALL_PASS=1
 for i in "${!PKGS[@]}"; do
@@ -626,6 +724,10 @@ PY
   curl --noproxy '*' -sS --max-time 30 -H 'Content-Type: application/json' -d '{"target":"de25"}' "http://$API/api/v1/session/stop" > "$OUT/stop-after-smoke.json" 2>/dev/null || true
 done
 PASS=$ALL_PASS
+# Snapshot the supervisor log before Stop and baseline reactivation. A marker
+# already in the log, including one the candidate bundle printed, is before
+# this offset and cannot verify the restored menu.
+record_menu_restore_boundary || true
 # Stop is repeated idempotently, then the recorded baseline bundle is reactivated.
 curl --noproxy '*' -sS --max-time 30 -H 'Content-Type: application/json' -d '{"target":"de25"}' "http://$API/api/v1/session/stop" > "$D/out/stop-final.json" || true
 sleep 2
@@ -664,8 +766,8 @@ read_menu_status(){
   return 1
 }
 
-# Tenfoot's FES_MENU_READY lines from the supervisor log, which is also the
-# console mirror. Tests set HIL_DE25_MENU_SERIAL_CMD.
+# Bytes of the supervisor log written after the pre-restore boundary.
+# Tests set HIL_DE25_MENU_SERIAL_CMD. A missing boundary fails closed.
 read_menu_serial(){
   if [ -n "${HIL_DE25_MENU_SERIAL_CMD:-}" ]; then
     "$HIL_DE25_MENU_SERIAL_CMD"
@@ -679,10 +781,14 @@ read_menu_serial(){
 }
 
 judge_menu(){
-  local statuses=$1 serial=${2:-}
+  local statuses=$1 serial=${2:-} pkg=
   [ -n "${MENU_SCRIPTS:-}" ] && [ -f "$MENU_SCRIPTS/de25_menu_ready.py" ] || return 1
   if [ -n "$serial" ]; then
-    command python3 "$MENU_SCRIPTS/de25_menu_ready.py" --statuses "$statuses" --serial "$serial"
+    # package is the baseline menu id captured before mutation. Empty rejects
+    # every line. The serial command already dropped bytes from before the
+    # restore boundary, so sequence order is not a second age check.
+    pkg=$(tr -d '\n' < "$D/out/menu-baseline-package.txt" 2>/dev/null || true)
+    command python3 "$MENU_SCRIPTS/de25_menu_ready.py" --statuses "$statuses" --serial "$serial" --package "$pkg"
   else
     command python3 "$MENU_SCRIPTS/de25_menu_ready.py" --statuses "$statuses"
   fi

@@ -92,6 +92,26 @@ class MenuReadyTests(unittest.TestCase):
         ready, detail = self.mod.serial_ready("Step 1 of 4\nRoom failed: Home\n")
         self.assertFalse(ready)
 
+    def test_serial_marker_rejects_a_stale_sequence_and_a_foreign_package(self) -> None:
+        text = "\n".join((
+            "FES_MENU_READY seq=4 package=baseline-menu",
+            "FES_MENU_READY seq=9 package=candidate",
+            "FES_MENU_READY seq=2 package=baseline-menu",
+        ))
+        ready, detail = self.mod.serial_ready(text, after_seq=4, package="baseline-menu")
+        self.assertFalse(ready, detail)
+        ready, detail = self.mod.serial_ready(text, package="baseline-menu")
+        self.assertTrue(ready, detail)
+        self.assertIn("seq=2", detail)
+        self.assertNotIn("candidate", detail)
+        ready, detail = self.mod.serial_ready(
+            "FES_MENU_READY seq=3 package=candidate\n", package="baseline-menu")
+        self.assertFalse(ready)
+        ready, detail = self.mod.serial_ready(
+            "FES_MENU_READY seq=3 package=baseline-menu\n", package="")
+        self.assertFalse(ready)
+        self.assertIn("no baseline menu package", detail)
+
     def test_status_wins_over_serial_and_serial_covers_a_missing_status(self) -> None:
         docs = [status(), status(live_seq=6, top_seq=6)]
         ready, detail = self.mod.judge(docs, "FES_MENU_READY seq=1 package=other")

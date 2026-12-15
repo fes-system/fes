@@ -105,6 +105,7 @@ class De25CoreRestoreTests(unittest.TestCase):
 
     def run_restore_epilogue(
         self, verifier_rc: int, *, status: str | None = None, serial: str = "", status_rc: int = 0,
+        package: str = "",
     ) -> tuple[subprocess.CompletedProcess[str], str, str, str]:
         source = DRIVER.read_text()
         epilogue = source[source.index(RESTORE_MARKER) :]
@@ -115,6 +116,7 @@ class De25CoreRestoreTests(unittest.TestCase):
             earlier_capture.mkdir(parents=True)
             (earlier_capture / "1.png").write_text("stale frame\n")
             (run_dir / "logs").mkdir()
+            (run_dir / "out/menu-baseline-package.txt").write_text(package + "\n")
             ledger_path = run_dir / "kit-status.md"
             ledger_path.write_text("## KIT D25 IN USE\n")
             status_cmd = run_dir / "menu-status"
@@ -220,7 +222,7 @@ class De25CoreRestoreTests(unittest.TestCase):
         # The first-run screen is valid. The line is the marker, not the OCR words around it.
         serial = "Step 1 of 4\nSome computers have their built-in software\nFES_MENU_READY seq=3 package=menu\n"
         result, ledger, log, verdict = self.run_restore_epilogue(
-            verifier_rc=0, status_rc=1, serial=serial)
+            verifier_rc=0, status_rc=1, serial=serial, package="menu")
 
         self.assertEqual(result.returncode, 0, log)
         self.assertIn("KIT D25 FREE (baseline verified)", ledger)
@@ -228,6 +230,16 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertIn("restored MENU verified from serial marker", log)
         self.assertIn("seq=3", log)
         self.assertEqual(verdict, "PASS\n")
+
+    def test_candidate_package_marker_keeps_kit_claimed(self) -> None:
+        serial = "FES_MENU_READY seq=8 package=candidate\n"
+        result, ledger, log, verdict = self.run_restore_epilogue(
+            verifier_rc=0, status_rc=1, serial=serial, package="baseline-menu")
+
+        self.assertEqual(result.returncode, 1, log)
+        self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
+        self.assertNotIn("restored MENU verified", log)
+        self.assertEqual(verdict, "FAIL\n")
 
     def test_missing_marker_keeps_kit_claimed(self) -> None:
         for serial in ("", "Step 1 of 4\nRoom failed: Welcome\n"):
@@ -276,9 +288,103 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertNotIn("de25_menu_back", epilogue)
         self.assertIn("de25_menu_ready.py", epilogue)
         self.assertIn("FES_MENU_READY", epilogue)
+        self.assertIn("--package", epilogue)
+        self.assertLess(source.index("capture_baseline_menu_marker || true"), source.index("MUTATED=1"))
+        self.assertLess(
+            source.index("record_menu_restore_boundary || true"),
+            source.index('--requester "lander-hilq-$PR-restore"'))
+        self.assertNotIn("grep -h FES_MENU_READY", source)
         self.assertIn("HIL_DE25_MENU_SCRIPTS", source)
         self.assertIn("resolve_menu_scripts", source)
         self.assertLess(source.index("resolve_menu_scripts"), source.index("CLAIMED=1"))
+
+    def _marker_shell(self) -> str:
+        source = DRIVER.read_text()
+        start = source.index("menu_log_since_boundary(){")
+        end = source.index("# end install_menu_marker_cmds")
+        return source[start:end]
+
+    def test_log_boundary_drops_bytes_from_before_the_restore(self) -> None:
+        fn = self._marker_shell().split("# end menu_log_since_boundary", 1)[0]
+
+        def read(directory: Path, present: str, inode: str, offset: int) -> str:
+            result = subprocess.run(
+                ["bash", "-c", fn + "\nmenu_log_since_boundary\n"],
+                check=False, capture_output=True, text=True,
+                env={
+                    **os.environ, "LOG_DIR": str(directory), "BOUNDARY_PRESENT": present,
+                    "BOUNDARY_INODE": inode, "BOUNDARY_OFFSET": str(offset),
+                },
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            log = directory / "supervisor.log"
+            log.write_text("FES_MENU_READY seq=4 package=baseline\n")
+            inode = subprocess.check_output(["stat", "-c", "%i", str(log)], text=True).strip()
+            offset = log.stat().st_size
+            with log.open("a") as handle:
+                handle.write("FES_MENU_READY seq=1 package=baseline\n")
+            fresh = read(directory, "1", inode, offset)
+            self.assertNotIn("seq=4", fresh)
+            self.assertIn("seq=1", fresh)
+
+            rotated = Path(tempfile.mkdtemp())
+            self.addCleanup(shutil.rmtree, rotated, True)
+            previous = rotated / "supervisor.log"
+            previous.write_text("FES_MENU_READY seq=4 package=candidate\n")
+            old_inode = subprocess.check_output(["stat", "-c", "%i", str(previous)], text=True).strip()
+            old_size = previous.stat().st_size
+            previous.rename(rotated / "supervisor.log.1")
+            (rotated / "supervisor.log").write_text("FES_MENU_READY seq=1 package=baseline\n")
+            after_rotation = read(rotated, "1", old_inode, old_size)
+            self.assertNotIn("candidate", after_rotation)
+            self.assertIn("seq=1", after_rotation)
+
+            absent = Path(tempfile.mkdtemp())
+            self.addCleanup(shutil.rmtree, absent, True)
+            (absent / "supervisor.log.1").write_text("FES_MENU_READY seq=9 package=ancient\n")
+            (absent / "supervisor.log").write_text("FES_MENU_READY seq=2 package=baseline\n")
+            created = read(absent, "0", "", 0)
+            self.assertNotIn("ancient", created)
+            self.assertIn("seq=2", created)
+
+    def test_serial_reader_is_installed_when_the_status_reader_cannot_be_built(self) -> None:
+        body = self._marker_shell() + "\ninstall_menu_marker_cmds\n"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            evidence = root / "run"
+            (evidence / "logs").mkdir(parents=True)
+            (evidence / "out").mkdir()
+            policy = root / "policy"
+            policy.mkdir()
+            env = {**os.environ, "D": str(evidence), "KIT": "D25", "POLICY_DIR": str(policy)}
+            missing = subprocess.run(
+                ["bash", "-c", body], check=False, capture_output=True, text=True, env=env)
+            self.assertEqual(missing.returncode, 0, missing.stdout + missing.stderr)
+            serial = evidence / "out/menu-serial.sh"
+            self.assertTrue(os.access(serial, os.X_OK))
+            script = serial.read_text()
+            self.assertIn("menu-log-boundary", script)
+            self.assertNotIn("grep", script)
+            self.assertFalse((evidence / "out/menu-status.sh").exists())
+            subprocess.run(["bash", "-n", str(serial)], check=True)
+            self.assertIn("menu_log_since_boundary", (evidence / "out/menu-log-since.sh").read_text())
+
+            serial.unlink()
+            (evidence / "out/menu-log-since.sh").unlink()
+            source = policy / "de25_menu_status"
+            source.mkdir()
+            (source / "go.mod").write_text("module example.com/broken\n\ngo 1.22\n")
+            (source / "main.go").write_text("package main\nfunc main( {\n")
+            built = subprocess.run(
+                ["bash", "-c", body], check=False, capture_output=True, text=True, env=env)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            self.assertIn("restore marker will use the serial line only", built.stdout)
+            self.assertTrue(os.access(serial, os.X_OK))
+            self.assertFalse((evidence / "out/menu-status.sh").exists())
 
     def test_status_read_failure_cannot_reuse_a_missing_marker(self) -> None:
         result, ledger, log, verdict = self.run_restore_epilogue(verifier_rc=0, status_rc=1)

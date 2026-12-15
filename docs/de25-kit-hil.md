@@ -265,8 +265,14 @@ framebuffer read as its post-restore MENU gate. The gate is
 `menu_display.available`, `live.enabled`, `live.faulted` false,
 `live.recovery_abandoned` not true, `live.scanout_frame` equal to `matching`,
 and a displayed sequence above zero that stays the same or advances. If status
-cannot be read, one `FES_MENU_READY seq=<n> package=<id>` line from tenfoot
-is enough. That line is on tenfoot's stderr, which the supervisor records in
+cannot be read, one new `FES_MENU_READY seq=<n> package=<id>` line is enough.
+The runner records the supervisor log inode and size immediately before Stop
+and baseline reactivation, and reads only bytes written after that point
+(the tail of that inode, or the whole file when rotation replaced it).
+`package` must be the menu package id from the last `FES_MENU_READY` line
+seen while the kit was still on the recorded baseline, before the job
+changed it. A line from before that boundary, or from another package, does
+not pass. The line is on tenfoot's stderr, which the supervisor appends to
 `/run/fogcast/software/supervisor.log` and mirrors toward the console; tenfoot
 also writes it once to `/dev/console`. First-run setup counts as restored.
 The runner copies `scripts/powerboat/de25_menu_status` to the kit to read
@@ -317,9 +323,11 @@ restore evidence. A run records a fresh pre-state, then verifies after Stop:
   with `scripts/de25_menu_ready.py`: two runtime status polls
   (`available`, live enabled, not faulted, recovery not abandoned,
   `scanout_frame` `matching`, displayed sequence above zero and stable or
-  advancing). When those polls cannot be read, one
-  `FES_MENU_READY seq=<n> package=<id>` line from the supervisor log is
-  enough. A status sample that was read and is not ready fails the check.
+  advancing). When those polls cannot be read, one new
+  `FES_MENU_READY seq=<n> package=<id>` line is enough: it must be in the
+  supervisor log bytes written after the pre-restore inode and offset, and
+  `package` must be the baseline menu package captured before the job
+  mutated the kit. A status sample that was read and is not ready fails the check.
   Evidence is under `out/restore-menu.*`. The check does not open the HDMI
   capture device and does not OCR the framebuffer. First-run setup counts
   as restored.
