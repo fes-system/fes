@@ -1496,6 +1496,8 @@ def stage_pcxt_sources(project: Path, output: Path) -> str:
     shared_sv = (
         BOARD / "shared-rtl/fes_computer_mailbox.v",
         BOARD / "shared-rtl/fes_firmware_upload.v",
+    )
+    shared_v = (
         BOARD / "shared-rtl/fes_pcxt_firmware.v",
         common_root / "rtl/fes_video_part_direct.v",
     )
@@ -1507,6 +1509,7 @@ def stage_pcxt_sources(project: Path, output: Path) -> str:
     for rel in (
         *headers,
         *shared_sv,
+        *shared_v,
         *slot_v,
         SHELL_RTL / "persona_pcxt_b2.sdc",
         *(common_root / p for p in common_sv),
@@ -1524,7 +1527,7 @@ def stage_pcxt_sources(project: Path, output: Path) -> str:
         *(p.name for p in shared_sv),
     ):
         qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_pcxt/{sv}')
-    for v in slot_v:
+    for v in (*shared_v, *slot_v):
         qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_pcxt/{v.name}')
     qsf_lines.append('set_global_assignment -name SDC_FILE fes_pcxt/persona_pcxt_b2.sdc')
     qsf_lines.append('set_instance_assignment -name MAX_FANOUT 256 -to slot_inst|machine_reset')

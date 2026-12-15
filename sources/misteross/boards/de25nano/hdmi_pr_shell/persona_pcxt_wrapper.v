@@ -260,7 +260,7 @@ module hdmi_pr_realcore_slot_pcxt (
     );
 
     wire start_without_media = firmware_loaded && !exec_reset &&
-                               media_unit_state == 2'(`FES_COMPUTER_MEDIA_STATE_EMPTY);
+                               {30'd0, media_unit_state} == `FES_COMPUTER_MEDIA_STATE_EMPTY;
     wire boot_media_hold;
     pcxt_boot_media_gate #(.ENABLE(1)) media_gate (
         .clk(clk),
