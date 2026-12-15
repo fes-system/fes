@@ -39,7 +39,8 @@ module page_map_tb;
         port(0,PDE,32'h00108027);
         port(0,PTE+4*slot,pte_value);
         assert (walk_response && !walk_fault) else $fatal(1, "walk response");
-        @(negedge clk);
+        // The filled set reads a clock after the fill.
+        repeat (2) @(negedge clk);
     endtask
     initial begin
         repeat (2) @(negedge clk);
@@ -68,7 +69,7 @@ module page_map_tb;
         port(0,PTE,32'h00049027);
         port(1,PTE,32'h00049067);
         assert (walk_response && !walk_fault);
-        @(negedge clk);
+        repeat (2) @(negedge clk);
         assert (data_hit == 3 && data_denied == 2) else $fatal(1, "write refilled DTLB");
         data_user = 0;
         write_protect = 1;
