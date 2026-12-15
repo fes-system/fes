@@ -159,7 +159,7 @@ def main() -> None:
     if args.fp32:
         test, top, label = HERE/'bochs5_fp32_tb.cpp', 'pcp5_exec', 'bochs5-fp32'
     if args.boot or at_test:
-        rtl.extend(common/name for name in ('fes_i386_pkg.sv', 'fes_i386_tlb.sv'))
+        rtl.append(common/'fes_i386_pkg.sv')
         rtl.extend(HERE.parent/'rtl'/name for name in (
             'pcp5_divide.sv', 'pcp5_descriptor.sv', 'pcp5_gate32.sv', 'pcp5_task32.sv', 'pcp5_boot16.sv', 'pcp5_system_exec.sv',
             'pcp5_page_walk.sv', 'pcp5_page_map.sv', 'pcp5_ram.sv', 'pcp5_cached_exec.sv',
