@@ -1,0 +1,4 @@
+# NES (fes-system/NES_MiSTer), built as mister.nes. No reviewed Design
+# Assistant findings of its own yet: rows the shell's table does not cover
+# fail the build until they are reviewed here.
+version = 1
