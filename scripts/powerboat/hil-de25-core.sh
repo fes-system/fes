@@ -523,15 +523,31 @@ open(dest, "w").write(script)
 PY
   chmod 700 "$D/out/menu-serial.sh"
 }
+# A copy at ~/lander-hilq/hil-de25-core.sh has no de25_menu_status beside it.
+# The exact-head checkout does. POLICY_DIR wins when the runner is the checkout.
+resolve_menu_status_src(){
+  local candidate
+  MENU_STATUS_SRC=
+  for candidate in \
+      "$POLICY_DIR/de25_menu_status" \
+      "${FES_SOURCE:-}/scripts/powerboat/de25_menu_status" \
+      "${ROOT:-}/wt/scripts/powerboat/de25_menu_status"; do
+    [ -n "$candidate" ] && [ -f "$candidate/go.mod" ] && [ -f "$candidate/main.go" ] || continue
+    MENU_STATUS_SRC=$(cd -P -- "$candidate" && pwd)
+    return 0
+  done
+  return 1
+}
 install_menu_marker_cmds(){
   write_menu_serial_cmd
   [ -n "${HIL_DE25_MENU_STATUS_CMD:-}" ] && return 0
   [ -x "$D/out/menu-status.sh" ] && return 0
-  local bin=$D/out/de25-menu-status src=$POLICY_DIR/de25_menu_status
-  if [ ! -d "$src" ]; then
-    echo "de25_menu_status tool is missing: $src" | tee -a "$D/logs/driver.log"
+  local bin=$D/out/de25-menu-status src
+  if ! resolve_menu_status_src; then
+    echo "de25_menu_status tool is missing beside the runner and in the exact-head checkout" | tee -a "$D/logs/driver.log"
     return 0
   fi
+  src=$MENU_STATUS_SRC
   if ! (cd "$src" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOFLAGS=-mod=mod \
       go build -buildvcs=false -trimpath -o "$bin" .) >"$D/logs/menu-status-build.log" 2>&1; then
     echo "de25-menu-status build failed; restore marker will use the serial line only" | tee -a "$D/logs/driver.log"

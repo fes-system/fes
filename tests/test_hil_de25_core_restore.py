@@ -386,6 +386,22 @@ class De25CoreRestoreTests(unittest.TestCase):
             self.assertTrue(os.access(serial, os.X_OK))
             self.assertFalse((evidence / "out/menu-status.sh").exists())
 
+            # The deployed runner's directory has no tool. The exact-head checkout does.
+            serial.unlink()
+            (evidence / "out/menu-log-since.sh").unlink()
+            shutil.rmtree(source)
+            checkout = root / "wt/scripts/powerboat/de25_menu_status"
+            checkout.mkdir(parents=True)
+            (checkout / "go.mod").write_text("module fes/de25menustatus\n\ngo 1.22\n")
+            (checkout / "main.go").write_text("package main\nimport \"os\"\nfunc main() { os.Stdout.Write([]byte(\"ok\\n\")) }\n")
+            found = subprocess.run(
+                ["bash", "-c", body], check=False, capture_output=True, text=True,
+                env={**env, "FES_SOURCE": str(root / "wt"), "ROOT": str(root)})
+            self.assertEqual(found.returncode, 0, found.stdout + found.stderr)
+            self.assertNotIn("tool is missing", found.stdout)
+            self.assertTrue((evidence / "out/de25-menu-status").is_file(), found.stdout + found.stderr)
+            self.assertTrue(os.access(evidence / "out/menu-status.sh", os.X_OK))
+
     def test_status_read_failure_cannot_reuse_a_missing_marker(self) -> None:
         result, ledger, log, verdict = self.run_restore_epilogue(verifier_rc=0, status_rc=1)
 
