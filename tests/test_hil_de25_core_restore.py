@@ -365,18 +365,25 @@ class De25CoreRestoreTests(unittest.TestCase):
                 ["bash", "-c", body], check=False, capture_output=True, text=True, env=env)
             self.assertEqual(generated.returncode, 0, generated.stdout + generated.stderr)
             script = (evidence / "out/menu-serial.sh").read_text()
+            self.assertNotIn("%q", script)
+            self.assertTrue(script.startswith("#!/bin/sh\n"))
             preamble = script.split("\nexec ", 1)[0]
             boundary = evidence / "out/menu-log-boundary"
             boundary.write_text("present=0\ninode=\noffset=0\n")
             absent = subprocess.run(
-                ["bash", "-c", preamble], check=False, capture_output=True, text=True)
+                ["sh", "-c", preamble], check=False, capture_output=True, text=True)
             self.assertEqual(absent.returncode, 0, absent.stderr)
             self.assertNotIn("inode is not a number", absent.stderr)
             boundary.write_text("present=1\ninode=\noffset=0\n")
             recorded = subprocess.run(
-                ["bash", "-c", preamble], check=False, capture_output=True, text=True)
+                ["sh", "-c", preamble], check=False, capture_output=True, text=True)
             self.assertNotEqual(recorded.returncode, 0)
             self.assertIn("inode is not a number", recorded.stderr)
+            boundary.write_text("present=0\ninode=1;echo\noffset=0\n")
+            injected = subprocess.run(
+                ["sh", "-c", preamble], check=False, capture_output=True, text=True)
+            self.assertNotEqual(injected.returncode, 0)
+            self.assertIn("inode is not a number", injected.stderr)
 
     def test_baseline_package_comes_from_the_current_log(self) -> None:
         source = DRIVER.read_text()

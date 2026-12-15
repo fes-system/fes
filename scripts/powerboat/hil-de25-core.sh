@@ -514,13 +514,12 @@ off=$(sed -n 's/^offset=//p' "$boundary")
 case "$present" in 0|1) ;; *) echo "menu log boundary is incomplete" >&2; exit 1;; esac
 case "$off" in ''|*[!0-9]*) echo "menu log boundary offset is not a number" >&2; exit 1;; esac
 # present=0 is a log that did not exist yet. Its inode is empty on purpose.
-if [ "$present" = 1 ]; then
-  case "$ino" in ''|*[!0-9]*) echo "menu log boundary inode is not a number" >&2; exit 1;; esac
-fi
-qpresent=$(printf %%q "$present")
-qino=$(printf %%q "$ino")
-qoff=$(printf %%q "$off")
-exec /home/deano/lander-hilq/kits/kssh %s -i "cat > /tmp/fes-menu-log.sh && chmod 700 /tmp/fes-menu-log.sh && LOG_DIR=/run/fogcast/software BOUNDARY_PRESENT=$qpresent BOUNDARY_INODE=$qino BOUNDARY_OFFSET=$qoff sh /tmp/fes-menu-log.sh; "'rc=$?; rm -f /tmp/fes-menu-log.sh; exit $rc' < "$since"
+# Anything else must be digits so the values can be passed unquoted to sh.
+case "$ino" in
+  '') [ "$present" = 0 ] || { echo "menu log boundary inode is not a number" >&2; exit 1; } ;;
+  *[!0-9]*) echo "menu log boundary inode is not a number" >&2; exit 1 ;;
+esac
+exec /home/deano/lander-hilq/kits/kssh %s -i "cat > /tmp/fes-menu-log.sh && chmod 700 /tmp/fes-menu-log.sh && LOG_DIR=/run/fogcast/software BOUNDARY_PRESENT=$present BOUNDARY_INODE=$ino BOUNDARY_OFFSET=$off sh /tmp/fes-menu-log.sh; "'rc=$?; rm -f /tmp/fes-menu-log.sh; exit $rc' < "$since"
 """ % (shlex.quote(boundary), shlex.quote(since), shlex.quote(kit))
 open(dest, "w").write(script)
 PY
