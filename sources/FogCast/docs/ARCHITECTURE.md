@@ -5688,8 +5688,8 @@ with no core records, or
 nothing installed from a catalog) the section lists no families and says no
 systems need firmware files.
 
-`internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `publish`,
-`verify`) provide standalone host tooling (with exclusive no-replace `keygen`
+`internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `os-image`,
+`publish`, `verify`) provide standalone host tooling (with exclusive no-replace `keygen`
 file creation unless `--force` is set) to inspect and validate `.fcore`
 archives (accepting `.fcore` manifests that omit `core.system` when the
 publisher spec declares `system`) plus companion `video_parts`
@@ -5698,7 +5698,11 @@ publisher spec declares `system`) plus companion `video_parts`
 packs (`rooms.Export`/`rooms.InstallExpected`), decode themes (`theme.Decode`,
 preserving `.toml`/`.json` extensions), snapshot and validate/inspect room
 archives (`rooms.InstallExpected`), streamed `fes-kit-bundle` archives
-(`software.InspectBundle`), and OS images in a single pass before signing, maintain a shared append-only `blobs/sha256/<ab>/<hash>`
+(`software.InspectBundle`), and OS images in a single pass before signing,
+where `os-image` writes an `fes.os-image` descriptor (`corecatalog.OSImageDescriptor`,
+ADR 0012) from a Linux release directory or a TamaGo dual-boot FIT and
+`publish` stages its payload blob, fills the payload URL and lists the
+descriptor blob in `os_images`, maintain a shared append-only `blobs/sha256/<ab>/<hash>`
 pool across generations, and serialize atomic generation-directory symlink
 swaps so readers always see matching canonical `index.json`, Ed25519
 `index.json.sig` (`corecatalog.SignIndexV2`/`VerifyIndexV2`), and

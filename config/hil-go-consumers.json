@@ -92,6 +92,7 @@
             "sources/FogCast/ui/rooms/stdlib/widgets/system_workbench.lua"
           ],
           "packages": [
+            "sources/FogCast/appliance",
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
             "sources/FogCast/appliance/softwarecontrol",
@@ -103,6 +104,7 @@
             "sources/FogCast/hostclient",
             "sources/FogCast/internal/catalogpublish",
             "sources/FogCast/internal/discovery",
+            "sources/FogCast/internal/ext4image",
             "sources/FogCast/internal/localcores",
             "sources/FogCast/internal/localsocket",
             "sources/FogCast/internal/meshcontent",
@@ -181,6 +183,7 @@
             "sources/FogCast/ui/rooms/stdlib/widgets/system_workbench.lua"
           ],
           "packages": [
+            "sources/FogCast/appliance",
             "sources/FogCast/appliance/software",
             "sources/FogCast/appliance/softwarecontrol",
             "sources/FogCast/atarist",
@@ -190,6 +193,7 @@
             "sources/FogCast/corepackage/internal/generated",
             "sources/FogCast/hostclient",
             "sources/FogCast/internal/catalogpublish",
+            "sources/FogCast/internal/ext4image",
             "sources/FogCast/internal/localcores",
             "sources/FogCast/internal/localsocket",
             "sources/FogCast/internal/spectrumdisks",
@@ -1262,6 +1266,7 @@
             "sources/FogCast/ui/rooms/stdlib/widgets/system_workbench.lua"
           ],
           "packages": [
+            "sources/FogCast/appliance",
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
             "sources/FogCast/appliance/softwarecontrol",
@@ -1369,6 +1374,7 @@
             "sources/FogCast/ui/rooms/stdlib/widgets/system_workbench.lua"
           ],
           "packages": [
+            "sources/FogCast/appliance",
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
             "sources/FogCast/appliance/softwarecontrol",

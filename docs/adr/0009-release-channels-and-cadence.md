@@ -15,7 +15,7 @@ Catalog v2 defines `nightly`, `experimental` and `stable` channels but no promot
 | Each core, per board cell | every passing farm build | any time, after seal and conformance corpus | any time, after HIL on the exact bytes |
 | Kit software, per OS platform | every merge to `main` | weekly train | every 4 weeks, from a soaked experimental build |
 | Rooms and themes | none | on merge to `catalog` | on review |
-| Base OS image | none | as needed | at most quarterly |
+| Base OS image | every kit-tested image from `main` ([ADR 0012](0012-os-images-follow-update-channels.md)) | as needed | by promotion of an exact nightly image |
 | Board shell | none | planned shell release | with one farm run that reseals every cell |
 
 - Seal, timing and tier rules apply unchanged; promotion never relaxes them.

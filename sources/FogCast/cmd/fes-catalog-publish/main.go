@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/internal/catalogpublish"
 )
 
@@ -23,19 +24,21 @@ func main() {
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: fes-catalog-publish keygen|channel-key|publish|verify [flags]")
+		return errors.New("usage: fes-catalog-publish keygen|channel-key|os-image|publish|verify [flags]")
 	}
 	switch args[0] {
 	case "keygen":
 		return runKeygen(args[1:], out)
 	case "channel-key":
 		return runChannelKey(args[1:], out)
+	case "os-image":
+		return runOSImage(args[1:], out)
 	case "publish":
 		return runPublish(args[1:], out)
 	case "verify":
 		return runVerify(args[1:], out)
 	default:
-		return fmt.Errorf("unknown subcommand %q (expected keygen, channel-key, publish, or verify)", args[0])
+		return fmt.Errorf("unknown subcommand %q (expected keygen, channel-key, os-image, publish, or verify)", args[0])
 	}
 }
 
@@ -134,6 +137,46 @@ func runPublish(args []string, out io.Writer) error {
 		return err
 	}
 	return writeJSON(out, res)
+}
+
+// runOSImage writes the fes.os-image descriptor for one OS image, for an
+// os_images entry of a publisher spec (ADR 0012).
+func runOSImage(args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("os-image", flag.ContinueOnError)
+	linuxRelease := flags.String("linux-release", "", "appliance release directory holding release.json and rootfs.img")
+	tamagoFIT := flags.String("tamago-fit", "", "DE25 TamaGo dual-boot FIT (installed as FES/UPLOAD.BIN)")
+	version := flags.String("version", "", "TamaGo image version (Linux takes it from release.json)")
+	revision := flags.String("fes-revision", "", "full FES commit the TamaGo image was built from")
+	output := flags.String("output", "", "descriptor JSON to write")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 || *output == "" || (*linuxRelease == "") == (*tamagoFIT == "") {
+		return errors.New("os-image requires --output and exactly one of --linux-release or --tamago-fit")
+	}
+	var (
+		desc corecatalog.OSImageDescriptor
+		err  error
+	)
+	if *linuxRelease != "" {
+		if *version != "" || *revision != "" {
+			return errors.New("--version and --fes-revision come from release.json for a Linux image")
+		}
+		desc, err = catalogpublish.LinuxImageDescriptor(*linuxRelease)
+	} else {
+		desc, err = catalogpublish.TamaGoImageDescriptor(*tamagoFIT, *version, *revision)
+	}
+	if err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(desc, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(*output, append(raw, '\n'), 0o644); err != nil {
+		return err
+	}
+	return writeJSON(out, desc)
 }
 
 func runVerify(args []string, out io.Writer) error {
