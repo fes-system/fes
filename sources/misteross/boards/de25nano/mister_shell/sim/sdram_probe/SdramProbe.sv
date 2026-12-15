@@ -35,11 +35,13 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 );
 
 wire clk, locked;
+reg  pll_rst = 0;     // test: the PLL's own reset, pulsed where the retune's start would go
+reg [15:0] rst_cnt = 0;
 wire [63:0] reconfig_to_pll, reconfig_from_pll;
 pll pll
 (
 	.refclk(CLK_50M),
-	.rst(0),
+	.rst(pll_rst),
 	.outclk_0(clk),
 	.locked(locked),
 	.reconfig_to_pll(reconfig_to_pll),
@@ -99,8 +101,10 @@ always @(posedge CLK_50M) begin
 		   else hold <= hold + 1'd1;
 		2: if (gap_over) begin hold <= HOLD; cfg_address <= 7; cfg_data <= 32'd3221225472; cfg_write <= 1; cfg_state <= 3; end
 		   else hold <= hold + 1'd1;
-		3: if (gap_over) begin cfg_address <= 2; cfg_data <= 0; cfg_write <= 1; cfg_state <= 4; end
+		3: if (gap_over) begin pll_rst <= 1; rst_cnt <= 0; cfg_state <= 5; end
 		   else hold <= hold + 1'd1;
+		5: if (rst_cnt == 16'd50000) begin pll_rst <= 0; retuned <= 1; cfg_state <= 6; end
+		   else rst_cnt <= rst_cnt + 1'd1;
 		default: ;
 	endcase
 end
