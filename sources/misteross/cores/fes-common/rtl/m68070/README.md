@@ -46,7 +46,7 @@ Not done:
 | Interrupt control | LIR, PICR1 and PICR2. Every request becomes one level for the CPU. A pin's acknowledge goes to the bus; an on-chip source is answered here with autovector 56 + level. Requests at one level are served in the order of data sheet table 6 |
 | Timer | T0 with its reload register; T1 and T2 in match, capture and event-counter modes; TSR cleared by writing 1 |
 | UART | 7 or 8 bits, parity, one or two stop bits, the eight baud divisors, break, CTS control, the error flags, local loopback |
-| I²C | The five registers hold what is written and read back with the fixed bits. **Nothing is sent or received.** The data sheet gives the registers but not how software starts or stops a transfer, so the bus is not built |
+| I²C | The five registers hold what is written and read back with the fixed bits. **Nothing is sent or received, and PIN never goes low, so software that waits for a transfer waits for ever.** The data sheet describes every register bit but has no statement of how software starts or stops a transfer. That MST, TRX and BB in the status register are writable suggests writing them does it; the data sheet does not say so, and the bus is not built on a guess |
 | DMA, MMU | Not written. Their addresses read as reserved |
 
 The timer and the UART do not count `clk`. The machine gives `timer_tick`
@@ -66,7 +66,9 @@ The data sheet leaves these open. Each is one marked `CHOICE` in the RTL:
   and reset clears the register, so both are enabled after reset and USR
   then reads TXRDY and TXEMT, although the text says reset clears USR.
 - The UART's receiver requests an interrupt when RXRDY sets, the
-  transmitter when TXRDY sets.
+  transmitter when TXRDY sets. The transmitter is ready from reset, so its
+  first request comes only after a character has been written and has left
+  the holding register.
 - Auto echo and remote loopback both send RXD straight to TXD.
 
 ## Interface
@@ -120,14 +122,20 @@ CPU alone, with expected results worked out by hand. It covers:
 - T1 and T2 in match, capture and event-counter modes;
 - the same address reaching the bus in user state and the reload register
   in supervisor state;
-- a character through the UART in local loopback, a frame read off TXD at
-  4096 ticks a bit, a frame sent to RXD raising the receiver's interrupt;
+- a character through the UART in local loopback in every framing (7 or 8
+  bits; no, odd or even parity; one or two stop bits), a frame read off TXD
+  at 4096 ticks a bit, a frame sent to RXD raising the receiver's
+  interrupt, a parity error and its reset command, and the transmitter's
+  interrupt;
+- the RESET instruction clearing the on-chip registers;
 - the bits the data sheet fixes in UMR, UCSR, UCR, USR, ICCR, LIR and PICR2;
 - INT1N at level 7 served once for each falling edge.
 
-Not tested: parity, seven-bit characters, two stop bits, break, the UART's
-error flags, CTS control, the transmitter's interrupt, INT2N, and the I²C
-registers beyond ICCR's fixed bits.
+Not tested: break, framing and overrun errors, CTS control, auto echo and
+remote loopback, INT2N, and the I²C registers beyond ICCR's fixed bits. No
+choice listed under "On-chip side" has been checked against a real part or
+against software written for one. The RTL has been through Verilator only,
+not a synthesis front end.
 
 `lockstep` runs random instruction streams and compares the registers, both
 stack pointers, the status register and every written byte after each

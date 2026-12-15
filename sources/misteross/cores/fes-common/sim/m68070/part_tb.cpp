@@ -30,7 +30,7 @@ void equal(const std::string &name, uint32_t got, uint32_t want) {
 
 constexpr uint32_t MEMORY_BYTES = 1u << 20, STACK = 0x8000, ENTRY = 0x1000;
 constexpr uint32_t LIR = 0x80001001, ICCR = 0x80002009, UMR = 0x80002011, USR = 0x80002013,
-                   UCSR = 0x80002015, UTHR = 0x80002019, URHR = 0x8000201b, TSR = 0x80002020,
+                   UCSR = 0x80002015, UCR = 0x80002017, UTHR = 0x80002019, URHR = 0x8000201b, TSR = 0x80002020,
                    TCR = 0x80002021, RR = 0x80002022, T0 = 0x80002024, T1 = 0x80002026, T2 = 0x80002028, PICR1 = 0x80002045, PICR2 = 0x80002047;
 
 using Words = std::vector<uint16_t>;
@@ -260,6 +260,68 @@ void uart_loopback() {
     equal("uart: TXD stays marking in local loopback", low, 0);
 }
 
+// Every framing through local loopback: 7 or 8 bits, no, odd or even
+// parity, one or two stop bits. $DA is $5A in seven bits.
+void uart_framing() {
+    for (unsigned framing = 0; framing < 16; ++framing) {
+        if ((framing & 0x0c) == 0x04) continue;        // parity sense with parity off
+        Part part;
+        part.load(ENTRY, byte_to(uint8_t(0x80 | framing), UMR) + byte_to(0x77, UCSR) + byte_to(0xda, UTHR) +
+                  wait_bit(0, USR) + copy_byte(USR, 0x2032) + copy_byte(URHR, 0x2034) + STOP);
+        part.reset();
+        part.run_to_stop();
+        char name[64];
+        std::snprintf(name, sizeof name, "uart framing UMR=$%02x", 0x80 | framing);
+        equal(std::string(name) + ": character", part.memory[0x2034], framing & 1 ? 0xda : 0x5a);
+        equal(std::string(name) + ": no error flags", part.memory[0x2032] & 0xf1, 0x01);
+    }
+}
+
+// A frame with the wrong parity sets PE; the reset-error command clears it.
+void uart_parity_error() {
+    Part part;
+    part.load(ENTRY, byte_to(0x09, UMR) + byte_to(0x77, UCSR) + wait_bit(0, USR) + copy_byte(USR, 0x2032) +
+              copy_byte(URHR, 0x2034) + byte_to(0x40, UCR) + copy_byte(USR, 0x2036) + STOP);
+    part.reset();
+    for (int n = 0; n < 300; ++n) part.clock();
+    // Start, eight zeros and a zero parity bit where odd parity wants a one.
+    part.top.rxd = 0;
+    for (int n = 0; n < 256 * 10; ++n) part.clock();
+    part.top.rxd = 1;
+    equal("uart parity: reached STOP", part.run_to_stop(), 1);
+    equal("uart parity: PE with RXRDY", part.memory[0x2032] & 0xf1, 0x21);
+    equal("uart parity: the character", part.memory[0x2034], 0x00);
+    equal("uart parity: reset error status clears PE", part.memory[0x2036] & 0xf0, 0x00);
+}
+
+// The transmitter asks once when the holding register empties into the
+// shift register, not again while it stays empty.
+void uart_transmit_interrupt() {
+    Part part;
+    part.vector(58, 0x1200);
+    part.load(ENTRY, byte_to(0x77, UCSR) + byte_to(0x02, PICR2) + mask(0x2000) + Words{0x4e71, 0x4e71, 0x4e71} +
+              copy_word(0x2042, 0x2044) + byte_to(0x41, UTHR) + SPIN);
+    part.load(0x1200, count(0x2042) + RTE);
+    part.reset();
+    for (int n = 0; n < 6000; ++n) part.clock();
+    equal("uart transmit: no request before a character is written", part.word(0x2044), 0);
+    equal("uart transmit: one request after it", part.word(0x2042), 1);
+}
+
+// The RESET instruction resets the on-chip side.
+void reset_instruction() {
+    Part part;
+    part.load(ENTRY, byte_to(0x03, PICR1) + word_to(0x1234, RR) + copy_byte(PICR1, 0x2080) + Words{0x4e70} +
+              copy_byte(PICR1, 0x2081) + copy_word(RR, 0x2082) + STOP);
+    part.memory[0x2081] = 0xff;
+    part.poke16(0x2082, 0xffff);
+    part.reset();
+    equal("RESET: reached STOP", part.run_to_stop(), 1);
+    equal("RESET: PICR1 held its level before", part.memory[0x2080], 0x03);
+    equal("RESET: PICR1 is cleared", part.memory[0x2081], 0x00);
+    equal("RESET: the timer's reload register is cleared", part.word(0x2082), 0x0000);
+}
+
 // Normal mode at 1200 baud: the bench reads the transmitted frame with
 // 4096 ticks to the bit, and sends one that raises the receiver's interrupt.
 void uart_pins() {
@@ -318,6 +380,10 @@ int main(int argc, char **argv) {
     timer_modes();
     user_state();
     uart_loopback();
+    uart_framing();
+    uart_parity_error();
+    uart_transmit_interrupt();
+    reset_instruction();
     uart_pins();
     latched_level_seven();
     std::printf(failures ? "fes_68070: %d failures\n" : "fes_68070: PASS\n", failures);
