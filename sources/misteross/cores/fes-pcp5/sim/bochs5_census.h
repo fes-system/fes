@@ -35,6 +35,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         // counts. The oracle's log does not tell the two apart: this is for
         // the instructions that always store what they read to modify.
         bool stores=false;
+        // The pointers in memory hold an offset above 64 KiB.
+        bool beyond=false;
     };
     // Where every transfer goes: below the program, within a short branch of
     // it. The table registers' images sit below the GDT.
@@ -221,6 +223,68 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             if (user || virtual86) continue;
             add(prefixes,0,0x9b,-1,nullptr);
             forms.back().setup=guarded; forms.back().name+=" with MP and TS";
+        }
+    }
+
+    // A far transfer of the other operand size in real and virtual 8086 code
+    // moves doublewords. A target above the code segment's limit raises #GP:
+    // before a far call pushes anything, after a near call has pushed, and
+    // after a return has popped its frame. A frame that runs off the end of
+    // the stack segment raises #SS.
+    if (real) {
+        variant=0;
+        const Operand at_bx={"mem16",0,7,{},true};
+        auto named=[&](const std::string &text) { forms.back().name+=" "+text; };
+        auto stack=[&](unsigned sp) {
+            char text[16];
+            std::snprintf(text,sizeof text,"with SP %x",sp);
+            forms.back().setup={0xbc,uint8_t(sp),uint8_t(sp>>8)}; named(text);
+        };
+        for (unsigned op:{0x9au,0xeau}) { add({0x66},0,op,-1,nullptr); forms.back().bytes[4]=1; named("beyond the limit"); }
+        for (unsigned op:{0xcau,0xcbu,0xcfu}) {
+            // A virtual 8086 task's IRETD takes such a frame, and faults at the fetch that follows.
+            if (op==0xcf && virtual86) continue;
+            add({0x66},0,op,-1,nullptr); forms.back().setup[forms.back().setup.size()-2]=1; named("beyond the limit");
+        }
+        for (unsigned field=2;field<6;++field) { add({0x66},0,0xff,int(field),&at_bx); forms.back().beyond=true; named("beyond the limit"); }
+        // IRETD loads ID, AC and RF as well, and here neither IOPL nor VM.
+        add({0x66},0,0xcf,-1,nullptr); named("with ID, AC and RF");
+        forms.back().setup.erase(forms.back().setup.begin(),forms.back().setup.begin()+2);
+        forms.back().setup.insert(forms.back().setup.begin(),{0x66,0x68,0xd7,0x08,0x25,0x00});
+        // The stack has room for no doubleword, then for one, then for two.
+        for (unsigned sp:{2u,6u}) {
+            add({0x66},0,0x9a,-1,nullptr); stack(sp);
+            add({0x66},0,0xff,3,&at_bx); stack(sp);
+        }
+        for (unsigned op:{0xcau,0xcbu,0xcfu}) for (unsigned sp:{0xfffeu,0xfffau,0xfff6u}) {
+            if (sp==0xfff6 && op!=0xcf) continue;
+            add({0x66},0,op,-1,nullptr); stack(sp);
+        }
+        // The pointer a transfer reads lies across the end of its segment:
+        // its offset does, or the selector that follows the offset.
+        for (unsigned field=2;field<6;++field) for (unsigned address:{0xffffu,0xfffdu,0xfffbu}) {
+            const bool far=field==3 || field==5;
+            const Operand at={"mem16",0,6,{uint8_t(address),uint8_t(address>>8)},true};
+            const Operand at32={"mem",0,5,{uint8_t(address),uint8_t(address>>8),0,0},true};
+            char text[16];
+            std::snprintf(text,sizeof text,"at %x",address);
+            if (address==0xffff || (far && address==0xfffd)) {
+                add({},0,0xff,int(field),&at); named(text);
+                add({0x36},0,0xff,int(field),&at); named(text);
+                add({0x67},0,0xff,int(field),&at32); named(text);
+            }
+            if (address==0xfffd || (far && address==0xfffb)) { add({0x66},0,0xff,int(field),&at); named(text); }
+        }
+        // In real mode the fault's own frame would wrap as a word does.
+        if (virtual86) {
+            for (unsigned sp:{1u,3u}) {
+                add({},0,0x9a,-1,nullptr); stack(sp);
+                add({},0,0xff,3,&at_bx); stack(sp);
+            }
+            for (unsigned op:{0xcau,0xcbu,0xcfu}) for (unsigned sp:{0xffffu,0xfffdu,0xfffbu}) {
+                if (sp==0xfffb && op!=0xcf) continue;
+                add({},0,op,-1,nullptr); stack(sp);
+            }
         }
     }
 
@@ -637,7 +701,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         const uint8_t low=uint8_t(target), high=uint8_t(target>>8), cs=uint8_t(code_cs);
         const uint8_t data=uint8_t(based), data_high=uint8_t(based>>8);
         const Bytes fill=x87 ? Bytes{0,0,0xc0,0x3f,0,0,0xc0,0x3f} :
-                         f.pointers ? (f.wide ? Bytes{low,high,0,0,cs,0,0,0} : Bytes{low,high,cs,0,low,high,cs,0}) :
+                         f.pointers ? (f.wide ? Bytes{low,high,uint8_t(f.beyond),0,cs,0,0,0} : Bytes{low,high,cs,0,low,high,cs,0}) :
                          f.wide ? Bytes{data,data_high,0,0,data,data_high,0,0} :
                                   Bytes{data,data_high,data,data_high,data,data_high,data,data_high};
         for (unsigned a=0x3000;a<0x8000;a+=8) put(a,fill);
@@ -815,7 +879,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         std::string label=f.name;
         if (std::getenv("CENSUS_BYTES")) { label+=" ["; for (uint8_t byte:f.bytes) label+=hex(byte); label+="]"; }
         const std::string line=label+": Pentium "+a.text()+", RTL "+b.text();
-        if (verbose) std::fprintf(stderr,"  %s\n",line.c_str());
+        if (verbose) std::fprintf(stderr,"  %s, at %x\n",line.c_str(),b.where);
         if (b.kind==CensusOutcome::Stop) ++stops[line];
         else if (a.kind!=b.kind || a.detail!=b.detail) ++differs[line];
         else if (a.gpr!=b.gpr) {
