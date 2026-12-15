@@ -38,6 +38,13 @@ const (
 	defaultPinDelay = time.Second
 )
 
+// ErrGameBusy indicates that a requested write/delete targets a currently running game.
+var ErrGameBusy = errors.New("contentpage: game is being played")
+
+func isGameBusyError(err error) bool {
+	return errors.Is(err, ErrGameBusy) || errors.Is(err, nativefabric.ErrMediaBusy)
+}
+
 // Endpoint creates a TCP-backed HTTP server on the TamaGo network stack.
 type Endpoint interface {
 	NewHTTPServer(network.ServerConfig) (*network.HTTPServer, error)
@@ -521,6 +528,33 @@ func (s *Server) lookupUserGame(ctx context.Context, gameID string) (nativefabri
 	return nativefabric.FESData3UserGame{}, false, nil
 }
 
+func (s *Server) lookupGameByRel(ctx context.Context, relPath string) (nativefabric.FESData3UserGame, bool, error) {
+	wantPath := nativefabric.FESData3MountPrefix + "/" + relPath
+	s.scanMu.Lock()
+	for _, g := range s.games {
+		if g.Path == wantPath {
+			s.scanMu.Unlock()
+			return g, true, nil
+		}
+	}
+	s.scanMu.Unlock()
+
+	games, err := s.storage.ScanUserGames(ctx)
+	if err != nil {
+		return nativefabric.FESData3UserGame{}, false, err
+	}
+	s.scanMu.Lock()
+	s.games = games
+	s.scannedOnce = true
+	s.scanMu.Unlock()
+	for _, g := range games {
+		if g.Path == wantPath {
+			return g, true, nil
+		}
+	}
+	return nativefabric.FESData3UserGame{}, false, nil
+}
+
 func randomPartToken() (string, error) {
 	var raw [8]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -564,6 +598,10 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		targetRel = strings.TrimPrefix(cur.Path, nativefabric.FESData3MountPrefix+"/")
 		targetName = curName
 		replace = true
+		if playing := s.storage.PlayingGameID(); playing != "" && playing == gameID {
+			writeError(w, http.StatusConflict, "BUSY", "this game is being played; stop it first")
+			return
+		}
 	} else {
 		system := query.Get("system")
 		name := query.Get("name")
@@ -578,6 +616,14 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		targetName = name
+		if replace {
+			if playing := s.storage.PlayingGameID(); playing != "" {
+				if cur, ok, err := s.lookupGameByRel(r.Context(), targetRel); err == nil && ok && cur.ID == playing {
+					writeError(w, http.StatusConflict, "BUSY", "this game is being played; stop it first")
+					return
+				}
+			}
+		}
 	}
 
 	if st, err := s.storage.StorageStatus(r.Context()); err == nil && st.DiskTotalBytes > 0 {
@@ -651,6 +697,10 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	pubErr := s.storage.PublishPart(r.Context(), partRel, targetRel, replace)
 	s.publishMu.Unlock()
 	if pubErr != nil {
+		if isGameBusyError(pubErr) {
+			writeError(w, http.StatusConflict, "BUSY", "this game is being played; stop it first")
+			return
+		}
 		if errors.Is(pubErr, fs.ErrExist) {
 			writeError(w, http.StatusConflict, "EXISTS", "a file with this name is already on the card")
 			return
@@ -696,6 +746,10 @@ func (s *Server) deleteGame(w http.ResponseWriter, r *http.Request) {
 	}
 	relPath := strings.TrimPrefix(g.Path, nativefabric.FESData3MountPrefix+"/")
 	if err := s.storage.RemoveFile(r.Context(), relPath); err != nil {
+		if isGameBusyError(err) {
+			writeError(w, http.StatusConflict, "BUSY", "this game is being played; stop it first")
+			return
+		}
 		if errors.Is(err, fs.ErrNotExist) {
 			writeError(w, http.StatusNotFound, "GAME_NOT_FOUND", "that game is no longer on the card")
 			return

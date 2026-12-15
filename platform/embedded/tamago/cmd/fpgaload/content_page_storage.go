@@ -32,8 +32,57 @@ func newContentPageStorage(ctrl *programStorageController, store *packagestore.S
 	}
 }
 
+func walkStagedParts(vol *ext4.Volume, visit func(rel string, size int64) error) error {
+	queue := []string{"games", "disk-images"}
+	for len(queue) > 0 {
+		dir := queue[0]
+		queue = queue[1:]
+		entries, err := fs.ReadDir(vol, dir)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return err
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			rel := path.Join(dir, name)
+			if entry.IsDir() {
+				queue = append(queue, rel)
+				continue
+			}
+			if !strings.HasPrefix(name, ".fes-upload-") || !strings.HasSuffix(name, ".part") {
+				continue
+			}
+			info, infoErr := entry.Info()
+			if infoErr != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			if err := visit(rel, info.Size()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (s *contentPageStorage) StorageStatus(ctx context.Context) (hostclient.LibraryStorage, error) {
-	return s.ctrl.StorageStatus(ctx)
+	st, err := s.ctrl.StorageStatus(ctx)
+	if err != nil {
+		return st, err
+	}
+	var unusedObj, unusedBytes int64
+	if scanErr := s.ctrl.runExt4(ctx, func(_ context.Context, vol *ext4.Volume) error {
+		return walkStagedParts(vol, func(_ string, size int64) error {
+			unusedObj++
+			unusedBytes += size
+			return nil
+		})
+	}); scanErr == nil {
+		st.UnusedObjects = unusedObj
+		st.UnusedBytes = unusedBytes
+	}
+	return st, nil
 }
 
 func (s *contentPageStorage) ScanUserGames(ctx context.Context) ([]nativefabric.FESData3UserGame, error) {
@@ -110,7 +159,8 @@ func (s *contentPageStorage) AppendPart(ctx context.Context, partRel string, off
 }
 
 func (s *contentPageStorage) PublishPart(ctx context.Context, partRel, targetRel string, replace bool) error {
-	return s.ctrl.runExt4(ctx, func(runCtx context.Context, vol *ext4.Volume) error {
+	fesPath := nativefabric.FESData3MountPrefix + "/" + targetRel
+	return s.ctrl.runExt4IfMediaIdle(ctx, fesPath, func(runCtx context.Context, vol *ext4.Volume) error {
 		if !replace {
 			if _, err := fs.Stat(vol, targetRel); err == nil {
 				return fs.ErrExist
@@ -126,7 +176,11 @@ func (s *contentPageStorage) PublishPart(ctx context.Context, partRel, targetRel
 }
 
 func (s *contentPageStorage) RemoveFile(ctx context.Context, relPath string) error {
-	return s.ctrl.runExt4(ctx, func(runCtx context.Context, vol *ext4.Volume) error {
+	fesPath := ""
+	if !strings.HasSuffix(relPath, ".part") {
+		fesPath = nativefabric.FESData3MountPrefix + "/" + relPath
+	}
+	return s.ctrl.runExt4IfMediaIdle(ctx, fesPath, func(runCtx context.Context, vol *ext4.Volume) error {
 		if err := vol.RemoveFile(runCtx, relPath); err != nil {
 			return err
 		}
@@ -137,37 +191,15 @@ func (s *contentPageStorage) RemoveFile(ctx context.Context, relPath string) err
 func (s *contentPageStorage) CleanupParts(ctx context.Context) (int64, int64, error) {
 	var deletedCount, deletedBytes int64
 	err := s.ctrl.runExt4(ctx, func(runCtx context.Context, vol *ext4.Volume) error {
-		queue := []string{"games", "disk-images"}
-		for len(queue) > 0 {
-			dir := queue[0]
-			queue = queue[1:]
-			entries, err := fs.ReadDir(vol, dir)
-			if err != nil {
-				if errors.Is(err, fs.ErrNotExist) {
-					continue
-				}
+		if walkErr := walkStagedParts(vol, func(rel string, size int64) error {
+			if err := vol.RemoveFile(runCtx, rel); err != nil {
 				return err
 			}
-			for _, entry := range entries {
-				name := entry.Name()
-				rel := path.Join(dir, name)
-				if entry.IsDir() {
-					queue = append(queue, rel)
-					continue
-				}
-				if !strings.HasPrefix(name, ".fes-upload-") || !strings.HasSuffix(name, ".part") {
-					continue
-				}
-				info, infoErr := entry.Info()
-				if infoErr != nil || !info.Mode().IsRegular() {
-					continue
-				}
-				if err := vol.RemoveFile(runCtx, rel); err != nil {
-					return err
-				}
-				deletedCount++
-				deletedBytes += info.Size()
-			}
+			deletedCount++
+			deletedBytes += size
+			return nil
+		}); walkErr != nil {
+			return walkErr
 		}
 		if deletedCount > 0 {
 			return vol.Flush()

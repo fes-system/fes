@@ -31,6 +31,7 @@ type fakeStorage struct {
 	dirs         map[string]bool
 	files        map[string][]byte
 	playingID    string
+	publishErr   error
 	refreshCalls int
 }
 
@@ -46,13 +47,20 @@ func newFakeStorage() *fakeStorage {
 func (f *fakeStorage) StorageStatus(context.Context) (hostclient.LibraryStorage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var used int64
-	for _, b := range f.files {
-		used += int64(len(b))
+	var used, unusedObj, unusedBytes int64
+	for rel, b := range f.files {
+		sz := int64(len(b))
+		used += sz
+		if strings.HasPrefix(path.Base(rel), ".fes-upload-") && strings.HasSuffix(rel, ".part") {
+			unusedObj++
+			unusedBytes += sz
+		}
 	}
 	return hostclient.LibraryStorage{
 		DiskFreeBytes:  f.freeBytes - used,
 		DiskTotalBytes: f.totalBytes,
+		UnusedObjects:  unusedObj,
+		UnusedBytes:    unusedBytes,
 	}, nil
 }
 
@@ -142,6 +150,9 @@ func (f *fakeStorage) AppendPart(_ context.Context, partRel string, offset int64
 func (f *fakeStorage) PublishPart(_ context.Context, partRel, targetRel string, replace bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.publishErr != nil {
+		return f.publishErr
+	}
 	data, ok := f.files[partRel]
 	if !ok {
 		return fs.ErrNotExist
@@ -301,14 +312,28 @@ func TestContentPageUploadReplaceDeleteAndCleanup(t *testing.T) {
 		map[string]string{contentpage.Header: "1", "Content-Type": "application/json"})
 	r.Body.Close()
 
-	// Seed a stale .part file and verify POST /api/cleanup removes it.
+	// Seed a stale .part file, confirm GET /api/state reports it, and verify POST /api/cleanup removes it.
 	fsys.files["games/zx81/.fes-upload-stale.part"] = []byte("orphan")
+	r = doContentReq(t, client, http.MethodGet, ts.URL+"/api/state", nil, map[string]string{contentpage.Header: "1"})
+	var stBefore statePayload
+	_ = json.NewDecoder(r.Body).Decode(&stBefore)
+	r.Body.Close()
+	if stBefore.Storage.UnusedObjects != 1 || stBefore.Storage.UnusedBytes != 6 {
+		t.Fatalf("pre-cleanup storage = %+v, want unused 1/6", stBefore.Storage)
+	}
 	r = doContentReq(t, client, http.MethodPost, ts.URL+"/api/cleanup", nil, map[string]string{contentpage.Header: "1"})
 	var cleanRes hostclient.UnusedMediaCleanup
 	_ = json.NewDecoder(r.Body).Decode(&cleanRes)
 	r.Body.Close()
 	if r.StatusCode != http.StatusOK || cleanRes.DeletedObjects != 1 || cleanRes.DeletedBytes != 6 {
 		t.Fatalf("cleanup = status:%d res:%+v", r.StatusCode, cleanRes)
+	}
+	r = doContentReq(t, client, http.MethodGet, ts.URL+"/api/state", nil, map[string]string{contentpage.Header: "1"})
+	var stAfter statePayload
+	_ = json.NewDecoder(r.Body).Decode(&stAfter)
+	r.Body.Close()
+	if stAfter.Storage.UnusedObjects != 0 || stAfter.Storage.UnusedBytes != 0 {
+		t.Fatalf("post-cleanup storage = %+v, want unused 0/0", stAfter.Storage)
 	}
 
 	// Wrong file extension is rejected cleanly.
@@ -350,7 +375,7 @@ func TestContentPageUploadReplaceDeleteAndCleanup(t *testing.T) {
 	}
 	waitStateGame(t, client, ts.URL, "atari-st-manic", int64(len(replacement)))
 
-	// Delete while playing returns 409 BUSY.
+	// Delete and replace while playing return 409 BUSY (both ?game= and ?system=&name=&replace=1).
 	fsys.mu.Lock()
 	fsys.playingID = "atari-st-manic"
 	fsys.mu.Unlock()
@@ -359,6 +384,38 @@ func TestContentPageUploadReplaceDeleteAndCleanup(t *testing.T) {
 	if r.StatusCode != http.StatusConflict {
 		t.Fatalf("DELETE while playing = %d, want 409", r.StatusCode)
 	}
+	r = doContentReq(t, client, http.MethodPut, ts.URL+"/api/upload?game=atari-st-manic&name=other.st",
+		strings.NewReader("busy"), map[string]string{contentpage.Header: "1"})
+	r.Body.Close()
+	if r.StatusCode != http.StatusConflict {
+		t.Fatalf("replace PUT (?game) while playing = %d, want 409", r.StatusCode)
+	}
+	r = doContentReq(t, client, http.MethodPut, ts.URL+"/api/upload?system=atari-st&name=Manic.st&replace=1",
+		strings.NewReader("busy"), map[string]string{contentpage.Header: "1"})
+	r.Body.Close()
+	if r.StatusCode != http.StatusConflict {
+		t.Fatalf("replace PUT (?system=&replace=1) while playing = %d, want 409", r.StatusCode)
+	}
+
+	// Publish-time ErrMediaBusy race also returns 409 BUSY and removes its .part file.
+	fsys.mu.Lock()
+	fsys.playingID = ""
+	fsys.publishErr = nativefabric.ErrMediaBusy
+	fsys.mu.Unlock()
+	r = doContentReq(t, client, http.MethodPut, ts.URL+"/api/upload?system=atari-st&name=Manic.st&replace=1",
+		strings.NewReader("race"), map[string]string{contentpage.Header: "1"})
+	r.Body.Close()
+	if r.StatusCode != http.StatusConflict {
+		t.Fatalf("publish-race PUT = %d, want 409", r.StatusCode)
+	}
+	fsys.mu.Lock()
+	fsys.publishErr = nil
+	for k := range fsys.files {
+		if strings.HasSuffix(k, ".part") {
+			t.Fatalf("leftover part %q after busy publish", k)
+		}
+	}
+	fsys.mu.Unlock()
 
 	// Stop playing and delete succeeds.
 	fsys.mu.Lock()

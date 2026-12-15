@@ -77,6 +77,10 @@ func (s *programStorageController) runWithLease(ctx context.Context, action func
 }
 
 func (s *programStorageController) runExt4(ctx context.Context, action func(context.Context, *ext4.Volume) error) error {
+	return s.runExt4IfMediaIdle(ctx, "", action)
+}
+
+func (s *programStorageController) runExt4IfMediaIdle(ctx context.Context, fesPath string, action func(context.Context, *ext4.Volume) error) error {
 	if s == nil {
 		return errors.New("storage controller unavailable")
 	}
@@ -85,9 +89,13 @@ func (s *programStorageController) runExt4(ctx context.Context, action func(cont
 	if s.writableVol == nil || s.ext4Vol == nil || !s.ext4Vol.Writable() {
 		return errors.New("writable ext4 volume unavailable")
 	}
-	return s.runWithLease(ctx, func(runCtx context.Context) error {
+	run := func(runCtx context.Context) error {
 		return action(runCtx, s.ext4Vol)
-	})
+	}
+	if s.service != nil && fesPath != "" {
+		return s.service.RunWithStorageIfMediaIdle(ctx, fesPath, run)
+	}
+	return s.runWithLease(ctx, run)
 }
 
 func (s *programStorageController) setRuntime(service *nativefabric.ProgramService, lease *sdcontrol.Session) {
