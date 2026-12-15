@@ -209,16 +209,16 @@ always @(posedge clk) begin
 end
 wire       band = h < 64 && v < 240;
 // TEST: the bits and colours cross into the picture's clock; band 12 is its own beat.
-reg [16:0] vid_s1 = 0, vid_s2 = 0;
+reg [15:0] vid_s1 = 0, vid_s2 = 0;
 reg [25:0] vbeat = 0;
 always @(posedge clk_vid) begin
-	vid_s1 <= {red, green, blue, bits};
+	vid_s1 <= {red, green, blue, bits[13], bits[11:0]};
 	vid_s2 <= vid_s1;
 	vbeat <= vbeat + 1'd1;
 end
-wire [13:0] vbits = {vid_s2[13], vbeat[25], vid_s2[11:0]};
+wire [13:0] vbits = {vid_s2[12], vbeat[25], vid_s2[11:0]};
 wire       lit = band && v / 17 < 14 && vbits[v / 17];
-assign VGA_R = VGA_DE && (band ? lit : vid_s2[16]) ? 8'hff : 8'h00;
-assign VGA_G = VGA_DE && (band ? lit : vid_s2[15]) ? 8'hff : 8'h00;
-assign VGA_B = VGA_DE && (band ? lit : vid_s2[14]) ? 8'hff : 8'h00;
+assign VGA_R = VGA_DE && (band ? lit : vid_s2[15]) ? 8'hff : 8'h00;
+assign VGA_G = VGA_DE && (band ? lit : vid_s2[14]) ? 8'hff : 8'h00;
+assign VGA_B = VGA_DE && (band ? lit : vid_s2[13]) ? 8'hff : 8'h00;
 endmodule
