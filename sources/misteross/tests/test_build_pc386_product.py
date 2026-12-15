@@ -294,6 +294,9 @@ class ManifestTest(unittest.TestCase):
         other = seed + 1
         first = quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
                                             IDENTITIES, seed, execution=EXECUTION)
+        defaulted = quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
+                                                IDENTITIES, execution=EXECUTION)
+        self.assertEqual(defaulted, first)
         with self.assertRaisesRegex(board.BuildError, "seed differs"):
             quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
                                         IDENTITIES, other, execution=EXECUTION)

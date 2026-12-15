@@ -2160,7 +2160,6 @@ front_end = "yosys"
 producer_script = "cores/fes-pc386/tools/build_pc386_product.py"
 producer_module = "cores.fes_pc386.tools.build_pc386_product"
 producer_arguments = ["--with-lockstep", "--seed", "2"]
-producer_options = { seed = 2 }
 authenticate = "authenticate_product_tools"
 lock_path = "cores/fes-pc386/quartus.lock"
 selection_filename = "fes-pc386.package-selection.toml"
