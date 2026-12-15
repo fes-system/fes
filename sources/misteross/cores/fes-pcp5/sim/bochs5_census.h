@@ -58,11 +58,14 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         // form does not write a result to, FPTAN's 1.0 among them.
         // CENSUS_EXACT_X87 turns the rule off, and the sweep then lists
         // each result that differs with both values.
+        // A form of these whose operands leave nothing to approximate, a
+        // zero among them, is outside the rule: exact says so.
+        bool exact=false;
         // The registers a result goes to, as a mask of ST(0) and ST(1).
         unsigned results() const {
             size_t at=0;
             while (at<bytes.size() && !(bytes[at]>=0xd8 && bytes[at]<=0xdf)) ++at;
-            if (!x87 || at+1>=bytes.size() || bytes[at]!=0xd9) return 0;
+            if (exact || !x87 || at+1>=bytes.size() || bytes[at]!=0xd9) return 0;
             switch (bytes[at+1]) {
                 case 0xf2: return 2;
                 case 0xfb: return 3;
@@ -767,7 +770,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         with(1,"minus pi by log 1",&minus_pi,one);
         with(1,"pi by log -2",&pi,minus_two);
         with(1,"pi by log 0",&pi,zero);
-        with(1,"zero by log 3",&zero,three);
+        with(1,"zero by log 3",&zero,three); forms.back().exact=true;
         with(1,"pi by log of a denormal",&pi,denormal);
         // FPATAN: each quadrant, a slope above and below one and one itself,
         // slopes too steep and too flat to tell from an axis, quotients too
@@ -802,8 +805,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         with(3,"1.5 2^-8000 over -1.5 2^8390",&slighter,minus_huger);
         with(3,"the smallest normal over 2^20",&smallest,two_to_20);
         with(3,"the smallest normal over -2^20",&smallest,minus_two_to_20);
-        with(3,"zero over 3",&zero,three);
-        with(3,"pi over zero",&pi,zero);
+        with(3,"zero over 3",&zero,three); forms.back().exact=true;
+        with(3,"pi over zero",&pi,zero); forms.back().exact=true;
         with(3,"pi over a denormal",&pi,denormal);
         // FYL2XP1: x of either sign, too small to change, on each side of
         // where 1 + x is summed, at the end of its range and outside it.
@@ -829,7 +832,60 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         with(9,"pi by log 1 + 30000",&pi,thirty_thousand);
         with(9,"pi by log 1 - 1",&pi,minus_one);
         with(9,"pi by log 1 - 2",&pi,minus_two);
-        with(9,"pi by log 1 + 0",&pi,zero);
+        with(9,"pi by log 1 + 0",&pi,zero); forms.back().exact=true;
+        // The three with a zero in ST(1) or in ST(0), of each sign, which
+        // are compared exactly: FYL2X's zeros on each side of one, FPATAN's
+        // zeros and its angles of each half axis, rounded each way and
+        // under each precision, FYL2XP1's zeros, and the zeros that have
+        // no answer.
+        auto zero_with=[&](unsigned rm,const char *text,const Real &y,const Real &x) {
+            with(rm,text,&y,x);
+            forms.back().exact=true;
+        };
+        const Real minus_three={0xc000,0xc000000000000000ull}, minus_smallest={0x8001,0x8000000000000000ull};
+        zero_with(1,"zero by log 0.5",zero,half);
+        zero_with(1,"minus zero by log 3",minus_zero,three);
+        zero_with(1,"minus zero by log 0.5",minus_zero,half);
+        zero_with(1,"zero by log 1",zero,one);
+        zero_with(1,"minus zero by log 1",minus_zero,one);
+        zero_with(1,"zero by log the largest",zero,largest);
+        zero_with(1,"zero by log -2",zero,minus_two);
+        zero_with(1,"zero by log 0",zero,zero);
+        zero_with(1,"minus pi by log 0",minus_pi,zero);
+        zero_with(1,"pi by log -0",pi,minus_zero);
+        zero_with(3,"minus zero over 3",minus_zero,three);
+        zero_with(3,"zero over -3",zero,minus_three);
+        zero_with(3,"minus zero over -3",minus_zero,minus_three);
+        zero_with(3,"zero over zero",zero,zero);
+        zero_with(3,"minus zero over zero",minus_zero,zero);
+        zero_with(3,"zero over minus zero",zero,minus_zero);
+        zero_with(3,"minus zero over minus zero",minus_zero,minus_zero);
+        zero_with(3,"minus pi over zero",minus_pi,zero);
+        zero_with(3,"pi over minus zero",pi,minus_zero);
+        zero_with(3,"minus pi over minus zero",minus_pi,minus_zero);
+        zero_with(3,"the smallest normal over zero",smallest,zero);
+        zero_with(3,"zero over the largest",zero,largest);
+        zero_with(3,"zero over minus the smallest normal",zero,minus_smallest);
+        for (unsigned control:{0x077fu,0x0b7fu,0x0f7fu,0x027fu,0x067fu,0x0a7fu,0x0e7fu,0x007fu,0x047fu,0x087fu,0x0c7fu}) {
+            const std::string text=std::string(control&0x300 ? control&0x100 ? "" : " to 53 bits" : " to 24 bits")+
+                                   (control>>10 ? " rounding "+std::to_string(control>>10) : "");
+            zero_with(3,"zero over -3",zero,minus_three); control_to(control,text);
+            zero_with(3,"minus zero over -3",minus_zero,minus_three); control_to(control,text);
+            zero_with(3,"pi over zero",pi,zero); control_to(control,text);
+            zero_with(3,"minus pi over zero",minus_pi,zero); control_to(control,text);
+            zero_with(3,"minus zero over minus zero",minus_zero,minus_zero); control_to(control,text);
+        }
+        zero_with(9,"minus pi by log 1 + 0",minus_pi,zero);
+        zero_with(9,"pi by log 1 - 0",pi,minus_zero);
+        zero_with(9,"zero by log 1 + 0",zero,zero);
+        zero_with(9,"minus zero by log 1 - 0",minus_zero,minus_zero);
+        zero_with(9,"zero by log 1 - 0",zero,minus_zero);
+        zero_with(9,"zero by log 1 + 0.1",zero,tenth);
+        zero_with(9,"zero by log 1 - 0.1",zero,minus_tenth);
+        zero_with(9,"minus zero by log 1 - 0.1",minus_zero,minus_tenth);
+        zero_with(9,"minus zero by log 1 + 30000",minus_zero,thirty_thousand);
+        zero_with(9,"zero by log 1 - 1",zero,minus_one);
+        zero_with(9,"zero by log 1 - 2",zero,minus_two);
         // FBLD of packed decimals written word by word: each sign of a
         // value of eighteen digits, of the largest, of one and of zero; the
         // bits beside the sign set; and digits above nine.

@@ -702,7 +702,27 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // masked leaves the indefinite as a stack fault does.
     wire trig_invalid = sequenced && step == STEP_YL2X && arg0[79] && !trig_underflow;
     wire trig_fault = trig_underflow || trig_overflow || trig_invalid;
-    wire trig_calculate = action == TRIG && !is_zero(arg0) && !trig_range && !trig_fault;
+    // What a zero in ST(0) or ST(1) makes of the three forms that pop needs
+    // no engine. It is a zero: of FYL2X where ST(1) is one and ST(0) is
+    // above zero, of FYL2XP1 where either is one and ST(0) is above -1, and
+    // of FPATAN where ST(1) is one and ST(0) is not negative. Or it is
+    // FPATAN's angle of an axis: pi where ST(1) is a zero and ST(0) is
+    // negative, and half of pi where ST(0) alone is a zero, rounded as the
+    // control word says and inexact.
+    wire below_one = arg0[78:64] < 15'h3fff;
+    wire axis_answer = pop_step && step == STEP_PATAN &&
+                       ((second_zero && arg0[79] && (first_zero || first_normal)) || (first_zero && second_normal));
+    wire zero_answer = pop_step && !axis_answer &&
+                       (step == STEP_YL2X ? second_zero && first_normal && !arg0[79] :
+                        step == STEP_YL2XP1 ? (first_zero && (second_zero || second_normal)) ||
+                                              (second_zero && first_normal && (!arg0[79] || below_one)) :
+                                              second_zero && (first_zero || first_normal));
+    wire trig_answer = zero_answer || axis_answer;
+    wire answer_sign = argi[79] ^ (step == STEP_YL2X ? below_one : step == STEP_YL2XP1 && arg0[79]);
+    wire axis_up = control_word[11:10] == 0 || control_word[11:10] == (argi[79] ? 2'd1 : 2'd2);
+    wire [79:0] answer_value = {answer_sign,zero_answer ? 79'd0 :
+                                {second_zero ? 15'h4000 : 15'h3fff,56'hc90fdaa22168c2,axis_up ? 8'h35 : 8'h34}};
+    wire trig_calculate = action == TRIG && !is_zero(arg0) && !trig_range && !trig_fault && !trig_answer;
     // FBLD pushes its packed decimal as a load does, and the engine sums
     // the eighteen digits of what is then ST(0) into the same register. The
     // sum is exact, and the sign is the operand's. Eighteen zeros are a
@@ -1057,7 +1077,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // ST(0), and ST(i), take a copy, a changed sign or the indefinite.
     wire fill_first = action == SIGN_CHANGE || (exchange_fault && !valid[src0]) || (indefinite_result && !to_i);
     wire fill_second = (action == STORE_REGISTER && !empty_quiet) || (exchange_fault && !valid[srci]) ||
-                       (indefinite_result && to_i) || (trig_fault && pop_step);
+                       (indefinite_result && to_i) || (trig_fault && pop_step) || trig_answer;
     // FXAM: C3, C2 and C0 name the class of ST(0), and C1 is its sign, empty or not.
     wire [2:0] examined = !valid[src0] ? 3'b101 :
                           arg0[78:64] == 0 ? {1'b1,arg0[63:0] != 0,1'b0} :
@@ -1066,6 +1086,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire dispatch_stack_fault = empty_arith || empty_copy || empty_extended_store || empty_integer ||
                                 load_fault || exchange_fault || sign_fault || trig_fault;
     wire [6:0] nonreal_dispatch_flags = test_invalid || trig_invalid ? 7'h01 : dispatch_stack_fault ? 7'h41 :
+                                       axis_answer ? 7'h20 :
                                        action == ROUND_INTEGER ? integral_flags :
                                        {1'b0,action == STORE_INT ? int_flags :
                                         action == LOAD && memory ? operand_flags : 6'd0};
@@ -1186,8 +1207,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                             (!(trig_exact || pair_step) || (is_normal(arg0) && (!pair_step || is_normal(argi)))) &&
                             (!pop_step || (step == STEP_PATAN ? argi[78:76] >= 3'd3 && arg0[78:77] != 2'b11 :
                                            step == STEP_YL2XP1 ? argi[78:76] >= 3'd3 && arg0[78:76] >= 3'd3 &&
-                                                                 !(arg0[79] && arg0[78:64] >= 15'h3fff) :
+                                                                 !(arg0[79] && !below_one) :
                                                                  argi[78:71] != 0)));
+                if (trig_answer) supported = masks_supported;
                 ready &= !busy && available(src0) && (!trig_wants_push || available(push_reg));
             end
             SIGN_CHANGE: begin supported = valid[src0] || answer_fault; ready &= available(src0); end
@@ -1292,7 +1314,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                                             {modrm[0] ? 1'b0 : !arg0[79],arg0[78:0]} : INDEFINITE) :
                               action == ROUND_INTEGER ? integral_value : trig_fault ? INDEFINITE : ONE;
     wire write_second = issue_write && fill_second;
-    wire [79:0] second_value = action == STORE_REGISTER && valid[src0] ? arg0 : INDEFINITE;
+    wire [79:0] second_value = action == STORE_REGISTER && valid[src0] ? arg0 :
+                               trig_answer ? answer_value : INDEFINITE;
     for (genvar r=0; r<8; r++) begin : register_file
         always_ff @(posedge clk) begin
             if (write_second && srci == 3'(r)) regs[r] <= second_value;
@@ -1407,7 +1430,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 // C1 tells a stack overflow from an underflow.
                 increments[tail] <= exchanging ? 1'b0 : action == STORE_REAL ? real_store_increment :
                                     action == ROUND_INTEGER ? integral_up : action == EXAMINE ? arg0[79] :
-                                    load_overflow || trig_overflow || (action == STORE_INT && int_increment);
+                                    load_overflow || trig_overflow || (action == STORE_INT && int_increment) ||
+                                    (axis_answer && axis_up);
                 writes_value[tail] <= action == ARITH && !compare_op;
                 result_dest[tail] <= destination;
                 tail <= tail + 1'b1;
@@ -1458,7 +1482,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         // The indefinite goes where the result would, and
                         // a form that pops still pops.
                         if (trig_fault) valid[src0] <= !pop_step;
-                        if (trig_fault && pop_step) top <= top+1'b1;
+                        if ((trig_fault && pop_step) || trig_answer) begin
+                            valid[src0] <= 0;
+                            top <= top+1'b1;
+                        end
                         if (trig_wants_push) begin
                             valid[push_reg] <= 1;
                             top <= top-1'b1;
