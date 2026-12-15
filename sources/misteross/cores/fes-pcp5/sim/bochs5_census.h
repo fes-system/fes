@@ -210,6 +210,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             if (!escape && between(op,0xa0,0xa3)) { add({0x64},0,op,-1,nullptr); add({0x67},0,op,-1,nullptr); }
             if (!escape && op==0xd7) add({0x64},0,op,-1,nullptr);
             if (!escape && between(op,0xe0,0xe3)) add({0x67},0,op,-1,nullptr);
+            // A conditional jump addresses no memory for a segment prefix to move.
+            if (!escape && between(op,0x70,0x7f)) { add({0x64},0,op,-1,nullptr); add({0x2e},0,op,-1,nullptr); }
         }
     }
 
