@@ -118,6 +118,16 @@ def serial_ready(text: str, *, after_seq: int = 0, package: str | None = None) -
     return True, f"FES_MENU_READY seq={seq} package={pkg}"
 
 
+def _status_faulted(doc: object) -> bool:
+    menu = _menu(doc)
+    if menu is None:
+        return False
+    live = menu.get("live")
+    if not isinstance(live, dict):
+        return False
+    return live.get("faulted") is True or live.get("recovery_abandoned") is True
+
+
 def judge(docs: list[object], serial_text: str = "", *, after_seq: int = 0,
           package: str | None = None, serial_if_not_ready: bool = False) -> tuple[bool, str]:
     """Status JSON first. A sample that was read and is not ready fails closed.
@@ -125,13 +135,16 @@ def judge(docs: list[object], serial_text: str = "", *, after_seq: int = 0,
     The serial marker covers a missing status only, unless
     ``serial_if_not_ready`` is set. The fes.menu smoke sets that while it
     waits for the first present: a readable ``displayed_sequence`` of 0 is
-    the menu still starting, and the ``FES_MENU_READY`` line is enough.
-    The restore gate leaves the flag unset, so a status the kit just
-    returned is not overridden by an older console line.
+    the menu still starting, and a ``FES_MENU_READY`` line written after
+    that check's own log boundary is enough. A faulted or abandoned sample
+    stays a failure. The caller must already have dropped bytes from before
+    the boundary. The restore gate leaves the flag unset.
     """
     ready, detail = statuses_settled(docs)
     if ready:
         return True, detail
+    if any(_status_faulted(doc) for doc in docs):
+        return False, detail
     if any(isinstance(doc, dict) for doc in docs) and not serial_if_not_ready:
         return False, detail
     if serial_text:

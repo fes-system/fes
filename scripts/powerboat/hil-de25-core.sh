@@ -526,23 +526,68 @@ open(dest, "w").write(script)
 PY
   chmod 700 "$D/out/menu-serial.sh"
 }
-# The fes.menu smoke runs before the restore boundary exists. It reads the
-# current supervisor log only, so a rotated predecessor cannot pass the smoke
-# before this tenfoot prints its own marker. No match is an empty success:
-# the smoke is still waiting, not a failed command.
+# Same reader shape as the restore fallback, aimed at the smoke's own
+# boundary file. The supervisor log is append-only, so a marker from before
+# this activation is still in the file. The smoke records a fresh boundary
+# before each check and this reader returns only later bytes.
 write_menu_serial_live_cmd(){
   [ -n "${HIL_DE25_MENU_SERIAL_LIVE_CMD:-}" ] && return 0
-  [ -x "$D/out/menu-serial-live.sh" ] && return 0
-  python3 - "$D/out/menu-serial-live.sh" "$KIT" <<'PY'
+  [ -x "$D/out/menu-serial-live.sh" ] && [ -x "$D/out/menu-live-boundary.sh" ] && return 0
+  if [ ! -f "$D/out/menu-log-since.sh" ]; then
+    declare -f menu_log_since_boundary > "$D/out/menu-log-since.sh"
+    printf '\nmenu_log_since_boundary\n' >> "$D/out/menu-log-since.sh"
+    chmod 700 "$D/out/menu-log-since.sh"
+  fi
+  python3 - "$D/out/menu-serial-live.sh" "$D/out/menu-live-boundary" "$D/out/menu-log-since.sh" "$KIT" <<'PY'
 import shlex, sys
-dest, kit = sys.argv[1:]
+dest, boundary, since, kit = sys.argv[1:]
 script = """#!/bin/sh
 set -eu
-exec /home/deano/lander-hilq/kits/kssh %s 'grep -h -o "FES_MENU_READY seq=[0-9][0-9]* package=[A-Za-z0-9._:-][A-Za-z0-9._:-]*" /run/fogcast/software/supervisor.log 2>/dev/null || true'
-""" % shlex.quote(kit)
+boundary=%s
+since=%s
+[ -f "$boundary" ] || { echo "menu log boundary missing" >&2; exit 1; }
+present=$(sed -n 's/^present=//p' "$boundary")
+ino=$(sed -n 's/^inode=//p' "$boundary")
+off=$(sed -n 's/^offset=//p' "$boundary")
+case "$present" in 0|1) ;; *) echo "menu log boundary is incomplete" >&2; exit 1;; esac
+case "$off" in ''|*[!0-9]*) echo "menu log boundary offset is not a number" >&2; exit 1;; esac
+case "$ino" in
+  '') [ "$present" = 0 ] || { echo "menu log boundary inode is not a number" >&2; exit 1; } ;;
+  *[!0-9]*) echo "menu log boundary inode is not a number" >&2; exit 1 ;;
+esac
+exec /home/deano/lander-hilq/kits/kssh %s -i "cat > /tmp/fes-menu-log.sh && chmod 700 /tmp/fes-menu-log.sh && LOG_DIR=/run/fogcast/software BOUNDARY_PRESENT=$present BOUNDARY_INODE=$ino BOUNDARY_OFFSET=$off sh /tmp/fes-menu-log.sh; "'rc=$?; rm -f /tmp/fes-menu-log.sh; exit $rc' < "$since"
+""" % (shlex.quote(boundary), shlex.quote(since), shlex.quote(kit))
 open(dest, "w").write(script)
 PY
   chmod 700 "$D/out/menu-serial-live.sh"
+  python3 - "$D/out/menu-live-boundary.sh" "$D/out/menu-live-boundary" "$KIT" <<'PY'
+import shlex, sys
+dest, boundary, kit = sys.argv[1:]
+script = """#!/bin/sh
+set -eu
+dest=%s
+line=$(/home/deano/lander-hilq/kits/kssh %s 'log=/run/fogcast/software/supervisor.log
+if [ ! -f "$log" ]; then echo absent; exit 0; fi
+set -- $(ls -i "$log")
+ino=$1
+set -- $(wc -c < "$log")
+printf "%%s %%s\\n" "$ino" "$1"') || { echo "live menu boundary was not recorded" >&2; rm -f "$dest"; exit 1; }
+case "$line" in
+  absent)
+    printf 'present=0\\ninode=\\noffset=0\\n' > "$dest"
+    ;;
+  *)
+    ino=${line%%%% *}
+    off=${line##* }
+    case "$ino" in *[!0-9]*) ino=0 ;; esac
+    case "$off" in *[!0-9]*) off=0 ;; esac
+    printf 'present=1\\ninode=%%s\\noffset=%%s\\n' "$ino" "$off" > "$dest"
+    ;;
+esac
+""" % (shlex.quote(boundary), shlex.quote(kit))
+open(dest, "w").write(script)
+PY
+  chmod 700 "$D/out/menu-live-boundary.sh"
 }
 # A copy at ~/lander-hilq/hil-de25-core.sh has no de25_menu_status beside it.
 # The exact-head checkout does. POLICY_DIR wins when the runner is the checkout.
@@ -560,8 +605,8 @@ resolve_menu_status_src(){
   return 1
 }
 install_menu_marker_cmds(){
-  write_menu_serial_live_cmd
   write_menu_serial_cmd
+  write_menu_serial_live_cmd
   [ -n "${HIL_DE25_MENU_STATUS_CMD:-}" ] && return 0
   [ -x "$D/out/menu-status.sh" ] && return 0
   local bin=$D/out/de25-menu-status src
@@ -709,6 +754,7 @@ for i in "${!PKGS[@]}"; do
     C_KIT="$KIT" C_PR="$PR" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
       C_MENU_STATUS_CMD="${HIL_DE25_MENU_STATUS_CMD:-${D}/out/menu-status.sh}" \
       C_MENU_SERIAL_CMD="${HIL_DE25_MENU_SERIAL_LIVE_CMD:-${D}/out/menu-serial-live.sh}" \
+      C_MENU_BOUNDARY_CMD="${HIL_DE25_MENU_BOUNDARY_CMD:-${D}/out/menu-live-boundary.sh}" \
       C_MENU_READY_TOOL="${MENU_SCRIPTS}/de25_menu_ready.py" \
       timeout 1800 python3 "$MENU_SMOKE" >"$SMOKE_LOG" 2>&1
     SMOKE_RC=$?

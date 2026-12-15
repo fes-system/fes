@@ -157,6 +157,20 @@ def _marker_commands():
     return status_cmd, serial_cmd, tool
 
 
+def refresh_live_boundary(run=subprocess.run):
+    """Record a new supervisor-log boundary for the check that is about to start.
+
+    The log is append-only. A marker already in it belongs to an earlier
+    activation and must not satisfy this one. A missing command means the
+    caller is not using the live reader.
+    """
+    command = os.environ.get('C_MENU_BOUNDARY_CMD', '')
+    if not _executable(command):
+        return False
+    proc = run([command], capture_output=True, text=True)
+    return proc.returncode == 0
+
+
 def _read_marker_sample(status_cmd, serial_cmd, run):
     """One status line, or None when the socket read failed, plus serial text.
 
@@ -195,17 +209,23 @@ def _marker_settled(tool, status_lines, serial_text, run):
 
 
 def wait_for_structured_menu(timeout=MENU_SETTLE_TIMEOUT, interval=MENU_SETTLE_INTERVAL,
-                             clock=time.monotonic, sleep=time.sleep, run=subprocess.run):
+                             clock=time.monotonic, sleep=time.sleep, run=subprocess.run,
+                             refresh_boundary=True):
     """Poll until the menu marker settles, or return False when the window ends.
 
     None means neither command is configured, so the caller keeps the
     brightness check. A missing judge tool is configured and not ready.
+    The boundary is taken once, before the first serial read, so only a
+    marker written during this wait counts. Pass ``refresh_boundary=False``
+    when the caller already recorded one for this activation.
     """
     status_cmd, serial_cmd, tool = _marker_commands()
     if not status_cmd and not serial_cmd:
         return None
     if not tool or not os.path.isfile(tool):
         return False
+    if refresh_boundary:
+        refresh_live_boundary(run)
     started = clock()
     status_lines = []
     while True:
@@ -339,12 +359,15 @@ def run():
         try:
             stop_status, stopped = request('/api/v1/session/stop', {'target': 'de25'})
             (OUT / 'stop.json').write_text(json.dumps(stopped, indent=2) + '\n')
+            # The pre-load marker is already in the append-only log. This
+            # boundary belongs to the menu that comes back after Stop.
+            refresh_live_boundary()
             time.sleep(5)
             session_status, idle = request('/api/v1/session')
             idle_ok = session_status == 200 and idle.get('state') == 'idle'
             record('stop_returns_idle', stop_status == 200 and idle_ok, json.dumps({'stop_status': stop_status, 'state': idle.get('state')}))
             restored = frame('20-menu-after-stop')
-            restored_marker = wait_for_structured_menu()
+            restored_marker = wait_for_structured_menu(refresh_boundary=False)
             record('menu_after_stop_visible', menu_up(restored, restored_marker),
                    f'marker={restored_marker} frame={restored}')
         except Exception as error:

@@ -137,6 +137,11 @@ class MenuReadyTests(unittest.TestCase):
             "FES_MENU_READY seq=1 package=menu", serial_if_not_ready=True)
         self.assertTrue(ready, detail)
         self.assertIn("seq=1", detail)
+        ready, detail = self.mod.judge(
+            [status(faulted=True)],
+            "FES_MENU_READY seq=1 package=menu", serial_if_not_ready=True)
+        self.assertFalse(ready)
+        self.assertNotIn("seq=1", detail)
 
     def test_cli_exits_for_settled_status_and_serial_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -282,6 +287,47 @@ class MenuSmokeSettleTests(unittest.TestCase):
                 timeout=45, interval=1, clock=clock, sleep=sleep, run=run)
             self.assertFalse(ready)
             self.assertGreaterEqual(state["now"], 45)
+
+    def test_each_check_records_its_boundary_before_reading_serial(self) -> None:
+        import os
+        from subprocess import CompletedProcess
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            status_cmd = root / "status"
+            serial_cmd = root / "serial"
+            boundary_cmd = root / "boundary"
+            for path in (status_cmd, serial_cmd, boundary_cmd):
+                path.write_text("#!/bin/sh\n")
+                path.chmod(0o755)
+            os.environ["C_MENU_STATUS_CMD"] = str(status_cmd)
+            os.environ["C_MENU_SERIAL_CMD"] = str(serial_cmd)
+            os.environ["C_MENU_BOUNDARY_CMD"] = str(boundary_cmd)
+            os.environ["C_MENU_READY_TOOL"] = str(TOOL)
+            order = []
+
+            def run(args, **kwargs):
+                order.append(args[0])
+                if args[0] == str(status_cmd):
+                    return CompletedProcess(args, 0, stdout=json.dumps(status(live_seq=0, top_seq=0)) + "\n", stderr="")
+                if args[0] == str(serial_cmd):
+                    text = "" if order.count(str(boundary_cmd)) < 1 else "FES_MENU_READY seq=1 package=menu\n"
+                    return CompletedProcess(args, 0, stdout=text, stderr="")
+                if args[0] == str(boundary_cmd):
+                    return CompletedProcess(args, 0, stdout="recorded\n", stderr="")
+                return subprocess.run(args, **kwargs)
+
+            state, clock, sleep = self._clock()
+            ready = self.menu.wait_for_structured_menu(
+                timeout=45, interval=1, clock=clock, sleep=sleep, run=run)
+            self.assertTrue(ready)
+            self.assertLess(order.index(str(boundary_cmd)), order.index(str(serial_cmd)))
+            recorded = len(order)
+            self.menu.refresh_live_boundary(run)
+            self.assertEqual(order[recorded], str(boundary_cmd))
+            ready = self.menu.wait_for_structured_menu(
+                timeout=45, interval=1, clock=clock, sleep=sleep, run=run, refresh_boundary=False)
+            self.assertNotIn(str(boundary_cmd), order[recorded + 1:])
+            self.assertTrue(ready)
 
     def test_unconfigured_commands_do_not_wait(self) -> None:
         import os

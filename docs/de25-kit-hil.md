@@ -287,10 +287,12 @@ module stops the run before the claim (`NOTSTARTED`) and does not leave the
 kit `RESTORE_INCOMPLETE`. Framebuffer OCR is not the pass/fail gate.
 A status sample that was read and is not ready fails the restore check; the
 serial line does not override it. The fes.menu smoke is different: it polls
-for up to 45 seconds, treats a dropped status socket as a retry, and accepts
-a `FES_MENU_READY` line from the current supervisor log while status is still
-not ready. That line is how the smoke gets past the first present, which
-lands about 13 seconds after tenfoot restarts.
+for up to 45 seconds and treats a dropped status socket as a retry. While
+status is still not ready, and not faulted, it accepts a `FES_MENU_READY`
+line written after a boundary taken for that check. The pre-load check takes
+its boundary when the wait starts. The after-stop check takes a new one
+immediately after Stop, because the supervisor log is append-only and still
+holds the pre-load line. A faulted status does not pass on a serial line.
 
 The Dreamcast diagnostic's own MENU steps still require the serial-bound native
 verifier. `scripts/de25_dreamcast_framebuffer.py` checks the active allocation,
