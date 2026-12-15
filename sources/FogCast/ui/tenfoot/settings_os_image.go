@@ -72,7 +72,9 @@ func (a *App) osImageIdleFor(now time.Time, d time.Duration) bool {
 	if a.gameRunningLocked() || a.osImageBusy {
 		return false
 	}
-	last := a.lastInput
+	// Real input only: attract resets lastInput whenever it has nothing to
+	// play, which would keep a kit without attract items busy forever.
+	last := a.userInputAt
 	if a.osImageLastGame.After(last) {
 		last = a.osImageLastGame
 	}

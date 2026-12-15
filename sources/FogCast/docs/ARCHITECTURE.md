@@ -795,9 +795,13 @@ catalog straight into the kit's release store
 (`corecatalog.RemoteClient.OpenOSImagePayload`, which fails the final read
 on a SHA-256 mismatch); nothing is copied to the prefs partition, which on
 DE10 has no room for an image. The kit checks its release capacity first and
-answers 507 `UPDATE_NO_SPACE` with the sizes when it is short. A staged
-automatic image is applied once the kit has had no input and no game for 15
-minutes. After the reboot, the new image's Tenfoot confirms its own trial;
+answers 507 `UPDATE_NO_SPACE` with the sizes when it is short. Staging and
+confirming release the kit lease they claimed, so the kit is not left owned.
+A staged automatic image is applied once the kit has had no real input
+(`App.userInputAt`; attract's empty-playlist reset of `lastInput` does not
+count) and no game for 15 minutes. Activation has its own bound
+(`fogcast.ApplianceActivateTimeout`, 3 min): the agent takes about 22 s on a
+DE10 before it answers. After the reboot, the new image's Tenfoot confirms its own trial;
 an image whose Tenfoot does not come up is not confirmed and the bootstrap
 falls back. Settings > System image downloads an image, or restarts into a
 staged one, on request.
