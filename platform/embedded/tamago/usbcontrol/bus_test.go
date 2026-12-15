@@ -240,7 +240,124 @@ func TestBusHostNilFactoryAndUnsupportedIRQ(t *testing.T) {
 	if err := b.EnableIRQ(nil, 125); !errors.Is(err, gic.ErrUnsupported) {
 		t.Fatalf("plain BusHost EnableIRQ=%v, want ErrUnsupported", err)
 	}
+	if b.HasInFlightSplit() {
+		t.Fatal("plain BusHost HasInFlightSplit = true, want false")
+	}
 	if err := b.Close(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type splitBusTestHost struct {
+	busTestHost
+	inFlightSplit     bool
+	activeSplit       bool
+	serviceSplitsCnt  int
+	serviceSplitsErr  error
+}
+
+func (b *splitBusTestHost) HasInFlightSplit() bool { return b.inFlightSplit }
+func (b *splitBusTestHost) HasActiveSplit() bool   { return b.activeSplit }
+func (b *splitBusTestHost) ServiceInFlightSplits() error {
+	b.serviceSplitsCnt++
+	return b.serviceSplitsErr
+}
+
+func TestBusHostHasInFlightSplitForwardsStateAndRespectsPauseAndClose(t *testing.T) {
+	ctx := context.Background()
+	p := newRPC(t)
+	c, err := New(ctx, p, 17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drv := &splitBusTestHost{}
+	bus, err := OpenBus(ctx, c, func() (usb.BusHost, error) {
+		p.model(t, 0)
+		return drv, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bus.HasInFlightSplit() {
+		t.Fatal("HasInFlightSplit = true while false in driver")
+	}
+	drv.inFlightSplit = true
+	if !bus.HasInFlightSplit() {
+		t.Fatal("HasInFlightSplit = false while true in active driver")
+	}
+	if err := bus.PausePolling(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if bus.HasInFlightSplit() {
+		t.Fatal("HasInFlightSplit = true while polling paused")
+	}
+	if err := bus.ResumePolling(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !bus.HasInFlightSplit() {
+		t.Fatal("HasInFlightSplit = false after resume")
+	}
+	if err := bus.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if bus.HasInFlightSplit() {
+		t.Fatal("HasInFlightSplit = true after Close")
+	}
+}
+
+func TestBusHostActiveSplitDrainForwardsAndRespectsPauseAndClose(t *testing.T) {
+	ctx := context.Background()
+	p := newRPC(t)
+	c, err := New(ctx, p, 17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drv := &splitBusTestHost{}
+	bus, err := OpenBus(ctx, c, func() (usb.BusHost, error) {
+		p.model(t, 0)
+		return drv, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bus.HasActiveSplit() {
+		t.Fatal("HasActiveSplit = true while false in driver")
+	}
+	drv.activeSplit = true
+	if !bus.HasActiveSplit() {
+		t.Fatal("HasActiveSplit = false while true in active driver")
+	}
+	if err := bus.ServiceInFlightSplits(); err != nil {
+		t.Fatalf("ServiceInFlightSplits: %v", err)
+	}
+	if drv.serviceSplitsCnt != 1 {
+		t.Fatalf("serviceSplitsCnt = %d, want 1", drv.serviceSplitsCnt)
+	}
+	if err := bus.PausePolling(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if bus.HasActiveSplit() {
+		t.Fatal("HasActiveSplit = true while polling paused")
+	}
+	if err := bus.ServiceInFlightSplits(); err != nil {
+		t.Fatalf("ServiceInFlightSplits while paused: %v", err)
+	}
+	if drv.serviceSplitsCnt != 1 {
+		t.Fatalf("serviceSplitsCnt incremented while paused: got %d want 1", drv.serviceSplitsCnt)
+	}
+	if err := bus.ResumePolling(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !bus.HasActiveSplit() {
+		t.Fatal("HasActiveSplit = false after resume")
+	}
+	if err := bus.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if bus.HasActiveSplit() {
+		t.Fatal("HasActiveSplit = true after Close")
+	}
+	if err := bus.ServiceInFlightSplits(); !errors.Is(err, ErrRetired) {
+		t.Fatalf("ServiceInFlightSplits after Close = %v, want ErrRetired", err)
 	}
 }

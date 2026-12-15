@@ -121,6 +121,7 @@ def main() -> None:
     parser.add_argument('--boot-disk', action='store_true', help='run the system/VGA ROMs with the locked read-only FreeDOS disk')
     parser.add_argument('--bios', type=Path, help='locked 64 KiB Bochs system ROM; used with --boot')
     parser.add_argument('--vgabios', type=Path, help='locked VGA option ROM, default next to --bios')
+    parser.add_argument('--high-clock', action='store_true', help='build the RTL the packages build, the high-clock variant')
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--build-only', action='store_true', help='build the independent oracle only')
     args = parser.parse_args()
@@ -158,7 +159,7 @@ def main() -> None:
     if args.fp32:
         test, top, label = HERE/'bochs5_fp32_tb.cpp', 'pcp5_exec', 'bochs5-fp32'
     if args.boot or at_test:
-        rtl.extend(common/name for name in ('fes_i386_pkg.sv', 'fes_i386_tlb.sv'))
+        rtl.append(common/'fes_i386_pkg.sv')
         rtl.extend(HERE.parent/'rtl'/name for name in (
             'pcp5_divide.sv', 'pcp5_descriptor.sv', 'pcp5_gate32.sv', 'pcp5_task32.sv', 'pcp5_boot16.sv', 'pcp5_system_exec.sv',
             'pcp5_page_walk.sv', 'pcp5_page_map.sv', 'pcp5_ram.sv', 'pcp5_cached_exec.sv',
@@ -216,6 +217,9 @@ def main() -> None:
             board_parameters = at_system.build.machine_parameters('486dx')
             disk_parameters = {name: board_parameters[name] for name in ('RTC_N', 'RTC_D', 'ATA_RESET_CLOCKS')}
             verilator_options.extend(['-DPCP5_DISK_BOOT', *(f'-G{k}={v}' for k, v in disk_parameters.items())])
+    if args.high_clock:
+        verilator_options.append('-DPCP5_HIGH_CLOCK')
+        label += '-high-clock'
     obj = sim / (label + '-obj')
     command = [os.environ.get('VERILATOR', 'verilator'), '--cc', '--exe', '--build', '-j', str(args.jobs),
                *verilator_options, '--top-module', top, '--Mdir', str(obj), '-CFLAGS', f'-I{shared.SIM} -I{directory}/bochs -I{directory}/bochs/instrument/fes -I{ROOT}/cores/fes-pc386/sim',

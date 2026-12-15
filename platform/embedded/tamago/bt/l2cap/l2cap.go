@@ -39,7 +39,9 @@ type l2capChannel struct {
 	psm              uint16
 	localCID         uint16
 	remoteCID        uint16
+	localMTU         uint16
 	peerMTU          uint16
+	cfgRetried       bool
 	awaitingAuth     bool
 	pendingAuthRsp   bool
 	pendingConnRsp   bool
@@ -139,6 +141,7 @@ func (c *aclConn) allocChannel(psm uint16) *l2capChannel {
 				inUse:    true,
 				psm:      psm,
 				localCID: cid,
+				localMTU: defaultMTU,
 				peerMTU:  defaultMTU,
 			}
 			return &c.chans[i]
@@ -366,13 +369,17 @@ func (m *Manager) pumpChannelSignaling(conn *aclConn, ch *l2capChannel) {
 		ch.pendingConnRsp = false
 	}
 	if ch.pendingCfg {
-		// Request MTU = 672 bytes (option type 0x01, len 0x02, value 672 LE).
+		// Request MTU = ch.localMTU (defaults to 672, adjusted if peer rejects MTU).
+		mtu := ch.localMTU
+		if mtu == 0 {
+			mtu = defaultMTU
+		}
 		var body [8]byte
 		binary.LittleEndian.PutUint16(body[0:2], ch.remoteCID)
 		binary.LittleEndian.PutUint16(body[2:4], 0x0000) // flags
 		body[4] = 0x01                                   // MTU option
 		body[5] = 0x02
-		binary.LittleEndian.PutUint16(body[6:8], defaultMTU)
+		binary.LittleEndian.PutUint16(body[6:8], mtu)
 		if err := m.sendSig(conn.handle, sigConfigReq, conn.allocSigID(), body[:]); err != nil {
 			return
 		}
@@ -402,6 +409,8 @@ func (m *Manager) checkChannelOpen(conn *aclConn, ch *l2capChannel) {
 		m.pumpSDP(conn)
 		return
 	}
+	m.tracef("l2cap: chan_open handle=%#04x psm=%#04x lcid=%#04x rcid=%#04x mtu=%d",
+		conn.handle, ch.psm, ch.localCID, ch.remoteCID, ch.peerMTU)
 	if m.OnChannelOpen != nil {
 		m.OnChannelOpen(conn.handle, conn.addr, conn.name, conn.kind, ch.psm)
 	}
@@ -435,6 +444,7 @@ func (m *Manager) handleSignaling(conn *aclConn, payload []byte) {
 			binary.LittleEndian.PutUint16(rsp[2:4], srcCID)
 			if psm != PSMHIDControl && psm != PSMHIDInterrupt {
 				// Reject unsupported PSM (e.g. SDP/audio) cleanly with 0x0002.
+				m.tracef("l2cap: conn_req reject_psm handle=%#04x psm=%#04x", conn.handle, psm)
 				binary.LittleEndian.PutUint16(rsp[4:6], 0x0002)
 				m.sendOrQueueSig(conn, sigConnRsp, id, rsp[:])
 				continue
@@ -491,6 +501,7 @@ func (m *Manager) handleSignaling(conn *aclConn, payload []byte) {
 				ch.pendingCfg = true
 				m.pumpChannelSignaling(conn, ch)
 			} else if result != 0x0001 { // 0x0001 = Pending; anything else = failure
+				m.tracef("l2cap: conn_rsp fail handle=%#04x psm=%#04x result=%#04x", conn.handle, ch.psm, result)
 				*ch = l2capChannel{}
 			}
 
@@ -572,14 +583,33 @@ func (m *Manager) handleSignaling(conn *aclConn, payload []byte) {
 				continue
 			}
 			srcCID := binary.LittleEndian.Uint16(body[0:2])
+			flags := binary.LittleEndian.Uint16(body[2:4])
 			result := binary.LittleEndian.Uint16(body[4:6])
 			ch := conn.findByLocalCID(srcCID)
-			if ch != nil && result == 0x0000 {
+			if ch == nil {
+				continue
+			}
+			if flags&0x0001 != 0 {
+				continue
+			}
+			if result == 0x0000 {
 				if (ch.psm == PSMHIDControl || ch.psm == PSMHIDInterrupt) && (!conn.secured() || ch.awaitingAuth) {
 					continue
 				}
 				ch.localCfgOK = true
 				m.checkChannelOpen(conn, ch)
+				continue
+			}
+			m.tracef("l2cap: config_rsp fail handle=%#04x psm=%#04x result=%#04x retried=%t", conn.handle, ch.psm, result, ch.cfgRetried)
+			if result == 0x0001 && !ch.cfgRetried {
+				if mtu, ok := parseConfigMTU(body[6:]); ok && mtu >= minL2CAPMTU && mtu < defaultMTU {
+					ch.localMTU = mtu
+				} else if ch.localMTU == 0 || ch.localMTU > minL2CAPMTU {
+					ch.localMTU = minL2CAPMTU
+				}
+				ch.cfgRetried = true
+				ch.pendingCfg = true
+				m.pumpChannelSignaling(conn, ch)
 			}
 
 		case sigDisconnReq:
@@ -648,4 +678,19 @@ func (m *Manager) handleSignaling(conn *aclConn, payload []byte) {
 			// Ignore remote command rejections gracefully.
 		}
 	}
+}
+
+func parseConfigMTU(opts []byte) (uint16, bool) {
+	for len(opts) >= 2 {
+		optType := opts[0] & 0x7f
+		optLen := int(opts[1])
+		if 2+optLen > len(opts) {
+			return 0, false
+		}
+		if optType == 0x01 && optLen == 2 {
+			return binary.LittleEndian.Uint16(opts[2:4]), true
+		}
+		opts = opts[2+optLen:]
+	}
+	return 0, false
 }

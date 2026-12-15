@@ -338,6 +338,70 @@ class De25PoolQueueTests(unittest.TestCase):
         with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "J8G"}):
             self.assertEqual(pool.hdmi_switch(), "TRWU8J8G")
 
+    def test_release_text_trusts_verified_restore_and_untouched_preflight(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="fes-pool-release-verdict-") as tmp:
+            root = Path(tmp)
+            boards = _make_boards(root)
+            board = boards["TRWU8CBL"]
+            board["status"].write_text(
+                "## KIT D25 IN USE (TRWU8CBL) — owner de25-pool-run\n"
+            )
+            run_dir = root / "child-run"
+            run_dir.mkdir()
+
+            def release(rc: int, state: dict | None, verdict: dict | None) -> str:
+                if state is None:
+                    (run_dir / "state.json").unlink(missing_ok=True)
+                else:
+                    (run_dir / "state.json").write_text(json.dumps(state))
+                if verdict is None:
+                    (run_dir / "verdict.json").unlink(missing_ok=True)
+                else:
+                    (run_dir / "verdict.json").write_text(json.dumps(verdict))
+                with patch.dict(os.environ, {"DE25_RUN_DIR": str(run_dir)}):
+                    return pool._release_text(board, "TRWU8CBL", rc, "now")
+
+            verified = {"restore_verified": True, "serial": "TRWU8CBL", "kit_id": "de25-cbl"}
+            text = release(1, {"mutated": True, "claimed": True}, verified)
+            self.assertIn("KIT D25 FREE (baseline verified)", text)
+            self.assertIn("restore_verified=true job_rc=1", text)
+            self.assertNotIn("RESTORE_INCOMPLETE", text)
+
+            text = release(75, {"mutated": True}, {"restore_verified": True, "kit": "CBL"})
+            self.assertIn("KIT D25 FREE (baseline verified)", text)
+            self.assertIn("job_rc=75", text)
+
+            text = release(1, {"mutated": True}, {"restore_verified": True, "serial": "TRWU8J8G"})
+            self.assertIn("KIT D25 RESTORE_INCOMPLETE", text)
+            self.assertNotIn("job_rc=", text)
+
+            text = release(1, {"mutated": True}, {"restore_verified": True})
+            self.assertIn("KIT D25 RESTORE_INCOMPLETE", text)
+
+            text = release(3, None, None)
+            self.assertIn("KIT D25 FREE (baseline verified)", text)
+            self.assertIn("preflight rc=3 before claim or mutation", text)
+            self.assertNotIn("RESTORE_INCOMPLETE", text)
+
+            text = release(3, {"claimed": False, "mutated": False}, None)
+            self.assertIn("preflight rc=3 before claim or mutation", text)
+
+            text = release(3, {"claimed": True}, None)
+            self.assertIn("KIT D25 RESTORE_INCOMPLETE", text)
+
+            text = release(3, {"mutated": True}, None)
+            self.assertIn("KIT D25 RESTORE_INCOMPLETE", text)
+
+            text = release(1, None, None)
+            self.assertIn("KIT D25 RESTORE_INCOMPLETE", text)
+            self.assertNotIn("preflight", text)
+
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("DE25_RUN_DIR", None)
+                text = pool._release_text(board, "TRWU8CBL", 3, "now")
+            self.assertIn("preflight rc=3 before claim or mutation", text)
+            self.assertIn("KIT D25 FREE (baseline verified)", text)
+
 
 if __name__ == "__main__":
     unittest.main()

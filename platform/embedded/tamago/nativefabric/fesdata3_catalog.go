@@ -21,6 +21,12 @@ const (
 	FESData3MountPrefix = "fesdata3"
 	// FESData3CoreLibrarySelections is Linux's durable core selection manifest on FESDATA3.
 	FESData3CoreLibrarySelections = "fesdata3/core-library/selections.json"
+	// FESData3CoreLibraryArchives is Linux's core archive directory on FESDATA3.
+	FESData3CoreLibraryArchives = "fesdata3/core-library/archives"
+	// FATCorePackageSelections is the FAT32 agent package store selection manifest.
+	FATCorePackageSelections = "FES/COREPKGS/SELECTIONS.JSON"
+	// FATCorePackageArchives is the FAT32 agent package archive directory.
+	FATCorePackageArchives = "FES/COREPKGS"
 	// FESData3GamesRoot is Linux's shared user media library root on FESDATA3.
 	FESData3GamesRoot = "fesdata3/games"
 	// FESData3DiskImagesRoot is Linux's shared PC disk image root on FESDATA3.
@@ -80,6 +86,17 @@ func cloneProgramEntries(initial []ProgramEntry) ([]ProgramEntry, map[string]boo
 // on an attached FESDATA3 volume and merges any missing entries into
 // initial without overriding explicit FAT32 entries.
 func ReadFESData3CoreLibrary(ctx context.Context, store *packagestore.Store, initial []ProgramEntry) ([]ProgramEntry, error) {
+	return mergeCoreSelectionFile(ctx, store, initial, FESData3CoreLibrarySelections, FESData3CoreLibraryArchives)
+}
+
+// ReadFATCorePackageLibrary discovers agent-installed DE25 standard core
+// packages recorded in FES/COREPKGS/SELECTIONS.JSON and merges any missing
+// entries into initial without overriding earlier entries.
+func ReadFATCorePackageLibrary(ctx context.Context, store *packagestore.Store, initial []ProgramEntry) ([]ProgramEntry, error) {
+	return mergeCoreSelectionFile(ctx, store, initial, FATCorePackageSelections, FATCorePackageArchives)
+}
+
+func mergeCoreSelectionFile(ctx context.Context, store *packagestore.Store, initial []ProgramEntry, selectionsPath, archiveDir string) ([]ProgramEntry, error) {
 	if ctx == nil || store == nil {
 		return nil, ErrProgramSession
 	}
@@ -92,7 +109,7 @@ func ReadFESData3CoreLibrary(ctx context.Context, store *packagestore.Store, ini
 		seenPkg[e.Request.PackageID] = true
 	}
 
-	raw, err := store.ReadDataFile(ctx, FESData3CoreLibrarySelections, 64<<10)
+	raw, err := store.ReadDataFile(ctx, selectionsPath, 64<<10)
 	if err != nil {
 		if _, activeErr := store.ActiveReceipt(); activeErr != nil {
 			return nil, errors.Join(err, activeErr)
@@ -126,7 +143,7 @@ func ReadFESData3CoreLibrary(ctx context.Context, store *packagestore.Store, ini
 		if seenID[id] || protocol.ValidateGameID(id) != nil {
 			continue
 		}
-		archivePath := FESData3MountPrefix + "/core-library/archives/" + sel.PackageID + ".fcore"
+		archivePath := archiveDir + "/" + sel.PackageID + ".fcore"
 		info, statErr := store.StatDataFile(ctx, archivePath)
 		if statErr != nil {
 			if _, activeErr := store.ActiveReceipt(); activeErr != nil {

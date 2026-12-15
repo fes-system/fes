@@ -211,6 +211,8 @@ type fakeMultiSource struct {
 	enumerated       bool
 	kbUnreported     bool
 	serviceErr       error
+	serviceCount     int
+	serviceFastCount int
 	gameplayCalls    []bool
 	pairingActive    bool
 	pairingRem       time.Duration
@@ -250,6 +252,16 @@ func (s *fakeMultiSource) mice(updates ...usbhub.MouseUpdate) {
 }
 
 func (s *fakeMultiSource) Service() error {
+	s.serviceCount++
+	return s.serviceInputs()
+}
+
+func (s *fakeMultiSource) ServiceFast() error {
+	s.serviceFastCount++
+	return s.serviceInputs()
+}
+
+func (s *fakeMultiSource) serviceInputs() error {
 	if s.serviceErr != nil {
 		return s.serviceErr
 	}
@@ -2236,5 +2248,42 @@ func TestProgramMultiInputPlatformGenericHIDHighButtonsAndExtraAxes(t *testing.T
 	step()
 	if wantMask := uint16((1 << 4) | (1 << 2)); f.cpu.controllerPorts[0] != wantMask {
 		t.Fatalf("native port 0 = %#02x, want %#02x (b20->A | -a2->Left)", f.cpu.controllerPorts[0], wantMask)
+	}
+}
+
+func TestProgramMultiInputMenuServiceFastDefersPairingToggle(t *testing.T) {
+	_, b, _ := backendFixture(t)
+	src := newFakeMultiSource()
+	src.dongleConn = true
+	p, err := NewProgramMultiInputPlatform(&programInputBase{}, b, src, multiTestConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Neutralize first so kbArmed=true, then send Ctrl+Alt+P during serviceMenuInput.
+	src.keys([8]byte{})
+	if err := p.serviceMenuInput(ctx); err != nil {
+		t.Fatal(err)
+	}
+	src.serviceCount, src.serviceFastCount = 0, 0
+	src.keys([8]byte{0x05, 0, 0x13, 0, 0, 0, 0, 0})
+	if err := p.serviceMenuInput(ctx); err != nil {
+		t.Fatalf("serviceMenuInput failed: %v", err)
+	}
+	if src.serviceFastCount != 1 || src.serviceCount != 0 {
+		t.Fatalf("expected serviceMenuInput to call ServiceFast only: fast=%d full=%d", src.serviceFastCount, src.serviceCount)
+	}
+	if src.PairingActive() || !p.pendingTogglePairing {
+		t.Fatalf("expected pairing toggle deferred out of serviceMenuInput: active=%t pending=%t", src.PairingActive(), p.pendingTogglePairing)
+	}
+
+	// Next() runs full Service() and applies the deferred pairing toggle safely between frames.
+	if _, err := p.Next(ctx); err != nil {
+		t.Fatalf("Next failed: %v", err)
+	}
+	if src.serviceCount == 0 || !src.PairingActive() || p.pendingTogglePairing {
+		t.Fatalf("expected Next to apply deferred pairing toggle: full=%d active=%t pending=%t",
+			src.serviceCount, src.PairingActive(), p.pendingTogglePairing)
 	}
 }

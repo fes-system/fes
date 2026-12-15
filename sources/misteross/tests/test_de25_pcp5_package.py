@@ -59,7 +59,17 @@ class Pcp5SignoffTableTests(unittest.TestCase):
                 tension(S + RETIMED, '(77, 21)')]
 
     def test_bases_extend_pc386_and_bind_the_p5_hierarchy(self):
+        # The P5 keeps pc386's bases in order and appends its own: the display reply RAM
+        # (mailbox packages) and the P5 advisories. The no-presenter table drops pc386's
+        # presenter bases and nothing else, and every package selects it (#201).
+        self.assertTrue(TABLE.MAILBOXES)
         self.assertEqual(TABLE.BASES[:len(PC386.BASES)], PC386.BASES)
+        self.assertEqual(TABLE.BASES[len(PC386.BASES):],
+                         (TABLE.MAILBOX_REPLY_RAM, TABLE.P5_HIERARCHY_TENSION, TABLE.X87_ADDER_PIPELINE))
+        self.assertEqual(TABLE.BASES_NO_PRESENTER,
+                         (*PC386.BASES_NO_PRESENTER, *TABLE.BASES[len(PC386.BASES):]))
+        self.assertIs(TABLE.select_bases({'parameters': {'presenter_removed': True}}), TABLE.BASES_NO_PRESENTER)
+        self.assertFalse({b['name'] for b in TABLE.BASES_NO_PRESENTER} & PC386.PRESENTER_BASIS_NAMES)
         self.assertEqual(TABLE.SOURCES, PC386.SOURCES)
         self.assertEqual(TABLE.TOGGLE_ASSIGNMENT, PC386.TOGGLE_ASSIGNMENT)
         [entry] = mf.review(report({'TMC-20602': (TENSION, self.rows())}), '', TABLE.BASES)
@@ -159,17 +169,17 @@ class Pcp5GateParsingTests(unittest.TestCase):
 
 
 class Pcp5ProducerTests(unittest.TestCase):
-    def test_one_model_named_by_its_core_and_sealed_at_seed_2(self):
+    def test_one_model_named_by_its_core_and_its_seal_seed(self):
         self.assertEqual(pcp5.MODELS, ())
         self.assertEqual(tuple(pcp5.MACHINE.descriptions), ('pcp5',))
         self.assertEqual(pcp5.MACHINE.core_id, 'fes.pcp5')
         self.assertEqual(pcp5.MACHINE.abi_minor, 1)
-        self.assertEqual(pcp5.SEED, 2)
+        self.assertEqual(pcp5.SEED, 11)
         self.assertNotIn(('fes.media.pc-floppy', 1, 0), pcp5.MACHINE.interfaces)
         self.assertIn(('fes.fabric.de25-ata-paged', 1, 0), pcp5.MACHINE.interfaces)
         self.assertIn(('fes.capture.pc386-native', 1, 0, False), pcp5.MACHINE.interfaces)
 
-    def test_spec_captures_every_p5_input_at_the_bring_up_clock(self):
+    def test_spec_captures_every_p5_input_at_the_package_clock(self):
         spec = pcp5.MACHINE.spec(ROOT)
         rtl = sorted('sources/misteross/cores/fes-pcp5/rtl/' + path.name
                      for path in (ROOT / 'cores/fes-pcp5/rtl').iterdir() if path.suffix in ('.sv', '.svh'))
@@ -182,14 +192,26 @@ class Pcp5ProducerTests(unittest.TestCase):
                 self.assertIn('sources/misteross/' + name, spec.SOURCES)
         clock = spec.model_clock('pcp5')
         self.assertEqual(clock['hz'], 61437908)
+        self.assertEqual(clock['c0'], 51)
         self.assertEqual(clock['pll_ip'], 'sources/misteross/boards/de25nano/pcp5/machine_pll_bringup.ip')
+        self.assertIn(clock['pll_ip'], spec.SOURCES)
         self.assertEqual(spec.board.clocks(spec, 'pcp5')[0], 61437908)
+        # The package clock is above the bring-up RTL's and needs the high-clock RTL.
+        self.assertEqual(spec.MODELS, {'pcp5': 'PCP5_HIGH_CLOCK'})
+        self.assertIs(spec.clocks.MODEL_CLOCKS['pcp5'], spec.clocks.PRIVATE_PROFILES[spec.PROFILE])
+        # A high-clock package carries the display reply in a hard-RAM mailbox, and seals its inputs.
+        self.assertTrue(spec.MAILBOXES)
+        self.assertNotIn('sources/misteross/boards/de25nano/pcp5/pcp5_status_snapshot.sv', spec.SOURCES)
+        for name in ('video_mailboxes.py', 'pcp5_cdc_ram.sv'):
+            with self.subTest(name=name):
+                self.assertIn('sources/misteross/boards/de25nano/pcp5/' + name, spec.SOURCES)
+        self.assertIn('sources/misteross/cores/fes-common/rtl/fes_display_cdc.v', spec.SOURCES)
         with self.assertRaises(ValueError):
             spec.model_clock('486dx')
         # The model's PLL pins, as the audio reference reads them.
         params = {'core_id': 'fes.pcp5', 'model': 'pcp5'}
         self.assertEqual(audio_reference.machine_pll(params),
-                         ('boards/de25nano/pcp5/machine_pll_bringup.ip', spec.clocks.BRINGUP['pll_ip_sha256']))
+                         ('boards/de25nano/pcp5/machine_pll_bringup.ip', spec.clocks.C51HC['pll_ip_sha256']))
 
     def test_spec_offers_the_hooks_the_shared_producer_calls(self):
         spec = pcp5.MACHINE.spec(ROOT)
@@ -212,7 +234,8 @@ class Pcp5ProducerTests(unittest.TestCase):
         self.assertEqual(spec.ASSIGNMENTS, (('AUTO_CLOCK_ENABLE_RECOGNITION', 'OFF', 'system|cpu_q16'),))
         parameters = spec.record_parameters(ROOT, 'pcp5')
         self.assertEqual(parameters['signoff_findings_review_policy'], mf.POLICY)
-        self.assertEqual(parameters['clock_profile'], 'bringup')
+        self.assertEqual(parameters['clock_profile'], 'c51hc')
+        self.assertEqual(parameters['pll_ip_sha256'], spec.clocks.C51HC['pll_ip_sha256'])
         self.assertEqual(parameters['cpu'], 'pcp5_at_cpu')
         self.assertTrue(parameters['x87_present'])
         self.assertTrue(parameters['presenter_removed'])

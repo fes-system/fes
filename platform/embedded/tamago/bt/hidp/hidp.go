@@ -129,11 +129,40 @@ func NewSession(tr *hci.Transport, bonds *l2cap.BondStore, now func() time.Time)
 	return s, nil
 }
 
+// SetTrace configures an optional control-plane trace sink on the underlying
+// L2CAP/SSP manager and HCI transport.
+func (s *Session) SetTrace(fn func(string)) {
+	if s == nil {
+		return
+	}
+	if s.mgr != nil {
+		s.mgr.OnTrace = fn
+	}
+	if s.tr != nil {
+		s.tr.OnTrace = fn
+	}
+}
+
+// ServiceDataOnly pumps active ACL HIDP traffic without triggering blocking
+// HCI control commands or pairing expiry.
+func (s *Session) ServiceDataOnly() error {
+	if err := s.mgr.ServiceDataOnly(); err != nil {
+		return err
+	}
+	s.serviceActiveSlots()
+	return nil
+}
+
 // Service pumps HCI + L2CAP + HIDP traffic with zero steady-state allocations.
 func (s *Session) Service() error {
 	if err := s.mgr.Service(); err != nil {
 		return err
 	}
+	s.serviceActiveSlots()
+	return nil
+}
+
+func (s *Session) serviceActiveSlots() {
 	for i := range s.slots {
 		if !s.slots[i].Connected {
 			continue
@@ -144,7 +173,6 @@ func (s *Session) Service() error {
 			s.maybeSyncPlayerLED(&s.slots[i])
 		}
 	}
-	return nil
 }
 
 // SetPairingMode opens or closes the bounded SSP pairing window.
