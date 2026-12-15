@@ -66,7 +66,7 @@ def create_build_record(root, repository, revision, identities, execution, captu
         if re.fullmatch(r'X[0-9]+ Y[0-9]+ X[0-9]+ Y[0-9]+', region) is None:
             raise BuildError('static ZX81 requires explicit canonical placement and routing regions')
     fields = json.loads(standard.create_build_record(
-        root, repository, revision, identities, execution, captured))
+        root, repository, revision, identities, execution, captured, static_expansion=True))
     roots = sorted(set(fields['source_roots']) | {HELPER, *REVIEW_INPUTS})
     fields.update(source_roots=roots, source_inputs=standard.common.source_input_closure(
         Path(root), roots, policy=standard.common.SOURCE_POLICY))
