@@ -901,7 +901,9 @@ module pcp5_boot16 (
     wire memory_exchange=exchange && addr_mr[7:6]!=3;
     // The pipes run the x87 for flat 32-bit code. The sequencer runs it for
     // real mode, virtual 8086 tasks and 16-bit protected code.
-    wire sequencer_x87=(!pm || !code32) && (op[7:3]==5'b11011 || op==8'h9b);
+    // The fast engine takes flat 32-bit x87 opcodes that have no prefix. WAIT
+    // has no operand for a prefix to change, so a prefixed one runs here.
+    wire sequencer_x87=((!pm || !code32) && (op[7:3]==5'b11011 || op==8'h9b)) || (op==8'h9b && prefix_count!=0);
     wire sequencer_x87_memory=sequencer_x87 && op!=8'h9b && mr[7:6]!=3;
     logic [7:0] scalar_x87_opcode, scalar_x87_modrm;
     // LES, LDS, LSS, LFS and LGS check their pointer's segment in protected
