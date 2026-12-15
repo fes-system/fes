@@ -57,7 +57,7 @@ reg   [5:0] cfg_address = 0;
 reg  [31:0] cfg_data = 0;
 pll_cfg pll_cfg
 (
-	.mgmt_clk(CLK_50M),
+	.mgmt_clk(clk_vid),   // TEST: clocked like clktest's DPS, from an output of the PLL itself
 	.mgmt_reset(0),
 	.mgmt_waitrequest(cfg_waitrequest),
 	.mgmt_read(0),
@@ -80,11 +80,11 @@ reg [2:0] cfg_state = 0;
 `ifdef VERILATOR
 localparam HOLD = 30'd64, GAP = 30'd16;
 `else
-localparam HOLD = 30'd536870912, GAP = 30'd150000000;
+localparam HOLD = 30'd400000000, GAP = 30'd100000000;
 `endif
 reg [29:0] hold = 0;
 wire       gap_over = hold == HOLD + GAP;
-always @(posedge CLK_50M) begin
+always @(posedge clk_vid) begin
 	passed_sync <= {passed_sync[0], result == 2'd1 && rate_done};
 	if (cfg_write) begin
 		if (!cfg_waitrequest) begin
