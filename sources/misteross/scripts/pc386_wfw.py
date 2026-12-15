@@ -102,7 +102,7 @@ def load(path: Path) -> Frame:
         width, height = (int(value) for value in probe.stdout.strip().split(','))
     except ValueError:
         raise FrameError(f'ffprobe cannot read {path}') from None
-    raw = subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', str(path), '-f', 'rawvideo', '-pix_fmt', 'rgb24',
+    raw = subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-i', str(path), '-f', 'rawvideo', '-pix_fmt', 'rgb24',
                           '-frames:v', '1', '-'], capture_output=True, check=False).stdout
     if len(raw) != width * height * 3:
         raise FrameError(f'ffmpeg decoded {len(raw)} bytes from {path}, expected {width * height * 3}')

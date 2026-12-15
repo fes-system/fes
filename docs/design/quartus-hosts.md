@@ -330,9 +330,16 @@ automatically: the full `src/` checkout and intermediate build products are
 removed, while `result.json`, logs, reports (`*.rpt`, `*.summary`) and final
 bitstreams such as `core.rbf` remain. Preserved outputs found under `src/` move
 to the matching path under `artifacts/src/`.
-Pruning skips runs without `result.json`, recorded live or unverifiable job
-PIDs, and all cleanup while a configured Quartus slot is held or cannot be
-checked. A failure to prune never changes the build result.
+Pruning skips runs without `result.json`, and a run whose recorded PID is
+live or unverifiable. A lease is per run: another slot being held does not
+stop the pass, and a run that itself holds a lease (or whose lease state
+cannot be read) is left alone. A delete or slim that fails is logged and
+that run is skipped. Directories are made owner-writable before unlink,
+including a mode `0555` package-out tree; a slim does not chmod `package/`.
+`[runs] extra_roots` ages ad-hoc build directories outside `runs/` and stays
+a dry-run until `extra_roots_apply` is true. The burst host's hourly timer
+is in [the GCP burst host doc](../gcp-burst-host.md). A failure to prune
+never changes the build result.
 
 Run `python3 scripts/quartus_jobs.py prune --dry-run --json` to inspect the
 policy, or pass `--keep-last N`, `--max-age 24h` (also accepts `s`, `m`, and

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
+/* SPDX-FileCopyrightText: 2026 FES contributors */
 /* FES AT/286 POST for the fixed 32 KiB ISA VGA option ROM. */
 fes_at286_post:
     movb $0x20, %al

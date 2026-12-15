@@ -3,6 +3,8 @@ package tenfoot
 import (
 	"errors"
 	"net/http"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -99,16 +101,61 @@ type uiOnlyTransport func(*http.Request) (*http.Response, error)
 
 func (f uiOnlyTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func blockingStopClient(t *testing.T) (*Client, <-chan string, func()) {
+	t.Helper()
+	called := make(chan string, 1)
+	release := make(chan struct{})
+	var once sync.Once
+	releaseFn := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(releaseFn)
+	client := NewClient("http://example.invalid", &http.Client{
+		Transport: uiOnlyTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path != "/api/v1/session/stop" {
+				return nil, errors.New("offline test")
+			}
+			select {
+			case called <- r.URL.Path:
+			default:
+			}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+			return nil, errors.New("offline test")
+		}),
+	})
+	return client, called, releaseFn
+}
+
+func waitForStopCall(t *testing.T, called <-chan string) {
+	t.Helper()
+	select {
+	case path := <-called:
+		if path != "/api/v1/session/stop" {
+			t.Fatalf("unexpected stop path %q", path)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for stop request")
+	}
+}
+
 func TestNativeUIOnlyStopQuarantinesWithoutLegacyKeyboardWrite(t *testing.T) {
-	client := &http.Client{Transport: uiOnlyTransport(func(*http.Request) (*http.Response, error) { return nil, errors.New("offline test") })}
-	a := newTestApp(NewClient("http://example.invalid", client), 1280, 720, 20)
+	client, stopCalled, releaseStop := blockingStopClient(t)
+	a := newTestApp(client, 1280, 720, 20)
 	defer a.Stop()
+	defer releaseStop()
 	id := rawDeviceID(1)
 	a.mu.Lock()
 	a.delegatedV2Active = true
 	a.nativeKeyboardGeneration = 1
 	a.nativeKeyboardWake = make(chan struct{}, 1)
-	a.session = hostclient.SessionResult{State: "active", CoreKeyboardHID: true}
+	a.session = hostclient.SessionResult{
+		ID:              "session-1",
+		State:           "active",
+		Target:          "kit",
+		CoreKeyboardHID: true,
+		CorePackage:     &hostclient.SessionCorePackage{PackageID: strings.Repeat("a", 64), Generation: 1},
+	}
 	if err := a.nativeUIRaw.replace(nativeRawBoundary{Publisher: [16]byte{1}, Devices: []nativeRawDevice{{ID: id}}}); err != nil {
 		a.mu.Unlock()
 		t.Fatal(err)
@@ -127,6 +174,7 @@ func TestNativeUIOnlyStopQuarantinesWithoutLegacyKeyboardWrite(t *testing.T) {
 	if a.handleNativeKeyboardUIOnly(id, 88, "f12", hidKeyboardF12, true, token, time.Now()) {
 		t.Fatal("F12 unexpectedly quit")
 	}
+	waitForStopCall(t, stopCalled)
 	a.mu.Lock()
 	phase, quarantine, active, tail := a.stopPhase, a.nativeKeyboardQuarantined, a.delegatedV2Active, a.playHIDTail
 	a.mu.Unlock()

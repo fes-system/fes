@@ -1,0 +1,967 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package prshell
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"path"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
+)
+
+type fakePrIO struct {
+	buildWords  [4]uint32
+	status      uint32
+	fault       uint32
+	seq         uint32
+	arg         uint32
+	persona     uint32
+	tornOnce    bool
+	badIdentity bool
+	onFreeze    func()
+	onResume    func()
+}
+
+func newFakePrIO(buildID string) *fakePrIO {
+	words, _ := ParseBuildWords(buildID)
+	return &fakePrIO{
+		buildWords: words,
+		status:     cg.FesDe25PrControlStatusReady | cg.FesDe25PrControlStatusFrozen,
+	}
+}
+
+func (f *fakePrIO) Read32(off uint32) (uint32, error) {
+	switch off {
+	case cg.FesDe25PrControlIdOffset:
+		if f.badIdentity {
+			return 0xdeadbeef, nil
+		}
+		return cg.FesDe25PrControlIdentity, nil
+	case cg.FesDe25PrControlVersionOffset:
+		return cg.FesDe25PrControlVersion, nil
+	case cg.FesDe25PrControlStatusOffset:
+		return f.status, nil
+	case cg.FesDe25PrControlFaultOffset:
+		return f.fault, nil
+	case cg.FesDe25PrControlCompletedSeqOffset:
+		if f.tornOnce {
+			f.tornOnce = false
+			return f.seq ^ 1, nil
+		}
+		return f.seq, nil
+	case cg.FesDe25PrControlPersonaIdOffset:
+		return f.persona, nil
+	case cg.FesDe25PrControlBuildId0Offset:
+		return f.buildWords[3], nil
+	case cg.FesDe25PrControlBuildId1Offset:
+		return f.buildWords[2], nil
+	case cg.FesDe25PrControlBuildId2Offset:
+		return f.buildWords[1], nil
+	case cg.FesDe25PrControlBuildId3Offset:
+		return f.buildWords[0], nil
+	case cg.FesDe25PrControlTimeoutCyclesOffset:
+		return cg.FesDe25PrControlTimeoutCycles, nil
+	default:
+		return 0, nil
+	}
+}
+
+func (f *fakePrIO) Write32(off, val uint32) error {
+	switch off {
+	case cg.FesDe25PrControlArgumentOffset:
+		f.arg = val
+	case cg.FesDe25PrControlCommandOffset:
+		op := val >> cg.FesDe25PrControlCommandShift
+		seq := val & cg.FesDe25PrControlSequenceMask
+		switch op {
+		case cg.FesDe25PrControlCommandFreeze:
+			f.status = cg.FesDe25PrControlStatusReady | cg.FesDe25PrControlStatusFrozen
+			f.seq = seq
+			if f.onFreeze != nil {
+				f.onFreeze()
+			}
+		case cg.FesDe25PrControlCommandResume:
+			f.status = cg.FesDe25PrControlStatusReady | cg.FesDe25PrControlStatusRunning
+			f.persona = f.arg
+			f.seq = seq
+			if f.onResume != nil {
+				f.onResume()
+			}
+		}
+	}
+	return nil
+}
+
+type fakeBridgeIO struct {
+	pr      *fakePrIO
+	gpo     uint32
+	gpi     uint32
+	winOpen bool
+	persona uint32
+	caps    uint32
+	resets  int
+}
+
+func (b *fakeBridgeIO) Read32(off uint32) (uint32, error) {
+	switch off {
+	case bridgeComputerGpoOffset:
+		return b.gpo, nil
+	case bridgeComputerGpiOffset:
+		return b.gpi, nil
+	case bridgeComputerStatusOffset:
+		v := uint32(0x4) // window_idle
+		if b.pr.status&cg.FesDe25PrControlStatusFrozen == 0 {
+			v |= bridgeStatusNotFrozen
+		}
+		if b.winOpen {
+			v |= 0x2
+		}
+		return v, nil
+	default:
+		return 0, nil
+	}
+}
+
+func (b *fakeBridgeIO) Write32(off, val uint32) error {
+	if off != bridgeComputerGpoOffset {
+		return errors.New("unexpected write offset")
+	}
+	b.gpo = val
+	req := val & cg.FesComputerRequestMask
+	opcode := (val & cg.FesComputerOpcodeMask) >> 24
+	index := (val & cg.FesComputerIndexMask) >> 16
+	arg := uint16(val & cg.FesComputerArgumentMask)
+
+	var ackMask uint32
+	if req != 0 {
+		ackMask = cg.FesComputerAckMask
+	}
+	var resp uint16
+	switch opcode {
+	case cg.FesComputerOpcodeIdentity:
+		bhex := make([]byte, 16)
+		raw, _ := hex.DecodeString(strings.Repeat("0", 24) + hex32(b.persona))
+		copy(bhex, raw)
+		switch index {
+		case cg.FesComputerIdentityMagic0Index:
+			resp = uint16(cg.FesComputerIdentityMagic0)
+		case cg.FesComputerIdentityMagic1Index:
+			resp = uint16(cg.FesComputerIdentityMagic1)
+		case cg.FesComputerIdentityTransportMajorIndex:
+			resp = uint16(cg.FesComputerTransportMajor)
+		case cg.FesComputerIdentityTransportMinorIndex:
+			resp = uint16(cg.FesComputerTransportMinor)
+		case cg.FesComputerIdentityAbiTagIndex:
+			resp = uint16(cg.FesComputerABITag)
+		case cg.FesComputerIdentityAbiMajorIndex:
+			resp = uint16(cg.FesComputerABIMajor)
+		case cg.FesComputerIdentityAbiMinorIndex:
+			resp = uint16(cg.FesComputerABIMinor)
+		case cg.FesComputerIdentityCapabilitiesIndex:
+			resp = uint16(b.caps)
+		case cg.FesComputerIdentityCapabilitiesHighIndex:
+			resp = uint16(b.caps >> 16)
+		default:
+			if idx := int(index) - int(cg.FesComputerIdentityBuildIDStartIndex); idx >= 0 && idx < 8 {
+				resp = uint16(bhex[idx*2]) | uint16(bhex[idx*2+1])<<8
+			}
+		}
+	case cg.FesComputerOpcodeExecution:
+		b.resets++
+		_ = arg
+		resp = 0
+	}
+	b.gpi = cg.FesComputerSignature | ackMask | uint32(resp)
+	return nil
+}
+
+func hex32(v uint32) string {
+	var b [4]byte
+	b[0] = byte(v >> 24)
+	b[1] = byte(v >> 16)
+	b[2] = byte(v >> 8)
+	b[3] = byte(v)
+	return hex.EncodeToString(b[:])
+}
+
+func makeSyntheticBundleMembers(t *testing.T, priv ed25519.PrivateKey) map[string][]byte {
+	t.Helper()
+	bi := `{"format":2,"parameters":{"identity_policy":"design-v1","personas":"idle,zx81,486sx"},"source_inputs":{"a.v":"0000000000000000000000000000000000000000000000000000000000000000"}}`
+	var bv jsonVal
+	var err error
+	bv, err = parseStrictJSONObject([]byte(bi))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recCanon, _ := canonicalJSON(bv, false)
+	recCanon = append(recCanon, '\n')
+	recHash := sha256Hex(recCanon)
+
+	design := jsonVal{kind: kindObject, obj: []jsonEntry{
+		bv.obj[0],
+		{key: "source_inputs", val: bv.obj[2].val},
+		{key: "parameters", val: bv.obj[1].val},
+	}}
+	desCanon, _ := canonicalJSON(design, false)
+	desHash := domainDigest("fes-design-v1", desCanon)
+	buildID := desHash[:32]
+	ctrlBuildID := domainDigest("fes-de25-hdmi-pr-control-v1", []byte(buildID))[:32]
+
+	biFull := `{"format":2,"identities":{"design":"` + desHash + `","record":"` + recHash + `"},"parameters":{"identity_policy":"design-v1","personas":"idle,zx81,486sx"},"source_inputs":{"a.v":"0000000000000000000000000000000000000000000000000000000000000000"}}`
+
+	shellBytes := []byte("SHELL-RBF-BYTES-1234")
+	idleBytes := []byte("IDLE-RBF-BYTES-1234")
+	zxBytes := []byte("ZX81-RBF-BYTES-1234")
+	sxBytes := []byte("486SX-RBF-BYTES-1234")
+	pofHash := strings.Repeat("a", 64)
+	rootQDB := strings.Repeat("b", 64)
+
+	shellSHA := sha256Hex(shellBytes)
+	mkSel := func(p []byte, hw uint32) map[string]any {
+		return map[string]any{
+			"base_sha256":        shellSHA,
+			"clock_reset_sha256": expectedClockResetSHA,
+			"control_build_id":   ctrlBuildID,
+			"hardware_id":        hw,
+			"interface_sha256":   expectedInterfaceSHA,
+			"persona_sha256":     sha256Hex(p),
+			"pof0_hash":          pofHash,
+			"root_qdb_sha256":    rootQDB,
+		}
+	}
+
+	manNoPkg := map[string]any{
+		"build_id":           buildID,
+		"clock_reset_sha256": expectedClockResetSHA,
+		"contract":           contractName,
+		"control_build_id":   ctrlBuildID,
+		"csr_offsets": map[string]any{
+			"fes_pr_bridge_computer": "0x10300",
+			"fes_pr_bridge_win_ctrl": "0x10400",
+			"fes_pr_control":         "0x10700",
+		},
+		"device":           deviceName,
+		"format":           1,
+		"interface_sha256": expectedInterfaceSHA,
+		"kind":             bundleKind,
+		"personas": []any{
+			map[string]any{"id": "idle", "core_id": "fes.menu", "file": "persona_idle.rbf", "sha256": sha256Hex(idleBytes), "size": len(idleBytes), "hardware_id": IdlePersonaID, "selection": mkSel(idleBytes, IdlePersonaID)},
+			map[string]any{"id": "zx81", "core_id": "fes.zx81", "file": "persona_zx81.rbf", "sha256": sha256Hex(zxBytes), "size": len(zxBytes), "hardware_id": uint32(0xc0030002), "selection": mkSel(zxBytes, 0xc0030002)},
+			map[string]any{"id": "486sx", "core_id": "fes.pc386", "file": "persona_486sx.rbf", "sha256": sha256Hex(sxBytes), "size": len(sxBytes), "hardware_id": uint32(0xc0030003), "selection": mkSel(sxBytes, 0xc0030003)},
+		},
+		"pof0":                map[string]any{"region_id": expectedRegionID, "hash": pofHash},
+		"programming_profile": programmingProfileName,
+		"root_qdb_sha256":     rootQDB,
+		"shell":               map[string]any{"file": "shell.core.rbf", "sha256": shellSHA, "size": len(shellBytes)},
+	}
+	rawNoPkg, _ := json.Marshal(manNoPkg)
+	mv, _ := parseStrictJSONObject(rawNoPkg)
+	mc, _ := canonicalJSON(mv, true)
+	pkgID := domainDigest("fes-hdmi-pr-shell-bundle-v1", mc)
+	manNoPkg["package_id"] = pkgID
+	manRaw, _ := json.Marshal(manNoPkg)
+
+	mkRev := func(persona bool) map[string]any {
+		r := map[string]any{
+			"pof0":              map[string]any{"region_id": expectedRegionID, "hash": pofHash},
+			"sta_negative_rows": 0,
+			"sta_rows":          10,
+			"sta_worst_slack":   0.1,
+			"status":            "pass",
+		}
+		if persona {
+			r["integrity"] = "OK"
+			r["root_partition_reused"] = true
+		}
+		return r
+	}
+	tsObj := map[string]any{
+		"contract":                contractName,
+		"format":                  1,
+		"package_timing_admission": true,
+		"pof0":                    map[string]any{"region_id": expectedRegionID, "hash": pofHash},
+		"revisions": map[string]any{
+			"pr_base_b2":       mkRev(false),
+			"persona_idle_b2":  mkRev(true),
+			"persona_zx81_b2":  mkRev(true),
+			"persona_486sx_b2": mkRev(true),
+		},
+	}
+	tsRaw, _ := json.Marshal(tsObj)
+
+	members := map[string][]byte{
+		"build-inputs.json":   []byte(biFull),
+		"manifest.json":       manRaw,
+		"timing-signoff.json": tsRaw,
+		"shell.core.rbf":      shellBytes,
+		"persona_idle.rbf":    idleBytes,
+		"persona_zx81.rbf":    zxBytes,
+		"persona_486sx.rbf":   sxBytes,
+	}
+	if priv != nil {
+		pub := priv.Public().(ed25519.PublicKey)
+		biSHA := sha256Hex([]byte(biFull))
+		tsSHA := sha256Hex(tsRaw)
+		sig := ed25519.Sign(priv, SigningPayload(pkgID, biSHA, tsSHA))
+		sigDoc, _ := json.Marshal(map[string]any{
+			"algorithm":            "ed25519",
+			"build_inputs_sha256":  biSHA,
+			"format":               1,
+			"key_id":               KeyID(pub),
+			"package_id":           pkgID,
+			"signature":            base64.StdEncoding.EncodeToString(sig),
+			"timing_signoff_sha256": tsSHA,
+		})
+		members["signature.json"] = sigDoc
+	}
+	return members
+}
+
+type memFS struct {
+	files map[string][]byte
+	dirs  map[string]struct{}
+}
+
+func newMemFS() *memFS {
+	return &memFS{files: map[string][]byte{}, dirs: map[string]struct{}{".": {}}}
+}
+
+type memInfo struct {
+	name string
+	size int64
+	dir  bool
+}
+
+func (i memInfo) Name() string       { return path.Base(i.name) }
+func (i memInfo) Size() int64        { return i.size }
+func (i memInfo) Mode() fs.FileMode  { return 0o444 }
+func (i memInfo) ModTime() time.Time { return time.Time{} }
+func (i memInfo) IsDir() bool        { return i.dir }
+func (i memInfo) Sys() any           { return nil }
+func (i memInfo) Type() fs.FileMode  { return 0 }
+func (i memInfo) Info() (fs.FileInfo, error) {
+	return i, nil
+}
+
+type memEOFFile struct {
+	*bytes.Reader
+	name string
+	size int64
+}
+
+func (f *memEOFFile) Stat() (fs.FileInfo, error) {
+	return memInfo{name: f.name, size: f.size}, nil
+}
+func (f *memEOFFile) Close() error { return nil }
+
+func (m *memFS) Open(name string) (fs.File, error) {
+	cleaned := path.Clean(name)
+	data, ok := m.files[cleaned]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return &memEOFFile{Reader: bytes.NewReader(data), name: cleaned, size: int64(len(data))}, nil
+}
+
+func (m *memFS) CreateFile(_ context.Context, name string, data []byte) error {
+	cleaned := path.Clean(name)
+	if _, ok := m.files[cleaned]; ok {
+		return fs.ErrExist
+	}
+	m.files[cleaned] = append([]byte(nil), data...)
+	return nil
+}
+
+func (m *memFS) ReplaceFile(_ context.Context, name string, data []byte) error {
+	cleaned := path.Clean(name)
+	m.files[cleaned] = append([]byte(nil), data...)
+	return nil
+}
+
+func (m *memFS) RemoveFile(_ context.Context, name string) error {
+	cleaned := path.Clean(name)
+	if _, ok := m.files[cleaned]; !ok {
+		return fs.ErrNotExist
+	}
+	delete(m.files, cleaned)
+	return nil
+}
+
+func (m *memFS) MkdirAll(_ context.Context, name string) error {
+	cleaned := path.Clean(name)
+	m.dirs[cleaned] = struct{}{}
+	return nil
+}
+
+func (m *memFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	cleaned := path.Clean(name)
+	if _, ok := m.dirs[cleaned]; !ok {
+		return nil, fs.ErrNotExist
+	}
+	prefix := cleaned + "/"
+	if cleaned == "." {
+		prefix = ""
+	}
+	var names []string
+	for k := range m.files {
+		if strings.HasPrefix(k, prefix) {
+			rest := strings.TrimPrefix(k, prefix)
+			if !strings.ContainsRune(rest, '/') {
+				names = append(names, rest)
+			}
+		}
+	}
+	sort.Strings(names)
+	out := make([]fs.DirEntry, 0, len(names))
+	for _, n := range names {
+		out = append(out, memInfo{name: n, size: int64(len(m.files[prefix+n]))})
+	}
+	return out, nil
+}
+
+func TestBundleVerifySignatureAndStore(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := makeSyntheticBundleMembers(t, priv)
+	archive, err := BuildTestArchive(members)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	bundle, err := VerifyArchive(ctx, int64(len(archive)), bytes.NewReader(archive), VerifyOptions{
+		TrustedKeys:      []ed25519.PublicKey{pub},
+		RequireSignature: true,
+	}, "installed")
+	if err != nil {
+		t.Fatalf("VerifyArchive: %v", err)
+	}
+	if !bundle.Info.Signed || len(bundle.Personas) != 3 {
+		t.Fatalf("unexpected bundle info: %+v", bundle.Info)
+	}
+
+	otherPub, _, _ := ed25519.GenerateKey(nil)
+	if _, err := VerifyArchive(ctx, int64(len(archive)), bytes.NewReader(archive), VerifyOptions{
+		TrustedKeys:      []ed25519.PublicKey{otherPub},
+		RequireSignature: true,
+	}, "installed"); !errors.Is(err, ErrInvalidSignature) {
+		t.Fatalf("expected ErrInvalidSignature, got %v", err)
+	}
+
+	fsys := newMemFS()
+	store, err := OpenStore(fsys, StoreConfig{
+		Verify: VerifyOptions{TrustedKeys: []ed25519.PublicKey{pub}, RequireSignature: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, created, err := store.Install(ctx, int64(len(archive)), bytes.NewReader(archive))
+	if err != nil || !created {
+		t.Fatalf("Install: created=%t err=%v", created, err)
+	}
+	if _, created2, err := store.Install(ctx, int64(len(archive)), bytes.NewReader(archive)); err != nil || created2 {
+		t.Fatalf("duplicate Install: created=%t err=%v", created2, err)
+	}
+	if _, err := store.Select(ctx, info.PackageID); err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	if err := store.Remove(ctx, info.PackageID, ""); !errors.Is(err, ErrBundleSelected) {
+		t.Fatalf("expected ErrBundleSelected, got %v", err)
+	}
+	sel, err := store.Selected(ctx)
+	if err != nil || sel.PackageID != info.PackageID {
+		t.Fatalf("Selected mismatch: %+v err=%v", sel, err)
+	}
+	inv, err := store.List(ctx)
+	if err != nil || len(inv.Bundles) != 1 || inv.SelectedPackageID != info.PackageID {
+		t.Fatalf("List mismatch: %+v err=%v", inv, err)
+	}
+}
+
+type fakeSessionHardware struct {
+	pr           *fakePrIO
+	bridge       *fakeBridgeIO
+	scanoutOn    bool
+	windowOpen   bool
+	zeroed       bool
+	staticLoads  int
+	partialLoads int
+	released     int
+	failPartial  bool
+	nextBuildID  string
+}
+
+func (h *fakeSessionHardware) ProgramStaticShell(_ context.Context, _ []byte, buildWords [4]uint32) error {
+	h.staticLoads++
+	if h.nextBuildID != "" {
+		h.pr.buildWords = newFakePrIO(h.nextBuildID).buildWords
+		h.nextBuildID = ""
+	}
+	_ = buildWords
+	h.pr.status = cg.FesDe25PrControlStatusReady | cg.FesDe25PrControlStatusFrozen
+	h.pr.seq = 0
+	h.pr.persona = 0
+	return nil
+}
+
+func (h *fakeSessionHardware) ProgramPersona(_ context.Context, p Persona) error {
+	if h.failPartial {
+		return errors.New("injected SDM error")
+	}
+	h.partialLoads++
+	h.bridge.persona = p.HardwareID
+	if p.HardwareID == 0xc0030003 {
+		h.bridge.caps = cg.FesComputerCapabilityMemoryHpsDdr | cg.FesComputerCapabilityPc386Machine | cg.FesComputerCapabilityRtcWallClock
+	} else {
+		h.bridge.caps = cg.FesComputerCapabilityVideoFixed720p60 | cg.FesComputerCapabilityKeyboardHid
+	}
+	return nil
+}
+
+func (h *fakeSessionHardware) ReleaseConfiguration(context.Context) error {
+	h.released++
+	return nil
+}
+
+func (h *fakeSessionHardware) Start(context.Context, [4]uint32) error {
+	h.scanoutOn = true
+	return nil
+}
+
+func (h *fakeSessionHardware) PollScanout(context.Context) (scanout.SessionScanoutInfo, error) {
+	return scanout.SessionScanoutInfo{Configured: h.scanoutOn, Enabled: h.scanoutOn}, nil
+}
+
+func (h *fakeSessionHardware) PublishSlot(context.Context, uint8) (scanout.SessionScanoutInfo, error) {
+	return scanout.SessionScanoutInfo{Configured: h.scanoutOn, Enabled: h.scanoutOn}, nil
+}
+
+func (h *fakeSessionHardware) Revoke(context.Context) error {
+	h.scanoutOn = false
+	return nil
+}
+
+func (h *fakeSessionHardware) IsOpen() bool { return h.windowOpen }
+func (h *fakeSessionHardware) Open(context.Context, [4]uint32) error {
+	h.windowOpen = true
+	h.bridge.winOpen = true
+	return nil
+}
+func (h *fakeSessionHardware) ZeroPc386GuestMemory(context.Context) error {
+	h.zeroed = true
+	return nil
+}
+func (h *fakeSessionHardware) ReleaseAfterQuiesce(context.Context) error {
+	h.windowOpen = false
+	h.bridge.winOpen = false
+	return nil
+}
+
+func TestSessionLifecycleAndFailures(t *testing.T) {
+	members := makeSyntheticBundleMembers(t, nil)
+	archive, err := BuildTestArchive(members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	bundle, err := VerifyArchive(ctx, int64(len(archive)), bytes.NewReader(archive), VerifyOptions{}, "installed")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prIO := newFakePrIO(bundle.ControlBuildID)
+	prIO.tornOnce = true
+	bridgeIO := &fakeBridgeIO{pr: prIO, gpi: cg.FesComputerSignature}
+	hw := &fakeSessionHardware{pr: prIO, bridge: bridgeIO}
+
+	prCtrl, err := NewController(ControllerConfig{IO: prIO, AllowCorePersonas: true, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gp, err := NewBridgeGP(BridgeGPConfig{IO: bridgeIO, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := NewSession(SessionConfig{
+		FPGA:      hw,
+		PRControl: prCtrl,
+		Scanout:   hw,
+		HPSWindow: hw,
+		GP:        gp,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := sess.Start(ctx, bundle); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	st := sess.Status()
+	if !st.Active || !st.ScanoutActive || st.ActivePersona != "idle" || st.ActivePersonaID != IdlePersonaID {
+		t.Fatalf("unexpected start status: %+v", st)
+	}
+
+	st, err = sess.SwitchPersona(ctx, "zx81", false)
+	if err != nil || st.ActivePersona != "zx81" || !st.CoreRunning || st.HotSwapCount != 1 {
+		t.Fatalf("switch zx81 failed: st=%+v err=%v", st, err)
+	}
+
+	st, err = sess.SwitchPersona(ctx, "486sx", true)
+	if err != nil || st.ActivePersona != "486sx" || !st.WindowOpen || !hw.zeroed || st.HotSwapCount != 2 {
+		t.Fatalf("switch 486sx failed: st=%+v zeroed=%t err=%v", st, hw.zeroed, err)
+	}
+
+	st, err = sess.StopToIdle(ctx)
+	if err != nil || st.ActivePersona != "idle" || st.WindowOpen || st.CoreRunning || st.HotSwapCount != 3 {
+		t.Fatalf("stop_to_idle failed: st=%+v err=%v", st, err)
+	}
+
+	// Poisoning on failed partial programming never resumes slot.
+	hw.failPartial = true
+	if _, err := sess.SwitchPersona(ctx, "zx81", false); err == nil {
+		t.Fatal("expected SwitchPersona failure on injected SDM fault")
+	}
+	if !sess.Status().Poisoned || !prCtrl.Poisoned() {
+		t.Fatalf("expected poisoned session & controller")
+	}
+	if _, err := sess.StopToIdle(ctx); !errors.Is(err, ErrPoisoned) {
+		t.Fatalf("expected ErrPoisoned on retry after poison, got %v", err)
+	}
+	if err := sess.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown after poison: %v", err)
+	}
+	if hw.released != 1 || hw.scanoutOn {
+		t.Fatalf("unexpected shutdown cleanup: released=%d scanoutOn=%t", hw.released, hw.scanoutOn)
+	}
+}
+
+func TestPRControlEdgeCases(t *testing.T) {
+	ctx := context.Background()
+	buildID := "0123456789abcdef0123456789abcdef"
+
+	// Bad build identity poisons controller.
+	ioBad := newFakePrIO(buildID)
+	ioBad.badIdentity = true
+	ctrlBad, err := NewController(ControllerConfig{IO: ioBad, AllowCorePersonas: true, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrlBad.Identify(ctx, buildID); !errors.Is(err, ErrCoreMismatch) || !ctrlBad.Poisoned() {
+		t.Fatalf("expected ErrCoreMismatch + Poisoned, got %v poisoned=%t", err, ctrlBad.Poisoned())
+	}
+
+	// Sequence exhaustion rejects further commands and poisons.
+	ioSeq := newFakePrIO(buildID)
+	ioSeq.seq = cg.FesDe25PrControlSequenceMask
+	ctrlSeq, err := NewController(ControllerConfig{IO: ioSeq, AllowCorePersonas: true, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrlSeq.Identify(ctx, buildID); err != nil {
+		t.Fatalf("Identify: %v", err)
+	}
+	if err := ctrlSeq.Freeze(ctx); err == nil || !ctrlSeq.Poisoned() {
+		t.Fatalf("expected exhaustion error + Poisoned, got %v poisoned=%t", err, ctrlSeq.Poisoned())
+	}
+
+	// Permanent hardware fault rejects snapshot and poisons.
+	ioFault := newFakePrIO(buildID)
+	ioFault.fault = cg.FesDe25PrControlFaultProtocol
+	ioFault.status |= cg.FesDe25PrControlStatusFault
+	ctrlFault, err := NewController(ControllerConfig{IO: ioFault, AllowCorePersonas: true, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrlFault.Identify(ctx, buildID); err == nil || !ctrlFault.Poisoned() {
+		t.Fatalf("expected fault error + Poisoned, got %v poisoned=%t", err, ctrlFault.Poisoned())
+	}
+}
+
+type cacheCountingInfo struct {
+	memInfo
+	mtime time.Time
+}
+
+func (i cacheCountingInfo) ModTime() time.Time { return i.mtime }
+
+type cacheCountingFile struct {
+	*bytes.Reader
+	info  cacheCountingInfo
+	onRead func(int)
+}
+
+func (f *cacheCountingFile) Stat() (fs.FileInfo, error) { return f.info, nil }
+func (f *cacheCountingFile) Close() error               { return nil }
+func (f *cacheCountingFile) Read(p []byte) (int, error) {
+	n, err := f.Reader.Read(p)
+	if n > 0 && f.onRead != nil {
+		f.onRead(n)
+	}
+	return n, err
+}
+
+type cacheCountingFS struct {
+	*memFS
+	mtimes       map[string]time.Time
+	archiveReads int
+}
+
+func (c *cacheCountingFS) Open(name string) (fs.File, error) {
+	cleaned := path.Clean(name)
+	data, ok := c.files[cleaned]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	var cb func(int)
+	if strings.HasSuffix(cleaned, shellExtension) {
+		cb = func(n int) { c.archiveReads += n }
+	}
+	return &cacheCountingFile{
+		Reader: bytes.NewReader(data),
+		info: cacheCountingInfo{
+			memInfo: memInfo{name: cleaned, size: int64(len(data))},
+			mtime:   c.mtimes[cleaned],
+		},
+		onRead: cb,
+	}, nil
+}
+
+func TestStoreInfoCacheListAndSelect(t *testing.T) {
+	_, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := BuildTestArchive(makeSyntheticBundleMembers(t, priv))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t0 := time.Date(2026, time.December, 14, 9, 0, 0, 0, time.UTC)
+	fsys := &cacheCountingFS{
+		memFS:  newMemFS(),
+		mtimes: map[string]time.Time{},
+	}
+	store, err := OpenStore(fsys, StoreConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	info, created, err := store.Install(ctx, int64(len(archive)), bytes.NewReader(archive))
+	if err != nil || !created {
+		t.Fatalf("Install: created=%t err=%v", created, err)
+	}
+	arcPath := store.root + "/" + info.PackageID + shellExtension
+	fsys.mtimes[arcPath] = t0
+
+	// First List warms the cache with the updated mtime, then subsequent List, Select, and duplicate Install hit cache with 0 archive bytes read.
+	if inv, err := store.List(ctx); err != nil || len(inv.Bundles) != 1 {
+		t.Fatalf("initial List: inv=%+v err=%v", inv, err)
+	}
+	fsys.archiveReads = 0
+
+	if inv, err := store.List(ctx); err != nil || len(inv.Bundles) != 1 {
+		t.Fatalf("cached List: inv=%+v err=%v", inv, err)
+	}
+	if fsys.archiveReads != 0 {
+		t.Fatalf("cached List read %d archive bytes, want 0", fsys.archiveReads)
+	}
+	if _, err := store.Select(ctx, info.PackageID); err != nil {
+		t.Fatalf("cached Select: %v", err)
+	}
+	if fsys.archiveReads != 0 {
+		t.Fatalf("cached Select read %d archive bytes, want 0", fsys.archiveReads)
+	}
+	if _, created2, err := store.Install(ctx, int64(len(archive)), bytes.NewReader(archive)); err != nil || created2 {
+		t.Fatalf("cached duplicate Install: created=%t err=%v", created2, err)
+	}
+	if fsys.archiveReads != 0 {
+		t.Fatalf("cached duplicate Install read %d archive bytes, want 0", fsys.archiveReads)
+	}
+
+	// Mutating archive contents + mtime invalidates cache and forces full verification failure.
+	fsys.files[arcPath][len(fsys.files[arcPath])/2] ^= 0xff
+	fsys.mtimes[arcPath] = t0.Add(time.Second)
+	if _, err := store.Select(ctx, info.PackageID); err == nil {
+		t.Fatal("expected Select to fail after archive corruption + mtime bump")
+	}
+	if fsys.archiveReads == 0 {
+		t.Fatal("expected cache invalidation on mtime change to re-read archive")
+	}
+}
+
+type fatLikeReadDirInvalidFS struct {
+	*memFS
+}
+
+func (f *fatLikeReadDirInvalidFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	cleaned := path.Clean(name)
+	if _, ok := f.files[cleaned]; ok {
+		return nil, fs.ErrInvalid
+	}
+	return f.memFS.ReadDir(name)
+}
+
+func TestSessionRestartAndResolveArchivePath(t *testing.T) {
+	ctx := context.Background()
+	members := makeSyntheticBundleMembers(t, nil)
+	archive, err := BuildTestArchive(members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := VerifyArchive(ctx, int64(len(archive)), bytes.NewReader(archive), VerifyOptions{}, "installed")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify Start -> SwitchPersona -> Shutdown -> Start works across reloads
+	// including when control build ID changes on the new static shell.
+	prIO := newFakePrIO(bundle.ControlBuildID)
+	bridgeIO := &fakeBridgeIO{pr: prIO, gpi: cg.FesComputerSignature}
+	hw := &fakeSessionHardware{pr: prIO, bridge: bridgeIO}
+	prCtrl, err := NewController(ControllerConfig{IO: prIO, AllowCorePersonas: true, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gp, err := NewBridgeGP(BridgeGPConfig{IO: bridgeIO, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := NewSession(SessionConfig{
+		FPGA:      hw,
+		PRControl: prCtrl,
+		Scanout:   hw,
+		HPSWindow: hw,
+		GP:        gp,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.Start(ctx, bundle); err != nil {
+		t.Fatalf("first Start: %v", err)
+	}
+	if _, err := sess.SwitchPersona(ctx, "zx81", false); err != nil {
+		t.Fatalf("first SwitchPersona: %v", err)
+	}
+	if err := sess.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+
+	otherBuild := "fedcba9876543210fedcba9876543210"
+	bundle2 := *bundle
+	bundle2.ControlBuildID = otherBuild
+	bundle2.ControlWords = newFakePrIO(otherBuild).buildWords
+	hw.nextBuildID = otherBuild
+	if err := sess.Start(ctx, &bundle2); err != nil {
+		t.Fatalf("second Start after Shutdown: %v", err)
+	}
+
+	// Verify Store.ResolvePath handles regular .fhshell files when ReadDir returns fs.ErrInvalid (matching fat.file.ReadDir).
+	rawFS := newMemFS()
+	if err := rawFS.CreateFile(ctx, "FES/CUSTOM.FHSHELL", archive); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenStore(&fatLikeReadDirInvalidFS{memFS: rawFS}, StoreConfig{Root: "FES/PRSHELL"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := store.ResolvePath(ctx, "FES/CUSTOM.FHSHELL")
+	if err != nil {
+		t.Fatalf("ResolvePath archive with ErrInvalid ReadDir: %v", err)
+	}
+	if resolved.PackageID != bundle.PackageID {
+		t.Fatalf("ResolvePath package_id=%q want %q", resolved.PackageID, bundle.PackageID)
+	}
+}
+
+type chunkRecordingFS struct {
+	*memFS
+	chunkedCalls int
+	lastTotal    int
+}
+
+func (c *chunkRecordingFS) ReplaceFileChunks(ctx context.Context, name string, chunks [][]byte, total int) error {
+	c.chunkedCalls++
+	c.lastTotal = total
+	flat := make([]byte, 0, total)
+	for _, chunk := range chunks {
+		flat = append(flat, chunk...)
+	}
+	return c.memFS.ReplaceFile(ctx, name, flat)
+}
+
+func TestInstallChunksVerifyMetadataAndPrecheck(t *testing.T) {
+	ctx := context.Background()
+	members := makeSyntheticBundleMembers(t, nil)
+	archive, err := BuildTestArchive(members)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	metaBundle, err := VerifyArchiveMetadata(ctx, int64(len(archive)), bytes.NewReader(archive), VerifyOptions{}, "installed")
+	if err != nil {
+		t.Fatalf("VerifyArchiveMetadata: %v", err)
+	}
+	if len(metaBundle.ShellPayload) != 0 || len(metaBundle.Members) != 0 {
+		t.Fatalf("VerifyArchiveMetadata retained large payloads: shell=%d members=%d", len(metaBundle.ShellPayload), len(metaBundle.Members))
+	}
+	for _, p := range metaBundle.Personas {
+		if len(p.Payload) != 0 {
+			t.Fatalf("VerifyArchiveMetadata retained persona %q payload (%d bytes)", p.ID, len(p.Payload))
+		}
+	}
+
+	recFS := &chunkRecordingFS{memFS: newMemFS()}
+	store, err := OpenStore(recFS, StoreConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chunks [][]byte
+	for off := 0; off < len(archive); off += 256 {
+		end := min(off+256, len(archive))
+		chunks = append(chunks, archive[off:end])
+	}
+	if _, _, err := store.InstallChunks(ctx, chunks, int64(len(archive)+1)); err == nil {
+		t.Fatal("expected InstallChunks with mismatched total to fail")
+	}
+	info, created, err := store.InstallChunks(ctx, chunks, int64(len(archive)))
+	if err != nil || !created {
+		t.Fatalf("InstallChunks failed: created=%t err=%v", created, err)
+	}
+	if recFS.chunkedCalls != 1 || recFS.lastTotal != len(archive) {
+		t.Fatalf("expected 1 ReplaceFileChunks call (%d bytes), got %d (%d bytes)", len(archive), recFS.chunkedCalls, recFS.lastTotal)
+	}
+	if info.PackageID != metaBundle.PackageID {
+		t.Fatalf("InstallChunks package_id=%q want %q", info.PackageID, metaBundle.PackageID)
+	}
+
+	if _, err := store.Precheck(ctx, "", ""); !errors.Is(err, ErrNoSelection) {
+		t.Fatalf("Precheck without selection err=%v, want ErrNoSelection", err)
+	}
+	if _, err := store.Select(ctx, info.PackageID); err != nil {
+		t.Fatal(err)
+	}
+	pre, err := store.Precheck(ctx, "", "")
+	if err != nil || pre.PackageID != info.PackageID {
+		t.Fatalf("Precheck selected err=%v info=%+v", err, pre)
+	}
+	arcPath := DefaultStoreRoot + "/" + info.PackageID + shellExtension
+	prePath, err := store.Precheck(ctx, "", arcPath)
+	if err != nil || prePath.PackageID != info.PackageID {
+		t.Fatalf("Precheck path err=%v info=%+v", err, prePath)
+	}
+}

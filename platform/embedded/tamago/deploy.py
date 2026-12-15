@@ -166,6 +166,12 @@ def _build_artifact(args: argparse.Namespace) -> Path:
         fpgaload_cmd.append("--panic-reboot")
     if args.fesdata3_writable:
         fpgaload_cmd.append("--fesdata3-writable")
+    if args.pr_shell:
+        fpgaload_cmd.extend(["--pr-shell", "--sd-shared"])
+    if args.watchdog_timeout > 0:
+        fpgaload_cmd.extend(["--watchdog-timeout", str(args.watchdog_timeout)])
+    if args.watchdog_clock_hz > 0:
+        fpgaload_cmd.extend(["--watchdog-clock-hz", str(args.watchdog_clock_hz)])
 
     subprocess.run(fpgaload_cmd, cwd=ROOT, env=env, check=True)
     subprocess.run(
@@ -204,6 +210,8 @@ def _build_artifact(args: argparse.Namespace) -> Path:
         "--nano-mac-menu-supplier",
         "--nano-worker-cpus",
     ]
+    if args.pr_shell:
+        nano_flags.extend(["--nano-pr-shell", "--nano-shared-sd"])
     subprocess.run(
         [
             sys.executable,
@@ -371,6 +379,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--parity-profile", action="store_true", help="Use --de25-parity-profile when building")
     ap.add_argument("--panic-reboot", action="store_true", help="Enable --panic-reboot when building")
     ap.add_argument("--fesdata3-writable", action="store_true", help="Enable --fesdata3-writable when building")
+    ap.add_argument("--pr-shell", action="store_true", help="Enable --pr-shell and --nano-pr-shell when building")
+    ap.add_argument("--watchdog-timeout", type=int, default=0, help="DesignWare APB watchdog timeout in seconds [1, 60]")
+    ap.add_argument("--watchdog-clock-hz", type=int, default=0, help="Agilex 5 L4 watchdog clock frequency in Hz")
     ap.add_argument("--tools-root", default="/home/deano/fes-hil/clean4/cards", help="DE25 card tools root")
     ap.add_argument(
         "--compiler",

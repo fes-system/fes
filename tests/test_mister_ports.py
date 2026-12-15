@@ -278,6 +278,8 @@ class RegistryTest(unittest.TestCase):
             recipe = recipes.load_recipes(board="de25-nano", ports_path=registry)["mister.nes"]
             self.assertEqual((recipe.producer_module, recipe.board, recipe.front_end),
                              (ports.PRODUCER_MODULE, "de25-nano", "quartus-pro"))
+            self.assertEqual(recipe.producer_arguments,
+                             ("--port-core-id", "mister.nes", "--port-repo", FORK, "--port-commit", "a" * 40))
             self.assertEqual(dict(recipe.producer_options)["port_commit"], "a" * 40)
             self.assertNotIn("mister.nes", recipes.load_recipes(board="de10-nano", ports_path=registry))
             moved = self.registry(tmp, self.ROW.replace("a" * 40, "b" * 40))
@@ -390,6 +392,65 @@ class ProducerTest(unittest.TestCase):
                 mock.patch.object(machine_findings, "port_bases", side_effect=broken):
             with self.assertRaisesRegex(self.producer.BuildError, "table must be version 1"):
                 self.producer.check(source)
+
+    def test_producer_exposes_de25_execution_and_accepts_bundle_flags(self):
+        from boards.de25nano.producers import build_menu_package
+        from boards.de25nano.mister_shell import build as shell_build
+        import bundle
+
+        self.assertIs(self.producer.execution_environment, build_menu_package.execution_environment)
+        self.assertIs(self.producer.execution_inputs, build_menu_package.execution_inputs)
+
+        calls = []
+        shell_build.producer_main(
+            ["--identity-version", "2", "--package-output", "/tmp/pkg"],
+            port_build=lambda **options: calls.append(options) or "/tmp/pkg/out",
+        )
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["package_output"], Path("/tmp/pkg"))
+
+        fake_source = types.SimpleNamespace(provenance=lambda: {
+            "repo": FORK,
+            "commit": "a" * 40,
+            "upstream_repo": "https://github.com/MiSTer-devel/NES_MiSTer",
+            "upstream_commit": "b" * 40,
+            "license": "GPL-3.0-or-later",
+            "licenses_sha256": "c" * 64,
+        })
+        fake_shell = types.SimpleNamespace(
+            create_build_record=lambda root, repo, rev, ids, exec_in, cap, *, port, identity_version: json.dumps({
+                "parameters": {"port_" + k: v for k, v in port.provenance().items()},
+            }).encode(),
+        )
+        cache_dir = Path("/tmp/explicit-cache")
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(self.producer, "_CACHE_ROOT", None), \
+                mock.patch.object(self.producer, "prepare", return_value=fake_source) as mock_prepare, \
+                mock.patch.object(self.producer, "shell", return_value=fake_shell):
+            record = self.producer.create_build_record(
+                ROOT / "sources/misteross", "https://github.com/fes-system/fes", "d" * 40,
+                {"quartus": "26.3"}, {"toolchain": "quartus"},
+                port_core_id="mister.nes", port_repo=FORK, port_commit="a" * 40,
+                cache_root=cache_dir,
+            )
+            self.assertIn(b'"port_commit"', record)
+            mock_prepare.assert_called_once()
+            self.assertEqual(mock_prepare.call_args.kwargs["cache_root"], cache_dir)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            registry = RegistryTest().registry(tmp, RegistryTest.ROW)
+            recipe = recipes.load_recipes(board="de25-nano", ports_path=registry)["mister.nes"]
+            source = Path(tmp) / "src"
+            source.mkdir()
+            (source / "build").mkdir()
+            with mock.patch.object(bundle, "_de25_license_arguments", return_value=[]), \
+                    mock.patch.object(bundle.subprocess, "run") as mock_run:
+                bundle._build_package(source, recipe=recipe, env={})
+            cmd = [str(part) for part in mock_run.call_args.args[0]]
+            self.assertEqual(
+                cmd[cmd.index("--identity-version"):],
+                ["--identity-version", "2", "--port-core-id", "mister.nes", "--port-repo", FORK, "--port-commit", "a" * 40],
+            )
 
 
 NES_TOP = """module emu;

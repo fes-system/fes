@@ -244,12 +244,19 @@ func (t programTarget) Capabilities(ctx context.Context) (protocol.TargetCapabil
 		ifaces = append(ifaces, iface)
 	}
 	sort.Slice(ifaces, func(i, j int) bool { return ifaces[i].ID < ifaces[j].ID })
+	profiles := []string{
+		runtimeadmission.DE25LinuxComputerProfile,
+		runtimeadmission.DE25LinuxMenuProfile,
+	}
+	t.service.state.viewMu.Lock()
+	if t.service.state.prShellSession != nil {
+		profiles = append(profiles, "de25-hdmi-pr-shell-v1")
+	}
+	t.service.state.viewMu.Unlock()
+	sort.Strings(profiles)
 	return protocol.TargetCapabilities{
-		Platform: "de25_nano",
-		ProgrammingProfiles: []string{
-			runtimeadmission.DE25LinuxComputerProfile,
-			runtimeadmission.DE25LinuxMenuProfile,
-		},
+		Platform:            "de25_nano",
+		ProgrammingProfiles: profiles,
 		ABIs: []protocol.RuntimeABI{{
 			ID:         cg.FesComputerABIID,
 			Major:      uint16(cg.FesComputerABIMajor),

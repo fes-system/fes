@@ -10,8 +10,10 @@ import unittest
 BOARD = Path(__file__).resolve().parents[1] / "boards/de25nano"
 SDCS = (
     BOARD / "spectrum/spectrum-clocks.sdc",
+    BOARD / "spectrum/spectrum-native-clocks.sdc",
     BOARD / "atari-st/atari-st-clocks.sdc",
     BOARD / "c64/c64-clocks.sdc",
+    BOARD / "c64/c64-native-clocks.sdc",
     BOARD / "pcxt/pcxt-clocks.sdc",
 )
 # Word 0x18 of the shared transport is display readiness on Linux and the
@@ -83,7 +85,7 @@ class MachineConstraintTclTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("tclsh"), "Tcl required")
     def test_quoted_bracket_patterns_are_literal_for_every_machine(self):
         for sdc in SDCS:
-            with self.subTest(machine=sdc.parent.name):
+            with self.subTest(machine=sdc.parent.name, sdc=sdc.name):
                 content = sdc.read_text()
                 start = content.index("    set launches [remove_from_collection ")
                 end = content.index("    if {[get_collection_size $launches]", start)
@@ -91,8 +93,13 @@ class MachineConstraintTclTests(unittest.TestCase):
                 machine_release = re.findall(
                     r"^set machine_release \[get_pins .+$", content, re.MULTILINE
                 )
-                self.assertEqual(len(machine_release), 1)
-                release_check = """
+                if sdc.name in ("spectrum-clocks.sdc", "c64-clocks.sdc", "pcxt-clocks.sdc"):
+                    # Minimal scanout + synchronous machine_reset uses no async machine_release clear pins.
+                    self.assertEqual(len(machine_release), 0)
+                    release_check = ""
+                else:
+                    self.assertEqual(len(machine_release), 1)
+                    release_check = """
 set expected_pin_query {soc_inst|subsys_periph|machine|machine_release[*]|aclr soc_inst|subsys_periph|machine|machine_release[*]|clrn}
 if {$pin_queries ne [list $expected_pin_query]} {
     error "machine reset endpoint pattern changed: $pin_queries"

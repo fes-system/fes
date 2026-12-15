@@ -76,17 +76,14 @@ def collect(directory, copied_project, output, quartus_sta):
     (output / 'receipt.json').write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
 
 
-def verify(directory, output):
+def verify(directory, output, *, retained_source_inputs=None):
     from boards.de25nano.scanout import async_inputs as a
     a.require(selected(directory), 'video output timing policy was not selected')
     output = Path(output); receipt = json.loads((output / 'receipt.json').read_text())
-    a.require(receipt['bindings'] == a.bindings(directory), 'video output fitted binding changed')
-    command = receipt['command']
-    a.require(command == [command[0], '-t', str(HERE / 'video_outputs.tcl'),
-                         str(output.parent / 'project-inputs/combined/hps/project'), str(output / 'reports')]
-              and set(receipt['sources_sha256']) == {command[0], str(HERE / 'video_outputs.py'), str(HERE / 'video_outputs.tcl')}
-              and all(a.sha(p) == digest for p, digest in receipt['sources_sha256'].items()),
-              'video output query/source binding changed')
+    a.require(receipt['bindings'] == a.bindings(directory, retained_source_inputs=retained_source_inputs),
+              'video output fitted binding changed')
+    a.verify_query_sources(receipt['command'], receipt['sources_sha256'], output, 'video_outputs',
+                           retained_source_inputs)
     reports = output / 'reports'
     a.require(receipt['reports_sha256'] == {p.name: a.sha(p) for p in sorted(reports.iterdir())},
               'video output report binding changed')

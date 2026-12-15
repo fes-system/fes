@@ -68,41 +68,25 @@ class Derivations(unittest.TestCase):
 
     def test_frame_store_is_inferred_and_its_reader_reset_synchronized(self):
         source = (C64 / "c64_frame_store.sv").read_bytes()
-        result, record = derive.retarget_frame_store(source)
-        self.assertNotIn(b"MISTRAL", result)
-        self.assertNotIn(b"FES_SIMULATION", result)
-        self.assertEqual(result.count(b'(* ramstyle = "M20K" *) reg [7:0] page'), 3)
-        # Each page has its own write statement in the system clock.
-        for page in range(3):
-            self.assertEqual(result.count(b"write_page == 2'd%d && write_address[0])\n            page%d[write_address[16:1]] <= {write_data, even_pixel};" %
-                                          (page, page)), 1)
-        # The reader resets from a registered level through two pixel stages,
-        # and nothing in the pixel clock reads the raw machine reset.
-        self.assertIn(b"always @(posedge clk_sys) reset_source <= reset;", result)
-        self.assertIn(b"reset_meta <= reset_source; reset_pixel <= reset_meta;", result)
-        pixel = result[result.index(b"request_meta <= publish_toggle;"):]
-        self.assertNotIn(b"(reset)", pixel)
-        # No synchronizer stage takes a reset, and every one powers up zero.
-        for stage in (b"ack_meta", b"ack_sync", b"request_meta", b"request_sync"):
-            self.assertNotIn(stage + b" <= 0", result)
-            self.assertIn(stage + b" = 1'b0", result)
-        # The page crosses only as the held code, loaded on the strobe, and the
-        # reader's page is never a plain copy of a crossing register.
-        self.assertIn(b"published_code <= write_page ^ 2'd1;", result)
-        self.assertIn(b"read_code <= published_code; read_loaded <= 1'b1;", result)
-        self.assertIn(b"always @* read_page = read_code ^ {~read_loaded, read_loaded};", result)
-        self.assertNotIn(b"read_page <= published_page", result)
-        self.assertEqual(record["source_sha256"], derive.sha(source))
         native, native_record = derive.retarget_frame_store(source, native=True)
+        self.assertNotIn(b"MISTRAL", native)
+        self.assertNotIn(b"FES_SIMULATION", native)
+        self.assertEqual(native.count(b'(* ramstyle = "M20K" *) reg [7:0] page'), 3)
         self.assertEqual(native.count(b"SYNCHRONIZER_IDENTIFICATION OFF"), 1)
         self.assertIn(b"read_code <= published_code; read_loaded <= 1'b1;", native)
         self.assertIn(b"frame_start && request_sync != acknowledge", native)
         self.assertEqual(native_record["derived_sha256"], derive.sha(native))
+
+    def test_vic_exports_raw_pixels_without_frame_store(self):
+        source = (C64 / "c64_vic.v").read_bytes()
+        result, record = derive.retarget_vic(source)
+        self.assertNotIn(b"c64_frame_store", result)
+        self.assertIn(b"output wire        raw_pixel_valid,", result)
+        self.assertIn(b"wire [17:0] write_address={native_y,write_x};", result)
+        self.assertIn(b"assign raw_frame_done = !reset && native_frame_start && frame_started;", result)
+        self.assertEqual(record["source_sha256"], derive.sha(source))
         with self.assertRaises(ValueError):
-            derive.retarget_frame_store(source.replace(b"MISTRAL_M10K", b"MISTRAL_M20K"))
-        with self.assertRaises(ValueError):
-            derive.retarget_frame_store(source.replace(b"        if (reset) begin\n            read_page",
-                                                       b"        if (reset)  begin\n            read_page"))
+            derive.retarget_vic(source.replace(derive.VIC_SCANOUT_MARKER, b""))
 
     def test_transport_slice_is_the_shared_module(self):
         source = (HERE.parent / "zx81-hps/fes_de25_computer.v").read_bytes()
@@ -122,7 +106,7 @@ class Derivations(unittest.TestCase):
 
     def test_component_lists_every_staged_file(self):
         build = load("build")
-        files, derived, _ = build.board.component_files(build, build.board.capture(build))
+        files, derived, _ = build.board.component_files(build, build.board.capture(build, model="pal"), model="pal")
         tcl = files["fes_de25_c64_standard_hw.tcl"].decode()
         named = set()
         for group in re.findall(r"foreach file \{([^}]*)\}", tcl):
@@ -130,14 +114,19 @@ class Derivations(unittest.TestCase):
         named.add("fes_de25_c64_standard.v")
         staged = {Path(name).name for name in files} - {"fes_de25_c64_standard_hw.tcl"}
         self.assertEqual(named, staged)
+        self.assertNotIn("c64_frame_store_de25.sv", staged)
+        self.assertIn("fes_de25_raw_capture.v", staged)
         for name, data in files.items():
             if name.endswith((".v", ".sv", ".vh")):
                 includes = re.findall(rb'(?m)^\s*`include "([^"]+)"', data)
                 for included in includes:
                     self.assertIn(Path(included.decode()).name, staged, name)
         self.assertEqual(set(derived), {"c64_machine_de25.sv", "c64_ram_de25.v", "c64_color_ram_de25.v",
-            "c64_d64_medium_de25.sv", "c64_frame_store_de25.sv", "fes_de25_computer_transport.v",
-            "fes_menu_reader_de25.v"})
+            "c64_d64_medium_de25.sv", "c64_vic_de25.v", "fes_de25_computer_transport.v"})
+        native_files, native_derived, _ = build.board.component_files(
+            build, build.board.capture(build, native=True, model="nativepal"), native=True, model="nativepal")
+        self.assertIn("c64_frame_store_de25.sv", native_derived)
+        self.assertIn("fes_menu_reader_de25.v", native_files)
         self.assertEqual(build.FIRMWARE_BYTES, {"pal": 36864, "nativepal": 36864})
 
 

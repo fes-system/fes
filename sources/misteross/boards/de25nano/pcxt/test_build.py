@@ -35,56 +35,15 @@ class Derivations(unittest.TestCase):
         with self.assertRaises(ValueError):
             derive.control_rom(b"00000000\n")
 
-    def test_framebuffer_ram_keeps_its_inferred_memory_in_m20k(self):
-        source = (ROOT / "cores/fes-common/rtl/coleco_video_dpram.v").read_bytes()
-        result, record = derive.retarget_video_ram(source)
-        for removed in (b"altsyncram", b"Cyclone", b'"M10K"', b"`ifdef", b"`else", b"`endif"):
-            self.assertNotIn(removed, result)
-        self.assertEqual(result.count(b'(* ramstyle = "M20K" *)'), 1)
-        # Everything but the Cyclone V branch and the RAM style survives in order.
-        begin, middle = source.index(derive.RAM_BEGIN), source.index(derive.RAM_ELSE)
-        end = source.index(derive.RAM_END)
-        kept = (source[:begin] + source[middle + len(derive.RAM_ELSE):end] +
-                source[end + len(derive.RAM_END):]).replace(*derive.RAM_STYLE)
-        self.assertEqual(result, kept)
+    def test_strip_unused_video_drops_de10_direct_scanout_once(self):
+        source = (ROOT / "cores/fes-pcxt/rtl/pcxt_system.sv").read_bytes()
+        result, record = derive.strip_unused_video(source)
+        self.assertIn(b"assign video_request = 32'd0;", result)
+        self.assertIn(b"assign video_response = 28'd0;", result)
+        self.assertNotIn(b"pcxt_video_output", result)
         self.assertEqual(record["source_sha256"], derive.sha(source))
         with self.assertRaises(ValueError):
-            derive.retarget_video_ram(result)
-        with self.assertRaises(ValueError):
-            derive.retarget_video_ram(source.replace(b'"Cyclone V"', b'"Cyclone 10"'))
-
-    def test_video_mailbox_crosses_through_free_synchronizers_and_a_held_copy(self):
-        source = (ROOT / "cores/fes-pcxt/rtl/pcxt_video.sv").read_bytes()
-        result, record = derive.retarget_video(source)
-        self.assertEqual(len(record["changes"]), len(derive.VIDEO_EDITS))
-        # Each first stage is assigned once, outside the reset branches.
-        for name in (b"ack_meta <= ", b"sent_meta <= ", b"hold_meta <= ", b"hold_launch <= "):
-            self.assertEqual(result.count(name), 1, name)
-        for name in (b"ack_meta <= 0", b"sent_meta <= 0", b"hold_meta <= 0", b"hold_meta <= hold;"):
-            self.assertNotIn(name, result)
-        # The bank crosses only as its code, read through the loaded flag.
-        self.assertEqual(result.count(b"published_code <= write_bank ^ 2'd1;"), 2)
-        self.assertIn(b"if (sent_sync != sent_held) begin pixel_code <= published_code;", result)
-        self.assertIn(b"pixel_code ^ {~pixel_loaded, pixel_loaded}", result)
-        self.assertNotIn(b"? published_bank : front", result)
-        self.assertIn(b"begin front <= published_pixel;", result)
-        with self.assertRaises(ValueError):
-            derive.retarget_video(result)
-
-    def test_dynamic_video_mailbox_crosses_through_free_synchronizers_and_a_held_copy(self):
-        source = (ROOT / "cores/fes-pcxt/rtl/pcxt_video_dynamic.sv").read_bytes()
-        result, record = derive.retarget_video_dynamic(source)
-        self.assertEqual(len(record["changes"]), len(derive.VIDEO_DYNAMIC_EDITS))
-        for name in (b"ack_meta <= ", b"sent_meta <= ", b"hold_meta <= ", b"hold_launch <= "):
-            self.assertEqual(result.count(name), 1, name)
-        for name in (b"ack_meta <= 1'b0", b"sent_meta <= 1'b0", b"hold_meta <= 1'b0", b"hold_meta <= hold;"):
-            self.assertNotIn(name, result)
-        self.assertEqual(result.count(b"published_code <= {"), 2)
-        self.assertIn(b"if (sent_sync != sent_held) begin pixel_code <= published_code;", result)
-        self.assertIn(b"pixel_code ^ {~pixel_loaded, 4'b0, pixel_loaded}", result)
-        self.assertIn(b"front <= published_pixel[1:0];", result)
-        with self.assertRaises(ValueError):
-            derive.retarget_video_dynamic(result)
+            derive.strip_unused_video(result)
 
     def test_component_lists_every_staged_file(self):
         build = load(HERE / "build.py", "de25_pcxt_build")
@@ -100,12 +59,21 @@ class Derivations(unittest.TestCase):
                 self.assertNotIn(b"altddio", data, name)
                 self.assertNotIn(b"altsyncram", data, name)
                 self.assertNotIn(b"cyclonev_", data, name)
-        self.assertEqual(set(derived), {"coleco_video_dpram_de25.v", "sdram_addon_port_de25.v", "pcxt_video_de25.sv",
-                                        "pcxt_video_dynamic_de25.sv",
-                                        "fes_de25_computer_transport.v", "fes_menu_reader_de25.v"})
+        self.assertEqual(set(derived), {"pcxt_system_de25.sv", "sdram_addon_port_de25.v",
+                                        "fes_de25_computer_transport.v"})
         # The DE10 machine sources are staged unchanged.
         for name in build.MACHINE_FILES:
             self.assertEqual(files[Path(name).name], (ROOT / "cores/fes-pcxt" / name).read_bytes(), name)
+
+    def test_signoff_bases_match_pcxt_sdc_and_sources(self):
+        import hashlib
+        sys.path.insert(0, str(ROOT))
+        from boards.de25nano.pcxt import signoff_bases as table
+        for rel, expected in table.SOURCES.items():
+            self.assertEqual(hashlib.sha256((ROOT / rel).read_bytes()).hexdigest(), expected, rel)
+        sdc = (HERE / "pcxt-clocks.sdc").read_text()
+        for line in (*table.WINDOW_BASE_SDC, *table.WINDOW_FAULT_SDC, *table.MIN_SCANOUT_SDC):
+            self.assertIn(line, sdc)
 
     def test_clock_spec_is_the_de10_machine(self):
         build = load(HERE / "build.py", "de25_pcxt_build")
@@ -144,7 +112,7 @@ class Derivations(unittest.TestCase):
                 module = original_load(path, name)
                 if name == "scanout_retained_linux_dma":
                     module.configure = mock.Mock(return_value=("# fixture port configuration\n",
-                                                                {"master_ownership": "scanout-only"}, {}))
+                                                                {"master_ownership": "scanout+window"}, {}))
                     module.retire_managed_jtag_constraints = mock.Mock(return_value={})
                 return module
 
@@ -154,11 +122,15 @@ class Derivations(unittest.TestCase):
             def prepare(*args, **kwargs):
                 result = original_prepare(*args, **kwargs)
                 qsf_path = result[0] / "combined/hps/project/golden_top.qsf"
-                # The shared fixture omits machine clock and SDRAM pins required by this builder.
+                v_path = result[0] / "combined/hps/project/golden_top.v"
+                # The shared fixture omits machine clock, SDRAM pins, and top_reset_n port wiring.
                 qsf_path.write_text(qsf_path.read_text() +
                     "set_location_assignment PIN_V16 -to CLOCK1_50\n"
                     "set_location_assignment PIN_A1 -to DRAM_CLK\n"
                     "set_location_assignment PIN_A2 -to DRAM_DQ[15]\n")
+                v_path.write_text(v_path.read_text().replace(
+                    ".reset_reset_n                             (top_reset_n)",
+                    ".reset_reset_n                             (top_reset_n),\n.fes_fixture_sentinel(1'b0)"))
                 return result
 
             scanout.prepare = prepare

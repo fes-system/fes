@@ -1,3 +1,4 @@
+`ifndef FES_DC_STUB_SERIAL
 // Common asynchronous shifter for the SCI and SCIF front ends. The caller
 // supplies a synchronous 16x baud enable and maintains the data registers.
 module fes_sh7091_serial_async (
@@ -111,3 +112,4 @@ module fes_sh7091_serial_async (
         end
     end
 endmodule
+`endif

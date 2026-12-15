@@ -110,6 +110,7 @@ def recipe_entry(port, quartus):
         "lock_path": LOCK_PATH,
         # The pin is a build input: a moved pin changes the recipe digest and
         # makes the cell stale (scripts/core_ownership.py).
+        "producer_arguments": ["--port-core-id", port.core_id, "--port-repo", port.repo, "--port-commit", port.commit],
         "producer_options": {"port_core_id": port.core_id, "port_repo": port.repo, "port_commit": port.commit},
         "selection_filename": f"mister-{port.name}.package-selection.toml",
         "package_dir_env": stem + "_PACKAGE_DIR",

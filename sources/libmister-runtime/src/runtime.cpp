@@ -125,6 +125,15 @@ std::string NewRuntimeInstance()
 }
 
 constexpr char PC386CaptureID[] = "fes.capture.pc386-native";
+constexpr char De25NativeCaptureID[] = "fes.capture.de25-native";
+
+bool HasCaptureInterface(const std::vector<SupportedInterface>& interfaces)
+{
+	return std::any_of(interfaces.begin(), interfaces.end(), [](const SupportedInterface& item) {
+		return (item.id == PC386CaptureID || item.id == De25NativeCaptureID) &&
+			item.major == 1 && item.minor == 0;
+	});
+}
 
 bool SameCpuHdmiConfig(const CpuHdmiRequest& a, const CpuHdmiRequest& b)
 {
@@ -203,6 +212,25 @@ void OfferPC386Capture(const CoreDescriptor& descriptor, const std::string& test
 	}
 }
 
+void OfferDe25NativeCapture(const CoreDescriptor& descriptor, SupportedABI& abi)
+{
+	if (!IsDe25PC386CaptureTarget(descriptor) ||
+		abi.id != native::generated::FesComputerABIID ||
+		descriptor.abi.major != 1 || descriptor.abi.minor > native::generated::FesComputerABIMinor ||
+		std::none_of(descriptor.interfaces.begin(), descriptor.interfaces.end(), [](const CoreInterface& item) {
+			return item.id == "fes.fabric.de25-hps-window" && item.required &&
+				item.major == 1 && item.minor == 0;
+		})) return;
+	for (const auto& declared : descriptor.interfaces) {
+		if (declared.id != De25NativeCaptureID || declared.required || declared.major != 1 || declared.minor != 0)
+			continue;
+		const auto position = std::lower_bound(abi.interfaces.begin(), abi.interfaces.end(), declared.id,
+			[](const SupportedInterface& item, const std::string& id) { return item.id < id; });
+		abi.interfaces.insert(position, {De25NativeCaptureID, 1, 0});
+		return;
+	}
+}
+
 void NegotiateActiveInterfaces(const CoreDescriptor& descriptor, const std::string& test_reader,
 	Capabilities& capabilities)
 {
@@ -213,6 +241,7 @@ void NegotiateActiveInterfaces(const CoreDescriptor& descriptor, const std::stri
 			(abi.minor != descriptor.abi.minor &&
 				!(abi.id == native::generated::FesComputerABIID && descriptor.abi.minor < abi.minor))) continue;
 		OfferPC386Capture(descriptor, test_reader, abi);
+		OfferDe25NativeCapture(descriptor, abi);
 		for (const CoreInterface& declared : descriptor.interfaces) {
 			for (const SupportedInterface& supported : abi.interfaces) {
 				if (declared.id == supported.id &&
@@ -250,7 +279,8 @@ public:
 		  log_(log), status_(), faults_(), busy_(false), started_(false),
 		  stopping_(false), next_generation_(0), active_generation_(0),
 		  pending_fault_generation_(0), test_capture_reader_(test_capture_reader), fault_thread_(&Impl::DrainFaults, this),
-		  keyboard_thread_(&Impl::ServiceKeyboard, this)
+		  keyboard_thread_(&Impl::ServiceKeyboard, this),
+		  console_thread_(&Impl::ServiceConsole, this)
 	{
 		instance_ = test_instance ? *test_instance : NewRuntimeInstance();
 		hardware_.SetFaultSink(this);
@@ -274,6 +304,7 @@ public:
 		condition_.notify_all();
 		if (fault_thread_.joinable()) fault_thread_.join();
 		if (keyboard_thread_.joinable()) keyboard_thread_.join();
+		if (console_thread_.joinable()) console_thread_.join();
 	}
 
 	void ReportHardwareFault(HardwareFault fault) override
@@ -1823,10 +1854,7 @@ public:
 			return item.id == native::generated::FesComputerInterfaceVideoSessionDisplayID &&
 				item.major == 1 && item.minor == 0;
 		});
-		const bool has_capture = std::any_of(ifaces.begin(), ifaces.end(), [](const SupportedInterface& item) {
-			return item.id == PC386CaptureID && item.major == 1 && item.minor == 0;
-		});
-		return desc.target.platform == "de25_nano" && has_session && has_capture;
+		return desc.target.platform == "de25_nano" && has_session && HasCaptureInterface(ifaces);
 	}
 
 	void MaybeAutoStartCpuHdmi(std::uint64_t generation, bool caller_holds_busy = false)
@@ -2020,7 +2048,7 @@ public:
 				pending_fault_generation_ = 0;
 			}
 			const HardwareResult res = (request.action == HdmiPrShellAction::switch_persona)
-				? hardware_.SwitchHdmiPrShellPersona(request.persona, request.requires_hps_window, 20000, result, next_gen)
+				? hardware_.SwitchHdmiPrShellPersona(request.persona, request.requires_hps_window, 20000, result, next_gen, request.firmware_path)
 				: hardware_.StopHdmiPrShellToIdle(20000, result);
 			const char* phase = request.action == HdmiPrShellAction::switch_persona ? "switch" : "stop_to_idle";
 			if (res.error.ok()) {
@@ -2660,6 +2688,31 @@ public:
 		}
 	}
 
+	// The running core's console, every 20 ms. A step reads a few shell
+	// registers; it holds the runtime's lock throughout, so it never runs
+	// beside a lifecycle step and a request waits for it rather than finding
+	// the hardware busy. Its lines go to the diagnostic stream after.
+	void ServiceConsole()
+	{
+		std::unique_lock<std::mutex> lock(mutex_);
+		for (;;) {
+			if (condition_.wait_for(lock, std::chrono::milliseconds(20), [this]() { return stopping_; }))
+				return;
+			if (busy_ || !started_ || pending_fault_generation_ != 0 ||
+				status_.state != State::running_development)
+				continue;
+			const std::uint64_t generation = active_generation_;
+			std::vector<ConsoleLine> lines;
+			const Error error = hardware_.ServiceConsole(&lines);
+			lock.unlock();
+			for (const ConsoleLine& line : lines)
+				EmitDiagnostic(kDiagnosticLayerFpga, "core.uart", line.overflow ? "warn" : "info",
+					{DiagnosticString("line", line.text), DiagnosticBool("overflow", line.overflow)});
+			if (!error.ok()) ReportHardwareFault({generation, error});
+			lock.lock();
+		}
+	}
+
 	void DrainFaults()
 	{
 		for (;;) {
@@ -2821,6 +2874,7 @@ public:
 #endif
 	std::thread fault_thread_;
 	std::thread keyboard_thread_;
+	std::thread console_thread_;
 };
 
 Runtime::Runtime(Hardware& hardware, LogSink& log)

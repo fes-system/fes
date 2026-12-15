@@ -57,7 +57,8 @@ RECOVERY_CONTRACT.update(format=24,scope='nano-source-rearm-terminal-cold-recove
 MENU_C=('nano_mac_phy.c','nano_mac_channel.c')
 MENU_H=('nano_mac_menu.inc','nano_mac_phy.h','nano_mac_phy_platform.inc','nano_mac_channel.h','generated/fes_embedded_c64_scope.h')
 C64_H=('nano_mac_c64.inc','nano_mac_c64_source.h')
-FILES=C64_H+MENU_C+MENU_H+('nano_mac_coexist.inc','nano_mac_table_trial.inc','nano_mac_handoff.inc','nano_sdm_input_profile.py','nano_sdm_rearm_profile.py','sdm_input_vendor_service.c','sdm_input_vendor_mailbox.c','sdm_input_mailbox.h',
+PR_H=('nano_pr_shell.inc','nano_pr_smc.inc','generated/fes_de25_pr_control.h')
+FILES=C64_H+MENU_C+MENU_H+PR_H+('nano_mac_coexist.inc','nano_mac_table_trial.inc','nano_mac_handoff.inc','nano_sdm_input_profile.py','nano_sdm_rearm_profile.py','sdm_input_vendor_service.c','sdm_input_vendor_mailbox.c','sdm_input_mailbox.h',
  'nano_sdm_source_platform.inc','nano_sdm_input_finish.inc','input_tables.c','input_tables.h','input_transfer.c','input_transfer.h',
  'input_transfer_service.c','input_transfer_service.h','sdm_input_probe_setup.c','sdm_input_probe_setup.h','command_queue.c','command_queue.h','source_retire.c','source_retire.h','nano_sdm_retire_platform.inc','nano_sdm_control_platform.inc','nano_sdm_control_mailbox.inc','nano_sdm_reader_profile.py','nano_sdm_reader.h','nano_sdm_reader.c','nano_sdm_reader_platform.inc','nano_sdm_release_platform.inc','nano_sdm_rearm_platform.inc','nano_sdm_recovery_platform.inc')
 C_FILES=('input_tables.c','input_transfer.c','input_transfer_service.c','probe_setup.c','command_queue.c','source_retire.c','nano_sdm_reader.c')
@@ -157,15 +158,26 @@ def checked_mac_menu(profile):
  if not isinstance(profile,dict) or 'mac_menu_supplier' not in profile:return False
  if not rearm.same(profile['mac_menu_supplier'],mac_menu_contract(profile)):raise ValueError('incomplete published MENU supplier')
  return True
-def trial_linker(text,coexistence=False):
+def checked_pr_shell(profile):
+ if not isinstance(profile,dict) or 'pr_shell' not in profile:return False
+ v=profile['pr_shell']
+ if type(v) is not bool:raise ValueError('explicit boolean PR shell selection required')
+ if v and (not checked_mac_menu(profile) or profile.get('shared_core_shell') is not True or profile.get('sd_shared') is not True):
+  raise ValueError('PR shell requires MENU MAC supplier, shared core shell, and shared PIO SD')
+ return v
+def trial_linker(text,coexistence=False,pr_shell=False):
  anchor='    /DISCARD/ : {'
- if text.count(anchor)!=1 or '__FES_MAC_TABLE_' in text:raise ValueError('fresh MAC table reservation required')
+ if text.count(anchor)!=1 or '__FES_MAC_TABLE_' in text or '__FES_PR_TABLES_' in text:raise ValueError('fresh MAC table reservation required')
  memory='    SMMU_PROBE (rw!a): ORIGIN = 0x94000000, LENGTH = 0x10000'
  if text.count(memory)!=1:raise ValueError('fixed SDM table reservation required')
- text=text.replace(memory,memory+'\n    MAC_TABLE (rw!a): ORIGIN = 0x94010000, LENGTH = 0x7000')
+ if pr_shell and not coexistence:raise ValueError('PR shell linker layout requires MAC coexistence')
+ extra_mem='\n    PR_TABLES (rw!a): ORIGIN = 0x9401a000, LENGTH = 0x8000' if pr_shell else ''
+ text=text.replace(memory,memory+'\n    MAC_TABLE (rw!a): ORIGIN = 0x94010000, LENGTH = 0x7000'+extra_mem)
  if coexistence:
   text=text.replace(memory,memory+'\n    MAC_QUEUES (rw!a): ORIGIN = 0x94018000, LENGTH = 0x2000')
   text=text.replace(anchor,"    .fes_mac_queues 0x94018000 (NOLOAD) : { __FES_MAC_QUEUES_START__ = .; . += 0x2000; __FES_MAC_QUEUES_END__ = .; } >MAC_QUEUES :NONE\n"+anchor)
+ if pr_shell:
+  text=text.replace(anchor,"    .fes_pr_tables 0x9401a000 (NOLOAD) : { __FES_PR_TABLES_START__ = .; . += 0x8000; __FES_PR_TABLES_END__ = .; } >PR_TABLES :NONE\n"+anchor)
  return text.replace(anchor,'''    .fes_mac_table 0x94010000 (NOLOAD) : {
         __FES_MAC_TABLE_START__ = .; . += 0x7000; __FES_MAC_TABLE_END__ = .;
     } >MAC_TABLE :NONE
@@ -173,16 +185,17 @@ def trial_linker(text,coexistence=False):
     ASSERT(__FES_MAC_TABLE_END__ <= 0x94200000, "MAC tables leave the verified EL3 mapping")
 '''+anchor)
 def installed_headers(profile):
- return H_FILES+(('nano_mac_handoff.inc',) if checked_mac_handoff(profile) else ())+(('nano_mac_table_trial.inc',) if checked_mac_table_trial(profile) else ())+(('nano_mac_coexist.inc',) if checked_mac_coexistence(profile) else ())+(MENU_H if checked_mac_menu(profile) else ())+(C64_H if checked_mac_c64_scope(profile) else ())
+ return H_FILES+(('nano_mac_handoff.inc',) if checked_mac_handoff(profile) else ())+(('nano_mac_table_trial.inc',) if checked_mac_table_trial(profile) else ())+(('nano_mac_coexist.inc',) if checked_mac_coexistence(profile) else ())+(MENU_H if checked_mac_menu(profile) else ())+(C64_H if checked_mac_c64_scope(profile) else ())+(PR_H if checked_pr_shell(profile) else ())
 def installed_names(profile):
  return NAMES+tuple('plat/intel/soc/common/'+name for name in (MENU_C if checked_mac_menu(profile) else ()))+tuple('plat/intel/soc/common/include/'+name for name in installed_headers(profile)[len(H_FILES):])
 def verify_handoff_header(source,profile):
  content=(Path(source)/HEADER).read_text().splitlines()
- for name,active in [('FES_NANO_MAC_HANDOFF',checked_mac_handoff(profile)),('FES_NANO_MAC_TABLE_TRIAL',checked_mac_table_trial(profile)),('FES_NANO_MAC_COEXISTENCE_TRIAL',checked_mac_coexistence(profile)),('FES_NANO_MAC_MENU_SUPPLIER',checked_mac_menu(profile)),('FES_NANO_MAC_C64_SCOPE_SUPPLIER',checked_mac_c64_scope(profile))]:
+ for name,active in [('FES_NANO_MAC_HANDOFF',checked_mac_handoff(profile)),('FES_NANO_MAC_TABLE_TRIAL',checked_mac_table_trial(profile)),('FES_NANO_MAC_COEXISTENCE_TRIAL',checked_mac_coexistence(profile)),('FES_NANO_MAC_MENU_SUPPLIER',checked_mac_menu(profile)),('FES_NANO_MAC_C64_SCOPE_SUPPLIER',checked_mac_c64_scope(profile)),('FES_NANO_PR_SHELL',checked_pr_shell(profile))]:
   if [line for line in content if name in line]!=(['#define '+name+' 1'] if active else []):
    raise ValueError('unexpected MAC handoff build selection')
 def header(profile):
  handoff='#define FES_NANO_MAC_HANDOFF 1\n' if checked_mac_handoff(profile) else ''
+ if checked_pr_shell(profile):handoff+='#define FES_NANO_PR_SHELL 1\n'
  if checked_mac_c64_scope(profile):
   if not checked_mac_menu(profile):raise ValueError('C64 scope lacks confirmed MENU supplier selection')
   handoff+='#define FES_NANO_MAC_C64_SCOPE_SUPPLIER 1\n'
@@ -214,12 +227,44 @@ def install(source,profile,start,mmu,ram,mailbox):
  if header(profile) not in (source/HEADER).read_text() or '#define FES_NANO_SDM_FAULT64 0\n' not in (source/HEADER).read_text() or '#define FES_NANO_SDM_ARM_PROBE 0\n' not in (source/HEADER).read_text():
   raise ValueError('exclusive SDM input selection required')
  for directory,names in ((common,selected_c),(include,installed_headers(profile))):
-  for n in names:(directory/n).write_bytes((HERE/({'probe_setup.c':'sdm_input_probe_setup.c','probe_setup.h':'sdm_input_probe_setup.h'}.get(n,n))).read_bytes())
+  for n in names:(directory/n).parent.mkdir(parents=True,exist_ok=True);(directory/n).write_bytes((HERE/({'probe_setup.c':'sdm_input_probe_setup.c','probe_setup.h':'sdm_input_probe_setup.h'}.get(n,n))).read_bytes())
  for p,n in ((SERVICE,'sdm_input_vendor_service.c'),(MAILBOX,'sdm_input_vendor_mailbox.c'),(MAILBOX_HEADER,'sdm_input_mailbox.h')):(source/p).write_bytes((HERE/({'probe_setup.c':'sdm_input_probe_setup.c','probe_setup.h':'sdm_input_probe_setup.h'}.get(n,n))).read_bytes())
+ if checked_pr_shell(profile):
+  svc_anchor='/* Inserted after the pinned configuration engine; reuse its state/buffers. */'
+  decl_anchor='    int status = INTEL_SIP_SMC_STATUS_REJECTED;\n'
+  cfg_anchor=('    unsigned is_config_call=(fid==INTEL_SIP_SMC_FPGA_CONFIG_START ||\n'
+              '        fid==INTEL_SIP_SMC_FPGA_CONFIG_WRITE ||\n'
+              '        fid==INTEL_SIP_SMC_FPGA_CONFIG_COMPLETED_WRITE ||\n'
+              '        fid==INTEL_SIP_SMC_FPGA_CONFIG_ISDONE ||\n')
+  fin_anchor=('    if((fid==INTEL_SIP_SMC_FPGA_CONFIG_START || fid==INTEL_SIP_SMC_FPGA_CONFIG_WRITE ||\n'
+              '        fid==INTEL_SIP_SMC_FPGA_CONFIG_COMPLETED_WRITE || fid==INTEL_SIP_SMC_FPGA_CONFIG_ISDONE) &&\n'
+              '       r[0]!=INTEL_SIP_SMC_STATUS_OK && r[0]!=INTEL_SIP_SMC_STATUS_BUSY)\n'
+              '        fes_nano_sdm_source_finish((uint32_t)r[0],(uint32_t)r[1]);\n')
+  svc_text=(source/SERVICE).read_text()
+  if svc_text.count(svc_anchor)!=1 or svc_text.count(decl_anchor)!=1 or svc_text.count(cfg_anchor)!=1 or svc_text.count(fin_anchor)!=1:
+   raise ValueError('unexpected SDM input vendor service anchor for PR shell')
+  svc_text=svc_text.replace(svc_anchor,'#include "nano_pr_smc.inc"\n'+svc_anchor)
+  svc_text=svc_text.replace(decl_anchor,decl_anchor+'    unsigned is_pr_smc=0;\n')
+  svc_text=svc_text.replace(cfg_anchor,
+   '    is_pr_smc=fes_nano_pr_active() &&\n'
+   '        (fid==INTEL_SIP_SMC_FPGA_CONFIG_START ||\n'
+   '         fid==INTEL_SIP_SMC_FPGA_CONFIG_WRITE ||\n'
+   '         fid==INTEL_SIP_SMC_FPGA_CONFIG_COMPLETED_WRITE ||\n'
+   '         fid==INTEL_SIP_SMC_FPGA_CONFIG_ISDONE);\n'
+   '    unsigned is_config_call=((!is_pr_smc && (fid==INTEL_SIP_SMC_FPGA_CONFIG_START ||\n'
+   '        fid==INTEL_SIP_SMC_FPGA_CONFIG_WRITE ||\n'
+   '        fid==INTEL_SIP_SMC_FPGA_CONFIG_COMPLETED_WRITE ||\n'
+   '        fid==INTEL_SIP_SMC_FPGA_CONFIG_ISDONE)) ||\n')
+  svc_text=svc_text.replace(fin_anchor,
+   '    if(!is_pr_smc && (fid==INTEL_SIP_SMC_FPGA_CONFIG_START || fid==INTEL_SIP_SMC_FPGA_CONFIG_WRITE ||\n'
+   '        fid==INTEL_SIP_SMC_FPGA_CONFIG_COMPLETED_WRITE || fid==INTEL_SIP_SMC_FPGA_CONFIG_ISDONE) &&\n'
+   '       r[0]!=INTEL_SIP_SMC_STATUS_OK && r[0]!=INTEL_SIP_SMC_STATUS_BUSY)\n'
+   '        fes_nano_sdm_source_finish((uint32_t)r[0],(uint32_t)r[1]);\n')
+  (source/SERVICE).write_text(svc_text)
  (source/PLATFORM).write_text((source/PLATFORM).read_text()+'\n#if defined(FES_NANO_SDM_SOURCE_LEASE) && FES_NANO_SDM_SOURCE_LEASE\n#include "nano_sdm_source_platform.inc"\n#endif\n')
  layout=arena.memory_source((source/LD).read_text())
- (source/LD).write_text(trial_linker(layout,checked_mac_coexistence(profile)) if checked_mac_table_trial(profile) else layout)
- (source/MK).write_text((source/MK).read_text()+'\nBL31_SOURCES += '+' '.join('plat/intel/soc/common/'+n for n in selected_c)+'\n')
+ (source/LD).write_text(trial_linker(layout,checked_mac_coexistence(profile),pr_shell=checked_pr_shell(profile)) if checked_mac_table_trial(profile) else layout)
+ (source/MK).write_text((source/MK).read_text()+'\nBL31_SOURCES += '+' '.join('plat/intel/soc/common/'+n for n in selected_c)+'\n'+('TF_CFLAGS += -DFES_NANO_PR_SHELL=1\n' if checked_pr_shell(profile) else ''))
  if checked_mac_c64_scope(profile):
   with (source/MK).open('a') as opts:
    opts.write('$(BUILD_PLAT)/bl31/nano_boot.o: override CFLAGS += -DFES_NANO_MAC_C64_SCOPE_SUPPLIER=1\n')
@@ -344,4 +389,11 @@ def verify_image(image,profile):
       hooks={name:strong_function(image,name) for name in hooks})
  elif _symbol(image,'fes_nano_c64_mac_scope',0x12,optional=True):
   raise ValueError('unselected C64 MAC scope in firmware')
+ if checked_pr_shell(profile):
+  for name,address in [('__FES_PR_TABLES_START__',0x9401a000),('__FES_PR_TABLES_END__',0x94022000)]:
+   if symbols.get(name,(0,))[0]!=address:raise ValueError('unbound PR shell tables reservation')
+  for hook in ('fes_nano_pr_prepare','fes_nano_pr_active','fes_nano_pr_start_begin','fes_nano_pr_accept_write','fes_nano_pr_finish'):
+   strong_function(image,hook)
+ elif _symbol(image,'fes_nano_pr_prepare',0x12,optional=True):
+  raise ValueError('unselected PR shell hooks in firmware')
  return dict(**handoff,contract=checked(profile),symbols=fixed,private_final_scope=private_scope,private_retire_scope=retire_scope,private_retire_tables=retire_tables,build_tag=profile['chain_sha256'][:16],image_sha256=hashlib.sha256(image).hexdigest(),hardware_accepted=False,physical_programming_admission=False)

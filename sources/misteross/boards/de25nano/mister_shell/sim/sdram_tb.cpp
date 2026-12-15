@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// fes.mister-shell 1.1 SDRAM bench: the shell with sim/sdram_probe as its
+// fes.mister-shell 1.2 SDRAM bench: the shell with sim/sdram_probe as its
 // core, and a model of the board's first SDRAM chip on the DRAM pins. The
 // host releases RUN; the probe writes words across banks, rows and columns,
-// rewrites one with its upper byte masked, and reads them back.
+// rewrites one with its upper byte masked, and reads them back, then prints
+// its result on UART_TXD, which the host reads from the UART register.
 //
 // The model checks what the shell is responsible for: the pins carry the
 // core's commands, addresses and masks, DQ passes both ways through the one
@@ -22,6 +23,7 @@
 
 namespace {
 constexpr uint32_t kControl = 0x08;
+constexpr uint32_t kUart = 0x28;
 constexpr unsigned kCasLatency = 2;
 
 void check(bool ok, const std::string& message)
@@ -150,6 +152,18 @@ struct Bench {
 		while (sys_edges == start) step();
 	}
 
+	uint32_t read(uint32_t address)
+	{
+		t.computer_address = address;
+		t.computer_read = 1;
+		sys_cycle();
+		t.computer_read = 0;
+		check(t.computer_readdatavalid, "read did not complete in one clock");
+		const uint32_t value = t.computer_readdata;
+		sys_cycle();
+		return value;
+	}
+
 	void write(uint32_t address, uint32_t data)
 	{
 		t.computer_address = address;
@@ -177,7 +191,18 @@ int main(int argc, char** argv)
 	      std::to_string(root.fes_de25_mister_shell__DOT__emu__DOT__probe__DOT__failed_index));
 	check(b.chip.writes == 17 && b.chip.reads == 16, "unexpected SDRAM traffic: " + std::to_string(b.chip.writes) +
 	      " writes, " + std::to_string(b.chip.reads) + " reads");
+	// The probe prints its result on UART_TXD; the host reads it from the
+	// UART register a byte at a time (1.2).
+	std::string text;
+	for (int i = 0; i < 4000000 && text.find('\n') == std::string::npos; ++i) {
+		if (i % 1000) { b.sys_cycle(); continue; }
+		const uint32_t word = b.read(kUart);
+		check(!(word & 0x40000000u), "the shell's UART FIFO overflowed");
+		if (word & 0x80000000u) text.push_back(char(word & 0xffu));
+	}
+	check(text == "SDRAM probe: match\n", "the probe printed \"" + text + "\"");
+	check(!(b.read(kUart) & 0x80000000u), "the UART FIFO held more than the probe sent");
 	std::cout << "MiSTer shell SDRAM bench: PASS (" << b.chip.commands << " commands, " << b.chip.writes
-	          << " writes, " << b.chip.reads << " reads, masked byte kept)\n";
+	          << " writes, " << b.chip.reads << " reads, masked byte kept, the result read from UART_TXD)\n";
 	return 0;
 }

@@ -49,6 +49,23 @@ class De25CoreRestoreTests(unittest.TestCase):
             policy_smoke.unlink()
             self.assertEqual(selected_smoke().resolve(), old_smoke.resolve())
 
+    def test_result_binding_gives_pass_smokes_a_verdict(self) -> None:
+        source = DRIVER.read_text()
+        start = source.index("import json\nimport os\nfrom pathlib import Path\nimport re\n")
+        binder = source[start:source.index("\nPY\n", start)]
+        package_id = "a" * 64
+        cases = (({"pass": True, "head": "h"}, "PASS"), ({"pass": False}, "FAIL"),
+                 ({"verdict": "FAIL", "pass": True}, "FAIL"), ({"verdict": "PASS"}, "PASS"))
+        for raw, verdict in cases:
+            with self.subTest(raw=raw), tempfile.TemporaryDirectory(prefix="fes-de25-bind-") as temporary:
+                result = Path(temporary) / "result.json"
+                result.write_text(json.dumps(raw))
+                subprocess.run(["python3", "-c", binder], check=True, env={
+                    **os.environ, "C_RESULT": str(result), "C_CORE_ID": "fes.pc386", "C_PACKAGE_ID": package_id})
+                bound = json.loads(result.read_text())
+                self.assertEqual((bound["verdict"], bound["core_id"], bound["package_id"]),
+                                 (verdict, "fes.pc386", package_id))
+
     def test_exact_head_runner_rejects_measurement_before_preflight(self) -> None:
         for flag in ("FES_DE25_QUAKE_PAIR", "FES_DE25_QUAKE_CONSOLE_TIMING"):
             with self.subTest(flag=flag), tempfile.TemporaryDirectory() as temporary:

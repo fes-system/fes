@@ -5,12 +5,17 @@
 # legacy slots/), and the DE25 Terasic resource zip named by vendor.lock.toml.
 # Then builds pinned Verilator 5.054 once on fes-gcp-burst.
 #
-#   sync-from-powerboat.sh [--prune] [--dry-run] [--vendor-archive PATH] [HOST]
+#   sync-from-powerboat.sh [--prune] [--prune-min-age DAYS] [--dry-run] [--vendor-archive PATH] [HOST]
 #
-# --prune removes unpinned tools/<tool>/<key> directories on the VM. It is
-# off by default and never deletes a pinned key or slots/. A failed or
-# incomplete ready.json snapshot aborts the prune and deletes nothing.
-# --dry-run only prints remote writes (rm, mkdir, rsync, chmod).
+# --prune is prune-only. It does not sync Quartus, the toolchain cache, or
+# the vendor archive, and it does not create or remove /tmp/fes-keepawake.
+# It removes unpinned tools/<tool>/<key> directories on the VM that are older
+# than --prune-min-age days (default 14, or FES_BURST_PRUNE_MIN_AGE_DAYS) and
+# that no process has open. It never deletes a pinned key or slots/. A failed
+# or incomplete ready.json snapshot aborts the prune and deletes nothing.
+# --dry-run only prints what would be removed. With --prune it does not print
+# or perform a sync. Without --prune, --dry-run prints the sync's remote
+# writes (rm, mkdir, rsync, chmod) and does not change the VM.
 # FES_DE25_VENDOR_ARCHIVE overrides the source zip; --vendor-archive wins.
 set -euo pipefail
 
@@ -18,16 +23,26 @@ HOST="fes-gcp-burst"
 PRUNE=0
 DRY_RUN=0
 POSITIONALS=0
+PRUNE_MIN_AGE="${FES_BURST_PRUNE_MIN_AGE_DAYS:-14}"
 VENDOR_SRC="${FES_DE25_VENDOR_ARCHIVE:-}"
 DEFAULT_VENDOR_DIR="/home/deano/hil-assets/de25-kit-software-base/build-20261121/cache"
 
 usage() {
-  echo "usage: sync-from-powerboat.sh [--prune] [--dry-run] [--vendor-archive PATH] [HOST]" >&2
+  echo "usage: sync-from-powerboat.sh [--prune] [--prune-min-age DAYS] [--dry-run] [--vendor-archive PATH] [HOST]" >&2
 }
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --prune) PRUNE=1; shift ;;
+    --prune-min-age)
+      shift
+      if [ $# -eq 0 ]; then
+        echo "sync-from-powerboat: --prune-min-age needs a number of days" >&2
+        exit 2
+      fi
+      PRUNE_MIN_AGE=$1
+      shift
+      ;;
     --dry-run) DRY_RUN=1; shift ;;
     --vendor-archive)
       shift
@@ -87,6 +102,93 @@ run_rsync() {
   rsync "$@"
 }
 
+prune_unpinned_cache() {
+  if ! python3 - "$PRUNE_MIN_AGE" <<'PY'
+import sys
+text = sys.argv[1]
+try:
+    value = float(text)
+except ValueError:
+    sys.exit(1)
+if value < 0 or value != value or value == float("inf"):
+    sys.exit(1)
+PY
+  then
+    echo "sync-from-powerboat: --prune-min-age must be a non-negative number of days, not ${PRUNE_MIN_AGE}" >&2
+    exit 2
+  fi
+  echo "==> Prune-only (min age ${PRUNE_MIN_AGE} days): not syncing and not touching /tmp/fes-keepawake"
+  echo "==> Checking SSH connectivity to $HOST..."
+  ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" true
+
+  local probe="$REPO_ROOT/scripts/gcp-burst/cache_prune_probe.py"
+  RECORDS="$(mktemp)"
+  ELIGIBLE="$(mktemp)"
+  REMOTE_DIRS="$(mktemp)"
+  REMOTE_READY="$(mktemp -d)"
+  REMOTE_READY_FILES="$(mktemp)"
+  REMOTE_READY_EXPECTED="$(mktemp)"
+  REMOTE_READY_ACTUAL="$(mktemp)"
+
+  echo "==> Probing unpinned toolchain installs on $HOST..."
+  if ! ssh -o BatchMode=yes "$HOST" "python3 - probe" <"$probe" >"$RECORDS"; then
+    echo "sync-from-powerboat: remote cache probe failed; refusing to prune" >&2
+    exit 1
+  fi
+  cut -f1 "$RECORDS" >"$REMOTE_DIRS"
+
+  if [ -s "$REMOTE_DIRS" ]; then
+    # Keep the remote listing outside a conditional: with set -e, a failed
+    # SSH/find must stop pruning instead of looking like an empty snapshot.
+    ssh -o BatchMode=yes "$HOST" 'cd "$HOME/fes-toolchain-cache" && find tools -mindepth 3 -maxdepth 3 -type f -name ready.json -print0' >"$REMOTE_READY_FILES"
+    if [ -s "$REMOTE_READY_FILES" ]; then
+      ssh -o BatchMode=yes "$HOST" 'cd "$HOME/fes-toolchain-cache" && tar --null -czf - -T -' \
+        <"$REMOTE_READY_FILES" | tar -C "$REMOTE_READY" -xzf -
+      sort -z "$REMOTE_READY_FILES" >"$REMOTE_READY_EXPECTED"
+      if [ -d "$REMOTE_READY/tools" ]; then
+        (cd "$REMOTE_READY" && find tools -mindepth 3 -maxdepth 3 -type f -name ready.json -print0) \
+          | sort -z >"$REMOTE_READY_ACTUAL"
+      else
+        : >"$REMOTE_READY_ACTUAL"
+      fi
+      if ! cmp -s "$REMOTE_READY_EXPECTED" "$REMOTE_READY_ACTUAL"; then
+        echo "sync-from-powerboat: incomplete remote ready.json snapshot; refusing to prune" >&2
+        exit 1
+      fi
+    fi
+  fi
+  python3 "$REPO_ROOT/scripts/gcp-burst/pinned_cache_paths.py" \
+    --repo "$REPO_ROOT" --cache "$REMOTE_READY" --unpinned --dirs-from "$REMOTE_DIRS" >"$UNPINNED"
+  # A path that is also pinned must never be deleted.
+  if [ -s "$UNPINNED" ] && comm -12 <(sort "$PINNED") <(sort "$UNPINNED") | grep -q .; then
+    echo "sync-from-powerboat: refusing to prune a path that is also pinned" >&2
+    exit 1
+  fi
+  local now
+  now="$(date +%s)"
+  python3 "$probe" select --min-age-days "$PRUNE_MIN_AGE" --now "$now" \
+    --records "$RECORDS" --candidates "$UNPINNED" >"$ELIGIBLE"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    if [ -s "$ELIGIBLE" ]; then
+      while IFS= read -r rel; do
+        echo "would remove: $rel"
+      done <"$ELIGIBLE"
+    else
+      echo "dry-run: no unpinned toolchain directories to remove"
+    fi
+    return 0
+  fi
+  if [ ! -s "$ELIGIBLE" ]; then
+    echo "sync-from-powerboat: no unpinned toolchain directories to remove"
+    return 0
+  fi
+  local encoded
+  encoded="$(base64 -w0 "$ELIGIBLE")"
+  ssh -o BatchMode=yes "$HOST" \
+    "FES_PRUNE_PATHS=${encoded} python3 - delete $(printf '%q' "$PRUNE_MIN_AGE") $(printf '%q' "$now")" \
+    <"$probe"
+}
+
 echo "==> Reading pinned toolchain installs and the DE25 vendor lock..."
 PINNED="$(mktemp)"
 UNPINNED="$(mktemp)"
@@ -95,9 +197,11 @@ REMOTE_READY=""
 REMOTE_READY_FILES=""
 REMOTE_READY_EXPECTED=""
 REMOTE_READY_ACTUAL=""
+RECORDS=""
+ELIGIBLE=""
 cleanup_local() {
   for path in "$PINNED" "$UNPINNED" "$REMOTE_DIRS" "$REMOTE_READY_FILES" \
-      "$REMOTE_READY_EXPECTED" "$REMOTE_READY_ACTUAL"; do
+      "$REMOTE_READY_EXPECTED" "$REMOTE_READY_ACTUAL" "$RECORDS" "$ELIGIBLE"; do
     if [ -n "$path" ]; then
       rm -f "$path"
     fi
@@ -112,6 +216,12 @@ if ! python3 "$REPO_ROOT/scripts/gcp-burst/pinned_cache_paths.py" \
     --repo "$REPO_ROOT" --cache "$CACHE" >"$PINNED"; then
   echo "sync-from-powerboat: no toolchain pins; refusing to copy or prune" >&2
   exit 1
+fi
+
+# Prune-only: no Quartus rsync, no cache sync, no keepawake stamp.
+if [ "$PRUNE" -eq 1 ]; then
+  prune_unpinned_cache
+  exit $?
 fi
 
 VENDOR_PIN="$(PYTHONPATH="$REPO_ROOT/sources/misteross${PYTHONPATH:+:$PYTHONPATH}" python3 - <<'PY'
@@ -178,113 +288,15 @@ else
   echo "dry-run: would chmod 444 $VENDOR_DEST and check sha256 $VENDOR_SHA"
 fi
 
-if [ "$PRUNE" -eq 1 ]; then
-  echo "==> Classifying unpinned toolchain installs on $HOST..."
-  REMOTE_DIRS="$(mktemp)"
-  REMOTE_READY="$(mktemp -d)"
-  REMOTE_READY_FILES="$(mktemp)"
-  REMOTE_READY_EXPECTED="$(mktemp)"
-  REMOTE_READY_ACTUAL="$(mktemp)"
-  ssh -o BatchMode=yes "$HOST" 'python3 -' <<'PY' >"$REMOTE_DIRS"
-import os, re
-root = os.path.expanduser("~/fes-toolchain-cache/tools")
-key = re.compile(r"[0-9a-f]{64}")
-tools = {"yosys", "mistral", "nextpnr", "verilator", "openfpgaloader"}
-if os.path.isdir(root) and not os.path.islink(root):
-    for tool in sorted(os.listdir(root)):
-        parent = os.path.join(root, tool)
-        if tool not in tools or os.path.islink(parent) or not os.path.isdir(parent):
-            continue
-        for name in sorted(os.listdir(parent)):
-            path = os.path.join(parent, name)
-            if os.path.islink(path) or not os.path.isdir(path) or key.fullmatch(name) is None:
-                continue
-            print(f"tools/{tool}/{name}")
-PY
-  if [ -s "$REMOTE_DIRS" ]; then
-    # Keep the remote listing outside a conditional: with set -e, a failed
-    # SSH/find must stop pruning instead of looking like an empty snapshot.
-    ssh -o BatchMode=yes "$HOST" 'cd "$HOME/fes-toolchain-cache" && find tools -mindepth 3 -maxdepth 3 -type f -name ready.json -print0' >"$REMOTE_READY_FILES"
-    if [ -s "$REMOTE_READY_FILES" ]; then
-      ssh -o BatchMode=yes "$HOST" 'cd "$HOME/fes-toolchain-cache" && tar --null -czf - -T -' \
-        <"$REMOTE_READY_FILES" | tar -C "$REMOTE_READY" -xzf -
-      sort -z "$REMOTE_READY_FILES" >"$REMOTE_READY_EXPECTED"
-      if [ -d "$REMOTE_READY/tools" ]; then
-        (cd "$REMOTE_READY" && find tools -mindepth 3 -maxdepth 3 -type f -name ready.json -print0) \
-          | sort -z >"$REMOTE_READY_ACTUAL"
-      else
-        : >"$REMOTE_READY_ACTUAL"
-      fi
-      if ! cmp -s "$REMOTE_READY_EXPECTED" "$REMOTE_READY_ACTUAL"; then
-        echo "sync-from-powerboat: incomplete remote ready.json snapshot; refusing to prune" >&2
-        exit 1
-      fi
-    fi
-  fi
-  python3 "$REPO_ROOT/scripts/gcp-burst/pinned_cache_paths.py" \
-    --repo "$REPO_ROOT" --cache "$REMOTE_READY" --unpinned --dirs-from "$REMOTE_DIRS" >"$UNPINNED"
-  # A path that is also pinned must never be deleted.
-  if [ -s "$UNPINNED" ] && comm -12 <(sort "$PINNED") <(sort "$UNPINNED") | grep -q .; then
-    echo "sync-from-powerboat: refusing to prune a path that is also pinned" >&2
-    rm -rf "$REMOTE_READY"
-    rm -f "$REMOTE_DIRS"
-    exit 1
-  fi
-  if [ "$DRY_RUN" -eq 1 ]; then
-    if [ -s "$UNPINNED" ]; then
-      while IFS= read -r rel; do
-        echo "would remove: $rel"
-      done <"$UNPINNED"
-    else
-      echo "dry-run: no unpinned toolchain directories to remove"
-    fi
-  elif [ -s "$UNPINNED" ]; then
-    {
-      cat <<'PY'
-import os, re, shutil, sys
-root = os.path.expanduser("~/fes-toolchain-cache")
-pattern = re.compile(r"tools/(?:yosys|mistral|nextpnr|verilator|openfpgaloader)/[0-9a-f]{64}")
-paths = """
-PY
-      cat "$UNPINNED"
-      cat <<'PY'
-"""
-def writable(path):
-    for current, directories, _files in os.walk(path, followlinks=False):
-        os.chmod(current, 0o700)
-        for name in directories:
-            child = os.path.join(current, name)
-            if not os.path.islink(child):
-                os.chmod(child, 0o700)
-for rel in paths.splitlines():
-    rel = rel.strip()
-    if not rel:
-        continue
-    if pattern.fullmatch(rel) is None or rel.startswith("/") or ".." in rel.split("/"):
-        sys.exit("refusing unexpected prune path: " + rel)
-    path = os.path.join(root, rel)
-    if os.path.islink(path):
-        sys.exit("refusing to prune a symlink: " + rel)
-    if not os.path.isdir(path):
-        continue
-    real_root = os.path.realpath(root)
-    real_path = os.path.realpath(path)
-    if os.path.commonpath((real_root, real_path)) != real_root:
-        sys.exit("refusing path outside the toolchain cache: " + rel)
-    writable(path)
-    shutil.rmtree(path)
-    print("removed: " + rel)
-PY
-    } | ssh -o BatchMode=yes "$HOST" python3 -
-  fi
-  rm -rf "$REMOTE_READY"
-  rm -f "$REMOTE_DIRS"
-fi
-
 if [ "$DRY_RUN" -eq 1 ]; then
+  echo "dry-run: would install fes-quartus-prune.timer on $HOST"
   echo "dry-run: skipped Quartus digest check and Verilator build"
   echo "Dry run complete."
   exit 0
+fi
+
+if ! bash "$REPO_ROOT/scripts/gcp-burst/install-quartus-prune-timer.sh" "$HOST"; then
+  echo "sync-from-powerboat: prune timer was not installed; toolchain sync continues" >&2
 fi
 
 echo "==> Verifying locked tool SHA-256 digests on $HOST..."

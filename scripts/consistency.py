@@ -9,6 +9,8 @@ GENERATED = (
     ('emit-verilog', 'packages/fabric/fes_fabric_de25_pr_control.yaml', 'misteross', 'boards/de25nano/link-proof/generated/fes_de25_pr_control.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_pr_control.yaml', 'misteross', 'boards/de25nano/link-proof/generated/fes_de25_pr_control.hpp'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_pr_control.yaml', 'libmister-runtime', 'src/native/generated/fes_de25_pr_control.hpp'),
+    ('emit-c', 'packages/fabric/fes_fabric_de25_pr_control.yaml', 'FES', 'platform/embedded/firmware/generated/fes_de25_pr_control.h'),
+    ('emit-go', 'packages/fabric/fes_fabric_de25_pr_control.yaml', 'FES', 'platform/embedded/tamago/computer/generated/fes_de25_pr_control.go'),
     ('emit-verilog', 'packages/fabric/fes_fabric_de25_ramtest.yaml', 'misteross', 'boards/de25nano/ramtest/generated/fes_de25_ramtest.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_ramtest.yaml', 'misteross', 'boards/de25nano/ramtest/generated/fes_de25_ramtest.hpp'),
     ('emit-verilog', 'packages/fabric/fes_fabric_de25_computer.yaml', 'misteross', 'boards/de25nano/zx81-hps/generated/fes_de25_computer.vh'),

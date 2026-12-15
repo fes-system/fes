@@ -493,7 +493,7 @@ public:
 	}
 	HardwareResult SwitchHdmiPrShellPersona(const std::string& persona_or_core_id,
 		bool requires_hps_window, std::uint64_t timeout_ms, HdmiPrShellStatus* output,
-		std::uint64_t generation = 0) override
+		std::uint64_t generation = 0, const std::string& firmware_path = "") override
 	{
 		std::lock_guard<std::mutex> lock(shell_mutex_);
 		if (!de25_fpga_ || !de25_shell_session_) {
@@ -514,9 +514,19 @@ public:
 			PopulateShellStatusLocked(output);
 			return {{ErrorCode::invalid_request, "idle persona cannot claim an HPS DDR window", "admission"}, false, ""};
 		}
+		if (candidate->id == "idle" && !firmware_path.empty()) {
+			PopulateShellStatusLocked(output);
+			return {{ErrorCode::invalid_request, "idle persona cannot accept firmware_path", "admission"}, false, ""};
+		}
 		if (requires_hps_window && !de25_window_) {
 			PopulateShellStatusLocked(output);
 			return {{ErrorCode::unsupported_interface, "HPS DDR window is unavailable", "admission"}, false, ""};
+		}
+		const Error fw_precheck = PrevalidateDe25PrPersonaFirmware(
+			*candidate, firmware_path, clock_, clock_.NowMs() + timeouts_.core_io_ms);
+		if (!fw_precheck.ok()) {
+			PopulateShellStatusLocked(output);
+			return {fw_precheck, false, ""};
 		}
 		const bool had_driver = shell_has_active_descriptor_;
 		const Error detached = hardware_->DetachPersistentShellDriver(clock_.NowMs() + timeouts_.core_io_ms);
@@ -535,7 +545,7 @@ public:
 		CoreDescriptor active_desc;
 		const Error error = de25_shell_session_->SwitchPersona(
 			persona_or_core_id, requires_hps_window, clock_.NowMs() + budget,
-			&caps, &active_desc);
+			&caps, &active_desc, nullptr, firmware_path);
 		const auto st = de25_shell_session_->Status();
 		if (!error.ok()) {
 			if (!st.poisoned && had_driver) {

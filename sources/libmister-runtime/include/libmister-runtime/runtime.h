@@ -241,6 +241,13 @@ struct Capabilities {
 // row 8 the eight modifier usages 0xe0..0xe7 in bits 0..7.
 using KeyboardHidRows = std::array<std::uint16_t, 9>;
 
+// One line a running core wrote to its console. overflow says the source
+// dropped bytes before the line ended, so it is cut short.
+struct ConsoleLine {
+	std::string text;
+	bool overflow = false;
+};
+
 struct ObservedIdentity {
 	VersionedContract abi;
 	std::string build_id;
@@ -577,6 +584,7 @@ struct InputRecipe {
 	std::uint16_t up = 0, down = 0, left = 0, right = 0;
 	std::uint16_t a = 0, b = 0, c = 0, start = 0;
 	std::uint16_t x = 0, y = 0, l = 0, r = 0, select = 0;
+	bool analog_stick = false;
 };
 
 struct HardwareResult {
@@ -638,6 +646,7 @@ struct HdmiPrShellRequest {
 	std::string bundle_path;
 	std::string package_id;
 	std::string persona;
+	std::string firmware_path;
 	bool requires_hps_window = false;
 };
 
@@ -870,6 +879,12 @@ public:
 	virtual bool KeyboardPending() { return false; }
 	// One such step. A failure is an input fault, as SetKeyboardHid's is.
 	virtual Error ServiceKeyboard() { return {}; }
+	// One step of the running core's console (a MiSTer core's UART_TXD
+	// behind fes.mister-shell 1.2): the lines it has finished since the last
+	// step. The runtime takes one every 20 ms while a core runs and nothing
+	// else holds the hardware, and emits each line as an fpga core.uart
+	// diagnostic event. A failure is reported as a hardware fault.
+	virtual Error ServiceConsole(std::vector<ConsoleLine>*) { return {}; }
 	virtual Error InsertComputerMedia(std::uint8_t, const std::string&, std::uint32_t)
 	{
 		return {ErrorCode::unsupported_interface, "computer media units are unavailable", "request"};
@@ -908,12 +923,13 @@ public:
 	}
 	virtual HardwareResult SwitchHdmiPrShellPersona(const std::string& persona_or_core_id,
 		bool requires_hps_window, std::uint64_t timeout_ms, HdmiPrShellStatus* output,
-		std::uint64_t generation = 0)
+		std::uint64_t generation = 0, const std::string& firmware_path = "")
 	{
 		(void)persona_or_core_id;
 		(void)requires_hps_window;
 		(void)timeout_ms;
 		(void)generation;
+		(void)firmware_path;
 		if (output) *output = {};
 		return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell is unavailable", "admission"}, false, ""};
 	}

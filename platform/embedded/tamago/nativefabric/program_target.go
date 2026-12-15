@@ -45,6 +45,8 @@ type TargetServiceOptions struct {
 	Clock              *rtc.Clock
 	SNTP               *network.SNTPSyncer
 	GIC                *gic.Controller
+	HdmiPrShell        agentapi.HdmiPrShellController
+	HdmiPrShellStore   agentapi.HdmiPrShellStore
 }
 
 // NewTargetService publishes the running native launcher on its controlled
@@ -74,6 +76,8 @@ func (s *ProgramService) NewTargetServiceWithOptions(endpoint agentapi.Endpoint,
 		ConsoleLog:      opts.ConsoleLog,
 		Capabilities:    target,
 		Development:     controllableProgramTarget{programTarget: target},
+		HdmiPrShell:     opts.HdmiPrShell,
+		HdmiPrShellStore: opts.HdmiPrShellStore,
 		HDMI:            opts.HDMI,
 		Storage:         opts.Storage,
 		Watchdog:        opts.Watchdog,
@@ -210,6 +214,8 @@ func (b *ProgramBackend) NewControllableTargetServiceWithOptions(endpoint agenta
 		Capabilities:       target,
 		Development:        target,
 		OnDevReboot:        opts.OnDevReboot,
+		HdmiPrShell:        opts.HdmiPrShell,
+		HdmiPrShellStore:   opts.HdmiPrShellStore,
 		HDMI:               opts.HDMI,
 		Storage:            opts.Storage,
 		Watchdog:           opts.Watchdog,

@@ -686,7 +686,7 @@ overall TOPBENCH score. It cannot establish the timing of the lute.
 The experimental FES AT/286 ROM is an opt-in 64 KiB system ROM assembled
 for the 80286. Its text POST checks the ISA VGA option ROM, reports base
 and extended memory, and starts the first ATA disk. It uses
-[GPL-3.0-only](../../../../LICENSE) POST code and the existing MIT-licensed
+[GPL-3.0-only](firmware/fes_at286/COPYING) POST code and the existing MIT-licensed
 286 reset and BIOS services. The pinned LGPL VGA ROM for the 286 is a
 separate binary.
 

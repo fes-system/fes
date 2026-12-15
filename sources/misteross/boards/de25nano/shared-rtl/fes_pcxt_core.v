@@ -15,19 +15,27 @@
 // forwarded SDRAM clock, clk_capture the DQ input registers and clk_handoff
 // the CAS-3 read-word handoff, the DE10 package's four memory PLL outputs;
 // the board places the capture phase for its pads, inside the same read
-// window. Board wrappers own the PLL, HPS transport, the SDRAM
-// pads, HDMI and audio serialization. No FPGA-family primitive belongs here.
+// window. Raw pixel streams leave in clk_sys for DE25 HPS DDR capture while
+// Board wrappers own the PLL, HPS transport, the SDRAM pads, HDMI and audio
+// serialization. No FPGA-family primitive belongs here.
 module fes_pcxt_core #(
     parameter [127:0] BUILD_ID = 128'd0
 ) (
-    input wire clk_sys, clk_forward, clk_capture, clk_handoff, pixel_clk,
+    input wire clk_sys, clk_forward, clk_capture, clk_handoff,
     // cold_reset restarts SDRAM initialization; reset_hold holds the machine.
-    input wire cold_reset, pixel_reset, reset_hold,
+    input wire cold_reset, reset_hold,
     input wire [31:0] gpo,
     output wire [31:0] gpi,
     output wire exec_reset,
     output wire machine_held,
-    output wire [27:0] machine_video,
+    output wire raw_pixel_ce,
+    output wire raw_source_de,
+    output wire raw_source_sof,
+    output wire raw_source_eol,
+    output wire [3:0] raw_rgbi,
+    output wire [1:0] raw_source_mode,
+    output wire [1:0] raw_mono_tint,
+    output wire raw_video_hold,
     output wire signed [15:0] audio_sample,
     output wire display_request,
     output wire [6:0] display_opcode,
@@ -91,7 +99,7 @@ module fes_pcxt_core #(
         .ENABLE_KEYBOARD(1), .ENABLE_PORTS(1), .ENABLE_AUDIO(1),
         .ENABLE_PERSISTENCE(1), .ENABLE_PCXT_MACHINE(1),
         .ENABLE_MEDIA_BACKPRESSURE(1), .MEDIA_AW(19),
-        .ENABLE_SESSION_DISPLAY(1), .ENABLE_HPS_DDR_WINDOW(0),
+        .ENABLE_SESSION_DISPLAY(1), .ENABLE_HPS_DDR_WINDOW(1),
         .UNIT0_MIN(`FES_COMPUTER_PCXT_FLOPPY_BYTES),
         .UNIT0_MAX(`FES_COMPUTER_PCXT_FLOPPY_BYTES)
     ) gp_mailbox (
@@ -199,9 +207,9 @@ module fes_pcxt_core #(
         .keyboard_clear(keyboard_clear),
         .cga_font_address(cga_font_address), .mda_font_address(mda_font_address),
         .cga_font_data(cga_font_data), .mda_font_data(mda_font_data),
-        .clk(clk_sys), .clk_cpu(clk_sys), .clk_pixel(pixel_clk), .clk_pin(clk_forward),
+        .clk(clk_sys), .clk_cpu(clk_sys), .clk_pixel(1'b0), .clk_pin(clk_forward),
         .clk_handoff(clk_handoff), .cold_reset(machine_cold),
-        .reset_pixel(pixel_reset), .warm_reset(exec_reset), .hold(boot_media_hold || reset_hold),
+        .reset_pixel(1'b1), .warm_reset(exec_reset), .hold(boot_media_hold || reset_hold),
         .firmware_valid(firmware_valid), .firmware_ready(firmware_ready),
         .firmware_done(firmware_done), .firmware_address(firmware_address), .firmware_data(firmware_data),
         .firmware_loaded(firmware_loaded), .initialized(), .machine_reset(machine_reset), .fault(), .halted(),
@@ -213,15 +221,14 @@ module fes_pcxt_core #(
         .dq_out(dq_out), .dq_oe(dq_oe), .dq_rise(dq_sample), .dq_fall(dq_sample)
     );
     wire select_mono = (video_card == 2'd1 || video_card == 2'd2);
-    wire [1:0] source_mode = !select_mono ? 2'd0 : (hercules_graphics_mode ? 2'd2 : 2'd1);
-    pcxt_video_dynamic_output #(.SCANLINES(0)) video (
-        .clk_sys(clk_sys), .clk_pixel(pixel_clk), .reset_sys(machine_cold), .reset_pixel(pixel_reset),
-        .hold(machine_reset), .pixel_ce(display_pixel_ce[select_mono]),
-        .source_de(display_de[select_mono]), .source_sof(display_sof[select_mono]),
-        .source_eol(display_eol[select_mono]), .rgbi(select_mono ? display_rgbi[7:4] : display_rgbi[3:0]),
-        .source_mode(source_mode), .mono_tint(mono_tint),
-        .video_request(), .video_response(machine_video)
-    );
+    assign raw_pixel_ce = display_pixel_ce[select_mono];
+    assign raw_source_de = display_de[select_mono];
+    assign raw_source_sof = display_sof[select_mono];
+    assign raw_source_eol = display_eol[select_mono];
+    assign raw_rgbi = select_mono ? display_rgbi[7:4] : display_rgbi[3:0];
+    assign raw_source_mode = !select_mono ? 2'd0 : (hercules_graphics_mode ? 2'd2 : 2'd1);
+    assign raw_mono_tint = mono_tint;
+    assign raw_video_hold = machine_reset;
     /* verilator lint_on PINCONNECTEMPTY */
     // The DE10 audio hold: any machine hold, a cold start or the host's hold.
     reg audio_hold = 1'b1;

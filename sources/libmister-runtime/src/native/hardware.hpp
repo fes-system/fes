@@ -197,6 +197,7 @@ public:
 	Error SetKeyboardHid(const KeyboardHidRows& rows) override;
 	bool KeyboardPending() override { return keyboard_pending_; }
 	Error ServiceKeyboard() override;
+	Error ServiceConsole(std::vector<ConsoleLine>* lines) override;
 	Error InsertComputerMedia(std::uint8_t unit, const std::string& path,
 		std::uint32_t size) override;
     Error InsertLibraryComputerMedia(std::uint8_t, const std::string&, std::uint32_t,
