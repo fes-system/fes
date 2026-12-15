@@ -510,3 +510,46 @@ class QuakeBenchmarkTests(unittest.TestCase):
         with patch.object(smoke, "tesseract", return_value="C:\\>echo 60987037 > feshil.txt\n6098703?"), \
                 patch.object(smoke, "read_region", side_effect=["C:\\>echo 60987037 > feshil.txt", "6098703?"]):
             self.assertFalse(smoke.marker_visible(frame, "60987037"))
+
+    def test_wait_for_dos_accepts_vga_8x16_ocr_variants_and_inverted_fallback(self):
+        out = Path("/tmp")
+        frame = out / "floppy_boot_first-01.png"
+
+        def make_run():
+            run = smoke.Smoke.__new__(smoke.Smoke)
+            run.args = SimpleNamespace(out=out)
+            run.host = Mock()
+            run.host.req.return_value = {"id": "sess-1", "core_package": {"generation": 3}}
+            run.keys = Mock()
+            run.record = Mock()
+            run.frame = Mock(return_value=frame)
+            return run
+
+        for transcript in (
+            "FreeCon version 0.86\nAN\\}-",
+            "FreeCon version 0.86\nAi\\)",
+        ):
+            run = make_run()
+            with patch.object(smoke, "tesseract", return_value=transcript), \
+                    patch.object(smoke, "read_region") as region:
+                result = run.wait_for_dos("floppy_boot_first", drive="a", timeout=5)
+            self.assertEqual(result["generation"], 3)
+            region.assert_not_called()
+
+        run = make_run()
+        with patch.object(smoke, "tesseract", return_value="FreeCom booting..."), \
+                patch.object(smoke, "read_region", return_value="FreeCon version 0.86\nAi\\)") as region:
+            result = run.wait_for_dos("floppy_boot_first", drive="a", timeout=5)
+        self.assertEqual(result["generation"], 3)
+        self.assertEqual(region.call_args_list, [call(frame, smoke.MARKER_OCR_FILTER, 6)])
+
+        for bad_transcript in (
+            "FreeCom version 0.86\nC:\\>",
+            "MS-DOS\nA:\\>",
+        ):
+            run = make_run()
+            with patch.object(smoke, "tesseract", return_value=bad_transcript), \
+                    patch.object(smoke, "read_region", return_value=bad_transcript), \
+                    patch.object(smoke.time, "monotonic", side_effect=[0.0, 0.0, 0.0, 6.0]), \
+                    self.assertRaisesRegex(RuntimeError, "HDMI evidence timed out: floppy_boot_first"):
+                run.wait_for_dos("floppy_boot_first", drive="a", timeout=5)

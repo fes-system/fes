@@ -260,24 +260,28 @@ class Smoke:
 
     def wait_for_dos(self, name, drive="c", timeout=90):
         menu_frames = 0
-        prompt_re = re.compile(rf"(?im)^\s*{re.escape(drive)}[1i:][\\/n].{{0,3}}[>_d]")
+        prompt_re = re.compile(rf"(?im)^\s*{re.escape(drive)}[1ilN:][\\/n].{{0,3}}[>_d}}\)]")
 
         def dos(frame):
             nonlocal menu_frames
-            text = tesseract(frame, 11)
-            if re.search(r"(?:error (?:reading|writing) to drive|sector not found)", text, re.I) and re.search(
-                    r"(?:abort|ignore|retry)", text, re.I):
+            raw = tesseract(frame, 11)
+            if re.search(r"(?:error (?:reading|writing) to drive|sector not found)", raw, re.I) and re.search(
+                    r"(?:abort|ignore|retry)", raw, re.I):
                 raise RuntimeError(f"FreeDOS displayed a disk I/O error in {frame.name}")
             if (not name.startswith("quake") and
-                    re.search(r"Select from Menu", text, re.I) and
-                    re.search(r"Games:\s*DOS in conventional memory", text, re.I)):
+                    re.search(r"Select from Menu", raw, re.I) and
+                    re.search(r"Games:\s*DOS in conventional memory", raw, re.I)):
                 menu_frames += 1
                 if menu_frames == 2:
                     self.keys("1")
                     self.record(name + "_selected_game_profile", {"frame": frame.name, "key": "1"})
             else:
                 menu_frames = 0
-            if re.search(r"free\s*com", text, re.I) and prompt_re.search(text):
+
+            def ready(text):
+                return bool(re.search(r"free\s*co[mn]", text, re.I) and prompt_re.search(text))
+
+            if ready(raw) or ready(read_region(frame, MARKER_OCR_FILTER, 6)):
                 live = self.host.req("/api/v1/session")
                 return {"session": live.get("id", ""), "generation": (live.get("core_package") or {}).get("generation", 0)}
             return None
@@ -562,8 +566,10 @@ class Smoke:
         regex = re.compile(pattern, re.I | re.M)
 
         def check(frame):
-            for text in (tesseract(frame, 11), read_region(frame, MARKER_OCR_FILTER, 11)):
-                if regex.search(text):
+            if regex.search(tesseract(frame, 11)):
+                return {"matched": pattern}
+            for psm in (11, 6):
+                if regex.search(read_region(frame, MARKER_OCR_FILTER, psm)):
                     return {"matched": pattern}
             return None
 
@@ -616,8 +622,10 @@ class Smoke:
                                     {"HELLO.TXT": b"hello a1440\r\n", "REBOOT.COM": reboot_com}),
             "a_720": make_floppy("a-720.img", 720, "DISK2", {"D720.TXT": b"floppy 720k ok\r\n"}),
             "a_wp": make_floppy("a-1440-wp.img", 1440, "WPDISK", {"WP.TXT": b"write protected\r\n"}),
-            "b_1200": make_floppy("b-1200.img", 1200, "B1200", {"B12.TXT": b"drive b 1200\r\n"}),
-            "b_360": make_floppy("b-360.img", 360, "B360", {"B360.TXT": b"drive b 360\r\n"}),
+            "b_1200": make_floppy("b-1200.img", 1200, "B1200",
+                                  {"B12.TXT": b"drive b 1200\r\n", "BHIGH.TXT": b"drive b 1200\r\n"}),
+            "b_360": make_floppy("b-360.img", 360, "B360",
+                                 {"B360.TXT": b"drive b 360\r\n", "BLOW.TXT": b"drive b 360\r\n"}),
         }
         self.record("floppy_fixtures", fixtures)
         return fixtures
@@ -629,7 +637,7 @@ class Smoke:
         self.record("floppy_boot_entry", {"game_id": game, "media_id": boot_media_id})
         self.boot(game, "floppy_boot_first", drive="a")
         self.dos_command("dir")
-        self.wait_ocr("floppy_boot_dir", r"\bFDBOOT\b")
+        self.wait_ocr("floppy_boot_dir", r"\bFDB[O08]{2}T\b")
         boot_marker = numeric_marker()
 
         def read_boot_marker(frame):
@@ -671,7 +679,7 @@ class Smoke:
 
         self.cli("insert-floppy", "A", game, a_720)
         self.dos_command("dir a:")
-        self.wait_ocr("floppy_a_swap_720", r"\b(?:DISK2|D720)\b")
+        self.wait_ocr("floppy_a_swap_720", r"\b(?:DISK2|D72[08])\b")
 
         self.cli("insert-floppy", "A", game, a_noboot)
         self.dos_command("cls")
@@ -690,11 +698,11 @@ class Smoke:
             time.sleep(0.5)
         self.dos_command("cls")
         self.dos_command("ver")
-        self.wait_ocr("floppy_a_wp_abort", r"\bfree\s*com\b")
+        self.wait_ocr("floppy_a_wp_abort", r"\bfree\s*co[mn]\b")
 
         self.cli("insert-floppy", "B", game, b_1200)
         self.dos_command("dir b:")
-        self.wait_ocr("floppy_b_1200_dir", r"\b(?:B1200|B12)\b")
+        self.wait_ocr("floppy_b_1200_dir", r"\b(?:B12[08]{2}|BHIGH)\b")
         b_marker = numeric_marker()
 
         def read_b_marker(frame):
@@ -706,7 +714,7 @@ class Smoke:
 
         self.cli("insert-floppy", "B", game, b_360)
         self.dos_command("dir b:")
-        self.wait_ocr("floppy_b_360_dir", r"\bB360\b")
+        self.wait_ocr("floppy_b_360_dir", r"\b(?:B36[08]|BLOW)\b")
 
         self.cli("eject-floppy", "A")
         self.cli("eject-floppy", "B")
