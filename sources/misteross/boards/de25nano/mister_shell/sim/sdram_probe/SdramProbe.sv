@@ -55,13 +55,15 @@ wire        cfg_waitrequest;
 reg         cfg_write = 0;
 reg   [5:0] cfg_address = 0;
 reg  [31:0] cfg_data = 0;
+reg         cfg_read = 0;
+wire [31:0] cfg_rdata;
 pll_cfg pll_cfg
 (
 	.mgmt_clk(clk_vid),   // TEST: clocked like clktest's DPS, from an output of the PLL itself
 	.mgmt_reset(0),
 	.mgmt_waitrequest(cfg_waitrequest),
-	.mgmt_read(0),
-	.mgmt_readdata(),
+	.mgmt_read(cfg_read),     // TEST: reads back the words the bridge read from the PLL
+	.mgmt_readdata(cfg_rdata),
 	.mgmt_write(cfg_write),
 	.mgmt_address(cfg_address),
 	.mgmt_writedata(cfg_data),
@@ -72,38 +74,22 @@ pll_cfg pll_cfg
 reg [1:0] passed_sync = 0;  // the first pass's result and rate, into CLK_50M
 reg       rate_done /*verilator public_flat_rd*/ = 0;
 reg       retuned /*verilator public_flat_rd*/ = 0;
-reg [2:0] cfg_state = 0;
-// On a kit the retune waits about ten seconds after the first pass, and
-// three seconds before each pll_cfg write (the start about 20 s after RUN,
-// before both of the kit test's frame grabs), so captured frames can show how far it
-// got if the probe's clock (and so its picture) stops.
-`ifdef VERILATOR
-localparam HOLD = 30'd64, GAP = 30'd16;
-`else
-localparam HOLD = 30'd400000000, GAP = 30'd100000000;
-`endif
-reg [29:0] hold = 0;
-wire       gap_over = hold == HOLD + GAP;
+// TEST: no retune at all. Every 2^20 clk_vid cycles the probe reads one of
+// the bridge's init words (N, M, C0, C1, init_done) through pll_cfg's read port.
+reg [31:0] rb [0:4];
+reg [19:0] rb_tick = 0;
+reg  [2:0] rb_idx = 0;
 always @(posedge clk_vid) begin
 	passed_sync <= {passed_sync[0], result == 2'd1 && rate_done};
-	if (cfg_write) begin
-		if (!cfg_waitrequest) begin
-			cfg_write <= 0;
-			if (cfg_state == 4) retuned <= 1;
-		end
-	end else case (cfg_state)
-		0: if (passed_sync[1]) begin
-			hold <= hold + 1'd1;
-			if (hold == HOLD) cfg_state <= 1;
-		end
-		1: if (gap_over) begin hold <= HOLD; cfg_address <= 0; cfg_data <= 0; cfg_write <= 1; cfg_state <= 2; end
-		   else hold <= hold + 1'd1;
-		2: if (gap_over) begin hold <= HOLD; cfg_address <= 7; cfg_data <= 32'd3221225472; cfg_write <= 1; cfg_state <= 3; end
-		   else hold <= hold + 1'd1;
-		3: if (gap_over) begin cfg_address <= 2; cfg_data <= 0; cfg_write <= 1; cfg_state <= 4; end
-		   else hold <= hold + 1'd1;
-		default: ;
-	endcase
+	rb_tick <= rb_tick + 1'd1;
+	cfg_read <= 0;
+	if (rb_tick == 0) begin
+		cfg_address <= rb_idx == 4 ? 6'h34 : 6'h30 + rb_idx;
+		cfg_read <= 1;
+	end else if (cfg_read) begin
+		rb[rb_idx] <= cfg_rdata;
+		rb_idx <= rb_idx == 4 ? 3'd0 : rb_idx + 1'd1;
+	end
 end
 reg [1:0] retuned_sync = 0;  // into the probe's clock
 reg [7:0] restart = 0;       // the second pass's reset, long enough for CLK_50M to see
@@ -189,10 +175,9 @@ wire done = result == 2'd1 && second && locked && rate0_ok && rate_ok;
 // about every 0.84 s while the probe's clock runs.
 reg [26:0] beat = 0;
 always @(posedge clk) beat <= beat + 1'd1;
-wire       band = h < 64 && v < 240;
-// TEST: single bits cross into the picture's clock, each through its own two
-// registers: bands top first are the PLL's locked, the core clock's beat, the
-// picture clock's own beat, and the retune state (three bits, low first).
+// TEST: the picture shows five rows of 32 cells, MSB left, white when set:
+// the bridge's init words N, M, C0, C1, then {init_done}; a sixth row shows
+// locked, the core beat and the picture's own beat in cells 0..2.
 reg [1:0] vlk_sync = 0, vcb_sync = 0;
 reg [25:0] vbeat = 0;
 always @(posedge clk_vid) begin
@@ -200,9 +185,12 @@ always @(posedge clk_vid) begin
 	vcb_sync <= {vcb_sync[0], beat[25]};
 	vbeat <= vbeat + 1'd1;
 end
-wire [5:0] vbits = {cfg_state[2:0], vbeat[25], vcb_sync[1], vlk_sync[1]};
-wire       lit = band && v / 17 < 6 && vbits[v / 17];
-assign VGA_R = VGA_DE && band && lit ? 8'hff : 8'h00;
-assign VGA_G = VGA_DE && band && lit ? 8'hff : 8'h00;
-assign VGA_B = VGA_DE && (band ? lit : 1'b1) ? 8'hff : 8'h00;
+wire [2:0]  row  = v / 9'd40;
+wire [4:0]  col  = 5'd31 - h / 9'd10;
+wire [31:0] word = row == 5 ? {29'd0, vbeat[25], vcb_sync[1], vlk_sync[1]} : rb[row];
+wire        cbox = h < 320 && v < 240 && (h % 9'd10) != 9 && (v % 9'd40) < 36;
+wire        lit  = cbox && word[col];
+assign VGA_R = VGA_DE && lit ? 8'hff : 8'h00;
+assign VGA_G = VGA_DE && lit ? 8'hff : 8'h00;
+assign VGA_B = VGA_DE && (lit || cbox) ? 8'hff : 8'h00;
 endmodule

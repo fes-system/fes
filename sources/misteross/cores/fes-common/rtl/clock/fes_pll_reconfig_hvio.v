@@ -207,7 +207,13 @@ module fes_pll_reconfig_hvio #(
 
     wire [31:0] live_readdata = (mgmt_address == 6'h01) ? {31'd0, status_ready} :
                                 (mgmt_address == 6'h00) ? {31'd0, polling_mode} :
-                                (mgmt_address == 6'h07) ? pend_k : 32'd0;
+                                (mgmt_address == 6'h07) ? pend_k :
+                                // TEST ONLY: the words read from the PLL at init
+                                (mgmt_address == 6'h30) ? shadow_n :
+                                (mgmt_address == 6'h31) ? shadow_m :
+                                (mgmt_address == 6'h32) ? shadow_c[0] :
+                                (mgmt_address == 6'h33) ? shadow_c[1] :
+                                (mgmt_address == 6'h34) ? {31'd0, init_done} : 32'd0;
     assign mgmt_readdata = mgmt_read ? live_readdata : rd_latch;
 
     integer i;
