@@ -207,6 +207,52 @@ class BootTests(unittest.TestCase):
                                             "fes_computer_storage.v", "pc386_de25_ata_paged.sv",
                                             "pc386_vga.sv", "pc386_vga_scanout.sv"})
 
+    def test_at_system_enables_status_ring_and_injects_input_com_on_default_disk(self):
+        path = fit.MODULE / "cores/fes-pcp5/sim/at_system.py"
+        spec = importlib.util.spec_from_file_location("pcp5_at_system_test", path)
+        at_system = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(at_system)
+
+        cases = (
+            ("default production ROM", [], True),
+            ("--fes-bios boot", ["--fes-bios", "boot"], True),
+            ("explicit --disk", None, False),
+        )
+        for label, argv, expect_fixture in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as temp:
+                temp_dir = Path(temp)
+                base_disk = temp_dir / "freedos.img"
+                augmented_disk = temp_dir / "machine/disk.img"
+                custom_disk = (temp_dir / "custom.img").resolve()
+                cli = ["at_system.py", *(["--disk", str(custom_disk)] if argv is None else argv)]
+                fake_bios = SimpleNamespace(simulation_rom=lambda *_: temp_dir / "fes-at.hex")
+
+                with (patch("sys.argv", cli),
+                      patch.object(at_system.sim, "OUTPUT", temp_dir),
+                      patch.object(at_system, "sources", return_value=()),
+                      patch.object(at_system.sim, "verilator_supports_procassinit", return_value=False),
+                      patch.object(at_system.sim, "verilate") as mock_verilate,
+                      patch.object(at_system.sim.firmware, "images", return_value=()),
+                      patch.object(at_system.sim.firmware, "write_rom_hex"),
+                      patch.object(at_system.build.sealer, "check_rom"),
+                      patch.object(at_system.board, "at_bios", return_value=fake_bios),
+                      patch.object(at_system.sim.freedos, "image", return_value=base_disk),
+                      patch.object(at_system.sim, "fixture_with", return_value=augmented_disk) as mock_fixture,
+                      patch.object(at_system.subprocess, "call", return_value=0) as mock_call):
+                    self.assertEqual(at_system.main(), 0)
+
+                parameters = mock_verilate.call_args.args[7]
+                self.assertEqual(parameters["STATUS_RING"], "1'b1")
+                if expect_fixture:
+                    mock_fixture.assert_called_once()
+                    self.assertEqual(mock_fixture.call_args.args[1:], ("machine", "input_test.asm", "INPUT.COM", base_disk))
+                    expected_disk = augmented_disk
+                else:
+                    mock_fixture.assert_not_called()
+                    expected_disk = custom_disk
+                command = mock_call.call_args.args[0]
+                self.assertEqual(command[command.index("--disk") + 1], expected_disk)
+
 
 if __name__ == "__main__":
     unittest.main()
