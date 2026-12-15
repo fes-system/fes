@@ -57,7 +57,7 @@ module fes_c64_core #(
     wire [15:0] firmware_write_addr, firmware_write_data;
     wire [1:0] firmware_write_enable;
     fes_firmware_upload #(.AW(16), .BYTES(FIRMWARE_BYTES)) firmware (
-        .clk(clk_sys), .gpo(gpo), .gpi(gpi),
+        .clk(clk_sys), .reset(1'b0), .gpo(gpo), .gpi(gpi),
         .mailbox_gpo(mailbox_gpo), .mailbox_gpi(mailbox_gpi), .exec_reset(exec_reset),
         .ready(), .write_addr(firmware_write_addr), .write_data(firmware_write_data),
         .write_enable(firmware_write_enable), .write_ready(1'b1)
@@ -82,7 +82,7 @@ module fes_c64_core #(
         .UNIT0_MIN(`FES_COMPUTER_C64_DISK_BYTES),
         .UNIT0_MAX(`FES_COMPUTER_C64_DISK_BYTES)
     ) gp_mailbox (
-        .clk(clk_sys), .gpo(mailbox_gpo), .build_id(BUILD_ID), .gpi(mailbox_gpi),
+        .clk(clk_sys), .reset(1'b0), .gpo(mailbox_gpo), .build_id(BUILD_ID), .gpi(mailbox_gpi),
         .exec_reset(exec_reset), .keyboard_rows(keyboard_rows),
         .controller_buttons(controller_buttons),
         .mouse_valid(), .mouse_dx(), .mouse_dy(), .mouse_buttons(), .mouse_ready(1'b0),

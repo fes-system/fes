@@ -134,7 +134,7 @@ module fes_de25_clktest_standard #(
         .ENABLE_KEYBOARD(1), .ENABLE_PORTS(1), .ENABLE_AUDIO(1),
         .ENABLE_SESSION_DISPLAY(1), .ENABLE_HPS_DDR_WINDOW(0)
     ) gp_mailbox (
-        .clk(machine_clk), .gpo(machine_gpo), .build_id(BUILD_ID), .gpi(machine_gpi),
+        .clk(machine_clk), .reset(1'b0), .gpo(machine_gpo), .build_id(BUILD_ID), .gpi(machine_gpi),
         .exec_reset(exec_reset), .keyboard_rows(), .controller_buttons(controller_buttons),
         .mouse_valid(), .mouse_dx(), .mouse_dy(), .mouse_buttons(), .mouse_ready(1'b0),
         .media_write_addr(), .media_write_data(), .media_write_enable(), .media_write_unit(),

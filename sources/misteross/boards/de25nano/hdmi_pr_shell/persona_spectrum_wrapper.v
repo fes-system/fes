@@ -66,6 +66,7 @@ module hdmi_pr_realcore_slot_spectrum (
     /* verilator lint_off PINCONNECTEMPTY */
     fes_firmware_upload #(.AW(16), .BYTES(FIRMWARE_BYTES)) firmware (
         .clk(clk),
+        .reset(reset_q),
         .gpo(gpo_q),
         .gpi(firmware_gpi),
         .mailbox_gpo(mailbox_gpo),
@@ -92,6 +93,7 @@ module hdmi_pr_realcore_slot_spectrum (
         .UNIT0_MAX(TAPE_MAX_BYTES)
     ) gp_mailbox (
         .clk(clk),
+        .reset(reset_q),
         .gpo(mailbox_gpo),
         .build_id(SPECTRUM_BUILD_ID),
         .gpi(mailbox_gpi),

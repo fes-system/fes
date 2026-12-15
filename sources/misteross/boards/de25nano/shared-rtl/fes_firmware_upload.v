@@ -22,6 +22,7 @@ module fes_firmware_upload #(
     parameter [31:0] BYTES = 32'd16384
 ) (
     input  wire          clk,
+    input  wire          reset,
     input  wire [31:0]   gpo,
     output wire [31:0]   gpi,
     output reg  [31:0]   mailbox_gpo = 32'd0,
@@ -71,7 +72,7 @@ module fes_firmware_upload #(
     assign ready = state == READY;
     assign write_addr = received[AW-1:0];
     assign write_data = argument;
-    assign write_enable = {data_ok && remaining != 32'd1, data_ok};
+    assign write_enable = reset ? 2'b00 : {data_ok && remaining != 32'd1, data_ok};
     assign gpi = `FES_COMPUTER_SIGNATURE |
                  (acknowledged ? `FES_COMPUTER_ACK_MASK : 32'd0) |
                  (response_error ? `FES_COMPUTER_ERROR_MASK : 32'd0) |
@@ -99,6 +100,24 @@ module fes_firmware_upload #(
     endtask
 
     always @(posedge clk) begin
+        if (reset) begin
+            request_meta <= 1'b0;
+            request_sync <= 1'b0;
+            acknowledged <= 1'b0;
+            response_error <= 1'b0;
+            response_data <= 16'd0;
+            mailbox_gpo <= 32'd0;
+            forwarded <= 1'b0;
+            state <= EMPTY;
+            armed <= 1'b0;
+            begin_next <= 2'd0;
+            begin0 <= 16'd0;
+            begin1 <= 16'd0;
+            begin2 <= 16'd0;
+            expected_crc <= 32'd0;
+            crc <= CRC_INIT;
+            received <= 32'd0;
+        end else begin
         request_meta <= (gpo & `FES_COMPUTER_REQUEST_MASK) != 32'd0;
         request_sync <= request_meta;
         if (forwarded) begin
@@ -186,6 +205,7 @@ module fes_firmware_upload #(
                     end
                 end
             endcase
+        end
         end
     end
 endmodule

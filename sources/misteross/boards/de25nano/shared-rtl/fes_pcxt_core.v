@@ -61,7 +61,7 @@ module fes_pcxt_core #(
     wire [1:0] firmware_write_enable;
     wire firmware_write_ready;
     fes_firmware_upload #(.AW(17), .BYTES(FIRMWARE_BYTES)) firmware (
-        .clk(clk_sys), .gpo(gpo), .gpi(gpi),
+        .clk(clk_sys), .reset(1'b0), .gpo(gpo), .gpi(gpi),
         .mailbox_gpo(mailbox_gpo), .mailbox_gpi(mailbox_gpi), .exec_reset(exec_reset),
         .ready(), .write_addr(firmware_write_addr), .write_data(firmware_write_data),
         .write_enable(firmware_write_enable), .write_ready(firmware_write_ready)
@@ -103,7 +103,7 @@ module fes_pcxt_core #(
         .UNIT0_MIN(`FES_COMPUTER_PCXT_FLOPPY_BYTES),
         .UNIT0_MAX(`FES_COMPUTER_PCXT_FLOPPY_BYTES)
     ) gp_mailbox (
-        .clk(clk_sys), .gpo(mailbox_gpo), .build_id(BUILD_ID), .gpi(mailbox_gpi),
+        .clk(clk_sys), .reset(1'b0), .gpo(mailbox_gpo), .build_id(BUILD_ID), .gpi(mailbox_gpi),
         .exec_reset(exec_reset), .keyboard_rows(keyboard_rows), .controller_buttons(),
         .mouse_valid(), .mouse_dx(), .mouse_dy(), .mouse_buttons(), .mouse_ready(1'b0),
         .media_write_addr(source_addr), .media_write_data(source_data),

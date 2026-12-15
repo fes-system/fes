@@ -68,7 +68,7 @@ module fes_zx81_core #(
         .UNIT0_MIN(`FES_COMPUTER_ZX81_TAPE_MIN_BYTES),
         .UNIT0_MAX(UNIT0_MAX)
     ) gp_mailbox (
-        .clk(clk_sys), .gpo(gpo), .build_id(BUILD_ID), .gpi(gpi),
+        .clk(clk_sys), .reset(1'b0), .gpo(gpo), .build_id(BUILD_ID), .gpi(gpi),
         .exec_reset(exec_reset), .keyboard_rows(keyboard_rows),
         .controller_buttons(),
         .mouse_valid(), .mouse_dx(), .mouse_dy(), .mouse_buttons(), .mouse_ready(1'b0),

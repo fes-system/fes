@@ -1217,7 +1217,22 @@ int main(int argc, char** argv) {
         }
     };
 
+    // Simulate dirty Agilex 5 PR flip-flop power-up state before slot reset.
+    root.hdmi_pr_realcore_slot_spectrum__DOT__firmware__DOT__state = 2u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__firmware__DOT__armed = 1u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__firmware__DOT__begin_next = 2u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__firmware__DOT__received = 0x1234u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__firmware__DOT__acknowledged = 1u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__firmware__DOT__forwarded = 1u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__unit0_state = 3u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__gp_mailbox__DOT__begin_next = 2u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__gp_mailbox__DOT__active = 1u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__gp_mailbox__DOT__acknowledged_toggle = 1u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__gp_mailbox__DOT__response_error = 1u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__gp_mailbox__DOT__response_data = 0x0003u;
+    top->gpo = 0x82000000u;
     run_sys_cycles(24);
+    top->gpo = 0;
     top->reset = 0;
     top->pixel_reset_n = 1;
     run_sys_cycles(16);
@@ -1273,6 +1288,7 @@ int main(int argc, char** argv) {
     // 4. Firmware upload (16 KiB) + commit + release.
     if (gp(29, 0, 0) != 16384u) fail("firmware bytes low mismatch", tick);
     if (gp(29, 2, 0) != 0u) fail("firmware initial state not empty", tick);
+    if (gp(29, 3, 0) != 0u || gp(29, 4, 0) != 0u) fail("firmware received not reset", tick);
     const uint32_t fw_crc = crc32(firmware);
     gp(30, 0, firmware.size() & 0xffffu);
     gp(30, 1, firmware.size() >> 16);
@@ -1468,7 +1484,24 @@ int main(int argc, char** argv) {
         }
     };
 
+    // Simulate dirty Agilex 5 PR flip-flop power-up state + stale GP toggle before slot reset.
+    root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__state = 2u;
+    root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__armed = 1u;
+    root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__begin_next = 3u;
+    root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__received = 0x40d00004u;
+    root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__acknowledged = 1u;
+    root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__forwarded = 1u;
+    root.hdmi_pr_realcore_slot_c64__DOT__exec_reset = 0u;
+    root.hdmi_pr_realcore_slot_c64__DOT__unit0_state = 3u;
+    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__begin_next = 2u;
+    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__active = 1u;
+    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__media_frozen = 1u;
+    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__acknowledged_toggle = 1u;
+    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__response_error = 1u;
+    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__response_data = 0x40d0u;
+    top->gpo = 0x82000000u;
     run_sys_cycles(24);
+    top->gpo = 0;
     top->reset = 0;
     top->pixel_reset_n = 1;
     run_sys_cycles(16);
@@ -1525,6 +1558,7 @@ int main(int argc, char** argv) {
     if (gp(29, 0, 0) != 36864u) fail("firmware bytes low mismatch", tick);
     if (gp(29, 1, 0) != 0u) fail("firmware bytes high mismatch", tick);
     if (gp(29, 2, 0) != 0u) fail("firmware initial state not empty", tick);
+    if (gp(29, 3, 0) != 0u || gp(29, 4, 0) != 0u) fail("firmware received not reset", tick);
     const uint32_t fw_crc = crc32(firmware);
     gp(30, 0, firmware.size() & 0xffffu);
     gp(30, 1, firmware.size() >> 16);

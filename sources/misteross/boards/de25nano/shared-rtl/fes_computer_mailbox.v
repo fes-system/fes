@@ -61,6 +61,7 @@ module fes_computer_mailbox_core #(
     parameter [31:0] UNIT0_MAX = `FES_COMPUTER_APPLE2_FLOPPY_BYTES
 ) (
     input  wire         clk,
+    input  wire         reset,
     input  wire [31:0]  gpo,
     input  wire [127:0] build_id,
     output wire [31:0]  gpi,
@@ -187,7 +188,7 @@ module fes_computer_mailbox_core #(
                     opcode == 7'(`FES_COMPUTER_OPCODE_MOUSE_RELATIVE) && index[7:2] == 6'd0;
     // GPO remains stable until ACK. The consumer and mailbox accept on the
     // same edge; keeping GPO held afterwards cannot repeat relative motion.
-    assign mouse_valid = mouse_ok;
+    assign mouse_valid = !reset && mouse_ok;
     assign mouse_dx = {{8{argument[7]}}, argument[7:0]};
     assign mouse_dy = {{8{argument[15]}}, argument[15:8]};
     assign mouse_buttons = index[1:0];
@@ -218,7 +219,7 @@ module fes_computer_mailbox_core #(
                             snap_ready && !(ZX81_WRITE && save_busy) && snapshot_length != 10'd0;
     wire snapshot_complete = snapshot_data_ok &&
                              (snapshot_one ? read_phase == 2'd3 : read_phase == 2'd1 && media_read_ready);
-    assign media_read_req = snapshot_data_ok && (snapshot_one ? read_phase == 2'd0 : read_phase != 2'd2);
+    assign media_read_req = !reset && snapshot_data_ok && (snapshot_one ? read_phase == 2'd0 : read_phase != 2'd2);
     wire [19:0] snapshot_address = snapshot_received[19:0] + {10'd0,snapshot_cursor} + (read_phase == 2'd1 ? 20'd1 : 20'd0);
     assign media_read_addr = snapshot_address;
     wire [31:0] snapshot_offset = {snapshot1,snapshot0};
@@ -258,7 +259,8 @@ module fes_computer_mailbox_core #(
     assign media_write_addr = received[MEDIA_AW-1:0];
     assign media_write_unit = UNIT1 && active_unit;
     assign media_write_data = argument;
-    assign media_write_enable = {data_ok && !media_reset_active && remaining != 10'd1,
+    assign media_write_enable = reset ? 2'b00 :
+                                {data_ok && !media_reset_active && remaining != 10'd1,
                                  data_ok && !media_reset_active};
 
     function [15:0] identity_word;
@@ -378,6 +380,62 @@ module fes_computer_mailbox_core #(
     end
 
     always @(posedge clk) begin
+        if (reset) begin
+            request_meta <= 1'b0;
+            request_sync <= 1'b0;
+            acknowledged_toggle <= 1'b0;
+            response_error <= 1'b0;
+            response_data <= 16'h0000;
+            media_reset_pipe <= 2'b00;
+            exec_reset <= 1'b1;
+            media_frozen <= 1'b0;
+            snapshot_dirty <= 1'b0;
+            saved_authorized <= 1'b0;
+            snapshot_epoch <= 16'd0;
+            snapshot_next <= 2'd0;
+            snapshot0 <= 16'd0;
+            snapshot1 <= 16'd0;
+            snapshot_received <= 32'd0;
+            snapshot_length <= 10'd0;
+            snapshot_cursor <= 10'd0;
+            snapshot_ordinal <= 8'd0;
+            read_phase <= 2'd0;
+            read_low <= 8'd0;
+            keyboard_rows <= 144'd0;
+            controller_buttons <= 16'd0;
+            unit0_state <= EMPTY;
+            unit0_size <= 32'd0;
+            unit1_state <= EMPTY;
+            unit1_size <= 32'd0;
+            begin_unit <= 1'b0;
+            active_unit <= 1'b0;
+            begin_staged <= 1'b0;
+            begin_next <= 2'd0;
+            begin0 <= 16'd0;
+            begin1 <= 16'd0;
+            begin2 <= 16'd0;
+            active <= 1'b0;
+            total <= 32'd0;
+            expected_crc <= 32'd0;
+            received <= 32'd0;
+            crc <= CRC_INIT;
+            chunk_next <= 2'd0;
+            chunk0 <= 16'd0;
+            chunk1 <= 16'd0;
+            chunk_length <= 10'd0;
+            chunk_received <= 10'd0;
+            ordinal <= 8'd0;
+            display_request <= 1'b0;
+            display_opcode <= 7'd0;
+            display_index <= 8'd0;
+            display_argument <= 16'd0;
+            display_wait <= 1'b0;
+            storage_request <= 1'b0;
+            storage_opcode <= 7'd0;
+            storage_index <= 8'd0;
+            storage_argument <= 16'd0;
+            execution_accepted <= 1'b0;
+        end else begin
         request_meta <= request_toggle;
         request_sync <= request_meta;
         execution_accepted <= 1'b0;
@@ -809,6 +867,7 @@ module fes_computer_mailbox_core #(
             end
         end
         end
+        end
     end
 endmodule
 
@@ -844,7 +903,7 @@ module fes_computer_mailbox_pcxt #(
         .UNIT0_MIN(`FES_COMPUTER_PCXT_FLOPPY_BYTES),
         .UNIT0_MAX(`FES_COMPUTER_PCXT_FLOPPY_BYTES)
     ) core (
-        .clk(clk), .gpo(gpo), .build_id(build_id), .gpi(gpi), .exec_reset(exec_reset),
+        .clk(clk), .reset(1'b0), .gpo(gpo), .build_id(build_id), .gpi(gpi), .exec_reset(exec_reset),
         .keyboard_rows(keyboard_rows), .controller_buttons(), .mouse_valid(), .mouse_dx(), .mouse_dy(),
         .mouse_buttons(), .mouse_ready(1'b0),
         .media_write_addr(media_write_addr), .media_write_data(media_write_data),
@@ -948,7 +1007,7 @@ module fes_computer_mailbox #(
         .UNIT0_MIN(UNIT0_MIN),
         .UNIT0_MAX(UNIT0_MAX)
     ) core (
-        .clk(clk), .gpo(gpo), .build_id(build_id), .gpi(gpi),
+        .clk(clk), .reset(1'b0), .gpo(gpo), .build_id(build_id), .gpi(gpi),
         .exec_reset(exec_reset), .keyboard_rows(keyboard_rows),
         .controller_buttons(controller_buttons),
         .mouse_valid(mouse_valid), .mouse_dx(mouse_dx), .mouse_dy(mouse_dy),
