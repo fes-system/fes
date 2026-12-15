@@ -1,4 +1,45 @@
-# NES (fes-system/NES_MiSTer), built as mister.nes. No reviewed Design
-# Assistant findings of its own yet: rows the shell's table does not cover
-# fail the build until they are reviewed here.
+# NES's reviewed Design Assistant findings inside its own core (ADR 0011).
+# The DE25 package gate admits a port's failed signoff rule only when every
+# row of it matches exactly one basis here or in the shell's table
+# (sources/misteross/boards/de25nano/mister_shell/signoff_bases.py). Patterns
+# are Python regular expressions over the report's cells; <emu> is the core's
+# emu instance. Counts are exact. Review a change to this file in the PR that
+# moves the port's pin.
 version = 1
+
+[[basis]]
+rule = "LNT-30010"
+name = "scandoubler-pixel-enable"
+count = 1
+match = { 0 = '<emu>video_mixer\|sd\|ce_x4i' }
+qualifier = """sys/scandoubler.v's 4x pixel enable both clears Hq2x's write enable and \
+enables its cycle counter. Synthesis reports one net driving a synchronous \
+clear and clock enables; both loads are in the same clock and the enable is \
+a registered strobe. Upstream's scandoubler is unchanged."""
+
+[[basis]]
+rule = "LNT-30010"
+name = "composite-divider-start"
+count = 2
+match = { 0 = '<emu>composite_decoder\|(?:div_go|i\d+~\d+_ERTM)' }
+qualifier = """NES's composite decoder starts its divider with one registered strobe \
+(div_go, and the retimed copy Quartus derives from it) that clears the \
+divider's state and enables its operand registers in the same clk edge. \
+Both loads are in clk; it is how the divider is written upstream."""
+
+[[basis]]
+rule = "LNT-30010"
+name = "download-backup-ram"
+count = 1
+match = { 0 = '<emu>downloading' }
+qualifier = """hps_io's downloading flag, registered in clk, clears the backup RAM \
+loader's state and gates its loading flag. Both loads are in clk."""
+
+[[basis]]
+rule = "FLP-40006"
+name = "composite-decoder-pipeline"
+count = 6
+match = { 0 = '<emu>composite_decoder\|.+' }
+qualifier = """Pipeline registers in NES's composite decoder that the fitter says \
+could be removed. A resource advisory only: the registers are upstream's \
+pipeline and the decoder meets timing with them."""

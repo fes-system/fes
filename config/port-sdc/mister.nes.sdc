@@ -26,6 +26,12 @@ if {[get_collection_size $nes_clk85] != 1} {error "mister.nes SDRAM clock change
 set_multicycle_path -from [get_clocks DRAM_CLK] -to $nes_clk85 -setup -end 2
 set_multicycle_path -from [get_clocks DRAM_CLK] -to $nes_clk85 -hold -end 1
 
+# The SDRAM controller's reset: the PLL lock enters clk through init_sync,
+# whose first register is the synchroniser's (the fork's rtl/sdram.sv).
+set nes_init_sync [get_registers -nowarn "${base}|emu|sdram|init_sync[0]"]
+if {[get_collection_size $nes_init_sync] != 1} {error "mister.nes SDRAM init synchroniser changed"}
+set_false_path -to $nes_init_sync
+
 # The PAL switch: cfg_block samples effective_sys_type (clk) on CLK_50M into
 # pald, then pald2, before it drives pll_cfg; pald is the synchroniser's first
 # register, as upstream's CLK_50M clock group cut it.
