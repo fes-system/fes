@@ -1,6 +1,8 @@
 """Derivation contracts for the DE25 Atari ST component (no simulator or Quartus)."""
 from pathlib import Path
+import hashlib
 import importlib.util
+import sys
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -38,60 +40,31 @@ class Derivations(unittest.TestCase):
             with self.assertRaises(ValueError):
                 derive.retarget_sdram(changed)
 
-    def test_native_video_keeps_everything_but_the_frame_store(self):
+    def test_native_low_stream_keeps_only_the_clk_sys_raster_stream(self):
         source = (ROOT / "cores/fes-atari-st/rtl/st_native_low_video.sv").read_bytes()
-        result, record = derive.retarget_native_video(source)
+        result, record = derive.retarget_native_low_stream(source)
+        self.assertIn(b'"MLAB"', result)
         self.assertNotIn(b'"M10K"', result)
-        self.assertEqual(result.count(b"<= frame_store_data;"), 3)
-        self.assertEqual(record["frame_words"], 79872)
-        # Outside the four replaced regions every source line survives in order.
-        kept = [line for line in result.splitlines() if line in set(source.splitlines())]
-        position = 0
-        lines = source.splitlines()
-        for line in kept:
-            position = lines.index(line, position) if line in lines[position:] else position
-        added = [line for line in result.splitlines() if line not in set(lines)]
-        self.assertLess(len(added), 80)
-        # The pixel side chooses among its own copies of the publication metadata.
-        self.assertEqual(len(record["crossing_changes"]), len(derive.NATIVE_CROSSING_EDITS))
-        self.assertIn(b"newer_publication(publication_pixel[1], publication_pixel[0])", result)
-        self.assertNotIn(b"height[choose_bank]", result)
-        self.assertNotIn(b"pub_sync ^ seen", result)
-        for name in (b"pub_meta0", b"pub_meta2", b"release_meta1", b"published_launch0", b"released_launch2"):
-            self.assertEqual(result.count(name + b" <= "), 1, name)
-        self.assertNotIn(b"pub_meta <= ", result)
-        with self.assertRaises(ValueError):
-            derive.retarget_native_video(result)
-        with self.assertRaises(ValueError):
-            derive.retarget_native_video(source.replace(b"FRAME_CHUNKS = 78", b"FRAME_CHUNKS = 79"))
-
-    def test_video_adapter_reads_each_bundle_from_a_receiving_clock_copy(self):
-        source = (ROOT / "cores/fes-atari-st/rtl/st_video_adapter.sv").read_bytes()
-        result, record = derive.retarget_video_adapter(source)
-        self.assertEqual(len(record["changes"]), len(derive.ADAPTER_EDITS))
-        # The configuration bundle crosses once, into its copy; the job's
-        # start word and bounds check once each, into their copies.
-        self.assertEqual(result.count(b"config_bundle_pixel <= config_bundle_sys;"), 1)
-        self.assertEqual(result.count(b" <= config_bundle_sys;"), 1)
-        self.assertEqual(result.count(b"ALLOW_SYNCH_CTRL_USAGE OFF"), 3)
-        self.assertEqual(result.count(b"ALLOW_REGISTER_RETIMING OFF"), 3)
-        self.assertNotIn(b"pending_config", result)
-        for line in (b"job_start_sys[0] <= job_start[0][17:0];", b"job_start_ok_sys[0] <= job_start_ok[0];"):
-            self.assertEqual(result.count(line), 1, line)
-        # Every toggle and level has a launch register and a scalar synchronizer, assigned once, unreset.
-        for name in (b"hold_meta", b"config_ack_meta", b"config_req_meta", b"job_req_meta0", b"job_req_meta1",
-                     b"job_done_meta0", b"job_done_meta1", b"job_ok_meta0", b"job_high_meta1",
-                     b"job_request_launch0", b"job_done_launch1", b"job_ok_launch0", b"job_high_launch1"):
-            self.assertEqual(result.count(name + b" <= "), 1, name)
-        for name in (b"job_start[selected_bank]", b"job_start_ok[selected_bank]", b"job_high[selected_bank]",
-                     b"job_req_sync[selected_bank]", b"job_ok[bank]", b"job_req_meta <=", b"job_done_meta <="):
+        self.assertEqual(len(record["removed_sha256"]), 2)
+        for name in (b"FRAME_CHUNKS", b"chunk_read", b"group_read", b"frame_chunks", b"st_native_border"):
             self.assertNotIn(name, result)
-        self.assertEqual(result.count(b'(* ramstyle = "MLAB" *)'), 2)
+        for port in (b"stream_we", b"stream_x", b"stream_y", b"stream_rgb", b"stream_pal", b"stream_frame_done"):
+            self.assertIn(port, result)
         with self.assertRaises(ValueError):
-            derive.retarget_video_adapter(result)
+            derive.retarget_native_low_stream(result)
         with self.assertRaises(ValueError):
-            derive.retarget_video_adapter(source.replace(b"reg [169:0] pending_config;", b"reg [170:0] pending_config;")
-                                          .replace(b"pending_config <= config_bundle_sys;", b"pending_config <= 0;"))
+            derive.retarget_native_low_stream(source.replace(derive.CACHE_BEFORE, b"changed"))
+
+    def test_signoff_bases_match_atari_st_sdc_and_sources(self):
+        sys.path.insert(0, str(ROOT))
+        signoff_spec = importlib.util.spec_from_file_location("de25_atari_st_signoff", HERE / "signoff_bases.py")
+        table = importlib.util.module_from_spec(signoff_spec)
+        signoff_spec.loader.exec_module(table)
+        for rel, expected in table.SOURCES.items():
+            self.assertEqual(hashlib.sha256((ROOT / rel).read_bytes()).hexdigest(), expected, rel)
+        sdc = (HERE / "atari-st-clocks.sdc").read_text()
+        for line in (*table.WINDOW_BASE_SDC, *table.WINDOW_FAULT_SDC, *table.MIN_SCANOUT_SDC):
+            self.assertIn(line, sdc)
 
     def test_each_reset_group_has_a_register_of_its_own(self):
         cpu = (ROOT / "cores/fes-common/rtl/fx68k/fx68k.sv").read_bytes()

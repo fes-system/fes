@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
-"""Simulate the DE25 Atari ST standard component with the open diagnostic firmware."""
+"""Simulate the DE25 Atari 520ST standard component on Option 2 CPU-HDMI capture.
+
+Verifies `st_native_low_video_de25` + `fes_st_med_high_capture` video streams
+(Low 416x276 PAL / 416x255 NTSC, Medium 640x200, High 640x400) and then runs
+the full `fes_de25_atari_st_standard` Verilator simulation against the SDRAM
+model and HPS DDR FV56 capture window.
+"""
 from pathlib import Path
 import importlib.util
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,24 +15,19 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 BOARD = HERE.parent
 ROOT = BOARD.parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
-from scripts.verilator_waivers import lint_config  # noqa: E402
-ST = ROOT / "cores/fes-atari-st/rtl"
-CPU = ROOT / "cores/fes-common/rtl/fx68k"
 SHARED = BOARD / "shared-rtl"
+ST = ROOT / "cores/fes-atari-st/rtl"
 COMMON = ROOT / "cores/fes-common"
-# Upstream FX68K uses unpacked structures with independently assigned fields;
-# these suppressions match the qualified DE10 simulations.
+CPU = COMMON / "rtl/fx68k"
+sys.path.insert(0, str(ROOT / "scripts"))
+import verilator_config  # noqa: E402
 WAIVERS = ("WIDTH", "TIMESCALEMOD", "MULTIDRIVEN", "INITIALDLY", "ALWCOMBORDER", "UNOPTFLAT",
            "BLKANDNBLK", "CASEINCOMPLETE", "CASEOVERLAP", "PINCONNECTEMPTY", "DECLFILENAME",
            "UNUSEDSIGNAL", "UNUSEDPARAM", "SYNCASYNCNET", "IMPLICITSTATIC", "VARHIDDEN", "CASEX",
            "BLKSEQ", "MULTITOP", "PINMISSING", "UNDRIVEN", "GENUNNAMED")
-MACHINE = ("st_cpu.sv", "st_mfp.sv", "st_acia.sv",
-           "st_ikbd.sv", "st_ym2149.sv", "st_ym_filter.sv", "st_ym_mixer.sv", "st_ym_mix_rom.sv",
-           "st_floppy.sv", "st_floppy_writer.sv", "st_native_border.sv",
-           "st_video.sv", "st_media_writer.sv", "st_media_port.sv")
+MACHINE = ("st_cpu.sv", "st_mfp.sv", "st_acia.sv", "st_ikbd.sv", "st_ym2149.sv",
+           "st_ym_filter.sv", "st_ym_mixer.sv", "st_ym_mix_rom.sv",
+           "st_floppy.sv", "st_floppy_writer.sv", "st_media_writer.sv", "st_media_port.sv")
 
 
 def load(path, name):
@@ -40,13 +40,14 @@ def load(path, name):
 def sources(output):
     """The compiled source set: DE10 machine files as they are, plus the DE25 derivations."""
     derive = load(HERE / "derive.py", "de25_atari_st_derive")
-    display = load(BOARD / "display/build.py", "de25_atari_st_display_ram")
+    (output / "generated").mkdir(exist_ok=True)
+    (output / "generated/fes_de25_hps_window.vh").write_bytes(
+        (BOARD / "pc386/generated/fes_de25_hps_window.vh").read_bytes()
+    )
     sdram = output / "sdram_addon_port_de25.v"
     sdram.write_bytes(derive.retarget_sdram((ROOT / "cores/fes-ramtest/rtl/sdram_addon_port.v").read_bytes())[0])
     native = output / "st_native_low_video_de25.sv"
-    native.write_bytes(derive.retarget_native_video((ST / "st_native_low_video.sv").read_bytes())[0])
-    adapter = output / "st_video_adapter_de25.sv"
-    adapter.write_bytes(derive.retarget_video_adapter((ST / "st_video_adapter.sv").read_bytes())[0])
+    native.write_bytes(derive.retarget_native_low_stream((ST / "st_native_low_video.sv").read_bytes())[0])
     memory = output / "st_memory_de25.sv"
     memory.write_bytes(derive.retarget_memory((ST / "st_memory.sv").read_bytes())[0])
     system = output / "st_system_de25.sv"
@@ -57,68 +58,113 @@ def sources(output):
     io.write_bytes(derive.retarget_io((ST / "st_io.sv").read_bytes())[0])
     cpu = output / "fx68k_de25.sv"
     cpu.write_bytes(derive.retarget_cpu((CPU / "fx68k.sv").read_bytes())[0])
-    reader = output / "fes_menu_reader_de25.v"
-    reader.write_bytes(display.retarget_menu_ram((SHARED / "fes_menu_reader.v").read_bytes())[0])
     transport = output / "fes_de25_computer_transport.v"
     transport.write_bytes(derive.transport((BOARD / "zx81-hps/fes_de25_computer.v").read_bytes())[0])
-    return [HERE / "fes_de25_atari_st_standard.v", transport, sdram, native, adapter, memory, system, machine, io, cpu,
-            SHARED / "fes_atari_st_core.v", SHARED / "fes_gp_crossing.v", SHARED / "fes_firmware_upload.v",
+    return [HERE / "fes_de25_atari_st_standard.v", transport, sdram, native, memory, system, machine, io, cpu,
+            SHARED / "fes_atari_st_core.v", SHARED / "fes_st_med_high_capture.v",
+            SHARED / "fes_gp_crossing.v", SHARED / "fes_firmware_upload.v",
             SHARED / "fes_st_rom_sdram.v", SHARED / "fes_computer_mailbox.v",
-            SHARED / "fes_display_plane.v", SHARED / "fes_menu_control.v", SHARED / "fes_menu_video.v",
-            reader, BOARD / "scanout/fes_de25_session_display.v", BOARD / "scanout/fes_de25_scanout.v",
-            COMMON / "rtl/fes_display_cdc.v", COMMON / "rtl/fes_video_part_direct.v",
-            *(ST / name for name in MACHINE), ROOT / "cores/fes-zx81/expansions/zonx_ay.v",
+            SHARED / "fes_menu_control.v",
+            SHARED / "fes_de25_hps_window_capture.v", SHARED / "fes_de25_raw_capture_dyn.v",
+            BOARD / "pc386/fes_de25_hps_window_control.v", COMMON / "rtl/fes_hps_ddr_guard.v",
+            BOARD / "scanout/fes_de25_min_session_display.v", BOARD / "scanout/fes_de25_min_scanout.v",
+            COMMON / "rtl/fes_display_cdc.v",
+            ROOT / "cores/fes-zx81/expansions/zonx_ay.v",
+            *(ST / name for name in MACHINE),
             *(CPU / name for name in ("fx68kAlu.sv", "uaddrPla.sv"))]
 
 
-def includes():
-    return [ST, COMMON / "generated", COMMON / "rtl", SHARED / "generated", BOARD / "zx81-hps",
-            BOARD / "scanout", BOARD / "scanout/generated", CPU]
+def includes(output=None):
+    base = [COMMON / "generated", COMMON / "rtl", SHARED / "generated", BOARD / "zx81-hps",
+            BOARD / "scanout", BOARD / "scanout/generated", BOARD / "pc386", CPU]
+    return [output, *base] if output is not None else base
 
 
-def run_native_video():
-    """The DE10 native video bench on the derived frame store and crossings: same pixels, same ownership."""
-    derive = load(HERE / "derive.py", "de25_atari_st_derive")
+def run_video_streams():
     parent = ROOT / "build/sim/de25-atari-st"
     parent.mkdir(parents=True, exist_ok=True)
-    output = Path(tempfile.mkdtemp(prefix="native-video-", dir=parent))
+    output = Path(tempfile.mkdtemp(prefix="stream-", dir=parent))
+    derive = load(HERE / "derive.py", "de25_atari_st_derive")
     native = output / "st_native_low_video_de25.sv"
-    native.write_bytes(derive.retarget_native_video((ST / "st_native_low_video.sv").read_bytes())[0])
-    adapter = output / "st_video_adapter_de25.sv"
-    adapter.write_bytes(derive.retarget_video_adapter((ST / "st_video_adapter.sv").read_bytes())[0])
-    bench = ROOT / "cores/fes-atari-st/sim"
-    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-O2", "--top-module", "st_native_video_sim_top",
-                    "-Wall", "-Wno-DECLFILENAME", "-I" + str(COMMON / "generated"), "--Mdir", str(output),
-                    str(bench / "st_native_video_sim_top.sv"), str(adapter),
-                    str(ST / "st_native_border.sv"), str(native), str(ST / "st_video.sv"),
-                    str(COMMON / "rtl/fes_video_part_direct.v"), str(COMMON / "rtl/fes_video_part_scanlines.v"),
-                    str(bench / "native_video_tb.cpp"), "-CFLAGS", "-O2 -std=c++17"], cwd=ROOT, check=True)
-    subprocess.run([str(output / "Vst_native_video_sim_top")], cwd=output, check=True)
+    native.write_bytes(derive.retarget_native_low_stream((ST / "st_native_low_video.sv").read_bytes())[0])
+    top_sv = output / "st_stream_capture_sim_top.sv"
+    top_sv.write_text(
+        "module st_stream_capture_sim_top(\n"
+        "    input wire clk, reset, hold, native_vblank, native_display,\n"
+        "    input wire [8:0] native_line, native_cycle,\n"
+        "    input wire native_pixel_ce, native_lookup_ce,\n"
+        "    input wire [7:0] sync_mode, input wire [23:0] screen_base,\n"
+        "    input wire [1:0] resolution, input wire [143:0] palette,\n"
+        "    output wire mh_memory_req, output wire [18:1] mh_memory_addr,\n"
+        "    input wire mh_memory_ready, input wire [15:0] mh_memory_data,\n"
+        "    output wire mh_active, mh_line_we, mh_frame_done,\n"
+        "    output wire [9:0] mh_line_y, mh_frame_width, mh_frame_height,\n"
+        "    output wire [6:0] mh_line_beat, mh_frame_beats, output wire [127:0] mh_line_data,\n"
+        "    output wire low_memory_req, output wire [18:1] low_memory_addr,\n"
+        "    input wire low_memory_ready, input wire [15:0] low_memory_data,\n"
+        "    output wire low_stream_we, low_stream_pal, low_frame_done,\n"
+        "    output wire [8:0] low_stream_x, low_stream_y, low_stream_rgb\n"
+        ");\n"
+        "    /* verilator lint_off PINCONNECTEMPTY */\n"
+        "    fes_st_med_high_capture mh(\n"
+        "        .clk(clk), .reset(reset), .hold(hold), .native_vblank(native_vblank),\n"
+        "        .resolution(resolution), .screen_base(screen_base), .palette(palette),\n"
+        "        .memory_req(mh_memory_req), .memory_addr(mh_memory_addr),\n"
+        "        .memory_ready(mh_memory_ready), .memory_data(mh_memory_data),\n"
+        "        .active(mh_active), .line_we(mh_line_we), .line_y(mh_line_y),\n"
+        "        .line_beat(mh_line_beat), .line_data(mh_line_data), .frame_done(mh_frame_done),\n"
+        "        .frame_width(mh_frame_width), .frame_height(mh_frame_height),\n"
+        "        .frame_beats(mh_frame_beats), .frame_meta()\n"
+        "    );\n"
+        "    st_native_low_video low(\n"
+        "        .clk_sys(clk), .reset_sys(reset), .hold(hold),\n"
+        "        .native_vblank(native_vblank), .native_display(native_display),\n"
+        "        .native_short_line(1'b0), .native_blank(1'b0), .native_word_loss(9'd0),\n"
+        "        .native_line(native_line), .native_cycle(native_cycle),\n"
+        "        .native_pixel_ce(native_pixel_ce), .native_lookup_ce(native_lookup_ce),\n"
+        "        .sync_mode(sync_mode), .screen_base(screen_base),\n"
+        "        .resolution(resolution), .palette(palette),\n"
+        "        .memory_req(low_memory_req), .memory_addr(low_memory_addr),\n"
+        "        .memory_ready(low_memory_ready), .memory_data(low_memory_data),\n"
+        "        .ram_write_committed(1'b0), .ram_write_addr(18'd0),\n"
+        "        .ram_write_data(16'd0), .ram_write_lanes(2'd0),\n"
+        "        .stream_we(low_stream_we), .stream_x(low_stream_x), .stream_y(low_stream_y),\n"
+        "        .stream_rgb(low_stream_rgb), .stream_pal(low_stream_pal), .stream_frame_done(low_frame_done),\n"
+        "        .debug_frames(), .debug_skipped(), .debug_underruns()\n"
+        "    );\n"
+        "    /* verilator lint_on PINCONNECTEMPTY */\n"
+        "endmodule\n"
+    )
+    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "-O2",
+                    "-Wall", "-Wno-DECLFILENAME", "-Wno-UNUSEDSIGNAL",
+                    "--top-module", "st_stream_capture_sim_top", "--Mdir", str(output),
+                    str(top_sv), str(SHARED / "fes_st_med_high_capture.v"), str(native),
+                    str(HERE / "stream_capture_tb.cpp")], check=True)
+    subprocess.run([str(output / "Vst_stream_capture_sim_top")], cwd=output, check=True)
 
 
 def run():
     subprocess.run([sys.executable, str(ROOT / "cores/fes-atari-st/sim/check_sources.py")], cwd=ROOT, check=True)
     diagnostic = ROOT / "build/diagnostics/fes-atari-st"
     subprocess.run([sys.executable, str(ROOT / "cores/fes-atari-st/diagnostic/firmware.py"),
-                    "--out", str(diagnostic)], cwd=ROOT, check=True)
+                    "--out", str(diagnostic)], check=True)
     parent = ROOT / "build/sim/de25-atari-st"
     parent.mkdir(parents=True, exist_ok=True)
     output = Path(tempfile.mkdtemp(prefix="standard-", dir=parent))
-    print(f"DE25 Atari ST simulation directory: {output}", flush=True)
     for name in ("microrom.mem", "nanorom.mem"):
-        shutil.copy(CPU / name, output / name)
-    # fx68kAlu evaluates `unique case(oper)` before reset with oper == 0; match DE10 ST_CPU_FLAGS.
-    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
-                    *["-Wno-" + name for name in WAIVERS], "--no-assert-case",
+        (output / name).write_bytes((CPU / name).read_bytes())
+    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
+                    *["-Wno-" + name for name in WAIVERS if verilator_config.knows("verilator", name)],
+                    "--no-assert-case",
                     "--top-module", "fes_de25_atari_st_standard", "--Mdir", str(output),
                     "-GBUILD_ID=128'h00112233445566778899aabbccddeeff",
-                    *["-I" + str(path) for path in includes()],
+                    *["-I" + str(path) for path in includes(output)],
                     "-CFLAGS", "-O2 -std=c++17", *map(str, sources(output)),
-                    str(HERE / "standard_tb.cpp")], cwd=ROOT, check=True)
+                    str(HERE / "standard_tb.cpp")], check=True, cwd=ROOT)
     subprocess.run([str(output / "Vfes_de25_atari_st_standard"), str(diagnostic / "firmware.rom")],
-                   cwd=output, check=True)
+                   check=True, cwd=output)
 
 
 if __name__ == "__main__":
-    run_native_video()
+    run_video_streams()
     run()
