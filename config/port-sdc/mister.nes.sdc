@@ -15,10 +15,24 @@ set_multicycle_path -from $nes_sdram -to $nes_clk -start -hold 1
 set_multicycle_path -from $nes_clk -to $nes_sdram -setup 2
 set_multicycle_path -from $nes_clk -to $nes_sdram -hold 1
 
-# Mapper flags and the download flag change only while the core is held or
-# loading, as upstream cuts them.
-foreach name {mapper_flags* downloading*} {
-    set from [get_registers -nowarn "${base}|emu|${name}"]
-    if {[get_collection_size $from] == 0} {error "mister.nes $name changed"}
-    set_false_path -from $from
-}
+# The controller's read word. The pins run on DRAM_CLK, clk85 inverted, and
+# data_reg samples DQ on every clk85 rising edge; the word the controller
+# keeps (at STATE_READY) is the one the chips drove for the edge a clock and a
+# half after the edge before it, so the read is timed to the second clk85 edge
+# after its DRAM_CLK launch, not the next half clock. The shell's pin delays
+# (worst tAC of the three grades at CAS 2) stay as they are; NES runs CAS 3.
+set nes_clk85 [get_clocks -nowarn "${base}|emu|pll|u_hvio|fes_mister_core_pll_hvio_outclk0"]
+if {[get_collection_size $nes_clk85] != 1} {error "mister.nes SDRAM clock changed"}
+set_multicycle_path -from [get_clocks DRAM_CLK] -to $nes_clk85 -setup -end 2
+set_multicycle_path -from [get_clocks DRAM_CLK] -to $nes_clk85 -hold -end 1
+
+# The PAL switch: cfg_block samples effective_sys_type (clk) on CLK_50M into
+# pald, then pald2, before it drives pll_cfg; pald is the synchroniser's first
+# register, as upstream's CLK_50M clock group cut it.
+set nes_pald [get_registers -nowarn "${base}|emu|cfg_block.pald"]
+if {[get_collection_size $nes_pald] != 1} {error "mister.nes PAL switch synchroniser changed"}
+set_false_path -to $nes_pald
+
+# Upstream also cuts every path from mapper_flags and downloading. Both are
+# registers in clk feeding logic in clk (and clk85, from the same VCO), so
+# here they are timed like any other path: no cut.
