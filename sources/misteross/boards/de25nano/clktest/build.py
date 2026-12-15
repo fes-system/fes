@@ -29,7 +29,6 @@ OFFSET = 0x10300
 TELEMETRY_OFFSET = 0x10400
 MACHINE_HZ = 51000000
 AUDIO_HZ = 12289157
-PARENT_SHA256 = "12de3950de16b511753f394f361a85fad242186865229fe750c72d0575332c9d"
 
 COMPONENT_VERILOG = (
     BOARD + "clktest/fes_de25_clktest_standard.v",
@@ -38,14 +37,12 @@ COMPONENT_VERILOG = (
     COMMON + "rtl/fes_video_720p.v",
     "sources/misteross/cores/fes-ramtest/rtl/ram_font.v",
     COMMON + "rtl/fes_display_cdc.v",
-    BOARD + "scanout/fes_de25_scanout.v",
+    BOARD + "scanout/fes_de25_min_scanout.v",
     BOARD + "shared-rtl/fes_gp_crossing.v",
-    BOARD + "shared-rtl/fes_menu_video.v",
 )
 COMPONENT_SV = (
     BOARD + "shared-rtl/fes_computer_mailbox.v",
-    BOARD + "scanout/fes_de25_session_display.v",
-    BOARD + "shared-rtl/fes_display_plane.v",
+    BOARD + "scanout/fes_de25_min_session_display.v",
     BOARD + "shared-rtl/fes_menu_control.v",
 )
 COMPONENT_HEADERS = (
@@ -108,7 +105,7 @@ def capture(revision=None):
     def read(path):
         return (ROOT / path).read_bytes() if revision is None else subprocess.check_output(
             ["git", "show", revision + ":" + path], cwd=ROOT)
-    sources = selected_scanout(read(BOARD + "scanout/build.py")).capture(revision)
+    sources = selected_scanout(read(BOARD + "scanout/build.py")).capture(revision, minimal_scanout=True)
     paths = (set(COMPONENT_VERILOG) | set(COMPONENT_SV) | set(COMPONENT_HEADERS) | set(TOP_WRAP_VERILOG) | {
         BOARD + "clktest/build.py",
         BOARD + "clktest/fes_de25_clktest_standard_hw.tcl",
@@ -116,7 +113,6 @@ def capture(revision=None):
         BOARD + "clktest/clktest_pll1.ip",
         BOARD + "clktest/clktest_pll_casc1.ip",
         BOARD + "clktest/clktest_pll2.ip",
-        BOARD + "shared-rtl/fes_menu_reader.v",
         BOARD + "display/build.py",
         BOARD + "ramtest_managed/build.py",
         BOARD + "spectrum/derive.py",
@@ -138,8 +134,6 @@ def component_files(sources):
     for path in COMPONENT_HEADERS:
         files["generated/" + Path(path).name] = sources[path]
     files["fes_de25_clktest_standard_hw.tcl"] = sources[BOARD + "clktest/fes_de25_clktest_standard_hw.tcl"]
-    files["fes_menu_reader_de25.v"], derived["fes_menu_reader_de25.v"] = display.retarget_menu_ram(
-        sources[BOARD + "shared-rtl/fes_menu_reader.v"])
     files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = derive.transport(
         sources[BOARD + "zx81-hps/fes_de25_computer.v"])
     return files, derived, display
@@ -251,11 +245,11 @@ def prepare(archive, output, revision=None):
         {"sources": {name: sha(data) for name, data in sorted(sources.items())}},
         sort_keys=True,
     ).encode())[:32]
-    scanout.capture = lambda revision=None: sources.copy()
+    scanout.capture = lambda revision=None, *, minimal_scanout=False: sources.copy()
     selected_revision = revision or identity().get("base_revision", identity().get("fes_revision"))
     output, combined, hps, _ = scanout.prepare(
         archive, output, selected_revision,
-        hps_first=True, linux_dma=True, package_build_id=build_id, window=False,
+        hps_first=True, linux_dma=True, package_build_id=build_id, window=False, minimal_scanout=True,
     )
     directory = output / "combined/hps"
     project = directory / "project"
@@ -271,13 +265,16 @@ def prepare(archive, output, revision=None):
     (local / "clktest_pll2.ip").write_bytes(sources[BOARD + "clktest/clktest_pll2.ip"])
     (local / "clktest-clocks.sdc").write_bytes(sources[BOARD + "clktest/clktest-clocks.sdc"])
     (local / "fes_de25_scanout_hw.tcl").unlink()
+    (local / "fes_de25_min_scanout_hw.tcl").unlink()
+    out_reset = load(BOARD_DIR / "scanout/output_reset.py", "de25_clktest_output_reset")
+    board_v = local / "fes_de25_scanout_board.v"
+    board_v.write_text(out_reset.separate_scanout_reset(board_v.read_text()))
 
     script_path = project / "integrate-mailbox.tcl"
     script = script_path.read_text()
     for before, after in (
-        ("add_instance fes_scanout fes_de25_scanout 1.0", "add_instance fes_scanout " + COMPONENT + " 1.0"),
-        ("add_connection fes_pixel_clk.out_clk fes_scanout.clk",
-         "add_connection fes_pixel_clk.out_clk fes_scanout.clk\n"
+        ("add_instance fes_scanout fes_de25_min_scanout 1.0", "add_instance fes_scanout " + COMPONENT + " 1.0"),
+        ("add_connection periph_clk.out_clk fes_scanout.clk_sys",
          "add_connection periph_clk.out_clk fes_scanout.clk_sys\n"
          "add_connection periph_rst_in.out_reset fes_scanout.system_reset\n"
          "add_connection pb_cpu_0.m0 fes_scanout.computer\n"
@@ -340,6 +337,8 @@ def prepare(archive, output, revision=None):
 
     inputs_path = directory / "inputs.json"
     inputs = json.loads(inputs_path.read_text())
+    inputs["scanout"]["source_sha256"][board_v.name] = sha(board_v.read_bytes())
+    inputs["scanout"]["split_first_lock"] = True
     if revision is None:
         inputs.pop("fes_revision", None)
         inputs.update(base_revision=selected_revision, source_classification="working-copy-diagnostic")
@@ -387,9 +386,6 @@ def main(argv=None):
         with quartus_lease():
             combined.generate(output / "combined", hps, display, tool, version)
             scanout.repair_generated_reset_timing(directory)
-            helper = scanout.shared_reset_helper(directory)
-            helper.ORIGINAL_SHA256 = {**helper.ORIGINAL_SHA256, helper.PARENT: PARENT_SHA256}
-            helper.apply(directory)
             if args.action == "build":
                 artifact = hps.compile_project(directory, tool)
                 hps.linux_configuration_artifacts(directory, tool, artifact, hps_initialization="HPS FIRST")

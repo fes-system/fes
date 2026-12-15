@@ -20,16 +20,23 @@ class ClktestBuildTests(unittest.TestCase):
         spec = load('de25_clktest_spec', HERE / 'build.py')
         sources = spec.capture()
         files, derived, display = spec.component_files(sources)
+        tcl = files['fes_de25_clktest_standard_hw.tcl']
+        tcl_tokens = set(tcl.decode().replace('{', ' ').replace('}', ' ').split())
         for name in ('fes_de25_clktest_standard.v', 'fes_de25_clktest_video.v',
                      'fes_clock_measure.v', 'fes_de25_computer_transport.v',
+                     'fes_de25_min_scanout.v', 'fes_de25_min_session_display.v',
                      'fes_video_720p.v', 'ram_font.v'):
             self.assertIn(name, files)
-            self.assertIn(name.encode(), files['fes_de25_clktest_standard_hw.tcl'])
+            self.assertIn(name, tcl_tokens)
+        for legacy in ('fes_de25_scanout.v', 'fes_de25_session_display.v',
+                       'fes_menu_video.v', 'fes_menu_reader_de25.v', 'fes_display_plane.v'):
+            self.assertNotIn(legacy, files)
+            self.assertNotIn(legacy, tcl_tokens)
         self.assertIn('fes_de25_clktest_standard_hw.tcl', files)
         self.assertEqual(spec.TELEMETRY_OFFSET, 0x10400)
-        self.assertIn(b'telemetry telemetry_ clk_sys system_reset 6 64', files['fes_de25_clktest_standard_hw.tcl'])
+        self.assertIn(b'telemetry telemetry_ clk_sys system_reset 6 64', tcl)
         self.assertIn('fes_de25_computer_transport.v', derived)
-        self.assertIn('fes_menu_reader_de25.v', derived)
+        self.assertNotIn('fes_menu_reader_de25.v', derived)
         plls = spec.verify_pll_ips(
             display,
             sources[spec.BOARD + 'clktest/clktest_pll1.ip'],

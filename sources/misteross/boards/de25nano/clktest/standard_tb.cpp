@@ -53,6 +53,7 @@ struct Board {
         dut.dps_clk = 0;
         dut.reset_n = 0;
         dut.pixel_reset_n = 0;
+        dut.scanout_reset_n = 0;
         dut.video_ready = 1;
         dut.stream_ready = 1;
         dut.clock_fault = 0;
@@ -80,6 +81,7 @@ struct Board {
         run_sys(16);
         dut.reset_n = 1;
         dut.pixel_reset_n = 1;
+        dut.scanout_reset_n = 1;
         run_sys(16);
     }
 
@@ -92,7 +94,13 @@ struct Board {
         if (next_sys == best) {
             next_sys += static_cast<double>(kSysHalfPs);
             dut.clk_sys = !dut.clk_sys;
-            if (dut.clk_sys) ret = 1;
+            if (dut.clk_sys) {
+                ret = 1;
+                dut.avm_readdatavalid = (display_pending != 0) ? 1 : 0;
+                dut.avm_response = 0;
+                if (dut.avm_readdatavalid) --display_pending;
+                if (dut.avm_read && !dut.avm_waitrequest) display_pending += dut.avm_burstcount;
+            }
         }
         if (next_mach == best) {
             next_mach += static_cast<double>(kMachHalfPs);
@@ -101,12 +109,6 @@ struct Board {
         if (next_pix == best) {
             next_pix += static_cast<double>(kPixHalfPs);
             dut.pixel_clk = !dut.pixel_clk;
-            if (dut.pixel_clk) {
-                dut.avm_readdatavalid = (display_pending != 0) ? 1 : 0;
-                dut.avm_response = 0;
-                if (dut.avm_readdatavalid) --display_pending;
-                if (dut.avm_read && !dut.avm_waitrequest) display_pending += dut.avm_burstcount;
-            }
         }
         if (next_base == best) {
             next_base += kBaseHalfPs;
@@ -231,6 +233,7 @@ int main(int argc, char **argv) {
     require((b.ok(1, 7, 0, "capabilities") & 0x200f) == 0x200f, "shell capabilities differ");
     b.ok(2, 0, 1, "release");
     require(b.dut.dps_enable == 1, "dps_enable should default to 1");
+    require(b.dut.ui_active == 0, "ui_active should stay low at boot");
 
     // 2 * GATE_CYCLES (10000) + CDC latency -> first valid delta window completes.
     for (int i = 0; i < 30000 && (!b.dut.casc_pass || !b.dut.dps_pass); ++i)
@@ -284,6 +287,13 @@ int main(int argc, char **argv) {
         }
     }
     require(dps_failed, "expected DPS FAIL when clock drifts outside tolerance");
+
+    bool saw_de = false;
+    for (int i = 0; i < 400000 && !saw_de; ++i) {
+        b.step();
+        if (b.dut.pixel_clk && b.dut.video_de) saw_de = true;
+    }
+    require(saw_de && !b.dut.ui_active, "status_video raster did not reach video output");
 
     b.ok(2, 0, 0, "hold");
     std::cout << "PASS clktest managed shell: transport, dual fractional measurement PASS, and detune FAIL\n";
