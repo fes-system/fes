@@ -1158,8 +1158,8 @@ module pcp5_boot16 (
             end
             ALU_EXEC,MOV_MEM,ROTATE_WRITE,XCHG_WRITE: begin
                 reg_a=phase==MOV_MEM && group_pop_mem ? 4 : mem_alu_byte ? {1'b0,mem_alu_dest[1:0]} : mem_alu_dest;
-                // CMPXCHG8B's source: ECX beside EDX, then EBX for the low half.
-                if (pair_operand) reg_b=phase==MOV_MEM ? 3'd3 : 3'd1;
+                // CMPXCHG8B's source: EBX for the low half, then ECX.
+                if (pair_operand) reg_b=phase==MOV_MEM ? 3'd1 : 3'd3;
             end
             MUL_WRITE_LOW: reg_a=mul_dest;
             MUL_WRITE_HIGH: reg_a=2;
@@ -2042,8 +2042,8 @@ module pcp5_boot16 (
             else flags[11]=(compare || add_flags) && (compare==(lhs[15]^rhs[15])) && (lhs[15]^result[15]);
             flag_we=1;
         end
-        // CMPXCHG8B changes ZF alone, as it stores or loads.
-        if (phase==MOV_MEM && pair_operand) begin flag_we=1; flags[6]=!mem_alu_write; flags[16]=0; end
+        // CMPXCHG8B changes ZF alone, as it stores.
+        if (phase==MOV_MEM && pair_operand) begin flag_we=1; flags[6]=first_test; flags[16]=0; end
         // A 16-bit segment-limit fault requires system exception delivery
         // beyond this slice. Hold at the offending instruction before any
         // partial data write, segment change, or wrap into an adjacent segment.
@@ -2731,9 +2731,12 @@ module pcp5_boot16 (
                     selector<=wanted_selector; segment<=wanted_segment;
                     desc_operation<=wanted_segment==2 ? 1 : wanted_segment==6 ? 3 : wanted_segment==7 ? 4 : 0; phase<=DESCRIPTOR_LOAD;
                 end else if (pair_second) begin
-                    // CMPXCHG8B's low half follows its high half.
-                    mem_alu_operand<=data_b; mem_alu_dest<=0; pair_second<=0;
-                    pending_addr<=mem_alu_segment+first_ea_offset;
+                    // CMPXCHG8B's high half follows its low half: ECX, or the
+                    // half that was read, which EAX takes as EDX took the other.
+                    pair_second<=0; mem_alu_dest<=0;
+                    pending_addr<=mem_alu_segment+far_selector_offset;
+                    if (exchange_memory) begin mem_alu_operand<=saved; saved<=mem_alu_operand; end
+                    else mem_alu_operand<=data_b;
                 end else begin
                     if (active_msw && load_msw) begin
                         cr0[3:0]<={mem_rdata[3:1],mem_rdata[0] || cr0[0]}; tlb_flush<=mem_rdata[0] && !cr0[0];
@@ -2749,14 +2752,20 @@ module pcp5_boot16 (
                         if (!pair_second) begin
                             first_test<=exchange_compare ? alu_zero : alu_less; pair_second<=1;
                             mem_alu_reverse<=exchange_compare; mem_alu_dest<=2;
+                            // CMPXCHG8B keeps the low half it read.
+                            if (exchange_compare) mem_alu_operand<=saved;
                             pending_addr<=mem_alu_segment+far_selector_offset; phase<=ALU_READ;
-                        end else if (exchange_compare) begin
-                            // Equal, ECX:EBX is stored. Otherwise EDX:EAX is loaded
-                            // from a destination that both reads found writable.
-                            mem_alu_operand<=data_b; mem_alu_write<=!(first_test && alu_zero); phase<=MOV_MEM;
-                        end else if (!mem_alu_reverse) begin
+                        end else if (!exchange_memory) begin
                             // The verdict waits a step in a register, off the comparison.
-                            first_test<=first_test || alu_less; mem_alu_reverse<=1;
+                            first_test<=exchange_compare ? first_test && alu_zero : first_test || alu_less;
+                            exchange_memory<=1;
+                        end else if (exchange_compare) begin
+                            // Equal, ECX:EBX is stored. Otherwise a Pentium stores back
+                            // the quadword it read, and EDX:EAX take it: the exchange
+                            // store writes the low half while EDX takes the high one,
+                            // then the high half while EAX takes the low one.
+                            pending_addr<=mem_alu_segment+first_ea_offset; phase<=MOV_MEM;
+                            if (first_test) begin mem_alu_operand<=data_b; exchange_memory<=0; end
                         end else if (first_test) instruction_fault(8'd5);
                         else begin ip<=pending_ip; retired<=1; phase<=RUN; end
                     end else if (exchange_compare) begin
