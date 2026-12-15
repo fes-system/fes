@@ -111,14 +111,20 @@ backdrop. With the two fixed drive packets an earlier bench sent, the run
 is the same as far as it was looked at.
 
 The shell opens its pointer on channel B and never sets channel A's mask.
-With the first pointer then put at a quarter across and three quarters
-down, the cursor position the ROM writes into its ICA is X 191 and Y 209,
-which is what its driver's arithmetic gives for that packet (and half of
-it for Y). With the primary button pressed after that, the shell turns
-the cursor on, moves it over one of two buttons it has drawn, Options and
-Open, and the picture shows them and the arrow. The pictures were looked
-at, not compared value by value with anything, and the last line of that
-one has marks in it that are not explained.
+The first pointer was then moved to three places in turn. Each time the
+cursor position the ROM writes into its ICA is what its driver's
+arithmetic gives for the packet: X 191, 575 and 143 for a quarter, three
+quarters and three sixteenths across, and Y 209, 69 and 227 (half the
+driver's figure) for three quarters, a quarter and thirteen sixteenths
+down. With the primary button pressed at the first place, the shell turns
+the cursor on and puts it at X 640, Y 195 itself, shows two buttons,
+Options and Open, and at the release the cursor is back at the pointer.
+With the button pressed at the third place, which is inside Options, the
+shell draws its options screen: CD-Audio, General, Time and Date, Storage
+and Exit. The same ROM with the 60 Hz reply sets FD in DCR1 and gives 240
+lines; that run was not taken past the first press. The pictures were
+looked at, not compared value by value with anything. One run each, with
+one bench, by the author of both.
 
 The boot needed three corrections on the way: the 68070's UART enable (see that
 README), the board's device block, and PA reading one without interlace.
@@ -158,10 +164,16 @@ The data sheet leaves these open. Each is a marked `CHOICE` in the RTL:
   the sixteen fixed colours, how the mix rounds, register bits the tables
   do not name) is listed in `cdi_mcd212_picture.sv`.
 - A field starts at line 0 and its ICA with it; the ICA is ended a line
-  before DA rises if nothing stopped it. Each line's DCA runs as that line
-  starts, before its pixels, which is what the 490's ROM needs: its first
-  DCA line carries the first display line's video start address. Figure 4-2
-  draws the DCA after a line's display. The DCA's pointer is loaded from the
+  before DA rises if nothing stopped it. A line's DCA runs after its display, as
+  figure 4-2 draws it, and what it loads is for the following line, as the
+  data sheet says of a video start address reloaded there. The 490's ROM
+  is written for that: its shell's ICA makes both planes transparent, so
+  the first line is the backdrop, and the first DCA line turns the planes
+  on and carries the second bitmap line's address; channel 2's table has
+  each line's address a DCA line early in the same way. An earlier state
+  of this core ran each DCA before its own line, on a misreading of the
+  channel 2 table; the shell's second screen then showed a line of memory
+  past the bitmap at the bottom. The DCA's pointer is loaded from the
   DCP register as the field starts. The rest
   of what section 5.4 leaves open is listed in the two modules.
 - DA is up for the K active lines of tables 5-6 and 5-7 and no others. The
@@ -231,7 +243,7 @@ channel; and FCLR.
 time, as the ROM's driver does, with the next one whole after it; commands
 that are not queries; boot's bytes on channels A and B never finding the
 FIFO full; FCLR; each pointer's packet bit for bit, and where the ROM's
-arithmetic, copied into the bench, puts it; the rest between packets; a
+arithmetic, restated in the bench, puts it; the rest between packets; a
 pointer leaving the picture; the two ports apart and with a reply at once;
 and the drive's channel both ways.
 

@@ -389,8 +389,8 @@ void control() {
         same = got.size() == lines.size() + 275;
         for (size_t n = 0; same && n < got.size(); ++n) same = got[n].instr == (n < lines.size() ? lines[n] : STOP) && got[n].dca == (n > 0);
         equal("DCA: every line's instructions, eight at most, and a stop on each of the other 275", same, 1);
-        equal("DCA: the first line's are fetched as the first active line starts", got.size() > 6 ? got[1].line : 0, 26);
-        equal("DCA: the next line's a line later", got.size() > 6 ? got[6].line : 0, 27);
+        equal("DCA: the first line's are fetched as the first active line ends", got.size() > 6 ? got[1].line : 0, 27);
+        equal("DCA: the next line's a line later", got.size() > 6 ? got[6].line : 0, 28);
         equal("DCA: reload DCP does nothing, reload DCP and stop moves the pointer", part.top.dcp1, 0x3000);
         equal("DCA: the last VSR loaded", part.top.vsr1 << 8 | (part.top.dcr1 & 0x3f), 0x555502);
         equal("DCA: the interrupt", part.status(CSR2) & 0x04, 0x04);
@@ -611,13 +611,13 @@ void picture() {
     }
     equal("cursor: it blinks, 12 fields on and 12 off", lit, 24);
 
-    // The DCA reloads the video start for the third line; the fourth follows it.
+    // The second line's DCA reloads the video start: it is the third line's; the fourth follows it.
     s = {};
     s.dcp = 0x20003000;
-    part.put(0x3080, 0x40018000);
+    part.put(0x3040, 0x40018000);
     part.write(DCR1, 0xc300);
     set(s);
-    equal("DCA: a line's reload VSR is that line's start", part.pixel(1, 0) == 0xf8f800 && part.pixel(2, 0) == GREEN, 1);
+    equal("DCA: a line's reload VSR is the following line's start", part.pixel(1, 0) == 0xf8f800 && part.pixel(2, 0) == GREEN, 1);
     equal("DCA: and the next line follows on from it", part.pixel(3, 0), RED);
     part.write(DCR1, 0xc200);
 

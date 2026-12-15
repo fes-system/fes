@@ -31,8 +31,9 @@
 //     that channel's interrupt mask, and 2^20 clocks have passed since its
 //     last one, about 29 a second at 30 MHz. Off the picture the position
 //     sent is the last one that was on it, so only a button or pen-down
-//     change makes a packet, as the document asks of a device. The first
-//     packet after reset is sent whatever the state.
+//     change makes a packet, as the document asks of a device. After
+//     reset the host is taken to know a pointer off the picture at the top
+//     left with no button pressed, so nothing is sent until that changes.
 //   - A query that arrives while a reply waits replaces it.
 //   - The ROM's boot code reads four bytes of a reply and its driver three;
 //     four are sent, and the driver's interrupt handler reads the fourth as
@@ -88,8 +89,7 @@ module cdi_slave (
         logic [1:0] buttons;
         logic [9:0] x, y;
     } pointer_t;
-    pointer_t        now [2], told [2];
-    logic [1:0]      known;                // a packet has been sent since reset
+    pointer_t        now [2], told [2];    // told: what the host last had
     logic [19:0]     rest [2];             // clocks until the port may send again
     logic [1:0]      due;
     logic            port;                 // the pointer port that sends next, the first before the second
@@ -98,7 +98,7 @@ module cdi_slave (
         now[n] = '{pen: !pointer_offscreen[n], buttons: pointer_buttons[2 * n +: 2],
                    x: pointer_offscreen[n] ? told[n].x : pointer_x[16 * n + 6 +: 10],
                    y: pointer_offscreen[n] ? told[n].y : pointer_y[16 * n + 6 +: 10]};
-        due[n] = host_mask[1 - n] && rest[n] == 20'd0 && (!known[n] || now[n] != told[n]);
+        due[n] = host_mask[1 - n] && rest[n] == 20'd0 && now[n] != told[n];
     end
 
     logic       query_waiting;
@@ -142,7 +142,6 @@ module cdi_slave (
             index <= 2'd0;
             sending <= 1'b1;
             told[port] <= now[port];
-            known[port] <= 1'b1;
             rest[port] <= '1;
         end
 
@@ -151,7 +150,6 @@ module cdi_slave (
             query_waiting <= 1'b0;
         end
         if (reset) begin
-            known <= 2'b00;
             told[0] <= '0;
             told[1] <= '0;
             rest[0] <= 20'd0;

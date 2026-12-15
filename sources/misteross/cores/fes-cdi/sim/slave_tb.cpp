@@ -186,12 +186,11 @@ void pointers() {
 
     // The second port is channel A and independent of the first.
     part.write(IMR, 0x0a);
-    part.wait_irq(16);
-    equal("pointer: port 2 is channel A", part.read(ISR) & 0x0a, 0x02);
-    equal("pointer: its first packet, off the picture at reset", part.four(0), 0x40000080);
+    for (unsigned n = 0; n < 64; ++n) part.clock();
+    equal("pointer: a port off the picture since reset sends nothing", part.read(ISR) & 0x0a, 0);
     part.point(1, 0x0040, 0xffff, 1, false);
-    for (unsigned n = 0; n < REST; ++n) part.clock();
     part.wait_irq(64);
+    equal("pointer: port 2 is channel A", part.read(ISR) & 0x0a, 0x02);
     equal("pointer: port 2's own state", part.four(0), 0x602f01bf);
     equal("pointer: port 1 said nothing meanwhile", part.read(ISR) & 0x08, 0);
 
