@@ -30,7 +30,7 @@ module pcp5_uv #(
     input wire [31:0] scalar_gpr_data, scalar_flags_data,
     // commit_pc is the oldest instruction not yet retired.
     output logic [31:0] pc,
-    output wire [31:0] commit_pc,
+    output logic [31:0] commit_pc,
     input wire [127:0] insn_bytes,
     input wire [4:0] insn_count,
     input wire [3:0] registered_u_length,
