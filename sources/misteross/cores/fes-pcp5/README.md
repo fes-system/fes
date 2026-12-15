@@ -27,11 +27,15 @@ make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS='--download --boot --boot-disk'
 make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS=--kernel
 make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS=--fp32
 make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS=--compare
+make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS='--v86 --high-clock'
+make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS='--census-v86 --high-clock'
 make -C cores/fes-pcp5 quake-span quake-at-span QUAKE_EXE=/path/to/QUAKE.EXE
 make -C cores/fes-pcp5 quake-at-span16 quake-at-span16-flat QUAKE_EXE=/path/to/QUAKE.EXE
 python3 cores/fes-pcp5/sim/at_system.py --build-only
 python3 cores/fes-pcp5/sim/at_system.py --clock bringup --download
 ```
+
+`--v86` runs a small protected-mode monitor and a virtual 8086 task under the oracle: entry by IRET and by task switch, the exits through interrupts and faults, the IOPL traps, and the I/O permission bitmap. The five census groups (`--census`, `--census16`, `--census-real`, `--census-user16`, `--census-v86`) run every one-byte and two-byte opcode, with its ModRM forms and prefixes, once in each mode against the oracle and compare registers, flags, memory and ports after each. A form the sequencer does not implement stops the core, and the census counts it as stopped. A form that runs and disagrees is counted as differed, and the group fails. `--high-clock` builds the RTL the packages build.
 
 `make -C cores/fes-pcp5 at-irq` runs a guest that programs the original AT 8259, takes two IRQ0 edges through the ISA acknowledge sequence, sends EOIs and returns through IRET. The same test checks delayed memory and I/O, held INTR and INTA, reset, and interrupt shadows through the first protected-mode instruction. The Bochs boot oracle separately checks word and dword PUSHF/POPF, including segment-limit faults. Its AT port test follows 18 original IN/OUT instructions through 40 device cycles, including a VGA indexed-register word write and ATA IDENTIFY readback. The scalar CPU also executes string port I/O, including the ATA BIOS’s repeated 16-bit data reads. Protected-mode I/O privilege checks remain open.
 
