@@ -65,6 +65,7 @@ type ProgramBackend struct {
 	stagedError   error
 	c64Disks      *ProgramC64DiskSet
 	storage       ProgramStorageHandler
+	contentPage   ProgramContentPageProvider
 	pendingMu     sync.Mutex
 	pendingLaunch *pendingMenuLaunch
 }
@@ -353,12 +354,15 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 			return programError(r, 409, "NOT_READY", "native service is not ready")
 		}
 		var selected *ProgramEntry
+		b.viewMu.RLock()
 		for i := range b.entries {
 			if b.entries[i].ID == body.Game {
-				selected = &b.entries[i]
+				copyEntry := b.entries[i]
+				selected = &copyEntry
 				break
 			}
 		}
+		b.viewMu.RUnlock()
 		if selected == nil {
 			return programError(r, 404, "UNKNOWN_GAME", "catalog ID is unavailable")
 		}
