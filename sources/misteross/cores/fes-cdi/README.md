@@ -11,7 +11,7 @@ no board top, no package and no recipe.
 | Processor | The first-party SCC68070 in `cores/fes-common/rtl/m68070` |
 | MCD212, system half | `rtl/cdi_mcd212.sv`: the reset memory swap, the address decode, the two DRAM banks, the ROM's data acknowledge delay, the bus-error watchdog with its flag, the control and status registers, the interrupt equation, and the line and field counters behind the DA and PA status bits |
 | MCD212, control programs | `rtl/cdi_mcd212_control.sv`, one for each channel inside `cdi_mcd212`: the ICA in the vertical retrace and the DCA after each active line, fetched from the DRAM the processor is using, with the pointer, video start, display parameter and interrupt instructions carried out. |
-| MCD212, picture | `rtl/cdi_mcd212_picture.sv`: the decoder's registers and CLUT, bitmap files in CLUT7 on either plane and CLUT8 on plane A at normal resolution, the colour key with its mask, overlay in either order and mixing by the weights, the backdrop, the cursor with its blink, and HSYNC, VSYNC and blanking for the master mode. The picture comes out one line late, from a line buffer. **Not written:** CLUT4 and double resolution, CLUT7+7, DYUV, RGB555, run-length and mosaic files, region control, external video and the slave sync modes. A plane in a mode not written is transparent. Nothing takes the picture to a display yet: the core has no top level |
+| MCD212, picture | `rtl/cdi_mcd212_picture.sv`: the decoder's registers and CLUT, bitmap files in CLUT7 and DYUV on either plane and CLUT8 on plane A at normal resolution, the colour key with its mask, overlay in either order and mixing by the weights, the backdrop, the cursor with its blink, and HSYNC, VSYNC and blanking for the master mode. The picture comes out one line late, from a line buffer. **Not written:** CLUT4 and double resolution, CLUT7+7, RGB555, run-length and mosaic files, region control, external video and the slave sync modes. A plane in a mode not written is transparent. Nothing takes the picture to a display yet: the core has no top level |
 | Machine | `rtl/cdi_machine.sv` joins the two, deselects the MCD212 for the board's devices at `h300000`-`h3FFFFF`, holds the clock and the slave, and puts the MCD212's interrupt on INT1N and the slave's on IN2N with an autovector. The DRAM, the ROM, the rest of the board's devices, two pointers and the slave's channel to the CD drive are ports |
 | Clock and non-volatile RAM | `rtl/cdi_m48t08.sv`: the M48T08's 8K bytes and its clock and calendar, with the read, write and stop bits. It takes a pulse each second from the machine. Nothing loads or saves its contents yet |
 | Slave processor, host side | `rtl/cdi_hc05i8_host.sv`: the MC68HC05i8's M68000 interface as the 68070 sees it, four channels of four-byte FIFOs each way with their status, interrupt and mode registers. The microcontroller's side is ports |
@@ -130,13 +130,21 @@ ROM goes to three frames before the disc label, takes the label's sector
 out by DMA, goes on to the path table and the directory it names, and
 then reads on: the audio processor's interrupt asked for and answered,
 and some hundreds of frames with seeks between them, each landing a few
-frames before a file that directory names. The
-shell's video program is replaced by another, and the picture at the end
-of the run, 16 seconds in, is one flat colour; whether that is right for
-that moment of that title is not known, and no picture of a title has
-been seen. The first try stopped where the driver waits for the audio
-processor's interrupt, which is why that much of it is written. One disc,
-one run.
+frames before a file that directory names. The first try stopped where
+the driver waits for the audio processor's interrupt, which is why that
+much of it is written.
+
+The title then puts its own video program in place of the shell's: plane
+B in DYUV between two lines of the field, plane A a run-length file with
+a weight of zero. `cdi_machine`'s picture output shows the title's
+opening mark fading in on plane B, 10 to 11 seconds after reset, and the
+same words come out of a separate decoding of the DRAM by section 7.1's
+rules, done before the module was written. Above and below the lines the
+title turns the planes on for, the picture is the backdrop register's
+colour as the shell left it, a red; whether a player shows that is not
+known. The title then goes on to a program with both planes in CLUT7 and
+reads far into the disc. Not looked at: any later picture, and plane A's
+run-length file, which is not written. One disc; no sound.
 
 The shell opens its pointer on channel B and never sets channel A's mask.
 The first pointer was then moved to three places in turn. Each time the
@@ -274,6 +282,14 @@ FIFO full; FCLR; each pointer's packet bit for bit, and where the ROM's
 arithmetic, restated in the bench, puts it; the rest between packets; a
 pointer leaving the picture; the two ports apart and with a reply at once;
 and the drive's channel both ways.
+
+For DYUV, the bench holds section 7.1's rules restated and compares every
+pixel of two lines of pseudo-random data on each plane, from two start
+values on plane A, with pixels inside and outside the limits; and it
+checks that a coding method a DCA loads is the following line's, as a
+reloaded video start is. Both of the choices in DYUV (the mean rounded
+down, seven bits out) are in the bench's restatement as they are in the
+module, so the bench does not test them.
 
 `cd` checks the drive stand-in and the MCD221 together through the slave,
 as the ROM drives them, with a disc of the bench's own: the status, start
