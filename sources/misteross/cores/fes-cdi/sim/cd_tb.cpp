@@ -25,7 +25,7 @@ void equal(const std::string &name, uint64_t got, uint64_t want) {
     }
 }
 
-constexpr unsigned IER = 0x2584, ISR = 0x2586, BMAN = 0x2594, CCR = 0x2596, DMACTL = 0x25c2, IDR = 0x25c4;
+constexpr unsigned IER = 0x2584, ISR = 0x2586, BMAN = 0x2594, CCR = 0x2596, APCR = 0x25a6, ASTAT = 0x25aa, DMACTL = 0x25c2, IDR = 0x25c4;
 constexpr unsigned DATA0 = 0x1200, Q0 = 0x1b24, DATA1 = 0x1bc2, Q1 = 0x24e6;
 constexpr unsigned FRAME = 6000;
 
@@ -134,6 +134,14 @@ struct Part {
 void status() {
     Part part;
     equal("MCD221: the identification register", part.read(IDR), 0xcd02);
+    equal("audio: ASTAT at reset", part.read(ASTAT), 0x0400);
+    part.write(IER, 0x0008);
+    part.write(APCR, 0x0142);
+    equal("audio: a start command does not interrupt", part.top.c_irq, 0);
+    part.write(APCR, 0x00a0);
+    equal("audio: asked for its interrupt, the audio processor gives it", part.top.c_irq, 1);
+    equal("audio: ISR bit 3, with ASTAT bit 7", uint32_t(part.read(ISR)) << 16 | part.read(ASTAT), 0x00080480);
+    part.write(IER, 0x0000);
     equal("drive: status with a disc in and the tray shut", part.ask(0xb0000000), 0xb0000205);
     equal("drive: the disc's start", part.ask(0xb1000000), 0xb1000200);
     equal("drive: one disc in a tray", part.ask(0xb2000000), 0xb2100100);

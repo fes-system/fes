@@ -17,6 +17,9 @@
 //               Q buffer; reading it clears it
 //   h2594 BMAN  bit 2/3 data buffer 0/1 holds a sector, bit 4/5 Q buffer 0/1
 //   h2596 CCR   h0100 stops decoding; a word with bit 2 or bit 4 starts it
+//   h25A6 APCR  a word with bit 5 asks the audio processor for its
+//               interrupt: ISR bit 3 and ASTAT bit 7 are set at once
+//   h25AA ASTAT h0400, and bit 7 once the audio processor has interrupted
 //   h25C2 DMACTL bit 14 starts a DMA transfer (REQ), bit 13 is its
 //               direction (set: chip to memory), bits 12-0 the word it
 //               starts at; the word steps with each operand and DONE ends it
@@ -24,8 +27,8 @@
 // Every other address holds what is written to it, the microcode the host
 // downloads included, and does nothing.
 //
-// Not written: the audio processor (ADPCM, CD-DA, mixing, its interrupt and
-// registers), file and channel selection, the error flags of a sector or of
+// Not written: the audio processor beyond that answer (ADPCM, CD-DA,
+// mixing: there is no sound), file and channel selection, the error flags of a sector or of
 // Q, the R-W subcode, the self test, the vector the chip can give.
 //
 // CHOICE, where the ROM's use does not settle it:
@@ -37,6 +40,11 @@
 //   - CCR's words are known only by when the ROM writes them: h0100 at the
 //     end of every operation, and h00C4, h0094, h0044 or h0010 where one
 //     starts. Decoding turns on with the frame after the write.
+//   - The ROM writes APCR h00A0 for an interrupt now and h0020 for one when
+//     playing is done, and then waits for ISR bit 3 with ASTAT bit 7. With
+//     nothing ever playing, both are answered at once. ASTAT's bit 7 is not
+//     cleared again, and its h0400 is the reset value the cdichips notes
+//     give; the ROM is not seen to need either.
 //   - The registers repeat every 16 KB: the chip has address pins A13-A1.
 module cdi_mcd221 (
     input  logic        clk,
@@ -65,13 +73,13 @@ module cdi_mcd221 (
     input  logic [7:0]  rx_data,
     input  logic        rx_end
 );
-    localparam logic [12:0] IER = 13'h12c2, ISR = 13'h12c3, BMAN = 13'h12ca, CCR = 13'h12cb,
-                            DMACTL = 13'h12e1, IDR = 13'h12e2;
+    localparam logic [12:0] IER = 13'h12c2, ISR = 13'h12c3, BMAN = 13'h12ca, CCR = 13'h12cb, APCR = 13'h12d3,
+                            ASTAT = 13'h12d5, DMACTL = 13'h12e1, IDR = 13'h12e2;
 
     logic [15:0] ram [8192];
     logic [15:0] ier, isr;
     logic [7:0]  bman;
-    logic        decoding, taking, set, between;
+    logic        decoding, taking, set, between, audio_int;
     logic [11:0] main_n;
     logic [3:0]  q_n;
     logic [7:0]  high;
@@ -103,6 +111,7 @@ module cdi_mcd221 (
                 ISR: rdata <= isr;
                 BMAN: rdata <= {8'd0, bman};
                 IDR: rdata <= 16'hcd02;
+                ASTAT: rdata <= {8'h04, audio_int, 7'd0};
                 default: rdata <= ram[addr];
             endcase
             if (!we && addr == ISR) isr <= 16'd0;
@@ -111,6 +120,10 @@ module cdi_mcd221 (
                 BMAN: bman <= {bman[7:2] & ~wdata[7:2], bman[1:0] | wdata[1:0]};
                 CCR: if (wdata[8]) decoding <= 1'b0;
                      else if (wdata[2] || wdata[4]) decoding <= 1'b1;
+                APCR: if (wdata[5]) begin
+                    isr[3] <= 1'b1;
+                    audio_int <= 1'b1;
+                end
                 DMACTL: begin
                     dma_req <= wdata[14];
                     dma_out <= wdata[13];
@@ -151,6 +164,7 @@ module cdi_mcd221 (
             isr <= 16'd0;
             bman <= 8'd0;
             decoding <= 1'b0;
+            audio_int <= 1'b0;
             taking <= 1'b0;
             between <= 1'b0;
             set <= 1'b0;
