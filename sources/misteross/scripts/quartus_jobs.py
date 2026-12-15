@@ -52,12 +52,22 @@ quartus_ipgenerate starts sees it. Quartus Pro 26.3 documents
 qsys-generate --jvm-max-heap-size, and a direct qsys-generate gets that flag.
 quartus_ipgenerate does not forward it.
 
-A Pro job is reserved its full peak unless a verified measurement
-(quartus-workload-measurements.toml) matches it. --peak-gib N declares a
-smaller job's own peak instead, such as synthesis alone or a timing report on
-a finished fit. It only lowers the reservation (N at or above the full peak
-is ignored), and a job that grows past N is charged what it uses, up to the
-full peak.
+A Pro job is reserved its IP-generation peak (peak_rss_gib.pro, also
+[pro].ipgen_peak_gib when that key is set to the same number) until
+quartus_ipgenerate has finished and a later module is running. The wrapper
+then records stage "fit" on the lease and the booking drops to
+[pro].fit_peak_gib (default 12 GiB, or the ipgen peak when that is smaller).
+A new Pro job is admitted when the sum of those stage bookings plus its own
+ipgen peak fits in ram_gib minus reserve_gib. Two jobs are both booked at
+the ipgen peak only when that sum fits. A verified measurement
+(quartus-workload-measurements.toml) or --peak-gib N can reserve less than
+the ipgen peak for a small job, such as synthesis alone or a timing report
+on a finished fit. --peak-gib only lowers the reservation (N at or above the
+ipgen peak is ignored). A job that grows past its current stage's booking
+is charged what that stage uses, up to the ipgen peak. The reported peak
+is the whole job's high water and does not hide a later fit that exceeds
+the fit booking; that raised booking stays after the resident set falls.
+A following quartus_ipgenerate books the ipgen peak again.
 
 The lease itself lives in scripts/quartus_tools.py; this file is the command
 line around it and is not imported by any producer.
@@ -156,7 +166,7 @@ for name in names:
             waiting.add(pid)
     except (OSError, ValueError): pass
 
-parents, rss = {}, {}
+parents, rss, names = {}, {}, {}
 page_kib = os.sysconf("SC_PAGE_SIZE") // 1024
 for entry in os.listdir("/proc"):
     if entry.isdigit():
@@ -164,7 +174,13 @@ for entry in os.listdir("/proc"):
             pid = int(entry)
             parents[pid] = int(open("/proc/%s/stat" % entry, "rb").read().rsplit(b")", 1)[1].split()[1])
             rss[pid] = int(open("/proc/%s/statm" % entry).read().split()[1]) * page_kib
-        except (OSError, IndexError, ValueError): pass
+        except (OSError, IndexError, ValueError):
+            continue
+        try:
+            raw = open("/proc/%s/cmdline" % entry, "rb").read().split(b"\0", 1)[0]
+            names[pid] = os.path.basename(raw.decode(errors="replace"))
+        except OSError:
+            pass
 children = {}
 for pid, parent in parents.items(): children.setdefault(parent, []).append(pid)
 def tree_rss(root):
@@ -176,11 +192,28 @@ def tree_rss(root):
         total += rss.get(pid, 0)
         pending.extend(children.get(pid, ()))
     return total
+def tree_names(root):
+    # Stage booking matches quartus_jobs._pro_booking_gib. A live
+    # quartus_ipgenerate keeps the ipgen peak for a full Pro job and for
+    # one whose lease still carries an ipgen/fit stage. After it, a full
+    # Pro job whose lease says stage "fit" (or whose tree is already in
+    # synthesis or fit) books fit_peak_gib. An observed-growth record keeps
+    # its raised reservation.
+    found, pending, seen = set(), [root], set()
+    while pending:
+        pid = pending.pop()
+        if pid in seen: continue
+        seen.add(pid)
+        if names.get(pid): found.add(names[pid])
+        pending.extend(children.get(pid, ()))
+    return found
+POST_IPGEN = {"quartus_map", "quartus_syn", "quartus_fit", "quartus_cdb", "quartus_sta", "quartus_asm"}
 
 held_peaks = {}
 for path, row in config["peaks"].items():
     for pid in held.get(key(path), set()) - waiting:
-        peak = int(row["full_peak_gib"])
+        full = int(row["full_peak_gib"])
+        peak = full
         try:
             metadata = json.load(open(path + ".quartus-job.json"))
             start = start_time(pid)
@@ -190,11 +223,23 @@ for path, row in config["peaks"].items():
                     and metadata.get("edition") == row["edition"]
                     and metadata.get("class") in __HOLDER_CLASSES__
                     and isinstance(measured, int) and not isinstance(measured, bool)
-                    and 1 <= measured <= peak
-                    and (metadata.get("class") not in ("full-pro", "full") or measured == peak)
+                    and 1 <= measured <= full
+                    and (metadata.get("class") not in ("full-pro", "full") or measured == full)
                     and isinstance(metadata.get("evidence"), dict)
                     and metadata["evidence"].get("kind")):
                 peak = measured
+                fit = row.get("fit_peak_gib")
+                tools = tree_names(pid)
+                full_class = metadata.get("class") in ("full-pro", "full")
+                fit_ok = isinstance(fit, int) and not isinstance(fit, bool) and 1 <= fit <= full
+                stage = metadata.get("stage")
+                tracked = stage in ("ipgen", "fit")
+                if "quartus_ipgenerate" in tools and (full_class or tracked):
+                    peak = full
+                elif (fit_ok and full_class and measured == full
+                      and "quartus_ipgenerate" not in tools
+                      and (stage == "fit" or (tools & POST_IPGEN))):
+                    peak = fit
         except (OSError, ValueError, TypeError, AttributeError):
             pass
         held_peaks[pid] = held_peaks.get(pid, 0) + peak * 1024 * 1024
@@ -233,10 +278,11 @@ def probe(host: str, edition: str, timeout: float = 60) -> dict:
     pool = quartus_tools.resolve_pool(host)
     for name in ("lite", "pro"):
         peak_gib = pool.peaks[name]
+        fit_gib = quartus_tools.fit_peak_gib(name, host)
         for path in quartus_tools.lease_pool(name, host):
             prior = peaks.get(path)
             if prior is None or peak_gib > prior["full_peak_gib"]:
-                peaks[path] = {"edition": name, "full_peak_gib": peak_gib}
+                peaks[path] = {"edition": name, "full_peak_gib": peak_gib, "fit_peak_gib": fit_gib}
     cap = None if pool.ram_gib is None else pool.ram_gib - (pool.reserve_gib or 0)
     config = json.dumps({"slots": slots, "peaks": peaks, "waiters": ADMISSION_WAITERS,
                          "pool_cap_kib": None if cap is None else cap * 1024 * 1024,
@@ -840,14 +886,216 @@ def _start_time(pid: int) -> str:
         return ""
 
 
+# Pro admission books the ipgen peak while quartus_ipgenerate can still run,
+# and the fit peak once a later module is running. The remote probe in PROBE
+# applies the same rule.
+IPGEN_TOOL = "quartus_ipgenerate"
+POST_IPGEN_TOOLS = frozenset({
+    "quartus_map", "quartus_syn", "quartus_fit", "quartus_cdb", "quartus_sta", "quartus_asm",
+})
+PRO_STAGE_IPGEN = "ipgen"
+PRO_STAGE_FIT = "fit"
+_LATER_MODULES = ("Analysis & Synthesis", "Fitter", "Assembler", "Timing Analyzer",
+                  "EDA Netlist Writer")
+
+
+def flow_log_past_ipgen(text: str) -> bool:
+    """True when the newest IP Generation in ``text`` finished and a later module started.
+
+    A later ``Running ... IP Generation`` reopens the stage, so a clear that
+    succeeds and is followed by another generate stays in ipgen until
+    synthesis or fit begins.
+    """
+    ipgen_open = False
+    ipgen_ok = False
+    later = False
+    for line in text.splitlines():
+        if "Running Quartus Prime" in line and "IP Generation" in line:
+            ipgen_open = True
+            ipgen_ok = False
+            later = False
+            continue
+        if "IP Generation was successful" in line or ("IP Generation" in line and "Successful" in line):
+            ipgen_ok = True
+            ipgen_open = False
+            continue
+        if "IP Generation" in line:
+            continue
+        if any(name in line for name in _LATER_MODULES) and (
+                "Running Quartus Prime" in line or "was successful" in line
+                or "Successful" in line or "In progress" in line or "Running" in line):
+            later = True
+    return bool(ipgen_ok and later and not ipgen_open)
+
+
+def _pro_booking_gib(*, edition: str, full_peak_gib: int, fit_peak_gib: int,
+                     reserved_gib: int | None, stage: str | None,
+                     job_class: str | None, tools: set[str]) -> int:
+    """GiB charged for one running job.
+
+    ``reserved_gib`` is None when the lease record does not bind to this
+    process. Callers pass ``stage=None`` in that case so a leftover fit
+    marker is ignored. A live ``quartus_ipgenerate`` books the ipgen peak
+    for a full Pro job and for a job that still carries an ipgen or fit
+    stage, including one whose fit reservation grew. After IP generation,
+    a full Pro job books the fit peak, and an observed-growth job books
+    the larger of that peak and the reservation its fit stage recorded.
+    """
+    if edition != "pro":
+        return full_peak_gib if reserved_gib is None else reserved_gib
+    fit = fit_peak_gib if 1 <= fit_peak_gib <= full_peak_gib else full_peak_gib
+    in_ipgen = IPGEN_TOOL in tools
+    past = (not in_ipgen) and (stage == PRO_STAGE_FIT or bool(tools & POST_IPGEN_TOOLS))
+    full_class = job_class in (None, quartus_workloads.FULL_CLASS, "full")
+    tracked = stage in (PRO_STAGE_IPGEN, PRO_STAGE_FIT)
+    if reserved_gib is None:
+        if tools & POST_IPGEN_TOOLS and not in_ipgen:
+            return fit
+        return full_peak_gib
+    if in_ipgen and (full_class or tracked):
+        return full_peak_gib
+    if full_class:
+        return fit if past else full_peak_gib
+    if job_class == quartus_workloads.GROWN_CLASS and past:
+        return min(full_peak_gib, max(fit, reserved_gib))
+    return reserved_gib
+
+
+def _tool_name(pid: int) -> str:
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0", 1)[0]
+    except OSError:
+        return ""
+    return Path(raw.decode(errors="replace")).name
+
+
+def _process_tree_tools(root: int) -> set[str]:
+    """Basenames of executables in ``root`` and its descendants."""
+    parents: dict[int, int] = {}
+    names: dict[int, str] = {}
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        pid = int(entry)
+        try:
+            fields = Path(f"/proc/{entry}/stat").read_bytes().rsplit(b")", 1)[1].split()
+            if fields[0] == b"Z":
+                continue
+            parents[pid] = int(fields[1])
+        except (OSError, IndexError, ValueError):
+            continue
+        name = _tool_name(pid)
+        if name:
+            names[pid] = name
+    children: dict[int, list[int]] = {}
+    for pid, parent in parents.items():
+        children.setdefault(parent, []).append(pid)
+    found, pending, seen = set(), [root], set()
+    while pending:
+        pid = pending.pop()
+        if pid in seen:
+            continue
+        seen.add(pid)
+        name = names.get(pid)
+        if name:
+            found.add(name)
+        pending.extend(children.get(pid, ()))
+    return found
+
+
+class _FlowCursor:
+    """Bytes appended to flow logs after this job started.
+
+    A report already on disk keeps its old bytes out of the parse, so a
+    previous compile's success line cannot lower this job's booking.
+    """
+
+    def __init__(self, started: float):
+        self.started = started
+        self.offset: dict[str, int] = {}
+        self.text: dict[str, str] = {}
+
+    def past_ipgen(self, paths) -> bool:
+        parts: list[str] = []
+        for path in paths:
+            key = str(path)
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            if key not in self.offset:
+                self.offset[key] = 0 if info.st_mtime >= self.started - 1 else info.st_size
+                self.text[key] = ""
+            size = info.st_size
+            if size < self.offset[key]:
+                self.offset[key] = 0
+                self.text[key] = ""
+            if size > self.offset[key]:
+                try:
+                    with path.open("rb") as stream:
+                        stream.seek(self.offset[key])
+                        chunk = stream.read(size - self.offset[key])
+                except OSError:
+                    continue
+                self.offset[key] = size
+                self.text[key] += chunk.decode("utf-8", "replace")
+            parts.append(self.text[key])
+        return flow_log_past_ipgen("\n".join(parts))
+
+
+def _flow_log_paths(pids, run_dir: str | None) -> list[Path]:
+    """Logs that can show IP Generation finishing and a later module starting."""
+    found: list[Path] = []
+    seen: set[str] = set()
+
+    def add(path: Path) -> None:
+        key = str(path)
+        if key not in seen:
+            seen.add(key)
+            found.append(path)
+
+    if run_dir:
+        root = Path(run_dir)
+        add(root / "job.log")
+        if root.is_dir():
+            for path in root.glob("*.flow.rpt"):
+                add(path)
+    cwds: set[Path] = set()
+    for pid in pids:
+        try:
+            cwds.add(Path(os.readlink(f"/proc/{pid}/cwd")))
+        except OSError:
+            continue
+    for cwd in cwds:
+        if cwd == Path("/") or not cwd.is_dir():
+            continue
+        for path in cwd.glob("*.flow.rpt"):
+            add(path)
+        for name in ("compile.log", "ip-generation.log"):
+            add(cwd / name)
+    return found
+
+
+def _desired_pro_stage(stage: str | None, tools: set[str], flow_past: bool) -> str | None:
+    """Next lease stage for a full Pro job, or None when this job has no stage."""
+    if stage not in (PRO_STAGE_IPGEN, PRO_STAGE_FIT):
+        return None
+    if IPGEN_TOOL in tools:
+        return PRO_STAGE_IPGEN
+    if flow_past or (tools & POST_IPGEN_TOOLS) or stage == PRO_STAGE_FIT:
+        return PRO_STAGE_FIT
+    return PRO_STAGE_IPGEN
+
+
 def _running_job_peaks_kib(own_slot: str) -> dict[int, int]:
     """Peak memory committed by each other running Quartus job, in KiB."""
-    peaks: dict[str, tuple[int, str]] = {}
+    peaks: dict[str, tuple[int, int, str]] = {}
     for name in ("lite", "pro"):
         for path in quartus_tools.lease_pool(name):
             peak = quartus_tools.peak_rss_gib(name)
+            fit = quartus_tools.fit_peak_gib(name)
             if path not in peaks or peak > peaks[path][0]:
-                peaks[path] = (peak, name)
+                peaks[path] = (peak, fit, name)
     waiting = set()
     try:
         names = os.listdir(ADMISSION_WAITERS)
@@ -866,12 +1114,12 @@ def _running_job_peaks_kib(own_slot: str) -> dict[int, int]:
     # runner) may grow to the sum of their peaks, and its tree's memory
     # counts once against that sum.
     held: dict[int, int] = {}
-    for path, (full_peak, edition) in peaks.items():
+    for path, (full_peak, fit_peak, edition) in peaks.items():
         if path == own_slot:
             continue
         for holder in quartus_tools.flock_holders(path) - {os.getpid()} - waiting:
             held[holder] = held.get(holder, 0) + (
-                _holder_peak_gib(path, holder, edition, full_peak) * 1024 * 1024)
+                _holder_peak_gib(path, holder, edition, full_peak, fit_peak) * 1024 * 1024)
     # Holders nested in one process tree (a run wrapper and the seed runner
     # below it) are one job: their peaks add up, and the tree's memory, read
     # at its topmost holder, counts once.
@@ -889,16 +1137,33 @@ def _holder_metadata_path(slot: str) -> Path:
     return Path(slot + ".quartus-job.json")
 
 
-def _holder_peak_gib(slot: str, pid: int, edition: str, full_peak_gib: int) -> int:
+def _holder_peak_gib(slot: str, pid: int, edition: str, full_peak_gib: int,
+                     fit_peak_gib: int | None = None) -> int:
+    """Stage booking for the process holding ``slot``.
+
+    A stage marker counts only when the record's pid and start time are this
+    holder's. A crashed or reused pid keeps the ipgen peak.
+    """
+    fit = full_peak_gib if fit_peak_gib is None else fit_peak_gib
+    tools = _process_tree_tools(pid)
+    metadata = None
     try:
-        metadata = json.loads(_holder_metadata_path(slot).read_text(encoding="utf-8"))
+        loaded = json.loads(_holder_metadata_path(slot).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return full_peak_gib
-    if not isinstance(metadata, dict) or metadata.get("edition") != edition:
-        return full_peak_gib
-    peak = quartus_workloads.valid_holder_metadata(
-        metadata, pid=pid, start_time=_start_time(pid), full_peak_gib=full_peak_gib)
-    return peak if peak is not None else full_peak_gib
+        loaded = None
+    reserved = None
+    if isinstance(loaded, dict) and loaded.get("edition") == edition:
+        reserved = quartus_workloads.valid_holder_metadata(
+            loaded, pid=pid, start_time=_start_time(pid), full_peak_gib=full_peak_gib)
+        if reserved is not None:
+            metadata = loaded
+    stage = metadata.get("stage") if isinstance(metadata, dict) else None
+    if stage not in (PRO_STAGE_IPGEN, PRO_STAGE_FIT):
+        stage = None
+    job_class = metadata.get("class") if isinstance(metadata, dict) else None
+    return _pro_booking_gib(
+        edition=edition, full_peak_gib=full_peak_gib, fit_peak_gib=fit,
+        reserved_gib=reserved, stage=stage, job_class=job_class, tools=tools)
 
 
 def _write_holder_metadata(slot: str, edition: str, workload: dict) -> None:
@@ -908,6 +1173,8 @@ def _write_holder_metadata(slot: str, edition: str, workload: dict) -> None:
                 "class": workload["class"],
                 "reserved_peak_gib": workload["reserved_peak_gib"],
                 "evidence": workload["evidence"]}
+    if workload.get("stage") in (PRO_STAGE_IPGEN, PRO_STAGE_FIT):
+        metadata["stage"] = workload["stage"]
     path = _holder_metadata_path(slot)
     temporary = path.with_name(path.name + f".{os.getpid()}.tmp")
     temporary.write_text(json.dumps(metadata, separators=(",", ":")) + "\n", encoding="utf-8")
@@ -924,10 +1191,57 @@ def _remove_holder_metadata(slot: str, pid: int, start_time: str) -> None:
         pass
 
 
+def _set_holder_stage(slot: str, stage: str) -> None:
+    """Record ipgen or fit on this process's lease. A mismatched pid is left alone."""
+    path = _holder_metadata_path(slot)
+    try:
+        metadata = json.loads(path.read_text(encoding="utf-8"))
+        if (metadata.get("pid") != os.getpid()
+                or metadata.get("start_time") != _start_time(os.getpid())
+                or metadata.get("stage") == stage):
+            return
+        metadata["stage"] = stage
+        temporary = path.with_name(path.name + f".{os.getpid()}.tmp")
+        temporary.write_text(json.dumps(metadata, separators=(",", ":")) + "\n", encoding="utf-8")
+        os.replace(temporary, path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+        pass
+
+
+def _stage_limit_gib(edition: str, workload: dict) -> int:
+    limit = workload["reserved_peak_gib"]
+    if workload.get("stage") == PRO_STAGE_FIT:
+        limit = min(limit, quartus_tools.fit_peak_gib(edition))
+    return limit
+
+
+def _observe_job_rss(workload: dict, observed_kib: int, *, reporting_kib: int,
+                     stage_kib: int, stage_seen: str | None, slot: str,
+                     edition: str) -> tuple[int, int, str | None]:
+    """Split the reported high water from the current stage's high water.
+
+    ``reporting_kib`` is the whole job and is what peak-rss.json records.
+    Growth uses ``stage_kib``, which resets when the stage changes, so an
+    IP-generation peak does not hide a later fit that exceeds the fit
+    booking. The stage high water never falls, so a drop in RSS keeps the
+    reservation already recorded for this stage.
+    """
+    if observed_kib > reporting_kib:
+        reporting_kib = observed_kib
+    stage = workload.get("stage")
+    if stage != stage_seen:
+        stage_seen = stage
+        stage_kib = 0
+    if observed_kib > stage_kib:
+        stage_kib = observed_kib
+        _update_holder_growth(slot, edition, workload, stage_kib)
+    return reporting_kib, stage_kib, stage_seen
+
+
 def _update_holder_growth(slot: str, edition: str, workload: dict,
                           peak_rss_kib: int) -> None:
     observed_gib = (peak_rss_kib + 1024 * 1024 - 1) // (1024 * 1024)
-    if observed_gib <= workload["reserved_peak_gib"]:
+    if observed_gib <= _stage_limit_gib(edition, workload):
         return
     full_peak = quartus_tools.peak_rss_gib(edition)
     reserved = min(full_peak, observed_gib)
@@ -973,6 +1287,8 @@ def admit(edition: str, slot: str, deadline: float = float("inf"),
     edition = quartus_tools.edition_class(edition)
     gib_kib = 1024 * 1024
     workload = _classify(command or [], edition, pool.peaks[edition], repo=REPO)
+    if edition == "pro" and workload["class"] == quartus_workloads.FULL_CLASS:
+        workload.setdefault("stage", PRO_STAGE_IPGEN)
     need = workload["reserved_peak_gib"] * gib_kib
     reserve = (pool.reserve_gib or 0) * gib_kib
     pool_cap = None if pool.ram_gib is None else (pool.ram_gib - (pool.reserve_gib or 0)) * gib_kib
@@ -1847,6 +2163,11 @@ def _run(edition: str, label: str, command: list[str], sample_seconds: float,
     workload = _classify(
         command, quartus_tools.edition_class(edition),
         quartus_tools.peak_rss_gib(edition), repo=REPO)
+    # admit() writes this stage onto the lease. The same dict is what the
+    # sample loop advances when IP generation finishes.
+    if (quartus_tools.edition_class(edition) == "pro"
+            and workload["class"] == quartus_workloads.FULL_CLASS):
+        workload["stage"] = PRO_STAGE_IPGEN
     for place in {Path.cwd(), *([Path(run_dir)] if run_dir else [])}:
         free = shutil.disk_usage(place).free / 1024 ** 3
         if free < MIN_FREE_GIB:
@@ -1912,8 +2233,29 @@ def _run(edition: str, label: str, command: list[str], sample_seconds: float,
         # recorded and passed on as soon as there is a job to pass it to, so
         # the wrapper can never die and release the slot over a live job.
         previous = {sig: signal.signal(sig, relay) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
-        peak, code, capped, killed_at = 0, None, False, None
+        peak, stage_rss, stage_seen = 0, 0, None
+        code, capped, killed_at = None, False, None
         beat = time.monotonic()
+        flow = _FlowCursor(time.time())
+
+        def note_stage(live_pids) -> None:
+            # Fit begins only once ipgenerate is gone and a later module is
+            # visible (process tree or flow log). A following ipgenerate
+            # returns the booking to the ipgen peak on the next sample.
+            if workload.get("stage") not in (PRO_STAGE_IPGEN, PRO_STAGE_FIT):
+                return
+            tools = {_tool_name(pid) for pid in live_pids}
+            desired = _desired_pro_stage(
+                workload.get("stage"), tools, flow.past_ipgen(_flow_log_paths(live_pids, run_dir)))
+            if not desired or desired == workload.get("stage"):
+                return
+            workload["stage"] = desired
+            _set_holder_stage(slot, desired)
+            booked = (quartus_tools.fit_peak_gib(edition) if desired == PRO_STAGE_FIT
+                      else quartus_tools.peak_rss_gib(edition))
+            print(f"quartus_jobs: pro stage {desired}, booking {booked:g} GiB",
+                  file=sys.stderr, flush=True)
+
         try:
             lease_fd = quartus_tools.quartus_lease_fd(edition)
             process = subprocess.Popen(command, start_new_session=True, pass_fds=(lease_fd,),
@@ -1922,16 +2264,20 @@ def _run(edition: str, label: str, command: list[str], sample_seconds: float,
                 _signal_all([process.pid], pending_signal[0])
             while True:
                 live = scan()
-                observed = sum(live.values())
-                if observed > peak:
-                    peak = observed
-                    _update_holder_growth(slot, edition, workload, peak)
+                note_stage(live)
+                peak, stage_rss, stage_seen = _observe_job_rss(
+                    workload, sum(live.values()), reporting_kib=peak, stage_kib=stage_rss,
+                    stage_seen=stage_seen, slot=slot, edition=edition)
                 if code is None:
                     try:
                         code = process.wait(timeout=sample_seconds)
                     except subprocess.TimeoutExpired:
                         pass
                     live = scan()
+                    note_stage(live)
+                    peak, stage_rss, stage_seen = _observe_job_rss(
+                        workload, sum(live.values()), reporting_kib=peak, stage_kib=stage_rss,
+                        stage_seen=stage_seen, slot=slot, edition=edition)
                 if code is not None and not live:
                     break
                 if code is not None and live and not capped:
