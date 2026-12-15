@@ -185,8 +185,14 @@ func (f *Follower) plan(ctx context.Context) (Offer, error) {
 		return Offer{}, err
 	}
 	f.mu.Lock()
+	prev, had := f.offer, f.planned
 	f.offer, f.planned = offer, true
 	f.mu.Unlock()
+	if !had || prev.State != offer.State || prev.Image() != offer.Image() || prev.Source.Channel != offer.Source.Channel {
+		// Logged when it changes, so a quiet follower can still be read.
+		f.logf("os image: channel %s: %s %s (running %s) %s", offer.Source.Channel, offer.State,
+			offer.Descriptor.Version, offer.RunningVersion, offer.Reason)
+	}
 	return offer, nil
 }
 

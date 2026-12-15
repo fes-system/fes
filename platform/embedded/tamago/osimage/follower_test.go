@@ -5,6 +5,7 @@ package osimage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -195,5 +196,20 @@ func TestFollowerBacksOffWhileTheChannelIsUnreachable(t *testing.T) {
 	cat.indexErr = errors.New("offline again")
 	if wait := f.CheckOnce(ctx, true); wait != FirstCheck {
 		t.Fatalf("backoff did not restart: %s", wait)
+	}
+}
+
+func TestFollowerLogsThePlanWhenItChanges(t *testing.T) {
+	cat, _ := channel()
+	kit := &fakeKit{running: strings.Repeat("f", 64)}
+	var lines []string
+	f := &Follower{Kit: kit, Catalog: cat, Log: func(format string, args ...any) {
+		lines = append(lines, fmt.Sprintf(format, args...))
+	}}
+	ctx := context.Background()
+	f.CheckOnce(ctx, true)
+	f.CheckOnce(ctx, true)
+	if len(lines) != 1 || !strings.Contains(lines[0], "none") || !strings.Contains(lines[0], "no OS image published") {
+		t.Fatalf("logged %q", lines)
 	}
 }

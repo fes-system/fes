@@ -66,6 +66,9 @@ func (a *App) SetPreferenceStore(store PreferenceStore) error {
 	a.setCpuHdmiScaleLocked(prefs.CpuHdmiScale, false)
 	a.kitName = normalizeKitName(prefs.KitName)
 	a.publishKitNameLocked()
+	if strings.TrimSpace(prefs.UpdateChannel) != "" {
+		a.updateChannel = normalizeUpdateChannel(prefs.UpdateChannel)
+	}
 	return nil
 }
 

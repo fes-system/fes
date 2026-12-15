@@ -796,7 +796,8 @@ staged one, on request.
 On a DE25 TamaGo kit there is no kit host or catalog manager. The kit
 firmware (`platform/embedded/tamago/osimage`, started by `cmd/fpgaload`)
 sets its own `OSImageService` with `App.SetOSImageService`, reads the
-channel with `App.UpdateChannel` and applies the same idle rule through
+channel with `App.UpdateChannel` (restored from the saved preferences by
+`App.SetPreferenceStore`, as `run.go` does on Linux) and applies the same idle rule through
 `App.IdleFor`. It reads the official catalog with
 `corecatalog.RemoteClient.FetchIndex`, `FetchOSImageDescriptor` and
 `FetchOSImagePayload` (the FIT is held in memory) and installs through the
