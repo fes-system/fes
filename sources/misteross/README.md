@@ -173,6 +173,8 @@ ZX81 persona's compiled ROM, `spectrum` requires a 16 KiB ROM uploaded at launch
 see [boards/de25nano/hdmi_pr_shell/README.md](boards/de25nano/hdmi_pr_shell/README.md).
 The standard pc386 producer is `boards/de25nano/producers/build_pc386_package.py`;
 its package is format 2, with all machine memory in a window in HPS DDR.
+The 486SX and 486DX models link the GPLv3 [FES AT and Super VGA BIOS](cores/fes-pc386/firmware/fes_at/)
+by default.
 `build_pcp5_package.py` builds `fes.pcp5`, the same DE25 AT board with the P5 CPU,
 as a format 2 package of the same form.
 The canonical standard ZX81 producer is `boards/de25nano/producers/build_zx81_package.py`.
