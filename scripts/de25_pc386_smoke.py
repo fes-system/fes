@@ -163,6 +163,11 @@ def read_region(frame, video_filter, psm):
 MARKER_OCR_FILTER = "scale=iw*2:ih*2:flags=lanczos,format=gray,negate"
 
 
+def numeric_marker():
+    """Return an 8-digit marker free of VGA/Tesseract-ambiguous glyphs (0/1/7/9)."""
+    return "".join(secrets.choice("234568") for _ in range(8))
+
+
 def marker_visible(frame, marker):
     """Match a standalone marker line, falling back to 2x dark-on-light OCR for VGA glyphs."""
     def has_line(text):
@@ -573,7 +578,7 @@ class Smoke:
         stage_dir.mkdir(parents=True, exist_ok=True)
         mtools_env = dict(os.environ, MTOOLS_SKIP_CHECK="1", MTOOLSRC="/dev/null", TZ="UTC")
 
-        def make_floppy(filename, size_kb, label, files, *, bootable=True):
+        def make_floppy(filename, size_kb, label, files):
             path = floppy_dir / filename
             path.write_bytes(bytes(size_kb * 1024))
             subprocess.run(["mformat", "-i", str(path), "-f", str(size_kb), "-v", label, "::"],
@@ -583,10 +588,6 @@ class Smoke:
                 staged.write_bytes(content)
                 subprocess.run(["mcopy", "-m", "-i", str(path), str(staged), "::" + dest_name],
                                check=True, env=mtools_env, capture_output=True, text=True, timeout=20)
-            if not bootable:
-                data = bytearray(path.read_bytes())
-                data[510:512] = b"\x00\x00"
-                path.write_bytes(data)
             installed = self.cli("core-media-install", str(path))
             media_id = installed.get("media_id", "")
             require(re.fullmatch(r"[0-9a-f]{64}", media_id) is not None,
@@ -607,10 +608,12 @@ class Smoke:
 
         # 15-byte COM: xor ax,ax; mov ds,ax; mov word [0472h],0; jmp ffff:0000
         reboot_com = b"\x31\xc0\x8e\xd8\xc7\x06\x72\x04\x00\x00\xea\x00\x00\xff\xff"
+        # mformat's default boot sector keeps 0x55AA for FreeDOS getbpb() while
+        # chain-booting hard disk 0x80 on reboot.
         fixtures = {
             "boot": {"path": str(boot_dst), "media_id": boot_id},
             "a_noboot": make_floppy("a-1440-noboot.img", 1440, "DISK1",
-                                    {"HELLO.TXT": b"hello a1440\r\n", "REBOOT.COM": reboot_com}, bootable=False),
+                                    {"HELLO.TXT": b"hello a1440\r\n", "REBOOT.COM": reboot_com}),
             "a_720": make_floppy("a-720.img", 720, "DISK2", {"D720.TXT": b"floppy 720k ok\r\n"}),
             "a_wp": make_floppy("a-1440-wp.img", 1440, "WPDISK", {"WP.TXT": b"write protected\r\n"}),
             "b_1200": make_floppy("b-1200.img", 1200, "B1200", {"B12.TXT": b"drive b 1200\r\n"}),
@@ -627,7 +630,7 @@ class Smoke:
         self.boot(game, "floppy_boot_first", drive="a")
         self.dos_command("dir")
         self.wait_ocr("floppy_boot_dir", r"\bFDBOOT\b")
-        boot_marker = str(secrets.randbelow(89999999) + 10000000)
+        boot_marker = numeric_marker()
 
         def read_boot_marker(frame):
             return {"value": boot_marker} if marker_visible(frame, boot_marker) else None
@@ -652,7 +655,7 @@ class Smoke:
         self.cli("insert-floppy", "A", game, a_noboot)
         self.dos_command("dir a:")
         self.wait_ocr("floppy_a_dir", r"\b(?:DISK1|HELLO)\b")
-        a_marker = str(secrets.randbelow(89999999) + 10000000)
+        a_marker = numeric_marker()
 
         def read_a_marker(frame):
             return {"value": a_marker} if marker_visible(frame, a_marker) else None
@@ -687,7 +690,7 @@ class Smoke:
         self.cli("insert-floppy", "B", game, b_1200)
         self.dos_command("dir b:")
         self.wait_ocr("floppy_b_1200_dir", r"\b(?:B1200|B12)\b")
-        b_marker = str(secrets.randbelow(89999999) + 10000000)
+        b_marker = numeric_marker()
 
         def read_b_marker(frame):
             return {"value": b_marker} if marker_visible(frame, b_marker) else None
@@ -729,7 +732,7 @@ class Smoke:
         self.floppy_boot_smoke(floppies["boot"]["media_id"])
         game = self.entry("pmode")
         self.boot(game, "freedos")
-        marker = str(secrets.randbelow(89999999) + 10000000)
+        marker = numeric_marker()
 
         def read_marker(frame):
             return {"value": marker} if marker_visible(frame, marker) else None
