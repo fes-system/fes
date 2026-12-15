@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/appliance"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -86,11 +87,35 @@ func (s *Service) StageApplianceImage(ctx context.Context, m appliance.Manifest,
 		return &protocol.APIError{Code: protocol.CodeUpdateNoSpace, StatusCode: http.StatusInsufficientStorage,
 			Message: fmt.Sprintf("insufficient release storage: need %d bytes, available %d bytes", capacity.Required, capacity.Available)}
 	}
-	if err := client.StageApplianceForBoard(ctx, m, content, board); err != nil {
+	err = withTransientKitGrant(client, func() error { return client.StageApplianceForBoard(ctx, m, content, board) })
+	if err != nil {
 		return canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
 	}
 	return nil
 }
+
+// withTransientKitGrant runs one appliance store change that claims the kit
+// lease and, when no grant was held before it, releases the grant after, so
+// staging or confirming does not leave the kit owned by nobody's session.
+func withTransientKitGrant(client applianceImageClient, change func() error) error {
+	grants, ok := client.(interface {
+		HasKitGrant() bool
+		ReleaseKitGrant(context.Context) (bool, error)
+	})
+	held := ok && grants.HasKitGrant()
+	err := change()
+	if ok && !held && grants.HasKitGrant() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = grants.ReleaseKitGrant(ctx)
+	}
+	return err
+}
+
+// ApplianceActivateTimeout bounds an image activation. The agent selects
+// the image and stops what the kit runs before it answers, about 22 s on a
+// DE10, far past the ordinary request timeout.
+const ApplianceActivateTimeout = 3 * time.Minute
 
 // ActivateApplianceImage selects a staged image for a trial boot and reboots
 // the kit, ending anything it runs. The caller activates only when the kit
@@ -99,7 +124,7 @@ func (s *Service) ActivateApplianceImage(parent context.Context, image string) e
 	if !appliance.ValidHash(image) {
 		return canonicalError(protocol.CodeBadRequest, errors.New("invalid image SHA-256"))
 	}
-	ctx, cancel := serviceTimeout(parent, s.requestTimeout)
+	ctx, cancel := serviceTimeout(parent, ApplianceActivateTimeout)
 	defer cancel()
 	client, err := s.applianceImages(ctx)
 	if err != nil {
@@ -130,7 +155,7 @@ func (s *Service) ConfirmApplianceImage(parent context.Context) (appliance.BootS
 	if !status.RawIdleReady {
 		return bootStatus(status), canonicalError(protocol.CodeBusy, errors.New("the kit is not idle yet"))
 	}
-	if err := client.ConfirmAppliance(ctx, status.BootID, status.ImageSHA256); err != nil {
+	if err := withTransientKitGrant(client, func() error { return client.ConfirmAppliance(ctx, status.BootID, status.ImageSHA256) }); err != nil {
 		return bootStatus(status), canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
 	}
 	confirmed, err := client.ApplianceStatus(ctx)

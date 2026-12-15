@@ -132,10 +132,18 @@ func TestOSImageIdleCountsGamesAndInput(t *testing.T) {
 	a := &App{}
 	a.osImage = &launcherOSImage{}
 	a.osImageStartedAt = now.Add(-time.Hour)
-	a.lastInput = now.Add(-20 * time.Minute)
+	a.noteActivityLocked(now.Add(-20 * time.Minute))
+	// Attract with nothing to play resets lastInput every minute; that is
+	// not someone at the kit.
+	a.lastInput = now
 	if !a.osImageIdleFor(now, osImageIdle) {
 		t.Fatal("20 minutes without input or game is idle")
 	}
+	a.noteActivityLocked(now.Add(-time.Minute))
+	if a.osImageIdleFor(now, osImageIdle) {
+		t.Fatal("input a minute ago is not idle")
+	}
+	a.noteActivityLocked(now.Add(-20 * time.Minute))
 	a.session.State = "active"
 	a.noteOSImageActivityLocked(now.Add(-time.Minute))
 	if a.osImageIdleFor(now, osImageIdle) {

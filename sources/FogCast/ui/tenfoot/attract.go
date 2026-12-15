@@ -206,6 +206,7 @@ func (a *App) noteActivityLocked(now time.Time) {
 		now = time.Now()
 	}
 	a.lastInput = now
+	a.userInputAt = now
 }
 
 func (a *App) hideAttractLocked() {

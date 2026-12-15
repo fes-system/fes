@@ -529,6 +529,10 @@ type App struct {
 	attractIdleRefresh time.Duration
 	attractTried       map[string]bool
 	lastInput          time.Time
+	// userInputAt is the last real input. lastInput also moves when attract
+	// has nothing to show, so idle rules that must not run while someone is
+	// at the kit read this instead.
+	userInputAt        time.Time
 	attractActive      bool
 	attractItems       []hostclient.AttractItem
 	attractIndex       int
@@ -852,6 +856,7 @@ func (a *App) Start(parent context.Context) {
 	a.cancel = cancel
 	a.loading = true
 	a.lastInput = time.Now()
+	a.userInputAt = a.lastInput
 	if a.kitHost && a.kitMenuStartedAt.IsZero() {
 		a.kitMenuStartedAt = time.Now()
 	}

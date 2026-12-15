@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/appliance"
 )
@@ -67,6 +68,9 @@ func (c *Client) StageKitImage(ctx context.Context, manifest []byte, size int64,
 	return result, nil
 }
 
+// kitImageActivateHTTPTimeout outlasts the host's own activation bound.
+const kitImageActivateHTTPTimeout = 4 * time.Minute
+
 // ActivateKitImage trial-boots a staged image. The kit reboots; the new
 // image's launcher confirms the trial.
 func (c *Client) ActivateKitImage(ctx context.Context, image string) error {
@@ -79,7 +83,12 @@ func (c *Client) ActivateKitImage(ctx context.Context, image string) error {
 	var result struct {
 		Rebooting bool `json:"rebooting"`
 	}
-	return c.doJSONStatuses(ctx, http.MethodPost, "/api/v1/kit/image/activate", map[string]string{"image_sha256": image}, &result, http.StatusAccepted)
+	// The host waits for the kit to select the image and stop what it runs.
+	activate := *c
+	activateHTTP := *c.launchHTTP
+	activateHTTP.Timeout = kitImageActivateHTTPTimeout
+	activate.httpClient = &activateHTTP
+	return activate.doJSONStatuses(ctx, http.MethodPost, "/api/v1/kit/image/activate", map[string]string{"image_sha256": image}, &result, http.StatusAccepted)
 }
 
 // ConfirmKitImage confirms this boot's image trial once the kit is idle.
