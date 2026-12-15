@@ -23,7 +23,9 @@ constexpr unsigned reference_hz=PCP5_SPAN_MACHINE_HZ;
 struct Capture {
     std::vector<uint32_t> entry, final, retired;
     std::vector<uint8_t> ram;
-    unsigned reads=0, writes=0, entry_clock=0;
+    unsigned reads=0, writes=0, stores=0, entry_clock=0;
+    // An x87 instruction and the FXCH folded behind it retire together in either issue mode.
+    unsigned fxch_pairs=0;
     std::array<unsigned,CycleCount> buckets{};
     std::map<uint32_t,unsigned> front_gaps;
     unsigned fetch_walks=0, data_walks=0, fetch_walk_cycles=0, data_walk_cycles=0;
@@ -40,6 +42,10 @@ struct Machine : GuestMemory {
     uint32_t entry_pc;
     unsigned cycles=0, issued=0, pairs=0, integer_during_fp=0;
     unsigned tick=0, return_at=0;
+    // `mem` is the guest's memory as the CPU has stored it. `ddr` is what the
+    // bus holds: the write-back data cache keeps a stored line until it is
+    // evicted, so the two differ while the span runs.
+    std::vector<uint8_t> ddr;
     std::deque<std::array<uint32_t,4>> beats;   // owed by the accepted burst, one a clock
 
     explicit Machine(bool enable, uint32_t entry=0xfffb, size_t bytes_of_ram=1u<<20)
@@ -131,7 +137,9 @@ struct Machine : GuestMemory {
             }
             if (rtl.page_walk_launch) ++(rtl.page_walk_fetch ? record.fetch_walks : record.data_walks);
             if (rtl.page_walk) ++(rtl.page_walk_fetch ? record.fetch_walk_cycles : record.data_walk_cycles);
-            if (rtl.data_valid && rtl.data_ready) ++(rtl.data_write ? record.data_writes : record.data_reads);
+            // One reply may answer two transfers in the same line.
+            if (rtl.data_valid && rtl.data_ready)
+                (rtl.data_write ? record.data_writes : record.data_reads)+=rtl.data_pair ? 2 : 1;
             if (rtl.early_read_hit) ++record.early_reads;
             if (rtl.av_wait && (rtl.av_read || rtl.av_write)) ++record.avalon_wait_cycles;
 
@@ -142,6 +150,7 @@ struct Machine : GuestMemory {
             else if (rtl.decode_bytes<need) idle=rtl.fetch_bytes<need ? FetchBytes : FetchPacket;
         }
         check(!rtl.mmio_valid && !rtl.io_valid,"span reached a peripheral");
+        if (!rtl.reset && ddr.empty()) ddr=mem; // the fixture is complete before the first clock out of reset
         if (!rtl.av_wait && (rtl.av_read || rtl.av_write)) {
             check(rtl.av_read!=rtl.av_write,"simultaneous Avalon read/write");
             check(rtl.av_address>=0x3400000 && rtl.av_address-0x3400000<mem.size()/16,"access outside guest DDR window");
@@ -151,15 +160,22 @@ struct Machine : GuestMemory {
                 check(rtl.av_burst==group_lines && at%group_bytes==0 && at+group_bytes<=mem.size(),"refill is not one aligned group");
                 for (unsigned n=0;n<rtl.av_burst;++n) {
                     beats.emplace_back();
-                    for (unsigned i=0;i<4;++i) beats.back()[i]=word(at+16*n+4*i);
+                    for (unsigned i=0;i<16;++i) beats.back()[i/4]|=uint32_t(ddr.at(at+16*n+i))<<(8*(i%4));
                 }
                 return_at=tick+3;
                 if (measuring) ++record.reads;
             } else {
                 for (unsigned i=0;i<16;++i)
-                    if (rtl.av_be&(1u<<i)) mem.at(at+i)=rtl.av_wdata[i/4]>>(8*(i%4));
+                    if (rtl.av_be&(1u<<i)) ddr.at(at+i)=rtl.av_wdata[i/4]>>(8*(i%4));
                 if (measuring || settling) ++record.writes;
             }
+        }
+        if (rtl.store_event) {
+            const unsigned at=rtl.store_line<<4;
+            check(at+16<=mem.size(),"store outside guest memory");
+            for (unsigned i=0;i<16;++i)
+                if (rtl.store_be&(1u<<i)) mem[at+i]=rtl.store_wdata[i/4]>>(8*(i%4));
+            if (measuring || settling) ++record.stores;
         }
         rtl.clk=1; rtl.eval();
         if constexpr (span16_mode) if (measuring) {
@@ -173,6 +189,7 @@ struct Machine : GuestMemory {
             if (pending && (op&0xf8)!=0xd8 && op!=0x9b) integer_during_fp+=rtl.retire_count;
         }
         issued+=rtl.retire_count; pairs+=rtl.retire_count==2;
+        if (measuring && rtl.retire_count==2 && rtl.retire_fxch) ++record.fxch_pairs;
         ++tick; ++cycles;
         rtl.clk=0; rtl.eval();
     }
@@ -208,7 +225,8 @@ void measure16(const std::vector<uint8_t>& exe,bool no_wait) {
     const auto scalar=span16::run<M>(exe,false), paired=span16::run<M>(exe,true);
     check(M::runs[0].entry==M::runs[1].entry && M::runs[0].entry_clock==M::runs[1].entry_clock,
           "16-pixel scalar and paired setup differ");
-    check(scalar.pairs==0 && paired.pairs>0,"16-pixel issue mode incorrect");
+    check(scalar.pairs==M::runs[0].fxch_pairs && paired.pairs>M::runs[1].fxch_pairs &&
+          M::runs[0].fxch_pairs==M::runs[1].fxch_pairs,"16-pixel issue mode incorrect");
     auto row=[no_wait](const char* mode,const SpanResult& time,const Capture& data) {
         unsigned sum=0;
         for (auto n:data.buckets) sum+=n;
@@ -219,8 +237,8 @@ void measure16(const std::vector<uint8_t>& exe,bool no_wait) {
         std::cout<<"{\"benchmark\":\"quake_at_span16\",\"paging\":"<<(paged ? "true" : "false")
                  <<",\"no_avalon_backpressure\":"<<(no_wait ? "true" : "false")
                  <<",\"clock_hz\":"<<reference_hz<<",\"mode\":\""<<mode<<"\",\"clocks\":"<<time.clocks
-                 <<",\"retirements\":"<<time.issued<<",\"pairs\":"<<time.pairs<<",\"pixels\":16"
-                 <<",\"integer_during_x87\":"<<time.overlap<<",\"ddr_reads\":"<<data.reads<<",\"ddr_writes\":"<<data.writes
+                 <<",\"retirements\":"<<time.issued<<",\"pairs\":"<<time.pairs<<",\"fxch_pairs\":"<<data.fxch_pairs<<",\"pixels\":16"
+                 <<",\"integer_during_x87\":"<<time.overlap<<",\"ddr_reads\":"<<data.reads<<",\"ddr_writes\":"<<data.writes<<",\"stores\":"<<data.stores
                  <<",\"avalon_wait_cycles\":"<<data.avalon_wait_cycles
                  <<",\"data_reads\":"<<data.data_reads<<",\"data_writes\":"<<data.data_writes
                  <<",\"early_reads\":"<<data.early_reads<<",\"fetch_walks\":"<<data.fetch_walks
@@ -243,10 +261,12 @@ void measure(const std::vector<uint8_t>& exe, const char *label) {
     check(s.final==p.final && s.ram==p.ram,"AT span final register or memory mismatch");
     check(s.retired==p.retired && s.retired.size()==scalar.issued && scalar.issued==paired.issued,
           "AT span retirement stream differs");
-    check(scalar.pairs==0 && paired.pairs>0 && paired.clocks<scalar.clocks,"AT span pairing regression");
+    check(scalar.pairs==s.fxch_pairs && paired.pairs>p.fxch_pairs && s.fxch_pairs==p.fxch_pairs &&
+          paired.clocks<scalar.clocks,"AT span pairing regression");
     auto row=[&](const char *mode,const SpanResult &result,const Capture &capture) {
         std::cout<<"{\"benchmark\":\"quake_at_span\",\"delay\":\""<<label<<"\",\"mode\":\""<<mode
                  <<"\",\"clocks\":"<<result.clocks<<",\"retirements\":"<<result.issued<<",\"pairs\":"<<result.pairs
+                 <<",\"fxch_pairs\":"<<capture.fxch_pairs
                  <<",\"integer_during_x87\":"<<result.overlap<<",\"ddr_reads\":"<<capture.reads
                  <<",\"ddr_writes\":"<<capture.writes<<",\"pixels\":16}\n";
     };

@@ -246,7 +246,7 @@ module pcp5_exec #(
     logic [4:0] uv_fetch_required;
     wire [4:0] fp_required = wide_operand_active ? {1'b0,fp_latched_length} : fp_geometry.required;
     assign fetch_required = fp_head ? fp_required : uv_fetch_required;
-    logic [31:0] uv_pc0, uv_commit_pc;
+    logic [31:0] uv_pc0, uv_pc1, uv_commit_pc;
     logic fp_fault, fp_retired, fp_unit_busy;
     logic [31:0] fp_retired_pc;
     wire complete_fp = fp_candidate && (scalar_x87_active || wide_operand_active || fp_geometry.complete);
@@ -555,6 +555,8 @@ module pcp5_exec #(
     assign packet_fp_length = movs_active ? 4'd2 : length;
     assign retire_count = fp_retired ? (fp_retired_two ? 2'd2 : 2'd1) : uv_count;
     assign retire_pc0 = fp_retired ? fp_retired_pc : uv_pc0;
+    // The second of an x87 pair is the FXCH folded behind it.
+    assign retire_pc1 = fp_retired ? unfold_pc : uv_pc1;
 
     assign commit_pc = issue_valid ? issue_pc : operand_valid && !operand_dead ? operand_pc : uv_commit_pc;
     // The reply to a discarded load is dropped, fault or not.
@@ -693,7 +695,7 @@ module pcp5_exec #(
         .announce_pair(uv_announce_pair), .announce_second(uv_announce_second), .mem_second_wdata(uv_second_data),
         .mem_pair_done, .mem_second_rdata,
         .mem_ready(mem_ready && !fp_head && !movs_active && !queue_busy), .mem_fault, .mem_rdata, .stopped(uv_stopped),
-        .stop_reason(uv_reason), .retire_count(uv_count), .retire_pc0(uv_pc0), .retire_pc1,
+        .stop_reason(uv_reason), .retire_count(uv_count), .retire_pc0(uv_pc0), .retire_pc1(uv_pc1),
         .scalar_read_a, .scalar_read_b, .scalar_a, .scalar_b,
         .debug_reg, .debug_data, .ea_base_reg(base), .ea_index_reg(sib[5:3]),
         .ea_base_data(base_value), .ea_index_data(index_value),
