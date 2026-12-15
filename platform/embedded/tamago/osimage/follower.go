@@ -250,27 +250,9 @@ func (f *Follower) Apply(ctx context.Context) error {
 	return f.Kit.Install(ctx, fit)
 }
 
-// Run follows the channel until ctx ends.
-func (f *Follower) Run(ctx context.Context) {
-	timer := time.NewTimer(FirstCheck)
-	defer timer.Stop()
-	var refreshed time.Time
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-		}
-		refresh := refreshed.IsZero() || f.now().Sub(refreshed) >= Interval
-		if refresh {
-			refreshed = f.now()
-		}
-		timer.Reset(f.CheckOnce(ctx, refresh))
-	}
-}
-
 // CheckOnce downloads an automatic offer and installs it once the kit is
-// idle. It returns when to check again.
+// idle. It returns when to check again; the caller replans the channel
+// (refresh) at most every Interval.
 func (f *Follower) CheckOnce(ctx context.Context, refresh bool) time.Duration {
 	f.mu.Lock()
 	offer, planned := f.offer, f.planned

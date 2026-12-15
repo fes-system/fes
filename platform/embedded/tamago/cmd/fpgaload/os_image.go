@@ -47,7 +47,27 @@ func startOSImageFollower(app *tenfoot.App, iface *network.Interface, boot *prog
 		},
 	}
 	app.SetOSImageService(follower)
-	go follower.Run(context.Background())
+	go followOSImage(context.Background(), follower)
+}
+
+// followOSImage checks the channel FirstCheck after boot, then whenever the
+// follower asks, replanning from the channel at most every Interval.
+func followOSImage(ctx context.Context, f *osimage.Follower) {
+	timer := time.NewTimer(osimage.FirstCheck)
+	defer timer.Stop()
+	var refreshed time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		refresh := refreshed.IsZero() || time.Since(refreshed) >= osimage.Interval
+		if refresh {
+			refreshed = time.Now()
+		}
+		timer.Reset(f.CheckOnce(ctx, refresh))
+	}
 }
 
 type programOSImageKit struct {
