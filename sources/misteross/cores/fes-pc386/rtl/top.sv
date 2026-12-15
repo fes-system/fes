@@ -81,7 +81,7 @@ module top #(
     wire [7:0] p2_burstcount, p2_byteenable;
     wire [63:0] p2_writedata, p2_readdata;
     wire [27:0] video;
-    wire signed [15:0] sample;
+    wire signed [15:0] sample_left, sample_right;
     // The Quartus seal reads the machine as the netlist Yosys elaborates with
     // these rates (scripts/pc386_quartus.py), so there it takes no
     // parameters.
@@ -102,7 +102,7 @@ module top #(
         .gpo(hps_to_fpga), .build_id(BUILD_ID), .gpi(fpga_to_hps),
         .exec_reset(exec_reset), .ddr_hold(ddr_hold),
         .p0_reset(p0_reset), .p1_reset(p1_reset), .p2_reset(p2_reset),
-        .video(video), .sample(sample), .status(), .debug_valid(), .debug_byte(),
+        .video(video), .sample(), .sample_left(sample_left), .sample_right(sample_right), .status(), .debug_valid(), .debug_byte(),
         .p0_address(p0_address), .p0_burstcount(p0_burstcount), .p0_read(p0_read), .p0_write(p0_write),
         .p0_writedata(p0_writedata), .p0_byteenable(p0_byteenable), .p0_waitrequest(p0_waitrequest),
         .p0_readdata(p0_readdata), .p0_readdatavalid(p0_readdatavalid),
@@ -143,7 +143,7 @@ module top #(
 
     fes_audio_output audio (
         .source_clk(clk_sys), .audio_clk(audio_clk), .locked(audio_locked), .hold(exec_reset),
-        .left_sample(sample), .right_sample(sample),
+        .left_sample(sample_left), .right_sample(sample_right),
         .sclk(HDMI_SCLK), .lrclk(HDMI_LRCLK), .sdata(HDMI_I2S)
     );
     assign HDMI_MCLK = audio_clk;

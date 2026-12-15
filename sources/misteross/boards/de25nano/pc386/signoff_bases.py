@@ -44,18 +44,18 @@ TABLE = 'boards/de25nano/pc386/signoff_bases.py'
 # The SX enables the native VGA trailer and PCM publisher, both in the
 # machine clock domain. The trailer precedes the existing completed-frame
 # publication and does not change its payload, ownership or CDC handshake.
-# pc386_gameport runs synchronously in clk behind pc386_at_core and adds zero
-# new CDC crossings. Each fit checks its reported crossings against the same
-# constraints and bases.
+# pc386_gameport, 16-bit DMA2 ch5, SB16 DSP 4.05 + CT1745 mixer and the stereo
+# mixer all run synchronously in clk and add zero new CDC crossings. Each fit
+# checks its reported crossings against the same constraints and bases.
 SOURCES = {
     'cores/fes-common/rtl/i386/fes_i386_cpu.sv': '0db4e61844acc19b3c949f731615f9c4bd6688449c8b78b952b8c62e03ef5e75',
-    'cores/fes-pc386/rtl/pc386_at_core.sv': '3dacddcc3dfac66ae63b36a4fdcf25724ed5f44facc7a17b7f42209fb3032dd6',
+    'cores/fes-pc386/rtl/pc386_at_core.sv': '0fe40ece53311561c849fc5948911d1682ab765f16b56cfcae38f489d045f748',
     'cores/fes-pc386/rtl/pc386_presenter.sv': 'aed6df2bcb71cf1d975d5591d20d3c35258a25839743f088f9a29bc028a251b3',
     'cores/fes-pc386/rtl/pc386_vga_scanout.sv': 'd4e15fd374318670da8bd28a41e10ef150cb78c2aa5a3c9d603db0e45636e3be',
     'cores/fes-pc386/rtl/pc386_snapshot.sv': '795254ffa671badf5c158abdc4b660461ad239683030546f4c5a9fd7bc5237c4',
-    'cores/fes-pc386/rtl/pc386_machine.sv': 'd3f316a810ceca9bf84bf1808296d154eed44caeaefcacf79b1d970c8cbb1670',
+    'cores/fes-pc386/rtl/pc386_machine.sv': '72a83ce91d45f86658f8595985aabf71b8663216bd80cc6ba233a34703de2690',
     'cores/fes-pc386/rtl/pc386_io.sv': '85405a7a1fea16fbe0259fc9c4cbfecc830458dff6d4659a66281cf84fed5f0f',
-    'cores/fes-pc386/rtl/pc386_audio.sv': '3e3d1f4f7e872b9c8e99356099ed110f7040928c32c5ba91a981276cc2a4993a',
+    'cores/fes-pc386/rtl/pc386_audio.sv': '48e9d081512140af1dce256e3cf3acc0557f82c691012b03d4b6c0becd588d3f',
     'boards/de25nano/pc386/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
     'boards/de25nano/scanout/fes_de25_min_scanout.v':

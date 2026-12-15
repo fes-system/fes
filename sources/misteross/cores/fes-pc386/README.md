@@ -80,10 +80,11 @@ Quartus 17.0.2.
 | [`sim/mousedef.asm`](sim/mousedef.asm) | MOUSEDEF.COM: the games disk's default CuteMouse event handler, run after `LH CTMOUSE` |
 | [`sim/game-drives.toml`](sim/game-drives.toml) | The game drives' titles: source zips and their SHA-256, folders, launch commands and keys |
 
-The 8254 is the shared KF8253 with `READ_BACK = 1`. DMA controller 1 is the
-shared [`fes_dma8237.sv`](../fes-common/rtl/fes_dma8237.sv) with AT parameters;
-controller 2 is [`rtl/pc386_dma2_registers.sv`](rtl/pc386_dma2_registers.sv),
-its register file with no transfer engine.
+The 8254 is the shared KF8253 with `READ_BACK = 1`. Both DMA controllers use
+the shared [`fes_dma8237.sv`](../fes-common/rtl/fes_dma8237.sv) with AT
+parameters; controller 2 runs `WORD_ADDRESS = 1` for 16-bit transfers on
+channel 5 (used by SB16). Audio uses Sound Blaster 16 DSP 4.05 + CT1745 mixer
+with true L/R stereo HDMI I2S output on DE10.
 
 ## Running
 
@@ -106,7 +107,7 @@ python3 scripts/sim_fes_pc386.py --suite benches        # presenter, capture ove
 python3 scripts/sim_fes_pc386.py --suite boot --download  # BIOS POST to the FreeDOS prompt and its VGA replay
 python3 scripts/sim_fes_pc386.py --suite boot --cpu rtl   # the RTL must reach the prompt without stops, stalls or oracle steps
 python3 scripts/sim_fes_pc386.py --suite boot --image games --cpu rtl --type 'mem|' --expect 'high memory area'  # the games image
-python3 scripts/sim_fes_pc386.py --suite boot --image games --type 'set|' --expect 'BLASTER=A220 I7 D1 T3'  # FESENV from CMOS
+python3 scripts/sim_fes_pc386.py --suite boot --image games --type 'set|' --expect 'BLASTER=A220 I7 D1 H5 T6'  # FESENV from CMOS
 python3 scripts/sim_fes_pc386.py --suite rtl-stops        # the RTL's stop path on the stop test disk, against the oracle
 python3 scripts/sim_fes_pc386.py --suite fdc --download    # pc386_fdc against Bochs's floppy controller, case by case
 python3 scripts/sim_fes_pc386.py --suite floppy --download     # FLOPTEST.COM: the drives, their CMOS bytes and the BIOS change line across four swaps
