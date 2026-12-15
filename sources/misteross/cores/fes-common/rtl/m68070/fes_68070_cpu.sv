@@ -119,6 +119,7 @@ module fes_68070_cpu (
     logic [7:0]  g0_vector;
     logic [31:0] g0_addr;
     logic        g0_write, g0_prog;
+    logic [1:0]  g0_size;
     logic        g0_busy;              // already stacking a group 0 exception, or in reset
 
     // ---- Operands ----------------------------------------------------------
@@ -399,6 +400,7 @@ module fes_68070_cpu (
         m_ret <= ret;
         if (sz != SZ_B && address[0]) begin
             g0_vector <= V_ADDRESS;
+            g0_size <= sz;
             g0_addr <= address;
             g0_write <= 1'b0;
             g0_prog <= prog;
@@ -414,6 +416,7 @@ module fes_68070_cpu (
         m_ret <= ret;
         if (sz != SZ_B && address[0]) begin
             g0_vector <= V_ADDRESS;
+            g0_size <= sz;
             g0_addr <= address;
             g0_write <= 1'b1;
             g0_prog <= 1'b0;
@@ -524,6 +527,7 @@ module fes_68070_cpu (
                 if (!m_prog) m_lock <= 1'b0;
                 if (bus_err) begin
                     g0_vector <= V_BUS;
+                    g0_size <= m_size;
                     g0_addr <= m_addr;
                     g0_write <= 1'b0;
                     g0_prog <= m_prog;
@@ -539,6 +543,7 @@ module fes_68070_cpu (
             ST_RD1: if (bus_ack) begin
                 if (bus_err) begin
                     g0_vector <= V_BUS;
+                    g0_size <= m_size;
                     g0_addr <= m_addr + 32'd2;
                     g0_write <= 1'b0;
                     g0_prog <= m_prog;
@@ -551,6 +556,7 @@ module fes_68070_cpu (
             ST_WR0, ST_WR1: if (bus_ack) begin
                 if (bus_err) begin
                     g0_vector <= V_BUS;
+                    g0_size <= m_size;
                     g0_addr <= bus_addr;
                     g0_write <= 1'b1;
                     g0_prog <= 1'b0;
@@ -1350,14 +1356,24 @@ module fes_68070_cpu (
         div_overflow = ir[8] ? (div_neg_q ? div_quo > 32'h8000 : div_quo > 32'h7fff) : div_quo[31:16] != 16'd0;
     end
 
-    // The long frame's further words, in the order they are pushed. Only the
-    // special status word and the fault address are defined for software; the
-    // rest is this implementation's.
+    // The long frame's thirteen further words, in the order they are pushed:
+    // from the last (stack pointer + 32) down to the special status word
+    // (stack pointer + 8). SCC68070 data sheet figures 14 and 16. The three
+    // "internal information" words are zero, and so are the status word's
+    // high-byte, high-word and MMU bits, which have no meaning here.
+    wire [15:0] special_status = {1'b0, 1'b0, g0_prog, !g0_prog, 1'b0, 1'b0, g0_size == SZ_B, !g0_write,
+                                  1'b0, g0_size == SZ_L, 1'b0, 2'b00, exc_sr[13], g0_prog, !g0_prog};
     always_comb begin
         case (excl_index)
-            4'd8: long_word = g0_addr[15:0];
-            4'd9: long_word = g0_addr[31:16];
-            4'd12: long_word = {7'd0, !g0_write, 5'd0, supervisor, g0_prog, !g0_prog};
+            4'd1, 4'd2: long_word = ir;                    // IRC, IR
+            4'd3: long_word = m_data[15:0];                // DBIN: data read before the fault
+            4'd4: long_word = m_data[31:16];
+            4'd5: long_word = g0_addr[15:0];               // TPF: the address of the faulty cycle
+            4'd6: long_word = g0_addr[31:16];
+            4'd7: long_word = m_data[15:0];                // TPD: the data of a faulty write
+            4'd8: long_word = m_data[31:16];
+            4'd11: long_word = mm_mask;                    // MM: the current MOVEM mask
+            4'd12: long_word = special_status;
             default: long_word = 16'd0;
         endcase
     end

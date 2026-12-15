@@ -83,12 +83,57 @@ void basics(unsigned wait_states) {
     equal("stopped after the STOP" + tag, bench.pc(), 0x101e);
 }
 
+// An address error stacks the 17-word frame of data sheet figure 14, RTE
+// unstacks it, and RTE refuses a format that is neither 0 nor 15.
+void long_frame() {
+    m68070::Bench bench;
+    bench.poke32(3 * 4, 0x1500);           // address error
+    bench.poke32(14 * 4, 0x1600);          // format error
+    bench.load(ENTRY, {
+        0x207c, 0x0000, 0x3001,            // MOVEA.L #$3001,A0
+        0x3010,                            // MOVE.W (A0),D0        a word at an odd address
+        0x7201,                            // MOVEQ #1,D1           (at $1008)
+        0x3f3c, 0x7000,                    // MOVE.W #$7000,-(A7)   a frame of format 7
+        0x2f3c, 0x0000, 0x1040,            // MOVE.L #$1040,-(A7)
+        0x3f3c, 0x2700,                    // MOVE.W #$2700,-(A7)
+        0x4e73,                            // RTE
+    });
+    bench.load(0x1040, {0x4e72, 0x2700});  // STOP #$2700
+    bench.load(0x1500, {
+        0x2a4f,                            // MOVEA.L A7,A5
+        0x3417,                            // MOVE.W (A7),D2        status register
+        0x362f, 0x0006,                    // MOVE.W 6(A7),D3       format and vector offset
+        0x382f, 0x0008,                    // MOVE.W 8(A7),D4       special status word
+        0x2a2f, 0x0014,                    // MOVE.L $14(A7),D5     address of the faulty cycle
+        0x4e73,                            // RTE
+    });
+    bench.load(0x1600, {
+        0x3c2f, 0x0006,                    // MOVE.W 6(A7),D6       format and vector offset
+        0x4e72, 0x2700,                    // STOP #$2700
+    });
+    if (!run(bench, 1)) {
+        std::printf("FAIL long frame: did not reach STOP (pc %08x)\n", bench.pc());
+        ++failures;
+        return;
+    }
+    equal("address error frame is 17 words", bench.a(5), STACK - 34);
+    equal("address error frame status register", bench.d(2) & 0xffff, 0x2700);
+    equal("address error frame format 15, vector offset $0c", bench.d(3) & 0xffff, 0xf00c);
+    // DF, a read, supervisor data: bits 12, 8 and function code 101.
+    equal("special status word", bench.d(4) & 0xffff, 0x1105);
+    equal("address of the faulty cycle", bench.d(5), 0x3001);
+    equal("RTE unstacked the long frame and went on", bench.d(1), 1);
+    equal("format 7 is a format error, short frame at vector offset $38", bench.d(6) & 0xffff, 0x0038);
+    equal("stopped in the format error handler", bench.pc(), 0x1608);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     basics(0);
     basics(3);
+    long_frame();
     std::printf(failures ? "fes_68070_cpu: %d failures\n" : "fes_68070_cpu: PASS\n", failures);
     return failures ? 1 : 0;
 }
