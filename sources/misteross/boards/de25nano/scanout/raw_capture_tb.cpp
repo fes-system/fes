@@ -386,7 +386,51 @@ int main(int argc, char** argv) {
     equal(tb.read32(1, kTrailerOffset + 44), kFvi1Magic, "post-abort recovery frame format magic");
     equal(tb.read8(1, 1u * kStrideBytes + 7u), (29u + 1u + 7u) & 0xFu, "post-abort recovery frame pixel");
 
-    std::cout << "raw-capture PASS: " << tb.total_bursts << " bursts across 6 committed frames in "
+    // 8. Valid EOF queued lines must still drain and commit even when the next
+    // frame's frame_start is rejected for arriving while eof_pending is still set.
+    for (unsigned x = 0; x < 320u; ++x) {
+        tb.ddr[2u * kSlotBytes + 239u * kStrideBytes + x] = 0xAAu;
+    }
+    for (unsigned y = 0; y < 238u; ++y) {
+        tb.drive_line(y, 33u);
+    }
+    drive_line_beats(238u, 33u, false);
+    const std::uint32_t line238_addr = kGrantBase + kCaptureOffset + 2u * kSlotBytes + 238u * kStrideBytes;
+    for (int i = 0; i < 60 && !(tb.dut.win_write && tb.dut.win_address == line238_addr); ++i) {
+        tb.step(false);
+    }
+    require(tb.dut.win_write && tb.dut.win_address == line238_addr,
+            "expected slot 2 line 238 DDR burst in flight before stalled line 239 EOF");
+    drive_line_beats(239u, 33u, true);
+    tb.dut.frame_done = 1;
+    tb.step(true);
+    tb.dut.frame_done = 0;
+    // Next frame arrives while line 239 of the ending frame is still queued under eof_pending.
+    drive_line_beats(0u, 77u, true);
+    tb.dut.frame_done = 1;
+    tb.step(true);
+    tb.dut.frame_done = 0;
+    for (int i = 0; i < 160; ++i) tb.step(false);
+    require(tb.dut.window_idle == 1, "window should return idle after overlapped EOF drain");
+    equal(tb.read32(2, kTrailerOffset + 0), 7u, "slot 2 valid EOF frame seq");
+    equal(tb.read32(2, kTrailerOffset + 44), kFvi1Magic, "slot 2 valid EOF format magic");
+    equal(tb.read32(2, kTrailerOffset + 28), (1u << 31) | (1u << 30) | (240u << 20) | (320u << 10) | 240u,
+          "slot 2 valid EOF final progress hi");
+    for (unsigned x : {0u, 159u, 319u}) {
+        equal(tb.read8(2, 239u * kStrideBytes + x), (33u + 239u + x) & 0xFu,
+              "slot 2 queued line 239 pixel must drain before commit");
+        equal(tb.read8(2, 0u * kStrideBytes + x), (33u + 0u + x) & 0xFu,
+              "slot 2 line 0 must keep ending frame pixel");
+    }
+
+    // Subsequent frame commits cleanly to slot 0 with seq=8 (no seq skipped while eof_busy ignored next frame).
+    tb.send_frame(41u);
+    require(tb.dut.window_idle == 1, "window should become idle after post-EOF overlap frame");
+    equal(tb.read32(0, kTrailerOffset + 0), 8u, "post-overlap recovery frame seq");
+    equal(tb.read32(0, kTrailerOffset + 44), kFvi1Magic, "post-overlap recovery frame format magic");
+    equal(tb.read8(0, 239u * kStrideBytes + 319u), (41u + 239u + 319u) & 0xFu, "post-overlap frame pixel");
+
+    std::cout << "raw-capture PASS: " << tb.total_bursts << " bursts across 8 committed frames in "
               << tb.cycles << " cycles\n";
     return 0;
 }
