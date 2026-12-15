@@ -579,15 +579,16 @@ class Comparison {
         integer_refused+=!stored;
     }
 
-    // A compare that raises the invalid operation unmasked, on an empty
+    // FCOM or FCOMP that raises the invalid operation unmasked, on an empty
     // register or a NaN: the oracle sets C3, C2 and C0, and the RTL leaves
     // them as they were, as the Pentium's manual has FCOM do ("flags not
     // set if unmasked invalid-arithmetic-operand (#IA) exception is
     // generated") and as exec_tb.cpp pins it under Quake's masks ("FCOMP
     // m32 quiet NaN", "FCOMP with an empty register", "FUCOMPP with an
-    // empty register"). FTST and the alias encodings of FCOM and FCOMP
-    // follow FCOM. This is the status word the RTL must show after such a
-    // compare: the oracle's, with the three codes it had before.
+    // empty register"). The alias encodings are the same instructions.
+    // This is the status word the RTL must show after such a compare: the
+    // oracle's, with the three codes it had before. FTST has no such note
+    // in the manual and agrees with the oracle exactly.
     static uint16_t withheld_codes(uint16_t before, uint16_t after) {
         return (after&0x81)==0x81 ? uint16_t((after&~0x4500)|(before&0x4500)) : after;
     }
@@ -617,9 +618,8 @@ class Comparison {
         }
     }
 
-    void two_registers(unsigned cw) {
+    void two_registers(unsigned cw, X87Register top, X87Register upper) {
         prepare(cw);
-        const X87Register upper{0xe000000000000000ull,0xc001}, top{0xc000000000000000ull,0x4000};
         both({0xd9,0xe8});
         both({0xd9,0xe8});
         for (auto [at,value] : {std::pair<unsigned,X87Register>{7,upper},{6,top}}) {
@@ -634,8 +634,9 @@ class Comparison {
 
     // An instruction presented on the clock after an arithmetic one issues,
     // whose result is still on its way to ST(0).
-    void behind(const Bytes &first, const Bytes &second) {
-        two_registers(0x037f);
+    void behind(const Bytes &first, const Bytes &second, X87Register top={0xc000000000000000ull,0x4000},
+                X87Register upper={0xe000000000000000ull,0xc001}, unsigned cw=0x037f) {
+        two_registers(cw,top,upper);
         for (const auto &op : {first,second}) {
             const auto event=step(op);
             require(event.retired && event.events.empty(),"oracle pair");
@@ -665,8 +666,8 @@ class Comparison {
         both(op);
         const uint16_t after=ref->x87_state().status;
         require((after&0x45c1)==0x45c1,"the oracle's unmasked stack fault");
-        compare_stack("an unmasked stack fault",withheld_codes(before,after));
-        ++withheld;
+        compare_stack("an unmasked stack fault",op[0]==0xd9 ? after : withheld_codes(before,after));
+        withheld+=op[0]!=0xd9;
         require((d.fp_status&0x80c1)==0x80c1,"the unmasked stack fault is not pending");
         present(d,{0x9b});
         require(d.fp_error_wait,"the unmasked stack fault does not hold WAIT");
@@ -689,8 +690,7 @@ class Comparison {
         const uint16_t before=ref->x87_state().status;
         both(op);
         const auto state=ref->x87_state();
-        const bool compare=!(op[0]==0xd9 && op[1]==0xe5);
-        const uint16_t expected=compare ? withheld_codes(before,state.status) : state.status;
+        const uint16_t expected=op[0]==0xd9 ? state.status : withheld_codes(before,state.status);
         for (unsigned i=0;i<12 && d.fp_status!=expected;++i) tick(d);
         if (d.fp_status!=expected) error(source,cw,false,"examined ST(0)",d.fp_status,expected);
         compare_stack("examined ST(0)",expected);
@@ -1063,6 +1063,11 @@ int main() try {
                                     Bytes{0xd9,0xd9},Bytes{0xdf,0xd1},Bytes{0xdf,0xd9},
                                     Bytes{0xdd,0xc9},Bytes{0xdf,0xc9},Bytes{0xdb,0xe0}})
             test.behind(first,second);
+    // FTST behind a divide of zero by zero, whose NaN is still on its way
+    // to a ST(0) that holds a zero, and behind the divide of a quiet NaN,
+    // which raises nothing and leaves the unmasked exception to FTST.
+    test.behind({0xd8,0xf1},{0xd9,0xe4},{0,0},{0,0});
+    test.behind({0xd8,0xf1},{0xd9,0xe4},{0xc000000000000000ull,0x7fff},{0x8000000000000000ull,0x3fff},0x037e);
     for (unsigned rc=0;rc<4;rc++) {
         for (unsigned masks : {0x3fu,0x3eu,0x1fu,0u}) {
             const unsigned cw=0x0340|masks|(rc<<10);

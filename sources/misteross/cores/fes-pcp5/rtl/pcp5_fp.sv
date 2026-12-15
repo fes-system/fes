@@ -887,7 +887,14 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // D9 D8+i only pops an empty ST(0).
     wire empty_quiet = action == STORE_REGISTER && !valid[src0] && opcode == 8'hd9;
     wire empty_copy = action == STORE_REGISTER && !valid[src0] && opcode != 8'hd9;
-    wire empty_compare = compare_op && !memory && (!valid[src0] || (!test_zero && !valid[srci]));
+    wire stack_compare = compare_op && !memory && (!valid[src0] || (!test_zero && !valid[srci]));
+    // FTST of a NaN or of an unsupported encoding is unordered and invalid
+    // by its one operand. It is answered at issue as an empty register is,
+    // without the stack fault, and it sets the condition codes with the
+    // invalid operation unmasked too, which FCOM does not. Whether the
+    // unit takes the instruction, and when, does not depend on it.
+    wire test_invalid = test_zero && valid[src0] && (is_nan(arg0) || is_unsupported(arg0));
+    wire empty_compare = stack_compare || test_invalid;
     wire [79:0] raw_store = valid[src0] ? arg0 : INDEFINITE;
     wire empty_extended_store = action == STORE_REAL80 && !valid[src0];
     // A stack fault with the invalid operation masked. A source that is
@@ -897,7 +904,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // these and the sequencer issues them.
     wire answer_fault = sequenced && !unmasked[0];
     wire one_operand = operation == OP_SQRT || test_zero;
-    wire empty_arith = action == ARITH && (!valid[src0] || (!memory && !one_operand && !valid[srci]));
+    wire stack_arith = action == ARITH && (!valid[src0] || (!memory && !one_operand && !valid[srci]));
+    wire empty_arith = stack_arith || test_invalid;
     wire load_overflow = action == LOAD && valid[push_reg];
     wire load_fault = load_overflow || (action == LOAD && load_copy && !valid[srci]);
     wire exchange_fault = action == EXCHANGE && !(valid[src0] && valid[srci]);
@@ -915,7 +923,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                           arg0[78:64] != 15'h7fff ? 3'b010 : {1'b0,arg0[62:0] == 0,1'b1};
     wire dispatch_stack_fault = empty_arith || empty_copy || empty_extended_store || empty_integer ||
                                 load_fault || exchange_fault || sign_fault;
-    wire [6:0] nonreal_dispatch_flags = dispatch_stack_fault ? 7'h41 :
+    wire [6:0] nonreal_dispatch_flags = test_invalid ? 7'h01 : dispatch_stack_fault ? 7'h41 :
                                        action == ROUND_INTEGER ? integral_flags :
                                        {1'b0,action == STORE_INT ? int_flags :
                                         action == LOAD && memory ? operand_flags : 6'd0};
@@ -989,9 +997,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             end
             EXCHANGE: supported = !exchange_fault || answer_fault;
             ARITH: begin
-                supported = masks_supported && (!empty_arith || empty_compare || answer_fault);
+                supported = masks_supported && (!stack_arith || stack_compare || answer_fault);
                 // An indefinite result is written at issue, behind everything older.
-                ready &= empty_arith ? compare_op || !busy :
+                ready &= stack_arith ? compare_op || !busy :
                          arith_ready && available(src0) && (memory || one_operand || available(srci));
                 if (memory) operand_be = format == INT16 ? 4'h3 : 4'hf;
             end
@@ -1176,7 +1184,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 done[tail] <= (action != ARITH || empty_arith) && !trig_calculate;
                 incoming_flags[tail] <= memory && action == ARITH ? operand_flags : 6'b0;
                 flags[tail] <= dispatch_flags;
-                writes_cc[tail] <= (compare_op && !dispatch_unmasked) || action == TRIG || action == EXAMINE;
+                writes_cc[tail] <= (compare_op && (!dispatch_unmasked || test_zero)) || action == TRIG || action == EXAMINE;
                 clears_c1[tail] <= exchanging;
                 // FNOP alone of the stack controls leaves C1.
                 writes_c1[tail] <= exchanging || action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL,
