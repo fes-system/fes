@@ -476,6 +476,22 @@ class PortSpecTest(unittest.TestCase):
             problems = build.check_port(root)
             self.assertTrue(any("requires both reconfig_to_pll and reconfig_from_pll" in p for p in problems), problems)
 
+    def test_uses_minimal_scanout_and_clk_sys_avalon_bindings(self):
+        self.assertIs(build.MINIMAL_SCANOUT, True)
+        with tempfile.TemporaryDirectory() as directory:
+            spec = build.port_spec(tree(directory), "mister.core")
+        self.assertIs(spec.MINIMAL_SCANOUT, True)
+        files, _ = build.component_files(spec, shell_sources())
+        tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
+        self.assertIn("fes_de25_min_scanout.v", tcl)
+        self.assertIn("fes_de25_min_session_display.v", tcl)
+        self.assertIn("pixel_clk pixel_clk pixel_reset pixel_reset_n", tcl)
+        self.assertIn("avs scanout_ clk_sys reset 7 128", tcl)
+        self.assertIn("set_interface_property avm associatedClock clk_sys", tcl)
+        self.assertIn("add_interface_port reset scanout_reset_n reset_n Input 1", tcl)
+        self.assertNotIn("fes_de25_session_display.v", tcl)
+        self.assertNotIn("fes_menu_video.v", tcl)
+
 
 if __name__ == "__main__":
     unittest.main()

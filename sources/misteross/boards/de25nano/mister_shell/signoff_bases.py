@@ -14,11 +14,21 @@ from boards.de25nano.scanout.machine_findings import E, nodes
 TABLE = 'boards/de25nano/mister_shell/signoff_bases.py'
 SHELL = 'boards/de25nano/mister_shell/'
 # The bases' arguments rest on these files; the record pins them (build.py SOURCES).
-SOURCES = {}
+SOURCES = {
+    'boards/de25nano/scanout/fes_de25_min_scanout.v':
+        '0eb532e5dd90e711809826184bdacb5f6c30354e8a38924f4f26fc62364c6dc2',
+    'boards/de25nano/scanout/clocks_min.sdc':
+        '4498ad7f507ae05a601dba960d798ff95f5b3e00df947d3dd19f56e0416a0dd8',
+}
 TOGGLE_ASSIGNMENT = ()
 
 SYS = re.escape('pll_inst|iopll_0_outclk0')
 PIXEL = re.escape('fes_video_inst|video_clock|iopll_0_outclk0')
+MIN_SCANOUT_MEM = E + re.escape('display|memory|')
+MIN_SCANOUT_SDC = (
+    'set fes_de25_min_scanout_base {soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory}',
+    'source [file join [file dirname [info script]] clocks.sdc]',
+)
 # The core's clocks are its own IOPLL's outputs, as the shell names that IOPLL
 # in each plan build.py picks: the single IOPLL, the cascade's second stage
 # (u_s2) or the HVIO IOPLL of divider modulation and reconfiguration (u_hvio).
@@ -63,9 +73,28 @@ PICTURE_SIZE = ('Pixel to transport: the picture size. fes_mister_scaler.v holds
                 'picture_valid_sync is high. The bundle is bounded to 10 ns of flight and skew.')
 PUBLISH = ('Core to pixel: the scaler\'s publish toggle into its three-stage pub_sync synchroniser, the '
            'first stage\'s D pin a false path. The design assistant asks for a skew bound on a one-bit toggle.')
-DISPLAY_REPLY = ('Pixel to transport: the session display\'s reply word, held by the display behind its '
-                 'response toggle and copied once the two-stage response_sync has seen it (a CE-type bus). '
-                 'The bundle is bounded to 10 ns of flight and skew.')
+MIN_SCANOUT_GRAY = ('Dual-clock M20K pixel FIFO pointer crossing in fes_de25_min_scanout.v (clk_sys 100 MHz <-> '
+                    'pixel_clk 74.25 MHz): 10-bit Gray-coded write/read pointers change at most one bit per '
+                    'source clock and cross two-stage synchronisers (wr_gray_sync0/1, rd_gray_sync0/1). '
+                    'clocks_min.sdc cuts launch->stage0 D and bounds total net_delay, data_delay and max_skew '
+                    'within 8.000 ns (under one 9.9 ns 100 MHz clock).')
+MIN_SCANOUT_CROP = ('Sys to pixel held crop control in fes_de25_min_scanout.v: arm_crop_sys is captured only on '
+                    'the clk_sys frame-arm edge that flips frame_arm_toggle_sys, held steady across the '
+                    'frame-arm toggle round trip, and sampled into armed_crop_pix two pixel clocks after '
+                    'frame_arm_sync reaches stage 2 (before active raster starts). clocks_min.sdc bounds net, '
+                    'data, skew and max delay to 9.500 ns.')
+MIN_SCANOUT_FAULT = ('Pixel to sys held fault-coordinate metadata in fes_de25_min_scanout.v: fault_h_pix, '
+                     'fault_v_pix and fault_lane_pix are latched on the first underflow in pixel_clk and stay '
+                     'constant while the sticky fault flag is held across the frame_end_toggle_pix synchroniser; '
+                     'clk_sys captures *_cap only after frame_end_sync completes two-stage synchronisation. '
+                     'clocks_min.sdc bounds net, data, skew and max delay to 9.500 ns.')
+MIN_SCANOUT_FRAME_STATUS = (
+    'Pixel to sys 1-bit held frame-status flag in fes_de25_min_scanout.v: '
+    'frame_started_ok_pix and frame_underflow_pix are updated strictly before toggling '
+    'frame_started_toggle_pix or frame_end_toggle_pix, held steady across the toggle '
+    'synchroniser round trip, and sampled into *_cap on the clk_sys edge edge-detecting '
+    'two-stage synchronisation. clocks_min.sdc bounds frame_start_ok and frame_end_meta '
+    'net, data, skew and max delay to 9.500 ns.')
 CALC_INPUTS = ('Core and output raster to clk_100 (the shell\'s clk_sys): hps_io video_calc samples the core\'s '
                'vs/hs/de and the output vsync into vs_sync, hs_sync, de_sync and vs_hdmi_sync, each the first '
                'stage of a two-register synchroniser, only its D pin asynchronous (Deano, 11 Dec 2026). Upstream '
@@ -87,16 +116,46 @@ BASES = (
              reg('transport|picture_q[*]'), (PIXEL, SYS), 24, BUNDLE_SDC, PICTURE_SIZE),
     crossing('CDC-50001', 'video-calc-core-raster', E + r'emu\|.+', CALC + '(?:vs|hs|de)_sync' + COPY,
              (CORE, SYS), 3, CALC_HEAD_SDC, CALC_INPUTS),
-    crossing('CDC-50001', 'video-calc-output-vsync', reg('display|compositor|video[*]'), CALC + 'vs_hdmi_sync' + COPY,
+    crossing('CDC-50001', 'video-calc-output-vsync', reg('video_mux[*]'), CALC + 'vs_hdmi_sync' + COPY,
              (PIXEL, SYS), 1, CALC_HEAD_SDC, CALC_INPUTS),
     crossing('CDC-50001', 'video-calc-words', CALC + r'vid_(?:htime|vtime|pix|vtime_hdmi)\[(?:\d+|\*)\]' + COPY,
              CALC + r'dout\[(?:\d+|\*)\]' + COPY, (SYS, CORE), 16, CALC_WORDS_SDC, CALC_WORDS),
+    crossing('CDC-50001', 'min-scanout-frame-started-ok', MIN_SCANOUT_MEM + 'frame_started_ok_pix',
+             MIN_SCANOUT_MEM + 'frame_started_ok_cap', (PIXEL, SYS), 1, MIN_SCANOUT_SDC, MIN_SCANOUT_FRAME_STATUS),
+    crossing('CDC-50001', 'min-scanout-frame-underflow', MIN_SCANOUT_MEM + 'frame_underflow_pix',
+             MIN_SCANOUT_MEM + 'frame_underflow_cap', (PIXEL, SYS), 1, MIN_SCANOUT_SDC, MIN_SCANOUT_FRAME_STATUS),
     crossing('CDC-50002', 'picture-publish', reg('scaler|pub_toggle'), reg('scaler|pub_sync[*]'),
              (CORE, PIXEL), 1, FIRST_STAGE_SDC, PUBLISH),
-    {'rule': 'CDC-50102', 'name': 'display-reply', 'count': 2, 'sdc': BUNDLE_SDC, 'qualifier': DISPLAY_REPLY,
-     'match': {0: nodes(reg('display|crossing|returned_payload[*]')),
-               1: nodes('(?:%s|%s)' % (reg('display|crossing|response_data[*]'), reg('display|crossing|response_error'))),
-               2: PIXEL, 3: SYS, 5: re.escape('CE-Type CDC Bus')}},
+    {'rule': 'CDC-50008', 'name': 'min-scanout-wr-gray', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_GRAY,
+     'match': {0: nodes(MIN_SCANOUT_MEM + r'wr_gray_sys\[\*\]'),
+               1: nodes(MIN_SCANOUT_MEM + r'wr_gray_sync0\[\*\]'),
+               2: SYS, 3: PIXEL, 4: '2'}},
+    {'rule': 'CDC-50008', 'name': 'min-scanout-rd-gray', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_GRAY,
+     'match': {0: nodes(MIN_SCANOUT_MEM + r'rd_gray_pix\[\*\]'),
+               1: nodes(MIN_SCANOUT_MEM + r'rd_gray_sync0\[\*\]'),
+               2: PIXEL, 3: SYS, 4: '2'}},
+    {'rule': 'CDC-50102', 'name': 'min-scanout-arm-crop', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_CROP,
+     'match': {0: nodes(MIN_SCANOUT_MEM + 'arm_crop_sys'),
+               1: nodes(MIN_SCANOUT_MEM + 'armed_crop_pix'),
+               2: SYS, 3: PIXEL}},
+    {'rule': 'CDC-50102', 'name': 'min-scanout-fault-h', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_FAULT,
+     'match': {0: nodes(MIN_SCANOUT_MEM + r'fault_h_pix\[\*\]'),
+               1: nodes(MIN_SCANOUT_MEM + r'fault_h_cap\[\*\]'),
+               2: PIXEL, 3: SYS}},
+    {'rule': 'CDC-50102', 'name': 'min-scanout-fault-lane', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_FAULT,
+     'match': {0: nodes(MIN_SCANOUT_MEM + r'fault_lane_pix\[\*\]'),
+               1: nodes(MIN_SCANOUT_MEM + r'fault_lane_cap\[\*\]'),
+               2: PIXEL, 3: SYS}},
+    {'rule': 'CDC-50102', 'name': 'min-scanout-fault-v', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_FAULT,
+     'match': {0: nodes(MIN_SCANOUT_MEM + r'fault_v_pix\[\*\]'),
+               1: nodes(MIN_SCANOUT_MEM + r'fault_v_cap\[\*\]'),
+               2: PIXEL, 3: SYS}},
     {'rule': 'TMC-20019', 'name': 'gp-hold-multicycle', 'count': 2,
      'sdc': ('        set_multicycle_path -hold -end 1 -from $launches -to $captures',), 'qualifier': GP_HOLD,
      'match': {0: r'-from \[get_registers \{\{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|gp_crossing|')

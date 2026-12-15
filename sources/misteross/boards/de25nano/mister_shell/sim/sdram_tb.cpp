@@ -22,8 +22,7 @@
 #include <tuple>
 
 namespace {
-constexpr uint32_t kControl = 0x08;
-constexpr uint32_t kUart = 0x28;
+constexpr uint32_t kControl = 0x08, kDisplay = 0x18, kReply = 0x1c, kUart = 0x28;
 constexpr unsigned kCasLatency = 2;
 
 void check(bool ok, const std::string& message)
@@ -107,19 +106,57 @@ struct Chip {
 struct Bench {
 	Vfes_de25_mister_shell t;
 	Chip chip;
-	uint64_t next_sys = 5000, next_machine = 10000, next_pixel = 6734, sys_edges = 0;
+	uint64_t next_sys = 5000, next_machine = 10000, next_pixel = 6734, sys_edges = 0, pixel_edges = 0;
 	bool last_dram_clk = false;
+	bool track_video = false, prev_hs = false, saw_hs_rise = false, raster_locked = false;
+	uint64_t hs_rise_edge = 0, hs_periods = 0, hs_high = 0, aligned_checks = 0;
 
 	Bench()
 	{
 		t.clk_sys = t.machine_clk = t.pixel_clk = 0;
-		t.reset_n = t.pixel_reset_n = 0;
+		t.reset_n = t.pixel_reset_n = t.scanout_reset_n = 0;
+		t.computer_read = t.computer_write = 0;
 		t.computer_byteenable = 0xf;
+		t.scanout_read = t.scanout_write = 0;
+		t.avm_waitrequest = 0;
+		t.avm_readdatavalid = 0;
+		t.video_ready = t.stream_ready = 0;
+		t.clock_fault = 0;
 		t.eval();
 		for (int i = 0; i < 40; ++i) sys_cycle();
-		t.reset_n = t.pixel_reset_n = 1;
+		t.reset_n = t.pixel_reset_n = t.scanout_reset_n = 1;
 		t.video_ready = t.stream_ready = 1;
 		for (int i = 0; i < 40; ++i) sys_cycle();
+	}
+
+	void observe_pixel()
+	{
+		if (!track_video) return;
+		auto& root = *t.rootp;
+		const bool aligned = root.fes_de25_mister_shell__DOT__raster_aligned;
+		if (aligned) {
+			raster_locked = true;
+			check(root.fes_de25_mister_shell__DOT__picture_vs == root.fes_de25_mister_shell__DOT__display__DOT__video_vs &&
+			      root.fes_de25_mister_shell__DOT__picture_hs == root.fes_de25_mister_shell__DOT__display__DOT__video_hs,
+			      "scaler VS/HS diverged from min_scanout after raster_aligned");
+			++aligned_checks;
+		}
+		const bool hs = t.video_hs;
+		if (hs && !prev_hs) {
+			if (saw_hs_rise) {
+				check(pixel_edges - hs_rise_edge == 1650,
+				      "unexpected video_hs period: " + std::to_string(pixel_edges - hs_rise_edge));
+				++hs_periods;
+			}
+			hs_rise_edge = pixel_edges;
+			saw_hs_rise = true;
+			hs_high = 1;
+		} else if (hs) {
+			++hs_high;
+		} else if (prev_hs && saw_hs_rise) {
+			check(hs_high == 40, "unexpected video_hs width: " + std::to_string(hs_high));
+		}
+		prev_hs = hs;
 	}
 
 	void step()
@@ -134,11 +171,15 @@ struct Bench {
 			t.machine_clk = !t.machine_clk;
 			next_machine += 10000;
 		}
+		bool pixel_rise = false;
 		if (next == next_pixel) {
 			t.pixel_clk = !t.pixel_clk;
 			next_pixel += 6734;
+			pixel_rise = t.pixel_clk;
+			if (pixel_rise) ++pixel_edges;
 		}
 		t.eval();
+		if (pixel_rise) observe_pixel();
 		check(t.dram_clk == !t.machine_clk || !chip.mode_set, "DRAM_CLK is not CLK_50M inverted");
 		if (t.dram_clk && !last_dram_clk) chip.edge(t);
 		last_dram_clk = t.dram_clk;
@@ -202,7 +243,27 @@ int main(int argc, char** argv)
 	}
 	check(text == "SDRAM probe: match\n", "the probe printed \"" + text + "\"");
 	check(!(b.read(kUart) & 0x80000000u), "the UART FIFO held more than the probe sent");
+	// Query session display info (MENU_INFO=0x12, PICTURE_WIDTH=0x10) through fes_de25_min_session_display.
+	const uint32_t prev_reply = b.read(kReply);
+	check(!(prev_reply & 0x80000000u), "display was unexpectedly busy before query");
+	b.write(kDisplay, (0x12u << 24) | (0x10u << 16));
+	uint32_t reply = prev_reply;
+	for (int i = 0; i < 200; ++i) {
+		reply = b.read(kReply);
+		if (!(reply & 0x80000000u) && ((reply ^ prev_reply) & (1u << 30))) break;
+	}
+	check(!(reply & 0x80000000u) && ((reply ^ prev_reply) & (1u << 30)), "display reply never arrived");
+	check(!(reply & (1u << 16)), "display query returned error");
+	check((reply & 0xffffu) == 1280u, "unexpected display picture width: " + std::to_string(reply & 0xffffu));
+
+	// Observe at least two full 720p60 frames on pixel_clk to verify raster alignment and HS continuity.
+	b.track_video = true;
+	const uint64_t target_pixels = b.pixel_edges + 1650ull * 750ull * 2ull + 2000ull;
+	while (b.pixel_edges < target_pixels) b.step();
+	check(b.raster_locked && b.aligned_checks >= 1650ull * 750ull, "scaler never locked to min_scanout raster");
+	check(b.hs_periods >= 1500ull, "too few continuous HS periods observed");
 	std::cout << "MiSTer shell SDRAM bench: PASS (" << b.chip.commands << " commands, " << b.chip.writes
-	          << " writes, " << b.chip.reads << " reads, masked byte kept, the result read from UART_TXD)\n";
+	          << " writes, " << b.chip.reads << " reads, masked byte kept, UART OK, display + "
+	          << b.hs_periods << " continuous 1650-px HS lines)\n";
 	return 0;
 }
