@@ -7,13 +7,16 @@
 reads the official catalog for the channel Settings selects (the signed
 index, then the `de25-nano.tamago` entries' `fes.os-image` descriptors) over
 the kit's network, with the TLS roots from `x509roots/fallback` and the
-SNTP wall clock.
+SNTP wall clock (DHCP builds sync it from `pool.ntp.org` unless built with
+a fixed server).
 
 - A newer FIT is **automatic** when the kit runs an older image of the same
   channel. A kit running any other FIT, such as a development build from
   `deploy.py`, is offered the image in Settings > Updates > System image
   but is not changed on its own.
-- The follower checks two minutes after start, then hourly. It downloads an
+- The follower checks two minutes after start, then hourly. A check that
+  cannot reach the channel (no clock or network yet) is retried after 2, 4,
+  8, 16 and 32 minutes, then hourly. It downloads an
   automatic FIT into memory (at most 16 MiB) and checks its SHA-256 and FDT
   header. Nothing is written to the card yet.
 - Once the kit has had no input and no game for 15 minutes, it installs the

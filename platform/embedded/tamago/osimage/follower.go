@@ -93,6 +93,8 @@ type Follower struct {
 	fit   []byte
 	fitOf string
 	tried map[string]bool
+	// failures counts checks in a row that could not reach the channel.
+	failures int
 }
 
 var _ tenfoot.OSImageService = (*Follower)(nil)
@@ -250,6 +252,20 @@ func (f *Follower) Apply(ctx context.Context) error {
 	return f.Kit.Install(ctx, fit)
 }
 
+// failed replans at the next check and backs off from FirstCheck to
+// Interval, so a kit whose clock or network is not up yet catches up soon.
+func (f *Follower) failed() time.Duration {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.planned = false
+	f.failures++
+	wait := FirstCheck
+	for i := 1; i < f.failures && wait < Interval; i++ {
+		wait *= 2
+	}
+	return min(wait, Interval)
+}
+
 // CheckOnce downloads an automatic offer and installs it once the kit is
 // idle. It returns when to check again; the caller replans the channel
 // (refresh) at most every Interval.
@@ -261,8 +277,14 @@ func (f *Follower) CheckOnce(ctx context.Context, refresh bool) time.Duration {
 		var err error
 		if offer, err = f.plan(ctx); err != nil {
 			f.logf("os image: check: %v", err)
-			return Interval
+			return f.failed()
 		}
+	}
+	if offer.State != StateAvailable {
+		// Nothing left to fetch: the channel was reached.
+		f.mu.Lock()
+		f.failures = 0
+		f.mu.Unlock()
 	}
 	if offer.State == StateAvailable {
 		if !offer.Automatic {
@@ -286,8 +308,11 @@ func (f *Follower) CheckOnce(ctx context.Context, refresh bool) time.Duration {
 			delete(f.tried, offer.Image())
 			f.mu.Unlock()
 			f.logf("os image: download %s: %v", offer.Descriptor.Version, err)
-			return Interval
+			return f.failed()
 		}
+		f.mu.Lock()
+		f.failures = 0
+		f.mu.Unlock()
 		f.logf("os image: %s downloaded; the kit restarts into it when idle", offer.Descriptor.Version)
 		offer.State = StateStaged
 	}

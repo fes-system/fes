@@ -31,9 +31,13 @@ type fakeCatalog struct {
 	payloads    map[string][]byte
 	fetched     int
 	payloadErr  error
+	indexErr    error
 }
 
 func (c *fakeCatalog) Index(context.Context, string) (corecatalog.Source, corecatalog.IndexV2, error) {
+	if c.indexErr != nil {
+		return corecatalog.Source{}, corecatalog.IndexV2{}, c.indexErr
+	}
 	return corecatalog.Source{ID: "official", Official: true}, corecatalog.IndexV2{OSImages: c.entries}, nil
 }
 
@@ -135,7 +139,7 @@ func TestFollowerRetriesAFailedDownload(t *testing.T) {
 	f := &Follower{Kit: kit, Catalog: cat, Idle: func(time.Time, time.Duration) bool { return false }}
 	ctx := context.Background()
 	cat.payloadErr = errors.New("network down")
-	if wait := f.CheckOnce(ctx, true); wait != Interval {
+	if wait := f.CheckOnce(ctx, true); wait != FirstCheck {
 		t.Fatalf("failed download: wait %s", wait)
 	}
 	cat.payloadErr = nil
@@ -164,5 +168,32 @@ func TestFollowerStagesOnlyTheOfferItDownloaded(t *testing.T) {
 	}
 	if err := f.Apply(ctx); err == nil || kit.installed != nil {
 		t.Fatal("installed a FIT for another offer")
+	}
+}
+
+func TestFollowerBacksOffWhileTheChannelIsUnreachable(t *testing.T) {
+	cat, shas := channel("1", "2")
+	kit := &fakeKit{running: shas[0]}
+	f := &Follower{Kit: kit, Catalog: cat, Idle: func(time.Time, time.Duration) bool { return false }}
+	ctx := context.Background()
+	cat.indexErr = errors.New("wall clock not synchronized yet")
+	var waits []time.Duration
+	for range 7 {
+		// Not a refresh: a failed check must replan on its own.
+		waits = append(waits, f.CheckOnce(ctx, false))
+	}
+	want := []time.Duration{2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute, 32 * time.Minute, Interval, Interval}
+	for i := range want {
+		if waits[i] != want[i] {
+			t.Fatalf("waits %v, want %v", waits, want)
+		}
+	}
+	cat.indexErr = nil
+	if wait := f.CheckOnce(ctx, false); wait != IdlePoll || cat.fetched != 1 {
+		t.Fatalf("after the clock synced: wait %s, fetched %d", wait, cat.fetched)
+	}
+	cat.indexErr = errors.New("offline again")
+	if wait := f.CheckOnce(ctx, true); wait != FirstCheck {
+		t.Fatalf("backoff did not restart: %s", wait)
 	}
 }
