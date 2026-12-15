@@ -8,11 +8,13 @@ module pll (
     input  wire        refclk,
     input  wire        rst,
     output wire        outclk_0,
+    output wire        outclk_1,
     output wire        locked,
     input  wire [63:0] reconfig_to_pll,
     output wire [63:0] reconfig_from_pll
 );
     assign outclk_0 = refclk;
+    assign outclk_1 = refclk;
     assign locked = !rst;
     assign reconfig_from_pll = 64'd0;
 endmodule

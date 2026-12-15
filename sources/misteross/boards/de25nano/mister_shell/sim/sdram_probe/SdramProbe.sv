@@ -34,13 +34,14 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 	.gamma_bus()
 );
 
-wire clk, locked;
+wire clk, clk_vid, locked;
 wire [63:0] reconfig_to_pll, reconfig_from_pll;
 pll pll
 (
 	.refclk(CLK_50M),
 	.rst(0),
 	.outclk_0(clk),
+	.outclk_1(clk_vid),   // TEST: the picture's clock, a counter the retune leaves alone
 	.locked(locked),
 	.reconfig_to_pll(reconfig_to_pll),
 	.reconfig_from_pll(reconfig_from_pll)
@@ -124,11 +125,11 @@ probe probe
 	.SDRAM_nCAS(SDRAM_nCAS), .SDRAM_nRAS(SDRAM_nRAS), .SDRAM_nWE(SDRAM_nWE)
 );
 // 320x240 at a CE_PIXEL of CLK/8: 400 clocks a line, 262 lines.
-assign CLK_VIDEO = clk;
+assign CLK_VIDEO = clk_vid;
 reg [2:0] ce = 0;
 reg [8:0] h = 0, v = 0;
 assign CE_PIXEL = ce == 0;
-always @(posedge clk) begin
+always @(posedge clk_vid) begin
 	ce <= ce + 1'd1;
 	if (CE_PIXEL) begin
 		h <= h == 399 ? 9'd0 : h + 1'd1;
@@ -207,8 +208,17 @@ always @(posedge clk) begin
 	blue <= result != 2'd2 && !rate_bad && !done;
 end
 wire       band = h < 64 && v < 240;
-wire       lit = band && v / 17 < 14 && bits[v / 17];
-assign VGA_R = VGA_DE && (band ? lit : red) ? 8'hff : 8'h00;
-assign VGA_G = VGA_DE && (band ? lit : green) ? 8'hff : 8'h00;
-assign VGA_B = VGA_DE && (band ? lit : blue) ? 8'hff : 8'h00;
+// TEST: the bits and colours cross into the picture's clock; band 12 is its own beat.
+reg [16:0] vid_s1 = 0, vid_s2 = 0;
+reg [25:0] vbeat = 0;
+always @(posedge clk_vid) begin
+	vid_s1 <= {red, green, blue, bits};
+	vid_s2 <= vid_s1;
+	vbeat <= vbeat + 1'd1;
+end
+wire [13:0] vbits = {vid_s2[13], vbeat[25], vid_s2[11:0]};
+wire       lit = band && v / 17 < 14 && vbits[v / 17];
+assign VGA_R = VGA_DE && (band ? lit : vid_s2[16]) ? 8'hff : 8'h00;
+assign VGA_G = VGA_DE && (band ? lit : vid_s2[15]) ? 8'hff : 8'h00;
+assign VGA_B = VGA_DE && (band ? lit : vid_s2[14]) ? 8'hff : 8'h00;
 endmodule
