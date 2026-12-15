@@ -319,6 +319,27 @@ behavior, timeout and heartbeat remain in force. A host file can set a
 different ipgen or fit peak without editing the checkout. Those peaks are
 retuned by editing the host file after a fresh measurement.
 
+## Pro IP-generation memory
+
+DE25-Nano Quartus Pro projects, including every golden_top QSF their
+producers write, set `NUM_PARALLEL_PROCESSORS 4`. A full Pro compile's
+resident peak is during `quartus_ipgenerate`. On the 62 GiB burst host a
+Dreamcast golden_top peaked at 26.0 GiB with 8 workers, 23.9 GiB with 6, and
+19.4 GiB with 4. The pool's reserved Pro peak stays 26 GiB until a leased
+re-measurement replaces the row above.
+
+Platform Designer is the Java process inside that step. `FES_QSYS_JAVA_XMX`
+(default `8g`; an empty value leaves the heap uncapped) caps it.
+Quartus Pro 26.3 documents `qsys-generate --jvm-max-heap-size=<size>`
+(Platform Designer command-line options; default 512m). `quartus_ipgenerate`
+and `qsys-script` launch that JVM themselves and do not forward the flag, so
+the cap is also `_JAVA_OPTIONS` and `JAVA_TOOL_OPTIONS` `-Xmx`, which the
+HotSpot launcher reads. A Pro `quartus_jobs.py run`
+exports those variables for the job. The DE25 producers set them on
+`quartus_ipgenerate`, `qsys-script`, and `qsys-generate`, and pass
+`--jvm-max-heap-size` only to a direct `qsys-generate`. The helper is
+`sources/misteross/scripts/qsys_java.py`.
+
 ## Running on whichever host is free
 
 ```bash

@@ -51,6 +51,7 @@ func startProgramAgent(
 	writableVol *storagepolicy.Volume,
 	bootSwitchCtrl *programBootSwitcher,
 	bootSwitchReboot func(),
+	contentPage func() (int, string),
 	lease *sdcontrol.Session,
 ) (func(), error) {
 	spec, enabled, err := parseProgramAgentSpec()
@@ -163,6 +164,7 @@ func startProgramAgent(
 			StorageExpander:    programStorageCtrl,
 			ConsoleLog:         serial.ConsoleLog(),
 			HDMI:               hdmiCtrl,
+			ContentPage:        contentPage,
 			Storage:            storageMetrics,
 			Watchdog:           wdtSup,
 			Clock:              de25nano.WallClock(),
@@ -208,6 +210,7 @@ func startProgramAgent(
 			StorageExpander:      programStorageCtrl,
 			ConsoleLog:           serial.ConsoleLog(),
 			HDMI:                 hdmiCtrl,
+			ContentPage:          contentPage,
 			Storage:              storageMetrics,
 			Watchdog:             wdtSup,
 			Clock:                de25nano.WallClock(),

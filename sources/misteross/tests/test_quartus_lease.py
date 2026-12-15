@@ -1471,6 +1471,20 @@ class JobsTests(unittest.TestCase):
             self.addCleanup(patch.stop)
         self.jobs._VENDOR_BLOCK.clear()
 
+    def test_pro_job_environment_caps_platform_designer_heap(self):
+        with mock.patch.dict(os.environ, {"FES_QSYS_JAVA_XMX": "8g", "JAVA_TOOL_OPTIONS": "-Dfes.keep=1",
+                                          "_JAVA_OPTIONS": ""}, clear=False):
+            pro = self.jobs.job_environment("pro")
+            lite = self.jobs.job_environment("lite")
+        self.assertEqual(pro["JAVA_TOOL_OPTIONS"], "-Dfes.keep=1 -Xmx8g")
+        self.assertEqual(pro["_JAVA_OPTIONS"], "-Xmx8g")
+        self.assertNotIn("-Xmx", lite.get("JAVA_TOOL_OPTIONS", ""))
+        with mock.patch.dict(os.environ, {"FES_QSYS_JAVA_XMX": "", "JAVA_TOOL_OPTIONS": "-Dfes.keep=1",
+                                          "_JAVA_OPTIONS": ""}, clear=False):
+            uncapped = self.jobs.job_environment("pro")
+        self.assertEqual(uncapped["JAVA_TOOL_OPTIONS"], "-Dfes.keep=1")
+        self.assertEqual(uncapped["_JAVA_OPTIONS"], "")
+
     def test_run_holds_the_lease_for_the_job_and_records_its_peak(self):
         run_dir = Path(self.directory.name) / "run"
         run_dir.mkdir()

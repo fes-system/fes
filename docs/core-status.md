@@ -526,14 +526,19 @@ passed simulation with the GP mailbox, all three DDR ports, 720p display,
 speaker PCM and disk write and readback. The scheduled CPU runs one
 guest transition between 12 MHz enables. The diagnostic fit with
 `a74307b48` RTL passed the 100 MHz system, video and audio clock checks
-with +0.517 ns worst setup and +0.079 ns worst hold. External I/O
-timing, physical comparison and kit validation remain open.
+with +0.517 ns worst setup and +0.079 ns worst hold. External I/O timing
+and comparison with a physical 12 MHz AT remain open.
 
 The [experimental DE10 package](../sources/misteross/cores/fes-pc286/README.md#using-the-experimental-de10-core)
 uses the first-party CPU and a fixed 12 MHz profile. Run
 `make -C sources/misteross pc286-dos-disk` for a local bootable ATA
 image. The package requires a host and kit bundle that admit ATA saves
-without 386 settings. The [real-machine test](https://github.com/fes-system/fes/issues/254)
+without 386 settings. On 14 December 2026, DE10 Kit A verified Windows 3.0
+Notepad save and cold `WIN /R` relaunch on the sealed package from
+`166b8b55641d`. Three MS-DOS 6.22 TOPBENCH runs measured 345–346 µs for
+effective addressing and 307–310 µs for video memory. Both runs verified
+kit restore. See the [dated validation record](validation/2026-12-14-pc286-de10.md).
+The [real-machine test](https://github.com/fes-system/fes/issues/254)
 tracks the remaining pitch and port 61h comparison.
 
 ## pc386 machine, phases M1 to M5

@@ -6,8 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"path"
+	"sort"
 	"strings"
 
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
@@ -42,19 +44,19 @@ type fesData3SelectionFile struct {
 }
 
 var de25CoreTitles = map[string]string{
-	"fes.zx81":          "ZX81",
-	"fes.zx80":          "ZX80",
-	"fes.ts1000":        "Timex Sinclair 1000",
-	"fes.ts1500":        "Timex Sinclair 1500",
-	"fes.spectrum":      "ZX Spectrum",
-	"fes.spectrum128":   "ZX Spectrum 128",
+	"fes.zx81":           "ZX81",
+	"fes.zx80":           "ZX80",
+	"fes.ts1000":         "Timex Sinclair 1000",
+	"fes.ts1500":         "Timex Sinclair 1500",
+	"fes.spectrum":       "ZX Spectrum",
+	"fes.spectrum128":    "ZX Spectrum 128",
 	"fes.spectrum-plus3": "ZX Spectrum +3",
-	"fes.pentagon":      "Pentagon 128",
-	"fes.atari-st":      "Atari ST",
-	"fes.c64":           "Commodore 64",
-	"fes.pcxt-dos":      "PC/XT",
-	"fes.ramtest":       "RAM Tester",
-	"fes.pc386":         "PC 386",
+	"fes.pentagon":       "Pentagon 128",
+	"fes.atari-st":       "Atari ST",
+	"fes.c64":            "Commodore 64",
+	"fes.pcxt-dos":       "PC/XT",
+	"fes.ramtest":        "RAM Tester",
+	"fes.pc386":          "PC 386",
 }
 
 func coreDisplayTitle(coreID, id string) string {
@@ -358,41 +360,129 @@ func formatMediaTitle(stem string) string {
 	return title
 }
 
-// ReadFESData3GamesLibrary discovers user media files on an attached FESDATA3
-// volume under fesdata3/games/<system>/ (and fesdata3/disk-images/ for pc386)
-// and appends launchable entries backed by matching base cores already present
-// in initial. Absent directories or unreadable/oversized files are skipped.
-func ReadFESData3GamesLibrary(ctx context.Context, store *packagestore.Store, initial []ProgramEntry) ([]ProgramEntry, error) {
-	if ctx == nil || store == nil {
-		return nil, ErrProgramSession
-	}
-	entries, seenID, err := cloneProgramEntries(initial)
-	if err != nil {
-		return nil, err
-	}
-	baseBySystem := map[string]ProgramEntry{}
-	for _, e := range entries {
-		if sys := baseSystemForEntry(e); sys != "" {
-			if _, exists := baseBySystem[sys]; !exists {
-				baseBySystem[sys] = e
+// FESData3SystemSpec describes a system's shared FESDATA3 user-media upload folder and rules.
+type FESData3SystemSpec struct {
+	ID         string
+	Label      string
+	Dir        string
+	Extensions []string
+	MaxBytes   int64
+}
+
+// FESData3UserGame describes a validated user media file discovered on FESDATA3.
+type FESData3UserGame struct {
+	ID           string
+	System       string
+	Title        string
+	Path         string
+	RelativePath string
+	Folder       string
+	SizeBytes    int64
+}
+
+func validateContentFilename(name string) bool {
+	return name != "" && len(name) <= 200 && !strings.ContainsAny(name, "/\\\x00") &&
+		!strings.HasPrefix(name, ".") && name == strings.TrimSpace(name)
+}
+
+// FESData3Systems returns every system accepting user game uploads on FESDATA3,
+// sorted by display label.
+func FESData3Systems() []FESData3SystemSpec {
+	out := make([]FESData3SystemSpec, 0, len(fesData3SystemScans))
+	for _, scan := range fesData3SystemScans {
+		exts := make([]string, 0, len(scan.rules))
+		seenExt := make(map[string]bool, len(scan.rules))
+		var maxBytes int64
+		for _, rule := range scan.rules {
+			if !seenExt[rule.ext] {
+				seenExt[rule.ext] = true
+				exts = append(exts, rule.ext)
+			}
+			lim := rule.maxBytes
+			if lim <= 0 {
+				lim = rule.exact
+			}
+			if lim > maxBytes {
+				maxBytes = lim
 			}
 		}
+		sort.Strings(exts)
+		out = append(out, FESData3SystemSpec{
+			ID:         scan.system,
+			Label:      coreDisplayTitle("fes."+scan.system, scan.system),
+			Dir:        scan.dirs[0],
+			Extensions: exts,
+			MaxBytes:   maxBytes,
+		})
 	}
-	if len(baseBySystem) == 0 {
-		return entries, ctx.Err()
-	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Label < out[j].Label })
+	return out
+}
 
-	seenMedia := map[string]bool{}
-	for _, scan := range fesData3SystemScans {
-		if len(entries) >= MaxProgramEntries {
+// ValidateFESData3Upload checks whether a proposed upload file name and size
+// are valid for system, returning the FESDATA3 virtual dir and ext4-relative target path.
+func ValidateFESData3Upload(system, name string, size int64) (dir, relPath string, err error) {
+	if !validateContentFilename(name) {
+		return "", "", errors.New("content file name is not allowed")
+	}
+	var matched *fesData3SystemScan
+	for i := range fesData3SystemScans {
+		if fesData3SystemScans[i].system == system {
+			matched = &fesData3SystemScans[i]
 			break
 		}
-		base, hasBase := baseBySystem[scan.system]
-		if !hasBase {
+	}
+	if matched == nil {
+		return "", "", fmt.Errorf("unknown system %q", system)
+	}
+	rule, _, ok := matchMediaRule(name, matched.rules)
+	if !ok {
+		return "", "", fmt.Errorf("unsupported file type for %s", coreDisplayTitle("fes."+system, system))
+	}
+	if size <= 0 {
+		return "", "", errors.New("upload size must be positive")
+	}
+	if rule.exact > 0 && size != rule.exact {
+		return "", "", fmt.Errorf("file size %d must be exact %d bytes", size, rule.exact)
+	}
+	if rule.minBytes > 0 && size < rule.minBytes {
+		return "", "", fmt.Errorf("file size %d is below minimum %d bytes", size, rule.minBytes)
+	}
+	if rule.maxBytes > 0 && size > rule.maxBytes {
+		return "", "", fmt.Errorf("file size %d exceeds maximum %d bytes", size, rule.maxBytes)
+	}
+	if rule.align512 && size%int64(cg.FesDe25AtaPagedSectorBytes) != 0 {
+		return "", "", fmt.Errorf("file size %d must be a multiple of %d bytes", size, cg.FesDe25AtaPagedSectorBytes)
+	}
+	dir = matched.dirs[0]
+	relDir := strings.TrimPrefix(dir, FESData3MountPrefix+"/")
+	return dir, relDir + "/" + name, nil
+}
+
+type scannedFESData3Entry struct {
+	userGame FESData3UserGame
+	rule     fesData3MediaRule
+	digest   string
+}
+
+func scanFESData3UserGamesInternal(
+	ctx context.Context,
+	store *packagestore.Store,
+	seenID map[string]bool,
+	includeSystem func(system string) bool,
+	needDigest bool,
+) ([]scannedFESData3Entry, error) {
+	seenMedia := map[string]bool{}
+	var out []scannedFESData3Entry
+	for _, scan := range fesData3SystemScans {
+		if len(out) >= MaxProgramEntries {
+			break
+		}
+		if includeSystem != nil && !includeSystem(scan.system) {
 			continue
 		}
 		for _, dir := range scan.dirs {
-			if len(entries) >= MaxProgramEntries {
+			if len(out) >= MaxProgramEntries {
 				break
 			}
 			dirEntries, dirErr := store.ReadDataDir(ctx, dir)
@@ -402,8 +492,9 @@ func ReadFESData3GamesLibrary(ctx context.Context, store *packagestore.Store, in
 				}
 				continue
 			}
+			sort.Slice(dirEntries, func(i, j int) bool { return dirEntries[i].Name() < dirEntries[j].Name() })
 			for _, de := range dirEntries {
-				if len(entries) >= MaxProgramEntries {
+				if len(out) >= MaxProgramEntries {
 					break
 				}
 				if de.IsDir() {
@@ -445,49 +536,128 @@ func ReadFESData3GamesLibrary(ctx context.Context, store *packagestore.Store, in
 				if hashLimit <= 0 {
 					hashLimit = rule.exact
 				}
-				digestHex, hashedSize, hashErr := store.HashDataFile(ctx, fullPath, hashLimit)
-				if hashErr != nil {
-					if _, activeErr := store.ActiveReceipt(); activeErr != nil {
-						return nil, errors.Join(hashErr, activeErr)
+				var digestHex string
+				id, ok := "", false
+				if !needDigest {
+					id, ok = sanitizeMediaSlug(scan.system, stem, "", seenID)
+				}
+				if needDigest || !ok {
+					var hashedSize int64
+					var hashErr error
+					digestHex, hashedSize, hashErr = store.HashDataFile(ctx, fullPath, hashLimit)
+					if hashErr != nil {
+						if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+							return nil, errors.Join(hashErr, activeErr)
+						}
+						continue
 					}
-					continue
+					if hashedSize != sz {
+						continue
+					}
+					id, ok = sanitizeMediaSlug(scan.system, stem, digestHex, seenID)
+					if !ok {
+						continue
+					}
 				}
-				if hashedSize != sz {
-					continue
-				}
-
-				id, ok := sanitizeMediaSlug(scan.system, stem, digestHex, seenID)
-				if !ok {
-					continue
-				}
-				req := base.Request
-				req.Sources = append([]packagestore.Source(nil), base.Request.Sources...)
-				req.Parts = append([]packagestore.Part(nil), base.Request.Parts...)
-				mediaReq := packagestore.TapeRequest{
-					Path:   fullPath,
-					Format: rule.format,
-					SHA256: digestHex,
-					Size:   sz,
-				}
-				if rule.slot == fesMediaSlotAtaDisk {
-					req.Disk = mediaReq
-				} else {
-					req.Tape = mediaReq
-				}
-				entry := ProgramEntry{
-					ID:      id,
-					Title:   formatMediaTitle(stem),
-					System:  scan.system,
-					Request: req,
-				}
-				if !validProgramEntry(entry) {
-					continue
-				}
+				title := formatMediaTitle(stem)
 				seenMedia[fullPath] = true
 				seenID[id] = true
-				entries = append(entries, entry)
+				out = append(out, scannedFESData3Entry{
+					userGame: FESData3UserGame{
+						ID:           id,
+						System:       scan.system,
+						Title:        title,
+						Path:         fullPath,
+						RelativePath: de.Name(),
+						Folder:       dir,
+						SizeBytes:    sz,
+					},
+					rule:   rule,
+					digest: digestHex,
+				})
 			}
 		}
+	}
+	return out, ctx.Err()
+}
+
+// ScanFESData3UserGames discovers every valid user game file on FESDATA3 across
+// all system folders, with deterministic IDs matching ReadFESData3GamesLibrary.
+func ScanFESData3UserGames(ctx context.Context, store *packagestore.Store) ([]FESData3UserGame, error) {
+	if ctx == nil || store == nil {
+		return nil, ErrProgramSession
+	}
+	scanned, err := scanFESData3UserGamesInternal(ctx, store, map[string]bool{}, nil, false)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]FESData3UserGame, 0, len(scanned))
+	for _, item := range scanned {
+		out = append(out, item.userGame)
+	}
+	return out, nil
+}
+
+// ReadFESData3GamesLibrary discovers user media files on an attached FESDATA3
+// volume under fesdata3/games/<system>/ (and fesdata3/disk-images/ for pc386)
+// and appends launchable entries backed by matching base cores already present
+// in initial. Absent directories or unreadable/oversized files are skipped.
+func ReadFESData3GamesLibrary(ctx context.Context, store *packagestore.Store, initial []ProgramEntry) ([]ProgramEntry, error) {
+	if ctx == nil || store == nil {
+		return nil, ErrProgramSession
+	}
+	entries, seenID, err := cloneProgramEntries(initial)
+	if err != nil {
+		return nil, err
+	}
+	baseBySystem := map[string]ProgramEntry{}
+	for _, e := range entries {
+		if sys := baseSystemForEntry(e); sys != "" {
+			if _, exists := baseBySystem[sys]; !exists {
+				baseBySystem[sys] = e
+			}
+		}
+	}
+	if len(baseBySystem) == 0 {
+		return entries, ctx.Err()
+	}
+
+	scanned, err := scanFESData3UserGamesInternal(ctx, store, seenID, func(system string) bool {
+		_, ok := baseBySystem[system]
+		return ok
+	}, true)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range scanned {
+		if len(entries) >= MaxProgramEntries {
+			break
+		}
+		base := baseBySystem[item.userGame.System]
+		req := base.Request
+		req.Sources = append([]packagestore.Source(nil), base.Request.Sources...)
+		req.Parts = append([]packagestore.Part(nil), base.Request.Parts...)
+		mediaReq := packagestore.TapeRequest{
+			Path:   item.userGame.Path,
+			Format: item.rule.format,
+			SHA256: item.digest,
+			Size:   item.userGame.SizeBytes,
+		}
+		if item.rule.slot == fesMediaSlotAtaDisk {
+			req.Disk = mediaReq
+		} else {
+			req.Tape = mediaReq
+		}
+		entry := ProgramEntry{
+			ID:      item.userGame.ID,
+			Title:   item.userGame.Title,
+			System:  item.userGame.System,
+			Request: req,
+		}
+		if !validProgramEntry(entry) {
+			continue
+		}
+		entries = append(entries, entry)
 	}
 	return entries, ctx.Err()
 }

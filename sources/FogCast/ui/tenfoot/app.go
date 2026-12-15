@@ -632,8 +632,10 @@ type App struct {
 	// bluetooth is the optional local Bluetooth stack for Settings › Bluetooth.
 	bluetooth BluetoothController
 	// kitDisplay is the kit's own menu display; kitID is its target ID.
-	kitDisplay bool
-	kitID      string
+	kitDisplay       bool
+	kitID            string
+	kitWiredStatusFn func() string
+	kitDefaultNameFn func() string
 	// kitName is the name Settings › About saves; empty shows kitDefaultName.
 	// kitShown is the name rooms read (room.kit_name) without a.mu.
 	kitName  string

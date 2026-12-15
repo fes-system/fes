@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
-	_ "embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -21,6 +20,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/internal/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -31,18 +31,15 @@ import (
 // for a game console on a home network: a six-digit PIN that the TV shows
 // opens a session cookie, and that is all the protection it has.
 
-//go:embed content_page.html
-var contentPageHTML []byte
-
 const (
-	contentSessionCookie = "fes_content"
-	contentHeader        = "X-FES-Content"
+	contentSessionCookie = contentpage.SessionCookie
+	contentHeader        = contentpage.Header
 	contentPINTries      = 10
 	contentSessionTTL    = 12 * time.Hour
 	contentMaxSessions   = 32
 	// contentReserveBytes is left free on the card after an upload, so the
 	// catalog, saves and the host's own state still have room.
-	contentReserveBytes = 64 << 20
+	contentReserveBytes = contentpage.ReserveBytes
 )
 
 // contentPageFailureDelay slows wrong PINs; tests shorten it.
@@ -147,9 +144,9 @@ func (p *ContentPage) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", contentpage.CSP)
 		w.Header().Set("X-Frame-Options", "DENY")
-		_, _ = w.Write(contentPageHTML)
+		_, _ = w.Write(contentpage.HTML)
 	})
 	mux.HandleFunc("POST /api/login", p.login)
 	mux.HandleFunc("POST /api/logout", p.authorized(p.logout))
