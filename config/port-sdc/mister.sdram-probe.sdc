@@ -7,7 +7,6 @@
 # first register is named, and the count of each is exact.
 foreach {name count} {
     passed_sync[0] 1
-    retuned_sync[0] 1
     gate_sync[0] 1
     locked_50[0] 1
     vlk_sync[0] 1
