@@ -97,6 +97,24 @@ module fes_pll_reconfig_hvio #(
         end
     endfunction
 
+    function [8:0] cv_div;
+        input [17:0] cv; // {odd, bypass, high[7:0], low[7:0]}
+        begin
+            cv_div = cv[16] ? 9'd1 : ({1'b0, cv[15:8]} + {1'b0, cv[7:0]});
+        end
+    endfunction
+    function [8:0] hvio_n_div;
+        input [31:0] word; // high[7:0], bypass[8], low[16:9]
+        begin
+            hvio_n_div = word[8] ? 9'd1 : ({1'b0, word[7:0]} + {1'b0, word[16:9]});
+        end
+    endfunction
+    function [8:0] hvio_m_div;
+        input [31:0] word; // total[28:20], bypass[31]
+        begin
+            hvio_m_div = word[31] ? 9'd1 : word[28:20];
+        end
+    endfunction
     function [31:0] pack_hvio_c;
         input [31:0] cur_word;
         input [17:0] cv_c; // {odd, bypass, high[7:0], low[7:0]}
@@ -239,10 +257,14 @@ module fes_pll_reconfig_hvio #(
         end
     end
 
-    wire [31:0] eff_n_word    = pack_hvio_n(shadow_n, dirty_n ? pend_n : lut_n);
-    wire [31:0] eff_m_word    = pack_hvio_m(shadow_m, dirty_m ? pend_m : lut_m);
-    wire        n_will_change = dirty_k ? (eff_n_word != shadow_n) : (dirty_n && (pack_hvio_n(shadow_n, pend_n) != shadow_n));
-    wire        m_will_change = dirty_k ? (eff_m_word != shadow_m) : (dirty_m && (pack_hvio_m(shadow_m, pend_m) != shadow_m));
+    // N and M change only when the divide value changes. The PLL's own words
+    // can encode the same value differently from ours (a bypassed N=1, or a
+    // different high/low split), and rewriting them costs a reset and a
+    // recalibration, so the raw words are not compared.
+    wire [8:0]  n_want        = cv_div(dirty_k && !dirty_n ? lut_n : pend_n);
+    wire [8:0]  m_want        = cv_div(dirty_k && !dirty_m ? lut_m : pend_m);
+    wire        n_will_change = (dirty_k || dirty_n) && (n_want != hvio_n_div(shadow_n));
+    wire        m_will_change = (dirty_k || dirty_m) && (m_want != hvio_m_div(shadow_m));
     wire [31:0] next_n_word   = pack_hvio_n(shadow_n, pend_n);
     wire [31:0] next_m_word   = pack_hvio_m(shadow_m, pend_m);
     wire [31:0] next_c_word   = pack_hvio_c(shadow_c[c_idx], pend_c[c_idx]);
@@ -477,8 +499,8 @@ module fes_pll_reconfig_hvio #(
                             if (!dirty_m) begin
                                 pend_m <= lut_m;
                             end
-                            dirty_n <= (eff_n_word != shadow_n);
-                            dirty_m <= (eff_m_word != shadow_m);
+                            dirty_n <= n_will_change;
+                            dirty_m <= m_will_change;
                             for (i = 0; i < 7; i = i + 1) begin
                                 if (!dirty_c[i] && lut_cmask[i]) begin
                                     pend_c[i]  <= lut_c[i];
