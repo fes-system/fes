@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -178,15 +179,27 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, ta
 	}
 
 	var sntpSyncer *network.SNTPSyncer
-	if spec.SNTPServer != "" && iface != nil {
+	sntpServer, sntpQuery := spec.SNTPServer, network.SNTPQueryFunc(nil)
+	sntpConfig := network.SNTPConfig{Servers: []string{spec.SNTPServer}, ServerPort: spec.SNTPPort}
+	if sntpServer == "" && spec.DHCP && iface != nil {
+		// A DHCP build without a fixed server takes time from the public pool,
+		// so the wall clock (and with it HTTPS) works on an ordinary home LAN.
+		sntpServer = network.DefaultSNTPHost
+		sntpQuery = network.SNTPHostQuery(sntpServer, func(ctx context.Context, host string) ([]netip.Addr, error) {
+			return iface.ResolveA(ctx, host, network.DNSConfig{})
+		}, iface.QuerySNTP)
+		sntpConfig.Servers = nil
+	}
+	if sntpServer != "" && iface != nil {
 		syncer, err := iface.NewSNTPSyncer(network.SNTPSyncConfig{
-			SNTP: network.SNTPConfig{Servers: []string{spec.SNTPServer}, ServerPort: spec.SNTPPort},
-			Sink: de25nano.WallClock(), DeferInitialSync: true,
+			SNTP:  sntpConfig,
+			Query: sntpQuery,
+			Sink:  de25nano.WallClock(), DeferInitialSync: true,
 			OnSync: func(res network.SNTPResult) {
 				fmt.Printf("FES_NATIVE_NETWORK_SNTP server=%s stratum=%d unix=%d rtt_ms=%d\n", res.Server, res.Stratum, res.Time.Unix(), res.RTT.Milliseconds())
 			},
 			OnError: func(syncErr error) {
-				fmt.Printf("FES_NATIVE_NETWORK_SNTP_WARN server=%s err=%v\n", spec.SNTPServer, syncErr)
+				fmt.Printf("FES_NATIVE_NETWORK_SNTP_WARN server=%s err=%v\n", sntpServer, syncErr)
 			},
 		})
 		if err != nil {
