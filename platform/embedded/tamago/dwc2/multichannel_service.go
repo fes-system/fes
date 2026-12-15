@@ -23,6 +23,10 @@ func (h *MultiHost) haltChannel(ch int) error {
 // CHENA has cleared (before clearing HCINT), so PausePolling can account for
 // transfers that completed concurrently with the halt.
 func (h *MultiHost) haltChannelCapture(ch int) (uint32, error) {
+	prevHalt := h.inHaltChannel
+	h.inHaltChannel = true
+	defer func() { h.inHaltChannel = prevHalt }()
+
 	c := h.io.Read32(chReg(ch, hcchar))
 	if c&channelEnable != 0 {
 		// In DWC2 Slave/PIO mode, writing CHDIS submits an internal channel-disable
@@ -34,7 +38,7 @@ func (h *MultiHost) haltChannelCapture(ch int) (uint32, error) {
 		}
 		qDeadline := h.io.Now().Add(5 * time.Millisecond)
 		for n := 0; n < 100000; n++ {
-			if !h.inConsumeRX && h.io.Read32(gint)&gintRXFLVL != 0 {
+			if h.io.Read32(gint)&gintRXFLVL != 0 {
 				if err := h.drainRXIntoSlots(64); err != nil {
 					return 0, err
 				}
@@ -51,7 +55,7 @@ func (h *MultiHost) haltChannelCapture(ch int) (uint32, error) {
 		var last uint32
 		halted := false
 		for n := 0; n < 1000000; n++ {
-			if !h.inConsumeRX && h.io.Read32(gint)&gintRXFLVL != 0 {
+			if h.io.Read32(gint)&gintRXFLVL != 0 {
 				if err := h.drainRXIntoSlots(64); err != nil {
 					return 0, err
 				}
@@ -163,9 +167,9 @@ func (h *MultiHost) armSlot(ch int, completeSplit bool) error {
 				s.completeSplit = false
 				return nil
 			}
-			// Allow SSPLIT on wire microframes 0..5 so CSPLIT (+2) fits inside the
-			// same 8-microframe translator window.
-			if wire&7 > 5 {
+			// Allow SSPLIT on wire microframes 0..4 so CSPLIT (+2..+4) stays inside
+			// the same 8-microframe translator window.
+			if wire&7 > 4 {
 				s.waitingSplit = true
 				s.completeSplit = false
 				return nil
@@ -232,6 +236,7 @@ func (h *MultiHost) armSlot(ch int, completeSplit bool) error {
 	s.armed = true
 	s.halting = false
 	s.haltDeadline = time.Time{}
+	s.toggleResync = false
 	s.pinging = ping
 	s.completeSplit = split && completeSplit
 	s.waitingSplit = false
@@ -258,10 +263,6 @@ func (h *MultiHost) armSlot(ch int, completeSplit bool) error {
 // consumeSlotRX processes one RX FIFO entry targeting a non-CH0 channel slot
 // with full ownership, armed-state, IN direction, buffer size, and DATA PID checks.
 func (h *MultiHost) consumeSlotRX(ch, count int, dpid, kind uint32) error {
-	prevConsume := h.inConsumeRX
-	h.inConsumeRX = true
-	defer func() { h.inConsumeRX = prevConsume }()
-
 	if ch <= 0 || ch >= h.channels {
 		// Unexpected channel in RX FIFO: drain words to keep FIFO healthy.
 		if kind == 2 {
@@ -274,22 +275,27 @@ func (h *MultiHost) consumeSlotRX(ch, count int, dpid, kind uint32) error {
 	s := &h.slots[ch]
 	switch kind {
 	case 2: // IN data packet
-		if !s.allocated || !s.armed || !s.ep.In() || count > len(s.inBuf) || dpid != s.toggle {
+		if !s.allocated || !s.armed || !s.ep.In() || count > len(s.inBuf) {
 			for i := 0; i < count; i += 4 {
 				_ = h.io.Read32(fifo)
 			}
 			if s.allocated {
 				s.fault = fmt.Errorf("dwc2: ch %d invalid RX count=%d dpid=%d want=%d", ch, count, dpid, s.toggle)
-				if err := h.haltChannel(ch); err != nil {
-					return h.failController(err)
-				}
-				s.armed = false
-				s.halting = false
-				s.haltDeadline = time.Time{}
-				s.completeSplit = false
-				s.waitingSplit = false
+				s.needsHalt = true
 			}
 			return nil
+		}
+		if dpid != s.toggle {
+			if s.route.hub != 0 && s.ep.TransferType == usb.TransferInterrupt && (dpid == 0 || dpid == 2) {
+				s.toggle = dpid
+			} else {
+				for i := 0; i < count; i += 4 {
+					_ = h.io.Read32(fifo)
+				}
+				s.fault = fmt.Errorf("dwc2: ch %d invalid RX count=%d dpid=%d want=%d", ch, count, dpid, s.toggle)
+				s.needsHalt = true
+				return nil
+			}
 		}
 		s.received = true
 		s.inLen = count
@@ -300,6 +306,29 @@ func (h *MultiHost) consumeSlotRX(ch, count int, dpid, kind uint32) error {
 		}
 	case 3, 5, 7:
 		// Transfer-complete, data-toggle error, channel-halted markers carry no payload.
+	}
+	return nil
+}
+
+func (h *MultiHost) haltFaultedSlots() error {
+	if h.inHaltChannel {
+		return nil
+	}
+	for ch := 1; ch < h.channels; ch++ {
+		s := &h.slots[ch]
+		if !s.needsHalt {
+			continue
+		}
+		s.needsHalt = false
+		if err := h.haltChannel(ch); err != nil {
+			return h.failController(err)
+		}
+		s.armed = false
+		s.halting = false
+		s.haltDeadline = time.Time{}
+		s.toggleResync = false
+		s.completeSplit = false
+		s.waitingSplit = false
 	}
 	return nil
 }
@@ -320,7 +349,22 @@ func (h *MultiHost) drainRXIntoSlots(maxEntries int) error {
 			return err
 		}
 	}
-	return nil
+	return h.haltFaultedSlots()
+}
+
+// HasInFlightSplit reports whether any active split channel has an armed
+// transfer on the wire or is awaiting a deferred SSPLIT/CSPLIT microframe.
+func (h *MultiHost) HasInFlightSplit() bool {
+	if h == nil || h.fault != nil || h.paused {
+		return false
+	}
+	for ch := 1; ch < h.channels; ch++ {
+		s := &h.slots[ch]
+		if s.allocated && s.fault == nil && s.route.hub != 0 && (s.armed || s.waitingSplit) {
+			return true
+		}
+	}
+	return false
 }
 
 // Service drains RX FIFO entries, advances all active hardware channels,
@@ -363,7 +407,8 @@ func (h *MultiHost) Service() error {
 		return nil
 	}
 
-	// 2. Advance every allocated channel 1..N-1.
+	// 2a. Advance every armed channel and immediately schedule CSPLITs so an
+	// active split finishes before any new SSPLIT claims a single-TT translator.
 	for ch := 1; ch < h.channels; ch++ {
 		s := &h.slots[ch]
 		if !s.allocated || s.fault != nil {
@@ -375,25 +420,40 @@ func (h *MultiHost) Service() error {
 				return h.fault
 			}
 		}
-		if s.fault != nil || s.armed {
-			continue
-		}
-		// Advance waiting split channel or re-arm due IN/OUT transfers.
-		if s.waitingSplit {
-			if err := h.armSlot(ch, s.completeSplit); err != nil {
+		if !s.armed && s.fault == nil && s.waitingSplit && s.completeSplit {
+			if err := h.armSlot(ch, true); err != nil {
 				s.fault = err
 			}
-			continue
 		}
-		if s.ep.In() {
-			if !s.inReady && !now.Before(s.nextDue) {
+	}
+
+	// 2b. Arm deferred SSPLITs and due IN/OUT transfers in round-robin order so
+	// frequent Bulk-IN NAKs behind a single-TT hub never starve periodic devices.
+	if nSlots := h.channels - 1; nSlots > 0 {
+		start := h.serviceCursor % nSlots
+		for off := 0; off < nSlots; off++ {
+			ch := 1 + (start+off)%nSlots
+			s := &h.slots[ch]
+			if !s.allocated || s.fault != nil || s.armed {
+				continue
+			}
+			if s.waitingSplit {
+				if err := h.armSlot(ch, s.completeSplit); err != nil {
+					s.fault = err
+				}
+			} else if s.ep.In() {
+				if !s.inReady && !now.Before(s.nextDue) {
+					if err := h.armSlot(ch, false); err != nil {
+						s.fault = err
+					}
+				}
+			} else if s.outPending && !now.Before(s.nextDue) {
 				if err := h.armSlot(ch, false); err != nil {
 					s.fault = err
 				}
 			}
-		} else if s.outPending && !now.Before(s.nextDue) {
-			if err := h.armSlot(ch, false); err != nil {
-				s.fault = err
+			if s.route.hub != 0 && s.armed {
+				h.serviceCursor = ch % nSlots
 			}
 		}
 	}
@@ -419,7 +479,7 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 	hsOut := !s.ep.In() && !split && s.speed == usb.SpeedHigh && s.ep.TransferType == usb.TransferBulk
 	ints := h.io.Read32(chReg(ch, hcint))
 	fatal := fatalChannel
-	if s.ep.In() && !split {
+	if s.ep.In() {
 		fatal &^= dataToggle
 	}
 	if split || hsOut {
@@ -432,6 +492,7 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 		s.armed = false
 		s.halting = false
 		s.haltDeadline = time.Time{}
+		s.toggleResync = false
 		s.pinging = false
 		s.completeSplit = false
 		s.waitingSplit = false
@@ -442,7 +503,8 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 		}
 		return
 	}
-	if ints&dataToggle != 0 {
+	dterr := ints&dataToggle != 0
+	if dterr {
 		h.io.Write32(chReg(ch, hcint), dataToggle)
 		ints &^= dataToggle
 	}
@@ -475,6 +537,7 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 					s.armed = false
 					s.halting = false
 					s.haltDeadline = time.Time{}
+					s.toggleResync = false
 					s.pinging = false
 					s.completeSplit = false
 					s.waitingSplit = false
@@ -485,6 +548,9 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 		}
 		s.done = true
 	}
+	if split && s.ep.In() && s.ep.TransferType == usb.TransferInterrupt && dterr && !s.done && !s.received {
+		s.toggleResync = true
+	}
 	if ints&(1<<4) != 0 {
 		s.nak = true
 	}
@@ -494,7 +560,7 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 	if (split || hsOut) && ints&(1<<6) != 0 {
 		s.nyet = true
 	}
-	if !s.done && !s.nak && !s.ack && !s.nyet {
+	if !s.done && !s.nak && !s.ack && !s.nyet && !s.toggleResync {
 		if !now.Before(s.deadline) {
 			if err := h.haltChannel(ch); err != nil {
 				_ = h.failController(err)
@@ -503,6 +569,7 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 			s.armed = false
 			s.halting = false
 			s.haltDeadline = time.Time{}
+			s.toggleResync = false
 			s.pinging = false
 			s.completeSplit = false
 			s.waitingSplit = false
@@ -530,6 +597,7 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 			s.armed = false
 			s.halting = false
 			s.haltDeadline = time.Time{}
+			s.toggleResync = false
 			s.pinging = false
 			s.completeSplit = false
 			s.waitingSplit = false
@@ -547,6 +615,15 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 	s.armed = false
 	s.halting = false
 	s.haltDeadline = time.Time{}
+
+	if s.toggleResync {
+		s.toggleResync = false
+		s.completeSplit = false
+		s.waitingSplit = false
+		s.toggle ^= 2
+		s.nextDue = now
+		return
+	}
 
 	if s.pinging {
 		s.pinging = false

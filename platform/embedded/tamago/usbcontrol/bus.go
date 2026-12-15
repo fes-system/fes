@@ -108,6 +108,26 @@ func (b *BusHost) Service() error {
 	return nil
 }
 
+// HasInFlightSplit reports whether the underlying host controller currently
+// has a split transaction armed or awaiting a microframe phase while active.
+func (b *BusHost) HasInFlightSplit() bool {
+	if b == nil || b.lease == nil {
+		return false
+	}
+	s := b.lease
+	if !s.operation.TryLock() {
+		return false
+	}
+	defer s.operation.Unlock()
+	if s.closed || s.fault != nil || s.paused || b.host == nil {
+		return false
+	}
+	if sp, ok := b.host.(interface{ HasInFlightSplit() bool }); ok {
+		return sp.HasInFlightSplit()
+	}
+	return false
+}
+
 // NextEvent pops the next queued dynamic attach/detach event while active.
 func (b *BusHost) NextEvent() (usb.HostEvent, bool) {
 	if b == nil || b.lease == nil || b.host == nil {

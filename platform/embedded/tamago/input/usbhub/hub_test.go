@@ -2118,3 +2118,83 @@ func TestHubGenericHIDPreserves32ButtonsAnd6Axes(t *testing.T) {
 		t.Fatalf("expected 0 allocations in Service/GamepadDevicesInto, got %.1f", allocs)
 	}
 }
+
+type splitPumpFakeBus struct {
+	*fakeBus
+	serviceCount  int
+	inFlight      bool
+	kbdPipe       *fakePipe
+	kbdReport     []byte
+	deliverOnCall int
+}
+
+func (b *splitPumpFakeBus) Service() error {
+	b.serviceCount++
+	if b.serviceCount < b.deliverOnCall {
+		b.inFlight = true
+		select {
+		case b.ready <- struct{}{}:
+		default:
+		}
+	} else {
+		if b.inFlight && b.kbdPipe != nil && len(b.kbdReport) > 0 {
+			b.kbdPipe.inQueue = append(b.kbdPipe.inQueue, b.kbdReport)
+			b.kbdReport = nil
+		}
+		b.inFlight = false
+	}
+	return b.fakeBus.Service()
+}
+
+func (b *splitPumpFakeBus) HasInFlightSplit() bool { return b.inFlight }
+
+func TestHubServicePumpsSplitTransactionsWithinSingleCall(t *testing.T) {
+	base := newFakeBus()
+	kbd := usb.BusDevice{
+		Address: 3,
+		Speed:   usb.SpeedFull,
+		Descriptor: usb.DeviceDescriptor{
+			VendorID:  0x258a,
+			ProductID: 0x0150,
+		},
+		Config: usb.FullConfiguration{
+			Value: 1,
+			Interfaces: []usb.InterfaceDescriptor{{
+				Number: 0, Class: 3, SubClass: 1, Protocol: 1,
+				Endpoints: []usb.EndpointDescriptor{{Address: 0x81, TransferType: usb.TransferInterrupt, MaxPacketSize: 8, Interval: 8}},
+			}},
+		},
+	}
+	base.attach(kbd)
+	bus := &splitPumpFakeBus{fakeBus: base}
+	hub, err := NewHub(bus, Config{Now: time.Now})
+	if err != nil {
+		t.Fatalf("NewHub: %v", err)
+	}
+	defer hub.Close()
+	if err := hub.Service(); err != nil {
+		t.Fatalf("Service(attach): %v", err)
+	}
+	pipe := base.pipes[key32(3, 0x81)]
+	if pipe == nil {
+		t.Fatal("keyboard pipe not opened")
+	}
+
+	// Simulate SSPLIT -> ACK -> CSPLIT taking 3 bus.Service() phases before delivering report.
+	want := [8]byte{0, 0, 0x52, 0, 0, 0, 0, 0}
+	bus.kbdPipe = pipe
+	bus.kbdReport = want[:]
+	bus.serviceCount = 0
+	bus.deliverOnCall = 3
+
+	if err := hub.Service(); err != nil {
+		t.Fatalf("Service(split pump): %v", err)
+	}
+	if bus.serviceCount < 3 {
+		t.Fatalf("expected Hub.Service to pump split phases within one call, got serviceCount=%d", bus.serviceCount)
+	}
+	got, ok := hub.NextKeyboardReport()
+	if !ok || got != want {
+		t.Fatalf("NextKeyboardReport = (%x, %t), want (%x, true)", got, ok, want)
+	}
+}
