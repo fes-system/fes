@@ -406,6 +406,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         end
                         8'he5: action = EXAMINE; // FXAM
                         8'he8: begin action = LOAD; load_one = 1; end
+                        // FLDL2T, FLDL2E, FLDPI, FLDLG2 and FLDLN2, for the sequencer.
+                        8'he9, 8'hea, 8'heb, 8'hec, 8'hed: if (sequenced) begin action = LOAD; load_one = 1; end
                         8'hee: begin action = LOAD; load_zero = 1; end
                         8'hfa: begin action = ARITH; operation = OP_SQRT; end
                         8'hf2,8'hfb,8'hfe,8'hff: action = TRIG;
@@ -946,6 +948,25 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire real_store_increment = wide_real_store ? real64_increment : real32_increment;
 
     localparam logic [79:0] INDEFINITE = 80'hffffc000000000000000;
+    // The constants D9 E8 to D9 ED load, by the low bits of the ModR/M
+    // byte: 1.0, then log2 10, log2 e, pi, log10 2 and ln 2. Each of the
+    // five is the Pentium's longer internal constant rounded to 64 bits by
+    // the rounding control: the value here is the one rounded down or
+    // toward zero, and rounding up takes the next. To nearest, log2 10
+    // rounds down and the other four up.
+    logic [79:0] loaded_constant;
+    always_comb begin
+        logic next;
+        next = control_word[11:10] == 2'b10 || (control_word[11:10] == 2'b00 && modrm[2:0] != 3'd1);
+        case (modrm[2:0])
+            3'd1: loaded_constant = {16'h4000,56'hd49a784bcd1b8a,next ? 8'hff : 8'hfe};
+            3'd2: loaded_constant = {16'h3fff,56'hb8aa3b295c17f0,next ? 8'hbc : 8'hbb};
+            3'd3: loaded_constant = {16'h4000,56'hc90fdaa22168c2,next ? 8'h35 : 8'h34};
+            3'd4: loaded_constant = {16'h3ffd,56'h9a209a84fbcff7,next ? 8'h99 : 8'h98};
+            3'd5: loaded_constant = {16'h3ffe,56'hb17217f7d1cf79,next ? 8'hac : 8'hab};
+            default: loaded_constant = 80'h3fff8000000000000000;
+        endcase
+    end
     // D9 D8+i only pops an empty ST(0).
     wire empty_quiet = action == STORE_REGISTER && !valid[src0] && opcode == 8'hd9;
     wire empty_copy = action == STORE_REGISTER && !valid[src0] && opcode != 8'hd9;
@@ -1288,7 +1309,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                     // tags are the environment's and stay.
                     LOAD, IMAGE_LOAD: begin
                         if (!image_step) valid[push_reg] <= 1;
-                        regs[push_reg] <= load_fault ? INDEFINITE : load_one ? 80'h3fff8000000000000000 :
+                        regs[push_reg] <= load_fault ? INDEFINITE : load_one ? loaded_constant :
                                           load_zero ? 80'd0 : load_copy ? argi : memory_value;
                         top <= top - 1'b1;
                     end
