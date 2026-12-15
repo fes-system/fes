@@ -254,26 +254,49 @@ func (m *Manager) EnqueueOSImage(offer OSImageOffer) (JobSnapshot, error) {
 		return JobSnapshot{}, errors.New("catalog manager: offered image is not a Linux image")
 	}
 	return m.startJob(JobOSImage, offer.SourceID, offer.Entry.ID, "System image "+d.Version, func(ctx context.Context, id string) error {
-		path := filepath.Join(m.osImageDir, "download", d.Payload.SHA256+".img")
-		err := m.remote.DownloadBlob(ctx, src.ResolvedBaseURL(), d.Payload.URL, d.Payload.SHA256, d.Payload.Size, path, func(done, total int64) {
-			m.updateJobProgress(id, PhaseDownloading, done, total)
-		})
+		// The image streams from the catalog straight into the kit's release
+		// store: a copy on the kit first would need the space twice, and the
+		// prefs partition holding the catalog cache is too small for it on
+		// DE10. The kit checks its release capacity before reading the body
+		// and checks the image against the signed release manifest; the
+		// reader checks the descriptor's SHA-256 as the last byte arrives.
+		body, err := m.remote.OpenOSImagePayload(ctx, src, d)
 		if err != nil {
 			return err
 		}
-		m.updateJobProgress(id, PhaseInstalling, d.Payload.Size, d.Payload.Size)
-		f, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		_, err = m.osImages.StageKitImage(ctx, d.Linux.ReleaseManifest, d.Payload.Size, f)
-		f.Close()
-		if err != nil {
+		defer body.Close()
+		progress := &osImageProgress{r: body, total: d.Payload.Size, report: func(done int64) {
+			phase := PhaseDownloading
+			if done == d.Payload.Size {
+				phase = PhaseInstalling
+			}
+			m.updateJobProgress(id, phase, done, d.Payload.Size)
+		}}
+		if _, err := m.osImages.StageKitImage(ctx, d.Linux.ReleaseManifest, d.Payload.Size, progress); err != nil {
 			return fmt.Errorf("stage OS image: %w", err)
 		}
 		m.setJobPackageID(id, d.Payload.SHA256)
-		return os.Remove(path)
+		return nil
 	})
+}
+
+// osImageProgress reports bytes read every MiB and at the end.
+type osImageProgress struct {
+	r      io.Reader
+	total  int64
+	report func(done int64)
+	done   int64
+	last   int64
+}
+
+func (p *osImageProgress) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	p.done += int64(n)
+	if p.done != p.last && (p.done-p.last >= 1<<20 || p.done == p.total) {
+		p.last = p.done
+		p.report(p.done)
+	}
+	return n, err
 }
 
 // ApplyOSImage reboots the kit into a trial of the staged image. It records

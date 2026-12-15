@@ -91,8 +91,9 @@ type Config struct {
 	// from official sources.
 	Software SoftwareKit
 	// OSImages and OSImageDir, when both set, let the manager stage OS
-	// images from official sources (ADR 0012). OSImageDir holds downloads
-	// and must be on persistent storage with room for an image.
+	// images from official sources (ADR 0012). Images stream straight into
+	// the kit's release store; OSImageDir keeps only the small record of
+	// images the kit has tried, on persistent storage.
 	OSImages   OSImageKit
 	OSImageDir string
 }

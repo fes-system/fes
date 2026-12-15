@@ -105,8 +105,8 @@ func (a *App) configureCatalogService(opts Options) {
 	osImageDir := ""
 	if a.managedKitSoftware && hc != nil {
 		kitSoftware = hc
-		// The OS image follows the channel only where downloads can be kept
-		// on the kit's data partition, beside the catalog cache.
+		// The OS image streams into the kit's release store; the cache
+		// directory keeps only the record of images the kit has tried.
 		if cacheDir != "" {
 			osImages = hc
 			osImageDir = filepath.Join(cacheDir, "os-images")
