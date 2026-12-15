@@ -620,6 +620,17 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             add(size,0,op,4,&direct);
             forms.back().setup=written; forms.back().name+=" of a written image";
         }
+        // FLDL2T, FLDL2E, FLDPI, FLDLG2 and FLDLN2 round their last bit as
+        // the control word says. Above they load rounded to nearest; here
+        // they load rounded down, up and toward zero.
+        for (unsigned rm=1;rm<6;++rm) for (unsigned rounding=1;rounding<4;++rounding) {
+            const Operand st={"reg",3,rm,{},false};
+            Bytes rounded;
+            store_word(rounded,0x3008,0x037f | rounding<<10);
+            x87_at(rounded,0xd9,5,0x3008);
+            add({},0,0xd9,5,&st);
+            forms.back().setup=rounded; forms.back().name+=" rounding "+std::to_string(rounding);
+        }
     }
 
     // Every x87 form runs again on an empty register stack and on a full one.
