@@ -60,5 +60,51 @@ class PortTableTests(unittest.TestCase):
             m.port_table('fes.spectrum')
 
 
+BUS = E + 'display|control|response_data'
+PIPELINE = ['Bus Name', 'Recommended Pipelining Stage Adjustment',
+            'Minimum Average Slack of One Bit Across Bus', 'Bus Width', 'Waived']
+
+
+def flp_report(rows):
+    rule = 'FLP-40006 - Pipelining Registers That Might Be Recoverable'
+    body = ''.join('; ' + ' ; '.join(row) + ' ;\n' for row in rows)
+    return (f'; {rule} ; Low ; {len(rows)} ; 0 ; resource-usage ;\n'
+            f'Status: FAIL\n; {rule} ;\n; ' + ' ; '.join(PIPELINE) + ' ;\n' + body)
+
+
+class MenuReplyHoldTests(unittest.TestCase):
+    def setUp(self):
+        self.shell = m.table_module(m.PORT_SHELL_TABLE, 'de25_mister_shell_signoff_menu_reply')
+        self.basis = self.shell.MENU_REPLY_PIPELINE
+
+    def test_the_menu_reply_hold_is_one_advisory_row(self):
+        self.assertEqual(self.basis['rule'], 'FLP-40006')
+        self.assertIsNone(self.basis['count'])
+        self.assertEqual(self.basis['sdc'], ())
+        self.assertEqual(self.basis['match'][1], '-1')
+        self.assertEqual(self.basis['match'][3], '16')
+        self.assertIn('2026-12-16', self.basis['qualifier'])
+        self.assertIn('9.219', self.basis['qualifier'])
+        self.assertIn(self.basis, self.shell.BASES)
+        row = [BUS, '-1', '9.219', '16', '']
+        [entry] = m.review(flp_report([row]), '', self.shell.BASES, m.PORT_POLICY)
+        self.assertEqual(entry['id'], 'FLP-40006')
+        self.assertEqual(entry['violations'], 1)
+        self.assertEqual([(g['name'], g['rows']) for g in entry['groups'] if g['rows']],
+                         [('min-scanout-menu-reply-hold', 1)])
+        duplicate = [BUS + '~DUPLICATE', '-1', '8.5', '16', '']
+        [again] = m.review(flp_report([duplicate]), '', (self.basis,), m.PORT_POLICY)
+        self.assertEqual(again['groups'][0]['rows'], 1)
+
+    def test_another_bus_width_or_recommendation_stays_unreviewed(self):
+        for row in ([BUS.replace('response_data', 'response_valid'), '-1', '9.219', '1', ''],
+                    [E + 'display|crossing|response_data', '-1', '9.219', '16', ''],
+                    [BUS, '-2', '9.219', '16', ''],
+                    [BUS, '-1', '9.219', '15', ''],
+                    [BUS + '[0]', '-1', '9.219', '1', '']):
+            with self.subTest(row=row), self.assertRaisesRegex(m.BuildError, 'matches 0 bases'):
+                m.review(flp_report([row]), '', self.shell.BASES, m.PORT_POLICY)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -2,14 +2,15 @@
 
 Every MiSTer port compiles the same shell, so these bases admit the shell's
 own findings for every port: its named crossings and the upstream hps_io it
-supplies. A port's findings inside its own core (emu) are in its own table,
+supplies, and one FLP-40006 advisory for the min-scanout menu reply hold
+(Deano, 16 Dec 2026). A port's findings inside its own core (emu) are in its own table,
 config/port-signoff/<core_id>.toml (Deano, 11 Dec 2026). Each crossing basis
 quotes the mister-shell-clocks.sdc lines that bound its rows, as compiled
 into the project, and says what qualifies them.
 """
 import re
 
-from boards.de25nano.scanout.machine_findings import E, nodes
+from boards.de25nano.scanout.machine_findings import E, advisory, nodes
 
 TABLE = 'boards/de25nano/mister_shell/signoff_bases.py'
 SHELL = 'boards/de25nano/mister_shell/'
@@ -108,6 +109,18 @@ GP_HOLD = ('The GP bundles\' hold is checked one receiving edge earlier: each ca
 RESET_FANOUT = ('Lint advisory: the peripheral reset synchroniser\'s output drives the display memory\'s '
                 'asynchronous clear, the scaler\'s synchronous clear and, through its logic, clock enables. '
                 'This is the board\'s shared reset; the counts move from fit to fit.')
+MENU_REPLY_HOLD = (
+    'Area advisory, mister.sdram-probe (Deano reviewed and approved it on 2026-12-16): '
+    'fes_menu_control.response_data is a deliberate hold, written in the same cycle as response_valid '
+    'and sampled by fes_display_cdc into returned_payload. In this shell both sides of that CDC are '
+    'clk_sys. The reviewed row is this one register, 16 bits, recommended adjustment -1, with 9.219 ns '
+    'of minimum average slack. Removing the register would change every session display. Area is bounded '
+    'by the fit\'s resource report, not by this rule.')
+MENU_REPLY_PIPELINE = advisory(
+    'FLP-40006', 'min-scanout-menu-reply-hold', 0,
+    E + re.escape('display|control|response_data') + COPY, MENU_REPLY_HOLD)
+MENU_REPLY_PIPELINE['match'][1] = '-1'
+MENU_REPLY_PIPELINE['match'][3] = '16'
 
 BASES = (
     crossing('CDC-50001', 'gp-reply', reg('gp_crossing|reply_payload[*]'), reg('gp_crossing|gpi[*]'),
@@ -163,4 +176,5 @@ BASES = (
                1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
     {'rule': 'LNT-30010', 'name': 'peripheral-reset-fanout', 'count': 1, 'sdc': (), 'qualifier': RESET_FANOUT,
      'match': {0: re.escape('soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out')}},
+    MENU_REPLY_PIPELINE,
 )
