@@ -904,10 +904,10 @@ module pcp5_boot16 (
     wire exchange=xadd || cmpxchg;
     wire memory_exchange=exchange && addr_mr[7:6]!=3;
     // The pipes run the x87 for flat 32-bit code. The sequencer runs it for
-    // real mode, virtual 8086 tasks and 16-bit protected code.
-    // The fast engine takes flat 32-bit x87 opcodes that have no prefix. WAIT
-    // has no operand for a prefix to change, so a prefixed one runs here.
-    wire sequencer_x87=((!pm || !code32) && (op[7:3]==5'b11011 || op==8'h9b)) || (op==8'h9b && prefix_count!=0);
+    // real mode, virtual 8086 tasks and 16-bit protected code, and in 32-bit
+    // code whatever reaches it: the pipes take x87 opcodes that have no
+    // prefix, and refuse the forms the shared unit does not run from them.
+    wire sequencer_x87=op[7:3]==5'b11011 || op==8'h9b;
     // A conditional jump has no operand in memory: a segment prefix changes nothing.
     wire short_jcc=op[7:4]==4'h7;
     wire sequencer_x87_memory=sequencer_x87 && op!=8'h9b && mr[7:6]!=3;
@@ -1235,8 +1235,9 @@ module pcp5_boot16 (
             if (cpuid) length=length+1;
             else if (sequencer_x87) begin
                 if (op!=8'h9b) length=length+1+5'(modrm_extra);
-                // The shared unit's environment format is protected-mode only.
-                supported=!(sequencer_x87_memory && op==8'hd9 && (field inside {3'd4,3'd6}));
+                // The shared unit holds one environment layout: the 28
+                // bytes of protected mode with a 32-bit operand size.
+                supported=!(sequencer_x87_memory && op==8'hd9 && (field inside {3'd4,3'd6}) && !(pm && wide));
             end else if (table_memory) length=length+2+5'(modrm_extra);
             else if (memory_bit) length=length+2+5'(modrm_extra)+5'(bit_imm);
             else if (descriptor_probe) length=length+2+(probe_operand ? 5'(modrm_extra) : 5'd0);
@@ -2127,7 +2128,7 @@ module pcp5_boot16 (
                      stack_bus_offset==32'hffff)
                 range_error=1;
         end
-        if (phase==RUN && bounded_x87 && prefixed_d9) length=3;
+        if (phase==RUN && bounded_x87 && prefixed_cw) length=3;
         if (phase==RUN && undefined_opcode) length=5'(prefix_count)+5'(undefined_bytes);
         valid=!reset && !stopped && !handoff && operands_ready &&
 `ifdef PCP5_HIGH_CLOCK
