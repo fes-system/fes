@@ -193,17 +193,14 @@ wire       band = h < 64 && v < 240;
 // TEST: single bits cross into the picture's clock, each through its own two
 // registers: bands top first are the PLL's locked, the core clock's beat, the
 // picture clock's own beat, and the retune state (three bits, low first).
-reg [1:0] vlk_sync = 0, vcb_sync = 0, vs0_sync = 0, vs1_sync = 0, vs2_sync = 0;
+reg [1:0] vlk_sync = 0, vcb_sync = 0;
 reg [25:0] vbeat = 0;
 always @(posedge clk_vid) begin
 	vlk_sync <= {vlk_sync[0], locked};
 	vcb_sync <= {vcb_sync[0], beat[25]};
-	vs0_sync <= {vs0_sync[0], cfg_state[0]};
-	vs1_sync <= {vs1_sync[0], cfg_state[1]};
-	vs2_sync <= {vs2_sync[0], cfg_state[2]};
 	vbeat <= vbeat + 1'd1;
 end
-wire [5:0] vbits = {vs2_sync[1], vs1_sync[1], vs0_sync[1], vbeat[25], vcb_sync[1], vlk_sync[1]};
+wire [5:0] vbits = {cfg_state[2:0], vbeat[25], vcb_sync[1], vlk_sync[1]};
 wire       lit = band && v / 17 < 6 && vbits[v / 17];
 assign VGA_R = VGA_DE && band && lit ? 8'hff : 8'h00;
 assign VGA_G = VGA_DE && band && lit ? 8'hff : 8'h00;
