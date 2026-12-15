@@ -10,7 +10,8 @@ no board top, no package and no recipe.
 | --- | --- |
 | Processor | The first-party SCC68070 in `cores/fes-common/rtl/m68070` |
 | MCD212, system half | `rtl/cdi_mcd212.sv`: the reset memory swap, the address decode, the two DRAM banks, the ROM's data acknowledge delay, the bus-error watchdog with its flag, the control and status registers, the interrupt equation, and the line and field counters behind the DA and PA status bits |
-| MCD212, video half | **Not written.** The display registers are held and nothing reads them: no ICA or DCA, no pixel decoding, no planes, no cursor, no sync or picture outputs |
+| MCD212, control programs | `rtl/cdi_mcd212_control.sv`, one for each channel inside `cdi_mcd212`: the ICA in the vertical retrace and the DCA after each active line, fetched from the DRAM the processor is using, with the pointer, video start, display parameter and interrupt instructions carried out. The instructions for the decoder come out on `instr1` and `instr2` and nothing takes them |
+| MCD212, picture | **Not written.** No pixel decoding, no CLUT, no planes, no cursor, no sync or picture outputs |
 | Machine | `rtl/cdi_machine.sv` joins the two, deselects the MCD212 for the board's devices at `h300000`-`h3FFFFF`, holds the clock and the slave's host interface, and puts the MCD212's interrupt on INT1N and the slave's on IN2N with an autovector. The DRAM, the ROM and the devices are ports |
 | Clock and non-volatile RAM | `rtl/cdi_m48t08.sv`: the M48T08's 8K bytes and its clock and calendar, with the read, write and stop bits. It takes a pulse each second from the machine. Nothing loads or saves its contents yet |
 | Slave processor, host side | `rtl/cdi_hc05i8_host.sv`: the MC68HC05i8's M68000 interface as the 68070 sees it, four channels of four-byte FIFOs each way with their status, interrupt and mode registers. The microcontroller's program is **not written**: its side is ports, so nothing answers a command or sends a pointer packet yet |
@@ -79,6 +80,8 @@ What is still not known:
   only from what the ROM's drivers expect;
 - what the MCD221's and the MCD270's registers do, beyond the names in
   Motorola's technical summaries;
+- what the slave and the drive answer beyond the bench's stand-ins above,
+  and what the shell waits for after its opening picture;
 - what answers at the MCD212's system I/O select, and the decode above
   `h800000` apart from the digital-video ports.
 
@@ -88,13 +91,20 @@ because an emulator's map is not a document about the machine.
 ### What the 490's ROM does on this machine
 
 Outside the repository, the 490's system ROM was run on `cdi_machine` with
-a bench that answers `h300000`-`h3FFFFF` with zeros. It writes the slave's
-ports, sets the MCD212's CSR1W, DDR, CSR2W and DCR registers at the data
-sheet's addresses, sends its banner through the UART, searches memory in
-32 KB steps through the watchdog's bus errors, starts the kernel and is
-last seen in the non-volatile RAM driver. It needed one correction to the
-68070's UART (see that README). This is not a test in this repository, and
-the bench is not here: it needs the ROM.
+a bench that gives the timer a tick every 192 clocks, answers the CD part's
+block with zeros except `hCD02` at `h3025C4`, and plays the slave: it
+answers a channel C command with `hA5`, the command, a value and a zero,
+and the drive's `hB0` and `hB2` packets on channel D with fixed ones. With
+those the ROM starts the kernel, its drivers and the player shell, which
+builds an ICA and a DCA for each channel, and the MCD212's interrupt
+instruction then reaches the video driver once a field. The DRAM, read
+through both ICAs as two CLUT7 planes, holds the shell's opening picture.
+Nothing in the repository draws it.
+
+It needed three corrections on the way: the 68070's UART enable (see that
+README), the board's device block, and PA reading one without interlace.
+This is not a test in this repository, and the bench is not here: it needs
+the ROM.
 
 ## Choices
 
@@ -117,6 +127,10 @@ The data sheet leaves these open. Each is a marked `CHOICE` in the RTL:
 - PA is one without interlace. The data sheet gives it for interlace alone;
   table 5-8 gives non-interlace the odd field's ICA pointer, and the CDI
   490's video driver waits for PA to be one with interlace off.
+- A field starts at line 0 and its ICA with it; the ICA ends where DA rises
+  if nothing stopped it. The DCA runs at the end of each line with DA up, and
+  its pointer is loaded from the DCP register as the field starts. The rest
+  of what section 5.4 leaves open is listed in the two modules.
 - DA is up for the K active lines of tables 5-6 and 5-7 and no others. The
   data sheet says only that it is the vertical display active information.
 - `clk` is the MCD212's CLK and the processor runs on the same clock. The
@@ -147,8 +161,15 @@ sheet's tables: the four swapped accesses and the fifth; every row of the
 address map; the five ROM delays; the DRAM bank map for both device types
 and a bank that is not fitted; the line length, lines in a field and active
 lines for four modes; DA and PA in the status register; interlace; the
-watchdog off and on with its flag; the interrupt bits and both disables; and
-byte accesses to the registers and during the swap.
+watchdog off and on with its flag; the interrupt bits and both disables,
+raised by interrupt instructions; byte accesses to the registers and during
+the swap; an ICA through a jump to its stop with each register it loads; a
+DCA line by line with the eight and sixteen instruction limits and the two
+instructions that differ from the ICA's; the even field's ICA on both
+channels at once; an ICA that never stops, ended by the active lines, with
+the processor reading and writing the DRAM throughout, again with a DRAM
+four clocks slow; and a status read
+in each clock around an interrupt instruction.
 
 `m48t08` checks `cdi_m48t08` against its data sheet: the RAM beside the
 clock's eight bytes; counting through the minute, hour, day, month and year,
@@ -165,14 +186,14 @@ channel; and FCLR.
 `machine` runs a program of this bench's own from the ROM: reset vectors
 through the swap, all four DRAM quarters, an absent address ending in the
 processor's bus-error exception with the flag set in the MCD212, the
-start-up sequence followed by polling DA, a board device at `h310001`
+start-up sequence followed by polling DA, a board device at `h300001`
 that the DRAM under it does not see, the non-volatile RAM on the even
 addresses at `h320010`, repeating at `h324010`, and a command to the slave
 whose reply, sent by the bench, arrives through one level 2 autovectored
-interrupt.
+interrupt. A second program puts an interrupt instruction in the ICA and
+takes it as level 5 through vector 61.
 
-Not tested: the MCD212's interrupt reaching the processor, since nothing
-sets IT1 or IT2 until the video half exists; an odd byte address in the
+Not tested: the DCA on channel 2; an odd byte address in the
 non-volatile RAM's block, which nothing answers; and the clock counting
 inside the machine.
 

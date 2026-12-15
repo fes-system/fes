@@ -9,7 +9,10 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <initializer_list>
+#include <map>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -23,7 +26,7 @@ void equal(const std::string &name, uint32_t got, uint32_t want) {
     }
 }
 
-constexpr uint32_t CSR1 = 0x4ffff0, CSR2 = 0x4fffe0, DCR1 = 0x4ffff2;
+constexpr uint32_t CSR1 = 0x4ffff0, CSR2 = 0x4fffe0, DCR1 = 0x4ffff2, DCR2 = 0x4fffe2;
 enum Target { NONE, RAM, ROM, IO, REGISTER, ERROR };
 
 struct Result {
@@ -34,22 +37,51 @@ struct Result {
     uint16_t data = 0;
 };
 
+struct Fetched {
+    uint32_t instr;
+    unsigned line;
+    bool dca;
+};
+
 struct Part {
     Vcdi_mcd212 top;
     uint64_t clocks = 0;
+    // With `keep`, the DRAM holds the words written to it and reads zero
+    // elsewhere; without, a read gives a value made from its address.
+    bool keep = false;
+    unsigned slow = 0, waited = 0;         // clocks the DRAM takes before it answers
+    std::map<uint32_t, uint16_t> mem;      // by bank and address in it
+    std::vector<Fetched> log[2];           // what each controller carried out
 
     Part() {
         top.bank1 = top.bank2 = 1;
         top.cs = 1;
     }
-    void clock() {
+    void serve() {
+        top.ram_ack = top.io_ack = 0;
         top.eval();
+        top.ram_ack = top.ram_req && waited >= slow;
+        top.io_ack = top.io_cs;
+        const uint32_t key = uint32_t(top.ram_bank) << 24 | (top.ram_addr & ~1u);
+        const auto held = mem.find(key);
+        top.ram_rdata = held != mem.end() ? held->second : keep ? 0 : uint16_t(0xa000 | (top.ram_addr & 0xfff));
+        if (keep && top.ram_req && top.ram_we && top.ram_word) mem[key] = top.wdata;
+        top.rom_rdata = uint16_t(0xb000 | (top.rom_addr & 0xfff));
+        top.io_rdata = 0xc000;
+        top.eval();
+    }
+    void clock() {
+        serve();
+        waited = top.ram_req && !top.ram_ack ? waited + 1 : 0;
         top.clk = 1;
         top.eval();
         top.clk = 0;
         top.eval();
         ++clocks;
+        if (top.instr1_valid) log[0].push_back({top.instr1, top.line, bool(top.instr1_dca)});
+        if (top.instr2_valid) log[1].push_back({top.instr2, top.line, bool(top.instr2_dca)});
     }
+    void clock(unsigned n) { while (n--) clock(); }
     void reset() {
         top.reset = 1;
         clock();
@@ -66,14 +98,7 @@ struct Part {
         top.word = word;
         top.wdata = wdata;
         for (unsigned n = 1; n <= limit; ++n) {
-            top.ram_ack = top.io_ack = 0;
-            top.eval();
-            top.ram_ack = top.ram_req;
-            top.io_ack = top.io_cs;
-            top.ram_rdata = uint16_t(0xa000 | (top.ram_addr & 0xfff));
-            top.rom_rdata = uint16_t(0xb000 | (top.rom_addr & 0xfff));
-            top.io_rdata = 0xc000;
-            top.eval();
+            serve();
             if (top.ack) {
                 r.clocks = n;
                 r.target = top.err ? ERROR : top.ram_req ? RAM : top.rom_cs ? ROM : top.io_cs ? IO : REGISTER;
@@ -92,6 +117,17 @@ struct Part {
     void write(uint32_t addr, uint16_t value) { access(addr, true, true, value); }
     uint8_t status(uint32_t addr) { return uint8_t(access(addr + 1, false, false).data); }
     void end_swap() { for (int n = 0; n < 4; ++n) access(2 * n, false, true); }
+    void put(uint32_t addr, uint32_t instr) {
+        write(addr, uint16_t(instr >> 16));
+        write(addr + 2, uint16_t(instr));
+    }
+    void put(uint32_t addr, std::initializer_list<uint32_t> program) {
+        for (uint32_t instr : program) { put(addr, instr); addr += 4; }
+    }
+    // To the clock after a field has started.
+    void to_field() {
+        do clock(); while (!(top.line_start && top.line == 0));
+    }
 };
 
 void swap_and_decode() {
@@ -241,13 +277,18 @@ void interrupt() {
     Part part;
     part.reset();
     part.end_swap();
-    auto raise = [&](bool first) {
-        (first ? part.top.it1_set : part.top.it2_set) = 1;
-        part.clock();
-        part.top.it1_set = part.top.it2_set = 0;
-        part.clock();
-    };
+    part.keep = true;
     equal("interrupt: INT is inactive after reset", part.top.irq, 0);
+    part.write(DCR1, 0x8200);              // DE and IC1
+    part.write(DCR2, 0x0200);              // IC2
+    // An interrupt instruction at the head of the channel's ICA for one field.
+    auto raise = [&](bool first) {
+        const uint32_t at = first ? 0x000400 : 0x200400;
+        part.put(at, 0x60000000);
+        part.to_field();
+        part.clock(400);
+        part.put(at, 0x00000000);
+    };
     raise(true);
     equal("interrupt: IT1 asserts INT", part.top.irq, 1);
     equal("interrupt: IT1 is bit 2 of CSR2R", part.status(CSR2), 0x04);
@@ -269,6 +310,146 @@ void interrupt() {
     equal("interrupt: the bits are set all the same", part.status(CSR2), 0x06);
 }
 
+// The ICA and DCA controllers, section 5.4.
+void control() {
+    constexpr uint32_t STOP = 0, INTERRUPT = 0x60000000;
+    {
+        Part part;
+        part.keep = true;
+        part.reset();
+        part.end_swap();
+        // A NOP, the DCP, the display parameters, one for the decoder, then a
+        // jump to a block that ends in "reload VSR and stop".
+        part.put(0x400, {0x10000000, 0x20051000, 0x7800001f, 0x80123456, 0x40002000});
+        part.put(0x2000, {0xc0001313, 0x50123456, INTERRUPT});
+        part.write(DCR1, 0x8200);
+        part.to_field();
+        part.clock(400);
+        const std::vector<uint32_t> want = {0x10000000, 0x20051000, 0x7800001f, 0x80123456, 0x40002000, 0xc0001313, 0x50123456};
+        bool same = part.log[0].size() == want.size();
+        for (size_t n = 0; same && n < want.size(); ++n) same = part.log[0][n].instr == want[n] && !part.log[0][n].dca;
+        equal("ICA: the instructions in order, through the jump, to the stop", same, 1);
+        equal("ICA: reload DCP", part.top.dcp1 << 8 | (part.top.ddr1 & 0x3f), 0x100005);
+        equal("ICA: reload VSR and stop", part.top.vsr1 << 8 | (part.top.dcr1 & 0x3f), 0x345612);
+        equal("ICA: the display parameters", (part.top.dcr1 & 0x0800) | (part.top.ddr1 & 0x0f00), 0x0f00 | 0x0800);
+        equal("ICA: DE and IC1 are as they were", part.top.dcr1 & 0xf300, 0x8200);
+        equal("ICA: nothing after the stop was carried out", part.status(CSR2) & 0x04, 0);
+        equal("ICA: channel 2 fetched nothing with IC2 clear", part.log[1].size(), 0);
+
+        // The DCA: line 0 has a "reload DCP" that does nothing and a VSR, line
+        // 1 moves the pointer, line 2 interrupts, line 3 is longer than eight,
+        // line 4 ends in "reload VSR and stop".
+        part.put(0x400, 0x30001000);
+        part.put(0x1000, {0x10000001, 0x20002000, 0x40014444, 0xd8abcdef, STOP, INTERRUPT});
+        part.put(0x1040, 0x30003000);
+        part.put(0x3000, {INTERRUPT, STOP});
+        part.put(0x3040, {0x100000a0, 0x100000a1, 0x100000a2, 0x100000a3, 0x100000a4, 0x100000a5, 0x100000a6, 0x100000a7, INTERRUPT});
+        part.put(0x3080, {0x50025555, INTERRUPT});
+        part.write(DCR1, 0x8300);
+        part.to_field();
+        part.log[0].clear();
+        part.to_field();
+        std::vector<uint32_t> lines = {0x30001000, 0x10000001, 0x20002000, 0x40014444, 0xd8abcdef, STOP, 0x30003000, INTERRUPT, STOP,
+                                       0x100000a0, 0x100000a1, 0x100000a2, 0x100000a3, 0x100000a4, 0x100000a5, 0x100000a6, 0x100000a7,
+                                       0x50025555};
+        const std::vector<Fetched> &got = part.log[0];
+        same = got.size() == lines.size() + 275;
+        for (size_t n = 0; same && n < got.size(); ++n) same = got[n].instr == (n < lines.size() ? lines[n] : STOP) && got[n].dca == (n > 0);
+        equal("DCA: every line's instructions, eight at most, and a stop on each of the other 275", same, 1);
+        equal("DCA: the first line's are fetched as the second active line starts", got.size() > 6 ? got[1].line : 0, 27);
+        equal("DCA: the next line's a line later", got.size() > 6 ? got[6].line : 0, 28);
+        equal("DCA: reload DCP does nothing, reload DCP and stop moves the pointer", part.top.dcp1, 0x3000);
+        equal("DCA: the last VSR loaded", part.top.vsr1 << 8 | (part.top.dcr1 & 0x3f), 0x555502);
+        equal("DCA: the interrupt", part.status(CSR2) & 0x04, 0x04);
+
+        part.write(DCR1, 0xc300);          // CF: sixteen a line
+        part.to_field();
+        part.log[0].clear();
+        part.to_field();
+        unsigned interrupts = 0;
+        for (const Fetched &f : part.log[0]) interrupts += f.instr == INTERRUPT;
+        equal("DCA: with CF the ninth instruction of a line is carried out", interrupts, 2);
+        equal("DCA: the ICA set the pointer again for the field", part.log[0].size() > 1 ? part.log[0][1].instr : 0, 0x10000001);
+    }
+    {
+        // Interlace: the even field's ICA starts at h404. Both channels.
+        Part part;
+        part.keep = true;
+        part.reset();
+        part.end_swap();
+        part.put(0x000400, {0x40005000, 0x40006000});
+        part.put(0x005000, {0x100000aa, STOP});
+        part.put(0x006000, {0x100000bb, STOP});
+        part.put(0x200400, {0x40205000, 0x40206000});
+        part.put(0x205000, {0x100000cc, STOP});
+        part.put(0x206000, {0x100000dd, STOP});
+        part.write(DCR2, 0x0200);
+        part.write(DCR1, 0x9200);          // DE, SM, IC1
+        bool right = true;
+        for (int n = 0; n < 2; ++n) {
+            part.to_field();
+            const bool odd = part.top.pa;
+            part.log[0].clear();
+            part.log[1].clear();
+            part.clock(400);
+            right = right && part.log[0].size() == 3 && part.log[0][1].instr == (odd ? 0x100000aau : 0x100000bbu) &&
+                    part.log[1].size() == 3 && part.log[1][1].instr == (odd ? 0x100000ccu : 0x100000ddu);
+        }
+        equal("ICA: h400 in the odd field and h404 in the even, on both channels at once", right, 1);
+    }
+    for (unsigned slow : {0u, 3u}) {
+        // An ICA that never stops, with the processor using the DRAM all the
+        // while; then the same with a DRAM that takes four clocks.
+        Part part;
+        part.keep = true;
+        part.slow = slow;
+        part.reset();
+        part.end_swap();
+        part.put(0x400, 0x40000400);
+        part.write(DCR1, 0x8200);
+        part.to_field();
+        bool held = true;
+        for (uint32_t n = 0; n < 300; ++n) {
+            part.write(0x8000 + 2 * n, uint16_t(0x1234 + n));
+            held = held && part.access(0x8000 + 2 * n, false, true).data == uint16_t(0x1234 + n);
+        }
+        const size_t during = part.log[0].size();
+        const std::string name = slow ? "sharing, slow DRAM" : "sharing";
+        equal(name + ": the processor's reads and writes are right during the ICA", held, 1);
+        equal(name + ": and the ICA went on meanwhile", during > 100, 1);
+        while (part.top.line != 40) part.clock();
+        bool all = true;
+        unsigned last = 0;
+        for (const Fetched &f : part.log[0]) {
+            all = all && f.instr == 0x40000400;
+            if (f.line > last) last = f.line;
+        }
+        equal(name + ": every instruction fetched was the one in memory", all, 1);
+        equal(name + ": the ICA ends where the active lines begin", last, 26);
+    }
+    // CSR2R read around the clock the interrupt instruction is carried out:
+    // the bit is seen by that read or by the next, never lost.
+    bool never_lost = true;
+    unsigned before = 0, after = 0;
+    for (unsigned delay = 0; delay < 16; ++delay) {
+        Part part;
+        part.keep = true;
+        part.reset();
+        part.end_swap();
+        part.put(0x400, INTERRUPT);
+        part.write(DCR1, 0x8200);
+        part.to_field();
+        part.clock(delay);
+        const uint8_t first = part.status(CSR2) & 0x04;
+        part.clock(300);
+        const uint8_t second = part.status(CSR2) & 0x04;
+        never_lost = never_lost && (first ^ second) == 0x04;
+        (first ? after : before) += 1;
+    }
+    equal("interrupt: a status read as the instruction is carried out loses nothing", never_lost, 1);
+    equal("interrupt: the reads fell on both sides of it", before > 0 && after > 0, 1);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -279,6 +460,7 @@ int main(int argc, char **argv) {
     lines_and_fields();
     watchdog();
     interrupt();
+    control();
     std::printf(failures ? "cdi_mcd212: %d failures\n" : "cdi_mcd212: PASS\n", failures);
     return failures ? 1 : 0;
 }

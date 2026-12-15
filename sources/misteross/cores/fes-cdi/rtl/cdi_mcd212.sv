@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The system half of the Motorola MCD212 video decoder and system controller
 // (VDSC): reset memory swap, address decode, DRAM banks, data acknowledge,
-// the bus-error watchdog, the control and status registers, the interrupt
-// and the line and field counters behind the DA and PA status bits. MCD212
-// data sheet sections 3, 4.1, 5.3 and 9.1. See ../README.md.
+// the bus-error watchdog, the control and status registers, the interrupt,
+// the line and field counters behind the DA and PA status bits, and the two
+// ICA/DCA controllers with the registers their instructions load. MCD212
+// data sheet sections 3, 4.1, 5.3, 5.4 and 9.1. See ../README.md.
 //
-// Not here: everything that makes a picture. The display registers are held
-// but nothing reads them, and nothing sets IT1 or IT2 except the it1_set and
-// it2_set inputs, which are for the ICA/DCA controllers when they exist.
+// Not here: everything that makes a picture. The instructions for the
+// decoder, h80-hFF in their top byte, go out on `instr1` and `instr2` and
+// nothing reads the display registers or the video memory.
 //
 // The bus is fes_68070's: a request held until ack, a byte in the low byte
 // of the data. `clk` is the part's CLK, so a line is 16 * 112 or 16 * 120
 // clocks. The DRAM, the ROM and the system I/O devices are outside; this
 // module selects them and passes their data back.
+//
+// The DRAM port is shared with the controllers. A cycle is `ram_req` held
+// with its address until `ram_ack`; the next may start on the clock after
+// with no gap. A controller's fetch waits for the processor's cycle to end
+// and the processor's cycle waits for a fetch, one word at a time.
 //
 // The data sheet leaves these open; the choices are marked CHOICE below.
 //   - Nothing is selected at h500000-h7FFFFF, which table 3-1 leaves out.
@@ -33,6 +39,15 @@
 //     alone; table 5-8 gives non-interlace the odd field's ICA pointer, and
 //     the CDI 490's video driver waits for PA with interlace off.
 //   - DA is up for the K active lines of tables 5-6 and 5-7 and no others.
+//   - A field starts at line 0 and the ICA with it; the vertical retrace
+//     ends where DA rises. The DCA runs at the end of each line with DA up,
+//     as figure 4-2 puts it after the display.
+//   - A fetch from an address table 4-1 does not map, or in a bank not
+//     fitted, reads zeros: a stop.
+//   - A register written by the processor in the clock an instruction loads
+//     it keeps the processor's value.
+//   - Bit 27 of "reload display parameters" is not looked at; the CDI 490's
+//     ROM sets other bits beside it that table 5-11 does not name.
 //   - RSTOUT and HALT, which the part holds for eight frames after RSTIN,
 //     are not here: `reset` is the system reset.
 module cdi_mcd212 (
@@ -54,6 +69,7 @@ module cdi_mcd212 (
     output logic        ram_req,
     output logic        ram_bank,          // 0 is bank 1
     output logic [20:0] ram_addr,          // within the bank
+    output logic        ram_we, ram_word,  // the processor's, or a word read for a controller
     input  logic        ram_ack,
     input  logic [15:0] ram_rdata,
     output logic        rom_cs,            // CSROM: also up for a write
@@ -63,7 +79,6 @@ module cdi_mcd212 (
     input  logic        io_ack,
     input  logic [15:0] io_rdata,
 
-    input  logic        it1_set, it2_set,  // an interrupt instruction was fetched
     output logic        irq,               // the INT pin, active high here
 
     output logic        da,                // lines of the active display
@@ -71,7 +86,12 @@ module cdi_mcd212 (
     output logic        line_start,        // one clk
     output logic [9:0]  line,              // counted from the start of VSYNC
     output logic [15:0] dcr1, dcr2, ddr1, ddr2, vsr1, vsr2, dcp1, dcp2,
-    output logic        standard           // CSR1W's ST
+    output logic        standard,          // CSR1W's ST
+
+    // Every instruction the controllers carry out; the decoder's are h80-hFF.
+    output logic        instr1_valid, instr2_valid,
+    output logic [31:0] instr1, instr2,
+    output logic        instr1_dca, instr2_dca
 );
     logic       di1, di2, dd1, dd2, td, dd, watchdog;
     logic       it1, it2, be_flag;
@@ -91,9 +111,26 @@ module cdi_mcd212 (
     // Table 4-1.
     wire bank = td ? addr[20] : addr[18];
     wire mapped = td || addr[20:19] == 2'b00;
-    assign ram_bank = bank;
-    assign ram_addr = td ? {addr[21], addr[19:0]} : {2'b00, addr[21], addr[17:0]};
-    assign ram_req = req && in_dram && mapped && (bank ? bank2 : bank1);
+    wire cpu_ram = req && in_dram && mapped && (bank ? bank2 : bank1);
+
+    // ---- The controllers' fetches, through the same table.
+    logic        video_owns, video_second;
+    logic        fetch1_req, fetch2_req;
+    logic [21:1] fetch1_addr, fetch2_addr;
+    wire [21:1]  fetch_addr = video_second ? fetch2_addr : fetch1_addr;
+    wire         fetch_bank = td ? fetch_addr[20] : fetch_addr[18];
+    wire         fetch_there = (td || fetch_addr[20:19] == 2'b00) && (fetch_bank ? bank2 : bank1);
+    wire         fetch_ack = video_owns && (ram_ack || !fetch_there);
+    wire [15:0]  fetch_data = fetch_there ? ram_rdata : 16'h0000;
+    wire         it1_set = instr1_valid && instr1[31:28] == 4'd6;
+    wire         it2_set = instr2_valid && instr2[31:28] == 4'd6;
+
+    assign ram_bank = video_owns ? fetch_bank : bank;
+    assign ram_addr = video_owns ? (td ? {fetch_addr[21], fetch_addr[19:1], 1'b0} : {2'b00, fetch_addr[21], fetch_addr[17:1], 1'b0}) :
+                      td ? {addr[21], addr[19:0]} : {2'b00, addr[21], addr[17:0]};
+    assign ram_req = video_owns ? fetch_there : cpu_ram;
+    assign ram_word = video_owns || word;
+    assign ram_we = !video_owns && we;
     assign rom_cs = req && in_rom;
     assign rom_addr = addr[19:0];
     assign io_cs = req && in_io;
@@ -108,7 +145,7 @@ module cdi_mcd212 (
     wire timed_out = req && watchdog && lines_waited == 2'd2;
 
     wire strobe = req && in_reg;
-    wire answered = strobe || ram_ack || rom_ack || (io_cs && io_ack);
+    wire answered = strobe || (cpu_ram && !video_owns && ram_ack) || rom_ack || (io_cs && io_ack);
     assign ack = answered || timed_out;
     assign err = timed_out && !answered;
     wire done = ack || other_ack;
@@ -122,7 +159,7 @@ module cdi_mcd212 (
     wire [15:0] reg_rdata = addr[3:1] == 3'd0 && lane_lo ? {8'h00, status} : 16'h0000;
     wire read_status2 = strobe && !we && !first && addr[3:1] == 3'd0 && lane_lo;
 
-    assign rdata = strobe ? reg_rdata : ram_req ? ram_rdata : rom_cs ? rom_rdata : io_rdata;
+    assign rdata = strobe ? reg_rdata : cpu_ram ? ram_rdata : rom_cs ? rom_rdata : io_rdata;
     assign irq = (!di1 && it1) || (!di2 && it2);
 
     task automatic store(inout logic [15:0] value);
@@ -140,6 +177,38 @@ module cdi_mcd212 (
     logic [6:0] cycle;
     assign da = line >= first_active && line < first_active + active_lines;
 
+    // ---- ICA and DCA, section 5.4.
+    wire de = dcr1[15];
+    wire field = line_start && line == 10'd0;
+    wire retrace_end = line_start && line == first_active;
+    wire line_end = line_start && line > first_active && line <= first_active + active_lines;
+    wire even = sm && !pa;
+    cdi_mcd212_control control1 (
+        .clk, .reset, .field, .ica(de && dcr1[9]), .ica_at(even ? 21'h000202 : 21'h000200), .retrace_end,
+        .line(line_end && de && dcr1[9] && dcr1[8]), .wide(cf), .dcp({ddr1[5:0], dcp1[15:2], 2'b00}),
+        .fetch_req(fetch1_req), .fetch_addr(fetch1_addr), .fetch_ack(fetch_ack && !video_second), .fetch_data,
+        .valid(instr1_valid), .instr(instr1), .in_dca(instr1_dca)
+    );
+    cdi_mcd212_control control2 (
+        .clk, .reset, .field, .ica(de && dcr2[9]), .ica_at(even ? 21'h100202 : 21'h100200), .retrace_end,
+        .line(line_end && de && dcr2[9] && dcr2[8]), .wide(cf), .dcp({ddr2[5:0], dcp2[15:2], 2'b00}),
+        .fetch_req(fetch2_req), .fetch_addr(fetch2_addr), .fetch_ack(fetch_ack && video_second), .fetch_data,
+        .valid(instr2_valid), .instr(instr2), .in_dca(instr2_dca)
+    );
+
+    // What an instruction loads, tables 5-11 and 5-12.
+    task automatic carry_out(input logic [3:0] op, input logic [21:0] instr, input logic dca,
+                             inout logic [15:0] dcr, inout logic [15:0] ddr, inout logic [15:0] vsr, inout logic [15:0] dcp);
+        case (op)
+            4'd2: if (!dca) begin ddr[5:0] = instr[21:16]; dcp = {instr[15:2], 2'b00}; end
+            4'd3: begin ddr[5:0] = instr[21:16]; dcp = {instr[15:2], 2'b00}; end
+            4'd4: if (dca) begin dcr[5:0] = instr[21:16]; vsr = instr[15:0]; end
+            4'd5: begin dcr[5:0] = instr[21:16]; vsr = instr[15:0]; end
+            4'd7: begin dcr[11] = instr[4]; ddr[11:8] = instr[3:0]; end
+            default: ;
+        endcase
+    endtask
+
     always_ff @(posedge clk) begin
         line_start <= 1'b0;
         sixteenth <= sixteenth + 4'd1;
@@ -154,6 +223,28 @@ module cdi_mcd212 (
                     odd <= !odd;
                 end
             end
+        end
+
+        // The DRAM port: a fetch takes it when the processor's cycle ends or
+        // none is running, and gives it back after its one word.
+        if (video_owns) begin
+            if (fetch_ack || !(video_second ? fetch2_req : fetch1_req)) video_owns <= 1'b0;
+        end else if ((fetch1_req || fetch2_req) && (!cpu_ram || ram_ack)) begin
+            video_owns <= 1'b1;
+            video_second <= !fetch1_req;
+        end
+
+        if (instr1_valid) begin
+            logic [15:0] a, b, c, d;
+            {a, b, c, d} = {dcr1, ddr1, vsr1, dcp1};
+            carry_out(instr1[31:28], instr1[21:0], instr1_dca, a, b, c, d);
+            {dcr1, ddr1, vsr1, dcp1} <= {a, b, c, d};
+        end
+        if (instr2_valid) begin
+            logic [15:0] a, b, c, d;
+            {a, b, c, d} = {dcr2, ddr2, vsr2, dcp2};
+            carry_out(instr2[31:28], instr2[21:0], instr2_dca, a, b, c, d);
+            {dcr2, ddr2, vsr2, dcp2} <= {a, b, c, d};
         end
 
         rom_count <= rom_cs && !rom_ack ? rom_count + 4'd1 : 4'd0;
@@ -208,6 +299,8 @@ module cdi_mcd212 (
             line_start <= 1'b0;
             rom_count <= 4'd0;
             lines_waited <= 2'd0;
+            video_owns <= 1'b0;
+            video_second <= 1'b0;
         end
     end
 endmodule

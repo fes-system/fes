@@ -85,12 +85,12 @@ struct Machine {
             std::vector<uint8_t> &bank = ram[top.ram_bank];
             const uint32_t a = top.ram_addr & (BANK_BYTES - 1);
             top.ram_ack = 1;
-            if (top.bus_we) {
-                if (top.bus_word) {
+            if (top.ram_we) {
+                if (top.ram_word) {
                     bank[a] = uint8_t(top.bus_wdata >> 8);
                     bank[a + 1] = uint8_t(top.bus_wdata);
                 } else bank[a] = uint8_t(top.bus_wdata);
-            } else top.ram_rdata = top.bus_word ? uint16_t(bank[a] << 8 | bank[a + 1]) : bank[a];
+            } else top.ram_rdata = top.ram_word ? uint16_t(bank[a] << 8 | bank[a + 1]) : bank[a];
         }
         // The slave's program, for channel 2 alone: it answers $F6 with $A5, $F6, $02.
         top.slave_take = top.slave_send = 0;
@@ -192,11 +192,28 @@ void boot() {
     equal("boot: DE was written after DA fell", m.de_clock != 0 && !m.da_at_de, 1);
 }
 
+// An interrupt instruction in the ICA reaches the processor as INT1: level 5
+// by the LIR, the on-chip autovector 61.
+void video_interrupt() {
+    Machine m;
+    m.load(ROM, address(0x00008000) + address(ENTRY));
+    m.load(ENTRY, long_to(HANDLER, 4 * 61) + Words{0x13fc, 0x0050} + address(0x80001001) +   // MOVE.B #$50,LIR
+                  long_to(0x60000000, 0x000400) + long_to(0x00000000, 0x000404) +
+                  word_to(0x0200, 0x4fffe2) + word_to(0x8200, DCR1) +
+                  Words{0x46fc, 0x2000} + test_word(0x002060) + Words{0x67f8} + STOP);
+    m.load(HANDLER, copy_byte(CSR2 + 1, 0x002062) + count(0x002060) + RTE);
+    m.reset();
+    equal("video interrupt: the program ran to its STOP", m.run_to_stop(3000000), 1);
+    equal("video interrupt: taken once, through vector 61", m.word(0x002060), 1);
+    equal("video interrupt: the handler read IT1 in CSR2R", m.word(0x002062) >> 8, 0x04);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     boot();
+    video_interrupt();
     std::printf(failures ? "cdi_machine: %d failures\n" : "cdi_machine: PASS\n", failures);
     return failures ? 1 : 0;
 }

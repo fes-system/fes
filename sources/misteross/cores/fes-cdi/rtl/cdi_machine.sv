@@ -44,6 +44,7 @@ module cdi_machine (
     output logic        ram_req,
     output logic        ram_bank,
     output logic [20:0] ram_addr,
+    output logic        ram_we, ram_word,  // not bus_we and bus_word: the MCD212 reads the DRAM for itself too
     input  logic        ram_ack,
     input  logic [15:0] ram_rdata,
     output logic        rom_cs,
@@ -140,11 +141,12 @@ module cdi_machine (
         .req(bus_req && !acknowledge), .cs(video_cs), .we(bus_we), .word(bus_word), .addr(bus_addr[22:0]),
         .wdata(bus_wdata), .other_ack(ext_ack || nvram_ack || slave_ack),
         .ack(video_ack), .err(video_err), .rdata(video_rdata),
-        .ram_req, .ram_bank, .ram_addr, .ram_ack, .ram_rdata,
+        .ram_req, .ram_bank, .ram_addr, .ram_we, .ram_word, .ram_ack, .ram_rdata,
         .rom_cs, .rom_addr, .rom_rdata, .io_cs, .io_ack, .io_rdata,
-        .it1_set(1'b0), .it2_set(1'b0), .irq(video_irq),
+        .irq(video_irq),
         .da, .pa, .line_start(), .line(),
-        .dcr1(), .dcr2(), .ddr1(), .ddr2(), .vsr1(), .vsr2(), .dcp1(), .dcp2(), .standard()
+        .dcr1(), .dcr2(), .ddr1(), .ddr2(), .vsr1(), .vsr2(), .dcp1(), .dcp2(), .standard(),
+        .instr1_valid(), .instr2_valid(), .instr1(), .instr2(), .instr1_dca(), .instr2_dca()
     );
     // verilator lint_on PINCONNECTEMPTY
 
