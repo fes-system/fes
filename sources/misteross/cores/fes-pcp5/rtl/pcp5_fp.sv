@@ -411,6 +411,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         8'hee: begin action = LOAD; load_zero = 1; end
                         8'hfa: begin action = ARITH; operation = OP_SQRT; end
                         8'hf2,8'hfb,8'hfe,8'hff: action = TRIG;
+                        8'hf4: if (sequenced) action = TRIG; // FXTRACT
                         8'hfc: action = ROUND_INTEGER;
                         default: ;
                     endcase
@@ -594,7 +595,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     logic exception_hold;
     logic [2:0] hold_slot;
     logic trig_active, trig_push, trig_cosine, trig_done, trig_req, trig_zero, trig_sign;
-    logic trig_denormal;
+    logic trig_denormal, trig_exact_run;
     logic [2:0] trig_slot, trig_backend_op;
     logic [66:0] trig_significand;
     logic signed [17:0] trig_exponent;
@@ -657,8 +658,11 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     assign st0 = st0_forward ? result.value : regs[src0];
     assign st0_valid = valid[src0] && (!pending[src0] || st0_forward);
 
-    wire trig_wants_push = modrm inside {8'hf2,8'hfb};
-    wire trig_range = arg0[78:64] >= 15'd16446 && arg0[78:64] != 15'h7fff;
+    // FXTRACT runs on the same engine and is exact: ST(0) takes the
+    // exponent and the significand is pushed, as FSINCOS pushes its cosine.
+    wire trig_exact = modrm == 8'hf4;
+    wire trig_wants_push = modrm inside {8'hf2,8'hfb,8'hf4};
+    wire trig_range = !trig_exact && arg0[78:64] >= 15'd16446 && arg0[78:64] != 15'h7fff;
     // An empty ST(0) is a stack underflow, and a second result with no
     // free register to take it a stack overflow. Masked, and from the
     // sequencer, either leaves the indefinite in every result.
@@ -668,7 +672,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire trig_calculate = action == TRIG && !is_zero(arg0) && !trig_range && !trig_fault;
     wire trig_start = issue && trig_calculate;
     wire [3:0] trig_instruction = modrm == 8'hf2 ? TR_FPTAN : modrm == 8'hfb ? TR_FSINCOS :
-                                  modrm == 8'hfe ? TR_FSIN : TR_FCOS;
+                                  modrm == 8'hfe ? TR_FSIN : modrm == 8'hf4 ? TR_FXTRACT : TR_FCOS;
     logic [79:0] trig_operand;
 `ifdef PCP5_HIGH_CLOCK
     // The microsequencer samples only the instruction on start. Its first
@@ -706,7 +710,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             round_input.significand = trig_significand;
             round_input.special = trig_zero;
             round_input.value = {trig_sign,79'd0};
-            round_input.flags = {1'b1,3'd0,trig_denormal,1'b0};
+            // A transcendental is inexact by definition; an exact form's
+            // flags are its last rounding's.
+            round_input.flags = {!trig_exact_run,3'd0,trig_denormal,1'b0};
         end
     end
 
@@ -1120,8 +1126,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             end
             ROUND_INTEGER: begin supported = masks_supported; ready &= available(src0); end
             TRIG: begin
+                // The exact forms run for normal operands only.
                 supported = masks_supported && (trig_underflow ? answer_fault :
-                            !is_unsupported(arg0) && !is_inf(arg0) && !is_nan(arg0) && (!trig_overflow || answer_fault));
+                            !is_unsupported(arg0) && !is_inf(arg0) && !is_nan(arg0) && (!trig_overflow || answer_fault) &&
+                            (!trig_exact || is_normal(arg0)));
                 ready &= !busy && available(src0) && (!trig_wants_push || available(push_reg));
             end
             SIGN_CHANGE: begin supported = valid[src0] || answer_fault; ready &= available(src0); end
@@ -1271,7 +1279,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             if (register_issue && empty_compare) cc[tail] <= 3'b111;
             if (issue && memory && empty_arith) cc[tail] <= 3'b111;
             if (register_issue && action == TRIG)
-                cc[tail] <= {condition_codes[2],trig_range && !trig_underflow,condition_codes[0]};
+                cc[tail] <= {condition_codes[2],trig_exact ? condition_codes[1] : trig_range && !trig_underflow,
+                             condition_codes[0]};
             if (register_issue && action == EXAMINE) cc[tail] <= examined;
             if (issue) begin
                 if (action inside {LOAD,EXCHANGE,ARITH,STORE_INT,SIGN_CHANGE,STORE_REAL,STORE_REGISTER,
@@ -1332,8 +1341,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         trig_active <= 1;
                         trig_slot <= tail;
                         trig_push <= trig_wants_push;
-                        trig_cosine <= modrm == 8'hfb;
+                        trig_cosine <= modrm == 8'hfb || modrm == 8'hf4;
                         trig_denormal <= is_denormal(arg0);
+                        trig_exact_run <= trig_exact;
                     end else if (!trig_range || trig_underflow) begin
                         if (trig_fault) begin
                             valid[src0] <= 1;
