@@ -29,12 +29,14 @@ RECIPE = 'boards/de25nano/producers/build_pc386_package.py'
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE_REPOSITORY = 'https://github.com/fes-system/fes'
 FIRMWARE = 'cores/fes-pc386/firmware/fes_at'
-LICENCES = (
-    ('GNU GPL version 3', f'{FIRMWARE}/COPYING'),
+GPL_TEXT = ('GNU GPL version 3', f'{FIRMWARE}/COPYING')
+INLINE_LICENCES = (
     ('opl2_fpga (LGPL-3.0-or-later)', 'cores/fes-pc386/vendor/opl2_fpga/COPYING.LESSER'),
     ('KF8253 (MIT)', 'cores/fes-common/vendor/kf8253/LICENSE'),
     ('KF8259 (MIT)', 'cores/fes-common/vendor/kf8259/LICENSE'),
 )
+LICENCES = (GPL_TEXT, *INLINE_LICENCES)
+MAX_RUNTIME_NOTICE_BYTES = 16 * 1024
 
 
 class Pc386Machine(Machine):
@@ -53,23 +55,34 @@ class Pc386Machine(Machine):
         build = json.loads(record)
         revision = build['revision']
         source_url = f'{SOURCE_REPOSITORY}/tree/{revision}'
-        notice = [
+        file_url = f'{SOURCE_REPOSITORY}/blob/{revision}/sources/misteross'
+        notice_sections = [
             'FES pc386 RTL follows the licence notices in its source files.',
             'FES AT BIOS, Super VGA BIOS and FES Console glyphs are GPL-3.0-only.',
             f'Corresponding source for this build: {source_url}',
+            f'Download the exact source archive: {SOURCE_REPOSITORY}/archive/{revision}.tar.gz',
             f'Firmware, font generator, ROM lock and build instructions: {source_url}/sources/misteross/{FIRMWARE}',
-            f'Package build recipe: {source_url}/sources/misteross/{RECIPE}',
+            f'Package build recipe: {file_url}/{RECIPE}',
         ]
+        licence_texts = {}
         for label, path in LICENCES:
             licence = (ROOT / path).read_bytes()
             if hashlib.sha256(licence).hexdigest() != build['source_inputs'].get(path):
                 raise BuildError(f'pc386 licence text differs from the build record: {path}')
-            notice.append(f'{label}\n{licence.decode("utf-8")}')
+            licence_texts[path] = licence.decode('utf-8')
+            notice_sections.append(f'Full {label} text: {file_url}/{path}')
+        for label, path in INLINE_LICENCES:
+            notice_sections.append(f'{label}\n{licence_texts[path]}')
+        notice = '\n\n'.join(notice_sections)
+        # Match MaxSourceNotice in FogCast and libmister-runtime, which echo
+        # the descriptor as JSON. The GPL text alone exceeds this limit.
+        if len(json.dumps(notice, ensure_ascii=False).encode('utf-8')) - 2 > MAX_RUNTIME_NOTICE_BYTES:
+            raise BuildError('pc386 licence notice exceeds the runtime limit of 16384 JSON-escaped bytes')
         fields['source'] = {
             'license': 'GPL-3.0-only',
             'repository': SOURCE_REPOSITORY,
             'revision': revision,
-            'notice': '\n\n'.join(notice),
+            'notice': notice,
         }
         return encode_manifest(fields)
 

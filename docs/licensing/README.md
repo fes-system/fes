@@ -85,9 +85,11 @@ None of these block publishing source. They block shipping a v1 image or
 package that is compliant.
 
 1. **Core package notice coverage is incomplete.** RAM Tester ships its
-   notices in `image/licenses/fes.ramtest/`. The DE25 pc386 producer embeds
-   the GPLv3, LGPLv3 and MIT texts and the exact source revision in the
-   package manifest. The remaining `.fcore` producers containing GPL or
+   notices in `image/licenses/fes.ramtest/`. The DE25 pc386 manifest carries
+   the LGPLv3 and MIT texts, links to all four full licence files and a
+   downloadable source archive at the build's exact commit. The full GPLv3
+   text is available through its pinned link to fit the runtime's 16 KiB
+   notice limit. The remaining `.fcore` producers containing GPL or
    LGPL RTL still need their licence texts and exact-commit corresponding-
    source notices. That includes Atari ST, whose FX68K is GPL-3.0. The TV80, T80pa and verilog-6502 permission
    notices must also travel with the synthesized form. Proposed fix: generate `NOTICE` and

@@ -387,7 +387,11 @@ class MachineProducerTests(unittest.TestCase):
                          ('GPL-3.0-only', REPOSITORY, self.revision))
         self.assertIn(f'{REPOSITORY}/tree/{self.revision}/sources/misteross/{pc386.FIRMWARE}',
                       source['notice'])
+        self.assertIn(f'{REPOSITORY}/archive/{self.revision}.tar.gz', source['notice'])
+        self.assertLessEqual(len(json.dumps(source['notice'], ensure_ascii=False).encode('utf-8')) - 2, 16384)
         for _, path in pc386.LICENCES:
+            self.assertIn(f'{REPOSITORY}/blob/{self.revision}/sources/misteross/{path}', source['notice'])
+        for _, path in pc386.INLINE_LICENCES:
             self.assertIn((self.root / path).read_text(), source['notice'])
         self.assertNotIn('rom', package.fields)
         self.assertIsNone(package.rom_map_bytes)
