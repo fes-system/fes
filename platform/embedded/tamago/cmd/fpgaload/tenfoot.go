@@ -9,9 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"runtime"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
@@ -19,6 +22,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/bootconfig"
 	"github.com/fes-system/fes/platform/embedded/tamago/bt/l2cap"
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/platform/embedded/tamago/contentpage"
 	"github.com/fes-system/fes/platform/embedded/tamago/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/tamago/gic"
 	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
@@ -32,8 +36,11 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
 	"github.com/fes-system/fes/platform/embedded/tamago/serial"
 	"github.com/fes-system/fes/platform/embedded/tamago/smp"
+	fogcastcp "github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 // Remain rooted even if the UI stops with an uncertain native transition.
@@ -87,6 +94,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	var initialBootCfg bootconfig.Config
 	var initialBootSrc string
 	var initialBootErr error
+	var initialTrialCfg bootconfig.TrialConfig
+	var initialTrialPresent bool
+	var initialTrialErr error
+	var initialBackupAvail bool
 	if err == nil && programWritableVol != nil {
 		if cleared, clearErr := bootconfig.ClearNextIfTarget(ctx, programWritableVol, bootconfig.OSTamago); clearErr != nil {
 			fmt.Printf("FES_NATIVE_BOOT_CFG_WARN err=%v\n", clearErr)
@@ -98,6 +109,8 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			}
 		}
 		initialBootCfg, initialBootSrc, initialBootErr = bootconfig.Load(programWritableVol)
+		initialTrialCfg, initialTrialPresent, initialTrialErr = bootconfig.LoadTrial(programWritableVol)
+		initialBackupAvail = programWritableVol.HasValidDualBootBackup()
 	}
 	if err == nil && startup.Agent != nil && programWritableStorageSelected && de25nano.NetworkEnabled() {
 		id, seedErr := store.RotateBootID(ctx)
@@ -288,8 +301,20 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		programStorageCtrl.setRuntime(programService, lease)
 		targetOpts.StorageExpander = programStorageCtrl
 	}
+	var bootSwitch *programBootSwitcher
 	if programWritableVol != nil {
-		bootSwitch := newProgramBootSwitcher(programWritableVol, lease, programService, initialBootCfg, initialBootSrc, initialBootErr)
+		bootSwitch = newProgramBootSwitcher(
+			programWritableVol,
+			lease,
+			programService,
+			initialBootCfg,
+			initialBootSrc,
+			initialBootErr,
+			initialBackupAvail,
+			initialTrialCfg,
+			initialTrialPresent,
+			initialTrialErr,
+		)
 		targetOpts.BootSwitch = bootSwitch
 		targetOpts.OnBootSwitchReboot = func() {
 			go func() {
@@ -306,6 +331,15 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			}()
 		}
 	}
+	var activeContentPage atomic.Pointer[contentpage.Server]
+	contentPageProvider := func() (int, string) {
+		if srv := activeContentPage.Load(); srv != nil {
+			info := srv.ContentPageInfo()
+			return info.Port, info.PIN
+		}
+		return 0, ""
+	}
+	targetOpts.ContentPage = contentPageProvider
 	iface, sntpSyncer, publishNetwork, cleanupNetwork, err := startProgramNetwork(activeGIC, startup.Agent, targetOpts)
 	if err != nil {
 		panic(err)
@@ -333,6 +367,29 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	if programStorageCtrl != nil {
 		nativeProgramBackend.SetStorageHandler(programStorageCtrl)
 	}
+	stopContentPage := func() {}
+	if iface != nil && programStorageCtrl != nil && programStorageCtrl.WritableExt4() && store != nil {
+		cpSrv, cpErr := contentpage.NewServer(context.Background(), contentpage.Config{
+			Storage: newContentPageStorage(programStorageCtrl, store, nativeProgramBackend),
+		})
+		if cpErr != nil {
+			fmt.Printf("FES_NATIVE_CONTENT_PAGE_WARN err=%q\n", cpErr)
+		} else if startErr := cpSrv.Start(context.Background(), iface, uint16(fogcastcp.DefaultPort)); startErr != nil {
+			fmt.Printf("FES_NATIVE_CONTENT_PAGE_WARN err=%q\n", startErr)
+		} else {
+			activeContentPage.Store(cpSrv)
+			nativeProgramBackend.SetContentPageProvider(cpSrv)
+			fmt.Printf("FES_NATIVE_CONTENT_PAGE_READY addr=%s\n", cpSrv.Addr())
+			stopContentPage = sync.OnceFunc(func() {
+				activeContentPage.Store(nil)
+				nativeProgramBackend.SetContentPageProvider(nil)
+				stopCtx, stopCancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer stopCancel()
+				_ = cpSrv.Stop(stopCtx)
+			})
+		}
+	}
+	defer stopContentPage()
 	if err := publishNetwork(); err != nil {
 		panic(err)
 	}
@@ -353,7 +410,58 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	if startup.CoreRecordsError != nil {
 		fmt.Printf("FES_NANO_CORE_RECORDS ignored: %v\n", startup.CoreRecordsError)
 	}
-	app.SetCoreRecords(startup.CoreRecords)
+	if startup.CoreRecords != nil {
+		app.SetCoreRecords(startup.CoreRecords)
+	} else if paired && expectedTenfootUARTOnly != "1" {
+		app.SetCoreRecords(nativefabric.DefaultDE25CoreRecords())
+	}
+	uiHome := "library"
+	uiHomeRoom := ""
+	if paired && expectedTenfootUARTOnly != "1" {
+		rooms.PrepareDrawAssets()
+		if look, themeErr := theme.ResolveWithDir("", theme.NameRetro); themeErr == nil {
+			app.SetTheme(look)
+		}
+		app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
+		app.EnableNativeLocalCores()
+		app.SetAllCores(true)
+		targetID := ""
+		if startup.Agent != nil {
+			targetID = startup.Agent.TargetID
+		} else if agentSpec, ok, _ := parseProgramAgentSpec(); ok {
+			targetID = agentSpec.TargetID
+		}
+		app.SetKitDisplay(targetID)
+		app.SetKitWiredStatus(func() string {
+			if iface == nil {
+				return "Not connected"
+			}
+			addr := iface.Address()
+			if slash := strings.IndexByte(addr, '/'); slash >= 0 {
+				addr = addr[:slash]
+			}
+			if addr == "" {
+				return "Not connected"
+			}
+			return "Connected  ·  " + addr
+		})
+		app.SetKitDefaultName(func() string {
+			if iface != nil {
+				if mac, macErr := net.ParseMAC(iface.MAC()); macErr == nil && len(mac) >= 2 {
+					return fmt.Sprintf("Kit %02X%02X", mac[len(mac)-2], mac[len(mac)-1])
+				}
+			}
+			return "FES Kit"
+		})
+		if useRooms, homeRoom := startup.Preferences.ResolveNativeHome(); useRooms {
+			app.SetHomeRooms(true)
+			uiHome = "rooms"
+			if homeRoom != "" {
+				app.SetHomeRoom(homeRoom)
+				uiHomeRoom = homeRoom
+			}
+		}
+	}
 	var platform tenfoot.Platform = serialPlatform
 	inputMode := "uart"
 	var activeHub *usbhub.Hub
@@ -408,6 +516,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 				PersistBonds: persistBonds,
 				OnDeviceEvent: func(ev usbhub.DeviceEvent) {
 					fmt.Printf("FES_NATIVE_USB_HUB event=%s addr=%d iface=%d slot=%d name=%q\n", ev.Kind, ev.Address, ev.Interface, ev.Slot, ev.Name)
+				},
+				OnBluetoothTrace: func(msg string) {
+					fmt.Printf("FES_NATIVE_BT_TRACE %s\n", msg)
 				},
 			})
 			if hubErr != nil {
@@ -464,12 +575,15 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		platform = menu
 		display = "fpga-menu"
 	}
-	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, &sharedInputDiagnostics, programVolume, programWritableFS, programWritableVol, lease)
+	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, &sharedInputDiagnostics, programVolume, programWritableFS, programWritableVol, bootSwitch, targetOpts.OnBootSwitchReboot, contentPageProvider, lease)
 	if err != nil {
 		panic(err)
 	}
 	defer stopAgent()
-	fmt.Printf("FES_NATIVE_TENFOOT_BEGIN display=%s input=%s preferences=%s\n", display, inputMode, startup.PreferencesMode)
+	if bootSwitch != nil {
+		bootSwitch.FinalizeStartupTrial(context.Background())
+	}
+	fmt.Printf("FES_NATIVE_TENFOOT_BEGIN display=%s input=%s preferences=%s home=%s home_room=%s entries=%d\n", display, inputMode, startup.PreferencesMode, uiHome, uiHomeRoom, len(startup.Entries))
 	nativeProgramPlatform = platform
 	if err := tenfoot.RunPlatform(context.Background(), app, renderDevice, nativeProgramPlatform); err != nil {
 		panic(err)
@@ -478,6 +592,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	// ProgramSerialPlatform turns Quit during a running core into owned Stop,
 	// then waits for Ready or terminal containment before exiting the App.
 	// Publish the mDNS goodbye and close listeners before final MAC containment.
+	stopContentPage()
 	stopNetworkServices()
 	status := programService.Status()
 	if status.State != nativefabric.ProgramReady && status.State != nativefabric.ProgramRebootRequired && status.State != nativefabric.ProgramParked {

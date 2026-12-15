@@ -233,3 +233,52 @@ func TestCLIAckConsumesLinuxOverrideOnly(t *testing.T) {
 		t.Fatalf("ack created FES/BOOT.CFG unexpectedly: %v", err)
 	}
 }
+
+func TestCLIRollbackSubcommand(t *testing.T) {
+	dir := t.TempDir()
+	bootDir := filepath.Join(dir, "boot")
+	fesDir := filepath.Join(bootDir, "FES")
+	if err := os.MkdirAll(fesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tamago := buildMinimalFIT(t, true)
+	if err := os.WriteFile(filepath.Join(bootDir, "u-boot.itb"), buildMinimalFIT(t, false), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fesDir, "LINUX.ITB"), buildMinimalFIT(t, false), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fesDir, "UPLOAD.BIN"), []byte("bad-fit"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fesDir, "UPLOAD.BAK"), tamago, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sha := strings.Repeat("abcdef01", 8)
+	if err := os.WriteFile(filepath.Join(fesDir, "TRIAL.CFG"), []byte("format=1\nstate=rolled_back\nattempts=0\nsha256="+sha+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errBuf bytes.Buffer
+	noopEnv := func(string) string { return "" }
+	rebootFn := func() error { t.Fatalf("rollback must not reboot"); return nil }
+
+	if err := run([]string{"status", "--boot-dir", bootDir}, &out, &errBuf, noopEnv, "", rebootFn); err != nil {
+		t.Fatalf("status failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "backup_available: true") || !strings.Contains(out.String(), "trial_state: rolled_back") {
+		t.Fatalf("status output missing backup/trial details: %q", out.String())
+	}
+
+	out.Reset()
+	if err := run([]string{"rollback", "--boot-dir", bootDir, "--json"}, &out, &errBuf, noopEnv, "", rebootFn); err != nil {
+		t.Fatalf("rollback --json failed: %v", err)
+	}
+	var st dualboot.BootStatus
+	if err := json.Unmarshal(out.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.TamagoAvailable || !st.BackupAvailable || st.Trial != nil {
+		t.Fatalf("unexpected rollback status: %+v", st)
+	}
+}

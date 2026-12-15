@@ -36,7 +36,7 @@ DISKS = {
     "pmode": ("b4be6e29297168abb31ca536829cbd8a42e9fb05093d16793932ea51d72814b3", 260),
     "bench": ("e69a4cb6462a79c47f55adef11d41c652481017dd541ae980cf27beed5e4823c", 80),
 }
-QUAKE_SOUND_ON = "quake -condebug -nocdaudio +exec mode0.cfg +timedemo demo1"
+QUAKE_SOUND_ON = "quake -condebug -nojoy -nocdaudio +exec mode0.cfg +timedemo demo1"
 QUAKE_COMMAND = QUAKE_SOUND_ON.replace(" -nocdaudio", " -nosound -nocdaudio")
 DOS_KEYS = {**TEXT_KEYS, ";": "semicolon", ":": "shift+semicolon", ">": "shift+period",
             "+": "shift+equal", "_": "shift+minus", "\\": "backslash"}
@@ -161,6 +161,52 @@ def read_region(frame, video_filter, psm):
 
 
 MARKER_OCR_FILTER = "scale=iw*2:ih*2:flags=lanczos,format=gray,negate"
+# PSM 11 on the 1080p capture is the reading that missed on J8G. A miss retries
+# the same frame as one text block: 2x nearest-neighbour, dark-on-light, higher contrast.
+FREEDOS_OCR_FILTER = "scale=iw*2:ih*2:flags=neighbor,format=gray,negate,eq=contrast=2.5"
+
+# FreeDOS boot as tesseract reads it. fes#422 HIL on J8G got "FreeCon version 8.86"
+# and prompt lines "Ci\}-", "Cid", "Ci\d4i-". CBL got "FreeCom version 0.86" and "Ci\>".
+# Colon is read as ':', 'i' or '1'. The backslash is '\', '/', 'n', '}' or ']'.
+# '>' is '>', '_', '-' or a trailing 'd'. "Cid" is "\>" collapsed into one glyph.
+# The prompt is required: HimemX prints before FreeCOM accepts commands.
+# FreeCom, or HimemX plus an XMS line, is the other marker.
+# XMS_Swap on the FreeCom banner is not the XMS line.
+_FREECOM = re.compile(r"\bfree\s*co[mn]\b", re.IGNORECASE)
+_HIMEMX = re.compile(r"\bh[i1l]memx\b", re.IGNORECASE)
+_XMS = re.compile(r"\bxms\b", re.IGNORECASE)
+def _prompt_re(drive="c"):
+    return re.compile(
+        rf"(?im)^[ \t]*{re.escape(drive)}[:i1lN](?:"
+        r"[\\/n}\]][^\n]{0,3}(?:[>_\-}\)]|d(?![a-z]))"
+        r"|[}\]][_\-]"
+        r"|d[>_\-]?[ \t]*\r?$"
+        r")"
+    )
+
+
+_PROMPT = _prompt_re("c")
+
+
+def freedos_visible(text, drive="c"):
+    """True when OCR shows a DOS prompt for `drive` and another FreeDOS marker.
+
+    HimemX's banner is on screen before FreeCOM accepts keys, so that banner
+    alone is not a finished boot. The other marker is FreeCom, or HimemX plus
+    an XMS line.
+    """
+    if not _prompt_re(drive).search(text):
+        return False
+    if _FREECOM.search(text):
+        return True
+    return _HIMEMX.search(text) is not None and _XMS.search(text) is not None
+
+
+def freedos_boot_reading(frame, seen, drive="c"):
+    """Keep a PSM 11 reading that already shows FreeDOS; otherwise retry the text block."""
+    if freedos_visible(seen, drive=drive):
+        return seen
+    return read_region(frame, FREEDOS_OCR_FILTER, 6)
 
 
 MARKER_WORDS = (
@@ -268,7 +314,6 @@ class Smoke:
 
     def wait_for_dos(self, name, drive="c", timeout=90):
         menu_frames = 0
-        prompt_re = re.compile(rf"(?im)^\s*{re.escape(drive)}[1ilN:][\\/n].{{0,3}}[>_d}}\)]")
 
         def dos(frame):
             nonlocal menu_frames
@@ -285,11 +330,8 @@ class Smoke:
                     self.record(name + "_selected_game_profile", {"frame": frame.name, "key": "1"})
             else:
                 menu_frames = 0
-
-            def ready(text):
-                return bool(re.search(r"free\s*co[mn]", text, re.I) and prompt_re.search(text))
-
-            if ready(raw) or ready(read_region(frame, MARKER_OCR_FILTER, 6)):
+            text = freedos_boot_reading(frame, raw, drive=drive)
+            if freedos_visible(text, drive=drive):
                 live = self.host.req("/api/v1/session")
                 return {"session": live.get("id", ""), "generation": (live.get("core_package") or {}).get("generation", 0)}
             return None

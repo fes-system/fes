@@ -13,14 +13,23 @@
 module fes_atari_st_core #(
     parameter [127:0] BUILD_ID = 128'd0
 ) (
-    input wire clk_sys, pixel_clk,
+    input wire clk_sys,
     // cold_reset restarts SDRAM initialization; reset_hold holds the machine.
-    input wire cold_reset, pixel_reset, reset_hold,
+    input wire cold_reset, reset_hold,
     input wire [31:0] gpo,
     output wire [31:0] gpi,
     output wire exec_reset,
     output wire machine_held,
-    output wire [27:0] machine_video,
+    output reg cap_line_we = 1'b0,
+    output reg [9:0] cap_line_y = 10'd0,
+    output reg [6:0] cap_line_beat = 7'd0,
+    output reg [127:0] cap_line_data = 128'd0,
+    output reg cap_frame_done = 1'b0,
+    output reg [9:0] cap_frame_width = 10'd416,
+    output reg [9:0] cap_frame_height = 10'd276,
+    output reg [6:0] cap_frame_beats = 7'd52,
+    output reg [1:0] cap_frame_meta = 2'd0,
+    output wire cap_video_hold,
     output wire signed [15:0] audio_sample,
     output wire display_request,
     output wire [6:0] display_opcode,
@@ -67,7 +76,7 @@ module fes_atari_st_core #(
         .ENABLE_KEYBOARD(1), .ENABLE_PORTS(1), .ENABLE_AUDIO(1), .ENABLE_MOUSE(1),
         .ENABLE_ATARI_ST_FLOPPY(1), .ENABLE_ATARI_ST_FLOPPY_WRITE(1),
         .ENABLE_ATARI_ST_FLOPPY_GEOMETRY(1), .ENABLE_MEDIA_BACKPRESSURE(1), .MEDIA_AW(20),
-        .ENABLE_SESSION_DISPLAY(1), .ENABLE_HPS_DDR_WINDOW(0),
+        .ENABLE_SESSION_DISPLAY(1), .ENABLE_HPS_DDR_WINDOW(1),
         .UNIT0_MIN(`FES_COMPUTER_ATARI_ST_FLOPPY_GEOMETRY_MIN_BYTES),
         .UNIT0_MAX(`FES_COMPUTER_ATARI_ST_FLOPPY_GEOMETRY_MAX_BYTES)
     ) gp_mailbox (
@@ -222,34 +231,112 @@ module fes_atari_st_core #(
     wire video_req, video_ready;
     wire [18:1] video_addr;
     wire [15:0] video_rdata;
-    wire [31:0] video_request;
     wire ram_write_committed;
     wire [18:1] ram_write_addr;
     wire [15:0] ram_write_data;
     wire [1:0] ram_write_lanes;
-    st_video_adapter video (
+
+    wire low_video_req, low_stream_we, low_stream_pal, low_frame_done;
+    wire [18:1] low_video_addr;
+    wire [8:0] low_stream_x, low_stream_y, low_stream_rgb;
+    wire mh_video_req, med_high_active, mh_line_we, mh_frame_done;
+    wire [18:1] mh_video_addr;
+    wire [9:0] mh_line_y, mh_frame_width, mh_frame_height;
+    wire [6:0] mh_line_beat, mh_frame_beats;
+    wire [127:0] mh_line_data;
+    wire [1:0] mh_frame_meta;
+
+    assign video_req = med_high_active ? mh_video_req : low_video_req;
+    assign video_addr = med_high_active ? mh_video_addr : low_video_addr;
+    assign cap_video_hold = video_hold;
+
+    /* verilator lint_off PINCONNECTEMPTY */
+    st_native_low_video low_video (
         .ram_write_committed(ram_write_committed), .ram_write_addr(ram_write_addr),
         .ram_write_data(ram_write_data), .ram_write_lanes(ram_write_lanes),
-        .clk_sys(clk_sys), .clk_pixel(pixel_clk), .reset_sys(video_cold_reset), .reset_pixel(pixel_reset),
+        .clk_sys(clk_sys), .reset_sys(video_cold_reset),
         .native_vblank(vblank), .native_display(native_display), .native_short_line(native_short_line),
         .native_blank(native_blank), .native_word_loss(native_word_loss), .native_line(native_line),
         .native_cycle(native_cycle), .native_pixel_ce(native_pixel_ce), .native_lookup_ce(exp_phi2),
-        .sync_mode(sync_mode),
-        .hold(video_hold), .screen_base(screen_base), .resolution(resolution), .palette(palette),
-        .video_req(video_req), .video_addr(video_addr), .video_ready(video_ready), .video_rdata(video_rdata),
-        .video_request(video_request), .debug_underruns(), .debug_frame()
+        .sync_mode(sync_mode), .hold(video_hold),
+        .screen_base(screen_base), .resolution(resolution), .palette(palette),
+        .memory_req(low_video_req), .memory_addr(low_video_addr),
+        .memory_ready(med_high_active ? 1'b0 : video_ready), .memory_data(video_rdata),
+        .stream_we(low_stream_we), .stream_x(low_stream_x), .stream_y(low_stream_y),
+        .stream_rgb(low_stream_rgb), .stream_pal(low_stream_pal), .stream_frame_done(low_frame_done),
+        .debug_frames(), .debug_skipped(), .debug_underruns()
     );
-    // The DE10 shell's registered request, direct part and registered
-    // response, without its vacant socket.
-    reg [31:0] video_request_q = 32'd0;
-    reg [27:0] video_response_q = 28'd0;
-    wire [27:0] video_result;
-    fes_video_part_direct part (.video_request(video_request_q), .video_response(video_result));
-    always @(posedge pixel_clk) begin
-        video_request_q <= video_request;
-        video_response_q <= video_result;
+    /* verilator lint_on PINCONNECTEMPTY */
+
+    fes_st_med_high_capture med_high_video (
+        .clk(clk_sys), .reset(video_cold_reset), .hold(video_hold),
+        .native_vblank(vblank), .resolution(resolution),
+        .screen_base(screen_base), .palette(palette),
+        .memory_req(mh_video_req), .memory_addr(mh_video_addr),
+        .memory_ready(med_high_active ? video_ready : 1'b0), .memory_data(video_rdata),
+        .active(med_high_active), .line_we(mh_line_we), .line_y(mh_line_y),
+        .line_beat(mh_line_beat), .line_data(mh_line_data), .frame_done(mh_frame_done),
+        .frame_width(mh_frame_width), .frame_height(mh_frame_height),
+        .frame_beats(mh_frame_beats), .frame_meta(mh_frame_meta)
+    );
+
+    function automatic [15:0] st_rgb9_to_565(input [8:0] c);
+        begin
+            st_rgb9_to_565 = {c[8:6], c[8:7], c[5:3], c[5:3], c[2:0], c[2:1]};
+        end
+    endfunction
+
+    reg [15:0]  low_pix [0:6];
+    reg         low_line_we = 1'b0;
+    reg [9:0]   low_line_y = 10'd0;
+    reg [6:0]   low_line_beat = 7'd0;
+    reg [127:0] low_line_data = 128'd0;
+    reg         low_frame_done_q = 1'b0;
+    reg         low_pal_latched = 1'b1;
+
+    always @(posedge clk_sys) begin
+        low_line_we <= 1'b0;
+        low_frame_done_q <= low_frame_done;
+        if (video_cold_reset || video_hold) begin
+            low_pal_latched <= 1'b1;
+        end else if (low_stream_we) begin
+            if (low_stream_y == 9'd0 && low_stream_x == 9'd0)
+                low_pal_latched <= low_stream_pal;
+            if (low_stream_x[2:0] == 3'd7) begin
+                low_line_we <= 1'b1;
+                low_line_y <= {1'b0, low_stream_y};
+                low_line_beat <= {1'b0, low_stream_x[8:3]};
+                low_line_data <= {
+                    st_rgb9_to_565(low_stream_rgb),
+                    low_pix[6], low_pix[5], low_pix[4],
+                    low_pix[3], low_pix[2], low_pix[1], low_pix[0]
+                };
+            end else begin
+                low_pix[low_stream_x[2:0]] <= st_rgb9_to_565(low_stream_rgb);
+            end
+        end
+
+        cap_frame_done <= mh_frame_done || low_frame_done_q;
+        if (med_high_active || mh_frame_done) begin
+            cap_line_we <= mh_line_we;
+            cap_line_y <= mh_line_y;
+            cap_line_beat <= mh_line_beat;
+            cap_line_data <= mh_line_data;
+            cap_frame_width <= mh_frame_width;
+            cap_frame_height <= mh_frame_height;
+            cap_frame_beats <= mh_frame_beats;
+            cap_frame_meta <= mh_frame_meta;
+        end else begin
+            cap_line_we <= low_line_we;
+            cap_line_y <= low_line_y;
+            cap_line_beat <= low_line_beat;
+            cap_line_data <= low_line_data;
+            cap_frame_width <= 10'd416;
+            cap_frame_height <= low_pal_latched ? 10'd276 : 10'd255;
+            cap_frame_beats <= 7'd52;
+            cap_frame_meta <= 2'd0;
+        end
     end
-    assign machine_video = video_response_q;
 
     wire media_write_req, media_memory_ready;
     wire [19:1] media_memory_addr;

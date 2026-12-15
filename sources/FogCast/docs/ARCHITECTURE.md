@@ -140,8 +140,13 @@ caller's device. Native entry points continue to use their existing backends.
 Local catalog/database startup is kept in the native platform implementation,
 outside the portable App. Pure edition-key normalization lives in `protocol`
 so the room destination model does not import the database implementation.
-Embedded builds reject unsupported native package-inventory and Unix-socket
-operations explicitly; they do not substitute weaker artifact checks.
+When embedded builds call `App.EnableNativeLocalCores()`, Tenfoot reads
+installed local-core inventory from the injected backend's
+`GET /api/v1/kit/local-cores` route instead of connecting Linux's local Unix
+input socket, and skips host-initiated `POST /api/v1/session/display`
+transitions because the embedded backend owns FPGA display handoff directly;
+other unsupported Unix-socket and host-managed operations remain explicitly
+rejected, without substituting weaker artifact checks.
 
 The injected loop delegates physical ownership to its platform backend. An
 embedded presenter must keep its software framebuffer separate from live DMA
@@ -2049,15 +2054,10 @@ The implicit room stays out of `tenfoot.json`. An already selected room stays
 selected. Library home is unchanged.
 
 On Linux, `menu-display` with a rooms Home starts preparing the embedded
-font metrics and icon index alongside launcher initialization. Before the
-first script runs, `rooms.New` waits for that work or does it once itself.
-The families module requests embedded icons for the families it lists.
-Each decode starts once alongside the remaining Lua setup.
-`rooms.Instance.Load` waits for those icons before the first frame.
-This keeps font parsing, family PNG decoding and
-their storage reads outside the draw deadline. The four 320×200 RGBA icons
-share up to 1,024,000 bytes of pixels across rooms. Only requested handles
-reach the renderer. Catalog icons and pack artwork still load asynchronously.
+font metrics alongside launcher initialization. Before the first script
+runs, `rooms.New` waits for that work or does it once itself, so font
+parsing stays outside the draw deadline. Catalog icons and pack artwork load
+asynchronously; a room draws a family's mark until its icon is ready.
 
 Rooms reuse immutable compiled Lua code for embedded standard library
 modules. Each VM creates its own functions and module tables. Pack files
@@ -2543,8 +2543,12 @@ and reopens on it.
 The kit's name follows one path: Settings › About › Kit name (on-screen
 keyboard) writes `tenfoot.json` `kit_name`; tenfoot loads it with the other
 preferences, publishes it (or, when unset, `Kit ` and the last four hex digits
-of the `eth0` MAC) to an atomic value, and every room reads it through
-`rooms.Options.KitName` as `room.kit_name()`. `stdlib/families.lua`'s header
+of the Ethernet MAC) to an atomic value, and every room reads it through
+`rooms.Options.KitName` as `room.kit_name()`. On Linux kits `tenfoot` reads the
+wire status and MAC from Linux network state; bare-metal TamaGo
+(`platform/embedded/tamago/cmd/fpgaload`) supplies them through Tenfoot's
+runtime-injected `SetKitDisplay`, `SetKitWiredStatus`, and `SetKitDefaultName`
+hooks backed by the active TamaGo network interface. `stdlib/families.lua`'s header
 draws it after the screen name, so Home and the setup screens show it.
 Factory reset deletes `tenfoot.json` and then writes `kit_name` back, because
 the name identifies the board rather than its setup. Off a kit's own display
@@ -3532,27 +3536,39 @@ listeners.
 
 ### Kit games page
 
-A kit host (`fogcast-kit host`, which adds `-content-listen :8080`) serves a
-small web page on the LAN for adding, replacing and deleting games on the
-card from a browser (`internal/hostapi/content_page.go`, page embedded from
-`content_page.html`). `-content-listen` is refused outside kit mode; if the
-port cannot be bound the host runs on without the page. The page is for a
-game console on a home network, so its protection is proportionate: a
-six-digit PIN from `crypto/rand`, held in memory, opens a 12-hour HttpOnly
-`SameSite=Strict` session cookie, and every API call must also carry the
-`X-FES-Content: 1` header, which a cross-site form or link cannot send. Wrong
-PINs are answered after a one-second delay, one at a time, and ten wrong PINs
-replace the PIN. There is no TLS and no account. The kit's screen reads the
-PIN and port from `GET /api/v1/content-page`, which only the loopback API
-serves; the paired-launcher and source listeners do not.
+A Linux kit host (`fogcast-kit host`, which adds `-content-listen :8080`) and
+the bare-metal DE25 TamaGo runtime (`platform/embedded/tamago/contentpage`,
+wired in `cmd/fpgaload/tenfoot.go`) serve the same web page on the LAN for
+adding, replacing and deleting games on the card from a browser
+(`sources/FogCast/contentpage` holds the shared HTML page `content_page.html`
+and constants used by both `internal/hostapi/content_page.go` and TamaGo).
+On Linux, `-content-listen` is refused outside kit mode; if the port cannot be
+bound the host runs on without the page. The page is for a game console on a
+home network, so its protection is proportionate: a six-digit PIN from
+`crypto/rand`, held in memory, opens a 12-hour HttpOnly `SameSite=Strict`
+session cookie, and every API call must also carry the `X-FES-Content: 1`
+header, which a cross-site form or link cannot send. Wrong PINs are answered
+after a one-second delay, one at a time, and ten wrong PINs replace the PIN.
+There is no TLS and no account. On Linux, the kit's screen reads the PIN and
+port from loopback `GET /api/v1/content-page`; on bare-metal TamaGo, in-process
+Tenfoot reads `ProgramBackend`'s `GET /api/v1/content-page` and external tools
+with the bearer token can query the target agent's authenticated
+`GET /v1/content-page` on `:8182`. Paired-launcher and source listeners do not
+expose the PIN.
 
-The page's API: `GET /api/state` (storage as in Library storage, the systems
+On Linux, the page's API exposes `GET /api/state` (storage as in Library storage, the systems
 a file can be added for with their file types and folder, and the scanned
 games in library folders with their file sizes), `PUT /api/upload`
 (`system` and `name`, optional `replace=1`; or `game` and `name` to replace
 that game's file in place, same extension, so its id, favourite and play
 history stay), `DELETE /api/games/{id}` (the scanned-game removal above) and
-`POST /api/cleanup` (unused-media cleanup). An upload needs a
+`POST /api/cleanup` (unused-media cleanup). On bare-metal TamaGo with a
+writable `FESDATA3` ext4 volume, the same API routes stream uploads in 256 KiB
+chunks through the SD storage lease into `fesdata3/games/<system>/` (and
+`fesdata3/disk-images/`), refuse replacing or deleting media held by the active
+core session (`409 BUSY`), report abandoned `.fes-upload-*.part` files via
+`storage.unused_objects` / `unused_bytes`, and remove them through
+`POST /api/cleanup`. An upload needs a
 `Content-Length` that leaves 64 MiB free on the card, a plain file name with
 one of the system's extensions (or ZIP, or a disc track type for cue/gdi
 systems), and goes to the system's first library folder, made if it is
@@ -3949,10 +3965,11 @@ as `room.core_presentations()`, and `stdlib/systems.lua` groups the rows by
 `family_id`. A core whose entry has no `presentation` (or a kit with no
 catalog store) gets no family row; Home still lists it from `kit.cores`, and
 `systems.row`/`systems.family` give rooms a bare row named by
-`room.core_name`. A family's icon is its catalog icon (see above);
-`stdlib/families.lua` still holds embedded icons, marks and grounds keyed by
-family id until the official catalog publishes icons, and a family with
-neither draws its mark.
+`room.core_name`. A family's icon is its catalog icon (see above), from the
+official catalog's `config/catalog-v2/icons`; `stdlib/families.lua` holds
+only marks and grounds keyed by family id, and a family without a stored
+icon (a kit with no catalog store, or before the download) draws its mark.
+The system view repaints its machine panel when that icon arrives.
 
 A family tile summarizes its models and readiness. Its Open action enters the
 system view (`example.core`); a catalog `presentation.room` is not read. It opens with a machine entry's
@@ -5692,8 +5709,8 @@ with no core records, or
 nothing installed from a catalog) the section lists no families and says no
 systems need firmware files.
 
-`internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `publish`,
-`verify`) provide standalone host tooling (with exclusive no-replace `keygen`
+`internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `os-image`,
+`publish`, `verify`) provide standalone host tooling (with exclusive no-replace `keygen`
 file creation unless `--force` is set) to inspect and validate `.fcore`
 archives (accepting `.fcore` manifests that omit `core.system` when the
 publisher spec declares `system`) plus companion `video_parts`
@@ -5702,7 +5719,11 @@ publisher spec declares `system`) plus companion `video_parts`
 packs (`rooms.Export`/`rooms.InstallExpected`), decode themes (`theme.Decode`,
 preserving `.toml`/`.json` extensions), snapshot and validate/inspect room
 archives (`rooms.InstallExpected`), streamed `fes-kit-bundle` archives
-(`software.InspectBundle`), and OS images in a single pass before signing, maintain a shared append-only `blobs/sha256/<ab>/<hash>`
+(`software.InspectBundle`), and OS images in a single pass before signing,
+where `os-image` writes an `fes.os-image` descriptor (`corecatalog.OSImageDescriptor`,
+ADR 0012) from a Linux release directory or a TamaGo dual-boot FIT and
+`publish` stages its payload blob, fills the payload URL and lists the
+descriptor blob in `os_images`, maintain a shared append-only `blobs/sha256/<ab>/<hash>`
 pool across generations, and serialize atomic generation-directory symlink
 swaps so readers always see matching canonical `index.json`, Ed25519
 `index.json.sig` (`corecatalog.SignIndexV2`/`VerifyIndexV2`), and

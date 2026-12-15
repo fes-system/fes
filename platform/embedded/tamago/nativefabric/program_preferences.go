@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"strings"
 	"sync"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
@@ -55,6 +56,49 @@ func (p *ProgramPreferences) ReadPreferences() ([]byte, error) {
 		return []byte(`{"home":"library","attract_enabled":false}`), nil
 	}
 	return bytes.Clone(p.data), nil
+}
+
+// ResolveNativeHome returns whether Tenfoot's modern Rooms home should be
+// enabled on bare-metal TamaGo and which home room ID to open. Unconfigured
+// cards (absent preferences or the uncustomized SD-image bootstrap sentinel
+// containing only {"home":"library","attract_enabled":false} without Tenfoot's
+// layout/safe-area keys) default to example.home; explicit user-saved prefs
+// with "home":"library" or "home":"rooms" are honored.
+func (p *ProgramPreferences) ResolveNativeHome() (bool, string) {
+	const defaultHomeRoom = "example.home"
+	if p == nil {
+		return true, defaultHomeRoom
+	}
+	p.mu.Lock()
+	raw := bytes.Clone(p.data)
+	p.mu.Unlock()
+	if len(raw) == 0 {
+		return true, defaultHomeRoom
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(bytes.TrimRight(raw, "\x00"), &fields); err != nil || len(fields) == 0 {
+		return true, defaultHomeRoom
+	}
+	homeStr, _ := fields["home"].(string)
+	homeNorm := strings.ToLower(strings.TrimSpace(homeStr))
+	switch homeNorm {
+	case "", "rooms", "room":
+		roomStr, _ := fields["home_room"].(string)
+		room := strings.TrimSpace(roomStr)
+		if room == "" {
+			room = defaultHomeRoom
+		}
+		return true, room
+	case "library", "grid":
+		for k := range fields {
+			if k != "home" && k != "attract_enabled" {
+				return false, ""
+			}
+		}
+		return true, defaultHomeRoom
+	default:
+		return false, ""
+	}
 }
 
 func (p *ProgramPreferences) WritePreferences(data []byte) error {

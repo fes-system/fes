@@ -148,6 +148,12 @@ func framebufferLoop(ctx context.Context, opts Options, app *App, dev gfx.Device
 	var presentLog *menuPresentLog
 	if display, ok := dev.(*gfx.MenuDisplay); ok {
 		presentLog = newMenuPresentLog(label, os.Stderr)
+		// stderr is the supervisor log. /dev/console is the serial console
+		// when the supervisor itself was detached onto /dev/null.
+		if console, err := os.OpenFile("/dev/console", os.O_WRONLY|syscall.O_NOCTTY, 0); err == nil {
+			presentLog.console = console
+			defer console.Close()
+		}
 		display.SetPresentAckSink(presentLog.ack)
 		defer display.SetPresentAckSink(nil)
 	}

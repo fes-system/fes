@@ -181,6 +181,23 @@ func verifyLocalBlobs(ctx context.Context, root *os.Root, idx corecatalog.IndexV
 		if err := checkOne(img.URL, img.SHA256, img.Size); err != nil {
 			return 0, fmt.Errorf("os_image %s: %w", img.ID, err)
 		}
+		if strings.HasPrefix(img.URL, "https://") {
+			continue
+		}
+		raw, err := readRootRegularBounded(root, img.URL, corecatalog.MaxOSImageDescriptor)
+		if err != nil {
+			return 0, fmt.Errorf("os_image %s descriptor: %w", img.ID, err)
+		}
+		desc, err := corecatalog.DecodeOSImageDescriptor(raw)
+		if err == nil {
+			err = desc.MatchesEntry(img)
+		}
+		if err != nil {
+			return 0, fmt.Errorf("os_image %s: %w", img.ID, err)
+		}
+		if err := checkOne(desc.Payload.URL, desc.Payload.SHA256, desc.Payload.Size); err != nil {
+			return 0, fmt.Errorf("os_image %s payload: %w", img.ID, err)
+		}
 	}
 	return len(checked), nil
 }

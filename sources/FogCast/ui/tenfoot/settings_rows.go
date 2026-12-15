@@ -302,7 +302,7 @@ func (a *App) settingsAboutRowsLocked() []SettingsRow {
 		value := a.kitName
 		if value == "" {
 			value = "Not named"
-			if fallback := kitDefaultName(); fallback != "" {
+			if fallback := a.kitDefaultNameLocked(); fallback != "" {
 				value = fallback + " (default)"
 			}
 		}

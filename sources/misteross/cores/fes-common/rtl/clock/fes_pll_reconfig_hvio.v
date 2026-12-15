@@ -9,12 +9,25 @@
 //   - Fractional K (0x07) matched against parameterized Cyclone V K-profile LUTs
 //     to select pre-solved Agilex 5 (N, M, C0..C6) and optional C-divider modulation.
 //   - Glitch-free C-only updates skip reset (0x80) and recalibration (0x48/0x58/0x88);
-//     N or M changes run the full Agilex 5 HVIO recalibration and relock sequence.
+//     N or M changes follow the order in Altera's Agilex 5 Clocking and PLL User
+//     Guide (813671, 6.2.2): clear the calibration statuses (0x58[21,7]), write the
+//     counters, pulse the PLL reset (0x80[2]), permit recalibration (0x48[14]),
+//     request it (0x88[11]), wait for lock, then withdraw the permit (0x48[14]=0)
+//     so the next reconfiguration can recalibrate again.
+//   - For a while after the first lock the HVIO core_avl interface ignores
+//     writes and reads all ones (seen on DE25). The init repeats its enable
+//     write and N read until N reads back a real word, and any other read of
+//     all ones is retried, so a retune never rebuilds a word from all ones.
 module fes_pll_reconfig_hvio #(
     parameter                  PRODUCTION_WORD_ADDR = 1'b1,
     parameter integer          IDLE_CYCLES          = 5,
     parameter integer          RST_PULSE_CYCLES     = 8,
     parameter integer          LOCK_TIMEOUT_CYCLES  = 200000,
+    // After the first lock the DE25's HVIO core_avl interface ignores writes
+    // and reads all ones for a while. A read of all ones (no N, M, C or control
+    // word is all ones) is retried after this many cycles; at init the enable
+    // write is repeated first.
+    parameter integer          READY_RETRY_CYCLES   = 50000,
     parameter integer          NUM_OUTPUTS          = 7,
     parameter integer          NUM_PROFILES         = 0,
     parameter integer          P_SLOTS              = (NUM_PROFILES > 0) ? NUM_PROFILES : 1,
@@ -93,6 +106,24 @@ module fes_pll_reconfig_hvio #(
         end
     endfunction
 
+    function [8:0] cv_div;
+        input [17:0] cv; // {odd, bypass, high[7:0], low[7:0]}
+        begin
+            cv_div = cv[16] ? 9'd1 : ({1'b0, cv[15:8]} + {1'b0, cv[7:0]});
+        end
+    endfunction
+    function [8:0] hvio_n_div;
+        input [31:0] word; // high[7:0], bypass[8], low[16:9]
+        begin
+            hvio_n_div = word[8] ? 9'd1 : ({1'b0, word[7:0]} + {1'b0, word[16:9]});
+        end
+    endfunction
+    function [8:0] hvio_m_div;
+        input [31:0] word; // total[28:20], bypass[31]
+        begin
+            hvio_m_div = word[31] ? 9'd1 : word[28:20];
+        end
+    endfunction
     function [31:0] pack_hvio_c;
         input [31:0] cur_word;
         input [17:0] cv_c; // {odd, bypass, high[7:0], low[7:0]}
@@ -113,10 +144,13 @@ module fes_pll_reconfig_hvio #(
     wire locked_s = lock_sync[1];
 
     // Low-level 5-cycle HVIO Avalon-MM engine with mandatory inter-transaction idle gap.
-    localparam [2:0] BUS_IDLE = 3'd0,
-                     BUS_WR   = 3'd1,
-                     BUS_RD   = 3'd2,
-                     BUS_GAP  = 3'd3;
+    localparam [2:0] BUS_IDLE  = 3'd0,
+                     BUS_WR    = 3'd1,
+                     BUS_RD    = 3'd2,
+                     BUS_GAP   = 3'd3,
+                     BUS_RETRY = 3'd4;
+    reg [23:0] retry_cnt = 24'd0;
+    wire       rd_all_ones = ({core_avl_readdata, bus_rx_word[23:0]} == 32'hFFFF_FFFF);
 
     reg [2:0]  bus_state   = BUS_IDLE;
     reg [2:0]  bus_cyc     = 3'd0;
@@ -147,7 +181,11 @@ module fes_pll_reconfig_hvio #(
                      FSM_CAL_REQ_RD     = 5'd18,
                      FSM_CAL_REQ_WR     = 5'd19,
                      FSM_WAIT_RELOCK    = 5'd20,
-                     FSM_WR_ACK         = 5'd21;
+                     FSM_WR_ACK         = 5'd21,
+                     FSM_APPLY_PRE      = 5'd22,
+                     FSM_RECAL_DIS_RD   = 5'd23,
+                     FSM_RECAL_DIS_WR   = 5'd24,
+                     FSM_INIT_RETRY     = 5'd25;
 
     reg [4:0]  fsm_state = FSM_WAIT_INIT_LOCK;
     reg [2:0]  c_idx     = 3'd0;
@@ -232,10 +270,14 @@ module fes_pll_reconfig_hvio #(
         end
     end
 
-    wire [31:0] eff_n_word    = pack_hvio_n(shadow_n, dirty_n ? pend_n : lut_n);
-    wire [31:0] eff_m_word    = pack_hvio_m(shadow_m, dirty_m ? pend_m : lut_m);
-    wire        n_will_change = dirty_k ? (eff_n_word != shadow_n) : (dirty_n && (pack_hvio_n(shadow_n, pend_n) != shadow_n));
-    wire        m_will_change = dirty_k ? (eff_m_word != shadow_m) : (dirty_m && (pack_hvio_m(shadow_m, pend_m) != shadow_m));
+    // N and M change only when the divide value changes. The PLL's own words
+    // can encode the same value differently from ours (a bypassed N=1, or a
+    // different high/low split), and rewriting them costs a reset and a
+    // recalibration, so the raw words are not compared.
+    wire [8:0]  n_want        = cv_div(dirty_k && !dirty_n ? lut_n : pend_n);
+    wire [8:0]  m_want        = cv_div(dirty_k && !dirty_m ? lut_m : pend_m);
+    wire        n_will_change = (dirty_k || dirty_n) && (n_want != hvio_n_div(shadow_n));
+    wire        m_will_change = (dirty_k || dirty_m) && (m_want != hvio_m_div(shadow_m));
     wire [31:0] next_n_word   = pack_hvio_n(shadow_n, pend_n);
     wire [31:0] next_m_word   = pack_hvio_m(shadow_m, pend_m);
     wire [31:0] next_c_word   = pack_hvio_c(shadow_c[c_idx], pend_c[c_idx]);
@@ -352,10 +394,25 @@ module fes_pll_reconfig_hvio #(
                     endcase
                     if (bus_cyc < 3'd4) begin
                         bus_cyc <= bus_cyc + 3'd1;
+                    end else if (rd_all_ones && (fsm_state != FSM_INIT_N_RD)) begin
+                        core_avl_read <= 1'b0;
+                        retry_cnt     <= 24'd0;
+                        bus_state     <= BUS_RETRY;
                     end else begin
                         core_avl_read <= 1'b0;
                         bus_gap_cnt   <= 8'd0;
                         bus_state     <= BUS_GAP;
+                    end
+                end
+
+                BUS_RETRY: begin
+                    if ({8'd0, retry_cnt} >= READY_RETRY_CYCLES - 1) begin
+                        core_avl_read <= 1'b1;
+                        bus_rx_word   <= 32'd0;
+                        bus_cyc       <= 3'd0;
+                        bus_state     <= BUS_RD;
+                    end else begin
+                        retry_cnt <= retry_cnt + 24'd1;
                     end
                 end
 
@@ -399,7 +456,10 @@ module fes_pll_reconfig_hvio #(
                 end
 
                 FSM_INIT_N_RD: begin
-                    if (bus_done) begin
+                    if (bus_done && (bus_rx_word == 32'hFFFF_FFFF)) begin
+                        wait_cnt  <= 32'd0;
+                        fsm_state <= FSM_INIT_RETRY;
+                    end else if (bus_done) begin
                         shadow_n         <= bus_rx_word;
                         core_avl_address <= hvio_addr(BYTE_M_CNT);
                         core_avl_read    <= 1'b1;
@@ -470,8 +530,8 @@ module fes_pll_reconfig_hvio #(
                             if (!dirty_m) begin
                                 pend_m <= lut_m;
                             end
-                            dirty_n <= (eff_n_word != shadow_n);
-                            dirty_m <= (eff_m_word != shadow_m);
+                            dirty_n <= n_will_change;
+                            dirty_m <= m_will_change;
                             for (i = 0; i < 7; i = i + 1) begin
                                 if (!dirty_c[i] && lut_cmask[i]) begin
                                     pend_c[i]  <= lut_c[i];
@@ -487,8 +547,20 @@ module fes_pll_reconfig_hvio #(
                         dirty_k        <= 1'b0;
                         c_idx          <= 3'd0;
                         reconfig_count <= reconfig_count + 16'd1;
-                        fsm_state      <= FSM_APPLY_N_WR;
+                        fsm_state      <= FSM_APPLY_PRE;
                     end
+                end
+
+                FSM_INIT_RETRY: begin
+                    if (wait_cnt >= READY_RETRY_CYCLES) begin
+                        fsm_state <= FSM_WAIT_INIT_LOCK;
+                    end else begin
+                        wait_cnt <= wait_cnt + 32'd1;
+                    end
+                end
+
+                FSM_APPLY_PRE: begin
+                    fsm_state <= need_recal ? FSM_CAL_CLR_RD : FSM_APPLY_N_WR;
                 end
 
                 FSM_APPLY_N_WR: begin
@@ -538,7 +610,7 @@ module fes_pll_reconfig_hvio #(
                         if (c_idx < 3'd6) begin
                             c_idx <= c_idx + 3'd1;
                         end else begin
-                            fsm_state <= need_recal ? FSM_RECAL_EN_RD : (polling_mode ? FSM_READY : FSM_WR_ACK);
+                            fsm_state <= need_recal ? FSM_RST_RD : (polling_mode ? FSM_READY : FSM_WR_ACK);
                         end
                     end else if (bus_state == BUS_IDLE) begin
                         if (dirty_c[c_idx]) begin
@@ -554,7 +626,7 @@ module fes_pll_reconfig_hvio #(
                         end else if (c_idx < 3'd6) begin
                             c_idx <= c_idx + 3'd1;
                         end else begin
-                            fsm_state <= need_recal ? FSM_RECAL_EN_RD : (polling_mode ? FSM_READY : FSM_WR_ACK);
+                            fsm_state <= need_recal ? FSM_RST_RD : (polling_mode ? FSM_READY : FSM_WR_ACK);
                         end
                     end
                 end
@@ -583,7 +655,7 @@ module fes_pll_reconfig_hvio #(
                         bus_cyc            <= 3'd0;
                         bus_state          <= BUS_WR;
                     end else if (bus_done) begin
-                        fsm_state <= FSM_CAL_CLR_RD;
+                        fsm_state <= FSM_CAL_REQ_RD;
                     end
                 end
 
@@ -611,7 +683,7 @@ module fes_pll_reconfig_hvio #(
                         bus_cyc            <= 3'd0;
                         bus_state          <= BUS_WR;
                     end else if (bus_done) begin
-                        fsm_state <= FSM_RST_RD;
+                        fsm_state <= FSM_APPLY_N_WR;
                     end
                 end
 
@@ -662,7 +734,7 @@ module fes_pll_reconfig_hvio #(
                         bus_cyc            <= 3'd0;
                         bus_state          <= BUS_WR;
                     end else if (bus_done) begin
-                        fsm_state <= FSM_CAL_REQ_RD;
+                        fsm_state <= FSM_RECAL_EN_RD;
                     end
                 end
 
@@ -703,13 +775,41 @@ module fes_pll_reconfig_hvio #(
                     if ((wait_cnt >= 32'd4) && locked_s && (saw_unlock || (wait_cnt >= 32'd16))) begin
                         lock_timeout <= 1'b0;
                         need_recal   <= 1'b0;
-                        fsm_state    <= polling_mode ? FSM_READY : FSM_WR_ACK;
+                        fsm_state    <= FSM_RECAL_DIS_RD;
                     end else if (wait_cnt >= LOCK_TIMEOUT_CYCLES) begin
                         lock_timeout <= 1'b1;
                         need_recal   <= 1'b0;
-                        fsm_state    <= polling_mode ? FSM_READY : FSM_WR_ACK;
+                        fsm_state    <= FSM_RECAL_DIS_RD;
                     end else begin
                         wait_cnt <= wait_cnt + 32'd1;
+                    end
+                end
+
+                FSM_RECAL_DIS_RD: begin
+                    if ((bus_state == BUS_IDLE) && !bus_done) begin
+                        core_avl_address <= hvio_addr(BYTE_RECAL_EN);
+                        core_avl_read    <= 1'b1;
+                        core_avl_write   <= 1'b0;
+                        bus_rx_word      <= 32'd0;
+                        bus_cyc          <= 3'd0;
+                        bus_state        <= BUS_RD;
+                    end else if (bus_done) begin
+                        rmw_word  <= bus_rx_word & ~(32'h0000_4000); // bit[14] = 0
+                        fsm_state <= FSM_RECAL_DIS_WR;
+                    end
+                end
+
+                FSM_RECAL_DIS_WR: begin
+                    if ((bus_state == BUS_IDLE) && !bus_done) begin
+                        core_avl_address   <= hvio_addr(BYTE_RECAL_EN);
+                        core_avl_write     <= 1'b1;
+                        core_avl_read      <= 1'b0;
+                        core_avl_writedata <= rmw_word[7:0];
+                        bus_tx_word        <= rmw_word;
+                        bus_cyc            <= 3'd0;
+                        bus_state          <= BUS_WR;
+                    end else if (bus_done) begin
+                        fsm_state <= polling_mode ? FSM_READY : FSM_WR_ACK;
                     end
                 end
 

@@ -9,16 +9,18 @@ import (
 )
 
 type BootStatus struct {
-	BootDir         string `json:"boot_dir"`
-	Default         string `json:"default"`
-	Next            string `json:"next"`
-	ConfigSource    string `json:"config_source"`
-	ConfigError     string `json:"config_error,omitempty"`
-	SelectorPresent bool   `json:"selector_present"`
-	LinuxAvailable  bool   `json:"linux_available"`
-	LinuxError      string `json:"linux_error,omitempty"`
-	TamagoAvailable bool   `json:"tamago_available"`
-	TamagoError     string `json:"tamago_error,omitempty"`
+	BootDir         string       `json:"boot_dir"`
+	Default         string       `json:"default"`
+	Next            string       `json:"next"`
+	ConfigSource    string       `json:"config_source"`
+	ConfigError     string       `json:"config_error,omitempty"`
+	SelectorPresent bool         `json:"selector_present"`
+	LinuxAvailable  bool         `json:"linux_available"`
+	LinuxError      string       `json:"linux_error,omitempty"`
+	TamagoAvailable bool         `json:"tamago_available"`
+	TamagoError     string       `json:"tamago_error,omitempty"`
+	BackupAvailable bool         `json:"backup_available,omitempty"`
+	Trial           *TrialStatus `json:"trial,omitempty"`
 }
 
 type SelectResult struct {
@@ -77,7 +79,82 @@ func Status(bootDir string) (BootStatus, error) {
 	} else {
 		st.TamagoAvailable = true
 	}
+	if bakRaw, err := readBoundedRegularFile(filepath.Join(bootDir, "FES", "UPLOAD.BAK")); err == nil {
+		if _, err := ValidateTamagoFIT(bakRaw); err == nil {
+			st.BackupAvailable = true
+		}
+	}
+	if trialCfg, trialPresent, trialErr := ReadTrialFile(bootDir); trialPresent {
+		ts := &TrialStatus{}
+		if trialErr != nil {
+			ts.Error = trialErr.Error()
+		} else {
+			ts.State = trialCfg.State
+			ts.Attempts = trialCfg.Attempts
+			ts.SHA256 = trialCfg.SHA256
+		}
+		st.Trial = ts
+	}
 	return st, nil
+}
+
+// Rollback restores a validated FES/UPLOAD.BAK onto FES/UPLOAD.BIN atomically
+// and clears FES/TRIAL.CFG beneath bootDir.
+func Rollback(bootDir string) (BootStatus, error) {
+	info, err := os.Stat(bootDir)
+	if err != nil {
+		return BootStatus{}, err
+	}
+	if !info.IsDir() {
+		return BootStatus{}, fmt.Errorf("dualboot: %q is not a directory", bootDir)
+	}
+	bakPath := filepath.Join(bootDir, "FES", "UPLOAD.BAK")
+	bakRaw, err := readBoundedRegularFile(bakPath)
+	if err != nil {
+		return BootStatus{}, fmt.Errorf("%w: backup unavailable: %v", ErrPayloadUnavailable, err)
+	}
+	if _, err := ValidateTamagoFIT(bakRaw); err != nil {
+		return BootStatus{}, fmt.Errorf("%w: backup FIT invalid: %v", ErrPayloadUnavailable, err)
+	}
+	fesDir := filepath.Join(bootDir, "FES")
+	tmp, err := os.CreateTemp(fesDir, ".UPLOAD.BIN.tmp-*")
+	if err != nil {
+		return BootStatus{}, err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(bakRaw); err != nil {
+		_ = tmp.Close()
+		return BootStatus{}, err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return BootStatus{}, err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return BootStatus{}, err
+	}
+	if err := tmp.Close(); err != nil {
+		return BootStatus{}, err
+	}
+	if err := os.Rename(tmpName, filepath.Join(fesDir, "UPLOAD.BIN")); err != nil {
+		return BootStatus{}, err
+	}
+	cleanup = false
+	if _, err := RemoveTrialFile(bootDir); err != nil {
+		return BootStatus{}, err
+	}
+	if dir, err := os.Open(fesDir); err == nil {
+		_ = dir.Sync()
+		_ = dir.Close()
+	}
+	return Status(bootDir)
 }
 
 // Select validates the requested OS payload on disk and atomically updates

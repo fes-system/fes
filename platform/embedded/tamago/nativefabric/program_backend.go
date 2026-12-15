@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
@@ -44,13 +45,15 @@ type programPlay struct {
 // normal package-admission profile. The service still preflights every load.
 // No filesystem access is needed to read the cached catalog while SD is held.
 type ProgramBackend struct {
-	operation     sync.Mutex
-	viewMu        sync.RWMutex
-	wire          map[string]any
-	service       *ProgramService
-	entries       []ProgramEntry
-	session       ProgramSession
-	play          programPlay
+	operation       sync.Mutex
+	viewMu          sync.RWMutex
+	wire            map[string]any
+	service         *ProgramService
+	entries         []ProgramEntry
+	recents         []string
+	librarySettings hostclient.LibrarySettings
+	session         ProgramSession
+	play            programPlay
 	romLink       *hostclient.SessionROMLink
 	keyboard      *programKeyboard
 	inputAttached bool
@@ -62,6 +65,7 @@ type ProgramBackend struct {
 	stagedError   error
 	c64Disks      *ProgramC64DiskSet
 	storage       ProgramStorageHandler
+	contentPage   ProgramContentPageProvider
 	pendingMu     sync.Mutex
 	pendingLaunch *pendingMenuLaunch
 }
@@ -88,7 +92,10 @@ func NewProgramBackend(service *ProgramService, entries []ProgramEntry) (*Progra
 	if service == nil || service.state == nil || len(entries) > MaxProgramEntries {
 		return nil, errors.New("native program backend: ready service and bounded catalog required")
 	}
-	b := &ProgramBackend{service: service}
+	b := &ProgramBackend{
+		service:         service,
+		librarySettings: defaultProgramLibrarySettings(),
+	}
 	seen := map[string]bool{}
 	for _, entry := range entries {
 		if !validProgramEntry(entry) || seen[entry.ID] {
@@ -204,17 +211,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		case "/api/v1/session":
 			return programResponse(r, 200, b.cached())
 		case "/api/v1/games":
-			b.viewMu.RLock()
-			games := make([]hostclient.Game, 0, len(b.entries))
-			for _, e := range b.entries {
-				sys := e.System
-				if sys == "" {
-					sys = "native"
-				}
-				games = append(games, hostclient.Game{ID: e.ID, Title: e.Title, System: sys, Execution: "fpga_native", State: "available", RootOnline: true, Launchable: true})
-			}
-			b.viewMu.RUnlock()
-			return programResponse(r, 200, map[string]any{"games": games})
+			return b.handleGamesList(r)
+		case "/api/v1/games/window":
+			return b.handleGamesWindow(r)
 		case "/api/v1/platforms":
 			b.viewMu.RLock()
 			counts := map[string]int{}
@@ -249,7 +248,21 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 			return programResponse(r, 200, map[string]any{"preferences": []any{}})
 		case "/api/v1/library/facets":
 			return programResponse(r, 200, map[string]any{"genres": []any{}, "years": []any{}})
+		case "/api/v1/library/releases":
+			return b.handleGameReleases(r)
+		case "/api/v1/library/hardware":
+			return b.handleHardware(r)
+		case "/api/v1/library/settings":
+			return b.handleLibrarySettings(r)
+		case "/api/v1/kit/local-cores":
+			return b.handleKitLocalCores(r)
 		}
+		if strings.HasPrefix(path, "/api/v1/games/") {
+			return b.handleGameByID(r)
+		}
+	}
+	if (r.Method == http.MethodPatch || r.Method == http.MethodPut) && path == "/api/v1/library/settings" {
+		return b.handleLibrarySettings(r)
 	}
 	if r.Method != "POST" || (path != "/api/v1/session/launch" && path != "/api/v1/session/stop" && path != "/api/v1/session/cpu-hdmi") {
 		return programError(r, 404, "UNSUPPORTED", "native operation unavailable")
@@ -341,12 +354,15 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 			return programError(r, 409, "NOT_READY", "native service is not ready")
 		}
 		var selected *ProgramEntry
+		b.viewMu.RLock()
 		for i := range b.entries {
 			if b.entries[i].ID == body.Game {
-				selected = &b.entries[i]
+				copyEntry := b.entries[i]
+				selected = &copyEntry
 				break
 			}
 		}
+		b.viewMu.RUnlock()
 		if selected == nil {
 			return programError(r, 404, "UNKNOWN_GAME", "catalog ID is unavailable")
 		}
@@ -369,6 +385,7 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		if err != nil {
 			return programError(r, 409, "NATIVE_LAUNCH_FAILED", err.Error())
 		}
+		b.recordRecent(selected.ID)
 	} else {
 		if body.Game != "" {
 			return programError(r, 400, "INVALID_REQUEST", "stop does not select a game")

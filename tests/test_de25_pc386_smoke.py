@@ -202,6 +202,64 @@ class Pc386SmokeTests(unittest.TestCase):
             with self.subTest(wrong=wrong), self.assertRaises(RuntimeError):
                 smoke.capture_views(wrong)
 
+    def test_freedos_boot_ocr_accepts_j8g_and_cbl_readings(self):
+        # J8G read the real C:\> prompt as these lines (backslash is a real character).
+        j8g_prompts = ("Ci\\}-", "Ci}-", "Cid", "Ci\\d4i-")
+        for prompt in j8g_prompts:
+            with self.subTest(prompt=prompt):
+                self.assertTrue(smoke.freedos_visible(f"FreeCon version 8.86\n{prompt}\n"))
+        self.assertTrue(smoke.freedos_visible("FreeCom version 0.86\nCi\\>\n"))
+        self.assertTrue(smoke.freedos_visible("free com\nC:\\>\n"))
+        self.assertTrue(smoke.freedos_visible(
+            "FreeCom version 0.86 - WATCOMC - XMS_Swap [Dec 30 2024 22:10:51]\nC:\\>_\n"))
+        self.assertTrue(smoke.freedos_visible("FreeCon version O.86\n  C1\\>\n"))
+        self.assertTrue(smoke.freedos_visible("FreeCon version 8.86\nC:/_\n"))
+        self.assertTrue(smoke.freedos_visible(
+            "HimemX 3.38 (XMS 3.00, Fast A20 method used)\nCi\\>\n"))
+        self.assertTrue(smoke.freedos_visible(
+            "H1memX\nInterface : XMS 3.00 80386 4G\nCid\n"))
+
+    def test_freedos_boot_ocr_rejects_partial_and_garbage(self):
+        rejected = (
+            "",
+            "\n\n",
+            "|\n.\nI\n",
+            "Video Signal is abnormal\nNo input",
+            "FreeCon version 8.86",
+            "FreeCom version 0.86",
+            "FreeCom version 0.86 - WATCOMC - XMS_Swap [Dec 30 2024 22:10:51]",
+            "C:\\>",
+            "Ci\\>",
+            "Cid",
+            "Ci\\}-",
+            "HimemX 3.38",
+            "Interface : XMS 3.00 80386 4G",
+            "HimemX 3.38\nFast A20 method used",
+            "HimemX 3.38 (XMS 3.00, Fast A20 method used)",
+            "H1memX\nInterface : XMS 3.00 80386 4G",
+            "Select from Menu\n1 - Games: DOS in conventional memory (default; Ultima VII needs this)",
+            "Booting from 0000:7c00\nC: HD1 Master 127 MB",
+            "free command\nC:\\>",
+            "Free commercial software\nC:\\>",
+            "FreeCon version 8.86\nC:\\MARKS\\QUAKES>",
+            "FreeCon version 8.86\nC:\\WINDOWS",
+            "the screen is black\ncon c: i \\",
+        )
+        for text in rejected:
+            with self.subTest(text=text):
+                self.assertFalse(smoke.freedos_visible(text))
+
+    def test_freedos_boot_reading_keeps_a_hit_and_retries_the_text_block(self):
+        frame = Path("freedos-01.png")
+        hit = "FreeCom version 0.86\nCi\\>"
+        with patch.object(smoke, "read_region") as region:
+            self.assertEqual(smoke.freedos_boot_reading(frame, hit), hit)
+        region.assert_not_called()
+        with patch.object(smoke, "read_region", return_value=hit) as region:
+            self.assertEqual(smoke.freedos_boot_reading(frame, "FreeCon version 8.86"), hit)
+        region.assert_called_once_with(frame, smoke.FREEDOS_OCR_FILTER, 6)
+        self.assertTrue(smoke.freedos_visible(hit))
+
 
 class QuakeBenchmarkTests(unittest.TestCase):
     def test_saved_logs_uses_selected_kit_and_keeps_d25_default(self):
@@ -397,7 +455,7 @@ class QuakeBenchmarkTests(unittest.TestCase):
 
     def test_inputs_differ_only_by_sound(self):
         self.assertEqual(smoke.QUAKE_COMMAND.split(), [
-            "quake", "-condebug", "-nosound", "-nocdaudio", "+exec", "mode0.cfg", "+timedemo", "demo1"])
+            "quake", "-condebug", "-nojoy", "-nosound", "-nocdaudio", "+exec", "mode0.cfg", "+timedemo", "demo1"])
         self.assertEqual(smoke.QUAKE_COMMAND.replace(" -nosound", ""), smoke.QUAKE_SOUND_ON)
 
     def test_sound_requires_guest_sb2_and_post_run_dma(self):
@@ -541,7 +599,7 @@ class QuakeBenchmarkTests(unittest.TestCase):
                 patch.object(smoke, "read_region", return_value="FreeCon version 0.86\nAi\\)") as region:
             result = run.wait_for_dos("floppy_boot_first", drive="a", timeout=5)
         self.assertEqual(result["generation"], 3)
-        self.assertEqual(region.call_args_list, [call(frame, smoke.MARKER_OCR_FILTER, 6)])
+        self.assertEqual(region.call_args_list, [call(frame, smoke.FREEDOS_OCR_FILTER, 6)])
 
         for bad_transcript in (
             "FreeCom version 0.86\nC:\\>",

@@ -2,7 +2,7 @@
 """Build the DE25 fes.pcp5; retain candidates and never program hardware.
 
 The machine is the lean DE25 AT motherboard with the executable P5 CPU
-(boards/de25nano/pcp5/build.py) at the 61.437908 MHz bring-up clock. Its
+(boards/de25nano/pcp5/build.py) at its package clock (pcp5/clocks.py). Its
 memory is a window in HPS DDR (fes.fabric.de25-hps-window) and its BIOS and
 VGA BIOS are linked in the netlist, as firmware.lock pins them: the package is
 format 2, with no ROM map. The machine and its gates are build_machine_package.py's;
@@ -11,8 +11,8 @@ the signoff findings are pc386's reviewed bases plus the P5's advisories
 and --gpu-router the lock slot that authenticates its Yosys. Nothing routes on
 a GPU.
 
-The package has one model and is sealed at fitter seed 2, the seed of the
-reviewed 7c1149083 bring-up fit, unless --seed names another.
+The package has one model and is sealed at fitter seed SEED unless --seed
+names another.
 """
 from __future__ import annotations
 
@@ -28,13 +28,13 @@ from boards.de25nano.producers.build_menu_package import execution_environment, 
 from scripts.pc386_quartus import INTERFACES
 
 RECIPE = 'boards/de25nano/producers/build_pcp5_package.py'
-SEED = 2
+SEED = 11
 MACHINE = Machine(
     recipe=RECIPE, directory='pcp5', core_id='fes.pcp5', rom_id=None,
     name='FES pcp5', version='0.1.0',
     descriptions={'pcp5': 'DE25 Pentium-class PC: the P5 CPU (U/V integer pipes, x87, L1 caches and paging) on the '
-                          'lean pc386 AT motherboard (no EMS board or floppy controller) at the 61.44 MHz bring-up '
-                          'clock, the Bochs BIOS and LGPL VGABios, all memory in a window in HPS DDR. '
+                          'lean pc386 AT motherboard (no EMS board or floppy controller) at a 65.28 MHz '
+                          'machine clock, the Bochs BIOS and LGPL VGABios, all memory in a window in HPS DDR. '
                           'Development only.'},
     interfaces=tuple((name, 1, 0) for name in INTERFACES if name != 'fes.media.pc-floppy') + (
         ('fes.fabric.de25-ata-paged', 1, 0), ('fes.capture.pc386-native', 1, 0, False)),

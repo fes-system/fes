@@ -113,3 +113,18 @@ class DiagnosticChecks(unittest.TestCase):
         self.assertIsNone(fb.menu_screen('Continue\nSettings\nHome'))
         with self.assertRaises(ValueError):
             fb.menu_screen('Welcome to FES\nscript exceeded deadline')
+
+    def test_first_run_welcome_normal_menu_and_room_failed(self):
+        welcome = 'Step 1 of 4\nSome computers have their built-in software'
+        self.assertEqual(fb.menu_screen('Welcome to FES'), 'welcome')
+        self.assertEqual(fb.menu_screen(welcome), 'welcome')
+        self.assertEqual(fb.menu_label(welcome), 'welcome')
+        self.assertIsNone(fb.menu_screen('Step 1 of 4'))
+        self.assertIsNone(fb.menu_screen('Some computers have their built-in software'))
+        self.assertEqual(fb.menu_screen('Home\n\n= FES'), 'home')
+        self.assertEqual(fb.menu_screen('FES | Library\nB home GUIDE settings'), 'home')
+        self.assertEqual(fb.menu_label('Room failed: Welcome'), 'room_failed')
+        self.assertEqual(fb.menu_label('Home\n= FES\nRoom\nfailed: Home'), 'room_failed')
+        with self.assertRaisesRegex(ValueError, 'room error'):
+            fb.menu_screen('Room failed: Welcome\nWelcome to FES')
+        self.assertEqual(fb.menu_label(''), 'absent')

@@ -253,3 +253,67 @@ func TestSettingsStorageCreatesDataPartitionAndReportsReboot(t *testing.T) {
 		t.Fatal("expanded while blocked")
 	}
 }
+
+func TestSettingsKitHooksDriveWiredNameAndStoragePage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/library/settings":
+			_ = json.NewEncoder(w).Encode(map[string]any{"selected_target": "dev", "targets": []map[string]any{{"name": "dev"}}})
+		case "/api/v1/library/storage":
+			_ = json.NewEncoder(w).Encode(map[string]any{"media_objects": 2, "disk_total_bytes": 1 << 20})
+		case "/api/v1/content-page":
+			_ = json.NewEncoder(w).Encode(map[string]any{"port": 8080, "pin": "123456"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 0)
+	app.SetKitDisplay("fes-kit-native")
+	app.SetKitDefaultName(func() string { return "Kit A1B2" })
+	app.SetKitWiredStatus(func() string { return "Connected  ·  192.168.10.3" })
+
+	app.mu.Lock()
+	shown := app.shownKitName()
+	app.mu.Unlock()
+	if shown != "Kit A1B2" {
+		t.Fatalf("shownKitName = %q, want %q", shown, "Kit A1B2")
+	}
+
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	focusSettingsRow(t, app, "section-network", now)
+	app.HandleCommand(CmdSelect, now)
+	snap := app.Snapshot()
+	var wiredVal string
+	for _, row := range snap.Settings.Rows {
+		if row.ID == "wired" {
+			wiredVal = row.Value
+		}
+	}
+	if wiredVal != "Connected  ·  192.168.10.3" {
+		t.Fatalf("wired row = %q, want Connected · 192.168.10.3", wiredVal)
+	}
+	app.HandleCommand(CmdBack, now)
+
+	focusSettingsRow(t, app, "section-about", now)
+	app.HandleCommand(CmdSelect, now)
+	snap = app.Snapshot()
+	var kitNameVal string
+	for _, row := range snap.Settings.Rows {
+		if row.ID == "kit-name" {
+			kitNameVal = row.Value
+		}
+	}
+	if kitNameVal != "Kit A1B2 (default)" {
+		t.Fatalf("kit-name row = %q, want Kit A1B2 (default)", kitNameVal)
+	}
+	app.HandleCommand(CmdBack, now)
+
+	focusSettingsRow(t, app, "storage-space", now)
+	waitSnapshot(t, app, func(Snapshot) bool { return storageRow(app, "storage-media") == "2 items  ·  0 bytes" })
+	if got := storageRow(app, "storage-page"); got != "http://192.168.10.3:8080  ·  PIN 123456" {
+		t.Fatalf("storage-page row = %q, want http://192.168.10.3:8080  ·  PIN 123456", got)
+	}
+}
