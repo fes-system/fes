@@ -228,7 +228,11 @@ func (f *Follower) download(ctx context.Context, offer Offer) error {
 	}
 	f.mu.Lock()
 	f.fit, f.fitOf = fit, offer.Image()
-	f.offer.State = StateStaged
+	// The channel may have changed while the FIT downloaded: only the offer
+	// this FIT belongs to becomes staged.
+	if f.offer.Image() == offer.Image() {
+		f.offer.State = StateStaged
+	}
 	f.mu.Unlock()
 	return nil
 }
@@ -294,6 +298,11 @@ func (f *Follower) CheckOnce(ctx context.Context, refresh bool) time.Duration {
 			return Interval
 		}
 		if err := f.download(ctx, offer); err != nil {
+			// A download that failed (the network dropped, say) is retried
+			// at the next check; only a fallback stops automatic installs.
+			f.mu.Lock()
+			delete(f.tried, offer.Image())
+			f.mu.Unlock()
 			f.logf("os image: download %s: %v", offer.Descriptor.Version, err)
 			return Interval
 		}

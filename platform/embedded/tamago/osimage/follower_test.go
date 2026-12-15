@@ -30,6 +30,7 @@ type fakeCatalog struct {
 	descriptors map[string]corecatalog.OSImageDescriptor
 	payloads    map[string][]byte
 	fetched     int
+	payloadErr  error
 }
 
 func (c *fakeCatalog) Index(context.Context, string) (corecatalog.Source, corecatalog.IndexV2, error) {
@@ -46,6 +47,9 @@ func (c *fakeCatalog) Descriptor(_ context.Context, _ corecatalog.Source, e core
 
 func (c *fakeCatalog) Payload(_ context.Context, _ corecatalog.Source, d corecatalog.OSImageDescriptor) ([]byte, error) {
 	c.fetched++
+	if c.payloadErr != nil {
+		return nil, c.payloadErr
+	}
 	return c.payloads[d.Payload.SHA256], nil
 }
 
@@ -122,5 +126,43 @@ func TestFollowerLeavesOtherImagesToSettings(t *testing.T) {
 	}
 	if err := f.Apply(ctx); err == nil {
 		t.Fatal("applied with nothing downloaded")
+	}
+}
+
+func TestFollowerRetriesAFailedDownload(t *testing.T) {
+	cat, shas := channel("1", "2")
+	kit := &fakeKit{running: shas[0]}
+	f := &Follower{Kit: kit, Catalog: cat, Idle: func(time.Time, time.Duration) bool { return false }}
+	ctx := context.Background()
+	cat.payloadErr = errors.New("network down")
+	if wait := f.CheckOnce(ctx, true); wait != Interval {
+		t.Fatalf("failed download: wait %s", wait)
+	}
+	cat.payloadErr = nil
+	if wait := f.CheckOnce(ctx, true); wait != IdlePoll || cat.fetched != 2 {
+		t.Fatalf("retry: wait %s, fetched %d", wait, cat.fetched)
+	}
+}
+
+func TestFollowerStagesOnlyTheOfferItDownloaded(t *testing.T) {
+	cat, shas := channel("1", "2")
+	kit := &fakeKit{running: shas[0]}
+	f := &Follower{Kit: kit, Catalog: cat}
+	ctx := context.Background()
+	offer, err := f.plan(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The channel moves on while the download runs.
+	f.offer.Descriptor.Payload.SHA256 = strings.Repeat("9", 64)
+	f.offer.State = StateAvailable
+	if err := f.download(ctx, offer); err != nil {
+		t.Fatal(err)
+	}
+	if f.offer.State != StateAvailable {
+		t.Fatalf("another offer became %s", f.offer.State)
+	}
+	if err := f.Apply(ctx); err == nil || kit.installed != nil {
+		t.Fatal("installed a FIT for another offer")
 	}
 }

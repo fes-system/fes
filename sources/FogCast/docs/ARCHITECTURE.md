@@ -793,6 +793,17 @@ an image whose Tenfoot does not come up is not confirmed and the bootstrap
 falls back. Settings > System image downloads an image, or restarts into a
 staged one, on request.
 
+On a DE25 TamaGo kit there is no kit host or catalog manager. The kit
+firmware (`platform/embedded/tamago/osimage`, started by `cmd/fpgaload`)
+sets its own `OSImageService` with `App.SetOSImageService`, reads the
+channel with `App.UpdateChannel` and applies the same idle rule through
+`App.IdleFor`. It reads the official catalog with
+`corecatalog.RemoteClient.FetchIndex`, `FetchOSImageDescriptor` and
+`FetchOSImagePayload` (the FIT is held in memory) and installs through the
+kit's `FES/UPLOAD.BIN` trial. Opening Settings > Updates refreshes the
+System image row whether or not a catalog service is set, so the row also
+works on TamaGo.
+
 Connection compatibility uses the target's existing `api_version` contract:
 the host supports exactly `v1`. Missing, malformed or unsupported versions
 fail closed before target mutation; different agent or runtime Git revisions
