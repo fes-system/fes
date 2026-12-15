@@ -242,9 +242,25 @@ and add `--kit-software ~/fes-scratch/nightly-catalog/kit-software` to
 base image download it, find it is not for them and pass over it. The
 entries carry no `base_contract` yet.
 
+OS images reach nightly only after a kit test of that exact image
+([ADR 0012](adr/0012-os-images-follow-update-channels.md)). Write the
+image's descriptor with `fes-catalog-publish os-image` (`--linux-release`
+for an appliance release directory, `--tamago-fit` for a dual-boot FIT),
+then keep the image with the passing kit test record:
+
+```sh
+python3 scripts/nightly_catalog.py os-image --descriptor DESCRIPTOR.json --payload IMAGE \
+  --evidence KIT-TEST.json --history ~/fes-scratch/nightly-catalog/os-images
+```
+
+and add `--os-images ~/fes-scratch/nightly-catalog/os-images` to `stage`.
+It publishes the newest three images of each platform (`de10-nano.linux`,
+`de25-nano.linux`, `de25-nano.tamago`). A kit updates on its own only from an
+older image the index still lists.
+
 `stage` verifies the feed against the pinned key through the certificate
 (`verify --delegated --check-blobs`) and prints the index digest and the
-cells and kit software it published. `upload --feed DIR --host HOST` copies a staged feed to
+cells, kit software and OS images it published. `upload --feed DIR --host HOST` copies a staged feed to
 a new `generations/nightly-gen-*` directory on the catalog origin and
 switches `v2/nightly` to it. Blobs are append-only: the new generation also
 hard-links every blob of the previous one, so a kit still holding the
