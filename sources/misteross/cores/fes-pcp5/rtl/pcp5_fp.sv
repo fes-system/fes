@@ -659,7 +659,13 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
 
     wire trig_wants_push = modrm inside {8'hf2,8'hfb};
     wire trig_range = arg0[78:64] >= 15'd16446 && arg0[78:64] != 15'h7fff;
-    wire trig_calculate = action == TRIG && !is_zero(arg0) && !trig_range;
+    // An empty ST(0) is a stack underflow, and a second result with no
+    // free register to take it a stack overflow. Masked, and from the
+    // sequencer, either leaves the indefinite in every result.
+    wire trig_underflow = action == TRIG && !valid[src0];
+    wire trig_overflow = action == TRIG && valid[src0] && trig_wants_push && valid[push_reg] && !trig_range;
+    wire trig_fault = trig_underflow || trig_overflow;
+    wire trig_calculate = action == TRIG && !is_zero(arg0) && !trig_range && !trig_fault;
     wire trig_start = issue && trig_calculate;
     wire [3:0] trig_instruction = modrm == 8'hf2 ? TR_FPTAN : modrm == 8'hfb ? TR_FSINCOS :
                                   modrm == 8'hfe ? TR_FSIN : TR_FCOS;
@@ -1005,7 +1011,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                           !arg0[63] ? 3'b000 :
                           arg0[78:64] != 15'h7fff ? 3'b010 : {1'b0,arg0[62:0] == 0,1'b1};
     wire dispatch_stack_fault = empty_arith || empty_copy || empty_extended_store || empty_integer ||
-                                load_fault || exchange_fault || sign_fault;
+                                load_fault || exchange_fault || sign_fault || trig_fault;
     wire [6:0] nonreal_dispatch_flags = test_invalid ? 7'h01 : dispatch_stack_fault ? 7'h41 :
                                        action == ROUND_INTEGER ? integral_flags :
                                        {1'b0,action == STORE_INT ? int_flags :
@@ -1114,8 +1120,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             end
             ROUND_INTEGER: begin supported = masks_supported; ready &= available(src0); end
             TRIG: begin
-                supported = masks_supported && valid[src0] && !is_unsupported(arg0) && !is_inf(arg0) && !is_nan(arg0) &&
-                            (!trig_wants_push || !valid[push_reg] || trig_range);
+                supported = masks_supported && (trig_underflow ? answer_fault :
+                            !is_unsupported(arg0) && !is_inf(arg0) && !is_nan(arg0) && (!trig_overflow || answer_fault));
                 ready &= !busy && available(src0) && (!trig_wants_push || available(push_reg));
             end
             SIGN_CHANGE: begin supported = valid[src0] || answer_fault; ready &= available(src0); end
@@ -1265,7 +1271,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             if (register_issue && empty_compare) cc[tail] <= 3'b111;
             if (issue && memory && empty_arith) cc[tail] <= 3'b111;
             if (register_issue && action == TRIG)
-                cc[tail] <= {condition_codes[2],trig_range,condition_codes[0]};
+                cc[tail] <= {condition_codes[2],trig_range && !trig_underflow,condition_codes[0]};
             if (register_issue && action == EXAMINE) cc[tail] <= examined;
             if (issue) begin
                 if (action inside {LOAD,EXCHANGE,ARITH,STORE_INT,SIGN_CHANGE,STORE_REAL,STORE_REGISTER,
@@ -1290,7 +1296,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 // C1 tells a stack overflow from an underflow.
                 increments[tail] <= exchanging ? 1'b0 : action == STORE_REAL ? real_store_increment :
                                     action == ROUND_INTEGER ? integral_up : action == EXAMINE ? arg0[79] :
-                                    load_overflow || (action == STORE_INT && int_increment);
+                                    load_overflow || trig_overflow || (action == STORE_INT && int_increment);
                 writes_value[tail] <= action == ARITH && !compare_op;
                 result_dest[tail] <= destination;
                 tail <= tail + 1'b1;
@@ -1328,11 +1334,14 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         trig_push <= trig_wants_push;
                         trig_cosine <= modrm == 8'hfb;
                         trig_denormal <= is_denormal(arg0);
-                    end else if (!trig_range) begin
-                        if (modrm == 8'hff) regs[src0] <= ONE;
+                    end else if (!trig_range || trig_underflow) begin
+                        if (trig_fault) begin
+                            valid[src0] <= 1;
+                            regs[src0] <= INDEFINITE;
+                        end else if (modrm == 8'hff) regs[src0] <= ONE;
                         if (trig_wants_push) begin
                             valid[push_reg] <= 1;
-                            regs[push_reg] <= ONE;
+                            regs[push_reg] <= trig_fault ? INDEFINITE : ONE;
                             top <= top-1'b1;
                         end
                     end
