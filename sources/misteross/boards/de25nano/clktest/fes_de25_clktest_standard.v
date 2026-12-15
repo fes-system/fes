@@ -14,6 +14,7 @@ module fes_de25_clktest_standard #(
     input  wire        pixel_clk,
     input  wire        reset_n,
     input  wire        pixel_reset_n,
+    input  wire        scanout_reset_n,
     input  wire        video_ready,
     input  wire        stream_ready,
     input  wire        clock_fault,
@@ -107,13 +108,40 @@ module fes_de25_clktest_standard #(
         video_ready_source <= pixel_reset_n && stream_ready && (video_initialized || video_ready);
     end
 
-    wire [27:0] machine_video;
+    wire [27:0] machine_video, scanout_video;
     wire        display_request, response_valid, response_error;
     wire [6:0]  display_opcode;
     wire [7:0]  display_index;
     wire [15:0] display_argument, response_data;
     wire [15:0] controller_buttons;
 
+    (* preserve, dont_merge *) reg ui_active_source = 1'b0;
+    always @(posedge clk_sys)
+        ui_active_source <= ui_active && !display_faulted;
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg [1:0] ui_active_mux_sync = 2'b00;
+    always @(posedge pixel_clk)
+        ui_active_mux_sync <= {ui_active_mux_sync[0], ui_active_source};
+    reg show_ui = 1'b0, raster_aligned = 1'b0, prev_scanout_vs = 1'b0;
+    reg [27:0] video_mux = 28'd0;
+    wire scanout_vs = scanout_video[26];
+    wire sync_vs_fall = pixel_reset_n && prev_scanout_vs && !scanout_vs;
+    always @(posedge pixel_clk) begin
+        if (!pixel_reset_n) begin
+            show_ui <= 1'b0;
+            raster_aligned <= 1'b0;
+            prev_scanout_vs <= 1'b0;
+            video_mux <= 28'd0;
+        end else begin
+            prev_scanout_vs <= scanout_vs;
+            if (prev_scanout_vs && !scanout_vs) begin
+                raster_aligned <= 1'b1;
+                show_ui <= ui_active_mux_sync[1];
+            end
+            video_mux <= (!raster_aligned || show_ui) ? scanout_video : machine_video;
+        end
+    end
+    assign video = video_mux;
     assign {video_vs, video_hs, video_de, video_rgb} = video[26:0];
     assign audio_sample = 16'sd0;
 
@@ -320,22 +348,7 @@ module fes_de25_clktest_standard #(
     assign dps_pass  = dps_pass_r;
     assign dps_fail  = dps_fail_r;
 
-    // Synchronize pixel_clk display status into clk_sys before telemetry_readdata.
-    (* preserve, dont_merge *) reg ui_active_src = 1'b0;
-    (* preserve, dont_merge *) reg display_faulted_src = 1'b0;
-    always @(posedge pixel_clk) begin
-        ui_active_src       <= ui_active;
-        display_faulted_src <= display_faulted;
-    end
-    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
-    reg [1:0] ui_active_sync = 2'b00;
-    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
-    reg [1:0] display_faulted_sync = 2'b00;
-    always @(posedge clk_sys) begin
-        ui_active_sync       <= {ui_active_sync[0], ui_active_src};
-        display_faulted_sync <= {display_faulted_sync[0], display_faulted_src};
-    end
-
+    // ui_active and display_faulted are already in clk_sys on minimal scanout.
     // 64-byte LWH2F read-only telemetry + DPS runtime control CSR (offset 0x10400).
     assign telemetry_waitrequest = 1'b0;
     assign telemetry_response    = 2'b00;
@@ -353,8 +366,8 @@ module fes_de25_clktest_standard #(
                     4'h1: telemetry_readdata <= 32'h0001_0004; // v1.4 (HVIO C-div 83<->84 modulation)
                     4'h2: telemetry_readdata <= {
                         18'd0,
-                        display_faulted_sync[1],
-                        ui_active_sync[1],
+                        display_faulted,
+                        ui_active,
                         dps_alive,
                         casc_alive,
                         base_alive,
@@ -391,6 +404,8 @@ module fes_de25_clktest_standard #(
         .clk_sys     (clk_sys),
         .reset_n     (reset_n),
         .pixel_clk   (pixel_clk),
+        .sync_en     (1'b1),
+        .sync_vs_fall(sync_vs_fall),
         .base_hz     (base_hz),
         .cascade_hz  (casc_hz),
         .dps_hz      (dps_hz),
@@ -410,17 +425,21 @@ module fes_de25_clktest_standard #(
         .video       (machine_video)
     );
 
-    fes_de25_session_display #(
+    fes_de25_min_session_display #(
         .BUILD_ID(BUILD_ID),
         .PICTURE_LEFT(16'd160), .PICTURE_TOP(16'd0),
         .PICTURE_WIDTH(16'd960), .PICTURE_HEIGHT(16'd720)
     ) display (
-        .clk_sys(machine_clk), .pixel_clk(pixel_clk), .reset_n(pixel_reset_n), .exec_reset(exec_reset),
+        .machine_clk(machine_clk), .clk_sys(clk_sys), .reset_n(scanout_reset_n),
+        .pixel_clk(pixel_clk), .pixel_reset_n(pixel_reset_n), .exec_reset(exec_reset),
         .clock_fault(display_clock_fault), .display_ready(video_ready), .stream_ready(stream_ready),
-        .machine(machine_video), .request(display_request), .opcode(display_opcode),
+        .crop_960(1'b0),
+        .request(display_request), .opcode(display_opcode),
         .index(display_index), .argument(display_argument), .response_valid(response_valid),
         .response_error(response_error), .response_data(response_data), .quiesced_sys(display_quiesced),
-        .video(video), .ui_active(ui_active), .locked(), .faulted(display_faulted),
+        .video(scanout_video), .video_rgb(), .video_de(), .video_hs(), .video_vs(),
+        .hdmi_vsync_toggle(), .hdmi_line16_toggle(),
+        .ui_active(ui_active), .locked(), .faulted(display_faulted),
         .address(scanout_address), .read(scanout_read), .write(scanout_write),
         .byteenable(scanout_byteenable), .writedata(scanout_writedata),
         .readdata(scanout_readdata), .readdatavalid(scanout_readdatavalid),

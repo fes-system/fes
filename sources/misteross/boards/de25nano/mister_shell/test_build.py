@@ -151,50 +151,41 @@ class PortSpecTest(unittest.TestCase):
         self.assertEqual(build.record_parameters(spec)["port_sdc_sha256"], build.sha(reviewed))
         self.assertNotIn("port_sdc_sha256", build.record_parameters(other))
 
-    def test_sdram_probe_constraints_cut_only_the_read_capture(self):
-        # The producer appends config/port-sdc/<core_id>.sdc. No other manifest
-        # lists it: port_spec reads it by core id and board.py writes sdc_bytes.
+    def test_sdram_probe_constraints_cut_synchronisers_and_time_the_read(self):
+        # #433's probe captures SDRAM_DQ on negedge into dq_in. That path stays
+        # timed. The port SDC only false-paths the retune synchronisers, and
+        # the producer appends it by core id (board.py writes sdc_bytes).
         import subprocess
         spec = build.port_spec(HERE / "sim/sdram_probe", "mister.sdram-probe")
         reviewed = spec.PORT_SDC
         self.assertIsNotNone(reviewed)
         text = reviewed.decode()
-        self.assertIn("probe|status[*]", text)
-        cuts = [line.strip() for line in text.splitlines() if "set_false_path" in line or "set_multicycle_path" in line
-                or "set_clock_groups" in line]
-        self.assertEqual(cuts, [
-            "set_false_path -from $dq -to $capture",
-            "set_false_path -from $dq -to $failed",
-        ])
+        self.assertEqual([line.strip() for line in text.splitlines() if line.strip().startswith("set_")],
+                         ["set_false_path -to $first"])
+        for banned in ("DRAM_DQ", "dq_in", "probe|status", "set_false_path -from", "set_multicycle_path",
+                       "set_clock_groups"):
+            self.assertNotIn(banned, text)
+        names = ("passed_sync[0]", "retuned_sync[0]", "gate_sync[0]", "locked_50[0]", "good_50[0]", "bad_50[0]",
+                 "vlk_sync[0]", "vcb_sync[0]", "vs0_sync[0]", "vs1_sync[0]", "vs2_sync[0]", "vgd_sync[0]",
+                 "vbd_sync[0]")
+        for name in names:
+            self.assertIn(name, text)
         sources = shell_sources()
         combined = spec.sdc_bytes(sources)
         marker = b"# mister.sdram-probe's reviewed constraints (config/port-sdc/mister.sdram-probe.sdc).\n"
         self.assertTrue(combined.startswith(sources[build.SDC]))
-        self.assertIn(marker, combined)
         self.assertTrue(combined.endswith(marker + reviewed))
         self.assertEqual(build.record_parameters(spec)["port_sdc_sha256"], build.sha(reviewed))
-        # Tcl applies the cut when the probe's registers are present, and
-        # aborts when the capture register is renamed, as the SDC requires.
         harness = r"""
 set base {soc_inst|subsys_periph|fes_scanout|fes_scanout}
 set ::cuts {}
-proc get_ports {args} {return DRAM_DQ}
-proc get_registers {args} {
-    set name [lindex $args end]
-    if {[string match {*probe|status*} $name]} {return STATUS}
-    if {[string match {*failed_index*} $name]} {return FAILED}
-    return EMPTY
-}
-proc get_collection_size {collection} {
-    if {$collection eq "DRAM_DQ"} {return 16}
-    if {$collection eq "STATUS"} {return 2}
-    if {$collection eq "FAILED"} {return 8}
-    return 0
-}
+set ::width 1
+proc get_registers {args} {return [lindex $args end]}
+proc get_collection_size {collection} {return $::width}
 proc set_false_path {args} {lappend ::cuts $args}
 """
         sdc_path = build.REPOSITORY / build.PORT_SDC / "mister.sdram-probe.sdc"
-        script = harness + "source {" + str(sdc_path) + "}\nputs CUTS\nforeach cut $::cuts {puts $cut}\n"
+        script = harness + "source {" + str(sdc_path) + "}\nforeach cut $::cuts {puts $cut}\n"
 
         def run_tcl(body):
             # tclsh reading stdin reports an error and carries on.
@@ -205,13 +196,12 @@ proc set_false_path {args} {lappend ::cuts $args}
 
         ran = run_tcl(script)
         self.assertEqual(ran.returncode, 0, ran.stderr)
-        cuts = [line for line in ran.stdout.splitlines() if line.startswith("-from")]
-        self.assertEqual(cuts, ["-from DRAM_DQ -to STATUS", "-from DRAM_DQ -to FAILED"])
-        broken = script.replace('if {$collection eq "STATUS"} {return 2}',
-                                'if {$collection eq "STATUS"} {return 1}')
-        refused = run_tcl(broken)
+        prefix = "-to soc_inst|subsys_periph|fes_scanout|fes_scanout|emu|"
+        shown = [line.replace("{", "").replace("}", "") for line in ran.stdout.splitlines() if "-to " in line]
+        self.assertEqual(shown, [prefix + name for name in names])
+        refused = run_tcl(script.replace("set ::width 1", "set ::width 2"))
         self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("probe|status[*] changed", refused.stderr)
+        self.assertIn("synchroniser passed_sync[0] changed", refused.stderr)
 
     def test_refuses_a_linked_reviewed_sdc(self):
         with tempfile.TemporaryDirectory() as repository:

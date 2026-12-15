@@ -698,3 +698,111 @@ func TestEndToEndFESData3WritableGamesSavesAndPreferencesWithE2fsck(t *testing.T
 		t.Fatalf("remount ReadPreferences = (%q, %v)", string(gotPrefs), err)
 	}
 }
+
+func TestFESData3SystemsValidateAndScanAndRefresh(t *testing.T) {
+	systems := FESData3Systems()
+	if len(systems) != len(fesData3SystemScans) {
+		t.Fatalf("FESData3Systems len = %d, want %d", len(systems), len(fesData3SystemScans))
+	}
+	for i := 1; i < len(systems); i++ {
+		if systems[i-1].Label >= systems[i].Label {
+			t.Fatalf("systems not sorted by Label at %d: %q >= %q", i, systems[i-1].Label, systems[i].Label)
+		}
+	}
+
+	dir, rel, err := ValidateFESData3Upload("zx81", "Mazogs.P", 1024)
+	if err != nil || dir != "fesdata3/games/zx81" || rel != "games/zx81/Mazogs.P" {
+		t.Fatalf("ValidateFESData3Upload valid = (%q, %q, %v)", dir, rel, err)
+	}
+	for _, bad := range []struct {
+		sys, name string
+		size      int64
+	}{
+		{"unknown", "a.p", 10},
+		{"zx81", ".hidden.p", 10},
+		{"zx81", "../bad.p", 10},
+		{"zx81", "wrong.tap", 10},
+		{"zx81", "zero.p", 0},
+		{"c64", "bad_size.d64", 100},
+		{"pc386", "unaligned.img", (1 << 20) + 1},
+	} {
+		if _, _, err := ValidateFESData3Upload(bad.sys, bad.name, bad.size); err == nil {
+			t.Fatalf("expected error for %+v", bad)
+		}
+	}
+
+	ctx := context.Background()
+	var baseEntry ProgramEntry
+	f := newProgramMenuFixtureContext(t, ctx, "", func(f *programMenuFixture) {
+		// Seed a ZX81 base core so RefreshFESData3Games can bind uploaded user files.
+		loader, err := f.r.f.loader.WithDE25StandardCores()
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec, ok := runtimeadmission.FindDE25StandardCore("fes.zx81")
+		if !ok {
+			t.Fatal("missing fes.zx81 spec")
+		}
+		req, files, _, _ := standardPackageFixture(t, loader, spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+		for name, data := range files {
+			f.r.f.files.files[name] = &fstest.MapFile{Data: data}
+		}
+		baseEntry = ProgramEntry{ID: "zx81", Title: "ZX81", System: "zx81", Request: req}
+	})
+
+	b, err := NewProgramBackend(f.s, []ProgramEntry{baseEntry})
+	if err != nil {
+		t.Fatalf("NewProgramBackend: %v", err)
+	}
+
+	// Add two FESDATA3 user games: one for zx81 (has base core) and one for zx80 (no base core yet).
+	f.r.f.files.files["fesdata3/games/zx81/Manic.p"] = &fstest.MapFile{Data: []byte("manic-bytes")}
+	f.r.f.files.files["fesdata3/games/zx80/Quirks.p"] = &fstest.MapFile{Data: []byte("quirks-bytes")}
+
+	var scanned []FESData3UserGame
+	if err := f.s.RunWithStorage(ctx, func(runCtx context.Context) error {
+		var scanErr error
+		scanned, scanErr = ScanFESData3UserGames(runCtx, f.r.f.store)
+		if scanErr != nil {
+			return scanErr
+		}
+		return b.RefreshFESData3Games(runCtx, f.r.f.store)
+	}); err != nil {
+		t.Fatalf("RunWithStorage(scan+refresh): %v", err)
+	}
+	if len(scanned) != 2 {
+		t.Fatalf("ScanFESData3UserGames len = %d, want 2 (%+v)", len(scanned), scanned)
+	}
+	client := &http.Client{Transport: b}
+	gamesResp, err := client.Get("http://native.invalid/api/v1/games")
+	if err != nil {
+		t.Fatalf("GET /api/v1/games: %v", err)
+	}
+	defer gamesResp.Body.Close()
+	var list struct {
+		Games []hostclient.Game `json:"games"`
+	}
+	if err := json.NewDecoder(gamesResp.Body).Decode(&list); err != nil {
+		t.Fatal(err)
+	}
+	var sawManic bool
+	for _, g := range list.Games {
+		if g.ID == "zx81-manic" {
+			sawManic = true
+		}
+	}
+	if !sawManic {
+		t.Fatalf("expected zx81-manic after RefreshFESData3Games, got %+v", list.Games)
+	}
+
+	// Remove Manic.p and refresh: stale user entry must disappear while base entry stays.
+	delete(f.r.f.files.files, "fesdata3/games/zx81/Manic.p")
+	if err := f.s.RunWithStorage(ctx, func(runCtx context.Context) error {
+		return b.RefreshFESData3Games(runCtx, f.r.f.store)
+	}); err != nil {
+		t.Fatalf("RefreshFESData3Games(after delete): %v", err)
+	}
+	if len(b.entries) != 1 || b.entries[0].ID != "zx81" {
+		t.Fatalf("expected only base zx81 entry after deleting user file, got %+v", b.entries)
+	}
+}

@@ -314,3 +314,12 @@ set_false_path -hold -from $i2s_launch -to $i2s_data
 set i2s_lock [get_registers {fes_machine_pll|machine_pll|tennm_ph2_iopll~pll_ctrl_reg}]
 if {[get_collection_size $i2s_lock] != 1} {error "DE25 pc386 I2S lock gate changed"}
 set_false_path -from $i2s_lock -to $i2s_data
+# The Hyper-Retimer moves registers after routing, and nothing re-routes the
+# short hops it leaves, so sign-off can find one a few picoseconds short of
+# hold (#395). The Fitter alone is asked for 40 ps more hold inside the
+# machine clock; timing analysis checks the constraints above unchanged.
+# A hold check launches and latches on one clock edge, which user
+# uncertainty skips unless -enable_same_physical_edge is given.
+if {$::quartus(nameofexecutable) eq "quartus_fit"} {
+    set_clock_uncertainty -hold -add -enable_same_physical_edge -from $machine_clock -to $machine_clock 0.040
+}
