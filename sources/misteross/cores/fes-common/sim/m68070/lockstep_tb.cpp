@@ -6,7 +6,13 @@
 //
 // The oracle is Musashi (scripts/fes_68070_oracle.py provisions it at a
 // pinned revision; none of it is in this repository). It is used as a black
-// box through m68k.h. It does not model address errors, so a case ends when
+// box through m68k.h, set to 68010: that type has the 68000's instruction
+// results and the four-word format 0 frame the 68070 shares. Musashi's own
+// SCC68070 type decodes 68020 extension words and shift flags, which the
+// 68070 does not have. Where the 68010 and 68070 differ the streams leave the
+// instruction out: the 68010's extra instructions, MOVE from SR (privileged
+// on the 68010 only) and RTE (the long formats differ).
+// It does not model address errors, so a case ends when
 // the engine takes a bus or address error, as it does at a STOP or a halt.
 // What the 68070 defines differently from the oracle is listed in
 // `adopted` below with its data sheet reference, and checked by cpu_tb.cpp
@@ -64,8 +70,13 @@ namespace {
 
 // Condition codes an instruction leaves undefined, which the comparison
 // ignores for that instruction. Each entry names its source.
-uint16_t undefined_flags(uint16_t opcode) {
-    (void)opcode;
+uint16_t undefined_flags(uint16_t opcode, uint16_t sr) {
+    // DIVU and DIVS that overflow (V set): the manual leaves N and Z
+    // undefined and says C is cleared, which the engine does. The oracle
+    // sets N for DIVU and keeps the old C for DIVS.
+    if ((opcode & 0xf0c0) == 0x80c0 && (sr & 2)) return 0x000d;
+    // ABCD, SBCD and NBCD: the manual leaves N and V undefined.
+    if ((opcode & 0xb1f0) == 0x8100 || (opcode & 0xffc0) == 0x4800) return 0x000a;
     return 0;
 }
 
@@ -82,9 +93,12 @@ bool run_case(uint32_t seed, unsigned steps, Totals &totals) {
     auto word = [&]() -> uint16_t {
         for (;;) {
             const uint16_t value = uint16_t(random());
-            if (random() % 8 == 0) return value;
-            if (value == 0x4e72) continue;                         // STOP ends the case
-            if (m68k_is_valid_instruction(value, M68K_CPU_TYPE_68000)) return value;
+            if (value == 0x4e72 || value == 0x4e73) continue;      // STOP ends the case; RTE
+            if ((value & 0xffc0) == 0x40c0) continue;              // MOVE from SR
+            if ((value & 0xffc0) == 0xf600) continue;              // the oracle runs the 68040's MOVE16
+            const bool valid = m68k_is_valid_instruction(value, M68K_CPU_TYPE_68000);
+            if (valid != bool(m68k_is_valid_instruction(value, M68K_CPU_TYPE_68010))) continue;
+            if (valid || random() % 8 == 0) return value;
         }
     };
     for (uint32_t address = 0; address < m68070::MEMORY_BYTES; address += 2) bench.poke16(address, word());
@@ -92,7 +106,7 @@ bool run_case(uint32_t seed, unsigned steps, Totals &totals) {
     reference = bench.memory;
 
     m68k_init();
-    m68k_set_cpu_type(M68K_CPU_TYPE_SCC68070);
+    m68k_set_cpu_type(M68K_CPU_TYPE_68010);
     m68k_pulse_reset();
     // The oracle's first call after reset only spends its reset cycles, and
     // it leaves reset with Z set where the engine has every flag clear.
@@ -140,8 +154,11 @@ bool run_case(uint32_t seed, unsigned steps, Totals &totals) {
         for (unsigned n = 0; n < 16; ++n)
             compare(names[n], bench.cpu().fes_68070_cpu__DOT__regs[n], m68k_get_reg(nullptr, m68k_register_t(M68K_REG_D0 + n)));
         compare("pc", bench.pc(), m68k_get_reg(nullptr, M68K_REG_PC));
-        const uint16_t ignore = undefined_flags(opcode);
+        const uint16_t ignore = undefined_flags(opcode, bench.sr());
         compare("sr", bench.sr() & ~ignore, m68k_get_reg(nullptr, M68K_REG_SR) & ~ignore);
+        // Carry the engine's value of an ignored flag into the oracle, so
+        // the instructions that follow start from the same flags.
+        if (ignore) m68k_set_reg(M68K_REG_SR, bench.sr());
         compare("other stack pointer", bench.other_sp(),
                 m68k_get_reg(nullptr, bench.sr() & 0x2000 ? M68K_REG_USP : M68K_REG_ISP));
         std::vector<uint32_t> touched = bench.written;

@@ -72,14 +72,27 @@ wait states. This is the only case in CI.
 `lockstep` runs random instruction streams and compares the registers, both
 stack pointers, the status register and every written byte after each
 instruction with [Musashi](https://github.com/kstenerud/Musashi) (MIT), an
-independent instruction-level emulator, set to its SCC68070 type.
-`scripts/fes_68070_oracle.py` clones the pinned revision into the ignored
-build directory and compiles it; nothing of it is in this repository, and it
-is fetched only with `--download`. Musashi does not model address errors, so
-a stream ends when the engine takes one.
+independent instruction-level emulator. `scripts/fes_68070_oracle.py` clones
+the pinned revision into the ignored build directory and compiles it; nothing
+of it is in this repository, and it is fetched only with `--download`.
 
-**The lockstep case has not been run yet.** Until it has, the instruction
-set rests on the directed programs alone, which cover a small part of it.
+The last run, on 2026-12-15, compared 3,837,018 instructions over 12,000
+seeds with no difference.
+
+What that run does not cover:
+
+- Musashi is set to 68010, not to its SCC68070 type, which decodes 68020
+  extension words and shift flags the 68070 does not have. The 68010 has the
+  68000's instruction results and the same four-word frame. The streams leave
+  out what the two differ in: the 68010's extra instructions, MOVE from SR,
+  and RTE. Those rest on the directed programs.
+- Musashi does not model address errors. A stream ends when the engine takes
+  one, which is how five in six of the seeds ended, after about 320
+  instructions on average.
+- No stream raises an interrupt or a bus error, and STOP is left out.
+- The flags the manual leaves undefined are not compared where the engine
+  keeps the manual's result: N, Z and C of a divide that overflows, and N
+  and V of the decimal instructions.
 
 These are host simulations. They establish no timing, area or hardware
 behaviour.
@@ -107,13 +120,15 @@ Before the data sheet was obtained, the exception-frame code of two
 emulators (MAME's `m68kcpu.h` and CeDImu's `SCC68070`) was read to find out
 whether the 68070's frames differ from the 68000's. Every frame fact in the
 RTL was then taken from the data sheet instead, which differs from both in
-the long frame's layout. No emulator or other CPU core source was used to
-write the instruction set. Musashi is used only as a compiled test oracle.
+the long frame's layout. Apart from the undefined results described next, no emulator or other CPU
+core source was used to write the instruction set.
 
-Where the Motorola manual leaves a result undefined (the N and V flags of
-the decimal instructions, the flags of an overflowed divide, the unused flags
-of CHK), the lockstep bench will show what the oracle does; each such case is
-then either matched or listed in the bench as ignored, with its reason.
+Where the Motorola manual leaves a result undefined, the engine was made to
+agree with the oracle: Z, V and C of CHK, and the results of ABCD, SBCD and
+NBCD on operands that are not decimal digits. These were found from lockstep
+differences, and for CHK and signed divide by reading about forty lines of
+the oracle's handlers. They are the oracle's behaviour, not a measured
+68070's.
 
 The RTL and benches are GPL-3.0-or-later; each file carries its SPDX
 identifier.

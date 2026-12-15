@@ -250,8 +250,8 @@ module fes_68070_cpu (
     logic [4:0]  x_ccr;                // X N Z V C
     logic [4:0]  x_bit;
     logic [4:0]  bcd_lo;
-    logic [4:0]  bcd_hi;
-    logic        bcd_lc, bcd_hc;
+    logic [9:0]  bcd_bin, bcd_fix;
+    logic        bcd_hc;
     logic signed [31:0] x_muls;
 
     always_comb begin
@@ -276,8 +276,8 @@ module fes_68070_cpu (
         x_muls = $signed({{16{op_val[1][15]}}, op_val[1][15:0]}) * $signed({{16{op_val[0][15]}}, op_val[0][15:0]});
         x_res = 32'd0;
         bcd_lo = 5'd0;
-        bcd_hi = 5'd0;
-        bcd_lc = 1'b0;
+        bcd_bin = 10'd0;
+        bcd_fix = 10'd0;
         bcd_hc = 1'b0;
         case (op)
             OP_MOVE: begin
@@ -313,25 +313,36 @@ module fes_68070_cpu (
                 endcase
                 x_ccr[3:0] = {msb(x_res, size), zext(x_res, size) == 32'd0, 2'b00};
             end
+            // Decimal arithmetic is binary arithmetic on the byte followed by
+            // a correction of each digit, so operands that are not decimal
+            // digits still give the result the binary adder would. The manual
+            // leaves N and V undefined; these agree with the lockstep oracle.
             OP_ABCD: begin
                 bcd_lo = {1'b0, x_a[3:0]} + {1'b0, x_b[3:0]} + {4'd0, sr[4]};
-                bcd_lc = bcd_lo > 5'd9;
-                if (bcd_lc) bcd_lo = bcd_lo + 5'd6;
-                bcd_hi = {1'b0, x_a[7:4]} + {1'b0, x_b[7:4]} + {4'd0, bcd_lc};
-                bcd_hc = bcd_hi > 5'd9;
-                if (bcd_hc) bcd_hi = bcd_hi + 5'd6;
-                x_res = {24'd0, bcd_hi[3:0], bcd_lo[3:0]};
+                bcd_bin = {2'b00, x_a[7:0]} + {2'b00, x_b[7:0]} + {9'd0, sr[4]};
+                bcd_fix = bcd_lo > 5'd9 ? bcd_bin + 10'd6 : bcd_bin;
+                bcd_hc = bcd_fix > 10'h099;
+                if (bcd_hc) bcd_fix = bcd_fix + 10'h060;
+                x_res = {24'd0, bcd_fix[7:0]};
+                x_ccr = {bcd_hc, x_res[7], x_res[7:0] == 8'd0 && sr[2], !bcd_bin[7] && x_res[7], bcd_hc};
+            end
+            // NBCD is the ten's complement: $9A less the operand, with a
+            // low digit of ten carried into the high digit.
+            OP_NBCD: begin
+                bcd_bin = 10'h09a - {2'b00, x_b[7:0]} - {9'd0, sr[4]};
+                bcd_hc = bcd_bin[7:0] != 8'h9a;
+                bcd_fix = bcd_bin[3:0] == 4'ha ? {2'b00, bcd_bin[7:4] + 4'd1, 4'd0} : bcd_bin;
+                x_res = {24'd0, bcd_fix[7:0]};
                 x_ccr = {bcd_hc, x_res[7], x_res[7:0] == 8'd0 && sr[2], 1'b0, bcd_hc};
             end
-            OP_SBCD, OP_NBCD: begin
+            OP_SBCD: begin
                 bcd_lo = {1'b0, x_a[3:0]} - {1'b0, x_b[3:0]} - {4'd0, sr[4]};
-                bcd_lc = bcd_lo[4];
-                if (bcd_lc) bcd_lo = bcd_lo - 5'd6;
-                bcd_hi = {1'b0, x_a[7:4]} - {1'b0, x_b[7:4]} - {4'd0, bcd_lc};
-                bcd_hc = bcd_hi[4];
-                if (bcd_hc) bcd_hi = bcd_hi - 5'd6;
-                x_res = {24'd0, bcd_hi[3:0], bcd_lo[3:0]};
-                x_ccr = {bcd_hc, x_res[7], x_res[7:0] == 8'd0 && sr[2], 1'b0, bcd_hc};
+                bcd_bin = {2'b00, x_a[7:0]} - {2'b00, x_b[7:0]} - {9'd0, sr[4]};
+                bcd_fix = bcd_lo[4] || bcd_lo[3:0] > 4'd9 ? bcd_bin - 10'd6 : bcd_bin;
+                bcd_hc = bcd_bin[8] || bcd_fix[8] || bcd_fix[7:0] > 8'h99;
+                if (bcd_hc) bcd_fix = bcd_fix - 10'h060;
+                x_res = {24'd0, bcd_fix[7:0]};
+                x_ccr = {bcd_hc, x_res[7], x_res[7:0] == 8'd0 && sr[2], bcd_bin[7] && !x_res[7], bcd_hc};
             end
             OP_BTST, OP_BCHG, OP_BCLR, OP_BSET: begin
                 x_ccr[2] = !op_val[1][x_bit];
@@ -473,6 +484,7 @@ module fes_68070_cpu (
     wire unused = &{1'b0, div_rem[31]};
     wire div_ge = div_shift >= div_den;
     logic div_overflow;
+    wire [15:0] div_result = div_neg_q ? -div_quo[15:0] : div_quo[15:0];
     logic [15:0] long_word;
 
     always_ff @(posedge clk) begin
@@ -716,14 +728,16 @@ module fes_68070_cpu (
                     sr[1:0] <= 2'b10;
                     state <= ST_FETCH;
                 end else begin
-                    sr[3:0] <= {div_neg_q && div_quo[15:0] != 16'd0, div_quo[15:0] == 16'd0, 2'b00};
-                    regs[{1'b0, f_rx}] <= {div_neg_r ? -div_rem[15:0] : div_rem[15:0],
-                                           div_neg_q ? -div_quo[15:0] : div_quo[15:0]};
+                    sr[3:0] <= {div_result[15], div_result == 16'd0, 2'b00};
+                    regs[{1'b0, f_rx}] <= {div_neg_r ? -div_rem[15:0] : div_rem[15:0], div_result};
                     state <= ST_FETCH;
                 end
             end
 
             ST_CHK: begin
+                // The manual defines only N, and only when CHK traps. Z, V
+                // and C here agree with the lockstep oracle.
+                sr[2:0] <= {op_val[1][15:0] == 16'd0, 2'b00};
                 if (op_val[1][15]) begin
                     sr[3] <= 1'b1;
                     raise(V_CHK, pc);
