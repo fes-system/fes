@@ -203,8 +203,9 @@ void lines_and_fields() {
     part.reset();
     part.end_swap();
     equal("status: DA and PA are bits 7 and 5 of CSR1R", part.status(CSR1) & 0x5f, 0x00);
+    equal("status: PA is one without interlace", part.status(CSR1) & 0x20, 0x20);
     while (!part.top.da) part.clock();
-    equal("status: DA reads one in the active lines", part.status(CSR1), 0x80);
+    equal("status: DA reads one in the active lines, with PA", part.status(CSR1), 0xa0);
     equal("timing: DA rises 26 lines after the field starts", part.top.line, 26);
     part.write(DCR1, 0x1000);              // interlace
     // Three rises of DA in a row: two fields, one after the other.

@@ -28,7 +28,10 @@
 //   - The counters run from reset whether or not DE is set; the start-up
 //     sequence of section 3.2 waits on DA before it sets DE.
 //   - An interlaced frame is a field of J lines and one of J + 1; the half
-//     lines of table 5-7 are not modelled. PA is zero without interlace.
+//     lines of table 5-7 are not modelled.
+//   - PA is one without interlace. The data sheet gives it for interlace
+//     alone; table 5-8 gives non-interlace the odd field's ICA pointer, and
+//     the CDI 490's video driver waits for PA with interlace off.
 //   - DA is up for the K active lines of tables 5-6 and 5-7 and no others.
 //   - RSTOUT and HALT, which the part holds for eight frames after RSTIN,
 //     are not here: `reset` is the system reset.
@@ -72,6 +75,8 @@ module cdi_mcd212 (
 );
     logic       di1, di2, dd1, dd2, td, dd, watchdog;
     logic       it1, it2, be_flag;
+    logic       odd;
+    assign pa = !sm || odd;
     logic [2:0] swap;                      // word accesses still to be sent to the ROM
 
     // ---- Decode, table 3-1.
@@ -146,7 +151,7 @@ module cdi_mcd212 (
                 if (line < lines - 10'd1) line <= line + 10'd1;
                 else begin
                     line <= 10'd0;
-                    pa <= sm && !pa;
+                    odd <= !odd;
                 end
             end
         end
@@ -199,7 +204,7 @@ module cdi_mcd212 (
             sixteenth <= 4'd0;
             cycle <= 7'd0;
             line <= 10'd0;
-            pa <= 1'b0;
+            odd <= 1'b0;
             line_start <= 1'b0;
             rom_count <= 4'd0;
             lines_waited <= 2'd0;

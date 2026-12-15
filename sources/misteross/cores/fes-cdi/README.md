@@ -113,7 +113,10 @@ The data sheet leaves these open. Each is a marked `CHOICE` in the RTL:
 - The line and field counters run from reset whether or not DE is set. The
   start-up sequence in section 3.2 waits on DA before it sets DE.
 - An interlaced frame is a field of J lines and one of J + 1. The half lines
-  of table 5-7 are not modelled. PA is zero without interlace.
+  of table 5-7 are not modelled.
+- PA is one without interlace. The data sheet gives it for interlace alone;
+  table 5-8 gives non-interlace the odd field's ICA pointer, and the CDI
+  490's video driver waits for PA to be one with interlace off.
 - DA is up for the K active lines of tables 5-6 and 5-7 and no others. The
   data sheet says only that it is the vertical display active information.
 - `clk` is the MCD212's CLK and the processor runs on the same clock. The
