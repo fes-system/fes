@@ -934,11 +934,11 @@ module pcp5_boot16 (
     // closing FNINIT.
     wire x87_state=sequencer_x87_memory && (op==8'hd9 || op==8'hdd) && (field inside {3'd4,3'd6});
     wire x87_native_layout=pm && wide;
-    // FPREM1, FPREM and FSCALE take ST(1) as well as ST(0), and go to the
-    // unit as D9 C1, which names ST(1), with the instruction in the step.
+    // FYL2X, FPREM1, FPREM and FSCALE take ST(1) as well as ST(0), and go to
+    // the unit as D9 C1, which names ST(1), with the instruction in the step.
     // The unit answers when it has started one and reads ST(1) until it has
     // finished, so a wait with the same ModR/M byte follows.
-    wire x87_pair=sequencer_x87 && op==8'hd9 && (mr inside {8'hf5,8'hf8,8'hfd});
+    wire x87_pair=sequencer_x87 && op==8'hd9 && (mr inside {8'hf1,8'hf5,8'hf8,8'hfd});
     // x87_step: 0 to 6 the environment, 7 to 14 the registers, 15 FNINIT.
     logic [3:0] x87_step;
     logic x87_stepped, x87_registers, x87_restore, x87_native, x87_dword;
@@ -2415,7 +2415,8 @@ module pcp5_boot16 (
                         if (x87_pair) begin
                             scalar_x87_modrm<=8'hc1;
                             x87_kind<=mr==8'hf5 ? pcp5_fp_format_pkg::STEP_PREM1 :
-                                      mr==8'hf8 ? pcp5_fp_format_pkg::STEP_PREM : pcp5_fp_format_pkg::STEP_SCALE;
+                                      mr==8'hf8 ? pcp5_fp_format_pkg::STEP_PREM :
+                                      mr==8'hfd ? pcp5_fp_format_pkg::STEP_SCALE : pcp5_fp_format_pkg::STEP_YL2X;
                         end
                         if (x87_state) begin
                             // The environment first: the unit's own transfer
@@ -2673,7 +2674,7 @@ module pcp5_boot16 (
                     first_ea_offset<=operand_offset; phase<=X87_EXEC;
                 end
                 X87_EXEC: begin
-                    if (scalar_x87_done && x87_kind[2]) begin
+                    if (scalar_x87_done && x87_kind[3:2]!=0) begin
                         scalar_x87_opcode<=8'h9b;
                         x87_kind<=pcp5_fp_format_pkg::STEP_NONE;
                     end else if (scalar_x87_done && x87_stepped &&

@@ -46,7 +46,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         // extender gives its client does. There the pipes run only the
         // x87 instructions, and the sequencer the rest.
         bool bounded=false;
-        // FPTAN, FSINCOS, FSIN, FCOS and F2XM1. The oracle's results for these
+        // FPTAN, FSINCOS, FSIN, FCOS, F2XM1 and FYL2X. The oracle's results for these
         // are not a 387's, and the i386 lockstep compares them under a rule of
         // its own (lockstep_tb.cpp's transcendental rule, #1958). The same
         // rule is applied here. A result register in which the oracle holds
@@ -67,6 +67,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                 case 0xf2: return 2;
                 case 0xfb: return 3;
                 case 0xf0: case 0xfe: case 0xff: return 1;
+                // FYL2X's result is ST(0) once it has popped.
+                case 0xf1: return 1;
                 default: return 0;
             }
         }
@@ -731,9 +733,38 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             with(rm,"the smallest normal",nullptr,smallest);
             with(rm,"a denormal",nullptr,denormal);
         }
-        // FPREM1, FPREM and FSCALE with one of their two registers empty,
-        // and C2 set where ST(0) is not.
-        for (unsigned rm:{5u,8u,13u}) for (unsigned empty=0;empty<2;++empty) {
+        // FYL2X: a logarithm of either sign by a y of either sign, x on
+        // each side of one and one itself, powers of two, whose logarithm is
+        // exact, products that overflow and that underflow, and the
+        // operands that have no logarithm.
+        const Real largest={0x7ffe,0xffffffffffffffffull}, just_over_one={0x3fff,0x8000000000000001ull};
+        const Real just_under_one={0x3ffe,0xffffffffffffffffull}, eight={0x4002,0x8000000000000000ull};
+        const Real minus_two={0xc000,0x8000000000000000ull}, small={0x017f,0xc000000000000000ull};
+        const Real smaller={0x0080,0xc000000000000000ull}, too_small={0x007f,0xffffffffffffffffull};
+        with(1,"pi by log 3",&pi,three);
+        with(1,"-3.5 by log 0.75",&minus_three_and_half,three_quarters);
+        with(1,"minus pi by log root two",&minus_pi,root_two);
+        with(1,"pi by log of a little over 1",&pi,just_over_one);
+        with(1,"pi by log of a little under 1",&pi,just_under_one);
+        with(1,"pi by log 8",&pi,eight);
+        with(1,"1.5 by log 0.5",&one_and_half,half);
+        with(1,"the largest by log 3 2^99",&largest,{0x4064,0xc000000000000000ull});
+        with(1,"the largest by log 2^100",&largest,{0x4063,0x8000000000000000ull});
+        with(1,"the smallest normal by log 1.5",&smallest,one_and_half);
+        with(1,"1.5 2^-16000 by log 3",&small,three);
+        with(1,"1.5 2^-16000 by log of a little under 1",&small,just_under_one);
+        with(1,"1.5 2^-16255 by log of a little over 1",&smaller,just_over_one);
+        with(1,"all ones below 2^-16255 by log 3 2^99",&too_small,{0x4064,0xc000000000000000ull});
+        with(1,"minus pi by log -3",&minus_pi,{0xc000,0xc000000000000000ull});
+        with(1,"pi by log 1",&pi,one);
+        with(1,"minus pi by log 1",&minus_pi,one);
+        with(1,"pi by log -2",&pi,minus_two);
+        with(1,"pi by log 0",&pi,zero);
+        with(1,"zero by log 3",&zero,three);
+        with(1,"pi by log of a denormal",&pi,denormal);
+        // FYL2X, FPREM1, FPREM and FSCALE with one of their two registers
+        // empty, and C2 set where ST(0) is not.
+        for (unsigned rm:{1u,5u,8u,13u}) for (unsigned empty=0;empty<2;++empty) {
             const Operand st={"reg",3,rm&7,{},false};
             add({},0,0xd9,int(6+(rm>>3)),&st);
             forms.back().setup={0xdd,uint8_t(0xc0+empty),0xd9,0xe5};       // FFREE ST(0) or ST(1); FXAM
