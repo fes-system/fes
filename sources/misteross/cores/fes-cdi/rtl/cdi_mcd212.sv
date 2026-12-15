@@ -6,9 +6,8 @@
 // ICA/DCA controllers with the registers their instructions load. MCD212
 // data sheet sections 3, 4.1, 5.3, 5.4 and 9.1. See ../README.md.
 //
-// Not here: everything that makes a picture. The instructions for the
-// decoder, h80-hFF in their top byte, go out on `instr1` and `instr2` and
-// nothing reads the display registers or the video memory.
+// The picture is cdi_mcd212_picture, in here: it takes the instructions for
+// the decoder, h80-hFF in their top byte, and reads the video memory.
 //
 // The bus is fes_68070's: a request held until ack, a byte in the low byte
 // of the data. `clk` is the part's CLK, so a line is 16 * 112 or 16 * 120
@@ -18,7 +17,9 @@
 // The DRAM port is shared with the controllers. A cycle is `ram_req` held
 // with its address until `ram_ack`; the next may start on the clock after
 // with no gap. A controller's fetch waits for the processor's cycle to end
-// and the processor's cycle waits for a fetch, one word at a time.
+// and the processor's cycle waits for a fetch, one word at a time. A
+// pixel read goes ahead of a controller's fetch, and the controllers take
+// turns.
 //
 // The data sheet leaves these open; the choices are marked CHOICE below.
 //   - Nothing is selected at h500000-h7FFFFF, which table 3-1 leaves out.
@@ -93,7 +94,12 @@ module cdi_mcd212 (
     // Every instruction the controllers carry out; the decoder's are h80-hFF.
     output logic        instr1_valid, instr2_valid,
     output logic [31:0] instr1, instr2,
-    output logic        instr1_dca, instr2_dca
+    output logic        instr1_dca, instr2_dca,
+
+    // The picture, a line later than the raster above.
+    output logic [7:0]  red, green, blue,
+    output logic        hsync, vsync, hblank, vblank,
+    output logic        pixel_ce
 );
     logic       di1, di2, dd1, dd2, td, dd, watchdog;
     logic       it1, it2, be_flag;
@@ -116,10 +122,11 @@ module cdi_mcd212 (
     wire cpu_ram = req && in_dram && mapped && (bank ? bank2 : bank1);
 
     // ---- The controllers' fetches, through the same table.
-    logic        video_owns, video_second;
-    logic        fetch1_req, fetch2_req;
-    logic [21:1] fetch1_addr, fetch2_addr;
-    wire [21:1]  fetch_addr = video_second ? fetch2_addr : fetch1_addr;
+    logic        video_owns, video_second, video_pixel;
+    logic        fetch1_req, fetch2_req, pixel_req;
+    logic [21:1] fetch1_addr, fetch2_addr, pixel_addr;
+    wire [21:1]  fetch_addr = video_pixel ? pixel_addr : video_second ? fetch2_addr : fetch1_addr;
+    wire         fetch_wanted = video_pixel ? pixel_req : video_second ? fetch2_req : fetch1_req;
     wire         fetch_bank = td ? fetch_addr[20] : fetch_addr[18];
     wire         fetch_there = (td || fetch_addr[20:19] == 2'b00) && (fetch_bank ? bank2 : bank1);
     wire         fetch_ack = video_owns && (ram_ack || !fetch_there);
@@ -188,14 +195,25 @@ module cdi_mcd212 (
     cdi_mcd212_control control1 (
         .clk, .reset, .field, .ica(de && dcr1[9]), .ica_at(even ? 21'h000202 : 21'h000200), .retrace_end,
         .line(line_begin && de && dcr1[9] && dcr1[8]), .wide(cf), .dcp({ddr1[5:0], dcp1[15:2], 2'b00}),
-        .fetch_req(fetch1_req), .fetch_addr(fetch1_addr), .fetch_ack(fetch_ack && !video_second), .fetch_data,
+        .fetch_req(fetch1_req), .fetch_addr(fetch1_addr), .fetch_ack(fetch_ack && !video_pixel && !video_second), .fetch_data,
         .valid(instr1_valid), .instr(instr1), .in_dca(instr1_dca)
     );
     cdi_mcd212_control control2 (
         .clk, .reset, .field, .ica(de && dcr2[9]), .ica_at(even ? 21'h100202 : 21'h100200), .retrace_end,
         .line(line_begin && de && dcr2[9] && dcr2[8]), .wide(cf), .dcp({ddr2[5:0], dcp2[15:2], 2'b00}),
-        .fetch_req(fetch2_req), .fetch_addr(fetch2_addr), .fetch_ack(fetch_ack && video_second), .fetch_data,
+        .fetch_req(fetch2_req), .fetch_addr(fetch2_addr), .fetch_ack(fetch_ack && !video_pixel && video_second), .fetch_data,
         .valid(instr2_valid), .instr(instr2), .in_dca(instr2_dca)
+    );
+
+    cdi_mcd212_picture picture (
+        .clk, .reset, .line_start, .line, .cycle, .sixteenth, .first_active, .active_lines,
+        .cf, .st(standard), .fd, .de,
+        .vsr1({dcr1[5:0], vsr1[15:1]}), .vsr2({dcr2[5:0], vsr2[15:1]}),
+        .cm1(dcr1[11]), .cm2(dcr2[11]), .ft1(ddr1[9]), .ft2(ddr2[9]),
+        .instr1_valid, .instr2_valid, .instr1, .instr2, .instr1_dca, .instr2_dca,
+        .busy(fetch1_req || fetch2_req),
+        .fetch_req(pixel_req), .fetch_addr(pixel_addr), .fetch_ack(fetch_ack && video_pixel), .fetch_data,
+        .red, .green, .blue, .hsync, .vsync, .hblank, .vblank, .pixel_ce
     );
 
     // What an instruction loads, tables 5-11 and 5-12.
@@ -230,10 +248,11 @@ module cdi_mcd212 (
         // The DRAM port: a fetch takes it when the processor's cycle ends or
         // none is running, and gives it back after its one word.
         if (video_owns) begin
-            if (fetch_ack || !(video_second ? fetch2_req : fetch1_req)) video_owns <= 1'b0;
-        end else if ((fetch1_req || fetch2_req) && (!cpu_ram || ram_ack)) begin
+            if (fetch_ack || !fetch_wanted) video_owns <= 1'b0;
+        end else if ((pixel_req || fetch1_req || fetch2_req) && (!cpu_ram || ram_ack)) begin
             video_owns <= 1'b1;
-            video_second <= fetch1_req && fetch2_req ? !video_second : !fetch1_req;   // in turn
+            video_pixel <= pixel_req;
+            if (!pixel_req) video_second <= fetch1_req && fetch2_req ? !video_second : !fetch1_req;   // in turn
         end
 
         if (instr1_valid) begin
@@ -303,6 +322,7 @@ module cdi_mcd212 (
             lines_waited <= 2'd0;
             video_owns <= 1'b0;
             video_second <= 1'b0;
+            video_pixel <= 1'b0;
         end
     end
 endmodule

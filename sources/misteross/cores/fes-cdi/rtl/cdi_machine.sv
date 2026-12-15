@@ -100,6 +100,10 @@ module cdi_machine (
     output logic        instr1_valid, instr2_valid,
     output logic [31:0] instr1, instr2,
     output logic        instr1_dca, instr2_dca,
+    // The picture: one line behind `da`, a `pixel_ce` for each double-resolution pixel.
+    output logic [7:0]  red, green, blue,
+    output logic        hsync, vsync, hblank, vblank,
+    output logic        pixel_ce,
     output logic        halted, stopped
 );
     logic        bus_ack, bus_err, video_ack, video_err;
@@ -157,7 +161,8 @@ module cdi_machine (
         .irq(video_irq),
         .da, .pa, .line_start(), .line(),
         .dcr1(), .dcr2(), .ddr1(), .ddr2(), .vsr1(), .vsr2(), .dcp1(), .dcp2(), .standard(),
-        .instr1_valid, .instr2_valid, .instr1, .instr2, .instr1_dca, .instr2_dca
+        .instr1_valid, .instr2_valid, .instr1, .instr2, .instr1_dca, .instr2_dca,
+        .red, .green, .blue, .hsync, .vsync, .hblank, .vblank, .pixel_ce
     );
     // verilator lint_on PINCONNECTEMPTY
 
