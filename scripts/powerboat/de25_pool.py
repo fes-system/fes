@@ -276,27 +276,99 @@ def _unverified_mutation(run_dir: str | None) -> str:
     return ""
 
 
+def _read_json(path: Path) -> dict | None:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def _explicitly_unmutated(run_dir: str | None) -> bool:
     """True only when ``DE25_RUN_DIR/state.json`` explicitly records ``mutated: false``."""
     if not run_dir:
         return False
-    try:
-        state = json.loads((Path(run_dir) / "state.json").read_text())
-    except (OSError, ValueError):
-        return False
+    state = _read_json(Path(run_dir) / "state.json")
     return isinstance(state, dict) and state.get("mutated") is False
 
 
+def _kit_tokens(board: dict) -> set[str]:
+    serial = board["serial"]
+    return {serial, board["kit_id"], SHORT[serial]}
+
+
+def _verdict_matches_kit(board: dict, verdict: dict) -> bool:
+    """True when every kit identity the verdict names is this board.
+
+    A verdict with ``restore_verified`` and no kit identity does not match:
+    a reused run directory must not free the wrong kit.
+    """
+    named = []
+    for key in ("serial", "kit", "kit_id", "board"):
+        value = verdict.get(key)
+        if isinstance(value, str) and value.strip():
+            named.append(value.strip())
+    if not named:
+        return False
+    accept = _kit_tokens(board)
+    return all(value in accept for value in named)
+
+
+def _verified_restore(board: dict, run_dir: str | None) -> bool:
+    """True when ``verdict.json`` says this kit's restore was verified."""
+    if not run_dir:
+        return False
+    verdict = _read_json(Path(run_dir) / "verdict.json")
+    if not verdict or verdict.get("restore_verified") is not True:
+        return False
+    return _verdict_matches_kit(board, verdict)
+
+
+def _never_claimed_or_mutated(run_dir: str | None) -> bool:
+    """True when the job left no claim and no mutation.
+
+    A missing run directory or a missing ``state.json`` recorded nothing, so
+    the job never claimed or mutated the kit. An unreadable ``state.json`` is
+    not that proof. ``claimed: true`` or ``mutated: true`` did touch it.
+    """
+    if not run_dir:
+        return True
+    path = Path(run_dir) / "state.json"
+    if not path.exists():
+        return True
+    state = _read_json(path)
+    if state is None:
+        return False
+    return state.get("claimed") is not True and state.get("mutated") is not True
+
+
+def _free_line(board: dict, end: str, note: str = "") -> str:
+    line = f"\n## {board['free_marker']} \u2014 {board['kit_id']}; de25-pool-run ended {end}"
+    if note:
+        return f"{line}; {note}.\n"
+    return f"{line}.\n"
+
+
 def _release_text(board: dict, name: str, rc, end: str) -> str:
-    """Ledger entry written when a pool job exits. FREE only when nothing is left unrestored."""
+    """Ledger entry written when a pool job exits. FREE only when nothing is left unrestored.
+
+    A non-zero job rc is not itself a restore failure. ``verdict.json`` with
+    ``restore_verified: true`` for this kit releases FREE and records ``job_rc``
+    separately. A preflight exit (rc=3) that never claimed or mutated the kit
+    is unmutated. A real unverified change stays ``RESTORE_INCOMPLETE``.
+    """
     last = _last_heading(board["status"])
     if "RESTORE_INCOMPLETE" in last:
         return ""  # the runner already marked the kit; never write FREE over it
     if _heading_free(board, last):
         return ""  # the child runner already verified restore and released FREE
     run_dir = os.environ.get("DE25_RUN_DIR")
+    verified = _verified_restore(board, run_dir)
+    preflight = rc == 3 and _never_claimed_or_mutated(run_dir)
     reason = ""
-    if rc is None:
+    if verified or preflight:
+        reason = ""
+    elif rc is None:
         reason = "pool interrupted before the child exited"
     elif rc == 75:
         reason = "child exited rc=75 (runner reports no verified restore)"
@@ -307,7 +379,11 @@ def _release_text(board: dict, name: str, rc, end: str) -> str:
     if reason:
         return (f"\n## KIT D25 RESTORE_INCOMPLETE \u2014 {board['kit_id']}; de25-pool-run ended {end} rc={rc}; "
                 f"{reason}. Needs a human restore check before the kit is FREE.\n")
-    return f"\n## {board['free_marker']} \u2014 {board['kit_id']}; de25-pool-run ended {end}.\n"
+    if verified and rc not in (0, None):
+        return _free_line(board, end, f"restore_verified=true job_rc={rc}")
+    if preflight:
+        return _free_line(board, end, "preflight rc=3 before claim or mutation")
+    return _free_line(board, end)
 
 
 @contextmanager
