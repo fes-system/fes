@@ -2,14 +2,15 @@
 """Capability-aware physical-board selection and FIFO lease queue for DE25 kits.
 
 DE25 kits of one type are equivalent (Deano, 2026-12-10, fes#133): both J8G and
-CBL take any DE25 job and the first free one is used. The one difference is HDMI
-capture. Both kits share a single physical HDMI switch, normally routed to CBL, so
-jobs that need video (or do not declare ``needs_video``, which counts as video) go
-to CBL. J8G only gets capture when Deano flips the switch by hand; then record it
-with DE25_HDMI_SWITCH=J8G or a one-word file ``DE25_HDMI_SWITCH`` next to this
-module. A video job is never put on J8G while the switch is on CBL. Jobs that
-explicitly declare ``needs_video`` = no try the kit without capture first so CBL
-stays free for video jobs.
+CBL take any DE25 job and the first free capable one is used. The one difference
+is HDMI capture. Both kits share a single physical HDMI switch. Capture defaults
+to J8G (Deano, 2026-12-15): CBL has a USB fault, so video jobs and jobs that do
+not declare ``needs_video`` go to J8G and wait for it. ``--kit CBL`` with video
+is refused while capture is on J8G. Jobs that declare ``needs_video`` = no prefer
+CBL, which leaves J8G free for video. Record a moved switch with
+DE25_HDMI_SWITCH=CBL or J8G, or a one-word file ``DE25_HDMI_SWITCH`` next to this
+module. ``DE25_HDMI_SWITCH=J8G`` still pins capture to J8G. A video job is never
+put on the kit that does not have capture.
 
 Callers passing ``--wait`` join a file-backed FIFO ticket queue under
 ``DE25_QUEUE_DIR`` (default ``/home/deano/fes-hil/locks/de25-queue``). Each waiter
@@ -102,14 +103,20 @@ def _poll_seconds(override: float | None = None) -> float:
 
 
 def hdmi_switch() -> str:
-    """Serial of the board the shared HDMI capture switch is routed to (default CBL)."""
+    """Serial of the board the shared HDMI capture switch is routed to (default J8G).
+
+    Unset, empty, J8G and TRWU8J8G select J8G. CBL and TRWU8CBL select CBL.
+    The environment wins over the switch file. Any other value selects J8G.
+    """
     raw = os.environ.get("DE25_HDMI_SWITCH")
     if not raw:
         try:
             raw = SWITCH_FILE.read_text()
         except OSError:
             raw = ""
-    return "TRWU8J8G" if raw.strip().upper() in ("J8G", "TRWU8J8G") else "TRWU8CBL"
+    if raw.strip().upper() in ("CBL", "TRWU8CBL"):
+        return "TRWU8CBL"
+    return "TRWU8J8G"
 
 
 def board_capabilities(name: str, switch: str | None = None) -> frozenset:
@@ -215,17 +222,21 @@ def check() -> dict:
     both = ("TRWU8J8G", "TRWU8CBL")
     j8g, cbl = "TRWU8J8G", "TRWU8CBL"
     checks = {
-        "video_picks_cbl": choose_board(True, both, cbl) == cbl,
-        "undeclared_defaults_to_video": choose_board(None, both, cbl) == cbl,
-        "nonvideo_prefers_kit_without_capture": choose_board(False, both, cbl) == j8g,
-        "nonvideo_uses_cbl_when_j8g_busy": choose_board(False, (cbl,), cbl) == cbl,
-        "nonvideo_uses_j8g_when_cbl_busy": choose_board(False, (j8g,), cbl) == j8g,
-        "video_never_uses_j8g_while_switch_on_cbl": choose_board(True, (j8g,), cbl) is None,
-        "undeclared_never_uses_j8g_while_switch_on_cbl": choose_board(None, (j8g,), cbl) is None,
-        "refusal_names_hdmi_switch": "flip the shared HDMI switch" in refusal(True, (j8g,), cbl),
-        "no_refusal_when_capture_kit_free": refusal(True, both, cbl) == "",
-        "flipped_switch_video_picks_j8g": choose_board(True, both, j8g) == j8g,
-        "flipped_switch_video_never_uses_cbl": choose_board(True, (cbl,), j8g) is None,
+        "video_picks_j8g": choose_board(True, both, j8g) == j8g,
+        "undeclared_defaults_to_video": choose_board(None, both, j8g) == j8g,
+        "nonvideo_prefers_kit_without_capture": choose_board(False, both, j8g) == cbl,
+        "nonvideo_uses_j8g_when_cbl_busy": choose_board(False, (j8g,), j8g) == j8g,
+        "nonvideo_uses_cbl_when_j8g_busy": choose_board(False, (cbl,), j8g) == cbl,
+        "video_never_uses_cbl_while_switch_on_j8g": choose_board(True, (cbl,), j8g) is None,
+        "undeclared_never_uses_cbl_while_switch_on_j8g": choose_board(None, (cbl,), j8g) is None,
+        "video_kit_cbl_refused": _ticket_candidates(True, "CBL", j8g) == (),
+        "undeclared_kit_cbl_refused": _ticket_candidates(None, "CBL", j8g) == (),
+        "nonvideo_kit_cbl_allowed": _ticket_candidates(False, "CBL", j8g) == (cbl,),
+        "refusal_names_hdmi_switch": "flip the shared HDMI switch" in refusal(True, (cbl,), j8g),
+        "no_refusal_when_capture_kit_free": refusal(True, both, j8g) == "",
+        "cbl_switch_video_picks_cbl": choose_board(True, both, cbl) == cbl,
+        "cbl_switch_video_never_uses_j8g": choose_board(True, (j8g,), cbl) is None,
+        "cbl_switch_nonvideo_prefers_j8g": choose_board(False, both, cbl) == j8g,
     }
     return {"passed": all(checks.values()), "checks": checks}
 
@@ -739,7 +750,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--needs-video", choices=("yes", "no"), default=None,
                         help="job requirement; omitted means video")
     parser.add_argument("--kit", choices=("J8G", "CBL"), default=None,
-                        help="optional: restrict --run to one kit; a video job on J8G is refused while the HDMI switch is on CBL")
+                        help="optional: restrict --run to one kit; a video job on CBL is refused while HDMI capture is on J8G")
     parser.add_argument("--wait", action="store_true",
                         help="wait in FIFO queue until an eligible DE25 kit is free")
     parser.add_argument("--wait-timeout", type=float, default=0.0,
