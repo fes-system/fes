@@ -12,7 +12,8 @@ no board top, no package and no recipe.
 | MCD212, system half | `rtl/cdi_mcd212.sv`: the reset memory swap, the address decode, the two DRAM banks, the ROM's data acknowledge delay, the bus-error watchdog with its flag, the control and status registers, the interrupt equation, and the line and field counters behind the DA and PA status bits |
 | MCD212, video half | **Not written.** The display registers are held and nothing reads them: no ICA or DCA, no pixel decoding, no planes, no cursor, no sync or picture outputs |
 | Machine | `rtl/cdi_machine.sv` joins the two, deselects the MCD212 for the board's devices at `h300000`-`h3FFFFF` and puts the MCD212's interrupt on INT1N. The DRAM, the ROM and the devices are ports |
-| CD drive and audio, the slave processor and pointing-device port, the clock and non-volatile RAM, digital video | **Not written** |
+| Clock and non-volatile RAM | `rtl/cdi_m48t08.sv`: the M48T08's 8K bytes and its clock and calendar, with the read, write and stop bits. It takes a pulse each second from the machine. Nothing loads or saves its contents yet |
+| CD drive and audio, the slave processor and pointing-device port, digital video | **Not written** |
 
 No Philips ROM is in this repository and none was downloaded for it. The
 board facts below that come from a ROM were read from system ROM files the
@@ -55,6 +56,10 @@ What is still not known:
 - the board decoder's equations. The CDI 210's is a PAL on A23-A15 whose
   equations its service manual does not print; `cdi_machine` gives the
   board all of `h300000`-`h3FFFFF`;
+- which clock and non-volatile RAM part the 490 has. The M48T08 here is
+  the one in the CDI 210's parts list; a 1994 Philips fax says later 220s
+  carry 32 KB. The ROM's driver looks for the repeat at `h324010` and so
+  takes either;
 - what the slave processor, the MCD221 and the MCD270 do at their ports,
   beyond Motorola's technical summaries;
 - what answers at the MCD212's system I/O select, and the decode above
@@ -115,7 +120,7 @@ Where the data sheet disagrees with itself:
 
 ## Verification
 
-`make sim-fes-cdi` runs two Verilator benches.
+`make sim-fes-cdi` runs three Verilator benches.
 
 `mcd212` drives `cdi_mcd212` as the bus master and checks it against the data
 sheet's tables: the four swapped accesses and the fifth; every row of the
@@ -125,14 +130,23 @@ lines for four modes; DA and PA in the status register; interlace; the
 watchdog off and on with its flag; the interrupt bits and both disables; and
 byte accesses to the registers and during the swap.
 
+`m48t08` checks `cdi_m48t08` against its data sheet: the RAM beside the
+clock's eight bytes; counting through the minute, hour, day, month and year,
+with February in 1993, 1996 and year 00; the registers held by R while the
+clock goes on; the clock loaded when W is cleared; ST stopping it; and the
+bits that read back.
+
 `machine` runs a program of this bench's own from the ROM: reset vectors
 through the swap, all four DRAM quarters, an absent address ending in the
 processor's bus-error exception with the flag set in the MCD212, the
-start-up sequence followed by polling DA, and a board device at `h310001`
-that the DRAM under it does not see.
+start-up sequence followed by polling DA, a board device at `h310001`
+that the DRAM under it does not see, and the non-volatile RAM on the even
+addresses at `h320010`, repeating at `h324010`.
 
 Not tested: the MCD212's interrupt reaching the processor, since nothing
-sets IT1 or IT2 until the video half exists.
+sets IT1 or IT2 until the video half exists; an odd byte address in the
+non-volatile RAM's block, which nothing answers; and the clock counting
+inside the machine.
 
 These are host simulations. They establish no timing, area or hardware
 behaviour. No Philips ROM runs in them.
@@ -146,6 +160,10 @@ Read for this, with SHA-256 of the copy read:
   `fac8b26b1830bd7899245c6f0bd56d2c42991ac80a3960578ff16dc7b1bb5947`).
   Sections 3, 4.1, 5.3 and 9.1; tables 3-1, 3-2, 4-1, 5-5, 5-6 and 9-2 to
   9-8 were read from the page images, not from extracted text.
+
+For the clock and non-volatile RAM: SGS-Thomson, *M48T08, M48T18* data
+sheet (<http://www.icdia.co.uk/docs/m48t08.pdf>,
+`fccd50a5c00109c94ff7e16fae896e9be96c729e54a23c7525379641e154b9aa`).
 
 For the board:
 
@@ -201,12 +219,10 @@ Fetched from the same site and not yet used:
   (<http://www.icdia.co.uk/techdocs/cdi660_cdi670_techdoc.pdf>,
   `7ba23b025795e53c26a24af6d44cd8614e724d18ebdc23028ab6eee95ccf3553`).
 - *Pointing devices* (<http://www.icdia.co.uk/docs/pointing_devices.pdf>,
-  `660cf0d8cabfaf37236b2c11b1c522d07a0e39d60ee5a0abf0e55f96479c64ee`), the
-  digital video extension note
+  `660cf0d8cabfaf37236b2c11b1c522d07a0e39d60ee5a0abf0e55f96479c64ee`) and
+  the digital video extension note
   (<http://www.icdia.co.uk/docs/fmv_extension.pdf>,
-  `2e24208dd5db8f6a99fa41925585cb930a3a75642eabd2115d3cad15b57aaa81`) and
-  the M48T08 data sheet (<http://www.icdia.co.uk/docs/m48t08.pdf>,
-  `fccd50a5c00109c94ff7e16fae896e9be96c729e54a23c7525379641e154b9aa`).
+  `2e24208dd5db8f6a99fa41925585cb930a3a75642eabd2115d3cad15b57aaa81`).
 
 A web search summary quoted an emulator's memory map for a player. It was
 not opened and nothing rests on it.

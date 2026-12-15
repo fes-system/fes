@@ -9,6 +9,12 @@
 // addresses in the system ROM's device descriptors. That is inside the
 // MCD212's DRAM range, so the board's decoder must deselect the MCD212
 // there.
+// The clock and non-volatile RAM is here: an M48T08 on the upper data
+// byte, so its bytes are at the even addresses of h320000-h32FFFF and
+// repeat every h4000. The ROM's driver reads and writes it so, and looks
+// for the repeat at h324010. An odd byte address there is not answered.
+// CHOICE: the part is the M48T08 of the CDI 210's parts list; the 490's
+// own is not documented. A word read's lower byte is ones.
 // CHOICE: it does so for all of h300000-h3FFFFF. The decoder's equations
 // are not published; the CDI 210's decoder works on A23-A15.
 //
@@ -53,6 +59,8 @@ module cdi_machine (
     input  logic [15:0] ext_rdata,
     input  logic        ext_avec,
     output logic        board_cs,          // h300000-h3FFFFF: a board device, answered through ext_*
+    output logic        nvram_cs,          // but not this one: it is in here
+    input  logic        second,            // one clk each second, for the clock
 
     input  logic        in2_n, in4_n, in5_n, nmi_n, int2_n,
     input  logic        timer_tick, uart_tick, i2c_tick,
@@ -74,6 +82,13 @@ module cdi_machine (
     logic [15:0] bus_rdata, video_rdata;
     wire acknowledge = bus_fc == 3'b111;
     assign board_cs = !acknowledge && bus_addr[31:20] == 12'h003;
+    assign nvram_cs = board_cs && bus_addr[19:16] == 4'h2 && (bus_word || !bus_addr[0]);
+    logic       nvram_ack;
+    logic [7:0] nvram_rdata;
+    cdi_m48t08 nvram (
+        .clk, .second, .cs(bus_req && nvram_cs), .we(bus_we), .addr(bus_addr[13:1]),
+        .wdata(bus_word ? bus_wdata[15:8] : bus_wdata[7:0]), .ack(nvram_ack), .rdata(nvram_rdata)
+    );
     wire video_cs = !acknowledge && bus_addr[31:23] == 9'd0 && !board_cs;
 
     // verilator lint_off PINCONNECTEMPTY
@@ -91,7 +106,7 @@ module cdi_machine (
     cdi_mcd212 video (
         .clk, .reset, .bank1, .bank2,
         .req(bus_req && !acknowledge), .cs(video_cs), .we(bus_we), .word(bus_word), .addr(bus_addr[22:0]),
-        .wdata(bus_wdata), .other_ack(ext_ack),
+        .wdata(bus_wdata), .other_ack(ext_ack || nvram_ack),
         .ack(video_ack), .err(video_err), .rdata(video_rdata),
         .ram_req, .ram_bank, .ram_addr, .ram_ack, .ram_rdata,
         .rom_cs, .rom_addr, .rom_rdata, .io_cs, .io_ack, .io_rdata,
@@ -101,7 +116,7 @@ module cdi_machine (
     );
     // verilator lint_on PINCONNECTEMPTY
 
-    assign bus_ack = ext_ack || video_ack;
-    assign bus_err = ext_ack ? ext_err : video_err;
-    assign bus_rdata = ext_ack ? ext_rdata : video_rdata;
+    assign bus_ack = ext_ack || nvram_ack || video_ack;
+    assign bus_err = ext_ack ? ext_err : nvram_ack ? 1'b0 : video_err;
+    assign bus_rdata = ext_ack ? ext_rdata : nvram_ack ? (bus_word ? {nvram_rdata, 8'hff} : {8'd0, nvram_rdata}) : video_rdata;
 endmodule

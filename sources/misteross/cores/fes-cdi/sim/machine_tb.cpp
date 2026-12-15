@@ -92,7 +92,7 @@ struct Machine {
             } else top.ram_rdata = top.bus_word ? uint16_t(bank[a] << 8 | bank[a + 1]) : bank[a];
         }
         if (top.board_cs != (top.bus_addr >> 20 == 3)) ++board_outside;
-        if (top.bus_req && top.board_cs) {
+        if (top.bus_req && top.board_cs && !top.nvram_cs && (top.bus_addr >> 16 & 0xf) != 2) {
             const uint32_t a = top.bus_addr & 0xfffff;
             top.ext_ack = 1;
             if (top.bus_we) board[a] = uint8_t(top.bus_wdata);
@@ -136,6 +136,8 @@ void boot() {
                          copy_word(ROM + 4, 0x002008) +
                          word_to(0x1111, 0x210000) + Words{0x13fc, 0x00a7} + address(0x310001) +   // MOVE.B #$A7,$310001
                          copy_byte(0x310001, 0x00200a) + copy_word(0x210000, 0x00200c) +
+                         Words{0x13fc, 0x005c} + address(0x320010) + Words{0x13fc, 0x00c5} + address(0x320012) +
+                         copy_byte(0x324010, 0x00200e) + copy_word(0x320010, 0x002010) + copy_byte(0x320012, 0x002012) +
                          word_to(0x0001, CSR1);
     const uint32_t resume = ENTRY + 2 * uint32_t(before.size() + fault.size());
     m.load(ROM, address(0x00008000) + address(ENTRY));
@@ -158,6 +160,9 @@ void boot() {
     equal("boot: and reads it back", m.word(0x00200a) >> 8, 0xa7);
     equal("boot: the DRAM under it at h210000 is untouched", m.word(0x00200c), 0x1111);
     equal("boot: the board select is h300000-h3FFFFF alone", m.board_outside, 0);
+    equal("boot: the non-volatile RAM repeats every h4000", m.word(0x00200e) >> 8, 0x5c);
+    equal("boot: a word read has its byte in the upper half", m.word(0x002010), 0x5cff);
+    equal("boot: its next byte is two addresses on", m.word(0x002012) >> 8, 0xc5);
     equal("boot: one bus error was taken", m.word(0x002040), 1);
     equal("boot: with the long frame's format and the bus-error vector", m.word(0x002042), 0xf008);
     equal("boot: the MCD212 flagged it, once", m.word(0x002020), 0x0100);
