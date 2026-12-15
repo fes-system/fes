@@ -10,6 +10,13 @@ records why ports are forks behind one versioned shell. The contract is
 
 ## What the shell provides
 
+- **Upstream's core-side `sys/` modules.** Cores instantiate some of
+  upstream's `sys/` inside `emu`: `video_mixer` with its scandoubler, hq2x,
+  gamma and cleaner, `video_freak`, `video_freezer`, `arcade_video`,
+  `iir_filter`, `sd_card` and `math.sv`'s dividers. The shell compiles them
+  from Template_MiSTer d6324f2 into every port, as SystemVerilog. The only
+  edits are Quartus Pro fixes marked `FES:` (`build.SYS_HELPERS`). They are
+  built into the package, so they need no runtime minor.
 - **HPS link.** `fes_mister_hps_link.v` drives the core's `HPS_BUS`.
   `fes_mister_gp_crossing.v` moves each 32-bit GP word whole, in both
   directions, between the board's 100 MHz peripheral clock and the core's
