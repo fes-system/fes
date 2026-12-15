@@ -177,7 +177,7 @@ reg [26:0] beat = 0;
 always @(posedge clk) beat <= beat + 1'd1;
 // TEST: the picture shows five rows of 32 cells, MSB left, white when set:
 // the bridge's init words N, M, C0, C1, then {init_done}; a sixth row shows
-// locked, the core beat and the picture's own beat in cells 0..2.
+// locked, the core beat, the picture's own beat and the first pass in cells 0..3.
 reg [1:0] vlk_sync = 0, vcb_sync = 0;
 reg [25:0] vbeat = 0;
 always @(posedge clk_vid) begin
@@ -187,7 +187,7 @@ always @(posedge clk_vid) begin
 end
 wire [2:0]  row  = v / 9'd40;
 wire [4:0]  col  = 5'd31 - h / 9'd10;
-wire [31:0] word = row == 5 ? {29'd0, vbeat[25], vcb_sync[1], vlk_sync[1]} : rb[row];
+wire [31:0] word = row == 5 ? {28'd0, passed_sync[1], vbeat[25], vcb_sync[1], vlk_sync[1]} : rb[row];
 wire        cbox = h < 320 && v < 240 && (h % 9'd10) != 9 && (v % 9'd40) < 36;
 wire        lit  = cbox && word[col];
 assign VGA_R = VGA_DE && lit ? 8'hff : 8'h00;
