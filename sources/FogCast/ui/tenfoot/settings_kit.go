@@ -24,6 +24,43 @@ func (a *App) SetKitDisplay(targetID string) {
 	a.publishKitNameLocked()
 }
 
+// SetKitWiredStatus installs an optional wired-network status supplier used by
+// bare-metal runtimes without Linux sysfs / netlink. Passing nil clears it.
+func (a *App) SetKitWiredStatus(fn func() string) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	a.kitWiredStatusFn = fn
+	a.mu.Unlock()
+}
+
+// SetKitDefaultName installs an optional default kit name supplier (e.g.
+// derived from the kit's hardware MAC) for bare-metal runtimes.
+func (a *App) SetKitDefaultName(fn func() string) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	a.kitDefaultNameFn = fn
+	a.publishKitNameLocked()
+	a.mu.Unlock()
+}
+
+func (a *App) kitWiredStatusLocked() string {
+	if a != nil && a.kitWiredStatusFn != nil {
+		return a.kitWiredStatusFn()
+	}
+	return kitWiredStatus()
+}
+
+func (a *App) kitDefaultNameLocked() string {
+	if a != nil && a.kitDefaultNameFn != nil {
+		return a.kitDefaultNameFn()
+	}
+	return kitDefaultName()
+}
+
 // maxKitNameRunes bounds a kit name so it fits beside Home's title.
 const maxKitNameRunes = 24
 
@@ -76,7 +113,7 @@ func (a *App) kitDisplayNameLocked() string {
 	if a.kitName != "" {
 		return a.kitName
 	}
-	return kitDefaultName()
+	return a.kitDefaultNameLocked()
 }
 
 func (a *App) openKitNameOSKLocked() {
@@ -126,7 +163,7 @@ var kitWiredStatus = func() string {
 
 func (a *App) refreshSettingsWiredLocked() {
 	if a.kitDisplay {
-		a.settingsWired = kitWiredStatus()
+		a.settingsWired = a.kitWiredStatusLocked()
 	}
 }
 

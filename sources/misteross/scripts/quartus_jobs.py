@@ -45,6 +45,13 @@ processes, and
 writes it to $FES_QUARTUS_RUN_DIR/peak-rss.json when that is set: the figure
 the pools in quartus_tools are sized from.
 
+A Pro job exports the Platform Designer heap cap (scripts/qsys_java.py).
+FES_QSYS_JAVA_XMX defaults to 8g; an empty value leaves the heap uncapped.
+The cap is _JAVA_OPTIONS and JAVA_TOOL_OPTIONS -Xmx, so the JVM that
+quartus_ipgenerate starts sees it. Quartus Pro 26.3 documents
+qsys-generate --jvm-max-heap-size, and a direct qsys-generate gets that flag.
+quartus_ipgenerate does not forward it.
+
 A Pro job is reserved its full peak unless a verified measurement
 (quartus-workload-measurements.toml) matches it. --peak-gib N declares a
 smaller job's own peak instead, such as synthesis alone or a timing report on
@@ -84,7 +91,7 @@ REPO = ROOT.parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts import gcp_burst, quartus_tools, quartus_workloads  # noqa: E402
+from scripts import gcp_burst, qsys_java, quartus_tools, quartus_workloads  # noqa: E402
 
 # Build hosts: the SSH name that reaches each (its hostname is the same), and
 # each edition's QUARTUS_ROOTDIR there. Local hosts are always tried before an
@@ -1816,6 +1823,14 @@ def run(edition: str, label: str, command: list[str], sample_seconds: float = 5.
     return code
 
 
+def job_environment(edition: str) -> dict:
+    """Environment of a leased job. Pro exports the Platform Designer heap cap
+    so a shell script's quartus_ipgenerate inherits it. Lite is unchanged."""
+    if edition == "pro":
+        return qsys_java.capped_environment()
+    return dict(os.environ)
+
+
 def _run(edition: str, label: str, command: list[str], sample_seconds: float,
          cap_seconds: float, outcome: dict | None = None) -> int:
     """COMMAND under a slot of this host's pool.
@@ -1902,7 +1917,7 @@ def _run(edition: str, label: str, command: list[str], sample_seconds: float,
         try:
             lease_fd = quartus_tools.quartus_lease_fd(edition)
             process = subprocess.Popen(command, start_new_session=True, pass_fds=(lease_fd,),
-                                       env=dict(os.environ, **{JOB_TOKEN: token}))
+                                       env=dict(job_environment(edition), **{JOB_TOKEN: token}))
             if pending_signal:
                 _signal_all([process.pid], pending_signal[0])
             while True:

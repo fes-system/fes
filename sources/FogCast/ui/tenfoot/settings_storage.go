@@ -102,16 +102,16 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 // network and the PIN that page asks for.
 func (a *App) contentPageValueLocked() string {
 	page := a.storage.page
-	address := kitWiredAddress()
+	address := kitWiredAddressFrom(a.kitWiredStatusLocked())
 	if address == "" {
 		return fmt.Sprintf("no network  ·  PIN %s", page.PIN)
 	}
 	return fmt.Sprintf("http://%s:%d  ·  PIN %s", address, page.Port, page.PIN)
 }
 
-// kitWiredAddress is the kit's IPv4 address on its wired port, or "".
-func kitWiredAddress() string {
-	_, address, ok := strings.Cut(kitWiredStatus(), "·")
+// kitWiredAddressFrom parses the kit's IPv4 address from a wired-link status string.
+func kitWiredAddressFrom(status string) string {
+	_, address, ok := strings.Cut(status, "·")
 	if !ok {
 		return ""
 	}
