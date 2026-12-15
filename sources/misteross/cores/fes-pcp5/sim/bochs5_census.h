@@ -46,7 +46,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         // extender gives its client does. There the pipes run only the
         // x87 instructions, and the sequencer the rest.
         bool bounded=false;
-        // FPTAN, FSINCOS, FSIN, FCOS, F2XM1, FYL2X and FPATAN. The oracle's results for these
+        // FPTAN, FSINCOS, FSIN, FCOS, F2XM1, FYL2X, FPATAN and FYL2XP1. The oracle's results for these
         // are not a 387's, and the i386 lockstep compares them under a rule of
         // its own (lockstep_tb.cpp's transcendental rule, #1958). The same
         // rule is applied here. A result register in which the oracle holds
@@ -67,8 +67,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                 case 0xf2: return 2;
                 case 0xfb: return 3;
                 case 0xf0: case 0xfe: case 0xff: return 1;
-                // The result of FYL2X and FPATAN is ST(0) once they have popped.
-                case 0xf1: case 0xf3: return 1;
+                // The result of FYL2X, FPATAN and FYL2XP1 is ST(0) once they have popped.
+                case 0xf1: case 0xf3: case 0xf9: return 1;
                 default: return 0;
             }
         }
@@ -798,9 +798,34 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         with(3,"zero over 3",&zero,three);
         with(3,"pi over zero",&pi,zero);
         with(3,"pi over a denormal",&pi,denormal);
-        // FYL2X, FPATAN, FPREM1, FPREM and FSCALE with one of their two
-        // registers empty, and C2 set where ST(0) is not.
-        for (unsigned rm:{1u,3u,5u,8u,13u}) for (unsigned empty=0;empty<2;++empty) {
+        // FYL2XP1: x of either sign, too small to change, on each side of
+        // where 1 + x is summed, at the end of its range and outside it.
+        const Real minus_hundredth={0xbff8,0xa3d70a3d70a3d70aull};
+        const Real quarter={0x3ffd,0x8000000000000000ull}, minus_quarter={0xbffd,0x8000000000000000ull};
+        const Real range_end={0x3ffd,0x95f619980c4336f7ull}, minus_range_end={0xbffd,0x95f619980c4336f7ull};
+        with(9,"pi by log 1 + 0.01",&pi,hundredth);
+        with(9,"pi by log 1 - 0.01",&pi,minus_hundredth);
+        with(9,"minus pi by log 1 + 0.1",&minus_pi,tenth);
+        with(9,"pi by log 1 - 0.1",&pi,minus_tenth);
+        with(9,"-3.5 by log 1 + 0.25",&minus_three_and_half,quarter);
+        with(9,"pi by log 1 - 0.25",&pi,minus_quarter);
+        with(9,"pi by log 1 + 1 - root half",&pi,range_end);
+        with(9,"pi by log 1 - 1 + root half",&pi,minus_range_end);
+        with(9,"pi by log 1 + 1.5 2^-80",&pi,tiny);
+        with(9,"pi by log 1 - 1.5 2^-80",&pi,minus_tiny);
+        with(9,"1.5 2^-4000 by log 1 + 1.5 2^-4000",&slight,slight);
+        with(9,"1.5 2^-4000 by log 1 - 1.5 2^-4000",&slight,minus_slight);
+        with(9,"1.5 2^8000 by log 1 + 1.5 2^8000",&huge,huge);
+        with(9,"1.5 2^-8000 by log 1 + 1.5 2^-8000",&slighter,slighter);
+        with(9,"the smallest normal by log 1 + 0.1",&smallest,tenth);
+        with(9,"pi by log 1 - 0.75",&pi,{0xbffe,0xc000000000000000ull});
+        with(9,"pi by log 1 + 30000",&pi,thirty_thousand);
+        with(9,"pi by log 1 - 1",&pi,minus_one);
+        with(9,"pi by log 1 - 2",&pi,minus_two);
+        with(9,"pi by log 1 + 0",&pi,zero);
+        // FYL2X, FPATAN, FYL2XP1, FPREM1, FPREM and FSCALE with one of their
+        // two registers empty, and C2 set where ST(0) is not.
+        for (unsigned rm:{1u,3u,9u,5u,8u,13u}) for (unsigned empty=0;empty<2;++empty) {
             const Operand st={"reg",3,rm&7,{},false};
             add({},0,0xd9,int(6+(rm>>3)),&st);
             forms.back().setup={0xdd,uint8_t(0xc0+empty),0xd9,0xe5};       // FFREE ST(0) or ST(1); FXAM
