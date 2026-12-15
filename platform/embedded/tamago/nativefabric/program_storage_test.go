@@ -114,6 +114,64 @@ func TestProgramBackendStorageStatusAndExpand(t *testing.T) {
 	}
 }
 
+type stubUnusedMediaStorageHandler struct {
+	*stubProgramStorageHandler
+	cleanupCalls int
+	cleanupErr   error
+}
+
+func (s *stubUnusedMediaStorageHandler) RemoveUnusedMedia(context.Context) (hostclient.UnusedMediaCleanup, error) {
+	s.cleanupCalls++
+	if s.cleanupErr != nil {
+		return hostclient.UnusedMediaCleanup{}, s.cleanupErr
+	}
+	deletedCount := s.status.UnusedObjects
+	deletedBytes := s.status.UnusedBytes
+	s.status.UnusedObjects = 0
+	s.status.UnusedBytes = 0
+	return hostclient.UnusedMediaCleanup{
+		DeletedObjects: deletedCount,
+		DeletedBytes:   deletedBytes,
+		Storage:        s.status,
+	}, nil
+}
+
+func TestProgramBackendUnusedMediaCleanup(t *testing.T) {
+	_, b, c := backendFixture(t)
+	ctx := context.Background()
+
+	// Handler without ProgramUnusedMediaCleaner returns 404 unsupported.
+	base := &stubProgramStorageHandler{
+		status: hostclient.LibraryStorage{UnusedObjects: 2, UnusedBytes: 4096},
+	}
+	b.SetStorageHandler(base)
+	if _, err := c.RemoveUnusedMedia(ctx); err == nil {
+		t.Fatal("expected RemoveUnusedMedia to fail when handler does not implement ProgramUnusedMediaCleaner")
+	}
+
+	h := &stubUnusedMediaStorageHandler{stubProgramStorageHandler: base}
+	b.SetStorageHandler(h)
+
+	res, err := c.RemoveUnusedMedia(ctx)
+	if err != nil {
+		t.Fatalf("RemoveUnusedMedia: %v", err)
+	}
+	if res.DeletedObjects != 2 || res.DeletedBytes != 4096 || res.Storage.UnusedObjects != 0 || res.Storage.UnusedBytes != 0 || h.cleanupCalls != 1 {
+		t.Fatalf("unexpected cleanup result: %+v calls=%d", res, h.cleanupCalls)
+	}
+
+	// While a core is running, ProgramBackend refuses cleanup with NOT_READY.
+	if _, err := c.Launch(ctx, "native-0"); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if _, err := c.RemoveUnusedMedia(ctx); err == nil {
+		t.Fatal("expected RemoveUnusedMedia while running core to fail")
+	}
+	if _, err := c.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
 type stubContentPageProvider struct {
 	info hostclient.ContentPage
 }
