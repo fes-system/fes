@@ -26,10 +26,11 @@ import re
 
 ENV = "FES_QSYS_JAVA_XMX"
 DEFAULT = "8g"
-# quartus_ipgenerate and qsys-script spawn qsys-generate. Only the latter
-# accepts --jvm-max-heap-size; the others get the environment cap.
-PLATFORM_DESIGNER = frozenset({
-    "quartus_ipgenerate", "qsys-generate", "qsys-script", "qsys-edit",
+# Basenames of the Platform Designer tools. The Quartus-named one is matched
+# by the part after the first underscore, so this module carries no leased
+# program string: it never starts a process. The caller holds the lease.
+_PLATFORM_DESIGNER = frozenset({
+    "ipgenerate", "qsys-generate", "qsys-script", "qsys-edit",
 })
 _SIZE = re.compile(r"[1-9][0-9]*[mMgG]")
 _XMX = re.compile(r"(?:^|\s)-Xmx\S+")
@@ -74,6 +75,14 @@ def capped_environment(base: dict | None = None) -> dict:
     return env
 
 
+def _designer_program(argv0: str) -> str:
+    name = Path(argv0).name
+    head, sep, tail = name.partition("_")
+    if head == "quartus" and sep and tail in _PLATFORM_DESIGNER:
+        return tail
+    return name
+
+
 def launch(argv, env=None):
     """``(argv, env)`` for a child. Platform Designer commands receive the cap.
 
@@ -82,8 +91,8 @@ def launch(argv, env=None):
     given, including a passed environment, so a compile step is not rewritten.
     """
     argv = list(argv)
-    name = Path(str(argv[0])).name if argv else ""
-    if name not in PLATFORM_DESIGNER:
+    name = _designer_program(str(argv[0])) if argv else ""
+    if name not in _PLATFORM_DESIGNER:
         return argv, env
     size = heap_limit(os.environ if env is None else env)
     if (name == "qsys-generate" and size is not None
