@@ -5,8 +5,8 @@
 // status register and every byte either side wrote must agree.
 //
 // The oracle is Musashi (scripts/fes_68070_oracle.py provisions it at a
-// pinned revision; none of it is in this repository). It is used as a black
-// box through m68k.h, set to 68010: that type has the 68000's instruction
+// pinned revision; none of it is in this repository). It is linked as a
+// compiled library through m68k.h, set to 68010: that type has the 68000's instruction
 // results and the four-word format 0 frame the 68070 shares. Musashi's own
 // SCC68070 type decodes 68020 extension words and shift flags, which the
 // 68070 does not have. Where the 68010 and 68070 differ the streams leave the
@@ -81,7 +81,8 @@ uint16_t undefined_flags(uint16_t opcode, uint16_t sr) {
 }
 
 struct Totals {
-    uint64_t instructions = 0;
+    uint64_t instructions = 0, user = 0, traced = 0;
+    std::vector<bool> opcodes = std::vector<bool>(65536);
     std::map<std::string, unsigned> ended;
 };
 
@@ -126,6 +127,7 @@ bool run_case(uint32_t seed, unsigned steps, Totals &totals) {
     for (unsigned step = 0; step < steps; ++step) {
         const uint32_t pc = bench.pc();
         const uint16_t opcode = bench.word(pc);
+        const uint16_t sr_before = bench.sr();
         bench.group0 = false;
         bench.written.clear();
         reference_written.clear();
@@ -141,6 +143,9 @@ bool run_case(uint32_t seed, unsigned steps, Totals &totals) {
         }
         m68k_execute(1);
         ++totals.instructions;
+        totals.opcodes[opcode] = true;
+        if (!(sr_before & 0x2000)) ++totals.user;
+        if (sr_before & 0x8000) ++totals.traced;
 
         std::string difference;
         auto compare = [&](const char *name, uint32_t got, uint32_t want) {
@@ -197,6 +202,9 @@ int main(int argc, char **argv) {
     for (uint32_t seed = first; seed < first + seeds; ++seed)
         if (!run_case(seed, steps, totals) && ++failures >= 10) break;
     std::printf("%llu instructions compared over %u seeds\n", (unsigned long long)totals.instructions, seeds);
+    std::printf("  in user state: %llu; with trace set: %llu; distinct first words: %ld\n",
+                (unsigned long long)totals.user, (unsigned long long)totals.traced,
+                long(std::count(totals.opcodes.begin(), totals.opcodes.end(), true)));
     for (const auto &entry : totals.ended) std::printf("  ended by %s: %u\n", entry.first.c_str(), entry.second);
     std::printf(failures ? "fes_68070_cpu lockstep: %u failing seeds\n" : "fes_68070_cpu lockstep: PASS\n", failures);
     return failures ? 1 : 0;

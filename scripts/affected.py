@@ -886,6 +886,8 @@ def fpga_cores(path):
                         'sim_fes_ramtest.py', 'sim_fes_sdram.py', 'sim_fes_clock.py', 'sim_fes_m68070.py'):
             core = parts[1][len('sim_fes_'):-len('.py')]
             return (core,), core + ' simulation recipe'
+        if parts[1] == 'fes_68070_oracle.py':
+            return ('m68070',), 'SCC68070 lockstep oracle provisioning'
         if parts[1] in ('pcxt_bios.py', 'sim_fes_pcxt_fdc.py', 'sim_fes_pcxt_write.py',
                          'sim_fes_pcxt_dos.py', 'sim_fes_pcxt_media.py', 'sim_fes_pcxt_media_diag.py',
                          'sim_fes_pcxt_mailbox.py', 'build_pcxt_freedos_image.py', 'pcxt_acceptance_media.py'):

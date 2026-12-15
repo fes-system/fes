@@ -63,11 +63,21 @@ make sim-fes-m68070
 python3 scripts/sim_fes_m68070.py --case lockstep --download
 ```
 
-`cpu` runs directed programs whose expected results are worked out by hand:
-arithmetic, a store, a subroutine, TRAP, illegal instruction and zero divide
-with the words of their short frames, an address error with the words of its
-long frame, RTE from both, and a format error. It runs with and without bus
-wait states. This is the only case in CI.
+`cpu` runs directed programs whose expected results are worked out by hand.
+It is the only case in CI. It covers:
+
+- arithmetic, a store and a subroutine, with and without bus wait states;
+- TRAP, illegal instruction and zero divide with the words of their short
+  frames, and RTE from each;
+- an address error on a read and a bus error on a write with the words of
+  their long frames, RTE from one, and a format error;
+- MOVEC, MOVES, RTD, MOVE from CCR and BKPT taking the illegal vector;
+- MOVE from SR in supervisor and user state, and STOP in user state as a
+  privilege violation;
+- ABCD, SBCD and NBCD over every pair of decimal operands and both values
+  of X, against decimal arithmetic;
+- an autovectored, a vectored, a masked and a spurious interrupt, and level
+  7 taken once per edge and waking a STOP.
 
 `lockstep` runs random instruction streams and compares the registers, both
 stack pointers, the status register and every written byte after each
@@ -77,7 +87,9 @@ the pinned revision into the ignored build directory and compiles it; nothing
 of it is in this repository, and it is fetched only with `--download`.
 
 The last run, on 2026-12-15, compared 3,837,018 instructions over 12,000
-seeds with no difference.
+seeds with no difference. They began with 38,215 different first words. Only
+1,267 ran in user state and 1,424 with the trace bit set, so those two are
+thinly covered.
 
 What that run does not cover:
 
@@ -89,7 +101,8 @@ What that run does not cover:
 - Musashi does not model address errors. A stream ends when the engine takes
   one, which is how five in six of the seeds ended, after about 320
   instructions on average.
-- No stream raises an interrupt or a bus error, and STOP is left out.
+- No stream raises an interrupt or a bus error, and STOP is left out. The
+  directed programs cover one case of each.
 - The flags the manual leaves undefined are not compared where the engine
   keeps the manual's result: N, Z and C of a divide that overflows, and N
   and V of the decimal instructions.
@@ -125,10 +138,16 @@ core source was used to write the instruction set.
 
 Where the Motorola manual leaves a result undefined, the engine was made to
 agree with the oracle: Z, V and C of CHK, and the results of ABCD, SBCD and
-NBCD on operands that are not decimal digits. These were found from lockstep
-differences, and for CHK and signed divide by reading about forty lines of
-the oracle's handlers. They are the oracle's behaviour, not a measured
-68070's.
+NBCD on operands that are not decimal digits. The decimal results on such
+operands follow the oracle's method (binary arithmetic with a correction of
+each digit, and NBCD as $9A less the operand), which I knew of rather than
+derived. To get the bench working I also read the oracle's reset and
+CPU-type code and about forty lines of its CHK and signed-divide handlers.
+These are the oracle's behaviour, not a measured 68070's.
+
+The data sheet does not say which instructions are privileged. MOVE from SR
+is unprivileged here because the data sheet calls the 68070 object-code
+compatible with the 68000.
 
 The RTL and benches are GPL-3.0-or-later; each file carries its SPDX
 identifier.

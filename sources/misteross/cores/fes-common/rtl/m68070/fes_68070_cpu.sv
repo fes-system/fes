@@ -120,6 +120,7 @@ module fes_68070_cpu (
     logic [31:0] g0_addr;
     logic        g0_write, g0_prog;
     logic [1:0]  g0_size;
+    logic [31:0] g0_data;                // the data register when the cycle failed
     logic        g0_busy;              // already stacking a group 0 exception, or in reset
 
     // ---- Operands ----------------------------------------------------------
@@ -331,7 +332,7 @@ module fes_68070_cpu (
             OP_NBCD: begin
                 bcd_bin = 10'h09a - {2'b00, x_b[7:0]} - {9'd0, sr[4]};
                 bcd_hc = bcd_bin[7:0] != 8'h9a;
-                bcd_fix = bcd_bin[3:0] == 4'ha ? {2'b00, bcd_bin[7:4] + 4'd1, 4'd0} : bcd_bin;
+                bcd_fix = !bcd_hc ? 10'd0 : bcd_bin[3:0] == 4'ha ? {2'b00, bcd_bin[7:4] + 4'd1, 4'd0} : bcd_bin;
                 x_res = {24'd0, bcd_fix[7:0]};
                 x_ccr = {bcd_hc, x_res[7], x_res[7:0] == 8'd0 && sr[2], 1'b0, bcd_hc};
             end
@@ -980,6 +981,7 @@ module fes_68070_cpu (
                     exc_pc <= pc;
                     exc_interrupt <= 1'b0;
                     exc_long <= 1'b1;
+                    g0_data <= m_data;
                     state <= ST_EXC0;
                 end
             end
@@ -1380,12 +1382,12 @@ module fes_68070_cpu (
     always_comb begin
         case (excl_index)
             4'd1, 4'd2: long_word = ir;                    // IRC, IR
-            4'd3: long_word = m_data[15:0];                // DBIN: data read before the fault
-            4'd4: long_word = m_data[31:16];
+            4'd3: long_word = g0_data[15:0];               // DBIN: data read before the fault
+            4'd4: long_word = g0_data[31:16];
             4'd5: long_word = g0_addr[15:0];               // TPF: the address of the faulty cycle
             4'd6: long_word = g0_addr[31:16];
-            4'd7: long_word = m_data[15:0];                // TPD: the data of a faulty write
-            4'd8: long_word = m_data[31:16];
+            4'd7: long_word = g0_data[15:0];               // TPD: the data of a faulty write
+            4'd8: long_word = g0_data[31:16];
             4'd11: long_word = mm_mask;                    // MM: the current MOVEM mask
             4'd12: long_word = special_status;
             default: long_word = 16'd0;

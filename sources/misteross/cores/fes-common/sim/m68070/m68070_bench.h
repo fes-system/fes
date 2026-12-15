@@ -28,6 +28,7 @@ struct Bench {
     // Answers an address the test wants to fail: true gives a bus error.
     std::function<bool(uint32_t)> faults = [](uint32_t) { return false; };
     uint8_t vector = 0;                    // interrupt acknowledge: 0 asks for the autovector
+    bool acknowledge_error = false;        // interrupt acknowledge ends in a bus error
 
     auto &cpu() { return *top.rootp; }
     static uint32_t mask(uint32_t address) { return address & (MEMORY_BYTES - 1); }
@@ -62,7 +63,8 @@ struct Bench {
                 top.bus_ack = 1;
                 const uint32_t address = top.bus_addr;
                 if (top.bus_fc == 7) {
-                    top.bus_avec = vector == 0;
+                    top.bus_err = acknowledge_error;
+                    top.bus_avec = !acknowledge_error && vector == 0;
                     top.bus_rdata = vector;
                 } else if (faults(address)) top.bus_err = 1;
                 else if (top.bus_we) {
@@ -115,6 +117,7 @@ struct Bench {
     uint16_t sr() { return cpu().fes_68070_cpu__DOT__sr; }
     uint32_t other_sp() { return cpu().fes_68070_cpu__DOT__other_sp; }
     void set_reg(unsigned n, uint32_t value) { cpu().fes_68070_cpu__DOT__regs[n] = value; }
+    void set_sr(uint16_t value) { cpu().fes_68070_cpu__DOT__sr = value; }
     void set_other_sp(uint32_t value) { cpu().fes_68070_cpu__DOT__other_sp = value; }
 };
 
