@@ -489,6 +489,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	defer stopAgent()
 	if bootSwitch != nil {
 		bootSwitch.FinalizeStartupTrial(context.Background())
+		startOSImageFollower(app, iface, bootSwitch, targetOpts.OnBootSwitchReboot)
 	}
 	fmt.Printf("FES_NATIVE_TENFOOT_BEGIN display=%s input=%s preferences=%s\n", display, inputMode, startup.PreferencesMode)
 	nativeProgramPlatform = platform

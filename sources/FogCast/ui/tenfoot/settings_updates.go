@@ -145,6 +145,8 @@ func (a *App) updatesCountsLocked() (cores, roomsCount, themes, activeJobs int) 
 }
 
 func (a *App) refreshSettingsUpdatesLocked(force bool) {
+	// A TamaGo kit follows its OS image without a catalog service.
+	a.refreshOSImageLocked(force)
 	if a == nil || a.catalogSvc == nil {
 		return
 	}
@@ -152,7 +154,6 @@ func (a *App) refreshSettingsUpdatesLocked(force bool) {
 	gen := a.updatesGen
 	svc := a.catalogSvc
 	a.refreshKitSoftwareLocked(force)
-	a.refreshOSImageLocked(force)
 	done := make(chan struct{})
 	a.updatesLoading = true
 	a.updatesRefreshDone = done
