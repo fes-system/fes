@@ -267,7 +267,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	targetOpts.Watchdog = wdtSup
 	targetOpts.HDMI = hdmiCtrl
 	targetOpts.Clock = de25nano.WallClock()
+	sharedInputDiagnostics.setMode("uart")
 	targetOpts.GIC = activeGIC
+	targetOpts.Input = &sharedInputDiagnostics
 	if openedPkgStore != nil {
 		targetOpts.Packages = &programPackageStore{store: openedPkgStore, service: programService}
 	}
@@ -355,12 +357,13 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	var platform tenfoot.Platform = serialPlatform
 	inputMode := "uart"
 	var activeHub *usbhub.Hub
+	var sharedMulti *sharedProgramMulti
 	defer func() {
 		if activeHub != nil {
 			activeHub.Close()
 		}
 	}()
-	if expectedUSBControl != "" && expectedTenfootUARTOnly != "1" {
+	if expectedUSBControl != "" && expectedTenfootUARTOnly != "1" && (programBusHost != nil || programGamepadSource != nil || programKeyboardSource != nil) {
 		cleanupUSBIRQ, err := enableProgramUSBIRQ(activeGIC)
 		if err != nil {
 			panic(err)
@@ -413,8 +416,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			activeHub = hub
 			keys := nativefabric.ProgramGamepadKeys{Up: 0x52, Down: 0x51, Left: 0x50, Right: 0x4f}
 			keys.Buttons[0], keys.Buttons[1] = 0x16, 0x2c
+			sharedMulti = &sharedProgramMulti{hub: hub, metrics: &sharedInputMetrics, diag: &sharedInputDiagnostics}
 			var multiPlatform *nativefabric.ProgramMultiInputPlatform
-			multiPlatform, err = nativefabric.NewProgramMultiInputPlatform(serialPlatform, nativeProgramBackend, &sharedProgramMulti{hub: hub, metrics: &sharedInputMetrics}, nativefabric.ProgramMultiConfig{
+			multiPlatform, err = nativefabric.NewProgramMultiInputPlatform(serialPlatform, nativeProgramBackend, sharedMulti, nativefabric.ProgramMultiConfig{
 				MenuButtons:     input.GamepadButtons{Confirm: 1, Back: 2},
 				CoreKeys:        keys,
 				PairingDuration: 30 * time.Second,
@@ -438,6 +442,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			panic(err)
 		}
 		inputMode = "uart+shared-usb-" + expectedUSBInput
+		sharedInputDiagnostics.setMode(inputMode)
+		if sharedMulti != nil {
+			sharedMulti.syncDiagnostics()
+		}
 	}
 
 	display := "serial-state-only"
@@ -456,7 +464,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		platform = menu
 		display = "fpga-menu"
 	}
-	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, programVolume, programWritableFS, programWritableVol, lease)
+	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, &sharedInputDiagnostics, programVolume, programWritableFS, programWritableVol, lease)
 	if err != nil {
 		panic(err)
 	}

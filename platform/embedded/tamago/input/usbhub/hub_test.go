@@ -748,10 +748,14 @@ func TestHubSteadyStateServiceZeroAllocs(t *testing.T) {
 	if err := hub.Service(); err != nil {
 		t.Fatal(err)
 	}
+	if kb, mouse, gp := hub.WiredCounts(); kb != 1 || mouse != 0 || gp != 1 {
+		t.Fatalf("WiredCounts() = (%d, %d, %d), want (1, 0, 1)", kb, mouse, gp)
+	}
 	allocs := testing.AllocsPerRun(50, func() {
 		if err := hub.Service(); err != nil {
 			t.Fatal(err)
 		}
+		_, _, _ = hub.WiredCounts()
 	})
 	if allocs != 0 {
 		t.Fatalf("expected 0 allocations per idle Service(), got %.1f", allocs)

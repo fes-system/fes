@@ -567,3 +567,47 @@ func TestPresentMenuUsesBandConverterCopyBytesWhenAvailable(t *testing.T) {
 			conv.copyCalls, conv.lastBytes, conv.lastDst, conv.lastSrc, wantSrc)
 	}
 }
+
+func TestMenuBeginBulkTransferSuppressesPresentUntilReleased(t *testing.T) {
+	f := newProgramMenuFixture(t, "")
+	f.frame(t, 0x11)
+	f.assertFrame(t, 0x11)
+	baseDisplayed := f.menu.cpu.displayed
+
+	release1 := f.s.BeginBulkTransfer()
+	release2 := f.s.BeginBulkTransfer()
+
+	if err := f.s.PresentMenu(context.Background(), menuFrame(0x22)); err != nil {
+		t.Fatalf("PresentMenu during bulk transfer failed: %v", err)
+	}
+	f.assertFrame(t, 0x11)
+	if f.menu.cpu.displayed != baseDisplayed {
+		t.Fatalf("expected PresentMenu suppressed while bulk transfer active, displayed=%d want=%d",
+			f.menu.cpu.displayed, baseDisplayed)
+	}
+
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := f.s.PresentMenu(cancelCtx, menuFrame(0x22)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancelled context error during bulk transfer, got %v", err)
+	}
+
+	release1()
+	release1() // Idempotent double-release must not drop nested release2.
+	if err := f.s.PresentMenu(context.Background(), menuFrame(0x33)); err != nil {
+		t.Fatalf("PresentMenu while second bulk transfer active failed: %v", err)
+	}
+	f.assertFrame(t, 0x11)
+	if f.menu.cpu.displayed != baseDisplayed {
+		t.Fatalf("expected PresentMenu still suppressed with nested bulk transfer, displayed=%d want=%d",
+			f.menu.cpu.displayed, baseDisplayed)
+	}
+
+	release2()
+	f.frame(t, 0x44)
+	f.assertFrame(t, 0x44)
+	if f.menu.cpu.displayed <= baseDisplayed {
+		t.Fatalf("expected PresentMenu to resume after bulk transfer release, displayed=%d base=%d",
+			f.menu.cpu.displayed, baseDisplayed)
+	}
+}

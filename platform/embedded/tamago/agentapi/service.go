@@ -218,6 +218,7 @@ type ServiceConfig struct {
 	Clock                *rtc.Clock
 	SNTP                 *network.SNTPSyncer
 	GIC                  *gic.Controller
+	Input                InputDiagnosticsProvider
 
 	AdvertiseMDNS bool
 	MDNSInstance  string
@@ -242,6 +243,7 @@ type DiagnosticsSnapshot struct {
 	Clock    *ClockDiagnosticsSnapshot        `json:"clock,omitempty"`
 	SNTP     *SNTPDiagnosticsSnapshot         `json:"sntp,omitempty"`
 	IRQ      *IRQDiagnosticsSnapshot          `json:"irq,omitempty"`
+	Input    *InputDiagnosticsSnapshot        `json:"input,omitempty"`
 }
 
 // HTTPDiagnosticsSnapshot reports lneto HTTPServer listener state.
@@ -584,5 +586,6 @@ func (s *Service) DiagnosticsSnapshot() DiagnosticsSnapshot {
 		Clock:    clockDiagnostics(s.cfg.Clock),
 		SNTP:     sntpDiagnostics(s.cfg.SNTP),
 		IRQ:      irqDiagnostics(s.cfg.GIC),
+		Input:    inputDiagnostics(s.cfg.Input),
 	}
 }

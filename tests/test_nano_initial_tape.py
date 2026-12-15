@@ -23,7 +23,7 @@ class InitialTapeSelectionTests(unittest.TestCase):
 
     def test_valid_selection_and_explicit_link_assignment(self):
         record = self.record()
-        for protocol in ('boot-keyboard', 'gamepad'):
+        for protocol in ('boot-keyboard', 'gamepad', 'multi'):
             with self.subTest(protocol=protocol):
                 record['usb_input'] = protocol
                 self.assertTrue(hps.initial_tape.checked(record))

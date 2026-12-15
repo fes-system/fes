@@ -36,6 +36,8 @@ type multiSimDevice struct {
 	outLog map[uint8][][]byte
 	// Inject fatal STALL on a specific endpoint number
 	stallEP map[uint8]bool
+	// Reject GET_DESCRIPTOR(Device) with wLength < 18 (FS bMaxPacketSize0=64 quirk).
+	stallShortDevDesc bool
 	// Transiently STALL the first N EP0 device-descriptor or SET_INTERFACE requests
 	failDescCount     int
 	failSetIfaceCount int
@@ -540,6 +542,12 @@ func (s *multiChannelSim) handleHCCHAR(ch int, val uint32) {
 			s.ctrl = nil
 			s.regs[chReg(0, hcchar)] &^= channelEnable
 			s.regs[chReg(0, hcint)] |= 1<<3 | 1<<1 // transient STALL
+			return
+		}
+		if s.ctrl.reqType&0x80 != 0 && s.ctrl.req == 6 && s.ctrl.value>>8 == 1 && s.ctrl.dev.stallShortDevDesc && s.ctrl.length < 18 {
+			s.ctrl = nil
+			s.regs[chReg(0, hcchar)] &^= channelEnable
+			s.regs[chReg(0, hcint)] |= 1<<3 | 1<<1 // STALL + CHHLTD
 			return
 		}
 		if s.ctrl.reqType&0x80 != 0 && s.ctrl.req == 6 && s.ctrl.value>>8 == 1 && s.ctrl.dev.failDescCount > 0 {
@@ -1310,6 +1318,61 @@ func TestMultiHostWedgedChannelFailsPauseAndClose(t *testing.T) {
 	}
 	if host3.fault == nil {
 		t.Fatal("CH0 halt failure did not latch controller fault")
+	}
+}
+
+type haltDrainSim struct {
+	*multiChannelSim
+	ch           int
+	haltedOnDrain bool
+}
+
+func (s *haltDrainSim) Read32(reg uint32) uint32 {
+	v := s.multiChannelSim.Read32(reg)
+	if reg == chReg(s.ch, hcchar) {
+		s.mu.Lock()
+		pending := s.rxHead < len(s.rx)
+		haltedOnDrain := s.haltedOnDrain
+		s.mu.Unlock()
+		if pending {
+			v |= channelEnable
+		} else if haltedOnDrain {
+			v &^= channelEnable
+		}
+	}
+	return v
+}
+
+func (s *haltDrainSim) Write32(reg, val uint32) {
+	if reg == chReg(s.ch, hcchar) && val&channelDisable != 0 {
+		s.mu.Lock()
+		s.haltedOnDrain = true
+		s.mu.Unlock()
+	}
+	s.multiChannelSim.Write32(reg, val)
+}
+
+func TestMultiHostHaltDrainsPendingRXFIFO(t *testing.T) {
+	base := newMultiChannelSim(1024, 16)
+	sim := &haltDrainSim{multiChannelSim: base, ch: 0}
+	host, err := OpenMulti(sim, Config{PHYClockHz: 60000000})
+	if err != nil {
+		t.Fatalf("OpenMulti: %v", err)
+	}
+	// Seed a CH0 transfer-complete marker in RX FIFO and assert CHENA while pending.
+	sim.mu.Lock()
+	sim.rx = append(sim.rx, 0|uint32(3)<<17) // ch=0, kind=3 (XFERCOMPL)
+	sim.regs[chReg(0, hcchar)] = channelEnable | 8
+	sim.mu.Unlock()
+
+	if err := host.haltChannel(0); err != nil {
+		t.Fatalf("haltChannel failed despite drainable RX FIFO: %v", err)
+	}
+	sim.mu.Lock()
+	remaining := len(sim.rx) - sim.rxHead
+	sim.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("haltChannel left %d RX FIFO entries undrained", remaining)
 	}
 }
 
@@ -4198,5 +4261,45 @@ func TestMultiHostStepChannelHaltingEnforcesDeadline(t *testing.T) {
 	if host.slots[mp.ch].armed || host.slots[mp.ch].halting {
 		t.Fatalf("expected slot disarmed after halt timeout: armed=%v halting=%v",
 			host.slots[mp.ch].armed, host.slots[mp.ch].halting)
+	}
+}
+
+func TestMultiHostFullSpeedMPS64BehindSingleTTHub(t *testing.T) {
+	sim := newMultiChannelSim(1024, 16)
+	// Model 214b:7250 Single-TT HS hub (protocol=1, 4 ports) with a Full-Speed
+	// Realtek BT 5.4 radio (0bda:a728, bMaxPacketSize0=64) on port 3.
+	hub := &multiSimDevice{
+		speed:      usb.SpeedHigh,
+		isHub:      true,
+		deviceDesc: []byte{18, 1, 0, 2, 9, 0, 1, 64, 0x4b, 0x21, 0x50, 0x72, 0, 1, 0, 0, 0, 1},
+		configDesc: []byte{
+			9, 2, 25, 0, 1, 1, 0, 0xe0, 50,
+			9, 4, 0, 0, 1, 9, 0, 0, 0,
+			7, 5, 0x81, 3, 1, 0, 12,
+		},
+		hubDesc:  []byte{9, 0x29, 4, 0, 0, 10, 0, 0, 0xff},
+		inQueues: map[uint8][][]byte{},
+		outLog:   map[uint8][][]byte{},
+		stallEP:  map[uint8]bool{},
+	}
+	bt := newSimBTDongle()
+	bt.speed = usb.SpeedFull
+	bt.deviceDesc = append([]byte(nil), bt.deviceDesc...)
+	bt.deviceDesc[10], bt.deviceDesc[11] = 0x28, 0xa7 // 0bda:a728
+	bt.stallShortDevDesc = true
+	sim.attachRoot(hub)
+	sim.attachHubPort(hub, 3, bt)
+
+	host, err := OpenMulti(sim, Config{PHYClockHz: 60000000})
+	if err != nil {
+		t.Fatalf("OpenMulti: %v", err)
+	}
+	devs := host.Devices()
+	if len(devs) != 1 || devs[0].Descriptor.VendorID != 0x0bda || devs[0].Descriptor.ProductID != 0xa728 {
+		t.Fatalf("expected 0bda:a728 attached behind single-TT hub, got %+v", devs)
+	}
+	ev, ok := host.NextEvent()
+	if !ok || ev.Kind != usb.DeviceAttached || ev.Device.Descriptor.VendorID != 0x0bda || ev.Device.Descriptor.ProductID != 0xa728 {
+		t.Fatalf("expected DeviceAttached for 0bda:a728, got ok=%t ev=%+v", ok, ev)
 	}
 }
