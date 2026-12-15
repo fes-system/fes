@@ -145,7 +145,7 @@ assign VGA_VS = v >= 245 && v < 248;
 `ifdef VERILATOR
 localparam [12:0] RATE0 = 13'd5000, RATE1 = 13'd5000;
 `else
-localparam [12:0] RATE0 = 13'd4000, RATE1 = 13'd4375;
+localparam [12:0] RATE0 = 13'd4000, RATE1 = 13'd4286;
 `endif
 reg        running = 0;  // locked and out of reset, in the probe's clock
 always @(posedge clk) running <= locked && !RESET && !restarting;
