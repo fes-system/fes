@@ -2,8 +2,9 @@
 // fes.mister-shell 1.2 SDRAM bench: the shell with sim/sdram_probe as its
 // core, and a model of the board's first SDRAM chip on the DRAM pins. The
 // host releases RUN; the probe writes words across banks, rows and columns,
-// rewrites one with its upper byte masked, and reads them back, then prints
-// its result on UART_TXD, which the host reads from the UART register.
+// rewrites one with its upper byte masked, and reads them back; then it
+// retunes its PLL through pll_cfg and does it all again, and prints its
+// verdict on UART_TXD, which the host reads from the UART register.
 //
 // The model checks what the shell is responsible for: the pins carry the
 // core's commands, addresses and masks, DQ passes both ways through the one
@@ -183,16 +184,32 @@ int main(int argc, char** argv)
 	check(b.t.dram_dq__en == 0, "the core drove DQ while held in reset");
 	b.write(kControl, 1);
 	auto& root = *b.t.rootp;
-	for (int i = 0; i < 200000 && root.fes_de25_mister_shell__DOT__emu__DOT__probe__DOT__status == 0; ++i)
-		b.sys_cycle();
-	const unsigned result = root.fes_de25_mister_shell__DOT__emu__DOT__probe__DOT__status;
-	check(result != 0, "the probe never finished");
-	check(result == 1, "read-back mismatch at word " +
-	      std::to_string(root.fes_de25_mister_shell__DOT__emu__DOT__probe__DOT__failed_index));
-	check(b.chip.writes == 17 && b.chip.reads == 16, "unexpected SDRAM traffic: " + std::to_string(b.chip.writes) +
+	// Two passes: the probe retunes its PLL through pll_cfg after the first,
+	// then restarts.
+	auto& status = root.fes_de25_mister_shell__DOT__emu__DOT__probe__DOT__status;
+	auto finish = [&](const char* pass) {
+		for (int i = 0; i < 200000 && status == 0; ++i) b.sys_cycle();
+		check(status != 0, std::string("the probe never finished its ") + pass + " pass");
+		check(status == 1, std::string(pass) + " pass: read-back mismatch at word " +
+		      std::to_string(root.fes_de25_mister_shell__DOT__emu__DOT__probe__DOT__failed_index));
+	};
+	finish("first");
+	for (int i = 0; i < 2000 && status != 0; ++i) b.sys_cycle();
+	check(root.fes_de25_mister_shell__DOT__emu__DOT__retuned && status == 0,
+	      "the probe did not retune its PLL and start again");
+	finish("second");
+	// The second pass's rate: the bench's stand-in pll passes CLK_50M through.
+	auto& emu_rate_done = root.fes_de25_mister_shell__DOT__emu__DOT__rate_done;
+	for (int i = 0; i < 20000 && !emu_rate_done; ++i) b.sys_cycle();
+	check(emu_rate_done && root.fes_de25_mister_shell__DOT__emu__DOT__rate0_ok,
+	      "the probe did not measure both passes' clock rates (rate " +
+	      std::to_string(root.fes_de25_mister_shell__DOT__emu__DOT__rate) + ")");
+	const int rate = root.fes_de25_mister_shell__DOT__emu__DOT__rate;
+	check(rate >= 4995 && rate <= 5005, "second pass rate " + std::to_string(rate) + ", not 5000");
+	check(b.chip.writes == 34 && b.chip.reads == 32, "unexpected SDRAM traffic: " + std::to_string(b.chip.writes) +
 	      " writes, " + std::to_string(b.chip.reads) + " reads");
-	// The probe prints its result on UART_TXD; the host reads it from the
-	// UART register a byte at a time (1.2).
+	// The probe prints its verdict on UART_TXD once the second pass is done;
+	// the host reads it from the UART register a byte at a time (1.2).
 	std::string text;
 	for (int i = 0; i < 4000000 && text.find('\n') == std::string::npos; ++i) {
 		if (i % 1000) { b.sys_cycle(); continue; }
@@ -203,6 +220,6 @@ int main(int argc, char** argv)
 	check(text == "SDRAM probe: match\n", "the probe printed \"" + text + "\"");
 	check(!(b.read(kUart) & 0x80000000u), "the UART FIFO held more than the probe sent");
 	std::cout << "MiSTer shell SDRAM bench: PASS (" << b.chip.commands << " commands, " << b.chip.writes
-	          << " writes, " << b.chip.reads << " reads, masked byte kept, the result read from UART_TXD)\n";
+	          << " writes, " << b.chip.reads << " reads, masked byte kept, two passes around a PLL retune, the verdict read from UART_TXD)\n";
 	return 0;
 }
