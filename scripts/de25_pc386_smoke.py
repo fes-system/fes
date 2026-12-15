@@ -662,6 +662,24 @@ class Smoke:
         self.record("floppy_boot_persist", self.wait_for("floppy-boot-persist", read_boot_marker, 20))
         self.stop("floppy_boot_relaunch_stop")
 
+    def clear_wp_prompt(self, timeout=45):
+        """Clear every FreeDOS write-protect INT 24h Fail? prompt before sending commands containing 'r'."""
+        wp_prompt_re = re.compile(r"(?:error writing|dos area|protection|violation|bort|retry|fail)", re.I)
+
+        def wp_cleared(frame):
+            text = tesseract(frame, 11)
+            if not wp_prompt_re.search(text):
+                return {"cleared": True}
+            self.keys("f")
+            time.sleep(1.5)
+            self.dos_command("cls")
+            return None
+
+        self.keys("f")
+        time.sleep(1.5)
+        self.dos_command("cls")
+        self.wait_for("floppy_a_wp_clear", wp_cleared, timeout)
+
     def floppy_live_smoke(self, game, fixtures):
         a_noboot = fixtures["a_noboot"]["media_id"]
         a_720 = fixtures["a_720"]["media_id"]
@@ -700,12 +718,11 @@ class Smoke:
         self.dos_command("echo no > a:\\wp.txt")
         self.wait_ocr("floppy_a_wp_error", r"(?:write.?protect|abort)")
         # FreeDOS flush_buffers/flush1 prompts once per dirty buffer/FAT copy;
-        # Fail clears BFR_DIRTY|BFR_VALID cleanly and dos_command("cls") sends
-        # Escape first to clear any extra "f" once back at C:\>.
-        for _ in range(6):
-            self.keys("f")
-            time.sleep(0.5)
-        self.dos_command("cls")
+        # each failed write can trigger an FDC reset + 500ms motor spin-up and
+        # FreeDOS INT 24h flushes typeahead before prompting, so wait until
+        # "cls" visibly clears the critical-error screen before sending "ver"
+        # (which contains "r" = Retry).
+        self.clear_wp_prompt()
         self.dos_command("ver")
         self.wait_ocr("floppy_a_wp_abort", r"\bfree\s*co[mn]\b")
 

@@ -568,3 +568,25 @@ class QuakeBenchmarkTests(unittest.TestCase):
         with patch.object(smoke, "tesseract", return_value=f"A:\\>echo {token} > a:\\persist.txt\nA:\\>"), \
                 patch.object(smoke, "read_region", return_value=f"A:\\>echo {token} > a:\\persist.txt\nA:\\>"):
             self.assertFalse(smoke.marker_visible(frame, token))
+
+    def test_clear_wp_prompt_retries_fail_and_cls_until_prompt_clears(self):
+        out = Path("/tmp")
+        frames = [out / "wp-1.png", out / "wp-2.png", out / "wp-3.png"]
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.args = SimpleNamespace(out=out)
+        run.keys = Mock()
+        run.dos_command = Mock()
+        run.frame = Mock(side_effect=frames)
+
+        wp_screen = (
+            "Error writing to drive A: DOS area: write-protection violation attempted\n"
+            "(A)bort, (Ignore, (Retry, (Fail?"
+        )
+        with patch.object(smoke, "tesseract", side_effect=[wp_screen, wp_screen, "C:\\>"]), \
+                patch.object(smoke.time, "sleep"), \
+                patch.object(smoke.time, "monotonic", return_value=0.0):
+            run.clear_wp_prompt(timeout=45)
+
+        self.assertEqual(run.keys.call_args_list, [call("f"), call("f"), call("f")])
+        self.assertEqual(run.dos_command.call_args_list, [call("cls"), call("cls"), call("cls")])
+
