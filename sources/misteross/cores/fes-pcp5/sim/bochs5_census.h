@@ -503,6 +503,20 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                     extra(prefixes,escape,op,1,operand,code,std::string(text)+" below");
                 }
             };
+            // FSTP m80real and FBSTP: ten bytes that end with the segment,
+            // and that pass its end by one byte and by more.
+            // Where the first eight bytes fit and the last two do not, the
+            // oracle stores the eight and then faults, and in a segment
+            // above 64 KiB it wraps the last two alone: neither is here.
+            for (unsigned op:{0xdbu,0xdfu}) for (uint32_t end:{0xfff5u,0xfff6u,0xfff7u,0xfffau,0xfffdu,0xffffu}) {
+                if (code16 ? end==0xfff7 : end>0xfff7) continue;
+                Bytes code;
+                load(code,3,end);
+                char text[32];
+                std::snprintf(text,sizeof text,"at %x",end);
+                extra(address16,0,op,op==0xdb ? 7 : 6,at_bx,code,text);
+                forms.back().stores=true;
+            }
             for (const Bytes &size:{Bytes{},Bytes{0x66}}) {
                 Bytes prefixes=address16;
                 prefixes.insert(prefixes.end(),size.begin(),size.end());
@@ -581,6 +595,16 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             }
             for (unsigned address:{0x5010u,0x5ffcu,0x6010u,0xbff8u,0xbffcu,0xbffeu,0xc000u})
                 for (Preset preset:{None,Index,Under}) paged(size,0,0x62,address,preset);
+        }
+        // FSTP m80real and FBSTP to a page that may be written, to one that
+        // may not and to one that is absent, and across the border of each:
+        // a fault leaves the register stack and the status word as they were.
+        for (unsigned op:{0xdbu,0xdfu}) for (unsigned address:{0x5010u,0x5ff7u,0x5ff9u,0x5ffdu,0x6010u,0xbff7u,0xbffdu,0xc010u}) {
+            const Operand operand={"mem",0,5,{uint8_t(address),uint8_t(address>>8),0,0},true};
+            char where[32];
+            std::snprintf(where,sizeof where," paged at %x",address);
+            add(code16 ? Bytes{0x67} : Bytes{},0,op,op==0xdb ? 7 : 6,&operand);
+            forms.back().setup=enable; forms.back().paged=true; forms.back().stores=true; forms.back().name+=where;
         }
     }
 
@@ -907,6 +931,81 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             add({},0,0xdf,4,&packed);
             forms.back().setup=written; forms.back().name+=std::string(" of ")+value.text;
         }
+        // FBSTP: each sign of a value of eighteen digits, of the largest and of one;
+        // the zeros and what rounds to one, whose sign is stored; halves and
+        // other fractions under each rounding, across a digit and across the
+        // eighteenth; values the format does not hold, the infinities and the
+        // NaNs, which store the indefinite; a denormal and an unnormal; and
+        // under each precision control, which does not reach it.
+        auto packs=[&](const char *text,const Real &x,unsigned control) {
+            Bytes loaded={0xdd,0xd8};                                   // FSTP ST(0)
+            load_real(loaded,x);
+            loaded.insert(loaded.end(),{0xd9,0xe5});                    // FXAM
+            add({},0,0xdf,6,&packed);
+            forms.back().setup=loaded; forms.back().stores=true; forms.back().name+=std::string(" of ")+text;
+            if (control!=0x037f) {
+                char word[24];
+                std::snprintf(word,sizeof word," under %04x",control);
+                control_to(control,word);
+            }
+        };
+        packs("1",{0x3fff,0x8000000000000000ull},0x037f);
+        packs("-1",{0xbfff,0x8000000000000000ull},0x037f);
+        packs("123456789012345678",{0x4037,0xdb4da5d31879a700ull},0x037f);
+        packs("-123456789012345678",{0xc037,0xdb4da5d31879a700ull},0x037f);
+        packs("999999999999999999",{0x403a,0xde0b6b3a763ffff0ull},0x037f);
+        packs("-999999999999999999",{0xc03a,0xde0b6b3a763ffff0ull},0x037f);
+        packs("10^18",{0x403a,0xde0b6b3a76400000ull},0x037f);
+        packs("-10^18",{0xc03a,0xde0b6b3a76400000ull},0x037f);
+        packs("10^18 + 1",{0x403a,0xde0b6b3a76400010ull},0x037f);
+        packs("2^62",{0x403d,0x8000000000000000ull},0x037f);
+        packs("2^63 - 2048",{0x403d,0xfffffffffffff000ull},0x037f);
+        packs("2^63",{0x403e,0x8000000000000000ull},0x037f);
+        packs("-2^63",{0xc03e,0x8000000000000000ull},0x037f);
+        packs("2^64",{0x403f,0x8000000000000000ull},0x037f);
+        packs("2^100",{0x4063,0x8000000000000000ull},0x037f);
+        packs("2^-100",{0x3f9b,0x8000000000000000ull},0x037f);
+        packs("-2^-100",{0xbf9b,0x8000000000000000ull},0x037f);
+        packs("zero",{0x0000,0},0x037f);
+        packs("minus zero",{0x8000,0},0x037f);
+        packs("infinity",{0x7fff,0x8000000000000000ull},0x037f);
+        packs("minus infinity",{0xffff,0x8000000000000000ull},0x037f);
+        packs("a quiet NaN",{0x7fff,0xc000000000000001ull},0x037f);
+        packs("a signalling NaN",{0x7fff,0x8000000000000001ull},0x037f);
+        packs("a denormal",{0x0000,0x4000000000000001ull},0x037f);
+        packs("a negative denormal",{0x8000,0x4000000000000001ull},0x037f);
+        packs("an unnormal",{0x4005,0x4000000000000000ull},0x037f);
+        packs("the largest",{0x7ffe,0xffffffffffffffffull},0x037f);
+        packs("the smallest normal",{0x0001,0x8000000000000000ull},0x037f);
+        for (unsigned rounding=0;rounding<4;++rounding) {
+            const unsigned control=0x037f | rounding<<10;
+            packs("0.5",{0x3ffe,0x8000000000000000ull},control);
+            packs("-0.5",{0xbffe,0x8000000000000000ull},control);
+            packs("1.5",{0x3fff,0xc000000000000000ull},control);
+            packs("-1.5",{0xbfff,0xc000000000000000ull},control);
+            packs("2.5",{0x4000,0xa000000000000000ull},control);
+            packs("0.75",{0x3ffe,0xc000000000000000ull},control);
+            packs("-0.75",{0xbffe,0xc000000000000000ull},control);
+            packs("0.25",{0x3ffd,0x8000000000000000ull},control);
+            packs("-0.25",{0xbffd,0x8000000000000000ull},control);
+            packs("9.5",{0x4002,0x9800000000000000ull},control);
+            packs("-9.5",{0xc002,0x9800000000000000ull},control);
+            packs("99.75",{0x4005,0xc780000000000000ull},control);
+            packs("999999999.25",{0x401c,0xee6b27fd00000000ull},control);
+            packs("10^18 - 0.5",{0x403a,0xde0b6b3a763ffff8ull},control);
+            packs("-10^18 + 0.5",{0xc03a,0xde0b6b3a763ffff8ull},control);
+            packs("10^18 - 0.75",{0x403a,0xde0b6b3a763ffff4ull},control);
+            packs("10^18 - 1.5",{0x403a,0xde0b6b3a763fffe8ull},control);
+            packs("-10^18 + 1.5",{0xc03a,0xde0b6b3a763fffe8ull},control);
+        }
+        packs("10^18",{0x403a,0xde0b6b3a76400000ull},0x027f);
+        packs("0.75",{0x3ffe,0xc000000000000000ull},0x027f);
+        packs("123456789012345678",{0x4037,0xdb4da5d31879a700ull},0x027f);
+        packs("-2^100",{0xc063,0x8000000000000000ull},0x027f);
+        packs("10^18",{0x403a,0xde0b6b3a76400000ull},0x007f);
+        packs("0.75",{0x3ffe,0xc000000000000000ull},0x007f);
+        packs("123456789012345678",{0x4037,0xdb4da5d31879a700ull},0x007f);
+        packs("-2^100",{0xc063,0x8000000000000000ull},0x007f);
         // The precision control does not reach these: FBLD's sum, which
         // 53 bits do not hold, and the eight above keep all 64 bits under
         // a control word that rounds to 53 and to 24.

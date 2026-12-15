@@ -58,7 +58,7 @@ package pcp5_fp_format_pkg;
     // decimal, ten bytes as an extended real is. It is decoded here, for
     // the one path that runs it, and not in each of the predecoders.
     function automatic format_t sequenced_format(input logic [7:0] op, rm_byte);
-        return op == 8'hdf && rm_byte[7:6] != 3 && rm_byte[5:3] == 3'd4 ? REAL80 : decode_format(op,rm_byte);
+        return op == 8'hdf && rm_byte[7:6] != 3 && (rm_byte[5:3] inside {3'd4,3'd6}) ? REAL80 : decode_format(op,rm_byte);
     endfunction
 
     // What an instruction that may wait in the issue queue needs of the
@@ -314,7 +314,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     logic [2:0] top, index, src0, srci, destination, push_reg;
     logic memory, pop, reverse_args, compare_op, compare_pop2, to_i, test_zero;
     format_t format;
-    logic load_copy, load_one, load_zero, load_packed;
+    logic load_copy, load_one, load_zero, load_packed, store_packed;
 
     // The sequencer's steps of a state transfer. No instruction the pipes
     // issue is one.
@@ -361,6 +361,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         load_one = 0;
         load_zero = 0;
         load_packed = 0;
+        store_packed = 0;
         case (opcode)
             8'h9b: action = WAIT_FP;
             8'hd8, 8'hda, 8'hdc, 8'hde: begin
@@ -483,6 +484,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 // FBLD, for the sequencer: a load of the ten bytes as they
                 // are, which the engine then turns into their value.
                 if (memory && modrm[5:3] == 4 && sequenced) begin action = LOAD; load_packed = 1; end
+                // FBSTP, for the sequencer: a store of ST(0) as an integer,
+                // of eighteen decimal digits and a sign in ten bytes.
+                if (memory && modrm[5:3] == 6 && sequenced) begin action = STORE_INT; pop = 1; store_packed = 1; end
                 if (memory && modrm[5:3] == 7) begin action = STORE_INT; pop = 1; end
                 if (memory && (modrm[5:3] inside {3'd2,3'd3})) begin action = STORE_INT; pop = modrm[3]; end
                 // FFREE ST(i) and a pop, FXCH, and FSTP ST(i) twice.
@@ -938,7 +942,23 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         (int_exponent[1:0] == 2'b10 && (!int_negative || word_negative_out)) ||
                         (int_exponent[1:0] == 2'b01 && !int_negative && word_positive_out);
     wire word_out = int_exponent[14] && (high_exp || (|int_exponent[5:4]) || ((&int_exponent[3:2]) && word_low_out));
-    wire invalid_integer = invalid_integer_operand ||
+    // FBSTP rounds ST(0) to an integer as FISTP does and stores its
+    // magnitude in decimal. The rounding here gives the magnitude, the
+    // sign left out; sixty-four clocks then turn it into digits, a bit a
+    // clock from the top, each digit of five or more gaining three before
+    // it doubles. They run while the instruction waits to issue and change
+    // nothing the program can see, so a store that faults leaves the
+    // stack and the status word as they were. A carry out of the
+    // eighteenth digit is a value the format does not hold, as is 2^63 or
+    // more: the invalid operation, which masked stores the indefinite.
+    logic pack_run, pack_done, pack_over;
+    logic [5:0] pack_count;
+    logic [63:0] pack_bin;
+    logic [71:0] pack_bcd;
+    wire int_signed = arg0[79] && !store_packed;
+    wire packed_large = int_exponent[14] && (high_exp || (&int_exponent[5:1]));
+    wire invalid_integer = store_packed ? invalid_integer_operand || packed_large || pack_over :
+                           invalid_integer_operand ||
                            (int_exponent[14] && (high_exp || (int_exponent[5] && !qword_integer_store))) ||
                            ((&at_band) && mode_equal && low_out) ||
                            (word_integer_store && word_out);
@@ -946,18 +966,42 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
 `ifdef PCP5_HIGH_CLOCK
     // Form the incremented signed base in parallel with guard/sticky.
     // For a negative result, -(m+r) is ~m+1 when r=0 and ~m when r=1.
-    wire [63:0] signed_base = integer_magnitude ^ {64{arg0[79]}};
+    wire [63:0] signed_base = integer_magnitude ^ {64{int_signed}};
     wire [63:0] signed_plus_one = signed_base + 64'd1;
-    wire signed_increment = arg0[79] ^ round_increment;
+    wire signed_increment = int_signed ^ round_increment;
+    wire [63:0] int_rounded = signed_increment ? signed_plus_one : signed_base;
+`else
+    wire [63:0] int_rounded = int_signed ? -rounded_magnitude : rounded_magnitude;
 `endif
+    wire pack_request = sequenced && store_packed && !busy;
+    logic [71:0] pack_adjusted;
+    always_comb for (int digit = 0; digit < 18; digit++)
+        pack_adjusted[4*digit +: 4] = pack_bcd[4*digit +: 4] >= 4'd5 ? pack_bcd[4*digit +: 4] + 4'd3 : pack_bcd[4*digit +: 4];
+    always_ff @(posedge clk) begin
+        if (reset || !pack_request || issue) begin
+            pack_run <= 0;
+            pack_done <= 0;
+        end else if (pack_run) begin
+            pack_bcd <= {pack_adjusted[70:0],pack_bin[~pack_count]};
+            pack_over <= pack_over || pack_adjusted[71];
+            pack_count <= pack_count + 1'b1;
+            if (&pack_count) begin
+                pack_run <= 0;
+                pack_done <= 1;
+            end
+        end else if (!pack_done) begin
+            pack_run <= 1;
+            pack_bin <= int_rounded;
+            pack_bcd <= 0;
+            pack_over <= 0;
+            pack_count <= 0;
+        end
+    end
+    wire [79:0] packed_image = invalid_integer ? 80'hffff_c000_0000_0000_0000 : {arg0[79],7'd0,pack_bcd};
     always_comb begin
         int_increment = round_increment;
         int_flags = {guard_bit || lower_bits,5'b0};
-`ifdef PCP5_HIGH_CLOCK
-        int_result = signed_increment ? signed_plus_one : signed_base;
-`else
-        int_result = arg0[79] ? -rounded_magnitude : rounded_magnitude;
-`endif
+        int_result = int_rounded;
         if (invalid_integer) begin
             // A word stores the low half: 8000h.
             int_result = qword_integer_store ? 64'h8000000000000000 : {32'd0,16'h8000,word_integer_store,15'd0};
@@ -1178,12 +1222,18 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             STORE_INT, STORE_REAL: begin
                 supported = qword_integer_store ||
                             ((action == STORE_REAL || valid[src0] || answer_fault) && masks_supported);
-                ready &= !valid[src0] || available(src0);
+                // FBSTP's invalid operation is answered only where it is masked.
+                if (store_packed && invalid_integer && unmasked[0]) supported = 0;
+                ready &= (!valid[src0] || available(src0)) && (!store_packed || pack_done);
                 operand_be = format == INT16 ? 4'h3 : 4'hf;
                 mem_store = 1;
                 mem_wdata = action == STORE_INT ? int_result[31:0] : wide_real_store ? real64_result[31:0] : real32_result;
                 if (qword_integer_store) mem_upper_wdata = {16'd0,int_result[63:32]};
                 else if (wide_real_store) mem_upper_wdata = {16'd0,real64_result[63:32]};
+                if (store_packed) begin
+                    mem_wdata = packed_image[31:0];
+                    mem_upper_wdata = packed_image[79:32];
+                end
             end
             STORE_REAL80, IMAGE_STORE: begin
                 supported = masks_supported || image_step;
