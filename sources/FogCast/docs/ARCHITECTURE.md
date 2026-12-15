@@ -797,6 +797,8 @@ on a SHA-256 mismatch); nothing is copied to the prefs partition, which on
 DE10 has no room for an image. The kit checks its release capacity first and
 answers 507 `UPDATE_NO_SPACE` with the sizes when it is short. Staging and
 confirming release the kit lease they claimed, so the kit is not left owned.
+The release runs under lifecycle admission and is skipped while any play is
+recorded, so a game launched during the upload keeps the grant it adopted.
 A staged automatic image is applied once the kit has had no real input
 (`App.userInputAt`; attract's empty-playlist reset of `lastInput` does not
 count) and no game for 15 minutes. Activation has its own bound

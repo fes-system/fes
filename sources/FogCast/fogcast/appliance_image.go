@@ -87,7 +87,7 @@ func (s *Service) StageApplianceImage(ctx context.Context, m appliance.Manifest,
 		return &protocol.APIError{Code: protocol.CodeUpdateNoSpace, StatusCode: http.StatusInsufficientStorage,
 			Message: fmt.Sprintf("insufficient release storage: need %d bytes, available %d bytes", capacity.Required, capacity.Available)}
 	}
-	err = withTransientKitGrant(client, func() error { return client.StageApplianceForBoard(ctx, m, content, board) })
+	err = s.withTransientKitGrant(client, func() error { return client.StageApplianceForBoard(ctx, m, content, board) })
 	if err != nil {
 		return canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
 	}
@@ -97,19 +97,42 @@ func (s *Service) StageApplianceImage(ctx context.Context, m appliance.Manifest,
 // withTransientKitGrant runs one appliance store change that claims the kit
 // lease and, when no grant was held before it, releases the grant after, so
 // staging or confirming does not leave the kit owned by nobody's session.
-func withTransientKitGrant(client applianceImageClient, change func() error) error {
-	grants, ok := client.(interface {
-		HasKitGrant() bool
-		ReleaseKitGrant(context.Context) (bool, error)
-	})
+// The upload runs without lifecycle admission, so a game launched meanwhile
+// can adopt the grant the change claimed: the release then happens under
+// admission and only while no play is recorded.
+func (s *Service) withTransientKitGrant(client applianceImageClient, change func() error) error {
+	grants, ok := client.(kitGrantHolder)
 	held := ok && grants.HasKitGrant()
 	err := change()
 	if ok && !held && grants.HasKitGrant() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_, _ = grants.ReleaseKitGrant(ctx)
+		s.releaseUnusedKitGrant(grants)
 	}
 	return err
+}
+
+type kitGrantHolder interface {
+	HasKitGrant() bool
+	ReleaseKitGrant(context.Context) (bool, error)
+}
+
+// releaseUnusedKitGrant releases a grant no session owns. Holding lifecycle
+// admission keeps a launch from starting meanwhile; a launch that finished
+// during the change has recorded its play and keeps the grant.
+func (s *Service) releaseUnusedKitGrant(grants kitGrantHolder) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	release, err := s.acquireLifecycle(ctx)
+	if err != nil {
+		return
+	}
+	defer release()
+	s.executionMu.Lock()
+	playing := len(s.plays) > 0
+	s.executionMu.Unlock()
+	if playing || !grants.HasKitGrant() {
+		return
+	}
+	_, _ = grants.ReleaseKitGrant(ctx)
 }
 
 // ApplianceActivateTimeout bounds an image activation. The agent selects
@@ -155,7 +178,7 @@ func (s *Service) ConfirmApplianceImage(parent context.Context) (appliance.BootS
 	if !status.RawIdleReady {
 		return bootStatus(status), canonicalError(protocol.CodeBusy, errors.New("the kit is not idle yet"))
 	}
-	if err := withTransientKitGrant(client, func() error { return client.ConfirmAppliance(ctx, status.BootID, status.ImageSHA256) }); err != nil {
+	if err := s.withTransientKitGrant(client, func() error { return client.ConfirmAppliance(ctx, status.BootID, status.ImageSHA256) }); err != nil {
 		return bootStatus(status), canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
 	}
 	confirmed, err := client.ApplianceStatus(ctx)
