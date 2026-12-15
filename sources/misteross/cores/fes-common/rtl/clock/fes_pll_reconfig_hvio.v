@@ -133,6 +133,9 @@ module fes_pll_reconfig_hvio #(
         else            lock_sync <= {lock_sync[0], pll_locked};
     end
     wire locked_s = lock_sync[1];
+    // TEST ONLY: start the init reads about 6.7 s (2^28 mgmt_clk cycles at 40 MHz) after the first lock
+    reg [28:0] init_delay = 29'd0;
+    always @(posedge mgmt_clk) if (locked_s && !init_delay[28]) init_delay <= init_delay + 29'd1;
 
     // Low-level 5-cycle HVIO Avalon-MM engine with mandatory inter-transaction idle gap.
     localparam [2:0] BUS_IDLE = 3'd0,
@@ -409,7 +412,7 @@ module fes_pll_reconfig_hvio #(
             // Upper reconfiguration sequencer
             case (fsm_state)
                 FSM_WAIT_INIT_LOCK: begin
-                    if (locked_s && (bus_state == BUS_IDLE) && !bus_done) begin
+                    if (locked_s && init_delay[28] && (bus_state == BUS_IDLE) && !bus_done) begin
                         core_avl_address   <= hvio_addr(BYTE_ENABLE_RW);
                         core_avl_write     <= 1'b1;
                         core_avl_read      <= 1'b0;
