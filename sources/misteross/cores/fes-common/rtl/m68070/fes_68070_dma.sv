@@ -31,14 +31,17 @@
 //   - Starting a channel whose status is not clear sets ERR and COC with
 //     the timing error code, and stops it if it was active.
 //   - Software abort of a channel that is not active does nothing.
-//   - The interrupt is requested once, when COC is set with INE set.
+//   - The interrupt is requested for as long as COC and INE are both set.
+//     The channels have no pending-interrupt reset bit as the other
+//     on-chip sources do, so clearing COC is what takes the request away.
 //   - Reserved device types: channel 1 is always single-address; channel 2
 //     is dual-address for 00 and single-address otherwise. Operand size
 //     follows OS0 alone.
 //   - A dual-address operand is paced by REQ2N like any other, does not
 //     raise ack2 and does not look at DONEN. A word to or from an 8-bit
 //     device goes high byte first.
-//   - RDYN is waited for before a single-address cycle begins.
+//   - The acknowledge is raised at once; RDYN holds the bus request off
+//     until it is seen, and is not looked at after that.
 //   - The memory address counter of channel 2 steps as SCR2 says in both
 //     modes; a counter steps after each cycle that ends without error.
 module fes_68070_dma (
@@ -69,7 +72,7 @@ module fes_68070_dma (
     output logic        ack1, ack2,
     output logic        dtc,               // the single-address cycle ending now moved its operand
     output logic        done_low,          // the last operand of the count is being moved
-    output logic [1:0]  irq,               // one clk: channel 1, channel 2
+    output logic [1:0]  irq,               // channel 1, channel 2: held while COC and INE are set
     output logic [2:0]  level1, level2     // the level each is requested at
 );
     // Index 0 is channel 1.
@@ -138,10 +141,12 @@ module fes_68070_dma (
     assign m_wdata = single ? dev_wdata :
                      !split ? hold :
                      device_side ? {8'h00, step == E_B ? hold[15:8] : hold[7:0]} : hold;
-    assign ack1 = m_req && single && !ch;
-    assign ack2 = m_req && single && ch;
+    // The acknowledge is up from the start of the device's cycle; the bus
+    // request follows once RDYN has been seen, and then does not change.
+    assign ack1 = grant && single && !ch;
+    assign ack2 = grant && single && ch;
     assign dtc = m_ack && !m_err && m_req && single;
-    assign done_low = m_req && last && (single || device_side);
+    assign done_low = grant && last && (single || (running && device_side));
 
     wire [23:0] operand_step = word ? 24'd2 : 24'd1;
 
@@ -153,7 +158,6 @@ module fes_68070_dma (
             err[which] <= 1'b1;
             code[which] <= why;
         end
-        if (enable[which]) irq[which] <= 1'b1;
     endtask
 
     task automatic operand_done(input logic by_device);
@@ -164,11 +168,8 @@ module fes_68070_dma (
     endtask
 
     always_ff @(posedge clk) begin
-        irq <= 2'b00;
         req1_q <= req1_n;
         req2_q <= req2_n;
-        if (!req1_n && req1_q) pulse[0] <= 1'b1;
-        if (!req2_n && req2_q) pulse[1] <= 1'b1;
 
         case (step)
             E_IDLE: if (grant && request != 2'b00) begin
@@ -180,7 +181,7 @@ module fes_68070_dma (
                 step <= pick && device_type[1] == 2'b00 ? E_A : E_SINGLE;
             end
             E_SINGLE: begin
-                if (!rdy_n) ready <= 1'b1; // CHOICE: before the cycle, not within it
+                if (!rdy_n) ready <= 1'b1; // CHOICE: holds the bus request off, not the acknowledge
                 if (m_req && m_ack) begin
                     if (m_err) begin
                         step <= E_IDLE;
@@ -216,6 +217,9 @@ module fes_68070_dma (
             end
             default: step <= E_IDLE;
         endcase
+        // After the pick above, so an edge on the clock of a pick is kept.
+        if (!req1_n && req1_q) pulse[0] <= 1'b1;
+        if (!req2_n && req2_q) pulse[1] <= 1'b1;
 
         // ---- Register writes. The CPU writes only when it has the bus, so
         // no cycle of the controller is under way.
@@ -252,12 +256,10 @@ module fes_68070_dma (
                     if (wdata[4]) begin    // software abort; it also drops a start
                         if (active[second]) begin
                             terminate(second, 1'b0, 1'b1, ABORT);
-                            irq[second] <= wdata[3];
                         end
                     end else if (wdata[7]) begin
                         if (coc[second] || ndt[second] || err[second] || active[second]) begin
                             terminate(second, 1'b0, 1'b1, TIMING);   // CHOICE
-                            irq[second] <= wdata[3];
                         end else begin
                             active[second] <= 1'b1;
                             pulse[second] <= 1'b0;
@@ -276,7 +278,6 @@ module fes_68070_dma (
         // The counters are not affected by reset (table 29).
         if (reset) begin
             step <= E_IDLE;
-            irq <= 2'b00;
             req1_q <= 1'b1;
             req2_q <= 1'b1;
             ch <= 1'b0;
@@ -302,6 +303,7 @@ module fes_68070_dma (
         end
     end
 
+    assign irq = {coc[1] && enable[1], coc[0] && enable[0]};
     assign level1 = level[0];
     assign level2 = level[1];
 endmodule

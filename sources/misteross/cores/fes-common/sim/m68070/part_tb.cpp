@@ -140,6 +140,9 @@ struct Part {
     Slave slave;
     Device device[2];
     bool req_n[2] = {true, true}, rdy_n = false;
+    int rdy_after = -1;                    // RDYN this many clocks after the acknowledge; -1 for rdy_n
+    unsigned acknowledged = 0;             // clocks the present acknowledge has been up
+    unsigned longest_acknowledge = 0;
     unsigned wait_states = 0;              // clocks a bus request waits for its answer
     uint32_t bus_error_at = ~0u;
     std::vector<Cycle> dma;                // the DMA controller's bus cycles
@@ -190,6 +193,9 @@ struct Part {
         top.done_n = 1;
         top.eval();
         const int channel = top.ack1 ? 0 : top.ack2 ? 1 : -1;
+        acknowledged = channel >= 0 ? acknowledged + 1 : 0;
+        if (acknowledged > longest_acknowledge) longest_acknowledge = acknowledged;
+        if (rdy_after >= 0) top.rdy_n = int(acknowledged) <= rdy_after;
         if (channel >= 0) {
             const Device &d = device[channel];
             top.dma_wdata = d.next();
@@ -565,9 +571,9 @@ void dma_burst_to_memory() {
     part.rdy_n = true;
     part.each_clock = [](Part &p) { if (p.clocks == 3000) p.rdy_n = false; };
     part.load(ENTRY, byte_to(0x30, DCR) + byte_to(0x90, OCR) + word_to(4, MTC) + long_to(0x3000, MAC) + mask(0x2000) +
-              byte_to(0x8c, CCR) + copy_byte(CSR, 0x2220) + wait_bit(7, CSR) +
-              copy_byte(CSR, 0x2221) + copy_word(MTC, 0x2222) + copy_long(MAC, 0x2224) + STOP);
-    part.load(0x1200, count(0x2228) + RTE);
+              byte_to(0x8c, CCR) + wait_clear(3, CSR) + copy_word(MTC, 0x2222) + copy_long(MAC, 0x2224) +
+              Words{0x4e71, 0x4e71} + copy_byte(CSR, 0x2220) + STOP);
+    part.load(0x1200, count(0x2228) + copy_byte(CSR, 0x2221) + byte_to(0x80, CSR) + RTE);
     part.reset();
     equal("dma burst: reached STOP", part.run_to_stop(), 1);
     equal("dma burst: four cycles", part.dma.size(), 4);
@@ -584,7 +590,8 @@ void dma_burst_to_memory() {
     equal("dma burst: COC alone at the end", part.memory[0x2221], 0x80);
     equal("dma burst: the counter is zero", part.word(0x2222), 0);
     equal("dma burst: the address counter is past the last word", part.word(0x2226), 0x3008);
-    equal("dma burst: one interrupt at the CCR's level", part.word(0x2228), 1);
+    equal("dma burst: one interrupt at the CCR's level, gone when COC is cleared", part.word(0x2228), 1);
+    equal("dma burst: the handler cleared COC", part.memory[0x2220], 0x00);
     equal("dma: bus requests held still", part.unstable, 0);
 }
 
@@ -613,6 +620,21 @@ void dma_steal_to_device() {
         equal(name + "one cycle for each request, acknowledged to device 2", apart, 1);
         equal(name + "the address counter", part.word(0x2236), fixed ? 0x3100 : 0x3103);
     }
+}
+
+// A device that gives RDYN three clocks after it sees its acknowledge.
+void dma_ready_after_acknowledge() {
+    Part part;
+    part.device[0].out = {7, 8, 9};
+    part.req_n[0] = false;
+    part.rdy_after = 3;
+    part.load(ENTRY, byte_to(0x30, DCR) + byte_to(0x90, OCR) + word_to(3, MTC) + long_to(0x3000, MAC) +
+              byte_to(0x80, CCR) + wait_bit(7, CSR) + STOP);
+    part.reset();
+    equal("dma ready: reached STOP", part.run_to_stop(), 1);
+    equal("dma ready: the words were moved", part.word(0x3000) == 7 && part.word(0x3002) == 8 && part.word(0x3004) == 9, 1);
+    equal("dma ready: the acknowledge came first and waited", part.longest_acknowledge >= 4, 1);
+    equal("dma ready: bus requests held still", part.unstable, 0);
 }
 
 // The device ends the operation with DONEN on its second operand.
@@ -723,6 +745,21 @@ void dma_dual_address() {
         equal("dma dual, 8-bit device: two bytes make each word", uint32_t(part.word(0x3600) << 16 | part.word(0x3602)), 0x12345678);
         equal("dma dual, 8-bit device: the device address steps by two a byte", part.word(0x2282), 0x3508);
         equal("dma dual, 8-bit device: three cycles a word", part.dma.size(), 6);
+    }
+    {
+        Part part;
+        part.req_n[1] = false;
+        part.poke16(0x3700, 0xabcd);
+        part.poke16(0x3702, 0xef01);
+        part.load(ENTRY, byte_to(0x00, DCR + CH2) + byte_to(0x10, OCR + CH2) + byte_to(0x05, SCR + CH2) +
+                  word_to(2, MTC + CH2) + long_to(0x3700, MAC + CH2) + long_to(0x3800, DAC + CH2) +
+                  byte_to(0x80, CCR + CH2) + wait_bit(7, CSR + CH2) + STOP);
+        part.reset();
+        equal("dma dual, to an 8-bit device: reached STOP", part.run_to_stop(), 1);
+        equal("dma dual, to an 8-bit device: each word leaves high byte first",
+              uint32_t(part.memory[0x3800] << 24 | part.memory[0x3802] << 16 | part.memory[0x3804] << 8 | part.memory[0x3806]),
+              0xabcdef01);
+        equal("dma dual, to an 8-bit device: nothing between the bytes", part.memory[0x3801] | part.memory[0x3803], 0);
     }
     {
         Part part;
@@ -850,6 +887,7 @@ int main(int argc, char **argv) {
     dma_registers();
     dma_burst_to_memory();
     dma_steal_to_device();
+    dma_ready_after_acknowledge();
     dma_device_done();
     dma_priority();
     dma_bus_error();

@@ -20,7 +20,8 @@
 //     writes. (The DMA controller's reserved locations read ones, which
 //     the data sheet states.)
 //   - A request is latched when its peripheral raises it and cleared by its
-//     PIR bit or by the acknowledge that serves it.
+//     PIR bit or by the acknowledge that serves it. A DMA channel's is not
+//     latched: it lasts while the channel's COC and INE are set.
 //   - INT1N and INT2N are latched on their falling edge.
 module fes_68070_onchip (
     input  logic        clk,
@@ -161,6 +162,7 @@ module fes_68070_onchip (
     logic [7:0] lir, picr1, picr2;         // the PIR bits are never stored
     logic [SOURCES-1:0] pending;
     logic int1_q, int2_q;
+    wire [SOURCES-1:0] asking = pending | {dma_irq, 6'b000000};
 
     logic [2:0] level [SOURCES];
     assign level[INT1] = lir[6:4];
@@ -177,7 +179,7 @@ module fes_68070_onchip (
     always_comb begin
         chip_level = 3'd0;
         for (int n = 0; n < SOURCES; n++)
-            if (pending[n] && level[n] > chip_level) chip_level = level[n];
+            if (asking[n] && level[n] > chip_level) chip_level = level[n];
     end
     assign cpu_ipl = pin_level > chip_level ? pin_level : chip_level;
 
@@ -191,7 +193,7 @@ module fes_68070_onchip (
     always_comb begin
         served = '0;
         for (int n = SOURCES - 1; n >= 0; n--)
-            if (pending[n] && level[n] == ack_level) served = SOURCES'(1) << n;
+            if (asking[n] && level[n] == ack_level) served = SOURCES'(1) << n;
         if (ack_pin || ack_level == 3'd0) served = '0;
     end
     wire ack_here = request && acknowledge && served != '0;
@@ -241,8 +243,6 @@ module fes_68070_onchip (
         raise[UART_RX] = uart_rx_irq;
         raise[UART_TX] = uart_tx_irq;
         raise[I2C] = i2c_irq;
-        raise[DMA1] = dma_irq[0];
-        raise[DMA2] = dma_irq[1];
         clear = ack_here ? served : '0;    // CHOICE: the acknowledge clears the request
         if (wr_lo && sel_lir) begin
             lir <= lane_wdata[7:0];

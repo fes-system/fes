@@ -137,18 +137,25 @@ The data sheet leaves these open, or says two things. Each is a marked
 - Starting a channel whose status register is not clear sets ERR and COC
   with the timing-error code, and stops the channel if it was active.
 - Software abort of a channel that is not active does nothing.
-- The interrupt is requested once, when COC is set with INE set, and is
-  cleared by its acknowledge.
+- The interrupt is requested for as long as COC and INE are both set. The
+  channels have no pending-interrupt reset bit as the other on-chip sources
+  do, so a handler takes the request away by clearing COC.
 - Channel 1 is single-address whatever its device type. Channel 2 is
   dual-address for type 00 and single-address otherwise. Operand size
   follows OS0 alone.
 - A dual-address operand waits for REQ2N like any other, and ignores RDYN
   (which the data sheet states) and DONEN. A word to or from an 8-bit device
   goes high byte first, and the device address then steps by two a byte.
-- RDYN is waited for before a single-address cycle begins, because a
-  request on this bus cannot be stretched by a third party.
+- The acknowledge is raised at the start of a single-address cycle, as the
+  data sheet says. RDYN then holds the bus request off until it is seen,
+  and is not looked at after that: a request on this bus cannot be
+  stretched once made.
 - A counter steps after each cycle that ends without error, so after a bus
   error it holds the address that failed.
+
+The data sheet calls the controller a subset of the 68430, 68440 and 68450.
+Their data sheets, and the DMA pages of the 1985 PCB68070 data sheet, were
+not read for this; they are where these choices could be checked.
 
 ## Interface
 
@@ -221,8 +228,9 @@ CPU alone, with expected results worked out by hand. It covers:
   on channel 2, with the address stepping and held; a device ending the
   operation with DONEN; channel 1 before channel 2; a bus error on either
   side with its code and the counters at the failure; software abort and a
-  start with the status set; dual-address copies with a 16-bit and an 8-bit
-  device port;
+  start with the status set; dual-address copies with a 16-bit device port
+  and both ways through an 8-bit one; a device that gives RDYN only after
+  its acknowledge;
 - a CPU loop of additions and TAS with channel 1 stealing cycles at seven
   request spacings and zero to two wait states: the CPU's result is
   unchanged, every stolen word is in memory, no cycle falls inside a TAS,
