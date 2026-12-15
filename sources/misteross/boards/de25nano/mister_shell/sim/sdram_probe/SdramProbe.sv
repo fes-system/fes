@@ -192,7 +192,7 @@ wire done = result == 2'd1 && second && locked && rate0_ok && rate_ok;
 // about every 0.84 s while the probe's clock runs.
 reg [1:0] wait_sync = 0, state0_sync = 0, state1_sync = 0, state2_sync = 0;
 always @(posedge clk) begin
-	wait_sync <= {wait_sync[0], cfg_waitrequest};
+	wait_sync <= {wait_sync[0], pll_rst};
 	state0_sync <= {state0_sync[0], cfg_state[0]};
 	state1_sync <= {state1_sync[0], cfg_state[1]};
 	state2_sync <= {state2_sync[0], cfg_state[2]};
