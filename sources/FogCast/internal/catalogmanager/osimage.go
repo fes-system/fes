@@ -310,6 +310,7 @@ func (m *Manager) ApplyOSImage(ctx context.Context, offer OSImageOffer) error {
 		return fmt.Errorf("catalog manager: no staged OS image to apply (%s)", offer.State)
 	}
 	image := offer.Image()
+	triedBefore := m.readOSImageTried()[image]
 	if err := m.recordOSImageTried(image, true); err != nil {
 		return err
 	}
@@ -317,8 +318,13 @@ func (m *Manager) ApplyOSImage(ctx context.Context, offer OSImageOffer) error {
 	if err == nil {
 		return nil
 	}
-	// A refused activation (the kit is leased, say) is not a fallback: forget
-	// it so the idle rule tries again. One the kit did take stays recorded.
+	// A refused first attempt (the kit is leased, say) is not a fallback:
+	// forget it so the idle rule tries again. One the kit did take stays
+	// recorded, and so does an image that had already fallen back, which a
+	// refused manual retry must not make automatic again.
+	if triedBefore {
+		return err
+	}
 	if state, serr := m.osImages.KitImageState(ctx); serr == nil && state.Status.Pending != image && !state.Status.Trial {
 		_ = m.recordOSImageTried(image, false)
 	}
