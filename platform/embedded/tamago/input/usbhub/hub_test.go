@@ -2198,3 +2198,115 @@ func TestHubServicePumpsSplitTransactionsWithinSingleCall(t *testing.T) {
 		t.Fatalf("NextKeyboardReport = (%x, %t), want (%x, true)", got, ok, want)
 	}
 }
+
+type activeSplitDrainFakeBus struct {
+	*fakeBus
+	serviceCount     int
+	splitServiceCnt  int
+	remainingSplits  int
+	inFlightIdleOnly bool
+}
+
+func (b *activeSplitDrainFakeBus) Service() error {
+	b.serviceCount++
+	b.remainingSplits = 2
+	b.inFlightIdleOnly = true
+	return b.fakeBus.Service()
+}
+
+func (b *activeSplitDrainFakeBus) HasInFlightSplit() bool {
+	return b.remainingSplits > 0 || b.inFlightIdleOnly
+}
+
+func (b *activeSplitDrainFakeBus) HasActiveSplit() bool {
+	return b.remainingSplits > 0
+}
+
+func (b *activeSplitDrainFakeBus) ServiceInFlightSplits() error {
+	b.splitServiceCnt++
+	if b.remainingSplits > 0 {
+		b.remainingSplits--
+	}
+	if b.remainingSplits > 0 {
+		select {
+		case b.ready <- struct{}{}:
+		default:
+		}
+	}
+	return nil
+}
+
+func TestHubServiceDrainsActiveSplitsWithoutRearmingNewSplits(t *testing.T) {
+	base := newFakeBus()
+	bus := &activeSplitDrainFakeBus{fakeBus: base}
+	hub, err := NewHub(bus, Config{Now: time.Now})
+	if err != nil {
+		t.Fatalf("NewHub: %v", err)
+	}
+	defer hub.Close()
+
+	if err := hub.Service(); err != nil {
+		t.Fatalf("Hub.Service: %v", err)
+	}
+	if bus.serviceCount != 1 {
+		t.Fatalf("bus.Service count = %d, want 1 (must not re-arm new SSPLITs)", bus.serviceCount)
+	}
+	if bus.splitServiceCnt != 2 {
+		t.Fatalf("ServiceInFlightSplits count = %d, want 2", bus.splitServiceCnt)
+	}
+	if bus.HasActiveSplit() {
+		t.Fatal("expected HasActiveSplit = false after Hub.Service drain")
+	}
+	if !bus.HasInFlightSplit() {
+		t.Fatal("expected idle HasInFlightSplit state preserved cleanly")
+	}
+}
+
+func TestHubServiceFastDefersBTControlPlaneWhileDeliveringInput(t *testing.T) {
+	bus := newFakeBus()
+	kbd := makeKeyboardDev(2)
+	dongle := makeBTDongleDev(3)
+	bus.attach(kbd)
+	bus.attach(dongle)
+
+	now := time.Unix(4000, 0)
+	hub, err := NewHub(bus, Config{Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if !hub.BluetoothSnapshot().DongleConnected {
+		t.Fatal("expected BT dongle attached after Hub.Service()")
+	}
+	if err := hub.StartPairing(10 * time.Second); err != nil || !hub.PairingActive() {
+		t.Fatalf("StartPairing failed: err=%v active=%t", err, hub.PairingActive())
+	}
+
+	// Advance clock past pairing expiry, queue a wired keyboard press, and run ServiceFast.
+	// ServiceFast must deliver wired keyboard input without expiring pairing (which runs HCI SendCommand).
+	now = now.Add(20 * time.Second)
+	kbdPipe := bus.pipes[key32(2, 0x81)]
+	want := [8]byte{0, 0, 0x04, 0, 0, 0, 0, 0}
+	kbdPipe.inQueue = append(kbdPipe.inQueue, want[:])
+	if err := hub.ServiceFast(); err != nil {
+		t.Fatalf("ServiceFast failed: %v", err)
+	}
+	got, ok := hub.NextKeyboardReport()
+	if !ok || got != want {
+		t.Fatalf("ServiceFast NextKeyboardReport = (%x, %t), want (%x, true)", got, ok, want)
+	}
+	if !hub.PairingActive() {
+		t.Fatal("ServiceFast unexpectedly expired BT pairing window")
+	}
+
+	// Full Service() expires pairing cleanly between frames.
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if hub.PairingActive() {
+		t.Fatal("expected Hub.Service() to expire BT pairing window")
+	}
+}

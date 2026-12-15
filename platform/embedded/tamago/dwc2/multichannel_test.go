@@ -4582,3 +4582,171 @@ func TestMultiHostSplitInterruptResyncsDataToggleAfterMissedCSPLIT(t *testing.T)
 		t.Fatalf("post-DTERR split packet failed: got %x want %x", buf[:gotN], pkt2)
 	}
 }
+
+func TestMultiHostServiceInFlightSplitsFinishesWithoutArmingNewSSPLIT(t *testing.T) {
+	sim := newMultiChannelSim(1024, 16)
+	hub := newSimHub(4, false) // Single-TT high-speed hub
+	pad := newSimGamepad()
+	kbd := newSimKeyboard()
+	sim.attachRoot(hub)
+	sim.attachHubPort(hub, 1, pad)
+	sim.attachHubPort(hub, 2, kbd)
+
+	host, err := OpenMulti(sim, Config{PHYClockHz: 60000000})
+	if err != nil {
+		t.Fatalf("OpenMulti: %v", err)
+	}
+	var padAddr, kbdAddr uint8
+	var padEP, kbdEP usb.EndpointDescriptor
+	for {
+		ev, ok := host.NextEvent()
+		if !ok {
+			break
+		}
+		if ev.Kind != usb.DeviceAttached {
+			continue
+		}
+		switch ev.Device.Descriptor.VendorID {
+		case 0x054c:
+			padAddr = ev.Device.Address
+			iface, _ := ev.Device.Config.FindInterface(3, -1, -1)
+			padEP, _ = iface.FindEndpoint(usb.TransferInterrupt, true)
+		case 0x1234:
+			kbdAddr = ev.Device.Address
+			iface, _ := ev.Device.Config.FindInterface(3, -1, -1)
+			kbdEP, _ = iface.FindEndpoint(usb.TransferInterrupt, true)
+		}
+	}
+	padPipe, err := host.OpenPipe(padAddr, padEP)
+	if err != nil {
+		t.Fatalf("OpenPipe(pad): %v", err)
+	}
+	kbdPipe, err := host.OpenPipe(kbdAddr, kbdEP)
+	if err != nil {
+		t.Fatalf("OpenPipe(kbd): %v", err)
+	}
+	padMP := padPipe.(*multiPipe)
+	kbdMP := kbdPipe.(*multiPipe)
+
+	pkt := []byte{0x01, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00}
+	sim.mu.Lock()
+	pad.inQueues[padEP.Number()] = append(pad.inQueues[padEP.Number()], pkt)
+	sim.frame = 0
+	sim.freezeFrame = true
+	sim.mu.Unlock()
+
+	// Step 1: Service() arms pad SSPLIT and defers kbd behind the busy single-TT hub.
+	if err := host.Service(); err != nil {
+		t.Fatalf("Service (SSPLIT): %v", err)
+	}
+	if !host.HasActiveSplit() {
+		t.Fatal("expected HasActiveSplit = true while pad SSPLIT is armed")
+	}
+
+	// Step 2: Advance microframe and drain via ServiceInFlightSplits only.
+	sim.mu.Lock()
+	sim.frame = 1
+	sim.mu.Unlock()
+	if err := host.ServiceInFlightSplits(); err != nil {
+		t.Fatalf("ServiceInFlightSplits (SSPLIT->CSPLIT wait): %v", err)
+	}
+	// Advance to wire=3 (frame=2) to arm CSPLIT, then complete it.
+	sim.mu.Lock()
+	sim.frame = 2
+	sim.mu.Unlock()
+	if err := host.ServiceInFlightSplits(); err != nil {
+		t.Fatalf("ServiceInFlightSplits (CSPLIT arm): %v", err)
+	}
+	if !host.HasActiveSplit() || !host.slots[padMP.ch].completeSplit {
+		t.Fatalf("expected pad CSPLIT active: active=%v armed=%v complete=%v",
+			host.HasActiveSplit(), host.slots[padMP.ch].armed, host.slots[padMP.ch].completeSplit)
+	}
+	if err := host.ServiceInFlightSplits(); err != nil {
+		t.Fatalf("ServiceInFlightSplits (CSPLIT complete): %v", err)
+	}
+	if host.HasActiveSplit() {
+		t.Fatal("expected HasActiveSplit = false once pad CSPLIT completed")
+	}
+	if host.slots[kbdMP.ch].armed {
+		t.Fatal("ServiceInFlightSplits unexpectedly armed a new SSPLIT on kbd channel")
+	}
+	var buf [64]byte
+	n, err := padPipe.PollInto(buf[:])
+	if err != nil || n != len(pkt) || !bytes.Equal(buf[:n], pkt) {
+		t.Fatalf("pad PollInto = (%x, %v), want %x", buf[:n], err, pkt)
+	}
+}
+
+func TestMultiHostPeriodicCSPLITAllowsMicroframeWrapAround(t *testing.T) {
+	sim := newMultiChannelSim(1024, 16)
+	hub := newSimHub(4, false)
+	pad := newSimGamepad()
+	sim.attachRoot(hub)
+	sim.attachHubPort(hub, 1, pad)
+
+	host, err := OpenMulti(sim, Config{PHYClockHz: 60000000})
+	if err != nil {
+		t.Fatalf("OpenMulti: %v", err)
+	}
+	var padAddr uint8
+	var ep usb.EndpointDescriptor
+	for {
+		ev, ok := host.NextEvent()
+		if !ok {
+			break
+		}
+		if ev.Kind == usb.DeviceAttached && ev.Device.Descriptor.VendorID == 0x054c {
+			padAddr = ev.Device.Address
+			iface, _ := ev.Device.Config.FindInterface(3, -1, -1)
+			ep, _ = iface.FindEndpoint(usb.TransferInterrupt, true)
+		}
+	}
+	pipe, err := host.OpenPipe(padAddr, ep)
+	if err != nil {
+		t.Fatalf("OpenPipe: %v", err)
+	}
+	mp := pipe.(*multiPipe)
+
+	pkt := []byte{0x01, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70}
+	sim.mu.Lock()
+	pad.inQueues[ep.Number()] = append(pad.inQueues[ep.Number()], pkt)
+	// Microframe 2 -> wire=3 for interrupt (still <= 3, valid SSPLIT).
+	sim.frame = 2
+	sim.freezeFrame = true
+	sim.mu.Unlock()
+
+	if err := host.Service(); err != nil {
+		t.Fatalf("Service (SSPLIT at wire=3): %v", err)
+	}
+	if !host.slots[mp.ch].armed || host.slots[mp.ch].startFrame != 3 {
+		t.Fatalf("expected SSPLIT armed with startFrame=3, got armed=%v startFrame=%d",
+			host.slots[mp.ch].armed, host.slots[mp.ch].startFrame)
+	}
+	// Advance frame=3 -> SSPLIT ACKs -> completeSplit=true, nextFrame=5.
+	sim.mu.Lock()
+	sim.frame = 3
+	sim.mu.Unlock()
+	if err := host.Service(); err != nil {
+		t.Fatalf("Service (SSPLIT ACK): %v", err)
+	}
+	// Wrap into next 8-microframe boundary: frame=7 -> wire=8 == startFrame+5 (<= 6)!
+	// Must arm CSPLIT instead of dropping as missed and restarting SSPLIT.
+	sim.mu.Lock()
+	sim.frame = 7
+	sim.mu.Unlock()
+	if err := host.ServiceInFlightSplits(); err != nil {
+		t.Fatalf("ServiceInFlightSplits (CSPLIT wrap wire=8): %v", err)
+	}
+	if !host.slots[mp.ch].armed || !host.slots[mp.ch].completeSplit {
+		t.Fatalf("expected wrapped periodic CSPLIT to arm: armed=%v completeSplit=%v waitingSplit=%v",
+			host.slots[mp.ch].armed, host.slots[mp.ch].completeSplit, host.slots[mp.ch].waitingSplit)
+	}
+	if err := host.ServiceInFlightSplits(); err != nil {
+		t.Fatalf("ServiceInFlightSplits (CSPLIT complete): %v", err)
+	}
+	var buf [64]byte
+	n, err := pipe.PollInto(buf[:])
+	if err != nil || n != len(pkt) || !bytes.Equal(buf[:n], pkt) {
+		t.Fatalf("PollInto after CSPLIT wrap = (%x, %v), want %x", buf[:n], err, pkt)
+	}
+}
