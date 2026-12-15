@@ -931,7 +931,7 @@ module pcp5_boot16 (
     logic x87_stepped, x87_registers, x87_restore, x87_native, x87_dword;
     pcp5_fp_format_pkg::step_t x87_kind;
     logic x87_real;
-    // The whole image, which the first transfer checks against the limit.
+    // The whole image of a load.
     wire [6:0] x87_image_span=(x87_registers ? 7'd80 : 7'd0)+(x87_native || x87_dword ? 7'd28 : 7'd14);
     wire x87_environment_done=x87_native || x87_step==4'd6;
     wire [3:0] x87_next_step=x87_step+4'd1;
@@ -1056,8 +1056,13 @@ module pcp5_boot16 (
         last=span-7'd1;
         x87_past=span==0 ? x87_empty_past : x87_room[33] || (x87_room_short && last>x87_room[6:0]);
     endfunction
+    // A load checks its whole image before its first transfer changes
+    // anything. A store checks each field of the environment as it writes
+    // it, as the unit's own FNSTENV does, and FNSAVE checks the registers'
+    // eighty bytes before the first of them turns the stack.
+    wire x87_whole_check=x87_stepped && (x87_restore ? x87_step==0 : x87_step==4'd7);
     assign scalar_x87_limit_fault=scalar_x87_active && scalar_x87_memory &&
-                                 (x87_stepped && x87_step==0 ? x87_past(x87_image_span) :
+                                 (x87_whole_check ? x87_past(x87_restore ? x87_image_span : 7'd80) :
                                   scalar_x87_tword ? x87_past(7'd10) : x87_past(scalar_x87_span));
     // The selector's address wraps at the address size after the offset field.
     // CMPXCHG8B's quadword does not wrap at 64 KiB.
