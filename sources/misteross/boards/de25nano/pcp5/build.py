@@ -4,8 +4,9 @@
 The board is fit_boot.py's lean AT motherboard: the standard DE25 pc386 board
 (../pc386/build.py) with the 486DX's CPU and physical read cache replaced by
 the P5 (cores/fes-pcp5), EMS and the floppy controller stubbed (lean.py), at
-the 61.437908 MHz bring-up machine clock (clocks.py, C0 = 51). Everything else
-is pc386's: the HPS DDR window, presenter, firmware, response FIFO storage,
+the package's machine clock (clocks.PACKAGE_PROFILE: C0 = 48, 65.277778 MHz,
+with the high-clock RTL). Everything else
+is pc386's: the HPS DDR window, native capture, firmware, response FIFO storage,
 SDC and synchronizer assignments, staged by the same derivations. The
 producer (producers/build_pcp5_package.py) builds this module's one model.
 
@@ -35,7 +36,8 @@ MODEL = "pcp5"
 # pc386's model whose AT integration, guest-rate generator and frontend
 # parameters the motherboard keeps (fit_shell.MODEL).
 AT_MODEL = fit_shell.MODEL
-PROFILE = "bringup"
+PROFILE = clocks.PACKAGE_PROFILE
+CLOCK = clocks.PRIVATE_PROFILES[PROFILE]
 MODELS = {MODEL: clocks.rtl_define(PROFILE)}
 COMPONENT = pc.COMPONENT
 SDC = pc.SDC
@@ -49,8 +51,13 @@ ASSIGNMENTS = pc.ASSIGNMENTS
 REPORT_ASSIGNMENTS = (("DESIGN_ASSISTANT_MAX_VIOLATIONS_PER_RULE", "100000"),)
 CLASSIFICATION = "de25-lean-at-executable-pcp5-package"
 SIGNOFF_POLICY = "de25-pc386-reviewed-signoff-findings-v1"
+# A high-clock package carries the display reply crossing in a hard-RAM
+# mailbox (video_mailboxes.py), as its diagnostic fits do.
+MAILBOXES = clocks.video_mailboxes(PROFILE)
+MAILBOX_SOURCE = pc.BOARD + "pcp5/video_mailboxes.py"
+MAILBOX_FILES = ("video_mailboxes.py", "pcp5_cdc_ram.sv") if MAILBOXES else ()
 LOCAL_FILES = ("build.py", "signoff_bases.py", "clocks.py", "fit_boot.py", "fit_shell.py", "lean.py",
-               clocks.BRINGUP["pll_ip"])
+               CLOCK["pll_ip"], *MAILBOX_FILES)
 # Every file the P5 CPU and its connection can read (fit_boot.select_boot).
 FP_FILES = tuple(pc.MISTEROSS + "cores/fes-common/rtl/i386/" + name
                  for name in (*fit_shell.FP, *fit_shell.FP_TRANS, *fit_boot.COMMON_I386))
@@ -84,7 +91,7 @@ def selected(model=None):
 
 
 def model_clock(model=None):
-    """The bring-up clock: pc386's clock calculation with the P5's reviewed PLL IP and parent."""
+    """The package clock: pc386's clock calculation with the P5's reviewed PLL IP and parent."""
     selected(model)
     with clocks.select(pc, PROFILE) as clock:
         return dict(clock)
@@ -103,7 +110,7 @@ load = pc.load
 
 
 def record_parameters(root, model=None):
-    """A producer record's machine parameters: pc386's AT motherboard ones at the bring-up clock,
+    """A producer record's machine parameters: pc386's AT motherboard ones at the package clock,
     the P5 CPU and its x87, native capture with presenter removed, and the reviewed signoff policy."""
     root = Path(root)
     selected(model)
@@ -113,7 +120,7 @@ def record_parameters(root, model=None):
             "i486": pc.I486, "vbe": pc.VBE,
             **pc.firmware_parameters(root, fes_bios=FES_BIOS),
             "cpu": "pcp5_at_cpu", "x87_present": True, "at_model": AT_MODEL, "lean_motherboard": True,
-            "clock_profile": PROFILE, "pll_ip_sha256": clocks.BRINGUP["pll_ip_sha256"],
+            "clock_profile": PROFILE, "pll_ip_sha256": CLOCK["pll_ip_sha256"],
             "presenter_removed": True, "native_capture": json.dumps(capture, sort_keys=True),
             "signoff_findings_review_policy": SIGNOFF_POLICY}
 
@@ -125,30 +132,62 @@ def boot_selection(sources):
     return fit_boot.select_boot(lambda path: sources[path], fit_boot.ordered_cpu_files(names))
 
 
+def video_mailboxes(sources):
+    """The captured mailbox derivation, or None when the package clock keeps the fabric crossings."""
+    if not MAILBOXES:
+        return None
+    return pc.board.module(sources, MAILBOX_SOURCE, "pcp5_package_video_mailboxes")
+
+
 def component_files(sources, model=None):
     """pc386's 486DX component with fit_boot's executable P5 motherboard netlist in place of its CPU."""
     selected(model)
     boot = boot_selection(sources)
+    core = dict(boot["core"])
+    mailboxes = video_mailboxes(sources)
+    if mailboxes is not None:
+        core.update({name: sources[pc.BOARD + "pcp5/" + name] for name in mailboxes.RTL})
     derivations = {}
     elaborate = partial(pc.machine_netlist, fes_bios=True) if FES_BIOS else pc.machine_netlist
 
     def netlist(*arguments):
-        return fit_boot.boot_netlist(*arguments, connect=boot["connect"], bus=boot["bus"], core=boot["core"],
+        return fit_boot.boot_netlist(*arguments, connect=boot["connect"], bus=boot["bus"], core=core,
                                      lean_configure=boot["lean_configure"], elaborate=elaborate,
                                      derivations=derivations)
 
     with clocks.select(pc, PROFILE), patch.object(pc, "machine_netlist", netlist):
         files, derived = pc.component_files(sources, AT_MODEL)
-    files, derived = fit_boot.add_core(files, derived, boot["core"], derivations, classification=CLASSIFICATION)
+    files, derived = fit_boot.add_core(files, derived, core, derivations, classification=CLASSIFICATION)
     derived["pc386_system.v"].update(model=MODEL, clock_profile=PROFILE,
-                                     engine_sources_sha256={name: fit_shell.sha(data)
-                                                            for name, data in boot["core"].items()},
+                                     engine_sources_sha256={name: fit_shell.sha(data) for name, data in core.items()},
                                      at_connection_sha256=fit_shell.sha(boot["bus"]),
                                      at_adaptor_sha256=fit_shell.sha(boot["adaptor"]),
                                      lean_derivation_sha256=fit_shell.sha(boot["lean_source"]))
+    if mailboxes is not None:
+        derived["pc386_system.v"]["video_mailboxes_sha256"] = fit_shell.sha(sources[MAILBOX_SOURCE])
     if boot["fp_derivations"]:
         derived["pc386_system.v"]["derived_engine_sources"] = boot["fp_derivations"]
     return files, derived
+
+
+def board_component_files(standard, staged):
+    """The board's component files, with the display reply in a hard-RAM mailbox when the package has them.
+
+    staged receives the display crossing and its derivative, for the check of what prepare staged."""
+    def component(spec, sources, *, native=False, model=None):
+        files, derived, display = standard(spec, sources, native=native, model=model)
+        mailboxes = video_mailboxes(sources)
+        if mailboxes is not None:
+            name = mailboxes.DISPLAY_CDC
+            source = sources[pc.board.COMMON + "rtl/" + name]
+            if files[name] != source:
+                raise ValueError("the P5 display reply did not consume the captured display crossing")
+            files[name] = mailboxes.derive_display_reply(source)
+            mailboxes.check_display_clocks(files)
+            derived[name] = {"upstream_sha256": fit_shell.sha(source), "sha256": fit_shell.sha(files[name])}
+            staged[name] = source, files[name]
+        return files, derived, display
+    return component
 
 
 class Board:
@@ -160,6 +199,17 @@ class Board:
 
     def __getattr__(self, name):
         return getattr(self.registered, name)
+
+    def prepare(self, spec, *arguments, **keywords):
+        # The delegate's prepare resolves component_files in its own module.
+        staged = {}
+        component = board_component_files(self.delegate.component_files, staged)
+        with patch.object(self.delegate, "component_files", component):
+            prepared = self.registered.prepare(spec, *arguments, **keywords)
+        if MAILBOXES:
+            [(name, (source, derived))] = staged.items()
+            fit_boot.verify_staged_display_reply(prepared[0], name, source, derived)
+        return prepared
 
     def compile_board(self, spec, output, scanout, hps, display, tool):
         from boards.de25nano.scanout import machine_findings
@@ -176,6 +226,15 @@ class Board:
         with pc.quartus_lease("pro", label="DE25 pcp5 registered fit"):
             artifact = self.delegate.compile_board(spec, output, scanout, hps, display, tool)
             self.registered.verify_response_fifo_storage(output)
+            if MAILBOXES:
+                # The fit placed the display reply mailbox as a dual-clock M20K.
+                mailboxes = pc.load(HERE / "video_mailboxes.py", "de25_pcp5_video_mailboxes")
+                report = (directory / "project/output_files/golden_top.fit.rpt").read_text(errors="replace")
+                try:
+                    fitted = mailboxes.fit_evidence(report)
+                except ValueError as error:
+                    raise machine_findings.BuildError(str(error)) from error
+                print("DE25 pcp5 video mailboxes fitted: " + json.dumps(fitted, sort_keys=True), flush=True)
             basis = machine_findings.bases(CORE_ID)
             drc = (directory / "project/output_files/golden_top.tq.drc.signoff.rpt").read_text()
             proof = pc.load(pc.HERE / "retimed_tension.py", "de25_pcp5_retimed_tension")
@@ -193,4 +252,5 @@ board = Board(pc.board)
 
 
 if __name__ == "__main__":
-    board.delegate.main(sys.modules[__name__])
+    with patch.object(board.delegate, "component_files", board_component_files(board.delegate.component_files, {})):
+        board.delegate.main(sys.modules[__name__])
