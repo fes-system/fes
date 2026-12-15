@@ -48,7 +48,9 @@ ASSIGNMENTS = pc.ASSIGNMENTS
 # The P5's endpoint-tension table (signoff_bases.P5_HIERARCHY_TENSION) runs past
 # the Design Assistant's default of 5,000 displayed rows a rule (7,125 to 8,852
 # on 4abc2fb5c), and the review needs every row. The fit is unaffected.
-REPORT_ASSIGNMENTS = (("DESIGN_ASSISTANT_MAX_VIOLATIONS_PER_RULE", "100000"),)
+REPORT_ASSIGNMENTS = (("DESIGN_ASSISTANT_MAX_VIOLATIONS_PER_RULE", "100000"),
+                      # The router works on timing at its highest level, which adds no logic.
+                      ("ROUTER_TIMING_OPTIMIZATION_LEVEL", "MAXIMUM"))
 CLASSIFICATION = "de25-lean-at-executable-pcp5-package"
 SIGNOFF_POLICY = "de25-pc386-reviewed-signoff-findings-v1"
 # A high-clock package carries the display reply crossing in a hard-RAM

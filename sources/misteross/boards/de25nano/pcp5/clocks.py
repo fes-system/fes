@@ -25,7 +25,7 @@ TARGET100 = {'c0': 31, 'pll_ip': 'machine_pll_target100.ip',
              # Pro 26.3 generated the same reviewed window body and ten
              # reset children as the bring-up parent.
              'parent_sha256': '81ef19943a769fe18f6f13271d265dcd92bc96344eb9ea1b5c112dd648fd9328'}
-# Trial: the high-clock RTL and mailboxes at the bring-up PLL (C0=51, 61.437908 MHz).
+# The high-clock RTL and mailboxes at the bring-up PLL (C0=51, 61.437908 MHz): the clock packages ship.
 C51HC = {**BRINGUP, 'high_clock': True}
 PRIVATE_PROFILES = {'bringup': BRINGUP, 'c51hc': C51HC, 'c48': C48, 'target100': TARGET100}
 # The fes.pcp5 package's clock profile.
