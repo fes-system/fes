@@ -129,6 +129,7 @@ class De25CoreRestoreTests(unittest.TestCase):
                     'ROOT="$D"',
                     'BASE="$D/baseline.json"',
                     f'POLICY_DIR={ROOT / "scripts/powerboat"}',
+                    f'MENU_SCRIPTS={ROOT / "scripts"}',
                     'KIT=D25',
                     'KIT_ID=de25-j8g',
                     'SERIAL=TRWU8J8G',
@@ -303,6 +304,144 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertNotIn("OCR", log)
         self.assertEqual(verdict, "FAIL\n")
 
+    def test_menu_helper_is_not_taken_from_the_runner_parent(self) -> None:
+        source = DRIVER.read_text()
+        epilogue = source[source.index(RESTORE_MARKER):]
+        self.assertNotIn("POLICY_DIR/..", epilogue)
+        self.assertIn("MENU_SCRIPTS", epilogue)
+        self.assertIn("HIL_DE25_FRAMEBUFFER_SCRIPTS", source)
+        self.assertIn("resolve_menu_scripts", source)
+        self.assertLess(source.index("resolve_menu_scripts"), source.index("CLAIMED=1"))
+
+    def test_copied_lander_hilq_runner_resolves_helper_before_claim(self) -> None:
+        # de25-baseline-auto.sh and hil-de25-watch.sh run a copy at
+        # ~/lander-hilq/hil-de25-core.sh. POLICY_DIR/.. is then the home
+        # directory, not scripts/. The copy must find the checkout helper
+        # and refuse a missing one before the kit claim.
+        helper = (ROOT / "scripts/de25_dreamcast_framebuffer.py").read_text()
+        restore = (ROOT / "scripts/de25_restore.py").read_text()
+        modules = {
+            "scripts/de25_dreamcast_framebuffer.py": helper,
+            "scripts/de25_restore.py": restore,
+        }
+        kit_status = Path("/home/deano/kit-status")
+        status_before = kit_status.exists()
+
+        def run(case: str, files: dict[str, str], *, override: Path | None = None,
+                broken_checkout: bool = False) -> subprocess.CompletedProcess[str]:
+            root = Path(tempfile.mkdtemp(prefix=f"fes-de25-deployed-{case}-"))
+            self.addCleanup(shutil.rmtree, root, True)
+            checkout = root / "wt"
+            head = _commit_checkout(checkout, {} if broken_checkout else files)
+            if broken_checkout:
+                dest = checkout / "scripts/de25_dreamcast_framebuffer.py"
+                dest.parent.mkdir(parents=True)
+                dest.write_text("this is not a module\n")
+            deployed_dir = root / "lander-hilq"
+            deployed_dir.mkdir()
+            # Nothing beside the copy, and nothing in its parent, is the helper.
+            self.assertFalse((deployed_dir.parent / "de25_dreamcast_framebuffer.py").exists())
+            old_root = "ROOT=/home/deano/codex-jobs/de25-kit-parity-p3-20261116"
+            script = DRIVER.read_text()
+            self.assertIn(old_root, script)
+            (deployed_dir / "hil-de25-core.sh").write_text(script.replace(old_root, f"ROOT={root}", 1))
+            tools = root / "bin"
+            tools.mkdir()
+            tesseract = tools / "tesseract"
+            tesseract.write_text("#!/bin/sh\nexit 0\n")
+            tesseract.chmod(0o755)
+            reader = root / "de25-framebuffer"
+            reader.write_bytes(b"reader\n")
+            evidence = root / "evidence"
+            env = os.environ.copy()
+            env["PATH"] = str(tools) + os.pathsep + env.get("PATH", "")
+            env["HIL_DE25_FRAMEBUFFER_READER"] = str(reader)
+            if override is not None:
+                env["HIL_DE25_FRAMEBUFFER_SCRIPTS"] = str(override)
+            result = subprocess.run(
+                ["/bin/bash", str(deployed_dir / "hil-de25-core.sh"),
+                 "D25", "398", head, str(root / "build"), str(evidence)],
+                check=False, capture_output=True, text=True, timeout=30, env=env,
+            )
+            result.evidence = evidence  # type: ignore[attr-defined]
+            result.root = root  # type: ignore[attr-defined]
+            return result
+
+        found = run("checkout", modules)
+        self.assertEqual(found.returncode, 3, found.stdout + found.stderr)
+        self.assertIn("exact-head managed DE25 kit-software build failed", found.stdout)
+        self.assertNotIn("RESTORE_INCOMPLETE", found.stdout + found.stderr)
+        self.assertNotIn("ModuleNotFoundError", found.stdout + found.stderr)
+        self.assertEqual((found.evidence / "verdict").read_text(), "NOTSTARTED\n")  # type: ignore[attr-defined]
+        recorded = (found.evidence / "out/menu-scripts.txt").read_text().strip()  # type: ignore[attr-defined]
+        self.assertEqual(Path(recorded.split("=", 1)[1]), (found.root / "wt/scripts").resolve())  # type: ignore[attr-defined]
+        self.assertTrue((found.evidence / "logs/kit-software-build.log").is_file())  # type: ignore[attr-defined]
+
+        missing = run("missing", {})
+        self.assertEqual(missing.returncode, 3, missing.stdout + missing.stderr)
+        self.assertIn("needs scripts/de25_dreamcast_framebuffer.py", missing.stdout)
+        self.assertNotIn("exact-head managed DE25 kit-software build failed", missing.stdout)
+        self.assertNotIn("RESTORE_INCOMPLETE", missing.stdout + missing.stderr)
+        self.assertEqual((missing.evidence / "verdict").read_text(), "NOTSTARTED\n")  # type: ignore[attr-defined]
+        self.assertFalse((missing.evidence / "out/menu-scripts.txt").exists())  # type: ignore[attr-defined]
+        self.assertFalse((missing.evidence / "logs/kit-software-build.log").exists())  # type: ignore[attr-defined]
+
+        override = Path(tempfile.mkdtemp(prefix="fes-de25-helper-override-"))
+        self.addCleanup(shutil.rmtree, override, True)
+        (override / "de25_dreamcast_framebuffer.py").write_text(helper)
+        (override / "de25_restore.py").write_text(restore)
+        chosen = run("override", {}, override=override)
+        self.assertEqual(chosen.returncode, 3, chosen.stdout + chosen.stderr)
+        self.assertIn("exact-head managed DE25 kit-software build failed", chosen.stdout)
+        self.assertNotIn("RESTORE_INCOMPLETE", chosen.stdout + chosen.stderr)
+        recorded = (chosen.evidence / "out/menu-scripts.txt").read_text().strip()  # type: ignore[attr-defined]
+        self.assertEqual(Path(recorded.split("=", 1)[1]), override.resolve())
+        self.assertEqual((chosen.evidence / "verdict").read_text(), "NOTSTARTED\n")  # type: ignore[attr-defined]
+
+        refused = run("override-missing", modules, override=override.parent)
+        self.assertEqual(refused.returncode, 3, refused.stdout + refused.stderr)
+        self.assertIn("HIL_DE25_FRAMEBUFFER_SCRIPTS has no de25_dreamcast_framebuffer.py", refused.stdout)
+        self.assertNotIn("exact-head managed DE25 kit-software build failed", refused.stdout)
+        self.assertNotIn("RESTORE_INCOMPLETE", refused.stdout + refused.stderr)
+        self.assertEqual((refused.evidence / "verdict").read_text(), "NOTSTARTED\n")  # type: ignore[attr-defined]
+        self.assertFalse((refused.evidence / "out/menu-scripts.txt").exists())  # type: ignore[attr-defined]
+        self.assertFalse((refused.evidence / "logs/kit-software-build.log").exists())  # type: ignore[attr-defined]
+
+        broken = run("broken", {}, broken_checkout=True)
+        self.assertEqual(broken.returncode, 3, broken.stdout + broken.stderr)
+        self.assertIn("DE25 MENU helper failed to import", broken.stdout)
+        self.assertNotIn("RESTORE_INCOMPLETE", broken.stdout + broken.stderr)
+        self.assertEqual((broken.evidence / "verdict").read_text(), "NOTSTARTED\n")  # type: ignore[attr-defined]
+        self.assertFalse((broken.evidence / "out/menu-scripts.txt").exists())  # type: ignore[attr-defined]
+        self.assertEqual(kit_status.exists(), status_before)
+
+
+def _commit_checkout(path: Path, files: dict[str, str]) -> str:
+    path.mkdir(parents=True)
+    env = os.environ.copy()
+    env.update({
+        "GIT_AUTHOR_NAME": "fes-test",
+        "GIT_AUTHOR_EMAIL": "fes-test@example.com",
+        "GIT_COMMITTER_NAME": "fes-test",
+        "GIT_COMMITTER_EMAIL": "fes-test@example.com",
+    })
+    subprocess.run(["git", "init", "-b", "main"], cwd=path, check=True, capture_output=True, env=env)
+    for name, text in files.items():
+        dest = path / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(text)
+    if not files:
+        (path / "README").write_text("checkout\n")
+    subprocess.run(["git", "add", "."], cwd=path, check=True, capture_output=True, env=env)
+    subprocess.run(
+        ["git", "-c", "commit.gpgsign=false", "commit", "-m", "checkout"],
+        cwd=path, check=True, capture_output=True, env=env,
+    )
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=path, check=True, capture_output=True, text=True, env=env,
+    )
+    return head.stdout.strip()
+
 
 NATIVE = "boot_id=boot-1\nkernel=6.1\nmac=02:69:84:5a:00:43\nmounts\n"
 NATIVE_SHA = hashlib.sha256(NATIVE.encode()).hexdigest()
@@ -359,7 +498,8 @@ class De25RestoreRecheckTests(unittest.TestCase):
             harness = "\n".join((
                 "set -euo pipefail",
                 f'D={run_dir}', f'STATUS={status}', f'FES_SOURCE={run_dir}/source', f'ROOT={run_dir}',
-                f'BASE={run_dir}/baseline.json', f'POLICY_DIR={ROOT / "scripts/powerboat"}', "PR=2246", "HEAD=0123456789abcdef", "API=127.0.0.1:1",
+                f'BASE={run_dir}/baseline.json', f'POLICY_DIR={ROOT / "scripts/powerboat"}',
+                f'MENU_SCRIPTS={ROOT / "scripts"}', "PR=2246", "HEAD=0123456789abcdef", "API=127.0.0.1:1",
                 "KIT=D25", "KIT_ID=de25-j8g", "SERIAL=TRWU8J8G",
                 "BASE_SW=bundle", "SOFTWARE_CLI=(true)", "PASS=1", "RESTORE=0", "CLAIMED=1",
                 "PKGS=(/tmp/test.fcore)", "PKG_SHAS=(deadbeef)",

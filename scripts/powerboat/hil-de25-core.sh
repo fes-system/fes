@@ -102,8 +102,50 @@ if [ "$(git -C "$FES_SOURCE" rev-parse HEAD 2>/dev/null || true)" != "$HEAD" ]; 
   SOURCE_WORKTREE=$FES_SOURCE
 fi
 [ "$(git -C "$FES_SOURCE" rev-parse HEAD)" = "$HEAD" ] || { echo NOTSTARTED > "$D/verdict"; exit 3; }
+# Directory that contains de25_dreamcast_framebuffer.py. The deployed runner is
+# copied to ~/lander-hilq/hil-de25-core.sh (de25-baseline-auto.sh and the
+# hil-de25-watch.sh default), so POLICY_DIR/.. is /home/deano and is not the
+# checkout. HIL_DE25_FRAMEBUFFER_SCRIPTS is the override and does not fall
+# through when the module is missing. Otherwise search the exact-head checkout,
+# the directory beside this script, then the retained worktree.
+resolve_menu_scripts(){
+  local candidate
+  if [ -n "${HIL_DE25_FRAMEBUFFER_SCRIPTS:-}" ]; then
+    if [ ! -f "$HIL_DE25_FRAMEBUFFER_SCRIPTS/de25_dreamcast_framebuffer.py" ]; then
+      echo "HIL_DE25_FRAMEBUFFER_SCRIPTS has no de25_dreamcast_framebuffer.py: $HIL_DE25_FRAMEBUFFER_SCRIPTS"
+      return 1
+    fi
+    MENU_SCRIPTS=$(cd -P -- "$HIL_DE25_FRAMEBUFFER_SCRIPTS" && pwd)
+  else
+    MENU_SCRIPTS=
+    for candidate in "${FES_SOURCE:-}/scripts" "$POLICY_DIR/.." "${ROOT:-}/wt/scripts"; do
+      [ -n "$candidate" ] && [ -f "$candidate/de25_dreamcast_framebuffer.py" ] || continue
+      MENU_SCRIPTS=$(cd -P -- "$candidate" && pwd)
+      break
+    done
+    if [ -z "${MENU_SCRIPTS:-}" ]; then
+      echo "DE25 MENU check needs scripts/de25_dreamcast_framebuffer.py (set HIL_DE25_FRAMEBUFFER_SCRIPTS)"
+      return 1
+    fi
+  fi
+  # A file that cannot be imported must not claim a kit and then fail every frame.
+  if ! python3 - "$MENU_SCRIPTS" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from de25_dreamcast_framebuffer import capture_menu_ocr, menu_label
+assert callable(capture_menu_ocr) and callable(menu_label)
+PY
+  then
+    echo "DE25 MENU helper failed to import from $MENU_SCRIPTS"
+    unset MENU_SCRIPTS
+    return 1
+  fi
+  printf 'menu_scripts=%s\n' "$MENU_SCRIPTS" > "$D/out/menu-scripts.txt"
+  return 0
+}
 # The post-restore MENU check reads the kit framebuffer. Resolve the static
-# reader before the kit-software build so a missing reader does not claim a kit.
+# reader and the helper before the kit-software build so either miss stops
+# with NOTSTARTED and does not claim a kit.
 ensure_menu_reader(){
   if [ -n "${HIL_DE25_FRAMEBUFFER_READER:-}" ]; then
     if [ ! -f "$HIL_DE25_FRAMEBUFFER_READER" ]; then
@@ -126,7 +168,7 @@ ensure_menu_reader(){
   echo "DE25 MENU check needs the static de25-framebuffer reader (set HIL_DE25_FRAMEBUFFER_READER or SDK_CXX)"
   return 1
 }
-if ! ensure_menu_reader; then
+if ! ensure_menu_reader || ! resolve_menu_scripts; then
   echo NOTSTARTED > "$D/verdict"
   exit 3
 fi
@@ -611,7 +653,8 @@ RESTORE_TOOL="$FES_SOURCE/scripts/de25_restore.py"
 # One MENU framebuffer transcript. Prints the OCR text. A non-zero status
 # means the read itself failed. Tests set HIL_DE25_MENU_OCR_CMD. Production
 # uses de25_dreamcast_framebuffer.capture_menu_ocr, the same read_frame path
-# as capture_menu. This check does not open the HDMI capture device.
+# as capture_menu. MENU_SCRIPTS is the helper directory resolved before the
+# claim. This check does not open the HDMI capture device.
 read_menu_ocr(){
   local evidence=$1 name=$2 scripts
   if [ -n "${HIL_DE25_MENU_OCR_CMD:-}" ]; then
@@ -619,7 +662,11 @@ read_menu_ocr(){
     return
   fi
   [ -n "${MENU_READER:-}" ] && [ -f "$MENU_READER" ] || return 1
-  scripts=$(cd -- "$POLICY_DIR/.." && pwd)
+  if [ -z "${MENU_SCRIPTS:-}" ]; then
+    resolve_menu_scripts || return 1
+  fi
+  scripts=$MENU_SCRIPTS
+  [ -f "$scripts/de25_dreamcast_framebuffer.py" ] || return 1
   command python3 - "$SERIAL" "$MENU_READER" "$evidence" "$name" "$scripts" \
     >"$evidence/$name.ocr-out" 2>"$evidence/$name.capture.log" <<'PY' || return 1
 import sys
@@ -633,8 +680,12 @@ PY
 }
 
 classify_menu_text(){
-  local scripts
-  scripts=$(cd -- "$POLICY_DIR/.." && pwd)
+  local scripts=${MENU_SCRIPTS:-}
+  if [ -z "$scripts" ]; then
+    resolve_menu_scripts || return 1
+    scripts=$MENU_SCRIPTS
+  fi
+  [ -f "$scripts/de25_dreamcast_framebuffer.py" ] || return 1
   command python3 -c '
 import sys
 sys.path.insert(0, sys.argv[1])

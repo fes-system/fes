@@ -260,7 +260,13 @@ framebuffer read for its post-restore MENU check. It uses
 head's `sources/libmister-runtime/build/tools/de25-framebuffer`. When that
 binary is missing and `SDK_CXX` is set, the runner builds it with the
 command above before claiming the kit. A missing reader stops the run
-before the claim. Welcome, including the
+before the claim. The helper is `scripts/de25_dreamcast_framebuffer.py`.
+`HIL_DE25_FRAMEBUFFER_SCRIPTS` names its directory when set, and a missing
+file there is not replaced from another path. Otherwise the runner searches
+the exact-head checkout, the directory beside the script, and the retained
+worktree. A copy installed at `~/lander-hilq/hil-de25-core.sh` finds the
+module in the checkout. A missing module stops the run before the claim
+(`NOTSTARTED`) and does not leave the kit `RESTORE_INCOMPLETE`. Welcome, including the
 first-run room ("Welcome to FES", or "Step N of M" together with "built-in
 software"), and Home are a restored menu. "Room failed" is not: the runner
 presses Back once, and if that overlay is still on the framebuffer it
