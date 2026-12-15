@@ -104,7 +104,7 @@ void queries() {
     equal("query: the interrupt goes when the reply is read", part.top.irq, 0);
     part.write(WRITE + 2, 0xf0);
     part.wait_irq(16);
-    equal("query hF0: its value is zero", part.four(2), 0xa5f00000);
+    equal("query hF0: the release number, 5.0", part.four(2), 0xa5f05000);
 
     // The ROM's driver reads three bytes; its handler then drops the fourth.
     part.write(WRITE + 2, 0xf1);

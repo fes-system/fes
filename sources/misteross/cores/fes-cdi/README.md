@@ -16,7 +16,8 @@ no board top, no package and no recipe.
 | Clock and non-volatile RAM | `rtl/cdi_m48t08.sv`: the M48T08's 8K bytes and its clock and calendar, with the read, write and stop bits. It takes a pulse each second from the machine. Nothing loads or saves its contents yet |
 | Slave processor, host side | `rtl/cdi_hc05i8_host.sv`: the MC68HC05i8's M68000 interface as the 68070 sees it, four channels of four-byte FIFOs each way with their status, interrupt and mode registers. The microcontroller's side is ports |
 | Slave processor, program | `rtl/cdi_slave.sv`: a stand-in, not the microcontroller's program, which is not public. It takes everything the host sends, answers a query (`hF0`-`hFF`) with a four-byte reply, and sends each of two pointers to the host as Philips' absolute coordinate device, when its state changes and at most about 29 times a second. The pointers are inputs shaped as `fes.pointer.absolute` gives them; nothing drives them yet. The channel to the CD drive is passed out untouched. **Not written:** the front display, the keys and remote control, a relative device (mouse or pad), and what any command other than a query does |
-| CD drive and audio, digital video | **Not written** |
+| MCD221 CD interface and audio processor | `rtl/cdi_mcd221.sv`: its place on the bus at `h300000` and its identification register, `hCD02`. **Not written:** everything else. Its buffers and other registers drop writes and read zero; it raises no interrupt, takes no sector and makes no sound |
+| CD drive, digital video | **Not written** |
 
 No Philips ROM is in this repository and none was downloaded for it. The
 board facts below that come from a ROM were read from system ROM files the
@@ -87,8 +88,12 @@ What is still not known:
   the slave is taken to set the bit for a device that said absolute;
 - what the MCD221's and the MCD270's registers do, beyond the names in
   Motorola's technical summaries;
-- what the drive answers, and what the MCD221 answers apart from the one
-  register the ROM compares;
+- what the drive answers, and every bit of the MCD221's registers. The
+  one value known is the identification register's: the CDI 470 service
+  manual's low-level test reads it and shows `CD01` for CIAP 1.0 and
+  `CD02` for CIAP 1.5, and lists the board's part as CIAP 1.5. The 490's
+  ROM names its configuration `csd_470` and goes on only for `hCD02`,
+  read at `h3025C4`, an address Motorola's table does not list;
 - what answers at the MCD212's system I/O select, and the decode above
   `h800000` apart from the digital-video ports.
 
@@ -98,8 +103,8 @@ because an emulator's map is not a document about the machine.
 ### What the 490's ROM does on this machine
 
 Outside the repository, the 490's system ROM was run on `cdi_machine` with
-a bench that answers the CD part's block with zeros except `hCD02` at
-`h3025C4`, takes what the ROM sends the drive and sends nothing back, and
+a bench that answers the rest of the board's block with zeros, takes what
+the ROM sends the drive and sends nothing back, and
 holds both pointers off the picture. The ROM starts the kernel, its drivers
 and the player shell, which builds an ICA and a DCA for each channel, and
 the MCD212's interrupt instruction then reaches the video driver once a
@@ -250,9 +255,9 @@ and the drive's channel both ways.
 `machine` runs a program of this bench's own from the ROM: reset vectors
 through the swap, all four DRAM quarters, an absent address ending in the
 processor's bus-error exception with the flag set in the MCD212, the
-start-up sequence followed by polling DA, a board device at `h300001`
+start-up sequence followed by polling DA, a board device at `h330001`
 that the DRAM under it does not see, the non-volatile RAM on the even
-addresses at `h320010`, repeating at `h324010`, and a query to the slave
+addresses at `h320010`, repeating at `h324010`, the MCD221's identification register, and a query to the slave
 whose reply arrives through one level 2 autovectored interrupt. A second program puts a backdrop colour and an interrupt
 instruction in the ICA, takes the interrupt as level 5 through vector 61,
 and the machine's picture is that colour.
@@ -338,6 +343,15 @@ Fetched from the same site and not yet used:
   *CDI660/CDI670 technical documentation*
   (<http://www.icdia.co.uk/techdocs/cdi660_cdi670_techdoc.pdf>,
   `7ba23b025795e53c26a24af6d44cd8614e724d18ebdc23028ab6eee95ccf3553`).
+- Philips, *CDI 470 service manual*, 4822 725 24768
+  (<http://icdia.co.uk/svcmanuals/cdi470.pdf>,
+  `d787d5ea8f2cf75926e3d82086bf22933fdf1021b6ea163652e05b756b84b728`, 34
+  scanned pages): the short descriptions of the parts in section 6.1 (the
+  IKAT is an MC68HC05i8 that is servo and slave processor in one, the CIAP
+  is version 1.5, the CD7 is the servo and decoder), and the low-level test
+  in section 5.1 with the identification register's values and the IKAT
+  release number's example. The 490's own manual was not found; the ROM's
+  `csd_470` is the reason this one is taken to describe its board.
 - *Pointing devices* (<http://www.icdia.co.uk/docs/pointing_devices.pdf>,
   `660cf0d8cabfaf37236b2c11b1c522d07a0e39d60ee5a0abf0e55f96479c64ee`) and
   the digital video extension note

@@ -67,7 +67,8 @@ module cdi_machine (
     input  logic        ext_err,
     input  logic [15:0] ext_rdata,
     input  logic        ext_avec,
-    output logic        board_cs,          // h300000-h3FFFFF less the two below: answered through ext_*
+    output logic        board_cs,          // h300000-h3FFFFF less the three below: answered through ext_*
+    output logic        ciap_cs,
     output logic        nvram_cs,
     output logic        slave_cs,
     input  logic        second,            // one clk each second, for the clock
@@ -113,7 +114,11 @@ module cdi_machine (
     logic [15:0] bus_rdata, video_rdata;
     wire acknowledge = bus_fc == 3'b111;
     wire block = !acknowledge && bus_addr[31:20] == 12'h003;
-    assign board_cs = block && bus_addr[19:16] != 4'h1 && bus_addr[19:16] != 4'h2;
+    assign board_cs = block && bus_addr[19:16] > 4'h2;
+    assign ciap_cs = block && bus_addr[19:16] == 4'h0;
+    logic        ciap_ack;
+    logic [15:0] ciap_rdata;
+    cdi_mcd221 ciap (.clk, .cs(bus_req && ciap_cs), .we(bus_we), .addr(bus_addr[13:1]), .ack(ciap_ack), .rdata(ciap_rdata));
     assign nvram_cs = block && bus_addr[19:16] == 4'h2 && (bus_word || !bus_addr[0]);
     assign slave_cs = block && bus_addr[19:16] == 4'h1 && (bus_word || bus_addr[0]);
     logic       slave_ack, slave_irq;
@@ -156,7 +161,7 @@ module cdi_machine (
     cdi_mcd212 video (
         .clk, .reset, .bank1, .bank2,
         .req(bus_req && !acknowledge), .cs(video_cs), .we(bus_we), .word(bus_word), .addr(bus_addr[22:0]),
-        .wdata(bus_wdata), .other_ack(ext_ack || nvram_ack || slave_ack),
+        .wdata(bus_wdata), .other_ack(ext_ack || nvram_ack || slave_ack || ciap_ack),
         .ack(video_ack), .err(video_err), .rdata(video_rdata),
         .ram_req, .ram_bank, .ram_addr, .ram_we, .ram_word, .ram_ack, .ram_rdata,
         .rom_cs, .rom_addr, .rom_rdata, .io_cs, .io_ack, .io_rdata,
@@ -168,8 +173,8 @@ module cdi_machine (
     );
     // verilator lint_on PINCONNECTEMPTY
 
-    assign bus_ack = ext_ack || nvram_ack || slave_ack || iack2 || video_ack;
-    assign bus_err = ext_ack ? ext_err : nvram_ack || slave_ack || iack2 ? 1'b0 : video_err;
+    assign bus_ack = ext_ack || nvram_ack || slave_ack || ciap_ack || iack2 || video_ack;
+    assign bus_err = ext_ack ? ext_err : nvram_ack || slave_ack || ciap_ack || iack2 ? 1'b0 : video_err;
     assign bus_rdata = ext_ack ? ext_rdata : nvram_ack ? (bus_word ? {nvram_rdata, 8'hff} : {8'd0, nvram_rdata}) :
-                       slave_ack ? {8'hff, slave_host_rdata} : video_rdata;
+                       slave_ack ? {8'hff, slave_host_rdata} : ciap_ack ? ciap_rdata : video_rdata;
 endmodule

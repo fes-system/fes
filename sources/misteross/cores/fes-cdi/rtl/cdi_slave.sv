@@ -26,7 +26,10 @@
 // CHOICE, all of it guided by the ROM alone:
 //   - A reply is hA5, the query, a value, zero. The value is 2 for hF6 with
 //     `pal` and 1 without: the ROM takes 2 as 50 Hz at 30 MHz and anything
-//     else as 60 Hz at 30.2097 MHz. Every other query's value is zero.
+//     else as 60 Hz at 30.2097 MHz. For hF0 it is h50: the ROM's test prints
+//     it as the IKAT's release number and the CDI 470 service manual's
+//     example there is "IKAT: 50 = VERSION 5.0". Every other query's value
+//     is zero.
 //   - A port's packet is sent when its state has changed, the host has set
 //     that channel's interrupt mask, and 2^20 clocks have passed since its
 //     last one, about 29 a second at 30 MHz. Off the picture the position
@@ -129,7 +132,7 @@ module cdi_slave (
             if (index == 2'd3) sending <= 1'b0;
         end else if (query_waiting && sent[2]) begin
             query_waiting <= 1'b0;
-            packet <= '{8'ha5, query, query == 8'hf6 ? (pal ? 8'd2 : 8'd1) : 8'd0, 8'd0};
+            packet <= '{8'ha5, query, query == 8'hf6 ? (pal ? 8'd2 : 8'd1) : query == 8'hf0 ? 8'h50 : 8'd0, 8'd0};
             channel <= 2'd2;
             index <= 2'd0;
             sending <= 1'b1;

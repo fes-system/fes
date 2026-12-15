@@ -95,7 +95,7 @@ struct Machine {
             } else top.ram_rdata = top.ram_word ? uint16_t(bank[a] << 8 | bank[a + 1]) : bank[a];
         }
         const uint32_t block = top.bus_addr >> 16;
-        if (top.board_cs != (block >= 0x30 && block <= 0x3f && block != 0x31 && block != 0x32)) ++board_outside;
+        if (top.board_cs != (block >= 0x33 && block <= 0x3f)) ++board_outside;
         if (top.bus_req && top.board_cs) {
             const uint32_t a = top.bus_addr & 0xfffff;
             top.ext_ack = 1;
@@ -140,8 +140,8 @@ void boot() {
                          copy_word(0x000100, 0x002000) + copy_word(0x040100, 0x002002) +
                          copy_word(0x200100, 0x002004) + copy_word(0x240100, 0x002006) +
                          copy_word(ROM + 4, 0x002008) +
-                         word_to(0x1111, 0x210000) + Words{0x13fc, 0x00a7} + address(0x300001) +   // MOVE.B #$A7,$300001
-                         copy_byte(0x300001, 0x00200a) + copy_word(0x210000, 0x00200c) +
+                         word_to(0x1111, 0x210000) + Words{0x13fc, 0x00a7} + address(0x330001) +   // MOVE.B #$A7,$330001
+                         copy_byte(0x330001, 0x00200a) + copy_word(0x210000, 0x00200c) + copy_word(0x3025c4, 0x00205a) + copy_word(0x302586, 0x00205c) +
                          Words{0x13fc, 0x005c} + address(0x320010) + Words{0x13fc, 0x00c5} + address(0x320012) +
                          long_to(SLAVE, 0x000068) + Words{0x13fc, 0x008f} + address(0x31001d) +
                          Words{0x13fc, 0x0020} + address(0x31001b) + Words{0x13fc, 0x00f6} + address(0x310005) +
@@ -167,10 +167,11 @@ void boot() {
     equal("boot: the four are different places", m.ram[0][0x100] == 0x12 && m.ram[1][0x100] == 0x56 &&
           m.ram[0][0x40100] == 0x9a && m.ram[1][0x40100] == 0xde, 1);
     equal("boot: the ROM is at h400000 after the swap", m.word(0x002008), uint16_t(ENTRY >> 16));
-    equal("boot: a board device at h300001 holds its byte", m.board[0x00001], 0xa7);
+    equal("boot: a board device at h330001 holds its byte", m.board[0x30001], 0xa7);
+    equal("boot: the MCD221's identification register, and another of its registers", uint32_t(m.word(0x00205a)) << 16 | m.word(0x00205c), 0xcd020000);
     equal("boot: and reads it back", m.word(0x00200a) >> 8, 0xa7);
     equal("boot: the DRAM under it at h210000 is untouched", m.word(0x00200c), 0x1111);
-    equal("boot: the board select is h300000-h3FFFFF less the slave's and the clock's blocks", m.board_outside, 0);
+    equal("boot: the board select is h330000-h3FFFFF", m.board_outside, 0);
     equal("boot: the non-volatile RAM repeats every h4000", m.word(0x00200e) >> 8, 0x5c);
     equal("boot: a word read has its byte in the upper half", m.word(0x002010), 0x5cff);
     equal("boot: its next byte is two addresses on", m.word(0x002012) >> 8, 0xc5);
