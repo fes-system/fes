@@ -553,3 +553,18 @@ class QuakeBenchmarkTests(unittest.TestCase):
                     patch.object(smoke.time, "monotonic", side_effect=[0.0, 0.0, 0.0, 6.0]), \
                     self.assertRaisesRegex(RuntimeError, "HDMI evidence timed out: floppy_boot_first"):
                 run.wait_for_dos("floppy_boot_first", drive="a", timeout=5)
+
+    def test_word_markers_use_verified_vocabulary_and_normalize_spaces(self):
+        token = smoke.numeric_marker()
+        words = token.split(" ")
+        self.assertEqual(len(words), 3)
+        self.assertTrue(all(word in smoke.MARKER_WORDS for word in words))
+
+        frame = Path("floppy-boot-before-stop-01.png")
+        with patch.object(smoke, "tesseract", return_value=f"A:\\>echo {token} > a:\\persist.txt\nA:\\>"), \
+                patch.object(smoke, "read_region", return_value=f"A:\\>type a:\\persist.txt\n{'  '.join(words)}\nA:\\>"):
+            self.assertTrue(smoke.marker_visible(frame, token))
+
+        with patch.object(smoke, "tesseract", return_value=f"A:\\>echo {token} > a:\\persist.txt\nA:\\>"), \
+                patch.object(smoke, "read_region", return_value=f"A:\\>echo {token} > a:\\persist.txt\nA:\\>"):
+            self.assertFalse(smoke.marker_visible(frame, token))

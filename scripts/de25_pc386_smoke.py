@@ -163,15 +163,23 @@ def read_region(frame, video_filter, psm):
 MARKER_OCR_FILTER = "scale=iw*2:ih*2:flags=lanczos,format=gray,negate"
 
 
+MARKER_WORDS = (
+    "apple", "baker", "chair", "delta", "frost", "house", "north", "pearl",
+    "stone", "tiger", "cedar", "coral", "field", "green", "honey", "light",
+    "shore", "train", "bread", "crown", "earth", "flash", "glass", "heart",
+    "shell", "sound", "spark", "table", "track", "truck", "watch", "wheel",
+)
+
+
 def numeric_marker():
-    """Return an 8-digit marker free of VGA/Tesseract-ambiguous glyphs (0/1/7/9)."""
-    return "".join(secrets.choice("234568") for _ in range(8))
+    """Return a fresh 3-word lowercase persistence marker verified for VGA 8x16 OCR."""
+    return " ".join(secrets.choice(MARKER_WORDS) for _ in range(3))
 
 
 def marker_visible(frame, marker):
     """Match a standalone marker line, falling back to 2x dark-on-light OCR for VGA glyphs."""
     def has_line(text):
-        return marker in {line.strip() for line in text.splitlines()}
+        return marker in {" ".join(line.split()) for line in text.splitlines()}
 
     if has_line(tesseract(frame, 11)):
         return True
@@ -620,7 +628,8 @@ class Smoke:
             "boot": {"path": str(boot_dst), "media_id": boot_id},
             "a_noboot": make_floppy("a-1440-noboot.img", 1440, "DISK1",
                                     {"HELLO.TXT": b"hello a1440\r\n", "REBOOT.COM": reboot_com}),
-            "a_720": make_floppy("a-720.img", 720, "DISK2", {"D720.TXT": b"floppy 720k ok\r\n"}),
+            "a_720": make_floppy("a-720.img", 720, "DISK2",
+                                 {"D720.TXT": b"floppy 720k ok\r\n", "SEVEN.TXT": b"floppy 720k ok\r\n"}),
             "a_wp": make_floppy("a-1440-wp.img", 1440, "WPDISK", {"WP.TXT": b"write protected\r\n"}),
             "b_1200": make_floppy("b-1200.img", 1200, "B1200",
                                   {"B12.TXT": b"drive b 1200\r\n", "BHIGH.TXT": b"drive b 1200\r\n"}),
@@ -679,7 +688,7 @@ class Smoke:
 
         self.cli("insert-floppy", "A", game, a_720)
         self.dos_command("dir a:")
-        self.wait_ocr("floppy_a_swap_720", r"\b(?:DISK2|D72[08])\b")
+        self.wait_ocr("floppy_a_swap_720", r"\b(?:DISK2|D72[08]|SEVEN)\b")
 
         self.cli("insert-floppy", "A", game, a_noboot)
         self.dos_command("cls")
