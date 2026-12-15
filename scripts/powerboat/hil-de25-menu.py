@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -132,6 +134,61 @@ def is_safe_black(value):
     return bool(value) and value.get('width') == 1920 and value.get('height') == 1080 and value.get('bright_fraction') == 0
 
 
+def _executable(path):
+    return bool(path) and os.access(path, os.X_OK)
+
+
+def structured_menu_ready(run=subprocess.run):
+    """True/False from the status or serial marker, or None when neither is configured.
+
+    HDMI pixels stay diagnostic. A missing command path is unconfigured, so a
+    runner that has not built the status reader keeps the brightness check.
+    """
+    status_cmd = os.environ.get('C_MENU_STATUS_CMD', '')
+    serial_cmd = os.environ.get('C_MENU_SERIAL_CMD', '')
+    tool = os.environ.get('C_MENU_READY_TOOL', '')
+    if not _executable(status_cmd):
+        status_cmd = ''
+    if not _executable(serial_cmd):
+        serial_cmd = ''
+    if not status_cmd and not serial_cmd:
+        return None
+    if not tool or not os.path.isfile(tool):
+        return False
+    with tempfile.TemporaryDirectory(prefix='fes-menu-ready-') as temporary:
+        root = Path(temporary)
+        statuses = root / 'statuses.jsonl'
+        lines = []
+        if status_cmd:
+            for _ in range(2):
+                proc = run([status_cmd], capture_output=True, text=True)
+                if proc.returncode == 0 and proc.stdout.strip():
+                    lines.append(proc.stdout.strip().splitlines()[-1])
+        statuses.write_text(''.join(line + '\n' for line in lines))
+        serial = root / 'serial.txt'
+        if serial_cmd:
+            proc = run([serial_cmd], capture_output=True, text=True)
+            serial.write_text(proc.stdout if proc.returncode == 0 else '')
+        else:
+            serial.write_text('')
+        judged = run([sys.executable, tool, '--statuses', str(statuses), '--serial', str(serial)],
+                     capture_output=True, text=True)
+        return judged.returncode == 0
+
+
+def menu_picture_visible(frame):
+    return bool(frame) and frame.get('settled') and frame.get('bright_fraction', 0) > 0.01
+
+
+def menu_up(frame, marker=None):
+    """The marker decides when a status or serial command is configured."""
+    if marker is None:
+        marker = structured_menu_ready()
+    if marker is None:
+        return menu_picture_visible(frame)
+    return bool(marker)
+
+
 def wait_for_safe_black(capture, clock, sleep, timeout=10.0, interval=0.25):
     """Poll captures until MENU settles to safe black or the wall-clock window expires."""
     started = clock()
@@ -173,7 +230,9 @@ def run():
         status, health = request('/api/v1/health')
         record('private_host_ready', status == 200 and health.get('ready') and health.get('target', {}).get('reachable'), str(health.get('host', '')))
         home = frame('00-home')
-        record('menu_before_load_visible', bool(home) and home.get('settled') and home['bright_fraction'] > 0.01, str(home))
+        home_marker = structured_menu_ready()
+        record('menu_before_load_visible', menu_up(home, home_marker),
+               f'marker={home_marker} frame={home}')
         if not RESULT['checks']['private_host_ready']['ok'] or not RESULT['checks']['menu_before_load_visible']['ok']:
             raise RuntimeError('pre-load menu/host check failed')
 
@@ -218,7 +277,9 @@ def run():
             idle_ok = session_status == 200 and idle.get('state') == 'idle'
             record('stop_returns_idle', stop_status == 200 and idle_ok, json.dumps({'stop_status': stop_status, 'state': idle.get('state')}))
             restored = frame('20-menu-after-stop')
-            record('menu_after_stop_visible', bool(restored) and restored.get('settled') and restored['bright_fraction'] > 0.01, str(restored))
+            restored_marker = structured_menu_ready()
+            record('menu_after_stop_visible', menu_up(restored, restored_marker),
+                   f'marker={restored_marker} frame={restored}')
         except Exception as error:
             record('stop_restore', False, repr(error))
         checks = RESULT['checks']

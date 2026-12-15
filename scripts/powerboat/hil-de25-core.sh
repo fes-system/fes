@@ -1,7 +1,7 @@
 #!/bin/bash
 # Exact-head HIL on a DE25 kit, J8G (HILQ kit D25) or CBL: claim both of its locks,
 # isolate the host DB, smoke the package,
-# and release FREE only after native restore and visible MENU verification.
+# and release FREE only after native restore and a structured MENU-up marker.
 set -Eeuo pipefail
 KIT=$1 PR=$2 HEAD=$3 B=$4 D=$5
 POLICY_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -29,11 +29,6 @@ mkdir -p "$D/logs" "$D/out"
 if [ "${FES_DE25_QUAKE_PAIR:-0}" = 1 ] || [ "${FES_DE25_QUAKE_CONSOLE_TIMING:-0}" = 1 ]; then
   echo NOTSTARTED > "$D/verdict"
   echo "Quake measurement options are not valid for exact-head HIL acceptance"
-  exit 3
-fi
-if ! command -v tesseract >/dev/null; then
-  echo NOTSTARTED > "$D/verdict"
-  echo "DE25 framebuffer MENU check requires tesseract"
   exit 3
 fi
 if ! command -v ffmpeg >/dev/null; then
@@ -102,38 +97,38 @@ if [ "$(git -C "$FES_SOURCE" rev-parse HEAD 2>/dev/null || true)" != "$HEAD" ]; 
   SOURCE_WORKTREE=$FES_SOURCE
 fi
 [ "$(git -C "$FES_SOURCE" rev-parse HEAD)" = "$HEAD" ] || { echo NOTSTARTED > "$D/verdict"; exit 3; }
-# Directory that contains de25_dreamcast_framebuffer.py. The deployed runner is
-# copied to ~/lander-hilq/hil-de25-core.sh (de25-baseline-auto.sh and the
-# hil-de25-watch.sh default), so POLICY_DIR/.. is /home/deano and is not the
-# checkout. HIL_DE25_FRAMEBUFFER_SCRIPTS is the override and does not fall
+# Directory that contains de25_menu_ready.py. The deployed runner is copied to
+# ~/lander-hilq/hil-de25-core.sh, so POLICY_DIR/.. is /home/deano and is not
+# the checkout. HIL_DE25_MENU_SCRIPTS is the override and does not fall
 # through when the module is missing. Otherwise search the exact-head checkout,
-# the directory beside this script, then the retained worktree.
+# the directory beside this script, then the retained worktree. A missing
+# module stops the run before the claim (NOTSTARTED).
 resolve_menu_scripts(){
   local candidate
-  if [ -n "${HIL_DE25_FRAMEBUFFER_SCRIPTS:-}" ]; then
-    if [ ! -f "$HIL_DE25_FRAMEBUFFER_SCRIPTS/de25_dreamcast_framebuffer.py" ]; then
-      echo "HIL_DE25_FRAMEBUFFER_SCRIPTS has no de25_dreamcast_framebuffer.py: $HIL_DE25_FRAMEBUFFER_SCRIPTS"
+  if [ -n "${HIL_DE25_MENU_SCRIPTS:-}" ]; then
+    if [ ! -f "$HIL_DE25_MENU_SCRIPTS/de25_menu_ready.py" ]; then
+      echo "HIL_DE25_MENU_SCRIPTS has no de25_menu_ready.py: $HIL_DE25_MENU_SCRIPTS"
       return 1
     fi
-    MENU_SCRIPTS=$(cd -P -- "$HIL_DE25_FRAMEBUFFER_SCRIPTS" && pwd)
+    MENU_SCRIPTS=$(cd -P -- "$HIL_DE25_MENU_SCRIPTS" && pwd)
   else
     MENU_SCRIPTS=
     for candidate in "${FES_SOURCE:-}/scripts" "$POLICY_DIR/.." "${ROOT:-}/wt/scripts"; do
-      [ -n "$candidate" ] && [ -f "$candidate/de25_dreamcast_framebuffer.py" ] || continue
+      [ -n "$candidate" ] && [ -f "$candidate/de25_menu_ready.py" ] || continue
       MENU_SCRIPTS=$(cd -P -- "$candidate" && pwd)
       break
     done
     if [ -z "${MENU_SCRIPTS:-}" ]; then
-      echo "DE25 MENU check needs scripts/de25_dreamcast_framebuffer.py (set HIL_DE25_FRAMEBUFFER_SCRIPTS)"
+      echo "DE25 MENU check needs scripts/de25_menu_ready.py (set HIL_DE25_MENU_SCRIPTS)"
       return 1
     fi
   fi
-  # A file that cannot be imported must not claim a kit and then fail every frame.
+  # A file that cannot be imported must not claim a kit and then fail the marker.
   if ! python3 - "$MENU_SCRIPTS" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
-from de25_dreamcast_framebuffer import capture_menu_ocr, menu_label
-assert callable(capture_menu_ocr) and callable(menu_label)
+from de25_menu_ready import statuses_settled, serial_ready
+assert callable(statuses_settled) and callable(serial_ready)
 PY
   then
     echo "DE25 MENU helper failed to import from $MENU_SCRIPTS"
@@ -143,32 +138,7 @@ PY
   printf 'menu_scripts=%s\n' "$MENU_SCRIPTS" > "$D/out/menu-scripts.txt"
   return 0
 }
-# The post-restore MENU check reads the kit framebuffer. Resolve the static
-# reader and the helper before the kit-software build so either miss stops
-# with NOTSTARTED and does not claim a kit.
-ensure_menu_reader(){
-  if [ -n "${HIL_DE25_FRAMEBUFFER_READER:-}" ]; then
-    if [ ! -f "$HIL_DE25_FRAMEBUFFER_READER" ]; then
-      echo "HIL_DE25_FRAMEBUFFER_READER is not a file: $HIL_DE25_FRAMEBUFFER_READER"
-      return 1
-    fi
-    MENU_READER=$HIL_DE25_FRAMEBUFFER_READER
-    return 0
-  fi
-  MENU_READER=$FES_SOURCE/sources/libmister-runtime/build/tools/de25-framebuffer
-  if [ -f "$MENU_READER" ]; then
-    return 0
-  fi
-  if [ -n "${SDK_CXX:-}" ]; then
-    if make -C "$FES_SOURCE/sources/libmister-runtime" de25-framebuffer CXX="$SDK_CXX" LDFLAGS=-static \
-        >"$D/logs/de25-framebuffer-build.log" 2>&1 && [ -f "$MENU_READER" ]; then
-      return 0
-    fi
-  fi
-  echo "DE25 MENU check needs the static de25-framebuffer reader (set HIL_DE25_FRAMEBUFFER_READER or SDK_CXX)"
-  return 1
-}
-if ! ensure_menu_reader || ! resolve_menu_scripts; then
+if ! resolve_menu_scripts; then
   echo NOTSTARTED > "$D/verdict"
   exit 3
 fi
@@ -527,6 +497,31 @@ fi
 # Every package runs under this one claim and software activation; the run
 # passes only if every package passes. A single package keeps the $D/out
 # layout; several packages each get $D/out/<slug>.
+# The MENU-up marker reads runtime status on the kit. Build the one-shot
+# reader once. A build failure leaves the scripts unset; the menu smoke then
+# keeps its HDMI frame as a diagnostic, and the restore check uses the serial
+# line or fails closed.
+install_menu_marker_cmds(){
+  [ -n "${HIL_DE25_MENU_STATUS_CMD:-}" ] && return 0
+  local bin=$D/out/de25-menu-status src=$POLICY_DIR/de25_menu_status
+  if [ ! -d "$src" ]; then
+    echo "de25_menu_status tool is missing: $src" | tee -a "$D/logs/driver.log"
+    return 0
+  fi
+  if ! (cd "$src" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOFLAGS=-mod=mod \
+      go build -buildvcs=false -trimpath -o "$bin" .) >"$D/logs/menu-status-build.log" 2>&1; then
+    echo "de25-menu-status build failed; restore marker will use the serial line only" | tee -a "$D/logs/driver.log"
+    return 0
+  fi
+  printf '%s\n' '#!/bin/sh' \
+    "exec /home/deano/lander-hilq/kits/kssh $(printf %q "$KIT") -i 'cat > /tmp/fes-menu-status && chmod 700 /tmp/fes-menu-status && /tmp/fes-menu-status; rc=\$?; rm -f /tmp/fes-menu-status; exit \$rc' < $(printf %q "$bin")" \
+    > "$D/out/menu-status.sh"
+  printf '%s\n' '#!/bin/sh' \
+    "exec /home/deano/lander-hilq/kits/kssh $(printf %q "$KIT") 'grep -h FES_MENU_READY /run/fogcast/software/supervisor.log /run/fogcast/software/supervisor.log.1 2>/dev/null || true'" \
+    > "$D/out/menu-serial.sh"
+  chmod 700 "$D/out/menu-status.sh" "$D/out/menu-serial.sh"
+}
+install_menu_marker_cmds || true
 ALL_PASS=1
 for i in "${!PKGS[@]}"; do
   PKG=${PKGS[$i]} CORE_ID=${CORE_IDS[$i]} SLUG=${SLUGS[$i]}
@@ -545,6 +540,9 @@ for i in "${!PKGS[@]}"; do
     MENU_SMOKE="$Q/hil-de25-menu.py"
     if [ -n "${FES_NIGHTLY_CORE:-}" ]; then MENU_SMOKE="$POLICY_DIR/hil-de25-menu.py"; fi
     C_KIT="$KIT" C_PR="$PR" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
+      C_MENU_STATUS_CMD="${HIL_DE25_MENU_STATUS_CMD:-${D}/out/menu-status.sh}" \
+      C_MENU_SERIAL_CMD="${HIL_DE25_MENU_SERIAL_CMD:-${D}/out/menu-serial.sh}" \
+      C_MENU_READY_TOOL="${MENU_SCRIPTS}/de25_menu_ready.py" \
       timeout 1800 python3 "$MENU_SMOKE" >"$SMOKE_LOG" 2>&1
     SMOKE_RC=$?
   elif [[ "$CORE_ID" = fes.pc386 || "$CORE_ID" = fes.pcp5 ]]; then
@@ -650,82 +648,71 @@ python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after.json" || fa
 RESTORE_TOOL="$FES_SOURCE/scripts/de25_restore.py"
 [ -f "$RESTORE_TOOL" ] || RESTORE_TOOL="$ROOT/wt/scripts/de25_restore.py"
 
-# One MENU framebuffer transcript. Prints the OCR text. A non-zero status
-# means the read itself failed. Tests set HIL_DE25_MENU_OCR_CMD. Production
-# uses de25_dreamcast_framebuffer.capture_menu_ocr, the same read_frame path
-# as capture_menu. MENU_SCRIPTS is the helper directory resolved before the
-# claim. This check does not open the HDMI capture device.
-read_menu_ocr(){
-  local evidence=$1 name=$2 scripts
-  if [ -n "${HIL_DE25_MENU_OCR_CMD:-}" ]; then
-    "$HIL_DE25_MENU_OCR_CMD" "$evidence" "$name"
+# One runtime status sample, as a single JSON line. Tests set
+# HIL_DE25_MENU_STATUS_CMD. Production runs the copied de25-menu-status
+# binary on the kit. This check does not open the HDMI capture device and
+# does not read the framebuffer.
+read_menu_status(){
+  if [ -n "${HIL_DE25_MENU_STATUS_CMD:-}" ]; then
+    "$HIL_DE25_MENU_STATUS_CMD"
     return
   fi
-  [ -n "${MENU_READER:-}" ] && [ -f "$MENU_READER" ] || return 1
-  if [ -z "${MENU_SCRIPTS:-}" ]; then
-    resolve_menu_scripts || return 1
+  if [ -x "$D/out/menu-status.sh" ]; then
+    "$D/out/menu-status.sh"
+    return
   fi
-  scripts=$MENU_SCRIPTS
-  [ -f "$scripts/de25_dreamcast_framebuffer.py" ] || return 1
-  command python3 - "$SERIAL" "$MENU_READER" "$evidence" "$name" "$scripts" \
-    >"$evidence/$name.ocr-out" 2>"$evidence/$name.capture.log" <<'PY' || return 1
-import sys
-from pathlib import Path
-serial, reader, evidence, name, scripts = sys.argv[1:]
-sys.path.insert(0, scripts)
-from de25_dreamcast_framebuffer import capture_menu_ocr
-sys.stdout.write(capture_menu_ocr(serial, Path(reader).read_bytes(), Path(evidence) / name))
-PY
-  cat "$evidence/$name.ocr-out"
+  return 1
 }
 
-classify_menu_text(){
-  local scripts=${MENU_SCRIPTS:-}
-  if [ -z "$scripts" ]; then
-    resolve_menu_scripts || return 1
-    scripts=$MENU_SCRIPTS
+# Tenfoot's FES_MENU_READY lines from the supervisor log, which is also the
+# console mirror. Tests set HIL_DE25_MENU_SERIAL_CMD.
+read_menu_serial(){
+  if [ -n "${HIL_DE25_MENU_SERIAL_CMD:-}" ]; then
+    "$HIL_DE25_MENU_SERIAL_CMD"
+    return
   fi
-  [ -f "$scripts/de25_dreamcast_framebuffer.py" ] || return 1
-  command python3 -c '
-import sys
-sys.path.insert(0, sys.argv[1])
-from de25_dreamcast_framebuffer import menu_label
-sys.stdout.write(menu_label(sys.stdin.read()))
-' "$scripts"
+  if [ -x "$D/out/menu-serial.sh" ]; then
+    "$D/out/menu-serial.sh"
+    return
+  fi
+  return 1
 }
 
-# Prints welcome, home, room_failed or absent. Returns 1 when the read failed.
-read_menu_label(){
-  local evidence=$1 name=$2 text label
-  text=$(read_menu_ocr "$evidence" "$name") || return 1
-  printf '%s\n' "$text" >"$evidence/$name.txt"
-  label=$(printf '%s\n' "$text" | classify_menu_text) || return 1
-  printf '%s' "$label"
+judge_menu(){
+  local statuses=$1 serial=${2:-}
+  [ -n "${MENU_SCRIPTS:-}" ] && [ -f "$MENU_SCRIPTS/de25_menu_ready.py" ] || return 1
+  if [ -n "$serial" ]; then
+    command python3 "$MENU_SCRIPTS/de25_menu_ready.py" --statuses "$statuses" --serial "$serial"
+  else
+    command python3 "$MENU_SCRIPTS/de25_menu_ready.py" --statuses "$statuses"
+  fi
 }
 
-# Returns 0 when Welcome or Home is visible, 2 when Room failed is still on
-# screen after the single Back press, and 1 when no menu appears.
+# Returns 0 when two status polls settle or a FES_MENU_READY line is present.
+# First-run setup counts. OCR and pixels are not consulted.
 capture_restored_menu(){
-  local evidence attempt label
+  local evidence attempt line n=0 statuses
   evidence=$(mktemp -d "$D/out/restore-menu.XXXXXX") || return 1
-  for attempt in {1..12}; do
+  statuses=$evidence/statuses.jsonl
+  : >"$statuses"
+  for attempt in $(seq 1 12); do
     [ "$attempt" = 1 ] || sleep 5
-    label=$(read_menu_label "$evidence" "$attempt") || continue
-    case "$label" in
-      welcome|home)
-        printf 'restored MENU verified in %s (%s)\n' "$evidence/$attempt.txt" "$label" | tee -a "$D/logs/driver.log"
-        return 0
-        ;;
-      room_failed)
-        # Until Back has been pressed, a room-error frame is not the menu and
-        # the next frame may be. After that single press, stop and let the
-        # caller restart fogcast-tenfoot once.
-        if [ "${MENU_BACK_PRESSED:-0}" = 1 ]; then
-          return 2
-        fi
-        ;;
-    esac
+    if line=$(read_menu_status 2>"$evidence/status-$attempt.err"); then
+      printf '%s\n' "$line" >"$evidence/status-$attempt.json"
+      printf '%s\n' "$line" >>"$statuses"
+      n=$((n + 1))
+    fi
+    if [ "$n" -ge 2 ] && judge_menu "$statuses" >"$evidence/judge.txt"; then
+      printf 'restored MENU verified from runtime status (%s)\n' "$(tr '\n' ' ' <"$evidence/judge.txt")" | tee -a "$D/logs/driver.log"
+      return 0
+    fi
   done
+  if read_menu_serial >"$evidence/serial.txt" 2>"$evidence/serial.err" \
+      && judge_menu "$statuses" "$evidence/serial.txt" >"$evidence/serial-judge.txt"; then
+    printf 'restored MENU verified from serial marker (%s)\n' "$(tr '\n' ' ' <"$evidence/serial-judge.txt")" | tee -a "$D/logs/driver.log"
+    return 0
+  fi
+  echo "restored MENU marker not ready" | tee -a "$D/logs/driver.log"
   return 1
 }
 
@@ -806,66 +793,12 @@ if [ "$VERIFIED" = 1 ] && jq -e '.passed == true and .boot_id_changed == true' "
     VERIFIED=0
   fi
 fi
-# Deano 2026-12-10: under load right after a restore the Tenfoot room can miss
-# its script budget and show "Room failed". Read one framebuffer first. Only
-# when that overlay is on screen, press Back (KEY_ESC) once with de25_menu_back.
-# Never more than one press per run. If Room failed is still there, restart
-# fogcast-tenfoot once and check the framebuffer again before failing.
-# Welcome, including the first-run Step room, and Home are a restored menu.
-MENU_BACK_CMD=${HIL_DE25_MENU_BACK_CMD:-}
-MENU_BACK_PRESSED=0
-room_overlay_visible(){
-  local evidence label
-  evidence=$(mktemp -d "$D/out/restore-menu-overlay.XXXXXX") || return 1
-  label=$(read_menu_label "$evidence" overlay) || return 1
-  [ "$label" = room_failed ]
-}
-press_menu_back(){
-  if [ -n "$MENU_BACK_CMD" ]; then "$MENU_BACK_CMD"; return; fi
-  local bin=$D/out/de25-menu-back
-  (cd "${POLICY_DIR:?}/de25_menu_back" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOFLAGS=-mod=mod \
-    go build -buildvcs=false -trimpath -o "$bin" .) || return 1
-  /home/deano/lander-hilq/kits/kssh "$KIT" -i \
-    'cat > /tmp/fes-menu-back && chmod 700 /tmp/fes-menu-back && /tmp/fes-menu-back; rc=$?; rm -f /tmp/fes-menu-back; exit $rc' < "$bin"
-}
-restart_tenfoot(){
-  local id
-  id=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n' | tr 'A-F' 'a-f')
-  [[ "$id" =~ ^[0-9a-f]{64}$ ]] || return 1
-  echo "Room failed remains after Back; restarting fogcast-tenfoot once (request $id)" | tee -a "$D/logs/driver.log"
-  if [ -n "${HIL_DE25_MENU_RESTART_CMD:-}" ]; then
-    "$HIL_DE25_MENU_RESTART_CMD" "$id"
-    return
-  fi
-  /home/deano/lander-hilq/kits/kssh "$KIT" \
-    "fes-kit-software restart-service fogcast-tenfoot --request-id $id"
-}
-if [ "$VERIFIED" = 1 ] && room_overlay_visible; then
-  echo "restored MENU shows the Room failed overlay; pressing Back once" | tee -a "$D/logs/driver.log"
-  press_menu_back >"$D/logs/menu-back.log" 2>&1 || fail "MENU Back press failed; running the MENU check anyway"
-  MENU_BACK_PRESSED=1
-  sleep 3
-fi
+# MENU is up from the runtime status JSON, or from tenfoot's FES_MENU_READY
+# console line when status cannot be read. First-run setup is a restored
+# menu. The check does not OCR the framebuffer and does not press keys.
 if [ "$VERIFIED" = 1 ]; then
-  menu_rc=0
-  capture_restored_menu || menu_rc=$?
-  if [ "$menu_rc" = 0 ]; then
+  if capture_restored_menu; then
     RESTORE=1
-  elif [ "$menu_rc" = 2 ]; then
-    restart_tenfoot >"$D/logs/menu-restart.log" 2>&1 || fail "fogcast-tenfoot restart failed; re-checking the MENU once"
-    sleep 3
-    recheck=$(mktemp -d "$D/out/restore-menu-recheck.XXXXXX") || recheck=
-    label=absent
-    if [ -n "$recheck" ]; then
-      label=$(read_menu_label "$recheck" recheck) || label=absent
-    fi
-    case "$label" in
-      welcome|home)
-        printf 'restored MENU verified in %s (%s)\n' "$recheck/recheck.txt" "$label" | tee -a "$D/logs/driver.log"
-        RESTORE=1
-        ;;
-      *) fail "DE25 restored MENU not verified; ledger remains claimed for operator recovery" ;;
-    esac
   else
     fail "DE25 restored MENU not verified; ledger remains claimed for operator recovery"
   fi

@@ -47,7 +47,12 @@ jobs from claiming `J8G`. Inspect the queue read-only with `--queue`. When
 invoking [scripts/powerboat/hil-de25-core.sh](../scripts/powerboat/hil-de25-core.sh)
 under `--wait`, `de25_pool.py` exports `DE25_POOL_HELD=1` and `DE25_SERIAL` so
 the child inherits the held claim cleanly (note: Powerboat adoption copies the
-tracked file to `~/lander-hilq/de25_pool.py`).
+tracked file to `~/lander-hilq/de25_pool.py`). When that child exits, the pool
+releases FREE if `DE25_RUN_DIR/verdict.json` has `restore_verified: true` for
+this kit, and records the job rc on that FREE line. A preflight exit (rc=3)
+that never claimed or mutated the kit (no `state.json`, or `claimed` and
+`mutated` not true) is unmutated and is also FREE. A kit the job changed
+without a verified restore stays `RESTORE_INCOMPLETE`.
 
 ## Run and capture
 
@@ -254,27 +259,31 @@ start a standalone MMIO reader during play. A package without FBR1 cannot
 produce a guest screenshot. The MENU steps use the existing idle runtime
 grant, including after switching back to the original bundle.
 
-The exact-head runner `scripts/powerboat/hil-de25-core.sh` uses this same
-framebuffer read for its post-restore MENU check. It uses
-`HIL_DE25_FRAMEBUFFER_READER` when that variable names a file, otherwise the exact
-head's `sources/libmister-runtime/build/tools/de25-framebuffer`. When that
-binary is missing and `SDK_CXX` is set, the runner builds it with the
-command above before claiming the kit. A missing reader stops the run
-before the claim. The helper is `scripts/de25_dreamcast_framebuffer.py`.
-`HIL_DE25_FRAMEBUFFER_SCRIPTS` names its directory when set, and a missing
-file there is not replaced from another path. Otherwise the runner searches
-the exact-head checkout, the directory beside the script, and the retained
-worktree. A copy installed at `~/lander-hilq/hil-de25-core.sh` finds the
-module in the checkout. A missing module stops the run before the claim
-(`NOTSTARTED`) and does not leave the kit `RESTORE_INCOMPLETE`. Welcome, including the
-first-run room ("Welcome to FES", or "Step N of M" together with "built-in
-software"), and Home are a restored menu. "Room failed" is not: the runner
-presses Back once, and if that overlay is still on the framebuffer it
-restarts `fogcast-tenfoot` once and reads the framebuffer again. The
-Dreamcast diagnostic's own MENU steps still require the serial-bound native
-verifier. The reader checks the active allocation, front slot, build and
-displayed sequence around the copy. The helper recognizes Welcome or Home
-and rejects a room error. After a diagnostic restore it also checks that
+The exact-head runner `scripts/powerboat/hil-de25-core.sh` does not use this
+framebuffer read as its post-restore MENU gate. The gate is
+`scripts/de25_menu_ready.py`. Two runtime status polls must show
+`menu_display.available`, `live.enabled`, `live.faulted` false,
+`live.recovery_abandoned` not true, `live.scanout_frame` equal to `matching`,
+and a displayed sequence above zero that stays the same or advances. If status
+cannot be read, one `FES_MENU_READY seq=<n> package=<id>` line from tenfoot
+is enough. That line is on tenfoot's stderr, which the supervisor records in
+`/run/fogcast/software/supervisor.log` and mirrors toward the console; tenfoot
+also writes it once to `/dev/console`. First-run setup counts as restored.
+The runner copies `scripts/powerboat/de25_menu_status` to the kit to read
+`/run/mister-runtime.sock`. `HIL_DE25_MENU_SCRIPTS` names the directory of
+`de25_menu_ready.py` when set, and a missing file there is not replaced from
+another path. Otherwise the runner searches the exact-head checkout, the
+directory beside the script, and the retained worktree. A copy installed at
+`~/lander-hilq/hil-de25-core.sh` finds the module in the checkout. A missing
+module stops the run before the claim (`NOTSTARTED`) and does not leave the
+kit `RESTORE_INCOMPLETE`. Framebuffer OCR is not the pass/fail gate.
+A status sample that was read and is not ready fails the check; the serial
+line does not override it.
+
+The Dreamcast diagnostic's own MENU steps still require the serial-bound native
+verifier. `scripts/de25_dreamcast_framebuffer.py` checks the active allocation,
+front slot, build and displayed sequence around the copy. It recognizes
+Welcome or Home and rejects a room error. After a diagnostic restore it also checks that
 the package, build, screen and reader match the pre-run sample. Retain each
 printed receipt with its frame, OCR and native checks. Recheck idle, active
 bundle and free lease before logging release. An unsuccessful restore keeps
@@ -304,15 +313,16 @@ restore evidence. A run records a fresh pre-state, then verifies after Stop:
 - The target is ready, runtime idle and lease free.
 - The root, kernel, boot files, persistent data mount and protected state
   match the pre-run capture or the named baseline diff.
-- The restored FES Welcome or Home screen is visible on the kit framebuffer.
-  `scripts/powerboat/hil-de25-core.sh` reads it with
-  `scripts/de25_dreamcast_framebuffer.py` and the static `de25-framebuffer`
-  reader, then runs tesseract on that 1280×720 field. Frames and transcripts
-  are saved under `out/restore-menu.*`. The check does not open the HDMI
-  capture device. Welcome includes the first-run room ("Welcome to FES", or
-  "Step N of M" with "built-in software"). A "Room failed" overlay is not a
-  restored menu: after one Back press, a remaining overlay restarts
-  `fogcast-tenfoot` once and the framebuffer is read again.
+- The restored MENU is up. `scripts/powerboat/hil-de25-core.sh` decides that
+  with `scripts/de25_menu_ready.py`: two runtime status polls
+  (`available`, live enabled, not faulted, recovery not abandoned,
+  `scanout_frame` `matching`, displayed sequence above zero and stable or
+  advancing). When those polls cannot be read, one
+  `FES_MENU_READY seq=<n> package=<id>` line from the supervisor log is
+  enough. A status sample that was read and is not ready fails the check.
+  Evidence is under `out/restore-menu.*`. The check does not open the HDMI
+  capture device and does not OCR the framebuffer. First-run setup counts
+  as restored.
 
 Only then release the ledger and locks. Failed restore checks keep the ledger
 claimed and trigger the documented recovery path; do not report HIL PASS.
