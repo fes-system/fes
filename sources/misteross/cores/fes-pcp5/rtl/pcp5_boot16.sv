@@ -2220,7 +2220,7 @@ module pcp5_boot16 (
         end else if (valid && range_error && protected_irq_enable && phase==RUN && code32 && loop_taken) begin
             enter_exception(ip,8'd13,32'd0,4'd0);
         end else if (valid && range_error && (phase==XLAT_READ || table_access || (first_ea_access && (bit_memory_active || scan_operand || setcc_store)) ||
-                                              ((string_addr32 || pm) && (phase==MOVS_READ || string_destination)))) begin
+                                              ((string_addr32 || pm || vm) && (phase==MOVS_READ || string_destination)))) begin
             // Restart the faulting instruction at its first prefix.
             // Completed REP elements stay committed.
             if (cr0[0]) begin

@@ -119,6 +119,18 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
         add({0xb8,0,0x3d,0x8e,0xc0,0xbf,0xfc,0x0f,0xbe,0,0,0xb9,4,0}); fault(14,6); add({0xf3,0xa5}); // REP MOVSW into one
         absent.push_back(0x3f);
         add({0xb8,0,0x3f,0x8e,0xd8}); fault(14,6); add({0x01,0x06,0x10,0x00});                    // ADD [0010h],AX
+        // A string element that reaches past the end of its segment is a
+        // #GP(0) for the monitor, before any byte moves.
+        add({0xb9,2,0,0xbe,0xff,0xff,0xbf,0,2}); fault(13,0); add({0xf3,0xa5,0x90});              // REP MOVSW from SI=ffffh
+        add({0xbe,0,0,0xbf,0xff,0xff}); fault(13,0); add({0xa5,0x90,0x90});                       // MOVSW to DI=ffffh
+        fault(13,0); add({0xab,0x90,0x90});                                                        // STOSW
+        fault(13,0); add({0xaf,0x90,0x90});                                                        // SCASW
+        fault(13,0); add({0xa7,0x90,0x90});                                                        // CMPSW
+        add({0xbe,0xff,0xff,0xbf,0,2}); fault(13,0); add({0xad,0x90,0x90});                        // LODSW from SI=ffffh
+        fault(13,0); add({0xa7,0x90,0x90});                                                        // CMPSW
+        fault(13,0); add({0xf3,0x66,0xa5});                                                        // REP MOVSD of two
+        add({0xbe,0xfd,0xff}); fault(13,0); add({0x66,0xad,0x90});                                 // LODSD from SI=fffdh
+        add({0xac,0xac,0xac});                                                                     // three LODSB end at SI=0000h
         add({0xeb,0xfe});
         images.push_back({0x41000,{0x11,0x22,0x33,0x44,0x55,0x66,0x77,0x88}});
     }
