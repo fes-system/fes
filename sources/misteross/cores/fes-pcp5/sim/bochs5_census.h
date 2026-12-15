@@ -37,6 +37,21 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         bool stores=false;
         // The pointers in memory hold an offset above 64 KiB.
         bool beyond=false;
+        // An x87 form ends by storing the x87 state where the memory
+        // comparison finds it, and runs on each of three register stacks:
+        // 2.0 above 1.0, none, and eight powers of two.
+        enum Stack { Two, Empty, Full };
+        bool x87=false; Stack stack=Two;
+        // FPTAN, FSINCOS, FSIN and FCOS. The oracle computes them with a
+        // polynomial of its own, and its results are not the Pentium's: of
+        // 2.0 its sine lies one unit in the last place below the correctly
+        // rounded value, its tangent four and its cosine five, where the
+        // RTL's are within one. The significands of the two registers a
+        // result goes to, and C1, which says which way it was rounded, are
+        // left out of the comparison. Signs, exponents, tags, the stack and
+        // every other status bit are compared.
+        bool approximate() const { return x87 && op==0xd9 && bytes.size()>1 &&
+                                          (bytes.back()==0xf2 || bytes.back()==0xfb || bytes.back()==0xfe || bytes.back()==0xff); }
     };
     // Where every transfer goes: below the program, within a short branch of
     // it. The table registers' images sit below the GDT.
@@ -130,6 +145,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
     auto add=[&](const Bytes &prefixes,unsigned escape,unsigned op,int field,const Operand *operand) {
         Form f;
         f.escape=escape; f.op=op; f.field=field; f.variant=variant;
+        f.x87=!escape && between(op,0xd8,0xdf);
         bool word=code16, address16=code16;
         for (uint8_t p:prefixes) { f.bytes.push_back(p); f.name+=hex(p)+" "; word^=p==0x66; address16^=p==0x67; }
         if (variants[variant].high && !address16) return;
@@ -184,7 +200,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                     if ((control && operand.rm!=1) || !usable(operand)) continue;
                     if (x87 && !operand.memory) continue;
                     add({},escape,op,int(field),&operand);
-                    if (!x87) add({0x66},escape,op,int(field),&operand);
+                    // The operand size selects the layout of the x87 environment, and of nothing else.
+                    if (!x87 || (op==0xd9 && (field==4 || field==6))) add({0x66},escape,op,int(field),&operand);
                     if (operand.memory) add({0x64},escape,op,int(field),&operand);
                     // Two prefixes, in both orders.
                     if (operand.memory && !x87 && !variant) {
@@ -541,6 +558,17 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         }
     }
 
+    // Every x87 form runs again on an empty register stack and on a full one.
+    {
+        const size_t count=forms.size();
+        for (size_t i=0;i<count;++i) for (Form::Stack stack:{Form::Empty,Form::Full}) {
+            if (!forms[i].x87) continue;
+            Form f=forms[i];
+            f.stack=stack; f.name+=stack==Form::Empty ? " on an empty stack" : " on a full stack";
+            forms.push_back(f);
+        }
+    }
+
     // At ring 3 the instructions that IOPL governs run twice: with IOPL 3,
     // as every other form does, and with IOPL 0.
     if (ring3) {
@@ -636,7 +664,15 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             for (unsigned byte=0;byte<4;++byte) code.push_back(uint8_t(value>>(8*byte)));
         };
         load(4,v.high && code16 ? 0x00057f00 : 0x7f00);
-        code.insert(code.end(),{0xdb,0xe3,0xd9,0xe8,0xd9,0xe8});                            // FNINIT; FLD1; FLD1
+        code.insert(code.end(),{0xdb,0xe3});                                                // FNINIT
+        // An x87 form finds registers that differ: 2.0 in ST(0) above 1.0,
+        // or eight powers of two with 128.0 in ST(0).
+        if (!f.x87) code.insert(code.end(),{0xd9,0xe8,0xd9,0xe8});                          // FLD1; FLD1
+        else if (f.stack==Form::Two) code.insert(code.end(),{0xd9,0xe8,0xd9,0xe8,0xd8,0xc0}); // FLD1; FLD1; FADD ST(0),ST(0)
+        else if (f.stack==Form::Full) {
+            code.insert(code.end(),{0xd9,0xe8});                                            // FLD1
+            for (unsigned n=0;n<7;++n) code.insert(code.end(),{0xd9,0xc0,0xd8,0xc1});       // FLD ST(0); FADD ST(0),ST(1)
+        }
         const uint32_t above=v.high ? 0xabcd0000 : 0;
         load(3,above+0x3000); load(5,above+0x3100); load(6,above+0x3200); load(7,above+0x3300);
         load(0,v.eax); load(1,f.pointers ? target+(v.ecx&0xffff0000) : v.ecx); load(2,v.edx);
@@ -644,6 +680,12 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         if (v.backward) code.push_back(0xfd);                                               // STD
         return code;
     };
+    // Where an x87 form's epilogue stores the x87 state: the status and
+    // control words the form left, the environment in the modes whose
+    // layout the RTL holds, and then each register from the top down with
+    // the status word its store leaves, which tells an empty register from
+    // one that holds the indefinite.
+    const uint32_t x87_saved=0x8800, x87_environment=x87_saved+0x10, x87_registers=x87_saved+0x30;
     uint32_t end=0, arrived=0;
     auto install=[&](const Form &f) {
         std::fill_n(bus.ram.data(),bus.ram.size(),0);
@@ -722,6 +764,25 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         // Eight exchanges follow the form. A decoder that takes too many
         // bytes for the form skips some, and the registers end up elsewhere.
         program.insert(program.end(),{0x91,0x92,0x93,0x95,0x96,0x97,0x91,0x92});
+        if (f.x87) {
+            // An operand at an absolute address of the mode's own size.
+            auto at=[&](uint8_t opcode,unsigned field,uint32_t address) {
+                program.push_back(opcode); program.push_back(uint8_t(field<<3 | (code16 ? 6 : 5)));
+                for (unsigned byte=0;byte<(code16 ? 2u : 4u);++byte) program.push_back(uint8_t(address>>(8*byte)));
+            };
+            at(0xdd,7,x87_saved);                                                           // FNSTSW
+            at(0xd9,7,x87_saved+2);                                                         // FNSTCW
+            // The 28 bytes of protected mode with a 32-bit operand size:
+            // the tags, and the last instruction and operand.
+            if (!real) { if (code16) program.push_back(0x66); at(0xd9,6,x87_environment); } // FNSTENV
+            // A form may have unmasked the exceptions the stores below raise.
+            put(x87_saved+4,{0x7f,0x03});
+            program.insert(program.end(),{0xdb,0xe2}); at(0xd9,5,x87_saved+4);              // FNCLEX; FLDCW
+            for (unsigned n=0;n<8;++n) {
+                program.insert(program.end(),{0xdb,0xe2});                                  // FNCLEX
+                at(0xdb,7,x87_registers+16*n); at(0xdd,7,x87_registers+16*n+10);            // FSTP m80; FNSTSW
+            }
+        }
         // What the general registers do not show goes to memory: the segment
         // registers, the machine status word, LDTR, TR, GDTR and IDTR on the
         // stack, then a byte through each data segment at its base.
@@ -763,7 +824,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         }
         return false;
     };
-    std::vector<uint8_t> pentium_ram;
+    std::vector<uint8_t> pentium_ram, rtl_ram;
     std::vector<Port> pentium_ports;
     std::set<uint32_t> pentium_stored, rtl_stored;
     auto on_oracle=[&](const Form &f) {
@@ -819,8 +880,13 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                             const auto v=m.program_line(line);
                             std::copy(v.begin(),v.end(),seen.begin()+16*line);
                         }
+                        if (f.approximate()) {
+                            for (unsigned n=0;n<2;++n) std::copy_n(pentium_ram.begin()+x87_registers+16*n,8,seen.begin()+x87_registers+16*n);
+                            for (uint32_t status:{x87_saved,x87_environment+4})
+                                seen[status+1]=uint8_t((seen[status+1]&~2u)|(pentium_ram[status+1]&2u));
+                        }
                         const auto at=std::mismatch(seen.begin(),seen.end(),pentium_ram.begin()).first-seen.begin();
-                        if (size_t(at)<seen.size()) memory_differs=at;
+                        if (size_t(at)<seen.size()) { memory_differs=at; rtl_ram=seen; }
                         rtl_stored.clear(); rtl_stored.insert(m.written.begin(),m.written.end());
                         if (m.mem.ports!=pentium_ports) {
                             auto list=[](const std::vector<Port> &ports) {
@@ -843,6 +909,27 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         return out;
     };
 
+    // The epilogue itself agrees on each stack, and tells them apart.
+    for (Form::Stack stack:{Form::Two,Form::Empty,Form::Full}) {
+        Form nop;
+        nop.bytes={0x90}; nop.name="90"; nop.x87=true; nop.stack=stack;
+        const auto a=on_oracle(nop), b=on_rtl(nop);
+        if (a.kind!=CensusOutcome::End || b.kind!=CensusOutcome::End || memory_differs>=0)
+            std::fprintf(stderr,"x87 epilogue on stack %u: Pentium %s, RTL %s at %x, memory differs at %lx\n",
+                         unsigned(stack),a.text().c_str(),b.text().c_str(),b.where,memory_differs);
+        check(a.kind==CensusOutcome::End && b.kind==CensusOutcome::End && a.gpr==b.gpr && a.eflags==b.eflags && memory_differs<0,
+              "the x87 epilogue does not agree");
+        auto word=[&](uint32_t address) { return unsigned(pentium_ram[address] | pentium_ram[address+1]<<8); };
+        const unsigned depth=stack==Form::Two ? 2 : stack==Form::Empty ? 0 : 8;
+        check(word(x87_saved+2)==0x037f && (word(x87_saved)>>11&7)==((8-depth)&7),"the x87 epilogue does not store the status and control words");
+        if (!real) check(word(x87_environment+8)==(depth==8 ? 0 : depth==2 ? 0x0fff : 0xffff),"the x87 epilogue does not store the tags");
+        for (unsigned n=0;n<8;++n) {
+            // Storing an empty register reports a stack fault.
+            check((word(x87_registers+16*n+10)&0x41)==(n<depth ? 0u : 0x41u),"the x87 epilogue does not tell an empty register");
+            const unsigned exponent=word(x87_registers+16*n+8);
+            check(n>=depth || exponent==0x3fff+(depth-1-n),"the x87 epilogue does not store the registers");
+        }
+    }
     {
         Form nop;
         nop.bytes={0x90}; nop.name="90";
@@ -893,8 +980,32 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             char text[64]; std::snprintf(text,sizeof text," EFLAGS %08x, RTL %08x",a.eflags,b.eflags);
             ++flags[line+text];
         } else if (memory_differs>=0) {
-            char text[32]; std::snprintf(text,sizeof text," at %05lx",memory_differs);
-            ++memory[line+text];
+            char text[96]; std::snprintf(text,sizeof text," at %05lx",memory_differs);
+            // Within what the epilogue stored: which part of the x87 state, and both values of it.
+            const uint32_t at=uint32_t(memory_differs);
+            if (f.x87 && at>=x87_saved && at<x87_registers+16*8) {
+                auto hexes=[&](const std::vector<uint8_t> &ram,uint32_t first,unsigned count) {
+                    std::string out;
+                    for (unsigned n=count;n--;) out+=hex(ram[first+n]);
+                    return out;
+                };
+                auto both=[&](const char *what,unsigned n,uint32_t first,unsigned count) {
+                    std::snprintf(text,sizeof text,what,n);
+                    return std::string(text)+" "+hexes(pentium_ram,first,count)+", RTL "+hexes(rtl_ram,first,count);
+                };
+                std::string part;
+                if (at<x87_saved+2) part=both(" status word",0,x87_saved,2);
+                else if (at<x87_saved+4) part=both(" control word",0,x87_saved+2,2);
+                else if (at>=x87_environment && at<x87_environment+28) {
+                    const unsigned field=(at-x87_environment)/4;
+                    part=both(" environment dword %u",field,x87_environment+4*field,4);
+                } else if (at>=x87_registers) {
+                    const unsigned n=(at-x87_registers)/16;
+                    part=(at-x87_registers)%16<10 ? both(" ST(%u)",n,x87_registers+16*n,10) :
+                                                     both(" status word after ST(%u)",n,x87_registers+16*n+10,2);
+                }
+                ++memory[line+part];
+            } else ++memory[line+text];
         } else if (f.stores && pentium_stored!=rtl_stored) {
             std::vector<uint32_t> odd;
             std::set_symmetric_difference(pentium_stored.begin(),pentium_stored.end(),rtl_stored.begin(),rtl_stored.end(),std::back_inserter(odd));
