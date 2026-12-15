@@ -1743,7 +1743,7 @@ module pcp5_boot16 (
         end
         IRET_IP,IRET_CS,IRET_FLAGS: begin
             mem_valid=1; mem_be=pref32 ? 15 : 3; mem_addr=ss_base+{16'd0,frame_offset};
-            if (phase==IRET_FLAGS && target_in_cs) begin
+            if (phase==IRET_FLAGS && (target_in_cs || vm)) begin
                 reg_we=1; write_reg=4; write_data={data_a[31:16],stack_cursor[15:0]+stack_step};
                 flag_we=1; flags={eflags[31:16],(mem_rdata[15:0]&16'h7fd5)|16'h0002};
                 // IRETD also loads ID, AC and RF. VM, VIP and VIF stay. RF lasts one
@@ -2577,7 +2577,8 @@ module pcp5_boot16 (
                         cs<=selector; cs_base<={12'd0,selector,4'd0}; ip<=target_ip; retired<=1; phase<=RUN;
                     end else if (vm) begin
                         // A virtual 8086 task takes the frame, and faults at the fetch that follows.
-                        stopped<=1; stop_reason<=3;
+                        cs<=selector; cs_base<={12'd0,selector,4'd0}; retired<=1;
+                        enter_exception(target_ip,8'd13,32'd0,4'd0);
                     end else instruction_fault(8'd13);
                 end
                 BIT_DISPLACEMENT: begin

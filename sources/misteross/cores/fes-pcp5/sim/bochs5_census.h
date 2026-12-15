@@ -242,8 +242,6 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         };
         for (unsigned op:{0x9au,0xeau}) { add({0x66},0,op,-1,nullptr); forms.back().bytes[4]=1; named("beyond the limit"); }
         for (unsigned op:{0xcau,0xcbu,0xcfu}) {
-            // A virtual 8086 task's IRETD takes such a frame, and faults at the fetch that follows.
-            if (op==0xcf && virtual86) continue;
             add({0x66},0,op,-1,nullptr); forms.back().setup[forms.back().setup.size()-2]=1; named("beyond the limit");
         }
         for (unsigned field=2;field<6;++field) { add({0x66},0,0xff,int(field),&at_bx); forms.back().beyond=true; named("beyond the limit"); }
