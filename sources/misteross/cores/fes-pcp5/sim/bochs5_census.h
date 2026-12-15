@@ -172,7 +172,9 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         if (operand) {
             f.bytes.push_back(uint8_t(operand->mod<<6 | unsigned(field)<<3 | operand->rm));
             f.bytes.insert(f.bytes.end(),operand->tail.begin(),operand->tail.end());
-            f.name+=(group(escape,op) ? " /"+std::to_string(field) : std::string(" /r"))+" "+operand->name;
+            // An x87 form on registers is one instruction for each ModR/M byte.
+            if (f.x87 && !operand->memory) f.name+=" "+hex(f.bytes.back());
+            else f.name+=(group(escape,op) ? " /"+std::to_string(field) : std::string(" /r"))+" "+operand->name;
         }
         const Bytes imm=immediate(escape,op,field<0 ? 0 : unsigned(field),word,address16);
         f.bytes.insert(f.bytes.end(),imm.begin(),imm.end());
@@ -218,8 +220,9 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                     if ((control && operand.rm!=1) || !usable(operand)) continue;
                     if (x87 && !operand.memory) continue;
                     add({},escape,op,int(field),&operand);
-                    // The operand size selects the layout of the x87 environment, and of nothing else.
-                    if (!x87 || (op==0xd9 && (field==4 || field==6))) add({0x66},escape,op,int(field),&operand);
+                    // The operand size selects the layout of the x87 environment, alone
+                    // (D9 /4 and /6) or at the head of the saved state (DD /4 and /6), and of nothing else.
+                    if (!x87 || ((op==0xd9 || op==0xdd) && (field==4 || field==6))) add({0x66},escape,op,int(field),&operand);
                     if (operand.memory) add({0x64},escape,op,int(field),&operand);
                     // Two prefixes, in both orders.
                     if (operand.memory && !x87 && !variant) {
