@@ -314,10 +314,15 @@ type splitPumpBus interface {
 	HasInFlightSplit() bool
 }
 
+type activeSplitDrainBus interface {
+	HasActiveSplit() bool
+	ServiceInFlightSplits() error
+}
+
 const (
-	splitPumpMaxWindow = 2 * time.Millisecond
-	splitPumpStepWait  = 150 * time.Microsecond
-	splitPumpMaxIters  = 40
+	splitPumpMaxWindow = 4 * time.Millisecond
+	splitPumpStepWait  = 125 * time.Microsecond
+	splitPumpMaxIters  = 64
 )
 
 // NewHub constructs a Hub over bus. Call Close when shutting down wired pipes;
@@ -594,19 +599,35 @@ func (h *Hub) resetSplitTimer(d time.Duration) <-chan time.Time {
 	return h.splitTimer.C
 }
 
+func (h *Hub) waitSplitStep(ready <-chan struct{}) {
+	if ready != nil {
+		timerC := h.resetSplitTimer(splitPumpStepWait)
+		select {
+		case <-ready:
+		case <-timerC:
+		}
+		return
+	}
+	runtime.Gosched()
+}
+
+func (h *Hub) pumpActiveSplits(drain activeSplitDrainBus) error {
+	deadline := h.cfg.Now().Add(splitPumpMaxWindow)
+	ready := h.bus.Ready()
+	for iter := 0; iter < splitPumpMaxIters && drain.HasActiveSplit() && h.cfg.Now().Before(deadline); iter++ {
+		h.waitSplitStep(ready)
+		if err := drain.ServiceInFlightSplits(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (h *Hub) pumpInFlightSplits(sp splitPumpBus) error {
 	deadline := h.cfg.Now().Add(splitPumpMaxWindow)
 	ready := h.bus.Ready()
 	for iter := 0; iter < splitPumpMaxIters && sp.HasInFlightSplit() && h.cfg.Now().Before(deadline); iter++ {
-		if ready != nil {
-			timerC := h.resetSplitTimer(splitPumpStepWait)
-			select {
-			case <-ready:
-			case <-timerC:
-			}
-		} else {
-			runtime.Gosched()
-		}
+		h.waitSplitStep(ready)
 		if err := h.bus.Service(); err != nil {
 			return err
 		}
@@ -620,6 +641,17 @@ func (h *Hub) serviceBusAndSplits() (deferred bool, err error) {
 			return true, nil
 		}
 		return false, err
+	}
+	if drain, ok := h.bus.(activeSplitDrainBus); ok {
+		if drain.HasActiveSplit() {
+			if err := h.pumpActiveSplits(drain); err != nil {
+				if errors.Is(err, usbcontrol.ErrTransition) || errors.Is(err, usbcontrol.ErrBusy) {
+					return true, nil
+				}
+				return false, err
+			}
+		}
+		return false, nil
 	}
 	if sp, ok := h.bus.(splitPumpBus); ok && sp.HasInFlightSplit() {
 		if err := h.pumpInFlightSplits(sp); err != nil {

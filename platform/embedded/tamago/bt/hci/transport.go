@@ -224,6 +224,54 @@ func (t *Transport) tracef(format string, args ...any) {
 	t.OnTrace(fmt.Sprintf(format, args...))
 }
 
+type activeSplitDrainBus interface {
+	HasActiveSplit() bool
+	ServiceInFlightSplits() error
+}
+
+func (t *Transport) finishActiveSplits() {
+	drain, ok := t.bus.(activeSplitDrainBus)
+	if !ok || !drain.HasActiveSplit() {
+		return
+	}
+	nowFn := t.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	deadline := nowFn().Add(4 * time.Millisecond)
+	ready := t.bus.Ready()
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+	for iter := 0; iter < 64 && drain.HasActiveSplit() && nowFn().Before(deadline); iter++ {
+		if ready != nil {
+			if timer == nil {
+				timer = time.NewTimer(125 * time.Microsecond)
+			} else {
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				timer.Reset(125 * time.Microsecond)
+			}
+			select {
+			case <-ready:
+			case <-timer.C:
+			}
+		} else {
+			time.Sleep(125 * time.Microsecond)
+		}
+		if err := drain.ServiceInFlightSplits(); err != nil {
+			return
+		}
+	}
+}
+
 func isTransientSingleTTBusy(err error) bool {
 	if err == nil {
 		return false
@@ -269,6 +317,7 @@ func (t *Transport) SendCommand(opcode uint16, params []byte, resp []byte) (int,
 	if timeout <= 0 {
 		timeout = defaultCmdTimeout
 	}
+	defer t.finishActiveSplits()
 	startAt := nowFn()
 	deadline := startAt.Add(timeout)
 	ready := t.bus.Ready()
@@ -326,7 +375,7 @@ func (t *Transport) SendCommand(opcode uint16, params []byte, resp []byte) (int,
 		if ready != nil {
 			step := 2 * time.Millisecond
 			if hasSplitBus && splitBus.HasInFlightSplit() {
-				step = 150 * time.Microsecond
+				step = 125 * time.Microsecond
 			}
 			wait := min(rem, step)
 			if timer == nil {

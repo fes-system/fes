@@ -897,3 +897,46 @@ func TestPollEventRecoversFromTruncatedPacketAndSingleTTBusy(t *testing.T) {
 		t.Fatalf("ServiceACLOnly consumed HCI event queue: len=%d", len(bus.evPipe.inQueue))
 	}
 }
+
+type splitDrainMockBTBus struct {
+	*mockBTBus
+	activeSplits    int
+	splitServiceCnt int
+}
+
+func (b *splitDrainMockBTBus) HasActiveSplit() bool { return b.activeSplits > 0 }
+
+func (b *splitDrainMockBTBus) ServiceInFlightSplits() error {
+	b.splitServiceCnt++
+	if b.activeSplits > 0 {
+		b.activeSplits--
+	}
+	if b.activeSplits > 0 && b.ready != nil {
+		select {
+		case b.ready <- struct{}{}:
+		default:
+		}
+	}
+	return nil
+}
+
+func TestSendCommandDrainsActiveSplitsBeforeReturning(t *testing.T) {
+	base := newMockBTBus(0x0bda, 0xa728, 1)
+	base.ready = make(chan struct{}, 4)
+	bus := &splitDrainMockBTBus{mockBTBus: base, activeSplits: 2}
+	tr, err := Open(bus, bus.dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+
+	if err := tr.WriteScanEnable(ScanPageOnly); err != nil {
+		t.Fatalf("WriteScanEnable: %v", err)
+	}
+	if bus.splitServiceCnt != 2 {
+		t.Fatalf("splitServiceCnt = %d, want 2", bus.splitServiceCnt)
+	}
+	if bus.HasActiveSplit() {
+		t.Fatal("SendCommand returned with active splits still pending")
+	}
+}

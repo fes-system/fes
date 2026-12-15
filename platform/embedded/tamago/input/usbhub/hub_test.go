@@ -2199,6 +2199,69 @@ func TestHubServicePumpsSplitTransactionsWithinSingleCall(t *testing.T) {
 	}
 }
 
+type activeSplitDrainFakeBus struct {
+	*fakeBus
+	serviceCount     int
+	splitServiceCnt  int
+	remainingSplits  int
+	inFlightIdleOnly bool
+}
+
+func (b *activeSplitDrainFakeBus) Service() error {
+	b.serviceCount++
+	b.remainingSplits = 2
+	b.inFlightIdleOnly = true
+	return b.fakeBus.Service()
+}
+
+func (b *activeSplitDrainFakeBus) HasInFlightSplit() bool {
+	return b.remainingSplits > 0 || b.inFlightIdleOnly
+}
+
+func (b *activeSplitDrainFakeBus) HasActiveSplit() bool {
+	return b.remainingSplits > 0
+}
+
+func (b *activeSplitDrainFakeBus) ServiceInFlightSplits() error {
+	b.splitServiceCnt++
+	if b.remainingSplits > 0 {
+		b.remainingSplits--
+	}
+	if b.remainingSplits > 0 {
+		select {
+		case b.ready <- struct{}{}:
+		default:
+		}
+	}
+	return nil
+}
+
+func TestHubServiceDrainsActiveSplitsWithoutRearmingNewSplits(t *testing.T) {
+	base := newFakeBus()
+	bus := &activeSplitDrainFakeBus{fakeBus: base}
+	hub, err := NewHub(bus, Config{Now: time.Now})
+	if err != nil {
+		t.Fatalf("NewHub: %v", err)
+	}
+	defer hub.Close()
+
+	if err := hub.Service(); err != nil {
+		t.Fatalf("Hub.Service: %v", err)
+	}
+	if bus.serviceCount != 1 {
+		t.Fatalf("bus.Service count = %d, want 1 (must not re-arm new SSPLITs)", bus.serviceCount)
+	}
+	if bus.splitServiceCnt != 2 {
+		t.Fatalf("ServiceInFlightSplits count = %d, want 2", bus.splitServiceCnt)
+	}
+	if bus.HasActiveSplit() {
+		t.Fatal("expected HasActiveSplit = false after Hub.Service drain")
+	}
+	if !bus.HasInFlightSplit() {
+		t.Fatal("expected idle HasInFlightSplit state preserved cleanly")
+	}
+}
+
 func TestHubServiceFastDefersBTControlPlaneWhileDeliveringInput(t *testing.T) {
 	bus := newFakeBus()
 	kbd := makeKeyboardDev(2)
