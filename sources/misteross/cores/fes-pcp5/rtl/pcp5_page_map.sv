@@ -8,11 +8,16 @@
 // which the caller read on a lookup port when it asked for the walk. A walk
 // that sets D so refills a read's entry and a page is never held twice.
 // Otherwise the fill takes an empty way, else the ways of the set in turn.
+//
+// A memory LAB read without a clock does not give the word a fill has just
+// written until the clock after, so `settling` hides the filled set for that
+// one clock, and the caller admits no walk in it.
 module pcp5_tlb import fes_i386_pkg::*; #(parameter int SET_BITS = 4) (
     input logic clk, flush,
     input logic [1:0][19:0] lookup,
     output logic [1:0] hit, way,
     output tlb_entry_t [1:0] q,
+    output logic settling,
     input logic fill, known, known_way,
     input tlb_entry_t entry
 );
@@ -24,15 +29,17 @@ module pcp5_tlb import fes_i386_pkg::*; #(parameter int SET_BITS = 4) (
         attr_e at;
         logic u, w, d;
     } stored_t;
-    (* ramstyle = "MLAB" *) logic [$bits(stored_t)-1:0] way0 [SETS];
-    (* ramstyle = "MLAB" *) logic [$bits(stored_t)-1:0] way1 [SETS];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [$bits(stored_t)-1:0] way0 [SETS];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [$bits(stored_t)-1:0] way1 [SETS];
     logic [SETS-1:0] valid0, valid1, turn;
+    logic [SET_BITS-1:0] settling_set;
 
     for (genvar p=0; p<2; p++) begin : g_port
         wire [SET_BITS-1:0] set = lookup[p][SET_BITS-1:0];
         wire stored_t first = way0[set], second = way1[set];
-        wire in_first = valid0[set] && first.tag == lookup[p][19:SET_BITS];
-        wire in_second = valid1[set] && second.tag == lookup[p][19:SET_BITS];
+        wire readable = !(settling && set == settling_set);
+        wire in_first = readable && valid0[set] && first.tag == lookup[p][19:SET_BITS];
+        wire in_second = readable && valid1[set] && second.tag == lookup[p][19:SET_BITS];
         wire stored_t found = in_first ? first : second;
         assign hit[p] = in_first || in_second;
         assign way[p] = !in_first;
@@ -52,6 +59,8 @@ module pcp5_tlb import fes_i386_pkg::*; #(parameter int SET_BITS = 4) (
         if (fill && !flush && fill_way) way1[fill_set] <= fill_data;
     end
     always_ff @(posedge clk) begin
+        settling <= fill && !flush;
+        settling_set <= fill_set;
         if (flush) begin
             valid0 <= '0;
             valid1 <= '0;
@@ -88,7 +97,8 @@ module pcp5_page_map import fes_i386_pkg::*; (
     logic accepted_fetch, walker_ready, walker_response, discard;
     logic [31:0] translated;
     logic allow_user, allow_write, dirty;
-    assign walk_ready = walker_ready && enabled && !flush;
+    logic fetch_settling, data_settling;
+    assign walk_ready = walker_ready && enabled && !flush && !fetch_settling && !data_settling;
     assign walk_response = walker_response && enabled && !flush && !discard;
     always_ff @(posedge clk) begin
         if (reset) discard <= 0;
@@ -134,13 +144,13 @@ module pcp5_page_map import fes_i386_pkg::*; (
     pcp5_tlb itlb (
         .clk,.flush(reset || flush || !enabled),
         .lookup({fetch_linear[1][31:12],fetch_linear[0][31:12]}),
-        .hit(fetch_cached),.way(fetch_way),.q(fetch_q),
+        .hit(fetch_cached),.way(fetch_way),.q(fetch_q),.settling(fetch_settling),
         .fill(walk_response && !walk_fault && accepted_fetch),.known,.known_way,.entry(fill)
     );
     pcp5_tlb dtlb (
         .clk,.flush(reset || flush || !enabled),
         .lookup({data_linear[1][31:12],data_linear[0][31:12]}),
-        .hit(data_cached),.way(data_way),.q(data_q),
+        .hit(data_cached),.way(data_way),.q(data_q),.settling(data_settling),
         .fill(walk_response && !walk_fault && !accepted_fetch),.known,.known_way,.entry(fill)
     );
 
