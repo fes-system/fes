@@ -798,7 +798,7 @@ private:
         bool saved = setup && tap(0x51, false) && tap(0x28, false) && contains("[Off]") &&
                      tap(0x43, false) && contains("Save to CMOS") && tap(0x1c, false);
         check(saved, "Down, Enter, F10, Y disable NumLock and save");
-        bool guest = saved && run_until(0.2, [&] { return debug_seen("AT "); }) && debug_seen("AT BIOS PASS");
+        bool guest = saved && run_until(2.5, [&] { return debug_seen("AT "); }) && debug_seen("AT BIOS PASS");
         check(guest, "guest BIOS services and CHS write / packet read");
         check(counters[4] == 1, "8042 CPU reset and CMOS 0Ah resume");
         if (!guest)

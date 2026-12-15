@@ -58,6 +58,21 @@ timer_irq:
     mov dword [0x46c], 0
     inc byte [0x470]
 .chain:
+    cmp byte [0x440], 0
+    je .motor_done
+    dec byte [0x440]
+    jnz .motor_done
+    test byte [0x410], 1
+    jz .motor_done
+    push ax
+    push dx
+    and byte [0x43f], 0xf0
+    mov dx, 0x3f2
+    mov al, 0x0c
+    out dx, al
+    pop dx
+    pop ax
+.motor_done:
     pop ds
     int 0x1c
     jmp master_eoi
