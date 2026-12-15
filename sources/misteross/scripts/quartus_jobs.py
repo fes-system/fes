@@ -29,6 +29,13 @@ a free slot.
         until returned to its caller; later automatic pruning preserves
         `package/`, final bitstreams, logs and reports while slimming it.
 
+    quartus_jobs.py prune [--slim] [--dry-run] [--json]
+        Delete completed runs outside the host retention window and slim the
+        ones that stay. Another slot's lease does not stop the pass. A run is
+        left alone when its own PID is live or unverifiable, or when that run
+        holds a lease. Configured extra roots are aged the same way and stay
+        a dry-run until runs.extra_roots_apply is true.
+
 `run` holds the slot until every process of the job has exited, including any
 left in the background, prints a heartbeat every minute (also written to
 $FES_QUARTUS_RUN_DIR/heartbeat), and stops the job at its time cap
@@ -52,8 +59,10 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+from dataclasses import dataclass
 import fcntl
 from datetime import datetime, timezone
+import glob
 import hashlib
 import json
 import math
@@ -1091,12 +1100,61 @@ def _safe_run_dirs(runs_root: Path) -> tuple[Path, list[Path]]:
 
 
 def _make_writable(path: Path) -> None:
+    """Add owner write. Symlinks are left alone so chmod never follows them."""
     try:
         mode = path.lstat().st_mode
-        if not path.is_symlink():
+        if stat.S_ISLNK(mode):
+            return
+        if not mode & 0o200:
             path.chmod(mode | 0o200)
     except FileNotFoundError:
         pass
+
+
+def _make_tree_writable(root: Path, *, preserve: Path | None = None) -> None:
+    """Add owner write to root and every real file and directory under it.
+
+    Unlink needs write on the parent directory. Sealed package-out trees are
+    mode 0555, so each directory is made writable before its children are
+    listed. Symlinks are not followed. ``preserve`` (a run's package/) is
+    neither chmod'd nor entered.
+    """
+    pending = [root]
+    while pending:
+        current = pending.pop()
+        if preserve is not None and (current == preserve or preserve in current.parents):
+            continue
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(info.st_mode):
+            continue
+        _make_writable(current)
+        if not stat.S_ISDIR(info.st_mode):
+            continue
+        if preserve is not None and current == preserve:
+            continue
+        try:
+            children = list(current.iterdir())
+        except FileNotFoundError:
+            continue
+        for child in children:
+            if preserve is not None and child == preserve:
+                continue
+            pending.append(child)
+
+
+def _rmtree(path: Path) -> None:
+    """Remove a tree, adding owner write on a directory that refuses the unlink."""
+    def onerror(fn, failed, _exc):
+        target = Path(failed)
+        _make_writable(target)
+        if target.parent != target:
+            _make_writable(target.parent)
+        fn(failed)
+
+    shutil.rmtree(path, onerror=onerror)
 
 
 def _mkdir_beneath(root: Path, directory: Path) -> None:
@@ -1120,11 +1178,15 @@ def _slim_run(run_dir: Path) -> int:
     removed = 0
     package_tree = run_dir / "package"
     source_tree = run_dir / "src"
+    # package/ stays mode 0555. Everything else must be owner-writable before
+    # an unlink, including result/package-out/<hash>/.
+    _make_tree_writable(run_dir, preserve=package_tree if package_tree.is_dir() else None)
     if not source_tree.is_symlink() and source_tree.is_dir():
         # A remote run's src/ is a full worktree. Preserve useful outputs under
         # artifacts/src/ before dropping that checkout wholesale.
         for current, dirs, files in os.walk(source_tree, followlinks=False):
             here = Path(current)
+            _make_writable(here)
             for name in list(dirs):
                 link = here / name
                 if link.is_symlink():
@@ -1141,14 +1203,17 @@ def _slim_run(run_dir: Path) -> int:
                 if destination.is_symlink():
                     destination.unlink()
                 shutil.move(str(original), str(destination))
-        shutil.rmtree(source_tree, onerror=lambda fn, path, _exc: (os.chmod(path, 0o700), fn(path)))
+        _rmtree(source_tree)
         removed += 1
     for current, dirs, files in os.walk(run_dir, topdown=False, followlinks=False):
         here = Path(current)
+        if here == package_tree or package_tree in here.parents:
+            continue
+        # Unlink checks the directory, not the file. Mode 0555 parents fail
+        # here even after the file itself was chmod'd.
+        _make_writable(here)
         for name in files:
             path = here / name
-            if path == package_tree or package_tree in path.parents:
-                continue
             if (path == run_dir / "result.json" or path == run_dir / "run.pid"
                     or path.suffix.lower() in _PRESERVED_SUFFIXES):
                 continue
@@ -1179,31 +1244,352 @@ def _remove_run(run_dir: Path, runs_root: Path) -> None:
     resolved = run_dir.resolve(strict=True)
     if resolved.parent != runs_root or run_dir.is_symlink():
         raise ValueError(f"refusing path outside runs root: {run_dir}")
-    for current, dirs, files in os.walk(run_dir, topdown=True, followlinks=False):
-        here = Path(current)
-        for name in files:
-            _make_writable(here / name)
-        for name in dirs:
-            child = here / name
-            if child.is_symlink():
+    _make_tree_writable(run_dir)
+    _rmtree(run_dir)
+
+
+def _recorded_pid(run_dir: Path) -> tuple[int, str] | None:
+    try:
+        record = (run_dir / "run.pid").read_text(encoding="ascii").strip()
+    except OSError:
+        return None
+    parts = record.split()
+    if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
+        return None
+    return int(parts[0]), parts[1]
+
+
+def _holder_pid_start(slot: str) -> tuple[int, str] | None:
+    try:
+        data = json.loads(_holder_metadata_path(slot).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    pid = data.get("pid")
+    start = data.get("start_time")
+    if isinstance(pid, bool) or not isinstance(pid, int):
+        return None
+    if not isinstance(start, str) or not start.isdigit():
+        return None
+    return pid, start
+
+
+def _proc_cwd(pid: int) -> Path | None:
+    try:
+        return Path(os.readlink(f"/proc/{pid}/cwd"))
+    except OSError:
+        return None
+
+
+def _environ_value(pid: int, key: str) -> str | None:
+    try:
+        raw = Path(f"/proc/{pid}/environ").read_bytes()
+    except OSError:
+        return None
+    prefix = f"{key}=".encode()
+    for item in raw.split(b"\0"):
+        if item.startswith(prefix):
+            return item[len(prefix):].decode(errors="surrogateescape")
+    return None
+
+
+def _path_is_inside(tree: Path, live: Path) -> bool:
+    """True when live is tree or a path inside it.
+
+    A process whose working directory is an ancestor, including ``/``, does
+    not count: that would skip every candidate. Unresolvable paths fail closed.
+    """
+    try:
+        root = tree.resolve()
+        child = live.resolve()
+    except OSError:
+        return True
+    return child == root or root in child.parents
+
+
+def _process_uses_tree(pid: int, root: Path) -> bool:
+    cwd = _proc_cwd(pid)
+    if cwd is not None and _path_is_inside(root, cwd):
+        return True
+    named = _environ_value(pid, "FES_QUARTUS_RUN_DIR")
+    return bool(named) and _path_is_inside(root, Path(named))
+
+
+def _run_holds_lease(run_dir: Path) -> bool | None:
+    """Whether this run holds a Quartus slot.
+
+    False when it does not, including when another slot is held. None when
+    the slot list or lock table cannot be read. A child that inherited the
+    lease still counts when the slot's holder record matches run.pid, or when
+    that process's cwd or FES_QUARTUS_RUN_DIR is inside this run.
+    """
+    own = _recorded_pid(run_dir)
+    try:
+        slots = tuple(dict.fromkeys(
+            quartus_tools.lease_pool("pro") + quartus_tools.lease_pool("lite")))
+    except Exception:
+        return None
+    try:
+        with open("/proc/locks", encoding="ascii", errors="replace"):
+            pass
+    except OSError:
+        return None
+    try:
+        run_resolved = run_dir.resolve()
+    except OSError:
+        return None
+    for slot in slots:
+        try:
+            holders = quartus_tools.flock_holders(slot)
+        except Exception:
+            return None
+        if not holders:
+            continue
+        if own is not None and _holder_pid_start(slot) == own:
+            return True
+        if own is not None and own[0] in holders:
+            return True
+        for pid in holders:
+            if _process_uses_tree(pid, run_resolved):
+                return True
+    return False
+
+
+def _log_prune_skip(path: Path | str, reason: str) -> dict:
+    print(f"quartus_jobs: prune skipped {path}: {reason}", file=sys.stderr, flush=True)
+    return {"path": str(path), "action": "skip", "reason": reason}
+
+
+@dataclass(frozen=True)
+class ExtraRoot:
+    """One configured ad-hoc build root. ``apply`` false reports deletes only."""
+    pattern: str
+    max_age: float | None
+    apply: bool
+
+
+_GLOB_CHARS = set("*?[")
+
+
+def _has_glob(pattern: str) -> bool:
+    return any(char in pattern for char in _GLOB_CHARS)
+
+
+def _glob_anchor(pattern: str) -> Path:
+    kept = []
+    for part in Path(pattern).parts:
+        if _has_glob(part):
+            break
+        kept.append(part)
+    anchor = Path(*kept) if kept else Path("/")
+    if len(anchor.parts) < 3:
+        raise ValueError(f"extra root glob is too broad: {pattern}")
+    return anchor
+
+
+def _newest_mtime(root: Path) -> float | None:
+    """Newest mtime under root, not following symlinks. None if any stat fails."""
+    latest: float | None = None
+    pending = [root]
+    while pending:
+        current = pending.pop()
+        try:
+            info = current.lstat()
+        except OSError:
+            return None
+        latest = info.st_mtime if latest is None else max(latest, info.st_mtime)
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            continue
+        try:
+            pending.extend(current.iterdir())
+        except OSError:
+            return None
+    return latest
+
+
+def _discover_live_paths() -> tuple[set[Path], bool] | None:
+    """Cwd and FES_QUARTUS_RUN_DIR of every readable process.
+
+    The bool is False when a lease holder could not be tied to a path.
+    None when /proc itself cannot be listed.
+    """
+    try:
+        entries = [entry for entry in os.listdir("/proc") if entry.isdigit()]
+    except OSError:
+        return None
+    paths: set[Path] = set()
+    seen: set[int] = set()
+    for entry in entries:
+        pid = int(entry)
+        cwd = _proc_cwd(pid)
+        named = _environ_value(pid, "FES_QUARTUS_RUN_DIR")
+        if cwd is not None:
+            paths.add(cwd)
+            seen.add(pid)
+        if named:
+            paths.add(Path(named))
+            seen.add(pid)
+    try:
+        slots = tuple(dict.fromkeys(
+            quartus_tools.lease_pool("pro") + quartus_tools.lease_pool("lite")))
+        with open("/proc/locks", encoding="ascii", errors="replace"):
+            pass
+    except Exception:
+        return paths, False
+    for slot in slots:
+        for pid in quartus_tools.flock_holders(slot):
+            if pid in seen:
                 continue
-            _make_writable(child)
-    _make_writable(run_dir)
-    shutil.rmtree(run_dir)
+            if _proc_cwd(pid) is None and _environ_value(pid, "FES_QUARTUS_RUN_DIR") is None:
+                return paths, False
+    return paths, True
+
+
+def _extra_candidates(spec: ExtraRoot) -> list[tuple[Path, Path, bool]]:
+    """(candidate, anchor, direct_child) triples. A missing root is empty."""
+    if _has_glob(spec.pattern):
+        anchor = _glob_anchor(spec.pattern)
+        if not anchor.is_dir() or anchor.is_symlink():
+            return []
+        found = []
+        for match in glob.glob(spec.pattern):
+            path = Path(match)
+            try:
+                if path.is_symlink() or not path.is_dir():
+                    continue
+            except OSError:
+                continue
+            found.append((path, anchor, False))
+        return found
+    root = Path(spec.pattern)
+    try:
+        if root.is_symlink() or not root.is_dir():
+            return []
+        children = list(root.iterdir())
+    except OSError:
+        return []
+    found = []
+    for child in children:
+        try:
+            if child.is_symlink() or not child.is_dir():
+                continue
+        except OSError:
+            continue
+        found.append((child, root, True))
+    return found
+
+
+def _remove_tree(path: Path, anchor: Path, *, direct_child: bool) -> None:
+    if path.is_symlink():
+        raise ValueError(f"refusing to delete a symlink: {path}")
+    resolved = path.resolve(strict=True)
+    anchor_resolved = anchor.resolve(strict=True)
+    if resolved == anchor_resolved or anchor_resolved not in resolved.parents:
+        raise ValueError(f"refusing path outside {anchor}: {path}")
+    if direct_child and resolved.parent != anchor_resolved:
+        raise ValueError(f"refusing path outside {anchor}: {path}")
+    if len(resolved.parts) < 4:
+        raise ValueError(f"refusing to delete {resolved}")
+    _make_tree_writable(resolved)
+    _rmtree(resolved)
+
+
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def _prune_extra_roots(specs: tuple[ExtraRoot, ...], *, runs_root: Path, now: float,
+                       dry_run: bool, pid_check, live_paths: set[Path] | None) -> list[dict]:
+    """Age configured build directories. One failure is logged and skipped."""
+    if not specs:
+        return []
+    if live_paths is None:
+        discovered = _discover_live_paths()
+        if discovered is None:
+            return [_log_prune_skip(spec.pattern, "could not list live processes") for spec in specs]
+        live_paths, known = discovered
+    else:
+        known = True
+    report: list[dict] = []
+    for spec in specs:
+        try:
+            candidates = _extra_candidates(spec)
+        except Exception as error:
+            report.append(_log_prune_skip(spec.pattern, f"{type(error).__name__}: {error}"))
+            continue
+        for path, anchor, direct_child in sorted(candidates, key=lambda item: str(item[0])):
+            if _inside(path, runs_root):
+                report.append({"path": str(path), "action": "skip", "reason": "inside runs root"})
+                continue
+            if not known:
+                report.append(_log_prune_skip(path, "live process or lease could not be checked"))
+                continue
+            blocked = None
+            for busy in live_paths:
+                if _path_is_inside(path, busy):
+                    blocked = f"live path {busy}"
+                    break
+            if blocked is None:
+                pid_file = path / "run.pid"
+                try:
+                    if pid_file.is_file() and not pid_file.is_symlink():
+                        state = _run_pid_state(path, pid_check)
+                        if state != "idle":
+                            blocked = f"run pid {state}"
+                except OSError as error:
+                    blocked = f"run pid unreadable: {error}"
+            if blocked is not None:
+                report.append({"path": str(path), "action": "skip", "reason": blocked})
+                continue
+            if spec.max_age is None:
+                report.append({"path": str(path), "action": "skip", "reason": "no age cap"})
+                continue
+            stamp = _newest_mtime(path)
+            if stamp is None:
+                report.append(_log_prune_skip(path, "age unknown"))
+                continue
+            if now - stamp <= spec.max_age:
+                continue
+            if dry_run or not spec.apply:
+                report.append({"path": str(path), "action": "would-delete"})
+                continue
+            try:
+                _remove_tree(path, anchor, direct_child=direct_child)
+            except Exception as error:
+                report.append(_log_prune_skip(path, f"{type(error).__name__}: {error}"))
+                continue
+            report.append({"path": str(path), "action": "delete"})
+    return report
 
 
 def prune_runs(runs_root: Path = RUNS_ROOT, *, keep_last: int = PRUNE_KEEP_LAST,
                max_age: float | None = PRUNE_MAX_AGE_SECONDS, dry_run: bool = False,
-               slim: bool = False, now: float | None = None, lease_check=_leases_clear,
-               pid_check=_pid_is_live, protect_run: Path | None = None) -> dict:
-    """Prune completed run directories. Retention keeps the newest N OR recent runs."""
+               slim: bool = False, now: float | None = None, lease_check=_run_holds_lease,
+               pid_check=_pid_is_live, protect_run: Path | None = None,
+               extra_roots: tuple[ExtraRoot, ...] = (),
+               live_paths: set[Path] | None = None) -> dict:
+    """Prune completed run directories. Retention keeps the newest N OR recent runs.
+
+    A lease held by another slot does not stop the pass. A run is skipped when
+    its own PID is live or unverifiable, or when that run holds a lease.
+    A delete or slim that fails is logged and that run is skipped.
+    """
     if keep_last < 0 or (max_age is not None and max_age < 0):
         raise ValueError("retention thresholds must be non-negative")
-    root, dirs = _safe_run_dirs(Path(runs_root))
     protected_run = (Path(os.path.abspath(Path(protect_run).expanduser()))
                      if protect_run is not None else None)
     completed: list[tuple[Path, float]] = []
     skipped: list[dict] = []
+    try:
+        root, dirs = _safe_run_dirs(Path(runs_root))
+    except OSError as error:
+        root, dirs = Path(runs_root), []
+        skipped.append({"path": str(runs_root), "action": "skip", "reason": str(error)})
     for run_dir in dirs:
         result = run_dir / "result.json"
         try:
@@ -1223,7 +1609,6 @@ def prune_runs(runs_root: Path = RUNS_ROOT, *, keep_last: int = PRUNE_KEEP_LAST,
     now = time.time() if now is None else now
     newest = {path for path, _ in completed[:keep_last]} if keep_last else set()
     kept, deleted, slimmed = [], [], []
-    lease_state: bool | None = None
     for run_dir, stamp in completed:
         if run_dir == protected_run:
             kept.append(str(run_dir))
@@ -1236,56 +1621,73 @@ def prune_runs(runs_root: Path = RUNS_ROOT, *, keep_last: int = PRUNE_KEEP_LAST,
         if pid_state != "idle":
             skipped.append({"path": str(run_dir), "action": "skip", "reason": f"run pid {pid_state}"})
             continue
-        if lease_state is None:
-            try:
-                lease_state = bool(lease_check())
-            except Exception as error:
-                lease_state = False
-                skipped.append({"path": str(run_dir), "action": "skip", "reason": f"lease state unknown: {error}"})
-                continue
-        if not lease_state:
-            skipped.append({"path": str(run_dir), "action": "skip", "reason": "Quartus lease held or unknown"})
+        try:
+            held = lease_check(run_dir)
+        except Exception as error:
+            skipped.append(_log_prune_skip(run_dir, f"lease state unknown: {error}"))
             continue
-        if should_keep:
-            kept.append(str(run_dir))
-            if slim:
-                if dry_run:
-                    slimmed.append({"path": str(run_dir), "action": "would-slim"})
-                else:
+        if held is None:
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": "lease state unknown"})
+            continue
+        if held:
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": "run holds Quartus lease"})
+            continue
+        try:
+            if should_keep:
+                if slim and not dry_run:
                     count = _slim_run(run_dir)
                     slimmed.append({"path": str(run_dir), "action": "slim", "removed": count})
-        elif dry_run:
-            deleted.append({"path": str(run_dir), "action": "would-delete"})
-        else:
-            _remove_run(run_dir, root)
-            deleted.append({"path": str(run_dir), "action": "delete"})
+                elif slim:
+                    slimmed.append({"path": str(run_dir), "action": "would-slim"})
+                kept.append(str(run_dir))
+            elif dry_run:
+                deleted.append({"path": str(run_dir), "action": "would-delete"})
+            else:
+                _remove_run(run_dir, root)
+                deleted.append({"path": str(run_dir), "action": "delete"})
+        except Exception as error:
+            skipped.append(_log_prune_skip(run_dir, f"{type(error).__name__}: {error}"))
+    try:
+        extra_report = _prune_extra_roots(
+            extra_roots, runs_root=root, now=now, dry_run=dry_run, pid_check=pid_check,
+            live_paths=live_paths)
+    except Exception as error:
+        extra_report = [_log_prune_skip(runs_root, f"extra roots: {type(error).__name__}: {error}")]
     return {"runs_root": str(root), "keep_last": keep_last, "max_age_seconds": max_age,
-            "dry_run": dry_run, "kept": kept, "deleted": deleted, "slimmed": slimmed, "skipped": skipped}
+            "dry_run": dry_run, "kept": kept, "deleted": deleted, "slimmed": slimmed,
+            "skipped": skipped, "extra_roots": extra_report}
 
 
-def _prune_settings() -> tuple[bool, int, float | None]:
-    enabled = os.environ.get(PRUNE_ENV, "").strip().lower() not in {"0", "false", "no", "off"}
-    keep_last, max_age = PRUNE_KEEP_LAST, PRUNE_MAX_AGE_SECONDS
-    # Existing host pool TOML can add a [runs] section without changing pool semantics.
+def _runs_table() -> tuple[Path | None, dict]:
+    """The first existing pool file's [runs] table, or (None, {}) when absent."""
     for candidate in quartus_tools.pool_file_candidates():
         if candidate.is_file():
             data = tomllib.loads(candidate.read_text(encoding="utf-8"))
             options = data.get("runs", {})
             if not isinstance(options, dict):
                 raise ValueError(f"{candidate} [runs] must be a table")
-            keep_last = options.get("keep_last", keep_last)
-            age_hours = options.get("max_age_hours", max_age / 3600 if max_age is not None else None)
-            if isinstance(keep_last, bool) or not isinstance(keep_last, int) or keep_last < 0:
-                raise ValueError(f"{candidate} runs.keep_last must be a non-negative integer")
-            if age_hours is not None and (isinstance(age_hours, bool) or not isinstance(age_hours, (int, float))
-                                          or age_hours < 0):
-                raise ValueError(f"{candidate} runs.max_age_hours must be non-negative")
-            max_age = None if age_hours is None else float(age_hours) * 3600
-            auto_prune = options.get("auto_prune", enabled)
-            if not isinstance(auto_prune, bool):
-                raise ValueError(f"{candidate} runs.auto_prune must be a boolean")
-            enabled = auto_prune
-            break
+            return candidate, options
+    return None, {}
+
+
+def _prune_settings() -> tuple[bool, int, float | None]:
+    enabled = os.environ.get(PRUNE_ENV, "").strip().lower() not in {"0", "false", "no", "off"}
+    keep_last, max_age = PRUNE_KEEP_LAST, PRUNE_MAX_AGE_SECONDS
+    # Existing host pool TOML can add a [runs] section without changing pool semantics.
+    candidate, options = _runs_table()
+    if candidate is not None:
+        keep_last = options.get("keep_last", keep_last)
+        age_hours = options.get("max_age_hours", max_age / 3600 if max_age is not None else None)
+        if isinstance(keep_last, bool) or not isinstance(keep_last, int) or keep_last < 0:
+            raise ValueError(f"{candidate} runs.keep_last must be a non-negative integer")
+        if age_hours is not None and (isinstance(age_hours, bool) or not isinstance(age_hours, (int, float))
+                                      or age_hours < 0):
+            raise ValueError(f"{candidate} runs.max_age_hours must be non-negative")
+        max_age = None if age_hours is None else float(age_hours) * 3600
+        auto_prune = options.get("auto_prune", enabled)
+        if not isinstance(auto_prune, bool):
+            raise ValueError(f"{candidate} runs.auto_prune must be a boolean")
+        enabled = auto_prune
     if PRUNE_KEEP_LAST_ENV in os.environ:
         keep_last = int(os.environ[PRUNE_KEEP_LAST_ENV])
     if PRUNE_MAX_AGE_ENV in os.environ:
@@ -1293,6 +1695,44 @@ def _prune_settings() -> tuple[bool, int, float | None]:
     if PRUNE_ENV in os.environ:
         enabled = os.environ[PRUNE_ENV].strip().lower() in {"1", "true", "yes", "on"}
     return bool(enabled), keep_last, max_age
+
+
+def _extra_root_settings(default_max_age: float | None) -> tuple[ExtraRoot, ...]:
+    """Ad-hoc build roots from [runs]. Dry-run unless extra_roots_apply is true.
+
+    A path with no glob is a directory whose child directories are aged.
+    A glob selects the directories that are aged. The age is
+    extra_root_max_age_hours, or the runs age when that key is omitted.
+    """
+    candidate, options = _runs_table()
+    if candidate is None:
+        return ()
+    raw = options.get("extra_roots", [])
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ValueError(f"{candidate} runs.extra_roots must be an array of absolute paths")
+    apply = options.get("extra_roots_apply", False)
+    if not isinstance(apply, bool):
+        raise ValueError(f"{candidate} runs.extra_roots_apply must be a boolean")
+    if "extra_root_max_age_hours" in options:
+        age_hours = options["extra_root_max_age_hours"]
+        if age_hours is None:
+            max_age = None
+        elif isinstance(age_hours, bool) or not isinstance(age_hours, (int, float)) or age_hours < 0:
+            raise ValueError(f"{candidate} runs.extra_root_max_age_hours must be non-negative")
+        else:
+            max_age = float(age_hours) * 3600
+    else:
+        max_age = default_max_age
+    roots: list[ExtraRoot] = []
+    for item in raw:
+        if not isinstance(item, str) or not item.startswith("/") or "\x00" in item:
+            raise ValueError(f"{candidate} runs.extra_roots entries must be absolute paths")
+        if any(part == ".." for part in Path(item).parts):
+            raise ValueError(f"{candidate} runs.extra_roots must not contain ..")
+        roots.append(ExtraRoot(item, max_age, apply))
+    return tuple(roots)
 
 
 def parse_age(value: str) -> float | None:
@@ -1318,12 +1758,21 @@ def auto_prune_best_effort() -> None:
         if run_dir:
             _best_effort_write(Path(run_dir, "run.pid"), "finished\n")
         runs_root = Path(os.environ.get("FES_QUARTUS_RUNS_ROOT", RUNS_ROOT))
+        try:
+            extra = _extra_root_settings(max_age)
+        except Exception as error:
+            print(f"quartus_jobs: extra-root config ignored: {error}", file=sys.stderr, flush=True)
+            extra = ()
         # remote() has not returned its run directory to the caller yet. Leave
         # it intact now; a later automatic pass can slim it after handoff.
         result = prune_runs(runs_root, keep_last=keep_last, max_age=max_age, slim=True,
-                            protect_run=Path(run_dir) if run_dir else None)
-        print(f"quartus_jobs: automatic prune: {len(result['deleted'])} removed, "
-              f"{len(result['slimmed'])} kept run(s) slimmed", file=sys.stderr, flush=True)
+                            protect_run=Path(run_dir) if run_dir else None, extra_roots=extra)
+        extra_removed = sum(1 for item in result["extra_roots"] if item["action"] == "delete")
+        message = (f"quartus_jobs: automatic prune: {len(result['deleted'])} removed, "
+                   f"{len(result['slimmed'])} kept run(s) slimmed")
+        if extra:
+            message += f", {extra_removed} extra removed"
+        print(message, file=sys.stderr, flush=True)
     except Exception as error:
         print(f"quartus_jobs: automatic prune failed (job result unchanged): {error}",
               file=sys.stderr, flush=True)
@@ -1899,10 +2348,11 @@ def main(argv: list[str] | None = None) -> int:
                           "QUARTUS_NEEDS_VENDOR = \"de25\", sealed entrypoints are registered)")
     sub = commands.add_parser("prune", help="prune or slim completed Quartus run directories")
     sub.add_argument("--runs-root", type=Path, default=Path(os.environ.get("FES_QUARTUS_RUNS_ROOT", RUNS_ROOT)))
-    sub.add_argument("--keep-last", type=int, default=PRUNE_KEEP_LAST,
-                     help="keep this many newest completed runs (default %(default)s)")
-    sub.add_argument("--max-age", type=parse_age, default=PRUNE_MAX_AGE_SECONDS,
-                     help="also keep runs newer than this age, e.g. 24h or 2d; use off to disable")
+    sub.add_argument("--keep-last", type=int, default=argparse.SUPPRESS,
+                     help="keep this many newest completed runs (default: host [runs] config)")
+    sub.add_argument("--max-age", type=parse_age, default=argparse.SUPPRESS,
+                     help="also keep runs newer than this age, e.g. 24h or 2d; use off to disable "
+                          "(default: host [runs] config)")
     sub.add_argument("--dry-run", action="store_true", help="report actions without changing files")
     sub.add_argument("--slim", action="store_true", help="remove intermediates from retained completed runs")
     sub.add_argument("--json", action="store_true", help="print a JSON action report")
@@ -1952,15 +2402,31 @@ def main(argv: list[str] | None = None) -> int:
         auto_prune_best_effort()
         return code
     if args.action == "prune":
-        result = prune_runs(args.runs_root, keep_last=args.keep_last, max_age=args.max_age,
-                            dry_run=args.dry_run, slim=args.slim)
+        _enabled, keep_last, max_age = _prune_settings()
+        keep_last = getattr(args, "keep_last", keep_last)
+        max_age = getattr(args, "max_age", max_age)
+        try:
+            extra = _extra_root_settings(max_age)
+        except Exception as error:
+            print(f"quartus_jobs: extra-root config ignored: {error}", file=sys.stderr, flush=True)
+            extra = ()
+        result = prune_runs(args.runs_root, keep_last=keep_last, max_age=max_age,
+                            dry_run=args.dry_run, slim=args.slim, extra_roots=extra)
         if args.json:
             print(json.dumps(result, indent=2))
         else:
+            extra_done = [item for item in result["extra_roots"]
+                          if item["action"] in {"delete", "would-delete"}]
             print(f"quartus_jobs: {len(result['deleted'])} removed, {len(result['kept'])} retained, "
-                  f"{len(result['slimmed'])} slimmed, {len(result['skipped'])} skipped")
+                  f"{len(result['slimmed'])} slimmed, {len(result['skipped'])} skipped, "
+                  f"{len(extra_done)} extra")
             for entry in result["skipped"]:
                 print(f"quartus_jobs: skipped {entry['path']}: {entry['reason']}")
+            for entry in result["extra_roots"]:
+                if entry["action"] == "skip":
+                    print(f"quartus_jobs: skipped {entry['path']}: {entry['reason']}")
+                elif entry["action"] in {"delete", "would-delete"}:
+                    print(f"quartus_jobs: extra {entry['action']} {entry['path']}")
         return 0
     return remote(args.edition, args.host, args.commit, args.label, command, args.cap_minutes,
                   allow_burst=not args.no_burst, needs_vendor=getattr(args, "needs_vendor", None))

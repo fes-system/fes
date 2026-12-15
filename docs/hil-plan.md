@@ -32,16 +32,24 @@ Each changed path gets a class and a component:
   `core:ALL`). `cmd/fogcast-api` is `kit-go+host`: the bundle ships it as
   `bin/fogcast-kit`, the kit's FogCast host.
 - DE25 packages use `core:de25-menu`, `core:de25-zx81` and
-  `core:de25-ALL` in `scripts/hil_plan.py`, while Powerboat HILQ's
-  `de25:auto` seals every changed registered DE25 Quartus Pro recipe
-  (`fes.menu`, `fes.zx81`, `fes.spectrum`, `fes.atari-st`, `fes.c64`,
-  `fes.pcxt-dos`; see [DE25 kit HIL](de25-kit-hil.md#which-packages-a-head-seals)).
+  `core:de25-ALL` in `scripts/hil_plan.py`. Those classes describe the diff.
+  They do not choose how many packages a pull request seals. Powerboat's PR
+  poller always requests `de25:pr` (see [DE25 kit HIL](de25-kit-hil.md#which-packages-a-head-seals)).
+  `scripts/de25_seal_plan.py` keeps only cores whose own directory or own
+  producer script changed, one model per core unless a changed path names a
+  model, and at most `DE25_PR_SEAL_CAP` jobs (default 2). `core:ALL`,
+  `core:de25-ALL`, an unrecognised path, shared RTL, scanout, board files and
+  build helpers do not fan out across cores. With no direct core target the
+  seal is one representative smoke core (`fes.menu`, or `DE25_PR_SEAL_CORE`).
+  The nightly identity plan (`de25:auto`, `de25:full`, `de25:all`) is the only
+  full-fleet seal and is unchanged.
   These require a claimed DE25 kit and the corresponding Quartus package. A DE10
   test cannot satisfy them; an executor without a DE25 kit must stop for that
   hardware check. Bare-metal TamaGo (`platform/embedded/`) needs the same
   exact-head DE25 kit HIL. Host tests, QEMU and cross-builds are the CI lane,
-  not a waiver. A flaky kit result is investigated and rerun. Shared DE25 board
-  code selects both packages, while computer-specific code selects ZX81.
+  not a waiver. A flaky kit result is investigated and rerun. The classifier
+  can still label shared DE25 board code as both MENU and ZX81, and
+  computer-specific code as ZX81. Those labels are not the PR seal.
   The captured ZX81 firmware generator also selects the ZX81 hardware check.
   A missing or held DE25 kit leaves HIL open and never falls back to A or B.
   DE25 HIL is a normal exact-head merge gate. Video jobs default to CBL

@@ -2048,7 +2048,7 @@ public:
 				pending_fault_generation_ = 0;
 			}
 			const HardwareResult res = (request.action == HdmiPrShellAction::switch_persona)
-				? hardware_.SwitchHdmiPrShellPersona(request.persona, request.requires_hps_window, 20000, result, next_gen)
+				? hardware_.SwitchHdmiPrShellPersona(request.persona, request.requires_hps_window, 20000, result, next_gen, request.firmware_path)
 				: hardware_.StopHdmiPrShellToIdle(20000, result);
 			const char* phase = request.action == HdmiPrShellAction::switch_persona ? "switch" : "stop_to_idle";
 			if (res.error.ok()) {

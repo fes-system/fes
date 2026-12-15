@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Simulate the DE25 PC/XT standard component with GLaBIOS and the FreeDOS floppy.
 
-The default run first runs the DE10 video benches on the derived mailbox
-crossings, then checks the upload, the BIOS POST from SDRAM and the floppy
-upload; `--dos` boots FreeDOS to its A:\\> prompt, which takes far longer.
+Checks firmware upload, HPS capture window grants, BIOS POST from SDRAM, FVI1
+(640x200 CGA + palette + RAST beacon) raw-frame capture in HPS DDR, CPU-HDMI GP
+control, and the FreeDOS floppy upload; `--dos` boots FreeDOS to its `A:\\>`
+prompt.
 """
 from pathlib import Path
 import argparse
@@ -59,38 +60,37 @@ def sources(output):
     build = load(HERE / "build.py", "de25_pcxt_build")
     derive = load(HERE / "derive.py", "de25_pcxt_derive")
     st = load(BOARD / "atari-st/derive.py", "de25_pcxt_st_derive")
-    display = load(BOARD / "display/build.py", "de25_pcxt_display_ram")
+    (output / "generated").mkdir(exist_ok=True)
+    (output / "generated/fes_de25_hps_window.vh").write_bytes(
+        (BOARD / "pc386/generated/fes_de25_hps_window.vh").read_bytes()
+    )
     for name, data in derive.control_rom((ROOT.parent.parent / build.UCODE).read_bytes()).items():
         (output / name).write_bytes(data)
     sdram = output / "sdram_addon_port_de25.v"
     sdram.write_bytes(st.retarget_sdram((ROOT / "cores/fes-ramtest/rtl/sdram_addon_port.v").read_bytes())[0])
-    video = output / "pcxt_video_de25.sv"
-    video.write_bytes(derive.retarget_video((PCXT / "rtl/pcxt_video.sv").read_bytes())[0])
-    video_dynamic = output / "pcxt_video_dynamic_de25.sv"
-    video_dynamic.write_bytes(derive.retarget_video_dynamic((PCXT / "rtl/pcxt_video_dynamic.sv").read_bytes())[0])
-    ram = output / "coleco_video_dpram_de25.v"
-    ram.write_bytes(derive.retarget_video_ram((COMMON / "rtl/coleco_video_dpram.v").read_bytes())[0])
-    reader = output / "fes_menu_reader_de25.v"
-    reader.write_bytes(display.retarget_menu_ram((SHARED / "fes_menu_reader.v").read_bytes())[0])
+    pcxt_sys = output / "pcxt_system_de25.sv"
+    pcxt_sys.write_bytes(derive.strip_unused_video((PCXT / "rtl/pcxt_system.sv").read_bytes())[0])
     transport = output / "fes_de25_computer_transport.v"
     transport.write_bytes(st.transport((BOARD / "zx81-hps/fes_de25_computer.v").read_bytes())[0])
-    return [HERE / "fes_de25_pcxt_standard.v", transport, sdram, video, video_dynamic, ram, reader,
+    return [HERE / "fes_de25_pcxt_standard.v", transport, sdram, pcxt_sys,
             ROOT / "cores/fes-ramtest/rtl/sdram_cas3_capture.v",
             SHARED / "fes_pcxt_core.v", SHARED / "fes_pcxt_firmware.v", SHARED / "fes_gp_crossing.v",
             SHARED / "fes_firmware_upload.v", SHARED / "fes_computer_mailbox.v",
-            SHARED / "fes_display_plane.v", SHARED / "fes_menu_control.v", SHARED / "fes_menu_video.v",
-            BOARD / "scanout/fes_de25_session_display.v", BOARD / "scanout/fes_de25_scanout.v",
+            SHARED / "fes_menu_control.v",
+            SHARED / "fes_de25_hps_window_capture.v", SHARED / "fes_de25_raw_capture_dyn.v",
+            BOARD / "pc386/fes_de25_hps_window_control.v", COMMON / "rtl/fes_hps_ddr_guard.v",
+            BOARD / "scanout/fes_de25_min_session_display.v", BOARD / "scanout/fes_de25_min_scanout.v",
             COMMON / "rtl/fes_display_cdc.v",
             *(verilator_config.config("verilator", lint, output)
-              for lint in (PCXT / "sim/chipset.vlt", PCXT / "sim/cpu.vlt", HERE / "video.vlt")),
+              for lint in (PCXT / "sim/chipset.vlt", PCXT / "sim/cpu.vlt")),
             *(PCXT / name for name in build.MACHINE_FILES),
             *(COMMON / name for name in build.COMMON_FILES)]
 
 
 def includes(output):
     return [output, COMMON / "generated", COMMON / "rtl", SHARED / "generated", BOARD / "zx81-hps",
-            BOARD / "scanout", BOARD / "scanout/generated", PCXT / "vendor/kf8255",
-            COMMON / "vendor/kf8253", COMMON / "vendor/kf8259"]
+            BOARD / "scanout", BOARD / "scanout/generated", BOARD / "pc386",
+            PCXT / "vendor/kf8255", COMMON / "vendor/kf8253", COMMON / "vendor/kf8259"]
 
 
 def _stop_child(proc, own_group):
@@ -171,32 +171,6 @@ def run_phase(phase, cmd, *, cwd=None):
     print(f"[phase] {phase}: ok in {elapsed:.2f}s", flush=True)
 
 
-def run_video():
-    """The DE10 video benches, CGA and MDA, on the derived mailbox crossings."""
-    derive = load(HERE / "derive.py", "de25_pcxt_derive")
-    parent = ROOT / "build/sim/de25-pcxt"
-    parent.mkdir(parents=True, exist_ok=True)
-    for mda in (False, True):
-        mode = "mda" if mda else "cga"
-        output = Path(tempfile.mkdtemp(prefix="video-", dir=parent))
-        video = output / "pcxt_video_de25.sv"
-        video.write_bytes(derive.retarget_video((PCXT / "rtl/pcxt_video.sv").read_bytes())[0])
-        # The DE10 source trips WIDTHEXPAND on Verilator 5.020 as it does in its
-        # own bench; the derived file keeps the module name pcxt_video.
-        run_phase(f"pcxt-video-{mode}-build",
-                  ["verilator", "--cc", "--exe", "--build", "-Wall", "-Wno-WIDTHEXPAND", "-Wno-DECLFILENAME", "--timescale-override", "1ns/1ps",
-                   verilator_config.config("verilator", PCXT / "sim/cpu.vlt", output),
-                   verilator_config.config("verilator", HERE / "video.vlt", output), *(["-GMDA=1'b1"] if mda else []),
-                   "--top-module", "video_top", "--Mdir", str(output), "-I" + str(COMMON / "generated"),
-                   "-CFLAGS", "-std=c++17 -O2",
-                   str(COMMON / "rtl/coleco_video_dpram.v"), str(COMMON / "rtl/fes_video_part_direct.v"),
-                   str(COMMON / "rtl/fes_video_part_scanlines.v"), str(video),
-                   str(PCXT / "rtl/pcxt_video_output.sv"), str(PCXT / "sim/video_top.sv"),
-                   str(PCXT / "sim/video_tb.cpp")],
-                  cwd=ROOT)
-        run_phase(f"pcxt-video-{mode}-sim", [str(output / "Vvideo_top"), *(["mda"] if mda else [])], cwd=output)
-
-
 def run(dos=False):
     parent = ROOT / "build/sim/de25-pcxt"
     parent.mkdir(parents=True, exist_ok=True)
@@ -225,7 +199,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dos", action="store_true", help="boot FreeDOS to its prompt")
     arguments = parser.parse_args()
-    run_video()
     run(arguments.dos)
 
 

@@ -5883,16 +5883,31 @@ component traversal across `/usr/share/mister-runtime/hdmi-pr-shells`,
 verifies `signature.json` structure and SHA-256 bindings before loading PR
 bitstreams.
 
-When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`) is active,
+When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`, `spectrum`) is active,
 `De25HdmiPrShellSession` binds `FesGpCoreDriver`, constructs the live persona's
 `CoreDescriptor` (`de25-hdmi-pr-shell-v1`, including `fes.fabric.de25-hps-window`
-and `fes.fabric.de25-ata-paged` for `486sx` 2048 MiB paged ATA discovery while
-withholding `fes.video.session-display` until the persistent shell wires session
-menu state), and publishes Protocol 2 `active_package` (`volatile` `core_data`)
-and `media_units`; `Runtime::HdmiPrShell` flushes any unsaved media/save state
-(`FlushSave()`) before switching away from or shutting down a running persona. On
-the Go side, `agent.Coordinator.HdmiPrShell` permits transitions while a shell
-persona is active, and `internal/misterruntime` (`validActivePackage` and
-`reconcileActiveCore`) validates and adopts the `de25-hdmi-pr-shell-v1`
-descriptor directly from Protocol 2 status without requiring `corepackage.Adopt`
-against an installed `.fcore` package root.
+and `fes.fabric.de25-ata-paged` for `486sx` 2048 MiB paged ATA discovery,
+`fes.fabric.firmware-upload` `1.0` plus `fes.media.spectrum-tape` and
+`fes.media.spectrum-snapshot` on the 128 KiB M20K dual-bank store for `spectrum`
+`fes.spectrum`, while withholding `fes.video.session-display` until the
+persistent shell wires session menu state), and publishes Protocol 2
+`active_package` (`volatile` `core_data`) and `media_units`; `Runtime::HdmiPrShell`
+flushes any unsaved media/save state (`FlushSave()`) before switching away from
+or shutting down a running persona. On the Go side, `agent.Coordinator.HdmiPrShell`
+permits transitions while a shell persona is active, and `internal/misterruntime`
+(`validActivePackage` and `reconcileActiveCore`) validates and adopts the
+`de25-hdmi-pr-shell-v1` descriptor directly from Protocol 2 status without requiring
+`corepackage.Adopt` against an installed `.fcore` package root.
+
+Switch requests (`POST /v1/session/hdmi-pr-shell` with `action="switch"`,
+Protocol 2 `hdmi_pr_shell_switch`, and `misterruntime` `HdmiPrShellSwitch`) accept
+an optional `firmware_path` string carrying a target-local absolute filesystem path
+to the persona's firmware binary. Upfront pre-validation (`PrevalidateDe25PrPersonaFirmware`)
+opens, bounds-checks, and reads that file on the target host before detaching any
+active core driver or freezing the PR slot: `spectrum` requires an exact 16 KiB
+firmware image uploaded via `fes.fabric.firmware-upload` `1.0` while held under
+reset, so a missing, non-absolute, unreadable, or wrong-size Spectrum firmware file
+is rejected upfront as `invalid_request` without poisoning or disturbing the
+running persona; if a non-Spectrum persona unexpectedly rejects a supplied
+`firmware_path` after probing live capabilities, the detached shell returns
+cleanly to idle without poisoning.
