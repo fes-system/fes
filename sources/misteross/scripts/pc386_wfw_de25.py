@@ -24,15 +24,15 @@ from scripts import pc386_wfw_kit_acceptance as acceptance
 
 @lru_cache(maxsize=1)
 def vga_glyphs():
-    """Mode 3 glyphs used by the fixed labels and uppercase run tokens."""
+    """Mode 3 glyphs used by the labels, run tokens and DOS prompt."""
     bitmap = import_module("cores.fes-pc386.firmware.fes_at.font").font(16)
     return {
         chr(code): int.from_bytes(bitmap[code * 16:(code + 1) * 16], "big")
-        for code in map(ord, " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+        for code in map(ord, " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:\\>_")
     }
 
 
-def vga_line_visible(frame, prefix, nonce):
+def vga_line_visible(frame, prefix, nonce, *, terminators=(" ",)):
     """Read an 80x25 DOS output line in CBL's centered 4:3 picture."""
     picture_width = frame.height * 4 / 3
     if frame.width < picture_width or frame.height < 400:
@@ -42,14 +42,14 @@ def vga_line_visible(frame, prefix, nonce):
     cell_height = frame.height / 25
     glyphs = vga_glyphs()
 
-    def sample(column, xs, ys):
+    def sample(column, xs, ys, threshold):
         word = 0
         x = tuple(int(left + column * cell_width + point) for point in xs)
         for row_offset in ys:
             for col in x:
                 # DOS uses neutral text on black. Sample at the center
                 # of each VGA dot to avoid edges blended by HDMI scaling.
-                word = (word << 1) | (frame.rgb[(row_offset + col) * 3 + 1] >= 100)
+                word = (word << 1) | (frame.rgb[(row_offset + col) * 3 + 1] >= threshold)
         return word
 
     def read_cell(word):
@@ -58,8 +58,8 @@ def vga_line_visible(frame, prefix, nonce):
         # Reject ambiguous cells and poor matches, including a partial nonce.
         return char if distance <= 3 and distances[1][0] - distance >= 2 else None
 
-    # The TYPE output begins in column zero. Its row can change when DOS
-    # scrolls. Calibrate pixel alignment against the fixed label alone.
+    # TYPE output and the DOS prompt begin in column zero. Search each row
+    # because the text position changes as DOS scrolls.
     for row in range(25):
         for dy in (0, 1, -1, 2, -2):
             y = tuple(int((row + (dot + 0.5) / 16) * cell_height + dy) for dot in range(16))
@@ -70,13 +70,22 @@ def vga_line_visible(frame, prefix, nonce):
                 xs = tuple((dot + 0.5) * cell_width / 8 + dx for dot in range(8))
                 if left + xs[0] < 0:
                     continue
-                if any(read_cell(sample(col, xs, ys)) != char for col, char in enumerate(prefix)):
-                    continue
-                if all(read_cell(sample(col, xs, ys)) == char
-                       for col, char in enumerate(nonce + " ", start=len(prefix))):
-                    return True
+                # Some captured strokes fall below the normal threshold.
+                # Test the label and the entire token at the same threshold.
+                for threshold in (100, 80):
+                    if any(read_cell(sample(col, xs, ys, threshold)) != char for col, char in enumerate(prefix)):
+                        continue
+                    if any(read_cell(sample(col, xs, ys, threshold)) != char
+                           for col, char in enumerate(nonce, start=len(prefix))):
+                        continue
+                    if read_cell(sample(len(prefix) + len(nonce), xs, ys, threshold)) in terminators:
+                        return True
     return False
 
+
+def dos_prompt_visible(frame):
+    """Require the C: prompt followed by a blank cell or its blinking cursor."""
+    return vga_line_visible(frame, "C:\\>", "", terminators=(" ", "_"))
 
 def text(picture, *, desktop=False):
     frame = acceptance.wfw.picture(picture) if desktop else picture
@@ -120,7 +129,7 @@ class CBLRun(acceptance.Run):
             remote.tap("esc")
         frame, _ = self.wait_for(
             "msdos-prompt",
-            lambda frame: acceptance.wfw.text_screen(frame, profile=self.capture_profile)["found"], 50)
+            dos_prompt_visible, 50)
         if frame is None:
             raise acceptance.AcceptanceError("MS-DOS prompt was not visible")
         time.sleep(5)
@@ -159,7 +168,7 @@ class CBLRun(acceptance.Run):
         self.load(self.game, self.image, self.record)
         frame, _ = self.wait_for(
             "relaunch-prompt",
-            lambda frame: acceptance.wfw.text_screen(frame, profile=self.capture_profile)["found"], 60)
+            dos_prompt_visible, 60)
         if frame is None:
             raise acceptance.AcceptanceError("MS-DOS did not return after Stop and relaunch")
         for label in ("dos", "note"):
