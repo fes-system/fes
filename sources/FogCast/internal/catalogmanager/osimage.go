@@ -114,9 +114,15 @@ func PlanOSImage(state appliance.ImageState, platform string, candidates []osIma
 	case image == status.ImageSHA256:
 		offer.State = OSImageCurrent
 		return offer
-	case tried[image] && status.Pending != image:
+	case tried[image] && status.Pending != image && !stored[image]:
 		offer.State = OSImageFailed
-		offer.Reason = "the kit tried this image and went back to the one it had; apply it from Settings to retry"
+		offer.Reason = "the kit tried this image and went back to the one it had; download it from Settings to retry"
+		return offer
+	case tried[image] && status.Pending != image:
+		// Staged again after a fallback: Settings may restart into it, the
+		// idle rule does not.
+		offer.State = OSImageStaged
+		offer.Reason = "the kit went back from this image once; restart into it from Settings to retry"
 		return offer
 	}
 	if selected != nil {
