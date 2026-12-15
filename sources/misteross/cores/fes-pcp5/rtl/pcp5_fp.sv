@@ -49,12 +49,16 @@ package pcp5_fp_format_pkg;
             8'hdf: begin
                 if (rm_byte[5:3] inside {3'd0,3'd2,3'd3}) return INT16;
                 if (rm_byte[5:3] inside {3'd5,3'd7}) return INT64;
-                // FBLD's packed decimal is ten bytes, as an extended real is.
-                if (rm_byte[5:3] == 3'd4) return REAL80;
             end
             default: ;
         endcase
         return REAL32;
+    endfunction
+    // The sequencer's instructions have one format more: FBLD's packed
+    // decimal, ten bytes as an extended real is. It is decoded here, for
+    // the one path that runs it, and not in each of the predecoders.
+    function automatic format_t sequenced_format(input logic [7:0] op, rm_byte);
+        return op == 8'hdf && rm_byte[7:6] != 3 && rm_byte[5:3] == 3'd4 ? REAL80 : decode_format(op,rm_byte);
     endfunction
 
     // What an instruction that may wait in the issue queue needs of the
@@ -338,7 +342,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     assign push_reg = names[top - 3'd1];
     assign destination = to_i ? srci : src0;
 
-    assign format = PREDECODED_FORMAT ? predecoded_format : decode_format(format_opcode,format_modrm);
+    assign format = PREDECODED_FORMAT ? predecoded_format : sequenced_format(format_opcode,format_modrm);
     assign stack_top = top;
     for (genvar position=0; position<8; position++) begin : stack_position
         assign stack_valid[position] = valid[names[position]];

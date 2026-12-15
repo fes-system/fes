@@ -163,7 +163,7 @@ module pcp5_exec #(
     // prefix. Decode the live format without waiting for the byte-count check.
     wire [7:0] format_opcode = scalar_x87_active || wide_operand_active ? opcode : insn_bytes[7:0];
     wire [7:0] format_modrm = scalar_x87_active || wide_operand_active ? modrm : insn_bytes[15:8];
-    wire pcp5_fp_format_pkg::format_t scalar_format = pcp5_fp_format_pkg::decode_format(scalar_x87.opcode,scalar_x87.modrm);
+    wire pcp5_fp_format_pkg::format_t scalar_format = pcp5_fp_format_pkg::sequenced_format(scalar_x87.opcode,scalar_x87.modrm);
     wire scalar_qword_store = scalar_x87.opcode==8'hdf && scalar_x87.modrm[7:6]!=3 && scalar_x87.modrm[5:3]==7;
     assign fp_selected_format = wide_operand_active ? fp_latched_format :
                                 scalar_x87_active ? scalar_format : fp_geometry.memory_format;
