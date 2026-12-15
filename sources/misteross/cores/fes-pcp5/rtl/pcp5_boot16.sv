@@ -688,6 +688,12 @@ module pcp5_boot16 (
     wire lods=op==8'hac || op==8'had;
     wire prefixed_d9 = prefix_count == 1 && prefix && op == 8'hd9;
     wire prefixed_cw = prefixed_d9 && mr[7:6] != 3 && (mr[5:3] inside {3'd5,3'd7});
+    // In the bounded window the pipes take the x87 instructions. One they
+    // hand back is the sequencer's: offered again they would hand it back
+    // for ever. returned holds from that reclaim until an instruction
+    // retires.
+    logic returned;
+    wire bounded_pipes = bounded_x87 && !(returned && !retired);
     typedef enum logic [2:0] {STR_MOVS, STR_SCAS, STR_INS, STR_OUTS, STR_STOS, STR_CMPS, STR_LODS} string_kind_t;
     // A string indexes and counts at the address size, whatever the mode.
     wire string_address32=code32 ^ (address_prefix || post_address);
@@ -2128,7 +2134,7 @@ module pcp5_boot16 (
                      stack_bus_offset==32'hffff)
                 range_error=1;
         end
-        if (phase==RUN && bounded_x87 && prefixed_cw) length=3;
+        if (phase==RUN && bounded_pipes && prefixed_cw) length=3;
         if (phase==RUN && undefined_opcode) length=5'(prefix_count)+5'(undefined_bytes);
         valid=!reset && !stopped && !handoff && operands_ready &&
 `ifdef PCP5_HIGH_CLOCK
@@ -2223,6 +2229,7 @@ module pcp5_boot16 (
 
     always_ff @(posedge clk) begin
         retired<=0; tlb_flush<=0;
+        if (reset || retired) returned<=0;
         if (reset) begin
             interrupt_during_rep<=0; hardware_interrupt<=0; processor_exception<=0; page_exception<=0; exception_code<=0; sti_shadow<=0; ss_shadow<=0; last_vector<=0;
             phase<=RESET_DX; ip<=32'hfff0; cs<=16'hf000; cs_base<=32'hffff0000;
@@ -2261,6 +2268,7 @@ module pcp5_boot16 (
                 end else if (reclaim_exception) enter_exception(reclaim_ip,reclaim_vector,fault_linear,fault_code);
                 else if (reclaim_fp_unavailable) enter_exception(reclaim_ip,8'd7,32'd0,4'd0);
                 else if (reclaim_fp_error) enter_exception(reclaim_ip,8'd16,32'd0,4'd0);
+                else returned<=1;
 `ifdef PCP5_HIGH_CLOCK
             end
 `endif
@@ -2327,7 +2335,7 @@ module pcp5_boot16 (
             else phase<=IO_MAP_PORT;
         end else if (phase==IO_MAP_BITS && io_map_outside) begin
             enter_exception(ip,8'd13,32'd0,4'd0);
-        end else if (valid && phase==RUN && bounded_x87 &&
+        end else if (valid && phase==RUN && bounded_pipes &&
                      ((prefix_count==0 && (op[7:3]==5'b11011 || op==8'h9b)) || prefixed_cw)) begin
             handoff<=1; reclaimed<=0;
         end else if (valid && phase==RUN && far_jump && !pm && wanted_target[31:16]!=0 && !range_error) begin

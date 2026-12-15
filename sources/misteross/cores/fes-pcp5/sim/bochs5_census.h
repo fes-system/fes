@@ -42,6 +42,10 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         // 2.0 above 1.0, none, and eight powers of two.
         enum Stack { Two, Empty, Full };
         bool x87=false; Stack stack=Two;
+        // The data and stack segments end at 1 MiB, as the window a DOS
+        // extender gives its client does. There the pipes run only the
+        // x87 instructions, and the sequencer the rest.
+        bool bounded=false;
         // FPTAN, FSINCOS, FSIN and FCOS. The oracle computes them with a
         // polynomial of its own, and its results are not the Pentium's: of
         // 2.0 its sine lies one unit in the last place below the correctly
@@ -569,6 +573,17 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         }
     }
 
+    // Flat 32-bit code runs each of them again in a bounded window.
+    if (mode==CensusMode::Flat32) {
+        const size_t count=forms.size();
+        for (size_t i=0;i<count;++i) {
+            if (!forms[i].x87) continue;
+            Form f=forms[i];
+            f.bounded=true; f.name+=" in a bounded window";
+            forms.push_back(f);
+        }
+    }
+
     // At ring 3 the instructions that IOPL governs run twice: with IOPL 3,
     // as every other form does, and with IOPL 0.
     if (ring3) {
@@ -657,6 +672,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                    user ? Bytes{0xb8,0x0f,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb0,0x17,0x8e,0xe0} :
                    code16 ? Bytes{0xb8,0x28,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb0,0x30,0x8e,0xe0} :
                             Bytes{0xb8,0x10,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb0,0x18,0x8e,0xe0};
+        // 48 is flat data that ends at 1 MiB.
+        if (f.bounded) code.insert(code.end(),{0x66,0xb8,0x48,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0});
         // Every register is loaded whole, whatever the code's operand size.
         auto load=[&](unsigned reg,uint32_t value) {
             if (code16) code.push_back(0x66);
@@ -713,7 +730,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             // The LDT: 07 is 16-bit code, 0F data and 17 data at 2000h, all ring 3.
             put(0x580,{0xff,0xff,0,0,0,0xfa,0,0, 0xff,0xff,0,0,0,0xf2,0,0, 0xff,0xff,0,0x20,0,0xf2,0,0});
         }
-        put(tables,{0x47,0,0,5,0,0,0,0,0xff,0,0,0x10,0,0});
+        put(tables,{uint8_t(f.bounded ? 0x4f : 0x47),0,0,5,0,0,0,0,0xff,0,0,0x10,0,0});
+        if (f.bounded) put(0x548,{0xff,0xff,0,0,0,0x92,0x4f,0});
         // 38 is the LDT and 40 the TSS.
         put(0x538,{0x17,0,0x80,5,0,0x82,0,0, 0x67,0,0,0x2c,0,0x89,0,0});
         if (f.paged) {
@@ -910,9 +928,10 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
     };
 
     // The epilogue itself agrees on each stack, and tells them apart.
-    for (Form::Stack stack:{Form::Two,Form::Empty,Form::Full}) {
+    for (bool bounded:{false,true}) for (Form::Stack stack:{Form::Two,Form::Empty,Form::Full}) {
+        if (bounded && mode!=CensusMode::Flat32) continue;
         Form nop;
-        nop.bytes={0x90}; nop.name="90"; nop.x87=true; nop.stack=stack;
+        nop.bytes={0x90}; nop.name="90"; nop.x87=true; nop.stack=stack; nop.bounded=bounded;
         const auto a=on_oracle(nop), b=on_rtl(nop);
         if (a.kind!=CensusOutcome::End || b.kind!=CensusOutcome::End || memory_differs>=0)
             std::fprintf(stderr,"x87 epilogue on stack %u: Pentium %s, RTL %s at %x, memory differs at %lx\n",
