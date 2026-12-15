@@ -291,12 +291,17 @@ module fes_de25_raw_capture #(
                         avm_writedata <= {64'd0, RAST_MAGIC, beacon_latched};
                         state <= ST_WRITE_ONE;
                     end else if (line_q_valid[q_rd]) begin
-                        active_y <= line_q_y[q_rd];
-                        active_buf <= line_q_buf[q_rd];
-                        cur_addr <= active_base + ({{18{1'b0}}, line_q_y[q_rd]} * {12'd0, STRIDE_WORDS});
-                        cur_beat <= 6'd0;
-                        line_rem <= BEATS_PER_LINE[5:0];
-                        state <= ST_LINE_PREP;
+                        if (!frame_valid || !slot_dirty) begin
+                            line_q_valid[q_rd] <= 1'b0;
+                            q_rd <= ~q_rd;
+                        end else begin
+                            active_y <= line_q_y[q_rd];
+                            active_buf <= line_q_buf[q_rd];
+                            cur_addr <= active_base + ({{18{1'b0}}, line_q_y[q_rd]} * {12'd0, STRIDE_WORDS});
+                            cur_beat <= 6'd0;
+                            line_rem <= BEATS_PER_LINE[5:0];
+                            state <= ST_LINE_PREP;
+                        end
                     end
                 end
 

@@ -343,7 +343,50 @@ int main(int argc, char** argv) {
     equal(tb.read32(1, kTrailerOffset + 44), kFvi1Magic, "recovery frame format magic");
     equal(tb.read8(1, 123u * kStrideBytes + 201u), (13u + 123u + 201u) & 0xFu, "recovery frame pixel");
 
-    std::cout << "raw-capture PASS: " << tb.total_bursts << " bursts across 3 committed frames in "
+    // 7. Unstarted SOF cancellation while beacon DDR write is stalled must discard
+    // queued lines without corrupting a previously committed slot after ring wrap.
+    tb.send_frame(17u); // slot 2, seq=3
+    tb.send_frame(21u); // slot 0, seq=4 (next active slot wraps to slot 1 holding seq=2)
+    require(tb.dut.window_idle == 1, "window should become idle after wrap frames");
+    equal(tb.read32(0, kTrailerOffset + 0), 4u, "wrapped slot 0 seq");
+
+    // Fill the 2-entry registered fes_hps_ddr_guard (present=1, skid=1) on slot-0 RAST
+    // beacon writes, then stall a 3rd beacon directly in ST_WRITE_ONE so ST_SOF_WRITE
+    // cannot begin until after line 2 cancels sof_pending.
+    for (int b = 0; b < 3; ++b) {
+        tb.dut.beacon_valid = 1;
+        tb.dut.beacon_word = 0x5678u + b;
+        tb.step(true);
+        tb.dut.beacon_valid = 0;
+        tb.step(true);
+        tb.step(true);
+    }
+    require(tb.dut.win_write && tb.dut.win_address == kGrantBase + kCaptureOffset + kTrailerOffset + 32u,
+            "expected stalled beacon write before unstarted SOF hazard");
+    drive_line_beats(0u, 99u, true);
+    drive_line_beats(1u, 99u, true);
+    drive_line_beats(2u, 99u, true);
+    // Release waitrequest so stalled beacons + ST_IDLE drain without touching slot 1.
+    for (int i = 0; i < 40; ++i) tb.step(false);
+    for (unsigned y = 3u; y < 240u; ++y) tb.drive_line(y, 99u);
+    tb.dut.frame_done = 1;
+    tb.step(false);
+    tb.dut.frame_done = 0;
+    for (int i = 0; i < 60; ++i) tb.step(false);
+    require(tb.dut.window_idle == 1, "window should return idle after unstarted-SOF abort");
+    equal(tb.read32(1, kTrailerOffset + 0), 2u, "slot 1 seq must stay intact after unstarted-SOF abort");
+    equal(tb.read32(1, kTrailerOffset + 44), kFvi1Magic, "slot 1 format magic must stay intact");
+    equal(tb.read8(1, 0u * kStrideBytes + 5u), (13u + 0u + 5u) & 0xFu, "slot 1 line 0 must not be overwritten");
+    equal(tb.read8(1, 1u * kStrideBytes + 7u), (13u + 1u + 7u) & 0xFu, "slot 1 line 1 must not be overwritten");
+
+    // Next frame commits cleanly to slot 1 with seq=6 (aborted frame retired seq=5).
+    tb.send_frame(29u);
+    require(tb.dut.window_idle == 1, "window should become idle after post-abort frame");
+    equal(tb.read32(1, kTrailerOffset + 0), 6u, "post-abort recovery frame seq");
+    equal(tb.read32(1, kTrailerOffset + 44), kFvi1Magic, "post-abort recovery frame format magic");
+    equal(tb.read8(1, 1u * kStrideBytes + 7u), (29u + 1u + 7u) & 0xFu, "post-abort recovery frame pixel");
+
+    std::cout << "raw-capture PASS: " << tb.total_bursts << " bursts across 6 committed frames in "
               << tb.cycles << " cycles\n";
     return 0;
 }
