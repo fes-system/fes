@@ -205,8 +205,9 @@ class Pc386SmokeTests(unittest.TestCase):
         self.assertTrue(smoke.freedos_visible("FreeCon version O.86\n  C1\\>\n"))
         self.assertTrue(smoke.freedos_visible("FreeCon version 8.86\nC:/_\n"))
         self.assertTrue(smoke.freedos_visible(
-            "HimemX 3.38 (XMS 3.00, Fast A20 method used)\n"))
-        self.assertTrue(smoke.freedos_visible("H1memX\nInterface : XMS 3.00 80386 4G\n"))
+            "HimemX 3.38 (XMS 3.00, Fast A20 method used)\nCi\\>\n"))
+        self.assertTrue(smoke.freedos_visible(
+            "H1memX\nInterface : XMS 3.00 80386 4G\nCid\n"))
 
     def test_freedos_boot_ocr_rejects_partial_and_garbage(self):
         rejected = (
@@ -224,6 +225,8 @@ class Pc386SmokeTests(unittest.TestCase):
             "HimemX 3.38",
             "Interface : XMS 3.00 80386 4G",
             "HimemX 3.38\nFast A20 method used",
+            "HimemX 3.38 (XMS 3.00, Fast A20 method used)",
+            "H1memX\nInterface : XMS 3.00 80386 4G",
             "Select from Menu\n1 - Games: DOS in conventional memory (default; Ultima VII needs this)",
             "Booting from 0000:7c00\nC: HD1 Master 127 MB",
             "free command\nC:\\>",

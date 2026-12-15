@@ -161,7 +161,9 @@ FREEDOS_OCR_FILTER = "scale=iw*2:ih*2:flags=neighbor,format=gray,negate,eq=contr
 # and prompt lines "Ci\}-", "Cid", "Ci\d4i-". CBL got "FreeCom version 0.86" and "Ci\>".
 # Colon is read as ':', 'i' or '1'. The backslash is '\', '/', 'n', '}' or ']'.
 # '>' is '>', '_', '-' or a trailing 'd'. "Cid" is "\>" collapsed into one glyph.
-# Two markers are required. XMS_Swap on the FreeCom banner is not the XMS line.
+# The prompt is required: HimemX prints before FreeCOM accepts commands.
+# FreeCom, or HimemX plus an XMS line, is the other marker.
+# XMS_Swap on the FreeCom banner is not the XMS line.
 _FREECOM = re.compile(r"\bfree\s*co[mn]\b", re.IGNORECASE)
 _HIMEMX = re.compile(r"\bh[i1l]memx\b", re.IGNORECASE)
 _XMS = re.compile(r"\bxms\b", re.IGNORECASE)
@@ -174,8 +176,15 @@ _PROMPT = re.compile(
 
 
 def freedos_visible(text):
-    """True when OCR shows FreeCom plus a C:\\> prompt, or HimemX plus an XMS line."""
-    if _FREECOM.search(text) and _PROMPT.search(text):
+    """True when OCR shows a C:\\> prompt and another FreeDOS marker.
+
+    HimemX's banner is on screen before FreeCOM accepts keys, so that banner
+    alone is not a finished boot. The other marker is FreeCom, or HimemX plus
+    an XMS line.
+    """
+    if not _PROMPT.search(text):
+        return False
+    if _FREECOM.search(text):
         return True
     return _HIMEMX.search(text) is not None and _XMS.search(text) is not None
 
