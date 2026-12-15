@@ -21,13 +21,14 @@
 // frequency, so a bit lasts half the printed divisor in ticks.
 //
 // Not here: slave mode, address recognition, arbitration. AL, AAS and AD0
-// read zero and IAR is storage. SCL is waited for when a slave holds it low.
+// read zero, as does ICR's SEL (a slave-mode flag), and IAR is storage. SCL is waited for when a slave holds it low.
 //
 // Neither document settles these; the choices are marked CHOICE below.
 //   - After an address byte whose low bit is one, TRX clears itself.
 //   - Writing ISR with MST zero while holding the bus releases nothing: it
 //     is how a repeated START is prepared (AN168 figure 7).
-//   - Writes to the low four bits of ISR do nothing.
+//   - Writes to the low four bits of ISR do nothing; nor does a zero
+//     written to PIN, or a STOP asked for when the bus is not held.
 //   - Reset: PIN one, everything else zero.
 module fes_68070_i2c (
     input  logic        clk,
@@ -50,8 +51,8 @@ module fes_68070_i2c (
     logic [4:0] clock_select;
 
     // Half the divisor of data sheet table 54: ticks to one SCL period.
-    // The 1993 table prints 996 for code 10000. Its own 10.175 kHz column,
-    // the 1985 data sheet's 966 and AN168's 483 all make that a misprint of 966.
+    // The 1993 table prints 996 for code 10000. The 1985 data sheet prints
+    // 966, AN168 prints 483, and 966 keeps the steps of 192 from 774 to 1542.
     function automatic logic [12:0] period(input logic [4:0] select);
         case (select)
             5'h01: return 13'd39;    5'h02: return 13'd45;    5'h03: return 13'd51;
@@ -109,13 +110,14 @@ module fes_68070_i2c (
             end
             3'd1: own_address <= wdata;
             3'd2: if (eso) begin
+                if (wdata[4]) pin <= 1'b1; // AN168: a one clears the pending interrupt
                 if (wdata[7] && wdata[6] && wdata[5]) begin
                     mst <= 1'b1;
                     trx <= 1'b1;
-                    pin <= 1'b1;
                     want_start <= 1'b1;
-                end else if (wdata[7] && !wdata[5] && step != S_IDLE) want_stop <= 1'b1;
-                else begin                 // CHOICE: nothing is released
+                end else if (wdata[7] && !wdata[5]) begin
+                    if (step != S_IDLE) want_stop <= 1'b1;   // CHOICE: nothing when the bus is not held
+                end else begin             // CHOICE: nothing is released
                     mst <= wdata[7];
                     trx <= wdata[6];
                 end

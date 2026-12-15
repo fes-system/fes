@@ -396,12 +396,13 @@ void reset_instruction() {
 
 // The transfers of application note AN168 figures 3, 5 and 7, in the
 // 68070's registers: ESO and ACK are in ICR, START is MST, TRX and BB
-// written as ones, STOP is MST with BB zero.
+// written as ones, STOP is MST with BB zero, and PIN is written as one
+// each time: $F8, $D8 and $18 there are $F0, $D0 and $10 here.
 void i2c_write() {
     Part part;
-    part.load(ENTRY, byte_to(0x01, ICCR) + byte_to(0x0c, ICR) + copy_byte(ISR, 0x2090) + byte_to(0xa0, IDR) +
-              byte_to(0xe0, ISR) + wait_clear(4, ISR) + copy_byte(ISR, 0x2091) + byte_to(0x2a, IDR) +
-              copy_byte(ISR, 0x2092) + wait_clear(4, ISR) + byte_to(0xc0, ISR) + wait_clear(5, ISR) +
+    part.load(ENTRY, byte_to(0x01, ICCR) + byte_to(0xff, ICR) + copy_byte(ICR, 0x2094) + copy_byte(ISR, 0x2090) + byte_to(0xa0, IDR) +
+              byte_to(0xf0, ISR) + wait_clear(4, ISR) + copy_byte(ISR, 0x2091) + byte_to(0x2a, IDR) +
+              copy_byte(ISR, 0x2092) + wait_clear(4, ISR) + byte_to(0xd0, ISR) + wait_clear(5, ISR) +
               copy_byte(ISR, 0x2093) + STOP);
     part.reset();
     equal("i2c write: reached STOP", part.run_to_stop(), 1);
@@ -412,7 +413,8 @@ void i2c_write() {
     equal("i2c: ISR idle is PIN alone", part.memory[0x2090], 0x10);
     equal("i2c write: ISR after the address is MST, TRX, BB, acknowledged", part.memory[0x2091], 0xe0);
     equal("i2c write: a write to IDR sets PIN", part.memory[0x2092], 0xf0);
-    equal("i2c write: ISR after the STOP", part.memory[0x2093] & 0xe0, 0x00);
+    equal("i2c write: ISR after the STOP is PIN alone", part.memory[0x2093], 0x10);
+    equal("i2c: ICR holds ESO and ACK only", part.memory[0x2094], 0x0c);
     bool same = !part.slave.periods.empty();
     for (unsigned ticks : part.slave.periods) same = same && ticks == 39;
     equal("i2c: ICCR 1 is divisor 78, an SCL period of 39 ticks", same, 1);
@@ -421,14 +423,14 @@ void i2c_write() {
 void i2c_read() {
     Part part;
     part.slave.reads = {0x11, 0x22, 0x33};
-    part.load(ENTRY, byte_to(0x01, ICCR) + byte_to(0x0c, ICR) + byte_to(0xa0, IDR) + byte_to(0xe0, ISR) +
+    part.load(ENTRY, byte_to(0x01, ICCR) + byte_to(0x0c, ICR) + byte_to(0xa0, IDR) + byte_to(0xf0, ISR) +
               wait_clear(4, ISR) + byte_to(0x07, IDR) + wait_clear(4, ISR) +                // the sub-address
-              byte_to(0x00, ISR) + byte_to(0xa1, IDR) + byte_to(0xe0, ISR) + wait_clear(4, ISR) +   // repeated START
+              byte_to(0x10, ISR) + byte_to(0xa1, IDR) + byte_to(0xf0, ISR) + wait_clear(4, ISR) +   // repeated START
               copy_byte(ISR, 0x20a4) +
               copy_byte(IDR, 0x20a0) + wait_clear(4, ISR) +                                 // starts the first byte
               byte_to(0x08, ICR) +                                                          // no acknowledge for the last
               copy_byte(IDR, 0x20a1) + wait_clear(4, ISR) +                                 // first byte; starts the second
-              byte_to(0xc0, ISR) + wait_clear(5, ISR) + copy_byte(IDR, 0x20a2) + STOP);
+              byte_to(0xd0, ISR) + wait_clear(5, ISR) + copy_byte(IDR, 0x20a2) + STOP);
     part.reset();
     equal("i2c read: reached STOP", part.run_to_stop(), 1);
     equal("i2c read: a START and a repeated START", part.slave.starts, 2);
@@ -450,7 +452,7 @@ void i2c_absent_and_interrupt() {
     Part part;
     part.vector(61, 0x1200);               // level 5 on-chip autovector
     part.load(ENTRY, byte_to(0x01, ICCR) + byte_to(0x0c, ICR) + byte_to(0x50, PICR1) + byte_to(0xc0, IDR) +
-              mask(0x2000) + byte_to(0xe0, ISR) + SPIN);
+              mask(0x2000) + byte_to(0xf0, ISR) + SPIN);
     part.load(0x1200, count(0x20b4) + copy_byte(ISR, 0x20b0) + copy_byte(IDR, 0x20b2) + copy_byte(ISR, 0x20b1) + RTE);
     part.reset();
     for (int n = 0; n < 4000; ++n) part.clock();

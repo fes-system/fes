@@ -101,10 +101,16 @@ sheet table 52 describes that bit; AN168 does it with the bit counter the
 Neither document settles these, each a marked `CHOICE` in the RTL: TRX clears
 itself after an address byte whose low bit is one; writing ISR with MST zero
 while holding the bus releases nothing, which is how AN168's figure 7
-prepares a repeated START; writes to ISR's low four bits do nothing.
+prepares a repeated START; writes to ISR's low four bits do nothing, nor
+does a zero written to PIN, or a STOP asked for when the bus is not held. A
+one written to PIN sets it, which AN168 states. ICR's SEL is a slave-mode
+flag and reads zero.
 
-Table 54 of the 1993 data sheet prints divisor 996 for code 10000. Its own
-frequency column, the 1985 data sheet and AN168 make that a misprint of 966.
+Table 54 of the 1993 data sheet prints divisor 996 for code 10000. 966 is
+used: the 1985 data sheet prints 966, AN168 prints 483, and 966 keeps the
+steps of 192 that run from 774 to 1542. The 1993 table's two frequency
+columns disagree with each other on this row (10.175 kHz fits 966, 15.060
+fits 996).
 
 ## Interface
 
@@ -235,6 +241,10 @@ The RTL is written from the manufacturers' documents:
   (<http://web.archive.org/web/20260613123311/https://www.b-kainka.de/Daten/Mikros/I2C.pdf>,
   SHA-256 `f65eccd899703a614b7af4bbaad94ade0dc8598e7774913a6466801b3a349147`):
   how a transfer is started, moved and stopped. It is about another part.
+
+Not read: the *SCC68070 User Manual* (1991), whose contents list sections
+on I²C start and stop conditions and which would settle the choices above;
+no copy was found. A PCA84C data sheet was found but its PDF is encrypted.
 
 A search result summarised a Mitsubishi data sheet as starting a transfer
 the same way. It was not read and nothing rests on it.
