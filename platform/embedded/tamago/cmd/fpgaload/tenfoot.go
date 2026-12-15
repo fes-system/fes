@@ -87,6 +87,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	var initialBootCfg bootconfig.Config
 	var initialBootSrc string
 	var initialBootErr error
+	var initialTrialCfg bootconfig.TrialConfig
+	var initialTrialPresent bool
+	var initialTrialErr error
+	var initialBackupAvail bool
 	if err == nil && programWritableVol != nil {
 		if cleared, clearErr := bootconfig.ClearNextIfTarget(ctx, programWritableVol, bootconfig.OSTamago); clearErr != nil {
 			fmt.Printf("FES_NATIVE_BOOT_CFG_WARN err=%v\n", clearErr)
@@ -98,6 +102,8 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			}
 		}
 		initialBootCfg, initialBootSrc, initialBootErr = bootconfig.Load(programWritableVol)
+		initialTrialCfg, initialTrialPresent, initialTrialErr = bootconfig.LoadTrial(programWritableVol)
+		initialBackupAvail = programWritableVol.HasValidDualBootBackup()
 	}
 	if err == nil && startup.Agent != nil && programWritableStorageSelected && de25nano.NetworkEnabled() {
 		id, seedErr := store.RotateBootID(ctx)
@@ -288,8 +294,20 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		programStorageCtrl.setRuntime(programService, lease)
 		targetOpts.StorageExpander = programStorageCtrl
 	}
+	var bootSwitch *programBootSwitcher
 	if programWritableVol != nil {
-		bootSwitch := newProgramBootSwitcher(programWritableVol, lease, programService, initialBootCfg, initialBootSrc, initialBootErr)
+		bootSwitch = newProgramBootSwitcher(
+			programWritableVol,
+			lease,
+			programService,
+			initialBootCfg,
+			initialBootSrc,
+			initialBootErr,
+			initialBackupAvail,
+			initialTrialCfg,
+			initialTrialPresent,
+			initialTrialErr,
+		)
 		targetOpts.BootSwitch = bootSwitch
 		targetOpts.OnBootSwitchReboot = func() {
 			go func() {
@@ -464,11 +482,14 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		platform = menu
 		display = "fpga-menu"
 	}
-	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, &sharedInputDiagnostics, programVolume, programWritableFS, programWritableVol, lease)
+	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, &sharedInputDiagnostics, programVolume, programWritableFS, programWritableVol, bootSwitch, targetOpts.OnBootSwitchReboot, lease)
 	if err != nil {
 		panic(err)
 	}
 	defer stopAgent()
+	if bootSwitch != nil {
+		bootSwitch.FinalizeStartupTrial(context.Background())
+	}
 	fmt.Printf("FES_NATIVE_TENFOOT_BEGIN display=%s input=%s preferences=%s\n", display, inputMode, startup.PreferencesMode)
 	nativeProgramPlatform = platform
 	if err := tenfoot.RunPlatform(context.Background(), app, renderDevice, nativeProgramPlatform); err != nil {
