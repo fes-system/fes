@@ -135,16 +135,40 @@ func TestProgramBackendRoomsAndSettingsEndpoints(t *testing.T) {
 		t.Fatalf("CoreEntryKind = %q, want machine", machines[0].CoreEntryKind)
 	}
 
-	titles, _, err := c.ListGames(ctx, hostclient.GameListQuery{
+	titles, nextCursor, err := c.ListGames(ctx, hostclient.GameListQuery{
 		Platform:      "fpga",
 		CoreIDs:       []string{"fes.zx81"},
 		CoreEntryKind: "title",
 	})
-	if err != nil {
-		t.Fatalf("ListGames(title): %v", err)
+	if err != nil || nextCursor != "" {
+		t.Fatalf("ListGames(title): err=%v nextCursor=%q", err, nextCursor)
 	}
 	if len(titles) != 2 {
 		t.Fatalf("zx81 titles = %+v, want 2", titles)
+	}
+
+	// Cursor pagination when limit truncates results, plus invalid cursor rejection.
+	page1, cursor1, err := c.ListGames(ctx, hostclient.GameListQuery{
+		Platform:      "fpga",
+		CoreIDs:       []string{"fes.zx81"},
+		CoreEntryKind: "title",
+		Limit:         1,
+	})
+	if err != nil || len(page1) != 1 || cursor1 == "" {
+		t.Fatalf("ListGames page1 = %+v cursor=%q err=%v", page1, cursor1, err)
+	}
+	page2, cursor2, err := c.ListGames(ctx, hostclient.GameListQuery{
+		Platform:      "fpga",
+		CoreIDs:       []string{"fes.zx81"},
+		CoreEntryKind: "title",
+		Cursor:        cursor1,
+		Limit:         1,
+	})
+	if err != nil || len(page2) != 1 || cursor2 != "" || page2[0].ID == page1[0].ID {
+		t.Fatalf("ListGames page2 = %+v cursor=%q err=%v (page1=%+v)", page2, cursor2, err, page1)
+	}
+	if _, _, err := c.ListGames(ctx, hostclient.GameListQuery{Cursor: "not-a-cursor"}); err == nil {
+		t.Fatal("expected error for invalid cursor")
 	}
 
 	// 2. Windowed grouped=game query deduplicates by game_key, excludes machines, builds letter offsets.

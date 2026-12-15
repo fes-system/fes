@@ -321,13 +321,31 @@ func (b *ProgramBackend) handleGamesList(r *http.Request) (*http.Response, error
 		}
 		limit = parsed
 	}
+	cursorOffset := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("cursor")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
+			return programError(r, http.StatusBadRequest, "BAD_REQUEST", "cursor is invalid")
+		}
+		cursorOffset = parsed
+	}
 	b.viewMu.RLock()
 	games := b.filterGamesLocked(f)
 	b.viewMu.RUnlock()
+	if cursorOffset >= len(games) {
+		games = []hostclient.Game{}
+	} else if cursorOffset > 0 {
+		games = games[cursorOffset:]
+	}
+	nextCursor := ""
 	if limit > 0 && len(games) > limit {
+		nextCursor = strconv.Itoa(cursorOffset + limit)
 		games = games[:limit]
 	}
 	resp := map[string]any{"games": games}
+	if nextCursor != "" {
+		resp["next_cursor"] = nextCursor
+	}
 	if f.coreEntryKind != "" {
 		resp["core_entry_kind"] = f.coreEntryKind
 	}
