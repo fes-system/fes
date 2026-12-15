@@ -39,17 +39,59 @@ def require(ok, message):
 
 
 def menu_screen(ocr):
-    """Recognize the launcher, including the pale Retro Welcome theme."""
+    """Recognize the launcher, including the pale Retro Welcome theme.
+
+    The first-run Welcome room counts: "Welcome to FES", or "Step N of M"
+    together with "built-in software" (for example "Step 1 of 4" and
+    "Some computers have their built-in software"). A room error does not.
+    """
     text = ' '.join(ocr.lower().split())
     if re.search(r'room failed|script exceeded|callback:|budget .?elapsed|deadline exceeded', text):
         raise ValueError('MENU shows a room error')
-    if ('welcome to fes' in text or
+    step = re.search(r'\bstep\s+\d+\s+of\s+\d+\b', text) and 'built-in software' in text
+    if ('welcome to fes' in text or step or
             ('some computers have their built-in software' in text and
              'where your games are' in text and 'continue' in text)):
         return 'welcome'
     if re.search(r'\bfes\b', text) and re.search(r'(?im)^\s*home\s*$', ocr):
         return 'home'
+    # Home navigation on the Library screen, as the restore check accepts it.
+    if re.search(r'(?im)^\s*fes[\s|]+library\s*$', ocr) and re.search(r'\bhome\b', text):
+        return 'home'
     return None
+
+
+def menu_label(ocr):
+    """Classify one MENU transcript for the restore check.
+
+    Returns ``welcome``, ``home``, ``room_failed`` or ``absent``.
+    ``room_failed`` is not a restored menu.
+    """
+    try:
+        found = menu_screen(ocr)
+    except ValueError as error:
+        if 'room error' in str(error):
+            return 'room_failed'
+        raise
+    return found or 'absent'
+
+
+def capture_menu_ocr(serial, reader, prefix):
+    """Read one MENU framebuffer and return its OCR text.
+
+    Uses the same ``read_frame`` path and tesseract invocation as
+    ``capture_menu``. ``reader`` is the static de25-framebuffer bytes.
+    ``prefix`` is a path stem; the frame, log and transcript are written
+    beside it.
+    """
+    read_frame(serial, reader, 'menu', prefix)
+    image = prefix.with_suffix('.ppm')
+    result = subprocess.run(
+        ['tesseract', str(image), 'stdout', '--psm', '11'],
+        capture_output=True, text=True, timeout=15, check=True,
+        env=dict(os.environ, OMP_THREAD_LIMIT='2'))
+    prefix.with_suffix('.txt').write_text(result.stdout)
+    return result.stdout
 
 
 def read_frame(serial, reader, source, prefix):
