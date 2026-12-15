@@ -16,8 +16,15 @@ from scripts import fes_68070_oracle
 ROOT = Path(__file__).resolve().parents[1]
 RTL = ROOT / 'cores/fes-common/rtl/m68070'
 SIM = ROOT / 'cores/fes-common/sim/m68070'
-BENCHES = {'cpu': 'cpu_tb.cpp', 'lockstep': 'lockstep_tb.cpp'}
-DEFAULT = ('cpu',)
+CPU = ('fes_68070_cpu.sv',)
+PART = ('fes_68070.sv', 'fes_68070_onchip.sv', 'fes_68070_timer.sv', 'fes_68070_uart.sv', 'fes_68070_cpu.sv')
+# case: (top module, RTL, bench)
+BENCHES = {
+    'cpu': ('fes_68070_cpu', CPU, 'cpu_tb.cpp'),
+    'part': ('fes_68070', PART, 'part_tb.cpp'),
+    'lockstep': ('fes_68070_cpu', CPU, 'lockstep_tb.cpp'),
+}
+DEFAULT = ('cpu', 'part')
 
 
 def main(argv=None):
@@ -32,6 +39,7 @@ def main(argv=None):
     for case in args.case or DEFAULT:
         output = ROOT / 'build/sim/fes-m68070' / case
         output.mkdir(parents=True, exist_ok=True)
+        top, rtl, bench = BENCHES[case]
         print('SCC68070 ' + case + ' bench:', flush=True)
         # --public-flat-rw lets the bench read the registers; it adds no
         # debug interface to the synthesizable RTL.
@@ -42,11 +50,11 @@ def main(argv=None):
             arguments = [str(args.first_seed), str(args.seeds), str(args.steps)]
         subprocess.run([
             args.verilator, '--cc', '--exe', '--build', '-j', '2', '-Wall', '--public-flat-rw',
-            '--top-module', 'fes_68070_cpu', '--Mdir', str(output),
-            str(RTL / 'fes_68070_cpu.sv'), str(SIM / BENCHES[case]), *(str(path) for path in objects),
+            '--top-module', top, '--Mdir', str(output),
+            *(str(RTL / name) for name in rtl), str(SIM / bench), *(str(path) for path in objects),
             '-CFLAGS', flags,
         ], check=True)
-        subprocess.run([str(output / 'Vfes_68070_cpu'), *arguments], check=True)
+        subprocess.run([str(output / ('V' + top)), *arguments], check=True)
     return 0
 
 

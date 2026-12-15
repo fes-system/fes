@@ -1,0 +1,325 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// fes_68070: the CPU engine with its on-chip side. Programs run on the CPU
+// and leave what they saw in memory; the expected values are the SCC68070
+// data sheet's register layouts, autovector numbers and divisors.
+//
+// The bench gives a timer tick every few clocks and a UART tick every
+// clock; the part counts ticks, never clocks.
+//
+// Prints PASS <name> or FAIL <name>: <detail> per check; exits 1 on a failure.
+#include "Vfes_68070.h"
+#include "verilated.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace {
+
+int failures = 0;
+
+void equal(const std::string &name, uint32_t got, uint32_t want) {
+    if (got == want) std::printf("PASS %s\n", name.c_str());
+    else {
+        std::printf("FAIL %s: got %08x, want %08x\n", name.c_str(), got, want);
+        ++failures;
+    }
+}
+
+constexpr uint32_t MEMORY_BYTES = 1u << 20, STACK = 0x8000, ENTRY = 0x1000;
+constexpr uint32_t LIR = 0x80001001, ICCR = 0x80002009, UMR = 0x80002011, USR = 0x80002013,
+                   UCSR = 0x80002015, UTHR = 0x80002019, URHR = 0x8000201b, TSR = 0x80002020,
+                   TCR = 0x80002021, RR = 0x80002022, T0 = 0x80002024, T1 = 0x80002026, T2 = 0x80002028, PICR1 = 0x80002045, PICR2 = 0x80002047;
+
+using Words = std::vector<uint16_t>;
+Words operator+(Words a, const Words &b) {
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+Words address(uint32_t a) { return {uint16_t(a >> 16), uint16_t(a)}; }
+Words byte_to(uint8_t value, uint32_t to) { return Words{0x13fc, value} + address(to); }      // MOVE.B #v,to
+Words word_to(uint16_t value, uint32_t to) { return Words{0x33fc, value} + address(to); }     // MOVE.W #v,to
+Words copy_byte(uint32_t from, uint32_t to) { return Words{0x13f9} + address(from) + address(to); }
+Words copy_word(uint32_t from, uint32_t to) { return Words{0x33f9} + address(from) + address(to); }
+Words count(uint32_t at) { return Words{0x5279} + address(at); }                              // ADDQ.W #1,at
+const Words STOP = {0x4e72, 0x2700}, RTE = {0x4e73}, SPIN = {0x60fe};
+// BTST #bit,at ; BEQ.S back to it: waits for the bit.
+Words wait_bit(unsigned bit, uint32_t at) { return Words{0x0839, uint16_t(bit)} + address(at) + Words{0x67f6}; }
+Words mask(uint16_t sr) { return {0x46fc, sr}; }                                              // MOVE #sr,SR
+
+struct Part {
+    Vfes_68070 top;
+    std::vector<uint8_t> memory = std::vector<uint8_t>(MEMORY_BYTES, 0);
+    uint64_t clocks = 0;
+    unsigned timer_every = 4;              // clocks to a timer tick
+    unsigned acknowledges[8] = {};         // interrupt acknowledge cycles that reached the bus, by level
+    unsigned on_chip_range = 0;            // bus cycles at $80000000-$BFFFFFFF that reached the bus
+    std::function<void(Part &)> each_clock = [](Part &) {};
+
+    Part() {
+        top.in2_n = top.in4_n = top.in5_n = top.nmi_n = top.int1_n = top.int2_n = 1;
+        top.rxd = 1;
+        top.cts_n = 0;
+        poke32(0, STACK);
+        poke32(4, ENTRY);
+    }
+    static uint32_t wrap(uint32_t a) { return a & (MEMORY_BYTES - 1); }
+    uint16_t word(uint32_t a) const { return uint16_t(memory[wrap(a)] << 8 | memory[wrap(a + 1)]); }
+    void poke16(uint32_t a, uint16_t v) {
+        memory[wrap(a)] = uint8_t(v >> 8);
+        memory[wrap(a + 1)] = uint8_t(v);
+    }
+    void poke32(uint32_t a, uint32_t v) {
+        poke16(a, uint16_t(v >> 16));
+        poke16(a + 2, uint16_t(v));
+    }
+    void load(uint32_t a, const Words &words) {
+        for (uint16_t w : words) {
+            poke16(a, w);
+            a += 2;
+        }
+    }
+    void vector(unsigned number, uint32_t handler) { poke32(number * 4, handler); }
+    void clock() {
+        top.timer_tick = clocks % timer_every == timer_every - 1;
+        top.uart_tick = 1;
+        top.bus_ack = top.bus_err = top.bus_avec = 0;
+        top.eval();
+        if (top.bus_req) {
+            top.bus_ack = 1;
+            const uint32_t a = top.bus_addr;
+            if (top.bus_fc == 7) {
+                ++acknowledges[(a >> 1) & 7];
+                top.bus_avec = 1;
+            } else {
+                if ((a >> 30) == 2) ++on_chip_range;
+                if (top.bus_we) {
+                    if (top.bus_word) poke16(a, top.bus_wdata);
+                    else memory[wrap(a)] = uint8_t(top.bus_wdata);
+                } else top.bus_rdata = top.bus_word ? word(a) : memory[wrap(a)];
+            }
+        }
+        top.eval();
+        top.clk = 1;
+        top.eval();
+        top.clk = 0;
+        top.eval();
+        ++clocks;
+        each_clock(*this);
+    }
+    void reset() {
+        top.reset = 1;
+        clock();
+        clock();
+        top.reset = 0;
+    }
+    bool run(unsigned limit, const std::function<bool()> &done) {
+        for (unsigned n = 0; n < limit; ++n) {
+            if (done()) return true;
+            clock();
+        }
+        return done();
+    }
+    bool run_to_stop(unsigned limit = 200000) { return run(limit, [&] { return bool(top.stopped); }); }
+};
+
+// A timer overflow at level 3 reaches autovector 59; the period is
+// $10000 - RR ticks (the handler is shorter than that); TSR is cleared by writing 1.
+void timer_interrupt() {
+    Part part;
+    part.vector(59, 0x1200);
+    part.load(ENTRY, word_to(0xff00, RR) + word_to(0xff00, T0) + byte_to(0x03, PICR1) + mask(0x2000) + SPIN);
+    part.load(0x1200, count(0x2000) + copy_word(TSR, 0x2002) + byte_to(0x80, TSR) +
+              Words{0x33ef, 0x0006, 0x0000, 0x2004} +                   // MOVE.W 6(A7),$2004
+              copy_byte(TSR, 0x2006) + RTE);
+    part.timer_every = 64;                 // long against the few clocks an interrupt may wait
+    part.reset();
+    part.run(40000, [&] { return part.word(0x2000) == 1; });
+    const uint64_t first = part.clocks;
+    const bool ok = part.run(40000, [&] { return part.word(0x2000) == 2; });
+    const uint64_t second = part.clocks;
+    equal("timer: two overflows were served", ok, 1);
+    equal("timer: TSR has OV for T0, TCR is zero", part.word(0x2002), 0x8000);
+    equal("timer: level 3 on-chip autovector, offset 59 * 4", part.word(0x2004), 0x00ec);
+    equal("timer: writing 1 clears OV", part.memory[0x2006], 0x00);
+    equal("timer: period of $10000 - $FF00 ticks", uint32_t((second - first + 32) / 64), 256);
+    equal("timer: no acknowledge reached the bus", part.acknowledges[3], 0);
+}
+
+// A pin and the timer at level 4: the pin is served first, on the bus, then
+// the timer with its own autovector.
+void pin_before_chip() {
+    Part part;
+    part.vector(28, 0x1300);               // level 4 autovector, requested with AVN
+    part.vector(60, 0x1200);               // level 4 on-chip autovector
+    part.load(ENTRY, word_to(0xfffe, T0) + byte_to(0x04, PICR1) +
+              Words{0x4e71, 0x4e71, 0x4e71, 0x4e71, 0x4e71, 0x4e71, 0x4e71, 0x4e71} +   // NOPs: let T0 overflow
+              mask(0x2000) + SPIN);
+    part.load(0x1200, count(0x2000) + RTE);
+    part.load(0x1300, copy_word(0x2000, 0x2010) + word_to(1, 0x2014) + RTE);
+    part.top.in4_n = 0;
+    part.each_clock = [](Part &p) { if (p.acknowledges[4]) p.top.in4_n = 1; };
+    part.reset();
+    const bool ok = part.run(20000, [&] { return part.word(0x2000) == 1 && part.word(0x2014) == 1; });
+    equal("priority: both level 4 requests were served", ok, 1);
+    equal("priority: the pin's handler ran before the timer's", part.word(0x2010), 0);
+    equal("priority: one acknowledge reached the bus", part.acknowledges[4], 1);
+}
+
+// The three modes of T1 and T2 (data sheet tables 66 and 67).
+void timer_modes() {
+    {
+        // Match: T1 = 5 resets the output when T0 arrives there; a T0
+        // overflow sets it again.
+        Part part;
+        part.load(ENTRY, word_to(5, T1) + word_to(0, T0) + byte_to(0x10, TCR) + wait_bit(6, TSR) +
+                  copy_byte(TSR, 0x2070) + STOP);
+        part.reset();
+        equal("match: reached STOP", part.run_to_stop(), 1);
+        equal("match: TSR has MA for T1", part.memory[0x2070], 0x40);
+        equal("match: the pin is an output and was reset", part.top.t1_oe << 1 | part.top.t1_out, 2);
+    }
+    {
+        Part part;
+        part.load(ENTRY, word_to(0x8000, T1) + byte_to(0x10, TCR) + word_to(0xfffe, T0) + wait_bit(7, TSR) + STOP);
+        part.reset();
+        equal("match: reached STOP after an overflow", part.run_to_stop(), 1);
+        equal("match: a T0 overflow sets the output", part.top.t1_out, 1);
+    }
+    {
+        // Capture on a rising edge of T1: T0 started at zero at reset.
+        Part part;
+        part.load(ENTRY, byte_to(0x60, TCR) + wait_bit(5, TSR) + copy_word(T1, 0x2072) + copy_byte(TSR, 0x2074) + STOP);
+        part.reset();
+        for (int n = 0; n < 400; ++n) part.clock();
+        part.top.t1_in = 1;
+        equal("capture: reached STOP", part.run_to_stop(), 1);
+        // Clocks 0 and 1 are in reset and 2 to 401 follow; T0 ticks at clocks 3, 7, ... 399: 100 ticks.
+        equal("capture: T1 has T0 at the edge", part.word(0x2072), 100);
+        equal("capture: TSR has CAP for T1", part.memory[0x2074], 0x20);
+    }
+    {
+        // Event counter on any edge of T2, from $FFFE: two edges overflow it.
+        Part part;
+        part.load(ENTRY, word_to(0xfffe, T2) + byte_to(0x0f, TCR) + wait_bit(1, TSR) + copy_word(T2, 0x2076) +
+                  copy_byte(TSR, 0x2078) + STOP);
+        part.reset();
+        for (int n = 0; n < 400; ++n) part.clock();
+        part.top.t2_in = 1;
+        for (int n = 0; n < 10; ++n) part.clock();
+        equal("event counter: one edge is not yet an overflow", part.top.stopped, 0);
+        part.top.t2_in = 0;
+        equal("event counter: reached STOP", part.run_to_stop(), 1);
+        equal("event counter: T2 went from $FFFF to $0000", part.word(0x2076), 0);
+        equal("event counter: TSR has OV for T2", part.memory[0x2078], 0x02);
+    }
+}
+
+// In user state $80002022 is a bus address; in supervisor state it is the
+// reload register.
+void user_state() {
+    Part part;
+    part.vector(32, 0x1200);               // TRAP #0
+    part.poke16(0x2022, 0xbeef);           // what the bus has at the mirrored address
+    part.load(ENTRY, word_to(0x1234, RR) + mask(0x0000) + copy_word(RR, 0x2060) + Words{0x4e40});
+    part.load(0x1200, copy_word(RR, 0x2064) + STOP);
+    part.reset();
+    equal("user state: reached STOP", part.run_to_stop(), 1);
+    equal("user state: the access went to the bus", part.word(0x2060), 0xbeef);
+    equal("user state: one bus cycle in the on-chip range", part.on_chip_range, 1);
+    equal("supervisor state: the reload register", part.word(0x2064), 0x1234);
+}
+
+// Local loopback at 19200 baud, and the bits the data sheet fixes.
+void uart_loopback() {
+    Part part;
+    part.load(ENTRY, byte_to(0x81, UMR) + byte_to(0x77, UCSR) + copy_byte(USR, 0x2030) + byte_to(0xa5, UTHR) +
+              wait_bit(0, USR) +
+              copy_byte(USR, 0x2032) + copy_byte(URHR, 0x2034) + copy_byte(USR, 0x2036) +
+              copy_byte(UMR, 0x2038) + copy_byte(UCSR, 0x2039) + copy_byte(0x80002017, 0x203a) +
+              byte_to(0xff, PICR2) + copy_byte(PICR2, 0x203b) + byte_to(0xff, LIR) + copy_byte(LIR, 0x203c) +
+              byte_to(0x05, ICCR) + copy_byte(ICCR, 0x203d) + STOP);
+    part.reset();
+    bool low = false;
+    part.each_clock = [&](Part &p) { if (!p.top.txd) low = true; };
+    equal("uart: reached STOP", part.run_to_stop(), 1);
+    equal("uart: USR idle is TXEMT, TXRDY and bit 1", part.memory[0x2030], 0x0e);
+    // The receiver has the character at the middle of the stop bit, which
+    // the transmitter is still sending: TXRDY without TXEMT.
+    equal("uart: USR with a character received", part.memory[0x2032], 0x07);
+    equal("uart: the character came back", part.memory[0x2034], 0xa5);
+    equal("uart: reading URHR clears RXRDY", part.memory[0x2036], 0x06);
+    equal("uart: UMR bit 5 reads 1", part.memory[0x2038], 0xa1);
+    equal("uart: UCSR bit 3 reads 1", part.memory[0x2039], 0x7f);
+    equal("uart: UCR bit 7 reads 1", part.memory[0x203a], 0x80);
+    equal("PICR2: the PIR bits read 0", part.memory[0x203b], 0x77);
+    equal("LIR: the PIR bits read 0", part.memory[0x203c], 0x77);
+    equal("ICCR: bits 7 to 5 read 1", part.memory[0x203d], 0xe5);
+    equal("uart: TXD stays marking in local loopback", low, 0);
+}
+
+// Normal mode at 1200 baud: the bench reads the transmitted frame with
+// 4096 ticks to the bit, and sends one that raises the receiver's interrupt.
+void uart_pins() {
+    Part part;
+    part.vector(58, 0x1200);               // level 2 on-chip autovector
+    part.load(ENTRY, byte_to(0x01, UMR) + byte_to(0x33, UCSR) + byte_to(0x20, PICR2) + byte_to(0x53, UTHR) +
+              mask(0x2000) + SPIN);
+    part.load(0x1200, copy_byte(URHR, 0x2040) + count(0x2042) + RTE);
+    part.reset();
+    constexpr unsigned BIT = 4096;
+    // Transmit: find the start bit, then sample the middle of the ten bits.
+    part.run(100000, [&] { return !part.top.txd; });
+    unsigned frame = 0;
+    for (unsigned n = 0; n < BIT / 2; ++n) part.clock();
+    for (unsigned bit = 0; bit < 10; ++bit) {
+        frame |= unsigned(part.top.txd) << bit;
+        for (unsigned n = 0; n < BIT; ++n) part.clock();
+    }
+    equal("uart: start, $53 low bit first, stop, at 4096 ticks a bit", frame, 0x200 | 0x53 << 1);
+    // Receive $C3.
+    const unsigned send = 0x200 | 0xc3 << 1;
+    for (unsigned bit = 0; bit < 10; ++bit) {
+        part.top.rxd = send >> bit & 1;
+        for (unsigned n = 0; n < BIT; ++n) part.clock();
+    }
+    part.run(2000, [&] { return part.word(0x2042) == 1; });
+    equal("uart: the receiver's interrupt was served once", part.word(0x2042), 1);
+    equal("uart: the received character", part.memory[0x2040], 0xc3);
+}
+
+// INT1N programmed to level 7: one interrupt for each falling edge, at
+// mask 7, through on-chip autovector 63.
+void latched_level_seven() {
+    Part part;
+    part.vector(63, 0x1200);
+    part.load(ENTRY, byte_to(0x70, LIR) + SPIN);
+    part.load(0x1200, count(0x2050) + RTE);
+    part.reset();
+    for (int n = 0; n < 200; ++n) part.clock();
+    part.top.int1_n = 0;
+    for (int n = 0; n < 2000; ++n) part.clock();
+    equal("INT1N held low at level 7 is served once", part.word(0x2050), 1);
+    part.top.int1_n = 1;
+    for (int n = 0; n < 20; ++n) part.clock();
+    part.top.int1_n = 0;
+    for (int n = 0; n < 2000; ++n) part.clock();
+    equal("a second falling edge is served", part.word(0x2050), 2);
+}
+
+}  // namespace
+
+int main(int argc, char **argv) {
+    Verilated::commandArgs(argc, argv);
+    timer_interrupt();
+    pin_before_chip();
+    timer_modes();
+    user_state();
+    uart_loopback();
+    uart_pins();
+    latched_level_seven();
+    std::printf(failures ? "fes_68070: %d failures\n" : "fes_68070: PASS\n", failures);
+    return failures ? 1 : 0;
+}

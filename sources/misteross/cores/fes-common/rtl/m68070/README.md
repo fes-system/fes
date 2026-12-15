@@ -6,8 +6,10 @@ RTL. It does not instantiate, translate or include FX68K or any other 68000
 core, and the Atari ST keeps FX68K. No machine uses it yet; it is being built
 for a CD-i core.
 
-It is the CPU only. The 68070's on-chip UART, I²C, timers, DMA, MMU and
-interrupt controller are separate modules, not written yet.
+`fes_68070` is the whole part: that CPU with its on-chip side,
+`fes_68070_onchip`, which holds the address decode, the interrupt control,
+the timer (`fes_68070_timer`) and the UART (`fes_68070_uart`). See "On-chip
+side" below for what is there and what is not.
 
 ## What it is today
 
@@ -36,6 +38,37 @@ Not done:
 - **Read-modify-write.** TAS marks its read with `bus_lock`; nothing yet
   keeps the bus between the read and the write.
 
+## On-chip side
+
+| Block | State |
+| --- | --- |
+| Decode | A supervisor access at `$80000000`-`$BFFFFFFF` goes to the on-chip registers; the same address in user state goes to the bus (data sheet table 9) |
+| Interrupt control | LIR, PICR1 and PICR2. Every request becomes one level for the CPU. A pin's acknowledge goes to the bus; an on-chip source is answered here with autovector 56 + level. Requests at one level are served in the order of data sheet table 6 |
+| Timer | T0 with its reload register; T1 and T2 in match, capture and event-counter modes; TSR cleared by writing 1 |
+| UART | 7 or 8 bits, parity, one or two stop bits, the eight baud divisors, break, CTS control, the error flags, local loopback |
+| I²C | The five registers hold what is written and read back with the fixed bits. **Nothing is sent or received.** The data sheet gives the registers but not how software starts or stops a transfer, so the bus is not built |
+| DMA, MMU | Not written. Their addresses read as reserved |
+
+The timer and the UART do not count `clk`. The machine gives `timer_tick`
+(one in every 96 CPU clock periods of the part) and `uart_tick` (the UART
+clock: a quarter of the crystal frequency, or XCKI). A UART bit is the
+divisor of data sheet table 59 in ticks.
+
+The data sheet leaves these open. Each is one marked `CHOICE` in the RTL:
+
+- A reserved on-chip address is acknowledged, reads zero and ignores writes.
+- An interrupt request is latched when its peripheral raises it, and cleared
+  by its PIR bit or by the acknowledge that serves it. INT1N and INT2N latch
+  on a falling edge.
+- The timer's registers are zero after reset. A period is `$10000` less the
+  reload value, in ticks. A match is taken when T0 arrives at the value.
+- Table 62 prints `00` as "enable" for the UART's transmitter and receiver,
+  and reset clears the register, so both are enabled after reset and USR
+  then reads TXRDY and TXEMT, although the text says reset clears USR.
+- The UART's receiver requests an interrupt when RXRDY sets, the
+  transmitter when TXRDY sets.
+- Auto echo and remote loopback both send RXD straight to TXD.
+
 ## Interface
 
 A request is `bus_req` with `bus_addr`, `bus_word`, `bus_we`, `bus_wdata`
@@ -63,8 +96,8 @@ make sim-fes-m68070
 python3 scripts/sim_fes_m68070.py --case lockstep --download
 ```
 
-`cpu` runs directed programs whose expected results are worked out by hand.
-It is the only case in CI. It covers:
+`cpu` and `part` are the cases in CI. `cpu` runs directed programs on the
+CPU alone, with expected results worked out by hand. It covers:
 
 - arithmetic, a store and a subroutine, with and without bus wait states;
 - TRAP, illegal instruction and zero divide with the words of their short
@@ -78,6 +111,23 @@ It is the only case in CI. It covers:
   of X, against decimal arithmetic;
 - an autovectored, a vectored, a masked and a spurious interrupt, and level
   7 taken once per edge and waking a STOP.
+
+`part` runs programs on `fes_68070` that leave what they saw in memory:
+
+- a timer overflow at level 3 through autovector 59, its period, and TSR
+  cleared by writing 1;
+- a pin and the timer at one level, the pin served first and on the bus;
+- T1 and T2 in match, capture and event-counter modes;
+- the same address reaching the bus in user state and the reload register
+  in supervisor state;
+- a character through the UART in local loopback, a frame read off TXD at
+  4096 ticks a bit, a frame sent to RXD raising the receiver's interrupt;
+- the bits the data sheet fixes in UMR, UCSR, UCR, USR, ICCR, LIR and PICR2;
+- INT1N at level 7 served once for each falling edge.
+
+Not tested: parity, seven-bit characters, two stop bits, break, the UART's
+error flags, CTS control, the transmitter's interrupt, INT2N, and the I²C
+registers beyond ICCR's fixed bits.
 
 `lockstep` runs random instruction streams and compares the registers, both
 stack pointers, the status register and every written byte after each
@@ -116,7 +166,8 @@ The RTL is written from the manufacturers' documents:
 
 - Philips Semiconductors, *SCC68070 16/32-bit microprocessor* data sheet,
   April 1993 edition: exception processing, the stack formats, the special
-  status word, the vector table and the instruction list. It is the
+  status word, the vector table, the instruction list, and sections 5.11,
+  5.12 and 9 to 12 for the on-chip side. It is the
   `scc68070_apr93.pdf` in <http://www.icdia.co.uk/docs/scc68070.zip>
   (archive SHA-256
   `d75ac767121f9a8890d220afba420530de3aa9961c28452e2e4de672a4daf8b8`, PDF
