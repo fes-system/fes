@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Standard FES ZX81-family machine with DE25 atomic control, minimal clk_sys
+// scanout display path, and raw-frame FVI1 (INDEX8) HPS DDR capture (328x270)
+// for Cortex-A76 CPU-HDMI scaling, CRT filters, and overlay compositing.
+// No Cyclone V primitive belongs here.
+`include "generated/fes_de25_computer.vh"
+`include "fes_computer.vh"
+
+module fes_de25_zx81_min_standard #(
+    parameter [127:0] BUILD_ID = 128'd0,
+    parameter FIRMWARE_INIT = "zx8x.mif"
+) (
+    input  wire         clk_sys,
+    input  wire         pixel_clk,
+    input  wire         reset_n,
+    input  wire         scanout_reset_n,
+    input  wire         pixel_reset_n,
+    input  wire         video_ready,
+    input  wire         stream_ready,
+    input  wire         clock_fault,
+    input  wire [4:0]   computer_address,
+    input  wire         computer_read,
+    input  wire         computer_write,
+    input  wire [3:0]   computer_byteenable,
+    input  wire [31:0]  computer_writedata,
+    output wire [31:0]  computer_readdata,
+    output wire         computer_readdatavalid,
+    output wire         computer_writeresponsevalid,
+    output wire         computer_waitrequest,
+    output wire [1:0]   computer_response,
+    input  wire [6:0]   scanout_address,
+    input  wire         scanout_read,
+    input  wire         scanout_write,
+    input  wire [3:0]   scanout_byteenable,
+    input  wire [31:0]  scanout_writedata,
+    output wire [31:0]  scanout_readdata,
+    output wire         scanout_readdatavalid,
+    output wire         scanout_writeresponsevalid,
+    output wire         scanout_waitrequest,
+    output wire [1:0]   scanout_response,
+    output wire [31:0]  avm_address,
+    output wire [6:0]   avm_burstcount,
+    output wire         avm_read,
+    output wire [15:0]  avm_byteenable,
+    input  wire         avm_waitrequest,
+    input  wire [127:0] avm_readdata,
+    input  wire         avm_readdatavalid,
+    input  wire [1:0]   avm_response,
+    // fes.fabric.de25-hps-window control block, in clk_sys.
+    input  wire [5:0]   window_address,
+    input  wire         window_read,
+    input  wire         window_write,
+    input  wire [3:0]   window_byteenable,
+    input  wire [31:0]  window_writedata,
+    output wire [31:0]  window_readdata,
+    output wire         window_readdatavalid,
+    output wire         window_writeresponsevalid,
+    output wire         window_waitrequest,
+    output wire [1:0]   window_response,
+    // Single write-only capture window master in clk_sys (128-bit F2SDRAM).
+    output wire [31:0]  win_address,
+    output wire [7:0]   win_burstcount,
+    output wire         win_read,
+    output wire         win_write,
+    output wire [127:0] win_writedata,
+    output wire [15:0]  win_byteenable,
+    input  wire         win_waitrequest,
+    input  wire [127:0] win_readdata,
+    input  wire         win_readdatavalid,
+    input  wire         win_writeresponsevalid,
+    input  wire [1:0]   win_response,
+    output wire [27:0]  video,
+    output wire [23:0]  video_rgb,
+    output wire         video_de,
+    output wire         video_hs,
+    output wire         video_vs,
+    output wire signed [15:0] audio_sample,
+    output wire         exec_reset,
+    input  wire [15:0]  peek_addr,
+    output wire [7:0]   peek_data,
+    output wire [15:0]  cpu_addr,
+    output wire         ram_write_enable,
+    output wire         ui_active,
+    output wire         display_faulted,
+    output wire         display_quiesced
+);
+    wire [31:0] gpo, gpi;
+    wire transport_ready, transport_fault;
+
+    (* preserve, dont_merge *) reg display_clock_fault = 1'b0;
+    always @(posedge clk_sys)
+        if (clock_fault || transport_fault) display_clock_fault <= 1'b1;
+
+    reg video_initialized = 1'b0;
+    (* preserve, dont_merge *) reg video_ready_source = 1'b0;
+    always @(posedge pixel_clk) begin
+        if (!pixel_reset_n) video_initialized <= 1'b0;
+        else if (video_ready) video_initialized <= 1'b1;
+        video_ready_source <= pixel_reset_n && stream_ready && (video_initialized || video_ready);
+    end
+
+    fes_de25_computer_transport transport (
+        .clk(clk_sys), .reset_n(reset_n), .video_ready(video_ready_source),
+        .address(computer_address), .read(computer_read), .write(computer_write),
+        .byteenable(computer_byteenable), .writedata(computer_writedata),
+        .readdata(computer_readdata), .readdatavalid(computer_readdatavalid),
+        .writeresponsevalid(computer_writeresponsevalid), .response(computer_response),
+        .waitrequest(computer_waitrequest), .gpo(gpo), .gpi(gpi),
+        .transport_ready(transport_ready), .faulted(transport_fault)
+    );
+
+    wire grant_valid, fault_clear, fault_no_grant, fault_outside, window_idle;
+    wire [31:0] grant_base;
+    wire [2:0] fault_port;
+    wire p0_reset, p0_drained;
+    wire [1:0] restart_held;
+    fes_de25_window_reset_hold #(.COPIES(2)) reset_hold (
+        .clk(clk_sys), .machine_reset_n(reset_n),
+        .grant_valid(grant_valid), .execution_held(exec_reset),
+        .ports_held(p0_drained), .held(restart_held)
+    );
+    wire window_hold = exec_reset || restart_held[0];
+    wire core_reset_hold = !transport_ready || restart_held[1];
+
+    wire display_request, response_valid, response_error;
+    wire [6:0] display_opcode;
+    wire [7:0] display_index;
+    wire [15:0] display_argument, response_data;
+
+    // Pixel-clock HDMI raster progress (VSYNC + every 16 active lines) from
+    // fes_de25_min_scanout crossed into clk_sys as 1-cycle beacon pulses.
+    wire hdmi_vsync_toggle, hdmi_line16_toggle;
+    (* preserve, noprune, async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] hdmi_vsync_sync = 2'b00;
+    (* preserve, noprune, async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] hdmi_line16_sync = 2'b00;
+    reg hdmi_vsync_seen = 1'b0, hdmi_line16_seen = 1'b0;
+    reg [21:0] beacon_frame = 22'd0;
+    reg [9:0] beacon_v = 10'd0;
+    reg beacon_valid = 1'b0;
+    wire [31:0] beacon_word = {beacon_frame, beacon_v};
+    always @(posedge clk_sys) begin
+        hdmi_vsync_sync <= {hdmi_vsync_sync[0], hdmi_vsync_toggle};
+        hdmi_line16_sync <= {hdmi_line16_sync[0], hdmi_line16_toggle};
+        hdmi_vsync_seen <= hdmi_vsync_sync[1];
+        hdmi_line16_seen <= hdmi_line16_sync[1];
+        beacon_valid <= 1'b0;
+        if (hdmi_vsync_sync[1] != hdmi_vsync_seen) begin
+            beacon_v <= 10'd725;
+            beacon_frame <= beacon_frame + 22'd1;
+            beacon_valid <= 1'b1;
+        end else if (hdmi_line16_sync[1] != hdmi_line16_seen) begin
+            beacon_v <= (beacon_v >= 10'd720) ? 10'd0 : (beacon_v + 10'd16);
+            beacon_valid <= 1'b1;
+        end
+    end
+
+    // Explicit CPU-HDMI control (MENU_CONTROL index=1: arg=0/1/3/5/7).
+    localparam [6:0] MENU_CONTROL_OPCODE = 7'h14;
+    localparam [7:0] MENU_CONTROL_CPU_HDMI_INDEX = 8'd1;
+    localparam [15:0] MENU_CONTROL_QUIESCE_ARG = 16'd0;
+    localparam [15:0] MENU_ERROR_INVALID_ARGUMENT = 16'h0003;
+    localparam [15:0] MENU_ERROR_INVALID_STATE = 16'h0004;
+    wire cpu_hdmi_ctrl_req = display_request &&
+        display_opcode == MENU_CONTROL_OPCODE &&
+        display_index == MENU_CONTROL_CPU_HDMI_INDEX;
+    (* preserve, noprune, dont_merge *) reg cpu_hdmi_owns_scanout = 1'b0;
+    (* preserve, noprune, dont_merge *) reg cpu_hdmi_crop_960 = 1'b0;
+    (* preserve, noprune *) reg crop_960_sys = 1'b0;
+    reg cpu_hdmi_resp_valid = 1'b0, cpu_hdmi_resp_error = 1'b0;
+    reg [15:0] cpu_hdmi_resp_data = 16'd0;
+    always @(posedge clk_sys or negedge reset_n) begin
+        if (!reset_n) begin
+            cpu_hdmi_owns_scanout <= 1'b0;
+            cpu_hdmi_crop_960 <= 1'b0;
+            cpu_hdmi_resp_valid <= 1'b0;
+            cpu_hdmi_resp_error <= 1'b0;
+            cpu_hdmi_resp_data <= 16'd0;
+        end else begin
+            if (display_quiesced ||
+                (display_request && display_opcode == MENU_CONTROL_OPCODE &&
+                 display_index == 8'd0 && display_argument == MENU_CONTROL_QUIESCE_ARG)) begin
+                cpu_hdmi_owns_scanout <= 1'b0;
+                cpu_hdmi_crop_960 <= 1'b0;
+            end
+            if (!display_request) begin
+                cpu_hdmi_resp_valid <= 1'b0;
+            end else if (cpu_hdmi_ctrl_req && !cpu_hdmi_resp_valid) begin
+                cpu_hdmi_resp_valid <= 1'b1;
+                if (display_argument == 16'd0) begin
+                    cpu_hdmi_owns_scanout <= 1'b0;
+                    cpu_hdmi_crop_960 <= 1'b0;
+                    cpu_hdmi_resp_error <= 1'b0;
+                    cpu_hdmi_resp_data <= 16'd0;
+                end else if (display_argument == 16'd1 || display_argument == 16'd3 ||
+                             display_argument == 16'd5 || display_argument == 16'd7) begin
+                    if (display_quiesced) begin
+                        cpu_hdmi_resp_error <= 1'b1;
+                        cpu_hdmi_resp_data <= MENU_ERROR_INVALID_STATE;
+                    end else begin
+                        cpu_hdmi_owns_scanout <= 1'b1;
+                        cpu_hdmi_crop_960 <= display_argument[1];
+                        cpu_hdmi_resp_error <= 1'b0;
+                        cpu_hdmi_resp_data <= display_argument;
+                    end
+                end else begin
+                    cpu_hdmi_resp_error <= 1'b1;
+                    cpu_hdmi_resp_data <= MENU_ERROR_INVALID_ARGUMENT;
+                end
+            end
+        end
+    end
+    always @(posedge clk_sys) begin
+        if (!scanout_reset_n) crop_960_sys <= 1'b0;
+        else crop_960_sys <= cpu_hdmi_owns_scanout && cpu_hdmi_crop_960;
+    end
+    wire display_forward_request = display_request && !cpu_hdmi_ctrl_req;
+    wire display_mux_response_valid = cpu_hdmi_ctrl_req ? cpu_hdmi_resp_valid : response_valid;
+    wire display_mux_response_error = cpu_hdmi_ctrl_req ? cpu_hdmi_resp_error : response_error;
+    wire [15:0] display_mux_response_data = cpu_hdmi_ctrl_req ? cpu_hdmi_resp_data : response_data;
+
+    wire         cap_line_we, cap_frame_done;
+    wire [9:0]   cap_line_y, cap_frame_width, cap_frame_height;
+    wire [5:0]   cap_line_beat, cap_frame_beats, cap_pal_beat;
+    wire [127:0] cap_line_data, cap_pal_data;
+    wire [0:0]   cap_frame_meta;
+    reg  [63:0]  machine_clocks = 64'd0;
+    always @(posedge clk_sys) machine_clocks <= machine_clocks + 64'd1;
+
+    fes_zx81_min_core #(
+        .BUILD_ID(BUILD_ID),
+        .FIRMWARE_INIT(FIRMWARE_INIT),
+        .CLOCK_NUMERATOR(13),
+        .CLOCK_DENOMINATOR(200),
+`ifdef ZX81_MODEL_ZX80
+`ifndef FES_COMPUTER_ZX81_TAPE_MAX_BYTES
+`error "FES_COMPUTER_ZX81_TAPE_MAX_BYTES is not defined; UNIT0_MAX would underflow"
+`endif
+        .UNIT0_MAX(`FES_COMPUTER_ZX81_TAPE_MAX_BYTES - 1)
+`else
+        .UNIT0_MAX(`FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES)
+`endif
+    ) core (
+        .clk_sys(clk_sys), .reset_hold(core_reset_hold),
+        .gpo(gpo), .gpi(gpi), .exec_reset(exec_reset),
+        .cap_line_we(cap_line_we), .cap_line_y(cap_line_y), .cap_line_beat(cap_line_beat),
+        .cap_line_data(cap_line_data), .cap_frame_done(cap_frame_done),
+        .cap_frame_width(cap_frame_width), .cap_frame_height(cap_frame_height),
+        .cap_frame_beats(cap_frame_beats), .cap_frame_meta(cap_frame_meta),
+        .cap_pal_beat(cap_pal_beat), .cap_pal_data(cap_pal_data),
+        .audio_sample(audio_sample), .display_request(display_request),
+        .display_opcode(display_opcode), .display_index(display_index), .display_argument(display_argument),
+        .display_response_valid(display_mux_response_valid),
+        .display_response_error(display_mux_response_error),
+        .display_response_data(display_mux_response_data),
+        .display_quiesced(display_quiesced),
+        .peek_addr(peek_addr), .peek_data(peek_data),
+        .cpu_addr(cpu_addr), .ram_write_enable(ram_write_enable)
+    );
+
+    wire [27:0] p0_address;
+    wire [7:0]  p0_burstcount;
+    wire        p0_write, p0_waitrequest;
+    wire [127:0] p0_writedata;
+    wire [15:0] p0_byteenable;
+
+    /* verilator lint_off PINCONNECTEMPTY */
+    fes_de25_raw_capture_dyn #(
+        .CAPTURE_BASE(28'h000A0000), .SLOT_WORDS(28'h00020000),
+        .STRIDE_WORDS(16'd50), .PALETTE_WORDS(7'd4),
+        .LINE_BEAT_BITS(6), .META_BITS(1)
+    ) raw_capture (
+        .clk(clk_sys), .reset(p0_reset),
+        .line_we(cap_line_we), .line_y(cap_line_y), .line_beat(cap_line_beat),
+        .line_data(cap_line_data), .frame_done(cap_frame_done),
+        .frame_width(cap_frame_width), .frame_height(cap_frame_height),
+        .frame_beats(cap_frame_beats), .frame_meta(cap_frame_meta),
+        .active_meta(), .pal_beat(cap_pal_beat), .pal_data(cap_pal_data),
+        .beacon_valid(beacon_valid), .beacon_word(beacon_word),
+        .clocks(machine_clocks),
+        .avm_address(p0_address), .avm_burstcount(p0_burstcount),
+        .avm_write(p0_write), .avm_writedata(p0_writedata),
+        .avm_byteenable(p0_byteenable), .avm_waitrequest(p0_waitrequest)
+    );
+    /* verilator lint_on PINCONNECTEMPTY */
+
+    fes_de25_hps_window_capture window (
+        .reset_n(reset_n), .hold(window_hold),
+        .grant_valid(grant_valid), .grant_base(grant_base),
+        .fault_clear(fault_clear), .fault_port(fault_port),
+        .fault_no_grant(fault_no_grant), .fault_outside(fault_outside),
+        .p0_clk(clk_sys), .p0_reset(p0_reset), .p0_drained(p0_drained),
+        .p0_address(p0_address), .p0_burstcount(p0_burstcount),
+        .p0_waitrequest(p0_waitrequest), .p0_write(p0_write),
+        .p0_writedata(p0_writedata), .p0_byteenable(p0_byteenable),
+        .win_address(win_address), .win_burstcount(win_burstcount),
+        .win_read(win_read), .win_write(win_write),
+        .win_writedata(win_writedata), .win_byteenable(win_byteenable),
+        .win_waitrequest(win_waitrequest), .win_writeresponsevalid(win_writeresponsevalid),
+        .window_idle(window_idle)
+    );
+
+    wire unused = ^{win_response, win_readdatavalid, win_readdata};
+    fes_de25_hps_window_control window_control (
+        .clk_sys(clk_sys), .reset_n(reset_n), .address(window_address), .read(window_read),
+        .write(window_write), .byteenable(window_byteenable), .writedata(window_writedata),
+        .readdata(window_readdata), .readdatavalid(window_readdatavalid),
+        .writeresponsevalid(window_writeresponsevalid), .response(window_response),
+        .waitrequest(window_waitrequest), .machine_clk(clk_sys), .machine_reset_n(reset_n),
+        .grant_valid(grant_valid), .grant_base(grant_base), .fault_clear(fault_clear),
+        .machine_drained(window_idle && p0_drained), .machine_held(window_hold),
+        .fault_port(fault_port), .fault_no_grant(fault_no_grant), .fault_outside(fault_outside)
+    );
+
+    fes_de25_min_session_display #(.BUILD_ID(BUILD_ID),
+        .PICTURE_LEFT(16'd312), .PICTURE_TOP(16'd90),
+        .PICTURE_WIDTH(16'd656), .PICTURE_HEIGHT(16'd540),
+        .COMPLETE_FRAME_ACK(1'b0)) display (
+        .machine_clk(clk_sys), .clk_sys(clk_sys), .reset_n(scanout_reset_n),
+        .pixel_clk(pixel_clk), .pixel_reset_n(pixel_reset_n), .exec_reset(exec_reset),
+        .clock_fault(display_clock_fault), .display_ready(video_ready), .stream_ready(stream_ready),
+        .crop_960(crop_960_sys), .request(display_forward_request), .opcode(display_opcode),
+        .index(display_index), .argument(display_argument), .response_valid(response_valid),
+        .response_error(response_error), .response_data(response_data), .quiesced_sys(display_quiesced),
+        .video(video), .video_rgb(video_rgb), .video_de(video_de), .video_hs(video_hs), .video_vs(video_vs),
+        .hdmi_vsync_toggle(hdmi_vsync_toggle), .hdmi_line16_toggle(hdmi_line16_toggle),
+        .ui_active(ui_active), .locked(), .faulted(display_faulted),
+        .address(scanout_address), .read(scanout_read), .write(scanout_write),
+        .byteenable(scanout_byteenable), .writedata(scanout_writedata),
+        .readdata(scanout_readdata), .readdatavalid(scanout_readdatavalid),
+        .writeresponsevalid(scanout_writeresponsevalid), .response(scanout_response),
+        .waitrequest(scanout_waitrequest), .avm_address(avm_address), .avm_burstcount(avm_burstcount),
+        .avm_read(avm_read), .avm_byteenable(avm_byteenable), .avm_waitrequest(avm_waitrequest),
+        .avm_readdata(avm_readdata), .avm_readdatavalid(avm_readdatavalid), .avm_response(avm_response)
+    );
+endmodule
