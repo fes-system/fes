@@ -9,10 +9,25 @@ package pcp5_fp_format_pkg;
 
     // The scalar sequencer has already decoded the instruction and its
     // segmented effective address. The x87 unit still owns operand transfers.
+    // FLDENV, FNSTENV, FRSTOR and FNSAVE move the x87 state in one of four
+    // layouts. The unit moves the 28 bytes of 32-bit protected code itself.
+    // The sequencer runs the rest as steps, each one transfer the unit
+    // already knows the width of, and names the step here:
+    //   STEP_IMAGE    one register's ten bytes, by the opcodes of FLD and
+    //                 FSTP m80real, whatever its tag, with nothing raised;
+    //   STEP_FIELD16  one word of the 14-byte environment, by the opcodes of
+    //                 FLDCW and FNSTCW, the field in the ModR/M r/m bits;
+    //   STEP_FIELD32  one doubleword of the 28-byte environment of real and
+    //                 virtual 8086 code.
+    typedef enum logic [1:0] {STEP_NONE, STEP_IMAGE, STEP_FIELD16, STEP_FIELD32} step_t;
     typedef struct packed {
         logic [7:0] opcode, modrm;
         logic [15:0] selector;
         logic [31:0] offset, ip;
+        step_t step;
+        // The layout of real and virtual 8086 code: the two pointers are
+        // linear addresses, and the opcode shares a field with one of them.
+        logic real_layout;
     } scalar_x87_t;
 
     function automatic format_t decode_format(input logic [7:0] op, rm_byte);
@@ -243,6 +258,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     input logic issue, register_issue,
     // The scalar sequencer issues this instruction, behind an empty queue.
     input logic sequenced,
+    // The step of a state transfer the sequencer is running, and its layout.
+    input pcp5_fp_format_pkg::step_t step,
+    input logic step_real,
     // An FXCH paired behind this issue: it exchanges ST(0) with
     // ST(exchange_index) of the stack this instruction leaves, unless this
     // instruction holds younger issue, when it is left to run on its own.
@@ -274,7 +292,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     typedef enum logic [4:0] {
         INVALID, LOAD, EXCHANGE, ARITH, STORE_INT, LOAD_CONTROL, STORE_CONTROL,
         INIT, CLEAR_FLAGS, WAIT_FP, STORE_STATUS, SIGN_CHANGE, STORE_REAL, STORE_REGISTER, ROUND_INTEGER, STORE_REAL80,
-        LOAD_ENV, STORE_ENV, TRIG, STACK_CONTROL, EXAMINE, LEGACY
+        LOAD_ENV, STORE_ENV, TRIG, STACK_CONTROL, EXAMINE, LEGACY,
+        FIELD_LOAD, FIELD_STORE, IMAGE_LOAD, IMAGE_STORE
     } action_t;
     action_t action;
     op_t operation;
@@ -285,6 +304,13 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     logic memory, pop, reverse_args, compare_op, compare_pop2, to_i, test_zero;
     format_t format;
     logic load_copy, load_one, load_zero;
+
+    // The sequencer's steps of a state transfer. No instruction the pipes
+    // issue is one.
+    wire image_step = sequenced && step == STEP_IMAGE;
+    wire field_step = sequenced && step[1];
+    wire field_dword = step[0];
+    wire [2:0] field = modrm[2:0];
 
     assign memory = modrm[7:6] != 3;
     assign index = top + modrm[2:0];
@@ -354,9 +380,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         0: action = LOAD;
                         2, 3: begin action = STORE_REAL; pop = modrm[3]; end
                         4: action = LOAD_ENV;
-                        5: action = LOAD_CONTROL;
+                        5: action = field_step ? FIELD_LOAD : LOAD_CONTROL;
                         6: action = STORE_ENV;
-                        7: action = STORE_CONTROL;
+                        7: action = field_step ? FIELD_STORE : STORE_CONTROL;
                         default: ;
                     endcase
                 end else if (modrm[7:3] == 5'b11000) begin
@@ -398,6 +424,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 if (memory && (modrm[5:3] == 2 || modrm[5:3] == 3)) begin
                     action = STORE_INT;
                     pop = modrm[3];
+                end
+                if (image_step) begin
+                    action = modrm[4] ? IMAGE_STORE : IMAGE_LOAD;
+                    pop = 0;
                 end
             end
             8'hdd: begin
@@ -691,6 +721,28 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     end
     assign mem_load_env = action == LOAD_ENV;
     assign mem_env = mem_load_env || action == STORE_ENV;
+    // One field of the environment for a sequencer step. Fields 0 to 2 are
+    // the control, status and tag words. Protected 16-bit code then stores
+    // the two pointers as offset (3, 5) and selector (4, 6). Real and virtual
+    // 8086 code stores each as a linear address, selector * 16 + offset: its
+    // low word in 3 and 5, and the rest twelve bits up in 4 and 6, where the
+    // instruction's pointer leaves the opcode its low eleven bits.
+    wire data_pointer = field[2] && field != 3'd4;
+    wire [15:0] pointer_selector = data_pointer ? last_ds : last_cs;
+    wire [31:0] pointer_offset = data_pointer ? last_data : last_ip;
+    wire [31:0] pointer = pointer_offset + {12'd0,step_real ? pointer_selector : 16'd0,4'd0};
+    // A linear address read back: twenty bits of it from the 14 bytes, all of
+    // it from the 28. Protected code holds a 16-bit offset.
+    wire [15:0] pointer_high = step_real ? {field_dword ? mem_rdata[27:16] : 12'd0,mem_rdata[15:12]} : 16'd0;
+    logic [31:0] field_value;
+    always_comb case (field)
+        0: field_value = {16'hffff,control_word};
+        1: field_value = {16'hffff,status};
+        2: field_value = {16'hffff,tag_word};
+        3, 5: field_value = {16'hffff,pointer[15:0]};
+        default: field_value = step_real ? {4'd0,pointer[31:16],1'b0,data_pointer ? 11'd0 : last_opcode} :
+                                           {16'hffff,pointer_selector};
+    endcase
 
     // FIST(P) m32/m64 round once, then test the signed destination range.
     // Use the packet's saved width before the live action decode. Direct
@@ -905,7 +957,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // unit takes the instruction, and when, does not depend on it.
     wire test_invalid = test_zero && valid[src0] && (is_nan(arg0) || is_unsupported(arg0));
     wire empty_compare = stack_compare || test_invalid;
-    wire [79:0] raw_store = valid[src0] ? arg0 : INDEFINITE;
+    wire [79:0] raw_store = valid[src0] || image_step ? arg0 : INDEFINITE;
     wire empty_extended_store = action == STORE_REAL80 && !valid[src0];
     // A stack fault with the invalid operation masked. A source that is
     // empty reads as the indefinite, and so the result is the indefinite; a
@@ -982,7 +1034,11 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire exchanging = exchange && !hold_issue;
     wire [2:0] left_top = action == LOAD ? top - 3'd1 : pop ? top + (compare_pop2 ? 3'd2 : 3'd1) : top;
     wire [2:0] exchanged = left_top + exchange_index;
-    wire nonwaiting = action inside {STORE_STATUS,STORE_CONTROL,STORE_ENV,INIT,CLEAR_FLAGS,LEGACY};
+    // Of a state transfer's steps only the first of a load waits: its
+    // control word may unmask what the status word then holds.
+    wire nonwaiting = action inside {STORE_STATUS,STORE_CONTROL,STORE_ENV,INIT,CLEAR_FLAGS,LEGACY,
+                                     FIELD_STORE,IMAGE_LOAD,IMAGE_STORE} ||
+                      (action == FIELD_LOAD && field != 0);
     assign waits_for_error = pending_error && action != INVALID && !nonwaiting;
     // Segment bounds depend on the encoded operand. An unmasked store
     // exception suppresses its request but does not select a different span.
@@ -1023,9 +1079,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 if (qword_integer_store) mem_upper_wdata = {16'd0,int_result[63:32]};
                 else if (wide_real_store) mem_upper_wdata = {16'd0,real64_result[63:32]};
             end
-            STORE_REAL80: begin
-                supported = masks_supported;
-                ready &= empty_extended_store || available(src0);
+            STORE_REAL80, IMAGE_STORE: begin
+                supported = masks_supported || image_step;
+                ready &= (empty_extended_store || available(src0)) && !(image_step && busy);
                 operand_be = 4'hf;
                 mem_store = 1;
                 mem_wdata = raw_store[31:0];
@@ -1067,6 +1123,16 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 endcase
             end
             WAIT_FP, INIT, CLEAR_FLAGS: ready &= !busy;
+            IMAGE_LOAD: begin
+                ready &= !busy;
+                operand_be = 4'hf;
+            end
+            FIELD_LOAD, FIELD_STORE: begin
+                ready &= !busy;
+                operand_be = field_dword ? 4'hf : 4'h3;
+                mem_store = action == FIELD_STORE;
+                mem_wdata = field_value;
+            end
             STACK_CONTROL: ready &= available(src0) && available(srci);
             EXAMINE: ready &= available(src0);
             default: ;
@@ -1216,12 +1282,19 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                     deferred_pop_two <= compare_pop2;
                 end
                 if (!dispatch_unmasked) case (action)
-                    LOAD: begin
-                        valid[push_reg] <= 1;
+                    // A register's image goes below the top as a load does
+                    // and turns the stack the same way: eight of them, the
+                    // image of ST(7) first, leave the top where it was. The
+                    // tags are the environment's and stay.
+                    LOAD, IMAGE_LOAD: begin
+                        if (!image_step) valid[push_reg] <= 1;
                         regs[push_reg] <= load_fault ? INDEFINITE : load_one ? 80'h3fff8000000000000000 :
                                           load_zero ? 80'd0 : load_copy ? argi : memory_value;
                         top <= top - 1'b1;
                     end
+                    // Storing ST(0) and turning the stack up eight times
+                    // stores every register and leaves the top where it was.
+                    IMAGE_STORE: top <= top + 1'b1;
                     EXCHANGE: begin names[top] <= srci; names[index] <= src0; end
                     ROUND_INTEGER: begin
                         valid[src0] <= 1;
@@ -1244,6 +1317,31 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                     end
                     LOAD_CONTROL: control_word <= (mem_rdata[15:0] & 16'h1f3f) | 16'h0040;
                     STORE_ENV: control_word[5:0] <= 6'h3f;
+                    // The last field stored ends FNSTENV, which masks every exception.
+                    FIELD_STORE: if (field == 6) control_word[5:0] <= 6'h3f;
+                    FIELD_LOAD: case (field)
+                        0: control_word <= (mem_rdata[15:0] & 16'h1f3f) | 16'h0040;
+                        1: begin
+                            sticky <= mem_rdata[6:0];
+                            top <= mem_rdata[13:11];
+                            {condition_codes[2],condition_codes[1],c1,condition_codes[0]}
+                                <= {mem_rdata[14],mem_rdata[10:8]};
+                        end
+                        2: for (int i=0; i<8; i++) valid[names[i]] <= mem_rdata[2*i+:2] != 2'b11;
+                        3: last_ip[15:0] <= mem_rdata[15:0];
+                        4: begin
+                            last_ip[31:16] <= pointer_high;
+                            last_cs <= step_real ? 16'd0 : mem_rdata[15:0];
+                            // The 14 bytes of protected code hold no opcode.
+                            last_opcode <= step_real ? mem_rdata[10:0] : 11'd0;
+                        end
+                        5: last_data[15:0] <= mem_rdata[15:0];
+                        6: begin
+                            last_data[31:16] <= pointer_high;
+                            last_ds <= step_real ? 16'd0 : mem_rdata[15:0];
+                        end
+                        default: ;
+                    endcase
                     LOAD_ENV: begin
                         control_word <= (env_read[15:0] & 16'h1f3f) | 16'h0040;
                         sticky <= env_read[38:32];

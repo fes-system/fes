@@ -719,7 +719,7 @@ module pcp5_exec #(
         .issue(fp_handshake || issue_queued),
         .exchange(unit_exchange), .exchange_index(issue_valid ? issue_fxch_index : fxch_index), .exchange_ip,
         .register_issue((fp_request && !has_operand) || (issue_queued && !issue_memory)),
-        .sequenced(scalar_x87_active),
+        .sequenced(scalar_x87_active),.step(scalar_x87.step),.step_real(scalar_x87.real_layout),
         .env_read({fp_env_read,mem_late_rdata}),.env_index(fp_word),
         .instruction_offset(issue_valid ? issue_pc : scalar_x87_active ? scalar_x87.ip : pc),
         .data_offset(issue_valid ? issue_address : fp_operand_address),

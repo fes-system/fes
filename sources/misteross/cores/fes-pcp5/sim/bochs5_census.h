@@ -579,6 +579,49 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         }
     }
 
+    // FLDENV and FRSTOR above read an image of single-precision 1.5s, whose
+    // tag word is zero. Here each restores what FNSTENV or FNSAVE has just
+    // stored at the same operand, in the same layout: a top that has moved,
+    // a register freed below it, a NaN, a zero, condition codes, and an
+    // invalid operation that the control word then unmasks, so that the
+    // image holds a pending exception. Each also loads an image written
+    // word by word, whose pointers, opcode and status use every field of
+    // the layout, with other bits set where the layout has none.
+    {
+        variant=0;
+        const Operand direct=code16 ? Operand{"mem16",0,6,{0x10,0x30},true} : Operand{"mem",0,5,{0x10,0x30,0,0},true};
+        // MOV m16,imm16 and an x87 instruction, at an absolute address.
+        auto store_word=[&](Bytes &code,uint32_t address,unsigned value) {
+            if (!code16) code.insert(code.end(),{0x66,0xc7,0x05,uint8_t(address),uint8_t(address>>8),0,0});
+            else code.insert(code.end(),{0xc7,0x06,uint8_t(address),uint8_t(address>>8)});
+            code.insert(code.end(),{uint8_t(value),uint8_t(value>>8)});
+        };
+        auto x87_at=[&](Bytes &code,uint8_t opcode,unsigned field,uint32_t address) {
+            code.push_back(opcode); code.push_back(uint8_t(field<<3 | (code16 ? 6 : 5)));
+            for (unsigned byte=0;byte<(code16 ? 2u : 4u);++byte) code.push_back(uint8_t(address>>(8*byte)));
+        };
+        for (unsigned op:{0xd9u,0xddu}) for (const Bytes &size:{Bytes{},Bytes{0x66}}) {
+            // FLDZ; FDIVR ST(0),ST(0); FXCH ST(1); FFREE ST(2); FXAM; FINCSTP,
+            // then a control word that unmasks the invalid operation.
+            Bytes used={0xd9,0xee,0xd8,0xf8,0xd9,0xc9,0xdd,0xc2,0xd9,0xe5,0xd9,0xf7};
+            store_word(used,0x3008,0x0b7e);
+            x87_at(used,0xd9,5,0x3008);
+            used.insert(used.end(),size.begin(),size.end());
+            x87_at(used,uint8_t(op),6,0x3010);
+            add(size,0,op,4,&direct);
+            forms.back().setup=used; forms.back().name+=" of the state just stored";
+            // The layout's width is the operand size's.
+            const bool dword=code16==!size.empty();
+            const std::vector<unsigned> words=dword ?
+                std::vector<unsigned>{0x0f7e,0x5555,0x7a81,0xaaaa,0xc3f0,0x1111,0x1234,0x89ab,0xc5c3,0xf5a5,0x5678,0x3333,0xcdef,0xe9ab} :
+                std::vector<unsigned>{0x0f7e,0x7a81,0xc3f0,0x1234,0xa5c3,0x5678,0x9abc};
+            Bytes written;
+            for (size_t n=0;n<words.size();++n) store_word(written,0x3010+2*uint32_t(n),words[n]);
+            add(size,0,op,4,&direct);
+            forms.back().setup=written; forms.back().name+=" of a written image";
+        }
+    }
+
     // Every x87 form runs again on an empty register stack and on a full one.
     {
         const size_t count=forms.size();
@@ -715,8 +758,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         return code;
     };
     // Where an x87 form's epilogue stores the x87 state: the status and
-    // control words the form left, the environment in the modes whose
-    // layout the RTL holds, and then each register from the top down with
+    // control words the form left, the environment, and then each register
+    // from the top down with
     // the status word its store leaves, which tells an empty register from
     // one that holds the indefinite.
     const uint32_t x87_saved=0x8800, x87_environment=x87_saved+0x10, x87_registers=x87_saved+0x30;
@@ -807,9 +850,11 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             };
             at(0xdd,7,x87_saved);                                                           // FNSTSW
             at(0xd9,7,x87_saved+2);                                                         // FNSTCW
-            // The 28 bytes of protected mode with a 32-bit operand size:
-            // the tags, and the last instruction and operand.
-            if (!real) { if (code16) program.push_back(0x66); at(0xd9,6,x87_environment); } // FNSTENV
+            // The 28 bytes of a 32-bit operand size: the tags, and the last
+            // instruction and operand, which real and virtual 8086 code
+            // stores as linear addresses.
+            if (code16) program.push_back(0x66);
+            at(0xd9,6,x87_environment);                                                     // FNSTENV
             // A form may have unmasked the exceptions the stores below raise.
             put(x87_saved+4,{0x7f,0x03});
             program.insert(program.end(),{0xdb,0xe2}); at(0xd9,5,x87_saved+4);              // FNCLEX; FLDCW
@@ -975,7 +1020,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         auto word=[&](uint32_t address) { return unsigned(pentium_ram[address] | pentium_ram[address+1]<<8); };
         const unsigned depth=stack==Form::Two ? 2 : stack==Form::Empty ? 0 : 8;
         check(word(x87_saved+2)==0x037f && (word(x87_saved)>>11&7)==((8-depth)&7),"the x87 epilogue does not store the status and control words");
-        if (!real) check(word(x87_environment+8)==(depth==8 ? 0 : depth==2 ? 0x0fff : 0xffff),"the x87 epilogue does not store the tags");
+        check(word(x87_environment+8)==(depth==8 ? 0 : depth==2 ? 0x0fff : 0xffff),"the x87 epilogue does not store the tags");
         for (unsigned n=0;n<8;++n) {
             // Storing an empty register reports a stack fault.
             check((word(x87_registers+16*n+10)&0x41)==(n<depth ? 0u : 0x41u),"the x87 epilogue does not tell an empty register");
