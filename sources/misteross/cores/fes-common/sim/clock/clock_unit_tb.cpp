@@ -273,8 +273,15 @@ int main(int argc, char **argv) {
     rsim.top->rst_n = 1;
     rsim.top->reconf_reset = 0;
     rsim.top->pll1_locked = 1;
-    for (int i = 0; i < 120 && !rsim.top->reconf_init_done; ++i) rsim.step_ref_cycle();
+    // The model's interface reads all ones for 300 cycles after lock, as the DE25's
+    // does: the bridge must retry, not take those words as the PLL's.
+    for (int i = 0; i < 250; ++i) {
+        rsim.step_ref_cycle();
+        require(!rsim.top->reconf_init_done, "reconfig bridge init must wait for the interface to read real words");
+    }
+    for (int i = 0; i < 2000 && !rsim.top->reconf_init_done; ++i) rsim.step_ref_cycle();
     require(rsim.top->reconf_init_done == 1, "reconfig bridge init must complete after lock");
+    if (rsim.top->reconf_protocol_error) std::cerr << "init error code " << unsigned(rsim.top->reconf_error_code) << "\n";
     require(rsim.top->reconf_protocol_error == 0, "reconfig bridge init triggered protocol error");
     require(rsim.top->reconf_c0_reg == 0x94C00C2Au, "initial C0 shadow mismatch");
 
