@@ -211,6 +211,19 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         }
     }
 
+    // WAIT has no operand, so its prefixes change nothing. With CR0.MP and
+    // CR0.TS set it raises #NM, prefixed or not.
+    {
+        variant=0;
+        const Bytes guarded={0x0f,0x20,0xc0,0x0c,0x0a,0x0f,0x22,0xc0};
+        for (const Bytes &prefixes:{Bytes{},Bytes{0x66},Bytes{0x64},Bytes{0x67},Bytes{0x66,0x67},Bytes{0x2e,0x66}}) {
+            if (prefixes.size()>1 || (!prefixes.empty() && prefixes[0]!=0x66)) add(prefixes,0,0x9b,-1,nullptr);
+            if (user || virtual86) continue;
+            add(prefixes,0,0x9b,-1,nullptr);
+            forms.back().setup=guarded; forms.back().name+=" with MP and TS";
+        }
+    }
+
     // CMPXCHG, CMPXCHG8B, XADD and BOUND choose between two outcomes, and the
     // operands above reach one of them: memory holds one value everywhere,
     // and no register holds it. Code before the form sets the other up. The
@@ -802,6 +815,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         std::string label=f.name;
         if (std::getenv("CENSUS_BYTES")) { label+=" ["; for (uint8_t byte:f.bytes) label+=hex(byte); label+="]"; }
         const std::string line=label+": Pentium "+a.text()+", RTL "+b.text();
+        if (verbose) std::fprintf(stderr,"  %s\n",line.c_str());
         if (b.kind==CensusOutcome::Stop) ++stops[line];
         else if (a.kind!=b.kind || a.detail!=b.detail) ++differs[line];
         else if (a.gpr!=b.gpr) {
