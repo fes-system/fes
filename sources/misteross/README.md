@@ -165,11 +165,14 @@ and `build_atari_st_package.py`, sharing `build_machine_package.py` and the ZX81
 their packages are format 3 with firmware uploaded at launch.
 
 The persistent HDMI+PR shell producer `boards/de25nano/producers/build_hdmi_pr_shell_package.py`
-seals the `de25-hdmi-pr-shell-v1` bundle (`shell.core.rbf` plus the default 6-persona set
-`idle`, `zx81`, `486sx`, `pong`, `riscv`, and `spectrum` / `persona_spectrum_b2.slot0.rbf` ->
-`persona_spectrum.rbf` with `MAX_BUILD_RECORD_SIZE = 128 * 1024`). Unlike the standalone
+seals the `de25-hdmi-pr-shell-v1` bundle (`shell.core.rbf` plus the default 7-persona set
+`idle`, `zx81`, `486sx`, `pong`, `riscv`, `spectrum` / `persona_spectrum_b2.slot0.rbf` ->
+`persona_spectrum.rbf`, and `pcxt` / `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf` with
+`MAX_BUILD_RECORD_SIZE = 128 * 1024`). Unlike the standalone
 ZX81 persona's compiled ROM, `spectrum` requires a 16 KiB ROM uploaded at launch via
-`fes.fabric.firmware-upload` `1.0` and provides a 128 KiB M20K dual-bank tape/snapshot store;
+`fes.fabric.firmware-upload` `1.0` and provides a 128 KiB M20K dual-bank tape/snapshot store,
+and `pcxt` (`0xc0030008`, `fes.pcxt-dos`) requires a 73,728-byte BIOS+CGA/MDA font upload plus
+the 256 MiB HPS DDR window;
 see [boards/de25nano/hdmi_pr_shell/README.md](boards/de25nano/hdmi_pr_shell/README.md).
 The standard pc386 producer is `boards/de25nano/producers/build_pc386_package.py`;
 its package is format 2, with all machine memory in a window in HPS DDR.

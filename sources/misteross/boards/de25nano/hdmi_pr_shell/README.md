@@ -17,6 +17,7 @@ Terasic DE25-Nano (`A5EB013BB23BE4SCS`).
   - `pong` (`0xc0030004`, `fes.pong`, `persona_pong_b2` / `hdmi_pr_realcore_slot_pong`)
   - `riscv` (`0xc0030005`, `fes.riscv`, `persona_riscv_b2` / `hdmi_pr_realcore_slot_riscv`)
   - `spectrum` (`0xc0030006`, `fes.spectrum`, `persona_spectrum_b2` / `hdmi_pr_realcore_slot_spectrum`, emitting `persona_spectrum_b2.slot0.rbf` -> `persona_spectrum.rbf`; requires an uploaded 16 KiB ROM via `fes.fabric.firmware-upload` `1.0` and provides a 128 KiB M20K dual-bank store for `fes.media.spectrum-tape` and `fes.media.spectrum-snapshot`)
+  - `pcxt` (`0xc0030008`, `fes.pcxt-dos`, `persona_pcxt_b2` / `hdmi_pr_realcore_slot_pcxt`, emitting `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`; requires an uploaded 73,728-byte BIOS+CGA/MDA font image via `fes.fabric.firmware-upload` `1.0`, claims the 256 MiB HPS DDR window via `pcxt_pr_window_memory` for 1 MiB guest RAM/ROM and 360 KiB writable floppy storage, and outputs 720p60 CGA/MDA/Hercules via `pcxt_video_dynamic` + Agilex 5 M20K `pcxt_pr_video_dpram`; `0xc0030007` is left reserved)
 
 ## Resource & Timing Summary (5-Persona Sealed Build `45f7c1b24f6a549a30c3e8213bf1e9a2`)
 Sealed with Quartus Prime Pro `26.3.0 Build 114` (`100.00%` static `root_partition` reuse,
@@ -48,6 +49,11 @@ Adding `spectrum` (`0xc0030006`, `fes.spectrum`), sealed with Quartus Prime Pro 
 | `persona_pong_b2` | `0xc0030004` | `fes.pong` | `19` | `0` | `1` | `+0.001 ns` |
 | `persona_riscv_b2` | `0xc0030005` | `fes.riscv` | `19` | `0` | `1` | `+0.004 ns` |
 | `persona_spectrum_b2` | `0xc0030006` | `fes.spectrum` (16 KiB uploaded ROM, 128 KiB M20K store) | `19` | `0` | `1` | `+0.001 ns` |
+
+### PC/XT Compile Proof (`601671c98017cbaa4b9043e89c850f02`)
+Adding `pcxt` (`0xc0030008`, `fes.pcxt-dos`), compile-only proof with Quartus Prime Pro `26.3.0 Build 114` (`--personas idle,pcxt`, `package_timing_admission: true`, `control_build_id=45748463ad74c953f537d4a1215ce510`, `root_qdb_sha256=07d42cac68e85e66873887d05f6cb179c7b99c9b5336e9e5ef8e8575dcad30f4`, `pof0=0x01000000` / `e393bda199c7b40e24f508b6e1a60e75c0ac18e0fc3b06e8e740a0a8f13be0f4`, `100.00%` static `root_partition` reuse, `0/19` negative STA rows across `pr_base_b2` / `persona_idle_b2` / `persona_pcxt_b2`, `shell.core.rbf` `1,355,776` bytes, `persona_pcxt_b2.slot0.rbf` `1,400,832` bytes, `integrity: OK`):
+- `slot_inst` fit: `7,884.2 / 37,840 ALMs` (`20%`), `188 / 301 M20Ks` (`62%`), `0 / 135 DSPs` (`1` Critical Warning `19854` for PR RAM init values).
+- STA slack (`persona_pcxt_b2`): Setup `100 MHz +2.971 ns` / `74.25 MHz +2.763 ns` / `HDMI_TX_CLK +0.998 ns`, Hold worst `0.000 ns`. Exact-head DE25 kit HIL remains pending.
 
 ## Live DE25-Nano Hardware Acceptance (`de25-cbl` / `TRWU8CBL`)
 Verified live on `de25-cbl` at code commit `1d9134ab1` using `de25-hdmi-pr-shell` against
