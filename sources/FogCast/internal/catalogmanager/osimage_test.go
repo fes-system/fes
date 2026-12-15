@@ -280,6 +280,16 @@ func TestOSImageFollowsTheSignedChannel(t *testing.T) {
 	if offer, _ = mgr.OSImageOffer(ctx); offer.State != OSImageStaged || offer.Automatic {
 		t.Fatalf("after fallback offer = %+v", offer)
 	}
+	// A refused manual retry keeps the fallback record: the image does not
+	// become automatic again.
+	kit.activateErr = errors.New("kit is leased")
+	if err := mgr.ApplyOSImage(ctx, offer); err == nil {
+		t.Fatal("refused retry reported success")
+	}
+	if offer, _ = mgr.OSImageOffer(ctx); offer.State != OSImageStaged || offer.Automatic {
+		t.Fatalf("after refused retry offer = %+v", offer)
+	}
+	kit.activateErr = nil
 	if err := mgr.ApplyOSImage(ctx, offer); err != nil {
 		t.Fatalf("manual retry: %v", err)
 	}
