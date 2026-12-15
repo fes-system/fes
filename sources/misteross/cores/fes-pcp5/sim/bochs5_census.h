@@ -172,7 +172,9 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         if (operand) {
             f.bytes.push_back(uint8_t(operand->mod<<6 | unsigned(field)<<3 | operand->rm));
             f.bytes.insert(f.bytes.end(),operand->tail.begin(),operand->tail.end());
-            f.name+=(group(escape,op) ? " /"+std::to_string(field) : std::string(" /r"))+" "+operand->name;
+            // An x87 form on registers is one instruction for each ModR/M byte.
+            if (f.x87 && !operand->memory) f.name+=" "+hex(f.bytes.back());
+            else f.name+=(group(escape,op) ? " /"+std::to_string(field) : std::string(" /r"))+" "+operand->name;
         }
         const Bytes imm=immediate(escape,op,field<0 ? 0 : unsigned(field),word,address16);
         f.bytes.insert(f.bytes.end(),imm.begin(),imm.end());
@@ -218,8 +220,9 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                     if ((control && operand.rm!=1) || !usable(operand)) continue;
                     if (x87 && !operand.memory) continue;
                     add({},escape,op,int(field),&operand);
-                    // The operand size selects the layout of the x87 environment, and of nothing else.
-                    if (!x87 || (op==0xd9 && (field==4 || field==6))) add({0x66},escape,op,int(field),&operand);
+                    // The operand size selects the layout of the x87 environment, alone
+                    // (D9 /4 and /6) or at the head of the saved state (DD /4 and /6), and of nothing else.
+                    if (!x87 || ((op==0xd9 || op==0xdd) && (field==4 || field==6))) add({0x66},escape,op,int(field),&operand);
                     if (operand.memory) add({0x64},escape,op,int(field),&operand);
                     // Two prefixes, in both orders.
                     if (operand.memory && !x87 && !variant) {
@@ -576,6 +579,122 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         }
     }
 
+    // FLDENV and FRSTOR above read an image of single-precision 1.5s, whose
+    // tag word is zero. Here each restores what FNSTENV or FNSAVE has just
+    // stored at the same operand, in the same layout: a top that has moved,
+    // a register freed below it, a NaN, a zero, condition codes, and an
+    // invalid operation that the control word then unmasks, so that the
+    // image holds a pending exception. Each also loads an image written
+    // word by word, whose pointers, opcode and status use every field of
+    // the layout, with other bits set where the layout has none.
+    {
+        variant=0;
+        const Operand direct=code16 ? Operand{"mem16",0,6,{0x10,0x30},true} : Operand{"mem",0,5,{0x10,0x30,0,0},true};
+        // MOV m16,imm16 and an x87 instruction, at an absolute address.
+        auto store_word=[&](Bytes &code,uint32_t address,unsigned value) {
+            if (!code16) code.insert(code.end(),{0x66,0xc7,0x05,uint8_t(address),uint8_t(address>>8),0,0});
+            else code.insert(code.end(),{0xc7,0x06,uint8_t(address),uint8_t(address>>8)});
+            code.insert(code.end(),{uint8_t(value),uint8_t(value>>8)});
+        };
+        auto x87_at=[&](Bytes &code,uint8_t opcode,unsigned field,uint32_t address) {
+            code.push_back(opcode); code.push_back(uint8_t(field<<3 | (code16 ? 6 : 5)));
+            for (unsigned byte=0;byte<(code16 ? 2u : 4u);++byte) code.push_back(uint8_t(address>>(8*byte)));
+        };
+        for (unsigned op:{0xd9u,0xddu}) for (const Bytes &size:{Bytes{},Bytes{0x66}}) {
+            // FLDZ; FDIVR ST(0),ST(0); FXCH ST(1); FFREE ST(2); FXAM; FINCSTP,
+            // then a control word that unmasks the invalid operation.
+            Bytes used={0xd9,0xee,0xd8,0xf8,0xd9,0xc9,0xdd,0xc2,0xd9,0xe5,0xd9,0xf7};
+            store_word(used,0x3008,0x0b7e);
+            x87_at(used,0xd9,5,0x3008);
+            used.insert(used.end(),size.begin(),size.end());
+            x87_at(used,uint8_t(op),6,0x3010);
+            add(size,0,op,4,&direct);
+            forms.back().setup=used; forms.back().name+=" of the state just stored";
+            // The layout's width is the operand size's.
+            const bool dword=code16==!size.empty();
+            const std::vector<unsigned> words=dword ?
+                std::vector<unsigned>{0x0f7e,0x5555,0x7a81,0xaaaa,0xc3f0,0x1111,0x1234,0x89ab,0xc5c3,0xf5a5,0x5678,0x3333,0xcdef,0xe9ab} :
+                std::vector<unsigned>{0x0f7e,0x7a81,0xc3f0,0x1234,0xa5c3,0x5678,0x9abc};
+            Bytes written;
+            for (size_t n=0;n<words.size();++n) store_word(written,0x3010+2*uint32_t(n),words[n]);
+            add(size,0,op,4,&direct);
+            forms.back().setup=written; forms.back().name+=" of a written image";
+        }
+        // FLDL2T, FLDL2E, FLDPI, FLDLG2 and FLDLN2 round their last bit as
+        // the control word says. Above they load rounded to nearest; here
+        // they load rounded down, up and toward zero.
+        for (unsigned rm=1;rm<6;++rm) for (unsigned rounding=1;rounding<4;++rounding) {
+            const Operand st={"reg",3,rm,{},false};
+            Bytes rounded;
+            store_word(rounded,0x3008,0x037f | rounding<<10);
+            x87_at(rounded,0xd9,5,0x3008);
+            add({},0,0xd9,5,&st);
+            forms.back().setup=rounded; forms.back().name+=" rounding "+std::to_string(rounding);
+        }
+        // FXTRACT, FSCALE, FPREM and FPREM1 above find 2.0 over 1.0. Here
+        // each finds operands that tell its results apart: ST(0), and for the
+        // last three ST(1), are popped and loaded again as extended reals.
+        struct Real { unsigned sign_exponent; uint64_t significand; };
+        auto load_real=[&](Bytes &code,const Real &value) {
+            for (unsigned n=0;n<4;++n) store_word(code,0x3020+2*n,unsigned(value.significand>>(16*n))&0xffff);
+            store_word(code,0x3028,value.sign_exponent);
+            x87_at(code,0xdb,5,0x3020);
+        };
+        auto with=[&](unsigned rm,const char *text,const Real *y,const Real &x) {
+            const Operand st={"reg",3,rm&7,{},false};
+            Bytes loaded={0xdd,0xd8};                                   // FSTP ST(0)
+            if (y) { loaded.insert(loaded.end(),{0xdd,0xd8}); load_real(loaded,*y); }
+            load_real(loaded,x);
+            loaded.insert(loaded.end(),{0xd9,0xe5});                    // FXAM, for condition codes to keep or change
+            add({},0,0xd9,int(6+(rm>>3)),&st);
+            forms.back().setup=loaded; forms.back().name+=std::string(" of ")+text;
+        };
+        const Real pi={0x4000,0xc90fdaa22168c235ull}, minus_pi={0xc000,0xc90fdaa22168c235ull};
+        // FXTRACT: a negative value, the largest, the smallest normal, and
+        // a significand with its last bit set.
+        with(4,"minus pi",nullptr,minus_pi);
+        with(4,"the largest",nullptr,{0x7ffe,0xffffffffffffffffull});
+        with(4,"the smallest normal",nullptr,{0x0001,0x8000000000000000ull});
+        with(4,"a little over 2^-255",nullptr,{0x3f00,0x8000000000000001ull});
+        // FSCALE: a scale with a fraction, of either sign; one below one;
+        // scales that overflow, that underflow to nothing and to a denormal
+        // that rounds; and scales too large for the exponent to hold.
+        const Real one_and_half={0x3fff,0xc000000000000000ull}, all_ones={0x3fff,0xffffffffffffffffull};
+        const Real three_and_half={0x4000,0xe000000000000000ull}, minus_three_and_half={0xc000,0xe000000000000000ull};
+        const Real three_quarters={0x3ffe,0xc000000000000000ull};
+        const Real thirty_thousand={0x400d,0xea60000000000000ull}, minus_thirty_thousand={0xc00d,0xea60000000000000ull};
+        const Real minus_16390={0xc00d,0x800c000000000000ull};
+        const Real two_to_20={0x4013,0x8000000000000000ull}, minus_two_to_20={0xc013,0x8000000000000000ull};
+        with(13,"pi by 3.5",&three_and_half,pi);
+        with(13,"minus pi by -3.5",&minus_three_and_half,minus_pi);
+        with(13,"1.5 by 0.75",&three_quarters,one_and_half);
+        with(13,"1.5 by 30000",&thirty_thousand,one_and_half);
+        with(13,"1.5 by -30000",&minus_thirty_thousand,one_and_half);
+        with(13,"all ones by -16390",&minus_16390,all_ones);
+        with(13,"1.5 by 2^20",&two_to_20,one_and_half);
+        with(13,"1.5 by -2^20",&minus_two_to_20,one_and_half);
+        // FPREM and FPREM1: quotients whose low three bits differ, either
+        // sign of dividend and divisor, ties, a dividend below the divisor
+        // and below half of it, and exponents 63, 64 and 81 apart, of which
+        // the last two reduce only in part.
+        const Real two={0x4000,0x8000000000000000ull}, two_and_half={0x4000,0xa000000000000000ull};
+        const Real minus_two_and_half={0xc000,0xa000000000000000ull}, three={0x4000,0xc000000000000000ull};
+        const Real root_two={0x3fff,0xb504f333f9de6484ull};
+        for (unsigned rm:{8u,5u}) {
+            with(rm,"32 pi over 2.5",&two_and_half,{0x4005,0xc90fdaa22168c235ull});
+            with(rm,"minus 32 pi over 2.5",&two_and_half,{0xc005,0xc90fdaa22168c235ull});
+            with(rm,"32 pi over -2.5",&minus_two_and_half,{0x4005,0xc90fdaa22168c235ull});
+            with(rm,"11 over 2",&two,{0x4002,0xb000000000000000ull});
+            with(rm,"7 over 2",&two,{0x4001,0xe000000000000000ull});
+            with(rm,"10 over 3",&three,{0x4002,0xa000000000000000ull});
+            with(rm,"1.5 over 2",&two,one_and_half);
+            with(rm,"0.75 over 2",&two,three_quarters);
+            with(rm,"2^63 pi over root two",&root_two,{0x403f,0xc90fdaa22168c235ull});
+            with(rm,"2^62 pi over root two",&root_two,{0x403e,0xc90fdaa22168c235ull});
+            with(rm,"2^80 pi over root two",&root_two,{0x4050,0xc90fdaa22168c235ull});
+        }
+    }
+
     // Every x87 form runs again on an empty register stack and on a full one.
     {
         const size_t count=forms.size();
@@ -712,8 +831,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         return code;
     };
     // Where an x87 form's epilogue stores the x87 state: the status and
-    // control words the form left, the environment in the modes whose
-    // layout the RTL holds, and then each register from the top down with
+    // control words the form left, the environment, and then each register
+    // from the top down with
     // the status word its store leaves, which tells an empty register from
     // one that holds the indefinite.
     const uint32_t x87_saved=0x8800, x87_environment=x87_saved+0x10, x87_registers=x87_saved+0x30;
@@ -804,9 +923,11 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             };
             at(0xdd,7,x87_saved);                                                           // FNSTSW
             at(0xd9,7,x87_saved+2);                                                         // FNSTCW
-            // The 28 bytes of protected mode with a 32-bit operand size:
-            // the tags, and the last instruction and operand.
-            if (!real) { if (code16) program.push_back(0x66); at(0xd9,6,x87_environment); } // FNSTENV
+            // The 28 bytes of a 32-bit operand size: the tags, and the last
+            // instruction and operand, which real and virtual 8086 code
+            // stores as linear addresses.
+            if (code16) program.push_back(0x66);
+            at(0xd9,6,x87_environment);                                                     // FNSTENV
             // A form may have unmasked the exceptions the stores below raise.
             put(x87_saved+4,{0x7f,0x03});
             program.insert(program.end(),{0xdb,0xe2}); at(0xd9,5,x87_saved+4);              // FNCLEX; FLDCW
@@ -972,7 +1093,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         auto word=[&](uint32_t address) { return unsigned(pentium_ram[address] | pentium_ram[address+1]<<8); };
         const unsigned depth=stack==Form::Two ? 2 : stack==Form::Empty ? 0 : 8;
         check(word(x87_saved+2)==0x037f && (word(x87_saved)>>11&7)==((8-depth)&7),"the x87 epilogue does not store the status and control words");
-        if (!real) check(word(x87_environment+8)==(depth==8 ? 0 : depth==2 ? 0x0fff : 0xffff),"the x87 epilogue does not store the tags");
+        check(word(x87_environment+8)==(depth==8 ? 0 : depth==2 ? 0x0fff : 0xffff),"the x87 epilogue does not store the tags");
         for (unsigned n=0;n<8;++n) {
             // Storing an empty register reports a stack fault.
             check((word(x87_registers+16*n+10)&0x41)==(n<depth ? 0u : 0x41u),"the x87 epilogue does not tell an empty register");

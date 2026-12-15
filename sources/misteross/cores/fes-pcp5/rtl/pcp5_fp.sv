@@ -9,10 +9,26 @@ package pcp5_fp_format_pkg;
 
     // The scalar sequencer has already decoded the instruction and its
     // segmented effective address. The x87 unit still owns operand transfers.
+    // FLDENV, FNSTENV, FRSTOR and FNSAVE move the x87 state in one of four
+    // layouts. The unit moves the 28 bytes of 32-bit protected code itself.
+    // The sequencer runs the rest as steps, each one transfer the unit
+    // already knows the width of, and names the step here:
+    //   STEP_IMAGE    one register's ten bytes, by the opcodes of FLD and
+    //                 FSTP m80real, whatever its tag, with nothing raised;
+    //   STEP_FIELD16  one word of the 14-byte environment, by the opcodes of
+    //                 FLDCW and FNSTCW, the field in the ModR/M r/m bits;
+    //   STEP_FIELD32  one doubleword of the 28-byte environment of real and
+    //                 virtual 8086 code.
+    typedef enum logic [2:0] {STEP_NONE, STEP_IMAGE, STEP_FIELD16, STEP_FIELD32,
+                              STEP_PREM1 = 3'd5, STEP_PREM = 3'd6, STEP_SCALE = 3'd7} step_t;
     typedef struct packed {
         logic [7:0] opcode, modrm;
         logic [15:0] selector;
         logic [31:0] offset, ip;
+        step_t step;
+        // The layout of real and virtual 8086 code: the two pointers are
+        // linear addresses, and the opcode shares a field with one of them.
+        logic real_layout;
     } scalar_x87_t;
 
     function automatic format_t decode_format(input logic [7:0] op, rm_byte);
@@ -243,6 +259,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     input logic issue, register_issue,
     // The scalar sequencer issues this instruction, behind an empty queue.
     input logic sequenced,
+    // The step of a state transfer the sequencer is running, and its layout.
+    input pcp5_fp_format_pkg::step_t step,
+    input logic step_real,
     // An FXCH paired behind this issue: it exchanges ST(0) with
     // ST(exchange_index) of the stack this instruction leaves, unless this
     // instruction holds younger issue, when it is left to run on its own.
@@ -274,7 +293,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     typedef enum logic [4:0] {
         INVALID, LOAD, EXCHANGE, ARITH, STORE_INT, LOAD_CONTROL, STORE_CONTROL,
         INIT, CLEAR_FLAGS, WAIT_FP, STORE_STATUS, SIGN_CHANGE, STORE_REAL, STORE_REGISTER, ROUND_INTEGER, STORE_REAL80,
-        LOAD_ENV, STORE_ENV, TRIG, STACK_CONTROL, EXAMINE, LEGACY
+        LOAD_ENV, STORE_ENV, TRIG, STACK_CONTROL, EXAMINE, LEGACY,
+        FIELD_LOAD, FIELD_STORE, IMAGE_LOAD, IMAGE_STORE
     } action_t;
     action_t action;
     op_t operation;
@@ -285,6 +305,18 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     logic memory, pop, reverse_args, compare_op, compare_pop2, to_i, test_zero;
     format_t format;
     logic load_copy, load_one, load_zero;
+
+    // The sequencer's steps of a state transfer. No instruction the pipes
+    // issue is one.
+    wire image_step = sequenced && step == STEP_IMAGE;
+    wire field_step = sequenced && step[2:1] == 2'b01;
+    // FPREM1, FPREM and FSCALE take ST(1) as well as ST(0). The sequencer
+    // issues each as D9 C1 with the instruction in the step, so that the
+    // register the ModR/M byte names, which the unit reads anyway, is ST(1).
+    wire pair_step = sequenced && step[2];
+    wire [7:0] pair_modrm = step == STEP_PREM1 ? 8'hf5 : step == STEP_PREM ? 8'hf8 : 8'hfd;
+    wire field_dword = step[0];
+    wire [2:0] field = modrm[2:0];
 
     assign memory = modrm[7:6] != 3;
     assign index = top + modrm[2:0];
@@ -354,9 +386,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         0: action = LOAD;
                         2, 3: begin action = STORE_REAL; pop = modrm[3]; end
                         4: action = LOAD_ENV;
-                        5: action = LOAD_CONTROL;
+                        5: action = field_step ? FIELD_LOAD : LOAD_CONTROL;
                         6: action = STORE_ENV;
-                        7: action = STORE_CONTROL;
+                        7: action = field_step ? FIELD_STORE : STORE_CONTROL;
                         default: ;
                     endcase
                 end else if (modrm[7:3] == 5'b11000) begin
@@ -380,9 +412,12 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         end
                         8'he5: action = EXAMINE; // FXAM
                         8'he8: begin action = LOAD; load_one = 1; end
+                        // FLDL2T, FLDL2E, FLDPI, FLDLG2 and FLDLN2, for the sequencer.
+                        8'he9, 8'hea, 8'heb, 8'hec, 8'hed: if (sequenced) begin action = LOAD; load_one = 1; end
                         8'hee: begin action = LOAD; load_zero = 1; end
                         8'hfa: begin action = ARITH; operation = OP_SQRT; end
                         8'hf2,8'hfb,8'hfe,8'hff: action = TRIG;
+                        8'hf4: if (sequenced) action = TRIG; // FXTRACT
                         8'hfc: action = ROUND_INTEGER;
                         default: ;
                     endcase
@@ -398,6 +433,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 if (memory && (modrm[5:3] == 2 || modrm[5:3] == 3)) begin
                     action = STORE_INT;
                     pop = modrm[3];
+                end
+                if (image_step) begin
+                    action = modrm[4] ? IMAGE_STORE : IMAGE_LOAD;
+                    pop = 0;
                 end
             end
             8'hdd: begin
@@ -432,6 +471,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             end
             default: ;
         endcase
+        if (pair_step) action = TRIG;
     end
 
     // Widen real/integer operands exactly. A raw extended-real load
@@ -562,7 +602,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     logic exception_hold;
     logic [2:0] hold_slot;
     logic trig_active, trig_push, trig_cosine, trig_done, trig_req, trig_zero, trig_sign;
-    logic trig_denormal;
+    logic trig_denormal, trig_exact_run, trig_remainder, trig_partial;
+    logic [2:0] trig_quotient;
     logic [2:0] trig_slot, trig_backend_op;
     logic [66:0] trig_significand;
     logic signed [17:0] trig_exponent;
@@ -625,12 +666,23 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     assign st0 = st0_forward ? result.value : regs[src0];
     assign st0_valid = valid[src0] && (!pending[src0] || st0_forward);
 
-    wire trig_wants_push = modrm inside {8'hf2,8'hfb};
-    wire trig_range = arg0[78:64] >= 15'd16446 && arg0[78:64] != 15'h7fff;
-    wire trig_calculate = action == TRIG && !is_zero(arg0) && !trig_range;
+    // FXTRACT runs on the same engine and is exact: ST(0) takes the
+    // exponent and the significand is pushed, as FSINCOS pushes its cosine.
+    // So are FPREM1, FPREM and FSCALE, which leave their result in ST(0).
+    wire trig_exact = pair_step || modrm == 8'hf4;
+    wire trig_wants_push = modrm inside {8'hf2,8'hfb,8'hf4};
+    wire trig_range = !trig_exact && arg0[78:64] >= 15'd16446 && arg0[78:64] != 15'h7fff;
+    // An empty ST(0) is a stack underflow, and a second result with no
+    // free register to take it a stack overflow. Masked, and from the
+    // sequencer, either leaves the indefinite in every result.
+    wire trig_underflow = action == TRIG && (!valid[src0] || (pair_step && !valid[srci]));
+    wire trig_overflow = action == TRIG && valid[src0] && trig_wants_push && valid[push_reg] && !trig_range;
+    wire trig_fault = trig_underflow || trig_overflow;
+    wire trig_calculate = action == TRIG && !is_zero(arg0) && !trig_range && !trig_fault;
     wire trig_start = issue && trig_calculate;
-    wire [3:0] trig_instruction = modrm == 8'hf2 ? TR_FPTAN : modrm == 8'hfb ? TR_FSINCOS :
-                                  modrm == 8'hfe ? TR_FSIN : TR_FCOS;
+    wire [3:0] trig_instruction = pair_step ? (step == STEP_PREM1 ? TR_FPREM1 : step == STEP_PREM ? TR_FPREM : TR_FSCALE) :
+                                  modrm == 8'hf2 ? TR_FPTAN : modrm == 8'hfb ? TR_FSINCOS :
+                                  modrm == 8'hfe ? TR_FSIN : modrm == 8'hf4 ? TR_FXTRACT : TR_FCOS;
     logic [79:0] trig_operand;
 `ifdef PCP5_HIGH_CLOCK
     // The microsequencer samples only the instruction on start. Its first
@@ -650,11 +702,14 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     fes_x87_trans trig (
         .clk,.reset,.cancel(1'b0),.start(trig_start),.instruction(trig_instruction),.rc(control_word[11:10]),
         .xs(trig_operand[79]),.xe(trig_input_exp),.xm(trig_operand[63:0] << trig_shift),
-        .ys(1'b0),.ye(18'sd0),.ym(64'd0),.bcd(72'd0),
+        // y is ST(1) for the forms that take it: the sequencer's wait,
+        // which follows with the same ModR/M byte, names it until the run
+        // ends. No other form's microprogram reads y.
+        .ys(argi[79]),.ye($signed({3'd0,argi[78:64]}) - 18'sd16383),.ym(argi[63:0]),.bcd(72'd0),
         .req_valid(trig_req),.req_ready(arith_ready),.req_op(trig_backend_op),.req_a(trig_left),.req_b(trig_right),
         .raw_valid(raw_valid && trig_active),.raw,.busy(),.done(trig_done),.fin_zero(trig_zero),.fin_sign(trig_sign),
         .fin_exp(trig_exponent),.fin_sig(trig_significand),.second_mode(),.second(trig_second),
-        .prem_q(),.prem_part(),.rnd_pe(),.rnd_c1()
+        .prem_q(trig_quotient),.prem_part(trig_partial),.rnd_pe(),.rnd_c1()
     );
     always_comb begin
         round_input = raw;
@@ -668,7 +723,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             round_input.significand = trig_significand;
             round_input.special = trig_zero;
             round_input.value = {trig_sign,79'd0};
-            round_input.flags = {1'b1,3'd0,trig_denormal,1'b0};
+            // A transcendental is inexact by definition; an exact form's
+            // flags are its last rounding's.
+            round_input.flags = {!trig_exact_run,3'd0,trig_denormal,1'b0};
         end
     end
 
@@ -691,6 +748,28 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     end
     assign mem_load_env = action == LOAD_ENV;
     assign mem_env = mem_load_env || action == STORE_ENV;
+    // One field of the environment for a sequencer step. Fields 0 to 2 are
+    // the control, status and tag words. Protected 16-bit code then stores
+    // the two pointers as offset (3, 5) and selector (4, 6). Real and virtual
+    // 8086 code stores each as a linear address, selector * 16 + offset: its
+    // low word in 3 and 5, and the rest twelve bits up in 4 and 6, where the
+    // instruction's pointer leaves the opcode its low eleven bits.
+    wire data_pointer = field[2] && field != 3'd4;
+    wire [15:0] pointer_selector = data_pointer ? last_ds : last_cs;
+    wire [31:0] pointer_offset = data_pointer ? last_data : last_ip;
+    wire [31:0] pointer = pointer_offset + {12'd0,step_real ? pointer_selector : 16'd0,4'd0};
+    // A linear address read back: twenty bits of it from the 14 bytes, all of
+    // it from the 28. Protected code holds a 16-bit offset.
+    wire [15:0] pointer_high = step_real ? {field_dword ? mem_rdata[27:16] : 12'd0,mem_rdata[15:12]} : 16'd0;
+    logic [31:0] field_value;
+    always_comb case (field)
+        0: field_value = {16'hffff,control_word};
+        1: field_value = {16'hffff,status};
+        2: field_value = {16'hffff,tag_word};
+        3, 5: field_value = {16'hffff,pointer[15:0]};
+        default: field_value = step_real ? {4'd0,pointer[31:16],1'b0,data_pointer ? 11'd0 : last_opcode} :
+                                           {16'hffff,pointer_selector};
+    endcase
 
     // FIST(P) m32/m64 round once, then test the signed destination range.
     // Use the packet's saved width before the live action decode. Direct
@@ -894,6 +973,25 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire real_store_increment = wide_real_store ? real64_increment : real32_increment;
 
     localparam logic [79:0] INDEFINITE = 80'hffffc000000000000000;
+    // The constants D9 E8 to D9 ED load, by the low bits of the ModR/M
+    // byte: 1.0, then log2 10, log2 e, pi, log10 2 and ln 2. Each of the
+    // five is the Pentium's longer internal constant rounded to 64 bits by
+    // the rounding control: the value here is the one rounded down or
+    // toward zero, and rounding up takes the next. To nearest, log2 10
+    // rounds down and the other four up.
+    logic [79:0] loaded_constant;
+    always_comb begin
+        logic next;
+        next = control_word[11:10] == 2'b10 || (control_word[11:10] == 2'b00 && modrm[2:0] != 3'd1);
+        case (modrm[2:0])
+            3'd1: loaded_constant = {16'h4000,56'hd49a784bcd1b8a,next ? 8'hff : 8'hfe};
+            3'd2: loaded_constant = {16'h3fff,56'hb8aa3b295c17f0,next ? 8'hbc : 8'hbb};
+            3'd3: loaded_constant = {16'h4000,56'hc90fdaa22168c2,next ? 8'h35 : 8'h34};
+            3'd4: loaded_constant = {16'h3ffd,56'h9a209a84fbcff7,next ? 8'h99 : 8'h98};
+            3'd5: loaded_constant = {16'h3ffe,56'hb17217f7d1cf79,next ? 8'hac : 8'hab};
+            default: loaded_constant = 80'h3fff8000000000000000;
+        endcase
+    end
     // D9 D8+i only pops an empty ST(0).
     wire empty_quiet = action == STORE_REGISTER && !valid[src0] && opcode == 8'hd9;
     wire empty_copy = action == STORE_REGISTER && !valid[src0] && opcode != 8'hd9;
@@ -905,7 +1003,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // unit takes the instruction, and when, does not depend on it.
     wire test_invalid = test_zero && valid[src0] && (is_nan(arg0) || is_unsupported(arg0));
     wire empty_compare = stack_compare || test_invalid;
-    wire [79:0] raw_store = valid[src0] ? arg0 : INDEFINITE;
+    wire [79:0] raw_store = valid[src0] || image_step ? arg0 : INDEFINITE;
     wire empty_extended_store = action == STORE_REAL80 && !valid[src0];
     // A stack fault with the invalid operation masked. A source that is
     // empty reads as the indefinite, and so the result is the indefinite; a
@@ -932,7 +1030,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                           !arg0[63] ? 3'b000 :
                           arg0[78:64] != 15'h7fff ? 3'b010 : {1'b0,arg0[62:0] == 0,1'b1};
     wire dispatch_stack_fault = empty_arith || empty_copy || empty_extended_store || empty_integer ||
-                                load_fault || exchange_fault || sign_fault;
+                                load_fault || exchange_fault || sign_fault || trig_fault;
     wire [6:0] nonreal_dispatch_flags = test_invalid ? 7'h01 : dispatch_stack_fault ? 7'h41 :
                                        action == ROUND_INTEGER ? integral_flags :
                                        {1'b0,action == STORE_INT ? int_flags :
@@ -982,7 +1080,11 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire exchanging = exchange && !hold_issue;
     wire [2:0] left_top = action == LOAD ? top - 3'd1 : pop ? top + (compare_pop2 ? 3'd2 : 3'd1) : top;
     wire [2:0] exchanged = left_top + exchange_index;
-    wire nonwaiting = action inside {STORE_STATUS,STORE_CONTROL,STORE_ENV,INIT,CLEAR_FLAGS,LEGACY};
+    // Of a state transfer's steps only the first of a load waits: its
+    // control word may unmask what the status word then holds.
+    wire nonwaiting = action inside {STORE_STATUS,STORE_CONTROL,STORE_ENV,INIT,CLEAR_FLAGS,LEGACY,
+                                     FIELD_STORE,IMAGE_LOAD,IMAGE_STORE} ||
+                      (action == FIELD_LOAD && field != 0);
     assign waits_for_error = pending_error && action != INVALID && !nonwaiting;
     // Segment bounds depend on the encoded operand. An unmasked store
     // exception suppresses its request but does not select a different span.
@@ -1023,9 +1125,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 if (qword_integer_store) mem_upper_wdata = {16'd0,int_result[63:32]};
                 else if (wide_real_store) mem_upper_wdata = {16'd0,real64_result[63:32]};
             end
-            STORE_REAL80: begin
-                supported = masks_supported;
-                ready &= empty_extended_store || available(src0);
+            STORE_REAL80, IMAGE_STORE: begin
+                supported = masks_supported || image_step;
+                ready &= (empty_extended_store || available(src0)) && !(image_step && busy);
                 operand_be = 4'hf;
                 mem_store = 1;
                 mem_wdata = raw_store[31:0];
@@ -1037,8 +1139,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             end
             ROUND_INTEGER: begin supported = masks_supported; ready &= available(src0); end
             TRIG: begin
-                supported = masks_supported && valid[src0] && !is_unsupported(arg0) && !is_inf(arg0) && !is_nan(arg0) &&
-                            (!trig_wants_push || !valid[push_reg] || trig_range);
+                // The exact forms run for normal operands only.
+                supported = masks_supported && (trig_underflow ? answer_fault :
+                            !is_unsupported(arg0) && !is_inf(arg0) && !is_nan(arg0) && (!trig_overflow || answer_fault) &&
+                            (!trig_exact || (is_normal(arg0) && (!pair_step || is_normal(argi)))));
                 ready &= !busy && available(src0) && (!trig_wants_push || available(push_reg));
             end
             SIGN_CHANGE: begin supported = valid[src0] || answer_fault; ready &= available(src0); end
@@ -1067,6 +1171,16 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 endcase
             end
             WAIT_FP, INIT, CLEAR_FLAGS: ready &= !busy;
+            IMAGE_LOAD: begin
+                ready &= !busy;
+                operand_be = 4'hf;
+            end
+            FIELD_LOAD, FIELD_STORE: begin
+                ready &= !busy;
+                operand_be = field_dword ? 4'hf : 4'h3;
+                mem_store = action == FIELD_STORE;
+                mem_wdata = field_value;
+            end
             STACK_CONTROL: ready &= available(src0) && available(srci);
             EXAMINE: ready &= available(src0);
             default: ;
@@ -1117,19 +1231,20 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire registers_live = !(reset || (register_issue && action == INIT));
     wire issue_write = registers_live && issue && !dispatch_unmasked;
     wire trig_result = registers_live && result_valid && trig_active;
-    wire trig_constant = issue_write && action == TRIG && !trig_calculate && !trig_range;
+    wire trig_constant = issue_write && action == TRIG && !trig_calculate && (!trig_range || trig_underflow);
     wire write_result = trig_result || (registers_live && result_valid && commit_forward);
     wire [2:0] result_reg = trig_active ? src0 : returned;
-    wire load_write = issue_write && action == LOAD;
+    wire load_write = issue_write && (action == LOAD || action == IMAGE_LOAD);
     wire write_pushed = (trig_result && trig_push) || load_write || (trig_constant && trig_wants_push);
-    wire [79:0] pushed_value = load_write ? (load_fault ? INDEFINITE : load_one ? ONE : load_zero ? 80'd0 :
-                                             load_copy ? argi : memory_value) :
-                               trig_constant || !trig_cosine ? ONE : trig_second;
+    wire [79:0] pushed_value = load_write ? (load_fault ? INDEFINITE : load_one ? loaded_constant :
+                                             load_zero ? 80'd0 : load_copy ? argi : memory_value) :
+                               trig_constant ? (trig_fault ? INDEFINITE : ONE) :
+                               trig_cosine ? trig_second : ONE;
     wire write_first = issue_write && (fill_first || action == ROUND_INTEGER ||
-                                       (trig_constant && modrm == 8'hff));
+                                       (trig_constant && (trig_fault || modrm == 8'hff)));
     wire [79:0] first_value = fill_first ? (action == SIGN_CHANGE && valid[src0] ?
                                             {modrm[0] ? 1'b0 : !arg0[79],arg0[78:0]} : INDEFINITE) :
-                              action == ROUND_INTEGER ? integral_value : ONE;
+                              action == ROUND_INTEGER ? integral_value : trig_fault ? INDEFINITE : ONE;
     wire write_second = issue_write && fill_second;
     wire [79:0] second_value = action == STORE_REGISTER && valid[src0] ? arg0 : INDEFINITE;
     for (genvar r=0; r<8; r++) begin : register_file
@@ -1183,6 +1298,12 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 done[trig_slot] <= 1;
                 flags[trig_slot] <= {1'b0,result.flags};
                 increments[trig_slot] <= result.incremented;
+                // FPREM and FPREM1: C2 alone for a partial remainder, or the
+                // quotient's low three bits in C0, C3 and C1.
+                if (trig_remainder) begin
+                    cc[trig_slot] <= trig_partial ? 3'b010 : {trig_quotient[1],1'b0,trig_quotient[2]};
+                    increments[trig_slot] <= !trig_partial && trig_quotient[0];
+                end
             end else if (result_valid) begin
                 if (writes_value[result_slot]) pending[returned] <= 0;
                 done[result_slot] <= 1;
@@ -1206,14 +1327,15 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             if (register_issue && empty_compare) cc[tail] <= 3'b111;
             if (issue && memory && empty_arith) cc[tail] <= 3'b111;
             if (register_issue && action == TRIG)
-                cc[tail] <= {condition_codes[2],trig_range,condition_codes[0]};
+                cc[tail] <= {condition_codes[2],trig_exact ? condition_codes[1] : trig_range && !trig_underflow,
+                             condition_codes[0]};
             if (register_issue && action == EXAMINE) cc[tail] <= examined;
             if (issue) begin
                 if (action inside {LOAD,EXCHANGE,ARITH,STORE_INT,SIGN_CHANGE,STORE_REAL,STORE_REGISTER,
                                    ROUND_INTEGER,STORE_REAL80,TRIG,STACK_CONTROL,EXAMINE}) begin
                     last_ip <= exchanging ? exchange_ip : instruction_offset;
                     last_cs <= code_selector;
-                    last_opcode <= exchanging ? {8'h39,exchange_index} : {opcode[2:0],modrm};
+                    last_opcode <= exchanging ? {8'h39,exchange_index} : {opcode[2:0],pair_step ? pair_modrm : modrm};
                     if (memory) begin
                         last_data <= data_offset;
                         last_ds <= data_selector;
@@ -1231,7 +1353,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 // C1 tells a stack overflow from an underflow.
                 increments[tail] <= exchanging ? 1'b0 : action == STORE_REAL ? real_store_increment :
                                     action == ROUND_INTEGER ? integral_up : action == EXAMINE ? arg0[79] :
-                                    load_overflow || (action == STORE_INT && int_increment);
+                                    load_overflow || trig_overflow || (action == STORE_INT && int_increment);
                 writes_value[tail] <= action == ARITH && !compare_op;
                 result_dest[tail] <= destination;
                 tail <= tail + 1'b1;
@@ -1244,10 +1366,17 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                     deferred_pop_two <= compare_pop2;
                 end
                 if (!dispatch_unmasked) case (action)
-                    LOAD: begin
-                        valid[push_reg] <= 1;
+                    // A register's image goes below the top as a load does
+                    // and turns the stack the same way: eight of them, the
+                    // image of ST(7) first, leave the top where it was. The
+                    // tags are the environment's and stay.
+                    LOAD, IMAGE_LOAD: begin
+                        if (!image_step) valid[push_reg] <= 1;
                         top <= top - 1'b1;
                     end
+                    // Storing ST(0) and turning the stack up eight times
+                    // stores every register and leaves the top where it was.
+                    IMAGE_STORE: top <= top + 1'b1;
                     EXCHANGE: begin names[top] <= srci; names[index] <= src0; end
                     ROUND_INTEGER: valid[src0] <= 1;
                     ARITH: if (!compare_op && !empty_arith) pending[destination] <= 1;
@@ -1255,14 +1384,44 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         trig_active <= 1;
                         trig_slot <= tail;
                         trig_push <= trig_wants_push;
-                        trig_cosine <= modrm == 8'hfb;
+                        trig_cosine <= modrm == 8'hfb || modrm == 8'hf4;
                         trig_denormal <= is_denormal(arg0);
-                    end else if (!trig_range && trig_wants_push) begin
-                        valid[push_reg] <= 1;
-                        top <= top-1'b1;
+                        trig_exact_run <= trig_exact;
+                        trig_remainder <= pair_step && step != STEP_SCALE;
+                    end else if (!trig_range || trig_underflow) begin
+                        if (trig_fault) valid[src0] <= 1;
+                        if (trig_wants_push) begin
+                            valid[push_reg] <= 1;
+                            top <= top-1'b1;
+                        end
                     end
                     LOAD_CONTROL: control_word <= (mem_rdata[15:0] & 16'h1f3f) | 16'h0040;
                     STORE_ENV: control_word[5:0] <= 6'h3f;
+                    // The last field stored ends FNSTENV, which masks every exception.
+                    FIELD_STORE: if (field == 6) control_word[5:0] <= 6'h3f;
+                    FIELD_LOAD: case (field)
+                        0: control_word <= (mem_rdata[15:0] & 16'h1f3f) | 16'h0040;
+                        1: begin
+                            sticky <= mem_rdata[6:0];
+                            top <= mem_rdata[13:11];
+                            {condition_codes[2],condition_codes[1],c1,condition_codes[0]}
+                                <= {mem_rdata[14],mem_rdata[10:8]};
+                        end
+                        2: for (int i=0; i<8; i++) valid[names[i]] <= mem_rdata[2*i+:2] != 2'b11;
+                        3: last_ip[15:0] <= mem_rdata[15:0];
+                        4: begin
+                            last_ip[31:16] <= pointer_high;
+                            last_cs <= step_real ? 16'd0 : mem_rdata[15:0];
+                            // The 14 bytes of protected code hold no opcode.
+                            last_opcode <= step_real ? mem_rdata[10:0] : 11'd0;
+                        end
+                        5: last_data[15:0] <= mem_rdata[15:0];
+                        6: begin
+                            last_data[31:16] <= pointer_high;
+                            last_ds <= step_real ? 16'd0 : mem_rdata[15:0];
+                        end
+                        default: ;
+                    endcase
                     LOAD_ENV: begin
                         control_word <= (env_read[15:0] & 16'h1f3f) | 16'h0040;
                         sticky <= env_read[38:32];

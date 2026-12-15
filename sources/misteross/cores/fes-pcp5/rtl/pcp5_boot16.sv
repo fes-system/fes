@@ -922,6 +922,37 @@ module pcp5_boot16 (
     wire short_jcc=op[7:4]==4'h7;
     wire sequencer_x87_memory=sequencer_x87 && op!=8'h9b && mr[7:6]!=3;
     logic [7:0] scalar_x87_opcode, scalar_x87_modrm;
+    // FLDENV, FNSTENV, FRSTOR and FNSAVE. The unit moves the 28-byte
+    // environment of 32-bit protected code in one transfer. Everything else
+    // of the four runs here as steps, each an instruction the unit already
+    // moves the operand of: an environment in another layout as seven words
+    // or doublewords, the eight registers ten bytes at a time, and FNSAVE's
+    // closing FNINIT.
+    wire x87_state=sequencer_x87_memory && (op==8'hd9 || op==8'hdd) && (field inside {3'd4,3'd6});
+    wire x87_native_layout=pm && wide;
+    // FPREM1, FPREM and FSCALE take ST(1) as well as ST(0), and go to the
+    // unit as D9 C1, which names ST(1), with the instruction in the step.
+    // The unit answers when it has started one and reads ST(1) until it has
+    // finished, so a wait with the same ModR/M byte follows.
+    wire x87_pair=sequencer_x87 && op==8'hd9 && (mr inside {8'hf5,8'hf8,8'hfd});
+    // x87_step: 0 to 6 the environment, 7 to 14 the registers, 15 FNINIT.
+    logic [3:0] x87_step;
+    logic x87_stepped, x87_registers, x87_restore, x87_native, x87_dword;
+    pcp5_fp_format_pkg::step_t x87_kind;
+    logic x87_real;
+    // The whole image, which the first transfer checks against the limit.
+    wire [6:0] x87_image_span=(x87_registers ? 7'd80 : 7'd0)+(x87_native || x87_dword ? 7'd28 : 7'd14);
+    wire x87_environment_done=x87_native || x87_step==4'd6;
+    wire [3:0] x87_next_step=x87_step+4'd1;
+    // Loads take the registers from the last down, stores from the first up.
+    logic signed [7:0] x87_advance;
+    always_comb begin
+        logic [7:0] width;
+        width=x87_native ? 8'd28 : x87_dword ? 8'd4 : 8'd2;
+        if (x87_step[3:0]>=4'd7) x87_advance=x87_restore ? -8'sd10 : 8'sd10;
+        else if (x87_environment_done && x87_restore) x87_advance=width+8'd70;
+        else x87_advance=width;
+    end
     // LES, LDS, LSS, LFS and LGS check their pointer's segment in protected
     // mode, and under an address-size prefix in real mode.
     wire checked_pointer=(pm || address_prefix) && (op==8'hc4 || op==8'hc5 || ext_ptr);
@@ -1019,6 +1050,8 @@ module pcp5_boot16 (
     assign scalar_x87.selector=selector_value(mem_segment_id);
     assign scalar_x87.offset=first_ea_offset;
     assign scalar_x87.ip=ip;
+    assign scalar_x87.step=x87_kind;
+    assign scalar_x87.real_layout=x87_real;
     assign scalar_x87_base=mem_alu_segment;
     // This fault gates the fast engine's memory request, and the unit decodes
     // the span late. The room under the limit comes from registers, so the
@@ -1032,8 +1065,14 @@ module pcp5_boot16 (
         last=span-7'd1;
         x87_past=span==0 ? x87_empty_past : x87_room[33] || (x87_room_short && last>x87_room[6:0]);
     endfunction
+    // A stepped instruction checks its whole image, as one run of bytes,
+    // before the first transfer, so a fault leaves memory and the x87 state
+    // as they were. The later steps then lie under the limit and pass their
+    // own narrower checks.
+    wire x87_whole_check=x87_stepped && x87_step==0;
     assign scalar_x87_limit_fault=scalar_x87_active && scalar_x87_memory &&
-                                 (scalar_x87_tword ? x87_past(7'd10) : x87_past(scalar_x87_span));
+                                 (x87_whole_check ? x87_past(x87_image_span) :
+                                  scalar_x87_tword ? x87_past(7'd10) : x87_past(scalar_x87_span));
     // The selector's address wraps at the address size after the offset field.
     // CMPXCHG8B's quadword does not wrap at 64 KiB.
     wire [31:0] far_selector_offset=mem_ea32 || exchange_compare ? mem_disp32 : {16'd0,mem_alu_disp};
@@ -1246,9 +1285,6 @@ module pcp5_boot16 (
             if (cpuid) length=length+1;
             else if (sequencer_x87) begin
                 if (op!=8'h9b) length=length+1+5'(modrm_extra);
-                // The shared unit holds one environment layout: the 28
-                // bytes of protected mode with a 32-bit operand size.
-                supported=!(sequencer_x87_memory && op==8'hd9 && (field inside {3'd4,3'd6}) && !(pm && wide));
             end else if (table_memory) length=length+2+5'(modrm_extra);
             else if (memory_bit) length=length+2+5'(modrm_extra)+5'(bit_imm);
             else if (descriptor_probe) length=length+2+(probe_operand ? 5'(modrm_extra) : 5'd0);
@@ -2363,6 +2399,30 @@ module pcp5_boot16 (
                     if (sequencer_x87) begin
                         scalar_x87_opcode<=op;
                         scalar_x87_modrm<=mr;
+                        x87_kind<=pcp5_fp_format_pkg::STEP_NONE;
+                        x87_step<=0;
+                        // FLDENV and FNSTENV in the unit's own layout are one transfer.
+                        x87_stepped<=x87_state && !(op==8'hd9 && x87_native_layout);
+                        x87_registers<=op==8'hdd;
+                        x87_restore<=field==3'd4;
+                        x87_native<=x87_native_layout;
+                        x87_dword<=wide;
+                        x87_real<=!pm;
+                        if (x87_pair) begin
+                            scalar_x87_modrm<=8'hc1;
+                            x87_kind<=mr==8'hf5 ? pcp5_fp_format_pkg::STEP_PREM1 :
+                                      mr==8'hf8 ? pcp5_fp_format_pkg::STEP_PREM : pcp5_fp_format_pkg::STEP_SCALE;
+                        end
+                        if (x87_state) begin
+                            // The environment first: the unit's own transfer
+                            // (D9 /4 or /6), or its first field (D9 /5 or /7).
+                            scalar_x87_opcode<=8'hd9;
+                            if (x87_native_layout) scalar_x87_modrm<={2'b00,field,3'd0};
+                            else begin
+                                scalar_x87_modrm<={2'b00,field==3'd4 ? 3'd5 : 3'd7,3'd0};
+                                x87_kind<=wide ? pcp5_fp_format_pkg::STEP_FIELD32 : pcp5_fp_format_pkg::STEP_FIELD16;
+                            end
+                        end
                     end
                     if (multiply) begin
                         mul_lo<=mul_left; mul_dest<=reg_a; mul_signed<=!multiply_one || field==5;
@@ -2609,7 +2669,30 @@ module pcp5_boot16 (
                     first_ea_offset<=operand_offset; phase<=X87_EXEC;
                 end
                 X87_EXEC: begin
-                    if (scalar_x87_done) begin ip<=pending_ip; retired<=1; phase<=RUN; end
+                    if (scalar_x87_done && x87_kind[2]) begin
+                        scalar_x87_opcode<=8'h9b;
+                        x87_kind<=pcp5_fp_format_pkg::STEP_NONE;
+                    end else if (scalar_x87_done && x87_stepped &&
+                        !(x87_step==4'd15 || (x87_step==4'd14 && x87_restore) || (x87_environment_done && x87_step<4'd7 && !x87_registers))) begin
+                        // The next step of a state transfer, at its own address.
+                        first_ea_offset<=first_ea_offset+32'(x87_advance);
+                        x87_step<=x87_next_step;
+                        if (x87_step<4'd7) begin
+                            if (!x87_environment_done) scalar_x87_modrm[2:0]<=x87_next_step[2:0];
+                            else begin
+                                // FLD or FSTP m80real, as a register's image.
+                                x87_step<=4'd7;
+                                scalar_x87_opcode<=8'hdb;
+                                scalar_x87_modrm<={2'b00,x87_restore ? 3'd5 : 3'd7,3'd0};
+                                x87_kind<=pcp5_fp_format_pkg::STEP_IMAGE;
+                            end
+                        end else if (x87_step==4'd14) begin
+                            // FNSAVE leaves the unit as FNINIT does.
+                            scalar_x87_opcode<=8'hdb;
+                            scalar_x87_modrm<=8'he3;
+                            x87_kind<=pcp5_fp_format_pkg::STEP_NONE;
+                        end
+                    end else if (scalar_x87_done) begin ip<=pending_ip; retired<=1; phase<=RUN; end
                     else if (cr0[0] && (scalar_x87_unavailable || (scalar_x87_error && cr0[5]) || scalar_x87_limit_fault)) begin
                         // A virtual 8086 task's x87 faults go through the IDT.
                         enter_exception(ip,scalar_x87_unavailable ? 8'd7 :
