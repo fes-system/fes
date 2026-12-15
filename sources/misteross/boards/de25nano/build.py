@@ -55,7 +55,7 @@ def prepare_project(output: Path | None = None) -> Path:
         'set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files\n'
         f'set_global_assignment -name LAST_QUARTUS_VERSION "{qsf_version}"\n'
         'set_global_assignment -name SEED 1\n'
-        'set_global_assignment -name NUM_PARALLEL_PROCESSORS 8\n'
+        'set_global_assignment -name NUM_PARALLEL_PROCESSORS 4\n'
         'set_global_assignment -name STRATIXV_CONFIGURATION_SCHEME "ACTIVE SERIAL X4"\n'
         'set_global_assignment -name ACTIVE_SERIAL_CLOCK AS_FREQ_125MHZ\n'
         'set_global_assignment -name DEVICE_INITIALIZATION_CLOCK OSC_CLK_1_125MHZ\n'
@@ -119,9 +119,11 @@ def compile_project(output: Path, tool: Path, version: str) -> Path:
         raise BuildError(f"Quartus installation has no executable {ip_generator}")
     (output / "quartus-version.txt").write_text(version + "\n", encoding="utf-8")
     ip_command = [str(ip_generator), "--generate_project_ip_files", "--synthesis=verilog", PROJECT]
+    from scripts.qsys_java import launch
+    ip_command, ip_env = launch(ip_command)
     with (output / "ip-generation.log").open("w", encoding="utf-8") as log:
         result = subprocess.run(ip_command, cwd=output, stdout=log, stderr=subprocess.STDOUT,
-                                check=False)
+                                check=False, env=ip_env)
     if result.returncode:
         raise BuildError(f"Quartus IP generation failed ({result.returncode}); retained {output / 'ip-generation.log'}")
     command = [str(tool), "--flow", "compile", PROJECT]

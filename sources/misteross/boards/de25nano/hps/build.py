@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import sys
 import importlib.util
 import json
 import os
@@ -319,7 +320,7 @@ def prepare_project(archive, output=None, revision=None):
     with (project / "golden_top.qsf").open("a") as source:
         source.write('\n# FES diagnostic compiler selection; hardware settings remain vendor-owned.\n'
                      f'set_global_assignment -name LAST_QUARTUS_VERSION "{quartus_lock["qsf_version"]}"\n'
-                     'set_global_assignment -name NUM_PARALLEL_PROCESSORS 8\n'
+                     'set_global_assignment -name NUM_PARALLEL_PROCESSORS 4\n'
                      'set_global_assignment -name IP_SEARCH_PATHS "custom_ip/**/*;fes_mailbox"\n'
                      'set_global_assignment -name VERILOG_FILE fes_mailbox/fes_de25_top_reset.v\n'
                      'set_global_assignment -name SDC_FILE fes_mailbox/fes_de25_top.sdc\n')
@@ -344,6 +345,11 @@ def prepare_project(archive, output=None, revision=None):
 
 
 def run_logged(argv, directory, log, env=None):
+    misteross = HERE.parents[2]
+    if str(misteross) not in sys.path:
+        sys.path.insert(0, str(misteross))
+    from scripts.qsys_java import launch
+    argv, env = launch(argv, env)
     print("+ " + " ".join(map(str, argv)), flush=True)
     with Path(log).open("w") as stream:
         result = subprocess.run(list(map(str, argv)), cwd=directory, stdout=stream,

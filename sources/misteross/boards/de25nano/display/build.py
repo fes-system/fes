@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import sys
 from pathlib import Path
 import re
 import subprocess
@@ -169,7 +170,7 @@ def prepare(archive, mode, output=None, revision=None):
     (project / (PROJECT + ".qpf")).write_text(f'QUARTUS_VERSION = "26.3.0"\nPROJECT_REVISION = "{PROJECT}"\n')
     assignments = '\n'.join('set_global_assignment -name ' + name + ' ' + value for name, value in (
         ("FAMILY", '"Agilex 5"'), ("DEVICE", DEVICE), ("TOP_LEVEL_ENTITY", PROJECT),
-        ("PROJECT_OUTPUT_DIRECTORY", "output_files"), ("NUM_PARALLEL_PROCESSORS", "8"), ("SEED", "1"),
+        ("PROJECT_OUTPUT_DIRECTORY", "output_files"), ("NUM_PARALLEL_PROCESSORS", "4"), ("SEED", "1"),
         ("STRATIXV_CONFIGURATION_SCHEME", '"ACTIVE SERIAL X4"'), ("ACTIVE_SERIAL_CLOCK", "AS_FREQ_125MHZ"),
         ("DEVICE_INITIALIZATION_CLOCK", "OSC_CLK_1_125MHZ"), ("RESERVE_ALL_UNUSED_PINS", '"AS INPUT TRI-STATED"'),
         ("IP_FILE", "sys_pll.ip"), ("IP_FILE", "agilex_reset_release.ip"), ("SDC_FILE", "clocks.sdc")))
@@ -197,9 +198,14 @@ def prepare(archive, mode, output=None, revision=None):
 
 
 def run(command, project, log):
+    if str(MISTEROSS) not in sys.path:
+        sys.path.insert(0, str(MISTEROSS))
+    from scripts.qsys_java import launch
+    command, env = launch(command)
     print("+ " + " ".join(map(str, command)), flush=True)
     with log.open("w") as stream:
-        result = subprocess.run(list(map(str, command)), cwd=project, stdout=stream, stderr=subprocess.STDOUT)
+        result = subprocess.run(list(map(str, command)), cwd=project, env=env, stdout=stream,
+                                stderr=subprocess.STDOUT)
     if result.returncode:
         raise ValueError(f"command failed ({result.returncode}); retained {log}")
 
