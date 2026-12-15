@@ -9,16 +9,6 @@ version = 1
 
 [[basis]]
 rule = "LNT-30010"
-name = "scandoubler-pixel-enable"
-count = 1
-match = { 0 = '<emu>video_mixer\|sd\|ce_x4i' }
-qualifier = """sys/scandoubler.v's 4x pixel enable both clears Hq2x's write enable and \
-enables its cycle counter. Synthesis reports one net driving a synchronous \
-clear and clock enables; both loads are in the same clock and the enable is \
-a registered strobe. Upstream's scandoubler is unchanged."""
-
-[[basis]]
-rule = "LNT-30010"
 name = "composite-divider-start"
 count = 2
 match = { 0 = '<emu>composite_decoder\|(?:div_go|i\d+~\d+_ERTM)' }
