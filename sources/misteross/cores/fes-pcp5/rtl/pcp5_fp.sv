@@ -1550,9 +1550,12 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         end
                     end
                     LOAD_CONTROL: control_word <= (mem_rdata[15:0] & 16'h1f3f) | 16'h0040;
-                    STORE_ENV: control_word[5:0] <= 6'h3f;
-                    // The last field stored ends FNSTENV, which masks every exception.
-                    FIELD_STORE: if (field == 6) control_word[5:0] <= 6'h3f;
+                    // FNSTENV masks every exception, with the last field it
+                    // stores. The sequencer marks FNSAVE's environment in the
+                    // mod field: a page fault in a register after it must
+                    // find the masks as they were, and FNINIT follows.
+                    STORE_ENV: if (!(sequenced && modrm[6])) control_word[5:0] <= 6'h3f;
+                    FIELD_STORE: if (field == 6 && !modrm[6]) control_word[5:0] <= 6'h3f;
                     FIELD_LOAD: case (field)
                         0: control_word <= (mem_rdata[15:0] & 16'h1f3f) | 16'h0040;
                         1: begin

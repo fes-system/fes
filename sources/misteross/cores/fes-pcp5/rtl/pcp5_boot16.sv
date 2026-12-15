@@ -2359,7 +2359,9 @@ module pcp5_boot16 (
         end else if (protected_irq_enable && cr0[31] &&
                      ((fetch_exception && boundary) || (valid && memory_fault) ||
                       (x87_memory_fault && !x87_fault_unwinds))) begin
-            enter_exception(ip,8'd14,fault_linear,fault_code);
+            // FRSTOR's registers are read upwards, so a fault its second
+            // probe finds is at the start of the page.
+            enter_exception(ip,8'd14,scalar_x87_active && x87_probe==2'd2 ? {fault_linear[31:12],12'd0} : fault_linear,fault_code);
         end else if (valid && phase==RUN && undefined_opcode && (protected_irq_enable || !cr0[0])) begin
             if (cr0[0]) enter_exception(ip,8'd6,32'd0,4'd0);
             else begin
@@ -2455,9 +2457,11 @@ module pcp5_boot16 (
                             // The environment first: the unit's own transfer
                             // (D9 /4 or /6), or its first field (D9 /5 or /7).
                             scalar_x87_opcode<=8'hd9;
-                            if (x87_native_layout) scalar_x87_modrm<={2'b00,field,3'd0};
+                            // FNSAVE's environment is marked in the mod field: the
+                            // unit keeps its exception masks until FNINIT at the end.
+                            if (x87_native_layout) scalar_x87_modrm<={1'b0,op==8'hdd && field==3'd6,field,3'd0};
                             else begin
-                                scalar_x87_modrm<={2'b00,field==3'd4 ? 3'd5 : 3'd7,3'd0};
+                                scalar_x87_modrm<={1'b0,op==8'hdd && field==3'd6,field==3'd4 ? 3'd5 : 3'd7,3'd0};
                                 x87_kind<=wide ? pcp5_fp_format_pkg::STEP_FIELD32 : pcp5_fp_format_pkg::STEP_FIELD16;
                             end
                         end

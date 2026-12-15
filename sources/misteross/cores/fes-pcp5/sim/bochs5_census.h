@@ -633,10 +633,18 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                 enable.insert(enable.end(),{0x0f,0x22,uint8_t(value==0x9000 ? 0xd8 : 0xc0)});
             }
         }
-        auto x87_paged=[&](const Bytes &size,unsigned op,unsigned field,unsigned length) {
+        // An image also meets the border at its first register, inside it
+        // and inside later ones, and under a control word of its own, 0372h,
+        // which FNSAVE and FNSTENV replace only when they have stored it.
+        Bytes control=enable;
+        if (code16) control.insert(control.end(),{0xc7,0x06,0x08,0x30,0x72,0x03,0xd9,0x2e,0x08,0x30});
+        else control.insert(control.end(),{0x66,0xc7,0x05,0x08,0x30,0,0,0x72,0x03,0xd9,0x2d,0x08,0x30,0,0});
+        auto x87_paged=[&](const Bytes &size,unsigned op,unsigned field,unsigned length,bool unmasked=false) {
             std::set<unsigned> addresses={0x5010,0x6010,0xc010};
-            for (unsigned border:{0x6000u,0xc000u}) for (unsigned before:{1u,4u,8u,12u,length-1,length})
-                if (before<=length) addresses.insert(border-before);
+            const unsigned registers=length>=94 ? length-80 : length;
+            for (unsigned border:{0x6000u,0xc000u})
+                for (unsigned before:{1u,4u,8u,12u,length-1,length,registers,registers+5,registers+10,registers+35,registers+70})
+                    if (before<=length) addresses.insert(border-before);
             const bool pointers=field==2 || field==3 || (op==0xdf && field>=6) || (op==0xdb && field==7);
             const unsigned environment=length>=94 ? length-80 : 0;
             for (unsigned address:addresses) for (bool recover:{false,true}) {
@@ -647,7 +655,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                 char where[32];
                 std::snprintf(where,sizeof where," paged at %x",address);
                 add(prefixes,0,op,int(field),&operand);
-                forms.back().setup=enable; forms.back().paged=true; forms.back().recover=recover;
+                forms.back().setup=unmasked ? control : enable; forms.back().paged=true; forms.back().recover=recover;
+                if (unmasked) forms.back().name+=" under 0372";
                 forms.back().note=op==0xdb && field==7 ? Form::Nothing : pointers ? Form::Words :
                                   op==0xdd && field==4 && address+environment<=0xc000 ? Form::Nothing : Form::Environment;
                 forms.back().stores=true; forms.back().name+=where+std::string(recover ? " and restarted" : "");
@@ -664,6 +673,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                 const bool small=code16==size.empty();
                 x87_paged(size,0xd9,field,small ? 14 : 28);
                 x87_paged(size,0xdd,field,small ? 94 : 108);
+                if (field==6) { x87_paged(size,0xd9,field,small ? 14 : 28,true); x87_paged(size,0xdd,field,small ? 94 : 108,true); }
             } else {
                 x87_paged({},0xd9,field,2);
                 x87_paged({},0xdb,field,10);
