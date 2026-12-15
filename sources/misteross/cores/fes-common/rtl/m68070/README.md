@@ -74,9 +74,8 @@ The data sheet leaves these open. Each is one marked `CHOICE` in the RTL:
   table as printed the first of those never ends. The two reset commands
   also disable their side.
 - The UART's receiver requests an interrupt when RXRDY sets, the
-  transmitter when TXRDY sets. The transmitter is ready from reset, so its
-  first request comes only after a character has been written and has left
-  the holding register.
+  transmitter when TXRDY sets. So the transmitter asks when it is
+  enabled, and again each time a character leaves the holding register.
 - Auto echo and remote loopback both send RXD straight to TXD.
 
 ### How the I²C interface is driven
