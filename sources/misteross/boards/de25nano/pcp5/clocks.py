@@ -25,9 +25,11 @@ TARGET100 = {'c0': 31, 'pll_ip': 'machine_pll_target100.ip',
              # Pro 26.3 generated the same reviewed window body and ten
              # reset children as the bring-up parent.
              'parent_sha256': '81ef19943a769fe18f6f13271d265dcd92bc96344eb9ea1b5c112dd648fd9328'}
-PRIVATE_PROFILES = {'bringup': BRINGUP, 'c48': C48, 'target100': TARGET100}
+# Trial: the high-clock RTL and mailboxes at the bring-up PLL (C0=51, 61.437908 MHz).
+C51HC = {**BRINGUP, 'high_clock': True}
+PRIVATE_PROFILES = {'bringup': BRINGUP, 'c51hc': C51HC, 'c48': C48, 'target100': TARGET100}
 # The fes.pcp5 package's clock profile.
-PACKAGE_PROFILE = 'c48'
+PACKAGE_PROFILE = 'c51hc'
 # The fes.pcp5 package's model and its clock, as scanout/audio_reference.py
 # reads a per-model machine's PLL pins (pc386/model_clocks.py's form).
 MODEL_CLOCKS = {'pcp5': PRIVATE_PROFILES[PACKAGE_PROFILE]}
@@ -46,7 +48,7 @@ def period_ns(name):
 def rtl_define(name):
     """The bring-up RTL closes only at C0=51; any faster private clock needs the high-clock RTL."""
     profile = PRIVATE_PROFILES.get(name)
-    return HIGH_CLOCK_DEFINE if profile and profile['c0'] < BRINGUP['c0'] else None
+    return HIGH_CLOCK_DEFINE if profile and (profile.get('high_clock') or profile['c0'] < BRINGUP['c0']) else None
 
 
 def video_mailboxes(name):

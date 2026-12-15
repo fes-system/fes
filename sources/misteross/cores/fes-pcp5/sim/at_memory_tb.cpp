@@ -72,6 +72,9 @@ struct Machine {
         rtl.mmio_rdata = rtl.mmio_rvalid ? io_response : 0xdeadbeef;
         if (rtl.av_rvalid) for (unsigned i = 0; i != 4; ++i) rtl.av_rdata[i] = beats.front()[i];
         rtl.eval();
+        // This bench answers the requester on the memory unit's own clock.
+        rtl.cpu_hold_ready = rtl.cpu_ready;
+        rtl.eval();
         cpu_done = rtl.cpu_ready;
         fetch_invalidated = rtl.fetch_invalidate;
         cpu_faulted = rtl.cpu_fault;
