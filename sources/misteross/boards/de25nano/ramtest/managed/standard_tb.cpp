@@ -30,6 +30,7 @@ struct Board {
     unsigned display_pending = 0;
     bool display_reply = false;
     bool machine_clock_stopped = false;
+    bool saw_video_de = false, saw_marker_rgb = false;
 
     Board() : root(*dut.rootp) {
         for (auto& chip : rows) chip.fill(-1);
@@ -38,6 +39,7 @@ struct Board {
         dut.pixel_clk = 0;
         dut.reset_n = 0;
         dut.pixel_reset_n = 0;
+        dut.scanout_reset_n = 0;
         dut.video_ready = 1;
         dut.stream_ready = 1;
         dut.clock_fault = 0;
@@ -52,6 +54,7 @@ struct Board {
         run_clocks(8);
         dut.reset_n = 1;
         dut.pixel_reset_n = 1;
+        dut.scanout_reset_n = 1;
         run_clocks(8);
     }
     void sdram_falling() {
@@ -109,18 +112,23 @@ struct Board {
         if (next_pixel < next_sys && next_pixel < next_bus) {
             next_pixel += kPixelHalfPs;
             dut.pixel_clk = !dut.pixel_clk;
-            if (dut.pixel_clk) {
-                dut.avm_readdatavalid = display_reply && display_pending != 0;
-                dut.avm_response = 0;
-                if (dut.avm_readdatavalid) --display_pending;
-                if (dut.avm_read && !dut.avm_waitrequest) display_pending += dut.avm_burstcount;
-            }
             dut.eval();
+            if (dut.pixel_clk && dut.video_de) {
+                saw_video_de = true;
+                if (dut.video_rgb == 0xd020d0u || dut.video_rgb == 0x20d0d0u)
+                    saw_marker_rgb = true;
+            }
             return 0;
         }
         if (next_bus < next_sys) {
             next_bus += kBusHalfPs;
             dut.clk_sys = !dut.clk_sys;
+            if (dut.clk_sys) {
+                dut.avm_readdatavalid = display_reply && display_pending != 0;
+                dut.avm_response = 0;
+                if (dut.avm_readdatavalid) --display_pending;
+                if (dut.avm_read && !dut.avm_waitrequest) display_pending += dut.avm_burstcount;
+            }
             dut.eval();
             return dut.clk_sys ? 2 : 0;
         }
@@ -208,6 +216,8 @@ int main(int argc, char** argv) {
    if (flags & 4) { pass=true; break; }
   }
   require(pass && !b.memory.empty(), "SDRAM scan did not pass after writes");
+  require(!b.dut.ui_active && b.saw_video_de && b.saw_marker_rgb,
+          "status_video raster did not reach video output with ui_active low");
   b.ok(2,0,0,"hold after drain");
   b.ok(2,0,1,"release following PASS");
   b.run_clocks(100);

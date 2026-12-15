@@ -14,12 +14,12 @@ add_fileset QUARTUS_SYNTH QUARTUS_SYNTH
 set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_ramtest_standard
 add_fileset_file fes_de25_ramtest_standard.v VERILOG PATH fes_de25_ramtest_standard.v TOP_LEVEL_FILE
 foreach file {fes_de25_computer_transport.v fes_sdram.v fes_sdram_de25.v fes_sdram_de25_avalon.v fes_gp_crossing.v
-    fes_de25_scanout.v fes_display_cdc.v fes_menu_video.v fes_menu_reader_de25.v
+    fes_de25_min_scanout.v fes_display_cdc.v
     fes_de25_ram_scan.v fes_de25_managed_ram_scan.v fes_de25_ramtest_hold_guard.v
     fes_de25_ramtest_video.v fes_video_720p.v ram_font.v} {
     add_fileset_file $file VERILOG PATH $file
 }
-foreach file {fes_computer_mailbox.v fes_de25_session_display.v fes_display_plane.v fes_menu_control.v} {
+foreach file {fes_computer_mailbox.v fes_de25_min_session_display.v fes_menu_control.v} {
     add_fileset_file $file SYSTEM_VERILOG PATH $file
 }
 foreach file {fes_de25_computer.vh fes_de25_scanout.vh} {
@@ -30,7 +30,7 @@ add_fileset_file fes_de25_ramtest_sdram.vh VERILOG_INCLUDE PATH fes_de25_ramtest
 foreach file {fes_computer.vh fes_application.vh fes_display_plane.vh} {
     add_fileset_file $file VERILOG_INCLUDE PATH generated/$file
 }
-foreach {clock port reset reset_port} {clk_sys clk_sys system_reset reset_n clk pixel_clk reset pixel_reset_n} {
+foreach {clock port reset reset_port} {clk_sys clk_sys system_reset reset_n pixel_clk pixel_clk pixel_reset pixel_reset_n} {
     add_interface $clock clock sink
     add_interface_port $clock $port clk Input 1
     add_interface $reset reset sink
@@ -38,13 +38,17 @@ foreach {clock port reset reset_port} {clk_sys clk_sys system_reset reset_n clk 
     set_interface_property $reset synchronousEdges DEASSERT
     add_interface_port $reset $reset_port reset_n Input 1
 }
+add_interface reset reset sink
+set_interface_property reset associatedClock clk_sys
+set_interface_property reset synchronousEdges DEASSERT
+add_interface_port reset scanout_reset_n reset_n Input 1
 # The machine clock has no bus interface: its reset release and every
 # crossing to the two bus clocks are inside the component.
 add_interface machine_clk clock sink
 add_interface_port machine_clk machine_clk clk Input 1
 foreach {name prefix clock reset bits span} {
     computer computer_ clk_sys system_reset 5 32
-    avs scanout_ clk reset 7 128
+    avs scanout_ clk_sys reset 7 128
 } {
     add_interface $name avalon end
     set_interface_property $name associatedClock $clock
@@ -64,7 +68,7 @@ foreach {name prefix clock reset bits span} {
     }
 }
 add_interface avm avalon start
-set_interface_property avm associatedClock clk
+set_interface_property avm associatedClock clk_sys
 set_interface_property avm associatedReset reset
 foreach {key value} {addressUnits SYMBOLS bitsPerSymbol 8 burstcountUnits WORDS maximumPendingReadTransactions 16
     waitrequestAllowance 0 linewrapBursts false burstOnBurstBoundariesOnly false doStreamReads false doStreamWrites false} {
