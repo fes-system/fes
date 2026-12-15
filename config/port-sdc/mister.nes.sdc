@@ -33,10 +33,6 @@ set nes_pald [get_registers -nowarn "${base}|emu|cfg_block.pald"]
 if {[get_collection_size $nes_pald] != 1} {error "mister.nes PAL switch synchroniser changed"}
 set_false_path -to $nes_pald
 
-# Mapper flags and the download flag change only while the core is held or
-# loading, as upstream cuts them.
-foreach name {mapper_flags* downloading*} {
-    set from [get_registers -nowarn "${base}|emu|${name}"]
-    if {[get_collection_size $from] == 0} {error "mister.nes $name changed"}
-    set_false_path -from $from
-}
+# Upstream also cuts every path from mapper_flags and downloading. Both are
+# registers in clk feeding logic in clk (and clk85, from the same VCO), so
+# here they are timed like any other path: no cut.
