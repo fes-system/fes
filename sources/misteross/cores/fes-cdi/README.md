@@ -147,8 +147,10 @@ them. Above and below those lines the picture is the backdrop, red: the
 title's own ICA loads backdrop colour 4, and later 1. Whether a player
 shows those bars is not known. The title then goes on to a program with
 both planes in CLUT7, and the picture 22 seconds in is a second mark,
-whole as far as looking at it tells. Not looked at: any later picture,
-and plane A's run-length file, which is not written. One disc; no sound.
+whole as far as looking at it tells. From 35 seconds to the end of the
+run at 60 the title reads the disc without a break and the picture is
+its backdrop alone: its program then has both planes as CLUT7 run-length
+files, which are not written. One disc; no sound.
 
 The shell opens its pointer on channel B and never sets channel A's mask.
 The first pointer was then moved to three places in turn. Each time the
