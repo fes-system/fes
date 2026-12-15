@@ -50,6 +50,27 @@ Adding `spectrum` (`0xc0030006`, `fes.spectrum`), sealed with Quartus Prime Pro 
 | `persona_riscv_b2` | `0xc0030005` | `fes.riscv` | `19` | `0` | `1` | `+0.004 ns` |
 | `persona_spectrum_b2` | `0xc0030006` | `fes.spectrum` (16 KiB uploaded ROM, 128 KiB M20K store) | `19` | `0` | `1` | `+0.001 ns` |
 
+### 7-Persona Sealed Build (`4d6e71af87864f8735b9739cad0d910a`)
+Adding `c64` (`0xc0030007`, `fes.c64`), sealed with Quartus Prime Pro `26.3.0 Build 114`
+(`package_timing_admission: true`, `control_build_id=77c43842f8d66e21c1505e9c10d372e4`,
+`package_id=de6da10a676b4a712b47e3d39d2732651b2dfc08cbfac9da911bdd2127bce0cb`,
+`root_qdb_sha256=47f0e2319286a3154cdbab0805ea5fca6bf5b0fc7a0bac764ccfef715461d546`,
+`pof0=0x01000000` / `756454ba732a245a4ff1330c94fa5297900bedef5901d0f7180dd33858b6f916`,
+`100.00%` static `root_partition` reuse, `0/19` negative STA rows across all 8 revisions;
+`shell.core.rbf` `1,359,872` bytes, `persona_c64.rbf` `1,429,504` bytes,
+`persona_c64_b2` total design `14,042 / 46,800` ALMs (30%), `268 / 358` M20Ks (75%), `5 / 188` DSPs (3%)):
+
+| Revision | Persona ID | Core / Role | `sta_rows` | Negative STA Rows | Critical Warnings | Worst STA Slack |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `pr_base_b2` | — | static base (`shell.core.rbf`, `1,359,872` B) | `19` | `0` | `0` | `+0.000 ns` |
+| `persona_idle_b2` | `0xc0030001` | `fes.menu` (`persona_idle.rbf`, `716,800` B) | `19` | `0` | `0` | `+0.000 ns` |
+| `persona_zx81_b2` | `0xc0030002` | `fes.zx81` (`persona_zx81.rbf`, `1,052,672` B) | `19` | `0` | `1` | `+0.000 ns` |
+| `persona_486sx_b2` | `0xc0030003` | `fes.pc386` (`persona_486sx.rbf`, `3,248,128` B, 256 MiB HPS window) | `19` | `0` | `12` | `+0.000 ns` |
+| `persona_pong_b2` | `0xc0030004` | `fes.pong` (`persona_pong.rbf`, `753,664` B) | `19` | `0` | `1` | `+0.000 ns` |
+| `persona_riscv_b2` | `0xc0030005` | `fes.riscv` (`persona_riscv.rbf`, `872,448` B) | `19` | `0` | `1` | `+0.000 ns` |
+| `persona_spectrum_b2` | `0xc0030006` | `fes.spectrum` (`persona_spectrum.rbf`, `1,101,824` B, 16 KiB ROM + 128 KiB M20K store) | `19` | `0` | `1` | `+0.000 ns` |
+| `persona_c64_b2` | `0xc0030007` | `fes.c64` (`persona_c64.rbf`, `1,429,504` B, 36 KiB ROM + 174,848 B M20K D64 store) | `19` | `0` | `1` | `+0.000 ns` |
+
 ## Live DE25-Nano Hardware Acceptance (`de25-cbl` / `TRWU8CBL`)
 Verified live on `de25-cbl` at code commit `1d9134ab1` using `de25-hdmi-pr-shell` against
 the sealed 5-persona bundle (`--verify-only` + `--run-cycle` with persistent 720p60 scanout
