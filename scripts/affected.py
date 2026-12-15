@@ -949,7 +949,7 @@ BENCH_INPUTS = {
         'fes_clock_measure.v')),
     'm68070': frozenset({COMMON + 'rtl/m68070/' + name for name in (
         'fes_68070_cpu.sv', 'fes_68070.sv', 'fes_68070_onchip.sv', 'fes_68070_timer.sv', 'fes_68070_uart.sv',
-        'fes_68070_i2c.sv')} | {
+        'fes_68070_i2c.sv', 'fes_68070_dma.sv')} | {
         COMMON + 'sim/m68070/cpu_tb.cpp', COMMON + 'sim/m68070/part_tb.cpp'}),
 }
 # DE25 board directories and the family that owns each one.

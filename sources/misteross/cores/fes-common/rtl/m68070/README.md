@@ -35,9 +35,10 @@ Not done:
 - **Instruction timing.** Data sheet tables 11 to 23 give the clock counts.
   They belong in the bus unit, as padding after each instruction.
 - **Pin-level bus.** AS, UDS, LDS, DTACK, BERR with HALT to re-run a cycle,
-  and bus arbitration for the DMA controller.
-- **Read-modify-write.** TAS marks its read with `bus_lock`; nothing yet
-  keeps the bus between the read and the write.
+  and arbitration with other bus masters (BRN, BGN, BGACKN). TAS marks its
+  read with `bus_lock`; inside the part that keeps the DMA controller off
+  the bus until the write is done, and the machine must do the same for
+  anything else that shares the bus.
 
 ## On-chip side
 
@@ -48,7 +49,8 @@ Not done:
 | Timer | T0 with its reload register; T1 and T2 in match, capture and event-counter modes; TSR cleared by writing 1 |
 | UART | 7 or 8 bits, parity, one or two stop bits, the eight baud divisors, break, CTS control, the error flags, local loopback |
 | I²C | A single master (`fes_68070_i2c`): START, repeated START, STOP, sending, receiving with or without acknowledge, the 31 clock divisors, the interrupt at the end of each byte, and waiting for a slave that holds SCL. **No slave mode, address recognition or arbitration**: AL, AAS and AD0 read zero. How a transfer is started comes from an application note for a related part, not from the 68070's data sheet; see below |
-| DMA, MMU | Not written. Their addresses read as reserved |
+| DMA | Both channels (`fes_68070_dma`): single-address transfers on either, dual-address on channel 2 with an 8-bit or 16-bit device port, burst and cycle-steal requests, RDYN, DONEN both ways, count, device, bus-error and software-abort endings, the error codes, the interrupt. The controller is given the bus between two CPU cycles, channel 1 first, and the CPU waits. **No rerun of a cycle ended by BERRN with HALTN, and no other bus masters** |
+| MMU | Not written. Its addresses read as reserved |
 
 The timer, the UART and the I²C interface do not count `clk`. The machine
 gives `timer_tick` (one in every 96 CPU clock periods of the part),
@@ -112,6 +114,42 @@ steps of 192 that run from 774 to 1542. The 1993 table's two frequency
 columns disagree with each other on this row (10.175 kHz fits 966, 15.060
 fits 996).
 
+### The DMA controller
+
+On the transaction bus a single-address transfer is one memory cycle with
+`bus_dma` and `ack1` or `ack2` up. A device that sends puts its operand on
+`dma_wdata`; a device that receives takes `bus_rdata` when `dtc` is up.
+`done_low` is up through the cycle that moves the last operand of the count,
+and `done_n` low in a single-address cycle ends the operation after that
+operand. A dual-address transfer is a read and a write (or three cycles for a
+word through an 8-bit device port), with no acknowledge to a device.
+
+The data sheet leaves these open, or says two things. Each is a marked
+`CHOICE` in the RTL:
+
+- A DMA cycle carries the function code of supervisor data. The data sheet
+  gives none.
+- The transfer counter is 16 bits, as section 8.5.12 says, though table 29
+  marks its high byte a dummy register. A count written as zero is 65536.
+- SCR2's counter controls are held, as tables 38 and 39 say, though table
+  29 marks SCR a dummy. SCR1 reads `$04`: its counter always counts up.
+- MACH and DACH read zero; only 24 bits of each counter exist.
+- Starting a channel whose status register is not clear sets ERR and COC
+  with the timing-error code, and stops the channel if it was active.
+- Software abort of a channel that is not active does nothing.
+- The interrupt is requested once, when COC is set with INE set, and is
+  cleared by its acknowledge.
+- Channel 1 is single-address whatever its device type. Channel 2 is
+  dual-address for type 00 and single-address otherwise. Operand size
+  follows OS0 alone.
+- A dual-address operand waits for REQ2N like any other, and ignores RDYN
+  (which the data sheet states) and DONEN. A word to or from an 8-bit device
+  goes high byte first, and the device address then steps by two a byte.
+- RDYN is waited for before a single-address cycle begins, because a
+  request on this bus cannot be stretched by a third party.
+- A counter steps after each cycle that ends without error, so after a bus
+  error it holds the address that failed.
+
 ## Interface
 
 A request is `bus_req` with `bus_addr`, `bus_word`, `bus_we`, `bus_wdata`
@@ -127,6 +165,9 @@ interrupt controller returns that number itself.
 `bus_addr` is 32 bits. The 68070 decodes its on-chip peripherals from the
 full address and allows them only in supervisor state; that decode is outside
 this module and uses `bus_fc[2]`.
+
+`fes_68070` adds `bus_dma`: the cycle is the DMA controller's, the CPU is
+waiting, and `bus_addr` is the channel's 24-bit counter.
 
 `boundary`, `fault`, `halted` and `stopped` are for observation.
 
@@ -174,11 +215,26 @@ CPU alone, with expected results worked out by hand. It covers:
   write, a read with a repeated START whose last byte is not acknowledged,
   an address nobody answers, the SCL period at divisor 78, and the
   interrupt;
+- the DMA controller against devices in the bench: the fixed register bits
+  and the null register; a burst of words into memory held off by RDYN,
+  with DONE on the last and the interrupt; cycle-steal bytes out of memory
+  on channel 2, with the address stepping and held; a device ending the
+  operation with DONEN; channel 1 before channel 2; a bus error on either
+  side with its code and the counters at the failure; software abort and a
+  start with the status set; dual-address copies with a 16-bit and an 8-bit
+  device port;
+- a CPU loop of additions and TAS with channel 1 stealing cycles at seven
+  request spacings and zero to two wait states: the CPU's result is
+  unchanged, every stolen word is in memory, no cycle falls inside a TAS,
+  and no bus request changes while it waits. The TAS check fails when the
+  lock is taken out of the arbitration;
 - INT1N at level 7 served once for each falling edge.
 
 Not tested: break, framing and overrun errors, CTS control, auto echo and
 remote loopback, INT2N, I²C clock stretching and the I²C divisors other
-than the first. No
+than the first. For DMA: the order of a DMA interrupt against another
+source at the same level, a count of zero, the reserved device types and
+operand sizes, and cycle-steal requests on a dual-address transfer. No
 choice listed under "On-chip side" has been checked against a real part or
 against software written for one. The RTL has been through Verilator only,
 not a synthesis front end.

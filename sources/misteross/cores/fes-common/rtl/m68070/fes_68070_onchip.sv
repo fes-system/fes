@@ -8,12 +8,17 @@
 // It sits between fes_68070_cpu and the machine's bus. cpu_* is the CPU's
 // bus; ext_* is the same bus for everything that is not on chip.
 //
-// Not here: the DMA controller and the MMU ($80004000 and $80008000 read as
-// reserved).
+// The DMA controller is here too, and with it the arbitration: the
+// controller is given the machine's bus between two of the CPU's cycles,
+// never between the read and the write of a TAS, and the CPU waits while it
+// has it. Channel 1 comes before channel 2. Other bus masters are not built.
+//
+// Not here: the MMU ($80008000 reads as reserved).
 //
 // The data sheet leaves these open; the choices are marked CHOICE below.
 //   - A reserved on-chip address is acknowledged, reads zero and ignores
-//     writes.
+//     writes. (The DMA controller's reserved locations read ones, which
+//     the data sheet states.)
 //   - A request is latched when its peripheral raises it and cleared by its
 //     PIR bit or by the acknowledge that serves it.
 //   - INT1N and INT2N are latched on their falling edge.
@@ -28,13 +33,20 @@ module fes_68070_onchip (
     input  logic [31:0] cpu_addr,
     input  logic [15:0] cpu_wdata,
     input  logic [2:0]  cpu_fc,
+    input  logic        cpu_lock,
     output logic        cpu_ack,
     output logic        cpu_err,
     output logic [15:0] cpu_rdata,
     output logic        cpu_avec,
     output logic [2:0]  cpu_ipl,
 
-    // The machine's bus: address, data and function code are the CPU's.
+    // The machine's bus: address, data and function code are the CPU's, or
+    // the DMA controller's while dma_owns.
+    output logic        dma_owns,
+    output logic        dma_we,
+    output logic        dma_word,
+    output logic [23:0] dma_addr,
+    output logic [15:0] dma_wdata,
     output logic        ext_req,
     input  logic        ext_ack,
     input  logic        ext_err,
@@ -53,11 +65,16 @@ module fes_68070_onchip (
     input  logic        rxd, cts_n,
     output logic        txd,
     input  logic        scl_in, sda_in,
-    output logic        scl_low, sda_low
+    output logic        scl_low, sda_low,
+
+    input  logic        req1_n, req2_n, rdy_n, done_n,
+    input  logic [15:0] dma_device_wdata,
+    output logic        ack1, ack2, dtc, done_low
 );
     wire acknowledge = cpu_fc == 3'b111;
     wire on_chip = !acknowledge && cpu_fc[2] && cpu_addr[31:30] == 2'b10;
-    wire strobe = cpu_req && on_chip;      // answered in the same clock
+    wire request = cpu_req && !dma_owns;   // the CPU waits while the controller has the bus
+    wire strobe = request && on_chip;      // answered in the same clock
     // The byte lanes of a word at cpu_addr[31:1]: high is the even address.
     wire lane_hi = cpu_word || !cpu_addr[0];
     wire lane_lo = cpu_word || cpu_addr[0];
@@ -72,6 +89,38 @@ module fes_68070_onchip (
     wire sel_timer = cpu_addr[29:4] == 26'h0000202 && cpu_addr[3:1] <= 3'd4;
     wire sel_picr1 = cpu_addr[29:1] == 29'h0001022;                    // $80002044
     wire sel_picr2 = cpu_addr[29:1] == 29'h0001023;                    // $80002046
+    wire sel_dma = cpu_addr[29:8] == 22'h000040;                       // $80004000-$800040FF
+
+    // ---- DMA controller, and who has the machine's bus.
+    logic [15:0] dma_rdata;
+    logic [1:0]  dma_irq;
+    logic [2:0]  dma_level1, dma_level2;
+    logic        dma_want, dma_req, lock_held;
+    fes_68070_dma dma (
+        .clk, .reset,
+        .addr(cpu_addr[7:1]), .wr_hi(wr_hi && sel_dma), .wr_lo(wr_lo && sel_dma),
+        .wdata(lane_wdata), .rdata(dma_rdata),
+        .want(dma_want), .grant(dma_owns),
+        .m_req(dma_req), .m_we(dma_we), .m_word(dma_word), .m_addr(dma_addr), .m_wdata(dma_wdata),
+        .m_ack(dma_owns && ext_ack), .m_err(ext_err), .m_rdata(ext_rdata),
+        .req1_n, .req2_n, .rdy_n, .done_n, .dev_wdata(dma_device_wdata),
+        .ack1, .ack2, .dtc, .done_low,
+        .irq(dma_irq), .level1(dma_level1), .level2(dma_level2)
+    );
+    wire cpu_outside = request && !on_chip && !ack_here;
+    always_ff @(posedge clk) begin
+        if (dma_owns) dma_owns <= dma_want;
+        else begin
+            // Between cycles: none waiting, or this one answered now. A TAS
+            // keeps the bus from its read to the end of its write.
+            if (dma_want && !lock_held && (!cpu_outside || (ext_ack && !cpu_lock))) dma_owns <= 1'b1;
+            if (cpu_outside && ext_ack) lock_held <= cpu_lock;
+        end
+        if (reset) begin
+            dma_owns <= 1'b0;
+            lock_held <= 1'b0;
+        end
+    end
 
     // ---- Timer.
     logic [15:0] timer_rdata;
@@ -105,8 +154,10 @@ module fes_68070_onchip (
 
     // ---- Interrupt control. Sources in the order of data sheet table 6,
     // which settles two requests at one level: the acknowledged pins first,
-    // then INT1N, INT2N, timer, UART receiver, UART transmitter, I2C.
-    localparam int INT1 = 0, INT2 = 1, TIMER = 2, UART_RX = 3, UART_TX = 4, I2C = 5, SOURCES = 6;
+    // then INT1N, INT2N, timer, UART receiver, UART transmitter, I2C, DMA
+    // channel 1, DMA channel 2.
+    localparam int INT1 = 0, INT2 = 1, TIMER = 2, UART_RX = 3, UART_TX = 4, I2C = 5, DMA1 = 6, DMA2 = 7,
+                   SOURCES = 8;
     logic [7:0] lir, picr1, picr2;         // the PIR bits are never stored
     logic [SOURCES-1:0] pending;
     logic int1_q, int2_q;
@@ -118,6 +169,8 @@ module fes_68070_onchip (
     assign level[UART_RX] = picr2[6:4];
     assign level[UART_TX] = picr2[2:0];
     assign level[I2C] = picr1[6:4];
+    assign level[DMA1] = dma_level1;
+    assign level[DMA2] = dma_level2;
 
     wire [2:0] pin_level = !nmi_n ? 3'd7 : !in5_n ? 3'd5 : !in4_n ? 3'd4 : !in2_n ? 3'd2 : 3'd0;
     logic [2:0] chip_level;
@@ -141,7 +194,7 @@ module fes_68070_onchip (
             if (pending[n] && level[n] == ack_level) served = SOURCES'(1) << n;
         if (ack_pin || ack_level == 3'd0) served = '0;
     end
-    wire ack_here = cpu_req && acknowledge && served != '0;
+    wire ack_here = request && acknowledge && served != '0;
 
     // ---- The CPU's answer.
     logic [15:0] chip_rdata;
@@ -153,13 +206,17 @@ module fes_68070_onchip (
         else if (sel_lir) chip_rdata = {8'd0, lir & 8'h77};
         else if (sel_picr1) chip_rdata = {8'd0, picr1 & 8'h77};
         else if (sel_picr2) chip_rdata = {8'd0, picr2 & 8'h77};
+        else if (sel_dma) chip_rdata = dma_rdata;
     end
 
-    assign ext_req = cpu_req && !on_chip && !ack_here;
+    assign ext_req = dma_owns ? dma_req : cpu_outside;
     always_comb begin
         cpu_avec = 1'b0;
         cpu_err = 1'b0;
-        if (strobe) begin
+        if (dma_owns) begin
+            cpu_ack = 1'b0;
+            cpu_rdata = ext_rdata;
+        end else if (strobe) begin
             cpu_ack = 1'b1;
             cpu_rdata = cpu_word ? chip_rdata : cpu_addr[0] ? {8'd0, chip_rdata[7:0]} : {8'd0, chip_rdata[15:8]};
         end else if (ack_here) begin
@@ -184,6 +241,8 @@ module fes_68070_onchip (
         raise[UART_RX] = uart_rx_irq;
         raise[UART_TX] = uart_tx_irq;
         raise[I2C] = i2c_irq;
+        raise[DMA1] = dma_irq[0];
+        raise[DMA2] = dma_irq[1];
         clear = ack_here ? served : '0;    // CHOICE: the acknowledge clears the request
         if (wr_lo && sel_lir) begin
             lir <= lane_wdata[7:0];

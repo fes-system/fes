@@ -32,6 +32,9 @@ constexpr uint32_t MEMORY_BYTES = 1u << 20, STACK = 0x8000, ENTRY = 0x1000;
 constexpr uint32_t LIR = 0x80001001, IDR = 0x80002001, ISR = 0x80002005, ICR = 0x80002007, ICCR = 0x80002009, UMR = 0x80002011, USR = 0x80002013,
                    UCSR = 0x80002015, UCR = 0x80002017, UTHR = 0x80002019, URHR = 0x8000201b, TSR = 0x80002020,
                    TCR = 0x80002021, RR = 0x80002022, T0 = 0x80002024, T1 = 0x80002026, T2 = 0x80002028, PICR1 = 0x80002045, PICR2 = 0x80002047;
+// DMA registers of channel 1; channel 2's are CH2 higher.
+constexpr uint32_t CSR = 0x80004000, CER = 0x80004001, DCR = 0x80004004, OCR = 0x80004005, SCR = 0x80004006,
+                   CCR = 0x80004007, MTC = 0x8000400a, MAC = 0x8000400c, DAC = 0x80004014, CPR = 0x8000402d, CH2 = 0x40;
 
 using Words = std::vector<uint16_t>;
 Words operator+(Words a, const Words &b) {
@@ -43,6 +46,8 @@ Words byte_to(uint8_t value, uint32_t to) { return Words{0x13fc, value} + addres
 Words word_to(uint16_t value, uint32_t to) { return Words{0x33fc, value} + address(to); }     // MOVE.W #v,to
 Words copy_byte(uint32_t from, uint32_t to) { return Words{0x13f9} + address(from) + address(to); }
 Words copy_word(uint32_t from, uint32_t to) { return Words{0x33f9} + address(from) + address(to); }
+Words long_to(uint32_t value, uint32_t to) { return Words{0x23fc} + address(value) + address(to); } // MOVE.L #v,to
+Words copy_long(uint32_t from, uint32_t to) { return Words{0x23f9} + address(from) + address(to); }
 Words count(uint32_t at) { return Words{0x5279} + address(at); }                              // ADDQ.W #1,at
 const Words STOP = {0x4e72, 0x2700}, RTE = {0x4e73}, SPIN = {0x60fe};
 // BTST #bit,at ; BEQ.S back to it: waits for the bit.
@@ -116,8 +121,30 @@ private:
     uint8_t shift = 0, out = 0;
 };
 
+// A DMA device: `out` is what it sends, `in` what it was given.
+struct Device {
+    std::vector<uint16_t> out, in;
+    size_t sent = 0;
+    int done_at = -1;                      // the operand at which it asserts DONEN
+    uint16_t next() const { return sent < out.size() ? out[sent] : 0xdead; }
+};
+struct Cycle {
+    uint32_t addr;
+    bool we, word, done, error;
+    uint16_t data;
+    int channel;                           // 0 or 1 when acknowledged to a device, else -1
+    uint64_t clock;
+};
+
 struct Part {
     Slave slave;
+    Device device[2];
+    bool req_n[2] = {true, true}, rdy_n = false;
+    unsigned wait_states = 0;              // clocks a bus request waits for its answer
+    uint32_t bus_error_at = ~0u;
+    std::vector<Cycle> dma;                // the DMA controller's bus cycles
+    unsigned unstable = 0;                 // a request changed or went away unanswered
+    unsigned split = 0;                    // a DMA cycle came between a TAS's read and write
     Vfes_68070 top;
     std::vector<uint8_t> memory = std::vector<uint8_t>(MEMORY_BYTES, 0);
     uint64_t clocks = 0;
@@ -157,11 +184,33 @@ struct Part {
         top.scl_in = !top.scl_low;
         top.sda_in = !top.sda_low && !slave.sda_low;
         top.bus_ack = top.bus_err = top.bus_avec = 0;
+        top.req1_n = req_n[0];
+        top.req2_n = req_n[1];
+        top.rdy_n = rdy_n;
+        top.done_n = 1;
         top.eval();
-        if (top.bus_req) {
+        const int channel = top.ack1 ? 0 : top.ack2 ? 1 : -1;
+        if (channel >= 0) {
+            const Device &d = device[channel];
+            top.dma_wdata = d.next();
+            top.done_n = int(d.sent + d.in.size()) != d.done_at;
+            top.eval();
+        }
+        const uint64_t signature = uint64_t(top.bus_addr) | uint64_t(top.bus_we) << 32 | uint64_t(top.bus_word) << 33 |
+                                   uint64_t(top.bus_fc) << 34 | uint64_t(top.bus_dma) << 37 | uint64_t(top.bus_req) << 38;
+        if (waiting && signature != held) ++unstable;
+        held = signature;
+        waiting = top.bus_req;
+        if (top.bus_req && waited < wait_states) ++waited;
+        else if (top.bus_req) {
+            waited = 0;
+            waiting = false;
             top.bus_ack = 1;
             const uint32_t a = top.bus_addr;
-            if (top.bus_fc == 7) {
+            if (top.bus_dma && after_lock) ++split;
+            after_lock = top.bus_lock;
+            if (a == bus_error_at) top.bus_err = 1;
+            else if (top.bus_fc == 7) {
                 ++acknowledges[(a >> 1) & 7];
                 top.bus_avec = 1;
             } else {
@@ -170,6 +219,15 @@ struct Part {
                     if (top.bus_word) poke16(a, top.bus_wdata);
                     else memory[wrap(a)] = uint8_t(top.bus_wdata);
                 } else top.bus_rdata = top.bus_word ? word(a) : memory[wrap(a)];
+            }
+            top.eval();
+            if (top.bus_dma) {
+                dma.push_back({a, bool(top.bus_we), bool(top.bus_word), bool(top.done_low), bool(top.bus_err),
+                               top.bus_we ? top.bus_wdata : top.bus_rdata, channel, clocks});
+                if (top.dtc) {
+                    if (top.bus_we) ++device[channel].sent;
+                    else device[channel].in.push_back(top.bus_rdata);
+                }
             }
         }
         top.eval();
@@ -195,6 +253,11 @@ struct Part {
         return done();
     }
     bool run_to_stop(unsigned limit = 200000) { return run(limit, [&] { return bool(top.stopped); }); }
+
+private:
+    unsigned waited = 0;
+    bool waiting = false, after_lock = false;
+    uint64_t held = 0;
 };
 
 // A timer overflow at level 3 reaches autovector 59; the period is
@@ -461,6 +524,264 @@ void i2c_absent_and_interrupt() {
     equal("i2c: an access to IDR sets PIN", part.memory[0x20b1], 0xf1);
 }
 
+// The bits the data sheet fixes in the DMA registers, and the null register.
+void dma_registers() {
+    Part part;
+    part.load(ENTRY, byte_to(0xff, DCR) + byte_to(0xff, OCR) + byte_to(0xff, SCR) + byte_to(0x0f, CCR) +
+              byte_to(0xff, DCR + CH2) + byte_to(0xff, SCR + CH2) + long_to(0xff123456, MAC) +
+              long_to(0xff654321, DAC + CH2) + word_to(0xabcd, MTC) +
+              copy_byte(DCR, 0x2200) + copy_byte(OCR, 0x2201) + copy_byte(SCR, 0x2202) + copy_byte(CCR, 0x2203) +
+              copy_byte(DCR + CH2, 0x2204) + copy_byte(SCR + CH2, 0x2205) + copy_byte(CPR, 0x2206) +
+              copy_byte(CPR + CH2, 0x2207) + copy_byte(CSR + 2, 0x2208) + copy_byte(CSR + 0x80, 0x2209) +
+              copy_long(MAC, 0x220c) + copy_long(DAC + CH2, 0x2210) + copy_long(DAC, 0x2214) +
+              copy_word(MTC, 0x2218) + copy_word(CSR, 0x221a) + STOP);
+    part.reset();
+    equal("dma registers: reached STOP", part.run_to_stop(), 1);
+    equal("dma: DCR1 holds ERM and DT, bit 11 follows the operand size", part.memory[0x2200], 0xb8);
+    equal("dma: OCR holds D and OS, bit 1 reads one", part.memory[0x2201], 0xb2);
+    equal("dma: SCR1 is fixed", part.memory[0x2202], 0x04);
+    equal("dma: CCR reads SO and SA as zero", part.memory[0x2203], 0x0f);
+    equal("dma: DCR2 holds DS", part.memory[0x2204], 0xb8);
+    equal("dma: SCR2 holds the counter controls", part.memory[0x2205], 0x0f);
+    equal("dma: CPR1 is $00", part.memory[0x2206], 0x00);
+    equal("dma: CPR2 is $01", part.memory[0x2207], 0x01);
+    equal("dma: a reserved location reads ones", part.memory[0x2208], 0xff);
+    equal("dma: a reserved channel reads ones", part.memory[0x2209], 0xff);
+    equal("dma: the memory address counter has 24 bits", uint32_t(part.word(0x220c) << 16 | part.word(0x220e)), 0x00123456);
+    equal("dma: the device address counter has 24 bits", uint32_t(part.word(0x2210) << 16 | part.word(0x2212)), 0x00654321);
+    equal("dma: channel 1 has no device address counter", uint32_t(part.word(0x2214) << 16 | part.word(0x2216)), 0xffffffff);
+    equal("dma: the transfer counter has 16 bits", part.word(0x2218), 0xabcd);
+    equal("dma: status and error are zero after reset", part.word(0x221a), 0x0000);
+    equal("dma: nothing reached the bus", part.on_chip_range, 0);
+}
+
+// Channel 1, burst, words from the device to memory, with the interrupt at
+// the end and RDYN holding the first cycle off.
+void dma_burst_to_memory() {
+    Part part;
+    part.vector(60, 0x1200);               // level 4 on-chip autovector
+    part.device[0].out = {0x1111, 0x2222, 0x3333, 0x4444, 0x5555};
+    part.req_n[0] = false;
+    part.rdy_n = true;
+    part.each_clock = [](Part &p) { if (p.clocks == 3000) p.rdy_n = false; };
+    part.load(ENTRY, byte_to(0x30, DCR) + byte_to(0x90, OCR) + word_to(4, MTC) + long_to(0x3000, MAC) + mask(0x2000) +
+              byte_to(0x8c, CCR) + copy_byte(CSR, 0x2220) + wait_bit(7, CSR) +
+              copy_byte(CSR, 0x2221) + copy_word(MTC, 0x2222) + copy_long(MAC, 0x2224) + STOP);
+    part.load(0x1200, count(0x2228) + RTE);
+    part.reset();
+    equal("dma burst: reached STOP", part.run_to_stop(), 1);
+    equal("dma burst: four cycles", part.dma.size(), 4);
+    bool right = part.dma.size() == 4;
+    for (size_t n = 0; right && n < 4; ++n) {
+        const Cycle &c = part.dma[n];
+        right = c.addr == 0x3000 + 2 * n && c.we && c.word && c.channel == 0 && c.done == (n == 3) &&
+                part.word(0x3000 + 2 * n) == 0x1111 * (n + 1);
+    }
+    equal("dma burst: memory writes at the counter, acknowledged to device 1, DONE on the last", right, 1);
+    equal("dma burst: the fifth word was not taken", part.device[0].sent, 4);
+    equal("dma burst: nothing before RDYN", !part.dma.empty() && part.dma[0].clock >= 3000, 1);
+    equal("dma burst: a burst is not divided by the CPU", !part.dma.empty() && part.dma.back().clock - part.dma[0].clock < 12, 1);
+    equal("dma burst: COC alone at the end", part.memory[0x2221], 0x80);
+    equal("dma burst: the counter is zero", part.word(0x2222), 0);
+    equal("dma burst: the address counter is past the last word", part.word(0x2226), 0x3008);
+    equal("dma burst: one interrupt at the CCR's level", part.word(0x2228), 1);
+    equal("dma: bus requests held still", part.unstable, 0);
+}
+
+// Channel 2 single-address, cycle steal, bytes from memory to the device;
+// then the same with SCR2 holding the address still.
+void dma_steal_to_device() {
+    for (int fixed = 0; fixed < 2; ++fixed) {
+        Part part;
+        part.memory[0x3100] = 0xa1;
+        part.memory[0x3101] = 0xa2;
+        part.memory[0x3102] = 0xa3;
+        part.each_clock = [](Part &p) { p.req_n[1] = p.clocks % 40 != 0; };
+        part.load(ENTRY, byte_to(0xb0, DCR + CH2) + byte_to(0x00, OCR + CH2) + byte_to(fixed ? 0x00 : 0x04, SCR + CH2) +
+                  word_to(3, MTC + CH2) + long_to(0x3100, MAC + CH2) + byte_to(0x80, CCR + CH2) +
+                  copy_byte(CSR + CH2, 0x2230) + wait_bit(7, CSR + CH2) + copy_long(MAC + CH2, 0x2234) + STOP);
+        part.reset();
+        const std::string name = fixed ? "dma steal, address held: " : "dma steal: ";
+        equal(name + "reached STOP", part.run_to_stop(), 1);
+        equal(name + "active after the start", part.memory[0x2230], 0x08);
+        const std::vector<uint16_t> want = fixed ? std::vector<uint16_t>{0xa1, 0xa1, 0xa1} : std::vector<uint16_t>{0xa1, 0xa2, 0xa3};
+        equal(name + "the device was given the bytes", part.device[1].in == want, 1);
+        bool apart = part.dma.size() == 3;
+        for (size_t n = 0; apart && n < 3; ++n)
+            apart = part.dma[n].channel == 1 && !part.dma[n].we && !part.dma[n].word &&
+                    (n == 0 || part.dma[n].clock - part.dma[n - 1].clock >= 30);
+        equal(name + "one cycle for each request, acknowledged to device 2", apart, 1);
+        equal(name + "the address counter", part.word(0x2236), fixed ? 0x3100 : 0x3103);
+    }
+}
+
+// The device ends the operation with DONEN on its second operand.
+void dma_device_done() {
+    Part part;
+    part.device[0].out = {1, 2, 3, 4, 5};
+    part.device[0].done_at = 1;
+    part.req_n[0] = false;
+    part.load(ENTRY, byte_to(0x30, DCR) + byte_to(0x90, OCR) + word_to(5, MTC) + long_to(0x3000, MAC) +
+              byte_to(0x80, CCR) + wait_bit(7, CSR) + copy_byte(CSR, 0x2240) + copy_word(MTC, 0x2242) + STOP);
+    part.reset();
+    equal("dma device done: reached STOP", part.run_to_stop(), 1);
+    equal("dma device done: COC and NDT", part.memory[0x2240], 0xa0);
+    equal("dma device done: the operand under DONEN was moved", part.device[0].sent, 2);
+    equal("dma device done: three were left", part.word(0x2242), 3);
+}
+
+// Both channels asked at once, again and again: channel 1 goes first.
+void dma_priority() {
+    Part part;
+    part.device[0].out = {10, 11, 12};
+    part.device[1].out = {20, 21, 22};
+    part.each_clock = [](Part &p) { p.req_n[0] = p.req_n[1] = p.clocks % 50 != 0; };
+    part.load(ENTRY, byte_to(0xb0, DCR) + byte_to(0x90, OCR) + word_to(3, MTC) + long_to(0x3000, MAC) +
+              byte_to(0xb0, DCR + CH2) + byte_to(0x90, OCR + CH2) + byte_to(0x04, SCR + CH2) + word_to(3, MTC + CH2) +
+              long_to(0x3040, MAC + CH2) + byte_to(0x80, CCR + CH2) + byte_to(0x80, CCR) +
+              wait_bit(7, CSR + CH2) + STOP);
+    part.reset();
+    equal("dma priority: reached STOP", part.run_to_stop(), 1);
+    bool order = part.dma.size() == 6;
+    for (size_t n = 0; order && n < 6; ++n) order = part.dma[n].channel == int(n & 1);
+    equal("dma priority: channel 1 before channel 2 each time", order, 1);
+    equal("dma priority: both moved their words", part.word(0x3004) == 12 && part.word(0x3044) == 22, 1);
+}
+
+// A bus error on the third word: the operation stops with the counters at
+// the cycle that failed.
+void dma_bus_error() {
+    Part part;
+    part.req_n[0] = false;
+    part.bus_error_at = 0x3204;
+    part.poke16(0x3200, 0x0101);
+    part.poke16(0x3202, 0x0202);
+    part.load(ENTRY, byte_to(0x30, DCR) + byte_to(0x10, OCR) + word_to(4, MTC) + long_to(0x3200, MAC) +
+              byte_to(0x80, CCR) + wait_bit(7, CSR) + copy_word(CSR, 0x2250) + copy_word(MTC, 0x2252) +
+              copy_long(MAC, 0x2254) + byte_to(0x10, CSR) + copy_word(CSR, 0x2258) + STOP);
+    part.reset();
+    equal("dma bus error: reached STOP", part.run_to_stop(), 1);
+    equal("dma bus error: COC and ERR, memory-side code", part.word(0x2250), 0x9009);
+    equal("dma bus error: two were moved", part.device[0].in == std::vector<uint16_t>({0x0101, 0x0202}), 1);
+    equal("dma bus error: the counter has what was not moved", part.word(0x2252), 2);
+    equal("dma bus error: the address counter is at the fault", part.word(0x2256), 0x3204);
+    equal("dma bus error: clearing ERR clears the error register", part.word(0x2258), 0x8000);
+    equal("dma bus error: the failed cycle was the last", part.dma.size() == 3 && part.dma[2].error, 1);
+}
+
+// Software abort, a start with the status not cleared, and the clear.
+void dma_abort_and_timing() {
+    Part part;
+    part.load(ENTRY, byte_to(0xb0, DCR) + word_to(4, MTC) + byte_to(0x10, CCR) + copy_word(CSR, 0x2260) +
+              byte_to(0x80, CCR) + copy_word(CSR, 0x2262) + byte_to(0x10, CCR) + copy_word(CSR, 0x2264) +
+              byte_to(0x80, CCR) + copy_word(CSR, 0x2266) + byte_to(0xff, CSR) + copy_word(CSR, 0x2268) +
+              byte_to(0x80, CCR) + copy_word(CSR, 0x226a) + byte_to(0x90, CCR) + copy_word(CSR, 0x226c) + STOP);
+    part.reset();
+    equal("dma abort: reached STOP", part.run_to_stop(), 1);
+    equal("dma abort: nothing to abort", part.word(0x2260), 0x0000);
+    equal("dma abort: active after the start", part.word(0x2262), 0x0800);
+    equal("dma abort: COC and ERR with the abort code", part.word(0x2264), 0x9011);
+    equal("dma timing error: a start with the status set", part.word(0x2266), 0x9002);
+    equal("dma: writing ones clears the status and the error", part.word(0x2268), 0x0000);
+    equal("dma: active again", part.word(0x226a), 0x0800);
+    equal("dma abort: SA with SO aborts", part.word(0x226c), 0x9011);
+    equal("dma abort: no cycle ran", part.dma.size(), 0);
+}
+
+// Channel 2 dual-address: words between two memory addresses; a word in
+// two bytes from an 8-bit device; and a bus error on the device's side.
+void dma_dual_address() {
+    {
+        Part part;
+        part.req_n[1] = false;
+        for (int n = 0; n < 3; ++n) part.poke16(0x3300 + 2 * n, uint16_t(0xc001 + n));
+        part.load(ENTRY, byte_to(0x08, DCR + CH2) + byte_to(0x10, OCR + CH2) + byte_to(0x05, SCR + CH2) +
+                  word_to(3, MTC + CH2) + long_to(0x3300, MAC + CH2) + long_to(0x3400, DAC + CH2) +
+                  byte_to(0x80, CCR + CH2) + wait_bit(7, CSR + CH2) + copy_byte(CSR + CH2, 0x2270) +
+                  copy_long(MAC + CH2, 0x2274) + copy_long(DAC + CH2, 0x2278) + STOP);
+        part.reset();
+        equal("dma dual: reached STOP", part.run_to_stop(), 1);
+        equal("dma dual: the words were copied", part.word(0x3400) == 0xc001 && part.word(0x3402) == 0xc002 &&
+              part.word(0x3404) == 0xc003 && part.word(0x3406) == 0, 1);
+        bool pairs = part.dma.size() == 6;
+        for (size_t n = 0; pairs && n < 6; ++n)
+            pairs = part.dma[n].channel == -1 && part.dma[n].we == bool(n & 1) && part.dma[n].done == (n == 5);
+        equal("dma dual: a read and a write each, no device acknowledge, DONE on the last write", pairs, 1);
+        equal("dma dual: COC alone", part.memory[0x2270], 0x80);
+        equal("dma dual: both counters stepped", part.word(0x2276) == 0x3306 && part.word(0x227a) == 0x3406, 1);
+    }
+    {
+        Part part;
+        part.req_n[1] = false;
+        const uint8_t bytes[4] = {0x12, 0x34, 0x56, 0x78};
+        for (int n = 0; n < 4; ++n) part.memory[0x3500 + 2 * n] = bytes[n];
+        part.load(ENTRY, byte_to(0x00, DCR + CH2) + byte_to(0x90, OCR + CH2) + byte_to(0x05, SCR + CH2) +
+                  word_to(2, MTC + CH2) + long_to(0x3600, MAC + CH2) + long_to(0x3500, DAC + CH2) +
+                  byte_to(0x80, CCR + CH2) + wait_bit(7, CSR + CH2) + copy_long(DAC + CH2, 0x2280) + STOP);
+        part.reset();
+        equal("dma dual, 8-bit device: reached STOP", part.run_to_stop(), 1);
+        equal("dma dual, 8-bit device: two bytes make each word", uint32_t(part.word(0x3600) << 16 | part.word(0x3602)), 0x12345678);
+        equal("dma dual, 8-bit device: the device address steps by two a byte", part.word(0x2282), 0x3508);
+        equal("dma dual, 8-bit device: three cycles a word", part.dma.size(), 6);
+    }
+    {
+        Part part;
+        part.req_n[1] = false;
+        part.bus_error_at = 0x3400;
+        part.load(ENTRY, byte_to(0x08, DCR + CH2) + byte_to(0x10, OCR + CH2) + byte_to(0x05, SCR + CH2) +
+                  word_to(3, MTC + CH2) + long_to(0x3300, MAC + CH2) + long_to(0x3400, DAC + CH2) +
+                  byte_to(0x80, CCR + CH2) + wait_bit(7, CSR + CH2) + copy_word(CSR + CH2, 0x2290) + STOP);
+        part.reset();
+        equal("dma dual bus error: reached STOP", part.run_to_stop(), 1);
+        equal("dma dual bus error: the device-side code", part.word(0x2290), 0x900a);
+    }
+}
+
+// A CPU loop that sums memory and does a TAS each time round, with channel 1
+// stealing cycles at every phase against it and the bus answering late. The
+// sum is what it is without DMA, the device's words arrive whole, and no DMA
+// cycle falls between a TAS's read and its write.
+void dma_under_the_cpu() {
+    const Words loop = Words{0x41f9} + address(0x4000) + Words{0x7000, 0x323c, 0x01ff,
+                             0xd058,                                    // ADD.W (A0)+,D0
+                             0x4af9} + address(0x5000) +                // TAS $5000
+                       Words{0x51c9, 0xfff6,                            // DBRA D1 to the ADD
+                             0x33c0} + address(0x2100) + STOP;
+    uint16_t sum = 0;
+    unsigned splits = 0, unstable = 0, wrong = 0, moved = 0;
+    bool finished = true, summed = true, counted = true;
+    for (unsigned waits = 0; waits < 3; ++waits)
+        for (unsigned period = 7; period < 14; ++period) {
+            Part part;
+            part.wait_states = waits;
+            sum = 0;
+            for (unsigned n = 0; n < 512; ++n) {
+                part.poke16(0x4000 + 2 * n, uint16_t(n * 0x9e37 + 5));
+                sum = uint16_t(sum + n * 0x9e37 + 5);
+            }
+            for (unsigned n = 0; n < 4096; ++n) part.device[0].out.push_back(uint16_t(3 * n + 1));
+            part.each_clock = [period](Part &p) { p.req_n[0] = p.clocks % period != 0; };
+            part.load(ENTRY, byte_to(0xb0, DCR) + byte_to(0x90, OCR) + word_to(4096, MTC) + long_to(0x6000, MAC) +
+                      byte_to(0x80, CCR) + loop);
+            part.reset();
+            finished = finished && part.run_to_stop(400000);
+            summed = summed && part.word(0x2100) == sum && part.memory[0x5000] == 0x80;
+            splits += part.split;
+            unstable += part.unstable;
+            const size_t sent = part.device[0].sent;
+            moved += unsigned(sent);
+            counted = counted && sent == part.dma.size() && sent > 100;
+            for (size_t n = 0; n < sent; ++n) wrong += part.word(0x6000 + 2 * uint32_t(n)) != uint16_t(3 * n + 1);
+        }
+    equal("dma under the CPU: every run reached STOP", finished, 1);
+    equal("dma under the CPU: the CPU's sum and TAS are as without DMA", summed, 1);
+    equal("dma under the CPU: cycles were stolen in every run", counted, 1);
+    equal("dma under the CPU: every stolen word is in memory", wrong, 0);
+    equal("dma under the CPU: no TAS was divided", splits, 0);
+    equal("dma under the CPU: bus requests held still", unstable, 0);
+    std::printf("dma under the CPU: %u words stolen over 21 runs\n", moved);
+}
+
 // Normal mode at 1200 baud: the bench reads the transmitted frame with
 // 4096 ticks to the bit, and sends one that raises the receiver's interrupt.
 void uart_pins() {
@@ -526,6 +847,15 @@ int main(int argc, char **argv) {
     i2c_write();
     i2c_read();
     i2c_absent_and_interrupt();
+    dma_registers();
+    dma_burst_to_memory();
+    dma_steal_to_device();
+    dma_device_done();
+    dma_priority();
+    dma_bus_error();
+    dma_abort_and_timing();
+    dma_dual_address();
+    dma_under_the_cpu();
     uart_pins();
     latched_level_seven();
     std::printf(failures ? "fes_68070: %d failures\n" : "fes_68070: PASS\n", failures);
