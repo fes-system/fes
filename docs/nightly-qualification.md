@@ -242,9 +242,28 @@ and add `--kit-software ~/fes-scratch/nightly-catalog/kit-software` to
 base image download it, find it is not for them and pass over it. The
 entries carry no `base_contract` yet.
 
+OS images reach nightly only after a kit test of that exact image
+([ADR 0012](adr/0012-os-images-follow-update-channels.md)). Write the
+image's descriptor with `fes-catalog-publish os-image` (`--linux-release`
+for an appliance release directory, `--tamago-fit` for a dual-boot FIT),
+then keep the image with the passing kit test record:
+
+```sh
+python3 scripts/nightly_catalog.py os-image --descriptor DESCRIPTOR.json --payload IMAGE \
+  --evidence KIT-TEST.json --history ~/fes-scratch/nightly-catalog/os-images
+```
+
+The kit test record is a JSON object with `"result": "PASS"`, the
+`platform` and the payload's `image_sha256`; any other record, or a second
+image under a version already kept, is refused. Then add
+`--os-images ~/fes-scratch/nightly-catalog/os-images` to `stage`.
+It publishes the newest three images of each platform (`de10-nano.linux`,
+`de25-nano.linux`, `de25-nano.tamago`). A kit updates on its own only from an
+older image the index still lists.
+
 `stage` verifies the feed against the pinned key through the certificate
 (`verify --delegated --check-blobs`) and prints the index digest and the
-cells and kit software it published. `upload --feed DIR --host HOST` copies a staged feed to
+cells, kit software and OS images it published. `upload --feed DIR --host HOST` copies a staged feed to
 a new `generations/nightly-gen-*` directory on the catalog origin and
 switches `v2/nightly` to it. Blobs are append-only: the new generation also
 hard-links every blob of the previous one, so a kit still holding the
@@ -273,7 +292,18 @@ On Powerboat install `nightly-kit-launch.py` at the client's SSH entry point,
 the launcher checks the binding and main ancestry, then loads the worker,
 receipt validator and smoke adapters from a private checkout of that SHA.
 HILQ owns the kit claims and restore.
-A `DE10` requirement expands to B then A. A `DE25` requirement expands to CBL then J8G (`D25`), each driven by the same serial-bound DE25 runner. For automatically expanded DE25 video cells, the shared HDMI switch selects the only eligible kit: with no J8G opt-in, switch on CBL (the default) means CBL only; selecting J8G with `FES_NIGHTLY_ALLOW_J8G_VIDEO=1` or `DE25_HDMI_SWITCH=J8G` means J8G only. The first variable accepts only unset, empty, `0`, or `1`; the second accepts only unset, empty, `CBL`, or `J8G`. Every DE25 cell is treated as a video cell unless its request explicitly sets `hil.video` to `false`; no-video cells retain the automatic CBL-then-J8G order. A DE25 cell explicitly naming `D25` or `TRWU8J8G` still selects J8G directly, while explicit `CBL` or `TRWU8CBL` requests still select CBL. Explicit `A` and `B` still name those kits. A digest-specific
+A `DE10` requirement expands to B then A. A `DE25` requirement names both
+DE25 kits, and the worker asks `scripts/powerboat/de25_pool.py` which kit has
+HDMI capture. Capture defaults to J8G (`D25`, serial `TRWU8J8G`). An
+automatically expanded DE25 video cell runs on that capture kit and waits for
+it. Every DE25 cell is a video cell unless its request sets `hil.video` to
+`false`. A no-video cell prefers the kit without capture (CBL while capture
+is on J8G) and uses J8G when CBL is busy. `DE25_HDMI_SWITCH=J8G` still
+selects J8G. `DE25_HDMI_SWITCH=CBL` or `TRWU8CBL` selects CBL for video when
+capture has been moved there. The worker does not read
+`FES_NIGHTLY_ALLOW_J8G_VIDEO`. A DE25 cell explicitly naming `D25` or
+`TRWU8J8G` selects J8G directly, and an explicit `CBL` or `TRWU8CBL` request
+selects CBL. Explicit `A` and `B` still name those kits. A digest-specific
 run directory retains the raw kit evidence and verified sealed package for
 retries. If all designated kits are busy, the worker checks again for up to 45
 minutes, every 60 seconds by default. Set `FES_NIGHTLY_KIT_WAIT_SECONDS` to

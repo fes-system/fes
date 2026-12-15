@@ -105,8 +105,22 @@ printf 'RUNNING\n' > "$B/seal.result"
 trap 'kill "$HEARTBEAT" 2>/dev/null || true' EXIT
 cd "$W/sources/misteross"
 RESULTS=()
-# fes.pcp5 links the same pc386 BIOS and VGA BIOS (its AT motherboard is pc386's).
-if grep -qE 'build_pc(386|p5)_package' "$B/de25-jobs.tsv" 2>/dev/null && [ ! -f build/firmware/pc386/pc386-rom.hex ]; then
+# The exact-head plan supplies the profile. Older checkouts only use the Bochs pair.
+FIRMWARE=$(python3 - "$B/de25-plan.json" <<'PY_PROFILE'
+import json
+import sys
+
+with open(sys.argv[1]) as plan:
+    profiles = {job.get('firmware_profile', 'bochs') for job in json.load(plan)['jobs']
+                if job['core_id'] in ('fes.pc386', 'fes.pcp5')}
+print(' '.join(sorted(profiles)))
+PY_PROFILE
+) || fail "cannot read the DE25 firmware plan"
+if [[ " $FIRMWARE " == *' fes-at '* ]]; then
+  python3 cores/fes-pc386/firmware/fes_at/build.py --rom --download > "$B/logs/de25-fes-at-firmware.log" 2>&1 || \
+    fail "FES AT firmware build failed: $(tail -n 1 "$B/logs/de25-fes-at-firmware.log")"
+fi
+if [[ " $FIRMWARE " == *' bochs '* ]] && [ ! -f build/firmware/pc386/pc386-rom.hex ]; then
   python3 scripts/build_pc386_firmware.py --download > "$B/logs/de25-pc386-firmware.log" 2>&1 || \
     fail "pc386 firmware build failed: $(tail -n 1 "$B/logs/de25-pc386-firmware.log")"
   [ -f build/firmware/pc386/pc386-rom.hex ] || fail "pc386-rom.hex still missing after build_pc386_firmware.py"

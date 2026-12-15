@@ -36,9 +36,10 @@ def make_synthetic_fit(tail: bytes = b"payload") -> bytes:
 
 
 class _MockTargetState:
-    def __init__(self, expected_token: str, force_bad_sha: bool = False) -> None:
+    def __init__(self, expected_token: str, force_bad_sha: bool = False, reboot_trial_mode: str = "none") -> None:
         self.token = expected_token
         self.force_bad_sha = force_bad_sha
+        self.reboot_trial_mode = reboot_trial_mode
         self.boot_id = "boot-before-1"
         self.boot_os = {"active": "tamago", "default": "linux", "next": "", "source": "file"}
         self.uploads: list[tuple[bytes, str, bool]] = []
@@ -101,7 +102,21 @@ def _start_mock_target(state: _MockTargetState) -> tuple[ThreadingHTTPServer, th
             if reboot:
                 def _rotate():
                     state.boot_id = "boot-after-2"
-                    state.boot_os = {"active": "tamago", "default": "linux", "next": "", "source": "file"}
+                    boot_os = {"active": "tamago", "default": "linux", "next": "", "source": "file"}
+                    if state.reboot_trial_mode == "confirmed":
+                        boot_os["backup_available"] = True
+                        boot_os["trial"] = {"state": "confirmed", "sha256": got_sha}
+                    elif state.reboot_trial_mode == "confirmed_mismatch":
+                        boot_os["backup_available"] = True
+                        boot_os["trial"] = {"state": "confirmed", "sha256": "f" * 64}
+                    elif state.reboot_trial_mode == "rolled_back":
+                        boot_os["backup_available"] = True
+                        boot_os["trial"] = {
+                            "state": "rolled_back",
+                            "sha256": got_sha,
+                            "restored_sha256": "a" * 64,
+                        }
+                    state.boot_os = boot_os
                 threading.Timer(0.15, _rotate).start()
             self._send_json(
                 200,
@@ -204,6 +219,39 @@ class TamagoDeployTests(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_trial_confirmation_and_rollback_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            art = Path(tmp) / "u-boot.itb"
+            payload = make_synthetic_fit(b"trial-check-bytes" * 16)
+            art.write_bytes(payload)
+
+            for mode, expect_error in (
+                ("confirmed", False),
+                ("confirmed_mismatch", True),
+                ("rolled_back", True),
+            ):
+                with self.subTest(mode=mode):
+                    state = _MockTargetState("tok-trial", reboot_trial_mode=mode)
+                    srv, _, url = _start_mock_target(state)
+                    try:
+                        argv = [
+                            "--target", url,
+                            "--token", "tok-trial",
+                            "--artifact", str(art),
+                            "--wait-ready",
+                            "--wait-timeout", "5",
+                        ]
+                        if expect_error:
+                            with self.assertRaises(RuntimeError):
+                                deploy.deploy(deploy.parse_args(argv))
+                        else:
+                            res = deploy.deploy(deploy.parse_args(argv))
+                            self.assertEqual(res["boot_os"]["trial"]["state"], "confirmed")
+                            self.assertTrue(res["boot_os"]["backup_available"])
+                    finally:
+                        srv.shutdown()
+                        srv.server_close()
+
     def test_error_on_bad_token_or_sha_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             art = Path(tmp) / "u-boot.itb"
@@ -227,6 +275,44 @@ class TamagoDeployTests(unittest.TestCase):
             finally:
                 srv.shutdown()
                 srv.server_close()
+
+    def test_build_fpgaload_command_usb_and_parity_flags(self) -> None:
+        out_dir = Path("/tmp/test-tamago-deploy-out")
+
+        default_cmd = deploy.build_fpgaload_command(
+            deploy.parse_args(["--target", "http://127.0.0.1:8182"]),
+            out_dir,
+        )
+        self.assertIn("--tenfoot-uart-only", default_cmd)
+        idx = default_cmd.index("--shared-usb-input")
+        self.assertEqual(default_cmd[idx + 1], "boot-keyboard")
+        self.assertNotIn("--de25-parity-profile", default_cmd)
+
+        parity_cmd = deploy.build_fpgaload_command(
+            deploy.parse_args(["--target", "http://127.0.0.1:8182", "--parity-profile", "--pr-shell"]),
+            out_dir,
+        )
+        for flag in (
+            "--de25-parity-profile",
+            "--initial-tape",
+            "--retain-configuration",
+            "--paired-ethernet",
+            "--network-dhcp",
+            "--pr-shell",
+            "--sd-shared",
+        ):
+            self.assertIn(flag, parity_cmd)
+        self.assertNotIn("--tenfoot-uart-only", parity_cmd)
+        self.assertNotIn("--shared-usb-input", parity_cmd)
+
+        parity_uart_cmd = deploy.build_fpgaload_command(
+            deploy.parse_args(
+                ["--target", "http://127.0.0.1:8182", "--parity-profile", "--usb-input", "uart-only"]
+            ),
+            out_dir,
+        )
+        self.assertIn("--de25-parity-profile", parity_uart_cmd)
+        self.assertIn("--tenfoot-uart-only", parity_uart_cmd)
 
 
 if __name__ == "__main__":

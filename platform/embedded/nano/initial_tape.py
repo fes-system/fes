@@ -46,7 +46,7 @@ def checked(record, program_key='program'):
             ('selected_programs', 'computer_reload', 'computer_storage_return',
              'tenfoot_serial', 'usb_control', 'usb_shared')):
         raise ValueError('initial tape requires selected shared-USB computer loads and owned SD return')
-    if record.get('usb_input') not in ('boot-keyboard', 'gamepad') or any(
+    if record.get('usb_input') not in ('boot-keyboard', 'gamepad', 'multi') or any(
             record.get(k, False) is not False for k in
             ('menu_present', 'ddr_read', 'smmu_observe')):
         raise ValueError('initial tape cannot inherit another memory/observation mode')

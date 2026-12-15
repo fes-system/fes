@@ -1,4 +1,4 @@
-# fes.mister-shell 1.1 on the managed DE25 board (see ../machine/board.py).
+# fes.mister-shell 1.2 on the managed DE25 board (see ../machine/board.py).
 #
 # The shell uses the same qualified board, reset and fabric shell as MENU and
 # the standard machines: select only its display hierarchy in that shared
@@ -38,6 +38,14 @@ foreach {label source head} {
     }
     set_false_path -from $launches -to $first_d
 }
+
+# The core's UART_TXD (1.2) is a level in whatever clock the core drives it
+# from, and enters clk_sys through one first-stage register. A core that ties
+# it to a constant leaves a synchroniser that synthesis removes, so there is
+# one first-stage D pin or none.
+set uart_head [get_pins -nowarn -compatibility_mode -nocase "${base}|uart_rx|txd_sync[0]|d"]
+if {[get_collection_size $uart_head] > 1} {error "DE25 MiSTer shell UART synchronizer changed"}
+if {[get_collection_size $uart_head] == 1} {set_false_path -to $uart_head}
 
 # The output raster's vertical sync enters the core's I/O clock for UIO 0x30
 # (wait for vsync). It is the display's registered pixel-clock output; only

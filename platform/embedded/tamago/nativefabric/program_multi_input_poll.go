@@ -108,6 +108,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	if boundaryChanged {
 		p.pending = nil
 		p.returnRequested = false
+		p.pendingTogglePairing = false
 		p.kbRows = [9]uint16{}
 		p.padRows = [9]uint16{}
 		p.rawCtrlPorts = [usbhub.MaxPlayerPorts]uint8{}
@@ -129,7 +130,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.mouseArmed = p.source.MouseNeutral()
 	}
 	wantGameplay := v.State == ProgramRunning
-	if !p.gameplaySynced || p.gameplayActive != wantGameplay {
+	if !buffer && (!p.gameplaySynced || p.gameplayActive != wantGameplay) {
 		if err := p.source.SetGameplayActive(wantGameplay); err == nil {
 			p.gameplaySynced = true
 			p.gameplayActive = wantGameplay
@@ -172,9 +173,19 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	}
 	p.mode, p.generation, p.boundary = v.State, v.Generation, b.inputBoundary
 
-	if err := p.source.Service(); err != nil {
-		b.inputFault = err
-		return nil, err
+	var serviceErr error
+	if buffer {
+		if fast, ok := p.source.(interface{ ServiceFast() error }); ok {
+			serviceErr = fast.ServiceFast()
+		} else {
+			serviceErr = p.source.Service()
+		}
+	} else {
+		serviceErr = p.source.Service()
+	}
+	if serviceErr != nil {
+		b.inputFault = serviceErr
+		return nil, serviceErr
 	}
 	if p.cfg.App != nil {
 		p.syncTenfootPadTopology(false)
@@ -266,7 +277,11 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		}
 		for _, edge := range edgeBuf[:edgeCount] {
 			if edge.Pressed && edge.Usage == 0x13 && edge.Modifiers&0x11 != 0 && edge.Modifiers&0x44 != 0 {
-				p.togglePairing()
+				if buffer {
+					p.pendingTogglePairing = true
+				} else {
+					p.togglePairing()
+				}
 				continue
 			}
 			if ev, ok := input.USBKeyPress(edge); ok {
@@ -453,9 +468,13 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.mouseArmed = p.source.MouseNeutral()
 	}
 
-	// Bond writes run between frames from Next, never from serviceMenuInput
-	// while the menu copies scanout rows; the source backs off failed writes.
+	// Control-plane pairing toggles and bond writes run between frames from
+	// Next, never from serviceMenuInput while menu copies scanout rows.
 	if v.State == ProgramReady && !buffer {
+		if p.pendingTogglePairing {
+			p.pendingTogglePairing = false
+			p.togglePairing()
+		}
 		if saved, err := p.source.SaveBondsIfDirty(ctx); (saved || err != nil) && p.cfg.OnBondsSaved != nil {
 			p.cfg.OnBondsSaved(err)
 		}

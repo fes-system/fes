@@ -318,7 +318,7 @@ int fes_nano_cold_ddr_close_target(struct fes_nano_cold *s,uint64_t owner,uint64
 }
 static int device_scope(struct fes_nano_cold *s, uint64_t owner,
                            uint64_t epoch, unsigned active, uint32_t mask, unsigned stopped,
-                           int (*observe)(void *),void *context)
+                           unsigned check_usb, int (*observe)(void *),void *context)
 {
     struct fes_nano_cold_sample first, last;
     if (!s || !s->valid || s->failed || active > 1 ||
@@ -344,7 +344,7 @@ static int device_scope(struct fes_nano_cold *s, uint64_t owner,
         uint32_t per0=FES_NANO_MASTER_RESET & ~released;
         if (owned_sample(s,&first,observe!=0) || !stable_with_workers(&expected,&first,s->record.core,workers) ||
             (first.per0 & FES_NANO_MASTER_RESET)!=per0 ||
-            (mask==FES_NANO_COLD_SD_RESET && usb_contained(s,released))) return fail(s);
+            (check_usb && mask==FES_NANO_COLD_SD_RESET && usb_contained(s,released))) return fail(s);
         if (observe) {
             if (observe(context) ||
                 released_devices(s,&after) || after!=owned ||
@@ -375,22 +375,27 @@ static int device_scope(struct fes_nano_cold *s, uint64_t owner,
 int fes_nano_cold_sd_scope(struct fes_nano_cold *s, uint64_t owner,
                            uint64_t epoch, unsigned active)
 {
-    return device_scope(s,owner,epoch,active,FES_NANO_COLD_SD_RESET,0,0,0);
+    return device_scope(s,owner,epoch,active,FES_NANO_COLD_SD_RESET,0,1,0,0);
+}
+int fes_nano_cold_sd_gate_scope(struct fes_nano_cold *s, uint64_t owner,
+                                uint64_t epoch, unsigned active)
+{
+    return device_scope(s,owner,epoch,active,FES_NANO_COLD_SD_RESET,0,0,0,0);
 }
 int fes_nano_cold_usb_scope(struct fes_nano_cold *s, uint64_t owner,
                             uint64_t epoch, unsigned active)
 {
-    return device_scope(s,owner,epoch,active,FES_NANO_COLD_USB_RESET,0,0,0);
+    return device_scope(s,owner,epoch,active,FES_NANO_COLD_USB_RESET,0,0,0,0);
 }
 int fes_nano_cold_usb_check(struct fes_nano_cold *s,uint64_t owner,uint64_t epoch,
                            int (*observe)(void *),void *context)
 {
     if (!observe) return -1;
-    return device_scope(s,owner,epoch,1,FES_NANO_COLD_USB_RESET,0,observe,context);
+    return device_scope(s,owner,epoch,1,FES_NANO_COLD_USB_RESET,0,0,observe,context);
 }
 int fes_nano_cold_usb_stopped(struct fes_nano_cold *s,uint64_t owner,uint64_t epoch)
 {
-    return device_scope(s,owner,epoch,0,FES_NANO_COLD_USB_RESET,1,0,0);
+    return device_scope(s,owner,epoch,0,FES_NANO_COLD_USB_RESET,1,0,0,0);
 }
 int fes_nano_cold_consume(struct fes_nano_cold *s, const struct fes_nano_cold_record *r,
                            struct fes_nano_cold_io io, const uint8_t chain[32], uint64_t owner)

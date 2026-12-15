@@ -354,7 +354,7 @@ class Run:
     def grab(self, name) -> wfw.Frame:
         dest = self.out / 'frames' / f'{name}.png'
         for attempt in range(4):
-            command = ['timeout', '-k', '5', '20', 'ffmpeg', '-loglevel', 'error', '-y', '-f', 'v4l2',
+            command = ['timeout', '-k', '5', '20', 'ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-f', 'v4l2',
                        *(['-input_format', 'mjpeg'] if attempt % 2 else []), '-i', self.args.video,
                        '-vf', 'select=gte(n\\,5)', '-frames:v', '1', str(dest)]
             if subprocess.run(command, capture_output=True).returncode == 0 and dest.is_file() \

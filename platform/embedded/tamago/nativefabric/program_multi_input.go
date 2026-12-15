@@ -110,10 +110,11 @@ type ProgramMultiInputPlatform struct {
 	kbArmed           bool
 	padArmed          bool
 	mouseArmed        bool
-	gameplaySynced    bool
-	gameplayActive    bool
-	returnRequested   bool
-	traceKeyboard     func(context.Context, ProgramServiceStatus, []byte, bool)
+	gameplaySynced       bool
+	gameplayActive       bool
+	returnRequested      bool
+	pendingTogglePairing bool
+	traceKeyboard        func(context.Context, ProgramServiceStatus, []byte, bool)
 	fault             error
 	pending           []input.Event
 

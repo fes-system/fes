@@ -20,8 +20,8 @@ including `st_memory` with its phase slots and posted CPU writes.
 | --- | --- |
 | 192 KiB ROM linked into blank M10K lanes at install (format 3) | `fes_st_rom_sdram`: the ROM in SDRAM at halfword `c0000`, filled through [`fes.fabric.firmware-upload`](../../../../mister-packages/docs/firmware-upload.md) and read through the CPU's memory port |
 | MiSTer addon SDRAM, masks shared with A11/A12, Cyclone V DDR clock cell | Board SDRAM rank 0 with its own mask pins; `derive.py` swaps the forwarded-clock cell for the inverted clock |
-| Native video frame store: 234 hand-chunked 1024x9 memories written from one `case` | `derive.py` makes each bank one memory for Quartus to shape; as written Quartus builds 2.2 million registers, and one M20K per chunk does not fit |
-| 720p word straight to HDMI through the video socket | The direct video part's word into the session display, so the launcher plane works in a session |
+| Native video frame store: 234 hand-chunked 1024x9 memories written from one `case` | `derive.retarget_native_low_stream` keeps the Low-res calibrated `MLAB` line cache on `clk_sys` (`52.222 MHz`) and streams active/border `416x276` (PAL) / `416x255` (NTSC) pixels as `FV56` (`RGB565`), while `fes_st_med_high_capture` emits Medium (`640x200`) and High (`640x400`) frames on `clk_sys` |
+| 720p word straight to HDMI through the video socket | `fes_de25_raw_capture_dyn` + `fes_de25_hps_window_capture` write `FV56` frames into HPS DDR (3 slots) alongside `fes_de25_min_session_display` (`fes_de25_min_scanout`) on `clk_sys`, so CPU-HDMI scales/filters and composites the overlay |
 | One machine reset register, and the 68000's RESET output, each reaching the whole machine | A reset register each for the bus, the processor, the I/O decode, the keyboard and serial chips, the sound chip, and the memory and video raster, all loaded from the same logic on the same clock; `derive.py` adds the RESET register's copies to `fx68k` and the group reset ports to `st_system`, `st_machine` and `st_io` |
 | `fes_computer_mailbox_direct` | The mailbox with the session display, as on the Spectrum and ZX81 |
 
@@ -45,11 +45,12 @@ never selected. The wrapper is the Spectrum's: the computer slave stays on the
 100 MHz peripheral clock and `fes_gp_crossing` carries the GP words to the
 machine clock.
 
-`atari-st-clocks.sdc` names every path between the machine and pixel clocks:
-the video adapter's and native capture's request/done toggles as single-bit
-first stages, and each held bundle with a bound taken from its handshake.
-The inventory came from the fitted design, so a new crossing shows up as a
-timing failure, not as an unnamed exception.
+`atari-st-clocks.sdc` and `clocks_min.sdc` (bound in `signoff_bases.py`) name every
+path between the machine clock (`52.222 MHz`), the peripheral clock (`100 MHz`),
+the HDMI pixel clock (`74.25 MHz`), and the audio clock (`12.288 MHz`), including
+the `fes_de25_hps_window_control` and `fes_de25_min_scanout` crossings. The
+inventory comes from the fitted design, so any unreviewed crossing surfaces as
+a signoff failure.
 
 ## Run
 
@@ -60,17 +61,18 @@ make build QUARTUS_ROOTDIR=/absolute/altera_pro/26.3 \
   VENDOR_ARCHIVE=/absolute/DE25-Nano_revB_v.1.0.0_ResourcePackage.zip OUTPUT=/new/private/path
 ```
 
-`sim` first runs the DE10 native video bench on the derived frame store. It
+`sim` first runs the `clk_sys` Low/Med/High capture stream bench (`stream_capture_tb`),
 then assembles the open diagnostic firmware and drives the Avalon computer
-slave on three unrelated clocks against a logical SDRAM rank that checks the
-controller's command protocol, recovery times and refresh interval. It checks
-identity and capabilities, that execution cannot be released without
-firmware, the upload, that the 68000 runs the uploaded ROM with its RAM in
-SDRAM until the vacant expansion fails the diagnostic's probe at stage 5 (the
-DE10 machine bench's result), a 360 KiB floppy image committed while the
-machine runs and stored big-endian in the media region without disturbing
-RAM, a mouse report, and that a hold keeps the firmware. The HPS, scanout
-memory master, PLLs, SDRAM pad timing and HDMI are not modeled.
+slave, `fes_de25_hps_window_control`, `fes_de25_min_session_display`, and the
+`FV56` capture master on independent clocks against logical SDRAM and HPS DDR
+windows. It checks identity and capabilities (`0x378f`), that execution cannot be
+released without firmware, the upload, that the 68000 runs the uploaded ROM with
+its RAM in SDRAM until the vacant expansion fails the diagnostic's probe at stage 5
+(the DE10 machine bench's result), a 360 KiB floppy image committed while the
+machine runs and stored big-endian in the media region without disturbing RAM,
+a mouse report, a `416x276` `FV56` frame + `RAST` beacon capture under periodic
+`waitrequest`, `MENU_CONTROL index=1`, and that a hold keeps the firmware. The
+HPS DDR phy, PLLs, SDRAM pad timing and ADV7513 HDMI are verified on hardware.
 
 The exact-main package passes conformance and the DE10 game corpus under
 user-supplied TOS 1.04 UK on Kit D25
@@ -85,5 +87,5 @@ user-supplied TOS 1.04 UK on Kit D25
   programs their extended mode register and this controller does not. Pad
   timing at the machine clock meets the datasheet delays in analysis, with a
   falling-edge sample, and is unproven on the board.
-- Mono and medium resolution through the session display, and the picture
-  rectangle the plane reports (the whole raster for now).
+- Medium and High resolution visual checks on DE25 CPU-HDMI (verified in
+  `stream_capture_tb`; Low-res PAL TOS boot verified on Kit D25 CBL).

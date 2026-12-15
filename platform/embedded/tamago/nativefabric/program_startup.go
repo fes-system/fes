@@ -66,6 +66,11 @@ func ReadProgramStartup(ctx context.Context, store *packagestore.Store, writable
 	} else if _, activeErr := store.ActiveReceipt(); activeErr != nil {
 		return nil, errors.Join(fesErr, activeErr)
 	}
+	if fatEntries, fatErr := ReadFATCorePackageLibrary(ctx, store, entries); fatErr == nil {
+		entries = fatEntries
+	} else if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+		return nil, errors.Join(fatErr, activeErr)
+	}
 	if gameEntries, gameErr := ReadFESData3GamesLibrary(ctx, store, entries); gameErr == nil {
 		entries = gameEntries
 	} else if _, activeErr := store.ActiveReceipt(); activeErr != nil {

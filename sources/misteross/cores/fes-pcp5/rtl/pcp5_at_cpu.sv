@@ -80,6 +80,60 @@ module pcp5_at_cpu #(
     // pc and eip report the oldest instruction not yet retired. Fetch runs
     // ahead of it while a packet occupies integer execute.
     logic [31:0] fetch_pc, fetch_eip;
+    // The engine and the memory unit meet through registers in both
+    // directions, so no path runs from decode into the cache or from the
+    // cache into execute within one clock. Everything the engine sends,
+    // announcements included, reaches the memory unit one clock later, and
+    // every reply reaches the engine one clock after the memory unit gives
+    // it. The engine holds a request until it sees the reply, so the two
+    // delayed copies of an answered request are hidden from the memory unit.
+    logic q_valid, q_write, q_write_intent, q_probe;
+    logic [31:0] q_addr, q_wdata, q_second_wdata;
+    logic [3:0] q_be;
+    logic [6:0] q_span;
+    logic q_announce, q_announce_write, q_announce_write_intent, q_announce_void, q_announce_pair;
+    logic [31:0] q_announce_addr;
+    logic [3:0] q_announce_be, q_announce_second;
+    logic [1:0] answered;
+    logic memory_ready, memory_late_ready, memory_fault, memory_inflight, memory_pair_done;
+    logic [31:0] memory_rdata, memory_late_rdata, memory_second_rdata, memory_fault_linear;
+    logic [3:0] memory_fault_code;
+    logic reply_fault;
+    logic [31:0] reply_fault_linear;
+    logic [3:0] reply_fault_code;
+    wire memory_valid = q_valid && answered == 0;
+    always_ff @(posedge clk) begin
+        if (reset || cpu_reset) begin
+            q_valid <= 0;
+            q_announce <= 0;
+            answered <= 0;
+            cpu_ready <= 0;
+            cpu_late_ready <= 0;
+            cpu_pair_done <= 0;
+            reply_fault <= 0;
+        end else begin
+            q_valid <= cpu_valid;
+            q_announce <= cpu_announce;
+            answered <= {answered[0],memory_ready};
+            cpu_ready <= memory_ready;
+            cpu_late_ready <= memory_late_ready;
+            cpu_pair_done <= memory_pair_done;
+            reply_fault <= memory_fault;
+        end
+        q_write <= cpu_write; q_write_intent <= cpu_write_intent; q_probe <= cpu_probe;
+        q_addr <= cpu_addr; q_wdata <= cpu_wdata; q_be <= cpu_be; q_span <= cpu_span;
+        q_announce_write <= cpu_announce_write; q_announce_write_intent <= cpu_announce_write_intent;
+        q_announce_void <= cpu_announce_void; q_announce_pair <= cpu_announce_pair;
+        q_announce_addr <= cpu_announce_addr; q_announce_be <= cpu_announce_be;
+        q_announce_second <= cpu_announce_second; q_second_wdata <= cpu_second_wdata;
+        cpu_rdata <= memory_rdata; cpu_late_rdata <= memory_late_rdata;
+        cpu_second_rdata <= memory_second_rdata;
+        reply_fault_linear <= memory_fault_linear; reply_fault_code <= memory_fault_code;
+    end
+    assign cpu_fault = reply_fault;
+    assign fault_linear = reply_fault ? reply_fault_linear : memory_fault_linear;
+    assign fault_code = reply_fault ? reply_fault_code : memory_fault_code;
+    assign cpu_inflight = memory_inflight || memory_valid || (q_announce && !q_announce_void) || cpu_ready;
     assign pc = speculative ? fetch_base + eip : fetch_pc;
     // Capture a level at a free architectural boundary. Once acknowledged by
     // the PIC the level may drop before the motherboard returns its vector.
@@ -153,17 +207,23 @@ module pcp5_at_cpu #(
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
-        .clk,.reset(reset || (cpu_reset && idle)),.hold(hold || cpu_reset),.flush(flush || cpu_reset),.a20m,.idle,.cpu_inflight,.pc(fetch_pc),
+        .clk,.reset(reset || (cpu_reset && idle)),.hold(hold || cpu_reset),.flush(flush || cpu_reset),.a20m,.idle,.cpu_inflight(memory_inflight),.pc(fetch_pc),
         .fetch_eip,.fetch_base,.insn_bytes(bytes),.insn_count(count),.insn_window,.insn_extent,
         .insn_any,.insn_full,.insn_locked,.insn_held_count,
         .insn_arriving_head,.insn_arriving_ahead,.insn_arriving_line,
         .paging(cr0[31]),.tlb_flush,.fetch_user(cs[1:0]==3),.data_user(cpu_user),
         .write_protect(cr0[16]),.page_size_extensions(cr4[4]),.directory(cr3[31:12]),.fetch_required,.fetch_target_valid,.fetch_target,
-        .fetch_page_fault,.cpu_fault,.fetch_invalidate,.code_store_hazard,.fault_linear,.fault_code,
+        .fetch_page_fault,.cpu_fault(memory_fault),.fetch_invalidate,.code_store_hazard,
+        .fault_linear(memory_fault_linear),.fault_code(memory_fault_code),
         .fetch_mmio,.fetch_class_ready,.fetch_executable,
-        .cpu_valid,.cpu_fetch_hold,.cpu_write,.cpu_write_intent,.cpu_probe,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_span,.cpu_ready,.cpu_rdata,.cpu_late_ready,.cpu_late_rdata,
-        .cpu_announce,.cpu_announce_void,.cpu_announce_write,.cpu_announce_write_intent,.cpu_announce_addr,.cpu_announce_be,
-        .cpu_announce_pair,.cpu_announce_second,.cpu_pair_done,.cpu_second_rdata,.cpu_second_wdata,
+        .cpu_valid(memory_valid),.cpu_fetch_hold,.cpu_hold_ready(cpu_ready),
+        .cpu_write(q_write),.cpu_write_intent(q_write_intent),.cpu_probe(q_probe),
+        .cpu_addr(q_addr),.cpu_wdata(q_wdata),.cpu_be(q_be),.cpu_span(q_span),
+        .cpu_ready(memory_ready),.cpu_rdata(memory_rdata),.cpu_late_ready(memory_late_ready),.cpu_late_rdata(memory_late_rdata),
+        .cpu_announce(q_announce),.cpu_announce_void(q_announce_void),.cpu_announce_write(q_announce_write),
+        .cpu_announce_write_intent(q_announce_write_intent),.cpu_announce_addr(q_announce_addr),.cpu_announce_be(q_announce_be),
+        .cpu_announce_pair(q_announce_pair),.cpu_announce_second(q_announce_second),
+        .cpu_pair_done(memory_pair_done),.cpu_second_rdata(memory_second_rdata),.cpu_second_wdata(q_second_wdata),
         .dma_valid(dma_valid && !mem_lock),.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
         .mmio_valid,.mmio_write,.mmio_addr,.mmio_wdata,.mmio_be,.mmio_ready,.mmio_rvalid,.mmio_rdata,
         .av_address,.av_read,.av_write,.av_be,.av_burst,.av_wdata,.av_wait,.av_rvalid,.av_rdata

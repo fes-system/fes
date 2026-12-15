@@ -27,6 +27,101 @@ class AudioReferenceTests(unittest.TestCase):
                     self.assertEqual(reviewed[name], actual,
                                      'dated source review differs from whitelist or file bytes')
 
+    def test_minimal_sources_match_tree(self):
+        self.assertEqual(
+            {k: v for k, v in audio.MINIMAL_SOURCES.items() if 'zx81' not in k and 'min_' not in k and 'standard-' not in k},
+            {k: v for k, v in audio.SOURCES.items() if 'zx81' not in k and 'standard' not in k and k != 'boards/de25nano/zx81-hps/build.py'},
+        )
+        for name, expected in sorted(audio.MINIMAL_SOURCES.items()):
+            actual = hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+            with self.subTest(source=name):
+                self.assertEqual(expected, actual, 'minimal whitelist differs from file bytes')
+
+    def test_minimal_zx81_family_audio_eligibility(self):
+        stock = audio.fitted.STANDARD_RAM_KIB
+        minimal_top = '''wire [15:0] standard_audio_sample;
+        wire standard_exec_reset;
+        fes_de25_audio fes_audio_inst (
+          .CLOCK1_50(CLOCK1_50), .source_clk(system_clk_100_internal),
+          .reset_n(top_reset_n), .hold(standard_exec_reset || scanout_clock_fault),
+          .left_sample(standard_audio_sample), .right_sample(standard_audio_sample), .locked(),
+          .HDMI_MCLK(HDMI_MCLK), .HDMI_SCLK(HDMI_SCLK),
+          .HDMI_LRCLK(HDMI_LRCLK), .HDMI_I2S(HDMI_I2S) );
+        qsys_top soc_inst (.fes_scanout_audio_sample(standard_audio_sample),
+          .fes_scanout_audio_reset(standard_exec_reset));'''
+        with tempfile.TemporaryDirectory(prefix='de25-min-audio-ref-') as tmp:
+            root = Path(tmp)
+            fit = root / 'signoff'
+            project = fit / 'combined/hps/project'
+            local = project / 'fes_mailbox'
+            local.mkdir(parents=True)
+
+            def reset_files():
+                for name, expected in audio.MINIMAL_SOURCES.items():
+                    source = ROOT / name
+                    self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), expected)
+                    if not name.endswith(('/min_build.py', '_hw.tcl')):
+                        staged = audio.MINIMAL_STAGED_NAMES.get(name, source.name)
+                        (local / staged).write_bytes(source.read_bytes())
+                (project / 'golden_top.v').write_text(minimal_top)
+
+            def write_rec(**overrides):
+                params = {
+                    'core_id': 'fes.zx81',
+                    'model': 'zx81',
+                    'programming_profile': 'de25-linux-computer-v1',
+                    'standard_core': True,
+                    'expansion_socket': False,
+                    'minimal_scanout': True,
+                    'internal_ram_kib': 1,
+                    'audio_clock_reference_policy': audio.MINIMAL_POLICY,
+                }
+                params.update(overrides)
+                rec = {'parameters': params, 'source_inputs': dict(audio.MINIMAL_SOURCES)}
+                (root / 'build-inputs.json').write_text(json.dumps(rec))
+                return rec
+
+            reset_files()
+            for core, model in audio.STANDARD_MODELS.items():
+                write_rec(core_id=core, model=model, internal_ram_kib=stock[core])
+                with self.subTest(core=core):
+                    self.assertEqual(audio.policy(fit), audio.MINIMAL_POLICY)
+                    compiled = audio.eligible(fit)
+                    self.assertIn('golden_top.v', compiled)
+                    self.assertIn('fes_mailbox/standard-clocks.sdc', compiled)
+
+            write_rec(minimal_scanout=False)
+            with self.assertRaises(audio.BuildError):
+                audio.eligible(fit)
+            write_rec(internal_ram_kib=16)
+            with self.assertRaises(audio.BuildError):
+                audio.eligible(fit)
+            write_rec(audio_clock_reference_policy=audio.POLICY)
+            with self.assertRaises(audio.BuildError):
+                audio.eligible(fit)
+
+            rec = write_rec()
+            rec['source_inputs']['boards/de25nano/zx81-hps/min_build.py'] = '0' * 64
+            (root / 'build-inputs.json').write_text(json.dumps(rec))
+            with self.assertRaises(audio.BuildError):
+                audio.eligible(fit)
+
+            write_rec()
+            (local / 'standard-clocks.sdc').write_bytes((ROOT / 'boards/de25nano/zx81-hps/standard-clocks.sdc').read_bytes())
+            with self.assertRaises(audio.BuildError):
+                audio.eligible(fit)
+
+            reset_files()
+            for before, after in (
+                ('.fes_scanout_audio_reset(standard_exec_reset)', '.fes_scanout_audio_reset(other_reset)'),
+                ('left_sample(standard_audio_sample)', 'left_sample(other_sample)'),
+                ('.fes_scanout_audio_reset(standard_exec_reset)',
+                 ".fes_scanout_audio_reset(standard_exec_reset), .fes_scanout_expansion_expansion_running(1'b1)"),
+            ):
+                (project / 'golden_top.v').write_text(minimal_top.replace(before, after))
+                with self.subTest(mutation=before), self.assertRaises(audio.BuildError):
+                    audio.eligible(fit)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='de25-audio-reference-')
         self.addCleanup(temporary.cleanup)

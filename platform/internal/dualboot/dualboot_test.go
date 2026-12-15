@@ -340,3 +340,70 @@ func TestClearNextIfTarget(t *testing.T) {
 		t.Fatalf("expected ErrInvalidTarget, got: %v", err)
 	}
 }
+
+func TestTrialStatusAndRollback(t *testing.T) {
+	bootDir := t.TempDir()
+	fesDir := filepath.Join(bootDir, "FES")
+	if err := os.MkdirAll(fesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bootDir, "u-boot.itb"), selectorFITBytes(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fesDir, "LINUX.ITB"), validLinuxFITBytes(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Rollback refuses when FES/UPLOAD.BAK is absent.
+	if _, err := Rollback(bootDir); !errors.Is(err, ErrPayloadUnavailable) {
+		t.Fatalf("Rollback without backup = %v, want ErrPayloadUnavailable", err)
+	}
+
+	tamago := validTamagoFITBytes(t)
+	if err := os.WriteFile(filepath.Join(fesDir, "UPLOAD.BIN"), []byte("corrupt-trial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fesDir, "UPLOAD.BAK"), tamago, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sha := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	trialRaw := []byte("format=1\nstate=rolled_back\nattempts=0\nsha256=" + sha + "\n")
+	if err := os.WriteFile(filepath.Join(fesDir, "TRIAL.CFG"), trialRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Status(bootDir)
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	if !st.BackupAvailable || st.TamagoAvailable || st.Trial == nil || st.Trial.State != TrialStateRolledBack || st.Trial.SHA256 != sha {
+		t.Fatalf("unexpected pre-rollback status: %+v", st)
+	}
+
+	rbSt, err := Rollback(bootDir)
+	if err != nil {
+		t.Fatalf("Rollback failed: %v", err)
+	}
+	if !rbSt.TamagoAvailable || !rbSt.BackupAvailable || rbSt.Trial != nil {
+		t.Fatalf("unexpected post-rollback status: %+v", rbSt)
+	}
+	gotUpload, err := os.ReadFile(filepath.Join(fesDir, "UPLOAD.BIN"))
+	if err != nil || !bytes.Equal(gotUpload, tamago) {
+		t.Fatalf("UPLOAD.BIN not restored from backup")
+	}
+	if _, err := os.Stat(filepath.Join(fesDir, "TRIAL.CFG")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("TRIAL.CFG not removed on Rollback: %v", err)
+	}
+
+	// Corrupt TRIAL.CFG surfaces Trial.Error in Status and invalid strings fail ParseTrial.
+	if err := os.WriteFile(filepath.Join(fesDir, "TRIAL.CFG"), []byte("bad-trial\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	corruptSt, err := Status(bootDir)
+	if err != nil || corruptSt.Trial == nil || corruptSt.Trial.Error == "" {
+		t.Fatalf("corrupt trial not reported in Status: st=%+v err=%v", corruptSt, err)
+	}
+	if _, err := ParseTrial([]byte("format=1\nstate=pending\nattempts=0\nsha256=" + sha + "\n")); !errors.Is(err, ErrInvalidTrial) {
+		t.Fatalf("pending attempts=0 should fail ParseTrial")
+	}
+}

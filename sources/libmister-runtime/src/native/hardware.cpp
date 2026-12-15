@@ -1886,6 +1886,12 @@ Error NativeHardware::ServiceKeyboard()
 	return active_driver_->ServiceKeyboard(Deadline(clock_, timeouts_.core_io_ms), &keyboard_pending_);
 }
 
+Error NativeHardware::ServiceConsole(std::vector<ConsoleLine>* lines)
+{
+	if (active_driver_ == nullptr) return {};
+	return active_driver_->ServiceConsole(Deadline(clock_, timeouts_.core_io_ms), lines);
+}
+
 Error NativeHardware::InsertComputerMedia(std::uint8_t unit, const std::string& path,
 	std::uint32_t size)
 {
