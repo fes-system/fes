@@ -1143,6 +1143,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 flags[result_slot] <= {1'b0,result_flags};
                 cc[result_slot] <= result.cc;
                 increments[result_slot] <= result.incremented && !result_unmasked && !clears_c1[result_slot];
+                if (result_unmasked) writes_cc[result_slot] <= 0;
                 // Older safe results may return first. The stack names are
                 // unchanged since the holder issued.
                 if (deferred_pop && result_slot == hold_slot) begin
@@ -1175,9 +1176,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 done[tail] <= (action != ARITH || empty_arith) && !trig_calculate;
                 incoming_flags[tail] <= memory && action == ARITH ? operand_flags : 6'b0;
                 flags[tail] <= dispatch_flags;
-                // A compare that finds a register empty sets the codes with
-                // the invalid operation unmasked too.
-                writes_cc[tail] <= compare_op || action == TRIG || action == EXAMINE;
+                writes_cc[tail] <= (compare_op && !dispatch_unmasked) || action == TRIG || action == EXAMINE;
                 clears_c1[tail] <= exchanging;
                 // FNOP alone of the stack controls leaves C1.
                 writes_c1[tail] <= exchanging || action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL,

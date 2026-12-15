@@ -73,6 +73,7 @@ class Comparison {
     unsigned wide_loads = 0, wide_faults = 0, rounded = 0, extended_stores = 0, double_stores = 0;
     unsigned environments = 0, integer64_stores = 0, integer_stores = 0, integer_invalid = 0, examined = 0;
     unsigned integer_refused = 0, behind_cases = 0, behind_waited = 0, unmasked_stack_faults = 0, examined_pending = 0;
+    unsigned withheld = 0;
     unsigned mixed_masks = 0;
     unsigned trigonometric = 0;
 
@@ -578,14 +579,28 @@ class Comparison {
         integer_refused+=!stored;
     }
 
-    // The status and control words and every register against the Pentium's,
-    // once the unit is idle: a divide or a square root takes about 70 clocks.
-    void compare_stack(const char *what) {
+    // A compare that raises the invalid operation unmasked, on an empty
+    // register or a NaN: the oracle sets C3, C2 and C0, and the RTL leaves
+    // them as they were, as the Pentium's manual has FCOM do ("flags not
+    // set if unmasked invalid-arithmetic-operand (#IA) exception is
+    // generated") and as exec_tb.cpp pins it under Quake's masks ("FCOMP
+    // m32 quiet NaN", "FCOMP with an empty register", "FUCOMPP with an
+    // empty register"). FTST and the alias encodings of FCOM and FCOMP
+    // follow FCOM. This is the status word the RTL must show after such a
+    // compare: the oracle's, with the three codes it had before.
+    static uint16_t withheld_codes(uint16_t before, uint16_t after) {
+        return (after&0x81)==0x81 ? uint16_t((after&~0x4500)|(before&0x4500)) : after;
+    }
+
+    // The control word and every register against the Pentium's, and the
+    // status word against the one given, once the unit is idle: a divide or
+    // a square root takes about 70 clocks.
+    void compare_stack(const char *what, int expected=-1) {
         present(d,{});
         for (unsigned i=0;i<256;++i) tick(d);
         const auto state=ref->x87_state();
         auto &root=*d.rootp;
-        bool same=d.fp_status==state.status && d.fp_control==state.control;
+        bool same=d.fp_status==(expected<0 ? state.status : uint16_t(expected)) && d.fp_control==state.control;
         for (unsigned n=0;n<8 && same;++n) {
             const unsigned at=root.pcp5_exec__DOT__floats__DOT__names[n];
             const bool valid=root.pcp5_exec__DOT__floats__DOT__valid>>at&1;
@@ -642,12 +657,16 @@ class Comparison {
     }
 
     // A compare that finds a register empty with the invalid operation
-    // unmasked: the condition codes, no pop, and the exception pending.
+    // unmasked: no pop, the exception pending, and the codes withheld.
     void unmasked_stack_fault(const Bytes &op, unsigned loaded) {
         prepare(0x037e);
         for (unsigned n=0;n<loaded;++n) both({0xd9,0xe8});
+        const uint16_t before=ref->x87_state().status;
         both(op);
-        compare_stack("an unmasked stack fault");
+        const uint16_t after=ref->x87_state().status;
+        require((after&0x45c1)==0x45c1,"the oracle's unmasked stack fault");
+        compare_stack("an unmasked stack fault",withheld_codes(before,after));
+        ++withheld;
         require((d.fp_status&0x80c1)==0x80c1,"the unmasked stack fault is not pending");
         present(d,{0x9b});
         require(d.fp_error_wait,"the unmasked stack fault does not hold WAIT");
@@ -667,18 +686,20 @@ class Comparison {
         ref->set_x87_register(7,source);
         tick(d);
         if (empty) both({0xdd,0xc0});
+        const uint16_t before=ref->x87_state().status;
         both(op);
         const auto state=ref->x87_state();
-        if (d.fp_status!=state.status) {
-            for (unsigned i=0;i<12;++i) tick(d);
-            if (d.fp_status!=state.status) error(source,cw,false,"examined ST(0)",d.fp_status,state.status);
-        }
-        compare_stack("examined ST(0)");
+        const bool compare=!(op[0]==0xd9 && op[1]==0xe5);
+        const uint16_t expected=compare ? withheld_codes(before,state.status) : state.status;
+        for (unsigned i=0;i<12 && d.fp_status!=expected;++i) tick(d);
+        if (d.fp_status!=expected) error(source,cw,false,"examined ST(0)",d.fp_status,expected);
+        compare_stack("examined ST(0)",expected);
         present(d,{0x9b});
         require(bool(d.fp_error_wait)==bool(state.status&0x80),"examined register's pending exception");
         present(d,{});
         ++examined;
         examined_pending+=(state.status&0x80)!=0;
+        withheld+=expected!=state.status;
     }
 
     void round_to_integer(X87Register source, unsigned cw, bool empty = false) {
@@ -1011,7 +1032,7 @@ int main() try {
             test.integer_store({sig,exponent},cw,word,rng()&1);
         }
     }
-    for (const Bytes &form : {Bytes{0xd8,0xd0},Bytes{0xd9,0xe4},Bytes{0xd9,0xe5},Bytes{0xd8,0xd8},
+    for (const Bytes &form : {Bytes{0xd9,0xe4},Bytes{0xd9,0xe5},Bytes{0xd8,0xd0},Bytes{0xd8,0xd8},
                               Bytes{0xdc,0xd0},Bytes{0xdc,0xd8},Bytes{0xde,0xd0}}) {
         for (auto value : {X87Register{0,0}, {1,0}, {0x8000000000000000ull,0}, {0xffffffffffffffffull,0},
                            {0x8000000000000000ull,1}, {0x8000000000000000ull,0x3fff},
@@ -1083,7 +1104,7 @@ int main() try {
     }
     require(test.underflow && test.overflow && test.increment && test.invalid && test.raised_sf &&
                 test.faults && test.integer_invalid && test.integer_invalid<test.integer_stores &&
-                test.integer_refused && test.behind_waited && test.examined_pending,
+                test.integer_refused && test.behind_waited && test.examined_pending && test.withheld,
             "missing flag or fault coverage");
     std::cout << "{\"cases\":" << test.cases << ",\"faults\":" << test.faults
               << ",\"underflows\":" << test.underflow << ",\"overflows\":" << test.overflow
@@ -1095,6 +1116,7 @@ int main() try {
               << ",\"integer_stores\":" << test.integer_stores << ",\"integer_invalid\":" << test.integer_invalid
               << ",\"integer_refused\":" << test.integer_refused << ",\"examined\":" << test.examined
               << ",\"examined_pending\":" << test.examined_pending
+              << ",\"compare_codes_withheld\":" << test.withheld
               << ",\"behind_arithmetic\":" << test.behind_cases << ",\"behind_waited\":" << test.behind_waited
               << ",\"unmasked_stack_faults\":" << test.unmasked_stack_faults << "}\n";
     return 0;
