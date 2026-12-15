@@ -793,6 +793,10 @@ module pcp5_boot16 (
           load_segment, write_cr0, write_debug, far_jump;
     logic stack_pop, memory_fault, complete, pop_segment;
     logic [31:0] n_ip, write_data, flags, lhs, rhs, result, operand_mask;
+    // One adder forms every address that is a base and an offset.
+    logic [31:0] mem_base, mem_offset, mem_direct;
+    logic mem_sum;
+    assign mem_addr=mem_sum ? mem_base+mem_offset : mem_direct;
     // A register write that keeps part of the old value names its new value
     // and its width, and one merge serves them all.
     logic [31:0] write_value;
@@ -1249,7 +1253,7 @@ module pcp5_boot16 (
         write_value=0; write_byte=0; write_high=0; write_wide=0;
         flags=eflags; flag_we=0; length=1 + 5'(prefix_count); supported=1;
         io_valid=0; io_write=0;
-        mem_valid=0; mem_write=0; mem_be=4'b0011; mem_addr=0; mem_wdata=0;
+        mem_valid=0; mem_write=0; mem_be=4'b0011; begin mem_sum=0; mem_direct=0; end mem_base=0; mem_offset=0; mem_wdata=0;
         stack_bus_offset=0;
         wanted_selector=0; wanted_segment=0; wanted_target=0;
         load_segment=0; write_cr0=0; write_debug=0; far_jump=0; stack_pop=0;
@@ -1344,7 +1348,7 @@ module pcp5_boot16 (
                 length=length+(op[0] ? 0 : 3);
                 mem_valid=1; mem_write=!op[0]; mem_be=wide ? 15 : 3;
                 stack_bus_offset=stack_offset(op[0] ? data_a : frame_slot);
-                mem_addr=ss_base+stack_bus_offset; mem_wdata=data_a;
+                begin mem_sum=1; mem_base=ss_base; mem_offset=stack_bus_offset; end mem_wdata=data_a;
             end else if (bit_scan) begin
                 length=length+2+5'(modrm_extra);
             end else if (ext_move) begin
@@ -1363,7 +1367,7 @@ module pcp5_boot16 (
                                                               data_a-(wide ? 32'd4 : 32'd2)); end
                 mem_valid=1; mem_write=!pop_segment;
                 stack_bus_offset=stack_offset(pop_segment ? data_a : write_data);
-                mem_addr=ss_base+stack_bus_offset;
+                begin mem_sum=1; mem_base=ss_base; mem_offset=stack_bus_offset; end
                 mem_wdata={16'd0,selector_value(stack_segment)}; reg_we=!pm || !pop_segment; write_reg=4;
                 wanted_segment=stack_segment; wanted_selector=mem_rdata[15:0]; load_segment=pop_segment;
             end else if (string_transfer) begin
@@ -1407,7 +1411,7 @@ module pcp5_boot16 (
                 if (addr_mr[7:6]!=3) begin
                     length=length+5'(modrm_extra);
                     if (!multiply_memory) begin
-                        mem_valid=1; mem_addr=ea; mem_be=byte_mode ? 1 : wide ? 15 : 3; mul_right=mem_rdata;
+                        mem_valid=1; begin mem_sum=0; mem_direct=ea; end mem_be=byte_mode ? 1 : wide ? 15 : 3; mul_right=mem_rdata;
                     end
                 end
                 if (multiply_imm) begin
@@ -1455,7 +1459,7 @@ module pcp5_boot16 (
                 begin write_merge=0; write_data=stack_pointer(data_b,stack_pop ? data_b+(wide ? 32'd4 : 32'd2) :
                                                             data_b-(wide ? 32'd4 : 32'd2)); end
                 stack_bus_offset=stack_offset(stack_pop ? data_b : write_data);
-                mem_addr=ss_base+stack_bus_offset;
+                begin mem_sum=1; mem_base=ss_base; mem_offset=stack_bus_offset; end
             end else case (op)
                 8'hd4,8'hd5: length=length+1; // AAM and AAD with their immediate radix.
                 8'hd6: begin reg_we=1; begin write_merge=0; write_data={data_a[31:8],{8{eflags[0]}}}; end end // SALC
@@ -1522,7 +1526,7 @@ module pcp5_boot16 (
                     begin write_merge=0; write_data=stack_pointer(data_a,op[0] ? data_a+(wide ? 32'd4 : 32'd2) :
                                                             data_a-(wide ? 32'd4 : 32'd2)); end
                     stack_bus_offset=stack_offset(op[0] ? data_a : write_data);
-                    mem_addr=ss_base+stack_bus_offset;
+                    begin mem_sum=1; mem_base=ss_base; mem_offset=stack_bus_offset; end
                     mem_wdata=eflags & ~32'h00030000; // RF and VM are cleared in PUSHFD's image.
                     flag_we=op[0];
                     flags[15:0]=(mem_rdata[15:0] & 16'h7fd5) | 16'h0002;
@@ -1563,7 +1567,7 @@ module pcp5_boot16 (
                     end else if (simple_ea && op>=8'h88 && op<=8'h8d) begin
                         length=length+5'(disp_len);
                         reg_we=op[1] || op==8'h8d; write_reg=reg_a;
-                        mem_valid=op!=8'h8d; mem_write=!reg_we; mem_addr=ea;
+                        mem_valid=op!=8'h8d; mem_write=!reg_we; begin mem_sum=0; mem_direct=ea; end
                         mem_be=byte_mode ? 1 : wide ? 15 : 3;
                         mem_wdata=source(data_a,byte_mode,field[2],wide);
                         begin write_merge=1; write_value=op==8'h8d ? {16'd0,ea_off} : mem_rdata; write_byte=byte_mode; write_high=field[2]; write_wide=wide; end
@@ -1585,7 +1589,7 @@ module pcp5_boot16 (
                     if (mr[7:6]==3) begin
                         reg_we=1; write_reg=reg_a; begin write_merge=1; write_value=bytes[47:16]; write_byte=byte_mode; write_high=high; write_wide=wide; end
                     end else begin
-                        length=length+5'(disp_len); mem_valid=1; mem_write=1; mem_addr=ea;
+                        length=length+5'(disp_len); mem_valid=1; mem_write=1; begin mem_sum=0; mem_direct=ea; end
                         mem_be=byte_mode ? 1 : wide ? 15 : 3;
                         case (disp_len)
                             0: mem_wdata=bytes[47:16]; 1: mem_wdata=bytes[55:24]; default: mem_wdata=bytes[63:32];
@@ -1595,7 +1599,7 @@ module pcp5_boot16 (
                 8'ha0,8'ha1,8'ha2,8'ha3: begin
                     supported=!code32; length=length+2; mem_valid=1;
                     byte_mode=!op[0]; mem_write=op[1]; mem_be=byte_mode ? 1 : wide ? 15 : 3;
-                    mem_addr=ds_base+{16'd0,bytes[23:8]}; mem_wdata=data_a;
+                    begin mem_sum=1; mem_base=ds_base; mem_offset={16'd0,bytes[23:8]}; end mem_wdata=data_a;
                     reg_we=!mem_write; begin write_merge=1; write_value=mem_rdata; write_byte=byte_mode; write_high=0; write_wide=wide; end
                 end
                 8'he0,8'he1,8'he2,8'he3: begin
@@ -1636,7 +1640,7 @@ module pcp5_boot16 (
                     length=length+1; load_segment=1;
                     wanted_segment=field; wanted_selector=data_a[15:0];
                     if (mr[7:6]!=3) begin
-                        length=length+5'(disp_len); mem_valid=1; mem_addr=ea; wanted_selector=mem_rdata[15:0];
+                        length=length+5'(disp_len); mem_valid=1; begin mem_sum=0; mem_direct=ea; end wanted_selector=mem_rdata[15:0];
                     end
                 end
                 8'h0f: begin
@@ -1703,7 +1707,7 @@ module pcp5_boot16 (
                     if (op==8'he8 && !staged_relative) begin
                         write_reg=4; reg_we=1; mem_valid=1;
                         mem_write=1; stack_bus_offset=stack_offset(data_a-32'd2);
-                        mem_addr=ss_base+stack_bus_offset;
+                        begin mem_sum=1; mem_base=ss_base; mem_offset=stack_bus_offset; end
                         mem_wdata={16'd0,ip[15:0]+16'(length)};
                         begin write_merge=0; write_data=stack_pointer(data_a,data_a-32'd2); end
                     end
@@ -1729,7 +1733,7 @@ module pcp5_boot16 (
         end
         PUSH_ALL,POP_ALL_READ: begin
             mem_valid=1; mem_write=phase==PUSH_ALL;
-            mem_addr=ss_base+all_offset; mem_be=all_wide ? 15 : 3;
+            begin mem_sum=1; mem_base=ss_base; mem_offset=all_offset; end mem_be=all_wide ? 15 : 3;
             mem_wdata=data_a; // ESP/SP stays at its original value through all pushes
         end
         PUSH_ALL_SP: begin
@@ -1743,24 +1747,24 @@ module pcp5_boot16 (
             flag_we=all_reg==7 && cr0[0] && eflags[16]; flags[16]=0;
         end
         FAR_PTR_IP,FAR_PTR_CS,NEAR_READ: begin
-            mem_valid=1; mem_addr=pending_addr; mem_be=phase!=FAR_PTR_CS && pref32 ? 15 : 3;
+            mem_valid=1; begin mem_sum=0; mem_direct=pending_addr; end mem_be=phase!=FAR_PTR_CS && pref32 ? 15 : 3;
         end
         PM_CALL_CS,PM_CALL_IP: begin
             mem_valid=1; mem_write=1; mem_be=pref32 ? 15 : 3;
             stack_bus_offset=stack_offset(stack_cursor)-
                              (phase==PM_CALL_CS ? (pref32 ? 32'd4 : 32'd2) : (pref32 ? 32'd8 : 32'd4));
-            mem_addr=ss_base+stack_bus_offset;
+            begin mem_sum=1; mem_base=ss_base; mem_offset=stack_bus_offset; end
             mem_wdata=phase==PM_CALL_CS ? {16'd0,cs} : pending_ip;
         end
         PM_RET_CS,PM_RET_IP: begin
             // The Pentium reads the complete selector slot before the return EIP.
             mem_valid=1; mem_be=pref32 ? 15 : 3;
             stack_bus_offset=stack_offset(stack_cursor)+(phase==PM_RET_CS ? (pref32 ? 32'd4 : 32'd2) : 32'd0);
-            mem_addr=ss_base+stack_bus_offset;
+            begin mem_sum=1; mem_base=ss_base; mem_offset=stack_bus_offset; end
         end
         CALL_CS,CALL_IP: begin
             // A target outside CS faults before anything is pushed.
-            mem_valid=target_in_cs; mem_write=1; mem_be=pref32 ? 15 : 3; mem_addr=ss_base+{16'd0,frame_offset};
+            mem_valid=target_in_cs; mem_write=1; mem_be=pref32 ? 15 : 3; begin mem_sum=1; mem_base=ss_base; mem_offset={16'd0,frame_offset}; end
             mem_wdata=phase==CALL_CS ? {16'd0,cs} : pending_ip;
             if (phase==CALL_IP) begin reg_we=1; write_reg=4; begin write_merge=0; write_data={data_a[31:16],frame_offset}; end end
         end
@@ -1770,14 +1774,14 @@ module pcp5_boot16 (
         RET_IP,RET_CS: begin
             mem_be=pref32 ? 15 : 3;
             stack_bus_offset=return_near && stack_addr32 ? stack_cursor : {16'd0,frame_offset};
-            mem_valid=1; mem_addr=ss_base+stack_bus_offset;
+            mem_valid=1; begin mem_sum=1; mem_base=ss_base; mem_offset=stack_bus_offset; end
             if (phase==RET_CS) begin
                 // The frame is popped whole before the target is checked.
                 reg_we=target_in_cs; write_reg=4; begin write_merge=0; write_data={data_a[31:16],stack_cursor[15:0]+stack_step+saved[15:0]}; end
             end
         end
         INT_FLAGS,INT_CS,INT_IP: begin
-            mem_valid=1; mem_write=1; mem_addr=ss_base+{16'd0,frame_offset};
+            mem_valid=1; mem_write=1; begin mem_sum=1; mem_base=ss_base; mem_offset={16'd0,frame_offset}; end
             case (phase)
                 INT_FLAGS: mem_wdata={16'd0,eflags[15:0]};
                 INT_CS: mem_wdata={16'd0,cs};
@@ -1788,12 +1792,12 @@ module pcp5_boot16 (
             // Reset IDTR base is zero. The sequencer stops on LIDT before an
             // alternate table can take effect. The three preceding writes are
             // visible to this read if the frame overlaps the vector.
-            mem_valid=1; mem_be=15; mem_addr=idt_base+{22'd0,int_vector,2'd0};
+            mem_valid=1; mem_be=15; begin mem_sum=1; mem_base=idt_base; mem_offset={22'd0,int_vector,2'd0}; end
             reg_we=1; write_reg=4; begin write_merge=0; write_data={data_a[31:16],stack_cursor[15:0]}; end
             flag_we=1; flags=eflags & ~32'h00050300; // AC, RF, IF, TF
         end
         IRET_IP,IRET_CS,IRET_FLAGS: begin
-            mem_valid=1; mem_be=pref32 ? 15 : 3; mem_addr=ss_base+{16'd0,frame_offset};
+            mem_valid=1; mem_be=pref32 ? 15 : 3; begin mem_sum=1; mem_base=ss_base; mem_offset={16'd0,frame_offset}; end
             if (phase==IRET_FLAGS && (target_in_cs || vm)) begin
                 reg_we=1; write_reg=4; begin write_merge=0; write_data={data_a[31:16],stack_cursor[15:0]+stack_step}; end
                 flag_we=1; flags={eflags[31:16],(mem_rdata[15:0]&16'h7fd5)|16'h0002};
@@ -1818,7 +1822,7 @@ module pcp5_boot16 (
         DOUBLE_COUNT: if (data_a[4:0]==0 && eflags[16]) begin flag_we=1; flags[16]=0; end
         DOUBLE_SHIFT: begin
             if (double_memory) begin
-                mem_valid=1; mem_write=1; mem_addr=pending_addr; mem_be=pref32 ? 15 : 3; mem_wdata=funnel_output[32:1];
+                mem_valid=1; mem_write=1; begin mem_sum=0; mem_direct=pending_addr; end mem_be=pref32 ? 15 : 3; mem_wdata=funnel_output[32:1];
             end else begin
                 reg_we=1; write_reg=mem_alu_dest; begin write_merge=0; write_data=merge(saved,funnel_output[32:1],0,0,pref32); end
             end
@@ -1834,7 +1838,7 @@ module pcp5_boot16 (
             if (eflags[16]) begin flag_we=1; flags[16]=0; end // successful #DE retry
         end
         PTR_SELECTOR,PTR_OFFSET: begin
-            mem_valid=1; mem_addr=pending_addr; mem_be=phase==PTR_OFFSET && pref32 ? 15 : 3;
+            mem_valid=1; begin mem_sum=0; mem_direct=pending_addr; end mem_be=phase==PTR_OFFSET && pref32 ? 15 : 3;
             if (phase==PTR_OFFSET) begin
                 reg_we=!pm; write_reg=reg_a; begin write_merge=1; write_value=mem_rdata; write_byte=0; write_high=0; write_wide=pref32; end
                 load_segment=1; wanted_segment=segment; wanted_selector=selector;
@@ -1848,13 +1852,13 @@ module pcp5_boot16 (
             // the allocated SP. The check itself transfers no operand.
             mem_valid=mem_probe; mem_be=pref32 ? 15 : 3;
             stack_bus_offset=stack_offset(stack_cursor);
-            mem_addr=ss_base+stack_bus_offset;
+            begin mem_sum=1; mem_base=ss_base; mem_offset=stack_bus_offset; end
             reg_we=1; write_reg=4; begin write_merge=0; write_data=stack_pointer(data_a,stack_cursor); end
         end
         FRAME_BP: begin reg_we=1; write_reg=5; begin write_merge=1; write_value=saved; write_byte=0; write_high=0; write_wide=pref32; end end
         POP_MEM_READ: begin
             stack_bus_offset=stack_offset(data_a);
-            mem_valid=1; mem_addr=ss_base+stack_bus_offset; mem_be=pref32 ? 15 : 3;
+            mem_valid=1; begin mem_sum=1; mem_base=ss_base; mem_offset=stack_bus_offset; end mem_be=pref32 ? 15 : 3;
         end
         EXT_WRITE: begin
             reg_we=1; write_reg=reg_a;
@@ -1865,7 +1869,7 @@ module pcp5_boot16 (
             end
         end
         ALU_READ,MOV_MEM,DIV_READ,EXT_READ,PUSH_MEM_READ: begin
-            mem_valid=1; mem_addr=pending_addr; mem_be=mem_alu_byte ? 1 : mem_alu_wide ? 15 : 3;
+            mem_valid=1; begin mem_sum=0; mem_direct=pending_addr; end mem_be=mem_alu_byte ? 1 : mem_alu_wide ? 15 : 3;
             if (phase==MOV_MEM && active_msw) begin
                 mem_write=!load_msw; mem_wdata={16'd0,cr0[15:0]};
             end else if (phase==MOV_MEM && exchange_memory) begin
@@ -1891,13 +1895,13 @@ module pcp5_boot16 (
             high=mem_alu_dest[2]; run_alu=1; reg_we=mem_alu_write; write_reg=reg_a;
             if (mem_rmw) begin
                 // Flags and IP commit on the successful write handshake.
-                keep_carry=mem_keep_carry; mem_valid=1; mem_write=1; mem_addr=pending_addr;
+                keep_carry=mem_keep_carry; mem_valid=1; mem_write=1; begin mem_sum=0; mem_direct=pending_addr; end
                 mem_be=mem_alu_byte ? 1 : mem_alu_wide ? 15 : 3;
             end
         end
         ARPL_WRITE: begin
             flag_we=1; flags[6]=saved[1:0]<mem_alu_operand[1:0]; flags[16]=0;
-            mem_valid=flags[6]; mem_write=1; mem_addr=pending_addr; mem_be=3;
+            mem_valid=flags[6]; mem_write=1; begin mem_sum=0; mem_direct=pending_addr; end mem_be=3;
             mem_wdata={16'd0,saved[15:2],mem_alu_operand[1:0]};
         end
         // REP LODS loads the accumulator from each element in turn.
@@ -1923,12 +1927,12 @@ module pcp5_boot16 (
             flags[11]=0; flags[4]=0; flags[0]=0;
         end
         XLAT_READ: begin
-            mem_valid=1; mem_addr=pending_addr; mem_be=1;
+            mem_valid=1; begin mem_sum=0; mem_direct=pending_addr; end mem_be=1;
             reg_we=1; begin write_merge=0; write_data={data_a[31:8],mem_rdata[7:0]}; end
         end
         ROTATE_WRITE: begin
             if (rotate_memory) begin
-                mem_valid=1; mem_write=1; mem_addr=pending_addr;
+                mem_valid=1; mem_write=1; begin mem_sum=0; mem_direct=pending_addr; end
                 mem_be=mem_alu_byte ? 1 : mem_alu_wide ? 15 : 3; mem_wdata=saved;
             end else begin
                 reg_we=1; write_reg=reg_a; begin write_merge=1; write_value=saved; write_byte=mem_alu_byte; write_high=mem_alu_dest[2]; write_wide=mem_alu_wide; end
@@ -1940,7 +1944,7 @@ module pcp5_boot16 (
         PUSH_STACK,NEAR_TRANSFER: begin
             mem_valid=phase==PUSH_STACK || branch_call; mem_write=mem_valid;
             stack_bus_offset=stack_write_offset;
-            mem_addr=ss_base+stack_bus_offset; mem_be=pref32 ? 15 : 3;
+            begin mem_sum=1; mem_base=ss_base; mem_offset=stack_bus_offset; end mem_be=pref32 ? 15 : 3;
             mem_wdata=phase==PUSH_STACK ? saved : pending_ip;
             // A 32-bit CALL whose target exceeds CS can leave the return
             // bytes on the stack, while architectural SP stays at its old value.
@@ -1950,7 +1954,7 @@ module pcp5_boot16 (
         end
         LODS_READ,MOVS_READ,MOVS_WRITE,STRING_READ_DST: begin
             mem_valid=1; mem_write=phase==MOVS_WRITE;
-            mem_addr=(string_destination ? es_base : mem_alu_segment)+string_offset;
+            begin mem_sum=1; mem_base=(string_destination ? es_base : mem_alu_segment); mem_offset=string_offset; end
             mem_be=mem_alu_byte ? 1 : mem_alu_wide ? 15 : 3;
             mem_wdata=active_string==STR_STOS ? data_a : saved;
             reg_we=phase==LODS_READ || mem_write; write_reg=mem_write ? 7 : 0;
@@ -1973,8 +1977,8 @@ module pcp5_boot16 (
             write_reg=1; reg_we=1;
             begin write_merge=1; write_value=data_a-1; write_byte=0; write_high=0; write_wide=string_addr32; end
         end
-        IO_MAP_BASE: begin mem_valid=1; mem_addr=tr_base+32'h66; end
-        IO_MAP_BITS: begin mem_valid=!io_map_outside; mem_addr=tr_base+io_map_offset; end
+        IO_MAP_BASE: begin mem_valid=1; begin mem_sum=1; mem_base=tr_base; mem_offset=32'h66; end end
+        IO_MAP_BITS: begin mem_valid=!io_map_outside; begin mem_sum=1; mem_base=tr_base; mem_offset=io_map_offset; end end
         PM_EVENT: begin
             if (gate_done && !gate_fault && !gate_unsupported) begin
                 reg_we=1; write_reg=4; begin write_merge=0; write_data=gate_esp; end
@@ -1982,13 +1986,13 @@ module pcp5_boot16 (
             end
         end
         TABLE_LIMIT,TABLE_BASE: begin
-            mem_valid=1; mem_write=mem_store; mem_addr=pending_addr;
+            mem_valid=1; mem_write=mem_store; begin mem_sum=0; mem_direct=pending_addr; end
             mem_be=phase==TABLE_LIMIT ? 3 : 15;
             mem_wdata=phase==TABLE_LIMIT ? {16'd0,load_idt_pending ? idt_limit : gdt_limit} :
                                            load_idt_pending ? idt_base : gdt_base;
         end
         DESC_PROBE: begin
-            mem_valid=desc_mem_valid; mem_write=desc_mem_write; mem_addr=desc_mem_addr;
+            mem_valid=desc_mem_valid; mem_write=desc_mem_write; begin mem_sum=0; mem_direct=desc_mem_addr; end
             mem_be=desc_mem_be; mem_wdata=desc_mem_wdata;
             if (desc_done && !(desc_fault && desc_vector==14)) begin
                 flag_we=1; flags[6]=probe_verify ? verify_ok : probe_ok; flags[16]=0;
@@ -1996,7 +2000,7 @@ module pcp5_boot16 (
             end
         end
         DESCRIPTOR_LOAD,FAR_TARGET,TASK_SEGMENT: begin
-            mem_valid=desc_mem_valid; mem_write=desc_mem_write; mem_addr=desc_mem_addr;
+            mem_valid=desc_mem_valid; mem_write=desc_mem_write; begin mem_sum=0; mem_direct=desc_mem_addr; end
             mem_be=desc_mem_be; mem_wdata=desc_mem_wdata;
             reg_we=desc_done && !desc_fault && desc_write_gpr;
             if (phase==DESCRIPTOR_LOAD && (checked_far_transfer || protected_segment_pop) && desc_done && !desc_fault && eflags[16]) begin
@@ -2005,7 +2009,7 @@ module pcp5_boot16 (
             write_reg=desc_dest; begin write_merge=0; write_data=desc_value; end
         end
         TASK_IMAGE: begin
-            mem_valid=task_mem_valid; mem_write=task_mem_write; mem_addr=task_addr;
+            mem_valid=task_mem_valid; mem_write=task_mem_write; begin mem_sum=0; mem_direct=task_addr; end
             mem_be=task_mem_be; mem_wdata=task_wdata;
         end
         TASK_GPR: begin
@@ -2051,7 +2055,7 @@ module pcp5_boot16 (
                 default: result=lhs>>shift_amount;
             endcase
             if (held_shift) begin
-                mem_valid=shift_amount!=0; mem_write=mem_valid; mem_addr=pending_addr;
+                mem_valid=shift_amount!=0; mem_write=mem_valid; begin mem_sum=0; mem_direct=pending_addr; end
                 mem_be=byte_mode ? 1 : flag_wide ? 15 : 3; mem_wdata=result;
             end else begin
                 reg_we=1; write_reg=reg_a; begin write_merge=1; write_value=result; write_byte=byte_mode; write_high=high; write_wide=flag_wide; end
@@ -2196,7 +2200,7 @@ module pcp5_boot16 (
         if (event_gate) begin
             mem_valid=gate_mem_valid;
             mem_write=gate_mem_write;
-            mem_addr=gate_mem_addr;
+            begin mem_sum=0; mem_direct=gate_mem_addr; end
             mem_be=gate_mem_be;
             mem_wdata=gate_mem_wdata;
         end
