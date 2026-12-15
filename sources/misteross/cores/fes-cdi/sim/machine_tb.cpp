@@ -75,7 +75,7 @@ struct Machine {
     }
     void clock() {
         top.ram_ack = top.io_ack = top.ext_ack = top.ext_err = top.ext_avec = 0;
-        top.timer_tick = top.uart_tick = top.i2c_tick = 1;
+        top.uart_tick = top.i2c_tick = 1;
         top.scl_in = !top.scl_low;
         top.sda_in = !top.sda_low;
         top.eval();

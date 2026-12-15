@@ -97,7 +97,9 @@ answers a channel C command with `hA5`, the command, a value and a zero,
 and the drive's `hB0` and `hB2` packets on channel D with fixed ones. With
 those the ROM starts the kernel, its drivers and the player shell, which
 builds an ICA and a DCA for each channel, and the MCD212's interrupt
-instruction then reaches the video driver once a field. The DRAM, read
+instruction then reaches the video driver once a field. One field's
+instructions as the controllers carried them out, 4793 on channel 1 and
+4639 on channel 2, are the ones a separate reading of the DRAM gives. The DRAM, read
 through both ICAs as two CLUT7 planes, holds the shell's opening picture.
 Nothing in the repository draws it.
 
@@ -133,6 +135,9 @@ The data sheet leaves these open. Each is a marked `CHOICE` in the RTL:
   of what section 5.4 leaves open is listed in the two modules.
 - DA is up for the K active lines of tables 5-6 and 5-7 and no others. The
   data sheet says only that it is the vertical display active information.
+- The 68070's timer period is 192 clocks: 96 of its own, at half the
+  MCD212's CLK. The 490's timer driver loads 1458, 1562 or 1573 periods for
+  its 10 ms tick, which fits 28, 30 and 30.2097 MHz.
 - `clk` is the MCD212's CLK and the processor runs on the same clock. The
   processor has no instruction timing of its own.
 - `reset` is the system reset. The MCD212's own RSTOUT and HALT, held for
@@ -166,7 +171,7 @@ raised by interrupt instructions; byte accesses to the registers and during
 the swap; an ICA through a jump to its stop with each register it loads; a
 DCA line by line with the eight and sixteen instruction limits and the two
 instructions that differ from the ICA's; the even field's ICA on both
-channels at once; an ICA that never stops, ended by the active lines, with
+channels at once; channel 2's DCA and registers alone; an ICA that never stops, ended by the active lines, with
 the processor reading and writing the DRAM throughout, again with a DRAM
 four clocks slow; and a status read
 in each clock around an interrupt instruction.
@@ -193,7 +198,7 @@ whose reply, sent by the bench, arrives through one level 2 autovectored
 interrupt. A second program puts an interrupt instruction in the ICA and
 takes it as level 5 through vector 61.
 
-Not tested: the DCA on channel 2; an odd byte address in the
+Not tested: an odd byte address in the
 non-volatile RAM's block, which nothing answers; and the clock counting
 inside the machine.
 

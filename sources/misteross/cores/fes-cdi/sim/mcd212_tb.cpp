@@ -397,6 +397,26 @@ void control() {
         }
         equal("ICA: h400 in the odd field and h404 in the even, on both channels at once", right, 1);
     }
+    {
+        // Channel 2 alone: its ICA sets the pointer and its DCA loads its registers.
+        Part part;
+        part.keep = true;
+        part.reset();
+        part.end_swap();
+        part.put(0x200400, 0x30201000);
+        part.put(0x201000, {0x40212345, 0x78000012, STOP});
+        part.write(DCR2, 0x0300);
+        part.write(DCR1, 0x8000);
+        part.to_field();
+        part.log[1].clear();
+        part.to_field();
+        equal("channel 2: its DCA ran and channel 1 fetched nothing",
+              part.log[0].empty() && part.log[1].size() > 2 && part.log[1][1].dca && part.log[1][1].instr == 0x40212345, 1);
+        equal("channel 2: reload DCP", part.top.dcp2 << 8 | (part.top.ddr2 & 0x3f), 0x100020);
+        equal("channel 2: reload VSR", part.top.vsr2 << 8 | (part.top.dcr2 & 0x3f), 0x234521);
+        equal("channel 2: the display parameters", (part.top.dcr2 & 0x0800) | (part.top.ddr2 & 0x0f00), 0x0800 | 0x0200);
+        equal("channel 2: channel 1's registers are untouched", part.top.vsr1 | part.top.dcp1 | (part.top.ddr1 & 0x0f3f) | (part.top.dcr1 & 0x083f), 0);
+    }
     for (unsigned slow : {0u, 3u}) {
         // An ICA that never stops, with the processor using the DRAM all the
         // while; then the same with a DRAM that takes four clocks.

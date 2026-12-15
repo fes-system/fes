@@ -83,7 +83,7 @@ module cdi_machine (
     input  logic        slave_imod,
     input  logic [3:0]  slave_mask,
 
-    input  logic        timer_tick, uart_tick, i2c_tick,
+    input  logic        uart_tick, i2c_tick,
     input  logic        t1_in, t2_in,
     output logic        t1_out, t2_out, t1_oe, t2_oe,
     input  logic        rxd, cts_n,
@@ -96,6 +96,10 @@ module cdi_machine (
 
     output logic        video_irq,
     output logic        da, pa,
+    // Every instruction the MCD212's ICA and DCA controllers carry out.
+    output logic        instr1_valid, instr2_valid,
+    output logic [31:0] instr1, instr2,
+    output logic        instr1_dca, instr2_dca,
     output logic        halted, stopped
 );
     logic        bus_ack, bus_err, video_ack, video_err;
@@ -130,11 +134,18 @@ module cdi_machine (
         .bus_req, .bus_we, .bus_word, .bus_addr, .bus_wdata, .bus_fc, .bus_lock(), .bus_dma,
         .bus_ack, .bus_err, .bus_rdata, .bus_avec(ext_avec || iack2),
         .in2_n(!slave_irq), .in4_n, .in5_n, .nmi_n, .int1_n(!video_irq), .int2_n,
-        .timer_tick, .uart_tick, .i2c_tick, .t1_in, .t2_in, .t1_out, .t2_out, .t1_oe, .t2_oe,
+        .timer_tick(timer_count == 8'd191), .uart_tick, .i2c_tick, .t1_in, .t2_in, .t1_out, .t2_out, .t1_oe, .t2_oe,
         .rxd, .cts_n, .txd, .scl_in, .sda_in, .scl_low, .sda_low,
         .req1_n, .req2_n, .rdy_n, .done_n, .dma_wdata, .ack1, .ack2, .dtc, .done_low,
         .reset_out(), .halted, .stopped, .boundary(), .fault()
     );
+
+    // The 68070's timer counts periods of 96 of its clocks, and its clock is
+    // half of this one. The CDI 490's timer driver agrees: its reload values
+    // for a 10 ms tick, hFA4E, hF9E6 and hF9DB, are 1458, 1562 and 1573
+    // periods, which at 192 clocks each are 10 ms of 28, 30 and 30.2097 MHz.
+    logic [7:0] timer_count;
+    always_ff @(posedge clk) timer_count <= reset || timer_count == 8'd191 ? 8'd0 : timer_count + 8'd1;
 
     cdi_mcd212 video (
         .clk, .reset, .bank1, .bank2,
@@ -146,7 +157,7 @@ module cdi_machine (
         .irq(video_irq),
         .da, .pa, .line_start(), .line(),
         .dcr1(), .dcr2(), .ddr1(), .ddr2(), .vsr1(), .vsr2(), .dcp1(), .dcp2(), .standard(),
-        .instr1_valid(), .instr2_valid(), .instr1(), .instr2(), .instr1_dca(), .instr2_dca()
+        .instr1_valid, .instr2_valid, .instr1, .instr2, .instr1_dca, .instr2_dca
     );
     // verilator lint_on PINCONNECTEMPTY
 

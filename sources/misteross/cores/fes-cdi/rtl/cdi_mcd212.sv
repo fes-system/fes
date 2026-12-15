@@ -231,7 +231,7 @@ module cdi_mcd212 (
             if (fetch_ack || !(video_second ? fetch2_req : fetch1_req)) video_owns <= 1'b0;
         end else if ((fetch1_req || fetch2_req) && (!cpu_ram || ram_ack)) begin
             video_owns <= 1'b1;
-            video_second <= !fetch1_req;
+            video_second <= fetch1_req && fetch2_req ? !video_second : !fetch1_req;   // in turn
         end
 
         if (instr1_valid) begin
