@@ -27,7 +27,11 @@ firmware (`linux-boot.hps.jic`) to boot either:
    Before launching TamaGo (`FES/UPLOAD.BIN`), Selector U-Boot checks
    `/FES/TRIAL.CFG`: a `pending` trial is armed (`attempts` decremented) on
    disk before jumping, while an unconfirmed `armed` trial (attempts exhausted)
-   or corrupt `FES/TRIAL.CFG` automatically rolls back to `FES/UPLOAD.BAK`.
+   or corrupt `FES/TRIAL.CFG` automatically rolls back to `FES/UPLOAD.BAK`
+   (only persisting `state=rolled_back` when `FES/UPLOAD.BAK` is present; if a
+   prior rollback already promoted `FES/UPLOAD.BAK` onto `FES/UPLOAD.BIN`
+   before `FES/TRIAL.CFG` was cleared, Selector U-Boot boots the promoted
+   `FES/UPLOAD.BIN` so TamaGo can clear the marker).
    On warm/watchdog reset or missing/invalid `FES/UPLOAD.BIN` (and missing
    `FES/UPLOAD.BAK`), Selector U-Boot automatically falls back to `/FES/LINUX.ITB`.
 5. For **Linux**, the trampoline copies vendor BL31/U-Boot/FDT to `0x80000000`

@@ -49,6 +49,7 @@ func startProgramAgent(
 	writableFS agentapi.PackageFS,
 	writableVol *storagepolicy.Volume,
 	bootSwitchCtrl *programBootSwitcher,
+	bootSwitchReboot func(),
 	lease *sdcontrol.Session,
 ) (func(), error) {
 	spec, enabled, err := parseProgramAgentSpec()
@@ -108,7 +109,7 @@ func startProgramAgent(
 		pkgStore = openedStore
 	}
 
-	var bootSwitch *programBootSwitcher
+	var bootSwitch agentapi.BootSwitcher
 	var onBootSwitchReboot func()
 	if writableVol != nil {
 		if bootSwitchCtrl != nil {
@@ -116,19 +117,23 @@ func startProgramAgent(
 		} else {
 			bootSwitch = newProgramBootSwitcher(writableVol, lease, nil, bootconfig.Config{}, "", nil, false, bootconfig.TrialConfig{}, false, nil)
 		}
-		onBootSwitchReboot = func() {
-			go func() {
-				time.Sleep(250 * time.Millisecond)
-				if lease != nil {
-					if err := lease.Quiesce(); err != nil && !errors.Is(err, sdhci.ErrQuiesced) {
-						fmt.Printf("FES_NATIVE_BOOT_SWITCH_WARN quiesce=%v\n", err)
+		if bootSwitchCtrl != nil && bootSwitchReboot != nil {
+			onBootSwitchReboot = bootSwitchReboot
+		} else {
+			onBootSwitchReboot = func() {
+				go func() {
+					time.Sleep(250 * time.Millisecond)
+					if lease != nil {
+						if err := lease.Quiesce(); err != nil && !errors.Is(err, sdhci.ErrQuiesced) {
+							fmt.Printf("FES_NATIVE_BOOT_SWITCH_WARN quiesce=%v\n", err)
+						}
 					}
-				}
-				fmt.Println("FES_NATIVE_BOOT_SWITCH_REBOOT reason=http")
-				if err := de25nano.Reset(); err != nil {
-					fmt.Printf("FES_NATIVE_BOOT_SWITCH_WARN reset=%v\n", err)
-				}
-			}()
+					fmt.Println("FES_NATIVE_BOOT_SWITCH_REBOOT reason=http")
+					if err := de25nano.Reset(); err != nil {
+						fmt.Printf("FES_NATIVE_BOOT_SWITCH_WARN reset=%v\n", err)
+					}
+				}()
+			}
 		}
 	}
 
@@ -366,6 +371,28 @@ func (s *programBootSwitcher) FinalizeStartupTrial(ctx context.Context) {
 
 			restored, restoreErr := s.vol.RestoreDualBootBackup(actionCtx)
 			if restoreErr != nil {
+				if errors.Is(restoreErr, storagepolicy.ErrBootBackupMissing) && s.startupTrialErr == nil && s.startupTrial.State == bootconfig.TrialStateRolledBack {
+					// Recover an interrupted post-promotion state where UPLOAD.BAK was
+					// already renamed onto UPLOAD.BIN before TRIAL.CFG could be deleted.
+					if actual, shaErr := s.vol.DualBootUploadSHA256(); shaErr == nil {
+						restoredHex := fmt.Sprintf("%x", actual)
+						if cleared, clearErr := bootconfig.ClearTrial(actionCtx, s.vol); clearErr != nil {
+							return clearErr
+						} else if cleared {
+							if flushErr := s.vol.Flush(); flushErr != nil {
+								return flushErr
+							}
+						}
+						backupAvail = s.vol.HasValidDualBootBackup()
+						nextStatus = &agentapi.BootTrialStatus{
+							State:          bootconfig.TrialStateRolledBack,
+							SHA256:         s.startupTrial.SHA256,
+							RestoredSHA256: restoredHex,
+						}
+						fmt.Printf("FES_NATIVE_BOOT_TRIAL state=rolled_back recovered_promotion=true failed_sha256=%s restored_sha256=%s\n", s.startupTrial.SHA256, restoredHex)
+						return nil
+					}
+				}
 				if s.startupTrialErr != nil && errors.Is(restoreErr, storagepolicy.ErrBootBackupMissing) {
 					if _, clearErr := bootconfig.ClearTrial(actionCtx, s.vol); clearErr == nil {
 						_ = s.vol.Flush()
@@ -617,7 +644,7 @@ func (s *programBootSwitcher) UploadBootImageChunks(ctx context.Context, chunks 
 		preserveBackup := trialPresent && trialErr == nil &&
 			(curTrial.State == bootconfig.TrialStatePending || curTrial.State == bootconfig.TrialStateArmed)
 		var rErr error
-		digest, backupAvail, rErr = s.vol.ReplaceDualBootUploadWithBackup(actionCtx, payload, preserveBackup)
+		digest, rErr = s.vol.StageDualBootUpload(actionCtx, payload)
 		if rErr != nil {
 			return rErr
 		}
@@ -627,13 +654,22 @@ func (s *programBootSwitcher) UploadBootImageChunks(ctx context.Context, chunks 
 			SHA256:   fmt.Sprintf("%x", digest),
 		}
 		if rErr = bootconfig.SaveTrial(actionCtx, s.vol, nextTrial); rErr != nil {
+			_ = s.vol.CleanupStagedDualBootUpload(actionCtx)
+			return rErr
+		}
+		if rErr = s.vol.Flush(); rErr != nil {
+			_ = s.vol.CleanupStagedDualBootUpload(actionCtx)
+			return rErr
+		}
+		backupAvail, rErr = s.vol.PublishStagedDualBootUpload(actionCtx, preserveBackup)
+		if rErr != nil {
 			return rErr
 		}
 		if reboot {
 			cfg, rErr = bootconfig.SelectOS(actionCtx, s.vol, bootconfig.OSTamago, false)
-		}
-		if rErr == nil {
-			rErr = s.vol.Flush()
+			if rErr == nil {
+				rErr = s.vol.Flush()
+			}
 		}
 		if rErr == nil {
 			fmt.Printf("FES_NATIVE_BOOT_UPLOAD bytes=%d sha256=%x backup=%t trial=%s reboot=%t\n", total, digest, backupAvail, nextTrial.State, reboot)

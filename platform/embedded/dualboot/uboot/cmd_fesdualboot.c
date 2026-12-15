@@ -177,6 +177,11 @@ static void launch_tamago_with_trial(void)
 		printf("FES dual-boot: attempting tamago (%s)\n",
 		       FES_DUALBOOT_TAMAGO_PATH);
 		try_exec_fit(FES_DUALBOOT_TAMAGO_PATH, FES_DUALBOOT_MODE_TAMAGO);
+		if (!fat_file_exists(FES_DUALBOOT_BACKUP_PATH)) {
+			printf("FES dual-boot: trial payload rejected and rollback backup %s missing — falling back to linux\n",
+			       FES_DUALBOOT_BACKUP_PATH);
+			return;
+		}
 		plan.next_trial.state = FES_TRIAL_ROLLED_BACK;
 		plan.next_trial.attempts = 0U;
 		if (write_trial_file(&plan.next_trial) != 0) {
@@ -190,6 +195,11 @@ static void launch_tamago_with_trial(void)
 	}
 
 	if (plan.action == FES_TRIAL_ACT_ROLLBACK) {
+		if (!fat_file_exists(FES_DUALBOOT_BACKUP_PATH)) {
+			printf("FES dual-boot: unconfirmed/invalid tamago trial and rollback backup %s missing — falling back to linux\n",
+			       FES_DUALBOOT_BACKUP_PATH);
+			return;
+		}
 		if (plan.write_trial && write_trial_file(&plan.next_trial) != 0) {
 			printf("FES dual-boot: warning: failed to write rollback state to %s\n",
 			       FES_DUALBOOT_TRIAL_PATH);
@@ -200,9 +210,15 @@ static void launch_tamago_with_trial(void)
 		return;
 	}
 
-	printf("FES dual-boot: trial already rolled back — booting %s\n",
-	       FES_DUALBOOT_BACKUP_PATH);
-	try_exec_fit(FES_DUALBOOT_BACKUP_PATH, FES_DUALBOOT_MODE_TAMAGO);
+	if (fat_file_exists(FES_DUALBOOT_BACKUP_PATH)) {
+		printf("FES dual-boot: trial already rolled back — booting %s\n",
+		       FES_DUALBOOT_BACKUP_PATH);
+		try_exec_fit(FES_DUALBOOT_BACKUP_PATH, FES_DUALBOOT_MODE_TAMAGO);
+		return;
+	}
+	printf("FES dual-boot: rollback backup already promoted — booting %s\n",
+	       FES_DUALBOOT_TAMAGO_PATH);
+	try_exec_fit(FES_DUALBOOT_TAMAGO_PATH, FES_DUALBOOT_MODE_TAMAGO);
 }
 
 static int do_fesdualboot(struct cmd_tbl *cmdtp, int flag, int argc,

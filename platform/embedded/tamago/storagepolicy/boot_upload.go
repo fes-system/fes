@@ -278,52 +278,96 @@ func (v *Volume) DualBootUploadSHA256() ([32]byte, error) {
 	return digest, nil
 }
 
+// StageDualBootUpload validates data as a dual-boot FIT image, writes and
+// SHA-256-verifies it into FES/UPLOAD.NEW, and flushes writes without mutating
+// FES/UPLOAD.BIN or FES/UPLOAD.BAK.
+func (v *Volume) StageDualBootUpload(ctx context.Context, data []byte) ([32]byte, error) {
+	if !v.isDualBootVolume() {
+		return [32]byte{}, ErrBootUploadUnsupported
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ValidateDualBootFIT(data); err != nil {
+		return [32]byte{}, err
+	}
+	want := sha256.Sum256(data)
+	if err := writeAndVerifyFIT(ctx, v, DualBootUploadStagePath, data, want); err != nil {
+		return [32]byte{}, err
+	}
+	if err := v.Flush(); err != nil {
+		return [32]byte{}, err
+	}
+	return want, nil
+}
+
+// CleanupStagedDualBootUpload removes any uncommitted FES/UPLOAD.NEW staging file.
+func (v *Volume) CleanupStagedDualBootUpload(ctx context.Context) error {
+	if !v.isDualBootVolume() {
+		return ErrBootUploadUnsupported
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := removeVolumeFileIfPresent(ctx, v, DualBootUploadStagePath); err != nil {
+		return err
+	}
+	return v.Flush()
+}
+
+// PublishStagedDualBootUpload rotates the previous valid FES/UPLOAD.BIN to
+// FES/UPLOAD.BAK (unless preserveExistingBackup keeps an existing valid backup),
+// renames FES/UPLOAD.NEW onto FES/UPLOAD.BIN via zero-copy FAT rename, and
+// flushes writes before returning.
+func (v *Volume) PublishStagedDualBootUpload(ctx context.Context, preserveExistingBackup bool) (bool, error) {
+	if !v.isDualBootVolume() {
+		return false, ErrBootUploadUnsupported
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	backupAvailable := false
+	if preserveExistingBackup && v.HasValidDualBootBackup() {
+		if err := removeVolumeFileIfPresent(ctx, v, DualBootUploadPath); err != nil {
+			return true, err
+		}
+		backupAvailable = true
+	} else if v.isValidFITFile(DualBootUploadPath) {
+		if err := removeVolumeFileIfPresent(ctx, v, DualBootBackupPath); err != nil {
+			return false, err
+		}
+		if err := v.Volume.Rename(ctx, DualBootUploadPath, DualBootBackupPath); err != nil {
+			return false, err
+		}
+		backupAvailable = true
+	} else {
+		if err := removeVolumeFileIfPresent(ctx, v, DualBootUploadPath); err != nil {
+			return v.HasValidDualBootBackup(), err
+		}
+		backupAvailable = v.HasValidDualBootBackup()
+	}
+
+	if err := v.Volume.Rename(ctx, DualBootUploadStagePath, DualBootUploadPath); err != nil {
+		return backupAvailable, err
+	}
+	if err := v.Flush(); err != nil {
+		return backupAvailable, err
+	}
+	return backupAvailable, nil
+}
+
 // ReplaceDualBootUploadWithBackup writes and verifies the new FIT image once into
 // FES/UPLOAD.NEW, rotates the previous valid FES/UPLOAD.BIN to FES/UPLOAD.BAK via
 // zero-copy FAT rename (unless preserveExistingBackup keeps a pre-existing valid
 // backup while staging over an unconfirmed trial), renames FES/UPLOAD.NEW onto
 // FES/UPLOAD.BIN, and flushes writes before returning.
 func (v *Volume) ReplaceDualBootUploadWithBackup(ctx context.Context, data []byte, preserveExistingBackup bool) ([32]byte, bool, error) {
-	if !v.isDualBootVolume() {
-		return [32]byte{}, false, ErrBootUploadUnsupported
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ValidateDualBootFIT(data); err != nil {
-		return [32]byte{}, false, err
-	}
-
-	want := sha256.Sum256(data)
-	if err := writeAndVerifyFIT(ctx, v, DualBootUploadStagePath, data, want); err != nil {
+	want, err := v.StageDualBootUpload(ctx, data)
+	if err != nil {
 		return [32]byte{}, v.HasValidDualBootBackup(), err
 	}
-
-	backupAvailable := false
-	if preserveExistingBackup && v.HasValidDualBootBackup() {
-		if err := removeVolumeFileIfPresent(ctx, v, DualBootUploadPath); err != nil {
-			return [32]byte{}, true, err
-		}
-		backupAvailable = true
-	} else if v.isValidFITFile(DualBootUploadPath) {
-		if err := removeVolumeFileIfPresent(ctx, v, DualBootBackupPath); err != nil {
-			return [32]byte{}, false, err
-		}
-		if err := v.Volume.Rename(ctx, DualBootUploadPath, DualBootBackupPath); err != nil {
-			return [32]byte{}, false, err
-		}
-		backupAvailable = true
-	} else {
-		if err := removeVolumeFileIfPresent(ctx, v, DualBootUploadPath); err != nil {
-			return [32]byte{}, v.HasValidDualBootBackup(), err
-		}
-		backupAvailable = v.HasValidDualBootBackup()
-	}
-
-	if err := v.Volume.Rename(ctx, DualBootUploadStagePath, DualBootUploadPath); err != nil {
-		return [32]byte{}, backupAvailable, err
-	}
-	if err := v.Flush(); err != nil {
+	backupAvailable, err := v.PublishStagedDualBootUpload(ctx, preserveExistingBackup)
+	if err != nil {
 		return [32]byte{}, backupAvailable, err
 	}
 	return want, backupAvailable, nil
@@ -337,8 +381,8 @@ func (v *Volume) ReplaceDualBootUpload(ctx context.Context, data []byte) ([32]by
 	return digest, err
 }
 
-// RestoreDualBootBackup promotes a valid FES/UPLOAD.BAK onto FES/UPLOAD.BIN via
-// zero-copy FAT rename, flushes writes, and returns the restored SHA-256 digest.
+// RestoreDualBootBackup hashes and validates FES/UPLOAD.BAK before promoting it
+// onto FES/UPLOAD.BIN via zero-copy FAT rename and flushing writes.
 func (v *Volume) RestoreDualBootBackup(ctx context.Context) ([32]byte, error) {
 	if !v.isDualBootVolume() {
 		return [32]byte{}, ErrBootUploadUnsupported
@@ -357,6 +401,13 @@ func (v *Volume) RestoreDualBootBackup(ctx context.Context) ([32]byte, error) {
 	if !v.isValidFITFile(DualBootBackupPath) {
 		return [32]byte{}, fmt.Errorf("%w: %s is not a valid FIT", ErrInvalidBootUpload, DualBootBackupPath)
 	}
+	digest, n, err := hashVolumeFile(v, DualBootBackupPath)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	if n < int64(fdtHeaderBytes) {
+		return [32]byte{}, fmt.Errorf("%w: %s size %d too small", ErrInvalidBootUpload, DualBootBackupPath, n)
+	}
 	if err := removeVolumeFileIfPresent(ctx, v, DualBootUploadPath); err != nil {
 		return [32]byte{}, err
 	}
@@ -366,5 +417,5 @@ func (v *Volume) RestoreDualBootBackup(ctx context.Context) ([32]byte, error) {
 	if err := v.Flush(); err != nil {
 		return [32]byte{}, err
 	}
-	return v.DualBootUploadSHA256()
+	return digest, nil
 }

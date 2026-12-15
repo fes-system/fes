@@ -257,3 +257,71 @@ func TestReplaceDualBootUpload(t *testing.T) {
 		t.Fatalf("vol.Check failed after ReplaceDualBootUpload: %v", err)
 	}
 }
+
+func TestStageAndPublishDualBootUpload(t *testing.T) {
+	ctx := context.Background()
+	card := newSyntheticFATCard(0x5c, 131072, 2048, 66600, 0x0c, false)
+
+	prep, err := MountAppliance(ctx, card, AppliancePolicy{AllowAdditionalPartitions: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := prep.MkdirAll(ctx, "FES"); err != nil {
+		t.Fatal(err)
+	}
+	origUpload := makeSyntheticFIT(t, []byte("initial-fit"))
+	for name, data := range map[string][]byte{
+		"u-boot.itb":       []byte("selector-uboot"),
+		"FES/LINUX.ITB":    []byte("linux-itb"),
+		DualBootUploadPath: origUpload,
+	} {
+		if err := prep.CreateFile(ctx, name, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	vol, err := MountAppliance(ctx, card, DualBootAppliancePolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	abortedFIT := makeSyntheticFIT(t, []byte("aborted-trial-fit"))
+	if _, err := vol.StageDualBootUpload(ctx, abortedFIT); err != nil {
+		t.Fatalf("StageDualBootUpload failed: %v", err)
+	}
+	if err := vol.CleanupStagedDualBootUpload(ctx); err != nil {
+		t.Fatalf("CleanupStagedDualBootUpload failed: %v", err)
+	}
+	if _, err := vol.Open(DualBootUploadStagePath); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("stage file still present after cleanup: err=%v", err)
+	}
+	gotOrig, err := vol.ReadFile(DualBootUploadPath)
+	if err != nil || !bytes.Equal(gotOrig, origUpload) {
+		t.Fatalf("UPLOAD.BIN mutated during aborted stage: err=%v", err)
+	}
+
+	nextFIT := makeSyntheticFIT(t, []byte("staged-then-published-fit"))
+	wantDigest := sha256.Sum256(nextFIT)
+	gotDigest, err := vol.StageDualBootUpload(ctx, nextFIT)
+	if err != nil {
+		t.Fatalf("StageDualBootUpload(nextFIT) failed: %v", err)
+	}
+	if gotDigest != wantDigest {
+		t.Fatalf("staged digest mismatch: got %x want %x", gotDigest, wantDigest)
+	}
+	backupAvail, err := vol.PublishStagedDualBootUpload(ctx, false)
+	if err != nil || !backupAvail {
+		t.Fatalf("PublishStagedDualBootUpload = (%v, %v), want (true, nil)", backupAvail, err)
+	}
+	gotPublished, err := vol.ReadFile(DualBootUploadPath)
+	if err != nil || !bytes.Equal(gotPublished, nextFIT) {
+		t.Fatalf("published UPLOAD.BIN mismatch: err=%v", err)
+	}
+	gotBak, err := vol.ReadFile(DualBootBackupPath)
+	if err != nil || !bytes.Equal(gotBak, origUpload) {
+		t.Fatalf("rotated UPLOAD.BAK mismatch: err=%v", err)
+	}
+	if err := vol.Check(ctx); err != nil {
+		t.Fatalf("vol.Check failed: %v", err)
+	}
+}
