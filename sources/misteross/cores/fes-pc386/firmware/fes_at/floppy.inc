@@ -492,20 +492,12 @@ floppy_disk:
     jmp .result
 
 .seek_error:
-    mov cl, [floppy_drive]
-    mov al, 1
-    shl al, cl
-    not al
-    and [es:0x43e], al
+    call fdc_reset
     mov ah, 0x40
     jmp short .xfer_finish_error
 
 .fdc_timeout:
-    mov cl, [floppy_drive]
-    mov al, 1
-    shl al, cl
-    not al
-    and [es:0x43e], al
+    call fdc_reset
     mov ah, 0x80
     jmp short .xfer_finish_error
 
@@ -581,6 +573,8 @@ fdc_select_motor:
 ; Reset the 82077AA controller, run 4x Sense Interrupt Status, and Specify.
 ; Expects ES = 0. Returns CF set on timeout. Clobbers AX, CX, DX.
 fdc_reset:
+    mov al, 6                       ; mask DMA channel 2 before resetting FDC
+    out 0x0a, al
     and byte [es:0x43e], 0x7c       ; clear IRQ6 + recal flags
     mov byte [es:0x43f], 0
     mov word [es:0x494], 0
