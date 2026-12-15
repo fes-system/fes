@@ -94,6 +94,10 @@ bool run_case(uint32_t seed, unsigned steps, Totals &totals) {
     m68k_init();
     m68k_set_cpu_type(M68K_CPU_TYPE_SCC68070);
     m68k_pulse_reset();
+    // The oracle's first call after reset only spends its reset cycles, and
+    // it leaves reset with Z set where the engine has every flag clear.
+    m68k_execute(1);
+    m68k_set_reg(M68K_REG_SR, 0x2700);
     bench.wait_states = seed % 3;
     bench.reset();
     for (unsigned n = 0; n < 15; ++n) {

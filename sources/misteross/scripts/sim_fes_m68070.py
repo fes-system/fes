@@ -37,8 +37,8 @@ def main(argv=None):
         # debug interface to the synthesizable RTL.
         flags, objects, arguments = '-O2 -std=c++17 -I' + str(SIM), [], []
         if case == 'lockstep':
-            include, objects = fes_68070_oracle.provision(args.download)
-            flags += ' -I' + str(include)
+            oracle_flags, objects = fes_68070_oracle.provision(args.download)
+            flags += ' ' + ' '.join(flag.replace('"', '\\"') for flag in oracle_flags)
             arguments = [str(args.first_seed), str(args.seeds), str(args.steps)]
         subprocess.run([
             args.verilator, '--cc', '--exe', '--build', '-j', '2', '-Wall', '--public-flat-rw',

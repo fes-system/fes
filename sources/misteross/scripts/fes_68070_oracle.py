@@ -8,8 +8,8 @@ clones the pinned revision into the ignored build directory, generates its
 opcode tables with its own generator, and compiles it. No network access
 occurs unless --download is given.
 
-The only change made is to two switches in its m68kconf.h, so that it
-processes the trace exception.
+The checkout is left as fetched. The trace exception is switched on in a
+copy of its m68kconf.h, which Musashi takes through its MUSASHI_CNF hook.
 """
 import argparse
 from pathlib import Path
@@ -28,12 +28,15 @@ def run(*command, cwd=None):
 
 
 def provision(download, compiler='cc'):
-    """Return (include directory, object files), building them if needed."""
+    """Return (compiler flags, object files), building the objects if needed."""
     home = ROOT / 'build/oracle' / ('musashi-' + REVISION[:12])
     source = home / 'source'
     objects = [home / (Path(name).stem + '.o') for name in SOURCES]
+    config = home / 'fes_m68kconf.h'
+    generated = home / 'generated'
+    flags = ['-I' + str(source), '-I' + str(generated), '-DMUSASHI_CNF="' + str(config) + '"']
     if all(path.is_file() for path in objects):
-        return source, objects
+        return flags, objects
     if not (source / 'm68k.h').is_file():
         if not download:
             raise SystemExit('the Musashi oracle is not provisioned; rerun with --download')
@@ -44,26 +47,29 @@ def provision(download, compiler='cc'):
     head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=source, check=True, capture_output=True, text=True)
     if head.stdout.strip() != REVISION:
         raise SystemExit('the Musashi checkout is not at ' + REVISION)
-    config = source / 'm68kconf.h'
-    text = config.read_text()
+    text = (source / 'm68kconf.h').read_text()
     for name, value in SWITCHES.items():
         text, count = re.subn(r'(#define\s+' + name + r'\s+)M68K_OPT_\w+', r'\g<1>' + value, text)
         if count != 1:
             raise SystemExit('m68kconf.h has no single ' + name + ' switch')
     config.write_text(text)
+    # The generator reads m68k_in.c from its working directory and writes
+    # m68kops.c and m68kops.h there.
+    generated.mkdir(exist_ok=True)
     run(compiler, '-O1', '-o', home / 'm68kmake', source / 'm68kmake.c')
-    run(home / 'm68kmake', cwd=source)
+    run(home / 'm68kmake', generated, source / 'm68k_in.c')
     for name, target in zip(SOURCES, objects):
-        run(compiler, '-O2', '-w', '-c', '-I', source, '-o', target, source / name)
-    return source, objects
+        path = generated / name if name == 'm68kops.c' else source / name
+        run(compiler, '-O2', '-w', '-c', *flags, '-o', target, path)
+    return flags, objects
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--download', action='store_true', help='fetch the pinned revision if it is absent')
     args = parser.parse_args(argv)
-    include, objects = provision(args.download)
-    print(include)
+    flags, objects = provision(args.download)
+    print(' '.join(flags))
     for path in objects:
         print(path)
     return 0
