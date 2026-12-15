@@ -725,12 +725,13 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire trig_calculate = action == TRIG && !is_zero(arg0) && !trig_range && !trig_fault && !trig_answer;
     // FBLD pushes its packed decimal as a load does, and the engine sums
     // the eighteen digits of what is then ST(0) into the same register. The
-    // sum is exact, and the sign is the operand's. Eighteen zeros are a
-    // zero already. The operand it reads is the one the engine's x would be.
-    wire packed_zero = memory_value[71:0] == 0;
-    wire packed_start = action == LOAD && load_packed && !load_fault && !packed_zero;
-    wire trig_start = issue && (trig_calculate || packed_start);
-    wire [3:0] trig_instruction = load_packed ? TR_FBLD : pair_step ? step :
+    // sum is exact, a zero where every digit is, and the sign is the
+    // operand's. The engine starts a clock after the push, and so reads
+    // the digits where it reads x: in ST(0).
+    wire packed_start = action == LOAD && load_packed && !load_fault;
+    logic packed_go;
+    wire trig_start = (issue && trig_calculate) || packed_go;
+    wire [3:0] trig_instruction = packed_go ? TR_FBLD : pair_step ? step :
                                   modrm == 8'hf2 ? TR_FPTAN : modrm == 8'hfb ? TR_FSINCOS :
                                   modrm == 8'hfe ? TR_FSIN : modrm == 8'hf4 ? TR_FXTRACT :
                                   modrm == 8'hf0 ? TR_F2XM1 : TR_FCOS;
@@ -739,7 +740,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // The microsequencer samples only the instruction on start. Its first
     // operand read is in S_INIT, after this snapshot, and x87 issue stays
     // busy until the microsequence and its final rounding complete.
-    always_ff @(posedge clk) if (trig_start) trig_operand <= packed_start ? memory_value : arg0;
+    always_ff @(posedge clk) if (trig_start) trig_operand <= arg0;
 `else
     assign trig_operand = arg0;
 `endif
@@ -1304,8 +1305,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire load_write = issue_write && (action == LOAD || action == IMAGE_LOAD);
     wire write_pushed = (trig_result && trig_push) || load_write || (trig_constant && trig_wants_push);
     wire [79:0] pushed_value = load_write ? (load_fault ? INDEFINITE : load_one ? loaded_constant :
-                                             load_zero ? 80'd0 : load_copy ? argi :
-                                             load_packed && packed_zero ? {memory_value[79],79'd0} : memory_value) :
+                                             load_zero ? 80'd0 : load_copy ? argi : memory_value) :
                                trig_constant ? (trig_fault ? INDEFINITE : ONE) :
                                trig_cosine ? trig_second : ONE;
     wire write_first = issue_write && (fill_first || action == ROUND_INTEGER ||
@@ -1342,9 +1342,11 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             deferred_pop_two <= 0;
             exception_hold <= 0;
             trig_active <= 0;
+            packed_go <= 0;
             last_ip <= 0; last_data <= 0; last_cs <= 0; last_ds <= 0; last_opcode <= 0;
             if (reset) for (int i = 0; i < 8; i++) names[i] <= 3'(i);
         end else begin
+            packed_go <= 0;
             if (retire) begin
                 sticky <= sticky | flags[head];
                 if (writes_c1[head]) c1 <= increments[head];
@@ -1460,6 +1462,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                             trig_exact_run <= 1;
                             trig_remainder <= 0;
                             trig_packed <= 1;
+                            packed_go <= 1;
                         end
                     end
                     // Storing ST(0) and turning the stack up eight times
