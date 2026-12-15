@@ -23,10 +23,13 @@ module fes_68070 (
 
     input  logic        timer_tick,
     input  logic        uart_tick,
+    input  logic        i2c_tick,
     input  logic        t1_in, t2_in,
     output logic        t1_out, t2_out, t1_oe, t2_oe,
     input  logic        rxd, cts_n,
     output logic        txd,
+    input  logic        scl_in, sda_in,
+    output logic        scl_low, sda_low,
 
     output logic        reset_out,
     output logic        halted,
@@ -51,7 +54,7 @@ module fes_68070 (
         .cpu_fc(bus_fc), .cpu_ack, .cpu_err, .cpu_rdata, .cpu_avec, .cpu_ipl,
         .ext_req(bus_req), .ext_ack(bus_ack), .ext_err(bus_err), .ext_rdata(bus_rdata), .ext_avec(bus_avec),
         .in2_n, .in4_n, .in5_n, .nmi_n, .int1_n, .int2_n,
-        .timer_tick, .uart_tick, .t1_in, .t2_in, .t1_out, .t2_out, .t1_oe, .t2_oe,
+        .timer_tick, .uart_tick, .i2c_tick, .scl_in, .sda_in, .scl_low, .sda_low, .t1_in, .t2_in, .t1_out, .t2_out, .t1_oe, .t2_oe,
         .rxd, .cts_n, .txd
     );
 endmodule

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The SCC68070's on-chip side: the address decode that sends a supervisor
 // access at $80000000-$BFFFFFFF to the on-chip registers, the timer, UART and
-// I2C registers, and the interrupt control that turns every request into one
+// I2C interface, and the interrupt control that turns every request into one
 // level for the CPU and answers its acknowledge. SCC68070 data sheet sections
 // 5.11, 5.12 and 9 to 12.
 //
@@ -9,9 +9,7 @@
 // bus; ext_* is the same bus for everything that is not on chip.
 //
 // Not here: the DMA controller and the MMU ($80004000 and $80008000 read as
-// reserved), and the I2C bus itself. The I2C registers hold what is written;
-// nothing is sent or received, because the data sheet does not say how a
-// transfer is started.
+// reserved).
 //
 // The data sheet leaves these open; the choices are marked CHOICE below.
 //   - A reserved on-chip address is acknowledged, reads zero and ignores
@@ -49,10 +47,13 @@ module fes_68070_onchip (
 
     input  logic        timer_tick,        // one clk in every 96 CPU clock periods of the part
     input  logic        uart_tick,         // one clk for each period of the UART clock
+    input  logic        i2c_tick,          // one clk for each period of a quarter of the crystal frequency
     input  logic        t1_in, t2_in,
     output logic        t1_out, t2_out, t1_oe, t2_oe,
     input  logic        rxd, cts_n,
-    output logic        txd
+    output logic        txd,
+    input  logic        scl_in, sda_in,
+    output logic        scl_low, sda_low
 );
     wire acknowledge = cpu_fc == 3'b111;
     wire on_chip = !acknowledge && cpu_fc[2] && cpu_addr[31:30] == 2'b10;
@@ -92,20 +93,15 @@ module fes_68070_onchip (
         .rxd, .txd, .cts_n, .rx_irq(uart_rx_irq), .tx_irq(uart_tx_irq)
     );
 
-    // ---- I2C registers: IDR, IAR, ISR, ICR, ICCR at the odd addresses.
-    logic [7:0] i2c_data, i2c_address, i2c_status, i2c_control;
-    logic [4:0] i2c_clock;
+    // ---- I2C: byte registers at the odd addresses.
     logic [7:0] i2c_rdata;
-    always_comb begin
-        case (cpu_addr[3:1])
-            3'd0: i2c_rdata = i2c_data;
-            3'd1: i2c_rdata = i2c_address;
-            3'd2: i2c_rdata = i2c_status;
-            3'd3: i2c_rdata = i2c_control & 8'h4c;
-            3'd4: i2c_rdata = {3'b111, i2c_clock};
-            default: i2c_rdata = 8'd0;
-        endcase
-    end
+    logic       i2c_irq;
+    fes_68070_i2c i2c (
+        .clk, .reset, .tick(i2c_tick),
+        .addr(cpu_addr[3:1]), .wr(wr_lo && sel_i2c), .rd(rd_lo && sel_i2c),
+        .wdata(lane_wdata[7:0]), .rdata(i2c_rdata),
+        .scl_in, .sda_in, .scl_low, .sda_low, .irq(i2c_irq)
+    );
 
     // ---- Interrupt control. Sources in the order of data sheet table 6,
     // which settles two requests at one level: the acknowledged pins first,
@@ -187,6 +183,7 @@ module fes_68070_onchip (
         raise[TIMER] = timer_irq;
         raise[UART_RX] = uart_rx_irq;
         raise[UART_TX] = uart_tx_irq;
+        raise[I2C] = i2c_irq;
         clear = ack_here ? served : '0;    // CHOICE: the acknowledge clears the request
         if (wr_lo && sel_lir) begin
             lir <= lane_wdata[7:0];
@@ -205,18 +202,6 @@ module fes_68070_onchip (
         end
         pending <= (pending & ~clear) | raise;
 
-        if (wr_lo && sel_i2c) case (cpu_addr[3:1])
-            3'd0: i2c_data <= lane_wdata[7:0];
-            3'd1: i2c_address <= lane_wdata[7:0];
-            3'd2: i2c_status <= lane_wdata[7:0];
-            3'd3: i2c_control <= lane_wdata[7:0];
-            3'd4: i2c_clock <= lane_wdata[4:0];
-            default: ;
-        endcase
-        // Any access to IDR sets PIN and clears AL and AAS (table 51).
-        if (strobe && lane_lo && sel_i2c && cpu_addr[3:1] == 3'd0)
-            i2c_status <= (i2c_status | 8'h10) & 8'hf3;
-
         if (reset) begin
             lir <= 8'd0;
             picr1 <= 8'd0;
@@ -224,11 +209,6 @@ module fes_68070_onchip (
             pending <= '0;
             int1_q <= 1'b1;
             int2_q <= 1'b1;
-            i2c_data <= 8'd0;
-            i2c_address <= 8'd0;
-            i2c_status <= 8'h10;           // PIN is "not pending"
-            i2c_control <= 8'd0;
-            i2c_clock <= 5'd0;
         end
     end
 endmodule

@@ -17,7 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RTL = ROOT / 'cores/fes-common/rtl/m68070'
 SIM = ROOT / 'cores/fes-common/sim/m68070'
 CPU = ('fes_68070_cpu.sv',)
-PART = ('fes_68070.sv', 'fes_68070_onchip.sv', 'fes_68070_timer.sv', 'fes_68070_uart.sv', 'fes_68070_cpu.sv')
+PART = ('fes_68070.sv', 'fes_68070_onchip.sv', 'fes_68070_timer.sv', 'fes_68070_uart.sv', 'fes_68070_i2c.sv',
+        'fes_68070_cpu.sv')
 # case: (top module, RTL, bench)
 BENCHES = {
     'cpu': ('fes_68070_cpu', CPU, 'cpu_tb.cpp'),

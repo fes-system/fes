@@ -29,7 +29,7 @@ void equal(const std::string &name, uint32_t got, uint32_t want) {
 }
 
 constexpr uint32_t MEMORY_BYTES = 1u << 20, STACK = 0x8000, ENTRY = 0x1000;
-constexpr uint32_t LIR = 0x80001001, ICCR = 0x80002009, UMR = 0x80002011, USR = 0x80002013,
+constexpr uint32_t LIR = 0x80001001, IDR = 0x80002001, ISR = 0x80002005, ICR = 0x80002007, ICCR = 0x80002009, UMR = 0x80002011, USR = 0x80002013,
                    UCSR = 0x80002015, UCR = 0x80002017, UTHR = 0x80002019, URHR = 0x8000201b, TSR = 0x80002020,
                    TCR = 0x80002021, RR = 0x80002022, T0 = 0x80002024, T1 = 0x80002026, T2 = 0x80002028, PICR1 = 0x80002045, PICR2 = 0x80002047;
 
@@ -47,9 +47,77 @@ Words count(uint32_t at) { return Words{0x5279} + address(at); }                
 const Words STOP = {0x4e72, 0x2700}, RTE = {0x4e73}, SPIN = {0x60fe};
 // BTST #bit,at ; BEQ.S back to it: waits for the bit.
 Words wait_bit(unsigned bit, uint32_t at) { return Words{0x0839, uint16_t(bit)} + address(at) + Words{0x67f6}; }
+// BTST #bit,at ; BNE.S back to it: waits for the bit to clear.
+Words wait_clear(unsigned bit, uint32_t at) { return Words{0x0839, uint16_t(bit)} + address(at) + Words{0x66f6}; }
 Words mask(uint16_t sr) { return {0x46fc, sr}; }                                              // MOVE #sr,SR
 
+// An I2C slave written from the bus definition: a START is SDA falling
+// while SCL is high, a STOP is SDA rising while SCL is high, bits are taken
+// on SCL rising and changed on SCL falling. It answers one address,
+// acknowledges what is written to it and sends `reads` when read.
+struct Slave {
+    uint8_t address = 0x50;
+    std::vector<uint8_t> reads, written, addressed;
+    std::vector<int> acks;                 // the master's acknowledge bit after each byte read
+    unsigned starts = 0, stops = 0;
+    uint64_t last_rise = 0;
+    std::vector<unsigned> periods;         // ticks between SCL rising edges inside a byte
+    bool sda_low = false;
+
+    void wires(bool scl, bool sda, uint64_t now) {
+        if (scl && scl_q && sda_q && !sda) {
+            ++starts;
+            active = true;
+            selected = false;
+            bit = 0;
+            first = true;
+            sending = false;
+            sda_low = false;
+        } else if (scl && scl_q && !sda_q && sda) {
+            ++stops;
+            active = selected = sending = false;
+            sda_low = false;
+        } else if (active && scl && !scl_q) {
+            if (bit > 0 && bit < 8) periods.push_back(unsigned(now - last_rise));
+            last_rise = now;
+            if (bit < 8) shift = uint8_t(shift << 1 | sda);
+            else if (sending && !first) acks.push_back(sda);   // not the slave's own, after its address
+            ++bit;
+        } else if (active && !scl && scl_q) {
+            sda_low = false;
+            if (bit == 8) {                // the acknowledge slot
+                if (first) {
+                    addressed.push_back(shift);
+                    selected = (shift >> 1) == address;
+                    sending = selected && (shift & 1);
+                    sda_low = selected;
+                } else if (selected && !sending) {
+                    written.push_back(shift);
+                    sda_low = true;
+                }
+            } else if (bit == 9) {
+                if (sending && !first && !acks.empty() && acks.back()) sending = false;
+                first = false;
+                bit = 0;
+                if (sending) {
+                    out = next < reads.size() ? reads[next++] : 0xff;
+                    sda_low = !(out & 0x80);
+                }
+            } else if (sending && bit < 8) sda_low = !(out >> (7 - bit) & 1);
+        }
+        scl_q = scl;
+        sda_q = sda;
+    }
+
+private:
+    bool scl_q = true, sda_q = true, active = false, selected = false, sending = false, first = false;
+    unsigned bit = 0;
+    size_t next = 0;
+    uint8_t shift = 0, out = 0;
+};
+
 struct Part {
+    Slave slave;
     Vfes_68070 top;
     std::vector<uint8_t> memory = std::vector<uint8_t>(MEMORY_BYTES, 0);
     uint64_t clocks = 0;
@@ -85,6 +153,9 @@ struct Part {
     void clock() {
         top.timer_tick = clocks % timer_every == timer_every - 1;
         top.uart_tick = 1;
+        top.i2c_tick = 1;
+        top.scl_in = !top.scl_low;
+        top.sda_in = !top.sda_low && !slave.sda_low;
         top.bus_ack = top.bus_err = top.bus_avec = 0;
         top.eval();
         if (top.bus_req) {
@@ -106,6 +177,7 @@ struct Part {
         top.eval();
         top.clk = 0;
         top.eval();
+        slave.wires(!top.scl_low, !top.sda_low && !slave.sda_low, clocks);
         ++clocks;
         each_clock(*this);
     }
@@ -322,6 +394,71 @@ void reset_instruction() {
     equal("RESET: the timer's reload register is cleared", part.word(0x2082), 0x0000);
 }
 
+// The transfers of application note AN168 figures 3, 5 and 7, in the
+// 68070's registers: ESO and ACK are in ICR, START is MST, TRX and BB
+// written as ones, STOP is MST with BB zero.
+void i2c_write() {
+    Part part;
+    part.load(ENTRY, byte_to(0x01, ICCR) + byte_to(0x0c, ICR) + copy_byte(ISR, 0x2090) + byte_to(0xa0, IDR) +
+              byte_to(0xe0, ISR) + wait_clear(4, ISR) + copy_byte(ISR, 0x2091) + byte_to(0x2a, IDR) +
+              copy_byte(ISR, 0x2092) + wait_clear(4, ISR) + byte_to(0xc0, ISR) + wait_clear(5, ISR) +
+              copy_byte(ISR, 0x2093) + STOP);
+    part.reset();
+    equal("i2c write: reached STOP", part.run_to_stop(), 1);
+    equal("i2c write: one START", part.slave.starts, 1);
+    equal("i2c write: one STOP", part.slave.stops, 1);
+    equal("i2c write: the address byte", part.slave.addressed.size() == 1 ? part.slave.addressed[0] : 0xffff, 0xa0);
+    equal("i2c write: the data byte", part.slave.written.size() == 1 ? part.slave.written[0] : 0xffff, 0x2a);
+    equal("i2c: ISR idle is PIN alone", part.memory[0x2090], 0x10);
+    equal("i2c write: ISR after the address is MST, TRX, BB, acknowledged", part.memory[0x2091], 0xe0);
+    equal("i2c write: a write to IDR sets PIN", part.memory[0x2092], 0xf0);
+    equal("i2c write: ISR after the STOP", part.memory[0x2093] & 0xe0, 0x00);
+    bool same = !part.slave.periods.empty();
+    for (unsigned ticks : part.slave.periods) same = same && ticks == 39;
+    equal("i2c: ICCR 1 is divisor 78, an SCL period of 39 ticks", same, 1);
+}
+
+void i2c_read() {
+    Part part;
+    part.slave.reads = {0x11, 0x22, 0x33};
+    part.load(ENTRY, byte_to(0x01, ICCR) + byte_to(0x0c, ICR) + byte_to(0xa0, IDR) + byte_to(0xe0, ISR) +
+              wait_clear(4, ISR) + byte_to(0x07, IDR) + wait_clear(4, ISR) +                // the sub-address
+              byte_to(0x00, ISR) + byte_to(0xa1, IDR) + byte_to(0xe0, ISR) + wait_clear(4, ISR) +   // repeated START
+              copy_byte(ISR, 0x20a4) +
+              copy_byte(IDR, 0x20a0) + wait_clear(4, ISR) +                                 // starts the first byte
+              byte_to(0x08, ICR) +                                                          // no acknowledge for the last
+              copy_byte(IDR, 0x20a1) + wait_clear(4, ISR) +                                 // first byte; starts the second
+              byte_to(0xc0, ISR) + wait_clear(5, ISR) + copy_byte(IDR, 0x20a2) + STOP);
+    part.reset();
+    equal("i2c read: reached STOP", part.run_to_stop(), 1);
+    equal("i2c read: a START and a repeated START", part.slave.starts, 2);
+    equal("i2c read: one STOP, none at the repeated START", part.slave.stops, 1);
+    equal("i2c read: both address bytes", part.slave.addressed.size() == 2 ?
+          uint32_t(part.slave.addressed[0] << 8 | part.slave.addressed[1]) : 0xffffffff, 0xa0a1);
+    equal("i2c read: the sub-address was written", part.slave.written.size() == 1 ? part.slave.written[0] : 0xffff, 0x07);
+    equal("i2c read: a read address makes the master a receiver", part.memory[0x20a4], 0xa0);
+    equal("i2c read: first byte", part.memory[0x20a1], 0x11);
+    equal("i2c read: second byte", part.memory[0x20a2], 0x22);
+    equal("i2c read: two bytes were clocked", part.slave.acks.size(), 2);
+    equal("i2c read: the first acknowledged, the last not", part.slave.acks.size() == 2 ?
+          uint32_t(part.slave.acks[0] << 1 | part.slave.acks[1]) : 0xff, 1);
+}
+
+// No slave answers $C0: LRB is one. The interrupt comes at the end of the
+// byte through PICR1's I2C level.
+void i2c_absent_and_interrupt() {
+    Part part;
+    part.vector(61, 0x1200);               // level 5 on-chip autovector
+    part.load(ENTRY, byte_to(0x01, ICCR) + byte_to(0x0c, ICR) + byte_to(0x50, PICR1) + byte_to(0xc0, IDR) +
+              mask(0x2000) + byte_to(0xe0, ISR) + SPIN);
+    part.load(0x1200, count(0x20b4) + copy_byte(ISR, 0x20b0) + copy_byte(IDR, 0x20b2) + copy_byte(ISR, 0x20b1) + RTE);
+    part.reset();
+    for (int n = 0; n < 4000; ++n) part.clock();
+    equal("i2c interrupt: served once at level 5", part.word(0x20b4), 1);
+    equal("i2c absent slave: PIN zero and LRB one", part.memory[0x20b0], 0xe1);
+    equal("i2c: an access to IDR sets PIN", part.memory[0x20b1], 0xf1);
+}
+
 // Normal mode at 1200 baud: the bench reads the transmitted frame with
 // 4096 ticks to the bit, and sends one that raises the receiver's interrupt.
 void uart_pins() {
@@ -384,6 +521,9 @@ int main(int argc, char **argv) {
     uart_parity_error();
     uart_transmit_interrupt();
     reset_instruction();
+    i2c_write();
+    i2c_read();
+    i2c_absent_and_interrupt();
     uart_pins();
     latched_level_seven();
     std::printf(failures ? "fes_68070: %d failures\n" : "fes_68070: PASS\n", failures);

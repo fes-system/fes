@@ -8,7 +8,8 @@ for a CD-i core.
 
 `fes_68070` is the whole part: that CPU with its on-chip side,
 `fes_68070_onchip`, which holds the address decode, the interrupt control,
-the timer (`fes_68070_timer`) and the UART (`fes_68070_uart`). See "On-chip
+the timer (`fes_68070_timer`), the UART (`fes_68070_uart`) and the I²C
+interface (`fes_68070_i2c`). See "On-chip
 side" below for what is there and what is not.
 
 ## What it is today
@@ -46,12 +47,13 @@ Not done:
 | Interrupt control | LIR, PICR1 and PICR2. Every request becomes one level for the CPU. A pin's acknowledge goes to the bus; an on-chip source is answered here with autovector 56 + level. Requests at one level are served in the order of data sheet table 6 |
 | Timer | T0 with its reload register; T1 and T2 in match, capture and event-counter modes; TSR cleared by writing 1 |
 | UART | 7 or 8 bits, parity, one or two stop bits, the eight baud divisors, break, CTS control, the error flags, local loopback |
-| I²C | The five registers hold what is written and read back with the fixed bits. **Nothing is sent or received, and PIN never goes low, so software that waits for a transfer waits for ever.** The data sheet describes every register bit but has no statement of how software starts or stops a transfer. That MST, TRX and BB in the status register are writable suggests writing them does it; the data sheet does not say so, and the bus is not built on a guess |
+| I²C | A single master (`fes_68070_i2c`): START, repeated START, STOP, sending, receiving with or without acknowledge, the 31 clock divisors, the interrupt at the end of each byte, and waiting for a slave that holds SCL. **No slave mode, address recognition or arbitration**: AL, AAS and AD0 read zero. How a transfer is started comes from an application note for a related part, not from the 68070's data sheet; see below |
 | DMA, MMU | Not written. Their addresses read as reserved |
 
-The timer and the UART do not count `clk`. The machine gives `timer_tick`
-(one in every 96 CPU clock periods of the part) and `uart_tick` (the UART
-clock: a quarter of the crystal frequency, or XCKI). A UART bit is the
+The timer, the UART and the I²C interface do not count `clk`. The machine
+gives `timer_tick` (one in every 96 CPU clock periods of the part),
+`uart_tick` (the UART clock: a quarter of the crystal frequency, or XCKI)
+and `i2c_tick` (a quarter of the crystal frequency). A UART bit is the
 divisor of data sheet table 59 in ticks.
 
 The data sheet leaves these open. Each is one marked `CHOICE` in the RTL:
@@ -70,6 +72,39 @@ The data sheet leaves these open. Each is one marked `CHOICE` in the RTL:
   first request comes only after a character has been written and has left
   the holding register.
 - Auto echo and remote loopback both send RXD straight to TXD.
+
+### How the I²C interface is driven
+
+The 68070 data sheets (April 1993, and the November 1985 PCB68070
+development data) give every I²C register bit and say nothing of how
+software starts or stops a transfer. Philips application note AN168 says it
+for the serial interface of the PCF84Cxx and PCD33xx microcontrollers, which
+has the same eight status bits. That the 68070 has the same interface is an
+inference, on two grounds: the 1985 publication says the 68070's I²C
+"interfaces directly with" the 84CXX family, and every divisor in AN168's
+clock table is half of the 68070's (39, 45, 51 ... against 78, 90, 102 ...),
+the 68070 printing its divisors against half the crystal frequency.
+
+From AN168, moved to the 68070's registers (ESO and ACK are in ICR here, and
+the 68070 documents no bit counter):
+
+- writing ISR with MST, TRX and BB as ones makes a START and sends IDR;
+- writing ISR with MST one and BB zero makes a STOP;
+- a write to IDR sends it; a read of IDR as receiver gives the byte held and
+  receives the next;
+- PIN goes to zero when a byte and its acknowledge are done.
+
+The last byte a master reads is refused by clearing ICR's ACK first, as data
+sheet table 52 describes that bit; AN168 does it with the bit counter the
+68070 does not have.
+
+Neither document settles these, each a marked `CHOICE` in the RTL: TRX clears
+itself after an address byte whose low bit is one; writing ISR with MST zero
+while holding the bus releases nothing, which is how AN168's figure 7
+prepares a repeated START; writes to ISR's low four bits do nothing.
+
+Table 54 of the 1993 data sheet prints divisor 996 for code 10000. Its own
+frequency column, the 1985 data sheet and AN168 make that a misprint of 966.
 
 ## Interface
 
@@ -129,10 +164,15 @@ CPU alone, with expected results worked out by hand. It covers:
   interrupt;
 - the RESET instruction clearing the on-chip registers;
 - the bits the data sheet fixes in UMR, UCSR, UCR, USR, ICCR, LIR and PICR2;
+- I²C against a slave in the bench written from the bus definition: a
+  write, a read with a repeated START whose last byte is not acknowledged,
+  an address nobody answers, the SCL period at divisor 78, and the
+  interrupt;
 - INT1N at level 7 served once for each falling edge.
 
 Not tested: break, framing and overrun errors, CTS control, auto echo and
-remote loopback, INT2N, and the I²C registers beyond ICCR's fixed bits. No
+remote loopback, INT2N, I²C clock stretching and the I²C divisors other
+than the first. No
 choice listed under "On-chip side" has been checked against a real part or
 against software written for one. The RTL has been through Verilator only,
 not a synthesis front end.
@@ -183,6 +223,21 @@ The RTL is written from the manufacturers' documents:
   index that hosts it warns that these documents contain inaccuracies.
 - Motorola, *M68000 Family Programmer's Reference Manual* (M68000PRM):
   instruction encodings and results.
+
+- Philips Semiconductors, *Introducing the 68070* with the PCB68070
+  development data of November 1985
+  (<https://frank.pocnet.net/other/sos/Philips_68070.pdf>, SHA-256
+  `ab8753214e4144fa9f6d720a8e47b183667b3dd814d72c59c415d4a1483f5bed`): the
+  I²C clock table and the statement about the 84CXX family.
+- Philips Semiconductors application note AN168, *The I²C serial bus:
+  theory and practical consideration using Philips low-voltage PCF84Cxx and
+  PCD33xx µC families*, December 1988, revised December 1993
+  (<http://web.archive.org/web/20260613123311/https://www.b-kainka.de/Daten/Mikros/I2C.pdf>,
+  SHA-256 `f65eccd899703a614b7af4bbaad94ade0dc8598e7774913a6466801b3a349147`):
+  how a transfer is started, moved and stopped. It is about another part.
+
+A search result summarised a Mitsubishi data sheet as starting a transfer
+the same way. It was not read and nothing rests on it.
 
 The data sheet's function-code table and "68010 compatible" short frame
 settle what an unmodified 68000 gets wrong. Its read/write bit in the special
