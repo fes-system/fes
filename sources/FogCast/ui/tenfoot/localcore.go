@@ -69,6 +69,20 @@ func (a *App) EnableKitHost() {
 // The installed-core list is read here, outside the room lock. A failed
 // list keeps Play hidden and retries until one list succeeds.
 func (a *App) SetKitLocal(cores rooms.LocalCores, feed localPadSender) {
+	a.setLocalCores(cores, feed, false)
+}
+
+// EnableNativeLocalCores uses the native backend's /api/v1/kit/local-cores
+// inventory without connecting Linux's local input socket or enabling the
+// session-display HTTP transition plane.
+func (a *App) EnableNativeLocalCores() {
+	if a == nil || a.client == nil {
+		return
+	}
+	a.setLocalCores(&hostKitCores{host: a.client.Client}, nil, true)
+}
+
+func (a *App) setLocalCores(cores rooms.LocalCores, feed localPadSender, nativeOnly bool) {
 	if a == nil {
 		return
 	}
@@ -80,6 +94,7 @@ func (a *App) SetKitLocal(cores rooms.LocalCores, feed localPadSender) {
 	gen := a.localInstallGen
 	a.localInstallCancel = cancel
 	a.localCores = cores
+	a.nativeLocalOnly = nativeOnly
 	a.localFeed = feed
 	a.localInstallKnown = false
 	a.localInstalled = nil

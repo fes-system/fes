@@ -167,16 +167,16 @@ func (h *MultiHost) armSlot(ch int, completeSplit bool) error {
 				s.completeSplit = false
 				return nil
 			}
-			// Allow SSPLIT on wire microframes 0..4 so CSPLIT (+2..+4) stays inside
-			// the same 8-microframe translator window.
-			if wire&7 > 4 {
+			// Allow SSPLIT on wire microframes 0..3 so CSPLIT (+2..+4) stays inside
+			// the same 8-microframe translator window with headroom for a late retry.
+			if wire&7 > 3 {
 				s.waitingSplit = true
 				s.completeSplit = false
 				return nil
 			}
 			s.startFrame = wire
 		} else {
-			missed := (wire>>3)&0x7ff != (s.startFrame>>3)&0x7ff
+			missed := ((wire - s.startFrame) & 0x3fff) > 6
 			if epType == uint32(usb.TransferBulk) {
 				missed = ((wire - s.startFrame) & 0x3fff) > 16
 			}
@@ -367,48 +367,61 @@ func (h *MultiHost) HasInFlightSplit() bool {
 	return false
 }
 
-// Service drains RX FIFO entries, advances all active hardware channels,
-// schedules due periodic/bulk transfers, and processes root & hub hotplug.
-func (h *MultiHost) Service() error {
+// HasActiveSplit reports whether any active split channel currently has an
+// armed split transaction or is awaiting its CSPLIT completion phase. Unlike
+// HasInFlightSplit, it excludes channels waiting to arm a fresh SSPLIT.
+func (h *MultiHost) HasActiveSplit() bool {
+	if h == nil || h.fault != nil || h.paused {
+		return false
+	}
+	for ch := 1; ch < h.channels; ch++ {
+		s := &h.slots[ch]
+		if s.allocated && s.fault == nil && s.route.hub != 0 && (s.armed || (s.waitingSplit && s.completeSplit)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *MultiHost) beginService() (now time.Time, done bool, err error) {
 	if h.fault != nil {
-		return h.fault
+		return time.Time{}, true, h.fault
 	}
 	if h.paused {
-		return nil
+		return time.Time{}, true, nil
 	}
 	if h.irqSuspended.Load() {
 		if err := h.pioCheck(); err != nil {
-			return h.failController(err)
+			return time.Time{}, true, h.failController(err)
 		}
 		if err := h.resumeIRQ(); err != nil {
 			if h.fault == nil {
 				h.fault = err
 			}
-			return h.fault
+			return time.Time{}, true, h.fault
 		}
 	}
 	if err := h.pioCheck(); err != nil {
-		return h.failController(err)
+		return time.Time{}, true, h.failController(err)
 	}
 
-	// 1. Drain RX FIFO entries directly into per-channel fixed buffers.
-	// Defer channel completion processing if gintRXFLVL remains asserted after
-	// the per-call bound so no channel retires HCINT.XFERCOMPL before its
-	// payload has been popped from the RX FIFO.
+	// Drain RX FIFO entries directly into per-channel fixed buffers first so
+	// no channel retires HCINT.XFERCOMPL before its payload is popped.
 	if err := h.drainRXIntoSlots(256); err != nil {
-		return err
+		return time.Time{}, true, err
 	}
 
-	now := h.io.Now()
+	now = h.io.Now()
 	if h.io.Read32(gint)&gintRXFLVL != 0 {
 		if !h.draining {
 			h.armMultiIRQ(now)
 		}
-		return nil
+		return time.Time{}, true, nil
 	}
+	return now, false, nil
+}
 
-	// 2a. Advance every armed channel and immediately schedule CSPLITs so an
-	// active split finishes before any new SSPLIT claims a single-TT translator.
+func (h *MultiHost) stepActiveChannels(now time.Time) error {
 	for ch := 1; ch < h.channels; ch++ {
 		s := &h.slots[ch]
 		if !s.allocated || s.fault != nil {
@@ -425,6 +438,42 @@ func (h *MultiHost) Service() error {
 				s.fault = err
 			}
 		}
+	}
+	return nil
+}
+
+// ServiceInFlightSplits advances already-armed transfers and finishes pending
+// CSPLITs without arming new SSPLITs or polling hub hotplug. This lets callers
+// drain single-TT hub splits cleanly before rendering or issuing EP0 control I/O.
+func (h *MultiHost) ServiceInFlightSplits() error {
+	now, done, err := h.beginService()
+	if done || err != nil {
+		return err
+	}
+	if err := h.stepActiveChannels(now); err != nil {
+		return err
+	}
+	if h.fault != nil {
+		return h.fault
+	}
+	if !h.draining {
+		h.armMultiIRQ(now)
+	}
+	return nil
+}
+
+// Service drains RX FIFO entries, advances all active hardware channels,
+// schedules due periodic/bulk transfers, and processes root & hub hotplug.
+func (h *MultiHost) Service() error {
+	now, done, err := h.beginService()
+	if done || err != nil {
+		return err
+	}
+
+	// 2a. Advance every armed channel and immediately schedule CSPLITs so an
+	// active split finishes before any new SSPLIT claims a single-TT translator.
+	if err := h.stepActiveChannels(now); err != nil {
+		return err
 	}
 
 	// 2b. Arm deferred SSPLITs and due IN/OUT transfers in round-robin order so

@@ -28,7 +28,7 @@ const (
 )
 
 func (a *App) needsSessionDisplayLocked() bool {
-	return a.menuDisplay != nil || a.localCores != nil
+	return a.menuDisplay != nil || (a.localCores != nil && !a.nativeLocalOnly)
 }
 
 func (a *App) sessionDisplayOfferedLocked() bool {

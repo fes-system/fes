@@ -33,7 +33,9 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/serial"
 	"github.com/fes-system/fes/platform/embedded/tamago/smp"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 // Remain rooted even if the UI stops with an uncertain native transition.
@@ -371,7 +373,30 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	if startup.CoreRecordsError != nil {
 		fmt.Printf("FES_NANO_CORE_RECORDS ignored: %v\n", startup.CoreRecordsError)
 	}
-	app.SetCoreRecords(startup.CoreRecords)
+	if startup.CoreRecords != nil {
+		app.SetCoreRecords(startup.CoreRecords)
+	} else if paired && expectedTenfootUARTOnly != "1" {
+		app.SetCoreRecords(nativefabric.DefaultDE25CoreRecords())
+	}
+	uiHome := "library"
+	uiHomeRoom := ""
+	if paired && expectedTenfootUARTOnly != "1" {
+		rooms.PrepareDrawAssets()
+		if look, themeErr := theme.ResolveWithDir("", theme.NameRetro); themeErr == nil {
+			app.SetTheme(look)
+		}
+		app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
+		app.EnableNativeLocalCores()
+		app.SetAllCores(true)
+		if useRooms, homeRoom := startup.Preferences.ResolveNativeHome(); useRooms {
+			app.SetHomeRooms(true)
+			uiHome = "rooms"
+			if homeRoom != "" {
+				app.SetHomeRoom(homeRoom)
+				uiHomeRoom = homeRoom
+			}
+		}
+	}
 	var platform tenfoot.Platform = serialPlatform
 	inputMode := "uart"
 	var activeHub *usbhub.Hub
@@ -426,6 +451,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 				PersistBonds: persistBonds,
 				OnDeviceEvent: func(ev usbhub.DeviceEvent) {
 					fmt.Printf("FES_NATIVE_USB_HUB event=%s addr=%d iface=%d slot=%d name=%q\n", ev.Kind, ev.Address, ev.Interface, ev.Slot, ev.Name)
+				},
+				OnBluetoothTrace: func(msg string) {
+					fmt.Printf("FES_NATIVE_BT_TRACE %s\n", msg)
 				},
 			})
 			if hubErr != nil {
@@ -490,7 +518,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	if bootSwitch != nil {
 		bootSwitch.FinalizeStartupTrial(context.Background())
 	}
-	fmt.Printf("FES_NATIVE_TENFOOT_BEGIN display=%s input=%s preferences=%s\n", display, inputMode, startup.PreferencesMode)
+	fmt.Printf("FES_NATIVE_TENFOOT_BEGIN display=%s input=%s preferences=%s home=%s home_room=%s entries=%d\n", display, inputMode, startup.PreferencesMode, uiHome, uiHomeRoom, len(startup.Entries))
 	nativeProgramPlatform = platform
 	if err := tenfoot.RunPlatform(context.Background(), app, renderDevice, nativeProgramPlatform); err != nil {
 		panic(err)

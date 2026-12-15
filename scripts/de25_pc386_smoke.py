@@ -34,7 +34,7 @@ DISKS = {
     "pmode": ("b4be6e29297168abb31ca536829cbd8a42e9fb05093d16793932ea51d72814b3", 260),
     "bench": ("e69a4cb6462a79c47f55adef11d41c652481017dd541ae980cf27beed5e4823c", 80),
 }
-QUAKE_SOUND_ON = "quake -condebug -nocdaudio +exec mode0.cfg +timedemo demo1"
+QUAKE_SOUND_ON = "quake -condebug -nojoy -nocdaudio +exec mode0.cfg +timedemo demo1"
 QUAKE_COMMAND = QUAKE_SOUND_ON.replace(" -nocdaudio", " -nosound -nocdaudio")
 DOS_KEYS = {**TEXT_KEYS, ";": "semicolon", ">": "shift+period", "+": "shift+equal", "_": "shift+minus", "\\": "backslash"}
 SCORE = re.compile(r"\b969\s+frames\s+(\d+\.\d)\s+seconds\s+(\d+\.\d)\s+fps\b", re.I)
