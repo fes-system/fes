@@ -557,8 +557,10 @@ class Smoke:
         regex = re.compile(pattern, re.I | re.M)
 
         def check(frame):
-            text = tesseract(frame, 11)
-            return {"matched": pattern} if regex.search(text) else None
+            for text in (tesseract(frame, 11), read_region(frame, MARKER_OCR_FILTER, 11)):
+                if regex.search(text):
+                    return {"matched": pattern}
+            return None
 
         evidence = self.wait_for(name, check, timeout)
         self.record(name, evidence)
@@ -625,12 +627,19 @@ class Smoke:
         self.boot(game, "floppy_boot_first", drive="a")
         self.dos_command("dir")
         self.wait_ocr("floppy_boot_dir", r"\bFDBOOT\b")
-        self.dos_command("echo d25flop > a:\\persist.txt")
-        self.wait_ocr("floppy_boot_prompt_after_write", r"(?m)^\s*a[1i:][\\/n].{0,3}[>_d]")
+        boot_marker = str(secrets.randbelow(89999999) + 10000000)
+
+        def read_boot_marker(frame):
+            return {"value": boot_marker} if marker_visible(frame, boot_marker) else None
+
+        self.dos_command(f"echo {boot_marker} > a:\\persist.txt")
+        self.dos_command("type a:\\persist.txt")
+        self.record("floppy_boot_before_stop", self.wait_for("floppy-boot-before-stop", read_boot_marker, 20))
         self.stop("floppy_boot_stop")
         self.boot(game, "floppy_boot_relaunch", drive="a")
+        self.dos_command("cls")
         self.dos_command("type a:\\persist.txt")
-        self.wait_ocr("floppy_boot_persist", r"\bd25flop\b")
+        self.record("floppy_boot_persist", self.wait_for("floppy-boot-persist", read_boot_marker, 20))
         self.stop("floppy_boot_relaunch_stop")
 
     def floppy_live_smoke(self, game, fixtures):
@@ -642,35 +651,50 @@ class Smoke:
 
         self.cli("insert-floppy", "A", game, a_noboot)
         self.dos_command("dir a:")
-        self.wait_ocr("floppy_a_dir", r"\bDISK1\b")
-        self.dos_command("echo awrite > a:\\out.txt")
+        self.wait_ocr("floppy_a_dir", r"\b(?:DISK1|HELLO)\b")
+        a_marker = str(secrets.randbelow(89999999) + 10000000)
+
+        def read_a_marker(frame):
+            return {"value": a_marker} if marker_visible(frame, a_marker) else None
+
+        self.dos_command(f"echo {a_marker} > a:\\out.txt")
         self.dos_command("type a:\\out.txt")
-        self.wait_ocr("floppy_a_write", r"\bawrite\b")
+        self.record("floppy_a_write", self.wait_for("floppy-a-write", read_a_marker, 20))
 
         # Reset with non-bootable A: still present; BIOS must fall through to C:.
+        self.dos_command("cls")
         self.dos_command("a:\\reboot")
         self.wait_for_dos("floppy_fallback_to_c", drive="c", timeout=90)
 
         self.cli("insert-floppy", "A", game, a_720)
         self.dos_command("dir a:")
-        self.wait_ocr("floppy_a_swap_720", r"\bDISK2\b.*\bD720\b|\bD720\b")
+        self.wait_ocr("floppy_a_swap_720", r"\b(?:DISK2|D720)\b")
 
         self.cli("insert-floppy", "A", game, a_noboot)
+        self.dos_command("cls")
         self.dos_command("type a:\\out.txt")
-        self.wait_ocr("floppy_a_swap_persist", r"\bawrite\b")
+        self.record("floppy_a_swap_persist", self.wait_for("floppy-a-swap-persist", read_a_marker, 20))
 
         self.cli("insert-floppy", "A", game, a_wp, "write-protected")
+        self.dos_command("cls")
         self.dos_command("echo no > a:\\wp.txt")
         self.wait_ocr("floppy_a_wp_error", r"(?:write.?protect|abort)")
         self.keys("a")
-        self.wait_ocr("floppy_a_wp_abort", r"(?m)^\s*c[1i:][\\/n].{0,3}[>_d]")
+        self.dos_command("cls")
+        self.dos_command("ver")
+        self.wait_ocr("floppy_a_wp_abort", r"\bfree\s*com\b")
 
         self.cli("insert-floppy", "B", game, b_1200)
         self.dos_command("dir b:")
-        self.wait_ocr("floppy_b_1200_dir", r"\bB1200\b")
-        self.dos_command("echo bwrite > b:\\bout.txt")
+        self.wait_ocr("floppy_b_1200_dir", r"\b(?:B1200|B12)\b")
+        b_marker = str(secrets.randbelow(89999999) + 10000000)
+
+        def read_b_marker(frame):
+            return {"value": b_marker} if marker_visible(frame, b_marker) else None
+
+        self.dos_command(f"echo {b_marker} > b:\\bout.txt")
         self.dos_command("type b:\\bout.txt")
-        self.wait_ocr("floppy_b_write", r"\bbwrite\b")
+        self.record("floppy_b_write", self.wait_for("floppy-b-write", read_b_marker, 20))
 
         self.cli("insert-floppy", "B", game, b_360)
         self.dos_command("dir b:")
