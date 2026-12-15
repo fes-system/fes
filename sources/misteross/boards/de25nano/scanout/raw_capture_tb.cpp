@@ -326,14 +326,22 @@ int main(int argc, char** argv) {
     // Line 0 tail pixel must keep seed 11 + y=0 (never overwritten by y=2).
     equal(tb.read8(0, 0u * kStrideBytes + 319u), (11u + 0u + 319u) & 0xFu,
           "line 0 bank 0 tail preserved under backpressure");
-    // Slot 0 trailer seq must still be 0 because the pressured frame was dropped.
-    equal(tb.read32(0, kTrailerOffset + 0), 0u, "dropped hazard frame must not advance slot 0 seq");
+    // Aborted frame already touched slot 0 via SOF, so its trailer/progress/format
+    // headers must all be invalidated to 0 before advancing slot -> 1 and seq -> 2.
+    equal(tb.read32(0, kTrailerOffset + 0), 0u, "dropped hazard frame must keep slot 0 seq 0");
+    equal(tb.read32(0, kTrailerOffset + 16), 0u, "dropped hazard frame must clear slot 0 trailer[4] magic");
+    equal(tb.read32(0, kTrailerOffset + 24), 0u, "dropped hazard frame must clear slot 0 progress token");
+    equal(tb.read32(0, kTrailerOffset + 28), 0u, "dropped hazard frame must clear slot 0 progress hi");
+    equal(tb.read32(0, kTrailerOffset + 40), 0u, "dropped hazard frame must clear slot 0 format token");
+    equal(tb.read32(0, kTrailerOffset + 44), 0u, "dropped hazard frame must clear slot 0 format magic");
 
-    // Next unpressured frame commits cleanly to slot 0 with seq=1.
+    // Next unpressured frame commits cleanly to slot 1 with seq=2 while slot 0 stays invalid.
     tb.send_frame(13u);
     require(tb.dut.window_idle == 1, "window should become idle after recovery frame");
-    equal(tb.read32(0, kTrailerOffset + 0), 1u, "recovery frame seq");
-    equal(tb.read8(0, 123u * kStrideBytes + 201u), (13u + 123u + 201u) & 0xFu, "recovery frame pixel");
+    equal(tb.read32(0, kTrailerOffset + 44), 0u, "slot 0 remains invalidated after slot 1 recovery");
+    equal(tb.read32(1, kTrailerOffset + 0), 2u, "recovery frame seq");
+    equal(tb.read32(1, kTrailerOffset + 44), kFvi1Magic, "recovery frame format magic");
+    equal(tb.read8(1, 123u * kStrideBytes + 201u), (13u + 123u + 201u) & 0xFu, "recovery frame pixel");
 
     std::cout << "raw-capture PASS: " << tb.total_bursts << " bursts across 3 committed frames in "
               << tb.cycles << " cycles\n";
