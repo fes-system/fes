@@ -38,14 +38,10 @@ class WindowLatencyTests(unittest.TestCase):
         self.assertIn('    is_window = has_window(spec, model)\n', source)
         self.assertIn('    if is_window:\n        exports += WINDOW_TOP\n', source)
         self.assertIn('def has_window(spec, model=None):\n', source)
-        # Only atari-st stays without a window; Spectrum and C64 enable window
-        # for Linux models and PC386/PC/XT enable it unconditionally.
-        for name in ('atari-st',):
-            text = (ROOT / f'boards/de25nano/{name}/build.py').read_text()
-            self.assertNotRegex(text, r'(?m)^WINDOW\b')
-            self.assertNotRegex(text, r'(?m)^def has_window\b')
-        self.assertIn('\nWINDOW = True\n', (ROOT / 'boards/de25nano/pc386/build.py').read_text())
-        self.assertIn('\nWINDOW = True\n', (ROOT / 'boards/de25nano/pcxt/build.py').read_text())
+        # Atari ST, PC386, and PC/XT enable window unconditionally; Spectrum and C64
+        # enable window for their standard Linux models.
+        for name in ('atari-st', 'pc386', 'pcxt'):
+            self.assertIn('\nWINDOW = True\n', (ROOT / f'boards/de25nano/{name}/build.py').read_text())
         spec_mod = B.load(ROOT / 'boards/de25nano/spectrum/build.py', 'de25_window_latency_spectrum')
         self.assertTrue(B.has_window(spec_mod, '48'))
         self.assertFalse(B.has_window(spec_mod, 'native48'))
