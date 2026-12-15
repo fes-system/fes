@@ -49,6 +49,8 @@ package pcp5_fp_format_pkg;
             8'hdf: begin
                 if (rm_byte[5:3] inside {3'd0,3'd2,3'd3}) return INT16;
                 if (rm_byte[5:3] inside {3'd5,3'd7}) return INT64;
+                // FBLD's packed decimal is ten bytes, as an extended real is.
+                if (rm_byte[5:3] == 3'd4) return REAL80;
             end
             default: ;
         endcase
@@ -308,7 +310,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     logic [2:0] top, index, src0, srci, destination, push_reg;
     logic memory, pop, reverse_args, compare_op, compare_pop2, to_i, test_zero;
     format_t format;
-    logic load_copy, load_one, load_zero;
+    logic load_copy, load_one, load_zero, load_packed;
 
     // The sequencer's steps of a state transfer. No instruction the pipes
     // issue is one.
@@ -354,6 +356,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         load_copy = 0;
         load_one = 0;
         load_zero = 0;
+        load_packed = 0;
         case (opcode)
             8'h9b: action = WAIT_FP;
             8'hd8, 8'hda, 8'hdc, 8'hde: begin
@@ -473,6 +476,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             8'hdf: begin
                 if (modrm == 8'he0) action = STORE_STATUS; // FNSTSW AX
                 if (memory && (modrm[5:3] inside {3'd0,3'd5})) action = LOAD;
+                // FBLD, for the sequencer: a load of the ten bytes as they
+                // are, which the engine then turns into their value.
+                if (memory && modrm[5:3] == 4 && sequenced) begin action = LOAD; load_packed = 1; end
                 if (memory && modrm[5:3] == 7) begin action = STORE_INT; pop = 1; end
                 if (memory && (modrm[5:3] inside {3'd2,3'd3})) begin action = STORE_INT; pop = modrm[3]; end
                 // FFREE ST(i) and a pop, FXCH, and FSTP ST(i) twice.
@@ -613,7 +619,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     logic exception_hold;
     logic [2:0] hold_slot;
     logic trig_active, trig_push, trig_cosine, trig_done, trig_req, trig_zero, trig_sign;
-    logic trig_denormal, trig_exact_run, trig_remainder, trig_partial, trig_pop;
+    logic trig_denormal, trig_exact_run, trig_remainder, trig_partial, trig_pop, trig_packed;
     logic [2:0] trig_quotient;
     logic [2:0] trig_slot, trig_backend_op;
     logic [66:0] trig_significand;
@@ -697,8 +703,14 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire trig_invalid = sequenced && step == STEP_YL2X && arg0[79] && !trig_underflow;
     wire trig_fault = trig_underflow || trig_overflow || trig_invalid;
     wire trig_calculate = action == TRIG && !is_zero(arg0) && !trig_range && !trig_fault;
-    wire trig_start = issue && trig_calculate;
-    wire [3:0] trig_instruction = pair_step ? step :
+    // FBLD pushes its packed decimal as a load does, and the engine sums
+    // the eighteen digits of what is then ST(0) into the same register. The
+    // sum is exact, and the sign is the operand's. Eighteen zeros are a
+    // zero already. The operand it reads is the one the engine's x would be.
+    wire packed_zero = memory_value[71:0] == 0;
+    wire packed_start = action == LOAD && load_packed && !load_fault && !packed_zero;
+    wire trig_start = issue && (trig_calculate || packed_start);
+    wire [3:0] trig_instruction = load_packed ? TR_FBLD : pair_step ? step :
                                   modrm == 8'hf2 ? TR_FPTAN : modrm == 8'hfb ? TR_FSINCOS :
                                   modrm == 8'hfe ? TR_FSIN : modrm == 8'hf4 ? TR_FXTRACT :
                                   modrm == 8'hf0 ? TR_F2XM1 : TR_FCOS;
@@ -707,7 +719,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // The microsequencer samples only the instruction on start. Its first
     // operand read is in S_INIT, after this snapshot, and x87 issue stays
     // busy until the microsequence and its final rounding complete.
-    always_ff @(posedge clk) if (trig_start) trig_operand <= arg0;
+    always_ff @(posedge clk) if (trig_start) trig_operand <= packed_start ? memory_value : arg0;
 `else
     assign trig_operand = arg0;
 `endif
@@ -724,7 +736,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         // y is ST(1) for the forms that take it: the sequencer's wait,
         // which follows with the same ModR/M byte, names it until the run
         // ends. No other form's microprogram reads y.
-        .ys(argi[79]),.ye($signed({3'd0,argi[78:64]}) - 18'sd16383),.ym(argi[63:0]),.bcd(72'd0),
+        .ys(argi[79]),.ye($signed({3'd0,argi[78:64]}) - 18'sd16383),.ym(argi[63:0]),.bcd(trig_operand[71:0]),
         .req_valid(trig_req),.req_ready(arith_ready),.req_op(trig_backend_op),.req_a(trig_left),.req_b(trig_right),
         .raw_valid(raw_valid && trig_active),.raw,.busy(),.done(trig_done),.fin_zero(trig_zero),.fin_sign(trig_sign),
         .fin_exp(trig_exponent),.fin_sig(trig_significand),.second_mode(),.second(trig_second),
@@ -737,11 +749,11 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             round_input.slot = {1'b0,trig_slot};
             round_input.pc = 2'b11;
             round_input.rc = control_word[11:10];
-            round_input.sign = trig_sign;
+            round_input.sign = trig_packed ? trig_operand[79] : trig_sign;
             round_input.exponent = trig_exponent;
             round_input.significand = trig_significand;
             round_input.special = trig_zero;
-            round_input.value = {trig_sign,79'd0};
+            round_input.value = {round_input.sign,79'd0};
             // A transcendental is inexact by definition; an exact form's
             // flags are its last rounding's, and so are those of the zero
             // that is the logarithm of one.
@@ -1126,7 +1138,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         case (action)
             LOAD: begin
                 supported = masks_supported && (!load_fault || answer_fault);
-                ready &= available(push_reg) && (!load_copy || available(srci));
+                ready &= available(push_reg) && (!load_copy || available(srci)) && (!load_packed || !busy);
                 if (memory) operand_be = format == INT16 ? 4'h3 : 4'hf;
             end
             EXCHANGE: supported = !exchange_fault || answer_fault;
@@ -1270,7 +1282,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire load_write = issue_write && (action == LOAD || action == IMAGE_LOAD);
     wire write_pushed = (trig_result && trig_push) || load_write || (trig_constant && trig_wants_push);
     wire [79:0] pushed_value = load_write ? (load_fault ? INDEFINITE : load_one ? loaded_constant :
-                                             load_zero ? 80'd0 : load_copy ? argi : memory_value) :
+                                             load_zero ? 80'd0 : load_copy ? argi :
+                                             load_packed && packed_zero ? {memory_value[79],79'd0} : memory_value) :
                                trig_constant ? (trig_fault ? INDEFINITE : ONE) :
                                trig_cosine ? trig_second : ONE;
     wire write_first = issue_write && (fill_first || action == ROUND_INTEGER ||
@@ -1382,7 +1395,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         last_ds <= data_selector;
                     end
                 end
-                done[tail] <= (action != ARITH || empty_arith) && !trig_calculate;
+                done[tail] <= (action != ARITH || empty_arith) && !trig_calculate && !packed_start;
                 incoming_flags[tail] <= memory && action == ARITH ? operand_flags : 6'b0;
                 flags[tail] <= dispatch_flags;
                 writes_cc[tail] <= (compare_op && (!dispatch_unmasked || test_zero)) || action == TRIG || action == EXAMINE;
@@ -1414,6 +1427,16 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                     LOAD, IMAGE_LOAD: begin
                         if (!image_step) valid[push_reg] <= 1;
                         top <= top - 1'b1;
+                        if (packed_start) begin
+                            trig_active <= 1;
+                            trig_slot <= tail;
+                            trig_push <= 0;
+                            trig_pop <= 0;
+                            trig_denormal <= 0;
+                            trig_exact_run <= 1;
+                            trig_remainder <= 0;
+                            trig_packed <= 1;
+                        end
                     end
                     // Storing ST(0) and turning the stack up eight times
                     // stores every register and leaves the top where it was.
@@ -1430,6 +1453,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         trig_exact_run <= trig_exact;
                         trig_remainder <= remainder_step;
                         trig_pop <= pop_step;
+                        trig_packed <= 0;
                     end else if (!trig_range || trig_underflow) begin
                         // The indefinite goes where the result would, and
                         // a form that pops still pops.

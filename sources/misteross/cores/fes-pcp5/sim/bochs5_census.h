@@ -823,6 +823,27 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         with(9,"pi by log 1 - 1",&pi,minus_one);
         with(9,"pi by log 1 - 2",&pi,minus_two);
         with(9,"pi by log 1 + 0",&pi,zero);
+        // FBLD of packed decimals written word by word: each sign of a
+        // value of eighteen digits, of the largest, of one and of zero; the
+        // bits beside the sign set; and digits above nine.
+        struct Packed { const char *text; unsigned sign; uint64_t low; unsigned high; };
+        const Operand packed=code16 ? Operand{"mem16",0,6,{0x20,0x30},true} : Operand{"mem",0,5,{0x20,0x30,0,0},true};
+        for (const Packed &value:{Packed{"123456789012345678",0x00,0x3456789012345678ull,0x12},
+                                  Packed{"-123456789012345678",0x80,0x3456789012345678ull,0x12},
+                                  Packed{"999999999999999999",0x00,0x9999999999999999ull,0x99},
+                                  Packed{"-999999999999999999",0xff,0x9999999999999999ull,0x99},
+                                  Packed{"100000000000000000",0x7f,0,0x10},
+                                  Packed{"1",0x00,1,0},Packed{"-1",0x80,1,0},
+                                  Packed{"zero",0x00,0,0},Packed{"minus zero",0x80,0,0},
+                                  Packed{"digits above nine",0x00,0xfedcba9876543210ull,0xab},
+                                  Packed{"every digit fifteen",0x80,0xffffffffffffffffull,0xff}}) {
+            Bytes written;
+            for (unsigned n=0;n<4;++n) store_word(written,0x3020+2*n,unsigned(value.low>>(16*n))&0xffff);
+            store_word(written,0x3028,value.sign<<8 | value.high);
+            written.insert(written.end(),{0xd9,0xe5});                  // FXAM
+            add({},0,0xdf,4,&packed);
+            forms.back().setup=written; forms.back().name+=std::string(" of ")+value.text;
+        }
         // FYL2X, FPATAN, FYL2XP1, FPREM1, FPREM and FSCALE with one of their
         // two registers empty, and C2 set where ST(0) is not.
         for (unsigned rm:{1u,3u,9u,5u,8u,13u}) for (unsigned empty=0;empty<2;++empty) {
