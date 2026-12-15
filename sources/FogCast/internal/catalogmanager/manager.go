@@ -90,6 +90,11 @@ type Config struct {
 	// Software, when set, lets the manager install kit software releases
 	// from official sources.
 	Software SoftwareKit
+	// OSImages and OSImageDir, when both set, let the manager stage OS
+	// images from official sources (ADR 0012). OSImageDir holds downloads
+	// and must be on persistent storage with room for an image.
+	OSImages   OSImageKit
+	OSImageDir string
 }
 
 type jobEntry struct {
@@ -106,6 +111,9 @@ type Manager struct {
 	remote      *corecatalog.RemoteClient
 	cores       CoreInstaller
 	software    SoftwareKit
+	osImages    OSImageKit
+	osImageDir  string
+	osImageMu   sync.Mutex
 	coreInfo    *coreinfo.Store
 	roomsDir    string
 	themesDir   string
@@ -163,6 +171,8 @@ func New(cfg Config) (*Manager, error) {
 		remote:      remote,
 		cores:       cfg.Cores,
 		software:    cfg.Software,
+		osImages:    cfg.OSImages,
+		osImageDir:  strings.TrimSpace(cfg.OSImageDir),
 		coreInfo:    cfg.CoreInfo,
 		roomsDir:    strings.TrimSpace(cfg.RoomsDir),
 		themesDir:   strings.TrimSpace(cfg.ThemesDir),

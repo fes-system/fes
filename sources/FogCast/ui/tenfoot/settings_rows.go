@@ -383,6 +383,9 @@ func (a *App) settingsUpdatesRowsLocked() []SettingsRow {
 	if a.kitSoftware != nil {
 		rows = append(rows, SettingsRow{ID: "kit-software", Label: "Kit software", Value: a.settingsKitSoftwareValueLocked()})
 	}
+	if a.osImage != nil {
+		rows = append(rows, SettingsRow{ID: "os-image", Label: "System image", Value: a.settingsOSImageValueLocked()})
+	}
 	if v := settingsVersionsValue(); v != "" {
 		rows = append(rows, SettingsRow{ID: "update-versions", Label: "System & software", Value: v})
 	}

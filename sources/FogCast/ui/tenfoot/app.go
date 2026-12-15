@@ -196,11 +196,21 @@ type App struct {
 	kitSoftwareLoading  bool
 	kitSoftwareBusy     bool
 	kitSoftwareErr      string
-	thumbCache          ArtworkThumbCache
-	jobs                chan workItem
-	results             chan workResult
-	maxGames            int
-	pageLimit           int
+	// osImage and the fields beside it back the Settings row for the OS
+	// image from the catalog and the idle rule that applies it.
+	osImage          osImageService
+	osImageView      osImageView
+	osImageHaveView  bool
+	osImageLoading   bool
+	osImageBusy      bool
+	osImageErr       string
+	osImageLastGame  time.Time
+	osImageStartedAt time.Time
+	thumbCache       ArtworkThumbCache
+	jobs             chan workItem
+	results          chan workResult
+	maxGames         int
+	pageLimit        int
 
 	platforms                 []hostclient.Platform
 	platformID                string

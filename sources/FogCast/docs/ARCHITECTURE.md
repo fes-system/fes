@@ -765,6 +765,34 @@ per entry per process. It never retries a release whose switch was recovered
 or cancelled. Settings > Kit software shows the offer and installs it on
 request (requester `catalog-updater`).
 
+The host forwards the kit's appliance release store the same way, so a Linux
+kit can follow its channel's OS image ([ADR 0012](../../../docs/adr/0012-os-images-follow-update-channels.md)).
+`GET /api/v1/kit/image` returns the boot status and stored images.
+`POST /api/v1/kit/image/stage` takes the raw image as
+`application/octet-stream` with its `release.json` base64-encoded in
+`X-FES-Release-Manifest`; the body length must be the manifest's
+`image_size`, and the host checks the board, a stable release store and
+release capacity before the target stages it. `POST /api/v1/kit/image/activate`
+takes `{image_sha256}`, takes the kit lease and reboots into a trial of that
+image (202). `POST /api/v1/kit/image/confirm` confirms this boot's trial once
+the agent reports raw idle.
+
+Tenfoot drives these routes on the same managed kits.
+`catalogmanager.PlanOSImage` compares the store with the newest
+`<board>.linux` entry of the enabled official sources, whose descriptor it
+downloads and checks against the entry. An image is automatic when the kit
+boots its factory image or an older image of the same channel; an image the
+kit applied and fell back from (`os-images/tried.json` beside the catalog
+cache) is offered but not automatic; an image whose required interfaces the
+running kit software does not accept waits for kit software first. Two minutes
+after start and then hourly, Tenfoot downloads an automatic image into
+`catalog-cache/os-images`, stages it and deletes the download. A staged
+automatic image is applied once the kit has had no input and no game for 15
+minutes. After the reboot, the new image's Tenfoot confirms its own trial;
+an image whose Tenfoot does not come up is not confirmed and the bootstrap
+falls back. Settings > System image downloads an image, or restarts into a
+staged one, on request.
+
 Connection compatibility uses the target's existing `api_version` contract:
 the host supports exactly `v1`. Missing, malformed or unsupported versions
 fail closed before target mutation; different agent or runtime Git revisions
