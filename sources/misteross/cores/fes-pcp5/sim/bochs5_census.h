@@ -645,6 +645,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             Bytes loaded={0xdd,0xd8};                                   // FSTP ST(0)
             if (y) { loaded.insert(loaded.end(),{0xdd,0xd8}); load_real(loaded,*y); }
             load_real(loaded,x);
+            loaded.insert(loaded.end(),{0xd9,0xe5});                    // FXAM, for condition codes to keep or change
             add({},0,0xd9,int(6+(rm>>3)),&st);
             forms.back().setup=loaded; forms.back().name+=std::string(" of ")+text;
         };
