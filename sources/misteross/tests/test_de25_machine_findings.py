@@ -1060,12 +1060,16 @@ class MachineFindingsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             fit = Path(temporary) / 'signoff'
             fit.mkdir()
-            for core, policy, selected in (('fes.pc386', mf.POLICY, True), ('fes.spectrum', None, False)):
+            for core, policy, selected in (
+                ('fes.pc386', mf.POLICY, True),
+                ('fes.c64', mf.POLICY, True),
+                ('fes.atari-st', None, False),
+            ):
                 parameters = {'core_id': core, **({'signoff_findings_review_policy': policy} if policy else {})}
                 (fit.parent / 'build-inputs.json').write_text(json.dumps({'parameters': parameters}))
                 self.assertIs(mf.selected(fit), selected)
             (fit.parent / 'build-inputs.json').write_text(json.dumps(
-                {'parameters': {'core_id': 'fes.spectrum', 'signoff_findings_review_policy': mf.POLICY}}))
+                {'parameters': {'core_id': 'fes.atari-st', 'signoff_findings_review_policy': mf.POLICY}}))
             with self.assertRaisesRegex(mf.BuildError, 'another core'):
                 mf.selected(fit)
         from boards.de25nano.producers import build_pc386_package as pc386

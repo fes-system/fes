@@ -215,27 +215,31 @@ int HdmiPrShellCommand(int argc, char** argv, mister::HdmiPrShellAction action)
 		payload += "}";
 		return SendSocketCommand(payload, std::chrono::seconds(30));
 	}
-	std::string persona;
+	std::string persona, firmware;
 	bool hps_window = false;
 	for (int i = 2; i < argc; ++i) {
 		const std::string arg = argv[i];
 		if (arg == "--persona" && i + 1 < argc) {
 			persona = argv[++i];
+		} else if (arg == "--firmware" && i + 1 < argc) {
+			firmware = argv[++i];
 		} else if (arg == "--hps-window") {
 			hps_window = true;
 		} else {
-			std::fputs("usage: mister-runtime hdmi-pr-shell-switch --persona ID [--hps-window]\n", stderr);
+			std::fputs("usage: mister-runtime hdmi-pr-shell-switch --persona ID [--firmware PATH] [--hps-window]\n", stderr);
 			return 2;
 		}
 	}
-	if (!ValidShellToken(persona)) {
-		std::fputs("usage: mister-runtime hdmi-pr-shell-switch --persona ID [--hps-window]\n", stderr);
+	if (!ValidShellToken(persona) || (!firmware.empty() && !ValidShellToken(firmware))) {
+		std::fputs("usage: mister-runtime hdmi-pr-shell-switch --persona ID [--firmware PATH] [--hps-window]\n", stderr);
 		return 2;
 	}
-	return SendSocketCommand(
-		"{\"protocol\":2,\"operation\":\"hdmi_pr_shell_switch\",\"persona\":\"" + persona +
-			"\",\"requires_hps_window\":" + (hps_window ? "true" : "false") + "}",
-		std::chrono::seconds(30));
+	std::string payload = "{\"protocol\":2,\"operation\":\"hdmi_pr_shell_switch\",\"persona\":\"" + persona + "\"";
+	if (!firmware.empty()) {
+		payload += ",\"firmware_path\":\"" + firmware + "\"";
+	}
+	payload += std::string(",\"requires_hps_window\":") + (hps_window ? "true" : "false") + "}";
+	return SendSocketCommand(payload, std::chrono::seconds(30));
 }
 }
 

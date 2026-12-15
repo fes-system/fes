@@ -1,4 +1,4 @@
-# fes.mister-shell 1.1 on the managed DE25 board (see ../machine/board.py).
+# fes.mister-shell 1.2 on the managed DE25 board (see ../machine/board.py).
 #
 # The shell uses the same qualified board, reset and fabric shell as MENU and
 # the standard machines: select only its display hierarchy in that shared
@@ -38,6 +38,14 @@ foreach {label source head} {
     }
     set_false_path -from $launches -to $first_d
 }
+
+# The core's UART_TXD (1.2) is a level in whatever clock the core drives it
+# from, and enters clk_sys through one first-stage register. A core that ties
+# it to a constant leaves a synchroniser that synthesis removes, so there is
+# one first-stage D pin or none.
+set uart_head [get_pins -nowarn -compatibility_mode -nocase "${base}|uart_rx|txd_sync[0]|d"]
+if {[get_collection_size $uart_head] > 1} {error "DE25 MiSTer shell UART synchronizer changed"}
+if {[get_collection_size $uart_head] == 1} {set_false_path -to $uart_head}
 
 # The output raster's vertical sync enters the core's I/O clock for UIO 0x30
 # (wait for vsync). It is the display's registered pixel-clock output; only
@@ -235,4 +243,35 @@ if {[get_collection_size $sdram_reference] == 1} {
     set_output_delay -clock DRAM_CLK -min -1.000 $sdram_outputs
     set_input_delay -clock DRAM_CLK -max 8.000 $sdram_data
     set_input_delay -clock DRAM_CLK -min 2.100 $sdram_data
+}
+
+# Fractional-clock and dynamic-reconfig wrapper CDC paths (guarded with -nowarn
+# so single-IOPLL mode stays quiet).
+foreach {src dst} {
+    u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll1_lock_sync\[0\]|d}
+    u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll2_lock_sync\[0\]|d}
+    u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_avl|lock_sync\[0\]|d}
+    u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_reconfig|lock_sync\[0\]|d}
+} {
+    set launch [get_registers -nowarn "${base}|emu|*|${src}"]
+    set first_d [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|${dst}"]
+    if {[get_collection_size $launch] > 0 && [get_collection_size $first_d] > 0} {
+        set_false_path -from $launch -to $first_d
+    }
+}
+foreach pat {
+    {u_casc|rst_sync[*]}
+    {dps_rst_sync[*]}
+} {
+    set clr [get_pins -compatibility_mode -nocase -nowarn [list "${base}|emu|*|${pat}|aclr" "${base}|emu|*|${pat}|clrn"]]
+    if {[get_collection_size $clr] > 0} {
+        set_false_path -to $clr
+    }
+}
+set casc_permit_src [get_registers -nowarn "${base}|emu|*|u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg"]
+set casc_permit_pin [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll|permit_cal"]
+set casc_permit_dst [get_registers -nowarn "${base}|emu|*|u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg"]
+if {[get_collection_size $casc_permit_src] > 0 && [get_collection_size $casc_permit_pin] > 0 &&
+    [get_collection_size $casc_permit_dst] > 0} {
+    set_false_path -from $casc_permit_src -through $casc_permit_pin -to $casc_permit_dst
 }

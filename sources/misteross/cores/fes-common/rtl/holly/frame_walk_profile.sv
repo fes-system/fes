@@ -3,7 +3,7 @@
 module frame_walk_profile (
     input logic clk, start, done, clear_tile, visibility, resolve, advance, covered,
     input logic list_init, bin_busy, sort_work, divide_busy, drain_busy, drain_stall,
-    input logic tag_read, load_span, read_parameters,
+    input logic tag_read, load_span, read_parameters, wide,
     input logic [4:0] x, y,
     input logic signed [2:0][25:0] vx, vy
 );
@@ -44,8 +44,8 @@ module frame_walk_profile (
     end
     logic saw_resolve;
     wire [1:0] phase = visibility ? 0 : resolve ? 1 : 2;
-    wire signed [25:0] px = $signed({7'b0, x, 1'b1, 13'b0});
-    wire signed [25:0] py = $signed({7'b0, y, 1'b1, 13'b0});
+    wire signed [25:0] px = wide ? $signed({13'b0,x,1'b1,7'b0}) : $signed({7'b0,x,1'b1,13'b0});
+    wire signed [25:0] py = wide ? $signed({13'b0,y,1'b1,7'b0}) : $signed({7'b0,y,1'b1,13'b0});
     always @(posedge clk) begin
         if (start) begin
             resolve_tiles <= 0;
@@ -89,9 +89,9 @@ bind fes_holly_frame frame_walk_profile profile (
     .drain_stall(frame_valid && !frame_ready),
     .sort_work((regions.scan && (regions.state inside {regions.POINTER, regions.OBJECT, regions.SELECT_TRI,
         regions.SORT_Z, regions.SORT_KEY, regions.SORT_INSERT, regions.SORT_STORE})) ||
-        regions.state == regions.SORT_DISPATCH),
+        (regions.state inside {regions.SORT_FETCH, regions.SORT_DISPATCH})),
     .tag_read, .load_span(raster.submit_triangle && resolve),
     .read_parameters(regions.resolving && region_valid && scene_ready),
     .advance(raster.triangle.advance), .covered(raster.fragment_valid),
-    .x(raster.fragment_x), .y(raster.fragment_y), .vx(raster.triangle.vx), .vy(raster.triangle.vy)
+    .x(raster.fragment_x), .y(raster.fragment_y), .vx(raster.triangle.vx), .vy(raster.triangle.vy), .wide(raster.triangle.wide)
 );

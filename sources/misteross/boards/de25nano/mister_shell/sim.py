@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Simulate fes.mister-shell 1.1 with an upstream MiSTer core (Template_MiSTer).
+"""Simulate fes.mister-shell 1.2 with an upstream MiSTer core (Template_MiSTer).
 
 The core's tree is an input, never part of FES: pass the checkout of the fork
 (or of upstream at the commit under test) with --core. Its own sys/ is not
@@ -27,7 +27,7 @@ WAIVERS = ("UNUSEDSIGNAL", "UNUSEDPARAM", "UNOPTFLAT", "CASEINCOMPLETE", "CASEOV
            "VARHIDDEN", "CASEX", "BLKSEQ", "MULTITOP", "IMPLICIT", "PINMISSING", "WIDTH",
            "UNDRIVEN", "LATCH", "MULTIDRIVEN", "COMBDLY", "INITIALDLY", "SELRANGE", "TIMESCALEMOD",
            "UNUSEDGENVAR", "GENUNNAMED", "VARHIDDEN", "ASCRANGE", "LITENDIAN", "PROCASSINIT", "PROCASSWIRE", "SIMILARNAME")
-SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_gp_crossing.v",
+SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_gp_crossing.v",
              "fes_mister_hps_link.v", "fes_mister_scaler.v")
 
 

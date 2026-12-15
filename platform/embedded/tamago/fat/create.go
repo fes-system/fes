@@ -306,6 +306,20 @@ func (v *Volume) create(ctx context.Context, name string, data []byte, isDir boo
 }
 
 func (v *Volume) createLocked(ctx context.Context, name string, units []uint16, data []byte, isDir bool) (err error) {
+	return v.createLockedChunks(ctx, name, units, [][]byte{data}, len(data), isDir)
+}
+
+func (v *Volume) createLockedChunks(ctx context.Context, name string, units []uint16, chunks [][]byte, total int, isDir bool) (err error) {
+	if total < 0 || total > maxFileBytes {
+		return ErrCapacity
+	}
+	var sum int64
+	for _, c := range chunks {
+		sum += int64(len(c))
+	}
+	if sum != int64(total) {
+		return fs.ErrInvalid
+	}
 	if v.mutationErr != nil {
 		return v.mutationErr
 	}
@@ -340,7 +354,7 @@ func (v *Volume) createLocked(ctx context.Context, name string, units []uint16, 
 		return ErrNoSpace
 	}
 	extra := (max(0, end-len(p.data)) + clusterBytes - 1) / clusterBytes
-	fileClusters := (len(data) + clusterBytes - 1) / clusterBytes
+	fileClusters := (total + clusterBytes - 1) / clusterBytes
 	if isDir {
 		fileClusters = 1
 	}
@@ -451,7 +465,8 @@ func (v *Volume) createLocked(ctx context.Context, name string, units []uint16, 
 		}
 	}
 	now := v.currentTimeLocked()
-	payload := data
+	payloadChunks := chunks
+	payloadTotal := total
 	if isDir {
 		date, clockTime, tenths := encodeFATTimestamp(now)
 		dots := make([]byte, 64)
@@ -478,9 +493,10 @@ func (v *Volume) createLocked(ctx context.Context, name string, units []uint16, 
 			binary.LittleEndian.PutUint16(d[22:], clockTime)
 			binary.LittleEndian.PutUint16(d[24:], date)
 		}
-		payload = dots
+		payloadChunks = [][]byte{dots}
+		payloadTotal = len(dots)
 	}
-	if err = v.writeChain(allocated, payload, write); err != nil {
+	if err = v.writeChainChunks(allocated, payloadChunks, payloadTotal, write); err != nil {
 		return err
 	}
 	if len(allocated) > 0 {
@@ -498,7 +514,7 @@ func (v *Volume) createLocked(ctx context.Context, name string, units []uint16, 
 	}
 	p.chain = append(p.chain, dirExtra...)
 	p.data = append(p.data, make([]byte, len(dirExtra)*clusterBytes)...)
-	size := uint32(len(data))
+	size := uint32(total)
 	if isDir {
 		size = 0
 	}

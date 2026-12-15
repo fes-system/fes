@@ -170,17 +170,21 @@ checks the CMOS edit, BIOS services, extended memory, paged ATA transfers
 and an 8042 CPU reset. Only FES exercises the CPU-only reset. The QEMU
 system reset exercises saved settings across a fresh POST.
 
-Use `--fes-bios boot` for the longer FreeDOS machine bench. Omitting
-`--fes-bios` selects the existing locked firmware. The experimental
-outputs live in a separate `fes-at/` simulation directory. For a DE25 package, first run the `build.py --rom` command above, then
-pass `--fes-bios` to `boards/de25nano/producers/build_pc386_package.py`
-(for `--model 486sx` or `--model 486dx`) or
-`boards/de25nano/producers/build_pcp5_package.py` (for `--model pcp5`).
-Use the normal Quartus Pro 26.3 package arguments and lease. The producer
-checks both ROMs and their combined hex against `roms.lock` and binds all
-three digests to the build record. Without the flag the DE25 producer uses
-the existing `firmware.lock`. Each candidate goes through the normal
-timing, seal and exact-artifact DE25 hardware checks.
+Use `--fes-bios boot` for the longer FreeDOS machine bench. The default
+simulation profile uses the Bochs BIOS and LGPL VGABios.
+
+The DE25 486SX and 486DX package producer
+(`boards/de25nano/producers/build_pc386_package.py`) links FES AT and Super
+VGA by default. For a manual build, run `build.py --rom` as shown above
+before invoking the producer. The combined ROM build uses the pinned
+NASM 2.16.03 toolchain. The managed DE25 seal generates the ROMs automatically. The Pentium producer
+(`boards/de25nano/producers/build_pcp5_package.py`) selects this pair with
+`--fes-bios`.
+
+The producers check both ROMs and their combined hex against `roms.lock`
+and bind all three digests to the build record. Source and the GPLv3 license
+are in this directory. Each candidate goes through the normal timing, seal
+and exact-artifact DE25 hardware checks.
 
 
 ## Windows for Workgroups 3.11

@@ -17,7 +17,7 @@ if str(DREAMCAST_DIR) not in sys.path:
     sys.path.insert(0, str(DREAMCAST_DIR))
 
 from boards.de25nano.producers import build_menu_package as menu  # noqa: E402
-from boards.de25nano.scanout import build as B, shared_resets as S  # noqa: E402
+from boards.de25nano.scanout import build as B, output_reset, shared_resets as S  # noqa: E402
 import managed  # noqa: E402
 
 
@@ -157,7 +157,41 @@ class DreamcastMinimalScanoutTests(unittest.TestCase):
         rec_min = json.loads(raw_min)
         self.assertNotIn("minimal_scanout", rec_std["parameters"])
         self.assertTrue(rec_min["parameters"]["minimal_scanout"])
+        self.assertEqual(rec_min["parameters"]["minimal_scanout_cdc_review_policy"], menu.min_scanout_findings.POLICY)
         self.assertNotEqual(hashlib.sha256(raw_std).hexdigest(), hashlib.sha256(raw_min).hexdigest())
+
+    def test_build_record_real_menu_isolates_dreamcast_parameters(self):
+        fake_tools = {"quartus": "26.3 sha256:" + "1" * 64, "qsys": "26.3 sha256:" + "2" * 64,
+                      "ipgenerate": "26.3 sha256:" + "3" * 64, "pfg": "26.3 sha256:" + "4" * 64}
+        fake_exec = {"toolchain": "quartus", "host": "test", "tools": {}}
+        cases = (
+            (False, True, True, True),
+            (True, True, True, True),
+            (True, False, False, False),
+        )
+        for minimal, gdrom, aica_sdram, wip in cases:
+            with self.subTest(minimal=minimal, gdrom=gdrom, aica_sdram=aica_sdram, wip=wip):
+                captured = B.capture(None, minimal_scanout=minimal)
+                with mock.patch.object(B, "capture", return_value=captured):
+                    raw = managed.build_record(
+                        B, "https://github.com/fes-system/fes", "a" * 40, fake_tools, fake_exec, 4,
+                        gdrom=gdrom, live_video=gdrom, wip=wip,
+                        native_aica=aica_sdram, aica_sdram=aica_sdram, minimal_scanout=minimal)
+                params = json.loads(raw)["parameters"]
+                self.assertNotIn("menu_scanout_reset", params)
+                if aica_sdram:
+                    self.assertTrue(output_reset.split_release(params))
+                if minimal:
+                    self.assertIs(params.get("minimal_scanout"), True)
+                    self.assertEqual(params.get("minimal_scanout_cdc_review_policy"),
+                                     menu.min_scanout_findings.POLICY)
+                else:
+                    self.assertNotIn("minimal_scanout", params)
+                    self.assertNotIn("minimal_scanout_cdc_review_policy", params)
+                if not minimal or gdrom:
+                    self.assertEqual(params.get("fifo_reset_sharing"), menu.SHARED_FIFO_RESETS)
+                else:
+                    self.assertNotIn("fifo_reset_sharing", params)
 
     def test_managed_prepare_minimal_scanout_gdrom_and_non_gdrom(self):
         fixture_module = B.load(ROOT / "boards/de25nano/combined/test_build.py", "dc_min_combined_fixture")
@@ -165,7 +199,7 @@ class DreamcastMinimalScanoutTests(unittest.TestCase):
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
 
-        min_sources = B.capture(None, minimal_scanout=True)
+        min_sources = B.capture(None, minimal_scanout=True, dreamcast_minimal_sdc=True)
         min_sources.update(fixture.sources)
         qsf_pins = "\n".join([
             "set_global_assignment -name SEED 1",
@@ -194,10 +228,12 @@ class DreamcastMinimalScanoutTests(unittest.TestCase):
                 self.assertTrue(kwargs["hps_first"])
                 self.assertTrue(kwargs["linux_dma"])
                 self.assertTrue(kwargs["minimal_scanout"])
+                self.assertNotIn("dreamcast_minimal_sdc", kwargs)
                 self.assertEqual(kwargs["package_build_id"], "f" * 32)
                 output, combined, hps, display = orig_prepare(
                     fixture.archive, output_dir, revision,
-                    hps_first=True, linux_dma=False, package_build_id=None, minimal_scanout=True)
+                    hps_first=True, linux_dma=False, package_build_id=None, minimal_scanout=True,
+                    dreamcast_minimal_sdc=gdrom)
                 top_path = output / "combined/hps/project/golden_top.v"
                 top = top_path.read_text()
                 top_path.write_text("//`define ENABLE_LPDDR4B\n" + top.replace(
@@ -220,6 +256,10 @@ class DreamcastMinimalScanoutTests(unittest.TestCase):
 
             inputs = json.loads((selected / "combined/hps/inputs.json").read_text())
             self.assertTrue(inputs["scanout"]["minimal_scanout"])
+            self.assertEqual(inputs["scanout"].get("dreamcast_minimal_sdc", False), gdrom)
+            clock_source = B.HERE / (B.DREAMCAST_MINIMAL_SDC if gdrom else "clocks_min.sdc")
+            self.assertEqual((selected / "combined/hps/project/fes_mailbox/clocks.sdc").read_bytes(),
+                             clock_source.read_bytes())
             script = (selected / "combined/hps/project/integrate-mailbox.tcl").read_text()
             self.assertIn("fes_de25_min_scanout", script)
             self.assertNotIn("add_instance fes_ctrl_cdc", script)

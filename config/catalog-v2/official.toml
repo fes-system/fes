@@ -31,6 +31,8 @@ archive = "fcore/de10_nano/fes.pong.fcore"
   supports_saves = false
 
   [cores.presentation]
+  maker = "Atari"
+  year = "1972"
   family_label = "Pong"
   order = 220
   mark = "PONG"
@@ -42,6 +44,7 @@ core_id = "fes.zx81"
 label = "Sinclair ZX81"
 system = "zx81"
 family_id = "zx81"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/zx81.png"
 description = "PAL · 8 KiB BASIC · 1 KiB RAM"
 core_class = "computer"
 standing = "supported"
@@ -56,6 +59,8 @@ archive = "fcore/de10_nano/fes.zx81.fcore"
   firmware_file = "an 8 KiB ZX81 BASIC ROM"
 
   [cores.presentation]
+  maker = "Sinclair"
+  year = "1981"
   family_label = "Sinclair ZX81"
   order = 10
   mark = "ZX81"
@@ -77,6 +82,7 @@ core_id = "fes.zx80"
 label = "Sinclair ZX80"
 system = "zx81"
 family_id = "zx81"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/zx81.png"
 description = "PAL · 4 KiB BASIC · 1 KiB RAM"
 core_class = "computer"
 standing = "experimental"
@@ -91,6 +97,8 @@ archive = "fcore/de10_nano/fes.zx80.fcore"
   firmware_file = "a 4 KiB ZX80 BASIC ROM"
 
   [cores.presentation]
+  maker = "Sinclair"
+  year = "1980"
   family_label = "Sinclair ZX81"
   order = 20
   mark = "ZX80"
@@ -104,6 +112,7 @@ core_id = "fes.ts1000"
 label = "Timex Sinclair 1000"
 system = "zx81"
 family_id = "zx81"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/zx81.png"
 description = "NTSC · 8 KiB BASIC · 2 KiB RAM"
 core_class = "computer"
 standing = "experimental"
@@ -118,6 +127,8 @@ archive = "fcore/de10_nano/fes.ts1000.fcore"
   firmware_file = "an 8 KiB ZX81 or TS1000 ROM"
 
   [cores.presentation]
+  maker = "Sinclair"
+  year = "1982"
   family_label = "Sinclair ZX81"
   order = 30
   mark = "TS1000"
@@ -131,6 +142,7 @@ core_id = "fes.ts1500"
 label = "Timex Sinclair 1500"
 system = "zx81"
 family_id = "zx81"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/zx81.png"
 description = "NTSC · 8 KiB BASIC · 16 KiB RAM"
 core_class = "computer"
 standing = "experimental"
@@ -145,6 +157,8 @@ archive = "fcore/de10_nano/fes.ts1500.fcore"
   firmware_file = "an 8 KiB TS1500 ROM"
 
   [cores.presentation]
+  maker = "Sinclair"
+  year = "1983"
   family_label = "Sinclair ZX81"
   order = 40
   mark = "TS1500"
@@ -170,6 +184,8 @@ archive = "fcore/de10_nano/fes.coleco.fcore"
   supports_saves = false
 
   [cores.presentation]
+  maker = "Coleco"
+  year = "1982"
   family_label = "ColecoVision"
   order = 190
   mark = "COLECO"
@@ -194,6 +210,8 @@ archive = "fcore/de10_nano/fes.apple2.fcore"
   supports_saves = false
 
   [cores.presentation]
+  maker = "Apple"
+  year = "1977"
   family_label = "Apple II"
   order = 180
   mark = "APPLE II"
@@ -205,6 +223,7 @@ core_id = "fes.c64"
 label = "Commodore 64"
 system = "c64"
 family_id = "fes.c64"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/c64.png"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v1"
@@ -218,6 +237,8 @@ archive = "fcore/de10_nano/fes.c64.fcore"
   firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
 
   [cores.presentation]
+  maker = "Commodore"
+  year = "1982"
   family_label = "Commodore 64"
   order = 100
   mark = "C64"
@@ -248,6 +269,7 @@ core_id = "fes.c64-ntsc"
 label = "Commodore 64 (NTSC)"
 system = "c64"
 family_id = "fes.c64"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/c64.png"
 core_class = "computer"
 standing = "experimental"
 release_scope = "held-back"
@@ -261,6 +283,8 @@ archive = "fcore/de10_nano/fes.c64-ntsc.fcore"
   firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
 
   [cores.presentation]
+  maker = "Commodore"
+  year = "1982"
   family_label = "Commodore 64"
   order = 120
   mark = "C64"
@@ -291,6 +315,7 @@ core_id = "fes.c64-early-ntsc"
 label = "Commodore 64 (early NTSC)"
 system = "c64"
 family_id = "fes.c64"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/c64.png"
 core_class = "computer"
 standing = "experimental"
 release_scope = "held-back"
@@ -304,6 +329,8 @@ archive = "fcore/de10_nano/fes.c64-early-ntsc.fcore"
   firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
 
   [cores.presentation]
+  maker = "Commodore"
+  year = "1982"
   family_label = "Commodore 64"
   order = 110
   mark = "C64"
@@ -334,6 +361,7 @@ core_id = "fes.c64-pal-n"
 label = "Drean Commodore 64 (PAL-N)"
 system = "c64"
 family_id = "fes.c64"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/c64.png"
 core_class = "computer"
 standing = "experimental"
 release_scope = "held-back"
@@ -347,6 +375,8 @@ archive = "fcore/de10_nano/fes.c64-pal-n.fcore"
   firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
 
   [cores.presentation]
+  maker = "Commodore"
+  year = "1982"
   family_label = "Commodore 64"
   order = 130
   mark = "C64"
@@ -377,6 +407,7 @@ core_id = "fes.c64c"
 label = "Commodore 64C (PAL)"
 system = "c64"
 family_id = "fes.c64"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/c64.png"
 core_class = "computer"
 standing = "experimental"
 release_scope = "held-back"
@@ -390,6 +421,8 @@ archive = "fcore/de10_nano/fes.c64c.fcore"
   firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
 
   [cores.presentation]
+  maker = "Commodore"
+  year = "1986"
   family_label = "Commodore 64"
   order = 140
   mark = "C64"
@@ -420,6 +453,7 @@ core_id = "fes.c64c-ntsc"
 label = "Commodore 64C (NTSC)"
 system = "c64"
 family_id = "fes.c64"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/c64.png"
 core_class = "computer"
 standing = "experimental"
 release_scope = "held-back"
@@ -433,6 +467,8 @@ archive = "fcore/de10_nano/fes.c64c-ntsc.fcore"
   firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
 
   [cores.presentation]
+  maker = "Commodore"
+  year = "1986"
   family_label = "Commodore 64"
   order = 150
   mark = "C64"
@@ -463,6 +499,7 @@ core_id = "fes.spectrum"
 label = "ZX Spectrum 48K"
 system = "spectrum"
 family_id = "spectrum"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/spectrum.png"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v1"
@@ -476,6 +513,8 @@ archive = "fcore/de10_nano/fes.spectrum.fcore"
   firmware_file = "a 16 KiB 48K ROM"
 
   [cores.presentation]
+  maker = "Sinclair"
+  year = "1982"
   family_label = "ZX Spectrum"
   order = 50
   mark = "48K"
@@ -505,6 +544,7 @@ core_id = "fes.spectrum128"
 label = "ZX Spectrum 128K"
 system = "spectrum"
 family_id = "spectrum"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/spectrum.png"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v1"
@@ -518,6 +558,8 @@ archive = "fcore/de10_nano/fes.spectrum128.fcore"
   firmware_file = "a 32 KiB 128K or +2 ROM (ROM 0, then ROM 1)"
 
   [cores.presentation]
+  maker = "Sinclair"
+  year = "1985"
   family_label = "ZX Spectrum"
   order = 60
   mark = "128K"
@@ -539,6 +581,7 @@ core_id = "fes.spectrum-plus3"
 label = "ZX Spectrum +3"
 system = "spectrum"
 family_id = "spectrum"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/spectrum.png"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v1"
@@ -552,6 +595,8 @@ archive = "fcore/de10_nano/fes.spectrum-plus3.fcore"
   firmware_file = "a 64 KiB +2A or +3 ROM (ROMs 0 to 3)"
 
   [cores.presentation]
+  maker = "Sinclair"
+  year = "1987"
   family_label = "ZX Spectrum"
   order = 70
   mark = "+3"
@@ -588,6 +633,7 @@ core_id = "fes.pentagon"
 label = "Pentagon 128"
 system = "spectrum"
 family_id = "spectrum"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/spectrum.png"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v1"
@@ -601,6 +647,8 @@ archive = "fcore/de10_nano/fes.pentagon.fcore"
   firmware_file = "a 48 KiB image: the 128K ROMs, then TR-DOS"
 
   [cores.presentation]
+  maker = "Sinclair"
+  year = "1991"
   family_label = "ZX Spectrum"
   order = 80
   mark = "128"
@@ -637,6 +685,7 @@ archive = "fcore/de10_nano/fes.ramtest.fcore"
   supports_saves = false
 
   [cores.presentation]
+  maker = "FES"
   family_label = "RAM Tester"
   order = 230
   mark = "RAM"
@@ -660,6 +709,7 @@ archive = "fcore/de10_nano/fes.riscv.fcore"
   supports_saves = false
 
   [cores.presentation]
+  maker = "FES"
   family_label = "RISC-V"
   order = 240
   mark = "RISC-V"
@@ -671,6 +721,7 @@ core_id = "fes.atari-st"
 label = "Atari ST"
 system = "atari-st"
 family_id = "fes.atari-st"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/atari-st.png"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v1"
@@ -684,6 +735,8 @@ archive = "fcore/de10_nano/fes.atari-st.fcore"
   firmware_file = "a 192 KiB TOS image"
 
   [cores.presentation]
+  maker = "Atari"
+  year = "1985"
   family_label = "Atari ST"
   order = 90
   mark = "ST"
@@ -727,6 +780,8 @@ archive = "fcore/de10_nano/fes.pcxt-dos.fcore"
   supports_saves = false
 
   [cores.presentation]
+  maker = "PC compatible"
+  year = "1983"
   family_label = "PC/XT"
   order = 160
   mark = "XT"
@@ -802,6 +857,8 @@ archive = "fcore/de10_nano/fes.pc386.fcore"
   supports_saves = false
 
   [cores.presentation]
+  maker = "PC compatible"
+  year = "1986"
   family_label = "PC 386"
   order = 170
   mark = "386"
@@ -818,6 +875,7 @@ core_id = "fes.zx81"
 label = "Sinclair ZX81"
 system = "zx81"
 family_id = "zx81"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/zx81.png"
 description = "PAL · 8 KiB BASIC · 1 KiB RAM"
 core_class = "computer"
 standing = "supported"
@@ -835,6 +893,8 @@ archive = "fcore/de25_nano/fes.zx81.fcore"
   firmware_file = "an 8 KiB ZX81 BASIC ROM"
 
   [cores.presentation]
+  maker = "Sinclair"
+  year = "1981"
   family_label = "Sinclair ZX81"
   order = 10
   mark = "ZX81"
@@ -856,6 +916,7 @@ core_id = "fes.zx80"
 label = "Sinclair ZX80"
 system = "zx81"
 family_id = "zx81"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/zx81.png"
 description = "PAL · 4 KiB BASIC · 1 KiB RAM"
 core_class = "computer"
 standing = "experimental"
@@ -873,6 +934,8 @@ archive = "fcore/de25_nano/fes.zx80.fcore"
   firmware_file = "a 4 KiB ZX80 BASIC ROM"
 
   [cores.presentation]
+  maker = "Sinclair"
+  year = "1980"
   family_label = "Sinclair ZX81"
   order = 20
   mark = "ZX80"
@@ -886,6 +949,7 @@ core_id = "fes.ts1000"
 label = "Timex Sinclair 1000"
 system = "zx81"
 family_id = "zx81"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/zx81.png"
 description = "NTSC · 8 KiB BASIC · 2 KiB RAM"
 core_class = "computer"
 standing = "experimental"
@@ -903,6 +967,8 @@ archive = "fcore/de25_nano/fes.ts1000.fcore"
   firmware_file = "an 8 KiB ZX81 or TS1000 ROM"
 
   [cores.presentation]
+  maker = "Sinclair"
+  year = "1982"
   family_label = "Sinclair ZX81"
   order = 30
   mark = "TS1000"
@@ -916,6 +982,7 @@ core_id = "fes.ts1500"
 label = "Timex Sinclair 1500"
 system = "zx81"
 family_id = "zx81"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/zx81.png"
 description = "NTSC · 8 KiB BASIC · 16 KiB RAM"
 core_class = "computer"
 standing = "experimental"
@@ -933,6 +1000,8 @@ archive = "fcore/de25_nano/fes.ts1500.fcore"
   firmware_file = "an 8 KiB TS1500 ROM"
 
   [cores.presentation]
+  maker = "Sinclair"
+  year = "1983"
   family_label = "Sinclair ZX81"
   order = 40
   mark = "TS1500"
@@ -961,6 +1030,8 @@ archive = "fcore/de25_nano/fes.pcxt-dos.fcore"
   supports_saves = false
 
   [cores.presentation]
+  maker = "PC compatible"
+  year = "1983"
   family_label = "PC/XT"
   order = 160
   mark = "XT"
@@ -1000,6 +1071,7 @@ core_id = "fes.c64"
 label = "Commodore 64"
 system = "c64"
 family_id = "fes.c64"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/c64.png"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v1"
@@ -1016,6 +1088,8 @@ archive = "fcore/de25_nano/fes.c64.fcore"
   firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
 
   [cores.presentation]
+  maker = "Commodore"
+  year = "1982"
   family_label = "Commodore 64"
   order = 100
   mark = "C64"
@@ -1046,6 +1120,7 @@ core_id = "fes.spectrum"
 label = "ZX Spectrum 48K"
 system = "spectrum"
 family_id = "spectrum"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/spectrum.png"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v1"
@@ -1062,6 +1137,8 @@ archive = "fcore/de25_nano/fes.spectrum.fcore"
   firmware_file = "a 16 KiB 48K ROM"
 
   [cores.presentation]
+  maker = "Sinclair"
+  year = "1982"
   family_label = "ZX Spectrum"
   order = 50
   mark = "48K"
@@ -1091,6 +1168,7 @@ core_id = "fes.spectrum128"
 label = "ZX Spectrum 128K"
 system = "spectrum"
 family_id = "spectrum"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/spectrum.png"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v1"
@@ -1107,6 +1185,8 @@ archive = "fcore/de25_nano/fes.spectrum128.fcore"
   firmware_file = "a 32 KiB 128K or +2 ROM (ROM 0, then ROM 1)"
 
   [cores.presentation]
+  maker = "Sinclair"
+  year = "1985"
   family_label = "ZX Spectrum"
   order = 60
   mark = "128K"
@@ -1128,6 +1208,7 @@ core_id = "fes.spectrum-plus3"
 label = "ZX Spectrum +3"
 system = "spectrum"
 family_id = "spectrum"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/spectrum.png"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v1"
@@ -1144,6 +1225,8 @@ archive = "fcore/de25_nano/fes.spectrum-plus3.fcore"
   firmware_file = "a 64 KiB +2A or +3 ROM (ROMs 0 to 3)"
 
   [cores.presentation]
+  maker = "Sinclair"
+  year = "1987"
   family_label = "ZX Spectrum"
   order = 70
   mark = "+3"
@@ -1180,6 +1263,7 @@ core_id = "fes.pentagon"
 label = "Pentagon 128"
 system = "spectrum"
 family_id = "spectrum"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/spectrum.png"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v1"
@@ -1196,6 +1280,8 @@ archive = "fcore/de25_nano/fes.pentagon.fcore"
   firmware_file = "a 48 KiB image: the 128K ROMs, then TR-DOS"
 
   [cores.presentation]
+  maker = "Sinclair"
+  year = "1991"
   family_label = "ZX Spectrum"
   order = 80
   mark = "128"
@@ -1220,6 +1306,7 @@ core_id = "fes.atari-st"
 label = "Atari ST"
 system = "atari-st"
 family_id = "fes.atari-st"
+icon = "../../sources/FogCast/ui/rooms/stdlib/icons/atari-st.png"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v1"
@@ -1236,6 +1323,8 @@ archive = "fcore/de25_nano/fes.atari-st.fcore"
   firmware_file = "a 192 KiB TOS image"
 
   [cores.presentation]
+  maker = "Atari"
+  year = "1985"
   family_label = "Atari ST"
   order = 90
   mark = "ST"
@@ -1282,6 +1371,8 @@ archive = "fcore/de25_nano/fes.pc386.fcore"
   supports_saves = false
 
   [cores.presentation]
+  maker = "PC compatible"
+  year = "1986"
   family_label = "PC 386"
   order = 170
   mark = "386"

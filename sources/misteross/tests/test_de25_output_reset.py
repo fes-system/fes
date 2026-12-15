@@ -69,13 +69,26 @@ class OutputResetTests(unittest.TestCase):
             parameters.pop('diagnostic')
             parameters.update(core_id='fes.dreamcast', programming_profile='de25-linux-dreamcast-v1',
                               firmware_transport='de25-hps-boot-v1', gdrom_transport='de25-hps-readonly-v1',
-                              dreamcast_video='bank-b-rgb565-xrgb8888-720p-v2')
+                              dreamcast_video='bank-b-rgb565-rgb888-xrgb8888-720p-v3')
             record.write_text(json.dumps({'parameters': parameters}))
             self.assertEqual(reset.bindings(candidate)['compiled_board_sha256'], async_inputs.sha(board))
             parameters['dreamcast_aica'] = 'fabric-arm-boot-bank-b-v1'
             record.write_text(json.dumps({'parameters': parameters}))
             with self.assertRaises(BuildError):
                 reset.bindings(candidate)
+
+            menu_params = {'core_id': 'fes.menu', 'minimal_scanout': True,
+                           'menu_scanout_reset': reset.SPLIT_RELEASE,
+                           'hdmi_output_reset_review_policy': reset.POLICY}
+            record.write_text(json.dumps({'parameters': menu_params}))
+            self.assertEqual(reset.bindings(candidate)['compiled_board_sha256'], async_inputs.sha(board))
+            for bad in ({**menu_params, 'minimal_scanout': False},
+                        {**menu_params, 'core_id': 'fes.zx81'},
+                        {**menu_params, 'menu_scanout_reset': 'other'},
+                        {**menu_params, 'dreamcast_scanout_reset': reset.SPLIT_RELEASE}):
+                record.write_text(json.dumps({'parameters': bad}))
+                with self.assertRaises(BuildError):
+                    reset.bindings(candidate)
 
     def test_only_the_approved_single_rdc_domain_and_two_heads_are_reviewed(self):
         raw = ('Status: FAIL\n; RDC-50003 - Multiple Asynchronous Reset Synchronizers in the Same Clock Domain ;\n'

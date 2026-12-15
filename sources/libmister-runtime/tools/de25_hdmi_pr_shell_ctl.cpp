@@ -18,6 +18,7 @@
 #include <fcntl.h>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <string>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -113,7 +114,7 @@ void WaitStage(const std::string& stage_dir, const std::string& name,
 void Usage(const char* argv0)
 {
 	std::cerr << "Usage: " << argv0
-		<< " --bundle DIR [--verify-only | --run-cycle] [--pause-ms MS] [--op-timeout-ms MS] [--stage-dir DIR]\n";
+		<< " --bundle DIR [--verify-only | --run-cycle] [--firmware PERSONA=PATH]... [--pause-ms MS] [--op-timeout-ms MS] [--stage-dir DIR]\n";
 }
 
 } // namespace
@@ -121,6 +122,7 @@ void Usage(const char* argv0)
 int main(int argc, char** argv)
 {
 	std::string bundle_dir, stage_dir;
+	std::map<std::string, std::string> firmware_paths;
 	bool verify_only = false;
 	bool run_cycle = false;
 	std::uint64_t pause_ms = 0;
@@ -130,6 +132,14 @@ int main(int argc, char** argv)
 		const std::string arg = argv[i];
 		if (arg == "--bundle" && i + 1 < argc) {
 			bundle_dir = argv[++i];
+		} else if (arg == "--firmware" && i + 1 < argc) {
+			const std::string spec = argv[++i];
+			const std::size_t eq = spec.find('=');
+			if (eq == std::string::npos || eq == 0 || eq + 1 >= spec.size()) {
+				Usage(argv[0]);
+				return 2;
+			}
+			firmware_paths[spec.substr(0, eq)] = spec.substr(eq + 1);
 		} else if (arg == "--stage-dir" && i + 1 < argc) {
 			stage_dir = argv[++i];
 		} else if (arg == "--pause-ms" && i + 1 < argc) {
@@ -207,8 +217,15 @@ int main(int argc, char** argv)
 	for (const auto& persona : bundle->personas) {
 		if (persona.id == "idle") continue;
 		const bool needs_window = (persona.id == "486sx");
+		std::string firmware_path;
+		if (firmware_paths.count(persona.id)) {
+			firmware_path = firmware_paths[persona.id];
+		} else if (firmware_paths.count(persona.core_id)) {
+			firmware_path = firmware_paths[persona.core_id];
+		}
 		std::uint16_t caps = 0;
-		error = session.SwitchPersona(persona.id, needs_window, clock.NowMs() + op_timeout_ms, &caps);
+		error = session.SwitchPersona(persona.id, needs_window, clock.NowMs() + op_timeout_ms,
+			&caps, nullptr, nullptr, firmware_path);
 		if (!error.ok()) return die(("SWITCH_" + persona.id).c_str(), error);
 		error = session.PollScanout(clock.NowMs() + op_timeout_ms, &info);
 		if (!error.ok()) return die((persona.id + "_SCANOUT").c_str(), error);

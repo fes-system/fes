@@ -16,6 +16,7 @@ Terasic DE25-Nano (`A5EB013BB23BE4SCS`).
   - `486sx` (`0xc0030003`, `fes.pc386`, `persona_486sx_b2` / `hdmi_pr_realcore_slot_486sx`)
   - `pong` (`0xc0030004`, `fes.pong`, `persona_pong_b2` / `hdmi_pr_realcore_slot_pong`)
   - `riscv` (`0xc0030005`, `fes.riscv`, `persona_riscv_b2` / `hdmi_pr_realcore_slot_riscv`)
+  - `spectrum` (`0xc0030006`, `fes.spectrum`, `persona_spectrum_b2` / `hdmi_pr_realcore_slot_spectrum`, emitting `persona_spectrum_b2.slot0.rbf` -> `persona_spectrum.rbf`; requires an uploaded 16 KiB ROM via `fes.fabric.firmware-upload` `1.0` and provides a 128 KiB M20K dual-bank store for `fes.media.spectrum-tape` and `fes.media.spectrum-snapshot`)
 
 ## Resource & Timing Summary (5-Persona Sealed Build `45f7c1b24f6a549a30c3e8213bf1e9a2`)
 Sealed with Quartus Prime Pro `26.3.0 Build 114` (`100.00%` static `root_partition` reuse,
@@ -29,6 +30,24 @@ POF0 region `0x01000000`, `0/19` negative STA rows across all revisions):
 | `persona_486sx_b2` | `0xc0030003` | `fes.pc386` (`fes.computer` `0x3109`, 256 MiB HPS window) | `33,373.9` | `167.0` | `22` | `+0.002 ns` |
 | `persona_pong_b2` | `0xc0030004` | `fes.pong` (`fes.simple-game` `0x000f`) | `797.5` | `0.0` | `0` | `+0.003 ns` |
 | `persona_riscv_b2` | `0xc0030005` | `fes.riscv` (`fes.application` `0x0003`) | `1,623.2` | `42.0` | `0` | `+0.001 ns` |
+
+### 6-Persona Sealed Build (`06f7e30f0ebc3662629090c49203abbc`)
+Adding `spectrum` (`0xc0030006`, `fes.spectrum`), sealed with Quartus Prime Pro `26.3.0 Build 114`
+(`package_timing_admission: true`, `control_build_id=34203da18ff6895e5dca89c425275d4f`,
+`root_qdb_sha256=11b512e3fd10b7ff8d87d2ad250576bc35ff92c1506497e37ba0441225597cbc`,
+`pof0=0x01000000` / `e0466bb2af0f167f6a8106400e9fc816a2d4d0e0583d404d5bab266cfd8ea84e`,
+`100.00%` static `root_partition` reuse, `0/19` negative STA rows across all 7 revisions;
+`shell.core.rbf` `1,351,680` bytes, `persona_spectrum.rbf` `1,081,344` bytes):
+
+| Revision | Persona ID | Core / Role | `sta_rows` | Negative STA Rows | Critical Warnings | Worst STA Slack |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `pr_base_b2` | — | static base | `19` | `0` | `0` | `+0.004 ns` |
+| `persona_idle_b2` | `0xc0030001` | `fes.menu` | `19` | `0` | `0` | `+0.004 ns` |
+| `persona_zx81_b2` | `0xc0030002` | `fes.zx81` | `19` | `0` | `1` | `+0.004 ns` |
+| `persona_486sx_b2` | `0xc0030003` | `fes.pc386` (256 MiB HPS window) | `19` | `0` | `12` | `+0.000 ns` |
+| `persona_pong_b2` | `0xc0030004` | `fes.pong` | `19` | `0` | `1` | `+0.001 ns` |
+| `persona_riscv_b2` | `0xc0030005` | `fes.riscv` | `19` | `0` | `1` | `+0.004 ns` |
+| `persona_spectrum_b2` | `0xc0030006` | `fes.spectrum` (16 KiB uploaded ROM, 128 KiB M20K store) | `19` | `0` | `1` | `+0.001 ns` |
 
 ## Live DE25-Nano Hardware Acceptance (`de25-cbl` / `TRWU8CBL`)
 Verified live on `de25-cbl` at code commit `1d9134ab1` using `de25-hdmi-pr-shell` against

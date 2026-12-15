@@ -262,6 +262,7 @@ func (s *ProgramService) presentMenu(ctx context.Context, frame *stdimage.RGBA, 
 	}
 	if !p.operation.TryLock() {
 		p.presentMu.Unlock()
+		runtime.Gosched()
 		return nil
 	}
 	done := make(chan struct{})
@@ -286,6 +287,12 @@ func (s *ProgramService) presentMenu(ctx context.Context, frame *stdimage.RGBA, 
 		return ErrProgramSession
 	}
 	if view.State != ProgramReady {
+		return nil
+	}
+	if p.prShellActive {
+		if err := p.presentPRShellMenuFrame(ctx, frame); err != nil {
+			return p.fail(err)
+		}
 		return nil
 	}
 	if frame == nil || frame.Bounds() != stdimage.Rect(0, 0, 1280, 720) || frame.Stride != 5120 ||
@@ -380,7 +387,7 @@ func (s *ProgramService) RunWithStorage(ctx context.Context, action func(context
 		return err
 	}
 	defer p.operation.Unlock()
-	if view.State != ProgramReady || view.Generation >= math.MaxUint64-1 {
+	if view.State != ProgramReady || p.prShellActive || view.Generation >= math.MaxUint64-1 {
 		return ErrProgramSession
 	}
 	if err := p.pauseNetwork(ctx); err != nil {

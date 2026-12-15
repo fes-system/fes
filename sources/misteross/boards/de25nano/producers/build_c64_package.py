@@ -27,6 +27,8 @@ MACHINE = Machine(
         'nativepal': 'Opt-in native PAL Commodore 64 with the DE25 upload and scanout shell'},
     model_profiles={'nativepal': NATIVE_C64_PROFILE},
     interfaces=(('fes.media.c64-disk', 1, 0),),
+    model_interfaces={'pal': (('fes.memory.hps-ddr', 1, 0),
+                              ('fes.capture.de25-native', 1, 0, False))},
     guest_memory='fabric-bram')
 
 

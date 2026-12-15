@@ -13,22 +13,23 @@ set_parameter_property BUILD_ID AFFECTS_GENERATION false
 add_fileset QUARTUS_SYNTH QUARTUS_SYNTH
 set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_c64_standard
 add_fileset_file fes_de25_c64_standard.v VERILOG PATH fes_de25_c64_standard.v TOP_LEVEL_FILE
-foreach file {fes_de25_computer_transport.v fes_gp_crossing.v
-    fes_de25_scanout.v fes_display_cdc.v fes_menu_video.v fes_menu_reader_de25.v} {
+foreach file {fes_de25_computer_transport.v fes_de25_sdram.v fes_gp_crossing.v fes_media_sdram.v
+    fes_de25_hps_window_capture.v fes_de25_hps_window_control.v fes_hps_ddr_guard.v
+    fes_de25_raw_capture.v fes_de25_min_scanout.v fes_display_cdc.v} {
     add_fileset_file $file VERILOG PATH $file
 }
 # The portable machine, mailbox and display sources use SystemVerilog sized
 # casts and typed parameters under a .v name too.
 foreach file {fes_c64_core.v fes_firmware_upload.v fes_c64_firmware_rom.v
-    fes_computer_mailbox.v fes_de25_session_display.v fes_display_plane.v fes_menu_control.v
-    c64_machine_de25.sv c64_ram_de25.v c64_color_ram_de25.v fes_de25_sdram.v fes_media_sdram.v c64_frame_store_de25.sv
-    c64_vic.v c64_vic_graphics_pixels.sv c64_vic_sprite_pixels.sv c64_vic_collisions.sv
+    fes_computer_mailbox.v fes_de25_min_session_display.v fes_menu_control.v
+    c64_machine_de25.sv c64_ram_de25.v c64_color_ram_de25.v
+    c64_vic_de25.v c64_vic_graphics_pixels.sv c64_vic_sprite_pixels.sv c64_vic_collisions.sv
     c64_vic_fetch.sv c64_vic_sprite_fetch.sv c64_sid.v c64_sid_envelope.sv c64_sid_oscillator.sv
     c64_sid_wave_tables.sv c64_sid_svf.sv c64_cia.v c64_drive1541.sv c64_via.v c64_gcr_read.v
     c64_d64_medium_de25.sv c64_keyboard.v cpu6502.v cpu6502_alu.v} {
     add_fileset_file $file SYSTEM_VERILOG PATH $file
 }
-foreach file {fes_de25_computer.vh fes_de25_scanout.vh} {
+foreach file {fes_de25_computer.vh fes_de25_scanout.vh fes_de25_hps_window.vh} {
     add_fileset_file generated/$file VERILOG_INCLUDE PATH generated/$file
 }
 # Portable shared RTL includes these by basename, as the DE10 build's include
@@ -39,7 +40,8 @@ foreach file {fes_computer.vh fes_application.vh fes_display_plane.vh fes_firmwa
 foreach file {c64_bus.vh c64_timing.vh c64_sid_combined_waves.vh c64_sid_8580_waves.vh c64_sid_svf_tables.vh} {
     add_fileset_file $file VERILOG_INCLUDE PATH $file
 }
-foreach {clock port reset reset_port} {clk_sys clk_sys system_reset reset_n clk pixel_clk reset pixel_reset_n} {
+foreach {clock port reset reset_port} {clk_sys clk_sys system_reset reset_n pixel_clk pixel_clk pixel_reset pixel_reset_n
+        machine_clk machine_clk machine_reset machine_reset_n} {
     add_interface $clock clock sink
     add_interface_port $clock $port clk Input 1
     add_interface $reset reset sink
@@ -47,13 +49,14 @@ foreach {clock port reset reset_port} {clk_sys clk_sys system_reset reset_n clk 
     set_interface_property $reset synchronousEdges DEASSERT
     add_interface_port $reset $reset_port reset_n Input 1
 }
-# The machine clock has no bus interface: its reset release and every
-# crossing to the two bus clocks are inside the component.
-add_interface machine_clk clock sink
-add_interface_port machine_clk machine_clk clk Input 1
+add_interface reset reset sink
+set_interface_property reset associatedClock clk_sys
+set_interface_property reset synchronousEdges DEASSERT
+add_interface_port reset scanout_reset_n reset_n Input 1
 foreach {name prefix clock reset bits span} {
     computer computer_ clk_sys system_reset 5 32
-    avs scanout_ clk reset 7 128
+    window window_ clk_sys system_reset 6 64
+    avs scanout_ clk_sys reset 7 128
 } {
     add_interface $name avalon end
     set_interface_property $name associatedClock $clock
@@ -73,7 +76,7 @@ foreach {name prefix clock reset bits span} {
     }
 }
 add_interface avm avalon start
-set_interface_property avm associatedClock clk
+set_interface_property avm associatedClock clk_sys
 set_interface_property avm associatedReset reset
 foreach {key value} {addressUnits SYMBOLS bitsPerSymbol 8 burstcountUnits WORDS maximumPendingReadTransactions 16
     waitrequestAllowance 0 linewrapBursts false burstOnBurstBoundariesOnly false doStreamReads false doStreamWrites false} {
@@ -82,6 +85,22 @@ foreach {key value} {addressUnits SYMBOLS bitsPerSymbol 8 burstcountUnits WORDS 
 foreach {signal direction width} {address Output 32 burstcount Output 7 read Output 1 byteenable Output 16
     waitrequest Input 1 readdata Input 128 readdatavalid Input 1 response Input 2} {
     add_interface_port avm avm_$signal $signal $direction $width
+}
+# Write-only 128-bit HPS DDR capture window master in machine_clk.
+foreach {name width} {win 128} {
+    add_interface $name avalon start
+    set_interface_property $name associatedClock machine_clk
+    set_interface_property $name associatedReset machine_reset
+    foreach {key value} {addressUnits SYMBOLS bitsPerSymbol 8 burstcountUnits WORDS
+        maximumPendingReadTransactions 32 maximumPendingWriteTransactions 16 waitrequestAllowance 0 linewrapBursts false
+        burstOnBurstBoundariesOnly false doStreamReads false doStreamWrites false} {
+        set_interface_property $name $key $value
+    }
+    foreach {signal direction bits} [list address Output 32 burstcount Output 8 read Output 1 write Output 1 \
+            writedata Output $width byteenable Output [expr {$width / 8}] waitrequest Input 1 \
+            readdata Input $width readdatavalid Input 1 writeresponsevalid Input 1 response Input 2] {
+        add_interface_port $name ${name}_$signal $signal $direction $bits
+    }
 }
 add_interface video conduit end
 foreach {port role width} {video_rgb rgb 24 video_de de 1 video_hs hs 1 video_vs vs 1} {

@@ -1,5 +1,9 @@
 // Holly system-bus configuration and shared normal, external and error IRQs.
 module fes_dreamcast_root_bus (
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    output logic trace_gapk_vblank,trace_gapk_other,
+    output logic [1:0] trace_gapk_w1c,
+`endif
     input  logic        clk, reset,
     input  logic        reg_valid,
     input  logic [28:2] reg_address,
@@ -47,6 +51,12 @@ module fes_dreamcast_root_bus (
                                 |(external_level & external_mask[i]) ||
                                 |(error_status & error_mask[i]);
     end
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+gapc_root_roles gapc_roles (
+    .clk,.reset,.normal_status,.normal_mask,.external_level,.external_mask,.error_status,
+    .error_mask,.irq_pending,.clear_normal,.vblank_wdata(reg_wdata[4:3]),.source_vblank(trace_gapk_vblank),.source_other(trace_gapk_other),.w1c(trace_gapk_w1c)
+);
+`endif
     assign pvr_dma_trigger = |(normal_status & pvr_normal_mask) || |(external_level & pvr_external_mask);
     assign g2_dma_trigger = |(normal_status & g2_normal_mask) || |(external_level & g2_external_mask);
     // Holly levels 6, 4 and 2 drive active-low IRL codes 9, 11 and 13.

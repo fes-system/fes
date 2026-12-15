@@ -41,6 +41,7 @@ var expectedComputerStorageReturn string
 var expectedProgramPlatform, expectedSelectedPrograms string
 var expectedCompiledMenuProgram, expectedCompiledSpectrum48, expectedSharedCoreShell string
 var expectedDE25StandardCores, expectedHPSWindowBase, expectedHPSWindowSpan string
+var expectedHdmiPrShell string
 var hpsWindowBase, hpsWindowSpan uint64
 var expectedTenfootSerial string
 var expectedVerifyMenuArena string
@@ -101,6 +102,10 @@ func main() {
 	if expectedDE25StandardCores != "" && (expectedDE25StandardCores != "1" || expectedCompiledSpectrum48 != "" ||
 		expectedCompiledMenuProgram == "" || expectedSelectedPrograms != "1" || expectedTenfootSerial != "1") {
 		panic("DE25 standard cores require the paired native platform")
+	}
+	if expectedHdmiPrShell != "" && (expectedHdmiPrShell != "1" || expectedDE25StandardCores != "1" ||
+		expectedSharedCoreShell != "1" || expectedSelectedPrograms != "1" || expectedTenfootSerial != "1" || expectedSDShared != "1") {
+		panic("persistent HDMI+PR shell requires the DE25 parity Tenfoot platform with shared SD")
 	}
 	if expectedHPSWindowBase != "" || expectedHPSWindowSpan != "" {
 		if expectedHPSWindowBase == "" || expectedHPSWindowSpan == "" {

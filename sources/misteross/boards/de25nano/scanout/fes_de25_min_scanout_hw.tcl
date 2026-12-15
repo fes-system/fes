@@ -20,6 +20,10 @@ add_parameter FIFO_ADDR_BITS INTEGER 9
 set_parameter_property FIFO_ADDR_BITS HDL_PARAMETER true
 set_parameter_property FIFO_ADDR_BITS VISIBLE false
 
+add_parameter CROP_RESET_SYNC BOOLEAN true
+set_parameter_property CROP_RESET_SYNC HDL_PARAMETER true
+set_parameter_property CROP_RESET_SYNC VISIBLE false
+
 add_fileset QUARTUS_SYNTH QUARTUS_SYNTH
 set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_min_scanout
 add_fileset_file fes_de25_min_scanout.v VERILOG PATH fes_de25_min_scanout.v TOP_LEVEL_FILE

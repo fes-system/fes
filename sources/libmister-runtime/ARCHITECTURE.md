@@ -351,7 +351,12 @@ descriptors and orchestrates:
 `GetHdmiPrShellStatus`, `StartHdmiPrShell`, `SwitchHdmiPrShellPersona`,
 `StopHdmiPrShellToIdle`, and `ShutdownHdmiPrShell` through `Runtime::HdmiPrShell`
 and the protocol-2 daemon operations (`hdmi_pr_shell_status`, `hdmi_pr_shell_start`,
-`hdmi_pr_shell_switch`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
+`hdmi_pr_shell_switch` with optional `firmware_path` for `fes.fabric.firmware-upload` personas such as `spectrum`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
+
+The persistent shell consumes the same controller snapshot as a loaded core.
+GP personas receive the button bits. The Dreamcast driver also consumes the
+stick coordinates. Detach sends neutral input before retiring the writer.
+A callback retained from a detached persona cannot write to its driver.
 Before `StartHdmiPrShell` programs the persistent shell,
 `NativeHardware::QuiesceIdleForPersistentShell` retires active DE25 MENU
 scanout/configuration while preserving the configured MENU identity so
@@ -611,6 +616,20 @@ production hardware or establish programming, reset fencing or package support.
 Its MMIO mapping cannot interrupt a stalled bus access, so it is confined to
 an exclusively owned, externally verified configured diagnostic epoch.
 
+## Dreamcast GD-ROM command aborts
+
+The guest can stop G1 DMA before a sector finishes and write ATA NOP
+(`0x00`) to the command register at `0x005f709c`. The drive leaves its data
+phase immediately. The mailbox completion then discards a staged word
+that G1 has not accepted. The consumed count still includes every word
+that crossed the interface before the command.
+
+After the normal command delay, the drive sets ABRT and CHECK and requests
+an interrupt. A primary status read acknowledges it. Alternate status
+leaves it pending. The disc stays mounted and a new packet starts a fresh
+transfer. Software reset and device reset take precedence over NOP.
+Opcode zero inside a packet still means TEST UNIT READY.
+
 ## Package lifecycle
 
 ## DE25 PR-control diagnostic
@@ -778,14 +797,18 @@ endpoint's reported FirmwareInfo size to equal it. A package may declare any
 supported `fes.computer` minor from the lowest one its interfaces need (1.1
 for capability bits 16..31, such as the PC/XT and pc386 ones), so a compatible
 minor rebuild needs no runtime change. The static profile needs the optional
-`fes.expansion.zx81-bus` 2.0 and the ZX81 cassette, and native recording
-(`fes.capture.pc386-native`, optional) needs `fes.pc386.machine`.
+`fes.expansion.zx81-bus` 2.0 and the ZX81 cassette, native PC recording
+(`fes.capture.pc386-native`, optional) needs `fes.pc386.machine`, and DE25
+native capture (`fes.capture.de25-native` 1.0, optional; permitted on
+`fes.computer` 1.0 and 1.1) needs `fes.fabric.de25-hps-window` 1.0.
 `NativeHardware::capabilities()` lists the shell and every machine interface
 (the window ones only where a window backend exists). Lost-process recovery
 picks a retained machine's guard from what it declares: the ZX81 SAVE check
 for cassette SAVE, the same unit-0 snapshot check for a writable floppy (a
-dirty disk blocks retirement, as a dirty SAVE does), refusal for a window
-machine, or identity alone for a read-only machine.
+dirty disk blocks retirement, as a dirty SAVE does), refusal for retained
+disk-backed window machines (`fes.pc386.ata-disk` 1.0 or `fes.pc386.machine`),
+or identity alone for read-only and capture-only window machines such as DE25
+`fes.spectrum`.
 
 `fes.simple-computer` also accepts mid-session `replace_live_media` /
 `clear_media` on an active generation without holding execution reset. Tape
@@ -818,7 +841,12 @@ failure, or an invalid acknowledgement after these eject shapes, also stays
 See FES
 [`docs/zx81-tape-media.md`](../../docs/zx81-tape-media.md).
 `NativeInputSession` requires a generation-bound driver callback and never
-falls back to SPI. Splash has no core probe or HPS framebuffer; splash and
+falls back to SPI. It batches buttons and stick state at each input sync.
+The Dreamcast recipe forwards signed stick bytes alongside digital buttons
+in one HPS write. Other recipes retain the stick-to-D-pad mapping. While
+menu focus suppresses guest input, a held stick axis must cross neutral
+before it can deliver a new nonzero value to the guest.
+Splash has no core probe or HPS framebuffer; splash and
 fixed-video bring-up use ADV7513 only (power-up `0xD6`/`0x41` before fixed/packet writes, with required `0xF9 = 0x00`).
 
 Explicit `load_development_rbf` accepts the contained diagnostic profile while
@@ -1571,6 +1599,29 @@ The resource remains32 bytes and the maintenance read allowlist expands to
 seven registers. Exact version matching rejects older images before control.
 This does not establish native factory or physical display acceptance.
 
+## DE25 Dreamcast disc transport
+
+The WIP driver and the standalone HPS client poll the same read-only GD-ROM
+task file. A data transfer advances the reported head only after its last
+word has been accepted. GET SCD format 1 returns that head as track-relative
+and absolute frame addresses, with INDEX 01 for GDI tracks. CD PLAY accepts
+an exclusive-end FAD range of audio tracks and a repeat count. CD SEEK mode
+4 pauses it and CD PLAY mode 7 resumes it. Headless profiles advance at
+75 sectors per second on the drive clock, retaining fractional sectors.
+
+On native PCM profiles, the HPS reads the selected GDI audio track at
+its declared file offset. Each 2,352-byte sector supplies 588 signed
+little-endian stereo pairs. The service fills a 512-pair FIFO in bursts
+of at most eight writes per mailbox poll. Only pairs taken by AICA advance
+the reported position. Pause holds the prefetched tail. A new play, data
+read or reset discards it. Missing a refill produces silence and leaves
+the cursor on the next pair. A file read failure stops the service with
+a transport error. See the [mailbox layout](../misteross/boards/de25nano/dreamcast/README.md#cd-audio).
+
+Malformed ranges and unsupported modes of these commands return guest
+sense data. An unmodeled opcode or an unsupported bus access still fails
+the service and reports the operation to the runtime.
+
 ## DE25 allocated MENU lifecycle
 
 The DE25 capability list orders the application ABI before the computer ABI.
@@ -1858,9 +1909,16 @@ the released window and the next launch allocates a different grant.
 
 ## DE25 CPU HDMI capture-to-scanout
 
-For an active DE25 `fes.pc386` (`486sx`/`486dx`) or `fes.pcp5` session declaring
-`fes.capture.pc386-native` 1.0 and `fes.video.session-display` 1.0,
-`Runtime::CpuHdmi` manages an
+For an active DE25 session declaring `fes.video.session-display` 1.0 plus
+either `fes.capture.pc386-native` 1.0 (`fes.pc386` `486sx`/`486dx`, `fes.pcp5`)
+or `fes.capture.de25-native` 1.0 (standalone Linux `fes.spectrum` models
+`48`, `128`, `plus3`, and `pentagon` at `320x240`, and standalone Linux `fes.c64`
+`pal` at `384x272`, on `fes.computer` 1.0 +
+`fes.fabric.de25-hps-window` 1.0 + `fes.memory.hps-ddr` 1.0, where
+`fes_de25_raw_capture` + `fes_de25_hps_window_capture` write compact
+`FVI1` (`INDEX8`) frames to the shared HPS DDR ring and
+`fes_de25_min_scanout` scans out the 3-slot buffer), `Runtime::CpuHdmi`
+manages an
 in-process `CpuHdmiWorker` (`src/linux/cpu_hdmi.cpp`) that auto-starts at
 core load (`beam`, `bilinear`, `none`, `stripes=8`; non-fatal fallback if
 start fails) and is controlled over protocol 2

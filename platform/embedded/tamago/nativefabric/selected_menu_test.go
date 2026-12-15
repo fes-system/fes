@@ -320,7 +320,7 @@ func (c *selectedRoleCPU) Invoke(a [7]uint64) ([4]uint64, error) {
 		source := HPSBootObservation{Digest: c.digest, Bridges: c.state}
 		var out []byte
 		var err error
-		if c.role.isUploadShell() {
+		if c.role.isUploadShell() || (c.role == programRolePRShell && c.sharedShell) {
 			path := filepath.Join(c.t.TempDir(), "spectrum-load.bin")
 			if err := os.WriteFile(path, raw, 0600); err != nil {
 				c.t.Fatal(err)

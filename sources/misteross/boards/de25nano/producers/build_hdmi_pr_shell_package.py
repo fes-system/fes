@@ -71,7 +71,7 @@ CSR_OFFSETS = {
     'fes_pr_bridge_win_ctrl': '0x10400',
 }
 
-PERSONA_ORDER = ('idle', 'zx81', '486sx', 'pong', 'riscv')
+PERSONA_ORDER = ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum')
 PERSONAS = {
     'idle': {
         'hardware_id': 0xc0030001,
@@ -102,6 +102,12 @@ PERSONAS = {
         'core_id': 'fes.riscv',
         'revision': 'persona_riscv_b2',
         'entity': 'hdmi_pr_realcore_slot_riscv',
+    },
+    'spectrum': {
+        'hardware_id': 0xc0030006,
+        'core_id': 'fes.spectrum',
+        'revision': 'persona_spectrum_b2',
+        'entity': 'hdmi_pr_realcore_slot_spectrum',
     },
 }
 
@@ -244,6 +250,17 @@ def source_roots_for(root: Path, personas: tuple[str, ...]) -> list[str]:
             'cores/fes-common/rtl/fes_application_gp.v',
             'cores/fes-common/generated/fes_application.vh',
             'boards/de25nano/shared-rtl/fes_gp_crossing.v',
+        ))
+    if 'spectrum' in personas:
+        roots.update((
+            'boards/de25nano/spectrum/derive.py',
+            'boards/de25nano/shared-rtl/fes_computer_mailbox.v',
+            'boards/de25nano/shared-rtl/fes_firmware_upload.v',
+            'boards/de25nano/shared-rtl/fes_spectrum_firmware_rom.v',
+            'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh',
+            'cores/fes-common/rtl/z80',
+            'cores/fes-spectrum/rtl',
+            'cores/fes-zx81/expansions/zonx_ay.v',
         ))
     for module in ('quartus_tools', 'fes_build_common', 'functional_execution',
                    'source_closure', 'compiler_read_audit', 'build_pc386_firmware'):
@@ -894,6 +911,8 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
                     extra_qsf['pong'] = explore.stage_pong_sources(project, output)
                 if 'riscv' in personas:
                     extra_qsf['riscv'] = explore.stage_riscv_sources(project, output)
+                if 'spectrum' in personas:
+                    extra_qsf['spectrum'] = explore.stage_spectrum_sources(project, output)
 
                 common_qsf, partition_qsf, sdc_lines = explore.split_qsf((project / 'golden_top.qsf').read_text())
                 reserved = explore.region_qsf(placement, routing)

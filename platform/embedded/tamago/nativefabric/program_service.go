@@ -7,9 +7,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	stdimage "image"
 	"io"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/atapaged"
@@ -20,6 +22,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/tamago/network"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/prshell"
 	"github.com/fes-system/fes/platform/embedded/tamago/smp"
 	"github.com/fes-system/fes/sources/software/corepackage"
 )
@@ -120,6 +123,18 @@ type programService struct {
 	wallClockNow   func() time.Time
 	window         *hpswindow.Window
 	ataServer      *atapaged.Server
+
+	prShellStore          *prshell.Store
+	prShellSession        *prshell.Session
+	prShellPresentFrame   func(context.Context, *stdimage.RGBA) error
+	prShellActive         bool
+	prShellBusy           atomic.Bool
+	prShellPackageID      string
+	prShellLoadingPkgID   string
+	prShellLoadingBuildID string
+	prShellBridges        *FirmwareBridges
+	prShellOpened         BridgeSnapshot
+	prShellOpenedKnown    bool
 	ataBaseCloser  io.Closer
 	dataLayout      computer.DataLayout
 	dataSaveKey     string
@@ -352,7 +367,7 @@ func (s *ProgramService) launchWithRetainer(
 		return ProgramSession{}, err
 	}
 	defer p.operation.Unlock()
-	if view.State != ProgramReady || view.Generation != generation || generation > math.MaxUint64-2 {
+	if view.State != ProgramReady || p.prShellActive || view.Generation != generation || generation > math.MaxUint64-2 {
 		return ProgramSession{}, ErrProgramSession
 	}
 	if err := p.pauseNetwork(ctx); err != nil {

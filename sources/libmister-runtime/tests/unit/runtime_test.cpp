@@ -2776,6 +2776,7 @@ void TestKeyboardSnapshotsAreClearedOnGenerationRetirement()
 	unsigned service_entries = 0;
 	bool release_first_service = false;
 	bool release_second_service = false;
+	bool stopper_attempted = false;
 	f.hardware.on_keyboard_service = [&] {
 		std::unique_lock<std::mutex> lock(service_mutex);
 		const unsigned entry = ++service_entries;
@@ -2784,6 +2785,9 @@ void TestKeyboardSnapshotsAreClearedOnGenerationRetirement()
 			service_condition.wait(lock, [&] { return release_first_service; });
 		else if (entry == 2)
 			service_condition.wait(lock, [&] { return release_second_service; });
+		// Keep KeyboardPending() true across retries under scheduler contention
+		// so Stop() retires the generation before the worker can drain stale.
+		if (entry >= 2) f.hardware.keyboard_steps_pending = 2;
 	};
 
 	std::mutex snapshots_mutex;
@@ -2828,20 +2832,30 @@ void TestKeyboardSnapshotsAreClearedOnGenerationRetirement()
 	std::thread stopper([&] {
 		for (unsigned attempt = 0; attempt < 2000; ++attempt) {
 			const mister::Error error = f.runtime.Stop();
+			{
+				std::lock_guard<std::mutex> lock(service_mutex);
+				if (!stopper_attempted) {
+					stopper_attempted = true;
+					service_condition.notify_all();
+				}
+			}
 			if (error.ok()) {
 				stop_done = true;
 				return;
 			}
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			std::this_thread::sleep_for(std::chrono::microseconds(100));
 		}
 	});
 	{
-		std::lock_guard<std::mutex> lock(service_mutex);
+		std::unique_lock<std::mutex> lock(service_mutex);
+		assert(service_condition.wait_for(lock, std::chrono::seconds(2),
+			[&] { return stopper_attempted; }));
 		release_second_service = true;
 	}
 	service_condition.notify_all();
 	stopper.join();
 	assert(stop_done.load());
+	f.hardware.keyboard_steps_pending = 0;
 
 	assert(f.runtime.LoadCore("/packages/apple2", id).ok());
 	active = f.runtime.status();
@@ -3127,6 +3141,30 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(st.state == "running");
 	assert(runtime.status().state == mister::State::running_development);
 	assert(runtime.Stop().ok());
+
+	// DE25 Spectrum on fes.computer 1.0 + fes.fabric.de25-hps-window + fes.capture.de25-native
+	// negotiates active fes.capture.de25-native 1.0 and auto-starts CPU HDMI cleanly.
+	rig.closed = false;
+	hardware.core_info.descriptor.core.id = "fes.spectrum";
+	hardware.core_info.descriptor.abi = {"fes.computer", 1, 0};
+	hardware.core_info.descriptor.interfaces = {
+		{"fes.video.session-display", 1, 0, true},
+		{"fes.memory.hps-ddr", 1, 0, true},
+		{"fes.fabric.de25-hps-window", 1, 0, true},
+		{"fes.capture.de25-native", 1, 0, false},
+	};
+	hardware.supported.abis = {{"fes.computer", 1, 1, {
+		{"fes.video.session-display", 1, 0},
+	}}};
+	assert(runtime.LoadCore("/fixture", pkg).ok());
+	const auto& active = runtime.status().capabilities.active_interfaces;
+	assert(std::any_of(active.begin(), active.end(), [](const mister::SupportedInterface& item) {
+		return item.id == "fes.capture.de25-native" && item.major == 1 && item.minor == 0;
+	}));
+	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
+	assert(st.state == "running");
+	assert(hardware.cpu_hdmi_presenter_suppressed);
+	assert(runtime.Stop().ok());
 }
 #endif
 
@@ -3330,6 +3368,15 @@ int main(int argc, char** argv)
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());
 		req = {};
 		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "spectrum";
+		req.firmware_path = "/tmp/spectrum-48k.rom";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(shell.active_persona == "spectrum" && shell.core_running && !shell.window_open);
+		assert(f.hardware.hdmi_pr_shell_last_firmware_path == "/tmp/spectrum-48k.rom");
+		assert(f.runtime.status().core == "fes.spectrum");
+
+		req = {};
+		req.action = mister::HdmiPrShellAction::switch_persona;
 		req.persona = "zx81";
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());
 
@@ -3386,6 +3433,15 @@ int main(int argc, char** argv)
 		assert(f.runtime.status().error.code == ErrorCode::io_failed);
 		assert(f.runtime.status().error.message == "early input worker exit");
 		assert(f.hardware.hdmi_pr_shell_stop_to_idle_calls == stop_idle_before_early_fault + 1);
+
+		req = {};
+		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "spectrum";
+		req.firmware_path = "/tmp/spectrum-48k.rom";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(shell.active_persona == "spectrum" && shell.core_running && !shell.window_open);
+		assert(f.hardware.hdmi_pr_shell_last_firmware_path == "/tmp/spectrum-48k.rom");
+		assert(f.runtime.status().core == "fes.spectrum");
 
 		req = {};
 		req.action = mister::HdmiPrShellAction::switch_persona;

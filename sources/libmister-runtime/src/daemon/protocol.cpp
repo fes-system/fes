@@ -635,9 +635,10 @@ Error ParseHdmiPrShell(const json::Value& root, HdmiPrShellAction action, Reques
 		if (req.bundle_path.empty() && req.package_id.empty())
 			return Invalid("hdmi_pr_shell_start requires bundle_path or package_id");
 	} else if (action == HdmiPrShellAction::switch_persona) {
-		const char* const fields[] = {"protocol", "operation", "persona", "requires_hps_window"};
+		const char* const fields[] = {"protocol", "operation", "persona", "firmware_path", "requires_hps_window"};
 		const std::string* persona = nullptr;
-		if (!HasOnly(root, fields, 4, &error) || !StringMember(root, "persona", &persona, &error))
+		const std::string* firmware = nullptr;
+		if (!HasOnly(root, fields, 5, &error) || !StringMember(root, "persona", &persona, &error))
 			return error;
 		if (persona->empty() || persona->size() > 128)
 			return Invalid("hdmi_pr_shell_switch requires a non-empty persona");
@@ -645,6 +646,11 @@ Error ParseHdmiPrShell(const json::Value& root, HdmiPrShellAction action, Reques
 			const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
 				(ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-';
 			if (!ok) return Invalid("hdmi_pr_shell_switch persona contains invalid characters");
+		}
+		if (Find(root, "firmware_path")) {
+			if (!StringMember(root, "firmware_path", &firmware, &error)) return error;
+			if (!Path(*firmware)) return Invalid("hdmi_pr_shell_switch requires a valid firmware_path");
+			req.firmware_path = *firmware;
 		}
 		if (const auto* window = Find(root, "requires_hps_window")) {
 			if (window->type != json::Type::boolean)

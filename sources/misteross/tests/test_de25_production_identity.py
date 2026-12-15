@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class ProductionIdentityTests(unittest.TestCase):
     def repository(self, producer, directory):
         root = directory / 'sources/misteross'
-        captured = (menu.scanout(ROOT).capture() if producer is menu else
+        captured = (menu.scanout(ROOT).capture(minimal_scanout=True) if producer is menu else
                     zx81.computer(ROOT).capture_standard_board())
         files = {Path(name).relative_to('sources/misteross').as_posix(): data
                  for name, data in captured.items()}
@@ -106,7 +106,8 @@ class ProductionIdentityTests(unittest.TestCase):
                 directory = Path(temp)
                 root, captured = self.repository(producer, directory)
                 original = self.record(producer, root, captured)
-                name = 'boards/de25nano/scanout/fes_de25_scanout.v'
+                name = ('boards/de25nano/scanout/fes_de25_min_scanout.v' if producer is menu else
+                        'boards/de25nano/scanout/fes_de25_scanout.v')
                 path = root / name
                 path.write_bytes(path.read_bytes() + b'\n// Changed production input.\n')
                 self.commit(directory)

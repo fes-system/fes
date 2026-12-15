@@ -36,6 +36,7 @@ if __package__ in (None, ''):
 
 from scripts import mister_port, port_licenses
 from scripts.fes_build_common import BuildError, _require_clean_source as require_clean_source
+from boards.de25nano.producers.build_menu_package import execution_environment, execution_inputs  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[3]
 RECIPE = 'boards/de25nano/producers/build_mister_port_package.py'
@@ -160,10 +161,11 @@ def _authenticate_tools(root, *, cache_root=None, gpu_router=None):
 
 
 def create_build_record(root, repository, revision, identities, execution, captured=None, *,
-                        port_core_id, port_repo, port_commit, identity_version=2):
+                        port_core_id, port_repo, port_commit, identity_version=2, cache_root=None):
     """The shell's build record for this port, with the port's provenance in it."""
     with tempfile.TemporaryDirectory(prefix='fes-mister-port-') as workdir:
-        source = prepare(port_core_id, port_repo, port_commit, workdir, cache_root=_CACHE_ROOT)
+        source = prepare(port_core_id, port_repo, port_commit, workdir,
+                         cache_root=_CACHE_ROOT if cache_root is None else cache_root)
         record = shell().create_build_record(root, repository, revision, identities, execution, captured,
                                              port=source, identity_version=identity_version)
     parameters = json.loads(record).get('parameters', {})

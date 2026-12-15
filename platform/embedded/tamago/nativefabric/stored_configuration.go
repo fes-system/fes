@@ -141,11 +141,20 @@ func (plan *StoredConfigurationPlan) newTransfer(handoff *packagestore.Handoff, 
 		returned := v.computerClosed && source.Bridges.Generation > 2 && v.computerGeneration == source.Bridges.Generation-2
 		fromReturn := handoff.ReturnedFrom()
 		if receipt.Shared {
-			returned = returned && v.computerReturn == source.Bridges
+			if v.prShellClosed && source.Bridges.Generation > 3 && v.prShellGeneration == source.Bridges.Generation-3 &&
+				v.prShellReturn == source.Bridges {
+				returned = true
+			} else {
+				returned = returned && v.computerReturn == source.Bridges
+			}
 			generation = receipt.Generation > 0
-		} else if receipt.Generation == source.Bridges.Generation && v.computerClosed && v.computerSDResumed &&
-			v.computerReturn.Generation > 0 && v.computerReturn.Generation < source.Bridges.Generation &&
-			fromReturn == (sdcontrol.Receipt{Owner: v.computerReturn.Owner, Generation: v.computerReturn.Generation}) {
+		} else if receipt.Generation == source.Bridges.Generation &&
+			((v.computerClosed && v.computerSDResumed &&
+				v.computerReturn.Generation > 0 && v.computerReturn.Generation < source.Bridges.Generation &&
+				fromReturn == (sdcontrol.Receipt{Owner: v.computerReturn.Owner, Generation: v.computerReturn.Generation})) ||
+				(v.prShellClosed && v.prShellSDResumed &&
+					v.prShellReturn.Generation > 0 && v.prShellReturn.Generation < source.Bridges.Generation &&
+					fromReturn == (sdcontrol.Receipt{Owner: v.prShellReturn.Owner, Generation: v.prShellReturn.Generation}))) {
 			returned = true
 			generation = true
 		} else {

@@ -216,12 +216,30 @@ def retarget_machine(source, *, native=False):
     if first_use < 0 or first_use >= source.find(READ_BUS_BEFORE) or source.find(READ_BUS_ANCHOR) > first_use:
         raise ValueError("C64 machine read bus adaptation contract changed")
     fetch = ()
+    ports_after = PORTS_AFTER
     if native:
         declaration = b"    output wire [15:0] debug_pc,\n"
         connection = b".RDY(cpu_run_ce), .SO(1'b1)"
         fetch = ((declaration, declaration + b"    output wire decoded,\n    output wire [15:0] decoded_address,\n", 1),
                  (connection, connection + b",\n        .decoded(decoded), .decoded_address(decoded_address)", 1))
-    return _derive(source, ((ROM_BEFORE, ROM_AFTER, 1), (PORTS_BEFORE, PORTS_AFTER, 1), *fetch,
+    else:
+        ports_after = (b"    output wire [15:0] debug_pc,\n"
+                       b"    // Launch-time firmware (fes.fabric.firmware-upload), written while held.\n"
+                       b"    input  wire [15:0] firmware_write_addr,\n"
+                       b"    input  wire [15:0] firmware_write_data,\n"
+                       b"    input  wire [1:0]  firmware_write_enable,\n"
+                       b"    // Direct raw-frame pixel capture (fes_de25_raw_capture).\n"
+                       b"    output wire        raw_pixel_valid,\n"
+                       b"    output wire [8:0]  raw_pixel_x,\n"
+                       b"    output wire [8:0]  raw_pixel_y,\n"
+                       b"    output wire [3:0]  raw_pixel_color,\n"
+                       b"    output wire        raw_frame_done\n);\n")
+        vic_end = b"        .raster(), .irq(vic_irq)\n    );\n"
+        fetch = ((vic_end, b"        .raster(), .irq(vic_irq),\n"
+                  b"        .raw_pixel_valid(raw_pixel_valid), .raw_pixel_x(raw_pixel_x),\n"
+                  b"        .raw_pixel_y(raw_pixel_y), .raw_pixel_color(raw_pixel_color),\n"
+                  b"        .raw_frame_done(raw_frame_done)\n    );\n", 1),)
+    return _derive(source, ((ROM_BEFORE, ROM_AFTER, 1), (PORTS_BEFORE, ports_after, 1), *fetch,
                             (READ_BUS_ANCHOR, READ_BUS_ANCHOR + READ_BUS_DECLARATION, 1),
                             (READ_BUS_BEFORE, READ_BUS_AFTER, 1), (RESET_BEFORE, RESET_AFTER, 1),
                             (MEDIA_PORTS, FETCH_PORTS, 1), (DISK_INSTANCE, b"", 1),
@@ -230,6 +248,46 @@ def retarget_machine(source, *, native=False):
                              b".disk_addr(disk_addr), .disk_data(disk_byte),\n"
                              b"        .disk_fetch(disk_fetch), .disk_fetch_ready(disk_fetch_ready),", 1),
                             *((before, after, 1) for before, after in RESET_USES)), "C64 machine ROM")
+
+
+VIC_SCANOUT_MARKER = b"    // Active-first CTA 720p60 coordinates, shared with the session plane.\n"
+VIC_RAW_TAIL = b"""    assign red = 8'd0;
+    assign green = 8'd0;
+    assign blue = 8'd0;
+    assign de = 1'b0;
+    assign hsync = 1'b0;
+    assign vsync = 1'b0;
+    assign raw_pixel_valid = !reset && frame_write_valid;
+    assign raw_pixel_x = frame_write_address[8:0];
+    assign raw_pixel_y = frame_write_address[17:9];
+    assign raw_pixel_color = frame_write_ink;
+    assign raw_frame_done = !reset && native_frame_start && frame_started;
+endmodule
+"""
+
+
+def retarget_vic(source):
+    """Export raw VIC-II indexed pixels directly in clk_sys without c64_frame_store."""
+    if source.count(VIC_SCANOUT_MARKER) != 1 or not source.rstrip().endswith(b"endmodule"):
+        raise ValueError("C64 VIC scanout adaptation contract changed")
+    body = source[:source.index(VIC_SCANOUT_MARKER)] + VIC_RAW_TAIL
+    if b"c64_frame_store" in body:
+        raise ValueError("C64 VIC still references c64_frame_store")
+    result, record = _derive(body, (
+        (b"    output wire        irq\n);\n",
+         b"    output wire        irq,\n"
+         b"    output wire        raw_pixel_valid,\n"
+         b"    output wire [8:0]  raw_pixel_x,\n"
+         b"    output wire [8:0]  raw_pixel_y,\n"
+         b"    output wire [3:0]  raw_pixel_color,\n"
+         b"    output wire        raw_frame_done\n);\n", 1),
+        (b"    wire [16:0] write_address=17'(native_y*384)+{8'd0,write_x};\n",
+         b"    wire [17:0] write_address={native_y,write_x};\n", 1),
+        (b"    reg [16:0] color_address[0:2];\n", b"    reg [17:0] color_address[0:2];\n", 1),
+        (b"    reg [16:0] frame_write_address;\n", b"    reg [17:0] frame_write_address;\n", 1),
+    ), "C64 VIC raw capture")
+    record["source_sha256"] = sha(source)
+    return result, record
 
 
 def retarget_ram(name, source):

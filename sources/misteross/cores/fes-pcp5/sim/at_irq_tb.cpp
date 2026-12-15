@@ -59,6 +59,7 @@ struct Guest {
     struct BusEvent { unsigned clock; bool write; unsigned address; };
     std::vector<BusEvent> bus;                  // accepted DDR reads and writes, in order
     unsigned last_beat=0;                       // clock of the latest refill's last beat
+    unsigned beat_gap=1;                        // clocks from one beat of a burst to the next
     uint8_t dma_data=0;
     Guest(std::initializer_list<uint8_t> program) {
         put(0xffff0, {0xea,0,0,0,0xf0});
@@ -88,6 +89,7 @@ struct Guest {
         if (cpu.av_rvalid) {
             for (unsigned i=0;i<4;i++) cpu.av_rdata[i]=beats.front()[i];
             beats.pop_front();
+            response_at=clocks+beat_gap;
             if (beats.empty()) last_beat=clocks;
         }
         cpu.eval();
@@ -604,7 +606,8 @@ void paged_packet_branch(bool taken, bool split) {
 }
 
 // A load entering behind a branch that resolves as predicted is announced
-// with it, so it completes on its own clock.
+// with it, so it completes two clocks after its own: one for the
+// announcement to reach the memory unit and one for the reply to return.
 void paged_load_behind_branch() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -626,7 +629,7 @@ void paged_load_behind_branch() {
     // The fourth pass: its branch, then the load and its neighbour.
     const unsigned branch=2+5*3+1;
     std::cout<<"load behind a branch: "<<retired_at[branch+1]-retired_at[branch]<<" clock(s)\n";
-    check(retired_at[branch+1]-retired_at[branch]==1,"a load behind a correctly predicted branch waited a clock");
+    check(retired_at[branch+1]-retired_at[branch]==3,"a load behind a correctly predicted branch waited beyond its link clocks");
 }
 // Two loads from one line behind such a branch are announced as a pair.
 void paged_load_pair_behind_branch() {
@@ -650,8 +653,8 @@ void paged_load_pair_behind_branch() {
           m.reg(0)==0x5a5a1234 && m.reg(2)==0x0badf00d && m.reg(3)==passes-1,
           "load pairs behind a branch retired the wrong instructions");
     const unsigned branch=2+6*3+1;
-    check(retired_at[branch+1]-retired_at[branch]==1 && retired_at[branch+2]==retired_at[branch+1],
-          "two loads from one line behind a correctly predicted branch did not retire together on the next clock");
+    check(retired_at[branch+1]-retired_at[branch]==3 && retired_at[branch+2]==retired_at[branch+1],
+          "two loads from one line behind a correctly predicted branch did not retire together after their link clocks");
 }
 // A load behind a branch that resolves the other way is never requested:
 // the page it names keeps a clear accessed bit.
@@ -1085,7 +1088,8 @@ void paged_packet_split_load_behind_store() {
 
 // A load whose line was read at its predicted set is answered on the first
 // clock of its handshake, and that line read answers a second load from
-// another of its dwords, so loads from one warm line retire two a clock.
+// another of its dwords, so loads from one warm line retire two at a time,
+// each pair three clocks after the last through the registered link.
 void paged_packet_load_chain() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -1109,7 +1113,7 @@ void paged_packet_load_chain() {
     check(retired_at[2]>retired_at[1],"a refill answered both loads of a pair");
     check(retired_at[4]==retired_at[3] && retired_at[6]==retired_at[5] && retired_at[8]==retired_at[7],
           "warm loads from one line did not retire in pairs");
-    check(retired_at[7]-retired_at[3]==2,"warm pairs of loads did not retire on consecutive clocks");
+    check(retired_at[5]-retired_at[3]==3 && retired_at[7]-retired_at[5]==3,"warm pairs of loads did not retire three clocks apart");
 }
 
 // Two PUSHes into one line are one write of both dwords, acknowledged
@@ -1196,6 +1200,7 @@ void paged_packet_stores_beside_refill() {
     m.put_dword(0x7800,0x0ddba11);
     m.until([&]{return m.cpu.pc==start;});
     m.free_bus=true;
+    m.beat_gap=2;           // a group that outlasts both stores' transfers through the link
     const auto events=m.bus.size();
     std::vector<unsigned> retired_at;
     unsigned group_end=0;   // the last beat of the 7400h refill
@@ -1214,6 +1219,7 @@ void paged_packet_stores_beside_refill() {
     check(order==std::vector<std::pair<bool,unsigned>>{{false,0x7400},{true,0x7080},{true,0x7100},{false,0x7800}},
           "a read passed a buffered store or the stores passed the refill before them");
     // Both stores retired while the 7400h group was still filling.
+    std::cout<<"stores beside a refill: retired "<<group_end-retired_at[1]<<" and "<<group_end-retired_at[2]<<" clocks before its last beat\n";
     check(retired_at.size()==5 && group_end && retired_at[2]<group_end,
           "stores waited for the refill before them to finish");
     check(m.dword(0x7080)==0x5eed1234 && m.dword(0x7100)==0x5eed1234 && m.reg(1)==0x0ddba11 && m.reg(3)==0x5eed1234,
@@ -1475,15 +1481,17 @@ X87Run x87_run(const std::vector<X87Step>& body, unsigned operands=0x7080) {
 unsigned float_bits(float value) { uint32_t bits; memcpy(&bits,&value,4); return bits; }
 void x87_instruction_clocks() {
     const std::vector<X87Step> body{
-        {{0xd9,0x03},3,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},1,"FMUL m32"},
-        {{0xdc,0x43,0x08},3,"FADD m64 of a product"}, {{0xd9,0x5b,0x10},5,"FSTP m32 of a sum"},
-        {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0x43,0x04},1,"FLD m32"}, {{0xd9,0xc9},0,"FXCH paired behind FLD"},
-        {{0xdd,0x5b,0x18},7,"FSTP m64"}, {{0xd9,0x5b,0x14},3,"FSTP m32"},
-        {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0xc0},1,"FLD ST0"}, {{0xdd,0xd9},1,"FSTP ST1"},
-        {{0xd8,0x0b},1,"FMUL m32"}, {{0xdf,0xe0},3,"FNSTSW AX after a multiply"},
-        {{0xd8,0x5b,0x04},3,"FCOMP m32"}, {{0xdf,0xe0},3,"FNSTSW AX after a compare"},
-        {{0xd9,0x03},3,"FLD m32"}, {{0xd8,0x4b,0x04},1,"FMUL m32"}, {{0xd8,0x03},3,"FADD m32 of a product"},
-        {{0xd9,0x5b,0x10},5,"FSTP m32 of a sum"}};
+        // A memory operand costs the two clocks of the engine's registered
+        // link to the memory unit, and a qword's second half two more.
+        {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},3,"FMUL m32"},
+        {{0xdc,0x43,0x08},6,"FADD m64 of a product"}, {{0xd9,0x5b,0x10},7,"FSTP m32 of a sum"},
+        {{0xd9,0x03},5,"FLD m32"}, {{0xd9,0x43,0x04},3,"FLD m32"}, {{0xd9,0xc9},0,"FXCH paired behind FLD"},
+        {{0xdd,0x5b,0x18},11,"FSTP m64"}, {{0xd9,0x5b,0x14},5,"FSTP m32"},
+        {{0xd9,0x03},5,"FLD m32"}, {{0xd9,0xc0},1,"FLD ST0"}, {{0xdd,0xd9},1,"FSTP ST1"},
+        {{0xd8,0x0b},3,"FMUL m32"}, {{0xdf,0xe0},3,"FNSTSW AX after a multiply"},
+        {{0xd8,0x5b,0x04},5,"FCOMP m32"}, {{0xdf,0xe0},3,"FNSTSW AX after a compare"},
+        {{0xd9,0x03},5,"FLD m32"}, {{0xd8,0x4b,0x04},3,"FMUL m32"}, {{0xd8,0x03},3,"FADD m32 of a product"},
+        {{0xd9,0x5b,0x10},7,"FSTP m32 of a sum"}};
     const auto run=x87_run(body);
     const double stored=1.5; uint64_t wide; memcpy(&wide,&stored,8);
     check(run.stored[0]==float_bits(4.875f) && run.stored[1]==float_bits(2.25f) &&
@@ -1550,8 +1558,8 @@ void x87_fxch_pair_status() {
 // head for the whole transfer and computes the same values.
 void x87_operand_lines() {
     const double stored=1.5*2.25+3.125+1.5;
-    for (auto [operands,load,multiply,add] : {std::array<unsigned,4>{0x708e,6,3,3}, std::array<unsigned,4>{0x7086,3,1,11},
-                                              std::array<unsigned,4>{0x7080,3,1,3}}) {
+    for (auto [operands,load,multiply,add] : {std::array<unsigned,4>{0x708e,8,5,6}, std::array<unsigned,4>{0x7086,5,3,15},
+                                              std::array<unsigned,4>{0x7080,5,3,6}}) {
         const std::vector<X87Step> body{
             {{0xd9,0x03},4,"FLD m32 after a branch"}, {{0xdd,0x5b,0x18},7,"FSTP m64"},
             {{0xd9,0x03},load,"FLD m32"}, {{0xd8,0x4b,0x04},multiply,"FMUL m32"},
@@ -1605,13 +1613,13 @@ void x87_queued_stack() {
 // the head at once.
 void x87_queued_kinds() {
     const std::vector<X87Step> body{
-        {{0xd9,0x03},3,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},1,"FMUL m32"},
-        {{0xdb,0x03},1,"FILD m32"}, {{0xdd,0x43,0x08},2,"FLD m64"}, {{0xd9,0xe0},1,"FCHS"},
+        {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},3,"FMUL m32"},
+        {{0xdb,0x03},3,"FILD m32"}, {{0xdd,0x43,0x08},6,"FLD m64"}, {{0xd9,0xe0},1,"FCHS"},
         {{0xd9,0xc9},0,"FXCH paired behind FCHS"}, {{0xd8,0xd1},1,"FCOM ST1"}, {{0xd8,0xc2},1,"FADD ST2"},
         {{0xd8,0x53,0x04},3,"FCOM m32 of a sum"}, {{0xd9,0xe8},1,"FLD1"}, {{0xde,0xc1},1,"FADDP ST1"},
-        {{0xdd,0xd2},3,"FST ST2 of a sum"}, {{0xdc,0x5b,0x08},1,"FCOMP m64"}, {{0xdf,0x6b,0x08},2,"FILD m64 into the freed register"},
+        {{0xdd,0xd2},3,"FST ST2 of a sum"}, {{0xdc,0x5b,0x08},4,"FCOMP m64"}, {{0xdf,0x6b,0x08},6,"FILD m64 into the freed register"},
         {{0xd9,0xe0},1,"FCHS"}, {{0xda,0xe9},1,"FUCOMPP"}, {{0xd9,0xee},1,"FLDZ"}, {{0xde,0xc1},1,"FADDP ST1"},
-        {{0xdd,0x5b,0x18},10,"FSTP m64 of a sum"}, {{0xdf,0xe0},1,"FNSTSW AX"}};
+        {{0xdd,0x5b,0x18},14,"FSTP m64 of a sum"}, {{0xdf,0xe0},1,"FNSTSW AX"}};
     const auto run=x87_run(body);
     const double stored=1069547520.0+3.375+1.0; uint64_t wide; memcpy(&wide,&stored,8);
     check(run.stored[2]==uint32_t(wide) && run.stored[3]==uint32_t(wide>>32) && (run.eax&0x7d00)==0x0100,
@@ -1739,7 +1747,8 @@ void fill_pattern(Guest& m, unsigned address, unsigned bytes) {
     for (unsigned i=0;i<bytes;++i) m.ram[address+i]=uint8_t(i*7+(i>>8)+0x31);
 }
 
-// Resident source lines and plain destination lines: two clocks an element.
+// Resident source lines and plain destination lines: three clocks an element
+// through the registered link, after four to start.
 void string_move_throughput() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -1771,7 +1780,7 @@ void string_move_throughput() {
     check(m.cpu.pc==measured+2 && m.cpu.stop_reason==1 && retired==1 && m.reg(1)==0 &&
           m.reg(6)==string_src+4*count && m.reg(7)==string_dst+0x400+4*count && same_memory(m,expected),
           "fast REP MOVSD lost data, a register or its single retirement");
-    check(2*clocks<=3*count,"resident aligned REP MOVSD cost more than three clocks a pair of elements");
+    check(clocks==3*count+4,"resident aligned REP MOVSD did not cost three clocks an element");
 }
 
 // Every alignment of source and destination in their lines, and every
@@ -3588,9 +3597,10 @@ void cwsdpmi_ring3_irq(bool flat) {
     check(m.acks==2 && !m.cpu.pic_intr,"PIC did not acknowledge both keyboard IRQs and accept their EOIs");
 }
 }
-// A byte or dword read-modify-write takes three clocks alone in U, as on
-// the Pentium, in each of its forms, and an x87 instruction may follow it
-// directly. Each writes a line other than the one written before it. INC
+// A byte or dword read-modify-write takes seven clocks alone in U in each
+// of its forms: the Pentium's three, and two for each of its two transfers
+// through the engine's registered link to the memory unit. An x87
+// instruction may follow it directly. Each writes a line other than the one written before it. INC
 // and DEC keep CF for ADC. The word form, which the Pentium decodes a clock
 // longer, takes at least four, and one whose base was just written at least
 // two more than a load in its place. Results are those of three passes.
@@ -3598,13 +3608,13 @@ void memory_alu_clocks() {
     constexpr unsigned any=~0u;
     const std::vector<X87Step> body{
         {{0x8b,0x03},any,"MOV EAX,[EBX]"},
-        {{0x83,0x43,0x10,0x05},3,"ADD dword [EBX+10h],5"},
-        {{0xff,0x43,0x20},3,"INC dword [EBX+20h]"},
-        {{0x01,0x43,0x18},3,"ADD [EBX+18h],EAX"},
-        {{0x28,0x7b,0x30},3,"SUB byte [EBX+30h],BH"},
-        {{0xfe,0x4c,0x23,0x1d},3,"DEC byte [EBX+1Dh] by SIB"},
-        {{0x83,0x53,0x24,0x00},3,"ADC dword [EBX+24h],0"},
-        {{0xff,0x05,0xb4,0x70,0,0},3,"INC dword [70B4h]"},
+        {{0x83,0x43,0x10,0x05},7,"ADD dword [EBX+10h],5"},
+        {{0xff,0x43,0x20},7,"INC dword [EBX+20h]"},
+        {{0x01,0x43,0x18},7,"ADD [EBX+18h],EAX"},
+        {{0x28,0x7b,0x30},7,"SUB byte [EBX+30h],BH"},
+        {{0xfe,0x4c,0x23,0x1d},7,"DEC byte [EBX+1Dh] by SIB"},
+        {{0x83,0x53,0x24,0x00},7,"ADC dword [EBX+24h],0"},
+        {{0xff,0x05,0xb4,0x70,0,0},7,"INC dword [70B4h]"},
         {{0xd9,0x03},any,"FLD m32 behind a store"}, {{0xd9,0x5b,0x28},any,"FSTP m32"},
         {{0x8d,0x73,0x14},any,"LEA ESI,[EBX+14h]"}, {{0x8b,0x16},any,"MOV EDX,[ESI] behind its base"},
         {{0x8d,0x73,0x2c},any,"LEA ESI,[EBX+2Ch]"}, {{0xff,0x06},any,"INC dword [ESI] behind its base"},
@@ -3663,7 +3673,7 @@ void irq_memory_alu_stream(bool paged, unsigned delay) {
     m.until([&]{return m.cpu.pc==loop;});
     const unsigned ebx=m.reg(3), count=m.dword(counter<<8);
     unsigned retired=0;
-    for (unsigned i=0;i<(paged ? 300 : 48)+delay;i++) {
+    for (unsigned i=0;i<(paged ? 300 : 96)+delay;i++) {
         m.tick();
         retired+=m.cpu.retire_count;
     }
@@ -3679,7 +3689,8 @@ void irq_memory_alu_stream(bool paged, unsigned delay) {
     for (unsigned n=0;n<40;++n) m.tick();
     check(m.dword(counter<<8)-count==incs+(at==7),"an interrupted memory ALU loop lost or repeated a store");
 }
-// PUSH m takes two clocks alone in U, as on the Pentium: behind another
+// PUSH m takes six clocks alone in U, the Pentium's two and two for each of
+// its transfers through the engine's registered link: behind another
 // PUSH m, behind a PUSH whose ESP is still in execute, and addressed by ESP
 // itself. Directly behind MOV ESP it waits a clock for the address, as the
 // Pentium's AGI stall does. An x87 instruction may come directly before or
@@ -3689,10 +3700,10 @@ void push_memory_clocks() {
     constexpr unsigned any=~0u;
     const std::vector<X87Step> body{
         {{0xbc,0,0x78,0,0},any,"MOV ESP,7800h"},
-        {{0xff,0x73,0x04},3,"PUSH dword [EBX+4] behind MOV ESP"},
-        {{0xff,0x74,0x24,0x24},2,"PUSH dword [ESP+24h] behind a PUSH m"},
+        {{0xff,0x73,0x04},7,"PUSH dword [EBX+4] behind MOV ESP"},
+        {{0xff,0x74,0x24,0x24},6,"PUSH dword [ESP+24h] behind a PUSH m"},
         {{0x50},any,"PUSH EAX"},
-        {{0xff,0x74,0x24,0x2c},2,"PUSH dword [ESP+2Ch] behind a PUSH"},
+        {{0xff,0x74,0x24,0x2c},6,"PUSH dword [ESP+2Ch] behind a PUSH"},
         {{0xd9,0x03},any,"FLD m32"},
         {{0xff,0x33},any,"PUSH dword [EBX] behind an x87 load"},
         {{0xd9,0x5b,0x28},any,"FSTP m32 behind a PUSH m"},
@@ -3929,7 +3940,7 @@ void irq_push_memory_stream(bool paged, unsigned delay) {
     m.until([&]{return m.cpu.pc==loop;});
     const unsigned ebx=m.reg(3), top=m.reg(4);
     unsigned retired=0;
-    for (unsigned i=0;i<(paged ? 300 : 48)+delay;i++) {
+    for (unsigned i=0;i<(paged ? 300 : 96)+delay;i++) {
         m.tick();
         retired+=m.cpu.retire_count;
     }

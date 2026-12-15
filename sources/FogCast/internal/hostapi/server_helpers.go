@@ -156,6 +156,14 @@ func publicErrorMessage(code protocol.ErrorCode) string {
 		return "game source is unavailable"
 	case protocol.CodeCorePackageStoreUnavailable:
 		return "core package storage is unavailable"
+	case protocol.CodeCorePackageNotFound:
+		return "core package is not installed"
+	case protocol.CodeCoreSelectionConflict:
+		return "core selection changed; refresh before selecting"
+	case protocol.CodeCorePackageSelected:
+		return "core package is currently selected"
+	case protocol.CodeCorePackageInUse:
+		return "core package is currently in use"
 	case protocol.CodeHdmiPrShellStoreUnavailable:
 		return "persistent HDMI+PR shell storage is unavailable"
 	case protocol.CodeHdmiPrShellNotFound:

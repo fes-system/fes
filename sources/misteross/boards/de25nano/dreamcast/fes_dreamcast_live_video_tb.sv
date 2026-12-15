@@ -32,7 +32,7 @@ module fes_dreamcast_live_video_tb;
     logic [7:0] beats_left = 0;
     wire memory_ready = memory_delay == 0 && !memory_response_valid && cycle[2:0] != 3'b000;
     wire last_response = beats_left == 0;
-    int video_bursts = 0, partial_bursts = 0, xrgb_beats = 0;
+    int video_bursts = 0, partial_bursts = 0, xrgb_beats = 0, rgb24_beats = 0;
     wire guest_ready, guest_response_valid;
     reg guest_outstanding = 0;
     int guest_returns = 0;
@@ -83,7 +83,14 @@ module fes_dreamcast_live_video_tb;
         for (int p = 0; p < 16; p++) begin
             // Alternate 32-bit words. Bits 1:0 within each word stay in order.
             linear = (int'(address) >> 1) + ((p / 2) % 2) * 'h400000 + (p / 4) * 4 + (p % 2) * 2;
-            if (linear >= 'h200000 && linear < 'h400000) begin
+            if ((linear & 'h300000) == 'h100000) begin
+                // Disjoint, equal-offset buffers in the two linear banks.
+                for (int i=0; i<2; ++i) begin
+                    offset = (linear & 'hfffff) + i;
+                    raw_pixel = {8'd0,pattern32((offset % 1920) / 3, offset / 1920 + (linear >> 22))};
+                    beat[p*16+i*8+:8] = raw_pixel[(offset%3)*8+:8];
+                end
+            end else if (linear >= 'h200000 && linear < 'h400000) begin
                 offset = linear - 'h200000;
                 raw_pixel = {8'ha5, pattern32((offset % 2560) / 4, offset / 2560)};
                 beat[p * 16+:16] = p % 2 == 0 ? raw_pixel[15:0] : raw_pixel[31:16];
@@ -125,6 +132,8 @@ module fes_dreamcast_live_video_tb;
         end else if (memory_response_valid && memory_response_ready) begin
             if (video_ready && !video_address[22] && response_address >= 25'h400000 && response_address < 25'h800000)
                 xrgb_beats <= xrgb_beats + 1;
+            if (video_ready && response_address >= 25'h200000 && response_address < 25'h400000)
+                rgb24_beats <= rgb24_beats + 1;
             memory_response_valid <= 0;
             if (!last_response) begin
                 response_address <= response_address + 25'd32;
@@ -145,13 +154,17 @@ module fes_dreamcast_live_video_tb;
         pixels = 0;
         xrgb = picture == 2 || picture == 3;
         repeat_565 = picture == 1 || picture == 4;
-        picture_bottom = picture == 1 ? 596 : picture == 4 ? 598 : 600;
+        picture_bottom = (picture == 1 || picture == 6) ? 596 :
+                         (picture == 4 || picture == 5) ? 598 : 600;
         do @(negedge pixel_clk); while (h != 0 || v != 0 || !video_select);
         do begin
             assert (video_select && video_de == (h < 1280 && v < 720))
                 else $fatal(1, "HDMI raster disagrees at %0d,%0d", h, v);
             if (h >= 320 && h < 960 && v >= 120 && int'(v) < picture_bottom) begin
-                if (xrgb)
+                if (picture >= 5)
+                    expected = pattern32(int'(h) - 320, picture == 7 ? int'(v) - 120 :
+                                         ((int'(v) - 120) / 2) + picture - 5);
+                else if (xrgb)
                     expected = pattern32(int'(h) - 320, ((int'(v) - 120) / 2) * 2 + picture - 2);
                 else
                     expected = expand(pattern(int'(repeat_565), int'(h) - 320,
@@ -179,6 +192,19 @@ module fes_dreamcast_live_video_tb;
                         fb_address = 24'h600030;
                         fb_size = 30'h1413b93f;
                     end
+                    4: begin
+                        fb_depth = 2'b10;
+                        fb_address = 24'h100000;
+                        fb_size = {10'd1,10'd238,10'd479};
+                    end
+                    5: begin
+                        fb_address = 24'h500000;
+                        fb_size = {10'd1,10'd237,10'd479};
+                    end
+                    6: begin
+                        fb_address = 24'h100000;
+                        fb_size = {10'd1,10'd479,10'd479};
+                    end
                     default: ;
                 endcase
             end
@@ -199,6 +225,11 @@ module fes_dreamcast_live_video_tb;
         assert (!video_select) else $fatal(1, "239-row mode ignored the disabled gate");
         scanout_239_enable = 1;
         check_frame(4);
+        check_frame(5);
+        check_frame(6);
+        check_frame(7);
+        assert (rgb24_beats == (239 + 238 + 480) * 120)
+            else $fatal(1, "Packed pixel beats duplicated or skipped: %0d", rgb24_beats);
         fb_enable = 0;
         do @(negedge pixel_clk); while (h != 0 || v != 0);
         assert (!video_select && video_rgb == 0) else $fatal(1, "disabled framebuffer still owned HDMI");
@@ -207,7 +238,7 @@ module fes_dreamcast_live_video_tb;
             else $fatal(1, "missing aligned or partial scanout reads");
         assert (xrgb_beats == 2 * 240 * 160)
             else $fatal(1, "XRGB field line was reread or skipped: %0d memory beats", xrgb_beats);
-        $display("Dreamcast RGB565 and both XRGB8888 fields, full HDMI raster under guest contention PASS");
+        $display("Dreamcast RGB565, RGB888 and both XRGB8888 fields, full HDMI raster under guest contention PASS");
         $finish;
     end
     initial begin

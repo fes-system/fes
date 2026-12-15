@@ -53,7 +53,7 @@ module fes_dreamcast_maple (
     assign write_reg = reg_valid && reg_wstrb == 4'hf;
     assign stop_request = write_reg && reg_address == MDEN && !reg_wdata[0];
     assign active = enabled && !stop_request;
-    assign software_start = write_reg && reg_address == MDST && reg_wdata[0];
+    assign software_start = !hardware_trigger && write_reg && reg_address == MDST && reg_wdata[0];
     assign hardware_start = vblank && hardware_trigger && !trigger_pending;
     assign dma_address = access_kind == RESPONSE_WORD ? rx_address : tx_address;
     assign address_ok = dma_address[28:26] == 3 && dma_address[26:20] >= protection_first &&

@@ -146,8 +146,9 @@ def timedemo_result(text):
 
 def read_region(frame, video_filter, psm):
     cropped = frame.with_suffix(".ocr.png")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(frame), "-vf",
-                    video_filter, "-frames:v", "1", str(cropped)], check=True, timeout=15)
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(frame), "-vf",
+                    video_filter, "-frames:v", "1", str(cropped)],
+                   stdin=subprocess.DEVNULL, check=True, timeout=15)
     return tesseract(cropped, psm)
 
 
@@ -343,8 +344,9 @@ class Smoke:
         wave = self.args.out / f"{name}-native.wav"
         # The HDMI levels helper takes stereo. Duplicate the already verified
         # mono track without applying FFmpeg's automatic channel gain.
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(path), "-map", "0:a:0",
-                        "-af", "pan=stereo|c0=c0|c1=c0", str(wave)], check=True, timeout=20)
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(path), "-map", "0:a:0",
+                        "-af", "pan=stereo|c0=c0|c1=c0", str(wave)],
+                       stdin=subprocess.DEVNULL, check=True, timeout=20)
         audio_ok, note = judge_audio(audio_windows(wave), {"min_rms": 250})
         require(audio_ok, f"native PCM was silent: {note}")
         self.record(name + "_published", {"filename": filename, "sha256": digest, "audio": note,

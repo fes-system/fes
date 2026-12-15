@@ -122,6 +122,7 @@ def main():
     parser.add_argument("--nano-sdm-source-recovery",action="store_true",help="explicit completed-source terminal cold-reset diagnostic; requires source rearm")
     parser.add_argument("--nano-worker-cpus",action="store_true",help="opt-in secondary worker CPU PSCI release after cold-boot proof")
     parser.add_argument("--nano-shared-sd",action="store_true",help="opt-in concurrent PIO SD lease alongside active FPGA cores and confirmed Ethernet")
+    parser.add_argument("--nano-pr-shell",action="store_true",help="opt-in persistent HDMI+PR shell SMMU and partial configuration support")
     args = parser.parse_args()
     if args.nano_jitter and not (args.nano_firmware_mmu and args.nano_sdm_input_transfer):
         parser.error("CPU jitter requires the matched secure MMU and launcher handoff")
@@ -155,6 +156,8 @@ def main():
         parser.error('worker CPUs require --nano-cold-serial-entry')
     if args.nano_shared_sd and args.nano_cold_serial_entry is None:
         parser.error('shared SD requires --nano-cold-serial-entry')
+    if args.nano_pr_shell and not (args.nano_mac_menu_supplier and args.nano_shared_sd):
+        parser.error('PR shell requires --nano-mac-menu-supplier and --nano-shared-sd')
     cold = cold_profile = None
     if args.nano_cold_serial_entry is not None:
         entry_path=args.nano_cold_serial_entry.absolute()
@@ -162,7 +165,7 @@ def main():
             parser.error('cold entry must be private under out/')
         spec=importlib.util.spec_from_file_location('fes_nano_cold_profile',HERE.parent/'nano/cold_profile.py')
         cold=importlib.util.module_from_spec(spec);spec.loader.exec_module(cold)
-        cold_profile=cold.make(entry_path,firmware_ram=args.nano_firmware_ocram,firmware_mmu=args.nano_firmware_mmu,capability_observe=args.nano_capability_observe,sdm_arm_probe=args.nano_sdm_arm_probe,sdm_fault64=args.nano_sdm_fault64,sdm_input_transfer=args.nano_sdm_input_transfer,sdm_source_rearm=args.nano_sdm_source_rearm,sdm_source_recovery=args.nano_sdm_source_recovery,mac_handoff=args.nano_mac_handoff,mac_table_trial=args.nano_mac_table_trial,mac_coexistence_trial=args.nano_mac_coexistence_trial,mac_menu_supplier=args.nano_mac_menu_supplier,mac_c64_scope_supplier=args.nano_mac_c64_scope_supplier,worker_cpus=args.nano_worker_cpus,shared_sd=args.nano_shared_sd)
+        cold_profile=cold.make(entry_path,firmware_ram=args.nano_firmware_ocram,firmware_mmu=args.nano_firmware_mmu,capability_observe=args.nano_capability_observe,sdm_arm_probe=args.nano_sdm_arm_probe,sdm_fault64=args.nano_sdm_fault64,sdm_input_transfer=args.nano_sdm_input_transfer,sdm_source_rearm=args.nano_sdm_source_rearm,sdm_source_recovery=args.nano_sdm_source_recovery,mac_handoff=args.nano_mac_handoff,mac_table_trial=args.nano_mac_table_trial,mac_coexistence_trial=args.nano_mac_coexistence_trial,mac_menu_supplier=args.nano_mac_menu_supplier,mac_c64_scope_supplier=args.nano_mac_c64_scope_supplier,worker_cpus=args.nano_worker_cpus,shared_sd=args.nano_shared_sd,pr_shell=args.nano_pr_shell)
     repo = args.reference_repo.resolve()
     output = args.output.absolute()
     if (".." in output.parts or any(p.is_symlink() for p in (output, *output.parents)) or
@@ -343,7 +346,7 @@ def main():
         report["owned_bridge_binding"] = owned
         report["classification"] = "controlled owned Nano BL31 component; boot proof unavailable, service remains NOT_READY; no board acceptance"
     if cold is not None:
-        if cold.make(entry_path,firmware_ram=args.nano_firmware_ocram,firmware_mmu=args.nano_firmware_mmu,capability_observe=args.nano_capability_observe,sdm_arm_probe=args.nano_sdm_arm_probe,sdm_fault64=args.nano_sdm_fault64,sdm_input_transfer=args.nano_sdm_input_transfer,sdm_source_rearm=args.nano_sdm_source_rearm,sdm_source_recovery=args.nano_sdm_source_recovery,mac_handoff=args.nano_mac_handoff,mac_table_trial=args.nano_mac_table_trial,mac_coexistence_trial=args.nano_mac_coexistence_trial,mac_menu_supplier=args.nano_mac_menu_supplier,mac_c64_scope_supplier=args.nano_mac_c64_scope_supplier,worker_cpus=args.nano_worker_cpus,shared_sd=args.nano_shared_sd)!=cold_profile: raise ValueError('cold chain changed during build')
+        if cold.make(entry_path,firmware_ram=args.nano_firmware_ocram,firmware_mmu=args.nano_firmware_mmu,capability_observe=args.nano_capability_observe,sdm_arm_probe=args.nano_sdm_arm_probe,sdm_fault64=args.nano_sdm_fault64,sdm_input_transfer=args.nano_sdm_input_transfer,sdm_source_rearm=args.nano_sdm_source_rearm,sdm_source_recovery=args.nano_sdm_source_recovery,mac_handoff=args.nano_mac_handoff,mac_table_trial=args.nano_mac_table_trial,mac_coexistence_trial=args.nano_mac_coexistence_trial,mac_menu_supplier=args.nano_mac_menu_supplier,mac_c64_scope_supplier=args.nano_mac_c64_scope_supplier,worker_cpus=args.nano_worker_cpus,shared_sd=args.nano_shared_sd,pr_shell=args.nano_pr_shell)!=cold_profile: raise ValueError('cold chain changed during build')
         report['bridge_mode']='owned-cold-serial'
         report['native_boot_profile']=cold_profile
         report['classification']='source-bound cold serial SPL record consumer and master-stop provider; no physical qualification'

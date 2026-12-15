@@ -182,6 +182,7 @@ identity_version = int(sys.argv[sys.argv.index("--identity-version") + 1])
 assert identity_version == 2
 options = dict(json.loads(sys.argv[3]), identity_version=2)
 repository, revision = producer._require_clean_source(root, **options)
+import inspect
 if "--selection-only" in sys.argv:
     # This record is only a source-selection request. Export and publication
     # reject the explicit marker; these strings are never compiler evidence.
@@ -198,7 +199,6 @@ if "--selection-only" in sys.argv:
     options["execution"] = {"selection_only": True, "gpu_device": "lease", "toolchain": "quartus"}
     # A producer that records its GPU router must select the same router it
     # will authenticate, or the selection and the authenticated record differ.
-    import inspect
     if ("--gpu-router" in sys.argv
             and "gpu_router" in inspect.signature(producer.create_build_record).parameters):
         options["gpu_router"] = sys.argv[sys.argv.index("--gpu-router") + 1]
@@ -206,7 +206,6 @@ else:
     kwargs = {"cache_root": cache_root}
     if "--gpu-router" in sys.argv:
         kwargs["gpu_router"] = sys.argv[sys.argv.index("--gpu-router") + 1]
-    import inspect
     if "gpu_router" not in kwargs or "gpu_router" in inspect.signature(authenticate).parameters:
         tools = authenticate(root, **kwargs)
     elif getattr(producer, "MACHINE", None) is not None and hasattr(producer.MACHINE, "authenticate"):
@@ -236,6 +235,8 @@ else:
         options["execution"] = (producer.execution_inputs(paths, environment, 0)
                                 if hasattr(producer, "execution_inputs")
                                 else execution_inputs(paths, environment, 0))
+if "cache_root" in inspect.signature(producer.create_build_record).parameters:
+    options["cache_root"] = cache_root
 sys.stdout.buffer.write(producer.create_build_record(root, repository, revision, identities, **options))
 '''
     cache_root = str(recipe.cache_root)
@@ -511,8 +512,11 @@ def _build_package(source, recipe=None, env=None):
         else []
     )
     try:
-        # fes.pcp5 links the same pc386 BIOS and VGA BIOS on its AT motherboard.
-        if recipe.board == 'de25-nano' and recipe.core_id in ('fes.pc386', 'fes.pcp5'):
+        if recipe.board == 'de25-nano' and recipe.core_id == 'fes.pc386':
+            subprocess.run(
+                [sys.executable, "cores/fes-pc386/firmware/fes_at/build.py", "--rom", "--download"],
+                cwd=source, check=True, env=child_env)
+        if recipe.board == 'de25-nano' and recipe.core_id == 'fes.pcp5':
             subprocess.run(
                 [sys.executable, "scripts/build_pc386_firmware.py", "--download"],
                 cwd=source, check=True, env=child_env)

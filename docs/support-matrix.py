@@ -428,6 +428,11 @@ def de25_recipe_ids(root: Path) -> tuple[set[str], dict[str, set[str]]]:
     producers: dict[str, set[str]] = {}
     for path in (root / DE25 / 'producers').glob('build_*_package.py'):
         tree = ast.parse(path.read_text(), filename=str(path))
+        machine_types = {'Machine'} | {
+            node.name for node in tree.body
+            if isinstance(node, ast.ClassDef)
+            and any(isinstance(base, ast.Name) and base.id == 'Machine' for base in node.bases)
+        }
         for node in tree.body:
             # A producer without a Machine names each model's core ID in a
             # literal MODEL_CORE_IDS; its base is the recipe that runs it.
@@ -450,7 +455,7 @@ def de25_recipe_ids(root: Path) -> tuple[set[str], dict[str, set[str]]]:
             ):
                 continue
             call = node.value
-            if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name) or call.func.id != 'Machine':
+            if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name) or call.func.id not in machine_types:
                 raise ValueError(f'{path}: cannot read MACHINE producer declaration')
             args = {arg.arg: arg.value for arg in call.keywords}
             try:

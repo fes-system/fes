@@ -22,8 +22,8 @@ if IN_TREE:
     sys.path.insert(0, str(ROOT))
 
 
-def assembler(download=False, jobs=4):
-    if nasm := shutil.which('nasm'):
+def assembler(download=False, jobs=4, *, pinned=False):
+    if not pinned and (nasm := shutil.which('nasm')):
         return nasm
     if not IN_TREE:
         raise ValueError('Install NASM to assemble the standalone ROM')
@@ -31,12 +31,12 @@ def assembler(download=False, jobs=4):
     return toolchain.nasm(download, jobs)
 
 
-def build(output=BUILD, download=False, jobs=4):
+def build(output=BUILD, download=False, jobs=4, *, pinned=False):
     output.mkdir(parents=True, exist_ok=True)
     target = output / 'fes-at.bin'
     with tempfile.TemporaryDirectory(dir=output) as temp:
         raw = Path(temp) / target.name
-        subprocess.run([assembler(download, jobs), '-f', 'bin', '-Werror', '-l', output / 'fes-at.lst',
+        subprocess.run([assembler(download, jobs, pinned=pinned), '-f', 'bin', '-Werror', '-l', output / 'fes-at.lst',
                         '-o', raw, 'bios.asm'], cwd=SOURCE, check=True)
         data = bytearray(raw.read_bytes())
         if len(data) != 65536 or data[-16] != 0xea or data[-2:] != b'\xfc\x00':
@@ -47,14 +47,14 @@ def build(output=BUILD, download=False, jobs=4):
     return target
 
 
-def vga_image(output=BUILD, download=False, jobs=4):
+def vga_image(output=BUILD, download=False, jobs=4, *, pinned=False):
     output.mkdir(parents=True, exist_ok=True)
     target = output / 'fes-vga.bin'
     with tempfile.TemporaryDirectory(dir=output) as temp:
         raw = Path(temp) / target.name
         for height in (8, 14, 16):
             (raw.parent / f'font{height}.bin').write_bytes(font(height))
-        subprocess.run([assembler(download, jobs), '-f', 'bin', '-Werror', '-I', str(raw.parent.resolve()) + '/',
+        subprocess.run([assembler(download, jobs, pinned=pinned), '-f', 'bin', '-Werror', '-I', str(raw.parent.resolve()) + '/',
                         '-l', output / 'fes-vga.lst', '-o', raw, 'vga.asm'], cwd=SOURCE, check=True)
         data = bytearray(raw.read_bytes())
         if len(data) != 32768 or data[:3] != bytes.fromhex('55 aa 40') or data[-1]:
@@ -65,11 +65,11 @@ def vga_image(output=BUILD, download=False, jobs=4):
     return target
 
 
-def simulation_rom(output=BUILD, download=False, jobs=4):
-    """Keep the experimental pair separate from the production ROM."""
-    vga = vga_image(output, download, jobs)
+def simulation_rom(output=BUILD, download=False, jobs=4, *, pinned=False):
+    """Assemble both FES ROMs and their combined FPGA memory image."""
+    vga = vga_image(output, download, jobs, pinned=pinned)
     from scripts import build_pc386_firmware as firmware
-    bios = build(output, download, jobs)
+    bios = build(output, download, jobs, pinned=pinned)
     path = output / 'fes-at.hex'
     path.write_text(firmware.rom_hex({'bios': bios, 'vgabios': vga}))
     return path
@@ -116,8 +116,10 @@ def main():
         parser.error('Windows needs a graphical display. Choose gtk or sdl.')
     if not IN_TREE and (args.rom or args.preview):
         parser.error('--rom and --preview require the misteross checkout')
-    path = (simulation_rom if args.rom else build)(download=args.download)
-    if not args.rom:
+    if args.rom:
+        path = simulation_rom(download=args.download, pinned=True)
+    else:
+        build(download=args.download)
         vga_image(download=args.download)
     for artifact in [BUILD / 'fes-at.bin', BUILD / 'fes-vga.bin'] + ([path] if args.rom else []):
         print(f'{hashlib.sha256(artifact.read_bytes()).hexdigest()}  {artifact}', flush=True)
