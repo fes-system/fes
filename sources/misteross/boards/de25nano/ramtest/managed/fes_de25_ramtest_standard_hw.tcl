@@ -16,7 +16,7 @@ add_fileset_file fes_de25_ramtest_standard.v VERILOG PATH fes_de25_ramtest_stand
 foreach file {fes_de25_computer_transport.v fes_sdram.v fes_sdram_de25.v fes_sdram_de25_avalon.v fes_gp_crossing.v
     fes_de25_min_scanout.v fes_display_cdc.v
     fes_de25_ram_scan.v fes_de25_managed_ram_scan.v fes_de25_ramtest_hold_guard.v
-    fes_de25_ramtest_video.v fes_video_720p.v ram_font.v} {
+    fes_de25_ramtest_video.v ram_font.v} {
     add_fileset_file $file VERILOG PATH $file
 }
 foreach file {fes_computer_mailbox.v fes_de25_min_session_display.v fes_menu_control.v} {

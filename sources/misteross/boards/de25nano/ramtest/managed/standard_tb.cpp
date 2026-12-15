@@ -30,7 +30,10 @@ struct Board {
     unsigned display_pending = 0;
     bool display_reply = false;
     bool machine_clock_stopped = false;
-    bool saw_video_de = false, saw_marker_rgb = false;
+    bool saw_video_de = false, saw_marker_rgb = false, saw_raster_aligned = false;
+    uint64_t pixel_edges = 0, checked_aligned_cycles = 0;
+    bool prev_hs = false, saw_hs_rise = false, saw_hs_period = false, saw_hs_width = false;
+    uint64_t hs_rise_cycle = 0, prev_hs_rise_cycle = 0;
 
     Board() : root(*dut.rootp) {
         for (auto& chip : rows) chip.fill(-1);
@@ -113,10 +116,36 @@ struct Board {
             next_pixel += kPixelHalfPs;
             dut.pixel_clk = !dut.pixel_clk;
             dut.eval();
-            if (dut.pixel_clk && dut.video_de) {
-                saw_video_de = true;
-                if (dut.video_rgb == 0xd020d0u || dut.video_rgb == 0x20d0d0u)
-                    saw_marker_rgb = true;
+            if (dut.pixel_clk) {
+                ++pixel_edges;
+                if (dut.pixel_reset_n && root.fes_de25_ramtest_standard__DOT__raster_aligned) {
+                    saw_raster_aligned = true;
+                    ++checked_aligned_cycles;
+                    require(((root.fes_de25_ramtest_standard__DOT__machine_video >> 25) & 3u) ==
+                                ((root.fes_de25_ramtest_standard__DOT__scanout_video >> 25) & 3u),
+                            "machine and scanout HS/VS phase drifted after alignment");
+                }
+                const bool hs = dut.video_hs != 0;
+                if (!prev_hs && hs) {
+                    if (saw_hs_rise) {
+                        require(pixel_edges - prev_hs_rise_cycle == 1650u,
+                                "HS period discontinuous across raster alignment or frame boundary");
+                        saw_hs_period = true;
+                    }
+                    prev_hs_rise_cycle = pixel_edges;
+                    hs_rise_cycle = pixel_edges;
+                    saw_hs_rise = true;
+                } else if (prev_hs && !hs && saw_hs_rise) {
+                    require(pixel_edges - hs_rise_cycle == 40u,
+                            "HS pulse width distorted across raster alignment or frame boundary");
+                    saw_hs_width = true;
+                }
+                prev_hs = hs;
+                if (dut.video_de) {
+                    saw_video_de = true;
+                    if (dut.video_rgb == 0xd020d0u || dut.video_rgb == 0x20d0d0u)
+                        saw_marker_rgb = true;
+                }
             }
             return 0;
         }
@@ -216,8 +245,17 @@ int main(int argc, char** argv) {
    if (flags & 4) { pass=true; break; }
   }
   require(pass && !b.memory.empty(), "SDRAM scan did not pass after writes");
+  for (unsigned i = 0;
+       i < 2500000 && (!b.saw_raster_aligned || b.checked_aligned_cycles <= 1650u * 750u ||
+                       !b.saw_video_de || !b.saw_marker_rgb);
+       ++i) {
+   b.run_clocks(1);
+  }
   require(!b.dut.ui_active && b.saw_video_de && b.saw_marker_rgb,
           "status_video raster did not reach video output with ui_active low");
+  require(b.saw_raster_aligned && b.checked_aligned_cycles > 1650u * 750u &&
+              b.saw_hs_period && b.saw_hs_width,
+          "full aligned 720p frame continuity check did not complete");
   b.ok(2,0,0,"hold after drain");
   b.ok(2,0,1,"release following PASS");
   b.run_clocks(100);

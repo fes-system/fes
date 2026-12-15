@@ -94,18 +94,23 @@ module fes_de25_ramtest_standard #(
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] ui_active_sync = 2'b00;
     always @(posedge pixel_clk)
         ui_active_sync <= {ui_active_sync[0], ui_active_source};
-    reg show_ui = 1'b0, prev_active_vs = 1'b0;
+    reg show_ui = 1'b0, raster_aligned = 1'b0, prev_scanout_vs = 1'b0;
     reg [27:0] video_mux = 28'd0;
-    wire active_vs = show_ui ? scanout_video[26] : machine_video[26];
+    wire scanout_vs = scanout_video[26];
+    wire sync_vs_fall = pixel_reset_n && prev_scanout_vs && !scanout_vs;
     always @(posedge pixel_clk) begin
         if (!pixel_reset_n) begin
             show_ui <= 1'b0;
-            prev_active_vs <= 1'b0;
+            raster_aligned <= 1'b0;
+            prev_scanout_vs <= 1'b0;
             video_mux <= 28'd0;
         end else begin
-            prev_active_vs <= active_vs;
-            if (prev_active_vs && !active_vs) show_ui <= ui_active_sync[1];
-            video_mux <= show_ui ? scanout_video : machine_video;
+            prev_scanout_vs <= scanout_vs;
+            if (prev_scanout_vs && !scanout_vs) begin
+                raster_aligned <= 1'b1;
+                show_ui <= ui_active_sync[1];
+            end
+            video_mux <= (!raster_aligned || show_ui) ? scanout_video : machine_video;
         end
     end
     assign video = video_mux;
@@ -174,7 +179,8 @@ module fes_de25_ramtest_standard #(
         .response(sdram_response)
     );
     fes_de25_ramtest_video status_video (
-        .pixel_clk(pixel_clk), .result_flags(scan_flags), .video(machine_video)
+        .pixel_clk(pixel_clk), .result_flags(scan_flags),
+        .sync_en(1'b1), .sync_vs_fall(sync_vs_fall), .video(machine_video)
     );
     // fes_sdram (#2451 S3) behind the old controller's Avalon port, on the
     // machine clock at the model's rate, capturing reads on dram_cap_clk.

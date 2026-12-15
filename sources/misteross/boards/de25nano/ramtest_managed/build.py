@@ -33,8 +33,7 @@ SOURCES = ({BOARD + "ramtest/managed/" + name for name in LOCAL} |
            {BOARD + "ramtest/scan.v"} |
            {COMMON + name for name in ("fes_sdram.v", "fes_sdram_de25.v", "fes_sdram_de25_avalon.v")} |
            {BOARD + "ramtest_managed/" + name for name in ("build.py", "model_clocks.py", "signoff_bases.py")} |
-           {BOARD + "spectrum/derive.py",
-            ROOT + "cores/fes-ramtest/rtl/ram_font.v", ROOT + "cores/fes-common/rtl/fes_video_720p.v"})
+           {BOARD + "spectrum/derive.py", ROOT + "cores/fes-ramtest/rtl/ram_font.v"})
 
 
 def load(path, name):
@@ -148,7 +147,6 @@ def component_files(sources, model=None):
         "fes_sdram_de25.v": COMMON + "fes_sdram_de25.v",
         "fes_sdram_de25_avalon.v": COMMON + "fes_sdram_de25_avalon.v",
         "ram_font.v": ROOT + "cores/fes-ramtest/rtl/ram_font.v",
-        "fes_video_720p.v": ROOT + "cores/fes-common/rtl/fes_video_720p.v",
     }.items():
         files[dest] = sources[source]
     files["fes_de25_ramtest_sdram.vh"] = sdram_header(model)

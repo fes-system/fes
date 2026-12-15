@@ -50,7 +50,7 @@ def run():
         ('hold-scan', 'fes_de25_ramtest_hold_scan_harness', [],
          ['fes_de25_ramtest_hold_guard.v', 'fes_de25_managed_ram_scan.v', 'fes_de25_ram_scan.v',
           'fes_computer_mailbox.v'], 'hold_scan_tb.cpp'),
-        ('video', 'fes_de25_ramtest_video', [], ['fes_de25_ramtest_video.v', 'fes_video_720p.v', 'ram_font.v'],
+        ('video', 'fes_de25_ramtest_video', [], ['fes_de25_ramtest_video.v', 'ram_font.v'],
          'status_video_tb.cpp'),
         # The bench's SDRAM answers on the falling machine clock: the
         # 52.222 MHz CAS-2 timing with the capture on the inverted clock, at

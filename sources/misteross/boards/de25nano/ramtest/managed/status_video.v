@@ -4,8 +4,21 @@
 module fes_de25_ramtest_video (
     input wire pixel_clk,
     input wire [4:0] result_flags,
+    input wire sync_en,
+    input wire sync_vs_fall,
     output wire [27:0] video
 );
+    localparam [10:0] H_ACTIVE = 11'd1280;
+    localparam [10:0] H_FRONT  = 11'd110;
+    localparam [10:0] H_SYNC   = 11'd40;
+    localparam [10:0] H_TOTAL  = 11'd1650;
+    localparam [9:0]  V_ACTIVE = 10'd720;
+    localparam [9:0]  V_FRONT  = 10'd5;
+    localparam [9:0]  V_SYNC   = 10'd5;
+    localparam [9:0]  V_TOTAL  = 10'd750;
+    localparam [10:0] PLAYFIELD_LEFT  = 11'd160;
+    localparam [10:0] PLAYFIELD_RIGHT = 11'd1120;
+
     // Independent single-bit status crossings. Fault/stop take priority over
     // pass; no binary multi-bit transition may synthesize a passing result.
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] pass_sync = 0, fail_sync = 0, stop_sync = 0, run_sync = 0;
@@ -17,13 +30,66 @@ module fes_de25_ramtest_video (
     end
     wire [2:0] status = fail_sync[1] ? 3'd3 : stop_sync[1] ? 3'd4 :
                         pass_sync[1] ? 3'd2 : run_sync[1] ? 3'd1 : 3'd0;
-    wire [9:0] x, y;
-    wire active, de, hs, vs;
+
+    reg [10:0] h = 11'd0;
+    reg [9:0]  v = 10'd0;
+    reg [9:0]  x = 10'd0;
+    reg [9:0]  y = 10'd0;
+    reg [1:0]  sub_x = 2'd0;
+    reg [1:0]  sub_y = 2'd0;
+
+    always @(posedge pixel_clk) begin
+        if (sync_en && sync_vs_fall) begin
+            h     <= 11'd1;
+            v     <= 10'd730;
+            x     <= 10'd0;
+            sub_x <= 2'd0;
+            y     <= 10'd0;
+            sub_y <= 2'd0;
+        end else if (h == H_TOTAL - 1'b1) begin
+            h     <= 11'd0;
+            x     <= 10'd0;
+            sub_x <= 2'd0;
+            if (v == V_TOTAL - 1'b1) begin
+                v     <= 10'd0;
+                y     <= 10'd0;
+                sub_y <= 2'd0;
+            end else begin
+                v <= v + 1'b1;
+                if (v >= V_ACTIVE - 1'b1) begin
+                    y     <= 10'd0;
+                    sub_y <= 2'd0;
+                end else if (sub_y == 2'd2) begin
+                    sub_y <= 2'd0;
+                    y     <= y + 1'b1;
+                end else begin
+                    sub_y <= sub_y + 1'b1;
+                end
+            end
+        end else begin
+            h <= h + 1'b1;
+            if (h >= PLAYFIELD_LEFT && h < PLAYFIELD_RIGHT - 1'b1) begin
+                if (sub_x == 2'd2) begin
+                    sub_x <= 2'd0;
+                    x     <= x + 1'b1;
+                end else begin
+                    sub_x <= sub_x + 1'b1;
+                end
+            end else begin
+                x     <= 10'd0;
+                sub_x <= 2'd0;
+            end
+        end
+    end
+
+    wire de = (h < H_ACTIVE) && (v < V_ACTIVE);
+    wire hs = (h >= H_ACTIVE + H_FRONT) && (h < H_ACTIVE + H_FRONT + H_SYNC);
+    wire vs = (v >= V_ACTIVE + V_FRONT) && (v < V_ACTIVE + V_FRONT + V_SYNC);
+    wire active = de && (h >= PLAYFIELD_LEFT) && (h < PLAYFIELD_RIGHT);
     reg [7:0] r, g, b;
-    wire [7:0] red, green, blue;
-    fes_video_720p raster (.pixel_clk(pixel_clk), .game_red(r), .game_green(g), .game_blue(b),
-        .playfield_x(x), .playfield_y(y), .playfield_active(active), .red(red), .green(green), .blue(blue),
-        .de(de), .hsync(hs), .vsync(vs), .frame_tick());
+    wire [7:0] red   = active ? r : 8'h00;
+    wire [7:0] green = active ? g : 8'h00;
+    wire [7:0] blue  = active ? b : 8'h00;
     assign video = {1'b1, vs, hs, de, red, green, blue};
 
     reg [191:0] line;
