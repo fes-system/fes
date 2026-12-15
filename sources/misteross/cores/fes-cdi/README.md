@@ -11,26 +11,68 @@ no board top, no package and no recipe.
 | Processor | The first-party SCC68070 in `cores/fes-common/rtl/m68070` |
 | MCD212, system half | `rtl/cdi_mcd212.sv`: the reset memory swap, the address decode, the two DRAM banks, the ROM's data acknowledge delay, the bus-error watchdog with its flag, the control and status registers, the interrupt equation, and the line and field counters behind the DA and PA status bits |
 | MCD212, video half | **Not written.** The display registers are held and nothing reads them: no ICA or DCA, no pixel decoding, no planes, no cursor, no sync or picture outputs |
-| Machine | `rtl/cdi_machine.sv` joins the two. The DRAM, the ROM and the system I/O devices are ports |
+| Machine | `rtl/cdi_machine.sv` joins the two, deselects the MCD212 for the board's devices at `h300000`-`h3FFFFF` and puts the MCD212's interrupt on INT1N. The DRAM, the ROM and the devices are ports |
 | CD drive and audio, the slave processor and pointing-device port, the clock and non-volatile RAM, digital video | **Not written** |
 
-No Philips ROM has been run. None is in this repository and none was
-downloaded. Running one is the test that matters, and it needs the rest of
-the machine first.
+No Philips ROM is in this repository and none was downloaded for it. The
+board facts below that come from a ROM were read from system ROM files the
+owner supplied, kept outside the repository.
 
-## What is not known yet
+## The board
 
-No document read so far says which player board to build, what answers at
-the MCD212's system I/O select, how a player decodes addresses above
-`h800000`, or which processor interrupt the MCD212's INT pin drives. Until
-one does:
+The target is the Philips CDI 490: the player whose system ROM names
+Motorola's parts in its drivers (`ciapdriv` for CD and audio, and a
+digital-video ROM whose configuration module is `csd_fmvimpeg`). Those are
+the MCD221 and the MCD270, which have Motorola documents. That
+identification rests on the driver names; no schematic of the 490 has been
+found.
 
-- `cdi_machine` selects the MCD212 for every address below `h800000` and
-  leaves everything above to its `ext_*` ports;
-- `video_irq` is an output and is not connected to the processor.
+From the OS-9 device descriptors in the 490's system ROM (port address,
+vector, interrupt level):
 
-Addresses for these parts can be found in emulator source. They are not used
-here, because an emulator's map is not a document about the machine.
+| Device | Port | Interrupt |
+| --- | --- | --- |
+| CD and audio (`cd`, `ap`) | `h300000` | on-chip level 4, vector 60 |
+| Slave processor (`slave`, `ptr`, `pt1`, `pt2`, `ckey`, `kb1`, `pck`) | `h310000` | level 2 autovector, vector 26 |
+| Clock and non-volatile RAM (`nvr`) | `h320010` | none |
+| Video (`vid` and four more) | none | on-chip level 5, vector 61 |
+| Digital video (`mv`, `ma`, in the cartridge ROM) | `hE04000` | level 4, vector 90 |
+| 68070 UART (`t2`) | `h80002010` | on-chip level 5 |
+| 68070 timer (`tim070`) | `h80002020` | on-chip level 6 |
+
+The ROM's video driver sets the INT1 field of the 68070's LIR to level 5
+and its CD driver sets the INT2 field to level 4, so the MCD212's INT is on
+INT1N and the CD part's on INT2N. The slave processor is on IN2N with an
+autovector. The CDI 210's circuit diagram, a different board, wires its
+video and slave interrupts the same way.
+
+The 220-family system ROMs (`csd_220`) differ: their CD part is at the same
+address but gives its own vector (128) on level 4, the slave's ports are at
+`h310001`, `h310003` and `h310005`, and `nvr` is at `h320000`.
+
+What is still not known:
+
+- the board decoder's equations. The CDI 210's is a PAL on A23-A15 whose
+  equations its service manual does not print; `cdi_machine` gives the
+  board all of `h300000`-`h3FFFFF`;
+- what the slave processor, the MCD221 and the MCD270 do at their ports,
+  beyond Motorola's technical summaries;
+- what answers at the MCD212's system I/O select, and the decode above
+  `h800000` apart from the digital-video ports.
+
+Addresses can also be found in emulator source. They are not used here,
+because an emulator's map is not a document about the machine.
+
+### What the 490's ROM does on this machine
+
+Outside the repository, the 490's system ROM was run on `cdi_machine` with
+a bench that answers `h300000`-`h3FFFFF` with zeros. It writes the slave's
+ports, sets the MCD212's CSR1W, DDR, CSR2W and DCR registers at the data
+sheet's addresses, sends its banner through the UART, searches memory in
+32 KB steps through the watchdog's bus errors, starts the kernel and is
+last seen in the non-volatile RAM driver. It needed one correction to the
+68070's UART (see that README). This is not a test in this repository, and
+the bench is not here: it needs the ROM.
 
 ## Choices
 
@@ -85,11 +127,15 @@ byte accesses to the registers and during the swap.
 
 `machine` runs a program of this bench's own from the ROM: reset vectors
 through the swap, all four DRAM quarters, an absent address ending in the
-processor's bus-error exception with the flag set in the MCD212, and the
-start-up sequence followed by polling DA.
+processor's bus-error exception with the flag set in the MCD212, the
+start-up sequence followed by polling DA, and a board device at `h310001`
+that the DRAM under it does not see.
+
+Not tested: the MCD212's interrupt reaching the processor, since nothing
+sets IT1 or IT2 until the video half exists.
 
 These are host simulations. They establish no timing, area or hardware
-behaviour, and no real software has run.
+behaviour. No Philips ROM runs in them.
 
 ## Sources
 
@@ -100,6 +146,34 @@ Read for this, with SHA-256 of the copy read:
   `fac8b26b1830bd7899245c6f0bd56d2c42991ac80a3960578ff16dc7b1bb5947`).
   Sections 3, 4.1, 5.3 and 9.1; tables 3-1, 3-2, 4-1, 5-5, 5-6 and 9-2 to
   9-8 were read from the page images, not from extracted text.
+
+For the board:
+
+- The system ROMs of a CDI 490 (`0708ec2cbe0528f7511ab2bc84526457e7f6c2bd7d9ca377f969b295d05a0945`)
+  with its digital-video ROM (`e3131518b608fe444e03828db91ed05f0c5065a482b2635ce982e27e0ff93ff8`),
+  and of the 220 family (`5987947cb6b9330459ffba59bee44bd843134fe91baccb39d11cf9bf99fb4613`,
+  `fd123e66beadaf844cb220a44166ea33f9fd0d64bafb9e6399febff445429db2`,
+  `24e388c72df21237a89d8d775d41a90208af24c4112c61429b8e47f190ac18c6`),
+  supplied by the owner. SHA-256 of each file; the files are not here.
+- Philips, *CD-i 210 /20 /25 service manual*
+  (<https://archive.org/details/cd-i-210-20-25-service-manual>,
+  `e9e718bd4b1ebf49000a43a77fa026c6c3b38a9048a8a1ef96689006f7d27acf`): the
+  processor's circuit diagram, the decoder and the signal list of a
+  different board, read from the page images.
+- Philips Media fax, *MonoII Player Status*, 9 February 1994
+  (<http://www.icdia.co.uk/docs/mono2status.zip>,
+  `082a8e67d7f4f114d27cc98f222b5a506c50e9d085b7adb86552f5ca7112b969` for the
+  PDF inside): the three Philips main boards and their parts.
+- Motorola technical summaries for the MCD221
+  (<http://www.icdia.co.uk/docs/mcd221tsrev0.pdf>,
+  `a9939eb7e0e9c42b1add2723addca1b118499aa4023ad941bbcce5a5b6e462c9`), the
+  MCD270 (<http://www.icdia.co.uk/docs/mcd270ts.pdf>,
+  `cf9583fb9725139c9b04a335178cab4ef4ead3d3cb4d64d473e45a5cef13e95f`) and
+  the MCD251 (<http://www.icdia.co.uk/docs/mcd251ts.pdf>,
+  `fbf214d5c167459aad69d9e19cf1973358b689203c69e68eb3a09058667d8ba2`), and
+  application note AN1244, *A Single Board CD-i Player with MPEG*, in the
+  1995 data book below: Motorola's own board with an MC68341, not a Philips
+  player. Not yet used.
 
 Read and found not to settle the open points:
 

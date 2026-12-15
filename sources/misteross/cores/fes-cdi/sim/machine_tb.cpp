@@ -48,11 +48,13 @@ struct Machine {
     std::vector<uint8_t> rom = std::vector<uint8_t>(1u << 20, 0xff);
     std::vector<uint8_t> ram[2] = {std::vector<uint8_t>(BANK_BYTES, 0), std::vector<uint8_t>(BANK_BYTES, 0)};
     uint64_t clocks = 0;
+    std::vector<uint8_t> board = std::vector<uint8_t>(1u << 20, 0);   // h300000-h3FFFFF
+    unsigned board_outside = 0;            // board_cs up for another address
     uint64_t de_clock = 0;                 // when DCR1's DE was written as one
     bool da_at_de = true;
 
     Machine() {
-        top.in2_n = top.in4_n = top.in5_n = top.nmi_n = top.int1_n = top.int2_n = 1;
+        top.in2_n = top.in4_n = top.in5_n = top.nmi_n = top.int2_n = 1;
         top.rxd = 1;
         top.req1_n = top.req2_n = top.done_n = 1;
         top.bank1 = top.bank2 = 1;
@@ -88,6 +90,13 @@ struct Machine {
                     bank[a + 1] = uint8_t(top.bus_wdata);
                 } else bank[a] = uint8_t(top.bus_wdata);
             } else top.ram_rdata = top.bus_word ? uint16_t(bank[a] << 8 | bank[a + 1]) : bank[a];
+        }
+        if (top.board_cs != (top.bus_addr >> 20 == 3)) ++board_outside;
+        if (top.bus_req && top.board_cs) {
+            const uint32_t a = top.bus_addr & 0xfffff;
+            top.ext_ack = 1;
+            if (top.bus_we) board[a] = uint8_t(top.bus_wdata);
+            else top.ext_rdata = board[a];
         }
         top.eval();
         if (top.bus_req && top.bus_we && top.bus_word && top.bus_addr == DCR1 && (top.bus_wdata & 0x8000) && !de_clock) {
@@ -125,6 +134,8 @@ void boot() {
                          copy_word(0x000100, 0x002000) + copy_word(0x040100, 0x002002) +
                          copy_word(0x200100, 0x002004) + copy_word(0x240100, 0x002006) +
                          copy_word(ROM + 4, 0x002008) +
+                         word_to(0x1111, 0x210000) + Words{0x13fc, 0x00a7} + address(0x310001) +   // MOVE.B #$A7,$310001
+                         copy_byte(0x310001, 0x00200a) + copy_word(0x210000, 0x00200c) +
                          word_to(0x0001, CSR1);
     const uint32_t resume = ENTRY + 2 * uint32_t(before.size() + fault.size());
     m.load(ROM, address(0x00008000) + address(ENTRY));
@@ -143,6 +154,10 @@ void boot() {
     equal("boot: the four are different places", m.ram[0][0x100] == 0x12 && m.ram[1][0x100] == 0x56 &&
           m.ram[0][0x40100] == 0x9a && m.ram[1][0x40100] == 0xde, 1);
     equal("boot: the ROM is at h400000 after the swap", m.word(0x002008), uint16_t(ENTRY >> 16));
+    equal("boot: a board device at h310001 holds its byte", m.board[0x10001], 0xa7);
+    equal("boot: and reads it back", m.word(0x00200a) >> 8, 0xa7);
+    equal("boot: the DRAM under it at h210000 is untouched", m.word(0x00200c), 0x1111);
+    equal("boot: the board select is h300000-h3FFFFF alone", m.board_outside, 0);
     equal("boot: one bus error was taken", m.word(0x002040), 1);
     equal("boot: with the long frame's format and the bus-error vector", m.word(0x002042), 0xf008);
     equal("boot: the MCD212 flagged it, once", m.word(0x002020), 0x0100);

@@ -2005,6 +2005,51 @@
       "quality_tier": null
     },
     {
+      "id": "cdi",
+      "label": "CD-i (simulation)",
+      "tier": "bring-up",
+      "covers": [
+        "fes-cdi"
+      ],
+      "paths": [],
+      "recipe": false,
+      "library_standing": null,
+      "in_bootstrap_image": false,
+      "oss_lock": null,
+      "board": "none",
+      "router": "No place-and-route producer.",
+      "quartus": "No Quartus flow. No synthesis front end has parsed this RTL.",
+      "features": "Verilator runs the first-party SCC68070 with the system half of the MCD212: memory swap, decode, DRAM banks, watchdog, registers and line counters. No picture, CD, audio or digital video.",
+      "notes": "Written from the parts' documents; the target board is the Philips CDI 490. No board top, package or library entry. No Philips ROM is in the repository.",
+      "evidence": [
+        "sources/misteross/cores/fes-cdi/README.md"
+      ],
+      "oss_note": "No bitstream and no toolchain lock.",
+      "tier_role": "bring-up",
+      "family": null,
+      "variant": null,
+      "signals": {
+        "as_of": "2026-10-29",
+        "window_start": "2026-08-30",
+        "recent_cutoff": "2026-10-16",
+        "catalog_weight": "weak",
+        "last_rtl_change": null,
+        "last_rtl_sha": null,
+        "last_rtl_subject": null,
+        "last_host_change": null,
+        "last_host_sha": null,
+        "last_host_subject": null,
+        "last_hil_pass": null,
+        "hil_note": null,
+        "hil_scope": null,
+        "open_issues": [],
+        "media_gen": "none",
+        "image_role": "none",
+        "catalog_standing": null
+      },
+      "quality_tier": null
+    },
+    {
       "id": "i386",
       "label": "`fes_i386_cpu`",
       "tier": "shared",

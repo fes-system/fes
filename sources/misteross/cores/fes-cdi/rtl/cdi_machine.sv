@@ -1,12 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A CD-i player's processor and system controller: the SCC68070 and the
-// MCD212, with the memories and the system I/O devices outside. See
-// ../README.md for what is and is not here.
+// MCD212, with the memories and the board's devices outside. The board is
+// the Philips CDI 490's, as far as its system ROM and the documents show
+// it. See ../README.md for what is and is not here, and for the sources.
 //
-// CHOICE: the MCD212 has address lines to A22; it is selected here for
-// everything below h800000. No document read so far gives a player's
-// decode above that, the devices on CSIO, or where the MCD212's INT goes,
-// so `video_irq` is brought out and not connected to the processor.
+// The board's devices are at h300000 (CD and audio), h310000 (the slave
+// processor) and h320000 (the clock and non-volatile RAM): the port
+// addresses in the system ROM's device descriptors. That is inside the
+// MCD212's DRAM range, so the board's decoder must deselect the MCD212
+// there.
+// CHOICE: it does so for all of h300000-h3FFFFF. The decoder's equations
+// are not published; the CDI 210's decoder works on A23-A15.
+//
+// The MCD212's INT drives INT1N: the ROM's video driver sets INT1's level
+// in LIR, and its CD driver sets INT2's. INT2N, the slave's IN2N and the
+// digital-video slot's IN4N are ports.
+//
+// CHOICE: the MCD212 is selected for everything else below h800000, and
+// everything above is the `ext_*` ports'.
 //
 // CHOICE: the processor's RESET instruction does not reset the MCD212. An
 // interrupt acknowledge cycle is kept from the MCD212, so its watchdog does
@@ -41,8 +52,9 @@ module cdi_machine (
     input  logic        ext_err,
     input  logic [15:0] ext_rdata,
     input  logic        ext_avec,
+    output logic        board_cs,          // h300000-h3FFFFF: a board device, answered through ext_*
 
-    input  logic        in2_n, in4_n, in5_n, nmi_n, int1_n, int2_n,
+    input  logic        in2_n, in4_n, in5_n, nmi_n, int2_n,
     input  logic        timer_tick, uart_tick, i2c_tick,
     input  logic        t1_in, t2_in,
     output logic        t1_out, t2_out, t1_oe, t2_oe,
@@ -61,14 +73,15 @@ module cdi_machine (
     logic        bus_ack, bus_err, video_ack, video_err;
     logic [15:0] bus_rdata, video_rdata;
     wire acknowledge = bus_fc == 3'b111;
-    wire video_cs = !acknowledge && bus_addr[31:23] == 9'd0;
+    assign board_cs = !acknowledge && bus_addr[31:20] == 12'h003;
+    wire video_cs = !acknowledge && bus_addr[31:23] == 9'd0 && !board_cs;
 
     // verilator lint_off PINCONNECTEMPTY
     fes_68070 cpu (
         .clk, .reset,
         .bus_req, .bus_we, .bus_word, .bus_addr, .bus_wdata, .bus_fc, .bus_lock(), .bus_dma,
         .bus_ack, .bus_err, .bus_rdata, .bus_avec(ext_avec),
-        .in2_n, .in4_n, .in5_n, .nmi_n, .int1_n, .int2_n,
+        .in2_n, .in4_n, .in5_n, .nmi_n, .int1_n(!video_irq), .int2_n,
         .timer_tick, .uart_tick, .i2c_tick, .t1_in, .t2_in, .t1_out, .t2_out, .t1_oe, .t2_oe,
         .rxd, .cts_n, .txd, .scl_in, .sda_in, .scl_low, .sda_low,
         .req1_n, .req2_n, .rdy_n, .done_n, .dma_wdata, .ack1, .ack2, .dtc, .done_low,
