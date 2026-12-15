@@ -583,9 +583,78 @@ void picture() {
     s.method = 0x0303;
     set(s);
     equal("CLUT7: seven do", part.pixel(0, 8), RED);
-    s.method = 0x0305;                     // DYUV, not written
+    s.method = 0x030b;                     // CLUT4, not written
     set(s);
     equal("a coding method not written is a transparent plane", part.pixel(0, 0), BLUE);
+
+    // DYUV: two lines of each plane against section 7.1 restated, through a weight of 63.
+    {
+        constexpr uint32_t DA = 0x014000, DB = 0x220000;
+        uint8_t data[2][768];
+        uint32_t seed = 12345;
+        for (int plane = 0; plane < 2; ++plane)
+            for (unsigned n = 0; n < 768; ++n) {
+                seed = seed * 1103515245u + 12345u;
+                // Mostly small steps, so that some pixels are inside the limits and some outside.
+                data[plane][n] = uint8_t((seed >> 16) & ((seed >> 28) < 12 ? 0x33 : 0xff));
+                if (n & 1) part.bytes((plane ? DB : DA) + n - 1, {data[plane][n - 1], data[plane][n]});
+            }
+        auto model = [&](int plane, uint32_t start, unsigned line, unsigned x) {
+            static const int Q[16] = {0, 1, 4, 9, 16, 27, 44, 79, 128, 177, 212, 229, 240, 247, 252, 255};
+            const uint8_t *row = data[plane] + 384 * line;
+            int y = start >> 16 & 0xff, u = start >> 8 & 0xff, v = start & 0xff, py = 0, pu = 0, pv = 0;
+            for (unsigned pair = 0; pair <= x / 2; ++pair) {
+                u = (u + Q[row[2 * pair] >> 4]) & 0xff;
+                v = (v + Q[row[2 * pair + 1] >> 4]) & 0xff;
+                y = (y + Q[row[2 * pair] & 15]) & 0xff;
+                py = y; pu = u; pv = v;
+                y = (y + Q[row[2 * pair + 1] & 15]) & 0xff;
+            }
+            if (x & 1) {
+                py = y;
+                if (x != 383) {
+                    pu = (u + ((u + Q[row[x + 1] >> 4]) & 0xff)) >> 1;
+                    pv = (v + ((v + Q[row[x + 2] >> 4]) & 0xff)) >> 1;
+                }
+            }
+            auto out = [](int value) {
+                const int limited = value < 0 ? 0 : value > 255 ? 255 : value;
+                const int level = (((limited & ~1) - 16) * 63 >> 6) + 16;      // seven bits, then the weight
+                return uint32_t(level < 0 ? 0 : level);
+            };
+            return out((py * 256 + 351 * (pv - 128)) >> 8) << 16 |
+                   out((py * 256 - 86 * (pu - 128) - 179 * (pv - 128)) >> 8) << 8 | out((py * 256 + 444 * (pu - 128)) >> 8);
+        };
+        auto whole = [&](int plane, uint32_t start) {
+            unsigned wrong = 0, limited = 0;
+            for (unsigned line = 0; line < 2; ++line)
+                for (unsigned x = 0; x < 384; ++x) {
+                    const uint32_t want = model(plane, start, line, x);
+                    wrong += part.pixel(line, 2 * x) != want;
+                    limited += (want >> 16) == 0 || (want >> 16) >= 250 || (want & 0xff) == 0 || (want & 0xff) >= 250;
+                }
+            return wrong ? wrong : limited > 20 && limited < 700 ? 0 : 1000 + limited;
+        };
+        s = {};
+        s.method = 0x0305;                 // plane A in DYUV, never transparent
+        s.transparency = 0x800108;
+        set(s);
+        part.put(0x400 + 4 * 16, {0xca408080, 0x50014000});    // in place of the ICA's last two
+        part.shown();
+        equal("DYUV: two lines of plane A, every pixel", whole(0, 0x408080), 0);
+        equal("DYUV: the colour key is false for its pixels", part.pixel(0, 0) != BLUE && part.pixel(0, 0) != BLACK, 1);
+        part.put(0x400 + 4 * 16, {0xcaa06090, 0x50014000});
+        part.shown();
+        equal("DYUV: from another start value", whole(0, 0xa06090), 0);
+
+        s = {};
+        s.method = 0x0503;                 // plane B in DYUV, plane A always transparent
+        s.transparency = 0x800800;
+        part.put(0x200400, {0xc3000002, 0x80202020, 0x81fcfcfc, 0x850000fc, 0xc6202020, 0xdc00003f, 0xcb808080, 0x50220000});
+        set(s);
+        equal("DYUV: two lines of plane B, every pixel", whole(1, 0x808080), 0);
+        part.put(0x200400, {0xc3000002, 0x80202020, 0x81fcfcfc, 0x850000fc, 0xc6202020, 0xdc00003f, 0x50210000});
+    }
 
     // The cursor at double-resolution X 10, line 2: h8001 then hFFFF.
     s = {};
@@ -619,6 +688,10 @@ void picture() {
     set(s);
     equal("DCA: a line's reload VSR is the following line's start", part.pixel(1, 0) == 0xf8f800 && part.pixel(2, 0) == GREEN, 1);
     equal("DCA: and the next line follows on from it", part.pixel(3, 0), RED);
+    part.put(0x3044, 0xc0000300);
+    set(s);
+    equal("DCA: a line's coding method is the following line's too", part.pixel(1, 0) == 0xf8f800 && part.pixel(2, 0) == BACKDROP, 1);
+    part.put(0x3044, 0x10000000);
     part.write(DCR1, 0xc200);
 
     // The processor in the DRAM throughout a field.
