@@ -19,6 +19,9 @@ const (
 	softwareBasePath    = "/etc/fes/software-base.json"
 	maxSoftwareBaseSize = 64 << 10
 	fdtMagic            = 0xd00dfeed
+	fdtHeaderBytes      = 40
+	fdtMinVersion       = 16
+	fdtBeginNodeTok     = 1
 )
 
 // LinuxImageDescriptor describes an appliance release directory (release.json
@@ -89,8 +92,8 @@ func TamaGoImageDescriptor(fitPath, version, fesRevision string) (corecatalog.OS
 	if err != nil {
 		return corecatalog.OSImageDescriptor{}, err
 	}
-	if len(data) < 40 || binary.BigEndian.Uint32(data[0:4]) != fdtMagic || int(binary.BigEndian.Uint32(data[4:8])) > len(data) {
-		return corecatalog.OSImageDescriptor{}, errors.New("dual-boot FIT has no valid FDT header")
+	if err := checkDualBootFIT(data); err != nil {
+		return corecatalog.OSImageDescriptor{}, err
 	}
 	sha, size, err := hashFile(fitPath, corecatalog.MaxDualBootFITSize)
 	if err != nil {
@@ -115,4 +118,44 @@ func TamaGoImageDescriptor(fitPath, version, fesRevision string) (corecatalog.OS
 func validateUnpublished(d corecatalog.OSImageDescriptor) error {
 	d.Payload.URL = "blobs/pending"
 	return d.Validate()
+}
+
+// checkDualBootFIT applies the kit's own upload check
+// (platform/embedded/tamago/storagepolicy.ValidateDualBootFIT, in a module
+// this one cannot import) so the catalog never lists a FIT the kit refuses.
+func checkDualBootFIT(data []byte) error {
+	bad := func(format string, args ...any) error {
+		return fmt.Errorf("dual-boot FIT: "+format, args...)
+	}
+	total := uint64(len(data))
+	if total < fdtHeaderBytes {
+		return bad("%d bytes is shorter than an FDT header", total)
+	}
+	word := func(off int) uint64 { return uint64(binary.BigEndian.Uint32(data[off : off+4])) }
+	if magic := word(0); magic != fdtMagic {
+		return bad("bad magic %#x", magic)
+	}
+	totalsize, offStruct, offStrings := word(4), word(8), word(12)
+	version, lastComp := word(20), word(24)
+	sizeStrings, sizeStruct := word(32), word(36)
+	switch {
+	case totalsize < fdtHeaderBytes || totalsize > total:
+		return bad("totalsize %d invalid for %d-byte image", totalsize, total)
+	case version < fdtMinVersion || lastComp > version:
+		return bad("unsupported FDT version %d (last_comp %d)", version, lastComp)
+	case offStruct < fdtHeaderBytes || offStruct >= totalsize || offStruct%4 != 0:
+		return bad("invalid struct offset %d", offStruct)
+	case offStrings < fdtHeaderBytes || offStrings > totalsize:
+		return bad("invalid strings offset %d", offStrings)
+	case offStruct+sizeStruct > totalsize:
+		return bad("struct block exceeds totalsize")
+	case offStrings+sizeStrings > totalsize:
+		return bad("strings block exceeds totalsize")
+	case offStruct+4 > totalsize:
+		return bad("struct block too small for root node")
+	}
+	if tok := word(int(offStruct)); tok != fdtBeginNodeTok {
+		return bad("expected FDT_BEGIN_NODE, got %d", tok)
+	}
+	return nil
 }

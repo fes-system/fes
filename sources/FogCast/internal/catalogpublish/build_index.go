@@ -597,6 +597,17 @@ func (p *publisher) buildOSImage(img OSImageSpec, defaultPublishedAt string) (co
 	ext := ".img"
 	if desc.Payload.Kind == corecatalog.PayloadDualBootFIT {
 		ext = ".itb"
+		// Size is bounded by the descriptor check below and the snapshot.
+		if size > corecatalog.MaxDualBootFITSize {
+			return corecatalog.OSImageV2{}, errors.New("descriptor: dual-boot FIT exceeds 16 MiB")
+		}
+		fit, err := os.ReadFile(snapshotPath)
+		if err == nil {
+			err = checkDualBootFIT(fit)
+		}
+		if err != nil {
+			return corecatalog.OSImageV2{}, fmt.Errorf("payload: %w", err)
+		}
 	}
 	payload := p.stageSnapshotBlob(snapshotPath, shaHex, size, ext)
 	desc.Payload.URL = p.blobURL(payload.relPath)
