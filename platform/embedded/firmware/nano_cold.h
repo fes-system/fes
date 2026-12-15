@@ -141,6 +141,11 @@ int fes_nano_cold_ddr_close_target(struct fes_nano_cold *,uint64_t owner,uint64_
  * bound USB-PIO policy may keep its confirmed USB controller running. */
 int fes_nano_cold_sd_scope(struct fes_nano_cold *, uint64_t owner,
                            uint64_t epoch, unsigned active);
+/* Shared SD gate check during an active, not-yet-confirmed USB lease.
+ * Validates the same boot/CPU/bridge/PER0 reset state without requiring
+ * USB confirmation; callers still run usb_gate before non-USB SMCs. */
+int fes_nano_cold_sd_gate_scope(struct fes_nano_cold *, uint64_t owner,
+                                uint64_t epoch, unsigned active);
 /* Default USB-only PIO lease: SD and all bridges stay held. With an explicit
  * bound composition, sample exactly its cached SD/USB and existing bridge
  * targets. This function does not recursively audit USB or enable a bridge. */

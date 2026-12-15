@@ -8,6 +8,7 @@ package usbhub
 import (
 	"context"
 	"errors"
+	"runtime"
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/bt"
@@ -305,7 +306,18 @@ type Hub struct {
 	bondSaveFailed bool
 	btGeneration   uint64
 	padGeneration  uint64
+	splitTimer     *time.Timer
 }
+
+type splitPumpBus interface {
+	HasInFlightSplit() bool
+}
+
+const (
+	splitPumpMaxWindow = 2 * time.Millisecond
+	splitPumpStepWait  = 150 * time.Microsecond
+	splitPumpMaxIters  = 40
+)
 
 // NewHub constructs a Hub over bus. Call Close when shutting down wired pipes;
 // the caller keeps ownership of the underlying bus lease.
@@ -444,6 +456,30 @@ func (h *Hub) emit(ev DeviceEvent) {
 // Bluetooth returns the underlying Bluetooth manager.
 func (h *Hub) Bluetooth() *bt.Manager { return h.bt }
 
+// WiredCounts returns the count of currently attached wired USB keyboards,
+// mice, and gamepads without allocating.
+func (h *Hub) WiredCounts() (keyboards, mice, gamepads int) {
+	if h == nil {
+		return 0, 0, 0
+	}
+	for i := range h.wiredKeyboards {
+		if h.wiredKeyboards[i].active {
+			keyboards++
+		}
+	}
+	for i := range h.wiredMice {
+		if h.wiredMice[i].active {
+			mice++
+		}
+	}
+	for i := range h.wiredGamepads {
+		if h.wiredGamepads[i].active {
+			gamepads++
+		}
+	}
+	return keyboards, mice, gamepads
+}
+
 // Ready returns the underlying bus interrupt notification channel, or nil.
 func (h *Hub) Ready() <-chan struct{} {
 	if h == nil || h.bus == nil {
@@ -525,12 +561,55 @@ func (h *Hub) Close() {
 	for i := range h.wiredGamepads {
 		h.closeWiredGamepad(i)
 	}
+	if h.splitTimer != nil {
+		if !h.splitTimer.Stop() {
+			select {
+			case <-h.splitTimer.C:
+			default:
+			}
+		}
+	}
 	if merged := h.computeMouseButtons(); merged != h.mergedMouseButtons {
 		h.mergedMouseButtons = merged
 		h.enqueueMouse(MouseUpdate{Buttons: merged})
 	}
 	h.recomputeKeyboard()
 	h.recomputeGamepad()
+}
+
+func (h *Hub) resetSplitTimer(d time.Duration) <-chan time.Time {
+	if h.splitTimer == nil {
+		h.splitTimer = time.NewTimer(d)
+		return h.splitTimer.C
+	}
+	if !h.splitTimer.Stop() {
+		select {
+		case <-h.splitTimer.C:
+		default:
+		}
+	}
+	h.splitTimer.Reset(d)
+	return h.splitTimer.C
+}
+
+func (h *Hub) pumpInFlightSplits(sp splitPumpBus) error {
+	deadline := h.cfg.Now().Add(splitPumpMaxWindow)
+	ready := h.bus.Ready()
+	for iter := 0; iter < splitPumpMaxIters && sp.HasInFlightSplit() && h.cfg.Now().Before(deadline); iter++ {
+		if ready != nil {
+			timerC := h.resetSplitTimer(splitPumpStepWait)
+			select {
+			case <-ready:
+			case <-timerC:
+			}
+		} else {
+			runtime.Gosched()
+		}
+		if err := h.bus.Service(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Service advances the USB bus, processes live attach/detach transitions across
@@ -545,6 +624,14 @@ func (h *Hub) Service() error {
 			return nil
 		}
 		return err
+	}
+	if sp, ok := h.bus.(splitPumpBus); ok && sp.HasInFlightSplit() {
+		if err := h.pumpInFlightSplits(sp); err != nil {
+			if errors.Is(err, usbcontrol.ErrTransition) || errors.Is(err, usbcontrol.ErrBusy) {
+				return nil
+			}
+			return err
+		}
 	}
 	if !h.initialized {
 		h.initialized = true

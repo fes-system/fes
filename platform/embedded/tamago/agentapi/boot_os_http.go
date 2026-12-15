@@ -25,13 +25,24 @@ const (
 // ErrBootUploadBusy indicates hot-deploy upload is rejected while a session or reboot is active.
 var ErrBootUploadBusy = errors.New("boot upload unavailable while session or reboot is active")
 
+// BootTrialStatus reports A/B upload trial and rollback state on GET /v1/boot/os.
+type BootTrialStatus struct {
+	State          string `json:"state"`
+	Attempts       int    `json:"attempts,omitempty"`
+	SHA256         string `json:"sha256,omitempty"`
+	RestoredSHA256 string `json:"restored_sha256,omitempty"`
+	Error          string `json:"error,omitempty"`
+}
+
 // BootOSStatus describes the dual-boot selector state visible from TamaGo.
 type BootOSStatus struct {
-	Active  string `json:"active"`
-	Default string `json:"default"`
-	Next    string `json:"next"`
-	Source  string `json:"source,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Active          string           `json:"active"`
+	Default         string           `json:"default"`
+	Next            string           `json:"next"`
+	Source          string           `json:"source,omitempty"`
+	Error           string           `json:"error,omitempty"`
+	BackupAvailable bool             `json:"backup_available,omitempty"`
+	Trial           *BootTrialStatus `json:"trial,omitempty"`
 }
 
 // BootOSRequest selects linux or tamago for the next reboot or persistently.

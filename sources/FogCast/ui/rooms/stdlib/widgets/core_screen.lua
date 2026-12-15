@@ -169,7 +169,7 @@ local opening = {rows = {}, controls = {}}
 local cmds = {}
 local heights = {}
 local boot = 0
-local held_w, held_h, held_rev, held_overlay, held_session = -1, -1, -1, false, ""
+local held_w, held_h, held_rev, held_overlay, held_session, held_icon = -1, -1, -1, false, "", ""
 local visible_games = 1
 
 local chosen = initial_game_id ~= "" and initial_game_id or (core_choices[selected_core] or {}).game_id or ""
@@ -823,14 +823,15 @@ local function machine_panel()
   local ix, iw = x + pad, w - 2 * pad
   local yy = y + pad
   local bw, bh = 48, 40
-  rect(ix, yy, bw, bh, families.ground(selected_core))
+  local ground = families.ground(selected_core)
+  rect(ix, yy, bw, bh, ground)
   local icon = families.icon_for(selected_core)
   if icon and icon.ready and not icon.err and icon.w > 0 and icon.h > 0 then
     local s = math.min((bw - 6) / icon.w, (bh - 6) / icon.h)
     local dw, dh = icon.w * s, icon.h * s
     image_row(icon, ix + (bw - dw) / 2, yy + (bh - dh) / 2, dw, dh)
   else
-    text(spec().mark or "", ix, yy + 16, 8, T.label_bar, bw, "pixel", "center")
+    text(spec().mark or "", ix, yy + 16, 8, ink(T.label_bar, ground), bw, "pixel", "center")
   end
   local tx = ix + bw + 6
   text(spec().label, tx, yy - 2, 8, ink(T.on_accent, "raised"), x + w - pad - tx, BODY)
@@ -1122,6 +1123,13 @@ local function head_sig()
 end
 -- What the machine panel shows. A move in the games list leaves it alone
 -- unless the chosen game changes one of these.
+-- The machine's catalog icon can arrive after the panel was first drawn;
+-- its key once ready repaints the panel.
+local function icon_state()
+  local icon = families.icon_for(selected_core)
+  return (icon and icon.ready and not icon.err) and tostring(icon) or ""
+end
+
 local function upper_sig()
   local game = focused()
   local c = computers[selected_core]
@@ -1132,7 +1140,7 @@ local function upper_sig()
     tostring(game and game.launchable), tostring(game and game.firmware_required and not game.firmware_ready),
     tostring(game ~= nil), tostring(hardware_unavailable), tostring(library_loaded), tostring(game_count()),
     tostring(c and c.ready), c and c.unavailable_reason or "", tostring(overlay),
-    room.width, room.height,
+    room.width, room.height, icon_state(),
   }, "|")
 end
 local function build(part, sig, fn)
@@ -1161,6 +1169,7 @@ local function scene_same()
   if rev ~= held_rev then return false end
   if session.state() ~= held_session then return false end
   if (room.overlay and true or false) ~= held_overlay then return false end
+  if icon_state() ~= held_icon then return false end
   return true
 end
 local function remember_scene()
@@ -1168,6 +1177,7 @@ local function remember_scene()
   held_rev = rev
   held_overlay = overlay
   held_session = session.state()
+  held_icon = icon_state()
 end
 
 -- One step towards the current picture: rebuild one stale part, and present

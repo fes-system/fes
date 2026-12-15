@@ -87,6 +87,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	var initialBootCfg bootconfig.Config
 	var initialBootSrc string
 	var initialBootErr error
+	var initialTrialCfg bootconfig.TrialConfig
+	var initialTrialPresent bool
+	var initialTrialErr error
+	var initialBackupAvail bool
 	if err == nil && programWritableVol != nil {
 		if cleared, clearErr := bootconfig.ClearNextIfTarget(ctx, programWritableVol, bootconfig.OSTamago); clearErr != nil {
 			fmt.Printf("FES_NATIVE_BOOT_CFG_WARN err=%v\n", clearErr)
@@ -98,6 +102,8 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			}
 		}
 		initialBootCfg, initialBootSrc, initialBootErr = bootconfig.Load(programWritableVol)
+		initialTrialCfg, initialTrialPresent, initialTrialErr = bootconfig.LoadTrial(programWritableVol)
+		initialBackupAvail = programWritableVol.HasValidDualBootBackup()
 	}
 	if err == nil && startup.Agent != nil && programWritableStorageSelected && de25nano.NetworkEnabled() {
 		id, seedErr := store.RotateBootID(ctx)
@@ -267,7 +273,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	targetOpts.Watchdog = wdtSup
 	targetOpts.HDMI = hdmiCtrl
 	targetOpts.Clock = de25nano.WallClock()
+	sharedInputDiagnostics.setMode("uart")
 	targetOpts.GIC = activeGIC
+	targetOpts.Input = &sharedInputDiagnostics
 	if openedPkgStore != nil {
 		targetOpts.Packages = &programPackageStore{store: openedPkgStore, service: programService}
 	}
@@ -286,8 +294,20 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		programStorageCtrl.setRuntime(programService, lease)
 		targetOpts.StorageExpander = programStorageCtrl
 	}
+	var bootSwitch *programBootSwitcher
 	if programWritableVol != nil {
-		bootSwitch := newProgramBootSwitcher(programWritableVol, lease, programService, initialBootCfg, initialBootSrc, initialBootErr)
+		bootSwitch = newProgramBootSwitcher(
+			programWritableVol,
+			lease,
+			programService,
+			initialBootCfg,
+			initialBootSrc,
+			initialBootErr,
+			initialBackupAvail,
+			initialTrialCfg,
+			initialTrialPresent,
+			initialTrialErr,
+		)
 		targetOpts.BootSwitch = bootSwitch
 		targetOpts.OnBootSwitchReboot = func() {
 			go func() {
@@ -355,12 +375,13 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	var platform tenfoot.Platform = serialPlatform
 	inputMode := "uart"
 	var activeHub *usbhub.Hub
+	var sharedMulti *sharedProgramMulti
 	defer func() {
 		if activeHub != nil {
 			activeHub.Close()
 		}
 	}()
-	if expectedUSBControl != "" && expectedTenfootUARTOnly != "1" {
+	if expectedUSBControl != "" && expectedTenfootUARTOnly != "1" && (programBusHost != nil || programGamepadSource != nil || programKeyboardSource != nil) {
 		cleanupUSBIRQ, err := enableProgramUSBIRQ(activeGIC)
 		if err != nil {
 			panic(err)
@@ -413,8 +434,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			activeHub = hub
 			keys := nativefabric.ProgramGamepadKeys{Up: 0x52, Down: 0x51, Left: 0x50, Right: 0x4f}
 			keys.Buttons[0], keys.Buttons[1] = 0x16, 0x2c
+			sharedMulti = &sharedProgramMulti{hub: hub, metrics: &sharedInputMetrics, diag: &sharedInputDiagnostics}
 			var multiPlatform *nativefabric.ProgramMultiInputPlatform
-			multiPlatform, err = nativefabric.NewProgramMultiInputPlatform(serialPlatform, nativeProgramBackend, &sharedProgramMulti{hub: hub, metrics: &sharedInputMetrics}, nativefabric.ProgramMultiConfig{
+			multiPlatform, err = nativefabric.NewProgramMultiInputPlatform(serialPlatform, nativeProgramBackend, sharedMulti, nativefabric.ProgramMultiConfig{
 				MenuButtons:     input.GamepadButtons{Confirm: 1, Back: 2},
 				CoreKeys:        keys,
 				PairingDuration: 30 * time.Second,
@@ -438,6 +460,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			panic(err)
 		}
 		inputMode = "uart+shared-usb-" + expectedUSBInput
+		sharedInputDiagnostics.setMode(inputMode)
+		if sharedMulti != nil {
+			sharedMulti.syncDiagnostics()
+		}
 	}
 
 	display := "serial-state-only"
@@ -456,11 +482,14 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		platform = menu
 		display = "fpga-menu"
 	}
-	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, programVolume, programWritableFS, programWritableVol, lease)
+	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, &sharedInputDiagnostics, programVolume, programWritableFS, programWritableVol, bootSwitch, targetOpts.OnBootSwitchReboot, lease)
 	if err != nil {
 		panic(err)
 	}
 	defer stopAgent()
+	if bootSwitch != nil {
+		bootSwitch.FinalizeStartupTrial(context.Background())
+	}
 	fmt.Printf("FES_NATIVE_TENFOOT_BEGIN display=%s input=%s preferences=%s\n", display, inputMode, startup.PreferencesMode)
 	nativeProgramPlatform = platform
 	if err := tenfoot.RunPlatform(context.Background(), app, renderDevice, nativeProgramPlatform); err != nil {

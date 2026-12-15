@@ -340,6 +340,157 @@ int main(void) {
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn(token, result.stdout)
 
+    def test_shared_sd_gate_permits_usb_confirm_before_confirmation(self):
+        harness = r"""
+#include <assert.h>
+#include <stdio.h>
+#include "nano_usb_fixture.h"
+
+static uint32_t sim_quiet = FES_NANO_PRODUCERS_ALL;
+static struct test t;
+static struct fes_nano_sd sd_svc;
+static struct fes_nano_usb_service usb_svc;
+
+static int sim_quiesce(void *p, uint32_t b) { (void)p; (void)b; return 0; }
+static int sim_quiescent(void *p, uint32_t *b) { (void)p; *b = sim_quiet; return 0; }
+static int sim_cold_snapshot(void *p, uint64_t owner, uint64_t epoch, struct fes_nano_cold_observation *out) {
+    struct test *tp = p;
+    return fes_nano_cold_snapshot(&tp->cold, owner, epoch, sim_quiescent, p, out);
+}
+static int sim_read_per0(void *p, uint32_t *v) { *v = ((struct test *)p)->h.per0; return 0; }
+static int sim_assert_per0(void *p, uint32_t m) { ((struct test *)p)->h.per0 |= m; return 0; }
+static int sim_disable(void *p, uint32_t m, unsigned f) { (void)p; (void)m; (void)f; return 0; }
+static int sim_enable(void *p, uint32_t m, unsigned f) { (void)p; (void)m; (void)f; return 0; }
+
+int fes_nano_menu_mac_reset_mask(const struct fes_nano_cold *s, uint32_t *released) {
+    (void)s; *released = 0; return 1;
+}
+
+static int sd_shared_valid(void *ctx, const struct fes_nano_bridges *b, const struct fes_nano_sd *s) {
+    return ctx == &t.platform && b == &t.bridges && s == &sd_svc &&
+        t.platform.initialized && !t.platform.failed && !t.platform.allow_dma &&
+        !b->failed && !b->device_lease;
+}
+
+static int sd_shared_contained(void *ctx, uint64_t owner, uint64_t epoch, unsigned active, unsigned prepared) {
+    if (ctx != &t.platform || !t.platform.initialized || t.platform.failed ||
+        t.platform.allow_dma || t.platform.active != active || t.platform.prepared != prepared)
+        return -1;
+    if (t.usb.active && !t.usb.confirmed)
+        return fes_nano_cold_sd_gate_scope(&t.cold, owner, epoch, active) == 0 ? 0 : -1;
+    return fes_nano_cold_sd_scope(&t.cold, owner, epoch, active) == 0 ? 0 : -1;
+}
+
+static void init_model(void) {
+    memset(&t, 0, sizeof(t));
+    memset(&sd_svc, 0, sizeof(sd_svc));
+    memset(&usb_svc, 0, sizeof(usb_svc));
+    boot(&t);
+    memset(&t.bridges, 0, sizeof(t.bridges));
+    assert(initialize(&t) == 0);
+    struct fes_nano_usb_io uio = {&t.h, read32, write32, barrier, wait_poll, usb_ready, usb_prepare, 0, usb_prepare, 0};
+    assert(fes_nano_usb_platform_init(&t.usb, &t.cold, uio, FES_NANO_USB_QUALIFIED) == 0);
+    assert(fes_nano_usb_composition_init(&t.composition, &t.cold, &t.usb, &t.platform) == 0);
+    struct fes_nano_usb_producer_ops pops = {&t, owns, sim_quiesce, sim_quiescent, sim_cold_snapshot};
+    assert(fes_nano_usb_master_init(&t.master, &t.composition, pops) == 0);
+    uint8_t chain[32] = {0x42};
+    struct fes_nano_boot_policy pol = {
+        .qualifications = FES_NANO_BOOT_QUALIFIED,
+        .history = t.cold.record.boot.history,
+        .fabric = t.cold.record.boot.fabric,
+        .producers = t.cold.record.boot.producers,
+    };
+    memcpy(pol.chain, chain, 32);
+    struct fes_nano_master_ops mops = {&t, owns, sim_quiesce, sim_quiescent, sim_read_per0, sim_assert_per0, barrier, wait_poll};
+    struct fes_nano_bridge_ops bops = {.context = &t, .read_reset = bridge_read, .disable = sim_disable, .enable = sim_enable};
+    assert(fes_nano_boot_accept(&t.master_boot, &t.bridges, &t.cold.record.boot, &pol, mops, bops) == 0);
+    assert(fes_nano_boot_bind_usb_pio(&t.master_boot, &t.bridges, 17, 7, fes_nano_usb_master_ops(&t.master)) == 0);
+
+    struct fes_nano_sd_ops sdops = fes_nano_sd_platform_ops(&t.platform);
+    struct fes_nano_sd_shared_ops sdshared = {&t.platform, sd_shared_valid, sd_shared_contained, 0};
+    assert(fes_nano_sd_init_shared(&sd_svc, &t.bridges, sdops, FES_NANO_SD_QUALIFIED, sdshared) == 0);
+
+    struct fes_nano_usb_service_ops uops = {
+        fes_nano_usb_platform_observe, fes_nano_usb_platform_acquire,
+        fes_nano_usb_platform_confirm, fes_nano_usb_platform_stop, fes_nano_usb_platform_idle
+    };
+    assert(fes_nano_usb_service_init_shared(&usb_svc, &t.bridges, &t.usb, uops,
+        fes_nano_usb_master_service_ops(&t.master)) == 0);
+}
+
+int main(void) {
+    uint64_t r[4];
+    init_model();
+
+    /* 1. USB_ACQUIRE enters active=1, confirmed=0. */
+    assert(fes_nano_sd_gate(&sd_svc, 0) == 0);
+    fes_nano_usb_service_sip(&usb_svc, FES_EMBEDDED_USB_ACQUIRE, 17, 0, 0, r);
+    assert(r[0] == FES_EMBEDDED_USB_OK && t.usb.active == 1 && t.usb.confirmed == 0);
+
+    /* Shared SD gate allows USB_CONFIRM (whereas direct fes_nano_cold_sd_scope still rejects unconfirmed USB). */
+    assert(fes_nano_sd_gate(&sd_svc, 0) == 0);
+    assert(!t.cold.failed && !t.usb.failed && !sd_svc.failed && !usb_svc.failed);
+
+    t.h.usb[0x10 / 4] = 1U << 31; /* idle bit set for confirm/ready */
+    fes_nano_usb_service_sip(&usb_svc, FES_EMBEDDED_USB_CONFIRM, 17, 1, 0, r);
+    assert(r[0] == FES_EMBEDDED_USB_OK && t.usb.active == 1 && t.usb.confirmed == 1 && r[3] == 2);
+
+    /* 2. Confirmed USB passes full fes_nano_cold_sd_scope across shared SD lifecycle + USB_STOP. */
+    assert(fes_nano_sd_gate(&sd_svc, 0) == 0);
+    assert(fes_nano_cold_sd_scope(&t.cold, 17, 7, 0) == 0);
+    fes_nano_sd_sip(&sd_svc, FES_EMBEDDED_SD_RESUME, 17, 0, 0, r);
+    assert(r[0] == FES_EMBEDDED_SD_OK && sd_svc.active && !sd_svc.prepared);
+    assert(fes_nano_sd_gate(&sd_svc, 0) == 1); /* busy while half-resumed */
+    native_prepare(&t);
+    fes_nano_sd_sip(&sd_svc, FES_EMBEDDED_SD_PREPARE, 17, 1, 0, r);
+    assert(r[0] == FES_EMBEDDED_SD_OK && sd_svc.prepared);
+    assert(fes_nano_sd_gate(&sd_svc, 0) == 0);
+    t.h.srs[0x234 / 4] = 0;
+    fes_nano_sd_sip(&sd_svc, FES_EMBEDDED_SD_STOP, 17, 2, 0, r);
+    assert(r[0] == FES_EMBEDDED_SD_OK && !sd_svc.active);
+    fes_nano_usb_service_sip(&usb_svc, FES_EMBEDDED_USB_STOP, 17, 2, 0, r);
+    assert(r[0] == FES_EMBEDDED_USB_OK && !t.usb.active && !t.usb.confirmed);
+
+    /* 3. Negative check: unexpected SD reset release during unconfirmed USB still fails closed. */
+    init_model();
+    fes_nano_usb_service_sip(&usb_svc, FES_EMBEDDED_USB_ACQUIRE, 17, 0, 0, r);
+    assert(r[0] == FES_EMBEDDED_USB_OK && t.usb.active == 1 && t.usb.confirmed == 0);
+    t.h.per0 &= ~FES_NANO_COLD_SD_RESET;
+    assert(fes_nano_sd_gate(&sd_svc, 0) < 0);
+    assert(t.cold.failed && sd_svc.failed);
+
+    puts("PASS shared-sd-usb-confirm");
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory(prefix="fes-nano-sd-usb-confirm-") as temp:
+            src = Path(temp) / "harness.c"
+            src.write_text(harness)
+            binary = Path(temp) / "test"
+            flags = [
+                "-std=c11", "-Wall", "-Wextra", "-Werror",
+                "-fsanitize=undefined", "-fno-sanitize-recover=all",
+                "-I" + str(FW), "-I" + str(FW / "tests"),
+                "-DFES_NANO_SD_SHARED=1",
+            ]
+            sources = [
+                FW / "nano_boot.c",
+                FW / "nano_cold.c",
+                FW / "nano_bridges.c",
+                FW / "nano_sd.c",
+                FW / "nano_sd_platform.c",
+                FW / "nano_usb_composition.c",
+                FW / "nano_usb_platform.c",
+                FW / "nano_usb_service.c",
+                src,
+            ]
+            cc = subprocess.run(["cc", *flags, *map(str, sources), "-o", str(binary)],
+                                capture_output=True, text=True, timeout=30)
+            self.assertEqual(cc.returncode, 0, cc.stderr)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("PASS shared-sd-usb-confirm", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

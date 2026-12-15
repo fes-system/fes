@@ -337,6 +337,18 @@ ordinary network update. Preserve the last named working rootfs during any
 one-time conversion of a direct-root card: never replace/unlink a mounted FAT
 image's last filename. Existing saves/configuration remain outside the images.
 
+## Publish to an update channel
+
+Update channels list OS images in the catalog's `os_images`
+([ADR 0012](adr/0012-os-images-follow-update-channels.md)). Each entry names an
+`fes.os-image` descriptor that carries `release.json`, the image's
+`/etc/fes/software-base.json` and what the card must already have (the
+bootstrap ABI and kernel). Write it from the release directory with
+`fes-catalog-publish os-image --linux-release` and list it with the image in
+the publisher spec ([publish spec](../config/catalog-v2/README.md#os-images)).
+Nightly lists kit-tested images from `main`; stable lists promoted nightly
+images. Kits do not yet read the list; until they do, use `fes-update` below.
+
 ## Update and recover
 
 Use the selected FogCast operator client with the existing private host config:

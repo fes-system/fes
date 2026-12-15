@@ -36,6 +36,8 @@ type multiSimDevice struct {
 	outLog map[uint8][][]byte
 	// Inject fatal STALL on a specific endpoint number
 	stallEP map[uint8]bool
+	// Reject GET_DESCRIPTOR(Device) with wLength < 18 (FS bMaxPacketSize0=64 quirk).
+	stallShortDevDesc bool
 	// Transiently STALL the first N EP0 device-descriptor or SET_INTERFACE requests
 	failDescCount     int
 	failSetIfaceCount int
@@ -540,6 +542,12 @@ func (s *multiChannelSim) handleHCCHAR(ch int, val uint32) {
 			s.ctrl = nil
 			s.regs[chReg(0, hcchar)] &^= channelEnable
 			s.regs[chReg(0, hcint)] |= 1<<3 | 1<<1 // transient STALL
+			return
+		}
+		if s.ctrl.reqType&0x80 != 0 && s.ctrl.req == 6 && s.ctrl.value>>8 == 1 && s.ctrl.dev.stallShortDevDesc && s.ctrl.length < 18 {
+			s.ctrl = nil
+			s.regs[chReg(0, hcchar)] &^= channelEnable
+			s.regs[chReg(0, hcint)] |= 1<<3 | 1<<1 // STALL + CHHLTD
 			return
 		}
 		if s.ctrl.reqType&0x80 != 0 && s.ctrl.req == 6 && s.ctrl.value>>8 == 1 && s.ctrl.dev.failDescCount > 0 {
@@ -1310,6 +1318,61 @@ func TestMultiHostWedgedChannelFailsPauseAndClose(t *testing.T) {
 	}
 	if host3.fault == nil {
 		t.Fatal("CH0 halt failure did not latch controller fault")
+	}
+}
+
+type haltDrainSim struct {
+	*multiChannelSim
+	ch           int
+	haltedOnDrain bool
+}
+
+func (s *haltDrainSim) Read32(reg uint32) uint32 {
+	v := s.multiChannelSim.Read32(reg)
+	if reg == chReg(s.ch, hcchar) {
+		s.mu.Lock()
+		pending := s.rxHead < len(s.rx)
+		haltedOnDrain := s.haltedOnDrain
+		s.mu.Unlock()
+		if pending {
+			v |= channelEnable
+		} else if haltedOnDrain {
+			v &^= channelEnable
+		}
+	}
+	return v
+}
+
+func (s *haltDrainSim) Write32(reg, val uint32) {
+	if reg == chReg(s.ch, hcchar) && val&channelDisable != 0 {
+		s.mu.Lock()
+		s.haltedOnDrain = true
+		s.mu.Unlock()
+	}
+	s.multiChannelSim.Write32(reg, val)
+}
+
+func TestMultiHostHaltDrainsPendingRXFIFO(t *testing.T) {
+	base := newMultiChannelSim(1024, 16)
+	sim := &haltDrainSim{multiChannelSim: base, ch: 0}
+	host, err := OpenMulti(sim, Config{PHYClockHz: 60000000})
+	if err != nil {
+		t.Fatalf("OpenMulti: %v", err)
+	}
+	// Seed a CH0 transfer-complete marker in RX FIFO and assert CHENA while pending.
+	sim.mu.Lock()
+	sim.rx = append(sim.rx, 0|uint32(3)<<17) // ch=0, kind=3 (XFERCOMPL)
+	sim.regs[chReg(0, hcchar)] = channelEnable | 8
+	sim.mu.Unlock()
+
+	if err := host.haltChannel(0); err != nil {
+		t.Fatalf("haltChannel failed despite drainable RX FIFO: %v", err)
+	}
+	sim.mu.Lock()
+	remaining := len(sim.rx) - sim.rxHead
+	sim.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("haltChannel left %d RX FIFO entries undrained", remaining)
 	}
 }
 
@@ -4198,5 +4261,324 @@ func TestMultiHostStepChannelHaltingEnforcesDeadline(t *testing.T) {
 	if host.slots[mp.ch].armed || host.slots[mp.ch].halting {
 		t.Fatalf("expected slot disarmed after halt timeout: armed=%v halting=%v",
 			host.slots[mp.ch].armed, host.slots[mp.ch].halting)
+	}
+}
+
+func TestMultiHostFullSpeedMPS64BehindSingleTTHub(t *testing.T) {
+	sim := newMultiChannelSim(1024, 16)
+	// Model 214b:7250 Single-TT HS hub (protocol=1, 4 ports) with a Full-Speed
+	// Realtek BT 5.4 radio (0bda:a728, bMaxPacketSize0=64) on port 3.
+	hub := &multiSimDevice{
+		speed:      usb.SpeedHigh,
+		isHub:      true,
+		deviceDesc: []byte{18, 1, 0, 2, 9, 0, 1, 64, 0x4b, 0x21, 0x50, 0x72, 0, 1, 0, 0, 0, 1},
+		configDesc: []byte{
+			9, 2, 25, 0, 1, 1, 0, 0xe0, 50,
+			9, 4, 0, 0, 1, 9, 0, 0, 0,
+			7, 5, 0x81, 3, 1, 0, 12,
+		},
+		hubDesc:  []byte{9, 0x29, 4, 0, 0, 10, 0, 0, 0xff},
+		inQueues: map[uint8][][]byte{},
+		outLog:   map[uint8][][]byte{},
+		stallEP:  map[uint8]bool{},
+	}
+	bt := newSimBTDongle()
+	bt.speed = usb.SpeedFull
+	bt.deviceDesc = append([]byte(nil), bt.deviceDesc...)
+	bt.deviceDesc[10], bt.deviceDesc[11] = 0x28, 0xa7 // 0bda:a728
+	bt.stallShortDevDesc = true
+	sim.attachRoot(hub)
+	sim.attachHubPort(hub, 3, bt)
+
+	host, err := OpenMulti(sim, Config{PHYClockHz: 60000000})
+	if err != nil {
+		t.Fatalf("OpenMulti: %v", err)
+	}
+	devs := host.Devices()
+	if len(devs) != 1 || devs[0].Descriptor.VendorID != 0x0bda || devs[0].Descriptor.ProductID != 0xa728 {
+		t.Fatalf("expected 0bda:a728 attached behind single-TT hub, got %+v", devs)
+	}
+	ev, ok := host.NextEvent()
+	if !ok || ev.Kind != usb.DeviceAttached || ev.Device.Descriptor.VendorID != 0x0bda || ev.Device.Descriptor.ProductID != 0xa728 {
+		t.Fatalf("expected DeviceAttached for 0bda:a728, got ok=%t ev=%+v", ok, ev)
+	}
+}
+
+func TestMultiHostSingleTTRoundRobinPreventsBulkStarvation(t *testing.T) {
+	sim := newMultiChannelSim(1024, 16)
+	hub := newSimHub(4, false) // Single-TT HS hub
+	bt := newSimBTDongle()
+	bt.speed = usb.SpeedFull
+	kbd := newSimKeyboard()
+	sim.attachRoot(hub)
+	sim.attachHubPort(hub, 1, bt)
+	sim.attachHubPort(hub, 2, kbd)
+
+	host, err := OpenMulti(sim, Config{PHYClockHz: 60000000})
+	if err != nil {
+		t.Fatalf("OpenMulti: %v", err)
+	}
+	var btDev, kbdDev usb.BusDevice
+	for {
+		ev, ok := host.NextEvent()
+		if !ok {
+			break
+		}
+		if ev.Kind == usb.DeviceAttached {
+			switch ev.Device.Descriptor.VendorID {
+			case 0x0bda:
+				btDev = ev.Device
+			case 0x1234:
+				kbdDev = ev.Device
+			}
+		}
+	}
+	epAclIn, ok := btDev.Config.Interfaces[0].FindEndpoint(usb.TransferBulk, true)
+	if !ok {
+		t.Fatal("missing BT Bulk-IN endpoint")
+	}
+	kbdEP, ok := kbdDev.Config.Interfaces[0].FindEndpoint(usb.TransferInterrupt, true)
+	if !ok {
+		t.Fatal("missing keyboard Interrupt-IN endpoint")
+	}
+	// Open BT Bulk-IN on a lower channel before opening keyboard Interrupt-IN on a higher channel.
+	if _, err := host.OpenPipe(btDev.Address, epAclIn); err != nil {
+		t.Fatalf("OpenPipe(BT ACL IN): %v", err)
+	}
+	kbdPipe, err := host.OpenPipe(kbdDev.Address, kbdEP)
+	if err != nil {
+		t.Fatalf("OpenPipe(KBD): %v", err)
+	}
+
+	wantKbd := []byte{0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00}
+	sim.mu.Lock()
+	kbd.inQueues[kbdEP.Number()] = append(kbd.inQueues[kbdEP.Number()], wantKbd)
+	sim.mu.Unlock()
+
+	if host.HasInFlightSplit() {
+		t.Fatal("HasInFlightSplit = true before any split armed")
+	}
+
+	var gotKbd []byte
+	var buf [64]byte
+	sawInFlight := false
+	for step := 0; step < 80; step++ {
+		sim.advance(150 * time.Microsecond)
+		if err := host.Service(); err != nil {
+			t.Fatalf("Service(step=%d): %v", step, err)
+		}
+		if host.HasInFlightSplit() {
+			sawInFlight = true
+		}
+		if n, err := kbdPipe.PollInto(buf[:]); err != nil {
+			t.Fatal(err)
+		} else if n > 0 {
+			gotKbd = append([]byte(nil), buf[:n]...)
+			break
+		}
+	}
+	if !sawInFlight {
+		t.Fatal("expected HasInFlightSplit to report active split phase during pumping")
+	}
+	if !bytes.Equal(gotKbd, wantKbd) {
+		t.Fatalf("keyboard behind single-TT hub starved by NAKing Bulk-IN: got %x want %x", gotKbd, wantKbd)
+	}
+}
+
+func TestMultiHostInvalidRXHaltsChannelWithPendingRXFIFO(t *testing.T) {
+	base := newMultiChannelSim(1024, 16)
+	pad := newSimGamepad()
+	base.attachRoot(pad)
+
+	// Wrap after OpenMulti or allocate channel 1; haltDrainSim tracks ch=1.
+	sim := &haltDrainSim{multiChannelSim: base, ch: 1}
+	host, err := OpenMulti(sim, Config{PHYClockHz: 60000000})
+	if err != nil {
+		t.Fatalf("OpenMulti: %v", err)
+	}
+	var padAddr uint8
+	var ep usb.EndpointDescriptor
+	for {
+		ev, ok := host.NextEvent()
+		if !ok {
+			break
+		}
+		if ev.Kind == usb.DeviceAttached {
+			padAddr = ev.Device.Address
+			iface, _ := ev.Device.Config.FindInterface(3, -1, -1)
+			ep, _ = iface.FindEndpoint(usb.TransferInterrupt, true)
+		}
+	}
+	pipe, err := host.OpenPipe(padAddr, ep)
+	if err != nil {
+		t.Fatalf("OpenPipe: %v", err)
+	}
+	mp := pipe.(*multiPipe)
+	if mp.ch != 1 {
+		t.Fatalf("expected ch=1, got %d", mp.ch)
+	}
+
+	// Arm ch1 with no packet queued so CHENA remains set.
+	if err := host.Service(); err != nil {
+		t.Fatalf("Service (arm): %v", err)
+	}
+	if !host.slots[mp.ch].armed {
+		t.Fatal("expected ch1 armed")
+	}
+
+	// Inject mismatched DATA1 (pid=2 when slot expects DATA0=0) followed by
+	// a trailing kind=3 (XFERCOMPL) status entry. haltDrainSim keeps CHENA
+	// asserted until the trailing RX FIFO entry is drained.
+	sim.mu.Lock()
+	sim.enqueueRX(mp.ch, 2, []byte{0x01, 0x02, 0x03, 0x04})
+	sim.regs[chReg(mp.ch, hcchar)] |= channelEnable
+	sim.mu.Unlock()
+
+	if err := host.Service(); err != nil {
+		t.Fatalf("Service (invalid RX): %v", err)
+	}
+	if host.fault != nil {
+		t.Fatalf("controller faulted on single-channel invalid RX halt: %v", host.fault)
+	}
+	s := &host.slots[mp.ch]
+	if s.fault == nil {
+		t.Fatal("expected slot fault on invalid root Interrupt-IN dpid")
+	}
+	if s.armed || s.needsHalt || s.halting {
+		t.Fatalf("slot left armed/halting after invalid RX halt: armed=%v needsHalt=%v halting=%v",
+			s.armed, s.needsHalt, s.halting)
+	}
+	sim.mu.Lock()
+	remaining := len(sim.rx) - sim.rxHead
+	halted := sim.haltedOnDrain
+	sim.mu.Unlock()
+	chVal := sim.Read32(chReg(mp.ch, hcchar))
+	if remaining != 0 || !halted || chVal&channelEnable != 0 {
+		t.Fatalf("expected RX drained and CHENA cleared: remaining=%d halted=%v hcchar=%#x", remaining, halted, chVal)
+	}
+}
+
+func TestMultiHostSplitInterruptResyncsDataToggleAfterMissedCSPLIT(t *testing.T) {
+	sim := newMultiChannelSim(1024, 16)
+	hub := newSimHub(4, false) // Single-TT HS hub
+	pad := newSimGamepad()
+	pad.speed = usb.SpeedLow
+	sim.attachRoot(hub)
+	sim.attachHubPort(hub, 1, pad)
+
+	host, err := OpenMulti(sim, Config{PHYClockHz: 60000000})
+	if err != nil {
+		t.Fatalf("OpenMulti: %v", err)
+	}
+	var padAddr uint8
+	var ep usb.EndpointDescriptor
+	for {
+		ev, ok := host.NextEvent()
+		if !ok {
+			break
+		}
+		if ev.Kind == usb.DeviceAttached && ev.Device.Descriptor.VendorID == 0x054c {
+			padAddr = ev.Device.Address
+			iface, _ := ev.Device.Config.FindInterface(3, -1, -1)
+			ep, _ = iface.FindEndpoint(usb.TransferInterrupt, true)
+		}
+	}
+	pipe, err := host.OpenPipe(padAddr, ep)
+	if err != nil {
+		t.Fatalf("OpenPipe: %v", err)
+	}
+	mp := pipe.(*multiPipe)
+
+	// 1. Wrong DPID in kind=2 RX (DATA1=2 when slot expects DATA0=0) after a missed CSPLIT.
+	sim.mu.Lock()
+	sim.frame = 0
+	sim.freezeFrame = true
+	sim.mu.Unlock()
+	if err := host.Service(); err != nil {
+		t.Fatalf("Service (SSPLIT): %v", err)
+	}
+	sim.mu.Lock()
+	sim.frame = 2
+	sim.mu.Unlock()
+	if err := host.Service(); err != nil {
+		t.Fatalf("Service (CSPLIT): %v", err)
+	}
+	pkt1 := []byte{0x01, 0xaa, 0xbb, 0xcc, 0xdd, 0x01, 0x02, 0x03}
+	sim.mu.Lock()
+	sim.enqueueRX(mp.ch, 2, pkt1)
+	sim.regs[chReg(mp.ch, hcint)] = 1 // XFERCOMPL
+	sim.regs[chReg(mp.ch, hcchar)] &^= channelEnable
+	sim.mu.Unlock()
+	if err := host.Service(); err != nil {
+		t.Fatalf("Service (resynced RX): %v", err)
+	}
+	if host.fault != nil || host.slots[mp.ch].fault != nil {
+		t.Fatalf("unexpected fault on split Interrupt-IN DPID resync: host=%v slot=%v", host.fault, host.slots[mp.ch].fault)
+	}
+	var buf [64]byte
+	n, err := pipe.PollInto(buf[:])
+	if err != nil {
+		t.Fatalf("PollInto(pkt1): %v", err)
+	}
+	if !bytes.Equal(buf[:n], pkt1) {
+		t.Fatalf("pkt1 mismatch: got %x want %x", buf[:n], pkt1)
+	}
+	// slot toggled from resynced DATA1 (2) to DATA0 (0).
+	if host.slots[mp.ch].toggle != 0 {
+		t.Fatalf("expected toggle=0 after DATA1 resync, got %d", host.slots[mp.ch].toggle)
+	}
+
+	// 2. HCINT.DTERR on CSPLIT IN flips toggle cleanly without faulting and
+	// lets the next transfer deliver data.
+	sim.advance(5 * time.Millisecond)
+	sim.mu.Lock()
+	sim.frame = 0
+	sim.mu.Unlock()
+	if err := host.Service(); err != nil {
+		t.Fatalf("Service (SSPLIT 2): %v", err)
+	}
+	sim.mu.Lock()
+	sim.frame = 2
+	sim.mu.Unlock()
+	if err := host.Service(); err != nil {
+		t.Fatalf("Service (CSPLIT 2): %v", err)
+	}
+	sim.mu.Lock()
+	sim.regs[chReg(mp.ch, hcint)] = dataToggle
+	sim.regs[chReg(mp.ch, hcchar)] &^= channelEnable
+	sim.mu.Unlock()
+	if err := host.Service(); err != nil {
+		t.Fatalf("Service (DTERR): %v", err)
+	}
+	if host.fault != nil || host.slots[mp.ch].fault != nil {
+		t.Fatalf("unexpected fault on split Interrupt-IN DTERR: host=%v slot=%v", host.fault, host.slots[mp.ch].fault)
+	}
+	if host.slots[mp.ch].toggle != 2 {
+		t.Fatalf("expected toggle flipped to 2 after DTERR, got %d", host.slots[mp.ch].toggle)
+	}
+
+	// Queue pkt2; sim returns it on the resynced DATA1 (2) toggle.
+	pkt2 := []byte{0x02, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77}
+	sim.mu.Lock()
+	pad.inQueues[ep.Number()] = append(pad.inQueues[ep.Number()], pkt2)
+	sim.freezeFrame = false
+	sim.mu.Unlock()
+
+	var gotN int
+	for range 20 {
+		sim.advance(5 * time.Millisecond)
+		if err := host.Service(); err != nil {
+			t.Fatalf("Service (post-DTERR): %v", err)
+		}
+		gotN, err = pipe.PollInto(buf[:])
+		if err != nil {
+			t.Fatalf("PollInto(pkt2): %v", err)
+		}
+		if gotN > 0 {
+			break
+		}
+	}
+	if !bytes.Equal(buf[:gotN], pkt2) {
+		t.Fatalf("post-DTERR split packet failed: got %x want %x", buf[:gotN], pkt2)
 	}
 }

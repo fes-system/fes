@@ -13,6 +13,7 @@ from boards.de25nano.producers import review_audio_clocks as fitted
 from scripts.fes_build_common import BuildError
 
 POLICY = 'de25-standard-stock-audio-clocks-v1'
+MINIMAL_POLICY = 'de25-minimal-stock-audio-clocks-v1'
 PORTS = {'HDMI_SCLK', 'HDMI_LRCLK'}
 REPORTS = {'clocks.tsv', 'paths.tsv'} | {
     f'{corner}_{clock}_{path}_{bound}.rpt'
@@ -75,6 +76,22 @@ SOURCES = {
     'boards/de25nano/zx81-hps/fes_de25_zx81_standard_hw.tcl': '571eda4cd7e291e70c3604251c175e87c2023b66dc2dfb86410fe31f70ce4e23',
     'boards/de25nano/zx81-hps/standard-clocks.sdc': 'b7a528ac1a1bf0b147c269e83078a405b523698cfd16c1fe62cf028858b431d0',
     'boards/de25nano/zx81-hps/build.py': '13c9da3f916aebe3e8fa9f247fea243354fb1e02f8fbf6d1bf6dc8a72f7fdfbb',
+}
+# Option 2 (minimal scanout + CPU-HDMI FVI1 capture) ZX81-family profile: same
+# audio serializer, stock audio PLL, and constant-0 PCM without the legacy
+# expansion socket or dual-720p scanout.
+MINIMAL_SOURCES = {
+    'boards/de25nano/zx81-hps/fes_de25_audio.v': '9f2d1436b75ef1fe489a55ea4139b2f5dcd922072528b6f68d344d851cca6f33',
+    'cores/fes-common/rtl/fes_audio_output.v': 'e686a035484907d1690d7e0cd8e91d6ace86146b38bf4d85d4f500690ddfb0dd',
+    'cores/fes-common/rtl/fes_audio_i2s.v': '14c24da8c166a623c41bc0ae57fc26c345ed6c419f825f2ba1f4f5057c4435f4',
+    'boards/de25nano/shared-rtl/fes_zx81_min_core.v': '6cc4264030d2ec3b5c9612f899c317357bdd13d58ee2f0c97a619bee96f75b24',
+    'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard.v': '3ceccdc7d5196fdc58b787367a4425ce132e84fd699d6fb88fb46575f3eefda7',
+    'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard_hw.tcl': 'c5eac12e8ed541495044629348d2749be7ada74a62d5354a069b56763f340c9c',
+    'boards/de25nano/zx81-hps/standard-min-clocks.sdc': '7b6f64db6de79aabf8f7801077f45707458d945c1fcf4547caaec02500c54c41',
+    'boards/de25nano/zx81-hps/min_build.py': 'e4f9e7799091f0980424f1df01b1ab9b43d6754e33b00a8f9274060871d28433',
+}
+MINIMAL_STAGED_NAMES = {
+    'boards/de25nano/zx81-hps/standard-min-clocks.sdc': 'standard-clocks.sdc',
 }
 
 
@@ -153,25 +170,20 @@ def require(condition, message):
         raise BuildError('DE25 approved audio-clock reference: ' + message)
 
 
-def eligible(directory):
-    directory = Path(directory)
-    record = json.loads((directory.parent / 'build-inputs.json').read_text())
+def _verify_stock_audio(directory, record, expected, sources, staged_names, connections,
+                        *, require_no_expansion=False):
     params = record['parameters']
-    if fitted.machine(record):
-        return eligible_machine(directory, record)
-    expected = {'programming_profile': 'de25-linux-computer-v1',
-                'standard_core': True, 'expansion_socket': False,
-                'audio_clock_reference_policy': POLICY}
     require(type(params.get('core_id')) is str and params['core_id'] in STANDARD_MODELS and
             params.get('model') == STANDARD_MODELS[params['core_id']] and
             all(type(params.get(k)) is type(v) and params[k] == v for k, v in expected.items()) and
             fitted.standard_ram(params),
             'requires the selected standard stock-RAM reference profile')
-    require(all(record['source_inputs'].get(name) == sha for name, sha in SOURCES.items()),
+    require(all(record['source_inputs'].get(name) == sha for name, sha in sources.items()),
             'reviewed audio implementation/source changed')
     project = directory / 'combined/hps/project'
-    files = {project / 'fes_mailbox' / Path(name).name: digest for name, digest in SOURCES.items()
-             if not name.endswith(('/build.py', '_hw.tcl'))}
+    files = {project / 'fes_mailbox' / staged_names.get(name, Path(name).name): digest
+             for name, digest in sources.items()
+             if not name.endswith(('/build.py', '/min_build.py', '_hw.tcl'))}
     require(all(not p.is_symlink() and async_inputs.sha(p) == digest for p, digest in files.items()),
             'compiled audio implementation differs from the reviewed source')
     top = project / 'golden_top.v'
@@ -186,13 +198,47 @@ def eligible(directory):
     require(text.count(' '.join(wiring.split())) == 1 and
             len(re.findall(r'\bstandard_audio_sample\b', text)) == 4,
             'compiled audio wrapper/constant-PCM wiring changed')
-    for connection in ('.fes_scanout_audio_sample(standard_audio_sample)',
-                       ".fes_scanout_expansion_expansion_running(1'b1)",
-                       ".fes_scanout_expansion_bus_peek_data(8'b0)",
-                       ".fes_scanout_expansion_bus_ram_present(1'b0)"):
+    for connection in connections:
         require(text.count(connection) == 1, 'compiled standard base connection changed')
+    if require_no_expansion:
+        require('fes_scanout_expansion' not in text, 'minimal standard base unexpectedly wires expansion port')
     files[top] = async_inputs.sha(top)
     return {p.relative_to(project).as_posix(): async_inputs.sha(p) for p in files}
+
+
+def eligible_minimal(directory, record):
+    """Verify Option 2 minimal-scanout stock-RAM constant-PCM audio eligibility."""
+    expected = {'programming_profile': 'de25-linux-computer-v1',
+                'standard_core': True, 'expansion_socket': False,
+                'minimal_scanout': True, 'audio_clock_reference_policy': MINIMAL_POLICY}
+    return _verify_stock_audio(
+        directory, record, expected, MINIMAL_SOURCES, MINIMAL_STAGED_NAMES,
+        ('.fes_scanout_audio_sample(standard_audio_sample)',
+         '.fes_scanout_audio_reset(standard_exec_reset)'),
+        require_no_expansion=True,
+    )
+
+
+def eligible(directory):
+    directory = Path(directory)
+    record = json.loads((directory.parent / 'build-inputs.json').read_text())
+    params = record['parameters']
+    if fitted.machine(record):
+        return eligible_machine(directory, record)
+    if params.get('audio_clock_reference_policy') == MINIMAL_POLICY:
+        return eligible_minimal(directory, record)
+    require(params.get('minimal_scanout') is not True,
+            'minimal scanout build requires the minimal audio-clock reference policy')
+    expected = {'programming_profile': 'de25-linux-computer-v1',
+                'standard_core': True, 'expansion_socket': False,
+                'audio_clock_reference_policy': POLICY}
+    return _verify_stock_audio(
+        directory, record, expected, SOURCES, {},
+        ('.fes_scanout_audio_sample(standard_audio_sample)',
+         ".fes_scanout_expansion_expansion_running(1'b1)",
+         ".fes_scanout_expansion_bus_peek_data(8'b0)",
+         ".fes_scanout_expansion_bus_ram_present(1'b0)"),
+    )
 
 
 def eligible_machine(directory, record):
@@ -258,7 +304,11 @@ def output_findings(drc, *, timed_video=False):
 
 def policy(directory):
     record = json.loads((Path(directory).parent / 'build-inputs.json').read_text())
-    return MACHINE_POLICY if fitted.machine(record) else POLICY
+    if fitted.machine(record):
+        return MACHINE_POLICY
+    if record['parameters'].get('audio_clock_reference_policy') == MINIMAL_POLICY:
+        return MINIMAL_POLICY
+    return POLICY
 
 
 def collect(directory, quartus_sta, archive):
