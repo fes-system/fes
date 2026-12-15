@@ -51,6 +51,7 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.clock = SimulatedClock()
         self.driver_calls = []
         self.driver_envs = []
+        self.driver_builds = []
         self.driver_effect = self.pass_driver
         self.request = None
         self.binding = None
@@ -157,6 +158,7 @@ class NightlyKitWorkerTest(unittest.TestCase):
         kit = argv[kit_index]
         env = kwargs.get("env", {})
         self.driver_envs.append(env)
+        self.driver_builds.append(Path(argv[kit_index + 3]))
         evidence = Path(argv[kit_index + 4])
         self.driver_calls.append(kit)
         returncode = self.driver_effect(kit, evidence, len(self.driver_calls))
@@ -559,11 +561,25 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertTrue(str(env["C_PKG"]).endswith(self.request["package_id"] + ".fcore"))
         self.assertIn("poll 1: kit D25: '## KIT D25 FREE'", stderr)
 
-    def test_reused_package_runs_the_kit_at_its_recorded_revision(self):
-        folder, _build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
-        self.request["package_revision"] = "b" * 40
+    def reuse_at_revision(self, folder, build, revision):
+        """Turn the configured request into a reused package sealed at an older revision."""
+        self.request["package_revision"] = revision
         self.binding = worker.sha(worker.canonical(self.request))
+        build.rename(folder / ("main-" + revision[:8]))
         folder.rename(self.base / "runs" / self.binding)
+
+    def test_reused_package_build_folder_names_the_recorded_revision(self):
+        folder, build = self.configure()
+        self.reuse_at_revision(folder, build, "b" * 40)
+        self.set_status("A", "## KIT A FREE")
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        self.assertEqual([build.name for build in self.driver_builds], ["main-bbbbbbbb"])
+        self.assertEqual(json.loads(raw)["smoke"]["head"], "b" * 40)
+
+    def test_reused_package_runs_the_kit_at_its_recorded_revision(self):
+        folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
+        self.reuse_at_revision(folder, build, "b" * 40)
         git_calls = []
         driver = self.subprocess_run
 
@@ -581,10 +597,8 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertEqual(json.loads(raw)["smoke"]["head"], "b" * 40)
 
     def test_reused_package_result_must_name_its_recorded_revision(self):
-        folder, _build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
-        self.request["package_revision"] = "b" * 40
-        self.binding = worker.sha(worker.canonical(self.request))
-        folder.rename(self.base / "runs" / self.binding)
+        folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
+        self.reuse_at_revision(folder, build, "b" * 40)
         # The driver reports the nightly main, not the package's revision.
         original = self.write_driver_result
 
