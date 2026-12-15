@@ -178,12 +178,17 @@ The whole secure-system investigation remains open in
 are recorded in the embedded base guide. The existing Linux launch path and
 package/session contracts are unchanged.
 
-`App.SetPreferenceStore` optionally loads settings from an explicit JSON store
-before App startup. The embedding platform owns its durability contract; a
-successful write must include any required flushes. Existing native callers
-continue to use file paths. Settings are normalized through the same encoder
-and decoder in both paths. The QEMU adapter updates a preallocated FAT32 file;
-its guarantee is clean-restart persistence, not power-loss atomicity.
+`App.SetPreferenceStore` optionally loads settings (including setup state,
+update channel, theme selection when resolvable, all-cores toggle, seen
+firmware cards, kit name, and controller profiles) from an explicit JSON store
+before App startup, and `factoryResetLocked` clears them back to defaults via
+the same store (preserving only `kit_name` and treating `ErrPreferencesPending`
+as queued) without touching OS config files or `drives.json`. The embedding
+platform owns its durability contract; a successful write must include any
+required flushes. Existing native callers continue to use file paths. Settings
+are normalized through the same encoder and decoder in both paths. The QEMU
+adapter updates a preallocated FAT32 file; its guarantee is clean-restart
+persistence, not power-loss atomicity.
 
 A queued platform returns `ErrPreferencesPending`, serves the latest cached
 settings and exposes optional cached `PreferenceStatus`. Settings shows

@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/fes-system/fes/sources/software/ui/inputmap"
 	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
@@ -185,21 +186,46 @@ func (a *App) factoryResetLocked() {
 		a.status = a.settingsStatus
 		return
 	}
-	path := a.prefsPath
-	if path == "" {
-		path = defaultPrefsPath()
-	}
-	if path != "" {
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if a.preferenceStore != nil {
+		resetPrefs := tenfootPrefs{
+			SafeAreaPct: DefaultSafeAreaPct,
+			Layout:      LayoutGrid.String(),
+			KitName:     a.kitName,
+		}
+		data, err := encodeTenfootPrefs(resetPrefs)
+		if err == nil {
+			err = a.preferenceStore.WritePreferences(data)
+		}
+		if err != nil && !errors.Is(err, ErrPreferencesPending) {
+			a.warnPreferenceWriteLocked(err)
 			a.settingsStatus = "Could not erase settings: " + err.Error()
 			a.status = a.settingsStatus
 			return
 		}
+	} else {
+		path := a.prefsPath
+		if path == "" {
+			path = defaultPrefsPath()
+		}
+		if path != "" {
+			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				a.settingsStatus = "Could not erase settings: " + err.Error()
+				a.status = a.settingsStatus
+				return
+			}
+		}
+		// The kit's name says which board this is, not how it is set up.
+		if a.kitName != "" {
+			_ = a.persistPrefsLocked("kit-name")
+		}
 	}
-	// The kit's name says which board this is, not how it is set up.
-	if a.kitName != "" {
-		_ = a.persistPrefsLocked("kit-name")
+	a.padProfiles = map[string]inputmap.Profile{}
+	a.padProfilesUnread = false
+	a.padProfileGen++
+	for id := range a.pads {
+		a.refreshPadPromptsLocked(id)
 	}
+	a.themeSpec = ""
 	a.setSafeAreaPctLocked(DefaultSafeAreaPct, false)
 	a.setLayoutLocked(LayoutGrid, false)
 	a.setReducedMotionLocked(false, false)
