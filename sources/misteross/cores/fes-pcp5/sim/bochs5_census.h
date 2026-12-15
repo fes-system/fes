@@ -1089,6 +1089,11 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         packs("10^18",{0x403a,0xde0b6b3a76400000ull},0x027f);
         packs("0.75",{0x3ffe,0xc000000000000000ull},0x027f);
         packs("123456789012345678",{0x4037,0xdb4da5d31879a700ull},0x027f);
+        // With the precision exception unmasked the store is refused, exact
+        // or not. No form unmasks the invalid operation:
+        // the oracle's step does not return from FBSTP under it.
+        packs("0.75",{0x3ffe,0xc000000000000000ull},0x035f);
+        packs("123456789012345678",{0x4037,0xdb4da5d31879a700ull},0x035f);
         packs("-2^100",{0xc063,0x8000000000000000ull},0x027f);
         packs("10^18",{0x403a,0xde0b6b3a76400000ull},0x007f);
         packs("0.75",{0x3ffe,0xc000000000000000ull},0x007f);
