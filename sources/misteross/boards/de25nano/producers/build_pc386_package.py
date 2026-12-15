@@ -11,17 +11,30 @@ it. Nothing routes on a GPU.
 from __future__ import annotations
 
 QUARTUS_NEEDS_VENDOR = "de25"
+import hashlib
+import json
 from pathlib import Path
 import sys
+import tomllib
 
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from boards.de25nano.producers.build_machine_package import ABI, Machine
+from boards.de25nano.package.core_package import encode_manifest
+from boards.de25nano.producers.build_machine_package import ABI, BuildError, Machine
 from boards.de25nano.producers.build_menu_package import execution_environment, execution_inputs  # noqa: F401
 from scripts.pc386_quartus import INTERFACES
 
 RECIPE = 'boards/de25nano/producers/build_pc386_package.py'
+ROOT = Path(__file__).resolve().parents[3]
+SOURCE_REPOSITORY = 'https://github.com/fes-system/fes'
+FIRMWARE = 'cores/fes-pc386/firmware/fes_at'
+LICENCES = (
+    ('GNU GPL version 3', f'{FIRMWARE}/COPYING'),
+    ('opl2_fpga (LGPL-3.0-or-later)', 'cores/fes-pc386/vendor/opl2_fpga/COPYING.LESSER'),
+    ('KF8253 (MIT)', 'cores/fes-common/vendor/kf8253/LICENSE'),
+    ('KF8259 (MIT)', 'cores/fes-common/vendor/kf8259/LICENSE'),
+)
 
 
 class Pc386Machine(Machine):
@@ -31,8 +44,34 @@ class Pc386Machine(Machine):
         spec.SOURCES.update({
             'sources/misteross/scripts/build_pc386_firmware.py',
             'sources/misteross/scripts/test_fes_i386_test386.py',
+            *(f'sources/misteross/{path}' for _, path in LICENCES),
         })
         return spec
+
+    def manifest(self, record, payload):
+        fields = tomllib.loads(super().manifest(record, payload).decode('utf-8'))
+        build = json.loads(record)
+        revision = build['revision']
+        source_url = f'{SOURCE_REPOSITORY}/tree/{revision}'
+        notice = [
+            'FES pc386 RTL follows the licence notices in its source files.',
+            'FES AT BIOS, Super VGA BIOS and FES Console glyphs are GPL-3.0-only.',
+            f'Corresponding source for this build: {source_url}',
+            f'Firmware, font generator, ROM lock and build instructions: {source_url}/sources/misteross/{FIRMWARE}',
+            f'Package build recipe: {source_url}/sources/misteross/{RECIPE}',
+        ]
+        for label, path in LICENCES:
+            licence = (ROOT / path).read_bytes()
+            if hashlib.sha256(licence).hexdigest() != build['source_inputs'].get(path):
+                raise BuildError(f'pc386 licence text differs from the build record: {path}')
+            notice.append(f'{label}\n{licence.decode("utf-8")}')
+        fields['source'] = {
+            'license': 'GPL-3.0-only',
+            'repository': SOURCE_REPOSITORY,
+            'revision': revision,
+            'notice': '\n\n'.join(notice),
+        }
+        return encode_manifest(fields)
 
 
 # The board uses fes.computer 1.1 and exposes only the ATA disk. It adds the

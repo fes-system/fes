@@ -382,6 +382,13 @@ class MachineProducerTests(unittest.TestCase):
         self.addCleanup(discard)
         package = read_package(export_package(pc386.manifest(record, payload), payload, store))
         self.assertEqual(package.fields['format'], 2)
+        source = package.fields['source']
+        self.assertEqual((source['license'], source['repository'], source['revision']),
+                         ('GPL-3.0-only', REPOSITORY, self.revision))
+        self.assertIn(f'{REPOSITORY}/tree/{self.revision}/sources/misteross/{pc386.FIRMWARE}',
+                      source['notice'])
+        for _, path in pc386.LICENCES:
+            self.assertIn((self.root / path).read_text(), source['notice'])
         self.assertNotIn('rom', package.fields)
         self.assertIsNone(package.rom_map_bytes)
 

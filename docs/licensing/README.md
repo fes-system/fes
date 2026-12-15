@@ -57,8 +57,9 @@ These are compiled into RBF bitstreams and sealed `.fcore` packages unless marke
 | `sources/misteross/cores/fes-pcxt/firmware/GLABIOS_0.4.2_8X.ROM` | GLaBIOS 0.4.2 (fonts CC-BY-SA-4.0) | GPL-3.0 | yes | PC/XT package |
 | `sources/misteross/cores/fes-pcxt/firmware/cga-font-8x8.bin`, `sources/misteross/cores/fes-pcxt/firmware/mda-font-8x14.bin` | CGA/MDA fonts from VGABios | public domain (stated upstream) | notices file | PC/XT package |
 | `sources/misteross/cores/fes-pcxt/firmware/freedos-1.4-xt-360.img` | FreeDOS kernel 2043 + FreeCOM 0.86a | GPL-2.0-or-later / GPL-2.0 | yes | bundled disk |
-| `sources/misteross/cores/fes-pc386/firmware/rombios` | Bochs ROM BIOS | LGPL-2.1-or-later | yes | pc386 package |
-| `sources/misteross/cores/fes-pc386/firmware/vgabios` | LGPL VGABios | LGPL-2.1-or-later | yes | pc386 package |
+| `sources/misteross/cores/fes-pc386/firmware/fes_at` | FES AT BIOS, Super VGA BIOS and FES Console glyphs | GPL-3.0-only | [COPYING](../../sources/misteross/cores/fes-pc386/firmware/fes_at/COPYING) | DE25 pc386 (486SX and 486DX) |
+| `sources/misteross/cores/fes-pc386/firmware/rombios` | Bochs ROM BIOS | LGPL-2.1-or-later | yes | pc386 builds selecting Bochs firmware |
+| `sources/misteross/cores/fes-pc386/firmware/vgabios` | LGPL VGABios | LGPL-2.1-or-later | yes | pc386 builds selecting Bochs firmware |
 | `sources/FogCast/internal/zx81tapes/assets` | three ZX81 tapes | GPL-3.0 and MIT | yes | kit software |
 | `sources/FogCast/ui/controller/gamecontrollerdb.txt` | SDL GameControllerDB | zlib | yes | kit software |
 | `image/firmware/rtl_bt`, `platform/embedded/tamago/bt/hci/firmware` | Realtek Bluetooth firmware | redistributable binary, `LICENCE.rtlwifi_firmware.txt` | yes | base image, TamaGo |
@@ -83,11 +84,12 @@ EmuTOS 1.4 under GPL-2.0-only) is covered by [bundled firmware](../bundled-firmw
 None of these block publishing source. They block shipping a v1 image or
 package that is compliant.
 
-1. **No core package carries notices.** Only `fes.ramtest` ships its licence
-   text and a source notice (`image/licenses/fes.ramtest/`). Every other
-   `.fcore` containing GPL or LGPL RTL (all first-party cores; FX68K makes the
-   Atari ST package GPL-3.0) needs its licence text and an exact-commit
-   corresponding-source notice. The TV80, T80pa and verilog-6502 permission
+1. **Core package notice coverage is incomplete.** RAM Tester ships its
+   notices in `image/licenses/fes.ramtest/`. The DE25 pc386 producer embeds
+   the GPLv3, LGPLv3 and MIT texts and the exact source revision in the
+   package manifest. The remaining `.fcore` producers containing GPL or
+   LGPL RTL still need their licence texts and exact-commit corresponding-
+   source notices. That includes Atari ST, whose FX68K is GPL-3.0. The TV80, T80pa and verilog-6502 permission
    notices must also travel with the synthesized form. Proposed fix: generate `NOTICE` and
    `SOURCE.md` into every package from the rows above, as
    `image/scripts/ramtest-notices.py` does for RAM Tester.
