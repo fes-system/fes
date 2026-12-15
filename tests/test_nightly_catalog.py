@@ -141,8 +141,6 @@ class OSImageHistoryTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.work = Path(tmp.name)
         self.history = self.work / "history"
-        self.evidence = self.work / "evidence.json"
-        self.evidence.write_text('{"result": "PASS"}')
 
     def image(self, platform, version, data):
         kind = "dualboot-fit" if platform.endswith(".tamago") else "appliance-rootfs"
@@ -153,6 +151,9 @@ class OSImageHistoryTest(unittest.TestCase):
             format="fes.os-image", format_version="1.0", platform=platform, version=version,
             fes_revision="c" * 40, payload=dict(kind=kind, url="", sha256=hashlib.sha256(data).hexdigest(),
                                                 size=len(data)))))
+        self.evidence = self.work / f"{platform}-{version}.evidence.json"
+        self.evidence.write_text(json.dumps(dict(result="PASS", platform=platform,
+                                                 image_sha256=hashlib.sha256(data).hexdigest())))
         return descriptor, payload
 
     def test_keeps_each_image_once_and_lists_the_newest(self):
@@ -184,6 +185,23 @@ class OSImageHistoryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             nightly_catalog.add_os_image(d, p, self.evidence, self.history)
         d.write_text(json.dumps(dict(format="fes.os-image", platform="pc.linux")))
+        with self.assertRaises(ValueError):
+            nightly_catalog.add_os_image(d, p, self.evidence, self.history)
+
+    def test_refuses_evidence_that_is_not_a_pass_of_this_image(self):
+        d, p = self.image("de10-nano.linux", "2026.12.01", b"image")
+        for record in (dict(result="FAIL", platform="de10-nano.linux", image_sha256=hashlib.sha256(b"image").hexdigest()),
+                       dict(result="PASS", platform="de10-nano.linux", image_sha256="0" * 64),
+                       dict(result="PASS", platform="de25-nano.linux", image_sha256=hashlib.sha256(b"image").hexdigest())):
+            self.evidence.write_text(json.dumps(record))
+            with self.assertRaises(ValueError):
+                nightly_catalog.add_os_image(d, p, self.evidence, self.history)
+        self.assertFalse((self.history / "entries.json").exists())
+
+    def test_refuses_a_second_image_under_the_same_version(self):
+        d, p = self.image("de10-nano.linux", "2026.12.01", b"image")
+        nightly_catalog.add_os_image(d, p, self.evidence, self.history)
+        d, p = self.image("de10-nano.linux", "2026.12.01", b"rebuilt")
         with self.assertRaises(ValueError):
             nightly_catalog.add_os_image(d, p, self.evidence, self.history)
 

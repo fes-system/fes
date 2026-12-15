@@ -253,7 +253,10 @@ python3 scripts/nightly_catalog.py os-image --descriptor DESCRIPTOR.json --paylo
   --evidence KIT-TEST.json --history ~/fes-scratch/nightly-catalog/os-images
 ```
 
-and add `--os-images ~/fes-scratch/nightly-catalog/os-images` to `stage`.
+The kit test record is a JSON object with `"result": "PASS"`, the
+`platform` and the payload's `image_sha256`; any other record, or a second
+image under a version already kept, is refused. Then add
+`--os-images ~/fes-scratch/nightly-catalog/os-images` to `stage`.
 It publishes the newest three images of each platform (`de10-nano.linux`,
 `de25-nano.linux`, `de25-nano.tamago`). A kit updates on its own only from an
 older image the index still lists.

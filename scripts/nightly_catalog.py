@@ -120,8 +120,9 @@ def copy_checked(source, target, sha256):
 def add_os_image(descriptor, payload, evidence, history, published_at=None):
     """Keep a kit-tested OS image and its descriptor for the nightly channel.
 
-    The caller names the kit test evidence that passed with this exact
-    payload; history keeps the evidence digest beside the image. The
+    The evidence is the kit test record for this exact payload: a JSON
+    object with result "PASS", the platform and the payload's image_sha256.
+    History keeps its digest beside the image. The
     descriptor is the one `fes-catalog-publish os-image` wrote (payload URL
     still empty); the publisher checks it again when it stages the feed.
     """
@@ -132,6 +133,10 @@ def add_os_image(descriptor, payload, evidence, history, published_at=None):
     image_sha = nq.hex_digest(d["payload"]["sha256"])
     if Path(payload).stat().st_size != d["payload"]["size"]:
         raise ValueError("payload size does not match the descriptor")
+    record = json.loads(Path(evidence).read_bytes())
+    if (not isinstance(record, dict) or record.get("result") != "PASS" or
+            record.get("image_sha256") != image_sha or record.get("platform") != d["platform"]):
+        raise ValueError("evidence is not a passing kit test of this image on " + d["platform"])
     evidence_sha = file_sha256(evidence)
     history = Path(history)
     history.mkdir(parents=True, exist_ok=True)
@@ -139,6 +144,9 @@ def add_os_image(descriptor, payload, evidence, history, published_at=None):
     entries = nq.read(entries_path) if entries_path.exists() else []
     if any(e["image_sha256"] == image_sha and e["platform"] == d["platform"] for e in entries):
         return dict(added=False, platform=d["platform"], image_sha256=image_sha)
+    # The catalog ID is platform-version, so a version names one image.
+    if any(e["platform"] == d["platform"] and e["version"] == d["version"] for e in entries):
+        raise ValueError(f"{d['platform']} {d['version']} is already kept as another image")
     ext = ".itb" if d["payload"]["kind"] == "dualboot-fit" else ".img"
     copy_checked(payload, history / f"{image_sha}{ext}", image_sha)
     descriptor_sha = hashlib.sha256(raw).hexdigest()
