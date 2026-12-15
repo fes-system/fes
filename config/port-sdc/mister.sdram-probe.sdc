@@ -15,6 +15,8 @@ foreach {name count} {
     vs0_sync[0] 1
     vs1_sync[0] 1
     vs2_sync[0] 1
+    vdn_sync[0] 1
+    vbd_sync[0] 1
 } {
     set first [get_registers -nowarn "${base}|emu|${name}"]
     if {[get_collection_size $first] != $count} {error "mister.sdram-probe synchroniser $name changed"}

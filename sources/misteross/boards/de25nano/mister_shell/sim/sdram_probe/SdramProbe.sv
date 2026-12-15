@@ -194,6 +194,9 @@ wire       band = h < 64 && v < 240;
 // registers: bands top first are the PLL's locked, the core clock's beat, the
 // picture clock's own beat, and the retune state (three bits, low first).
 reg [1:0] vlk_sync = 0, vcb_sync = 0, vs0_sync = 0, vs1_sync = 0, vs2_sync = 0;
+reg       done_r = 0, bad_r = 0;  // registered in the probe's clock before they cross
+always @(posedge clk) begin done_r <= done; bad_r <= rate_bad || result == 2'd2; end
+reg [1:0] vdn_sync = 0, vbd_sync = 0;  // TEST: the background is green when both passes matched at their rates, red on a mismatch or bad rate
 reg [25:0] vbeat = 0;
 always @(posedge clk_vid) begin
 	vlk_sync <= {vlk_sync[0], locked};
@@ -201,11 +204,14 @@ always @(posedge clk_vid) begin
 	vs0_sync <= {vs0_sync[0], cfg_state[0]};
 	vs1_sync <= {vs1_sync[0], cfg_state[1]};
 	vs2_sync <= {vs2_sync[0], cfg_state[2]};
+	vdn_sync <= {vdn_sync[0], done_r};
+	vbd_sync <= {vbd_sync[0], bad_r};
 	vbeat <= vbeat + 1'd1;
 end
 wire [5:0] vbits = {vs2_sync[1], vs1_sync[1], vs0_sync[1], vbeat[25], vcb_sync[1], vlk_sync[1]};
 wire       lit = band && v / 17 < 6 && vbits[v / 17];
-assign VGA_R = VGA_DE && band && lit ? 8'hff : 8'h00;
-assign VGA_G = VGA_DE && band && lit ? 8'hff : 8'h00;
-assign VGA_B = VGA_DE && (band ? lit : 1'b1) ? 8'hff : 8'h00;
+wire       bg_g = vdn_sync[1], bg_r = vbd_sync[1] && !vdn_sync[1];
+assign VGA_R = VGA_DE && (band ? lit : bg_r) ? 8'hff : 8'h00;
+assign VGA_G = VGA_DE && (band ? lit : bg_g) ? 8'hff : 8'h00;
+assign VGA_B = VGA_DE && (band ? lit : !bg_g && !bg_r) ? 8'hff : 8'h00;
 endmodule
