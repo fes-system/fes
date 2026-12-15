@@ -15,9 +15,11 @@ struct V86Event {
 // permission bitmap in both, whatever IOPL is. Scenario 2 is what a monitor
 // leans on: INT n refused by a ring-0 gate, the task's data segments gone in
 // the handler, #NM for a task that uses the x87 with TS set, and page faults
-// in the middle of instructions that touch memory more than once.
+// in the middle of instructions that touch memory more than once. Scenario 3
+// is scenario 0 entered through a frame whose EIP image is 10000h: the
+// Pentium oracle keeps the low word and raises no fault.
 void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
-    const bool trapping=scenario==1, paged=scenario==2;
+    const bool trapping=scenario==1, paged=scenario==2, plain=scenario==0 || scenario==3;
     const uint32_t vm=0x20000, entry_flags=vm|(trapping ? 0x202u : 0x3202u);
     const uint32_t code=0x40000, int21=0x7000, gp=0x7100, ud=0x7200, pf=0x7300, irq=0x7500, nm=0x7600, int22=0x7700, top=0x8000;
     Bytes task=trapping ? Bytes{
@@ -182,7 +184,8 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
                        0xb8,0,0x90,0,0,0x0f,0x22,0xd8,                    // CR3
                        0xb8,uint8_t(paged ? 0x19 : 0x11),0,1,0xe0,0x0f,0x22,0xc0}; // paging and WP; TS for the x87 case
         // The V86 frame, from GS down to EIP.
-        for (uint32_t value:{0x6100u,0x6000u,0x4100u,0x4200u,0x5000u,0x1000u,entry_flags,code>>4,0u}) {
+        for (uint32_t value:{0x6100u,0x6000u,0x4100u,0x4200u,0x5000u,0x1000u,entry_flags,code>>4,
+                             scenario==3 ? 0x10000u : 0u}) {
             monitor.push_back(0x68);
             for (unsigned byte=0;byte<4;++byte) monitor.push_back(uint8_t(value>>(8*byte)));
         }
@@ -246,7 +249,7 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
         // as the handler's first instruction while the oracle is in the task.
         const bool fault=from_task && m.cpu.cs==8 && (m.cpu.pc==gp || m.cpu.pc==ud || m.cpu.pc==pf || m.cpu.pc==nm);
         const bool external=from_task && m.cpu.cs==8 && m.cpu.pc==irq;
-        if (scenario==0 && !raised && from_task && before.eip==5) { m.cpu.manual_intr=1; raised=true; }
+        if (plain && !raised && from_task && before.eip==5) { m.cpu.manual_intr=1; raised=true; }
         if (!m.cpu.retire_count && !fault && !external) continue;
         // The fast engine retires the monitor's flat 32-bit code two at a time.
         const unsigned retiring=fault || external ? 1 : unsigned(m.cpu.retire_count);
@@ -296,7 +299,7 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
         }
         if (finished(after)) break;
     }
-    check(seen==expected && interrupted==(scenario==0),"the RTL's V86 events differ from the oracle's");
+    check(seen==expected && interrupted==plain,"the RTL's V86 events differ from the oracle's");
     // The monitor's seven port transfers, then the task's.
     if (!(m.mem.ports==bus.ports && bus.ports.size()==7+(paged ? 4 : 1))) {
         for (const auto &x:m.mem.ports) std::fprintf(stderr,"RTL port %04x size %u data %x write %d\n",x.address,x.size,x.data,x.write);
@@ -308,7 +311,7 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
 
 void v86_suite(Oracle &ref,Memory &bus) {
     unsigned cases=0;
-    for (unsigned scenario:{0u,1u,2u}) {
+    for (unsigned scenario:{0u,1u,2u,3u}) {
         try { v86_monitor(ref,bus,scenario); }
         catch (...) { std::fprintf(stderr,"V86 monitor scenario %u\n",scenario); throw; }
         ++cases;
