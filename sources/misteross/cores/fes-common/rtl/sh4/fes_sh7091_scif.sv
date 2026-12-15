@@ -1,3 +1,86 @@
+`ifdef FES_DC_STUB_SERIAL
+// SH7091 SCIF register stub for a board whose serial pins are not connected.
+// The configuration registers keep their reset values, widths and write masks.
+// The transmit FIFO is always empty and idle, the receive FIFO never fills.
+//
+//   SCSMR2  +00 word  R/W  reset 0000, bits 6:3 and 1:0
+//   SCBRR2  +04 byte  R/W  reset ff
+//   SCSCR2  +08 word  R/W  reset 0000, bits 7:3 and 1
+//   SCFTDR2 +0c byte  W    the byte is discarded; reads zero
+//   SCFSR2  +10 word  R    always 0060 (TEND and TDFE); writes change nothing
+//   SCFRDR2 +14 byte  R    always 00
+//   SCFCR2  +18 word  R/W  reset 0000, bits 7:0; LOOP, TFRST, RFRST and MCE
+//                          only read back
+//   SCFDR2  +1c word  R    always 0000
+//   SCSPTR2 +20 word  R/W  RTSIO, RTSDT, CTSIO, CTSDT and SPB2IO read back as
+//                          the full controller does with RxD and CTS high and
+//                          an empty receive FIFO; SPB2DT reads the RxD level, 1
+//   SCLSR2  +24 word  R    always 0000; writes change nothing
+//
+// An access of the wrong width reads zero or is ignored, and a stopped module
+// reads zero and ignores writes while keeping its registers. TXI follows
+// SCSCR2.TIE because TDFE is always set, as it is today whenever the transmit
+// FIFO is at or below its trigger. No other interrupt and no DMA request exists.
+module fes_sh7091_scif (
+    input  logic        clk, reset, stopped,
+    input  logic        request,
+    input  logic [3:0]  index,
+    input  logic [3:0]  rmask, wstrb,
+    input  logic [7:0]  wdata,
+    output logic        rvalid,
+    output logic [31:0] rdata,
+    output logic [3:0]  irq
+);
+    logic [6:0] mode;
+    logic [7:0] control, baud, fifo_control;
+    logic [4:0] port_control;
+    logic read_byte, read_word, write_byte, write_word;
+
+    assign read_byte = request && !stopped && wstrb == 0 && rmask == 4'h1;
+    assign read_word = request && !stopped && wstrb == 0 && rmask == 4'h3;
+    assign write_byte = request && !stopped && wstrb == 4'h1;
+    assign write_word = request && !stopped && wstrb == 4'h3;
+    assign irq = {control[7], 3'b000};
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            rvalid <= 0;
+            mode <= 0;
+            baud <= '1;
+            control <= 0;
+            port_control <= 0;
+            fifo_control <= 0;
+        end else begin
+            rvalid <= request && wstrb == 0;
+            if (request && wstrb == 0) begin
+                rdata <= 0;
+                case (index)
+                    0: if (read_word) rdata[6:0] <= mode;
+                    1: if (read_byte) rdata[7:0] <= baud;
+                    2: if (read_word) rdata[7:0] <= control;
+                    4: if (read_word) rdata[6:5] <= 2'b11;
+                    6: if (read_word) rdata[7:0] <= fifo_control;
+                    8: if (read_word)
+                        rdata[7:0] <= {port_control[4], !fifo_control[3] && port_control[4] && port_control[3],
+                                       port_control[2], !port_control[2] || port_control[1],
+                                       2'b0, port_control[0], 1'b1};
+                    default: ;
+                endcase
+            end
+
+            if (write_word) case (index)
+                0: mode <= wdata[6:0] & 7'h7b;
+                2: control <= wdata[7:0] & 8'hfa;
+                6: fifo_control <= wdata[7:0];
+                8: port_control <= {wdata[7:4], wdata[1]};
+                default: ;
+            endcase
+            if (write_byte && index == 1)
+                baud <= wdata[7:0];
+        end
+    end
+endmodule
+`else
 // SH7091 asynchronous serial controller with 16-byte FIFOs.
 module fes_sh7091_scif (
     input  logic        clk, reset, peripheral_tick, stopped, external_tick,
@@ -235,3 +318,4 @@ module fes_sh7091_scif (
         end
     end
 endmodule
+`endif

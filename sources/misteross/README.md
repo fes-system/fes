@@ -163,8 +163,18 @@ and native acceptance remain separate gates.
 The standard Spectrum and Atari ST producers are `boards/de25nano/producers/build_spectrum_package.py`
 and `build_atari_st_package.py`, sharing `build_machine_package.py` and the ZX81's gates;
 their packages are format 3 with firmware uploaded at launch.
+
+The persistent HDMI+PR shell producer `boards/de25nano/producers/build_hdmi_pr_shell_package.py`
+seals the `de25-hdmi-pr-shell-v1` bundle (`shell.core.rbf` plus the default 6-persona set
+`idle`, `zx81`, `486sx`, `pong`, `riscv`, and `spectrum` / `persona_spectrum_b2.slot0.rbf` ->
+`persona_spectrum.rbf` with `MAX_BUILD_RECORD_SIZE = 128 * 1024`). Unlike the standalone
+ZX81 persona's compiled ROM, `spectrum` requires a 16 KiB ROM uploaded at launch via
+`fes.fabric.firmware-upload` `1.0` and provides a 128 KiB M20K dual-bank tape/snapshot store;
+see [boards/de25nano/hdmi_pr_shell/README.md](boards/de25nano/hdmi_pr_shell/README.md).
 The standard pc386 producer is `boards/de25nano/producers/build_pc386_package.py`;
 its package is format 2, with all machine memory in a window in HPS DDR.
+The 486SX and 486DX models link the GPLv3 [FES AT and Super VGA BIOS](cores/fes-pc386/firmware/fes_at/)
+by default.
 `build_pcp5_package.py` builds `fes.pcp5`, the same DE25 AT board with the P5 CPU,
 as a format 2 package of the same form.
 The canonical standard ZX81 producer is `boards/de25nano/producers/build_zx81_package.py`.

@@ -40,7 +40,7 @@ from boards.de25nano.package.core_package import (
 )
 
 
-MAX_BUILD_RECORD_SIZE = 65_536
+MAX_BUILD_RECORD_SIZE = 128 * 1024
 HEX40_RE = re.compile(r"[0-9a-f]{40}\Z")
 HEX64_RE = re.compile(r"[0-9a-f]{64}\Z")
 NAME_RE = re.compile(r"[a-z][a-z0-9_.-]{0,95}\Z")

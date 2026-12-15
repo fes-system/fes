@@ -86,30 +86,13 @@ def _resolve_token(args: argparse.Namespace) -> str:
     return os.environ.get("FES_AGENT_TOKEN", "").strip()
 
 
-def _build_artifact(args: argparse.Namespace) -> Path:
-    out_dir = Path(args.output).resolve()
-    if out_dir.exists():
-        shutil.rmtree(out_dir)
-    out_dir.mkdir(parents=True)
-
-    cards_root = Path(args.tools_root).resolve()
-    tools = cards_root / "tools/tools"
+def build_fpgaload_command(args: argparse.Namespace, out_dir: Path) -> list[str]:
+    """Assemble the run.py fpgaload command line for DE25 FIT image builds."""
     go_bin = Path(args.compiler).resolve()
     mod_cache = Path(args.module_cache).resolve()
-    cross = str(tools / "uboot-bin/aarch64-linux-gnu-")
     projects = Path(args.projects_dir).resolve()
     inputs = Path(args.inputs_dir).resolve()
-
-    env = dict(os.environ)
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    env["FES_EXPERIMENTAL_DE25_EMBEDDED"] = "1"
-    env["PATH"] = f"{tools}/root/usr/bin:{tools}/bin:/usr/sbin:/sbin:{env.get('PATH', '')}"
-    ld = env.get("LD_LIBRARY_PATH", "")
-    env["LD_LIBRARY_PATH"] = f"{tools}/root/usr/lib/x86_64-linux-gnu" + (f":{ld}" if ld else "")
-    py = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = f"{tools}/python" + (f":{py}" if py else "")
-    env["SWIG_LIB"] = f"{tools}/root/usr/share/swig/4.3.0"
-    env["GOFLAGS"] = "-buildvcs=false"
+    usb_input = args.usb_input or ("multi" if args.parity_profile else "uart-only")
 
     fpgaload_cmd = [
         sys.executable,
@@ -132,20 +115,32 @@ def _build_artifact(args: argparse.Namespace) -> Path:
         str(inputs / "ZX81.ROM"),
         "--rom-host-go",
         str(go_bin),
-        "--tenfoot-uart-only",
         "--agent-controllable",
         "--network-dhcp-hostname",
         args.hostname,
         "--output",
         str(out_dir / "fpgaload"),
     ]
+    if usb_input == "uart-only":
+        fpgaload_cmd.append("--tenfoot-uart-only")
     if args.parity_profile:
-        fpgaload_cmd.append("--de25-parity-profile")
+        fpgaload_cmd.extend(
+            [
+                "--de25-parity-profile",
+                "--initial-tape",
+                "--retain-configuration",
+                "--paired-ethernet",
+                "--network-dhcp",
+            ]
+        )
+        if usb_input in ("boot-keyboard", "gamepad"):
+            fpgaload_cmd.extend(["--shared-usb-input", usb_input])
     else:
+        shared_usb = usb_input if usb_input != "uart-only" else "boot-keyboard"
         fpgaload_cmd.extend(
             [
                 "--shared-usb-input",
-                "boot-keyboard",
+                shared_usb,
                 "--shared-core-shell",
                 "--de25-standard-cores",
                 "--initial-tape",
@@ -172,6 +167,31 @@ def _build_artifact(args: argparse.Namespace) -> Path:
         fpgaload_cmd.extend(["--watchdog-timeout", str(args.watchdog_timeout)])
     if args.watchdog_clock_hz > 0:
         fpgaload_cmd.extend(["--watchdog-clock-hz", str(args.watchdog_clock_hz)])
+    return fpgaload_cmd
+
+
+def _build_artifact(args: argparse.Namespace) -> Path:
+    out_dir = Path(args.output).resolve()
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True)
+
+    cards_root = Path(args.tools_root).resolve()
+    tools = cards_root / "tools/tools"
+    cross = str(tools / "uboot-bin/aarch64-linux-gnu-")
+
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["FES_EXPERIMENTAL_DE25_EMBEDDED"] = "1"
+    env["PATH"] = f"{tools}/root/usr/bin:{tools}/bin:/usr/sbin:/sbin:{env.get('PATH', '')}"
+    ld = env.get("LD_LIBRARY_PATH", "")
+    env["LD_LIBRARY_PATH"] = f"{tools}/root/usr/lib/x86_64-linux-gnu" + (f":{ld}" if ld else "")
+    py = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{tools}/python" + (f":{py}" if py else "")
+    env["SWIG_LIB"] = f"{tools}/root/usr/share/swig/4.3.0"
+    env["GOFLAGS"] = "-buildvcs=false"
+
+    fpgaload_cmd = build_fpgaload_command(args, out_dir)
 
     subprocess.run(fpgaload_cmd, cwd=ROOT, env=env, check=True)
     subprocess.run(
@@ -341,7 +361,10 @@ def deploy(args: argparse.Namespace) -> dict:
         if after_health is None:
             raise RuntimeError(f"target did not return ready after reboot within {args.wait_timeout}s")
 
-        bst, _, braw = _http_request(opener, f"{target}/v1/boot/os", token, timeout=10.0)
+        # BootOSStatus waits for FinalizeStartupTrial to finish SHA-256 verification
+        # (and backup promotion after rollback) over PIO SDHCI before responding.
+        boot_os_timeout = max(60.0, min(float(args.wait_timeout), 180.0))
+        bst, _, braw = _http_request(opener, f"{target}/v1/boot/os", token, timeout=boot_os_timeout)
         if bst != 200:
             raise RuntimeError(f"GET /v1/boot/os after reboot failed HTTP {bst}: {braw.decode(errors='replace')[:200]}")
         boot_os = json.loads(braw)
@@ -351,12 +374,23 @@ def deploy(args: argparse.Namespace) -> dict:
         out["health"] = after_health
         out["boot_os"] = boot_os
 
+        trial = boot_os.get("trial") or {}
+        if trial.get("state") == "rolled_back":
+            restored = trial.get("restored_sha256", "backup")
+            raise RuntimeError(
+                f"deployed image {digest} failed trial and automatically rolled back to {restored}"
+            )
+        if trial.get("state") == "confirmed" and trial.get("sha256") and trial.get("sha256") != digest:
+            raise RuntimeError(
+                f"confirmed trial sha256 {trial.get('sha256')} != deployed {digest}"
+            )
+
         if args.tail_logs > 0:
             lst, _, lraw = _http_request(
                 opener,
                 f"{target}/v1/logs?tail={int(args.tail_logs)}&format=text",
                 token,
-                timeout=10.0,
+                timeout=30.0,
             )
             if lst != 200:
                 raise RuntimeError(f"GET /v1/logs failed HTTP {lst}")
@@ -377,6 +411,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--output", default=str(ROOT / "out/tamago-deploy"), help="Build output dir for --build")
     ap.add_argument("--hostname", default="de25-tamago", help="DHCP hostname for --build")
     ap.add_argument("--parity-profile", action="store_true", help="Use --de25-parity-profile when building")
+    ap.add_argument(
+        "--usb-input",
+        choices=("uart-only", "boot-keyboard", "gamepad", "multi"),
+        default="",
+        help="USB input mode when building (default: multi with --parity-profile, else uart-only)",
+    )
     ap.add_argument("--panic-reboot", action="store_true", help="Enable --panic-reboot when building")
     ap.add_argument("--fesdata3-writable", action="store_true", help="Enable --fesdata3-writable when building")
     ap.add_argument("--pr-shell", action="store_true", help="Enable --pr-shell and --nano-pr-shell when building")

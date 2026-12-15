@@ -3368,6 +3368,15 @@ int main(int argc, char** argv)
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());
 		req = {};
 		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "spectrum";
+		req.firmware_path = "/tmp/spectrum-48k.rom";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(shell.active_persona == "spectrum" && shell.core_running && !shell.window_open);
+		assert(f.hardware.hdmi_pr_shell_last_firmware_path == "/tmp/spectrum-48k.rom");
+		assert(f.runtime.status().core == "fes.spectrum");
+
+		req = {};
+		req.action = mister::HdmiPrShellAction::switch_persona;
 		req.persona = "zx81";
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());
 
@@ -3424,6 +3433,15 @@ int main(int argc, char** argv)
 		assert(f.runtime.status().error.code == ErrorCode::io_failed);
 		assert(f.runtime.status().error.message == "early input worker exit");
 		assert(f.hardware.hdmi_pr_shell_stop_to_idle_calls == stop_idle_before_early_fault + 1);
+
+		req = {};
+		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "spectrum";
+		req.firmware_path = "/tmp/spectrum-48k.rom";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(shell.active_persona == "spectrum" && shell.core_running && !shell.window_open);
+		assert(f.hardware.hdmi_pr_shell_last_firmware_path == "/tmp/spectrum-48k.rom");
+		assert(f.runtime.status().core == "fes.spectrum");
 
 		req = {};
 		req.action = mister::HdmiPrShellAction::switch_persona;

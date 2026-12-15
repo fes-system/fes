@@ -151,6 +151,301 @@ int fes_dualboot_parse_cfg(const char *buf, size_t len,
 	return 0;
 }
 
+static int append_bytes(char *out, size_t cap, size_t *pos, const char *s, size_t n)
+{
+	if (!out || !pos || (!s && n > 0U)) {
+		return -1;
+	}
+	if (n > cap || *pos > cap - n) {
+		return -1;
+	}
+	if (n > 0U) {
+		memcpy(out + *pos, s, n);
+		*pos += n;
+	}
+	return 0;
+}
+
+static int append_cstr(char *out, size_t cap, size_t *pos, const char *s)
+{
+	return append_bytes(out, cap, pos, s, strlen(s));
+}
+
+static const char *target_name(unsigned target, int allow_none)
+{
+	if (target == FES_TARGET_LINUX) {
+		return "linux";
+	}
+	if (target == FES_TARGET_TAMAGO) {
+		return "tamago";
+	}
+	if (target == FES_TARGET_NONE && allow_none) {
+		return "";
+	}
+	return NULL;
+}
+
+int fes_dualboot_encode_cfg(const struct fes_dualboot_cfg *cfg,
+			    char *out, size_t cap, size_t *out_len)
+{
+	if (!cfg || !out || !out_len) {
+		return -1;
+	}
+	const char *def_s = target_name(cfg->default_target, 0);
+	const char *next_s = target_name(cfg->next_target, 1);
+	if (!def_s || !next_s) {
+		return -1;
+	}
+	size_t pos = 0U;
+	if (append_cstr(out, cap, &pos, "format=1\ndefault=") != 0 ||
+	    append_cstr(out, cap, &pos, def_s) != 0 ||
+	    append_cstr(out, cap, &pos, "\nnext=") != 0 ||
+	    append_cstr(out, cap, &pos, next_s) != 0 ||
+	    append_cstr(out, cap, &pos, "\n") != 0 ||
+	    pos > FES_DUALBOOT_CFG_MAX_BYTES || pos >= cap) {
+		return -1;
+	}
+	out[pos] = '\0';
+	*out_len = pos;
+	return 0;
+}
+
+static int is_lower_hex(const char *s, size_t len)
+{
+	for (size_t i = 0U; i < len; i++) {
+		char c = s[i];
+		if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+static int parse_trial_state(const char *s, size_t len, unsigned *out)
+{
+	if (len == 7U && memcmp(s, "pending", 7U) == 0) {
+		*out = FES_TRIAL_PENDING;
+		return 0;
+	}
+	if (len == 5U && memcmp(s, "armed", 5U) == 0) {
+		*out = FES_TRIAL_ARMED;
+		return 0;
+	}
+	if (len == 11U && memcmp(s, "rolled_back", 11U) == 0) {
+		*out = FES_TRIAL_ROLLED_BACK;
+		return 0;
+	}
+	return -1;
+}
+
+static const char *trial_state_name(unsigned state)
+{
+	if (state == FES_TRIAL_PENDING) {
+		return "pending";
+	}
+	if (state == FES_TRIAL_ARMED) {
+		return "armed";
+	}
+	if (state == FES_TRIAL_ROLLED_BACK) {
+		return "rolled_back";
+	}
+	return NULL;
+}
+
+static int validate_trial_invariants(unsigned state, unsigned attempts, const char *sha)
+{
+	if (!trial_state_name(state) || attempts > FES_DUALBOOT_TRIAL_MAX_ATTEMPTS) {
+		return -1;
+	}
+	if (state == FES_TRIAL_PENDING && attempts == 0U) {
+		return -1;
+	}
+	if (state == FES_TRIAL_ROLLED_BACK && attempts != 0U) {
+		return -1;
+	}
+	if (!sha) {
+		return -1;
+	}
+	for (size_t i = 0U; i < 64U; i++) {
+		char c = sha[i];
+		if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+			return -1;
+		}
+	}
+	if (sha[64] != '\0') {
+		return -1;
+	}
+	return 0;
+}
+
+int fes_dualboot_parse_trial(const char *buf, size_t len,
+			     struct fes_dualboot_trial *out)
+{
+	if (!out) {
+		return -1;
+	}
+	memset(out, 0, sizeof(*out));
+	if (!buf || len == 0U || len > FES_DUALBOOT_TRIAL_MAX_BYTES) {
+		return -1;
+	}
+	for (size_t i = 0U; i < len; i++) {
+		unsigned char c = (unsigned char)buf[i];
+		if ((c < 0x20U && c != '\n' && c != '\r' && c != '\t') ||
+		    c >= 0x7fU) {
+			return -1;
+		}
+	}
+
+	unsigned seen_format = 0U, seen_state = 0U, seen_attempts = 0U, seen_sha256 = 0U;
+	unsigned parsed_state = FES_TRIAL_NONE;
+	unsigned parsed_attempts = 0U;
+	char parsed_sha[65];
+	memset(parsed_sha, 0, sizeof(parsed_sha));
+
+	size_t pos = 0U;
+	while (pos < len) {
+		size_t line_end = pos;
+		while (line_end < len && buf[line_end] != '\n') {
+			line_end++;
+		}
+		size_t s = pos;
+		size_t e = line_end;
+		if (e > s && buf[e - 1U] == '\r') {
+			e--;
+		}
+		pos = (line_end < len) ? (line_end + 1U) : len;
+
+		trim_span(buf, &s, &e);
+		if (s == e || buf[s] == '#') {
+			continue;
+		}
+		size_t eq = s;
+		while (eq < e && buf[eq] != '=') {
+			eq++;
+		}
+		if (eq == e) {
+			return -1;
+		}
+		size_t k_s = s, k_e = eq;
+		size_t v_s = eq + 1U, v_e = e;
+		trim_span(buf, &k_s, &k_e);
+		trim_span(buf, &v_s, &v_e);
+		size_t k_len = k_e - k_s;
+		size_t v_len = v_e - v_s;
+
+		if (k_len == 6U && memcmp(buf + k_s, "format", 6U) == 0) {
+			if (seen_format || v_len != 1U || buf[v_s] != '1') {
+				return -1;
+			}
+			seen_format = 1U;
+		} else if (k_len == 5U && memcmp(buf + k_s, "state", 5U) == 0) {
+			if (seen_state ||
+			    parse_trial_state(buf + v_s, v_len, &parsed_state) != 0) {
+				return -1;
+			}
+			seen_state = 1U;
+		} else if (k_len == 8U && memcmp(buf + k_s, "attempts", 8U) == 0) {
+			if (seen_attempts || v_len != 1U ||
+			    buf[v_s] < '0' ||
+			    (unsigned)(buf[v_s] - '0') > FES_DUALBOOT_TRIAL_MAX_ATTEMPTS) {
+				return -1;
+			}
+			parsed_attempts = (unsigned)(buf[v_s] - '0');
+			seen_attempts = 1U;
+		} else if (k_len == 6U && memcmp(buf + k_s, "sha256", 6U) == 0) {
+			if (seen_sha256 || v_len != 64U ||
+			    !is_lower_hex(buf + v_s, 64U)) {
+				return -1;
+			}
+			memcpy(parsed_sha, buf + v_s, 64U);
+			parsed_sha[64] = '\0';
+			seen_sha256 = 1U;
+		} else {
+			return -1;
+		}
+	}
+
+	if (!seen_format || !seen_state || !seen_attempts || !seen_sha256 ||
+	    validate_trial_invariants(parsed_state, parsed_attempts, parsed_sha) != 0) {
+		return -1;
+	}
+	out->valid = 1U;
+	out->state = parsed_state;
+	out->attempts = parsed_attempts;
+	memcpy(out->sha256, parsed_sha, 65U);
+	return 0;
+}
+
+int fes_dualboot_encode_trial(const struct fes_dualboot_trial *trial,
+			      char *out, size_t cap, size_t *out_len)
+{
+	if (!trial || !out || !out_len ||
+	    validate_trial_invariants(trial->state, trial->attempts,
+				      trial->sha256) != 0) {
+		return -1;
+	}
+	const char *state_s = trial_state_name(trial->state);
+	char attempt_ch = (char)('0' + trial->attempts);
+	size_t pos = 0U;
+	if (append_cstr(out, cap, &pos, "format=1\nstate=") != 0 ||
+	    append_cstr(out, cap, &pos, state_s) != 0 ||
+	    append_cstr(out, cap, &pos, "\nattempts=") != 0 ||
+	    append_bytes(out, cap, &pos, &attempt_ch, 1U) != 0 ||
+	    append_cstr(out, cap, &pos, "\nsha256=") != 0 ||
+	    append_bytes(out, cap, &pos, trial->sha256, 64U) != 0 ||
+	    append_cstr(out, cap, &pos, "\n") != 0 ||
+	    pos > FES_DUALBOOT_TRIAL_MAX_BYTES || pos >= cap) {
+		return -1;
+	}
+	out[pos] = '\0';
+	*out_len = pos;
+	return 0;
+}
+
+void fes_dualboot_plan_tamago_boot(unsigned trial_present,
+				   const struct fes_dualboot_trial *trial,
+				   struct fes_dualboot_trial_plan *plan)
+{
+	if (!plan) {
+		return;
+	}
+	struct fes_dualboot_trial in;
+	int has_trial = (trial != NULL);
+	if (has_trial) {
+		in = *trial;
+	}
+	memset(plan, 0, sizeof(*plan));
+	if (!trial_present) {
+		plan->action = FES_TRIAL_ACT_NORMAL;
+		return;
+	}
+	if (!has_trial || !in.valid ||
+	    validate_trial_invariants(in.state, in.attempts, in.sha256) != 0) {
+		plan->action = FES_TRIAL_ACT_ROLLBACK;
+		return;
+	}
+	if (in.state == FES_TRIAL_ROLLED_BACK) {
+		plan->action = FES_TRIAL_ACT_BOOT_BACKUP;
+		return;
+	}
+	if ((in.state == FES_TRIAL_PENDING || in.state == FES_TRIAL_ARMED) &&
+	    in.attempts > 0U) {
+		plan->action = FES_TRIAL_ACT_ARM_AND_BOOT;
+		plan->write_trial = 1U;
+		plan->next_trial = in;
+		plan->next_trial.valid = 1U;
+		plan->next_trial.state = FES_TRIAL_ARMED;
+		plan->next_trial.attempts = in.attempts - 1U;
+		return;
+	}
+	plan->action = FES_TRIAL_ACT_ROLLBACK;
+	plan->write_trial = 1U;
+	plan->next_trial = in;
+	plan->next_trial.valid = 1U;
+	plan->next_trial.state = FES_TRIAL_ROLLED_BACK;
+	plan->next_trial.attempts = 0U;
+}
+
 unsigned fes_dualboot_choose_target(const struct fes_dualboot_cfg *cfg,
 				    unsigned cold_ready, char uart_key)
 {

@@ -5,6 +5,7 @@ package dwc2
 import (
 	"encoding/binary"
 	"fmt"
+	"runtime"
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/usb"
@@ -22,11 +23,69 @@ func (h *MultiHost) haltChannel(ch int) error {
 // CHENA has cleared (before clearing HCINT), so PausePolling can account for
 // transfers that completed concurrently with the halt.
 func (h *MultiHost) haltChannelCapture(ch int) (uint32, error) {
+	prevHalt := h.inHaltChannel
+	h.inHaltChannel = true
+	defer func() { h.inHaltChannel = prevHalt }()
+
 	c := h.io.Read32(chReg(ch, hcchar))
 	if c&channelEnable != 0 {
+		// In DWC2 Slave/PIO mode, writing CHDIS submits an internal channel-disable
+		// entry through the corresponding TX request queue and may stall while
+		// unread GRXSTSP status/payload entries sit in the shared RX FIFO.
+		qReg := uint32(nptxstatus)
+		if (c>>18)&3 == uint32(usb.TransferInterrupt) {
+			qReg = ptxstatus
+		}
+		qDeadline := h.io.Now().Add(5 * time.Millisecond)
+		for n := 0; n < 100000; n++ {
+			if h.io.Read32(gint)&gintRXFLVL != 0 {
+				if err := h.drainRXIntoSlots(64); err != nil {
+					return 0, err
+				}
+			}
+			if (h.io.Read32(qReg)>>16)&255 != 0 || !h.io.Now().Before(qDeadline) {
+				break
+			}
+			if n&255 == 255 {
+				runtime.Gosched()
+			}
+		}
 		h.io.Write32(chReg(ch, hcchar), c|channelEnable|channelDisable)
-		if err := h.waitReg(chReg(ch, hcchar), channelEnable, 0, 50*time.Millisecond); err != nil {
-			return 0, fmt.Errorf("dwc2: ch %d failed to halt: %w", ch, err)
+		deadline := h.io.Now().Add(50 * time.Millisecond)
+		var last uint32
+		halted := false
+		for n := 0; n < 1000000; n++ {
+			if h.io.Read32(gint)&gintRXFLVL != 0 {
+				if err := h.drainRXIntoSlots(64); err != nil {
+					return 0, err
+				}
+			}
+			last = h.io.Read32(chReg(ch, hcchar))
+			if last&channelEnable == 0 {
+				halted = true
+				break
+			}
+			if !h.io.Now().Before(deadline) {
+				break
+			}
+			if n&255 == 255 {
+				runtime.Gosched()
+			}
+		}
+		if !halted {
+			return 0, fmt.Errorf(
+				"dwc2: ch %d failed to halt hcchar=%#x hcint=%#x hcsplit=%#x hctsiz=%#x hprt=%#x gint=%#x nptx=%#x ptx=%#x hfnum=%#x",
+				ch,
+				last,
+				h.io.Read32(chReg(ch, hcint)),
+				h.io.Read32(chReg(ch, hcsplit)),
+				h.io.Read32(chReg(ch, hctsiz)),
+				h.io.Read32(hprt),
+				h.io.Read32(gint),
+				h.io.Read32(nptxstatus),
+				h.io.Read32(ptxstatus),
+				h.io.Read32(hfnum),
+			)
 		}
 	}
 	ints := h.io.Read32(chReg(ch, hcint))
@@ -108,16 +167,20 @@ func (h *MultiHost) armSlot(ch int, completeSplit bool) error {
 				s.completeSplit = false
 				return nil
 			}
-			// Allow SSPLIT on wire microframes 0..5 so CSPLIT (+2) fits inside the
-			// same 8-microframe translator window.
-			if wire&7 > 5 {
+			// Allow SSPLIT on wire microframes 0..3 so CSPLIT (+2..+4) stays inside
+			// the same 8-microframe translator window with headroom for a late retry.
+			if wire&7 > 3 {
 				s.waitingSplit = true
 				s.completeSplit = false
 				return nil
 			}
 			s.startFrame = wire
 		} else {
-			if (wire>>3)&0x7ff != (s.startFrame>>3)&0x7ff {
+			missed := ((wire - s.startFrame) & 0x3fff) > 6
+			if epType == uint32(usb.TransferBulk) {
+				missed = ((wire - s.startFrame) & 0x3fff) > 16
+			}
+			if missed {
 				// Missed translator window: restart SSPLIT on next frame rather
 				// than fatally retiring the device.
 				s.completeSplit = false
@@ -173,6 +236,7 @@ func (h *MultiHost) armSlot(ch int, completeSplit bool) error {
 	s.armed = true
 	s.halting = false
 	s.haltDeadline = time.Time{}
+	s.toggleResync = false
 	s.pinging = ping
 	s.completeSplit = split && completeSplit
 	s.waitingSplit = false
@@ -211,22 +275,27 @@ func (h *MultiHost) consumeSlotRX(ch, count int, dpid, kind uint32) error {
 	s := &h.slots[ch]
 	switch kind {
 	case 2: // IN data packet
-		if !s.allocated || !s.armed || !s.ep.In() || count > len(s.inBuf) || dpid != s.toggle {
+		if !s.allocated || !s.armed || !s.ep.In() || count > len(s.inBuf) {
 			for i := 0; i < count; i += 4 {
 				_ = h.io.Read32(fifo)
 			}
 			if s.allocated {
 				s.fault = fmt.Errorf("dwc2: ch %d invalid RX count=%d dpid=%d want=%d", ch, count, dpid, s.toggle)
-				if err := h.haltChannel(ch); err != nil {
-					return h.failController(err)
-				}
-				s.armed = false
-				s.halting = false
-				s.haltDeadline = time.Time{}
-				s.completeSplit = false
-				s.waitingSplit = false
+				s.needsHalt = true
 			}
 			return nil
+		}
+		if dpid != s.toggle {
+			if s.route.hub != 0 && s.ep.TransferType == usb.TransferInterrupt && (dpid == 0 || dpid == 2) {
+				s.toggle = dpid
+			} else {
+				for i := 0; i < count; i += 4 {
+					_ = h.io.Read32(fifo)
+				}
+				s.fault = fmt.Errorf("dwc2: ch %d invalid RX count=%d dpid=%d want=%d", ch, count, dpid, s.toggle)
+				s.needsHalt = true
+				return nil
+			}
 		}
 		s.received = true
 		s.inLen = count
@@ -237,6 +306,29 @@ func (h *MultiHost) consumeSlotRX(ch, count int, dpid, kind uint32) error {
 		}
 	case 3, 5, 7:
 		// Transfer-complete, data-toggle error, channel-halted markers carry no payload.
+	}
+	return nil
+}
+
+func (h *MultiHost) haltFaultedSlots() error {
+	if h.inHaltChannel {
+		return nil
+	}
+	for ch := 1; ch < h.channels; ch++ {
+		s := &h.slots[ch]
+		if !s.needsHalt {
+			continue
+		}
+		s.needsHalt = false
+		if err := h.haltChannel(ch); err != nil {
+			return h.failController(err)
+		}
+		s.armed = false
+		s.halting = false
+		s.haltDeadline = time.Time{}
+		s.toggleResync = false
+		s.completeSplit = false
+		s.waitingSplit = false
 	}
 	return nil
 }
@@ -257,50 +349,79 @@ func (h *MultiHost) drainRXIntoSlots(maxEntries int) error {
 			return err
 		}
 	}
-	return nil
+	return h.haltFaultedSlots()
 }
 
-// Service drains RX FIFO entries, advances all active hardware channels,
-// schedules due periodic/bulk transfers, and processes root & hub hotplug.
-func (h *MultiHost) Service() error {
+// HasInFlightSplit reports whether any active split channel has an armed
+// transfer on the wire or is awaiting a deferred SSPLIT/CSPLIT microframe.
+func (h *MultiHost) HasInFlightSplit() bool {
+	if h == nil || h.fault != nil || h.paused {
+		return false
+	}
+	for ch := 1; ch < h.channels; ch++ {
+		s := &h.slots[ch]
+		if s.allocated && s.fault == nil && s.route.hub != 0 && (s.armed || s.waitingSplit) {
+			return true
+		}
+	}
+	return false
+}
+
+// HasActiveSplit reports whether any active split channel currently has an
+// armed split transaction or is awaiting its CSPLIT completion phase. Unlike
+// HasInFlightSplit, it excludes channels waiting to arm a fresh SSPLIT.
+func (h *MultiHost) HasActiveSplit() bool {
+	if h == nil || h.fault != nil || h.paused {
+		return false
+	}
+	for ch := 1; ch < h.channels; ch++ {
+		s := &h.slots[ch]
+		if s.allocated && s.fault == nil && s.route.hub != 0 && (s.armed || (s.waitingSplit && s.completeSplit)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *MultiHost) beginService() (now time.Time, done bool, err error) {
 	if h.fault != nil {
-		return h.fault
+		return time.Time{}, true, h.fault
 	}
 	if h.paused {
-		return nil
+		return time.Time{}, true, nil
 	}
 	if h.irqSuspended.Load() {
 		if err := h.pioCheck(); err != nil {
-			return h.failController(err)
+			return time.Time{}, true, h.failController(err)
 		}
 		if err := h.resumeIRQ(); err != nil {
 			if h.fault == nil {
 				h.fault = err
 			}
-			return h.fault
+			return time.Time{}, true, h.fault
 		}
 	}
 	if err := h.pioCheck(); err != nil {
-		return h.failController(err)
+		return time.Time{}, true, h.failController(err)
 	}
 
-	// 1. Drain RX FIFO entries directly into per-channel fixed buffers.
-	// Defer channel completion processing if gintRXFLVL remains asserted after
-	// the per-call bound so no channel retires HCINT.XFERCOMPL before its
-	// payload has been popped from the RX FIFO.
+	// Drain RX FIFO entries directly into per-channel fixed buffers first so
+	// no channel retires HCINT.XFERCOMPL before its payload is popped.
 	if err := h.drainRXIntoSlots(256); err != nil {
-		return err
+		return time.Time{}, true, err
 	}
 
-	now := h.io.Now()
+	now = h.io.Now()
 	if h.io.Read32(gint)&gintRXFLVL != 0 {
 		if !h.draining {
 			h.armMultiIRQ(now)
 		}
-		return nil
+		return time.Time{}, true, nil
 	}
+	return now, false, nil
+}
 
-	// 2. Advance every allocated channel 1..N-1.
+func (h *MultiHost) stepActiveChannels(now time.Time) error {
 	for ch := 1; ch < h.channels; ch++ {
 		s := &h.slots[ch]
 		if !s.allocated || s.fault != nil {
@@ -312,25 +433,76 @@ func (h *MultiHost) Service() error {
 				return h.fault
 			}
 		}
-		if s.fault != nil || s.armed {
-			continue
-		}
-		// Advance waiting split channel or re-arm due IN/OUT transfers.
-		if s.waitingSplit {
-			if err := h.armSlot(ch, s.completeSplit); err != nil {
+		if !s.armed && s.fault == nil && s.waitingSplit && s.completeSplit {
+			if err := h.armSlot(ch, true); err != nil {
 				s.fault = err
 			}
-			continue
 		}
-		if s.ep.In() {
-			if !s.inReady && !now.Before(s.nextDue) {
+	}
+	return nil
+}
+
+// ServiceInFlightSplits advances already-armed transfers and finishes pending
+// CSPLITs without arming new SSPLITs or polling hub hotplug. This lets callers
+// drain single-TT hub splits cleanly before rendering or issuing EP0 control I/O.
+func (h *MultiHost) ServiceInFlightSplits() error {
+	now, done, err := h.beginService()
+	if done || err != nil {
+		return err
+	}
+	if err := h.stepActiveChannels(now); err != nil {
+		return err
+	}
+	if h.fault != nil {
+		return h.fault
+	}
+	if !h.draining {
+		h.armMultiIRQ(now)
+	}
+	return nil
+}
+
+// Service drains RX FIFO entries, advances all active hardware channels,
+// schedules due periodic/bulk transfers, and processes root & hub hotplug.
+func (h *MultiHost) Service() error {
+	now, done, err := h.beginService()
+	if done || err != nil {
+		return err
+	}
+
+	// 2a. Advance every armed channel and immediately schedule CSPLITs so an
+	// active split finishes before any new SSPLIT claims a single-TT translator.
+	if err := h.stepActiveChannels(now); err != nil {
+		return err
+	}
+
+	// 2b. Arm deferred SSPLITs and due IN/OUT transfers in round-robin order so
+	// frequent Bulk-IN NAKs behind a single-TT hub never starve periodic devices.
+	if nSlots := h.channels - 1; nSlots > 0 {
+		start := h.serviceCursor % nSlots
+		for off := 0; off < nSlots; off++ {
+			ch := 1 + (start+off)%nSlots
+			s := &h.slots[ch]
+			if !s.allocated || s.fault != nil || s.armed {
+				continue
+			}
+			if s.waitingSplit {
+				if err := h.armSlot(ch, s.completeSplit); err != nil {
+					s.fault = err
+				}
+			} else if s.ep.In() {
+				if !s.inReady && !now.Before(s.nextDue) {
+					if err := h.armSlot(ch, false); err != nil {
+						s.fault = err
+					}
+				}
+			} else if s.outPending && !now.Before(s.nextDue) {
 				if err := h.armSlot(ch, false); err != nil {
 					s.fault = err
 				}
 			}
-		} else if s.outPending && !now.Before(s.nextDue) {
-			if err := h.armSlot(ch, false); err != nil {
-				s.fault = err
+			if s.route.hub != 0 && s.armed {
+				h.serviceCursor = ch % nSlots
 			}
 		}
 	}
@@ -356,7 +528,7 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 	hsOut := !s.ep.In() && !split && s.speed == usb.SpeedHigh && s.ep.TransferType == usb.TransferBulk
 	ints := h.io.Read32(chReg(ch, hcint))
 	fatal := fatalChannel
-	if s.ep.In() && !split {
+	if s.ep.In() {
 		fatal &^= dataToggle
 	}
 	if split || hsOut {
@@ -369,6 +541,7 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 		s.armed = false
 		s.halting = false
 		s.haltDeadline = time.Time{}
+		s.toggleResync = false
 		s.pinging = false
 		s.completeSplit = false
 		s.waitingSplit = false
@@ -379,7 +552,8 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 		}
 		return
 	}
-	if ints&dataToggle != 0 {
+	dterr := ints&dataToggle != 0
+	if dterr {
 		h.io.Write32(chReg(ch, hcint), dataToggle)
 		ints &^= dataToggle
 	}
@@ -412,6 +586,7 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 					s.armed = false
 					s.halting = false
 					s.haltDeadline = time.Time{}
+					s.toggleResync = false
 					s.pinging = false
 					s.completeSplit = false
 					s.waitingSplit = false
@@ -422,6 +597,9 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 		}
 		s.done = true
 	}
+	if split && s.ep.In() && s.ep.TransferType == usb.TransferInterrupt && dterr && !s.done && !s.received {
+		s.toggleResync = true
+	}
 	if ints&(1<<4) != 0 {
 		s.nak = true
 	}
@@ -431,7 +609,7 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 	if (split || hsOut) && ints&(1<<6) != 0 {
 		s.nyet = true
 	}
-	if !s.done && !s.nak && !s.ack && !s.nyet {
+	if !s.done && !s.nak && !s.ack && !s.nyet && !s.toggleResync {
 		if !now.Before(s.deadline) {
 			if err := h.haltChannel(ch); err != nil {
 				_ = h.failController(err)
@@ -440,6 +618,7 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 			s.armed = false
 			s.halting = false
 			s.haltDeadline = time.Time{}
+			s.toggleResync = false
 			s.pinging = false
 			s.completeSplit = false
 			s.waitingSplit = false
@@ -467,6 +646,7 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 			s.armed = false
 			s.halting = false
 			s.haltDeadline = time.Time{}
+			s.toggleResync = false
 			s.pinging = false
 			s.completeSplit = false
 			s.waitingSplit = false
@@ -484,6 +664,15 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 	s.armed = false
 	s.halting = false
 	s.haltDeadline = time.Time{}
+
+	if s.toggleResync {
+		s.toggleResync = false
+		s.completeSplit = false
+		s.waitingSplit = false
+		s.toggle ^= 2
+		s.nextDue = now
+		return
+	}
 
 	if s.pinging {
 		s.pinging = false

@@ -45,9 +45,12 @@ func startProgramAgent(
 	hdmiCtrl *adv7513.HDMIController,
 	sntpSyncer *network.SNTPSyncer,
 	storageMetrics *block.Metrics,
+	inputDiag agentapi.InputDiagnosticsProvider,
 	vol fs.FS,
 	writableFS agentapi.PackageFS,
 	writableVol *storagepolicy.Volume,
+	bootSwitchCtrl *programBootSwitcher,
+	bootSwitchReboot func(),
 	lease *sdcontrol.Session,
 ) (func(), error) {
 	spec, enabled, err := parseProgramAgentSpec()
@@ -110,20 +113,28 @@ func startProgramAgent(
 	var bootSwitch agentapi.BootSwitcher
 	var onBootSwitchReboot func()
 	if writableVol != nil {
-		bootSwitch = &programBootSwitcher{vol: writableVol, lease: lease}
-		onBootSwitchReboot = func() {
-			go func() {
-				time.Sleep(250 * time.Millisecond)
-				if lease != nil {
-					if err := lease.Quiesce(); err != nil && !errors.Is(err, sdhci.ErrQuiesced) {
-						fmt.Printf("FES_NATIVE_BOOT_SWITCH_WARN quiesce=%v\n", err)
+		if bootSwitchCtrl != nil {
+			bootSwitch = bootSwitchCtrl
+		} else {
+			bootSwitch = newProgramBootSwitcher(writableVol, lease, nil, bootconfig.Config{}, "", nil, false, bootconfig.TrialConfig{}, false, nil)
+		}
+		if bootSwitchCtrl != nil && bootSwitchReboot != nil {
+			onBootSwitchReboot = bootSwitchReboot
+		} else {
+			onBootSwitchReboot = func() {
+				go func() {
+					time.Sleep(250 * time.Millisecond)
+					if lease != nil {
+						if err := lease.Quiesce(); err != nil && !errors.Is(err, sdhci.ErrQuiesced) {
+							fmt.Printf("FES_NATIVE_BOOT_SWITCH_WARN quiesce=%v\n", err)
+						}
 					}
-				}
-				fmt.Println("FES_NATIVE_BOOT_SWITCH_REBOOT reason=http")
-				if err := de25nano.Reset(); err != nil {
-					fmt.Printf("FES_NATIVE_BOOT_SWITCH_WARN reset=%v\n", err)
-				}
-			}()
+					fmt.Println("FES_NATIVE_BOOT_SWITCH_REBOOT reason=http")
+					if err := de25nano.Reset(); err != nil {
+						fmt.Printf("FES_NATIVE_BOOT_SWITCH_WARN reset=%v\n", err)
+					}
+				}()
+			}
 		}
 	}
 
@@ -157,6 +168,7 @@ func startProgramAgent(
 			Clock:              de25nano.WallClock(),
 			SNTP:               sntpSyncer,
 			GIC:                g,
+			Input:              inputDiag,
 			OnDevReboot: func() {
 				go func() {
 					time.Sleep(250 * time.Millisecond)
@@ -201,6 +213,7 @@ func startProgramAgent(
 			Clock:                de25nano.WallClock(),
 			SNTP:                 sntpSyncer,
 			GIC:                  g,
+			Input:                inputDiag,
 			OnError: func(err error) {
 				fmt.Printf("FES_NATIVE_AGENT_ERROR err=%q\n", err)
 			},
@@ -230,6 +243,13 @@ type programBootSwitcher struct {
 	cached              bootconfig.Config
 	cachedSource        string
 	cachedErr           error
+	backupAvailable     bool
+	trialStatus         *agentapi.BootTrialStatus
+	startupTrialOnce    sync.Once
+	trialDone           chan struct{}
+	startupTrialPresent bool
+	startupTrial        bootconfig.TrialConfig
+	startupTrialErr     error
 	rebootPending       bool
 	pendingUploadReboot bool
 	pendingTarget       string
@@ -243,17 +263,183 @@ func newProgramBootSwitcher(
 	cfg bootconfig.Config,
 	src string,
 	loadErr error,
+	backupAvailable bool,
+	trialCfg bootconfig.TrialConfig,
+	trialPresent bool,
+	trialErr error,
 ) *programBootSwitcher {
-	return &programBootSwitcher{
-		vol:              vol,
-		lease:            lease,
-		service:          service,
-		deferRebootWrite: service != nil,
-		hasCache:         vol != nil,
-		cached:           cfg,
-		cachedSource:     src,
-		cachedErr:        loadErr,
+	trialDone := make(chan struct{})
+	var initialTrial *agentapi.BootTrialStatus
+	if !trialPresent {
+		close(trialDone)
+	} else if trialErr != nil {
+		initialTrial = &agentapi.BootTrialStatus{
+			State: trialCfg.State,
+			Error: trialErr.Error(),
+		}
+		if initialTrial.State == "" {
+			initialTrial.State = "invalid"
+		}
+	} else {
+		initialTrial = &agentapi.BootTrialStatus{
+			State:    trialCfg.State,
+			Attempts: trialCfg.Attempts,
+			SHA256:   trialCfg.SHA256,
+		}
 	}
+	return &programBootSwitcher{
+		vol:                 vol,
+		lease:               lease,
+		service:             service,
+		deferRebootWrite:    service != nil,
+		hasCache:            vol != nil,
+		cached:              cfg,
+		cachedSource:        src,
+		cachedErr:           loadErr,
+		backupAvailable:     backupAvailable,
+		trialStatus:         initialTrial,
+		trialDone:           trialDone,
+		startupTrialPresent: trialPresent,
+		startupTrial:        trialCfg,
+		startupTrialErr:     trialErr,
+	}
+}
+
+func cloneBootTrialStatus(st *agentapi.BootTrialStatus) *agentapi.BootTrialStatus {
+	if st == nil {
+		return nil
+	}
+	cp := *st
+	return &cp
+}
+
+func (s *programBootSwitcher) waitTrialFinalized(ctx context.Context) error {
+	if s == nil || s.trialDone == nil {
+		return nil
+	}
+	select {
+	case <-s.trialDone:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// FinalizeStartupTrial runs after MENU + agent readiness to confirm an active
+// trial or restore FES/UPLOAD.BAK back onto FES/UPLOAD.BIN after a rollback.
+func (s *programBootSwitcher) FinalizeStartupTrial(ctx context.Context) {
+	if s == nil || !s.startupTrialPresent {
+		return
+	}
+	s.startupTrialOnce.Do(func() {
+		defer close(s.trialDone)
+		if !s.startupTrialPresent || s.vol == nil {
+			return
+		}
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		trialCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		defer cancel()
+
+		var (
+			nextStatus *agentapi.BootTrialStatus
+			backupAvail bool
+		)
+		err := s.runWithStorage(trialCtx, func(actionCtx context.Context) error {
+			if s.startupTrialErr == nil && (s.startupTrial.State == bootconfig.TrialStateArmed || s.startupTrial.State == bootconfig.TrialStatePending) {
+				confirmedSHA := s.startupTrial.SHA256
+				if actual, shaErr := s.vol.DualBootUploadSHA256(); shaErr == nil {
+					actualHex := fmt.Sprintf("%x", actual)
+					if actualHex != confirmedSHA {
+						fmt.Printf("FES_NATIVE_BOOT_TRIAL_WARN reason=sha_mismatch expected=%s actual=%s\n", confirmedSHA, actualHex)
+						confirmedSHA = actualHex
+					}
+				}
+				if cleared, clearErr := bootconfig.ClearTrial(actionCtx, s.vol); clearErr != nil {
+					return clearErr
+				} else if cleared {
+					if flushErr := s.vol.Flush(); flushErr != nil {
+						return flushErr
+					}
+				}
+				backupAvail = s.vol.HasValidDualBootBackup()
+				nextStatus = &agentapi.BootTrialStatus{
+					State:  bootconfig.TrialStateConfirmed,
+					SHA256: confirmedSHA,
+				}
+				fmt.Printf("FES_NATIVE_BOOT_TRIAL state=confirmed sha256=%s backup=%t\n", confirmedSHA, backupAvail)
+				return nil
+			}
+
+			restored, restoreErr := s.vol.RestoreDualBootBackup(actionCtx)
+			if restoreErr != nil {
+				if errors.Is(restoreErr, storagepolicy.ErrBootBackupMissing) && s.startupTrialErr == nil && s.startupTrial.State == bootconfig.TrialStateRolledBack {
+					// Recover an interrupted post-promotion state where UPLOAD.BAK was
+					// already renamed onto UPLOAD.BIN before TRIAL.CFG could be deleted.
+					if actual, shaErr := s.vol.DualBootUploadSHA256(); shaErr == nil {
+						restoredHex := fmt.Sprintf("%x", actual)
+						if cleared, clearErr := bootconfig.ClearTrial(actionCtx, s.vol); clearErr != nil {
+							return clearErr
+						} else if cleared {
+							if flushErr := s.vol.Flush(); flushErr != nil {
+								return flushErr
+							}
+						}
+						backupAvail = s.vol.HasValidDualBootBackup()
+						nextStatus = &agentapi.BootTrialStatus{
+							State:          bootconfig.TrialStateRolledBack,
+							SHA256:         s.startupTrial.SHA256,
+							RestoredSHA256: restoredHex,
+						}
+						fmt.Printf("FES_NATIVE_BOOT_TRIAL state=rolled_back recovered_promotion=true failed_sha256=%s restored_sha256=%s\n", s.startupTrial.SHA256, restoredHex)
+						return nil
+					}
+				}
+				if s.startupTrialErr != nil && errors.Is(restoreErr, storagepolicy.ErrBootBackupMissing) {
+					if _, clearErr := bootconfig.ClearTrial(actionCtx, s.vol); clearErr == nil {
+						_ = s.vol.Flush()
+					}
+				}
+				backupAvail = s.vol.HasValidDualBootBackup()
+				nextStatus = &agentapi.BootTrialStatus{
+					State:  bootconfig.TrialStateRolledBack,
+					SHA256: s.startupTrial.SHA256,
+					Error:  restoreErr.Error(),
+				}
+				fmt.Printf("FES_NATIVE_BOOT_TRIAL_WARN state=rolled_back err=%v\n", restoreErr)
+				return nil
+			}
+			restoredHex := fmt.Sprintf("%x", restored)
+			if cleared, clearErr := bootconfig.ClearTrial(actionCtx, s.vol); clearErr != nil {
+				return clearErr
+			} else if cleared {
+				if flushErr := s.vol.Flush(); flushErr != nil {
+					return flushErr
+				}
+			}
+			backupAvail = s.vol.HasValidDualBootBackup()
+			nextStatus = &agentapi.BootTrialStatus{
+				State:          bootconfig.TrialStateRolledBack,
+				SHA256:         s.startupTrial.SHA256,
+				RestoredSHA256: restoredHex,
+			}
+			fmt.Printf("FES_NATIVE_BOOT_TRIAL state=rolled_back failed_sha256=%s restored_sha256=%s\n", s.startupTrial.SHA256, restoredHex)
+			return nil
+		})
+		s.mu.Lock()
+		if err != nil {
+			fmt.Printf("FES_NATIVE_BOOT_TRIAL_WARN err=%v\n", err)
+			if s.trialStatus == nil {
+				s.trialStatus = &agentapi.BootTrialStatus{State: s.startupTrial.State, SHA256: s.startupTrial.SHA256}
+			}
+			s.trialStatus.Error = err.Error()
+		} else {
+			s.trialStatus = nextStatus
+			s.backupAvailable = backupAvail
+		}
+		s.mu.Unlock()
+	})
 }
 
 func (s *programBootSwitcher) PendingReboot() (string, bool, bool) {
@@ -298,10 +484,12 @@ func (s *programBootSwitcher) currentBootOSStatusLocked() agentapi.BootOSStatus 
 		}
 	}
 	st := agentapi.BootOSStatus{
-		Active:  bootconfig.OSTamago,
-		Default: cfg.Default,
-		Next:    cfg.Next,
-		Source:  src,
+		Active:          bootconfig.OSTamago,
+		Default:         cfg.Default,
+		Next:            cfg.Next,
+		Source:          src,
+		BackupAvailable: s.backupAvailable,
+		Trial:           cloneBootTrialStatus(s.trialStatus),
 	}
 	if err != nil {
 		st.Error = err.Error()
@@ -309,7 +497,10 @@ func (s *programBootSwitcher) currentBootOSStatusLocked() agentapi.BootOSStatus 
 	return st
 }
 
-func (s *programBootSwitcher) BootOSStatus(_ context.Context) (agentapi.BootOSStatus, error) {
+func (s *programBootSwitcher) BootOSStatus(ctx context.Context) (agentapi.BootOSStatus, error) {
+	if err := s.waitTrialFinalized(ctx); err != nil {
+		return agentapi.BootOSStatus{}, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var cfg bootconfig.Config
@@ -327,10 +518,12 @@ func (s *programBootSwitcher) BootOSStatus(_ context.Context) (agentapi.BootOSSt
 		}
 	}
 	st := agentapi.BootOSStatus{
-		Active:  bootconfig.OSTamago,
-		Default: cfg.Default,
-		Next:    cfg.Next,
-		Source:  src,
+		Active:          bootconfig.OSTamago,
+		Default:         cfg.Default,
+		Next:            cfg.Next,
+		Source:          src,
+		BackupAvailable: s.backupAvailable,
+		Trial:           cloneBootTrialStatus(s.trialStatus),
 	}
 	if err != nil {
 		if errors.Is(err, bootconfig.ErrInvalidConfig) {
@@ -343,6 +536,9 @@ func (s *programBootSwitcher) BootOSStatus(_ context.Context) (agentapi.BootOSSt
 }
 
 func (s *programBootSwitcher) SelectBootOS(ctx context.Context, req agentapi.BootOSRequest) (agentapi.BootOSResult, error) {
+	if err := s.waitTrialFinalized(ctx); err != nil {
+		return agentapi.BootOSResult{}, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !bootconfig.ValidTarget(req.Target) {
@@ -371,10 +567,12 @@ func (s *programBootSwitcher) SelectBootOS(ctx context.Context, req agentapi.Boo
 		s.hasCache = true
 		return agentapi.BootOSResult{
 			BootOSStatus: agentapi.BootOSStatus{
-				Active:  bootconfig.OSTamago,
-				Default: cfg.Default,
-				Next:    cfg.Next,
-				Source:  "file",
+				Active:          bootconfig.OSTamago,
+				Default:         cfg.Default,
+				Next:            cfg.Next,
+				Source:          "file",
+				BackupAvailable: s.backupAvailable,
+				Trial:           cloneBootTrialStatus(s.trialStatus),
 			},
 			Selected: req.Target,
 			Persist:  req.Persist,
@@ -403,10 +601,12 @@ func (s *programBootSwitcher) SelectBootOS(ctx context.Context, req agentapi.Boo
 	s.hasCache = true
 	return agentapi.BootOSResult{
 		BootOSStatus: agentapi.BootOSStatus{
-			Active:  bootconfig.OSTamago,
-			Default: cfg.Default,
-			Next:    cfg.Next,
-			Source:  "file",
+			Active:          bootconfig.OSTamago,
+			Default:         cfg.Default,
+			Next:            cfg.Next,
+			Source:          "file",
+			BackupAvailable: s.backupAvailable,
+			Trial:           cloneBootTrialStatus(s.trialStatus),
 		},
 		Selected: req.Target,
 		Persist:  req.Persist,
@@ -418,6 +618,9 @@ func (s *programBootSwitcher) UploadBootImage(ctx context.Context, payload []byt
 }
 
 func (s *programBootSwitcher) UploadBootImageChunks(ctx context.Context, chunks [][]byte, total int64, reboot bool) (agentapi.BootUploadResult, error) {
+	if err := s.waitTrialFinalized(ctx); err != nil {
+		return agentapi.BootUploadResult{}, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.rebootPending {
@@ -429,17 +632,39 @@ func (s *programBootSwitcher) UploadBootImageChunks(ctx context.Context, chunks 
 	if s.service != nil && s.service.Status().State != nativefabric.ProgramReady {
 		return agentapi.BootUploadResult{}, agentapi.ErrBootUploadBusy
 	}
-	uploadCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	uploadCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	var digest [32]byte
+	var backupAvail bool
+	var nextTrial bootconfig.TrialConfig
 	var cfg bootconfig.Config
 	var payload []byte
 	err := s.runWithStorage(uploadCtx, func(actionCtx context.Context) error {
 		if payload == nil {
 			payload = agentapi.FlattenBootUploadChunks(chunks, total)
 		}
+		curTrial, trialPresent, trialErr := bootconfig.LoadTrial(s.vol)
+		preserveBackup := trialPresent && trialErr == nil &&
+			(curTrial.State == bootconfig.TrialStatePending || curTrial.State == bootconfig.TrialStateArmed)
 		var rErr error
-		digest, rErr = s.vol.ReplaceDualBootUpload(actionCtx, payload)
+		digest, rErr = s.vol.StageDualBootUpload(actionCtx, payload)
+		if rErr != nil {
+			return rErr
+		}
+		nextTrial = bootconfig.TrialConfig{
+			State:    bootconfig.TrialStatePending,
+			Attempts: bootconfig.DefaultTrialAttempts,
+			SHA256:   fmt.Sprintf("%x", digest),
+		}
+		if rErr = bootconfig.SaveTrial(actionCtx, s.vol, nextTrial); rErr != nil {
+			_ = s.vol.CleanupStagedDualBootUpload(actionCtx)
+			return rErr
+		}
+		if rErr = s.vol.Flush(); rErr != nil {
+			_ = s.vol.CleanupStagedDualBootUpload(actionCtx)
+			return rErr
+		}
+		backupAvail, rErr = s.vol.PublishStagedDualBootUpload(actionCtx, preserveBackup)
 		if rErr != nil {
 			return rErr
 		}
@@ -450,7 +675,7 @@ func (s *programBootSwitcher) UploadBootImageChunks(ctx context.Context, chunks 
 			}
 		}
 		if rErr == nil {
-			fmt.Printf("FES_NATIVE_BOOT_UPLOAD bytes=%d sha256=%x reboot=%t\n", total, digest, reboot)
+			fmt.Printf("FES_NATIVE_BOOT_UPLOAD bytes=%d sha256=%x backup=%t trial=%s reboot=%t\n", total, digest, backupAvail, nextTrial.State, reboot)
 		}
 		return rErr
 	})
@@ -461,6 +686,12 @@ func (s *programBootSwitcher) UploadBootImageChunks(ctx context.Context, chunks 
 		}
 		return agentapi.BootUploadResult{}, err
 	}
+	s.backupAvailable = backupAvail
+	s.trialStatus = &agentapi.BootTrialStatus{
+		State:    nextTrial.State,
+		Attempts: nextTrial.Attempts,
+		SHA256:   nextTrial.SHA256,
+	}
 	var status agentapi.BootOSStatus
 	if reboot {
 		s.cached = cfg
@@ -470,10 +701,12 @@ func (s *programBootSwitcher) UploadBootImageChunks(ctx context.Context, chunks 
 		s.rebootPending = true
 		s.pendingUploadReboot = true
 		status = agentapi.BootOSStatus{
-			Active:  bootconfig.OSTamago,
-			Default: cfg.Default,
-			Next:    cfg.Next,
-			Source:  "file",
+			Active:          bootconfig.OSTamago,
+			Default:         cfg.Default,
+			Next:            cfg.Next,
+			Source:          "file",
+			BackupAvailable: s.backupAvailable,
+			Trial:           cloneBootTrialStatus(s.trialStatus),
 		}
 	} else {
 		status = s.currentBootOSStatusLocked()
@@ -514,6 +747,10 @@ func (s *programPackageStore) Install(ctx context.Context, size int64, r io.Read
 	}
 	if size < 1 || size > agentapi.DefaultMaxArchiveBytes {
 		return corepackage.Inspection{}, false, fmt.Errorf("%w: archive size %d outside [1, %d]", corepackage.ErrInvalidPackage, size, agentapi.DefaultMaxArchiveBytes)
+	}
+	if s.service != nil {
+		releaseBulk := s.service.BeginBulkTransfer()
+		defer releaseBulk()
 	}
 	payload := make([]byte, size+1)
 	n, readErr := io.ReadFull(r, payload)
@@ -575,6 +812,10 @@ func (s *programPRShellStore) Install(ctx context.Context, size int64, r io.Read
 	}
 	if size < 1 || size > prshell.MaxArchiveSize {
 		return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: archive size %d outside [1, %d]", prshell.ErrInvalidBundle, size, prshell.MaxArchiveSize)
+	}
+	if s.service != nil {
+		releaseBulk := s.service.BeginBulkTransfer()
+		defer releaseBulk()
 	}
 	const prShellUploadChunkBytes = 64 << 10
 	var (

@@ -96,6 +96,7 @@ type programService struct {
 	presentMu      sync.Mutex
 	presentDone    chan struct{}
 	presentWaiters int
+	bulkTransfers  int
 	viewMu         sync.Mutex
 	view           ProgramServiceStatus
 	loader         *ProgramLoader

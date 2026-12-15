@@ -219,8 +219,6 @@ type Instance struct {
 	gameVersion  map[string]uint64
 	gameEpoch    uint64
 	images       map[string]*Image
-	stdlibImages map[string]*stdlibIcon // process-wide embedded icon decoders
-	prefetch     map[string]func() Image
 	store        *store
 	logs         []string
 
@@ -455,10 +453,6 @@ func (r *Instance) Load() error {
 	if err := r.callGlobal("load", r.budget.Load); err != nil {
 		return r.fail(err)
 	}
-	for _, decode := range r.prefetch {
-		decode()
-	}
-	r.prefetch = nil
 	r.loaded = true
 	return nil
 }

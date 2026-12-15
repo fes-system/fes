@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// fes.mister-shell 1.1 on the DE25: one upstream MiSTer `emu` behind the
+// fes.mister-shell 1.2 on the DE25: one upstream MiSTer `emu` behind the
 // board's managed HDMI, display-plane and HPS bridge, in place of sys_top.
 //
 // Clocks. machine_clk is the board's 50 MHz CLOCK1_50 and becomes the
@@ -14,9 +14,10 @@
 // sys_top replies in fes_mister_hps_link), native video at any CE_PIXEL rate
 // up to 1280x720 and MAX_PIXELS, AUDIO_L/R (1.0), and SDRAM_* on the board's
 // first SDRAM chip (1.1): the core drives the pins itself, DQ's output enable
-// included, and the second chip stays deselected. Not offered yet, and held
-// idle: DDRAM, CLK_AUDIO, SD-SPI, UART, USER port, ADC, the framebuffer
-// ports. A core that needs one of these waits for the minor that adds it.
+// included, and the second chip stays deselected, and UART_TXD received at
+// 115200 baud into a FIFO the host reads (1.2). Not offered yet, and held
+// idle: DDRAM, CLK_AUDIO, SD-SPI, UART's other pins, USER port, ADC, the
+// framebuffer ports. A core that needs one of these waits for the minor that adds it.
 module fes_de25_mister_shell #(
     parameter [127:0] BUILD_ID = 128'd0,
     parameter integer MAX_PIXELS = 131072,
@@ -77,6 +78,12 @@ module fes_de25_mister_shell #(
     wire [15:0] display_argument, display_response_data;
     wire picture_valid;
     wire [11:0] picture_width, picture_height;
+    wire uart_txd, uart_valid, uart_overflow, uart_pop;
+    wire [7:0] uart_data;
+    fes_mister_uart_rx uart_rx (
+        .clk(clk_sys), .reset_n(reset_n), .txd(uart_txd), .pop(uart_pop),
+        .valid(uart_valid), .data(uart_data), .overflow(uart_overflow)
+    );
     fes_mister_transport transport (
         .clk(clk_sys), .reset_n(reset_n),
         .address(computer_address), .read(computer_read), .write(computer_write),
@@ -90,7 +97,8 @@ module fes_de25_mister_shell #(
         .display_response_valid(display_response_valid), .display_response_error(display_response_error),
         .display_response_data(display_response_data),
         .video_ready(video_ready_source), .picture_valid(picture_valid),
-        .picture_width(picture_width), .picture_height(picture_height)
+        .picture_width(picture_width), .picture_height(picture_height),
+        .uart_valid(uart_valid), .uart_overflow(uart_overflow), .uart_data(uart_data), .uart_pop(uart_pop)
     );
 
     // The core is held in RESET until the host sets RUN, and again on any
@@ -154,7 +162,7 @@ module fes_de25_mister_shell #(
         .SDRAM_CLK(dram_clk), .SDRAM_CKE(dram_cke), .SDRAM_A(dram_addr), .SDRAM_BA(dram_ba),
         .SDRAM_DQ(dram_dq), .SDRAM_DQML(dram_dqm[0]), .SDRAM_DQMH(dram_dqm[1]), .SDRAM_nCS(sdram_ncs),
         .SDRAM_nCAS(dram_cas_n), .SDRAM_nRAS(dram_ras_n), .SDRAM_nWE(dram_we_n),
-        .UART_CTS(1'b0), .UART_RTS(), .UART_RXD(1'b1), .UART_TXD(), .UART_DTR(), .UART_DSR(1'b0),
+        .UART_CTS(1'b0), .UART_RTS(), .UART_RXD(1'b1), .UART_TXD(uart_txd), .UART_DTR(), .UART_DSR(1'b0),
         .USER_IN(7'h7f), .USER_OUT(), .OSD_STATUS(1'b0)
     );
     /* verilator lint_on PINCONNECTEMPTY */

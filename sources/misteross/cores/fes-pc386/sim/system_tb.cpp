@@ -114,7 +114,7 @@ constexpr uint32_t IMAGE = 0x08000000u, CHUNK = 65536;
 constexpr double PIXEL_HZ = 74.25e6;
 // fes.computer 1.1 opcodes, errors and states (mister-packages fes_computer.yaml).
 enum : uint8_t {
-    OP_IDENTITY = 1, OP_EXECUTION = 2, OP_KEYBOARD_EVENT = 33, OP_KEYBOARD_STATUS = 34, OP_MOUSE_RELATIVE = 11, OP_DISK_INFO = 16,
+    OP_IDENTITY = 1, OP_EXECUTION = 2, OP_CONTROLLER_BUTTONS = 4, OP_KEYBOARD_EVENT = 33, OP_KEYBOARD_STATUS = 34, OP_MOUSE_RELATIVE = 11, OP_DISK_INFO = 16,
     OP_DISK_CONTROL = 17, OP_DISK_COMMIT = 22, OP_DISK_DIRTY = 23, OP_DATA_CONTROL = 24, OP_DATA_READ = 25,
     OP_DATA_WRITE = 26, OP_WALL_CLOCK = 28,
 };
@@ -480,11 +480,11 @@ private:
         }
         std::printf("IDENTITY %s\n", words.c_str());
         // Magic, transport 1.0, fes.computer 1.1, then the capability words:
-        // video, audio, mouse, HPS DDR and session display; bits 16-19 and
+        // video, gamepad ports, audio, mouse, HPS DDR and session display; bits 16-19 and
         // 24 (key events), plus 22 where floppy drives are fitted.
         constexpr uint16_t high = FITTED_FLOPPIES ? 0x014f : 0x010f;
         if (w[0] != 0x4546 || w[1] != 0x3153 || w[2] != 1 || w[3] != 0 || w[4] != 4 || w[5] != 1 || w[6] != 1 ||
-            w[7] != 0x3109 || w[16] != high)
+            w[7] != 0x310d || w[16] != high)
             throw MailboxError("identity is not fes.computer 1.1 with the pc386 interfaces");
     }
 
@@ -566,6 +566,10 @@ private:
         const uint16_t clock_words[4] = {2026, 10 | 31 << 8, 12, 0 | 7 << 8};
         for (uint8_t n = 0; n < 4; ++n) exchange(OP_WALL_CLOCK, n, clock_words[n]);
         std::printf("CLOCK %llu\n", (unsigned long long)cycles);
+        exchange(OP_CONTROLLER_BUTTONS, 0, 0x0015);
+        exchange(OP_CONTROLLER_BUTTONS, 1, 0x002a);
+        exchange(OP_CONTROLLER_BUTTONS, 0, 0);
+        exchange(OP_CONTROLLER_BUTTONS, 1, 0);
         exchange(OP_DISK_CONTROL, 0, PREPARE);
 #ifdef FES_PC386_DE25
         // DE25 demand-paged ATA (fes.fabric.de25-ata-paged 1.0): zero the 8 KiB

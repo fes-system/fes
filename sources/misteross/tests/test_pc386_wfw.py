@@ -220,13 +220,34 @@ class CompanionRelaunchTest(unittest.TestCase):
                     if bits & 1 << (127 - dot):
                         x = int(120 + (col + (dot % 8 + 0.5) / 8) * 9) - 1
                         y = int((row + (dot // 8 + 0.5) / 16) * 21.6)
-                        canvas.box(x, y, x, y, (170, 170, 170))
+                        # Mimic a dim stroke in one glyph, while the rest
+                        # of both lines keeps its normal contrast.
+                        level = 90 if row == 24 and col == len(note) + 2 else 170
+                        canvas.box(x, y, x, y, (level, level, level))
         frame = canvas.frame()
         self.assertTrue(de25.vga_line_visible(frame, dos, nonce))
         self.assertTrue(de25.vga_line_visible(frame, note, nonce))
         self.assertFalse(de25.vga_line_visible(frame, dos, "OO1I2Z5S8B6G"))
         self.assertFalse(de25.vga_line_visible(frame, note, nonce[:-1]))
         self.assertFalse(de25.vga_line_visible(frame, "FESWFW BAD ", nonce))
+
+
+    def test_waits_for_dos_prompt_instead_of_a_black_boot_frame(self):
+        def frame_with(line):
+            canvas = Canvas(960, 540, BLACK)
+            font = de25.vga_glyphs()
+            for col, char in enumerate(line):
+                for dot in range(128):
+                    if font[char] & 1 << (127 - dot):
+                        x = int(120 + (col + (dot % 8 + 0.5) / 8) * 9)
+                        y = int((7 + (dot // 8 + 0.5) / 16) * 21.6)
+                        canvas.box(x, y, x, y, (170, 170, 170))
+            return canvas.frame()
+
+        self.assertFalse(de25.dos_prompt_visible(frame_with("")))
+        self.assertFalse(de25.dos_prompt_visible(frame_with("C:\\>C:\\DOS")))
+        self.assertTrue(de25.dos_prompt_visible(frame_with("C:\\>")))
+        self.assertTrue(de25.dos_prompt_visible(frame_with("C:\\>_")))
 
 
 class KitGoalTest(unittest.TestCase):

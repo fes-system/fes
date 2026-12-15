@@ -664,12 +664,21 @@ func (b *ProgramBackend) mediaRequest(r *http.Request) (*http.Response, bool, er
 	path := r.URL.Path
 	if r.Method == http.MethodGet && path == "/api/v1/health" {
 		v := b.service.Status()
+		targetOK := v.State != ProgramParked && v.State != ProgramRebootRequired
 		health := map[string]any{
 			"status":     "ok",
+			"ready":      true,
 			"state":      v.State,
 			"owner":      v.Owner,
 			"generation": v.Generation,
 			"held":       v.Held,
+			"target": map[string]any{
+				"reachable": targetOK,
+				"ready":     targetOK,
+				"connection": map[string]any{
+					"state": "",
+				},
+			},
 		}
 		if v.State == ProgramRunning {
 			health["capabilities"] = b.service.Capabilities(b.session)

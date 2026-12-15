@@ -140,8 +140,13 @@ caller's device. Native entry points continue to use their existing backends.
 Local catalog/database startup is kept in the native platform implementation,
 outside the portable App. Pure edition-key normalization lives in `protocol`
 so the room destination model does not import the database implementation.
-Embedded builds reject unsupported native package-inventory and Unix-socket
-operations explicitly; they do not substitute weaker artifact checks.
+When embedded builds call `App.EnableNativeLocalCores()`, Tenfoot reads
+installed local-core inventory from the injected backend's
+`GET /api/v1/kit/local-cores` route instead of connecting Linux's local Unix
+input socket, and skips host-initiated `POST /api/v1/session/display`
+transitions because the embedded backend owns FPGA display handoff directly;
+other unsupported Unix-socket and host-managed operations remain explicitly
+rejected, without substituting weaker artifact checks.
 
 The injected loop delegates physical ownership to its platform backend. An
 embedded presenter must keep its software framebuffer separate from live DMA
@@ -2049,15 +2054,10 @@ The implicit room stays out of `tenfoot.json`. An already selected room stays
 selected. Library home is unchanged.
 
 On Linux, `menu-display` with a rooms Home starts preparing the embedded
-font metrics and icon index alongside launcher initialization. Before the
-first script runs, `rooms.New` waits for that work or does it once itself.
-The families module requests embedded icons for the families it lists.
-Each decode starts once alongside the remaining Lua setup.
-`rooms.Instance.Load` waits for those icons before the first frame.
-This keeps font parsing, family PNG decoding and
-their storage reads outside the draw deadline. The four 320×200 RGBA icons
-share up to 1,024,000 bytes of pixels across rooms. Only requested handles
-reach the renderer. Catalog icons and pack artwork still load asynchronously.
+font metrics alongside launcher initialization. Before the first script
+runs, `rooms.New` waits for that work or does it once itself, so font
+parsing stays outside the draw deadline. Catalog icons and pack artwork load
+asynchronously; a room draws a family's mark until its icon is ready.
 
 Rooms reuse immutable compiled Lua code for embedded standard library
 modules. Each VM creates its own functions and module tables. Pack files
@@ -3949,10 +3949,11 @@ as `room.core_presentations()`, and `stdlib/systems.lua` groups the rows by
 `family_id`. A core whose entry has no `presentation` (or a kit with no
 catalog store) gets no family row; Home still lists it from `kit.cores`, and
 `systems.row`/`systems.family` give rooms a bare row named by
-`room.core_name`. A family's icon is its catalog icon (see above);
-`stdlib/families.lua` still holds embedded icons, marks and grounds keyed by
-family id until the official catalog publishes icons, and a family with
-neither draws its mark.
+`room.core_name`. A family's icon is its catalog icon (see above), from the
+official catalog's `config/catalog-v2/icons`; `stdlib/families.lua` holds
+only marks and grounds keyed by family id, and a family without a stored
+icon (a kit with no catalog store, or before the download) draws its mark.
+The system view repaints its machine panel when that icon arrives.
 
 A family tile summarizes its models and readiness. Its Open action enters the
 system view (`example.core`); a catalog `presentation.room` is not read. It opens with a machine entry's
@@ -5692,8 +5693,8 @@ with no core records, or
 nothing installed from a catalog) the section lists no families and says no
 systems need firmware files.
 
-`internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `publish`,
-`verify`) provide standalone host tooling (with exclusive no-replace `keygen`
+`internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `os-image`,
+`publish`, `verify`) provide standalone host tooling (with exclusive no-replace `keygen`
 file creation unless `--force` is set) to inspect and validate `.fcore`
 archives (accepting `.fcore` manifests that omit `core.system` when the
 publisher spec declares `system`) plus companion `video_parts`
@@ -5702,7 +5703,11 @@ publisher spec declares `system`) plus companion `video_parts`
 packs (`rooms.Export`/`rooms.InstallExpected`), decode themes (`theme.Decode`,
 preserving `.toml`/`.json` extensions), snapshot and validate/inspect room
 archives (`rooms.InstallExpected`), streamed `fes-kit-bundle` archives
-(`software.InspectBundle`), and OS images in a single pass before signing, maintain a shared append-only `blobs/sha256/<ab>/<hash>`
+(`software.InspectBundle`), and OS images in a single pass before signing,
+where `os-image` writes an `fes.os-image` descriptor (`corecatalog.OSImageDescriptor`,
+ADR 0012) from a Linux release directory or a TamaGo dual-boot FIT and
+`publish` stages its payload blob, fills the payload URL and lists the
+descriptor blob in `os_images`, maintain a shared append-only `blobs/sha256/<ab>/<hash>`
 pool across generations, and serialize atomic generation-directory symlink
 swaps so readers always see matching canonical `index.json`, Ed25519
 `index.json.sig` (`corecatalog.SignIndexV2`/`VerifyIndexV2`), and
@@ -5883,16 +5888,31 @@ component traversal across `/usr/share/mister-runtime/hdmi-pr-shells`,
 verifies `signature.json` structure and SHA-256 bindings before loading PR
 bitstreams.
 
-When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`) is active,
+When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`, `spectrum`) is active,
 `De25HdmiPrShellSession` binds `FesGpCoreDriver`, constructs the live persona's
 `CoreDescriptor` (`de25-hdmi-pr-shell-v1`, including `fes.fabric.de25-hps-window`
-and `fes.fabric.de25-ata-paged` for `486sx` 2048 MiB paged ATA discovery while
-withholding `fes.video.session-display` until the persistent shell wires session
-menu state), and publishes Protocol 2 `active_package` (`volatile` `core_data`)
-and `media_units`; `Runtime::HdmiPrShell` flushes any unsaved media/save state
-(`FlushSave()`) before switching away from or shutting down a running persona. On
-the Go side, `agent.Coordinator.HdmiPrShell` permits transitions while a shell
-persona is active, and `internal/misterruntime` (`validActivePackage` and
-`reconcileActiveCore`) validates and adopts the `de25-hdmi-pr-shell-v1`
-descriptor directly from Protocol 2 status without requiring `corepackage.Adopt`
-against an installed `.fcore` package root.
+and `fes.fabric.de25-ata-paged` for `486sx` 2048 MiB paged ATA discovery,
+`fes.fabric.firmware-upload` `1.0` plus `fes.media.spectrum-tape` and
+`fes.media.spectrum-snapshot` on the 128 KiB M20K dual-bank store for `spectrum`
+`fes.spectrum`, while withholding `fes.video.session-display` until the
+persistent shell wires session menu state), and publishes Protocol 2
+`active_package` (`volatile` `core_data`) and `media_units`; `Runtime::HdmiPrShell`
+flushes any unsaved media/save state (`FlushSave()`) before switching away from
+or shutting down a running persona. On the Go side, `agent.Coordinator.HdmiPrShell`
+permits transitions while a shell persona is active, and `internal/misterruntime`
+(`validActivePackage` and `reconcileActiveCore`) validates and adopts the
+`de25-hdmi-pr-shell-v1` descriptor directly from Protocol 2 status without requiring
+`corepackage.Adopt` against an installed `.fcore` package root.
+
+Switch requests (`POST /v1/session/hdmi-pr-shell` with `action="switch"`,
+Protocol 2 `hdmi_pr_shell_switch`, and `misterruntime` `HdmiPrShellSwitch`) accept
+an optional `firmware_path` string carrying a target-local absolute filesystem path
+to the persona's firmware binary. Upfront pre-validation (`PrevalidateDe25PrPersonaFirmware`)
+opens, bounds-checks, and reads that file on the target host before detaching any
+active core driver or freezing the PR slot: `spectrum` requires an exact 16 KiB
+firmware image uploaded via `fes.fabric.firmware-upload` `1.0` while held under
+reset, so a missing, non-absolute, unreadable, or wrong-size Spectrum firmware file
+is rejected upfront as `invalid_request` without poisoning or disturbing the
+running persona; if a non-Spectrum persona unexpectedly rejects a supplied
+`firmware_path` after probing live capabilities, the detached shell returns
+cleanly to idle without poisoning.

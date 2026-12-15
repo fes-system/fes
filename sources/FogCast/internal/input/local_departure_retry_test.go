@@ -129,8 +129,11 @@ func TestDepartureRetryLeaseCleanupProof(t *testing.T) {
 			}
 			posts := make(chan uint64, 16)
 			f.c.ports.keys.SetPoster(func(_ context.Context, _ localhid.MatrixPost, v uint64) error {
+				// Decide this write's outcome before notifying the test. Otherwise
+				// the next phase can flip fail while this write is still returning.
+				shouldFail := fail.Load()
 				posts <- v
-				if fail.Load() {
+				if shouldFail {
 					return errors.New("unconfirmed")
 				}
 				return nil

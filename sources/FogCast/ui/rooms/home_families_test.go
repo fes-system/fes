@@ -926,7 +926,7 @@ func TestHomeFamilyDrawsCatalogIcon(t *testing.T) {
 	})
 
 	// On the actual SYSTEMS wall, hold the download until the frame with
-	// the embedded icon has settled. No cursor blink or input forces a draw.
+	// the family mark has settled. No cursor blink or input forces a draw.
 	download := make(chan struct{}, 1)
 	defer close(download)
 	opts := homeWorkOptions(filepath.Join(t.TempDir(), "home.json"))
