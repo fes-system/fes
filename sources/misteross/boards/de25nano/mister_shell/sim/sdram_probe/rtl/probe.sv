@@ -8,7 +8,9 @@
 // rewrites word 0 with its upper byte masked, and reads every word back. A
 // read word is the bus value CAS_LATENCY clocks after the READ is issued,
 // which is the zero-delay relationship of the inverted forwarded clock: the
-// bench checks wiring and protocol, and the pins' real timing is STA's.
+// bench checks wiring and protocol. The pins' real timing is STA's. The
+// sample of SDRAM_DQ into status is the asynchronous read capture cut in
+// config/port-sdc/mister.sdram-probe.sdc, from those pins only.
 // result: 0 running, 1 every word matched, 2 a mismatch (failed_index).
 module probe #(parameter integer WORDS = 16, parameter integer CAS_LATENCY = 2)
 (
