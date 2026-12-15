@@ -12,7 +12,7 @@ MODEL = '486dx'  # The AT integration and its guest-rate generator.
 BRINGUP = {'c0': 51, 'pll_ip': 'machine_pll_bringup.ip',
            'pll_ip_sha256': 'd7fde9016686e6486b102dbc252c49f99397dff5f322fbae0abe04eefe02f5ba',
            'parent_sha256': '10defc9a021d7119aac2bbc793ac0d6913e902b99f85cb29977c452996eeb249'}
-# The package clock rung: C0=48, 65.277778 MHz. Pro 26.3 kept M=188, N=3
+# The margin rung: C0=48, 65.277778 MHz. Pro 26.3 kept M=188, N=3
 # and audio C1=255, and generated the bring-up parent's window body and ten
 # reset children under a new interconnect name.
 C48 = {'c0': 48, 'pll_ip': 'machine_pll_c48.ip',
