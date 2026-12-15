@@ -8,10 +8,16 @@ Any core is fine on either kit. Each kit has its own ledger
 (`~/kit-status/de25-<SERIAL>-STATUS.md`), locks, serial-bound identity check
 and restore baseline. One job per kit. A DE10 kit cannot satisfy a DE25 check.
 
-Both kits share one physical HDMI capture switch. CBL is normally the kit
-routed to capture. J8G is captured only when the owner flips the switch by
-hand on request. DE25 jobs that need video default to CBL. The capture node
-is `/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw MS2109 device.
+Both kits share one physical HDMI capture switch. Capture defaults to J8G
+(`TRWU8J8G`). CBL (`TRWU8CBL`) has a USB fault, so automated non-video tests
+use CBL and video stays on J8G (Deano, 2026-12-15). Jobs that need video, and
+jobs that do not declare video, go to J8G and wait for it.
+`de25_pool.py --kit CBL` refuses a video job while capture is on J8G.
+Non-video jobs (`--needs-video no`) prefer CBL. `DE25_HDMI_SWITCH=J8G` still
+pins capture to J8G. `DE25_HDMI_SWITCH=CBL`, or the word `CBL` in the
+`DE25_HDMI_SWITCH` file next to `de25_pool.py`, selects CBL when the switch
+has been moved there. The capture node is `/dev/v4l/by-id/fes-ms2109-hil`.
+Do not open the raw MS2109 device.
 
 Bare-metal TamaGo (`platform/embedded/`) needs exact-head HIL on a DE25 kit.
 A flaky result is investigated and rerun, not waived. SD boot trials need no
@@ -22,11 +28,11 @@ direct message.
 
 Select any free DE25 kit for DE25 PRs when their changed artifacts target
 `core:de25-menu`, `core:de25-zx81`, `core:de25-ALL`, DE25 board/runtime paths,
-the DE25 image, or bare-metal TamaGo. Video jobs default to CBL. DE10 PRs use
-Kit A or Kit B. A kit-type mismatch cannot satisfy the HIL gate. The repo HIL
-planner reports kit type `DE25` (and the legacy name `D25`). Runners that
-still hard-code J8G are a follow-up; until they take a kit argument, use the
-runner that matches the kit you claimed.
+the DE25 image, or bare-metal TamaGo. Video jobs default to J8G and wait for
+it. DE10 PRs use Kit A or Kit B. A kit-type mismatch cannot satisfy the HIL
+gate. The repo HIL planner reports kit type `DE25` (and the legacy name
+`D25`). Runners that still hard-code J8G are a follow-up; until they take a
+kit argument, use the runner that matches the kit you claimed.
 
 Before accessing a DE25 kit, acquire both
 `~/kit-status/de25-<SERIAL>-STATUS.lock` and
@@ -42,8 +48,8 @@ with `--wait` (and optional `--owner`, `--wait-timeout`, or `--kit CBL|J8G`) to
 join the file-backed FIFO lease queue (`DE25_QUEUE_DIR`, default
 `/home/deano/fes-hil/locks/de25-queue`). Each queued waiter holds an exclusive
 `flock` on its own ticket file so crashed processes are pruned automatically,
-and video jobs waiting on `CBL` do not block non-video (`--needs-video no`)
-jobs from claiming `J8G`. Inspect the queue read-only with `--queue`. When
+and video jobs waiting on `J8G` do not block non-video (`--needs-video no`)
+jobs from claiming `CBL`. Inspect the queue read-only with `--queue`. When
 invoking [scripts/powerboat/hil-de25-core.sh](../scripts/powerboat/hil-de25-core.sh)
 under `--wait`, `de25_pool.py` exports `DE25_POOL_HELD=1` and `DE25_SERIAL` so
 the child inherits the held claim cleanly (note: Powerboat adoption copies the
@@ -435,8 +441,9 @@ the trial guard covers boot only
 
 ## CBL is already a DE25 kit
 
-CBL (`TRWU8CBL`) is in normal use, with its own ledger, locks and restore
-baseline. Do not reuse J8G's address, host key or baseline. A new DE25 board
+CBL (`TRWU8CBL`) is in normal use for automated non-video work, with its own
+ledger, locks and restore baseline. Video and HDMI capture stay on J8G.
+Do not reuse J8G's address, host key or baseline. A new DE25 board
 still needs its own serial, MAC, SSH host key, image, bundle, retained card
 backup, ledger, locks and restore record before anyone claims it. J8G's
 promotion runner does not update CBL's baseline; CBL promotion stays per kit.

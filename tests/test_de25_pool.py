@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stderr
 import fcntl
+import io
 import json
 import os
 from pathlib import Path
@@ -132,6 +133,15 @@ def _wait_for_tickets(qdir: Path, count: int, procs: list[subprocess.Popen[str]]
 
 
 class De25PoolQueueTests(unittest.TestCase):
+    def setUp(self) -> None:
+        env = patch.dict(os.environ, {}, clear=False)
+        env.start()
+        os.environ.pop("DE25_HDMI_SWITCH", None)
+        self.addCleanup(env.stop)
+        switch = patch.object(pool, "SWITCH_FILE", Path("/no/such/de25-hdmi-switch"))
+        switch.start()
+        self.addCleanup(switch.stop)
+
     def test_capability_routing_matrix_passes(self) -> None:
         report = pool.check()
         self.assertTrue(report["passed"], report)
@@ -146,7 +156,7 @@ class De25PoolQueueTests(unittest.TestCase):
 
             try:
                 with ExitStack() as stack:
-                    stack.enter_context(_lock_board(boards["TRWU8CBL"]))
+                    stack.enter_context(_lock_board(boards["TRWU8J8G"]))
                     p1 = _spawn_waiter(root, qdir, order_log, "first", owner="pr-1")
                     procs.append(p1)
                     _wait_for_tickets(qdir, 1, procs)
@@ -161,7 +171,7 @@ class De25PoolQueueTests(unittest.TestCase):
                         snap = pool.queue_status(qdir)
                         self.assertEqual([w["owner"] for w in snap["waiters"]], ["pr-1", "pr-2", "pr-3"])
 
-                        # Even if CBL unlocks outside the test, a non-waiting caller cannot cut ahead of waiters.
+                        # Even if J8G unlocks outside the test, a non-waiting caller cannot cut ahead of waiters.
                         self.assertEqual(pool.run_job(True, [sys.executable, "-c", "pass"],
                                                       queue_dir_override=qdir), 3)
 
@@ -171,7 +181,7 @@ class De25PoolQueueTests(unittest.TestCase):
 
                 self.assertEqual(
                     order_log.read_text().splitlines(),
-                    ["first:TRWU8CBL:1", "second:TRWU8CBL:1", "third:TRWU8CBL:1"],
+                    ["first:TRWU8J8G:1", "second:TRWU8J8G:1", "third:TRWU8J8G:1"],
                 )
                 self.assertEqual(list(qdir.glob("*.json")), [])
             finally:
@@ -190,7 +200,7 @@ class De25PoolQueueTests(unittest.TestCase):
 
             try:
                 with ExitStack() as stack:
-                    stack.enter_context(_lock_board(boards["TRWU8CBL"]))
+                    stack.enter_context(_lock_board(boards["TRWU8J8G"]))
                     p_crash = _spawn_waiter(root, qdir, order_log, "doomed", owner="crashed-pr")
                     procs.append(p_crash)
                     _wait_for_tickets(qdir, 1, procs)
@@ -204,7 +214,7 @@ class De25PoolQueueTests(unittest.TestCase):
 
                 out, err = p_live.communicate(timeout=15)
                 self.assertEqual(p_live.returncode, 0, f"out={out}\nerr={err}")
-                self.assertEqual(order_log.read_text().splitlines(), ["survivor:TRWU8CBL:1"])
+                self.assertEqual(order_log.read_text().splitlines(), ["survivor:TRWU8J8G:1"])
                 self.assertEqual(list(qdir.glob("*.json")), [])
             finally:
                 for proc in procs:
@@ -212,7 +222,7 @@ class De25PoolQueueTests(unittest.TestCase):
                         proc.kill()
                         proc.wait()
 
-    def test_nonvideo_job_runs_on_j8g_even_while_video_waiter_queues_for_cbl(self) -> None:
+    def test_nonvideo_job_runs_on_cbl_even_while_video_waiter_queues_for_j8g(self) -> None:
         with tempfile.TemporaryDirectory(prefix="fes-pool-cap-") as tmp:
             root = Path(tmp)
             qdir = root / "queue"
@@ -221,7 +231,7 @@ class De25PoolQueueTests(unittest.TestCase):
             procs: list[subprocess.Popen[str]] = []
 
             try:
-                with _lock_board(boards["TRWU8CBL"]):
+                with _lock_board(boards["TRWU8J8G"]):
                     p_vid = _spawn_waiter(root, qdir, order_log, "video-waiter", hold_seconds=0.05)
                     procs.append(p_vid)
                     _wait_for_tickets(qdir, 1, procs)
@@ -230,11 +240,11 @@ class De25PoolQueueTests(unittest.TestCase):
                     procs.append(p_nonvid)
                     out, err = p_nonvid.communicate(timeout=10)
                     self.assertEqual(p_nonvid.returncode, 0, f"out={out}\nerr={err}")
-                    self.assertEqual(order_log.read_text().splitlines(), ["nonvideo:TRWU8J8G:1"])
+                    self.assertEqual(order_log.read_text().splitlines(), ["nonvideo:TRWU8CBL:1"])
 
                 out, err = p_vid.communicate(timeout=10)
                 self.assertEqual(p_vid.returncode, 0, f"out={out}\nerr={err}")
-                self.assertEqual(order_log.read_text().splitlines(), ["nonvideo:TRWU8J8G:1", "video-waiter:TRWU8CBL:1"])
+                self.assertEqual(order_log.read_text().splitlines(), ["nonvideo:TRWU8CBL:1", "video-waiter:TRWU8J8G:1"])
             finally:
                 for proc in procs:
                     if proc.poll() is None:
@@ -247,7 +257,7 @@ class De25PoolQueueTests(unittest.TestCase):
             qdir = root / "queue"
             boards = _make_boards(root)
 
-            with _lock_board(boards["TRWU8CBL"]), patch.object(pool, "BOARDS", boards):
+            with _lock_board(boards["TRWU8J8G"]), patch.object(pool, "BOARDS", boards):
                 rc = pool.run_job(
                     True, [sys.executable, "-c", "pass"],
                     wait=True, wait_timeout=0.15, owner="timeout-pr",
@@ -296,6 +306,37 @@ class De25PoolQueueTests(unittest.TestCase):
 
                 (run_dir / "state.json").write_text(json.dumps({"mutated": True}))
                 self.assertIn("KIT D25 RESTORE_INCOMPLETE", pool._release_text(board, "TRWU8CBL", 0, "now"))
+
+    def test_hdmi_switch_defaults_to_j8g_and_cbl_is_explicit(self) -> None:
+        self.assertEqual(pool.hdmi_switch(), "TRWU8J8G")
+        self.assertEqual(pool.choose_board(True, ("TRWU8J8G", "TRWU8CBL")), "TRWU8J8G")
+        self.assertEqual(pool.choose_board(None, ("TRWU8J8G", "TRWU8CBL")), "TRWU8J8G")
+        self.assertEqual(pool.choose_board(False, ("TRWU8J8G", "TRWU8CBL")), "TRWU8CBL")
+        self.assertIsNone(pool.choose_board(True, ("TRWU8CBL",)))
+        self.assertEqual(pool._ticket_candidates(True, "CBL"), ())
+        self.assertEqual(pool._ticket_candidates(None, "CBL"), ())
+        self.assertEqual(pool._ticket_candidates(False, "CBL"), ("TRWU8CBL",))
+        err = io.StringIO()
+        with redirect_stderr(err):
+            refused = pool.run_job(True, [sys.executable, "-c", "pass"], only="CBL")
+        self.assertEqual(refused, 4)
+        self.assertIn("refused: CBL", err.getvalue())
+        with redirect_stderr(err):
+            undeclared = pool.run_job(None, [sys.executable, "-c", "pass"], only="CBL")
+        self.assertEqual(undeclared, 4)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            switch = Path(tmp) / "DE25_HDMI_SWITCH"
+            switch.write_text("cbl\n")
+            with patch.object(pool, "SWITCH_FILE", switch):
+                self.assertEqual(pool.hdmi_switch(), "TRWU8CBL")
+            with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "J8G"}), patch.object(pool, "SWITCH_FILE", switch):
+                self.assertEqual(pool.hdmi_switch(), "TRWU8J8G")
+        with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "TRWU8CBL"}):
+            self.assertEqual(pool.hdmi_switch(), "TRWU8CBL")
+            self.assertEqual(pool.choose_board(True, ("TRWU8J8G", "TRWU8CBL")), "TRWU8CBL")
+        with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "J8G"}):
+            self.assertEqual(pool.hdmi_switch(), "TRWU8J8G")
 
 
 if __name__ == "__main__":
