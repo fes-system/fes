@@ -276,6 +276,14 @@ func (s *sharedProgramMulti) Service() error {
 	s.syncDiagnostics()
 	return err
 }
+func (s *sharedProgramMulti) ServiceFast() error {
+	err := s.hub.ServiceFast()
+	if err == nil {
+		s.metrics.polls.Add(1)
+	}
+	s.syncDiagnostics()
+	return err
+}
 func (s *sharedProgramMulti) NextKeyboardReport() ([8]byte, bool) {
 	rep, ok := s.hub.NextKeyboardReport()
 	if ok {

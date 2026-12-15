@@ -272,6 +272,8 @@ class Guard(Fixture):
             run.key_tokens("quit!")
         self.assertIn("-nosound", run.QUAKE["sound_off"])
         self.assertNotIn("-nosound", run.QUAKE["sound_on"])
+        self.assertIn("-nojoy", run.QUAKE["sound_off"])
+        self.assertIn("-nojoy", run.QUAKE["sound_on"])
         self.assertEqual(run.QUAKE["sound_off"].replace(" -nosound", ""), run.QUAKE["sound_on"])
 
 

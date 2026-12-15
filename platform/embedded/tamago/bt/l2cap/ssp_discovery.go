@@ -3,6 +3,7 @@
 package l2cap
 
 import (
+	"bytes"
 	"encoding/binary"
 	"time"
 
@@ -90,12 +91,57 @@ func (m *Manager) resumeInquiryIfPairing() {
 	if err := m.tr.StartInquiry(8, 0); err != nil {
 		m.inquiryRetryPending = true
 		m.inquiryRetryAt = m.now().Add(nameRetryBackoff)
+		m.tracef("l2cap: resume_inquiry err=%v", err)
 		return
 	}
 	m.inquiryActive = true
 	m.cancelInquiryPending = false
 	m.inquiryRetryPending = false
 	m.inquiryRetryAt = time.Time{}
+}
+
+func parseEIRLocalName(eir []byte) string {
+	var shortName string
+	for len(eir) > 0 {
+		fieldLen := int(eir[0])
+		if fieldLen == 0 || 1+fieldLen > len(eir) {
+			break
+		}
+		adType := eir[1]
+		data := eir[2 : 1+fieldLen]
+		eir = eir[1+fieldLen:]
+		switch adType {
+		case 0x09: // Complete Local Name
+			if nul := bytes.IndexByte(data, 0); nul >= 0 {
+				data = data[:nul]
+			}
+			return string(data)
+		case 0x08: // Shortened Local Name
+			if shortName == "" {
+				if nul := bytes.IndexByte(data, 0); nul >= 0 {
+					data = data[:nul]
+				}
+				shortName = string(data)
+			}
+		}
+	}
+	return shortName
+}
+
+func (m *Manager) traceSkippedInquiryCandidate(addr BDAddr, cod uint32, name string) {
+	if m == nil || m.OnTrace == nil {
+		return
+	}
+	for i := uint8(0); i < m.rejectedLogCount; i++ {
+		if m.rejectedLogAddrs[i] == addr {
+			return
+		}
+	}
+	if int(m.rejectedLogCount) < len(m.rejectedLogAddrs) {
+		m.rejectedLogAddrs[m.rejectedLogCount] = addr
+		m.rejectedLogCount++
+		m.tracef("l2cap: inquiry_skip addr=%s cod=%#06x name=%q", addr, cod, name)
+	}
 }
 
 func (m *Manager) handleInquiryRecords(params []byte, codOff, clkOff int) {
@@ -112,32 +158,47 @@ func (m *Manager) handleInquiryRecords(params []byte, codOff, clkOff int) {
 		copy(addr[:], rec[0:6])
 		cod := uint32(rec[codOff]) | uint32(rec[codOff+1])<<8 | uint32(rec[codOff+2])<<16
 		clk := binary.LittleEndian.Uint16(rec[clkOff : clkOff+2])
-		m.maybeInitiatePair(addr, cod, rec[6], clk)
+		m.maybeInitiatePair(addr, cod, rec[6], clk, "")
 	}
 }
 
-func (m *Manager) maybeInitiatePair(addr BDAddr, cod uint32, pageScanRep byte, clockOff uint16) {
-	if !m.pairingActive || m.connecting || !isSupportedPeripheralCoD(cod) {
+func (m *Manager) maybeInitiatePair(addr BDAddr, cod uint32, pageScanRep byte, clockOff uint16, name string) {
+	if !m.pairingActive || m.connecting {
+		return
+	}
+	if !isSupportedPeripheralCoD(cod) {
+		m.traceSkippedInquiryCandidate(addr, cod, name)
 		return
 	}
 	if m.findConnByAddr(addr) != nil {
 		return
 	}
+	kind := kindForPeripheralCoD(cod)
+	if kind == controllers.KindUnknown && name != "" {
+		kind = controllers.IdentifyByName(name)
+	}
 	m.connecting = true
 	m.connectAddr = addr
 	m.connectGeneration = m.pairingGeneration
-	m.connectKind = kindForPeripheralCoD(cod)
+	m.connectKind = kind
+	m.connectName = name
 	m.inquiryRetryPending = false
 	m.inquiryRetryAt = time.Time{}
-	if m.tr.CancelInquiry() == nil {
+	m.tracef("l2cap: pair_initiate addr=%s cod=%#06x name=%q kind=%s psrm=%d",
+		addr, cod, name, kind, pageScanRep)
+	if err := m.tr.CancelInquiry(); err == nil {
 		m.inquiryActive = false
 		m.cancelInquiryPending = false
+	} else if m.inquiryActive {
+		m.tracef("l2cap: pair_cancel_inquiry addr=%s err=%v", addr, err)
 	}
 	if err := m.tr.CreateConnection(addr, pageScanRep, clockOff); err != nil {
+		m.tracef("l2cap: create_conn addr=%s err=%v", addr, err)
 		m.connecting = false
 		m.connectAddr = BDAddr{}
 		m.connectGeneration = 0
 		m.connectKind = controllers.KindUnknown
+		m.connectName = ""
 		m.resumeInquiryIfPairing()
 	}
 }

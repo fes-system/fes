@@ -91,8 +91,10 @@ BENCH_SHA, BENCH_CYLINDERS = smoke.DISKS["bench"]
 GEOMETRY = f"{BENCH_CYLINDERS}/16/63"
 MEDIA_ROOT = "/media/fat/fogcast/core-data/media"
 FILES = (("qconsole", "ID1/QCONSOLE.LOG"), ("clock_a", "CLOCKA.LOG"), ("clock_b", "CLOCKB.LOG"))
-QUAKE = {"sound_off": "quake -condebug -nosound -nocdaudio +exec mode0.cfg +map start +toggleconsole +echo benchready",
-         "sound_on": "quake -condebug -nocdaudio +exec mode0.cfg +map start +toggleconsole +echo benchready"}
+QUAKE = {"sound_off": "quake -condebug -nojoy -nosound -nocdaudio +exec mode0.cfg "
+                      "+map start +toggleconsole +echo benchready",
+         "sound_on": "quake -condebug -nojoy -nocdaudio +exec mode0.cfg "
+                     "+map start +toggleconsole +echo benchready"}
 DOS_KEY_SECONDS = 0.15          # as de25_pc386_smoke.Smoke.keys
 QUAKE_KEY_SECONDS = 0.4         # as the k38 CBL run typed into the Quake console at about 5 FPS
 POLL_SECONDS = 10               # the session is read this often during a wait
