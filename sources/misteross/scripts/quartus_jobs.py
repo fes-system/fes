@@ -63,8 +63,11 @@ the ipgen peak only when that sum fits. A verified measurement
 (quartus-workload-measurements.toml) or --peak-gib N can reserve less than
 the ipgen peak for a small job, such as synthesis alone or a timing report
 on a finished fit. --peak-gib only lowers the reservation (N at or above the
-ipgen peak is ignored), and a job that grows past its reservation is charged
-what it uses, up to the ipgen peak.
+ipgen peak is ignored). A job that grows past its current stage's booking
+is charged what that stage uses, up to the ipgen peak. The reported peak
+is the whole job's high water and does not hide a later fit that exceeds
+the fit booking; that raised booking stays after the resident set falls.
+A following quartus_ipgenerate books the ipgen peak again.
 
 The lease itself lives in scripts/quartus_tools.py; this file is the command
 line around it and is not imported by any producer.
@@ -191,9 +194,11 @@ def tree_rss(root):
     return total
 def tree_names(root):
     # Stage booking matches quartus_jobs._pro_booking_gib. A live
-    # quartus_ipgenerate keeps the ipgen peak; after it, a full Pro job
-    # whose lease says stage "fit" (or whose tree is already in synthesis
-    # or fit) books fit_peak_gib.
+    # quartus_ipgenerate keeps the ipgen peak for a full Pro job and for
+    # one whose lease still carries an ipgen/fit stage. After it, a full
+    # Pro job whose lease says stage "fit" (or whose tree is already in
+    # synthesis or fit) books fit_peak_gib. An observed-growth record keeps
+    # its raised reservation.
     found, pending, seen = set(), [root], set()
     while pending:
         pid = pending.pop()
@@ -227,11 +232,13 @@ for path, row in config["peaks"].items():
                 tools = tree_names(pid)
                 full_class = metadata.get("class") in ("full-pro", "full")
                 fit_ok = isinstance(fit, int) and not isinstance(fit, bool) and 1 <= fit <= full
-                if "quartus_ipgenerate" in tools and full_class:
+                stage = metadata.get("stage")
+                tracked = stage in ("ipgen", "fit")
+                if "quartus_ipgenerate" in tools and (full_class or tracked):
                     peak = full
                 elif (fit_ok and full_class and measured == full
                       and "quartus_ipgenerate" not in tools
-                      and (metadata.get("stage") == "fit" or (tools & POST_IPGEN))):
+                      and (stage == "fit" or (tools & POST_IPGEN))):
                     peak = fit
         except (OSError, ValueError, TypeError, AttributeError):
             pass
@@ -929,7 +936,10 @@ def _pro_booking_gib(*, edition: str, full_peak_gib: int, fit_peak_gib: int,
     ``reserved_gib`` is None when the lease record does not bind to this
     process. Callers pass ``stage=None`` in that case so a leftover fit
     marker is ignored. A live ``quartus_ipgenerate`` books the ipgen peak
-    for a full Pro job. After IP generation, a full Pro job books the fit peak.
+    for a full Pro job and for a job that still carries an ipgen or fit
+    stage, including one whose fit reservation grew. After IP generation,
+    a full Pro job books the fit peak, and an observed-growth job books
+    the larger of that peak and the reservation its fit stage recorded.
     """
     if edition != "pro":
         return full_peak_gib if reserved_gib is None else reserved_gib
@@ -937,11 +947,12 @@ def _pro_booking_gib(*, edition: str, full_peak_gib: int, fit_peak_gib: int,
     in_ipgen = IPGEN_TOOL in tools
     past = (not in_ipgen) and (stage == PRO_STAGE_FIT or bool(tools & POST_IPGEN_TOOLS))
     full_class = job_class in (None, quartus_workloads.FULL_CLASS, "full")
+    tracked = stage in (PRO_STAGE_IPGEN, PRO_STAGE_FIT)
     if reserved_gib is None:
         if tools & POST_IPGEN_TOOLS and not in_ipgen:
             return fit
         return full_peak_gib
-    if in_ipgen and full_class:
+    if in_ipgen and (full_class or tracked):
         return full_peak_gib
     if full_class:
         return fit if past else full_peak_gib
@@ -1202,6 +1213,29 @@ def _stage_limit_gib(edition: str, workload: dict) -> int:
     if workload.get("stage") == PRO_STAGE_FIT:
         limit = min(limit, quartus_tools.fit_peak_gib(edition))
     return limit
+
+
+def _observe_job_rss(workload: dict, observed_kib: int, *, reporting_kib: int,
+                     stage_kib: int, stage_seen: str | None, slot: str,
+                     edition: str) -> tuple[int, int, str | None]:
+    """Split the reported high water from the current stage's high water.
+
+    ``reporting_kib`` is the whole job and is what peak-rss.json records.
+    Growth uses ``stage_kib``, which resets when the stage changes, so an
+    IP-generation peak does not hide a later fit that exceeds the fit
+    booking. The stage high water never falls, so a drop in RSS keeps the
+    reservation already recorded for this stage.
+    """
+    if observed_kib > reporting_kib:
+        reporting_kib = observed_kib
+    stage = workload.get("stage")
+    if stage != stage_seen:
+        stage_seen = stage
+        stage_kib = 0
+    if observed_kib > stage_kib:
+        stage_kib = observed_kib
+        _update_holder_growth(slot, edition, workload, stage_kib)
+    return reporting_kib, stage_kib, stage_seen
 
 
 def _update_holder_growth(slot: str, edition: str, workload: dict,
@@ -2199,7 +2233,8 @@ def _run(edition: str, label: str, command: list[str], sample_seconds: float,
         # recorded and passed on as soon as there is a job to pass it to, so
         # the wrapper can never die and release the slot over a live job.
         previous = {sig: signal.signal(sig, relay) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
-        peak, code, capped, killed_at = 0, None, False, None
+        peak, stage_rss, stage_seen = 0, 0, None
+        code, capped, killed_at = None, False, None
         beat = time.monotonic()
         flow = _FlowCursor(time.time())
 
@@ -2230,10 +2265,9 @@ def _run(edition: str, label: str, command: list[str], sample_seconds: float,
             while True:
                 live = scan()
                 note_stage(live)
-                observed = sum(live.values())
-                if observed > peak:
-                    peak = observed
-                    _update_holder_growth(slot, edition, workload, peak)
+                peak, stage_rss, stage_seen = _observe_job_rss(
+                    workload, sum(live.values()), reporting_kib=peak, stage_kib=stage_rss,
+                    stage_seen=stage_seen, slot=slot, edition=edition)
                 if code is None:
                     try:
                         code = process.wait(timeout=sample_seconds)
@@ -2241,6 +2275,9 @@ def _run(edition: str, label: str, command: list[str], sample_seconds: float,
                         pass
                     live = scan()
                     note_stage(live)
+                    peak, stage_rss, stage_seen = _observe_job_rss(
+                        workload, sum(live.values()), reporting_kib=peak, stage_kib=stage_rss,
+                        stage_seen=stage_seen, slot=slot, edition=edition)
                 if code is not None and not live:
                     break
                 if code is not None and live and not capped:

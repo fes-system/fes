@@ -233,7 +233,13 @@ running it keeps that booking. When IP generation has finished and a later
 module is running — `quartus_syn`, `quartus_fit`, or the same fact in the
 flow log — it writes `stage = "fit"` on the lease record and the booking
 drops to `[pro].fit_peak_gib`. A following `quartus_ipgenerate` puts the
-booking back. The stage value counts only when the record's pid and start
+booking back to the ipgen peak, including after the fit reservation has
+been raised. The reported peak is the whole job's high water. Growth for
+the current stage is separate, so a fit that exceeds the fit booking is
+reserved at what that stage used, up to the ipgen peak, and that
+reservation stays after the resident set falls. The IP-generation high
+water does not keep the fit booking at the ipgen peak. The stage value
+counts only when the record's pid and start
 time match the live lock holder, so a marker left by a crashed or reused
 pid stays at the ipgen peak, and a crashed job drops out of the sum when
 its flock is released. A new Pro job is admitted when the sum of the

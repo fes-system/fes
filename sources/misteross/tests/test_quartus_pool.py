@@ -422,6 +422,49 @@ class ProStageAdmissionTests(unittest.TestCase):
         admitted, _message = self.admit_second({101: 26})
         self.assertFalse(admitted)
 
+    def test_fit_growth_survives_the_ipgen_high_water_and_a_later_drop(self):
+        # The reported peak stays at the IP-generation high water. Growth for
+        # the fit stage is separate, so 18 GiB of fit RSS raises the booking
+        # and a later drop does not put it back to 12. A new ipgenerate books
+        # the ipgen peak again.
+        workload = {"class": "full-pro", "reserved_peak_gib": 26, "stage": "ipgen",
+                    "evidence": {"kind": "conservative-fallback", "reason": "test"}}
+        slot = self.root / "stage-growth.lock"
+        slot.touch()
+        gib = self.GIB_KIB
+        with mock.patch.object(quartus_jobs, "_start_time", return_value="owned-start"), \
+                mock.patch.object(quartus_jobs.quartus_tools, "peak_rss_gib", return_value=26), \
+                mock.patch.object(quartus_jobs.quartus_tools, "fit_peak_gib", return_value=12):
+            quartus_jobs._write_holder_metadata(str(slot), "pro", workload)
+            reporting, stage_rss, seen = quartus_jobs._observe_job_rss(
+                workload, 26 * gib, reporting_kib=0, stage_kib=0, stage_seen=None,
+                slot=str(slot), edition="pro")
+            self.assertEqual(workload["class"], "full-pro")
+            workload["stage"] = "fit"
+            quartus_jobs._set_holder_stage(str(slot), "fit")
+            reporting, stage_rss, seen = quartus_jobs._observe_job_rss(
+                workload, 10 * gib, reporting_kib=reporting, stage_kib=stage_rss,
+                stage_seen=seen, slot=str(slot), edition="pro")
+            self.assertEqual((workload["class"], workload["reserved_peak_gib"]), ("full-pro", 26))
+            reporting, stage_rss, seen = quartus_jobs._observe_job_rss(
+                workload, 18 * gib, reporting_kib=reporting, stage_kib=stage_rss,
+                stage_seen=seen, slot=str(slot), edition="pro")
+            self.assertEqual(reporting, 26 * gib)
+            self.assertEqual((workload["class"], workload["reserved_peak_gib"]), ("observed-growth", 18))
+            quartus_jobs._observe_job_rss(
+                workload, 8 * gib, reporting_kib=reporting, stage_kib=stage_rss,
+                stage_seen=seen, slot=str(slot), edition="pro")
+            self.assertEqual(workload["reserved_peak_gib"], 18)
+        metadata = json.loads(quartus_jobs._holder_metadata_path(str(slot)).read_text())
+        self.assertEqual(metadata["stage"], "fit")
+        self.assertEqual((metadata["class"], metadata["reserved_peak_gib"]), ("observed-growth", 18))
+        with mock.patch.object(quartus_jobs, "_start_time", return_value="owned-start"), \
+                mock.patch.object(quartus_jobs, "_process_tree_tools", return_value={"quartus_fit"}):
+            self.assertEqual(quartus_jobs._holder_peak_gib(str(slot), os.getpid(), "pro", 26, 12), 18)
+        with mock.patch.object(quartus_jobs, "_start_time", return_value="owned-start"), \
+                mock.patch.object(quartus_jobs, "_process_tree_tools", return_value={"quartus_ipgenerate"}):
+            self.assertEqual(quartus_jobs._holder_peak_gib(str(slot), os.getpid(), "pro", 26, 12), 26)
+
     def test_a_stale_stage_marker_is_ignored(self):
         self.write_holder(stage="fit", start="dead-start")
         # The lock holder is a different process lifetime. The fit marker does
@@ -528,6 +571,39 @@ class ProStageAdmissionTests(unittest.TestCase):
         path.write_text(json.dumps(dict(current, start_time="stale")))
         stale = json.loads(subprocess.check_output(command, text=True))
         self.assertEqual(stale["committed_kib"], 26 * self.GIB_KIB)
+        grown = dict(current, **{"class": "observed-growth", "reserved_peak_gib": 18,
+                                 "evidence": {"kind": "observed-peak-growth"}})
+        path.write_text(json.dumps(grown))
+        grown_probe = json.loads(subprocess.check_output(command, text=True))
+        self.assertEqual(grown_probe["committed_kib"], 18 * self.GIB_KIB)
+
+    def test_the_host_probe_books_ipgen_when_a_grown_fit_runs_ipgenerate_again(self):
+        slot = self.root / "ipgen-again.lock"
+        slot.touch()
+        # The tool name is assembled in the child so the launch guard does not
+        # see quartus_ipgenerate in this process's argv.
+        holder = subprocess.Popen(
+            ["flock", str(slot), sys.executable, "-c",
+             "import os; os.execv('/bin/sleep', ['quartus_' + 'ipgenerate', '20'])"])
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.terminate)
+        deadline = time.monotonic() + 10
+        while holder.pid not in qt.flock_holders(str(slot)) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertIn(holder.pid, qt.flock_holders(str(slot)))
+        path = quartus_jobs._holder_metadata_path(str(slot))
+        path.write_text(json.dumps({
+            "schema_version": 1, "pid": holder.pid,
+            "start_time": quartus_jobs._start_time(holder.pid), "edition": "pro",
+            "class": "observed-growth", "reserved_peak_gib": 18, "stage": "fit",
+            "evidence": {"kind": "observed-peak-growth"},
+        }))
+        config = {"slots": [str(slot)],
+                  "peaks": {str(slot): {"edition": "pro", "full_peak_gib": 26, "fit_peak_gib": 12}},
+                  "waiters": str(self.root / "waiters"), "pool_cap_kib": 42 * self.GIB_KIB}
+        command = [sys.executable, "-c", quartus_jobs.PROBE, json.dumps(config)]
+        probed = json.loads(subprocess.check_output(command, text=True))
+        self.assertEqual(probed["committed_kib"], 26 * self.GIB_KIB)
 
 
 def _slot_file(path: Path, text: str = "old checkout lock\n") -> Path:
