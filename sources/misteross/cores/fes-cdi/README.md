@@ -10,8 +10,8 @@ no board top, no package and no recipe.
 | --- | --- |
 | Processor | The first-party SCC68070 in `cores/fes-common/rtl/m68070` |
 | MCD212, system half | `rtl/cdi_mcd212.sv`: the reset memory swap, the address decode, the two DRAM banks, the ROM's data acknowledge delay, the bus-error watchdog with its flag, the control and status registers, the interrupt equation, and the line and field counters behind the DA and PA status bits |
-| MCD212, control programs | `rtl/cdi_mcd212_control.sv`, one for each channel inside `cdi_mcd212`: the ICA in the vertical retrace and the DCA after each active line, fetched from the DRAM the processor is using, with the pointer, video start, display parameter and interrupt instructions carried out. The instructions for the decoder come out on `instr1` and `instr2` and nothing takes them |
-| MCD212, picture | **Not written.** No pixel decoding, no CLUT, no planes, no cursor, no sync or picture outputs |
+| MCD212, control programs | `rtl/cdi_mcd212_control.sv`, one for each channel inside `cdi_mcd212`: the ICA in the vertical retrace and the DCA after each active line, fetched from the DRAM the processor is using, with the pointer, video start, display parameter and interrupt instructions carried out. |
+| MCD212, picture | `rtl/cdi_mcd212_picture.sv`: the decoder's registers and CLUT, bitmap files in CLUT7 on either plane and CLUT8 on plane A at normal resolution, the colour key with its mask, overlay in either order and mixing by the weights, the backdrop, the cursor with its blink, and HSYNC, VSYNC and blanking for the master mode. The picture comes out one line late, from a line buffer. **Not written:** CLUT4 and double resolution, CLUT7+7, DYUV, RGB555, run-length and mosaic files, region control, external video and the slave sync modes. A plane in a mode not written is transparent. Nothing takes the picture to a display yet: the core has no top level |
 | Machine | `rtl/cdi_machine.sv` joins the two, deselects the MCD212 for the board's devices at `h300000`-`h3FFFFF`, holds the clock and the slave's host interface, and puts the MCD212's interrupt on INT1N and the slave's on IN2N with an autovector. The DRAM, the ROM and the devices are ports |
 | Clock and non-volatile RAM | `rtl/cdi_m48t08.sv`: the M48T08's 8K bytes and its clock and calendar, with the read, write and stop bits. It takes a pulse each second from the machine. Nothing loads or saves its contents yet |
 | Slave processor, host side | `rtl/cdi_hc05i8_host.sv`: the MC68HC05i8's M68000 interface as the 68070 sees it, four channels of four-byte FIFOs each way with their status, interrupt and mode registers. The microcontroller's program is **not written**: its side is ports, so nothing answers a command or sends a pointer packet yet |
@@ -101,7 +101,9 @@ instruction then reaches the video driver once a field. One field's
 instructions as the controllers carried them out, 4793 on channel 1 and
 4639 on channel 2, are the ones a separate reading of the DRAM gives. The DRAM, read
 through both ICAs as two CLUT7 planes, holds the shell's opening picture.
-Nothing in the repository draws it.
+`cdi_machine`'s own picture output shows it: the Philips and Compact Disc
+Interactive marks on a graded backdrop. That was looked at, not compared
+value by value with anything.
 
 It needed three corrections on the way: the 68070's UART enable (see that
 README), the board's device block, and PA reading one without interlace.
@@ -129,6 +131,15 @@ The data sheet leaves these open. Each is a marked `CHOICE` in the RTL:
 - PA is one without interlace. The data sheet gives it for interlace alone;
   table 5-8 gives non-interlace the odd field's ICA pointer, and the CDI
   490's video driver waits for PA to be one with interlace off.
+- The picture is one line late: a line's pixels are read and decoded in
+  that line's time, after its DCA, and shown in the next. Each plane needs
+  192 word reads of the DRAM in a line for 384 pixels; what is not read
+  in time shows the backdrop. The DRAM port takes pixel reads first, then
+  the controllers in turn, then the processor, one word at a time. What a
+  real memory has to do to keep up is not worked out.
+- The rest of what the picture leaves open (reset values, the levels of
+  the sixteen fixed colours, how the mix rounds, register bits the tables
+  do not name) is listed in `cdi_mcd212_picture.sv`.
 - A field starts at line 0 and its ICA with it; the ICA is ended a line
   before DA rises if nothing stopped it. Each line's DCA runs as that line
   starts, before its pixels, which is what the 490's ROM needs: its first
@@ -176,8 +187,15 @@ DCA line by line with the eight and sixteen instruction limits and the two
 instructions that differ from the ICA's; the even field's ICA on both
 channels at once; channel 2's DCA and registers alone; an ICA that never stops, ended by the active lines, with
 the processor reading and writing the DRAM throughout, again with a DRAM
-four clocks slow; and a status read
-in each clock around an interrupt instruction.
+four clocks slow; a status read in each clock around an interrupt
+instruction; and the picture, set up through both ICAs: its size and sync
+widths at 50 Hz and 30 MHz and at 60 Hz and 28 MHz, plane A and plane B
+through the CLUT, the colour key, its mask and five transparency codes,
+both plane orders, mixing with two weights, the backdrop, CLUT8 against
+CLUT7, a mode not written, the cursor's pattern at both widths with its
+colour and blink, lines following on and a DCA reload of the video start,
+the picture whole while the processor uses the DRAM, and the backdrop where
+a slow DRAM did not deliver.
 
 `m48t08` checks `cdi_m48t08` against its data sheet: the RAM beside the
 clock's eight bytes; counting through the minute, hour, day, month and year,
@@ -201,7 +219,8 @@ whose reply, sent by the bench, arrives through one level 2 autovectored
 interrupt. A second program puts an interrupt instruction in the ICA and
 takes it as level 5 through vector 61.
 
-Not tested: an odd byte address in the
+Not tested: interlace in the picture; the DCA changing a CLUT entry or a
+register between lines; channel 2's plane order write; an odd byte address in the
 non-volatile RAM's block, which nothing answers; and the clock counting
 inside the machine.
 

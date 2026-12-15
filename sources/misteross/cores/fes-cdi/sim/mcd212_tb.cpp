@@ -52,6 +52,14 @@ struct Part {
     unsigned slow = 0, waited = 0;         // clocks the DRAM takes before it answers
     std::map<uint32_t, uint16_t> mem;      // by bank and address in it
     std::vector<Fetched> log[2];           // what each controller carried out
+    // The picture as it comes out: a row for each line's unblanked pixels,
+    // one entry a pixel_ce, and the last whole field of them.
+    using Row = std::vector<uint32_t>;
+    Row row;
+    std::vector<Row> rows, picture;
+    unsigned fields_out = 0, hsync_clocks = 0, vsync_clocks = 0, hsync_last = 0, vsync_last = 0;
+    bool hblank_was = true, vsync_was = false, hsync_was = false;
+    uint64_t cpu_done = 0;
 
     Part() {
         top.bank1 = top.bank2 = 1;
@@ -80,6 +88,15 @@ struct Part {
         ++clocks;
         if (top.instr1_valid) log[0].push_back({top.instr1, top.line, bool(top.instr1_dca)});
         if (top.instr2_valid) log[1].push_back({top.instr2, top.line, bool(top.instr2_dca)});
+        if (top.pixel_ce && !top.hblank && !top.vblank) row.push_back(uint32_t(top.red) << 16 | uint32_t(top.green) << 8 | top.blue);
+        if (top.hblank && !hblank_was && !row.empty()) { rows.push_back(row); row.clear(); }
+        hblank_was = top.hblank;
+        if (top.vsync && !vsync_was) { picture = rows; rows.clear(); ++fields_out; vsync_last = vsync_clocks; vsync_clocks = 0; }
+        vsync_was = top.vsync;
+        vsync_clocks += top.vsync;
+        if (top.hsync && !hsync_was) { hsync_last = hsync_clocks; hsync_clocks = 0; }
+        hsync_was = top.hsync;
+        hsync_clocks += top.hsync;
     }
     void clock(unsigned n) { while (n--) clock(); }
     void reset() {
@@ -123,6 +140,22 @@ struct Part {
     }
     void put(uint32_t addr, std::initializer_list<uint32_t> program) {
         for (uint32_t instr : program) { put(addr, instr); addr += 4; }
+    }
+    void bytes(uint32_t addr, std::initializer_list<uint8_t> values) {
+        for (auto it = values.begin(); it != values.end(); addr += 2) {
+            const uint8_t high = *it++;
+            write(addr, uint16_t(high << 8 | (it != values.end() ? *it++ : 0)));
+        }
+    }
+    // The picture of a whole field that started after this call: the
+    // registers an ICA loads have reached it.
+    const std::vector<Row> &shown() {
+        const unsigned from = fields_out;
+        while (fields_out < from + 3) clock();
+        return picture;
+    }
+    uint32_t pixel(unsigned line, unsigned x) const {
+        return line < picture.size() && x < picture[line].size() ? picture[line][x] : 0xffffffffu;
     }
     // To the clock after a field has started.
     void to_field() {
@@ -470,6 +503,156 @@ void control() {
     equal("interrupt: the reads fell on both sides of it", before > 0 && after > 0, 1);
 }
 
+// The picture, sections 5.4, 7 and 8, through the ICA as a program would set it.
+void picture() {
+    constexpr uint32_t A = 0x010000, B = 0x210000;     // the two bitmaps
+    constexpr uint32_t RED = 0xf80000, GREEN = 0x00f800, BLUE = 0x0000f8, BACKDROP = 0xff1010, BLACK = 0x101010;
+    Part part;
+    part.keep = true;
+    part.reset();
+    part.end_swap();
+    // Plane A: red, green, two of the key colour, CLUT8's h81, then the line's last pixel; yellow starts the next line.
+    part.bytes(A, {1, 2, 0, 0, 0x81});
+    part.bytes(A + 382, {0, 1, 3});
+    // Plane B: blue under the first and third, its key colour under the second and fourth.
+    part.bytes(B, {5, 0, 5, 0, 5});
+    part.bytes(0x018000, {2});
+    part.bytes(0x018000 + 384, {1});
+    part.put(0x200400, {0xc3000002, 0x80202020, 0x81fcfcfc, 0x850000fc, 0xc6202020, 0xdc00003f, 0x50210000});
+    // Channel 1's ICA, with the registers a check changes.
+    struct Setup {
+        uint32_t method = 0x0303, transparency = 0x800101, order = 0, mask = 0, weight = 0x3f, cursor = 0, dcp = 0x10000000;
+    };
+    auto set = [&](const Setup &s) -> const std::vector<Part::Row> & {
+        part.put(0x400, {0xc0000000 | s.method, 0xc1000000 | s.transparency, 0xc2000000 | s.order, 0xc3000000,
+                         0x80101010, 0x81fc0000, 0x8200fc00, 0x83fcfc00, 0xc4101010, 0xc7000000 | s.mask,
+                         0xd800000c, 0xdb000000 | s.weight, 0xcd00200a, 0xce000000 | s.cursor,
+                         0xcf008001, 0xcf01ffff, s.dcp, 0x50010000});
+        return part.shown();
+    };
+    part.write(DCR2, 0x0200);
+    part.write(DCR1, 0xc200);              // DE, CF, IC1: 384 pixels, 280 lines at 50 Hz
+    const auto &first = set({});
+    equal("picture: 280 lines", first.size(), 280);
+    equal("picture: 768 double-resolution pixels a line", first.empty() ? 0 : first[0].size(), 768);
+    equal("picture: each pixel is two of them", part.pixel(0, 0) == part.pixel(0, 1) && part.pixel(0, 1) != part.pixel(0, 2), 1);
+    equal("overlay: plane A's pixel through the CLUT and its weight", part.pixel(0, 0), RED);
+    equal("overlay: the next", part.pixel(0, 2), GREEN);
+    equal("overlay: plane B where A has the key colour", part.pixel(0, 4), BLUE);
+    equal("overlay: the backdrop where both have theirs", part.pixel(0, 6), BACKDROP);
+    equal("bitmap: the line's last pixel", part.pixel(0, 766), RED);
+    equal("bitmap: the next line follows on", part.pixel(1, 0), 0xf8f800);
+    equal("sync: HSYNC is 9 cycles", part.hsync_last, 9 * 16);
+    equal("sync: VSYNC is two and a half lines", part.vsync_last, 5 * 120 * 16 / 2);
+
+    Setup s;
+    s.transparency = 0x000101;             // mixing
+    s.weight = 0x20;
+    part.put(0x200400 + 20, 0xdc000010);
+    set(s);
+    equal("mix: both planes by their weights, about black", part.pixel(0, 0), 130u << 16 | 4u << 8 | 67u);
+    equal("mix: a transparent plane is black", part.pixel(0, 4), 12u << 16 | 12u << 8 | 75u);
+    equal("mix: the backdrop where both are", part.pixel(0, 6), BACKDROP);
+    part.put(0x200400 + 20, 0xdc00003f);
+
+    s = {};
+    s.order = 1;
+    set(s);
+    equal("overlay: plane B in front", part.pixel(0, 0), BLUE);
+    equal("overlay: plane A behind it where B has its key colour", part.pixel(0, 2), GREEN);
+
+    s = {};
+    s.transparency = 0x800108;             // plane A is never transparent
+    set(s);
+    equal("transparency: never", part.pixel(0, 4), BLACK);
+    s.transparency = 0x800109;             // transparent where the colour key is false
+    set(s);
+    equal("transparency: colour key false", part.pixel(0, 0) == BLUE && part.pixel(0, 6) == BLACK, 1);
+    s.transparency = 0x800100;
+    set(s);
+    equal("transparency: always", part.pixel(0, 0), BLUE);
+    s = {};
+    s.mask = 0xfcfcfc;                     // every bit masked: any colour is the key
+    set(s);
+    equal("transparency: the mask colour", part.pixel(0, 0), BLUE);
+
+    s = {};
+    s.method = 0x0301;
+    set(s);
+    equal("CLUT8: all eight bits index the CLUT", part.pixel(0, 8), 0xf8f8f8);
+    s.method = 0x0303;
+    set(s);
+    equal("CLUT7: seven do", part.pixel(0, 8), RED);
+    s.method = 0x0305;                     // DYUV, not written
+    set(s);
+    equal("a coding method not written is a transparent plane", part.pixel(0, 0), BLUE);
+
+    // The cursor at double-resolution X 10, line 2: h8001 then hFFFF.
+    s = {};
+    s.cursor = 0x80000f;
+    set(s);
+    bool edges = part.pixel(2, 10) == 0xffffff && part.pixel(2, 11) == 0xffffff && part.pixel(2, 12) != 0xffffff &&
+                 part.pixel(2, 9) != 0xffffff && part.pixel(2, 40) == 0xffffff && part.pixel(2, 41) == 0xffffff &&
+                 part.pixel(2, 42) != 0xffffff && part.pixel(1, 10) != 0xffffff && part.pixel(4, 10) != 0xffffff;
+    for (unsigned x = 10; x < 42; ++x) edges = edges && part.pixel(3, x) == 0xffffff;
+    equal("cursor: its pattern at its place, a normal pixel a dot", edges, 1);
+    s.cursor = 0x80800a;                   // CUW, green
+    set(s);
+    equal("cursor: a double-resolution pixel a dot, in its colour",
+          part.pixel(2, 10) == 0x10ff10 && part.pixel(2, 11) != 0x10ff10 && part.pixel(2, 25) == 0x10ff10 && part.pixel(3, 25) == 0x10ff10 &&
+          part.pixel(3, 26) != 0x10ff10, 1);
+    s.cursor = 0x89000f;                   // on for 12 fields, off for 12
+    set(s);
+    unsigned lit = 0;
+    for (int n = 0; n < 48; ++n) {
+        const unsigned from = part.fields_out;
+        while (part.fields_out == from) part.clock();
+        lit += part.pixel(2, 10) == 0xffffff;
+    }
+    equal("cursor: it blinks, 12 fields on and 12 off", lit, 24);
+
+    // The DCA reloads the video start for the third line; the fourth follows it.
+    s = {};
+    s.dcp = 0x20003000;
+    part.put(0x3080, 0x40018000);
+    part.write(DCR1, 0xc300);
+    set(s);
+    equal("DCA: a line's reload VSR is that line's start", part.pixel(1, 0) == 0xf8f800 && part.pixel(2, 0) == GREEN, 1);
+    equal("DCA: and the next line follows on from it", part.pixel(3, 0), RED);
+    part.write(DCR1, 0xc200);
+
+    // The processor in the DRAM throughout a field.
+    s = {};
+    set(s);
+    const unsigned from = part.fields_out;
+    unsigned done = 0;
+    bool held = true;
+    while (part.fields_out < from + 3) {
+        part.write(0x8000 + 2 * (done & 0xff), uint16_t(done));
+        held = held && part.access(0x8000 + 2 * (done & 0xff), false, true).data == uint16_t(done);
+        ++done;
+    }
+    equal("sharing: the picture is whole with the processor in the DRAM", part.pixel(0, 0) == RED && part.pixel(0, 766) == RED &&
+          part.pixel(1, 0) == 0xf8f800 && part.picture.size() == 280, 1);
+    equal("sharing: and the processor's reads and writes are right", held, 1);
+    equal("sharing: it had a cycle in every 8 clocks or better", done * 2 > 3 * 312 * 1920 / 8, 1);
+
+    // A DRAM too slow for a line: what was not read is the backdrop.
+    part.slow = 3;
+    part.shown();
+    equal("slow DRAM: the line's start is right", part.pixel(0, 0), RED);
+    equal("slow DRAM: its end is the backdrop", part.pixel(0, 766), BACKDROP);
+    part.slow = 0;
+
+    // 60 Hz at 28 MHz: 360 pixels, 240 lines, a bitmap 360 bytes wide.
+    part.bytes(A + 360, {2});
+    part.write(DCR1, 0xa200);              // DE, FD, IC1
+    const auto &ntsc = part.shown();
+    equal("60 Hz, 28 MHz: 240 lines of 720", ntsc.size() == 240 && ntsc[0].size() == 720, 1);
+    equal("60 Hz, 28 MHz: the bitmap is 360 bytes wide", part.pixel(1, 0), GREEN);
+    equal("60 Hz, 28 MHz: HSYNC is 8 cycles and VSYNC three lines", part.hsync_last == 8 * 16 && part.vsync_last == 3 * 112 * 16, 1);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -481,6 +664,7 @@ int main(int argc, char **argv) {
     watchdog();
     interrupt();
     control();
+    picture();
     std::printf(failures ? "cdi_mcd212: %d failures\n" : "cdi_mcd212: PASS\n", failures);
     return failures ? 1 : 0;
 }
