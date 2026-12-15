@@ -561,13 +561,16 @@ module pcp5_boot16 (
     wire call_push=phase==CALL_CS || phase==CALL_IP;
     wire ret_pop=phase==RET_IP || phase==RET_CS;
     wire iret_pop=phase==IRET_IP || phase==IRET_CS || phase==IRET_FLAGS;
+    wire far_frame=call_push || iret_pop || (ret_pop && !return_near);
     logic all_wide;
     logic [2:0] all_reg;
     logic [31:0] popped [0:7]; // POPA commits only after all eight reads succeed
     wire all_access=phase==PUSH_ALL || phase==POP_ALL_READ;
     wire [31:0] all_step=all_wide ? 32'd4 : 32'd2;
     wire [31:0] all_offset=stack_offset(phase==PUSH_ALL ? stack_cursor-all_step : stack_cursor);
-    wire [15:0] stack_step=(phase==RET_IP && return_near && pref32) ? 16'd4 : 16'd2;
+    // A far call, a return and IRET move the operand size. An interrupt's
+    // frame in real mode is always three words.
+    wire [15:0] stack_step=pref32 && (call_push || ret_pop || iret_pop) ? 16'd4 : 16'd2;
     wire [15:0] frame_offset=(int_push || call_push) ?
                              stack_cursor[15:0]-stack_step : stack_cursor[15:0];
     assign fetch_addr = cs_base + ip;
@@ -892,6 +895,7 @@ module pcp5_boot16 (
     wire protected_far_immediate_call=pm && op==8'h9a;
     wire protected_far_return=pm && (op==8'hcb || op==8'hca);
     wire protected_far_operand=pm && far_mem;
+    wire checked_far=far_mem && (pm || address_prefix);
     wire checked_extend=ext_move && addr_mr[7:6]!=3 && (pm || address_prefix);
     // Both protected code and MS-DOS in the HMA use the staged XCHG path.
     // In real mode its address-size override selects the 32-bit EA decoder.
@@ -909,7 +913,7 @@ module pcp5_boot16 (
     // LES, LDS, LSS, LFS and LGS check their pointer's segment in protected
     // mode, and under an address-size prefix in real mode.
     wire checked_pointer=(pm || address_prefix) && (op==8'hc4 || op==8'hc5 || ext_ptr);
-    wire pm_operand=protected_far_operand || checked_extend || checked_mov || checked_alu || checked_shift || checked_xchg || checked_pointer ||
+    wire pm_operand=checked_far || checked_extend || checked_mov || checked_alu || checked_shift || checked_xchg || checked_pointer ||
                     memory_bit || bit_scan || memory_setcc || sequencer_x87_memory || table_memory || checked_stack_mem || checked_near || checked_multiply || checked_divisor || memory_double || probe_operand || arpl_memory || checked_msw || memory_exchange || cmpxchg8b || bound;
     wire ea32=(pm_operand || lea || invlpg || hint) && (code32 ^ address_prefix);
     // Two-byte opcodes place ModR/M and any SIB/displacement one byte later.
@@ -1318,7 +1322,7 @@ module pcp5_boot16 (
             end else if (near_branch) begin
                 supported=checked_near || (!code32 && !pm); length=length+1+5'(modrm_extra);
             end else if (far_mem) begin
-                supported=protected_far_operand || (!code32 && !pm && (!wide || field==5));
+                supported=protected_far_operand || (!code32 && !pm);
                 length=length+1+5'(modrm_extra);
             end else if (staged_mov) begin
                 byte_mode=!op[0] && !selector_memory;
@@ -1438,24 +1442,24 @@ module pcp5_boot16 (
                 end
                 8'h9a,8'hea: begin
                     far_jump=op==8'hea;
-                    length=length+(wide && (far_jump || pm) ? 6 : 4);
+                    length=length+(wide ? 6 : 4);
                     wanted_target=wide ? bytes[39:8] : {16'd0,bytes[23:8]};
                     wanted_selector=wide ? bytes[55:40] : bytes[39:24];
                     wanted_segment=1; load_segment=far_jump && pm;
                     if (!pm)
-                        supported=far_jump ? wanted_target<=32'hffff : !code32 && !wide;
+                        supported=far_jump ? wanted_target<=32'hffff : !code32;
                 end
                 8'h68,8'h6a: begin
                     supported=pm || !code32;
                     length=length+(op==8'h6a ? 1 : wide ? 4 : 2);
                 end
                 8'hca,8'hcb: begin
-                    supported=protected_far_return || (!code32 && !pm && !wide);
+                    supported=protected_far_return || (!code32 && !pm);
                     length=length+(op==8'hca ? 2 : 0);
                 end
                 8'h60,8'h61: supported=pm || !code32;
                 8'hcd,8'hcf: begin
-                    supported=cr0[0] && !(vm && op==8'hcf) ? protected_irq_enable : (op==8'hcd || !wide) && !code32;
+                    supported=cr0[0] && !(vm && op==8'hcf) ? protected_irq_enable : !code32;
                     if (op==8'hcd) length=length+1;
                 end
                 // INT3, and INTO, which traps only with OF set.
@@ -1704,19 +1708,21 @@ module pcp5_boot16 (
             mem_addr=ss_base+stack_bus_offset;
         end
         CALL_CS,CALL_IP: begin
-            mem_valid=1; mem_write=1; mem_addr=ss_base+{16'd0,frame_offset};
-            mem_wdata=phase==CALL_CS ? {16'd0,cs} : {16'd0,pending_ip[15:0]};
+            // A target outside CS faults before anything is pushed.
+            mem_valid=target_in_cs; mem_write=1; mem_be=pref32 ? 15 : 3; mem_addr=ss_base+{16'd0,frame_offset};
+            mem_wdata=phase==CALL_CS ? {16'd0,cs} : pending_ip;
             if (phase==CALL_IP) begin reg_we=1; write_reg=4; write_data={data_a[31:16],frame_offset}; end
         end
         RET_NEAR: begin
             reg_we=1; write_reg=4; write_data=stack_pointer(data_a,stack_cursor+{16'd0,saved[15:0]});
         end
         RET_IP,RET_CS: begin
-            mem_be=phase==RET_IP && return_near && pref32 ? 15 : 3;
+            mem_be=pref32 ? 15 : 3;
             stack_bus_offset=return_near && stack_addr32 ? stack_cursor : {16'd0,frame_offset};
             mem_valid=1; mem_addr=ss_base+stack_bus_offset;
             if (phase==RET_CS) begin
-                reg_we=1; write_reg=4; write_data={data_a[31:16],stack_cursor[15:0]+16'd2+saved[15:0]};
+                // The frame is popped whole before the target is checked.
+                reg_we=target_in_cs; write_reg=4; write_data={data_a[31:16],stack_cursor[15:0]+stack_step+saved[15:0]};
             end
         end
         INT_FLAGS,INT_CS,INT_IP: begin
@@ -1736,10 +1742,13 @@ module pcp5_boot16 (
             flag_we=1; flags=eflags & ~32'h00050300; // AC, RF, IF, TF
         end
         IRET_IP,IRET_CS,IRET_FLAGS: begin
-            mem_valid=1; mem_addr=ss_base+{16'd0,frame_offset};
-            if (phase==IRET_FLAGS) begin
-                reg_we=1; write_reg=4; write_data={data_a[31:16],stack_cursor[15:0]+16'd2};
+            mem_valid=1; mem_be=pref32 ? 15 : 3; mem_addr=ss_base+{16'd0,frame_offset};
+            if (phase==IRET_FLAGS && target_in_cs) begin
+                reg_we=1; write_reg=4; write_data={data_a[31:16],stack_cursor[15:0]+stack_step};
                 flag_we=1; flags={eflags[31:16],(mem_rdata[15:0]&16'h7fd5)|16'h0002};
+                // IRETD also loads ID, AC and RF. VM, VIP and VIF stay. RF lasts one
+                // instruction, and in real mode only a breakpoint could see it.
+                if (pref32) begin flags[21]=mem_rdata[21]; flags[18]=mem_rdata[18]; flags[16]=mem_rdata[16] && cr0[0]; end
                 if (vm) flags[13:12]=eflags[13:12]; // a virtual 8086 task cannot change IOPL
             end
         end
@@ -2061,7 +2070,7 @@ module pcp5_boot16 (
         // ENTER checks the final allocated stack operand after the saved BP write.
         if (phase==FRAME_SP && allocating_frame && !pm &&
             past16(stack_cursor[15:0],pref32 ? 17'd4 : 17'd2)) range_error=1;
-        if ((int_push || iret_pop || call_push || (ret_pop && !(return_near && (stack_addr32 || (pm && code32))))) &&
+        if ((int_push || iret_pop || (call_push && target_in_cs) || (ret_pop && !(return_near && (stack_addr32 || (pm && code32))))) &&
             past16(frame_offset,{1'b0,stack_step})) range_error=1;
         if (all_access && !pm && all_offset>(all_wide ? 32'h0000fffc : 32'h0000fffe)) range_error=1;
         if (phase==FAR_PTR_CS && !mem_checked && mem_alu_disp==16'hffff) range_error=1;
@@ -2294,6 +2303,10 @@ module pcp5_boot16 (
                                             (first_ea_access && (bit_memory_active || scan_operand || setcc_store || exchange_add || exchange_compare || pair_operand))) && mem_segment_id==2 ? 12 : 13;
                 interrupt_during_rep<=phase==STRING_BOUNDARY; hardware_interrupt<=1; processor_exception<=0; page_exception<=0; phase<=IRQ_STACK;
             end
+        end else if (valid && range_error && !pm && (far_frame || phase==FAR_PTR_IP || phase==FAR_PTR_CS || phase==NEAR_READ)) begin
+            // A far transfer's stack frame, or the pointer an indirect
+            // transfer reads, runs past the end of its segment.
+            instruction_fault(far_frame || mem_segment_id==2 ? 8'd12 : 8'd13);
         end else if (valid && phase==RUN && lock_prefix && !lockable) begin
             if (protected_irq_enable && (memory_bit || bit_register || bit_scan || setcc || all_stack)) enter_exception(ip,8'd6,32'd0,4'd0);
             else begin stopped<=1; stop_reason<=1; end
@@ -2314,6 +2327,9 @@ module pcp5_boot16 (
         end else if (valid && phase==RUN && bounded_x87 &&
                      ((prefix_count==0 && (op[7:3]==5'b11011 || op==8'h9b)) || prefixed_cw)) begin
             handoff<=1; reclaimed<=0;
+        end else if (valid && phase==RUN && far_jump && !pm && wanted_target[31:16]!=0 && !range_error) begin
+            // A far jump to a target outside the code segment.
+            instruction_fault(8'd13);
         end else if (valid && (!supported || memory_fault || range_error)) begin
             stopped<=1; stop_reason<=range_error ? 3 : memory_fault ? 2 : 1;
         end else if (complete) begin
@@ -2395,7 +2411,7 @@ module pcp5_boot16 (
                             protected_iret<=op==8'hcf;
                             protected_iret_wide<=wide;
                             phase<=PM_EVENT;
-                        end else phase<=op==8'hcf ? IRET_IP : INT_FLAGS;
+                        end else begin pref32<=wide; phase<=op==8'hcf ? IRET_IP : INT_FLAGS; end
                     end else if (protected_far_immediate_call) begin
                         // The inline pointer joins FF /3 after its operand read.
                         // Keep the original IP/SP until the checked transfer commits.
@@ -2405,9 +2421,9 @@ module pcp5_boot16 (
                         stack_cursor<=data_a; pref32<=wide; pending_ip<=n_ip; phase<=PM_RET_CS;
                         saved<=op==8'hca ? {16'd0,bytes[23:8]} : 0;
                     end else if (op==8'h9a || op==8'hca || op==8'hcb) begin
-                        return_near<=0; pending_ip<=n_ip; stack_cursor<={16'd0,data_a[15:0]};
+                        return_near<=0; pending_ip<=n_ip; stack_cursor<={16'd0,data_a[15:0]}; pref32<=wide;
                         phase<=op==8'h9a ? CALL_CS : RET_IP;
-                        target_ip<={16'd0,bytes[23:8]}; selector<=bytes[39:24];
+                        target_ip<=wanted_target; selector<=wanted_selector;
                         saved<=op==8'hca ? {16'd0,bytes[23:8]} : 0;
                     end else if (near_branch && mr[7:6]==3) begin
                         target_ip<=source(data_a,0,0,wide); pending_ip<=n_ip; phase<=NEAR_TRANSFER;
@@ -2554,10 +2570,15 @@ module pcp5_boot16 (
                     cs<=mem_rdata[31:16]; cs_base<={12'd0,mem_rdata[31:16],4'd0};
                     ip<={16'd0,mem_rdata[15:0]}; last_vector<=int_vector; retired<=!hardware_interrupt; phase<=RUN;
                 end
-                IRET_IP: begin target_ip<={16'd0,mem_rdata[15:0]}; stack_cursor<=stack_cursor+32'd2; phase<=IRET_CS; end
-                IRET_CS: begin selector<=mem_rdata[15:0]; stack_cursor<=stack_cursor+32'd2; phase<=IRET_FLAGS; end
+                IRET_IP: begin target_ip<=source(mem_rdata,0,0,pref32); stack_cursor<=stack_cursor+{16'd0,stack_step}; phase<=IRET_CS; end
+                IRET_CS: begin selector<=mem_rdata[15:0]; stack_cursor<=stack_cursor+{16'd0,stack_step}; phase<=IRET_FLAGS; end
                 IRET_FLAGS: begin
-                    cs<=selector; cs_base<={12'd0,selector,4'd0}; ip<=target_ip; retired<=1; phase<=RUN;
+                    if (target_in_cs) begin
+                        cs<=selector; cs_base<={12'd0,selector,4'd0}; ip<=target_ip; retired<=1; phase<=RUN;
+                    end else if (vm) begin
+                        // A virtual 8086 task takes the frame, and faults at the fetch that follows.
+                        stopped<=1; stop_reason<=3;
+                    end else instruction_fault(8'd13);
                 end
                 BIT_DISPLACEMENT: begin
                     // The existing EA and descriptor stages then check exactly the selected element.
@@ -2620,8 +2641,7 @@ module pcp5_boot16 (
                 NEAR_READ: begin target_ip<=source(mem_rdata,0,0,pref32); phase<=NEAR_TRANSFER; end
                 NEAR_TRANSFER: begin
                     if (target_in_cs) begin ip<=target_ip; retired<=1; phase<=RUN; end
-                    else if (protected_irq_enable) enter_exception(ip,8'd13,32'd0,4'd0);
-                    else begin stopped<=1; stop_reason<=3; end
+                    else instruction_fault(8'd13);
                 end
                 FAR_PTR_IP: begin
                     target_ip<=source(mem_rdata,0,0,pref32);
@@ -2631,7 +2651,7 @@ module pcp5_boot16 (
                     if (checked_far_transfer) begin
                         selector<=mem_rdata[15:0]; segment<=1; desc_operation<=branch_call ? 6 : 5; desc_write_gpr<=0; phase<=FAR_TARGET;
                     end else if (branch_call) begin selector<=mem_rdata[15:0]; phase<=CALL_CS; end
-                    else if (target_ip[31:16]!=0) begin stopped<=1; stop_reason<=3; end
+                    else if (!target_in_cs) instruction_fault(8'd13);
                     else begin
                         cs<=mem_rdata[15:0]; cs_base<={12'd0,mem_rdata[15:0],4'd0};
                         ip<=target_ip; retired<=1; phase<=RUN;
@@ -2659,18 +2679,23 @@ module pcp5_boot16 (
                         phase<=DESCRIPTOR_LOAD;
                     end
                 end
-                CALL_CS: begin stack_cursor<={16'd0,frame_offset}; phase<=CALL_IP; end
+                CALL_CS: begin
+                    if (target_in_cs) begin stack_cursor<={16'd0,frame_offset}; phase<=CALL_IP; end
+                    else instruction_fault(8'd13);
+                end
                 CALL_IP: begin
                     cs<=selector; cs_base<={12'd0,selector,4'd0}; ip<=target_ip; retired<=1; phase<=RUN;
                 end
                 RET_IP: begin
-                    target_ip<=source(mem_rdata,0,0,return_near && pref32);
+                    target_ip<=source(mem_rdata,0,0,pref32);
                     stack_cursor<=stack_cursor+{16'd0,stack_step}; phase<=return_near ? RET_NEAR : RET_CS;
                 end
                 RET_NEAR: begin ip<=target_ip; retired<=1; phase<=RUN; end
                 RET_CS: begin
-                    cs<=mem_rdata[15:0]; cs_base<={12'd0,mem_rdata[15:0],4'd0};
-                    ip<=target_ip; retired<=1; phase<=RUN;
+                    if (target_in_cs) begin
+                        cs<=mem_rdata[15:0]; cs_base<={12'd0,mem_rdata[15:0],4'd0};
+                        ip<=target_ip; retired<=1; phase<=RUN;
+                    end else instruction_fault(8'd13);
                 end
                 PTR_EA: begin
                     // LxS reads the selector before the offset. Address-size
