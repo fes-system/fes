@@ -24,7 +24,7 @@ package pcp5_fp_format_pkg;
     // engine's number for the instruction (fes_x87_trans_pkg TR_*), all of
     // which are 5 or more.
     typedef enum logic [3:0] {STEP_NONE, STEP_IMAGE, STEP_FIELD16, STEP_FIELD32,
-                              STEP_YL2X = 4'd5, STEP_PREM = 4'd8, STEP_PREM1 = 4'd9, STEP_SCALE = 4'd11} step_t;
+                              STEP_YL2X = 4'd5, STEP_PATAN = 4'd7, STEP_PREM = 4'd8, STEP_PREM1 = 4'd9, STEP_SCALE = 4'd11} step_t;
     typedef struct packed {
         logic [7:0] opcode, modrm;
         logic [15:0] selector;
@@ -324,7 +324,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire pop_step = pair_step && !step[3];
     wire remainder_step = exact_step && !step[1];
     wire [7:0] pair_modrm = step == STEP_PREM1 ? 8'hf5 : step == STEP_PREM ? 8'hf8 :
-                            step == STEP_SCALE ? 8'hfd : 8'hf1;
+                            step == STEP_SCALE ? 8'hfd : step == STEP_PATAN ? 8'hf3 : 8'hf1;
     wire field_dword = step[0];
     wire [2:0] field = modrm[2:0];
 
@@ -693,7 +693,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire trig_overflow = action == TRIG && valid[src0] && trig_wants_push && valid[push_reg] && !trig_range;
     // The logarithm of a negative value is an invalid operation, which
     // masked leaves the indefinite as a stack fault does.
-    wire trig_invalid = action == TRIG && pop_step && arg0[79] && !trig_underflow;
+    wire trig_invalid = sequenced && step == STEP_YL2X && arg0[79] && !trig_underflow;
     wire trig_fault = trig_underflow || trig_overflow || trig_invalid;
     wire trig_calculate = action == TRIG && !is_zero(arg0) && !trig_range && !trig_fault;
     wire trig_start = issue && trig_calculate;
@@ -1161,13 +1161,16 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             ROUND_INTEGER: begin supported = masks_supported; ready &= available(src0); end
             TRIG: begin
                 // The exact forms and those that take ST(1) run for normal
-                // operands only, and FYL2X for an ST(1) of 2^-16255 or more,
-                // whose product with a logarithm is a normal value.
+                // operands only: FYL2X for an ST(1) of 2^-16255 or more,
+                // whose product with a logarithm is a normal value, and
+                // FPATAN for an ST(1) of 2^-4095 or more over an ST(0) below
+                // 2^8193, whose quotient is one.
                 supported = masks_supported && (trig_underflow ? answer_fault :
                             !is_unsupported(arg0) && !is_inf(arg0) && !is_nan(arg0) &&
                             (!(trig_overflow || trig_invalid) || answer_fault) &&
                             (!(trig_exact || pair_step) || (is_normal(arg0) && (!pair_step || is_normal(argi)))) &&
-                            (!pop_step || argi[78:71] != 0));
+                            (!pop_step || (step == STEP_PATAN ? argi[78:76] >= 3'd3 && arg0[78:77] != 2'b11 :
+                                                                  argi[78:71] != 0)));
                 ready &= !busy && available(src0) && (!trig_wants_push || available(push_reg));
             end
             SIGN_CHANGE: begin supported = valid[src0] || answer_fault; ready &= available(src0); end

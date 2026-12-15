@@ -46,7 +46,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         // extender gives its client does. There the pipes run only the
         // x87 instructions, and the sequencer the rest.
         bool bounded=false;
-        // FPTAN, FSINCOS, FSIN, FCOS, F2XM1 and FYL2X. The oracle's results for these
+        // FPTAN, FSINCOS, FSIN, FCOS, F2XM1, FYL2X and FPATAN. The oracle's results for these
         // are not a 387's, and the i386 lockstep compares them under a rule of
         // its own (lockstep_tb.cpp's transcendental rule, #1958). The same
         // rule is applied here. A result register in which the oracle holds
@@ -67,8 +67,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                 case 0xf2: return 2;
                 case 0xfb: return 3;
                 case 0xf0: case 0xfe: case 0xff: return 1;
-                // FYL2X's result is ST(0) once it has popped.
-                case 0xf1: return 1;
+                // The result of FYL2X and FPATAN is ST(0) once they have popped.
+                case 0xf1: case 0xf3: return 1;
                 default: return 0;
             }
         }
@@ -762,9 +762,45 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         with(1,"pi by log 0",&pi,zero);
         with(1,"zero by log 3",&zero,three);
         with(1,"pi by log of a denormal",&pi,denormal);
-        // FYL2X, FPREM1, FPREM and FSCALE with one of their two registers
-        // empty, and C2 set where ST(0) is not.
-        for (unsigned rm:{1u,5u,8u,13u}) for (unsigned empty=0;empty<2;++empty) {
+        // FPATAN: each quadrant, a slope above and below one and one itself,
+        // slopes too steep and too flat to tell from an axis, quotients too
+        // small for a normal value, and the axes.
+        const Real hundredth={0x3ff8,0xa3d70a3d70a3d70aull};
+        const Real huge={0x5f3f,0xc000000000000000ull}, minus_huge={0xdf3f,0xc000000000000000ull};
+        const Real slight={0x305f,0xc000000000000000ull}, minus_slight={0xb05f,0xc000000000000000ull};
+        const Real huger={0x60c5,0xc000000000000000ull}, minus_huger={0xe0c5,0xc000000000000000ull};
+        const Real slighter={0x20bf,0xc000000000000000ull}, minus_slighter={0xa0bf,0xc000000000000000ull};
+        with(3,"pi over 3.5",&pi,three_and_half);
+        with(3,"pi over -3.5",&pi,minus_three_and_half);
+        with(3,"minus pi over 3.5",&minus_pi,three_and_half);
+        with(3,"minus pi over -3.5",&minus_pi,minus_three_and_half);
+        with(3,"3.5 over 0.75",&three_and_half,three_quarters);
+        with(3,"0.01 over 3",&hundredth,three);
+        with(3,"0.1 over 3",&tenth,three);
+        with(3,"1.5 over 1.5",&one_and_half,one_and_half);
+        with(3,"30000 over 0.75",&thirty_thousand,three_quarters);
+        with(3,"-2^20 over 1.5 2^-80",&minus_two_to_20,tiny);
+        with(3,"1.5 2^-4000 over 1.5 2^8000",&slight,huge);
+        with(3,"1.5 2^-4000 over -1.5 2^8000",&slight,minus_huge);
+        with(3,"-1.5 2^-4000 over -1.5 2^8000",&minus_slight,minus_huge);
+        with(3,"1.5 2^8000 over 1.5 2^-4000",&huge,slight);
+        with(3,"-1.5 2^8000 over -1.5 2^-4000",&minus_huge,minus_slight);
+        with(3,"1.5 2^8390 over 1.5 2^-8000",&huger,slighter);
+        with(3,"1.5 2^8390 over -1.5 2^-8000",&huger,minus_slighter);
+        with(3,"2^20 over the smallest normal",&two_to_20,smallest);
+        with(3,"pi over -1.5 2^8000",&pi,minus_huge);
+        with(3,"1.5 2^-4000 over pi",&slight,pi);
+        with(3,"1.5 2^-4000 over minus pi",&slight,minus_pi);
+        with(3,"1.5 2^-8000 over 1.5 2^8390",&slighter,huger);
+        with(3,"1.5 2^-8000 over -1.5 2^8390",&slighter,minus_huger);
+        with(3,"the smallest normal over 2^20",&smallest,two_to_20);
+        with(3,"the smallest normal over -2^20",&smallest,minus_two_to_20);
+        with(3,"zero over 3",&zero,three);
+        with(3,"pi over zero",&pi,zero);
+        with(3,"pi over a denormal",&pi,denormal);
+        // FYL2X, FPATAN, FPREM1, FPREM and FSCALE with one of their two
+        // registers empty, and C2 set where ST(0) is not.
+        for (unsigned rm:{1u,3u,5u,8u,13u}) for (unsigned empty=0;empty<2;++empty) {
             const Operand st={"reg",3,rm&7,{},false};
             add({},0,0xd9,int(6+(rm>>3)),&st);
             forms.back().setup={0xdd,uint8_t(0xc0+empty),0xd9,0xe5};       // FFREE ST(0) or ST(1); FXAM

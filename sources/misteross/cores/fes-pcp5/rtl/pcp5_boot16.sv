@@ -938,7 +938,7 @@ module pcp5_boot16 (
     // the unit as D9 C1, which names ST(1), with the instruction in the step.
     // The unit answers when it has started one and reads ST(1) until it has
     // finished, so a wait with the same ModR/M byte follows.
-    wire x87_pair=sequencer_x87 && op==8'hd9 && (mr inside {8'hf1,8'hf5,8'hf8,8'hfd});
+    wire x87_pair=sequencer_x87 && op==8'hd9 && (mr inside {8'hf1,8'hf3,8'hf5,8'hf8,8'hfd});
     // x87_step: 0 to 6 the environment, 7 to 14 the registers, 15 FNINIT.
     logic [3:0] x87_step;
     logic x87_stepped, x87_registers, x87_restore, x87_native, x87_dword;
@@ -2416,7 +2416,8 @@ module pcp5_boot16 (
                             scalar_x87_modrm<=8'hc1;
                             x87_kind<=mr==8'hf5 ? pcp5_fp_format_pkg::STEP_PREM1 :
                                       mr==8'hf8 ? pcp5_fp_format_pkg::STEP_PREM :
-                                      mr==8'hfd ? pcp5_fp_format_pkg::STEP_SCALE : pcp5_fp_format_pkg::STEP_YL2X;
+                                      mr==8'hfd ? pcp5_fp_format_pkg::STEP_SCALE :
+                                      mr==8'hf3 ? pcp5_fp_format_pkg::STEP_PATAN : pcp5_fp_format_pkg::STEP_YL2X;
                         end
                         if (x87_state) begin
                             // The environment first: the unit's own transfer
