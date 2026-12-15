@@ -682,7 +682,12 @@ class Smoke:
         self.dos_command("cls")
         self.dos_command("echo no > a:\\wp.txt")
         self.wait_ocr("floppy_a_wp_error", r"(?:write.?protect|abort)")
-        self.keys("a")
+        # FreeDOS flush_buffers/flush1 prompts once per dirty buffer/FAT copy;
+        # Fail clears BFR_DIRTY|BFR_VALID cleanly and dos_command("cls") sends
+        # Escape first to clear any extra "f" once back at C:\>.
+        for _ in range(6):
+            self.keys("f")
+            time.sleep(0.5)
         self.dos_command("cls")
         self.dos_command("ver")
         self.wait_ocr("floppy_a_wp_abort", r"\bfree\s*com\b")
