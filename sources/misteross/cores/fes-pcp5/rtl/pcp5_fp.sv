@@ -274,7 +274,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     typedef enum logic [4:0] {
         INVALID, LOAD, EXCHANGE, ARITH, STORE_INT, LOAD_CONTROL, STORE_CONTROL,
         INIT, CLEAR_FLAGS, WAIT_FP, STORE_STATUS, SIGN_CHANGE, STORE_REAL, STORE_REGISTER, ROUND_INTEGER, STORE_REAL80,
-        LOAD_ENV, STORE_ENV, TRIG
+        LOAD_ENV, STORE_ENV, TRIG, STACK_CONTROL, EXAMINE, LEGACY
     } action_t;
     action_t action;
     op_t operation;
@@ -282,7 +282,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     logic [2:0] names [8];
     logic [7:0] valid, pending;
     logic [2:0] top, index, src0, srci, destination, push_reg;
-    logic memory, pop, reverse_args, compare_op, compare_pop2, to_i;
+    logic memory, pop, reverse_args, compare_op, compare_pop2, to_i, test_zero;
     format_t format;
     logic load_copy, load_one, load_zero;
 
@@ -307,6 +307,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         compare_op = 0;
         compare_pop2 = 0;
         to_i = 0;
+        test_zero = 0;
         load_copy = 0;
         load_one = 0;
         load_zero = 0;
@@ -324,9 +325,11 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                             compare_op = 1;
                             to_i = 0;
                             operation = OP_CMP;
-                            pop = modrm[5:3] == 3;
+                            // DC D0+i and DC D8+i compare as D8 does, and
+                            // DE D0+i compares and pops.
+                            pop = modrm[5:3] == 3 || (!memory && opcode == 8'hde);
                             compare_pop2 = opcode == 8'hde && modrm == 8'hd9;
-                            if (opcode != 8'hd8 && !memory && !compare_pop2) action = INVALID;
+                            if (!memory && opcode == 8'hde && modrm[5:3] == 3 && !compare_pop2) action = INVALID;
                         end
                         4, 5: begin
                             operation = OP_SUB;
@@ -361,9 +364,21 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                     load_copy = 1;
                 end else if (modrm[7:3] == 5'b11001) begin
                     action = EXCHANGE;
+                end else if (modrm[7:3] == 5'b11011) begin
+                    // FSTP ST(i) that reports no empty ST(0).
+                    action = STORE_REGISTER;
+                    pop = 1;
                 end else begin
                     case (modrm)
+                        8'hd0, 8'hf6, 8'hf7: action = STACK_CONTROL; // FNOP, FDECSTP, FINCSTP
                         8'he0, 8'he1: action = SIGN_CHANGE;
+                        8'he4: begin // FTST
+                            action = ARITH;
+                            operation = OP_CMP;
+                            compare_op = 1;
+                            test_zero = 1;
+                        end
+                        8'he5: action = EXAMINE; // FXAM
                         8'he8: begin action = LOAD; load_one = 1; end
                         8'hee: begin action = LOAD; load_zero = 1; end
                         8'hfa: begin action = ARITH; operation = OP_SQRT; end
@@ -376,6 +391,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             8'hdb: begin
                 if (!memory && modrm == 8'he3) action = INIT;
                 if (!memory && modrm == 8'he2) action = CLEAR_FLAGS;
+                // FENI, FDISI and FSETPM do nothing after the 287.
+                if (!memory && (modrm inside {8'he0,8'he1,8'he4})) action = LEGACY;
                 if (memory && (modrm[5:3] inside {3'd0,3'd5})) action = LOAD;
                 if (memory && modrm[5:3] == 7) begin action = STORE_REAL80; pop = 1; end
                 if (memory && (modrm[5:3] == 2 || modrm[5:3] == 3)) begin
@@ -390,6 +407,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                     pop = modrm[3];
                 end
                 if (memory && modrm[5:3] == 7) action = STORE_STATUS;
+                if (!memory && modrm[5:3] == 0) action = STACK_CONTROL; // FFREE ST(i)
+                if (!memory && modrm[5:3] == 1) action = EXCHANGE;
                 if (!memory && modrm[5:4] == 2'b01) begin // FST/FSTP ST(i)
                     action = STORE_REGISTER;
                     pop = modrm[3];
@@ -405,6 +424,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 if (modrm == 8'he0) action = STORE_STATUS; // FNSTSW AX
                 if (memory && (modrm[5:3] inside {3'd0,3'd5})) action = LOAD;
                 if (memory && modrm[5:3] == 7) begin action = STORE_INT; pop = 1; end
+                // FFREE ST(i) and a pop, FXCH, and FSTP ST(i) twice.
+                if (!memory && modrm[5:3] == 0) begin action = STACK_CONTROL; pop = 1; end
+                if (!memory && modrm[5:3] == 1) action = EXCHANGE;
+                if (!memory && modrm[5:4] == 2'b01) begin action = STORE_REGISTER; pop = 1; end
             end
             default: ;
         endcase
@@ -568,7 +591,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
 
     logic [79:0] arg0, argi, lhs, rhs;
     assign arg0 = read_reg(src0);
-    assign argi = memory ? memory_value : read_reg(srci);
+    assign argi = memory ? memory_value : test_zero ? 80'd0 : read_reg(srci);
     assign lhs = to_i ? argi : arg0;
     assign rhs = to_i ? arg0 : argi;
     assign busy = count != 0;
@@ -842,8 +865,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire real_store_increment = wide_real_store ? real64_increment : real32_increment;
 
     localparam logic [79:0] INDEFINITE = 80'hffffc000000000000000;
-    wire empty_copy = action == STORE_REGISTER && !valid[src0];
-    wire empty_compare = compare_op && !memory && (!valid[src0] || !valid[srci]);
+    // D9 D8+i only pops an empty ST(0).
+    wire empty_quiet = action == STORE_REGISTER && !valid[src0] && opcode == 8'hd9;
+    wire empty_copy = action == STORE_REGISTER && !valid[src0] && opcode != 8'hd9;
+    wire empty_compare = compare_op && !memory && (!valid[src0] || (!test_zero && !valid[srci]));
     wire [79:0] raw_store = valid[src0] ? arg0 : INDEFINITE;
     wire empty_extended_store = action == STORE_REAL80 && !valid[src0];
     // A stack fault with the invalid operation masked. A source that is
@@ -852,7 +877,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // their queue leaves from instructions that do not fault, so they refuse
     // these and the sequencer issues them.
     wire answer_fault = sequenced && !unmasked[0];
-    wire one_operand = operation == OP_SQRT;
+    wire one_operand = operation == OP_SQRT || test_zero;
     wire empty_arith = action == ARITH && (!valid[src0] || (!memory && !one_operand && !valid[srci]));
     wire load_overflow = action == LOAD && valid[push_reg];
     wire load_fault = load_overflow || (action == LOAD && load_copy && !valid[srci]);
@@ -862,7 +887,13 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire indefinite_result = empty_arith && !compare_op;
     // ST(0), and ST(i), take a copy, a changed sign or the indefinite.
     wire fill_first = action == SIGN_CHANGE || (exchange_fault && !valid[src0]) || (indefinite_result && !to_i);
-    wire fill_second = action == STORE_REGISTER || (exchange_fault && !valid[srci]) || (indefinite_result && to_i);
+    wire fill_second = (action == STORE_REGISTER && !empty_quiet) || (exchange_fault && !valid[srci]) ||
+                       (indefinite_result && to_i);
+    // FXAM: C3, C2 and C0 name the class of ST(0), and C1 is its sign, empty or not.
+    wire [2:0] examined = !valid[src0] ? 3'b101 :
+                          arg0[78:64] == 0 ? {1'b1,arg0[63:0] != 0,1'b0} :
+                          !arg0[63] ? 3'b000 :
+                          arg0[78:64] != 15'h7fff ? 3'b010 : {1'b0,arg0[62:0] == 0,1'b1};
     wire dispatch_stack_fault = empty_arith || empty_copy || empty_extended_store || empty_integer ||
                                 load_fault || exchange_fault || sign_fault;
     wire [6:0] nonreal_dispatch_flags = dispatch_stack_fault ? 7'h41 :
@@ -896,7 +927,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire first_normal = valid[src0] && is_normal(arg0);
     wire first_zero = valid[src0] && is_zero(arg0);
     wire second_normal = memory ? memory_normal : valid[srci] && is_normal(argi);
-    wire second_zero = memory ? memory_zero : valid[srci] && is_zero(argi);
+    wire second_zero = memory ? memory_zero : test_zero || (valid[srci] && is_zero(argi));
     logic arithmetic_safe;
     always_comb case (operation)
         OP_ADD, OP_SUB, OP_MUL, OP_CMP, OP_UCMP:
@@ -914,7 +945,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire exchanging = exchange && !hold_issue;
     wire [2:0] left_top = action == LOAD ? top - 3'd1 : pop ? top + (compare_pop2 ? 3'd2 : 3'd1) : top;
     wire [2:0] exchanged = left_top + exchange_index;
-    wire nonwaiting = action inside {STORE_STATUS,STORE_CONTROL,STORE_ENV,INIT,CLEAR_FLAGS};
+    wire nonwaiting = action inside {STORE_STATUS,STORE_CONTROL,STORE_ENV,INIT,CLEAR_FLAGS,LEGACY};
     assign waits_for_error = pending_error && action != INVALID && !nonwaiting;
     // Segment bounds depend on the encoded operand. An unmasked store
     // exception suppresses its request but does not select a different span.
@@ -999,6 +1030,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 endcase
             end
             WAIT_FP, INIT, CLEAR_FLAGS: ready &= !busy;
+            STACK_CONTROL: ready &= available(src0) && available(srci);
+            EXAMINE: ready &= available(src0);
             default: ;
         endcase
         mem_be = operand_be;
@@ -1109,9 +1142,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             if (issue && memory && empty_arith) cc[tail] <= 3'b111;
             if (register_issue && action == TRIG)
                 cc[tail] <= {condition_codes[2],trig_range,condition_codes[0]};
+            if (register_issue && action == EXAMINE) cc[tail] <= examined;
             if (issue) begin
                 if (action inside {LOAD,EXCHANGE,ARITH,STORE_INT,SIGN_CHANGE,STORE_REAL,STORE_REGISTER,
-                                   ROUND_INTEGER,STORE_REAL80,TRIG}) begin
+                                   ROUND_INTEGER,STORE_REAL80,TRIG,STACK_CONTROL,EXAMINE}) begin
                     last_ip <= exchanging ? exchange_ip : instruction_offset;
                     last_cs <= code_selector;
                     last_opcode <= exchanging ? {8'h39,exchange_index} : {opcode[2:0],modrm};
@@ -1123,13 +1157,15 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 done[tail] <= (action != ARITH || empty_arith) && !trig_calculate;
                 incoming_flags[tail] <= memory && action == ARITH ? operand_flags : 6'b0;
                 flags[tail] <= dispatch_flags;
-                writes_cc[tail] <= (compare_op && !dispatch_unmasked) || action == TRIG;
+                writes_cc[tail] <= (compare_op && !dispatch_unmasked) || action == TRIG || action == EXAMINE;
                 clears_c1[tail] <= exchanging;
+                // FNOP alone of the stack controls leaves C1.
                 writes_c1[tail] <= exchanging || action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL,
-                                                 STORE_REGISTER,ROUND_INTEGER,STORE_REAL80,TRIG};
+                                                 STORE_REGISTER,ROUND_INTEGER,STORE_REAL80,TRIG,EXAMINE} ||
+                                   (action == STACK_CONTROL && (opcode[2] || modrm[5]));
                 // C1 tells a stack overflow from an underflow.
                 increments[tail] <= exchanging ? 1'b0 : action == STORE_REAL ? real_store_increment :
-                                    action == ROUND_INTEGER ? integral_up :
+                                    action == ROUND_INTEGER ? integral_up : action == EXAMINE ? arg0[79] :
                                     load_overflow || (action == STORE_INT && int_increment);
                 writes_value[tail] <= action == ARITH && !compare_op;
                 result_dest[tail] <= destination;
@@ -1185,6 +1221,11 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         last_ds <= env_read[207:192];
                     end
                     CLEAR_FLAGS: sticky <= 0;
+                    // FFREE empties ST(i), and FDECSTP and FINCSTP turn the stack.
+                    STACK_CONTROL: begin
+                        if (opcode[2]) valid[srci] <= 0;
+                        else if (modrm[5]) top <= modrm[0] ? top + 3'd1 : top - 3'd1;
+                    end
                     default: ;
                 endcase
                 if (!dispatch_unmasked) begin
