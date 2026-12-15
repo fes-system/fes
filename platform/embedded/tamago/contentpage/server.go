@@ -89,11 +89,12 @@ type Server struct {
 	tries     sync.Mutex
 	publishMu sync.Mutex
 
-	scanMu      sync.Mutex
-	scannedOnce bool
-	scanning    bool
-	scanPending bool
-	games       []nativefabric.FESData3UserGame
+	scanMu                sync.Mutex
+	scannedOnce           bool
+	scanning              bool
+	scanPending           bool
+	refreshBackendPending bool
+	games                 []nativefabric.FESData3UserGame
 	folders     map[string]string
 	scanCtx     context.Context
 	scanCancel  context.CancelFunc
@@ -202,7 +203,7 @@ func (s *Server) Start(ctx context.Context, ep Endpoint, port uint16) error {
 	s.httpSrv = srv
 	s.port = int(port)
 	s.mu.Unlock()
-	s.requestScan()
+	s.requestScan(false)
 	return nil
 }
 
@@ -418,12 +419,11 @@ type statePayload struct {
 	Scanning bool                      `json:"scanning"`
 }
 
-func (s *Server) refreshOnce(ctx context.Context) error {
+func (s *Server) refreshOnce(ctx context.Context, refreshBackend bool) error {
 	games, err := s.storage.ScanUserGames(ctx)
 	if err != nil {
 		return err
 	}
-	_ = s.storage.RefreshLibrary(ctx)
 
 	folders := make(map[string]string)
 	for _, sys := range nativefabric.FESData3Systems() {
@@ -439,6 +439,10 @@ func (s *Server) refreshOnce(ctx context.Context) error {
 	s.folders = folders
 	s.scannedOnce = true
 	s.scanMu.Unlock()
+
+	if refreshBackend {
+		_ = s.storage.RefreshLibrary(ctx)
+	}
 	return nil
 }
 
@@ -453,7 +457,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	needInitial := !s.scannedOnce && !s.scanning
 	s.scanMu.Unlock()
 	if needInitial {
-		if err := s.refreshOnce(r.Context()); err != nil {
+		if err := s.refreshOnce(r.Context(), false); err != nil {
 			writeError(w, http.StatusInternalServerError, "SCAN_ERROR", err.Error())
 			return
 		}
@@ -709,7 +713,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cleanPart = false
-	s.requestScan()
+	s.requestScan(true)
 	writeJSON(w, http.StatusOK, map[string]any{"name": targetName, "replaced": replace})
 }
 
@@ -766,7 +770,7 @@ func (s *Server) deleteGame(w http.ResponseWriter, r *http.Request) {
 	}
 	s.games = append([]nativefabric.FESData3UserGame(nil), filtered...)
 	s.scanMu.Unlock()
-	s.requestScan()
+	s.requestScan(true)
 	writeJSON(w, http.StatusOK, map[string]string{"game_id": id})
 }
 
@@ -788,11 +792,14 @@ func (s *Server) cleanup(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) requestScan() {
+func (s *Server) requestScan(refreshBackend bool) {
 	s.scanMu.Lock()
 	if s.scanCtx.Err() != nil {
 		s.scanMu.Unlock()
 		return
+	}
+	if refreshBackend {
+		s.refreshBackendPending = true
 	}
 	if s.scanning {
 		s.scanPending = true
@@ -800,24 +807,28 @@ func (s *Server) requestScan() {
 		return
 	}
 	s.scanning = true
+	doRefresh := s.refreshBackendPending
+	s.refreshBackendPending = false
 	s.scanWG.Add(1)
 	s.scanMu.Unlock()
-	go s.runScans()
+	go s.runScans(doRefresh)
 }
 
-func (s *Server) runScans() {
+func (s *Server) runScans(refreshBackend bool) {
 	defer s.scanWG.Done()
 	for {
 		if s.scanCtx.Err() == nil {
-			_ = s.refreshOnce(s.scanCtx)
+			_ = s.refreshOnce(s.scanCtx, refreshBackend)
 		}
 		s.scanMu.Lock()
 		if !s.scanPending || s.scanCtx.Err() != nil {
-			s.scanning, s.scanPending = false, false
+			s.scanning, s.scanPending, s.refreshBackendPending = false, false, false
 			s.scanMu.Unlock()
 			return
 		}
 		s.scanPending = false
+		refreshBackend = s.refreshBackendPending
+		s.refreshBackendPending = false
 		s.scanMu.Unlock()
 	}
 }

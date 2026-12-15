@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync/atomic"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/contentpage"
 	"github.com/fes-system/fes/platform/embedded/tamago/ext4"
@@ -19,9 +20,12 @@ import (
 )
 
 type contentPageStorage struct {
-	ctrl    *programStorageController
-	store   *packagestore.Store
-	backend *nativefabric.ProgramBackend
+	ctrl          *programStorageController
+	store         *packagestore.Store
+	backend       *nativefabric.ProgramBackend
+	partsScanned  atomic.Bool
+	unusedObjects atomic.Int64
+	unusedBytes   atomic.Int64
 }
 
 func newContentPageStorage(ctrl *programStorageController, store *packagestore.Store, backend *nativefabric.ProgramBackend) *contentPageStorage {
@@ -66,30 +70,43 @@ func walkStagedParts(vol *ext4.Volume, visit func(rel string, size int64) error)
 	return nil
 }
 
+func (s *contentPageStorage) updateStagedPartCounts(vol *ext4.Volume) {
+	var count, size int64
+	if walkStagedParts(vol, func(_ string, sz int64) error {
+		count++
+		size += sz
+		return nil
+	}) == nil {
+		s.unusedObjects.Store(count)
+		s.unusedBytes.Store(size)
+		s.partsScanned.Store(true)
+	}
+}
+
 func (s *contentPageStorage) StorageStatus(ctx context.Context) (hostclient.LibraryStorage, error) {
 	st, err := s.ctrl.StorageStatus(ctx)
 	if err != nil {
 		return st, err
 	}
-	var unusedObj, unusedBytes int64
-	if scanErr := s.ctrl.runExt4(ctx, func(_ context.Context, vol *ext4.Volume) error {
-		return walkStagedParts(vol, func(_ string, size int64) error {
-			unusedObj++
-			unusedBytes += size
+	if !s.partsScanned.Load() {
+		_ = s.ctrl.runExt4(ctx, func(_ context.Context, vol *ext4.Volume) error {
+			s.updateStagedPartCounts(vol)
 			return nil
 		})
-	}); scanErr == nil {
-		st.UnusedObjects = unusedObj
-		st.UnusedBytes = unusedBytes
 	}
+	st.UnusedObjects = s.unusedObjects.Load()
+	st.UnusedBytes = s.unusedBytes.Load()
 	return st, nil
 }
 
 func (s *contentPageStorage) ScanUserGames(ctx context.Context) ([]nativefabric.FESData3UserGame, error) {
 	var games []nativefabric.FESData3UserGame
-	err := s.ctrl.runExt4(ctx, func(runCtx context.Context, _ *ext4.Volume) error {
+	err := s.ctrl.runExt4(ctx, func(runCtx context.Context, vol *ext4.Volume) error {
 		var scanErr error
 		games, scanErr = nativefabric.ScanFESData3UserGames(runCtx, s.store)
+		if scanErr == nil {
+			s.updateStagedPartCounts(vol)
+		}
 		return scanErr
 	})
 	return games, err
@@ -154,6 +171,9 @@ func (s *contentPageStorage) AppendPart(ctx context.Context, partRel string, off
 		if writeErr != nil {
 			return writeErr
 		}
+		if closeErr == nil && offset == 0 {
+			s.updateStagedPartCounts(vol)
+		}
 		return closeErr
 	})
 }
@@ -171,7 +191,11 @@ func (s *contentPageStorage) PublishPart(ctx context.Context, partRel, targetRel
 		if err := vol.Rename(runCtx, partRel, targetRel); err != nil {
 			return err
 		}
-		return vol.Flush()
+		if err := vol.Flush(); err != nil {
+			return err
+		}
+		s.updateStagedPartCounts(vol)
+		return nil
 	})
 }
 
@@ -184,7 +208,11 @@ func (s *contentPageStorage) RemoveFile(ctx context.Context, relPath string) err
 		if err := vol.RemoveFile(runCtx, relPath); err != nil {
 			return err
 		}
-		return vol.Flush()
+		if err := vol.Flush(); err != nil {
+			return err
+		}
+		s.updateStagedPartCounts(vol)
+		return nil
 	})
 }
 
@@ -202,8 +230,13 @@ func (s *contentPageStorage) CleanupParts(ctx context.Context) (int64, int64, er
 			return walkErr
 		}
 		if deletedCount > 0 {
-			return vol.Flush()
+			if err := vol.Flush(); err != nil {
+				return err
+			}
 		}
+		s.unusedObjects.Store(0)
+		s.unusedBytes.Store(0)
+		s.partsScanned.Store(true)
 		return nil
 	})
 	return deletedCount, deletedBytes, err

@@ -533,10 +533,28 @@ func (j *simpleCookieJar) Cookies(_ *url.URL) []*http.Cookie {
 	return append([]*http.Cookie(nil), j.cookies...)
 }
 
-type noopLinkDev struct{}
+type wireLinkDev struct {
+	in  <-chan []byte
+	out chan<- []byte
+}
 
-func (noopLinkDev) Receive([]byte) (int, error) { return 0, nil }
-func (noopLinkDev) Transmit([]byte) error       { return nil }
+func (d wireLinkDev) Receive(buf []byte) (int, error) {
+	select {
+	case f := <-d.in:
+		return copy(buf, f), nil
+	default:
+		return 0, nil
+	}
+}
+
+func (d wireLinkDev) Transmit(frame []byte) error {
+	select {
+	case d.out <- append([]byte(nil), frame...):
+		return nil
+	default:
+		return errors.New("tx ring full")
+	}
+}
 
 type linkEndpoint struct {
 	link *network.Link
@@ -548,26 +566,80 @@ func (e linkEndpoint) NewHTTPServer(cfg network.ServerConfig) (*network.HTTPServ
 
 func TestContentPageStartAndStopLifecycle(t *testing.T) {
 	t.Parallel()
-	link, err := network.NewLink(nil, noopLinkDev{}, "192.0.2.10/24", "02:aa:00:00:01:01", "")
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	sToC := make(chan []byte, 256)
+	cToS := make(chan []byte, 256)
+	linkSrv, err := network.NewLink(nil, wireLinkDev{in: cToS, out: sToC}, "192.0.2.10/24", "02:aa:00:00:01:01", "")
 	if err != nil {
-		t.Fatalf("NewLink: %v", err)
+		t.Fatalf("NewLink srv: %v", err)
 	}
-	srv, err := NewServer(t.Context(), Config{Storage: newFakeStorage()})
+	linkCli, err := network.NewLink(nil, wireLinkDev{in: sToC, out: cToS}, "192.0.2.20/24", "02:aa:00:00:01:02", "")
+	if err != nil {
+		t.Fatalf("NewLink cli: %v", err)
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); _ = linkSrv.Start(ctx) }()
+	go func() { defer wg.Done(); _ = linkCli.Start(ctx) }()
+	defer func() { cancel(); wg.Wait() }()
+
+	// Start content page on :8080 first and a second HTTPServer on :8182 second, matching cmd/fpgaload order.
+	srv, err := NewServer(ctx, Config{Storage: newFakeStorage()})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
-	if err := srv.Start(t.Context(), linkEndpoint{link: link}, uint16(contentpage.DefaultPort)); err != nil {
+	if err := srv.Start(ctx, linkEndpoint{link: linkSrv}, uint16(contentpage.DefaultPort)); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
+	defer func() {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer stopCancel()
+		_ = srv.Stop(stopCtx)
+	}()
 	if got := srv.Addr(); got != "192.0.2.10:8080" {
 		t.Fatalf("Addr() = %q, want 192.0.2.10:8080", got)
 	}
 	if info := srv.ContentPageInfo(); info.Port != contentpage.DefaultPort || len(info.PIN) != 6 {
 		t.Fatalf("ContentPageInfo() = %+v, want port %d and 6-digit PIN", info, contentpage.DefaultPort)
 	}
-	stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if err := srv.Stop(stopCtx); err != nil {
-		t.Fatalf("Stop: %v", err)
+
+	otherSrv, err := network.NewHTTPServer(linkSrv, network.ServerConfig{
+		Port:    8182,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) }),
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPServer 8182: %v", err)
+	}
+	if err := otherSrv.Start(ctx); err != nil {
+		t.Fatalf("otherSrv.Start: %v", err)
+	}
+	defer func() {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer stopCancel()
+		_ = otherSrv.Shutdown(stopCtx)
+	}()
+
+	cli, err := network.NewHTTPClient(linkCli, network.TransportConfig{})
+	if err != nil {
+		t.Fatalf("NewHTTPClient: %v", err)
+	}
+	r1, err := cli.Get("http://192.0.2.10:8182/health")
+	if err != nil {
+		t.Fatalf("GET :8182: %v", err)
+	}
+	r1.Body.Close()
+	if r1.StatusCode != http.StatusOK {
+		t.Fatalf(":8182 status = %d", r1.StatusCode)
+	}
+
+	r2, err := cli.Get("http://192.0.2.10:8080/")
+	if err != nil {
+		t.Fatalf("GET :8080: %v", err)
+	}
+	body2, _ := io.ReadAll(r2.Body)
+	r2.Body.Close()
+	if r2.StatusCode != http.StatusOK || !bytes.Equal(body2, contentpage.HTML) {
+		t.Fatalf(":8080 status=%d bodyLen=%d", r2.StatusCode, len(body2))
 	}
 }

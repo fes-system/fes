@@ -470,6 +470,7 @@ func scanFESData3UserGamesInternal(
 	store *packagestore.Store,
 	seenID map[string]bool,
 	includeSystem func(system string) bool,
+	needDigest bool,
 ) ([]scannedFESData3Entry, error) {
 	seenMedia := map[string]bool{}
 	var out []scannedFESData3Entry
@@ -535,20 +536,28 @@ func scanFESData3UserGamesInternal(
 				if hashLimit <= 0 {
 					hashLimit = rule.exact
 				}
-				digestHex, hashedSize, hashErr := store.HashDataFile(ctx, fullPath, hashLimit)
-				if hashErr != nil {
-					if _, activeErr := store.ActiveReceipt(); activeErr != nil {
-						return nil, errors.Join(hashErr, activeErr)
+				var digestHex string
+				id, ok := "", false
+				if !needDigest {
+					id, ok = sanitizeMediaSlug(scan.system, stem, "", seenID)
+				}
+				if needDigest || !ok {
+					var hashedSize int64
+					var hashErr error
+					digestHex, hashedSize, hashErr = store.HashDataFile(ctx, fullPath, hashLimit)
+					if hashErr != nil {
+						if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+							return nil, errors.Join(hashErr, activeErr)
+						}
+						continue
 					}
-					continue
-				}
-				if hashedSize != sz {
-					continue
-				}
-
-				id, ok := sanitizeMediaSlug(scan.system, stem, digestHex, seenID)
-				if !ok {
-					continue
+					if hashedSize != sz {
+						continue
+					}
+					id, ok = sanitizeMediaSlug(scan.system, stem, digestHex, seenID)
+					if !ok {
+						continue
+					}
 				}
 				title := formatMediaTitle(stem)
 				seenMedia[fullPath] = true
@@ -578,7 +587,7 @@ func ScanFESData3UserGames(ctx context.Context, store *packagestore.Store) ([]FE
 	if ctx == nil || store == nil {
 		return nil, ErrProgramSession
 	}
-	scanned, err := scanFESData3UserGamesInternal(ctx, store, map[string]bool{}, nil)
+	scanned, err := scanFESData3UserGamesInternal(ctx, store, map[string]bool{}, nil, false)
 	if err != nil {
 		return nil, err
 	}
@@ -616,7 +625,7 @@ func ReadFESData3GamesLibrary(ctx context.Context, store *packagestore.Store, in
 	scanned, err := scanFESData3UserGamesInternal(ctx, store, seenID, func(system string) bool {
 		_, ok := baseBySystem[system]
 		return ok
-	})
+	}, true)
 	if err != nil {
 		return nil, err
 	}

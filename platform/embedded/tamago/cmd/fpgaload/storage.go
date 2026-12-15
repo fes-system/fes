@@ -62,14 +62,14 @@ func (s *programStorageController) WritableExt4() bool {
 	return s.writableVol != nil && s.ext4Vol != nil && s.ext4Vol.Writable()
 }
 
-func (s *programStorageController) runWithLease(ctx context.Context, action func(context.Context) error) error {
-	if s.service != nil {
-		return s.service.RunWithStorage(ctx, action)
+func runWithServiceOrLease(ctx context.Context, service *nativefabric.ProgramService, lease *sdcontrol.Session, action func(context.Context) error) error {
+	if service != nil {
+		return service.RunWithStorage(ctx, action)
 	}
 	err := action(ctx)
-	if errors.Is(err, sdhci.ErrQuiesced) && s.lease != nil {
-		if rErr := s.lease.Resume(); rErr == nil {
-			defer func() { _ = s.lease.Quiesce() }()
+	if errors.Is(err, sdhci.ErrQuiesced) && lease != nil {
+		if rErr := lease.Resume(); rErr == nil {
+			defer func() { _ = lease.Quiesce() }()
 			err = action(ctx)
 		}
 	}
@@ -85,17 +85,21 @@ func (s *programStorageController) runExt4IfMediaIdle(ctx context.Context, fesPa
 		return errors.New("storage controller unavailable")
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.writableVol == nil || s.ext4Vol == nil || !s.ext4Vol.Writable() {
+	writableVol := s.writableVol
+	vol := s.ext4Vol
+	service := s.service
+	lease := s.lease
+	s.mu.Unlock()
+	if writableVol == nil || vol == nil || !vol.Writable() {
 		return errors.New("writable ext4 volume unavailable")
 	}
 	run := func(runCtx context.Context) error {
-		return action(runCtx, s.ext4Vol)
+		return action(runCtx, vol)
 	}
-	if s.service != nil && fesPath != "" {
-		return s.service.RunWithStorageIfMediaIdle(ctx, fesPath, run)
+	if service != nil && fesPath != "" {
+		return service.RunWithStorageIfMediaIdle(ctx, fesPath, run)
 	}
-	return s.runWithLease(ctx, run)
+	return runWithServiceOrLease(ctx, service, lease, run)
 }
 
 func (s *programStorageController) setRuntime(service *nativefabric.ProgramService, lease *sdcontrol.Session) {
@@ -204,7 +208,7 @@ func (s *programStorageController) ExpandDataPartition(ctx context.Context) (hos
 		return nil
 	}
 
-	err := s.runWithLease(expandCtx, action)
+	err := runWithServiceOrLease(expandCtx, s.service, s.lease, action)
 	if err != nil {
 		return hostclient.DataPartitionExpandResult{}, err
 	}
