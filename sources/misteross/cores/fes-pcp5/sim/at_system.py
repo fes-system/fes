@@ -74,8 +74,10 @@ def main():
     name = 'quake-machine' if args.quake_bench else 'machine'
     selected = sources(sim.OUTPUT/(name+'-src')/'rtl')
     with clocks.select(build, args.clock) as selected_clock:
+        # The status ring is on, whatever the producer's STATUS_RING:
+        # system_tb checks its records.
         parameters = {**build.machine_parameters('486dx'), 'ROM_HEX': f'"{rom}"', 'I486': "1'b1",
-                      'VBE': f"1'b{build.VBE}"}
+                      'VBE': f"1'b{build.VBE}", 'STATUS_RING': "1'b1"}
     # Empty optional debug outputs are intentional on this simulation top.
     verilator = os.environ.get('VERILATOR', 'verilator')
     board_lint = [CORE/'sim/at_board.vlt']
@@ -126,9 +128,11 @@ def main():
     if args.fes_bios == 'probe':
         return board.at_bios().run_probe(sim.OUTPUT/'machine/obj/Vpc386_system', sim.OUTPUT, 'Pentium',
                                          selected_clock['hz'], args)
-    disk = args.disk.resolve() if args.disk else sim.freedos.image(args.download, args.jobs)
-    if args.fes_bios and not args.disk:
-        disk = sim.fixture_with(args, 'machine', 'input_test.asm', 'INPUT.COM', disk)
+    if args.disk:
+        disk = args.disk.resolve()
+    else:
+        base = sim.freedos.image(args.download, args.jobs)
+        disk = sim.fixture_with(args, 'machine', 'input_test.asm', 'INPUT.COM', base)
     command = [sim.OUTPUT/'machine/obj/Vpc386_system','--disk',disk,'--clock-hz',str(selected_clock['hz'])]
     return subprocess.call(command, cwd=ROOT)
 
