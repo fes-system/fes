@@ -1110,6 +1110,37 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     end
 `endif
 
+    // The register file. A clock brings at most one value for each of four
+    // places: a returned result, a value pushed below the top, a value for
+    // ST(0), and a value for ST(i). Where two name one register the later of
+    // the instruction's own writes stands, in this order.
+    wire registers_live = !(reset || (register_issue && action == INIT));
+    wire issue_write = registers_live && issue && !dispatch_unmasked;
+    wire trig_result = registers_live && result_valid && trig_active;
+    wire trig_constant = issue_write && action == TRIG && !trig_calculate && !trig_range;
+    wire write_result = trig_result || (registers_live && result_valid && commit_forward);
+    wire [2:0] result_reg = trig_active ? src0 : returned;
+    wire load_write = issue_write && action == LOAD;
+    wire write_pushed = (trig_result && trig_push) || load_write || (trig_constant && trig_wants_push);
+    wire [79:0] pushed_value = load_write ? (load_fault ? INDEFINITE : load_one ? ONE : load_zero ? 80'd0 :
+                                             load_copy ? argi : memory_value) :
+                               trig_constant || !trig_cosine ? ONE : trig_second;
+    wire write_first = issue_write && (fill_first || action == ROUND_INTEGER ||
+                                       (trig_constant && modrm == 8'hff));
+    wire [79:0] first_value = fill_first ? (action == SIGN_CHANGE && valid[src0] ?
+                                            {modrm[0] ? 1'b0 : !arg0[79],arg0[78:0]} : INDEFINITE) :
+                              action == ROUND_INTEGER ? integral_value : ONE;
+    wire write_second = issue_write && fill_second;
+    wire [79:0] second_value = action == STORE_REGISTER && valid[src0] ? arg0 : INDEFINITE;
+    for (genvar r=0; r<8; r++) begin : register_file
+        always_ff @(posedge clk) begin
+            if (write_second && srci == 3'(r)) regs[r] <= second_value;
+            else if (write_first && src0 == 3'(r)) regs[r] <= first_value;
+            else if (write_pushed && push_reg == 3'(r)) regs[r] <= pushed_value;
+            else if (write_result && result_reg == 3'(r)) regs[r] <= result.value;
+        end
+    end
+
     always_ff @(posedge clk) begin
         if (reset || (register_issue && action == INIT)) begin
             control_word <= 16'h037f;
@@ -1145,10 +1176,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             endcase
             if (result_valid && trig_active) begin
                 trig_active <= 0;
-                regs[src0] <= result.value;
                 if (trig_push) begin
                     valid[push_reg] <= 1;
-                    regs[push_reg] <= trig_cosine ? trig_second : ONE;
                     top <= top-1'b1;
                 end
                 done[trig_slot] <= 1;
@@ -1156,7 +1185,6 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 increments[trig_slot] <= result.incremented;
             end else if (result_valid) begin
                 if (writes_value[result_slot]) pending[returned] <= 0;
-                if (commit_forward) regs[returned] <= result.value;
                 done[result_slot] <= 1;
                 flags[result_slot] <= {1'b0,result_flags};
                 cc[result_slot] <= result.cc;
@@ -1218,15 +1246,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 if (!dispatch_unmasked) case (action)
                     LOAD: begin
                         valid[push_reg] <= 1;
-                        regs[push_reg] <= load_fault ? INDEFINITE : load_one ? 80'h3fff8000000000000000 :
-                                          load_zero ? 80'd0 : load_copy ? argi : memory_value;
                         top <= top - 1'b1;
                     end
                     EXCHANGE: begin names[top] <= srci; names[index] <= src0; end
-                    ROUND_INTEGER: begin
-                        valid[src0] <= 1;
-                        regs[src0] <= integral_value;
-                    end
+                    ROUND_INTEGER: valid[src0] <= 1;
                     ARITH: if (!compare_op && !empty_arith) pending[destination] <= 1;
                     TRIG: if (trig_calculate) begin
                         trig_active <= 1;
@@ -1234,13 +1257,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         trig_push <= trig_wants_push;
                         trig_cosine <= modrm == 8'hfb;
                         trig_denormal <= is_denormal(arg0);
-                    end else if (!trig_range) begin
-                        if (modrm == 8'hff) regs[src0] <= ONE;
-                        if (trig_wants_push) begin
-                            valid[push_reg] <= 1;
-                            regs[push_reg] <= ONE;
-                            top <= top-1'b1;
-                        end
+                    end else if (!trig_range && trig_wants_push) begin
+                        valid[push_reg] <= 1;
+                        top <= top-1'b1;
                     end
                     LOAD_CONTROL: control_word <= (mem_rdata[15:0] & 16'h1f3f) | 16'h0040;
                     STORE_ENV: control_word[5:0] <= 6'h3f;
@@ -1266,15 +1285,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                     default: ;
                 endcase
                 if (!dispatch_unmasked) begin
-                    if (fill_first) begin
-                        valid[src0] <= 1;
-                        regs[src0] <= action == SIGN_CHANGE && valid[src0] ?
-                                      {modrm[0] ? 1'b0 : !arg0[79],arg0[78:0]} : INDEFINITE;
-                    end
-                    if (fill_second) begin
-                        valid[srci] <= 1;
-                        regs[srci] <= action == STORE_REGISTER && valid[src0] ? arg0 : INDEFINITE;
-                    end
+                    if (fill_first) valid[src0] <= 1;
+                    if (fill_second) valid[srci] <= 1;
                 end
                 if (pop && !await_arithmetic && !dispatch_unmasked) begin
                     valid[src0] <= 0;
