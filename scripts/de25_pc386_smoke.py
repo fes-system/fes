@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import tomllib
 
@@ -111,7 +112,7 @@ def preflight(drives, model, pair=False):
     for tool in ("ffmpeg", "tesseract"):
         require(shutil.which(tool), f"required capture tool missing: {tool}")
     if not pair:
-        for tool in ("mformat", "mcopy"):
+        for tool in ("mformat", "mcopy", "mtype"):
             require(shutil.which(tool), f"required floppy tool missing: {tool}")
 
 
@@ -501,6 +502,28 @@ class Smoke:
                     raise
                 time.sleep(QUAKE_RECORD_RETRY_SECONDS)
 
+    def read_saved_quake_qconsole(self, game):
+        core = "fes.pcp5" if self.receipt["model"] == "pcp5" else "fes.pc386"
+        image = self.args.drives / "bench.img"
+        deadline = time.monotonic() + QUAKE_RECORD_TIMEOUT_SECONDS
+        while True:
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    saved = Path(tmp) / "saved.img"
+                    delta = benchmark.saved_disk(image, DISKS["bench"][0], core, game, saved, kit=self.args.kit)
+                    raw = benchmark.file_from_disk(saved, "ID1/QCONSOLE.LOG")
+                break
+            except (subprocess.CalledProcessError, ValueError):
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(QUAKE_RECORD_RETRY_SECONDS)
+        (self.args.out / "quake-qconsole.log").write_bytes(raw)
+        log = raw.decode("latin-1").replace("\r", "")
+        score = timedemo_result(log)
+        require(score and len(SCORE.findall(log)) == 1 and "Playing demo from demo1.dem." in log,
+                "saved Quake log lacks a unique completed demo1 and its queried video mode")
+        return {**score, "log_sha256": benchmark.digest(raw), "delta_sha256": delta}
+
     def record_quake_arm(self, prefix, game, command, wall_upper, loud, sound_on, clock_start, clock_end,
                          console_timing):
         core = "fes.pcp5" if self.receipt["model"] == "pcp5" else "fes.pc386"
@@ -589,7 +612,7 @@ class Smoke:
                 "scale=900:-1:flags=neighbor,pad=iw+80:ih+80:40:40:white",
             ):
                 text = read_region(frame, video_filter, 7)
-                if r"c:\marks\quakes>" in "".join(text.lower().split()):
+                if re.search(r"c[:!i1]\\marks\\quakes[>)}\]_»]", "".join(text.lower().split())):
                     return {"prompt": "C:\\MARKS\\QUAKES>"}
             return None
 
@@ -608,9 +631,16 @@ class Smoke:
             (self.args.out / "quake-qconsole-ocr.txt").write_text(text)
             return timedemo_result(text)
 
-        score = self.wait_for("quake-demo1", read, 35)
+        try:
+            score = self.wait_for("quake-demo1", read, 15)
+            self.stop("quake_stop")
+        except RuntimeError:
+            # Slashed-0 glyphs in FES Super VGA BIOS can confuse HDMI OCR on
+            # "320 x 200" or fractional seconds; fall back to the exact guest
+            # ID1/QCONSOLE.LOG from the stopped ATA delta with the same strict check.
+            self.stop("quake_stop")
+            score = self.read_saved_quake_qconsole(game)
         self.record("quake_demo1", {**score, "command": QUAKE_COMMAND})
-        self.stop("quake_stop")
 
     def wait_ocr(self, name, pattern, timeout=20):
         regex = re.compile(pattern, re.I | re.M)

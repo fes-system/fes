@@ -647,3 +647,63 @@ class QuakeBenchmarkTests(unittest.TestCase):
 
         self.assertEqual(run.keys.call_args_list, [call("f"), call("f"), call("f")])
         self.assertEqual(run.dos_command.call_args_list, [call("cls"), call("cls"), call("cls")])
+
+    def test_quake_return_to_dos_accepts_vga_8x16_ocr_punctuation(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.args = SimpleNamespace(console_timing=False, out=Path(tempfile.gettempdir()))
+        run.receipt = {"model": "486dx"}
+        run.entry = Mock(return_value="bench")
+        run.boot = Mock()
+        run.dos_command = Mock()
+        run.command = Mock()
+        run.keys = Mock()
+        run.record = Mock()
+        run.stop = Mock()
+        observed = {}
+
+        def fake_wait_for(name, predicate, timeout, *, timestamp=False):
+            if name.endswith("-return-to-dos"):
+                frame = Path("return.png")
+                with patch.object(smoke, "read_region", side_effect=[
+                    "aC: \\MARKS‘\\ QUAKES > pee",
+                    "C!\\MARKS\\ QUAKES)»",
+                ]):
+                    observed["rejected_first"] = predicate(frame)
+                with patch.object(smoke, "read_region", side_effect=[
+                    "C:\\MARKS\\QUAKES>",
+                ]):
+                    observed["accepted_clean"] = predicate(frame)
+                return observed["rejected_first"]
+            return {}
+
+        run.wait_for = Mock(side_effect=fake_wait_for)
+        with patch.object(smoke.time, "sleep"):
+            run.quake()
+        self.assertEqual(observed["rejected_first"], {"prompt": "C:\\MARKS\\QUAKES>"})
+        self.assertEqual(observed["accepted_clean"], {"prompt": "C:\\MARKS\\QUAKES>"})
+
+    def test_quake_demo1_falls_back_to_saved_qconsole_on_ocr_timeout(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.args = SimpleNamespace(console_timing=False, out=Path(tempfile.gettempdir()))
+        run.receipt = {"model": "486dx"}
+        run.entry = Mock(return_value="bench")
+        run.boot = Mock()
+        run.dos_command = Mock()
+        run.command = Mock()
+        run.keys = Mock()
+        run.record = Mock()
+        run.stop = Mock()
+        fallback = {"frames": 969, "seconds": 73.0, "fps": 13.3, "mode": "320x200", "log_sha256": "abc"}
+        run.read_saved_quake_qconsole = Mock(return_value=fallback)
+
+        def fake_wait_for(name, predicate, timeout, *, timestamp=False):
+            if name == "quake-demo1":
+                raise RuntimeError("HDMI evidence timed out: quake-demo1")
+            return {}
+
+        run.wait_for = Mock(side_effect=fake_wait_for)
+        with patch.object(smoke.time, "sleep"):
+            run.quake()
+        run.stop.assert_called_once_with("quake_stop")
+        run.read_saved_quake_qconsole.assert_called_once_with("bench")
+        run.record.assert_any_call("quake_demo1", {**fallback, "command": smoke.QUAKE_COMMAND})
