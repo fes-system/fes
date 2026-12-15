@@ -241,6 +241,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     input logic [31:0] instruction_offset, data_offset,
     input logic [15:0] code_selector, data_selector,
     input logic issue, register_issue,
+    // The scalar sequencer issues this instruction, behind an empty queue.
+    input logic sequenced,
     // An FXCH paired behind this issue: it exchanges ST(0) with
     // ST(exchange_index) of the stack this instruction leaves, unless this
     // instruction holds younger issue, when it is left to run on its own.
@@ -839,12 +841,30 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire [6:0] real_store_flags = wide_real_store ? real64_flags : real32_flags;
     wire real_store_increment = wide_real_store ? real64_increment : real32_increment;
 
+    localparam logic [79:0] INDEFINITE = 80'hffffc000000000000000;
     wire empty_copy = action == STORE_REGISTER && !valid[src0];
     wire empty_compare = compare_op && !memory && (!valid[src0] || !valid[srci]);
-    wire [79:0] raw_store = valid[src0] ? arg0 : 80'hffffc000000000000000;
+    wire [79:0] raw_store = valid[src0] ? arg0 : INDEFINITE;
     wire empty_extended_store = action == STORE_REAL80 && !valid[src0];
-    wire dispatch_stack_fault = empty_compare || empty_copy || empty_extended_store ||
-                                (qword_integer_store && !valid[src0]);
+    // A stack fault with the invalid operation masked. A source that is
+    // empty reads as the indefinite, and so the result is the indefinite; a
+    // load onto an occupied register pushes it. The pipes predict the stack
+    // their queue leaves from instructions that do not fault, so they refuse
+    // these and the sequencer issues them.
+    wire answer_fault = sequenced && !unmasked[0];
+    wire one_operand = operation == OP_SQRT;
+    wire empty_arith = action == ARITH && (!valid[src0] || (!memory && !one_operand && !valid[srci]));
+    wire load_overflow = action == LOAD && valid[push_reg];
+    wire load_fault = load_overflow || (action == LOAD && load_copy && !valid[srci]);
+    wire exchange_fault = action == EXCHANGE && !(valid[src0] && valid[srci]);
+    wire sign_fault = action == SIGN_CHANGE && !valid[src0];
+    wire empty_integer = action == STORE_INT && !valid[src0];
+    wire indefinite_result = empty_arith && !compare_op;
+    // ST(0), and ST(i), take a copy, a changed sign or the indefinite.
+    wire fill_first = action == SIGN_CHANGE || (exchange_fault && !valid[src0]) || (indefinite_result && !to_i);
+    wire fill_second = action == STORE_REGISTER || (exchange_fault && !valid[srci]) || (indefinite_result && to_i);
+    wire dispatch_stack_fault = empty_arith || empty_copy || empty_extended_store || empty_integer ||
+                                load_fault || exchange_fault || sign_fault;
     wire [6:0] nonreal_dispatch_flags = dispatch_stack_fault ? 7'h41 :
                                        action == ROUND_INTEGER ? integral_flags :
                                        {1'b0,action == STORE_INT ? int_flags :
@@ -884,10 +904,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         OP_DIV: arithmetic_safe = first_normal && second_normal;
         default: arithmetic_safe = 0;
     endcase
-    wire risky_arithmetic = action == ARITH && !empty_compare && !(masks_supported && arithmetic_safe);
+    wire risky_arithmetic = action == ARITH && !empty_arith && !(masks_supported && arithmetic_safe);
     wire clean_move = (action inside {LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL,STORE_REGISTER}) &&
                       masks_supported && !(|(dispatch_flags[5:0] & unmasked & 6'b000101));
-    wire hold_issue = serial && (action == ARITH ? empty_compare || risky_arithmetic : !clean_move);
+    wire hold_issue = serial && (action == ARITH ? empty_arith || risky_arithmetic : !clean_move);
     wire await_arithmetic = serial && risky_arithmetic;
     assign issue_holds = hold_issue;
     // The stack the issuing instruction leaves, and the paired FXCH on it.
@@ -913,20 +933,21 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         mem_upper_wdata = 0;
         case (action)
             LOAD: begin
-                supported = !valid[push_reg] && (!load_copy || valid[srci]) && masks_supported;
+                supported = masks_supported && (!load_fault || answer_fault);
                 ready &= available(push_reg) && (!load_copy || available(srci));
                 if (memory) operand_be = format == INT16 ? 4'h3 : 4'hf;
             end
-            EXCHANGE: supported = valid[src0] && valid[srci];
+            EXCHANGE: supported = !exchange_fault || answer_fault;
             ARITH: begin
-                supported = masks_supported && (empty_compare ||
-                            (valid[src0] && (memory || operation == OP_SQRT || valid[srci])));
-                ready &= empty_compare || (arith_ready && available(src0) &&
-                         (memory || operation == OP_SQRT || available(srci)));
+                supported = masks_supported && (!empty_arith || empty_compare || answer_fault);
+                // An indefinite result is written at issue, behind everything older.
+                ready &= empty_arith ? compare_op || !busy :
+                         arith_ready && available(src0) && (memory || one_operand || available(srci));
                 if (memory) operand_be = format == INT16 ? 4'h3 : 4'hf;
             end
             STORE_INT, STORE_REAL: begin
-                supported = qword_integer_store || ((action == STORE_REAL || valid[src0]) && masks_supported);
+                supported = qword_integer_store ||
+                            ((action == STORE_REAL || valid[src0] || answer_fault) && masks_supported);
                 ready &= !valid[src0] || available(src0);
                 operand_be = 4'hf;
                 mem_store = 1;
@@ -952,7 +973,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                             (!trig_wants_push || !valid[push_reg] || trig_range);
                 ready &= !busy && available(src0) && (!trig_wants_push || available(push_reg));
             end
-            SIGN_CHANGE: begin supported = valid[src0]; ready &= available(src0); end
+            SIGN_CHANGE: begin supported = valid[src0] || answer_fault; ready &= available(src0); end
             LOAD_CONTROL, STORE_CONTROL, STORE_STATUS: begin
                 ready &= action == STORE_STATUS ? status_settled : !busy;
                 operand_be = memory ? 4'b0011 : 4'b0000;
@@ -992,7 +1013,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
 
     fes_x87_core #(.PIPELINED(0), .SHORT_NORMALIZE(1), .NORMAL_BYPASS(1)) arithmetic (
         .clk, .reset, .flush(1'b0),
-        .req_valid(trig_active ? trig_req : issue && action == ARITH && !empty_compare),
+        .req_valid(trig_active ? trig_req : issue && action == ARITH && !empty_arith),
         .ext_ready(count < 8), .req_ready(arith_ready),
         .req_op(trig_active ? op_t'(trig_backend_op) : operation),
         .req_a(trig_active ? trig_left : reverse_args ? rhs : lhs),
@@ -1085,6 +1106,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             // These two dispatch results belong to register instructions.
             // They can share the result port without waiting for operand memory.
             if (register_issue && empty_compare) cc[tail] <= 3'b111;
+            if (issue && memory && empty_arith) cc[tail] <= 3'b111;
             if (register_issue && action == TRIG)
                 cc[tail] <= {condition_codes[2],trig_range,condition_codes[0]};
             if (issue) begin
@@ -1098,15 +1120,17 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         last_ds <= data_selector;
                     end
                 end
-                done[tail] <= (action != ARITH || empty_compare) && !trig_calculate;
+                done[tail] <= (action != ARITH || empty_arith) && !trig_calculate;
                 incoming_flags[tail] <= memory && action == ARITH ? operand_flags : 6'b0;
                 flags[tail] <= dispatch_flags;
                 writes_cc[tail] <= (compare_op && !dispatch_unmasked) || action == TRIG;
                 clears_c1[tail] <= exchanging;
                 writes_c1[tail] <= exchanging || action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL,
                                                  STORE_REGISTER,ROUND_INTEGER,STORE_REAL80,TRIG};
+                // C1 tells a stack overflow from an underflow.
                 increments[tail] <= exchanging ? 1'b0 : action == STORE_REAL ? real_store_increment :
-                                    action == ROUND_INTEGER ? integral_up : action == STORE_INT && int_increment;
+                                    action == ROUND_INTEGER ? integral_up :
+                                    load_overflow || (action == STORE_INT && int_increment);
                 writes_value[tail] <= action == ARITH && !compare_op;
                 result_dest[tail] <= destination;
                 tail <= tail + 1'b1;
@@ -1121,21 +1145,16 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 if (!dispatch_unmasked) case (action)
                     LOAD: begin
                         valid[push_reg] <= 1;
-                        regs[push_reg] <= load_one ? 80'h3fff8000000000000000 :
+                        regs[push_reg] <= load_fault ? INDEFINITE : load_one ? 80'h3fff8000000000000000 :
                                           load_zero ? 80'd0 : load_copy ? argi : memory_value;
                         top <= top - 1'b1;
                     end
                     EXCHANGE: begin names[top] <= srci; names[index] <= src0; end
-                    STORE_REGISTER: begin
-                        valid[srci] <= 1;
-                        regs[srci] <= empty_copy ? 80'hffffc000000000000000 : arg0;
-                    end
                     ROUND_INTEGER: begin
                         valid[src0] <= 1;
                         regs[src0] <= integral_value;
                     end
-                    SIGN_CHANGE: regs[src0] <= {modrm[0] ? 1'b0 : !arg0[79],arg0[78:0]};
-                    ARITH: if (!compare_op) pending[destination] <= 1;
+                    ARITH: if (!compare_op && !empty_arith) pending[destination] <= 1;
                     TRIG: if (trig_calculate) begin
                         trig_active <= 1;
                         trig_slot <= tail;
@@ -1168,6 +1187,17 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                     CLEAR_FLAGS: sticky <= 0;
                     default: ;
                 endcase
+                if (!dispatch_unmasked) begin
+                    if (fill_first) begin
+                        valid[src0] <= 1;
+                        regs[src0] <= action == SIGN_CHANGE && valid[src0] ?
+                                      {modrm[0] ? 1'b0 : !arg0[79],arg0[78:0]} : INDEFINITE;
+                    end
+                    if (fill_second) begin
+                        valid[srci] <= 1;
+                        regs[srci] <= action == STORE_REGISTER && valid[src0] ? arg0 : INDEFINITE;
+                    end
+                end
                 if (pop && !await_arithmetic && !dispatch_unmasked) begin
                     valid[src0] <= 0;
                     if (compare_pop2) valid[names[top + 3'd1]] <= 0;
