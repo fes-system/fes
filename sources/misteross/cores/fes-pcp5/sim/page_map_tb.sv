@@ -14,14 +14,7 @@ module page_map_tb;
     logic mem_valid, mem_write, mem_ready = 0;
     logic [31:0] mem_addr, mem_wdata, mem_rdata;
 
-    // The early lookup is a read's: it follows the first data lookup of one.
-    wire [31:0] early_linear = data_linear[0];
-    logic early_hit, early_denied;
-    logic [31:0] early_physical;
     pcp5_page_map mmu (.*);
-    always @(negedge clk) if (!reset && !data_write)
-        assert (early_hit == data_hit[0] && early_denied == data_denied[0] &&
-                (!early_hit || early_physical == data_physical[0])) else $fatal(1, "early lookup differs from a read's");
     localparam logic [31:0] PDE = 32'h0007d100;
     localparam logic [31:0] PTE = 32'h001080e0;
 

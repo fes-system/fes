@@ -196,7 +196,12 @@ module pcp5_at_memory #(
     wire [31:0] request_data = request_data_live ? cpu_wdata : request_data_q;
     logic [3:0] request_be;
     logic [6:0] request_span;
-    wire [1:0][31:0] data_linear = {{request_addr[31:12]+20'd1,12'd0},request_addr};
+    // The second data lookup is of the next page, for a request that
+    // crosses into it. A request in one line never does, and with one
+    // pending or none the lookup is the early load's.
+    logic early_share;
+    logic [31:0] early_addr;
+    wire [1:0][31:0] data_linear = {early_share ? early_addr : {request_addr[31:12]+20'd1,12'd0},request_addr};
     wire [31:0] operand_address = paging ? request_addr : cpu_addr;
     wire [31:0] operand_data = paging ? request_data : cpu_wdata;
     wire [3:0] operand_be = paging ? request_be : cpu_be;
@@ -414,7 +419,6 @@ module pcp5_at_memory #(
         .clk,.reset,.flush(translation_flush),.enabled(paging),.write_protect,.page_size_extensions,.directory,
         .fetch_linear,.data_linear,.fetch_user,.data_user,.data_write(request_write_access),
         .fetch_hit,.data_hit,.fetch_denied,.data_denied,.fetch_physical(fetch_phys),.data_physical(data_phys),
-        .early_linear(early_addr),.early_hit(early_translated),.early_denied,.early_physical(early_phys),
         .walk_request,.walk_fetch,.walk_linear,.walk_ready,.walk_pending,.walk_response,.walk_fault,
         .fault_linear(walk_fault_linear),.fault_code(walker_fault_code),
         .mem_valid(walker_valid),.mem_write(walker_write),.mem_addr(walker_addr),.mem_wdata(walker_write_data),
@@ -581,7 +585,6 @@ module pcp5_at_memory #(
     // The early load's own registers. A line that cannot hold all of its
     // bytes is never read for it.
     logic early_valid, early_inline, early_pair;
-    logic [31:0] early_addr;
     logic [3:0] early_second;
     wire inline_early = inline_operand(cpu_early_be, cpu_early_addr[3:0]);
     always_ff @(posedge clk) begin
@@ -593,11 +596,12 @@ module pcp5_at_memory #(
     // A pending load has the line read and its comparison. Registered state
     // alone gives them to the early load otherwise.
     assign early_alone = early_valid && !(pending_cpu && request_early_line);
-    logic early_translated, early_denied;
-    logic [31:0] early_phys;
-    wire [31:0] early_lookup_addr = physical(early_phys,a20m);
-    wire early_only_read = early_alone && phase==AVAILABLE && !take_dma && !walker_valid &&
-                           early_translated && !early_denied && kind(early_lookup_addr)==RAM;
+    assign early_share = early_valid && !(pending_cpu && !request_early_line && !request_inline_store);
+    // Beside a pending store the lookup is a write's, and an early load of
+    // a page not yet written is not answered.
+    wire [31:0] early_lookup_addr = physical(data_phys[1],a20m);
+    wire early_only_read = early_alone && early_share && phase==AVAILABLE && !take_dma && !walker_valid &&
+                           data_hit[1] && !data_denied[1] && kind(early_lookup_addr)==RAM;
     always_ff @(posedge clk) begin
         if (reset) begin
             for (int n=0; n<64; n++) set_color[n] <= 6'(n);

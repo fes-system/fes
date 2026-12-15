@@ -772,22 +772,26 @@ module pcp5_uv #(
     answer_t kept [TRANSIT];
     logic [$clog2(TRANSIT+1)-1:0] kept_count;
     wire arrive = due[EARLY_CLOCKS-1];
+    // The answers kept are a ring: each register only ever loads the
+    // arriving answer.
+    logic [$clog2(TRANSIT)-1:0] kept_first, kept_free;
+    wire answer_t oldest = kept[kept_first];
     wire kept_any = kept_count != 0;
     wire x_kept = x_early && kept_any;
     // The transfer execute waits for is answered by its early answer, once:
     // a hit completes the load, and anything else leaves the packet to
     // announce and request it as the oldest instruction.
     wire early_now = x_valid && !x_wrong && x_early && (kept_any || arrive);
-    wire early_hit_now = kept_any ? kept[0].hit : early_hit;
+    wire early_hit_now = kept_any ? oldest.hit : early_hit;
     wire early_usable = early_hit_now && !x_stale && !early_void;
     wire early_good = early_now && early_usable;
     wire early_bad = early_now && !early_usable;
     wire held_ready = x_wants && !x_early && mem_ready;
     wire r_ready = early_good || held_ready;
     wire r_fault = held_ready && mem_fault;
-    wire r_pair = x_early ? (kept_any ? kept[0].pair : early_pair) : mem_pair_done;
-    wire [31:0] r_data = x_kept ? kept[0].data : mem_rdata;
-    wire [31:0] r_second = x_kept ? kept[0].second : mem_second_rdata;
+    wire r_pair = x_early ? (kept_any ? oldest.pair : early_pair) : mem_pair_done;
+    wire [31:0] r_data = x_kept ? oldest.data : mem_rdata;
+    wire [31:0] r_second = x_kept ? oldest.second : mem_second_rdata;
     wire answer_t arriving = '{hit: early_hit, pair: early_pair, data: mem_rdata, second: mem_second_rdata};
     // Execute reads the oldest answer kept, or the arriving one as it comes.
     wire early_taken = early_now && kept_any;
@@ -1123,7 +1127,8 @@ module pcp5_uv #(
         early_announce = head_send || (from_stage && send_free);
         early_terms = u.memory ? u_terms : v_terms;
         early_terms = compress(early_terms.sum, early_terms.carry, announce_base);
-        early_addr = from_stage ? waiting.addr + announce_base : early_terms.sum + early_terms.carry;
+        if (from_stage) early_terms = '{sum: waiting.addr, carry: announce_base};
+        early_addr = early_terms.sum + early_terms.carry;
         early_be = enables(from_stage ? tm : dm);
         early_dual = from_stage ? waiting.dual : head.dual;
         early_second = from_stage ? waiting.second : head.second;
@@ -1171,6 +1176,8 @@ module pcp5_uv #(
             t_valid <= '0;
             due <= '0;
             kept_count <= '0;
+            kept_first <= '0;
+            kept_free <= '0;
             d_esp <= 0;
             for (int i = 0; i < 8; i++) gpr[i] <= 0;
         end else begin
@@ -1181,13 +1188,16 @@ module pcp5_uv #(
             if (kill) begin
                 due <= '0;
                 kept_count <= '0;
+                kept_first <= '0;
+                kept_free <= '0;
             end else begin
                 due <= {due[EARLY_CLOCKS-2:0],early_announce};
                 for (int i = 0; i < TRANSIT; i++) begin
-                    if (early_taken && i + 1 < TRANSIT) kept[i] <= kept[i+1];
-                    if (arrive && !early_passes && 32'(kept_count) == i + 32'(early_taken)) kept[i] <= arriving;
+                    if (arrive && !early_passes && 32'(kept_free) == i) kept[i] <= arriving;
                 end
                 kept_count <= kept_count + $bits(kept_count)'(arrive && !early_passes) - $bits(kept_count)'(early_taken);
+                if (arrive && !early_passes) kept_free <= 32'(kept_free) == TRANSIT-1 ? '0 : kept_free + 1'b1;
+                if (early_taken) kept_first <= 32'(kept_first) == TRANSIT-1 ? '0 : kept_first + 1'b1;
             end
             if (x_take || x_done || !x_live) begin
                 x_gap <= 0;
