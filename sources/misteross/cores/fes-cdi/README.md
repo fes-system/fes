@@ -16,8 +16,9 @@ no board top, no package and no recipe.
 | Clock and non-volatile RAM | `rtl/cdi_m48t08.sv`: the M48T08's 8K bytes and its clock and calendar, with the read, write and stop bits. It takes a pulse each second from the machine. Nothing loads or saves its contents yet |
 | Slave processor, host side | `rtl/cdi_hc05i8_host.sv`: the MC68HC05i8's M68000 interface as the 68070 sees it, four channels of four-byte FIFOs each way with their status, interrupt and mode registers. The microcontroller's side is ports |
 | Slave processor, program | `rtl/cdi_slave.sv`: a stand-in, not the microcontroller's program, which is not public. It takes everything the host sends, answers a query (`hF0`-`hFF`) with a four-byte reply, and sends each of two pointers to the host as Philips' absolute coordinate device, when its state changes and at most about 29 times a second. The pointers are inputs shaped as `fes.pointer.absolute` gives them; nothing drives them yet. The channel to the CD drive is passed out untouched. **Not written:** the front display, the keys and remote control, a relative device (mouse or pad), and what any command other than a query does |
-| MCD221 CD interface and audio processor | `rtl/cdi_mcd221.sv`: its place on the bus at `h300000` and its identification register, `hCD02`. **Not written:** everything else. Its buffers and other registers drop writes and read zero; it raises no interrupt, takes no sector and makes no sound |
-| CD drive, digital video | **Not written** |
+| MCD221 CD interface and audio processor | `rtl/cdi_mcd221.sv`: a sector's way to the host. Frames from the drive go into its two sets of data and Q buffers in turn, with the flags in BMAN, the bits in ISR and the interrupt on INT2N; the host takes a sector out through the 68070's DMA channel 1; CCR turns decoding on and off; the identification register reads `hCD02`. The audio processor answers a request for its interrupt and does nothing else. **Not written:** sound of any kind (ADPCM, CD-DA, mixing), file and channel selection, a sector's or Q's error flags, R-W subcode, the self test. The microcode the ROM downloads is held and not run |
+| CD drive | `rtl/cdi_drive.sv`: a stand-in for the drive half of the IKAT's program, the CD7 and the disc, on the slave's channel D. It answers status, disc start and drive kind, opens and closes a tray, goes to a time and sends frames at 75 a second (a sector from the media port and its Q), sends a table of contents in the lead-in, holds, goes on and stops. The disc is one data track. **Not written:** audio tracks and CD-DA, more than one session, the drive's errors and its service tests, seek times that depend on distance. Nothing feeds the media port yet outside a bench |
+| Digital video | **Not written** |
 
 No Philips ROM is in this repository and none was downloaded for it. The
 board facts below that come from a ROM were read from system ROM files the
@@ -88,8 +89,19 @@ What is still not known:
   the slave is taken to set the bit for a device that said absolute;
 - what the MCD221's and the MCD270's registers do, beyond the names in
   Motorola's technical summaries;
-- what the drive answers, and every bit of the MCD221's registers. The
-  one value known is the identification register's: the CDI 470 service
+- any document for the bits of the MCD221's registers or for the drive's
+  packets. What the two modules do is how the 490's ROM uses them, read
+  twice: by this project from the ROM's `ciapdriv` and the programs that
+  call it, and in the cdichips notes below, whose author read the same
+  driver. Where the two agree it is followed (ISR bits 0, 2 and 3, the
+  BMAN flags, DMACTL, CCR's stop and start words, the packets `B0`, `B1`,
+  `B2`, `C0`, `E0`, `E1`); where only this project's reading has it, the
+  module's header says CHOICE (the status bytes, `hF` then `hE` around a
+  seek, the tray's `A6` and `A7`, `C1` to `C3`); and BMAN's written ones
+  clear here where the notes have them toggle. Not known at all: what a
+  shut tray with no disc reports, the drive kinds `h10` and `h20`, and
+  most bits of CCR, APCR and ASTAT. The one documented value is the
+  identification register's: the CDI 470 service
   manual's low-level test reads it and shows `CD01` for CIAP 1.0 and
   `CD02` for CIAP 1.5, and lists the board's part as CIAP 1.5. The 490's
   ROM names its configuration `csd_470` and goes on only for `hCD02`,
@@ -103,17 +115,27 @@ because an emulator's map is not a document about the machine.
 ### What the 490's ROM does on this machine
 
 Outside the repository, the 490's system ROM was run on `cdi_machine` with
-a bench that answers the rest of the board's block with zeros, takes what
-the ROM sends the drive and sends nothing back, and
-holds both pointers off the picture. The ROM starts the kernel, its drivers
+a bench that answers the rest of the board's block with zeros, has no
+disc in the drive and holds both pointers off the picture. The ROM starts the kernel, its drivers
 and the player shell, which builds an ICA and a DCA for each channel, and
 the MCD212's interrupt instruction then reaches the video driver once a
 field. One field's instructions as the controllers carried them out, 4793
 on channel 1 and 4639 on channel 2, are the ones a separate reading of the
 DRAM gives. `cdi_machine`'s own picture output shows the shell's opening
 picture: the Philips and Compact Disc Interactive marks on a graded
-backdrop. With the two fixed drive packets an earlier bench sent, the run
-is the same as far as it was looked at.
+backdrop.
+
+With a disc image on the media port (a CD-i title, one data track), the
+ROM goes to three frames before the disc label, takes the label's sector
+out by DMA, goes on to the path table and the directory it names, and
+then starts the title: the audio processor's interrupt asked for and
+answered, and some hundreds of frames read with seeks between them. The
+shell's video program is replaced by another, and the picture at the end
+of the run, 16 seconds in, is one flat colour; whether that is right for
+that moment of that title is not known, and no picture of a title has
+been seen. The first try stopped where the driver waits for the audio
+processor's interrupt, which is why that much of it is written. One disc,
+one run.
 
 The shell opens its pointer on channel B and never sets channel A's mask.
 The first pointer was then moved to three places in turn. Each time the
@@ -252,6 +274,16 @@ arithmetic, restated in the bench, puts it; the rest between packets; a
 pointer leaving the picture; the two ports apart and with a reply at once;
 and the drive's channel both ways.
 
+`cd` checks the drive stand-in and the MCD221 together through the slave,
+as the ROM drives them, with a disc of the bench's own: the status, start
+and kind packets, the tray, a seek with its two status packets, a sector
+in the data buffer without its sync and whole, its Q, the flags, the
+interrupt and its clearing, 1024 words taken by DMA as the ROM takes a
+sector, the next frame a frame time later in the other buffers, hold and
+go on, decoding off, stop, words into the chip by DMA, the table of
+contents' four Q frames, the track's last sector and the lead-out after
+it, and the audio processor's answer.
+
 `machine` runs a program of this bench's own from the ROM: reset vectors
 through the swap, all four DRAM quarters, an absent address ending in the
 processor's bus-error exception with the flag set in the MCD212, the
@@ -262,7 +294,9 @@ whose reply arrives through one level 2 autovectored interrupt. A second program
 instruction in the ICA, takes the interrupt as level 5 through vector 61,
 and the machine's picture is that colour.
 
-Not tested: the pointers through `cdi_machine` in a repository bench;
+Not tested: the CD path through `cdi_machine` in a repository bench (the
+68070's DMA channel with the MCD221, and INT2N); the pointers through
+`cdi_machine` in a repository bench;
 interlace in the picture; the DCA changing a CLUT entry or a
 register between lines; `cdi_machine`'s picture beyond one backdrop colour; an odd byte address in the
 non-volatile RAM's block, which nothing answers; and the clock counting
@@ -343,6 +377,12 @@ Fetched from the same site and not yet used:
   *CDI660/CDI670 technical documentation*
   (<http://www.icdia.co.uk/techdocs/cdi660_cdi670_techdoc.pdf>,
   `7ba23b025795e53c26a24af6d44cd8614e724d18ebdc23028ab6eee95ccf3553`).
+- The cdichips repository (<https://github.com/cdifan/cdichips>, commit
+  `c1cf836421146bc20b2972d8ee7f608da39030a0`), `mcd221ciap.md` and
+  `mc6805ikat.md`. They are an emulator author's notes from reverse
+  engineering the same driver, not a manufacturer's document, and state
+  no licence; nothing is copied from them, and they are used as a second
+  reading beside this project's own. No emulator source was read.
 - Philips, *CDI 470 service manual*, 4822 725 24768
   (<http://icdia.co.uk/svcmanuals/cdi470.pdf>,
   `d787d5ea8f2cf75926e3d82086bf22933fdf1021b6ea163652e05b756b84b728`, 34
