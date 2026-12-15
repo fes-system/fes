@@ -1005,6 +1005,18 @@ module pcp5_boot16 (
                                  (scalar_x87_tword ? x87_past(7'd10) : x87_past(scalar_x87_span));
     // The selector's address wraps at the address size after the offset field.
     wire [31:0] far_selector_offset=mem_ea32 ? mem_disp32 : {16'd0,mem_alu_disp};
+    // One adder forms every pending address: the segment base and the
+    // offset the phase names.
+    wire [31:0] operand_next=operand_offset+(pref32 ? 32'd4 : 32'd2);
+    logic [31:0] pending_offset;
+    always_comb case (phase)
+        TABLE_LIMIT: pending_offset=table_base_offset;
+        XLAT_EA: pending_offset=first_ea_offset;
+        FAR_PTR_IP,PTR_SELECTOR: pending_offset=far_selector_offset;
+        PTR_EA: pending_offset=mem_ea32 ? operand_next : {16'd0,ptr_selector_offset};
+        default: pending_offset=operand_offset;
+    endcase
+    wire [31:0] pending_sum=mem_alu_segment+pending_offset;
     wire [31:0] checked_offset=phase==FAR_PTR_CS ? far_selector_offset :
                                checked_string ? string_offset :
                                phase==PTR_OFFSET ? (mem_ea32 ? mem_disp32 : {16'd0,mem_alu_disp}) : first_ea_offset;
@@ -2525,7 +2537,7 @@ module pcp5_boot16 (
                     end else if (scalar_x87_stopped) begin stopped<=1; stop_reason<=1; end
                 end
                 ALU_EA,DIV_EA: begin
-                    pending_addr<=mem_alu_segment+operand_offset;
+                    pending_addr<=pending_sum;
                     first_ea_offset<=mem_checked ? operand_offset : {16'd0,mem_alu_offset};
                     phase<=phase==DIV_EA ? DIV_READ : table_pending ? TABLE_LIMIT : read_far_pointer ? FAR_PTR_IP : read_near_pointer ? NEAR_READ : memory_extend ? EXT_READ : group_push_mem ? PUSH_MEM_READ : transfer_mov ? MOV_MEM : ALU_READ;
                     if (phase==ALU_EA && address_only) begin
@@ -2533,14 +2545,14 @@ module pcp5_boot16 (
                     end
                     if (read_far_pointer) begin
                         mem_alu_disp<=mem_alu_offset+(pref32 ? 16'd4 : 16'd2);
-                        mem_disp32<=operand_offset+(pref32 ? 32'd4 : 32'd2);
+                        mem_disp32<=operand_next;
                     end
                 end
                 TABLE_LIMIT: begin
                     // The base is a separate dword transfer following the word limit.
                     if (!mem_store) saved<=mem_rdata;
                     first_ea_offset<=table_base_offset;
-                    pending_addr<=mem_alu_segment+table_base_offset;
+                    pending_addr<=pending_sum;
                     mem_alu_wide<=1; phase<=TABLE_BASE;
                 end
                 TABLE_BASE: begin
@@ -2554,7 +2566,7 @@ module pcp5_boot16 (
                     end
                     ip<=pending_ip; retired<=1; phase<=RUN;
                 end
-                XLAT_EA: begin pending_addr<=mem_alu_segment+first_ea_offset; phase<=XLAT_READ; end
+                XLAT_EA: begin pending_addr<=pending_sum; phase<=XLAT_READ; end
                 XLAT_READ: begin ip<=pending_ip; retired<=1; phase<=RUN; end
                 NEAR_READ: begin target_ip<=source(mem_rdata,0,0,pref32); phase<=NEAR_TRANSFER; end
                 NEAR_TRANSFER: begin
@@ -2564,7 +2576,7 @@ module pcp5_boot16 (
                 end
                 FAR_PTR_IP: begin
                     target_ip<=source(mem_rdata,0,0,pref32);
-                    pending_addr<=mem_alu_segment+far_selector_offset; phase<=FAR_PTR_CS;
+                    pending_addr<=pending_sum; phase<=FAR_PTR_CS;
                 end
                 FAR_PTR_CS: begin
                     if (checked_far_transfer) begin
@@ -2615,11 +2627,11 @@ module pcp5_boot16 (
                     // LxS reads the selector before the offset. Address-size
                     // wrap applies separately to the start of each field.
                     if (mem_ea32) begin
-                        pending_addr<=mem_alu_segment+operand_offset+(pref32 ? 32'd4 : 32'd2);
-                        first_ea_offset<=operand_offset+(pref32 ? 32'd4 : 32'd2);
+                        pending_addr<=pending_sum;
+                        first_ea_offset<=operand_next;
                         mem_disp32<=operand_offset; // offset field, after the EA's last use
                     end else begin
-                        pending_addr<=mem_alu_segment+{16'd0,ptr_selector_offset};
+                        pending_addr<=pending_sum;
                         first_ea_offset<={16'd0,ptr_selector_offset};
                     end
                     mem_alu_disp<=mem_alu_offset;
@@ -2627,7 +2639,7 @@ module pcp5_boot16 (
                 end
                 PTR_SELECTOR: begin
                     selector<=mem_rdata[15:0];
-                    pending_addr<=mem_alu_segment+(mem_ea32 ? mem_disp32 : {16'd0,mem_alu_disp}); phase<=PTR_OFFSET;
+                    pending_addr<=pending_sum; phase<=PTR_OFFSET;
                 end
                 PTR_OFFSET: begin
                     if (pm) begin
