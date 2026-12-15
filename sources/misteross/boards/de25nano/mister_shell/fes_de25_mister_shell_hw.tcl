@@ -17,7 +17,7 @@ set_parameter_property BUILD_ID AFFECTS_GENERATION false
 add_fileset QUARTUS_SYNTH QUARTUS_SYNTH
 set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_mister_shell
 add_fileset_file fes_de25_mister_shell.v VERILOG PATH fes_de25_mister_shell.v TOP_LEVEL_FILE
-foreach file {fes_mister_transport.v fes_mister_gp_crossing.v fes_mister_hps_link.v fes_mister_scaler.v
+foreach file {fes_mister_transport.v fes_mister_uart_rx.v fes_mister_gp_crossing.v fes_mister_hps_link.v fes_mister_scaler.v
     fes_de25_scanout.v fes_display_cdc.v fes_menu_video.v fes_menu_reader_de25.v} {
     add_fileset_file $file VERILOG PATH $file
 }

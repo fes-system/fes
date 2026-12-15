@@ -179,7 +179,7 @@ to both commands.
 The SD image accepts the shared input mode compiled into its matched SDK and
 entry. Choose `--shared-usb-input boot-keyboard`, `gamepad` or `multi` when
 building the SDK. The `multi` launcher supports a USB hub. The optional
-`--initial-tape` profile currently accepts `boot-keyboard` and `gamepad`.
+`--initial-tape` profile accepts `boot-keyboard`, `gamepad`, and `multi`.
 
 ## Prototype a C64 disk set
 

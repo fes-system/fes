@@ -19,6 +19,7 @@ type HdmiPrShellRequest struct {
 	BundlePath        string `json:"bundle_path,omitempty"`
 	PackageID         string `json:"package_id,omitempty"`
 	Persona           string `json:"persona,omitempty"`
+	FirmwarePath      string `json:"firmware_path,omitempty"`
 	RequiresHpsWindow bool   `json:"requires_hps_window,omitempty"`
 }
 
@@ -35,28 +36,36 @@ func validShellPersonaName(persona string) bool {
 	return true
 }
 
+func validShellAbsPath(p string) bool {
+	return len(p) <= 4095 && strings.HasPrefix(p, "/") &&
+		!strings.ContainsRune(p, 0) && path.Clean(p) != "/"
+}
+
 // Valid reports whether r carries a well-formed persistent HDMI+PR shell
 // action and only the fields permitted for that action.
 func (r HdmiPrShellRequest) Valid() bool {
 	switch r.Action {
 	case "status", "stop_to_idle", "shutdown":
-		return r.BundlePath == "" && r.PackageID == "" && r.Persona == "" && !r.RequiresHpsWindow
+		return r.BundlePath == "" && r.PackageID == "" && r.Persona == "" && r.FirmwarePath == "" && !r.RequiresHpsWindow
 	case "start":
-		if r.Persona != "" || r.RequiresHpsWindow {
+		if r.Persona != "" || r.FirmwarePath != "" || r.RequiresHpsWindow {
 			return false
 		}
-		if r.BundlePath != "" {
-			if len(r.BundlePath) > 4095 || !strings.HasPrefix(r.BundlePath, "/") ||
-				strings.ContainsRune(r.BundlePath, 0) || path.Clean(r.BundlePath) == "/" {
-				return false
-			}
+		if r.BundlePath != "" && !validShellAbsPath(r.BundlePath) {
+			return false
 		}
 		if r.PackageID != "" && ValidateDigest(r.PackageID) != nil {
 			return false
 		}
 		return true
 	case "switch":
-		return r.BundlePath == "" && r.PackageID == "" && validShellPersonaName(r.Persona)
+		if r.BundlePath != "" || r.PackageID != "" || !validShellPersonaName(r.Persona) {
+			return false
+		}
+		if r.FirmwarePath != "" && !validShellAbsPath(r.FirmwarePath) {
+			return false
+		}
+		return true
 	default:
 		return false
 	}

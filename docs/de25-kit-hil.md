@@ -57,27 +57,67 @@ Use the sealed DE25 packages from the exact PR head.
 
 Powerboat's HILQ seals DE25 work from the recipes registered in
 `config/core-recipes.toml` (`board = "de25-nano"`, Quartus Pro), never from a
-list of producer names. `scripts/powerboat/de25_hilq.py` gives a D25 PR the
-selection `de25:auto`; a `core:de25-<name>` label selects `fes.<name>` instead,
-and `core:de25-all` selects every registered recipe. On fes-build-3090,
-`scripts/powerboat/de25-seal-auto.sh` checks out the exact head and runs that
-head's `scripts/de25_seal_plan.py`, which:
+list of producer names. On fes-build-3090, `scripts/powerboat/de25-seal-auto.sh`
+checks out the exact head and runs that head's `scripts/de25_seal_plan.py`.
+The planner refuses any name that is not a registered DE25 Quartus Pro recipe
+or model.
 
-- asks each registered DE25 producer for its selection-only build record at
-  the head and at the merge base with `origin/main`, without compiling;
-- for `de25:auto`, builds each recipe and model whose design identity or
-  toolchain selection moved, or that the merge base does not have. When no
-  package input moved (a runtime, software or image change), it builds MENU so
-  the kit still runs an exact-head package;
-- refuses any name that is not a registered DE25 Quartus Pro recipe or model.
+#### Pull requests
+
+`scripts/powerboat/de25_hilq.py` gives every D25 pull request the selection
+`de25:pr`. A `core:de25-<name>` or `core:de25-all` label does not widen that
+selection. The poller does not set `seal_producer` again when
+`builds/<pr>-<sha8>/seal.result` is a finished `DONE` or `FAIL` line,
+including `FAIL CANCELLED by Lander`. The `RUNNING` marker is in progress.
+`de25-seal-remote.sh` writes it before the 3090 license fallback re-invokes
+the sealer on that same directory, and that retry still runs.
+
+`de25:pr` reads the pull request's changed paths and applies four rules:
+
+- A core is directly targeted only when its own core directory
+  (`sources/misteross/cores/fes-<name>/` or that core's
+  `boards/de25nano/<name>/` tree) or its own registered producer script
+  changes. A producer shared by a family (the ZX81 script also builds ZX80,
+  TS1000 and TS1500) targets the family's primary recipe, not every member.
+- One model per targeted core. The producer's first model is the default.
+  A changed path whose name contains the model (`128`, `nativepal`) builds
+  that model instead. An explicit selection can still be written
+  `fes.spectrum@128`.
+- Shared and fail-safe paths do not cascade. `core:ALL`, `core:de25-ALL`,
+  `UNRECOGNISED`, shared RTL, scanout, board files (`machine/board.py`), and
+  build helpers map to nothing while a direct core is present. With no direct
+  core they map to one representative smoke core: `fes.menu`, or
+  `DE25_PR_SEAL_CORE` when that names another registered recipe.
+- The job list is capped at `DE25_PR_SEAL_CAP` (default 2). Above the cap the
+  planner keeps the first targeted jobs in core-id order, drops the rest,
+  prints `DE25 PR SEAL SCOPE CAPPED`, and records `capped=yes` in
+  `seal.scope` and on the queue entry (`SEAL_QUEUE_ENTRY`). `seal.result`
+  stays the `DONE` package list the runner reads. The planner never adds
+  cores to fill the cap.
+
+A head that does not contain `pr_selection` fails the seal instead of
+expanding it. Merge main into that pull request and the new head seals in
+PR scope.
+
+#### Nightly and explicit full fleet
+
+`de25:auto` and `de25:full` are the nightly identity plan. `de25:all` builds
+every registered recipe and model. Pull-request seals do not use these.
+
+The nightly plan asks each registered DE25 producer for its selection-only
+build record at the head and at the merge base with `origin/main`, without
+compiling. It builds each recipe and model whose design identity, toolchain
+selection, or firmware generator moved, or that the merge base does not have.
+When no package input moved (a runtime, software or image change), it builds
+MENU so the kit still runs an exact-head package. There is no PR cap.
 
 A producer with models (Spectrum `48`/`128`/`plus3`/`pentagon`/`native48`,
-Atari ST `520st`, C64 `pal`/`nativepal`) offers them as
-its `--model` choices. Each model is its own package with its own BUILD_ID, so
-each is sealed and run on the kit. All models of one recipe share one source
-closure, so a source change cannot be attributed to a single model: the
-identities decide, and every model whose identity moved is built. A label or
-override can name one model as `fes.spectrum@128`.
+Atari ST `520st`, C64 `pal`/`nativepal`) offers them as its `--model` choices.
+Each model is its own package with its own BUILD_ID. On the nightly plan, all
+models of one recipe share one source closure, so a source change cannot be
+attributed to a single model: the identities decide, and every model whose
+identity moved is built. A PR seal does not do that. An explicit selection can
+still name one model as `fes.spectrum@128`.
 
 Each producer is judged by its `build-summary.json` (exact head revision,
 package candidate, timing admitted, planned model) and one exported `.fcore`,

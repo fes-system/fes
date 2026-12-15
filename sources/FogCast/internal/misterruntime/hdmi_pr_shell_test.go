@@ -47,7 +47,7 @@ func TestHdmiPrShellClientAndRuntimeDispatch(t *testing.T) {
 	if apiErr != nil || !got.Active || got.ActivePersona != "idle" {
 		t.Fatalf("start = (%+v, %v)", got, apiErr)
 	}
-	got, apiErr = runtime.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "switch", Persona: "486sx", RequiresHpsWindow: true})
+	got, apiErr = runtime.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "switch", Persona: "486sx", RequiresHpsWindow: true, FirmwarePath: "/tmp/test.rom"})
 	if apiErr != nil || !got.WindowOpen || !got.CoreRunning || got.ActivePersona != "486sx" {
 		t.Fatalf("switch = (%+v, %v)", got, apiErr)
 	}
@@ -73,7 +73,7 @@ func TestHdmiPrShellClientAndRuntimeDispatch(t *testing.T) {
 	if cmd1["operation"] != "hdmi_pr_shell_start" || cmd1["bundle_path"] != "/tmp/pr-shell" {
 		t.Fatalf("unexpected start frame: %#v", cmd1)
 	}
-	if cmd2["operation"] != "hdmi_pr_shell_switch" || cmd2["persona"] != "486sx" || cmd2["requires_hps_window"] != true {
+	if cmd2["operation"] != "hdmi_pr_shell_switch" || cmd2["persona"] != "486sx" || cmd2["requires_hps_window"] != true || cmd2["firmware_path"] != "/tmp/test.rom" {
 		t.Fatalf("unexpected switch frame: %#v", cmd2)
 	}
 	if cmd3["operation"] != "hdmi_pr_shell_stop_to_idle" || cmd4["operation"] != "hdmi_pr_shell_shutdown" {

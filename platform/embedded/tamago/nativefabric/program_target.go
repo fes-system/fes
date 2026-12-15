@@ -45,6 +45,7 @@ type TargetServiceOptions struct {
 	Clock              *rtc.Clock
 	SNTP               *network.SNTPSyncer
 	GIC                *gic.Controller
+	Input              agentapi.InputDiagnosticsProvider
 	HdmiPrShell        agentapi.HdmiPrShellController
 	HdmiPrShellStore   agentapi.HdmiPrShellStore
 }
@@ -84,6 +85,7 @@ func (s *ProgramService) NewTargetServiceWithOptions(endpoint agentapi.Endpoint,
 		Clock:           opts.Clock,
 		SNTP:            opts.SNTP,
 		GIC:             opts.GIC,
+		Input:           opts.Input,
 		AdvertiseMDNS:   true, OnError: onError,
 	})
 }
@@ -222,6 +224,7 @@ func (b *ProgramBackend) NewControllableTargetServiceWithOptions(endpoint agenta
 		Clock:              opts.Clock,
 		SNTP:               opts.SNTP,
 		GIC:                opts.GIC,
+		Input:              opts.Input,
 		AdvertiseMDNS:      true,
 		OnError:            onError,
 	})

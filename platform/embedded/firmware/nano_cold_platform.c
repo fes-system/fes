@@ -1269,6 +1269,11 @@ static int sd_shared_contained(void *context,uint64_t owner,uint64_t epoch,unsig
     if (context!=&sd_platform || !sd_platform.initialized || sd_platform.failed ||
         sd_platform.allow_dma || sd_platform.active!=active || sd_platform.prepared!=prepared)
         return -1;
+#if defined(FES_NANO_CONTROLLED_USB) && FES_NANO_CONTROLLED_USB && \
+    defined(FES_NANO_SHARED_USB) && FES_NANO_SHARED_USB
+    if (usb_platform.active && !usb_platform.confirmed)
+        return fes_nano_cold_sd_gate_scope(&provider,owner,epoch,active)==0 ? 0 : -1;
+#endif
     return fes_nano_cold_sd_scope(&provider,owner,epoch,active)==0 ? 0 : -1;
 }
 #endif

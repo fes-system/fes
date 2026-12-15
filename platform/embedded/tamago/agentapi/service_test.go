@@ -732,6 +732,14 @@ func (f *fakeGICAccess) Ack() uint32 {
 	return id
 }
 
+type fakeInputProvider struct {
+	snap agentapi.InputDiagnosticsSnapshot
+}
+
+func (f fakeInputProvider) InputDiagnostics() agentapi.InputDiagnosticsSnapshot {
+	return f.snap
+}
+
 func TestDiagnosticsIncludesDriverTelemetry(t *testing.T) {
 	linkSrv, _, macSrv, _, cleanup := setupTestLinkPair(t)
 	defer cleanup()
@@ -749,7 +757,7 @@ func TestDiagnosticsIncludesDriverTelemetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{`"storage"`, `"watchdog"`, `"clock"`, `"sntp"`, `"irq"`} {
+	for _, field := range []string{`"storage"`, `"watchdog"`, `"clock"`, `"sntp"`, `"irq"`, `"input"`} {
 		if bytes.Contains(rawBase, []byte(field)) {
 			t.Fatalf("baseline diagnostics should omit %s: %s", field, rawBase)
 		}
@@ -833,6 +841,27 @@ func TestDiagnosticsIncludesDriverTelemetry(t *testing.T) {
 		Clock:                clk,
 		SNTP:                 sntpSyncer,
 		GIC:                  ctrl,
+		Input: fakeInputProvider{
+			snap: agentapi.InputDiagnosticsSnapshot{
+				Mode:           "uart+shared-usb-multi",
+				Polls:          42,
+				Reports:        7,
+				WiredKeyboards: 1,
+				WiredGamepads:  1,
+				Gamepads: []agentapi.InputGamepadSnapshot{
+					{ID: 1, Name: "Xbox 360 Controller", Vendor: "045e", Product: "028e", Kind: "xinput", Player: 1},
+				},
+				Bluetooth: &agentapi.BluetoothDiagnosticsSnapshot{
+					DongleConnected: true,
+					DongleName:      "Realtek RTL8761BU BT 5.4",
+					ConnectedCount:  1,
+					BondedCount:     1,
+					Devices: []agentapi.BluetoothDeviceSnapshot{
+						{Address: "aa:bb:cc:dd:ee:ff", Name: "DualSense", Kind: "dualsense", Connected: true, Slot: 2},
+					},
+				},
+			},
+		},
 	})
 	if err != nil {
 		t.Fatalf("NewService telemetry: %v", err)
@@ -859,5 +888,13 @@ func TestDiagnosticsIncludesDriverTelemetry(t *testing.T) {
 		!snap.IRQ.ActiveLines[0].Enabled || !snap.IRQ.ActiveLines[0].HasHandler ||
 		snap.IRQ.ActiveLines[0].Priority != 0x40 || !snap.IRQ.ActiveLines[0].Edge {
 		t.Fatalf("unexpected irq telemetry: %+v", snap.IRQ)
+	}
+	if snap.Input == nil || snap.Input.Mode != "uart+shared-usb-multi" || snap.Input.Polls != 42 ||
+		snap.Input.Reports != 7 || snap.Input.WiredKeyboards != 1 || snap.Input.WiredGamepads != 1 ||
+		len(snap.Input.Gamepads) != 1 || snap.Input.Gamepads[0].Vendor != "045e" ||
+		snap.Input.Bluetooth == nil || !snap.Input.Bluetooth.DongleConnected ||
+		snap.Input.Bluetooth.DongleName != "Realtek RTL8761BU BT 5.4" ||
+		len(snap.Input.Bluetooth.Devices) != 1 || snap.Input.Bluetooth.Devices[0].Slot != 2 {
+		t.Fatalf("unexpected input telemetry: %+v", snap.Input)
 	}
 }

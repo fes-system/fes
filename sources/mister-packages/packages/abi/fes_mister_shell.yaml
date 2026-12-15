@@ -10,21 +10,23 @@ description: >-
   user and file I/O, the sys_top replies the shell answers itself, native
   video up to 1280x720 shown in 720p60, and AUDIO_L/R. 1.1 adds SDRAM_* on
   the board's own SDRAM (its first chip, the core's SDRAM_CLK forwarded as
-  upstream's inverted clock). DDRAM, CLK_AUDIO, SD-SPI, UART, the user port,
-  the ADC and the framebuffer are not offered yet; a minor adds each. The
+  upstream's inverted clock). 1.2 adds UART_TXD, received 8N1 at upstream's
+  default 115200 baud into a 256-byte FIFO the host reads through the UART
+  register. DDRAM, CLK_AUDIO, SD-SPI, UART's other pins, the user port, the
+  ADC and the framebuffer are not offered yet; a minor adds each. The
   VERSION register gives the minor the image offers, which is at least the
   minor its package declares. Every port declares the major it was
   built against, and a major bump rebuilds every port. The tag is this ABI's
   registry number; the wire carries no FES identity words.
 major: 1
-minor: 1
+minor: 2
 tag: 5
 constants:
   # The DE25 MMIO block, peripheral-relative.
   - name: FesMisterShellIdentity
     value: 0x44324d53
   - name: FesMisterShellVersion
-    value: 0x00010001
+    value: 0x00010002
   - name: FesMisterShellPeripheralOffset
     value: 0x00010300
   - name: FesMisterShellSpan
@@ -51,6 +53,8 @@ constants:
     value: 0x20
   - name: FesMisterShellPictureOffset
     value: 0x24
+  - name: FesMisterShellUartOffset
+    value: 0x28
   # CONTROL: RUN releases the core's RESET.
   - name: FesMisterShellControlRun
     value: 0x00000001
@@ -74,6 +78,15 @@ constants:
     value: 0x00000004
   - name: FesMisterShellFaultDisplayBusy
     value: 0x00000008
+  # UART (1.2): reading it with VALID set takes the byte and clears OVERFLOW.
+  - name: FesMisterShellUartValid
+    value: 0x80000000
+  - name: FesMisterShellUartOverflow
+    value: 0x40000000
+  - name: FesMisterShellUartDataMask
+    value: 0x000000ff
+  - name: FesMisterShellUartBaud
+    value: 115200
   # REPLY.
   - name: FesMisterShellReplyBusy
     value: 0x80000000

@@ -1983,12 +1983,21 @@ void TestHdmiPrShellProtocolParsingAndEncoding()
 
 	ExpectError(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"bad persona"})", ErrorCode::invalid_request);
 	ExpectError(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"zx81","requires_hps_window":"yes"})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"spectrum","firmware_path":"relative/rom"})", ErrorCode::invalid_request);
 
 	assert(Parse(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"486sx","requires_hps_window":true})", &parsed).ok());
 	assert(parsed.operation == Operation::hdmi_pr_shell);
 	assert(parsed.hdmi_pr_shell.action == mister::HdmiPrShellAction::switch_persona);
 	assert(parsed.hdmi_pr_shell.persona == "486sx");
+	assert(parsed.hdmi_pr_shell.firmware_path.empty());
 	assert(parsed.hdmi_pr_shell.requires_hps_window);
+
+	assert(Parse(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"spectrum","firmware_path":"/tmp/spec.rom"})", &parsed).ok());
+	assert(parsed.operation == Operation::hdmi_pr_shell);
+	assert(parsed.hdmi_pr_shell.action == mister::HdmiPrShellAction::switch_persona);
+	assert(parsed.hdmi_pr_shell.persona == "spectrum");
+	assert(parsed.hdmi_pr_shell.firmware_path == "/tmp/spec.rom");
+	assert(!parsed.hdmi_pr_shell.requires_hps_window);
 
 	assert(Parse(R"({"protocol":2,"operation":"hdmi_pr_shell_stop_to_idle"})", &parsed).ok());
 	assert(parsed.hdmi_pr_shell.action == mister::HdmiPrShellAction::stop_to_idle);

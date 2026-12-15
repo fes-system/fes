@@ -173,13 +173,13 @@ func (h *MultiHost) ch0Transfer(addr uint8, speed usb.Speed, ep0 uint16, route s
 			if split {
 				frame := uint16(h.io.Read32(hfnum)) & 0x3fff
 				if !completeSplit {
-					if frame&7 > 5 {
+					if frame&7 > 4 {
 						runtime.Gosched()
 						continue
 					}
 					startFrame = frame
 				} else {
-					if (frame>>3)&0x7ff != (startFrame>>3)&0x7ff {
+					if ((frame - startFrame) & 0x3fff) > 16 {
 						completeSplit = false
 						continue
 					}
@@ -278,7 +278,7 @@ func (h *MultiHost) ch0Transfer(addr uint8, speed usb.Speed, ep0 uint16, route s
 					if err := h.haltChannel(0); err != nil {
 						return 0, false, h.failController(err)
 					}
-					return 0, false, fmt.Errorf("dwc2: CH0 fatal hcint=%#x addr=%d", ints, addr)
+					return 0, false, fmt.Errorf("dwc2: CH0 fatal hcint=%#x addr=%d in=%t pid=%d split=%t csplit=%t", ints, addr, in, pid, split, completeSplit)
 				}
 				if in && !split && ints&(1<<4) != 0 {
 					h.io.Write32(chReg(0, hcint), 1<<4)
@@ -324,6 +324,9 @@ func (h *MultiHost) ch0Transfer(addr uint8, speed usb.Speed, ep0 uint16, route s
 					}
 					completeSplit = true
 					nextFrame = (startFrame + 2) & 0x3fff
+					if curNext := (uint16(h.io.Read32(hfnum)) + 1) & 0x3fff; frameBefore(nextFrame, curNext) {
+						nextFrame = curNext
+					}
 					continue splitLoop
 				}
 				if split && ints&(1<<6) != 0 {
