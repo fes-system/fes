@@ -631,6 +631,67 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             add({},0,0xd9,5,&st);
             forms.back().setup=rounded; forms.back().name+=" rounding "+std::to_string(rounding);
         }
+        // FXTRACT, FSCALE, FPREM and FPREM1 above find 2.0 over 1.0. Here
+        // each finds operands that tell its results apart: ST(0), and for the
+        // last three ST(1), are popped and loaded again as extended reals.
+        struct Real { unsigned sign_exponent; uint64_t significand; };
+        auto load_real=[&](Bytes &code,const Real &value) {
+            for (unsigned n=0;n<4;++n) store_word(code,0x3020+2*n,unsigned(value.significand>>(16*n))&0xffff);
+            store_word(code,0x3028,value.sign_exponent);
+            x87_at(code,0xdb,5,0x3020);
+        };
+        auto with=[&](unsigned rm,const char *text,const Real *y,const Real &x) {
+            const Operand st={"reg",3,rm&7,{},false};
+            Bytes loaded={0xdd,0xd8};                                   // FSTP ST(0)
+            if (y) { loaded.insert(loaded.end(),{0xdd,0xd8}); load_real(loaded,*y); }
+            load_real(loaded,x);
+            add({},0,0xd9,int(6+(rm>>3)),&st);
+            forms.back().setup=loaded; forms.back().name+=std::string(" of ")+text;
+        };
+        const Real pi={0x4000,0xc90fdaa22168c235ull}, minus_pi={0xc000,0xc90fdaa22168c235ull};
+        // FXTRACT: a negative value, the largest, the smallest normal, and
+        // a significand with its last bit set.
+        with(4,"minus pi",nullptr,minus_pi);
+        with(4,"the largest",nullptr,{0x7ffe,0xffffffffffffffffull});
+        with(4,"the smallest normal",nullptr,{0x0001,0x8000000000000000ull});
+        with(4,"a little over 2^-255",nullptr,{0x3f00,0x8000000000000001ull});
+        // FSCALE: a scale with a fraction, of either sign; one below one;
+        // scales that overflow, that underflow to nothing and to a denormal
+        // that rounds; and scales too large for the exponent to hold.
+        const Real one_and_half={0x3fff,0xc000000000000000ull}, all_ones={0x3fff,0xffffffffffffffffull};
+        const Real three_and_half={0x4000,0xe000000000000000ull}, minus_three_and_half={0xc000,0xe000000000000000ull};
+        const Real three_quarters={0x3ffe,0xc000000000000000ull};
+        const Real thirty_thousand={0x400d,0xea60000000000000ull}, minus_thirty_thousand={0xc00d,0xea60000000000000ull};
+        const Real minus_16390={0xc00d,0x800c000000000000ull};
+        const Real two_to_20={0x4013,0x8000000000000000ull}, minus_two_to_20={0xc013,0x8000000000000000ull};
+        with(13,"pi by 3.5",&three_and_half,pi);
+        with(13,"minus pi by -3.5",&minus_three_and_half,minus_pi);
+        with(13,"1.5 by 0.75",&three_quarters,one_and_half);
+        with(13,"1.5 by 30000",&thirty_thousand,one_and_half);
+        with(13,"1.5 by -30000",&minus_thirty_thousand,one_and_half);
+        with(13,"all ones by -16390",&minus_16390,all_ones);
+        with(13,"1.5 by 2^20",&two_to_20,one_and_half);
+        with(13,"1.5 by -2^20",&minus_two_to_20,one_and_half);
+        // FPREM and FPREM1: quotients whose low three bits differ, either
+        // sign of dividend and divisor, ties, a dividend below the divisor
+        // and below half of it, and exponents 63, 64 and 81 apart, of which
+        // the last two reduce only in part.
+        const Real two={0x4000,0x8000000000000000ull}, two_and_half={0x4000,0xa000000000000000ull};
+        const Real minus_two_and_half={0xc000,0xa000000000000000ull}, three={0x4000,0xc000000000000000ull};
+        const Real root_two={0x3fff,0xb504f333f9de6484ull};
+        for (unsigned rm:{8u,5u}) {
+            with(rm,"32 pi over 2.5",&two_and_half,{0x4005,0xc90fdaa22168c235ull});
+            with(rm,"minus 32 pi over 2.5",&two_and_half,{0xc005,0xc90fdaa22168c235ull});
+            with(rm,"32 pi over -2.5",&minus_two_and_half,{0x4005,0xc90fdaa22168c235ull});
+            with(rm,"11 over 2",&two,{0x4002,0xb000000000000000ull});
+            with(rm,"7 over 2",&two,{0x4001,0xe000000000000000ull});
+            with(rm,"10 over 3",&three,{0x4002,0xa000000000000000ull});
+            with(rm,"1.5 over 2",&two,one_and_half);
+            with(rm,"0.75 over 2",&two,three_quarters);
+            with(rm,"2^63 pi over root two",&root_two,{0x403f,0xc90fdaa22168c235ull});
+            with(rm,"2^62 pi over root two",&root_two,{0x403e,0xc90fdaa22168c235ull});
+            with(rm,"2^80 pi over root two",&root_two,{0x4050,0xc90fdaa22168c235ull});
+        }
     }
 
     // Every x87 form runs again on an empty register stack and on a full one.
