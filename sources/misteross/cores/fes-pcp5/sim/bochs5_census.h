@@ -30,6 +30,13 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
     struct Form {
         Bytes bytes, setup; std::string name; unsigned escape=0, op=0x90; int field=-1; unsigned variant=0, relative=0;
         bool pointers=false, wide=false, iopl0=false, io=false, bitmap=false, paged=false;
+        // The page fault handler notes CR2, the error code, the address it
+        // returns to and the x87 environment, maps both pages for writing
+        // and returns, so the form runs again and then to the end.
+        bool recover=false;
+        // What of the x87 state that handler notes as well: the environment,
+        // the control and status words, or nothing.
+        enum Note { Environment, Words, Nothing } note=Environment;
         // The bytes the RTL stores are compared with the bytes the Pentium
         // reads to modify or stores, so a store of the value already there
         // counts. The oracle's log does not tell the two apart: this is for
@@ -596,15 +603,96 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             for (unsigned address:{0x5010u,0x5ffcu,0x6010u,0xbff8u,0xbffcu,0xbffeu,0xc000u})
                 for (Preset preset:{None,Index,Under}) paged(size,0,0x62,address,preset);
         }
-        // FSTP m80real and FBSTP to a page that may be written, to one that
-        // may not and to one that is absent, and across the border of each:
-        // a fault leaves the register stack and the status word as they were.
-        for (unsigned op:{0xdbu,0xdfu}) for (unsigned address:{0x5010u,0x5ff7u,0x5ff9u,0x5ffdu,0x6010u,0xbff7u,0xbffdu,0xc010u}) {
-            const Operand operand={"mem",0,5,{uint8_t(address),uint8_t(address>>8),0,0},true};
-            char where[32];
-            std::snprintf(where,sizeof where," paged at %x",address);
-            add(code16 ? Bytes{0x67} : Bytes{},0,op,op==0xdb ? 7 : 6,&operand);
-            forms.back().setup=enable; forms.back().paged=true; forms.back().stores=true; forms.back().name+=where;
+    }
+
+    // Every x87 instruction with a memory operand, with paging on: the page
+    // at 6000h is read-only and the one at C000h absent. The operand lies in
+    // a page it may use, ends at the border of each of the two, crosses it at
+    // each place a transfer may end, and lies beyond it. Ring 3 cannot turn
+    // paging on, so there the code that enters ring 3 does. Each form that
+    // faults is there twice: once to the handler's first instruction, where
+    // memory shows what the instruction stored before the fault, and once
+    // restarted, where the state the form's epilogue stores shows what else
+    // it had changed. The handler also stores the environment as it finds
+    // it, which the fault must have left alone, where the Pentium leaves it
+    // alone too. It does not everywhere: a store that faults has already set
+    // the instruction and operand pointers, FSTP m80real from an empty
+    // register has raised its invalid operation as well, and FRSTOR has
+    // loaded the environment when a register's image faults. The RTL changes
+    // none of them, and there the handler notes the two words, or nothing.
+    // With CR0.TS set, or an unmasked exception pending for an instruction
+    // that waits, the instruction faults before it asks for its operand.
+    if (!unprotected) {
+        variant=0;
+        Bytes enable;
+        if (!ring3) {
+            for (uint32_t value:{0x9000u,0xe0010011u}) {
+                if (code16) enable.push_back(0x66);
+                enable.push_back(0xb8);
+                for (unsigned byte=0;byte<4;++byte) enable.push_back(uint8_t(value>>(8*byte)));
+                enable.insert(enable.end(),{0x0f,0x22,uint8_t(value==0x9000 ? 0xd8 : 0xc0)});
+            }
+        }
+        auto x87_paged=[&](const Bytes &size,unsigned op,unsigned field,unsigned length) {
+            std::set<unsigned> addresses={0x5010,0x6010,0xc010};
+            for (unsigned border:{0x6000u,0xc000u}) for (unsigned before:{1u,4u,8u,12u,length-1,length})
+                if (before<=length) addresses.insert(border-before);
+            const bool pointers=field==2 || field==3 || (op==0xdf && field>=6) || (op==0xdb && field==7);
+            const unsigned environment=length>=94 ? length-80 : 0;
+            for (unsigned address:addresses) for (bool recover:{false,true}) {
+                if (recover && address+length<=0x6000) continue;
+                Bytes prefixes=code16 ? Bytes{0x67} : Bytes{};
+                prefixes.insert(prefixes.end(),size.begin(),size.end());
+                const Operand operand={"mem",0,5,{uint8_t(address),uint8_t(address>>8),0,0},true};
+                char where[32];
+                std::snprintf(where,sizeof where," paged at %x",address);
+                add(prefixes,0,op,int(field),&operand);
+                forms.back().setup=enable; forms.back().paged=true; forms.back().recover=recover;
+                forms.back().note=op==0xdb && field==7 ? Form::Nothing : pointers ? Form::Words :
+                                  op==0xdd && field==4 && address+environment<=0xc000 ? Form::Nothing : Form::Environment;
+                forms.back().stores=true; forms.back().name+=where+std::string(recover ? " and restarted" : "");
+            }
+        };
+        for (unsigned field=0;field<8;++field) {
+            x87_paged({},0xd8,field,4); x87_paged({},0xda,field,4); x87_paged({},0xdc,field,8); x87_paged({},0xde,field,2);
+            if (field<4) {
+                if (field!=1) { x87_paged({},0xd9,field,4); x87_paged({},0xdb,field,4); x87_paged({},0xdd,field,8); x87_paged({},0xdf,field,2); }
+                continue;
+            }
+            // The operand size selects the layout of the environment.
+            if (field==4 || field==6) for (const Bytes &size:{Bytes{},Bytes{0x66}}) {
+                const bool small=code16==size.empty();
+                x87_paged(size,0xd9,field,small ? 14 : 28);
+                x87_paged(size,0xdd,field,small ? 94 : 108);
+            } else {
+                x87_paged({},0xd9,field,2);
+                x87_paged({},0xdb,field,10);
+                x87_paged({},0xdf,field,8);
+            }
+            if (field==4 || field==6) x87_paged({},0xdf,field,10);
+            if (field==7) x87_paged({},0xdd,field,2);
+        }
+        // Ring 0 sets CR0.TS, or leaves an invalid operation pending and
+        // unmasked with CR0.NE set: FLDZ; FDIVR ST(0),ST(0), then FLDCW.
+        if (!ring3) {
+            Bytes pending=enable;
+            pending[pending.size()-7]=0x31;
+            pending.insert(pending.end(),{0xd9,0xee,0xd8,0xf8});
+            if (code16) pending.insert(pending.end(),{0xc7,0x06,0x08,0x30,0x7e,0x03,0xd9,0x2e,0x08,0x30});
+            else pending.insert(pending.end(),{0x66,0xc7,0x05,0x08,0x30,0,0,0x7e,0x03,0xd9,0x2d,0x08,0x30,0,0});
+            Bytes switched=enable;
+            switched.insert(switched.end(),{0x0f,0x20,0xc0,0x0c,0x08,0x0f,0x22,0xc0});
+            struct Case { unsigned op, field; };
+            for (Case c:{Case{0xd8,0},Case{0xdd,3},Case{0xdb,5},Case{0xdb,7},Case{0xdf,4},Case{0xdf,6},Case{0xd9,4},
+                         Case{0xd9,6},Case{0xdd,4},Case{0xdd,6},Case{0xd9,5},Case{0xdd,7}})
+                for (unsigned address:{0x5ffeu,0xbffeu,0xc010u}) for (bool error:{false,true}) {
+                    const Operand operand={"mem",0,5,{uint8_t(address),uint8_t(address>>8),0,0},true};
+                    char where[32];
+                    std::snprintf(where,sizeof where," paged at %x",address);
+                    add(code16 ? Bytes{0x67} : Bytes{},0,c.op,int(c.field),&operand);
+                    forms.back().setup=error ? pending : switched; forms.back().paged=true; forms.back().stores=true;
+                    forms.back().name+=where+std::string(error ? " with an error pending" : " with TS set");
+                }
         }
     }
 
@@ -1178,6 +1266,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
     // the status word its store leaves, which tells an empty register from
     // one that holds the indefinite.
     const uint32_t x87_saved=0x8800, x87_environment=x87_saved+0x10, x87_registers=x87_saved+0x30;
+    const uint32_t x87_handler=0x8b00;
     uint32_t end=0, arrived=0;
     auto install=[&](const Form &f) {
         std::fill_n(bus.ram.data(),bus.ram.size(),0);
@@ -1195,6 +1284,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             Bytes enter={0x66,0xb8,0x10,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0xbc,0,0x2c,0,0,
                          0x66,0xb8,0x38,0,0x0f,0x00,0xd0,0x66,0xb8,0x40,0,0x0f,0x00,0xd8};
             const uint8_t iopl=f.iopl0 ? 0 : 0x30;
+            if (f.paged) enter.insert(enter.end(),{0xb8,0,0x90,0,0,0x0f,0x22,0xd8,0xb8,0x11,0,0x01,0xe0,0x0f,0x22,0xc0});
             if (virtual86) enter.insert(enter.end(),{0x6a,0,0x6a,0,0x6a,0,0x6a,0,0x6a,0,0x68,0,0x7f,0,0,
                                                      0x68,2,iopl,2,0,0x6a,0,0x68,0,2,0,0,0xcf});
             else enter.insert(enter.end(),{0x6a,0x0f,0x68,0,0x7f,0,0,0x68,2,iopl,0,0,0x6a,0x07,0x68,0,2,0,0,0xcf});
@@ -1216,7 +1306,9 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                 put(address,{uint8_t(value),uint8_t(value>>8),uint8_t(value>>16),uint8_t(value>>24)});
             };
             entry(0x9000,0xa067);
-            for (unsigned page=0;page<32;++page) entry(0xa000+4*page,page==0xc ? 0 : page*4096+(page==6 ? 0x25 : 0x67));
+            // Ring 3 turns paging on from the code at F0000h that enters it.
+            for (unsigned page=0;page<(ring3 ? 256u : 32u);++page)
+                entry(0xa000+4*page,page==0xc ? 0 : page*4096+(page==6 ? 0x25 : 0x67));
         }
         if (f.bitmap) {
             // The TSS grows by a bitmap for ports 0 to FFh and its closing byte.
@@ -1248,6 +1340,20 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             if (unprotected) put(4*vector,{uint8_t(target),uint8_t(target>>8),0,0});
             else put(0x1000+8*vector,{uint8_t(target),uint8_t(target>>8),8,0,0,gate,0,0});
             put(target,{0xeb,0xfe});
+        }
+        if (f.recover) {
+            // Ring-0 flat code: the error code, CR2 and the return address
+            // to 8A00h, the environment to 8A10h and back, both entries of
+            // the page table, and CR3 again to forget what is cached.
+            // FNSTENV and FLDENV, or FNSTCW and FNSTSW.
+            Bytes handler={0x58,0x1e,0x66,0xba,0x10,0,0x8e,0xda,
+                           0xa3,0x00,0x8a,0,0, 0x0f,0x20,0xd0, 0xa3,0x04,0x8a,0,0, 0x8b,0x44,0x24,0x04, 0xa3,0x08,0x8a,0,0};
+            if (f.note==Form::Environment) handler.insert(handler.end(),{0xd9,0x35,0x10,0x8a,0,0, 0xd9,0x25,0x10,0x8a,0,0});
+            if (f.note==Form::Words) handler.insert(handler.end(),{0xd9,0x3d,0x10,0x8a,0,0, 0xdd,0x3d,0x14,0x8a,0,0});
+            handler.insert(handler.end(),{0xc7,0x05,0x18,0xa0,0,0,0x67,0x60,0,0, 0xc7,0x05,0x30,0xa0,0,0,0x67,0xc0,0,0,
+                                          0x0f,0x20,0xd8,0x0f,0x22,0xd8,0x1f,0xcf});
+            put(x87_handler,handler);
+            put(0x1000+8*14,{uint8_t(x87_handler),uint8_t(x87_handler>>8),8,0,0,0x8e,0,0});
         }
         Bytes program=prologue(f);
         program.insert(program.end(),f.setup.begin(),f.setup.end());

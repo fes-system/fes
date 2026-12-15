@@ -942,18 +942,37 @@ module pcp5_boot16 (
     // x87_step: 0 to 6 the environment, 7 to 14 the registers, 15 FNINIT.
     logic [3:0] x87_step;
     logic x87_stepped, x87_registers, x87_restore, x87_native, x87_dword;
+    // A load that takes more than one transfer first reads, and leaves, the
+    // places a later transfer would fault at, in the order the Pentium
+    // reads them: the last word of the environment or FBLD's top word (1),
+    // then the last of FRSTOR's registers (2). So a page fault comes before
+    // the first field is loaded. x87_pass is X87_EA's second clock, which
+    // moves the address there.
+    logic [1:0] x87_probe;
+    logic x87_pass;
+    // FNSAVE turns the stack as it stores each register. After a page fault
+    // in a later one it loads back those it stored, last first, which turns
+    // the stack back and leaves each register as it was.
+    logic x87_unwind;
     pcp5_fp_format_pkg::step_t x87_kind;
     logic x87_real;
     // The whole image, which the first transfer checks against the limit.
     wire [6:0] x87_image_span=(x87_registers ? 7'd80 : 7'd0)+(x87_native || x87_dword ? 7'd28 : 7'd14);
     wire x87_environment_done=x87_native || x87_step==4'd6;
+    wire x87_large=x87_native || x87_dword;
     wire [3:0] x87_next_step=x87_step+4'd1;
     // Loads take the registers from the last down, stores from the first up.
     logic signed [7:0] x87_advance;
     always_comb begin
         logic [7:0] width;
         width=x87_native ? 8'd28 : x87_dword ? 8'd4 : 8'd2;
-        if (x87_step[3:0]>=4'd7) x87_advance=x87_restore ? -8'sd10 : 8'sd10;
+        if (x87_unwind) x87_advance=-8'sd10;
+        else if (x87_probe==2'd1) begin
+            // To the probe, on to the next one, or back to the operand.
+            x87_advance=!x87_stepped ? 8'sd8 : x87_large ? 8'sd24 : 8'sd12;
+            if (phase!=X87_EA) x87_advance=x87_registers ? 8'sd80 : -x87_advance;
+        end else if (x87_probe==2'd2) x87_advance=x87_large ? -8'sd104 : -8'sd92;
+        else if (x87_step[3:0]>=4'd7) x87_advance=x87_restore ? -8'sd10 : 8'sd10;
         else if (x87_environment_done && x87_restore) x87_advance=width+8'd70;
         else x87_advance=width;
     end
@@ -1073,9 +1092,18 @@ module pcp5_boot16 (
     // before the first transfer, so a fault leaves memory and the x87 state
     // as they were. The later steps then lie under the limit and pass their
     // own narrower checks.
-    wire x87_whole_check=x87_stepped && x87_step==0;
+    // FRSTOR's first probe checks the rest of the image from where it reads.
+    wire x87_whole_check=x87_stepped && x87_step==0 && (x87_probe==0 || (x87_probe==2'd1 && x87_registers));
+    wire [6:0] x87_check_span=x87_probe==0 ? x87_image_span : x87_large ? 7'd84 : 7'd82;
+    wire [31:0] x87_advanced=first_ea_offset+32'(x87_advance);
+    // A fault in a register FNSAVE stores after the first.
+    wire x87_fault_unwinds=x87_stepped && x87_registers && !x87_restore && x87_step>4'd7 && x87_step!=4'd15;
+    // A page fault in the operand of an x87 instruction, which the unit
+    // has not issued: it issues with the last transfer that succeeds. The
+    // fault is the sequencer's, by the route its own operands take.
+    wire x87_memory_fault=scalar_x87_active && scalar_x87_memory && mem_ready && mem_fault;
     assign scalar_x87_limit_fault=scalar_x87_active && scalar_x87_memory &&
-                                 (x87_whole_check ? x87_past(x87_image_span) :
+                                 (x87_whole_check ? x87_past(x87_check_span) :
                                   scalar_x87_tword ? x87_past(7'd10) : x87_past(scalar_x87_span));
     // The selector's address wraps at the address size after the offset field.
     // CMPXCHG8B's quadword does not wrap at 64 KiB.
@@ -2243,7 +2271,8 @@ module pcp5_boot16 (
     logic [31:0] system_fault_linear;
     logic [3:0] system_fault_code;
     always_ff @(posedge clk) begin
-        if (!reset && (loading_descriptor || task_image || event_gate) && mem_valid && mem_ready && mem_fault) begin
+        if (!reset && (((loading_descriptor || task_image || event_gate) && mem_valid && mem_ready && mem_fault) ||
+                       x87_memory_fault)) begin
             system_fault_linear<=fault_linear;
             system_fault_code<=fault_code;
         end
@@ -2328,7 +2357,8 @@ module pcp5_boot16 (
             if (protected_irq_enable) begin protected_iret<=0; phase<=PM_EVENT; end
             else phase<=IRQ_STACK;
         end else if (protected_irq_enable && cr0[31] &&
-                     ((fetch_exception && boundary) || (valid && memory_fault))) begin
+                     ((fetch_exception && boundary) || (valid && memory_fault) ||
+                      (x87_memory_fault && !x87_fault_unwinds))) begin
             enter_exception(ip,8'd14,fault_linear,fault_code);
         end else if (valid && phase==RUN && undefined_opcode && (protected_irq_enable || !cr0[0])) begin
             if (cr0[0]) enter_exception(ip,8'd6,32'd0,4'd0);
@@ -2412,6 +2442,7 @@ module pcp5_boot16 (
                         x87_native<=x87_native_layout;
                         x87_dword<=wide;
                         x87_real<=!pm;
+                        x87_probe<=0; x87_pass<=0; x87_unwind<=0;
                         if (x87_pair) begin
                             scalar_x87_modrm<=8'hc1;
                             x87_kind<=mr==8'hf5 ? pcp5_fp_format_pkg::STEP_PREM1 :
@@ -2429,6 +2460,14 @@ module pcp5_boot16 (
                                 scalar_x87_modrm<={2'b00,field==3'd4 ? 3'd5 : 3'd7,3'd0};
                                 x87_kind<=wide ? pcp5_fp_format_pkg::STEP_FIELD32 : pcp5_fp_format_pkg::STEP_FIELD16;
                             end
+                        end
+                        // A probe is a field of the environment that no step loads.
+                        if ((x87_state && field==3'd4 && !(op==8'hd9 && x87_native_layout)) ||
+                            (sequencer_x87_memory && op==8'hdf && field==3'd4)) begin
+                            x87_probe<=2'd1;
+                            scalar_x87_opcode<=8'hd9;
+                            scalar_x87_modrm<=8'h2f;
+                            x87_kind<=x87_state && wide ? pcp5_fp_format_pkg::STEP_FIELD32 : pcp5_fp_format_pkg::STEP_FIELD16;
                         end
                     end
                     if (multiply) begin
@@ -2673,16 +2712,44 @@ module pcp5_boot16 (
                     phase<=ALU_EA;
                 end
                 X87_EA: begin
-                    first_ea_offset<=operand_offset; phase<=X87_EXEC;
+                    x87_pass<=0;
+                    if (x87_pass) begin first_ea_offset<=x87_advanced; phase<=X87_EXEC; end
+                    else begin
+                        first_ea_offset<=operand_offset;
+                        if (x87_probe!=0) x87_pass<=1;
+                        else phase<=X87_EXEC;
+                    end
                 end
                 X87_EXEC: begin
-                    if (scalar_x87_done && x87_kind[3:2]!=0) begin
+                    if (x87_memory_fault && x87_fault_unwinds && protected_irq_enable) begin
+                        // FNSAVE's later registers come here. X87_EA
+                        // moves the address back, out of the engine's stop.
+                        x87_unwind<=1; x87_pass<=1;
+                        x87_step<=x87_step-4'd1;
+                        scalar_x87_modrm<=8'h28;
+                        phase<=X87_EA;
+                    end else if (scalar_x87_done && x87_unwind) begin
+                        x87_step<=x87_step-4'd1;
+                        first_ea_offset<=x87_advanced;
+                        if (x87_step==4'd7) enter_exception(ip,8'd14,system_fault_linear,system_fault_code);
+                    end else if (scalar_x87_done && x87_probe!=0) begin
+                        first_ea_offset<=x87_advanced;
+                        if (x87_probe==2'd1 && x87_registers) x87_probe<=2'd2;
+                        else begin
+                            // The instruction itself, or its first step.
+                            x87_probe<=0;
+                            scalar_x87_opcode<=x87_stepped ? 8'hd9 : 8'hdf;
+                            // FBLD's own byte goes into the opcode the unit keeps.
+                            scalar_x87_modrm<=!x87_stepped ? mr : x87_native ? 8'h20 : 8'h28;
+                            if (!x87_stepped || x87_native) x87_kind<=pcp5_fp_format_pkg::STEP_NONE;
+                        end
+                    end else if (scalar_x87_done && x87_kind[3:2]!=0) begin
                         scalar_x87_opcode<=8'h9b;
                         x87_kind<=pcp5_fp_format_pkg::STEP_NONE;
                     end else if (scalar_x87_done && x87_stepped &&
                         !(x87_step==4'd15 || (x87_step==4'd14 && x87_restore) || (x87_environment_done && x87_step<4'd7 && !x87_registers))) begin
                         // The next step of a state transfer, at its own address.
-                        first_ea_offset<=first_ea_offset+32'(x87_advance);
+                        first_ea_offset<=x87_advanced;
                         x87_step<=x87_next_step;
                         if (x87_step<4'd7) begin
                             if (!x87_environment_done) scalar_x87_modrm[2:0]<=x87_next_step[2:0];

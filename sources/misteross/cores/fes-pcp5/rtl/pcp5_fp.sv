@@ -1185,10 +1185,11 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire [2:0] left_top = action == LOAD ? top - 3'd1 : pop ? top + (compare_pop2 ? 3'd2 : 3'd1) : top;
     wire [2:0] exchanged = left_top + exchange_index;
     // Of a state transfer's steps only the first of a load waits: its
-    // control word may unmask what the status word then holds.
+    // control word may unmask what the status word then holds. Field 7 is
+    // the read that probes for a page fault before that first step.
     wire nonwaiting = action inside {STORE_STATUS,STORE_CONTROL,STORE_ENV,INIT,CLEAR_FLAGS,LEGACY,
                                      FIELD_STORE,IMAGE_LOAD,IMAGE_STORE} ||
-                      (action == FIELD_LOAD && field != 0);
+                      (action == FIELD_LOAD && field != 0 && field != 7);
     assign waits_for_error = pending_error && action != INVALID && !nonwaiting;
     // Segment bounds depend on the encoded operand. An unmasked store
     // exception suppresses its request but does not select a different span.
