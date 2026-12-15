@@ -1049,7 +1049,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             producer_name = core.replace('-', '_')
             sources = [root / 'scripts' / ('build_fes_' + producer_name + '.py'),
                        root / 'scripts' / ('build_fes_' + producer_name + '_oss.py')]
-            if core in ('application', 'menu', 'z80', 'riscv', 'pcxt', 'pc386', 'sdram', 'clock', 'm68070'):
+            if core in ('application', 'menu', 'z80', 'riscv', 'pcxt', 'pc386', 'sdram', 'clock', 'm68070', 'cdi'):
                 sources.append(root / ('scripts/sim_fes_' + core + '.py'))
             if core == 'zx81':
                 sources.append(root / 'scripts/sim_fes_zx81_session.py')
@@ -1422,7 +1422,10 @@ class PullRequestNarrowingTests(unittest.TestCase):
         self.assertEqual(self.cores('cores/fes-common/rtl/sdram/fes_sdram.v'), ['sdram'])
         self.assertEqual(self.cores('cores/fes-common/rtl/i386/fes_x87_core.sv'), ['de25-x87'])
         self.assertEqual(self.cores('cores/fes-common/rtl/clock/fes_clock_measure.v'), ['clock'])
-        self.assertEqual(self.cores('cores/fes-common/rtl/m68070/fes_68070_cpu.sv'), ['m68070'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/m68070/fes_68070_cpu.sv'), ['cdi', 'm68070'])
+        self.assertEqual(self.cores('cores/fes-common/sim/m68070/part_tb.cpp'), ['m68070'])
+        self.assertEqual(self.cores('cores/fes-cdi/rtl/cdi_mcd212.sv'), ['cdi'])
+        self.assertEqual(self.cores('scripts/sim_fes_cdi.py'), ['cdi'])
         self.assertEqual(self.cores('cores/fes-common/sim/m68070/m68070_bench.h'), ['m68070'])
         self.assertEqual(self.cores('scripts/fes_68070_oracle.py'), ['m68070'])
         self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_i2s.v'), ['application'])
@@ -1454,7 +1457,8 @@ class PullRequestNarrowingTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1] / 'sources/misteross'
         recipes = {'application': ['scripts/sim_fes_application.py'], 'z80': ['scripts/sim_fes_z80.py'],
                    'sdram': ['scripts/sim_fes_sdram.py'], 'de25-x87': ['boards/de25nano/x87/build.py'],
-                   'clock': ['scripts/sim_fes_clock.py'], 'm68070': ['scripts/sim_fes_m68070.py']}
+                   'clock': ['scripts/sim_fes_clock.py'], 'm68070': ['scripts/sim_fes_m68070.py'],
+                   'cdi': ['scripts/sim_fes_cdi.py']}
         self.assertEqual(set(recipes), set(BENCH_INPUTS))
         for bench, paths in BENCH_INPUTS.items():
             text = ''.join((root / name).read_text() for name in recipes[bench])

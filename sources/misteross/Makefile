@@ -107,6 +107,7 @@ help:
 		"  sim-fes-aica-sdram  Test the Dreamcast wave RAM through the shared SDRAM controller" \
 		"  sim-fes-riscv  Test the original RV32I CPU, the fes.riscv system and its board shell" \
 		"  sim-fes-m68070  Test the original SCC68070 CPU engine" \
+		"  sim-fes-cdi     Test the CD-i processor and system controller" \
 		"  build-fes-riscv  Seal FES RISC-V (CACHE_ROOT= for shared cache, GPU_ROUTER=HIP|CUDA, default HIP)" \
 		"  sim-fes-tms9918-timing  Check the shared ~60 Hz NTSC raster enable across Coleco clock rates" \
 		"  sim-fes-coleco-oss  Test the OSS-conditional ColecoVision RAM and shell paths" \
@@ -275,6 +276,11 @@ sim-fes-de25-clktest:
 sim-fes-m68070:
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_m68070.py --verilator "$(VERILATOR)"
+
+.PHONY: sim-fes-cdi
+sim-fes-cdi:
+	$(require_local_sim)
+	$(PYTHON) scripts/sim_fes_cdi.py --verilator "$(VERILATOR)"
 
 sim-fes-clock:
 	$(require_local_sim)
