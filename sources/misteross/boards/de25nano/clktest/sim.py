@@ -40,9 +40,9 @@ def run():
 
     cases = (
         ('video', 'fes_de25_clktest_video', [],
-         ['fes_de25_clktest_video.v', 'fes_video_720p.v', 'ram_font.v'], 'video_tb.cpp'),
+         ['fes_de25_clktest_video.v', 'ram_font.v'], 'video_tb.cpp'),
         ('standard', 'fes_de25_clktest_standard',
-         ['-GGATE_CYCLES=10000', '-GSCALE_MUL=10000', '-GTOLERANCE_HZ=15000'],
+         ['--public-flat-rw', '-GGATE_CYCLES=10000', '-GSCALE_MUL=10000', '-GTOLERANCE_HZ=15000'],
          sorted(p.name for p in staged.glob('*.v')), 'standard_tb.cpp'),
     )
     for name, top, flags, inputs, bench in cases:

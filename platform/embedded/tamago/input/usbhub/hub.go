@@ -169,11 +169,12 @@ type GamepadDevice struct {
 
 // Config configures optional Bluetooth bond/firmware persistence and logging.
 type Config struct {
-	Bonds         *l2cap.BondStore
-	Firmware      hci.FirmwareLoader
-	Now           func() time.Time
-	PersistBonds  func(context.Context, []byte) error
-	OnDeviceEvent func(DeviceEvent)
+	Bonds            *l2cap.BondStore
+	Firmware         hci.FirmwareLoader
+	Now              func() time.Time
+	PersistBonds     func(context.Context, []byte) error
+	OnDeviceEvent    func(DeviceEvent)
+	OnBluetoothTrace func(string)
 }
 
 type wiredKeyboardSlot struct {
@@ -313,10 +314,15 @@ type splitPumpBus interface {
 	HasInFlightSplit() bool
 }
 
+type activeSplitDrainBus interface {
+	HasActiveSplit() bool
+	ServiceInFlightSplits() error
+}
+
 const (
-	splitPumpMaxWindow = 2 * time.Millisecond
-	splitPumpStepWait  = 150 * time.Microsecond
-	splitPumpMaxIters  = 40
+	splitPumpMaxWindow = 4 * time.Millisecond
+	splitPumpStepWait  = 125 * time.Microsecond
+	splitPumpMaxIters  = 64
 )
 
 // NewHub constructs a Hub over bus. Call Close when shutting down wired pipes;
@@ -345,6 +351,7 @@ func NewHub(bus usb.BusHost, cfg Config) (*Hub, error) {
 		h.btGamepads[i] = usb.GamepadState{Hat: -1}
 	}
 	h.bt = bt.NewManager(bus, cfg.Bonds, cfg.Firmware, cfg.Now)
+	h.bt.OnTrace = cfg.OnBluetoothTrace
 	h.bt.OnSlotKeyboardReport = func(slot uint8, report []byte) {
 		if slot >= hidp.MaxPlayerSlots || !validBootKeyboardReport(report) {
 			return
@@ -592,19 +599,35 @@ func (h *Hub) resetSplitTimer(d time.Duration) <-chan time.Time {
 	return h.splitTimer.C
 }
 
+func (h *Hub) waitSplitStep(ready <-chan struct{}) {
+	if ready != nil {
+		timerC := h.resetSplitTimer(splitPumpStepWait)
+		select {
+		case <-ready:
+		case <-timerC:
+		}
+		return
+	}
+	runtime.Gosched()
+}
+
+func (h *Hub) pumpActiveSplits(drain activeSplitDrainBus) error {
+	deadline := h.cfg.Now().Add(splitPumpMaxWindow)
+	ready := h.bus.Ready()
+	for iter := 0; iter < splitPumpMaxIters && drain.HasActiveSplit() && h.cfg.Now().Before(deadline); iter++ {
+		h.waitSplitStep(ready)
+		if err := drain.ServiceInFlightSplits(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (h *Hub) pumpInFlightSplits(sp splitPumpBus) error {
 	deadline := h.cfg.Now().Add(splitPumpMaxWindow)
 	ready := h.bus.Ready()
 	for iter := 0; iter < splitPumpMaxIters && sp.HasInFlightSplit() && h.cfg.Now().Before(deadline); iter++ {
-		if ready != nil {
-			timerC := h.resetSplitTimer(splitPumpStepWait)
-			select {
-			case <-ready:
-			case <-timerC:
-			}
-		} else {
-			runtime.Gosched()
-		}
+		h.waitSplitStep(ready)
 		if err := h.bus.Service(); err != nil {
 			return err
 		}
@@ -612,47 +635,36 @@ func (h *Hub) pumpInFlightSplits(sp splitPumpBus) error {
 	return nil
 }
 
-// Service advances the USB bus, processes live attach/detach transitions across
-// wired HID keyboards, wired HID gamepads, and Bluetooth HCI dongles, and polls
-// active input streams without allocating on the steady-state hot path.
-func (h *Hub) Service() error {
-	if h == nil || h.bus == nil {
-		return errors.New("usbhub: nil bus host")
-	}
+func (h *Hub) serviceBusAndSplits() (deferred bool, err error) {
 	if err := h.bus.Service(); err != nil {
 		if errors.Is(err, usbcontrol.ErrTransition) || errors.Is(err, usbcontrol.ErrBusy) {
-			return nil
+			return true, nil
 		}
-		return err
+		return false, err
+	}
+	if drain, ok := h.bus.(activeSplitDrainBus); ok {
+		if drain.HasActiveSplit() {
+			if err := h.pumpActiveSplits(drain); err != nil {
+				if errors.Is(err, usbcontrol.ErrTransition) || errors.Is(err, usbcontrol.ErrBusy) {
+					return true, nil
+				}
+				return false, err
+			}
+		}
+		return false, nil
 	}
 	if sp, ok := h.bus.(splitPumpBus); ok && sp.HasInFlightSplit() {
 		if err := h.pumpInFlightSplits(sp); err != nil {
 			if errors.Is(err, usbcontrol.ErrTransition) || errors.Is(err, usbcontrol.ErrBusy) {
-				return nil
+				return true, nil
 			}
-			return err
+			return false, err
 		}
 	}
-	if !h.initialized {
-		h.initialized = true
-		for _, dev := range h.bus.Devices() {
-			h.attachDevice(dev)
-		}
-	}
-	for {
-		ev, ok := h.bus.NextEvent()
-		if !ok {
-			break
-		}
-		switch ev.Kind {
-		case usb.DeviceAttached:
-			h.attachDevice(ev.Device)
-			h.bt.HandleBusEvent(ev)
-		case usb.DeviceDetached:
-			h.detachDevice(ev.Device.Address)
-			h.bt.HandleBusEvent(ev)
-		}
-	}
+	return false, nil
+}
+
+func (h *Hub) serviceWiredPipes() error {
 	for i := range h.wiredKeyboards {
 		if !h.wiredKeyboards[i].active {
 			continue
@@ -742,6 +754,58 @@ func (h *Hub) Service() error {
 				break
 			}
 		}
+	}
+	return nil
+}
+
+// ServiceFast advances the USB bus and polls already-attached wired HID and
+// Bluetooth ACL input streams without running blocking HCI commands, pairing
+// window expiry, or dongle enumeration. Safe inside bounded scanout callbacks.
+func (h *Hub) ServiceFast() error {
+	if h == nil || h.bus == nil {
+		return errors.New("usbhub: nil bus host")
+	}
+	if deferred, err := h.serviceBusAndSplits(); err != nil || deferred {
+		return err
+	}
+	if err := h.serviceWiredPipes(); err != nil {
+		return err
+	}
+	return h.bt.ServiceDataOnly()
+}
+
+// Service advances the USB bus, processes live attach/detach transitions across
+// wired HID keyboards, wired HID gamepads, and Bluetooth HCI dongles, and polls
+// active input streams without allocating on the steady-state hot path.
+func (h *Hub) Service() error {
+	if h == nil || h.bus == nil {
+		return errors.New("usbhub: nil bus host")
+	}
+	if deferred, err := h.serviceBusAndSplits(); err != nil || deferred {
+		return err
+	}
+	if !h.initialized {
+		h.initialized = true
+		for _, dev := range h.bus.Devices() {
+			h.attachDevice(dev)
+		}
+	}
+	for {
+		ev, ok := h.bus.NextEvent()
+		if !ok {
+			break
+		}
+		switch ev.Kind {
+		case usb.DeviceAttached:
+			h.attachDevice(ev.Device)
+			h.bt.HandleBusEvent(ev)
+		case usb.DeviceDetached:
+			h.detachDevice(ev.Device.Address)
+			h.bt.HandleBusEvent(ev)
+		}
+	}
+	if err := h.serviceWiredPipes(); err != nil {
+		return err
 	}
 	wasPairing := h.bt.PairingActive()
 	wasDirty := h.cfg.Bonds != nil && h.cfg.Bonds.Dirty()

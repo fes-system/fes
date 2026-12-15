@@ -58,7 +58,7 @@ def select_boot(read, cpu):
 
 ADAPTOR = ROOT + "at_machine.py"
 LEAN = pc.BOARD + "pcp5/lean.py"
-COMMON_I386 = ("fes_i386_pkg.sv", "fes_i386_tlb.sv")
+COMMON_I386 = ("fes_i386_pkg.sv",)
 
 
 def boot_netlist(sources, files, model, unused_cpu, *, connect, bus, core, lean_configure, elaborate, derivations):

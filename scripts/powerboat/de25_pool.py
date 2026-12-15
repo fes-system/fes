@@ -2,14 +2,15 @@
 """Capability-aware physical-board selection and FIFO lease queue for DE25 kits.
 
 DE25 kits of one type are equivalent (Deano, 2026-12-10, fes#133): both J8G and
-CBL take any DE25 job and the first free one is used. The one difference is HDMI
-capture. Both kits share a single physical HDMI switch, normally routed to CBL, so
-jobs that need video (or do not declare ``needs_video``, which counts as video) go
-to CBL. J8G only gets capture when Deano flips the switch by hand; then record it
-with DE25_HDMI_SWITCH=J8G or a one-word file ``DE25_HDMI_SWITCH`` next to this
-module. A video job is never put on J8G while the switch is on CBL. Jobs that
-explicitly declare ``needs_video`` = no try the kit without capture first so CBL
-stays free for video jobs.
+CBL take any DE25 job and the first free capable one is used. The one difference
+is HDMI capture. Both kits share a single physical HDMI switch. Capture defaults
+to J8G (Deano, 2026-12-15): CBL has a USB fault, so video jobs and jobs that do
+not declare ``needs_video`` go to J8G and wait for it. ``--kit CBL`` with video
+is refused while capture is on J8G. Jobs that declare ``needs_video`` = no prefer
+CBL, which leaves J8G free for video. Record a moved switch with
+DE25_HDMI_SWITCH=CBL or J8G, or a one-word file ``DE25_HDMI_SWITCH`` next to this
+module. ``DE25_HDMI_SWITCH=J8G`` still pins capture to J8G. A video job is never
+put on the kit that does not have capture.
 
 Callers passing ``--wait`` join a file-backed FIFO ticket queue under
 ``DE25_QUEUE_DIR`` (default ``/home/deano/fes-hil/locks/de25-queue``). Each waiter
@@ -102,14 +103,20 @@ def _poll_seconds(override: float | None = None) -> float:
 
 
 def hdmi_switch() -> str:
-    """Serial of the board the shared HDMI capture switch is routed to (default CBL)."""
+    """Serial of the board the shared HDMI capture switch is routed to (default J8G).
+
+    Unset, empty, J8G and TRWU8J8G select J8G. CBL and TRWU8CBL select CBL.
+    The environment wins over the switch file. Any other value selects J8G.
+    """
     raw = os.environ.get("DE25_HDMI_SWITCH")
     if not raw:
         try:
             raw = SWITCH_FILE.read_text()
         except OSError:
             raw = ""
-    return "TRWU8J8G" if raw.strip().upper() in ("J8G", "TRWU8J8G") else "TRWU8CBL"
+    if raw.strip().upper() in ("CBL", "TRWU8CBL"):
+        return "TRWU8CBL"
+    return "TRWU8J8G"
 
 
 def board_capabilities(name: str, switch: str | None = None) -> frozenset:
@@ -215,17 +222,21 @@ def check() -> dict:
     both = ("TRWU8J8G", "TRWU8CBL")
     j8g, cbl = "TRWU8J8G", "TRWU8CBL"
     checks = {
-        "video_picks_cbl": choose_board(True, both, cbl) == cbl,
-        "undeclared_defaults_to_video": choose_board(None, both, cbl) == cbl,
-        "nonvideo_prefers_kit_without_capture": choose_board(False, both, cbl) == j8g,
-        "nonvideo_uses_cbl_when_j8g_busy": choose_board(False, (cbl,), cbl) == cbl,
-        "nonvideo_uses_j8g_when_cbl_busy": choose_board(False, (j8g,), cbl) == j8g,
-        "video_never_uses_j8g_while_switch_on_cbl": choose_board(True, (j8g,), cbl) is None,
-        "undeclared_never_uses_j8g_while_switch_on_cbl": choose_board(None, (j8g,), cbl) is None,
-        "refusal_names_hdmi_switch": "flip the shared HDMI switch" in refusal(True, (j8g,), cbl),
-        "no_refusal_when_capture_kit_free": refusal(True, both, cbl) == "",
-        "flipped_switch_video_picks_j8g": choose_board(True, both, j8g) == j8g,
-        "flipped_switch_video_never_uses_cbl": choose_board(True, (cbl,), j8g) is None,
+        "video_picks_j8g": choose_board(True, both, j8g) == j8g,
+        "undeclared_defaults_to_video": choose_board(None, both, j8g) == j8g,
+        "nonvideo_prefers_kit_without_capture": choose_board(False, both, j8g) == cbl,
+        "nonvideo_uses_j8g_when_cbl_busy": choose_board(False, (j8g,), j8g) == j8g,
+        "nonvideo_uses_cbl_when_j8g_busy": choose_board(False, (cbl,), j8g) == cbl,
+        "video_never_uses_cbl_while_switch_on_j8g": choose_board(True, (cbl,), j8g) is None,
+        "undeclared_never_uses_cbl_while_switch_on_j8g": choose_board(None, (cbl,), j8g) is None,
+        "video_kit_cbl_refused": _ticket_candidates(True, "CBL", j8g) == (),
+        "undeclared_kit_cbl_refused": _ticket_candidates(None, "CBL", j8g) == (),
+        "nonvideo_kit_cbl_allowed": _ticket_candidates(False, "CBL", j8g) == (cbl,),
+        "refusal_names_hdmi_switch": "flip the shared HDMI switch" in refusal(True, (cbl,), j8g),
+        "no_refusal_when_capture_kit_free": refusal(True, both, j8g) == "",
+        "cbl_switch_video_picks_cbl": choose_board(True, both, cbl) == cbl,
+        "cbl_switch_video_never_uses_j8g": choose_board(True, (j8g,), cbl) is None,
+        "cbl_switch_nonvideo_prefers_j8g": choose_board(False, both, cbl) == j8g,
     }
     return {"passed": all(checks.values()), "checks": checks}
 
@@ -276,27 +287,99 @@ def _unverified_mutation(run_dir: str | None) -> str:
     return ""
 
 
+def _read_json(path: Path) -> dict | None:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def _explicitly_unmutated(run_dir: str | None) -> bool:
     """True only when ``DE25_RUN_DIR/state.json`` explicitly records ``mutated: false``."""
     if not run_dir:
         return False
-    try:
-        state = json.loads((Path(run_dir) / "state.json").read_text())
-    except (OSError, ValueError):
-        return False
+    state = _read_json(Path(run_dir) / "state.json")
     return isinstance(state, dict) and state.get("mutated") is False
 
 
+def _kit_tokens(board: dict) -> set[str]:
+    serial = board["serial"]
+    return {serial, board["kit_id"], SHORT[serial]}
+
+
+def _verdict_matches_kit(board: dict, verdict: dict) -> bool:
+    """True when every kit identity the verdict names is this board.
+
+    A verdict with ``restore_verified`` and no kit identity does not match:
+    a reused run directory must not free the wrong kit.
+    """
+    named = []
+    for key in ("serial", "kit", "kit_id", "board"):
+        value = verdict.get(key)
+        if isinstance(value, str) and value.strip():
+            named.append(value.strip())
+    if not named:
+        return False
+    accept = _kit_tokens(board)
+    return all(value in accept for value in named)
+
+
+def _verified_restore(board: dict, run_dir: str | None) -> bool:
+    """True when ``verdict.json`` says this kit's restore was verified."""
+    if not run_dir:
+        return False
+    verdict = _read_json(Path(run_dir) / "verdict.json")
+    if not verdict or verdict.get("restore_verified") is not True:
+        return False
+    return _verdict_matches_kit(board, verdict)
+
+
+def _never_claimed_or_mutated(run_dir: str | None) -> bool:
+    """True when the job left no claim and no mutation.
+
+    A missing run directory or a missing ``state.json`` recorded nothing, so
+    the job never claimed or mutated the kit. An unreadable ``state.json`` is
+    not that proof. ``claimed: true`` or ``mutated: true`` did touch it.
+    """
+    if not run_dir:
+        return True
+    path = Path(run_dir) / "state.json"
+    if not path.exists():
+        return True
+    state = _read_json(path)
+    if state is None:
+        return False
+    return state.get("claimed") is not True and state.get("mutated") is not True
+
+
+def _free_line(board: dict, end: str, note: str = "") -> str:
+    line = f"\n## {board['free_marker']} \u2014 {board['kit_id']}; de25-pool-run ended {end}"
+    if note:
+        return f"{line}; {note}.\n"
+    return f"{line}.\n"
+
+
 def _release_text(board: dict, name: str, rc, end: str) -> str:
-    """Ledger entry written when a pool job exits. FREE only when nothing is left unrestored."""
+    """Ledger entry written when a pool job exits. FREE only when nothing is left unrestored.
+
+    A non-zero job rc is not itself a restore failure. ``verdict.json`` with
+    ``restore_verified: true`` for this kit releases FREE and records ``job_rc``
+    separately. A preflight exit (rc=3) that never claimed or mutated the kit
+    is unmutated. A real unverified change stays ``RESTORE_INCOMPLETE``.
+    """
     last = _last_heading(board["status"])
     if "RESTORE_INCOMPLETE" in last:
         return ""  # the runner already marked the kit; never write FREE over it
     if _heading_free(board, last):
         return ""  # the child runner already verified restore and released FREE
     run_dir = os.environ.get("DE25_RUN_DIR")
+    verified = _verified_restore(board, run_dir)
+    preflight = rc == 3 and _never_claimed_or_mutated(run_dir)
     reason = ""
-    if rc is None:
+    if verified or preflight:
+        reason = ""
+    elif rc is None:
         reason = "pool interrupted before the child exited"
     elif rc == 75:
         reason = "child exited rc=75 (runner reports no verified restore)"
@@ -307,7 +390,11 @@ def _release_text(board: dict, name: str, rc, end: str) -> str:
     if reason:
         return (f"\n## KIT D25 RESTORE_INCOMPLETE \u2014 {board['kit_id']}; de25-pool-run ended {end} rc={rc}; "
                 f"{reason}. Needs a human restore check before the kit is FREE.\n")
-    return f"\n## {board['free_marker']} \u2014 {board['kit_id']}; de25-pool-run ended {end}.\n"
+    if verified and rc not in (0, None):
+        return _free_line(board, end, f"restore_verified=true job_rc={rc}")
+    if preflight:
+        return _free_line(board, end, "preflight rc=3 before claim or mutation")
+    return _free_line(board, end)
 
 
 @contextmanager
@@ -663,7 +750,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--needs-video", choices=("yes", "no"), default=None,
                         help="job requirement; omitted means video")
     parser.add_argument("--kit", choices=("J8G", "CBL"), default=None,
-                        help="optional: restrict --run to one kit; a video job on J8G is refused while the HDMI switch is on CBL")
+                        help="optional: restrict --run to one kit; a video job on CBL is refused while HDMI capture is on J8G")
     parser.add_argument("--wait", action="store_true",
                         help="wait in FIFO queue until an eligible DE25 kit is free")
     parser.add_argument("--wait-timeout", type=float, default=0.0,

@@ -2360,3 +2360,123 @@ func TestPairingRemainingAndDisconnectAddr(t *testing.T) {
 		t.Fatalf("expected both HID channels closed immediately, got %v", closedPSMs)
 	}
 }
+
+func TestExtendedInquiryEIRNameConfigMTURetryAndServiceDataOnly(t *testing.T) {
+	bus := newL2CAPMockBus()
+	tr, err := hci.Open(bus, bus.dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(3500, 0)
+	mgr, err := NewManager(tr, NewBondStore(), func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := mgr.SetPairingMode(true, 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	// Send Extended Inquiry Result with EIR Complete Local Name "DualSense Wireless Controller".
+	peer, _ := ParseBDAddr("AA:BB:CC:DD:EE:42")
+	nameBytes := []byte("DualSense Wireless Controller")
+	eir := make([]byte, 2+15+2+len(nameBytes))
+	eir[0] = hci.EventExtendedInquiryResult
+	eir[1] = byte(15 + 2 + len(nameBytes))
+	eir[2] = 1
+	copy(eir[3:9], peer[:])
+	eir[9] = 1                               // psrm R1
+	eir[11], eir[12], eir[13] = 0x08, 0x25, 0x00 // CoD Gamepad
+	eir[17] = byte(1 + len(nameBytes))       // AD length
+	eir[18] = 0x09                           // Complete Local Name
+	copy(eir[19:], nameBytes)
+	bus.evPipe.inQueue = append(bus.evPipe.inQueue, eir)
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Complete connection: must NOT send OpcodeRemoteNameRequest because EIR supplied the name.
+	beforeCmds := len(bus.cmds)
+	connEv := append([]byte{hci.EventConnectionComplete, 11, 0, 0x42, 0x00}, peer[:]...)
+	connEv = append(connEv, 0x01, 0x01)
+	bus.evPipe.inQueue = append(bus.evPipe.inQueue, connEv)
+	for range 3 {
+		if err := mgr.Service(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, op := range bus.cmds[beforeCmds:] {
+		if op == hci.OpcodeRemoteNameRequest {
+			t.Fatal("unexpected RemoteNameRequest when EIR already supplied controller name")
+		}
+	}
+
+	// Peer accepts Control PSM 0x0011 (lcid 0x0040 -> rcid 0x0050), sends ConfigReq, then rejects MTU=672 proposing MTU=185.
+	var openedCtrl bool
+	mgr.OnChannelOpen = func(_ uint16, _ BDAddr, name string, kind controllers.Kind, psm uint16) {
+		if psm == PSMHIDControl && name == "DualSense Wireless Controller" && kind == controllers.KindDualSense {
+			openedCtrl = true
+		}
+	}
+	bus.aclInPipe.inQueue = append(bus.aclInPipe.inQueue,
+		makeACLPacket(0x0042, hci.ACLBoundaryFirstAutoFlush, CIDSignaling, []byte{sigConnRsp, 1, 8, 0, 0x50, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00}),
+		makeACLPacket(0x0042, hci.ACLBoundaryFirstAutoFlush, CIDSignaling, []byte{sigConfigReq, 1, 4, 0, 0x40, 0x00, 0x00, 0x00}),
+		makeACLPacket(0x0042, hci.ACLBoundaryFirstAutoFlush, CIDSignaling, []byte{sigConfigRsp, 2, 10, 0, 0x40, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x02, 185, 0}),
+	)
+	for range 3 {
+		if err := mgr.Service(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var sawRetriedMTU bool
+	for _, pkt := range bus.aclOutPipe.outLog {
+		// sigConfigReq MTU=185 (0xb9 0x00) in bytes [18:20]
+		if len(pkt) == 20 && pkt[8] == sigConfigReq && pkt[18] == 185 && pkt[19] == 0 {
+			sawRetriedMTU = true
+		}
+	}
+	if !sawRetriedMTU {
+		t.Fatalf("expected ConfigReq retry with peer-proposed MTU=185, outLog=%x", bus.aclOutPipe.outLog)
+	}
+	bus.aclInPipe.inQueue = append(bus.aclInPipe.inQueue,
+		makeACLPacket(0x0042, hci.ACLBoundaryFirstAutoFlush, CIDSignaling, []byte{sigConfigRsp, 3, 6, 0, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00}),
+	)
+	for range 2 {
+		if err := mgr.Service(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !openedCtrl {
+		t.Fatal("expected Control channel to open after ConfigRsp MTU retry")
+	}
+
+	// ServiceDataOnly past pairing expiry must NOT emit HCI commands or expire pairing.
+	if err := mgr.SetPairingMode(true, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(20 * time.Second)
+	cmdsBefore := len(bus.cmds)
+	if err := mgr.ServiceDataOnly(); err != nil {
+		t.Fatal(err)
+	}
+	if len(bus.cmds) != cmdsBefore || !mgr.PairingActive() {
+		t.Fatalf("ServiceDataOnly mutated pairing/HCI: cmds=%d->%d pairing=%t", cmdsBefore, len(bus.cmds), mgr.PairingActive())
+	}
+
+	// Bounded cancel retries: pumpCancellations gives up after maxCancelRetries failures.
+	bus.failCancelInq = true
+	_ = mgr.SetPairingMode(false, 0)
+	for range maxCancelRetries {
+		bus.failCancelInq = true
+		now = now.Add(nameRetryBackoff)
+		if err := mgr.Service(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if mgr.cancelInquiryPending || mgr.inquiryActive {
+		t.Fatalf("expected bounded cancel retries to clear pending cancel, got cancel=%t inq=%t",
+			mgr.cancelInquiryPending, mgr.inquiryActive)
+	}
+}
