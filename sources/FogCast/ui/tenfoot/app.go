@@ -198,8 +198,8 @@ type App struct {
 	kitSoftwareErr      string
 	// osImage and the fields beside it back the Settings row for the OS
 	// image from the catalog and the idle rule that applies it.
-	osImage          osImageService
-	osImageView      osImageView
+	osImage          OSImageService
+	osImageView      OSImageView
 	osImageHaveView  bool
 	osImageLoading   bool
 	osImageBusy      bool

@@ -57,15 +57,15 @@ func (l *launcherOSImage) clock() time.Time {
 	return time.Now()
 }
 
-func (l *launcherOSImage) Offer(ctx context.Context, refresh bool) (osImageView, error) {
+func (l *launcherOSImage) Offer(ctx context.Context, refresh bool) (OSImageView, error) {
 	if refresh {
 		l.mgr.RefreshSources(ctx)
 	}
 	offer, err := l.mgr.OSImageOffer(ctx)
 	if err != nil {
-		return osImageView{}, err
+		return OSImageView{}, err
 	}
-	return osImageView{
+	return OSImageView{
 		State:          string(offer.State),
 		Version:        offer.Entry.Version,
 		RunningVersion: offer.RunningVersion,

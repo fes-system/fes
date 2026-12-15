@@ -10,9 +10,10 @@ import (
 // before it applies a downloaded OS image on its own (ADR 0012).
 const osImageIdle = 15 * time.Minute
 
-// osImageView is the Settings view of the kit's OS image against the
-// channel. State is one of the catalog manager's OSImageState values.
-type osImageView struct {
+// OSImageView is the Settings view of the kit's OS image against the
+// channel. State is one of current, available, staged, trial,
+// software-first, failed or none.
+type OSImageView struct {
 	State          string
 	Version        string
 	RunningVersion string
@@ -20,15 +21,29 @@ type osImageView struct {
 	Reason         string
 }
 
-// osImageService follows the channel's OS image for a Linux kit. It is set
-// only on a kit whose software is managed.
-type osImageService interface {
-	Offer(ctx context.Context, refresh bool) (osImageView, error)
+// OSImageService follows the channel's OS image. A managed Linux kit sets
+// it from the catalog manager; a TamaGo kit sets its own with
+// SetOSImageService.
+type OSImageService interface {
+	Offer(ctx context.Context, refresh bool) (OSImageView, error)
 	// Download downloads and stages the offered image.
 	Download(ctx context.Context) error
 	// Apply reboots the kit into a trial of the staged image.
 	Apply(ctx context.Context) error
 }
+
+// SetOSImageService adds the Settings > Updates System image row backed by
+// svc. The idle rule counts from this call.
+func (a *App) SetOSImageService(svc OSImageService) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.osImage = svc
+	a.osImageStartedAt = time.Now()
+}
+
+// IdleFor reports whether the kit has had no input and no game for d, the
+// rule a follower uses before it restarts the kit into a new OS image.
+func (a *App) IdleFor(now time.Time, d time.Duration) bool { return a.osImageIdleFor(now, d) }
 
 // noteOSImageActivityLocked records a running game. The idle rule counts
 // from the later of the last input and the last tick a game ran, so a kit

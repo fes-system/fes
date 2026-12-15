@@ -355,10 +355,7 @@ func (a *App) configureCatalogService(opts Options) {
 		var osImageCtx context.Context
 		osImageCtx, stopOSImage = context.WithCancel(context.Background())
 		go follower.followChannel(osImageCtx)
-		a.mu.Lock()
-		a.osImage = follower
-		a.osImageStartedAt = time.Now()
-		a.mu.Unlock()
+		a.SetOSImageService(follower)
 	}
 	a.mu.Lock()
 	a.catalogClose = func() error {

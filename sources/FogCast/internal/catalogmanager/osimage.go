@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"time"
 
 	"github.com/fes-system/fes/sources/software/appliance"
 	"github.com/fes-system/fes/sources/software/appliance/software"
@@ -164,15 +163,6 @@ func softwareBlocksImage(d corecatalog.OSImageDescriptor, selected software.Rele
 	return ""
 }
 
-func osImageNewer(a, b corecatalog.OSImageV2) bool {
-	ta, errA := time.Parse(time.RFC3339, a.PublishedAt)
-	tb, errB := time.Parse(time.RFC3339, b.PublishedAt)
-	if errA == nil && errB == nil && !ta.Equal(tb) {
-		return ta.After(tb)
-	}
-	return a.ID > b.ID
-}
-
 // OSImageOffer plans against the sources as last loaded.
 func (m *Manager) OSImageOffer(ctx context.Context) (OSImageOffer, error) {
 	if m.osImages == nil || m.osImageDir == "" {
@@ -220,16 +210,14 @@ func (m *Manager) osImageCandidates(ctx context.Context, platform, board string)
 		if !st.Source.Enabled || !st.Source.Official || st.Index == nil {
 			continue
 		}
-		for _, img := range st.Index.OSImages {
-			if img.Platform == platform {
-				entries = append(entries, found{st.Source, img})
-			}
+		for _, img := range corecatalog.OSImagesFor(*st.Index, platform) {
+			entries = append(entries, found{st.Source, img})
 		}
 	}
-	sort.SliceStable(entries, func(i, j int) bool { return osImageNewer(entries[i].entry, entries[j].entry) })
+	sort.SliceStable(entries, func(i, j int) bool { return corecatalog.OSImageNewer(entries[i].entry, entries[j].entry) })
 	var out []osImageCandidate
 	for _, e := range entries {
-		d, err := m.loadOSImageDescriptor(ctx, e.src, e.entry)
+		d, err := m.remote.FetchOSImageDescriptor(ctx, e.src, e.entry)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "catalog manager: OS image %s: %v\n", e.entry.ID, err)
 			continue
@@ -240,25 +228,6 @@ func (m *Manager) osImageCandidates(ctx context.Context, platform, board string)
 		out = append(out, osImageCandidate{sourceID: e.src.ID, entry: e.entry, descriptor: d})
 	}
 	return out
-}
-
-func (m *Manager) loadOSImageDescriptor(ctx context.Context, src corecatalog.Source, entry corecatalog.OSImageV2) (corecatalog.OSImageDescriptor, error) {
-	if entry.Size > corecatalog.MaxOSImageDescriptor {
-		return corecatalog.OSImageDescriptor{}, errors.New("descriptor is too large")
-	}
-	path := filepath.Join(m.osImageDir, "descriptors", entry.SHA256+".json")
-	if err := m.remote.DownloadBlob(ctx, src.ResolvedBaseURL(), entry.URL, entry.SHA256, entry.Size, path, nil); err != nil {
-		return corecatalog.OSImageDescriptor{}, err
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return corecatalog.OSImageDescriptor{}, err
-	}
-	d, err := corecatalog.DecodeOSImageDescriptor(raw)
-	if err == nil {
-		err = d.MatchesEntry(entry)
-	}
-	return d, err
 }
 
 // EnqueueOSImage downloads the offered image, checks it against its

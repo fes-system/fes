@@ -1,8 +1,13 @@
 package corecatalog
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -144,5 +149,62 @@ func TestOSImageDescriptorMatchesEntry(t *testing.T) {
 	entry.Platform = "de25-nano.linux"
 	if err := d.MatchesEntry(entry); err == nil {
 		t.Fatal("descriptor for another platform matched")
+	}
+}
+
+func TestFetchOSImageIntoMemory(t *testing.T) {
+	fit := []byte(strings.Repeat("fit", 1000))
+	sum := sha256.Sum256(fit)
+	d := tamagoDescriptor()
+	d.Payload.SHA256, d.Payload.Size, d.Payload.URL = hex.EncodeToString(sum[:]), int64(len(fit)), "blobs/fit.itb"
+	raw, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dsum := sha256.Sum256(raw)
+	entry := OSImageV2{ID: "de25-nano.tamago-1", Version: d.Version, Platform: d.Platform, PublishedAt: "2026-12-15T00:00:00Z",
+		URL: "blobs/d.json", SHA256: hex.EncodeToString(dsum[:]), Size: int64(len(raw))}
+	payload := fit
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/blobs/d.json":
+			_, _ = w.Write(raw)
+		case "/blobs/fit.itb":
+			_, _ = w.Write(payload)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	client := &RemoteClient{HTTPClient: srv.Client()}
+	src := Source{ID: "official", BaseURL: srv.URL, Official: true, Enabled: true}
+	ctx := context.Background()
+	got, err := client.FetchOSImageDescriptor(ctx, src, entry)
+	if err != nil || got.Payload.SHA256 != d.Payload.SHA256 {
+		t.Fatalf("descriptor = %+v, %v", got, err)
+	}
+	data, err := client.FetchOSImagePayload(ctx, src, got, MaxDualBootFITSize)
+	if err != nil || string(data) != string(fit) {
+		t.Fatalf("payload = %d bytes, %v", len(data), err)
+	}
+	if _, err := client.FetchOSImagePayload(ctx, src, got, 10); err == nil {
+		t.Fatal("payload over the limit fetched")
+	}
+	payload = []byte(strings.Repeat("bad", 1000))
+	if _, err := client.FetchOSImagePayload(ctx, src, got, MaxDualBootFITSize); err == nil {
+		t.Fatal("tampered payload accepted")
+	}
+	entry.Version = "other"
+	if _, err := client.FetchOSImageDescriptor(ctx, src, entry); err == nil {
+		t.Fatal("descriptor for another entry accepted")
+	}
+
+	older := entry
+	older.ID, older.PublishedAt = "de25-nano.tamago-0", "2026-12-01T00:00:00Z"
+	other := entry
+	other.Platform = "de10-nano.linux"
+	list := OSImagesFor(IndexV2{OSImages: []OSImageV2{older, other, entry}}, d.Platform)
+	if len(list) != 2 || list[0].ID != entry.ID {
+		t.Fatalf("OSImagesFor = %+v", list)
 	}
 }
