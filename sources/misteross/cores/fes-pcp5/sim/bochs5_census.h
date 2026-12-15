@@ -30,10 +30,17 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
     struct Form {
         Bytes bytes, setup; std::string name; unsigned escape=0, op=0x90; int field=-1; unsigned variant=0, relative=0;
         bool pointers=false, wide=false, iopl0=false, io=false, bitmap=false, paged=false;
+        // The bytes the RTL stores are compared with the bytes the Pentium
+        // reads to modify or stores, so a store of the value already there
+        // counts. The oracle's log does not tell the two apart: this is for
+        // the instructions that always store what they read to modify.
+        bool stores=false;
     };
     // Where every transfer goes: below the program, within a short branch of
     // it. The table registers' images sit below the GDT.
     const uint32_t target=0x1f0, tables=0x4e0;
+    // CMPXCHG, CMPXCHG8B and XADD store to a destination in memory whatever they find.
+    auto always_stores=[](unsigned escape,unsigned op) { return escape && (op==0xb0 || op==0xb1 || op==0xc0 || op==0xc1 || op==0xc7); };
     // The data segment whose base is 2000h: FS, and the selector that memory holds.
     const unsigned based=real ? 0x200 : user ? 0x17 : code16 ? 0x30 : 0x18;
     // The arithmetic that depends on a count or on the carry runs with four
@@ -224,7 +231,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         auto extra=[&](const Bytes &prefixes,unsigned escape,unsigned op,unsigned field,const Operand &operand,
                        const Bytes &setup,const std::string &text) {
             add(prefixes,escape,op,int(field),&operand);
-            forms.back().setup=setup;
+            forms.back().setup=setup; forms.back().stores=always_stores(escape,op);
             if (!text.empty()) forms.back().name+=" "+text;
         };
         // A whole register, whatever the code's operand size.
@@ -441,7 +448,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             char where[32];
             std::snprintf(where,sizeof where," paged at %x",address);
             add(prefixes,escape,op,1,&operand);
-            forms.back().setup=code; forms.back().paged=true; forms.back().name+=where+text;
+            forms.back().setup=code; forms.back().paged=true; forms.back().stores=always_stores(escape,op); forms.back().name+=where+text;
         };
         for (const Bytes &size:{Bytes{},Bytes{0x66}}) {
             for (unsigned op:{0xb0u,0xb1u,0xc0u,0xc1u}) {
@@ -680,8 +687,10 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
     };
     std::vector<uint8_t> pentium_ram;
     std::vector<Port> pentium_ports;
+    std::set<uint32_t> pentium_stored, rtl_stored;
     auto on_oracle=[&](const Form &f) {
         CensusOutcome out;
+        pentium_stored.clear();
         install(f);
         bus.ports.clear();
         ref.reset(); ref.set_a20(true); ref.set_intr(false); ref.set_iteration_hook({});
@@ -696,6 +705,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                 return out;
             }
             const auto step=ref.step();
+            for (const auto &w:step.writes) for (unsigned b=0;b<w.length;++b) pentium_stored.insert(w.physical+b);
             if (step.shutdown || step.halted) break;
         } } catch (const std::exception &) {}
         return out;
@@ -733,6 +743,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                         }
                         const auto at=std::mismatch(seen.begin(),seen.end(),pentium_ram.begin()).first-seen.begin();
                         if (size_t(at)<seen.size()) memory_differs=at;
+                        rtl_stored.clear(); rtl_stored.insert(m.written.begin(),m.written.end());
                         if (m.mem.ports!=pentium_ports) {
                             auto list=[](const std::vector<Port> &ports) {
                                 std::string text;
@@ -804,6 +815,11 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             ++flags[line+text];
         } else if (memory_differs>=0) {
             char text[32]; std::snprintf(text,sizeof text," at %05lx",memory_differs);
+            ++memory[line+text];
+        } else if (f.stores && pentium_stored!=rtl_stored) {
+            std::vector<uint32_t> odd;
+            std::set_symmetric_difference(pentium_stored.begin(),pentium_stored.end(),rtl_stored.begin(),rtl_stored.end(),std::back_inserter(odd));
+            char text[64]; std::snprintf(text,sizeof text," %s store at %05x",pentium_stored.count(odd[0]) ? "no" : "a",odd[0]);
             ++memory[line+text];
         } else if (!ports_differ.empty()) ++devices[line+ports_differ];
         else ++agreed;
