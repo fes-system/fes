@@ -14,7 +14,10 @@ module fes_sim_hvio_iopll #(
     parameter         INIT_ODD             = 1'b1,
     parameter         PRODUCTION_WORD_ADDR = 1'b1,
     parameter         ALLOW_FULL_RECONFIG  = 1'b0,
-    parameter integer RELOCK_CYCLES        = 12
+    parameter integer RELOCK_CYCLES        = 12,
+    // Like the DE25's HVIO, the core_avl interface ignores writes and reads
+    // all ones until this many cycles after the first lock.
+    parameter integer READY_CYCLES         = 0
 ) (
     input  wire        core_avl_clk,
     input  wire        rst_n,
@@ -108,6 +111,10 @@ module fes_sim_hvio_iopll #(
     reg        internal_unlock = 1'b0;
     reg        mn_written      = 1'b0; // N/M written, reset pulse not yet seen
     reg        mn_reset_done   = 1'b0; // reset pulsed since the N/M write
+    reg [15:0] ready_cnt       = 16'd0;
+    reg        xfer_dummy      = 1'b0; // this transfer started before the interface was ready
+    localparam [15:0] READY_LIMIT = READY_CYCLES[15:0];
+    wire       avl_ready       = ready_cnt == READY_LIMIT; // counts up to the limit and stops
 
     wire       locked_eff = locked && !internal_unlock;
 
@@ -161,6 +168,8 @@ module fes_sim_hvio_iopll #(
             relock_cnt      <= 8'd0;
             mn_written      <= 1'b0;
             mn_reset_done   <= 1'b0;
+            ready_cnt       <= 16'd0;
+            xfer_dummy      <= 1'b0;
             rw_enabled      <= 1'b0;
             write_count     <= 32'd0;
             protocol_error  <= 1'b0;
@@ -175,6 +184,7 @@ module fes_sim_hvio_iopll #(
             seen_xfer       <= 1'b0;
         end else begin
             sim_locked <= locked_eff;
+            if (locked_eff && !avl_ready) ready_cnt <= ready_cnt + 16'd1;
 
             if (relock_pending) begin
                 if (relock_cnt >= RELOCK_CYCLES[7:0] - 8'd1) begin
@@ -196,6 +206,7 @@ module fes_sim_hvio_iopll #(
                     if (!locked_eff && !(ALLOW_FULL_RECONFIG && ((core_avl_address == ADDR_PLL_RST) || (core_avl_address == ADDR_RECAL_EN) || (core_avl_address == ADDR_CAL_REQ))))
                         flag_error(4'd3);
                     latched_addr <= core_avl_address;
+                    xfer_dummy   <= !avl_ready;
                     xfer_cyc     <= 4'd1;
                     seen_xfer    <= 1'b1;
                     idle_cyc     <= 8'd0;
@@ -204,7 +215,9 @@ module fes_sim_hvio_iopll #(
                         wr_accum  <= {24'd0, core_avl_writedata};
                     end else begin
                         active_rd <= 1'b1;
-                        if (core_avl_address == ADDR_ENABLE_RW)
+                        if (!avl_ready)
+                            rd_latch <= 32'hFFFF_FFFF;
+                        else if (core_avl_address == ADDR_ENABLE_RW)
                             rd_latch <= {31'd0, rw_enabled};
                         else if (ALLOW_FULL_RECONFIG && (core_avl_address == ADDR_N))
                             rd_latch <= cur_n_reg;
@@ -239,7 +252,7 @@ module fes_sim_hvio_iopll #(
                         4'd1: wr_accum[15:8]  <= core_avl_writedata;
                         4'd2: wr_accum[23:16] <= core_avl_writedata;
                         4'd3: wr_accum[31:24] <= core_avl_writedata;
-                        4'd4: begin
+                        4'd4: if (!xfer_dummy) begin
                             if (latched_addr == ADDR_ENABLE_RW) begin
                                 rw_enabled <= wr_accum[0];
                             end else if ((latched_addr == ADDR_CK) || (ALLOW_FULL_RECONFIG && wr_is_c_addr)) begin
@@ -294,6 +307,8 @@ module fes_sim_hvio_iopll #(
                                 flag_error(4'd8);
                             end
                             active_wr <= 1'b0;
+                        end else begin
+                            active_wr <= 1'b0; // ignored: the interface was not ready yet
                         end
                         default: flag_error(4'd9);
                     endcase
