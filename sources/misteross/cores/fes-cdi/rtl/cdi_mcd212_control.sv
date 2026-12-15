@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // One channel's ICA/DCA controller of the MCD212: it fetches the long-word
 // instructions of the image control area in the vertical retrace and of the
-// dynamic control area after each active line, follows the ones that steer
+// dynamic control area before each active line, follows the ones that steer
 // the fetching, and hands every instruction out. MCD212 data sheet section
 // 5.4, tables 5-11 and 5-12. cdi_mcd212 holds the registers the
 // instructions load and shares the DRAM with it.
@@ -22,8 +22,8 @@ module cdi_mcd212_control (
     input  logic        field,             // one clk: a field starts
     input  logic        ica,               // with `field`: the ICA runs in this one
     input  logic [21:1] ica_at,
-    input  logic        retrace_end,       // one clk: the first active line starts
-    input  logic        line,              // one clk: an active line has ended and the DCA runs
+    input  logic        retrace_end,       // one clk: the ICA's time is over
+    input  logic        line,              // one clk: an active line starts and its DCA runs
     input  logic        wide,              // sixteen instructions a line, not eight
     input  logic [21:0] dcp,               // the DCP register
 

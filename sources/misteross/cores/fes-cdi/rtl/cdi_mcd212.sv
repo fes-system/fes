@@ -39,9 +39,11 @@
 //     alone; table 5-8 gives non-interlace the odd field's ICA pointer, and
 //     the CDI 490's video driver waits for PA with interlace off.
 //   - DA is up for the K active lines of tables 5-6 and 5-7 and no others.
-//   - A field starts at line 0 and the ICA with it; the vertical retrace
-//     ends where DA rises. The DCA runs at the end of each line with DA up,
-//     as figure 4-2 puts it after the display.
+//   - A field starts at line 0 and the ICA with it, and the ICA is ended a
+//     line before DA rises. Each line's DCA runs as that line starts, in the
+//     retrace before its pixels: the CDI 490's ROM gives the first DCA line
+//     the first display line's video start address, and each line after it
+//     the next's. Figure 4-2 draws the DCA after the display of a line.
 //   - A fetch from an address table 4-1 does not map, or in a bank not
 //     fitted, reads zeros: a stop.
 //   - A register written by the processor in the clock an instruction loads
@@ -180,18 +182,18 @@ module cdi_mcd212 (
     // ---- ICA and DCA, section 5.4.
     wire de = dcr1[15];
     wire field = line_start && line == 10'd0;
-    wire retrace_end = line_start && line == first_active;
-    wire line_end = line_start && line > first_active && line <= first_active + active_lines;
+    wire retrace_end = line_start && line == first_active - 10'd1;
+    wire line_begin = line_start && da;
     wire even = sm && !pa;
     cdi_mcd212_control control1 (
         .clk, .reset, .field, .ica(de && dcr1[9]), .ica_at(even ? 21'h000202 : 21'h000200), .retrace_end,
-        .line(line_end && de && dcr1[9] && dcr1[8]), .wide(cf), .dcp({ddr1[5:0], dcp1[15:2], 2'b00}),
+        .line(line_begin && de && dcr1[9] && dcr1[8]), .wide(cf), .dcp({ddr1[5:0], dcp1[15:2], 2'b00}),
         .fetch_req(fetch1_req), .fetch_addr(fetch1_addr), .fetch_ack(fetch_ack && !video_second), .fetch_data,
         .valid(instr1_valid), .instr(instr1), .in_dca(instr1_dca)
     );
     cdi_mcd212_control control2 (
         .clk, .reset, .field, .ica(de && dcr2[9]), .ica_at(even ? 21'h100202 : 21'h100200), .retrace_end,
-        .line(line_end && de && dcr2[9] && dcr2[8]), .wide(cf), .dcp({ddr2[5:0], dcp2[15:2], 2'b00}),
+        .line(line_begin && de && dcr2[9] && dcr2[8]), .wide(cf), .dcp({ddr2[5:0], dcp2[15:2], 2'b00}),
         .fetch_req(fetch2_req), .fetch_addr(fetch2_addr), .fetch_ack(fetch_ack && video_second), .fetch_data,
         .valid(instr2_valid), .instr(instr2), .in_dca(instr2_dca)
     );

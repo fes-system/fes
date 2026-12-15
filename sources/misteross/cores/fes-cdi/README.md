@@ -129,9 +129,12 @@ The data sheet leaves these open. Each is a marked `CHOICE` in the RTL:
 - PA is one without interlace. The data sheet gives it for interlace alone;
   table 5-8 gives non-interlace the odd field's ICA pointer, and the CDI
   490's video driver waits for PA to be one with interlace off.
-- A field starts at line 0 and its ICA with it; the ICA ends where DA rises
-  if nothing stopped it. The DCA runs at the end of each line with DA up, and
-  its pointer is loaded from the DCP register as the field starts. The rest
+- A field starts at line 0 and its ICA with it; the ICA is ended a line
+  before DA rises if nothing stopped it. Each line's DCA runs as that line
+  starts, before its pixels, which is what the 490's ROM needs: its first
+  DCA line carries the first display line's video start address. Figure 4-2
+  draws the DCA after a line's display. The DCA's pointer is loaded from the
+  DCP register as the field starts. The rest
   of what section 5.4 leaves open is listed in the two modules.
 - DA is up for the K active lines of tables 5-6 and 5-7 and no others. The
   data sheet says only that it is the vertical display active information.

@@ -356,8 +356,8 @@ void control() {
         same = got.size() == lines.size() + 275;
         for (size_t n = 0; same && n < got.size(); ++n) same = got[n].instr == (n < lines.size() ? lines[n] : STOP) && got[n].dca == (n > 0);
         equal("DCA: every line's instructions, eight at most, and a stop on each of the other 275", same, 1);
-        equal("DCA: the first line's are fetched as the second active line starts", got.size() > 6 ? got[1].line : 0, 27);
-        equal("DCA: the next line's a line later", got.size() > 6 ? got[6].line : 0, 28);
+        equal("DCA: the first line's are fetched as the first active line starts", got.size() > 6 ? got[1].line : 0, 26);
+        equal("DCA: the next line's a line later", got.size() > 6 ? got[6].line : 0, 27);
         equal("DCA: reload DCP does nothing, reload DCP and stop moves the pointer", part.top.dcp1, 0x3000);
         equal("DCA: the last VSR loaded", part.top.vsr1 << 8 | (part.top.dcr1 & 0x3f), 0x555502);
         equal("DCA: the interrupt", part.status(CSR2) & 0x04, 0x04);
@@ -445,7 +445,7 @@ void control() {
             if (f.line > last) last = f.line;
         }
         equal(name + ": every instruction fetched was the one in memory", all, 1);
-        equal(name + ": the ICA ends where the active lines begin", last, 26);
+        equal(name + ": the ICA ends a line before the active lines", last, 25);
     }
     // CSR2R read around the clock the interrupt instruction is carried out:
     // the bit is seen by that read or by the next, never lost.
