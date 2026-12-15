@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"io/fs"
 	"testing"
 )
 
@@ -184,6 +185,60 @@ func TestReplaceDualBootUpload(t *testing.T) {
 	readback, err := vol.ReadFile(DualBootUploadPath)
 	if err != nil || !bytes.Equal(readback, nextFIT) {
 		t.Fatalf("readback mismatch: err=%v len=%d want=%d", err, len(readback), len(nextFIT))
+	}
+	bakReadback, err := vol.ReadFile(DualBootBackupPath)
+	if err != nil || !bytes.Equal(bakReadback, origUpload) {
+		t.Fatalf("backup mismatch: err=%v len=%d want=%d", err, len(bakReadback), len(origUpload))
+	}
+	if !vol.HasValidDualBootBackup() {
+		t.Fatal("HasValidDualBootBackup = false, want true")
+	}
+
+	// Ordinary writes and removals on FES/UPLOAD.BAK and FES/UPLOAD.NEW must stay blocked by policy.
+	if err := vol.ReplaceFile(ctx, DualBootBackupPath, []byte("bad")); !errors.Is(err, ErrWriteProtected) {
+		t.Fatalf("ReplaceFile(UPLOAD.BAK) = %v, want ErrWriteProtected", err)
+	}
+	if err := vol.RemoveFile(ctx, DualBootBackupPath); !errors.Is(err, ErrWriteProtected) {
+		t.Fatalf("RemoveFile(UPLOAD.BAK) = %v, want ErrWriteProtected", err)
+	}
+	if err := vol.ReplaceFile(ctx, DualBootUploadStagePath, []byte("bad")); !errors.Is(err, ErrWriteProtected) {
+		t.Fatalf("ReplaceFile(UPLOAD.NEW) = %v, want ErrWriteProtected", err)
+	}
+	if err := vol.RemoveFile(ctx, DualBootUploadStagePath); !errors.Is(err, ErrWriteProtected) {
+		t.Fatalf("RemoveFile(UPLOAD.NEW) = %v, want ErrWriteProtected", err)
+	}
+	if _, err := vol.Open(DualBootUploadStagePath); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("stage file %s still exists after ReplaceDualBootUpload: err=%v", DualBootUploadStagePath, err)
+	}
+
+	// Double-staging with preserveExistingBackup=true keeps origUpload in UPLOAD.BAK.
+	secondTrialFIT := makeSyntheticFIT(t, []byte("second-unconfirmed-trial"))
+	if _, backupAvail, err := vol.ReplaceDualBootUploadWithBackup(ctx, secondTrialFIT, true); err != nil || !backupAvail {
+		t.Fatalf("ReplaceDualBootUploadWithBackup(preserve=true) = (%v, %v)", backupAvail, err)
+	}
+	bakStillOrig, err := vol.ReadFile(DualBootBackupPath)
+	if err != nil || !bytes.Equal(bakStillOrig, origUpload) {
+		t.Fatalf("preserved backup overwritten: err=%v len=%d want=%d", err, len(bakStillOrig), len(origUpload))
+	}
+
+	// RestoreDualBootBackup promotes UPLOAD.BAK back over UPLOAD.BIN via zero-copy rename.
+	restoredDigest, err := vol.RestoreDualBootBackup(ctx)
+	if err != nil {
+		t.Fatalf("RestoreDualBootBackup failed: %v", err)
+	}
+	if restoredDigest != sha256.Sum256(origUpload) {
+		t.Fatalf("restored digest mismatch: %x", restoredDigest)
+	}
+	if vol.HasValidDualBootBackup() {
+		t.Fatal("HasValidDualBootBackup = true after promote, want false")
+	}
+	restoredBytes, err := vol.ReadFile(DualBootUploadPath)
+	if err != nil || !bytes.Equal(restoredBytes, origUpload) {
+		t.Fatalf("restored UPLOAD.BIN mismatch: err=%v len=%d", err, len(restoredBytes))
+	}
+	gotUploadDigest, err := vol.DualBootUploadSHA256()
+	if err != nil || gotUploadDigest != restoredDigest {
+		t.Fatalf("DualBootUploadSHA256 = (%x, %v)", gotUploadDigest, err)
 	}
 
 	// Shared selector and Linux ITB remain untouched.

@@ -341,7 +341,10 @@ def deploy(args: argparse.Namespace) -> dict:
         if after_health is None:
             raise RuntimeError(f"target did not return ready after reboot within {args.wait_timeout}s")
 
-        bst, _, braw = _http_request(opener, f"{target}/v1/boot/os", token, timeout=10.0)
+        # BootOSStatus waits for FinalizeStartupTrial to finish SHA-256 verification
+        # (and backup promotion after rollback) over PIO SDHCI before responding.
+        boot_os_timeout = max(60.0, min(float(args.wait_timeout), 180.0))
+        bst, _, braw = _http_request(opener, f"{target}/v1/boot/os", token, timeout=boot_os_timeout)
         if bst != 200:
             raise RuntimeError(f"GET /v1/boot/os after reboot failed HTTP {bst}: {braw.decode(errors='replace')[:200]}")
         boot_os = json.loads(braw)
@@ -351,12 +354,23 @@ def deploy(args: argparse.Namespace) -> dict:
         out["health"] = after_health
         out["boot_os"] = boot_os
 
+        trial = boot_os.get("trial") or {}
+        if trial.get("state") == "rolled_back":
+            restored = trial.get("restored_sha256", "backup")
+            raise RuntimeError(
+                f"deployed image {digest} failed trial and automatically rolled back to {restored}"
+            )
+        if trial.get("state") == "confirmed" and trial.get("sha256") and trial.get("sha256") != digest:
+            raise RuntimeError(
+                f"confirmed trial sha256 {trial.get('sha256')} != deployed {digest}"
+            )
+
         if args.tail_logs > 0:
             lst, _, lraw = _http_request(
                 opener,
                 f"{target}/v1/logs?tail={int(args.tail_logs)}&format=text",
                 token,
-                timeout=10.0,
+                timeout=30.0,
             )
             if lst != 200:
                 raise RuntimeError(f"GET /v1/logs failed HTTP {lst}")

@@ -95,7 +95,7 @@ type AckResult struct {
 
 func run(args []string, stdout, stderr io.Writer, getenv func(string) string, mountsPath string, rebootFn func() error) error {
 	if len(args) == 0 {
-		return errors.New("usage: fes-os-select <status|select|ack> [options]")
+		return errors.New("usage: fes-os-select <status|select|ack|rollback> [options]")
 	}
 	cmd := args[0]
 	rest := args[1:]
@@ -139,6 +139,16 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string, mo
 		}
 		if st.TamagoError != "" {
 			fmt.Fprintf(stdout, "tamago_error: %s\n", st.TamagoError)
+		}
+		if st.BackupAvailable {
+			fmt.Fprintf(stdout, "backup_available: true\n")
+		}
+		if st.Trial != nil {
+			if st.Trial.Error != "" {
+				fmt.Fprintf(stdout, "trial_error: %s\n", st.Trial.Error)
+			} else {
+				fmt.Fprintf(stdout, "trial_state: %s (attempts=%d sha256=%s)\n", st.Trial.State, st.Trial.Attempts, st.Trial.SHA256)
+			}
 		}
 		return nil
 
@@ -224,8 +234,36 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string, mo
 		fmt.Fprintf(stdout, "boot_dir: %s\ntarget: %s\ncleared: %t\n", bootDir, dualboot.OSLinux, cleared)
 		return nil
 
+	case "rollback":
+		fs := flag.NewFlagSet("rollback", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		bootDirFlag := fs.String("boot-dir", "", "mounted DE25 FAT boot partition")
+		jsonOut := fs.Bool("json", false, "output JSON")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 {
+			return fmt.Errorf("unexpected arguments: %v", fs.Args())
+		}
+		bootDir, err := resolveBootDir(*bootDirFlag, getenv, mountsPath)
+		if err != nil {
+			return err
+		}
+		st, err := dualboot.Rollback(bootDir)
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(st)
+		}
+		fmt.Fprintf(stdout, "rolled_back: true\nboot_dir: %s\ntamago_available: %t\nbackup_available: %t\n",
+			st.BootDir, st.TamagoAvailable, st.BackupAvailable)
+		return nil
+
 	default:
-		return fmt.Errorf("unknown subcommand %q (expected status, select, or ack)", cmd)
+		return fmt.Errorf("unknown subcommand %q (expected status, select, ack, or rollback)", cmd)
 	}
 }
 
