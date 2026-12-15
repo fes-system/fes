@@ -7,7 +7,6 @@ import (
 	"image/draw"
 	_ "image/jpeg"
 	_ "image/png"
-	"io/fs"
 	"strings"
 	"sync"
 	"time"
@@ -20,7 +19,6 @@ const (
 	imageTypeName  = "rooms.image"
 	coverPrefix    = "cover:"
 	assetPrefix    = "asset:"
-	stdlibPrefix   = "stdlib:"
 	coreIconPrefix = "core-icon:"
 )
 
@@ -45,7 +43,7 @@ func (im *Image) IsCover() bool { return strings.HasPrefix(im.Key, coverPrefix) 
 func (im *Image) GameID() string { return strings.TrimPrefix(im.Key, coverPrefix) }
 
 func (r *Instance) installImage() *lua.LTable {
-	r.stdlibImages = drawAssets()
+	drawAssets()
 	L := r.L
 	mt := L.NewTypeMetatable(imageTypeName)
 	L.SetField(mt, "__index", L.NewFunction(r.imageIndex))
@@ -56,12 +54,10 @@ func (r *Instance) installImage() *lua.LTable {
 	}))
 	t := L.NewTable()
 	L.SetFuncs(t, map[string]lua.LGFunction{
-		"load":            r.imageLoad,
-		"cover":           r.imageCover,
-		"stdlib":          r.imageStdlib,
-		"prefetch_stdlib": r.imagePrefetchStdlib,
-		"core_icon":       r.imageCoreIcon,
-		"gradient":        r.imageGradient,
+		"load":      r.imageLoad,
+		"cover":     r.imageCover,
+		"core_icon": r.imageCoreIcon,
+		"gradient":  r.imageGradient,
 	})
 	return t
 }
@@ -182,97 +178,19 @@ func (r *Instance) decodeCoreIcon(key, coreID string) {
 	r.deliver(asyncResult{imageKey: key, img: toRGBA(src)})
 }
 
-// PrepareDrawAssets prepares the shared font metrics and the directory of
-// embedded icons. Menu startup can overlap this with display and input setup.
-// New joins it before any script deadline, even for an installed room's trial.
+// PrepareDrawAssets warms the shared font metrics. Menu startup can overlap
+// this with display and input setup. New joins it before any script deadline,
+// even for an installed room's trial.
 func PrepareDrawAssets() {
 	drawAssets()
 }
 
-// A prefetch starts at most one worker per embedded PNG across all VMs.
-// The worker and synchronous callers join the same OnceValue.
-type stdlibIcon struct {
-	start  sync.Once
-	decode func() Image
-}
-
-// No script path can grow this process-wide table. Handles stay local to a room.
-var drawAssets = sync.OnceValue(func() map[string]*stdlibIcon {
+var drawAssets = sync.OnceFunc(func() {
 	for _, face := range []gfx.Weight{gfx.WeightRegular, gfx.WeightBold, gfx.WeightPixel, gfx.WeightTerminal} {
 		gfx.MeasureTextWeight("FES", 18, face)
 		gfx.TextHeightWeight(18, face)
 	}
-	icons := make(map[string]*stdlibIcon)
-	names, _ := fs.Glob(stdlibFS, "stdlib/icons/*.png")
-	for _, name := range names {
-		key := stdlibPrefix + strings.TrimPrefix(name, "stdlib/")
-		decode := sync.OnceValue(func() Image {
-			im := Image{Key: key, Ready: true, requested: true}
-			rgba, err := decodeStdlibImage(name)
-			if err != nil {
-				im.Err = err.Error()
-			} else {
-				im.Img = rgba
-				im.W, im.H = rgba.Bounds().Dx(), rgba.Bounds().Dy()
-			}
-			return im
-		})
-		icons[key] = &stdlibIcon{decode: decode}
-	}
-	return icons
 })
-
-// image.prefetch_stdlib(path) declares an icon during room load. Only
-// embedded images can be requested. Start decoding alongside the remaining
-// Lua setup. Load joins each requested decoder before the first frame.
-func (r *Instance) imagePrefetchStdlib(L *lua.LState) int {
-	clean, err := cleanPackPath(L.CheckString(1))
-	if err != nil {
-		L.ArgError(1, err.Error())
-	}
-	if !r.loaded {
-		key := stdlibPrefix + clean
-		if icon := r.stdlibImages[key]; icon != nil {
-			icon.start.Do(func() { go icon.decode() })
-			if r.prefetch == nil {
-				r.prefetch = make(map[string]func() Image)
-			}
-			r.prefetch[key] = icon.decode
-		}
-	}
-	return 0
-}
-
-// image.stdlib("icons/zx81.png") returns a ready handle on frame one.
-func (r *Instance) imageStdlib(L *lua.LState) int {
-	clean, err := cleanPackPath(L.CheckString(1))
-	if err != nil {
-		L.ArgError(1, err.Error())
-	}
-	im, ud := r.handle(L, stdlibPrefix+clean)
-	if !im.requested {
-		if icon := r.stdlibImages[im.Key]; icon != nil {
-			*im = icon.decode()
-		} else {
-			im.requested, im.Ready = true, true
-			im.Err = fmt.Sprintf("no embedded image %q", clean)
-		}
-	}
-	L.Push(ud)
-	return 1
-}
-
-func decodeStdlibImage(name string) (*image.RGBA, error) {
-	data, err := readPackFile(stdlibFS, name, maxAssetBytes)
-	if err != nil {
-		return nil, err
-	}
-	src, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("decode %s: %w", name, err)
-	}
-	return toRGBA(src), nil
-}
 
 func (r *Instance) decodeAsset(key, clean string) {
 	data, err := readPackFile(r.pack.FS, clean, maxAssetBytes)
