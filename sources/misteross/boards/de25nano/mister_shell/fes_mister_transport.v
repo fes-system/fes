@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 `include "generated/fes_mister_shell.vh"
-// fes.mister-shell 1.0 MMIO: the HPS side of the shell, on the board's
+// fes.mister-shell 1.2 MMIO: the HPS side of the shell, on the board's
 // peripheral clock (clk_sys, 100 MHz), at the board's computer offset.
 //
 // Offsets and values are fes.mister-shell's (packages/abi/fes_mister_shell.yaml):
@@ -18,6 +18,9 @@
 //   0x20 FAULT     rw1c bit 0 GPO write while busy, bit 1 partial write,
 //                      bit 2 unknown address, bit 3 DISPLAY write while busy
 //   0x24 PICTURE   ro  [27:16] shown width, [11:0] shown height
+//   0x28 UART      ro  bit 31 VALID, bit 30 OVERFLOW, [7:0] the oldest byte
+//                      the core sent on UART_TXD; a read with VALID set
+//                      takes that byte and clears OVERFLOW (1.2)
 //
 // Every access completes in one clock; nothing here can hold the bus. The
 // host polls GPO_BUSY before each GPO write, as Main polls the strobe ack.
@@ -53,7 +56,12 @@ module fes_mister_transport (
     input  wire        video_ready,
     input  wire        picture_valid,
     input  wire [11:0] picture_width,
-    input  wire [11:0] picture_height
+    input  wire [11:0] picture_height,
+    // The core's UART_TXD, received (fes_mister_uart_rx).
+    input  wire        uart_valid,
+    input  wire        uart_overflow,
+    input  wire [7:0]  uart_data,
+    output wire        uart_pop
 );
     // Register offsets, from the contract's 32-bit values.
     localparam [31:0] O_ID = `FES_MISTER_SHELL_ID_OFFSET,
@@ -65,7 +73,8 @@ module fes_mister_transport (
                       O_DISPLAY = `FES_MISTER_SHELL_DISPLAY_OFFSET,
                       O_REPLY = `FES_MISTER_SHELL_REPLY_OFFSET,
                       O_FAULT = `FES_MISTER_SHELL_FAULT_OFFSET,
-                      O_PICTURE = `FES_MISTER_SHELL_PICTURE_OFFSET;
+                      O_PICTURE = `FES_MISTER_SHELL_PICTURE_OFFSET,
+                      O_UART = `FES_MISTER_SHELL_UART_OFFSET;
     localparam [5:0] A_ID = O_ID[5:0],
                      A_VERSION = O_VERSION[5:0],
                      A_CONTROL = O_CONTROL[5:0],
@@ -75,7 +84,8 @@ module fes_mister_transport (
                      A_DISPLAY = O_DISPLAY[5:0],
                      A_REPLY = O_REPLY[5:0],
                      A_FAULT = O_FAULT[5:0],
-                     A_PICTURE = O_PICTURE[5:0];
+                     A_PICTURE = O_PICTURE[5:0],
+                     A_UART = O_UART[5:0];
     assign waitrequest = 1'b0;
 
     reg [31:0] gpo_shadow = 32'd0;
@@ -100,6 +110,7 @@ module fes_mister_transport (
     wire gpo_accept = write && full && address == A_GPO && !gpo_busy;
     assign gpo_write = gpo_accept;
     assign gpo_data = writedata;
+    assign uart_pop = read && address == A_UART;
     wire display_accept = write && full && address == A_DISPLAY && !display_busy;
     wire [31:0] status = {27'd0, faults != 4'd0, picture_valid_sync[1], display_busy,
                           video_ready_sync[1], gpo_busy};
@@ -118,6 +129,7 @@ module fes_mister_transport (
             A_REPLY:   value = {display_busy, reply_toggle, 13'd0, reply_error, reply_data};
             A_FAULT:   value = {28'd0, faults};
             A_PICTURE: value = {4'd0, picture_q[23:12], 4'd0, picture_q[11:0]};
+            A_UART:    value = {uart_valid, uart_overflow, 22'd0, uart_data};
             default: begin value = 32'd0; known = 1'b0; end
         endcase
     end

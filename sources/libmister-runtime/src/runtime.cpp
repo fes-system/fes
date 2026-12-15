@@ -279,7 +279,8 @@ public:
 		  log_(log), status_(), faults_(), busy_(false), started_(false),
 		  stopping_(false), next_generation_(0), active_generation_(0),
 		  pending_fault_generation_(0), test_capture_reader_(test_capture_reader), fault_thread_(&Impl::DrainFaults, this),
-		  keyboard_thread_(&Impl::ServiceKeyboard, this)
+		  keyboard_thread_(&Impl::ServiceKeyboard, this),
+		  console_thread_(&Impl::ServiceConsole, this)
 	{
 		instance_ = test_instance ? *test_instance : NewRuntimeInstance();
 		hardware_.SetFaultSink(this);
@@ -303,6 +304,7 @@ public:
 		condition_.notify_all();
 		if (fault_thread_.joinable()) fault_thread_.join();
 		if (keyboard_thread_.joinable()) keyboard_thread_.join();
+		if (console_thread_.joinable()) console_thread_.join();
 	}
 
 	void ReportHardwareFault(HardwareFault fault) override
@@ -2686,6 +2688,31 @@ public:
 		}
 	}
 
+	// The running core's console, every 20 ms. A step reads a few shell
+	// registers; it holds the runtime's lock throughout, so it never runs
+	// beside a lifecycle step and a request waits for it rather than finding
+	// the hardware busy. Its lines go to the diagnostic stream after.
+	void ServiceConsole()
+	{
+		std::unique_lock<std::mutex> lock(mutex_);
+		for (;;) {
+			if (condition_.wait_for(lock, std::chrono::milliseconds(20), [this]() { return stopping_; }))
+				return;
+			if (busy_ || !started_ || pending_fault_generation_ != 0 ||
+				status_.state != State::running_development)
+				continue;
+			const std::uint64_t generation = active_generation_;
+			std::vector<ConsoleLine> lines;
+			const Error error = hardware_.ServiceConsole(&lines);
+			lock.unlock();
+			for (const ConsoleLine& line : lines)
+				EmitDiagnostic(kDiagnosticLayerFpga, "core.uart", line.overflow ? "warn" : "info",
+					{DiagnosticString("line", line.text), DiagnosticBool("overflow", line.overflow)});
+			if (!error.ok()) ReportHardwareFault({generation, error});
+			lock.lock();
+		}
+	}
+
 	void DrainFaults()
 	{
 		for (;;) {
@@ -2847,6 +2874,7 @@ public:
 #endif
 	std::thread fault_thread_;
 	std::thread keyboard_thread_;
+	std::thread console_thread_;
 };
 
 Runtime::Runtime(Hardware& hardware, LogSink& log)
