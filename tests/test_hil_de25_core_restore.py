@@ -88,7 +88,7 @@ class De25CoreRestoreTests(unittest.TestCase):
 
     def run_restore_epilogue(
         self, verifier_rc: int, ocr: str = "Home\n\n= FES", *, first_ocr: str = "", capture_rc: int = 0,
-        probe_ocr: str = "",
+        probe_ocr: str = "", recheck_ocr: str = "",
     ) -> tuple[subprocess.CompletedProcess[str], str, str, str]:
         source = DRIVER.read_text()
         epilogue = source[source.index(RESTORE_MARKER) :]
@@ -104,6 +104,21 @@ class De25CoreRestoreTests(unittest.TestCase):
             back = run_dir / "menu-back"
             back.write_text('#!/bin/sh\necho back >> "$D/logs/driver.log"\n')
             back.chmod(0o755)
+            ocr_cmd = run_dir / "menu-ocr"
+            ocr_cmd.write_text(
+                "#!/bin/sh\n"
+                'echo capture >> "$D/logs/driver.log"\n'
+                'name=$2\n'
+                '[ "$CAPTURE_RC" = 0 ] || exit "$CAPTURE_RC"\n'
+                'if [ "$name" = overlay ] && [ -n "$PROBE_OCR" ]; then printf "%s\\n" "$PROBE_OCR"; exit 0; fi\n'
+                'if [ "$name" = 1 ] && [ -n "$FIRST_OCR" ]; then printf "%s\\n" "$FIRST_OCR"; exit 0; fi\n'
+                'if [ "$name" = recheck ] && [ -n "$RECHECK_OCR" ]; then printf "%s\\n" "$RECHECK_OCR"; exit 0; fi\n'
+                'printf "%s\\n" "$OCR"\n'
+            )
+            ocr_cmd.chmod(0o755)
+            restart = run_dir / "menu-restart"
+            restart.write_text('#!/bin/sh\necho "restart $1" >> "$D/logs/driver.log"\n')
+            restart.chmod(0o755)
 
             harness = "\n".join(
                 (
@@ -113,6 +128,7 @@ class De25CoreRestoreTests(unittest.TestCase):
                     'FES_SOURCE="$D/source"',
                     'ROOT="$D"',
                     'BASE="$D/baseline.json"',
+                    f'POLICY_DIR={ROOT / "scripts/powerboat"}',
                     'KIT=D25',
                     'KIT_ID=de25-j8g',
                     'SERIAL=TRWU8J8G',
@@ -126,22 +142,6 @@ class De25CoreRestoreTests(unittest.TestCase):
                     'python3() { return "$VERIFY_RC"; }',
                     'sleep() { :; }',
                     'timeout() { shift 3; "$@"; }',
-                    'ffmpeg() {',
-                    '  [[ " $* " == *" -i /dev/v4l/by-id/fes-ms2109-hil "* ]] || return 2',
-                    '  echo capture >> "$D/logs/driver.log"',
-                    '  [ "$CAPTURE_RC" = 0 ] || return "$CAPTURE_RC"',
-                    '  echo frame > "${@: -1}"',
-                    '}',
-                    'tesseract() {',
-                    '  echo OCR >> "$D/logs/driver.log"',
-                    '  if [[ -n "$PROBE_OCR" && "$1" = */probe.png ]]; then',
-                    '    printf "%s\\n" "$PROBE_OCR"',
-                    '  elif [[ -n "$FIRST_OCR" && "$1" = */1.png ]]; then',
-                    '    printf "%s\\n" "$FIRST_OCR"',
-                    '  else',
-                    '    printf "%s\\n" "$OCR"',
-                    '  fi',
-                    '}',
                     epilogue,
                 )
             )
@@ -154,8 +154,13 @@ class De25CoreRestoreTests(unittest.TestCase):
                     "CAPTURE_RC": str(capture_rc),
                     "FIRST_OCR": first_ocr,
                     "PROBE_OCR": probe_ocr,
+                    "RECHECK_OCR": recheck_ocr,
                     "OCR": ocr,
                     "HIL_DE25_MENU_BACK_CMD": str(back),
+                    "HIL_DE25_MENU_OCR_CMD": str(ocr_cmd),
+                    "HIL_DE25_MENU_RESTART_CMD": str(restart),
+                    "HIL_DE25_RESTORE_RECHECK_SECS": "1",
+                    "HIL_DE25_RESTORE_RECHECK_INTERVAL": "1",
                 }
             )
             result = subprocess.run(
@@ -189,14 +194,20 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertEqual(verdict, "FAIL\n")
 
     def test_successful_verification_and_visible_menu_release_kit(self) -> None:
-        for ocr in ("Home\n\n= FES", "FES | Library\nB home GUIDE settings", "Welcome to FES"):
+        for ocr in (
+            "Home\n\n= FES",
+            "FES | Library\nB home GUIDE settings",
+            "Welcome to FES",
+            "Step 1 of 4\nSome computers have their built-in software",
+        ):
             with self.subTest(ocr=ocr):
                 result, ledger, log, verdict = self.run_restore_epilogue(verifier_rc=0, ocr=ocr)
 
-                self.assertEqual(result.returncode, 0)
+                self.assertEqual(result.returncode, 0, log)
                 self.assertIn("KIT D25 FREE (baseline verified)", ledger)
                 self.assertNotIn("KIT D25 RESTORE_INCOMPLETE", ledger)
                 self.assertIn("restored MENU verified in", log)
+                self.assertNotIn("restarting fogcast-tenfoot", log)
                 self.assertEqual(verdict, "PASS\n")
 
     def test_retry_waits_for_menu_after_room_error(self) -> None:
@@ -204,12 +215,14 @@ class De25CoreRestoreTests(unittest.TestCase):
             verifier_rc=0, first_ocr="Home\n= FES\nRoom failed: Home"
         )
 
-        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 0, log)
         self.assertIn("KIT D25 FREE (baseline verified)", ledger)
-        # One overlay probe frame, then the unchanged MENU check's two frames.
+        # One overlay probe, then the menu check's two frames. The probe is a
+        # normal menu, so Back is not pressed and the room-error frame is skipped.
         self.assertEqual(log.splitlines().count("capture"), 3)
-        self.assertIn("/2.png", log)
+        self.assertIn("/2.txt", log)
         self.assertNotIn("back", log.splitlines())
+        self.assertNotIn("restarting fogcast-tenfoot", log)
         self.assertEqual(verdict, "PASS\n")
 
     def test_room_overlay_gets_one_back_press_before_menu_check(self) -> None:
@@ -223,18 +236,63 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertEqual(verdict, "PASS\n")
 
     def test_non_menu_frames_keep_kit_claimed(self) -> None:
-        for ocr in ("", "FES | Now playing\nB home", "Home\n= FES\nRoom\nfailed: Home"):
+        for ocr in ("", "FES | Now playing\nB home"):
             with self.subTest(ocr=ocr):
                 result, ledger, log, verdict = self.run_restore_epilogue(verifier_rc=0, ocr=ocr)
 
-                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.returncode, 1, log)
                 self.assertNotIn("KIT D25 FREE (baseline verified)", ledger)
                 self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
                 self.assertIn("DE25 restored MENU not verified", log)
-                # One overlay probe frame, then the unchanged 12-frame MENU check.
+                # One overlay probe, then the 12-frame MENU check.
                 self.assertEqual(log.splitlines().count("capture"), 13)
-                self.assertEqual(log.splitlines().count("back"), 1 if "Room" in ocr else 0)
+                self.assertEqual(log.splitlines().count("back"), 0)
+                self.assertNotIn("restarting fogcast-tenfoot", log)
                 self.assertEqual(verdict, "FAIL\n")
+
+    def test_room_failed_after_back_restarts_tenfoot_once(self) -> None:
+        result, ledger, log, verdict = self.run_restore_epilogue(
+            verifier_rc=0, ocr="Room failed: Welcome")
+
+        self.assertEqual(result.returncode, 1, log)
+        self.assertNotIn("KIT D25 FREE (baseline verified)", ledger)
+        self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
+        self.assertIn("DE25 restored MENU not verified", log)
+        self.assertEqual(log.splitlines().count("back"), 1)
+        self.assertIn("restarting fogcast-tenfoot", log)
+        self.assertRegex(log, r"request [0-9a-f]{64}")
+        self.assertRegex(log, r"(?m)^restart [0-9a-f]{64}$")
+        # Probe, the frame that is still Room failed, and the single re-check.
+        self.assertEqual(log.splitlines().count("capture"), 3)
+        self.assertEqual(verdict, "FAIL\n")
+
+    def test_restart_then_first_run_welcome_releases_kit(self) -> None:
+        result, ledger, log, verdict = self.run_restore_epilogue(
+            verifier_rc=0,
+            probe_ocr="Room failed: Welcome",
+            first_ocr="Room failed: Welcome",
+            recheck_ocr="Step 1 of 4\nSome computers have their built-in software",
+            ocr="unused",
+        )
+
+        self.assertEqual(result.returncode, 0, log)
+        self.assertIn("KIT D25 FREE (baseline verified)", ledger)
+        self.assertNotIn("KIT D25 RESTORE_INCOMPLETE", ledger)
+        self.assertEqual(log.splitlines().count("back"), 1)
+        self.assertIn("restarting fogcast-tenfoot", log)
+        self.assertEqual(sum(line.startswith("restart ") for line in log.splitlines()), 1)
+        self.assertIn("(welcome)", log)
+        self.assertEqual(verdict, "PASS\n")
+
+    def test_restore_menu_check_does_not_open_hdmi(self) -> None:
+        source = DRIVER.read_text()
+        epilogue = source[source.index(RESTORE_MARKER):]
+        self.assertNotIn("fes-ms2109-hil", epilogue)
+        self.assertNotIn("ffmpeg", epilogue)
+        self.assertNotIn("tesseract", epilogue)
+        self.assertIn("capture_menu_ocr", epilogue)
+        self.assertIn("menu_label", epilogue)
+        self.assertIn("fes-kit-software restart-service fogcast-tenfoot --request-id", epilogue)
 
     def test_capture_failure_cannot_reuse_stale_menu(self) -> None:
         result, ledger, log, verdict = self.run_restore_epilogue(verifier_rc=0, capture_rc=124)
@@ -294,6 +352,10 @@ class De25RestoreRecheckTests(unittest.TestCase):
             )
             status = run_dir / "kit-status.md"
             status.write_text("## KIT D25 IN USE (de25-j8g) — owner HILQ, PR 2246\n")
+            ocr_cmd = run_dir / "menu-ocr"
+            ocr_cmd.write_text('#!/bin/sh\nprintf "Home\\n\\n= FES\\n"\n')
+            ocr_cmd.chmod(0o755)
+            self.menu_ocr_cmd = str(ocr_cmd)
             harness = "\n".join((
                 "set -euo pipefail",
                 f'D={run_dir}', f'STATUS={status}', f'FES_SOURCE={run_dir}/source', f'ROOT={run_dir}',
@@ -305,12 +367,15 @@ class De25RestoreRecheckTests(unittest.TestCase):
                 'curl() { echo curl >> "$D/logs/calls.log"; }',
                 'sleep() { :; }',
                 'timeout() { shift 3; "$@"; }',
-                'ffmpeg() { echo frame > "${@: -1}"; }',
-                'tesseract() { printf "Home\\n\\n= FES\\n"; }',
                 segment,
                 'echo "CLAIMED=$CLAIMED"',
             ))
-            environment = dict(os.environ, HIL_DE25_RESTORE_RECHECK_SECS="4", HIL_DE25_RESTORE_RECHECK_INTERVAL="1")
+            environment = dict(
+                os.environ,
+                HIL_DE25_RESTORE_RECHECK_SECS="4",
+                HIL_DE25_RESTORE_RECHECK_INTERVAL="1",
+                HIL_DE25_MENU_OCR_CMD=self.menu_ocr_cmd,
+            )
             result = subprocess.run(["bash", "-c", harness], capture_output=True, text=True, env=environment, timeout=60)
             log = (run_dir / "logs/driver.log").read_text() if (run_dir / "logs/driver.log").exists() else ""
             verdict = (run_dir / "verdict").read_text() if (run_dir / "verdict").exists() else ""

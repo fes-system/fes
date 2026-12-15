@@ -31,9 +31,14 @@ if [ "${FES_DE25_QUAKE_PAIR:-0}" = 1 ] || [ "${FES_DE25_QUAKE_CONSOLE_TIMING:-0}
   echo "Quake measurement options are not valid for exact-head HIL acceptance"
   exit 3
 fi
-if ! command -v ffmpeg >/dev/null || ! command -v tesseract >/dev/null; then
+if ! command -v tesseract >/dev/null; then
   echo NOTSTARTED > "$D/verdict"
-  echo "DE25 restore capture requires ffmpeg and tesseract"
+  echo "DE25 framebuffer MENU check requires tesseract"
+  exit 3
+fi
+if ! command -v ffmpeg >/dev/null; then
+  echo NOTSTARTED > "$D/verdict"
+  echo "DE25 HDMI checks require ffmpeg"
   exit 3
 fi
 if [ "${FES_DE25_COMPANION_BIOS:-0}" = 1 ]; then
@@ -97,6 +102,34 @@ if [ "$(git -C "$FES_SOURCE" rev-parse HEAD 2>/dev/null || true)" != "$HEAD" ]; 
   SOURCE_WORKTREE=$FES_SOURCE
 fi
 [ "$(git -C "$FES_SOURCE" rev-parse HEAD)" = "$HEAD" ] || { echo NOTSTARTED > "$D/verdict"; exit 3; }
+# The post-restore MENU check reads the kit framebuffer. Resolve the static
+# reader before the kit-software build so a missing reader does not claim a kit.
+ensure_menu_reader(){
+  if [ -n "${HIL_DE25_FRAMEBUFFER_READER:-}" ]; then
+    if [ ! -f "$HIL_DE25_FRAMEBUFFER_READER" ]; then
+      echo "HIL_DE25_FRAMEBUFFER_READER is not a file: $HIL_DE25_FRAMEBUFFER_READER"
+      return 1
+    fi
+    MENU_READER=$HIL_DE25_FRAMEBUFFER_READER
+    return 0
+  fi
+  MENU_READER=$FES_SOURCE/sources/libmister-runtime/build/tools/de25-framebuffer
+  if [ -f "$MENU_READER" ]; then
+    return 0
+  fi
+  if [ -n "${SDK_CXX:-}" ]; then
+    if make -C "$FES_SOURCE/sources/libmister-runtime" de25-framebuffer CXX="$SDK_CXX" LDFLAGS=-static \
+        >"$D/logs/de25-framebuffer-build.log" 2>&1 && [ -f "$MENU_READER" ]; then
+      return 0
+    fi
+  fi
+  echo "DE25 MENU check needs the static de25-framebuffer reader (set HIL_DE25_FRAMEBUFFER_READER or SDK_CXX)"
+  return 1
+}
+if ! ensure_menu_reader; then
+  echo NOTSTARTED > "$D/verdict"
+  exit 3
+fi
 SW_OUT=$D/kit-software
 if ! python3 "$FES_SOURCE/scripts/kit_software.py" \
   --base "$D25_SW_BASE" --base-sha256 f6630dea5e0a4c9274a7787091dd306f06fddfb48beb3e2f047e4bf08fdd3a0b \
@@ -575,34 +608,72 @@ python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after.json" || fa
 RESTORE_TOOL="$FES_SOURCE/scripts/de25_restore.py"
 [ -f "$RESTORE_TOOL" ] || RESTORE_TOOL="$ROOT/wt/scripts/de25_restore.py"
 
+# One MENU framebuffer transcript. Prints the OCR text. A non-zero status
+# means the read itself failed. Tests set HIL_DE25_MENU_OCR_CMD. Production
+# uses de25_dreamcast_framebuffer.capture_menu_ocr, the same read_frame path
+# as capture_menu. This check does not open the HDMI capture device.
+read_menu_ocr(){
+  local evidence=$1 name=$2 scripts
+  if [ -n "${HIL_DE25_MENU_OCR_CMD:-}" ]; then
+    "$HIL_DE25_MENU_OCR_CMD" "$evidence" "$name"
+    return
+  fi
+  [ -n "${MENU_READER:-}" ] && [ -f "$MENU_READER" ] || return 1
+  scripts=$(cd -- "$POLICY_DIR/.." && pwd)
+  command python3 - "$SERIAL" "$MENU_READER" "$evidence" "$name" "$scripts" \
+    >"$evidence/$name.ocr-out" 2>"$evidence/$name.capture.log" <<'PY' || return 1
+import sys
+from pathlib import Path
+serial, reader, evidence, name, scripts = sys.argv[1:]
+sys.path.insert(0, scripts)
+from de25_dreamcast_framebuffer import capture_menu_ocr
+sys.stdout.write(capture_menu_ocr(serial, Path(reader).read_bytes(), Path(evidence) / name))
+PY
+  cat "$evidence/$name.ocr-out"
+}
+
+classify_menu_text(){
+  local scripts
+  scripts=$(cd -- "$POLICY_DIR/.." && pwd)
+  command python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from de25_dreamcast_framebuffer import menu_label
+sys.stdout.write(menu_label(sys.stdin.read()))
+' "$scripts"
+}
+
+# Prints welcome, home, room_failed or absent. Returns 1 when the read failed.
+read_menu_label(){
+  local evidence=$1 name=$2 text label
+  text=$(read_menu_ocr "$evidence" "$name") || return 1
+  printf '%s\n' "$text" >"$evidence/$name.txt"
+  label=$(printf '%s\n' "$text" | classify_menu_text) || return 1
+  printf '%s' "$label"
+}
+
+# Returns 0 when Welcome or Home is visible, 2 when Room failed is still on
+# screen after the single Back press, and 1 when no menu appears.
 capture_restored_menu(){
-  local evidence attempt frame ocr screen
+  local evidence attempt label
   evidence=$(mktemp -d "$D/out/restore-menu.XXXXXX") || return 1
   for attempt in {1..12}; do
     [ "$attempt" = 1 ] || sleep 5
-    frame=$evidence/$attempt.png
-    ocr=$evidence/$attempt.txt
-    if ! timeout -k 3s 15s ffmpeg -nostdin -hide_banner -loglevel error \
-      -f v4l2 -i /dev/v4l/by-id/fes-ms2109-hil -vf 'select=gte(n\,10)' \
-      -frames:v 1 -threads 1 "$frame" >"$evidence/$attempt.capture.log" 2>&1 || [ ! -s "$frame" ]; then
-      continue
-    fi
-    if ! timeout -k 3s 10s tesseract "$frame" stdout --psm 11 \
-      >"$ocr" 2>"$evidence/$attempt.ocr.log"; then
-      continue
-    fi
-    screen=$(<"$ocr")
-    # OCR may put the error title on separate lines. Recognize Home, the
-    # Library's Home navigation, or Welcome, and reject the room error overlay.
-    if grep -Eiq '\bRoom[[:space:]]+failed\b' <<< "${screen//$'\n'/ }"; then
-      continue
-    fi
-    if { grep -iwq FES "$ocr" && grep -Eiq '^[[:space:]]*Home[[:space:]]*$' "$ocr"; } ||
-       { grep -Eiq '^[[:space:]]*FES[[:space:]|]+Library[[:space:]]*$' "$ocr" && grep -iwq Home "$ocr"; } ||
-       grep -Eiq '\bWelcome[[:space:]]+to[[:space:]]+FES\b' "$ocr"; then
-      printf 'restored MENU verified in %s (OCR %s)\n' "$frame" "$ocr" | tee -a "$D/logs/driver.log"
-      return 0
-    fi
+    label=$(read_menu_label "$evidence" "$attempt") || continue
+    case "$label" in
+      welcome|home)
+        printf 'restored MENU verified in %s (%s)\n' "$evidence/$attempt.txt" "$label" | tee -a "$D/logs/driver.log"
+        return 0
+        ;;
+      room_failed)
+        # Until Back has been pressed, a room-error frame is not the menu and
+        # the next frame may be. After that single press, stop and let the
+        # caller restart fogcast-tenfoot once.
+        if [ "${MENU_BACK_PRESSED:-0}" = 1 ]; then
+          return 2
+        fi
+        ;;
+    esac
   done
   return 1
 }
@@ -684,21 +755,19 @@ if [ "$VERIFIED" = 1 ] && jq -e '.passed == true and .boot_id_changed == true' "
     VERIFIED=0
   fi
 fi
-# Deano 2026-12-10: under load right after a restore the Tenfoot Home room can
-# miss its script budget and show "Room failed: Home ... B reopens Home". Look
-# at one frame first; only when that overlay is on screen, press Back (KEY_ESC)
-# once with de25_menu_back, then run the unchanged MENU check. Never more than
-# one press per run.
+# Deano 2026-12-10: under load right after a restore the Tenfoot room can miss
+# its script budget and show "Room failed". Read one framebuffer first. Only
+# when that overlay is on screen, press Back (KEY_ESC) once with de25_menu_back.
+# Never more than one press per run. If Room failed is still there, restart
+# fogcast-tenfoot once and check the framebuffer again before failing.
+# Welcome, including the first-run Step room, and Home are a restored menu.
 MENU_BACK_CMD=${HIL_DE25_MENU_BACK_CMD:-}
+MENU_BACK_PRESSED=0
 room_overlay_visible(){
-  local probe screen
-  probe=$(mktemp -d "$D/out/restore-menu-overlay.XXXXXX") || return 1
-  timeout -k 3s 15s ffmpeg -nostdin -hide_banner -loglevel error \
-    -f v4l2 -i /dev/v4l/by-id/fes-ms2109-hil -vf 'select=gte(n\,10)' \
-    -frames:v 1 -threads 1 "$probe/probe.png" >"$probe/probe.capture.log" 2>&1 && [ -s "$probe/probe.png" ] || return 1
-  timeout -k 3s 10s tesseract "$probe/probe.png" stdout --psm 11 >"$probe/probe.txt" 2>"$probe/probe.ocr.log" || return 1
-  screen=$(<"$probe/probe.txt")
-  grep -Eiq '\bRoom[[:space:]]+failed\b' <<< "${screen//$'\n'/ }"
+  local evidence label
+  evidence=$(mktemp -d "$D/out/restore-menu-overlay.XXXXXX") || return 1
+  label=$(read_menu_label "$evidence" overlay) || return 1
+  [ "$label" = room_failed ]
 }
 press_menu_back(){
   if [ -n "$MENU_BACK_CMD" ]; then "$MENU_BACK_CMD"; return; fi
@@ -708,13 +777,47 @@ press_menu_back(){
   /home/deano/lander-hilq/kits/kssh "$KIT" -i \
     'cat > /tmp/fes-menu-back && chmod 700 /tmp/fes-menu-back && /tmp/fes-menu-back; rc=$?; rm -f /tmp/fes-menu-back; exit $rc' < "$bin"
 }
+restart_tenfoot(){
+  local id
+  id=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n' | tr 'A-F' 'a-f')
+  [[ "$id" =~ ^[0-9a-f]{64}$ ]] || return 1
+  echo "Room failed remains after Back; restarting fogcast-tenfoot once (request $id)" | tee -a "$D/logs/driver.log"
+  if [ -n "${HIL_DE25_MENU_RESTART_CMD:-}" ]; then
+    "$HIL_DE25_MENU_RESTART_CMD" "$id"
+    return
+  fi
+  /home/deano/lander-hilq/kits/kssh "$KIT" \
+    "fes-kit-software restart-service fogcast-tenfoot --request-id $id"
+}
 if [ "$VERIFIED" = 1 ] && room_overlay_visible; then
   echo "restored MENU shows the Room failed overlay; pressing Back once" | tee -a "$D/logs/driver.log"
   press_menu_back >"$D/logs/menu-back.log" 2>&1 || fail "MENU Back press failed; running the MENU check anyway"
+  MENU_BACK_PRESSED=1
   sleep 3
 fi
 if [ "$VERIFIED" = 1 ]; then
-  if capture_restored_menu; then RESTORE=1; else fail "DE25 restored MENU not verified; ledger remains claimed for operator recovery"; fi
+  menu_rc=0
+  capture_restored_menu || menu_rc=$?
+  if [ "$menu_rc" = 0 ]; then
+    RESTORE=1
+  elif [ "$menu_rc" = 2 ]; then
+    restart_tenfoot >"$D/logs/menu-restart.log" 2>&1 || fail "fogcast-tenfoot restart failed; re-checking the MENU once"
+    sleep 3
+    recheck=$(mktemp -d "$D/out/restore-menu-recheck.XXXXXX") || recheck=
+    label=absent
+    if [ -n "$recheck" ]; then
+      label=$(read_menu_label "$recheck" recheck) || label=absent
+    fi
+    case "$label" in
+      welcome|home)
+        printf 'restored MENU verified in %s (%s)\n' "$recheck/recheck.txt" "$label" | tee -a "$D/logs/driver.log"
+        RESTORE=1
+        ;;
+      *) fail "DE25 restored MENU not verified; ledger remains claimed for operator recovery" ;;
+    esac
+  else
+    fail "DE25 restored MENU not verified; ledger remains claimed for operator recovery"
+  fi
 fi
 if [ "$RESTORE" = 1 ]; then
   PKG_NAMES=$(for P in "${PKGS[@]}"; do basename "$P"; done | paste -sd, -)
