@@ -72,10 +72,10 @@ def main():
         sources = [
             HERE / "persona_pcxt_wrapper.v",
             HERE / "pcxt_pr_window_memory.v",
+            HERE / "pcxt_pr_video_dpram.v",
             SHARED / "fes_firmware_upload.v",
             SHARED / "fes_computer_mailbox.v",
             SHARED / "fes_pcxt_firmware.v",
-            ROOT / "cores/fes-coleco/rtl/coleco_video_socket.v",
             *(CORE / path for path in MACHINE_FILES),
             *(COMMON / path for path in COMMON_FILES),
         ]
@@ -90,7 +90,6 @@ def main():
             COMMON / "vendor/kf8253",
             COMMON / "vendor/kf8259",
             CORE / "vendor/kf8255",
-            ROOT / "cores/fes-coleco/rtl",
         ]
         extra = [
             w for w in OPTIONAL_WAIVERS

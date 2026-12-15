@@ -325,12 +325,14 @@ public:
 				: (persona == "486sx" ? "fes.pc386"
 				: (persona == "pong" ? "fes.pong"
 				: (persona == "riscv" ? "fes.riscv"
-				: (persona == "spectrum" ? "fes.spectrum" : "fes.menu"))));
+				: (persona == "spectrum" ? "fes.spectrum"
+				: (persona == "pcxt" ? "fes.pcxt-dos" : "fes.menu")))));
 			hdmi_pr_shell_status.active_persona_id = persona == "zx81" ? 0xc0030002u
 				: (persona == "486sx" ? 0xc0030003u
 				: (persona == "pong" ? 0xc0030004u
 				: (persona == "riscv" ? 0xc0030005u
-				: (persona == "spectrum" ? 0xc0030006u : 0xc0030001u))));
+				: (persona == "spectrum" ? 0xc0030006u
+				: (persona == "pcxt" ? 0xc0030008u : 0xc0030001u)))));
 			hdmi_pr_shell_status.window_open = requires_hps_window;
 			hdmi_pr_shell_status.core_running = persona != "idle";
 			hdmi_pr_shell_status.observed_caps = persona == "idle" ? 0 : 0x3109u;
@@ -343,7 +345,8 @@ public:
 				desc.format = 2;
 				desc.core.id = hdmi_pr_shell_status.active_core_id;
 				desc.core.name = persona;
-				desc.core.system = persona == "486sx" ? "pc386" : persona;
+				desc.core.system = persona == "486sx" ? "pc386"
+					: (persona == "pcxt" ? "pcxt-dos" : persona);
 				desc.core.version = "0.1.0";
 				desc.target.platform = "de25_nano";
 				desc.target.device = "A5EB013BB23BE4SCS";

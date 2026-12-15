@@ -1024,6 +1024,7 @@ void PersonaDriverTests()
 		bool keyboard_matrix_seen = false;
 		bool buttons_seen = false;
 		std::uint16_t last_buttons = 0;
+		std::uint32_t media_min_bytes = 1u;
 		std::uint32_t media_max_bytes = 16384u;
 		std::uint32_t firmware_bytes = 0;
 		std::uint16_t firmware_state = FesFirmwareUploadStateEmpty;
@@ -1065,7 +1066,8 @@ void PersonaDriverTests()
 				else err = true;
 			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeMediaInfo) {
 				const std::uint8_t field = index & 7u;
-				if (field == FesComputerMediaInfoMinLoField) rsp = 1;
+				if (field == FesComputerMediaInfoMinLoField) rsp = static_cast<std::uint16_t>(media_min_bytes);
+				else if (field == FesComputerMediaInfoMinHiField) rsp = static_cast<std::uint16_t>(media_min_bytes >> 16);
 				else if (field == FesComputerMediaInfoMaxLoField) rsp = static_cast<std::uint16_t>(media_max_bytes);
 				else if (field == FesComputerMediaInfoMaxHiField) rsp = static_cast<std::uint16_t>(media_max_bytes >> 16);
 				else if (field == FesComputerMediaInfoChunkMaxField) rsp = FesComputerMediaChunkMaxBytes;
@@ -1094,7 +1096,12 @@ void PersonaDriverTests()
 				else if (index == 4) rsp = FesComputerAtaDiskChunkSectors;
 				else if (index == 5) rsp = FesComputerMediaStateEmpty;
 			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeDataInfo) {
-				const std::uint16_t vals[] = {FesComputerPc386MachineWordCount, FesComputerPc386MachineTag, 1, 0};
+				const bool pcxt = (caps & FesComputerCapabilityPcxtMachine) != 0;
+				const std::uint16_t vals[] = {
+					static_cast<std::uint16_t>(pcxt ? FesComputerPcxtMachineWordCount : FesComputerPc386MachineWordCount),
+					static_cast<std::uint16_t>(pcxt ? FesComputerPcxtMachineTag : FesComputerPc386MachineTag),
+					1, 0
+				};
 				rsp = index < 4 ? vals[index] : 0;
 			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeWallClock) {
 				if (index == FesComputerWallClockYearWord) wall_clock_year = arg;
@@ -1161,6 +1168,7 @@ void PersonaDriverTests()
 	b.specs.push_back({"pong", "fes.pong", "persona_pong.rbf", 0xc0030004u, "pong-persona-bytes"});
 	b.specs.push_back({"riscv", "fes.riscv", "persona_riscv.rbf", 0xc0030005u, "riscv-persona-bytes"});
 	b.specs.push_back({"spectrum", "fes.spectrum", "persona_spectrum.rbf", 0xc0030006u, "spectrum-persona-bytes"});
+	b.specs.push_back({"pcxt", "fes.pcxt-dos", "persona_pcxt.rbf", 0xc0030008u, "pcxt-persona-bytes"});
 	b.Materialize();
 	std::unique_ptr<De25HdmiPrShellBundle> bundle;
 	assert(OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
@@ -1342,6 +1350,56 @@ void PersonaDriverTests()
 	assert(phys_gp.firmware_state == FesFirmwareUploadStateReady && phys_gp.firmware_received == 16384u);
 	assert(phys_gp.firmware_upload_words == 8192u && phys_gp.running);
 	assert(drv.media_units().size() == 1 && drv.media_units()[0].unit == 0 && drv.media_units()[0].max_bytes == 131072u);
+	phys_gp.firmware_bytes = 0;
+
+	// 4c. pcxt persona: upfront 73,728-byte firmware validation + HPS window requirement
+	// before freezing the PR slot, then fes.computer 1.1 upload and capability discovery.
+	const std::uint64_t swaps_before_pcxt_err = session.Status().hot_swap_count;
+	for (const std::string& invalid_path :
+		{std::string(), std::string("relative.bin"), root + "/missing.bin", spec_fw}) {
+		const Error no_fw = session.SwitchPersona(
+			"pcxt", true, clk.NowMs() + 500, &caps, &active_desc, &caps32, invalid_path);
+		assert(no_fw.code == ErrorCode::invalid_request);
+		const auto st_after_reject = session.Status();
+		assert(!st_after_reject.poisoned && st_after_reject.core_running);
+		assert(st_after_reject.active_persona_id == b.specs[5].hardware_id);
+		assert(st_after_reject.hot_swap_count == swaps_before_pcxt_err);
+		assert(session.ActiveDescriptor(&active_desc) && active_desc.core.id == "fes.spectrum");
+	}
+	ops.expected_persona = b.specs[6].bytes;
+	ops.loaded_hw_persona = b.specs[6].hardware_id;
+	phys_gp.abi_tag = FesComputerAbiTag;
+	phys_gp.abi_minor = 1;
+	phys_gp.caps = FesComputerCapabilityVideoFixed720p60 |
+		FesComputerCapabilityKeyboardHid | FesComputerCapabilityAudioPcmS16Stereo48k |
+		FesComputerCapabilityMemoryHpsDdr | FesComputerCapabilityMediaPcxtFloppy |
+		FesComputerCapabilityMediaPcxtFloppyWrite | FesComputerCapabilityPersistenceWords |
+		FesComputerCapabilityPcxtMachine;
+	phys_gp.build_lo = 0xc0030008u;
+	phys_gp.ack = false;
+	phys_gp.media_min_bytes = FesComputerPcxtFloppyBytes;
+	phys_gp.media_max_bytes = FesComputerPcxtFloppyBytes;
+	phys_gp.firmware_bytes = 73728u;
+	phys_gp.firmware_state = FesFirmwareUploadStateEmpty;
+	phys_gp.firmware_received = 0;
+	phys_gp.firmware_upload_words = 0;
+	const std::string pcxt_fw = root + "/pcxt-bios-fonts.rom";
+	{
+		std::vector<unsigned char> rom(73728u, 0x3cu);
+		std::ofstream fw_out(pcxt_fw, std::ios::binary);
+		fw_out.write(reinterpret_cast<const char*>(rom.data()), static_cast<std::streamsize>(rom.size()));
+		assert(fw_out.good());
+	}
+	assert(session.SwitchPersona("pcxt", true, clk.NowMs() + 500, &caps, &active_desc, &caps32, pcxt_fw).ok());
+	assert(active_desc.core.system == "pcxt-dos");
+	assert(active_desc.abi.id == FesComputerABIID && active_desc.abi.minor == 1);
+	assert(drv.FirmwareUploadDeclared() && De25Declares(active_desc, kFirmwareUploadInterfaceID));
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaPcxtFloppyID));
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaPcxtFloppyWriteID));
+	assert(De25Declares(active_desc, FesComputerInterfacePcxtMachineID));
+	assert(De25Declares(active_desc, kDe25HpsWindowInterfaceID));
+	assert(phys_gp.firmware_state == FesFirmwareUploadStateReady && phys_gp.firmware_received == 73728u);
+	assert(phys_gp.firmware_upload_words == 36864u && phys_gp.running && session.Status().window_open && window.IsOpen());
 	phys_gp.firmware_bytes = 0;
 
 	// 5. StopToIdle clears ActiveDescriptor and returns idle.

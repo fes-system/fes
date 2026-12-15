@@ -1417,6 +1417,121 @@ def stage_spectrum_sources(project: Path, output: Path) -> str:
     return "\n".join(qsf_lines) + "\n"
 
 
+def stage_pcxt_sources(project: Path, output: Path) -> str:
+    """Stage Stage B2 PC/XT DOS PR persona RTL (HPS DDR window + dynamic 720p60 CGA/MDA/HGC) into project/fes_pcxt/."""
+    del output
+    dst = project / "fes_pcxt"
+    dst.mkdir(parents=True, exist_ok=True)
+    pcxt_derive = load(BOARD / "pcxt/derive.py", "explore_pcxt_derive")
+    pcxt_root = ROOT / "sources/misteross/cores/fes-pcxt"
+    common_root = ROOT / "sources/misteross/cores/fes-common"
+
+    for name, data in pcxt_derive.control_rom((pcxt_root / "vendor/mcl86/mcl86_ucode.mem").read_bytes()).items():
+        (dst / name).write_bytes(data)
+        if name.endswith(".mem"):
+            (project / name).write_bytes(data)
+
+    common_sv = (
+        "vendor/kf8259/KF8259.sv",
+        "vendor/kf8259/KF8259_Bus_Control_Logic.sv",
+        "vendor/kf8259/KF8259_Control_Logic.sv",
+        "vendor/kf8259/KF8259_In_Service.sv",
+        "vendor/kf8259/KF8259_Interrupt_Request.sv",
+        "vendor/kf8259/KF8259_Priority_Resolver.sv",
+        "vendor/kf8253/KF8253.sv",
+        "vendor/kf8253/KF8253_Control_Logic.sv",
+        "vendor/kf8253/KF8253_Counter.sv",
+        "rtl/fes_dma8237.sv",
+    )
+    machine_sv = (
+        "rtl/pcxt_isa_bridge.sv",
+        "rtl/pcxt_isa_boundary.sv",
+        "rtl/pcxt_isa_endpoint.sv",
+        "expansions/pcxt_isa_probe.sv",
+        "expansions/pcxt_6845.sv",
+        "expansions/pcxt_display_card.sv",
+        "expansions/pcxt_cga_card.sv",
+        "expansions/pcxt_mda_card.sv",
+        "expansions/pcxt_hercules_card.sv",
+        "expansions/pcxt_fdc_card.sv",
+        "rtl/pcxt_display_bus.sv",
+        "vendor/kf8255/KF8255.sv",
+        "vendor/kf8255/KF8255_Control_Logic.sv",
+        "vendor/kf8255/KF8255_Group.sv",
+        "vendor/kf8255/KF8255_Port.sv",
+        "vendor/kf8255/KF8255_Port_C.sv",
+        "rtl/pcxt_xtio.sv",
+        "rtl/pcxt_xt_keyboard.sv",
+        "rtl/pcxt_speaker.sv",
+        "rtl/pcxt_motherboard.sv",
+        "rtl/pcxt_logic_operand1_mux.sv",
+        "vendor/mcl86/mcl86_adder.sv",
+        "vendor/mcl86/mcl86_eu_core.sv",
+        "vendor/mcl86/mcl86_biu_max.sv",
+        "vendor/mcl86/mcl86_ucode.sv",
+        "vendor/mcl86/i8088.sv",
+        "rtl/pcxt_cpu_bus.sv",
+        "rtl/pcxt_cpu.sv",
+        "rtl/pcxt_machine.sv",
+        "rtl/pcxt_machine_settings.sv",
+        "rtl/pcxt_disk_loader.sv",
+        "rtl/pcxt_sector_writer.sv",
+        "rtl/pcxt_media_arbiter.sv",
+        "rtl/pcxt_media_writer.sv",
+        "rtl/pcxt_media.sv",
+        "rtl/pcxt_boot_media_gate.sv",
+        "rtl/pcxt_hid_keyboard.sv",
+        "rtl/pcxt_xt_keyboard_bat.sv",
+        "rtl/pcxt_video_dynamic.sv",
+    )
+    headers = (
+        common_root / "generated/fes_computer.vh",
+        common_root / "generated/fes_pcxt_isa.vh",
+        common_root / "generated/fes_video_part.vh",
+        BOARD / "shared-rtl/generated/fes_firmware_upload.vh",
+        pcxt_root / "vendor/kf8255/KF8255_Definitions.svh",
+        common_root / "vendor/kf8253/KF8253_Definitions.svh",
+        common_root / "vendor/kf8259/KF8259_Common_Package.svh",
+    )
+    shared_sv = (
+        BOARD / "shared-rtl/fes_computer_mailbox.v",
+        BOARD / "shared-rtl/fes_firmware_upload.v",
+        BOARD / "shared-rtl/fes_pcxt_firmware.v",
+        common_root / "rtl/fes_video_part_direct.v",
+    )
+    slot_v = (
+        SHELL_RTL / "pcxt_pr_video_dpram.v",
+        SHELL_RTL / "pcxt_pr_window_memory.v",
+        SHELL_RTL / "persona_pcxt_wrapper.v",
+    )
+    for rel in (
+        *headers,
+        *shared_sv,
+        *slot_v,
+        SHELL_RTL / "persona_pcxt_b2.sdc",
+        *(common_root / p for p in common_sv),
+        *(pcxt_root / p for p in machine_sv),
+    ):
+        shutil.copyfile(rel, dst / rel.name)
+
+    qsf_lines = [
+        'set_global_assignment -name SEARCH_PATH fes_pcxt',
+        'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
+    ]
+    for sv in (
+        *(Path(p).name for p in common_sv),
+        *(Path(p).name for p in machine_sv),
+        *(p.name for p in shared_sv),
+    ):
+        qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_pcxt/{sv}')
+    for v in slot_v:
+        qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_pcxt/{v.name}')
+    qsf_lines.append('set_global_assignment -name SDC_FILE fes_pcxt/persona_pcxt_b2.sdc')
+    qsf_lines.append('set_instance_assignment -name MAX_FANOUT 256 -to slot_inst|machine_reset')
+    qsf_lines.append('set_instance_assignment -name AUTO_CLOCK_ENABLE_RECOGNITION OFF -to slot_inst|machine|cpu|cpu|u_biu_core')
+    return "\n".join(qsf_lines) + "\n"
+
+
 def cmd_stage_b2(args):
     placement = args.placement
     routing = args.routing
@@ -1436,10 +1551,11 @@ def cmd_stage_b2(args):
     pong_qsf = stage_pong_sources(project, output)
     riscv_qsf = stage_riscv_sources(project, output)
     spectrum_qsf = stage_spectrum_sources(project, output)
+    pcxt_qsf = stage_pcxt_sources(project, output)
 
     common, partition, sdc_lines = split_qsf((project / "golden_top.qsf").read_text())
     reserved = region_qsf(placement, routing)
-    revs = ("pr_base_b2", "persona_idle_b2", "persona_zx81_b2", "persona_486sx_b2", "persona_pong_b2", "persona_riscv_b2", "persona_spectrum_b2")
+    revs = ("pr_base_b2", "persona_idle_b2", "persona_zx81_b2", "persona_486sx_b2", "persona_pong_b2", "persona_riscv_b2", "persona_spectrum_b2", "persona_pcxt_b2")
     (project / f"{PROJECT}.qpf").write_text(
         'QUARTUS_VERSION = "26.3"\n' + "".join(f'PROJECT_REVISION = "{r}"\n' for r in revs)
     )
@@ -1488,6 +1604,13 @@ def cmd_stage_b2(args):
         'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
         partition + spectrum_qsf +
         'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_spectrum -to slot_inst\n' +
+        sdc_lines
+    )
+    (project / "persona_pcxt_b2.qsf").write_text(
+        common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
+        'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
+        partition + pcxt_qsf +
+        'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_pcxt -to slot_inst\n' +
         sdc_lines
     )
 
@@ -1568,6 +1691,7 @@ def cmd_package_b2(args: argparse.Namespace) -> None:
         "persona_pong_b2.slot0.rbf",
         "persona_riscv_b2.slot0.rbf",
         "persona_spectrum_b2.slot0.rbf",
+        "persona_pcxt_b2.slot0.rbf",
     )
     for req in (src_qsf, src_boot, src_sof, *(src_out / n for n in slot_names)):
         if not req.is_file():

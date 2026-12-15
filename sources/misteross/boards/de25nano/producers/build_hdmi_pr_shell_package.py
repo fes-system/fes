@@ -71,7 +71,7 @@ CSR_OFFSETS = {
     'fes_pr_bridge_win_ctrl': '0x10400',
 }
 
-PERSONA_ORDER = ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum')
+PERSONA_ORDER = ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum', 'pcxt')
 PERSONAS = {
     'idle': {
         'hardware_id': 0xc0030001,
@@ -108,6 +108,12 @@ PERSONAS = {
         'core_id': 'fes.spectrum',
         'revision': 'persona_spectrum_b2',
         'entity': 'hdmi_pr_realcore_slot_spectrum',
+    },
+    'pcxt': {
+        'hardware_id': 0xc0030008,
+        'core_id': 'fes.pcxt-dos',
+        'revision': 'persona_pcxt_b2',
+        'entity': 'hdmi_pr_realcore_slot_pcxt',
     },
 }
 
@@ -261,6 +267,25 @@ def source_roots_for(root: Path, personas: tuple[str, ...]) -> list[str]:
             'cores/fes-common/rtl/z80',
             'cores/fes-spectrum/rtl',
             'cores/fes-zx81/expansions/zonx_ay.v',
+        ))
+    if 'pcxt' in personas:
+        roots.update((
+            'boards/de25nano/pcxt/derive.py',
+            'boards/de25nano/shared-rtl/fes_computer_mailbox.v',
+            'boards/de25nano/shared-rtl/fes_firmware_upload.v',
+            'boards/de25nano/shared-rtl/fes_pcxt_firmware.v',
+            'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh',
+            'cores/fes-pcxt/rtl',
+            'cores/fes-pcxt/expansions',
+            'cores/fes-pcxt/vendor/kf8255',
+            'cores/fes-pcxt/vendor/mcl86',
+            'cores/fes-common/vendor/kf8253',
+            'cores/fes-common/vendor/kf8259',
+            'cores/fes-common/rtl/fes_dma8237.sv',
+            'cores/fes-common/rtl/fes_video_part_direct.v',
+            'cores/fes-common/generated/fes_computer.vh',
+            'cores/fes-common/generated/fes_pcxt_isa.vh',
+            'cores/fes-common/generated/fes_video_part.vh',
         ))
     for module in ('quartus_tools', 'fes_build_common', 'functional_execution',
                    'source_closure', 'compiler_read_audit', 'build_pc386_firmware'):
@@ -913,6 +938,8 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
                     extra_qsf['riscv'] = explore.stage_riscv_sources(project, output)
                 if 'spectrum' in personas:
                     extra_qsf['spectrum'] = explore.stage_spectrum_sources(project, output)
+                if 'pcxt' in personas:
+                    extra_qsf['pcxt'] = explore.stage_pcxt_sources(project, output)
 
                 common_qsf, partition_qsf, sdc_lines = explore.split_qsf((project / 'golden_top.qsf').read_text())
                 reserved = explore.region_qsf(placement, routing)
