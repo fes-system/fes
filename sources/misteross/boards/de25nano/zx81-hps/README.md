@@ -382,3 +382,17 @@ physical PR remain separate gates; this is not a BASIC or dynamic on-board
 selection proof. The canonical producer continues to select internal 16K.
 The [existing native result](../../../../../docs/validation/2026-11-04-de25-standard-zx81/README.md#native-lost-process-recovery)
 identifies its older sealed core and does not accept a rebuild with this export.
+
+
+## Option 2 minimal scanout and FVI1 CPU-HDMI capture
+
+Standalone DE25 ZX81-family packages (`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`) now build through
+[`min_build.py`](min_build.py) and `fes_de25_zx81_min_standard` (`fes_zx81_min_core` + `fes_de25_min_scanout` +
+`fes_de25_min_session_display` + `fes_zx81_raw_capture` + `fes_de25_raw_capture_dyn` + `fes_de25_hps_window_capture` +
+`fes_de25_hps_window_control`). All logic runs in the `clk_sys` (100 MHz) domain except the dual-clock M20K scanout FIFO
+in `fes_de25_min_scanout`, removing `zx81_video_720p_de25`, `fes_menu_reader`, `fes_menu_video`, `fes_ctrl_cdc`, and
+`fes_mem_cdc`. Raw monochrome frames (`328x270`, `INDEX8`, 2-entry white/black palette, white-padded for NTSC models)
+stream into the `fes.fabric.de25-hps-window` DDR ring for `fes.capture.de25-native` (`FVI1`) CPU-HDMI scaling and
+presentation. `zx81-hps/build.py` and the files pinned by `link-proof/zx81-standard/reviewed-inputs.json` stay
+unchanged for `--static-expansion` builds (`build_zx81_static_package.py`). Simulate locally with
+`python3 sources/misteross/boards/de25nano/zx81-hps/sim.py --bench min-standard`.

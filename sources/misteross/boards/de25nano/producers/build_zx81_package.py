@@ -31,25 +31,50 @@ from boards.de25nano.package.export_core_package import build_identity, encode_b
 from scripts.input_identity import with_identities
 from scripts.fes_build_common import AuthenticatedTool, BuildError, _require_clean_source as require_clean_source
 from scripts.functional_execution import execution_digest
-from boards.de25nano.scanout import async_inputs, audio_reference
+from boards.de25nano.scanout import async_inputs, audio_reference, min_scanout_findings
 
 ROOT = Path(__file__).resolve().parents[3]
 RECIPE = 'boards/de25nano/producers/build_zx81_package.py'
 ABI = 'cores/fes-common/generated/fes_computer.vh'
 COMMON_LIBRARY_INPUTS = ['boards/de25nano/shared-rtl/' + name for name in (
-    'fes_computer_mailbox.v', 'fes_display_plane.v') ] + ['cores/fes-common/rtl/' + name for name in (
+    'fes_computer_mailbox.v', 'fes_display_plane.v')] + ['cores/fes-common/rtl/' + name for name in (
     'fes_display_cdc.v',
     'fes_audio_output.v', 'fes_audio_i2s.v')]
+STATIC_SOURCE_ROOTS = sorted([*common.SOURCE_ROOTS, ABI, 'cores/fes-common/rtl/z80',
+                              'cores/fes-zx81/rtl/zx81_keyboard.v', 'cores/fes-zx81/rtl/zx81_tape_store.v',
+                              'cores/fes-zx81/rtl/zx81_dpram.v', 'cores/fes-zx81/rtl/zx81_model.vh',
+                              'cores/fes-zx81/rtl/zx81_bus_pack.vh', 'cores/fes-zx81/rtl/zx81_video_720p.v',
+                              'boards/de25nano/shared-rtl/fes_zx81_core.v',
+                              'boards/de25nano/shared-rtl/zx81_machine.sv',
+                              'boards/de25nano/shared-rtl/zx81_machine_clock.v', *COMMON_LIBRARY_INPUTS])
 SOURCE_ROOTS = sorted([*common.SOURCE_ROOTS, ABI, 'cores/fes-common/rtl/z80',
                       'cores/fes-zx81/rtl/zx81_keyboard.v', 'cores/fes-zx81/rtl/zx81_tape_store.v',
                       'cores/fes-zx81/rtl/zx81_dpram.v', 'cores/fes-zx81/rtl/zx81_model.vh',
-                      'cores/fes-zx81/rtl/zx81_bus_pack.vh', 'cores/fes-zx81/rtl/zx81_video_720p.v',
-                      'boards/de25nano/shared-rtl/fes_zx81_core.v',
+                      'cores/fes-zx81/rtl/zx81_bus_pack.vh',
+                      'boards/de25nano/shared-rtl/fes_zx81_min_core.v',
+                      'boards/de25nano/shared-rtl/fes_zx81_raw_capture.v',
+                      'boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v',
+                      'boards/de25nano/shared-rtl/fes_menu_control.v',
                       'boards/de25nano/shared-rtl/zx81_machine.sv',
-                      'boards/de25nano/shared-rtl/zx81_machine_clock.v', *COMMON_LIBRARY_INPUTS])
-REVIEW_INPUTS = (*common.REVIEW_INPUTS, 'boards/de25nano/scanout/audio_reference.py',
-                 'boards/de25nano/scanout/audio_clocks.tcl',
-                 'boards/de25nano/producers/review_audio_clocks.py')
+                      'boards/de25nano/shared-rtl/zx81_machine_clock.v',
+                      'boards/de25nano/scanout/fes_de25_min_scanout.v',
+                      'boards/de25nano/scanout/fes_de25_min_session_display.v',
+                      'boards/de25nano/scanout/clocks_min.sdc',
+                      'boards/de25nano/scanout/integrate_min.tcl',
+                      'boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v',
+                      'boards/de25nano/pc386/fes_de25_hps_window_control.v',
+                      'cores/fes-common/rtl/fes_hps_ddr_guard.v',
+                      'boards/de25nano/pc386/generated/fes_de25_hps_window.vh',
+                      'boards/de25nano/machine/board.py',
+                      'boards/de25nano/zx81-hps/min_build.py',
+                      'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard.v',
+                      'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard_hw.tcl',
+                      'boards/de25nano/zx81-hps/standard-min-clocks.sdc',
+                      *COMMON_LIBRARY_INPUTS])
+STATIC_REVIEW_INPUTS = (*common.REVIEW_INPUTS, 'boards/de25nano/scanout/audio_reference.py',
+                        'boards/de25nano/scanout/audio_clocks.tcl',
+                        'boards/de25nano/producers/review_audio_clocks.py')
+REVIEW_INPUTS = (*STATIC_REVIEW_INPUTS, 'boards/de25nano/scanout/min_scanout_findings.py')
 DEVICE = common.DEVICE
 FABRIC = common.MANAGED_FABRIC
 sha = common.sha
@@ -121,7 +146,14 @@ def _require_clean_source(root, *, identity_version=2, pinned_inputs=(RECIPE, AB
 
 
 def computer(root):
-    spec = importlib.util.spec_from_file_location('de25_canonical_zx81', Path(root) / 'boards/de25nano/zx81-hps/build.py')
+    spec = importlib.util.spec_from_file_location('de25_canonical_zx81', Path(root) / 'boards/de25nano/zx81-hps/min_build.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def static_computer(root):
+    spec = importlib.util.spec_from_file_location('de25_canonical_zx81_static', Path(root) / 'boards/de25nano/zx81-hps/build.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -133,7 +165,7 @@ def _authenticate_tools(root, *, cache_root=None):
 
 
 def create_build_record(root, repository, revision, identities, execution, captured=None, *, identity_version=2,
-                        model='zx81'):
+                        model='zx81', static_expansion=False):
     machine = model_for(model)
     if type(identity_version) is not int or identity_version != 2:
         raise BuildError('DE25 ZX81 requires functional build identity 2')
@@ -141,26 +173,46 @@ def create_build_record(root, repository, revision, identities, execution, captu
         raise BuildError('DE25 ZX81 requires actual controlled Quartus execution inputs')
     root = Path(root).resolve()
     if captured is None:
-        captured = computer(root).capture_standard_board(revision)
+        selected_builder = static_computer(root) if static_expansion else computer(root)
+        captured = selected_builder.capture_standard_board(revision)
     top = Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], cwd=root, text=True).strip())
-    roots, closure = common.captured_source_closure(root, SOURCE_ROOTS, captured, RECIPE, REVIEW_INPUTS)
+    source_roots = STATIC_SOURCE_ROOTS if static_expansion else SOURCE_ROOTS
+    review_inputs = STATIC_REVIEW_INPUTS if static_expansion else REVIEW_INPUTS
+    roots, closure = common.captured_source_closure(root, source_roots, captured, RECIPE, review_inputs)
     roots = sorted(set(roots) | {'boards/de25nano/package/core_package.py',
                                  'boards/de25nano/package/export_core_package.py'})
     for module in ('quartus_tools', 'fes_build_common', 'functional_execution',
                    'source_closure', 'compiler_read_audit'):
         roots = sorted(set(roots) | set(common.script_imports(module, root)))
     closure = common.source_input_closure(root, roots, policy=common.SOURCE_POLICY)
+    mode_parameters = (
+        {
+            'f2sdram_master_profile': 'scanout-only',
+            'fifo_reset_sharing': common.SHARED_FIFO_RESETS,
+            'f2sdram_data_width': 256,
+        }
+        if static_expansion else
+        {
+            'f2sdram_master_profile': 'scanout+window',
+            'f2sdram_data_width': 128,
+            'guest_memory': 'hps-window',
+            'window_contract': 'fes.fabric.de25-hps-window 1.0',
+            'minimal_scanout': True,
+            'minimal_scanout_cdc_review_policy': min_scanout_findings.POLICY,
+            'standard_scanout_reset': async_inputs.output_reset.SPLIT_RELEASE,
+        }
+    )
     fields = {'format': 2, 'toolchain': 'quartus', 'repository': repository, 'revision': revision,
         'source_path': root.relative_to(top).as_posix(), 'source_roots': roots, 'source_inputs': closure,
         'recipe': RECIPE, 'recipe_sha256': sha(root / RECIPE), 'abi_definition': ABI,
         'abi_definition_sha256': sha(root / ABI), 'dependencies': {}, 'tools': dict(identities),
         'parameters': {'core_id': machine.core_id, 'model': machine.key, 'device': DEVICE, 'hps_initialization': 'HPS FIRST',
             'source_closure_policy': common.SOURCE_POLICY,
-            'f2sdram_master_profile': 'scanout-only', 'fabric_initiator_policy': FABRIC,
+            'fabric_initiator_policy': FABRIC,
             'programming_profile': 'de25-linux-computer-v1', 'standard_core': True, 'linux_dma': True,
             'expansion_socket': False, 'internal_ram_kib': machine.ram_kib, 'audio_clock_requested_hz': 12288000,
-            'fifo_reset_sharing': common.SHARED_FIFO_RESETS,
-            'f2s_data_width': 0, 'f2sdram_data_width': 256, 'scanout_master_data_width': 128, 'hps_warm_reset_handshake': True,
+            **mode_parameters,
+            'f2s_data_width': 0, 'scanout_master_data_width': 128, 'hps_warm_reset_handshake': True,
             'reset_timing_policy': common.TIMED_RESET_RELEASE,
             'signoff_policy': async_inputs.POLICY, 'seed': 1, 'threads': 8,
             'hdmi_output_policy': async_inputs.vendor_reference.POLICY,
@@ -180,6 +232,13 @@ def manifest(record, payload):
     if fields['parameters'].get('core_id') != machine.core_id:
         raise BuildError('manifest model does not match its build record')
     media = ('fes.media.zx81-tape', 'fes.media.zx81-tape-write') if machine.tape_write else ('fes.media.zx81-tape',)
+    extra_interfaces = []
+    if fields['parameters'].get('window_contract'):
+        extra_interfaces = [
+            {'id': 'fes.memory.hps-ddr', 'major': 1, 'minor': 0, 'required': True},
+            {'id': 'fes.fabric.de25-hps-window', 'major': 1, 'minor': 0, 'required': True},
+            {'id': 'fes.capture.de25-native', 'major': 1, 'minor': 0, 'required': False},
+        ]
     return encode_manifest({'format': 2,
         'core': {'id': machine.core_id, 'name': machine.name, 'version': '2.0.0',
                  'description': machine.description},
@@ -190,7 +249,7 @@ def manifest(record, payload):
             'fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.gamepad.ports',
             'fes.audio.pcm-s16-stereo-48k', *media,
             'fes.video.session-display', 'fes.fabric.video.display-plane')] +
-            [{'id': 'fes.fabric.de25-scanout', 'major': 1, 'minor': 3, 'required': True}],
+            [{'id': 'fes.fabric.de25-scanout', 'major': 1, 'minor': 3, 'required': True}, *extra_interfaces],
         'build': {'id': build_identity(record), 'repository': fields['repository'], 'revision': fields['revision'],
             'recipe_sha256': fields['recipe_sha256'],
             'toolchain': '; '.join(f'{name} {value}' for name, value in sorted(fields['tools'].items()))}})

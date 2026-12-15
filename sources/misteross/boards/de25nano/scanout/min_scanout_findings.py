@@ -22,6 +22,7 @@ POLICY = 'de25-reviewed-minimal-scanout-cdc-v1'
 SYS_CLOCK = 'pll_inst|iopll_0_outclk0'
 PIXEL_CLOCK = 'fes_video_inst|video_clock|iopll_0_outclk0'
 BASE = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|'
+STANDARD_BASE = BASE + 'display|memory|'
 
 GRAY_QUALIFIER = (
     'Dual-clock M20K pixel FIFO pointer crossing in fes_de25_min_scanout.v (clk_sys '
@@ -55,27 +56,31 @@ FRAME_STATUS_QUALIFIER = (
 )
 
 CDC_50001_HEADER = ['From', 'To', 'From Clock', 'To Clock', 'Reason', 'Waived']
-CDC_50001_ROWS = (
-    (BASE + 'frame_started_ok_pix', BASE + 'frame_started_ok_cap', PIXEL_CLOCK, SYS_CLOCK, 'Asynchronous transfer', ''),
-    (BASE + 'frame_underflow_pix', BASE + 'frame_underflow_cap', PIXEL_CLOCK, SYS_CLOCK, 'Asynchronous transfer', ''),
-)
+def _expected_rows(prefix):
+    return (
+        (
+            (prefix + 'frame_started_ok_pix', prefix + 'frame_started_ok_cap', PIXEL_CLOCK, SYS_CLOCK, 'Asynchronous transfer', ''),
+            (prefix + 'frame_underflow_pix', prefix + 'frame_underflow_cap', PIXEL_CLOCK, SYS_CLOCK, 'Asynchronous transfer', ''),
+        ),
+        (
+            (prefix + 'wr_gray_sys[*]', prefix + 'wr_gray_sync0[*]', SYS_CLOCK, PIXEL_CLOCK, '2', ''),
+            (prefix + 'rd_gray_pix[*]', prefix + 'rd_gray_sync0[*]', PIXEL_CLOCK, SYS_CLOCK, '2', ''),
+        ),
+        (
+            (prefix + 'arm_crop_sys', prefix + 'armed_crop_pix', SYS_CLOCK, PIXEL_CLOCK, '2', 'CE-Type CDC Bus', '1', ''),
+            (prefix + 'fault_h_pix[*]', prefix + 'fault_h_cap[*]', PIXEL_CLOCK, SYS_CLOCK, '2', 'CE-Type CDC Bus', '11', ''),
+            (prefix + 'fault_v_pix[*]', prefix + 'fault_v_cap[*]', PIXEL_CLOCK, SYS_CLOCK, '2', 'CE-Type CDC Bus', '10', ''),
+            (prefix + 'fault_lane_pix[*]', prefix + 'fault_lane_cap[*]', PIXEL_CLOCK, SYS_CLOCK, '2', 'CE-Type CDC Bus', '2', ''),
+        ),
+    )
 
+
+CDC_50001_ROWS, CDC_50008_ROWS, CDC_50102_ROWS = _expected_rows(BASE)
 CDC_50008_HEADER = ['Source Nodes', 'Synchronization Nodes', 'From Clock', 'To Clock', 'Chain Length', 'Waived']
-CDC_50008_ROWS = (
-    (BASE + 'wr_gray_sys[*]', BASE + 'wr_gray_sync0[*]', SYS_CLOCK, PIXEL_CLOCK, '2', ''),
-    (BASE + 'rd_gray_pix[*]', BASE + 'rd_gray_sync0[*]', PIXEL_CLOCK, SYS_CLOCK, '2', ''),
-)
-
 CDC_50102_HEADER = [
     'Source Nodes', 'Synchronization Nodes', 'From Clock', 'To Clock',
     'Chain Length', 'CDC Type', 'Transfer Width', 'Waived',
 ]
-CDC_50102_ROWS = (
-    (BASE + 'arm_crop_sys', BASE + 'armed_crop_pix', SYS_CLOCK, PIXEL_CLOCK, '2', 'CE-Type CDC Bus', '1', ''),
-    (BASE + 'fault_h_pix[*]', BASE + 'fault_h_cap[*]', PIXEL_CLOCK, SYS_CLOCK, '2', 'CE-Type CDC Bus', '11', ''),
-    (BASE + 'fault_v_pix[*]', BASE + 'fault_v_cap[*]', PIXEL_CLOCK, SYS_CLOCK, '2', 'CE-Type CDC Bus', '10', ''),
-    (BASE + 'fault_lane_pix[*]', BASE + 'fault_lane_cap[*]', PIXEL_CLOCK, SYS_CLOCK, '2', 'CE-Type CDC Bus', '2', ''),
-)
 
 
 def _require(condition, message):
@@ -111,12 +116,20 @@ def _bind_compiled_sources(directory, record):
     directory = Path(directory)
     mailbox = directory / 'combined/hps/project/fes_mailbox'
     inputs = record.get('source_inputs', {})
+    params = record.get('parameters', {})
     digests = {}
-    pairs = (
+    pairs = [
         ('fes_de25_min_scanout.v', 'boards/de25nano/scanout/fes_de25_min_scanout.v', HERE / 'fes_de25_min_scanout.v'),
         ('clocks.sdc', 'boards/de25nano/scanout/clocks_min.sdc', HERE / 'clocks_min.sdc'),
-    )
+    ]
+    if params.get('standard_core') is True:
+        pairs.append((
+            'standard-clocks.sdc',
+            'boards/de25nano/zx81-hps/standard-min-clocks.sdc',
+            HERE.parent / 'zx81-hps/standard-min-clocks.sdc',
+        ))
     sdc_text = None
+    std_sdc_text = None
     for compiled_name, input_key, reference_path in pairs:
         compiled_path = mailbox / compiled_name
         _require(compiled_path.is_file() and not compiled_path.is_symlink(),
@@ -133,6 +146,14 @@ def _bind_compiled_sources(directory, record):
         digests[compiled_name] = digest
         if compiled_name == 'clocks.sdc':
             sdc_text = compiled_bytes.decode()
+        elif compiled_name == 'standard-clocks.sdc':
+            std_sdc_text = compiled_bytes.decode()
+    if std_sdc_text is not None:
+        _require(
+            'set fes_de25_min_scanout_base {' + STANDARD_BASE[:-1] + '}' in std_sdc_text and
+            'source [file join [file dirname [info script]] clocks.sdc]' in std_sdc_text,
+            'compiled standard-clocks.sdc missing minimal scanout base binding',
+        )
     for token in (
         'wr_gray {wr_gray_sys[*]} {wr_gray_sync0[*]}',
         'rd_gray {rd_gray_pix[*]} {rd_gray_sync0[*]}',
@@ -181,44 +202,46 @@ def findings(directory, drc):
     _require(selected(directory), 'minimal scanout CDC review policy not selected')
     record = _read_record(directory)
     digests = _bind_compiled_sources(directory, record)
+    prefix = STANDARD_BASE if record.get('parameters', {}).get('standard_core') is True else BASE
+    rows_50001, rows_50008, rows_50102 = _expected_rows(prefix)
     single_bit_crossings = _verify_rule_table(
-        drc, 'CDC-50001', CDC_50001_HEADER, CDC_50001_ROWS,
+        drc, 'CDC-50001', CDC_50001_HEADER, rows_50001,
         {
-            BASE + 'frame_started_ok_pix': FRAME_STATUS_QUALIFIER,
-            BASE + 'frame_underflow_pix': FRAME_STATUS_QUALIFIER,
+            prefix + 'frame_started_ok_pix': FRAME_STATUS_QUALIFIER,
+            prefix + 'frame_underflow_pix': FRAME_STATUS_QUALIFIER,
         },
     )
     gray_crossings = _verify_rule_table(
-        drc, 'CDC-50008', CDC_50008_HEADER, CDC_50008_ROWS,
-        {BASE + 'wr_gray_sys[*]': GRAY_QUALIFIER, BASE + 'rd_gray_pix[*]': GRAY_QUALIFIER},
+        drc, 'CDC-50008', CDC_50008_HEADER, rows_50008,
+        {prefix + 'wr_gray_sys[*]': GRAY_QUALIFIER, prefix + 'rd_gray_pix[*]': GRAY_QUALIFIER},
     )
     held_crossings = _verify_rule_table(
-        drc, 'CDC-50102', CDC_50102_HEADER, CDC_50102_ROWS,
+        drc, 'CDC-50102', CDC_50102_HEADER, rows_50102,
         {
-            BASE + 'arm_crop_sys': ARM_CROP_QUALIFIER,
-            BASE + 'fault_h_pix[*]': FAULT_META_QUALIFIER,
-            BASE + 'fault_v_pix[*]': FAULT_META_QUALIFIER,
-            BASE + 'fault_lane_pix[*]': FAULT_META_QUALIFIER,
+            prefix + 'arm_crop_sys': ARM_CROP_QUALIFIER,
+            prefix + 'fault_h_pix[*]': FAULT_META_QUALIFIER,
+            prefix + 'fault_v_pix[*]': FAULT_META_QUALIFIER,
+            prefix + 'fault_lane_pix[*]': FAULT_META_QUALIFIER,
         },
     )
     return [
         {
             'id': 'CDC-50001',
-            'violations': len(CDC_50001_ROWS),
+            'violations': len(rows_50001),
             'basis': POLICY,
             'compiled_files_sha256': digests,
             'crossings': single_bit_crossings,
         },
         {
             'id': 'CDC-50008',
-            'violations': len(CDC_50008_ROWS),
+            'violations': len(rows_50008),
             'basis': POLICY,
             'compiled_files_sha256': digests,
             'crossings': gray_crossings,
         },
         {
             'id': 'CDC-50102',
-            'violations': len(CDC_50102_ROWS),
+            'violations': len(rows_50102),
             'basis': POLICY,
             'compiled_files_sha256': digests,
             'crossings': held_crossings,
