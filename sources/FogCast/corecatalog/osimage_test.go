@@ -6,8 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -206,5 +209,56 @@ func TestFetchOSImageIntoMemory(t *testing.T) {
 	list := OSImagesFor(IndexV2{OSImages: []OSImageV2{older, other, entry}}, d.Platform)
 	if len(list) != 2 || list[0].ID != entry.ID {
 		t.Fatalf("OSImagesFor = %+v", list)
+	}
+}
+
+func TestOpenOSImagePayloadChecksAsTheLastByteArrives(t *testing.T) {
+	dir := t.TempDir()
+	image := []byte(strings.Repeat("rootfs", 4000))
+	sum := sha256.Sum256(image)
+	if err := os.MkdirAll(filepath.Join(dir, "blobs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(data []byte) {
+		if err := os.WriteFile(filepath.Join(dir, "blobs", "img"), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := OSImageDescriptor{Payload: OSImagePayload{URL: "blobs/img", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(image))}}
+	src := Source{ID: "official", BaseURL: dir, Official: true, Enabled: true}
+	client := &RemoteClient{}
+	// readExact reads only Size bytes, as an upload with a fixed
+	// Content-Length does, so the digest must be checked by then.
+	readExact := func() error {
+		r, err := client.OpenOSImagePayload(context.Background(), src, d)
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		_, err = io.ReadFull(r, make([]byte, d.Payload.Size))
+		return err
+	}
+	write(image)
+	if err := readExact(); err != nil {
+		t.Fatalf("good image: %v", err)
+	}
+	bad := append([]byte(nil), image...)
+	bad[len(bad)-1] ^= 1
+	write(bad)
+	if err := readExact(); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatalf("tampered image: %v", err)
+	}
+	write(image[:len(image)-1])
+	if err := readExact(); err == nil {
+		t.Fatal("short image accepted")
+	}
+	write(append(append([]byte(nil), image...), 'x'))
+	r, err := client.OpenOSImagePayload(context.Background(), src, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if _, err := io.ReadAll(r); err == nil || !strings.Contains(err.Error(), "longer") {
+		t.Fatalf("long image: %v", err)
 	}
 }

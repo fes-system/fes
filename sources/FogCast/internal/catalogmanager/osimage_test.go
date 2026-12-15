@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -215,12 +216,13 @@ func TestOSImageFollowsTheSignedChannel(t *testing.T) {
 		Status: appliance.BootStatus{Board: "de10-nano", ImageSHA256: factory},
 		Images: []appliance.StoredImage{{ImageSHA256: factory, Version: "factory", ProtectionReasons: []string{"factory"}}},
 	}}
+	kitDir := t.TempDir()
 	mgr, err := New(Config{
-		Remote:     &corecatalog.RemoteClient{HTTPClient: srv.Client(), CacheDir: filepath.Join(t.TempDir(), "cache")},
-		WorkDir:    t.TempDir(),
+		Remote:     &corecatalog.RemoteClient{HTTPClient: srv.Client(), CacheDir: filepath.Join(kitDir, "cache")},
+		WorkDir:    filepath.Join(kitDir, "work"),
 		Sources:    []corecatalog.Source{{ID: "official", BaseURL: srv.URL, Channel: "nightly", PublicKey: pub, Official: true, Enabled: true}},
 		OSImages:   kit,
-		OSImageDir: t.TempDir(),
+		OSImageDir: filepath.Join(kitDir, "os-images"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -243,6 +245,16 @@ func TestOSImageFollowsTheSignedChannel(t *testing.T) {
 	if !bytes.Equal(kit.staged, payload) || !bytes.Equal(kit.manifest, d.Linux.ReleaseManifest) {
 		t.Fatal("the kit did not receive the image and its release manifest")
 	}
+	// The image streams into the release store; no copy lands on the kit's
+	// prefs partition, which on DE10 has no room for one.
+	_ = filepath.WalkDir(kitDir, func(path string, e fs.DirEntry, err error) error {
+		if err == nil && !e.IsDir() {
+			if info, ierr := e.Info(); ierr == nil && info.Size() >= int64(len(payload)) {
+				t.Errorf("image copy left at %s", path)
+			}
+		}
+		return nil
+	})
 
 	offer, err = mgr.OSImageOffer(ctx)
 	if err != nil || offer.State != OSImageStaged {

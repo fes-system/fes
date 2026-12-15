@@ -15,6 +15,7 @@ import (
 	"github.com/fes-system/fes/sources/software/appliance"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/hostapi"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type kitImageService struct {
@@ -24,6 +25,7 @@ type kitImageService struct {
 	manifest  appliance.Manifest
 	activated string
 	confirmed bool
+	stageErr  error
 }
 
 func (s *kitImageService) ApplianceImageState(context.Context) (appliance.ImageState, error) {
@@ -31,6 +33,9 @@ func (s *kitImageService) ApplianceImageState(context.Context) (appliance.ImageS
 }
 
 func (s *kitImageService) StageApplianceImage(_ context.Context, m appliance.Manifest, r io.Reader) error {
+	if s.stageErr != nil {
+		return s.stageErr
+	}
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return err
@@ -82,6 +87,14 @@ func TestKitImageRoutesCheckTheImageAgainstItsManifest(t *testing.T) {
 	if !bytes.Equal(service.staged, payload) || service.manifest.ImageSHA256 != image {
 		t.Fatal("staged image or manifest did not reach the kit")
 	}
+	// The kit's own space check reaches the caller with its sizes.
+	service.stageErr = &protocol.APIError{Code: protocol.CodeUpdateNoSpace, StatusCode: http.StatusInsufficientStorage,
+		Message: "insufficient release storage: need 219152384 bytes, available 147849216 bytes"}
+	if _, err := client.StageKitImage(ctx, manifest, int64(len(payload)), bytes.NewReader(payload)); err == nil ||
+		!strings.Contains(err.Error(), "507") || !strings.Contains(err.Error(), "need 219152384 bytes") {
+		t.Fatalf("no-space stage = %v", err)
+	}
+	service.stageErr = nil
 	if err := client.ActivateKitImage(ctx, image); err != nil || service.activated != image {
 		t.Fatalf("activate = %v, kit got %q", err, service.activated)
 	}

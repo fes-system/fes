@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
 	"os"
@@ -63,7 +64,25 @@ func (c *RemoteClient) FetchOSImagePayload(ctx context.Context, src Source, d OS
 	return c.fetchBlobBytes(ctx, src, d.Payload.URL, d.Payload.SHA256, d.Payload.Size)
 }
 
+// OpenOSImagePayload streams d's payload, for images too large to hold in
+// memory. The reader checks the SHA-256 when the last of Payload.Size bytes
+// is read and, on a mismatch, fails that read without returning its bytes, so
+// a consumer that reads exactly the payload's size (an upload with a fixed
+// Content-Length) never receives a complete image.
+func (c *RemoteClient) OpenOSImagePayload(ctx context.Context, src Source, d OSImageDescriptor) (io.ReadCloser, error) {
+	return c.openVerifiedBlob(ctx, src, d.Payload.URL, d.Payload.SHA256, d.Payload.Size)
+}
+
 func (c *RemoteClient) fetchBlobBytes(ctx context.Context, src Source, ref, wantSHA string, size int64) ([]byte, error) {
+	r, err := c.openVerifiedBlob(ctx, src, ref, wantSHA, size)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	return io.ReadAll(r)
+}
+
+func (c *RemoteClient) openVerifiedBlob(ctx context.Context, src Source, ref, wantSHA string, size int64) (io.ReadCloser, error) {
 	if size < 1 {
 		return nil, errors.New("catalog v2: blob size must be positive")
 	}
@@ -71,16 +90,18 @@ func (c *RemoteClient) fetchBlobBytes(ctx context.Context, src Source, ref, want
 	if err != nil {
 		return nil, err
 	}
-	var data []byte
+	var body io.ReadCloser
 	if local {
 		root, err := os.OpenRoot(target)
 		if err != nil {
 			return nil, err
 		}
-		defer root.Close()
-		if data, err = readRootBounded(root, rel, size); err != nil {
+		f, err := root.Open(rel)
+		root.Close()
+		if err != nil {
 			return nil, err
 		}
+		body = f
 	} else {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		if err != nil {
@@ -90,20 +111,61 @@ func (c *RemoteClient) fetchBlobBytes(ctx context.Context, src Source, ref, want
 		if err != nil {
 			return nil, err
 		}
-		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
 			return nil, fmt.Errorf("catalog v2: GET %s returned HTTP %d", target, resp.StatusCode)
 		}
-		if data, err = io.ReadAll(io.LimitReader(resp.Body, size+1)); err != nil {
-			return nil, err
-		}
+		body = resp.Body
 	}
-	if int64(len(data)) != size {
-		return nil, fmt.Errorf("catalog v2: blob %s is %d bytes, want %d", ref, len(data), size)
-	}
-	sum := sha256.Sum256(data)
-	if hex.EncodeToString(sum[:]) != wantSHA {
-		return nil, fmt.Errorf("catalog v2: blob %s does not match its SHA-256", ref)
-	}
-	return data, nil
+	return &verifiedBlob{body: body, ref: ref, want: wantSHA, size: size, hash: sha256.New()}, nil
 }
+
+// verifiedBlob passes through exactly size bytes and checks their digest on
+// the read that completes them.
+type verifiedBlob struct {
+	body io.ReadCloser
+	ref  string
+	want string
+	size int64
+	read int64
+	hash hash.Hash
+	err  error
+}
+
+func (b *verifiedBlob) Read(p []byte) (int, error) {
+	if b.err != nil {
+		return 0, b.err
+	}
+	if b.read == b.size {
+		// One more byte would make the blob too long.
+		var one [1]byte
+		if n, _ := io.ReadFull(b.body, one[:]); n > 0 {
+			b.err = fmt.Errorf("catalog v2: blob %s is longer than %d bytes", b.ref, b.size)
+			return 0, b.err
+		}
+		b.err = io.EOF
+		return 0, io.EOF
+	}
+	if rest := b.size - b.read; int64(len(p)) > rest {
+		p = p[:rest]
+	}
+	n, err := b.body.Read(p)
+	b.hash.Write(p[:n])
+	b.read += int64(n)
+	if b.read == b.size {
+		if hex.EncodeToString(b.hash.Sum(nil)) != b.want {
+			// Withhold the final bytes too, so no consumer can count the
+			// blob as complete.
+			b.err = fmt.Errorf("catalog v2: blob %s does not match its SHA-256", b.ref)
+			return 0, b.err
+		}
+		return n, nil
+	}
+	if err == io.EOF {
+		b.err = fmt.Errorf("catalog v2: blob %s is %d bytes, want %d", b.ref, b.read, b.size)
+		return n, b.err
+	}
+	return n, err
+}
+
+func (b *verifiedBlob) Close() error { return b.body.Close() }

@@ -83,7 +83,7 @@ func (s *Service) StageApplianceImage(ctx context.Context, m appliance.Manifest,
 		return canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
 	}
 	if !capacity.Possible {
-		return &protocol.APIError{Code: "UPDATE_NO_SPACE", StatusCode: http.StatusInsufficientStorage,
+		return &protocol.APIError{Code: protocol.CodeUpdateNoSpace, StatusCode: http.StatusInsufficientStorage,
 			Message: fmt.Sprintf("insufficient release storage: need %d bytes, available %d bytes", capacity.Required, capacity.Available)}
 	}
 	if err := client.StageApplianceForBoard(ctx, m, content, board); err != nil {

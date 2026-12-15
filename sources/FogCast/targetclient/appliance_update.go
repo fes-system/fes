@@ -290,7 +290,7 @@ func (c *Client) UpdateApplianceForBoard(ctx context.Context, targetID string, m
 		if capacity.UpperKnown {
 			detail += fmt.Sprintf(", reclaimable upper bound %d bytes", capacity.ReclaimUpper)
 		}
-		return before, &protocol.APIError{Code: "UPDATE_NO_SPACE", StatusCode: http.StatusInsufficientStorage,
+		return before, &protocol.APIError{Code: protocol.CodeUpdateNoSpace, StatusCode: http.StatusInsufficientStorage,
 			Message: detail}
 	}
 	if err = c.StageApplianceForBoard(ctx, m, content, board); err != nil {

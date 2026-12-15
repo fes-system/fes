@@ -785,8 +785,12 @@ boots its factory image or an older image of the same channel; an image the
 kit applied and fell back from (`os-images/tried.json` beside the catalog
 cache) is offered but not automatic; an image whose required interfaces the
 running kit software does not accept waits for kit software first. Two minutes
-after start and then hourly, Tenfoot downloads an automatic image into
-`catalog-cache/os-images`, stages it and deletes the download. A staged
+after start and then hourly, Tenfoot streams an automatic image from the
+catalog straight into the kit's release store
+(`corecatalog.RemoteClient.OpenOSImagePayload`, which fails the final read
+on a SHA-256 mismatch); nothing is copied to the prefs partition, which on
+DE10 has no room for an image. The kit checks its release capacity first and
+answers 507 `UPDATE_NO_SPACE` with the sizes when it is short. A staged
 automatic image is applied once the kit has had no input and no game for 15
 minutes. After the reboot, the new image's Tenfoot confirms its own trial;
 an image whose Tenfoot does not come up is not confirmed and the bootstrap
