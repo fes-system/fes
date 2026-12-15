@@ -1,0 +1,180 @@
+//go:build tamago && arm64 && de25nano && de25tenfootserial
+
+// SPDX-License-Identifier: GPL-3.0-or-later
+package main
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path"
+	"strings"
+
+	"github.com/fes-system/fes/platform/embedded/tamago/contentpage"
+	"github.com/fes-system/fes/platform/embedded/tamago/ext4"
+	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/sources/software/hostclient"
+)
+
+type contentPageStorage struct {
+	ctrl    *programStorageController
+	store   *packagestore.Store
+	backend *nativefabric.ProgramBackend
+}
+
+func newContentPageStorage(ctrl *programStorageController, store *packagestore.Store, backend *nativefabric.ProgramBackend) *contentPageStorage {
+	return &contentPageStorage{
+		ctrl:    ctrl,
+		store:   store,
+		backend: backend,
+	}
+}
+
+func (s *contentPageStorage) StorageStatus(ctx context.Context) (hostclient.LibraryStorage, error) {
+	return s.ctrl.StorageStatus(ctx)
+}
+
+func (s *contentPageStorage) ScanUserGames(ctx context.Context) ([]nativefabric.FESData3UserGame, error) {
+	var games []nativefabric.FESData3UserGame
+	err := s.ctrl.runExt4(ctx, func(runCtx context.Context, _ *ext4.Volume) error {
+		var scanErr error
+		games, scanErr = nativefabric.ScanFESData3UserGames(runCtx, s.store)
+		return scanErr
+	})
+	return games, err
+}
+
+func (s *contentPageStorage) RefreshLibrary(ctx context.Context) error {
+	return s.ctrl.runExt4(ctx, func(runCtx context.Context, _ *ext4.Volume) error {
+		return s.backend.RefreshFESData3Games(runCtx, s.store)
+	})
+}
+
+func (s *contentPageStorage) PlayingGameID() string {
+	return s.backend.PlayingGameID()
+}
+
+func (s *contentPageStorage) StatFile(ctx context.Context, relPath string) (bool, bool, error) {
+	var exists, isDir bool
+	err := s.ctrl.runExt4(ctx, func(_ context.Context, vol *ext4.Volume) error {
+		info, statErr := fs.Stat(vol, relPath)
+		if statErr != nil {
+			if errors.Is(statErr, fs.ErrNotExist) {
+				exists = false
+				isDir = false
+				return nil
+			}
+			return statErr
+		}
+		exists = true
+		isDir = info.IsDir()
+		return nil
+	})
+	return exists, isDir, err
+}
+
+func (s *contentPageStorage) MkdirAll(ctx context.Context, relDir string) error {
+	if relDir == "" || relDir == "." {
+		return nil
+	}
+	return s.ctrl.runExt4(ctx, func(runCtx context.Context, vol *ext4.Volume) error {
+		if err := vol.MkdirAll(runCtx, relDir); err != nil {
+			return err
+		}
+		return vol.Flush()
+	})
+}
+
+func (s *contentPageStorage) AppendPart(ctx context.Context, partRel string, offset int64, data []byte) error {
+	return s.ctrl.runExt4(ctx, func(_ context.Context, vol *ext4.Volume) error {
+		flags := os.O_WRONLY
+		if offset == 0 {
+			flags |= os.O_CREATE | os.O_TRUNC
+		}
+		f, err := vol.OpenFile(partRel, flags, 0o644)
+		if err != nil {
+			return err
+		}
+		n, writeErr := f.WriteAt(data, offset)
+		if writeErr == nil && n != len(data) {
+			writeErr = errors.New("short write")
+		}
+		closeErr := f.Close()
+		if writeErr != nil {
+			return writeErr
+		}
+		return closeErr
+	})
+}
+
+func (s *contentPageStorage) PublishPart(ctx context.Context, partRel, targetRel string, replace bool) error {
+	return s.ctrl.runExt4(ctx, func(runCtx context.Context, vol *ext4.Volume) error {
+		if !replace {
+			if _, err := fs.Stat(vol, targetRel); err == nil {
+				return fs.ErrExist
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+		if err := vol.Rename(runCtx, partRel, targetRel); err != nil {
+			return err
+		}
+		return vol.Flush()
+	})
+}
+
+func (s *contentPageStorage) RemoveFile(ctx context.Context, relPath string) error {
+	return s.ctrl.runExt4(ctx, func(runCtx context.Context, vol *ext4.Volume) error {
+		if err := vol.RemoveFile(runCtx, relPath); err != nil {
+			return err
+		}
+		return vol.Flush()
+	})
+}
+
+func (s *contentPageStorage) CleanupParts(ctx context.Context) (int64, int64, error) {
+	var deletedCount, deletedBytes int64
+	err := s.ctrl.runExt4(ctx, func(runCtx context.Context, vol *ext4.Volume) error {
+		queue := []string{"games", "disk-images"}
+		for len(queue) > 0 {
+			dir := queue[0]
+			queue = queue[1:]
+			entries, err := fs.ReadDir(vol, dir)
+			if err != nil {
+				if errors.Is(err, fs.ErrNotExist) {
+					continue
+				}
+				return err
+			}
+			for _, entry := range entries {
+				name := entry.Name()
+				rel := path.Join(dir, name)
+				if entry.IsDir() {
+					queue = append(queue, rel)
+					continue
+				}
+				if !strings.HasPrefix(name, ".fes-upload-") || !strings.HasSuffix(name, ".part") {
+					continue
+				}
+				info, infoErr := entry.Info()
+				if infoErr != nil || !info.Mode().IsRegular() {
+					continue
+				}
+				if err := vol.RemoveFile(runCtx, rel); err != nil {
+					return err
+				}
+				deletedCount++
+				deletedBytes += info.Size()
+			}
+		}
+		if deletedCount > 0 {
+			return vol.Flush()
+		}
+		return nil
+	})
+	return deletedCount, deletedBytes, err
+}
+
+var _ contentpage.Storage = (*contentPageStorage)(nil)

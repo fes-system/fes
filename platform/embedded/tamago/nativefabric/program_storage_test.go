@@ -112,3 +112,32 @@ func TestProgramBackendStorageStatusAndExpand(t *testing.T) {
 		t.Fatalf("Stop: %v", err)
 	}
 }
+
+type stubContentPageProvider struct {
+	info hostclient.ContentPage
+}
+
+func (s *stubContentPageProvider) ContentPageInfo() hostclient.ContentPage { return s.info }
+
+func TestProgramBackendContentPage(t *testing.T) {
+	_, b, c := backendFixture(t)
+	ctx := context.Background()
+
+	if _, err := c.ContentPage(ctx); err == nil {
+		t.Fatal("expected ContentPage to fail with 404 when provider is unset")
+	}
+
+	b.SetContentPageProvider(&stubContentPageProvider{})
+	if _, err := c.ContentPage(ctx); err == nil {
+		t.Fatal("expected ContentPage to fail when port is 0")
+	}
+
+	b.SetContentPageProvider(&stubContentPageProvider{info: hostclient.ContentPage{Port: 8080, PIN: "654321"}})
+	got, err := c.ContentPage(ctx)
+	if err != nil {
+		t.Fatalf("ContentPage: %v", err)
+	}
+	if got.Port != 8080 || got.PIN != "654321" {
+		t.Fatalf("ContentPage = %+v, want {8080 654321}", got)
+	}
+}

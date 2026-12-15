@@ -52,6 +52,44 @@ func newProgramStorageController(disk block.Device, writableVol *storagepolicy.V
 	return ctrl
 }
 
+// WritableExt4 reports whether FESDATA3 is mounted writable for LAN uploads.
+func (s *programStorageController) WritableExt4() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.writableVol != nil && s.ext4Vol != nil && s.ext4Vol.Writable()
+}
+
+func (s *programStorageController) runWithLease(ctx context.Context, action func(context.Context) error) error {
+	if s.service != nil {
+		return s.service.RunWithStorage(ctx, action)
+	}
+	err := action(ctx)
+	if errors.Is(err, sdhci.ErrQuiesced) && s.lease != nil {
+		if rErr := s.lease.Resume(); rErr == nil {
+			defer func() { _ = s.lease.Quiesce() }()
+			err = action(ctx)
+		}
+	}
+	return err
+}
+
+func (s *programStorageController) runExt4(ctx context.Context, action func(context.Context, *ext4.Volume) error) error {
+	if s == nil {
+		return errors.New("storage controller unavailable")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.writableVol == nil || s.ext4Vol == nil || !s.ext4Vol.Writable() {
+		return errors.New("writable ext4 volume unavailable")
+	}
+	return s.runWithLease(ctx, func(runCtx context.Context) error {
+		return action(runCtx, s.ext4Vol)
+	})
+}
+
 func (s *programStorageController) setRuntime(service *nativefabric.ProgramService, lease *sdcontrol.Session) {
 	if s == nil {
 		return
@@ -158,18 +196,7 @@ func (s *programStorageController) ExpandDataPartition(ctx context.Context) (hos
 		return nil
 	}
 
-	var err error
-	if s.service != nil {
-		err = s.service.RunWithStorage(expandCtx, action)
-	} else {
-		err = action(expandCtx)
-		if errors.Is(err, sdhci.ErrQuiesced) && s.lease != nil {
-			if rErr := s.lease.Resume(); rErr == nil {
-				defer func() { _ = s.lease.Quiesce() }()
-				err = action(expandCtx)
-			}
-		}
-	}
+	err := s.runWithLease(expandCtx, action)
 	if err != nil {
 		return hostclient.DataPartitionExpandResult{}, err
 	}
