@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // pc386 stereo mixer (docs/pc386-machine-design.md, "Mixer"): scales OPL2,
-// stereo DSP and PC speaker by the CT1745 gains (multiplier-free 4-bit
-// shift-add attenuation, bit-exact unity at default 31/F8h), integrates L/R
-// sums over each 48 kHz output period, divides L then R sequentially through
-// one 29-bit shift-subtract divider with 30 Hz DC blockers, and saturates to
+// stereo DSP and PC speaker by the CT1745 gains via one time-shared zero-DSP
+// 4-bit shift-add attenuator (bit-exact unity at default 31/F8h), integrates
+// L/R sums over each 48 kHz period, divides L then R sequentially through one
+// 29-bit shift-subtract divider with 30 Hz DC blockers, and saturates to
 // signed 16-bit L/R samples plus mono downmix.
 module pc386_mixer (
     input wire clk, reset,
@@ -18,20 +18,6 @@ module pc386_mixer (
     output wire signed [15:0] sample,
     output reg signed [15:0] sample_left, sample_right
 );
-    function automatic signed [15:0] atten16(input signed [15:0] x, input [3:0] v);
-        reg signed [16:0] acc;
-        begin
-            if (v == 4'hf) atten16 = x;
-            else begin
-                acc = (v[3] ? 17'(x >>> 1) : 17'sd0) +
-                      (v[2] ? 17'(x >>> 2) : 17'sd0) +
-                      (v[1] ? 17'(x >>> 3) : 17'sd0) +
-                      (v[0] ? 17'(x >>> 4) : 17'sd0);
-                atten16 = 16'(acc);
-            end
-        end
-    endfunction
-
     function automatic signed [17:0] atten18(input signed [17:0] x, input [3:0] v);
         reg signed [18:0] acc;
         begin
@@ -46,14 +32,8 @@ module pc386_mixer (
         end
     endfunction
 
-    wire signed [16:0] spk_level = !speaker ? 17'sd0 :
-                                   mix_spk_vol == 2'd3 ? 17'sd16384 :
-                                   mix_spk_vol == 2'd2 ? 17'sd8192 :
-                                   mix_spk_vol == 2'd1 ? 17'sd4096 : 17'sd0;
-    wire signed [16:0] level_l = 17'(atten16(opl2, mix_fm_l[4:1]) >>> 1) +
-                                 17'(atten16(dsp_left, mix_voice_l[4:1]) >>> 1) + spk_level;
-    wire signed [16:0] level_r = 17'(atten16(opl2, mix_fm_r[4:1]) >>> 1) +
-                                 17'(atten16(dsp_right, mix_voice_r[4:1]) >>> 1) + spk_level;
+    reg [1:0] scale_phase;
+    reg signed [15:0] fm_l, fm_r, voc_l, voc_r;
 
     // 29-bit accumulators hold up to 4095 clocks at max |level| = 49152 without overflow.
     reg signed [28:0] area_l, area_r, area_r_snap;
@@ -69,61 +49,91 @@ module pc386_mixer (
     wire take = trial >= {1'b0, divisor};
 
     wire signed [17:0] mean_raw = negative ? -(18'(quotient[17:0])) : 18'(quotient[17:0]);
-    wire signed [27:0] mean = 28'(atten18(mean_raw, div_ch ? mix_master_r[4:1] : mix_master_l[4:1]));
+    wire signed [17:0] att_x = div_finish ? mean_raw :
+        (scale_phase[1] ? (scale_phase[0] ? {{2{dsp_right[15]}}, dsp_right} : {{2{dsp_left[15]}}, dsp_left}) :
+                          {{2{opl2[15]}}, opl2});
+    wire [3:0] att_v = div_finish ? (div_ch ? mix_master_r[4:1] : mix_master_l[4:1]) :
+        (scale_phase == 2'd0 ? mix_fm_l[4:1] :
+         scale_phase == 2'd1 ? mix_fm_r[4:1] :
+         scale_phase == 2'd2 ? mix_voice_l[4:1] : mix_voice_r[4:1]);
+    wire signed [17:0] att_out = atten18(att_x, att_v);
+
+    wire signed [27:0] mean = 28'(att_out);
     wire signed [27:0] error = (mean <<< 8) - (div_ch ? dc1 : dc0);
     wire signed [19:0] high_pass = 20'(error >>> 8);
     wire signed [15:0] hp_clamped = high_pass > 20'sd32767 ? 16'sd32767 :
                                     high_pass < -20'sd32768 ? -16'sd32768 : 16'(high_pass);
 
+    wire signed [16:0] spk_level = !speaker ? 17'sd0 :
+                                   mix_spk_vol == 2'd3 ? 17'sd16384 :
+                                   mix_spk_vol == 2'd2 ? 17'sd8192 :
+                                   mix_spk_vol == 2'd1 ? 17'sd4096 : 17'sd0;
+    wire signed [16:0] level_l = 17'(fm_l >>> 1) + 17'(voc_l >>> 1) + spk_level;
+    wire signed [16:0] level_r = 17'(fm_r >>> 1) + 17'(voc_r >>> 1) + spk_level;
+
     always @(posedge clk) begin
         sample_valid <= 0;
         if (reset) begin
+            scale_phase <= 0;
+            fm_l <= 0; fm_r <= 0; voc_l <= 0; voc_r <= 0;
             area_l <= 0; area_r <= 0; area_r_snap <= 0;
             clocks <= 0; divisor <= 1;
             dividing <= 0; div_ch <= 0; negative <= 0; step <= 0;
             dividend <= 0; quotient <= 0; remainder <= 0;
             dc0 <= 0; dc1 <= 0;
             sample_left <= 0; sample_right <= 0;
-        end else if (request) begin
-            area_r_snap <= area_r;
-            area_l <= 29'(level_l);
-            area_r <= 29'(level_r);
-            clocks <= 1;
-            divisor <= clocks == 0 ? 12'd1 : clocks;
-            dividing <= 1;
-            div_ch <= 0;
-            step <= 0;
-            negative <= area_l < 0;
-            dividend <= area_l < 0 ? -area_l : area_l;
-            remainder <= 0;
-            quotient <= 0;
         end else begin
-            area_l <= area_l + 29'(level_l);
-            area_r <= area_r + 29'(level_r);
-            if (clocks != 12'hfff) clocks <= clocks + 1'b1;
+            if (!div_finish) begin
+                case (scale_phase)
+                    2'd0: fm_l <= att_out[15:0];
+                    2'd1: fm_r <= att_out[15:0];
+                    2'd2: voc_l <= att_out[15:0];
+                    2'd3: voc_r <= att_out[15:0];
+                endcase
+                scale_phase <= scale_phase + 2'd1;
+            end
 
-            if (dividing) begin
-                remainder <= take ? trial - {1'b0, divisor} : trial;
-                quotient <= {quotient[27:0], take};
-                dividend <= {dividend[27:0], 1'b0};
-                step <= step + 1'b1;
-                if (step == 5'd28) dividing <= 0;
-            end else if (div_finish) begin
-                if (!div_ch) begin
-                    dc0 <= dc0 + 28'(error >>> 8);
-                    sample_left <= hp_clamped;
-                    div_ch <= 1;
-                    dividing <= 1;
-                    step <= 0;
-                    negative <= area_r_snap < 0;
-                    dividend <= area_r_snap < 0 ? -area_r_snap : area_r_snap;
-                    remainder <= 0;
-                    quotient <= 0;
-                end else begin
-                    dc1 <= dc1 + 28'(error >>> 8);
-                    sample_right <= hp_clamped;
-                    step <= 0;
-                    sample_valid <= 1;
+            if (request) begin
+                area_r_snap <= area_r;
+                area_l <= 29'(level_l);
+                area_r <= 29'(level_r);
+                clocks <= 1;
+                divisor <= clocks == 0 ? 12'd1 : clocks;
+                dividing <= 1;
+                div_ch <= 0;
+                step <= 0;
+                negative <= area_l < 0;
+                dividend <= area_l < 0 ? -area_l : area_l;
+                remainder <= 0;
+                quotient <= 0;
+            end else begin
+                area_l <= area_l + 29'(level_l);
+                area_r <= area_r + 29'(level_r);
+                if (clocks != 12'hfff) clocks <= clocks + 1'b1;
+
+                if (dividing) begin
+                    remainder <= take ? trial - {1'b0, divisor} : trial;
+                    quotient <= {quotient[27:0], take};
+                    dividend <= {dividend[27:0], 1'b0};
+                    step <= step + 1'b1;
+                    if (step == 5'd28) dividing <= 0;
+                end else if (div_finish) begin
+                    if (!div_ch) begin
+                        dc0 <= dc0 + 28'(error >>> 8);
+                        sample_left <= hp_clamped;
+                        div_ch <= 1;
+                        dividing <= 1;
+                        step <= 0;
+                        negative <= area_r_snap < 0;
+                        dividend <= area_r_snap < 0 ? -area_r_snap : area_r_snap;
+                        remainder <= 0;
+                        quotient <= 0;
+                    end else begin
+                        dc1 <= dc1 + 28'(error >>> 8);
+                        sample_right <= hp_clamped;
+                        step <= 0;
+                        sample_valid <= 1;
+                    end
                 end
             end
         end
