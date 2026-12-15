@@ -12,10 +12,11 @@ no board top, no package and no recipe.
 | MCD212, system half | `rtl/cdi_mcd212.sv`: the reset memory swap, the address decode, the two DRAM banks, the ROM's data acknowledge delay, the bus-error watchdog with its flag, the control and status registers, the interrupt equation, and the line and field counters behind the DA and PA status bits |
 | MCD212, control programs | `rtl/cdi_mcd212_control.sv`, one for each channel inside `cdi_mcd212`: the ICA in the vertical retrace and the DCA after each active line, fetched from the DRAM the processor is using, with the pointer, video start, display parameter and interrupt instructions carried out. |
 | MCD212, picture | `rtl/cdi_mcd212_picture.sv`: the decoder's registers and CLUT, bitmap files in CLUT7 on either plane and CLUT8 on plane A at normal resolution, the colour key with its mask, overlay in either order and mixing by the weights, the backdrop, the cursor with its blink, and HSYNC, VSYNC and blanking for the master mode. The picture comes out one line late, from a line buffer. **Not written:** CLUT4 and double resolution, CLUT7+7, DYUV, RGB555, run-length and mosaic files, region control, external video and the slave sync modes. A plane in a mode not written is transparent. Nothing takes the picture to a display yet: the core has no top level |
-| Machine | `rtl/cdi_machine.sv` joins the two, deselects the MCD212 for the board's devices at `h300000`-`h3FFFFF`, holds the clock and the slave's host interface, and puts the MCD212's interrupt on INT1N and the slave's on IN2N with an autovector. The DRAM, the ROM and the devices are ports |
+| Machine | `rtl/cdi_machine.sv` joins the two, deselects the MCD212 for the board's devices at `h300000`-`h3FFFFF`, holds the clock and the slave, and puts the MCD212's interrupt on INT1N and the slave's on IN2N with an autovector. The DRAM, the ROM, the rest of the board's devices, two pointers and the slave's channel to the CD drive are ports |
 | Clock and non-volatile RAM | `rtl/cdi_m48t08.sv`: the M48T08's 8K bytes and its clock and calendar, with the read, write and stop bits. It takes a pulse each second from the machine. Nothing loads or saves its contents yet |
-| Slave processor, host side | `rtl/cdi_hc05i8_host.sv`: the MC68HC05i8's M68000 interface as the 68070 sees it, four channels of four-byte FIFOs each way with their status, interrupt and mode registers. The microcontroller's program is **not written**: its side is ports, so nothing answers a command or sends a pointer packet yet |
-| CD drive and audio, the pointing-device port, digital video | **Not written** |
+| Slave processor, host side | `rtl/cdi_hc05i8_host.sv`: the MC68HC05i8's M68000 interface as the 68070 sees it, four channels of four-byte FIFOs each way with their status, interrupt and mode registers. The microcontroller's side is ports |
+| Slave processor, program | `rtl/cdi_slave.sv`: a stand-in, not the microcontroller's program, which is not public. It takes everything the host sends, answers a query (`hF0`-`hFF`) with a four-byte reply, and sends each of two pointers to the host as Philips' absolute coordinate device, when its state changes and at most about 29 times a second. The pointers are inputs shaped as `fes.pointer.absolute` gives them; nothing drives them yet. The channel to the CD drive is passed out untouched. **Not written:** the front display, the keys and remote control, a relative device (mouse or pad), and what any command other than a query does |
+| CD drive and audio, digital video | **Not written** |
 
 No Philips ROM is in this repository and none was downloaded for it. The
 board facts below that come from a ROM were read from system ROM files the
@@ -77,11 +78,17 @@ What is still not known:
   carry 32 KB. The ROM's driver looks for the repeat at `h324010` and so
   takes either;
 - the slave processor's program. What it answers and sends is known
-  only from what the ROM's drivers expect;
+  only from what the ROM's drivers expect, and `cdi_slave` is no more
+  than that: of its replies only the one to `hF6` has a value the ROM is
+  seen to use (2 for 50 Hz), and the rest are zero;
+- how the slave marks a pointer packet as absolute. The ROM's driver
+  looks at bit 7 of the fourth byte; Philips' document gives a device's
+  bytes seven bits and has it say its kind in an identification byte, so
+  the slave is taken to set the bit for a device that said absolute;
 - what the MCD221's and the MCD270's registers do, beyond the names in
   Motorola's technical summaries;
-- what the slave and the drive answer beyond the bench's stand-ins above,
-  and what the shell waits for after its opening picture;
+- what the drive answers, and what the MCD221 answers apart from the one
+  register the ROM compares;
 - what answers at the MCD212's system I/O select, and the decode above
   `h800000` apart from the digital-video ports.
 
@@ -91,21 +98,29 @@ because an emulator's map is not a document about the machine.
 ### What the 490's ROM does on this machine
 
 Outside the repository, the 490's system ROM was run on `cdi_machine` with
-a bench that gives the timer a tick every 192 clocks, answers the CD part's
-block with zeros except `hCD02` at `h3025C4`, and plays the slave: it
-answers a channel C command with `hA5`, the command, a value and a zero,
-and the drive's `hB0` and `hB2` packets on channel D with fixed ones. With
-those the ROM starts the kernel, its drivers and the player shell, which
-builds an ICA and a DCA for each channel, and the MCD212's interrupt
-instruction then reaches the video driver once a field. One field's
-instructions as the controllers carried them out, 4793 on channel 1 and
-4639 on channel 2, are the ones a separate reading of the DRAM gives. The DRAM, read
-through both ICAs as two CLUT7 planes, holds the shell's opening picture.
-`cdi_machine`'s own picture output shows it: the Philips and Compact Disc
-Interactive marks on a graded backdrop. That was looked at, not compared
-value by value with anything.
+a bench that answers the CD part's block with zeros except `hCD02` at
+`h3025C4`, takes what the ROM sends the drive and sends nothing back, and
+holds both pointers off the picture. The ROM starts the kernel, its drivers
+and the player shell, which builds an ICA and a DCA for each channel, and
+the MCD212's interrupt instruction then reaches the video driver once a
+field. One field's instructions as the controllers carried them out, 4793
+on channel 1 and 4639 on channel 2, are the ones a separate reading of the
+DRAM gives. `cdi_machine`'s own picture output shows the shell's opening
+picture: the Philips and Compact Disc Interactive marks on a graded
+backdrop. With the two fixed drive packets an earlier bench sent, the run
+is the same as far as it was looked at.
 
-It needed three corrections on the way: the 68070's UART enable (see that
+The shell opens its pointer on channel B and never sets channel A's mask.
+With the first pointer then put at a quarter across and three quarters
+down, the cursor position the ROM writes into its ICA is X 191 and Y 209,
+which is what its driver's arithmetic gives for that packet (and half of
+it for Y). With the primary button pressed after that, the shell turns
+the cursor on, moves it over one of two buttons it has drawn, Options and
+Open, and the picture shows them and the arrow. The pictures were looked
+at, not compared value by value with anything, and the last line of that
+one has marks in it that are not explained.
+
+The boot needed three corrections on the way: the 68070's UART enable (see that
 README), the board's device block, and PA reading one without interlace.
 This is not a test in this repository, and the bench is not here: it needs
 the ROM.
@@ -211,18 +226,27 @@ four bytes; a fifth byte lost with its overrun flag, and what clears it; the
 interrupt bits in both modes, the masks and the request; a disabled
 channel; and FCLR.
 
+`slave` checks `cdi_slave` as the ROM uses it: a query's reply at 50 and
+60 Hz, with and without the interrupt mask; a reply read three bytes at a
+time, as the ROM's driver does, with the next one whole after it; commands
+that are not queries; boot's bytes on channels A and B never finding the
+FIFO full; FCLR; each pointer's packet bit for bit, and where the ROM's
+arithmetic, copied into the bench, puts it; the rest between packets; a
+pointer leaving the picture; the two ports apart and with a reply at once;
+and the drive's channel both ways.
+
 `machine` runs a program of this bench's own from the ROM: reset vectors
 through the swap, all four DRAM quarters, an absent address ending in the
 processor's bus-error exception with the flag set in the MCD212, the
 start-up sequence followed by polling DA, a board device at `h300001`
 that the DRAM under it does not see, the non-volatile RAM on the even
-addresses at `h320010`, repeating at `h324010`, and a command to the slave
-whose reply, sent by the bench, arrives through one level 2 autovectored
-interrupt. A second program puts a backdrop colour and an interrupt
+addresses at `h320010`, repeating at `h324010`, and a query to the slave
+whose reply arrives through one level 2 autovectored interrupt. A second program puts a backdrop colour and an interrupt
 instruction in the ICA, takes the interrupt as level 5 through vector 61,
 and the machine's picture is that colour.
 
-Not tested: interlace in the picture; the DCA changing a CLUT entry or a
+Not tested: the pointers through `cdi_machine` in a repository bench;
+interlace in the picture; the DCA changing a CLUT entry or a
 register between lines; `cdi_machine`'s picture beyond one backdrop colour; an odd byte address in the
 non-volatile RAM's block, which nothing answers; and the clock counting
 inside the machine.

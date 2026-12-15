@@ -15,11 +15,11 @@
 // for the repeat at h324010. An odd byte address there is not answered.
 // CHOICE: the part is the M48T08 of the CDI 210's parts list; the 490's
 // own is not documented. A word read's lower byte is ones.
-// The slave processor is here as far as its host side: an MC68HC05i8's
-// M68000 interface on the lower data byte, RS4-RS1 on A4-A1, so its
-// registers are the odd addresses h310001-h31001F. Its interrupt is IN2N,
-// answered with an autovector, as the ROM's vector 26 says. What the
-// microcontroller's program does is outside, on the `slave_*` ports.
+// The slave processor is cdi_slave: an MC68HC05i8's M68000 interface on the
+// lower data byte, RS4-RS1 on A4-A1, so its registers are the odd addresses
+// h310001-h31001F, and a stand-in for its program. Its interrupt is IN2N,
+// answered with an autovector, as the ROM's vector 26 says. The CD drive's
+// channel is outside, on the `drive_*` ports.
 // CHOICE: it answers at every odd address and every word of
 // h310000-h31FFFF.
 // `board_cs` is the rest of the block, for devices outside.
@@ -74,14 +74,17 @@ module cdi_machine (
 
     input  logic        in4_n, in5_n, nmi_n, int2_n,
 
-    // The slave processor's own side of its host interface, by channel.
-    input  logic [3:0]  slave_send,
-    input  logic [7:0]  slave_wdata [4],
-    output logic [3:0]  slave_full, slave_sent, slave_ready,
-    output logic [7:0]  slave_rdata [4],
-    input  logic [3:0]  slave_take, slave_status_read,
-    input  logic        slave_imod,
-    input  logic [3:0]  slave_mask,
+    input  logic        pal,               // the player's video standard, as the slave reports it
+    // Two pointers, as fes.pointer.absolute gives them.
+    input  logic [31:0] pointer_x, pointer_y,
+    input  logic [3:0]  pointer_buttons,
+    input  logic [1:0]  pointer_offscreen,
+    // The slave's channel to the CD drive, from the slave's side.
+    input  logic        drive_send,
+    input  logic [7:0]  drive_wdata,
+    output logic        drive_full, drive_sent, drive_ready,
+    output logic [7:0]  drive_rdata,
+    input  logic        drive_take,
 
     input  logic        uart_tick, i2c_tick,
     input  logic        t1_in, t2_in,
@@ -115,12 +118,11 @@ module cdi_machine (
     assign slave_cs = block && bus_addr[19:16] == 4'h1 && (bus_word || bus_addr[0]);
     logic       slave_ack, slave_irq;
     logic [7:0] slave_host_rdata;
-    cdi_hc05i8_host slave (
+    cdi_slave slave (
         .clk, .reset, .cs(bus_req && slave_cs), .we(bus_we), .rs(bus_addr[4:1]), .wdata(bus_wdata[7:0]),
         .ack(slave_ack), .rdata(slave_host_rdata), .irq(slave_irq),
-        .mcu_send(slave_send), .mcu_wdata(slave_wdata), .mcu_full(slave_full), .mcu_sent(slave_sent),
-        .mcu_ready(slave_ready), .mcu_rdata(slave_rdata), .mcu_take(slave_take),
-        .mcu_status_read(slave_status_read), .mcu_imod(slave_imod), .mcu_mask(slave_mask)
+        .pal, .pointer_x, .pointer_y, .pointer_buttons, .pointer_offscreen,
+        .drive_send, .drive_wdata, .drive_full, .drive_sent, .drive_ready, .drive_rdata, .drive_take
     );
     // IACK2N goes to AVN: the level 2 acknowledge is answered with an autovector.
     wire iack2 = bus_req && acknowledge && bus_addr[3:1] == 3'd2;

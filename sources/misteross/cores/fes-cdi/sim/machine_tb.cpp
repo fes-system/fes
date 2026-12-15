@@ -51,12 +51,13 @@ struct Machine {
     std::vector<uint8_t> board = std::vector<uint8_t>(1u << 20, 0);   // h300000-h3FFFFF
     unsigned backdrop = 0, other = 0;      // unblanked pixels that are full red, and that are not
     unsigned board_outside = 0;            // board_cs up for another address
-    std::vector<uint8_t> to_slave, from_slave;   // channel 2: what the slave took, and has still to send
     uint64_t de_clock = 0;                 // when DCR1's DE was written as one
     bool da_at_de = true;
 
     Machine() {
         top.in4_n = top.in5_n = top.nmi_n = top.int2_n = 1;
+        top.pal = 1;
+        top.pointer_offscreen = 3;
         top.rxd = 1;
         top.req1_n = top.req2_n = top.done_n = 1;
         top.bank1 = top.bank2 = 1;
@@ -92,17 +93,6 @@ struct Machine {
                     bank[a + 1] = uint8_t(top.bus_wdata);
                 } else bank[a] = uint8_t(top.bus_wdata);
             } else top.ram_rdata = top.ram_word ? uint16_t(bank[a] << 8 | bank[a + 1]) : bank[a];
-        }
-        // The slave's program, for channel 2 alone: it answers $F6 with $A5, $F6, $02.
-        top.slave_take = top.slave_send = 0;
-        if (top.slave_ready & 4) {
-            to_slave.push_back(top.slave_rdata[2]);
-            if (top.slave_rdata[2] == 0xf6) from_slave = {0xa5, 0xf6, 0x02};
-            top.slave_take = 4;
-        } else if (!from_slave.empty() && !(top.slave_full & 4)) {
-            top.slave_wdata[2] = from_slave.front();
-            from_slave.erase(from_slave.begin());
-            top.slave_send = 4;
         }
         const uint32_t block = top.bus_addr >> 16;
         if (top.board_cs != (block >= 0x30 && block <= 0x3f && block != 0x31 && block != 0x32)) ++board_outside;
@@ -165,7 +155,7 @@ void boot() {
                   wait_clear(7, CSR1 + 1) + wait_bit(7, CSR1 + 1) + word_to(0x0000, DCR1) +
                   wait_clear(7, CSR1 + 1) + word_to(0x8000, DCR1) + count(0x002030) + STOP);
     m.load(SLAVE, copy_byte(0x31000d, 0x002052) + copy_byte(0x31000d, 0x002053) + copy_byte(0x31000d, 0x002054) +
-                  copy_byte(0x310019, 0x002055) + count(0x002050) + RTE);
+                  copy_byte(0x31000d, 0x002056) + copy_byte(0x310019, 0x002055) + count(0x002050) + RTE);
     m.load(HANDLER, count(0x002040) + Words{0x33ef, 0x0006} + address(0x002042) +          // MOVE.W 6(A7),$2042
                     Words{0x2f7c} + address(resume) + Words{0x0002} + RTE);                 // MOVE.L #resume,2(A7)
     m.reset();
@@ -184,9 +174,8 @@ void boot() {
     equal("boot: the non-volatile RAM repeats every h4000", m.word(0x00200e) >> 8, 0x5c);
     equal("boot: a word read has its byte in the upper half", m.word(0x002010), 0x5cff);
     equal("boot: its next byte is two addresses on", m.word(0x002012) >> 8, 0xc5);
-    equal("boot: the slave took the command", m.to_slave.size() == 1 && m.to_slave[0] == 0xf6, 1);
-    equal("boot: its reply came through one level 2 interrupt", m.word(0x002050), 1);
-    equal("boot: the reply's bytes", m.word(0x002052) << 8 | m.word(0x002054) >> 8, 0xa5f602);
+    equal("boot: the slave's reply to hF6 came through one level 2 interrupt", m.word(0x002050), 1);
+    equal("boot: the reply's bytes, 50 Hz", uint32_t(m.word(0x002052)) << 16 | (m.word(0x002054) & 0xff00) | m.word(0x002056) >> 8, 0xa5f60200);
     equal("boot: ISRH is clear once they are read", m.word(0x002054) & 0xff, 0x00);
     equal("boot: one bus error was taken", m.word(0x002040), 1);
     equal("boot: with the long frame's format and the bus-error vector", m.word(0x002042), 0xf008);

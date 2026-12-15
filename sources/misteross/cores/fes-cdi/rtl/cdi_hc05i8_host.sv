@@ -55,7 +55,9 @@ module cdi_hc05i8_host (
     input  logic [3:0]  mcu_take,          // remove that byte
     input  logic [3:0]  mcu_status_read,   // it read its status register: clears its TOR
     input  logic        mcu_imod,
-    input  logic [3:0]  mcu_mask           // its receive masks, RMx in IMR05
+    input  logic [3:0]  mcu_mask,          // its receive masks, RMx in IMR05
+    output logic [3:0]  mcu_host_mask,     // the host's, TMx in IMR05: sending on the channel interrupts the host
+    output logic        mcu_cleared        // FCLR is set: the FIFOs are held empty
 );
     // FIFOs: `down` is host to microcontroller, `up` the other way.
     logic [7:0] down [4][4], up [4][4];
@@ -80,6 +82,8 @@ module cdi_hc05i8_host (
         mcu_ready[n] = down_n[n] != 3'd0;
         mcu_rdata[n] = down[n][down_rd[n]];
     end
+    assign mcu_host_mask = mask;
+    assign mcu_cleared = fclr;
     assign irq = |{isr[7] && mask[3], isr[5] && mask[2], isr[3] && mask[1], isr[1] && mask[0]};
 
     wire [1:0] ch = rs[1:0];
