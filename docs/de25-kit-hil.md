@@ -269,6 +269,8 @@ cannot be read, one new `FES_MENU_READY seq=<n> package=<id>` line is enough.
 The runner records the supervisor log inode and size immediately before Stop
 and baseline reactivation, and reads only bytes written after that point
 (the tail of that inode, or the whole file when rotation replaced it).
+The inode comes from `ls -i` and the size from `wc -c`. The kit shell is
+BusyBox and has no `stat`.
 `package` must be the menu package id from the last `FES_MENU_READY` line
 seen while the kit was still on the recorded baseline, before the job
 changed it. A line from before that boundary, or from another package, does
@@ -283,8 +285,12 @@ directory beside the script, and the retained worktree. A copy installed at
 `~/lander-hilq/hil-de25-core.sh` finds the module in the checkout. A missing
 module stops the run before the claim (`NOTSTARTED`) and does not leave the
 kit `RESTORE_INCOMPLETE`. Framebuffer OCR is not the pass/fail gate.
-A status sample that was read and is not ready fails the check; the serial
-line does not override it.
+A status sample that was read and is not ready fails the restore check; the
+serial line does not override it. The fes.menu smoke is different: it polls
+for up to 45 seconds, treats a dropped status socket as a retry, and accepts
+a `FES_MENU_READY` line from the current supervisor log while status is still
+not ready. That line is how the smoke gets past the first present, which
+lands about 13 seconds after tenfoot restarts.
 
 The Dreamcast diagnostic's own MENU steps still require the serial-bound native
 verifier. `scripts/de25_dreamcast_framebuffer.py` checks the active allocation,

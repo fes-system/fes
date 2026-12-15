@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -129,6 +130,13 @@ class MenuReadyTests(unittest.TestCase):
             "FES_MENU_READY seq=1 package=menu")
         self.assertFalse(ready)
         self.assertNotIn("seq=1", detail)
+        # The menu smoke is still waiting for the first present. Sequence 0
+        # does not hide the serial line.
+        ready, detail = self.mod.judge(
+            [status(live_seq=0, top_seq=0), status(live_seq=0, top_seq=0)],
+            "FES_MENU_READY seq=1 package=menu", serial_if_not_ready=True)
+        self.assertTrue(ready, detail)
+        self.assertIn("seq=1", detail)
 
     def test_cli_exits_for_settled_status_and_serial_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -150,6 +158,139 @@ class MenuReadyTests(unittest.TestCase):
             neither = subprocess.run(["python3", str(TOOL), "--statuses", str(missing)],
                                      check=False, capture_output=True, text=True)
             self.assertEqual(neither.returncode, 1)
+
+
+class MenuSmokeSettleTests(unittest.TestCase):
+    def setUp(self) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "hil_de25_menu", ROOT / "scripts/powerboat/hil-de25-menu.py")
+        self.menu = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.menu)
+        self._saved = {key: os.environ.get(key) for key in (
+            "C_MENU_STATUS_CMD", "C_MENU_SERIAL_CMD", "C_MENU_READY_TOOL")}
+
+    def tearDown(self) -> None:
+        for key, value in self._saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+    def _clock(self):
+        state = {"now": 0.0, "sleeps": []}
+
+        def clock():
+            return state["now"]
+
+        def sleep(seconds):
+            state["sleeps"].append(seconds)
+            state["now"] += seconds
+
+        return state, clock, sleep
+
+    def test_settle_waits_through_sequence_zero_and_a_dropped_socket(self) -> None:
+        import os
+        from subprocess import CompletedProcess
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            status_cmd = root / "status"
+            serial_cmd = root / "serial"
+            status_cmd.write_text("#!/bin/sh\n")
+            serial_cmd.write_text("#!/bin/sh\n")
+            status_cmd.chmod(0o755)
+            serial_cmd.chmod(0o755)
+            os.environ["C_MENU_STATUS_CMD"] = str(status_cmd)
+            os.environ["C_MENU_SERIAL_CMD"] = str(serial_cmd)
+            os.environ["C_MENU_READY_TOOL"] = str(TOOL)
+            answers = [
+                CompletedProcess([str(status_cmd)], 1, stdout="", stderr="socket down"),
+                CompletedProcess([str(status_cmd)], 0, stdout=json.dumps(status(live_seq=0, top_seq=0)) + "\n", stderr=""),
+                CompletedProcess([str(status_cmd)], 0, stdout=json.dumps(status(live_seq=1, top_seq=1)) + "\n", stderr=""),
+                CompletedProcess([str(status_cmd)], 0, stdout=json.dumps(status(live_seq=1, top_seq=1)) + "\n", stderr=""),
+            ]
+            seen = {"status": 0}
+
+            def run(args, **kwargs):
+                if args[0] == str(status_cmd):
+                    item = answers[min(seen["status"], len(answers) - 1)]
+                    seen["status"] += 1
+                    return item
+                if args[0] == str(serial_cmd):
+                    return CompletedProcess(args, 0, stdout="", stderr="")
+                return subprocess.run(args, **kwargs)
+
+            state, clock, sleep = self._clock()
+            ready = self.menu.wait_for_structured_menu(
+                timeout=45, interval=1, clock=clock, sleep=sleep, run=run)
+            self.assertTrue(ready)
+            self.assertGreaterEqual(seen["status"], 4)
+            self.assertGreater(sum(state["sleeps"]), 0)
+            self.assertLess(sum(state["sleeps"]), 45)
+
+    def test_serial_marker_passes_while_status_stays_not_ready(self) -> None:
+        import os
+        from subprocess import CompletedProcess
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            status_cmd = root / "status"
+            serial_cmd = root / "serial"
+            status_cmd.write_text("#!/bin/sh\n")
+            serial_cmd.write_text("#!/bin/sh\n")
+            status_cmd.chmod(0o755)
+            serial_cmd.chmod(0o755)
+            os.environ["C_MENU_STATUS_CMD"] = str(status_cmd)
+            os.environ["C_MENU_SERIAL_CMD"] = str(serial_cmd)
+            os.environ["C_MENU_READY_TOOL"] = str(TOOL)
+            serial_reads = {"n": 0}
+
+            def run(args, **kwargs):
+                if args[0] == str(status_cmd):
+                    return CompletedProcess(args, 0, stdout=json.dumps(status(live_seq=0, top_seq=0)) + "\n", stderr="")
+                if args[0] == str(serial_cmd):
+                    serial_reads["n"] += 1
+                    text = "" if serial_reads["n"] < 3 else "FES_MENU_READY seq=1 package=menu\n"
+                    return CompletedProcess(args, 0, stdout=text, stderr="")
+                return subprocess.run(args, **kwargs)
+
+            state, clock, sleep = self._clock()
+            ready = self.menu.wait_for_structured_menu(
+                timeout=45, interval=1, clock=clock, sleep=sleep, run=run)
+            self.assertTrue(ready)
+            self.assertGreaterEqual(serial_reads["n"], 3)
+            self.assertLess(state["now"], 45)
+
+    def test_settle_fails_when_the_window_ends_without_a_marker(self) -> None:
+        import os
+        from subprocess import CompletedProcess
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            status_cmd = root / "status"
+            status_cmd.write_text("#!/bin/sh\n")
+            status_cmd.chmod(0o755)
+            os.environ["C_MENU_STATUS_CMD"] = str(status_cmd)
+            os.environ.pop("C_MENU_SERIAL_CMD", None)
+            os.environ["C_MENU_READY_TOOL"] = str(TOOL)
+
+            def run(args, **kwargs):
+                if args[0] == str(status_cmd):
+                    return CompletedProcess(args, 0, stdout=json.dumps(status(live_seq=0, top_seq=0)) + "\n", stderr="")
+                return subprocess.run(args, **kwargs)
+
+            state, clock, sleep = self._clock()
+            ready = self.menu.wait_for_structured_menu(
+                timeout=45, interval=1, clock=clock, sleep=sleep, run=run)
+            self.assertFalse(ready)
+            self.assertGreaterEqual(state["now"], 45)
+
+    def test_unconfigured_commands_do_not_wait(self) -> None:
+        import os
+        os.environ.pop("C_MENU_STATUS_CMD", None)
+        os.environ.pop("C_MENU_SERIAL_CMD", None)
+        state, clock, sleep = self._clock()
+        ready = self.menu.wait_for_structured_menu(clock=clock, sleep=sleep, run=subprocess.run)
+        self.assertIsNone(ready)
+        self.assertEqual(state["sleeps"], [])
 
 
 class MenuSmokeMarkerTests(unittest.TestCase):

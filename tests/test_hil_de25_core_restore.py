@@ -304,16 +304,27 @@ class De25CoreRestoreTests(unittest.TestCase):
         end = source.index("# end install_menu_marker_cmds")
         return source[start:end]
 
+    def _bin_without_stat(self) -> str:
+        root = Path(tempfile.mkdtemp(prefix="fes-no-stat-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        bindir = root / "bin"
+        bindir.mkdir()
+        for name in ("ls", "wc", "tail", "cat"):
+            os.symlink(shutil.which(name), bindir / name)
+        return str(bindir)
+
     def test_log_boundary_drops_bytes_from_before_the_restore(self) -> None:
         fn = self._marker_shell().split("# end menu_log_since_boundary", 1)[0]
+        bindir = self._bin_without_stat()
 
         def read(directory: Path, present: str, inode: str, offset: int) -> str:
             result = subprocess.run(
-                ["bash", "-c", fn + "\nmenu_log_since_boundary\n"],
+                ["/bin/bash", "-c", fn + "\nmenu_log_since_boundary\n"],
                 check=False, capture_output=True, text=True,
                 env={
-                    **os.environ, "LOG_DIR": str(directory), "BOUNDARY_PRESENT": present,
-                    "BOUNDARY_INODE": inode, "BOUNDARY_OFFSET": str(offset),
+                    **os.environ, "PATH": bindir, "LOG_DIR": str(directory),
+                    "BOUNDARY_PRESENT": present, "BOUNDARY_INODE": inode,
+                    "BOUNDARY_OFFSET": str(offset),
                 },
             )
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -323,7 +334,7 @@ class De25CoreRestoreTests(unittest.TestCase):
             directory = Path(temporary)
             log = directory / "supervisor.log"
             log.write_text("FES_MENU_READY seq=4 package=baseline\n")
-            inode = subprocess.check_output(["stat", "-c", "%i", str(log)], text=True).strip()
+            inode = str(log.stat().st_ino)
             offset = log.stat().st_size
             with log.open("a") as handle:
                 handle.write("FES_MENU_READY seq=1 package=baseline\n")
@@ -335,7 +346,7 @@ class De25CoreRestoreTests(unittest.TestCase):
             self.addCleanup(shutil.rmtree, rotated, True)
             previous = rotated / "supervisor.log"
             previous.write_text("FES_MENU_READY seq=4 package=candidate\n")
-            old_inode = subprocess.check_output(["stat", "-c", "%i", str(previous)], text=True).strip()
+            old_inode = str(previous.stat().st_ino)
             old_size = previous.stat().st_size
             previous.rename(rotated / "supervisor.log.1")
             (rotated / "supervisor.log").write_text("FES_MENU_READY seq=1 package=baseline\n")
@@ -350,6 +361,35 @@ class De25CoreRestoreTests(unittest.TestCase):
             created = read(absent, "0", "", 0)
             self.assertNotIn("ancient", created)
             self.assertIn("seq=2", created)
+
+    def test_boundary_fields_run_without_stat(self) -> None:
+        source = DRIVER.read_text()
+        start = source.index("menu_log_boundary_fields(){")
+        end = source.index("# end menu_log_boundary_fields")
+        fn = source[start:end]
+        self.assertNotIn("stat", fn)
+        since = source[source.index("menu_log_since_boundary(){"):source.index("# end menu_log_since_boundary")]
+        self.assertNotIn("stat", since)
+        bindir = self._bin_without_stat()
+        hidden = subprocess.run(
+            ["/bin/sh", "-c", "command -v stat"], check=False, capture_output=True, text=True,
+            env={**os.environ, "PATH": bindir})
+        self.assertNotEqual(hidden.returncode, 0)
+        with tempfile.TemporaryDirectory() as temporary:
+            log = Path(temporary) / "supervisor.log"
+            log.write_text("FES_MENU_READY seq=1 package=baseline\n")
+            result = subprocess.run(
+                ["/bin/sh", "-c", fn + "\nmenu_log_boundary_fields \"$1\"\n", "sh", str(log)],
+                check=False, capture_output=True, text=True,
+                env={**os.environ, "PATH": bindir})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), f"{log.stat().st_ino} {log.stat().st_size}")
+            absent = subprocess.run(
+                ["/bin/sh", "-c", fn + "\nmenu_log_boundary_fields \"$1\"\n", "sh", str(Path(temporary) / "missing")],
+                check=False, capture_output=True, text=True,
+                env={**os.environ, "PATH": bindir})
+            self.assertEqual(absent.returncode, 0, absent.stderr)
+            self.assertEqual(absent.stdout.strip(), "absent")
 
     def test_absent_log_boundary_accepts_an_empty_inode(self) -> None:
         body = self._marker_shell() + "\ninstall_menu_marker_cmds\n"
@@ -421,7 +461,11 @@ class De25CoreRestoreTests(unittest.TestCase):
                 ["bash", "-c", body], check=False, capture_output=True, text=True, env=env)
             self.assertEqual(missing.returncode, 0, missing.stdout + missing.stderr)
             serial = evidence / "out/menu-serial.sh"
+            live = evidence / "out/menu-serial-live.sh"
             self.assertTrue(os.access(serial, os.X_OK))
+            self.assertTrue(os.access(live, os.X_OK))
+            self.assertNotIn("menu-log-boundary", live.read_text())
+            self.assertNotIn("stat", live.read_text())
             script = serial.read_text()
             self.assertIn("menu-log-boundary", script)
             self.assertNotIn("grep", script)

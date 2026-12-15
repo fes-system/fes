@@ -119,16 +119,20 @@ def serial_ready(text: str, *, after_seq: int = 0, package: str | None = None) -
 
 
 def judge(docs: list[object], serial_text: str = "", *, after_seq: int = 0,
-          package: str | None = None) -> tuple[bool, str]:
+          package: str | None = None, serial_if_not_ready: bool = False) -> tuple[bool, str]:
     """Status JSON first. A sample that was read and is not ready fails closed.
 
-    The serial marker covers a missing status only. An old console line must
-    not override a status the kit just returned.
+    The serial marker covers a missing status only, unless
+    ``serial_if_not_ready`` is set. The fes.menu smoke sets that while it
+    waits for the first present: a readable ``displayed_sequence`` of 0 is
+    the menu still starting, and the ``FES_MENU_READY`` line is enough.
+    The restore gate leaves the flag unset, so a status the kit just
+    returned is not overridden by an older console line.
     """
     ready, detail = statuses_settled(docs)
     if ready:
         return True, detail
-    if any(isinstance(doc, dict) for doc in docs):
+    if any(isinstance(doc, dict) for doc in docs) and not serial_if_not_ready:
         return False, detail
     if serial_text:
         return serial_ready(serial_text, after_seq=after_seq, package=package)
@@ -156,12 +160,15 @@ def main(argv: list[str] | None = None) -> int:
                         help="ignore FES_MENU_READY lines at or below this sequence")
     parser.add_argument("--package", default=None,
                         help="accept only this restored baseline menu package id")
+    parser.add_argument("--serial-if-not-ready", action="store_true",
+                        help="accept a serial marker when status was read but is not ready")
     args = parser.parse_args(argv)
     docs = _load_statuses(args.statuses) if args.statuses and args.statuses.is_file() else []
     serial_text = ""
     if args.serial and args.serial.is_file():
         serial_text = args.serial.read_text(errors="replace")
-    ready, detail = judge(docs, serial_text, after_seq=args.after_seq, package=args.package)
+    ready, detail = judge(docs, serial_text, after_seq=args.after_seq, package=args.package,
+                          serial_if_not_ready=args.serial_if_not_ready)
     print(detail)
     return 0 if ready else 1
 

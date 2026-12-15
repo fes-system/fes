@@ -138,12 +138,15 @@ def _executable(path):
     return bool(path) and os.access(path, os.X_OK)
 
 
-def structured_menu_ready(run=subprocess.run):
-    """True/False from the status or serial marker, or None when neither is configured.
+# The first present lands about 13s after tenfoot restarts, and the status
+# socket can drop while that restart is in progress. One read at activation
+# still sees displayed_sequence 0.
+MENU_SETTLE_TIMEOUT = 45.0
+MENU_SETTLE_INTERVAL = 1.0
 
-    HDMI pixels stay diagnostic. A missing command path is unconfigured, so a
-    runner that has not built the status reader keeps the brightness check.
-    """
+
+def _marker_commands():
+    """Status command, serial command, and the judge tool. Empty means unused."""
     status_cmd = os.environ.get('C_MENU_STATUS_CMD', '')
     serial_cmd = os.environ.get('C_MENU_SERIAL_CMD', '')
     tool = os.environ.get('C_MENU_READY_TOOL', '')
@@ -151,29 +154,93 @@ def structured_menu_ready(run=subprocess.run):
         status_cmd = ''
     if not _executable(serial_cmd):
         serial_cmd = ''
+    return status_cmd, serial_cmd, tool
+
+
+def _read_marker_sample(status_cmd, serial_cmd, run):
+    """One status line, or None when the socket read failed, plus serial text.
+
+    A non-zero status command is a transient socket loss. It is not a sample
+    and it does not end the settle window.
+    """
+    status_line = None
+    if status_cmd:
+        proc = run([status_cmd], capture_output=True, text=True)
+        if proc.returncode == 0 and proc.stdout.strip():
+            status_line = proc.stdout.strip().splitlines()[-1]
+    serial_text = ''
+    if serial_cmd:
+        proc = run([serial_cmd], capture_output=True, text=True)
+        if proc.returncode == 0:
+            serial_text = proc.stdout
+    return status_line, serial_text
+
+
+def _marker_settled(tool, status_lines, serial_text, run):
+    """True when two status polls have settled or the serial marker is present.
+
+    A status sample that was read and is not ready does not block the serial
+    line. The menu smoke is waiting for the first present, and that line is
+    the fallback while displayed_sequence is still 0.
+    """
+    with tempfile.TemporaryDirectory(prefix='fes-menu-ready-') as temporary:
+        root = Path(temporary)
+        statuses = root / 'statuses.jsonl'
+        statuses.write_text(''.join(line + '\n' for line in status_lines))
+        serial = root / 'serial.txt'
+        serial.write_text(serial_text or '')
+        judged = run([sys.executable, tool, '--statuses', str(statuses), '--serial', str(serial),
+                      '--serial-if-not-ready'], capture_output=True, text=True)
+        return judged.returncode == 0
+
+
+def wait_for_structured_menu(timeout=MENU_SETTLE_TIMEOUT, interval=MENU_SETTLE_INTERVAL,
+                             clock=time.monotonic, sleep=time.sleep, run=subprocess.run):
+    """Poll until the menu marker settles, or return False when the window ends.
+
+    None means neither command is configured, so the caller keeps the
+    brightness check. A missing judge tool is configured and not ready.
+    """
+    status_cmd, serial_cmd, tool = _marker_commands()
     if not status_cmd and not serial_cmd:
         return None
     if not tool or not os.path.isfile(tool):
         return False
-    with tempfile.TemporaryDirectory(prefix='fes-menu-ready-') as temporary:
-        root = Path(temporary)
-        statuses = root / 'statuses.jsonl'
-        lines = []
-        if status_cmd:
-            for _ in range(2):
-                proc = run([status_cmd], capture_output=True, text=True)
-                if proc.returncode == 0 and proc.stdout.strip():
-                    lines.append(proc.stdout.strip().splitlines()[-1])
-        statuses.write_text(''.join(line + '\n' for line in lines))
-        serial = root / 'serial.txt'
-        if serial_cmd:
-            proc = run([serial_cmd], capture_output=True, text=True)
-            serial.write_text(proc.stdout if proc.returncode == 0 else '')
-        else:
-            serial.write_text('')
-        judged = run([sys.executable, tool, '--statuses', str(statuses), '--serial', str(serial)],
-                     capture_output=True, text=True)
-        return judged.returncode == 0
+    started = clock()
+    status_lines = []
+    while True:
+        status_line, serial_text = _read_marker_sample(status_cmd, serial_cmd, run)
+        if status_line:
+            status_lines.append(status_line)
+        if _marker_settled(tool, status_lines, serial_text, run):
+            return True
+        remaining = timeout - max(0.0, clock() - started)
+        if remaining <= 0:
+            return False
+        sleep(min(interval, remaining))
+
+
+def structured_menu_ready(run=subprocess.run):
+    """True/False from one status or serial read, or None when neither is configured.
+
+    HDMI pixels stay diagnostic. A missing command path is unconfigured, so a
+    runner that has not built the status reader keeps the brightness check.
+    The smoke uses wait_for_structured_menu; this one-shot remains for a
+    caller that already waited.
+    """
+    status_cmd, serial_cmd, tool = _marker_commands()
+    if not status_cmd and not serial_cmd:
+        return None
+    if not tool or not os.path.isfile(tool):
+        return False
+    lines = []
+    if status_cmd:
+        for _ in range(2):
+            status_line, _serial_text = _read_marker_sample(status_cmd, '', run)
+            if status_line:
+                lines.append(status_line)
+    _status_line, serial_text = _read_marker_sample('', serial_cmd, run)
+    return _marker_settled(tool, lines, serial_text, run)
 
 
 def menu_picture_visible(frame):
@@ -230,7 +297,7 @@ def run():
         status, health = request('/api/v1/health')
         record('private_host_ready', status == 200 and health.get('ready') and health.get('target', {}).get('reachable'), str(health.get('host', '')))
         home = frame('00-home')
-        home_marker = structured_menu_ready()
+        home_marker = wait_for_structured_menu()
         record('menu_before_load_visible', menu_up(home, home_marker),
                f'marker={home_marker} frame={home}')
         if not RESULT['checks']['private_host_ready']['ok'] or not RESULT['checks']['menu_before_load_visible']['ok']:
@@ -277,7 +344,7 @@ def run():
             idle_ok = session_status == 200 and idle.get('state') == 'idle'
             record('stop_returns_idle', stop_status == 200 and idle_ok, json.dumps({'stop_status': stop_status, 'state': idle.get('state')}))
             restored = frame('20-menu-after-stop')
-            restored_marker = structured_menu_ready()
+            restored_marker = wait_for_structured_menu()
             record('menu_after_stop_visible', menu_up(restored, restored_marker),
                    f'marker={restored_marker} frame={restored}')
         except Exception as error:

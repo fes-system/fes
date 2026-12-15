@@ -476,8 +476,9 @@ menu_log_since_boundary(){
     return 0
   fi
   case "$ino" in ''|0|*[!0-9]*) return 1;; esac
-  old_ino=$(stat -c %i "$old" 2>/dev/null || echo none)
-  cur_ino=$(stat -c %i "$log" 2>/dev/null || echo none)
+  # ls -i prints "<inode> <name>". BusyBox does not ship the coreutils metadata command.
+  old_ino=$(if [ -f "$old" ]; then set -- $(ls -i "$old" 2>/dev/null) || true; case "$1" in ''|*[!0-9]*) printf '%s\n' none ;; *) printf '%s\n' "$1" ;; esac; else printf '%s\n' none; fi)
+  cur_ino=$(if [ -f "$log" ]; then set -- $(ls -i "$log" 2>/dev/null) || true; case "$1" in ''|*[!0-9]*) printf '%s\n' none ;; *) printf '%s\n' "$1" ;; esac; else printf '%s\n' none; fi)
   if [ "$old_ino" = "$ino" ]; then
     tail -c +$((off + 1)) "$old" 2>/dev/null || true
   fi
@@ -525,6 +526,24 @@ open(dest, "w").write(script)
 PY
   chmod 700 "$D/out/menu-serial.sh"
 }
+# The fes.menu smoke runs before the restore boundary exists. It reads the
+# current supervisor log only, so a rotated predecessor cannot pass the smoke
+# before this tenfoot prints its own marker. No match is an empty success:
+# the smoke is still waiting, not a failed command.
+write_menu_serial_live_cmd(){
+  [ -n "${HIL_DE25_MENU_SERIAL_LIVE_CMD:-}" ] && return 0
+  [ -x "$D/out/menu-serial-live.sh" ] && return 0
+  python3 - "$D/out/menu-serial-live.sh" "$KIT" <<'PY'
+import shlex, sys
+dest, kit = sys.argv[1:]
+script = """#!/bin/sh
+set -eu
+exec /home/deano/lander-hilq/kits/kssh %s 'grep -h -o "FES_MENU_READY seq=[0-9][0-9]* package=[A-Za-z0-9._:-][A-Za-z0-9._:-]*" /run/fogcast/software/supervisor.log 2>/dev/null || true'
+""" % shlex.quote(kit)
+open(dest, "w").write(script)
+PY
+  chmod 700 "$D/out/menu-serial-live.sh"
+}
 # A copy at ~/lander-hilq/hil-de25-core.sh has no de25_menu_status beside it.
 # The exact-head checkout does. POLICY_DIR wins when the runner is the checkout.
 resolve_menu_status_src(){
@@ -541,6 +560,7 @@ resolve_menu_status_src(){
   return 1
 }
 install_menu_marker_cmds(){
+  write_menu_serial_live_cmd
   write_menu_serial_cmd
   [ -n "${HIL_DE25_MENU_STATUS_CMD:-}" ] && return 0
   [ -x "$D/out/menu-status.sh" ] && return 0
@@ -586,12 +606,31 @@ baseline_menu_package_line /run/fogcast/software"
   echo "baseline menu package before mutation: ${pkg:-none}" | tee -a "$D/logs/driver.log"
 }
 
+# Inode and size of one log file. ls -i supplies the inode and wc -c the size.
+# BusyBox does not ship the coreutils metadata command. "absent" means the
+# file is not there yet.
+menu_log_boundary_fields(){
+  _log=$1
+  if [ ! -f "$_log" ]; then
+    echo absent
+    return 0
+  fi
+  set -- $(ls -i "$_log")
+  _ino=$1
+  set -- $(wc -c < "$_log")
+  _off=$1
+  printf '%s %s\n' "$_ino" "$_off"
+}
+# end menu_log_boundary_fields
+
 # Inode and size of supervisor.log immediately before restore. Missing file is
 # present=0, so the log created by the restored menu counts as new. A failed
 # read leaves no boundary file and the serial check fails closed.
 record_menu_restore_boundary(){
-  local line ino off
-  if ! line=$(/home/deano/lander-hilq/kits/kssh "$KIT" 'if [ -f /run/fogcast/software/supervisor.log ]; then stat -c "%i %s" /run/fogcast/software/supervisor.log; else echo absent; fi'); then
+  local line ino off remote
+  remote="$(declare -f menu_log_boundary_fields)
+menu_log_boundary_fields /run/fogcast/software/supervisor.log"
+  if ! line=$(/home/deano/lander-hilq/kits/kssh "$KIT" "$remote"); then
     echo "menu log boundary was not recorded; serial marker will not pass" | tee -a "$D/logs/driver.log"
     rm -f "$D/out/menu-log-boundary"
     return 0
@@ -669,7 +708,7 @@ for i in "${!PKGS[@]}"; do
     if [ -n "${FES_NIGHTLY_CORE:-}" ]; then MENU_SMOKE="$POLICY_DIR/hil-de25-menu.py"; fi
     C_KIT="$KIT" C_PR="$PR" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
       C_MENU_STATUS_CMD="${HIL_DE25_MENU_STATUS_CMD:-${D}/out/menu-status.sh}" \
-      C_MENU_SERIAL_CMD="${HIL_DE25_MENU_SERIAL_CMD:-${D}/out/menu-serial.sh}" \
+      C_MENU_SERIAL_CMD="${HIL_DE25_MENU_SERIAL_LIVE_CMD:-${D}/out/menu-serial-live.sh}" \
       C_MENU_READY_TOOL="${MENU_SCRIPTS}/de25_menu_ready.py" \
       timeout 1800 python3 "$MENU_SMOKE" >"$SMOKE_LOG" 2>&1
     SMOKE_RC=$?
