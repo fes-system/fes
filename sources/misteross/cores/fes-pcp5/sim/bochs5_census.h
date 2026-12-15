@@ -46,16 +46,30 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         // extender gives its client does. There the pipes run only the
         // x87 instructions, and the sequencer the rest.
         bool bounded=false;
-        // FPTAN, FSINCOS, FSIN and FCOS. The oracle computes them with a
-        // polynomial of its own, and its results are not the Pentium's: of
-        // 2.0 its sine lies one unit in the last place below the correctly
-        // rounded value, its tangent four and its cosine five, where the
-        // RTL's are within one. The significands of the two registers a
-        // result goes to, and C1, which says which way it was rounded, are
-        // left out of the comparison. Signs, exponents, tags, the stack and
-        // every other status bit are compared.
-        bool approximate() const { return x87 && op==0xd9 && bytes.size()>1 &&
-                                          (bytes.back()==0xf2 || bytes.back()==0xfb || bytes.back()==0xfe || bytes.back()==0xff); }
+        // FPTAN, FSINCOS, FSIN and FCOS. The oracle's results for these are
+        // not a 387's, and the i386 lockstep compares them under a rule of
+        // its own (lockstep_tb.cpp's transcendental rule, #1958). The same
+        // rule is applied here. A result register in which the oracle holds
+        // a normal value must hold in the RTL a normal value of the same
+        // sign within 2^21 representable values of it, the bound agreed for
+        // that lockstep. C1 is not compared where the result is inexact and
+        // no stack fault was raised. Everything else is compared exactly:
+        // the stack, the tags, the other status bits, the registers the
+        // form does not write a result to, FPTAN's 1.0 among them.
+        // CENSUS_EXACT_X87 turns the rule off, and the sweep then lists
+        // each result that differs with both values.
+        // The registers a result goes to, as a mask of ST(0) and ST(1).
+        unsigned results() const {
+            size_t at=0;
+            while (at<bytes.size() && !(bytes[at]>=0xd8 && bytes[at]<=0xdf)) ++at;
+            if (!x87 || at+1>=bytes.size() || bytes[at]!=0xd9) return 0;
+            switch (bytes[at+1]) {
+                case 0xf2: return 2;
+                case 0xfb: return 3;
+                case 0xfe: case 0xff: return 1;
+                default: return 0;
+            }
+        }
     };
     // Where every transfer goes: below the program, within a short branch of
     // it. The table registers' images sit below the GDT.
@@ -898,10 +912,27 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                             const auto v=m.program_line(line);
                             std::copy(v.begin(),v.end(),seen.begin()+16*line);
                         }
-                        if (f.approximate()) {
-                            for (unsigned n=0;n<2;++n) std::copy_n(pentium_ram.begin()+x87_registers+16*n,8,seen.begin()+x87_registers+16*n);
-                            for (uint32_t status:{x87_saved,x87_environment+4})
-                                seen[status+1]=uint8_t((seen[status+1]&~2u)|(pentium_ram[status+1]&2u));
+                        if (const unsigned results=std::getenv("CENSUS_EXACT_X87") ? 0 : f.results()) {
+                            for (unsigned n=0;n<2;++n) {
+                                if (!(results>>n&1)) continue;
+                                const uint32_t at=x87_registers+16*n;
+                                auto order=[&](const std::vector<uint8_t> &ram,unsigned __int128 &value) {
+                                    uint64_t significand=0;
+                                    for (unsigned byte=0;byte<8;++byte) significand|=uint64_t(ram[at+byte])<<(8*byte);
+                                    const unsigned exponent=(ram[at+8] | ram[at+9]<<8)&0x7fff;
+                                    value=(static_cast<unsigned __int128>(exponent)<<63) | (significand&~(1ull<<63));
+                                    return exponent!=0 && exponent!=0x7fff && significand>>63;
+                                };
+                                unsigned __int128 theirs=0, ours=0;
+                                const bool normal=order(pentium_ram,theirs) && order(seen,ours);
+                                if (normal && (pentium_ram[at+9]&0x80)==(seen[at+9]&0x80) &&
+                                    (theirs>ours ? theirs-ours : ours-theirs)<=(1u<<21))
+                                    std::copy_n(pentium_ram.begin()+at,10,seen.begin()+at);
+                            }
+                            // PE without SF in the status word as the form left it.
+                            if ((pentium_ram[x87_saved]&0x60)==0x20)
+                                for (uint32_t status:{x87_saved,x87_environment+4})
+                                    seen[status+1]=uint8_t((seen[status+1]&~2u)|(pentium_ram[status+1]&2u));
                         }
                         const auto at=std::mismatch(seen.begin(),seen.end(),pentium_ram.begin()).first-seen.begin();
                         if (size_t(at)<seen.size()) { memory_differs=at; rtl_ram=seen; }
