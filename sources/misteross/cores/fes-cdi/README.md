@@ -11,9 +11,10 @@ no board top, no package and no recipe.
 | Processor | The first-party SCC68070 in `cores/fes-common/rtl/m68070` |
 | MCD212, system half | `rtl/cdi_mcd212.sv`: the reset memory swap, the address decode, the two DRAM banks, the ROM's data acknowledge delay, the bus-error watchdog with its flag, the control and status registers, the interrupt equation, and the line and field counters behind the DA and PA status bits |
 | MCD212, video half | **Not written.** The display registers are held and nothing reads them: no ICA or DCA, no pixel decoding, no planes, no cursor, no sync or picture outputs |
-| Machine | `rtl/cdi_machine.sv` joins the two, deselects the MCD212 for the board's devices at `h300000`-`h3FFFFF` and puts the MCD212's interrupt on INT1N. The DRAM, the ROM and the devices are ports |
+| Machine | `rtl/cdi_machine.sv` joins the two, deselects the MCD212 for the board's devices at `h300000`-`h3FFFFF`, holds the clock and the slave's host interface, and puts the MCD212's interrupt on INT1N and the slave's on IN2N with an autovector. The DRAM, the ROM and the devices are ports |
 | Clock and non-volatile RAM | `rtl/cdi_m48t08.sv`: the M48T08's 8K bytes and its clock and calendar, with the read, write and stop bits. It takes a pulse each second from the machine. Nothing loads or saves its contents yet |
-| CD drive and audio, the slave processor and pointing-device port, digital video | **Not written** |
+| Slave processor, host side | `rtl/cdi_hc05i8_host.sv`: the MC68HC05i8's M68000 interface as the 68070 sees it, four channels of four-byte FIFOs each way with their status, interrupt and mode registers. The microcontroller's program is **not written**: its side is ports, so nothing answers a command or sends a pointer packet yet |
+| CD drive and audio, the pointing-device port, digital video | **Not written** |
 
 No Philips ROM is in this repository and none was downloaded for it. The
 board facts below that come from a ROM were read from system ROM files the
@@ -47,6 +48,20 @@ INT1N and the CD part's on INT2N. The slave processor is on IN2N with an
 autovector. The CDI 210's circuit diagram, a different board, wires its
 video and slave interrupts the same way.
 
+The slave processor's ports are the registers of an MC68HC05i8's M68000
+interface, register select on A4-A1: the ROM writes `h8F` to `h31001D`
+(the mode register: interrupt on ready, four channels enabled), waits for
+TFULL to clear before it writes a channel, and reads the interrupt status
+at `h310019`. The ROM's own messages call the part IKAT, the name
+Motorola's AN1244 gives its MC68HC05i8. One thing differs from Motorola's
+document: the ROM reads data register 7 on interrupt bit 7, 6 on bit 5, 5
+on bit 3 and 4 on bit 1, where the document's letters run the other way.
+The ROM is followed.
+
+The CD part's registers agree with the MCD221's table too: the ROM's
+driver writes `h302584`, the MCD221's interrupt enable register. It also
+reads `h3025C4`, which the technical summary does not list.
+
 The 220-family system ROMs (`csd_220`) differ: their CD part is at the same
 address but gives its own vector (128) on level 4, the slave's ports are at
 `h310001`, `h310003` and `h310005`, and `nvr` is at `h320000`.
@@ -60,8 +75,10 @@ What is still not known:
   the one in the CDI 210's parts list; a 1994 Philips fax says later 220s
   carry 32 KB. The ROM's driver looks for the repeat at `h324010` and so
   takes either;
-- what the slave processor, the MCD221 and the MCD270 do at their ports,
-  beyond Motorola's technical summaries;
+- the slave processor's program. What it answers and sends is known
+  only from what the ROM's drivers expect;
+- what the MCD221's and the MCD270's registers do, beyond the names in
+  Motorola's technical summaries;
 - what answers at the MCD212's system I/O select, and the decode above
   `h800000` apart from the digital-video ports.
 
@@ -120,7 +137,7 @@ Where the data sheet disagrees with itself:
 
 ## Verification
 
-`make sim-fes-cdi` runs three Verilator benches.
+`make sim-fes-cdi` runs four Verilator benches.
 
 `mcd212` drives `cdi_mcd212` as the bus master and checks it against the data
 sheet's tables: the four swapped accesses and the fifth; every row of the
@@ -136,12 +153,20 @@ with February in 1993, 1996 and year 00; the registers held by R while the
 clock goes on; the clock loaded when W is cleared; ST stopping it; and the
 bits that read back.
 
+`hc05i8_host` checks `cdi_hc05i8_host` against Motorola's section 10, each
+channel in turn: the FIFOs' order and their status bits at one, three and
+four bytes; a fifth byte lost with its overrun flag, and what clears it; the
+interrupt bits in both modes, the masks and the request; a disabled
+channel; and FCLR.
+
 `machine` runs a program of this bench's own from the ROM: reset vectors
 through the swap, all four DRAM quarters, an absent address ending in the
 processor's bus-error exception with the flag set in the MCD212, the
 start-up sequence followed by polling DA, a board device at `h310001`
-that the DRAM under it does not see, and the non-volatile RAM on the even
-addresses at `h320010`, repeating at `h324010`.
+that the DRAM under it does not see, the non-volatile RAM on the even
+addresses at `h320010`, repeating at `h324010`, and a command to the slave
+whose reply, sent by the bench, arrives through one level 2 autovectored
+interrupt.
 
 Not tested: the MCD212's interrupt reaching the processor, since nothing
 sets IT1 or IT2 until the video half exists; an odd byte address in the
@@ -164,6 +189,11 @@ Read for this, with SHA-256 of the copy read:
 For the clock and non-volatile RAM: SGS-Thomson, *M48T08, M48T18* data
 sheet (<http://www.icdia.co.uk/docs/m48t08.pdf>,
 `fccd50a5c00109c94ff7e16fae896e9be96c729e54a23c7525379641e154b9aa`).
+
+For the slave processor: Motorola, *MC68HC05i8 advance information*
+(<http://www.icdia.co.uk/docs/mc68hc05i8ai.pdf>,
+`3d54dc007b934a67cb862929b16221c8766da25525be4084c90468cbbec8324a`), section
+10, read from the page images.
 
 For the board:
 

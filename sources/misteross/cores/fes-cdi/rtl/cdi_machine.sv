@@ -15,6 +15,14 @@
 // for the repeat at h324010. An odd byte address there is not answered.
 // CHOICE: the part is the M48T08 of the CDI 210's parts list; the 490's
 // own is not documented. A word read's lower byte is ones.
+// The slave processor is here as far as its host side: an MC68HC05i8's
+// M68000 interface on the lower data byte, RS4-RS1 on A4-A1, so its
+// registers are the odd addresses h310001-h31001F. Its interrupt is IN2N,
+// answered with an autovector, as the ROM's vector 26 says. What the
+// microcontroller's program does is outside, on the `slave_*` ports.
+// CHOICE: it answers at every odd address and every word of
+// h310000-h31FFFF.
+// `board_cs` is the rest of the block, for devices outside.
 // CHOICE: it does so for all of h300000-h3FFFFF. The decoder's equations
 // are not published; the CDI 210's decoder works on A23-A15.
 //
@@ -58,11 +66,22 @@ module cdi_machine (
     input  logic        ext_err,
     input  logic [15:0] ext_rdata,
     input  logic        ext_avec,
-    output logic        board_cs,          // h300000-h3FFFFF: a board device, answered through ext_*
-    output logic        nvram_cs,          // but not this one: it is in here
+    output logic        board_cs,          // h300000-h3FFFFF less the two below: answered through ext_*
+    output logic        nvram_cs,
+    output logic        slave_cs,
     input  logic        second,            // one clk each second, for the clock
 
-    input  logic        in2_n, in4_n, in5_n, nmi_n, int2_n,
+    input  logic        in4_n, in5_n, nmi_n, int2_n,
+
+    // The slave processor's own side of its host interface, by channel.
+    input  logic [3:0]  slave_send,
+    input  logic [7:0]  slave_wdata [4],
+    output logic [3:0]  slave_full, slave_sent, slave_ready,
+    output logic [7:0]  slave_rdata [4],
+    input  logic [3:0]  slave_take, slave_status_read,
+    input  logic        slave_imod,
+    input  logic [3:0]  slave_mask,
+
     input  logic        timer_tick, uart_tick, i2c_tick,
     input  logic        t1_in, t2_in,
     output logic        t1_out, t2_out, t1_oe, t2_oe,
@@ -81,22 +100,35 @@ module cdi_machine (
     logic        bus_ack, bus_err, video_ack, video_err;
     logic [15:0] bus_rdata, video_rdata;
     wire acknowledge = bus_fc == 3'b111;
-    assign board_cs = !acknowledge && bus_addr[31:20] == 12'h003;
-    assign nvram_cs = board_cs && bus_addr[19:16] == 4'h2 && (bus_word || !bus_addr[0]);
+    wire block = !acknowledge && bus_addr[31:20] == 12'h003;
+    assign board_cs = block && bus_addr[19:16] != 4'h1 && bus_addr[19:16] != 4'h2;
+    assign nvram_cs = block && bus_addr[19:16] == 4'h2 && (bus_word || !bus_addr[0]);
+    assign slave_cs = block && bus_addr[19:16] == 4'h1 && (bus_word || bus_addr[0]);
+    logic       slave_ack, slave_irq;
+    logic [7:0] slave_host_rdata;
+    cdi_hc05i8_host slave (
+        .clk, .reset, .cs(bus_req && slave_cs), .we(bus_we), .rs(bus_addr[4:1]), .wdata(bus_wdata[7:0]),
+        .ack(slave_ack), .rdata(slave_host_rdata), .irq(slave_irq),
+        .mcu_send(slave_send), .mcu_wdata(slave_wdata), .mcu_full(slave_full), .mcu_sent(slave_sent),
+        .mcu_ready(slave_ready), .mcu_rdata(slave_rdata), .mcu_take(slave_take),
+        .mcu_status_read(slave_status_read), .mcu_imod(slave_imod), .mcu_mask(slave_mask)
+    );
+    // IACK2N goes to AVN: the level 2 acknowledge is answered with an autovector.
+    wire iack2 = bus_req && acknowledge && bus_addr[3:1] == 3'd2;
     logic       nvram_ack;
     logic [7:0] nvram_rdata;
     cdi_m48t08 nvram (
         .clk, .second, .cs(bus_req && nvram_cs), .we(bus_we), .addr(bus_addr[13:1]),
         .wdata(bus_word ? bus_wdata[15:8] : bus_wdata[7:0]), .ack(nvram_ack), .rdata(nvram_rdata)
     );
-    wire video_cs = !acknowledge && bus_addr[31:23] == 9'd0 && !board_cs;
+    wire video_cs = !acknowledge && bus_addr[31:23] == 9'd0 && !block;
 
     // verilator lint_off PINCONNECTEMPTY
     fes_68070 cpu (
         .clk, .reset,
         .bus_req, .bus_we, .bus_word, .bus_addr, .bus_wdata, .bus_fc, .bus_lock(), .bus_dma,
-        .bus_ack, .bus_err, .bus_rdata, .bus_avec(ext_avec),
-        .in2_n, .in4_n, .in5_n, .nmi_n, .int1_n(!video_irq), .int2_n,
+        .bus_ack, .bus_err, .bus_rdata, .bus_avec(ext_avec || iack2),
+        .in2_n(!slave_irq), .in4_n, .in5_n, .nmi_n, .int1_n(!video_irq), .int2_n,
         .timer_tick, .uart_tick, .i2c_tick, .t1_in, .t2_in, .t1_out, .t2_out, .t1_oe, .t2_oe,
         .rxd, .cts_n, .txd, .scl_in, .sda_in, .scl_low, .sda_low,
         .req1_n, .req2_n, .rdy_n, .done_n, .dma_wdata, .ack1, .ack2, .dtc, .done_low,
@@ -106,7 +138,7 @@ module cdi_machine (
     cdi_mcd212 video (
         .clk, .reset, .bank1, .bank2,
         .req(bus_req && !acknowledge), .cs(video_cs), .we(bus_we), .word(bus_word), .addr(bus_addr[22:0]),
-        .wdata(bus_wdata), .other_ack(ext_ack || nvram_ack),
+        .wdata(bus_wdata), .other_ack(ext_ack || nvram_ack || slave_ack),
         .ack(video_ack), .err(video_err), .rdata(video_rdata),
         .ram_req, .ram_bank, .ram_addr, .ram_ack, .ram_rdata,
         .rom_cs, .rom_addr, .rom_rdata, .io_cs, .io_ack, .io_rdata,
@@ -116,7 +148,8 @@ module cdi_machine (
     );
     // verilator lint_on PINCONNECTEMPTY
 
-    assign bus_ack = ext_ack || nvram_ack || video_ack;
-    assign bus_err = ext_ack ? ext_err : nvram_ack ? 1'b0 : video_err;
-    assign bus_rdata = ext_ack ? ext_rdata : nvram_ack ? (bus_word ? {nvram_rdata, 8'hff} : {8'd0, nvram_rdata}) : video_rdata;
+    assign bus_ack = ext_ack || nvram_ack || slave_ack || iack2 || video_ack;
+    assign bus_err = ext_ack ? ext_err : nvram_ack || slave_ack || iack2 ? 1'b0 : video_err;
+    assign bus_rdata = ext_ack ? ext_rdata : nvram_ack ? (bus_word ? {nvram_rdata, 8'hff} : {8'd0, nvram_rdata}) :
+                       slave_ack ? {8'hff, slave_host_rdata} : video_rdata;
 endmodule

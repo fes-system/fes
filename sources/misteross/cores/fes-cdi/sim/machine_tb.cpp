@@ -24,7 +24,7 @@ void equal(const std::string &name, uint32_t got, uint32_t want) {
     }
 }
 
-constexpr uint32_t ROM = 0x400000, ENTRY = 0x400400, HANDLER = 0x400600, CSR1 = 0x4ffff0, CSR2 = 0x4fffe0, DCR1 = 0x4ffff2;
+constexpr uint32_t ROM = 0x400000, ENTRY = 0x400400, HANDLER = 0x400600, SLAVE = 0x400700, CSR1 = 0x4ffff0, CSR2 = 0x4fffe0, DCR1 = 0x4ffff2;
 constexpr uint32_t BANK_BYTES = 1u << 19;  // 512K bytes a bank: TD = 0
 
 using Words = std::vector<uint16_t>;
@@ -50,11 +50,12 @@ struct Machine {
     uint64_t clocks = 0;
     std::vector<uint8_t> board = std::vector<uint8_t>(1u << 20, 0);   // h300000-h3FFFFF
     unsigned board_outside = 0;            // board_cs up for another address
+    std::vector<uint8_t> to_slave, from_slave;   // channel 2: what the slave took, and has still to send
     uint64_t de_clock = 0;                 // when DCR1's DE was written as one
     bool da_at_de = true;
 
     Machine() {
-        top.in2_n = top.in4_n = top.in5_n = top.nmi_n = top.int2_n = 1;
+        top.in4_n = top.in5_n = top.nmi_n = top.int2_n = 1;
         top.rxd = 1;
         top.req1_n = top.req2_n = top.done_n = 1;
         top.bank1 = top.bank2 = 1;
@@ -91,8 +92,20 @@ struct Machine {
                 } else bank[a] = uint8_t(top.bus_wdata);
             } else top.ram_rdata = top.bus_word ? uint16_t(bank[a] << 8 | bank[a + 1]) : bank[a];
         }
-        if (top.board_cs != (top.bus_addr >> 20 == 3)) ++board_outside;
-        if (top.bus_req && top.board_cs && !top.nvram_cs && (top.bus_addr >> 16 & 0xf) != 2) {
+        // The slave's program, for channel 2 alone: it answers $F6 with $A5, $F6, $02.
+        top.slave_take = top.slave_send = 0;
+        if (top.slave_ready & 4) {
+            to_slave.push_back(top.slave_rdata[2]);
+            if (top.slave_rdata[2] == 0xf6) from_slave = {0xa5, 0xf6, 0x02};
+            top.slave_take = 4;
+        } else if (!from_slave.empty() && !(top.slave_full & 4)) {
+            top.slave_wdata[2] = from_slave.front();
+            from_slave.erase(from_slave.begin());
+            top.slave_send = 4;
+        }
+        const uint32_t block = top.bus_addr >> 16;
+        if (top.board_cs != (block >= 0x30 && block <= 0x3f && block != 0x31 && block != 0x32)) ++board_outside;
+        if (top.bus_req && top.board_cs) {
             const uint32_t a = top.bus_addr & 0xfffff;
             top.ext_ack = 1;
             if (top.bus_we) board[a] = uint8_t(top.bus_wdata);
@@ -134,9 +147,12 @@ void boot() {
                          copy_word(0x000100, 0x002000) + copy_word(0x040100, 0x002002) +
                          copy_word(0x200100, 0x002004) + copy_word(0x240100, 0x002006) +
                          copy_word(ROM + 4, 0x002008) +
-                         word_to(0x1111, 0x210000) + Words{0x13fc, 0x00a7} + address(0x310001) +   // MOVE.B #$A7,$310001
-                         copy_byte(0x310001, 0x00200a) + copy_word(0x210000, 0x00200c) +
+                         word_to(0x1111, 0x210000) + Words{0x13fc, 0x00a7} + address(0x300001) +   // MOVE.B #$A7,$300001
+                         copy_byte(0x300001, 0x00200a) + copy_word(0x210000, 0x00200c) +
                          Words{0x13fc, 0x005c} + address(0x320010) + Words{0x13fc, 0x00c5} + address(0x320012) +
+                         long_to(SLAVE, 0x000068) + Words{0x13fc, 0x008f} + address(0x31001d) +
+                         Words{0x13fc, 0x0020} + address(0x31001b) + Words{0x13fc, 0x00f6} + address(0x310005) +
+                         Words{0x46fc, 0x2000} + test_word(0x002050) + Words{0x67f8} + Words{0x46fc, 0x2700} +
                          copy_byte(0x324010, 0x00200e) + copy_word(0x320010, 0x002010) + copy_byte(0x320012, 0x002012) +
                          word_to(0x0001, CSR1);
     const uint32_t resume = ENTRY + 2 * uint32_t(before.size() + fault.size());
@@ -145,6 +161,8 @@ void boot() {
                   copy_byte(CSR2 + 1, 0x002020) + copy_byte(CSR2 + 1, 0x002021) +
                   wait_clear(7, CSR1 + 1) + wait_bit(7, CSR1 + 1) + word_to(0x0000, DCR1) +
                   wait_clear(7, CSR1 + 1) + word_to(0x8000, DCR1) + count(0x002030) + STOP);
+    m.load(SLAVE, copy_byte(0x31000d, 0x002052) + copy_byte(0x31000d, 0x002053) + copy_byte(0x31000d, 0x002054) +
+                  copy_byte(0x310019, 0x002055) + count(0x002050) + RTE);
     m.load(HANDLER, count(0x002040) + Words{0x33ef, 0x0006} + address(0x002042) +          // MOVE.W 6(A7),$2042
                     Words{0x2f7c} + address(resume) + Words{0x0002} + RTE);                 // MOVE.L #resume,2(A7)
     m.reset();
@@ -156,13 +174,17 @@ void boot() {
     equal("boot: the four are different places", m.ram[0][0x100] == 0x12 && m.ram[1][0x100] == 0x56 &&
           m.ram[0][0x40100] == 0x9a && m.ram[1][0x40100] == 0xde, 1);
     equal("boot: the ROM is at h400000 after the swap", m.word(0x002008), uint16_t(ENTRY >> 16));
-    equal("boot: a board device at h310001 holds its byte", m.board[0x10001], 0xa7);
+    equal("boot: a board device at h300001 holds its byte", m.board[0x00001], 0xa7);
     equal("boot: and reads it back", m.word(0x00200a) >> 8, 0xa7);
     equal("boot: the DRAM under it at h210000 is untouched", m.word(0x00200c), 0x1111);
-    equal("boot: the board select is h300000-h3FFFFF alone", m.board_outside, 0);
+    equal("boot: the board select is h300000-h3FFFFF less the slave's and the clock's blocks", m.board_outside, 0);
     equal("boot: the non-volatile RAM repeats every h4000", m.word(0x00200e) >> 8, 0x5c);
     equal("boot: a word read has its byte in the upper half", m.word(0x002010), 0x5cff);
     equal("boot: its next byte is two addresses on", m.word(0x002012) >> 8, 0xc5);
+    equal("boot: the slave took the command", m.to_slave.size() == 1 && m.to_slave[0] == 0xf6, 1);
+    equal("boot: its reply came through one level 2 interrupt", m.word(0x002050), 1);
+    equal("boot: the reply's bytes", m.word(0x002052) << 8 | m.word(0x002054) >> 8, 0xa5f602);
+    equal("boot: ISRH is clear once they are read", m.word(0x002054) & 0xff, 0x00);
     equal("boot: one bus error was taken", m.word(0x002040), 1);
     equal("boot: with the long frame's format and the bus-error vector", m.word(0x002042), 0xf008);
     equal("boot: the MCD212 flagged it, once", m.word(0x002020), 0x0100);
