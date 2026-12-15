@@ -427,6 +427,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 				OnDeviceEvent: func(ev usbhub.DeviceEvent) {
 					fmt.Printf("FES_NATIVE_USB_HUB event=%s addr=%d iface=%d slot=%d name=%q\n", ev.Kind, ev.Address, ev.Interface, ev.Slot, ev.Name)
 				},
+				OnBluetoothTrace: func(msg string) {
+					fmt.Printf("FES_NATIVE_BT_TRACE %s\n", msg)
+				},
 			})
 			if hubErr != nil {
 				panic(hubErr)

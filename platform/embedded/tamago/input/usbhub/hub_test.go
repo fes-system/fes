@@ -2198,3 +2198,52 @@ func TestHubServicePumpsSplitTransactionsWithinSingleCall(t *testing.T) {
 		t.Fatalf("NextKeyboardReport = (%x, %t), want (%x, true)", got, ok, want)
 	}
 }
+
+func TestHubServiceFastDefersBTControlPlaneWhileDeliveringInput(t *testing.T) {
+	bus := newFakeBus()
+	kbd := makeKeyboardDev(2)
+	dongle := makeBTDongleDev(3)
+	bus.attach(kbd)
+	bus.attach(dongle)
+
+	now := time.Unix(4000, 0)
+	hub, err := NewHub(bus, Config{Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if !hub.BluetoothSnapshot().DongleConnected {
+		t.Fatal("expected BT dongle attached after Hub.Service()")
+	}
+	if err := hub.StartPairing(10 * time.Second); err != nil || !hub.PairingActive() {
+		t.Fatalf("StartPairing failed: err=%v active=%t", err, hub.PairingActive())
+	}
+
+	// Advance clock past pairing expiry, queue a wired keyboard press, and run ServiceFast.
+	// ServiceFast must deliver wired keyboard input without expiring pairing (which runs HCI SendCommand).
+	now = now.Add(20 * time.Second)
+	kbdPipe := bus.pipes[key32(2, 0x81)]
+	want := [8]byte{0, 0, 0x04, 0, 0, 0, 0, 0}
+	kbdPipe.inQueue = append(kbdPipe.inQueue, want[:])
+	if err := hub.ServiceFast(); err != nil {
+		t.Fatalf("ServiceFast failed: %v", err)
+	}
+	got, ok := hub.NextKeyboardReport()
+	if !ok || got != want {
+		t.Fatalf("ServiceFast NextKeyboardReport = (%x, %t), want (%x, true)", got, ok, want)
+	}
+	if !hub.PairingActive() {
+		t.Fatal("ServiceFast unexpectedly expired BT pairing window")
+	}
+
+	// Full Service() expires pairing cleanly between frames.
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if hub.PairingActive() {
+		t.Fatal("expected Hub.Service() to expire BT pairing window")
+	}
+}
