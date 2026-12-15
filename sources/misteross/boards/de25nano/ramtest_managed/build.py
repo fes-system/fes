@@ -15,6 +15,8 @@ DIRECTORY = "ramtest_managed"
 CORE_ID = "fes.ramtest"
 COMPONENT = "fes_de25_ramtest_standard"
 SDC = BOARD + "ramtest/managed/ramtest-clocks.sdc"
+MINIMAL_SCANOUT = True
+SIGNOFF_POLICY = "de25-pc386-reviewed-signoff-findings-v1"
 MODELS = {"sdram": None, "sdram100c2": None, "sdram100c3": None, "sdram133c3": None}
 # The de25-board composite's read window, the most demanding of the locked
 # -5, -6 and -75 grades (ISSI IS42/45VM16320G Rev. 0A, Table 11; the Stage B
@@ -30,9 +32,8 @@ LOCAL = ("fes_de25_ramtest_standard.v", "fes_de25_ramtest_standard_hw.tcl",
 SOURCES = ({BOARD + "ramtest/managed/" + name for name in LOCAL} |
            {BOARD + "ramtest/scan.v"} |
            {COMMON + name for name in ("fes_sdram.v", "fes_sdram_de25.v", "fes_sdram_de25_avalon.v")} |
-           {BOARD + "ramtest_managed/" + name for name in ("build.py", "model_clocks.py")} |
-           {BOARD + "spectrum/derive.py",
-            ROOT + "cores/fes-ramtest/rtl/ram_font.v", ROOT + "cores/fes-common/rtl/fes_video_720p.v"})
+           {BOARD + "ramtest_managed/" + name for name in ("build.py", "model_clocks.py", "signoff_bases.py")} |
+           {BOARD + "spectrum/derive.py", ROOT + "cores/fes-ramtest/rtl/ram_font.v"})
 
 
 def load(path, name):
@@ -146,7 +147,6 @@ def component_files(sources, model=None):
         "fes_sdram_de25.v": COMMON + "fes_sdram_de25.v",
         "fes_sdram_de25_avalon.v": COMMON + "fes_sdram_de25_avalon.v",
         "ram_font.v": ROOT + "cores/fes-ramtest/rtl/ram_font.v",
-        "fes_video_720p.v": ROOT + "cores/fes-common/rtl/fes_video_720p.v",
     }.items():
         files[dest] = sources[source]
     files["fes_de25_ramtest_sdram.vh"] = sdram_header(model)
@@ -164,7 +164,8 @@ def record_parameters(root, model=None):
     timing = sdram_timing(model)
     return {"sdram_clock_ps": timing["clk_ps"], "sdram_cas": timing["cas"],
             "sdram_read_sample_ps": timing["read_sample_ps"], "sdram_test_base": 0,
-            "sdram_test_bytes": 128 * 1024 * 1024, "untested_banks": "hps-lpddr4,fpga-lpddr4"}
+            "sdram_test_bytes": 128 * 1024 * 1024, "untested_banks": "hps-lpddr4,fpga-lpddr4",
+            "signoff_findings_review_policy": SIGNOFF_POLICY}
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ module fes_de25_ramtest_standard #(
     parameter [31:0] SDRAM_TEST_BYTES = 32'h08000000
 ) (
     // Board-owned releases are qualified independently in their clock domains.
-    input wire clk_sys, machine_clk, pixel_clk, reset_n, pixel_reset_n,
+    input wire clk_sys, machine_clk, pixel_clk, reset_n, pixel_reset_n, scanout_reset_n,
     input wire video_ready, stream_ready, clock_fault,
     input wire [4:0] computer_address,
     input wire computer_read, computer_write,
@@ -83,11 +83,37 @@ module fes_de25_ramtest_standard #(
         else if (video_ready) video_initialized <= 1'b1;
         video_ready_source <= pixel_reset_n && stream_ready && (video_initialized || video_ready);
     end
-    wire [27:0] machine_video;
+    wire [27:0] machine_video, scanout_video;
     wire display_request, response_valid, response_error;
     wire [6:0] display_opcode;
     wire [7:0] display_index;
     wire [15:0] display_argument, response_data;
+    (* preserve, dont_merge *) reg ui_active_source = 1'b0;
+    always @(posedge clk_sys)
+        ui_active_source <= ui_active && !display_faulted;
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] ui_active_sync = 2'b00;
+    always @(posedge pixel_clk)
+        ui_active_sync <= {ui_active_sync[0], ui_active_source};
+    reg show_ui = 1'b0, raster_aligned = 1'b0, prev_scanout_vs = 1'b0;
+    reg [27:0] video_mux = 28'd0;
+    wire scanout_vs = scanout_video[26];
+    wire sync_vs_fall = pixel_reset_n && prev_scanout_vs && !scanout_vs;
+    always @(posedge pixel_clk) begin
+        if (!pixel_reset_n) begin
+            show_ui <= 1'b0;
+            raster_aligned <= 1'b0;
+            prev_scanout_vs <= 1'b0;
+            video_mux <= 28'd0;
+        end else begin
+            prev_scanout_vs <= scanout_vs;
+            if (prev_scanout_vs && !scanout_vs) begin
+                raster_aligned <= 1'b1;
+                show_ui <= ui_active_sync[1];
+            end
+            video_mux <= (!raster_aligned || show_ui) ? scanout_video : machine_video;
+        end
+    end
+    assign video = video_mux;
     assign {video_vs, video_hs, video_de, video_rgb} = video[26:0];
     fes_de25_computer_transport transport (
         .clk(clk_sys), .reset_n(reset_n), .video_ready(video_ready_source),
@@ -153,7 +179,8 @@ module fes_de25_ramtest_standard #(
         .response(sdram_response)
     );
     fes_de25_ramtest_video status_video (
-        .pixel_clk(pixel_clk), .result_flags(scan_flags), .video(machine_video)
+        .pixel_clk(pixel_clk), .result_flags(scan_flags),
+        .sync_en(1'b1), .sync_vs_fall(sync_vs_fall), .video(machine_video)
     );
     // fes_sdram (#2451 S3) behind the old controller's Avalon port, on the
     // machine clock at the model's rate, capturing reads on dram_cap_clk.
@@ -172,15 +199,21 @@ module fes_de25_ramtest_standard #(
         .dq_i(dram_dq_i), .dq_o(dram_dq_o), .dq_oe(dram_dq_oe)
     );
     // The diagnostic picture is 320x240 shown 3x, centred in 720p.
-    fes_de25_session_display #(.BUILD_ID(BUILD_ID),
+    // On Option 2 minimal scanout, scanout/DMA run on clk_sys and the session UI
+    // overlay is switched atomically at the pixel-domain vertical blank edge.
+    fes_de25_min_session_display #(.BUILD_ID(BUILD_ID),
         .PICTURE_LEFT(16'd160), .PICTURE_TOP(16'd0),
         .PICTURE_WIDTH(16'd960), .PICTURE_HEIGHT(16'd720)) display (
-        .clk_sys(machine_clk), .pixel_clk(pixel_clk), .reset_n(pixel_reset_n), .exec_reset(exec_reset),
+        .machine_clk(machine_clk), .clk_sys(clk_sys), .reset_n(scanout_reset_n),
+        .pixel_clk(pixel_clk), .pixel_reset_n(pixel_reset_n), .exec_reset(exec_reset),
         .clock_fault(display_clock_fault), .display_ready(video_ready), .stream_ready(stream_ready),
-        .machine(machine_video), .request(display_request), .opcode(display_opcode),
+        .crop_960(1'b0),
+        .request(display_request), .opcode(display_opcode),
         .index(display_index), .argument(display_argument), .response_valid(response_valid),
         .response_error(response_error), .response_data(response_data), .quiesced_sys(display_quiesced),
-        .video(video), .ui_active(ui_active), .locked(), .faulted(display_faulted),
+        .video(scanout_video), .video_rgb(), .video_de(), .video_hs(), .video_vs(),
+        .hdmi_vsync_toggle(), .hdmi_line16_toggle(),
+        .ui_active(ui_active), .locked(), .faulted(display_faulted),
         .address(scanout_address), .read(scanout_read), .write(scanout_write),
         .byteenable(scanout_byteenable), .writedata(scanout_writedata),
         .readdata(scanout_readdata), .readdatavalid(scanout_readdatavalid),
