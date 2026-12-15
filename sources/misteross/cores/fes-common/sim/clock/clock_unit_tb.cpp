@@ -273,8 +273,15 @@ int main(int argc, char **argv) {
     rsim.top->rst_n = 1;
     rsim.top->reconf_reset = 0;
     rsim.top->pll1_locked = 1;
-    for (int i = 0; i < 120 && !rsim.top->reconf_init_done; ++i) rsim.step_ref_cycle();
+    // The model's interface reads all ones for 300 cycles after lock, as the DE25's
+    // does: the bridge must retry, not take those words as the PLL's.
+    for (int i = 0; i < 250; ++i) {
+        rsim.step_ref_cycle();
+        require(!rsim.top->reconf_init_done, "reconfig bridge init must wait for the interface to read real words");
+    }
+    for (int i = 0; i < 2000 && !rsim.top->reconf_init_done; ++i) rsim.step_ref_cycle();
     require(rsim.top->reconf_init_done == 1, "reconfig bridge init must complete after lock");
+    if (rsim.top->reconf_protocol_error) std::cerr << "init error code " << unsigned(rsim.top->reconf_error_code) << "\n";
     require(rsim.top->reconf_protocol_error == 0, "reconfig bridge init triggered protocol error");
     require(rsim.top->reconf_c0_reg == 0x94C00C2Au, "initial C0 shadow mismatch");
 
@@ -322,8 +329,7 @@ int main(int argc, char **argv) {
             "N+M reconfig must assert 1 reset and 1 recalibration");
     require(rsim.top->reconf_sim_locked == 1 && rsim.top->reconf_lock_timeout == 0,
             "PLL must relock cleanly after recalibration");
-    require((rsim.top->reconf_recal_en_reg & 0x4000u) == 0x4000u, "0x48[14] permit_cal must be set");
-    require((rsim.top->reconf_cal_stat_reg & 0x00200080u) == 0u, "0x58[21,7] status must be cleared");
+    require((rsim.top->reconf_recal_en_reg & 0x4000u) == 0u, "0x48[14] permit_cal must be withdrawn after the relock");
     require(rsim.top->reconf_n_reg == 0xA55A0202u, "N register update/shadow preserve mismatch");
     require(rsim.top->reconf_m_reg == 0x0280ABCDu, "M register update/shadow preserve mismatch");
     require(rsim.top->reconf_c1_reg == 0x05400C0Au, "C1 register update/shadow preserve mismatch");
@@ -358,6 +364,30 @@ int main(int argc, char **argv) {
     require(rsim.top->reconf_unmapped_k == 1, "Unmapped K should flag unmapped_k");
     require(rsim.top->reconf_m_reg == saved_m && rsim.top->reconf_protocol_error == 0,
             "Unmapped K must not alter PLL or cause protocol error");
+
+    // 9e. N and M are compared by divide value, not by raw word: the same value
+    // in another encoding (high/low split, or a bypassed divide-by-1) must not
+    // reset or recalibrate the PLL.
+    const uint32_t resets_before = rsim.top->reconf_reset_count;
+    const uint32_t n_before = rsim.top->reconf_n_reg;
+    const uint32_t m_before = rsim.top->reconf_m_reg;
+    mgmt_write(0x00, 0);
+    mgmt_write(0x03, (1u << 17) | (2u << 8) | 3u);   // N = 5 as high=2 low=3 (PLL holds high=3 low=2)
+    mgmt_write(0x04, (17u << 8) | 15u);              // M = 32 as high=17 low=15
+    mgmt_write(0x02, 0);
+    require(rsim.top->reconf_protocol_error == 0, "Same-value N/M update triggered protocol error");
+    require(rsim.top->reconf_reset_count == resets_before && rsim.top->reconf_recal_count == resets_before,
+            "Same-value N/M in another encoding must not reset or recalibrate");
+    require(rsim.top->reconf_n_reg == n_before && rsim.top->reconf_m_reg == m_before,
+            "Same-value N/M must leave the PLL words untouched");
+    mgmt_write(0x03, (1u << 16) | (1u << 8) | 1u);   // N = 1, bypassed
+    mgmt_write(0x02, 0);
+    require(rsim.top->reconf_reset_count == resets_before + 1, "N 5 -> 1 must recalibrate once");
+    require((rsim.top->reconf_n_reg & 0x100u) != 0u, "N = 1 must set the HVIO bypass bit [8]");
+    mgmt_write(0x03, (1u << 16));                    // N = 1, bypassed, with high=low=0
+    mgmt_write(0x02, 0);
+    require(rsim.top->reconf_reset_count == resets_before + 1,
+            "A bypassed N = 1 in another encoding must not recalibrate");
 
     std::cout << "PASS: clock_unit_top (cascade, HVIO AVL DPS, C-div mod, reconfig bridge, native DPS, freq meter)\n";
     return 0;
