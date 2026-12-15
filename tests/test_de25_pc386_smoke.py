@@ -387,7 +387,7 @@ class QuakeBenchmarkTests(unittest.TestCase):
 
     def test_inputs_differ_only_by_sound(self):
         self.assertEqual(smoke.QUAKE_COMMAND.split(), [
-            "quake", "-condebug", "-nosound", "-nocdaudio", "+exec", "mode0.cfg", "+timedemo", "demo1"])
+            "quake", "-condebug", "-nojoy", "-nosound", "-nocdaudio", "+exec", "mode0.cfg", "+timedemo", "demo1"])
         self.assertEqual(smoke.QUAKE_COMMAND.replace(" -nosound", ""), smoke.QUAKE_SOUND_ON)
 
     def test_sound_requires_guest_sb2_and_post_run_dma(self):
