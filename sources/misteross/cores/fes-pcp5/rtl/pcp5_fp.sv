@@ -19,7 +19,8 @@ package pcp5_fp_format_pkg;
     //                 FLDCW and FNSTCW, the field in the ModR/M r/m bits;
     //   STEP_FIELD32  one doubleword of the 28-byte environment of real and
     //                 virtual 8086 code.
-    typedef enum logic [1:0] {STEP_NONE, STEP_IMAGE, STEP_FIELD16, STEP_FIELD32} step_t;
+    typedef enum logic [2:0] {STEP_NONE, STEP_IMAGE, STEP_FIELD16, STEP_FIELD32,
+                              STEP_PREM1 = 3'd5, STEP_PREM = 3'd6, STEP_SCALE = 3'd7} step_t;
     typedef struct packed {
         logic [7:0] opcode, modrm;
         logic [15:0] selector;
@@ -308,7 +309,12 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // The sequencer's steps of a state transfer. No instruction the pipes
     // issue is one.
     wire image_step = sequenced && step == STEP_IMAGE;
-    wire field_step = sequenced && step[1];
+    wire field_step = sequenced && step[2:1] == 2'b01;
+    // FPREM1, FPREM and FSCALE take ST(1) as well as ST(0). The sequencer
+    // issues each as D9 C1 with the instruction in the step, so that the
+    // register the ModR/M byte names, which the unit reads anyway, is ST(1).
+    wire pair_step = sequenced && step[2];
+    wire [7:0] pair_modrm = step == STEP_PREM1 ? 8'hf5 : step == STEP_PREM ? 8'hf8 : 8'hfd;
     wire field_dword = step[0];
     wire [2:0] field = modrm[2:0];
 
@@ -465,6 +471,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             end
             default: ;
         endcase
+        if (pair_step) action = TRIG;
     end
 
     // Widen real/integer operands exactly. A raw extended-real load
@@ -595,7 +602,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     logic exception_hold;
     logic [2:0] hold_slot;
     logic trig_active, trig_push, trig_cosine, trig_done, trig_req, trig_zero, trig_sign;
-    logic trig_denormal, trig_exact_run;
+    logic trig_denormal, trig_exact_run, trig_remainder, trig_partial;
+    logic [2:0] trig_quotient;
     logic [2:0] trig_slot, trig_backend_op;
     logic [66:0] trig_significand;
     logic signed [17:0] trig_exponent;
@@ -660,18 +668,20 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
 
     // FXTRACT runs on the same engine and is exact: ST(0) takes the
     // exponent and the significand is pushed, as FSINCOS pushes its cosine.
-    wire trig_exact = modrm == 8'hf4;
+    // So are FPREM1, FPREM and FSCALE, which leave their result in ST(0).
+    wire trig_exact = pair_step || modrm == 8'hf4;
     wire trig_wants_push = modrm inside {8'hf2,8'hfb,8'hf4};
     wire trig_range = !trig_exact && arg0[78:64] >= 15'd16446 && arg0[78:64] != 15'h7fff;
     // An empty ST(0) is a stack underflow, and a second result with no
     // free register to take it a stack overflow. Masked, and from the
     // sequencer, either leaves the indefinite in every result.
-    wire trig_underflow = action == TRIG && !valid[src0];
+    wire trig_underflow = action == TRIG && (!valid[src0] || (pair_step && !valid[srci]));
     wire trig_overflow = action == TRIG && valid[src0] && trig_wants_push && valid[push_reg] && !trig_range;
     wire trig_fault = trig_underflow || trig_overflow;
     wire trig_calculate = action == TRIG && !is_zero(arg0) && !trig_range && !trig_fault;
     wire trig_start = issue && trig_calculate;
-    wire [3:0] trig_instruction = modrm == 8'hf2 ? TR_FPTAN : modrm == 8'hfb ? TR_FSINCOS :
+    wire [3:0] trig_instruction = pair_step ? (step == STEP_PREM1 ? TR_FPREM1 : step == STEP_PREM ? TR_FPREM : TR_FSCALE) :
+                                  modrm == 8'hf2 ? TR_FPTAN : modrm == 8'hfb ? TR_FSINCOS :
                                   modrm == 8'hfe ? TR_FSIN : modrm == 8'hf4 ? TR_FXTRACT : TR_FCOS;
     logic [79:0] trig_operand;
 `ifdef PCP5_HIGH_CLOCK
@@ -692,11 +702,14 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     fes_x87_trans trig (
         .clk,.reset,.cancel(1'b0),.start(trig_start),.instruction(trig_instruction),.rc(control_word[11:10]),
         .xs(trig_operand[79]),.xe(trig_input_exp),.xm(trig_operand[63:0] << trig_shift),
-        .ys(1'b0),.ye(18'sd0),.ym(64'd0),.bcd(72'd0),
+        // y is ST(1) for the forms that take it: the sequencer's wait,
+        // which follows with the same ModR/M byte, names it until the run
+        // ends. No other form's microprogram reads y.
+        .ys(argi[79]),.ye($signed({3'd0,argi[78:64]}) - 18'sd16383),.ym(argi[63:0]),.bcd(72'd0),
         .req_valid(trig_req),.req_ready(arith_ready),.req_op(trig_backend_op),.req_a(trig_left),.req_b(trig_right),
         .raw_valid(raw_valid && trig_active),.raw,.busy(),.done(trig_done),.fin_zero(trig_zero),.fin_sign(trig_sign),
         .fin_exp(trig_exponent),.fin_sig(trig_significand),.second_mode(),.second(trig_second),
-        .prem_q(),.prem_part(),.rnd_pe(),.rnd_c1()
+        .prem_q(trig_quotient),.prem_part(trig_partial),.rnd_pe(),.rnd_c1()
     );
     always_comb begin
         round_input = raw;
@@ -1129,7 +1142,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 // The exact forms run for normal operands only.
                 supported = masks_supported && (trig_underflow ? answer_fault :
                             !is_unsupported(arg0) && !is_inf(arg0) && !is_nan(arg0) && (!trig_overflow || answer_fault) &&
-                            (!trig_exact || is_normal(arg0)));
+                            (!trig_exact || (is_normal(arg0) && (!pair_step || is_normal(argi)))));
                 ready &= !busy && available(src0) && (!trig_wants_push || available(push_reg));
             end
             SIGN_CHANGE: begin supported = valid[src0] || answer_fault; ready &= available(src0); end
@@ -1255,6 +1268,12 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 done[trig_slot] <= 1;
                 flags[trig_slot] <= {1'b0,result.flags};
                 increments[trig_slot] <= result.incremented;
+                // FPREM and FPREM1: C2 alone for a partial remainder, or the
+                // quotient's low three bits in C0, C3 and C1.
+                if (trig_remainder) begin
+                    cc[trig_slot] <= trig_partial ? 3'b010 : {trig_quotient[1],1'b0,trig_quotient[2]};
+                    increments[trig_slot] <= !trig_partial && trig_quotient[0];
+                end
             end else if (result_valid) begin
                 if (writes_value[result_slot]) pending[returned] <= 0;
                 if (commit_forward) regs[returned] <= result.value;
@@ -1287,7 +1306,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                                    ROUND_INTEGER,STORE_REAL80,TRIG,STACK_CONTROL,EXAMINE}) begin
                     last_ip <= exchanging ? exchange_ip : instruction_offset;
                     last_cs <= code_selector;
-                    last_opcode <= exchanging ? {8'h39,exchange_index} : {opcode[2:0],modrm};
+                    last_opcode <= exchanging ? {8'h39,exchange_index} : {opcode[2:0],pair_step ? pair_modrm : modrm};
                     if (memory) begin
                         last_data <= data_offset;
                         last_ds <= data_selector;
@@ -1344,6 +1363,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         trig_cosine <= modrm == 8'hfb || modrm == 8'hf4;
                         trig_denormal <= is_denormal(arg0);
                         trig_exact_run <= trig_exact;
+                        trig_remainder <= pair_step && step != STEP_SCALE;
                     end else if (!trig_range || trig_underflow) begin
                         if (trig_fault) begin
                             valid[src0] <= 1;
