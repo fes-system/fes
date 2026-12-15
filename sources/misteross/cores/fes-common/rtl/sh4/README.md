@@ -361,6 +361,16 @@ cache maintenance addresses. Some internally handled CPU register and
 store-queue accesses bypass the operand comparator. The normal
 instruction path overlaps fetch when neither channel is configured.
 
+`FES_DC_NO_USER_BREAK` builds the registers without the controller. Every
+register keeps its address, width, write lanes and reset value and reads
+back what the guest wrote. There is no comparator, probe wait, `UBC_FINISH`
+stage or break exception, so EXPEVT never becomes `0x1e0` and the BRCR
+match flags change only on a guest write. In this build BASRB at
+`0xff000018` holds its own byte. The comparing controller decodes that
+address onto BRCR: a read returns BRCR and a write is dropped.
+`make test NO_USER_BREAK=1` runs the suite on this build with the break
+cases replaced by register and no-break checks.
+
 ## Bus state controller
 
 The SH7091 performance counters expose elapsed-time mode (event `0x23`).

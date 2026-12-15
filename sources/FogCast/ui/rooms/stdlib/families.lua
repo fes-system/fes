@@ -56,14 +56,14 @@ end
 local GROUNDS = { "#7097A8", "#9690B5", "#E08A63", "#8DB07A", "#D9B45A", "#6E8F80" }
 M.grounds = GROUNDS
 
--- Art for the families that have their own: original hardware icons
--- embedded under stdlib/icons (#1351), mark, short name and ground. Art is
--- UI, keyed by catalog family id; a family without art draws its mark.
+-- Art for the families that have their own: mark, short name and ground.
+-- Art is UI, keyed by catalog family id; a family without art draws a mark
+-- picked from its first model. Icons come from the catalog (image.core_icon).
 local ART = {
-  zx81 = { mark = "ZX81", short = "ZX81", ground = "#7097A8", icon = "icons/zx81.png" },
-  spectrum = { mark = "ZX", short = "Spectrum", ground = "#9690B5", icon = "icons/spectrum.png" },
-  ["fes.atari-st"] = { mark = "ST", short = "Atari ST", ground = "#8DB07A", icon = "icons/atari-st.png" },
-  ["fes.c64"] = { mark = "64", short = "C64", ground = "#E08A63", icon = "icons/c64.png" },
+  zx81 = { mark = "ZX81", short = "ZX81", ground = "#7097A8" },
+  spectrum = { mark = "ZX", short = "Spectrum", ground = "#9690B5" },
+  ["fes.atari-st"] = { mark = "ST", short = "Atari ST", ground = "#8DB07A" },
+  ["fes.c64"] = { mark = "64", short = "C64", ground = "#E08A63" },
   ["fes.pcxt-dos"] = { mark = "XT", short = "PC/XT", ground = "#D9B45A" },
   ["fes.pc386"] = { mark = "386", short = "PC 386", ground = "#6E8F80" },
 }
@@ -103,14 +103,10 @@ local function build_list()
   for i = #list, 1, -1 do list[i] = nil end
   for _, family in ipairs(systems.families) do
     local art = ART[family.id]
-    if art and art.icon then
-      -- The catalog icon can still be downloading at the first draw.
-      image.prefetch_stdlib(art.icon)
-    elseif not art then
+    if not art then
       art = setmetatable({ mark = family.variants[1].mark, short = family.label, ground_key = family.id }, LAZY_GROUND)
     end
-    -- The catalog icon of the family's first model that has one wins over
-    -- embedded art.
+    -- The family draws the catalog icon of its first model that has one.
     for _, variant in ipairs(family.variants) do
       if variant.icon then
         local copy = {}
@@ -762,19 +758,6 @@ function M.keyboard(x, y, w, h, key, ground)
   gfx.rect(bar[1], bar[2], bar[3], bar[4], ground)
 end
 
-local loaded_icons = {}
-local function icon_handle(path)
-  if not path or path == "" or not image or not image.stdlib then return nil end
-  local cached = loaded_icons[path]
-  if cached == nil then
-    local handle = image.stdlib(path)
-    loaded_icons[path] = handle or false
-    cached = loaded_icons[path]
-  end
-  if not cached or not cached.ready or cached.err then return nil end
-  return cached
-end
-
 -- Core icons are asked for on every draw: the launcher keeps the handle,
 -- and asking again lets an icon that was still downloading appear.
 local function core_icon_handle(core_id, digest)
@@ -786,7 +769,7 @@ end
 
 function M.icon(f)
   local art = f and f.art
-  return core_icon_handle(art and art.core_icon, art and art.core_icon_digest) or icon_handle(art and art.icon)
+  return core_icon_handle(art and art.core_icon, art and art.core_icon_digest)
 end
 
 function M.icon_for(core_id)

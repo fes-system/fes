@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Integrate the standard Atari ST into the managed DE25 GHRD (see ../machine/board.py)."""
+"""Integrate the standard Atari 520ST into the managed DE25 GHRD (see ../machine/board.py)."""
 
 QUARTUS_NEEDS_VENDOR = "de25"
 from pathlib import Path
@@ -18,37 +18,41 @@ CORE_ID = "fes.atari-st"
 COMPONENT = "fes_de25_atari_st_standard"
 SDC = BOARD + "atari-st/atari-st-clocks.sdc"
 MODELS = {"520st": None}
-# The exact image the upload endpoint takes.
+WINDOW = True
+MINIMAL_SCANOUT = True
+# The exact TOS/EmuTOS image the upload endpoint takes.
 FIRMWARE_BYTES = {"520st": 196608}
-# Synthesis choices in unchanged DE10 sources that the signoff lint refuses:
-# the machine reset is one register for some eight thousand endpoints; the
-# 68000's ALU rows take one instruction bit as a synchronous clear on both
-# polarities; and one SDRAM address register takes the reset as a clock enable
-# where every other register takes it as a synchronous clear.
+# Synthesis choices in unchanged DE10/shared sources that the signoff lint
+# refuses: the machine reset register (core|machine_reset) fans out across the
+# whole ST motherboard, tripping Design Assistant TMC-20602 unless duplicated
+# with MAX_FANOUT 256; fx68k's ALU register and sdram_addon_port's sdram_a_r[10]
+# leave registers out of their synchronous reset branches (LNT-30010), so force
+# normal LUT gating on both so DE10/shared sources stay untouched.
 ASSIGNMENTS = (
     ("MAX_FANOUT", "256", "core|machine_reset"),
     ("ALLOW_SYNCH_CTRL_USAGE", "OFF", "core|system|machine|cpu|cpu|excUnit|alu|row[*]"),
     ("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "core|memory|controller|sdram_a_r[10]"),
 )
-# Qsys writes the same peripheral subsystem as for the Spectrum component:
-# the two components have the same interfaces. See ../spectrum/build.py.
-PARENT_SHA256 = "a08edf0b098e0ddb583a98963efa6bcce1735fc41a0a28c4a9019e2eb27f1ca8"
 # ST machine sources compiled as they are on the DE10.
 MACHINE_FILES = ("st_cpu.sv", "st_mfp.sv", "st_acia.sv",
                  "st_ikbd.sv", "st_ym2149.sv", "st_ym_filter.sv", "st_ym_mixer.sv", "st_ym_mix_rom.sv",
-                 "st_floppy.sv", "st_floppy_writer.sv", "st_native_border.sv",
-                 "st_video.sv", "st_media_writer.sv", "st_media_port.sv")
+                 "st_floppy.sv", "st_floppy_writer.sv", "st_media_writer.sv", "st_media_port.sv")
 CPU_FILES = ("fx68kAlu.sv", "uaddrPla.sv", "microrom.mem", "nanorom.mem")
 SHARED_FILES = ("fes_atari_st_core.v", "fes_st_rom_sdram.v")
+WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v",
+                       "fes_st_med_high_capture.v")
 LOCAL_FILES = ("fes_de25_atari_st_standard.v", "fes_de25_atari_st_standard_hw.tcl",
-               "atari-st-clocks.sdc", "derive.py", "build.py")
+               "atari-st-clocks.sdc", "signoff_bases.py", "derive.py", "build.py")
 SOURCES = ({BOARD + "atari-st/" + name for name in LOCAL_FILES} |
-           {BOARD + "shared-rtl/" + name for name in SHARED_FILES} |
-           {CORE + name for name in MACHINE_FILES + ("st_native_low_video.sv", "st_video_adapter.sv",
+           {BOARD + "shared-rtl/" + name for name in SHARED_FILES + WINDOW_SHARED_FILES} |
+           {CORE + name for name in MACHINE_FILES + ("st_native_low_video.sv",
                                                     "st_memory.sv", "st_system.sv", "st_machine.sv",
                                                     "st_io.sv")} |
            {CPU + name for name in CPU_FILES + ("fx68k.sv",)} |
-           {SDRAM, COMMON + "rtl/fes_video_part_direct.v", COMMON + "generated/fes_video_part.vh",
+           {SDRAM,
+            BOARD + "pc386/fes_de25_hps_window_control.v",
+            BOARD + "pc386/generated/fes_de25_hps_window.vh",
+            COMMON + "rtl/fes_hps_ddr_guard.v",
             "sources/misteross/cores/fes-zx81/expansions/zonx_ay.v"})
 
 
@@ -68,19 +72,18 @@ def component_files(sources):
     files, derived = {}, {}
     for name in ("fes_de25_atari_st_standard.v", "fes_de25_atari_st_standard_hw.tcl"):
         files[name] = sources[BOARD + "atari-st/" + name]
-    for name in SHARED_FILES:
+    for name in SHARED_FILES + WINDOW_SHARED_FILES:
         files[name] = sources[BOARD + "shared-rtl/" + name]
+    files["fes_de25_hps_window_control.v"] = sources[BOARD + "pc386/fes_de25_hps_window_control.v"]
+    files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]
+    files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "pc386/generated/fes_de25_hps_window.vh"]
     for name in MACHINE_FILES:
         files[name] = sources[CORE + name]
     for name in CPU_FILES:
         files[name] = sources[CPU + name]
     files["zonx_ay.v"] = sources["sources/misteross/cores/fes-zx81/expansions/zonx_ay.v"]
-    files["fes_video_part_direct.v"] = sources[COMMON + "rtl/fes_video_part_direct.v"]
-    files["generated/fes_video_part.vh"] = sources[COMMON + "generated/fes_video_part.vh"]
-    files["st_native_low_video_de25.sv"], derived["st_native_low_video_de25.sv"] = derive.retarget_native_video(
+    files["st_native_low_video_de25.sv"], derived["st_native_low_video_de25.sv"] = derive.retarget_native_low_stream(
         sources[CORE + "st_native_low_video.sv"])
-    files["st_video_adapter_de25.sv"], derived["st_video_adapter_de25.sv"] = derive.retarget_video_adapter(
-        sources[CORE + "st_video_adapter.sv"])
     files["st_system_de25.sv"], derived["st_system_de25.sv"] = derive.retarget_system(sources[CORE + "st_system.sv"])
     files["st_machine_de25.sv"], derived["st_machine_de25.sv"] = derive.retarget_machine(
         sources[CORE + "st_machine.sv"])
@@ -94,7 +97,7 @@ def component_files(sources):
 
 
 def project_files(sources):
-    """The 68000 microcode beside the project, where elaboration reads it by name."""
+    """The 68000 microcode, read by bare name during elaboration."""
     return {name: sources[CPU + name] for name in ("microrom.mem", "nanorom.mem")}
 
 

@@ -254,18 +254,33 @@ start a standalone MMIO reader during play. A package without FBR1 cannot
 produce a guest screenshot. The MENU steps use the existing idle runtime
 grant, including after switching back to the original bundle.
 
-For these diagnostics only, the verified, freshly captured MENU framebuffer
-can satisfy the restored picture check below. Both MENU steps require the
-serial-bound native verifier. The reader checks the active allocation,
-front slot, build and displayed sequence around the copy. The helper
-recognizes Welcome or Home and rejects a room error. After restore it also
-checks that the package, build, screen and reader match the pre-run sample.
-Retain each printed receipt with its frame, OCR and native checks. Recheck
-idle, active bundle and free lease before logging release. An unsuccessful
-restore keeps the kit claimed. The helper cannot release a kit.
+The exact-head runner `scripts/powerboat/hil-de25-core.sh` uses this same
+framebuffer read for its post-restore MENU check. It uses
+`HIL_DE25_FRAMEBUFFER_READER` when that variable names a file, otherwise the exact
+head's `sources/libmister-runtime/build/tools/de25-framebuffer`. When that
+binary is missing and `SDK_CXX` is set, the runner builds it with the
+command above before claiming the kit. A missing reader stops the run
+before the claim. The helper is `scripts/de25_dreamcast_framebuffer.py`.
+`HIL_DE25_FRAMEBUFFER_SCRIPTS` names its directory when set, and a missing
+file there is not replaced from another path. Otherwise the runner searches
+the exact-head checkout, the directory beside the script, and the retained
+worktree. A copy installed at `~/lander-hilq/hil-de25-core.sh` finds the
+module in the checkout. A missing module stops the run before the claim
+(`NOTSTARTED`) and does not leave the kit `RESTORE_INCOMPLETE`. Welcome, including the
+first-run room ("Welcome to FES", or "Step N of M" together with "built-in
+software"), and Home are a restored menu. "Room failed" is not: the runner
+presses Back once, and if that overlay is still on the framebuffer it
+restarts `fogcast-tenfoot` once and reads the framebuffer again. The
+Dreamcast diagnostic's own MENU steps still require the serial-bound native
+verifier. The reader checks the active allocation, front slot, build and
+displayed sequence around the copy. The helper recognizes Welcome or Home
+and rejects a room error. After a diagnostic restore it also checks that
+the package, build, screen and reader match the pre-run sample. Retain each
+printed receipt with its frame, OCR and native checks. Recheck idle, active
+bundle and free lease before logging release. An unsuccessful restore keeps
+the kit claimed. The helper cannot release a kit.
 
-Keep HDMI for physical picture, scanout and audio tests. The standard
-exact-head video HIL and baseline promotion gates are unchanged.
+Keep HDMI for physical picture, scanout and audio tests.
 
 ## Restore baseline
 
@@ -289,9 +304,15 @@ restore evidence. A run records a fresh pre-state, then verifies after Stop:
 - The target is ready, runtime idle and lease free.
 - The root, kernel, boot files, persistent data mount and protected state
   match the pre-run capture or the named baseline diff.
-- The restored FES Welcome/MENU screen is visible on the approved capture
-  node. The runner uses bounded `ffmpeg` and `tesseract` attempts and saves
-  the frames and OCR output in `out/restore-menu.*`. It rejects a room error.
+- The restored FES Welcome or Home screen is visible on the kit framebuffer.
+  `scripts/powerboat/hil-de25-core.sh` reads it with
+  `scripts/de25_dreamcast_framebuffer.py` and the static `de25-framebuffer`
+  reader, then runs tesseract on that 1280×720 field. Frames and transcripts
+  are saved under `out/restore-menu.*`. The check does not open the HDMI
+  capture device. Welcome includes the first-run room ("Welcome to FES", or
+  "Step N of M" with "built-in software"). A "Room failed" overlay is not a
+  restored menu: after one Back press, a remaining overlay restarts
+  `fogcast-tenfoot` once and the framebuffer is read again.
 
 Only then release the ledger and locks. Failed restore checks keep the ledger
 claimed and trigger the documented recovery path; do not report HIL PASS.

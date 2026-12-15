@@ -51,6 +51,118 @@ static void test_boot_cfg_parser_and_chooser(void)
 	char big[300];
 	memset(big, ' ', sizeof(big));
 	assert(fes_dualboot_parse_cfg(big, 257U, &cfg) != 0);
+
+	/* Canonical config encoder round-trip and validation */
+	char enc[FES_DUALBOOT_CFG_MAX_BYTES + 1U];
+	size_t enc_len = 0U;
+	cfg.valid = 1U;
+	cfg.default_target = FES_TARGET_TAMAGO;
+	cfg.next_target = FES_TARGET_NONE;
+	assert(fes_dualboot_encode_cfg(&cfg, enc, sizeof(enc), &enc_len) == 0);
+	assert(strcmp(enc, "format=1\ndefault=tamago\nnext=\n") == 0);
+	assert(enc_len == strlen(enc));
+	struct fes_dualboot_cfg rt;
+	assert(fes_dualboot_parse_cfg(enc, enc_len, &rt) == 0);
+	assert(rt.default_target == FES_TARGET_TAMAGO);
+	assert(rt.next_target == FES_TARGET_NONE);
+
+	cfg.next_target = FES_TARGET_TAMAGO;
+	assert(fes_dualboot_encode_cfg(&cfg, enc, sizeof(enc), &enc_len) == 0);
+	assert(strcmp(enc, "format=1\ndefault=tamago\nnext=tamago\n") == 0);
+
+	/* Small output buffer and invalid targets rejected */
+	assert(fes_dualboot_encode_cfg(&cfg, enc, 10U, &enc_len) != 0);
+	cfg.default_target = FES_TARGET_NONE;
+	assert(fes_dualboot_encode_cfg(&cfg, enc, sizeof(enc), &enc_len) != 0);
+	cfg.default_target = FES_TARGET_LINUX;
+	cfg.next_target = 99U;
+	assert(fes_dualboot_encode_cfg(&cfg, enc, sizeof(enc), &enc_len) != 0);
+}
+
+static void test_trial_parser_encoder_and_planner(void)
+{
+	const char *sha =
+		"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+	char valid_buf[FES_DUALBOOT_TRIAL_MAX_BYTES + 1U];
+	struct fes_dualboot_trial trial, rt;
+	char enc[FES_DUALBOOT_TRIAL_MAX_BYTES + 1U];
+	size_t enc_len = 0U;
+
+	/* Valid pending trial with comments and CRLF */
+	snprintf(valid_buf, sizeof(valid_buf),
+		 "# trial\r\nformat=1\r\nstate=pending\r\nattempts=1\r\nsha256=%s\r\n",
+		 sha);
+	assert(fes_dualboot_parse_trial(valid_buf, strlen(valid_buf), &trial) == 0);
+	assert(trial.valid == 1U);
+	assert(trial.state == FES_TRIAL_PENDING);
+	assert(trial.attempts == 1U);
+	assert(strcmp(trial.sha256, sha) == 0);
+
+	assert(fes_dualboot_encode_trial(&trial, enc, sizeof(enc), &enc_len) == 0);
+	assert(fes_dualboot_parse_trial(enc, enc_len, &rt) == 0);
+	assert(rt.state == FES_TRIAL_PENDING && rt.attempts == 1U);
+	assert(strcmp(rt.sha256, sha) == 0);
+
+	/* Planner: absent trial -> normal boot */
+	struct fes_dualboot_trial_plan plan;
+	fes_dualboot_plan_tamago_boot(0U, NULL, &plan);
+	assert(plan.action == FES_TRIAL_ACT_NORMAL);
+	assert(plan.write_trial == 0U);
+
+	/* Planner: corrupt/unreadable present trial -> rollback without overwrite */
+	struct fes_dualboot_trial invalid_t;
+	memset(&invalid_t, 0, sizeof(invalid_t));
+	fes_dualboot_plan_tamago_boot(1U, &invalid_t, &plan);
+	assert(plan.action == FES_TRIAL_ACT_ROLLBACK);
+	assert(plan.write_trial == 0U);
+
+	/* Planner: pending(attempts=1) -> arm_and_boot(armed, attempts=0) */
+	fes_dualboot_plan_tamago_boot(1U, &trial, &plan);
+	assert(plan.action == FES_TRIAL_ACT_ARM_AND_BOOT);
+	assert(plan.write_trial == 1U);
+	assert(plan.next_trial.state == FES_TRIAL_ARMED);
+	assert(plan.next_trial.attempts == 0U);
+	assert(strcmp(plan.next_trial.sha256, sha) == 0);
+
+	/* Next boot with armed(attempts=0) -> rollback(rolled_back, attempts=0) */
+	struct fes_dualboot_trial armed0 = plan.next_trial;
+	fes_dualboot_plan_tamago_boot(1U, &armed0, &plan);
+	assert(plan.action == FES_TRIAL_ACT_ROLLBACK);
+	assert(plan.write_trial == 1U);
+	assert(plan.next_trial.state == FES_TRIAL_ROLLED_BACK);
+	assert(plan.next_trial.attempts == 0U);
+
+	/* Next boot with rolled_back -> boot_backup without rewrite */
+	struct fes_dualboot_trial rb = plan.next_trial;
+	fes_dualboot_plan_tamago_boot(1U, &rb, &plan);
+	assert(plan.action == FES_TRIAL_ACT_BOOT_BACKUP);
+	assert(plan.write_trial == 0U);
+
+	/* Multi-attempt: pending(2) -> armed(1) -> armed(0) -> rolled_back */
+	trial.attempts = 2U;
+	fes_dualboot_plan_tamago_boot(1U, &trial, &plan);
+	assert(plan.action == FES_TRIAL_ACT_ARM_AND_BOOT);
+	assert(plan.next_trial.state == FES_TRIAL_ARMED && plan.next_trial.attempts == 1U);
+	fes_dualboot_plan_tamago_boot(1U, &plan.next_trial, &plan);
+	assert(plan.action == FES_TRIAL_ACT_ARM_AND_BOOT);
+	assert(plan.next_trial.state == FES_TRIAL_ARMED && plan.next_trial.attempts == 0U);
+	fes_dualboot_plan_tamago_boot(1U, &plan.next_trial, &plan);
+	assert(plan.action == FES_TRIAL_ACT_ROLLBACK);
+	assert(plan.next_trial.state == FES_TRIAL_ROLLED_BACK);
+
+	/* Invalid trial payloads rejected */
+	char bad1[256], bad2[256], bad3[256], bad4[256], bad5[256], bad6[256];
+	snprintf(bad1, sizeof(bad1), "format=2\nstate=pending\nattempts=1\nsha256=%s\n", sha);
+	snprintf(bad2, sizeof(bad2), "format=1\nstate=pending\nattempts=0\nsha256=%s\n", sha);
+	snprintf(bad3, sizeof(bad3), "format=1\nstate=rolled_back\nattempts=1\nsha256=%s\n", sha);
+	snprintf(bad4, sizeof(bad4), "format=1\nstate=armed\nattempts=4\nsha256=%s\n", sha);
+	snprintf(bad5, sizeof(bad5), "format=1\nstate=armed\nattempts=1\nsha256=ABCD%s\n", sha + 4);
+	snprintf(bad6, sizeof(bad6), "format=1\nstate=armed\nattempts=1\nextra=1\nsha256=%s\n", sha);
+	const char *bad_trials[] = { "", bad1, bad2, bad3, bad4, bad5, bad6 };
+	for (size_t i = 0U; i < sizeof(bad_trials) / sizeof(bad_trials[0]); i++) {
+		assert(fes_dualboot_parse_trial(bad_trials[i], strlen(bad_trials[i]), &trial) != 0);
+		assert(trial.valid == 0U);
+	}
 }
 
 static size_t read_file(const char *path, uint8_t *buf, size_t max_len)
@@ -83,6 +195,7 @@ static void find_and_corrupt_crc(uint8_t *buf, size_t len)
 int main(int argc, char **argv)
 {
 	test_boot_cfg_parser_and_chooser();
+	test_trial_parser_encoder_and_planner();
 
 	if (argc == 4) {
 		/* Args: <linux.itb> <tamago.itb> <bad_tamago_no_chain.itb> */

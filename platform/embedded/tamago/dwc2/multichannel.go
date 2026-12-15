@@ -65,6 +65,8 @@ type multiChannel struct {
 
 	armed         bool
 	halting       bool
+	needsHalt     bool
+	toggleResync  bool
 	waitingSplit  bool
 	completeSplit bool
 	startFrame    uint16
@@ -167,13 +169,15 @@ type MultiHost struct {
 	rootExhausted  bool
 	paused         bool
 	draining       bool
+	inHaltChannel  bool
 	fault          error // controller-level fatal fault only (e.g. foreign DMA)
 
-	slots       [maxMultiChannels]multiChannel
-	devices     [maxMultiDevices + 1]*multiDevice // indexed by USB address 1..31
-	hubs        []*multiHub
-	nextID      uint8
-	nextPipeGen uint64
+	slots         [maxMultiChannels]multiChannel
+	devices       [maxMultiDevices + 1]*multiDevice // indexed by USB address 1..31
+	hubs          []*multiHub
+	nextID        uint8
+	nextPipeGen   uint64
+	serviceCursor int
 
 	events  [maxEventQueue]usb.HostEvent
 	evHead  int

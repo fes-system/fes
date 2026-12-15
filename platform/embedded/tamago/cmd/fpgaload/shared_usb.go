@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/board/de25nano"
+	"github.com/fes-system/fes/platform/embedded/tamago/dwc2"
 	"github.com/fes-system/fes/platform/embedded/tamago/gic"
 	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/tamago/usbcontrol"
@@ -42,6 +43,15 @@ func openProgramUSB(v *nativefabric.HPSContextVerifier) error {
 	}
 	before, err := v.Verify(v.Identity())
 	if err != nil {
+		var sf *usbcontrol.StartupFailure
+		if expectedUSBInput == "multi" && errors.Is(err, dwc2.ErrNoVBUS) && errors.As(err, &sf) {
+			if stopped, ok := sf.StopReceipt(); ok && !stopped.Active && !stopped.Confirmed && stopped.Owner == before.Bridges.Owner {
+				// Keep the failed bus host rooted in de25nano while falling back to UART-only input.
+				programBusHost = nil
+				fmt.Printf("FES_NATIVE_SHARED_USB UNAVAILABLE input=multi reason=no-vbus fallback=uart owner=%x generation=%d\n", stopped.Owner, stopped.Generation)
+				return nil
+			}
+		}
 		return err
 	}
 	if !before.Bridges.NeverEnabled || before.Bridges.Generation != 1 {
@@ -74,6 +84,15 @@ func openProgramUSB(v *nativefabric.HPSContextVerifier) error {
 		programKeyboardSource, err = de25nano.OpenKeyboardWithControl(ctx, programUSBClient)
 	}
 	if err != nil {
+		var sf *usbcontrol.StartupFailure
+		if expectedUSBInput == "multi" && errors.Is(err, dwc2.ErrNoVBUS) && errors.As(err, &sf) {
+			if stopped, ok := sf.StopReceipt(); ok && !stopped.Active && !stopped.Confirmed && stopped.Owner == before.Bridges.Owner {
+				// Keep the failed bus host rooted in de25nano while falling back to UART-only input.
+				programBusHost = nil
+				fmt.Printf("FES_NATIVE_SHARED_USB UNAVAILABLE input=multi reason=no-vbus fallback=uart owner=%x generation=%d\n", stopped.Owner, stopped.Generation)
+				return nil
+			}
+		}
 		return err
 	}
 	receipt, valid := programUSBClient.LastReceipt()
@@ -85,6 +104,9 @@ func openProgramUSB(v *nativefabric.HPSContextVerifier) error {
 }
 func closeProgramUSB() error {
 	if expectedUSBControl == "" || expectedTenfootUARTOnly == "1" {
+		return nil
+	}
+	if programBusHost == nil && programGamepadSource == nil && programKeyboardSource == nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -112,6 +134,9 @@ func closeProgramUSB() error {
 
 func enableProgramUSBIRQ(g *gic.Controller) (func(), error) {
 	if expectedUSBControl == "" || g == nil {
+		return func() {}, nil
+	}
+	if programBusHost == nil && programGamepadSource == nil && programKeyboardSource == nil {
 		return func() {}, nil
 	}
 	if programBusHost != nil {

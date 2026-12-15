@@ -43,6 +43,31 @@ fields.
    Set `channel` (`stable`, `experimental`, `nightly`) for the feed you publish.
 3. Upload the output directory to the channel's base URL.
 
+## OS images
+
+An `[[os_images]]` entry names a descriptor and its payload
+([ADR 0012](../../docs/adr/0012-os-images-follow-update-channels.md)). Write
+the descriptor from the release directory or FIT, then list both:
+
+```sh
+go run ./cmd/fes-catalog-publish os-image --linux-release <release dir> \
+  --output de25-linux.json
+go run ./cmd/fes-catalog-publish os-image --tamago-fit <u-boot.itb> \
+  --version <version> --fes-revision <full commit> --output de25-tamago.json
+```
+
+```toml
+[[os_images]]
+descriptor = "os/de25-linux.json"
+payload = "os/de25-linux/rootfs.img"
+release_notes = "..."
+```
+
+The publisher checks the payload against the descriptor, publishes it as a
+blob, writes that blob URL into the descriptor and lists the descriptor blob
+under the platform `<board>.<os>`. The entry ID defaults to
+`<platform>-<version>`. Kits that do not read images ignore the list.
+
 ## Nightly channel key
 
 Per [ADR 0010](../../docs/adr/0010-signing-key-hierarchy.md), stable and
