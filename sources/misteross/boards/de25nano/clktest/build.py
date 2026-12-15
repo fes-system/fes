@@ -34,7 +34,6 @@ COMPONENT_VERILOG = (
     BOARD + "clktest/fes_de25_clktest_standard.v",
     BOARD + "clktest/fes_de25_clktest_video.v",
     CLOCK_RTL + "fes_clock_measure.v",
-    COMMON + "rtl/fes_video_720p.v",
     "sources/misteross/cores/fes-ramtest/rtl/ram_font.v",
     COMMON + "rtl/fes_display_cdc.v",
     BOARD + "scanout/fes_de25_min_scanout.v",

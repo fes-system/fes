@@ -25,11 +25,12 @@ class ClktestBuildTests(unittest.TestCase):
         for name in ('fes_de25_clktest_standard.v', 'fes_de25_clktest_video.v',
                      'fes_clock_measure.v', 'fes_de25_computer_transport.v',
                      'fes_de25_min_scanout.v', 'fes_de25_min_session_display.v',
-                     'fes_video_720p.v', 'ram_font.v'):
+                     'ram_font.v'):
             self.assertIn(name, files)
             self.assertIn(name, tcl_tokens)
         for legacy in ('fes_de25_scanout.v', 'fes_de25_session_display.v',
-                       'fes_menu_video.v', 'fes_menu_reader_de25.v', 'fes_display_plane.v'):
+                       'fes_menu_video.v', 'fes_menu_reader_de25.v', 'fes_display_plane.v',
+                       'fes_video_720p.v'):
             self.assertNotIn(legacy, files)
             self.assertNotIn(legacy, tcl_tokens)
         self.assertIn('fes_de25_clktest_standard_hw.tcl', files)

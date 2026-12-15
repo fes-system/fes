@@ -4,6 +4,7 @@
 // and the three asynchronous measured clocks (BASE 12.289157 MHz, CASCADE 12.288 MHz,
 // DPS 12.288 MHz), mailbox commands, and PASS/FAIL convergence.
 #include "Vfes_de25_clktest_standard.h"
+#include "Vfes_de25_clktest_standard___024root.h"
 #include "verilated.h"
 #include <cstdint>
 #include <cstdlib>
@@ -33,6 +34,7 @@ void require(bool cond, const std::string &s) {
 
 struct Board {
     Vfes_de25_clktest_standard dut;
+    Vfes_de25_clktest_standard___024root &root;
     double now_ps = 0.0;
     double next_sys = 5000.0;
     double next_mach = 9804.0;
@@ -43,8 +45,10 @@ struct Board {
     double dps_half_ps = kExactHalfPs;
     bool toggle = false;
     unsigned display_pending = 0;
+    bool saw_raster_aligned = false, saw_video_de = false, prev_hs = false, saw_hs_rise = false, saw_hs_period = false, saw_hs_width = false;
+    uint64_t pixel_edges = 0, checked_aligned_cycles = 0, hs_rise_cycle = 0, prev_hs_rise_cycle = 0;
 
-    Board() {
+    Board() : root(*dut.rootp) {
         dut.clk_sys = 0;
         dut.machine_clk = 0;
         dut.pixel_clk = 0;
@@ -106,6 +110,7 @@ struct Board {
             next_mach += static_cast<double>(kMachHalfPs);
             dut.machine_clk = !dut.machine_clk;
         }
+        const bool pix_edge = (next_pix == best);
         if (next_pix == best) {
             next_pix += static_cast<double>(kPixHalfPs);
             dut.pixel_clk = !dut.pixel_clk;
@@ -123,6 +128,33 @@ struct Board {
             dut.dps_clk = !dut.dps_clk;
         }
         dut.eval();
+        if (pix_edge && dut.pixel_clk) {
+            ++pixel_edges;
+            if (dut.video_de) saw_video_de = true;
+            if (dut.pixel_reset_n && root.fes_de25_clktest_standard__DOT__raster_aligned) {
+                saw_raster_aligned = true;
+                ++checked_aligned_cycles;
+                require(((root.fes_de25_clktest_standard__DOT__machine_video >> 25) & 3u) ==
+                            ((root.fes_de25_clktest_standard__DOT__scanout_video >> 25) & 3u),
+                        "machine and scanout HS/VS phase drifted after alignment");
+            }
+            const bool hs = dut.video_hs != 0;
+            if (!prev_hs && hs) {
+                if (saw_hs_rise) {
+                    require(pixel_edges - prev_hs_rise_cycle == 1650u,
+                            "HS period discontinuous across raster alignment or frame boundary");
+                    saw_hs_period = true;
+                }
+                prev_hs_rise_cycle = pixel_edges;
+                hs_rise_cycle = pixel_edges;
+                saw_hs_rise = true;
+            } else if (prev_hs && !hs && saw_hs_rise) {
+                require(pixel_edges - hs_rise_cycle == 40u,
+                        "HS pulse width distorted across raster alignment or frame boundary");
+                saw_hs_width = true;
+            }
+            prev_hs = hs;
+        }
         return ret;
     }
 
@@ -288,12 +320,12 @@ int main(int argc, char **argv) {
     }
     require(dps_failed, "expected DPS FAIL when clock drifts outside tolerance");
 
-    bool saw_de = false;
-    for (int i = 0; i < 400000 && !saw_de; ++i) {
+    while (!b.saw_video_de || !b.saw_raster_aligned || b.checked_aligned_cycles <= 1650u * 750u) {
+        if (b.pixel_edges > 3000000u) fail("full aligned 720p frame continuity check timed out");
         b.step();
-        if (b.dut.pixel_clk && b.dut.video_de) saw_de = true;
     }
-    require(saw_de && !b.dut.ui_active, "status_video raster did not reach video output");
+    require(b.saw_video_de && !b.dut.ui_active, "status_video raster did not reach video output");
+    require(b.saw_hs_period && b.saw_hs_width, "HS continuity check did not observe period and width");
 
     b.ok(2, 0, 0, "hold");
     std::cout << "PASS clktest managed shell: transport, dual fractional measurement PASS, and detune FAIL\n";

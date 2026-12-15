@@ -15,7 +15,7 @@ set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_clktest_standard
 add_fileset_file fes_de25_clktest_standard.v VERILOG PATH fes_de25_clktest_standard.v TOP_LEVEL_FILE
 foreach file {fes_de25_computer_transport.v fes_gp_crossing.v
     fes_de25_min_scanout.v fes_display_cdc.v
-    fes_clock_measure.v fes_de25_clktest_video.v fes_video_720p.v ram_font.v} {
+    fes_clock_measure.v fes_de25_clktest_video.v ram_font.v} {
     add_fileset_file $file VERILOG PATH $file
 }
 foreach file {fes_computer_mailbox.v fes_de25_min_session_display.v fes_menu_control.v} {
