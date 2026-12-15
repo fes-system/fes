@@ -17,6 +17,7 @@ Terasic DE25-Nano (`A5EB013BB23BE4SCS`).
   - `pong` (`0xc0030004`, `fes.pong`, `persona_pong_b2` / `hdmi_pr_realcore_slot_pong`)
   - `riscv` (`0xc0030005`, `fes.riscv`, `persona_riscv_b2` / `hdmi_pr_realcore_slot_riscv`)
   - `spectrum` (`0xc0030006`, `fes.spectrum`, `persona_spectrum_b2` / `hdmi_pr_realcore_slot_spectrum`, emitting `persona_spectrum_b2.slot0.rbf` -> `persona_spectrum.rbf`; requires an uploaded 16 KiB ROM via `fes.fabric.firmware-upload` `1.0` and provides a 128 KiB M20K dual-bank store for `fes.media.spectrum-tape` and `fes.media.spectrum-snapshot`)
+  - `c64` (`0xc0030007`, `fes.c64`, `persona_c64_b2` / `hdmi_pr_realcore_slot_c64`, emitting `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`; requires an uploaded 36 KiB ROM via `fes.fabric.firmware-upload` `1.0` and provides a 174,848-byte M20K dual-bank store for `fes.media.c64-disk`)
 
 ## Resource & Timing Summary (5-Persona Sealed Build `45f7c1b24f6a549a30c3e8213bf1e9a2`)
 Sealed with Quartus Prime Pro `26.3.0 Build 114` (`100.00%` static `root_partition` reuse,
