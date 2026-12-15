@@ -194,6 +194,24 @@ void reading() {
     part.read(ISR);
     part.write(BMAN, 0x003c);
 
+    // A new place to go to, sent while a frame is on its way out and as one ends.
+    for (unsigned at = 0; at < 2; ++at) {
+        part.interrupt(2 * FRAME);
+        part.read(ISR);
+        part.write(BMAN, 0x003c);
+        while (part.feed != (at ? 2351 : 1000)) part.clock();
+        part.send(0xe1000400 + at);
+        part.packet(200);
+        equal("seek during a frame: arriving", part.packet(5 * FRAME), 0xb000020e);
+        part.read(ISR);
+        part.write(BMAN, 0x003c);
+        part.interrupt(2 * FRAME);
+        const unsigned data = part.read(BMAN) & 4 ? DATA0 : DATA1;
+        equal("seek during a frame: the first sector is the one asked for", uint32_t(part.read(data)) << 16 | part.read(data + 2), 0x00040002 + (at << 8));
+        part.read(ISR);
+        part.write(BMAN, 0x003c);
+    }
+
     // Hold and go on.
     part.send(0xc3000000);
     equal("hold: no frames", part.interrupt(3 * FRAME), 0);

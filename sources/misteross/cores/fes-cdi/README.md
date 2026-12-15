@@ -128,8 +128,9 @@ backdrop.
 With a disc image on the media port (a CD-i title, one data track), the
 ROM goes to three frames before the disc label, takes the label's sector
 out by DMA, goes on to the path table and the directory it names, and
-then starts the title: the audio processor's interrupt asked for and
-answered, and some hundreds of frames read with seeks between them. The
+then reads on: the audio processor's interrupt asked for and answered,
+and some hundreds of frames with seeks between them, each landing a few
+frames before a file that directory names. The
 shell's video program is replaced by another, and the picture at the end
 of the run, 16 seconds in, is one flat colour; whether that is right for
 that moment of that title is not known, and no picture of a title has

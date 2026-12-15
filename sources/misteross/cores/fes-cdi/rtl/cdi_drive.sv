@@ -36,6 +36,7 @@
 //     Past the track's end the Q frames have track hAA and there is no
 //     sector.
 //   - Held or stopped, the drive sends no frames.
+//   - A time before 00:02:00 is treated as past the track's end.
 module cdi_drive #(
     parameter int FRAME_CLOCKS = 400000,   // a 75th of a second
     parameter int SEEK_FRAMES = 8
@@ -112,43 +113,6 @@ module cdi_drive #(
         rx_valid <= 1'b0;
         rx_end <= 1'b0;
 
-        // Packets from the host.
-        if (ready) begin
-            command <= {command[15:0], rdata};
-            command_n <= command_n + 2'd1;
-            if (command_n == 2'd3) unique case (command[23:16])
-                8'hb0: wanted[0] <= 1'b1;
-                8'hb1: wanted[1] <= 1'b1;
-                8'hb2: wanted[2] <= 1'b1;
-                8'hc0, 8'he0, 8'he1: if (loaded) begin
-                    mode <= GOING;
-                    target <= command[23:16] == 8'hc0 ? LEADIN : READING;
-                    frames_left <= 8'(SEEK_FRAMES);
-                    timer <= 32'd0;
-                    at <= {command[15:0], rdata};
-                    number <= binary(command[15:8]) * 20'd4500 + binary(command[7:0]) * 20'd75 + binary(rdata) - 20'd150;
-                    entry <= 2'd0;
-                    arrived <= 1'b0;
-                end
-                8'hc1: if (mode == HELD) mode <= held_from;
-                8'hc2: if (mode != GOING) mode <= IDLE;
-                8'hc3: if (mode == LEADIN || mode == READING) begin
-                    held_from <= mode;
-                    mode <= HELD;
-                end
-                8'ha6: begin
-                    tray_open <= 1'b1;
-                    mode <= IDLE;
-                    wanted[0] <= 1'b1;
-                end
-                8'ha7: begin
-                    tray_open <= 1'b0;
-                    wanted[0] <= 1'b1;
-                end
-                default: ;
-            endcase
-        end
-
         // Packets to the host, whole and only into an empty FIFO.
         if (sending) begin
             index <= index + 2'd1;
@@ -221,7 +185,7 @@ module cdi_drive #(
             end else begin
                 rx_end <= 1'b1;
                 frame_busy <= 1'b0;
-                if (frame_main || mode == READING) begin
+                if ((frame_main || mode == READING) && mode != GOING) begin
                     number <= number + 20'd1;
                     if (at[7:0] != 8'h74) at[7:0] <= bcd_up(at[7:0]);
                     else begin
@@ -234,6 +198,44 @@ module cdi_drive #(
                     end
                 end
             end
+        end
+
+        // Packets from the host. A place to go to, given while a frame is on
+        // its way out, is not stepped by that frame's end: these come last.
+        if (ready) begin
+            command <= {command[15:0], rdata};
+            command_n <= command_n + 2'd1;
+            if (command_n == 2'd3) unique case (command[23:16])
+                8'hb0: wanted[0] <= 1'b1;
+                8'hb1: wanted[1] <= 1'b1;
+                8'hb2: wanted[2] <= 1'b1;
+                8'hc0, 8'he0, 8'he1: if (loaded) begin
+                    mode <= GOING;
+                    target <= command[23:16] == 8'hc0 ? LEADIN : READING;
+                    frames_left <= 8'(SEEK_FRAMES);
+                    timer <= 32'd0;
+                    at <= {command[15:0], rdata};
+                    number <= binary(command[15:8]) * 20'd4500 + binary(command[7:0]) * 20'd75 + binary(rdata) - 20'd150;
+                    entry <= 2'd0;
+                    arrived <= 1'b0;
+                end
+                8'hc1: if (mode == HELD) mode <= held_from;
+                8'hc2: if (mode != GOING) mode <= IDLE;
+                8'hc3: if (mode == LEADIN || mode == READING) begin
+                    held_from <= mode;
+                    mode <= HELD;
+                end
+                8'ha6: begin
+                    tray_open <= 1'b1;
+                    mode <= IDLE;
+                    wanted[0] <= 1'b1;
+                end
+                8'ha7: begin
+                    tray_open <= 1'b0;
+                    wanted[0] <= 1'b1;
+                end
+                default: ;
+            endcase
         end
 
         if (reset) begin
