@@ -277,6 +277,17 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertNotIn("restored MENU verified", log)
         self.assertEqual(verdict, "FAIL\n")
 
+    def test_smoke_boundaries_are_taken_before_the_activation(self) -> None:
+        source = DRIVER.read_text()
+        activate = source.index('--action activate --candidate "$SW_BUNDLE_ID"')
+        recorded = source.index("live menu boundary before activation")
+        self.assertLess(recorded, activate)
+        menu = (ROOT / "scripts/powerboat/hil-de25-menu.py").read_text()
+        run = menu[menu.index("def run():"):]
+        self.assertLess(run.index("refresh_live_boundary()"), run.index("session/stop"))
+        self.assertEqual(run.count("refresh_boundary=False"), 2)
+        self.assertNotIn("wait_for_structured_menu()", run)
+
     def test_restore_menu_check_does_not_open_hdmi(self) -> None:
         source = DRIVER.read_text()
         epilogue = source[source.index(RESTORE_MARKER):]

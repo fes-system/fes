@@ -707,6 +707,17 @@ software_status(){
 MUTATED=1
 (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 900 "${SOFTWARE_CLI[@]}" --action install --bundle "$SW_BUNDLE") >"$D/out/software-install.json" 2>"$D/logs/software-install.log" || { fail "exact-head kit-software install failed"; echo FAIL > "$D/verdict"; }
 if [ "$(cat "$D/verdict" 2>/dev/null || true)" != FAIL ]; then
+  # Tenfoot prints FES_MENU_READY once per process. The smoke's frame capture
+  # runs after this activation, so the boundary has to be the log end now.
+  # A later snapshot would sit past that single line and the serial fallback
+  # could not see a healthy menu.
+  if [ -x "$D/out/menu-live-boundary.sh" ]; then
+    if "$D/out/menu-live-boundary.sh"; then
+      echo "live menu boundary before activation $(tr '\n' ' ' < "$D/out/menu-live-boundary")" | tee -a "$D/logs/driver.log"
+    else
+      echo "live menu boundary before activation was not recorded; serial marker will not pass this smoke" | tee -a "$D/logs/driver.log"
+    fi
+  fi
   (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 900 "${SOFTWARE_CLI[@]}" --action activate --candidate "$SW_BUNDLE_ID" --requester "lander-hilq-$PR") >"$D/out/software-activate.json" 2>"$D/logs/software-activate.log" || fail "exact-head kit-software activation request failed"
   for attempt in $(seq 1 36); do
     python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/candidate-active.json" >/dev/null 2>&1 || true

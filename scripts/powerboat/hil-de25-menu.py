@@ -215,9 +215,10 @@ def wait_for_structured_menu(timeout=MENU_SETTLE_TIMEOUT, interval=MENU_SETTLE_I
 
     None means neither command is configured, so the caller keeps the
     brightness check. A missing judge tool is configured and not ready.
-    The boundary is taken once, before the first serial read, so only a
-    marker written during this wait counts. Pass ``refresh_boundary=False``
-    when the caller already recorded one for this activation.
+    The fes.menu smoke records the boundary before bundle activation and
+    before Stop, then passes ``refresh_boundary=False`` so the wait keeps
+    that snapshot. Tenfoot prints ``FES_MENU_READY`` once per process, and
+    a snapshot taken after the present cannot see it.
     """
     status_cmd, serial_cmd, tool = _marker_commands()
     if not status_cmd and not serial_cmd:
@@ -317,7 +318,8 @@ def run():
         status, health = request('/api/v1/health')
         record('private_host_ready', status == 200 and health.get('ready') and health.get('target', {}).get('reachable'), str(health.get('host', '')))
         home = frame('00-home')
-        home_marker = wait_for_structured_menu()
+        # The shell recorded this boundary before bundle activation.
+        home_marker = wait_for_structured_menu(refresh_boundary=False)
         record('menu_before_load_visible', menu_up(home, home_marker),
                f'marker={home_marker} frame={home}')
         if not RESULT['checks']['private_host_ready']['ok'] or not RESULT['checks']['menu_before_load_visible']['ok']:
@@ -357,11 +359,11 @@ def run():
         loaded_json.write_text(json.dumps(value, indent=2) + '\n')
     finally:
         try:
+            # Tenfoot may present again before Stop returns, and it prints
+            # the marker only once. Snapshot the log before the request.
+            refresh_live_boundary()
             stop_status, stopped = request('/api/v1/session/stop', {'target': 'de25'})
             (OUT / 'stop.json').write_text(json.dumps(stopped, indent=2) + '\n')
-            # The pre-load marker is already in the append-only log. This
-            # boundary belongs to the menu that comes back after Stop.
-            refresh_live_boundary()
             time.sleep(5)
             session_status, idle = request('/api/v1/session')
             idle_ok = session_status == 200 and idle.get('state') == 'idle'

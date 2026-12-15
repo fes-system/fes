@@ -289,10 +289,12 @@ A status sample that was read and is not ready fails the restore check; the
 serial line does not override it. The fes.menu smoke is different: it polls
 for up to 45 seconds and treats a dropped status socket as a retry. While
 status is still not ready, and not faulted, it accepts a `FES_MENU_READY`
-line written after a boundary taken for that check. The pre-load check takes
-its boundary when the wait starts. The after-stop check takes a new one
-immediately after Stop, because the supervisor log is append-only and still
-holds the pre-load line. A faulted status does not pass on a serial line.
+line written after a boundary taken before the activation being checked.
+The runner records that boundary before candidate-bundle activation, and the
+smoke records a new one before Stop. Neither check moves the boundary again:
+tenfoot prints the line once per process, so a snapshot taken after the
+present would hide a healthy menu. A faulted status does not pass on a
+serial line.
 
 The Dreamcast diagnostic's own MENU steps still require the serial-bound native
 verifier. `scripts/de25_dreamcast_framebuffer.py` checks the active allocation,
