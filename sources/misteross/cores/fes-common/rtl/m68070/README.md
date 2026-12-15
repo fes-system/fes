@@ -66,9 +66,13 @@ The data sheet leaves these open. Each is one marked `CHOICE` in the RTL:
   on a falling edge.
 - The timer's registers are zero after reset. A period is `$10000` less the
   reload value, in ticks. A match is taken when T0 arrives at the value.
-- Table 62 prints `00` as "enable" for the UART's transmitter and receiver,
-  and reset clears the register, so both are enabled after reset and USR
-  then reads TXRDY and TXEMT, although the text says reset clears USR.
+- Table 62 prints `00` as "enable" and `01` as "disable" for the UART's
+  transmitter and receiver. That is not followed: `01` enables, `10`
+  disables and `00` changes nothing, as on the SCN2681, and both are
+  disabled after reset. CD-i system ROMs write `$05` to UCR and then wait
+  for TXRDY, and write `$2A`, `$3A` and `$4A` to stop both sides; with the
+  table as printed the first of those never ends. The two reset commands
+  also disable their side.
 - The UART's receiver requests an interrupt when RXRDY sets, the
   transmitter when TXRDY sets. The transmitter is ready from reset, so its
   first request comes only after a character has been written and has left

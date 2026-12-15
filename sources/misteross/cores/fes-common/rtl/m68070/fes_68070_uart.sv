@@ -10,9 +10,12 @@
 //   4 UTHR transmit holding     5 URHR receive holding
 //
 // The data sheet leaves these open; the choices are marked CHOICE below.
-//   - Table 62 prints 00 as "enable", and reset clears UCR, so both sides
-//     are enabled after reset and TXRDY and TXEMT then read 1, although the
-//     text says reset clears USR.
+//   - Table 62 prints 00 as "enable" and 01 as "disable". That is not
+//     followed: 01 enables, 10 disables and 00 changes nothing, as on the
+//     SCN2681. CD-i system ROMs write $05 to UCR and then wait for TXRDY,
+//     and write $2A, $3A and $4A to stop both sides; and the text says
+//     reset clears USR, which a transmitter enabled by reset would not.
+//     11 changes nothing. The two reset commands also disable their side.
 //   - What raises the interrupt requests: the receiver's when RXRDY sets,
 //     the transmitter's when TXRDY sets.
 //   - CS (external clock) is stored; the machine chooses what `tick` is.
@@ -37,8 +40,7 @@ module fes_68070_uart (
     logic       brk, fe, pe, oe, rx_ready;
     logic       sending_break;
 
-    wire tx_enabled = command[3:2] == 2'b00;          // CHOICE: 00 enables
-    wire rx_enabled = command[1:0] == 2'b00;
+    logic tx_enabled, rx_enabled;
     wire eight = mode[0];
     wire parity_on = mode[3];
     wire local_loop = mode[7:6] == 2'b10;
@@ -169,8 +171,10 @@ module fes_68070_uart (
                         rx_ready <= 1'b0;
                         rx_wait_mark <= 1'b0;
                         {brk, fe, pe, oe} <= 4'd0;
+                        rx_enabled <= 1'b0;
                     end
                     3'd3: begin
+                        tx_enabled <= 1'b0;
                         tx_full <= 1'b0;
                         tx_bits <= 4'd0;
                         tx_line <= 1'b1;
@@ -181,6 +185,10 @@ module fes_68070_uart (
                     3'd7: sending_break <= 1'b0;
                     default: ;
                 endcase
+                if (wdata[3:2] == 2'b01) tx_enabled <= 1'b1;
+                if (wdata[3:2] == 2'b10) tx_enabled <= 1'b0;
+                if (wdata[1:0] == 2'b01) rx_enabled <= 1'b1;
+                if (wdata[1:0] == 2'b10) rx_enabled <= 1'b0;
             end
             3'd4: begin
                 tx_hold <= wdata;
@@ -193,6 +201,8 @@ module fes_68070_uart (
             mode <= 8'd0;
             clock_select <= 8'd0;
             command <= 8'd0;
+            tx_enabled <= 1'b0;
+            rx_enabled <= 1'b0;
             {brk, fe, pe, oe, rx_ready} <= 5'd0;
             sending_break <= 1'b0;
             tx_hold <= 8'd0;

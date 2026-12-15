@@ -376,7 +376,8 @@ void user_state() {
 // Local loopback at 19200 baud, and the bits the data sheet fixes.
 void uart_loopback() {
     Part part;
-    part.load(ENTRY, byte_to(0x81, UMR) + byte_to(0x77, UCSR) + copy_byte(USR, 0x2030) + byte_to(0xa5, UTHR) +
+    part.load(ENTRY, byte_to(0x81, UMR) + byte_to(0x77, UCSR) + copy_byte(USR, 0x203e) + byte_to(0x05, UCR) +
+              copy_byte(USR, 0x2030) + byte_to(0xa5, UTHR) +
               wait_bit(0, USR) +
               copy_byte(USR, 0x2032) + copy_byte(URHR, 0x2034) + copy_byte(USR, 0x2036) +
               copy_byte(UMR, 0x2038) + copy_byte(UCSR, 0x2039) + copy_byte(0x80002017, 0x203a) +
@@ -386,7 +387,8 @@ void uart_loopback() {
     bool low = false;
     part.each_clock = [&](Part &p) { if (!p.top.txd) low = true; };
     equal("uart: reached STOP", part.run_to_stop(), 1);
-    equal("uart: USR idle is TXEMT, TXRDY and bit 1", part.memory[0x2030], 0x0e);
+    equal("uart: USR after reset is bit 1 alone", part.memory[0x203e], 0x02);
+    equal("uart: USR enabled and idle is TXEMT, TXRDY and bit 1", part.memory[0x2030], 0x0e);
     // The receiver has the character at the middle of the stop bit, which
     // the transmitter is still sending: TXRDY without TXEMT.
     equal("uart: USR with a character received", part.memory[0x2032], 0x07);
@@ -394,7 +396,7 @@ void uart_loopback() {
     equal("uart: reading URHR clears RXRDY", part.memory[0x2036], 0x06);
     equal("uart: UMR bit 5 reads 1", part.memory[0x2038], 0xa1);
     equal("uart: UCSR bit 3 reads 1", part.memory[0x2039], 0x7f);
-    equal("uart: UCR bit 7 reads 1", part.memory[0x203a], 0x80);
+    equal("uart: UCR bit 7 reads 1", part.memory[0x203a], 0x85);
     equal("PICR2: the PIR bits read 0", part.memory[0x203b], 0x77);
     equal("LIR: the PIR bits read 0", part.memory[0x203c], 0x77);
     equal("ICCR: bits 7 to 5 read 1", part.memory[0x203d], 0xe5);
@@ -407,7 +409,7 @@ void uart_framing() {
     for (unsigned framing = 0; framing < 16; ++framing) {
         if ((framing & 0x0c) == 0x04) continue;        // parity sense with parity off
         Part part;
-        part.load(ENTRY, byte_to(uint8_t(0x80 | framing), UMR) + byte_to(0x77, UCSR) + byte_to(0xda, UTHR) +
+        part.load(ENTRY, byte_to(uint8_t(0x80 | framing), UMR) + byte_to(0x77, UCSR) + byte_to(0x05, UCR) + byte_to(0xda, UTHR) +
                   wait_bit(0, USR) + copy_byte(USR, 0x2032) + copy_byte(URHR, 0x2034) + STOP);
         part.reset();
         part.run_to_stop();
@@ -421,7 +423,7 @@ void uart_framing() {
 // A frame with the wrong parity sets PE; the reset-error command clears it.
 void uart_parity_error() {
     Part part;
-    part.load(ENTRY, byte_to(0x09, UMR) + byte_to(0x77, UCSR) + wait_bit(0, USR) + copy_byte(USR, 0x2032) +
+    part.load(ENTRY, byte_to(0x09, UMR) + byte_to(0x77, UCSR) + byte_to(0x05, UCR) + wait_bit(0, USR) + copy_byte(USR, 0x2032) +
               copy_byte(URHR, 0x2034) + byte_to(0x40, UCR) + copy_byte(USR, 0x2036) + STOP);
     part.reset();
     for (int n = 0; n < 300; ++n) part.clock();
@@ -435,18 +437,20 @@ void uart_parity_error() {
     equal("uart parity: reset error status clears PE", part.memory[0x2036] & 0xf0, 0x00);
 }
 
-// The transmitter asks once when the holding register empties into the
-// shift register, not again while it stays empty.
+// The transmitter asks when it is enabled, and once more when the holding
+// register empties into the shift register; not again while it stays empty.
 void uart_transmit_interrupt() {
     Part part;
     part.vector(58, 0x1200);
     part.load(ENTRY, byte_to(0x77, UCSR) + byte_to(0x02, PICR2) + mask(0x2000) + Words{0x4e71, 0x4e71, 0x4e71} +
-              copy_word(0x2042, 0x2044) + byte_to(0x41, UTHR) + SPIN);
+              copy_word(0x2042, 0x2044) + byte_to(0x05, UCR) + Words{0x4e71, 0x4e71, 0x4e71} +
+              copy_word(0x2042, 0x2046) + byte_to(0x41, UTHR) + SPIN);
     part.load(0x1200, count(0x2042) + RTE);
     part.reset();
     for (int n = 0; n < 6000; ++n) part.clock();
-    equal("uart transmit: no request before a character is written", part.word(0x2044), 0);
-    equal("uart transmit: one request after it", part.word(0x2042), 1);
+    equal("uart transmit: no request before the transmitter is enabled", part.word(0x2044), 0);
+    equal("uart transmit: one request when it is enabled", part.word(0x2046), 1);
+    equal("uart transmit: one more after a character is written", part.word(0x2042), 2);
 }
 
 // The RESET instruction resets the on-chip side.
@@ -824,7 +828,8 @@ void dma_under_the_cpu() {
 void uart_pins() {
     Part part;
     part.vector(58, 0x1200);               // level 2 on-chip autovector
-    part.load(ENTRY, byte_to(0x01, UMR) + byte_to(0x33, UCSR) + byte_to(0x20, PICR2) + byte_to(0x53, UTHR) +
+    part.load(ENTRY, byte_to(0x01, UMR) + byte_to(0x33, UCSR) + byte_to(0x20, PICR2) + byte_to(0x05, UCR) +
+              byte_to(0x53, UTHR) +
               mask(0x2000) + SPIN);
     part.load(0x1200, copy_byte(URHR, 0x2040) + count(0x2042) + RTE);
     part.reset();
