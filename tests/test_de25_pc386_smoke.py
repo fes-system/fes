@@ -647,4 +647,3 @@ class QuakeBenchmarkTests(unittest.TestCase):
 
         self.assertEqual(run.keys.call_args_list, [call("f"), call("f"), call("f")])
         self.assertEqual(run.dos_command.call_args_list, [call("cls"), call("cls"), call("cls")])
-
