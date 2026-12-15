@@ -656,6 +656,13 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             loaded.insert(loaded.end(),{0xd9,0xe5});                    // FXAM, for condition codes to keep or change
             forms.back().setup=loaded; forms.back().name+=std::string(" of ")+text;
         };
+        // The last form again under another control word, loaded once its
+        // operands are.
+        auto control_to=[&](unsigned control,const std::string &text) {
+            store_word(forms.back().setup,0x3008,control);
+            x87_at(forms.back().setup,0xd9,5,0x3008);
+            forms.back().name+=text;
+        };
         const Real pi={0x4000,0xc90fdaa22168c235ull}, minus_pi={0xc000,0xc90fdaa22168c235ull};
         // FXTRACT: a negative value, the largest, the smallest normal, and
         // a significand with its last bit set.
@@ -843,6 +850,27 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             written.insert(written.end(),{0xd9,0xe5});                  // FXAM
             add({},0,0xdf,4,&packed);
             forms.back().setup=written; forms.back().name+=std::string(" of ")+value.text;
+        }
+        // The precision control does not reach these: FBLD's sum, which
+        // 53 bits do not hold, and the eight above keep all 64 bits under
+        // a control word that rounds to 53 and to 24.
+        for (unsigned control:{0x027fu,0x007fu}) {
+            const std::string text=control==0x027f ? " to 53 bits" : " to 24 bits";
+            for (unsigned high:{0x12u,0x99u}) {
+                Bytes written;
+                for (unsigned n=0;n<4;++n)
+                    store_word(written,0x3020+2*n,high==0x12 ? unsigned(0x3456789012345678ull>>(16*n))&0xffff : 0x9999);
+                store_word(written,0x3028,high);
+                written.insert(written.end(),{0xd9,0xe5});                  // FXAM
+                add({},0,0xdf,4,&packed);
+                forms.back().setup=written;
+                forms.back().name+=high==0x12 ? " of 123456789012345678" : " of 999999999999999999";
+                control_to(control,text);
+            }
+            for (unsigned rm:{0u,14u,15u,2u,11u}) { with(rm,"0.7",nullptr,seven_tenths); control_to(control,text); }
+            with(1,"pi by log 3",&pi,three); control_to(control,text);
+            with(3,"3.5 over 0.75",&three_and_half,three_quarters); control_to(control,text);
+            with(9,"pi by log 1 + 0.1",&pi,tenth); control_to(control,text);
         }
         // FYL2X, FPATAN, FYL2XP1, FPREM1, FPREM and FSCALE with one of their
         // two registers empty, and C2 set where ST(0) is not.
