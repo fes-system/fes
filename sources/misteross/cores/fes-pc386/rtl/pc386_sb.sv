@@ -75,9 +75,9 @@ module pc386_sb #(
     reg rate_mode;
     reg [15:0] rate_hz;
     reg [19:0] rate_acc;
-    reg [15:0] block_length, sb16_block, remaining;
+    reg [15:0] block_length, remaining;
     reg [2:0] mode;
-    reg autoinit, autoinit16, high_speed, halted, halted16, speaker;
+    reg autoinit, high_speed, halted, speaker;
     reg sb16_active, sb16_16bit, sb16_stereo, sb16_signed, last_was_sb16;
     reg stereo_phase, stereo_second_pending;
     reg signed [15:0] dac_l_reg, dac_r_reg;
@@ -275,8 +275,8 @@ module pc386_sb #(
         if (remaining == 0) begin
             if (sb16_active && sb16_16bit) irq16_pending <= 1;
             else irq8_pending <= 1;
-            if (sb16_active ? (sb16_16bit ? autoinit16 : autoinit) : autoinit) begin
-                remaining <= sb16_active ? sb16_block : block_length;
+            if (autoinit) begin
+                remaining <= block_length;
             end else begin
                 mode <= NONE;
                 high_speed <= 0;
@@ -311,13 +311,11 @@ module pc386_sb #(
         mode <= is_rec ? RECORD : PLAY;
         encoding <= PCM;
         adpcm_ref <= 0;
-        sb16_block <= length;
+        block_length <= length;
         remaining <= length;
-        if (is16) autoinit16 <= auto;
-        else autoinit <= auto;
+        autoinit <= auto;
         high_speed <= 0;
-        if (is16) halted16 <= 0;
-        else halted <= 0;
+        halted <= 0;
         sb16_active <= 1;
         sb16_16bit <= is16;
         sb16_stereo <= is_stereo;
@@ -332,7 +330,6 @@ module pc386_sb #(
 
     wire signed [15:0] sb16_sample8 = sb16_signed ? $signed({dack_wdata, 8'h00}) : $signed({~dack_wdata[7], dack_wdata[6:0], 8'h00});
     wire signed [15:0] sb16_sample16 = sb16_signed ? $signed(dack16_wdata) : $signed({~dack16_wdata[15], dack16_wdata[14:0]});
-    wire active_halted = sb16_active && sb16_16bit ? halted16 : halted;
 
     always @(posedge clk) begin
         dack_done <= 0;
@@ -387,9 +384,9 @@ module pc386_sb #(
             busy_us <= 0;
             time_constant <= 8'hd3; test_register <= 0; dac_value <= 8'h80;
             rate_mode <= 0; rate_hz <= 16'd22050; rate_acc <= 0;
-            block_length <= 16'h07ff; sb16_block <= 16'h07ff; remaining <= 0;
-            mode <= NONE; autoinit <= 0; autoinit16 <= 0; high_speed <= 0;
-            halted <= 0; halted16 <= 0; speaker <= 0;
+            block_length <= 16'h07ff; remaining <= 0;
+            mode <= NONE; autoinit <= 0; high_speed <= 0;
+            halted <= 0; speaker <= 0;
             sb16_active <= 0; sb16_16bit <= 0; sb16_stereo <= 0; sb16_signed <= 0;
             last_was_sb16 <= 0; stereo_phase <= 0; stereo_second_pending <= 0;
             dac_l_reg <= 16'sd0; dac_r_reg <= 16'sd0;
@@ -493,18 +490,18 @@ module pc386_sb #(
                         rate_acc <= 0;
                     end
                     8'h48: block_length <= last_length;
-                    8'hd0: begin
+                    8'hd0: if (!(sb16_active && sb16_16bit)) begin
                         halted <= 1;
-                        if (!(sb16_active && sb16_16bit)) drq <= 0;
+                        drq <= 0;
                     end
-                    8'hd4: halted <= 0;
-                    8'hda: autoinit <= 0;
-                    8'hd5: begin
-                        halted16 <= 1;
+                    8'hd4: if (!(sb16_active && sb16_16bit)) halted <= 0;
+                    8'hda: if (!(sb16_active && sb16_16bit)) autoinit <= 0;
+                    8'hd5: if (sb16_active && sb16_16bit) begin
+                        halted <= 1;
                         drq5 <= 0;
                     end
-                    8'hd6: halted16 <= 0;
-                    8'hd9: autoinit16 <= 0;
+                    8'hd6: if (sb16_active && sb16_16bit) halted <= 0;
+                    8'hd9: if (sb16_active && sb16_16bit) autoinit <= 0;
                     8'hd1: speaker <= 1;
                     8'hd3: speaker <= 0;
                     8'hd8: reply(speaker ? 8'hff : 8'h00, 8'h00, 0);
@@ -535,13 +532,13 @@ module pc386_sb #(
             // cleanly one clock after the Left sample completes.
             if (stereo_second_pending && !drq && !drq5) begin
                 stereo_second_pending <= 0;
-                if (mode != NONE && !active_halted) begin
+                if (mode != NONE && !halted) begin
                     if (sb16_16bit) drq5 <= 1;
                     else drq <= 1;
                 end
             end
 
-            if ((mode != NONE && mode != IDENTIFY || codes_left != 0) && !active_halted && us_tick) begin
+            if ((mode != NONE && mode != IDENTIFY || codes_left != 0) && !halted && us_tick) begin
                 if (rate_mode) rate_acc <= hz_sample_hit ? rate_sum - 20'd1000000 : rate_sum;
                 else period_us <= period_us == 9'd1 ? 9'd256 - {1'b0, time_constant} : period_us - 1'b1;
 
