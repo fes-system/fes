@@ -27,7 +27,7 @@ package pcp5_fp_format_pkg;
             end
             8'hdd: if (rm_byte[5:3] inside {3'd0,3'd2,3'd3}) return REAL64;
             8'hdf: begin
-                if (rm_byte[5:3] == 0) return INT16;
+                if (rm_byte[5:3] inside {3'd0,3'd2,3'd3}) return INT16;
                 if (rm_byte[5:3] inside {3'd5,3'd7}) return INT64;
             end
             default: ;
@@ -424,6 +424,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 if (modrm == 8'he0) action = STORE_STATUS; // FNSTSW AX
                 if (memory && (modrm[5:3] inside {3'd0,3'd5})) action = LOAD;
                 if (memory && modrm[5:3] == 7) begin action = STORE_INT; pop = 1; end
+                if (memory && (modrm[5:3] inside {3'd2,3'd3})) begin action = STORE_INT; pop = modrm[3]; end
                 // FFREE ST(i) and a pop, FXCH, and FSTP ST(i) twice.
                 if (!memory && modrm[5:3] == 0) begin action = STACK_CONTROL; pop = 1; end
                 if (!memory && modrm[5:3] == 1) action = EXCHANGE;
@@ -773,9 +774,26 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire low_out = (&int_exponent[1:0]) ||
                    (int_exponent[1:0] == 2'b10 && (!int_negative || negative_limit_out)) ||
                    (int_exponent[1:0] == 2'b01 && !int_negative && positive_below_out);
+    // FIST(P) m16 has its limit at 2^15, exponent 400Eh. Whatever a word
+    // refuses that a doubleword admits is found here, beside the two bands
+    // above: every exponent from 4010h, and in the band 400Ch-400Fh the
+    // same three cases one doubleword of the significand lower.
+    wire word_integer_store = format == INT16;
+    wire word_tail_nonzero = |int_significand[46:0];
+    wire word_negative_out = (|int_significand[62:48]) ||
+                             (int_rc == 1 && (int_significand[47] || word_tail_nonzero)) ||
+                             (int_rc == 0 && int_significand[47] && word_tail_nonzero);
+    wire word_positive_out = (&int_significand[63:49]) &&
+                             (((int_rc == 0 || int_rc == 2) && int_significand[48]) ||
+                              (int_rc == 2 && (int_significand[47] || word_tail_nonzero)));
+    wire word_low_out = (&int_exponent[1:0]) ||
+                        (int_exponent[1:0] == 2'b10 && (!int_negative || word_negative_out)) ||
+                        (int_exponent[1:0] == 2'b01 && !int_negative && word_positive_out);
+    wire word_out = int_exponent[14] && (high_exp || (|int_exponent[5:4]) || ((&int_exponent[3:2]) && word_low_out));
     wire invalid_integer = invalid_integer_operand ||
                            (int_exponent[14] && (high_exp || (int_exponent[5] && !qword_integer_store))) ||
-                           ((&at_band) && mode_equal && low_out);
+                           ((&at_band) && mode_equal && low_out) ||
+                           (word_integer_store && word_out);
 
 `ifdef PCP5_HIGH_CLOCK
     // Form the incremented signed base in parallel with guard/sticky.
@@ -793,7 +811,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         int_result = arg0[79] ? -rounded_magnitude : rounded_magnitude;
 `endif
         if (invalid_integer) begin
-            int_result = qword_integer_store ? 64'h8000000000000000 : 64'h80000000;
+            // A word stores the low half: 8000h.
+            int_result = qword_integer_store ? 64'h8000000000000000 : {32'd0,16'h8000,word_integer_store,15'd0};
             int_flags = 6'd1;
             int_increment = 0;
         end
@@ -980,7 +999,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 supported = qword_integer_store ||
                             ((action == STORE_REAL || valid[src0] || answer_fault) && masks_supported);
                 ready &= !valid[src0] || available(src0);
-                operand_be = 4'hf;
+                operand_be = format == INT16 ? 4'h3 : 4'hf;
                 mem_store = 1;
                 mem_wdata = action == STORE_INT ? int_result[31:0] : wide_real_store ? real64_result[31:0] : real32_result;
                 if (qword_integer_store) mem_upper_wdata = {16'd0,int_result[63:32]};

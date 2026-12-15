@@ -71,7 +71,7 @@ class Comparison {
     unsigned cases = 0, faults = 0, underflow = 0, overflow = 0, invalid = 0, increment = 0;
     unsigned raised_sf = 0, forwarded_stores = 0, sticky_cases = 0;
     unsigned wide_loads = 0, wide_faults = 0, rounded = 0, extended_stores = 0, double_stores = 0;
-    unsigned environments = 0, integer64_stores = 0;
+    unsigned environments = 0, integer64_stores = 0, integer_stores = 0, integer_invalid = 0, examined = 0;
     unsigned mixed_masks = 0;
     unsigned trigonometric = 0;
 
@@ -533,6 +533,60 @@ class Comparison {
         ++integer64_stores;
     }
 
+    // FIST(P) m16int and m32int: the bytes, the status word and the pop.
+    void integer_store(X87Register source, unsigned cw, bool word, bool pop) {
+        prepare(cw);
+        both({0xd9,0xe8});
+        auto &v=d.rootp->pcp5_exec__DOT__floats__DOT__regs[7];
+        v[0]=uint32_t(source.significand);
+        v[1]=uint32_t(source.significand>>32);
+        v[2]=source.sign_exponent;
+        ref->set_x87_register(7,source);
+        tick(d);
+        const Bytes store={uint8_t(word ? 0xdf : 0xdb),uint8_t(pop ? 0x1d : 0x15),0,0x50,0,0};
+        const char *name=word ? "FIST m16int" : "FIST m32int";
+        mem.dword(destination,sentinel);
+        const auto pc=d.pc;
+        const auto event=step(store);
+        const auto state=ref->x87_state();
+        require(event.retired && event.events.empty(),"oracle FIST");
+        present(d,store);
+        if (!(d.mem_valid && d.mem_write && d.mem_addr==destination && d.mem_be==(word ? 3 : 15)))
+            error(source,cw,pop,name,d.mem_be,word ? 3 : 15);
+        const uint32_t value=word ? (sentinel&0xffff0000u)|(d.mem_wdata&0xffff) : uint32_t(d.mem_wdata);
+        tick(d);
+        if (d.stopped || d.retire_count!=1 || d.pc!=pc+store.size())
+            error(source,cw,pop,name,d.stopped,0);
+        present(d,{});
+        tick(d);
+        if (value!=mem.dword(destination)) error(source,cw,pop,name,value,mem.dword(destination));
+        if (d.fp_status!=state.status) error(source,cw,pop,name,d.fp_status,state.status);
+        require(bool(d.fp_st0_valid)==!pop,"FIST pop");
+        ++integer_stores;
+        integer_invalid+=(state.status&1)!=0;
+    }
+
+    // FXAM and FTST: the class and sign of ST(0) in the condition codes.
+    // A freed ST(0) keeps its value, whose sign FXAM reports.
+    void examine(uint8_t form, X87Register source, bool empty) {
+        prepare(0x037f);
+        both({0xd9,0xe8});
+        auto &v=d.rootp->pcp5_exec__DOT__floats__DOT__regs[7];
+        v[0]=uint32_t(source.significand);
+        v[1]=uint32_t(source.significand>>32);
+        v[2]=source.sign_exponent;
+        ref->set_x87_register(7,source);
+        tick(d);
+        if (empty) both({0xdd,0xc0});
+        both({0xd9,form});
+        for (unsigned i=0;i<12;++i) tick(d);
+        const auto state=ref->x87_state();
+        if (d.fp_status!=state.status)
+            error(source,0x037f,false,form==0xe5 ? "FXAM" : "FTST",d.fp_status,state.status);
+        require(bool(d.fp_st0_valid)==!empty,"examined register moved");
+        ++examined;
+    }
+
     void round_to_integer(X87Register source, unsigned cw, bool empty = false) {
         prepare(cw);
         if (!empty) {
@@ -833,6 +887,50 @@ int main() try {
                 for (auto sign : {0,0x8000})
                     test.round_to_integer({sig,uint16_t(exponent|sign)},cw);
     }
+    // Either side of the limits of a word and of a doubleword, in every
+    // rounding mode: 32767 and 32768 with a quarter, a half and three
+    // quarters above them, and the same about 2^31.
+    for (unsigned rc=0;rc<4;++rc) {
+        const unsigned cw=0x037f|(rc<<10);
+        for (auto exponent : {0, 0x3ffe, 0x3fff, 0x4000, 0x400b, 0x400c, 0x400d, 0x400e, 0x400f, 0x4010,
+                              0x401c, 0x401d, 0x401e, 0x401f, 0x4020, 0x403e, 0x7fff})
+            for (auto sig : {0ull, 0x4000000000000000ull,
+                             0x8000000000000000ull, 0x8000000000000001ull, 0x8000400000000000ull,
+                             0x8000800000000000ull, 0x8000800000000001ull, 0x8000c00000000000ull,
+                             0x8001000000000000ull, 0xfffe000000000000ull, 0xfffe000000000001ull,
+                             0xfffe800000000000ull, 0xffff000000000000ull, 0xffff000000000001ull,
+                             0xffff800000000000ull, 0xfffd000000000000ull, 0xfffd800000000000ull,
+                             0x8000000040000000ull, 0x8000000080000000ull, 0x8000000080000001ull,
+                             0x80000000c0000000ull, 0x8000000100000000ull, 0xfffffffe00000000ull,
+                             0xfffffffe00000001ull, 0xfffffffe80000000ull, 0xffffffff00000000ull,
+                             0xffffffff00000001ull, 0xffffffff80000000ull, 0xfffffffd00000000ull,
+                             0xfffffffd80000000ull, 0xffffffffffffffffull})
+                for (auto sign : {0,0x8000})
+                    for (bool word : {true,false})
+                        for (bool pop : {false,true})
+                            test.integer_store({sig,uint16_t(exponent|sign)},cw,word,pop);
+        for (unsigned i=0;i<400;++i) {
+            const bool word=i&1;
+            const uint16_t exponent=uint16_t((word ? 0x400a : 0x401a)+rng()%8) | uint16_t((rng()&1)<<15);
+            // Half of them are whole near the limit, so the fraction alone decides.
+            const uint64_t sig=(rng()|(1ull<<63)) & (i&2 ? ~0ull : ~0ull<<(word ? 44 : 28));
+            test.integer_store({sig,exponent},cw,word,rng()&1);
+        }
+    }
+    for (uint8_t form : {0xe4,0xe5}) {
+        for (auto value : {X87Register{0,0}, {1,0}, {0x8000000000000000ull,0}, {0xffffffffffffffffull,0},
+                           {0x8000000000000000ull,1}, {0x8000000000000000ull,0x3fff},
+                           {0xc000000000000000ull,0x4000}, {0xffffffffffffffffull,0x7ffe},
+                           {0x8000000000000000ull,0x7fff}, {0xc000000000000000ull,0x7fff},
+                           {0x8000000000000001ull,0x7fff}, {0xffffffffffffffffull,0x7fff},
+                           {0x4000000000000000ull,0x3fff}, {0,0x3fff}, {0,0x7fff},
+                           {0x4000000000000000ull,0x7fff}}) {
+            for (bool empty : {false,true}) {
+                test.examine(form,value,empty);
+                test.examine(form,{value.significand,uint16_t(value.sign_exponent|0x8000)},empty);
+            }
+        }
+    }
     for (unsigned rc=0;rc<4;rc++) {
         for (unsigned masks : {0x3fu,0x3eu,0x1fu,0u}) {
             const unsigned cw=0x0340|masks|(rc<<10);
@@ -873,7 +971,7 @@ int main() try {
                         test.double_store({sig,uint16_t(exponent|sign)},cw,pop);
     }
     require(test.underflow && test.overflow && test.increment && test.invalid && test.raised_sf &&
-                test.faults,
+                test.faults && test.integer_invalid && test.integer_invalid<test.integer_stores,
             "missing flag or fault coverage");
     std::cout << "{\"cases\":" << test.cases << ",\"faults\":" << test.faults
               << ",\"underflows\":" << test.underflow << ",\"overflows\":" << test.overflow
@@ -881,7 +979,9 @@ int main() try {
               << ",\"c1_set\":" << test.increment << ",\"prior_sticky\":" << test.sticky_cases
               << ",\"forwarded_stores\":" << test.forwarded_stores << ",\"environments\":" << test.environments
               << ",\"mixed_masks\":" << test.mixed_masks << ",\"trigonometric\":" << test.trigonometric
-              << ",\"wide_operands\":" << test.wide_loads << ",\"wide_faults\":" << test.wide_faults << ",\"rounded_integers\":" << test.rounded << ",\"extended_stores\":" << test.extended_stores << ",\"double_stores\":" << test.double_stores << ",\"integer64_stores\":" << test.integer64_stores << "}\n";
+              << ",\"wide_operands\":" << test.wide_loads << ",\"wide_faults\":" << test.wide_faults << ",\"rounded_integers\":" << test.rounded << ",\"extended_stores\":" << test.extended_stores << ",\"double_stores\":" << test.double_stores << ",\"integer64_stores\":" << test.integer64_stores
+              << ",\"integer_stores\":" << test.integer_stores << ",\"integer_invalid\":" << test.integer_invalid
+              << ",\"examined\":" << test.examined << "}\n";
     return 0;
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
