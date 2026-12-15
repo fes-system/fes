@@ -704,7 +704,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                          f.pointers ? (f.wide ? Bytes{low,high,uint8_t(f.beyond),0,cs,0,0,0} : Bytes{low,high,cs,0,low,high,cs,0}) :
                          f.wide ? Bytes{data,data_high,0,0,data,data_high,0,0} :
                                   Bytes{data,data_high,data,data_high,data,data_high,data,data_high};
-        for (unsigned a=0x3000;a<0x8000;a+=8) put(a,fill);
+        // The fill reaches 8200h, where FS puts the operand that DS has at 6200h.
+        for (unsigned a=0x3000;a<0x8400;a+=8) put(a,fill);
         for (unsigned vector=0;vector<32;++vector) {
             const uint32_t target=handlers+4*vector;
             // Ring 3 may call the breakpoint, the overflow and the software interrupt gates.
