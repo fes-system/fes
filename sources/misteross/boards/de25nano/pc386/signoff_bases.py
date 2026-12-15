@@ -44,14 +44,16 @@ TABLE = 'boards/de25nano/pc386/signoff_bases.py'
 # The SX enables the native VGA trailer and PCM publisher, both in the
 # machine clock domain. The trailer precedes the existing completed-frame
 # publication and does not change its payload, ownership or CDC handshake.
-# Each fit checks its reported crossings against the same constraints and bases.
+# pc386_gameport runs synchronously in clk behind pc386_at_core and adds zero
+# new CDC crossings. Each fit checks its reported crossings against the same
+# constraints and bases.
 SOURCES = {
     'cores/fes-common/rtl/i386/fes_i386_cpu.sv': '0db4e61844acc19b3c949f731615f9c4bd6688449c8b78b952b8c62e03ef5e75',
-    'cores/fes-pc386/rtl/pc386_at_core.sv': '201ff571b0f3b4e737841f4c4d59e9cba39df85103f193b0b2e60a8c0e57d5cd',
+    'cores/fes-pc386/rtl/pc386_at_core.sv': '3dacddcc3dfac66ae63b36a4fdcf25724ed5f44facc7a17b7f42209fb3032dd6',
     'cores/fes-pc386/rtl/pc386_presenter.sv': 'aed6df2bcb71cf1d975d5591d20d3c35258a25839743f088f9a29bc028a251b3',
     'cores/fes-pc386/rtl/pc386_vga_scanout.sv': 'd4e15fd374318670da8bd28a41e10ef150cb78c2aa5a3c9d603db0e45636e3be',
     'cores/fes-pc386/rtl/pc386_snapshot.sv': '795254ffa671badf5c158abdc4b660461ad239683030546f4c5a9fd7bc5237c4',
-    'cores/fes-pc386/rtl/pc386_machine.sv': '2a1a6c65b9ac93fb5ef5bce3fcaa75443c9e6e0dc0bbc7356101b7850d7adf65',
+    'cores/fes-pc386/rtl/pc386_machine.sv': 'd3f316a810ceca9bf84bf1808296d154eed44caeaefcacf79b1d970c8cbb1670',
     'cores/fes-pc386/rtl/pc386_io.sv': '85405a7a1fea16fbe0259fc9c4cbfecc830458dff6d4659a66281cf84fed5f0f',
     'cores/fes-pc386/rtl/pc386_audio.sv': '3e3d1f4f7e872b9c8e99356099ed110f7040928c32c5ba91a981276cc2a4993a',
     'boards/de25nano/pc386/fes_de25_hps_window_control.v':

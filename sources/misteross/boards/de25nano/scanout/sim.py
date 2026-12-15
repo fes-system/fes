@@ -42,7 +42,7 @@ def run(case, top, rtl, bench, extra=(), shared=True, arguments=(), run_timeout=
 
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--case", choices=("frame-ack", "endpoint", "early-ack", "latency", "board", "guard", "session", "min-scanout", "min-session", "raw-capture", "all"), default="all")
+parser.add_argument("--case", choices=("frame-ack", "endpoint", "early-ack", "latency", "board", "guard", "session", "min-scanout", "min-session", "raw-capture", "raw-capture-dyn", "raw-capture-dyn-rgb565", "all"), default="all")
 parser.add_argument("--output-root", type=Path, default=ROOT,
                     help="private simulation build directory (default: normal ignored build/sim path)")
 args = parser.parse_args()
@@ -138,3 +138,110 @@ if args.case in ("raw-capture", "all"):
     run("raw-capture", "raw_capture_top", [top_sv, shared / "fes_de25_raw_capture.v",
         shared / "fes_de25_hps_window_capture.v", common / "rtl/fes_hps_ddr_guard.v"],
         "raw_capture_tb.cpp", shared=False)
+
+if args.case in ("raw-capture-dyn", "all"):
+    shared = MISTEROSS / "boards/de25nano/shared-rtl"
+    common = MISTEROSS / "cores/fes-common"
+    output_dir = ROOT / "raw-capture-dyn"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    top_sv = output_dir / "raw_capture_dyn_top.sv"
+    top_sv.write_text(
+        "module raw_capture_dyn_top(\n"
+        "    input wire clk, reset_n, hold, grant_valid, fault_clear,\n"
+        "    input wire [31:0] grant_base,\n"
+        "    output wire [2:0] fault_port, output wire fault_no_grant, fault_outside, window_idle,\n"
+        "    input wire line_we, input wire [9:0] line_y, input wire [5:0] line_beat,\n"
+        "    input wire [127:0] line_data, input wire frame_done,\n"
+        "    input wire [9:0] frame_width, input wire [9:0] frame_height, input wire [5:0] frame_beats,\n"
+        "    input wire [3:0] frame_meta, output wire [3:0] active_meta,\n"
+        "    output wire [5:0] pal_beat, input wire [127:0] pal_data,\n"
+        "    input wire beacon_valid, input wire [31:0] beacon_word, input wire [63:0] clocks,\n"
+        "    output wire [31:0] win_address, output wire [7:0] win_burstcount,\n"
+        "    output wire win_read, win_write, output wire [127:0] win_writedata,\n"
+        "    output wire [15:0] win_byteenable, input wire win_waitrequest, input wire win_writeresponsevalid\n"
+        ");\n"
+        "    wire p0_reset, p0_drained, p0_write, p0_waitrequest;\n"
+        "    wire [27:0] p0_address; wire [7:0] p0_burstcount;\n"
+        "    wire [127:0] p0_writedata; wire [15:0] p0_byteenable;\n"
+        "    fes_de25_raw_capture_dyn capture(\n"
+        "        .clk(clk), .reset(p0_reset), .line_we(line_we), .line_y(line_y),\n"
+        "        .line_beat(line_beat), .line_data(line_data), .frame_done(frame_done),\n"
+        "        .frame_width(frame_width), .frame_height(frame_height), .frame_beats(frame_beats),\n"
+        "        .frame_meta(frame_meta), .active_meta(active_meta),\n"
+        "        .pal_beat(pal_beat), .pal_data(pal_data), .beacon_valid(beacon_valid),\n"
+        "        .beacon_word(beacon_word), .clocks(clocks),\n"
+        "        .avm_address(p0_address), .avm_burstcount(p0_burstcount),\n"
+        "        .avm_write(p0_write), .avm_writedata(p0_writedata),\n"
+        "        .avm_byteenable(p0_byteenable), .avm_waitrequest(p0_waitrequest)\n"
+        "    );\n"
+        "    fes_de25_hps_window_capture window(\n"
+        "        .reset_n(reset_n), .hold(hold), .grant_valid(grant_valid), .grant_base(grant_base),\n"
+        "        .fault_clear(fault_clear), .fault_port(fault_port), .fault_no_grant(fault_no_grant),\n"
+        "        .fault_outside(fault_outside), .p0_clk(clk), .p0_reset(p0_reset), .p0_drained(p0_drained),\n"
+        "        .p0_address(p0_address), .p0_burstcount(p0_burstcount), .p0_waitrequest(p0_waitrequest),\n"
+        "        .p0_write(p0_write), .p0_writedata(p0_writedata), .p0_byteenable(p0_byteenable),\n"
+        "        .win_address(win_address), .win_burstcount(win_burstcount), .win_read(win_read),\n"
+        "        .win_write(win_write), .win_writedata(win_writedata), .win_byteenable(win_byteenable),\n"
+        "        .win_waitrequest(win_waitrequest), .win_writeresponsevalid(win_writeresponsevalid),\n"
+        "        .window_idle(window_idle)\n"
+        "    );\n"
+        "endmodule\n"
+    )
+    run("raw-capture-dyn", "raw_capture_dyn_top", [top_sv, shared / "fes_de25_raw_capture_dyn.v",
+        shared / "fes_de25_hps_window_capture.v", common / "rtl/fes_hps_ddr_guard.v"],
+        "raw_capture_dyn_tb.cpp", shared=False)
+
+if args.case in ("raw-capture-dyn-rgb565", "all"):
+    shared = MISTEROSS / "boards/de25nano/shared-rtl"
+    common = MISTEROSS / "cores/fes-common"
+    output_dir = ROOT / "raw-capture-dyn-rgb565"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    top_sv = output_dir / "raw_capture_dyn_rgb565_top.sv"
+    top_sv.write_text(
+        "module raw_capture_dyn_rgb565_top(\n"
+        "    input wire clk, reset_n, hold, grant_valid, fault_clear,\n"
+        "    input wire [31:0] grant_base,\n"
+        "    output wire [2:0] fault_port, output wire fault_no_grant, fault_outside, window_idle,\n"
+        "    input wire line_we, input wire [9:0] line_y, input wire [6:0] line_beat,\n"
+        "    input wire [127:0] line_data, input wire frame_done,\n"
+        "    input wire [9:0] frame_width, input wire [9:0] frame_height, input wire [6:0] frame_beats,\n"
+        "    input wire [3:0] frame_meta, output wire [3:0] active_meta,\n"
+        "    output wire [5:0] pal_beat, input wire [127:0] pal_data,\n"
+        "    input wire beacon_valid, input wire [31:0] beacon_word, input wire [63:0] clocks,\n"
+        "    output wire [31:0] win_address, output wire [7:0] win_burstcount,\n"
+        "    output wire win_read, win_write, output wire [127:0] win_writedata,\n"
+        "    output wire [15:0] win_byteenable, input wire win_waitrequest, input wire win_writeresponsevalid\n"
+        ");\n"
+        "    wire p0_reset, p0_drained, p0_write, p0_waitrequest;\n"
+        "    wire [27:0] p0_address; wire [7:0] p0_burstcount;\n"
+        "    wire [127:0] p0_writedata; wire [15:0] p0_byteenable;\n"
+        "    fes_de25_raw_capture_dyn #(\n"
+        "        .STRIDE_WORDS(16'd100), .PALETTE_WORDS(7'd0),\n"
+        "        .LINE_BEAT_BITS(7), .FORMAT_MAGIC(32'h36355646)\n"
+        "    ) capture (\n"
+        "        .clk(clk), .reset(p0_reset), .line_we(line_we), .line_y(line_y),\n"
+        "        .line_beat(line_beat), .line_data(line_data), .frame_done(frame_done),\n"
+        "        .frame_width(frame_width), .frame_height(frame_height), .frame_beats(frame_beats),\n"
+        "        .frame_meta(frame_meta), .active_meta(active_meta),\n"
+        "        .pal_beat(pal_beat), .pal_data(pal_data), .beacon_valid(beacon_valid),\n"
+        "        .beacon_word(beacon_word), .clocks(clocks),\n"
+        "        .avm_address(p0_address), .avm_burstcount(p0_burstcount),\n"
+        "        .avm_write(p0_write), .avm_writedata(p0_writedata),\n"
+        "        .avm_byteenable(p0_byteenable), .avm_waitrequest(p0_waitrequest)\n"
+        "    );\n"
+        "    fes_de25_hps_window_capture window(\n"
+        "        .reset_n(reset_n), .hold(hold), .grant_valid(grant_valid), .grant_base(grant_base),\n"
+        "        .fault_clear(fault_clear), .fault_port(fault_port), .fault_no_grant(fault_no_grant),\n"
+        "        .fault_outside(fault_outside), .p0_clk(clk), .p0_reset(p0_reset), .p0_drained(p0_drained),\n"
+        "        .p0_address(p0_address), .p0_burstcount(p0_burstcount), .p0_waitrequest(p0_waitrequest),\n"
+        "        .p0_write(p0_write), .p0_writedata(p0_writedata), .p0_byteenable(p0_byteenable),\n"
+        "        .win_address(win_address), .win_burstcount(win_burstcount), .win_read(win_read),\n"
+        "        .win_write(win_write), .win_writedata(win_writedata), .win_byteenable(win_byteenable),\n"
+        "        .win_waitrequest(win_waitrequest), .win_writeresponsevalid(win_writeresponsevalid),\n"
+        "        .window_idle(window_idle)\n"
+        "    );\n"
+        "endmodule\n"
+    )
+    run("raw-capture-dyn-rgb565", "raw_capture_dyn_rgb565_top", [top_sv, shared / "fes_de25_raw_capture_dyn.v",
+        shared / "fes_de25_hps_window_capture.v", common / "rtl/fes_hps_ddr_guard.v"],
+        "raw_capture_dyn_rgb565_tb.cpp", shared=False)

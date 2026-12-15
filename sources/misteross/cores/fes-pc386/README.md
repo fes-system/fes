@@ -21,6 +21,7 @@ Quartus 17.0.2.
 | [`rtl/pc386_kbc.sv`](rtl/pc386_kbc.sv) | 8042, PS/2 keyboard and PS/2 aux mouse; the host's keys (`pc386_key_events`): `fes.keyboard.events` presses and releases to set 2 makes and breaks, typematic repeat |
 | [`rtl/pc386_rtc.sv`](rtl/pc386_rtc.sv) | MC146818A clock with 128 bytes of CMOS and the configuration bytes |
 | [`rtl/pc386_ata.sv`](rtl/pc386_ata.sv) | ATA disk with a two-sector buffer on a 64-bit image port, the dirty map and the save fence |
+| [`rtl/pc386_gameport.sv`](rtl/pc386_gameport.sv) | IBM PC Gameport (`200h–207h`), two 2-axis sticks or 4-button pad driven by `fes.gamepad.ports` |
 | [`rtl/pc386_rate.sv`](rtl/pc386_rate.sv) | Rational clock enable for every guest time base |
 | [`rtl/pc386_vga.sv`](rtl/pc386_vga.sv) | VGA registers, the port and MMIO FIFO, planar read and write logic, the write coalescer, the port 1 arbiter |
 | [`rtl/pc386_vga_scanout.sv`](rtl/pc386_vga_scanout.sv) | CRTC raster at the guest dot clock, line prefetch, attribute controller, DAC, capture writer |

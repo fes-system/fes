@@ -13,7 +13,13 @@ BIOS_NATIVE_AICA ?= 0
 BIOS_AICA_SDRAM ?= 0
 BIOS_BOARD_LOADER ?= $(BIOS_BOARD_GDROM)
 BIOS_MENU_CONTROLLER ?= 0
+# 1 builds the BIOS models with the SCI and SCIF register stubs.
+BIOS_STUB_SERIAL ?= 0
 TEST_ONE_HOT_STAGE ?= 0
+# NO_USER_BREAK=1 tests the build that keeps the user break registers and never breaks.
+NO_USER_BREAK ?= 0
+USER_BREAK_DEFINE := $(if $(filter 1,$(NO_USER_BREAK)),-DFES_DC_NO_USER_BREAK)
+SIM_DIR := sim$(if $(filter 1,$(NO_USER_BREAK)),-no-user-break)
 LPDDR4_BOARD := ../../../../boards/de25nano/dreamcast
 LPDDR4_TOP := fes_de25_dreamcast_system
 RUNTIME_SRC := $(abspath ../../../../../libmister-runtime/src)
@@ -22,11 +28,11 @@ RTL := fes_sh4_icache.sv fes_sh4_dcache.sv fes_sh4_mmu.sv fes_sh4_integer.sv fes
 PROJECT := $(TOP).qpf $(TOP).qsf $(TOP).sdc fes_sh4_fsca.hex
 QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 
-.PHONY: test fit fit-holly bios-model bios-lpddr4-model bios bios-gdrom-test pvr-display-test sq-stage-test
+.PHONY: test fit fit-holly bios-model bios-lpddr4-model bios bios-gdrom-test pvr-display-test sq-stage-test serial-stub-test
 bios-model:
 	mkdir -p "$(BUILD)/bios"
 	cp fes_sh4_fsca.hex "$(BUILD)/bios"
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module $(TOP) "-GEXTERNAL_MEMORY=1'b1" "-GINTERNAL_HOLLY=1'b$(BIOS_HOLLY)" \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall $(USER_BREAK_DEFINE) $(if $(filter 1,$(BIOS_STUB_SERIAL)),-DFES_DC_STUB_SERIAL) --top-module $(TOP) "-GEXTERNAL_MEMORY=1'b1" "-GINTERNAL_HOLLY=1'b$(BIOS_HOLLY)" \
 		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=$(BIOS_HOLLY) -I$(RUNTIME_SRC)" \
 		--Mdir "$(BUILD)/bios" $(RTL) $(HOLLY_RTL) "$(abspath bios_probe.cpp)"
 
@@ -35,7 +41,7 @@ bios-lpddr4-model:
 	cp fes_sh4_fsca.hex "$(BUILD)/bios-lpddr4"
 	$(PYTHON) "$(LPDDR4_BOARD)/build.py" sim --output "$(BUILD)/bios-lpddr4" \
 		--rtc-power-on-seconds "$(BIOS_RTC_POWER_ON_SECONDS)" $(if $(filter 1,$(BIOS_BOARD_LOADER)),--board-loader) $(if $(filter 1,$(BIOS_BOARD_GDROM)),--board-gdrom) $(if $(filter 1,$(BIOS_MENU_CONTROLLER)),--menu-controller) $(if $(filter 1,$(BIOS_NATIVE_AICA)),--native-aica) $(if $(filter 1,$(BIOS_AICA_SDRAM)),--aica-sdram)
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --savable -Wall --top-module $(LPDDR4_TOP) \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --savable -Wall $(USER_BREAK_DEFINE) $(if $(filter 1,$(BIOS_STUB_SERIAL)),-DFES_DC_STUB_SERIAL) --top-module $(LPDDR4_TOP) \
 		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=1 -DFES_BIOS_AXI_VRAM=1 -DFES_BIOS_BOARD_LOADER=$(BIOS_BOARD_LOADER) -DFES_BIOS_BOARD_GDROM=$(BIOS_BOARD_GDROM) -DFES_BIOS_NATIVE_AICA=$(BIOS_NATIVE_AICA) -DFES_BIOS_AICA_SDRAM=$(BIOS_AICA_SDRAM) -I$(RUNTIME_SRC) -I$(abspath $(LPDDR4_BOARD)) -I$(CURDIR)" \
 		--Mdir "$(BUILD)/bios-lpddr4" $(RTL) $(HOLLY_RTL) \
 		"$(LPDDR4_BOARD)/fes_dreamcast_flash.sv" "$(LPDDR4_BOARD)/fes_dreamcast_vram_axi.sv" \
@@ -71,11 +77,18 @@ sq-stage-test:
 		fes_dreamcast_sq_stage.sv fes_dreamcast_sq_stage_tb.sv
 	"$(BUILD)/sq-stage/Vfes_dreamcast_sq_stage_tb"
 
-test: bios-gdrom-test pvr-display-test sq-stage-test
+# The DE25 Dreamcast --stub-serial variant: SCI and SCIF as register stubs.
+serial-stub-test:
 	mkdir -p "$(BUILD)"
-	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --assert -Wall --top-module fes_sh4_tb "-GONE_HOT_STAGE=1'b$(TEST_ONE_HOT_STAGE)" \
-		--Mdir "$(BUILD)/sim" $(RTL) fes_sh4_icache_tb.sv fes_sh4_mmu_tb.sv fes_sh4_fp_arithmetic_tb.sv fes_sh7091_bsc_tb.sv fes_sh7091_gpio_tb.sv fes_sh7091_cpg_tb.sv fes_sh7091_tmu_tb.sv fes_sh7091_dmac_tb.sv fes_sh7091_rtc_tb.sv fes_sh7091_scif_tb.sv fes_sh7091_sci_tb.sv fes_sh7091_ubc_tb.sv fes_dreamcast_c2dma_tb.sv fes_dreamcast_root_bus_tb.sv fes_dreamcast_g2_tb.sv fes_dreamcast_peripheral_bus_tb.sv fes_sh4_tb.sv fes_sh4_gpr_monitor.sv
-	"$(BUILD)/sim/Vfes_sh4_tb"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --assert -Wall -DFES_DC_STUB_SERIAL \
+		--top-module fes_sh7091_serial_stub_tb --Mdir "$(BUILD)/serial-stub" $(RTL) fes_sh7091_serial_stub_tb.sv
+	"$(BUILD)/serial-stub/Vfes_sh7091_serial_stub_tb"
+
+test: bios-gdrom-test pvr-display-test sq-stage-test serial-stub-test
+	mkdir -p "$(BUILD)"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --assert -Wall $(USER_BREAK_DEFINE) --top-module fes_sh4_tb "-GONE_HOT_STAGE=1'b$(TEST_ONE_HOT_STAGE)" \
+		--Mdir "$(BUILD)/$(SIM_DIR)" $(RTL) fes_sh4_icache_tb.sv fes_sh4_mmu_tb.sv fes_sh4_fp_arithmetic_tb.sv fes_sh7091_bsc_tb.sv fes_sh7091_gpio_tb.sv fes_sh7091_cpg_tb.sv fes_sh7091_tmu_tb.sv fes_sh7091_dmac_tb.sv fes_sh7091_rtc_tb.sv fes_sh7091_scif_tb.sv fes_sh7091_sci_tb.sv fes_sh7091_ubc_tb.sv fes_dreamcast_c2dma_tb.sv fes_dreamcast_root_bus_tb.sv fes_dreamcast_g2_tb.sv fes_dreamcast_peripheral_bus_tb.sv fes_sh4_tb.sv fes_sh4_gpr_monitor.sv
+	"$(BUILD)/$(SIM_DIR)/Vfes_sh4_tb"
 
 fit: FIT_DIR = $(BUILD)/fit
 fit-holly: FIT_DIR = $(BUILD)/fit-holly

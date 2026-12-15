@@ -82,7 +82,7 @@ ROAD_TRACE_SOURCES = {
     'fes_dreamcast_gdrom.sv': 'e66bbd426e4b47b2a1d9f340c26531f299cdad2ccdcd408fcd62f2578e0910cf',
     'fes_dreamcast_hps_boot.sv': 'c32b8b250c6708311048e3cd76784d6b7045ad5917cb47cd46992b910f984dda',
     'fes_dreamcast_pvr_dma.sv': 'ac304f605127c7bb117b4c41b868df9226c5e25899dcff257c1219288ae2ab7f',
-    'fes_sh4.sv': 'c253b6f99cdf628edb22e4a94b93b567d6532b8e82883a5a7b047666a67b4c72',
+    'fes_sh4.sv': '1d3b9038f43d85f2e593e682648287be18d177cbda617e3db99c82efd32b2e49',
     'fes_sh7091_dmac.sv': 'b382babc66e7a13c0a5ff83e2292dfc22e6e8655f3615745ddc05110d0a1e3ed',
 }
 # The packed framebuffer and palette bus change the reset fanout again.

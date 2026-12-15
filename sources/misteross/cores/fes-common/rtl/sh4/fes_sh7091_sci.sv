@@ -1,3 +1,80 @@
+`ifdef FES_DC_STUB_SERIAL
+// SH7091 SCI register stub for a board whose serial pins are not connected.
+// Every register is one byte; another access width reads zero or is ignored.
+// The transmitter is always empty and idle, the receiver never has data.
+//
+//   SCSMR1  +00  R/W  reset 00
+//   SCBRR1  +04  R/W  reset ff
+//   SCSCR1  +08  R/W  reset 00
+//   SCTDR1  +0c  R/W  reset ff; the byte reads back and is never sent
+//   SCSSR1  +10  R    84 (TDRE and TEND) with MPBT, the only writable bit
+//   SCRDR1  +14  R    always 00
+//   SCSPTR1 +1c  R/W  EIO, SPB1IO and SPB0IO read back; SPB1DT reads its
+//                     latch while the port drives SCK, 1 where the full
+//                     controller drives a serial clock and 0 otherwise;
+//                     SPB0DT reads the RxD level, 1
+//
+// Standby or module stop resets the registers, as in the full controller.
+// TXI follows SCSCR1.TIE and TEI follows SCSCR1.TEIE because TDRE and TEND
+// are always set, as they are today while the transmitter is idle. No receive
+// interrupt and no DMA request exists.
+module fes_sh7091_sci (
+    input  logic        clk, reset, stopped,
+    input  logic        request,
+    input  logic [3:0]  index,
+    input  logic [3:0]  rmask, wstrb,
+    input  logic [7:0]  wdata,
+    output logic        rvalid,
+    output logic [31:0] rdata,
+    output logic [3:0]  irq
+);
+    logic [7:0] mode, control, baud, transmit_data;
+    logic [3:0] port_control;
+    logic multiprocessor_bit, read_byte, write_byte;
+
+    assign read_byte = request && !stopped && wstrb == 0 && rmask == 4'h1;
+    assign write_byte = request && !stopped && wstrb == 4'h1;
+    assign irq = {control[2], control[7], 2'b00};
+
+    always_ff @(posedge clk) begin
+        rvalid <= !reset && request && wstrb == 0;
+        if (reset || stopped) begin
+            if (request && wstrb == 0)
+                rdata <= 0;
+            mode <= 0;
+            control <= 0;
+            baud <= '1;
+            multiprocessor_bit <= 0;
+            port_control <= 0;
+            transmit_data <= '1;
+        end else begin
+            if (request && wstrb == 0) begin
+                rdata <= 0;
+                if (read_byte) case (index)
+                    0: rdata[7:0] <= mode;
+                    1: rdata[7:0] <= baud;
+                    2: rdata[7:0] <= control;
+                    3: rdata[7:0] <= transmit_data;
+                    4: rdata[7:0] <= {7'b1000010, multiprocessor_bit};
+                    7: rdata[7:0] <= {port_control[3], 3'b0, port_control[2],
+                                      !control[1] && (mode[7] || control[0] || (port_control[2] && port_control[1])),
+                                      port_control[0], 1'b1};
+                    default: ;
+                endcase
+            end
+            if (write_byte) case (index)
+                0: mode <= wdata;
+                1: baud <= wdata;
+                2: control <= wdata;
+                3: transmit_data <= wdata;
+                4: multiprocessor_bit <= wdata[0];
+                7: port_control <= {wdata[7], wdata[3:1]};
+                default: ;
+            endcase
+        end
+    end
+endmodule
+`else
 // SH7091 SCI register file and double-buffered serial paths.
 module fes_sh7091_sci (
     input  logic        clk, reset, peripheral_tick, stopped,
@@ -204,3 +281,4 @@ module fes_sh7091_sci (
         end
     end
 endmodule
+`endif

@@ -5,6 +5,7 @@ package dwc2
 import (
 	"encoding/binary"
 	"fmt"
+	"runtime"
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/usb"
@@ -24,9 +25,63 @@ func (h *MultiHost) haltChannel(ch int) error {
 func (h *MultiHost) haltChannelCapture(ch int) (uint32, error) {
 	c := h.io.Read32(chReg(ch, hcchar))
 	if c&channelEnable != 0 {
+		// In DWC2 Slave/PIO mode, writing CHDIS submits an internal channel-disable
+		// entry through the corresponding TX request queue and may stall while
+		// unread GRXSTSP status/payload entries sit in the shared RX FIFO.
+		qReg := uint32(nptxstatus)
+		if (c>>18)&3 == uint32(usb.TransferInterrupt) {
+			qReg = ptxstatus
+		}
+		qDeadline := h.io.Now().Add(5 * time.Millisecond)
+		for n := 0; n < 100000; n++ {
+			if !h.inConsumeRX && h.io.Read32(gint)&gintRXFLVL != 0 {
+				if err := h.drainRXIntoSlots(64); err != nil {
+					return 0, err
+				}
+			}
+			if (h.io.Read32(qReg)>>16)&255 != 0 || !h.io.Now().Before(qDeadline) {
+				break
+			}
+			if n&255 == 255 {
+				runtime.Gosched()
+			}
+		}
 		h.io.Write32(chReg(ch, hcchar), c|channelEnable|channelDisable)
-		if err := h.waitReg(chReg(ch, hcchar), channelEnable, 0, 50*time.Millisecond); err != nil {
-			return 0, fmt.Errorf("dwc2: ch %d failed to halt: %w", ch, err)
+		deadline := h.io.Now().Add(50 * time.Millisecond)
+		var last uint32
+		halted := false
+		for n := 0; n < 1000000; n++ {
+			if !h.inConsumeRX && h.io.Read32(gint)&gintRXFLVL != 0 {
+				if err := h.drainRXIntoSlots(64); err != nil {
+					return 0, err
+				}
+			}
+			last = h.io.Read32(chReg(ch, hcchar))
+			if last&channelEnable == 0 {
+				halted = true
+				break
+			}
+			if !h.io.Now().Before(deadline) {
+				break
+			}
+			if n&255 == 255 {
+				runtime.Gosched()
+			}
+		}
+		if !halted {
+			return 0, fmt.Errorf(
+				"dwc2: ch %d failed to halt hcchar=%#x hcint=%#x hcsplit=%#x hctsiz=%#x hprt=%#x gint=%#x nptx=%#x ptx=%#x hfnum=%#x",
+				ch,
+				last,
+				h.io.Read32(chReg(ch, hcint)),
+				h.io.Read32(chReg(ch, hcsplit)),
+				h.io.Read32(chReg(ch, hctsiz)),
+				h.io.Read32(hprt),
+				h.io.Read32(gint),
+				h.io.Read32(nptxstatus),
+				h.io.Read32(ptxstatus),
+				h.io.Read32(hfnum),
+			)
 		}
 	}
 	ints := h.io.Read32(chReg(ch, hcint))
@@ -117,7 +172,11 @@ func (h *MultiHost) armSlot(ch int, completeSplit bool) error {
 			}
 			s.startFrame = wire
 		} else {
-			if (wire>>3)&0x7ff != (s.startFrame>>3)&0x7ff {
+			missed := (wire>>3)&0x7ff != (s.startFrame>>3)&0x7ff
+			if epType == uint32(usb.TransferBulk) {
+				missed = ((wire - s.startFrame) & 0x3fff) > 16
+			}
+			if missed {
 				// Missed translator window: restart SSPLIT on next frame rather
 				// than fatally retiring the device.
 				s.completeSplit = false
@@ -199,6 +258,10 @@ func (h *MultiHost) armSlot(ch int, completeSplit bool) error {
 // consumeSlotRX processes one RX FIFO entry targeting a non-CH0 channel slot
 // with full ownership, armed-state, IN direction, buffer size, and DATA PID checks.
 func (h *MultiHost) consumeSlotRX(ch, count int, dpid, kind uint32) error {
+	prevConsume := h.inConsumeRX
+	h.inConsumeRX = true
+	defer func() { h.inConsumeRX = prevConsume }()
+
 	if ch <= 0 || ch >= h.channels {
 		// Unexpected channel in RX FIFO: drain words to keep FIFO healthy.
 		if kind == 2 {

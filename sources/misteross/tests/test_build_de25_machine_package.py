@@ -59,11 +59,11 @@ class MachineProducerTests(unittest.TestCase):
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory(prefix='de25-machine-producer-test-')
         cls.addClassCleanup(cls.temp.cleanup)
-        cls.root = Path(cls.temp.name)
+        cls.root = Path(cls.temp.name) / 'sources/misteross'
         # The real captured closure of both machines, laid out as a source module.
         cls.captured = {}
         for producer in PRODUCERS:
-            spec = producer.MACHINE.spec(ROOT)
+            spec = producer.MACHINE.selected_spec(ROOT, None)
             cls.captured[producer] = spec.board.capture(spec)
         c64_spec = c64.MACHINE.spec(ROOT)
         cls.native_c64_captured = c64_spec.board.capture(c64_spec, model='nativepal')
@@ -112,7 +112,7 @@ class MachineProducerTests(unittest.TestCase):
                 self.assertEqual((parameters['model'], parameters['firmware_bytes']), (model, size))
                 self.assertEqual(parameters['firmware_delivery'], 'gp-firmware-upload-v1')
                 self.assertEqual(parameters['guest_memory'],
-                                 'hps-window' if producer in (spectrum, c64) else 'board-sdram')
+                                 'hps-window' if producer in (spectrum, atari_st, c64, pcxt) else 'board-sdram')
                 self.assertEqual(parameters['programming_profile'], 'de25-linux-computer-v1')
                 self.assertEqual(parameters['machine_clock_hz'], MACHINE_CLOCK[producer])
                 self.assertFalse(parameters['expansion_socket'])
@@ -143,7 +143,7 @@ class MachineProducerTests(unittest.TestCase):
                                                       'programming_profile': 'de25-linux-computer-v1'})
                 self.assertEqual(manifest['abi'], {'id': 'fes.computer', 'major': 1, 'minor': ABI_MINOR[producer]})
                 window_ifaces = ({'fes.memory.hps-ddr', 'fes.fabric.de25-hps-window', 'fes.capture.de25-native'}
-                                 if producer in (spectrum, c64) else set())
+                                 if producer in (spectrum, atari_st, c64, pcxt) else set())
                 self.assertEqual({i['id'] for i in manifest['interfaces']}, SHELL | media | window_ifaces)
                 # Only a disk controller, declared beside its disk unit, and the
                 # snapshot classes the cassette unit runs are optional.
@@ -151,7 +151,7 @@ class MachineProducerTests(unittest.TestCase):
                                  (media & {'fes.media.spectrum-disk-plus3', 'fes.media.spectrum-disk-trdos',
                                            'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128',
                                            'fes.media.spectrum-snapshot-plus3'}) |
-                                 ({'fes.capture.de25-native'} if producer in (spectrum, c64) else set()))
+                                 ({'fes.capture.de25-native'} if producer in (spectrum, atari_st, c64, pcxt) else set()))
                 versions = {i['id']: (i['major'], i['minor']) for i in manifest['interfaces']}
                 self.assertEqual(versions['fes.fabric.de25-scanout'], (1, 3))
                 self.assertEqual(versions['fes.fabric.firmware-upload'], (1, 0))
@@ -343,8 +343,9 @@ class MachineProducerTests(unittest.TestCase):
         self.assertEqual(capture, {'NATIVE_CAPTURE': 1, 'CAPTURE_AUDIO_N': 117, 'CAPTURE_AUDIO_D': 293750})
         self.assertEqual(spec.model_clock('486sx')['clock'] * capture['CAPTURE_AUDIO_N'] /
                          capture['CAPTURE_AUDIO_D'], 48000)
-        self.assertEqual(json.loads(parameters['firmware']),
-                         {**sealer.firmware_digests(ROOT), 'rom_hex': sealer.pinned_rom_digest(ROOT)})
+        self.assertEqual(parameters['firmware_profile'], 'fes-at')
+        self.assertEqual(json.loads(parameters['firmware']), tomllib.loads((ROOT / spec.FES_BIOS_LOCK).read_text()))
+        self.assertIn(spec.FES_BIOS_LOCK, json.loads(record)['source_inputs'])
         self.assertIs(parameters['x87_present'], False)
         # The DE25 machine is the 486SX identity (pc386/build.py I486), set in the record.
         self.assertEqual((parameters['model'], parameters['i486']), ('486sx', 1))
@@ -362,6 +363,7 @@ class MachineProducerTests(unittest.TestCase):
         (work / 'build-inputs.json').write_bytes(record)
         manifest = tomllib.loads(pc386.manifest(record, payload).decode())
         self.assertEqual(manifest['format'], 2)
+        self.assertIn('FES AT BIOS and Super VGA BIOS', manifest['core']['description'])
         self.assertEqual(manifest['abi'], {'id': 'fes.computer', 'major': 1, 'minor': 1})
         versions = {i['id']: (i['major'], i['minor']) for i in manifest['interfaces']}
         self.assertNotIn('fes.media.pc-floppy', versions)
@@ -459,6 +461,7 @@ class MachineProducerTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root / 'build', ignore_errors=True)
         payload = work / 'core.rbf'
         payload.write_bytes(b'unqualified payload fixture')
+        self.assertEqual(records['486dx']['firmware_profile'], 'fes-at')
         dx_record = pc386.create_build_record(self.root, REPOSITORY, self.revision, tools, self.execution,
                                               self.captured[pc386], model='486dx')
         (work / 'build-inputs.json').write_bytes(dx_record)
@@ -478,10 +481,10 @@ class MachineProducerTests(unittest.TestCase):
                       pc386.MACHINE.spec(ROOT).board.capture(spec))
         self.assertIn('maximumPendingWriteTransactions 16',
                       (ROOT / 'boards/de25nano/pc386/fes_de25_pc386_standard_hw.tcl').read_text())
-        for non_min in (pcxt,):
-            rec = json.loads(self.record(non_min, next(iter(non_min.MACHINE.descriptions))))['parameters']
-            self.assertNotIn('minimal_scanout', rec)
-            self.assertEqual(rec['fifo_reset_sharing'], 'shared-fifo-reset-release-v2')
+        for min_machine in (pcxt,):
+            rec = json.loads(self.record(min_machine, next(iter(min_machine.MACHINE.descriptions))))['parameters']
+            self.assertTrue(rec['minimal_scanout'])
+            self.assertNotIn('fifo_reset_sharing', rec)
 
     def test_fitter_seed_reaches_the_record_and_the_qsf_and_seed_one_changes_nothing(self):
         """--seed: the record carries it and the QSF's one SEED assignment takes it. Seed 1, the
@@ -516,7 +519,7 @@ class MachineProducerTests(unittest.TestCase):
             'cores/fes-common/generated/fes_pcxt_isa.vh': (ROOT / 'cores/fes-common/generated/fes_pcxt_isa.vh').read_bytes(),
         }
         with tempfile.TemporaryDirectory(prefix='de25-machine-isolation-') as temp:
-            isolated = Path(temp)
+            isolated = Path(temp) / "sources/misteross"
             shutil.copytree(self.root, isolated, dirs_exist_ok=True)
             for name, content in extras.items():
                 path = isolated / name

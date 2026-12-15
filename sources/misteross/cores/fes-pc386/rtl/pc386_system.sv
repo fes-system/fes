@@ -158,14 +158,15 @@ module pc386_system #(
     // signed wire into a parameterised cell (DeanoC/yosys#71).
     wire [15:0] mouse_dx, mouse_dy;
     wire [1:0] mouse_buttons;
+    wire [15:0] controller_buttons;
     /* verilator lint_off PINCONNECTEMPTY */
     fes_computer_mailbox_core #(
-        .ENABLE_KEYBOARD_EVENTS(1), .ENABLE_MOUSE(1), .ENABLE_AUDIO(1), .ENABLE_SESSION_DISPLAY(1),
+        .ENABLE_KEYBOARD_EVENTS(1), .ENABLE_PORTS(1), .ENABLE_MOUSE(1), .ENABLE_AUDIO(1), .ENABLE_SESSION_DISPLAY(1),
         .ENABLE_ATA_DISK(1), .ENABLE_PERSISTENCE(1), .ENABLE_PC386_MACHINE(1), .ENABLE_WALL_CLOCK(1),
         .ENABLE_PC_FLOPPY(1)
     ) gp_mailbox (
         .clk(clk), .gpo(gpo), .build_id(build_id), .gpi(gpi),
-        .exec_reset(exec_reset), .keyboard_rows(), .controller_buttons(),
+        .exec_reset(exec_reset), .keyboard_rows(), .controller_buttons(controller_buttons),
         .mouse_valid(mouse_valid), .mouse_dx(mouse_dx), .mouse_dy(mouse_dy), .mouse_buttons(mouse_buttons),
         .mouse_ready(mouse_ready),
         .media_write_addr(), .media_write_data(), .media_write_enable(), .media_write_unit(),
@@ -388,6 +389,7 @@ module pc386_system #(
         .key_event_status(key_event_status),
         .mouse_valid(mouse_valid), .mouse_dx(mouse_dx[7:0]),
         .mouse_dy(mouse_dy[7:0]), .mouse_buttons(mouse_buttons), .mouse_ready(mouse_ready),
+        .controller_buttons(controller_buttons),
         // 640 KiB and 15 MiB of extended memory: 16 MiB of RAM, ram_top below.
         .base_kib(16'd640), .extended_kib(16'd15360), .above16m_64k(16'd0),
         .sb_base_high(sb_base_high), .sb_irq(sb_irq), .sb_dma(sb_dma), .ems_pages(EMS_PAGES), .cmos_busy(cmos_busy),

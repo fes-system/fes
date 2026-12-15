@@ -38,10 +38,12 @@ CORE = 'fes.pc386'
 # (Deano, 7 Dec 2026, #38).
 TABLES = {CORE: 'boards/de25nano/pc386/signoff_bases.py', 'fes.pcp5': 'boards/de25nano/pcp5/signoff_bases.py',
           'fes.c64': 'boards/de25nano/c64/signoff_bases.py',
+          'fes.atari-st': 'boards/de25nano/atari-st/signoff_bases.py',
           'fes.spectrum': 'boards/de25nano/spectrum/signoff_bases.py',
           'fes.spectrum128': 'boards/de25nano/spectrum/signoff_bases.py',
           'fes.spectrum-plus3': 'boards/de25nano/spectrum/signoff_bases.py',
-          'fes.pentagon': 'boards/de25nano/spectrum/signoff_bases.py'}
+          'fes.pentagon': 'boards/de25nano/spectrum/signoff_bases.py',
+          'fes.pcxt-dos': 'boards/de25nano/pcxt/signoff_bases.py'}
 # MiSTer ports (ADR 0011). Deano chose (11 Dec 2026) to admit a port's own
 # findings, those inside its core (emu), by a reviewed table per port in fes,
 # beside its config/ports.toml row and reviewed in the PR that pins the port.

@@ -70,7 +70,9 @@ What this script ([`provision-cloud-shell.sh`](../scripts/gcp-burst/provision-cl
 - Creates `fes-gcp-burst` (`c3d-standard-16`, `--no-address`, Ubuntu 24.04 LTS,
   400 GB `pd-balanced`, Frankfurt `europe-west3-a`) with a startup script that
   installs all Verilator/Quartus runtime packages, Tailscale, `/data`
-  directories, and `fes-idle-poweroff.timer`.
+  directories, `fes-idle-poweroff.timer`, and the `fes-quartus-prune` units.
+  The prune timer is enabled once `install-quartus-prune-timer.sh` has copied
+  `quartus_jobs.py` and written the service user drop-in.
 - Creates a restricted custom IAM role (`fesBurstWaker`) with **only**
   `compute.instances.get` and `compute.instances.start`, creates service account
   `fes-burst-waker`, and binds it to **`fes-gcp-burst` alone** (it cannot create,
@@ -145,12 +147,26 @@ What this script ([`provision-cloud-shell.sh`](../scripts/gcp-burst/provision-cl
    ```sh
    bash scripts/gcp-burst/sync-from-powerboat.sh
    bash scripts/gcp-burst/sync-from-powerboat.sh --dry-run
-   bash scripts/gcp-burst/sync-from-powerboat.sh --prune
+   bash scripts/gcp-burst/sync-from-powerboat.sh --prune --dry-run
+   bash scripts/gcp-burst/sync-from-powerboat.sh --prune --prune-min-age 14
    ```
-   `--prune` removes unpinned `tools/<tool>/<key>` directories on the VM. It
-   never deletes a pinned key or `slots/`, and it deletes nothing if the
-   remote snapshot fails or is incomplete. `--dry-run` only prints remote
-   writes (`rm`, `mkdir`, `rsync`, `chmod`); it does not change the VM.
+   `--prune` is prune-only. It does not rsync Quartus (`/data/altera_pro` or
+   `intelFPGA_lite`), the toolchain cache, or the vendor archive, and it does
+   not create or remove `/tmp/fes-keepawake`. It removes unpinned
+   `tools/<tool>/<key>` directories that are older than `--prune-min-age`
+   days (default 14, or `FES_BURST_PRUNE_MIN_AGE_DAYS`) and that no process
+   has open. The open check reads `/proc` (current directory, file
+   descriptors, and mapped files), the same question `lsof` or `fuser`
+   answer. It never deletes a pinned key or `slots/`. A failed or incomplete
+   `ready.json` snapshot aborts and deletes nothing. `--prune --dry-run`
+   prints `would remove` lines and does not sync.
+
+   A sync without `--prune` still rsyncs Quartus with `--delete` and toggles
+   the keepawake stamp, so do not run it while a build is using those trees.
+   `--dry-run` without `--prune` only prints those remote writes (`rm`,
+   `mkdir`, `rsync`, `chmod`, and the prune-timer install). After a real
+   sync, the script runs `install-quartus-prune-timer.sh`. That needs
+   passwordless sudo on the VM; if it fails, the toolchain copy still stands.
    `FES_DE25_VENDOR_ARCHIVE` or `--vendor-archive`
    overrides the source zip; the default is
    `/home/deano/hil-assets/de25-kit-software-base/build-20261121/cache/` plus
@@ -189,8 +205,12 @@ newest 10 runs plus every run younger than 24 hours; older runs outside that
 retention window are removed. Kept runs are slimmed automatically: the full
 `src/` checkout and intermediate build trees are dropped, while `result.json`,
 logs, Quartus reports (`*.rpt`, `*.summary`) and final bitstreams such as
-`core.rbf` are preserved. Cleanup is best-effort and skips active or
-unverifiable jobs and any time a Quartus lease is held or cannot be checked.
+`core.rbf` are preserved. Cleanup is best-effort. A run is left alone when its own PID is live or
+unverifiable, or when that run holds a Quartus lease. Another slot's lease
+does not stop the pass. A delete or slim that fails is logged and that run
+is skipped; the rest of the pass continues. Before a delete, the run tree is
+made owner-writable, including a mode `0555` `result/package-out/<hash>/`
+directory. `package/` itself is left untouched by a slim.
 
 Callers that need build intermediates must pull them promptly after
 `result.json` appears, before host-side cleanup runs. Configure retention in
@@ -205,6 +225,39 @@ auto_prune = true
 
 When `runs.auto_prune` is omitted, pruning defaults to enabled. Set it to the
 TOML boolean `false` or use `FES_QUARTUS_AUTO_PRUNE=0` to disable it.
+
+Ad-hoc build directories that are not under `runs/` are listed in
+`extra_roots`. A path with no glob is a directory whose child directories are
+aged. A glob selects the directories that are aged. They are reported and
+not deleted until `extra_roots_apply` is true. Nothing with a live PID, a
+live working directory, or a lease that cannot be tied to a path is removed.
+On `fes-gcp-burst`, set:
+
+```toml
+[runs]
+keep_last = 12
+max_age_hours = 24
+auto_prune = true
+extra_roots_apply = true
+extra_root_max_age_hours = 24
+extra_roots = [
+  "/data/k38-v2-builds",
+  "/data/projects/fes-pcp5-dx-*",
+  "/data/k72-gate-builds",
+  "/data/k38-p5fix-builds",
+  "/data/projects/fes-quartus/retained",
+]
+```
+
+The VM powers off when idle, so the prune timer uses `Persistent=true` with
+an hourly `OnCalendar` and `OnBootSec=2min`. The unit files are
+`scripts/gcp-burst/systemd/fes-quartus-prune.service` and `.timer`. The
+startup script writes them; this installs the modules, runs the service as
+the Quartus user, and enables the timer:
+
+```sh
+bash scripts/gcp-burst/install-quartus-prune-timer.sh
+```
 
 The retention limits currently applied on the build hosts are:
 

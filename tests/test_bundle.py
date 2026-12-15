@@ -86,7 +86,8 @@ class BundleTest(unittest.TestCase):
                 module._build_package(source, recipe=recipe, env=cuda_env)
             self.assertEqual(len(run_mock.call_args_list), 2)
             fw_cmd, build_cmd = [call.args[0] for call in run_mock.call_args_list]
-            self.assertEqual(fw_cmd, [sys.executable, "scripts/build_pc386_firmware.py", "--download"])
+            self.assertEqual(fw_cmd, [sys.executable, "cores/fes-pc386/firmware/fes_at/build.py",
+                                      "--rom", "--download"])
             self.assertIn(recipe.producer_script, build_cmd)
             self.assertIn("--gpu-router", build_cmd)
             self.assertEqual(build_cmd[build_cmd.index("--gpu-router") + 1], "CUDA")

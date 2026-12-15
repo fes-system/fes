@@ -444,6 +444,30 @@ func (h *Hub) emit(ev DeviceEvent) {
 // Bluetooth returns the underlying Bluetooth manager.
 func (h *Hub) Bluetooth() *bt.Manager { return h.bt }
 
+// WiredCounts returns the count of currently attached wired USB keyboards,
+// mice, and gamepads without allocating.
+func (h *Hub) WiredCounts() (keyboards, mice, gamepads int) {
+	if h == nil {
+		return 0, 0, 0
+	}
+	for i := range h.wiredKeyboards {
+		if h.wiredKeyboards[i].active {
+			keyboards++
+		}
+	}
+	for i := range h.wiredMice {
+		if h.wiredMice[i].active {
+			mice++
+		}
+	}
+	for i := range h.wiredGamepads {
+		if h.wiredGamepads[i].active {
+			gamepads++
+		}
+	}
+	return keyboards, mice, gamepads
+}
+
 // Ready returns the underlying bus interrupt notification channel, or nil.
 func (h *Hub) Ready() <-chan struct{} {
 	if h == nil || h.bus == nil {

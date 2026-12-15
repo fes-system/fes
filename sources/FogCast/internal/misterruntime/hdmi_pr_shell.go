@@ -51,8 +51,9 @@ func (c *Client) HdmiPrShell(ctx context.Context, req protocol.HdmiPrShellReques
 			Protocol          int    `json:"protocol"`
 			Operation         string `json:"operation"`
 			Persona           string `json:"persona"`
+			FirmwarePath      string `json:"firmware_path,omitempty"`
 			RequiresHpsWindow bool   `json:"requires_hps_window,omitempty"`
-		}{2, op, req.Persona, req.RequiresHpsWindow}
+		}{2, op, req.Persona, req.FirmwarePath, req.RequiresHpsWindow}
 	default:
 		payload = struct {
 			Protocol  int    `json:"protocol"`

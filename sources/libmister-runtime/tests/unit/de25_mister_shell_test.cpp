@@ -42,6 +42,12 @@ public:
 			*value = (busy ? (--busy, FesMisterShellStatusGpoBusy) : 0) | (video_ready ? FesMisterShellStatusVideoReady : 0);
 			break;
 		case FesMisterShellFaultOffset: *value = fault; break;
+		case FesMisterShellUartOffset:
+			// Reading with VALID set takes the byte and clears OVERFLOW.
+			*value = uart.empty() ? 0 : FesMisterShellUartValid | std::uint8_t(uart[0]);
+			if (uart_overflow) *value |= FesMisterShellUartOverflow;
+			if (!uart.empty()) { uart.erase(0, 1); uart_overflow = false; }
+			break;
 		case FesMisterShellReplyOffset:
 			// The reply completes display_latency reads after the command.
 			if (display_busy && !--display_busy && !display_hang) {
@@ -100,6 +106,8 @@ public:
 	bool reply_toggle = false, display_hang = false;
 	std::uint32_t reply = 0, extra_reply_bits = 0, version = FesMisterShellVersion;
 	std::string config = "Template;;O1,Aspect ratio,4:3,16:9;";
+	std::string uart;
+	bool uart_overflow = false;
 	std::vector<std::uint32_t> reads;
 };
 
@@ -206,6 +214,110 @@ void TestConfigurationStringStopsAtItsFirstZero()
 	assert(MisterCoreName("").empty());
 }
 
+// The core's UART_TXD lines (1.2): each ends at a newline, carriage returns
+// dropped, and a step leaves a line it has not finished for the next one.
+void TestTheConsoleReturnsTheCoresFinishedLines()
+{
+	FakeShell fake;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	std::vector<ConsoleLine> lines;
+	fake.uart = "early";
+	assert(driver.ServiceConsole(100, &lines).ok() && lines.empty() && fake.uart == "early");
+	assert(driver.Identify(context, 100).error.ok());
+	fake.uart = "pass 1 ok\r\npass 2 \x01";
+	assert(driver.ServiceConsole(100, &lines).ok() && fake.uart.empty());
+	assert(lines.size() == 1 && lines[0].text == "pass 1 ok" && !lines[0].overflow);
+	fake.uart = "ok\n";
+	assert(driver.ServiceConsole(100, &lines).ok());
+	assert(lines.size() == 2 && lines[1].text == "pass 2 ?ok");
+	// A long line is cut into pieces.
+	fake.uart = std::string(400, 'x');
+	assert(driver.ServiceConsole(100, &lines).ok() && lines.size() == 3 && lines[2].text.size() == 160);
+	assert(driver.ServiceConsole(100, &lines).ok() && lines.size() == 4 && fake.uart.empty());
+}
+
+// The FIFO keeps a fragment and drops what the core sends next. The fragment
+// is the overflowed line; the later bytes do not join it into an intact one.
+void TestOverflowCutsTheBufferedFragment()
+{
+	FakeShell fake;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	assert(driver.Identify(context, 100).error.ok());
+	std::vector<ConsoleLine> lines;
+	fake.uart = "fr";
+	assert(driver.ServiceConsole(100, &lines).ok() && lines.empty());
+	fake.uart = "ag";
+	fake.uart_overflow = true;
+	assert(driver.ServiceConsole(100, &lines).ok());
+	assert(lines.size() == 1 && lines[0].text == "frag" && lines[0].overflow);
+	fake.uart = "ment\nclean\n";
+	assert(driver.ServiceConsole(100, &lines).ok());
+	assert(lines.size() == 2 && lines[1].text == "clean" && !lines[1].overflow);
+	for (const ConsoleLine& line : lines) assert(line.text != "fragment" && !(line.overflow && line.text.empty()));
+}
+
+// The warning belongs on the line the loss cut. A finished line ahead of the
+// retained bytes, and a step with nothing open, stay unflagged.
+void TestOverflowIsNotAnEmptyOrUnrelatedLine()
+{
+	FakeShell fake;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	assert(driver.Identify(context, 100).error.ok());
+	std::vector<ConsoleLine> lines;
+	fake.uart = "unrelated";
+	assert(driver.ServiceConsole(100, &lines).ok() && lines.empty());
+	fake.uart = "\nkept\n";
+	fake.uart_overflow = true;
+	assert(driver.ServiceConsole(100, &lines).ok());
+	assert(lines.size() == 2 && lines[0].text == "unrelated" && !lines[0].overflow);
+	assert(lines[1].text == "kept" && !lines[1].overflow);
+	fake.uart = "glued\nclean\n";
+	assert(driver.ServiceConsole(100, &lines).ok());
+	assert(lines.size() == 3 && lines[2].text == "clean" && !lines[2].overflow);
+	for (const ConsoleLine& line : lines) assert(line.text != "glued" && !(line.overflow && line.text.empty()));
+
+	FakeShell bare;
+	FixedClock bare_clock;
+	De25MisterShellSpi bare_shell(bare, bare_clock);
+	De25MisterShellCoreDriver bare_driver(bare_shell);
+	assert(bare_driver.Identify(context, 100).error.ok());
+	std::vector<ConsoleLine> bare_lines;
+	bare.uart = "tail\n";
+	bare.uart_overflow = true;
+	assert(bare_driver.ServiceConsole(100, &bare_lines).ok());
+	assert(bare_lines.size() == 1 && bare_lines[0].text == "tail" && !bare_lines[0].overflow);
+}
+
+// An image older than 1.2 has no UART register: the console reads nothing.
+void TestAnOlderImageHasNoConsole()
+{
+	FakeShell fake;
+	fake.version = FesMisterShellABIMajor << 16 | 1u;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	assert(shell.Identify(1, 100).ok());
+	fake.uart = "x\n";
+	std::string bytes;
+	bool overflow = true;
+	fake.reads.clear();
+	assert(shell.ReadUart(256, &bytes, &overflow).ok() && bytes.empty() && !overflow && fake.reads.empty());
+}
+
 } // namespace
 
 // The session display's commands go through DISPLAY and complete on REPLY's toggle.
@@ -265,6 +377,10 @@ int main()
 	TestTheImageOffersTheDeclaredMinor();
 	TestAMissingMagicTimesOut();
 	TestConfigurationStringStopsAtItsFirstZero();
+	TestTheConsoleReturnsTheCoresFinishedLines();
+	TestOverflowCutsTheBufferedFragment();
+	TestOverflowIsNotAnEmptyOrUnrelatedLine();
+	TestAnOlderImageHasNoConsole();
 	TestDisplayChannelExchangesOneCommandAtATime();
 	TestAnAmbiguousDisplayCommandPoisonsUntilTheShellIsIdle();
 	puts("de25_mister_shell_test: PASS");

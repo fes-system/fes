@@ -7,6 +7,7 @@ import (
 	stdimage "image"
 	"math"
 	"runtime"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -240,6 +241,29 @@ func (p *programService) newTransfer(plan *StoredConfigurationPlan, handoff *pac
 	return transfer, err
 }
 
+// BeginBulkTransfer suppresses redundant MENU framebuffer submissions while a
+// bulk network upload or shared-storage write is active. FPGA FMS1 continues
+// scanning out the last presented frame at 60 Hz without CPU/A76 DDR write
+// contention. The returned release function is idempotent.
+func (s *ProgramService) BeginBulkTransfer() func() {
+	if s == nil || s.state == nil {
+		return func() {}
+	}
+	p := s.state
+	p.presentMu.Lock()
+	p.bulkTransfers++
+	wait := p.presentDone
+	p.presentMu.Unlock()
+	if wait != nil {
+		<-wait
+	}
+	return sync.OnceFunc(func() {
+		p.presentMu.Lock()
+		p.bulkTransfers--
+		p.presentMu.Unlock()
+	})
+}
+
 // PresentMenu consumes only completed launcher frames. Busy/loading/running
 // transitions keep the previous launcher cache and perform no scanout I/O.
 func (s *ProgramService) PresentMenu(ctx context.Context, frame *stdimage.RGBA) error {
@@ -259,6 +283,17 @@ func (s *ProgramService) presentMenu(ctx context.Context, frame *stdimage.RGBA, 
 		p.presentMu.Unlock()
 		runtime.Gosched()
 		return nil
+	}
+	if p.bulkTransfers > 0 {
+		p.presentMu.Unlock()
+		timer := time.NewTimer(2 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+			return nil
+		}
 	}
 	if !p.operation.TryLock() {
 		p.presentMu.Unlock()
@@ -355,6 +390,8 @@ func (s *ProgramService) RunWithStorage(ctx context.Context, action func(context
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		releaseBulk := s.BeginBulkTransfer()
+		defer releaseBulk()
 		p := s.state
 		p.storageMu.Lock()
 		view := s.Status()

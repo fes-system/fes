@@ -45,6 +45,7 @@ func startProgramAgent(
 	hdmiCtrl *adv7513.HDMIController,
 	sntpSyncer *network.SNTPSyncer,
 	storageMetrics *block.Metrics,
+	inputDiag agentapi.InputDiagnosticsProvider,
 	vol fs.FS,
 	writableFS agentapi.PackageFS,
 	writableVol *storagepolicy.Volume,
@@ -167,6 +168,7 @@ func startProgramAgent(
 			Clock:              de25nano.WallClock(),
 			SNTP:               sntpSyncer,
 			GIC:                g,
+			Input:              inputDiag,
 			OnDevReboot: func() {
 				go func() {
 					time.Sleep(250 * time.Millisecond)
@@ -211,6 +213,7 @@ func startProgramAgent(
 			Clock:                de25nano.WallClock(),
 			SNTP:                 sntpSyncer,
 			GIC:                  g,
+			Input:                inputDiag,
 			OnError: func(err error) {
 				fmt.Printf("FES_NATIVE_AGENT_ERROR err=%q\n", err)
 			},
@@ -745,6 +748,10 @@ func (s *programPackageStore) Install(ctx context.Context, size int64, r io.Read
 	if size < 1 || size > agentapi.DefaultMaxArchiveBytes {
 		return corepackage.Inspection{}, false, fmt.Errorf("%w: archive size %d outside [1, %d]", corepackage.ErrInvalidPackage, size, agentapi.DefaultMaxArchiveBytes)
 	}
+	if s.service != nil {
+		releaseBulk := s.service.BeginBulkTransfer()
+		defer releaseBulk()
+	}
 	payload := make([]byte, size+1)
 	n, readErr := io.ReadFull(r, payload)
 	if int64(n) > size {
@@ -805,6 +812,10 @@ func (s *programPRShellStore) Install(ctx context.Context, size int64, r io.Read
 	}
 	if size < 1 || size > prshell.MaxArchiveSize {
 		return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: archive size %d outside [1, %d]", prshell.ErrInvalidBundle, size, prshell.MaxArchiveSize)
+	}
+	if s.service != nil {
+		releaseBulk := s.service.BeginBulkTransfer()
+		defer releaseBulk()
 	}
 	const prShellUploadChunkBytes = 64 << 10
 	var (

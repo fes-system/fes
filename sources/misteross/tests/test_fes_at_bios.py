@@ -24,6 +24,23 @@ LIVE = __name__ == '__main__' and '--qemu' in sys.argv
 DOWNLOAD = LIVE and '--download' in sys.argv
 
 
+class AssemblerTest(unittest.TestCase):
+    def test_pinned_assembler_ignores_path(self):
+        pinned = Path('/toolchain/nasm')
+        with mock.patch.object(bios.shutil, 'which', return_value='/usr/bin/nasm'), \
+                mock.patch('scripts.test_fes_i386_test386.nasm', return_value=pinned) as resolve:
+            self.assertEqual(bios.assembler(download=True, pinned=True), pinned)
+            resolve.assert_called_once_with(True, 4)
+            self.assertEqual(bios.assembler(), '/usr/bin/nasm')
+
+    def test_combined_rom_cli_requests_the_pinned_assembler(self):
+        with mock.patch.object(sys, 'argv', ['build.py', '--rom', '--download']), \
+                mock.patch.object(bios, 'simulation_rom', side_effect=ValueError('assembly intercepted')) as assemble:
+            with self.assertRaisesRegex(ValueError, 'assembly intercepted'):
+                bios.main()
+            assemble.assert_called_once_with(download=True, pinned=True)
+
+
 class RomTest(unittest.TestCase):
     def setUp(self):
         try:

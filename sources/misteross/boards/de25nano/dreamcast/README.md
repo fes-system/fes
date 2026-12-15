@@ -113,6 +113,25 @@ response. A failed victim write holds the CPU and DMA until reset. Run
 to check ordering and error handling. The new profile requires separate
 fit, timing and hardware evidence.
 
+## Fit without user breaks
+
+Add `--no-user-break` to `managed.py project`, `synth` or `build` with
+`--wet-wip-profile de25-wet-wip-v1` (with or without `--holly-city`) to define
+`FES_DC_NO_USER_BREAK` for the SH-4. It is an area measurement, not a product:
+the build record carries `dreamcast_user_break`, so its `BUILD_ID` differs, and
+`build` stops after `timing.json` with no fitted review, signoff or package.
+Without the flag the profile is unchanged.
+
+The SH-4 keeps the user break registers and has no address, ASID or data
+comparator, no probe wait and no break exception. A guest can still write and
+read BARA, BAMRA, BBRA, BARB, BAMRB, BBRB, BDRB, BDMRB and BRCR at
+`0xff200000`–`0xff200020` and BASRA and BASRB at `0xff000014` and
+`0xff000018`, at the same widths and with the same reset values. BASRB holds
+its own byte here, where the full controller returns BRCR. No access
+raises EXPEVT `0x1e0`, and BRCR.CMFA and CMFB change only when the guest writes
+them. Run `make -C ../../../cores/fes-common/rtl/sh4 test NO_USER_BREAK=1`
+with both `TEST_ONE_HOT_STAGE` values to check this.
+
 ## Opt-in AICA stereo audio
 
 The managed `project`, `synth` and `build` commands accept `--aica-audio` in the
@@ -1008,6 +1027,68 @@ routes, reset roles, SDRAM, wave CDC and PVR reset-copy checks. The fixed wet
 layout keeps the video PLL at `IOPLL_X63_Y0_N91` and places the audio PLL at
 `IOPLL_X106_Y53_N346` off `CLOCK1_50`, outside the HPS I/O bank. Neither change
 alters the SH-4 or Holly clock target or audio crossing bounds.
+
+### Serial stub fit
+
+`managed.py build --wet-wip-profile de25-wet-wip-v1 --stub-serial` (with or
+without `--holly-city`) defines `FES_DC_STUB_SERIAL`. The SH7091 SCI and SCIF
+become register stubs, because this board connects neither port: the wrapper
+ties their receive and CTS pins high and leaves their outputs open. It is an
+area measurement, not a product. The build stops after `timing.json` with no
+fitted review, signoff or package, because those reviews were authored on the
+full controllers. The build record carries `dreamcast_sh7091_serial` so its
+identity differs from the sealed profile. Without the flag the profile is
+unchanged.
+
+The stubs remove both FIFOs, the baud generators, the shifters and receivers,
+SCIF loopback and flow control, the SCI clocked mode and the serial DMA path.
+Transmit completes at once and the byte is discarded. Nothing is ever received,
+including the `0xff` frames the full SCI clocks in from its tied-high pin in
+clocked mode. The DMAC source is unchanged; its serial resource decode is
+unreachable.
+
+SCIF (`0xffe80000`). An access of the wrong width reads zero or is ignored. A
+stopped module reads zero, ignores writes and keeps its registers.
+
+| Register | Offset | Width | Stub behaviour |
+| --- | --- | --- | --- |
+| SCSMR2 | `0x00` | 16 | Read/write, reset `0x0000`, bits 6:3 and 1:0 |
+| SCBRR2 | `0x04` | 8 | Read/write, reset `0xff` |
+| SCSCR2 | `0x08` | 16 | Read/write, reset `0x0000`, bits 7:3 and 1 |
+| SCFTDR2 | `0x0c` | 8 | Write discarded, reads zero |
+| SCFSR2 | `0x10` | 16 | Always `0x0060` (TEND, TDFE). Writes change nothing |
+| SCFRDR2 | `0x14` | 8 | Always `0x00` |
+| SCFCR2 | `0x18` | 16 | Read/write, reset `0x0000`, bits 7:0. LOOP, TFRST, RFRST and MCE only read back |
+| SCFDR2 | `0x1c` | 16 | Always `0x0000` |
+| SCSPTR2 | `0x20` | 16 | RTSIO, CTSIO and SPB2IO read back. RTSDT reads RTSIO and its latch, or 0 with MCE. CTSDT reads its latch with CTSIO, else 1. SPB2DT reads 1. Reset reads `0x0011` |
+| SCLSR2 | `0x24` | 16 | Always `0x0000`. Writes change nothing |
+
+SCI (`0xffe00000`). Every register is one byte. Standby or module stop resets
+them, as in the full controller.
+
+| Register | Offset | Stub behaviour |
+| --- | --- | --- |
+| SCSMR1 | `0x00` | Read/write, reset `0x00` |
+| SCBRR1 | `0x04` | Read/write, reset `0xff` |
+| SCSCR1 | `0x08` | Read/write, reset `0x00` |
+| SCTDR1 | `0x0c` | Read/write, reset `0xff`. The byte is never sent |
+| SCSSR1 | `0x10` | `0x84` (TDRE, TEND) plus MPBT, the only writable bit |
+| SCRDR1 | `0x14` | Always `0x00` |
+| SCSPTR1 | `0x1c` | EIO, SPB1IO and SPB0IO read back. SPB1DT reads its latch while the port drives SCK, 1 where the full controller would drive a serial clock, else 0. SPB0DT reads 1 |
+
+The transmit flags are constants because the full controllers set them again
+on the clock edge that a guest clears them whenever the transmitter is empty
+and idle. A guest that polls TDFE, TDRE or TEND therefore never waits.
+
+The transmit interrupts stay: SCIF TXI follows SCSCR2.TIE, SCI TXI follows
+SCSCR1.TIE and SCI TEI follows SCSCR1.TEIE. The full controllers raise them
+the same way while idle, and an interrupt-driven transmitter that never saw
+TXI would stop draining its queue. No receive, error or break interrupt
+exists. Neither port requests DMA, so a DMAC channel whose CHCR.RS is 8 to 11
+stays enabled and never transfers or sets TE.
+
+`make -C cores/fes-common/rtl/sh4 serial-stub-test` checks this contract, and
+`BIOS_STUB_SERIAL=1` builds the BIOS models with the stubs.
 
 Wet package admission also checks the HPS-first compatibility of the exact
 compiled phase pair. The Quartus assembler and native PFG must report the

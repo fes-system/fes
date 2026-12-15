@@ -84,6 +84,7 @@ module pc386_at_core #(
     input wire signed [7:0] mouse_dx, mouse_dy,
     input wire [1:0] mouse_buttons,
     output wire mouse_ready,
+    input wire [15:0] controller_buttons,
     // Configuration, written into CMOS after reset
     input wire [15:0] base_kib, extended_kib, above16m_64k,
     input wire [7:0] sb_base_high, sb_irq, sb_dma,
@@ -185,6 +186,7 @@ module pc386_at_core #(
     wire select_dma2 = io_cycle && port[15:5] == 11'h006;
     wire select_ata_block = io_cycle && port[15:3] == 13'h003e;
     wire select_ata_control = io_cycle && port == 16'h03f6;
+    wire select_gameport = io_cycle && port[15:3] == 13'h0040;
     wire select_fdc = io_cycle && port[15:3] == 13'h007e && (port[2:0] == 3'd2 || port[2] && port[1:0] != 2'd2);
     wire select_sound = io_cycle && (port[15:4] == {4'h0, sb_base_high} || port[15:1] == 15'h01c4);
     wire select_debug = io_cycle && ((port >= 16'h0400 && port <= 16'h0403) || port == 16'h0500 || port == 16'h00e9);
@@ -409,6 +411,13 @@ module pc386_at_core #(
         .frozen(fdc_frozen), .busy(fdc_busy), .fenced(fdc_fenced), .written(fdc_written)
     );
 
+    // ---- Gameport (200h-207h) -----------------------------------------------
+    wire [7:0] gameport_data;
+    pc386_gameport #(.US_N(US_N), .US_D(US_D)) gameport (
+        .clk(clk), .reset(reset), .access(access && select_gameport), .write(cycle_write),
+        .controller_buttons(controller_buttons), .rdata(gameport_data)
+    );
+
     // ---- Read data ----------------------------------------------------------
     always @* begin
         cycle_rdata = 16'hffff;
@@ -422,6 +431,7 @@ module pc386_at_core #(
         else if (select_page) cycle_rdata = {8'hff, pages[port[3:0]]};
         else if (select_dma2) cycle_rdata = {8'hff, dma2_data};
         else if (select_ata_block || select_ata_control) cycle_rdata = ata_data;
+        else if (select_gameport) cycle_rdata = {8'hff, gameport_data};
         else if (select_fdc) cycle_rdata = {8'hff, fdc_data};
         else if (select_sound) cycle_rdata = {8'hff, sound_rdata};
     end
