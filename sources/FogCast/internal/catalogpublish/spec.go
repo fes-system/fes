@@ -131,17 +131,15 @@ type SoftwareSpec struct {
 	Bundle        string   `toml:"bundle" json:"bundle"`
 }
 
-// OSImageSpec describes an OS image artifact (staged locally or hosted externally).
+// OSImageSpec describes an OS image (ADR 0012): its fes.os-image descriptor
+// and the payload file the descriptor names. The publisher stages the payload,
+// writes its blob URL into the descriptor and lists the descriptor blob.
 type OSImageSpec struct {
 	ID           string `toml:"id" json:"id"`
-	Version      string `toml:"version" json:"version"`
-	Platform     string `toml:"platform" json:"platform"`
 	PublishedAt  string `toml:"published_at" json:"published_at,omitempty"`
 	ReleaseNotes string `toml:"release_notes" json:"release_notes,omitempty"`
-	File         string `toml:"file" json:"file,omitempty"`
-	URL          string `toml:"url" json:"url,omitempty"`
-	SHA256       string `toml:"sha256" json:"sha256,omitempty"`
-	Size         int64  `toml:"size" json:"size,omitempty"`
+	Descriptor   string `toml:"descriptor" json:"descriptor"`
+	Payload      string `toml:"payload" json:"payload"`
 }
 
 // LoadSpec decodes a publisher .toml or .json spec, rejecting unknown fields.
