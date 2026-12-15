@@ -47,7 +47,12 @@ jobs from claiming `J8G`. Inspect the queue read-only with `--queue`. When
 invoking [scripts/powerboat/hil-de25-core.sh](../scripts/powerboat/hil-de25-core.sh)
 under `--wait`, `de25_pool.py` exports `DE25_POOL_HELD=1` and `DE25_SERIAL` so
 the child inherits the held claim cleanly (note: Powerboat adoption copies the
-tracked file to `~/lander-hilq/de25_pool.py`).
+tracked file to `~/lander-hilq/de25_pool.py`). When that child exits, the pool
+releases FREE if `DE25_RUN_DIR/verdict.json` has `restore_verified: true` for
+this kit, and records the job rc on that FREE line. A preflight exit (rc=3)
+that never claimed or mutated the kit (no `state.json`, or `claimed` and
+`mutated` not true) is unmutated and is also FREE. A kit the job changed
+without a verified restore stays `RESTORE_INCOMPLETE`.
 
 ## Run and capture
 
@@ -254,18 +259,53 @@ start a standalone MMIO reader during play. A package without FBR1 cannot
 produce a guest screenshot. The MENU steps use the existing idle runtime
 grant, including after switching back to the original bundle.
 
-For these diagnostics only, the verified, freshly captured MENU framebuffer
-can satisfy the restored picture check below. Both MENU steps require the
-serial-bound native verifier. The reader checks the active allocation,
-front slot, build and displayed sequence around the copy. The helper
-recognizes Welcome or Home and rejects a room error. After restore it also
-checks that the package, build, screen and reader match the pre-run sample.
-Retain each printed receipt with its frame, OCR and native checks. Recheck
-idle, active bundle and free lease before logging release. An unsuccessful
-restore keeps the kit claimed. The helper cannot release a kit.
+The exact-head runner `scripts/powerboat/hil-de25-core.sh` does not use this
+framebuffer read as its post-restore MENU gate. The gate is
+`scripts/de25_menu_ready.py`. Two runtime status polls must show
+`menu_display.available`, `live.enabled`, `live.faulted` false,
+`live.recovery_abandoned` not true, `live.scanout_frame` equal to `matching`,
+and a displayed sequence above zero that stays the same or advances. If status
+cannot be read, one new `FES_MENU_READY seq=<n> package=<id>` line is enough.
+The runner records the supervisor log inode and size immediately before Stop
+and baseline reactivation, and reads only bytes written after that point
+(the tail of that inode, or the whole file when rotation replaced it).
+The inode comes from `ls -i` and the size from `wc -c`. The kit shell is
+BusyBox and has no `stat`.
+`package` must be the menu package id from the last `FES_MENU_READY` line
+seen while the kit was still on the recorded baseline, before the job
+changed it. A line from before that boundary, or from another package, does
+not pass. The line is on tenfoot's stderr, which the supervisor appends to
+`/run/fogcast/software/supervisor.log` and mirrors toward the console; tenfoot
+also writes it once to `/dev/console`. First-run setup counts as restored.
+The runner copies `scripts/powerboat/de25_menu_status` to the kit to read
+`/run/mister-runtime.sock`. `HIL_DE25_MENU_SCRIPTS` names the directory of
+`de25_menu_ready.py` when set, and a missing file there is not replaced from
+another path. Otherwise the runner searches the exact-head checkout, the
+directory beside the script, and the retained worktree. A copy installed at
+`~/lander-hilq/hil-de25-core.sh` finds the module in the checkout. A missing
+module stops the run before the claim (`NOTSTARTED`) and does not leave the
+kit `RESTORE_INCOMPLETE`. Framebuffer OCR is not the pass/fail gate.
+A status sample that was read and is not ready fails the restore check; the
+serial line does not override it. The fes.menu smoke is different: it polls
+for up to 45 seconds and treats a dropped status socket as a retry. While
+status is still not ready, and not faulted, it accepts a `FES_MENU_READY`
+line written after a boundary taken before the activation being checked.
+The runner records that boundary before candidate-bundle activation, and the
+smoke records a new one before Stop. Neither check moves the boundary again:
+tenfoot prints the line once per process, so a snapshot taken after the
+present would hide a healthy menu. A faulted status does not pass on a
+serial line.
 
-Keep HDMI for physical picture, scanout and audio tests. The standard
-exact-head video HIL and baseline promotion gates are unchanged.
+The Dreamcast diagnostic's own MENU steps still require the serial-bound native
+verifier. `scripts/de25_dreamcast_framebuffer.py` checks the active allocation,
+front slot, build and displayed sequence around the copy. It recognizes
+Welcome or Home and rejects a room error. After a diagnostic restore it also checks that
+the package, build, screen and reader match the pre-run sample. Retain each
+printed receipt with its frame, OCR and native checks. Recheck idle, active
+bundle and free lease before logging release. An unsuccessful restore keeps
+the kit claimed. The helper cannot release a kit.
+
+Keep HDMI for physical picture, scanout and audio tests.
 
 ## Restore baseline
 
@@ -289,9 +329,20 @@ restore evidence. A run records a fresh pre-state, then verifies after Stop:
 - The target is ready, runtime idle and lease free.
 - The root, kernel, boot files, persistent data mount and protected state
   match the pre-run capture or the named baseline diff.
-- The restored FES Welcome/MENU screen is visible on the approved capture
-  node. The runner uses bounded `ffmpeg` and `tesseract` attempts and saves
-  the frames and OCR output in `out/restore-menu.*`. It rejects a room error.
+- The restored MENU is up. `scripts/powerboat/hil-de25-core.sh` decides that
+  with `scripts/de25_menu_ready.py`: two runtime status polls
+  (`available`, live enabled, not faulted, recovery not abandoned,
+  `scanout_frame` `matching`, displayed sequence above zero and stable or
+  advancing). When those polls cannot be read, one new
+  `FES_MENU_READY seq=<n> package=<id>` line is enough: it must be in the
+  supervisor log bytes written after the pre-restore inode and offset, and
+  `package` must be the baseline menu package captured before the job
+  mutated the kit. A missing log is `present=0` with an empty inode, and
+  that boundary is valid. The captured package is the last marker in the
+  current supervisor log, or the rotated log when the current log has none. A status sample that was read and is not ready fails the check.
+  Evidence is under `out/restore-menu.*`. The check does not open the HDMI
+  capture device and does not OCR the framebuffer. First-run setup counts
+  as restored.
 
 Only then release the ledger and locks. Failed restore checks keep the ledger
 claimed and trigger the documented recovery path; do not report HIL PASS.

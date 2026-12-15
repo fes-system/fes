@@ -31,6 +31,7 @@ MODULES = (
     'platform',
     'platform/embedded/tamago',
     'scripts/powerboat/de25_menu_back',
+    'scripts/powerboat/de25_menu_status',
     'sources/FogCast',
     'sources/FogCast/appliance',
     'sources/mister-packages',
