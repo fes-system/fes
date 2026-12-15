@@ -1519,13 +1519,10 @@ def stage_c64_sources(project: Path, output: Path) -> str:
         "fes_firmware_upload.v",
         "fes_c64_firmware_rom.v",
         "c64_machine.sv",
-    ):
-        qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_c64/{sv}')
-    for v in (
         "c64_pr_disk_store.v",
         "persona_c64_wrapper.v",
     ):
-        qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_c64/{v}')
+        qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_c64/{sv}')
     qsf_lines.append('set_global_assignment -name SDC_FILE fes_c64/persona_c64_b2.sdc')
     return "\n".join(qsf_lines) + "\n"
 
