@@ -43,6 +43,9 @@ struct Fetch {
         rtl.clk = 0;
         rtl.cpu_fetch_hold = rtl.cpu_valid;
         rtl.eval();
+        // This bench answers the requester on the memory unit's own clock.
+        rtl.cpu_hold_ready = rtl.cpu_ready;
+        rtl.eval();
     }
 
     void step() {

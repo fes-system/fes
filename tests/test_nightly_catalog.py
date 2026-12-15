@@ -133,6 +133,79 @@ class KitSoftwareHistoryTest(unittest.TestCase):
             nightly_catalog.kit_software_rows(self.history)
 
 
+class OSImageHistoryTest(unittest.TestCase):
+    """os-image keeps kit-tested images; stage lists the newest per platform."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        self.history = self.work / "history"
+
+    def image(self, platform, version, data):
+        kind = "dualboot-fit" if platform.endswith(".tamago") else "appliance-rootfs"
+        payload = self.work / f"{platform}-{version}.bin"
+        payload.write_bytes(data)
+        descriptor = self.work / f"{platform}-{version}.json"
+        descriptor.write_text(json.dumps(dict(
+            format="fes.os-image", format_version="1.0", platform=platform, version=version,
+            fes_revision="c" * 40, payload=dict(kind=kind, url="", sha256=hashlib.sha256(data).hexdigest(),
+                                                size=len(data)))))
+        self.evidence = self.work / f"{platform}-{version}.evidence.json"
+        self.evidence.write_text(json.dumps(dict(result="PASS", platform=platform,
+                                                 image_sha256=hashlib.sha256(data).hexdigest())))
+        return descriptor, payload
+
+    def test_keeps_each_image_once_and_lists_the_newest(self):
+        for day in range(1, 6):
+            for platform in ("de10-nano.linux", "de25-nano.tamago"):
+                d, p = self.image(platform, f"2026.12.0{day}", f"{platform}{day}".encode())
+                added = nightly_catalog.add_os_image(d, p, self.evidence, self.history,
+                                                     published_at=f"2026-12-0{day}T00:00:00Z")
+                self.assertTrue(added["added"])
+        self.assertFalse(nightly_catalog.add_os_image(d, p, self.evidence, self.history)["added"])
+        rows = nightly_catalog.os_image_rows(self.history)
+        self.assertEqual([r["id"] for r in rows], [
+            "de10-nano.linux-2026.12.03", "de10-nano.linux-2026.12.04", "de10-nano.linux-2026.12.05",
+            "de25-nano.tamago-2026.12.03", "de25-nano.tamago-2026.12.04", "de25-nano.tamago-2026.12.05"])
+        self.assertTrue(rows[-1]["payload"].endswith(".itb"))
+        self.assertEqual(Path(rows[-1]["payload"]).read_bytes(), b"de25-nano.tamago5")
+        payload = Path(rows[0]["payload"])
+        payload.chmod(0o644)
+        payload.write_bytes(b"corrupt")
+        with self.assertRaises(ValueError):
+            nightly_catalog.os_image_rows(self.history)
+
+    def test_refuses_a_payload_that_is_not_the_descriptors(self):
+        d, p = self.image("de10-nano.linux", "2026.12.01", b"image")
+        p.write_bytes(b"other")
+        with self.assertRaises(ValueError):
+            nightly_catalog.add_os_image(d, p, self.evidence, self.history)
+        p.write_bytes(b"IMAGE")
+        with self.assertRaises(ValueError):
+            nightly_catalog.add_os_image(d, p, self.evidence, self.history)
+        d.write_text(json.dumps(dict(format="fes.os-image", platform="pc.linux")))
+        with self.assertRaises(ValueError):
+            nightly_catalog.add_os_image(d, p, self.evidence, self.history)
+
+    def test_refuses_evidence_that_is_not_a_pass_of_this_image(self):
+        d, p = self.image("de10-nano.linux", "2026.12.01", b"image")
+        for record in (dict(result="FAIL", platform="de10-nano.linux", image_sha256=hashlib.sha256(b"image").hexdigest()),
+                       dict(result="PASS", platform="de10-nano.linux", image_sha256="0" * 64),
+                       dict(result="PASS", platform="de25-nano.linux", image_sha256=hashlib.sha256(b"image").hexdigest())):
+            self.evidence.write_text(json.dumps(record))
+            with self.assertRaises(ValueError):
+                nightly_catalog.add_os_image(d, p, self.evidence, self.history)
+        self.assertFalse((self.history / "entries.json").exists())
+
+    def test_refuses_a_second_image_under_the_same_version(self):
+        d, p = self.image("de10-nano.linux", "2026.12.01", b"image")
+        nightly_catalog.add_os_image(d, p, self.evidence, self.history)
+        d, p = self.image("de10-nano.linux", "2026.12.01", b"rebuilt")
+        with self.assertRaises(ValueError):
+            nightly_catalog.add_os_image(d, p, self.evidence, self.history)
+
+
 GNU_MV = subprocess.run(["mv", "--version"], capture_output=True).returncode == 0
 
 

@@ -8,6 +8,8 @@ against the pinned root key through the channel key certificate (ADR 0010).
 `upload` puts a staged feed live as a new generation on the catalog origin.
 `kit-software` keeps a copy of each promoted HIL baseline's kit software
 bundle, and `stage --kit-software` publishes the newest of them.
+`os-image` keeps a copy of each kit-tested OS image with its `fes.os-image`
+descriptor (ADR 0012), and `stage --os-images` publishes the newest of them.
 """
 import argparse
 import datetime
@@ -38,6 +40,11 @@ KIT_SOFTWARE_ENTRIES = "entries.json"
 # Kits move forward on their own only from an entry the index still lists,
 # so a run of recent releases stays published.
 KIT_SOFTWARE_KEEP = 10
+OS_IMAGE_ENTRIES = "entries.json"
+# A kit follows its channel on its own only from an image the index still
+# lists, so the last few images of each platform stay published.
+OS_IMAGE_KEEP = 3
+OS_IMAGE_PLATFORMS = ("de10-nano.linux", "de25-nano.linux", "de25-nano.tamago")
 
 
 def file_sha256(path):
@@ -95,6 +102,75 @@ def kit_software_rows(history, keep=KIT_SOFTWARE_KEEP):
         if file_sha256(bundle) != nq.hex_digest(entry["sha256"]):
             raise ValueError("kit software history copy is corrupt: " + str(bundle))
         rows.append(dict(id=entry["id"], bundle=str(bundle), published_at=entry["published_at"]))
+    return rows
+
+
+def copy_checked(source, target, sha256):
+    """Copy source to target read-only, checking its SHA-256 on the way."""
+    with Path(source).open("rb") as src, tempfile.NamedTemporaryFile(dir=Path(target).parent, prefix=".copy-",
+                                                                     delete=False) as tmp:
+        shutil.copyfileobj(src, tmp)
+    if file_sha256(tmp.name) != sha256:
+        Path(tmp.name).unlink()
+        raise ValueError(f"{source} does not match its SHA-256 {sha256}")
+    Path(tmp.name).chmod(0o444)
+    Path(tmp.name).replace(target)
+
+
+def add_os_image(descriptor, payload, evidence, history, published_at=None):
+    """Keep a kit-tested OS image and its descriptor for the nightly channel.
+
+    The evidence is the kit test record for this exact payload: a JSON
+    object with result "PASS", the platform and the payload's image_sha256.
+    History keeps its digest beside the image. The
+    descriptor is the one `fes-catalog-publish os-image` wrote (payload URL
+    still empty); the publisher checks it again when it stages the feed.
+    """
+    raw = Path(descriptor).read_bytes()
+    d = json.loads(raw)
+    if d.get("format") != "fes.os-image" or d.get("platform") not in OS_IMAGE_PLATFORMS:
+        raise ValueError("not an fes.os-image descriptor for a known platform: " + str(descriptor))
+    image_sha = nq.hex_digest(d["payload"]["sha256"])
+    if Path(payload).stat().st_size != d["payload"]["size"]:
+        raise ValueError("payload size does not match the descriptor")
+    record = json.loads(Path(evidence).read_bytes())
+    if (not isinstance(record, dict) or record.get("result") != "PASS" or
+            record.get("image_sha256") != image_sha or record.get("platform") != d["platform"]):
+        raise ValueError("evidence is not a passing kit test of this image on " + d["platform"])
+    evidence_sha = file_sha256(evidence)
+    history = Path(history)
+    history.mkdir(parents=True, exist_ok=True)
+    entries_path = history / OS_IMAGE_ENTRIES
+    entries = nq.read(entries_path) if entries_path.exists() else []
+    if any(e["image_sha256"] == image_sha and e["platform"] == d["platform"] for e in entries):
+        return dict(added=False, platform=d["platform"], image_sha256=image_sha)
+    # The catalog ID is platform-version, so a version names one image.
+    if any(e["platform"] == d["platform"] and e["version"] == d["version"] for e in entries):
+        raise ValueError(f"{d['platform']} {d['version']} is already kept as another image")
+    ext = ".itb" if d["payload"]["kind"] == "dualboot-fit" else ".img"
+    copy_checked(payload, history / f"{image_sha}{ext}", image_sha)
+    descriptor_sha = hashlib.sha256(raw).hexdigest()
+    copy_checked(descriptor, history / f"{descriptor_sha}.json", descriptor_sha)
+    when = published_at or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    entries.append(dict(platform=d["platform"], version=d["version"], fes_revision=d["fes_revision"],
+                        image_sha256=image_sha, payload=f"{image_sha}{ext}", descriptor=f"{descriptor_sha}.json",
+                        descriptor_sha256=descriptor_sha, evidence_sha256=evidence_sha, published_at=when))
+    nq.write(entries_path, (json.dumps(entries, indent=2) + "\n").encode())
+    return dict(added=True, platform=d["platform"], version=d["version"], image_sha256=image_sha)
+
+
+def os_image_rows(history, keep=OS_IMAGE_KEEP):
+    """The newest kept images of each platform, checked against their record."""
+    history = Path(history)
+    entries = sorted(nq.read(history / OS_IMAGE_ENTRIES), key=lambda e: (e["published_at"], e["image_sha256"]))
+    rows = []
+    for platform in OS_IMAGE_PLATFORMS:
+        for entry in [e for e in entries if e["platform"] == platform][-keep:]:
+            payload, descriptor = history / entry["payload"], history / entry["descriptor"]
+            if file_sha256(payload) != entry["image_sha256"] or file_sha256(descriptor) != entry["descriptor_sha256"]:
+                raise ValueError("OS image history copy is corrupt: " + str(payload))
+            rows.append(dict(id=f"{platform}-{entry['version']}", published_at=entry["published_at"],
+                             descriptor=str(descriptor), payload=str(payload)))
     return rows
 
 
@@ -183,7 +259,8 @@ def publisher(args, publisher_bin):
     return json.loads(result.stdout)
 
 
-def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher_bin=None, kit_software=None):
+def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher_bin=None, kit_software=None,
+          os_images=None):
     output = Path(output).absolute().parent.resolve() / Path(output).name
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
@@ -194,6 +271,8 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
     spec, unlisted = nightly_spec(spec_path, cells, port_rows(cells))
     if kit_software:
         spec["kit_software"] = kit_software_rows(kit_software)
+    if os_images:
+        spec["os_images"] = os_image_rows(os_images)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".nightly-") as tmp:
         spec_file = Path(tmp) / "nightly-spec.json"
@@ -214,6 +293,8 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
                        for p, c in sorted(published)],
                 kit_software=[dict(id=k["id"], platform=k["platform"], version=k["version"],
                                    published_at=k["published_at"]) for k in verified["index"].get("kit_software", [])],
+                os_images=[dict(id=i["id"], platform=i["platform"], version=i["version"],
+                                published_at=i["published_at"]) for i in verified["index"].get("os_images", [])],
                 unlisted=unlisted)
 
 
@@ -286,6 +367,13 @@ def main():
     s.add_argument("--publisher", help="prebuilt fes-catalog-publish binary (default: go run)")
     s.add_argument("--kit-software", type=Path, metavar="HISTORY",
                    help="also publish the newest kit software bundles kept by `kit-software`")
+    s.add_argument("--os-images", type=Path, metavar="HISTORY",
+                   help="also publish the newest OS images kept by `os-image`")
+    o = commands.add_parser("os-image", help="keep a kit-tested OS image and its descriptor")
+    o.add_argument("--descriptor", type=Path, required=True, help="written by `fes-catalog-publish os-image`")
+    o.add_argument("--payload", type=Path, required=True, help="the image the descriptor names")
+    o.add_argument("--evidence", type=Path, required=True, help="the passing kit test record for this image")
+    o.add_argument("--history", type=Path, required=True)
     k = commands.add_parser("kit-software", help="keep the promoted HIL baseline's kit software bundle")
     k.add_argument("--baseline", type=Path, required=True, help="the HIL baseline record (current.json)")
     k.add_argument("--history", type=Path, required=True)
@@ -299,6 +387,8 @@ def main():
         return 0
     if args.command == "kit-software":
         result = add_kit_software(args.baseline, args.history)
+    elif args.command == "os-image":
+        result = add_os_image(args.descriptor, args.payload, args.evidence, args.history)
     elif args.command == "stage":
         root_pubkey = args.root_pubkey
         if Path(root_pubkey).exists():
@@ -306,7 +396,8 @@ def main():
         publisher_bin = str(Path(args.publisher).resolve()) if args.publisher else None
         result = stage(args.store.resolve(), args.spec.resolve(), args.key.resolve(), args.channel_key.resolve(),
                        root_pubkey, args.output, publisher_bin,
-                       args.kit_software.resolve() if args.kit_software else None)
+                       args.kit_software.resolve() if args.kit_software else None,
+                       args.os_images.resolve() if args.os_images else None)
     else:
         result = upload(args.feed, args.host, args.origin_root)
     json.dump(result, sys.stdout, indent=2)

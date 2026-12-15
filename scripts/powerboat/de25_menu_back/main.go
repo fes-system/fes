@@ -1,9 +1,9 @@
 // Command de25-menu-back presses Back (KEY_ESC) once on a DE25 kit's MENU.
 //
-// The exact-head runner copies it to the kit and runs it only when the restored
-// MENU shows the Tenfoot "Room failed: Home" overlay, whose recovery is "B
-// reopens Home". It creates a uinput keyboard, taps KEY_ESC once, and destroys
-// the device. It takes no arguments.
+// It creates a uinput keyboard, taps KEY_ESC once, and destroys the device.
+// The restore check does not call it: MENU-up is a runtime status or serial
+// marker, not a framebuffer read. Run it by hand when a room overlay needs
+// Back. It takes no arguments.
 //
 // The MENU's automatic input discovery (nativeKindFromKeys) only opens a device
 // as a keyboard when it advertises KEY_A (30), KEY_Z (44) and KEY_ENTER (28).

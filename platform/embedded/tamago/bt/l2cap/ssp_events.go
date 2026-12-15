@@ -33,10 +33,16 @@ func (m *Manager) handleEvent(ev []byte) {
 			if supportedCandidate {
 				m.recordPairingAccepted(addr, kindForPeripheralCoD(cod))
 			}
-			_ = m.tr.AcceptConnectionRequest(addr, 0x00)
+			m.tracef("l2cap: conn_req accept addr=%s cod=%#06x bonded=%t", addr, cod, bonded)
+			if err := m.tr.AcceptConnectionRequest(addr, 0x00); err != nil {
+				m.tracef("l2cap: accept_conn addr=%s err=%v", addr, err)
+			}
 		} else {
 			// Fail-closed: reject unknown or unsupported devices during pairing.
-			_ = m.tr.RejectConnectionRequest(addr, 0x0f)
+			m.tracef("l2cap: conn_req reject addr=%s cod=%#06x pairing=%t", addr, cod, m.pairingActive)
+			if err := m.tr.RejectConnectionRequest(addr, 0x0f); err != nil {
+				m.tracef("l2cap: reject_conn addr=%s err=%v", addr, err)
+			}
 		}
 
 	case hci.EventConnectionComplete:
@@ -49,11 +55,13 @@ func (m *Manager) handleEvent(ev []byte) {
 		outgoing := m.connecting && m.connectAddr == addr
 		outgoingGeneration := m.connectGeneration
 		outgoingKind := m.connectKind
+		outgoingName := m.connectName
 		if outgoing {
 			m.connecting = false
 			m.connectAddr = BDAddr{}
 			m.connectGeneration = 0
 			m.connectKind = controllers.KindUnknown
+			m.connectName = ""
 		}
 		canceled := m.cancelConnPending && m.cancelConnAddr == addr
 		if canceled {
@@ -75,17 +83,22 @@ func (m *Manager) handleEvent(ev []byte) {
 			}
 		}
 		if params[0] != 0 {
+			m.tracef("l2cap: conn_complete fail status=%#02x addr=%s out=%t", params[0], addr, outgoing)
 			m.resumeInquiryIfPairing()
 			return
 		}
 		handle := binary.LittleEndian.Uint16(params[1:3]) & 0x0fff
 		rec, bonded := m.bonds.Lookup(addr)
+		m.tracef("l2cap: conn_complete ok handle=%#04x addr=%s out=%t bonded=%t pgen=%d",
+			handle, addr, outgoing, bonded, pairingGeneration)
 		if !bonded && ((!m.pairingActive && fromPairing) || (m.pairingActive && pairingGeneration == 0)) {
+			m.tracef("l2cap: conn_complete unauthorized_disconnect handle=%#04x addr=%s", handle, addr)
 			_ = m.tr.Disconnect(handle, 0x13)
 			return
 		}
 		conn := m.allocConn(handle, addr)
 		if conn == nil {
+			m.tracef("l2cap: conn_complete no_slots handle=%#04x addr=%s", handle, addr)
 			_ = m.tr.Disconnect(handle, 0x13)
 			return
 		}
@@ -101,13 +114,24 @@ func (m *Manager) handleEvent(ev []byte) {
 				conn.kind = controllers.IdentifyByVIDPID(rec.VendorID, rec.ProductID)
 			}
 		}
+		gotEIRName := conn.name == "" && outgoing && outgoingName != ""
+		if gotEIRName {
+			conn.name = outgoingName
+		}
 		if conn.kind == controllers.KindUnknown && pairingKind != controllers.KindUnknown {
 			conn.kind = pairingKind
+		}
+		if conn.kind == controllers.KindUnknown && gotEIRName {
+			conn.kind = controllers.IdentifyByName(conn.name)
 		}
 		if outgoing {
 			conn.hostInitiated = true
 		}
-		if conn.kind == controllers.KindUnknown || conn.name == "" {
+		if gotEIRName {
+			if conn.kind == controllers.KindUnknown {
+				m.startSDPQuery(conn)
+			}
+		} else if conn.kind == controllers.KindUnknown || conn.name == "" {
 			m.requestRemoteName(conn)
 		}
 		// Require explicit link authentication + encryption before opening or
@@ -120,6 +144,7 @@ func (m *Manager) handleEvent(ev []byte) {
 			return
 		}
 		handle := binary.LittleEndian.Uint16(params[1:3]) & 0x0fff
+		m.tracef("l2cap: disconn handle=%#04x reason=%#02x", handle, params[3])
 		m.tr.CancelACL(handle)
 		if conn := m.findConnByHandle(handle); conn != nil {
 			addr := conn.addr
@@ -138,6 +163,7 @@ func (m *Manager) handleEvent(ev []byte) {
 		var addr BDAddr
 		copy(addr[:], params[1:7])
 		if params[0] != 0 {
+			m.tracef("l2cap: remote_name fail status=%#02x addr=%s", params[0], addr)
 			if conn := m.findConnByAddr(addr); conn != nil && conn.namePending {
 				if conn.nameRetries < maxNameRetries {
 					conn.nameRetries++
@@ -161,6 +187,7 @@ func (m *Manager) handleEvent(ev []byte) {
 		}
 		name := string(rawName)
 		kind := controllers.IdentifyByName(name)
+		m.tracef("l2cap: remote_name ok addr=%s name=%q kind=%s", addr, name, kind)
 		if rec, ok := m.bonds.Lookup(addr); ok {
 			rec.Name = name
 			if rec.Kind == controllers.KindUnknown && kind != controllers.KindUnknown {
@@ -190,7 +217,10 @@ func (m *Manager) handleEvent(ev []byte) {
 		}
 		var addr BDAddr
 		copy(addr[:], params[0:6])
-		_ = m.tr.IOCapabilityRequestReply(addr)
+		m.tracef("l2cap: io_cap_req addr=%s", addr)
+		if err := m.tr.IOCapabilityRequestReply(addr); err != nil {
+			m.tracef("l2cap: io_cap_reply addr=%s err=%v", addr, err)
+		}
 
 	case hci.EventUserConfirmationRequest:
 		if len(params) < 6 {
@@ -199,7 +229,11 @@ func (m *Manager) handleEvent(ev []byte) {
 		var addr BDAddr
 		copy(addr[:], params[0:6])
 		// Fail-closed: only accept Just Works SSP while the explicit pairing window is open.
-		_ = m.tr.UserConfirmationRequestReply(addr, m.pairingActive && m.now().Before(m.pairingUntil))
+		accept := m.pairingActive && m.now().Before(m.pairingUntil)
+		m.tracef("l2cap: user_confirm_req addr=%s accept=%t", addr, accept)
+		if err := m.tr.UserConfirmationRequestReply(addr, accept); err != nil {
+			m.tracef("l2cap: user_confirm_reply addr=%s err=%v", addr, err)
+		}
 
 	case hci.EventLinkKeyRequest:
 		if len(params) < 6 {
@@ -212,11 +246,17 @@ func (m *Manager) handleEvent(ev []byte) {
 		// and replace the stale bond.
 		if !(m.pairingActive && m.now().Before(m.pairingUntil)) {
 			if rec, ok := m.bonds.Lookup(addr); ok {
-				_ = m.tr.LinkKeyRequestReply(addr, rec.LinkKey)
+				m.tracef("l2cap: link_key_req reply addr=%s", addr)
+				if err := m.tr.LinkKeyRequestReply(addr, rec.LinkKey); err != nil {
+					m.tracef("l2cap: link_key_reply addr=%s err=%v", addr, err)
+				}
 				return
 			}
 		}
-		_ = m.tr.LinkKeyRequestNegativeReply(addr)
+		m.tracef("l2cap: link_key_req neg_reply addr=%s pairing=%t", addr, m.pairingActive)
+		if err := m.tr.LinkKeyRequestNegativeReply(addr); err != nil {
+			m.tracef("l2cap: link_key_neg_reply addr=%s err=%v", addr, err)
+		}
 
 	case hci.EventLinkKeyNotification:
 		// [0..5]=BD_ADDR [6..21]=LinkKey [22]=KeyType
@@ -227,6 +267,7 @@ func (m *Manager) handleEvent(ev []byte) {
 		copy(addr[:], params[0:6])
 		conn := m.findConnByAddr(addr)
 		if conn == nil || conn.secFailed || conn.pairingGeneration != m.pairingGeneration {
+			m.tracef("l2cap: link_key_notify ignored addr=%s conn=%t", addr, conn != nil)
 			return
 		}
 		var key [16]byte
@@ -273,25 +314,32 @@ func (m *Manager) handleEvent(ev []byte) {
 		copy(addr[:], params[1:7])
 		cod := uint32(params[9]) | uint32(params[10])<<8 | uint32(params[11])<<16
 		clk := binary.LittleEndian.Uint16(params[12:14])
-		m.maybeInitiatePair(addr, cod, params[7], clk)
+		name := parseEIRLocalName(params[15:])
+		m.maybeInitiatePair(addr, cod, params[7], clk, name)
 
 	case hci.EventInquiryComplete:
+		m.tracef("l2cap: inquiry_complete pairing=%t connecting=%t", m.pairingActive, m.connecting)
 		m.inquiryActive = false
 		m.cancelInquiryPending = false
 		m.resumeInquiryIfPairing()
 
 	case hci.EventSimplePairingComplete:
 		// [0]=status [1..6]=BD_ADDR
-		if len(params) < 7 || params[0] == 0 {
+		if len(params) < 7 {
 			return
 		}
 		var addr BDAddr
 		copy(addr[:], params[1:7])
+		m.tracef("l2cap: ssp_complete status=%#02x addr=%s", params[0], addr)
+		if params[0] == 0 {
+			return
+		}
 		if m.connecting && m.connectAddr == addr {
 			m.connecting = false
 			m.connectAddr = BDAddr{}
 			m.connectGeneration = 0
 			m.connectKind = controllers.KindUnknown
+			m.connectName = ""
 		}
 		m.resumeInquiryIfPairing()
 
@@ -302,6 +350,7 @@ func (m *Manager) handleEvent(ev []byte) {
 		}
 		handle := binary.LittleEndian.Uint16(params[1:3]) & 0x0fff
 		conn := m.findConnByHandle(handle)
+		m.tracef("l2cap: auth_complete status=%#02x handle=%#04x", params[0], handle)
 		if params[0] != 0 {
 			if conn != nil {
 				if m.connecting && m.connectAddr == conn.addr {
@@ -309,6 +358,7 @@ func (m *Manager) handleEvent(ev []byte) {
 					m.connectAddr = BDAddr{}
 					m.connectGeneration = 0
 					m.connectKind = controllers.KindUnknown
+					m.connectName = ""
 				}
 				m.failConnSecurity(conn)
 			}
@@ -336,6 +386,7 @@ func (m *Manager) handleEvent(ev []byte) {
 		}
 		handle := binary.LittleEndian.Uint16(params[1:3]) & 0x0fff
 		conn := m.findConnByHandle(handle)
+		m.tracef("l2cap: enc_change status=%#02x handle=%#04x enc=%d", params[0], handle, params[3])
 		if conn == nil || conn.secFailed {
 			return
 		}

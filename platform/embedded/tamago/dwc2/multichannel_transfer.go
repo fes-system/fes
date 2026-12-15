@@ -269,6 +269,9 @@ func (h *MultiHost) ch0Transfer(addr uint8, speed usb.Speed, ep0 uint16, route s
 						}
 					}
 				}
+				if err := h.haltFaultedSlots(); err != nil {
+					return 0, false, err
+				}
 				ints := h.io.Read32(chReg(0, hcint))
 				fatal := fatalChannel
 				if split || hsOut {

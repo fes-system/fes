@@ -140,8 +140,13 @@ caller's device. Native entry points continue to use their existing backends.
 Local catalog/database startup is kept in the native platform implementation,
 outside the portable App. Pure edition-key normalization lives in `protocol`
 so the room destination model does not import the database implementation.
-Embedded builds reject unsupported native package-inventory and Unix-socket
-operations explicitly; they do not substitute weaker artifact checks.
+When embedded builds call `App.EnableNativeLocalCores()`, Tenfoot reads
+installed local-core inventory from the injected backend's
+`GET /api/v1/kit/local-cores` route instead of connecting Linux's local Unix
+input socket, and skips host-initiated `POST /api/v1/session/display`
+transitions because the embedded backend owns FPGA display handoff directly;
+other unsupported Unix-socket and host-managed operations remain explicitly
+rejected, without substituting weaker artifact checks.
 
 The injected loop delegates physical ownership to its platform backend. An
 embedded presenter must keep its software framebuffer separate from live DMA

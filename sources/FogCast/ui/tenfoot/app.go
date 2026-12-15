@@ -559,6 +559,7 @@ type App struct {
 	previewNext        time.Time
 
 	localCores         rooms.LocalCores
+	nativeLocalOnly    bool
 	kitHost            bool
 	managedKitSoftware bool
 	kitV2InputDisabled bool

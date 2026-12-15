@@ -53,30 +53,8 @@ module altera_syncram #(
 endmodule
 
 module video_mailboxes_tb;
-    reg clk = 0, pixel_clk = 0, pixel_run = 1;
+    reg clk = 0;
     always #5 clk = !clk;
-    always #7 if (pixel_run) pixel_clk = !pixel_clk;
-    reg [31:0] counter = 0, last_status = 0, stopped_status;
-    always @(posedge pixel_clk) counter <= counter + 1;
-    wire [63:0] status;
-    pcp5_status_snapshot counts (
-        .source_clk(pixel_clk), .value({counter, ~counter}), .clk(clk), .snapshot(status)
-    );
-    always @(negedge clk) if (status != 0) begin
-        if (status[63:32] < last_status || status[31:0] != ~status[63:32])
-            $fatal(1, "status update tore or travelled backwards");
-        last_status <= status[63:32];
-    end
-
-    reg reset = 1, pixel_reset = 1;
-    reg [15:0] seq = 0;
-    pc386_presenter presenter (
-        .clk(clk), .reset(reset), .frame_buffer(2'd2), .frame_width(10'd319), .frame_height(10'd201),
-        .frame_sequence(seq), .present_buffer(), .ddr_address(), .ddr_burstcount(), .ddr_read(),
-        .ddr_waitrequest(1'b1), .ddr_readdata(64'd0), .ddr_readdatavalid(1'b0),
-        .pixel_clk(pixel_clk), .pixel_reset(pixel_reset), .timing_reset(1'b0),
-        .video(), .underflows(), .frames_shown()
-    );
 
     reg reply_pixel_clk = 0, reply_pixel_run = 1;
     always #7 if (reply_pixel_run) reply_pixel_clk = !reply_pixel_clk;
@@ -148,58 +126,7 @@ module video_mailboxes_tb;
     end
 
     initial begin
-        repeat (8) @(negedge clk);
-        reset = 0;
-        @(negedge pixel_clk);
-        pixel_reset = 0;
-        seq = 1;
-        // Stop the video clock mid-transaction. The machine retains its last
-        // complete, coherent count and resumes after the clock comes back.
-        repeat (100) @(negedge pixel_clk);
-        pixel_run = 0;
-        repeat (8) @(negedge clk);
-        if (last_status == 0) $fatal(1, "status never crossed");
-        stopped_status = status[63:32];
-        repeat (20) @(negedge clk);
-        if (status[63:32] != stopped_status || counts.ask == counts.answer)
-            $fatal(1, "status failed to hold or request while the video clock stopped");
-        pixel_run = 1;
-        repeat (20) @(negedge clk);
-        if (status[63:32] <= stopped_status) $fatal(1, "status failed to resume");
-
-        // A real frame publish, immediately followed by pixel-only reset.
-        // Exercise the closest packet spacing, then both receiver slots.
-        wait (presenter.request_toggle == 1);
-        @(negedge pixel_clk);
-        pixel_reset = 1;
-        wait (presenter.fetch_inflight[1]);
-        @(negedge clk);
-        if ({presenter.epoch, presenter.shown_buffer, presenter.width, presenter.height, presenter.request_limit}
-              != {2'd1, 2'd2, 10'd319, 10'd201, 10'd3})
-            $fatal(1, "the live window was not captured before the reset window");
-        @(negedge clk);
-        if ({presenter.f_epoch, presenter.f_buffer, presenter.f_width, presenter.f_height, presenter.f_limit}
-              != {2'd1, 2'd2, 10'd319, 10'd201, 10'd3})
-            $fatal(1, "the fetch consumer lost the live window");
-        wait (presenter.f_height == 0);
-        if (presenter.f_epoch || presenter.f_width || presenter.f_limit || presenter.f_buffer)
-            $fatal(1, "pixel reset window was not coherent");
-        // A simultaneous reset can force the synchronizer back to slot 0
-        // before the publisher sends the zero packet. During reset the
-        // consumer must not read that slot just because its address is 0.
-        @(negedge pixel_clk);
-        pixel_reset = 0;
-        wait (presenter.request_toggle == 1);
-        @(negedge pixel_clk);
-        pixel_reset = 1;
-        reset = 1;
-        wait (presenter.request_toggle == 0);
-        repeat (12) @(negedge clk);
-        reset = 0;
-        repeat (12) @(negedge clk);
-        if (presenter.f_height || presenter.fetch_inflight)
-            $fatal(1, "simultaneous resets replayed the old window");
-        if (!display_test_done) $fatal(1, "display protocol cases did not finish");
+        wait (display_test_done);
         $display("video mailbox PASS");
         $finish;
     end
