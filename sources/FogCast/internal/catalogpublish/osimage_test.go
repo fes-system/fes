@@ -24,6 +24,9 @@ const fixtureRev = "0123456789abcdef0123456789abcdef01234567"
 func writeOSImageFixture(t *testing.T, dir, osName, name string) corecatalog.OSImageDescriptor {
 	t.Helper()
 	payload := []byte("payload for " + name + " " + strings.Repeat("x", 4096))
+	if osName == corecatalog.OSTamaGo {
+		payload = testFIT(4096 + len(name))
+	}
 	sum := sha256.Sum256(payload)
 	sha := hex.EncodeToString(sum[:])
 	d := corecatalog.OSImageDescriptor{
@@ -234,9 +237,7 @@ func TestLinuxImageDescriptorReadsReleaseDirectory(t *testing.T) {
 
 func TestTamaGoImageDescriptorChecksFIT(t *testing.T) {
 	dir := t.TempDir()
-	fit := make([]byte, 4096)
-	binary.BigEndian.PutUint32(fit[0:4], fdtMagic)
-	binary.BigEndian.PutUint32(fit[4:8], uint32(len(fit)))
+	fit := testFIT(4096)
 	path := filepath.Join(dir, "u-boot.itb")
 	if err := os.WriteFile(path, fit, 0o644); err != nil {
 		t.Fatal(err)
@@ -254,11 +255,39 @@ func TestTamaGoImageDescriptorChecksFIT(t *testing.T) {
 	if _, err := TamaGoImageDescriptor(path, "v", "abc"); err == nil {
 		t.Fatal("short revision accepted")
 	}
-	fit[0] = 0
-	if err := os.WriteFile(path, fit, 0o644); err != nil {
-		t.Fatal(err)
+	// The kit's upload check refuses each of these, so the publisher does too.
+	for name, spoil := range map[string]func([]byte){
+		"magic":         func(b []byte) { b[0] = 0 },
+		"zero-filled":   func(b []byte) { clear(b[8:]) },
+		"old version":   func(b []byte) { binary.BigEndian.PutUint32(b[20:24], 15) },
+		"struct offset": func(b []byte) { binary.BigEndian.PutUint32(b[8:12], 42) },
+		"no root node":  func(b []byte) { binary.BigEndian.PutUint32(b[56:60], 9) },
+	} {
+		bad := testFIT(4096)
+		spoil(bad)
+		if err := os.WriteFile(path, bad, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := TamaGoImageDescriptor(path, "v", fixtureRev); err == nil {
+			t.Fatalf("%s: malformed FIT accepted", name)
+		}
 	}
-	if _, err := TamaGoImageDescriptor(path, "v", fixtureRev); err == nil {
-		t.Fatal("non-FIT accepted")
-	}
+}
+
+// testFIT is the smallest FDT the kit's upload check accepts: a header, then
+// a struct block that opens the root node, padded to size.
+func testFIT(size int) []byte {
+	fit := make([]byte, size)
+	put := func(off int, v uint32) { binary.BigEndian.PutUint32(fit[off:off+4], v) }
+	put(0, fdtMagic)
+	put(4, uint32(size))
+	put(8, 56)  // off_dt_struct
+	put(12, 72) // off_dt_strings
+	put(16, 40) // off_mem_rsvmap
+	put(20, 17) // version
+	put(24, 16) // last_comp_version
+	put(32, 0)  // size_dt_strings
+	put(36, 16) // size_dt_struct
+	put(56, fdtBeginNodeTok)
+	return fit
 }
