@@ -10,6 +10,13 @@ records why ports are forks behind one versioned shell. The contract is
 
 ## What the shell provides
 
+- **Upstream's core-side audio filter.** `IIR_filter` (`sys/iir_filter.v`),
+  which cores instantiate inside `emu`, is compiled from Template_MiSTer
+  d6324f2 unchanged (`build.SYS_HELPERS`). It is built into the package, so
+  it needs no runtime minor. Upstream's video helpers (`video_mixer`,
+  `video_freak` and the scandoubler and effects under them) are not offered:
+  FES scales and places the picture itself, so a port gives the shell its
+  native picture.
 - **HPS link.** `fes_mister_hps_link.v` drives the core's `HPS_BUS`.
   `fes_mister_gp_crossing.v` moves each 32-bit GP word whole, in both
   directions, between the board's 100 MHz peripheral clock and the core's
