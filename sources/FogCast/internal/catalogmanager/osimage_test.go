@@ -261,9 +261,32 @@ func TestOSImageFollowsTheSignedChannel(t *testing.T) {
 		t.Fatalf("activate = %v, kit activated %q", err, kit.activated)
 	}
 
-	// The kit fell back: it boots the factory image, nothing pending.
+	// The kit fell back: it boots the factory image, nothing pending, and
+	// the image is still stored. Settings can restart into it again; the
+	// idle rule cannot.
 	kit.state.Status.Pending = ""
-	if offer, _ = mgr.OSImageOffer(ctx); offer.State != OSImageFailed || offer.Automatic {
+	if offer, _ = mgr.OSImageOffer(ctx); offer.State != OSImageStaged || offer.Automatic {
 		t.Fatalf("after fallback offer = %+v", offer)
+	}
+	if err := mgr.ApplyOSImage(ctx, offer); err != nil {
+		t.Fatalf("manual retry: %v", err)
+	}
+
+	// Once the kit no longer stores it, the image is failed until Settings
+	// downloads it again, which stages it for a manual restart.
+	kit.state.Status.Pending = ""
+	kit.state.Images = kit.state.Images[:1]
+	if offer, _ = mgr.OSImageOffer(ctx); offer.State != OSImageFailed || offer.Automatic {
+		t.Fatalf("after removal offer = %+v", offer)
+	}
+	job, err = mgr.EnqueueOSImage(offer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap := waitForJob(t, mgr, job.ID); snap.Phase != PhaseReady {
+		t.Fatalf("retry download = %+v", snap)
+	}
+	if offer, _ = mgr.OSImageOffer(ctx); offer.State != OSImageStaged || offer.Automatic {
+		t.Fatalf("after retry download offer = %+v", offer)
 	}
 }
