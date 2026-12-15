@@ -315,6 +315,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // register the ModR/M byte names, which the unit reads anyway, is ST(1).
     wire pair_step = sequenced && step[2];
     wire [7:0] pair_modrm = step == STEP_PREM1 ? 8'hf5 : step == STEP_PREM ? 8'hf8 : 8'hfd;
+    wire remainder_step = pair_step && step != STEP_SCALE;
     wire field_dword = step[0];
     wire [2:0] field = modrm[2:0];
 
@@ -1327,8 +1328,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             if (register_issue && empty_compare) cc[tail] <= 3'b111;
             if (issue && memory && empty_arith) cc[tail] <= 3'b111;
             if (register_issue && action == TRIG)
-                cc[tail] <= {condition_codes[2],trig_exact ? condition_codes[1] : trig_range && !trig_underflow,
-                             condition_codes[0]};
+                // FPREM and FPREM1 clear C2 even where a stack fault ends them.
+                cc[tail] <= {condition_codes[2],trig_exact ? condition_codes[1] && !remainder_step :
+                                                trig_range && !trig_underflow,condition_codes[0]};
             if (register_issue && action == EXAMINE) cc[tail] <= examined;
             if (issue) begin
                 if (action inside {LOAD,EXCHANGE,ARITH,STORE_INT,SIGN_CHANGE,STORE_REAL,STORE_REGISTER,
@@ -1387,7 +1389,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         trig_cosine <= modrm == 8'hfb || modrm == 8'hf4;
                         trig_denormal <= is_denormal(arg0);
                         trig_exact_run <= trig_exact;
-                        trig_remainder <= pair_step && step != STEP_SCALE;
+                        trig_remainder <= remainder_step;
                     end else if (!trig_range || trig_underflow) begin
                         if (trig_fault) valid[src0] <= 1;
                         if (trig_wants_push) begin

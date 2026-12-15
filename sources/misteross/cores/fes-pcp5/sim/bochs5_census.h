@@ -693,6 +693,14 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             with(rm,"2^62 pi over root two",&root_two,{0x403e,0xc90fdaa22168c235ull});
             with(rm,"2^80 pi over root two",&root_two,{0x4050,0xc90fdaa22168c235ull});
         }
+        // FPREM1, FPREM and FSCALE with one of their two registers empty,
+        // and C2 set where ST(0) is not.
+        for (unsigned rm:{5u,8u,13u}) for (unsigned empty=0;empty<2;++empty) {
+            const Operand st={"reg",3,rm&7,{},false};
+            add({},0,0xd9,int(6+(rm>>3)),&st);
+            forms.back().setup={0xdd,uint8_t(0xc0+empty),0xd9,0xe5};       // FFREE ST(0) or ST(1); FXAM
+            forms.back().name+=empty ? " with ST(1) empty" : " with ST(0) empty";
+        }
     }
 
     // Every x87 form runs again on an empty register stack and on a full one.
@@ -1165,7 +1173,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                     return std::string(text)+" "+hexes(pentium_ram,first,count)+", RTL "+hexes(rtl_ram,first,count);
                 };
                 std::string part;
-                if (at<x87_saved+2) part=both(" status word",0,x87_saved,2);
+                // A status word that differs is listed with ST(0), which may explain it.
+                if (at<x87_saved+2) part=both(" status word",0,x87_saved,2)+both(", ST(%u)",0,x87_registers,10);
                 else if (at<x87_saved+4) part=both(" control word",0,x87_saved+2,2);
                 else if (at>=x87_environment && at<x87_environment+28) {
                     const unsigned field=(at-x87_environment)/4;
