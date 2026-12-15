@@ -207,7 +207,7 @@ module cdi_mcd212 (
 
     cdi_mcd212_picture picture (
         .clk, .reset, .line_start, .line, .cycle, .sixteenth, .first_active, .active_lines,
-        .cf, .st(standard), .fd, .de,
+        .cf, .st(standard), .fd, .de, .even,
         .vsr1({dcr1[5:0], vsr1[15:1]}), .vsr2({dcr2[5:0], vsr2[15:1]}),
         .cm1(dcr1[11]), .cm2(dcr2[11]), .ft1(ddr1[9]), .ft2(ddr2[9]),
         .instr1_valid, .instr2_valid, .instr1, .instr2, .instr1_dca, .instr2_dca,

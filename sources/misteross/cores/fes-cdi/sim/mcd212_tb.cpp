@@ -637,7 +637,16 @@ void picture() {
     equal("sharing: and the processor's reads and writes are right", held, 1);
     equal("sharing: it had a cycle in every 8 clocks or better", done * 2 > 3 * 312 * 1920 / 8, 1);
 
-    // A DRAM too slow for a line: what was not read is the backdrop.
+    // A DRAM that answers in its second clock keeps up, with the processor
+    // still in it; one too slow for a line leaves the backdrop.
+    part.slow = 1;
+    {
+        const unsigned start = part.fields_out;
+        unsigned n = 0;
+        while (part.fields_out < start + 3) part.write(0x8000 + 2 * (n++ & 0xff), 0);
+    }
+    equal("DRAM a clock slow: the picture is whole with the processor in it", part.pixel(0, 0) == RED && part.pixel(0, 766) == RED &&
+          part.pixel(279, 766) == BACKDROP && part.picture.size() == 280, 1);
     part.slow = 3;
     part.shown();
     equal("slow DRAM: the line's start is right", part.pixel(0, 0), RED);

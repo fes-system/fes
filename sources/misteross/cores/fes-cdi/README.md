@@ -135,8 +135,10 @@ The data sheet leaves these open. Each is a marked `CHOICE` in the RTL:
   that line's time, after its DCA, and shown in the next. Each plane needs
   192 word reads of the DRAM in a line for 384 pixels; what is not read
   in time shows the backdrop. The DRAM port takes pixel reads first, then
-  the controllers in turn, then the processor, one word at a time. What a
-  real memory has to do to keep up is not worked out.
+  the controllers in turn, then the processor, one word at a time. In
+  the bench a DRAM that answers in its second clock keeps up with the
+  processor using it throughout, and one that answers in its fourth does
+  not; where between the limit lies is not measured.
 - The rest of what the picture leaves open (reset values, the levels of
   the sixteen fixed colours, how the mix rounds, register bits the tables
   do not name) is listed in `cdi_mcd212_picture.sv`.
@@ -194,8 +196,8 @@ through the CLUT, the colour key, its mask and five transparency codes,
 both plane orders, mixing with two weights, the backdrop, CLUT8 against
 CLUT7, a mode not written, the cursor's pattern at both widths with its
 colour and blink, lines following on and a DCA reload of the video start,
-the picture whole while the processor uses the DRAM, and the backdrop where
-a slow DRAM did not deliver.
+the picture whole while the processor uses the DRAM, also with a DRAM a
+clock slow, and the backdrop where a slower one did not deliver.
 
 `m48t08` checks `cdi_m48t08` against its data sheet: the RAM beside the
 clock's eight bytes; counting through the minute, hour, day, month and year,
@@ -216,11 +218,12 @@ start-up sequence followed by polling DA, a board device at `h300001`
 that the DRAM under it does not see, the non-volatile RAM on the even
 addresses at `h320010`, repeating at `h324010`, and a command to the slave
 whose reply, sent by the bench, arrives through one level 2 autovectored
-interrupt. A second program puts an interrupt instruction in the ICA and
-takes it as level 5 through vector 61.
+interrupt. A second program puts a backdrop colour and an interrupt
+instruction in the ICA, takes the interrupt as level 5 through vector 61,
+and the machine's picture is that colour.
 
 Not tested: interlace in the picture; the DCA changing a CLUT entry or a
-register between lines; channel 2's plane order write; an odd byte address in the
+register between lines; `cdi_machine`'s picture beyond one backdrop colour; an odd byte address in the
 non-volatile RAM's block, which nothing answers; and the clock counting
 inside the machine.
 

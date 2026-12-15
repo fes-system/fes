@@ -49,6 +49,7 @@ struct Machine {
     std::vector<uint8_t> ram[2] = {std::vector<uint8_t>(BANK_BYTES, 0), std::vector<uint8_t>(BANK_BYTES, 0)};
     uint64_t clocks = 0;
     std::vector<uint8_t> board = std::vector<uint8_t>(1u << 20, 0);   // h300000-h3FFFFF
+    unsigned backdrop = 0, other = 0;      // unblanked pixels that are full red, and that are not
     unsigned board_outside = 0;            // board_cs up for another address
     std::vector<uint8_t> to_slave, from_slave;   // channel 2: what the slave took, and has still to send
     uint64_t de_clock = 0;                 // when DCR1's DE was written as one
@@ -121,6 +122,8 @@ struct Machine {
         top.clk = 0;
         top.eval();
         ++clocks;
+        if (top.pixel_ce && !top.hblank && !top.vblank)
+            ++(top.red == 0xff && top.green == 0x10 && top.blue == 0x10 ? backdrop : other);
     }
     void reset() {
         top.reset = 1;
@@ -198,7 +201,7 @@ void video_interrupt() {
     Machine m;
     m.load(ROM, address(0x00008000) + address(ENTRY));
     m.load(ENTRY, long_to(HANDLER, 4 * 61) + Words{0x13fc, 0x0050} + address(0x80001001) +   // MOVE.B #$50,LIR
-                  long_to(0x60000000, 0x000400) + long_to(0x00000000, 0x000404) +
+                  long_to(0xd800000c, 0x000400) + long_to(0x60000000, 0x000404) + long_to(0x00000000, 0x000408) +
                   word_to(0x0200, 0x4fffe2) + word_to(0x8200, DCR1) +
                   Words{0x46fc, 0x2000} + test_word(0x002060) + Words{0x67f8} + STOP);
     m.load(HANDLER, copy_byte(CSR2 + 1, 0x002062) + count(0x002060) + RTE);
@@ -206,6 +209,9 @@ void video_interrupt() {
     equal("video interrupt: the program ran to its STOP", m.run_to_stop(3000000), 1);
     equal("video interrupt: taken once, through vector 61", m.word(0x002060), 1);
     equal("video interrupt: the handler read IT1 in CSR2R", m.word(0x002062) >> 8, 0x04);
+    m.backdrop = m.other = 0;
+    for (unsigned n = 0; n < 2 * 312 * 1920; ++n) m.clock();
+    equal("picture: the backdrop the ICA set is what comes out, and nothing else", m.backdrop > 100000 && m.other == 0, 1);
 }
 
 }  // namespace

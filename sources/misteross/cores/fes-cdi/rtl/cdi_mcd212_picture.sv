@@ -31,8 +31,8 @@
 //   - Black is 16 on each component, a full-brightness one 255 and a
 //     half-brightness one 135, for the backdrop and the cursor alike.
 //   - A bitmap wider than the display line shows its first pixels.
-//   - The video address counter is loaded from the VSR register as a field
-//     starts, and by each reload instruction as it is carried out. Its
+//   - The video address counter is loaded from the VSR register as an odd
+//     or a non-interlaced field starts, and by each reload instruction as it is carried out. Its
 //     lowest bit is not used: a line starts on a word.
 //   - Cursor Y counts the active lines and X the double-resolution pixels,
 //     from the first of each. With COF zero the cursor is steady.
@@ -47,6 +47,7 @@ module cdi_mcd212_picture (
     input  logic [3:0]  sixteenth,
     input  logic [9:0]  first_active, active_lines,
     input  logic        cf, st, fd, de,
+    input  logic        even,              // the even field of an interlaced frame
 
     // By channel: the VSR register, CM and FT1, and what the controller carried out.
     input  logic [21:1] vsr1, vsr2,
@@ -205,7 +206,6 @@ module cdi_mcd212_picture (
             default: ;
         endcase
         if (instr2_valid) case (instr2[31:24])
-            8'hc2: b_front <= instr2[0];
             8'hc3: bank2 <= instr2[0];
             8'hc6: key_b <= {instr2[23:18], instr2[15:10], instr2[7:2]};
             8'hc9: mask_b <= {instr2[23:18], instr2[15:10], instr2[7:2]};
@@ -214,7 +214,8 @@ module cdi_mcd212_picture (
         endcase
 
         // The video address counters.
-        if (field) begin
+        // The even field's bitmap follows the odd field's.
+        if (field && !even) begin
             va1 <= vsr1;
             va2 <= vsr2;
         end
