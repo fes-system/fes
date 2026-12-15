@@ -187,38 +187,25 @@ wire done = result == 2'd1 && second && locked && rate0_ok && rate_ok;
 // the retune sequence's state (three bits, low first; the last four from
 // CLK_50M through two registers each), and two bits of a count that steps
 // about every 0.84 s while the probe's clock runs.
-reg [1:0] wait_sync = 0, state0_sync = 0, state1_sync = 0, state2_sync = 0;
-always @(posedge clk) begin
-	wait_sync <= {wait_sync[0], cfg_waitrequest};
-	state0_sync <= {state0_sync[0], cfg_state[0]};
-	state1_sync <= {state1_sync[0], cfg_state[1]};
-	state2_sync <= {state2_sync[0], cfg_state[2]};
-end
-// The picture reads only registers of the probe's clock: RESET and locked
-// reach it through them, as through any core's own logic.
 reg [26:0] beat = 0;
-reg [13:0] bits = 0;
-reg        red = 0, green = 0, blue = 0;
-always @(posedge clk) begin
-	beat <= beat + 1'd1;
-	bits <= {beat[26:25], state2_sync[1], state1_sync[1], state0_sync[1], wait_sync[1], second, retuned_sync[1], rate0_ok, rate_done,
-	         result == 2'd2, result == 2'd1, RESET, locked};
-	red <= result == 2'd2 || rate_bad;
-	green <= done;
-	blue <= result != 2'd2 && !rate_bad && !done;
-end
+always @(posedge clk) beat <= beat + 1'd1;
 wire       band = h < 64 && v < 240;
-// TEST: the bits and colours cross into the picture's clock; band 12 is its own beat.
-reg [15:0] vid_s1 = 0, vid_s2 = 0;
+// TEST: single bits cross into the picture's clock, each through its own two
+// registers: bands top first are the PLL's locked, the core clock's beat, the
+// picture clock's own beat, and the retune state (three bits, low first).
+reg [1:0] vlk_sync = 0, vcb_sync = 0, vs0_sync = 0, vs1_sync = 0, vs2_sync = 0;
 reg [25:0] vbeat = 0;
 always @(posedge clk_vid) begin
-	vid_s1 <= {red, green, blue, bits[13], bits[11:0]};
-	vid_s2 <= vid_s1;
+	vlk_sync <= {vlk_sync[0], locked};
+	vcb_sync <= {vcb_sync[0], beat[25]};
+	vs0_sync <= {vs0_sync[0], cfg_state[0]};
+	vs1_sync <= {vs1_sync[0], cfg_state[1]};
+	vs2_sync <= {vs2_sync[0], cfg_state[2]};
 	vbeat <= vbeat + 1'd1;
 end
-wire [13:0] vbits = {vid_s2[12], vbeat[25], vid_s2[11:0]};
-wire       lit = band && v / 17 < 14 && vbits[v / 17];
-assign VGA_R = VGA_DE && (band ? lit : vid_s2[15]) ? 8'hff : 8'h00;
-assign VGA_G = VGA_DE && (band ? lit : vid_s2[14]) ? 8'hff : 8'h00;
-assign VGA_B = VGA_DE && (band ? lit : vid_s2[13]) ? 8'hff : 8'h00;
+wire [5:0] vbits = {vs2_sync[1], vs1_sync[1], vs0_sync[1], vbeat[25], vcb_sync[1], vlk_sync[1]};
+wire       lit = band && v / 17 < 6 && vbits[v / 17];
+assign VGA_R = VGA_DE && band && lit ? 8'hff : 8'h00;
+assign VGA_G = VGA_DE && band && lit ? 8'hff : 8'h00;
+assign VGA_B = VGA_DE && (band ? lit : 1'b1) ? 8'hff : 8'h00;
 endmodule
