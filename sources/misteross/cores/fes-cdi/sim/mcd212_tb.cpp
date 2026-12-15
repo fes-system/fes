@@ -97,6 +97,7 @@ struct Part {
 void swap_and_decode() {
     Part part;
     part.reset();
+    equal("swap: a byte access goes to the ROM and is not counted", part.access(1, false, false).target, ROM);
     bool rom = true;
     for (uint32_t n = 0; n < 4; ++n) {
         const Result r = part.access(2 * n, false, true);
@@ -225,7 +226,7 @@ void watchdog() {
     part.reset();
     part.end_swap();
     equal("watchdog: off, an absent address is never answered", part.access(0x500000, false, true, 0, 3 * 1792).target, NONE);
-    part.write(CSR1, 0x0001);
+    part.access(CSR1 + 1, true, false, 0x01);  // a byte write to the low half
     equal("watchdog: BE is clear before", part.status(CSR2), 0x00);
     const Result r = part.access(0x500000, false, true);
     equal("watchdog: on, the cycle ends in a bus error", r.target, ERROR);
@@ -252,7 +253,12 @@ void interrupt() {
     equal("interrupt: reading CSR2R releases INT", part.top.irq == 0 && part.status(CSR2) == 0, 1);
     raise(false);
     equal("interrupt: IT2 asserts INT and is bit 1", part.top.irq == 1 && part.status(CSR2) == 0x02, 1);
-    part.write(CSR1, 0x8000);              // DI1
+    part.access(CSR1 + 1, true, false, 0xff);  // the low half alone: DI1 stays clear
+    raise(true);
+    equal("interrupt: a byte write leaves the other half", part.top.irq, 1);
+    part.status(CSR2);
+    part.access(CSR1 + 1, true, false, 0x00);
+    part.access(CSR1, true, false, 0x80);      // DI1, by a byte write to the high half
     raise(true);
     equal("interrupt: DI1 keeps IT1 from INT", part.top.irq, 0);
     raise(false);

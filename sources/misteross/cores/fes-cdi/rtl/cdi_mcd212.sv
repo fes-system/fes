@@ -29,6 +29,9 @@
 //     sequence of section 3.2 waits on DA before it sets DE.
 //   - An interlaced frame is a field of J lines and one of J + 1; the half
 //     lines of table 5-7 are not modelled. PA is zero without interlace.
+//   - DA is up for the K active lines of tables 5-6 and 5-7 and no others.
+//   - RSTOUT and HALT, which the part holds for eight frames after RSTIN,
+//     are not here: `reset` is the system reset.
 module cdi_mcd212 (
     input  logic        clk,
     input  logic        reset,

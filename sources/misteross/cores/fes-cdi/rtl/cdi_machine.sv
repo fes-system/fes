@@ -7,6 +7,10 @@
 // everything below h800000. No document read so far gives a player's
 // decode above that, the devices on CSIO, or where the MCD212's INT goes,
 // so `video_irq` is brought out and not connected to the processor.
+//
+// CHOICE: the processor's RESET instruction does not reset the MCD212. An
+// interrupt acknowledge cycle is kept from the MCD212, so its watchdog does
+// not end one that nothing answers.
 module cdi_machine (
     input  logic        clk,
     input  logic        reset,

@@ -50,8 +50,26 @@ The data sheet leaves these open. Each is a marked `CHOICE` in the RTL:
   start-up sequence in section 3.2 waits on DA before it sets DE.
 - An interlaced frame is a field of J lines and one of J + 1. The half lines
   of table 5-7 are not modelled. PA is zero without interlace.
+- DA is up for the K active lines of tables 5-6 and 5-7 and no others. The
+  data sheet says only that it is the vertical display active information.
 - `clk` is the MCD212's CLK and the processor runs on the same clock. The
   processor has no instruction timing of its own.
+- `reset` is the system reset. The MCD212's own RSTOUT and HALT, held for
+  eight frames after RSTIN, are not modelled, and the processor's RESET
+  instruction does not reach the MCD212.
+- An interrupt acknowledge cycle is kept from the MCD212, so the watchdog
+  does not end one that nothing answers.
+
+Where the data sheet disagrees with itself:
+
+- Section 3.6 and table 9-3 say DI1 set to 1 keeps IT1 from the INT pin.
+  The text under table 9-7 says INT goes low "if the DI1 bit is set to 1".
+  The first two are followed.
+- Section 5.2 says FD and ST affect the display only without interlace;
+  table 5-7 gives interlaced timings that vary with both. The table is
+  followed.
+- The PA bit's text names an "interlace field repeat mode" that table 5-3
+  does not have. SM alone selects interlace here.
 
 ## Verification
 
@@ -62,7 +80,8 @@ sheet's tables: the four swapped accesses and the fifth; every row of the
 address map; the five ROM delays; the DRAM bank map for both device types
 and a bank that is not fitted; the line length, lines in a field and active
 lines for four modes; DA and PA in the status register; interlace; the
-watchdog off and on with its flag; and the interrupt bits and both disables.
+watchdog off and on with its flag; the interrupt bits and both disables; and
+byte accesses to the registers and during the swap.
 
 `machine` runs a program of this bench's own from the ROM: reset vectors
 through the swap, all four DRAM quarters, an absent address ending in the
@@ -81,6 +100,19 @@ Read for this, with SHA-256 of the copy read:
   `fac8b26b1830bd7899245c6f0bd56d2c42991ac80a3960578ff16dc7b1bb5947`).
   Sections 3, 4.1, 5.3 and 9.1; tables 3-1, 3-2, 4-1, 5-5, 5-6 and 9-2 to
   9-8 were read from the page images, not from extracted text.
+
+Read and found not to settle the open points:
+
+- Motorola application note AN492/D, *A video display board for CD-i
+  development* (<http://www.icdia.co.uk/docs/an492d.pdf>,
+  `6b8b6e10278c1caafafd0afe3fddef0d721d2ce65d43b231b49228803a21f095`). Its
+  board gives the MCD212's interrupt a programmable level; it is not a
+  player.
+- Motorola, *Multimedia Device Data* (1995), the MCD212 technical summary
+  (<https://bitsavers.org/components/motorola/_dataBooks/1995_Motorola_Multimedia_Device_Data.pdf>,
+  `e7e95a6e49e0bd75bc115dba6e23d1f31e700a292abe7efd96596e584f4d1730`). Its
+  CD-i example is Motorola's own chip set (MC68341, MCD221, an HC05), not a
+  Philips player.
 
 Fetched from the same site and not yet used:
 
