@@ -46,8 +46,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         // extender gives its client does. There the pipes run only the
         // x87 instructions, and the sequencer the rest.
         bool bounded=false;
-        // FPTAN, FSINCOS, FSIN and FCOS. The oracle's results for these are
-        // not a 387's, and the i386 lockstep compares them under a rule of
+        // FPTAN, FSINCOS, FSIN, FCOS and F2XM1. The oracle's results for these
+        // are not a 387's, and the i386 lockstep compares them under a rule of
         // its own (lockstep_tb.cpp's transcendental rule, #1958). The same
         // rule is applied here. A result register in which the oracle holds
         // a normal value must hold in the RTL a normal value of the same
@@ -66,7 +66,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             switch (bytes[at+1]) {
                 case 0xf2: return 2;
                 case 0xfb: return 3;
-                case 0xfe: case 0xff: return 1;
+                case 0xf0: case 0xfe: case 0xff: return 1;
                 default: return 0;
             }
         }
@@ -645,8 +645,13 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             Bytes loaded={0xdd,0xd8};                                   // FSTP ST(0)
             if (y) { loaded.insert(loaded.end(),{0xdd,0xd8}); load_real(loaded,*y); }
             load_real(loaded,x);
-            loaded.insert(loaded.end(),{0xd9,0xe5});                    // FXAM, for condition codes to keep or change
             add({},0,0xd9,int(6+(rm>>3)),&st);
+            // A form compared under the transcendental rule finds no flag
+            // set: the pops above raise a stack fault on the empty stack,
+            // and the rule reads the status word the form leaves to tell
+            // whether the form itself raised one.
+            if (forms.back().results()) loaded.insert(loaded.end(),{0xdb,0xe2});            // FNCLEX
+            loaded.insert(loaded.end(),{0xd9,0xe5});                    // FXAM, for condition codes to keep or change
             forms.back().setup=loaded; forms.back().name+=std::string(" of ")+text;
         };
         const Real pi={0x4000,0xc90fdaa22168c235ull}, minus_pi={0xc000,0xc90fdaa22168c235ull};
@@ -692,6 +697,39 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             with(rm,"2^63 pi over root two",&root_two,{0x403f,0xc90fdaa22168c235ull});
             with(rm,"2^62 pi over root two",&root_two,{0x403e,0xc90fdaa22168c235ull});
             with(rm,"2^80 pi over root two",&root_two,{0x4050,0xc90fdaa22168c235ull});
+        }
+        // F2XM1: either side of nothing, of an eighth and of one, where its
+        // range ends; a value too small to change; a denormal and the zeros.
+        const Real tenth={0x3ffb,0xcccccccccccccccdull}, minus_tenth={0xbffb,0xcccccccccccccccdull};
+        const Real seven_tenths={0x3ffe,0xb333333333333333ull}, minus_seven_tenths={0xbffe,0xb333333333333333ull};
+        const Real one={0x3fff,0x8000000000000000ull}, minus_one={0xbfff,0x8000000000000000ull};
+        const Real half={0x3ffe,0x8000000000000000ull}, tiny={0x3faf,0xc000000000000000ull};
+        const Real minus_tiny={0xbfaf,0xc000000000000000ull}, smallest={0x0001,0x8000000000000000ull};
+        const Real zero={0x0000,0}, minus_zero={0x8000,0}, denormal={0x0000,0x4000000000000001ull};
+        with(0,"0.1",nullptr,tenth);
+        with(0,"-0.1",nullptr,minus_tenth);
+        with(0,"0.5",nullptr,half);
+        with(0,"0.7",nullptr,seven_tenths);
+        with(0,"-0.7",nullptr,minus_seven_tenths);
+        with(0,"all ones below 1",nullptr,{0x3ffe,0xffffffffffffffffull});
+        with(0,"1",nullptr,one);
+        with(0,"-1",nullptr,minus_one);
+        with(0,"a little over 1",nullptr,{0x3fff,0x8000000000000001ull});
+        with(0,"1.5",nullptr,one_and_half);
+        with(0,"-1.5",nullptr,{0xbfff,0xc000000000000000ull});
+        with(0,"3 2^99",nullptr,{0x4064,0xc000000000000000ull});
+        with(0,"-3 2^99",nullptr,{0xc064,0xc000000000000000ull});
+        with(0,"the largest",nullptr,{0x7ffe,0xffffffffffffffffull});
+        with(0,"1.5 2^-80",nullptr,tiny);
+        with(0,"-1.5 2^-80",nullptr,minus_tiny);
+        with(0,"the smallest normal",nullptr,smallest);
+        with(0,"a denormal",nullptr,denormal);
+        with(0,"zero",nullptr,zero);
+        with(0,"minus zero",nullptr,minus_zero);
+        // FSIN and FPTAN of values whose result is too small for a normal value.
+        for (unsigned rm:{14u,2u}) {
+            with(rm,"the smallest normal",nullptr,smallest);
+            with(rm,"a denormal",nullptr,denormal);
         }
         // FPREM1, FPREM and FSCALE with one of their two registers empty,
         // and C2 set where ST(0) is not.

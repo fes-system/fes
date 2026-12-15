@@ -418,7 +418,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         8'hee: begin action = LOAD; load_zero = 1; end
                         8'hfa: begin action = ARITH; operation = OP_SQRT; end
                         8'hf2,8'hfb,8'hfe,8'hff: action = TRIG;
-                        8'hf4: if (sequenced) action = TRIG; // FXTRACT
+                        8'hf0, 8'hf4: if (sequenced) action = TRIG; // F2XM1 and FXTRACT
                         8'hfc: action = ROUND_INTEGER;
                         default: ;
                     endcase
@@ -672,7 +672,11 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // So are FPREM1, FPREM and FSCALE, which leave their result in ST(0).
     wire trig_exact = pair_step || modrm == 8'hf4;
     wire trig_wants_push = modrm inside {8'hf2,8'hfb,8'hf4};
-    wire trig_range = !trig_exact && arg0[78:64] >= 15'd16446 && arg0[78:64] != 15'h7fff;
+    // FPTAN, FSINCOS, FSIN and FCOS, alone of the forms on the engine, leave
+    // an operand of 2^63 or more as it is and say so in C2, which they
+    // clear otherwise. Theirs are the ModR/M bytes with this bit set.
+    wire trig_circular = !pair_step && modrm[1];
+    wire trig_range = trig_circular && arg0[78:64] >= 15'd16446 && arg0[78:64] != 15'h7fff;
     // An empty ST(0) is a stack underflow, and a second result with no
     // free register to take it a stack overflow. Masked, and from the
     // sequencer, either leaves the indefinite in every result.
@@ -683,7 +687,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire trig_start = issue && trig_calculate;
     wire [3:0] trig_instruction = pair_step ? (step == STEP_PREM1 ? TR_FPREM1 : step == STEP_PREM ? TR_FPREM : TR_FSCALE) :
                                   modrm == 8'hf2 ? TR_FPTAN : modrm == 8'hfb ? TR_FSINCOS :
-                                  modrm == 8'hfe ? TR_FSIN : modrm == 8'hf4 ? TR_FXTRACT : TR_FCOS;
+                                  modrm == 8'hfe ? TR_FSIN : modrm == 8'hf4 ? TR_FXTRACT :
+                                  modrm == 8'hf0 ? TR_F2XM1 : TR_FCOS;
     logic [79:0] trig_operand;
 `ifdef PCP5_HIGH_CLOCK
     // The microsequencer samples only the instruction on start. Its first
@@ -729,6 +734,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             round_input.flags = {!trig_exact_run,3'd0,trig_denormal,1'b0};
         end
     end
+
+    wire trig_tiny = !trig_exact_run && !trig_zero && result.value[78:64] == 0;
 
     logic [31:0] last_ip, last_data;
     logic [15:0] last_cs, last_ds;
@@ -1297,7 +1304,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                     top <= top-1'b1;
                 end
                 done[trig_slot] <= 1;
-                flags[trig_slot] <= {1'b0,result.flags};
+                // An inexact form's result too small for a normal value has
+                // underflowed, whatever its last rounding lost.
+                flags[trig_slot] <= {1'b0,result.flags[5],result.flags[4] || trig_tiny,result.flags[3:0]};
                 increments[trig_slot] <= result.incremented;
                 // FPREM and FPREM1: C2 alone for a partial remainder, or the
                 // quotient's low three bits in C0, C3 and C1.
@@ -1329,8 +1338,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             if (issue && memory && empty_arith) cc[tail] <= 3'b111;
             if (register_issue && action == TRIG)
                 // FPREM and FPREM1 clear C2 even where a stack fault ends them.
-                cc[tail] <= {condition_codes[2],trig_exact ? condition_codes[1] && !remainder_step :
-                                                trig_range && !trig_underflow,condition_codes[0]};
+                cc[tail] <= {condition_codes[2],trig_circular ? trig_range && !trig_underflow :
+                                                condition_codes[1] && !remainder_step,condition_codes[0]};
             if (register_issue && action == EXAMINE) cc[tail] <= examined;
             if (issue) begin
                 if (action inside {LOAD,EXCHANGE,ARITH,STORE_INT,SIGN_CHANGE,STORE_REAL,STORE_REGISTER,
