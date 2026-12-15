@@ -9,8 +9,17 @@ module at_span_probe(
     output wire [31:0] guest_eip, fetch_eip, cr0, cr3, fetch_phys, data_address,
     output wire fetch_translation_hit,
     output wire [4:0] fetch_bytes, decode_bytes, decode_need,
-    output wire data_valid, data_ready, data_write,
+    // A transfer completes as its owner sees it: a held request's reply, or
+    // an integer load answered from decode as it reaches execute.
+    output wire data_valid, data_done, data_write,
     output wire data_pair,                  // the reply answers two transfers in one line
+    // Integer execute holds a packet waiting for a transfer, or is empty for
+    // the reason in execute_gap (pcp5_uv's gap_t).
+    output wire execute_waits, execute_stores, execute_empty,
+    output wire [2:0] execute_gap,
+    // An integer load leaves decode ahead of its packet; execute reads its
+    // answer: used, void behind an older store, or no hit.
+    output wire early_sent, early_used, early_stale, early_missed,
     output wire store_detached,             // an acknowledged store has yet to reach the bus or its resident line
     // A CPU store completes, on the bus or in its resident line (see pcp5_boot_probe).
     output wire store_event,
@@ -56,9 +65,19 @@ module at_span_probe(
     assign decode_bytes=boot.cpu.engine.fast.insn_count;
     assign decode_need=boot.cpu.engine.fast.fetch_required;
     assign data_valid=boot.cpu.cpu_valid;
-    assign data_ready=boot.cpu.cpu_ready;
+    wire held_done=boot.cpu.cpu_valid && boot.cpu.cpu_ready;
+    wire integer_done=boot.cpu.engine.fast.integer_pipes.transfer_done;
+    assign data_done=held_done || integer_done;
     assign data_write=boot.cpu.cpu_write;
-    assign data_pair=boot.cpu.cpu_pair_done;
+    assign data_pair=integer_done ? boot.cpu.engine.fast.integer_pipes.transfer_two : boot.cpu.cpu_pair_done;
+    assign execute_waits=boot.cpu.engine.fast.integer_pipes.execute_waits;
+    assign execute_stores=boot.cpu.engine.fast.integer_pipes.execute_stores;
+    assign execute_empty=!boot.cpu.engine.fast.integer_pipes.x_valid || boot.cpu.engine.fast.integer_pipes.x_wrong;
+    assign execute_gap=boot.cpu.engine.fast.integer_pipes.execute_gap;
+    assign early_sent=boot.cpu.engine.fast.integer_pipes.early_announce;
+    assign early_used=boot.cpu.engine.fast.integer_pipes.early_good;
+    assign early_stale=boot.cpu.engine.fast.integer_pipes.early_bad && boot.cpu.engine.fast.integer_pipes.x_stale;
+    assign early_missed=boot.cpu.engine.fast.integer_pipes.early_bad && !boot.cpu.engine.fast.integer_pipes.x_stale;
     assign data_address=boot.cpu.cpu_addr;
     assign store_detached=|{boot.cpu.memory.acked_pending,boot.cpu.memory.ram_store_pending};
     assign page_walk_launch=boot.cpu.memory.walk_request && boot.cpu.memory.walk_ready;

@@ -35,6 +35,17 @@ struct Machine {
     bool pair_announced = false;
     uint32_t pair_addr = 0, pair_second = 0, pair_seed = 0x2545f491;
     bool pair_write = false;
+    // How the memory answers a load sent from decode: with the bytes it held
+    // on that clock, the earliest a real memory could have read them, a
+    // fixed count of clocks later. EarlyOff withholds early_enable.
+    enum { EarlyOff, EarlyNever, EarlyAlways, EarlyRandom } early_answers = EarlyAlways;
+    // The stages a packet crosses between decode and execute.
+    static constexpr unsigned TRANSIT = 2;
+    static constexpr unsigned EARLY_CLOCKS = TRANSIT + 1;
+    struct Early { bool hit = false, pair = false; uint32_t data = 0, second = 0; };
+    std::array<Early,EARLY_CLOCKS> early{};
+    unsigned early_sent = 0, early_hits = 0;
+    uint32_t early_seed = 0x9e3779b9;
 
     explicit Machine(Bytes program = {}, bool pairing = true) : code(std::move(program)) {
         cpu.clk = 0;
@@ -72,8 +83,24 @@ struct Machine {
         cpu.mem_rdata = 0;
         cpu.mem_pair_done = 0;
         cpu.mem_second_rdata = 0;
+        cpu.early_enable = early_answers != EarlyOff;
+        cpu.early_hit = 0;
+        cpu.early_pair = 0;
+        cpu.early_void = 0;
         cpu.eval();
         bool access = cpu.mem_valid;
+        // An early answer shares a clock with a request's reply only if
+        // that is a store's, which has no data.
+        Early due = early[0];
+        std::move(early.begin()+1, early.end(), early.begin());
+        early.back() = Early{};
+        if (due.hit && !(access && ready && !cpu.mem_write)) {
+            cpu.early_hit = 1;
+            cpu.mem_rdata = due.data;
+            cpu.early_pair = due.pair;
+            cpu.mem_second_rdata = due.second;
+            ++early_hits;
+        }
         if (cpu.redirect_valid) pair_announced = false;
         if (access && ready && !fault) {
             unsigned n = cpu.mem_be == 1 ? 1 : cpu.mem_be == 3 ? 2 : 4;
@@ -107,6 +134,25 @@ struct Machine {
             pair_addr = cpu.announce_addr;
             pair_write = cpu.announce_write;
             pair_second = cpu.announce_second;
+        }
+        if (cpu.early_announce) {
+            ++early_sent;
+            check(early_answers != EarlyOff, "early load sent while disabled");
+            unsigned n = cpu.early_be == 1 ? 1 : cpu.early_be == 3 ? 2 : 4;
+            uint32_t at = cpu.early_addr, line = at & ~15u;
+            early_seed = early_seed * 1664525u + 1013904223u;
+            Early& e = early.back();
+            // A memory that would make a request wait or fault has no early answer.
+            e.hit = ready && !fault && (at & 15) + n <= 16 && line + 16 <= mem.size() &&
+                    (early_answers == EarlyAlways || (early_answers == EarlyRandom && (early_seed >> 16 & 3)));
+            for (unsigned i=0; e.hit && i<n; ++i) e.data |= uint32_t(mem[at+i]) << (8*i);
+            if (e.hit && cpu.early_dual) {
+                pair_seed = pair_seed * 1664525u + 1013904223u;
+                e.pair = pair_answers == PairAlways || (pair_answers == PairRandom && (pair_seed >> 16 & 1));
+                for (unsigned i=0; e.pair && i<4 && line+cpu.early_second+i < mem.size(); ++i)
+                    e.second |= uint32_t(mem[line+cpu.early_second+i]) << (8*i);
+                ++(e.pair ? both : halves);
+            }
         }
         cpu.clk = 1;
         cpu.eval();

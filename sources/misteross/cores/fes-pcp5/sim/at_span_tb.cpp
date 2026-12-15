@@ -8,11 +8,22 @@
 
 namespace {
 enum class Delay { CachedSpan, BootProbe };
-enum Cycle { Retire, Read, Write, X87Prepare, X87Wait, FetchBytes, FetchPacket, Other, CycleCount };
+// A clock on which nothing retires is counted by what execute lacked. It
+// waits for a load or a store; or it is empty, for the reason decode issued
+// nothing the clocks before: bytes or a packet not fetched, an address
+// register still in flight, a return or indirect transfer unresolved,
+// packets dropped behind a branch, fault or code store, or a head that is
+// another unit's (x87, string or sequencer), which the integer pipe drains
+// for and refills after.
+enum Cycle { Retire, Read, Write, X87Prepare, X87Wait, FetchBytes, FetchPacket,
+             AddressWait, ControlWait, Dropped, OtherUnit, Other, CycleCount };
 constexpr std::array<const char*,CycleCount> cycle_names{
     "retire", "read_request", "write_request", "x87_operand_setup", "x87_scheduler",
-    "fetch_bytes_missing", "fetch_packet_missing", "other"
+    "fetch_bytes_missing", "fetch_packet_missing",
+    "address_in_flight", "control_unresolved", "packets_dropped", "other_unit_head", "other"
 };
+// pcp5_uv's gap_t.
+enum Gap { NoGap, GapHeld, GapFetch, GapForeign, GapControl, GapAddress, GapDropped };
 // One refill burst: the aligned group of cache lines the RAM unit reads.
 constexpr unsigned group_lines=8, group_bytes=16*group_lines;
 constexpr uint32_t span_base=0x10000000, directory=0x36000, identity_table=0x37000, span_tables=0x38000;
@@ -30,6 +41,8 @@ struct Capture {
     std::map<uint32_t,unsigned> front_gaps;
     unsigned fetch_walks=0, data_walks=0, fetch_walk_cycles=0, data_walk_cycles=0;
     unsigned data_reads=0, data_writes=0, early_reads=0, avalon_wait_cycles=0, translated_fetch_cycles=0;
+    // Loads sent from decode, and what execute made of their answers.
+    unsigned early_sent=0, early_used=0, early_stale=0, early_missed=0;
 };
 
 template<Delay delay, bool span16_mode=false, bool paged=false>
@@ -138,16 +151,26 @@ struct Machine : GuestMemory {
             if (rtl.page_walk_launch) ++(rtl.page_walk_fetch ? record.fetch_walks : record.data_walks);
             if (rtl.page_walk) ++(rtl.page_walk_fetch ? record.fetch_walk_cycles : record.data_walk_cycles);
             // One reply may answer two transfers in the same line.
-            if (rtl.data_valid && rtl.data_ready)
-                (rtl.data_write ? record.data_writes : record.data_reads)+=rtl.data_pair ? 2 : 1;
+            if (rtl.data_done)
+                (rtl.data_valid && rtl.data_write ? record.data_writes : record.data_reads)+=rtl.data_pair ? 2 : 1;
             if (rtl.early_read_hit) ++record.early_reads;
+            record.early_sent+=rtl.early_sent; record.early_used+=rtl.early_used;
+            record.early_stale+=rtl.early_stale; record.early_missed+=rtl.early_missed;
             if (rtl.av_wait && (rtl.av_read || rtl.av_write)) ++record.avalon_wait_cycles;
 
             const auto need=std::max(1u,unsigned(rtl.decode_need));
-            if (rtl.data_valid) idle=rtl.data_write ? Write : Read;
+            if (rtl.execute_waits) idle=rtl.execute_stores ? Write : Read;
+            else if (rtl.data_valid) idle=rtl.data_write ? Write : Read;
             else if (rtl.x87_prepare) idle=X87Prepare;
             else if (rtl.x87_wait) idle=X87Wait;
-            else if (rtl.decode_bytes<need) idle=rtl.fetch_bytes<need ? FetchBytes : FetchPacket;
+            else if (rtl.execute_empty) switch (rtl.execute_gap) {
+                case GapFetch: idle=rtl.decode_bytes<need && rtl.fetch_bytes<need ? FetchBytes : FetchPacket; break;
+                case GapAddress: idle=AddressWait; break;
+                case GapControl: idle=ControlWait; break;
+                case GapDropped: idle=Dropped; break;
+                case GapForeign: idle=OtherUnit; break;
+                default: break;
+            }
         }
         check(!rtl.mmio_valid && !rtl.io_valid,"span reached a peripheral");
         if (!rtl.reset && ddr.empty()) ddr=mem; // the fixture is complete before the first clock out of reset
@@ -241,7 +264,10 @@ void measure16(const std::vector<uint8_t>& exe,bool no_wait) {
                  <<",\"integer_during_x87\":"<<time.overlap<<",\"ddr_reads\":"<<data.reads<<",\"ddr_writes\":"<<data.writes<<",\"stores\":"<<data.stores
                  <<",\"avalon_wait_cycles\":"<<data.avalon_wait_cycles
                  <<",\"data_reads\":"<<data.data_reads<<",\"data_writes\":"<<data.data_writes
-                 <<",\"early_reads\":"<<data.early_reads<<",\"fetch_walks\":"<<data.fetch_walks
+                 <<",\"early_reads\":"<<data.early_reads
+                 <<",\"early_loads\":{\"sent\":"<<data.early_sent<<",\"used\":"<<data.early_used
+                 <<",\"behind_store\":"<<data.early_stale<<",\"no_hit\":"<<data.early_missed<<"}"
+                 <<",\"fetch_walks\":"<<data.fetch_walks
                  <<",\"data_walks\":"<<data.data_walks<<",\"fetch_walk_cycles\":"<<data.fetch_walk_cycles
                  <<",\"data_walk_cycles\":"<<data.data_walk_cycles
                  <<",\"translated_fetch_cycles\":"<<data.translated_fetch_cycles<<",\"cycle_buckets\":{";
@@ -261,6 +287,7 @@ void measure(const std::vector<uint8_t>& exe, const char *label) {
     check(s.final==p.final && s.ram==p.ram,"AT span final register or memory mismatch");
     check(s.retired==p.retired && s.retired.size()==scalar.issued && scalar.issued==paired.issued,
           "AT span retirement stream differs");
+    if (paired.clocks>=scalar.clocks) std::cerr<<label<<": "<<paired.clocks<<" clocks paired, "<<scalar.clocks<<" scalar\n";
     check(scalar.pairs==s.fxch_pairs && paired.pairs>p.fxch_pairs && s.fxch_pairs==p.fxch_pairs &&
           paired.clocks<scalar.clocks,"AT span pairing regression");
     auto row=[&](const char *mode,const SpanResult &result,const Capture &capture) {

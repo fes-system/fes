@@ -47,6 +47,15 @@ module pcp5_system_exec (
     output logic [31:0] mem_second_wdata,
     input logic mem_pair_done,
     input logic [31:0] mem_second_rdata,
+    // A load the fast engine sends ahead of the instructions before it. It
+    // has no effect, and mem_early_hit a fixed count of clocks later says
+    // the reply's data answers it, mem_early_pair its second load too.
+    // mem_early_void: those sent and not yet used may have read too soon.
+    input logic mem_early_enable,
+    output logic mem_early, mem_early_dual,
+    output logic [31:0] mem_early_addr,
+    output logic [3:0] mem_early_be, mem_early_second,
+    input logic mem_early_hit, mem_early_pair, mem_early_void,
     input logic mem_ready, mem_fault,
     input logic [31:0] mem_rdata,
     // The response without the same-clock answer to an announced load. Only
@@ -438,6 +447,9 @@ module pcp5_system_exec (
     // Two offsets share a line only if the segment base keeps its alignment.
     logic flat_announce_pair;
     assign mem_announce_pair = flat_announce_pair && ds_base[3:0] == 0;
+    logic flat_early, flat_early_dual;
+    assign mem_early = flat_active && flat_early;
+    assign mem_early_dual = flat_early_dual && ds_base[3:0] == 0;
     // The fast engine adds ds_base itself, inside its address's carry chain.
     assign mem_announce_addr = flat_announce_addr;
     assign mem_wdata = use_fp_port ? flat_wdata : boot_wdata;
@@ -589,6 +601,8 @@ module pcp5_system_exec (
         .mem_valid(flat_mem),.mem_write(flat_store),.mem_write_intent(flat_write_intent),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
 .mem_announce(flat_announce),.mem_announce_void,.mem_announce_write,.mem_announce_write_intent,.announce_base(ds_base),.mem_announce_addr(flat_announce_addr),.mem_announce_be,
         .mem_announce_pair(flat_announce_pair),.mem_announce_second,.mem_second_wdata,.mem_pair_done,.mem_second_rdata,
+        .mem_early_enable,.mem_early(flat_early),.mem_early_dual(flat_early_dual),
+        .mem_early_addr,.mem_early_be,.mem_early_second,.mem_early_hit,.mem_early_pair,.mem_early_void,
         .mem_ready(mem_ready || bounded_operand_fault),.mem_fault(mem_fault || bounded_operand_fault),
         .mem_late_ready(mem_late_ready || bounded_operand_fault),.mem_late_rdata,
         .mem_rdata,.stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),

@@ -87,6 +87,9 @@ module pcp5_at_cpu #(
     // every reply reaches the engine one clock after the memory unit gives
     // it. The engine holds a request until it sees the reply, so the two
     // delayed copies of an answered request are hidden from the memory unit.
+    // An early load crosses the same two registers without a handshake: the
+    // engine counts the clocks to its answer, which makes them stages of its
+    // pipe and no wait.
     logic q_valid, q_write, q_write_intent, q_probe;
     logic [31:0] q_addr, q_wdata, q_second_wdata;
     logic [3:0] q_be;
@@ -95,6 +98,12 @@ module pcp5_at_cpu #(
     logic [31:0] q_announce_addr;
     logic [3:0] q_announce_be, q_announce_second;
     logic [1:0] answered;
+    logic cpu_early, cpu_early_dual, cpu_early_hit, cpu_early_pair, cpu_early_void;
+    logic [31:0] cpu_early_addr;
+    logic [3:0] cpu_early_be, cpu_early_second;
+    logic q_early, q_early_dual, memory_early_hit, memory_early_pair, memory_early_void;
+    logic [31:0] q_early_addr;
+    logic [3:0] q_early_be, q_early_second;
     logic memory_ready, memory_late_ready, memory_fault, memory_inflight, memory_pair_done;
     logic [31:0] memory_rdata, memory_late_rdata, memory_second_rdata, memory_fault_linear;
     logic [3:0] memory_fault_code;
@@ -106,6 +115,9 @@ module pcp5_at_cpu #(
         if (reset || cpu_reset) begin
             q_valid <= 0;
             q_announce <= 0;
+            q_early <= 0;
+            cpu_early_hit <= 0;
+            cpu_early_void <= 0;
             answered <= 0;
             cpu_ready <= 0;
             cpu_late_ready <= 0;
@@ -114,6 +126,9 @@ module pcp5_at_cpu #(
         end else begin
             q_valid <= cpu_valid;
             q_announce <= cpu_announce;
+            q_early <= cpu_early;
+            cpu_early_hit <= memory_early_hit;
+            cpu_early_void <= memory_early_void;
             answered <= {answered[0],memory_ready};
             cpu_ready <= memory_ready;
             cpu_late_ready <= memory_late_ready;
@@ -126,6 +141,8 @@ module pcp5_at_cpu #(
         q_announce_void <= cpu_announce_void; q_announce_pair <= cpu_announce_pair;
         q_announce_addr <= cpu_announce_addr; q_announce_be <= cpu_announce_be;
         q_announce_second <= cpu_announce_second; q_second_wdata <= cpu_second_wdata;
+        q_early_dual <= cpu_early_dual; cpu_early_pair <= memory_early_pair;
+        q_early_addr <= cpu_early_addr; q_early_be <= cpu_early_be; q_early_second <= cpu_early_second;
         cpu_rdata <= memory_rdata; cpu_late_rdata <= memory_late_rdata;
         cpu_second_rdata <= memory_second_rdata;
         reply_fault_linear <= memory_fault_linear; reply_fault_code <= memory_fault_code;
@@ -195,6 +212,10 @@ module pcp5_at_cpu #(
         .mem_announce_addr(cpu_announce_addr),.mem_announce_be(cpu_announce_be),
         .mem_announce_pair(cpu_announce_pair),.mem_announce_second(cpu_announce_second),
         .mem_pair_done(cpu_pair_done),.mem_second_rdata(cpu_second_rdata),.mem_second_wdata(cpu_second_wdata),
+        .mem_early_enable(cr0[31]),.mem_early(cpu_early),
+        .mem_early_dual(cpu_early_dual),.mem_early_addr(cpu_early_addr),.mem_early_be(cpu_early_be),
+        .mem_early_second(cpu_early_second),.mem_early_hit(cpu_early_hit),.mem_early_pair(cpu_early_pair),
+        .mem_early_void(cpu_early_void),
         .mem_ready(cpu_ready),.mem_fault(cpu_fault),.mem_user(cpu_user),.mem_rdata(cpu_rdata),
         .mem_late_ready(cpu_late_ready),.mem_late_rdata(cpu_late_rdata),
         .fetch_exception,.fault_linear,.fault_code,
@@ -224,6 +245,9 @@ module pcp5_at_cpu #(
         .cpu_announce_write_intent(q_announce_write_intent),.cpu_announce_addr(q_announce_addr),.cpu_announce_be(q_announce_be),
         .cpu_announce_pair(q_announce_pair),.cpu_announce_second(q_announce_second),
         .cpu_pair_done(memory_pair_done),.cpu_second_rdata(memory_second_rdata),.cpu_second_wdata(q_second_wdata),
+        .cpu_early(q_early),.cpu_early_pair(q_early_dual),
+        .cpu_early_addr(q_early_addr),.cpu_early_be(q_early_be),.cpu_early_second(q_early_second),
+        .cpu_early_hit(memory_early_hit),.cpu_early_pair_done(memory_early_pair),.cpu_early_void(memory_early_void),
         .dma_valid(dma_valid && !mem_lock),.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
         .mmio_valid,.mmio_write,.mmio_addr,.mmio_wdata,.mmio_be,.mmio_ready,.mmio_rvalid,.mmio_rdata,
         .av_address,.av_read,.av_write,.av_be,.av_burst,.av_wdata,.av_wait,.av_rvalid,.av_rdata

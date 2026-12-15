@@ -511,8 +511,9 @@ module pcp5_ram #(
     input logic [3:0] d_early_second,
     output logic [31:0] d_early_second_rdata,
     // The single-line store taken on this edge carries a second dword,
-    // d_second_wdata at offset d_early_second of the same line.
+    // d_second_wdata at offset d_store_second of the same line.
     input logic d_store_pair,
+    input logic [3:0] d_store_second,
     input logic [31:0] d_second_wdata,
     input logic [3:0] d_be,
     output logic d_ready, d_read_done,       // d_read_done: this clock returns registered read data
@@ -560,8 +561,8 @@ module pcp5_ram #(
     wire [31:0] low_read = 32'(d_line_data >> {offset[3:0],3'b000});
     wire [31:0] high_read = d_line_data[31:0] << ((5'd16-offset)*8);
     wire [159:0] shifted_write = {128'b0,d_wdata} << {offset[3:0],3'b000};
-    wire [15:0] second_mask = d_store_pair ? 16'hf << d_early_second : 16'd0;
-    wire [127:0] second_write = {96'b0,d_second_wdata} << {d_early_second,3'b000};
+    wire [15:0] second_mask = d_store_pair ? 16'hf << d_store_second : 16'd0;
+    wire [127:0] second_write = {96'b0,d_second_wdata} << {d_store_second,3'b000};
     wire [15:0] store_be = second ? {12'b0,mask[19:16]} : mask[15:0] | second_mask;
     logic [127:0] store_data;
     always_comb begin
@@ -652,8 +653,10 @@ module pcp5_ram #(
     wire [3:0] early_dwords = load_dwords(d_early_offset) | load_dwords(d_early_second);
     wire read_hit = !split_store && !pending_at(d_line, late_dwords) &&
                     !data_response && d_valid && !d_write && d_hit;
+    // A store offered on this clock reads nothing, and is not yet in the
+    // line: whoever reads beside it orders the two.
     wire early_hit = !pending_at(d_early_line, early_dwords) && !second &&
-                     !data_response && d_early_read && !d_valid && d_early_match;
+                     !data_response && d_early_read && !(d_valid && !d_write) && d_early_match;
     // The placed scalar design's worst path traversed instruction alignment,
     // the effective address, cached data shift and x87 operand conversion
     // inside one edge. A registered response ends the data path here.

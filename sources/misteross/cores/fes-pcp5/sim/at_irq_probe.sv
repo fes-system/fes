@@ -31,6 +31,7 @@ module at_irq_probe (
     output wire operand_lock, operand_rmw_read, operand_store, bounded_fp_prepared, flat_packet_visible,
     output wire speculative_fp_candidate,
     output wire integer_busy,
+    output logic [31:0] flat_issues,        // packets that have left the fast engine's decode
     output wire high_clock,                 // built for the staged high-clock profile
     output wire string_busy,                // a REP MOVSD admission in the fast engine
     output wire mmio_valid, mmio_write,
@@ -100,6 +101,7 @@ module at_irq_probe (
     assign flat_packet_visible=cpu.engine.front_visible;
     assign speculative_fp_candidate=cpu.engine.fast.fp_candidate;
     assign integer_busy=cpu.engine.integer_busy;
+    always_ff @(posedge clk) flat_issues <= reset ? 32'd0 : flat_issues + 32'(cpu.engine.flat_active && cpu.engine.flat_finish);
 `ifdef PCP5_HIGH_CLOCK
     assign high_clock=1'b1;
 `else

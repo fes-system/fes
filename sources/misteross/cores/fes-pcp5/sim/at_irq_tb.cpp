@@ -359,6 +359,8 @@ void flat_system_reentry(unsigned padding) {
           "flat system instruction replay did not retire exactly once");
 }
 
+// The stages a packet crosses between the fast engine's decode and execute.
+constexpr unsigned TRANSIT=2;
 void flat_packet_dma_write() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -383,9 +385,11 @@ void flat_packet_dma_write() {
     m.cpu.dma_write=1; m.cpu.dma_valid=1;
     m.until([&]{return m.cpu.av_write && m.cpu.av_wait && m.cpu.flat_packet_visible && (m.clocks+1)%7!=0;});
     m.block_writes=false;
+    const unsigned issued=m.cpu.flat_issues;
     m.tick();
-    // An older jump may retire on this edge. No packet may enter execute.
-    check(m.dma_accepted && !m.cpu.integer_busy && m.cpu.pc==loop && !m.reg(3),
+    // Older jumps may be in flight or retire on this edge. No packet may
+    // leave decode.
+    check(m.dma_accepted && m.cpu.flat_issues==issued && m.cpu.pc==loop && !m.reg(3),
           "old flat packet issued on the DMA write edge");
     m.cpu.dma_valid=0;
     m.until([&]{return bool(m.cpu.stopped);});
@@ -605,9 +609,8 @@ void paged_packet_branch(bool taken, bool split) {
           "fast paged branch paired incorrectly or executed a stale fall-through packet");
 }
 
-// A load entering behind a branch that resolves as predicted is announced
-// with it, so it completes two clocks after its own: one for the
-// announcement to reach the memory unit and one for the reply to return.
+// A load behind a branch that resolves as predicted was sent as it left
+// decode, so it completes on the clock after the branch.
 void paged_load_behind_branch() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -629,7 +632,7 @@ void paged_load_behind_branch() {
     // The fourth pass: its branch, then the load and its neighbour.
     const unsigned branch=2+5*3+1;
     std::cout<<"load behind a branch: "<<retired_at[branch+1]-retired_at[branch]<<" clock(s)\n";
-    check(retired_at[branch+1]-retired_at[branch]==3,"a load behind a correctly predicted branch waited beyond its link clocks");
+    check(retired_at[branch+1]-retired_at[branch]==1,"a load behind a correctly predicted branch waited for its answer");
 }
 // Two loads from one line behind such a branch are announced as a pair.
 void paged_load_pair_behind_branch() {
@@ -653,8 +656,8 @@ void paged_load_pair_behind_branch() {
           m.reg(0)==0x5a5a1234 && m.reg(2)==0x0badf00d && m.reg(3)==passes-1,
           "load pairs behind a branch retired the wrong instructions");
     const unsigned branch=2+6*3+1;
-    check(retired_at[branch+1]-retired_at[branch]==3 && retired_at[branch+2]==retired_at[branch+1],
-          "two loads from one line behind a correctly predicted branch did not retire together after their link clocks");
+    check(retired_at[branch+1]-retired_at[branch]==1 && retired_at[branch+2]==retired_at[branch+1],
+          "two loads from one line behind a correctly predicted branch did not retire together on the clock after it");
 }
 // A load behind a branch that resolves the other way is never requested:
 // the page it names keeps a clear accessed bit.
@@ -795,10 +798,20 @@ void paged_stores_behind_mispredict(unsigned pad, bool absent) {
 // A load directly behind a store sees it: in the same dword, in another
 // dword of its line, through a byte store, and behind a store to a line
 // the data cache does not hold.
-void paged_store_then_load_stream(unsigned pad, bool resident) {
+// The fast engine's entry without paging: flat 32-bit segments and EAX.
+void flat_packet_entry(Guest& m, unsigned target, unsigned eax=0) {
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xb8,0,0,0,0,0xe9,0,0,0,0});       // MOV EAX,imm32; JMP target
+    m.put_dword(0x10c,eax);
+    m.put_dword(0x111,target-0x115);
+}
+void paged_store_then_load_stream(unsigned pad, bool resident, bool paged=true) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
     constexpr unsigned start=0x3000;
-    paged_packet_entry(m,start,0x12345678);
+    if (paged) paged_packet_entry(m,start,0x12345678);
+    else flat_packet_entry(m,start,0x12345678);
     std::vector<uint8_t> code={0xbf,0,0x71,0,0,0xbd,0x22,0,0,0};   // EDI=7100h EBP=22h
     if (resident) code.insert(code.end(),{0x8b,0x17});             // MOV EDX,[EDI]
     code.insert(code.end(),{0x89,0x07});                           // MOV [EDI],EAX
@@ -824,6 +837,39 @@ void paged_store_then_load_stream(unsigned pad, bool resident) {
           m.reg(1)==0x0badf00d && m.reg(5)==0x12345678 && m.reg(6)==0x12345a78 && m.reg(3)==2*b &&
           m.reg(0)==3*b && m.dword(0x7100)==0x12345a78 && m.dword(0x7104)==0x12345678 && m.dword(0x7108)==3*b,
           "a load behind a store missed it");
+}
+
+// A load whose address register is written behind a store of the same
+// dword leaves decode only when that register has left execute, on or after
+// the clock the store completes, and still reads what the store wrote: a
+// dword store, a byte store into the dword, or an x87 store.
+void paged_store_then_delayed_load(unsigned pad, unsigned kind, bool paged) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, passes=4;
+    if (paged) paged_packet_entry(m,start,0x12345678);
+    else flat_packet_entry(m,start,0x12345678);
+    std::vector<uint8_t> code={0xdb,0xe3,0xbf,0,0x71,0,0,0x8b,0x17}; // FNINIT; EDI=7100h; MOV EDX,[EDI]
+    for (unsigned pass=0;pass<passes;++pass) {
+        if (kind==0) code.insert(code.end(),{0x89,0x07});          // MOV [EDI],EAX
+        else if (kind==1) code.insert(code.end(),{0x88,0x47,0x01}); // MOV [EDI+1],AL
+        else code.insert(code.end(),{0xd9,0xe8,0xd9,0x1f});        // FLD1; FSTP dword [EDI]
+        for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+        if (pass&1) code.insert(code.end(),{0x8d,0x37,0x8b,0x1e}); // LEA ESI,[EDI]; MOV EBX,[ESI]
+        else code.insert(code.end(),{0x8b,0x1f});                  // MOV EBX,[EDI]
+        code.insert(code.end(),{0x01,0xd8});                       // ADD EAX,EBX
+    }
+    code.push_back(0xf4);
+    std::copy(code.begin(),code.end(),m.ram.begin()+start);
+    m.put_dword(0x7100,0xdeadbeef);
+    for (unsigned clock=0;clock<1200 && !m.cpu.stopped;++clock) m.tick();
+    for (unsigned i=0;i<40;++i) m.tick();
+    uint32_t eax=0x12345678, word=0xdeadbeef;
+    for (unsigned pass=0;pass<passes;++pass) {
+        word=kind==0 ? eax : kind==1 ? (word&~0xff00u)|((eax&0xff)<<8) : 0x3f800000u;
+        eax+=word;
+    }
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.reg(0)==eax &&
+          m.reg(3)==word && m.dword(0x7100)==word,"a load behind a store missed it");
 }
 
 // An interrupt arriving while paged loads and stores stream through the
@@ -863,8 +909,10 @@ void paged_irq_stream(unsigned wait) {
           "an interrupt left a paged load/store stream between instructions");
 }
 
+
 // An instruction the scalar sequencer runs for the fast engine: the fast
-// engine has the next packet in execute three clocks after it retires.
+// engine has the next packet in execute three clocks after it retires and
+// the clocks the packet takes to cross the transit stages.
 void paged_scalar_excursion() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -887,7 +935,7 @@ void paged_scalar_excursion() {
     // The high-clock profile stages the sequencer's packet and operands.
     check(retired_at[shift]-retired_at[shift-1]==(m.cpu.high_clock ? 4u : 2u),
           "a scalar instruction waited for execute to stand empty or for its packet");
-    check(retired_at[shift+1]-retired_at[shift]==(m.cpu.high_clock ? 4u : 3u),
+    check(retired_at[shift+1]-retired_at[shift]==(m.cpu.high_clock ? 4u : 3u)+TRANSIT,
           "the fast engine resumed late after a scalar instruction");
 }
 // A scalar instruction directly behind stores reads what they wrote, and
@@ -1068,9 +1116,13 @@ void dma_into_resume_head(unsigned at) {
         if (m.dma_accepted) { m.cpu.dma_valid=0; accepted=clock; }
         if (written==~0u && m.reg(3)!=ebx) written=clock;
     }
-    // A write accepted before the instruction completes is what it runs.
+    // A write accepted before the instruction leaves decode is what it runs.
+    // One accepted while it crosses the transit stages may be: the write
+    // comes from outside the CPU, in no order with a packet in flight.
+    const unsigned ran=m.reg(3);
     check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==resume+5 &&
-          m.reg(3)==(accepted<written ? 0x44332255u : 0x44332211u),
+          (accepted>=written ? ran==0x44332211u : accepted+TRANSIT<written ? ran==0x44332255u :
+           ran==0x44332211u || ran==0x44332255u),
           "the fast engine resumed at an instruction older than a DMA write into it");
 }
 // The scalar instruction stores into the instruction the fast engine
@@ -1128,13 +1180,16 @@ void paged_packet_alias_write(bool split) {
     const auto writes=m.writes;
     m.block_writes=true;
     m.until([&]{return m.cpu.av_write && m.cpu.av_wait;});
+    // The store may be acknowledged from the write buffer and retire. The
+    // instruction it patches waits behind it until the write lands.
+    unsigned retired=m.cpu.pc!=start;
     for (unsigned i=0;i<5;++i) {
         m.tick();
-        check(m.cpu.pc==start && !m.cpu.retire_count && !m.ram[patch] && !m.reg(3),
+        retired+=m.cpu.retire_count;
+        check((m.cpu.pc==start || m.cpu.pc==start+7) && retired==(m.cpu.pc!=start) && !m.ram[patch] && !m.reg(3),
               "younger instruction executed while its code patch was still held");
     }
     m.block_writes=false;
-    unsigned retired=0;
     do {
         m.tick();
         retired+=m.cpu.retire_count;
@@ -1237,10 +1292,11 @@ void paged_packet_split_load_behind_store() {
     }
 }
 
-// A load whose line was read at its predicted set is answered on the first
-// clock of its handshake, and that line read answers a second load from
-// another of its dwords, so loads from one warm line retire two at a time,
-// each pair three clocks after the last through the registered link.
+// A load is sent as its packet leaves decode and answered as the packet
+// reaches execute, and its line read answers a second load from another of
+// the line's dwords, so loads from one warm line retire two at a time, each
+// pair on the clock after the last: the registered link is stages of the
+// pipe.
 void paged_packet_load_chain() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -1249,6 +1305,7 @@ void paged_packet_load_chain() {
     m.put(start,{0xbb,0x80,0x70,0,0,                               // MOV EBX,7080h
                  0x8b,0x03,0x8b,0x53,0x04,0x8b,0x73,0x08,0x8b,0x7b,0x0c,   // MOV EAX/EDX/ESI/EDI,[EBX+0/4/8/12]
                  0x8b,0x7b,0x0c,0x8b,0x73,0x08,0x8b,0x53,0x04,0x8b,0x03,   // and again, in reverse
+                 0x8b,0x03,0x8b,0x53,0x04,0x8b,0x73,0x08,0x8b,0x7b,0x0c,   // and forward
                  0xf4});                                           // HLT (diagnostic stop)
     const unsigned value[4]={0x11223344,0x55667788,0x99aabbcc,0xddeeff01};
     for (unsigned i=0;i<4;++i) m.put_dword(0x7080+4*i,value[i]);
@@ -1258,13 +1315,16 @@ void paged_packet_load_chain() {
         m.tick();
         for (unsigned n=0;n<m.cpu.retire_count;++n) retired_at.push_back(clock);
     }
-    check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==9 && m.reg(0)==value[0] &&
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==13 && m.reg(0)==value[0] &&
           m.reg(2)==value[1] && m.reg(6)==value[2] && m.reg(7)==value[3],"chained loads returned the wrong values");
     // The first pair finds its line absent: the refill answers only its first load.
     check(retired_at[2]>retired_at[1],"a refill answered both loads of a pair");
-    check(retired_at[4]==retired_at[3] && retired_at[6]==retired_at[5] && retired_at[8]==retired_at[7],
+    check(retired_at[4]==retired_at[3] && retired_at[6]==retired_at[5] && retired_at[8]==retired_at[7] &&
+          retired_at[10]==retired_at[9] && retired_at[12]==retired_at[11],
           "warm loads from one line did not retire in pairs");
-    check(retired_at[5]-retired_at[3]==3 && retired_at[7]-retired_at[5]==3,"warm pairs of loads did not retire three clocks apart");
+    // The loads sent while the refill was awaited found no line and are
+    // requested again in execute. Those sent after it are answered on arrival.
+    check(retired_at[9]-retired_at[7]==1 && retired_at[11]-retired_at[9]==1,"warm pairs of loads did not retire on successive clocks");
 }
 
 // Two PUSHes into one line are one write of both dwords, acknowledged
@@ -3738,9 +3798,10 @@ void cwsdpmi_ring3_irq(bool flat) {
     check(m.acks==2 && !m.cpu.pic_intr,"PIC did not acknowledge both keyboard IRQs and accept their EOIs");
 }
 }
-// A byte or dword read-modify-write takes seven clocks alone in U in each
-// of its forms: the Pentium's three, and two for each of its two transfers
-// through the engine's registered link to the memory unit. An x87
+// A byte or dword read-modify-write takes five clocks alone in U in each
+// of its forms: the Pentium's three, and two for its store through the
+// engine's registered link to the memory unit. Its read was sent from
+// decode and is answered as it reaches execute. An x87
 // instruction may follow it directly. Each writes a line other than the one written before it. INC
 // and DEC keep CF for ADC. The word form, which the Pentium decodes a clock
 // longer, takes at least four, and one whose base was just written at least
@@ -3749,13 +3810,13 @@ void memory_alu_clocks() {
     constexpr unsigned any=~0u;
     const std::vector<X87Step> body{
         {{0x8b,0x03},any,"MOV EAX,[EBX]"},
-        {{0x83,0x43,0x10,0x05},7,"ADD dword [EBX+10h],5"},
-        {{0xff,0x43,0x20},7,"INC dword [EBX+20h]"},
-        {{0x01,0x43,0x18},7,"ADD [EBX+18h],EAX"},
-        {{0x28,0x7b,0x30},7,"SUB byte [EBX+30h],BH"},
-        {{0xfe,0x4c,0x23,0x1d},7,"DEC byte [EBX+1Dh] by SIB"},
-        {{0x83,0x53,0x24,0x00},7,"ADC dword [EBX+24h],0"},
-        {{0xff,0x05,0xb4,0x70,0,0},7,"INC dword [70B4h]"},
+        {{0x83,0x43,0x10,0x05},5,"ADD dword [EBX+10h],5"},
+        {{0xff,0x43,0x20},5,"INC dword [EBX+20h]"},
+        {{0x01,0x43,0x18},5,"ADD [EBX+18h],EAX"},
+        {{0x28,0x7b,0x30},5,"SUB byte [EBX+30h],BH"},
+        {{0xfe,0x4c,0x23,0x1d},5,"DEC byte [EBX+1Dh] by SIB"},
+        {{0x83,0x53,0x24,0x00},5,"ADC dword [EBX+24h],0"},
+        {{0xff,0x05,0xb4,0x70,0,0},5,"INC dword [70B4h]"},
         {{0xd9,0x03},any,"FLD m32 behind a store"}, {{0xd9,0x5b,0x28},any,"FSTP m32"},
         {{0x8d,0x73,0x14},any,"LEA ESI,[EBX+14h]"}, {{0x8b,0x16},any,"MOV EDX,[ESI] behind its base"},
         {{0x8d,0x73,0x2c},any,"LEA ESI,[EBX+2Ch]"}, {{0xff,0x06},any,"INC dword [ESI] behind its base"},
@@ -3830,11 +3891,12 @@ void irq_memory_alu_stream(bool paged, unsigned delay) {
     for (unsigned n=0;n<40;++n) m.tick();
     check(m.dword(counter<<8)-count==incs+(at==7),"an interrupted memory ALU loop lost or repeated a store");
 }
-// PUSH m takes six clocks alone in U, the Pentium's two and two for each of
-// its transfers through the engine's registered link: behind another
-// PUSH m, behind a PUSH whose ESP is still in execute, and addressed by ESP
-// itself. Directly behind MOV ESP it waits a clock for the address, as the
-// Pentium's AGI stall does. An x87 instruction may come directly before or
+// PUSH m takes four clocks alone in U, the Pentium's two and two for its
+// store through the engine's registered link, its read having been sent
+// from decode: behind another PUSH m, behind a PUSH whose ESP is still in
+// flight, and addressed by ESP itself. Directly behind MOV ESP it waits
+// for the address until that instruction has left execute, three clocks
+// where the Pentium's AGI stall is one. An x87 instruction may come directly before or
 // after it. The ESP-addressed operands lie in a line no store of the loop
 // has just written.
 void push_memory_clocks() {
@@ -3842,9 +3904,9 @@ void push_memory_clocks() {
     const std::vector<X87Step> body{
         {{0xbc,0,0x78,0,0},any,"MOV ESP,7800h"},
         {{0xff,0x73,0x04},7,"PUSH dword [EBX+4] behind MOV ESP"},
-        {{0xff,0x74,0x24,0x24},6,"PUSH dword [ESP+24h] behind a PUSH m"},
+        {{0xff,0x74,0x24,0x24},4,"PUSH dword [ESP+24h] behind a PUSH m"},
         {{0x50},any,"PUSH EAX"},
-        {{0xff,0x74,0x24,0x2c},6,"PUSH dword [ESP+2Ch] behind a PUSH"},
+        {{0xff,0x74,0x24,0x2c},4,"PUSH dword [ESP+2Ch] behind a PUSH"},
         {{0xd9,0x03},any,"FLD m32"},
         {{0xff,0x33},any,"PUSH dword [EBX] behind an x87 load"},
         {{0xd9,0x5b,0x28},any,"FSTP m32 behind a PUSH m"},
@@ -4144,7 +4206,10 @@ int main() {
         for (unsigned pad=0;pad<4;++pad) for (unsigned kind=0;kind<5;++kind) paged_pair_behind_mispredict(pad,kind);
         for (unsigned pad=0;pad<8;++pad) for (unsigned kind=0;kind<4;++kind) paged_transfers_behind_fault(pad,kind);
         for (unsigned pad=0;pad<8;++pad) for (bool absent : {false,true}) paged_stores_behind_mispredict(pad,absent);
-        for (unsigned pad=0;pad<4;++pad) for (bool resident : {false,true}) paged_store_then_load_stream(pad,resident);
+        for (unsigned pad=0;pad<4;++pad) for (bool resident : {false,true}) for (bool paged : {true,false})
+            paged_store_then_load_stream(pad,resident,paged);
+        for (unsigned pad=0;pad<6;++pad) for (unsigned kind=0;kind<3;++kind) for (bool paged : {true,false})
+            paged_store_then_delayed_load(pad,kind,paged);
         for (unsigned wait=0;wait<32;++wait) paged_irq_stream(wait);
         paged_straddling_transfers();
         paged_packet_line_crossing();

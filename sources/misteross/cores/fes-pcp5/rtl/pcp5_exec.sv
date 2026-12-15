@@ -80,6 +80,16 @@ module pcp5_exec #(
     output logic [31:0] mem_second_wdata,
     input logic mem_pair_done,
     input logic [31:0] mem_second_rdata,
+    // A load the integer pipes send as its packet leaves decode. It has no
+    // effect and no handshake: mem_early_hit, exactly EARLY_CLOCKS later,
+    // says mem_rdata answers it, and mem_early_pair that mem_second_rdata
+    // answers its second. mem_early_void: those sent and not yet used may
+    // have read too soon.
+    input logic mem_early_enable,
+    output logic mem_early, mem_early_dual,
+    output logic [31:0] mem_early_addr,
+    output logic [3:0] mem_early_be, mem_early_second,
+    input logic mem_early_hit, mem_early_pair, mem_early_void,
     input logic mem_ready, mem_fault,
     input logic [31:0] mem_rdata,
     // The response without the same-clock answer to an announced load.
@@ -519,7 +529,7 @@ module pcp5_exec #(
     assign mem_be = movs_active || operand_request ? 4'hf : fp_head ? fp_beat_be : uv_be;
     // The integer pipes are empty for the whole of a string admission, so
     // registered state alone selects its announcements.
-    logic uv_announce, uv_announce_write, uv_announce_write_intent, uv_announce_held, uv_announce_pair, uv_announce_void;
+    logic uv_announce, uv_announce_write, uv_announce_write_intent, uv_announce_pair, uv_announce_void;
     logic [3:0] uv_announce_second;
     logic [31:0] uv_second_data;
     logic [31:0] uv_announce_addr;
@@ -532,9 +542,9 @@ module pcp5_exec #(
     wire queue_announce = operand_announce || (queue_enter && head_class.load);
     wire announce_held = movs_active || (operand_request && !operand_last);
     wire [31:0] held_announce_addr = !movs_active ? operand_next : movs_announce_write ? movs_dest : movs_source;
-    // A store the integer pipes announce from execute may have an x87
-    // instruction at the head behind it.
-    wire x87_head = fp_geometry.present && fp_geometry.x87_opcode && !uv_announce_held;
+    // The integer pipes announce from their own registers, and may have an
+    // x87 instruction at the head behind them.
+    wire x87_head = fp_geometry.present && fp_geometry.x87_opcode && !uv_busy;
     assign mem_announce = movs_active ? movs_announce : queue_announce || uv_announce;
     assign mem_announce_void = !movs_active && !queue_announce && uv_announce_void;
     assign mem_announce_write = movs_active ? movs_announce_write :
@@ -694,10 +704,14 @@ module pcp5_exec #(
         .mem_write_intent(uv_write_intent),
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
         .announce(uv_announce), .announce_write(uv_announce_write), .announce_write_intent(uv_announce_write_intent),
-        .announce_held(uv_announce_held), .announce_void(uv_announce_void),
+        .announce_void(uv_announce_void),
         .announce_base, .announce_addr(uv_announce_addr), .announce_be(uv_announce_be),
         .announce_pair(uv_announce_pair), .announce_second(uv_announce_second), .mem_second_wdata(uv_second_data),
         .mem_pair_done, .mem_second_rdata,
+        .early_enable(mem_early_enable), .early_announce(mem_early),
+        .early_dual(mem_early_dual), .early_addr(mem_early_addr), .early_be(mem_early_be),
+        .early_second(mem_early_second), .early_hit(mem_early_hit), .early_pair(mem_early_pair),
+        .early_void(mem_early_void),
         .mem_ready(mem_ready && !fp_head && !movs_active && !queue_busy), .mem_fault, .mem_rdata, .stopped(uv_stopped),
         .stop_reason(uv_reason), .retire_count(uv_count), .retire_pc0(uv_pc0), .retire_pc1(uv_pc1),
         .scalar_read_a, .scalar_read_b, .scalar_a, .scalar_b,
