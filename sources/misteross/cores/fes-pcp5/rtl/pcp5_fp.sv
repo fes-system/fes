@@ -1310,6 +1310,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         assert (!(retire && |(flags[head][5:0] & unmasked)) || (exception_hold && head == hold_slot));
         assert (!exception_hold || (busy && hold_slot == tail - 3'd1));
         assert (!issue || !exception_hold);
+        // The register file reads a transcendental's stack names for its result.
+        assert (!issue || !trig_active);
         assert (!deferred_pop || exception_hold);
         // A paired FXCH finds both of its registers full once its partner
         // has issued, raises nothing, and follows no other partner.
