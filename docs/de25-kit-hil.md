@@ -327,7 +327,9 @@ restore evidence. A run records a fresh pre-state, then verifies after Stop:
   `FES_MENU_READY seq=<n> package=<id>` line is enough: it must be in the
   supervisor log bytes written after the pre-restore inode and offset, and
   `package` must be the baseline menu package captured before the job
-  mutated the kit. A status sample that was read and is not ready fails the check.
+  mutated the kit. A missing log is `present=0` with an empty inode, and
+  that boundary is valid. The captured package is the last marker in the
+  current supervisor log, or the rotated log when the current log has none. A status sample that was read and is not ready fails the check.
   Evidence is under `out/restore-menu.*`. The check does not open the HDMI
   capture device and does not OCR the framebuffer. First-run setup counts
   as restored.

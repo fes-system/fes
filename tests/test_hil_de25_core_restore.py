@@ -351,6 +351,55 @@ class De25CoreRestoreTests(unittest.TestCase):
             self.assertNotIn("ancient", created)
             self.assertIn("seq=2", created)
 
+    def test_absent_log_boundary_accepts_an_empty_inode(self) -> None:
+        body = self._marker_shell() + "\ninstall_menu_marker_cmds\n"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            evidence = root / "run"
+            (evidence / "logs").mkdir(parents=True)
+            (evidence / "out").mkdir()
+            policy = root / "policy"
+            policy.mkdir()
+            env = {**os.environ, "D": str(evidence), "KIT": "D25", "POLICY_DIR": str(policy)}
+            generated = subprocess.run(
+                ["bash", "-c", body], check=False, capture_output=True, text=True, env=env)
+            self.assertEqual(generated.returncode, 0, generated.stdout + generated.stderr)
+            script = (evidence / "out/menu-serial.sh").read_text()
+            preamble = script.split("\nexec ", 1)[0]
+            boundary = evidence / "out/menu-log-boundary"
+            boundary.write_text("present=0\ninode=\noffset=0\n")
+            absent = subprocess.run(
+                ["bash", "-c", preamble], check=False, capture_output=True, text=True)
+            self.assertEqual(absent.returncode, 0, absent.stderr)
+            self.assertNotIn("inode is not a number", absent.stderr)
+            boundary.write_text("present=1\ninode=\noffset=0\n")
+            recorded = subprocess.run(
+                ["bash", "-c", preamble], check=False, capture_output=True, text=True)
+            self.assertNotEqual(recorded.returncode, 0)
+            self.assertIn("inode is not a number", recorded.stderr)
+
+    def test_baseline_package_comes_from_the_current_log(self) -> None:
+        source = DRIVER.read_text()
+        start = source.index("baseline_menu_package_line(){")
+        end = source.index("# Last FES_MENU_READY package while the kit")
+        fn = source[start:end]
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            (directory / "supervisor.log.1").write_text(
+                "FES_MENU_READY seq=3 package=rotated-baseline\n")
+            (directory / "supervisor.log").write_text(
+                "noise\nFES_MENU_READY seq=8 package=current-baseline\n")
+            current = subprocess.run(
+                ["bash", "-c", fn + "\nbaseline_menu_package_line \"$1\"\n", "bash", str(directory)],
+                check=False, capture_output=True, text=True)
+            self.assertEqual(current.returncode, 0, current.stderr)
+            self.assertEqual(current.stdout.strip(), "FES_MENU_READY seq=8 package=current-baseline")
+            (directory / "supervisor.log").write_text("tenfoot started\n")
+            rotated = subprocess.run(
+                ["bash", "-c", fn + "\nbaseline_menu_package_line \"$1\"\n", "bash", str(directory)],
+                check=False, capture_output=True, text=True)
+            self.assertEqual(rotated.stdout.strip(), "FES_MENU_READY seq=3 package=rotated-baseline")
+
     def test_serial_reader_is_installed_when_the_status_reader_cannot_be_built(self) -> None:
         body = self._marker_shell() + "\ninstall_menu_marker_cmds\n"
         with tempfile.TemporaryDirectory() as temporary:

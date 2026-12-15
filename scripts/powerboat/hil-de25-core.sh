@@ -513,7 +513,10 @@ ino=$(sed -n 's/^inode=//p' "$boundary")
 off=$(sed -n 's/^offset=//p' "$boundary")
 case "$present" in 0|1) ;; *) echo "menu log boundary is incomplete" >&2; exit 1;; esac
 case "$off" in ''|*[!0-9]*) echo "menu log boundary offset is not a number" >&2; exit 1;; esac
-case "$ino" in ''|*[!0-9]*) echo "menu log boundary inode is not a number" >&2; exit 1;; esac
+# present=0 is a log that did not exist yet. Its inode is empty on purpose.
+if [ "$present" = 1 ]; then
+  case "$ino" in ''|*[!0-9]*) echo "menu log boundary inode is not a number" >&2; exit 1;; esac
+fi
 qpresent=$(printf %%q "$present")
 qino=$(printf %%q "$ino")
 qoff=$(printf %%q "$off")
@@ -560,12 +563,24 @@ install_menu_marker_cmds(){
 }
 # end install_menu_marker_cmds
 
+# Last FES_MENU_READY line in a log directory. The rotated file is read
+# first, so a marker still in supervisor.log wins over an older one in
+# supervisor.log.1. The rotated file is the fallback when the current file
+# has no marker.
+baseline_menu_package_line(){
+  local dir="${1:-/run/fogcast/software}"
+  grep -h -o 'FES_MENU_READY seq=[0-9][0-9]* package=[A-Za-z0-9._:-][A-Za-z0-9._:-]*' \
+    "$dir/supervisor.log.1" "$dir/supervisor.log" 2>/dev/null | tail -n 1 || true
+}
+
 # Last FES_MENU_READY package while the kit is still the recorded baseline.
 # This is the package a post-restore marker must name. It is not the pass/fail
 # read: the whole log is allowed here because nothing under test has run.
 capture_baseline_menu_marker(){
-  local line pkg
-  line=$(/home/deano/lander-hilq/kits/kssh "$KIT" 'grep -h -o "FES_MENU_READY seq=[0-9][0-9]* package=[A-Za-z0-9._:-][A-Za-z0-9._:-]*" /run/fogcast/software/supervisor.log /run/fogcast/software/supervisor.log.1 2>/dev/null | tail -n 1' || true)
+  local line pkg remote
+  remote="$(declare -f baseline_menu_package_line)
+baseline_menu_package_line /run/fogcast/software"
+  line=$(/home/deano/lander-hilq/kits/kssh "$KIT" "$remote" || true)
   pkg=${line##* package=}
   [ "$pkg" != "$line" ] || pkg=
   printf '%s\n' "$pkg" > "$D/out/menu-baseline-package.txt"
