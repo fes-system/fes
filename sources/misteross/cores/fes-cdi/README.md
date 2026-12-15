@@ -139,12 +139,16 @@ B in DYUV between two lines of the field, plane A a run-length file with
 a weight of zero. `cdi_machine`'s picture output shows the title's
 opening mark fading in on plane B, 10 to 11 seconds after reset, and the
 same words come out of a separate decoding of the DRAM by section 7.1's
-rules, done before the module was written. Above and below the lines the
-title turns the planes on for, the picture is the backdrop register's
-colour as the shell left it, a red; whether a player shows that is not
-known. The title then goes on to a program with both planes in CLUT7 and
-reads far into the disc. Not looked at: any later picture, and plane A's
-run-length file, which is not written. One disc; no sound.
+rules, done before the module was written. A later run compared the two:
+with the DRAM and the picture taken at the same moment, 16.7 seconds in,
+all 219 lines the title shows are equal pixel for pixel to that decoding
+through the weight then in force, 47, with 4924 different colours among
+them. Above and below those lines the picture is the backdrop, red: the
+title's own ICA loads backdrop colour 4, and later 1. Whether a player
+shows those bars is not known. The title then goes on to a program with
+both planes in CLUT7, and the picture 22 seconds in is a second mark,
+whole as far as looking at it tells. Not looked at: any later picture,
+and plane A's run-length file, which is not written. One disc; no sound.
 
 The shell opens its pointer on channel B and never sets channel A's mask.
 The first pointer was then moved to three places in turn. Each time the
@@ -152,9 +156,12 @@ cursor position the ROM writes into its ICA is what its driver's
 arithmetic gives for the packet: X 191, 575 and 143 for a quarter, three
 quarters and three sixteenths across, and Y 209, 69 and 227 (half the
 driver's figure) for three quarters, a quarter and thirteen sixteenths
-down. With the primary button pressed at the first place, the shell turns
-the cursor on and puts it at X 640, Y 195 itself, shows two buttons,
-Options and Open, and at the release the cursor is back at the pointer.
+down. Before any of that, 2.3 seconds after reset and with no button
+pressed, the shell turns the cursor on at X 640, Y 195 and shows its
+Options button; with the drive silent, as it was before the stand-in was
+written, it did that only at the first press. With the button pressed at
+the first place, which is on no button, the word OPEN appears and the
+backdrop's colours change; the tray stays shut.
 With the button pressed at the third place, which is inside Options, the
 shell draws its options screen: CD-Audio, General, Time and Date, Storage
 and Exit. The same ROM with the 60 Hz reply sets FD in DCR1 and gives 240

@@ -49,6 +49,9 @@
 //   - The video address counter is loaded from the VSR register as an odd
 //     or a non-interlaced field starts, and by each reload instruction as it is carried out. Its
 //     lowest bit is not used: a line starts on a word.
+//   - The counter stands still on a line whose plane is off or is in a
+//     mode not written here: the plane's first line with a coding method
+//     starts where the reload left it.
 //   - Cursor Y counts the active lines and X the double-resolution pixels,
 //     from the first of each. With COF zero the cursor is steady.
 module cdi_mcd212_picture (
