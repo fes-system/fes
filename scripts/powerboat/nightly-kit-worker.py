@@ -2,6 +2,7 @@
 """Accept a digest-bound request from the protected qualification store on chip."""
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,12 @@ REPO = BASE / "fes-system"
 sys.path.insert(0, str(REPO / "scripts"))
 from core_dev_accept import candidate_arguments
 
+# Capture selection lives in the sibling de25_pool from this same checkout.
+_pool_spec = importlib.util.spec_from_file_location(
+    "_nightly_de25_pool", Path(__file__).resolve().parent / "de25_pool.py")
+de25_pool = importlib.util.module_from_spec(_pool_spec)
+_pool_spec.loader.exec_module(de25_pool)
+
 
 def canonical(value):
     return (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode()
@@ -32,8 +39,8 @@ def sha(data):
 
 
 # Family names from hil_requirements expand to the kits this worker can drive.
-# HILQ names J8G "D25"; CBL leads DE25 because it is normally on the shared
-# HDMI capture switch. Both DE25 ledgers use "KIT D25" headings.
+# HILQ names J8G "D25". Both DE25 ledgers use "KIT D25" headings. An automatic
+# DE25 cell takes its try order from de25_pool, whose capture kit defaults to J8G.
 TYPE_KITS = {"DE10": ["B", "A"], "DE25": ["CBL", "D25"]}
 DE25_KITS = {"TRWU8J8G": "D25", "TRWU8CBL": "CBL"}
 DE25_SERIALS = {kit: serial for serial, kit in DE25_KITS.items()}
@@ -93,14 +100,18 @@ def kit_wait_settings():
     return wait, poll
 
 
-def j8g_video_allowed():
-    allow = os.environ.get("FES_NIGHTLY_ALLOW_J8G_VIDEO", "")
-    if allow not in ("", "0", "1"):
-        raise ValueError("FES_NIGHTLY_ALLOW_J8G_VIDEO must be unset, empty, 0, or 1")
-    switch = os.environ.get("DE25_HDMI_SWITCH", "")
-    if switch not in ("", "CBL", "J8G"):
-        raise ValueError("DE25_HDMI_SWITCH must be unset, empty, CBL, or J8G")
-    return allow == "1" or switch == "J8G"
+def de25_try_kits(needs_video):
+    """HILQ kit order from de25_pool. Video is the capture kit only."""
+    kits = []
+    for serial in de25_pool.eligible_boards(needs_video):
+        kit = DE25_KITS.get(serial)
+        if kit is None:
+            raise ValueError(f"de25_pool capture kit {serial} is not a nightly kit")
+        if kit not in kits:
+            kits.append(kit)
+    if not kits:
+        raise ValueError("de25_pool returned no DE25 kit for this cell")
+    return kits
 
 
 def cell_needs_video(req):
@@ -211,27 +222,25 @@ def accept(binding):
         requested_kits = req["hil"]["kits"]
         kits = concrete_kits(board, requested_kits)
         explicit_j8g = any(name in ("TRWU8J8G", "D25") for name in requested_kits)
-        automatic_de25 = board == "de25-nano" and "DE25" in requested_kits and not explicit_j8g
-        automatic_de25_video = automatic_de25 and cell_needs_video(req)
-        j8g_video_selected = automatic_de25_video and j8g_video_allowed()
         explicit_cbl = any(name in ("TRWU8CBL", "CBL") for name in requested_kits)
-        skip_video_j8g = automatic_de25_video and not j8g_video_selected
-        skip_video_cbl = j8g_video_selected and not explicit_cbl
-        kit_log(f"wait start: kits={', '.join(kits)} timeout={wait_seconds}s interval={poll_seconds}s")
+        automatic_de25 = board == "de25-nano" and "DE25" in requested_kits and not explicit_j8g
+        if automatic_de25 and cell_needs_video(req) and not explicit_cbl:
+            drive = [kit for kit in de25_try_kits(True) if kit in kits]
+            capture = de25_pool.SHORT[de25_pool.hdmi_switch()]
+            kit_log(f"DE25 video cells use {', '.join(drive)} because HDMI capture is on {capture}")
+        elif automatic_de25 and not cell_needs_video(req):
+            drive = [kit for kit in de25_try_kits(False) if kit in kits]
+        else:
+            drive = list(kits)
+        if not drive:
+            raise ValueError("de25_pool returned no kit for this DE25 cell")
+        kit_log(f"wait start: kits={', '.join(drive)} timeout={wait_seconds}s interval={poll_seconds}s")
         deadline = time.monotonic() + wait_seconds
         attempts = {}
         poll_round = 0
         while True:
             poll_round += 1
-            for kit in kits:
-                if kit == "CBL" and skip_video_cbl:
-                    kit_log("kit CBL skipped: DE25 video cells use J8G because the HDMI switch is on J8G "
-                            "(FES_NIGHTLY_ALLOW_J8G_VIDEO=1 or DE25_HDMI_SWITCH=J8G)")
-                    continue
-                if kit == "D25" and skip_video_j8g:
-                    kit_log("kit D25 skipped: DE25 video cells use CBL because J8G is not selected "
-                            "(FES_NIGHTLY_ALLOW_J8G_VIDEO=1 or DE25_HDMI_SWITCH=J8G)")
-                    continue
+            for kit in drive:
                 heading, free = kit_is_free(kit)
                 kit_log(f"poll {poll_round}: kit {kit}: {heading!r}")
                 if not free:
