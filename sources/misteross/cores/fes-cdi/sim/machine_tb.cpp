@@ -55,11 +55,11 @@ struct Machine {
     bool da_at_de = true;
 
     Machine() {
-        top.in4_n = top.in5_n = top.nmi_n = top.int2_n = 1;
+        top.in4_n = top.in5_n = top.nmi_n = 1;
         top.pal = 1;
         top.pointer_offscreen = 3;
         top.rxd = 1;
-        top.req1_n = top.req2_n = top.done_n = 1;
+        top.req2_n = top.done_n = 1;
         top.bank1 = top.bank2 = 1;
     }
     void load(uint32_t at, const Words &words) {

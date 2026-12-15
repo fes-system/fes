@@ -18,8 +18,11 @@
 // The slave processor is cdi_slave: an MC68HC05i8's M68000 interface on the
 // lower data byte, RS4-RS1 on A4-A1, so its registers are the odd addresses
 // h310001-h31001F, and a stand-in for its program. Its interrupt is IN2N,
-// answered with an autovector, as the ROM's vector 26 says. The CD drive's
-// channel is outside, on the `drive_*` ports.
+// answered with an autovector, as the ROM's vector 26 says. Its channel D
+// goes to cdi_drive, a stand-in for the drive, which sends its frames to
+// the MCD221. The MCD221's interrupt is INT2N and its DMA request REQ1N, as
+// the ROM programs them (level 4 for INT2, DMA channel 1); the disc is on
+// the `disc_*` and `media_*` ports.
 // CHOICE: it answers at every odd address and every word of
 // h310000-h31FFFF.
 // `board_cs` is the rest of the block, for devices outside.
@@ -36,7 +39,9 @@
 // CHOICE: the processor's RESET instruction does not reset the MCD212. An
 // interrupt acknowledge cycle is kept from the MCD212, so its watchdog does
 // not end one that nothing answers.
-module cdi_machine (
+module cdi_machine #(
+    parameter int CD_FRAME_CLOCKS = 400000 // a 75th of a second in clocks
+) (
     input  logic        clk,
     input  logic        reset,
 
@@ -73,19 +78,23 @@ module cdi_machine (
     output logic        slave_cs,
     input  logic        second,            // one clk each second, for the clock
 
-    input  logic        in4_n, in5_n, nmi_n, int2_n,
+    input  logic        in4_n, in5_n, nmi_n,
 
     input  logic        pal,               // the player's video standard, as the slave reports it
     // Two pointers, as fes.pointer.absolute gives them.
     input  logic [31:0] pointer_x, pointer_y,
     input  logic [3:0]  pointer_buttons,
     input  logic [1:0]  pointer_offscreen,
-    // The slave's channel to the CD drive, from the slave's side.
-    input  logic        drive_send,
-    input  logic [7:0]  drive_wdata,
-    output logic        drive_full, drive_sent, drive_ready,
-    output logic [7:0]  drive_rdata,
-    input  logic        drive_take,
+    // The disc: one data track of `disc_frames` frames from 00:02:00, its
+    // lead-out's time in BCD, and each frame's 2352 bytes when asked for.
+    input  logic        disc_present,
+    input  logic [19:0] disc_frames,
+    input  logic [23:0] disc_leadout,
+    output logic        media_req,
+    output logic [19:0] media_frame,
+    input  logic        media_valid,
+    input  logic [7:0]  media_data,
+    output logic        tray_open,
 
     input  logic        uart_tick, i2c_tick,
     input  logic        t1_in, t2_in,
@@ -94,8 +103,7 @@ module cdi_machine (
     output logic        txd,
     input  logic        scl_in, sda_in,
     output logic        scl_low, sda_low,
-    input  logic        req1_n, req2_n, rdy_n, done_n,
-    input  logic [15:0] dma_wdata,
+    input  logic        req2_n, rdy_n, done_n,
     output logic        ack1, ack2, dtc, done_low,
 
     output logic        video_irq,
@@ -118,7 +126,22 @@ module cdi_machine (
     assign ciap_cs = block && bus_addr[19:16] == 4'h0;
     logic        ciap_ack;
     logic [15:0] ciap_rdata;
-    cdi_mcd221 ciap (.clk, .cs(bus_req && ciap_cs), .we(bus_we), .addr(bus_addr[13:1]), .ack(ciap_ack), .rdata(ciap_rdata));
+    logic        ciap_irq, ciap_req, rx_valid, rx_q, rx_end;
+    logic [15:0] ciap_dma;
+    logic [7:0]  rx_data;
+    cdi_mcd221 ciap (
+        .clk, .reset, .cs(bus_req && ciap_cs), .we(bus_we), .addr(bus_addr[13:1]), .wdata(bus_wdata),
+        .ack(ciap_ack), .rdata(ciap_rdata), .irq(ciap_irq),
+        .dma_req(ciap_req), .dma_ack(ack1), .dma_dtc(dtc), .dma_done(done_low), .dma_wdata(ciap_dma), .dma_rdata(bus_rdata),
+        .rx_valid, .rx_q, .rx_data, .rx_end
+    );
+    logic       drive_send, drive_sent, drive_ready, drive_take;
+    logic [7:0] drive_wdata, drive_rdata;
+    cdi_drive #(.FRAME_CLOCKS(CD_FRAME_CLOCKS)) drive (
+        .clk, .reset, .send(drive_send), .wdata(drive_wdata), .sent(drive_sent), .ready(drive_ready),
+        .rdata(drive_rdata), .take(drive_take), .rx_valid, .rx_q, .rx_data, .rx_end,
+        .disc_present, .disc_frames, .disc_leadout, .media_req, .media_frame, .media_valid, .media_data, .tray_open
+    );
     assign nvram_cs = block && bus_addr[19:16] == 4'h2 && (bus_word || !bus_addr[0]);
     assign slave_cs = block && bus_addr[19:16] == 4'h1 && (bus_word || bus_addr[0]);
     logic       slave_ack, slave_irq;
@@ -127,7 +150,7 @@ module cdi_machine (
         .clk, .reset, .cs(bus_req && slave_cs), .we(bus_we), .rs(bus_addr[4:1]), .wdata(bus_wdata[7:0]),
         .ack(slave_ack), .rdata(slave_host_rdata), .irq(slave_irq),
         .pal, .pointer_x, .pointer_y, .pointer_buttons, .pointer_offscreen,
-        .drive_send, .drive_wdata, .drive_full, .drive_sent, .drive_ready, .drive_rdata, .drive_take
+        .drive_send, .drive_wdata, .drive_sent, .drive_ready, .drive_rdata, .drive_take
     );
     // IACK2N goes to AVN: the level 2 acknowledge is answered with an autovector.
     wire iack2 = bus_req && acknowledge && bus_addr[3:1] == 3'd2;
@@ -144,10 +167,10 @@ module cdi_machine (
         .clk, .reset,
         .bus_req, .bus_we, .bus_word, .bus_addr, .bus_wdata, .bus_fc, .bus_lock(), .bus_dma,
         .bus_ack, .bus_err, .bus_rdata, .bus_avec(ext_avec || iack2),
-        .in2_n(!slave_irq), .in4_n, .in5_n, .nmi_n, .int1_n(!video_irq), .int2_n,
+        .in2_n(!slave_irq), .in4_n, .in5_n, .nmi_n, .int1_n(!video_irq), .int2_n(!ciap_irq),
         .timer_tick(timer_count == 8'd191), .uart_tick, .i2c_tick, .t1_in, .t2_in, .t1_out, .t2_out, .t1_oe, .t2_oe,
         .rxd, .cts_n, .txd, .scl_in, .sda_in, .scl_low, .sda_low,
-        .req1_n, .req2_n, .rdy_n, .done_n, .dma_wdata, .ack1, .ack2, .dtc, .done_low,
+        .req1_n(!ciap_req), .req2_n, .rdy_n, .done_n, .dma_wdata(ciap_dma), .ack1, .ack2, .dtc, .done_low,
         .reset_out(), .halted, .stopped, .boundary(), .fault()
     );
 

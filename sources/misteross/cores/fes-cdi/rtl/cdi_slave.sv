@@ -65,19 +65,19 @@ module cdi_slave (
     // Channel D, the CD drive's, from the microcontroller's side.
     input  logic        drive_send,
     input  logic [7:0]  drive_wdata,
-    output logic        drive_full, drive_sent, drive_ready,
+    output logic        drive_sent, drive_ready,
     output logic [7:0]  drive_rdata,
     input  logic        drive_take
 );
     logic [3:0] send, sent, ready, take;
     logic [1:0] host_mask;
-    logic [2:0] unused_full;
+    logic [3:0] unused_full;
     logic [1:0] unused_mask;
     logic [7:0] to_host [4], from_host [4];
     logic       cleared;
     cdi_hc05i8_host host (
         .clk, .reset, .cs, .we, .rs, .wdata, .ack, .rdata, .irq,
-        .mcu_send(send), .mcu_wdata(to_host), .mcu_full({drive_full, unused_full}), .mcu_sent(sent),
+        .mcu_send(send), .mcu_wdata(to_host), .mcu_full(unused_full), .mcu_sent(sent),
         .mcu_ready(ready), .mcu_rdata(from_host), .mcu_take(take),
         .mcu_status_read(4'd0), .mcu_imod(1'b1), .mcu_mask(4'd0),
         .mcu_host_mask({unused_mask, host_mask}), .mcu_cleared(cleared)
