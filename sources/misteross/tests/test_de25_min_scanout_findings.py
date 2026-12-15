@@ -251,6 +251,53 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
         with self.assertRaisesRegex(producer.BuildError, 'differs from reviewed source'):
             min_scanout_findings.findings(self.root, drc)
 
+    def test_standard_core_allows_cdc_50001_passing_with_zero_violations(self):
+        std_sdc = Path(__file__).resolve().parents[1] / 'boards/de25nano/zx81-hps/standard-min-clocks.sdc'
+        (self.mailbox / 'standard-clocks.sdc').write_bytes(std_sdc.read_bytes())
+        record = {
+            'format': 2,
+            'recipe': 'boards/de25nano/producers/build_zx81_package.py',
+            'parameters': {
+                'core_id': 'fes.zx81',
+                'standard_core': True,
+                'minimal_scanout': True,
+                'minimal_scanout_cdc_review_policy': min_scanout_findings.POLICY,
+            },
+            'source_inputs': {
+                'boards/de25nano/scanout/fes_de25_min_scanout.v': _sha(self.rtl_src),
+                'boards/de25nano/scanout/clocks_min.sdc': _sha(self.sdc_src),
+                'boards/de25nano/zx81-hps/standard-min-clocks.sdc': _sha(std_sdc),
+            },
+        }
+        (self.root.parent / 'build-inputs.json').write_text(json.dumps(record))
+        _, cdc_50008, cdc_50102 = _format_cdc_sections(min_scanout_findings.STANDARD_BASE)
+        cdc_50001_pass = (
+            '\t\tPASS\nSeverity:\t\tHigh\nNumber of violations: \t0\n'
+            '; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ;\n'
+        )
+        summary = '; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ; High ; 0 ; 0 ; synchronizer ;\n'
+        drc = summary + 'Status:' + '\nStatus:'.join((cdc_50001_pass, cdc_50008, cdc_50102))
+        entries = min_scanout_findings.findings(self.root, drc)
+        self.assertEqual([e['id'] for e in entries], ['CDC-50008', 'CDC-50102'])
+        self.assertEqual([e['violations'] for e in entries], [2, 4])
+
+        # Tampering with summary count or removing CDC-50001 detail must fail.
+        for bad in (
+            drc.replace('High ; 0 ; 0 ;', 'High ; 1 ; 0 ;'),
+            drc.replace('High ; 0 ; 0 ;', 'High ; 0 ; 1 ;'),
+            'Status:' + '\nStatus:'.join((cdc_50008, cdc_50102)),
+        ):
+            with self.assertRaises(producer.BuildError):
+                min_scanout_findings.findings(self.root, bad)
+
+        # Non-standard core (fes.menu) must still fail if CDC-50001 passes with 0 violations.
+        record['parameters']['core_id'] = 'fes.menu'
+        record['parameters']['standard_core'] = False
+        del record['source_inputs']['boards/de25nano/zx81-hps/standard-min-clocks.sdc']
+        (self.root.parent / 'build-inputs.json').write_text(json.dumps(record))
+        with self.assertRaises(producer.BuildError):
+            min_scanout_findings.findings(self.root, drc)
+
 
 if __name__ == '__main__':
     unittest.main()

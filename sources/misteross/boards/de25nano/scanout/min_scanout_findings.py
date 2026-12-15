@@ -13,6 +13,7 @@ the DRC rows to match those exact eight reviewed crossings with zero waivers.
 import hashlib
 import json
 from pathlib import Path
+import re
 
 from boards.de25nano.scanout import machine_findings
 from scripts.fes_build_common import BuildError
@@ -198,19 +199,59 @@ def _verify_rule_table(drc, rule, expected_header, expected_rows, qualifiers):
     return result
 
 
+def _rule_passed_zero_violations(drc, rule):
+    """Return True only when the DRC report proves `rule` passed with 0 unwaived rows."""
+    sections = [
+        s for s in re.split(r'(?m)^Status:\s*', drc)[1:]
+        if re.search('^; ' + re.escape(rule) + r' - [^;]+;', s, re.M)
+    ]
+    if len(sections) != 1:
+        return False
+    section = sections[0]
+    lines = section.splitlines()
+    if not lines or lines[0].strip() != 'PASS':
+        return False
+    if not re.search(r'(?m)^Number of violations:\s*0\s*$', section):
+        return False
+    data_rows = [
+        line for line in lines
+        if line.startswith(';') and not line.startswith('; ' + rule + ' - ')
+    ]
+    if data_rows:
+        return False
+    summary_rows = re.findall(
+        r'^; ' + re.escape(rule) + r' - [^;]+; (?:Critical|High|Medium|Low|Info)\s*;\s*([^;]+?)\s*;\s*([^;]+?)\s*;',
+        drc,
+        re.M,
+    )
+    if any(violations != '0' or waived != '0' for violations, waived in summary_rows):
+        return False
+    return True
+
+
 def findings(directory, drc):
     _require(selected(directory), 'minimal scanout CDC review policy not selected')
     record = _read_record(directory)
     digests = _bind_compiled_sources(directory, record)
-    prefix = STANDARD_BASE if record.get('parameters', {}).get('standard_core') is True else BASE
+    standard_core = record.get('parameters', {}).get('standard_core') is True
+    prefix = STANDARD_BASE if standard_core else BASE
     rows_50001, rows_50008, rows_50102 = _expected_rows(prefix)
-    single_bit_crossings = _verify_rule_table(
-        drc, 'CDC-50001', CDC_50001_HEADER, rows_50001,
-        {
-            prefix + 'frame_started_ok_pix': FRAME_STATUS_QUALIFIER,
-            prefix + 'frame_underflow_pix': FRAME_STATUS_QUALIFIER,
-        },
-    )
+    result = []
+    if not (standard_core and _rule_passed_zero_violations(drc, 'CDC-50001')):
+        single_bit_crossings = _verify_rule_table(
+            drc, 'CDC-50001', CDC_50001_HEADER, rows_50001,
+            {
+                prefix + 'frame_started_ok_pix': FRAME_STATUS_QUALIFIER,
+                prefix + 'frame_underflow_pix': FRAME_STATUS_QUALIFIER,
+            },
+        )
+        result.append({
+            'id': 'CDC-50001',
+            'violations': len(rows_50001),
+            'basis': POLICY,
+            'compiled_files_sha256': digests,
+            'crossings': single_bit_crossings,
+        })
     gray_crossings = _verify_rule_table(
         drc, 'CDC-50008', CDC_50008_HEADER, rows_50008,
         {prefix + 'wr_gray_sys[*]': GRAY_QUALIFIER, prefix + 'rd_gray_pix[*]': GRAY_QUALIFIER},
@@ -224,14 +265,7 @@ def findings(directory, drc):
             prefix + 'fault_lane_pix[*]': FAULT_META_QUALIFIER,
         },
     )
-    return [
-        {
-            'id': 'CDC-50001',
-            'violations': len(rows_50001),
-            'basis': POLICY,
-            'compiled_files_sha256': digests,
-            'crossings': single_bit_crossings,
-        },
+    result.extend([
         {
             'id': 'CDC-50008',
             'violations': len(rows_50008),
@@ -246,4 +280,5 @@ def findings(directory, drc):
             'compiled_files_sha256': digests,
             'crossings': held_crossings,
         },
-    ]
+    ])
+    return result

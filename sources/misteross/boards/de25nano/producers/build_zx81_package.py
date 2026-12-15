@@ -190,6 +190,7 @@ def create_build_record(root, repository, revision, identities, execution, captu
             'f2sdram_master_profile': 'scanout-only',
             'fifo_reset_sharing': common.SHARED_FIFO_RESETS,
             'f2sdram_data_width': 256,
+            'audio_clock_reference_policy': audio_reference.POLICY,
         }
         if static_expansion else
         {
@@ -200,6 +201,7 @@ def create_build_record(root, repository, revision, identities, execution, captu
             'minimal_scanout': True,
             'minimal_scanout_cdc_review_policy': min_scanout_findings.POLICY,
             'standard_scanout_reset': async_inputs.output_reset.SPLIT_RELEASE,
+            'audio_clock_reference_policy': audio_reference.MINIMAL_POLICY,
         }
     )
     fields = {'format': 2, 'toolchain': 'quartus', 'repository': repository, 'revision': revision,
@@ -218,7 +220,6 @@ def create_build_record(root, repository, revision, identities, execution, captu
             'hdmi_output_policy': async_inputs.vendor_reference.POLICY,
             'hdmi_video_timing_policy': async_inputs.video_outputs.POLICY,
             'hdmi_output_reset_review_policy': async_inputs.output_reset.POLICY,
-            'audio_clock_reference_policy': audio_reference.POLICY,
             'pixel_clock_hz': 74250000, 'system_clock_hz': 100000000,
             'execution_sha256': execution_digest(execution)}}
     if execution.get('selection_only'):
