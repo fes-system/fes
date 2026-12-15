@@ -358,6 +358,30 @@ int main(int argc, char **argv) {
     require(rsim.top->reconf_m_reg == saved_m && rsim.top->reconf_protocol_error == 0,
             "Unmapped K must not alter PLL or cause protocol error");
 
+    // 9e. N and M are compared by divide value, not by raw word: the same value
+    // in another encoding (high/low split, or a bypassed divide-by-1) must not
+    // reset or recalibrate the PLL.
+    const uint32_t resets_before = rsim.top->reconf_reset_count;
+    const uint32_t n_before = rsim.top->reconf_n_reg;
+    const uint32_t m_before = rsim.top->reconf_m_reg;
+    mgmt_write(0x00, 0);
+    mgmt_write(0x03, (1u << 17) | (2u << 8) | 3u);   // N = 5 as high=2 low=3 (PLL holds high=3 low=2)
+    mgmt_write(0x04, (17u << 8) | 15u);              // M = 32 as high=17 low=15
+    mgmt_write(0x02, 0);
+    require(rsim.top->reconf_protocol_error == 0, "Same-value N/M update triggered protocol error");
+    require(rsim.top->reconf_reset_count == resets_before && rsim.top->reconf_recal_count == resets_before,
+            "Same-value N/M in another encoding must not reset or recalibrate");
+    require(rsim.top->reconf_n_reg == n_before && rsim.top->reconf_m_reg == m_before,
+            "Same-value N/M must leave the PLL words untouched");
+    mgmt_write(0x03, (1u << 16) | (1u << 8) | 1u);   // N = 1, bypassed
+    mgmt_write(0x02, 0);
+    require(rsim.top->reconf_reset_count == resets_before + 1, "N 5 -> 1 must recalibrate once");
+    require((rsim.top->reconf_n_reg & 0x100u) != 0u, "N = 1 must set the HVIO bypass bit [8]");
+    mgmt_write(0x03, (1u << 16));                    // N = 1, bypassed, with high=low=0
+    mgmt_write(0x02, 0);
+    require(rsim.top->reconf_reset_count == resets_before + 1,
+            "A bypassed N = 1 in another encoding must not recalibrate");
+
     std::cout << "PASS: clock_unit_top (cascade, HVIO AVL DPS, C-div mod, reconfig bridge, native DPS, freq meter)\n";
     return 0;
 }
