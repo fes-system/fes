@@ -61,8 +61,7 @@ LEAN = pc.BOARD + "pcp5/lean.py"
 COMMON_I386 = ("fes_i386_pkg.sv", "fes_i386_tlb.sv")
 
 
-def boot_netlist(sources, files, model, unused_cpu, *, connect, bus, core, lean_configure, elaborate, derivations,
-                 mailboxes=None):
+def boot_netlist(sources, files, model, unused_cpu, *, connect, bus, core, lean_configure, elaborate, derivations):
     if model != fit.MODEL or unused_cpu is None:
         raise ValueError("the executable diagnostic requires the DE25 AT motherboard")
     derive = pc.board.module(sources, pc.DERIVE, "pcp5_boot_board_derive")
@@ -73,8 +72,6 @@ def boot_netlist(sources, files, model, unused_cpu, *, connect, bus, core, lean_
         sources[pc.MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"], drop_presenter=drop_presenter)
     files = lean_configure(files)
     files["pc386_system.sv"] = connect(files["pc386_system.sv"], bus)
-    if mailboxes is not None:
-        files = mailboxes.derive(files, core)
     derivations.update({name: fit.sha(data) for name, data in files.items()})
 
     # The motherboard frontend must see the same parameter and ports as the
@@ -92,8 +89,6 @@ def boot_netlist(sources, files, model, unused_cpu, *, connect, bus, core, lean_
     netlist, evidence = elaborate(sources, files, model, old_header + separator + b"endmodule\n")
     if netlist.count(b"  pcp5_at_cpu ") != 1 or b"shell_stimulus" in netlist or b"cpu_fit_engine" in netlist:
         raise ValueError("expected one real P5 CPU connected to the AT fabric")
-    if mailboxes is not None:
-        mailboxes.check_netlist(netlist)
     return netlist, evidence
 
 
@@ -156,9 +151,9 @@ def stage(args, profile, replay):
     connect, lean_source, lean_configure = (selected[name] for name in ("connect", "lean_source", "lean_configure"))
     mailboxes = None
     display_reply = None
-    # Older retained target100 measurements still replay their original fabric
-    # bundles. New builds select the revision-bound video mailboxes at 101 MHz.
-    if profile == "target100" and (replay is None or replay.get("video_mailboxes_sha256")):
+    # Older retained sub-10 ns measurements still replay their original fabric
+    # bundles. New builds select the revision-bound video mailboxes there.
+    if clocks.video_mailboxes(profile) and (replay is None or replay.get("video_mailboxes_sha256")):
         mailbox_root = pc.BOARD + "pcp5/"
         mailbox_path = mailbox_root + "video_mailboxes.py"
         mailbox_source = read(mailbox_path)
@@ -225,7 +220,7 @@ def stage(args, profile, replay):
     with patch.object(pc, "component_files", component), patch.object(
             pc, "machine_netlist", lambda *a: boot_netlist(*a, connect=connect, bus=bus, core=core,
                                                           lean_configure=lean_configure, elaborate=elaborate,
-                                                          derivations=derivations, mailboxes=mailboxes)), patch.object(
+                                                          derivations=derivations)), patch.object(
             board, "component_files", board_component):
         output, *_ = board.prepare(pc, args.vendor_archive, args.output, revision, fit.MODEL,
                                   package_build_id=build_id, seed=args.seed)

@@ -78,6 +78,38 @@ class BootTests(unittest.TestCase):
         self.assertEqual(pc.MODELS[dx], normal_define)
         self.assertEqual(clocks.DEFAULT_PROFILE, 'bringup')
 
+    def test_package_rung_keeps_the_vco_and_audio_with_the_high_clock_rtl(self):
+        pc = boot.pc
+        dx = boot.fit.MODEL
+        base = (boot.HERE / clocks.BRINGUP['pll_ip']).read_bytes()
+        for name, profile, hz, mhz in (('c48', clocks.C48, 65277778, b'65.277778'),):
+            with self.subTest(profile=name), clocks.select(pc, name) as rung:
+                self.assertEqual(pc.MODELS[dx], 'PCP5_HIGH_CLOCK')
+                self.assertEqual(rung['clock'], pc.VCO / profile['c0'])
+                self.assertEqual(rung['hz'], hz)
+                self.assertEqual(rung['pll_parameters']['gui_output_clock_frequency0'], mhz.decode())
+                self.assertEqual(rung['pll_parameters']['gui_output_clock_frequency1'], '12.287582')
+                self.assertEqual(rung['parent_sha256'], profile['parent_sha256'])
+                data = (boot.HERE / profile['pll_ip']).read_bytes()
+                self.assertEqual(fit.sha(data), profile['pll_ip_sha256'])
+                self.assertEqual(data, base.replace(b'>61.437908<', b'>' + mhz + b'<'))
+                time_bases = pc.guest_rates(dx)
+                for guest, rate in pc.sealer.GUEST_RATES.items():
+                    ratio = Fraction(time_bases[guest+'_N'], time_bases[guest+'_D'])
+                    self.assertEqual(ratio * rung['clock'], pc.VCO / pc.CLOCKS.AUDIO_C / 256 if guest=='AUDIO' else rate)
+
+    def test_profile_gates_follow_the_clock_period(self):
+        self.assertEqual(clocks.VCO_HZ, boot.pc.VCO)
+        # The held-bundle cap is min(10 ns, period - 1 ps). Every high-clock
+        # profile takes the mailboxes; bring-up keeps the fabric crossings.
+        self.assertIn('min(10.0, (floor($machine_period * 1000.0) - 1.0) / 1000.0)',
+                      (boot.HERE.parent / 'pc386/pc386-clocks.sdc').read_text())
+        expected = {'bringup': (None, False), 'c48': ('PCP5_HIGH_CLOCK', True),
+                    'target100': ('PCP5_HIGH_CLOCK', True), 'performance': (None, False)}
+        for name, gates in expected.items():
+            with self.subTest(profile=name):
+                self.assertEqual((clocks.rtl_define(name), clocks.video_mailboxes(name)), gates)
+
     def test_parent_review_accepts_the_interconnect_name_only(self):
         def digest(data):
             return sha256(data).hexdigest()

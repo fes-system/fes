@@ -135,11 +135,11 @@ module at_irq_probe (
             if (cpu.memory.ram.d_victim_valid && cpu.memory.ram.d_victim_line == peek_line) begin
                 peek_hit = 1; peek_data = cpu.memory.ram.d_victim_data;
             end
-            // A tag word is {modified, valid, tag}.
-            if (cpu.memory.ram.two_way.dcache.tags0[peek_set] == {1'b1, peek_tag}) begin
+            // A tag word is {use, modified, valid, tag}.
+            if (cpu.memory.ram.two_way.dcache.tags0[peek_set][29-SET_BITS:0] == {1'b1, peek_tag}) begin
                 peek_hit = 1; peek_data = cpu.memory.ram.two_way.dcache.lines0[peek_set];
             end
-            if (cpu.memory.ram.two_way.dcache.tags1[peek_set] == {1'b1, peek_tag}) begin
+            if (cpu.memory.ram.two_way.dcache.tags1[peek_set][29-SET_BITS:0] == {1'b1, peek_tag}) begin
                 peek_hit = 1; peek_data = cpu.memory.ram.two_way.dcache.lines1[peek_set];
             end
         end
