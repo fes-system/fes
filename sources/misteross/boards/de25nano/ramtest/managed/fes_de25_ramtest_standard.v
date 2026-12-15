@@ -92,17 +92,17 @@ module fes_de25_ramtest_standard #(
     always @(posedge clk_sys)
         ui_active_source <= ui_active && !display_faulted;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] ui_active_sync = 2'b00;
+    always @(posedge pixel_clk)
+        ui_active_sync <= {ui_active_sync[0], ui_active_source};
     reg show_ui = 1'b0, prev_active_vs = 1'b0;
     reg [27:0] video_mux = 28'd0;
     wire active_vs = show_ui ? scanout_video[26] : machine_video[26];
     always @(posedge pixel_clk) begin
         if (!pixel_reset_n) begin
-            ui_active_sync <= 2'b00;
             show_ui <= 1'b0;
             prev_active_vs <= 1'b0;
             video_mux <= 28'd0;
         end else begin
-            ui_active_sync <= {ui_active_sync[0], ui_active_source};
             prev_active_vs <= active_vs;
             if (prev_active_vs && !active_vs) show_ui <= ui_active_sync[1];
             video_mux <= show_ui ? scanout_video : machine_video;

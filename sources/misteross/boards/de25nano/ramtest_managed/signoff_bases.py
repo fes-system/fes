@@ -40,8 +40,25 @@ MIN_SCANOUT_FAULT = ('Pixel to sys held fault-coordinate metadata in fes_de25_mi
                      'constant while the sticky fault flag is held across the frame_end_toggle_pix synchroniser; '
                      'clk_sys captures *_cap only after frame_end_sync completes two-stage synchronisation. '
                      'clocks_min.sdc bounds net, data, skew and max delay to 9.500 ns.')
+MIN_SCANOUT_FRAME_STATUS = (
+    'Pixel to sys 1-bit held frame-status flag in fes_de25_min_scanout.v: '
+    'frame_started_ok_pix and frame_underflow_pix are updated strictly before toggling '
+    'frame_started_toggle_pix or frame_end_toggle_pix, held steady across the toggle '
+    'synchroniser round trip, and sampled into *_cap on the clk_sys edge edge-detecting '
+    'two-stage synchronisation. clocks_min.sdc bounds frame_start_ok and frame_end_meta '
+    'net, data, skew and max delay to 9.500 ns.')
 
 BASES = (
+    {'rule': 'CDC-50001', 'name': 'min-scanout-frame-started-ok', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_FRAME_STATUS,
+     'match': {0: nodes(MIN_SCANOUT_MEM + 'frame_started_ok_pix'),
+               1: nodes(MIN_SCANOUT_MEM + 'frame_started_ok_cap'),
+               2: re.escape(PIXEL), 3: re.escape(SYS)}},
+    {'rule': 'CDC-50001', 'name': 'min-scanout-frame-underflow', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_FRAME_STATUS,
+     'match': {0: nodes(MIN_SCANOUT_MEM + 'frame_underflow_pix'),
+               1: nodes(MIN_SCANOUT_MEM + 'frame_underflow_cap'),
+               2: re.escape(PIXEL), 3: re.escape(SYS)}},
     {'rule': 'CDC-50008', 'name': 'min-scanout-wr-gray', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
      'qualifier': MIN_SCANOUT_GRAY,
      'match': {0: nodes(MIN_SCANOUT_MEM + r'wr_gray_sys\[\*\]'),
