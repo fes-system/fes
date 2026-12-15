@@ -171,7 +171,8 @@ def accept(binding):
         if len(list(folder.glob("*/failed"))) >= 2:
             raise ValueError("two failed kit attempts require operator investigation")
         slot = sha(canonical([board, core, req["build"]]))
-        build = folder / ("main-" + head[:8])
+        # The HILQ runner accepts only a build folder named for the head it runs.
+        build = folder / ("main-" + kit_head[:8])
         if not build.exists():
             with tempfile.TemporaryDirectory(dir=folder) as staging:
                 copy = Path(staging) / "candidate"
