@@ -148,9 +148,28 @@ title's own ICA loads backdrop colour 4, and later 1. Whether a player
 shows those bars is not known. The title then goes on to a program with
 both planes in CLUT7, and the picture 22 seconds in is a second mark,
 whole as far as looking at it tells. From 35 seconds to the end of the
-run at 60 the title reads the disc without a break and the picture is
-its backdrop alone: its program then has both planes as CLUT7 run-length
-files, which are not written. One disc; no sound.
+run at 60 the title reads the disc without a break and its program has
+both planes as CLUT7 run-length files: an animated film, each line's list
+following the one before with no reload, many of them starting on a
+word's second byte. With run-length files written the film is in
+`cdi_machine`'s picture. A run took the DRAM, the picture and each
+plane's pixels as the module decoded them, every 50 million clocks; at
+each of the 26 moments that had run-length lines, the shell's and the
+first mark's among them, every such line of both planes is equal to a
+separate decoding of the DRAM by section 6.2.1's rules: 219 to 280 lines
+a plane, up to 117 colours on one. One disc; no sound.
+
+The same disc was then run in MAME 0.276's `cdimono1` machine, a
+different player's board with its own ROM, as a picture to compare with:
+only its pictures were looked at, not its source. Of four of the film's
+pictures from `cdi_machine`, two are equal to one of MAME's pixel for
+pixel in every line but the first, and the other two differ from the
+nearest by one part in eighty, which is the film moving between samples
+taken half a second apart. The first line is the backdrop in both, at
+different levels: 135 here for a half-brightness blue, 122 there. MAME
+also shows the red bars above and below the first mark, darker than
+here. The first mark's pictures were not matched to
+any of MAME's: it fades and moves, and the DYUV choices stay open.
 
 The shell opens its pointer on channel B and never sets channel A's mask.
 The first pointer was then moved to three places in turn. Each time the
@@ -434,6 +453,11 @@ Fetched from the same site and not yet used:
   the digital video extension note
   (<http://www.icdia.co.uk/docs/fmv_extension.pdf>,
   `2e24208dd5db8f6a99fa41925585cb930a3a75642eabd2115d3cad15b57aaa81`).
+
+MAME 0.276 (Debian's package, unpacked in a directory outside this
+repository and not installed) was run with one title as a picture to
+compare `cdi_machine`'s with, as said above. Its source and its memory
+maps were not read, and nothing of it is here.
 
 A web search summary quoted an emulator's memory map for a player. It was
 not opened and nothing rests on it.
