@@ -72,6 +72,21 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         // A form of these whose operands leave nothing to approximate, a
         // zero among them, is outside the rule: exact says so.
         bool exact=false;
+        // FYL2X, FPATAN and FYL2XP1 of normal operands whose result, or
+        // for FPATAN whose quotient ST(1)/ST(0), is too small for a normal
+        // value. Measured on the oracle: it sets the denormal flag there
+        // though no operand is a denormal (FPATAN even where the result is
+        // pi), FPATAN leaves the underflow flag clear where the quotient
+        // is exact, and FYL2X's denormal differs from the engine's in its
+        // last bits as its normal results do. A Pentium raises the
+        // denormal flag for a denormal operand only, and underflow with
+        // precision for a result that is tiny and inexact, which is what
+        // the RTL does; the oracle's flags here are not followed. For a
+        // form marked so, and for no other, the 2^21 bound holds for a
+        // result that is a denormal or a zero as well, and the denormal
+        // and underflow flags are not compared. Precision, invalid, zero
+        // divide, overflow, the stack, the tags and the rest still are.
+        bool tiny=false;
         // The registers a result goes to, as a mask of ST(0) and ST(1).
         unsigned results() const {
             size_t at=0;
@@ -792,6 +807,52 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             x87_at(forms.back().setup,0xd9,5,0x3008);
             forms.back().name+=text;
         };
+        // Operands that are no finite number, on the forms that leave the
+        // stack as deep or deeper. Each form of ST(0) alone of an infinity
+        // of either sign, a quiet and a signalling NaN, and a value with no
+        // integer bit; FXTRACT of a zero of either sign. FPREM, FPREM1 and
+        // FSCALE of every pair of a number, a zero and an infinity that
+        // holds a zero or an infinity. The signalling NaN and the invalid
+        // pairs again with the invalid operation unmasked, and FXTRACT of a
+        // zero with the zero divide unmasked: nothing is written or pushed.
+        {
+            const Real number={0x4000,0xc90fdaa22168c235ull}, minus_number={0xc000,0xc90fdaa22168c235ull};
+            const Real nothing={0x0000,0}, minus_nothing={0x8000,0};
+            const Real inf={0x7fff,0x8000000000000000ull}, minus_inf={0xffff,0x8000000000000000ull};
+            const Real quiet={0x7fff,0xc000000000000001ull}, signalling={0x7fff,0x8000000000000001ull};
+            const Real minus_quiet={0xffff,0xe000000000000000ull}, no_integer_bit={0x4005,0x4000000000000000ull};
+            auto special=[&](unsigned rm,const std::string &text,const Real *y,const Real &x,unsigned control) {
+                const Operand st={"reg",3,rm&7,{},false};
+                Bytes loaded={0xdd,0xd8};                               // FSTP ST(0)
+                if (y) { loaded.insert(loaded.end(),{0xdd,0xd8}); load_real(loaded,*y); }
+                load_real(loaded,x);
+                loaded.insert(loaded.end(),{0xd9,0xe5,0xdb,0xe2});      // FXAM; FNCLEX
+                add({},0,0xd9,int(6+(rm>>3)),&st);
+                forms.back().setup=loaded; forms.back().name+=" of "+text;
+                if (control==0x037e) control_to(control," with the invalid operation unmasked");
+                else if (control==0x037b) control_to(control," with the zero divide unmasked");
+            };
+            for (unsigned rm:{14u,15u,11u,2u,0u,4u}) {      // FSIN, FCOS, FSINCOS, FPTAN, F2XM1, FXTRACT
+                for (unsigned control:{0x037fu,0x037eu}) {
+                    special(rm,"infinity",nullptr,inf,control); special(rm,"minus infinity",nullptr,minus_inf,control);
+                    special(rm,"a quiet NaN",nullptr,quiet,control); special(rm,"a negative quiet NaN",nullptr,minus_quiet,control);
+                    special(rm,"a signalling NaN",nullptr,signalling,control);
+                    special(rm,"a value with no integer bit",nullptr,no_integer_bit,control);
+                }
+            }
+            for (unsigned control:{0x037fu,0x037bu}) {
+                special(4,"zero",nullptr,nothing,control); special(4,"minus zero",nullptr,minus_nothing,control);
+            }
+            struct Named { const char *text; const Real *value; };
+            const std::vector<Named> values={{"pi",&number},{"minus pi",&minus_number},{"zero",&nothing},{"minus zero",&minus_nothing},
+                                             {"infinity",&inf},{"minus infinity",&minus_inf}};
+            for (unsigned rm:{8u,5u,13u})                   // FPREM, FPREM1, FSCALE
+                for (const Named &y:values) for (const Named &x:values) {
+                    if (y.value->significand==number.significand && x.value->significand==number.significand) continue;
+                    for (unsigned control:{0x037fu,0x037eu})
+                        special(rm,std::string(x.text)+" with "+y.text+" below",y.value,*x.value,control);
+                }
+        }
         const Real pi={0x4000,0xc90fdaa22168c235ull}, minus_pi={0xc000,0xc90fdaa22168c235ull};
         // FXTRACT: a negative value, the largest, the smallest normal, and
         // a significand with its last bit set.
@@ -886,7 +947,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         with(1,"1.5 by log 0.5",&one_and_half,half);
         with(1,"the largest by log 3 2^99",&largest,{0x4064,0xc000000000000000ull});
         with(1,"the largest by log 2^100",&largest,{0x4063,0x8000000000000000ull});
-        with(1,"the smallest normal by log 1.5",&smallest,one_and_half);
+        with(1,"the smallest normal by log 1.5",&smallest,one_and_half); forms.back().tiny=true;
         with(1,"1.5 2^-16000 by log 3",&small,three);
         with(1,"1.5 2^-16000 by log of a little under 1",&small,just_under_one);
         with(1,"1.5 2^-16255 by log of a little over 1",&smaller,just_over_one);
@@ -897,7 +958,15 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         with(1,"pi by log -2",&pi,minus_two);
         with(1,"pi by log 0",&pi,zero);
         with(1,"zero by log 3",&zero,three); forms.back().exact=true;
+        // Products too small for a normal value, by a unit and by half
+        // the range, and one that is just large enough.
+        with(1,"the smallest normal by log of a little over 1",&smallest,just_over_one); forms.back().tiny=true;
+        with(1,"the smallest normal by log root two",&smallest,root_two); forms.back().tiny=true;
+        with(1,"the smallest normal by log 3",&smallest,three);
         with(1,"pi by log of a denormal",&pi,denormal);
+        with(1,"-3.5 by log of a denormal",&minus_three_and_half,denormal);
+        with(1,"pi by log of a negative denormal",&pi,{0x8000,0x4000000000000001ull});
+        with(1,"pi by log of all ones below the smallest normal",&pi,{0x0000,0x7fffffffffffffffull});
         // FPATAN: each quadrant, a slope above and below one and one itself,
         // slopes too steep and too flat to tell from an axis, quotients too
         // small for a normal value, and the axes.
@@ -927,13 +996,22 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         with(3,"pi over -1.5 2^8000",&pi,minus_huge);
         with(3,"1.5 2^-4000 over pi",&slight,pi);
         with(3,"1.5 2^-4000 over minus pi",&slight,minus_pi);
-        with(3,"1.5 2^-8000 over 1.5 2^8390",&slighter,huger);
-        with(3,"1.5 2^-8000 over -1.5 2^8390",&slighter,minus_huger);
-        with(3,"the smallest normal over 2^20",&smallest,two_to_20);
-        with(3,"the smallest normal over -2^20",&smallest,minus_two_to_20);
+        with(3,"1.5 2^-8000 over 1.5 2^8390",&slighter,huger); forms.back().tiny=true;
+        with(3,"1.5 2^-8000 over -1.5 2^8390",&slighter,minus_huger); forms.back().tiny=true;
+        with(3,"the smallest normal over 2^20",&smallest,two_to_20); forms.back().tiny=true;
+        with(3,"the smallest normal over -2^20",&smallest,minus_two_to_20); forms.back().tiny=true;
         with(3,"zero over 3",&zero,three); forms.back().exact=true;
         with(3,"pi over zero",&pi,zero); forms.back().exact=true;
+        // Quotients too small for a normal value, exact and not, and one
+        // that is just large enough.
+        with(3,"the smallest normal over 2",&smallest,two); forms.back().tiny=true;
+        with(3,"the smallest normal over 1.5",&smallest,one_and_half); forms.back().tiny=true;
+        with(3,"1.5 over the largest",&one_and_half,largest); forms.back().tiny=true;
+        with(3,"the smallest normal over a little under 1",&smallest,just_under_one);
         with(3,"pi over a denormal",&pi,denormal);
+        with(3,"minus pi over a denormal",&minus_pi,denormal);
+        with(3,"pi over a negative denormal",&pi,{0x8000,0x4000000000000001ull});
+        with(3,"1.5 2^-4000 over all ones below the smallest normal",&slight,{0x0000,0x7fffffffffffffffull});
         // FYL2XP1: x of either sign, too small to change, on each side of
         // where 1 + x is summed, at the end of its range and outside it.
         const Real minus_hundredth={0xbff8,0xa3d70a3d70a3d70aull};
@@ -953,11 +1031,19 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         with(9,"1.5 2^-4000 by log 1 - 1.5 2^-4000",&slight,minus_slight);
         with(9,"1.5 2^8000 by log 1 + 1.5 2^8000",&huge,huge);
         with(9,"1.5 2^-8000 by log 1 + 1.5 2^-8000",&slighter,slighter);
-        with(9,"the smallest normal by log 1 + 0.1",&smallest,tenth);
+        with(9,"the smallest normal by log 1 + 0.1",&smallest,tenth); forms.back().tiny=true;
         with(9,"pi by log 1 - 0.75",&pi,{0xbffe,0xc000000000000000ull});
         with(9,"pi by log 1 + 30000",&pi,thirty_thousand);
+        // At -1 and below the instruction is undefined: ST(0) is the result.
         with(9,"pi by log 1 - 1",&pi,minus_one);
         with(9,"pi by log 1 - 2",&pi,minus_two);
+        with(9,"1.5 by log 1 - 1.5",&one_and_half,{0xbfff,0xc000000000000000ull});
+        with(9,"minus pi by log 1 - 2^20",&minus_pi,minus_two_to_20);
+        with(9,"pi by log 1 - the largest",&pi,{0xfffe,0xffffffffffffffffull});
+        // A product that is nothing, and a denormal ST(0).
+        with(9,"the smallest normal by log 1 + the smallest normal",&smallest,smallest); forms.back().tiny=true;
+        with(9,"pi by log 1 + a denormal",&pi,denormal);
+        with(9,"pi by log 1 - a denormal",&pi,{0x8000,0x4000000000000001ull});
         with(9,"pi by log 1 + 0",&pi,zero); forms.back().exact=true;
         // The three with a zero in ST(1) or in ST(0), of each sign, which
         // are compared exactly: FYL2X's zeros on each side of one, FPATAN's
@@ -979,6 +1065,9 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         zero_with(1,"zero by log 0",zero,zero);
         zero_with(1,"minus pi by log 0",minus_pi,zero);
         zero_with(1,"pi by log -0",pi,minus_zero);
+        // The same with the zero divide unmasked: nothing is written or popped.
+        zero_with(1,"pi by log 0",pi,zero); control_to(0x037b," under 037b");
+        zero_with(1,"minus pi by log -0",minus_pi,minus_zero); control_to(0x037b," under 037b");
         zero_with(3,"minus zero over 3",minus_zero,three);
         zero_with(3,"zero over -3",zero,minus_three);
         zero_with(3,"minus zero over -3",minus_zero,minus_three);
@@ -1048,9 +1137,37 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             if (control!=0x037f) {
                 char word[24];
                 std::snprintf(word,sizeof word," under %04x",control);
+                // A control word that unmasks an exception follows FNCLEX:
+                // on the empty and the full stack the loads above have
+                // raised a stack fault, and an instruction that waits with
+                // that pending and unmasked never ends in the oracle, where
+                // CR0.NE is clear and nothing answers IRQ 13.
+                if ((control&0x3f)!=0x3f) forms.back().setup.insert(forms.back().setup.end(),{0xdb,0xe2});
                 control_to(control,word);
             }
         };
+        // FIST and FISTP of a word, a doubleword and a quadword under a
+        // control word that unmasks the precision exception, the invalid
+        // operation or everything: an inexact value, an exact one and one
+        // the format does not hold.
+        auto integer_store=[&](unsigned op,unsigned field,const char *text,const Real &x,unsigned control) {
+            Bytes loaded={0xdd,0xd8};                                   // FSTP ST(0)
+            load_real(loaded,x);
+            loaded.insert(loaded.end(),{0xd9,0xe5,0xdb,0xe2});          // FXAM; FNCLEX
+            add({},0,op,int(field),&packed);
+            char word[24];
+            std::snprintf(word,sizeof word," under %04x",control);
+            forms.back().setup=loaded; forms.back().stores=true; forms.back().name+=std::string(" of ")+text;
+            control_to(control,word);
+        };
+        for (unsigned control:{0x035fu,0x037eu,0x0340u,0x1332u}) {
+            struct Store { unsigned op, field; };
+            for (Store store:{Store{0xdf,2},Store{0xdf,3},Store{0xdb,2},Store{0xdb,3},Store{0xdf,7}}) {
+                integer_store(store.op,store.field,"pi",{0x4000,0xc90fdaa22168c235ull},control);
+                integer_store(store.op,store.field,"3",{0x4000,0xc000000000000000ull},control);
+                integer_store(store.op,store.field,"2^100",{0x4063,0x8000000000000000ull},control);
+            }
+        }
         packs("1",{0x3fff,0x8000000000000000ull},0x037f);
         packs("-1",{0xbfff,0x8000000000000000ull},0x037f);
         packs("123456789012345678",{0x4037,0xdb4da5d31879a700ull},0x037f);
@@ -1103,11 +1220,18 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         packs("10^18",{0x403a,0xde0b6b3a76400000ull},0x027f);
         packs("0.75",{0x3ffe,0xc000000000000000ull},0x027f);
         packs("123456789012345678",{0x4037,0xdb4da5d31879a700ull},0x027f);
-        // With the precision exception unmasked the store is refused, exact
-        // or not. No form unmasks the invalid operation:
-        // the oracle's step does not return from FBSTP under it.
+        // With the precision exception unmasked an inexact value is still
+        // stored and popped, and the exception is left pending. With the
+        // invalid operation unmasked a value the format does not hold is
+        // not stored and not popped.
         packs("0.75",{0x3ffe,0xc000000000000000ull},0x035f);
         packs("123456789012345678",{0x4037,0xdb4da5d31879a700ull},0x035f);
+        for (unsigned control:{0x037eu,0x0340u,0x1332u}) {
+            packs("0.75",{0x3ffe,0xc000000000000000ull},control);
+            packs("123456789012345678",{0x4037,0xdb4da5d31879a700ull},control);
+            packs("2^100",{0x4063,0x8000000000000000ull},control);
+            packs("infinity",{0x7fff,0x8000000000000000ull},control);
+        }
         packs("-2^100",{0xc063,0x8000000000000000ull},0x027f);
         packs("10^18",{0x403a,0xde0b6b3a76400000ull},0x007f);
         packs("0.75",{0x3ffe,0xc000000000000000ull},0x007f);
@@ -1141,6 +1265,146 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             add({},0,0xd9,int(6+(rm>>3)),&st);
             forms.back().setup={0xdd,uint8_t(0xc0+empty),0xd9,0xe5};       // FFREE ST(0) or ST(1); FXAM
             forms.back().name+=empty ? " with ST(1) empty" : " with ST(0) empty";
+        }
+        // Under a control word that unmasks an exception the pipes do not
+        // run x87 instructions with: 1332h, the word DOS C runtimes start
+        // with (invalid, zero divide and overflow), precision alone,
+        // underflow alone, overflow alone, the denormal operand alone, and
+        // all six. Loads, constants, arithmetic, compares, stores and
+        // transcendentals find 0.7 above 3, whose results are inexact, and
+        // 2 above 4, whose are not. An exception that is masked, or that
+        // the operands do not raise, changes nothing; unmasked precision
+        // leaves the result, the store and the pop as they are masked and
+        // the exception pending; an unmasked denormal operand in arithmetic
+        // or in a real loaded from memory leaves nothing written or popped.
+        {
+            struct Run { unsigned op, field; const Operand *operand; };
+            const Operand st0={"reg",3,0,{},false}, st1={"reg",3,1,{},false}, st2={"reg",3,2,{},false}, st3={"reg",3,3,{},false};
+            const Operand st7={"reg",3,7,{},false}; const Operand st4={"reg",3,4,{},false}, st5={"reg",3,5,{},false}, st6={"reg",3,6,{},false};
+            const std::vector<Run> runs={
+                {0xd9,0,&packed},{0xdd,0,&packed},{0xdb,5,&packed},{0xdf,0,&packed},{0xdb,0,&packed},{0xdf,5,&packed},  // FLD m32 m64 m80, FILD m16 m32 m64
+                {0xd9,0,&st1},{0xd9,5,&st0},{0xd9,5,&st3},{0xd9,5,&st6},                                                // FLD ST(1), FLD1, FLDPI, FLDZ
+                {0xd8,0,&packed},{0xdc,1,&packed},{0xde,0,&packed},{0xda,6,&packed},                                    // FADD m32, FMUL m64, FIADD m16, FIDIV m32
+                {0xd8,0,&st1},{0xd8,6,&st1},{0xdc,1,&st1},{0xde,5,&st1},{0xde,7,&st1},                                  // FADD, FDIV, FMUL ST(1), FSUBP, FDIVP
+                {0xd9,7,&st2},{0xd9,7,&st4},{0xd9,4,&st0},{0xd9,4,&st1},{0xd9,1,&st1},                                  // FSQRT, FRNDINT, FCHS, FABS, FXCH
+                {0xd8,2,&st1},{0xd8,3,&packed},{0xd9,4,&st4},{0xdd,4,&st1},{0xde,3,&st1},{0xd9,4,&st5},{0xde,2,&packed}, // FCOM, FCOMP m32, FTST, FUCOM, FCOMPP, FXAM, FICOM m16
+                {0xd9,2,&packed},{0xdd,3,&packed},{0xdb,7,&packed},{0xdd,2,&st1},{0xdd,3,&st1},                         // FST m32, FSTP m64, FSTP m80, FST ST(1), FSTP ST(1)
+                {0xdf,2,&packed},{0xdb,3,&packed},                                                                      // FIST m16, FISTP m32
+                {0xd9,7,&st6},{0xd9,6,&st2},{0xd9,6,&st1},{0xd9,7,&st0},{0xd9,7,&st5},{0xd9,6,&st4},                    // FSIN, FPTAN, FYL2X, FPREM, FSCALE, FXTRACT
+                {0xd9,6,&st7},{0xdd,0,&st1}};                                                                      // FINCSTP, FFREE ST(1)
+            auto under=[&](const Run &run,const char *text,const Real &y,const Real &x,unsigned control) {
+                Bytes loaded={0xdd,0xd8,0xdd,0xd8};                     // FSTP ST(0), twice
+                load_real(loaded,y);
+                load_real(loaded,x);
+                loaded.insert(loaded.end(),{0xd9,0xe5,0xdb,0xe2});      // FXAM; FNCLEX
+                add({},0,run.op,int(run.field),run.operand);
+                char word[24];
+                std::snprintf(word,sizeof word," under %04x",control);
+                forms.back().setup=loaded; forms.back().name+=std::string(" of ")+text;
+                forms.back().stores=run.operand->memory;
+                control_to(control,word);
+            };
+            const Real four={0x4001,0x8000000000000000ull};
+            // A normal extended real whose low eight bytes are a denormal double
+            // and whose low four are a denormal single.
+            const Real narrow_denormal={0x3fff,0x800fffff000fffffull};
+            for (unsigned control:{0x1332u,0x035fu,0x036fu,0x0377u,0x037du,0x0340u}) {
+                for (const Run &run:runs) {
+                    under(run,"0.7 above 3",three,seven_tenths,control);
+                    under(run,"2 above 4",four,two,control);
+                }
+                // A denormal operand: in a register, and in memory as a
+                // single and as a double.
+                under({0xd8,0,&st1},"a denormal above pi",pi,denormal,control);
+                under({0xd8,2,&st1},"a denormal above pi",pi,denormal,control);
+                under({0xd8,3,&st1},"a denormal above pi",pi,denormal,control);
+                under({0xde,3,&st1},"a denormal above pi",pi,denormal,control);
+                under({0xd9,4,&st4},"a denormal above pi",pi,denormal,control);
+                under({0xdd,4,&st1},"pi above a denormal",denormal,pi,control);
+                under({0xd9,7,&st2},"a denormal above pi",pi,denormal,control);
+                under({0xdc,1,&st1},"pi above a denormal",denormal,pi,control);
+                under({0xdb,5,&packed},"a denormal",pi,denormal,control);
+                under({0xd9,0,&packed},"a denormal single",pi,narrow_denormal,control);
+                under({0xdd,0,&packed},"a denormal double",pi,narrow_denormal,control);
+                under({0xd8,0,&packed},"a denormal single",pi,narrow_denormal,control);
+                under({0xdc,1,&packed},"a denormal double",pi,narrow_denormal,control);
+            }
+            // An exception that is unmasked and raised where it leaves
+            // nothing written: a real too large or too small for the single
+            // or the double it is stored to, exactly small or not; a
+            // denormal in FRNDINT, in a transcendental and in a store; and
+            // the invalid operations of FYL2X and FSQRT.
+            const Real exact_small={0x3f7d,0x8000000000000000ull}, exact_smaller={0x3bf9,0x8000000000000000ull};
+            const Real minus_two_v={0xc000,0x8000000000000000ull}, zero_v={0x0000,0};
+            const Operand st2r={"reg",3,2,{},false}, st4r={"reg",3,4,{},false}, st6r={"reg",3,6,{},false};
+            for (unsigned control:{0x1332u,0x036fu,0x0377u,0x037du,0x037eu,0x0340u}) {
+                for (const Run &store:{Run{0xd9,2,&packed},Run{0xd9,3,&packed},Run{0xdd,2,&packed},Run{0xdd,3,&packed}}) {
+                    under(store,"the largest",pi,largest,control);
+                    under(store,"the smallest normal",pi,smallest,control);
+                    under(store,"2^-130",pi,exact_small,control);
+                    under(store,"2^-1030",pi,exact_smaller,control);
+                    under(store,"a denormal",pi,denormal,control);
+                    under(store,"pi",three,pi,control);
+                }
+                under({0xd9,7,&st4r},"a denormal",pi,denormal,control);            // FRNDINT
+                // The sine and the tangent of a denormal are too small for
+                // a normal value. With the underflow alone unmasked the
+                // oracle raises it and leaves the denormal, where for every
+                // other instruction it moves the exponent. The core moves
+                // it for these two as well, so they are not compared there.
+                if (control!=0x036f) {
+                    under({0xd9,7,&st6r},"a denormal",pi,denormal,control);        // FSIN
+                    under({0xd9,6,&st2r},"a denormal",pi,denormal,control);        // FPTAN
+                }
+                under({0xd9,6,&st0},"a denormal",pi,denormal,control);             // F2XM1
+                under({0xd9,6,&st1},"a denormal above pi",pi,denormal,control);    // FYL2X
+                under({0xd9,6,&st3},"a denormal above pi",pi,denormal,control);    // FPATAN
+                under({0xdf,3,&packed},"a denormal",pi,denormal,control);          // FISTP m16
+                under({0xdf,6,&packed},"a denormal",pi,denormal,control);          // FBSTP
+                under({0xd9,6,&st1},"-2 above pi",pi,minus_two_v,control);         // FYL2X of a negative value
+                under({0xd9,6,&st1},"zero above zero",zero_v,zero_v,control);      // FYL2X of nothing by nothing
+                under({0xd9,6,&st1},"zero above pi",pi,zero_v,control);            // FYL2X of a zero
+                under({0xd9,7,&st2r},"-2 above pi",pi,minus_two_v,control);        // FSQRT of a negative value
+            }
+            // A result that goes to a register with the overflow or the
+            // underflow unmasked and raised: it is written with its exponent
+            // 24576 less or more and the instruction completes. Unmasked,
+            // the underflow is raised for a result too small for a normal
+            // value whether or not rounding it loses anything. Under each
+            // mask alone, under both, and under 1332h. FSCALE by 60000
+            // overflows beyond what the moved exponent holds and gives the
+            // masked result. Not here: FSCALE by -60000, where the oracle's
+            // exponent runs into the sign and the core gives a zero; and
+            // FYL2X and FPATAN of the smallest value, where the oracle sets
+            // the denormal flag for normal operands (the values agree).
+            const Real half_v={0x3ffe,0x8000000000000000ull}, one_and_half={0x3fff,0xc000000000000000ull};
+            const Real up_20000={0x400d,0x9c40000000000000ull}, down_20000={0xc00d,0x9c40000000000000ull};
+            const Real up_60000={0x400e,0xea60000000000000ull};
+            const Real third_largest={0x7ffe,0xaaaaaaaaaaaaaaabull}, third_smallest={0x0001,0xaaaaaaaaaaaaaaabull};
+            for (unsigned control:{0x0377u,0x036fu,0x0367u,0x1332u,0x0c67u,0x0067u}) {
+                under({0xd8,1,&st1},"the largest above the largest",largest,largest,control);         // FMUL
+                under({0xd8,1,&st1},"a third of the largest above pi",pi,third_largest,control);
+                under({0xd8,0,&st1},"the largest above the largest",largest,largest,control);         // FADD
+                under({0xde,1,&st1},"the largest above pi",pi,largest,control);                       // FMULP
+                under({0xd8,6,&st1},"the smallest above the largest",smallest,largest,control);       // FDIV
+                under({0xdc,1,&packed},"the largest",largest,largest,control);                        // FMUL m64 of its low bytes
+                under({0xd8,1,&st1},"the smallest above the smallest",smallest,smallest,control);
+                under({0xd8,1,&st1},"a half above the smallest",half_v,smallest,control);             // exact and too small
+                under({0xd8,1,&st1},"a third of the smallest above 0.7",seven_tenths,third_smallest,control);
+                under({0xd8,6,&st1},"the largest above the smallest",largest,smallest,control);
+                under({0xde,7,&st1},"the smallest above 3",smallest,three,control);                   // FDIVP
+                under({0xd8,4,&st1},"1.5 times the smallest above the smallest",smallest,third_smallest,control); // FSUB
+                under({0xd9,7,&st5},"20000 above 1.5",up_20000,one_and_half,control);                 // FSCALE
+                under({0xd9,7,&st5},"20000 above the largest",up_20000,largest,control);
+                under({0xd9,7,&st5},"-20000 above 1.5",down_20000,one_and_half,control);
+                under({0xd9,7,&st5},"-20000 above a third of the smallest",down_20000,third_smallest,control);
+                under({0xd9,7,&st5},"60000 above 1.5",up_60000,one_and_half,control);
+                under({0xd9,6,&st0},"the smallest",pi,smallest,control);                              // F2XM1
+                under({0xd9,6,&st0},"a third of the smallest",pi,third_smallest,control);
+                under({0xd9,6,&st1},"1.5 above the largest",largest,one_and_half,control);            // FYL2X
+                under({0xd9,7,&st6},"the smallest",pi,smallest,control);                              // FSIN
+                under({0xd9,6,&st2r},"a third of the smallest",pi,third_smallest,control);            // FPTAN
+            }
         }
     }
 
@@ -1525,11 +1789,27 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                                     return exponent!=0 && exponent!=0x7fff && significand>>63;
                                 };
                                 unsigned __int128 theirs=0, ours=0;
-                                const bool normal=order(pentium_ram,theirs) && order(seen,ours);
+                                bool normal=order(pentium_ram,theirs);
+                                normal=order(seen,ours) && normal;
+                                // A denormal or a zero orders below the smallest normal, a unit apart.
+                                auto small=[&](const std::vector<uint8_t> &ram) {
+                                    return !((ram[at+8] | ram[at+9]<<8)&0x7fff) && !(ram[at+7]&0x80);
+                                };
+                                if (f.tiny && (small(pentium_ram) || small(seen))) {
+                                    auto finite=[&](const std::vector<uint8_t> &ram) {
+                                        const unsigned exponent=(ram[at+8] | ram[at+9]<<8)&0x7fff;
+                                        return small(ram) || (exponent!=0x7fff && (ram[at+7]&0x80));
+                                    };
+                                    normal=finite(pentium_ram) && finite(seen);
+                                }
                                 if (normal && (pentium_ram[at+9]&0x80)==(seen[at+9]&0x80) &&
                                     (theirs>ours ? theirs-ours : ours-theirs)<=(1u<<21))
                                     std::copy_n(pentium_ram.begin()+at,10,seen.begin()+at);
                             }
+                            // The denormal and underflow flags of a form marked tiny.
+                            if (f.tiny)
+                                for (uint32_t status:{x87_saved,x87_environment+4})
+                                    seen[status]=uint8_t((seen[status]&~0x12u)|(pentium_ram[status]&0x12u));
                             // PE without SF in the status word as the form left it.
                             if ((pentium_ram[x87_saved]&0x60)==0x20)
                                 for (uint32_t status:{x87_saved,x87_environment+4})
@@ -1667,6 +1947,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         else ++agreed;
     }
     unsigned stopped=0, different=0, wrong=0, flagged=0, stored=0, reached=0;
+    std::fprintf(stderr,"TINY %zu forms compared under the rule for results too small for a normal value\n",
+                 size_t(std::count_if(forms.begin(),forms.end(),[](const Form &f) { return f.tiny; })));
     for (const auto &x:stops) { std::fprintf(stderr,"STOP %3u  %s\n",x.second,x.first.c_str()); stopped+=x.second; }
     for (const auto &x:differs) { std::fprintf(stderr,"DIFF %3u  %s\n",x.second,x.first.c_str()); different+=x.second; }
     for (const auto &x:registers) { std::fprintf(stderr,"GPR  %3u  %s\n",x.second,x.first.c_str()); wrong+=x.second; }
