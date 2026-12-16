@@ -872,7 +872,11 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
             json.dumps(plan["hvio_reconfig"]["profiles"], sort_keys=True, separators=(",", ":")).encode()
         )
     spec.component_files = lambda sources: component_files(spec, sources)
-    spec.project_files = lambda sources: {}
+    # Quartus reads a memory initialisation file named relative to the project,
+    # as an upstream MiSTer project's own directory holds them: put the port's
+    # data files there at the paths its HDL names.
+    spec.project_files = lambda sources: {name: data for name, (kind, data) in files.items()
+                                          if PurePosixPath(name).suffix.lower() in DATA_SUFFIXES}
     spec.PORT_SDC = port_sdc(core_id)
     spec.sdc_bytes = lambda sources: shell_sdc(sources[SDC], core_id, spec.PORT_SDC)
     spec.generate_ip = lambda project, tool: generate_core_pll(spec, project, tool)
