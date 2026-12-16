@@ -146,6 +146,20 @@ func LoadPackFS(fsys fs.FS, source string) Pack {
 	return p
 }
 
+// LoadFS discovers room packs in every immediate subdirectory of fsys plus any
+// installed selections under .installed/selected.json. Missing or nil roots yield no packs.
+func LoadFS(fsys fs.FS, sourcePrefix string) ([]Pack, error) {
+	if fsys == nil {
+		return nil, nil
+	}
+	return loadFromFS(fsys, func(rel string) string {
+		if strings.TrimSpace(sourcePrefix) == "" {
+			return rel
+		}
+		return path.Join(sourcePrefix, rel)
+	})
+}
+
 // LoadDir discovers packs in every immediate subdirectory of root. A missing
 // root is not an error: it simply has no packs.
 func LoadDir(root string) ([]Pack, error) {
@@ -153,25 +167,38 @@ func LoadDir(root string) ([]Pack, error) {
 	if root == "" {
 		return nil, nil
 	}
-	entries, err := os.ReadDir(root)
+	packs, err := loadFromFS(os.DirFS(root), func(rel string) string {
+		return filepath.Join(root, filepath.FromSlash(rel))
+	})
+	if err != nil {
+		return nil, fmt.Errorf("rooms: read %s: %w", root, err)
+	}
+	return packs, nil
+}
+
+func loadFromFS(fsys fs.FS, sourceFor func(rel string) string) ([]Pack, error) {
+	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("rooms: read %s: %w", root, err)
+		return nil, err
 	}
 	var packs []Pack
 	for _, entry := range entries {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
-		dir := filepath.Join(root, entry.Name())
-		if _, err := os.Stat(filepath.Join(dir, ManifestName)); err != nil {
+		if _, err := fs.Stat(fsys, path.Join(entry.Name(), ManifestName)); err != nil {
 			continue
 		}
-		packs = append(packs, LoadPackFS(os.DirFS(dir), dir))
+		sub, err := fs.Sub(fsys, entry.Name())
+		if err != nil {
+			continue
+		}
+		packs = append(packs, LoadPackFS(sub, sourceFor(entry.Name())))
 	}
-	installed, err := loadInstalled(root)
+	installed, err := loadInstalledFS(fsys, sourceFor)
 	if err != nil {
 		return nil, err
 	}
