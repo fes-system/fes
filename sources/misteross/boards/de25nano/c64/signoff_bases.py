@@ -17,7 +17,7 @@ SOURCES = {
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
         '4d08cf3517e291639df4c4a1744bf3bc518a05bfe5f6b211dc0d36a3507e1f06',
     'boards/de25nano/scanout/clocks_min.sdc':
-        '4498ad7f507ae05a601dba960d798ff95f5b3e00df947d3dd19f56e0416a0dd8',
+        '419a90d4d2520cd414c5873db5dba13f82699b2ebf9534b71d75679b9cc923dd',
 }
 TOGGLE_ASSIGNMENT = ()
 
