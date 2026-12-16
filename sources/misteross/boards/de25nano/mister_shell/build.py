@@ -1054,8 +1054,10 @@ def build(spec, archive, output, revision, quartus_root, *, action="build", pack
 PORT_RECIPE = "boards/de25nano/producers/build_mister_port_package.py"
 SHELL_RECIPE = "boards/de25nano/mister_shell/build.py"
 # The board interfaces a port package requires besides fes.mister-shell.
+# fes.gamepad is the core's joystick 0: the runtime maps the pad to it through
+# the core's own jn line, as Main_MiSTer does.
 SHELL_INTERFACES = ("fes.video.fixed-720p60", "fes.audio.pcm-s16-stereo-48k", "fes.video.session-display",
-                    "fes.fabric.video.display-plane")
+                    "fes.fabric.video.display-plane", "fes.gamepad")
 
 
 def _machine(spec=None, port_source=None, root=None):
