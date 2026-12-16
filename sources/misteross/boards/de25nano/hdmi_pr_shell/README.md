@@ -18,6 +18,7 @@ Terasic DE25-Nano (`A5EB013BB23BE4SCS`).
   - `riscv` (`0xc0030005`, `fes.riscv`, `persona_riscv_b2` / `hdmi_pr_realcore_slot_riscv`)
   - `spectrum` (`0xc0030006`, `fes.spectrum`, `persona_spectrum_b2` / `hdmi_pr_realcore_slot_spectrum`, emitting `persona_spectrum_b2.slot0.rbf` -> `persona_spectrum.rbf`; requires an uploaded 16 KiB ROM via `fes.fabric.firmware-upload` `1.0` and provides a 128 KiB M20K dual-bank store for `fes.media.spectrum-tape` and `fes.media.spectrum-snapshot`)
   - `c64` (`0xc0030007`, `fes.c64`, `persona_c64_b2` / `hdmi_pr_realcore_slot_c64`, emitting `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`; requires an uploaded 36 KiB ROM via `fes.fabric.firmware-upload` `1.0` and provides a 174,848-byte M20K dual-bank store for `fes.media.c64-disk`)
+  - `pcxt` (`0xc0030008`, `fes.pcxt-dos`, `persona_pcxt_b2` / `hdmi_pr_realcore_slot_pcxt`, emitting `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`; requires an uploaded 73,728-byte BIOS+CGA/MDA font image via `fes.fabric.firmware-upload` `1.0`, claims the 256 MiB HPS DDR window via `pcxt_pr_window_memory` for 1 MiB guest RAM/ROM and 360 KiB writable floppy storage, and outputs 720p60 CGA/MDA/Hercules via `pcxt_video_dynamic` + Agilex 5 M20K `pcxt_pr_video_dpram`)
   - `atari_st` (`0xc0030009`, `fes.atari-st`, `persona_atari_st_b2` / `hdmi_pr_realcore_slot_atari_st`, emitting `persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`; requires an uploaded 192 KiB TOS/diagnostic ROM via `fes.fabric.firmware-upload` `1.0` and a 256 MiB HPS DDR SMMU window via `fes.memory.hps-ddr` backing 512 KiB ST RAM at `0x000000..0x07FFFF`, an 820 KiB writable `.st` floppy image at `0x080000..0x14CFFF` for `fes.media.atari-st-floppy`, and 192 KiB ROM at `0x180000..0x1AFFFF`)
 
 ## Resource & Timing Summary (5-Persona Sealed Build `45f7c1b24f6a549a30c3e8213bf1e9a2`)
@@ -72,7 +73,12 @@ Adding `c64` (`0xc0030007`, `fes.c64`) and synchronous PR `slot_inst.reset` (`re
 | `persona_spectrum_b2` | `0xc0030006` | `fes.spectrum` (`persona_spectrum.rbf`, `1,081,344` B, 16 KiB ROM + 128 KiB M20K store) | `19` | `0` | `1` | `+0.001 ns` |
 | `persona_c64_b2` | `0xc0030007` | `fes.c64` (`persona_c64.rbf`, `1,413,120` B, 36 KiB ROM + 174,848 B M20K D64 store) | `19` | `0` | `1` | `+0.001 ns` |
 
-### 8-Persona Sealed Build (`dd9365db5c331ef1cb7e9d9e8de45e9a`)
+### PC/XT Compile Proof (`601671c98017cbaa4b9043e89c850f02`)
+Adding `pcxt` (`0xc0030008`, `fes.pcxt-dos`), compile-only proof with Quartus Prime Pro `26.3.0 Build 114` (`--personas idle,pcxt`, `package_timing_admission: true`, `control_build_id=45748463ad74c953f537d4a1215ce510`, `root_qdb_sha256=07d42cac68e85e66873887d05f6cb179c7b99c9b5336e9e5ef8e8575dcad30f4`, `pof0=0x01000000` / `e393bda199c7b40e24f508b6e1a60e75c0ac18e0fc3b06e8e740a0a8f13be0f4`, `100.00%` static `root_partition` reuse, `0/19` negative STA rows across `pr_base_b2` / `persona_idle_b2` / `persona_pcxt_b2`, `shell.core.rbf` `1,355,776` bytes, `persona_pcxt_b2.slot0.rbf` `1,400,832` bytes, `integrity: OK`):
+- `slot_inst` fit: `7,884.2 / 37,840 ALMs` (`20%`), `188 / 301 M20Ks` (`62%`), `0 / 135 DSPs` (`1` Critical Warning `19854` for PR RAM init values).
+- STA slack (`persona_pcxt_b2`): Setup `100 MHz +2.971 ns` / `74.25 MHz +2.763 ns` / `HDMI_TX_CLK +0.998 ns`, Hold worst `0.000 ns`. Exact-head DE25 kit HIL remains pending.
+
+### 8-Persona Sealed Build (`dd9365db5c331ef1cb7e9d9e8de45e9a`, pre-PC/XT merge)
 Adding `atari_st` (`0xc0030009`, `fes.atari-st`) with its 100 MHz 5-client fair round-robin `atari_st_pr_window_memory` bridge (`st_system` + `st_video_adapter` `NATIVE_LOW_CAPTURE=0` + `fes_video_part_direct` + `fes_pr_firmware_upload` + `fes_pr_computer_mailbox`), sealed with Quartus Prime Pro `26.3.0 Build 114`
 (`format: 2`, `package_timing_admission: true`, `control_build_id=4bd511a9b19723f0de0629f7d9cb5d56`,
 `package_id=93277befe84db5322fda880e773fda8e012f1d27c3fa90166d9d958818bb0a9d`,

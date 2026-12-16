@@ -1180,7 +1180,12 @@ void PersonaDriverTests()
 				else if (index == 4) rsp = FesComputerAtaDiskChunkSectors;
 				else if (index == 5) rsp = FesComputerMediaStateEmpty;
 			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeDataInfo) {
-				const std::uint16_t vals[] = {FesComputerPc386MachineWordCount, FesComputerPc386MachineTag, 1, 0};
+				const bool pcxt = (caps & FesComputerCapabilityPcxtMachine) != 0;
+				const std::uint16_t vals[] = {
+					static_cast<std::uint16_t>(pcxt ? FesComputerPcxtMachineWordCount : FesComputerPc386MachineWordCount),
+					static_cast<std::uint16_t>(pcxt ? FesComputerPcxtMachineTag : FesComputerPc386MachineTag),
+					1, 0
+				};
 				rsp = index < 4 ? vals[index] : 0;
 			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeWallClock) {
 				if (index == FesComputerWallClockYearWord) wall_clock_year = arg;
@@ -1248,6 +1253,7 @@ void PersonaDriverTests()
 	b.specs.push_back({"riscv", "fes.riscv", "persona_riscv.rbf", 0xc0030005u, "riscv-persona-bytes"});
 	b.specs.push_back({"spectrum", "fes.spectrum", "persona_spectrum.rbf", 0xc0030006u, "spectrum-persona-bytes"});
 	b.specs.push_back({"c64", "fes.c64", "persona_c64.rbf", 0xc0030007u, "c64-persona-bytes"});
+	b.specs.push_back({"pcxt", "fes.pcxt-dos", "persona_pcxt.rbf", 0xc0030008u, "pcxt-persona-bytes"});
 	b.specs.push_back({"atari_st", "fes.atari-st", "persona_atari_st.rbf", 0xc0030009u, "atari-st-persona-bytes"});
 	b.Materialize();
 	std::unique_ptr<De25HdmiPrShellBundle> bundle;
@@ -1482,7 +1488,57 @@ void PersonaDriverTests()
 	assert(drv.media_units().size() == 1 && drv.media_units()[0].unit == 0 && drv.media_units()[0].max_bytes == 174848u);
 	phys_gp.firmware_bytes = 0;
 
-	// 4d. atari_st persona: upfront 192 KiB firmware validation preserves running c64 persona
+	// 4d. pcxt persona: upfront 73,728-byte firmware validation + HPS window requirement
+	// before freezing the PR slot, then fes.computer 1.1 upload and capability discovery.
+	const std::uint64_t swaps_before_pcxt_err = session.Status().hot_swap_count;
+	for (const std::string& invalid_path :
+		{std::string(), std::string("relative.bin"), root + "/missing.bin", spec_fw}) {
+		const Error no_fw = session.SwitchPersona(
+			"pcxt", true, clk.NowMs() + 500, &caps, &active_desc, &caps32, invalid_path);
+		assert(no_fw.code == ErrorCode::invalid_request);
+		const auto st_after_reject = session.Status();
+		assert(!st_after_reject.poisoned && st_after_reject.core_running);
+		assert(st_after_reject.active_persona_id == b.specs[6].hardware_id);
+		assert(st_after_reject.hot_swap_count == swaps_before_pcxt_err);
+		assert(session.ActiveDescriptor(&active_desc) && active_desc.core.id == "fes.c64");
+	}
+	ops.expected_persona = b.specs[7].bytes;
+	ops.loaded_hw_persona = b.specs[7].hardware_id;
+	phys_gp.abi_tag = FesComputerAbiTag;
+	phys_gp.abi_minor = 1;
+	phys_gp.caps = FesComputerCapabilityVideoFixed720p60 |
+		FesComputerCapabilityKeyboardHid | FesComputerCapabilityAudioPcmS16Stereo48k |
+		FesComputerCapabilityMemoryHpsDdr | FesComputerCapabilityMediaPcxtFloppy |
+		FesComputerCapabilityMediaPcxtFloppyWrite | FesComputerCapabilityPersistenceWords |
+		FesComputerCapabilityPcxtMachine;
+	phys_gp.build_lo = 0xc0030008u;
+	phys_gp.ack = false;
+	phys_gp.media_min_bytes = FesComputerPcxtFloppyBytes;
+	phys_gp.media_max_bytes = FesComputerPcxtFloppyBytes;
+	phys_gp.firmware_bytes = 73728u;
+	phys_gp.firmware_state = FesFirmwareUploadStateEmpty;
+	phys_gp.firmware_received = 0;
+	phys_gp.firmware_upload_words = 0;
+	const std::string pcxt_fw = root + "/pcxt-bios-fonts.rom";
+	{
+		std::vector<unsigned char> rom(73728u, 0x3cu);
+		std::ofstream fw_out(pcxt_fw, std::ios::binary);
+		fw_out.write(reinterpret_cast<const char*>(rom.data()), static_cast<std::streamsize>(rom.size()));
+		assert(fw_out.good());
+	}
+	assert(session.SwitchPersona("pcxt", true, clk.NowMs() + 500, &caps, &active_desc, &caps32, pcxt_fw).ok());
+	assert(active_desc.core.system == "pcxt-dos");
+	assert(active_desc.abi.id == FesComputerABIID && active_desc.abi.minor == 1);
+	assert(drv.FirmwareUploadDeclared() && De25Declares(active_desc, kFirmwareUploadInterfaceID));
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaPcxtFloppyID));
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaPcxtFloppyWriteID));
+	assert(De25Declares(active_desc, FesComputerInterfacePcxtMachineID));
+	assert(De25Declares(active_desc, kDe25HpsWindowInterfaceID));
+	assert(phys_gp.firmware_state == FesFirmwareUploadStateReady && phys_gp.firmware_received == 73728u);
+	assert(phys_gp.firmware_upload_words == 36864u && phys_gp.running && session.Status().window_open && window.IsOpen());
+	phys_gp.firmware_bytes = 0;
+
+	// 4e. atari_st persona: upfront 192 KiB firmware validation preserves running pcxt persona
 	// before freezing the PR slot, then valid 192 KiB upload + HPS DDR window + ST floppy work.
 	const std::string bad_st_fw = root + "/atari-st-short.rom";
 	{
@@ -1499,12 +1555,12 @@ void PersonaDriverTests()
 		assert(no_fw.code == ErrorCode::invalid_request);
 		const auto st_after_reject = session.Status();
 		assert(!st_after_reject.poisoned && st_after_reject.core_running);
-		assert(st_after_reject.active_persona_id == b.specs[6].hardware_id);
+		assert(st_after_reject.active_persona_id == b.specs[7].hardware_id);
 		assert(st_after_reject.hot_swap_count == swaps_before_st_err);
-		assert(session.ActiveDescriptor(&active_desc) && active_desc.core.id == "fes.c64");
+		assert(session.ActiveDescriptor(&active_desc) && active_desc.core.id == "fes.pcxt-dos");
 	}
-	ops.expected_persona = b.specs[7].bytes;
-	ops.loaded_hw_persona = b.specs[7].hardware_id;
+	ops.expected_persona = b.specs[8].bytes;
+	ops.loaded_hw_persona = b.specs[8].hardware_id;
 	phys_gp.abi_tag = FesComputerAbiTag;
 	phys_gp.abi_minor = 0;
 	phys_gp.caps = FesComputerCapabilityVideoFixed720p60 |

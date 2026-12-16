@@ -327,14 +327,16 @@ public:
 				: (persona == "riscv" ? "fes.riscv"
 				: (persona == "spectrum" ? "fes.spectrum"
 				: (persona == "c64" ? "fes.c64"
-				: (persona == "atari_st" ? "fes.atari-st" : "fes.menu"))))));
+				: (persona == "pcxt" ? "fes.pcxt-dos"
+				: (persona == "atari_st" ? "fes.atari-st" : "fes.menu")))))));
 			hdmi_pr_shell_status.active_persona_id = persona == "zx81" ? 0xc0030002u
 				: (persona == "486sx" ? 0xc0030003u
 				: (persona == "pong" ? 0xc0030004u
 				: (persona == "riscv" ? 0xc0030005u
 				: (persona == "spectrum" ? 0xc0030006u
 				: (persona == "c64" ? 0xc0030007u
-				: (persona == "atari_st" ? 0xc0030009u : 0xc0030001u))))));
+				: (persona == "pcxt" ? 0xc0030008u
+				: (persona == "atari_st" ? 0xc0030009u : 0xc0030001u)))))));
 			hdmi_pr_shell_status.window_open = requires_hps_window;
 			hdmi_pr_shell_status.core_running = persona != "idle";
 			hdmi_pr_shell_status.observed_caps = persona == "idle" ? 0 : 0x3109u;
@@ -348,7 +350,8 @@ public:
 				desc.core.id = hdmi_pr_shell_status.active_core_id;
 				desc.core.name = persona;
 				desc.core.system = persona == "486sx" ? "pc386"
-					: (persona == "atari_st" ? "atari-st" : persona);
+					: (persona == "pcxt" ? "pcxt-dos"
+					: (persona == "atari_st" ? "atari-st" : persona));
 				desc.core.version = "0.1.0";
 				desc.target.platform = "de25_nano";
 				desc.target.device = "A5EB013BB23BE4SCS";

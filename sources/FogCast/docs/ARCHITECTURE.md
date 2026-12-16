@@ -5853,13 +5853,27 @@ out on paired kit launchers where `client.paired` is true).
 
 ### Unified themes and built-in game-core rooms
 `ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)
-with installed `.toml`/`.json` theme packs in `themes_dir`, exposed in Tenfoot
+with installed `.toml`/`.json` theme packs in `themes_dir` or RAM-preloaded
+slices registered via `App.SetInstalledThemes` (`ui/tenfoot`), exposed in Tenfoot
 via **Settings › Display › Theme** and **Settings › Updates › Themes**
-as well as the `example.catalog` (`Get More`) room. `ui/rooms` adds scalable
+as well as the `example.catalog` (`Get More`) room. `listInstalledThemesLocked`
+and `resolveThemeLocked` check installed packs on `themes_dir` first, then
+`installedThemes`, and finally built-in themes before loading preferences via
+`SetPreferenceStore` or cycling themes in Settings, so bare-metal targets without
+a kernel VFS mount resolve persisted custom theme IDs identically.
+
+`ui/rooms` adds `rooms.LoadFS(fsys, sourcePrefix)` (sharing `loadFromFS` /
+`.installed/selected.json` selection rules with `rooms.LoadDir`) alongside scalable
 built-in game rooms (`example.console` and `example.arcade` using
 `core_class`/`system_group`/`system_menu_label` and launch-with-system-menu
-options alongside `example.home`), `internal/systems/suggest.go` maps core
-extensions to library folder suggestions.
+options alongside `example.home`). On bare-metal DE25 TamaGo, `nativefabric.ReadProgramStartup`
+preloads bounded shared-SD assets into RAM while the card is owned:
+
+- **Rooms** (`ReadStartupRooms`): loads `fesdata3/rooms` overridden by `fogcast/state/FogCast/rooms` (loose packs and `.installed/selected.json`) via `rooms.LoadFS`, merged onto `rooms.Examples()` via `App.SetRooms`.
+- **Themes** (`ReadStartupThemes`): loads `fesdata3/themes` overridden by `fogcast/state/FogCast/themes` via `theme.ListInstalledFS`, passed to `App.SetInstalledThemes` before `App.SetPreferenceStore`.
+- **Artwork & Thumbnails** (`ReadStartupArtwork`, `LoadStartupThumbCache`, `ProgramThumbCache`): discovers bounded sidecar covers under `fesdata3/games/...` and `fesdata3/artwork/...` served by `ProgramBackend` (`GET /api/v1/presentation/games/{id}` and `GET /api/v1/presentation/artwork/{handle}`), and preloads cached `<handle>_<W>x<H>.png` covers from `fesdata3/catalog-cache/thumbnails` and `fogcast/state/FogCast/catalog-cache/thumbnails` into a bounded RAM LRU `ArtworkThumbCache` (`App.SetThumbCache`).
+
+`internal/systems/suggest.go` maps core extensions to library folder suggestions.
 
 ### Windowed game queries
 Large game-core libraries paginate server-side rather than fetching full lists
@@ -5964,14 +5978,16 @@ component traversal across `/usr/share/mister-runtime/hdmi-pr-shells`,
 verifies `signature.json` structure and SHA-256 bindings before loading PR
 bitstreams.
 
-When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`, `spectrum`, `c64`, `atari_st`) is active,
+When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`, `spectrum`, `c64`, `pcxt`, `atari_st`) is active,
 `De25HdmiPrShellSession` binds `FesGpCoreDriver`, constructs the live persona's
 `CoreDescriptor` (`de25-hdmi-pr-shell-v1`, including `fes.fabric.de25-hps-window`
 and `fes.fabric.de25-ata-paged` for `486sx` 2048 MiB paged ATA discovery,
 `fes.fabric.firmware-upload` `1.0` plus `fes.media.spectrum-tape` and
 `fes.media.spectrum-snapshot` on the 128 KiB M20K dual-bank store for `spectrum`
 (`fes.spectrum`), `fes.fabric.firmware-upload` `1.0` plus `fes.media.c64-disk`
-on the 174,848-byte M20K dual-bank store for `c64` (`fes.c64`), and
+on the 174,848-byte M20K dual-bank store for `c64` (`fes.c64`), `pcxt`
+(`0xc0030008`, `fes.pcxt-dos`) with `fes.fabric.firmware-upload` `1.0` and
+`fes.fabric.de25-hps-window`, and
 `fes.fabric.firmware-upload` `1.0` plus `fes.fabric.de25-hps-window` (`fes.memory.hps-ddr`)
 and writable `fes.media.atari-st-floppy` for `atari_st` (`fes.atari-st`), while withholding
 `fes.video.session-display` until the
@@ -5987,10 +6003,11 @@ permits transitions while a shell persona is active, and `internal/misterruntime
 Switch requests (`POST /v1/session/hdmi-pr-shell` with `action="switch"`,
 Protocol 2 `hdmi_pr_shell_switch`, and `misterruntime` `HdmiPrShellSwitch`) accept
 an optional `firmware_path` string carrying a target-local absolute filesystem path
-to the persona's firmware binary. Upfront pre-validation (`PrevalidateDe25PrPersonaFirmware`)
-opens, bounds-checks, and reads that file on the target host before detaching any
-active core driver or freezing the PR slot: `spectrum` requires an exact 16 KiB firmware image, `c64` requires an exact 36 KiB
-firmware image, and `atari_st` requires an exact 192 KiB firmware image uploaded via
+to the persona's firmware binary. Upfront pre-validation (`PrevalidateDe25PrPersonaFirmware`) opens, bounds-checks, and reads that file on the
+target host before detaching any active core driver or freezing the PR slot: `spectrum`
+requires an exact 16 KiB firmware image, `c64` requires an exact 36 KiB firmware image,
+`pcxt` requires an exact 72 KiB (73,728-byte) firmware image, and `atari_st` requires an
+exact 192 KiB firmware image uploaded via
 `fes.fabric.firmware-upload` `1.0` while held under reset, so a missing,
 non-absolute, unreadable, or wrong-size firmware file
 is rejected upfront as `invalid_request` without poisoning or disturbing the

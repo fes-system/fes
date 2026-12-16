@@ -79,7 +79,7 @@ CSR_OFFSETS = {
     'fes_pr_bridge_win_ctrl': '0x10400',
 }
 
-PERSONA_ORDER = ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum', 'c64', 'atari_st')
+PERSONA_ORDER = ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum', 'c64', 'pcxt', 'atari_st')
 PERSONAS = {
     'idle': {
         'hardware_id': 0xc0030001,
@@ -122,6 +122,12 @@ PERSONAS = {
         'core_id': 'fes.c64',
         'revision': 'persona_c64_b2',
         'entity': 'hdmi_pr_realcore_slot_c64',
+    },
+    'pcxt': {
+        'hardware_id': 0xc0030008,
+        'core_id': 'fes.pcxt-dos',
+        'revision': 'persona_pcxt_b2',
+        'entity': 'hdmi_pr_realcore_slot_pcxt',
     },
     'atari_st': {
         'hardware_id': 0xc0030009,
@@ -169,10 +175,11 @@ PERSONA_SHELL_FILES = {
     'riscv': ('persona_riscv_wrapper.v', 'persona_riscv_b2.sdc'),
     'spectrum': ('spectrum_pr_tape_store.v', 'persona_spectrum_wrapper.v', 'persona_spectrum_b2.sdc'),
     'c64': ('c64_pr_disk_store.v', 'persona_c64_wrapper.v', 'persona_c64_b2.sdc'),
+    'pcxt': ('pcxt_pr_video_dpram.v', 'pcxt_pr_window_memory.v', 'persona_pcxt_wrapper.v', 'persona_pcxt_b2.sdc'),
     'atari_st': ('atari_st_pr_window_memory.v', 'persona_atari_st_wrapper.v', 'persona_atari_st_b2.sdc'),
     # Synchronous-reset PR-slot mailbox/firmware variants staged by the
-    # spectrum, c64, and atari_st persona revisions only.
-    'spectrum+c64+atari_st': ('fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v'),
+    # spectrum, c64, pcxt, and atari_st persona revisions only.
+    'spectrum+c64+pcxt+atari_st': ('fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v'),
 }
 PERSONA_ONLY_PATHS = frozenset(
     f'{SHELL_DIR}/{name}' for names in PERSONA_SHELL_FILES.values() for name in names
@@ -435,6 +442,25 @@ def persona_source_roots(pid: str) -> set[str]:
             'cores/fes-common/rtl/cpu6502',
             'cores/fes-c64/rtl',
         ))
+    if pid == 'pcxt':
+        roots.update((
+            'boards/de25nano/pcxt/derive.py',
+            'boards/de25nano/shared-rtl/fes_computer_mailbox.v',
+            'boards/de25nano/shared-rtl/fes_firmware_upload.v',
+            'boards/de25nano/shared-rtl/fes_pcxt_firmware.v',
+            'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh',
+            'cores/fes-pcxt/rtl',
+            'cores/fes-pcxt/expansions',
+            'cores/fes-pcxt/vendor/kf8255',
+            'cores/fes-pcxt/vendor/mcl86',
+            'cores/fes-common/vendor/kf8253',
+            'cores/fes-common/vendor/kf8259',
+            'cores/fes-common/rtl/fes_dma8237.sv',
+            'cores/fes-common/rtl/fes_video_part_direct.v',
+            'cores/fes-common/generated/fes_computer.vh',
+            'cores/fes-common/generated/fes_pcxt_isa.vh',
+            'cores/fes-common/generated/fes_video_part.vh',
+        ))
     if pid == 'atari_st':
         roots.update((
             'boards/de25nano/atari-st/derive.py',
@@ -466,7 +492,7 @@ def persona_source_inputs(root: Path, record_inputs: dict, static_shell: dict, p
     roots = persona_tool_roots(Path(root)) | persona_source_roots(pid)
     own_names = list(PERSONA_SHELL_FILES.get(pid, ()))
     # Shared persona-only shell files are keyed by the personas that stage them,
-    # e.g. 'spectrum+c64' for the fes_pr_ mailbox/firmware variants.
+    # e.g. 'spectrum+c64+pcxt' for the fes_pr_ mailbox/firmware variants.
     for group, names in PERSONA_SHELL_FILES.items():
         if '+' in group and pid in group.split('+'):
             own_names.extend(names)

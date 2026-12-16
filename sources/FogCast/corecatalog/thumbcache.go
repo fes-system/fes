@@ -184,6 +184,15 @@ func (c *ThumbnailCache) Put(handle string, maxW, maxH int, src image.Image) (*i
 	return scaled, nil
 }
 
+// DownscaleThumbnail downscales src preserving aspect ratio to fit within
+// maxW×maxH without upscaling smaller images.
+func DownscaleThumbnail(src image.Image, maxW, maxH int) *image.RGBA {
+	if src == nil || maxW <= 0 || maxH <= 0 {
+		return image.NewRGBA(image.Rect(0, 0, 1, 1))
+	}
+	return downscaleAspect(src, maxW, maxH)
+}
+
 func downscaleAspect(src image.Image, maxW, maxH int) *image.RGBA {
 	b := src.Bounds()
 	sw, sh := b.Dx(), b.Dy()
