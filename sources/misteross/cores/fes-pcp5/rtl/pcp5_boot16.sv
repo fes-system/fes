@@ -582,7 +582,9 @@ module pcp5_boot16 (
     // POPA, and a task switch, commit the eight registers only after every
     // read succeeds. Both stage them here.
     logic [31:0] popped [0:7];
-    wire [31:0] staged_gpr=popped[phase==TASK_GPR ? task_index : all_reg];
+    // all_reg also steps through a task switch's registers, so the read
+    // address is one register and the slots stay a RAM.
+    wire [31:0] staged_gpr=popped[all_reg];
     wire all_access=phase==PUSH_ALL || phase==POP_ALL_READ;
     wire [31:0] all_step=all_wide ? 32'd4 : 32'd2;
     // A far call, a return and IRET move the operand size. An interrupt's
@@ -2084,8 +2086,8 @@ module pcp5_boot16 (
             mem_be=task_mem_be; mem_wdata=task_wdata;
         end
         TASK_GPR: begin
-            reg_we=1; write_reg=task_index; write_merge=0; write_data=staged_gpr;
-            flag_we=task_index==0; flags=(task_flags & 32'h003f7fd5) | 32'd2;
+            reg_we=1; write_reg=all_reg; write_merge=0; write_data=staged_gpr;
+            flag_we=all_reg==0; flags=(task_flags & 32'h003f7fd5) | 32'd2;
         end
         POP_WRITE,LEA_WRITE: begin
             write_reg=reg_a; reg_we=1; write_merge=1; write_value=saved; write_byte=0; write_high=0; write_wide=pref32;
@@ -3211,7 +3213,7 @@ module pcp5_boot16 (
                         cr0[3]<=1;
                         dr7<=dr7 & 32'hfffffeaa;
                         if (cr0[31] && task_cr3!=cr3) begin cr3<=task_cr3 & 32'hfffff018; tlb_flush<=1; end
-                        ip<=task_eip; target_ip<=task_eip; task_index<=0;
+                        ip<=task_eip; target_ip<=task_eip; task_index<=0; all_reg<=0;
                         {ldt_sel,gs_sel,fs_sel,ds_sel,ss_sel,cs,es_sel}<=task_segments;
                         ds_valid<=0; es_valid<=0; ss_valid<=0; fs_valid<=0; gs_valid<=0; ldt_valid<=0;
                         current_cpl<=task_segments[1][1:0];
@@ -3219,10 +3221,11 @@ module pcp5_boot16 (
                     end
                 end
                 TASK_GPR: begin
-                    if (task_index==7) begin
-                        task_index<=0; phase<=TASK_SEGMENT;
+                    all_reg<=all_reg+1'b1;
+                    if (all_reg==7) begin
+                        phase<=TASK_SEGMENT;
                         selector<=task_segments[6]; segment<=6; desc_operation<=3;
-                    end else task_index<=task_index+1'b1;
+                    end
                 end
                 DESC_PROBE: if (desc_done) begin
                     if (desc_fault && desc_vector==14) begin
