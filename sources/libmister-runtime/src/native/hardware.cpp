@@ -1354,6 +1354,18 @@ Capabilities NativeHardware::capabilities() const
   if (De25StaticEnabled() && fes_gp_driver_ && menu_display_ && menu_window_ &&
       fpga_.SupportsStaticComposition())
    result.programming_profiles.push_back("de25-linux-static-computer-v1");
+  // A MiSTer port that declares the stream takes a file of any size the
+  // stream carries; the core decides what it accepts, as upstream.
+  if (ActiveMisterShell() && active_package_) {
+   for (const auto& item : active_package_->info().descriptor.interfaces) {
+    if (item.id == generated::FesSimpleComputerInterfaceMediaBlobStreamID && item.required) {
+     result.media_stream.interface = {item.id, 1, 0};
+     result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
+     result.media_stream.max_bytes = generated::FesSimpleComputerMediaStreamMaxBytes;
+     result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
+    }
+   }
+  }
   return result;
  }
 	result.rom_linking = 1;
@@ -1570,18 +1582,6 @@ Capabilities NativeHardware::capabilities() const
 		}
 	}
 	if (active_driver_) result.media_units = active_driver_->media_units();
-	// A MiSTer port that declares the stream takes a file of any size the
-	// stream carries; the core decides what it accepts, as upstream.
-	if (ActiveMisterShell() && active_package_) {
-		for (const auto& item : active_package_->info().descriptor.interfaces) {
-			if (item.id == generated::FesSimpleComputerInterfaceMediaBlobStreamID && item.required) {
-				result.media_stream.interface = {item.id, 1, 0};
-				result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
-				result.media_stream.max_bytes = generated::FesSimpleComputerMediaStreamMaxBytes;
-				result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
-			}
-		}
-	}
 	if (const auto* driver = ActiveFesGpDriver()) {
 		MediaStreamInfo info;
 		ReportAtaDisk(&result.media_units);
