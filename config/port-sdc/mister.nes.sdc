@@ -27,8 +27,10 @@ set_multicycle_path -from [get_clocks DRAM_CLK] -to $nes_clk85 -setup -end 2
 set_multicycle_path -from [get_clocks DRAM_CLK] -to $nes_clk85 -hold -end 1
 
 # The SDRAM controller's reset: the PLL lock enters clk through init_sync,
-# whose first register is the synchroniser's (the fork's rtl/sdram.sv).
-set nes_init_sync [get_registers -nowarn "${base}|emu|sdram|init_sync[0]"]
+# whose first register is the synchroniser's (the fork's rtl/sdram.sv). The
+# index's brackets are escaped for Tcl and for the name pattern, as the
+# shell's own constraints write them.
+set nes_init_sync [get_registers -nowarn "${base}|emu|sdram|init_sync\\\[0\\\]"]
 if {[get_collection_size $nes_init_sync] != 1} {error "mister.nes SDRAM init synchroniser changed"}
 set_false_path -to $nes_init_sync
 
