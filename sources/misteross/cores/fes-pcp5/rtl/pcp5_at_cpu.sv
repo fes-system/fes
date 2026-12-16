@@ -116,6 +116,17 @@ module pcp5_at_cpu #(
     logic [31:0] reply_fault_linear;
     logic [3:0] reply_fault_code;
     wire memory_valid = q_valid && answered == 0;
+    // The address line gate reaches the memory unit a clock late, so that a
+    // change of it voids every promise before the memory unit acts on it:
+    // the engine sees the void on the clock the memory unit sees the change.
+    // A store committed on the clock before that, or still waiting in the
+    // memory unit, holds the change back until it has been taken, so it is
+    // translated as it was promised.
+    logic memory_a20;
+    wire a20_changes = a20m != memory_a20;
+    always_ff @(posedge clk)
+        if (reset) memory_a20 <= a20m;
+        else if (!(cpu_valid && cpu_commit) && !memory_store_busy) memory_a20 <= a20m;
     always_ff @(posedge clk) begin
         if (reset || cpu_reset) begin
             q_valid <= 0;
@@ -134,7 +145,7 @@ module pcp5_at_cpu #(
             q_announce <= cpu_announce;
             q_early <= cpu_early;
             cpu_early_hit <= memory_early_hit;
-            cpu_early_void <= memory_early_void;
+            cpu_early_void <= memory_early_void || a20_changes;
             cpu_store_busy <= memory_store_busy;
             answered <= {answered[0],memory_ready};
             cpu_ready <= memory_ready;
@@ -253,7 +264,7 @@ module pcp5_at_cpu #(
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
-        .clk,.reset(reset || (cpu_reset && idle)),.hold(hold || cpu_reset),.flush(flush || cpu_reset),.a20m,.idle,.cpu_inflight(memory_inflight),.pc(fetch_pc),
+        .clk,.reset(reset || (cpu_reset && idle)),.hold(hold || cpu_reset),.flush(flush || cpu_reset),.a20m(memory_a20),.idle,.cpu_inflight(memory_inflight),.pc(fetch_pc),
         .fetch_eip,.fetch_base,.insn_bytes(bytes),.insn_count(count),.insn_window,.insn_extent,
         .insn_any,.insn_full,.insn_locked,.insn_held_count,
         .insn_arriving_head,.insn_arriving_ahead,.insn_arriving_line,

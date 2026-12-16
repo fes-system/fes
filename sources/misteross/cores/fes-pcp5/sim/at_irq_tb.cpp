@@ -1013,7 +1013,10 @@ void paged_store_into_scalar(unsigned pad, bool alias) {
 // promise and is committed on its first clock in execute; the patched
 // instruction is then gap bytes behind it, in the same line or the next two.
 // Elsewhere: the store goes to the same offset of another page, and patches nothing.
-void paged_memory_alu_order(unsigned pad, bool alias, bool rmw_patch, bool warm=false, unsigned gap=0, bool elsewhere=false) {
+// Held_at: a DMA read is asked for on that clock, so at some of them the
+// committed patch waits in the memory unit with the instruction it patches behind it.
+void paged_memory_alu_order(unsigned pad, bool alias, bool rmw_patch, bool warm=false, unsigned gap=0, bool elsewhere=false,
+                            unsigned held_at=~0u) {
     constexpr unsigned start=0x3000;
     {
         Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
@@ -1044,6 +1047,14 @@ void paged_memory_alu_order(unsigned pad, bool alias, bool rmw_patch, bool warm=
     code.insert(code.end(),{0x83,0x06,0x01,0xf4});                                                 // ADD dword [ESI],1; HLT
     std::copy(code.begin(),code.end(),m.ram.begin()+start);
     m.put_dword(0x7000,0x100);
+    if (held_at!=~0u) {
+        m.until([&]{return m.cpu.pc==start;});
+        for (unsigned clock=0;clock<held_at;++clock) m.tick();
+        m.cpu.dma_addr=0x7125; m.cpu.dma_write=0; m.cpu.dma_valid=1;
+        for (unsigned clock=0;clock<200 && !m.dma_accepted;++clock) m.tick();
+        check(m.dma_accepted,"DMA beside a code patch was not answered");
+        m.cpu.dma_valid=0;
+    }
     for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) m.tick();
     for (unsigned n=0;n<40;++n) m.tick();
     check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 &&
@@ -4062,6 +4073,49 @@ void paged_store_stream_disturbed(unsigned kind, unsigned at, unsigned length) {
           m.dword(0x7120)==(kind==1 ? 0x7700u : 0u),
           "a disturbed store stream lost, repeated or reordered a store");
 }
+// A stream of stores to pages already written, most of them committed with
+// no reply, with a store on the wrong path of a branch that alternates, and
+// one event at each clock: an interrupt (kind 0), which must find every
+// committed store taken and none lost with the packets it drops, or the
+// address line gate masked for length clocks (kind 1), which flushes the
+// translations the stores were promised.
+void paged_store_stream_events(unsigned kind, unsigned at, unsigned length) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, passes=12;
+    string_entry(m,start);
+    put_code(m,start,{0xbf,0,0x71,0,0,0xb9,passes,0,0,0,0x31,0xd2,0x31,0xdb,0xfb, // EDI=7100h ECX; EDX=EBX=0; STI
+                      0x42,0x89,0x17,0x89,0x57,0x40,     // INC EDX; MOV [EDI],EDX; MOV [EDI+40h],EDX
+                      0x01,0x57,0x08,                    // ADD [EDI+8],EDX
+                      0xf6,0xc2,0x01,0x75,0x03,          // TEST DL,1; JNZ over
+                      0x89,0x57,0x30,                    // MOV [EDI+30h],EDX
+                      0x52,0x8f,0x47,0x48,               // PUSH EDX; POP dword [EDI+48h]
+                      0x01,0x57,0x44,                    // ADD [EDI+44h],EDX
+                      0x49,0x75,0xe5,0xf4});             // DEC ECX; JNZ loop; HLT
+    m.until([&]{return m.cpu.pc==start;});
+    m.free_bus=true;
+    bool taken=false;
+    for (unsigned clock=0;clock<3000 && !m.cpu.stopped;++clock) {
+        if (kind==1) m.cpu.manual_a20m=clock>=at && clock<at+length;
+        else if (clock>=at && !taken) {
+            m.cpu.manual_intr=1;
+            if (m.cpu.inta_req) {
+                m.cpu.manual_intr=0;
+                for (unsigned i=0;i<length;++i) m.tick();
+                m.cpu.manual_ack=1; m.tick(); m.tick(); m.cpu.manual_ack=0;
+                taken=true;
+            }
+        }
+        m.tick();
+    }
+    m.cpu.manual_a20m=0; m.cpu.manual_intr=0;
+    for (unsigned n=0;n<40;++n) m.tick();
+    const unsigned sum=passes*(passes+1)/2;
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.reg(3)==unsigned(taken) && m.reg(4)==0x7000 &&
+          m.dword(0x7100)==passes && m.dword(0x7140)==passes && m.dword(0x7108)==sum && m.dword(0x7130)==passes &&
+          m.dword(0x7148)==passes && m.dword(0x7144)==sum && m.dword(0x6ffc)==passes,
+          kind ? "a store stream lost or repeated a store around a change of the address line gate" :
+                 "a store stream lost or repeated a store around an interrupt");
+}
 void push_memory_clocks() {
     constexpr unsigned any=~0u;
     const std::vector<X87Step> body{
@@ -4368,6 +4422,9 @@ int main() {
                 paged_memory_alu_order(pad,alias,rmw,true,gap);
                 if (!alias) paged_memory_alu_order(pad,false,rmw,true,gap,true);
             }
+        for (unsigned pad : {0u,3u,7u}) for (bool alias : {false,true}) for (bool rmw : {false,true})
+            for (unsigned gap : {0u,9u,20u}) for (unsigned at=0;at<40;++at)
+                paged_memory_alu_order(pad,alias,rmw,true,gap,false,at);
         for (unsigned pad=0;pad<20;++pad) for (bool alias : {false,true}) paged_scalar_store_ahead(pad,alias);
         paged_load_pair_behind_branch();
         for (unsigned pad=0;pad<4;++pad) paged_load_behind_mispredict(pad);
@@ -4393,6 +4450,8 @@ int main() {
         for (unsigned at=0;at<160;++at) for (unsigned length : {1u,2u,5u}) paged_store_stream_disturbed(0,at,length);
         for (unsigned kind=1;kind<3;++kind) for (unsigned at=0;at<160;++at) paged_store_stream_disturbed(kind,at,0);
         for (unsigned at=0;at<56;++at) paged_store_stream_disturbed(3,at,0);
+        for (unsigned at=0;at<150;++at) for (unsigned length : {1u,4u}) paged_store_stream_events(0,at,length);
+        for (unsigned at=0;at<150;++at) for (unsigned length : {1u,2u,5u}) paged_store_stream_events(1,at,length);
         store_pair_clocks();
         store_pair_immediates();
         for (unsigned at=0;at<60;++at) for (unsigned length : {1u,2u,3u}) store_pair_hold(at,length);

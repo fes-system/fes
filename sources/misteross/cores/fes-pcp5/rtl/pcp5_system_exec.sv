@@ -317,8 +317,23 @@ module pcp5_system_exec (
                                  bounded_code_fault ? 8'd13 : 8'd14;
     wire reclaim_fp_unavailable = flat_fp_unavailable && protected_irq_enable;
     wire reclaim_fp_error = flat_fp_error_wait && cr0[5] && protected_irq_enable;
+    // A store the pipes committed has had no reply: it may still be on its
+    // way to the memory unit, or waiting there for the write buffer, with
+    // the promise of its translation. The sequencer alone changes what a
+    // translation depends on (CR0, CR3, CR4, the privilege level, a TLB
+    // flush), so it is given nothing until that store has been taken: not on
+    // the clock after a store's announcement, which is the only clock the
+    // pipes commit one, nor on the clock after a commit, when the memory
+    // unit has not yet said whether it took the store, nor while it says it
+    // holds one. Interrupts wait as the others do, through boundary.
+    logic store_announced, store_committed;
+    always_ff @(posedge clk) begin
+        store_announced <= !reset && flat_active && flat_announce && mem_announce_write;
+        store_committed <= !reset && mem_commit;
+    end
+    wire commit_unsettled = cr0[31] && (store_announced || store_committed || mem_store_busy);
     wire reclaim = (flat_active && irq_enter) ||
-                   (!fast_fp_busy && !string_busy && (awaiting_scalar ||
+                   (!fast_fp_busy && !string_busy && !commit_unsettled && (awaiting_scalar ||
                    (flat_active && (reclaim_exception || reclaim_fp_unavailable || reclaim_fp_error))));
     assign x87_irq13 = fp_error_pending && !cr0[5];
 
@@ -434,7 +449,8 @@ module pcp5_system_exec (
     wire shadow_packet = flat_shadow && integer_busy;
     assign boundary = flat_active ?
                       !flat_stopped && !stopped_system_head && !flat_fault_pending &&
-                      !wide_operand_active && !fast_fp_busy && !string_busy && !integer_busy : boot_boundary;
+                      !wide_operand_active && !fast_fp_busy && !string_busy && !integer_busy &&
+                      !commit_unsettled : boot_boundary;
     assign fetch_addr = flat_active ? cs_base + flat_fetch : boot_fetch;
     assign eip = flat_active ? flat_fetch : boot_ip;
     assign commit_eip = flat_active ? flat_commit : boot_ip;
