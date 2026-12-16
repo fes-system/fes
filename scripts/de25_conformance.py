@@ -554,7 +554,7 @@ def nes_text_rom(message: str) -> bytes:
     prg[0x80:0x84] = bytes([0x30, 0x0F, 0x0F, 0x0F])      # C080: white backdrop, black letters
     prg[0x90:0xD0] = bytes(rows[0] + rows[1])             # C090: rows 14 and 15
     prg[0x3FFA:0x4000] = bytes([0x6F, 0xC0, 0x00, 0xC0, 0x6F, 0xC0])  # NMI, RESET, IRQ
-    header = b"NES\x1a" + bytes([1, 1, 0, 0]) + bytes(8)
+    header = b"NES\x1a" + bytes([1, 1, 0, 9]) + bytes(8)  # DIAGNOSTIC: NES 2.0 Vs. System
     return header + bytes(prg) + bytes(chr_rom)
 
 
