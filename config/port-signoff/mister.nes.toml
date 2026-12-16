@@ -1,0 +1,16 @@
+# NES's reviewed Design Assistant findings inside its own core (ADR 0011).
+# The DE25 package gate admits a port's failed signoff rule only when every
+# row of it matches exactly one basis here or in the shell's table
+# (sources/misteross/boards/de25nano/mister_shell/signoff_bases.py). Patterns
+# are Python regular expressions over the report's cells; <emu> is the core's
+# emu instance. Counts are exact. Review a change to this file in the PR that
+# moves the port's pin.
+version = 1
+
+[[basis]]
+rule = "LNT-30010"
+name = "download-backup-ram"
+count = 1
+match = { 0 = '<emu>downloading' }
+qualifier = """hps_io's downloading flag, registered in clk, clears the backup RAM \
+loader's state and gates its loading flag. Both loads are in clk."""
