@@ -66,6 +66,30 @@ type StoredImage struct {
 	ProtectionReasons []string `json:"protection_reasons,omitempty"`
 }
 
+// BootStatus is the part of the target's GET /v1/update that a host on the
+// kit needs to follow its update channel: the booted image, its trial and
+// the selection around it.
+type BootStatus struct {
+	Board        string `json:"board,omitempty"`
+	BootID       string `json:"boot_id"`
+	ImageSHA256  string `json:"image_sha256"`
+	Trial        bool   `json:"trial"`
+	RawIdleReady bool   `json:"raw_idle_ready"`
+	Good         string `json:"good"`
+	Previous     string `json:"previous"`
+	Pending      string `json:"pending"`
+	TrialBootID  string `json:"trial_boot_id"`
+	TrialImage   string `json:"trial_image"`
+	Corrupt      bool   `json:"corrupt"`
+}
+
+// ImageState is the host API's GET /api/v1/kit/image: the boot status and
+// the images in the kit's release store.
+type ImageState struct {
+	Status BootStatus    `json:"status"`
+	Images []StoredImage `json:"images"`
+}
+
 // StoredImages is the response envelope for GET /v1/update/images.
 type StoredImages struct {
 	Images []StoredImage `json:"images"`

@@ -34,6 +34,21 @@ heads       equ fdpt+2
 spt         equ fdpt+14
 kbd_bad     equ 0x50
 native_chs  equ 0x51
+floppy_types equ 0x52
+floppy_count equ 0x54
+floppy_drive equ 0x55
+floppy_cyl   equ 0x56
+floppy_head  equ 0x57
+floppy_sec   equ 0x58
+floppy_eot   equ 0x59
+floppy_maxc  equ 0x5a
+floppy_type  equ 0x5b
+floppy_total equ 0x5c
+floppy_done  equ 0x5d
+saved_vbe    equ 0x60
+floppy_media_maxc equ 0x64          ; 2 bytes (selected max_cyl per drive 0..1)
+floppy_media_eot  equ 0x66          ; 2 bytes (selected spt/EOT per drive 0..1)
+floppy_media_rate equ 0x68          ; 2 bytes (selected CCR rate per drive 0..1)
 identify    equ 0x200               ; POST scratch area
 
 %macro vector 2
@@ -85,8 +100,40 @@ post:
     mov word [0x413], 639
     mov al, 0x14
     call cmos_read
-    and al, 0x06                    ; no floppy, serial or parallel ports
+    and al, 0x06                    ; no serial or parallel ports
     mov [0x410], al
+    mov al, 0x10
+    call cmos_read
+    mov ah, al
+    shr ah, 4
+    cmp ah, 5
+    jbe .type0_ok
+    xor ah, ah
+.type0_ok:
+    mov [es:floppy_types], ah
+    and al, 0x0f
+    cmp al, 5
+    jbe .type1_ok
+    xor al, al
+.type1_ok:
+    mov [es:floppy_types+1], al
+    xor cl, cl
+    test ah, ah
+    jz .check_f1
+    inc cl
+.check_f1:
+    test al, al
+    jz .count_done
+    inc cl
+.count_done:
+    mov [es:floppy_count], cl
+    test cl, cl
+    jz .equip_done
+    or byte [0x410], 0x01
+    cmp cl, 2
+    jne .equip_done
+    or byte [0x410], 0x40
+.equip_done:
     mov al, 0x17
     call cmos_read
     mov [es:ext_kib], al
@@ -118,6 +165,7 @@ post:
     vector 0x09, keyboard_irq
     mov di, 0x0a*4
     call install_irqs
+    vector 0x0e, floppy_irq
     mov di, 0x70*4
     call install_irqs
     vector 0x74, mouse_irq
@@ -135,6 +183,7 @@ post:
     vector 0x1a, clock
     vector 0x1b, ignore
     vector 0x1c, ignore
+    vector 0x1e, floppy_dbt
     vector 0x4a, ignore
 
     stage 0x20
@@ -153,7 +202,7 @@ post:
     dec al
     out 0x21, al
     out 0xa1, al
-    mov al, 0xf8
+    mov al, 0xb8
     out 0x21, al
     mov al, 0xef                    ; allow IRQ12, controller inhibits the auxiliary port
     test byte [0x410], 2
@@ -219,6 +268,7 @@ post:
     call detect_disk
     call load_setup
     sti
+    call init_floppy
     stage 0x50
     call show_post
     call apply_setup
@@ -287,6 +337,39 @@ bootstrap:
     cld
     sti
     stage 0x60
+    mov al, 0x3d
+    call cmos_read
+    and al, 0x0f
+    cmp al, 1
+    jne .boot_hdd
+    push word EBDA
+    pop ds
+    cmp byte [floppy_types], 0
+    push word 0
+    pop ds
+    je .boot_hdd
+    mov cx, 2
+.floppy_try:
+    push cx
+    mov ax, 0x0201
+    mov bx, 0x7c00
+    mov cx, 1
+    xor dx, dx
+    int 0x13
+    pop cx
+    jnc .floppy_check
+    cmp ah, 6
+    jne .boot_hdd
+    loop .floppy_try
+    jmp short .boot_hdd
+.floppy_check:
+    cmp word [0x7dfe], 0xaa55
+    jne .boot_hdd
+    stage 0x7c
+    xor ax, ax
+    xor dx, dx
+    jmp 0:0x7c00
+.boot_hdd:
     mov ax, 0x0201
     mov bx, 0x7c00
     mov cx, 1
@@ -297,6 +380,7 @@ bootstrap:
     jne boot_failed
     stage 0x7c
     xor ax, ax
+    mov dl, 0x80
     jmp 0:0x7c00
 
 boot_failed:
@@ -339,6 +423,7 @@ failure:
 
 %include "services.inc"
 %include "disk.inc"
+%include "floppy.inc"
 %include "keyboard.inc"
 %include "video.inc"
 %include "setup.inc"

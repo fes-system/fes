@@ -37,9 +37,14 @@ class De25AtaPagedTests(unittest.TestCase):
         self.assertIn(b'output wire [33:0] disk_address', at_core)
         self.assertIn(b'output wire [33:0] disk_address', machine)
         self.assertIn(b'pc386_de25_ata_paged disk', system)
+        self.assertIn(b'ENABLE_PC_FLOPPY(1)', system)
+        self.assertIn(b'pc386_floppy_media floppy_media', system)
+        self.assertIn(b'FLOPPY_TYPES', system)
+        self.assertIn(b'&& !(|floppy_verify)', system)
 
         from boards.de25nano.producers import build_pc386_package as producer
         self.assertIn(('fes.fabric.de25-ata-paged', 1, 0), producer.MACHINE.interfaces)
+        self.assertIn(('fes.media.pc-floppy', 1, 0), producer.MACHINE.interfaces)
 
     def test_verilator_2gib_ata_paged_and_cmos_translation(self):
         verilator = shutil.which('verilator')

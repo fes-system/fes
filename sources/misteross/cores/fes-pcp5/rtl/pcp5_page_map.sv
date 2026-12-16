@@ -83,6 +83,9 @@ module pcp5_page_map import fes_i386_pkg::*; (
     input logic [1:0][31:0] fetch_linear, data_linear,
     input logic fetch_user, data_user, data_write,
     output logic [1:0] fetch_hit, data_hit, fetch_denied, data_denied,
+    // A write of the page would need no walk and be permitted, whatever
+    // data_write says of the access now looked up.
+    output logic [1:0] data_writable,
     output logic [1:0][31:0] fetch_physical, data_physical,
     input logic walk_request, walk_fetch,
     input logic [31:0] walk_linear,
@@ -163,6 +166,8 @@ module pcp5_page_map import fes_i386_pkg::*; (
         assign fetch_denied[n] = enabled && !flush && fetch_cached[n] && fetch_user && !fetch_entry.u;
         assign data_denied[n] = enabled && !flush && data_cached[n] &&
             ((data_user && !data_entry.u) || (data_write && (data_user || write_protect) && !data_entry.w));
+        assign data_writable[n] = enabled && !flush && data_cached[n] && data_entry.d &&
+            !(data_user && !data_entry.u) && !((data_user || write_protect) && !data_entry.w);
         assign fetch_hit[n] = !enabled || (!flush && fetch_cached[n]);
         assign data_hit[n] = !enabled || (!flush && data_cached[n] &&
                              (!data_write || data_entry.d || data_denied[n]));

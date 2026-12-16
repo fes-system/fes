@@ -6,11 +6,12 @@ system_tb (cores/fes-pc386/sim) on pc386_de25_sim: the derived pc386_system
 builds its CPU: the 486SX (I486, the default) or the i486DX (I486,
 X87_PRESENT and i486dx/derive.py's CPU),
 behind fes_de25_hps_window's guards, rebase and bounds and
-fes_de25_window_arbiter, built with FES_PC386_DE25. The system suite checks
-this board's ATA-only storage endpoint. Host-only: no kit, package or routed
-result.
+fes_de25_window_arbiter, built with FES_PC386_DE25. Supports the
+system suite, FLOPTEST.COM (floppy), and A: floppy boot (floppy-boot)
+across the board's paged-ATA and AT floppy storage endpoints. Host-only:
+no kit, package or routed result.
 
-    python3 boards/de25nano/pc386/sim.py [--download] [--jobs N]
+    python3 boards/de25nano/pc386/sim.py [--model 486sx|486dx] [--suite system|floppy|floppy-boot] [--download] [--jobs N]
 """
 from pathlib import Path
 import argparse
@@ -19,12 +20,14 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(HERE))
+from scripts import build_pc386_freedos_image as freedos  # noqa: E402
 from scripts import sim_fes_pc386 as sim  # noqa: E402
 import derive  # noqa: E402
 
@@ -77,6 +80,9 @@ def at_bios():
 
 def system_testbench(args) -> Path:
     """system_tb on pc386_de25_sim, at the model's own DE25 rates, as sim.system_testbench builds pc386_system."""
+    existing = sim.OUTPUT / 'system' / 'obj' / 'Vpc386_system'
+    if getattr(args, 'reuse_binary', False) and existing.is_file():
+        return existing
     # The producer's own module, loaded here and not at import: it brings the board and the toolchain with it.
     spec = importlib.util.spec_from_file_location('de25_pc386_build', HERE / 'build.py')
     build = importlib.util.module_from_spec(spec)
@@ -112,8 +118,9 @@ def system_testbench(args) -> Path:
     board_lint = ()
     if args.model == '486dx':
         rtl += (HERE / 'i486dx' / build.DX_READ_CACHE,)
+        board_lint = ('-Wno-UNUSEDPARAM',)
         if getattr(args, 'fes_bios', False):
-            board_lint = (str(HERE / 'fes_at.vlt'),)
+            board_lint += (str(HERE / 'fes_at.vlt'),)
     sim.verilate(args.verilator, 'system', 'pc386_de25_sim', rtl, sim.CORE / 'sim/system_tb.cpp', [], args.jobs,
                  parameters, include=(HERE / 'generated',),
                  flags=(*board_lint, '-Wno-TIMESCALEMOD', '-Wno-SYNCASYNCNET', f'-I{HERE / "generated"}',
@@ -163,24 +170,136 @@ def run_at_model_clock(args) -> dict:
     shared = producer.SYSTEM_CLOCK_HZ
     producer.SYSTEM_CLOCK_HZ = build.model_clock(args.model)['hz']
     try:
-        # The DE25 paged ATA bench checks RPC commit/readiness instead of the
-        # static-image wrong-CRC handshake used by other system benches.
-        return sim.run_system(args, expect_floppy=False, expect_crc=False)
+        # Check BOTH paged ATA readiness and the held launch floppy.
+        return sim.run_system(args, expect_floppy=True, expect_crc=False)
     finally:
         producer.SYSTEM_CLOCK_HZ = shared
+
+
+def _nonbootable_floppy(source: Path, dest: Path) -> Path:
+    """Copy a formatted floppy image with its 0x55AA boot signature zeroed so
+    Bochs BIOS falls through from A: (boot_device=1) to C: cleanly while preserving
+    the FAT12 BPB and volume label."""
+    data = bytearray(source.read_bytes())
+    data[510:512] = b'\x00\x00'
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+    return dest
+
+
+def _run_de25_system_tb(args, suite: str, command_args: list[str], *, expect_write_test: bool = True) -> dict:
+    spec = importlib.util.spec_from_file_location('de25_pc386_build_clock', HERE / 'build.py')
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    clock_hz = build.model_clock(args.model)['hz']
+    testbench = system_testbench(args)
+    directory = sim.OUTPUT / suite
+    directory.mkdir(parents=True, exist_ok=True)
+    command = [str(testbench), '--clock-hz', str(clock_hz), '--limit-seconds', str(args.limit_seconds), *command_args]
+    log = directory / f'{suite}.log'
+    with log.open('w') as stream:
+        run = subprocess.run(command, cwd=directory, stdout=stream, stderr=subprocess.PIPE, text=True)
+        stream.write(run.stderr)
+    raw_log = log.read_text()
+    report = sim.parse_system(raw_log)
+    report['command'] = [str(Path(arg).relative_to(ROOT)) if arg.startswith(str(ROOT)) else arg for arg in command]
+    report['exit'] = run.returncode
+    failures = sim.system_failures(report, expect_floppy=True, expect_crc=False)
+    if not expect_write_test:
+        failures = [f for f in failures
+                    if f != "the bench did not give the boot its disk write (the fixture's AUTOEXEC.BAT)"]
+    report['failures'] = failures
+    report['raw_log'] = raw_log
+    return report
+
+
+def run_de25_floppy(args) -> dict:
+    """Run FLOPTEST.COM on DE25 pc386 with paged ATA and both A:/B: floppy drives."""
+    base = freedos.image(args.download, args.jobs)
+    suite = 'floppy'
+    disk = sim.fixture_with(args, suite, 'floppy_test.asm', 'FLOPTEST.COM', base)
+    disk1 = _nonbootable_floppy(freedos.image(args.download, args.jobs, 'floppy-a'),
+                                sim.OUTPUT / suite / 'floppy-a-noboot.img')
+    disk2 = freedos.image(args.download, args.jobs, 'floppy-a2')
+    disk_b = freedos.image(args.download, args.jobs, 'floppy-b')
+    disk_b360 = freedos.image(args.download, args.jobs, 'floppy-b360')
+    written = sim.OUTPUT / suite / 'floppy-b-out.img'
+    if written.exists():
+        written.unlink()
+    print(f'Running DE25 {args.model} FLOPTEST.COM across A: and B:', flush=True)
+    report = _run_de25_system_tb(
+        args, suite,
+        ['--disk', str(disk), '--floppy', f'1:{disk1}', '--floppy', f'2:{disk_b}',
+         '--floppy-out', f'2:{written}',
+         '--swap', f'SWAP 1=1:{disk2}:wp', '--swap', f'SWAP 2=1:{disk1}',
+         '--swap', f'SWAP 3=2:{disk_b360}', '--swap', f'SWAP 4=2:{disk_b}',
+         '--exercise-input', '0', '--run-command', 'floptest', '--expect-debug', 'FLOPPY DONE'],
+    )
+    lines = report.pop('raw_log').splitlines()
+    debug_lines = [line[6:] for line in lines if line.startswith('DEBUG ')]
+    checks = [line for line in debug_lines if line.startswith('FLOPPY ')]
+    report['failures'] += [line for line in checks if not line.endswith(' ok')]
+    names = [line.split()[1] for line in checks if len(line.split()) >= 2]
+    if names != list(sim.FLOPPY_CHECKS):
+        report['failures'].append(f'FLOPTEST.COM ran {names}, expected {list(sim.FLOPPY_CHECKS)}')
+    swaps = [line for line in lines if line.startswith('SWAP ')]
+    if len(swaps) != 4:
+        report['failures'].append(f'expected four swaps, system_tb made {len(swaps)}: {swaps}')
+    try:
+        bytes_written = written.read_bytes()
+    except OSError as error:
+        bytes_written = b''
+        report['failures'].append(f'system_tb wrote no B: image: {error}')
+    if bytes_written:
+        sector = bytes_written[sim.FLOPPY_WRITE_LBA * 512:(sim.FLOPPY_WRITE_LBA + 1) * 512]
+        if sector != sim.FLOPPY_WRITE_PATTERN * 32:
+            report['failures'].append(f'B: sector {sim.FLOPPY_WRITE_LBA} lacks expected pattern: {sector[:32]!r}')
+        if len(bytes_written) != disk_b.stat().st_size:
+            report['failures'].append(f'B: output size {len(bytes_written)} != {disk_b.stat().st_size}')
+        if bytes_written[:512] != disk_b.read_bytes()[:512]:
+            report['failures'].append('B: boot sector changed')
+    report['floppy_checks'] = checks
+    report['swaps'] = swaps
+    return report
+
+
+def run_de25_floppy_boot(args) -> dict:
+    """Boot the FreeDOS 1.44M floppy in A: on DE25 pc386 and run DIR."""
+    suite = 'floppy-boot'
+    disk = freedos.image(args.download, args.jobs, 'boot')
+    floppy = freedos.image(args.download, args.jobs, 'floppy-boot')
+    print(f'Booting DE25 {args.model} FreeDOS floppy in A:', flush=True)
+    report = _run_de25_system_tb(
+        args, suite,
+        ['--disk', str(disk), '--write-test', '0', '--floppy', f'1:{floppy}',
+         '--prompt', 'A:\\>', '--exercise-input', '0',
+         '--run-command', 'dir', '--expect-screen', 'FDBOOT', '--expect-screen', 'bytes free'],
+        expect_write_test=False,
+    )
+    report.pop('raw_log', None)
+    screen = report.get('screen') or []
+    if not any('A:\\>' in row for row in screen):
+        report['failures'].append('floppy boot never reached A:\\> prompt')
+    if not any('FDBOOT' in row for row in screen):
+        report['failures'].append('DIR did not show volume label FDBOOT')
+    return report
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--model', choices=MODELS, default=MODELS[0], help='the producer model to build (default 486sx)')
+    parser.add_argument('--suite', choices=('system', 'floppy', 'floppy-boot'), default='system',
+                        help='the DE25 system suite to run (default system)')
     parser.add_argument('--fes-bios', choices=('probe', 'boot'),
                         help='experimental FES AT ROM with a short Setup/IDE probe or a full boot')
     parser.add_argument('--download', action='store_true')
     parser.add_argument('--jobs', type=int, default=min(os.cpu_count() or 2, 16))
     parser.add_argument('--verilator', default=os.environ.get('VERILATOR', 'verilator'))
     parser.add_argument('--limit-seconds', type=float, default=None)
+    parser.add_argument('--reuse-binary', action='store_true',
+                        help='reuse an already-built Vpc386_system without rewriting derived RTL')
     args = parser.parse_args()
-    args.limit_seconds = args.limit_seconds or sim.default_limit_seconds('system')
+    args.limit_seconds = args.limit_seconds or sim.default_limit_seconds(args.suite)
     args.rebuild_image, args.preset, args.frequency, args.turbo = False, 0, 0, 0
     sim.OUTPUT = ROOT / ('build/sim/de25-pc386' if args.model == MODELS[0] else 'build/sim/de25-pc386-' + args.model)
     if args.fes_bios:
@@ -191,17 +310,22 @@ def main() -> int:
                                     build.model_clock(args.model)['hz'], args)
     sim.system_testbench = system_testbench
     try:
-        report = run_at_model_clock(args)
-    except (sim.SimError, OSError) as error:
-        print(f'FAIL de25 system: {error}', file=sys.stderr)
+        if args.suite == 'floppy':
+            report = run_de25_floppy(args)
+        elif args.suite == 'floppy-boot':
+            report = run_de25_floppy_boot(args)
+        else:
+            report = run_at_model_clock(args)
+    except (sim.SimError, OSError, subprocess.CalledProcessError) as error:
+        print(f'FAIL de25 {args.suite}: {error}', file=sys.stderr)
         return 1
     # The presenter is removed on both DE25 models: pure-black 720p timing
     # completion after the prompt and input exercise.
     frame = report.get('frame') or {}
     if not black_raster_completed_after_prompt(frame):
         report['failures'].append(f'no pure-black 720p raster completed in the final window: {frame}')
-    (sim.OUTPUT / 'system').mkdir(parents=True, exist_ok=True)
-    (sim.OUTPUT / 'system' / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
+    (sim.OUTPUT / args.suite).mkdir(parents=True, exist_ok=True)
+    (sim.OUTPUT / args.suite / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
     for row in report['screen']:
         print('|' + row + '|')
     print('STATUS', report['status'])
@@ -211,7 +335,7 @@ def main() -> int:
     print('END', report['end'])
     for failure in report['failures']:
         print('FAILURE', failure)
-    print(('FAIL' if report['failures'] else 'PASS') + ' de25 system')
+    print(('FAIL' if report['failures'] else 'PASS') + f' de25 {args.suite}')
     return 1 if report['failures'] else 0
 
 
