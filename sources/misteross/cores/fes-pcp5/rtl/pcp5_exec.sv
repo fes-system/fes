@@ -47,7 +47,8 @@ module pcp5_exec #(
     input logic [3:0] registered_u_length,
     // packet_start claims the fetched head for an x87 operand. An integer
     // packet owns a registered copy, so its transfer claims nothing.
-    // packet_pair: the finishing integer packet is two instructions.
+    // packet_pair: the next head follows the finishing integer packet as
+    // a pair. It may be a pair the pipes split, whose V is then at pc.
     // packet_fp: the head is an x87 instruction of packet_fp_length bytes.
     output logic packet_start, packet_finish, packet_pair, packet_fp, integer_busy, fp_owner,
     // string_busy: a REP MOVSD admission owns the data port and the three

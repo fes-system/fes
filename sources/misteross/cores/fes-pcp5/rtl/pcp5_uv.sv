@@ -739,7 +739,7 @@ module pcp5_uv #(
     end
 
     result_t ru, rv;
-    logic issue, pair_eligible, paired, memory_in_v, stack_limit, control, patches_v, hazard;
+    logic issue, pair_eligible, paired, pair_head, memory_in_v, stack_limit, control, patches_v, hazard;
     logic stack_pair, stack_in_v, stack_issue, load_pair, one_line, dual, pop_pair, pop_dual, settled, push_pair, push_dual;
     logic store_pair, store_dual;
     decoded_t ds;
@@ -857,7 +857,13 @@ module pcp5_uv #(
         for (int i = TRANSIT-1; i >= 0; i--) accept[i] = !t_valid[i] || accept[i+1];
     end
     assign packet_finish = issue;
-    assign packet_pair = paired;
+    // The engine cuts the next head by packet_pair on the clock a packet
+    // issues, for decode on the next, so that choice must not wait for the
+    // check that U's store misses V's bytes. It pairs without that check.
+    // In the rare packet the check splits, U issues alone, pc stays at V,
+    // and the engine's head, cut after V, is not at pc: the engine cuts
+    // the head at pc again, as it does behind a taken jump.
+    assign packet_pair = pair_head;
     always_comb begin
         ud = reg_id(u.dst, u.byte_size);
         vd = reg_id(v.dst, v.byte_size);
@@ -951,6 +957,10 @@ module pcp5_uv #(
                      (u.byte_size || (u.word_size ? u_addr[1:0] != 3 : u_addr[1:0] == 0));
         dual = (pair_eligible && load_pair && one_line && settled) || pop_dual || push_dual || store_dual;
         paired = pair_eligible && !patches_v && (!(load_pair || pop_pair || push_pair || store_pair) || dual);
+        // The same choice for the engine's head, without patches_v.
+        pair_head = pair_eligible && (!(load_pair || pop_pair || push_pair || store_pair) ||
+                                      (load_pair && one_line && settled) || pop_dual ||
+                                      (push_pair && u_addr[3:0] >= 4 && settled) || store_dual);
         // A stack transfer is at ESP, four below it, or at EBP for LEAVE. Its
         // limit check and the ESP it leaves come from those registers
         // rather than from the address adder.
@@ -1450,6 +1460,7 @@ module pcp5_uv #(
         assert (busy || d_esp == gpr[4]);
         assert (!busy || !(scalar_gpr_we || scalar_flags_we || advance_external));
         assert (!memory_in_v || paired);
+        assert (paired == (pair_head && !patches_v));
         // The compressed terms give the plain sums, and the one difference
         // the two-sided overlap test.
         assert (u_addr == plain_agu(u) && v_addr == plain_agu(v));
