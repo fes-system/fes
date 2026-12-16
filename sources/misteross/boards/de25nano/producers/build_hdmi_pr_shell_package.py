@@ -41,6 +41,14 @@ ABI = 'cores/fes-common/generated/fes_computer.vh'
 SHELL_DIR = 'boards/de25nano/hdmi_pr_shell'
 EXPLORE_SCRIPT = 'boards/de25nano/link-proof/hdmi-shell-explore/explore.py'
 CONTRACT = 'de25-hdmi-pr-shell-v1'
+# manifest.json schema version. Format 2 derives control_build_id from the
+# static shell identity (manifest `static_shell`), not from the full build_id.
+BUNDLE_FORMAT = 2
+STATIC_SHELL_FORMAT = 1
+STATIC_SHELL_KIND = 'de25-hdmi-pr-static-shell'
+CONTROL_DOMAIN = b'fes-de25-hdmi-pr-static-control-v1'
+VENDOR_LOCK = 'boards/de25nano/hps/vendor.lock.toml'
+QUARTUS_LOCK = 'boards/de25nano/quartus.lock'
 PROGRAMMING_PROFILE = 'de25-linux-computer-v1'
 DEVICE = 'A5EB013BB23BE4SCS'
 REVIEWED_PLACEMENT = 'X2 Y5 X100 Y49'
@@ -111,6 +119,67 @@ PERSONAS = {
     },
 }
 
+# Roots the static shell (pr_base_b2 plus its idle slot) reads whatever
+# personas are selected. SHELL_DIR also holds files only persona revisions
+# stage; PERSONA_SHELL_FILES takes those out of the static identity. Any other
+# file under these roots, including one added later, counts as static.
+STATIC_SOURCE_ROOTS = (
+    RECIPE,
+    ABI,
+    SHELL_DIR,
+    EXPLORE_SCRIPT,
+    'boards/de25nano/build.py',
+    QUARTUS_LOCK,
+    'boards/de25nano/link-proof/fpga/shell.v',
+    'boards/de25nano/link-proof/fpga/fes_de25_pr_control_hw.tcl',
+    'boards/de25nano/link-proof/generated/fes_de25_pr_control.vh',
+    'boards/de25nano/link-proof/clocks.sdc',
+    'boards/de25nano/scanout',
+    'boards/de25nano/hps',
+    'boards/de25nano/package/core_package.py',
+    'boards/de25nano/package/export_core_package.py',
+    'boards/de25nano/producers/build_menu_package.py',
+)
+
+# Persona tooling the recipe always records but the static shell never reads:
+# the zx81 producer (imported for its source roots) and the 486sx firmware
+# builder. They stay in every build record, outside the static identity.
+PERSONA_TOOL_ROOTS = (
+    'boards/de25nano/producers/build_zx81_package.py',
+    'scripts/build_pc386_firmware.py',
+)
+
+# Files under SHELL_DIR that only explore.stage_<persona>_sources copies in.
+PERSONA_SHELL_FILES = {
+    'zx81': ('persona_zx81_wrapper.v',),
+    '486sx': ('persona_486sx_wrapper.v', 'persona_486sx_b2.sdc'),
+    'pong': ('persona_pong_wrapper.v', 'persona_pong_b2.sdc'),
+    'riscv': ('persona_riscv_wrapper.v', 'persona_riscv_b2.sdc'),
+    'spectrum': ('spectrum_pr_tape_store.v', 'persona_spectrum_wrapper.v', 'persona_spectrum_b2.sdc'),
+}
+PERSONA_ONLY_PATHS = frozenset(
+    f'{SHELL_DIR}/{name}' for names in PERSONA_SHELL_FILES.values() for name in names
+)
+
+# Build-record parameters that set up the static shell. `personas` is a
+# persona input. `execution_sha256` hashes the build host (kernel, helper and
+# stdlib bytes), so it would tie the id to one host; the Quartus binaries are
+# bound by `tools` and quartus.lock instead.
+STATIC_PARAMETERS = (
+    'clock_reset_sha256',
+    'contract',
+    'device',
+    'hps_initialization',
+    'interface_sha256',
+    'pixel_clock_hz',
+    'placement',
+    'programming_profile',
+    'routing',
+    'source_closure_policy',
+    'system_clock_hz',
+)
+STATIC_SHELL_KEYS = frozenset({'format', 'kind', 'parameters', 'source_inputs', 'tools'})
+
 INTERFACE_SPEC = {
     'contract': CONTRACT,
     'control': {
@@ -167,11 +236,77 @@ def selected_personas(names) -> tuple[str, ...]:
     return tuple(name for name in PERSONA_ORDER if name in raw)
 
 
-def control_build_id_for(build_id: str) -> str:
-    """Derive the 32-hex PR controller BUILD_ID cleanly from package build_id."""
-    if HEX32_RE.fullmatch(build_id or '') is None or build_id == '0' * 32:
-        raise BuildError('build_id must be nonzero 32-hex lowercase')
-    return hashlib.sha256(b'fes-de25-hdmi-pr-control-v1\0' + build_id.encode('ascii')).hexdigest()[:32]
+def _under(path: str, roots) -> bool:
+    return any(path == prefix or path.startswith(prefix + '/') for prefix in roots)
+
+
+def static_shell_projection(source_inputs: dict, tools: dict, parameters: dict, static_roots) -> dict:
+    """Project build-record fields onto the static shell identity.
+
+    Keeps the source inputs under the static roots except persona-only shell
+    files, every tool identity and STATIC_PARAMETERS. Revision, repository,
+    source roots and persona selection are left out.
+    """
+    static_inputs = {
+        path: digest for path, digest in source_inputs.items()
+        if _under(path, static_roots) and path not in PERSONA_ONLY_PATHS
+    }
+    for required in (RECIPE, ABI, QUARTUS_LOCK, VENDOR_LOCK):
+        if required not in static_inputs:
+            raise BuildError('static shell identity lacks ' + required)
+    missing = [name for name in STATIC_PARAMETERS if name not in parameters]
+    if missing:
+        raise BuildError('static shell identity lacks parameter(s): ' + ', '.join(missing))
+    return {
+        'format': STATIC_SHELL_FORMAT,
+        'kind': STATIC_SHELL_KIND,
+        'source_inputs': dict(sorted(static_inputs.items())),
+        'tools': dict(sorted(tools.items())),
+        'parameters': {name: parameters[name] for name in STATIC_PARAMETERS},
+    }
+
+
+def static_shell_for_record(root: Path, record_bytes: bytes) -> dict:
+    """Return the static shell identity of a build record made by create_build_record."""
+    record = json.loads(record_bytes)
+    return static_shell_projection(record['source_inputs'], record['tools'], record['parameters'],
+                                   static_source_roots(Path(root).resolve()))
+
+
+def control_build_id_for(static_shell: dict) -> str:
+    """Derive the 32-hex PR controller BUILD_ID from the static shell identity only."""
+    if not isinstance(static_shell, dict) or set(static_shell) != STATIC_SHELL_KEYS:
+        raise BuildError('static shell identity keys differ from schema')
+    return hashlib.sha256(CONTROL_DOMAIN + b'\0' + _canonical_json(static_shell)).hexdigest()[:32]
+
+
+def _verify_static_shell(static_shell, record: dict) -> None:
+    """Check the manifest static shell is a faithful projection of build-inputs.json."""
+    if not isinstance(static_shell, dict) or set(static_shell) != STATIC_SHELL_KEYS:
+        raise BuildError('HDMI+PR bundle static_shell keys differ from schema')
+    if static_shell['format'] != STATIC_SHELL_FORMAT or static_shell['kind'] != STATIC_SHELL_KIND:
+        raise BuildError('HDMI+PR bundle static_shell format or kind differs')
+    inputs = static_shell['source_inputs']
+    record_inputs = record.get('source_inputs') or {}
+    if not isinstance(inputs, dict) or not inputs:
+        raise BuildError('HDMI+PR bundle static_shell has no source inputs')
+    for path, digest in inputs.items():
+        if HEX64_RE.fullmatch(digest if isinstance(digest, str) else '') is None or record_inputs.get(path) != digest:
+            raise BuildError('HDMI+PR bundle static_shell source input differs from build-inputs.json: ' + path)
+        if path in PERSONA_ONLY_PATHS:
+            raise BuildError('HDMI+PR bundle static_shell holds a persona-only input: ' + path)
+    for required in (RECIPE, ABI, QUARTUS_LOCK, VENDOR_LOCK):
+        if required not in inputs:
+            raise BuildError('HDMI+PR bundle static_shell lacks ' + required)
+    if static_shell['tools'] != record.get('tools'):
+        raise BuildError('HDMI+PR bundle static_shell tools differ from build-inputs.json')
+    params = static_shell['parameters']
+    record_params = record.get('parameters') or {}
+    if not isinstance(params, dict) or set(params) != set(STATIC_PARAMETERS):
+        raise BuildError('HDMI+PR bundle static_shell parameter set differs from schema')
+    for name, value in params.items():
+        if name not in record_params or record_params[name] != value:
+            raise BuildError('HDMI+PR bundle static_shell parameter differs from build-inputs.json: ' + name)
 
 
 def _require_clean_source(root, *, identity_version=2, pinned_inputs=(RECIPE, ABI)):
@@ -189,26 +324,20 @@ def _repo_rel(path: str) -> str:
     return path[len(prefix):] if path.startswith(prefix) else path
 
 
+def static_source_roots(root: Path) -> list[str]:
+    """Return sorted source roots read by the static shell build, whatever personas are selected."""
+    roots = set(STATIC_SOURCE_ROOTS)
+    for module in ('quartus_tools', 'fes_build_common', 'functional_execution',
+                   'source_closure', 'compiler_read_audit'):
+        roots.update(common.script_imports(module, root))
+    return sorted(roots)
+
+
 def source_roots_for(root: Path, personas: tuple[str, ...]) -> list[str]:
     """Return sorted closed source roots covering the shell and selected personas."""
-    roots = {
-        RECIPE,
-        ABI,
-        SHELL_DIR,
-        EXPLORE_SCRIPT,
-        'boards/de25nano/build.py',
-        'boards/de25nano/quartus.lock',
-        'boards/de25nano/link-proof/fpga/shell.v',
-        'boards/de25nano/link-proof/fpga/fes_de25_pr_control_hw.tcl',
-        'boards/de25nano/link-proof/generated/fes_de25_pr_control.vh',
-        'boards/de25nano/link-proof/clocks.sdc',
-        'boards/de25nano/scanout',
-        'boards/de25nano/hps',
-        'boards/de25nano/package/core_package.py',
-        'boards/de25nano/package/export_core_package.py',
-        'boards/de25nano/producers/build_menu_package.py',
-        'boards/de25nano/producers/build_zx81_package.py',
-    }
+    roots = set(static_source_roots(root))
+    roots.update(PERSONA_TOOL_ROOTS)
+    roots.update(common.script_imports('build_pc386_firmware', root))
     if 'zx81' in personas:
         roots.update(zx81_pkg.SOURCE_ROOTS)
         roots.update(('boards/de25nano/zx81', 'boards/de25nano/zx81-hps', 'cores/fes-zx81/openrom'))
@@ -262,9 +391,6 @@ def source_roots_for(root: Path, personas: tuple[str, ...]) -> list[str]:
             'cores/fes-spectrum/rtl',
             'cores/fes-zx81/expansions/zonx_ay.v',
         ))
-    for module in ('quartus_tools', 'fes_build_common', 'functional_execution',
-                   'source_closure', 'compiler_read_audit', 'build_pc386_firmware'):
-        roots.update(common.script_imports(module, root))
     return sorted(roots)
 
 
@@ -504,7 +630,10 @@ def verify_bundle(bundle: Path, *, verify_keys=None, require_signature: bool = F
         raise BuildError('HDMI+PR bundle must be a regular directory')
     manifest_bytes = _snapshot_regular(bundle / 'manifest.json', MAX_BUNDLE_FILE_BYTES, 'manifest.json')
     manifest = json.loads(manifest_bytes)
-    if (manifest.get('format') != 1
+    if manifest.get('format') == 1:
+        raise BuildError('HDMI+PR bundle format 1 is no longer accepted: format 2 derives '
+                         'control_build_id from the static shell identity')
+    if (manifest.get('format') != BUNDLE_FORMAT
             or manifest.get('kind') != 'de25-hdmi-pr-shell-bundle'
             or manifest.get('contract') != CONTRACT
             or manifest.get('device') != DEVICE
@@ -521,8 +650,9 @@ def verify_bundle(bundle: Path, *, verify_keys=None, require_signature: bool = F
     expected_build_id = build_identity(record_bytes)
     if manifest.get('build_id') != expected_build_id:
         raise BuildError('HDMI+PR bundle build_id differs from build-inputs.json')
-    if manifest.get('control_build_id') != control_build_id_for(expected_build_id):
-        raise BuildError('HDMI+PR bundle control_build_id differs from build_id')
+    _verify_static_shell(manifest.get('static_shell'), record)
+    if manifest.get('control_build_id') != control_build_id_for(manifest['static_shell']):
+        raise BuildError('HDMI+PR bundle control_build_id differs from its static shell identity')
     for key in ('root_qdb_sha256',):
         if HEX64_RE.fullmatch(manifest.get(key, '') or '') is None:
             raise BuildError('HDMI+PR bundle missing valid ' + key)
@@ -775,14 +905,14 @@ def verify_archive(archive_path: Path, *, verify_keys=None, require_signature: b
 
 def export_bundle(destination: Path, *, record_bytes: bytes, signoff: dict, shell_rbf: Path,
                   persona_rbfs: dict[str, Path], root_qdb_sha256: str, pof0: dict,
-                  control_build_id: str, personas: tuple[str, ...]) -> Path:
+                  static_shell: dict, personas: tuple[str, ...]) -> Path:
     """Publish a deterministic read-only sealed shell + persona bundle atomically."""
     destination = Path(destination).resolve()
     if destination.is_symlink() or destination.exists():
         raise BuildError('sealed bundle destination must be a new path')
     build_id = build_identity(record_bytes)
-    if control_build_id != control_build_id_for(build_id):
-        raise BuildError('control_build_id differs from build_id')
+    _verify_static_shell(static_shell, json.loads(record_bytes))
+    control_build_id = control_build_id_for(static_shell)
     shell_bytes = _snapshot_regular(shell_rbf, MAX_BUNDLE_FILE_BYTES, 'shell.core.rbf')
     shell_sha = hashlib.sha256(shell_bytes).hexdigest()
 
@@ -814,13 +944,14 @@ def export_bundle(destination: Path, *, record_bytes: bytes, signoff: dict, shel
         })
 
     manifest = {
-        'format': 1,
+        'format': BUNDLE_FORMAT,
         'kind': 'de25-hdmi-pr-shell-bundle',
         'contract': CONTRACT,
         'device': DEVICE,
         'programming_profile': PROGRAMMING_PROFILE,
         'build_id': build_id,
         'control_build_id': control_build_id,
+        'static_shell': static_shell,
         'root_qdb_sha256': root_qdb_sha256,
         'interface_sha256': interface_sha256(),
         'clock_reset_sha256': clock_reset_sha256(),
@@ -880,7 +1011,8 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         record = create_build_record(root, repository, revision, identities, execution,
                                      personas=personas, placement=placement, routing=routing)
         selected_id = build_identity(record)
-        ctrl_id = control_build_id_for(selected_id)
+        static_shell = static_shell_for_record(root, record)
+        ctrl_id = control_build_id_for(static_shell)
 
         if output is None:
             parent = root / 'build/de25-hdmi-pr-shell' / selected_id
@@ -1009,7 +1141,7 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
             persona_rbfs=persona_rbfs,
             root_qdb_sha256=root_qdb_sha,
             pof0=signoff['pof0'],
-            control_build_id=ctrl_id,
+            static_shell=static_shell,
             personas=personas,
         )
 

@@ -113,6 +113,12 @@ struct BundleDir {
 	bool bad_control_build_id = false;
 	bool bad_package_id = false;
 	bool large_record = false;
+	int manifest_format = 2;
+	bool old_control_derivation = false;
+	bool omit_static_shell = false;
+	bool bad_static_input = false;
+	bool bad_static_tools = false;
+	bool persona_in_static_params = false;
 	mutable std::string last_build_id;
 	mutable std::string last_control_build_id;
 
@@ -169,30 +175,37 @@ struct BundleDir {
 			",\"boards/de25nano/quartus.lock\":\"" + std::string(64, 'c') + "\"" +
 			(design_src.find(',') == std::string::npos ? "" : design_src.substr(design_src.find(',')));
 
-		const std::string design_params =
-			"{"
-			"\"clock_reset_sha256\":\"" + std::string(kCrSha) + "\","
-			"\"contract\":\"de25-hdmi-pr-shell-v1\","
-			"\"device\":\"A5EB013BB23BE4SCS\","
-			"\"hps_initialization\":\"HPS FIRST\","
-			"\"identity_policy\":\"design-v1\","
-			"\"interface_sha256\":\"" + std::string(kIfSha) + "\","
-			"\"personas\":\"" + personas_csv + "\","
-			"\"programming_profile\":\"de25-linux-computer-v1\""
-			"}";
-		const std::string record_params =
-			"{"
-			"\"clock_reset_sha256\":\"" + std::string(kCrSha) + "\","
-			"\"contract\":\"de25-hdmi-pr-shell-v1\","
-			"\"device\":\"A5EB013BB23BE4SCS\","
-			"\"execution_sha256\":\"" + std::string(64, 'd') + "\","
-			"\"hps_initialization\":\"HPS FIRST\","
-			"\"identity_policy\":\"design-v1\","
-			"\"interface_sha256\":\"" + std::string(kIfSha) + "\","
-			"\"personas\":\"" + personas_csv + "\","
-			"\"programming_profile\":\"de25-linux-computer-v1\","
-			"\"toolchain_pins\":\"{}\""
-			"}";
+		// Canonical JSON objects: std::map keeps keys in sorted byte order.
+		auto object = [](const std::map<std::string, std::string>& fields) {
+			std::string out = "{";
+			for (const auto& field : fields) {
+				if (out.size() > 1) out += ",";
+				out += "\"" + field.first + "\":" + field.second;
+			}
+			return out + "}";
+		};
+		auto quoted = [](const std::string& value) { return "\"" + value + "\""; };
+		const std::map<std::string, std::string> static_fields = {
+			{"clock_reset_sha256", quoted(kCrSha)},
+			{"contract", quoted("de25-hdmi-pr-shell-v1")},
+			{"device", quoted("A5EB013BB23BE4SCS")},
+			{"hps_initialization", quoted("HPS FIRST")},
+			{"interface_sha256", quoted(kIfSha)},
+			{"pixel_clock_hz", "74250000"},
+			{"placement", quoted("X2 Y5 X100 Y49")},
+			{"programming_profile", quoted("de25-linux-computer-v1")},
+			{"routing", quoted("X1 Y4 X101 Y50")},
+			{"source_closure_policy", quoted("tracked-source-v1")},
+			{"system_clock_hz", "100000000"},
+		};
+		auto design_fields = static_fields;
+		design_fields["identity_policy"] = quoted("design-v1");
+		design_fields["personas"] = quoted(personas_csv);
+		auto record_fields = design_fields;
+		record_fields["execution_sha256"] = quoted(std::string(64, 'd'));
+		record_fields["toolchain_pins"] = quoted("{}");
+		const std::string design_params = object(design_fields);
+		const std::string record_params = object(record_fields);
 
 		const std::string design_canon =
 			"{"
@@ -244,7 +257,22 @@ struct BundleDir {
 
 		std::string build_id = design_digest.substr(0, 32);
 		if (bad_build_id) build_id[0] = (build_id[0] == '0' ? '1' : '0');
-		std::string ctrl_id = DomainSha("fes-de25-hdmi-pr-control-v1", build_id).substr(0, 32);
+		auto static_params = static_fields;
+		if (persona_in_static_params) static_params["personas"] = quoted(personas_csv);
+		const std::string static_shell =
+			"{"
+			"\"format\":1,"
+			"\"kind\":\"de25-hdmi-pr-static-shell\","
+			"\"parameters\":" + object(static_params) + ","
+			"\"source_inputs\":{"
+				"\"boards/de25nano/producers/build_hdmi_pr_shell_package.py\":\"" + std::string(64, 'a') + "\","
+				"\"boards/de25nano/quartus.lock\":\"" + std::string(64, bad_static_input ? 'e' : 'c') + "\""
+			"},"
+			"\"tools\":{\"quartus\":\"" + std::string(bad_static_tools ? "26.4" : "26.3") + "\"}"
+			"}";
+		std::string ctrl_id = old_control_derivation
+			? DomainSha("fes-de25-hdmi-pr-control-v1", build_id).substr(0, 32)
+			: DomainSha("fes-de25-hdmi-pr-static-control-v1", static_shell).substr(0, 32);
 		if (bad_control_build_id) ctrl_id[0] = (ctrl_id[0] == '0' ? '1' : '0');
 		last_build_id = build_id;
 		last_control_build_id = ctrl_id;
@@ -303,7 +331,7 @@ struct BundleDir {
 			"\"control_build_id\":\"" + ctrl_id + "\","
 			"\"csr_offsets\":{\"fes_pr_bridge_computer\":\"0x10300\",\"fes_pr_bridge_win_ctrl\":\"0x10400\",\"fes_pr_control\":\"0x10700\"},"
 			"\"device\":\"A5EB013BB23BE4SCS\","
-			"\"format\":1,"
+			"\"format\":" + std::to_string(manifest_format) + ","
 			"\"interface_sha256\":\"" + std::string(kIfSha) + "\","
 			"\"kind\":\"de25-hdmi-pr-shell-bundle\",";
 		const std::string manifest_tail =
@@ -311,7 +339,8 @@ struct BundleDir {
 			"\"pof0\":{\"hash\":\"" + std::string(kPof0Hash) + "\",\"region_id\":\"" + std::string(kPof0Region) + "\"},"
 			"\"programming_profile\":\"de25-linux-computer-v1\","
 			"\"root_qdb_sha256\":\"" + std::string(kRootQdbSha) + "\","
-			"\"shell\":{\"file\":\"shell.core.rbf\",\"sha256\":\"" + shell_sha + "\",\"size\":" + std::to_string(shell_bytes.size()) + "}"
+			"\"shell\":{\"file\":\"shell.core.rbf\",\"sha256\":\"" + shell_sha + "\",\"size\":" + std::to_string(shell_bytes.size()) + "}" +
+			(omit_static_shell ? std::string() : ",\"static_shell\":" + static_shell) +
 			"}";
 		std::string pkg_id = DomainSha("fes-hdmi-pr-shell-bundle-v1", manifest_head + manifest_tail);
 		if (bad_package_id) pkg_id[0] = (pkg_id[0] == '0' ? '1' : '0');
@@ -548,6 +577,61 @@ void BundleValidationTests()
 			"}\n");
 		assert(!chmod((installed + "/signature.json").c_str(), 0444));
 		assert(!OpenDe25HdmiPrShellBundle(roots, installed, pkg_id, &confined).ok());
+	}
+	{
+		// Schema v2 derives control_build_id from the static shell identity;
+		// the old build_id derivation and schema v1 are refused by name.
+		auto refused = [](BundleDir& b, const std::string& want) {
+			b.Materialize();
+			std::unique_ptr<De25HdmiPrShellBundle> bundle;
+			const Error err = OpenDe25HdmiPrShellBundle(b.dir, &bundle);
+			if (err.ok() || bundle || err.message.find(want) == std::string::npos) {
+				std::cerr << "expected refusal containing '" << want << "', got '" << err.message << "'\n";
+				assert(false);
+			}
+		};
+		{
+			BundleDir b;
+			b.old_control_derivation = true;
+			refused(b, "control_build_id differs from its static shell identity");
+		}
+		{
+			BundleDir b;
+			b.manifest_format = 1;
+			refused(b, "format 1 is no longer accepted");
+		}
+		{
+			BundleDir b;
+			b.manifest_format = 1;
+			b.old_control_derivation = true;
+			b.omit_static_shell = true;
+			refused(b, "format 1 is no longer accepted");
+		}
+		{
+			BundleDir b;
+			b.manifest_format = 3;
+			refused(b, "header/contract differs");
+		}
+		{
+			BundleDir b;
+			b.omit_static_shell = true;
+			refused(b, "static_shell keys differ");
+		}
+		{
+			BundleDir b;
+			b.bad_static_input = true;
+			refused(b, "static_shell source input boards/de25nano/quartus.lock differs");
+		}
+		{
+			BundleDir b;
+			b.bad_static_tools = true;
+			refused(b, "static_shell tools differ");
+		}
+		{
+			BundleDir b;
+			b.persona_in_static_params = true;
+			refused(b, "static_shell parameter set differs");
+		}
 	}
 	std::cout << "bundle validation & tamper detection pass\n";
 }
