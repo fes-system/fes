@@ -1620,15 +1620,6 @@
       },
       "steps": [
         {
-          "name": "session_game",
-          "cli": [
-            "status"
-          ],
-          "bind": {
-            "game": "game_id"
-          }
-        },
-        {
           "name": "rom_imported",
           "cli": [
             "core-media-install",
@@ -1639,25 +1630,20 @@
           }
         },
         {
-          "name": "rom_selection_read",
-          "api": "/api/v1/library/core-entries/{game}",
-          "bind": {
-            "expected_media_id": "media_id"
-          }
-        },
-        {
-          "name": "rom_selected",
+          "name": "rom_entry",
           "covers": [
             "fes.media.blob"
           ],
           "cli": [
-            "core-media-select",
-            "{game}",
+            "core-entry",
+            "FES NES text {stamp}",
             "{package_id}",
-            "{expected_media_id}",
-            "{rom}",
-            "blob"
-          ]
+            "blob",
+            "{rom}"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
         },
         {
           "name": "stop",
