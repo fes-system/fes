@@ -296,13 +296,7 @@ chains of small rects (see `widgets.nodemap`).
 
 `image.load("assets/x.png") -> img` decodes a pack PNG/JPEG on a background
 goroutine. `image.cover(game_id) -> img` asks the launcher for the catalog
-cover. `image.stdlib("icons/x.png") -> img` synchronously returns a cached handle
-for an embedded stdlib PNG (used by built-in rooms for v1 family icons).
-`image.prefetch_stdlib("icons/x.png")` in the main chunk or `load()` asks
-the engine to decode that icon before the first frame. Requests for the
-same embedded icon coalesce. Missing icons and requests after load are
-ignored. Use `image.stdlib` to get the handle and check its error.
-`image.core_icon(core_id, icon) -> img` decodes the icon an installed core's
+cover. `image.core_icon(core_id, icon) -> img` decodes the icon an installed core's
 catalog entry names, as the kit downloaded it when it recorded the core; pass
 the row's `icon` digest so a changed icon gets a fresh handle. A core whose icon
 is not stored yet gives a handle with `err` set, so draw its mark; asking again

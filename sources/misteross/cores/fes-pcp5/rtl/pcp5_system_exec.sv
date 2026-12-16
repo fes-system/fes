@@ -84,6 +84,7 @@ module pcp5_system_exec (
     pcp5_fp_format_pkg::scalar_x87_t scalar_x87;
     logic [31:0] scalar_x87_base;
     logic [6:0] scalar_x87_span;
+    logic scalar_x87_tword;
     logic handoff, handoff_next, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy, wide_operand_active, flat_fp_unavailable;
     logic fp_error_pending, flat_fp_error_wait;
     logic [1:0] boot_reason, flat_reason, flat_retire;
@@ -283,8 +284,14 @@ module pcp5_system_exec (
         if (reset || !flat_active) stopped_system_head <= 0;
         else if (!flat_stop) stopped_system_head <= system_head;
     end
+    // The sequencer takes every instruction the pipes refuse, and stops the
+    // CPU itself on one it does not run either. stopped_system_head names the
+    // heads the pipes are known to refuse before they stop on them. Pipes
+    // held at an x87 instruction by a pending exception have refused nothing:
+    // they wait for the exception's own route.
     wire awaiting_scalar = flat_active &&
-                           ((flat_stop && flat_reason == 1 && stopped_system_head) ||
+                           ((flat_stop && flat_reason == 1 &&
+                             (stopped_system_head || !(flat_fp_error_wait || flat_fp_unavailable))) ||
                             (fast_raw_count != 0 && !allow_fast_head));
     logic flat_fault_pending;
     logic [7:0] flat_fault_vector;
@@ -431,7 +438,8 @@ module pcp5_system_exec (
     // Two offsets share a line only if the segment base keeps its alignment.
     logic flat_announce_pair;
     assign mem_announce_pair = flat_announce_pair && ds_base[3:0] == 0;
-    assign mem_announce_addr = ds_base + flat_announce_addr;
+    // The fast engine adds ds_base itself, inside its address's carry chain.
+    assign mem_announce_addr = flat_announce_addr;
     assign mem_wdata = use_fp_port ? flat_wdata : boot_wdata;
     assign mem_be = use_fp_port ? flat_be : boot_be;
     wire unhandled_fp_exception = (flat_fp_unavailable || flat_fp_error_wait) && !protected_irq_enable;
@@ -455,15 +463,19 @@ module pcp5_system_exec (
     logic packet_valid, io_held, boot_code32;
     logic [1:0] packet_mode;
     logic [2:0] packet_read_a, packet_read_b;
-    wire [1:0] boot_mode = {cr0[0], boot_code32};
+    // The sequencer decodes a virtual 8086 task's instructions in their
+    // real-mode forms. A packet captured on the other side of an entry to or
+    // exit from the task does not match.
+    wire scalar_pm = cr0[0] && !eflags[17];
+    wire [1:0] boot_mode = {scalar_pm, boot_code32};
 `ifdef PCP5_HIGH_CLOCK
     // A scalar packet cannot capture while fast owns the fetch PC. Decode
     // metadata from a narrow tap whose index does not use the fast PC mux.
     assign scalar_fetch_low = cs_base[4:0] + boot_ip[4:0];
-    wire pcp5_scalar_decode::header_t capture_header = pcp5_scalar_decode::decode_run({56'd0,scalar_meta_bytes}, cr0[0], boot_code32);
+    wire pcp5_scalar_decode::header_t capture_header = pcp5_scalar_decode::decode_run({56'd0,scalar_meta_bytes}, scalar_pm, boot_code32);
     pcp5_scalar_decode::addr_shape_t packet_addr_shape;
 `else
-    wire pcp5_scalar_decode::header_t capture_header = pcp5_scalar_decode::decode_run(insn_bytes, cr0[0], boot_code32);
+    wire pcp5_scalar_decode::header_t capture_header = pcp5_scalar_decode::decode_run(insn_bytes, scalar_pm, boot_code32);
 `endif
     wire [4:0] boot_live_count = front_block ? 5'd0 : insn_count;
     // A gate may select a different code width at the same linear address.
@@ -546,7 +558,7 @@ module pcp5_system_exec (
         .fault_code(flat_fault_pending ? flat_fault_code : bounded_code_fault ? 4'd0 : fault_code),
         .scalar_owner(!flat_active),.raw_data_a(operand_a),.raw_data_b(operand_b),.eflags,.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
-        .scalar_x87_active,.scalar_x87,.scalar_x87_base,.scalar_x87_span,.scalar_x87_limit_fault,
+        .scalar_x87_active,.scalar_x87,.scalar_x87_base,.scalar_x87_span,.scalar_x87_tword,.scalar_x87_limit_fault,
         .scalar_x87_done(flat_retire!=0),.scalar_x87_stopped(flat_stop),
         .scalar_x87_unavailable(flat_fp_unavailable),.scalar_x87_error(flat_fp_error_wait),.scalar_x87_memory(fp_mem_valid),
         .mem_valid(boot_mem),.mem_write(boot_store),.mem_write_intent(boot_write_intent),.mem_lock,.mem_probe,
@@ -567,7 +579,7 @@ module pcp5_system_exec (
         .scalar_active(!flat_active),.scalar_read_a(read_a),.scalar_read_b(read_b),
         .scalar_a(operand_a),.scalar_b(operand_b),.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
-        .scalar_x87_active,.scalar_x87,.scalar_x87_span,
+        .scalar_x87_active,.scalar_x87,.scalar_x87_span,.scalar_x87_tword,
         .redirect_valid(resume && !flat_active),.redirect_pc(handoff_pc),.insn_bytes(front_bytes),
         .registered_u_length(front_u_length),.packet_start(flat_start),.packet_finish(flat_finish),
         .packet_pair(flat_pair),.packet_fp(flat_fp),.packet_fp_length(flat_fp_length),
@@ -575,7 +587,7 @@ module pcp5_system_exec (
         .insn_count(allow_fast_head && !shadow_packet ? fast_count : 5'd0),.fp_decode_count,
         .packet_admit(front_visible && allow_fast_head && !shadow_packet),.fetch_required(flat_need),.fetch_target_valid(flat_target_valid),.fetch_target,.pc(flat_fetch),.commit_pc(flat_commit),
         .mem_valid(flat_mem),.mem_write(flat_store),.mem_write_intent(flat_write_intent),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
-.mem_announce(flat_announce),.mem_announce_void,.mem_announce_write,.mem_announce_write_intent,.mem_announce_addr(flat_announce_addr),.mem_announce_be,
+.mem_announce(flat_announce),.mem_announce_void,.mem_announce_write,.mem_announce_write_intent,.announce_base(ds_base),.mem_announce_addr(flat_announce_addr),.mem_announce_be,
         .mem_announce_pair(flat_announce_pair),.mem_announce_second,.mem_second_wdata,.mem_pair_done,.mem_second_rdata,
         .mem_ready(mem_ready || bounded_operand_fault),.mem_fault(mem_fault || bounded_operand_fault),
         .mem_late_ready(mem_late_ready || bounded_operand_fault),.mem_late_rdata,

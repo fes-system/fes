@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import stat
@@ -404,8 +405,9 @@ class HpsBuildTests(unittest.TestCase):
         self.assertEqual(inputs["physical_mailbox_address"], "not-established")
         self.assertEqual(inputs["boot_firmware_compatibility"], "not-qualified")
         self.assertNotIn("timing_acceptance", inputs)
-        self.assertIn('IP_SEARCH_PATHS "custom_ip/**/*;fes_mailbox"',
-                      (project / "golden_top.qsf").read_text())
+        qsf = (project / "golden_top.qsf").read_text()
+        self.assertIn('IP_SEARCH_PATHS "custom_ip/**/*;fes_mailbox"', qsf)
+        self.assertIn("NUM_PARALLEL_PROCESSORS 4", qsf)
         (output / "retained-sof").write_bytes(b"previous artifact")
         with self.assertRaises(FileExistsError):
             self.prepare(archive, selected, output)
@@ -874,6 +876,19 @@ class HpsBuildTests(unittest.TestCase):
             BUILD.run_logged([sys.executable, "-c", "print('DE25 diagnostic command failed'); raise SystemExit(7)"],
                              self.root, log)
         self.assertIn("DE25 diagnostic command failed", log.read_text())
+
+    def test_ip_generation_exports_the_platform_designer_heap_cap(self):
+        log = self.root / "ip-generation.log"
+        with mock.patch.dict(os.environ, {"FES_QSYS_JAVA_XMX": "7g", "JAVA_TOOL_OPTIONS": "-Dfes.keep=1"}, clear=False), \
+                mock.patch.object(BUILD.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+            BUILD.run_logged(["/opt/quartus/bin/quartus_ipgenerate", "--generate_project_ip_files", "golden_top"],
+                             self.root, log)
+            BUILD.run_logged(["/opt/quartus/bin/quartus_sh", "--flow", "compile", "golden_top"], self.root, log)
+        ip_env = run.call_args_list[0].kwargs["env"]
+        self.assertIn("-Xmx7g", ip_env["_JAVA_OPTIONS"])
+        self.assertIn("-Xmx7g", ip_env["JAVA_TOOL_OPTIONS"])
+        self.assertIn("-Dfes.keep=1", ip_env["JAVA_TOOL_OPTIONS"])
+        self.assertIsNone(run.call_args_list[1].kwargs["env"])
 
     def test_compile_rejects_missing_or_empty_sof_without_success_receipt(self):
         for empty_file in (False, True):

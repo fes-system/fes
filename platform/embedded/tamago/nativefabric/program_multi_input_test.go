@@ -211,6 +211,8 @@ type fakeMultiSource struct {
 	enumerated       bool
 	kbUnreported     bool
 	serviceErr       error
+	serviceCount     int
+	serviceFastCount int
 	gameplayCalls    []bool
 	pairingActive    bool
 	pairingRem       time.Duration
@@ -250,6 +252,16 @@ func (s *fakeMultiSource) mice(updates ...usbhub.MouseUpdate) {
 }
 
 func (s *fakeMultiSource) Service() error {
+	s.serviceCount++
+	return s.serviceInputs()
+}
+
+func (s *fakeMultiSource) ServiceFast() error {
+	s.serviceFastCount++
+	return s.serviceInputs()
+}
+
+func (s *fakeMultiSource) serviceInputs() error {
 	if s.serviceErr != nil {
 		return s.serviceErr
 	}
@@ -2236,5 +2248,214 @@ func TestProgramMultiInputPlatformGenericHIDHighButtonsAndExtraAxes(t *testing.T
 	step()
 	if wantMask := uint16((1 << 4) | (1 << 2)); f.cpu.controllerPorts[0] != wantMask {
 		t.Fatalf("native port 0 = %#02x, want %#02x (b20->A | -a2->Left)", f.cpu.controllerPorts[0], wantMask)
+	}
+}
+
+func TestProgramMultiInputMenuServiceFastDefersPairingToggle(t *testing.T) {
+	_, b, _ := backendFixture(t)
+	src := newFakeMultiSource()
+	src.dongleConn = true
+	p, err := NewProgramMultiInputPlatform(&programInputBase{}, b, src, multiTestConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Neutralize first so kbArmed=true, then send Ctrl+Alt+P during serviceMenuInput.
+	src.keys([8]byte{})
+	if err := p.serviceMenuInput(ctx); err != nil {
+		t.Fatal(err)
+	}
+	src.serviceCount, src.serviceFastCount = 0, 0
+	src.keys([8]byte{0x05, 0, 0x13, 0, 0, 0, 0, 0})
+	if err := p.serviceMenuInput(ctx); err != nil {
+		t.Fatalf("serviceMenuInput failed: %v", err)
+	}
+	if src.serviceFastCount != 1 || src.serviceCount != 0 {
+		t.Fatalf("expected serviceMenuInput to call ServiceFast only: fast=%d full=%d", src.serviceFastCount, src.serviceCount)
+	}
+	if src.PairingActive() || !p.pendingTogglePairing {
+		t.Fatalf("expected pairing toggle deferred out of serviceMenuInput: active=%t pending=%t", src.PairingActive(), p.pendingTogglePairing)
+	}
+
+	// Next() runs full Service() and applies the deferred pairing toggle safely between frames.
+	if _, err := p.Next(ctx); err != nil {
+		t.Fatalf("Next failed: %v", err)
+	}
+	if src.serviceCount == 0 || !src.PairingActive() || p.pendingTogglePairing {
+		t.Fatalf("expected Next to apply deferred pairing toggle: full=%d active=%t pending=%t",
+			src.serviceCount, src.PairingActive(), p.pendingTogglePairing)
+	}
+}
+
+func TestProgramMultiInputSelectStartSettingsChord(t *testing.T) {
+	ctx := context.Background()
+	var prefs *ProgramPreferences
+	f, b, c := backendFixture(t, func(fix *serviceFixture) {
+		var err error
+		prefs, err = LoadProgramPreferences(ctx, fix.s.state.store, false)
+		if err != nil {
+			t.Fatalf("LoadProgramPreferences: %v", err)
+		}
+		if err := fix.s.AttachPreferences(prefs); err != nil {
+			t.Fatalf("AttachPreferences: %v", err)
+		}
+	})
+	client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 5 * time.Second})
+	app := tenfoot.NewApp(client, 1280, 720, 40)
+	if err := app.SetPreferenceStore(prefs); err != nil {
+		t.Fatalf("SetPreferenceStore: %v", err)
+	}
+
+	genericPad := usbhub.GamepadDevice{
+		ID:           1,
+		Name:         "USB gamepad           ",
+		IdentityName: "USB gamepad           ",
+		Vendor:       0x081f,
+		Product:      0xe401,
+		Version:      0x0110,
+		Kind:         controllers.KindGenericHID,
+		Player:       1,
+	}
+	dualSense := usbhub.GamepadDevice{
+		ID:           2,
+		Name:         "DualSense Wireless Controller",
+		IdentityName: "DualSense Wireless Controller",
+		Vendor:       0x054c,
+		Product:      0x0ce6,
+		Version:      0x0100,
+		Kind:         controllers.KindDualSense,
+		Player:       2,
+	}
+
+	if !tamagoPadInfo(genericPad).NoGuide {
+		t.Fatal("expected KindGenericHID to set PadInfo.NoGuide=true")
+	}
+	if tamagoPadInfo(dualSense).NoGuide {
+		t.Fatal("expected KindDualSense to set PadInfo.NoGuide=false")
+	}
+
+	src := newFakeMultiSource()
+	src.setPadDevices(genericPad, dualSense)
+	cfg := multiTestConfig()
+	cfg.App = app
+	cfg.Preferences = prefs
+	p, err := NewProgramMultiInputPlatform(&programInputBase{}, b, src, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Arm neutral state.
+	multiNext(t, p, "arm neutral")
+
+	// DualSense (has Guide button) does not trigger Settings or core Return via Select+Start by default.
+	src.pads(usbhub.GamepadUpdate{
+		State:    usb.GamepadState{Hat: -1},
+		PadCount: 1,
+		Pads:     [usbhub.MaxGamepadDevices]usbhub.GamepadPadState{{ID: 2, Player: 2, Buttons: controllers.ButtonSelect | controllers.ButtonStart}},
+	})
+	multiNext(t, p, "DualSense default Select+Start should not emit CmdSettings")
+	src.pads(usbhub.GamepadUpdate{
+		State:    usb.GamepadState{Hat: -1},
+		PadCount: 1,
+		Pads:     [usbhub.MaxGamepadDevices]usbhub.GamepadPadState{{ID: 2, Player: 2, Buttons: 0}},
+	})
+	multiNext(t, p, "DualSense neutral")
+
+	// Generic HID pad (no Guide button) emits CmdSettings on Select+Start in menu.
+	src.pads(usbhub.GamepadUpdate{
+		State:    usb.GamepadState{Hat: -1},
+		PadCount: 1,
+		Pads:     [usbhub.MaxGamepadDevices]usbhub.GamepadPadState{{ID: 1, Player: 1, Buttons: controllers.ButtonSelect | controllers.ButtonStart}},
+	})
+	multiNext(t, p, "Generic Select+Start opens Settings", tenfoot.CmdSettings)
+	// Still held: must not re-fire CmdSettings.
+	src.pads(usbhub.GamepadUpdate{
+		State:    usb.GamepadState{Hat: -1},
+		PadCount: 1,
+		Pads:     [usbhub.MaxGamepadDevices]usbhub.GamepadPadState{{ID: 1, Player: 1, Buttons: controllers.ButtonSelect | controllers.ButtonStart}},
+	})
+	multiNext(t, p, "Generic Select+Start held does not repeat")
+	src.pads(usbhub.GamepadUpdate{
+		State:    usb.GamepadState{Hat: -1},
+		PadCount: 1,
+		Pads:     [usbhub.MaxGamepadDevices]usbhub.GamepadPadState{{ID: 1, Player: 1, Buttons: 0}},
+	})
+	multiNext(t, p, "Generic release")
+
+	// Toggle SettingsCombo overrides through the real Tenfoot Controllers UI:
+	// disable Generic P1 and enable DualSense P2.
+	app.HandleCommand(tenfoot.CmdSettings, time.Now())
+	var openedControllers bool
+	for i, row := range app.Snapshot().Settings.Rows {
+		if row.ID == "section-controllers" {
+			for j := 0; j < i; j++ {
+				app.HandleCommand(tenfoot.CmdDown, time.Now())
+			}
+			app.HandleCommand(tenfoot.CmdSelect, time.Now())
+			openedControllers = app.Snapshot().Controllers.Open
+			break
+		}
+	}
+	if !openedControllers {
+		t.Fatalf("failed to open Settings -> Controllers: %+v", app.Snapshot().Settings.Rows)
+	}
+	for _, cmd := range []tenfoot.Command{tenfoot.CmdDown, tenfoot.CmdDown, tenfoot.CmdDown, tenfoot.CmdRight, tenfoot.CmdSelect} {
+		app.HandleCommand(cmd, time.Now())
+	}
+	if app.Snapshot().Controllers.SettingsCombo {
+		t.Fatal("expected Generic P1 SettingsCombo toggled off in Controllers UI")
+	}
+	app.HandleCommand(tenfoot.CmdTab, time.Now())
+	for _, cmd := range []tenfoot.Command{tenfoot.CmdDown, tenfoot.CmdDown, tenfoot.CmdDown, tenfoot.CmdRight, tenfoot.CmdSelect} {
+		app.HandleCommand(cmd, time.Now())
+	}
+	if !app.Snapshot().Controllers.SettingsCombo {
+		t.Fatal("expected DualSense P2 SettingsCombo toggled on in Controllers UI")
+	}
+	app.HandleCommand(tenfoot.CmdSettings, time.Now())
+	src.pads(usbhub.GamepadUpdate{
+		State:    usb.GamepadState{Hat: -1},
+		PadCount: 2,
+		Pads:     [usbhub.MaxGamepadDevices]usbhub.GamepadPadState{{ID: 1, Player: 1}, {ID: 2, Player: 2}},
+	})
+	multiNext(t, p, "reload pad profiles while neutral")
+
+	src.pads(usbhub.GamepadUpdate{
+		State:    usb.GamepadState{Hat: -1},
+		PadCount: 1,
+		Pads:     [usbhub.MaxGamepadDevices]usbhub.GamepadPadState{{ID: 1, Player: 1, Buttons: controllers.ButtonSelect | controllers.ButtonStart}},
+	})
+	multiNext(t, p, "Generic Select+Start disabled by SettingsComboOff")
+
+	src.pads(usbhub.GamepadUpdate{
+		State:    usb.GamepadState{Hat: -1},
+		PadCount: 1,
+		Pads:     [usbhub.MaxGamepadDevices]usbhub.GamepadPadState{{ID: 2, Player: 2, Buttons: controllers.ButtonSelect | controllers.ButtonStart}},
+	})
+	multiNext(t, p, "DualSense Select+Start enabled by SettingsComboSelectStart", tenfoot.CmdSettings)
+	src.pads(usbhub.GamepadUpdate{
+		State:    usb.GamepadState{Hat: -1},
+		PadCount: 2,
+		Pads:     [usbhub.MaxGamepadDevices]usbhub.GamepadPadState{{ID: 1, Player: 1}, {ID: 2, Player: 2}},
+	})
+	multiNext(t, p, "release pads before Launch")
+
+	// Launch a running core and verify Select+Start on an enabled pad emits "s" (return to menu).
+	if _, err := c.Launch(ctx, "native-0"); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if f.s.Status().State != ProgramRunning {
+		t.Fatalf("state = %s, want ProgramRunning", f.s.Status().State)
+	}
+	multiNext(t, p, "enter ProgramRunning")
+	src.pads(usbhub.GamepadUpdate{
+		State:    usb.GamepadState{Hat: -1},
+		PadCount: 1,
+		Pads:     [usbhub.MaxGamepadDevices]usbhub.GamepadPadState{{ID: 2, Player: 2, Buttons: controllers.ButtonSelect | controllers.ButtonStart}},
+	})
+	multiNext(t, p, "Select+Start during core returns to menu", tenfoot.CmdStop)
+	if _, err := c.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
 	}
 }

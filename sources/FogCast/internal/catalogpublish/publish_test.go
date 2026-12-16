@@ -268,11 +268,8 @@ func TestPublishVerifyAndClientRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	osImgBytes := []byte("fake-rootfs-img-content")
-	osImgPath := filepath.Join(artifactsDir, "fes-de10.img")
-	if err := os.WriteFile(osImgPath, osImgBytes, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeOSImageFixture(t, artifactsDir, "linux", "fes-de10")
+	writeOSImageFixture(t, artifactsDir, "tamago", "fes-de25")
 
 	specTOML := fmt.Sprintf(`publisher_id = "org.fes.official"
 channel = "stable"
@@ -363,19 +360,14 @@ added_profiles = ["mister-gameboy-v1"]
 bundle = "kit-sw.tar"
 
 [[os_images]]
-id = "os-de10-local"
-version = "1.0.0"
-platform = "de10_nano"
-file = "fes-de10.img"
+descriptor = "fes-de10.descriptor.json"
+payload = "fes-de10.payload"
 
 [[os_images]]
-id = "os-de25-ext"
-version = "1.0.0"
-platform = "de25_nano"
-url = "https://downloads.fes-system.org/os/de25.img"
-sha256 = %q
-size = 4096
-`, ins.Descriptor.Target.Platform, ins.Descriptor.Target.ProgrammingProfile, strings.Repeat("a", 64))
+id = "os-de25-tamago"
+descriptor = "fes-de25.descriptor.json"
+payload = "fes-de25.payload"
+`, ins.Descriptor.Target.Platform, ins.Descriptor.Target.ProgrammingProfile)
 
 	specPath := filepath.Join(artifactsDir, "catalog.toml")
 	if err := os.WriteFile(specPath, []byte(specTOML), 0o644); err != nil {

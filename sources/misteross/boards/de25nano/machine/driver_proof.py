@@ -26,7 +26,7 @@ RUNTIME_SOURCES = ("src/native/fes_gp.cpp", "src/native/artifacts.cpp", "src/nat
 MACHINES = {
     "spectrum-48": ("spectrum", "48", "mister_test::De25SpectrumCaptureDescriptor(bytes)"),
     "spectrum-128": ("spectrum", "128", "mister_test::De25SpectrumCaptureDescriptor(bytes)"),
-    "atari-st": ("atari-st", None, "mister_test::De25AtariStDescriptor()"),
+    "atari-st": ("atari-st", None, "mister_test::De25AtariStCaptureDescriptor()"),
 }
 
 

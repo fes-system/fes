@@ -368,6 +368,27 @@ func TestBootUploadHTTPRoute(t *testing.T) {
 	if !bootRes.Rebooting || !bootRes.Verified || bootRes.BootOS.Next != bootconfig.OSTamago || rebootCount != 1 {
 		t.Fatalf("unexpected stage+reboot result: %+v rebootCount=%d", bootRes, rebootCount)
 	}
+
+	// GET /v1/boot/os and POST /v1/boot/upload preserve backup_available and trial status.
+	sw.status.BackupAvailable = true
+	sw.status.Trial = &BootTrialStatus{
+		State:  bootconfig.TrialStateConfirmed,
+		SHA256: goodHex,
+	}
+	rTrialStatus := httptest.NewRequest(http.MethodGet, "/v1/boot/os", nil)
+	rTrialStatus.Header.Set("Authorization", "Bearer secret-token")
+	wTrialStatus := httptest.NewRecorder()
+	mux.ServeHTTP(wTrialStatus, rTrialStatus)
+	if wTrialStatus.Code != http.StatusOK {
+		t.Fatalf("GET /v1/boot/os with trial = %d", wTrialStatus.Code)
+	}
+	var gotTrialStatus BootOSStatus
+	if err := json.Unmarshal(wTrialStatus.Body.Bytes(), &gotTrialStatus); err != nil {
+		t.Fatal(err)
+	}
+	if !gotTrialStatus.BackupAvailable || gotTrialStatus.Trial == nil || gotTrialStatus.Trial.State != bootconfig.TrialStateConfirmed || gotTrialStatus.Trial.SHA256 != goodHex {
+		t.Fatalf("unexpected trial status in GET /v1/boot/os: %+v", gotTrialStatus)
+	}
 }
 
 type chunkedStubBootSwitcher struct {

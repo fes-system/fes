@@ -23,6 +23,7 @@ import (
 var programStorageCtrl *programStorageController
 
 type programStorageController struct {
+	opMu        sync.Mutex
 	mu          sync.Mutex
 	disk        block.Device
 	writableVol *storagepolicy.Volume
@@ -50,6 +51,71 @@ func newProgramStorageController(disk block.Device, writableVol *storagepolicy.V
 		}
 	}
 	return ctrl
+}
+
+// WritableExt4 reports whether FESDATA3 is mounted writable for LAN uploads.
+func (s *programStorageController) WritableExt4() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.writableVol != nil && s.ext4Vol != nil && s.ext4Vol.Writable()
+}
+
+func runWithServiceOrLease(ctx context.Context, service *nativefabric.ProgramService, lease *sdcontrol.Session, action func(context.Context) error) error {
+	if service != nil {
+		return service.RunWithStorage(ctx, action)
+	}
+	err := action(ctx)
+	if errors.Is(err, sdhci.ErrQuiesced) && lease != nil {
+		if rErr := lease.Resume(); rErr == nil {
+			defer func() { _ = lease.Quiesce() }()
+			err = action(ctx)
+		}
+	}
+	return err
+}
+
+func (s *programStorageController) runExt4(ctx context.Context, action func(context.Context, *ext4.Volume) error) error {
+	return s.runExt4IfMediaIdle(ctx, "", action)
+}
+
+func (s *programStorageController) currentExt4() (*ext4.Volume, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.writableVol == nil || s.ext4Vol == nil || !s.ext4Vol.Writable() {
+		return nil, errors.New("writable ext4 volume unavailable")
+	}
+	return s.ext4Vol, nil
+}
+
+func (s *programStorageController) runExt4IfMediaIdle(ctx context.Context, fesPath string, action func(context.Context, *ext4.Volume) error) error {
+	if s == nil {
+		return errors.New("storage controller unavailable")
+	}
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	s.mu.Lock()
+	writableVol := s.writableVol
+	vol := s.ext4Vol
+	service := s.service
+	lease := s.lease
+	s.mu.Unlock()
+	if writableVol == nil || vol == nil || !vol.Writable() {
+		return errors.New("writable ext4 volume unavailable")
+	}
+	run := func(runCtx context.Context) error {
+		curVol, err := s.currentExt4()
+		if err != nil {
+			return err
+		}
+		return action(runCtx, curVol)
+	}
+	if service != nil && fesPath != "" {
+		return service.RunWithStorageIfMediaIdle(ctx, fesPath, run)
+	}
+	return runWithServiceOrLease(ctx, service, lease, run)
 }
 
 func (s *programStorageController) setRuntime(service *nativefabric.ProgramService, lease *sdcontrol.Session) {
@@ -128,52 +194,51 @@ func (s *programStorageController) ExpandDataPartition(ctx context.Context) (hos
 	if s == nil || s.disk == nil || s.writableVol == nil {
 		return hostclient.DataPartitionExpandResult{}, errors.New("writable appliance storage required")
 	}
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	disk := s.disk
+	writableVol := s.writableVol
+	service := s.service
+	lease := s.lease
+	s.mu.Unlock()
 
 	expandCtx, cancel := context.WithTimeout(ctx, 100*time.Second)
 	defer cancel()
 
 	var executedAction ext4part.Action
 	action := func(actionCtx context.Context) error {
-		newVol, plan, err := ext4.ExpandPartitionByLabel(s.disk, ext4part.DefaultLabel)
+		newVol, plan, err := ext4.ExpandPartitionByLabel(disk, ext4part.DefaultLabel)
 		if err != nil {
 			return err
 		}
-		if err := s.writableVol.RefreshMBR(actionCtx); err != nil {
+		if err := writableVol.RefreshMBR(actionCtx); err != nil {
 			return err
 		}
-		if err := s.writableVol.ReplaceWritableMount(nativefabric.FESData3MountPrefix, newVol); err != nil {
+		if err := writableVol.ReplaceWritableMount(nativefabric.FESData3MountPrefix, newVol); err != nil {
 			return err
 		}
+		nextPlan, planErr := ext4part.PlanDataPartition(disk, ext4part.DefaultLabel)
+		s.mu.Lock()
 		s.ext4Vol = newVol
 		executedAction = plan.Action
-		if nextPlan, planErr := ext4part.PlanDataPartition(s.disk, ext4part.DefaultLabel); planErr == nil {
+		if planErr == nil {
 			s.plan = nextPlan
 			s.hasPlan = true
 			s.planErr = nil
 		}
+		s.mu.Unlock()
 		info := newVol.Info()
 		fmt.Printf("FES_NATIVE_FESDATA3_EXPANDED action=%s blocks=%d block_size=%d\n", plan.Action, info.BlockCount, info.BlockSize)
 		return nil
 	}
 
-	var err error
-	if s.service != nil {
-		err = s.service.RunWithStorage(expandCtx, action)
-	} else {
-		err = action(expandCtx)
-		if errors.Is(err, sdhci.ErrQuiesced) && s.lease != nil {
-			if rErr := s.lease.Resume(); rErr == nil {
-				defer func() { _ = s.lease.Quiesce() }()
-				err = action(expandCtx)
-			}
-		}
-	}
+	err := runWithServiceOrLease(expandCtx, service, lease, action)
 	if err != nil {
 		return hostclient.DataPartitionExpandResult{}, err
 	}
-	st, err := s.libraryStorageLocked()
+	st, err := s.StorageStatus(ctx)
 	if err != nil {
 		return hostclient.DataPartitionExpandResult{}, err
 	}

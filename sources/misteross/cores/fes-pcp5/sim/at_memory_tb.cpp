@@ -28,15 +28,15 @@ struct Machine {
     uint8_t program_byte(uint32_t a) {
         const auto& r=*rtl.rootp;
         const uint32_t line=a>>4, set=line&8191;
-        const uint32_t modified_tag=0x18000|(line>>13);  // {modified, valid, tag}
+        const uint32_t modified_tag=0x18000|(line>>13);  // {modified, valid, tag} below the use bit
         const uint32_t *found=nullptr;
         for (unsigned n=0;n<r.pcp5_at_memory__DOT__ram__DOT__victim_count;++n)
             if (r.pcp5_at_memory__DOT__ram__DOT__victim_lines[(r.pcp5_at_memory__DOT__ram__DOT__victim_head+n)&7]==line)
                 found=r.pcp5_at_memory__DOT__ram__DOT__victim_datas[(r.pcp5_at_memory__DOT__ram__DOT__victim_head+n)&7].data();
         if (r.pcp5_at_memory__DOT__ram__DOT__d_victim_valid && r.pcp5_at_memory__DOT__ram__DOT__d_victim_line==line) found=r.pcp5_at_memory__DOT__ram__DOT__d_victim_data.data();
-        if (r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__tags0[set]==modified_tag)
+        if (r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__tags0[set]%0x20000==modified_tag)
             found=r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__lines0[set].data();
-        if (r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__tags1[set]==modified_tag)
+        if (r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__tags1[set]%0x20000==modified_tag)
             found=r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__lines1[set].data();
         return found ? uint8_t(found[(a>>2)&3]>>(8*(a&3))) : dram[a];
     }
@@ -71,6 +71,9 @@ struct Machine {
         rtl.mmio_rvalid = io_return && io_return == clock;
         rtl.mmio_rdata = rtl.mmio_rvalid ? io_response : 0xdeadbeef;
         if (rtl.av_rvalid) for (unsigned i = 0; i != 4; ++i) rtl.av_rdata[i] = beats.front()[i];
+        rtl.eval();
+        // This bench answers the requester on the memory unit's own clock.
+        rtl.cpu_hold_ready = rtl.cpu_ready;
         rtl.eval();
         cpu_done = rtl.cpu_ready;
         fetch_invalidated = rtl.fetch_invalidate;

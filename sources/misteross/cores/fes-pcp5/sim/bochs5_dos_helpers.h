@@ -248,7 +248,10 @@ void dos_helpers(Oracle &ref,Memory &bus) {
         run(h);
     }
     for (bool wide:{false,true}) {
-        HelperCase f; f.code=segments; f.stop=f.code.size(); f.fault=6;
+        // LEA with a register operand is undefined: #UD through the vector table.
+        HelperCase f; f.code=segments;
+        f.delivered_vector=6; f.handler_linear=bios+0x800; f.stop=0x800;
+        f.initial_memory={{4*f.delivered_vector,{0,8,0,0xf0}}};
         if (wide) f.code.push_back(0x66);
         f.code.insert(f.code.end(),{0x8d,0xc3}); run(f);
         HelperCase u; u.code=segments;

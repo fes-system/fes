@@ -104,12 +104,12 @@ func TestWelcomeDrawWork(t *testing.T) {
 		}
 		return f
 	}
-	// The cold frame measures only the fallback marks: Load wrapped the
-	// copy and measured the tabs and buttons. The four embedded icons were
-	// decoded before it.
-	cold := draw(10, 10000)
-	if countKinds(cold)[OpImage] != 4 || len(cold.Hits) != 2 {
-		t.Fatal("first frame needs the four embedded icons and both buttons")
+	// The cold frame measures only the families' marks: Load wrapped the
+	// copy and measured the tabs and buttons. With no catalog icons stored,
+	// every family draws its mark.
+	cold := draw(12, 10000)
+	if countKinds(cold)[OpImage] != 0 || len(cold.Hits) != 2 {
+		t.Fatal("first frame needs the families' marks and both buttons")
 	}
 	// Readiness lands after the first frame; once it has, the kit is
 	// settled and an unchanged draw reuses the frame.

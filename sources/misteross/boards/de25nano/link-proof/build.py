@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import shutil
 import subprocess
 import types
@@ -532,6 +533,11 @@ def collect(output: Path, tools: dict[str, Path], version: str) -> Path:
 def run(command: list[str], cwd: Path, log: str) -> None:
     environment = dict(os.environ)
     environment.pop("QUARTUS_ROOTDIR_OVERRIDE", None)
+    misteross = BOARD.parents[2]
+    if str(misteross) not in sys.path:
+        sys.path.insert(0, str(misteross))
+    from scripts.qsys_java import launch
+    command, environment = launch(command, environment)
     with (cwd / "commands.jsonl").open("ab") as commands:
         commands.write(canonical({"argv": command, "cwd": str(cwd), "log": log}) + b"\n")
     with (cwd / log).open("w") as handle:
@@ -643,7 +649,7 @@ def write_revisions(project: Path, region: dict, build_id: str) -> None:
                  "RESERVE_ALL_UNUSED_PINS_NO_OUTPUT_GND", "ENABLE_PR_POF_ID"}
     common = "\n".join(line for line in common.splitlines() if not any(
         re.match(r"^set_global_assignment -name " + name + r"(?:\s|$)", line) for name in overrides)) + "\n"
-    common += ('set_global_assignment -name NUM_PARALLEL_PROCESSORS 2\n'
+    common += ('set_global_assignment -name NUM_PARALLEL_PROCESSORS 4\n'
         'set_global_assignment -name SEED 1\n'
         'set_global_assignment -name LAST_QUARTUS_VERSION "26.3.0 Pro Edition"\n'
         'set_global_assignment -name PWRMGT_VOLTAGE_OUTPUT_FORMAT "LINEAR FORMAT"\n'

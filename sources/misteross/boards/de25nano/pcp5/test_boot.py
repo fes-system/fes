@@ -78,6 +78,38 @@ class BootTests(unittest.TestCase):
         self.assertEqual(pc.MODELS[dx], normal_define)
         self.assertEqual(clocks.DEFAULT_PROFILE, 'bringup')
 
+    def test_package_rung_keeps_the_vco_and_audio_with_the_high_clock_rtl(self):
+        pc = boot.pc
+        dx = boot.fit.MODEL
+        base = (boot.HERE / clocks.BRINGUP['pll_ip']).read_bytes()
+        for name, profile, hz, mhz in (('c48', clocks.C48, 65277778, b'65.277778'),):
+            with self.subTest(profile=name), clocks.select(pc, name) as rung:
+                self.assertEqual(pc.MODELS[dx], 'PCP5_HIGH_CLOCK')
+                self.assertEqual(rung['clock'], pc.VCO / profile['c0'])
+                self.assertEqual(rung['hz'], hz)
+                self.assertEqual(rung['pll_parameters']['gui_output_clock_frequency0'], mhz.decode())
+                self.assertEqual(rung['pll_parameters']['gui_output_clock_frequency1'], '12.287582')
+                self.assertEqual(rung['parent_sha256'], profile['parent_sha256'])
+                data = (boot.HERE / profile['pll_ip']).read_bytes()
+                self.assertEqual(fit.sha(data), profile['pll_ip_sha256'])
+                self.assertEqual(data, base.replace(b'>61.437908<', b'>' + mhz + b'<'))
+                time_bases = pc.guest_rates(dx)
+                for guest, rate in pc.sealer.GUEST_RATES.items():
+                    ratio = Fraction(time_bases[guest+'_N'], time_bases[guest+'_D'])
+                    self.assertEqual(ratio * rung['clock'], pc.VCO / pc.CLOCKS.AUDIO_C / 256 if guest=='AUDIO' else rate)
+
+    def test_profile_gates_follow_the_clock_period(self):
+        self.assertEqual(clocks.VCO_HZ, boot.pc.VCO)
+        # The held-bundle cap is min(10 ns, period - 1 ps). Every high-clock
+        # profile takes the mailboxes; bring-up keeps the fabric crossings.
+        self.assertIn('min(10.0, (floor($machine_period * 1000.0) - 1.0) / 1000.0)',
+                      (boot.HERE.parent / 'pc386/pc386-clocks.sdc').read_text())
+        expected = {'bringup': (None, False), 'c48': ('PCP5_HIGH_CLOCK', True),
+                    'target100': ('PCP5_HIGH_CLOCK', True), 'performance': (None, False)}
+        for name, gates in expected.items():
+            with self.subTest(profile=name):
+                self.assertEqual((clocks.rtl_define(name), clocks.video_mailboxes(name)), gates)
+
     def test_parent_review_accepts_the_interconnect_name_only(self):
         def digest(data):
             return sha256(data).hexdigest()
@@ -175,6 +207,52 @@ class BootTests(unittest.TestCase):
                                             "pc386_at_core.sv", "pc386_ata.sv",
                                             "fes_computer_storage.v", "pc386_de25_ata_paged.sv",
                                             "pc386_vga.sv", "pc386_vga_scanout.sv"})
+
+    def test_at_system_enables_status_ring_and_injects_input_com_on_default_disk(self):
+        path = fit.MODULE / "cores/fes-pcp5/sim/at_system.py"
+        spec = importlib.util.spec_from_file_location("pcp5_at_system_test", path)
+        at_system = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(at_system)
+
+        cases = (
+            ("default production ROM", [], True),
+            ("--fes-bios boot", ["--fes-bios", "boot"], True),
+            ("explicit --disk", None, False),
+        )
+        for label, argv, expect_fixture in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as temp:
+                temp_dir = Path(temp)
+                base_disk = temp_dir / "freedos.img"
+                augmented_disk = temp_dir / "machine/disk.img"
+                custom_disk = (temp_dir / "custom.img").resolve()
+                cli = ["at_system.py", *(["--disk", str(custom_disk)] if argv is None else argv)]
+                fake_bios = SimpleNamespace(simulation_rom=lambda *_: temp_dir / "fes-at.hex")
+
+                with (patch("sys.argv", cli),
+                      patch.object(at_system.sim, "OUTPUT", temp_dir),
+                      patch.object(at_system, "sources", return_value=()),
+                      patch.object(at_system.sim, "verilator_supports_procassinit", return_value=False),
+                      patch.object(at_system.sim, "verilate") as mock_verilate,
+                      patch.object(at_system.sim.firmware, "images", return_value=()),
+                      patch.object(at_system.sim.firmware, "write_rom_hex"),
+                      patch.object(at_system.build.sealer, "check_rom"),
+                      patch.object(at_system.board, "at_bios", return_value=fake_bios),
+                      patch.object(at_system.sim.freedos, "image", return_value=base_disk),
+                      patch.object(at_system.sim, "fixture_with", return_value=augmented_disk) as mock_fixture,
+                      patch.object(at_system.subprocess, "call", return_value=0) as mock_call):
+                    self.assertEqual(at_system.main(), 0)
+
+                parameters = mock_verilate.call_args.args[7]
+                self.assertEqual(parameters["STATUS_RING"], "1'b1")
+                if expect_fixture:
+                    mock_fixture.assert_called_once()
+                    self.assertEqual(mock_fixture.call_args.args[1:], ("machine", "input_test.asm", "INPUT.COM", base_disk))
+                    expected_disk = augmented_disk
+                else:
+                    mock_fixture.assert_not_called()
+                    expected_disk = custom_disk
+                command = mock_call.call_args.args[0]
+                self.assertEqual(command[command.index("--disk") + 1], expected_disk)
 
 
 if __name__ == "__main__":

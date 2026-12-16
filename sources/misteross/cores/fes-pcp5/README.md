@@ -27,11 +27,15 @@ make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS='--download --boot --boot-disk'
 make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS=--kernel
 make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS=--fp32
 make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS=--compare
+make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS='--v86 --high-clock'
+make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS='--census-v86 --high-clock'
 make -C cores/fes-pcp5 quake-span quake-at-span QUAKE_EXE=/path/to/QUAKE.EXE
 make -C cores/fes-pcp5 quake-at-span16 quake-at-span16-flat QUAKE_EXE=/path/to/QUAKE.EXE
 python3 cores/fes-pcp5/sim/at_system.py --build-only
 python3 cores/fes-pcp5/sim/at_system.py --clock bringup --download
 ```
+
+`--v86` runs a small protected-mode monitor and a virtual 8086 task under the oracle: entry by IRET and by task switch, the exits through interrupts and faults, the IOPL traps, and the I/O permission bitmap. The five census groups (`--census`, `--census16`, `--census-real`, `--census-user16`, `--census-v86`) run every one-byte and two-byte opcode, with its ModRM forms and prefixes, once in each mode against the oracle and compare registers, flags, memory and ports after each. A form the sequencer does not implement stops the core, and the census counts it as stopped. A form that runs and disagrees is counted as differed, and the group fails. `--high-clock` builds the RTL the packages build.
 
 `make -C cores/fes-pcp5 at-irq` runs a guest that programs the original AT 8259, takes two IRQ0 edges through the ISA acknowledge sequence, sends EOIs and returns through IRET. The same test checks delayed memory and I/O, held INTR and INTA, reset, and interrupt shadows through the first protected-mode instruction. The Bochs boot oracle separately checks word and dword PUSHF/POPF, including segment-limit faults. Its AT port test follows 18 original IN/OUT instructions through 40 device cycles, including a VGA indexed-register word write and ATA IDENTIFY readback. The scalar CPU also executes string port I/O, including the ATA BIOS’s repeated 16-bit data reads. Protected-mode I/O privilege checks remain open.
 
@@ -68,7 +72,7 @@ The combined `a62a995bbc` build ran original Quake's short quit control through 
 
 The full timedemo on `a62a995bbc` scored 5.0 FPS in 195.0 guest seconds with Sound Blaster audio and returned to the FreeCOM prompt. Over the same 969 frame intervals it used 15.86% more clocks than `0ff834ef`. The `--clock performance` profile targets 111.904762 MHz and was not used for this measurement. [Full fixed-clock comparison](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#full-timedemo-and-dos-return-on-the-combined-build)
 
-The opt-in `target100` profile selects 101.075269 MHz with the existing audio clock. It stages U/V decode before issue and registers instruction translations by page while reusing warm translations. The default `bringup` profile remains 61.437908 MHz. Run the focused suite with `CLOCK_PROFILE=target100` and use the same option on the Quake span targets. These simulations do not verify FPGA timing. [100 MHz timing lane](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#100-mhz-timing-lane)
+The `PCP5_HIGH_CLOCK` RTL stages U/V decode before issue and registers instruction translations by page while reusing warm translations. The engine and the memory unit meet through registers in both directions, so a memory transfer takes two clocks longer than its Pentium count and no combinational path crosses between the two. The fes.pcp5 package runs this RTL at the `c51hc` profile, 61.437908 MHz; the `c48` profile, 65.277778 MHz, is fitted as its margin check. The opt-in `target100` profile selects 101.075269 MHz with the same RTL and audio clock. The default simulation profile, `bringup`, remains 61.437908 MHz without it. Run the focused suite with `CLOCK_PROFILE=c48` (or `target100`) and use the same option on the Quake span targets. These simulations do not verify FPGA timing. [100 MHz timing lane](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#100-mhz-timing-lane)
 
 1. Recover steady-state fetch throughput at 61.437908 MHz. Before the data-refill change, the registered successor window reduced the paged paired 16-pixel replay from 894 clocks to 866. [Fetch-window comparison](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#registered-successor-window)
 2. Seal the executable board and run two fresh audible 969-frame demos and a muted control on J8G. The acceptance driver captures HDMI, reads the saved DOS console and verifies kit restore. [Benchmark protocol](../../../../docs/validation/2026-12-02-de25-pcp5-quake-control/summary.md)

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Protected interrupt/trap entry, IRET and far CALL through a 386 call gate,
-// including the 386-format ring-0 stack.
+// including the 386-format ring-0 stack. An IRETD at ring 0 whose EFLAGS image
+// has VM set enters a virtual 8086 task; an event taken in one leaves it with
+// the task's four data segments stacked above SS:ESP.
 // The processor holds the architectural inputs stable until done and
 // commits the returned CS, EIP, ESP and flags together.
 module pcp5_gate32 (
@@ -17,6 +19,8 @@ module pcp5_gate32 (
     input logic [1:0] cpl,
     input logic [31:0] eip, esp, eflags,
     input logic [15:0] cs, ss, tr,
+    // The data segments a virtual 8086 task is interrupted with.
+    input logic [15:0] es, ds, fs, gs,
     input logic tr_valid, tr_is_32,
     input logic [31:0] tr_base, tr_limit,
     input logic [31:0] ss_base, ss_limit,
@@ -29,6 +33,12 @@ module pcp5_gate32 (
     output logic change_stack,
     output logic [15:0] next_ss, next_ss_ar,
     output logic [31:0] next_ss_base, next_ss_limit,
+    // v86_return: the returned CS, SS and next_es to next_gs are 8086
+    // segments. v86_entry: the event left a virtual 8086 task, whose data
+    // segments the handler starts without.
+    output logic v86_return,
+    output wire v86_entry,
+    output logic [15:0] next_es, next_ds, next_fs, next_gs,
     output logic [4:0] fault_vector,
     output logic [31:0] fault_error,
     output logic mem_valid, mem_write, mem_user, mem_lock,
@@ -39,13 +49,14 @@ module pcp5_gate32 (
 );
     typedef enum logic [4:0] {
         IDLE, IDT_LOW, IDT_HIGH, GATE_CHECK, READ_CS_RAW, CHECK_CS,
-        WAIT_CS_RAW, WAIT_CS, PUSH_FRAME, POP_FRAME, RETURN_CHECK, TSS_ESP, TSS_SS, CHECK_SS, WAIT_SS
+        WAIT_CS_RAW, WAIT_CS, PUSH_FRAME, POP_FRAME, RETURN_CHECK, TSS_ESP, TSS_SS, CHECK_SS, WAIT_SS, V86_POP
     } phase_t;
     phase_t phase;
-    logic returning, wide_frame, trap_gate, extended_error, calling;
+    logic returning, wide_frame, trap_gate, extended_error, calling, from_v86;
+    assign v86_entry = from_v86;
     logic [31:0] gate_low, gate_high, target_ip, popped_flags;
     logic [15:0] target_selector;
-    logic [2:0] slot;
+    logic [3:0] slot;
     logic [31:0] frame_sp;
     logic [15:0] saved_ss;
     wire new_stack_write = change_stack && !returning;
@@ -67,12 +78,15 @@ module pcp5_gate32 (
     wire stack_allowed = frame_down ?
                          (frame_offset > frame_limit && frame_last <= {1'b0,stack_max}) :
                          (frame_last <= {1'b0,frame_limit} && frame_last <= {1'b0,stack_max});
-    wire stack_transfer = (phase == PUSH_FRAME || phase == POP_FRAME) && stack_allowed;
+    wire stack_transfer = (phase == PUSH_FRAME || phase == POP_FRAME || phase == V86_POP) && stack_allowed;
     wire descriptor_selected = phase == WAIT_CS_RAW || phase == WAIT_CS || phase == WAIT_SS;
     // A call gate frame has no EFLAGS slot: SS, ESP, CS, EIP on a new
     // stack, or CS, EIP on the caller's stack.
-    wire [2:0] frame_field = new_stack_write ? (calling && slot >= 3'd2 ? slot - 3'd1 : slot - 3'd2) :
-                             calling ? slot + 3'd1 : slot;
+    // A frame that leaves a virtual 8086 task starts with GS, FS, DS and ES.
+    wire v86_segment_slot = new_stack_write && from_v86 && slot < 4'd4;
+    wire [2:0] event_slot = new_stack_write && from_v86 ? 3'(slot - 4'd4) : slot[2:0];
+    wire [2:0] frame_field = new_stack_write ? (calling && event_slot >= 3'd2 ? event_slot - 3'd1 : event_slot - 3'd2) :
+                             calling ? event_slot + 3'd1 : event_slot;
     wire [31:0] call_error = {16'd0,call_selector[15:2],2'b00};
     // Check and issue each slot from the registered cursor. On an outer IRET,
     // read SS one slot beyond saved ESP, then step back after the selector read.
@@ -117,7 +131,9 @@ module pcp5_gate32 (
                    phase == TSS_ESP ? tr_base + 32'd4 : phase == TSS_SS ? tr_base + 32'd8 :
                    idtr_base + {16'd0,gate_index} + (phase == IDT_HIGH ? 4 : 0);
         mem_wdata = desc_mem_wdata;
-        if (phase == PUSH_FRAME) begin
+        if (phase == PUSH_FRAME && v86_segment_slot) begin
+            mem_wdata = {16'd0,slot[1] ? (slot[0] ? es : ds) : (slot[0] ? fs : gs)};
+        end else if (phase == PUSH_FRAME) begin
             case (frame_field)
                 6: mem_wdata = {16'd0,ss};
                 7: mem_wdata = esp;
@@ -148,6 +164,8 @@ module pcp5_gate32 (
             phase <= IDLE;
             fault <= 0;
             unsupported <= 0;
+            from_v86 <= 0;
+            v86_return <= 0;
         end else if (!descriptor_selected && mem_valid && mem_ready && mem_fault) begin
             finish_fault(14,mem_fault_error);
         end else case (phase)
@@ -155,6 +173,8 @@ module pcp5_gate32 (
                 change_stack <= 0;
                 frame_sp <= esp;
                 returning <= iret;
+                from_v86 <= eflags[17] && !iret;
+                v86_return <= 0;
                 wide_frame <= iret_wide;
                 fault <= 0;
                 unsupported <= 0;
@@ -219,7 +239,9 @@ module pcp5_gate32 (
                 end
             end
             RETURN_CHECK: begin
-                if (cpl == 0 && popped_flags[17]) finish_unsupported(); // virtual-8086 return
+                // Only a 32-bit frame holds VM. The rest of a virtual 8086
+                // frame follows EFLAGS, and none of its selectors is checked.
+                if (cpl == 0 && popped_flags[17]) begin slot <= 0; phase <= V86_POP; end
                 else if (target_selector[1:0] > cpl) begin
                     if (wide_frame && cpl==0 && target_selector[1:0]==3) begin
                         change_stack <= 1;
@@ -229,6 +251,36 @@ module pcp5_gate32 (
                 else if (target_selector[1:0] < cpl)
                     finish_fault(13,{16'd0,target_selector[15:2],2'd0});
                 else phase <= CHECK_CS;
+            end
+            V86_POP: begin
+                if (!stack_allowed) finish_fault(12,0);
+                else if (mem_ready) begin
+                    case (slot)
+                        0: next_esp <= mem_rdata;
+                        1: next_ss <= mem_rdata[15:0];
+                        2: next_es <= mem_rdata[15:0];
+                        3: next_ds <= mem_rdata[15:0];
+                        4: next_fs <= mem_rdata[15:0];
+                        default: begin
+                            next_gs <= mem_rdata[15:0];
+                            next_cs <= target_selector;
+                            next_cs_base <= {12'd0,target_selector,4'd0};
+                            next_cs_limit <= 32'h0000_ffff;
+                            next_cs_ar <= 16'h00f3;
+                            next_eip <= {16'd0,target_ip[15:0]};
+                            next_ss_base <= {12'd0,next_ss,4'd0};
+                            next_ss_limit <= 32'h0000_ffff;
+                            next_ss_ar <= 16'h00f3;
+                            next_flags <= (eflags & ~return_flag_mask) | (popped_flags & return_flag_mask) | 32'h0002_0002;
+                            change_stack <= 1;
+                            v86_return <= 1;
+                            done <= 1;
+                            phase <= IDLE;
+                        end
+                    endcase
+                    frame_sp <= following_sp;
+                    slot <= slot + 1'b1;
+                end
             end
             READ_CS_RAW: if (desc_ready) phase <= WAIT_CS_RAW;
             CHECK_CS: if (desc_ready) phase <= WAIT_CS;
@@ -257,7 +309,11 @@ module pcp5_gate32 (
                                  desc_fault_vector == 14 ? desc_fault_error :
                                  desc_fault_error | {31'd0,external_event && !returning});
                 end else if (phase == WAIT_CS_RAW) begin
-                    if (raw_descriptor[44:42] == 3'b110 &&
+                    // A virtual 8086 task's events go to ring 0 only.
+                    if (from_v86 && !(raw_descriptor[44:42] == 3'b110 && raw_descriptor[46:45] == 0))
+                        finish_fault(13,{16'd0,target_selector[15:2],1'b0,external_event});
+                    else if (from_v86 && !wide_frame) finish_unsupported(); // 286 gate out of a virtual 8086 task
+                    else if (raw_descriptor[44:42] == 3'b110 &&
                         raw_descriptor[46:45] < cpl) begin
                         if (cpl==3 && raw_descriptor[46:45]==0 && wide_frame) begin
                             change_stack <= 1; phase <= CHECK_CS;
@@ -293,7 +349,7 @@ module pcp5_gate32 (
             PUSH_FRAME: begin
                 if (!stack_allowed) finish_fault(12,{16'd0,(new_stack_write ? next_ss[15:2] : 14'd0),1'b0,external_event});
                 else if (mem_ready) begin
-                    if (frame_field == (extended_error ? 3 : 2)) begin
+                    if (!v86_segment_slot && frame_field == (extended_error ? 3 : 2)) begin
                         next_esp <= frame_big ? frame_sp : {esp[31:16],frame_sp[15:0]};
                         next_flags <= calling ? eflags : eflags & ~(trap_gate ? 32'h0003_4100 : 32'h0003_4300);
                         done <= 1;

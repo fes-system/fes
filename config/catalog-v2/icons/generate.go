@@ -4,7 +4,7 @@
 // the four v1 computer families (ZX81, ZX Spectrum, Atari ST, Commodore 64).
 // Run from repo root:
 //
-//	go run sources/FogCast/ui/rooms/stdlib/icons/generate.go
+//	go run config/catalog-v2/icons/generate.go
 package main
 
 import (

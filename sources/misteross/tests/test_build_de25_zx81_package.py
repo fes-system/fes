@@ -37,12 +37,12 @@ class ZX81ProducerTests(unittest.TestCase):
               'boards/de25nano/package/export_core_package.py':b'# export helper fixture\n',
               'cores/fes-menu/rtl/fixture.v':b'fixture reader',
               'cores/fes-splash/rtl/fixture.v':b'fixture display'}
-        for root in producer.SOURCE_ROOTS:
+        for root in (*producer.SOURCE_ROOTS, *producer.STATIC_SOURCE_ROOTS):
             path=Path(root)
             name=root if path.suffix else f'{root}/fixture.v'
             data.setdefault(name,b'# source closure fixture\n')
         data.update({name:b'fixture shared library' for name in producer.COMMON_LIBRARY_INPUTS})
-        data.update({name:b'# fitted review fixture\n' for name in producer.REVIEW_INPUTS})
+        data.update({name:b'# fitted review fixture\n' for name in (*producer.REVIEW_INPUTS, *producer.STATIC_REVIEW_INPUTS)})
         data.update({name:b'# static review fixture\n' for name in static.REVIEW_INPUTS})
         for name,value in data.items():
             p=self.root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(value)
@@ -62,7 +62,13 @@ class ZX81ProducerTests(unittest.TestCase):
         record=self.record();value=verify_record_source_at_revision(self.root,record)
         self.assertEqual(value['parameters']['core_id'],'fes.zx81')
         self.assertEqual(value['parameters']['fabric_initiator_policy'],producer.FABRIC)
-        self.assertEqual((value['parameters']['f2s_data_width'],value['parameters']['f2sdram_data_width']),(0,256))
+        self.assertEqual((value['parameters']['f2s_data_width'],value['parameters']['f2sdram_data_width']),(0,128))
+        self.assertEqual(value['parameters']['f2sdram_master_profile'],'scanout+window')
+        self.assertEqual(value['parameters']['guest_memory'],'hps-window')
+        self.assertEqual(value['parameters']['window_contract'],'fes.fabric.de25-hps-window 1.0')
+        self.assertTrue(value['parameters']['minimal_scanout'])
+        self.assertEqual(value['parameters']['minimal_scanout_cdc_review_policy'],producer.min_scanout_findings.POLICY)
+        self.assertEqual(value['parameters']['standard_scanout_reset'],producer.async_inputs.output_reset.SPLIT_RELEASE)
         self.assertEqual(value['parameters']['hps_initialization'],'HPS FIRST')
         self.assertTrue(value['parameters']['standard_core'])
         self.assertEqual(value['parameters']['programming_profile'],'de25-linux-computer-v1')
@@ -85,8 +91,10 @@ class ZX81ProducerTests(unittest.TestCase):
         self.assertEqual({v['id'] for v in manifest['interfaces']},
                          {'fes.video.fixed-720p60','fes.keyboard.hid','fes.gamepad.ports',
                           'fes.audio.pcm-s16-stereo-48k','fes.media.zx81-tape','fes.media.zx81-tape-write',
-                          'fes.video.session-display','fes.fabric.video.display-plane','fes.fabric.de25-scanout'})
-        self.assertNotIn('fes.memory.hps-ddr',{i['id'] for i in manifest['interfaces']})
+                          'fes.video.session-display','fes.fabric.video.display-plane','fes.fabric.de25-scanout',
+                          'fes.memory.hps-ddr','fes.fabric.de25-hps-window','fes.capture.de25-native'})
+        capture = next(i for i in manifest['interfaces'] if i['id']=='fes.capture.de25-native')
+        self.assertFalse(capture['required'])
         self.assertEqual(next(i['minor'] for i in manifest['interfaces'] if i['id']=='fes.fabric.de25-scanout'),3)
         self.assertNotIn('roms',manifest)
 
@@ -98,23 +106,29 @@ class ZX81ProducerTests(unittest.TestCase):
         self.assertLess(producer.DE25_ZX81_TAPE_MAX_BYTES, 16376)
         self.assertLess(producer.DE25_ZX81_TAPE_MAX_BYTES, 16384)
         root = Path(__file__).resolve().parents[1]
-        core = (root / "boards/de25nano/shared-rtl/fes_zx81_core.v").read_text()
-        self.assertIn("parameter [31:0] UNIT0_MAX", core)
-        self.assertIn(".UNIT0_MAX(UNIT0_MAX)", core)
-        wrapper = (root / "boards/de25nano/zx81-hps/fes_de25_zx81_standard.v").read_text()
-        self.assertIn('`include "fes_computer.vh"', wrapper)
-        self.assertNotIn('`include "generated/fes_computer.vh"', wrapper)
+        for core_rel, wrap_rel in (
+            ("boards/de25nano/shared-rtl/fes_zx81_core.v", "boards/de25nano/zx81-hps/fes_de25_zx81_standard.v"),
+            ("boards/de25nano/shared-rtl/fes_zx81_min_core.v", "boards/de25nano/zx81-hps/fes_de25_zx81_min_standard.v"),
+        ):
+            core = (root / core_rel).read_text()
+            self.assertIn("parameter [31:0] UNIT0_MAX", core)
+            self.assertIn(".UNIT0_MAX(UNIT0_MAX)", core)
+            wrapper = (root / wrap_rel).read_text()
+            self.assertIn('`include "fes_computer.vh"', wrapper)
+            self.assertNotIn('`include "generated/fes_computer.vh"', wrapper)
+            zx80_branch = re.search(r"`ifdef ZX81_MODEL_ZX80(?P<branch>.*?)`else", wrapper, re.S)
+            self.assertIsNotNone(zx80_branch)
+            self.assertIn("`ifndef FES_COMPUTER_ZX81_TAPE_MAX_BYTES", zx80_branch["branch"])
+            self.assertIn("`error", zx80_branch["branch"])
+            self.assertIn("FES_COMPUTER_ZX81_TAPE_MAX_BYTES is not defined", zx80_branch["branch"])
+            self.assertIn(".UNIT0_MAX(`FES_COMPUTER_ZX81_TAPE_MAX_BYTES - 1)", zx80_branch["branch"])
+            self.assertIn(".UNIT0_MAX(`FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES)", wrapper)
+        wrapper = (root / "boards/de25nano/zx81-hps/fes_de25_zx81_min_standard.v").read_text()
         zx80_branch = re.search(r"`ifdef ZX81_MODEL_ZX80(?P<branch>.*?)`else", wrapper, re.S)
-        self.assertIsNotNone(zx80_branch)
-        self.assertIn("`ifndef FES_COMPUTER_ZX81_TAPE_MAX_BYTES", zx80_branch["branch"])
-        self.assertIn("`error", zx80_branch["branch"])
-        self.assertIn("FES_COMPUTER_ZX81_TAPE_MAX_BYTES is not defined", zx80_branch["branch"])
-        self.assertIn(".UNIT0_MAX(`FES_COMPUTER_ZX81_TAPE_MAX_BYTES - 1)", zx80_branch["branch"])
         tape_header = root / "boards/de25nano/zx81-hps/generated/fes_computer.vh"
         de25_header = root / "boards/de25nano/zx81-hps/generated/fes_de25_computer.vh"
         self.assertRegex(tape_header.read_text(), r"`define FES_COMPUTER_ZX81_TAPE_MAX_BYTES 32'h00004000\b")
         self.assertRegex(de25_header.read_text(), r"`define FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES 32'h00003ff7\b")
-        self.assertIn(".UNIT0_MAX(`FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES)", wrapper)
 
         def defined_hex(path, name):
             match = re.search(rf"`define {name} 32'h([0-9a-fA-F]+)\b", path.read_text())
@@ -307,7 +321,9 @@ class ZX81ProducerTests(unittest.TestCase):
     def test_capture_contains_the_real_profile_and_hdmi_helpers(self):
         captured=producer.computer(ROOT).capture_standard_board()
         for name in ('zx81-hps/managed_bram.py','scanout/hdmi_inputs.py','scanout/build.py','hps/build.py',
-                     'zx81-hps/fes_de25_zx81_standard.v','zx81-hps/fes_de25_audio.v','zx81-hps/standard-clocks.sdc'):
+                     'zx81-hps/fes_de25_zx81_min_standard.v','zx81-hps/fes_de25_audio.v',
+                     'zx81-hps/standard-min-clocks.sdc','shared-rtl/fes_zx81_min_core.v',
+                     'shared-rtl/fes_zx81_raw_capture.v','scanout/fes_de25_min_scanout.v'):
             key='sources/misteross/boards/de25nano/'+name
             self.assertEqual(captured[key],(ROOT/'boards/de25nano'/name).read_bytes())
 

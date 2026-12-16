@@ -80,7 +80,9 @@ KITS = {
             "address": "192.168.10.20", "mac": "02:40:91:cd:2a:a5", "api": "127.0.0.1:19947",
             "baseline": Path("/home/deano/fes-hil/baselines/current-restore-de25-TRWU8CBL.json")},
 }
-OWNER = "Claude pcp5 session"
+# Ledger holder: --owner, else $DE25_OWNER, else this neutral default (never impersonate another session).
+DEFAULT_OWNER = "de25-pcp5-quake-run (unset owner)"
+OWNER = os.environ.get("DE25_OWNER") or DEFAULT_OWNER
 SCOPE = ("core-only diagnostic DOS Quake timedemo timing of a sealed fes.pcp5 package (not issue #40 "
          "qualification); package and pinned bench.img delivered through the private FogCast host; no "
          "kit-software install, no image or boot-config change, no QSPI/JIC/reimage; HDMI not used")
@@ -91,8 +93,10 @@ BENCH_SHA, BENCH_CYLINDERS = smoke.DISKS["bench"]
 GEOMETRY = f"{BENCH_CYLINDERS}/16/63"
 MEDIA_ROOT = "/media/fat/fogcast/core-data/media"
 FILES = (("qconsole", "ID1/QCONSOLE.LOG"), ("clock_a", "CLOCKA.LOG"), ("clock_b", "CLOCKB.LOG"))
-QUAKE = {"sound_off": "quake -condebug -nosound -nocdaudio +exec mode0.cfg +map start +toggleconsole +echo benchready",
-         "sound_on": "quake -condebug -nocdaudio +exec mode0.cfg +map start +toggleconsole +echo benchready"}
+QUAKE = {"sound_off": "quake -condebug -nojoy -nosound -nocdaudio +exec mode0.cfg "
+                      "+map start +toggleconsole +echo benchready",
+         "sound_on": "quake -condebug -nojoy -nocdaudio +exec mode0.cfg "
+                     "+map start +toggleconsole +echo benchready"}
 DOS_KEY_SECONDS = 0.15          # as de25_pc386_smoke.Smoke.keys
 QUAKE_KEY_SECONDS = 0.4         # as the k38 CBL run typed into the Quake console at about 5 FPS
 POLL_SECONDS = 10               # the session is read this often during a wait
@@ -1044,6 +1048,8 @@ class Session:
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--kit", choices=tuple(KITS), default="J8G", help="the DE25 kit to claim")
+    parser.add_argument("--owner", default=None,
+                        help="ledger holder name written to the status ledger (default: $DE25_OWNER, then a neutral label)")
     parser.add_argument("--package", type=Path, required=True, help="the fes.pcp5 .fcore, named by its package ID")
     parser.add_argument("--package-sha256", required=True)
     parser.add_argument("--head", required=True, help="the 40-hex revision the package was built from")
@@ -1066,6 +1072,8 @@ def main(argv=None):
     parser.add_argument("--dry-run", action="store_true",
                         help="make the local checks and print every command and ledger line; contact nothing")
     args = parser.parse_args(argv)
+    global OWNER
+    OWNER = args.owner or os.environ.get("DE25_OWNER") or DEFAULT_OWNER
     use_kit(args.kit)
     args.evidence = args.evidence.resolve()
 
