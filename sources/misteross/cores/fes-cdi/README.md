@@ -414,8 +414,12 @@ parameters instruction (h78) says four bits a pixel: table 5-12 has CM in
 bit 4, the Green Book (V.4.6.1) a two-bit BP field in bits 9-8, with a 1
 in bit 10. The title loads h78000400 and h78000402, so it writes the Green
 Book's form, bit 10 and all, which agrees with the MCD212's in bits 3-0.
-CM is taken from bit 4, as the MCD212 has it; a disc that uses CLUT4 would
-show which is right.
+Backgammon settles it for bit 8: its Choose Music screen loads h78000500
+for plane B's lists, with C0 selecting CLUT4 (1011) for plane B, and in
+MAME the lists show. With CM from bit 4 alone the core showed that band
+transparent. CM is taken from bit 8 or bit 4: bit 8 because a disc made
+for real players uses it, bit 4 because table 5-12 says so, which no disc
+seen contradicts.
 
 ## Verification
 

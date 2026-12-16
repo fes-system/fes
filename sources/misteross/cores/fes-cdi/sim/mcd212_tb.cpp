@@ -1119,7 +1119,8 @@ void doubles() {
         const uint32_t at_a = l.a == PAIRS ? RA : l.a == DYUV ? DA : A, at_b = l.b == PAIRS ? RB : l.b == DYUV ? DB : B;
         part.write(DCR2, cm2 ? 0x0a00 : 0x0200);
         part.write(DCR1, cm1 ? 0xca00 : 0xc200);
-        part.put(0x200400, {0x78000000u | (cm2 ? 0x10u : 0u) | (l.b == PAIRS ? 2u : 0u), 0xc6000000 | load(KEY_B) & 0xffffff, 0xc9000000,
+        // Plane B says four bits a pixel the Green Book's way (BP, bits 9-8, with bit 10), plane A table 5-12's (CM, bit 4).
+        part.put(0x200400, {0x78000000u | (cm2 ? 0x500u : 0x400u) | (l.b == PAIRS ? 2u : 0u), 0xc6000000 | load(KEY_B) & 0xffffff, 0xc9000000,
                             0xdc000000 | l.wb, 0xcb806040, 0x10000000, 0x50000000 | at_b});
         part.put(0x400, {0x78000000u | (cm1 ? 0x10u : 0u) | (l.a == PAIRS ? 2u : 0u), 0xc0000000 | code(l.b) << 8 | code(l.a),
                          0xc1000000 | uint32_t(l.overlay) << 23 | l.tb << 8 | l.ta, 0xc2000000 | uint32_t(l.b_front),

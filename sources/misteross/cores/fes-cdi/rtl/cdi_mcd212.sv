@@ -224,7 +224,8 @@ module cdi_mcd212 (
             4'd3: begin ddr[5:0] = instr[21:16]; dcp = {instr[15:2], 2'b00}; end
             4'd4: if (dca) begin dcr[5:0] = instr[21:16]; vsr = instr[15:0]; end
             4'd5: begin dcr[5:0] = instr[21:16]; vsr = instr[15:0]; end
-            4'd7: begin dcr[11] = instr[4]; ddr[11:8] = instr[3:0]; end
+            // CM: bit 4 in table 5-12, bit 8 (BP 01) in the Green Book; see the README.
+            4'd7: begin dcr[11] = instr[4] || instr[8]; ddr[11:8] = instr[3:0]; end
             default: ;
         endcase
     endtask
