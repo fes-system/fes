@@ -300,7 +300,7 @@ module cdi_mcd212_picture (
     endfunction
     // Section 7.1's equations.
     function automatic logic [7:0] limit(input logic signed [9:0] whole);
-        return whole < 10'sd0 ? 8'd0 : whole > 10'sd255 ? 8'd254 : {whole[7:1], 1'b0};   // CHOICE: seven bits
+        return whole < 10'sd0 ? 8'd0 : whole > 10'sd255 ? 8'd254 : {whole[7:1], 1'b0};   // the most significant seven bits
     endfunction
     function automatic logic [23:0] matrix(input logic [23:0] yuv);
         logic signed [17:0] y, u, v, r, g, b;

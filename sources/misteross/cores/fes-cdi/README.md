@@ -173,8 +173,8 @@ followed up. The first line is the backdrop in both, at different
 levels: 135 here for a half-brightness blue, 122 there. MAME shows the
 red bars above and below the first mark too, darker than here. Of four
 pictures of the first mark's run-length part, one is equal to one of
-MAME's in all of the 200 lines between the bars, and one differs in 918
-pixels. The second mark, in DYUV on plane A at a weight of 63, is the
+MAME's in all of the 200 lines between the bars, one differs in 918
+pixels, and two, taken while it turns or fades, were not matched. The second mark, in DYUV on plane A at a weight of 63, is the
 same picture as MAME's to look at and differs from it in 106,259 of
 its 107,136 pixels, by one to three levels of a component in most and
 by up to 55 where the colour changes sharply. A separate
@@ -186,7 +186,8 @@ four things are changed, and with any one of them left out differs in
 - the pair's first pixel has the mean of its U and V and the pair
   before's, and the second has the pair's own. Section 7.1 has the first
   pixel with its own and the second "interpolated from the first and
-  third", as here: MAME's colour is one pixel to the right of the data
+  third", and figure 7-1 has the word's U and V with the index of its
+  first Y, as here: MAME's colour is one pixel to the right of the data
   sheet's;
 - each product of the equations is divided by 256 and cut towards zero
   on its own. The data sheet divides the sum and takes "the greatest
@@ -195,11 +196,15 @@ four things are changed, and with any one of them left out differs in
   significant 7 bits", as here;
 - nothing comes out below 16. Section 8's mixing limits at 0, as here.
 
-The mean is rounded down in both, which the data sheet does not say. So
-the differences are MAME's departures from the data sheet's words, and
-the module stays with the data sheet. Whether a player's picture is the
-data sheet's or MAME's in these four is not known without a player. The
-first mark's DYUV part fades and was not matched to a picture of MAME's.
+The mean is rounded down in both, which the data sheet does not say. The
+same four changes give two of MAME's pictures of the first mark exactly
+too, all 219 lines of plane B, at weights of 23 and 57 as it fades;
+without the fourth, 1,264 pixels differ. So the differences are MAME's
+departures from the data sheet's words, and the module stays with the
+data sheet. Whether a player's picture is the data sheet's or MAME's in
+these four is not known without a player. In the data sheet's equation
+for green the sign before the 86 is missing in print; it is taken as
+minus, and MAME's green agrees.
 
 The shell opens its pointer on channel B and never sets channel A's mask.
 The first pointer was then moved to three places in turn. Each time the
