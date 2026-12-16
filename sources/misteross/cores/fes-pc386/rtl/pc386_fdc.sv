@@ -192,9 +192,9 @@ module pc386_fdc #(
     reg [2:0] reset_sensei;
     reg [2:0] phase, result_kind;
     reg [3:0] ex;
-    reg [8:0][7:0] command;
+    reg [6:0][7:0] command;
     reg [3:0] command_index, command_size_r, result_index, result_size;
-    reg [23:0] wait_us;
+    reg [15:0] wait_us;
     reg recalibrating, moved, seek_up, writing, tc_seen, drq_r;
     reg [7:0] steps;
     reg [7:0] format_cyl, format_left;
@@ -220,15 +220,32 @@ module pc386_fdc #(
     wire ready = drive_type[dsel] != 3'd0 && present[dsel] && dor[{2'b10, dsel}] && spun[dsel];
     // Microseconds per byte of the medium in the selected drive.
     wire [5:0] byte_us = spt[dsel] >= 6'd30 ? 6'd8 : spt[dsel] >= 6'd15 ? 6'd16 : 6'd32;
-    wire [23:0] byte_wait = {18'd0, byte_us};
+    wire [15:0] byte_wait = {10'd0, byte_us};
 
     // ---- Time ---------------------------------------------------------------
     wire us;
     pc386_rate #(.N(US_N), .D(US_D)) us_rate (.clk(clk), .reset(reset), .tick(us));
-    wire waited = wait_us == 24'd0;
-    // One step at the data rate: (16 - SRT) x 1, 1.67, 2 or 0.5 ms.
-    wire [10:0] step_unit = rate == 2'd0 ? 11'd1000 : rate == 2'd1 ? 11'd1667 : rate == 2'd2 ? 11'd2000 : 11'd500;
-    wire [15:0] step_us = 16'(step_unit * {7'd0, 5'd16 - {1'b0, srt}});
+    wire waited = wait_us == 16'd0;
+    // One step at the data rate: (16 - SRT) x 1, 1.67, 2 or 0.5 ms, computed
+    // without a hardware multiplier.
+    function automatic [15:0] step_us_for(input [1:0] r, input [3:0] s);
+        reg [4:0] steps_m;
+        reg [13:0] base500;
+        reg [14:0] base1667;
+        begin
+            steps_m = 5'd16 - {1'b0, s};
+            base500 = ({9'd0, steps_m} << 9) - ({9'd0, steps_m} << 3) - ({9'd0, steps_m} << 2);
+            base1667 = ({10'd0, steps_m} << 10) + ({10'd0, steps_m} << 9) +
+                       ({10'd0, steps_m} << 7) + ({10'd0, steps_m} << 1) + {10'd0, steps_m};
+            case (r)
+                2'd0:    step_us_for = {1'b0, base500, 1'b0};
+                2'd1:    step_us_for = {1'b0, base1667};
+                2'd2:    step_us_for = {base500, 2'b00};
+                default: step_us_for = {2'b00, base500};
+            endcase
+        end
+    endfunction
+    wire [15:0] step_us = step_us_for(rate, srt);
 
     // Spin-up per drive, while its motor bit is set.
     integer s;
@@ -265,7 +282,7 @@ module pc386_fdc #(
     reg [63:0] gathered;
     reg [63:0] gathered_word;
     wire [63:0] buffer_word;
-    pc386_ram #(.WIDTH(64), .DEPTH(64), .MLAB(1)) buffer (
+    pc386_ram #(.WIDTH(64), .DEPTH(64), .MLAB(0)) buffer (
         .clk(clk), .write(buffer_write), .waddress(buffer_waddress), .wdata(buffer_wdata),
         .wbyteenable(1'b1), .read(1'b1), .raddress(buffer_raddress), .rdata(buffer_word)
     );
@@ -284,20 +301,14 @@ module pc386_fdc #(
     reg [6:0] fetch_beats;
     reg [7:0] owed;
     reg [5:0] store_word;
-    reg [9:0] store_bytes;                         // bytes kept; later ones are written 00h
+    reg [5:0] store_last_word;                     // words past this were zeroed at write start
     reg [7:0] fill_byte;
-    reg [63:0] store_data;
-    integer lane;
-    always @* begin
-        for (lane = 0; lane < 8; lane = lane + 1)
-            store_data[8 * lane +: 8] = store_fill ? fill_byte :
-                {1'b0, store_word, 3'(lane)} < store_bytes ? buffer_word[8 * lane +: 8] : 8'h00;
-    end
     assign aux_address = sector_word + (storing ? {23'd0, store_word} : 29'd0);
     assign aux_burstcount = storing ? 8'd1 : 8'd64;
     assign aux_read = fetching;
     assign aux_write = storing && store_loaded;
-    assign aux_writedata = store_data;
+    assign aux_writedata = store_fill ? {8{fill_byte}} :
+                           (store_word > store_last_word ? 64'd0 : buffer_word);
     assign aux_byteenable = 8'hff;
     // busy: port 2 traffic queued or in flight, or a DACK in flight (it may
     // give a write's last byte). The shell resets the machine only while it
@@ -333,7 +344,9 @@ module pc386_fdc #(
     wire byte_taken = (dack && drq_r) || pio_take;
     wire [7:0] taken_byte = pio_take ? wdata : dack_wdata;
     always @* begin
-        gathered_word = gathered;
+        // Clear upper byte lanes whenever a new 64-bit word starts so partial-TC
+        // writes need only a single word-index check at store time.
+        gathered_word = index[2:0] == 3'd0 ? 64'd0 : gathered;
         gathered_word[8 * index[2:0] +: 8] = taken_byte;
     end
     // Non-DMA has no TC (the AT's TC comes from the 8237): such a transfer
@@ -393,36 +406,7 @@ module pc386_fdc #(
     // The result phase; R/W and Format raise the interrupt (Bochs's
     // enter_result_phase). Every MSR update follows Bochs's, except NDM,
     // which is set only in a non-DMA execution phase, as on the 82077AA.
-    task automatic enter_result(input [2:0] kind);
-        begin
-            phase <= P_RESULT;
-            msr <= {4'b1101, msr[3:0]};
-            result_index <= 0;
-            result_kind <= kind;
-            drq_r <= 0;
-            pio_irq <= 0;
-            case (kind)
-                R_SENSE: result_size <= 4'd2;
-                R_RW, R_FORMAT: begin result_size <= 4'd7; pending_irq <= 1; reset_sensei <= 0; end
-                R_DUMP: result_size <= 4'd10;
-                default: result_size <= 4'd1;
-            endcase
-        end
-    endtask
-
-    task automatic enter_idle;
-        begin
-            phase <= P_COMMAND;
-            msr <= {4'b1000, msr[3:0]};
-            command_index <= 0;
-            result_size <= 0;
-            drq_r <= 0;
-            pio_irq <= 0;
-        end
-    endtask
-
-    // The end of a software reset: each of the four drive positions answers
-    // a Sense Interrupt Status (C0h-C3h).
+    // ---- Phases (module-scope NBA helpers only; flags live inside always block) --
     task automatic soft_reset;
         begin
             phase <= P_COMMAND; msr <= 8'h80;
@@ -435,44 +419,21 @@ module pc386_fdc #(
         end
     endtask
 
-    // The command's disk left: abnormal termination, not ready.
-    task automatic not_ready;
-        begin
-            st0 <= {5'b01001, head[d], 1'b0, d}; st1 <= 0; st2 <= 0;
-            enter_result(formatting ? R_FORMAT : R_RW);
-        end
-    endtask
-
-    // The guest has finished a write's sector (bytes 0 to index) or a
-    // format's ID: queue its store, which no reset can stop.
     task automatic queue_store(input fill);
         begin
             store_due <= 1; target_lba <= lba; target_drive <= dsel;
-            store_fill <= fill; store_bytes <= {1'b0, index} + 10'd1;
+            store_fill <= fill; store_last_word <= index[8:3];
             ex <= X_STORE_WAIT;
         end
     endtask
 
-    // The drive's inward stop, which is the mechanism and not the register.
-    // The limit is the configured drive type, the drive rather than the disk
-    // in it: type 1 is the 40-track 360K drive and types 2 to 5 are
-    // 80-track. A head cannot pass it however many more pulses arrive, while
-    // the PCN counts them all and wraps (5.2.5).
     wire [7:0] last_track = drive_type[dsel] == 3'd1 ? 8'd39 : 8'd79;
-
-    // Where a transfer's implied seek leaves the selected drive: it steps
-    // by the distance from the named unit's PCN to the command's cylinder,
-    // and the head stops at the track-zero sensor however many more steps
-    // out are asked for, as it stops at the last track going in.
     wire signed [10:0] implied_step = $signed({3'd0, command[2]}) - $signed({3'd0, pcn[d]});
     wire signed [10:0] implied_target = $signed({3'd0, physical_cyl[dsel]}) + implied_step;
     wire [7:0] implied_cyl = implied_target < 11'sd0 ? 8'd0 :
                              implied_target > $signed({3'd0, last_track}) ? last_track :
                              8'(implied_target);
 
-    // The seek a read or write makes before its transfer: the controller
-    // steps the selected drive there and takes the named unit's PCN with it,
-    // and those step pulses clear the drive's disk-change line.
     task automatic implied_seek;
         begin
             physical_cyl[dsel] <= implied_cyl;
@@ -481,45 +442,18 @@ module pc386_fdc #(
         end
     endtask
 
-    task automatic fail(input [2:0] kind, input h, input [7:0] status1);
-        begin
-            st0 <= {5'b01000, h, 1'b0, d}; st1 <= status1; st2 <= 0;
-            enter_result(kind);
-        end
-    endtask
-
-    // Move to the next sector. Past EOT the command's own C advances, as
-    // the result phase table has it, and nothing else does: the controller
-    // issues no step pulse here, so the head stays where the transfer's
-    // implied seek put it and the disk-change line stays as it was.
-    task automatic step_sector;
-        begin
-            sector[d] <= wrap ? 8'd1 : next_sector;
-            if (wrap && mt) head[d] <= !head[d];
-            if (cylinder_step) cyl[d] <= stepped_cyl >= tracks ? tracks : stepped_cyl;
-        end
-    endtask
-
-    // The end of a read or write: past EOT without TC is abnormal (ST1 EN);
-    // otherwise normal, at the next sector.
-    task automatic finish_transfer(input error_eot);
-        begin
-            if (error_eot) begin
-                st0 <= {5'b01000, head[d], 1'b0, d}; st1 <= 8'h80; st2 <= 0;
-            end else begin
-                step_sector();
-                st0 <= {5'd0, wrap && mt ? !head[d] : head[d], 1'b0, d}; st1 <= 0;
-                st2 <= base == C_READ_DELETED && !sk ? 8'h40 : 8'h00;
-            end
-            enter_result(R_RW);
-        end
-    endtask
-
     integer k;
-    always @(posedge clk) begin
+    always @(posedge clk) begin : main
+        reg do_idle, do_result, do_step_sec, do_clear_msr_lo;
+        reg do_not_ready, do_fail, do_finish, finish_eot, fail_h;
+        reg [2:0] next_res_kind, fail_kind;
+        reg [7:0] fail_s1;
+        do_idle = 0; do_result = 0; do_step_sec = 0; do_clear_msr_lo = 0;
+        do_not_ready = 0; do_fail = 0; do_finish = 0; finish_eot = 0; fail_h = 0;
+        next_res_kind = R_ST0; fail_kind = R_ST0; fail_s1 = 8'h00;
         dack_done <= 0;
         buffer_write <= 0;
-        if (us && !waited) wait_us <= wait_us - 24'd1;
+        if (us && !waited) wait_us <= wait_us - 16'd1;
         if (aux_readdatavalid && owed != 8'd0) owed <= owed - 8'd1;
         if (reset) begin
             dor <= 8'h0c; xd <= 0; msr <= 8'h80; rate <= 2'd2; nd <= 0; lock <= 0;
@@ -535,7 +469,7 @@ module pc386_fdc #(
             index <= 0; dack_rdata <= 8'hff;
             target_lba <= 0; target_drive <= 0;
             fetching <= 0; storing <= 0; store_due <= 0; store_loaded <= 0; store_fill <= 0;
-            fetch_beats <= 0; owed <= 0; store_word <= 0; store_bytes <= 0; fill_byte <= 0; written <= 0;
+            fetch_beats <= 0; owed <= 0; store_word <= 0; store_last_word <= 0; fill_byte <= 0; written <= 0;
             buffer_waddress <= 0; buffer_wdata <= 0; gathered <= 0;
         end else begin
             // A disk leaving or arriving sets its drive's change latch.
@@ -577,7 +511,7 @@ module pc386_fdc #(
                         // Into reset: Bochs's MSR shows busy until the release.
                         phase <= P_RESET; msr <= 8'h10; drq_r <= 0; pio_irq <= 0;
                     end else if (!dor[2] && wdata[2]) begin
-                        phase <= P_RESETTING; wait_us <= 24'(RESET_US);
+                        phase <= P_RESETTING; wait_us <= 16'(RESET_US);
                     end
                     dor <= wdata;
                 end
@@ -585,18 +519,18 @@ module pc386_fdc #(
                     rate <= wdata[1:0];
                     if (wdata[7]) begin
                         msr <= 8'h00; dor <= 8'h0c; drq_r <= 0; pio_irq <= 0;
-                        phase <= P_RESETTING; wait_us <= 24'(RESET_US);
+                        phase <= P_RESETTING; wait_us <= 16'(RESET_US);
                     end
                 end
                 3'd7: rate <= wdata[1:0];
                 3'd5: if (phase == P_COMMAND) begin
-                    command[command_index] <= wdata;
+                    if (command_index < 4'd7) command[command_index[2:0]] <= wdata;
                     if (command_index == 4'd0) begin
                         left <= 2'b00;
                         msr <= {4'b1001, msr[3:0]};
                         if (command_size(wdata) == 4'd0) begin
                             st0 <= 8'h80;
-                            enter_result(R_ST0);
+                            do_result = 1; next_res_kind = R_ST0;
                         end else begin
                             if (wdata != 8'h08) begin st0 <= 0; st1 <= 0; st2 <= 0; end
                             command_size_r <= command_size(wdata);
@@ -619,15 +553,15 @@ module pc386_fdc #(
                     pending_irq <= 0;
                     result_index <= result_index + 4'd1;
                     if (result_index + 4'd1 >= result_size) begin
-                        enter_idle();
-                        msr <= 8'h80;
+                        do_idle = 1;
+                        do_clear_msr_lo = 1;
                     end else msr <= {msr[7:4], 4'd0};
                 end else if (phase == P_COMMAND && command_index == 4'd0) begin
                     // No result to read: Bochs answers the last result byte
                     // and enters a result phase of one 80h.
                     st0 <= 8'h80;
-                    enter_result(R_ST0);
-                    msr <= 8'hd0;
+                    do_result = 1; next_res_kind = R_ST0;
+                    do_clear_msr_lo = 1;
                 end
             end
 
@@ -641,7 +575,7 @@ module pc386_fdc #(
                         8'h03: begin
                             srt <= command[1][7:4]; hut <= command[1][3:0];
                             hlt <= command[2][7:1]; nd <= command[2][0];
-                            enter_idle();
+                            do_idle = 1;
                         end
                         8'h04: begin
                             head[command_drive] <= command[1][2];
@@ -654,7 +588,7 @@ module pc386_fdc #(
                             st3 <= {1'b0, present[dsel] && write_protect[dsel], 1'b1,
                                     drive_type[dsel] != 3'd0 && physical_cyl[dsel] == 8'd0, 1'b1,
                                     command[1][2], 1'b0, dsel};
-                            enter_result(R_ST3);
+                            do_result = 1; next_res_kind = R_ST3;
                         end
                         8'h07, 8'h0f, 8'h8f, 8'hcf: begin
                             // Recalibrate and the seeks: the cylinder moves now
@@ -678,7 +612,7 @@ module pc386_fdc #(
                             // leaves it where the head stopped.
                             if (op == 8'h07) pcn[command_drive] <= 0;
                             msr <= {6'd0, command_drive, !command_drive};
-                            wait_us <= {8'd0, step_us};
+                            wait_us <= step_us;
                             ex <= X_STEP;
                         end
                         8'h08: begin
@@ -686,17 +620,17 @@ module pc386_fdc #(
                             if (reset_sensei != 3'd0) begin
                                 st0 <= {st0[7:3], 1'b0, 2'(3'd4 - reset_sensei)};
                                 reset_sensei <= reset_sensei - 3'd1;
-                                enter_result(R_SENSE);
+                                do_result = 1; next_res_kind = R_SENSE;
                             end else if (!pending_irq) begin
                                 st0 <= 8'h80;
-                                enter_result(R_ST0);
-                            end else enter_result(R_SENSE);
+                                do_result = 1; next_res_kind = R_ST0;
+                            end else begin do_result = 1; next_res_kind = R_SENSE; end
                         end
-                        8'h10: enter_result(R_VERSION);
-                        8'h13: begin config_byte <= command[2]; pretrk <= command[3]; enter_idle(); end
-                        8'h14, 8'h94: begin lock <= op[7]; enter_result(R_LOCK); end
-                        8'h0e: enter_result(R_DUMP);
-                        8'h12: begin perp <= command[1]; enter_idle(); end
+                        8'h10: begin do_result = 1; next_res_kind = R_VERSION; end
+                        8'h13: begin config_byte <= command[2]; pretrk <= command[3]; do_idle = 1; end
+                        8'h14, 8'h94: begin lock <= op[7]; do_result = 1; next_res_kind = R_LOCK; end
+                        8'h0e: begin do_result = 1; next_res_kind = R_DUMP; end
+                        8'h12: begin perp <= command[1]; do_idle = 1; end
                         default: begin
                             // Read ID, Format Track, and the reads and writes.
                             xd <= command_drive;
@@ -709,7 +643,7 @@ module pc386_fdc #(
                                 // The head in the ID differs from the drive's (Bochs, SF #439945).
                                 st0 <= {5'b01000, head[command_drive], 1'b0, command_drive};
                                 st1 <= 8'h04; st2 <= 0;
-                                enter_result(R_RW);
+                                do_result = 1; next_res_kind = R_RW;
                             end else ex <= X_READY;
                         end
                     endcase
@@ -738,25 +672,25 @@ module pc386_fdc #(
                         end
                     end
                     if (steps <= 8'd1) begin
-                        wait_us <= moved ? 24'(SETTLE_US) : 24'd0;
+                        wait_us <= moved ? 16'(SETTLE_US) : 16'd0;
                         ex <= X_SETTLE;
                     end else begin
                         steps <= steps - 8'd1;
-                        wait_us <= {8'd0, step_us};
+                        wait_us <= step_us;
                     end
                 end
                 X_SETTLE: if (waited) begin
                     if (recalibrating)
                         st0 <= {(drive_type[dsel] == 3'd0 || !dor[{2'b10, dsel}]) ? 4'b0111 : 4'b0010, 3'd0, d};
                     pending_irq <= 1; reset_sensei <= 0;
-                    enter_idle();
+                    do_idle = 1;
                 end
                 // A command that touches the disk waits for its drive; if
                 // the disk it started with leaves (during spin-up, say), it
                 // ends rather than carry on with another.
                 // A store still running (one a reset cut into) finishes
                 // before the next command uses the drive or the fill byte.
-                X_READY: if (disk_left) not_ready();
+                X_READY: if (disk_left) do_not_ready = 1;
                 else if (ready && !storing && !store_due) begin
                     if (base == C_READ_ID) begin
                         if (!mfm || head[d] && !two_sided[dsel] || physical_cyl[dsel] >= tracks) begin
@@ -767,12 +701,12 @@ module pc386_fdc #(
                             cyl[d] <= physical_cyl[dsel];
                             sector[d] <= sector[d] >= sectors_per_track ? 8'd1 : sector[d] + 8'd1;
                         end
-                        wait_us <= {9'd0, byte_us, 9'd0};   // a sector's time
+                        wait_us <= {1'b0, byte_us, 9'd0};   // a sector's time
                         ex <= X_READ_ID;
                     end else if (formatting) begin
-                        if (!mfm) fail(R_FORMAT, head[d], 8'h01);
-                        else if (command[2] != 8'd2) fail(R_FORMAT, head[d], 8'h04);
-                        else if (write_protect[dsel]) fail(R_FORMAT, head[d], 8'h02);
+                        if (!mfm) begin do_fail = 1; fail_kind = R_FORMAT; fail_h = head[d]; fail_s1 = 8'h01; end
+                        else if (command[2] != 8'd2) begin do_fail = 1; fail_kind = R_FORMAT; fail_h = head[d]; fail_s1 = 8'h04; end
+                        else if (write_protect[dsel]) begin do_fail = 1; fail_kind = R_FORMAT; fail_h = head[d]; fail_s1 = 8'h02; end
                         else begin
                             format_left <= command[3] > sectors_per_track ? sectors_per_track : command[3];
                             fill_byte <= command[5];
@@ -781,12 +715,12 @@ module pc386_fdc #(
                             wait_us <= byte_wait;
                             ex <= X_BYTE_WAIT;
                         end
-                    end else if (!mfm) fail(R_RW, command[3][0], 8'h01);
+                    end else if (!mfm) begin do_fail = 1; fail_kind = R_RW; fail_h = command[3][0]; fail_s1 = 8'h01; end
                     else if (command[5] != 8'd2 || command[2] >= tracks || command[4] == 8'd0 ||
                              command[4] > sectors_per_track || command[3][0] && !two_sided[dsel]) begin
                         cyl[d] <= command[2]; head[d] <= command[3][0]; sector[d] <= command[4];
                         implied_seek();
-                        fail(R_RW, command[3][0], 8'h04);
+                        do_fail = 1; fail_kind = R_RW; fail_h = command[3][0]; fail_s1 = 8'h04;
                     end else begin
                         cyl[d] <= command[2]; head[d] <= command[3][0]; sector[d] <= command[4];
                         eot[d] <= command[6] == 8'd0 ? sectors_per_track : command[6];
@@ -795,22 +729,22 @@ module pc386_fdc #(
                         // named unit's own distance, so a command that names
                         // another drive can leave that head away from the
                         // cylinder it asked for: no ID field there carries it.
-                        if (implied_cyl != command[2]) fail(R_RW, command[3][0], 8'h04);
-                        else if (writing && write_protect[dsel]) fail(R_RW, command[3][0], 8'h02);
+                        if (implied_cyl != command[2]) begin do_fail = 1; fail_kind = R_RW; fail_h = command[3][0]; fail_s1 = 8'h04; end
+                        else if (writing && write_protect[dsel]) begin do_fail = 1; fail_kind = R_RW; fail_h = command[3][0]; fail_s1 = 8'h02; end
                         else if (writing) begin
                             wait_us <= byte_wait;
                             ex <= X_BYTE_WAIT;
                         end else ex <= X_FETCH;
                     end
                 end
-                X_READ_ID: if (disk_left) not_ready();
-                else if (waited) enter_result(R_RW);
+                X_READ_ID: if (disk_left) do_not_ready = 1;
+                else if (waited) begin do_result = 1; next_res_kind = R_RW; end
                 // A read's next sector from the image.
-                X_FETCH: if (disk_left) not_ready();
+                X_FETCH: if (disk_left) do_not_ready = 1;
                 else if (ready && owed == 8'd0 && !storing && !store_due) begin
-                    if (cyl[d] >= tracks || sector[d] > sectors_per_track || head[d] && !two_sided[dsel])
-                        fail(R_RW, head[d], 8'h04);
-                    else begin
+                    if (cyl[d] >= tracks || sector[d] > sectors_per_track || head[d] && !two_sided[dsel]) begin
+                        do_fail = 1; fail_kind = R_RW; fail_h = head[d]; fail_s1 = 8'h04;
+                    end else begin
                         target_lba <= lba; target_drive <= dsel;
                         fetching <= 1; fetch_beats <= 0;
                         ex <= X_FETCH_WAIT;
@@ -822,7 +756,7 @@ module pc386_fdc #(
                     ex <= X_BYTE_WAIT;
                 end
                 // A byte, offered once its byte time has passed.
-                X_BYTE_WAIT: if (disk_left) not_ready();
+                X_BYTE_WAIT: if (disk_left) do_not_ready = 1;
                 else if (waited && !storing && !store_due && !fence_closed) begin
                     ex <= X_BYTE;
                     if (pio) begin
@@ -841,14 +775,16 @@ module pc386_fdc #(
                         // disk ends the command at once (Bochs); a mismatch
                         // anywhere else ends it at the ID's last byte.
                         id_byte <= id_byte + 2'd1;
-                        if (id_byte == 2'd0 && taken_byte >= tracks) fail(R_FORMAT, head[d], 8'h04);
-                        else if (id_byte == 2'd3 && (format_bad || taken_byte != 8'd2)) fail(R_FORMAT, head[d], 8'h04);
-                        else if (id_byte == 2'd3 && disk_left) not_ready();
+                        if (id_byte == 2'd0 && taken_byte >= tracks) begin
+                            do_fail = 1; fail_kind = R_FORMAT; fail_h = head[d]; fail_s1 = 8'h04;
+                        end else if (id_byte == 2'd3 && (format_bad || taken_byte != 8'd2)) begin
+                            do_fail = 1; fail_kind = R_FORMAT; fail_h = head[d]; fail_s1 = 8'h04;
+                        end else if (id_byte == 2'd3 && disk_left) do_not_ready = 1;
                         else if (id_byte == 2'd3) queue_store(1'b1);
-                        else if (taken_tc && disk_left) not_ready();
+                        else if (taken_tc && disk_left) do_not_ready = 1;
                         else if (taken_tc) begin
                             st0 <= {5'd0, head[d], 1'b0, d};
-                            enter_result(R_FORMAT);
+                            do_result = 1; next_res_kind = R_FORMAT;
                         end else begin
                             wait_us <= byte_wait;
                             ex <= X_BYTE_WAIT;
@@ -876,12 +812,12 @@ module pc386_fdc #(
                         if (index == 9'd511 || taken_tc) begin
                             // A write's store checks for a departed disk;
                             // a read that ends here checks now.
-                            if (writing && disk_left) not_ready();
+                            if (writing && disk_left) do_not_ready = 1;
                             else if (writing) queue_store(1'b0);
-                            else if ((taken_tc || end_of_track) && disk_left) not_ready();
-                            else if (taken_tc || end_of_track) finish_transfer(end_of_track && !taken_tc);
+                            else if ((taken_tc || end_of_track) && disk_left) do_not_ready = 1;
+                            else if (taken_tc || end_of_track) begin do_finish = 1; finish_eot = end_of_track && !taken_tc; end
                             else begin
-                                step_sector();
+                                do_step_sec = 1;
                                 ex <= X_FETCH;
                             end
                         end else begin
@@ -892,21 +828,21 @@ module pc386_fdc #(
                 end
                 // Write and format: the sector's store, queued with its last
                 // byte, has landed.
-                X_STORE_WAIT: if (disk_left) not_ready();
+                X_STORE_WAIT: if (disk_left) do_not_ready = 1;
                 else if (!storing && !store_due) begin
                     if (formatting) begin
                         id_byte <= 0;
                         if (format_left <= 8'd1 || tc_seen) begin
                             st0 <= {5'd0, head[d], 1'b0, d}; st1 <= 0; st2 <= 0;
-                            enter_result(R_FORMAT);
+                            do_result = 1; next_res_kind = R_FORMAT;
                         end else begin
                             format_left <= format_left - 8'd1;
                             wait_us <= byte_wait;
                             ex <= X_BYTE_WAIT;
                         end
-                    end else if (tc_seen || end_of_track) finish_transfer(end_of_track && !tc_seen);
+                    end else if (tc_seen || end_of_track) begin do_finish = 1; finish_eot = end_of_track && !tc_seen; end
                     else begin
-                        step_sector();
+                        do_step_sec = 1;
                         index <= 0;
                         wait_us <= byte_wait;
                         ex <= X_BYTE_WAIT;
@@ -914,7 +850,51 @@ module pc386_fdc #(
                 end
                 default: ;
             endcase
+
+            if (do_not_ready) begin
+                st0 <= {5'b01001, head[d], 1'b0, d}; st1 <= 0; st2 <= 0;
+                do_result = 1; next_res_kind = formatting ? R_FORMAT : R_RW;
+            end else if (do_fail) begin
+                st0 <= {5'b01000, fail_h, 1'b0, d}; st1 <= fail_s1; st2 <= 0;
+                do_result = 1; next_res_kind = fail_kind;
+            end else if (do_finish) begin
+                if (finish_eot) begin
+                    st0 <= {5'b01000, head[d], 1'b0, d}; st1 <= 8'h80; st2 <= 0;
+                end else begin
+                    do_step_sec = 1;
+                    st0 <= {5'd0, wrap && mt ? !head[d] : head[d], 1'b0, d}; st1 <= 0;
+                    st2 <= base == C_READ_DELETED && !sk ? 8'h40 : 8'h00;
+                end
+                do_result = 1; next_res_kind = R_RW;
+            end
+
+            if (do_step_sec) begin
+                sector[d] <= wrap ? 8'd1 : next_sector;
+                if (wrap && mt) head[d] <= !head[d];
+                if (cylinder_step) cyl[d] <= stepped_cyl >= tracks ? tracks : stepped_cyl;
+            end
+            if (do_result) begin
+                phase <= P_RESULT;
+                msr <= {4'b1101, do_clear_msr_lo ? 4'd0 : msr[3:0]};
+                result_index <= 0;
+                result_kind <= next_res_kind;
+                drq_r <= 0;
+                pio_irq <= 0;
+                case (next_res_kind)
+                    R_SENSE: result_size <= 4'd2;
+                    R_RW, R_FORMAT: begin result_size <= 4'd7; pending_irq <= 1; reset_sensei <= 0; end
+                    R_DUMP: result_size <= 4'd10;
+                    default: result_size <= 4'd1;
+                endcase
+            end else if (do_idle) begin
+                phase <= P_COMMAND;
+                msr <= {4'b1000, do_clear_msr_lo ? 4'd0 : msr[3:0]};
+                command_index <= 0;
+                result_size <= 0;
+                drq_r <= 0;
+                pio_irq <= 0;
+            end
         end
     end
-    wire unused = ^{perp[7], command[8], command[7]};
+    wire unused = perp[7];
 endmodule

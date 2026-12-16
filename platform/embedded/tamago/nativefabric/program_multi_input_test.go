@@ -921,7 +921,7 @@ func TestProgramMultiInputPlatformTenfootBluetoothSettings(t *testing.T) {
 	}
 	for range btIdx {
 		src.pads(
-			usbhub.GamepadUpdate{State: usb.GamepadState{Hat: 4}},
+			usbhub.GamepadUpdate{State: usb.GamepadState{Hat: 2}},
 			usbhub.GamepadUpdate{State: usb.GamepadState{Hat: -1}},
 		)
 		step()
@@ -1427,7 +1427,7 @@ func TestProgramMultiInputPlatformControllersUIFamilyGlyphsAndPerPadProfiles(t *
 			if row.ID == "section-controllers" {
 				hasControllersRow = true
 				for j := 0; j < i; j++ {
-					app.HandleCommand(tenfoot.CmdDown, at)
+					app.HandleCommand(tenfoot.CmdRight, at)
 				}
 				app.HandleCommand(tenfoot.CmdSelect, at)
 				break
@@ -1754,7 +1754,7 @@ func TestProgramMultiInputPlatformRefreshesPadIdentityOnBluetoothGeneration(t *t
 			continue
 		}
 		for range i {
-			app.HandleCommand(tenfoot.CmdDown, time.Now())
+			app.HandleCommand(tenfoot.CmdRight, time.Now())
 		}
 		app.HandleCommand(tenfoot.CmdSelect, time.Now())
 		break
@@ -1826,7 +1826,7 @@ func TestProgramMultiInputPlatformQueuedPadEdgesAndGenericHIDLearn(t *testing.T)
 	for i, row := range app.Snapshot().Settings.Rows {
 		if row.ID == "section-controllers" {
 			for j := 0; j < i; j++ {
-				app.HandleCommand(tenfoot.CmdDown, time.Now())
+				app.HandleCommand(tenfoot.CmdRight, time.Now())
 			}
 			app.HandleCommand(tenfoot.CmdSelect, time.Now())
 			break
@@ -2098,7 +2098,7 @@ func TestProgramMultiInputPlatformGenericHIDHighButtonsAndExtraAxes(t *testing.T
 	for i, row := range app.Snapshot().Settings.Rows {
 		if row.ID == "section-controllers" {
 			for j := 0; j < i; j++ {
-				app.HandleCommand(tenfoot.CmdDown, time.Now())
+				app.HandleCommand(tenfoot.CmdRight, time.Now())
 			}
 			app.HandleCommand(tenfoot.CmdSelect, time.Now())
 			break
@@ -2390,7 +2390,7 @@ func TestProgramMultiInputSelectStartSettingsChord(t *testing.T) {
 	for i, row := range app.Snapshot().Settings.Rows {
 		if row.ID == "section-controllers" {
 			for j := 0; j < i; j++ {
-				app.HandleCommand(tenfoot.CmdDown, time.Now())
+				app.HandleCommand(tenfoot.CmdRight, time.Now())
 			}
 			app.HandleCommand(tenfoot.CmdSelect, time.Now())
 			openedControllers = app.Snapshot().Controllers.Open

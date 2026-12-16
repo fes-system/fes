@@ -198,7 +198,36 @@ func hex32(v uint32) string {
 
 func makeSyntheticBundleMembers(t *testing.T, priv ed25519.PrivateKey) map[string][]byte {
 	t.Helper()
-	bi := `{"format":2,"parameters":{"identity_policy":"design-v1","personas":"idle,zx81,486sx"},"source_inputs":{"a.v":"0000000000000000000000000000000000000000000000000000000000000000"}}`
+	staticParams := map[string]any{
+		"clock_reset_sha256":    "b3c7fb4298eef9ea81ed983633dd4eb527fb55423d73d0d605f24129c774ccc6",
+		"contract":              "de25-hdmi-pr-shell-v1",
+		"device":                "A5EB013BB23BE4SCS",
+		"hps_initialization":    "HPS FIRST",
+		"interface_sha256":      "065439cd6a8ba612b0d71e14b5069b6d8238fce8b250b9f9a5cc05929322f015",
+		"pixel_clock_hz":        74250000,
+		"placement":             "X2 Y5 X100 Y49",
+		"programming_profile":   "de25-linux-computer-v1",
+		"routing":               "X1 Y4 X101 Y50",
+		"source_closure_policy": "tracked-source-v1",
+		"system_clock_hz":       100000000,
+	}
+	recordParams := map[string]any{"identity_policy": "design-v1", "personas": "idle,zx81,486sx"}
+	for k, v := range staticParams {
+		recordParams[k] = v
+	}
+	paramsRaw, _ := json.Marshal(recordParams)
+	paramsJSON := string(paramsRaw)
+	srcJSON := `{"a.v":"` + strings.Repeat("0", 64) + `"}`
+	toolsJSON := `{"quartus":"26.3"}`
+	staticShellObj := map[string]any{
+		"format":        1,
+		"kind":          "de25-hdmi-pr-static-shell",
+		"parameters":    staticParams,
+		"source_inputs": map[string]any{"a.v": strings.Repeat("0", 64)},
+		"tools":         map[string]any{"quartus": "26.3"},
+	}
+	staticShellRaw, _ := json.Marshal(staticShellObj)
+	bi := `{"format":2,"parameters":` + paramsJSON + `,"source_inputs":` + srcJSON + `,"tools":` + toolsJSON + `}`
 	var bv jsonVal
 	var err error
 	bv, err = parseStrictJSONObject([]byte(bi))
@@ -217,9 +246,12 @@ func makeSyntheticBundleMembers(t *testing.T, priv ed25519.PrivateKey) map[strin
 	desCanon, _ := canonicalJSON(design, false)
 	desHash := domainDigest("fes-design-v1", desCanon)
 	buildID := desHash[:32]
-	ctrlBuildID := domainDigest("fes-de25-hdmi-pr-control-v1", []byte(buildID))[:32]
+	ctrlBuildID, err := ControlBuildIDForStaticShell(staticShellRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	biFull := `{"format":2,"identities":{"design":"` + desHash + `","record":"` + recHash + `"},"parameters":{"identity_policy":"design-v1","personas":"idle,zx81,486sx"},"source_inputs":{"a.v":"0000000000000000000000000000000000000000000000000000000000000000"}}`
+	biFull := `{"format":2,"identities":{"design":"` + desHash + `","record":"` + recHash + `"},"parameters":` + paramsJSON + `,"source_inputs":` + srcJSON + `,"tools":` + toolsJSON + `}`
 
 	shellBytes := []byte("SHELL-RBF-BYTES-1234")
 	idleBytes := []byte("IDLE-RBF-BYTES-1234")
@@ -253,7 +285,7 @@ func makeSyntheticBundleMembers(t *testing.T, priv ed25519.PrivateKey) map[strin
 			"fes_pr_control":         "0x10700",
 		},
 		"device":           deviceName,
-		"format":           1,
+		"format":           bundleFormat,
 		"interface_sha256": expectedInterfaceSHA,
 		"kind":             bundleKind,
 		"personas": []any{
@@ -265,6 +297,7 @@ func makeSyntheticBundleMembers(t *testing.T, priv ed25519.PrivateKey) map[strin
 		"programming_profile": programmingProfileName,
 		"root_qdb_sha256":     rootQDB,
 		"shell":               map[string]any{"file": "shell.core.rbf", "sha256": shellSHA, "size": len(shellBytes)},
+		"static_shell":        staticShellObj,
 	}
 	rawNoPkg, _ := json.Marshal(manNoPkg)
 	mv, _ := parseStrictJSONObject(rawNoPkg)
@@ -963,5 +996,73 @@ func TestInstallChunksVerifyMetadataAndPrecheck(t *testing.T) {
 	prePath, err := store.Precheck(ctx, "", arcPath)
 	if err != nil || prePath.PackageID != info.PackageID {
 		t.Fatalf("Precheck path err=%v info=%+v", err, prePath)
+	}
+}
+
+// TestControlBuildIDDerivationAndSchemaVersion checks schema v2 binds
+// control_build_id to the static shell identity and refuses the old
+// build_id derivation and schema v1 with specific errors.
+func TestControlBuildIDDerivationAndSchemaVersion(t *testing.T) {
+	base := makeSyntheticBundleMembers(t, nil)
+	if _, err := verifyMembers(base, VerifyOptions{}, ""); err != nil {
+		t.Fatalf("schema v2 with static-shell derivation rejected: %v", err)
+	}
+	rewrite := func(mutate func(m map[string]any)) map[string][]byte {
+		dec := json.NewDecoder(bytes.NewReader(base["manifest.json"]))
+		dec.UseNumber()
+		var m map[string]any
+		if err := dec.Decode(&m); err != nil {
+			t.Fatal(err)
+		}
+		delete(m, "package_id")
+		mutate(m)
+		raw, _ := json.Marshal(m)
+		mv, err := parseStrictJSONObject(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mc, _ := canonicalJSON(mv, true)
+		m["package_id"] = domainDigest("fes-hdmi-pr-shell-bundle-v1", mc)
+		out := map[string][]byte{}
+		for k, v := range base {
+			out[k] = v
+		}
+		out["manifest.json"], _ = json.Marshal(m)
+		return out
+	}
+	setControl := func(m map[string]any, id string) {
+		m["control_build_id"] = id
+		for _, p := range m["personas"].([]any) {
+			p.(map[string]any)["selection"].(map[string]any)["control_build_id"] = id
+		}
+	}
+	oldDerivation := func(m map[string]any) {
+		setControl(m, domainDigest("fes-de25-hdmi-pr-control-v1", []byte(m["build_id"].(string)))[:32])
+	}
+	cases := []struct {
+		name   string
+		mutate func(map[string]any)
+		want   string
+	}{
+		{"v2 with old build_id derivation", oldDerivation, "control_build_id differs from its static shell identity"},
+		{"v1 with new derivation", func(m map[string]any) { m["format"] = 1 }, "format 1 is no longer accepted"},
+		{"v1 with old derivation", func(m map[string]any) {
+			m["format"] = 1
+			delete(m, "static_shell")
+			oldDerivation(m)
+		}, "format 1 is no longer accepted"},
+		{"missing static shell", func(m map[string]any) { delete(m, "static_shell") }, "static_shell keys differ"},
+		{"static tools differ", func(m map[string]any) {
+			m["static_shell"].(map[string]any)["tools"] = map[string]any{"quartus": "26.4"}
+		}, "static_shell tools differ"},
+		{"persona selection in static parameters", func(m map[string]any) {
+			m["static_shell"].(map[string]any)["parameters"].(map[string]any)["personas"] = "idle"
+		}, "static_shell parameter set differs"},
+	}
+	for _, tc := range cases {
+		_, err := verifyMembers(rewrite(tc.mutate), VerifyOptions{}, "")
+		if !errors.Is(err, ErrInvalidBundle) || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want ErrInvalidBundle containing %q", tc.name, err, tc.want)
+		}
 	}
 }

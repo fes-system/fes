@@ -11,6 +11,7 @@
 #include "native/core_driver.hpp"
 #include "native/core_package.hpp"
 #include "native/de25_core_contract.hpp"
+#include "native/de25_mister_shell.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
 #include "native/core_composition.hpp"
 #include "native/ata_disk.hpp"
@@ -315,6 +316,16 @@ InputRecipe GamepadRecipe(ProgrammingProfile profile)
 		recipe.x = kDreamcastInputX;
 		recipe.y = kDreamcastInputY;
 		recipe.analog_stick = true;
+	}
+	if (profile == ProgrammingProfile::de25_mister_shell_v1) {
+		// The shell driver maps these to the core's own joystick bits.
+		recipe.player_command = 2;
+		recipe.up = kMisterShellPadUp; recipe.down = kMisterShellPadDown;
+		recipe.left = kMisterShellPadLeft; recipe.right = kMisterShellPadRight;
+		recipe.a = kMisterShellPadA; recipe.b = kMisterShellPadB;
+		recipe.x = kMisterShellPadX; recipe.y = kMisterShellPadY;
+		recipe.l = kMisterShellPadL; recipe.r = kMisterShellPadR;
+		recipe.select = kMisterShellPadSelect; recipe.start = kMisterShellPadStart;
 	}
 	if (IsMisterCartridgeProfile(profile)) {
 		recipe.player_command = 2;
@@ -1258,7 +1269,7 @@ Capabilities NativeHardware::capabilities() const
    shell.id = generated::FesMisterShellABIID; shell.major = generated::FesMisterShellABIMajor;
    shell.minor = generated::FesMisterShellABIMinor;
    shell.interfaces = {{"fes.audio.pcm-s16-stereo-48k",1,0}, {"fes.fabric.de25-scanout",1,3},
-    {"fes.fabric.video.display-plane",1,0}, {"fes.video.fixed-720p60",1,0},
+    {"fes.fabric.video.display-plane",1,0}, {"fes.gamepad",1,0}, {"fes.video.fixed-720p60",1,0},
     {"fes.video.session-display",1,0}};
    result.abis.push_back(std::move(shell));
   }
@@ -3047,7 +3058,8 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		admitted->profile_ == ProgrammingProfile::de25_linux_menu_v1 ||
 		admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1 ||
 		admitted->profile_ == ProgrammingProfile::de25_mister_shell_v1;
-	const bool fes_gamepad = (fes_gp || mister_cartridge || admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1) &&
+	const bool fes_gamepad = (fes_gp || mister_cartridge || admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1 ||
+		admitted->profile_ == ProgrammingProfile::de25_mister_shell_v1) &&
 		RequiresFesGamepad(admitted->opened_.descriptor);
 	error = StopInput(Deadline(clock_, timeouts_.core_io_ms));
 	log_.Write({"load_core", admitted->opened_.descriptor.core.system,

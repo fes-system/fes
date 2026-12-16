@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/de25_mister_shell.hpp"
 
+#include <algorithm>
+#include <cctype>
+#include <cstring>
+
 namespace mister { namespace native {
 namespace {
 using namespace generated;
@@ -263,11 +267,50 @@ std::string MisterCoreName(const std::string& config)
 	return config.substr(0, config.find(';'));
 }
 
+std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std::string& config)
+{
+	std::vector<std::pair<std::uint16_t, std::uint32_t>> map = {{kMisterShellPadRight, 1u << 0},
+		{kMisterShellPadLeft, 1u << 1}, {kMisterShellPadDown, 1u << 2}, {kMisterShellPadUp, 1u << 3}};
+	static const struct { const char* name; std::uint16_t bit; } pad[] = {{"a", kMisterShellPadA},
+		{"b", kMisterShellPadB}, {"x", kMisterShellPadX}, {"y", kMisterShellPadY}, {"l", kMisterShellPadL},
+		{"r", kMisterShellPadR}, {"select", kMisterShellPadSelect}, {"start", kMisterShellPadStart}};
+	auto field = [&](const char* prefix) {
+		for (std::size_t start = 0; start <= config.size();) {
+			std::size_t end = config.find(';', start);
+			if (end == std::string::npos) end = config.size();
+			const std::string item = config.substr(start, end - start);
+			if (item.compare(0, std::strlen(prefix), prefix) == 0) return item.substr(std::strlen(prefix));
+			start = end + 1;
+		}
+		return std::string();
+	};
+	std::string names = field("jn,");
+	if (names.empty()) names = field("J1,");
+	if (names.empty()) names = field("J,");
+	std::uint32_t joystick_bit = 1u << 4;
+	for (std::size_t start = 0; start <= names.size() && joystick_bit; joystick_bit <<= 1) {
+		std::size_t end = names.find(',', start);
+		if (end == std::string::npos) end = names.size();
+		std::string name = names.substr(start, std::min(end, names.find('|', start)) - start);
+		for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
+		for (const auto& entry : pad) {
+			// A pad button drives one core button: the first that names it.
+			const bool used = std::any_of(map.begin(), map.end(),
+				[&](const auto& m) { return m.first == entry.bit; });
+			if (name == entry.name && !used) map.push_back({entry.bit, joystick_bit});
+		}
+		if (end == names.size()) break;
+		start = end + 1;
+	}
+	return map;
+}
+
 void De25MisterShellCoreDriver::BeginSession()
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	shell_seen_ = identified_ = false;
 	config_.clear();
+	joystick_.clear();
 	uart_line_.clear();
 	uart_skip_ = false;
 	if (display_) display_->BeginSession();
@@ -304,6 +347,7 @@ CoreDriverResult De25MisterShellCoreDriver::Identify(const CoreDriverContext& co
 	if (error.ok()) error = shell_.Exchange(kUserIoTarget, request, &response, deadline);
 	if (!error.ok()) return {error, true, {}, true};
 	config_ = MisterConfigString(response);
+	joystick_ = MisterJoystickMap(config_);
 	if (MisterCoreName(config_).empty())
 		return {{ErrorCode::core_mismatch, "MiSTer core has no configuration string", "identity"}, true, {}, true};
 	error = Status(true, deadline);
@@ -327,7 +371,12 @@ CoreDriverResult De25MisterShellCoreDriver::SetButtons(const CoreDriverContext&,
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!identified_) return {Unidentified(), false, {}};
-	return {shell_.Exchange(kUserIoTarget, {0x02, map}, nullptr, deadline), true, {}};
+	std::uint32_t joystick = 0;
+	for (const auto& entry : joystick_)
+		if (map & entry.first) joystick |= entry.second;
+	// Upstream's joystick 0: the low word, then the high word.
+	return {shell_.Exchange(kUserIoTarget, {0x02, std::uint16_t(joystick), std::uint16_t(joystick >> 16)},
+		nullptr, deadline), true, {}};
 }
 
 void De25MisterShellCoreDriver::EndUartLine(bool overflow, std::vector<ConsoleLine>* lines)

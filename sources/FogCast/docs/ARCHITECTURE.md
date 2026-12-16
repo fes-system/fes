@@ -5429,15 +5429,7 @@ control across `POST /v1/session/cpu-hdmi` (target agent under kit-lease and
 maintenance guards) and `POST /api/v1/session/cpu-hdmi` (host API bound by
 captured target, package identity, generation, and `X-FogCast-Session-Id`),
 backed by Protocol 2 `cpu_hdmi_start`, `cpu_hdmi_status`, and `cpu_hdmi_stop`.
-Tenfoot exposes persistent Display & sound rows (`CPU HDMI · DE25 pc386`,
-`CPU HDMI CRT · DE25 pc386`, `CPU HDMI scale · DE25 pc386`, defaulting to
-`"beam"`, `"none"`, and `"bilinear"`, with mode cycling `"beam"` / `"stripe"` /
-`"frame"` and legacy `"off"` normalizing to `"beam"`), auto-starts CPU HDMI on DE25 `pc386`
-core load (`beam`, `bilinear`, `none`, `stripes=8`) with in-place
-reconfiguration on `cpu_hdmi_start`, and keeps CPU HDMI
-active across TV surround and focused launcher overlays, compositing the
-runtime menu window overlay directly on the CPU so surround and launcher focus
-transitions do not tear down or restart `CpuHdmi`.
+Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. Editable HDMI resolution and refresh-rate controls in **Settings › Display** stay read-only unless gated on via `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` until the hardware mode-switch runtime path lands. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`.
 
 On Stop of a running library ZX81 package that requires
 `fes.media.zx81-tape-write` 1.0, FogCast captures a completed BASIC SAVE for the
@@ -5862,7 +5854,7 @@ out on paired kit launchers where `client.paired` is true).
 ### Unified themes and built-in game-core rooms
 `ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)
 with installed `.toml`/`.json` theme packs in `themes_dir`, exposed in Tenfoot
-via **Settings › Display & sound › Theme** and **Settings › Updates › Themes**
+via **Settings › Display › Theme** and **Settings › Updates › Themes**
 as well as the `example.catalog` (`Get More`) room. `ui/rooms` adds scalable
 built-in game rooms (`example.console` and `example.arcade` using
 `core_class`/`system_group`/`system_menu_label` and launch-with-system-menu
@@ -5936,6 +5928,15 @@ build_inputs_sha256, timing_signoff_sha256)`) and installs verified bundles unde
 `/run/fogcast/fesdata3/hdmi-pr-shells/<package_id>` (when FESDATA3 is bound) or
 `/tmp/fogcast-development/hdmi-pr-shells/<package_id>`, alongside read-only
 factory bundles under `/usr/share/mister-runtime/hdmi-pr-shells`.
+
+Bundle verification requires `manifest.json` `format` 2. Format 1 HDMI+PR
+bundles are rejected ("manifest format 1 is no longer accepted"); the
+`de25-hdmi-pr-shell-v1` contract name is unchanged. Format 2 derives
+`control_build_id` from the static shell identity: it is the first 32 hex digits of SHA-256("fes-de25-hdmi-pr-static-control-v1" || 0x00 || canonical_json(static_shell)), where `static_shell` records the static shell inputs, Quartus tool identities and static build parameters, and leaves out persona-only files, persona tooling, the revision and the persona selection. The store checks `static_shell` against `build-inputs.json` and
+refuses a `control_build_id` that does not match it. Bundles sealed in format 1
+must be rebuilt with the current producer and re-signed, and a previously
+selected format 1 bundle will not resolve. TamaGo `prshell` and libmister-runtime
+`OpenDe25HdmiPrShellBundle` apply the same rule.
 
 Target configuration (`agent.toml`) configures `hdmi_pr_shell_trust_keys`
 (Ed25519 raw/SPKI public keys) and `hdmi_pr_shell_require_signature`. When
