@@ -1,6 +1,8 @@
 """Derivation contracts for the DE25 ZX Spectrum component (no simulator or Quartus)."""
 from pathlib import Path
+import hashlib
 import importlib.util
+import sys
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -100,6 +102,16 @@ class Derivations(unittest.TestCase):
                 staged = {Path(name).name for name in files} - {"fes_de25_spectrum_standard_hw.tcl"}
                 self.assertEqual(named, staged)
                 self.assertEqual(set(derived), derived_expected)
+
+    def test_signoff_bases_match_spectrum_sdc_and_sources(self):
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        table = load("signoff_bases")
+        for rel, expected in table.SOURCES.items():
+            self.assertEqual(hashlib.sha256((ROOT / rel).read_bytes()).hexdigest(), expected, rel)
+        sdc = (HERE / "spectrum-clocks.sdc").read_text()
+        for line in (*table.WINDOW_BASE_SDC, *table.WINDOW_FAULT_SDC, *table.MIN_SCANOUT_SDC):
+            self.assertIn(line, sdc)
 
 
 if __name__ == "__main__":

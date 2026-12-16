@@ -5,6 +5,7 @@ exercises the matching rules and never stands in for a fitted report.
 """
 from contextlib import nullcontext
 import csv
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -1086,6 +1087,13 @@ class MachineFindingsTests(unittest.TestCase):
         self.assertLess(len(selected), len(TABLE.BASES))
         self.assertTrue(TABLE.PRESENTER_BASIS_NAMES.isdisjoint({entry['name'] for entry in selected}))
         self.assertEqual(TABLE.select_bases(kept), TABLE.BASES)
+
+    def test_all_signoff_tables_pin_current_sources(self):
+        for table_path in dict.fromkeys((*mf.TABLES.values(), mf.PORT_SHELL_TABLE)):
+            module = mf.table_module(table_path, 'signoff_pin_check_' + Path(table_path).parent.name)
+            for rel, expected in module.SOURCES.items():
+                self.assertEqual(hashlib.sha256((ROOT / rel).read_bytes()).hexdigest(), expected,
+                                 f'{table_path}: {rel}')
 
 
 if __name__ == '__main__':
