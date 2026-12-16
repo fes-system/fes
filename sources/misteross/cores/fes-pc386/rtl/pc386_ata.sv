@@ -170,21 +170,26 @@ module pc386_ata #(
     wire [4:0] block = (opcode == 8'hc4 || opcode == 8'hc5) ? multiple : 5'd1;
     wire [8:0] total = count == 0 ? 9'd256 : {1'b0, count};
     wire [15:0] current_cylinders = logical_cylinders;
-    // IDENTIFY words 57-58. Only the power-on translation, on the first cycle
-    // after reset, and INITIALIZE DEVICE PARAMETERS, under BSY, change the
-    // geometry, so the product comes from a register and its multiplies stay
-    // off the I/O read path.
+    // IDENTIFY words 57-58 and CHS translation share one multiplier across
+    // power-on capacity calculation, ADDRESS/ADDRESS2 and SET PARAMETERS.
     reg [28:0] current_capacity;
-    always @(posedge clk) current_capacity <= 29'(logical_cylinders * logical_heads) * logical_spt;
+    reg [1:0] cap_state;
+    wire cmd_init_params = access && present && write && command_block && register == 3'd7 && !busy && !srst && !device1 && wdata[7:0] == 8'h91;
+    wire mul_for_addr1 = !cmd_init_params && phase == ADDRESS;
+    wire mul_for_addr2 = !cmd_init_params && phase == ADDRESS2;
+    wire [20:0] mul_a = cmd_init_params ? {16'b0, drive_head[3:0]} + 21'd1 :
+                        mul_for_addr1   ? {5'b0, cylinder_high, cylinder_low} :
+                        mul_for_addr2   ? track :
+                        cap_state == 2'd1 ? {5'b0, logical_cylinders} :
+                                            track;
+    wire [5:0] mul_b = cmd_init_params ? count[5:0] :
+                       mul_for_addr1   ? {1'b0, logical_heads} :
+                       mul_for_addr2   ? logical_spt :
+                       cap_state == 2'd1 ? {1'b0, logical_heads} :
+                                           logical_spt;
+    wire [26:0] mul_product = 27'(mul_a) * 27'(mul_b);
 
     function automatic [15:0] identify_word(input [7:0] w);
-        // Strings are two characters per word, first character high.
-        reg [8*40-1:0] model;
-        reg [8*20-1:0] serial;
-        reg [8*8-1:0] firmware;
-        model = "FES pc386 ATA disk                      ";
-        serial = "FES00000000000000001";
-        firmware = "M1      ";
         case (w)
             8'd0: identify_word = 16'h0040;            // fixed disk
             8'd1: identify_word = cylinders;
@@ -194,6 +199,22 @@ module pc386_ata #(
             8'd4: identify_word = {1'b0, spt, 9'b0};
             8'd5: identify_word = 16'd512;
             8'd6: identify_word = {10'b0, spt};
+            8'd10, 8'd27: identify_word = 16'h4645;    // "FE"
+            8'd11: identify_word = 16'h5330;           // "S0"
+            8'd12, 8'd13, 8'd14, 8'd15, 8'd16, 8'd17, 8'd18: identify_word = 16'h3030;  // "00"
+            8'd19: identify_word = 16'h3031;           // "01"
+            8'd23: identify_word = 16'h4d31;           // "M1"
+            8'd24, 8'd25, 8'd26,
+            8'd36, 8'd37, 8'd38, 8'd39, 8'd40, 8'd41,
+            8'd42, 8'd43, 8'd44, 8'd45, 8'd46: identify_word = 16'h2020;                // "  "
+            8'd28: identify_word = 16'h5320;           // "S "
+            8'd29: identify_word = 16'h7063;           // "pc"
+            8'd30: identify_word = 16'h3338;           // "38"
+            8'd31: identify_word = 16'h3620;           // "6 "
+            8'd32: identify_word = 16'h4154;           // "AT"
+            8'd33: identify_word = 16'h4120;           // "A "
+            8'd34: identify_word = 16'h6469;           // "di"
+            8'd35: identify_word = 16'h736b;           // "sk"
             8'd47: identify_word = 16'h8010;           // READ/WRITE MULTIPLE up to 16 sectors
             8'd48: identify_word = 16'h0000;           // no 32-bit PIO
             8'd49: identify_word = 16'h0200;           // LBA; no DMA
@@ -209,12 +230,7 @@ module pc386_ata #(
             8'd61: identify_word = sectors[31:16];
             8'd80: identify_word = 16'h001e;           // ATA-1 to ATA-4
             8'd82, 8'd83, 8'd84, 8'd85, 8'd86, 8'd87: identify_word = 16'h4000;
-            default: begin
-                if (w >= 10 && w <= 19) identify_word = serial[8*(20-2*(w-10))-1 -: 16];
-                else if (w >= 23 && w <= 26) identify_word = firmware[8*(8-2*(w-23))-1 -: 16];
-                else if (w >= 27 && w <= 46) identify_word = model[8*(40-2*(w-27))-1 -: 16];
-                else identify_word = 16'h0000;
-            end
+            default: identify_word = 16'h0000;
         endcase
     endfunction
 
@@ -288,6 +304,7 @@ module pc386_ata #(
             disk_valid <= 0; disk_write <= 0; disk_address <= 0; disk_wdata <= 0;
             gathered <= 0; deferred <= 0; deferred_address <= 0;
             mark_read <= 0; mark_write <= 0; mark_index <= 0; mark_bit <= 0;
+            current_capacity <= 0; cap_state <= 0;
         end else begin
             mark_write <= mark_read;
             mark_read <= 0;
@@ -300,6 +317,19 @@ module pc386_ata #(
             // The power-on translation is the image's default geometry.
             if (logical_heads == 0) begin
                 logical_cylinders <= cylinders; logical_heads <= heads; logical_spt <= spt;
+                if (heads != 0) cap_state <= 2'd1;
+            end else if (cmd_init_params) begin
+                cap_state <= 2'd0;
+            end else if (phase == IDLE) begin
+                if (cap_state == 2'd1) begin
+                    track <= mul_product[20:0];
+                    cap_state <= 2'd2;
+                end else if (cap_state == 2'd2) begin
+                    current_capacity <= {2'b0, mul_product};
+                    cap_state <= 2'd0;
+                end
+            end else if (phase == ADDRESS && cap_state == 2'd2) begin
+                cap_state <= 2'd1;
             end
 
             // Fetch engine: sector fetch_lba into half fetch_half.
@@ -419,12 +449,12 @@ module pc386_ata #(
             case (phase)
                 DRAIN: if (queued == 0 && store_state == ENGINE_IDLE) phase <= ADDRESS;
                 ADDRESS: begin
-                    track <= 21'({cylinder_high, cylinder_low} * logical_heads) + 21'(drive_head[3:0]);
+                    track <= mul_product[20:0] + 21'(drive_head[3:0]);
                     phase <= ADDRESS2;
                 end
                 ADDRESS2: begin
                     start <= lba_mode ? {drive_head[3:0], cylinder_high, cylinder_low, number} :
-                                        28'(track * logical_spt) + 28'(number) - 28'd1;
+                                        28'(mul_product) + 28'(number) - 28'd1;
                     phase <= CHECK;
                 end
                 CHECK: begin
@@ -474,6 +504,7 @@ module pc386_ata #(
                         start <= start + 28'(track);
                         logical_cylinders <= logical_cylinders + 1'b1;
                     end else begin
+                        current_capacity <= {1'b0, start};
                         busy <= 0; pending_interrupt <= 1; phase <= IDLE;
                     end
                 end
@@ -533,7 +564,7 @@ module pc386_ata #(
                                 logical_heads <= drive_head[3:0] + 1'b1;
                                 logical_spt <= count[5:0];
                                 logical_cylinders <= 0;
-                                track <= 21'({1'b0, drive_head[3:0]} + 5'd1) * 21'(count[5:0]);
+                                track <= mul_product[20:0];
                                 start <= 0;
                                 busy <= 1; phase <= DIVIDE;
                             end
