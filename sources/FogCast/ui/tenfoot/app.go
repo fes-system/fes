@@ -450,6 +450,12 @@ type App struct {
 	startupFrameNextCheck    time.Time
 	sessionDisplayUncertain  bool
 	surround, surroundFailed bool
+	displayResolution        string
+	displayRefresh           string
+	settingsOverrides        SettingsOverrides
+	settingsScopeKind        SettingsScopeKind
+	settingsScopeSystem      string
+	settingsScopeGame        string
 	cpuHdmiMode              string
 	cpuHdmiCRT               string
 	cpuHdmiScale             string
@@ -836,6 +842,8 @@ func NewApp(client *Client, width, height, maxGames int) *App {
 		sessionKick:        make(chan struct{}, 1),
 		nativeKeyboardWake: make(chan struct{}, 1),
 		stopPhase:          "idle",
+		displayResolution:  "auto",
+		displayRefresh:     "auto",
 		cpuHdmiMode:        "beam",
 		cpuHdmiCRT:         "none",
 		cpuHdmiScale:       "bilinear",

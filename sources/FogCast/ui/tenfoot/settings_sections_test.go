@@ -50,7 +50,7 @@ func TestSettingsKitSectionsShowTheKitsOwnFacts(t *testing.T) {
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	snap := app.Snapshot()
-	if got := settingsLabels(snap); got != "Games folders, Firmware, Display & sound, Network, Updates, About & help" {
+	if got := settingsLabels(snap); got != "Display, Screen FX, Games folders, Firmware, Network, Updates, About & help" {
 		t.Fatalf("sections = %q", got)
 	}
 	if got := settingsRowByID(t, app, settingsSectionRowPrefix+settingsSectionNetwork).Value; got != "Wired  ·  Connected  ·  192.0.2.7" {
@@ -65,8 +65,12 @@ func TestSettingsKitSectionsShowTheKitsOwnFacts(t *testing.T) {
 		t.Fatalf("network = %#v", snap.Settings)
 	}
 	focusSettingsRow(t, app, "resolution", now)
-	if snap := app.Snapshot(); settingsLabels(snap) != "Resolution, Safe area, Theme, Reduced motion, TV surround · kit HDMI, CPU HDMI · DE25 pc386, CPU HDMI CRT · DE25 pc386, CPU HDMI scale · DE25 pc386" || snap.Settings.Rows[0].Value != "1280×720" {
+	if snap := app.Snapshot(); settingsLabels(snap) != "Resolution, Refresh rate, Safe area, Theme, Reduced motion, TV surround · kit HDMI" || snap.Settings.Rows[0].Value != "1280×720" {
 		t.Fatalf("display = %#v", snap.Settings)
+	}
+	focusSettingsRow(t, app, "cpu-hdmi-crt", now)
+	if snap := app.Snapshot(); snap.Settings.Title != "Screen FX" || settingsLabels(snap) != "CPU HDMI CRT · DE25, CPU HDMI scale · DE25, CPU HDMI sync · DE25" {
+		t.Fatalf("screen fx = %#v", snap.Settings)
 	}
 	focusSettingsRow(t, app, "versions", now)
 	snap = app.Snapshot()
