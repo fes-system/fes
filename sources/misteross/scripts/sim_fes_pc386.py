@@ -285,7 +285,6 @@ AT_RTL = (
     CORE / 'rtl/pc386_ata.sv',
     CORE / 'rtl/pc386_fdc.sv',
     CORE / 'rtl/pc386_gameport.sv',
-    CORE / 'rtl/pc386_dma2_registers.sv',
     CORE / 'rtl/pc386_at_core.sv',
 )
 OPL2_RTL = (
@@ -2104,7 +2103,7 @@ def run_opl2(args) -> dict:
 
 SOUND_SECTIONS = ('start', 'speaker', 'cpu-speaker', 'opl2', 'sb-single', 'sb-auto', 'end')
 SOUND_TONES = {'speaker': 880.0, 'sb-single': 1000.0, 'sb-auto': 1000.0}
-SOUND_SCREEN = ('ADLIB OK', 'SB DSP 2.01', 'SB IRQS 6', 'SOUND DONE')
+SOUND_SCREEN = ('ADLIB OK', 'SB DSP 4.05', 'SB IRQS 6', 'SOUND DONE')
 
 
 def sound_disk(args) -> Path:

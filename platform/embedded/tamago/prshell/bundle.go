@@ -42,7 +42,30 @@ const (
 	expectedInterfaceSHA   = "065439cd6a8ba612b0d71e14b5069b6d8238fce8b250b9f9a5cc05929322f015"
 	expectedClockResetSHA  = "b3c7fb4298eef9ea81ed983633dd4eb527fb55423d73d0d605f24129c774ccc6"
 	signatureDomain        = "FES-HDMI-PR-SHELL-V1\n"
+
+	// bundleFormat is the manifest.json schema version. Format 2 derives
+	// control_build_id from the manifest static_shell identity, not build_id.
+	bundleFormat      = 2
+	staticShellFormat = 1
+	staticShellKind   = "de25-hdmi-pr-static-shell"
+	controlDomain     = "fes-de25-hdmi-pr-static-control-v1"
 )
+
+// staticShellParameters are the build-record parameters the producer binds
+// into the static shell identity; persona selection is never one of them.
+var staticShellParameters = []string{
+	"clock_reset_sha256",
+	"contract",
+	"device",
+	"hps_initialization",
+	"interface_sha256",
+	"pixel_clock_hz",
+	"placement",
+	"programming_profile",
+	"routing",
+	"source_closure_policy",
+	"system_clock_hz",
+}
 
 var (
 	ErrInvalidBundle     = errors.New("prshell: invalid bundle")
@@ -746,11 +769,16 @@ func parseCommaSet(csv string) (map[string]struct{}, error) {
 	return out, nil
 }
 
-func verifyBuildInputsRecord(raw []byte) (string, map[string]struct{}, error) {
+func verifyBuildInputsRecord(raw []byte) (string, map[string]struct{}, jsonVal, error) {
 	rec, err := parseStrictJSONObject(raw)
 	if err != nil {
-		return "", nil, err
+		return "", nil, jsonVal{}, err
 	}
+	buildID, personas, err := verifyBuildInputsFields(rec)
+	return buildID, personas, rec, err
+}
+
+func verifyBuildInputsFields(rec jsonVal) (string, map[string]struct{}, error) {
 	fmtVer, ok := rec.getUint64("format")
 	if !ok || fmtVer != 2 {
 		return "", nil, fmt.Errorf("%w: build-inputs.json must use format 2", ErrInvalidBundle)
@@ -1088,6 +1116,80 @@ func verifyMembers(raw map[string][]byte, opts VerifyOptions, sourceLabel string
 	return verifyMemberMap(members, opts, sourceLabel, true)
 }
 
+func sameCanonical(a, b jsonVal) bool {
+	ca, errA := canonicalJSON(a, true)
+	cb, errB := canonicalJSON(b, true)
+	return errA == nil && errB == nil && bytes.Equal(ca, cb)
+}
+
+// staticShellControlBuildID checks that the manifest static_shell object is a
+// faithful projection of build-inputs.json and returns the control_build_id
+// derived from it.
+func staticShellControlBuildID(static jsonVal, rec jsonVal) (string, error) {
+	if static.kind != kindObject || len(static.obj) != 5 {
+		return "", fmt.Errorf("%w: manifest static_shell keys differ from schema", ErrInvalidBundle)
+	}
+	format, okF := static.getUint64("format")
+	kind, okK := static.getString("kind")
+	inputs, okI := static.field("source_inputs")
+	tools, okT := static.field("tools")
+	params, okP := static.field("parameters")
+	if !okF || !okK || !okI || !okT || !okP {
+		return "", fmt.Errorf("%w: manifest static_shell keys differ from schema", ErrInvalidBundle)
+	}
+	if format != staticShellFormat || kind != staticShellKind {
+		return "", fmt.Errorf("%w: manifest static_shell format or kind differs", ErrInvalidBundle)
+	}
+	recInputs, _ := rec.field("source_inputs")
+	if inputs.kind != kindObject || len(inputs.obj) == 0 {
+		return "", fmt.Errorf("%w: manifest static_shell has no source inputs", ErrInvalidBundle)
+	}
+	for _, entry := range inputs.obj {
+		want, ok := recInputs.getString(entry.key)
+		if entry.val.kind != kindString || !isLowerHex(entry.val.s, 64) || !ok || want != entry.val.s {
+			return "", fmt.Errorf("%w: manifest static_shell source input %q differs from build-inputs.json", ErrInvalidBundle, entry.key)
+		}
+	}
+	recTools, okRT := rec.field("tools")
+	if tools.kind != kindObject || !okRT || !sameCanonical(tools, recTools) {
+		return "", fmt.Errorf("%w: manifest static_shell tools differ from build-inputs.json", ErrInvalidBundle)
+	}
+	recParams, _ := rec.field("parameters")
+	if params.kind != kindObject || len(params.obj) != len(staticShellParameters) {
+		return "", fmt.Errorf("%w: manifest static_shell parameter set differs from schema", ErrInvalidBundle)
+	}
+	for _, name := range staticShellParameters {
+		got, ok := params.field(name)
+		if !ok {
+			return "", fmt.Errorf("%w: manifest static_shell parameter set differs from schema", ErrInvalidBundle)
+		}
+		want, okW := recParams.field(name)
+		if !okW || !sameCanonical(got, want) {
+			return "", fmt.Errorf("%w: manifest static_shell parameter %q differs from build-inputs.json", ErrInvalidBundle, name)
+		}
+	}
+	canon, err := canonicalJSON(static, true)
+	if err != nil {
+		return "", err
+	}
+	return domainDigest(controlDomain, canon)[:32], nil
+}
+
+// ControlBuildIDForStaticShell derives control_build_id from a static_shell
+// JSON object. Test fixtures use it; verification also binds the object to
+// build-inputs.json.
+func ControlBuildIDForStaticShell(staticShellJSON []byte) (string, error) {
+	static, err := parseStrictJSONObject(staticShellJSON)
+	if err != nil {
+		return "", err
+	}
+	canon, err := canonicalJSON(static, true)
+	if err != nil {
+		return "", err
+	}
+	return domainDigest(controlDomain, canon)[:32], nil
+}
+
 func verifyMemberMap(members map[string]memberDigest, opts VerifyOptions, sourceLabel string, keepPayloads bool) (*Bundle, error) {
 	biMem, okBI := members["build-inputs.json"]
 	manMem, okMan := members["manifest.json"]
@@ -1096,7 +1198,7 @@ func verifyMemberMap(members map[string]memberDigest, opts VerifyOptions, source
 		return nil, fmt.Errorf("%w: bundle missing required JSON metadata", ErrInvalidBundle)
 	}
 	biRaw, manRaw, tsRaw := biMem.data, manMem.data, tsMem.data
-	derivedBuildID, recordPersonas, err := verifyBuildInputsRecord(biRaw)
+	derivedBuildID, recordPersonas, record, err := verifyBuildInputsRecord(biRaw)
 	if err != nil {
 		return nil, err
 	}
@@ -1109,7 +1211,10 @@ func verifyMemberMap(members map[string]memberDigest, opts VerifyOptions, source
 	contract, okContract := man.getString("contract")
 	dev, okDev := man.getString("device")
 	prof, okProf := man.getString("programming_profile")
-	if !okFmt || fmtVer != 1 || !okKind || kind != bundleKind ||
+	if okFmt && fmtVer == 1 {
+		return nil, fmt.Errorf("%w: manifest format 1 is no longer accepted; format 2 derives control_build_id from the static shell identity", ErrInvalidBundle)
+	}
+	if !okFmt || fmtVer != bundleFormat || !okKind || kind != bundleKind ||
 		!okContract || contract != contractName || !okDev || dev != deviceName ||
 		!okProf || prof != programmingProfileName {
 		return nil, fmt.Errorf("%w: manifest header or contract mismatch", ErrInvalidBundle)
@@ -1120,8 +1225,19 @@ func verifyMemberMap(members map[string]memberDigest, opts VerifyOptions, source
 	rootQDB, okQDB := man.getString("root_qdb_sha256")
 	ifaceSHA, okIf := man.getString("interface_sha256")
 	crSHA, okCR := man.getString("clock_reset_sha256")
+	staticShell, okSS := man.field("static_shell")
+	if !okSS {
+		return nil, fmt.Errorf("%w: manifest static_shell keys differ from schema", ErrInvalidBundle)
+	}
+	wantCtrlID, err := staticShellControlBuildID(staticShell, record)
+	if err != nil {
+		return nil, err
+	}
+	if okCID && isNonZeroLowerHex32(ctrlID) && ctrlID != wantCtrlID {
+		return nil, fmt.Errorf("%w: manifest control_build_id differs from its static shell identity", ErrInvalidBundle)
+	}
 	if !okBID || !isNonZeroLowerHex32(buildID) || buildID != derivedBuildID ||
-		!okCID || ctrlID != domainDigest("fes-de25-hdmi-pr-control-v1", []byte(buildID))[:32] ||
+		!okCID || ctrlID != wantCtrlID || !isNonZeroLowerHex32(ctrlID) ||
 		!okPID || !isLowerHex(pkgID, 64) ||
 		!okQDB || !isLowerHex(rootQDB, 64) ||
 		!okIf || ifaceSHA != expectedInterfaceSHA ||

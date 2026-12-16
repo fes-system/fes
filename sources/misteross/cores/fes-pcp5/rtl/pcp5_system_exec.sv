@@ -34,6 +34,9 @@ module pcp5_system_exec (
     // mem_fetch_hold marks a request whose owner still decodes from the
     // fetched head. speculative marks a fetch PC ahead of the committed one.
     output logic mem_valid, mem_write, mem_write_intent, mem_lock, mem_user, mem_fetch_hold, speculative,
+    // The fast engine's store on this clock is complete and takes no reply.
+    output logic mem_commit,
+    input logic mem_store_busy, mem_store_room,
     output wire mem_probe,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
@@ -47,6 +50,17 @@ module pcp5_system_exec (
     output logic [31:0] mem_second_wdata,
     input logic mem_pair_done,
     input logic [31:0] mem_second_rdata,
+    // A load the fast engine sends ahead of the instructions before it. It
+    // has no effect, and mem_early_hit a fixed count of clocks later says
+    // the reply's data answers it, mem_early_pair its second load too.
+    // mem_early_void: those sent and not yet used may have read too soon.
+    // mem_early_write: a store, sent for a promise that it can be
+    // committed. mem_early_intent: the load is a read-modify-write's.
+    input logic mem_early_enable,
+    output logic mem_early, mem_early_dual, mem_early_write, mem_early_intent,
+    output logic [31:0] mem_early_addr,
+    output logic [3:0] mem_early_be, mem_early_second,
+    input logic mem_early_hit, mem_early_pair, mem_early_void,
     input logic mem_ready, mem_fault,
     input logic [31:0] mem_rdata,
     // The response without the same-clock answer to an announced load. Only
@@ -303,8 +317,23 @@ module pcp5_system_exec (
                                  bounded_code_fault ? 8'd13 : 8'd14;
     wire reclaim_fp_unavailable = flat_fp_unavailable && protected_irq_enable;
     wire reclaim_fp_error = flat_fp_error_wait && cr0[5] && protected_irq_enable;
+    // A store the pipes committed has had no reply: it may still be on its
+    // way to the memory unit, or waiting there for the write buffer, with
+    // the promise of its translation. The sequencer alone changes what a
+    // translation depends on (CR0, CR3, CR4, the privilege level, a TLB
+    // flush), so it is given nothing until that store has been taken: not on
+    // the clock after a store's announcement, which is the only clock the
+    // pipes commit one, nor on the clock after a commit, when the memory
+    // unit has not yet said whether it took the store, nor while it says it
+    // holds one. Interrupts wait as the others do, through boundary.
+    logic store_announced, store_committed;
+    always_ff @(posedge clk) begin
+        store_announced <= !reset && flat_active && flat_announce && mem_announce_write;
+        store_committed <= !reset && mem_commit;
+    end
+    wire commit_unsettled = cr0[31] && (store_announced || store_committed || mem_store_busy);
     wire reclaim = (flat_active && irq_enter) ||
-                   (!fast_fp_busy && !string_busy && (awaiting_scalar ||
+                   (!fast_fp_busy && !string_busy && !commit_unsettled && (awaiting_scalar ||
                    (flat_active && (reclaim_exception || reclaim_fp_unavailable || reclaim_fp_error))));
     assign x87_irq13 = fp_error_pending && !cr0[5];
 
@@ -420,7 +449,8 @@ module pcp5_system_exec (
     wire shadow_packet = flat_shadow && integer_busy;
     assign boundary = flat_active ?
                       !flat_stopped && !stopped_system_head && !flat_fault_pending &&
-                      !wide_operand_active && !fast_fp_busy && !string_busy && !integer_busy : boot_boundary;
+                      !wide_operand_active && !fast_fp_busy && !string_busy && !integer_busy &&
+                      !commit_unsettled : boot_boundary;
     assign fetch_addr = flat_active ? cs_base + flat_fetch : boot_fetch;
     assign eip = flat_active ? flat_fetch : boot_ip;
     assign commit_eip = flat_active ? flat_commit : boot_ip;
@@ -428,6 +458,11 @@ module pcp5_system_exec (
     assign mem_valid = use_fp_port ? flat_mem && !bounded_operand_fault && !scalar_x87_limit_fault : boot_mem;
     assign mem_fetch_hold = mem_valid && (!flat_active || fp_owner);
     assign mem_write = use_fp_port ? flat_store : boot_store;
+    logic flat_store_commit;
+    assign mem_commit = use_fp_port && flat_store_commit;
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) assert (reset || !flat_store_commit || (mem_valid && mem_write && use_fp_port));
+`endif
     logic flat_write_intent;
     assign mem_write_intent = flat_active ? flat_write_intent : boot_write_intent;
     assign mem_user = flat_active ? cs[1:0]==3 : boot_mem_user;
@@ -438,6 +473,9 @@ module pcp5_system_exec (
     // Two offsets share a line only if the segment base keeps its alignment.
     logic flat_announce_pair;
     assign mem_announce_pair = flat_announce_pair && ds_base[3:0] == 0;
+    logic flat_early, flat_early_dual;
+    assign mem_early = flat_active && flat_early;
+    assign mem_early_dual = flat_early_dual && ds_base[3:0] == 0;
     // The fast engine adds ds_base itself, inside its address's carry chain.
     assign mem_announce_addr = flat_announce_addr;
     assign mem_wdata = use_fp_port ? flat_wdata : boot_wdata;
@@ -586,9 +624,12 @@ module pcp5_system_exec (
         .registered_fp_geometry(selected_fp_geometry),
         .insn_count(allow_fast_head && !shadow_packet ? fast_count : 5'd0),.fp_decode_count,
         .packet_admit(front_visible && allow_fast_head && !shadow_packet),.fetch_required(flat_need),.fetch_target_valid(flat_target_valid),.fetch_target,.pc(flat_fetch),.commit_pc(flat_commit),
-        .mem_valid(flat_mem),.mem_write(flat_store),.mem_write_intent(flat_write_intent),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
+        .mem_valid(flat_mem),.mem_write(flat_store),.mem_write_intent(flat_write_intent),
+        .mem_commit(flat_store_commit),.mem_store_busy,.mem_store_room,.mem_early_write,.mem_early_intent,.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
 .mem_announce(flat_announce),.mem_announce_void,.mem_announce_write,.mem_announce_write_intent,.announce_base(ds_base),.mem_announce_addr(flat_announce_addr),.mem_announce_be,
         .mem_announce_pair(flat_announce_pair),.mem_announce_second,.mem_second_wdata,.mem_pair_done,.mem_second_rdata,
+        .mem_early_enable,.mem_early(flat_early),.mem_early_dual(flat_early_dual),
+        .mem_early_addr,.mem_early_be,.mem_early_second,.mem_early_hit,.mem_early_pair,.mem_early_void,
         .mem_ready(mem_ready || bounded_operand_fault),.mem_fault(mem_fault || bounded_operand_fault),
         .mem_late_ready(mem_late_ready || bounded_operand_fault),.mem_late_rdata,
         .mem_rdata,.stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),

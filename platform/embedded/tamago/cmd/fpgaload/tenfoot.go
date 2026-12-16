@@ -340,6 +340,8 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		return 0, ""
 	}
 	targetOpts.ContentPage = contentPageProvider
+	devInputProxy := &programDevInputProxy{}
+	targetOpts.DevInput = devInputProxy
 	iface, sntpSyncer, publishNetwork, cleanupNetwork, err := startProgramNetwork(activeGIC, startup.Agent, targetOpts)
 	if err != nil {
 		panic(err)
@@ -472,7 +474,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	inputMode := "uart"
 	var activeHub *usbhub.Hub
 	var sharedMulti *sharedProgramMulti
+	stopVirtMulti := func() {}
 	defer func() {
+		stopVirtMulti()
 		if activeHub != nil {
 			activeHub.Close()
 		}
@@ -534,8 +538,14 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			keys := nativefabric.ProgramGamepadKeys{Up: 0x52, Down: 0x51, Left: 0x50, Right: 0x4f}
 			keys.Buttons[0], keys.Buttons[1] = 0x16, 0x2c
 			sharedMulti = &sharedProgramMulti{hub: hub, metrics: &sharedInputMetrics, diag: &sharedInputDiagnostics}
+			virtMulti := nativefabric.NewVirtualMultiSource(sharedMulti)
+			devInputProxy.set(virtMulti)
+			stopVirtMulti = sync.OnceFunc(func() {
+				devInputProxy.set(nil)
+				virtMulti.Close()
+			})
 			var multiPlatform *nativefabric.ProgramMultiInputPlatform
-			multiPlatform, err = nativefabric.NewProgramMultiInputPlatform(serialPlatform, nativeProgramBackend, sharedMulti, nativefabric.ProgramMultiConfig{
+			multiPlatform, err = nativefabric.NewProgramMultiInputPlatform(serialPlatform, nativeProgramBackend, virtMulti, nativefabric.ProgramMultiConfig{
 				MenuButtons:     input.GamepadButtons{Confirm: 1, Back: 2},
 				CoreKeys:        keys,
 				PairingDuration: 30 * time.Second,
@@ -581,13 +591,14 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		platform = menu
 		display = "fpga-menu"
 	}
-	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, &sharedInputDiagnostics, programVolume, programWritableFS, programWritableVol, bootSwitch, targetOpts.OnBootSwitchReboot, contentPageProvider, lease)
+	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, &sharedInputDiagnostics, devInputProxy, programVolume, programWritableFS, programWritableVol, bootSwitch, targetOpts.OnBootSwitchReboot, contentPageProvider, lease)
 	if err != nil {
 		panic(err)
 	}
 	defer stopAgent()
 	if bootSwitch != nil {
 		bootSwitch.FinalizeStartupTrial(context.Background())
+		startOSImageFollower(app, iface, bootSwitch, targetOpts.OnBootSwitchReboot)
 	}
 	fmt.Printf("FES_NATIVE_TENFOOT_BEGIN display=%s input=%s preferences=%s home=%s home_room=%s entries=%d\n", display, inputMode, startup.PreferencesMode, uiHome, uiHomeRoom, len(startup.Entries))
 	stopPrefsCheckpoint := func() {}
@@ -624,6 +635,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		panic(err)
 	}
 	stopPrefsCheckpoint()
+	stopVirtMulti()
 	serial.FlushTX()
 	// ProgramSerialPlatform turns Quit during a running core into owned Stop,
 	// then waits for Ready or terminal containment before exiting the App.
