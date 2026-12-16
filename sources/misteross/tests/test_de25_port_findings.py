@@ -41,6 +41,23 @@ class PortTableTests(unittest.TestCase):
         with self.assertRaisesRegex(m.BuildError, 'inside emu'):
             m.review(drc, '', m.port_bases('mister.demo'), m.PORT_POLICY)
 
+    PIPELINE = ('Status: Failed\n'
+                '; FLP-40006 - Pipelining Registers That Might Be Recoverable ; Low ; 1 ;\n'
+                '; FLP-40006 - Pipelining Registers That Might Be Recoverable ;\n'
+                '; Bus Name ; Recommended Pipelining Stage Adjustment ; '
+                'Minimum Average Slack of One Bit Across Bus ; Bus Width ; Waived ;\n'
+                '; %s ; -1 ; 45.92 ; 28 ; ;\n')
+    PIPELINE_BASIS = ('version = 1\n[[basis]]\nrule = "FLP-40006"\nname = "bus"\ncount = 1\n'
+                      'match = { 0 = \'%s\' }\nqualifier = "reviewed"\n')
+
+    def test_a_port_basis_names_a_bus_inside_emu(self):
+        self.table(self.PIPELINE_BASIS % '<emu>mycore\\|bits')
+        entries = m.review(self.PIPELINE % (E + 'emu|mycore|bits'), '', m.port_bases('mister.demo'), m.PORT_POLICY)
+        self.assertEqual([(e['id'], e['groups'][0]['rows']) for e in entries], [('FLP-40006', 1)])
+        self.table(self.PIPELINE_BASIS % (m.re.escape(E) + 'scaler\\|bits'))
+        with self.assertRaisesRegex(m.BuildError, 'inside emu'):
+            m.review(self.PIPELINE % (E + 'scaler|bits'), '', m.port_bases('mister.demo'), m.PORT_POLICY)
+
     def test_a_port_table_needs_exact_counts_and_its_version(self):
         for text, message in ((self.BASIS.replace('count = 1', 'count = 0') % '<emu>x', 'exact and positive'),
                               (self.BASIS.replace('version = 1', 'version = 2') % '<emu>x', 'version 1'),

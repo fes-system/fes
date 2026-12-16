@@ -50,13 +50,14 @@ TABLES = {CORE: 'boards/de25nano/pc386/signoff_bases.py', 'fes.pcp5': 'boards/de
 # beside its config/ports.toml row and reviewed in the PR that pins the port.
 # The shell's own findings, the upstream hps_io it supplies included, are in
 # the shell's table. Every row of a port table's basis names nodes only inside
-# emu, and each basis's row count is exact.
+# emu, and each basis's row count is exact. A bus a rule names (FLP-40006's
+# Bus Name) is a node column too (Deano, 16 Dec 2026).
 PORT_POLICY = 'de25-mister-port-reviewed-signoff-findings-v1'
 PORT_SHELL_TABLE = 'boards/de25nano/mister_shell/signoff_bases.py'
 PORT_TABLES = 'config/port-signoff'
 REPOSITORY = HERE.parents[4]
 EMU_TOKEN = '<emu>'
-NODE_COLUMNS = {'From', 'To', 'Starting node', 'Driver', 'Source Nodes', 'Synchronization Nodes'}
+NODE_COLUMNS = {'From', 'To', 'Starting node', 'Driver', 'Source Nodes', 'Synchronization Nodes', 'Bus Name'}
 SDC = 'combined/hps/project/fes_mailbox/machine-clocks.sdc'
 QSF = 'combined/hps/project/golden_top.qsf'
 E = re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|')

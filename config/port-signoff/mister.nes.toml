@@ -14,3 +14,15 @@ count = 1
 match = { 0 = '<emu>downloading' }
 qualifier = """hps_io's downloading flag, registered in clk, clears the backup RAM \
 loader's state and gates its loading flag. Both loads are in clk."""
+
+[[basis]]
+rule = "FLP-40006"
+name = "vrc7-phase-pipeline"
+count = 1
+match = { 0 = '<emu>nes\|multi_mapper\|snd_vrc7\|ym2143vrc7\|opll\|u_pg\|u_phsh\|bits', 1 = '-1' }
+qualifier = """Area advisory, some fits only (Deano, 16 Dec 2026): Quartus suggests \
+removing one pipeline stage from the VRC7 sound chip's phase register bus \
+(jtopl's u_pg|u_phsh|bits, 28 bits, 45.92 ns of slack at b0f6e003). The stage \
+is part of the YM2413 model's own phase pipeline; removing it is an RTL \
+choice, and no timing or function depends on this hint. The timing gate \
+still requires every clock to meet setup, hold, recovery and removal."""
