@@ -674,7 +674,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         return dispatch_forward && returned == tag ? result.value : regs[tag];
     endfunction
 
-    logic [79:0] arg0, argi, lhs, rhs;
+    logic [79:0] arg0, argi;
     assign arg0 = read_reg(src0);
     assign argi = memory ? memory_value : test_zero ? 80'd0 : read_reg(srci);
     // The sequencer issues each step that takes ST(1) as D9 C1, so what the
@@ -695,8 +695,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
 `ifndef SYNTHESIS
     always_comb assert (pair_second == operand_class(read_reg(pair_srci)));
 `endif
-    assign lhs = to_i ? argi : arg0;
-    assign rhs = to_i ? arg0 : argi;
+    // ST(i) is the left operand where exactly one of the destination and
+    // the reversal names it, so each request input chooses from three
+    // values by one select worked out apart from them.
+    wire swap_args = reverse_args ^ to_i;
     assign busy = count != 0;
     assign retire = busy && done[head];
     wire pending_error = |(sticky[5:0] & unmasked);
@@ -1493,8 +1495,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         .req_valid(trig_active ? trig_req : issue && action == ARITH && !empty_arith),
         .ext_ready(count < 8), .req_ready(arith_ready),
         .req_op(trig_active ? op_t'(trig_backend_op) : operation),
-        .req_a(trig_active ? trig_left : reverse_args ? rhs : lhs),
-        .req_b(trig_active ? trig_right : reverse_args ? lhs : rhs),
+        .req_a(trig_active ? trig_left : swap_args ? argi : arg0),
+        .req_b(trig_active ? trig_right : swap_args ? arg0 : argi),
         .req_pc(trig_active ? 2'b11 : control_word[9:8]),
         .req_rc(trig_active ? 2'b00 : control_word[11:10]),
         .req_slot({1'b0,tail}), .raw_valid, .raw
