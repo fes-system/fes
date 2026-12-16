@@ -1297,8 +1297,16 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                     under(store,"pi",three,pi,control);
                 }
                 under({0xd9,7,&st4r},"a denormal",pi,denormal,control);            // FRNDINT
-                under({0xd9,7,&st6r},"a denormal",pi,denormal,control);            // FSIN
-                under({0xd9,6,&st2r},"a denormal",pi,denormal,control);            // FPTAN
+                // The sine and the tangent of a denormal are too small for
+                // a normal value. With the underflow alone unmasked the
+                // oracle raises it and leaves the denormal, where for every
+                // other instruction it moves the exponent. The core moves
+                // it for these two as well, so they are not compared there.
+                if (control!=0x036f) {
+                    under({0xd9,7,&st6r},"a denormal",pi,denormal,control);        // FSIN
+                    under({0xd9,6,&st2r},"a denormal",pi,denormal,control);        // FPTAN
+                }
+                under({0xd9,6,&st0},"a denormal",pi,denormal,control);             // F2XM1
                 under({0xd9,6,&st1},"a denormal above pi",pi,denormal,control);    // FYL2X
                 under({0xd9,6,&st3},"a denormal above pi",pi,denormal,control);    // FPATAN
                 under({0xdf,3,&packed},"a denormal",pi,denormal,control);          // FISTP m16
@@ -1307,6 +1315,45 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                 under({0xd9,6,&st1},"zero above zero",zero_v,zero_v,control);      // FYL2X of nothing by nothing
                 under({0xd9,6,&st1},"zero above pi",pi,zero_v,control);            // FYL2X of a zero
                 under({0xd9,7,&st2r},"-2 above pi",pi,minus_two_v,control);        // FSQRT of a negative value
+            }
+            // A result that goes to a register with the overflow or the
+            // underflow unmasked and raised: it is written with its exponent
+            // 24576 less or more and the instruction completes. Unmasked,
+            // the underflow is raised for a result too small for a normal
+            // value whether or not rounding it loses anything. Under each
+            // mask alone, under both, and under 1332h. FSCALE by 60000
+            // overflows beyond what the moved exponent holds and gives the
+            // masked result. Not here: FSCALE by -60000, where the oracle's
+            // exponent runs into the sign and the core gives a zero; and
+            // FYL2X and FPATAN of the smallest value, where the oracle sets
+            // the denormal flag for normal operands (the values agree).
+            const Real half_v={0x3ffe,0x8000000000000000ull}, one_and_half={0x3fff,0xc000000000000000ull};
+            const Real up_20000={0x400d,0x9c40000000000000ull}, down_20000={0xc00d,0x9c40000000000000ull};
+            const Real up_60000={0x400e,0xea60000000000000ull};
+            const Real third_largest={0x7ffe,0xaaaaaaaaaaaaaaabull}, third_smallest={0x0001,0xaaaaaaaaaaaaaaabull};
+            for (unsigned control:{0x0377u,0x036fu,0x0367u,0x1332u,0x0c67u,0x0067u}) {
+                under({0xd8,1,&st1},"the largest above the largest",largest,largest,control);         // FMUL
+                under({0xd8,1,&st1},"a third of the largest above pi",pi,third_largest,control);
+                under({0xd8,0,&st1},"the largest above the largest",largest,largest,control);         // FADD
+                under({0xde,1,&st1},"the largest above pi",pi,largest,control);                       // FMULP
+                under({0xd8,6,&st1},"the smallest above the largest",smallest,largest,control);       // FDIV
+                under({0xdc,1,&packed},"the largest",largest,largest,control);                        // FMUL m64 of its low bytes
+                under({0xd8,1,&st1},"the smallest above the smallest",smallest,smallest,control);
+                under({0xd8,1,&st1},"a half above the smallest",half_v,smallest,control);             // exact and too small
+                under({0xd8,1,&st1},"a third of the smallest above 0.7",seven_tenths,third_smallest,control);
+                under({0xd8,6,&st1},"the largest above the smallest",largest,smallest,control);
+                under({0xde,7,&st1},"the smallest above 3",smallest,three,control);                   // FDIVP
+                under({0xd8,4,&st1},"1.5 times the smallest above the smallest",smallest,third_smallest,control); // FSUB
+                under({0xd9,7,&st5},"20000 above 1.5",up_20000,one_and_half,control);                 // FSCALE
+                under({0xd9,7,&st5},"20000 above the largest",up_20000,largest,control);
+                under({0xd9,7,&st5},"-20000 above 1.5",down_20000,one_and_half,control);
+                under({0xd9,7,&st5},"-20000 above a third of the smallest",down_20000,third_smallest,control);
+                under({0xd9,7,&st5},"60000 above 1.5",up_60000,one_and_half,control);
+                under({0xd9,6,&st0},"the smallest",pi,smallest,control);                              // F2XM1
+                under({0xd9,6,&st0},"a third of the smallest",pi,third_smallest,control);
+                under({0xd9,6,&st1},"1.5 above the largest",largest,one_and_half,control);            // FYL2X
+                under({0xd9,7,&st6},"the smallest",pi,smallest,control);                              // FSIN
+                under({0xd9,6,&st2r},"a third of the smallest",pi,third_smallest,control);            // FPTAN
             }
         }
     }

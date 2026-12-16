@@ -158,7 +158,10 @@ module pcp5_fp_round (
     input logic clk, reset, in_valid,
     input fes_x87_pkg::raw_t raw,
     output logic out_valid,
-    output fes_x87_pkg::result_t res
+    output fes_x87_pkg::result_t res,
+    // The result was a value too small for a normal one before it was
+    // rounded, exact or not: what an unmasked underflow is raised for.
+    output logic res_tiny
 );
     import fes_x87_pkg::*;
     raw_t denorm;
@@ -251,6 +254,7 @@ module pcp5_fp_round (
         res.value <= denorm.special ? denorm.value : packed_value;
         res.flags <= denorm.special ? denorm.flags : flags;
         res.incremented <= !denorm.special && (exponent >= 18'sd32767 ? to_infinity : increment);
+        res_tiny <= !raw.special && tiny && (|raw.significand);
     end
 endmodule
 
@@ -791,9 +795,45 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         .fin_exp(trig_exponent),.fin_sig(trig_significand),.second_mode(),.second(trig_second),
         .prem_q(trig_quotient),.prem_part(trig_partial),.rnd_pe(),.rnd_c1()
     );
+    // With the overflow or the underflow unmasked, a result that raises it
+    // goes to its register with its exponent 24576 less or more, rounded as
+    // if the exponent had no bound, and the instruction completes. Nothing
+    // tells that before the result is rounded. So under either mask, where
+    // the sequencer issues each instruction alone, a result is rounded
+    // twice: the first rounding is not returned and only says which way the
+    // exponent goes, and the second rounds what the first was given, with
+    // the exponent moved, on the port a transcendental's result takes.
+    // With both masked none of this runs.
+    wire wrap_mode = unmasked[3] || unmasked[4];
+    logic wrap_seen, wrap_go, round_slow, result_tiny, round_valid;
+    logic held_sign;
+    logic signed [17:0] held_exponent;
+    logic [66:0] held_significand;
+    logic [5:0] held_flags;
+    logic [3:0] held_slot;
+    wire round_fire = trig_active ? trig_done : raw_valid;
+    wire round_first = round_fire && wrap_mode && !round_input.special;
+    wire wrap_over = result.flags[3] && unmasked[3] && !result_unmasked;
+    wire wrap_under = result_tiny && unmasked[4] && !result_unmasked;
+    always_ff @(posedge clk) begin
+        wrap_seen <= round_first && !reset;
+        wrap_go <= wrap_seen && !reset;
+        result_valid <= (wrap_go || (round_fire && !round_first)) && !reset;
+        if (round_first) begin
+            held_sign <= round_input.sign;
+            held_exponent <= round_input.exponent;
+            held_significand <= round_input.significand;
+            held_flags <= round_input.flags;
+            held_slot <= round_input.slot;
+        end
+        if (wrap_seen) begin
+            if (wrap_over) begin held_exponent <= held_exponent - 18'sd24576; held_flags[3] <= 1; end
+            else if (wrap_under) begin held_exponent <= held_exponent + 18'sd24576; held_flags[4] <= 1; end
+        end
+    end
     always_comb begin
         round_input = raw;
-        if (trig_active) begin
+        if (round_slow) begin
             round_input = '0;
             round_input.slot = {1'b0,trig_slot};
             round_input.pc = 2'b11;
@@ -807,6 +847,15 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             // flags are its last rounding's, and so are those of the zero
             // that is the logarithm of one.
             round_input.flags = {!trig_exact_run && !(trig_pop && trig_zero),3'd0,trig_denormal,1'b0};
+            if (wrap_go) begin
+                round_input.slot = held_slot;
+                if (!trig_active) round_input.pc = control_word[9:8];
+                round_input.sign = held_sign;
+                round_input.exponent = held_exponent;
+                round_input.significand = held_significand;
+                round_input.special = 0;
+                round_input.flags = held_flags;
+            end
         end
     end
 
@@ -1363,19 +1412,19 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         .req_rc(trig_active ? 2'b00 : control_word[11:10]),
         .req_slot({1'b0,tail}), .raw_valid, .raw
     );
-    pcp5_fp_round rounding(.clk, .reset, .in_valid(trig_active ? trig_done : raw_valid),
-                           .raw(round_input), .out_valid(result_valid), .res(result));
+    pcp5_fp_round rounding(.clk, .reset, .in_valid(wrap_go || round_fire),
+                           .raw(round_input), .out_valid(round_valid), .res(result), .res_tiny(result_tiny));
 `ifndef SYNTHESIS
     // The shared three-stage rounding gives the same results two clocks later.
     result_t reference_result, earlier_result [2];
     logic reference_valid;
     logic [1:0] earlier_valid;
-    fes_x87_round reference_rounding(.clk, .reset, .flush(1'b0), .in_valid(trig_active ? trig_done : raw_valid),
+    fes_x87_round reference_rounding(.clk, .reset, .flush(1'b0), .in_valid(wrap_go || round_fire),
                                      .raw(round_input), .out_valid(reference_valid), .res(reference_result));
     always_ff @(posedge clk) begin
         earlier_result[0] <= result;
         earlier_result[1] <= earlier_result[0];
-        earlier_valid <= reset ? 2'b00 : {earlier_valid[0],result_valid};
+        earlier_valid <= reset ? 2'b00 : {earlier_valid[0],round_valid};
         if (!reset) assert (reference_valid == earlier_valid[1] &&
                             (!reference_valid || reference_result == earlier_result[1]));
     end
@@ -1431,6 +1480,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             deferred_pop_two <= 0;
             exception_hold <= 0;
             trig_active <= 0;
+            round_slow <= 0;
             packed_go <= 0;
             last_ip <= 0; last_data <= 0; last_cs <= 0; last_ds <= 0; last_opcode <= 0;
             if (reset) for (int i = 0; i < 8; i++) names[i] <= 3'(i);
@@ -1449,8 +1499,13 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 2'b01: count <= count - 1'b1;
                 default: ;
             endcase
+            // The second rounding of an arithmetic result takes the
+            // transcendental's port for its one clock.
+            if (wrap_seen) round_slow <= 1;
+            if (wrap_go) round_slow <= trig_active;
             if (result_valid && trig_active) begin
                 trig_active <= 0;
+                round_slow <= 0;
                 if (trig_push) begin
                     valid[push_reg] <= 1;
                     top <= top-1'b1;
@@ -1546,6 +1601,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         top <= top - 1'b1;
                         if (packed_start) begin
                             trig_active <= 1;
+                            round_slow <= 1;
                             trig_slot <= tail;
                             trig_push <= 0;
                             trig_pop <= 0;
@@ -1564,6 +1620,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                     ARITH: if (!compare_op && !empty_arith) pending[destination] <= 1;
                     TRIG: if (trig_calculate) begin
                         trig_active <= 1;
+                        round_slow <= 1;
                         trig_slot <= tail;
                         trig_push <= trig_wants_push;
                         trig_cosine <= modrm == 8'hfb || modrm == 8'hf4;
