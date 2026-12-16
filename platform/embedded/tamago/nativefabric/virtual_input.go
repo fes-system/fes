@@ -106,7 +106,11 @@ type VirtualMultiSource struct {
 	virtKB        [8]byte
 	lastMergedKB  [8]byte
 	kbQueue       [][8]byte
-	virtKBSeq     uint64
+	virtTokenSeq  uint64
+	virtKeyOwner  [256]uint64
+	virtModHeld   uint8
+	virtModTapRef [8]int
+	virtModBitSeq [8]uint64
 
 	physPadValid         bool
 	physPad              usbhub.GamepadUpdate
@@ -761,8 +765,7 @@ func resolveKeyboardUsage(req agentapi.DevKeyboardRequest) (uint8, *protocol.API
 	return u, nil
 }
 
-func (v *VirtualMultiSource) addVirtKeyLocked(usage, mods uint8) {
-	v.virtKB[0] |= mods
+func (v *VirtualMultiSource) addVirtKeyLocked(usage uint8) {
 	for i := 2; i < 8; i++ {
 		if v.virtKB[i] == usage {
 			return
@@ -776,12 +779,31 @@ func (v *VirtualMultiSource) addVirtKeyLocked(usage, mods uint8) {
 	}
 }
 
-func (v *VirtualMultiSource) removeVirtKeyLocked(usage, mods uint8) {
-	v.virtKB[0] &^= mods
+func (v *VirtualMultiSource) removeVirtKeyLocked(usage uint8) {
 	for i := 2; i < 8; i++ {
 		if v.virtKB[i] == usage {
 			v.virtKB[i] = 0
 		}
+	}
+}
+
+func (v *VirtualMultiSource) recomputeVirtModifiersLocked() {
+	mods := v.virtModHeld
+	for b := 0; b < 8; b++ {
+		if v.virtModTapRef[b] > 0 {
+			mods |= 1 << b
+		}
+	}
+	v.virtKB[0] = mods
+}
+
+func (v *VirtualMultiSource) clearVirtKeyboardStateLocked() {
+	v.virtKB = [8]byte{}
+	v.virtKeyOwner = [256]uint64{}
+	v.virtModHeld = 0
+	for b := 0; b < 8; b++ {
+		v.virtModTapRef[b] = 0
+		v.virtModBitSeq[b]++
 	}
 }
 
@@ -792,8 +814,7 @@ func (v *VirtualMultiSource) DevInputKeyboard(ctx context.Context, req agentapi.
 	switch action {
 	case "clear":
 		v.mu.Lock()
-		v.virtKBSeq++
-		v.virtKB = [8]byte{}
+		v.clearVirtKeyboardStateLocked()
 		v.recomputeKeyboardLocked()
 		v.signalReady()
 		st := v.statusLocked()
@@ -813,7 +834,15 @@ func (v *VirtualMultiSource) DevInputKeyboard(ctx context.Context, req agentapi.
 			rep[2+i] = u
 		}
 		v.mu.Lock()
-		v.virtKBSeq++
+		v.clearVirtKeyboardStateLocked()
+		v.virtTokenSeq++
+		tok := v.virtTokenSeq
+		v.virtModHeld = rep[0]
+		for _, u := range rep[2:] {
+			if u != 0 {
+				v.virtKeyOwner[u] = tok
+			}
+		}
 		v.virtKB = rep
 		v.recomputeKeyboardLocked()
 		v.signalReady()
@@ -827,8 +856,11 @@ func (v *VirtualMultiSource) DevInputKeyboard(ctx context.Context, req agentapi.
 			return agentapi.DevInputStatus{}, apiErr
 		}
 		v.mu.Lock()
-		v.virtKBSeq++
-		v.addVirtKeyLocked(usage, req.Modifiers)
+		v.virtTokenSeq++
+		v.virtKeyOwner[usage] = v.virtTokenSeq
+		v.virtModHeld |= req.Modifiers
+		v.recomputeVirtModifiersLocked()
+		v.addVirtKeyLocked(usage)
 		v.recomputeKeyboardLocked()
 		v.signalReady()
 		st := v.statusLocked()
@@ -841,8 +873,16 @@ func (v *VirtualMultiSource) DevInputKeyboard(ctx context.Context, req agentapi.
 			return agentapi.DevInputStatus{}, apiErr
 		}
 		v.mu.Lock()
-		v.virtKBSeq++
-		v.removeVirtKeyLocked(usage, req.Modifiers)
+		v.virtKeyOwner[usage] = 0
+		v.virtModHeld &^= req.Modifiers
+		for b := 0; b < 8; b++ {
+			if req.Modifiers&(1<<b) != 0 {
+				v.virtModTapRef[b] = 0
+				v.virtModBitSeq[b]++
+			}
+		}
+		v.recomputeVirtModifiersLocked()
+		v.removeVirtKeyLocked(usage)
 		v.recomputeKeyboardLocked()
 		v.signalReady()
 		st := v.statusLocked()
@@ -856,10 +896,18 @@ func (v *VirtualMultiSource) DevInputKeyboard(ctx context.Context, req agentapi.
 		}
 		hold := clampHoldDuration(req.HoldMS, defaultKeyboardHold)
 		v.mu.Lock()
-		v.virtKBSeq++
-		tapSeq := v.virtKBSeq
-		prevMods := v.virtKB[0]
-		v.addVirtKeyLocked(usage, req.Modifiers)
+		v.virtTokenSeq++
+		tapTok := v.virtTokenSeq
+		v.virtKeyOwner[usage] = tapTok
+		var tapModSeq [8]uint64
+		for b := 0; b < 8; b++ {
+			if req.Modifiers&(1<<b) != 0 {
+				v.virtModTapRef[b]++
+				tapModSeq[b] = v.virtModBitSeq[b]
+			}
+		}
+		v.recomputeVirtModifiersLocked()
+		v.addVirtKeyLocked(usage)
 		v.recomputeKeyboardLocked()
 		v.signalReady()
 		v.mu.Unlock()
@@ -867,10 +915,20 @@ func (v *VirtualMultiSource) DevInputKeyboard(ctx context.Context, req agentapi.
 		sleepHold(ctx, hold)
 
 		v.mu.Lock()
-		if v.virtKBSeq == tapSeq {
-			v.virtKBSeq++
-			v.removeVirtKeyLocked(usage, 0)
-			v.virtKB[0] = prevMods
+		changed := false
+		if v.virtKeyOwner[usage] == tapTok {
+			v.virtKeyOwner[usage] = 0
+			v.removeVirtKeyLocked(usage)
+			changed = true
+		}
+		for b := 0; b < 8; b++ {
+			if req.Modifiers&(1<<b) != 0 && v.virtModBitSeq[b] == tapModSeq[b] && v.virtModTapRef[b] > 0 {
+				v.virtModTapRef[b]--
+				changed = true
+			}
+		}
+		if changed {
+			v.recomputeVirtModifiersLocked()
 			v.recomputeKeyboardLocked()
 			v.signalReady()
 		}
@@ -1230,8 +1288,7 @@ func (v *VirtualMultiSource) DevInputReset(context.Context) (agentapi.DevInputSt
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	hadPads := len(v.virtPads) > 0
-	v.virtKBSeq++
-	v.virtKB = [8]byte{}
+	v.clearVirtKeyboardStateLocked()
 	v.recomputeKeyboardLocked()
 	clear(v.virtPads)
 	if hadPads {

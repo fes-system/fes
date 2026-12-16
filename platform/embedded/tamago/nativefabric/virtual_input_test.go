@@ -307,6 +307,46 @@ func TestVirtualMultiSourceStateGenerationAndInterruptedTaps(t *testing.T) {
 		t.Fatalf("delayed tap cleanup removed newer press 'a': %+v", st)
 	}
 
+	// Overlapping tap(A) + press(B) must release A without dropping B or sticking A.
+	_, _ = virt.DevInputReset(ctx)
+	kbWg.Add(1)
+	go func() {
+		defer kbWg.Done()
+		_, _ = virt.DevInputKeyboard(ctx, agentapi.DevKeyboardRequest{Action: "tap", Key: "a", Modifiers: 0x02, HoldMS: 100})
+	}()
+	time.Sleep(20 * time.Millisecond)
+	if _, apiErr := virt.DevInputKeyboard(ctx, agentapi.DevKeyboardRequest{Action: "press", Key: "b"}); apiErr != nil {
+		t.Fatalf("press 'b' during tap 'a': %v", apiErr)
+	}
+	kbWg.Wait()
+	st, _ = virt.DevInputStatus(ctx)
+	if st.KeyboardModifiers != 0 || len(st.KeyboardKeys) != 1 || st.KeyboardKeys[0] != 0x05 {
+		t.Fatalf("overlapping tap 'a' + press 'b' left wrong state: %+v", st)
+	}
+
+	// Overlapping Shift taps of different durations keep Shift until the longer finishes.
+	_, _ = virt.DevInputReset(ctx)
+	kbWg.Add(2)
+	go func() {
+		defer kbWg.Done()
+		_, _ = virt.DevInputKeyboard(ctx, agentapi.DevKeyboardRequest{Action: "tap", Key: "a", Modifiers: 0x02, HoldMS: 50})
+	}()
+	go func() {
+		defer kbWg.Done()
+		time.Sleep(15 * time.Millisecond)
+		_, _ = virt.DevInputKeyboard(ctx, agentapi.DevKeyboardRequest{Action: "tap", Key: "b", Modifiers: 0x02, HoldMS: 110})
+	}()
+	time.Sleep(80 * time.Millisecond)
+	st, _ = virt.DevInputStatus(ctx)
+	if st.KeyboardModifiers != 0x02 || len(st.KeyboardKeys) != 1 || st.KeyboardKeys[0] != 0x05 {
+		t.Fatalf("mid-overlap Shift/B state = %+v", st)
+	}
+	kbWg.Wait()
+	st, _ = virt.DevInputStatus(ctx)
+	if st.KeyboardModifiers != 0 || len(st.KeyboardKeys) != 0 || !virt.KeyboardNeutral() {
+		t.Fatalf("completed overlapping taps left state: %+v", st)
+	}
+
 	// Interrupted gamepad tap: newer state stays held.
 	if _, apiErr := virt.DevInputGamepad(ctx, agentapi.DevGamepadRequest{Action: "attach", ID: 1000, Kind: "hid"}); apiErr != nil {
 		t.Fatalf("re-attach 1000: %v", apiErr)
