@@ -239,3 +239,108 @@ func TestVirtualMultiSourceGamepadsAndMouseAndReset(t *testing.T) {
 		t.Fatalf("Tenfoot Gamepads after reset = %d, want 0", app.Snapshot().Gamepads)
 	}
 }
+
+func TestVirtualMultiSourceStateGenerationAndInterruptedTaps(t *testing.T) {
+	ctx := context.Background()
+	virt := NewVirtualMultiSource(nil)
+	defer virt.Close()
+
+	// Attaching neutral pad then updating via "state" must advance GamepadGeneration()
+	// so cached snapshots stay current without a queued topology change.
+	if _, apiErr := virt.DevInputGamepad(ctx, agentapi.DevGamepadRequest{
+		Action: "attach",
+		ID:     1000,
+		Kind:   "dualsense",
+	}); apiErr != nil {
+		t.Fatalf("attach: %v", apiErr)
+	}
+	gen0 := virt.GamepadGeneration()
+	if _, apiErr := virt.DevInputGamepad(ctx, agentapi.DevGamepadRequest{
+		Action:  "state",
+		ID:      1000,
+		Buttons: []string{"a", "right"},
+	}); apiErr != nil {
+		t.Fatalf("state: %v", apiErr)
+	}
+	gen1 := virt.GamepadGeneration()
+	if gen1 <= gen0 {
+		t.Fatalf("GamepadGeneration after state = %d, want > %d", gen1, gen0)
+	}
+
+	// Interrupted keyboard tap: Shift+A held, long tap of B started, then reset mid-tap.
+	// Delayed tap cleanup must not restore Shift after reset.
+	if _, apiErr := virt.DevInputKeyboard(ctx, agentapi.DevKeyboardRequest{Action: "press", Key: "a", Modifiers: 0x02}); apiErr != nil {
+		t.Fatalf("press Shift+A: %v", apiErr)
+	}
+	var kbWg sync.WaitGroup
+	kbWg.Add(1)
+	go func() {
+		defer kbWg.Done()
+		_, _ = virt.DevInputKeyboard(ctx, agentapi.DevKeyboardRequest{Action: "tap", Key: "b", HoldMS: 100})
+	}()
+	time.Sleep(20 * time.Millisecond)
+	if _, apiErr := virt.DevInputReset(ctx); apiErr != nil {
+		t.Fatalf("reset during tap: %v", apiErr)
+	}
+	kbWg.Wait()
+	st, apiErr := virt.DevInputStatus(ctx)
+	if apiErr != nil {
+		t.Fatalf("status after interrupted kb tap: %v", apiErr)
+	}
+	if st.KeyboardModifiers != 0 || len(st.KeyboardKeys) != 0 || !virt.KeyboardNeutral() {
+		t.Fatalf("delayed tap cleanup leaked keyboard state after reset: %+v", st)
+	}
+
+	// Interrupted keyboard tap: newer press of same key stays held.
+	kbWg.Add(1)
+	go func() {
+		defer kbWg.Done()
+		_, _ = virt.DevInputKeyboard(ctx, agentapi.DevKeyboardRequest{Action: "tap", Key: "a", HoldMS: 100})
+	}()
+	time.Sleep(20 * time.Millisecond)
+	if _, apiErr := virt.DevInputKeyboard(ctx, agentapi.DevKeyboardRequest{Action: "press", Key: "a"}); apiErr != nil {
+		t.Fatalf("newer press 'a': %v", apiErr)
+	}
+	kbWg.Wait()
+	st, _ = virt.DevInputStatus(ctx)
+	if len(st.KeyboardKeys) != 1 || st.KeyboardKeys[0] != 0x04 {
+		t.Fatalf("delayed tap cleanup removed newer press 'a': %+v", st)
+	}
+
+	// Interrupted gamepad tap: newer state stays held.
+	if _, apiErr := virt.DevInputGamepad(ctx, agentapi.DevGamepadRequest{Action: "attach", ID: 1000, Kind: "hid"}); apiErr != nil {
+		t.Fatalf("re-attach 1000: %v", apiErr)
+	}
+	var padWg sync.WaitGroup
+	padWg.Add(1)
+	go func() {
+		defer padWg.Done()
+		_, _ = virt.DevInputGamepad(ctx, agentapi.DevGamepadRequest{Action: "tap", ID: 1000, Buttons: []string{"a"}, HoldMS: 100})
+	}()
+	time.Sleep(20 * time.Millisecond)
+	if _, apiErr := virt.DevInputGamepad(ctx, agentapi.DevGamepadRequest{Action: "state", ID: 1000, Buttons: []string{"b"}}); apiErr != nil {
+		t.Fatalf("newer gamepad state: %v", apiErr)
+	}
+	padWg.Wait()
+	st, _ = virt.DevInputStatus(ctx)
+	if len(st.Gamepads) != 1 || len(st.Gamepads[0].Buttons) != 1 || st.Gamepads[0].Buttons[0] != "east" {
+		t.Fatalf("delayed gamepad tap cleared newer state: %+v", st.Gamepads)
+	}
+
+	// Interrupted mouse click: newer state button mask stays held.
+	var mouseWg sync.WaitGroup
+	mouseWg.Add(1)
+	go func() {
+		defer mouseWg.Done()
+		_, _ = virt.DevInputMouse(ctx, agentapi.DevMouseRequest{Action: "click", Buttons: 1, HoldMS: 100})
+	}()
+	time.Sleep(20 * time.Millisecond)
+	if _, apiErr := virt.DevInputMouse(ctx, agentapi.DevMouseRequest{Action: "state", Buttons: 2}); apiErr != nil {
+		t.Fatalf("newer mouse state: %v", apiErr)
+	}
+	mouseWg.Wait()
+	st, _ = virt.DevInputStatus(ctx)
+	if st.MouseButtons != 2 {
+		t.Fatalf("delayed mouse click cleared newer state: %+v", st)
+	}
+}

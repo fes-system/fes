@@ -49,6 +49,7 @@ type virtualGamepad struct {
 	leftY      int16
 	rawButtons uint32
 	rawAxes    [6]int16
+	stateSeq   uint64
 }
 
 func (g *virtualGamepad) padState() usbhub.GamepadPadState {
@@ -105,6 +106,7 @@ type VirtualMultiSource struct {
 	virtKB        [8]byte
 	lastMergedKB  [8]byte
 	kbQueue       [][8]byte
+	virtKBSeq     uint64
 
 	physPadValid         bool
 	physPad              usbhub.GamepadUpdate
@@ -122,6 +124,7 @@ type VirtualMultiSource struct {
 	virtMouseButtons       uint8
 	lastMergedMouseButtons uint8
 	mouseQueue             []usbhub.MouseUpdate
+	virtMouseSeq           uint64
 }
 
 var (
@@ -789,6 +792,7 @@ func (v *VirtualMultiSource) DevInputKeyboard(ctx context.Context, req agentapi.
 	switch action {
 	case "clear":
 		v.mu.Lock()
+		v.virtKBSeq++
 		v.virtKB = [8]byte{}
 		v.recomputeKeyboardLocked()
 		v.signalReady()
@@ -809,6 +813,7 @@ func (v *VirtualMultiSource) DevInputKeyboard(ctx context.Context, req agentapi.
 			rep[2+i] = u
 		}
 		v.mu.Lock()
+		v.virtKBSeq++
 		v.virtKB = rep
 		v.recomputeKeyboardLocked()
 		v.signalReady()
@@ -822,6 +827,7 @@ func (v *VirtualMultiSource) DevInputKeyboard(ctx context.Context, req agentapi.
 			return agentapi.DevInputStatus{}, apiErr
 		}
 		v.mu.Lock()
+		v.virtKBSeq++
 		v.addVirtKeyLocked(usage, req.Modifiers)
 		v.recomputeKeyboardLocked()
 		v.signalReady()
@@ -835,6 +841,7 @@ func (v *VirtualMultiSource) DevInputKeyboard(ctx context.Context, req agentapi.
 			return agentapi.DevInputStatus{}, apiErr
 		}
 		v.mu.Lock()
+		v.virtKBSeq++
 		v.removeVirtKeyLocked(usage, req.Modifiers)
 		v.recomputeKeyboardLocked()
 		v.signalReady()
@@ -849,6 +856,8 @@ func (v *VirtualMultiSource) DevInputKeyboard(ctx context.Context, req agentapi.
 		}
 		hold := clampHoldDuration(req.HoldMS, defaultKeyboardHold)
 		v.mu.Lock()
+		v.virtKBSeq++
+		tapSeq := v.virtKBSeq
 		prevMods := v.virtKB[0]
 		v.addVirtKeyLocked(usage, req.Modifiers)
 		v.recomputeKeyboardLocked()
@@ -858,10 +867,13 @@ func (v *VirtualMultiSource) DevInputKeyboard(ctx context.Context, req agentapi.
 		sleepHold(ctx, hold)
 
 		v.mu.Lock()
-		v.removeVirtKeyLocked(usage, 0)
-		v.virtKB[0] = prevMods
-		v.recomputeKeyboardLocked()
-		v.signalReady()
+		if v.virtKBSeq == tapSeq {
+			v.virtKBSeq++
+			v.removeVirtKeyLocked(usage, 0)
+			v.virtKB[0] = prevMods
+			v.recomputeKeyboardLocked()
+			v.signalReady()
+		}
 		st := v.statusLocked()
 		v.mu.Unlock()
 		return st, nil
@@ -1118,6 +1130,9 @@ func (v *VirtualMultiSource) DevInputGamepad(ctx context.Context, req agentapi.D
 		vp.leftY = req.LeftY
 		vp.rawButtons = req.RawButtons
 		vp.rawAxes = req.RawAxes
+		vp.stateSeq++
+		tapSeq := vp.stateSeq
+		v.virtPadGen++
 		v.recomputeGamepadLocked(false)
 		v.signalReady()
 		if action == "state" {
@@ -1131,12 +1146,14 @@ func (v *VirtualMultiSource) DevInputGamepad(ctx context.Context, req agentapi.D
 		sleepHold(ctx, hold)
 
 		v.mu.Lock()
-		if cur, still := v.virtPads[id]; still {
+		if cur, still := v.virtPads[id]; still && cur == vp && cur.stateSeq == tapSeq {
 			cur.buttons = 0
 			cur.leftX = 0
 			cur.leftY = 0
 			cur.rawButtons = 0
 			cur.rawAxes = [6]int16{}
+			cur.stateSeq++
+			v.virtPadGen++
 			v.recomputeGamepadLocked(false)
 			v.signalReady()
 		}
@@ -1158,6 +1175,7 @@ func (v *VirtualMultiSource) DevInputMouse(ctx context.Context, req agentapi.Dev
 	switch action {
 	case "clear":
 		v.mu.Lock()
+		v.virtMouseSeq++
 		v.virtMouseButtons = 0
 		v.enqueueMouseLocked(0, 0)
 		v.signalReady()
@@ -1167,6 +1185,7 @@ func (v *VirtualMultiSource) DevInputMouse(ctx context.Context, req agentapi.Dev
 
 	case "move", "state":
 		v.mu.Lock()
+		v.virtMouseSeq++
 		v.virtMouseButtons = req.Buttons
 		v.enqueueMouseLocked(req.DX, req.DY)
 		v.signalReady()
@@ -1181,6 +1200,8 @@ func (v *VirtualMultiSource) DevInputMouse(ctx context.Context, req agentapi.Dev
 		}
 		hold := clampHoldDuration(req.HoldMS, defaultMouseHold)
 		v.mu.Lock()
+		v.virtMouseSeq++
+		clickSeq := v.virtMouseSeq
 		v.virtMouseButtons = buttons
 		v.enqueueMouseLocked(req.DX, req.DY)
 		v.signalReady()
@@ -1189,9 +1210,12 @@ func (v *VirtualMultiSource) DevInputMouse(ctx context.Context, req agentapi.Dev
 		sleepHold(ctx, hold)
 
 		v.mu.Lock()
-		v.virtMouseButtons = 0
-		v.enqueueMouseLocked(0, 0)
-		v.signalReady()
+		if v.virtMouseSeq == clickSeq {
+			v.virtMouseSeq++
+			v.virtMouseButtons = 0
+			v.enqueueMouseLocked(0, 0)
+			v.signalReady()
+		}
 		st := v.statusLocked()
 		v.mu.Unlock()
 		return st, nil
@@ -1206,6 +1230,7 @@ func (v *VirtualMultiSource) DevInputReset(context.Context) (agentapi.DevInputSt
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	hadPads := len(v.virtPads) > 0
+	v.virtKBSeq++
 	v.virtKB = [8]byte{}
 	v.recomputeKeyboardLocked()
 	clear(v.virtPads)
@@ -1213,6 +1238,7 @@ func (v *VirtualMultiSource) DevInputReset(context.Context) (agentapi.DevInputSt
 		v.virtPadGen++
 		v.recomputeGamepadLocked(true)
 	}
+	v.virtMouseSeq++
 	v.virtMouseButtons = 0
 	v.enqueueMouseLocked(0, 0)
 	v.signalReady()
