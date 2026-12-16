@@ -9,9 +9,9 @@
 # clock group is cut, so an unnamed crossing is timed. Every crossing the
 # shell makes is named here: a single-bit level or toggle enters one first
 # synchronizer stage, and a word held behind its toggle is a bounded bundle.
-set fes_de25_standard_endpoint {soc_inst|subsys_periph|fes_scanout|fes_scanout}
+set fes_de25_min_scanout_base {soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory}
 source [file join [file dirname [info script]] clocks.sdc]
-unset fes_de25_standard_endpoint
+unset fes_de25_min_scanout_base
 set base {soc_inst|subsys_periph|fes_scanout|fes_scanout}
 
 # One launch register into one first-stage D pin. The display's drained
@@ -28,8 +28,7 @@ foreach {label source head} {
     picture_valid {scaler|valid} {transport|picture_valid_sync[0]}
     picture_publish {scaler|pub_toggle} {scaler|pub_sync[0]}
     execution {core_reset_sync[1]} {display|execution_sync[0]}
-    request {display|crossing|request_tag} {display|crossing|request_sync[0]}
-    response {display|crossing|response_tag} {display|crossing|response_sync[0]}
+    ui_active {ui_active_source} {ui_active_sync[0]}
 } {
     set launches [get_registers "${base}|${source}"]
     set first_d [get_pins -compatibility_mode -nocase "${base}|${head}|d"]
@@ -107,10 +106,6 @@ foreach {label source sink minimum maximum} {
     picture_geometry {scaler|pub_width[*] scaler|pub_height[*] scaler|pub_aspect[*]}
         {scaler|next_w[*] scaler|next_h[*] scaler|next_aspect[*]} 24 50
     picture_size {scaler|src_w[*] scaler|src_h[*]} {transport|picture_q[*]} 18 24
-    command {display|crossing|payload[*]}
-        {display|crossing|pixel_opcode[*] display|crossing|pixel_index[*] display|crossing|pixel_argument[*]} 31 31
-    reply {display|crossing|returned_payload[*]}
-        {display|crossing|response_error display|crossing|response_data[*]} 17 17
 } {
     set patterns {}
     foreach name $source {lappend patterns "${base}|${name}"}
