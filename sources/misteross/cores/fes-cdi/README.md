@@ -214,6 +214,18 @@ Philips/PolyGram Company". The title's 26 pictures and its sound are
 unchanged by it, byte for byte. This is a choice from one disc's
 behaviour, not from a document.
 
+Past the bumper, in 2000 million clocks, the core shows what MAME shows:
+the Capitol Disc Interactive logo, the title, and the Choose Play Mode
+menu, which it holds with the pointer idle. Each displayed line starts
+384 bytes after the one before, all 280 of them; MAME's snapshot spreads
+those lines over about 288 rows, most extra rows a blend of their
+neighbours, so it is compared row by row with the MAME row nearest each:
+93% of the menu's pixels within 8 of MAME's, the mean difference 3.5,
+the rest at blended edges. The core gives no sound in all of it. The
+bumper's 191 audio sectors are 8-bit (coding h10), which the audio
+processor does not play, and after the bumper the ROM selects no audio
+channel at all.
+
 Region control: in 1250 million clocks the title loads no region register
 with anything in it, but the player's own start screen does, with the
 disc in. From about 3 seconds channel 2's DCA loads region registers on
