@@ -1520,10 +1520,12 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire [2:0] result_reg = !trig_active ? returned : trig_pop ? srci : src0;
     wire load_write = issue_write && (action == LOAD || action == IMAGE_LOAD);
     wire write_pushed = (trig_result && trig_push) || load_write || (trig_constant && trig_wants_push);
+    // A load copies ST(i) or converts its memory operand, either of which
+    // is argi; a NaN pushed back quiet is ST(0) with its quiet bit set.
     wire [79:0] pushed_value = load_write ? (load_fault ? INDEFINITE : load_one ? loaded_constant :
-                                             load_zero ? 80'd0 : load_copy ? argi : memory_value) :
-                               trig_constant ? (trig_fault ? INDEFINITE : unary_nan ? quieted :
-                                                extract_zero || extract_inf ? arg0 : ONE) :
+                                             load_zero ? 80'd0 : argi) :
+                               trig_constant ? (trig_fault ? INDEFINITE :
+                                                unary_nan || extract_zero || extract_inf ? arg0 | {17'd0,unary_nan,62'd0} : ONE) :
                                trig_cosine ? trig_second : ONE;
     wire write_first = issue_write && (fill_first || action == ROUND_INTEGER ||
                                        (trig_constant && ((trig_fault && !pop_step) || modrm == 8'hff || special_write)));
