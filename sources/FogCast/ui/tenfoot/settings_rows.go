@@ -38,18 +38,38 @@ func (a *App) settingsSnapshotLocked() SettingsSnapshot {
 			hint = "Bluetooth bonds waiting to save · " + hint
 		}
 	}
+	eff := a.currentScopeEffectiveSettingsLocked()
+	kitName := strings.TrimSpace(a.kitName)
+	if kitName == "" {
+		kitName = strings.TrimSpace(a.kitDefaultNameLocked())
+	}
 	return SettingsSnapshot{
-		Open:         true,
-		Title:        a.settingsTitleLocked(),
-		Index:        a.settingsIndex,
-		Rows:         rows,
-		Loading:      a.settingsLoading,
-		Busy:         a.settingsBusy,
-		Status:       a.settingsStatus,
-		Hint:         hint,
-		LibraryCount: len(a.settingsDraftLibraries),
-		TargetCount:  len(a.settingsDraftTargets),
-		SystemCount:  len(a.hostSettings.Systems),
+		Open:                true,
+		Section:             a.settingsSection,
+		Title:               a.settingsTitleLocked(),
+		Index:               a.settingsIndex,
+		Rows:                rows,
+		Loading:             a.settingsLoading,
+		Busy:                a.settingsBusy,
+		Status:              a.settingsStatus,
+		Hint:                hint,
+		LibraryCount:        len(a.settingsDraftLibraries),
+		TargetCount:         len(a.settingsDraftTargets),
+		SystemCount:         len(a.hostSettings.Systems),
+		ScopeKind:           a.settingsScopeKind,
+		ScopeLabel:          a.settingsScopeLabelLocked(),
+		ScopeSystem:         a.settingsScopeSystem,
+		ScopeGame:           a.settingsScopeGame,
+		OverrideCount:       a.settingsOverrides.ScopeCount(),
+		KitName:             kitName,
+		SafeAreaPct:         a.safeAreaPct,
+		Surround:            eff.Surround,
+		DisplayModesEnabled: a.displayModesEnabled,
+		DisplayResolution:   eff.DisplayResolution,
+		DisplayRefresh:      eff.DisplayRefresh,
+		CpuHdmiCRT:          eff.CpuHdmiCRT,
+		CpuHdmiScale:        eff.CpuHdmiScale,
+		CpuHdmiMode:         eff.CpuHdmiMode,
 	}
 }
 
@@ -68,6 +88,8 @@ func (a *App) settingsRowsLocked() []SettingsRow {
 		return a.settingsFirmwareRowsLocked()
 	case settingsSectionDisplay:
 		return a.settingsDisplayRowsLocked()
+	case settingsSectionEffects:
+		return a.settingsEffectsRowsLocked()
 	case settingsSectionBluetooth:
 		return a.settingsBluetoothRowsLocked()
 	case settingsSectionNetwork:
@@ -84,27 +106,30 @@ func (a *App) settingsRowsLocked() []SettingsRow {
 		return a.settingsDiagnosticRowsLocked()
 	case settingsSectionBrowse:
 		return a.settingsBrowseRowsLocked()
+	case settingsSectionOverrides:
+		return a.settingsOverrideRowsLocked()
 	}
 	return a.settingsSectionListRowsLocked()
 }
 
-// settingsSectionsLocked lists the sections in order.
+// settingsSectionsLocked lists the Control Panel sections in two groups:
+// Hardware & Picture (row 0) followed by Library & System (row 1).
 func (a *App) settingsSectionsLocked() []string {
-	ids := []string{settingsSectionFolders, settingsSectionFirmware, settingsSectionDisplay}
+	ids := []string{settingsSectionDisplay, settingsSectionEffects}
 	if len(a.pads) > 0 {
 		ids = append(ids, settingsSectionControllers)
 	}
 	if a.bluetooth != nil {
 		ids = append(ids, settingsSectionBluetooth)
 	}
-	if len(a.settingsNetworkRowsLocked()) > 0 {
-		ids = append(ids, settingsSectionNetwork)
-	}
-	ids = append(ids, settingsSectionUpdates)
+	ids = append(ids, settingsSectionFolders, settingsSectionFirmware)
 	if a.settingsStorageAvailableLocked() {
 		ids = append(ids, settingsSectionStorage)
 	}
-	ids = append(ids, settingsSectionAbout)
+	if len(a.settingsNetworkRowsLocked()) > 0 {
+		ids = append(ids, settingsSectionNetwork)
+	}
+	ids = append(ids, settingsSectionUpdates, settingsSectionAbout)
 	if a.allCores {
 		ids = append(ids, settingsSectionBrowse)
 	}
@@ -115,7 +140,22 @@ func (a *App) settingsSectionListRowsLocked() []SettingsRow {
 	ids := a.settingsSectionsLocked()
 	rows := make([]SettingsRow, 0, len(ids))
 	for _, id := range ids {
-		rows = append(rows, SettingsRow{ID: settingsSectionRowPrefix + id, Label: settingsSectionTitles[id], Value: a.settingsSectionSummaryLocked(id)})
+		summary := a.settingsSectionSummaryLocked(id)
+		ovCount := a.settingsSectionOverrideCountLocked(id)
+		alert := id == settingsSectionFirmware && strings.Contains(strings.ToLower(summary), "needs your files")
+		rows = append(rows, SettingsRow{
+			ID:            settingsSectionRowPrefix + id,
+			Label:         settingsSectionTitles[id],
+			Value:         summary,
+			Badge:         settingsSectionShortBadge(id, summary),
+			Description:   settingsSectionDescription(id),
+			Icon:          settingsSectionIconID(id),
+			Group:         settingsSectionGroup(id),
+			Overridable:   settingsSectionOverridable(id),
+			OverrideCount: ovCount,
+			IsCustom:      a.settingsScopeKind != SettingsScopeDefault && ovCount > 0,
+			Alert:         alert,
+		})
 	}
 	return rows
 }
@@ -130,7 +170,15 @@ func (a *App) settingsSectionSummaryLocked(id string) string {
 	case settingsSectionFirmware:
 		return a.settingsFirmwareSummaryLocked()
 	case settingsSectionDisplay:
-		return fmt.Sprintf("%s  ·  %s safe area", a.settingsResolutionLocked(), settingsSafeAreaValue(a.safeAreaPct))
+		resText := a.settingsResolutionLocked()
+		if a.displayModesEnabled {
+			eff := a.currentScopeEffectiveSettingsLocked()
+			resText = a.settingsResolutionValueLocked(eff.DisplayResolution)
+		}
+		return fmt.Sprintf("%s  ·  %s safe area", resText, settingsSafeAreaValue(a.safeAreaPct))
+	case settingsSectionEffects:
+		eff := a.currentScopeEffectiveSettingsLocked()
+		return fmt.Sprintf("%s  ·  %s  ·  %s", cpuHdmiCRTLabel(eff.CpuHdmiCRT), cpuHdmiScaleLabel(eff.CpuHdmiScale), cpuHdmiModeLabel(eff.CpuHdmiMode))
 	case settingsSectionControllers:
 		ids := a.padIDsLocked()
 		if len(ids) == 1 {
@@ -201,28 +249,59 @@ func (a *App) settingsFolderRowsLocked() []SettingsRow {
 }
 
 func (a *App) settingsDisplayRowsLocked() []SettingsRow {
+	eff := a.currentScopeEffectiveSettingsLocked()
 	motion := "Off"
 	if a.reducedMotion {
 		motion = "On"
 	}
 	surround := "Off"
-	if a.surround {
+	if eff.Surround {
 		surround = "On"
 	}
-	rows := []SettingsRow{
-		{ID: "resolution", Label: "Resolution", Value: a.settingsResolutionLocked()},
-		{ID: "safe-area", Label: "Safe area", Value: settingsSafeAreaValue(a.safeAreaPct)},
-		{ID: "theme", Label: "Theme", Value: a.settingsThemeValueLocked()},
-		{ID: "reduced-motion", Label: "Reduced motion", Value: motion},
-		{ID: "surround", Label: "TV surround · kit HDMI", Value: surround},
-		{ID: "cpu-hdmi-mode", Label: "CPU HDMI · DE25 pc386", Value: cpuHdmiModeLabel(a.cpuHdmiMode)},
-		{ID: "cpu-hdmi-crt", Label: "CPU HDMI CRT · DE25 pc386", Value: cpuHdmiCRTLabel(a.cpuHdmiCRT)},
-		{ID: "cpu-hdmi-scale", Label: "CPU HDMI scale · DE25 pc386", Value: cpuHdmiScaleLabel(a.cpuHdmiScale)},
+	surrCustom, surrFrom := a.fieldOverrideMetaLocked("surround")
+	var rows []SettingsRow
+	if a.displayModesEnabled {
+		resCustom, resFrom := a.fieldOverrideMetaLocked("resolution")
+		hzCustom, hzFrom := a.fieldOverrideMetaLocked("refresh-rate")
+		rows = append(rows,
+			SettingsRow{ID: "resolution", Label: "Resolution", Value: a.settingsResolutionValueLocked(eff.DisplayResolution), Description: settingsRowDescription("resolution"), Overridable: true, IsCustom: resCustom, InheritedFrom: resFrom},
+			SettingsRow{ID: "refresh-rate", Label: "Refresh rate", Value: displayRefreshLabel(eff.DisplayRefresh), Description: settingsRowDescription("refresh-rate"), Overridable: true, IsCustom: hzCustom, InheritedFrom: hzFrom},
+		)
+	} else {
+		rows = append(rows,
+			SettingsRow{ID: "resolution", Label: "Resolution", Value: a.settingsResolutionLocked(), Description: "Fixed menu output resolution (mode switching is gated behind FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES)."},
+		)
 	}
+	rows = append(rows,
+		SettingsRow{ID: "safe-area", Label: "Safe area", Value: settingsSafeAreaValue(a.safeAreaPct), Description: settingsRowDescription("safe-area")},
+		SettingsRow{ID: "theme", Label: "Theme", Value: a.settingsThemeValueLocked(), Description: settingsRowDescription("theme")},
+		SettingsRow{ID: "reduced-motion", Label: "Reduced motion", Value: motion, Description: settingsRowDescription("reduced-motion")},
+		SettingsRow{ID: "surround", Label: "TV surround · kit HDMI", Value: surround, Description: settingsRowDescription("surround"), Overridable: true, IsCustom: surrCustom, InheritedFrom: surrFrom},
+	)
 	if a.settingsHostRowsLocked() {
-		rows = append(rows, SettingsRow{ID: "video-profile", Label: "Video preference · next launch", Value: a.settingsVideoValueLocked()})
+		rows = append(rows, SettingsRow{ID: "video-profile", Label: "Video preference · next launch", Value: a.settingsVideoValueLocked(), Description: settingsRowDescription("video-profile")})
 	}
 	return rows
+}
+
+func (a *App) settingsEffectsRowsLocked() []SettingsRow {
+	eff := a.currentScopeEffectiveSettingsLocked()
+	crtCustom, crtFrom := a.fieldOverrideMetaLocked("cpu-hdmi-crt")
+	scaleCustom, scaleFrom := a.fieldOverrideMetaLocked("cpu-hdmi-scale")
+	modeCustom, modeFrom := a.fieldOverrideMetaLocked("cpu-hdmi-mode")
+	return []SettingsRow{
+		{ID: "cpu-hdmi-crt", Label: "CPU HDMI CRT · DE25", Value: cpuHdmiCRTLabel(eff.CpuHdmiCRT), Description: settingsRowDescription("cpu-hdmi-crt"), Overridable: true, IsCustom: crtCustom, InheritedFrom: crtFrom},
+		{ID: "cpu-hdmi-scale", Label: "CPU HDMI scale · DE25", Value: cpuHdmiScaleLabel(eff.CpuHdmiScale), Description: settingsRowDescription("cpu-hdmi-scale"), Overridable: true, IsCustom: scaleCustom, InheritedFrom: scaleFrom},
+		{ID: "cpu-hdmi-mode", Label: "CPU HDMI sync · DE25", Value: cpuHdmiModeLabel(eff.CpuHdmiMode), Description: settingsRowDescription("cpu-hdmi-mode"), Overridable: true, IsCustom: modeCustom, InheritedFrom: modeFrom},
+	}
+}
+
+func (a *App) settingsResolutionValueLocked(res string) string {
+	norm := normalizeDisplayResolution(res)
+	if norm == "auto" {
+		return a.settingsResolutionLocked()
+	}
+	return displayResolutionLabel(norm)
 }
 
 // settingsResolutionLocked is the menu's output size. The kit's menu display
@@ -382,6 +461,9 @@ func (a *App) settingsUpdatesRowsLocked() []SettingsRow {
 	)
 	if a.kitSoftware != nil {
 		rows = append(rows, SettingsRow{ID: "kit-software", Label: "Kit software", Value: a.settingsKitSoftwareValueLocked()})
+	}
+	if a.osImage != nil {
+		rows = append(rows, SettingsRow{ID: "os-image", Label: "System image", Value: a.settingsOSImageValueLocked()})
 	}
 	if v := settingsVersionsValue(); v != "" {
 		rows = append(rows, SettingsRow{ID: "update-versions", Label: "System & software", Value: v})
@@ -564,7 +646,11 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 	}
 	id := rows[a.settingsIndex].ID
 	if strings.HasPrefix(id, settingsSectionRowPrefix) {
-		return settingsActionHint(kind, "open", "", leave)
+		base := settingsActionHint(kind, "open", "LB/RB scope", leave)
+		return formatScopeOverrideHint(base, a.settingsOverrides.ScopeCount(), false)
+	}
+	if strings.HasPrefix(id, "override-system-") || strings.HasPrefix(id, "override-game-") {
+		return settingsRemoveHint(kind, "edit scope", "", leave)
 	}
 	if _, field, ok := parseSettingsTargetRowID(id); ok {
 		switch field {
@@ -623,9 +709,24 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "go home", "Left/Right start screen", leave)
 	case "kit-name":
 		return settingsActionHint(kind, "rename", "", leave)
-	case "reduced-motion", "surround", "all-cores", "cpu-hdmi-mode", "cpu-hdmi-crt", "cpu-hdmi-scale":
-		return settingsActionHint(kind, "toggle", "Left/Right", leave)
-	case "resolution", "versions", "kit-id", "wired", "bt-adapter", "bt-none":
+	case "resolution":
+		if !a.displayModesEnabled {
+			return backWord(kind) + " " + leave
+		}
+		isCustom, _ := a.fieldOverrideMetaLocked(id)
+		extra := "Left/Right"
+		if isCustom {
+			extra = "Left/Right · " + westWord(kind) + " reset"
+		}
+		return settingsActionHint(kind, "change", extra, leave)
+	case "refresh-rate", "reduced-motion", "surround", "all-cores", "cpu-hdmi-mode", "cpu-hdmi-crt", "cpu-hdmi-scale":
+		isCustom, _ := a.fieldOverrideMetaLocked(id)
+		extra := "Left/Right"
+		if isCustom {
+			extra = "Left/Right · " + westWord(kind) + " reset"
+		}
+		return settingsActionHint(kind, "change", extra, leave)
+	case "versions", "kit-id", "wired", "bt-adapter", "bt-none", "override-none":
 		return backWord(kind) + " " + leave
 	case "bt-pair":
 		st := a.bluetoothStatusLocked()

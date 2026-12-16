@@ -292,9 +292,16 @@ another path. Otherwise the runner searches the exact-head checkout, the
 directory beside the script, and the retained worktree. A copy installed at
 `~/lander-hilq/hil-de25-core.sh` finds the module in the checkout. A missing
 module stops the run before the claim (`NOTSTARTED`) and does not leave the
-kit `RESTORE_INCOMPLETE`. Framebuffer OCR is not the pass/fail gate.
-A status sample that was read and is not ready fails the restore check; the
-serial line does not override it. The fes.menu smoke is different: it polls
+kit `RESTORE_INCOMPLETE`. The pass/fail gate is the status JSON, then the
+serial line. When neither a status sample nor a `FES_MENU_READY` line was
+read, one framebuffer share is both the Room-failed overlay check and the
+MENU check. The next share follows a Back press or a `fogcast-tenfoot`
+restart. `DE25 MENU cannot share an unready allocation` restarts
+`fogcast-tenfoot` once and is not polled; a remaining failure names that
+reader error. A status sample that was read and is not ready fails the
+restore check, and so does a marker for another package. The framebuffer
+share does not replace those results, and it does not open the HDMI capture
+device. The serial line does not override a status sample that was read. The fes.menu smoke is different: it polls
 for up to 45 seconds and treats a dropped status socket as a retry. While
 status is still not ready, and not faulted, it accepts a `FES_MENU_READY`
 line written after a boundary taken before the activation being checked.
@@ -305,7 +312,7 @@ present would hide a healthy menu. A faulted status does not pass on a
 serial line.
 
 The Dreamcast diagnostic's own MENU steps still require the serial-bound native
-verifier. `scripts/de25_dreamcast_framebuffer.py` checks the active allocation,
+verifier. An unready MENU allocation is not retried. `scripts/de25_dreamcast_framebuffer.py` checks the active allocation,
 front slot, build and displayed sequence around the copy. It recognizes
 Welcome or Home and rejects a room error. After a diagnostic restore it also checks that
 the package, build, screen and reader match the pre-run sample. Retain each
@@ -348,9 +355,14 @@ restore evidence. A run records a fresh pre-state, then verifies after Stop:
   mutated the kit. A missing log is `present=0` with an empty inode, and
   that boundary is valid. The captured package is the last marker in the
   current supervisor log, or the rotated log when the current log has none. A status sample that was read and is not ready fails the check.
-  Evidence is under `out/restore-menu.*`. The check does not open the HDMI
-  capture device and does not OCR the framebuffer. First-run setup counts
-  as restored.
+  Evidence is under `out/restore-menu.*`. The status and serial reads do not
+  open the HDMI capture device. When neither a status sample nor a
+  `FES_MENU_READY` line was read, one framebuffer share is both the overlay
+  check and the MENU check. The next share follows a Back press or a
+  `fogcast-tenfoot` restart. `DE25 MENU cannot share an unready allocation`
+  restarts `fogcast-tenfoot` once and is not polled; a remaining failure
+  names that reader error. A marker for another package fails the check
+  without a framebuffer read. First-run setup counts as restored.
 
 Only then release the ledger and locks. Failed restore checks keep the ledger
 claimed and trigger the documented recovery path; do not report HIL PASS.

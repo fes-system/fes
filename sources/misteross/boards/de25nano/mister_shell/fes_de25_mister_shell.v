@@ -23,7 +23,7 @@ module fes_de25_mister_shell #(
     parameter integer MAX_PIXELS = 131072,
     parameter integer ADDR_BITS = 17
 ) (
-    input wire clk_sys, machine_clk, pixel_clk, reset_n, pixel_reset_n,
+    input wire clk_sys, machine_clk, pixel_clk, reset_n, pixel_reset_n, scanout_reset_n,
     input wire video_ready, stream_ready, clock_fault,
     input wire [5:0] computer_address,
     input wire computer_read, computer_write,
@@ -193,32 +193,66 @@ module fes_de25_mister_shell #(
     end
 
     // ---------------------------------------------------------------- video
+    wire [27:0] scanout_video;
+    (* preserve, dont_merge *) reg ui_active_source = 1'b0;
+    always @(posedge clk_sys)
+        ui_active_source <= ui_active && !display_faulted;
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] ui_active_sync = 2'b00;
+    always @(posedge pixel_clk)
+        ui_active_sync <= {ui_active_sync[0], ui_active_source};
+    reg show_ui = 1'b0, raster_aligned = 1'b0, prev_scanout_vs = 1'b0;
+    reg [27:0] video_mux = 28'd0;
+    wire scanout_vs = scanout_video[26];
+    wire sync_vs_fall = pixel_reset_n && prev_scanout_vs && !scanout_vs;
     wire [7:0] picture_r, picture_g, picture_b;
     wire picture_de, picture_hs, picture_vs;
     fes_mister_scaler #(.MAX_PIXELS(MAX_PIXELS), .ADDR_BITS(ADDR_BITS)) scaler (
         .clk_vid(clk_video), .ce_pix(ce_pixel), .vga_de(vga_de),
         .vga_r(vga_r), .vga_g(vga_g), .vga_b(vga_b), .video_arx(video_arx), .video_ary(video_ary),
         .pixel_clk(pixel_clk), .pixel_reset_n(pixel_reset_n),
+        .sync_en(1'b1), .sync_vs_fall(sync_vs_fall),
         .red(picture_r), .green(picture_g), .blue(picture_b),
         .de(picture_de), .hsync(picture_hs), .vsync(picture_vs),
         .picture_valid(picture_valid), .picture_width(picture_width), .picture_height(picture_height)
     );
     wire [27:0] machine_video = {1'b1, picture_vs, picture_hs, picture_de, picture_r, picture_g, picture_b};
+    always @(posedge pixel_clk) begin
+        if (!pixel_reset_n) begin
+            show_ui <= 1'b0;
+            raster_aligned <= 1'b0;
+            prev_scanout_vs <= 1'b0;
+            video_mux <= 28'd0;
+        end else begin
+            prev_scanout_vs <= scanout_vs;
+            if (prev_scanout_vs && !scanout_vs) begin
+                raster_aligned <= 1'b1;
+                show_ui <= ui_active_sync[1];
+            end
+            video_mux <= (!raster_aligned || show_ui) ? scanout_video : machine_video;
+        end
+    end
 
     (* preserve, dont_merge *) reg display_clock_fault = 1'b0;
     always @(posedge clk_sys)
         if (clock_fault) display_clock_fault <= 1'b1;
+    assign video = video_mux;
     assign {video_vs, video_hs, video_de, video_rgb} = video[26:0];
-    fes_de25_session_display #(.BUILD_ID(BUILD_ID),
+    // transport already drives display_* on clk_sys, so pass clk_sys as the
+    // display's command-side clock while still crossing exec_reset cleanly.
+    fes_de25_min_session_display #(.BUILD_ID(BUILD_ID),
         .PICTURE_LEFT(16'd0), .PICTURE_TOP(16'd0),
         .PICTURE_WIDTH(16'd1280), .PICTURE_HEIGHT(16'd720)) display (
-        .clk_sys(clk_sys), .pixel_clk(pixel_clk), .reset_n(pixel_reset_n), .exec_reset(exec_reset),
+        .machine_clk(clk_sys), .clk_sys(clk_sys), .reset_n(scanout_reset_n),
+        .pixel_clk(pixel_clk), .pixel_reset_n(pixel_reset_n), .exec_reset(exec_reset),
         .clock_fault(display_clock_fault), .display_ready(video_ready), .stream_ready(stream_ready),
-        .machine(machine_video), .request(display_request), .opcode(display_opcode),
+        .crop_960(1'b0),
+        .request(display_request), .opcode(display_opcode),
         .index(display_index), .argument(display_argument), .response_valid(display_response_valid),
         .response_error(display_response_error), .response_data(display_response_data),
         .quiesced_sys(display_quiesced),
-        .video(video), .ui_active(ui_active), .locked(), .faulted(display_faulted),
+        .video(scanout_video), .video_rgb(), .video_de(), .video_hs(), .video_vs(),
+        .hdmi_vsync_toggle(), .hdmi_line16_toggle(),
+        .ui_active(ui_active), .locked(), .faulted(display_faulted),
         .address(scanout_address), .read(scanout_read), .write(scanout_write),
         .byteenable(scanout_byteenable), .writedata(scanout_writedata),
         .readdata(scanout_readdata), .readdatavalid(scanout_readdatavalid),

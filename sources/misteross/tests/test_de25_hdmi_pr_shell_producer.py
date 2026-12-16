@@ -55,23 +55,124 @@ def _fake_revisions(personas=('idle', 'zx81', '486sx'), *, pof_hash='a' * 64):
 
 
 class ProducerUnitTests(unittest.TestCase):
+    def test_cache_keys_bind_installation_contents_not_path(self):
+        identities = {name: 'Version 26.3.0 sha256:' + 'b' * 64
+                      for name in ('quartus', 'qsys', 'ipgenerate', 'pfg')}
+        static_shell = {'tools': identities}
+
+        def keys(path, digest):
+            paths = {'quartus': Path(path) / 'quartus/bin/quartus_sh'}
+            execution = {'installations': {path: digest}}
+            fingerprint = producer.quartus_cache_fingerprint(identities, execution, paths)
+            static_key = producer.static_cache_key(static_shell, fingerprint)
+            personas = [producer.persona_cache_key(producer.persona_cache_material(
+                static_key, 'c' * 64, pid, {})) for pid in ('idle', 'zx81')]
+            return static_key, personas
+
+        original = keys('/host-a/quartus', 'a' * 64)
+        self.assertEqual(original, keys('/host-b/quartus', 'a' * 64))
+        changed = keys('/host-a/quartus', 'd' * 64)
+        self.assertNotEqual(original[0], changed[0])
+        for before, after in zip(original[1], changed[1]):
+            self.assertNotEqual(before, after)
+
     def test_selected_personas_and_control_build_id(self):
         self.assertEqual(
-            producer.selected_personas('riscv,486sx,idle,spectrum,pong,zx81'),
-            ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum'),
+            producer.selected_personas('c64,riscv,486sx,idle,spectrum,pong,zx81'),
+            ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum', 'c64'),
         )
         self.assertEqual(producer.selected_personas(['idle', 'pong', 'riscv']), ('idle', 'pong', 'riscv'))
         self.assertEqual(producer.selected_personas(['idle', 'zx81']), ('idle', 'zx81'))
         for bad in ([], ['zx81'], ['idle', 'idle'], ['idle', 'unknown']):
             with self.subTest(bad=bad), self.assertRaises(BuildError):
                 producer.selected_personas(bad)
-        cid_a = producer.control_build_id_for('1' * 32)
-        cid_b = producer.control_build_id_for('2' * 32)
-        self.assertEqual(cid_a, producer.control_build_id_for('1' * 32))
-        self.assertNotEqual(cid_a, cid_b)
-        self.assertIsNotNone(producer.HEX32_RE.fullmatch(cid_a))
-        with self.assertRaises(BuildError):
-            producer.control_build_id_for('0' * 32)
+
+    def test_control_build_id_follows_static_shell_not_personas(self):
+        roots = producer.STATIC_SOURCE_ROOTS
+        source_inputs = {
+            producer.RECIPE: '1' * 64,
+            producer.ABI: '2' * 64,
+            producer.QUARTUS_LOCK: '3' * 64,
+            producer.VENDOR_LOCK: '4' * 64,
+            'boards/de25nano/hdmi_pr_shell/personas_realcore.v': '5' * 64,
+            'boards/de25nano/hdmi_pr_shell/persona_idle_b2.sdc': '6' * 64,
+            'boards/de25nano/hdmi_pr_shell/persona_zx81_wrapper.v': '7' * 64,
+            'cores/fes-zx81/rtl/zx81.v': '8' * 64,
+        }
+        tools = {'quartus': 'Version 26.3.0 sha256:' + 'b' * 64}
+        params = {name: 'value-' + name for name in producer.STATIC_PARAMETERS}
+        params.update(personas='idle,zx81', execution_sha256='9' * 64, identity_policy='design-v1')
+
+        def cid(inputs=source_inputs, tools=tools, params=params):
+            return producer.control_build_id_for(
+                producer.static_shell_projection(inputs, tools, params, roots))
+
+        base = cid()
+        self.assertIsNotNone(producer.HEX32_RE.fullmatch(base))
+        static = producer.static_shell_projection(source_inputs, tools, params, roots)
+        self.assertNotIn('boards/de25nano/hdmi_pr_shell/persona_zx81_wrapper.v', static['source_inputs'])
+        self.assertNotIn('cores/fes-zx81/rtl/zx81.v', static['source_inputs'])
+        self.assertIn('boards/de25nano/hdmi_pr_shell/persona_idle_b2.sdc', static['source_inputs'])
+        self.assertEqual(set(static['parameters']), set(producer.STATIC_PARAMETERS))
+
+        # Persona-only changes keep the id: persona RTL, persona shell wrapper,
+        # persona selection, and host-bound execution identity.
+        for path in ('boards/de25nano/hdmi_pr_shell/persona_zx81_wrapper.v', 'cores/fes-zx81/rtl/zx81.v'):
+            with self.subTest(persona_input=path):
+                self.assertEqual(cid(inputs={**source_inputs, path: 'f' * 64}), base)
+        without_zx81 = {k: v for k, v in source_inputs.items()
+                        if k not in ('cores/fes-zx81/rtl/zx81.v',
+                                     'boards/de25nano/hdmi_pr_shell/persona_zx81_wrapper.v')}
+        self.assertEqual(cid(inputs=without_zx81), base)
+        self.assertEqual(cid(params={**params, 'personas': 'idle'}), base)
+        self.assertEqual(cid(params={**params, 'execution_sha256': 'e' * 64}), base)
+
+        # Static shell changes move it: static RTL, the idle slot, the locked
+        # vendor archive and Quartus, the tool identity and the build settings.
+        for path in ('boards/de25nano/hdmi_pr_shell/personas_realcore.v',
+                     'boards/de25nano/hdmi_pr_shell/persona_idle_b2.sdc',
+                     producer.VENDOR_LOCK, producer.QUARTUS_LOCK, producer.RECIPE):
+            with self.subTest(static_input=path):
+                self.assertNotEqual(cid(inputs={**source_inputs, path: 'f' * 64}), base)
+        self.assertNotEqual(cid(tools={'quartus': 'Version 26.4.0 sha256:' + 'c' * 64}), base)
+        for name in ('placement', 'routing', 'device', 'interface_sha256'):
+            with self.subTest(parameter=name):
+                self.assertNotEqual(cid(params={**params, name: 'changed'}), base)
+
+        with self.assertRaisesRegex(BuildError, 'vendor.lock.toml'):
+            producer.static_shell_projection(
+                {k: v for k, v in source_inputs.items() if k != producer.VENDOR_LOCK}, tools, params, roots)
+        with self.assertRaisesRegex(BuildError, 'placement'):
+            producer.static_shell_projection(
+                source_inputs, tools, {k: v for k, v in params.items() if k != 'placement'}, roots)
+
+    def test_static_shell_of_real_records_ignores_persona_selection_and_revision(self):
+        identities = {k: 'Version 26.3.0 sha256:' + 'b' * 64 for k in ('quartus', 'qsys', 'ipgenerate', 'pfg')}
+        execution = {'version': 2, 'toolchain': 'quartus'}
+        repo = 'https://github.com/fes-system/fes.git'
+        rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=MISTEROSS, text=True).strip()
+        small = producer.create_build_record(MISTEROSS, repo, rev, identities, execution, personas=('idle', 'zx81'))
+        full = producer.create_build_record(MISTEROSS, repo, '1' * 40, identities, execution)
+        self.assertNotEqual(build_identity(small), build_identity(full))
+        static_small = producer.static_shell_for_record(MISTEROSS, small)
+        static_full = producer.static_shell_for_record(MISTEROSS, full)
+        self.assertEqual(static_small, static_full)
+        self.assertEqual(producer.control_build_id_for(static_small), producer.control_build_id_for(static_full))
+        self.assertFalse(producer.PERSONA_ONLY_PATHS & set(static_full['source_inputs']))
+        self.assertTrue(producer.PERSONA_ONLY_PATHS <= set(json.loads(full)['source_inputs']))
+        for tool in producer.PERSONA_TOOL_ROOTS:
+            self.assertIn(tool, json.loads(small)['source_inputs'])
+            self.assertNotIn(tool, static_full['source_inputs'])
+        persona_words = ('pc386', 'zx81', '486', 'pong', 'riscv', 'spectrum', 'c64', 'fes_pr_')
+        self.assertEqual([path for path in static_full['source_inputs']
+                          if any(word in path for word in persona_words)], [])
+        other_execution = {'version': 2, 'toolchain': 'quartus', 'kernel': 'other-host'}
+        moved = producer.create_build_record(MISTEROSS, repo, rev, identities, other_execution, personas=('idle', 'zx81'))
+        self.assertEqual(producer.static_shell_for_record(MISTEROSS, moved), static_small)
+        other_tools = dict(identities, quartus='Version 26.4.0 sha256:' + 'c' * 64)
+        retooled = producer.create_build_record(MISTEROSS, repo, rev, other_tools, execution, personas=('idle', 'zx81'))
+        self.assertNotEqual(producer.control_build_id_for(producer.static_shell_for_record(MISTEROSS, retooled)),
+                            producer.control_build_id_for(static_small))
 
     def test_create_build_record_deterministic_and_validated(self):
         identities = {k: 'Version 26.3.0 Build 114 10/14/2026 SC Pro Edition sha256:' + 'b' * 64
@@ -84,7 +185,7 @@ class ProducerUnitTests(unittest.TestCase):
         self.assertEqual(a, b)
         decoded = json.loads(a)
         self.assertEqual(decoded['parameters']['contract'], producer.CONTRACT)
-        self.assertEqual(decoded['parameters']['personas'], 'idle,zx81,486sx,pong,riscv,spectrum')
+        self.assertEqual(decoded['parameters']['personas'], 'idle,zx81,486sx,pong,riscv,spectrum,c64')
         closure = set(decoded['source_inputs'])
         from boards.de25nano.pc386 import build as pc386_build
         from boards.de25nano.zx81 import firmware as zx81_firmware
@@ -129,6 +230,16 @@ class ProducerUnitTests(unittest.TestCase):
             'cores/fes-spectrum/rtl/spectrum_ula.sv',
             'cores/fes-spectrum/rtl/spectrum_video.v',
             'cores/fes-zx81/expansions/zonx_ay.v',
+            'boards/de25nano/hdmi_pr_shell/c64_pr_disk_store.v',
+            'boards/de25nano/hdmi_pr_shell/persona_c64_wrapper.v',
+            'boards/de25nano/hdmi_pr_shell/persona_c64_b2.sdc',
+            'boards/de25nano/c64/derive.py',
+            'boards/de25nano/shared-rtl/fes_c64_firmware_rom.v',
+            'cores/fes-c64/rtl/c64_machine.sv',
+            'cores/fes-c64/rtl/c64_vic.v',
+            'cores/fes-c64/rtl/c64_frame_store.sv',
+            'cores/fes-c64/rtl/c64_d64_medium.sv',
+            'cores/fes-common/rtl/cpu6502/cpu6502.v',
         ):
             self.assertIn(required, closure)
         with self.assertRaises(BuildError):
@@ -162,8 +273,8 @@ class ProducerUnitTests(unittest.TestCase):
         personas = ('idle', 'zx81')
         record = producer.create_build_record(MISTEROSS, 'https://github.com/fes-system/fes.git', rev,
                                               identities, execution, personas=personas)
-        bid = build_identity(record)
-        cid = producer.control_build_id_for(bid)
+        static_shell = producer.static_shell_for_record(MISTEROSS, record)
+        cid = producer.control_build_id_for(static_shell)
         pof_hash = 'd' * 64
         signoff = producer.signoff_check(_fake_revisions(personas, pof_hash=pof_hash), personas)
 
@@ -185,11 +296,55 @@ class ProducerUnitTests(unittest.TestCase):
                 persona_rbfs=prbfs,
                 root_qdb_sha256='e' * 64,
                 pof0={'region_id': producer.EXPECTED_REGION_ID, 'hash': pof_hash},
-                control_build_id=cid,
+                static_shell=static_shell,
                 personas=personas,
             )
             manifest = producer.verify_bundle(dest)
             self.assertEqual(manifest['control_build_id'], cid)
+            self.assertEqual(manifest['format'], producer.BUNDLE_FORMAT)
+            self.assertEqual(manifest['format'], 2)
+            self.assertEqual(manifest['contract'], 'de25-hdmi-pr-shell-v1')
+            self.assertEqual(manifest['static_shell'], static_shell)
+            self.assertEqual(manifest['build_id'], build_identity(record))
+
+            def rewrite_manifest(name, mutate):
+                copy = root / name
+                shutil.copytree(dest, copy)
+                path = copy / 'manifest.json'
+                body = json.loads(path.read_text())
+                mutate(body)
+                body.pop('package_id')
+                body['package_id'] = producer._manifest_package_id(body)
+                os.chmod(path, 0o644)
+                path.write_text(json.dumps(body, indent=2, sort_keys=True) + '\n')
+                os.chmod(path, 0o444)
+                return copy
+
+            # Old (v1) derivation from build_id under schema v2 is refused.
+            old_cid = hashlib.sha256(b'fes-de25-hdmi-pr-control-v1\0' + build_identity(record).encode()).hexdigest()[:32]
+
+            def old_derivation(body):
+                body['control_build_id'] = old_cid
+                for entry in body['personas']:
+                    entry['selection']['control_build_id'] = old_cid
+            with self.assertRaisesRegex(BuildError, 'control_build_id differs from its static shell identity'):
+                producer.verify_bundle(rewrite_manifest('v2-old-derivation', old_derivation))
+            # Schema v1 is refused even with the new derivation.
+            with self.assertRaisesRegex(BuildError, 'format 1 is no longer accepted'):
+                producer.verify_bundle(rewrite_manifest('v1-new-derivation', lambda body: body.update(format=1)))
+            # Static shell must be a faithful projection of build-inputs.json.
+            def forge_input(body):
+                body['static_shell']['source_inputs'][producer.RECIPE] = '0' * 64
+            with self.assertRaisesRegex(BuildError, 'static_shell source input differs'):
+                producer.verify_bundle(rewrite_manifest('forged-static-input', forge_input))
+            def forge_param(body):
+                body['static_shell']['parameters']['personas'] = 'idle,zx81'
+            with self.assertRaisesRegex(BuildError, 'static_shell parameter set differs'):
+                producer.verify_bundle(rewrite_manifest('persona-param', forge_param))
+            def drop_static(body):
+                del body['static_shell']
+            with self.assertRaisesRegex(BuildError, 'static_shell keys differ'):
+                producer.verify_bundle(rewrite_manifest('no-static', drop_static))
             self.assertEqual([p['id'] for p in manifest['personas']], ['idle', 'zx81'])
 
             # Tamper with a copy -> must fail closed.
@@ -226,8 +381,8 @@ class ProducerUnitTests(unittest.TestCase):
         personas = ('idle', 'zx81')
         record = producer.create_build_record(MISTEROSS, 'https://github.com/fes-system/fes.git', rev,
                                               identities, execution, personas=personas)
-        bid = build_identity(record)
-        cid = producer.control_build_id_for(bid)
+        static_shell = producer.static_shell_for_record(MISTEROSS, record)
+        cid = producer.control_build_id_for(static_shell)
         pof_hash = 'd' * 64
         signoff = producer.signoff_check(_fake_revisions(personas, pof_hash=pof_hash), personas)
 
@@ -249,7 +404,7 @@ class ProducerUnitTests(unittest.TestCase):
                 persona_rbfs=prbfs,
                 root_qdb_sha256='e' * 64,
                 pof0={'region_id': producer.EXPECTED_REGION_ID, 'hash': pof_hash},
-                control_build_id=cid,
+                static_shell=static_shell,
                 personas=personas,
             )
 
@@ -322,10 +477,42 @@ class ProducerUnitTests(unittest.TestCase):
             self.skipTest('verilator unavailable')
         rtl_dir = MISTEROSS / producer.SHELL_DIR
         for name in ('fes_de25_pr_core_bridge.v', 'pr_shell_bus.v', 'pr_video_mux.v',
-                     'personas_realcore.v', 'spectrum_pr_tape_store.v'):
+                     'personas_realcore.v', 'spectrum_pr_tape_store.v', 'c64_pr_disk_store.v'):
             with self.subTest(file=name):
                 res = subprocess.run(
                     ['verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME', str(rtl_dir / name)],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+
+        with self.subTest(file='persona_c64_wrapper.v'):
+            explore = producer._load_explore(MISTEROSS)
+            with tempfile.TemporaryDirectory() as temp:
+                stage_root = Path(temp)
+                explore.stage_c64_sources(stage_root, stage_root / 'out')
+                c64_dir = stage_root / 'fes_c64'
+                res = subprocess.run(
+                    [
+                        'verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME',
+                        '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
+                        '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
+                        '-Wno-CASEINCOMPLETE', '-Wno-CASEX', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
+                        f'-I{c64_dir}',
+                        '-DQUARTUS=1',
+                        '--top-module', 'hdmi_pr_realcore_slot_c64',
+                        *(str(c64_dir / name) for name in (
+                            'cpu6502.v', 'cpu6502_alu.v',
+                            'c64_vic_graphics_pixels.sv', 'c64_vic_sprite_pixels.sv',
+                            'c64_vic_collisions.sv', 'c64_vic_fetch.sv', 'c64_vic_sprite_fetch.sv',
+                            'c64_frame_store.sv', 'c64_vic.v',
+                            'c64_sid_envelope.sv', 'c64_sid_oscillator.sv', 'c64_sid_wave_tables.sv',
+                            'c64_sid_svf.sv', 'c64_sid.v',
+                            'c64_cia.v', 'c64_via.v', 'c64_drive1541.sv', 'c64_gcr_read.v',
+                            'c64_d64_medium.sv', 'c64_keyboard.v', 'c64_ram.v', 'c64_color_ram.v',
+                            'fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v', 'fes_c64_firmware_rom.v',
+                            'c64_machine.sv', 'c64_pr_disk_store.v', 'persona_c64_wrapper.v',
+                        )),
+                    ],
                     capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
@@ -385,11 +572,43 @@ class ProducerUnitTests(unittest.TestCase):
                             'fes_z80_alu.sv', 'fes_z80_engine.sv', 'fes_z80_bus.sv', 'fes_z80_nmos.sv',
                             'spectrum_contention.sv', 'spectrum_ula.sv', 'spectrum_beta.sv',
                             'spectrum_fdd.sv', 'spectrum_upd765.sv', 'spectrum_machine.sv',
-                            'fes_computer_mailbox.v', 'fes_firmware_upload.v',
+                            'fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v',
                             'fes_spectrum_firmware_rom.v', 'spectrum_pr_tape_store.v',
                             'spectrum_ram.v', 'spectrum_tape.v', 'spectrum_snapshot.v',
                             'spectrum_keyboard.v', 'spectrum_audio.v', 'spectrum_video.v',
                             'zonx_ay.v', 'persona_spectrum_wrapper.v',
+                        )),
+                    ],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+
+        with self.subTest(file='persona_c64_wrapper.v'):
+            explore = producer._load_explore(MISTEROSS)
+            with tempfile.TemporaryDirectory() as temp:
+                stage_root = Path(temp)
+                explore.stage_c64_sources(stage_root, stage_root / 'out')
+                c64_dir = stage_root / 'fes_c64'
+                res = subprocess.run(
+                    [
+                        'verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME',
+                        '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
+                        '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
+                        '-Wno-CASEINCOMPLETE', '-Wno-CASEX', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
+                        f'-I{c64_dir}',
+                        '-DQUARTUS=1',
+                        '--top-module', 'hdmi_pr_realcore_slot_c64',
+                        *(str(c64_dir / name) for name in (
+                            'cpu6502.v', 'cpu6502_alu.v',
+                            'c64_vic_graphics_pixels.sv', 'c64_vic_sprite_pixels.sv',
+                            'c64_vic_collisions.sv', 'c64_vic_fetch.sv', 'c64_vic_sprite_fetch.sv',
+                            'c64_frame_store.sv', 'c64_vic.v',
+                            'c64_sid_envelope.sv', 'c64_sid_oscillator.sv', 'c64_sid_wave_tables.sv',
+                            'c64_sid_svf.sv', 'c64_sid.v',
+                            'c64_cia.v', 'c64_via.v', 'c64_drive1541.sv', 'c64_gcr_read.v',
+                            'c64_d64_medium.sv', 'c64_keyboard.v', 'c64_ram.v', 'c64_color_ram.v',
+                            'fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v', 'fes_c64_firmware_rom.v',
+                            'c64_machine.sv', 'c64_pr_disk_store.v', 'persona_c64_wrapper.v',
                         )),
                     ],
                     capture_output=True, text=True, check=False,
@@ -1143,7 +1362,22 @@ int main(int argc, char** argv) {
         }
     };
 
+    // Simulate dirty Agilex 5 PR flip-flop power-up state before slot reset.
+    root.hdmi_pr_realcore_slot_spectrum__DOT__firmware__DOT__state = 2u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__firmware__DOT__armed = 1u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__firmware__DOT__begin_next = 2u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__firmware__DOT__received = 0x1234u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__firmware__DOT__acknowledged = 1u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__firmware__DOT__forwarded = 1u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__unit0_state = 3u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__gp_mailbox__DOT__begin_next = 2u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__gp_mailbox__DOT__active = 1u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__gp_mailbox__DOT__acknowledged_toggle = 1u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__gp_mailbox__DOT__response_error = 1u;
+    root.hdmi_pr_realcore_slot_spectrum__DOT__gp_mailbox__DOT__response_data = 0x0003u;
+    top->gpo = 0x82000000u;
     run_sys_cycles(24);
+    top->gpo = 0;
     top->reset = 0;
     top->pixel_reset_n = 1;
     run_sys_cycles(16);
@@ -1199,6 +1433,7 @@ int main(int argc, char** argv) {
     // 4. Firmware upload (16 KiB) + commit + release.
     if (gp(29, 0, 0) != 16384u) fail("firmware bytes low mismatch", tick);
     if (gp(29, 2, 0) != 0u) fail("firmware initial state not empty", tick);
+    if (gp(29, 3, 0) != 0u || gp(29, 4, 0) != 0u) fail("firmware received not reset", tick);
     const uint32_t fw_crc = crc32(firmware);
     gp(30, 0, firmware.size() & 0xffffu);
     gp(30, 1, firmware.size() >> 16);
@@ -1280,7 +1515,7 @@ int main(int argc, char** argv) {
                         'fes_z80_alu.sv', 'fes_z80_engine.sv', 'fes_z80_bus.sv', 'fes_z80_nmos.sv',
                         'spectrum_contention.sv', 'spectrum_ula.sv', 'spectrum_beta.sv',
                         'spectrum_fdd.sv', 'spectrum_upd765.sv', 'spectrum_machine.sv',
-                        'fes_computer_mailbox.v', 'fes_firmware_upload.v',
+                        'fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v',
                         'fes_spectrum_firmware_rom.v', 'spectrum_pr_tape_store.v',
                         'spectrum_ram.v', 'spectrum_tape.v', 'spectrum_snapshot.v',
                         'spectrum_keyboard.v', 'spectrum_audio.v', 'spectrum_video.v',
@@ -1297,6 +1532,278 @@ int main(int argc, char** argv) {
             )
             self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
             self.assertIn('PASS spectrum_pr_slot', res.stdout)
+
+    def test_c64_pr_persona_firmware_video_and_disk_sim(self):
+        if shutil.which('verilator') is None:
+            self.skipTest('verilator unavailable')
+        explore = producer._load_explore(MISTEROSS)
+        c64_tb = r'''
+#include "Vhdmi_pr_realcore_slot_c64.h"
+#include "Vhdmi_pr_realcore_slot_c64___024root.h"
+#include "verilated.h"
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <vector>
+
+[[noreturn]] static void fail(const char* msg, uint64_t tick) {
+    std::fprintf(stderr, "FAIL[c64] tick=%llu: %s\n", static_cast<unsigned long long>(tick), msg);
+    std::exit(1);
+}
+
+static uint32_t crc32(const std::vector<uint8_t>& bytes) {
+    uint32_t c = 0xffffffffu;
+    for (uint8_t b : bytes) {
+        c ^= b;
+        for (int i = 0; i < 8; ++i) c = (c & 1u) ? (c >> 1) ^ 0xedb88320u : (c >> 1);
+    }
+    return c ^ 0xffffffffu;
+}
+
+static std::vector<uint8_t> read_bin(const char* path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    if (argc != 2) return 2;
+    const auto firmware = read_bin(argv[1]);
+    if (firmware.size() != 36864) fail("missing 36 KiB diagnostic C64 firmware", 0);
+
+    std::vector<uint8_t> disk(174848u, 0u);
+    disk[91554u] = 'F';
+    disk[91555u] = 'E';
+
+    auto* top = new Vhdmi_pr_realcore_slot_c64;
+    auto& root = *top->rootp;
+    top->clk = 0;
+    top->reset = 1;
+    top->pixel_clk = 0;
+    top->pixel_reset_n = 0;
+    top->pr_req = 0;
+    top->pr_address = 0;
+    top->gpo = 0;
+    top->win_grant_valid = 0;
+    top->win_waitrequest = 0;
+    top->win_readdata = {};
+    top->win_readdatavalid = 0;
+    top->win_writeresponsevalid = 0;
+    top->eval();
+
+    uint64_t next_sys = 0, next_pix = 0, tick = 0;
+    bool red_border_seen = false, blue_screen_seen = false, white_fg_seen = false, video_active_seen = false;
+    uint32_t active_px = 0;
+    auto step_tick = [&]() {
+        if (next_sys <= next_pix) {
+            next_sys += 5000;  // 100 MHz
+            top->clk = !top->clk;
+        } else {
+            next_pix += 6734;  // 74.25 MHz
+            top->pixel_clk = !top->pixel_clk;
+            if (top->pixel_clk) {
+                const uint32_t v = top->machine_video;
+                const bool de = (v >> 24) & 1u;
+                const uint32_t rgb = v & 0xffffffu;
+                if (top->video_active) video_active_seen = true;
+                if (de) {
+                    ++active_px;
+                    if (rgb == 0x813338u) red_border_seen = true;
+                    if (rgb == 0x2e2c9bu) blue_screen_seen = true;
+                    if (rgb == 0xffffffu) white_fg_seen = true;
+                }
+            }
+        }
+        top->eval();
+        ++tick;
+    };
+    auto run_sys_cycles = [&](uint64_t cycles) {
+        int prev = top->clk;
+        for (uint64_t i = 0; i < cycles;) {
+            step_tick();
+            if (top->clk && !prev) ++i;
+            prev = top->clk;
+        }
+    };
+
+    // Simulate dirty Agilex 5 PR flip-flop power-up state + stale GP toggle before slot reset.
+    root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__state = 2u;
+    root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__armed = 1u;
+    root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__begin_next = 3u;
+    root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__received = 0x40d00004u;
+    root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__acknowledged = 1u;
+    root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__forwarded = 1u;
+    root.hdmi_pr_realcore_slot_c64__DOT__exec_reset = 0u;
+    root.hdmi_pr_realcore_slot_c64__DOT__unit0_state = 3u;
+    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__begin_next = 2u;
+    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__active = 1u;
+    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__media_frozen = 1u;
+    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__acknowledged_toggle = 1u;
+    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__response_error = 1u;
+    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__response_data = 0x40d0u;
+    top->gpo = 0x82000000u;
+    run_sys_cycles(24);
+    top->gpo = 0;
+    top->reset = 0;
+    top->pixel_reset_n = 1;
+    run_sys_cycles(16);
+
+    // 1. Check PR slot register ID 0xc0030007.
+    top->pr_address = 0;
+    top->pr_req = 1;
+    bool got_id = false;
+    for (int i = 0; i < 16; ++i) {
+        run_sys_cycles(1);
+        if (top->pr_rsp_valid) {
+            if (top->pr_rsp_data != 0xc0030007u) fail("PR ID mismatch", tick);
+            got_id = true;
+            break;
+        }
+    }
+    top->pr_req = 0;
+    if (!got_id) fail("PR ID response missing", tick);
+
+    // 2. GP exchange helper.
+    bool toggle = false;
+    auto gp = [&](uint32_t op, uint32_t idx, uint32_t arg, bool expect_err = false, uint32_t err_code = 0) -> uint16_t {
+        toggle = !toggle;
+        top->gpo = (toggle ? 0x80000000u : 0u) | (op << 24) | (idx << 16) | (arg & 0xffffu);
+        for (int i = 0; i < 8192; ++i) {
+            run_sys_cycles(1);
+            const uint32_t w = top->gpi;
+            if ((w >> 24) == 0xf5 && (((w >> 23) & 1u) == static_cast<uint32_t>(toggle))) {
+                const bool is_err = (w & 0x400000u) != 0;
+                if (expect_err) {
+                    if (!is_err || (w & 0xffffu) != err_code) fail("expected GP error missing or mismatched", tick);
+                    return static_cast<uint16_t>(w);
+                }
+                if (is_err) {
+                    std::fprintf(stderr, "GP op=%u idx=%u err=%u\n", op, idx, w & 0xffffu);
+                    fail("GP command rejected", tick);
+                }
+                return static_cast<uint16_t>(w);
+            }
+        }
+        fail("GP exchange timed out", tick);
+    };
+
+    if (gp(1, 0, 0) != 0x4546) fail("identity magic mismatch", tick);
+    if (gp(1, 4, 0) != 4) fail("ABI tag mismatch", tick);
+    if (gp(1, 7, 0) != 0x004fu) fail("capabilities mismatch (expected 0x004f)", tick);
+    if (gp(1, 8, 0) != 0x0000u || gp(1, 14, 0) != 0x03c0u || gp(1, 15, 0) != 0x0700u)
+        fail("build_id words mismatch", tick);
+
+    // 3. Execution release refused before firmware upload.
+    gp(2, 0, 1, true, 4);
+
+    // 4. Firmware upload (36 KiB) + commit + release.
+    if (gp(29, 0, 0) != 36864u) fail("firmware bytes low mismatch", tick);
+    if (gp(29, 1, 0) != 0u) fail("firmware bytes high mismatch", tick);
+    if (gp(29, 2, 0) != 0u) fail("firmware initial state not empty", tick);
+    if (gp(29, 3, 0) != 0u || gp(29, 4, 0) != 0u) fail("firmware received not reset", tick);
+    const uint32_t fw_crc = crc32(firmware);
+    gp(30, 0, firmware.size() & 0xffffu);
+    gp(30, 1, firmware.size() >> 16);
+    gp(30, 2, fw_crc & 0xffffu);
+    gp(30, 3, fw_crc >> 16);
+    for (size_t i = 0; i < firmware.size(); i += 2) {
+        const uint16_t word = static_cast<uint16_t>(firmware[i]) |
+            (static_cast<uint16_t>(firmware[i + 1]) << 8);
+        gp(31, static_cast<uint32_t>((i / 2) & 0xffu), word);
+    }
+    gp(32, 0, 0);
+    if (gp(29, 2, 0) != 2u) fail("firmware state not ready after commit", tick);
+    gp(2, 0, 1);
+
+    // 5. Upload 174,848-byte D64 disk into BRAM unit 0 (using unaligned 7 + tail chunks).
+    const uint32_t disk_crc = crc32(disk);
+    gp(6, 0, disk.size() & 0xffffu);
+    gp(6, 1, disk.size() >> 16);
+    gp(6, 2, disk_crc & 0xffffu);
+    gp(6, 3, disk_crc >> 16);
+    for (size_t offset = 0, len = 7; offset < disk.size();
+         offset += len, len = std::min<size_t>(512, disk.size() - offset)) {
+        gp(7, 0, offset & 0xffffu);
+        gp(7, 1, offset >> 16);
+        gp(7, 2, len);
+        for (size_t i = 0; i < len; i += 2) {
+            const uint16_t lo = disk[offset + i];
+            const uint16_t hi = (i + 1 < len) ? disk[offset + i + 1] : 0u;
+            gp(8, static_cast<uint32_t>(i / 2), lo | (hi << 8));
+        }
+    }
+    gp(9, 0, 0);
+    if (gp(5, 5, 0) != 3u) fail("C64 disk state did not reach ready", tick);
+
+    // 6. Wait for GCR track build from c64_pr_disk_store + 720p60 C64 diagnostic frame output.
+    bool medium_ready = false;
+    for (uint64_t step_n = 0; step_n < 10000000ull; step_n += 10000ull) {
+        run_sys_cycles(10000ull);
+        if (root.hdmi_pr_realcore_slot_c64__DOT__machine__DOT__disk_medium__DOT__valid &&
+            root.hdmi_pr_realcore_slot_c64__DOT__machine__DOT__disk_medium__DOT__id1 == 'F' &&
+            root.hdmi_pr_realcore_slot_c64__DOT__machine__DOT__disk_medium__DOT__id2 == 'E') {
+            medium_ready = true;
+        }
+        if (medium_ready && video_active_seen && red_border_seen && blue_screen_seen &&
+            white_fg_seen && active_px >= 921600u) {
+            break;
+        }
+    }
+    if (!medium_ready || !video_active_seen || !red_border_seen || !blue_screen_seen || !white_fg_seen)
+        fail("C64 PR checks incomplete", tick);
+
+    std::printf("PASS c64_pr_slot active_px=%u red_border=1 blue_screen=1 white_fg=1 disk_medium=1\n", active_px);
+    delete top;
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            explore.stage_c64_sources(work, work / 'out')
+            c64_dir = work / 'fes_c64'
+            diag_dir = work / 'diag'
+            subprocess.run(
+                [sys.executable, str(MISTEROSS / 'cores/fes-c64/diagnostic/firmware.py'),
+                 '--without-cartridges', '--output-dir', str(diag_dir)],
+                check=True,
+            )
+            tb_path = work / 'c64_tb.cpp'
+            tb_path.write_text(c64_tb, encoding='utf-8')
+            subprocess.run(
+                [
+                    'verilator', *lint_config(), '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME',
+                    '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
+                    '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
+                    '-Wno-CASEINCOMPLETE', '-Wno-CASEX', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
+                    f'-I{c64_dir}',
+                    '--top-module', 'hdmi_pr_realcore_slot_c64',
+                    '--Mdir', str(work / 'obj-c64'),
+                    *(str(c64_dir / name) for name in (
+                        'cpu6502.v', 'cpu6502_alu.v',
+                        'c64_vic_graphics_pixels.sv', 'c64_vic_sprite_pixels.sv',
+                        'c64_vic_collisions.sv', 'c64_vic_fetch.sv', 'c64_vic_sprite_fetch.sv',
+                        'c64_frame_store.sv', 'c64_vic.v',
+                        'c64_sid_envelope.sv', 'c64_sid_oscillator.sv', 'c64_sid_wave_tables.sv',
+                        'c64_sid_svf.sv', 'c64_sid.v',
+                        'c64_cia.v', 'c64_via.v', 'c64_drive1541.sv', 'c64_gcr_read.v',
+                        'c64_d64_medium.sv', 'c64_keyboard.v', 'c64_ram.v', 'c64_color_ram.v',
+                        'fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v', 'fes_c64_firmware_rom.v',
+                        'c64_machine.sv', 'c64_pr_disk_store.v', 'persona_c64_wrapper.v',
+                    )),
+                    str(tb_path),
+                ],
+                check=True, capture_output=True, text=True,
+            )
+            res = subprocess.run(
+                [str(work / 'obj-c64' / 'Vhdmi_pr_realcore_slot_c64'),
+                 str(diag_dir / 'firmware.bin')],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+            self.assertIn('PASS c64_pr_slot', res.stdout)
 
 
 if __name__ == '__main__':

@@ -329,6 +329,7 @@ func (a *App) Tick(now time.Time) Command {
 	a.frameLua = rooms.StepTiming{}
 	a.flushSearchLocked(now)
 	a.tickAttractLocked(now)
+	a.noteOSImageActivityLocked(now)
 	a.syncPreviewLocked()
 	a.tickSessionPadLocked(now)
 	a.tickLearnLocked(now)

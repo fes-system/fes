@@ -46,6 +46,7 @@ struct Bench {
 		t.clk_sys = t.machine_clk = t.pixel_clk = 0;
 		t.reset_n = 0;
 		t.pixel_reset_n = 0;
+		t.scanout_reset_n = 0;
 		t.video_ready = 0;
 		t.stream_ready = 0;
 		t.clock_fault = 0;
@@ -58,6 +59,7 @@ struct Bench {
 		for (int i = 0; i < 40; ++i) sys_cycle();
 		t.reset_n = 1;
 		t.pixel_reset_n = 1;
+		t.scanout_reset_n = 1;
 		t.video_ready = 1;
 		t.stream_ready = 1;
 		for (int i = 0; i < 40; ++i) sys_cycle();

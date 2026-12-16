@@ -215,13 +215,14 @@ def _require_clean_source(root: Path, *, identity_version: int = 2):
 
 
 def create_build_record(root: Path, repository: str, revision: str, identities: dict[str, str],
-                        seed: int = 1, gpu_router: str = "HIP", *, identity_version: int = 2,
+                        seed: int | None = None, gpu_router: str = "HIP", *, identity_version: int = 2,
                         execution=None) -> bytes:
     if identity_version != 2 or execution is None or execution.get("toolchain") != "quartus":
         raise board.BuildError("pc386 requires controlled format-2 Quartus execution")
     root = require_running_root(root)
     top = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], cwd=root, text=True).strip())
     q = selected_recipe(root)["quartus"]
+    seed = q["seeds"][0] if seed is None else seed
     if q["seeds"] != [_check_seed(seed)]:
         raise board.BuildError("selected pc386 seed differs from its recipe")
     backend, _, configuration = gpu_choice(gpu_router)

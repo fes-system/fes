@@ -444,6 +444,7 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
         spec.sdc_bytes(sources) if hasattr(spec, "sdc_bytes") else sources[sdc_path(spec, model)])
     # Memory initialisation a machine's sources read by bare name.
     for name, data in spec.project_files(sources).items():
+        (project / name).parent.mkdir(parents=True, exist_ok=True)
         (project / name).write_bytes(data)
     # The standalone reader component definition is unused; its implementation
     # remains selected by the machine component's fileset.
