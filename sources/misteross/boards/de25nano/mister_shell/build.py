@@ -69,10 +69,16 @@ PLL_COMMENT = """// One PLL on CLOCK1_50 in place of the stock audio PLL, whose 
 # bridge/FIFO inputs, clocks and reset controllers. The shared FIFO reset
 # derivation checks it.
 PARENT_SHA256 = "28d42219cb73e00a36009587f1ebdeea9c19dd03c93769869926adc241fdfaef"
+# Upstream's core-side sys/ modules the shell offers (Template_MiSTer d6324f2),
+# unchanged, compiled as SystemVerilog as upstream's .v ones are. Only
+# non-video ones: FES scales and places the picture itself, so video_mixer,
+# video_freak and the effects under them are not offered.
+SYS_HELPERS = ("iir_filter.v",)
 LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_gp_crossing.v",
                "fes_mister_hps_link.v", "fes_mister_scaler.v", "fes_de25_mister_shell_hw.tcl",
                "mister-shell-clocks.sdc", "machine_pll.ip", "generated/fes_mister_shell.vh",
-               "sys/hps_io.sv", "sys/emu_ports.vh", "sys/altddio_out.v", "port.py", "build.py")
+               "sys/hps_io.sv", "sys/emu_ports.vh", "sys/altddio_out.v", *(
+                   "sys/" + name for name in SYS_HELPERS), "port.py", "build.py")
 # The shell's reviewed signoff findings (../scanout/machine_findings.py) are in
 # its closure, so the record pins the table the package gate reads.
 SOURCES = {SHELL + name for name in (*LOCAL_FILES, "signoff_bases.py")} | {
@@ -895,6 +901,8 @@ def component_files(spec, sources):
     port_files["sys/hps_io.sv"] = ("SYSTEM_VERILOG", sources[SHELL + "sys/hps_io.sv"])
     port_files["sys/emu_ports.vh"] = ("VERILOG_INCLUDE", sources[SHELL + "sys/emu_ports.vh"])
     port_files["sys/altddio_out.v"] = ("VERILOG", sources[SHELL + "sys/altddio_out.v"])
+    for name in SYS_HELPERS:
+        port_files["sys/" + name] = ("SYSTEM_VERILOG", sources[SHELL + "sys/" + name])
     port_files["build_id.v"] = ("VERILOG_INCLUDE", ('`define BUILD_DATE "' + BUILD_DATE + '"\n').encode())
     mode = getattr(spec, "pll_mode", "single")
     if mode == "cascade":
