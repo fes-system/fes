@@ -110,29 +110,6 @@ func (o SettingsOverride) normalized() SettingsOverride {
 	return out
 }
 
-func (o SettingsOverride) fieldCount() int {
-	n := 0
-	if o.DisplayResolution != "" {
-		n++
-	}
-	if o.DisplayRefresh != "" {
-		n++
-	}
-	if o.Surround != nil {
-		n++
-	}
-	if o.CpuHdmiMode != "" {
-		n++
-	}
-	if o.CpuHdmiCRT != "" {
-		n++
-	}
-	if o.CpuHdmiScale != "" {
-		n++
-	}
-	return n
-}
-
 func (o SettingsOverride) summaryParts() []string {
 	var parts []string
 	if o.DisplayResolution != "" {
@@ -209,8 +186,12 @@ func (s SettingsOverrides) Clone() SettingsOverrides {
 	if len(s.Systems) > 0 {
 		out.Systems = make(map[string]SettingsOverride, len(s.Systems))
 		for k, v := range s.Systems {
+			key := canonicalOverrideSystemKey(k)
+			if key == "" {
+				continue
+			}
 			if norm := v.normalized(); !norm.isEmpty() {
-				out.Systems[k] = norm
+				out.Systems[key] = norm
 			}
 		}
 		if len(out.Systems) == 0 {
@@ -220,8 +201,13 @@ func (s SettingsOverrides) Clone() SettingsOverrides {
 	if len(s.Games) > 0 {
 		out.Games = make(map[string]SettingsOverride, len(s.Games))
 		for k, v := range s.Games {
+			sys, game := parseGameOverrideKey(k)
+			key := GameOverrideKey(sys, game)
+			if key == "" {
+				continue
+			}
 			if norm := v.normalized(); !norm.isEmpty() {
-				out.Games[k] = norm
+				out.Games[key] = norm
 			}
 		}
 		if len(out.Games) == 0 {
@@ -229,10 +215,6 @@ func (s SettingsOverrides) Clone() SettingsOverrides {
 		}
 	}
 	return out
-}
-
-func (s SettingsOverrides) IsEmpty() bool {
-	return len(s.Systems) == 0 && len(s.Games) == 0
 }
 
 func (s SettingsOverrides) ScopeCount() int {
@@ -272,13 +254,31 @@ type EffectiveDisplaySettings struct {
 	CpuHdmiScale      string
 }
 
-func normalizeOverrideKey(key string) string {
-	return strings.ToLower(strings.TrimSpace(key))
+// canonicalOverrideSystemKey maps core IDs, catalog system slugs, and
+// scope-picker IDs onto one shared system identity so overrides edited in
+// Settings match active runtime sessions (e.g. "fes.pc386" -> "pc386",
+// "fes.pcxt-dos" -> "pcxt", while the generic catalog bucket "fpga" yields "").
+func canonicalOverrideSystemKey(key string) string {
+	k := strings.ToLower(strings.TrimSpace(key))
+	if k == "" || k == "fpga" {
+		return ""
+	}
+	k = strings.TrimPrefix(k, "fes.")
+	k = strings.TrimPrefix(k, "fpga-")
+	switch k {
+	case "pcxt-dos":
+		return "pcxt"
+	case "spectrum128", "spectrum-plus3", "pentagon":
+		return "spectrum"
+	case "zx80", "ts1000", "ts1500":
+		return "zx81"
+	}
+	return k
 }
 
 // GameOverrideKey builds the canonical key for a per-game override.
 func GameOverrideKey(systemID, gameID string) string {
-	sys := normalizeOverrideKey(systemID)
+	sys := canonicalOverrideSystemKey(systemID)
 	game := strings.TrimSpace(gameID)
 	if sys == "" {
 		return game
@@ -291,9 +291,9 @@ func GameOverrideKey(systemID, gameID string) string {
 
 func parseGameOverrideKey(key string) (systemID, gameID string) {
 	if sys, game, ok := strings.Cut(key, "::"); ok {
-		return sys, game
+		return canonicalOverrideSystemKey(sys), strings.TrimSpace(game)
 	}
-	return "", key
+	return "", strings.TrimSpace(key)
 }
 
 func (a *App) defaultDisplaySettingsLocked() EffectiveDisplaySettings {
@@ -316,7 +316,7 @@ func (a *App) EffectiveDisplaySettings(systemID, gameID string) EffectiveDisplay
 
 func (a *App) effectiveDisplaySettingsLocked(systemID, gameID string) EffectiveDisplaySettings {
 	eff := a.defaultDisplaySettingsLocked()
-	sysKey := normalizeOverrideKey(systemID)
+	sysKey := canonicalOverrideSystemKey(systemID)
 	if sysKey != "" {
 		if ov, ok := a.settingsOverrides.Systems[sysKey]; ok {
 			applyOverride(&eff, ov)
@@ -358,10 +358,31 @@ func applyOverride(dst *EffectiveDisplaySettings, ov SettingsOverride) {
 func (a *App) activeSessionEffectiveSettingsLocked() EffectiveDisplaySettings {
 	sysID := ""
 	if a.session.CorePackage != nil {
-		sysID = strings.TrimSpace(a.session.CorePackage.CoreID)
+		sysID = canonicalOverrideSystemKey(a.session.CorePackage.CoreID)
 	}
 	gameID := strings.TrimSpace(a.session.GameID)
+	if sysID == "" && gameID != "" {
+		for _, g := range a.games {
+			if strings.TrimSpace(g.ID) == gameID {
+				if sysID = canonicalOverrideSystemKey(g.CoreID); sysID == "" {
+					sysID = canonicalOverrideSystemKey(g.System)
+				}
+				break
+			}
+		}
+		if sysID == "" && strings.HasPrefix(strings.ToLower(gameID), "fpga-") {
+			sysID = canonicalOverrideSystemKey(gameID)
+		}
+	}
 	return a.effectiveDisplaySettingsLocked(sysID, gameID)
+}
+
+// SetDisplayModesEnabled toggles the experimental HDMI resolution and refresh
+// rate selector in Settings › Display until hardware mode-switching lands.
+func (a *App) SetDisplayModesEnabled(enabled bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.displayModesEnabled = enabled
 }
 
 // SetDisplayResolution sets the kit-wide default display resolution.
@@ -408,7 +429,7 @@ func (a *App) setSettingsScopeLocked(kind SettingsScopeKind, systemID, gameID st
 	switch kind {
 	case SettingsScopeSystem:
 		a.settingsScopeKind = SettingsScopeSystem
-		a.settingsScopeSystem = normalizeOverrideKey(systemID)
+		a.settingsScopeSystem = canonicalOverrideSystemKey(systemID)
 		if a.settingsScopeSystem == "" {
 			if systems := a.settingsOverrideSystemChoicesLocked(); len(systems) > 0 {
 				a.settingsScopeSystem = systems[0]
@@ -417,7 +438,7 @@ func (a *App) setSettingsScopeLocked(kind SettingsScopeKind, systemID, gameID st
 		a.settingsScopeGame = ""
 	case SettingsScopeGame:
 		a.settingsScopeKind = SettingsScopeGame
-		a.settingsScopeSystem = normalizeOverrideKey(systemID)
+		a.settingsScopeSystem = canonicalOverrideSystemKey(systemID)
 		a.settingsScopeGame = strings.TrimSpace(gameID)
 		if a.settingsScopeGame == "" {
 			if sys, game, ok := a.settingsDefaultGameScopeLocked(); ok {
@@ -436,7 +457,7 @@ func (a *App) setSettingsScopeLocked(kind SettingsScopeKind, systemID, gameID st
 func (a *App) SetSystemOverride(systemID string, ov SettingsOverride) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	key := normalizeOverrideKey(systemID)
+	key := canonicalOverrideSystemKey(systemID)
 	if key == "" {
 		return
 	}
@@ -451,6 +472,7 @@ func (a *App) SetSystemOverride(systemID string, ov SettingsOverride) {
 	}
 	a.settingsOverrides.Prune()
 	a.persistPrefsLocked("overrides")
+	a.syncSurroundLocked()
 	a.syncCpuHdmiLocked()
 }
 
@@ -473,6 +495,7 @@ func (a *App) SetGameOverride(systemID, gameID string, ov SettingsOverride) {
 	}
 	a.settingsOverrides.Prune()
 	a.persistPrefsLocked("overrides")
+	a.syncSurroundLocked()
 	a.syncCpuHdmiLocked()
 }
 
@@ -490,7 +513,7 @@ func (a *App) settingsOverrideSystemChoicesLocked() []string {
 	seen := map[string]struct{}{}
 	var out []string
 	add := func(id string) {
-		id = normalizeOverrideKey(id)
+		id = canonicalOverrideSystemKey(id)
 		if id == "" {
 			return
 		}
@@ -504,6 +527,9 @@ func (a *App) settingsOverrideSystemChoicesLocked() []string {
 		add(sys.ID)
 	}
 	for _, g := range a.games {
+		if g.CoreID != "" {
+			add(g.CoreID)
+		}
 		add(g.System)
 	}
 	for k := range a.settingsOverrides.Systems {
@@ -516,14 +542,29 @@ func (a *App) settingsOverrideSystemChoicesLocked() []string {
 }
 
 func (a *App) settingsDefaultGameScopeLocked() (string, string, bool) {
-	if a.grid.Focus >= 0 && a.grid.Focus < len(a.games) {
-		g := a.games[a.grid.Focus]
-		if strings.TrimSpace(g.ID) != "" {
-			return normalizeOverrideKey(g.System), strings.TrimSpace(g.ID), true
+	pickGame := func(idx int) (string, string, bool) {
+		if idx < 0 || idx >= len(a.games) {
+			return "", "", false
 		}
+		g := a.games[idx]
+		id := strings.TrimSpace(g.ID)
+		if id == "" {
+			return "", "", false
+		}
+		sys := canonicalOverrideSystemKey(g.CoreID)
+		if sys == "" {
+			sys = canonicalOverrideSystemKey(g.System)
+		}
+		if sys == "" && strings.HasPrefix(strings.ToLower(id), "fpga-") {
+			sys = canonicalOverrideSystemKey(id)
+		}
+		return sys, id, true
 	}
-	if len(a.games) > 0 && strings.TrimSpace(a.games[0].ID) != "" {
-		return normalizeOverrideKey(a.games[0].System), strings.TrimSpace(a.games[0].ID), true
+	if sys, id, ok := pickGame(a.grid.Focus); ok {
+		return sys, id, true
+	}
+	if sys, id, ok := pickGame(0); ok {
+		return sys, id, true
 	}
 	for k := range a.settingsOverrides.Games {
 		sys, game := parseGameOverrideKey(k)
@@ -553,24 +594,24 @@ func (a *App) settingsScopeLabelLocked() string {
 }
 
 func (a *App) settingsSystemDisplayNameLocked(id string) string {
-	norm := normalizeOverrideKey(id)
+	norm := canonicalOverrideSystemKey(id)
 	for _, sys := range a.hostSettings.Systems {
-		if normalizeOverrideKey(sys.ID) == norm && strings.TrimSpace(sys.Label) != "" {
+		if canonicalOverrideSystemKey(sys.ID) == norm && strings.TrimSpace(sys.Label) != "" {
 			return strings.TrimSpace(sys.Label)
 		}
 	}
 	switch norm {
-	case "zx81", "fes.zx81":
+	case "zx81":
 		return "Sinclair ZX81"
-	case "spectrum", "fes.spectrum":
+	case "spectrum":
 		return "ZX Spectrum"
-	case "atari-st", "fes.atari-st":
+	case "atari-st":
 		return "Atari ST"
-	case "c64", "fes.c64":
+	case "c64":
 		return "Commodore 64"
-	case "pc386", "fes.pc386":
+	case "pc386":
 		return "386 PC"
-	case "pcxt", "fes.pcxt-dos":
+	case "pcxt":
 		return "PC/XT"
 	}
 	if norm == "" {

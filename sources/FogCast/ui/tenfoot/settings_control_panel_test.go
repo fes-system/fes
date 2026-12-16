@@ -65,8 +65,19 @@ func TestSettingsDisplayModesAndOverridesCascadeAndPersist(t *testing.T) {
 	app.SetKitDisplay("kit-0084")
 	now := time.Now()
 
+	// By default (flag off), Resolution is read-only and Refresh rate is hidden.
 	app.HandleCommand(CmdSettings, now)
-	// Change kit-wide default Display resolution & refresh rate.
+	focusSettingsRow(t, app, "resolution", now)
+	app.HandleCommand(CmdRight, now)
+	if got := settingsRowByID(t, app, "resolution").Value; got != "1280×720" {
+		t.Fatalf("gated resolution changed to %q, want fixed 1280×720", got)
+	}
+	if _, ok := settingsSectionOfRow(app, "refresh-rate"); ok {
+		t.Fatal("refresh-rate must be hidden when display modes flag is off")
+	}
+
+	// With experimental display modes enabled, Resolution and Refresh rate cycle and override.
+	app.SetDisplayModesEnabled(true)
 	focusSettingsRow(t, app, "resolution", now)
 	app.HandleCommand(CmdRight, now) // auto -> 720p
 	app.HandleCommand(CmdRight, now) // 720p -> 1080p
@@ -166,6 +177,7 @@ func TestSettingsControlPanelRenderSnapshots(t *testing.T) {
 	app := pairedKitSettingsApp(t)
 	app.SetTheme(theme.Retro())
 	app.SetKitName("Kit 0084")
+	app.SetDisplayModesEnabled(true)
 	app.SetDisplayResolution("1080p")
 	app.SetDisplayRefresh("auto")
 	app.SetCpuHdmiCRT("crt_full")
@@ -265,5 +277,96 @@ func TestSettingsControlPanelRenderSnapshots(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestSettingsOverridesApplyToActiveSessionCpuHdmiAndSurround(t *testing.T) {
+	app := pairedKitSettingsApp(t)
+	app.SetSurround(true)
+	app.SetCpuHdmiCRT("none")
+	app.SetCpuHdmiScale("bilinear")
+	app.SetCpuHdmiMode("beam")
+
+	// Simulate an active DE25 pc386 session where CoreID is "fes.pc386" and GameID is "fpga-pc386".
+	sess := cpuHdmiKitSession()
+	sess.CorePackage.CoreID = "fes.pc386"
+	app.mu.Lock()
+	app.session = sess
+	app.menuDisplay = &gfx.MenuDisplay{}
+	app.mu.Unlock()
+
+	// Without overrides, kit defaults apply: surround on, CRT none.
+	app.mu.Lock()
+	if !app.surroundOfferedLocked() {
+		app.mu.Unlock()
+		t.Fatal("expected default surround offered")
+	}
+	if eff := app.activeSessionEffectiveSettingsLocked(); eff.CpuHdmiCRT != "none" || !eff.Surround {
+		app.mu.Unlock()
+		t.Fatalf("default active effective = %+v", eff)
+	}
+	app.mu.Unlock()
+
+	// Store a system override using Settings' scope key ("pc386"): must match CoreID "fes.pc386".
+	app.SetSystemOverride("pc386", SettingsOverride{
+		CpuHdmiCRT: "crt_full",
+		Surround:   boolPtr(false),
+	})
+	app.mu.Lock()
+	if app.surroundOfferedLocked() {
+		app.mu.Unlock()
+		t.Fatal("system surround override=false was ignored by surroundOfferedLocked")
+	}
+	if eff := app.activeSessionEffectiveSettingsLocked(); eff.CpuHdmiCRT != "crt_full" || eff.Surround {
+		app.mu.Unlock()
+		t.Fatalf("system override active effective = %+v", eff)
+	}
+	app.mu.Unlock()
+
+	// Store a game override for "pc386" + "fpga-pc386" overriding CRT to "scanlines" and Surround back to true.
+	app.SetGameOverride("pc386", "fpga-pc386", SettingsOverride{
+		CpuHdmiCRT: "scanlines",
+		Surround:   boolPtr(true),
+	})
+	app.mu.Lock()
+	if !app.surroundOfferedLocked() {
+		app.mu.Unlock()
+		t.Fatal("game surround override=true was ignored by surroundOfferedLocked")
+	}
+	if eff := app.activeSessionEffectiveSettingsLocked(); eff.CpuHdmiCRT != "scanlines" || !eff.Surround {
+		app.mu.Unlock()
+		t.Fatalf("game override active effective = %+v", eff)
+	}
+	app.mu.Unlock()
+}
+
+func TestSettingsControlPanelRendersAllSevenLibrarySystemTiles(t *testing.T) {
+	app := catalogSettingsApp(t, 4)
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	app.SetAllCores(true)
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	waitSnapshot(t, app, func(s Snapshot) bool { return s.Settings.Open && !s.Settings.Loading })
+
+	snap := app.Snapshot()
+	snap.Grid.Safe = insetsFromPct(1280, 720, DefaultSafeAreaPct)
+	snap.Grid.Layout(1280, 720)
+	lay, ok := settingsControlPanelLayout(snap)
+	if !ok {
+		t.Fatal("settingsControlPanelLayout returned false")
+	}
+	if len(lay.Tiles) != len(snap.Settings.Rows) {
+		t.Fatalf("rendered %d tiles for %d rows (dropped tiles!)", len(lay.Tiles), len(snap.Settings.Rows))
+	}
+	// Verify the last tile (Library & rooms) is inside the safe area and pointer-clickable.
+	lastTile := lay.Tiles[len(lay.Tiles)-1]
+	if snap.Settings.Rows[lastTile.Index].ID != settingsSectionRowPrefix+settingsSectionBrowse {
+		t.Fatalf("last tile = %q, want section-browse", snap.Settings.Rows[lastTile.Index].ID)
+	}
+	cx := lastTile.Rect.X + lastTile.Rect.W/2
+	cy := lastTile.Rect.Y + lastTile.Rect.H/2
+	hit := HitTest(snap, cx, cy)
+	if hit.Kind != PointerSettings || hit.Index != lastTile.Index {
+		t.Fatalf("pointer hit on 7th tile = %+v, want PointerSettings index %d", hit, lastTile.Index)
 	}
 }

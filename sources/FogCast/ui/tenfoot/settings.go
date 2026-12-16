@@ -132,29 +132,30 @@ type SettingsSnapshot struct {
 	// Section is "" on the Control Panel icon grid, else the open section ID.
 	Section string
 	// Title is "Settings" on the Control Panel root, else the section's name.
-	Title             string
-	Index             int
-	Rows              []SettingsRow
-	Loading           bool
-	Busy              bool
-	Status            string
-	Hint              string
-	LibraryCount      int
-	TargetCount       int
-	SystemCount       int
-	ScopeKind         SettingsScopeKind
-	ScopeLabel        string
-	ScopeSystem       string
-	ScopeGame         string
-	OverrideCount     int
-	KitName           string
-	SafeAreaPct       float64
-	Surround          bool
-	DisplayResolution string
-	DisplayRefresh    string
-	CpuHdmiCRT        string
-	CpuHdmiScale      string
-	CpuHdmiMode       string
+	Title               string
+	Index               int
+	Rows                []SettingsRow
+	Loading             bool
+	Busy                bool
+	Status              string
+	Hint                string
+	LibraryCount        int
+	TargetCount         int
+	SystemCount         int
+	ScopeKind           SettingsScopeKind
+	ScopeLabel          string
+	ScopeSystem         string
+	ScopeGame           string
+	OverrideCount       int
+	KitName             string
+	SafeAreaPct         float64
+	Surround            bool
+	DisplayModesEnabled bool
+	DisplayResolution   string
+	DisplayRefresh      string
+	CpuHdmiCRT          string
+	CpuHdmiScale        string
+	CpuHdmiMode         string
 }
 
 func (a *App) SettingsOpen() bool {

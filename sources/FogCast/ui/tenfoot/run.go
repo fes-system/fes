@@ -94,6 +94,7 @@ type Options struct {
 	// Surround draws the TV surround around a running machine on kit HDMI,
 	// from tenfoot.json surround. It defaults on.
 	Surround          bool
+	DisplayModes      bool
 	DisplayResolution string
 	DisplayRefresh    string
 	CpuHdmiMode       string
@@ -260,6 +261,7 @@ func (o Options) normalized() Options {
 		o.ReducedMotion = prefs.ReducedMotion
 	}
 	o.Surround = prefsErr != nil || prefs.Surround == nil || *prefs.Surround
+	o.DisplayModes = o.DisplayModes || envTruthy(os.Getenv("FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES"))
 	if prefsErr == nil {
 		o.DisplayResolution = normalizeDisplayResolution(prefs.DisplayResolution)
 		o.DisplayRefresh = normalizeDisplayRefresh(prefs.DisplayRefresh)
@@ -275,6 +277,7 @@ func (o Options) normalized() Options {
 		o.CpuHdmiScale = "bilinear"
 	}
 	o.AllCores = o.AllCores || envTruthy(os.Getenv("FOGCAST_TENFOOT_ALL_CORES")) || prefsErr == nil && prefs.AllCores
+	o.DisplayModes = o.DisplayModes || envTruthy(os.Getenv("FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES"))
 	if prefsErr == nil {
 		o.KitName = normalizeKitName(prefs.KitName)
 	}
@@ -429,6 +432,7 @@ func configuredApp(opts Options) (*App, error) {
 	app.SetSafeAreaPct(opts.SafeAreaPct)
 	app.SetReducedMotion(opts.ReducedMotion)
 	app.SetSurround(opts.Surround)
+	app.SetDisplayModesEnabled(opts.DisplayModes)
 	app.SetDisplayResolution(opts.DisplayResolution)
 	app.SetDisplayRefresh(opts.DisplayRefresh)
 	app.SetCpuHdmiMode(opts.CpuHdmiMode)

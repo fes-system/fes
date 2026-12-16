@@ -237,17 +237,15 @@ func settingsControlPanelLayout(snap Snapshot) (settingsControlLayout, bool) {
 			if cols < 4 {
 				cols = 4
 			}
-			if cols > 6 {
-				cols = 6
+			gap := tileGap
+			if cols >= 7 {
+				gap = max(2, 4*scale)
 			}
-			tileW := (lay.Body.W - tileGap*(cols-1)) / cols
+			tileW := (lay.Body.W - gap*(cols-1)) / cols
 			for c, idx := range indices {
-				if c >= cols {
-					break
-				}
 				lay.Tiles = append(lay.Tiles, settingsTileRect{
 					Index: idx,
-					Rect:  rectI{lay.Body.X + c*(tileW+tileGap), y, tileW, tileH},
+					Rect:  rectI{lay.Body.X + c*(tileW+gap), y, tileW, tileH},
 				})
 			}
 		}
@@ -736,9 +734,13 @@ func drawDisplayPreviewPane(dev gfx.Device, snap Snapshot, pane rectI, s int, pa
 	}
 	drawRetroLine(dev, labels, used, "", pane.X+pad, pane.Y+pad, pane.W-2*pad, titleSize, pal.titleFace, pal.textDark, "SCREEN MODE")
 
-	resLabel := displayResolutionLabel(snap.Settings.DisplayResolution)
-	if normalizeDisplayResolution(snap.Settings.DisplayResolution) == "auto" {
-		resLabel = fmt.Sprintf("%dx%d", snap.Grid.Width, snap.Grid.Height)
+	resLabel := fmt.Sprintf("%dx%d", snap.Grid.Width, snap.Grid.Height)
+	hzLine := "Hz: Fixed"
+	if snap.Settings.DisplayModesEnabled {
+		if normalizeDisplayResolution(snap.Settings.DisplayResolution) != "auto" {
+			resLabel = displayResolutionLabel(snap.Settings.DisplayResolution)
+		}
+		hzLine = "Hz: " + displayRefreshLabel(snap.Settings.DisplayRefresh)
 	}
 	screen := rectI{pane.X + pad, pane.Y + pad + 14*s, pane.W - 2*pad, max(48*s, pane.H*46/100)}
 	drawRetroBevel(dev, screen, pal.barBG, pal.bevelLight, pal.bevelDark, s, true)
@@ -773,7 +775,7 @@ func drawDisplayPreviewPane(dev gfx.Device, snap Snapshot, pane rectI, s int, pa
 	if infoH >= 24*s {
 		info := rectI{pane.X + pad, infoY, pane.W - 2*pad, infoH}
 		drawRetroBevel(dev, info, pal.barBG, pal.bevelLight, pal.bevelDark, s, true)
-		drawRetroLine(dev, labels, used, "", info.X+4*s, info.Y+3*s, info.W-8*s, bodySize, pal.bodyFace, pal.textCyan, "Hz: "+displayRefreshLabel(snap.Settings.DisplayRefresh))
+		drawRetroLine(dev, labels, used, "", info.X+4*s, info.Y+3*s, info.W-8*s, bodySize, pal.bodyFace, pal.textCyan, hzLine)
 		if info.H >= 30*s {
 			drawRetroLine(dev, labels, used, "", info.X+4*s, info.Y+16*s, info.W-8*s, bodySize, pal.bodyFace, pal.textLight, "Safe: "+settingsSafeAreaValue(snap.Settings.SafeAreaPct))
 		}

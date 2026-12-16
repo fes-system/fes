@@ -44,31 +44,32 @@ func (a *App) settingsSnapshotLocked() SettingsSnapshot {
 		kitName = strings.TrimSpace(a.kitDefaultNameLocked())
 	}
 	return SettingsSnapshot{
-		Open:              true,
-		Section:           a.settingsSection,
-		Title:             a.settingsTitleLocked(),
-		Index:             a.settingsIndex,
-		Rows:              rows,
-		Loading:           a.settingsLoading,
-		Busy:              a.settingsBusy,
-		Status:            a.settingsStatus,
-		Hint:              hint,
-		LibraryCount:      len(a.settingsDraftLibraries),
-		TargetCount:       len(a.settingsDraftTargets),
-		SystemCount:       len(a.hostSettings.Systems),
-		ScopeKind:         a.settingsScopeKind,
-		ScopeLabel:        a.settingsScopeLabelLocked(),
-		ScopeSystem:       a.settingsScopeSystem,
-		ScopeGame:         a.settingsScopeGame,
-		OverrideCount:     a.settingsOverrides.ScopeCount(),
-		KitName:           kitName,
-		SafeAreaPct:       a.safeAreaPct,
-		Surround:          eff.Surround,
-		DisplayResolution: eff.DisplayResolution,
-		DisplayRefresh:    eff.DisplayRefresh,
-		CpuHdmiCRT:        eff.CpuHdmiCRT,
-		CpuHdmiScale:      eff.CpuHdmiScale,
-		CpuHdmiMode:       eff.CpuHdmiMode,
+		Open:                true,
+		Section:             a.settingsSection,
+		Title:               a.settingsTitleLocked(),
+		Index:               a.settingsIndex,
+		Rows:                rows,
+		Loading:             a.settingsLoading,
+		Busy:                a.settingsBusy,
+		Status:              a.settingsStatus,
+		Hint:                hint,
+		LibraryCount:        len(a.settingsDraftLibraries),
+		TargetCount:         len(a.settingsDraftTargets),
+		SystemCount:         len(a.hostSettings.Systems),
+		ScopeKind:           a.settingsScopeKind,
+		ScopeLabel:          a.settingsScopeLabelLocked(),
+		ScopeSystem:         a.settingsScopeSystem,
+		ScopeGame:           a.settingsScopeGame,
+		OverrideCount:       a.settingsOverrides.ScopeCount(),
+		KitName:             kitName,
+		SafeAreaPct:         a.safeAreaPct,
+		Surround:            eff.Surround,
+		DisplayModesEnabled: a.displayModesEnabled,
+		DisplayResolution:   eff.DisplayResolution,
+		DisplayRefresh:      eff.DisplayRefresh,
+		CpuHdmiCRT:          eff.CpuHdmiCRT,
+		CpuHdmiScale:        eff.CpuHdmiScale,
+		CpuHdmiMode:         eff.CpuHdmiMode,
 	}
 }
 
@@ -169,8 +170,12 @@ func (a *App) settingsSectionSummaryLocked(id string) string {
 	case settingsSectionFirmware:
 		return a.settingsFirmwareSummaryLocked()
 	case settingsSectionDisplay:
-		eff := a.currentScopeEffectiveSettingsLocked()
-		return fmt.Sprintf("%s  ·  %s safe area", a.settingsResolutionValueLocked(eff.DisplayResolution), settingsSafeAreaValue(a.safeAreaPct))
+		resText := a.settingsResolutionLocked()
+		if a.displayModesEnabled {
+			eff := a.currentScopeEffectiveSettingsLocked()
+			resText = a.settingsResolutionValueLocked(eff.DisplayResolution)
+		}
+		return fmt.Sprintf("%s  ·  %s safe area", resText, settingsSafeAreaValue(a.safeAreaPct))
 	case settingsSectionEffects:
 		eff := a.currentScopeEffectiveSettingsLocked()
 		return fmt.Sprintf("%s  ·  %s  ·  %s", cpuHdmiCRTLabel(eff.CpuHdmiCRT), cpuHdmiScaleLabel(eff.CpuHdmiScale), cpuHdmiModeLabel(eff.CpuHdmiMode))
@@ -253,17 +258,26 @@ func (a *App) settingsDisplayRowsLocked() []SettingsRow {
 	if eff.Surround {
 		surround = "On"
 	}
-	resCustom, resFrom := a.fieldOverrideMetaLocked("resolution")
-	hzCustom, hzFrom := a.fieldOverrideMetaLocked("refresh-rate")
 	surrCustom, surrFrom := a.fieldOverrideMetaLocked("surround")
-	rows := []SettingsRow{
-		{ID: "resolution", Label: "Resolution", Value: a.settingsResolutionValueLocked(eff.DisplayResolution), Description: settingsRowDescription("resolution"), Overridable: true, IsCustom: resCustom, InheritedFrom: resFrom},
-		{ID: "refresh-rate", Label: "Refresh rate", Value: displayRefreshLabel(eff.DisplayRefresh), Description: settingsRowDescription("refresh-rate"), Overridable: true, IsCustom: hzCustom, InheritedFrom: hzFrom},
-		{ID: "safe-area", Label: "Safe area", Value: settingsSafeAreaValue(a.safeAreaPct), Description: settingsRowDescription("safe-area")},
-		{ID: "theme", Label: "Theme", Value: a.settingsThemeValueLocked(), Description: settingsRowDescription("theme")},
-		{ID: "reduced-motion", Label: "Reduced motion", Value: motion, Description: settingsRowDescription("reduced-motion")},
-		{ID: "surround", Label: "TV surround · kit HDMI", Value: surround, Description: settingsRowDescription("surround"), Overridable: true, IsCustom: surrCustom, InheritedFrom: surrFrom},
+	var rows []SettingsRow
+	if a.displayModesEnabled {
+		resCustom, resFrom := a.fieldOverrideMetaLocked("resolution")
+		hzCustom, hzFrom := a.fieldOverrideMetaLocked("refresh-rate")
+		rows = append(rows,
+			SettingsRow{ID: "resolution", Label: "Resolution", Value: a.settingsResolutionValueLocked(eff.DisplayResolution), Description: settingsRowDescription("resolution"), Overridable: true, IsCustom: resCustom, InheritedFrom: resFrom},
+			SettingsRow{ID: "refresh-rate", Label: "Refresh rate", Value: displayRefreshLabel(eff.DisplayRefresh), Description: settingsRowDescription("refresh-rate"), Overridable: true, IsCustom: hzCustom, InheritedFrom: hzFrom},
+		)
+	} else {
+		rows = append(rows,
+			SettingsRow{ID: "resolution", Label: "Resolution", Value: a.settingsResolutionLocked(), Description: "Fixed menu output resolution (mode switching is gated behind FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES)."},
+		)
 	}
+	rows = append(rows,
+		SettingsRow{ID: "safe-area", Label: "Safe area", Value: settingsSafeAreaValue(a.safeAreaPct), Description: settingsRowDescription("safe-area")},
+		SettingsRow{ID: "theme", Label: "Theme", Value: a.settingsThemeValueLocked(), Description: settingsRowDescription("theme")},
+		SettingsRow{ID: "reduced-motion", Label: "Reduced motion", Value: motion, Description: settingsRowDescription("reduced-motion")},
+		SettingsRow{ID: "surround", Label: "TV surround · kit HDMI", Value: surround, Description: settingsRowDescription("surround"), Overridable: true, IsCustom: surrCustom, InheritedFrom: surrFrom},
+	)
 	if a.settingsHostRowsLocked() {
 		rows = append(rows, SettingsRow{ID: "video-profile", Label: "Video preference · next launch", Value: a.settingsVideoValueLocked(), Description: settingsRowDescription("video-profile")})
 	}
@@ -697,7 +711,17 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "go home", "Left/Right start screen", leave)
 	case "kit-name":
 		return settingsActionHint(kind, "rename", "", leave)
-	case "resolution", "refresh-rate", "reduced-motion", "surround", "all-cores", "cpu-hdmi-mode", "cpu-hdmi-crt", "cpu-hdmi-scale":
+	case "resolution":
+		if !a.displayModesEnabled {
+			return backWord(kind) + " " + leave
+		}
+		isCustom, _ := a.fieldOverrideMetaLocked(id)
+		extra := "Left/Right"
+		if isCustom {
+			extra = "Left/Right · " + westWord(kind) + " reset"
+		}
+		return settingsActionHint(kind, "change", extra, leave)
+	case "refresh-rate", "reduced-motion", "surround", "all-cores", "cpu-hdmi-mode", "cpu-hdmi-crt", "cpu-hdmi-scale":
 		isCustom, _ := a.fieldOverrideMetaLocked(id)
 		extra := "Left/Right"
 		if isCustom {

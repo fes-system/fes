@@ -62,6 +62,9 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 			a.toggleReducedMotionLocked()
 		}
 	case "resolution":
+		if !a.displayModesEnabled {
+			return
+		}
 		delta := 0
 		switch cmd {
 		case CmdLeft:
@@ -86,6 +89,9 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 			}
 		}
 	case "refresh-rate":
+		if !a.displayModesEnabled {
+			return
+		}
 		delta := 0
 		switch cmd {
 		case CmdLeft:

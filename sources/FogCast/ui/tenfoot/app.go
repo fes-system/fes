@@ -450,6 +450,7 @@ type App struct {
 	startupFrameNextCheck    time.Time
 	sessionDisplayUncertain  bool
 	surround, surroundFailed bool
+	displayModesEnabled      bool
 	displayResolution        string
 	displayRefresh           string
 	settingsOverrides        SettingsOverrides

@@ -101,10 +101,11 @@ Opening an icon tile displays a two-column bevelled sheet inside the same
 ## Display modes & DE25 CPU Screen Effects
 
 ### Display (`section-display`)
-- **Resolution** (`display-resolution`): `Auto`, `1280×720`, `1920×1080`,
-  `2560×1440` (or read-only fixed output when the board exposes no mode switch).
-- **Refresh rate** (`display-refresh`): `Auto (match core)`, `50 Hz`, `60 Hz`,
-  `70 Hz`.
+- **Resolution** (`resolution`): Read-only fixed menu output (`1280×720`) by
+  default until hardware HDMI mode switching lands. Setting
+  `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` enables the experimental
+  `Auto`, `1280×720`, `1920×1080`, `2560×1440` selector and **Refresh rate**
+  (`refresh-rate`: `Auto (match core)`, `50 Hz`, `60 Hz`, `70 Hz`).
 - **Safe area** (`safe-area`): `0%–20%` (`0.5%` steps), reflected live in the
   preview monitor.
 - **Theme** (`theme`): Kit-wide front-end theme (`Retro`, `Paper`, `Arcade`,
