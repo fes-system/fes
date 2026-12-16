@@ -144,10 +144,13 @@ with the DRAM and the picture taken at the same moment, 16.7 seconds in,
 all 219 lines the title shows are equal pixel for pixel to that decoding
 through the weight then in force, 47, with 4924 different colours among
 them. Above and below those lines the picture is the backdrop, red: the
-title's own ICA loads backdrop colour 4, and later 1. Whether a player
-shows those bars is not known. The title then goes on to a program with
-both planes in CLUT7, and the picture 22 seconds in is a second mark,
-whole as far as looking at it tells. From 35 seconds to the end of the
+title's own ICA loads backdrop colour 4, and later 1. Before that mark
+fades in, plane A shows the same maker's mark drawn and turning, in
+run-length files; that was not in the picture until those were written,
+and the 219 lines' comparison is unchanged by them. The title then goes
+on to a program whose ICA has both planes in CLUT7 and whose DCA puts
+them in DYUV, and the picture 22 seconds in is a second mark, whole as
+far as looking at it tells. From 35 seconds to the end of the
 run at 60 the title reads the disc without a break and its program has
 both planes as CLUT7 run-length files: an animated film, each line's list
 following the one before with no reload, many of them starting on a
@@ -161,15 +164,22 @@ a plane, up to 117 colours on one. One disc; no sound.
 
 The same disc was then run in MAME 0.276's `cdimono1` machine, a
 different player's board with its own ROM, as a picture to compare with:
-only its pictures were looked at, not its source. Of four of the film's
-pictures from `cdi_machine`, two are equal to one of MAME's pixel for
-pixel in every line but the first, and the other two differ from the
-nearest by one part in eighty, which is the film moving between samples
-taken half a second apart. The first line is the backdrop in both, at
-different levels: 135 here for a half-brightness blue, 122 there. MAME
-also shows the red bars above and below the first mark, darker than
-here. The first mark's pictures were not matched to
-any of MAME's: it fades and moves, and the DYUV choices stay open.
+only its pictures were looked at, not its source. MAME's were taken
+every half second. Of four of the film's pictures from `cdi_machine`,
+two are equal to one of MAME's pixel for pixel in every line but the
+first; the other two differ from the nearest in about one pixel in
+eighty, which may be the film moving between MAME's samples and was not
+followed up. The first line is the backdrop in both, at different
+levels: 135 here for a half-brightness blue, 122 there. MAME shows the
+red bars above and below the first mark too, darker than here. Of four
+pictures of the first mark's run-length part, one is equal to one of
+MAME's in all of the 200 lines between the bars, and one differs in 918
+pixels. The second mark, in DYUV, is the same picture as MAME's to look
+at and differs from it in nearly every pixel by one to three levels of
+a component: the DYUV choices here, or the equations' rounding, are not
+MAME's. Which is the part's is not known; it is the next thing to find
+out. The first mark's DYUV part fades and was not matched to a picture
+of MAME's.
 
 The shell opens its pointer on channel B and never sets channel A's mask.
 The first pointer was then moved to three places in turn. Each time the

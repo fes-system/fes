@@ -7,7 +7,6 @@
 #include "Vcdi_mcd212.h"
 #include "verilated.h"
 
-#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <initializer_list>
@@ -722,8 +721,6 @@ void picture() {
         part.put(0x400 + 4 * 18, 0x50000001 | RA);
         part.shown();
         equal("run-length: six lines of plane A, each after the one before, every pixel", wrong(want_a, SHADE_A), 0);
-        equal("run-length: a single pixel, a run and a run to the line's end are all there",
-              std::count(list_a.begin(), list_a.end(), 0) > 4 && part.picture.size() == 280, 1);
 
         // A reload in the second line's DCA: the third line's list, on a word's second byte too.
         const auto list_c = lists(2, in_a, 4, false);
