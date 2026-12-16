@@ -114,3 +114,37 @@ python3 sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.
   --verify-key /path/to/ed25519-pub.pem \
   --require-signature
 ```
+
+### Bundle schema and `control_build_id`
+`manifest.json` `format` is the bundle schema version; the current one is `2`.
+The `de25-hdmi-pr-shell-v1` contract name and the PR control interface version
+are separate and do not change with it.
+
+Format 2 derives `control_build_id`, the controller BUILD_ID compiled into the
+static shell, from the static shell alone. Changing only a persona leaves it the
+same. The manifest's `static_shell` object holds:
+
+- `source_inputs`: the build-record digests under the static roots
+  (`STATIC_SOURCE_ROOTS` plus the producer's script imports). These include the
+  static RTL, the idle slot, `quartus.lock`, and `hps/vendor.lock.toml`, which
+  pins the vendor archive. The persona-only wrappers and SDCs in this directory
+  (`PERSONA_SHELL_FILES`) are left out, as is the persona tooling the record
+  always carries (`PERSONA_TOOL_ROOTS`).
+- `tools`: every Quartus tool identity.
+- `parameters`: device, programming profile, HPS initialization, Logic Lock
+  regions, interface and clock/reset digests, clocks, and source-closure policy.
+
+`control_build_id` is the first 32 hex digits of
+`SHA-256("fes-de25-hdmi-pr-static-control-v1" || 0x00 || canonical_json(static_shell))`.
+Canonical JSON uses sorted keys, no whitespace, and ASCII escapes.
+
+The full `build_id` still identifies the whole bundle, personas included.
+`execution_sha256` is left out of the static identity because it hashes the
+build host.
+
+Every verifier checks that `static_shell` is a projection of `build-inputs.json`:
+each source digest, the tools, and each static parameter must match. The
+verifiers are this producer, FogCast `internal/hdmiprshell`, libmister-runtime
+`de25_hdmi_pr_shell.cpp` and TamaGo `prshell`. All of them refuse format 1
+bundles, and a format 2 bundle whose `control_build_id` uses the old
+`build_id` derivation. Format 1 bundles must be rebuilt.

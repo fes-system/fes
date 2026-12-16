@@ -5937,6 +5937,15 @@ build_inputs_sha256, timing_signoff_sha256)`) and installs verified bundles unde
 `/tmp/fogcast-development/hdmi-pr-shells/<package_id>`, alongside read-only
 factory bundles under `/usr/share/mister-runtime/hdmi-pr-shells`.
 
+Bundle verification requires `manifest.json` `format` 2. Format 1 HDMI+PR
+bundles are rejected ("manifest format 1 is no longer accepted"); the
+`de25-hdmi-pr-shell-v1` contract name is unchanged. Format 2 derives
+`control_build_id` from the static shell identity: it is the first 32 hex digits of SHA-256("fes-de25-hdmi-pr-static-control-v1" || 0x00 || canonical_json(static_shell)), where `static_shell` records the static shell inputs, Quartus tool identities and static build parameters, and leaves out persona-only files, persona tooling, the revision and the persona selection. The store checks `static_shell` against `build-inputs.json` and
+refuses a `control_build_id` that does not match it. Bundles sealed in format 1
+must be rebuilt with the current producer and re-signed, and a previously
+selected format 1 bundle will not resolve. TamaGo `prshell` and libmister-runtime
+`OpenDe25HdmiPrShellBundle` apply the same rule.
+
 Target configuration (`agent.toml`) configures `hdmi_pr_shell_trust_keys`
 (Ed25519 raw/SPKI public keys) and `hdmi_pr_shell_require_signature`. When
 trusted keys are present or `hdmi_pr_shell_require_signature = true`, `POST

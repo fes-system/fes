@@ -150,13 +150,45 @@ func buildTestFHShellArchive(t *testing.T, shellBytes []byte) []byte {
 		h.Write(data)
 		return hex.EncodeToString(h.Sum(nil))
 	}
-	recStr := `{"format":2,"parameters":{"identity_policy":"design-v1","personas":"idle,zx81,486sx"},"source_inputs":{"a.v":"` + strings.Repeat("0", 64) + `"}}` + "\n"
+	staticParams := map[string]any{
+		"clock_reset_sha256":    "b3c7fb4298eef9ea81ed983633dd4eb527fb55423d73d0d605f24129c774ccc6",
+		"contract":              "de25-hdmi-pr-shell-v1",
+		"device":                "A5EB013BB23BE4SCS",
+		"hps_initialization":    "HPS FIRST",
+		"interface_sha256":      "065439cd6a8ba612b0d71e14b5069b6d8238fce8b250b9f9a5cc05929322f015",
+		"pixel_clock_hz":        74250000,
+		"placement":             "X2 Y5 X100 Y49",
+		"programming_profile":   "de25-linux-computer-v1",
+		"routing":               "X1 Y4 X101 Y50",
+		"source_closure_policy": "tracked-source-v1",
+		"system_clock_hz":       100000000,
+	}
+	recordParams := map[string]any{"identity_policy": "design-v1", "personas": "idle,zx81,486sx"}
+	for k, v := range staticParams {
+		recordParams[k] = v
+	}
+	paramsRaw, _ := json.Marshal(recordParams)
+	paramsJSON := string(paramsRaw)
+	srcJSON := `{"a.v":"` + strings.Repeat("0", 64) + `"}`
+	toolsJSON := `{"quartus":"26.3"}`
+	staticShellObj := map[string]any{
+		"format":        1,
+		"kind":          "de25-hdmi-pr-static-shell",
+		"parameters":    staticParams,
+		"source_inputs": map[string]any{"a.v": strings.Repeat("0", 64)},
+		"tools":         map[string]any{"quartus": "26.3"},
+	}
+	staticShellRaw, _ := json.Marshal(staticShellObj)
+	recStr := `{"format":2,"parameters":` + paramsJSON + `,"source_inputs":` + srcJSON + `,"tools":` + toolsJSON + `}` + "\n"
 	recHash := shaHex([]byte(recStr))
-	desStr := strings.TrimSpace(recStr)
+	desStr := `{"format":2,"parameters":` + paramsJSON + `,"source_inputs":` + srcJSON + `}`
 	desHash := domHex("fes-design-v1", []byte(desStr))
 	buildID := desHash[:32]
-	ctrlBuildID := domHex("fes-de25-hdmi-pr-control-v1", []byte(buildID))[:32]
-	biFull := `{"format":2,"identities":{"design":"` + desHash + `","record":"` + recHash + `"},"parameters":{"identity_policy":"design-v1","personas":"idle,zx81,486sx"},"source_inputs":{"a.v":"` + strings.Repeat("0", 64) + `"}}`
+	ctrlBuildID, err := prshell.ControlBuildIDForStaticShell(staticShellRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	biFull := `{"format":2,"identities":{"design":"` + desHash + `","record":"` + recHash + `"},"parameters":` + paramsJSON + `,"source_inputs":` + srcJSON + `,"tools":` + toolsJSON + `}`
 	biSHA := shaHex([]byte(biFull))
 	shellSHA := shaHex(shellBytes)
 	pofHash := strings.Repeat("a", 64)
@@ -189,7 +221,7 @@ func buildTestFHShellArchive(t *testing.T, shellBytes []byte) []byte {
 			"fes_pr_control":         "0x10700",
 		},
 		"device":           "A5EB013BB23BE4SCS",
-		"format":           1,
+		"format":           2,
 		"interface_sha256": expIfaceSHA,
 		"kind":             "de25-hdmi-pr-shell-bundle",
 		"personas": []any{
@@ -201,6 +233,7 @@ func buildTestFHShellArchive(t *testing.T, shellBytes []byte) []byte {
 		"programming_profile": "de25-linux-computer-v1",
 		"root_qdb_sha256":     rootQDB,
 		"shell":               map[string]any{"file": "shell.core.rbf", "sha256": shellSHA, "size": len(shellBytes)},
+		"static_shell":        staticShellObj,
 	}
 	canon, err := canonicalProgramRecord(manObj)
 	if err != nil {
