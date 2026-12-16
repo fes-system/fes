@@ -16,6 +16,12 @@ package pcp5_scalar_decode;
         logic [2:0] read_a, read_b;
     } header_t;
 
+    // The leading prefixes, which the packet decodes as it is captured.
+    typedef struct packed {
+        logic lock_prefix, has_seg, prefix, address_prefix;
+        logic [2:0] seg_id, prefix_count;
+    } prefix_t;
+
     typedef struct packed {
         logic machine_status, simple_ea, staged_mov, direct16, sib32;
         logic [7:0] modrm;
@@ -32,13 +38,10 @@ package pcp5_scalar_decode;
         return scalar_prefix(b) || b==8'hf0;
     endfunction
 
-    function automatic header_t decode_run(input logic [127:0] window_bytes,
-                                           input logic pe, code32);
-        header_t h;
+    function automatic prefix_t decode_prefix(input logic [31:0] window_bytes);
+        prefix_t r;
         logic [7:0] first, second, third, fourth, segment_prefix;
-        logic p0, p1, p2, lock_before_fourth, p3, q0, q1, q2, group3;
-        logic [2:0] ea_reg;
-
+        logic p0, p1, p2, lock_before_fourth, p3;
         // Preserve the extender prefix ordering, including a fourth prefix with LOCK.
         first = window_bytes[7:0];
         second = window_bytes[15:8];
@@ -49,16 +52,32 @@ package pcp5_scalar_decode;
         p2 = p1 && leading_prefix(third);
         lock_before_fourth = first==8'hf0 || (p1 && second==8'hf0) || (p2 && third==8'hf0);
         p3 = p2 && (fourth==8'hf0 || (lock_before_fourth && scalar_prefix(fourth)));
-        h.lock_prefix = lock_before_fourth || (p3 && fourth==8'hf0);
-        h.has_seg = (p0 && seg_prefix(first)) || (p1 && seg_prefix(second)) ||
+        r.lock_prefix = lock_before_fourth || (p3 && fourth==8'hf0);
+        r.has_seg = (p0 && seg_prefix(first)) || (p1 && seg_prefix(second)) ||
                  (p2 && seg_prefix(third)) || (p3 && seg_prefix(fourth));
         segment_prefix = p3 && seg_prefix(fourth) ? fourth : p2 && seg_prefix(third) ? third :
                               p1 && seg_prefix(second) ? second : first;
-        h.seg_id = segment_prefix[6] ? {2'b10,segment_prefix[0]} : {1'b0,segment_prefix[4:3]};
-        h.prefix = first==8'h66 || (p1 && second==8'h66) || (p2 && third==8'h66) || (p3 && fourth==8'h66);
-        h.address_prefix = first==8'h67 || (p1 && second==8'h67) || (p2 && third==8'h67) || (p3 && fourth==8'h67);
-        h.prefix_count = p3 ? 4 : p2 ? 3 : p1 ? 2 : {2'b0,p0};
-        h.bytes = p3 ? window_bytes>>32 : p2 ? window_bytes>>24 : p1 ? window_bytes>>16 : p0 ? window_bytes>>8 : window_bytes;
+        r.seg_id = segment_prefix[6] ? {2'b10,segment_prefix[0]} : {1'b0,segment_prefix[4:3]};
+        r.prefix = first==8'h66 || (p1 && second==8'h66) || (p2 && third==8'h66) || (p3 && fourth==8'h66);
+        r.address_prefix = first==8'h67 || (p1 && second==8'h67) || (p2 && third==8'h67) || (p3 && fourth==8'h67);
+        r.prefix_count = p3 ? 4 : p2 ? 3 : p1 ? 2 : {2'b0,p0};
+        return r;
+    endfunction
+
+    // The rest of the shape, after the given leading prefixes.
+    function automatic header_t decode_after(input logic [127:0] window_bytes, input prefix_t leading,
+                                             input logic pe, code32);
+        header_t h;
+        logic q0, q1, q2, group3;
+        logic [2:0] ea_reg;
+
+        h.lock_prefix = leading.lock_prefix;
+        h.has_seg = leading.has_seg;
+        h.seg_id = leading.seg_id;
+        h.prefix = leading.prefix;
+        h.address_prefix = leading.address_prefix;
+        h.prefix_count = leading.prefix_count;
+        h.bytes = 128'(window_bytes >> {leading.prefix_count,3'b000});
         h.op = h.bytes[7:0];
         h.mr = h.bytes[15:8];
         // Size and segment overrides can appear on either side of REP.
@@ -223,6 +242,11 @@ package pcp5_scalar_decode;
         return h;
     endfunction
 
+    function automatic header_t decode_run(input logic [127:0] window_bytes,
+                                           input logic pe, code32);
+        return decode_after(window_bytes, decode_prefix(window_bytes[31:0]), pe, code32);
+    endfunction
+
     function automatic addr_shape_t decode_addr_shape(input header_t h);
         addr_shape_t shape;
         logic [1:0] mod_bits;
@@ -269,6 +293,8 @@ module pcp5_boot16 (
     output wire [4:0] fetch_required,
     output logic [2:0] reg_a, reg_b,
     input wire [2:0] packet_read_a, packet_read_b,
+    // The leading prefixes of insn_bytes, decoded as the packet was captured.
+    input wire pcp5_scalar_decode::prefix_t packet_prefix,
 `ifdef PCP5_HIGH_CLOCK
     input wire insn_admitted,
     input wire pcp5_scalar_decode::addr_shape_t packet_addr_shape,
@@ -653,7 +679,7 @@ module pcp5_boot16 (
         return |origin[31:16];
     endfunction
 
-    wire pcp5_scalar_decode::header_t run_header = pcp5_scalar_decode::decode_run(insn_bytes, pm, code32);
+    wire pcp5_scalar_decode::header_t run_header = pcp5_scalar_decode::decode_after(insn_bytes, packet_prefix, pm, code32);
     wire lock_prefix = run_header.lock_prefix, has_seg = run_header.has_seg, prefix = run_header.prefix,
         address_prefix = run_header.address_prefix, rep_prefix = run_header.rep_prefix,
         post_seg = run_header.post_seg, post_size = run_header.post_size,

@@ -501,6 +501,7 @@ module pcp5_system_exec (
     logic packet_valid, io_held, boot_code32;
     logic [1:0] packet_mode;
     logic [2:0] packet_read_a, packet_read_b;
+    pcp5_scalar_decode::prefix_t packet_prefix;
     // The sequencer decodes a virtual 8086 task's instructions in their
     // real-mode forms. A packet captured on the other side of an entry to or
     // exit from the task does not match.
@@ -568,6 +569,9 @@ module pcp5_system_exec (
                 boot_bytes <= insn_bytes;
                 packet_mode <= boot_mode;
                 packet_read_a <= capture_header.read_a;
+                packet_prefix <= '{lock_prefix: capture_header.lock_prefix, has_seg: capture_header.has_seg,
+                                   prefix: capture_header.prefix, address_prefix: capture_header.address_prefix,
+                                   seg_id: capture_header.seg_id, prefix_count: capture_header.prefix_count};
                 packet_read_b <= capture_header.read_b;
 `ifdef PCP5_HIGH_CLOCK
                 packet_addr_shape <= pcp5_scalar_decode::decode_addr_shape(capture_header);
@@ -577,6 +581,11 @@ module pcp5_system_exec (
             end
         end
     end
+`ifndef SYNTHESIS
+    // The sequencer decodes the packet's bytes after the prefixes captured with them.
+    always_ff @(posedge clk)
+        if (!reset && packet_valid) assert (packet_prefix == pcp5_scalar_decode::decode_prefix(boot_bytes[31:0]));
+`endif
 `ifdef PCP5_HIGH_CLOCK
     // Let the scalar length check use the saved count in parallel with live admission.
     wire scalar_admitted = matching_packet && !boot_retire && (io_held || boot_extent_enough);
@@ -585,7 +594,7 @@ module pcp5_system_exec (
 `endif
     pcp5_boot16 scalar (
         .clk,.reset,.irq_enter,.irq_vector,.protected_irq_enable,.reclaim,.reclaim_during_rep(string_partial),.reclaim_ip(flat_fetch),.reclaim_shadow(flat_shadow),.irq_shadow(boot_shadow),.last_vector,.fetch_addr(boot_fetch),.insn_bytes(boot_bytes),.fetch_required(boot_need),.reg_a(read_a),.reg_b(read_b),
-        .packet_read_a,.packet_read_b,.code32(boot_code32),
+        .packet_read_a,.packet_read_b,.packet_prefix,.code32(boot_code32),
 `ifdef PCP5_HIGH_CLOCK
         .insn_count(boot_count),.insn_admitted(scalar_admitted),.packet_addr_shape,
 `else
