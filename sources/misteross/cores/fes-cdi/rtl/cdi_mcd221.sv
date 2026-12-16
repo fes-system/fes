@@ -83,6 +83,9 @@
 //   - While nothing is ready to play the output is zero, and the delays
 //     keep their values.
 //   - An 18.9 kHz sample is given twice.
+//   - A host write of BMAN bits 0-1 marks an ADPCM buffer full as before;
+//     played, it is played with the coding byte of the last sector that
+//     buffer took.
 //   - Stopping also points both the filling and the playing back at
 //     buffer 0; a sector that comes while both buffers are full is dropped
 //     and is not given to the host either.

@@ -166,16 +166,18 @@ Sound, on the same disc: the ROM sets TACS to channel 15 and APCR to
 h0142 about twelve frames later, and stops with h0200. A run of
 600 million clocks recorded every sample `cdi_machine` gave. From the
 first sound on, 8.0 seconds of it, every sample is equal to a separate
-decoding of the disc's channel 15 audio sectors (77 of the logo's stereo
-ones and those after, sectors 2580 to 3184) in order, by the patent's
-rules with the module's choices: no sector dropped, no gap. The same disc
-in MAME gives the logo's sound too; decoded with a 16-bit history, as a
-check on the parts of the layout no document gives (which byte and which
-four bits are a unit's, and which units are left and right), the disc's
-sound correlates with MAME's at 0.9999 for the stereo logo and 0.99998
-for the film's mono sound at 18.9 kHz. Samples differ from MAME's by up
-to about 30, which a recording from another machine's mixer cannot
-settle, so the precision kept and the rounding remain choices.
+decoding of the disc's channel 15 audio sectors in order (149 stereo
+ones, sectors 2592 to 3184, the logo's sound and what follows it), by
+the patent's rules with the module's choices: no sector dropped, no gap.
+The pictures of that run are equal to those of the run before sound.
+The same disc in MAME gives the logo's sound too. Against MAME's at one
+fixed offset, the core's correlates at 0.9998 or better in each channel
+in every half second from 0.5 to 6.5 seconds, and at 0.9976 in the
+first half second; the quiet end does not compare. This checks the parts
+of the layout no document gives: which byte and which four bits are a
+unit's, and which units are left and right. Samples differ from MAME's
+by up to about 30, which a recording from another machine's mixer
+cannot settle, so the precision kept and the rounding remain choices.
 
 The same disc was then run in MAME 0.276's `cdimono1` machine, a
 different player's board with its own ROM, as a picture to compare with:
