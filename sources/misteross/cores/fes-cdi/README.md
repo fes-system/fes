@@ -179,6 +179,16 @@ unit's, and which units are left and right. Samples differ from MAME's
 by up to about 30, which a recording from another machine's mixer
 cannot settle, so the precision kept and the rounding remain choices.
 
+A second run, of 1300 million clocks, reached the film's sound: mono at
+18.9 kHz, channel 15 again. The ROM starts play before the first sector
+comes, so sector 3401 plays from the moment it lands, with the delays at
+zero, and is equal to the decoding from there. Each sector after it
+comes as the one before ends, and at the first join the last sample is
+given once and two silent samples follow, about 50 microseconds; from
+then on sectors 3417 to 4089, 43 of them and 9 seconds, are equal to the
+decoding sample for sample and follow one another with no gap. Whether
+a player gives the same break is not known.
+
 The same disc was then run in MAME 0.276's `cdimono1` machine, a
 different player's board with its own ROM, as a picture to compare with:
 only its pictures were looked at, not its source. MAME's were taken
