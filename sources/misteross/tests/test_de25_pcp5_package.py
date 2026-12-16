@@ -175,7 +175,7 @@ class Pcp5ProducerTests(unittest.TestCase):
         self.assertEqual(pcp5.MACHINE.core_id, 'fes.pcp5')
         self.assertEqual(pcp5.MACHINE.abi_minor, 1)
         self.assertEqual(pcp5.SEED, 11)
-        self.assertNotIn(('fes.media.pc-floppy', 1, 0), pcp5.MACHINE.interfaces)
+        self.assertIn(('fes.media.pc-floppy', 1, 0), pcp5.MACHINE.interfaces)
         self.assertIn(('fes.fabric.de25-ata-paged', 1, 0), pcp5.MACHINE.interfaces)
         self.assertIn(('fes.capture.pc386-native', 1, 0, False), pcp5.MACHINE.interfaces)
 
