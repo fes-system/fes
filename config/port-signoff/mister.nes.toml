@@ -26,3 +26,22 @@ removing one pipeline stage from the VRC7 sound chip's phase register bus \
 is part of the YM2413 model's own phase pipeline; removing it is an RTL \
 choice, and no timing or function depends on this hint. The timing gate \
 still requires every clock to meet setup, hold, recovery and removal."""
+
+[[basis]]
+rule = "LNT-30010"
+name = "t65-reset"
+count = 1
+match = { 0 = '<emu>nes\|cpu\|Res_n_i' }
+qualifier = """T65's Res_n_i, registered in clk, is the CPU's synchronous reset and holds \
+NMI_entered while it is low, so it reaches that register's enable. Both are in clk."""
+
+[[basis]]
+rule = "TMC-20602"
+name = "core-control-tension"
+match = { 0 = '<emu>(?:nes\|(?:cpu|dma|apu\|Dmc)\|[A-Za-z0-9_.]+(?:\[\d+\])?|nes\|(?:hold_reset|bootvector_flag|odd_or_even|div_cpu(?:\[\d+\])?)|(?:mapper_flags|download_reset_cnt|old_sys_type)\[\d+\]|hps_io\|(?:status|cfg)\[\d+\]|downloading|bk_loading|init_reset_n|loader\|error|video\|hold_reset)(?:~DUPLICATE|~_Duplicate(?:_?\d+)?)?' }
+qualifier = """Placement advisory, no fixed count (Deano, 16 Dec 2026): registers with many \
+endpoints spread across the core. They are the T65 CPU's state (PC, DL, AD, IR and the \
+others in nes|cpu), the sprite and DMC DMA state, the APU DMC, the NES clock dividers and \
+resets, and the core's mapper flags, status bits, download and reset registers that fan out \
+to every mapper in multi_mapper. Every clock meets setup, hold, recovery and removal, which \
+the gate requires separately. A fitter copy (~DUPLICATE) is the same register."""

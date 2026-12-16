@@ -57,7 +57,12 @@ PORT_SHELL_TABLE = 'boards/de25nano/mister_shell/signoff_bases.py'
 PORT_TABLES = 'config/port-signoff'
 REPOSITORY = HERE.parents[4]
 EMU_TOKEN = '<emu>'
-NODE_COLUMNS = {'From', 'To', 'Starting node', 'Driver', 'Source Nodes', 'Synchronization Nodes', 'Bus Name'}
+# A port basis may leave out its count only for these rules, whose rows change
+# from fit to fit. Endpoint tension (TMC-20602) is a placement advisory; timing
+# is gated separately. Its basis names registers inside emu (Deano, 16 Dec 2026).
+UNCOUNTED = {'TMC-20602'}
+NODE_COLUMNS = {'From', 'To', 'Starting node', 'Driver', 'Source Nodes', 'Synchronization Nodes', 'Bus Name',
+                'Register Name'}
 SDC = 'combined/hps/project/fes_mailbox/machine-clocks.sdc'
 QSF = 'combined/hps/project/golden_top.qsf'
 E = re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|')
@@ -136,20 +141,23 @@ def port_bases(core_id):
     emu = E + re.escape('emu|')
     result, names = [], set()
     for item in data.get('basis', []):
-        require(isinstance(item, dict) and set(item) == {'rule', 'name', 'count', 'match', 'qualifier'},
+        fields = {'rule', 'name', 'count', 'match', 'qualifier'}
+        require(isinstance(item, dict) and (set(item) == fields or
+                                            (set(item) == fields - {'count'} and item.get('rule') in UNCOUNTED)),
                 core_id + ' basis fields are rule, name, count, match and qualifier')
         require(isinstance(item['rule'], str) and re.fullmatch(r'[A-Z]+-\d+', item['rule']) is not None,
                 core_id + ' basis rule')
         require(isinstance(item['name'], str) and re.fullmatch(r'[a-z0-9][a-z0-9-]*', item['name']) is not None and
                 item['name'] not in names, core_id + ' basis names are unique lowercase words')
         names.add(item['name'])
-        require(type(item['count']) is int and item['count'] > 0, core_id + ' basis count is exact and positive')
+        require('count' not in item or (type(item['count']) is int and item['count'] > 0),
+                core_id + ' basis count is exact and positive')
         require(isinstance(item['qualifier'], str) and item['qualifier'].strip(), core_id + ' basis has no qualifier')
         require(isinstance(item['match'], dict) and item['match'] and
                 all(isinstance(k, str) and k.isdigit() and isinstance(v, str) for k, v in item['match'].items()),
                 core_id + ' basis match maps column numbers to patterns')
         inside = {int(k) for k, v in item['match'].items() if v.startswith(EMU_TOKEN)}
-        result.append({'rule': item['rule'], 'name': 'port:' + item['name'], 'count': item['count'], 'sdc': (),
+        result.append({'rule': item['rule'], 'name': 'port:' + item['name'], 'count': item.get('count'), 'sdc': (),
                        'qualifier': item['qualifier'], 'emu_columns': inside,
                        'match': {int(k): (emu + v[len(EMU_TOKEN):] if v.startswith(EMU_TOKEN) else v)
                                  for k, v in item['match'].items()}})

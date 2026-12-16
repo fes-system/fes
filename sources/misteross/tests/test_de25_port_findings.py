@@ -58,6 +58,35 @@ class PortTableTests(unittest.TestCase):
         with self.assertRaisesRegex(m.BuildError, 'inside emu'):
             m.review(self.PIPELINE % (E + 'scaler|bits'), '', m.port_bases('mister.demo'), m.PORT_POLICY)
 
+    TENSION = ('Status: Failed\n'
+               '; TMC-20602 - Registers with High Timing Path Endpoint Tension ; Low ; %d ;\n'
+               '; TMC-20602 - Registers with High Timing Path Endpoint Tension ;\n'
+               '; Register Name ; Register Location ; Number of Endpoints ; Endpoint Centroid ; '
+               'Average Distance of Endpoints to Centroid ; Total Distance of Endpoints to Centroid (Tension) ; '
+               'Waived ;\n')
+    TENSION_ROW = '; %s ; (57, 35) ; 11297 ; (75, 25) ; 28 ; 325383 ; ;\n'
+    TENSION_BASIS = ('version = 1\n[[basis]]\nrule = "TMC-20602"\nname = "tension"\n'
+                     'match = { 0 = \'%s\' }\nqualifier = "reviewed"\n')
+
+    def test_a_tension_basis_names_registers_inside_emu_without_a_count(self):
+        self.table(self.TENSION_BASIS % '<emu>mycore\\|pc\\[\\d+\\]')
+        for rows in (1, 3):
+            drc = self.TENSION % rows + ''.join(self.TENSION_ROW % (E + 'emu|mycore|pc[%d]' % i) for i in range(rows))
+            entries = m.review(drc, '', m.port_bases('mister.demo'), m.PORT_POLICY)
+            self.assertEqual([(e['id'], e['groups'][0]['rows']) for e in entries], [('TMC-20602', rows)])
+        drc = self.TENSION % 1 + self.TENSION_ROW % (E + 'emu|mycore|sp')
+        with self.assertRaisesRegex(m.BuildError, 'matches 0 bases'):
+            m.review(drc, '', m.port_bases('mister.demo'), m.PORT_POLICY)
+        self.table(self.TENSION_BASIS % (m.re.escape(E) + 'scaler\\|acc'))
+        with self.assertRaisesRegex(m.BuildError, 'inside emu'):
+            m.review(self.TENSION % 1 + self.TENSION_ROW % (E + 'scaler|acc'), '', m.port_bases('mister.demo'),
+                     m.PORT_POLICY)
+
+    def test_only_tension_may_leave_out_its_count(self):
+        self.table(self.BASIS.replace('count = 1\n', '') % '<emu>x')
+        with self.assertRaisesRegex(m.BuildError, 'basis fields'):
+            m.port_bases('mister.demo')
+
     def test_a_port_table_needs_exact_counts_and_its_version(self):
         for text, message in ((self.BASIS.replace('count = 1', 'count = 0') % '<emu>x', 'exact and positive'),
                               (self.BASIS.replace('version = 1', 'version = 2') % '<emu>x', 'version 1'),
