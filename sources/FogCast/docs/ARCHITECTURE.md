@@ -178,12 +178,17 @@ The whole secure-system investigation remains open in
 are recorded in the embedded base guide. The existing Linux launch path and
 package/session contracts are unchanged.
 
-`App.SetPreferenceStore` optionally loads settings from an explicit JSON store
-before App startup. The embedding platform owns its durability contract; a
-successful write must include any required flushes. Existing native callers
-continue to use file paths. Settings are normalized through the same encoder
-and decoder in both paths. The QEMU adapter updates a preallocated FAT32 file;
-its guarantee is clean-restart persistence, not power-loss atomicity.
+`App.SetPreferenceStore` optionally loads settings (including setup state,
+update channel, theme selection when resolvable, all-cores toggle, seen
+firmware cards, kit name, and controller profiles) from an explicit JSON store
+before App startup, and `factoryResetLocked` clears them back to defaults via
+the same store (preserving only `kit_name` and treating `ErrPreferencesPending`
+as queued) without touching OS config files or `drives.json`. The embedding
+platform owns its durability contract; a successful write must include any
+required flushes. Existing native callers continue to use file paths. Settings
+are normalized through the same encoder and decoder in both paths. The QEMU
+adapter updates a preallocated FAT32 file; its guarantee is clean-restart
+persistence, not power-loss atomicity.
 
 A queued platform returns `ErrPreferencesPending`, serves the latest cached
 settings and exposes optional cached `PreferenceStatus`. Settings shows
@@ -2597,8 +2602,12 @@ and reopens on it.
 The kit's name follows one path: Settings › About › Kit name (on-screen
 keyboard) writes `tenfoot.json` `kit_name`; tenfoot loads it with the other
 preferences, publishes it (or, when unset, `Kit ` and the last four hex digits
-of the `eth0` MAC) to an atomic value, and every room reads it through
-`rooms.Options.KitName` as `room.kit_name()`. `stdlib/families.lua`'s header
+of the Ethernet MAC) to an atomic value, and every room reads it through
+`rooms.Options.KitName` as `room.kit_name()`. On Linux kits `tenfoot` reads the
+wire status and MAC from Linux network state; bare-metal TamaGo
+(`platform/embedded/tamago/cmd/fpgaload`) supplies them through Tenfoot's
+runtime-injected `SetKitDisplay`, `SetKitWiredStatus`, and `SetKitDefaultName`
+hooks backed by the active TamaGo network interface. `stdlib/families.lua`'s header
 draws it after the screen name, so Home and the setup screens show it.
 Factory reset deletes `tenfoot.json` and then writes `kit_name` back, because
 the name identifies the board rather than its setup. Off a kit's own display
@@ -3586,27 +3595,39 @@ listeners.
 
 ### Kit games page
 
-A kit host (`fogcast-kit host`, which adds `-content-listen :8080`) serves a
-small web page on the LAN for adding, replacing and deleting games on the
-card from a browser (`internal/hostapi/content_page.go`, page embedded from
-`content_page.html`). `-content-listen` is refused outside kit mode; if the
-port cannot be bound the host runs on without the page. The page is for a
-game console on a home network, so its protection is proportionate: a
-six-digit PIN from `crypto/rand`, held in memory, opens a 12-hour HttpOnly
-`SameSite=Strict` session cookie, and every API call must also carry the
-`X-FES-Content: 1` header, which a cross-site form or link cannot send. Wrong
-PINs are answered after a one-second delay, one at a time, and ten wrong PINs
-replace the PIN. There is no TLS and no account. The kit's screen reads the
-PIN and port from `GET /api/v1/content-page`, which only the loopback API
-serves; the paired-launcher and source listeners do not.
+A Linux kit host (`fogcast-kit host`, which adds `-content-listen :8080`) and
+the bare-metal DE25 TamaGo runtime (`platform/embedded/tamago/contentpage`,
+wired in `cmd/fpgaload/tenfoot.go`) serve the same web page on the LAN for
+adding, replacing and deleting games on the card from a browser
+(`sources/FogCast/contentpage` holds the shared HTML page `content_page.html`
+and constants used by both `internal/hostapi/content_page.go` and TamaGo).
+On Linux, `-content-listen` is refused outside kit mode; if the port cannot be
+bound the host runs on without the page. The page is for a game console on a
+home network, so its protection is proportionate: a six-digit PIN from
+`crypto/rand`, held in memory, opens a 12-hour HttpOnly `SameSite=Strict`
+session cookie, and every API call must also carry the `X-FES-Content: 1`
+header, which a cross-site form or link cannot send. Wrong PINs are answered
+after a one-second delay, one at a time, and ten wrong PINs replace the PIN.
+There is no TLS and no account. On Linux, the kit's screen reads the PIN and
+port from loopback `GET /api/v1/content-page`; on bare-metal TamaGo, in-process
+Tenfoot reads `ProgramBackend`'s `GET /api/v1/content-page` and external tools
+with the bearer token can query the target agent's authenticated
+`GET /v1/content-page` on `:8182`. Paired-launcher and source listeners do not
+expose the PIN.
 
-The page's API: `GET /api/state` (storage as in Library storage, the systems
+On Linux, the page's API exposes `GET /api/state` (storage as in Library storage, the systems
 a file can be added for with their file types and folder, and the scanned
 games in library folders with their file sizes), `PUT /api/upload`
 (`system` and `name`, optional `replace=1`; or `game` and `name` to replace
 that game's file in place, same extension, so its id, favourite and play
 history stay), `DELETE /api/games/{id}` (the scanned-game removal above) and
-`POST /api/cleanup` (unused-media cleanup). An upload needs a
+`POST /api/cleanup` (unused-media cleanup). On bare-metal TamaGo with a
+writable `FESDATA3` ext4 volume, the same API routes stream uploads in 256 KiB
+chunks through the SD storage lease into `fesdata3/games/<system>/` (and
+`fesdata3/disk-images/`), refuse replacing or deleting media held by the active
+core session (`409 BUSY`), report abandoned `.fes-upload-*.part` files via
+`storage.unused_objects` / `unused_bytes`, and remove them through
+`POST /api/cleanup`. An upload needs a
 `Content-Length` that leaves 64 MiB free on the card, a plain file name with
 one of the system's extensions (or ZIP, or a disc track type for cue/gdi
 systems), and goes to the system's first library folder, made if it is

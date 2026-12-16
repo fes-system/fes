@@ -3,6 +3,7 @@ package nativefabric
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/ext4"
@@ -110,5 +111,136 @@ func TestProgramBackendStorageStatusAndExpand(t *testing.T) {
 	}
 	if _, err := c.Stop(ctx); err != nil {
 		t.Fatalf("Stop: %v", err)
+	}
+}
+
+type stubUnusedMediaStorageHandler struct {
+	*stubProgramStorageHandler
+	cleanupCalls int
+	cleanupErr   error
+}
+
+func (s *stubUnusedMediaStorageHandler) RemoveUnusedMedia(context.Context) (hostclient.UnusedMediaCleanup, error) {
+	s.cleanupCalls++
+	if s.cleanupErr != nil {
+		return hostclient.UnusedMediaCleanup{}, s.cleanupErr
+	}
+	deletedCount := s.status.UnusedObjects
+	deletedBytes := s.status.UnusedBytes
+	s.status.UnusedObjects = 0
+	s.status.UnusedBytes = 0
+	return hostclient.UnusedMediaCleanup{
+		DeletedObjects: deletedCount,
+		DeletedBytes:   deletedBytes,
+		Storage:        s.status,
+	}, nil
+}
+
+func TestProgramBackendUnusedMediaCleanup(t *testing.T) {
+	_, b, c := backendFixture(t)
+	ctx := context.Background()
+
+	// Handler without ProgramUnusedMediaCleaner returns 404 unsupported.
+	base := &stubProgramStorageHandler{
+		status: hostclient.LibraryStorage{UnusedObjects: 2, UnusedBytes: 4096},
+	}
+	b.SetStorageHandler(base)
+	if _, err := c.RemoveUnusedMedia(ctx); err == nil {
+		t.Fatal("expected RemoveUnusedMedia to fail when handler does not implement ProgramUnusedMediaCleaner")
+	}
+
+	h := &stubUnusedMediaStorageHandler{stubProgramStorageHandler: base}
+	b.SetStorageHandler(h)
+
+	res, err := c.RemoveUnusedMedia(ctx)
+	if err != nil {
+		t.Fatalf("RemoveUnusedMedia: %v", err)
+	}
+	if res.DeletedObjects != 2 || res.DeletedBytes != 4096 || res.Storage.UnusedObjects != 0 || res.Storage.UnusedBytes != 0 || h.cleanupCalls != 1 {
+		t.Fatalf("unexpected cleanup result: %+v calls=%d", res, h.cleanupCalls)
+	}
+
+	// While a core is running, ProgramBackend refuses cleanup with NOT_READY.
+	if _, err := c.Launch(ctx, "native-0"); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if _, err := c.RemoveUnusedMedia(ctx); err == nil {
+		t.Fatal("expected RemoveUnusedMedia while running core to fail")
+	}
+	if _, err := c.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
+type stubContentPageProvider struct {
+	info hostclient.ContentPage
+}
+
+func (s *stubContentPageProvider) ContentPageInfo() hostclient.ContentPage { return s.info }
+
+func TestProgramBackendContentPage(t *testing.T) {
+	_, b, c := backendFixture(t)
+	ctx := context.Background()
+
+	if _, err := c.ContentPage(ctx); err == nil {
+		t.Fatal("expected ContentPage to fail with 404 when provider is unset")
+	}
+
+	b.SetContentPageProvider(&stubContentPageProvider{})
+	if _, err := c.ContentPage(ctx); err == nil {
+		t.Fatal("expected ContentPage to fail when port is 0")
+	}
+
+	b.SetContentPageProvider(&stubContentPageProvider{info: hostclient.ContentPage{Port: 8080, PIN: "654321"}})
+	got, err := c.ContentPage(ctx)
+	if err != nil {
+		t.Fatalf("ContentPage: %v", err)
+	}
+	if got.Port != 8080 || got.PIN != "654321" {
+		t.Fatalf("ContentPage = %+v, want {8080 654321}", got)
+	}
+}
+
+func TestProgramServiceRunWithStorageIfMediaIdle(t *testing.T) {
+	ctx := context.Background()
+	f, _, _ := newSharedMenuFixture(t)
+	f.r.f.loader.boot.cpu = &tapeCPU{
+		CPUTransport: f.r.f.loader.boot.cpu.(CPUTransport),
+		base:         f.r.f.cpu.computerCPU,
+		files:        f.r.f.files,
+	}
+	req, _, _ := addROMProgram(t, f.r, 0, 8192)
+	addGameTape(t, f.r.f, &req, make([]byte, 1025))
+
+	sess, err := f.s.Launch(ctx, f.s.Status().Generation, req)
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+
+	if err := f.s.RunWithStorageIfMediaIdle(ctx, req.Tape.Path, func(context.Context) error {
+		t.Fatal("callback must not run while active media is running")
+		return nil
+	}); !errors.Is(err, ErrMediaBusy) {
+		t.Fatalf("RunWithStorageIfMediaIdle(active) = %v, want ErrMediaBusy", err)
+	}
+
+	otherRan := false
+	if err := f.s.RunWithStorageIfMediaIdle(ctx, "fesdata3/games/zx81/other.p", func(context.Context) error {
+		otherRan = true
+		return nil
+	}); err != nil || !otherRan {
+		t.Fatalf("RunWithStorageIfMediaIdle(other) err=%v ran=%t", err, otherRan)
+	}
+
+	if _, err := f.s.Return(ctx, sess); err != nil {
+		t.Fatalf("Return: %v", err)
+	}
+
+	idleRan := false
+	if err := f.s.RunWithStorageIfMediaIdle(ctx, req.Tape.Path, func(context.Context) error {
+		idleRan = true
+		return nil
+	}); err != nil || !idleRan {
+		t.Fatalf("RunWithStorageIfMediaIdle(after return) err=%v ran=%t", err, idleRan)
 	}
 }

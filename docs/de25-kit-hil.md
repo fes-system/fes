@@ -8,10 +8,16 @@ Any core is fine on either kit. Each kit has its own ledger
 (`~/kit-status/de25-<SERIAL>-STATUS.md`), locks, serial-bound identity check
 and restore baseline. One job per kit. A DE10 kit cannot satisfy a DE25 check.
 
-Both kits share one physical HDMI capture switch. CBL is normally the kit
-routed to capture. J8G is captured only when the owner flips the switch by
-hand on request. DE25 jobs that need video default to CBL. The capture node
-is `/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw MS2109 device.
+Both kits share one physical HDMI capture switch. Capture defaults to J8G
+(`TRWU8J8G`). CBL (`TRWU8CBL`) has a USB fault, so automated non-video tests
+use CBL and video stays on J8G (Deano, 2026-12-15). Jobs that need video, and
+jobs that do not declare video, go to J8G and wait for it.
+`de25_pool.py --kit CBL` refuses a video job while capture is on J8G.
+Non-video jobs (`--needs-video no`) prefer CBL. `DE25_HDMI_SWITCH=J8G` still
+pins capture to J8G. `DE25_HDMI_SWITCH=CBL`, or the word `CBL` in the
+`DE25_HDMI_SWITCH` file next to `de25_pool.py`, selects CBL when the switch
+has been moved there. The capture node is `/dev/v4l/by-id/fes-ms2109-hil`.
+Do not open the raw MS2109 device.
 
 Bare-metal TamaGo (`platform/embedded/`) needs exact-head HIL on a DE25 kit.
 A flaky result is investigated and rerun, not waived. SD boot trials need no
@@ -22,11 +28,11 @@ direct message.
 
 Select any free DE25 kit for DE25 PRs when their changed artifacts target
 `core:de25-menu`, `core:de25-zx81`, `core:de25-ALL`, DE25 board/runtime paths,
-the DE25 image, or bare-metal TamaGo. Video jobs default to CBL. DE10 PRs use
-Kit A or Kit B. A kit-type mismatch cannot satisfy the HIL gate. The repo HIL
-planner reports kit type `DE25` (and the legacy name `D25`). Runners that
-still hard-code J8G are a follow-up; until they take a kit argument, use the
-runner that matches the kit you claimed.
+the DE25 image, or bare-metal TamaGo. Video jobs default to J8G and wait for
+it. DE10 PRs use Kit A or Kit B. A kit-type mismatch cannot satisfy the HIL
+gate. The repo HIL planner reports kit type `DE25` (and the legacy name
+`D25`). Runners that still hard-code J8G are a follow-up; until they take a
+kit argument, use the runner that matches the kit you claimed.
 
 Before accessing a DE25 kit, acquire both
 `~/kit-status/de25-<SERIAL>-STATUS.lock` and
@@ -42,8 +48,8 @@ with `--wait` (and optional `--owner`, `--wait-timeout`, or `--kit CBL|J8G`) to
 join the file-backed FIFO lease queue (`DE25_QUEUE_DIR`, default
 `/home/deano/fes-hil/locks/de25-queue`). Each queued waiter holds an exclusive
 `flock` on its own ticket file so crashed processes are pruned automatically,
-and video jobs waiting on `CBL` do not block non-video (`--needs-video no`)
-jobs from claiming `J8G`. Inspect the queue read-only with `--queue`. When
+and video jobs waiting on `J8G` do not block non-video (`--needs-video no`)
+jobs from claiming `CBL`. Inspect the queue read-only with `--queue`. When
 invoking [scripts/powerboat/hil-de25-core.sh](../scripts/powerboat/hil-de25-core.sh)
 under `--wait`, `de25_pool.py` exports `DE25_POOL_HELD=1` and `DE25_SERIAL` so
 the child inherits the held claim cleanly (note: Powerboat adoption copies the
@@ -53,6 +59,8 @@ this kit, and records the job rc on that FREE line. A preflight exit (rc=3)
 that never claimed or mutated the kit (no `state.json`, or `claimed` and
 `mutated` not true) is unmutated and is also FREE. A kit the job changed
 without a verified restore stays `RESTORE_INCOMPLETE`.
+
+[scripts/powerboat/de25-pcp5-quake-run.py](../scripts/powerboat/de25-pcp5-quake-run.py) runs under the pool the same way: with `DE25_POOL_HELD=1` it takes the kit from `DE25_SERIAL`, leaves the ledger locks to the pool, accepts the pool's own claim line where it otherwise requires FREE, and writes its own claim and its verified FREE line as before, which the pool then leaves alone. Start it as `de25_pool.py --needs-video no --wait --run python3 scripts/powerboat/de25-pcp5-quake-run.py ...`.
 
 ## Run and capture
 
@@ -284,9 +292,16 @@ another path. Otherwise the runner searches the exact-head checkout, the
 directory beside the script, and the retained worktree. A copy installed at
 `~/lander-hilq/hil-de25-core.sh` finds the module in the checkout. A missing
 module stops the run before the claim (`NOTSTARTED`) and does not leave the
-kit `RESTORE_INCOMPLETE`. Framebuffer OCR is not the pass/fail gate.
-A status sample that was read and is not ready fails the restore check; the
-serial line does not override it. The fes.menu smoke is different: it polls
+kit `RESTORE_INCOMPLETE`. The pass/fail gate is the status JSON, then the
+serial line. When neither a status sample nor a `FES_MENU_READY` line was
+read, one framebuffer share is both the Room-failed overlay check and the
+MENU check. The next share follows a Back press or a `fogcast-tenfoot`
+restart. `DE25 MENU cannot share an unready allocation` restarts
+`fogcast-tenfoot` once and is not polled; a remaining failure names that
+reader error. A status sample that was read and is not ready fails the
+restore check, and so does a marker for another package. The framebuffer
+share does not replace those results, and it does not open the HDMI capture
+device. The serial line does not override a status sample that was read. The fes.menu smoke is different: it polls
 for up to 45 seconds and treats a dropped status socket as a retry. While
 status is still not ready, and not faulted, it accepts a `FES_MENU_READY`
 line written after a boundary taken before the activation being checked.
@@ -297,7 +312,7 @@ present would hide a healthy menu. A faulted status does not pass on a
 serial line.
 
 The Dreamcast diagnostic's own MENU steps still require the serial-bound native
-verifier. `scripts/de25_dreamcast_framebuffer.py` checks the active allocation,
+verifier. An unready MENU allocation is not retried. `scripts/de25_dreamcast_framebuffer.py` checks the active allocation,
 front slot, build and displayed sequence around the copy. It recognizes
 Welcome or Home and rejects a room error. After a diagnostic restore it also checks that
 the package, build, screen and reader match the pre-run sample. Retain each
@@ -340,9 +355,14 @@ restore evidence. A run records a fresh pre-state, then verifies after Stop:
   mutated the kit. A missing log is `present=0` with an empty inode, and
   that boundary is valid. The captured package is the last marker in the
   current supervisor log, or the rotated log when the current log has none. A status sample that was read and is not ready fails the check.
-  Evidence is under `out/restore-menu.*`. The check does not open the HDMI
-  capture device and does not OCR the framebuffer. First-run setup counts
-  as restored.
+  Evidence is under `out/restore-menu.*`. The status and serial reads do not
+  open the HDMI capture device. When neither a status sample nor a
+  `FES_MENU_READY` line was read, one framebuffer share is both the overlay
+  check and the MENU check. The next share follows a Back press or a
+  `fogcast-tenfoot` restart. `DE25 MENU cannot share an unready allocation`
+  restarts `fogcast-tenfoot` once and is not polled; a remaining failure
+  names that reader error. A marker for another package fails the check
+  without a framebuffer read. First-run setup counts as restored.
 
 Only then release the ledger and locks. Failed restore checks keep the ledger
 claimed and trigger the documented recovery path; do not report HIL PASS.
@@ -486,8 +506,9 @@ the trial guard covers boot only
 
 ## CBL is already a DE25 kit
 
-CBL (`TRWU8CBL`) is in normal use, with its own ledger, locks and restore
-baseline. Do not reuse J8G's address, host key or baseline. A new DE25 board
+CBL (`TRWU8CBL`) is in normal use for automated non-video work, with its own
+ledger, locks and restore baseline. Video and HDMI capture stay on J8G.
+Do not reuse J8G's address, host key or baseline. A new DE25 board
 still needs its own serial, MAC, SSH host key, image, bundle, retained card
 backup, ledger, locks and restore record before anyone claims it. J8G's
 promotion runner does not update CBL's baseline; CBL promotion stays per kit.

@@ -129,6 +129,10 @@ if task=='assembler':
             build.configure_processors(root,16)
             self.assertEqual(qsf.read_text(),original.replace('PROCESSORS 2','PROCESSORS 16'))
             self.assertEqual(json.loads((hps/'inputs.json').read_text())['compile_processors'],16)
+            qsf.write_text(original.replace('PROCESSORS 2','PROCESSORS 4'))
+            (hps/'inputs.json').write_text('{}')
+            build.configure_processors(root,6)
+            self.assertEqual(qsf.read_text(),original.replace('PROCESSORS 2','PROCESSORS 6'))
             with self.assertRaises(ValueError):build.configure_processors(root,16)
             for bad in (0,17,True,2.0):
                 with self.subTest(bad=bad),self.assertRaises(ValueError):build.configure_processors(root,bad)

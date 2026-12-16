@@ -319,7 +319,7 @@ class De25SystemBenchClockTest(unittest.TestCase):
                                        side_effect=lambda args, **kwargs: seen.setdefault(
                                            model, pc386_quartus.SYSTEM_CLOCK_HZ)) as run_system:
                     bench.run_at_model_clock(args)
-                run_system.assert_called_once_with(args, expect_floppy=False, expect_crc=False)
+                run_system.assert_called_once_with(args, expect_floppy=True, expect_crc=False)
                 self.assertEqual(seen[model], producer.model_clock(model)['hz'])
                 self.assertEqual(pc386_quartus.SYSTEM_CLOCK_HZ, shared)  # restored
 

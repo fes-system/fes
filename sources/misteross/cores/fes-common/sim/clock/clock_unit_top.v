@@ -358,6 +358,7 @@ module clock_unit_top (
         .IDLE_CYCLES(5),
         .RST_PULSE_CYCLES(4),
         .LOCK_TIMEOUT_CYCLES(500),
+        .READY_RETRY_CYCLES(40),
         .NUM_OUTPUTS(3),
         .NUM_PROFILES(2),
         .PROFILE_K({32'd2201376898, 32'd2537933971}),
@@ -401,7 +402,8 @@ module clock_unit_top (
         .INIT_ODD(1'b1),
         .PRODUCTION_WORD_ADDR(1'b1),
         .ALLOW_FULL_RECONFIG(1'b1),
-        .RELOCK_CYCLES(12)
+        .RELOCK_CYCLES(12),
+        .READY_CYCLES(300)
     ) u_sim_reconf (
         .core_avl_clk(ref_clk),
         .rst_n(rst_n),

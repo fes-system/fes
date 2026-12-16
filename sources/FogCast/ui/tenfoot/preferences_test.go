@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/ui/inputmap"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 type testPreferenceStore struct {
@@ -177,4 +178,93 @@ func TestPreferenceStoreWriteFailureLeavesSavedRecord(t *testing.T) {
 	if store.writeCalls != 1 {
 		t.Fatal("unreadable existing preferences were overwritten")
 	}
+}
+
+func TestPreferenceStoreRestoresExtendedFieldsAndFactoryResets(t *testing.T) {
+	const guid = "0300cb231f08000001e4000010010000"
+	initial := tenfootPrefs{
+		SafeAreaPct:      0.08,
+		Layout:           "shelf",
+		AttractEnabled:   boolPtr(false),
+		Theme:            theme.NameNight,
+		UpdateChannel:    "nightly",
+		Home:             "rooms",
+		HomeRoom:         "computers",
+		PinnedRooms:      []string{"arcade"},
+		ReducedMotion:    true,
+		Surround:         boolPtr(false),
+		AllCores:         true,
+		KitName:          "Bench Kit",
+		FirmwareInfoSeen: []string{"amiga", "pc386"},
+		SetupDone:        true,
+		SetupSkipped:     []string{"folders"},
+		Controllers:      map[string]inputmap.Profile{guid: {Preset: inputmap.PresetSwapAB}},
+	}
+	data, err := encodeTenfootPrefs(initial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runResetCheck := func(t *testing.T, store PreferenceStore, readBack func() ([]byte, error)) {
+		t.Helper()
+		app := catalogApp(8)
+		unusedDir := t.TempDir()
+		prefsPath := filepath.Join(unusedDir, "tenfoot.json")
+		drivesPath := filepath.Join(unusedDir, "drives.json")
+		if err := os.WriteFile(prefsPath, []byte(`{"sentinel":true}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(drivesPath, []byte(`{"sentinel":true}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		app.SetPrefsPath(prefsPath)
+		if err := app.SetPreferenceStore(store); err != nil {
+			t.Fatal(err)
+		}
+		if !app.allCores || !app.setup.done || !app.setup.loaded || len(app.setup.skipped) != 1 || app.setup.skipped[0] != "folders" ||
+			app.updateChannel != "nightly" || app.themeSpec != theme.NameNight || app.theme.Name != theme.NameNight ||
+			!app.firmwareCardSeen["amiga"] || !app.firmwareCardSeen["pc386"] {
+			t.Fatalf("extended preferences not restored: allCores=%v setup=%+v ch=%q theme=%q/%q fw=%v",
+				app.allCores, app.setup, app.updateChannel, app.themeSpec, app.theme.Name, app.firmwareCardSeen)
+		}
+
+		genBefore := app.PadProfileGeneration()
+		app.mu.Lock()
+		app.factoryResetLocked()
+		app.mu.Unlock()
+
+		if app.settingsStatus != "" || app.PadProfileGeneration() <= genBefore || len(app.padProfiles) != 0 {
+			t.Fatalf("factory reset failed: settingsStatus=%q status=%q gen=%d->%d profiles=%d", app.settingsStatus, app.status, genBefore, app.PadProfileGeneration(), len(app.padProfiles))
+		}
+		if app.safeAreaPct != DefaultSafeAreaPct || app.grid.Mode != LayoutGrid || app.allCores || app.reducedMotion || !app.surround ||
+			len(app.pinnedRooms) != 0 || app.setup.done || len(app.firmwareCardSeen) != 0 || app.themeSpec != "" || app.kitName != "Bench Kit" {
+			t.Fatalf("unexpected post-reset App state: safe=%v layout=%v allCores=%v motion=%v surround=%v pins=%v setup=%+v fw=%v themeSpec=%q kitName=%q",
+				app.safeAreaPct, app.grid.Mode, app.allCores, app.reducedMotion, app.surround, app.pinnedRooms, app.setup, app.firmwareCardSeen, app.themeSpec, app.kitName)
+		}
+		if _, err := os.Stat(prefsPath); err != nil {
+			t.Fatalf("PreferenceStore reset touched prefsPath: %v", err)
+		}
+		if _, err := os.Stat(drivesPath); err != nil {
+			t.Fatalf("PreferenceStore reset touched drivesPath: %v", err)
+		}
+		raw, err := readBack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved, err := decodeTenfootPrefs(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.KitName != "Bench Kit" || saved.SetupDone || saved.AllCores || len(saved.Controllers) != 0 || saved.SafeAreaPct != DefaultSafeAreaPct {
+			t.Fatalf("unexpected saved reset prefs: %+v", saved)
+		}
+	}
+
+	t.Run("sync store", func(t *testing.T) {
+		store := &testPreferenceStore{data: data}
+		runResetCheck(t, store, func() ([]byte, error) { return store.data, nil })
+	})
+	t.Run("queued store", func(t *testing.T) {
+		store := &queuedPreferenceStore{data: data}
+		runResetCheck(t, store, func() ([]byte, error) { return store.data, nil })
+	})
 }

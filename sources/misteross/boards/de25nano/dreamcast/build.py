@@ -1081,7 +1081,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         'set_global_assignment -name FAMILY "Agilex 5"',
         'set_global_assignment -name DEVICE A5EB013BB23BE4SCS',
         f'set_global_assignment -name TOP_LEVEL_ENTITY {PROJECT}',
-        'set_global_assignment -name NUM_PARALLEL_PROCESSORS 8',
+        'set_global_assignment -name NUM_PARALLEL_PROCESSORS 4',
         'set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files',
         'set_global_assignment -name STRATIXV_CONFIGURATION_SCHEME "ACTIVE SERIAL X4"',
         'set_global_assignment -name DEVICE_INITIALIZATION_CLOCK OSC_CLK_1_125MHZ',

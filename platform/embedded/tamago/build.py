@@ -642,6 +642,14 @@ def apply_de25_parity_profile(args, profile):
         resolved.sd_transfer_clock = 50000000
     if getattr(resolved, 'sd_bus_width', 1) == 1:
         resolved.sd_bus_width = 4
+    control = profile.get('sd_control')
+    if (
+        not getattr(resolved, 'sd_adma2', False)
+        and isinstance(control, dict)
+        and control.get('service') == 'fes-owned-sd-pio-v1'
+    ):
+        resolved.sd_shared = True
+        resolved.pr_shell = True
     if getattr(resolved, 'watchdog_timeout', 0) == 0 and getattr(resolved, 'watchdog_clock_hz', 0) == 0:
         # 20s is the largest integer timeout fitting DesignWare WDT's 2^31 cycles at 100 MHz.
         resolved.watchdog_timeout = 20
