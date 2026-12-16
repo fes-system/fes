@@ -583,9 +583,9 @@ void picture() {
     s.method = 0x0303;
     set(s);
     equal("CLUT7: seven do", part.pixel(0, 8), RED);
-    s.method = 0x030b;                     // CLUT4, not written
+    s.method = 0x030b;                     // CLUT4 with CM clear
     set(s);
-    equal("a coding method not written is a transparent plane", part.pixel(0, 0), BLUE);
+    equal("CLUT4 with CM clear is a transparent plane", part.pixel(0, 0), BLUE);
 
     // DYUV: two lines of each plane against section 7.1 restated, through a weight of 63.
     {
@@ -916,7 +916,7 @@ void regions() {
         const int wa0 = int(rnd(64)), wb0 = int(rnd(64));
         auto word = [&](int r) { return uint32_t(0xd0 + r) << 24 | reg[r].op << 20 | reg[r].rf << 16 | reg[r].wf << 10 | reg[r].x; };
         // The restatement: the state each pixel of each line is shown with.
-        std::vector<std::vector<State>> want(2, std::vector<State>(384));
+        std::vector<std::vector<State>> want(2, std::vector<State>(768));
         int wa = wa0, wb = wb0;
         for (unsigned line = 0; line < 2; ++line) {
             bool f[2] = {false, false};
@@ -941,11 +941,9 @@ void regions() {
                     if (++next[run] == (nr && run == 0 ? 4 : 8)) ended[run] = true;
                 }
             };
-            for (unsigned px = 0; px < 384; ++px) {
-                // CHOICE, as the module: a place in double resolution counts from the whole pixel it ends in.
-                if (px) at(2 * px - 1);
-                at(2 * px);
-                want[line][px] = {{f[0], f[1]}, wa, wb};
+            for (unsigned place = 0; place < 768; ++place) {
+                at(place);
+                want[line][place] = {{f[0], f[1]}, wa, wb};
             }
         }
         auto level = [](int ea, int wa, int eb, int wb) {
@@ -983,9 +981,9 @@ void regions() {
             part.shown();
             unsigned wrong = 0, first = 0;
             for (unsigned line = 0; line < 2; ++line)
-                for (unsigned px = 0; px < 384; ++px) {
+                for (unsigned px = 0; px < 768; ++px) {
                     const State &w = want[line][px];
-                    const bool ka = key_a[384 * line + px], kb = key_b[384 * line + px];
+                    const bool ka = key_a[384 * line + px / 2], kb = key_b[384 * line + px / 2];
                     const bool there_a = !transparent(l.ta, ka, w.f), there_b = !transparent(l.tb, kb, w.f);
                     const bool show_a = there_a, show_b = there_b && !(l.overlay && there_a);
                     const int ar = ka ? 16 : 252, ag = ka ? 16 : 0, ab = ka ? 16 : 0;   // CLUT 0 is A's key colour
@@ -994,8 +992,7 @@ void regions() {
                     const uint32_t expect = !show_a && !show_b ? 0xff1010 :
                         level(e(show_a, ar), w.wa, e(show_b, br), w.wb) << 16 | level(e(show_a, ag), w.wa, e(show_b, bg), w.wb) << 8 |
                         level(e(show_a, ab), w.wa, e(show_b, bb), w.wb);
-                    if (part.pixel(line, 2 * px) != expect || part.pixel(line, 2 * px + 1) != expect)
-                        if (!wrong++) first = line << 16 | px;
+                    if (part.pixel(line, px) != expect && !wrong++) first = line << 16 | px;
                 }
             if (wrong) std::printf("  trial %u TA %u TB %u: first wrong pixel line %u x %u\n", trial, l.ta, l.tb, first >> 16, first & 0xffff);
             char name[96];
@@ -1007,6 +1004,203 @@ void regions() {
     equal("regions: operations carried out with NR clear", carried[0] > 20, 1);
     equal("regions: and with NR set", carried[1] > 20, 1);
 }
+
+// Double resolution, sections 5.2, 6.2.2 and 7.2, against the rules
+// restated here: CLUT4 bitmaps and run-length files of pixel pairs on each
+// plane, alone, over and under the other plane at normal resolution in
+// CLUT7 or DYUV, and mixed; every CLUT entry a colour of its own, so that a
+// wrong bank or a wrong nibble shows.
+void doubles() {
+    constexpr uint32_t A = 0x010000, B = 0x210000, RA = 0x016001, RB = 0x224001, DA = 0x014000;
+    constexpr uint32_t BACKDROP = 0xff1010;
+    Part part;
+    part.keep = true;
+    part.reset();
+    part.end_swap();
+    auto colour = [](unsigned e) {   // six bits each
+        return uint32_t(e & 63) << 12 | uint32_t((e >> 6) * 16 + 5) << 6 | ((e * 29 + 7) & 63);
+    };
+    auto load = [&](unsigned e) { return uint32_t(0x80 | (e & 63)) << 24 | (colour(e) >> 12) << 18 | (colour(e) >> 6 & 63) << 10 | (colour(e) & 63) << 2; };
+    {
+        std::vector<uint32_t> program;
+        for (unsigned bank = 0; bank < 4; ++bank) {
+            program.push_back(0xc3000000 | bank);
+            for (unsigned e = 0; e < 64; ++e) program.push_back(load(64 * bank + e));
+        }
+        program.push_back(0x10000000);
+        program.push_back(0x50010000);
+        uint32_t at = 0x400;
+        for (uint32_t instr : program) { part.put(at, instr); at += 4; }
+        part.put(0x200400, {0x10000000, 0x50210000});
+        part.write(DCR2, 0x0200);
+        part.write(DCR1, 0xc200);
+        part.shown();
+    }
+    const unsigned KEY_A = 3, KEY_B = 128 + 5;      // CLUT4 colours 3 of plane A and 5 of plane B
+    // Two lines of bitmap bytes for each plane, and DYUV for plane A.
+    uint32_t seed = 4242;
+    auto rnd = [&](unsigned n) { seed = seed * 1103515245u + 12345u; return (seed >> 8) % n; };
+    uint8_t bytes_a[768], bytes_b[768];
+    for (unsigned n = 0; n < 768; n += 2) {
+        for (unsigned k = n; k < n + 2; ++k) { bytes_a[k] = uint8_t(rnd(256)); bytes_b[k] = uint8_t(rnd(256)); }
+        part.write(A + n, uint16_t(bytes_a[n] << 8 | bytes_a[n + 1]));
+        part.write(B + n, uint16_t(bytes_b[n] << 8 | bytes_b[n + 1]));
+        part.write(DA + n, uint16_t(rnd(65536) & 0x3333));
+    }
+    // Lists of pixel pairs, section 6.2.2: three lines each, bit 3 of each byte either way; the
+    // second line's last run is cut at the width, the others end in a count of zero.
+    auto pairs = [&](uint32_t addr, std::vector<std::vector<uint8_t>> &want) {
+        std::vector<uint8_t> list;
+        want.assign(3, {});
+        for (unsigned line = 0; line < 3; ++line) {
+            const unsigned stop = line == 1 ? 384 : 60 + rnd(300);
+            unsigned x = 0;
+            auto pair = [&] { return uint8_t(rnd(8) << 4 | rnd(2) << 3 | rnd(8)); };
+            auto put = [&](uint8_t b, unsigned n) {
+                for (; n && x < 384; --n, ++x) { want[line].push_back(b >> 4 & 7); want[line].push_back(b & 7); }
+            };
+            while (x < stop) {
+                const uint8_t b = pair();
+                if (rnd(3) == 0) { list.push_back(b); put(b, 1); continue; }
+                const unsigned n = line == 1 && x > 300 ? 200 : 2 + rnd(rnd(4) ? 12 : 120);
+                list.push_back(0x80 | b);
+                list.push_back(uint8_t(n));
+                put(b, n);
+            }
+            if (x < 384) { const uint8_t b = pair(); list.push_back(0x80 | b); list.push_back(0); put(b, 384); }
+        }
+        list.push_back(0x55);
+        if (!(list.size() & 1)) list.push_back(0x55);
+        part.bytes(addr - 1, {0x55, list[0]});
+        for (size_t n = 1; n + 1 < list.size(); n += 2) part.bytes(addr + uint32_t(n), {list[n], list[n + 1]});
+    };
+    std::vector<std::vector<uint8_t>> runs_a, runs_b;
+    pairs(RA, runs_a);
+    pairs(RB, runs_b);
+
+    // What a plane shows at a double-resolution pixel: a CLUT entry, or -1 for DYUV.
+    enum Kind { OFF, CLUT7, CLUT4, PAIRS, DYUV };
+    auto entry = [&](Kind kind, bool b, unsigned line, unsigned px) -> int {
+        const uint8_t byte = (b ? bytes_b : bytes_a)[384 * line + px / 2];
+        switch (kind) {
+        case CLUT7: return (b ? 128 : 0) + (byte & 127);
+        case CLUT4: return (b ? 128 : 0) + (px & 1 ? byte & 15 : byte >> 4);
+        case PAIRS: return (b ? 128 : 0) + (b ? runs_b : runs_a)[line][px];
+        default: return -1;
+        }
+    };
+    struct Look {
+        const char *name;
+        Kind a, b;
+        unsigned ta, tb;                   // table 5-19: 0 always, 1 the key, 8 never transparent
+        bool overlay, b_front;
+        unsigned wa, wb, lines;
+    };
+    const Look looks[] = {
+        {"CLUT4 plane A alone", CLUT4, CLUT7, 8, 0, true, false, 63, 63, 2},
+        {"CLUT4 plane B alone", CLUT7, CLUT4, 0, 8, true, false, 63, 63, 2},
+        {"CLUT4 plane A over CLUT7 plane B where its key is false", CLUT4, CLUT7, 1, 8, true, false, 63, 63, 2},
+        {"CLUT7 plane A under CLUT4 plane B in front", CLUT7, CLUT4, 8, 1, true, true, 63, 63, 2},
+        {"CLUT4 plane A over CLUT4 plane B", CLUT4, CLUT4, 1, 1, true, false, 63, 63, 2},
+        {"CLUT4 planes mixed", CLUT4, CLUT4, 1, 1, false, false, 40, 23, 2},
+        {"CLUT7 plane A and CLUT4 plane B mixed", CLUT7, CLUT4, 8, 1, false, false, 21, 50, 2},
+        {"CLUT4 plane B in front of DYUV plane A", DYUV, CLUT4, 8, 1, true, true, 63, 63, 2},
+        {"DYUV plane A over CLUT4 plane B", DYUV, CLUT4, 1, 8, true, false, 63, 63, 2},
+        {"pairs on plane A alone", PAIRS, CLUT7, 8, 0, true, false, 63, 63, 3},
+        {"pairs on plane B alone", CLUT7, PAIRS, 0, 8, true, false, 63, 63, 3},
+        {"pairs on plane A over CLUT4 plane B", PAIRS, CLUT4, 1, 8, true, false, 63, 63, 2},
+    };
+    auto code = [](Kind k) { return k == CLUT7 ? 3u : k == DYUV ? 5u : 11u; };
+    auto show = [&](const Look &l) {
+        const bool cm1 = l.a == CLUT4 || l.a == PAIRS, cm2 = l.b == CLUT4 || l.b == PAIRS;
+        const uint32_t at_a = l.a == PAIRS ? RA : l.a == DYUV ? DA : A, at_b = l.b == PAIRS ? RB : B;
+        part.write(DCR2, cm2 ? 0x0a00 : 0x0200);
+        part.write(DCR1, cm1 ? 0xca00 : 0xc200);
+        part.put(0x200400, {0x78000000u | (cm2 ? 0x10u : 0u) | (l.b == PAIRS ? 2u : 0u), 0xc6000000 | load(KEY_B) & 0xffffff, 0xc9000000,
+                            0xdc000000 | l.wb, 0x10000000, 0x50000000 | at_b});
+        part.put(0x400, {0x78000000u | (cm1 ? 0x10u : 0u) | (l.a == PAIRS ? 2u : 0u), 0xc0000000 | code(l.b) << 8 | code(l.a),
+                         0xc1000000 | uint32_t(l.overlay) << 23 | l.tb << 8 | l.ta, 0xc2000000 | uint32_t(l.b_front),
+                         0xc4000000 | load(KEY_A) & 0xffffff, 0xc7000000, 0xd800000c, 0xdb000000 | l.wa, 0xce000000,
+                         0xca408080, 0x10000000, 0x50000000 | at_a});
+        return part.shown();
+    };
+    // DYUV plane A by itself, for the looks with it: section 7.1 is checked in picture().
+    const Look alone = {"", DYUV, CLUT7, 8, 0, true, false, 63, 63, 2};
+    show(alone);
+    const std::vector<Part::Row> dyuv(part.picture.begin(), part.picture.begin() + 2);
+    auto level = [](int ea, int wa, int eb, int wb) {
+        const int v = ((ea * wa + eb * wb) >> 6) + 16;
+        return uint32_t(v < 0 ? 0 : v > 255 ? 255 : v);
+    };
+    for (const Look &l : looks) {
+        show(l);
+        unsigned wrong = 0, first = 0, keyed = 0;
+        for (unsigned line = 0; line < l.lines; ++line)
+            for (unsigned px = 0; px < 768; ++px) {
+                const int ea = entry(l.a, false, line, px), eb = entry(l.b, true, line, px);
+                const bool ka = ea == int(KEY_A), kb = eb == int(KEY_B);
+                keyed += ka || kb;
+                const bool there_a = l.ta == 8 || (l.ta == 1 && !ka), there_b = l.tb == 8 || (l.tb == 1 && !kb);
+                const bool show_a = there_a && !(l.overlay && l.b_front && there_b);
+                const bool show_b = there_b && !(l.overlay && !l.b_front && there_a);
+                uint32_t want;
+                if (!show_a && !show_b) want = BACKDROP;
+                else if (show_a && ea < 0) want = dyuv[line][px];
+                else {
+                    const uint32_t ca = show_a ? colour(ea) : 0, cb = show_b ? colour(eb) : 0;
+                    want = 0;
+                    for (int c = 2; c >= 0; --c) {
+                        const int va = int(ca >> (6 * c) & 63) << 2, vb = int(cb >> (6 * c) & 63) << 2;
+                        want = want << 8 | level(show_a ? va - 16 : 0, int(l.wa), show_b ? vb - 16 : 0, int(l.wb));
+                    }
+                }
+                if (part.pixel(line, px) != want && !wrong++) { first = line << 16 | px; std::printf("    got %06x want %06x ea %d eb %d\n", part.pixel(line, px), want, ea, eb); }
+            }
+        if (wrong) std::printf("  %s: %u wrong, the first line %u x %u\n", l.name, wrong, first >> 16, first & 0xffff);
+        equal(std::string("double resolution: ") + l.name + ", every pixel", wrong, 0);
+        if (l.ta == 1 || l.tb == 1) equal(std::string("double resolution: ") + l.name + " has key pixels", keyed > 20, 1);
+    }
+    bool both = false;
+    for (unsigned px = 0; px < 768; px += 2) both = both || (bytes_a[px / 2] >> 4) != (bytes_a[px / 2] & 15);
+    equal("double resolution: the two pixels of a byte differ somewhere", both, 1);
+
+    // The CM bit, which the ICA's load display parameters instruction sets, and the coding
+    // method disagreeing: a transparent plane, plane B showing.
+    for (int n = 0; n < 4; ++n) {
+        const bool cm1 = n & 1, runs = n & 2;
+        part.write(DCR1, cm1 ? 0xca00 : 0xc200);
+        part.write(DCR2, 0x0200);
+        part.put(0x200400, {0x78000000, 0xdc00003f, 0x10000000, 0x50000000 | B});
+        part.put(0x400, {0x78000000u | (cm1 ? 0x10u : 0u) | (runs ? 2u : 0u), 0xc0000300 | (cm1 ? 3u : 11u), 0xc1800808, 0xc2000000,
+                         0xdb00003f, 0x10000000, 0x50000000 | (runs ? RA : A)});
+        part.shown();
+        const int eb = entry(CLUT7, true, 0, 0);
+        uint32_t want = 0;
+        for (int c = 2; c >= 0; --c) want = want << 8 | level((int(colour(eb) >> (6 * c) & 63) << 2) - 16, 63, 0, 0);
+        char name[96];
+        std::snprintf(name, sizeof name, "double resolution: CM %s with %s in a %s file is a transparent plane",
+                      cm1 ? "set" : "clear", cm1 ? "CLUT7" : "CLUT4", runs ? "run-length" : "bitmap");
+        equal(name, part.pixel(0, 0) == want && part.pixel(0, 1) == want, 1);
+    }
+
+    // Both planes in CLUT4 with a DRAM a clock slow and the processor in it.
+    show(looks[4]);
+    part.slow = 1;
+    {
+        const unsigned start = part.fields_out;
+        unsigned n = 0;
+        while (part.fields_out < start + 3) part.write(0x8000 + 2 * (n++ & 0xff), 0);
+    }
+    part.slow = 0;
+    const std::vector<Part::Row> slow_rows(part.picture.begin(), part.picture.begin() + 2);
+    show(looks[4]);
+    const std::vector<Part::Row> fast(part.picture.begin(), part.picture.begin() + 2);
+    unsigned wrong = 0;
+    for (unsigned line = 0; line < 2; ++line)
+        for (unsigned px = 0; px < 768; ++px) wrong += slow_rows[line][px] != fast[line][px];
+    equal("double resolution: both planes in CLUT4 are read in time with a DRAM a clock slow", wrong, 0);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -1020,6 +1214,7 @@ int main(int argc, char **argv) {
     control();
     picture();
     regions();
+    doubles();
     std::printf(failures ? "cdi_mcd212: %d failures\n" : "cdi_mcd212: PASS\n", failures);
     return failures ? 1 : 0;
 }

@@ -11,7 +11,7 @@ no board top, no package and no recipe.
 | Processor | The first-party SCC68070 in `cores/fes-common/rtl/m68070` |
 | MCD212, system half | `rtl/cdi_mcd212.sv`: the reset memory swap, the address decode, the two DRAM banks, the ROM's data acknowledge delay, the bus-error watchdog with its flag, the control and status registers, the interrupt equation, and the line and field counters behind the DA and PA status bits |
 | MCD212, control programs | `rtl/cdi_mcd212_control.sv`, one for each channel inside `cdi_mcd212`: the ICA in the vertical retrace and the DCA after each active line, fetched from the DRAM the processor is using, with the pointer, video start, display parameter and interrupt instructions carried out. |
-| MCD212, picture | `rtl/cdi_mcd212_picture.sv`: the decoder's registers and CLUT, bitmap files in CLUT7 and DYUV on either plane and CLUT8 on plane A, and run-length files in CLUT7 on either plane, at normal resolution, the colour key with its mask, region control (both region flags in either mode, and weights changed along a line), overlay in either order and mixing by the weights, the backdrop, the cursor with its blink, and HSYNC, VSYNC and blanking for the master mode. The picture comes out one line late, from a line buffer. **Not written:** CLUT4 and double resolution with the run-length files of pixel pairs, CLUT7+7, RGB555, mosaic files, external video and the slave sync modes. A plane in a mode not written is transparent. Nothing takes the picture to a display yet: the core has no top level |
+| MCD212, picture | `rtl/cdi_mcd212_picture.sv`: the decoder's registers and CLUT, bitmap files in CLUT7 and DYUV on either plane and CLUT8 on plane A, and run-length files in CLUT7 on either plane, at normal resolution; bitmap files in CLUT4 and run-length files of pixel pairs on either plane at double resolution, 768 pixels a line, beside a plane at normal resolution; the colour key with its mask, region control (both region flags in either mode, and weights changed along a line), overlay in either order and mixing by the weights, the backdrop, the cursor with its blink, and HSYNC, VSYNC and blanking for the master mode. The picture comes out one line late, from a line buffer. **Not written:** CLUT7+7, RGB555, mosaic files, external video and the slave sync modes. A plane in a mode not written is transparent. Nothing takes the picture to a display yet: the core has no top level |
 | Machine | `rtl/cdi_machine.sv` joins the two, deselects the MCD212 for the board's devices at `h300000`-`h3FFFFF`, holds the clock and the slave, and puts the MCD212's interrupt on INT1N and the slave's on IN2N with an autovector. The DRAM, the ROM, the rest of the board's devices, two pointers and the slave's channel to the CD drive are ports |
 | Clock and non-volatile RAM | `rtl/cdi_m48t08.sv`: the M48T08's 8K bytes and its clock and calendar, with the read, write and stop bits. It takes a pulse each second from the machine. Nothing loads or saves its contents yet |
 | Slave processor, host side | `rtl/cdi_hc05i8_host.sv`: the MC68HC05i8's M68000 interface as the 68070 sees it, four channels of four-byte FIFOs each way with their status, interrupt and mode registers. The microcontroller's side is ports |
@@ -189,6 +189,12 @@ then on sectors 3417 to 4089, 43 of them and 9 seconds, are equal to the
 decoding sample for sample and follow one another with no gap. Whether
 a player gives the same break is not known.
 
+Double resolution: in 1300 million clocks of the title no coding method
+load chooses CLUT4 (only off, CLUT8, CLUT7 and DYUV), the processor never
+sets CM, and its 26 pictures and its sound are the same, byte for byte, with
+768 pixels a line as with 384. Only this title has been run, so nothing
+here comes from a disc that uses CLUT4.
+
 Region control: in 1250 million clocks the title loads no region register
 with anything in it, but the player's own start screen does, with the
 disc in. From about 3 seconds channel 2's DCA loads region registers on
@@ -346,6 +352,12 @@ Where the data sheet disagrees with itself:
   either. The second pair is followed.
 - The table of contents gives the region control registers as hC0-hD7 and
   the backdrop as hC8; their sections give hD0-hD7 and hD8, followed here.
+- Figure 7-2 labels both of CLUT4's sixteen-colour ranges "PLANE A", one
+  for each channel; the one in bank 2 is taken to be plane B's, as for
+  CLUT7.
+- Section 6.2.2 says a 3-bit colour has "a 0 in the MSB" above it; figure
+  6-4 draws bit 3 of the byte as 1 for a single pair and 0 for a run. Bit 3
+  is not looked at: the fourth bit is always 0.
 
 ## Verification
 
@@ -371,10 +383,24 @@ both plane orders, mixing with two weights, the backdrop, CLUT8 against
 CLUT7, a mode not written, the cursor's pattern at both widths with its
 colour and blink, lines following on and a DCA reload of the video start,
 the picture whole while the processor uses the DRAM, also with a DRAM a
-clock slow, and the backdrop where a slower one did not deliver. Region
+clock slow, and the backdrop where a slower one did not deliver. Double
+resolution is checked against sections 5.2, 6.2.2 and 7.2 restated in the
+bench, every one of the 768 pixels of two or three lines, with each of the
+256 CLUT entries a colour of its own: a CLUT4 bitmap on each plane alone,
+over and under a CLUT7 plane at normal resolution, over and under a DYUV
+plane, over the other in CLUT4, and mixed with each; run-length files of
+pixel pairs on each plane, with bit 3 of their bytes either way, runs cut
+at the line's width and runs to the end; CM and the coding method
+disagreeing, both ways, in bitmap and run-length files; and both planes in
+CLUT4 with a DRAM a clock slow. It fails if a byte's two nibbles are
+swapped, if plane B's sixteen colours come from bank 0, if a pixel at
+normal resolution is not shown twice, if DYUV steps at each of the 768,
+if bit 3 of a pair is looked at, if CM set allows another method, or if
+only every other pixel is shown. Region
 control is checked against section 8.1 and tables 5-31 and 5-32 restated in
-the bench: ten sets of the eight registers, half with NR clear and half
-set: two aimed at the line's edges (places 0, 1, 2, 766, 767 and 768), two
+the bench, each register acting at its own double-resolution pixel: ten sets
+of the eight registers, half with NR clear and half set: two aimed at the
+line's edges (places 0, 1, 2, 766, 767 and 768), two
 with ends in the middle of a run before registers that would act and a
 first register at 1023, which no pixel reaches, and six random, with
 places repeated and already passed and every operation, the seven N.U.
@@ -385,7 +411,7 @@ of the eight transparency codes that look at a region flag, and the two
 mixed, so that both flags, both keys and both weights decide pixels. The
 bench fails if an N.U. operation changes a flag, if NR set swaps the flags,
 if RF is ignored, if plane B's weight is not changed, if `0000` does not
-end a run, if an odd place acts a pixel early, if the flags are not reset at
+end a run, if a register acts at the odd place beside its own, if the flags are not reset at
 a line, or if plane A's weight is not changed. Channel 2's load ignored for
 channel 1's at the same moment is not checked: the bench cannot make the
 two land together.

@@ -6,10 +6,11 @@
 // 8. cdi_mcd212 holds the raster and shares the DRAM with it.
 //
 // Written: bitmap files in CLUT7 and DYUV on either plane and CLUT8 on plane
-// A, and run-length files in CLUT7 on either plane, at normal resolution.
-// Not written, and shown as a transparent plane: CLUT4 and double
-// resolution, with the run-length files of pixel pairs; CLUT7+7; RGB555;
-// mosaic files.
+// A, and run-length files in CLUT7 on either plane, at normal resolution;
+// bitmap files in CLUT4 and run-length files of pixel pairs on either plane
+// at double resolution.
+// Not written, and shown as a transparent plane: CLUT7+7; RGB555; mosaic
+// files.
 // Not written at all: the transparency bit of RGB555; external video; the
 // slave sync modes.
 //
@@ -44,8 +45,20 @@
 // line's list starts at the byte after the last one this line took, on
 // either byte of a word, unless a reload moves it.
 //
+// Double resolution, sections 5.2 and 7.2: with a channel's CM bit set
+// (DCR1 or DCR2 bit 11, four bits a pixel) and the coding method CLUT4,
+// each byte is two pixels, the first in its high nibble (figure 6-4 has the
+// first pixel in bits 6-4), so a plane's 384 bytes are 768 pixels. Plane A's
+// sixteen colours are CLUT entries 0-15 and plane B's 128-143 (figure 7-2).
+// Section 6.2.2's run-length file of pixel pairs is the 7-bit list with each
+// byte's colour a pair of 3-bit colours, bits 6-4 and 2-0, each with a zero
+// above it, and its count a count of pairs. A plane at normal resolution
+// shows each of its pixels twice. Everything after the CLUT, the key, region
+// control, overlay and mixing, works on the 768 pixels.
+//
 // The DRAM: each plane needs half a line's width in word reads, 192 for each
-// of 384 pixels, between the end of the line's DCA and the next line. Pixels
+// of 384 bytes, between the end of the line's DCA and the next line, and the
+// decoder takes four clocks a word, one for each of the 768 pixels. Pixels
 // not read by then show the backdrop. cdi_mcd212 gives these reads the port
 // ahead of the controllers and the processor, one word at a time.
 //
@@ -62,9 +75,13 @@
 //     are the top six of the eight here.
 //   - The colour key is false for a DYUV pixel: section 8.1 has it for CLUT
 //     pixels.
-//   - A region register's position is in double resolution and this module
-//     shows normal resolution: one at an odd position acts from the next
-//     whole pixel, as if one place later.
+//   - The CM bit and the coding method have to agree: CM set with any
+//     method but CLUT4, or CLUT4 with CM clear, is a transparent plane, and
+//     so is either for a run-length file. Table 7-2 pairs CLUT4 with CM set
+//     and the others with it clear.
+//   - A run-length file is one of pixel pairs when its channel is in CLUT4,
+//     the 3-bit colours' "0 in the MSB" put in whatever bit 3 of the byte
+//     holds: figure 6-4 draws it 1 for a single pair and 0 for a run.
 //   - A weight a region register gives is the plane's weight register from
 //     then on, until it is changed again: section 8.1 resets only the flags
 //     at each line.
@@ -185,7 +202,7 @@ module cdi_mcd212_picture (
     // ---- The two planes' pixels into the line buffer.
     typedef enum logic [2:0] {IDLE, WAIT, SETTLE, FILL, WORD, PUSH, FLUSH} state_t;
     state_t      state;
-    logic        restart, on_a, on_b, clut8, dyuv_a, dyuv_b;
+    logic        restart, on_a, on_b, clut8, dyuv_a, dyuv_b, clut4_a, clut4_b;
     logic [23:0] start_a, start_b;         // the DYUV start values: Y, U, V
     logic [21:0] va1, va2;                 // the video address counters
     logic [8:0]  width, x;
@@ -208,7 +225,8 @@ module cdi_mcd212_picture (
     logic        held_valid;               // a pair waiting for the word after it
     logic [15:0] held_a, held_b;
     logic [8:0]  held_x;
-    logic        pair_valid, second, pair_last;
+    logic        pair_valid, pair_last;
+    logic [1:0]  sub;                      // the pixel of the pair's four being decoded
     logic [15:0] pair_a, pair_b;
     logic [7:0]  next_a, next_b;           // the next pair's dU and dV
     logic [8:0]  pair_x;
@@ -216,11 +234,11 @@ module cdi_mcd212_picture (
     logic [23:0] yuv_a, yuv_b, rgb_a, rgb_b;
     logic        key_a_true, key_b_true;
     logic        s1_valid, s2_valid, s3_valid;
-    logic [8:0]  s1_x, s2_x, s3_x;
+    logic [9:0]  s1_x, s2_x, s3_x;         // in double resolution
     logic [23:0] s3_rgb;
-    logic [23:0] buffer0 [384], buffer1 [384];
+    logic [23:0] buffer0 [768], buffer1 [768];
     logic        writing;                  // the buffer this line is decoded into
-    logic [8:0]  count [2];                // pixels in each
+    logic [9:0]  count [2];                // pixels in each
 
     wire active = line >= first_active && line < first_active + active_lines;
     wire field = line_start && line == 10'd0;
@@ -230,9 +248,11 @@ module cdi_mcd212_picture (
     // Tables 6-1 and 6-2: FT1 clear is a bitmap, 10 a run-length file.
     wire runs_a = file1 == 2'b10;
     wire runs_b = file2 == 2'b10;
-    wire plane_a = !cm1 && (runs_a ? method_a == 4'b0011 :
-                            !file1[1] && (method_a == 4'b0001 || method_a == 4'b0011 || method_a == 4'b0101));
-    wire plane_b = !cm2 && (runs_b ? method_b == 4'b0011 : !file2[1] && (method_b == 4'b0011 || method_b == 4'b0101));
+    wire plane_a = cm1 ? method_a == 4'b1011 && (runs_a || !file1[1]) :
+                   runs_a ? method_a == 4'b0011 :
+                   !file1[1] && (method_a == 4'b0001 || method_a == 4'b0011 || method_a == 4'b0101);
+    wire plane_b = cm2 ? method_b == 4'b1011 && (runs_b || !file2[1]) :
+                   runs_b ? method_b == 4'b0011 : !file2[1] && (method_b == 4'b0011 || method_b == 4'b0101);
 
     assign fetch_req = state == WORD;
     assign fetch_addr = list[plane].at[21:1];
@@ -295,9 +315,14 @@ module cdi_mcd212_picture (
     wire [15:0] word_a = list[0].word;
     wire [15:0] word_b = list[1].word;
 
-    wire [7:0] byte_a = second ? pair_a[7:0] : pair_a[15:8];
-    assign index_a = clut8 ? byte_a : {1'b0, byte_a[6:0]};
-    assign index_b = {1'b1, second ? pair_b[6:0] : pair_b[14:8]};
+    // A byte is a pixel shown twice, or two pixels.
+    wire [7:0] byte_a = sub[1] ? pair_a[7:0] : pair_a[15:8];
+    wire [7:0] byte_b = sub[1] ? pair_b[7:0] : pair_b[15:8];
+    // A run-length byte's top bit is clear here, and bit 3 is cleared for a pair's second.
+    wire [3:0] nibble_a = sub[0] ? {byte_a[3] && !runs[0], byte_a[2:0]} : byte_a[7:4];
+    wire [3:0] nibble_b = sub[0] ? {byte_b[3] && !runs[1], byte_b[2:0]} : byte_b[7:4];
+    assign index_a = clut4_a ? {4'd0, nibble_a} : clut8 ? byte_a : {1'b0, byte_a[6:0]};
+    assign index_b = clut4_b ? {4'b1000, nibble_b} : {1'b1, byte_b[6:0]};
 
     // Table 7-1.
     function automatic logic [7:0] dequantize(input logic [3:0] code);
@@ -354,7 +379,7 @@ module cdi_mcd212_picture (
     wire key_is_a = ((colour_a ^ key_a) & ~mask_a) == 18'd0;
     wire key_is_b = ((colour_b ^ key_b) & ~mask_b) == 18'd0;
     // Region control for the pixel being mixed: the registers whose
-    // positions fall on it, double-resolution places 2x - 1 and 2x.
+    // positions fall on it.
     logic [3:0] rnext [2];                 // each run's next register; 8 when it has ended
     logic       flag [2];
     logic [3:0] rn [2];
@@ -362,38 +387,31 @@ module cdi_mcd212_picture (
     logic [5:0] wan, wbn;
     logic       wgave_a, wgave_b;          // a register gave a plane a weight here
     region_t    g;
-    logic [9:0] place;
     always_comb begin
         g = '0;
-        place = '0;
         rn = rnext;
         fn = flag;
         wan = weight_a;
         wbn = weight_b;
         wgave_a = 1'b0;
         wgave_b = 1'b0;
-        for (int d = 0; d < 2; ++d) begin
-            for (int r = 0; r < 2; ++r) begin
-                g = regions[rn[r][2:0]];
-                place = {s2_x, 1'b0} - 10'(1 - d);
-                if (rn[r] != 4'd8 && (r == 0 || nr)) begin
-                    if (g.x == place && (d == 1 || s2_x != 9'd0)) begin
-                        if (g.op == 4'd0) rn[r] = 4'd8;
-                        else begin
-                            // Table 5-32: 1000, 1001 and 1100-1111 a flag; 0100, 1100 and 1101 plane A's weight; 0110, 1110 and 1111 plane B's.
-                            if (g.op[3] && (g.op[2] || !g.op[1])) fn[nr ? r : int'(g.rf)] = g.op[0];
-                            if (g.op == 4'b0100 || g.op[3:1] == 3'b110) begin
-                                wan = g.wf;
-                                wgave_a = 1'b1;
-                            end
-                            if (g.op == 4'b0110 || g.op[3:1] == 3'b111) begin
-                                wbn = g.wf;
-                                wgave_b = 1'b1;
-                            end
-                            rn[r] = rn[r] + 4'd1;
-                            if (rn[r] == (nr && r == 0 ? 4'd4 : 4'd8)) rn[r] = 4'd8;
-                        end
+        for (int r = 0; r < 2; ++r) begin
+            g = regions[rn[r][2:0]];
+            if (rn[r] != 4'd8 && (r == 0 || nr) && g.x == s2_x) begin
+                if (g.op == 4'd0) rn[r] = 4'd8;
+                else begin
+                    // Table 5-32: 1000, 1001 and 1100-1111 a flag; 0100, 1100 and 1101 plane A's weight; 0110, 1110 and 1111 plane B's.
+                    if (g.op[3] && (g.op[2] || !g.op[1])) fn[nr ? r : int'(g.rf)] = g.op[0];
+                    if (g.op == 4'b0100 || g.op[3:1] == 3'b110) begin
+                        wan = g.wf;
+                        wgave_a = 1'b1;
                     end
+                    if (g.op == 4'b0110 || g.op[3:1] == 3'b111) begin
+                        wbn = g.wf;
+                        wgave_b = 1'b1;
+                    end
+                    rn[r] = rn[r] + 4'd1;
+                    if (rn[r] == (nr && r == 0 ? 4'd4 : 4'd8)) rn[r] = 4'd8;
                 end
             end
         end
@@ -490,6 +508,8 @@ module cdi_mcd212_picture (
                 clut8 <= method_a == 4'b0001 && !runs_a;
                 dyuv_a <= method_a == 4'b0101;
                 dyuv_b <= method_b == 4'b0101;
+                clut4_a <= cm1;
+                clut4_b <= cm2;
                 at_a <= start_a;
                 at_b <= start_b;
                 width <= bitmap_width;
@@ -520,7 +540,7 @@ module cdi_mcd212_picture (
             else if (!pair_valid) begin
                 // The pair read before goes on, now that its successor is known.
                 pair_valid <= held_valid;
-                second <= 1'b0;
+                sub <= 2'd0;
                 pair_last <= 1'b0;
                 pair_a <= held_a;
                 pair_b <= held_b;
@@ -538,7 +558,7 @@ module cdi_mcd212_picture (
             FLUSH: if (restart) state <= WAIT;
             else if (!pair_valid) begin
                 pair_valid <= 1'b1;
-                second <= 1'b0;
+                sub <= 2'd0;
                 pair_last <= 1'b1;
                 pair_a <= held_a;
                 pair_b <= held_b;
@@ -564,18 +584,21 @@ module cdi_mcd212_picture (
         if (instr1_valid && (instr1[31:28] == 4'd5 || (instr1[31:28] == 4'd4 && instr1_dca))) va1 <= instr1[21:0];
         if (instr2_valid && (instr2[31:28] == 4'd5 || (instr2[31:28] == 4'd4 && instr2_dca))) va2 <= instr2[21:0];
 
-        // Decoding: a pixel a clock, through the CLUT or the delta decoder,
-        // the matrix, the mix and the buffer.
+        // Decoding: a double-resolution pixel a clock, through the CLUT or
+        // the delta decoder, the matrix, the mix and the buffer.
         s1_valid <= pair_valid;
-        s1_x <= pair_x + 9'(second);
+        s1_x <= {pair_x, 1'b0} + 10'(sub);
         if (pair_valid) begin
-            second <= 1'b1;
-            if (second) pair_valid <= 1'b0;
-            yuv_a <= delta(at_a, pair_a, next_a, second, pair_last);
-            yuv_b <= delta(at_b, pair_b, next_b, second, pair_last);
-            // The Y goes on from each pixel, the U and V from each pair's first.
-            at_a <= second ? {delta(at_a, pair_a, next_a, 1'b1, pair_last)[23:16], at_a[15:0]} : delta(at_a, pair_a, next_a, 1'b0, 1'b0);
-            at_b <= second ? {delta(at_b, pair_b, next_b, 1'b1, pair_last)[23:16], at_b[15:0]} : delta(at_b, pair_b, next_b, 1'b0, 1'b0);
+            sub <= sub + 2'd1;
+            if (sub == 2'd3) pair_valid <= 1'b0;
+            yuv_a <= delta(at_a, pair_a, next_a, sub[1], pair_last);
+            yuv_b <= delta(at_b, pair_b, next_b, sub[1], pair_last);
+            // The Y goes on from each pixel, the U and V from each pair's
+            // first, once each pixel has been shown twice.
+            if (sub[0]) begin
+                at_a <= sub[1] ? {delta(at_a, pair_a, next_a, 1'b1, pair_last)[23:16], at_a[15:0]} : delta(at_a, pair_a, next_a, 1'b0, 1'b0);
+                at_b <= sub[1] ? {delta(at_b, pair_b, next_b, 1'b1, pair_last)[23:16], at_b[15:0]} : delta(at_b, pair_b, next_b, 1'b0, 1'b0);
+            end
         end
         s2_valid <= s1_valid;
         s2_x <= s1_x;
@@ -593,16 +616,16 @@ module cdi_mcd212_picture (
             if (wgave_a && !(instr1_valid && instr1[31:24] == 8'hdb)) weight_a <= wan;
             if (wgave_b && !(instr2_valid && instr2[31:24] == 8'hdc)) weight_b <= wbn;
         end
-        if (s3_valid && s3_x < 9'd384) begin
+        if (s3_valid && s3_x < 10'd768) begin
             if (writing) buffer1[s3_x] <= s3_rgb;
             else buffer0[s3_x] <= s3_rgb;
-            count[writing] <= s3_x + 9'd1;
+            count[writing] <= s3_x + 10'd1;
         end
 
         if (line_start) begin
             // What is in flight belongs to the line that has ended.
             writing <= !writing;
-            count[!writing] <= 9'd0;
+            count[!writing] <= 10'd0;
             pair_valid <= 1'b0;
             s1_valid <= 1'b0;
             s2_valid <= 1'b0;
@@ -612,9 +635,8 @@ module cdi_mcd212_picture (
         end
 
         // Showing the other buffer: the line read a line ago.
-        p_rgb <= writing ? buffer0[across[6:0] < 7'd96 ? {across, sixteenth[3:2]} : 9'd0] :
-                           buffer1[across[6:0] < 7'd96 ? {across, sixteenth[3:2]} : 9'd0];
-        p_under <= {across, sixteenth[3:2]} >= count[!writing];
+        p_rgb <= writing ? buffer0[across < 7'd96 ? half_x : 10'd0] : buffer1[across < 7'd96 ? half_x : 10'd0];
+        p_under <= half_x >= count[!writing];
         p_in <= cycle >= left && across < shown && line > first_active && line <= first_active + active_lines;
         p_x <= half_x;
         p_y <= line - first_active - 10'd1;
@@ -660,8 +682,8 @@ module cdi_mcd212_picture (
             {pair_valid, s1_valid, s2_valid, s3_valid, held_valid} <= '0;
             {start_a, start_b} <= '0;
             writing <= 1'b0;
-            count[0] <= 9'd0;
-            count[1] <= 9'd0;
+            count[0] <= 10'd0;
+            count[1] <= 10'd0;
             blink_on <= 1'b1;
             blink_count <= 7'd0;
         end
