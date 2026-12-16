@@ -11,9 +11,10 @@ version = 1
 rule = "LNT-30010"
 name = "composite-divider-start"
 count = 2
-match = { 0 = '<emu>composite_decoder\|(?:div_go|i\d+~\d+_ERTM)' }
+match = { 0 = '<emu>composite_decoder\|(?:div_go|[^ ]+[_~]ERTM)' }
 qualifier = """NES's composite decoder starts its divider with one registered strobe \
-(div_go, and the retimed copy Quartus derives from it) that clears the \
+(div_go, and the one retimed copy Quartus derives from it, whose name \
+varies from fit to fit) that clears the \
 divider's state and enables its operand registers in the same clk edge. \
 Both loads are in clk; it is how the divider is written upstream."""
 
