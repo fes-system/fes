@@ -854,11 +854,12 @@ module pcp5_boot16 (
                                           {8'd0,desc_raw[55:40],8'd0};
     logic [4:0] funnel_count;
     wire [31:0] funnel_words={mem_alu_operand[15:0],saved[15:0]};
-    wire [64:0] funnel=!pref32 ? {funnel_words,funnel_words,1'b0} :
-                       funnel_right ? {mem_alu_operand,saved,1'b0} : {saved,mem_alu_operand,1'b0};
-    // Keep the bits on either side of the result. The shifted operand supplies
-    // carry at bit 0 for SHRD and at bit 33 for SHLD.
-    wire [33:0] funnel_output=34'(funnel >> funnel_count);
+    // One right funnel shifts for SHLD/SHRD, SHL, SHR and SAR. It keeps the
+    // bits on either side of the result: the shifted operand supplies carry
+    // at bit 0 for SHRD and at bit 33 for SHLD.
+    logic [31:0] funnel_high, funnel_low;
+    logic [4:0] funnel_shift;
+    logic [33:0] funnel_output;
     logic shifted_memory, run_shift, rotate_memory;
     wire held_shift=phase==ALU_EXEC && shifted_memory;
     // /6 is SHL, as /4 is.
@@ -1893,19 +1894,6 @@ module pcp5_boot16 (
             end
         end
         DOUBLE_COUNT: if (data_a[4:0]==0 && eflags[16]) begin flag_we=1; flags[16]=0; end
-        DOUBLE_SHIFT: begin
-            if (double_memory) begin
-                mem_valid=1; mem_write=1; mem_sum=0; mem_direct=pending_addr; mem_be=pref32 ? 15 : 3; mem_wdata=funnel_output[32:1];
-            end else begin
-                reg_we=1; write_reg=mem_alu_dest; write_merge=0; write_data=merge(saved,funnel_output[32:1],0,0,pref32);
-            end
-            flag_we=1; flags[16]=0;
-            flags[0]=funnel_right ? funnel_output[0] : pref32 ? funnel_output[33] : funnel_output[17];
-            flags[7]=pref32 ? funnel_output[32] : funnel_output[16];
-            flags[11]=flags[7] ^ (funnel_right ? (pref32 ? funnel_output[31] : funnel_output[15]) : flags[0]);
-            flags[6]=pref32 ? funnel_output[32:1]==0 : funnel_output[16:1]==0;
-            flags[4]=0; flags[2]=~^funnel_output[8:1];
-        end
         DIV_REMAINDER: begin
             reg_we=1; write_reg=2; write_merge=1; write_value=saved; write_byte=0; write_high=0; write_wide=mem_alu_wide;
             if (eflags[16]) begin flag_we=1; flags[16]=0; end // successful #DE retry
@@ -2109,9 +2097,22 @@ module pcp5_boot16 (
             run_alu=0; run_shift=1; lhs=saved; shift_amount=mem_alu_operand[4:0];
             operand_mask=byte_mode ? 32'hff : flag_wide ? 32'hffffffff : 32'hffff;
         end
+        funnel_high=!pref32 ? funnel_words : funnel_right ? mem_alu_operand : saved;
+        funnel_low=!pref32 ? funnel_words : funnel_right ? saved : mem_alu_operand;
+        funnel_shift=funnel_count;
         if (run_shift) begin
             shift_sign=byte_mode ? lhs[7] : flag_wide ? lhs[31] : lhs[15];
             shift_input=shift_kind==7 && shift_sign ? lhs | ~operand_mask : lhs;
+            // SHL is a right shift by 32 less the count of the operand above
+            // zeros. A count of zero leaves the operand.
+            if (shift_kind==4) begin
+                funnel_high=lhs; funnel_low=shift_amount==0 ? lhs : 32'd0; funnel_shift=5'd0-shift_amount;
+            end else begin
+                funnel_high={32{shift_kind==7 && shift_input[31]}}; funnel_low=shift_input; funnel_shift=shift_amount;
+            end
+        end
+        funnel_output=34'({funnel_high,funnel_low,1'b0} >> funnel_shift);
+        if (run_shift) begin
             // D0/D1 rotate once. RCL/RCR take their incoming bit
             // from CF, while ROL/ROR use the outgoing operand bit.
             rotate_fill=shift_kind[1] ? eflags[0] : shift_kind[0] ? lhs[0] : shift_sign;
@@ -2123,9 +2124,8 @@ module pcp5_boot16 (
                     else if (flag_wide) result[31]=rotate_fill;
                     else result[15]=rotate_fill;
                 end
-                4: result=lhs<<shift_amount;
-                // SHR and SAR share one shifter: only SAR fills with the sign.
-                default: result=32'($signed({shift_kind==7 && shift_input[31],shift_input})>>>shift_amount);
+                // SHL, SHR and SAR: only SAR fills with the sign.
+                default: result=funnel_output[32:1];
             endcase
             if (held_shift) begin
                 mem_valid=shift_amount!=0; mem_write=mem_valid; mem_sum=0; mem_direct=pending_addr;
@@ -2146,6 +2146,19 @@ module pcp5_boot16 (
                 if (shift_amount==1) flags[11]=shift_kind==4 ? flags[7]^flags[0] : shift_kind==5 && shift_sign;
                 flag_we=1;
             end
+        end
+        if (phase==DOUBLE_SHIFT) begin
+            if (double_memory) begin
+                mem_valid=1; mem_write=1; mem_sum=0; mem_direct=pending_addr; mem_be=pref32 ? 15 : 3; mem_wdata=funnel_output[32:1];
+            end else begin
+                reg_we=1; write_reg=mem_alu_dest; write_merge=0; write_data=merge(saved,funnel_output[32:1],0,0,pref32);
+            end
+            flag_we=1; flags[16]=0;
+            flags[0]=funnel_right ? funnel_output[0] : pref32 ? funnel_output[33] : funnel_output[17];
+            flags[7]=pref32 ? funnel_output[32] : funnel_output[16];
+            flags[11]=flags[7] ^ (funnel_right ? (pref32 ? funnel_output[31] : funnel_output[15]) : flags[0]);
+            flags[6]=pref32 ? funnel_output[32:1]==0 : funnel_output[16:1]==0;
+            flags[4]=0; flags[2]=~^funnel_output[8:1];
         end
         if (run_alu) begin
             set_logic=1;

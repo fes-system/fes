@@ -806,21 +806,39 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // the digits where it reads x: in ST(0).
     wire packed_start = action == LOAD && load_packed && !load_fault;
     logic packed_go;
-    wire trig_start = (issue && trig_calculate) || packed_go;
-    wire [3:0] trig_instruction = packed_go ? TR_FBLD : pair_step ? step :
-                                  modrm == 8'hf2 ? TR_FPTAN : modrm == 8'hfb ? TR_FSINCOS :
-                                  modrm == 8'hfe ? TR_FSIN : modrm == 8'hf4 ? TR_FXTRACT :
-                                  modrm == 8'hf0 ? TR_F2XM1 : TR_FCOS;
-    logic [79:0] trig_operand;
-`ifdef PCP5_HIGH_CLOCK
+    wire trig_issue = issue && trig_calculate;
+    wire [3:0] issue_instruction = pair_step ? step :
+                                   modrm == 8'hf2 ? TR_FPTAN : modrm == 8'hfb ? TR_FSINCOS :
+                                   modrm == 8'hfe ? TR_FSIN : modrm == 8'hf4 ? TR_FXTRACT :
+                                   modrm == 8'hf0 ? TR_F2XM1 : TR_FCOS;
     // The microsequencer samples only the instruction on start. Its first
     // operand read is in S_INIT, after this snapshot, and x87 issue stays
     // busy until the microsequence and its final rounding complete.
-    always_ff @(posedge clk) if (trig_start) trig_operand <= arg0;
-`else
-    assign trig_operand = arg0;
-`endif
-    wire [5:0] trig_shift = normalization_shift(trig_operand[63:0]);
+    // A denormal x is normalized here first, a byte a clock while its top
+    // byte is zero and then a bit a clock, and the start waits for it. A
+    // normal x, and FBLD's digits, start on the clock of issue.
+    logic [79:0] trig_operand;
+    logic [5:0] trig_shift;
+    logic trig_normalizing;
+    logic [3:0] trig_held_instruction;
+    wire trig_start = (trig_issue && arg0[63]) || packed_go || (trig_normalizing && trig_operand[63]);
+    wire [3:0] trig_instruction = packed_go ? TR_FBLD : trig_normalizing ? trig_held_instruction : issue_instruction;
+    always_ff @(posedge clk) begin
+        if (trig_issue || packed_go) begin
+            trig_operand <= arg0;
+            trig_shift <= 0;
+            trig_held_instruction <= issue_instruction;
+        end else if (trig_normalizing && !trig_operand[63]) begin
+            if (trig_operand[63:56] == 0) begin
+                trig_operand[63:0] <= {trig_operand[55:0],8'd0};
+                trig_shift <= trig_shift + 6'd8;
+            end else begin
+                trig_operand[63:0] <= {trig_operand[62:0],1'b0};
+                trig_shift <= trig_shift + 6'd1;
+            end
+        end
+        trig_normalizing <= !reset && (trig_issue ? !arg0[63] : trig_normalizing && !trig_operand[63]);
+    end
     wire signed [17:0] trig_input_exp = (trig_operand[78:64] == 0 ? 18'sd1 : $signed({3'd0,trig_operand[78:64]}))
                                         - 18'sd16383 - $signed({12'd0,trig_shift});
     localparam logic [79:0] ONE = 80'h3fff8000000000000000;
@@ -829,7 +847,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // Their internal operations are private to the microsequence.
     fes_x87_trans trig (
         .clk,.reset,.cancel(1'b0),.start(trig_start),.instruction(trig_instruction),.rc(control_word[11:10]),
-        .xs(trig_operand[79]),.xe(trig_input_exp),.xm(trig_operand[63:0] << trig_shift),
+        .xs(trig_operand[79]),.xe(trig_input_exp),.xm(trig_operand[63:0]),
         // y is ST(1) for the forms that take it: the sequencer's wait,
         // which follows with the same ModR/M byte, names it until the run
         // ends. No other form's microprogram reads y.
@@ -1135,7 +1153,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         unit = 64'd1 << distance;
         // Precompute the next integral significand before the guard/sticky
         // decision. Filling the low bits with ones makes +1 advance by unit.
-        fraction_mask = unit - 1'b1;
+        // The bits below unit, without a subtraction.
+        fraction_mask = ~(64'hffff_ffff_ffff_ffff << distance);
         increment_source = arg0[63:0] | fraction_mask;
         rounded_up = increment_source + 1'b1;
         use_rounded_up = round_increment && distance < 7'd64;
