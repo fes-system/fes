@@ -1008,8 +1008,12 @@ void paged_store_into_scalar(unsigned pad, bool alias) {
 }
 // The same stores and reads around read-modify-writes in the pipes. Stores
 // patch the immediate of the read-modify-write directly behind them, and a
-// read-modify-write patches the one behind it.
-void paged_memory_alu_order(unsigned pad, bool alias, bool rmw_patch) {
+// read-modify-write patches the one behind it. Warm: an older store has
+// written the page the patch goes through, so the patching store has its
+// promise and is committed on its first clock in execute; the patched
+// instruction is then gap bytes behind it, in the same line or the next two.
+// Elsewhere: the store goes to the same offset of another page, and patches nothing.
+void paged_memory_alu_order(unsigned pad, bool alias, bool rmw_patch, bool warm=false, unsigned gap=0, bool elsewhere=false) {
     constexpr unsigned start=0x3000;
     {
         Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
@@ -1030,17 +1034,22 @@ void paged_memory_alu_order(unsigned pad, bool alias, bool rmw_patch) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
     paged_packet_entry(m,start);
     std::vector<uint8_t> code={0xbe,0,0x70,0,0};         // MOV ESI,7000h
+    const unsigned page=elsewhere ? 0x7000 : alias ? 0x6000 : start;
+    if (warm) code.insert(code.end(),{0xc6,0x05,0x80,uint8_t((page>>8)+0xf),0,0,0x00}); // MOV byte [page+F80h],0
     for (unsigned n=0;n<pad;++n) code.push_back(0x90);
-    const unsigned field=(alias ? 0x6000 : start)+code.size()+7+2;
+    const unsigned field=page+code.size()+7+gap+2;
     if (rmw_patch) code.insert(code.end(),{0x80,0x05,uint8_t(field),uint8_t(field>>8),0,0,0x04}); // ADD byte [field],4
     else code.insert(code.end(),{0xc6,0x05,uint8_t(field),uint8_t(field>>8),0,0,0x05});          // MOV byte [field],5
+    for (unsigned n=0;n<gap;++n) code.push_back(0x90);
     code.insert(code.end(),{0x83,0x06,0x01,0xf4});                                                 // ADD dword [ESI],1; HLT
     std::copy(code.begin(),code.end(),m.ram.begin()+start);
     m.put_dword(0x7000,0x100);
     for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) m.tick();
     for (unsigned n=0;n<40;++n) m.tick();
-    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.dword(0x7000)==0x105,
-          "a read-modify-write ran older than the store into it");
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 &&
+          m.dword(0x7000)==(elsewhere ? 0x101u : 0x105u),
+          elsewhere ? "a store to the offset of the code in another page changed what ran, or stopped it" :
+                      "a read-modify-write ran older than the store into it");
 }
 // The scalar instruction reloads CR3 after the code page's entry has moved:
 // the fast engine resumes in the page the new translation names.
@@ -4354,6 +4363,11 @@ int main() {
         for (unsigned pad=0;pad<4;++pad) paged_scalar_behind_memory(pad);
         for (unsigned pad=0;pad<20;++pad) for (bool alias : {false,true}) for (bool rmw : {false,true})
             paged_memory_alu_order(pad,alias,rmw);
+        for (unsigned pad=0;pad<20;++pad) for (bool alias : {false,true}) for (bool rmw : {false,true})
+            for (unsigned gap : {0u,3u,9u,14u,20u,30u,40u}) {
+                paged_memory_alu_order(pad,alias,rmw,true,gap);
+                if (!alias) paged_memory_alu_order(pad,false,rmw,true,gap,true);
+            }
         for (unsigned pad=0;pad<20;++pad) for (bool alias : {false,true}) paged_scalar_store_ahead(pad,alias);
         paged_load_pair_behind_branch();
         for (unsigned pad=0;pad<4;++pad) paged_load_behind_mispredict(pad);
