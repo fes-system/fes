@@ -360,6 +360,7 @@ module cdi_mcd212_picture (
     logic [3:0] rn [2];
     logic       fn [2];
     logic [5:0] wan, wbn;
+    logic       wgave_a, wgave_b;          // a register gave a plane a weight here
     region_t    g;
     logic [9:0] place;
     always_comb begin
@@ -369,6 +370,8 @@ module cdi_mcd212_picture (
         fn = flag;
         wan = weight_a;
         wbn = weight_b;
+        wgave_a = 1'b0;
+        wgave_b = 1'b0;
         for (int d = 0; d < 2; ++d) begin
             for (int r = 0; r < 2; ++r) begin
                 g = regions[rn[r][2:0]];
@@ -377,9 +380,16 @@ module cdi_mcd212_picture (
                     if (g.x == place && (d == 1 || s2_x != 9'd0)) begin
                         if (g.op == 4'd0) rn[r] = 4'd8;
                         else begin
-                            if (g.op[3]) fn[nr ? r : int'(g.rf)] = g.op[0];
-                            if (g.op == 4'b0100 || g.op[3:1] == 3'b110) wan = g.wf;
-                            if (g.op == 4'b0110 || g.op[3:1] == 3'b111) wbn = g.wf;
+                            // Table 5-32: 1000, 1001 and 1100-1111 a flag; 0100, 1100 and 1101 plane A's weight; 0110, 1110 and 1111 plane B's.
+                            if (g.op[3] && (g.op[2] || !g.op[1])) fn[nr ? r : int'(g.rf)] = g.op[0];
+                            if (g.op == 4'b0100 || g.op[3:1] == 3'b110) begin
+                                wan = g.wf;
+                                wgave_a = 1'b1;
+                            end
+                            if (g.op == 4'b0110 || g.op[3:1] == 3'b111) begin
+                                wbn = g.wf;
+                                wgave_b = 1'b1;
+                            end
                             rn[r] = rn[r] + 4'd1;
                             if (rn[r] == (nr && r == 0 ? 4'd4 : 4'd8)) rn[r] = 4'd8;
                         end
@@ -579,8 +589,9 @@ module cdi_mcd212_picture (
         if (s2_valid) begin
             rnext <= rn;
             flag <= fn;
-            weight_a <= wan;
-            weight_b <= wbn;
+            // A weight register loaded in the same clock has the last word.
+            if (wgave_a && !(instr1_valid && instr1[31:24] == 8'hdb)) weight_a <= wan;
+            if (wgave_b && !(instr2_valid && instr2[31:24] == 8'hdc)) weight_b <= wbn;
         end
         if (s3_valid && s3_x < 9'd384) begin
             if (writing) buffer1[s3_x] <= s3_rgb;

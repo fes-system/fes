@@ -860,37 +860,58 @@ void picture() {
 }
 
 // Region control, section 8.1 and tables 5-31 and 5-32, against the rules
-// restated here: plane A all red and plane B all blue, on two lines, with
-// random region registers (0-3 from channel 1, 4-7 from channel 2), in turn
-// showing region flag 0, region flag 1 and the weights in each pixel.
+// restated here: plane A red or its key colour and plane B blue or its key
+// colour, pixel by pixel, on two lines; register sets random but for a first
+// one aimed at the edges of the line (0-3 from channel 1, 4-7 from channel
+// 2); each plane under every transparency code that looks at a region flag,
+// the other plane never or always transparent; and the two planes mixed.
 void regions() {
     constexpr uint32_t A = 0x010000, B = 0x210000;
     Part part;
     part.keep = true;
     part.reset();
     part.end_swap();
+    uint32_t seed = 777;
+    auto rnd = [&](unsigned n) { seed = seed * 1103515245u + 12345u; return (seed >> 8) % n; };
+    bool key_a[768], key_b[768];
     for (unsigned n = 0; n < 768; n += 2) {
-        part.write(A + n, 0x0101);
-        part.write(B + n, 0x0505);
+        for (unsigned k = n; k < n + 2; ++k) { key_a[k] = rnd(5) == 0; key_b[k] = rnd(5) == 0; }
+        part.write(A + n, uint16_t((key_a[n] ? 0 : 1) << 8 | (key_a[n + 1] ? 0 : 1)));
+        part.write(B + n, uint16_t((key_b[n] ? 0 : 5) << 8 | (key_b[n + 1] ? 0 : 5)));
     }
     part.write(DCR2, 0x0200);
     part.write(DCR1, 0xc200);
     struct Reg { unsigned op, rf, wf, x; };
     struct State { bool f[2]; int wa, wb; };
-    uint32_t seed = 777;
-    auto rnd = [&](unsigned n) { seed = seed * 1103515245u + 12345u; return (seed >> 8) % n; };
+    unsigned carried[2] = {0, 0};
     for (unsigned trial = 0; trial < 10; ++trial) {
         const bool nr = trial & 1;
         Reg reg[8];
-        unsigned x = rnd(40);
-        for (int r = 0; r < 8; ++r) {
-            if (nr && r == 4) x = rnd(60);
-            // Mostly ascending, sometimes the same place or one already passed.
-            const unsigned k = rnd(10);
-            x = k == 0 ? x : k == 1 && x > 20 ? x - 20 : x + 1 + rnd(150);
-            if (x > 1000) x = 1000;
-            static const unsigned OPS[] = {0x8, 0x9, 0x9, 0x8, 0x4, 0x6, 0xc, 0xd, 0xe, 0xf, 0x1, 0x0};
-            reg[r] = {OPS[rnd(trial < 2 ? 4 : 12)], rnd(2), rnd(64), x};
+        if (trial < 2) {
+            // The line's edges: places 0, 1 and 2, the last pixel's 766 and 767, past the line, and the end.
+            const Reg edge[8] = {{9, 0, 0, 0}, {0xd, 1, 9, 1}, {8, 0, 0, 2}, {0xf, 1, 40, 766},
+                                 {9, 1, 0, 0}, {0xe, 0, 7, 767}, {9, 0, 0, 768}, {0, 0, 0, 1023}};
+            for (int r = 0; r < 8; ++r) reg[r] = edge[r];
+        } else if (trial < 4) {
+            // Ends in the middle of a run, with registers after them that would act; and with NR set
+            // a first register at 1023, which no pixel reaches.
+            const Reg ends[2][8] = {{{9, 0, 0, 10}, {0, 0, 0, 20}, {8, 0, 0, 30}, {0xd, 1, 5, 40},
+                                     {9, 1, 0, 50}, {8, 1, 0, 60}, {9, 0, 0, 70}, {0, 0, 0, 80}},
+                                    {{9, 0, 0, 1023}, {8, 0, 0, 5}, {0xd, 0, 9, 9}, {0, 0, 0, 0},
+                                     {9, 0, 0, 8}, {0, 0, 0, 60}, {8, 0, 0, 100}, {0xf, 0, 30, 120}}};
+            for (int r = 0; r < 8; ++r) reg[r] = ends[trial - 2][r];
+        } else {
+            unsigned x = rnd(40);
+            for (int r = 0; r < 8; ++r) {
+                if (nr && r == 4) x = rnd(60);
+                // Mostly ascending, sometimes the same place or one already passed.
+                const unsigned k = rnd(20);
+                x = k == 0 ? x : k == 1 && x > 20 ? x - 20 : x + 1 + rnd(90);
+                if (x > 1023) x = 1023;
+                static const unsigned OPS[] = {0x8, 0x9, 0x9, 0x8, 0xc, 0xd, 0xe, 0xf, 0x4, 0x6, 0x9, 0x8,
+                                               0x1, 0x2, 0x3, 0x5, 0x7, 0xa, 0xb, 0x0};
+                reg[r] = {OPS[rnd(trial < 7 ? 12 : 20)], rnd(2), rnd(64), x};
+            }
         }
         const int wa0 = int(rnd(64)), wb0 = int(rnd(64));
         auto word = [&](int r) { return uint32_t(0xd0 + r) << 24 | reg[r].op << 20 | reg[r].rf << 16 | reg[r].wf << 10 | reg[r].x; };
@@ -907,9 +928,16 @@ void regions() {
                     const Reg &g = reg[next[run]];
                     if (g.x != place) continue;
                     if (g.op == 0) { ended[run] = true; continue; }
-                    if (g.op & 8) f[nr ? run : g.rf] = g.op & 1;
-                    if (g.op == 4 || g.op == 0xc || g.op == 0xd) wa = int(g.wf);
-                    if (g.op == 6 || g.op == 0xe || g.op == 0xf) wb = int(g.wf);
+                    bool did = false;
+                    switch (g.op) {   // table 5-32; the rest are N.U.
+                    case 0x4: wa = int(g.wf); did = true; break;
+                    case 0x6: wb = int(g.wf); did = true; break;
+                    case 0x8: case 0x9: f[nr ? run : g.rf] = g.op == 0x9; did = true; break;
+                    case 0xc: case 0xd: f[nr ? run : g.rf] = g.op == 0xd; wa = int(g.wf); did = true; break;
+                    case 0xe: case 0xf: f[nr ? run : g.rf] = g.op == 0xf; wb = int(g.wf); did = true; break;
+                    default: break;
+                    }
+                    carried[nr] += did;
                     if (++next[run] == (nr && run == 0 ? 4 : 8)) ended[run] = true;
                 }
             };
@@ -924,14 +952,31 @@ void regions() {
             const int v = ((ea * wa + eb * wb) >> 6) + 16;
             return uint32_t(v < 0 ? 0 : v > 255 ? 255 : v);
         };
-        // Three looks: plane A transparent with flag 0, then with flag 1, over B;
-        // then both mixed, never transparent.
-        const uint32_t looks[3] = {0x800803, 0x800804, 0x000808};
-        const char *names[3] = {"region flag 0", "region flag 1", "the weights"};
-        for (int look = 0; look < 3; ++look) {
+        auto transparent = [](unsigned code, bool key, const bool *f) {   // table 5-19
+            bool t;
+            switch (code & 7) {
+            case 0: t = true; break;
+            case 1: t = key; break;
+            case 3: t = f[0]; break;
+            case 4: t = f[1]; break;
+            case 5: t = f[0] || key; break;
+            case 6: t = f[1] || key; break;
+            default: t = false; break;
+            }
+            return code & 8 ? !t : t;
+        };
+        // Each look: overlay, then TA and TB.
+        struct Look { bool overlay; unsigned ta, tb; };
+        std::vector<Look> looks;
+        static const unsigned CODES[] = {3, 4, 5, 6, 11, 12, 13, 14};
+        for (unsigned c : CODES) looks.push_back({true, c, 0});     // plane A by the code, B under it alone
+        for (unsigned c : CODES) looks.push_back({true, 0, c});     // plane B by the code, A always transparent
+        looks.push_back({false, 8, 8});                             // both mixed, by the weights
+        for (const Look &l : looks) {
             part.put(0x200400, {0xc3000002, 0x80202020, 0x81fcfcfc, 0x850000fc, 0xc6202020, 0xdc000000 | uint32_t(wb0),
                                 word(4), word(5), word(6), word(7), 0x50210000});
-            part.put(0x400, {0x78000000, 0xc0000303 | uint32_t(nr) << 19, 0xc1000000 | looks[look], 0xc2000000, 0xc3000000,
+            part.put(0x400, {0x78000000, 0xc0000303 | uint32_t(nr) << 19,
+                             0xc1000000 | uint32_t(l.overlay) << 23 | l.tb << 8 | l.ta, 0xc2000000, 0xc3000000,
                              0x80101010, 0x81fc0000, 0x8200fc00, 0x83fcfc00, 0xc4101010, 0xc7000000,
                              0xd800000c, 0xdb000000 | uint32_t(wa0), 0xcd00200a, 0xce000000, word(0), word(1), word(2), word(3),
                              0xcf008001, 0xcf01ffff, 0x10000000, 0x50010000});
@@ -940,22 +985,28 @@ void regions() {
             for (unsigned line = 0; line < 2; ++line)
                 for (unsigned px = 0; px < 384; ++px) {
                     const State &w = want[line][px];
-                    const bool there_a = look == 2 || !w.f[look], there_b = true;
-                    const bool mixing = look == 2;
-                    const bool show_a = there_a, show_b = there_b && !(!mixing && there_a);
-                    const int ea_r = show_a ? 252 - 16 : 0, eb_b = show_b ? 252 - 16 : 0;
-                    const int ea_0 = show_a ? -16 : 0, eb_0 = show_b ? -16 : 0;
-                    const uint32_t expect = level(ea_r, w.wa, eb_0, w.wb) << 16 | level(ea_0, w.wa, eb_0, w.wb) << 8 | level(ea_0, w.wa, eb_b, w.wb);
-                    if (part.pixel(line, 2 * px) != expect || part.pixel(line, 2 * px + 1) != expect) {
+                    const bool ka = key_a[384 * line + px], kb = key_b[384 * line + px];
+                    const bool there_a = !transparent(l.ta, ka, w.f), there_b = !transparent(l.tb, kb, w.f);
+                    const bool show_a = there_a, show_b = there_b && !(l.overlay && there_a);
+                    const int ar = ka ? 16 : 252, ag = ka ? 16 : 0, ab = ka ? 16 : 0;   // CLUT 0 is A's key colour
+                    const int br = kb ? 32 : 0, bg = kb ? 32 : 0, bb = kb ? 32 : 252;   // and B's
+                    auto e = [](bool shown, int c) { return shown ? c - 16 : 0; };
+                    const uint32_t expect = !show_a && !show_b ? 0xff1010 :
+                        level(e(show_a, ar), w.wa, e(show_b, br), w.wb) << 16 | level(e(show_a, ag), w.wa, e(show_b, bg), w.wb) << 8 |
+                        level(e(show_a, ab), w.wa, e(show_b, bb), w.wb);
+                    if (part.pixel(line, 2 * px) != expect || part.pixel(line, 2 * px + 1) != expect)
                         if (!wrong++) first = line << 16 | px;
-                    }
                 }
-            if (wrong) std::printf("  trial %u: first wrong pixel line %u x %u\n", trial, first >> 16, first & 0xffff);
-            equal(std::string("regions, NR ") + (nr ? "1" : "0") + ", trial " + std::to_string(trial) + ": " + names[look] + " in every pixel", wrong, 0);
+            if (wrong) std::printf("  trial %u TA %u TB %u: first wrong pixel line %u x %u\n", trial, l.ta, l.tb, first >> 16, first & 0xffff);
+            char name[96];
+            std::snprintf(name, sizeof name, "regions, NR %d, set %u: %s TA %u TB %u in every pixel", nr, trial,
+                          l.overlay ? "overlay" : "mix", l.ta, l.tb);
+            equal(name, wrong, 0);
         }
     }
+    equal("regions: operations carried out with NR clear", carried[0] > 20, 1);
+    equal("regions: and with NR set", carried[1] > 20, 1);
 }
-
 }  // namespace
 
 int main(int argc, char **argv) {

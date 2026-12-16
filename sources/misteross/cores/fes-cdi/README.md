@@ -191,19 +191,19 @@ a player gives the same break is not known.
 
 Region control: in 1250 million clocks the title loads no region register
 with anything in it, but the player's own start screen does, with the
-disc in. From about 3 seconds
-channel 2's DCA loads region registers on each line that change plane B's
-weight at double-resolution places 64, 276 and 488, which are the left
-edges of the Options button and of the Philips logo's box and the box's
-right edge in the picture. With them, both go dark (weight 0) and then
-stay dimmed (weight 18) for about 1.2 seconds until the screen clears for
-the disc; before region control they stayed at full brightness. No
-reference picture of this screen was found: MAME's `cdimono1` runs
-another ROM that does not show it, and its `cdi490a` machine stops at
-once with an exception with this ROM, which is not the dump it expects.
-The other region loads seen (all eight registers ending at once, NR set
-with nothing in them, a transparency code with region flag 0) change
-nothing on screen.
+disc in. From about 3 seconds channel 2's DCA loads region registers on
+each line that change plane B's weight at double-resolution places 64,
+224, 276 and 488, with the planes mixed. Against the run before region
+control, the picture changes in columns 64 to 223 and 276 to 487 and
+nowhere else: the Options button and the Philips logo's box, whose edges
+those places are. Inside them plane B's weight goes to 0 and then to 18
+for about 1.2 seconds, so both go dark and then stay dimmed until the
+screen clears for the disc; before region control they stayed at full
+brightness. Over the whole run, 26 pictures 50 million clocks apart, this
+is the one picture that region control changes. No reference picture of this screen was found: MAME's
+`cdimono1` runs another ROM that does not show it, and its `cdi490a`
+machine stops at once with an exception, cause not found: this ROM is not
+the dump it expects and two of its FMV ROMs were stand-ins.
 
 The same disc was then run in MAME 0.276's `cdimono1` machine, a
 different player's board with its own ROM, as a picture to compare with:
@@ -373,15 +373,22 @@ colour and blink, lines following on and a DCA reload of the video start,
 the picture whole while the processor uses the DRAM, also with a DRAM a
 clock slow, and the backdrop where a slower one did not deliver. Region
 control is checked against section 8.1 and tables 5-31 and 5-32 restated in
-the bench: ten random sets of the eight registers, five with NR clear and
-five set, registers 0-3 loaded by channel 1 and 4-7 by channel 2, with
-positions odd, even, at zero, repeated and already passed, ends in the
-middle and every operation; plane A red over plane B blue on two lines,
-shown three ways so that region flag 0, region flag 1 and the two weights
-each decide every pixel. The bench fails if an odd position acts a pixel
-early, if the flags are not reset at a line, or if plane A's weight is not
-changed. Channel 2's load ignored for channel 1's at the same moment is not
-checked: the bench cannot make the two land together.
+the bench: ten sets of the eight registers, half with NR clear and half
+set: two aimed at the line's edges (places 0, 1, 2, 766, 767 and 768), two
+with ends in the middle of a run before registers that would act and a
+first register at 1023, which no pixel reaches, and six random, with
+places repeated and already passed and every operation, the seven N.U.
+ones among them; registers 0-3 loaded by channel 1 and 4-7 by channel 2. Plane A is
+red or its key colour and plane B blue or its key colour, pixel by pixel,
+on two lines, and each set is shown seventeen ways: each plane under each
+of the eight transparency codes that look at a region flag, and the two
+mixed, so that both flags, both keys and both weights decide pixels. The
+bench fails if an N.U. operation changes a flag, if NR set swaps the flags,
+if RF is ignored, if plane B's weight is not changed, if `0000` does not
+end a run, if an odd place acts a pixel early, if the flags are not reset at
+a line, or if plane A's weight is not changed. Channel 2's load ignored for
+channel 1's at the same moment is not checked: the bench cannot make the
+two land together.
 
 `m48t08` checks `cdi_m48t08` against its data sheet: the RAM beside the
 clock's eight bytes; counting through the minute, hour, day, month and year,
