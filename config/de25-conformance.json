@@ -1666,6 +1666,58 @@
           "expect": {
             "ocr": "FES NES OK"
           }
+        },
+        {
+          "name": "stop_text",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "suite_imported",
+          "cli": [
+            "core-media-install",
+            "fixture:nes-240p-suite.nes"
+          ],
+          "bind": {
+            "suite": "media_id"
+          }
+        },
+        {
+          "name": "suite_entry",
+          "cli": [
+            "core-entry",
+            "NES 240p Test Suite {stamp}",
+            "{package_id}",
+            "blob",
+            "{suite}"
+          ],
+          "bind": {
+            "suite_game": "game_id"
+          }
+        },
+        {
+          "name": "stop_suite",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "suite_runs",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{suite_game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "Artemio Urbina"
+          }
         }
       ]
     }
