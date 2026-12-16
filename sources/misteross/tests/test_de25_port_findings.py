@@ -83,10 +83,16 @@ class PortTableTests(unittest.TestCase):
             m.review(self.TENSION % 1 + self.TENSION_ROW % (E + 'scaler|acc'), '', m.port_bases('mister.demo'),
                      m.PORT_POLICY)
 
-    def test_only_tension_may_leave_out_its_count(self):
+    def test_only_tension_and_pipelining_may_leave_out_their_count(self):
         self.table(self.BASIS.replace('count = 1\n', '') % '<emu>x')
         with self.assertRaisesRegex(m.BuildError, 'basis fields'):
             m.port_bases('mister.demo')
+        # A pipelining hint present in some fits only: none, or one, row.
+        self.table(self.PIPELINE_BASIS.replace('count = 1\n', '') % '<emu>mycore\\|bits')
+        [basis] = m.port_bases('mister.demo')
+        self.assertIsNone(basis['count'])
+        [entry] = m.review(self.PIPELINE % (E + 'emu|mycore|bits'), '', m.port_bases('mister.demo'), m.PORT_POLICY)
+        self.assertEqual(entry['groups'][0]['rows'], 1)
 
     def test_a_port_table_needs_exact_counts_and_its_version(self):
         for text, message in ((self.BASIS.replace('count = 1', 'count = 0') % '<emu>x', 'exact and positive'),
