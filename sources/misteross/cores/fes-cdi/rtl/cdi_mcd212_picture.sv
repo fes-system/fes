@@ -79,9 +79,10 @@
 //     method but CLUT4, or CLUT4 with CM clear, is a transparent plane, and
 //     so is either for a run-length file. Table 7-2 pairs CLUT4 with CM set
 //     and the others with it clear.
-//   - A run-length file is one of pixel pairs when its channel is in CLUT4,
-//     the 3-bit colours' "0 in the MSB" put in whatever bit 3 of the byte
-//     holds: figure 6-4 draws it 1 for a single pair and 0 for a run.
+//   - A run-length file is one of pixel pairs when its channel is in CLUT4.
+//     Bit 3 of its byte is not looked at: each 3-bit colour has a 0 above
+//     it, as the text says, though figure 6-4 draws bit 3 as 1 for a single
+//     pair and 0 for a run.
 //   - A weight a region register gives is the plane's weight register from
 //     then on, until it is changed again: section 8.1 resets only the flags
 //     at each line.

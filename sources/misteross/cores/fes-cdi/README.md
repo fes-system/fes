@@ -190,8 +190,9 @@ decoding sample for sample and follow one another with no gap. Whether
 a player gives the same break is not known.
 
 Double resolution: in 1300 million clocks of the title no coding method
-load chooses CLUT4 (only off, CLUT8, CLUT7 and DYUV), the processor never
-sets CM, and its 26 pictures and its sound are the same, byte for byte, with
+load chooses CLUT4 (only off, CLUT8, CLUT7 and DYUV) and no DCR write sets
+CM; the ICA and DCA instructions that can also set it were not logged. Its
+26 pictures and its sound are the same, byte for byte, with
 768 pixels a line as with 384. Only this title has been run, so nothing
 here comes from a disc that uses CLUT4.
 
@@ -388,14 +389,15 @@ resolution is checked against sections 5.2, 6.2.2 and 7.2 restated in the
 bench, every one of the 768 pixels of two or three lines, with each of the
 256 CLUT entries a colour of its own: a CLUT4 bitmap on each plane alone,
 over and under a CLUT7 plane at normal resolution, over and under a DYUV
-plane, over the other in CLUT4, and mixed with each; run-length files of
+plane on either plane, over the other in CLUT4, and mixed with each; run-length files of
 pixel pairs on each plane, with bit 3 of their bytes either way, runs cut
 at the line's width and runs to the end; CM and the coding method
-disagreeing, both ways, in bitmap and run-length files; and both planes in
+disagreeing, both ways, on each plane, in bitmap and run-length files; and both planes in
 CLUT4 with a DRAM a clock slow. It fails if a byte's two nibbles are
 swapped, if plane B's sixteen colours come from bank 0, if a pixel at
 normal resolution is not shown twice, if DYUV steps at each of the 768,
-if bit 3 of a pair is looked at, if CM set allows another method, or if
+if bit 3 of a pair is looked at, if CM set allows another method on
+either plane, or if
 only every other pixel is shown. Region
 control is checked against section 8.1 and tables 5-31 and 5-32 restated in
 the bench, each register acting at its own double-resolution pixel: ten sets

@@ -630,7 +630,7 @@ void picture() {
             for (unsigned line = 0; line < 2; ++line)
                 for (unsigned x = 0; x < 384; ++x) {
                     const uint32_t want = model(plane, start, line, x);
-                    wrong += part.pixel(line, 2 * x) != want;
+                    wrong += (part.pixel(line, 2 * x) != want) + (part.pixel(line, 2 * x + 1) != want);
                     limited += (want >> 16) == 0 || (want >> 16) >= 250 || (want & 0xff) == 0 || (want & 0xff) >= 250;
                 }
             return wrong ? wrong : limited > 20 && limited < 700 ? 0 : 1000 + limited;
@@ -703,7 +703,7 @@ void picture() {
         };
         auto wrong = [&](const std::vector<uint8_t> &want, const uint32_t *shade, unsigned first_line = 0) {
             unsigned n = 0;
-            for (size_t i = 0; i < want.size(); ++i) n += part.pixel(first_line + unsigned(i / 384), 2 * unsigned(i % 384)) != shade[want[i]];
+            for (size_t i = 0; i < 2 * want.size(); ++i) n += part.pixel(first_line + unsigned(i / 768), unsigned(i % 768)) != shade[want[i / 2]];
             return n;
         };
         static const uint8_t in_a[4] = {0, 1, 2, 3}, in_b[3] = {0, 1, 5};
@@ -1011,7 +1011,7 @@ void regions() {
 // CLUT7 or DYUV, and mixed; every CLUT entry a colour of its own, so that a
 // wrong bank or a wrong nibble shows.
 void doubles() {
-    constexpr uint32_t A = 0x010000, B = 0x210000, RA = 0x016001, RB = 0x224001, DA = 0x014000;
+    constexpr uint32_t A = 0x010000, B = 0x210000, RA = 0x016001, RB = 0x224001, DA = 0x014000, DB = 0x220000;
     constexpr uint32_t BACKDROP = 0xff1010;
     Part part;
     part.keep = true;
@@ -1046,6 +1046,7 @@ void doubles() {
         part.write(A + n, uint16_t(bytes_a[n] << 8 | bytes_a[n + 1]));
         part.write(B + n, uint16_t(bytes_b[n] << 8 | bytes_b[n + 1]));
         part.write(DA + n, uint16_t(rnd(65536) & 0x3333));
+        part.write(DB + n, uint16_t(rnd(65536) & 0x3333));
     }
     // Lists of pixel pairs, section 6.2.2: three lines each, bit 3 of each byte either way; the
     // second line's last run is cut at the width, the others end in a count of zero.
@@ -1106,6 +1107,8 @@ void doubles() {
         {"CLUT7 plane A and CLUT4 plane B mixed", CLUT7, CLUT4, 8, 1, false, false, 21, 50, 2},
         {"CLUT4 plane B in front of DYUV plane A", DYUV, CLUT4, 8, 1, true, true, 63, 63, 2},
         {"DYUV plane A over CLUT4 plane B", DYUV, CLUT4, 1, 8, true, false, 63, 63, 2},
+        {"CLUT4 plane A over DYUV plane B", CLUT4, DYUV, 1, 8, true, false, 63, 63, 2},
+        {"DYUV plane B in front of CLUT4 plane A", CLUT4, DYUV, 8, 1, true, true, 63, 63, 2},
         {"pairs on plane A alone", PAIRS, CLUT7, 8, 0, true, false, 63, 63, 3},
         {"pairs on plane B alone", CLUT7, PAIRS, 0, 8, true, false, 63, 63, 3},
         {"pairs on plane A over CLUT4 plane B", PAIRS, CLUT4, 1, 8, true, false, 63, 63, 2},
@@ -1113,11 +1116,11 @@ void doubles() {
     auto code = [](Kind k) { return k == CLUT7 ? 3u : k == DYUV ? 5u : 11u; };
     auto show = [&](const Look &l) {
         const bool cm1 = l.a == CLUT4 || l.a == PAIRS, cm2 = l.b == CLUT4 || l.b == PAIRS;
-        const uint32_t at_a = l.a == PAIRS ? RA : l.a == DYUV ? DA : A, at_b = l.b == PAIRS ? RB : B;
+        const uint32_t at_a = l.a == PAIRS ? RA : l.a == DYUV ? DA : A, at_b = l.b == PAIRS ? RB : l.b == DYUV ? DB : B;
         part.write(DCR2, cm2 ? 0x0a00 : 0x0200);
         part.write(DCR1, cm1 ? 0xca00 : 0xc200);
         part.put(0x200400, {0x78000000u | (cm2 ? 0x10u : 0u) | (l.b == PAIRS ? 2u : 0u), 0xc6000000 | load(KEY_B) & 0xffffff, 0xc9000000,
-                            0xdc000000 | l.wb, 0x10000000, 0x50000000 | at_b});
+                            0xdc000000 | l.wb, 0xcb806040, 0x10000000, 0x50000000 | at_b});
         part.put(0x400, {0x78000000u | (cm1 ? 0x10u : 0u) | (l.a == PAIRS ? 2u : 0u), 0xc0000000 | code(l.b) << 8 | code(l.a),
                          0xc1000000 | uint32_t(l.overlay) << 23 | l.tb << 8 | l.ta, 0xc2000000 | uint32_t(l.b_front),
                          0xc4000000 | load(KEY_A) & 0xffffff, 0xc7000000, 0xd800000c, 0xdb000000 | l.wa, 0xce000000,
@@ -1128,6 +1131,9 @@ void doubles() {
     const Look alone = {"", DYUV, CLUT7, 8, 0, true, false, 63, 63, 2};
     show(alone);
     const std::vector<Part::Row> dyuv(part.picture.begin(), part.picture.begin() + 2);
+    const Look alone_b = {"", CLUT7, DYUV, 0, 8, true, false, 63, 63, 2};
+    show(alone_b);
+    const std::vector<Part::Row> dyuv_b(part.picture.begin(), part.picture.begin() + 2);
     auto level = [](int ea, int wa, int eb, int wb) {
         const int v = ((ea * wa + eb * wb) >> 6) + 16;
         return uint32_t(v < 0 ? 0 : v > 255 ? 255 : v);
@@ -1146,6 +1152,7 @@ void doubles() {
                 uint32_t want;
                 if (!show_a && !show_b) want = BACKDROP;
                 else if (show_a && ea < 0) want = dyuv[line][px];
+                else if (show_b && !show_a && eb < 0) want = dyuv_b[line][px];
                 else {
                     const uint32_t ca = show_a ? colour(ea) : 0, cb = show_b ? colour(eb) : 0;
                     want = 0;
@@ -1165,7 +1172,23 @@ void doubles() {
     equal("double resolution: the two pixels of a byte differ somewhere", both, 1);
 
     // The CM bit, which the ICA's load display parameters instruction sets, and the coding
-    // method disagreeing: a transparent plane, plane B showing.
+    // method disagreeing: a transparent plane, the other plane showing.
+    for (int n = 0; n < 4; ++n) {
+        const bool cm2 = n & 1, runs = n & 2;
+        part.write(DCR1, 0xc200);
+        part.write(DCR2, cm2 ? 0x0a00 : 0x0200);
+        part.put(0x200400, {0x78000000u | (cm2 ? 0x10u : 0u) | (runs ? 2u : 0u), 0xdc00003f, 0x10000000, 0x50000000 | (runs ? RB : B)});
+        part.put(0x400, {0x78000000, 0xc0000003 | (cm2 ? 3u : 11u) << 8, 0xc1800808, 0xc2000001,
+                         0xdb00003f, 0x10000000, 0x50000000 | A});
+        part.shown();
+        const int ea = entry(CLUT7, false, 0, 0);
+        uint32_t want = 0;
+        for (int c = 2; c >= 0; --c) want = want << 8 | level((int(colour(ea) >> (6 * c) & 63) << 2) - 16, 63, 0, 0);
+        char name[96];
+        std::snprintf(name, sizeof name, "double resolution: plane B with CM %s and %s in a %s file is transparent",
+                      cm2 ? "set" : "clear", cm2 ? "CLUT7" : "CLUT4", runs ? "run-length" : "bitmap");
+        equal(name, part.pixel(0, 0) == want && part.pixel(0, 1) == want, 1);
+    }
     for (int n = 0; n < 4; ++n) {
         const bool cm1 = n & 1, runs = n & 2;
         part.write(DCR1, cm1 ? 0xca00 : 0xc200);
