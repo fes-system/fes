@@ -15,11 +15,15 @@ struct CensusOutcome {
     }
 };
 
-enum class CensusMode { Flat32, Protected16, Real, User16, Virtual };
+// Paged32 is Flat32 with paging on: every linear address is its own
+// physical one, in pages already accessed and written, and the pages the
+// forms' operands and stack are in have been read, so that the fast engine
+// answers loads early and commits stores as it does in a running system.
+enum class CensusMode { Flat32, Protected16, Real, User16, Virtual, Paged32 };
 
 void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
     const uint32_t start=0x200, handlers=0x7000;
-    const bool code16=mode!=CensusMode::Flat32, user=mode==CensusMode::User16, virtual86=mode==CensusMode::Virtual;
+    const bool paged=mode==CensusMode::Paged32, code16=mode!=CensusMode::Flat32 && !paged, user=mode==CensusMode::User16, virtual86=mode==CensusMode::Virtual;
     // real: the code's segments are paragraphs. unprotected: so is the machine.
     const bool unprotected=mode==CensusMode::Real, real=unprotected || virtual86, ring3=user || virtual86;
     // The selectors of the code under test and of the fault handlers.
@@ -292,6 +296,14 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                    user ? Bytes{0xb8,0x0f,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb0,0x17,0x8e,0xe0} :
                    code16 ? Bytes{0xb8,0x28,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb0,0x30,0x8e,0xe0} :
                             Bytes{0xb8,0x10,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb0,0x18,0x8e,0xe0};
+        // MOV EAX,10000h; MOV CR3,EAX; MOV EAX,CR0; OR EAX,80000000h; MOV CR0,EAX; JMP next;
+        // then a byte read from the lines the forms' operands and stack are in,
+        // through DS and, at 2000h above, through FS.
+        if (paged) {
+            code.insert(code.end(),{0xb8,0,0,1,0,0x0f,0x22,0xd8,0x0f,0x20,0xc0,0x0d,0,0,0,0x80,0x0f,0x22,0xc0,0xeb,0});
+            for (unsigned line : {0x3000u,0x3010u,0x3030u,0x3100u,0x3200u,0x3300u,0x5000u,0x5010u,0x5100u,0x7f00u})
+                code.insert(code.end(),{0xa0,uint8_t(line),uint8_t(line>>8),0,0});
+        }
         // Every register is loaded whole, whatever the code's operand size.
         auto load=[&](unsigned reg,uint32_t value) {
             if (code16) code.push_back(0x66);
@@ -359,6 +371,11 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                          f.wide ? Bytes{data,data_high,0,0,data,data_high,0,0} :
                                   Bytes{data,data_high,data,data_high,data,data_high,data,data_high};
         for (unsigned a=0x3000;a<0x8000;a+=8) put(a,fill);
+        if (paged) {
+            // The first 4 MiB, every page present, writable, accessed and dirty.
+            put(0x10000,{0x27,0x10,1,0});
+            for (unsigned page=0;page<1024;++page) put(0x11000+4*page,{0x67,uint8_t(page<<4),uint8_t(page>>4),0});
+        }
         for (unsigned vector=0;vector<32;++vector) {
             const uint32_t target=handlers+4*vector;
             // Ring 3 may call the breakpoint, the overflow and the software interrupt gates.
@@ -553,6 +570,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
     for (const auto &x:flags) { std::fprintf(stderr,"FLAG %3u  %s\n",x.second,x.first.c_str()); flagged+=x.second; }
     for (const auto &x:memory) { std::fprintf(stderr,"MEM  %3u  %s\n",x.second,x.first.c_str()); stored+=x.second; }
     for (const auto &x:devices) { std::fprintf(stderr,"PORT %3u  %s\n",x.second,x.first.c_str()); reached+=x.second; }
-    std::printf("{\"%s_census\":{\"forms\":%zu,\"agreed\":%u,\"stopped\":%u,\"differed\":%u,\"registers\":%u,\"flags\":%u,\"memory\":%u,\"ports\":%u,\"uncovered\":%u}}\n",
-                virtual86 ? "v86" : user ? "user16" : real ? "real" : code16 ? "pm16" : "flat32",forms.size(),agreed,stopped,different,wrong,flagged,stored,reached,uncovered);
+    std::printf("{\"%s_census\":{\"forms\":%zu,\"agreed\":%u,\"stopped\":%u,\"differed\":%u,\"registers\":%u,\"flags\":%u,\"memory\":%u,\"ports\":%u,\"uncovered\":%u,\"early_loads\":%lu,\"commits\":%lu}}\n",
+                virtual86 ? "v86" : user ? "user16" : real ? "real" : code16 ? "pm16" : paged ? "paged32" : "flat32",forms.size(),agreed,stopped,different,wrong,flagged,stored,reached,uncovered,
+                Machine::early_loads,Machine::commits);
 }
