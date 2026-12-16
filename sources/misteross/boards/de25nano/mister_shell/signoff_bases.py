@@ -2,8 +2,8 @@
 
 Every MiSTer port compiles the same shell, so these bases admit the shell's
 own findings for every port: its named crossings and the upstream hps_io it
-supplies, and one FLP-40006 advisory for the min-scanout menu reply hold
-(Deano, 16 Dec 2026). A port's findings inside its own core (emu) are in its own table,
+supplies, and reviewed advisories for the min-scanout menu reply hold and
+constant crop control (Deano, 16 Dec 2026). A port's findings inside its own core (emu) are in its own table,
 config/port-signoff/<core_id>.toml (Deano, 11 Dec 2026). Each crossing basis
 quotes the mister-shell-clocks.sdc lines that bound its rows, as compiled
 into the project, and says what qualifies them.
@@ -122,6 +122,22 @@ MENU_REPLY_PIPELINE = advisory(
 MENU_REPLY_PIPELINE['match'][1] = '-1'
 MENU_REPLY_PIPELINE['match'][3] = '16'
 
+ARM_CROP_HOLD = (
+    'Reset advisory, mister.sdram-probe (Deano reviewed and approved it on 2026-12-16): '
+    'fes_de25_mister_shell.v ties the session display crop_960 to 0; its min-scanout '
+    'instance leaves CROP_RESET_SYNC at its default 0. The g_arm_crop_async branch '
+    'asynchronously clears arm_crop_sys to 0 on reset_n and otherwise only loads crop_960, '
+    'so this held crop control is constant by construction in the shell. It is not a '
+    'stuck reset synchroniser and its value does not affect reset release. From and to '
+    'clock are the same clk_sys.')
+ARM_CROP_CONSTANT = advisory(
+    'RES-50010', 'min-scanout-arm-crop-constant', 0,
+    E + re.escape('display|memory|arm_crop_sys') + COPY, ARM_CROP_HOLD)
+ARM_CROP_CONSTANT['match'][1] = re.escape(
+    'soc_inst|rst_controller_002|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out')
+ARM_CROP_CONSTANT['match'][2] = SYS
+ARM_CROP_CONSTANT['match'][3] = SYS
+
 BASES = (
     crossing('CDC-50001', 'gp-reply', reg('gp_crossing|reply_payload[*]'), reg('gp_crossing|gpi[*]'),
              (CORE, SYS), None, BUNDLE_SDC, GP_REPLY),
@@ -177,4 +193,5 @@ BASES = (
     {'rule': 'LNT-30010', 'name': 'peripheral-reset-fanout', 'count': 1, 'sdc': (), 'qualifier': RESET_FANOUT,
      'match': {0: re.escape('soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out')}},
     MENU_REPLY_PIPELINE,
+    ARM_CROP_CONSTANT,
 )

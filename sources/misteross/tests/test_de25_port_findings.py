@@ -106,5 +106,49 @@ class MenuReplyHoldTests(unittest.TestCase):
                 m.review(flp_report([row]), '', self.shell.BASES, m.PORT_POLICY)
 
 
+RESET_HEAD = E + 'display|memory|arm_crop_sys'
+RESET_SOURCE = 'soc_inst|rst_controller_002|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out'
+SYS_CLOCK = 'pll_inst|iopll_0_outclk0'
+RESET_COLUMNS = ['Reset Chain Head', 'Reset Source', 'From Clock', 'To Clock', 'Waived']
+
+
+def res_report(rows):
+    rule = 'RES-50010 - Reset Synchronizer Chains with Constant Output'
+    body = ''.join('; ' + ' ; '.join(row) + ' ;\n' for row in rows)
+    return (f'; {rule} ; Low ; {len(rows)} ; 0 ; synchronizer ;\n'
+            f'Status: FAIL\n; {rule} ;\n; ' + ' ; '.join(RESET_COLUMNS) + ' ;\n' + body)
+
+
+class ArmCropConstantTests(unittest.TestCase):
+    def setUp(self):
+        self.shell = m.table_module(m.PORT_SHELL_TABLE, 'de25_mister_shell_signoff_arm_crop')
+        self.basis = self.shell.ARM_CROP_CONSTANT
+
+    def test_the_crop_control_is_one_advisory_row(self):
+        self.assertEqual(self.basis['rule'], 'RES-50010')
+        self.assertIsNone(self.basis['count'])
+        self.assertEqual(self.basis['sdc'], ())
+        self.assertIn('2026-12-16', self.basis['qualifier'])
+        self.assertIn(self.basis, self.shell.BASES)
+        row = [RESET_HEAD, RESET_SOURCE, SYS_CLOCK, SYS_CLOCK, '']
+        [entry] = m.review(res_report([row]), '', self.shell.BASES, m.PORT_POLICY)
+        self.assertEqual(entry['id'], 'RES-50010')
+        self.assertEqual(entry['violations'], 1)
+        self.assertEqual([(g['name'], g['rows']) for g in entry['groups'] if g['rows']],
+                         [('min-scanout-arm-crop-constant', 1)])
+        row[0] += '~DUPLICATE'
+        [again] = m.review(res_report([row]), '', (self.basis,), m.PORT_POLICY)
+        self.assertEqual(again['groups'][0]['rows'], 1)
+
+    def test_other_reset_heads_sources_or_clocks_stay_unreviewed(self):
+        row = [RESET_HEAD, RESET_SOURCE, SYS_CLOCK, SYS_CLOCK, '']
+        for column, value in ((0, RESET_HEAD + '_other'), (1, RESET_SOURCE + '_other'),
+                              (2, SYS_CLOCK + '_other'), (3, SYS_CLOCK + '_other')):
+            other = row.copy()
+            other[column] = value
+            with self.subTest(column=column), self.assertRaisesRegex(m.BuildError, 'matches 0 bases'):
+                m.review(res_report([other]), '', self.shell.BASES, m.PORT_POLICY)
+
+
 if __name__ == '__main__':
     unittest.main()
