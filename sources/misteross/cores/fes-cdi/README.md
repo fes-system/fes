@@ -11,7 +11,7 @@ no board top, no package and no recipe.
 | Processor | The first-party SCC68070 in `cores/fes-common/rtl/m68070` |
 | MCD212, system half | `rtl/cdi_mcd212.sv`: the reset memory swap, the address decode, the two DRAM banks, the ROM's data acknowledge delay, the bus-error watchdog with its flag, the control and status registers, the interrupt equation, and the line and field counters behind the DA and PA status bits |
 | MCD212, control programs | `rtl/cdi_mcd212_control.sv`, one for each channel inside `cdi_mcd212`: the ICA in the vertical retrace and the DCA after each active line, fetched from the DRAM the processor is using, with the pointer, video start, display parameter and interrupt instructions carried out. |
-| MCD212, picture | `rtl/cdi_mcd212_picture.sv`: the decoder's registers and CLUT, bitmap files in CLUT7 and DYUV on either plane and CLUT8 on plane A, and run-length files in CLUT7 on either plane, at normal resolution; bitmap files in CLUT4 and run-length files of pixel pairs on either plane at double resolution, 768 pixels a line, beside a plane at normal resolution; the colour key with its mask, region control (both region flags in either mode, and weights changed along a line), overlay in either order and mixing by the weights, the backdrop, the cursor with its blink, and HSYNC, VSYNC and blanking for the master mode. The picture comes out one line late, from a line buffer. **Not written:** CLUT7+7, RGB555, mosaic files, external video and the slave sync modes. A plane in a mode not written is transparent. Nothing takes the picture to a display yet: the core has no top level |
+| MCD212, picture | `rtl/cdi_mcd212_picture.sv`: the decoder's registers and CLUT, bitmap files in CLUT7 and DYUV on either plane and CLUT8 on plane A, and run-length files in CLUT7 on either plane, at normal resolution; bitmap files in CLUT4 and run-length files of pixel pairs on either plane at double resolution, 768 pixels a line, beside a plane at normal resolution; RGB555 bitmaps on plane B with their transparency bit; the colour key with its mask, region control (both region flags in either mode, and weights changed along a line), overlay in either order and mixing by the weights, the backdrop, the cursor with its blink, and HSYNC, VSYNC and blanking for the master mode. The picture comes out one line late, from a line buffer. **Not written:** CLUT7+7, RGB555, mosaic files, external video and the slave sync modes. A plane in a mode not written is transparent. Nothing takes the picture to a display yet: the core has no top level |
 | Machine | `rtl/cdi_machine.sv` joins the two, deselects the MCD212 for the board's devices at `h300000`-`h3FFFFF`, holds the clock and the slave, and puts the MCD212's interrupt on INT1N and the slave's on IN2N with an autovector. The DRAM, the ROM, the rest of the board's devices, two pointers and the slave's channel to the CD drive are ports |
 | Clock and non-volatile RAM | `rtl/cdi_m48t08.sv`: the M48T08's 8K bytes and its clock and calendar, with the read, write and stop bits. It takes a pulse each second from the machine. Nothing loads or saves its contents yet |
 | Slave processor, host side | `rtl/cdi_hc05i8_host.sv`: the MC68HC05i8's M68000 interface as the 68070 sees it, four channels of four-byte FIFOs each way with their status, interrupt and mode registers. The microcontroller's side is ports |
@@ -190,11 +190,11 @@ decoding sample for sample and follow one another with no gap. Whether
 a player gives the same break is not known.
 
 Double resolution: in 1300 million clocks of the title no coding method
-load chooses CLUT4 (only off, CLUT8, CLUT7 and DYUV) and no DCR write sets
-CM; the ICA and DCA instructions that can also set it were not logged. Its
-26 pictures and its sound are the same, byte for byte, with
-768 pixels a line as with 384. Only this title has been run, so nothing
-here comes from a disc that uses CLUT4.
+load chooses CLUT4 or RGB555 (only off, CLUT8, CLUT7 and DYUV), and CM is
+never set, by a DCR write or by a display-parameters instruction (only
+h70000000, h78000400 and h78000402 are loaded). Its 26 pictures and its sound are the same, byte for byte, with
+768 pixels a line as with 384, and with RGB555 written. Only this title
+has been run, so nothing here comes from a disc that uses CLUT4 or RGB555.
 
 Region control: in 1250 million clocks the title loads no region register
 with anything in it, but the player's own start screen does, with the
@@ -358,7 +358,14 @@ Where the data sheet disagrees with itself:
   CLUT7.
 - Section 6.2.2 says a 3-bit colour has "a 0 in the MSB" above it; figure
   6-4 draws bit 3 of the byte as 1 for a single pair and 0 for a run. Bit 3
-  is not looked at: the fourth bit is always 0.
+  is not looked at: the fourth bit is always 0, as the Green Book has it
+  (V.4.4.8: "the most significant bit set to 0 by the decoder").
+
+The data sheet does not say how RGB555 takes its pixels from the two
+channels. The Green Book's chapter V (V.4.4.4) does: the 16-bit pixel "is
+split into two halves, upper and lower, the first in image store 0 and the
+second in image store 1". Store 0 is taken to be channel 1's, as path 0 is
+plane A: T, red and green's top two bits come from channel 1.
 
 ## Verification
 
@@ -393,7 +400,17 @@ plane on either plane, over the other in CLUT4, and mixed with each; run-length 
 pixel pairs on each plane, with bit 3 of their bytes either way, runs cut
 at the line's width and runs to the end; CM and the coding method
 disagreeing, both ways, on each plane, in bitmap and run-length files; and both planes in
-CLUT4 with a DRAM a clock slow. It fails if a byte's two nibbles are
+CLUT4 with a DRAM a clock slow. RGB555 is checked the same way against
+section 7.3, figure 7-4 and the Green Book's split: two lines of random
+pixels, with plane A in CLUT7 or CLUT8's code and hidden; never
+transparent, transparent where T is set and where it is clear, the colour
+key false with every colour masked, region flag 0, and mixed with a
+weight; either CM bit set or a run-length file on either channel; and a
+DRAM a clock slow. It fails if the two bytes are swapped, if T is ignored,
+if the colour key can be true, if the pixel goes through the CLUT, if plane
+A shows, if channel 1's address does not advance, if the colour fields are
+a bit out, or if a CM bit or a run-length file is allowed. Double
+resolution fails if a byte's two nibbles are
 swapped, if plane B's sixteen colours come from bank 0, if a pixel at
 normal resolution is not shown twice, if DYUV steps at each of the 768,
 if bit 3 of a pair is looked at, if CM set allows another method on

@@ -8,11 +8,9 @@
 // Written: bitmap files in CLUT7 and DYUV on either plane and CLUT8 on plane
 // A, and run-length files in CLUT7 on either plane, at normal resolution;
 // bitmap files in CLUT4 and run-length files of pixel pairs on either plane
-// at double resolution.
-// Not written, and shown as a transparent plane: CLUT7+7; RGB555; mosaic
-// files.
-// Not written at all: the transparency bit of RGB555; external video; the
-// slave sync modes.
+// at double resolution; RGB555 bitmaps on plane B.
+// Not written, and shown as a transparent plane: CLUT7+7; mosaic files.
+// Not written at all: external video; the slave sync modes.
 //
 // Region control, section 8.1 and tables 5-31 and 5-32: eight registers,
 // each an operation, a region flag, a weight and a position in double
@@ -56,6 +54,14 @@
 // shows each of its pixels twice. Everything after the CLUT, the key, region
 // control, overlay and mixing, works on the 768 pixels.
 //
+// RGB555, section 7.3: plane B's coding method 0001, whatever plane A's,
+// takes a byte from each channel for each pixel and shows them on plane B
+// as T, R, G and B (figure 7-4), five bits each with three zeros below; no
+// CLUT. The Green Book (V.4.4.4) splits the pixel "into two halves, upper
+// and lower, the first in image store 0 and the second in image store 1":
+// T, R and green's top two bits from channel 1, the rest from channel 2.
+// Plane A shows nothing (table 7-4). Transparency code 2 is T set.
+//
 // The DRAM: each plane needs half a line's width in word reads, 192 for each
 // of 384 bytes, between the end of the line's DCA and the next line, and the
 // decoder takes four clocks a word, one for each of the 768 pixels. Pixels
@@ -79,10 +85,17 @@
 //     method but CLUT4, or CLUT4 with CM clear, is a transparent plane, and
 //     so is either for a run-length file. Table 7-2 pairs CLUT4 with CM set
 //     and the others with it clear.
+//   - Image store 0, the RGB555 pixel's upper half, is channel 1's: the
+//     Green Book numbers its stores as it numbers its paths, path 0 being
+//     plane A. RGB555 needs both CM bits clear and a bitmap file on both
+//     channels, or plane B is transparent.
+//   - T is false for a CLUT or DYUV pixel, and the colour key is false for
+//     an RGB555 one: section 8.1 gives the key for CLUT pixels only.
 //   - A run-length file is one of pixel pairs when its channel is in CLUT4.
 //     Bit 3 of its byte is not looked at: each 3-bit colour has a 0 above
-//     it, as the text says, though figure 6-4 draws bit 3 as 1 for a single
-//     pair and 0 for a run.
+//     it, as the text says and the Green Book (V.4.4.8: "the most
+//     significant bit set to 0 by the decoder"), though figure 6-4 draws
+//     bit 3 as 1 for a single pair and 0 for a run.
 //   - A weight a region register gives is the plane's weight register from
 //     then on, until it is changed again: section 8.1 resets only the flags
 //     at each line.
@@ -152,11 +165,12 @@ module cdi_mcd212_picture (
         return {c[2] ? on : 8'd16, c[1] ? on : 8'd16, c[0] ? on : 8'd16};
     endfunction
     // Table 5-19, with no transparency bit.
-    function automatic logic transparent(input logic [3:0] code, input logic key, input logic rf0, input logic rf1);
+    function automatic logic transparent(input logic [3:0] code, input logic key, input logic tbit, input logic rf0, input logic rf1);
         logic t;
         case (code[2:0])
             3'd0: t = 1'b1;
             3'd1: t = key;
+            3'd2: t = tbit;
             3'd3: t = rf0;
             3'd4: t = rf1;
             3'd5: t = rf0 || key;
@@ -204,6 +218,7 @@ module cdi_mcd212_picture (
     typedef enum logic [2:0] {IDLE, WAIT, SETTLE, FILL, WORD, PUSH, FLUSH} state_t;
     state_t      state;
     logic        restart, on_a, on_b, clut8, dyuv_a, dyuv_b, clut4_a, clut4_b;
+    logic        rgb555, hide_a;           // RGB555 on plane B; channel 1 read for it, plane A not shown
     logic [23:0] start_a, start_b;         // the DYUV start values: Y, U, V
     logic [21:0] va1, va2;                 // the video address counters
     logic [8:0]  width, x;
@@ -233,7 +248,8 @@ module cdi_mcd212_picture (
     logic [8:0]  pair_x;
     logic [23:0] at_a, at_b;               // DYUV: the Y, U and V so far on this line
     logic [23:0] yuv_a, yuv_b, rgb_a, rgb_b;
-    logic        key_a_true, key_b_true;
+    logic        key_a_true, key_b_true, t_b;
+    logic [15:0] direct_in;              // an RGB555 pixel
     logic        s1_valid, s2_valid, s3_valid;
     logic [9:0]  s1_x, s2_x, s3_x;         // in double resolution
     logic [23:0] s3_rgb;
@@ -254,6 +270,9 @@ module cdi_mcd212_picture (
                    !file1[1] && (method_a == 4'b0001 || method_a == 4'b0011 || method_a == 4'b0101);
     wire plane_b = cm2 ? method_b == 4'b1011 && (runs_b || !file2[1]) :
                    runs_b ? method_b == 4'b0011 : !file2[1] && (method_b == 4'b0011 || method_b == 4'b0101);
+    wire direct = method_b == 4'b0001 && !cm1 && !cm2 && !file1[1] && !file2[1];
+    wire read_a = plane_a || direct;
+    wire read_b = plane_b || direct;
 
     assign fetch_req = state == WORD;
     assign fetch_addr = list[plane].at[21:1];
@@ -417,8 +436,8 @@ module cdi_mcd212_picture (
             end
         end
     end
-    wire there_a = on_a && !transparent(ta, key_a_true, fn[0], fn[1]);
-    wire there_b = on_b && !transparent(tb, key_b_true, fn[0], fn[1]);
+    wire there_a = on_a && !hide_a && !transparent(ta, key_a_true, 1'b0, fn[0], fn[1]);
+    wire there_b = on_b && !transparent(tb, key_b_true, t_b, fn[0], fn[1]);
     wire show_a = there_a && !(mx && b_front && there_b);
     wire show_b = there_b && !(mx && !b_front && there_a);
     function automatic logic [7:0] mix(input logic [7:0] ca, input logic sa, input logic [7:0] cb, input logic sb);
@@ -504,8 +523,10 @@ module cdi_mcd212_picture (
                 state <= SETTLE;
             end
             SETTLE: if (!busy && !instr1_valid && !instr2_valid) begin
-                on_a <= plane_a;
-                on_b <= plane_b;
+                on_a <= read_a;
+                hide_a <= direct;
+                rgb555 <= direct;
+                on_b <= read_b;
                 clut8 <= method_a == 4'b0001 && !runs_a;
                 dyuv_a <= method_a == 4'b0101;
                 dyuv_b <= method_b == 4'b0101;
@@ -518,11 +539,11 @@ module cdi_mcd212_picture (
                 runs[1] <= runs_b;
                 list[0] <= list_t'({runs_a ? va1 : {va1[21:1], 1'b0}, 36'd0});
                 list[1] <= list_t'({runs_b ? va2 : {va2[21:1], 1'b0}, 36'd0});
-                if (plane_a && !runs_a) va1 <= va1 + 22'(bitmap_width);
-                if (plane_b && !runs_b) va2 <= va2 + 22'(bitmap_width);
-                plane <= !plane_a;
-                open <= plane_a || plane_b;
-                state <= !plane_a && !plane_b ? IDLE : (plane_a ? runs_a : runs_b) ? FILL : WORD;
+                if (read_a && !runs_a) va1 <= va1 + 22'(bitmap_width);
+                if (read_b && !runs_b) va2 <= va2 + 22'(bitmap_width);
+                plane <= !read_a;
+                open <= read_a || read_b;
+                state <= !read_a && !read_b ? IDLE : (read_a ? runs_a : runs_b) ? FILL : WORD;
             end
             // A plane's pair: a word of a bitmap, or as much of a list as
             // gives two pixels.
@@ -594,6 +615,7 @@ module cdi_mcd212_picture (
             if (sub == 2'd3) pair_valid <= 1'b0;
             yuv_a <= delta(at_a, pair_a, next_a, sub[1], pair_last);
             yuv_b <= delta(at_b, pair_b, next_b, sub[1], pair_last);
+            direct_in <= {byte_a, byte_b};   // CHOICE: channel 1's byte the upper half
             // The Y goes on from each pixel, the U and V from each pair's
             // first, once each pixel has been shown twice.
             if (sub[0]) begin
@@ -604,9 +626,11 @@ module cdi_mcd212_picture (
         s2_valid <= s1_valid;
         s2_x <= s1_x;
         rgb_a <= dyuv_a ? matrix(yuv_a) : {colour_a[17:12], 2'b00, colour_a[11:6], 2'b00, colour_a[5:0], 2'b00};
-        rgb_b <= dyuv_b ? matrix(yuv_b) : {colour_b[17:12], 2'b00, colour_b[11:6], 2'b00, colour_b[5:0], 2'b00};
+        rgb_b <= rgb555 ? {direct_in[14:10], 3'b000, direct_in[9:5], 3'b000, direct_in[4:0], 3'b000} :
+                 dyuv_b ? matrix(yuv_b) : {colour_b[17:12], 2'b00, colour_b[11:6], 2'b00, colour_b[5:0], 2'b00};
+        t_b <= rgb555 && direct_in[15];
         key_a_true <= !dyuv_a && key_is_a;
-        key_b_true <= !dyuv_b && key_is_b;
+        key_b_true <= !dyuv_b && !rgb555 && key_is_b;
         s3_valid <= s2_valid;
         s3_x <= s2_x;
         s3_rgb <= mixed;

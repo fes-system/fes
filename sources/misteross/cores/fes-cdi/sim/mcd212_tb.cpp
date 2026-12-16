@@ -1224,6 +1224,112 @@ void doubles() {
     equal("double resolution: both planes in CLUT4 are read in time with a DRAM a clock slow", wrong, 0);
 }
 
+
+// RGB555, section 7.3 and figure 7-4, against the rules restated here: two
+// lines of random pixels, each a byte from channel 1 (T, red and green's top)
+// and a byte from channel 2, shown on plane B with plane A hidden, under the
+// transparency codes that can see them, region control, and mixing.
+void direct() {
+    constexpr uint32_t A = 0x010000, B = 0x210000, RA = 0x016001, RB = 0x224001;
+    constexpr uint32_t BACKDROP = 0xff1010;
+    Part part;
+    part.keep = true;
+    part.reset();
+    part.end_swap();
+    uint32_t seed = 9090;
+    auto rnd = [&](unsigned n) { seed = seed * 1103515245u + 12345u; return (seed >> 8) % n; };
+    uint16_t pixels[768];
+    for (unsigned n = 0; n < 768; n += 2) {
+        for (unsigned k = n; k < n + 2; ++k) pixels[k] = uint16_t(rnd(65536));
+        part.write(A + n, uint16_t((pixels[n] & 0xff00) | pixels[n + 1] >> 8));
+        part.write(B + n, uint16_t((pixels[n] & 0xff) << 8 | (pixels[n + 1] & 0xff)));
+    }
+    // Plane A's CLUT and key, so that a plane A shown would show.
+    part.put(0x200400, {0x10000000, 0x50210000});
+    part.write(DCR2, 0x0200);
+    part.write(DCR1, 0xc200);
+    struct Look {
+        const char *name;
+        unsigned method_a, ta, tb;
+        bool overlay;
+        unsigned wb;
+        bool region;
+    };
+    const Look looks[] = {
+        {"never transparent, plane A in CLUT7 hidden", 3, 8, 8, true, 63, false},
+        {"plane A's method CLUT8's code: still RGB555", 1, 8, 8, true, 63, false},
+        {"transparent where T is set", 0, 0, 2, true, 63, false},
+        {"transparent where T is clear", 0, 0, 10, true, 63, false},
+        {"the colour key, every colour masked, is false", 3, 0, 1, true, 63, false},
+        {"transparent in region 0", 0, 0, 3, true, 63, true},
+        {"mixed with a weight", 3, 8, 8, false, 40, false},
+    };
+    auto level = [](int e, int w) {
+        const int v = ((e * w) >> 6) + 16;
+        return uint32_t(v < 0 ? 0 : v > 255 ? 255 : v);
+    };
+    for (const Look &l : looks) {
+        part.put(0x200400, {0x78000000, 0xc6202020, 0xc9fcfcfc, 0xdc000000 | l.wb, 0x10000000, 0x50000000 | B});
+        part.put(0x400, {0x78000000, 0xc0000100 | l.method_a, 0xc1000000 | uint32_t(l.overlay) << 23 | l.tb << 8 | l.ta,
+                         0xc2000000, 0xc3000000, 0x80fc0000, 0x81fc0000, 0x82fc0000, 0x83fc0000, 0xc4fc0000, 0xc7fcfcfc,
+                         0xd800000c, 0xdb00003f, 0xce000000,
+                         l.region ? 0xd090012c : 0xd0000000, 0xd18001f4, 0xd2000000, 0x10000000, 0x50000000 | A});
+        part.shown();
+        unsigned wrong = 0, first = 0, hidden = 0;
+        for (unsigned line = 0; line < 2; ++line)
+            for (unsigned px = 0; px < 768; ++px) {
+                const uint16_t p = pixels[384 * line + px / 2];
+                const bool t = p & 0x8000, rf0 = l.region && px >= 300 && px < 500;
+                bool transparent = l.tb == 2 ? t : l.tb == 10 ? !t : l.tb == 3 ? rf0 : false;
+                hidden += transparent;
+                const int r = (p >> 10 & 31) << 3, g = (p >> 5 & 31) << 3, b = (p & 31) << 3;
+                const uint32_t want = transparent ? BACKDROP :
+                    level(r - 16, int(l.wb)) << 16 | level(g - 16, int(l.wb)) << 8 | level(b - 16, int(l.wb));
+                if (part.pixel(line, px) != want && !wrong++) {
+                    first = line << 16 | px;
+                    std::printf("    got %06x want %06x\n", part.pixel(line, px), want);
+                }
+            }
+        if (wrong) std::printf("  %s: %u wrong, the first line %u x %u\n", l.name, wrong, first >> 16, first & 0xffff);
+        equal(std::string("RGB555: ") + l.name + ", every pixel", wrong, 0);
+        if (l.tb != 8 && l.tb != 1) equal(std::string("RGB555: ") + l.name + " has pixels both ways", hidden > 50 && hidden < 1400, 1);
+    }
+
+    // Both CM bits clear and bitmaps on both channels, or plane B is transparent.
+    for (int n = 0; n < 4; ++n) {
+        const bool cm = n < 2, ch2 = n & 1;
+        part.write(DCR1, cm && !ch2 ? 0xca00 : 0xc200);
+        part.write(DCR2, cm && ch2 ? 0x0a00 : 0x0200);
+        part.put(0x200400, {0x78000000u | (cm && ch2 ? 0x10u : 0u) | (!cm && ch2 ? 2u : 0u), 0xdc00003f, 0x10000000,
+                            0x50000000 | (!cm && ch2 ? RB : B)});
+        part.put(0x400, {0x78000000u | (cm && !ch2 ? 0x10u : 0u) | (!cm && !ch2 ? 2u : 0u), 0xc0000100, 0xc1800800, 0xc2000000,
+                         0xd800000c, 0xd0000000, 0x10000000, 0x50000000 | (!cm && !ch2 ? RA : A)});
+        part.shown();
+        char name[96];
+        std::snprintf(name, sizeof name, "RGB555: %s on channel %d is a transparent plane", cm ? "CM set" : "a run-length file", ch2 ? 2 : 1);
+        equal(name, part.pixel(0, 0) == BACKDROP && part.pixel(1, 767) == BACKDROP, 1);
+    }
+
+    // With a DRAM a clock slow and the processor in it.
+    part.write(DCR1, 0xc200);
+    part.write(DCR2, 0x0200);
+    part.put(0x200400, {0x78000000, 0xdc00003f, 0x10000000, 0x50000000 | B});
+    part.put(0x400, {0x78000000, 0xc0000100, 0xc1800800, 0xc2000000, 0xd800000c, 0xd0000000, 0x10000000, 0x50000000 | A});
+    part.shown();
+    const std::vector<Part::Row> fast(part.picture.begin(), part.picture.begin() + 2);
+    part.slow = 1;
+    {
+        const unsigned start = part.fields_out;
+        unsigned n = 0;
+        while (part.fields_out < start + 3) part.write(0x8000 + 2 * (n++ & 0xff), 0);
+    }
+    part.slow = 0;
+    unsigned wrong = 0;
+    for (unsigned line = 0; line < 2; ++line)
+        for (unsigned px = 0; px < 768; ++px) wrong += part.picture[line][px] != fast[line][px];
+    equal("RGB555: read in time with a DRAM a clock slow", wrong, 0);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -1238,6 +1344,7 @@ int main(int argc, char **argv) {
     picture();
     regions();
     doubles();
+    direct();
     std::printf(failures ? "cdi_mcd212: %d failures\n" : "cdi_mcd212: PASS\n", failures);
     return failures ? 1 : 0;
 }
