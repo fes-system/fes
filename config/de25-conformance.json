@@ -1727,6 +1727,58 @@
           "settle": 5
         },
         {
+          "name": "timed_imported",
+          "cli": [
+            "core-media-install",
+            "fixture:nes-fes-ntsc-timed.nes"
+          ],
+          "bind": {
+            "timed": "media_id"
+          }
+        },
+        {
+          "name": "timed_entry",
+          "cli": [
+            "core-entry",
+            "FES NES NTSC {stamp}",
+            "{package_id}",
+            "blob",
+            "{timed}"
+          ],
+          "bind": {
+            "timed_game": "game_id"
+          }
+        },
+        {
+          "name": "stop_timed",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "timed_runs",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{timed_game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "FES NES NTSC"
+          }
+        },
+        {
+          "name": "stop_timed_run",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
           "name": "pal_imported",
           "cli": [
             "core-media-install",

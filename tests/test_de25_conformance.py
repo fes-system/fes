@@ -452,6 +452,10 @@ class Fixtures(unittest.TestCase):
             with self.subTest(cycles=cycles):
                 self.assertEqual(self.run_nes(data, cycles), rows)
                 self.assertEqual(self.run_nes(data, cycles, miss=True), rows)
+        # The NTSC header changes only the timing byte.
+        ntsc_header = conf.nes_region_rom(pal=False)
+        self.assertEqual(ntsc_header[12], 0)
+        self.assertEqual(ntsc_header[:12] + ntsc_header[13:], data[:12] + data[13:])
         # The text cartridge runs on the same model.
         text = conf.nes_text_rom("FES NES OK")
         self.assertEqual(self.run_nes(text, 29781), text[16 + 0x90:16 + 0xD0])
