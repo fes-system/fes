@@ -196,10 +196,12 @@ h70000000, h78000400 and h78000402 are loaded). Its 26 pictures and its sound ar
 768 pixels a line as with 384, and with RGB555 written. Only this title
 has been run, so nothing here comes from a disc that uses CLUT4 or RGB555.
 
-Backgammon, a second title, has no CLUT4 or RGB555 either. Its sectors
-with a coding byte of 0, which reads as CLUT4, carry byte values
-clustered at 0 and hF, and its pictures in MAME never differ within a
-pixel pair, so the byte is taken as unset. It stopped the core instead:
+Backgammon, a second title, shows no CLUT4 or RGB555 in its first film.
+The film's video sectors have a coding byte of 0, which reads as CLUT4,
+but their bytes cluster at 0 and hF; in six of MAME's pictures of the
+film no pixel pair has two different halves; and the core plays the film
+as MAME does loading only CLUT7 and DYUV methods, with CM never set. So
+the byte is taken as unset there. The rest of the disc is not checked. It stopped the core instead:
 after the player's start screen the picture stayed black while the ROM
 played the whole of its first film, the AIM bumper, to the end of the
 file and beyond, with both planes' weights left at 0. The ROM took every
