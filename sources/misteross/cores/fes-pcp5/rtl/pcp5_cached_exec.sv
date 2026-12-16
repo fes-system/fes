@@ -40,7 +40,7 @@ module pcp5_cached_exec (
 `endif
         .insn_bytes(window_bytes),.insn_count(window_count),.insn_window(),.insn_extent(),
         .insn_any(),.insn_full(),.insn_locked(),.insn_held_count(),
-        .arriving_head(),.arriving_ahead(),.arriving_line(),.held_lines()
+        .arriving_head(),.arriving_ahead(),.arriving_line(),.ahead_held(),.held_lines()
     );
     pcp5_exec exec (
         .bounded_x87(1'b0),.string_admit(1'b0),.string_busy(),.string_partial(),.fp_cr0(3'd0),.fp_cs(16'd0),.fp_ds(16'd0),.fp_ss(16'd0),
@@ -117,6 +117,8 @@ module pcp5_fetch_window (
     // after it. The packet register can take it from here on the same edge.
     output logic arriving_head, arriving_ahead,
     output logic [127:0] arriving_line,
+    // The line after pc's is held as well as pc's own.
+    output logic ahead_held,
     output logic [1:0][27:0] held_lines     // physical tags of both banks, valid or not
 );
     logic [127:0] line_buf [2];
@@ -173,6 +175,7 @@ module pcp5_fetch_window (
     assign arriving_head = arriving && !have_head;
     assign arriving_ahead = arriving && have_head;
     assign arriving_line = if_early_data;
+    assign ahead_held = have_ahead;
     always_ff @(posedge clk) begin
         if (reset) begin
             line_valid <= 0;
