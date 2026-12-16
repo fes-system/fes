@@ -579,8 +579,9 @@ NES_PAL_TEXT = "FES NES PAL"
 NES_NTSC_TEXT = "FES NES NTSC"
 
 
-def nes_region_rom() -> bytes:
-    """An NES 2.0 NROM cartridge whose header names PAL timing. It times one
+def nes_region_rom(pal: bool = True) -> bytes:
+    """An NES 2.0 NROM cartridge whose header names PAL timing (or NTSC with
+    pal False). It times one
     frame in CPU cycles and shows NES_PAL_TEXT for a 50 Hz frame (PAL 33,248
     or Dendy 35,464 cycles) or NES_NTSC_TEXT for a 60 Hz one (29,781), laid
     out as nes_text_rom lays out its message.
@@ -621,8 +622,8 @@ def nes_region_rom() -> bytes:
     prg[0x110:0x150] = ntsc_rows                          # C110
     prg[0x150:0x190] = pal_rows                           # C150
     prg[0x3FFA:0x4000] = bytes([0x8D, 0xC0, 0x00, 0xC0, 0x8D, 0xC0])  # NMI, RESET, IRQ
-    # NES 2.0 (byte 7 bits 2-3 = 2), no PRG or CHR RAM, timing 1: PAL.
-    header = b"NES\x1a" + bytes([1, 1, 0, 0x08, 0, 0, 0, 0, 0x01, 0, 0, 0])
+    # NES 2.0 (byte 7 bits 2-3 = 2), no PRG or CHR RAM, timing 1 (PAL) or 0 (NTSC).
+    header = b"NES\x1a" + bytes([1, 1, 0, 0x08, 0, 0, 0, 0, 1 if pal else 0, 0, 0, 0])
     return header + bytes(prg) + bytes(chr_rom)
 
 
@@ -681,6 +682,7 @@ FIXTURES = {
     "trdos-fes-blank.trd": trdos_blank_trd,
     "pc386-freedos.img": pc386_freedos,
     "nes-fes-text.nes": lambda: nes_text_rom("FES NES OK"),
+    "nes-fes-ntsc-timed.nes": lambda: nes_region_rom(pal=False),
     "nes-fes-pal.nes": nes_region_rom,
     "nes-240p-suite.nes": nes_240p_suite,
 }
