@@ -58,9 +58,10 @@ PORT_TABLES = 'config/port-signoff'
 REPOSITORY = HERE.parents[4]
 EMU_TOKEN = '<emu>'
 # A port basis may leave out its count only for these rules, whose rows change
-# from fit to fit. Endpoint tension (TMC-20602) is a placement advisory; timing
-# is gated separately. Its basis names registers inside emu (Deano, 16 Dec 2026).
-UNCOUNTED = {'TMC-20602'}
+# from fit to fit. Endpoint tension (TMC-20602) and recoverable pipelining
+# (FLP-40006) are placement and area advisories; timing is gated separately.
+# Their bases name registers or buses inside emu (Deano, 16 Dec 2026).
+UNCOUNTED = {'TMC-20602', 'FLP-40006'}
 NODE_COLUMNS = {'From', 'To', 'Starting node', 'Driver', 'Source Nodes', 'Synchronization Nodes', 'Bus Name',
                 'Register Name'}
 SDC = 'combined/hps/project/fes_mailbox/machine-clocks.sdc'

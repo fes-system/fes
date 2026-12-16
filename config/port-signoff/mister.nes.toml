@@ -3,7 +3,8 @@
 # row of it matches exactly one basis here or in the shell's table
 # (sources/misteross/boards/de25nano/mister_shell/signoff_bases.py). Patterns
 # are Python regular expressions over the report's cells; <emu> is the core's
-# emu instance. Counts are exact. Review a change to this file in the PR that
+# emu instance. Counts are exact, except that TMC-20602 and FLP-40006 bases
+# carry none (machine_findings.UNCOUNTED). Review a change to this file in the PR that
 # moves the port's pin.
 version = 1
 
@@ -18,9 +19,8 @@ loader's state and gates its loading flag. Both loads are in clk."""
 [[basis]]
 rule = "FLP-40006"
 name = "vrc7-phase-pipeline"
-count = 1
 match = { 0 = '<emu>nes\|multi_mapper\|snd_vrc7\|ym2143vrc7\|opll\|u_pg\|u_phsh\|bits', 1 = '-1' }
-qualifier = """Area advisory, some fits only (Deano, 16 Dec 2026): Quartus suggests \
+qualifier = """Area advisory, some fits only, so no fixed count (Deano, 16 Dec 2026): Quartus suggests \
 removing one pipeline stage from the VRC7 sound chip's phase register bus \
 (jtopl's u_pg|u_phsh|bits, 28 bits, 45.92 ns of slack at b0f6e003). The stage \
 is part of the YM2413 model's own phase pipeline; removing it is an RTL \
