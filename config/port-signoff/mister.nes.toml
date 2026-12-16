@@ -14,3 +14,11 @@ count = 1
 match = { 0 = '<emu>downloading' }
 qualifier = """hps_io's downloading flag, registered in clk, clears the backup RAM \
 loader's state and gates its loading flag. Both loads are in clk."""
+
+[[basis]]
+rule = "LNT-30010"
+name = "t65-reset"
+count = 1
+match = { 0 = '<emu>nes\|cpu\|Res_n_i' }
+qualifier = """T65's Res_n_i, registered in clk, is the CPU's synchronous reset and holds \
+NMI_entered while it is low, so it reaches that register's enable. Both are in clk."""
