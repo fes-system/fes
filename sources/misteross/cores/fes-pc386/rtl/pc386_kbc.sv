@@ -459,7 +459,7 @@ module pc386_ps2_mouse #(
     reg [7:0] last_sent;
     reg [1:0] buttons;
     reg buttons_changed;
-    reg signed [15:0] x, y;              // quarter counts
+    reg signed [19:0] x, y;              // quarter counts
     reg [16:0] sample_timer;
     reg [15:0] button_wait;
     reg [2:0] pushing;
@@ -476,13 +476,13 @@ module pc386_ps2_mouse #(
     // This packet's counts: whole counts, clamped to +-255.
     // Truncate negative quarter-counts toward zero and keep any remainder for
     // a later packet.
-    wire signed [13:0] whole_x = $signed(x[15:2]) + ((x[15] && x[1:0] != 2'b00) ? 14'sd1 : 14'sd0);
-    wire signed [13:0] whole_y = $signed(y[15:2]) + ((y[15] && y[1:0] != 2'b00) ? 14'sd1 : 14'sd0);
-    wire signed [8:0] report_x = (!whole_x[13] && |whole_x[12:8]) ? 9'sd255 :
-                                 (whole_x[13] && !(&whole_x[12:8] && |whole_x[7:0])) ? -9'sd255 :
+    wire signed [17:0] whole_x = $signed(x[19:2]) + ((x[19] && x[1:0] != 2'b00) ? 18'sd1 : 18'sd0);
+    wire signed [17:0] whole_y = $signed(y[19:2]) + ((y[19] && y[1:0] != 2'b00) ? 18'sd1 : 18'sd0);
+    wire signed [8:0] report_x = (!whole_x[17] && |whole_x[16:8]) ? 9'sd255 :
+                                 (whole_x[17] && !(&whole_x[16:8] && |whole_x[7:0])) ? -9'sd255 :
                                  whole_x[8:0];
-    wire signed [8:0] report_y = (!whole_y[13] && |whole_y[12:8]) ? 9'sd255 :
-                                 (whole_y[13] && !(&whole_y[12:8] && |whole_y[7:0])) ? -9'sd255 :
+    wire signed [8:0] report_y = (!whole_y[17] && |whole_y[16:8]) ? 9'sd255 :
+                                 (whole_y[17] && !(&whole_y[16:8] && |whole_y[7:0])) ? -9'sd255 :
                                  whole_y[8:0];
     function automatic signed [8:0] scale21(input signed [8:0] value);
         // Keep the signed value throughout. Only the small magnitudes
@@ -550,10 +550,10 @@ module pc386_ps2_mouse #(
     wire signed [11:0] raw_dx = $signed({{4{move_dx[7]}}, move_dx}) <<< resolution;
     wire signed [11:0] raw_dy = $signed({{4{move_dy[7]}}, move_dy}) <<< resolution;
     wire signed [11:0] delta_dy = DY_DOWN != 0 ? -raw_dy : raw_dy;
-    wire signed [15:0] add_x = accept ? {{4{raw_dx[11]}}, raw_dx} : 16'sd0;
-    wire signed [15:0] add_y = accept ? {{4{delta_dy[11]}}, delta_dy} : 16'sd0;
-    wire signed [15:0] sub_x = send_packet ? {{5{report_x[8]}}, report_x, 2'b00} : 16'sd0;
-    wire signed [15:0] sub_y = send_packet ? {{5{report_y[8]}}, report_y, 2'b00} : 16'sd0;
+    wire signed [19:0] add_x = accept ? $signed({{8{raw_dx[11]}}, raw_dx}) : 20'sd0;
+    wire signed [19:0] add_y = accept ? $signed({{8{delta_dy[11]}}, delta_dy}) : 20'sd0;
+    wire signed [19:0] sub_x = send_packet ? $signed({{9{report_x[8]}}, report_x, 2'b00}) : 20'sd0;
+    wire signed [19:0] sub_y = send_packet ? $signed({{9{report_y[8]}}, report_y, 2'b00}) : 20'sd0;
 
     always @(posedge clk) begin
         clear <= 0;
