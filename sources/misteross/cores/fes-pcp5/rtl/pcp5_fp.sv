@@ -641,11 +641,17 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // Quake's DOS runtime unmasks invalid operations and divide by zero.
     // These exceptions suppress the result and any associated stack pop, so
     // nothing younger may issue until the raising operation has retired.
+    // So does an unmasked denormal operand. The three are found before the
+    // result is; unmasked precision is found with it, and the result is
+    // written and the stack popped as if it were masked.
     wire serial = |unmasked;
+    // The pipes run x87 instructions with the invalid operation and the
+    // zero divide unmasked, and with no other. Under any other open mask
+    // the sequencer issues every one, each alone in the queue.
     wire masks_supported = (unmasked & 6'b111010) == 0;
     assign queue_open = masks_supported && !pending_error && !trig_active && !exception_hold;
     wire [5:0] result_flags = result.flags | incoming_flags[result_slot];
-    wire result_unmasked = |(result_flags & unmasked);
+    wire result_unmasked = |(result_flags & unmasked & 6'b000111);
     wire returning_value = result_valid && !trig_active && writes_value[result_slot];
     wire commit_forward = returning_value && !result_unmasked;
 `ifdef PCP5_HIGH_CLOCK
@@ -739,7 +745,12 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire [79:0] answer_value = log_zero ? {!argi[79],15'h7fff,64'h8000000000000000} :
                                {answer_sign,zero_answer ? 79'd0 :
                                 {second_zero ? 15'h4000 : 15'h3fff,56'hc90fdaa22168c2,axis_up ? 8'h35 : 8'h34}};
-    wire trig_calculate = action == TRIG && !is_zero(arg0) && !trig_range && !trig_fault && !trig_answer;
+    // A denormal ST(0) with its exception unmasked ends the instruction
+    // before the engine starts.
+    wire trig_denormal_trap = action == TRIG && valid[src0] && is_denormal(arg0) && unmasked[1] &&
+                              !trig_fault && !trig_answer;
+    wire trig_calculate = action == TRIG && !is_zero(arg0) && !trig_range && !trig_fault && !trig_answer &&
+                          !trig_denormal_trap;
     // FBLD pushes its packed decimal as a load does, and the engine sums
     // the eighteen digits of what is then ST(0) into the same register. The
     // sum is exact, a zero where every digit is, and the sign is the
@@ -1071,18 +1082,27 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     logic [31:0] real32_result;
     logic [63:0] real64_result;
     logic [6:0] real32_flags, real64_flags;
-    logic real32_increment, real64_increment;
+    logic real32_increment, real64_increment, real32_small, real64_small;
     pcp5_narrow_real #(.EXP_BITS(8),.FRAC_BITS(23)) narrow32 (
         .value(arg0),.valid(valid[src0]),.round_control(control_word[11:10]),
-        .stored(real32_result),.flags(real32_flags),.incremented(real32_increment)
+        .stored(real32_result),.flags(real32_flags),.incremented(real32_increment),.below_format(real32_small)
     );
     pcp5_narrow_real #(.EXP_BITS(11),.FRAC_BITS(52)) narrow64 (
         .value(arg0),.valid(valid[src0]),.round_control(control_word[11:10]),
-        .stored(real64_result),.flags(real64_flags),.incremented(real64_increment)
+        .stored(real64_result),.flags(real64_flags),.incremented(real64_increment),.below_format(real64_small)
     );
     wire wide_real_store = format == REAL64;
-    wire [6:0] real_store_flags = wide_real_store ? real64_flags : real32_flags;
-    wire real_store_increment = wide_real_store ? real64_increment : real32_increment;
+    wire [6:0] narrowed_flags = wide_real_store ? real64_flags : real32_flags;
+    // FST and FSTP to memory with the overflow or the underflow unmasked
+    // and raised store nothing and pop nothing, and set that flag alone.
+    // Unmasked, the underflow is raised for a value too small for the
+    // format whether or not rounding it loses anything.
+    wire store_overflow = narrowed_flags[3] && unmasked[3];
+    wire store_underflow = (wide_real_store ? real64_small : real32_small) && unmasked[4];
+    wire store_trap = action == STORE_REAL && (store_overflow || store_underflow);
+    wire [6:0] real_store_flags = store_overflow ? 7'h08 : store_underflow ? 7'h10 : narrowed_flags;
+    wire real_store_increment = !(store_overflow || store_underflow) &&
+                                (wide_real_store ? real64_increment : real32_increment);
 
     localparam logic [79:0] INDEFINITE = 80'hffffc000000000000000;
     // The constants D9 E8 to D9 ED load, by the low bits of the ModR/M
@@ -1117,12 +1137,13 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire empty_compare = stack_compare || test_invalid;
     wire [79:0] raw_store = valid[src0] || image_step ? arg0 : INDEFINITE;
     wire empty_extended_store = action == STORE_REAL80 && !valid[src0];
-    // A stack fault with the invalid operation masked. A source that is
+    // A stack fault. With the invalid operation masked a source that is
     // empty reads as the indefinite, and so the result is the indefinite; a
-    // load onto an occupied register pushes it. The pipes predict the stack
+    // load onto an occupied register pushes it. Unmasked, nothing is
+    // written and the stack is left as it was. The pipes predict the stack
     // their queue leaves from instructions that do not fault, so they refuse
     // these and the sequencer issues them.
-    wire answer_fault = sequenced && !unmasked[0];
+    wire answer_fault = sequenced;
     wire one_operand = operation == OP_SQRT || test_zero;
     wire stack_arith = action == ARITH && (!valid[src0] || (!memory && !one_operand && !valid[srci]));
     wire empty_arith = stack_arith || test_invalid;
@@ -1143,8 +1164,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                           arg0[78:64] != 15'h7fff ? 3'b010 : {1'b0,arg0[62:0] == 0,1'b1};
     wire dispatch_stack_fault = empty_arith || empty_copy || empty_extended_store || empty_integer ||
                                 load_fault || exchange_fault || sign_fault || trig_fault;
+    wire round_denormal_trap = action == ROUND_INTEGER && integral_flags[1] && unmasked[1];
     wire [6:0] nonreal_dispatch_flags = test_invalid || trig_invalid ? 7'h01 : dispatch_stack_fault ? 7'h41 :
                                        axis_answer || below_range ? 7'h20 : log_zero ? 7'h04 :
+                                       trig_denormal_trap || round_denormal_trap ? 7'h02 :
                                        action == ROUND_INTEGER ? integral_flags :
                                        {1'b0,action == STORE_INT ? int_flags :
                                         action == LOAD && memory ? operand_flags : 6'd0};
@@ -1156,9 +1179,11 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // unmask. Preserve all conversion flags independently for the ROB.
     wire converted_real_invalid = !valid[src0] || is_unsupported(arg0) || is_snan(arg0);
     wire dispatch_unmasked = action == STORE_INT ? invalid_integer && unmasked[0] :
-                             (action == STORE_REAL || action == ROUND_INTEGER) ? converted_real_invalid && unmasked[0] :
-                             dispatch_stack_fault ? unmasked[0] : log_zero ? unmasked[2] :
-                             action == LOAD && memory && (|(operand_flags & unmasked));
+                             (action == STORE_REAL || action == ROUND_INTEGER) ?
+                                 (converted_real_invalid && unmasked[0]) || store_trap || round_denormal_trap :
+                             dispatch_stack_fault ? unmasked[0] : log_zero ? unmasked[2] : trig_denormal_trap ? 1'b1 :
+                             // A denormal real is loaded whether its exception is masked or not.
+                             action == LOAD && memory && operand_flags[0] && unmasked[0];
     // Invalid operation and zero divide follow from the operands alone, and
     // every result-dependent exception must stay masked. Arithmetic on normal
     // or zero operands (a divide on normal operands only) therefore cannot
@@ -1223,13 +1248,13 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         mem_upper_wdata = 0;
         case (action)
             LOAD: begin
-                supported = masks_supported && (!load_fault || answer_fault);
+                supported = !load_fault || answer_fault;
                 ready &= available(push_reg) && (!load_copy || available(srci)) && (!load_packed || !busy);
                 if (memory) operand_be = format == INT16 ? 4'h3 : 4'hf;
             end
             EXCHANGE: supported = !exchange_fault || answer_fault;
             ARITH: begin
-                supported = masks_supported && (!stack_arith || stack_compare || answer_fault);
+                supported = !stack_arith || stack_compare || answer_fault;
                 // An indefinite result is written at issue, behind everything older.
                 ready &= stack_arith ? compare_op || !busy :
                          arith_ready && available(src0) && (memory || one_operand || available(srci));
@@ -1241,7 +1266,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 // it still stores and pops, and the exception waits for the
                 // next instruction that waits; unmasked, the invalid
                 // operation stores nothing and pops nothing.
-                supported = action == STORE_INT ? qword_integer_store || valid[src0] || answer_fault : masks_supported;
+                supported = qword_integer_store || action == STORE_REAL || valid[src0] || answer_fault;
                 ready &= (!valid[src0] || available(src0)) && (!store_packed || pack_done);
                 operand_be = format == INT16 ? 4'h3 : 4'hf;
                 mem_store = 1;
@@ -1254,31 +1279,27 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 end
             end
             STORE_REAL80, IMAGE_STORE: begin
-                supported = masks_supported || image_step;
                 ready &= (empty_extended_store || available(src0)) && !(image_step && busy);
                 operand_be = 4'hf;
                 mem_store = 1;
                 mem_wdata = raw_store[31:0];
                 mem_upper_wdata = raw_store[79:32];
             end
-            STORE_REGISTER: begin
-                supported = masks_supported;
-                ready &= (empty_copy || available(src0)) && available(srci);
-            end
-            ROUND_INTEGER: begin supported = masks_supported; ready &= available(src0); end
+            STORE_REGISTER: ready &= (empty_copy || available(src0)) && available(srci);
+            ROUND_INTEGER: ready &= available(src0);
             TRIG: begin
                 // The exact forms and those that take ST(1) run for normal
                 // operands only, and FYL2X, FPATAN and FYL2XP1 for a
                 // denormal ST(0) too, which the engine takes with the
                 // exponent it has. A result too small for a normal value is
                 // the rounding's to make and to flag.
-                supported = masks_supported && (trig_underflow ? answer_fault :
+                supported = (trig_underflow ? answer_fault :
                             !is_unsupported(arg0) && !is_inf(arg0) && !is_nan(arg0) &&
                             (!(trig_overflow || trig_invalid) || answer_fault) &&
                             (trig_invalid || !(trig_exact || pair_step) ||
                              ((is_normal(arg0) || (pop_step && is_denormal(arg0))) &&
                               (!pair_step || is_normal(argi)))));
-                if (trig_answer) supported = masks_supported;
+                if (trig_answer) supported = 1;
                 ready &= !busy && available(src0) && (!trig_wants_push || available(push_reg));
             end
             SIGN_CHANGE: begin supported = valid[src0] || answer_fault; ready &= available(src0); end
@@ -1453,10 +1474,12 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             end else if (result_valid) begin
                 if (writes_value[result_slot]) pending[returned] <= 0;
                 done[result_slot] <= 1;
-                flags[result_slot] <= {1'b0,result_flags};
+                // An operation that an operand ended raises nothing its result would.
+                flags[result_slot] <= {1'b0,result_unmasked ? result_flags & 6'b000111 : result_flags};
                 cc[result_slot] <= result.cc;
                 increments[result_slot] <= result.incremented && !result_unmasked && !clears_c1[result_slot];
-                if (result_unmasked) writes_cc[result_slot] <= 0;
+                // A compare of a denormal still sets the condition codes.
+                if (|(result_flags & unmasked & 6'b000101)) writes_cc[result_slot] <= 0;
                 // Older safe results may return first. The stack names are
                 // unchanged since the holder issued.
                 if (deferred_pop && result_slot == hold_slot) begin
@@ -1499,7 +1522,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                                    (action == STACK_CONTROL && (opcode[2] || modrm[5]));
                 // C1 tells a stack overflow from an underflow.
                 increments[tail] <= exchanging ? 1'b0 : action == STORE_REAL ? real_store_increment :
-                                    action == ROUND_INTEGER ? integral_up : action == EXAMINE ? arg0[79] :
+                                    action == ROUND_INTEGER ? integral_up && !round_denormal_trap : action == EXAMINE ? arg0[79] :
                                     load_overflow || trig_overflow || (action == STORE_INT && int_increment) ||
                                     (axis_answer && axis_up);
                 writes_value[tail] <= action == ARITH && !compare_op;
@@ -1666,7 +1689,10 @@ module pcp5_narrow_real #(
     input logic [1:0] round_control,
     output logic [EXP_BITS+FRAC_BITS:0] stored,
     output logic [6:0] flags,
-    output logic incremented
+    output logic incremented,
+    // The value is finite and too small for a normal value of the format,
+    // exact or not: what an unmasked underflow is raised for.
+    output logic below_format
 );
     import fes_x87_pkg::*;
     localparam int MAG_BITS = EXP_BITS+FRAC_BITS;
@@ -1702,6 +1728,7 @@ module pcp5_narrow_real #(
         tiny = subnormal && !(exponent == BIAS_DELTA && (&value[63:63-FRAC_BITS]) &&
                (round_control==0 ? value[62-FRAC_BITS] : directed_up && (|value[62-FRAC_BITS:0])));
         flags = {1'b0,discarded_bits,tiny && discarded_bits,4'b0};
+        below_format = tiny && valid && !is_zero(value) && !is_unsupported(value);
         if (!valid || is_unsupported(value)) begin
             stored = {1'b1,{EXP_BITS{1'b1}},1'b1,{(FRAC_BITS-1){1'b0}}};
             flags = {!valid,6'd1};

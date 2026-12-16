@@ -1216,6 +1216,99 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             forms.back().setup={0xdd,uint8_t(0xc0+empty),0xd9,0xe5};       // FFREE ST(0) or ST(1); FXAM
             forms.back().name+=empty ? " with ST(1) empty" : " with ST(0) empty";
         }
+        // Under a control word that unmasks an exception the pipes do not
+        // run x87 instructions with: 1332h, the word DOS C runtimes start
+        // with (invalid, zero divide and overflow), precision alone,
+        // underflow alone, overflow alone, the denormal operand alone, and
+        // all six. Loads, constants, arithmetic, compares, stores and
+        // transcendentals find 0.7 above 3, whose results are inexact, and
+        // 2 above 4, whose are not. An exception that is masked, or that
+        // the operands do not raise, changes nothing; unmasked precision
+        // leaves the result, the store and the pop as they are masked and
+        // the exception pending; an unmasked denormal operand in arithmetic
+        // or in a real loaded from memory leaves nothing written or popped.
+        {
+            struct Run { unsigned op, field; const Operand *operand; };
+            const Operand st0={"reg",3,0,{},false}, st1={"reg",3,1,{},false}, st2={"reg",3,2,{},false}, st3={"reg",3,3,{},false};
+            const Operand st7={"reg",3,7,{},false}; const Operand st4={"reg",3,4,{},false}, st5={"reg",3,5,{},false}, st6={"reg",3,6,{},false};
+            const std::vector<Run> runs={
+                {0xd9,0,&packed},{0xdd,0,&packed},{0xdb,5,&packed},{0xdf,0,&packed},{0xdb,0,&packed},{0xdf,5,&packed},  // FLD m32 m64 m80, FILD m16 m32 m64
+                {0xd9,0,&st1},{0xd9,5,&st0},{0xd9,5,&st3},{0xd9,5,&st6},                                                // FLD ST(1), FLD1, FLDPI, FLDZ
+                {0xd8,0,&packed},{0xdc,1,&packed},{0xde,0,&packed},{0xda,6,&packed},                                    // FADD m32, FMUL m64, FIADD m16, FIDIV m32
+                {0xd8,0,&st1},{0xd8,6,&st1},{0xdc,1,&st1},{0xde,5,&st1},{0xde,7,&st1},                                  // FADD, FDIV, FMUL ST(1), FSUBP, FDIVP
+                {0xd9,7,&st2},{0xd9,7,&st4},{0xd9,4,&st0},{0xd9,4,&st1},{0xd9,1,&st1},                                  // FSQRT, FRNDINT, FCHS, FABS, FXCH
+                {0xd8,2,&st1},{0xd8,3,&packed},{0xd9,4,&st4},{0xdd,4,&st1},{0xde,3,&st1},{0xd9,4,&st5},{0xde,2,&packed}, // FCOM, FCOMP m32, FTST, FUCOM, FCOMPP, FXAM, FICOM m16
+                {0xd9,2,&packed},{0xdd,3,&packed},{0xdb,7,&packed},{0xdd,2,&st1},{0xdd,3,&st1},                         // FST m32, FSTP m64, FSTP m80, FST ST(1), FSTP ST(1)
+                {0xdf,2,&packed},{0xdb,3,&packed},                                                                      // FIST m16, FISTP m32
+                {0xd9,7,&st6},{0xd9,6,&st2},{0xd9,6,&st1},{0xd9,7,&st0},{0xd9,7,&st5},{0xd9,6,&st4},                    // FSIN, FPTAN, FYL2X, FPREM, FSCALE, FXTRACT
+                {0xd9,6,&st7},{0xdd,0,&st1}};                                                                      // FINCSTP, FFREE ST(1)
+            auto under=[&](const Run &run,const char *text,const Real &y,const Real &x,unsigned control) {
+                Bytes loaded={0xdd,0xd8,0xdd,0xd8};                     // FSTP ST(0), twice
+                load_real(loaded,y);
+                load_real(loaded,x);
+                loaded.insert(loaded.end(),{0xd9,0xe5,0xdb,0xe2});      // FXAM; FNCLEX
+                add({},0,run.op,int(run.field),run.operand);
+                char word[24];
+                std::snprintf(word,sizeof word," under %04x",control);
+                forms.back().setup=loaded; forms.back().name+=std::string(" of ")+text;
+                forms.back().stores=run.operand->memory;
+                control_to(control,word);
+            };
+            const Real four={0x4001,0x8000000000000000ull};
+            // A normal extended real whose low eight bytes are a denormal double
+            // and whose low four are a denormal single.
+            const Real narrow_denormal={0x3fff,0x800fffff000fffffull};
+            for (unsigned control:{0x1332u,0x035fu,0x036fu,0x0377u,0x037du,0x0340u}) {
+                for (const Run &run:runs) {
+                    under(run,"0.7 above 3",three,seven_tenths,control);
+                    under(run,"2 above 4",four,two,control);
+                }
+                // A denormal operand: in a register, and in memory as a
+                // single and as a double.
+                under({0xd8,0,&st1},"a denormal above pi",pi,denormal,control);
+                under({0xd8,2,&st1},"a denormal above pi",pi,denormal,control);
+                under({0xd8,3,&st1},"a denormal above pi",pi,denormal,control);
+                under({0xde,3,&st1},"a denormal above pi",pi,denormal,control);
+                under({0xd9,4,&st4},"a denormal above pi",pi,denormal,control);
+                under({0xdd,4,&st1},"pi above a denormal",denormal,pi,control);
+                under({0xd9,7,&st2},"a denormal above pi",pi,denormal,control);
+                under({0xdc,1,&st1},"pi above a denormal",denormal,pi,control);
+                under({0xdb,5,&packed},"a denormal",pi,denormal,control);
+                under({0xd9,0,&packed},"a denormal single",pi,narrow_denormal,control);
+                under({0xdd,0,&packed},"a denormal double",pi,narrow_denormal,control);
+                under({0xd8,0,&packed},"a denormal single",pi,narrow_denormal,control);
+                under({0xdc,1,&packed},"a denormal double",pi,narrow_denormal,control);
+            }
+            // An exception that is unmasked and raised where it leaves
+            // nothing written: a real too large or too small for the single
+            // or the double it is stored to, exactly small or not; a
+            // denormal in FRNDINT, in a transcendental and in a store; and
+            // the invalid operations of FYL2X and FSQRT.
+            const Real exact_small={0x3f7d,0x8000000000000000ull}, exact_smaller={0x3bf9,0x8000000000000000ull};
+            const Real minus_two_v={0xc000,0x8000000000000000ull}, zero_v={0x0000,0};
+            const Operand st2r={"reg",3,2,{},false}, st4r={"reg",3,4,{},false}, st6r={"reg",3,6,{},false};
+            for (unsigned control:{0x1332u,0x036fu,0x0377u,0x037du,0x037eu,0x0340u}) {
+                for (const Run &store:{Run{0xd9,2,&packed},Run{0xd9,3,&packed},Run{0xdd,2,&packed},Run{0xdd,3,&packed}}) {
+                    under(store,"the largest",pi,largest,control);
+                    under(store,"the smallest normal",pi,smallest,control);
+                    under(store,"2^-130",pi,exact_small,control);
+                    under(store,"2^-1030",pi,exact_smaller,control);
+                    under(store,"a denormal",pi,denormal,control);
+                    under(store,"pi",three,pi,control);
+                }
+                under({0xd9,7,&st4r},"a denormal",pi,denormal,control);            // FRNDINT
+                under({0xd9,7,&st6r},"a denormal",pi,denormal,control);            // FSIN
+                under({0xd9,6,&st2r},"a denormal",pi,denormal,control);            // FPTAN
+                under({0xd9,6,&st1},"a denormal above pi",pi,denormal,control);    // FYL2X
+                under({0xd9,6,&st3},"a denormal above pi",pi,denormal,control);    // FPATAN
+                under({0xdf,3,&packed},"a denormal",pi,denormal,control);          // FISTP m16
+                under({0xdf,6,&packed},"a denormal",pi,denormal,control);          // FBSTP
+                under({0xd9,6,&st1},"-2 above pi",pi,minus_two_v,control);         // FYL2X of a negative value
+                under({0xd9,6,&st1},"zero above zero",zero_v,zero_v,control);      // FYL2X of nothing by nothing
+                under({0xd9,6,&st1},"zero above pi",pi,zero_v,control);            // FYL2X of a zero
+                under({0xd9,7,&st2r},"-2 above pi",pi,minus_two_v,control);        // FSQRT of a negative value
+            }
+        }
     }
 
     // Every x87 form runs again on an empty register stack and on a full one.
