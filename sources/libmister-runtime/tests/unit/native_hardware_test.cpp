@@ -7459,6 +7459,25 @@ static void TestSessionDisplayIsRecognizedForTheMisterShell()
  assert(!HasSessionDisplayForTest(other));
 }
 
+// A MiSTer port that loads files declares the media blob and its stream,
+// both required, beside the shell's interfaces; never one without the other.
+static void TestMisterShellContractTakesTheFilePair()
+{
+ using mister::native::CheckDe25MisterShellContract;
+ auto shell=mister_test::De25MisterShellDescriptor();
+ assert(CheckDe25MisterShellContract(shell).ok());
+ auto files=shell;
+ files.interfaces.push_back({"fes.media.blob",1,0,true});
+ files.interfaces.push_back({"fes.media.blob-stream",1,0,true});
+ assert(CheckDe25MisterShellContract(files).ok());
+ auto blob=shell;blob.interfaces.push_back({"fes.media.blob",1,0,true});
+ auto stream=shell;stream.interfaces.push_back({"fes.media.blob-stream",1,0,true});
+ auto optional=files;optional.interfaces.back().required=false;
+ auto other=files;other.interfaces.back().id="fes.media.zx81-tape";
+ for(const auto& bad:{blob,stream,optional,other})
+  assert(CheckDe25MisterShellContract(bad).code==mister::ErrorCode::unsupported_interface);
+}
+
 static void TestZx81CaptureDestinationDiagnostics()
 {
  using mister::native::Zx81CaptureDirectoryErrorForTest;
@@ -7728,6 +7747,7 @@ int main(int argc,char** argv)
  TestDreamcastControllerWord();
  TestZx81CaptureDestinationDiagnostics();
  TestSessionDisplayIsRecognizedForTheMisterShell();
+ TestMisterShellContractTakesTheFilePair();
  TestStaticDispatch();
  TestDe25FirmwareMachines();
  TestDe25Pc386PagedAtaAndFloppyLifecycle();

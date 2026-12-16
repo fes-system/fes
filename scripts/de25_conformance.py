@@ -490,6 +490,74 @@ def fesmouse_com(ticks: int = 364) -> bytes:
     return code + b"FESMOUSE READY\r\n$MOUSE RIGHT DOWN\r\n$MOUSE NONE\r\n$MOUSE FAIL\r\n$"  # 19F 1B0 1C3 1D0
 
 
+# 8x8 glyphs, the top row first and bit 7 the leftmost pixel.
+NES_FONT = {
+    " ": [0] * 8,
+    "E": [0x7E, 0x60, 0x60, 0x7C, 0x60, 0x60, 0x7E, 0x00],
+    "F": [0x7E, 0x60, 0x60, 0x7C, 0x60, 0x60, 0x60, 0x00],
+    "K": [0x66, 0x6C, 0x78, 0x70, 0x78, 0x6C, 0x66, 0x00],
+    "N": [0x66, 0x76, 0x7E, 0x7E, 0x6E, 0x66, 0x66, 0x00],
+    "O": [0x3C, 0x66, 0x66, 0x66, 0x66, 0x66, 0x3C, 0x00],
+    "S": [0x3C, 0x66, 0x60, 0x3C, 0x06, 0x66, 0x3C, 0x00],
+}
+
+
+def nes_text_rom(message: str) -> bytes:
+    """An iNES NROM cartridge (16 KiB PRG, 8 KiB CHR, NTSC) that shows
+    `message` in black 16x16 letters across the middle of a white screen.
+
+    The program waits for the PPU, writes the palette, clears the first
+    nametable, copies two rows of tiles there, turns the background on and
+    idles with NMI off. Each letter is its 8x8 glyph doubled, four tiles.
+    Assembled from 6502 source; addresses are in the PRG bank at $C000.
+    """
+    if len(message) > 16:
+        raise ValueError("an NES text line holds 16 letters")
+    letters = sorted(set(message) - {" "})
+    chr_rom = bytearray(8192)
+    for k, letter in enumerate(letters):
+        glyph = NES_FONT[letter]
+        big = [[(glyph[y // 2] >> (7 - x // 2)) & 1 for x in range(16)] for y in range(16)]
+        for quarter, (top, left) in enumerate(((0, 0), (0, 8), (8, 0), (8, 8))):
+            tile = 16 * (1 + 4 * k + quarter)
+            for row in range(8):
+                bits = big[top + row][left:left + 8]
+                chr_rom[tile + row] = sum(bit << (7 - i) for i, bit in enumerate(bits))
+    rows = [[0] * 32, [0] * 32]
+    left = (32 - 2 * len(message)) // 2
+    for i, letter in enumerate(message):
+        if letter == " ":
+            continue
+        first = 1 + 4 * letters.index(letter)
+        rows[0][left + 2 * i:left + 2 * i + 2] = [first, first + 1]
+        rows[1][left + 2 * i:left + 2 * i + 2] = [first + 2, first + 3]
+    code = bytes.fromhex(
+        "78 d8 a2ff 9a"            # C000: sei; cld; ldx #$FF; txs
+        "a900 8d0020 8d0120"       # C005: lda #0; sta PPUCTRL; sta PPUMASK
+        "2c0220 10fb"              # C00D: bit PPUSTATUS; bpl C00D: the first vblank
+        "2c0220 10fb"              # C012: bit PPUSTATUS; bpl C012: the second
+        "a93f 8d0620 a900 8d0620"  # C017: PPUADDR = $3F00
+        "a200 bd80c0 8d0720"       # C021: ldx #0; lda C080,x; sta PPUDATA
+        "e8 e004 d0f5"             # C029: inx; cpx #4; bne C023
+        "a920 8d0620 a900 8d0620"  # C02E: PPUADDR = $2000
+        "a004 a200 8d0720"         # C038: ldy #4; ldx #0; sta PPUDATA (a = 0)
+        "ca d0fa 88 d0f5"          # C03F: dex; bne C03C; dey; bne C03A: 1 KiB of tile 0
+        "a921 8d0620 a9c0 8d0620"  # C045: PPUADDR = $21C0, row 14
+        "a200 bd90c0 8d0720"       # C04F: ldx #0; lda C090,x; sta PPUDATA
+        "e8 e040 d0f5"             # C057: inx; cpx #64; bne C051
+        "a900 8d0520 8d0520"       # C05C: lda #0; PPUSCROLL = 0, 0
+        "8d0020 a90a 8d0120"       # C064: sta PPUCTRL; lda #$0A; sta PPUMASK: background on
+        "4c6cc0 40"                # C06C: jmp C06C; C06F: rti (NMI and IRQ)
+    )
+    prg = bytearray(16384)
+    prg[:len(code)] = code
+    prg[0x80:0x84] = bytes([0x30, 0x0F, 0x0F, 0x0F])      # C080: white backdrop, black letters
+    prg[0x90:0xD0] = bytes(rows[0] + rows[1])             # C090: rows 14 and 15
+    prg[0x3FFA:0x4000] = bytes([0x6F, 0xC0, 0x00, 0xC0, 0x6F, 0xC0])  # NMI, RESET, IRQ
+    header = b"NES\x1a" + bytes([1, 1, 0, 0]) + bytes(8)
+    return header + bytes(prg) + bytes(chr_rom)
+
+
 def pc386_freedos() -> bytes:
     """pc386's FreeDOS boot disk, built by build_pc386_freedos_image.py from
     its pinned sources (the kernel, FreeCOM and AUTOEXEC.BAT's VER), with
@@ -529,6 +597,7 @@ FIXTURES = {
     "plus3-fes-blank.dsk": plus3_blank_dsk,
     "trdos-fes-blank.trd": trdos_blank_trd,
     "pc386-freedos.img": pc386_freedos,
+    "nes-fes-text.nes": lambda: nes_text_rom("FES NES OK"),
 }
 
 

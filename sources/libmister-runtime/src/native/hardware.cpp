@@ -1258,8 +1258,10 @@ Capabilities NativeHardware::capabilities() const
    shell.id = generated::FesMisterShellABIID; shell.major = generated::FesMisterShellABIMajor;
    shell.minor = generated::FesMisterShellABIMinor;
    shell.interfaces = {{"fes.audio.pcm-s16-stereo-48k",1,0}, {"fes.fabric.de25-scanout",1,3},
-    {"fes.fabric.video.display-plane",1,0}, {"fes.video.fixed-720p60",1,0},
-    {"fes.video.session-display",1,0}};
+    {"fes.fabric.video.display-plane",1,0},
+    {generated::FesSimpleComputerInterfaceMediaBlobID,1,0},
+    {generated::FesSimpleComputerInterfaceMediaBlobStreamID,1,0},
+    {"fes.video.fixed-720p60",1,0}, {"fes.video.session-display",1,0}};
    result.abis.push_back(std::move(shell));
   }
   if (pr_shell_driver_ != nullptr && active_driver_ == pr_shell_driver_ && pr_shell_descriptor_) {
@@ -1568,6 +1570,18 @@ Capabilities NativeHardware::capabilities() const
 		}
 	}
 	if (active_driver_) result.media_units = active_driver_->media_units();
+	// A MiSTer port that declares the stream takes a file of any size the
+	// stream carries; the core decides what it accepts, as upstream.
+	if (ActiveMisterShell() && active_package_) {
+		for (const auto& item : active_package_->info().descriptor.interfaces) {
+			if (item.id == generated::FesSimpleComputerInterfaceMediaBlobStreamID && item.required) {
+				result.media_stream.interface = {item.id, 1, 0};
+				result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
+				result.media_stream.max_bytes = generated::FesSimpleComputerMediaStreamMaxBytes;
+				result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
+			}
+		}
+	}
 	if (const auto* driver = ActiveFesGpDriver()) {
 		MediaStreamInfo info;
 		ReportAtaDisk(&result.media_units);
@@ -1659,8 +1673,33 @@ Error NativeHardware::ClearComputerMedia()
 		Deadline(clock_, timeouts_.core_io_ms));
 }
 
+bool NativeHardware::ActiveMisterShell() const
+{
+	return active_driver_ != nullptr &&
+		active_driver_ == ResolveDriver(ProgrammingProfile::de25_mister_shell_v1);
+}
+
+// A MiSTer port's file goes to its core whole, as Main_MiSTer sends it.
+Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge)
+{
+	if (!cartridge.game_id.empty())
+		return {ErrorCode::invalid_request, "active core does not support library cartridge saves", "media_data"};
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	ComputerMediaSnapshot snapshot;
+	Error error = snapshot.Prepare(path, generated::FesSimpleComputerMediaStreamMinBytes,
+		generated::FesSimpleComputerMediaStreamMaxBytes, clock_, deadline);
+	if (!error.ok()) return WithPhase(error, "request");
+	if (snapshot.size() != size)
+		return {ErrorCode::invalid_request, "media size does not match request", "request"};
+	std::vector<std::uint8_t> bytes(size);
+	error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
+	if (!error.ok()) return WithPhase(error, "request");
+	return active_driver_->LoadMedia(bytes, deadline);
+}
+
 Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge)
 {
+	if (ActiveMisterShell()) return LoadMisterShellMedia(path, size, cartridge);
 	const bool megadrive = megadrive_driver_ && active_driver_ == megadrive_driver_;
 	const bool sms = sms_driver_ && active_driver_ == sms_driver_;
 	const bool gameboy = gameboy_driver_ && active_driver_ == gameboy_driver_;

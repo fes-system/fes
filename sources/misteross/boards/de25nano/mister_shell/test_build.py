@@ -477,5 +477,15 @@ class PortSpecTest(unittest.TestCase):
             self.assertTrue(any("requires both reconfig_to_pll and reconfig_from_pll" in p for p in problems), problems)
 
 
+class PortInterfacesTest(unittest.TestCase):
+    def test_a_port_that_names_file_types_requires_the_file_pair(self):
+        shell = [name for name, _, _ in build.port_interfaces()]
+        self.assertEqual(shell, [*build.SHELL_INTERFACES, "fes.fabric.de25-scanout"])
+        self.assertEqual(build.port_interfaces({"media_profile": {"extensions": []}}), build.port_interfaces())
+        files = build.port_interfaces({"media_profile": {"extensions": [".nes", ".fds"]}})
+        self.assertEqual(files[:-2], build.port_interfaces())
+        self.assertEqual(files[-2:], (("fes.media.blob", 1, 0), ("fes.media.blob-stream", 1, 0)))
+
+
 if __name__ == "__main__":
     unittest.main()

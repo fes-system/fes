@@ -120,10 +120,16 @@ configuration string read over user I/O, Start releases the core from reset and
 Quiesce holds it; the GP exchange uses the shell's GPO/GPI words, one in flight.
 It selects the allocated scanout overlay like the computer profile, and its
 session display binds through the shell's own DISPLAY/REPLY command channel
-(`De25MisterShellDisplay`, one display-plane command in flight). Host tests
-cover the driver, the display channel and admission; the hardware evidence is a
-lifecycle smoke only (support matrix), not conformance of any port or of its
-OSD, file or input paths.
+(`De25MisterShellDisplay`, one display-plane command in flight). A port whose
+`fes/port.toml` names file types also declares `fes.media.blob` and
+`fes.media.blob-stream`, both required. The driver then takes a file as
+Main_MiSTer sends one picked from the core's first file entry: it reads the
+core's OSD mask (user I/O 0x2E), finds that entry in the configuration string
+(its slot digit, else its place among its page's visible entries), and sends
+the index, the entry's first extension, and the bytes over file I/O 0x55, 0x56,
+0x53 and 0x54, as words when the core's `hps_io` is WIDE. The core decides what
+it accepts, as upstream. Host tests cover the driver, the display channel, the
+file path and admission; the support matrix lists the hardware evidence.
 
 A package's optional `[source]` table (license, repository, revision, optional
 upstream repository and revision, notice) is parsed with
