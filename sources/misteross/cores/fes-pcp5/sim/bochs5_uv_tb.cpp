@@ -343,6 +343,7 @@ uint32_t next_flags_mask(const Bytes &code, uint32_t ip, uint32_t mask) {
 Counts with_model(Oracle &ref, BusModel &bus, const Bytes &code, bool pair) {
     prepare(ref,bus,code);
     Machine m(code,pair);
+    m.early_answers=Machine::EarlyRandom;
     for (unsigned i=0;i<128;++i)
         bus.ram[data_start+i]=m.mem[data_start+i]=uint8_t(i*37);
     uint32_t mask=0x8d7;

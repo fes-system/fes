@@ -775,6 +775,48 @@ per entry per process. It never retries a release whose switch was recovered
 or cancelled. Settings > Kit software shows the offer and installs it on
 request (requester `catalog-updater`).
 
+The host forwards the kit's appliance release store the same way, so a Linux
+kit can follow its channel's OS image ([ADR 0012](../../../docs/adr/0012-os-images-follow-update-channels.md)).
+`GET /api/v1/kit/image` returns the boot status and stored images.
+`POST /api/v1/kit/image/stage` takes the raw image as
+`application/octet-stream` with its `release.json` base64-encoded in
+`X-FES-Release-Manifest`; the body length must be the manifest's
+`image_size`, and the host checks the board, a stable release store and
+release capacity before the target stages it. `POST /api/v1/kit/image/activate`
+takes `{image_sha256}`, takes the kit lease and reboots into a trial of that
+image (202). `POST /api/v1/kit/image/confirm` confirms this boot's trial once
+the agent reports raw idle. The agent hashes the whole stored image before it
+records the confirmation (tens of seconds for a DE10 image), so the host
+waits up to 150 s (`ApplianceConfirmTimeout`) and hostclient 160 s, inside the
+bootstrap's 180 s trial deadline; an ordinary 12 s timeout cancelled every
+attempt and restarted the hash.
+
+Tenfoot drives these routes on the same managed kits.
+`catalogmanager.PlanOSImage` compares the store with the newest
+`<board>.linux` entry of the enabled official sources, whose descriptor it
+downloads and checks against the entry. An image is automatic when the kit
+boots its factory image or an older image of the same channel; an image the
+kit applied and fell back from (`os-images/tried.json` beside the catalog
+cache) is offered but not automatic; an image whose required interfaces the
+running kit software does not accept waits for kit software first. Two minutes
+after start and then hourly, Tenfoot streams an automatic image from the
+catalog straight into the kit's release store
+(`corecatalog.RemoteClient.OpenOSImagePayload`, which fails the final read
+on a SHA-256 mismatch); nothing is copied to the prefs partition, which on
+DE10 has no room for an image. The kit checks its release capacity first and
+answers 507 `UPDATE_NO_SPACE` with the sizes when it is short. Staging and
+confirming release the kit lease they claimed, so the kit is not left owned.
+The release runs under lifecycle admission and is skipped while any play is
+recorded, so a game launched during the upload keeps the grant it adopted.
+A staged automatic image is applied once the kit has had no real input
+(`App.userInputAt`; attract's empty-playlist reset of `lastInput` does not
+count) and no game for 15 minutes. Activation has its own bound
+(`fogcast.ApplianceActivateTimeout`, 3 min): the agent takes about 22 s on a
+DE10 before it answers. After the reboot, the new image's Tenfoot confirms its own trial;
+an image whose Tenfoot does not come up is not confirmed and the bootstrap
+falls back. Settings > System image downloads an image, or restarts into a
+staged one, on request.
+
 Connection compatibility uses the target's existing `api_version` contract:
 the host supports exactly `v1`. Missing, malformed or unsupported versions
 fail closed before target mutation; different agent or runtime Git revisions
@@ -5909,13 +5951,15 @@ component traversal across `/usr/share/mister-runtime/hdmi-pr-shells`,
 verifies `signature.json` structure and SHA-256 bindings before loading PR
 bitstreams.
 
-When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`, `spectrum`) is active,
+When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`, `spectrum`, `c64`) is active,
 `De25HdmiPrShellSession` binds `FesGpCoreDriver`, constructs the live persona's
 `CoreDescriptor` (`de25-hdmi-pr-shell-v1`, including `fes.fabric.de25-hps-window`
 and `fes.fabric.de25-ata-paged` for `486sx` 2048 MiB paged ATA discovery,
 `fes.fabric.firmware-upload` `1.0` plus `fes.media.spectrum-tape` and
 `fes.media.spectrum-snapshot` on the 128 KiB M20K dual-bank store for `spectrum`
-`fes.spectrum`, while withholding `fes.video.session-display` until the
+(`fes.spectrum`), and `fes.fabric.firmware-upload` `1.0` plus `fes.media.c64-disk`
+on the 174,848-byte M20K dual-bank store for `c64` (`fes.c64`), while withholding
+`fes.video.session-display` until the
 persistent shell wires session menu state), and publishes Protocol 2
 `active_package` (`volatile` `core_data`) and `media_units`; `Runtime::HdmiPrShell`
 flushes any unsaved media/save state (`FlushSave()`) before switching away from
@@ -5931,9 +5975,10 @@ an optional `firmware_path` string carrying a target-local absolute filesystem p
 to the persona's firmware binary. Upfront pre-validation (`PrevalidateDe25PrPersonaFirmware`)
 opens, bounds-checks, and reads that file on the target host before detaching any
 active core driver or freezing the PR slot: `spectrum` requires an exact 16 KiB
-firmware image uploaded via `fes.fabric.firmware-upload` `1.0` while held under
-reset, so a missing, non-absolute, unreadable, or wrong-size Spectrum firmware file
+firmware image and `c64` requires an exact 36 KiB firmware image uploaded via
+`fes.fabric.firmware-upload` `1.0` while held under reset, so a missing,
+non-absolute, unreadable, or wrong-size firmware file
 is rejected upfront as `invalid_request` without poisoning or disturbing the
-running persona; if a non-Spectrum persona unexpectedly rejects a supplied
+running persona; if a persona without `firmware_path` upload unexpectedly rejects a supplied
 `firmware_path` after probing live capabilities, the detached shell returns
 cleanly to idle without poisoning.

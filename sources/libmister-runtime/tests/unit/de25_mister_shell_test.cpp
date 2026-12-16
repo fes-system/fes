@@ -101,13 +101,14 @@ public:
 			else dout = 0;
 			if (command == 0x1e && count == 1) status_word = word;
 			if (command == 0x02 && count == 1) joystick = word;
+			if (command == 0x02 && count == 2) joystick_high = word;
 		}
 		gpi = base | (strobe ? FesMisterShellGpAckMask : 0) | dout;
 	}
 	std::uint32_t id = FesMisterShellIdentity, gpo = 0x80000000u, gpi = 0, gpi_before = 0;
 	std::uint32_t run = 0, fault = 0;
 	int busy = 0, stale = 0, count = -1;
-	std::uint16_t command = 0, status_word = 0xffff, joystick = 0xffff;
+	std::uint16_t command = 0, status_word = 0xffff, joystick = 0xffff, joystick_high = 0xffff;
 	bool dropped = false, video_ready = true;
 	std::vector<std::uint32_t> displays;
 	int display_busy = 0, display_latency = 2;
@@ -154,14 +155,52 @@ void TestIdentifyReadsTheConfigurationStringAndHoldsReset()
 	assert((fake.gpo & FesMisterShellGpUserSelectMask) == 0);
 	assert(fake.gpo & FesMisterShellGpCoreIdStrobeMask);
 
-	assert(driver.SetButtons(context, 0x0011, 100).error.ok());
-	assert(fake.joystick == 0x0011);
+	// Template names no buttons: only the directions reach it.
+	assert(driver.SetButtons(context, kMisterShellPadUp | kMisterShellPadA, 100).error.ok());
+	assert(fake.joystick == 0x0008 && fake.joystick_high == 0);
 	const CoreDriverResult started = driver.Start(context, 100);
 	assert(started.error.ok() && started.execution_may_have_run);
 	assert(fake.run == 1 && fake.status_word == 0);
 	assert(driver.WaitVideoReady(100).ok());
 	assert(driver.Quiesce(context, 100).error.ok());
 	assert(fake.run == 0);
+}
+
+// NES names its J1 buttons and, in jn, the pad button behind each:
+// A, B, Select, Start, then L on FDS and R on the Zapper.
+void TestThePadReachesTheCoresJoystickThroughItsJnLine()
+{
+	const std::string nes = "NES;;J1,A,B,Select,Start,FDS,Mic,Zapper/Vaus Btn,PP/Mat 1;jn,A,B,Select,Start,L,,R|P;"
+		"jp,B,Y,Select,Start,L,,R|P;V,v1;";
+	auto joystick = [](const std::string& config, std::uint16_t pad) {
+		std::uint32_t bits = 0;
+		for (const auto& entry : MisterJoystickMap(config)) if (pad & entry.first) bits |= entry.second;
+		return bits;
+	};
+	assert(joystick(nes, kMisterShellPadRight) == 0x1 && joystick(nes, kMisterShellPadLeft) == 0x2);
+	assert(joystick(nes, kMisterShellPadDown) == 0x4 && joystick(nes, kMisterShellPadUp) == 0x8);
+	assert(joystick(nes, kMisterShellPadA) == 0x10 && joystick(nes, kMisterShellPadB) == 0x20);
+	assert(joystick(nes, kMisterShellPadSelect) == 0x40 && joystick(nes, kMisterShellPadStart) == 0x80);
+	assert(joystick(nes, kMisterShellPadL) == 0x100 && joystick(nes, kMisterShellPadR) == 0x400);
+	assert(joystick(nes, kMisterShellPadX | kMisterShellPadY) == 0);
+	// Without jn the J1 names are matched; unknown names take no pad button.
+	assert(joystick("SMS;;J1,Fire 1,Fire 2,Pause;", kMisterShellPadA | kMisterShellPadStart) == 0);
+	assert(joystick("GB;;J1,A,B,Select,Start;", kMisterShellPadStart | kMisterShellPadB) == 0xa0);
+	assert(joystick("X;;J,a,b;", kMisterShellPadB) == 0x20);
+
+	FakeShell fake;
+	fake.config = nes;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	assert(driver.Identify(context, 100).error.ok());
+	assert(driver.SetButtons(context, kMisterShellPadStart | kMisterShellPadR, 100).error.ok());
+	assert(fake.joystick == 0x0480 && fake.joystick_high == 0);
+	assert(driver.NeutralizeButtons(context, 100).error.ok());
+	assert(fake.joystick == 0 && fake.joystick_high == 0);
 }
 
 void TestAnotherImageIsRefusedBeforeAnyWrite()
@@ -472,6 +511,7 @@ void TestACoreWithoutAFileEntryRefusesMedia()
 int main()
 {
 	TestIdentifyReadsTheConfigurationStringAndHoldsReset();
+	TestThePadReachesTheCoresJoystickThroughItsJnLine();
 	TestAnotherImageIsRefusedBeforeAnyWrite();
 	TestTheImageOffersTheDeclaredMinor();
 	TestAMissingMagicTimesOut();
