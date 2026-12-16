@@ -18,13 +18,17 @@ def configure(files):
     at = "pc386_at_core.sv"
     system = "pc386_system.sv"
     pages = b"localparam [7:0] EMS_PAGES = 8'd128;"
-    for text in (pages, b".floppy_type(6'd0), .boot_device(2'd0)", b".floppy_present(2'd0)",
+    # pc386's DE25 derivation keeps the AT floppy (A: 1.44M, B: 1.2M, boot A:
+    # then C:). This shell still removes the controller, so the check is that
+    # those ports arrived unchanged.
+    for text in (pages, b".floppy_type(FLOPPY_TYPES), .boot_device(2'd1)",
+                 b".floppy_present(floppy_present)",
                  b".ems_pages(EMS_PAGES)", b"EMS_PAGES != 8'd0 ? 2'd2 : 2'd0"):
         if files[system].count(text) != 1:
             raise ValueError("DE25 machine configuration changed: " + text.decode())
     files[system] = files[system].replace(pages, b"localparam [7:0] EMS_PAGES = 8'd0;")
-    # The standard firmware can try a floppy as its second boot device even
-    # when the drive type is zero. This configuration has only ATA storage.
+    # The controller is gone, so CMOS boot order stays on the hard disk even
+    # though the machine advertises the AT floppy drives.
     rtc = "pc386_rtc.sv"
     for expr, selected in (
         (b"config_value = {boot_device == 2'd2 ? 4'h1 : 4'h3, 4'h0};", b"config_value = 8'h00;"),
