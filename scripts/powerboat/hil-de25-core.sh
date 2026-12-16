@@ -1079,8 +1079,17 @@ MENU_TENFOOT_RESTARTED=0
 MENU_READER_ERROR=
 press_menu_back(){
   if [ -n "$MENU_BACK_CMD" ]; then "$MENU_BACK_CMD"; return; fi
-  local bin=$D/out/de25-menu-back
-  (cd "${POLICY_DIR:?}/de25_menu_back" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOFLAGS=-mod=mod \
+  local bin=$D/out/de25-menu-back candidate src=
+  for candidate in \
+      "$POLICY_DIR/de25_menu_back" \
+      "${FES_SOURCE:-}/scripts/powerboat/de25_menu_back" \
+      "${ROOT:-}/wt/scripts/powerboat/de25_menu_back"; do
+    [ -f "$candidate/go.mod" ] && [ -f "$candidate/main.go" ] || continue
+    src=$candidate
+    break
+  done
+  [ -n "$src" ] || return 1
+  (cd "$src" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOFLAGS=-mod=mod \
     go build -buildvcs=false -trimpath -o "$bin" .) || return 1
   /home/deano/lander-hilq/kits/kssh "$KIT" -i \
     'cat > /tmp/fes-menu-back && chmod 700 /tmp/fes-menu-back && /tmp/fes-menu-back; rc=$?; rm -f /tmp/fes-menu-back; exit $rc' < "$bin"

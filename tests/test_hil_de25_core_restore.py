@@ -72,6 +72,40 @@ def ready_status(seq: int = 4) -> str:
 
 
 class De25CoreRestoreTests(unittest.TestCase):
+    def test_copied_runner_resolves_menu_back_source(self) -> None:
+        source = DRIVER.read_text()
+        function = source[source.index("press_menu_back(){"):source.index("\nrestart_tenfoot(){")]
+        with tempfile.TemporaryDirectory(prefix="fes-de25-menu-back-") as temporary:
+            root = Path(temporary)
+            policy = root / "lander-hilq"
+            fes_source = root / "exact-head"
+            retained = root / "wt"
+            tools = root / "bin"
+            for directory in (policy, tools):
+                directory.mkdir()
+            go = tools / "go"
+            go.write_text('#!/bin/sh\npwd\nexit 1\n')
+            go.chmod(0o755)
+            candidates = [policy / "de25_menu_back", fes_source / "scripts/powerboat/de25_menu_back",
+                          retained / "scripts/powerboat/de25_menu_back"]
+            for candidate in candidates:
+                candidate.mkdir(parents=True)
+                (candidate / "go.mod").touch()
+                (candidate / "main.go").touch()
+            env = {**os.environ, "PATH": str(tools) + os.pathsep + os.environ.get("PATH", ""),
+                   "POLICY_DIR": str(policy), "FES_SOURCE": str(fes_source), "ROOT": str(root),
+                   "D": str(root), "MENU_BACK_CMD": ""}
+            for candidate in candidates:
+                result = subprocess.run(["bash", "-c", function + "\npress_menu_back"],
+                                        env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout.strip(), str(candidate))
+                shutil.rmtree(candidate)
+            result = subprocess.run(["bash", "-c", function + "\npress_menu_back"],
+                                    env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, "")
+
     def test_pc386_smoke_prefers_policy_checkout_then_falls_back_to_retained_source(self) -> None:
         source = DRIVER.read_text()
         selection = next(line for line in source.splitlines() if line.startswith("PC386_SMOKE="))
