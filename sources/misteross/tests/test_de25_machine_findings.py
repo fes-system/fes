@@ -5,6 +5,7 @@ exercises the matching rules and never stands in for a fitted report.
 """
 from contextlib import nullcontext
 import csv
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -1086,6 +1087,75 @@ class MachineFindingsTests(unittest.TestCase):
         self.assertLess(len(selected), len(TABLE.BASES))
         self.assertTrue(TABLE.PRESENTER_BASIS_NAMES.isdisjoint({entry['name'] for entry in selected}))
         self.assertEqual(TABLE.select_bases(kept), TABLE.BASES)
+
+    def test_spectrum_and_c64_admit_the_scanout_frame_underflow_row(self):
+        """The fes.spectrum@48 CDC-50001 row, matched the way ramtest names this scanout.
+
+        #336 did not retarget frame_underflow_pix/cap. C64 also admits the
+        # frame_started_ok flag; Spectrum's report contains only underflow.
+        """
+        prefix = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory|'
+        sys_clock = 'pll_inst|iopll_0_outclk0'
+        underflow = [prefix + 'frame_underflow_pix', prefix + 'frame_underflow_cap',
+                     PIXEL, sys_clock, 'Asynchronous transfer', '']
+        started = [prefix + 'frame_started_ok_pix', prefix + 'frame_started_ok_cap',
+                   PIXEL, sys_clock, 'Asynchronous transfer', '']
+        ramtest = mf.bases('fes.ramtest')
+        ram_by_name = {basis['name']: basis for basis in ramtest.BASES}
+        rejected = {
+            'frame_complete_ok, not part of this review': [
+                prefix + 'frame_complete_ok_pix', prefix + 'frame_complete_ok_cap',
+                PIXEL, sys_clock, 'Asynchronous transfer', ''],
+            'the underflow flag without the display|memory hierarchy': [
+                prefix.replace('display|memory|', '') + 'frame_underflow_pix',
+                prefix.replace('display|memory|', '') + 'frame_underflow_cap',
+                PIXEL, sys_clock, 'Asynchronous transfer', ''],
+            'clocks reversed': [
+                prefix + 'frame_underflow_pix', prefix + 'frame_underflow_cap',
+                sys_clock, PIXEL, 'Asynchronous transfer', ''],
+            'a fitter duplicate, outside the named registers': [
+                prefix + 'frame_underflow_pix~DUPLICATE', prefix + 'frame_underflow_cap',
+                PIXEL, sys_clock, 'Asynchronous transfer', ''],
+        }
+        for core, sdc_name in (('fes.spectrum', 'spectrum/spectrum-clocks.sdc'),
+                               ('fes.c64', 'c64/c64-clocks.sdc')):
+            table = mf.bases(core)
+            by_name = {basis['name']: basis for basis in table.BASES}
+            names = ('min-scanout-frame-underflow',)
+            if core == 'fes.c64':
+                names += ('min-scanout-frame-started-ok',)
+            else:
+                self.assertNotIn('min-scanout-frame-started-ok', by_name)
+            for name in names:
+                self.assertEqual(by_name[name]['count'], 1)
+                self.assertEqual(by_name[name]['match'], ram_by_name[name]['match'])
+                self.assertEqual(by_name[name]['qualifier'], ram_by_name[name]['qualifier'])
+                self.assertEqual(by_name[name]['sdc'], ram_by_name[name]['sdc'])
+            sdc = (ROOT / 'boards/de25nano' / sdc_name).read_text()
+            rows = [underflow, started] if core == 'fes.c64' else [underflow]
+            [entry] = mf.review(report({'CDC-50001': (CDC, rows)}), sdc, table.BASES)
+            groups = {group['name']: group['rows'] for group in entry['groups']}
+            self.assertEqual(groups['min-scanout-frame-underflow'], 1, core)
+            if core == 'fes.c64':
+                self.assertEqual(groups['min-scanout-frame-started-ok'], 1, core)
+            self.assertEqual(groups['window-base'], 0, core)
+            for label, row in rejected.items():
+                with self.subTest(core=core, label=label), self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
+                    mf.review(report({'CDC-50001': (CDC, rows + [row])}), sdc, table.BASES)
+            if core == 'fes.c64':
+                with self.subTest(core=core, label='underflow without its sibling'), self.assertRaisesRegex(
+                        mf.BuildError, 'min-scanout-frame-started-ok covers 0 rows'):
+                    mf.review(report({'CDC-50001': (CDC, [underflow])}), sdc, table.BASES)
+            else:
+                with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
+                    mf.review(report({'CDC-50001': (CDC, [underflow, started])}), sdc, table.BASES)
+
+    def test_all_signoff_tables_pin_current_sources(self):
+        for table_path in dict.fromkeys((*mf.TABLES.values(), mf.PORT_SHELL_TABLE)):
+            module = mf.table_module(table_path, 'signoff_pin_check_' + Path(table_path).parent.name)
+            for rel, expected in module.SOURCES.items():
+                self.assertEqual(hashlib.sha256((ROOT / rel).read_bytes()).hexdigest(), expected,
+                                 f'{table_path}: {rel}')
 
 
 if __name__ == '__main__':

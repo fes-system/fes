@@ -128,8 +128,8 @@ class Comparison {
         require(event.retired && event.events.empty(), "oracle setup");
         present(d, op);
         tick(d);
-        // An integer instruction retires from execute one clock after issue.
-        if (d.integer_busy) {
+        // An integer instruction retires from execute, some clocks after issue.
+        for (unsigned clock=0; clock<8 && d.integer_busy && !d.retire_count; ++clock) {
             present(d, {});
             tick(d);
         }

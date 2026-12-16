@@ -60,5 +60,95 @@ class PortTableTests(unittest.TestCase):
             m.port_table('fes.spectrum')
 
 
+BUS = E + 'display|control|response_data'
+PIPELINE = ['Bus Name', 'Recommended Pipelining Stage Adjustment',
+            'Minimum Average Slack of One Bit Across Bus', 'Bus Width', 'Waived']
+
+
+def flp_report(rows):
+    rule = 'FLP-40006 - Pipelining Registers That Might Be Recoverable'
+    body = ''.join('; ' + ' ; '.join(row) + ' ;\n' for row in rows)
+    return (f'; {rule} ; Low ; {len(rows)} ; 0 ; resource-usage ;\n'
+            f'Status: FAIL\n; {rule} ;\n; ' + ' ; '.join(PIPELINE) + ' ;\n' + body)
+
+
+class MenuReplyHoldTests(unittest.TestCase):
+    def setUp(self):
+        self.shell = m.table_module(m.PORT_SHELL_TABLE, 'de25_mister_shell_signoff_menu_reply')
+        self.basis = self.shell.MENU_REPLY_PIPELINE
+
+    def test_the_menu_reply_hold_is_one_advisory_row(self):
+        self.assertEqual(self.basis['rule'], 'FLP-40006')
+        self.assertIsNone(self.basis['count'])
+        self.assertEqual(self.basis['sdc'], ())
+        self.assertEqual(self.basis['match'][1], '-1')
+        self.assertEqual(self.basis['match'][3], '16')
+        self.assertIn('2026-12-16', self.basis['qualifier'])
+        self.assertIn('9.219', self.basis['qualifier'])
+        self.assertIn(self.basis, self.shell.BASES)
+        row = [BUS, '-1', '9.219', '16', '']
+        [entry] = m.review(flp_report([row]), '', self.shell.BASES, m.PORT_POLICY)
+        self.assertEqual(entry['id'], 'FLP-40006')
+        self.assertEqual(entry['violations'], 1)
+        self.assertEqual([(g['name'], g['rows']) for g in entry['groups'] if g['rows']],
+                         [('min-scanout-menu-reply-hold', 1)])
+        duplicate = [BUS + '~DUPLICATE', '-1', '8.5', '16', '']
+        [again] = m.review(flp_report([duplicate]), '', (self.basis,), m.PORT_POLICY)
+        self.assertEqual(again['groups'][0]['rows'], 1)
+
+    def test_another_bus_width_or_recommendation_stays_unreviewed(self):
+        for row in ([BUS.replace('response_data', 'response_valid'), '-1', '9.219', '1', ''],
+                    [E + 'display|crossing|response_data', '-1', '9.219', '16', ''],
+                    [BUS, '-2', '9.219', '16', ''],
+                    [BUS, '-1', '9.219', '15', ''],
+                    [BUS + '[0]', '-1', '9.219', '1', '']):
+            with self.subTest(row=row), self.assertRaisesRegex(m.BuildError, 'matches 0 bases'):
+                m.review(flp_report([row]), '', self.shell.BASES, m.PORT_POLICY)
+
+
+RESET_HEAD = E + 'display|memory|arm_crop_sys'
+RESET_SOURCE = 'soc_inst|rst_controller_002|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out'
+SYS_CLOCK = 'pll_inst|iopll_0_outclk0'
+RESET_COLUMNS = ['Reset Chain Head', 'Reset Source', 'From Clock', 'To Clock', 'Waived']
+
+
+def res_report(rows):
+    rule = 'RES-50010 - Reset Synchronizer Chains with Constant Output'
+    body = ''.join('; ' + ' ; '.join(row) + ' ;\n' for row in rows)
+    return (f'; {rule} ; Low ; {len(rows)} ; 0 ; synchronizer ;\n'
+            f'Status: FAIL\n; {rule} ;\n; ' + ' ; '.join(RESET_COLUMNS) + ' ;\n' + body)
+
+
+class ArmCropConstantTests(unittest.TestCase):
+    def setUp(self):
+        self.shell = m.table_module(m.PORT_SHELL_TABLE, 'de25_mister_shell_signoff_arm_crop')
+        self.basis = self.shell.ARM_CROP_CONSTANT
+
+    def test_the_crop_control_is_one_advisory_row(self):
+        self.assertEqual(self.basis['rule'], 'RES-50010')
+        self.assertIsNone(self.basis['count'])
+        self.assertEqual(self.basis['sdc'], ())
+        self.assertIn('2026-12-16', self.basis['qualifier'])
+        self.assertIn(self.basis, self.shell.BASES)
+        row = [RESET_HEAD, RESET_SOURCE, SYS_CLOCK, SYS_CLOCK, '']
+        [entry] = m.review(res_report([row]), '', self.shell.BASES, m.PORT_POLICY)
+        self.assertEqual(entry['id'], 'RES-50010')
+        self.assertEqual(entry['violations'], 1)
+        self.assertEqual([(g['name'], g['rows']) for g in entry['groups'] if g['rows']],
+                         [('min-scanout-arm-crop-constant', 1)])
+        row[0] += '~DUPLICATE'
+        [again] = m.review(res_report([row]), '', (self.basis,), m.PORT_POLICY)
+        self.assertEqual(again['groups'][0]['rows'], 1)
+
+    def test_other_reset_heads_sources_or_clocks_stay_unreviewed(self):
+        row = [RESET_HEAD, RESET_SOURCE, SYS_CLOCK, SYS_CLOCK, '']
+        for column, value in ((0, RESET_HEAD + '_other'), (1, RESET_SOURCE + '_other'),
+                              (2, SYS_CLOCK + '_other'), (3, SYS_CLOCK + '_other')):
+            other = row.copy()
+            other[column] = value
+            with self.subTest(column=column), self.assertRaisesRegex(m.BuildError, 'matches 0 bases'):
+                m.review(res_report([other]), '', self.shell.BASES, m.PORT_POLICY)
+
+
 if __name__ == '__main__':
     unittest.main()
