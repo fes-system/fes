@@ -1056,12 +1056,15 @@ error naming it. `--check-only` runs only the fetch and licence gate.
 ## Persistent HDMI+PR shell bundle (`de25-hdmi-pr-shell-v1`)
 
 `boards/de25nano/producers/build_hdmi_pr_shell_package.py` compiles and seals the
-persistent 720p60 HDMI shell base (`shell.core.rbf`) alongside its default 6
-partial-reconfiguration personas (`idle`, `zx81`, `486sx`, `pong`, `riscv`, and
-`spectrum`, emitting `persona_spectrum_b2.slot0.rbf` -> `persona_spectrum.rbf`).
-Within that bundle, the Spectrum persona (`0xc0030006`, `fes.spectrum`) uses
+persistent 720p60 HDMI shell base (`shell.core.rbf`) alongside its default 7
+partial-reconfiguration personas (`idle`, `zx81`, `486sx`, `pong`, `riscv`,
+`spectrum` emitting `persona_spectrum_b2.slot0.rbf` -> `persona_spectrum.rbf`,
+and `c64` emitting `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`).
+Within that bundle, `spectrum` (`0xc0030006`, `fes.spectrum`) uses
 `fes.fabric.firmware-upload` `1.0` for an uploaded 16 KiB ROM (held under reset
-while loading) and backs its `fes.media.spectrum-tape` and
-`fes.media.spectrum-snapshot` units with a 128 KiB M20K dual-bank store. See
+while loading) with a 128 KiB M20K dual-bank store for `fes.media.spectrum-tape`
+and `fes.media.spectrum-snapshot`, and `c64` (`0xc0030007`, `fes.c64`) uses
+`fes.fabric.firmware-upload` `1.0` for an uploaded 36 KiB ROM with a
+174,848-byte M20K dual-bank D64 disk store for `fes.media.c64-disk`. See
 [boards/de25nano/hdmi_pr_shell/README.md](../../boards/de25nano/hdmi_pr_shell/README.md)
 for persona IDs, timing signoff, and bundle layout.

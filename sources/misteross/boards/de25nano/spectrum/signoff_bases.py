@@ -15,7 +15,7 @@ SOURCES = {
     'boards/de25nano/pc386/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
-        '4d08cf3517e291639df4c4a1744bf3bc518a05bfe5f6b211dc0d36a3507e1f06',
+        '0eb532e5dd90e711809826184bdacb5f6c30354e8a38924f4f26fc62364c6dc2',
     'boards/de25nano/scanout/clocks_min.sdc':
         '419a90d4d2520cd414c5873db5dba13f82699b2ebf9534b71d75679b9cc923dd',
 }
@@ -103,6 +103,13 @@ MIN_SCANOUT_FAULT = ('Pixel to sys held fault-coordinate metadata in fes_de25_mi
                      'constant while the sticky fault flag is held across the frame_end_toggle_pix synchroniser; '
                      'clk_sys captures *_cap only after frame_end_sync completes two-stage synchronisation. '
                      'clocks_min.sdc bounds net, data, skew and max delay to 9.500 ns.')
+MIN_SCANOUT_FRAME_STATUS = (
+    'Pixel to sys 1-bit held frame-status flag in fes_de25_min_scanout.v: '
+    'frame_started_ok_pix and frame_underflow_pix are updated strictly before toggling '
+    'frame_started_toggle_pix or frame_end_toggle_pix, held steady across the toggle '
+    'synchroniser round trip, and sampled into *_cap on the clk_sys edge edge-detecting '
+    'two-stage synchronisation. clocks_min.sdc bounds frame_start_ok and frame_end_meta '
+    'net, data, skew and max delay to 9.500 ns.')
 
 BASES = (
     {'rule': 'CDC-50001', 'name': 'window-base', 'count': None, 'sdc': WINDOW_BASE_SDC,
@@ -113,6 +120,11 @@ BASES = (
      'qualifier': WINDOW_FAULT,
      'match': {0: nodes(WINDOW + r'fault_launch\[\d+\]'), 1: nodes(WINDOW + r'machine_fault\[\d+\]'),
                2: re.escape(MACHINE), 3: re.escape(SYS)}},
+    {'rule': 'CDC-50001', 'name': 'min-scanout-frame-underflow', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_FRAME_STATUS,
+     'match': {0: nodes(MIN_SCANOUT_MEM + 'frame_underflow_pix'),
+               1: nodes(MIN_SCANOUT_MEM + 'frame_underflow_cap'),
+               2: re.escape(PIXEL), 3: re.escape(SYS)}},
     {'rule': 'CDC-50008', 'name': 'min-scanout-wr-gray', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
      'qualifier': MIN_SCANOUT_GRAY,
      'match': {0: nodes(MIN_SCANOUT_MEM + r'wr_gray_sys\[\*\]'),
