@@ -14,6 +14,44 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = ROOT / "scripts/powerboat/hil-de25-core.sh"
 RESTORE_MARKER = 'RESTORE_TOOL="$FES_SOURCE/scripts/de25_restore.py"'
+# One successful share per menu start. Back and a fogcast-tenfoot restart each
+# begin a new start. A later share in the same start prints the reader error.
+ONE_SHARE_READER = r"""#!/bin/sh
+echo capture >> "$D/logs/driver.log"
+log=$D/logs/driver.log
+backs=$(grep -c '^back$' "$log" 2>/dev/null || true)
+restarts=$(grep -c '^restart ' "$log" 2>/dev/null || true)
+key="$backs:$restarts"
+prev=$(cat "$D/share-key" 2>/dev/null || true)
+count=0
+if [ "$key" = "$prev" ]; then
+  count=$(cat "$D/share-count" 2>/dev/null || echo 0)
+fi
+count=$((count + 1))
+printf '%s\n' "$key" > "$D/share-key"
+printf '%s\n' "$count" > "$D/share-count"
+refuse() {
+  echo "DE25 MENU cannot share an unready allocation" >&2
+  exit 1
+}
+if [ "$restarts" = 0 ] && [ "$backs" = 0 ] && [ "${FAIL_FIRST_SHARE:-0}" = 1 ]; then
+  refuse
+fi
+if [ "${FAIL_EVERY_SHARE:-0}" = 1 ]; then
+  refuse
+fi
+if [ "$count" -gt 1 ]; then
+  refuse
+fi
+if [ "$restarts" != 0 ]; then
+  printf '%s\n' "$AFTER_RESTART_OCR"
+elif [ "$backs" != 0 ]; then
+  printf '%s\n' "$AFTER_BACK_OCR"
+else
+  printf '%s\n' "$START_OCR"
+fi
+"""
+READER_ERROR = "DE25 MENU cannot share an unready allocation"
 
 
 def ready_status(seq: int = 4) -> str:
@@ -105,7 +143,8 @@ class De25CoreRestoreTests(unittest.TestCase):
 
     def run_restore_epilogue(
         self, verifier_rc: int, *, status: str | None = None, serial: str = "", status_rc: int = 0,
-        package: str = "",
+        package: str = "", ocr_script: str | None = None,
+        extra_env: dict[str, str] | None = None,
     ) -> tuple[subprocess.CompletedProcess[str], str, str, str]:
         source = DRIVER.read_text()
         epilogue = source[source.index(RESTORE_MARKER) :]
@@ -134,6 +173,15 @@ class De25CoreRestoreTests(unittest.TestCase):
                 'printf "%s\\n" "$SERIAL_TEXT"\n'
             )
             serial_cmd.chmod(0o755)
+            back = run_dir / "menu-back"
+            back.write_text('#!/bin/sh\necho back >> "$D/logs/driver.log"\n')
+            back.chmod(0o755)
+            ocr_cmd = run_dir / "menu-ocr"
+            ocr_cmd.write_text(ocr_script or "#!/bin/sh\nexit 1\n")
+            ocr_cmd.chmod(0o755)
+            restart = run_dir / "menu-restart"
+            restart.write_text('#!/bin/sh\necho "restart $1" >> "$D/logs/driver.log"\n')
+            restart.chmod(0o755)
 
             harness = "\n".join(
                 (
@@ -176,6 +224,26 @@ class De25CoreRestoreTests(unittest.TestCase):
                     "HIL_DE25_RESTORE_RECHECK_INTERVAL": "1",
                 }
             )
+            for key in (
+                "HIL_DE25_MENU_OCR_CMD",
+                "HIL_DE25_MENU_BACK_CMD",
+                "HIL_DE25_MENU_RESTART_CMD",
+                "HIL_DE25_FRAMEBUFFER_READER",
+                "HIL_DE25_UNREADY_READS",
+                "MENU_READER",
+                "SDK_CXX",
+            ):
+                environment.pop(key, None)
+            if ocr_script is not None:
+                environment.update(
+                    {
+                        "HIL_DE25_MENU_OCR_CMD": str(ocr_cmd),
+                        "HIL_DE25_MENU_BACK_CMD": str(back),
+                        "HIL_DE25_MENU_RESTART_CMD": str(restart),
+                    }
+                )
+            if extra_env:
+                environment.update(extra_env)
             result = subprocess.run(
                 ["bash", "-c", harness],
                 check=False,
@@ -277,6 +345,150 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertNotIn("restored MENU verified", log)
         self.assertEqual(verdict, "FAIL\n")
 
+    def test_one_share_opening_menu_is_a_single_read(self) -> None:
+        result, ledger, log, verdict = self.run_restore_epilogue(
+            verifier_rc=0,
+            status_rc=1,
+            ocr_script=ONE_SHARE_READER,
+            extra_env={"START_OCR": "Home\n\n= FES", "AFTER_BACK_OCR": "unused", "AFTER_RESTART_OCR": "unused"},
+        )
+
+        self.assertEqual(result.returncode, 0, log)
+        self.assertIn("KIT D25 FREE (baseline verified)", ledger)
+        self.assertEqual(log.splitlines().count("capture"), 1)
+        self.assertNotIn("back", log.splitlines())
+        self.assertNotIn("restarting fogcast-tenfoot", log)
+        self.assertNotIn(READER_ERROR, log)
+        self.assertEqual(verdict, "PASS\n")
+
+    def test_one_share_room_failed_reads_again_only_after_back(self) -> None:
+        result, ledger, log, verdict = self.run_restore_epilogue(
+            verifier_rc=0,
+            status_rc=1,
+            ocr_script=ONE_SHARE_READER,
+            extra_env={
+                "START_OCR": "Room failed: Welcome",
+                "AFTER_BACK_OCR": "Welcome to FES",
+                "AFTER_RESTART_OCR": "unused",
+            },
+        )
+
+        self.assertEqual(result.returncode, 0, log)
+        self.assertIn("KIT D25 FREE (baseline verified)", ledger)
+        self.assertEqual(log.splitlines().count("back"), 1)
+        self.assertEqual(log.splitlines().count("capture"), 2)
+        self.assertNotIn("restarting fogcast-tenfoot", log)
+        self.assertNotIn(READER_ERROR, log)
+        self.assertIn("(welcome)", log)
+        self.assertEqual(verdict, "PASS\n")
+
+    def test_unready_opening_share_restarts_tenfoot_once(self) -> None:
+        result, ledger, log, verdict = self.run_restore_epilogue(
+            verifier_rc=0,
+            status_rc=1,
+            ocr_script=ONE_SHARE_READER,
+            extra_env={
+                "FAIL_FIRST_SHARE": "1",
+                "START_OCR": "unused",
+                "AFTER_BACK_OCR": "unused",
+                "AFTER_RESTART_OCR": "Step 1 of 4\nSome computers have their built-in software",
+                "HIL_DE25_UNREADY_READS": "3",
+            },
+        )
+
+        self.assertEqual(result.returncode, 0, log)
+        self.assertIn("KIT D25 FREE (baseline verified)", ledger)
+        self.assertNotIn("restored MENU not visible", ledger)
+        self.assertNotIn("DE25 restored MENU not verified", log)
+        self.assertEqual(log.splitlines().count("capture"), 2)
+        self.assertEqual(sum(line.startswith("restart ") for line in log.splitlines()), 1)
+        self.assertIn(READER_ERROR, log)
+        self.assertIn("(welcome)", log)
+        self.assertEqual(verdict, "PASS\n")
+
+    def test_unready_after_the_restart_names_the_reader_error(self) -> None:
+        result, ledger, log, verdict = self.run_restore_epilogue(
+            verifier_rc=0,
+            status_rc=1,
+            ocr_script=ONE_SHARE_READER,
+            extra_env={
+                "FAIL_EVERY_SHARE": "1",
+                "START_OCR": "unused",
+                "AFTER_BACK_OCR": "unused",
+                "AFTER_RESTART_OCR": "unused",
+                "HIL_DE25_UNREADY_READS": "2",
+            },
+        )
+
+        self.assertEqual(result.returncode, 1, log)
+        self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
+        self.assertNotIn("KIT D25 FREE (baseline verified)", ledger)
+        self.assertNotIn("restored MENU not visible", ledger)
+        self.assertNotIn("could not verify restore", ledger)
+        self.assertIn(f"MENU reader failed: {READER_ERROR}", ledger)
+        self.assertIn(f"DE25 MENU reader failed: {READER_ERROR}", log)
+        self.assertNotIn("DE25 restored MENU not verified", log)
+        self.assertEqual(sum(line.startswith("restart ") for line in log.splitlines()), 1)
+        self.assertEqual(log.splitlines().count("capture"), 3)
+        self.assertEqual(verdict, "FAIL\n")
+
+    def test_ready_status_does_not_share_the_framebuffer(self) -> None:
+        result, ledger, log, verdict = self.run_restore_epilogue(
+            verifier_rc=0,
+            status=ready_status(),
+            ocr_script=ONE_SHARE_READER,
+            extra_env={"START_OCR": "Room failed: Welcome", "AFTER_BACK_OCR": "unused", "AFTER_RESTART_OCR": "unused"},
+        )
+
+        self.assertEqual(result.returncode, 0, log)
+        self.assertIn("restored MENU verified from runtime status", log)
+        self.assertEqual(log.splitlines().count("capture"), 0)
+        self.assertNotIn("restarting fogcast-tenfoot", log)
+        self.assertEqual(verdict, "PASS\n")
+        self.assertIn("KIT D25 FREE (baseline verified)", ledger)
+
+    def test_rejected_status_and_marker_are_not_replaced_by_a_share(self) -> None:
+        welcome = {"START_OCR": "Welcome to FES", "AFTER_BACK_OCR": "unused", "AFTER_RESTART_OCR": "unused"}
+        unhealthy = json.dumps({
+            "menu_display": {
+                "available": True,
+                "displayed_sequence": 4,
+                "live": {
+                    "enabled": True,
+                    "faulted": True,
+                    "displayed_sequence": 4,
+                    "scanout_frame": "matching",
+                    "recovery_abandoned": False,
+                },
+            }
+        })
+        cases = (
+            {"status": unhealthy, "status_rc": 0, "serial": "", "package": ""},
+            {
+                "status": None,
+                "status_rc": 1,
+                "serial": "FES_MENU_READY seq=8 package=candidate\n",
+                "package": "baseline-menu",
+            },
+        )
+        for case in cases:
+            with self.subTest(**case):
+                result, ledger, log, verdict = self.run_restore_epilogue(
+                    verifier_rc=0,
+                    status=case["status"],
+                    status_rc=case["status_rc"],
+                    serial=case["serial"],
+                    package=case["package"],
+                    ocr_script=ONE_SHARE_READER,
+                    extra_env=welcome,
+                )
+                self.assertEqual(result.returncode, 1, log)
+                self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
+                self.assertNotIn("restored MENU verified", log)
+                self.assertEqual(log.splitlines().count("capture"), 0)
+                self.assertNotIn("restarting fogcast-tenfoot", log)
+                self.assertEqual(verdict, "FAIL\n")
+
     def test_smoke_boundaries_are_taken_before_the_activation(self) -> None:
         source = DRIVER.read_text()
         activate = source.index('--action activate --candidate "$SW_BUNDLE_ID"')
@@ -294,10 +506,15 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertNotIn("fes-ms2109-hil", epilogue)
         self.assertNotIn("ffmpeg", epilogue)
         self.assertNotIn("tesseract", epilogue)
-        self.assertNotIn("capture_menu_ocr", epilogue)
-        self.assertNotIn("menu_label", epilogue)
-        self.assertNotIn("de25_menu_back", epilogue)
         self.assertIn("de25_menu_ready.py", epilogue)
+        self.assertIn("capture_menu_ocr", epilogue)
+        self.assertIn("menu_label", epilogue)
+        self.assertIn("de25_menu_back", epilogue)
+        self.assertIn("fes-kit-software restart-service fogcast-tenfoot --request-id", epilogue)
+        self.assertLess(
+            epilogue.index("capture_restored_menu || menu_rc"),
+            epilogue.index("check_restored_menu && RESTORE=1"),
+        )
         self.assertIn("FES_MENU_READY", epilogue)
         self.assertIn("--package", epilogue)
         self.assertLess(source.index("capture_baseline_menu_marker || true"), source.index("MUTATED=1"))
