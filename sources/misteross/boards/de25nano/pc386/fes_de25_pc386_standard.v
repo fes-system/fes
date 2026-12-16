@@ -255,7 +255,7 @@ module fes_de25_pc386_standard #(
         .gpo(held_gpo), .build_id(BUILD_ID), .gpi(machine_gpi),
         .exec_reset(exec_reset), .ddr_hold(ddr_hold),
         .p0_reset(p0_reset), .p1_reset(p1_reset), .p2_reset(p2_reset),
-        .video(), .sample(audio_sample), .status(), .debug_valid(), .debug_byte(),
+        .video(), .sample(audio_sample), .sample_left(), .sample_right(), .status(), .debug_valid(), .debug_byte(),
         .display_request(display_request), .display_opcode(display_opcode), .display_index(display_index),
         .display_argument(display_argument), .display_response_valid(display_mux_response_valid),
         .display_response_error(display_mux_response_error), .display_response_data(display_mux_response_data),
