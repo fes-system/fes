@@ -39,14 +39,17 @@ uint32_t mix(uint32_t v) {
 
 // The disc's sound: from frame 300, regions of 140 frames, each with an
 // audio sector of channel 3 every `period` frames from its second frame,
-// all of one coding, and data sectors of channel 0 between.
+// all of one coding, and data sectors of channel 0 between. The last two
+// are 8-bit sound (level A), stereo and mono, each sector as long as it
+// plays.
 struct Region { unsigned period; uint8_t coding; };
-constexpr Region REGIONS[] = {{4, 0x01}, {6, 0x01}, {8, 0x00}, {8, 0x05}, {16, 0x04}};
+constexpr Region REGIONS[] = {{4, 0x01}, {6, 0x01}, {8, 0x00}, {8, 0x05}, {16, 0x04}, {2, 0x11}, {4, 0x10}};
+constexpr unsigned NREGIONS = sizeof REGIONS / sizeof REGIONS[0];
 constexpr unsigned AUDIO_START = 300, REGION = 140, CHANNEL = 3;
 unsigned region_start(unsigned r) { return AUDIO_START + REGION * r; }
 // The region frame n is in, -1 if none, and whether it is an audio sector.
 int region(unsigned n) {
-    return n >= AUDIO_START && n < AUDIO_START + REGION * 5 ? int((n - AUDIO_START) / REGION) : -1;
+    return n >= AUDIO_START && n < AUDIO_START + REGION * NREGIONS ? int((n - AUDIO_START) / REGION) : -1;
 }
 bool audio(unsigned n) {
     const int r = region(n);
@@ -72,22 +75,27 @@ uint8_t disc_byte(unsigned n, unsigned i) {
     }
     if (r >= 0 && audio(n) && i < 24 + 18 * 128) {
         const unsigned g = (i - 24) / 128, b = (i - 24) % 128;
-        // A sound parameter: bytes 4-7 and 12-15 repeat 0-3 and 8-11.
+        // A sound parameter: bytes 4-7 and 12-15 repeat 0-3 and 8-11; at
+        // 8 bits, 4-15 repeat 0-3, and the range is 0 to 8.
+        if (b < 16 && REGIONS[r].coding & 0x10)
+            return uint8_t(mix(n << 12 | g << 4 | (b & 3)) % 9 | (mix(n << 12 | g << 4 | (b & 3) | 1 << 11) & 0xf0));
         if (b < 16) return uint8_t(mix(n << 12 | g << 4 | (b & 11)) % 16 | (mix(n << 12 | g << 4 | (b & 11) | 1 << 11) & 0xf0));
         return uint8_t(mix(n << 12 | i << 1 | 1 << 31));
     }
     return uint8_t(n * 7 + i * 3 + (i >> 8));
 }
 
-// The decoder, restated: a word scaled by 2^(12-R), plus the prediction
+// The decoder, restated: a word scaled by 2^(12-R), 2^(8-R) at 8 bits (the
+// Green Book's section IV.5.3), plus the prediction
 // K0 * s1 + K1 * s2 from the last two sums, the sums kept in 64ths of a
 // sample step and limited to a sample's range, a sample the sum rounded to
 // the nearest (halves up) and limited.
 struct Decoder {
     int64_t s1[2] = {0, 0}, s2[2] = {0, 0};
-    int16_t one(unsigned c, unsigned word, unsigned range, unsigned filter) {
+    // `word` is in the top bits of 16.
+    int16_t one(unsigned c, uint16_t word, unsigned range, unsigned filter) {
         static const int K0[4] = {0, 60, 115, 98}, K1[4] = {0, 0, -52, -55};
-        const int64_t step = int16_t(uint16_t(word << 12)) >> range;
+        const int64_t step = int16_t(word) >> range;
         const int64_t prediction = K0[filter] * s1[c] + K1[filter] * s2[c];
         int64_t sum = step * 64 + (prediction >= 0 ? prediction / 64 : -((-prediction + 63) / 64));
         sum = std::clamp<int64_t>(sum, -32768 * 64, 32767 * 64);
@@ -98,25 +106,32 @@ struct Decoder {
     // A sector's samples, as the core gives them: L << 16 | R, an 18.9 kHz one twice.
     std::vector<uint32_t> sector(unsigned n) {
         const uint8_t coding = disc_byte(n, 19);
-        const bool stereo = coding & 1, slow = coding & 4;
+        const bool stereo = coding & 1, slow = coding & 4, eight = coding & 0x10;
+        const unsigned units = eight ? 4 : 8;
         std::vector<uint32_t> out;
         for (unsigned g = 0; g < 18; ++g) {
             auto at = [&](unsigned b) { return disc_byte(n, 24 + 128 * g + b); };
+            // Level A, section IV.3.5: unit u's parameter is byte u, its
+            // sample s the whole byte 16 + u + 4s.
             auto play = [&](unsigned u, unsigned s, unsigned c) {
+                if (eight) {
+                    const uint8_t p = at(u), d = at(16 + u + 4 * s);
+                    return one(c, uint16_t(d << 8), p & 15, p >> 4 & 3);
+                }
                 const uint8_t p = at(u < 4 ? u : u + 4), d = at(16 + 4 * s + u / 2);
-                return one(c, u & 1 ? d >> 4 : d & 15, p & 15, p >> 4 & 3);
+                return one(c, uint16_t((u & 1 ? d >> 4 : d & 15) << 12), p & 15, p >> 4 & 3);
             };
             auto give = [&](int16_t l, int16_t r) {
                 for (int t = slow ? 2 : 1; t; --t) out.push_back(uint32_t(uint16_t(l)) << 16 | uint16_t(r));
             };
             if (stereo)
-                for (unsigned u = 0; u < 8; u += 2)
+                for (unsigned u = 0; u < units; u += 2)
                     for (unsigned s = 0; s < 28; ++s) {
                         const int16_t l = play(u, s, 0);
                         give(l, play(u + 1, s, 1));
                     }
             else
-                for (unsigned u = 0; u < 8; ++u)
+                for (unsigned u = 0; u < units; ++u)
                     for (unsigned s = 0; s < 28; ++s) {
                         const int16_t v = play(u, s, 0);
                         give(v, v);
@@ -148,7 +163,7 @@ struct Part {
         top.eval();
         ++clocks;
     }
-    Part(bool disc = true, unsigned frames = 1000) {
+    Part(bool disc = true, unsigned frames = 1400) {
         top.disc_present = disc;
         top.disc_frames = frames;
         top.disc_leadout = 0x001525;
@@ -439,8 +454,9 @@ void sound() {
     // sector each 6 frames, longer than it plays, and play started a period
     // after both buffers are full, so the third sector finds no room and is
     // dropped.
-    const char *names[] = {"", "stereo, 37.8 kHz, a sector dropped", "mono, 37.8 kHz", "stereo, 18.9 kHz", "mono, 18.9 kHz"};
-    for (unsigned r = 1; r < 5; ++r) {
+    const char *names[] = {"", "stereo, 37.8 kHz, a sector dropped", "mono, 37.8 kHz", "stereo, 18.9 kHz", "mono, 18.9 kHz",
+                           "8-bit stereo, 37.8 kHz", "8-bit mono, 37.8 kHz"};
+    for (unsigned r = 1; r < NREGIONS; ++r) {
         Part part;
         part.write(TACS, 1 << CHANNEL);
         const unsigned at = region_start(r) + 150, period = REGIONS[r].period;

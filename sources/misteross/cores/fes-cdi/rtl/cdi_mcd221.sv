@@ -48,9 +48,16 @@
 // sound group's size and parts and the 18 groups a sector are in Pioneer's
 // US patent 5,336,844 (figure 3); the rest of the layout was read from a
 // disc and checked by decoding it and comparing with an emulator's sound.
+// The Green Book's chapter IV (IV.3.4 to IV.3.6) gives the same layout.
 //
-// Not written: 8-bit sound (level A; a sector with bit 4 of its coding
-// byte plays silence), emphasis, CD-DA, the mixing and volume registers,
+// 8-bit sound (level A, bit 4 of the coding byte), from the Green Book's
+// section IV.3.5: a group has four units, bytes 0-3 their parameter bytes
+// (4-15 repeat them), and the data byte of unit j's sample s is byte
+// 16 + j + 4s, the whole byte the word. In mono the units play in turn; in
+// stereo units 0 and 2 are the left and 1 and 3 the right, in pairs. The
+// gain is 2^(8-R) (IV.5.3, in cdi_adpcm).
+//
+// Not written: emphasis, CD-DA, the mixing and volume registers,
 // external audio, playing from a buffer the host fills, file selection and
 // the channel masks, the error flags of a sector or of Q, the R-W subcode,
 // the self test, the vector the chip can give.
@@ -153,7 +160,7 @@ module cdi_mcd221 #(
     logic [2:0]  unit;
     logic [4:0]  row;
     logic [5:0]  param;
-    logic [3:0]  nib;
+    logic [7:0]  nib;                           // the word, in the top bits
     logic signed [21:0] h1 [2], h2 [2];         // the delays, by channel
     logic signed [15:0] got [2];                // the samples of this tick
     logic        half;                          // the second giving of an 18.9 kHz sample
@@ -165,7 +172,7 @@ module cdi_mcd221 #(
     // The byte of the buffer a unit's parameter or its word for this row is in.
     wire [11:0]  group_at = 12'(group) * 12'd128;
     wire [11:0]  param_at = group_at + {9'd0, unit} + (unit[2] ? 12'd4 : 12'd0);
-    wire [11:0]  word_at = group_at + 12'd16 + 12'(row) * 12'd4 + 12'(unit[2:1]);
+    wire [11:0]  word_at = group_at + 12'd16 + 12'(row) * 12'd4 + (eight ? 12'(unit[1:0]) : 12'(unit[2:1]));
     wire [12:0]  abase = pbuf ? 13'h0480 : 13'h0000;
     logic [11:0] abyte;                         // the byte the player reads, a clock later in `aword`
     logic [15:0] aword;
@@ -320,14 +327,9 @@ module cdi_mcd221 #(
             got[1] <= 16'sd0;
         end else unique case (astate)
             A_WAIT: if (tick) begin
-                if (!bman[{2'b00, pbuf}] || eight) begin
+                if (!bman[{2'b00, pbuf}]) begin
                     got[0] <= 16'sd0;
                     got[1] <= 16'sd0;
-                    // A sector of 8-bit sound is passed over.
-                    if (bman[{2'b00, pbuf}] && eight) begin
-                        bman[{2'b00, pbuf}] <= 1'b0;
-                        pbuf <= !pbuf;
-                    end
                 end else if (slow && half) half <= 1'b0;
                 else begin
                     half <= slow;
@@ -343,7 +345,7 @@ module cdi_mcd221 #(
             end
             A_WREAD: astate <= A_WORD;
             A_WORD: begin
-                nib <= unit[0] ? abyte_v[7:4] : abyte_v[3:0];
+                nib <= eight ? abyte_v : {unit[0] ? abyte_v[7:4] : abyte_v[3:0], 4'd0};
                 astate <= A_NEXT;
             end
             A_NEXT: begin
@@ -363,8 +365,8 @@ module cdi_mcd221 #(
                         if (stereo) unit <= unit - 3'd1;
                     end else begin
                         row <= 5'd0;
-                        unit <= unit + 3'd1;
-                        if (unit == 3'd7) begin
+                        unit <= eight && unit == 3'd3 ? 3'd0 : unit + 3'd1;
+                        if (unit == (eight ? 3'd3 : 3'd7)) begin
                             if (group != 5'd17) group <= group + 5'd1;
                             else begin
                                 group <= 5'd0;

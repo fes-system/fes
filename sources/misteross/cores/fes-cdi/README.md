@@ -16,7 +16,7 @@ no board top, no package and no recipe.
 | Clock and non-volatile RAM | `rtl/cdi_m48t08.sv`: the M48T08's 8K bytes and its clock and calendar, with the read, write and stop bits. It takes a pulse each second from the machine. Nothing loads or saves its contents yet |
 | Slave processor, host side | `rtl/cdi_hc05i8_host.sv`: the MC68HC05i8's M68000 interface as the 68070 sees it, four channels of four-byte FIFOs each way with their status, interrupt and mode registers. The microcontroller's side is ports |
 | Slave processor, program | `rtl/cdi_slave.sv`: a stand-in, not the microcontroller's program, which is not public. It takes everything the host sends, answers a query (`hF0`-`hFF`) with a four-byte reply, and sends each of two pointers to the host as Philips' absolute coordinate device, when its state changes and at most about 29 times a second. The pointers are inputs shaped as `fes.pointer.absolute` gives them; nothing drives them yet. The channel to the CD drive is passed out untouched. **Not written:** the front display, the keys and remote control, a relative device (mouse or pad), and what any command other than a query does |
-| MCD221 CD interface and audio processor | `rtl/cdi_mcd221.sv`: a sector's way to the host. Frames from the drive go into its two sets of data and Q buffers in turn, with the flags in BMAN, the bits in ISR and the interrupt on INT2N; the host takes a sector out through the 68070's DMA channel 1; CCR turns decoding on and off; the identification register reads `hCD02`. Sound: an audio sector of a channel set in TACS goes to the two ADPCM buffers in turn, the host given only its header, subheader and Q, and the audio processor plays them, started and stopped through APCR, at 37.8 or 18.9 kHz, in mono or stereo, each sample through `rtl/cdi_adpcm.sv`, the 4-bit decoder of Philips' patent; it answers a request for its interrupt. **Not written:** 8-bit sound (level A), emphasis, CD-DA, mixing and volume, sound from buffers the host fills, file selection and the channel masks, a sector's or Q's error flags, R-W subcode, the self test. The microcode the ROM downloads is held and not run |
+| MCD221 CD interface and audio processor | `rtl/cdi_mcd221.sv`: a sector's way to the host. Frames from the drive go into its two sets of data and Q buffers in turn, with the flags in BMAN, the bits in ISR and the interrupt on INT2N; the host takes a sector out through the 68070's DMA channel 1; CCR turns decoding on and off; the identification register reads `hCD02`. Sound: an audio sector of a channel set in TACS goes to the two ADPCM buffers in turn, the host given only its header, subheader and Q, and the audio processor plays them, started and stopped through APCR, at 37.8 or 18.9 kHz, in mono or stereo, each sample through `rtl/cdi_adpcm.sv`, the decoder of Philips' patent, at 4 bits or 8 (level A, laid out and scaled as the Green Book's chapter IV gives it); it answers a request for its interrupt. **Not written:** emphasis, CD-DA, mixing and volume, sound from buffers the host fills, file selection and the channel masks, a sector's or Q's error flags, R-W subcode, the self test. The microcode the ROM downloads is held and not run |
 | CD drive | `rtl/cdi_drive.sv`: a stand-in for the drive half of the IKAT's program, the CD7 and the disc, on the slave's channel D. It answers status, disc start and drive kind, opens and closes a tray, goes to a time and sends frames at 75 a second (a sector from the media port and its Q), sends a table of contents in the lead-in, holds, goes on and stops. The disc is one data track. **Not written:** audio tracks and CD-DA, more than one session, the drive's errors and its service tests, seek times that depend on distance. Nothing feeds the media port yet outside a bench |
 | Digital video | **Not written** |
 
@@ -221,10 +221,17 @@ menu, which it holds with the pointer idle. Each displayed line starts
 those lines over about 288 rows, most extra rows a blend of their
 neighbours, so it is compared row by row with the MAME row nearest each:
 93% of the menu's pixels within 8 of MAME's, the mean difference 3.5,
-the rest at blended edges. The core gives no sound in all of it. The
-bumper's 191 audio sectors are 8-bit (coding h10), which the audio
-processor does not play, and after the bumper the ROM selects no audio
-channel at all.
+the rest at blended edges. The bumper's sound is its file's 192 audio
+sectors of channel 15, 8-bit mono at 37.8 kHz (coding h10). With level A
+written, a run of 650 million clocks gives 387072 samples, 10.2 seconds,
+every one equal to a separate decoding of those sectors in order by the
+Green Book's rules with the module's choices, no sector dropped and no
+gap. Against MAME's recording at one fixed offset the core's correlates
+at 0.999 or better in every half second from 0 to 7.5 seconds, falling
+to 0.96 in the quiet fade at the end; MAME's is 0.4% quieter and about 20
+higher, with the rest under 80, which as before a recording from another
+machine's mixer cannot settle. After the bumper the ROM selects no audio
+channel at all, and the menu gives no sound.
 
 Region control: in 1250 million clocks the title loads no region register
 with anything in it, but the player's own start screen does, with the
@@ -526,9 +533,9 @@ interrupt and its clearing, 1024 words taken by DMA as the ROM takes a
 sector, the next frame a frame time later in the other buffers, hold and
 go on, decoding off, stop, words into the chip by DMA, the table of
 contents' four Q frames, the track's last sector and the lead-out after
-it, and the audio processor's answer. Its disc also has five regions of
+it, and the audio processor's answer. Its disc also has seven regions of
 audio sectors with random sound groups, stereo and mono at 37.8 and
-18.9 kHz: an audio sector of a TACS channel gives the host its subheader in a data
+18.9 kHz, and 8-bit stereo and mono at 37.8 kHz: an audio sector of a TACS channel gives the host its subheader in a data
 buffer, with ISR bit 0, and its Q, and lands in an ADPCM buffer; every sector played comes out whole and equal to
 the decoder restated in the bench from the patent with the module's
 choices, one after another when sectors come as fast as they play; a
