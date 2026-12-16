@@ -454,11 +454,12 @@ module pc386_ps2_mouse #(
     reg enabled, remote, wrap, scaling;
     reg [1:0] resolution;
     reg [7:0] sample_rate;
+    reg [2:0] sample_rate_idx;
     reg [1:0] argument;                  // 1 sample rate, 2 resolution
     reg [7:0] last_sent;
     reg [1:0] buttons;
     reg buttons_changed;
-    reg signed [19:0] x, y;              // quarter counts
+    reg signed [15:0] x, y;              // quarter counts
     reg [16:0] sample_timer;
     reg [15:0] button_wait;
     reg [2:0] pushing;
@@ -466,54 +467,76 @@ module pc386_ps2_mouse #(
     reg clear, read_data;
     wire [4:0] space;
     /* verilator lint_off PINCONNECTEMPTY */
-    pc386_ps2_fifo fifo (.clk(clk), .clear(clear || reset), .push(pushing != 0), .push_byte(queue[4 - pushing]),
+    pc386_ps2_fifo fifo (.clk(clk), .clear(clear || reset), .push(pushing != 0), .push_byte(queue[0]),
                          .push_last(1'b0), .push_key_press(1'b0), .push_key_repeat(1'b0),
                          .pop(tx_take), .valid(tx_valid), .head(tx_byte), .head_last(), .head_key_press(),
                          .head_key_repeat(), .space(space));
     /* verilator lint_on PINCONNECTEMPTY */
 
     // This packet's counts: whole counts, clamped to +-255.
-    // Arithmetic right shift rounds negative fractions down. Add one back
-    // when a negative quarter-count has a remainder, giving truncation
-    // toward zero and keeping the fraction for a later packet.
-    wire signed [19:0] whole_x = (x >>> 2) + ((x < 0 && x[1:0] != 0) ? 20'sd1 : 20'sd0);
-    wire signed [19:0] whole_y = (y >>> 2) + ((y < 0 && y[1:0] != 0) ? 20'sd1 : 20'sd0);
-    wire signed [9:0] report_x = whole_x > 255 ? 10'sd255 : whole_x < -255 ? -10'sd255 : 10'(whole_x);
-    wire signed [9:0] report_y = whole_y > 255 ? 10'sd255 : whole_y < -255 ? -10'sd255 : 10'(whole_y);
-    function automatic signed [9:0] scale21(input signed [9:0] value);
+    // Truncate negative quarter-counts toward zero and keep any remainder for
+    // a later packet.
+    wire signed [13:0] whole_x = $signed(x[15:2]) + ((x[15] && x[1:0] != 2'b00) ? 14'sd1 : 14'sd0);
+    wire signed [13:0] whole_y = $signed(y[15:2]) + ((y[15] && y[1:0] != 2'b00) ? 14'sd1 : 14'sd0);
+    wire signed [8:0] report_x = (!whole_x[13] && |whole_x[12:8]) ? 9'sd255 :
+                                 (whole_x[13] && !(&whole_x[12:8] && |whole_x[7:0])) ? -9'sd255 :
+                                 whole_x[8:0];
+    wire signed [8:0] report_y = (!whole_y[13] && |whole_y[12:8]) ? 9'sd255 :
+                                 (whole_y[13] && !(&whole_y[12:8] && |whole_y[7:0])) ? -9'sd255 :
+                                 whole_y[8:0];
+    function automatic signed [8:0] scale21(input signed [8:0] value);
         // Keep the signed value throughout. Only the small magnitudes
         // need the nonlinear part of the PS/2 transfer function.
         case (value)
-            10'sd1, 10'sd2: scale21 = 10'sd1;
-            -10'sd1, -10'sd2: scale21 = -10'sd1;
-            10'sd3, -10'sd3: scale21 = value;
-            10'sd4: scale21 = 10'sd6;
-            -10'sd4: scale21 = -10'sd6;
-            10'sd5: scale21 = 10'sd9;
-            -10'sd5: scale21 = -10'sd9;
-            default: scale21 = value > 127 ? 10'sd255 : value < -127 ? -10'sd255 : value <<< 1;
+            9'sd1, 9'sd2: scale21 = 9'sd1;
+            -9'sd1, -9'sd2: scale21 = -9'sd1;
+            9'sd3, -9'sd3: scale21 = value;
+            9'sd4: scale21 = 9'sd6;
+            -9'sd4: scale21 = -9'sd6;
+            9'sd5: scale21 = 9'sd9;
+            -9'sd5: scale21 = -9'sd9;
+            default: scale21 = (!value[8] && value[7]) ? 9'sd255 :
+                               (value[8] && (!value[7] || value[6:0] == 7'd0)) ? -9'sd255 :
+                               value <<< 1;
         endcase
     endfunction
-    wire signed [9:0] sent_x = scaling && !read_data ? scale21(report_x) : report_x;
-    wire signed [9:0] sent_y = scaling && !read_data ? scale21(report_y) : report_y;
+    wire signed [8:0] sent_x = scaling && !read_data ? scale21(report_x) : report_x;
+    wire signed [8:0] sent_y = scaling && !read_data ? scale21(report_y) : report_y;
     wire moved = report_x != 0 || report_y != 0 || buttons_changed;
-    // The PS/2 rates 10, 20, 40, 60, 80, 100 and 200 per second; others round down.
-    wire [16:0] sample_us = sample_rate >= 200 ? 17'd5000 : sample_rate >= 100 ? 17'd10000 :
-                            sample_rate >= 80 ? 17'd12500 : sample_rate >= 60 ? 17'd16667 :
-                            sample_rate >= 40 ? 17'd25000 : sample_rate >= 20 ? 17'd50000 : 17'd100000;
+    function automatic [2:0] encode_sample_rate(input [7:0] rate);
+        // The PS/2 rates 10, 20, 40, 60, 80, 100 and 200 per second; others round down.
+        encode_sample_rate = rate >= 8'd200 ? 3'd6 :
+                             rate >= 8'd100 ? 3'd5 :
+                             rate >= 8'd80  ? 3'd4 :
+                             rate >= 8'd60  ? 3'd3 :
+                             rate >= 8'd40  ? 3'd2 :
+                             rate >= 8'd20  ? 3'd1 : 3'd0;
+    endfunction
+    reg [16:0] sample_us;
+    always @* begin
+        case (sample_rate_idx)
+            3'd6: sample_us = 17'd5000;
+            3'd5: sample_us = 17'd10000;
+            3'd4: sample_us = 17'd12500;
+            3'd3: sample_us = 17'd16667;
+            3'd2: sample_us = 17'd25000;
+            3'd1: sample_us = 17'd50000;
+            default: sample_us = 17'd100000;
+        endcase
+    end
 
     task automatic respond(input [2:0] count, input [7:0] b0, input [7:0] b1, input [7:0] b2, input [7:0] b3);
-        // queue[4 - pushing] is pushed while pushing counts down from count.
-        queue[4 - count] <= b0;
-        if (count > 1) queue[5 - count] <= b1;
-        if (count > 2) queue[6 - count] <= b2;
-        if (count > 3) queue[3] <= b3;
+        queue[0] <= b0;
+        queue[1] <= b1;
+        queue[2] <= b2;
+        queue[3] <= b3;
         pushing <= count;
     endtask
     task automatic defaults;
-        enabled <= 0; remote <= 0; scaling <= 0; resolution <= 2; sample_rate <= 100;
+        enabled <= 0; remote <= 0; scaling <= 0; resolution <= 2;
+        sample_rate <= 8'd100; sample_rate_idx <= 3'd5;
     endtask
-    wire [7:0] packet_head = {2'b00, sent_y[9], sent_x[9], 1'b1, 1'b0, buttons[1], buttons[0]};
+    wire [7:0] packet_head = {2'b00, sent_y[8], sent_x[8], 1'b1, 1'b0, buttons[1], buttons[0]};
     wire streaming = enabled && !remote && !wrap;
     wire flush_needed = move_valid && move_buttons != buttons && buttons_changed && streaming;
     wire flush_room = pushing == 0 && !rx_valid && space >= 7;
@@ -521,8 +544,16 @@ module pc386_ps2_mouse #(
     assign move_ready = !flush_needed || flush_room || flush_expired;
     wire accept = move_valid && move_ready;
     wire flush = accept && flush_needed && flush_room;
-    wire signed [19:0] add_x = 20'(move_dx) <<< resolution;
-    wire signed [19:0] add_y = DY_DOWN != 0 ? -(20'(move_dy) <<< resolution) : (20'(move_dy) <<< resolution);
+    wire stream_send = pushing == 0 && !rx_valid && !accept && space >= 7 &&
+                       (read_data || (streaming && sample_timer == 0 && moved));
+    wire send_packet = flush || stream_send;
+    wire signed [11:0] raw_dx = $signed({{4{move_dx[7]}}, move_dx}) <<< resolution;
+    wire signed [11:0] raw_dy = $signed({{4{move_dy[7]}}, move_dy}) <<< resolution;
+    wire signed [11:0] delta_dy = DY_DOWN != 0 ? -raw_dy : raw_dy;
+    wire signed [15:0] add_x = accept ? {{4{raw_dx[11]}}, raw_dx} : 16'sd0;
+    wire signed [15:0] add_y = accept ? {{4{delta_dy[11]}}, delta_dy} : 16'sd0;
+    wire signed [15:0] sub_x = send_packet ? {{5{report_x[8]}}, report_x, 2'b00} : 16'sd0;
+    wire signed [15:0] sub_y = send_packet ? {{5{report_y[8]}}, report_y, 2'b00} : 16'sd0;
 
     always @(posedge clk) begin
         clear <= 0;
@@ -530,38 +561,43 @@ module pc386_ps2_mouse #(
             defaults(); wrap <= 0; argument <= 0; last_sent <= 8'hfa; buttons <= 0; buttons_changed <= 0;
             x <= 0; y <= 0; sample_timer <= 0; button_wait <= 0; pushing <= 0; read_data <= 0;
         end else begin
-            if (pushing != 0) pushing <= pushing - 1'b1;
+            if (pushing != 0) begin
+                pushing <= pushing - 1'b1;
+                queue[0] <= queue[1];
+                queue[1] <= queue[2];
+                queue[2] <= queue[3];
+            end
             if (tx_take) last_sent <= tx_byte;
             if (us_tick && sample_timer != 0) sample_timer <= sample_timer - 1'b1;
             if (!flush_needed || flush_room || accept) button_wait <= 0;
-            else if (us_tick && button_wait < 16'(BUTTON_WAIT_US)) button_wait <= button_wait + 1'b1;
+            else if (us_tick && !flush_expired) button_wait <= button_wait + 1'b1;
+            if (accept || send_packet) begin
+                x <= x + add_x - sub_x;
+                y <= y + add_y - sub_y;
+            end
             if (accept) begin
-                // A flush reports the pending change with the movement so far.
-                x <= x + add_x - (flush ? 20'(report_x) <<< 2 : 20'sd0);
-                y <= y + add_y - (flush ? 20'(report_y) <<< 2 : 20'sd0);
-                if (flush) begin
-                    respond(3'd3, packet_head, sent_x[7:0], sent_y[7:0], 8'h00);
-                    sample_timer <= sample_us;
-                end
                 if (move_buttons != buttons) buttons_changed <= 1;
                 buttons <= move_buttons;
             end
-            // Stream packets at the sample rate; EB (read_data) reports once.
-            // A stream packet uses three slots; keep four for the largest
-            // command reply (E9) that may arrive before the guest reads it.
-            if (pushing == 0 && !rx_valid && !accept && space >= 7 &&
-                (read_data || (streaming && sample_timer == 0 && moved))) begin
+            // Flush a pending button edge on accept, or stream packets at the
+            // sample rate (EB read_data reports once). Keep four FIFO slots
+            // free for the largest command reply (E9).
+            if (send_packet) begin
                 respond(3'd3, packet_head, sent_x[7:0], sent_y[7:0], 8'h00);
-                x <= x - (20'(report_x) <<< 2);
-                y <= y - (20'(report_y) <<< 2);
-                buttons_changed <= 0;
                 sample_timer <= sample_us;
+            end
+            if (stream_send) begin
+                buttons_changed <= 0;
                 read_data <= 0;
             end
             if (rx_valid) begin
                 argument <= 0;
                 if (wrap && rx_byte != 8'hec && rx_byte != 8'hff) respond(3'd1, rx_byte, 0, 0, 0);
-                else if (argument == 1) begin sample_rate <= rx_byte; respond(3'd1, 8'hfa, 0, 0, 0); end
+                else if (argument == 1) begin
+                    sample_rate <= rx_byte;
+                    sample_rate_idx <= encode_sample_rate(rx_byte);
+                    respond(3'd1, 8'hfa, 0, 0, 0);
+                end
                 else if (argument == 2) begin resolution <= rx_byte[1:0]; respond(3'd1, 8'hfa, 0, 0, 0); end
                 else case (rx_byte)
                     8'hff: begin
