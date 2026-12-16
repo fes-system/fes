@@ -1,7 +1,9 @@
 """Derivation contracts for the DE25 Commodore 64 component (no simulator or Quartus)."""
 from pathlib import Path
+import hashlib
 import importlib.util
 import re
+import sys
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -128,6 +130,16 @@ class Derivations(unittest.TestCase):
         self.assertIn("c64_frame_store_de25.sv", native_derived)
         self.assertIn("fes_menu_reader_de25.v", native_files)
         self.assertEqual(build.FIRMWARE_BYTES, {"pal": 36864, "nativepal": 36864})
+
+    def test_signoff_bases_match_c64_sdc_and_sources(self):
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        table = load("signoff_bases")
+        for rel, expected in table.SOURCES.items():
+            self.assertEqual(hashlib.sha256((ROOT / rel).read_bytes()).hexdigest(), expected, rel)
+        sdc = (HERE / "c64-clocks.sdc").read_text()
+        for line in (*table.WINDOW_BASE_SDC, *table.WINDOW_FAULT_SDC, *table.MIN_SCANOUT_SDC):
+            self.assertIn(line, sdc)
 
 
 if __name__ == "__main__":

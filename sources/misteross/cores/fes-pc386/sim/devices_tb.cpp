@@ -50,8 +50,11 @@ struct Bench {
     std::vector<uint8_t> image = std::vector<uint8_t>(size_t(SECTORS) * 512);
     std::vector<uint8_t> memory = std::vector<uint8_t>(16u << 20);
     std::vector<uint32_t> dma_reads;               // CPU-port addresses read by DMA
-    std::vector<uint8_t> dma_device_bytes;         // bytes DACKed to the device
-    bool pending_read = false, dma_pending = false, ack_pending = false, vga_answered = false;
+    std::vector<uint8_t> dma_device_bytes;         // bytes DACKed to the 8-bit device
+    std::vector<uint16_t> dma16_device_words;      // words DACK16ed to the 16-bit device
+    std::vector<bool> dma16_device_tc;             // TC flags seen on DACK16
+    uint16_t dma16_record_next = 0;                // next word supplied on DACK16 read
+    bool pending_read = false, dma_pending = false, ack_pending = false, ack16_pending = false, vga_answered = false;
     uint64_t pending_address = 0;
     int64_t held_read_lba = -1;
     std::function<void()> each_clock;
@@ -143,6 +146,18 @@ struct Bench {
             ack_pending = true;
             if (top.dma_ack_write) dma_device_bytes.push_back(top.dma_ack_wdata);
             top.dma_ack_rdata = 0x5a;
+        }
+        top.dma_ack16_done = ack16_pending;
+        ack16_pending = false;
+        if (top.dma_ack16_valid && !top.dma_ack16_done) {
+            ack16_pending = true;
+            if (top.dma_ack16_write) {
+                dma16_device_words.push_back(top.dma_ack16_wdata);
+                dma16_device_tc.push_back(bool(top.dma_ack16_tc));
+            } else {
+                top.dma_ack16_rdata = dma16_record_next;
+                dma16_record_next = uint16_t(dma16_record_next + 0x1111u);
+            }
         }
         top.vga_done = top.vga_valid && !vga_answered;
         top.vga_rdata = 0x42;
@@ -451,26 +466,58 @@ void dma(Bench &b) {
           b.dma_device_bytes.size() >= 4 && b.dma_device_bytes[0] == 0xa0 && b.dma_device_bytes[3] == 0xa3);
     uint8_t status = b.in(0x08);
     check("DMA status shows channel 1 terminal count", status & 0x02, hex(status));
-    b.out(0x0c, 0);
-    b.out(0xc4, 0x78); b.out(0xc4, 0x56);  // controller 2 channel 5 address
+    b.out(0xda, 0);          // DMA controller 2 master clear
+    b.out(0xd8, 0);          // clear controller 2 byte pointer
+    b.out(0xc4, 0x78); b.out(0xc4, 0x56);  // controller 2 channel 5 word address 5678h
     b.out(0xd8, 0);
     check("DMA controller 2 registers read back at C0h + 2n", b.in(0xc4) == 0x78 && b.in(0xc4) == 0x56);
-    // Controller 2 is its registers only: a block-mode software request on an
-    // unmasked channel 5 (which an 8237 would run to terminal count) is latched
-    // and readable, and nothing serves it.
-    b.out(0xc6, 0x03); b.out(0xc6, 0x00);  // channel 5 count: four words
-    b.out(0xd6, 0x81);                     // channel 5: block mode, verify
-    b.out(0xd4, 0x01);                     // unmask channel 5
-    b.out(0xd2, 0x05);
-    b.run(20000);
-    status = b.in(0xd0);
-    check("DMA controller 2 holds a channel 5 software request without serving it", status == 0x20, hex(status));
+    // Word-addressed 16-bit DMA controller 2 channel 5 playback (memory -> device).
+    // Page 8Bh = 25h (bit 0 ignored -> 24h) + word 5678h -> byte address 24ACF0h.
     b.out(0xd8, 0);
-    check("DMA controller 2 address and count do not move under a software request",
-          b.in(0xc4) == 0x78 && b.in(0xc4) == 0x56 && b.in(0xc6) == 0x03 && b.in(0xc6) == 0x00);
-    b.out(0xda, 0);
+    b.out(0xc4, 0x78); b.out(0xc4, 0x56);  // word address 5678h
+    b.out(0xc6, 0x03); b.out(0xc6, 0x00);  // 4 words (count = 3)
+    b.out(0x8b, 0x25);                     // channel 5 page (bit 0 masked off for 16-bit)
+    b.out(0xd6, 0x59);                     // single, increment, auto-init, read (mem -> dev), channel 5
+    for (int n = 0; n < 4; ++n) {
+        uint32_t addr = 0x24acf0 + uint32_t(n * 2);
+        b.memory[addr] = uint8_t(0x10 + n * 2);
+        b.memory[addr + 1] = uint8_t(0x80 + n);
+    }
+    b.out(0xd4, 0x01);                     // unmask channel 5
+    b.dma_reads.clear(); b.dma16_device_words.clear(); b.dma16_device_tc.clear();
+    b.top.dma_drq5 = 1;
+    b.wait([&] { return b.dma16_device_words.size() >= 5; }, 20000);
+    b.top.dma_drq5 = 0;
+    bool ch5_addrs = b.dma_reads.size() >= 10 &&
+                     b.dma_reads[0] == 0x24acf0 && b.dma_reads[1] == 0x24acf1 &&
+                     b.dma_reads[6] == 0x24acf6 && b.dma_reads[7] == 0x24acf7 &&
+                     b.dma_reads[8] == 0x24acf0 && b.dma_reads[9] == 0x24acf1;
+    check("DMA channel 5 splits 16-bit words at {page[7:1], addr, 0} and auto-inits", ch5_addrs,
+          b.dma_reads.empty() ? "none" : hex(b.dma_reads[0]) + ".." + hex(b.dma_reads.back()));
+    bool ch5_words = b.dma16_device_words.size() >= 5 &&
+                     b.dma16_device_words[0] == 0x8010 && b.dma16_device_words[3] == 0x8316 &&
+                     b.dma16_device_words[4] == 0x8010 && !b.dma16_device_tc[0] && b.dma16_device_tc[3];
+    check("DMA channel 5 delivers little-endian 16-bit words and TC on final word", ch5_words);
     status = b.in(0xd0);
-    check("DMA controller 2 master clear drops the request", status == 0x00, hex(status));
+    check("DMA controller 2 status shows channel 5 terminal count", status & 0x02, hex(status));
+
+    // 16-bit record (device -> memory) on channel 5.
+    b.out(0xda, 0);
+    b.out(0xd8, 0);
+    b.out(0xc4, 0x00); b.out(0xc4, 0x10);  // word address 1000h -> byte address 2000h
+    b.out(0xc6, 0x01); b.out(0xc6, 0x00);  // 2 words
+    b.out(0x8b, 0x30);                     // byte 302000h
+    b.out(0xd6, 0x45);                     // single, increment, no auto-init, write (dev -> mem), ch 5
+    b.dma16_record_next = 0xbeef;
+    b.memory[0x302000] = 0; b.memory[0x302001] = 0; b.memory[0x302002] = 0; b.memory[0x302003] = 0;
+    b.out(0xd4, 0x01);
+    b.top.dma_drq5 = 1;
+    b.wait([&] { return (b.in(0xd0) & 0x02) != 0; }, 20000);
+    b.top.dma_drq5 = 0;
+    bool ch5_rec = b.memory[0x302000] == 0xef && b.memory[0x302001] == 0xbe &&
+                   b.memory[0x302002] == 0x00 && b.memory[0x302003] == 0xd0;
+    check("DMA channel 5 writes 16-bit device record words to little-endian RAM", ch5_rec);
+    b.out(0xda, 0);
 }
 
 void kbc(Bench &b) {

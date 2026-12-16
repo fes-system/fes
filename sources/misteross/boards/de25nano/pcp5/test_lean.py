@@ -30,7 +30,8 @@ class LeanTests(unittest.TestCase):
         machine = sources["pc386_machine.sv"]
         self.assertIn(b"EMS_PAGES = 8'd0", system)
         self.assertIn(b".ems_pages(EMS_PAGES)", system)
-        self.assertIn(b".floppy_type(6'd0), .boot_device(2'd0)", system)
+        self.assertIn(b".floppy_type(FLOPPY_TYPES), .boot_device(2'd1)", system)
+        self.assertIn(b".floppy_present(floppy_present)", system)
         self.assertNotIn(b"pc386_ems ems (", machine)
         self.assertNotIn(b"pc386_floppy_verify floppy_verify_pass (", machine)
         self.assertIn(b"pc386_vga #(", machine)
