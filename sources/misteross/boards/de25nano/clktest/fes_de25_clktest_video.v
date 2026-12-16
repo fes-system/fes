@@ -6,6 +6,8 @@ module fes_de25_clktest_video (
     input  wire        clk_sys,
     input  wire        reset_n,
     input  wire        pixel_clk,
+    input  wire        sync_en,
+    input  wire        sync_vs_fall,
     input  wire [31:0] base_hz,
     input  wire [31:0] cascade_hz,
     input  wire [31:0] dps_hz,
@@ -235,15 +237,76 @@ module fes_de25_clktest_video (
     wire [63:0] str_dps   = dps_alive_sync[1]  ? bcd_ascii8(px_bcd[95:64])  : "--------";
     wire [63:0] str_steps = bcd_ascii8(px_bcd[127:96]);
 
-    wire [9:0] x, y;
-    wire active, de, hs, vs;
+    localparam [10:0] H_ACTIVE = 11'd1280;
+    localparam [10:0] H_FRONT  = 11'd110;
+    localparam [10:0] H_SYNC   = 11'd40;
+    localparam [10:0] H_TOTAL  = 11'd1650;
+    localparam [9:0]  V_ACTIVE = 10'd720;
+    localparam [9:0]  V_FRONT  = 10'd5;
+    localparam [9:0]  V_SYNC   = 10'd5;
+    localparam [9:0]  V_TOTAL  = 10'd750;
+    localparam [10:0] PLAYFIELD_LEFT  = 11'd160;
+    localparam [10:0] PLAYFIELD_RIGHT = 11'd1120;
+
+    reg [10:0] h = 11'd0;
+    reg [9:0]  v = 10'd0;
+    reg [9:0]  x = 10'd0;
+    reg [9:0]  y = 10'd0;
+    reg [1:0]  sub_x = 2'd0;
+    reg [1:0]  sub_y = 2'd0;
+
+    always @(posedge pixel_clk) begin
+        if (sync_en && sync_vs_fall) begin
+            h     <= 11'd1;
+            v     <= 10'd730;
+            x     <= 10'd0;
+            sub_x <= 2'd0;
+            y     <= 10'd0;
+            sub_y <= 2'd0;
+        end else if (h == H_TOTAL - 1'b1) begin
+            h     <= 11'd0;
+            x     <= 10'd0;
+            sub_x <= 2'd0;
+            if (v == V_TOTAL - 1'b1) begin
+                v     <= 10'd0;
+                y     <= 10'd0;
+                sub_y <= 2'd0;
+            end else begin
+                v <= v + 1'b1;
+                if (v >= V_ACTIVE - 1'b1) begin
+                    y     <= 10'd0;
+                    sub_y <= 2'd0;
+                end else if (sub_y == 2'd2) begin
+                    sub_y <= 2'd0;
+                    y     <= y + 1'b1;
+                end else begin
+                    sub_y <= sub_y + 1'b1;
+                end
+            end
+        end else begin
+            h <= h + 1'b1;
+            if (h >= PLAYFIELD_LEFT && h < PLAYFIELD_RIGHT - 1'b1) begin
+                if (sub_x == 2'd2) begin
+                    sub_x <= 2'd0;
+                    x     <= x + 1'b1;
+                end else begin
+                    sub_x <= sub_x + 1'b1;
+                end
+            end else begin
+                x     <= 10'd0;
+                sub_x <= 2'd0;
+            end
+        end
+    end
+
+    wire de = (h < H_ACTIVE) && (v < V_ACTIVE);
+    wire hs = (h >= H_ACTIVE + H_FRONT) && (h < H_ACTIVE + H_FRONT + H_SYNC);
+    wire vs = (v >= V_ACTIVE + V_FRONT) && (v < V_ACTIVE + V_FRONT + V_SYNC);
+    wire active = de && (h >= PLAYFIELD_LEFT) && (h < PLAYFIELD_RIGHT);
     reg [7:0] r, g, b;
-    wire [7:0] red, green, blue;
-    fes_video_720p raster (
-        .pixel_clk(pixel_clk), .game_red(r), .game_green(g), .game_blue(b),
-        .playfield_x(x), .playfield_y(y), .playfield_active(active),
-        .red(red), .green(green), .blue(blue), .de(de), .hsync(hs), .vsync(vs), .frame_tick()
-    );
+    wire [7:0] red   = active ? r : 8'h00;
+    wire [7:0] green = active ? g : 8'h00;
+    wire [7:0] blue  = active ? b : 8'h00;
     assign video = {1'b1, vs, hs, de, red, green, blue};
 
     reg [191:0] line;

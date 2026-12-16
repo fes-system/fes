@@ -69,14 +69,15 @@ type ProgramMultiConfig struct {
 }
 
 type trackedMultiPad struct {
-	info       tenfoot.PadInfo
-	buttons    controllers.Button
-	rawButtons uint32
-	axes       [6][2]bool
-	profile    *multiPadProfile
-	profileGen uint64
-	learning   bool
-	seen       bool
+	info          tenfoot.PadInfo
+	buttons       controllers.Button
+	rawButtons    uint32
+	axes          [6][2]bool
+	profile       *multiPadProfile
+	profileGen    uint64
+	settingsCombo bool
+	learning      bool
+	seen          bool
 }
 
 // ProgramMultiInputPlatform routes live-hotplugged wired USB keyboards, wired
@@ -97,7 +98,7 @@ type ProgramMultiInputPlatform struct {
 	boundary          uint64
 	menuKB            usb.BootKeyboard
 	coreKB            usb.BootKeyboard
-	menuPadPressed    [10]bool
+	menuPadPressed    [11]bool
 	kbRows            [9]uint16
 	padRows           [9]uint16
 	rawCtrlPorts      [usbhub.MaxPlayerPorts]uint8

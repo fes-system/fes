@@ -138,7 +138,15 @@ port the shell's check accepts) on a model of the board's SDRAM chip
 addresses and masks, that DQ passes both ways through the one inout and is
 never driven from both ends, that the second chip stays deselected, and that
 `DRAM_CLK` is the core clock inverted. The model answers with zero delay:
-the pins' real timing is STA's and the kit's.
+the pins' real timing is STA's and the kit's. The probe runs twice, at 40 MHz
+and, after it retunes its PLL through `pll_cfg` with a K profile, at 43.33 MHz
+(an M change, so the bridge resets and recalibrates the PLL), and counts each
+pass's clock against `CLK_50M`. Its verdict goes out once on `UART_TXD`
+("SDRAM probe: match" or "mismatch"). On a kit its picture is blue while
+running, green when both passes matched at their rates and red otherwise, with
+its state bits in bands down the left. It is built as `mister.sdram-probe`,
+with reviewed constraints and an empty signoff table in `config/port-sdc` and
+`config/port-signoff`, as a kit-test package only.
 
 ## Runtime
 

@@ -280,9 +280,10 @@ class AdmissionBudgetTests(unittest.TestCase):
         slot = self.root / "stale.lock"
         slot.touch()
         path = quartus_jobs._holder_metadata_path(str(slot))
-        path.write_text(json.dumps({"pid": 42, "start_time": "old", "reserved_peak_gib": 1}))
-        with mock.patch.object(quartus_jobs, "_start_time", return_value="new"):
-            peak = quartus_jobs._holder_peak_gib(str(slot), 42, "pro", 26)
+        path.write_text(json.dumps({"pid": 42, "start_time": "old", "stage": "fit", "reserved_peak_gib": 1}))
+        with mock.patch.object(quartus_jobs, "_start_time", return_value="new"), \
+                mock.patch.object(quartus_jobs, "_process_tree_tools", return_value=set()):
+            peak = quartus_jobs._holder_peak_gib(str(slot), 42, "pro", 26, 12)
         self.assertEqual(peak, 26)
 
     def test_worker_and_dispatch_probe_read_new_metadata_and_conservatively_read_old_format(self):
@@ -322,6 +323,287 @@ class AdmissionBudgetTests(unittest.TestCase):
         forged_probe = json.loads(subprocess.check_output(command, text=True))
         self.assertEqual(quartus_jobs._holder_peak_gib(str(slot), holder.pid, "pro", 26), 26)
         self.assertEqual(forged_probe["committed_kib"], 26 * self.GIB_KIB)
+
+
+_IPGEN_THEN_SYN = """\
+Info: Running Quartus Prime IP Generation
+Info: Quartus Prime IP Generation was successful. 0 errors, 2 warnings
+Info: Running Quartus Prime Analysis & Synthesis
+"""
+
+_FLOW_REPORT_PAST_IPGEN = """\
+Quartus Prime IP Generation                         Successful - Tue Dec 15 20:00:00 2026
+Analysis & Synthesis                                In progress - Tue Dec 15 20:12:00 2026
+"""
+
+
+class ProStageAdmissionTests(unittest.TestCase):
+    """Stage bookings at the Powerboat 62/20/26 figures."""
+
+    GIB_KIB = 1024 * 1024
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.slot = self.root / "pro-next"
+        self.slot.touch()
+        self.held = self.root / "pro-held.lock"
+        self.held.touch()
+        self.pool = qt.QuartusPool(
+            slots={"pro": (str(self.held), str(self.slot)), "lite": (str(self.root / "lite.lock"),)},
+            peaks={"pro": 26, "lite": 6}, ram_gib=62, reserve_gib=20, hostname="powerboat",
+            fit_peaks={"pro": 12})
+
+    def write_holder(self, *, pid=101, start="held-start", stage="ipgen",
+                     reserved=26, job_class="full-pro"):
+        quartus_jobs._holder_metadata_path(str(self.held)).write_text(json.dumps({
+            "schema_version": 1, "pid": pid, "start_time": start, "edition": "pro",
+            "class": job_class, "reserved_peak_gib": reserved, "stage": stage,
+            "evidence": {"kind": "conservative-fallback", "reason": "test"},
+        }))
+
+    def booked_gib(self, *, start="held-start", tools=(), holders=frozenset({101})):
+        def starts(pid):
+            return start if pid == 101 else "other"
+
+        with mock.patch.object(quartus_jobs.quartus_tools, "lease_pool",
+                               side_effect=lambda name, host=None: self.pool.slots[name]), \
+                mock.patch.object(quartus_jobs.quartus_tools, "peak_rss_gib",
+                                  side_effect=lambda name, host=None: self.pool.peaks[name]), \
+                mock.patch.object(quartus_jobs.quartus_tools, "fit_peak_gib",
+                                  side_effect=lambda name, host=None: self.pool.fit_peaks.get(name, self.pool.peaks[name])), \
+                mock.patch.object(quartus_jobs.quartus_tools, "flock_holders",
+                                  side_effect=lambda path: set(holders) if path == str(self.held) else set()), \
+                mock.patch.object(quartus_jobs, "_start_time", side_effect=starts), \
+                mock.patch.object(quartus_jobs, "_process_tree_tools", return_value=set(tools)), \
+                mock.patch.object(quartus_jobs, "_ancestors_of", return_value=[]), \
+                mock.patch.object(quartus_jobs, "ADMISSION_WAITERS", str(self.root / "waiters")):
+            peaks = quartus_jobs._running_job_peaks_kib(str(self.slot))
+        return {pid: gib // self.GIB_KIB for pid, gib in peaks.items()}
+
+    def admit_second(self, peaks_gib):
+        stderr = io.StringIO()
+        ticks = iter((0.0, 0.0, 2.0))
+        rss = {pid: peak for pid, peak in peaks_gib.items()}
+        with mock.patch.object(quartus_jobs.quartus_tools, "resolve_pool", return_value=self.pool), \
+                mock.patch.object(quartus_jobs, "_mem_available_kib", return_value=62 * self.GIB_KIB), \
+                mock.patch.object(quartus_jobs, "_running_job_peaks_kib",
+                                  return_value={pid: peak * self.GIB_KIB for pid, peak in peaks_gib.items()}), \
+                mock.patch.object(quartus_jobs, "_tree_rss_kib",
+                                  side_effect=lambda pid: rss.get(pid, 0) * self.GIB_KIB), \
+                mock.patch.object(quartus_jobs, "_start_time", return_value="new-job"), \
+                mock.patch.object(quartus_jobs, "ADMISSION_LOCK", str(self.root / "admission.lock")), \
+                mock.patch.object(quartus_jobs, "ADMISSION_WAITERS", str(self.root / "waiters")), \
+                mock.patch.object(quartus_jobs, "ADMISSION_RETRY_SECONDS", 0), \
+                mock.patch.object(quartus_jobs.time, "monotonic", side_effect=lambda: next(ticks)), \
+                mock.patch.object(quartus_jobs.time, "sleep"), \
+                contextlib.redirect_stderr(stderr):
+            admitted = quartus_jobs.admit("pro", str(self.slot), deadline=1.0, command=[])
+        return admitted, stderr.getvalue()
+
+    def test_one_job_in_ipgen_refuses_a_second_pro_job(self):
+        self.write_holder(stage="ipgen")
+        self.assertEqual(self.booked_gib(tools={"quartus_ipgenerate"}), {101: 26})
+        admitted, message = self.admit_second({101: 26})
+        self.assertFalse(admitted)
+        self.assertIn("committed peaks would be 52 GiB, above the 42 GiB pool cap", message)
+
+    def test_one_job_past_ipgen_admits_a_second_pro_job(self):
+        self.write_holder(stage="fit")
+        self.assertEqual(self.booked_gib(tools={"quartus_fit"}), {101: 12})
+        admitted, message = self.admit_second({101: 12})
+        self.assertTrue(admitted, message)
+        self.assertEqual(message, "")
+
+    def test_a_live_ipgenerate_keeps_the_ipgen_booking_when_the_marker_says_fit(self):
+        self.write_holder(stage="fit")
+        self.assertEqual(self.booked_gib(tools={"quartus_ipgenerate", "quartus_sh"}), {101: 26})
+        admitted, _message = self.admit_second({101: 26})
+        self.assertFalse(admitted)
+
+    def test_fit_growth_survives_the_ipgen_high_water_and_a_later_drop(self):
+        # The reported peak stays at the IP-generation high water. Growth for
+        # the fit stage is separate, so 18 GiB of fit RSS raises the booking
+        # and a later drop does not put it back to 12. A new ipgenerate books
+        # the ipgen peak again.
+        workload = {"class": "full-pro", "reserved_peak_gib": 26, "stage": "ipgen",
+                    "evidence": {"kind": "conservative-fallback", "reason": "test"}}
+        slot = self.root / "stage-growth.lock"
+        slot.touch()
+        gib = self.GIB_KIB
+        with mock.patch.object(quartus_jobs, "_start_time", return_value="owned-start"), \
+                mock.patch.object(quartus_jobs.quartus_tools, "peak_rss_gib", return_value=26), \
+                mock.patch.object(quartus_jobs.quartus_tools, "fit_peak_gib", return_value=12):
+            quartus_jobs._write_holder_metadata(str(slot), "pro", workload)
+            reporting, stage_rss, seen = quartus_jobs._observe_job_rss(
+                workload, 26 * gib, reporting_kib=0, stage_kib=0, stage_seen=None,
+                slot=str(slot), edition="pro")
+            self.assertEqual(workload["class"], "full-pro")
+            workload["stage"] = "fit"
+            quartus_jobs._set_holder_stage(str(slot), "fit")
+            reporting, stage_rss, seen = quartus_jobs._observe_job_rss(
+                workload, 10 * gib, reporting_kib=reporting, stage_kib=stage_rss,
+                stage_seen=seen, slot=str(slot), edition="pro")
+            self.assertEqual((workload["class"], workload["reserved_peak_gib"]), ("full-pro", 26))
+            reporting, stage_rss, seen = quartus_jobs._observe_job_rss(
+                workload, 18 * gib, reporting_kib=reporting, stage_kib=stage_rss,
+                stage_seen=seen, slot=str(slot), edition="pro")
+            self.assertEqual(reporting, 26 * gib)
+            self.assertEqual((workload["class"], workload["reserved_peak_gib"]), ("observed-growth", 18))
+            quartus_jobs._observe_job_rss(
+                workload, 8 * gib, reporting_kib=reporting, stage_kib=stage_rss,
+                stage_seen=seen, slot=str(slot), edition="pro")
+            self.assertEqual(workload["reserved_peak_gib"], 18)
+        metadata = json.loads(quartus_jobs._holder_metadata_path(str(slot)).read_text())
+        self.assertEqual(metadata["stage"], "fit")
+        self.assertEqual((metadata["class"], metadata["reserved_peak_gib"]), ("observed-growth", 18))
+        with mock.patch.object(quartus_jobs, "_start_time", return_value="owned-start"), \
+                mock.patch.object(quartus_jobs, "_process_tree_tools", return_value={"quartus_fit"}):
+            self.assertEqual(quartus_jobs._holder_peak_gib(str(slot), os.getpid(), "pro", 26, 12), 18)
+        with mock.patch.object(quartus_jobs, "_start_time", return_value="owned-start"), \
+                mock.patch.object(quartus_jobs, "_process_tree_tools", return_value={"quartus_ipgenerate"}):
+            self.assertEqual(quartus_jobs._holder_peak_gib(str(slot), os.getpid(), "pro", 26, 12), 26)
+
+    def test_a_stale_stage_marker_is_ignored(self):
+        self.write_holder(stage="fit", start="dead-start")
+        # The lock holder is a different process lifetime. The fit marker does
+        # not lower the booking, and with no live post-ipgen tool the charge
+        # stays at the ipgen peak.
+        self.assertEqual(self.booked_gib(start="reused-start", tools={"bash"}), {101: 26})
+        admitted, message = self.admit_second({101: 26})
+        self.assertFalse(admitted)
+        self.assertIn("52 GiB", message)
+
+    def test_a_crashed_jobs_stage_marker_adds_no_booking(self):
+        self.write_holder(stage="fit")
+        self.assertEqual(self.booked_gib(holders=frozenset()), {})
+        admitted, message = self.admit_second({})
+        self.assertTrue(admitted, message)
+
+    def test_legacy_pro_peak_is_the_ipgen_booking(self):
+        path = self.root / "legacy.toml"
+        path.write_text(_pool_text(
+            pro='["/slots/pro-1.lock", "/slots/pro-2.lock"]', lite="1",
+            peak_pro=26, ram=62, reserve=20))
+        pool = qt.parse_host_pool(path)
+        self.assertEqual(pool.peaks["pro"], 26)
+        self.assertEqual(pool.fit_peaks["pro"], 12)
+        self.assertNotIn("[pro]", path.read_text())
+
+    def test_explicit_pro_stage_keys_match_the_legacy_peak(self):
+        path = self.root / "staged.toml"
+        path.write_text(
+            _pool_text(pro="2", lite="1", peak_pro=26, ram=62, reserve=20)
+            + "\n[pro]\nipgen_peak_gib = 26\nfit_peak_gib = 12\n")
+        pool = qt.parse_host_pool(path)
+        self.assertEqual((pool.peaks["pro"], pool.fit_peaks["pro"]), (26, 12))
+        smaller_fit = self.root / "fit-11.toml"
+        smaller_fit.write_text(
+            _pool_text(pro="2", lite="1", peak_pro=26, ram=62, reserve=20)
+            + "\n[pro]\nfit_peak_gib = 11\n")
+        self.assertEqual(qt.parse_host_pool(smaller_fit).fit_peaks["pro"], 11)
+        chip = self.root / "chip.toml"
+        chip.write_text(_pool_text(pro="1", lite="1", peak_pro=9, peak_lite=6, ram=23, reserve=8))
+        self.assertEqual(qt.parse_host_pool(chip).fit_peaks["pro"], 9)
+
+    def test_pro_stage_keys_reject_a_mismatch_or_a_fit_above_ipgen(self):
+        mismatch = self.root / "mismatch.toml"
+        mismatch.write_text(
+            _pool_text(pro="2", lite="1", peak_pro=26, ram=62, reserve=20)
+            + "\n[pro]\nipgen_peak_gib = 20\nfit_peak_gib = 12\n")
+        with self.assertRaises(qt.QuartusLeaseError) as caught:
+            qt.parse_host_pool(mismatch)
+        self.assertIn("ipgen booking", str(caught.exception))
+        huge_fit = self.root / "huge-fit.toml"
+        huge_fit.write_text(
+            _pool_text(pro="2", lite="1", peak_pro=26, ram=62, reserve=20)
+            + "\n[pro]\nfit_peak_gib = 30\n")
+        with self.assertRaises(qt.QuartusLeaseError) as caught:
+            qt.parse_host_pool(huge_fit)
+        self.assertIn("above the 26 GiB ipgen peak", str(caught.exception))
+
+    def test_flow_log_past_ipgen_needs_a_later_module_and_ignores_a_reopened_ipgenerate(self):
+        self.assertTrue(quartus_jobs.flow_log_past_ipgen(_IPGEN_THEN_SYN))
+        self.assertTrue(quartus_jobs.flow_log_past_ipgen(_FLOW_REPORT_PAST_IPGEN))
+        self.assertFalse(quartus_jobs.flow_log_past_ipgen(
+            "Info: Quartus Prime IP Generation was successful. 0 errors, 0 warnings\n"))
+        self.assertFalse(quartus_jobs.flow_log_past_ipgen(
+            _IPGEN_THEN_SYN + "Info: Running Quartus Prime IP Generation\n"))
+
+    def test_a_flow_report_from_before_the_job_does_not_count(self):
+        old = self.root / "golden_top.flow.rpt"
+        old.write_text(_FLOW_REPORT_PAST_IPGEN)
+        os.utime(old, (time.time() - 3600, time.time() - 3600))
+        cursor = quartus_jobs._FlowCursor(time.time())
+        self.assertFalse(cursor.past_ipgen([old]))
+        fresh = self.root / "job.log"
+        fresh.write_text(_IPGEN_THEN_SYN)
+        self.assertTrue(quartus_jobs._FlowCursor(time.time() - 5).past_ipgen([fresh]))
+
+    def test_table_fallback_uses_the_same_fit_default(self):
+        with mock.patch.dict(os.environ, {qt.POOL_FILE_ENV: ""}), \
+                mock.patch.object(qt, "pool_file_candidates", return_value=(self.root / "absent.toml",)):
+            self.assertEqual(qt.fit_peak_gib("pro", "powerboat"), 12)
+            self.assertEqual(qt.fit_peak_gib("pro", "chip-30x0-ai-dev"), 9)
+            self.assertEqual(qt.peak_rss_gib("pro", "powerboat"), 26)
+
+    def test_the_host_probe_books_fit_for_a_live_marker_and_ignores_a_stale_one(self):
+        holder = subprocess.Popen(["flock", str(self.held), "sleep", "20"])
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.terminate)
+        deadline = time.monotonic() + 10
+        while holder.pid not in qt.flock_holders(str(self.held)) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertIn(holder.pid, qt.flock_holders(str(self.held)))
+        path = quartus_jobs._holder_metadata_path(str(self.held))
+        config = {"slots": [str(self.held)],
+                  "peaks": {str(self.held): {"edition": "pro", "full_peak_gib": 26, "fit_peak_gib": 12}},
+                  "waiters": str(self.root / "waiters"), "pool_cap_kib": 42 * self.GIB_KIB}
+        command = [sys.executable, "-c", quartus_jobs.PROBE, json.dumps(config)]
+        current = {"schema_version": 1, "pid": holder.pid,
+                   "start_time": quartus_jobs._start_time(holder.pid), "edition": "pro",
+                   "class": "full-pro", "reserved_peak_gib": 26, "stage": "fit",
+                   "evidence": {"kind": "conservative-fallback"}}
+        path.write_text(json.dumps(current))
+        live = json.loads(subprocess.check_output(command, text=True))
+        self.assertEqual(live["committed_kib"], 12 * self.GIB_KIB)
+        path.write_text(json.dumps(dict(current, start_time="stale")))
+        stale = json.loads(subprocess.check_output(command, text=True))
+        self.assertEqual(stale["committed_kib"], 26 * self.GIB_KIB)
+        grown = dict(current, **{"class": "observed-growth", "reserved_peak_gib": 18,
+                                 "evidence": {"kind": "observed-peak-growth"}})
+        path.write_text(json.dumps(grown))
+        grown_probe = json.loads(subprocess.check_output(command, text=True))
+        self.assertEqual(grown_probe["committed_kib"], 18 * self.GIB_KIB)
+
+    def test_the_host_probe_books_ipgen_when_a_grown_fit_runs_ipgenerate_again(self):
+        slot = self.root / "ipgen-again.lock"
+        slot.touch()
+        # The tool name is assembled in the child so the launch guard does not
+        # see quartus_ipgenerate in this process's argv.
+        holder = subprocess.Popen(
+            ["flock", str(slot), sys.executable, "-c",
+             "import os; os.execv('/bin/sleep', ['quartus_' + 'ipgenerate', '20'])"])
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.terminate)
+        deadline = time.monotonic() + 10
+        while holder.pid not in qt.flock_holders(str(slot)) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertIn(holder.pid, qt.flock_holders(str(slot)))
+        path = quartus_jobs._holder_metadata_path(str(slot))
+        path.write_text(json.dumps({
+            "schema_version": 1, "pid": holder.pid,
+            "start_time": quartus_jobs._start_time(holder.pid), "edition": "pro",
+            "class": "observed-growth", "reserved_peak_gib": 18, "stage": "fit",
+            "evidence": {"kind": "observed-peak-growth"},
+        }))
+        config = {"slots": [str(slot)],
+                  "peaks": {str(slot): {"edition": "pro", "full_peak_gib": 26, "fit_peak_gib": 12}},
+                  "waiters": str(self.root / "waiters"), "pool_cap_kib": 42 * self.GIB_KIB}
+        command = [sys.executable, "-c", quartus_jobs.PROBE, json.dumps(config)]
+        probed = json.loads(subprocess.check_output(command, text=True))
+        self.assertEqual(probed["committed_kib"], 26 * self.GIB_KIB)
 
 
 def _slot_file(path: Path, text: str = "old checkout lock\n") -> Path:

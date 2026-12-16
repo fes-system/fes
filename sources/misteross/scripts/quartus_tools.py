@@ -35,7 +35,7 @@ import sys
 import threading
 import time
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 EDITIONS = {"lite": "Lite", "standard": "Standard", "pro": "Pro"}
@@ -344,6 +344,9 @@ DEFAULT_POOL = {"pro": (canonical_slot("pro", 1),), "lite": (canonical_slot("lit
 # HOST_PEAK_RSS_GIB or their host pool file; an unlisted opt-in keeps this
 # conservative generic reservation.
 PEAK_RSS_GIB = {"pro": 9, "lite": 6}
+# Pro booking after quartus_ipgenerate, when the host file omits
+# [pro].fit_peak_gib. Never above that host's ipgen peak.
+DEFAULT_PRO_FIT_PEAK_GIB = 12
 HOST_PEAK_RSS_GIB = {
     "chip-30x0-ai-dev": {"pro": 9, "lite": 6},
     "powerboat": {"pro": 26, "lite": 6},
@@ -356,7 +359,11 @@ HOST_RAM_GIB = {"chip-30x0-ai-dev": (23, 8), "powerboat": (62, 20), "fes-gcp-bur
 
 @dataclass(frozen=True)
 class QuartusPool:
-    """One host's slots, per-edition resident peaks, and RAM budget."""
+    """One host's slots, per-edition resident peaks, and RAM budget.
+
+    ``peaks["pro"]`` is the IP-generation booking. ``fit_peaks["pro"]`` is
+    the booking after IP generation. Lite has no stage split.
+    """
 
     slots: dict[str, tuple[str, ...]]
     peaks: dict[str, int]
@@ -364,6 +371,7 @@ class QuartusPool:
     reserve_gib: int | None = None
     hostname: str | None = None
     source: str = ""
+    fit_peaks: dict[str, int] = field(default_factory=dict)
 
 
 def pool_file_candidates() -> tuple[Path, ...]:
@@ -413,15 +421,59 @@ def _parse_slots(value: object, edition: str, source: Path) -> tuple[str, ...]:
     return tuple(paths)
 
 
+def _default_fit_peak(ipgen_gib: int) -> int:
+    """Post-ipgenerate booking when the host file does not set one."""
+    return min(DEFAULT_PRO_FIT_PEAK_GIB, ipgen_gib)
+
+
+def _fit_peaks_for(peaks: dict[str, int]) -> dict[str, int]:
+    return {"pro": _default_fit_peak(peaks["pro"])}
+
+
+def _pro_stage_peaks(ipgen_gib: int, pro_table: object, source: Path) -> tuple[int, int]:
+    """``(ipgen, fit)`` from the legacy pro peak and the optional ``[pro]`` table.
+
+    ``peak_rss_gib.pro`` is the ipgen booking. ``pro.ipgen_peak_gib``, when
+    present, must name that same number. ``pro.fit_peak_gib`` defaults to
+    12 GiB and cannot exceed the ipgen peak.
+    """
+    if pro_table is None:
+        return ipgen_gib, _default_fit_peak(ipgen_gib)
+    if not isinstance(pro_table, dict):
+        raise QuartusLeaseError(f"{source} [pro] must be a table")
+    unknown = sorted(set(pro_table) - {"ipgen_peak_gib", "fit_peak_gib"})
+    if unknown:
+        raise QuartusLeaseError(f"{source} [pro] has unknown keys: {', '.join(unknown)}")
+    if "ipgen_peak_gib" in pro_table:
+        declared = _gib(pro_table["ipgen_peak_gib"], "pro.ipgen_peak_gib", source)
+        if declared != ipgen_gib:
+            raise QuartusLeaseError(
+                f"{source} pro.ipgen_peak_gib is {declared} GiB but peak_rss_gib.pro is "
+                f"{ipgen_gib} GiB; peak_rss_gib.pro is the ipgen booking")
+    if "fit_peak_gib" in pro_table:
+        fit = _gib(pro_table["fit_peak_gib"], "pro.fit_peak_gib", source)
+    else:
+        fit = _default_fit_peak(ipgen_gib)
+    if fit > ipgen_gib:
+        raise QuartusLeaseError(
+            f"{source} pro.fit_peak_gib is {fit} GiB, above the {ipgen_gib} GiB ipgen peak")
+    return ipgen_gib, fit
+
+
 def parse_host_pool(path: Path) -> QuartusPool:
     """Parse one host's pool file.
 
     The file describes the machine it is installed on (see
     docs/design/quartus-hosts.md). ``hostname``, when set, must be this
     machine. ``[slots]`` is a count or a list of lock paths per edition.
-    ``[peak_rss_gib]`` is the resident peak admit() reserves. ``ram_gib``
-    minus ``reserve_gib`` must fit one job, and one edition's slots at that
-    peak must fit in ``ram_gib``.
+    ``[peak_rss_gib]`` is the resident peak admit() reserves for a new job.
+    For Pro that peak is the IP-generation booking. Optional ``[pro]``
+    repeats it as ``ipgen_peak_gib`` (it must match ``peak_rss_gib.pro``)
+    and sets ``fit_peak_gib``, the booking after IP generation. When
+    ``fit_peak_gib`` is omitted it defaults to 12 GiB, or to the ipgen
+    peak when that is smaller. ``ram_gib`` minus ``reserve_gib`` must fit
+    one job at the ipgen peak, and one edition's slots at that peak must
+    fit in ``ram_gib``.
     """
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -456,8 +508,9 @@ def parse_host_pool(path: Path) -> QuartusPool:
         if peaks[edition] * len(paths) > ram:
             raise QuartusLeaseError(
                 f"{path} {edition} slots ({len(paths)} × {peaks[edition]} GiB) exceed ram_gib {ram}")
+    _, fit = _pro_stage_peaks(peaks["pro"], data.get("pro"), path)
     return QuartusPool(slots=slots, peaks=peaks, ram_gib=ram, reserve_gib=reserve,
-                       hostname=hostname, source=str(path))
+                       hostname=hostname, source=str(path), fit_peaks={"pro": fit})
 
 
 def read_host_pool() -> QuartusPool | None:
@@ -544,16 +597,22 @@ def resolve_pool(host: str | None = None) -> QuartusPool:
     host = host or socket.gethostname()
     if _pool_table_replaced():
         raw = LEASE_POOLS[host] if host in LEASE_POOLS else DEFAULT_POOL
-        return QuartusPool(slots=_copy_slots(raw), peaks=_peaks_for(host, None), source="replaced")
+        peaks = _peaks_for(host, None)
+        return QuartusPool(slots=_copy_slots(raw), peaks=peaks, source="replaced",
+                           fit_peaks=_fit_peaks_for(peaks))
     loaded = _file_for_local_host()
     if loaded is not None and host == socket.gethostname():
         return loaded
     if host in LEASE_POOLS:
         ram, reserve = HOST_RAM_GIB[host]
-        return QuartusPool(slots=_copy_slots(LEASE_POOLS[host]), peaks=_peaks_for(host, None),
-                           ram_gib=ram, reserve_gib=reserve, hostname=host, source=f"table:{host}")
+        peaks = _peaks_for(host, None)
+        return QuartusPool(slots=_copy_slots(LEASE_POOLS[host]), peaks=peaks,
+                           ram_gib=ram, reserve_gib=reserve, hostname=host, source=f"table:{host}",
+                           fit_peaks=_fit_peaks_for(peaks))
     if _allow_unlisted():
-        return QuartusPool(slots=_copy_slots(DEFAULT_POOL), peaks=dict(PEAK_RSS_GIB), source="unlisted")
+        peaks = dict(PEAK_RSS_GIB)
+        return QuartusPool(slots=_copy_slots(DEFAULT_POOL), peaks=peaks, source="unlisted",
+                           fit_peaks=_fit_peaks_for(peaks))
     raise QuartusLeaseError(_unlisted_message(host))
 
 
@@ -561,9 +620,25 @@ def peak_rss_gib(edition: str, host: str | None = None) -> int:
     """GiB admit() reserves for one job of ``edition`` on ``host``.
 
     The local host file's ``[peak_rss_gib]`` wins. Otherwise the measured
-    per-host table, otherwise ``PEAK_RSS_GIB`` (the DE25 Pro peak)."""
+    per-host table, otherwise ``PEAK_RSS_GIB``. For Pro this is the
+    IP-generation booking; ``fit_peak_gib`` is the booking after that."""
     host = host or socket.gethostname()
     return _peaks_for(host, _file_for_local_host())[edition_class(edition)]
+
+
+def fit_peak_gib(edition: str, host: str | None = None) -> int:
+    """GiB admit() reserves for a Pro job once IP generation has finished.
+
+    Lite has no stage split and returns its configured peak. A missing
+    ``[pro].fit_peak_gib`` is 12 GiB, or the ipgen peak when that is smaller.
+    """
+    pool = resolve_pool(host)
+    edition = edition_class(edition)
+    if edition != "pro":
+        return pool.peaks[edition]
+    return pool.fit_peaks.get("pro", _default_fit_peak(pool.peaks["pro"]))
+
+
 # Leased programs. quartus_pfg, quartus_cpf and quartus_pgm convert or program
 # an existing bitstream in seconds and a few hundred MB; they take no slot.
 UNKNOWN_EDITION = "unknown"

@@ -288,7 +288,10 @@ outside those slots. Install the host file (it lives on the disk and survives
 stop/start) and map slot 0 onto slot 1. `/tmp` is empty after boot, so the
 tmpfiles snippet has to recreate that symlink before the next job. The pool
 file format and the Powerboat example are in
-[Quartus hosts](design/quartus-hosts.md).
+[Quartus hosts](design/quartus-hosts.md). `[pro]` below is optional: without
+it, `peak_rss_gib.pro` is still the IP-generation booking and the fit
+booking defaults to 12 GiB. This host's pool cap already fits two 26 GiB
+IP-generation bookings.
 
 ```bash
 mkdir -p ~/.config/fes
@@ -300,6 +303,10 @@ reserve_gib = 8
 [peak_rss_gib]
 pro = 26
 lite = 6
+
+[pro]
+ipgen_peak_gib = 26
+fit_peak_gib = 12
 
 [slots]
 pro = 2

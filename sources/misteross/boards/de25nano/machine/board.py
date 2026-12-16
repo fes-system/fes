@@ -536,6 +536,12 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     qsf_path.write_text(qsf)
     inputs_path = directory / "inputs.json"
     inputs = json.loads(inputs_path.read_text())
+    if is_minimal and not is_window:
+        out_reset = load(BOARD_DIR / "scanout/output_reset.py", "de25_machine_output_reset")
+        board_v = local / "fes_de25_scanout_board.v"
+        board_v.write_text(out_reset.separate_scanout_reset(board_v.read_text()))
+        inputs["scanout"]["source_sha256"][board_v.name] = hps.digest(board_v)
+        inputs["scanout"]["split_first_lock"] = True
     if revision is None:
         inputs.pop("fes_revision", None)
         inputs.update(base_revision=selected_revision, source_classification="working-copy-diagnostic")
