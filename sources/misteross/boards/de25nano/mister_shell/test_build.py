@@ -441,6 +441,11 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertEqual(spec.pll_mode, "hvio-reconfig")
         self.assertTrue(spec.pll.has_reconfig)
         self.assertEqual(spec.pll.fractional_k, 2537933971)
+        # The base IP and every profile share one N, so a retune writes only M and C.
+        reconfig = spec.pll_plan["hvio_reconfig"]
+        self.assertEqual({reconfig["base"]["n"]} | {p["n"] for p in reconfig["profiles"]}, {reconfig["base"]["n"]})
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_divide_factor_n"],
+                         str(reconfig["base"]["n"]))
         self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_hvio.ip",))
         self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_en_hvio_reconf"], "true")
         self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_number_of_clocks"], "3")

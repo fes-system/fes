@@ -438,19 +438,9 @@ def _cv_cnt_bits(val):
     return (odd << 17) | (high << 8) | low
 
 
-def _encode_hvio_profile(entry, *, expected_outputs=None, ref_hz=50_000_000.0):
-    """Solve integer Agilex 5 SG4 N/M/C parameters for one Cyclone V K-reconfig profile."""
+def _encode_hvio_profile(entry, sol):
+    """Encode one Cyclone V K-reconfig profile's Agilex 5 SG4 N/M/C solution."""
     k_val = int(entry["k"])
-    targets = tuple(float(hz) for hz in entry["targets_hz"])
-    if not targets or len(targets) > 7:
-        raise PortSpecError("reconfig profile must define 1..7 targets_hz")
-    if expected_outputs is not None and len(targets) != expected_outputs:
-        raise PortSpecError(
-            f"reconfig profile K={k_val} defines {len(targets)} outputs, expected {expected_outputs}"
-        )
-    sol = pll_calc.best_single_multi(
-        targets, ref_hz=ref_hz, vco_max_hz=pll_calc.VCO_MAX_SG4_HZ
-    )
     n, m = sol["n"], sol["m"]
     c_divs = list(sol["c_divs"])
     return {
@@ -480,13 +470,26 @@ def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
             raise PortSpecError(f"pll exposes reconfig_to_pll/reconfig_from_pll; pll_mode={mode!r} is incompatible")
         if len(targets) > 7:
             raise PortSpecError("hvio-reconfig supports at most 7 PLL outputs")
-        sol = pll_calc.best_single_multi(
-            targets, ref_hz=50_000_000.0, vco_max_hz=pll_calc.VCO_MAX_SG4_HZ
-        )
-        profiles = [_encode_hvio_profile(entry, expected_outputs=len(targets))
-                    for entry in (reconfig_profiles or ())]
-        if len(profiles) > 16:
+        entries = list(reconfig_profiles or ())
+        if len(entries) > 16:
             raise PortSpecError("hvio-reconfig supports at most 16 K profiles")
+        target_sets = [targets]
+        for entry in entries:
+            profile_targets = tuple(float(hz) for hz in entry["targets_hz"])
+            if len(profile_targets) != len(targets):
+                raise PortSpecError(
+                    f"reconfig profile K={int(entry['k'])} defines {len(profile_targets)} outputs, "
+                    f"expected {len(targets)}"
+                )
+            target_sets.append(profile_targets)
+        # Every setting shares one N counter, so a retune writes only M and C: the
+        # steps J8G has run. Moving NES from N 3 to N 4 for PAL stopped its PLL
+        # (2026-12-16).
+        sol, *profile_sols = pll_calc.best_shared_n(
+            target_sets, ref_hz=50_000_000.0, vco_max_hz=pll_calc.VCO_MAX_SG4_HZ
+        )
+        profiles = [_encode_hvio_profile(entry, profile_sol)
+                    for entry, profile_sol in zip(entries, profile_sols)]
         seen_k = set()
         for prof in profiles:
             if prof["k"] in seen_k:

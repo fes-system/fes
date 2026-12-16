@@ -6,7 +6,7 @@ Reusable RTL and Python tools for synthesizing arbitrary rational (NTSC/PAL/arca
 
 | File | Purpose |
 | --- | --- |
-| `pll_calc.py` | Agilex 5 integer IOPLL search (`best_single`, `best_single_multi`, `best_cascade`, `best_cascade_multi`), HVIO C-divider modulator solver (`best_hvio_cdiv`), `choose_mister_pll_plan`, and rational Bresenham step solver (`dps_params`). |
+| `pll_calc.py` | Agilex 5 integer IOPLL search (`best_single`, `best_single_multi`, `best_shared_n` for retune settings that keep one N counter, `best_cascade`, `best_cascade_multi`), HVIO C-divider modulator solver (`best_hvio_cdiv`), `choose_mister_pll_plan`, and rational Bresenham step solver (`dps_params`). |
 | `fes_clock_cascade_ctrl.v` | Safe lock/reset sequencer for two cascaded IOPLLs (`PLL1 -> PLL2`) over core clock routing with settled-lock reset gating and lock-loss tracking. |
 | `fes_dps_frac_stepper.v` | Bresenham fractional phase-stepping accumulator emitting 1/8-VCO-period steps and maintaining wrapped Agilex 5 / legacy native phase state. |
 | `fes_hvio_cdiv_mod.v` | Bresenham `C <-> C+1` integer post-scale divider modulator across fixed slots for glitch-free fractional frequency synthesis on Agilex 5 HVIO I/O PLLs. |
