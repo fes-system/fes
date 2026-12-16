@@ -25,6 +25,7 @@ The JSON report goes to <out>/conformance.json and to stdout.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import re
@@ -558,6 +559,21 @@ def nes_text_rom(message: str) -> bytes:
     return header + bytes(prg) + bytes(chr_rom)
 
 
+# Real NES software: Damian Yerrick's port of Artemio Urbina's 240p Test
+# Suite (GPL-2.0-or-later), an UNROM cartridge with CHR RAM. Fetched from its
+# release at test time and checked against the pinned digest; not committed.
+NES_240P_URL = "https://github.com/pinobatch/240p-test-mini/releases/download/v0.23/240pee.nes"
+NES_240P_SHA256 = "04f01d7372f66ea2befe325b9bd655a9fcc395a31fa46d9466286bb8f9d2e62e"
+
+
+def nes_240p_suite() -> bytes:
+    with urllib.request.urlopen(NES_240P_URL, timeout=60) as response:
+        data = response.read(1 << 20)
+    if hashlib.sha256(data).hexdigest() != NES_240P_SHA256:
+        raise ValueError("240pee.nes does not match its pinned digest")
+    return data
+
+
 def pc386_freedos() -> bytes:
     """pc386's FreeDOS boot disk, built by build_pc386_freedos_image.py from
     its pinned sources (the kernel, FreeCOM and AUTOEXEC.BAT's VER), with
@@ -598,6 +614,7 @@ FIXTURES = {
     "trdos-fes-blank.trd": trdos_blank_trd,
     "pc386-freedos.img": pc386_freedos,
     "nes-fes-text.nes": lambda: nes_text_rom("FES NES OK"),
+    "nes-240p-suite.nes": nes_240p_suite,
 }
 
 
