@@ -159,10 +159,16 @@ func (s *Service) ActivateApplianceImage(parent context.Context, image string) e
 	return nil
 }
 
+// ApplianceConfirmTimeout bounds a trial confirmation. The agent hashes the
+// whole stored image before it records the confirmation, tens of seconds for
+// a 192 MiB DE10 image; a retry starts the hash again. It still ends inside
+// the bootstrap's 180 s trial deadline.
+const ApplianceConfirmTimeout = 150 * time.Second
+
 // ConfirmApplianceImage confirms the running boot's trial once the agent
 // reports raw idle. It confirms only the image this boot is trying.
 func (s *Service) ConfirmApplianceImage(parent context.Context) (appliance.BootStatus, error) {
-	ctx, cancel := serviceTimeout(parent, s.requestTimeout)
+	ctx, cancel := serviceTimeout(parent, ApplianceConfirmTimeout)
 	defer cancel()
 	client, err := s.applianceImages(ctx)
 	if err != nil {

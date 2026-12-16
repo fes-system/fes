@@ -91,13 +91,22 @@ func (c *Client) ActivateKitImage(ctx context.Context, image string) error {
 	return activate.doJSONStatuses(ctx, http.MethodPost, "/api/v1/kit/image/activate", map[string]string{"image_sha256": image}, &result, http.StatusAccepted)
 }
 
+// kitImageConfirmHTTPTimeout outlasts the host's own confirmation bound.
+const kitImageConfirmHTTPTimeout = 160 * time.Second
+
 // ConfirmKitImage confirms this boot's image trial once the kit is idle.
+// The kit hashes the whole image first, so this waits far longer than an
+// ordinary request.
 func (c *Client) ConfirmKitImage(ctx context.Context) (appliance.BootStatus, error) {
 	if c == nil {
 		return appliance.BootStatus{}, fmt.Errorf("host client is nil")
 	}
 	var result appliance.BootStatus
-	if err := c.mutateJSON(ctx, http.MethodPost, "/api/v1/kit/image/confirm", &result); err != nil {
+	confirm := *c
+	confirmHTTP := *c.launchHTTP
+	confirmHTTP.Timeout = kitImageConfirmHTTPTimeout
+	confirm.httpClient = &confirmHTTP
+	if err := confirm.mutateJSON(ctx, http.MethodPost, "/api/v1/kit/image/confirm", &result); err != nil {
 		return appliance.BootStatus{}, err
 	}
 	return result, nil

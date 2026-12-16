@@ -780,7 +780,11 @@ kit can follow its channel's OS image ([ADR 0012](../../../docs/adr/0012-os-imag
 release capacity before the target stages it. `POST /api/v1/kit/image/activate`
 takes `{image_sha256}`, takes the kit lease and reboots into a trial of that
 image (202). `POST /api/v1/kit/image/confirm` confirms this boot's trial once
-the agent reports raw idle.
+the agent reports raw idle. The agent hashes the whole stored image before it
+records the confirmation (tens of seconds for a DE10 image), so the host
+waits up to 150 s (`ApplianceConfirmTimeout`) and hostclient 160 s, inside the
+bootstrap's 180 s trial deadline; an ordinary 12 s timeout cancelled every
+attempt and restarted the hash.
 
 Tenfoot drives these routes on the same managed kits.
 `catalogmanager.PlanOSImage` compares the store with the newest
