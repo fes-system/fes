@@ -770,7 +770,7 @@ module pc386_system(
     input wire clk, pixel_clk, pixel_locked, input wire [31:0] gpo,
     input wire [127:0] build_id, output wire [31:0] gpi,
     output reg exec_reset = 0, input wire ddr_hold, p0_reset, p1_reset, p2_reset,
-    output wire [27:0] video, output wire signed [15:0] sample,
+    output wire [27:0] video, output wire signed [15:0] sample, sample_left, sample_right,
     output wire [31:0] status, output wire debug_valid, output wire [7:0] debug_byte,
     output reg display_request = 0, output reg [6:0] display_opcode = 0,
     output reg [7:0] display_index = 0, output reg [15:0] display_argument = 0,
@@ -787,7 +787,7 @@ module pc386_system(
     output wire [63:0] p2_writedata, output wire [7:0] p2_byteenable,
     input wire p2_waitrequest, input wire [63:0] p2_readdata, input wire p2_readdatavalid
 );
-    assign gpi = 0; assign video = 0; assign sample = 0; assign status = 0;
+    assign gpi = 0; assign video = 0; assign sample = 0; assign sample_left = 0; assign sample_right = 0; assign status = 0;
     assign debug_valid = 0; assign debug_byte = 0;
     assign p0_address = 0; assign p0_burstcount = 0; assign p0_read = 0; assign p0_write = 0;
     assign p0_writedata = 0; assign p0_byteenable = 0;
