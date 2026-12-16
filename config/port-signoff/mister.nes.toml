@@ -9,30 +9,8 @@ version = 1
 
 [[basis]]
 rule = "LNT-30010"
-name = "composite-divider-start"
-count = 2
-match = { 0 = '<emu>composite_decoder\|(?:div_go|[^ ]+[_~]ERTM)' }
-qualifier = """NES's composite decoder starts its divider with one registered strobe \
-(div_go, and the one retimed copy Quartus derives from it, whose name \
-varies from fit to fit) that clears the \
-divider's state and enables its operand registers in the same clk edge. \
-Both loads are in clk; it is how the divider is written upstream."""
-
-[[basis]]
-rule = "LNT-30010"
 name = "download-backup-ram"
 count = 1
 match = { 0 = '<emu>downloading' }
 qualifier = """hps_io's downloading flag, registered in clk, clears the backup RAM \
 loader's state and gates its loading flag. Both loads are in clk."""
-
-[[basis]]
-rule = "FLP-40006"
-name = "composite-decoder-pipeline"
-count = 7
-match = { 0 = '<emu>composite_decoder\|.+' }
-qualifier = """Pipeline registers in NES's composite decoder that the fitter says \
-could be removed. A resource advisory only: the registers are upstream's \
-pipeline and the decoder meets timing with them (about 22 ns of slack). \
-Which buses the fitter lists varies with the fit, so this count is the \
-one the pinned sources give."""
