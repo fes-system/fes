@@ -78,8 +78,8 @@ class ProducerUnitTests(unittest.TestCase):
 
     def test_selected_personas_and_control_build_id(self):
         self.assertEqual(
-            producer.selected_personas('c64,riscv,486sx,idle,spectrum,pong,zx81'),
-            ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum', 'c64'),
+            producer.selected_personas('c64,riscv,pcxt,486sx,idle,spectrum,pong,zx81'),
+            ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum', 'c64', 'pcxt'),
         )
         self.assertEqual(producer.selected_personas(['idle', 'pong', 'riscv']), ('idle', 'pong', 'riscv'))
         self.assertEqual(producer.selected_personas(['idle', 'zx81']), ('idle', 'zx81'))
@@ -185,7 +185,7 @@ class ProducerUnitTests(unittest.TestCase):
         self.assertEqual(a, b)
         decoded = json.loads(a)
         self.assertEqual(decoded['parameters']['contract'], producer.CONTRACT)
-        self.assertEqual(decoded['parameters']['personas'], 'idle,zx81,486sx,pong,riscv,spectrum,c64')
+        self.assertEqual(decoded['parameters']['personas'], 'idle,zx81,486sx,pong,riscv,spectrum,c64,pcxt')
         closure = set(decoded['source_inputs'])
         from boards.de25nano.pc386 import build as pc386_build
         from boards.de25nano.zx81 import firmware as zx81_firmware
@@ -240,6 +240,18 @@ class ProducerUnitTests(unittest.TestCase):
             'cores/fes-c64/rtl/c64_frame_store.sv',
             'cores/fes-c64/rtl/c64_d64_medium.sv',
             'cores/fes-common/rtl/cpu6502/cpu6502.v',
+            'boards/de25nano/hdmi_pr_shell/pcxt_pr_video_dpram.v',
+            'boards/de25nano/hdmi_pr_shell/pcxt_pr_window_memory.v',
+            'boards/de25nano/hdmi_pr_shell/persona_pcxt_wrapper.v',
+            'boards/de25nano/hdmi_pr_shell/persona_pcxt_b2.sdc',
+            'boards/de25nano/pcxt/derive.py',
+            'boards/de25nano/shared-rtl/fes_pcxt_firmware.v',
+            'cores/fes-pcxt/rtl/pcxt_machine.sv',
+            'cores/fes-pcxt/rtl/pcxt_video_dynamic.sv',
+            'cores/fes-pcxt/vendor/mcl86/i8088.sv',
+            'cores/fes-common/rtl/fes_video_part_direct.v',
+            'cores/fes-common/generated/fes_pcxt_isa.vh',
+            'cores/fes-common/generated/fes_video_part.vh',
         ):
             self.assertIn(required, closure)
         with self.assertRaises(BuildError):
@@ -477,10 +489,44 @@ class ProducerUnitTests(unittest.TestCase):
             self.skipTest('verilator unavailable')
         rtl_dir = MISTEROSS / producer.SHELL_DIR
         for name in ('fes_de25_pr_core_bridge.v', 'pr_shell_bus.v', 'pr_video_mux.v',
-                     'personas_realcore.v', 'spectrum_pr_tape_store.v', 'c64_pr_disk_store.v'):
+                     'personas_realcore.v', 'spectrum_pr_tape_store.v', 'c64_pr_disk_store.v',
+                     'pcxt_pr_video_dpram.v', 'pcxt_pr_window_memory.v'):
             with self.subTest(file=name):
                 res = subprocess.run(
                     ['verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME', str(rtl_dir / name)],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+
+        with self.subTest(file='persona_pcxt_wrapper.v'):
+            explore = producer._load_explore(MISTEROSS)
+            with tempfile.TemporaryDirectory() as temp:
+                stage_root = Path(temp)
+                qsf = explore.stage_pcxt_sources(stage_root, stage_root / 'out')
+                pcxt_dir = stage_root / 'fes_pcxt'
+                rtl_files = [
+                    str(pcxt_dir / line.split('fes_pcxt/', 1)[1])
+                    for line in qsf.splitlines()
+                    if 'fes_pcxt/' in line and line.endswith(('.sv', '.v'))
+                ]
+                res = subprocess.run(
+                    [
+                        'verilator', *lint_config(), '--lint-only', '-Wall',
+                        *(f'-Wno-{w}' for w in (
+                            'UNUSEDSIGNAL', 'UNUSEDPARAM', 'UNOPTFLAT', 'CASEINCOMPLETE',
+                            'CASEOVERLAP', 'WIDTHTRUNC', 'WIDTHEXPAND', 'SYNCASYNCNET',
+                            'PINCONNECTEMPTY', 'DECLFILENAME', 'IMPLICITSTATIC', 'VARHIDDEN',
+                            'CASEX', 'BLKSEQ', 'BLKANDNBLK', 'MULTITOP', 'IMPLICIT',
+                            'PINMISSING', 'WIDTH', 'UNDRIVEN', 'LATCH', 'MULTIDRIVEN',
+                            'COMBDLY', 'INITIALDLY', 'SELRANGE', 'TIMESCALEMOD',
+                            'UNUSEDGENVAR', 'GENUNNAMED', 'ASCRANGE', 'LITENDIAN',
+                            'PROCASSWIRE',
+                        )),
+                        f'-I{pcxt_dir}',
+                        '-DQUARTUS=1',
+                        '--top-module', 'hdmi_pr_realcore_slot_pcxt',
+                        *rtl_files,
+                    ],
                     capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
@@ -578,6 +624,39 @@ class ProducerUnitTests(unittest.TestCase):
                             'spectrum_keyboard.v', 'spectrum_audio.v', 'spectrum_video.v',
                             'zonx_ay.v', 'persona_spectrum_wrapper.v',
                         )),
+                    ],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+
+        with self.subTest(file='persona_pcxt_wrapper.v'):
+            explore = producer._load_explore(MISTEROSS)
+            with tempfile.TemporaryDirectory() as temp:
+                stage_root = Path(temp)
+                qsf = explore.stage_pcxt_sources(stage_root, stage_root / 'out')
+                pcxt_dir = stage_root / 'fes_pcxt'
+                rtl_files = [
+                    str(pcxt_dir / line.split('fes_pcxt/', 1)[1])
+                    for line in qsf.splitlines()
+                    if 'fes_pcxt/' in line and line.endswith(('.sv', '.v'))
+                ]
+                res = subprocess.run(
+                    [
+                        'verilator', *lint_config(), '--lint-only', '-Wall',
+                        *(f'-Wno-{w}' for w in (
+                            'UNUSEDSIGNAL', 'UNUSEDPARAM', 'UNOPTFLAT', 'CASEINCOMPLETE',
+                            'CASEOVERLAP', 'WIDTHTRUNC', 'WIDTHEXPAND', 'SYNCASYNCNET',
+                            'PINCONNECTEMPTY', 'DECLFILENAME', 'IMPLICITSTATIC', 'VARHIDDEN',
+                            'CASEX', 'BLKSEQ', 'BLKANDNBLK', 'MULTITOP', 'IMPLICIT',
+                            'PINMISSING', 'WIDTH', 'UNDRIVEN', 'LATCH', 'MULTIDRIVEN',
+                            'COMBDLY', 'INITIALDLY', 'SELRANGE', 'TIMESCALEMOD',
+                            'UNUSEDGENVAR', 'GENUNNAMED', 'ASCRANGE', 'LITENDIAN',
+                            'PROCASSWIRE',
+                        )),
+                        f'-I{pcxt_dir}',
+                        '-DQUARTUS=1',
+                        '--top-module', 'hdmi_pr_realcore_slot_pcxt',
+                        *rtl_files,
                     ],
                     capture_output=True, text=True, check=False,
                 )
@@ -1532,6 +1611,16 @@ int main(int argc, char** argv) {
             )
             self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
             self.assertIn('PASS spectrum_pr_slot', res.stdout)
+
+    def test_pcxt_pr_slot_functional_sim(self):
+        if shutil.which('verilator') is None:
+            self.skipTest('verilator unavailable')
+        res = subprocess.run(
+            [sys.executable, str(MISTEROSS / 'tests/sim_pcxt_pr.py')],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertIn('PASS[pcxt-pr]:', res.stdout)
 
     def test_c64_pr_persona_firmware_video_and_disk_sim(self):
         if shutil.which('verilator') is None:

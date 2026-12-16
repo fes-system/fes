@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-
-	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 // PreferenceStore supplies the tenfoot JSON settings record without requiring
@@ -86,7 +84,7 @@ func (a *App) SetPreferenceStore(store PreferenceStore) error {
 	}
 	a.themeSpec = strings.TrimSpace(prefs.Theme)
 	if a.themeSpec != "" {
-		if look, err := theme.ResolveWithDir(a.themesDir, a.themeSpec); err == nil {
+		if look, err := a.resolveThemeLocked(a.themeSpec); err == nil {
 			a.theme = look
 		}
 	}
