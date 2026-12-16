@@ -389,8 +389,8 @@ func (f *fakeUpdatesCatalogSvc) InstallTheme(_ context.Context, sourceID, themeI
 	return job, nil
 }
 
-func (f *fakeUpdatesCatalogSvc) ApplyTheme(_ context.Context, _ string) error   { return nil }
-func (f *fakeUpdatesCatalogSvc) CancelJob(_ context.Context, _ string) bool { return false }
+func (f *fakeUpdatesCatalogSvc) ApplyTheme(_ context.Context, _ string) error { return nil }
+func (f *fakeUpdatesCatalogSvc) CancelJob(_ context.Context, _ string) bool   { return false }
 
 func TestSettingsUpdatesLiveCountsAndUpdateAllCompatible(t *testing.T) {
 	svc := &fakeUpdatesCatalogSvc{
