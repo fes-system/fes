@@ -3899,6 +3899,158 @@ void irq_memory_alu_stream(bool paged, unsigned delay) {
 // where the Pentium's AGI stall is one. An x87 instruction may come directly before or
 // after it. The ESP-addressed operands lie in a line no store of the loop
 // has just written.
+// A store's clocks behind a register instruction it depends on: alone,
+// directly behind another store to a different line, as the first of two
+// in one line, and as a pair of pushes.
+void store_clocks() {
+    constexpr unsigned any=~0u;
+    const std::vector<X87Step> body{
+        {{0xbc,0,0x78,0,0},any,"MOV ESP,7800h"},
+        {{0x40},any,"INC EAX"},
+        {{0x89,0x43,0x10},3,"MOV [EBX+10h],EAX"},
+        {{0x40},any,"INC EAX"},
+        {{0x89,0x43,0x20},3,"MOV [EBX+20h],EAX"},
+        {{0x89,0x53,0x30},3,"MOV [EBX+30h],EDX behind a store"},
+        {{0x40},any,"INC EAX"},
+        {{0x89,0x43,0x14},3,"MOV [EBX+14h],EAX with a second in its line"},
+        {{0x89,0x53,0x18},0,"MOV [EBX+18h],EDX in its line"},
+        {{0x40},any,"INC EAX"},
+        {{0x50},3,"PUSH EAX with a second"},
+        {{0x52},0,"PUSH EDX"},
+        {{0x42},any,"INC EDX"},
+        {{0xc6,0x43,0x25,0x5a},any,"MOV byte [EBX+25h],5Ah"},
+        {{0x8b,0x73,0x24},any,"MOV ESI,[EBX+24h] behind a store into it"},
+        {{0x89,0x73,0x34},any,"MOV [EBX+34h],ESI"}};
+    const auto run=x87_run(body);
+    bool exact=true;
+    for (unsigned n=0;n<body.size();++n) if (body[n].clocks!=any && run.clocks[n]!=body[n].clocks) {
+        std::cerr<<"store clocks: "<<body[n].name<<" took "<<run.clocks[n]<<", expected "<<body[n].clocks<<"\n";
+        exact=false;
+    }
+    std::cerr<<"store: alone "<<run.clocks[2]<<" clocks, behind a store "<<run.clocks[5]<<", a pair "<<run.clocks[7]
+             <<", a push pair "<<run.clocks[10]<<", a load behind a store into its dword "<<run.clocks[14]<<"\n";
+    check(run.stored[0]==run.eax-3 && run.stored[4]==run.eax-2 && run.stored[1]==run.eax-1 && run.stored[2]==run.stored[8] &&
+          run.stored[5]==0x5a00 && run.stored[9]==0x5a00,"store loop stored the wrong values");
+    check(exact,"stores did not take their pinned clocks");
+}
+
+// A store that faults in the fast engine among other transfers: to a
+// read-only page as a store, a read-modify-write, the first of two in one
+// line or a byte. The fault is taken with everything older done and nothing
+// younger begun, with the write's error code and its address in CR2, and
+// the instruction then runs once. A store to a page not yet written (kinds
+// 4 and 5) sets its dirty bit and no other.
+void paged_store_page_fault(unsigned kind, unsigned pad) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x210,{0xff,0x07,0,6,0,0});
+    m.put(0x670,{0,4,8,0,0,0x8e,0,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,0,0,0x0f,0x01,0x1d,0x10,0x02,0,0,
+                 0xb8,0,0x90,0,0,0x0f,0x22,0xd8,       // MOV CR3,9000h
+                 0xb8,0x11,0,0x01,0xe0,0x0f,0x22,0xc0, // MOV CR0,PG|WP|PE
+                 0xbb,0x78,0x56,0x34,0x12});
+    m.put_dword(0x9000,0xa003);
+    for (unsigned page : {0u,3u,6u,7u,0xau,0xbu,0xcu}) m.put_dword(0xa000+page*4,(page<<12)|3);
+    m.put_dword(0xa020,0x8001);                          // linear 8000h: present, read-only
+    m.put(0x400,{0x0f,0x20,0xd6,0x5d,                    // MOV ESI,CR2; POP EBP (the error code)
+                 0xff,0x05,0x00,0x6f,0,0,                // INC dword [6F00h]
+                 0xc7,0x05,0x20,0xa0,0,0,0x03,0x80,0,0,  // make 8000h writable
+                 0x50,0x0f,0x20,0xd8,0x0f,0x22,0xd8,0x58,0xcf}); // PUSH EAX; reload CR3; POP EAX; IRETD
+    std::vector<uint8_t> code={0xbf,0,0x71,0,0,0xb9,0x33,0,0,0,0xba,0,0,0,0, // EDI=7100h ECX=33h EDX=0
+                               0x8b,0x1f};                                   // MOV EBX,[EDI]
+    for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+    code.insert(code.end(),{0x89,0x4f,0x04,0x42});       // MOV [EDI+4],ECX; INC EDX
+    const unsigned at=0x12c+code.size();
+    const unsigned target=kind<4 ? 0x8010 : 0xb010;
+    const uint8_t page=target>>8;
+    switch (kind) {
+        case 0: case 4: code.insert(code.end(),{0x89,0x0d,0x10,page,0,0}); break;                    // MOV [target],ECX
+        case 1: case 5: code.insert(code.end(),{0x01,0x0d,0x10,page,0,0}); break;                    // ADD [target],ECX
+        case 2: code.insert(code.end(),{0x89,0x0d,0x10,page,0,0,0x89,0x0d,0x18,page,0,0}); break;    // and [target+8]
+        default: code.insert(code.end(),{0xc6,0x05,0x10,page,0,0,0x5a});                             // MOV byte [target],5Ah
+    }
+    code.insert(code.end(),{0x42,                        // INC EDX
+                            0x89,0x57,0x08,              // MOV [EDI+8],EDX
+                            0x89,0x0d,0x20,0xc0,0,0,     // MOV [C020h],ECX
+                            0x8b,0x5f,0x08,              // MOV EBX,[EDI+8]
+                            0x01,0x4f,0x0c,              // ADD [EDI+12],ECX
+                            0xf4});
+    put_code(m,0x12c,code);
+    m.put_dword(0x7108,0x88888888); m.put_dword(0x710c,0x1000); m.put_dword(target,0x100); m.put_dword(target+8,0x200);
+    const bool faults=kind<4;
+    bool entered=false;
+    for (unsigned clock=0;clock<3000 && !m.cpu.stopped;++clock) {
+        m.tick();
+        if (!entered && m.cpu.pc==0x400) {
+            entered=true;
+            check(faults && m.cpu.last_vector==14 && m.cpu.cr2==target && m.dword(0x7000-16)==3 &&
+                  m.dword(0x7000-12)==at && m.reg(2)==1 && m.dword(0x7104)==0x33 && m.dword(0x7108)==0x88888888 &&
+                  m.dword(0x710c)==0x1000 && m.dword(target)==0x100 && m.dword(target+8)==0x200 &&
+                  m.dword(0xc020)==0 && m.dword(0xa030)==0xc003 && m.dword(0xa020)==0x8001,
+                  "a store's page fault was not precise");
+        }
+    }
+    for (unsigned n=0;n<40;++n) m.tick();
+    const unsigned stored=kind==1 || kind==5 ? 0x133 : kind==3 ? 0x15a : 0x33;
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==0x12c+code.size()-1 && entered==faults &&
+          m.dword(0x6f00)==unsigned(faults) && m.reg(2)==2 && m.reg(3)==2 && m.dword(0x7104)==0x33 &&
+          m.dword(0x7108)==2 && m.dword(0x710c)==0x1033 && m.dword(target)==stored &&
+          m.dword(target+8)==(kind==2 ? 0x33u : 0x200u) && m.dword(0xc020)==0x33 && m.dword(0xa030)==0xc063 &&
+          (faults ? m.reg(6)==target && m.reg(5)==3 && m.dword(0xa020)==0x8063 :
+                    m.dword(0xa02c)==0xb063 && m.dword(0xa020)==0x8001),
+          "a store among other transfers faulted, or wrote a page, incorrectly");
+}
+
+// A stream of stores of every kind the fast engine issues, with the bus
+// held (kind 0), a DMA byte written (1) or read (2) beside it, or the loop
+// laid across the start of a code page not yet walked (3), on each clock
+// in turn. Every store lands once and in order.
+void paged_store_stream_disturbed(unsigned kind, unsigned at, unsigned length) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned passes=6;
+    const unsigned start=kind==3 ? 0x4000-16-at : 0x3000;
+    paged_packet_entry(m,start);
+    m.put_dword(0xa010,0x4003);                          // linear 4000h: present, never accessed
+    put_code(m,start,{0xbf,0,0x71,0,0,0xbc,0,0x78,0,0,0xb9,passes,0,0,0,0xba,0,0,0,0, // EDI=7100h ESP=7800h ECX EDX=0
+                      0x42,                              // INC EDX
+                      0x89,0x17,0x89,0x57,0x40,          // MOV [EDI],EDX; MOV [EDI+40h],EDX
+                      0x52,0x52,                         // PUSH EDX; PUSH EDX
+                      0x01,0x57,0x08,                    // ADD [EDI+8],EDX
+                      0x8b,0x1f,0x03,0x5f,0x08,          // MOV EBX,[EDI]; ADD EBX,[EDI+8]
+                      0x89,0x5f,0x0c,                    // MOV [EDI+0Ch],EBX
+                      0x5e,0x5e,                         // POP ESI; POP ESI
+                      0x01,0x77,0x44,                    // ADD [EDI+44h],ESI
+                      0x89,0x57,0x10,0x89,0x5f,0x18,     // MOV [EDI+10h],EDX; MOV [EDI+18h],EBX
+                      0xff,0x77,0x0c,0x8f,0x47,0x48,     // PUSH dword [EDI+0Ch]; POP dword [EDI+48h]
+                      0x49,0x75,0xd9,0xf4});             // DEC ECX; JNZ loop; HLT
+    m.put_dword(0x7124,0xa5c3e1f0);
+    m.until([&]{return m.cpu.pc==start;});
+    bool asked=false, answered=false;
+    for (unsigned clock=0;clock<3000 && !m.cpu.stopped;++clock) {
+        if (kind==0) m.cpu.hold=clock>=at && clock<at+length;
+        else if (kind<3 && clock==at) {
+            m.cpu.dma_addr=kind==1 ? 0x7121 : 0x7125; m.cpu.dma_write=kind==1; m.cpu.dma_wdata=0x77;
+            m.cpu.dma_valid=1; asked=true;
+        }
+        m.tick();
+        if (asked && m.dma_accepted) {
+            m.cpu.dma_valid=0; asked=false; answered=true;
+            check(kind==1 || m.dma_data==0xe1,"DMA beside a store stream read the wrong byte");
+        }
+    }
+    m.cpu.hold=0;
+    for (unsigned n=0;n<40;++n) m.tick();
+    unsigned d0=0,d8=0,dc=0,d44=0,d10=0,d18=0;
+    for (unsigned edx=1;edx<=passes;++edx) { d0=edx; d8+=edx; dc=d0+d8; d44+=edx; d10=edx; d18=dc; }
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && (kind==0 || kind==3 || answered) &&
+          m.dword(0x7100)==d0 && m.dword(0x7140)==d0 && m.dword(0x7108)==d8 && m.dword(0x710c)==dc &&
+          m.dword(0x7144)==d44 && m.dword(0x7110)==d10 && m.dword(0x7118)==d18 && m.dword(0x7148)==dc &&
+          m.dword(0x77fc)==dc && m.dword(0x77f8)==passes && m.reg(4)==0x7800 &&
+          m.dword(0x7120)==(kind==1 ? 0x7700u : 0u),
+          "a disturbed store stream lost, repeated or reordered a store");
+}
 void push_memory_clocks() {
     constexpr unsigned any=~0u;
     const std::vector<X87Step> body{
@@ -4220,6 +4372,11 @@ int main() {
         for (unsigned at=0;at<40;++at) for (unsigned length : {1u,2u,3u}) memory_alu_hold(at,length);
         for (bool paged : {false,true}) for (unsigned delay=0;delay<12;++delay) irq_memory_alu_stream(paged,delay);
         push_memory_clocks();
+        store_clocks();
+        for (unsigned kind=0;kind<6;++kind) for (unsigned pad=0;pad<6;++pad) paged_store_page_fault(kind,pad);
+        for (unsigned at=0;at<70;++at) for (unsigned length : {1u,2u,5u}) paged_store_stream_disturbed(0,at,length);
+        for (unsigned kind=1;kind<3;++kind) for (unsigned at=0;at<70;++at) paged_store_stream_disturbed(kind,at,0);
+        for (unsigned at=0;at<56;++at) paged_store_stream_disturbed(3,at,0);
         store_pair_clocks();
         store_pair_immediates();
         for (unsigned at=0;at<60;++at) for (unsigned length : {1u,2u,3u}) store_pair_hold(at,length);
