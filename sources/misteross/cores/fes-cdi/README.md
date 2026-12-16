@@ -174,12 +174,32 @@ levels: 135 here for a half-brightness blue, 122 there. MAME shows the
 red bars above and below the first mark too, darker than here. Of four
 pictures of the first mark's run-length part, one is equal to one of
 MAME's in all of the 200 lines between the bars, and one differs in 918
-pixels. The second mark, in DYUV, is the same picture as MAME's to look
-at and differs from it in nearly every pixel by one to three levels of
-a component: the DYUV choices here, or the equations' rounding, are not
-MAME's. Which is the part's is not known; it is the next thing to find
-out. The first mark's DYUV part fades and was not matched to a picture
-of MAME's.
+pixels. The second mark, in DYUV on plane A at a weight of 63, is the
+same picture as MAME's to look at and differs from it in 106,259 of
+its 107,136 pixels, by one to three levels of a component in most and
+by up to 55 where the colour changes sharply. A separate
+decoding of the DRAM, which gives `cdi_machine`'s picture exactly as
+section 7.1 is written here, gives MAME's exactly, all 279 lines, when
+four things are changed, and with any one of them left out differs in
+5,014 pixels or more:
+
+- the pair's first pixel has the mean of its U and V and the pair
+  before's, and the second has the pair's own. Section 7.1 has the first
+  pixel with its own and the second "interpolated from the first and
+  third", as here: MAME's colour is one pixel to the right of the data
+  sheet's;
+- each product of the equations is divided by 256 and cut towards zero
+  on its own. The data sheet divides the sum and takes "the greatest
+  integer less than or equal", as here;
+- all eight bits come out. The data sheet gives "only the most
+  significant 7 bits", as here;
+- nothing comes out below 16. Section 8's mixing limits at 0, as here.
+
+The mean is rounded down in both, which the data sheet does not say. So
+the differences are MAME's departures from the data sheet's words, and
+the module stays with the data sheet. Whether a player's picture is the
+data sheet's or MAME's in these four is not known without a player. The
+first mark's DYUV part fades and was not matched to a picture of MAME's.
 
 The shell opens its pointer on channel B and never sets channel A's mask.
 The first pointer was then moved to three places in turn. Each time the
@@ -325,9 +345,10 @@ For DYUV, the bench holds section 7.1's rules restated and compares every
 pixel of two lines of pseudo-random data on each plane, from two start
 values on plane A, with pixels inside and outside the limits; and it
 checks that a coding method a DCA loads is the following line's, as a
-reloaded video start is. Both of the choices in DYUV (the mean rounded
-down, seven bits out) are in the bench's restatement as they are in the
-module, so the bench does not test them.
+reloaded video start is. The choice in DYUV (the mean rounded down) and
+the reading of "the most significant 7 bits" as the lowest bit cleared
+are in the bench's restatement as they are in the module, so the bench
+does not test them.
 
 For run-length files, the bench holds section 6.2.1's rules restated and
 makes its own lists of single pixels, counted runs and runs to the line's
