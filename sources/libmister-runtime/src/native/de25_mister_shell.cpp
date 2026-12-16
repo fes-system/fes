@@ -4,6 +4,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <cstdio>
+#include <thread>
 
 namespace mister { namespace native {
 namespace {
@@ -494,6 +497,21 @@ Error De25MisterShellCoreDriver::LoadMedia(const std::vector<std::uint8_t>& byte
 	}
 	// End the download even after a failed word, so the core leaves it.
 	const Error ended = shell_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+	// DIAGNOSTIC (trial only): what the core says after the file.
+	std::fprintf(stderr, "mister-shell-diag load bytes=%zu slot=%u ext=%s wide=%d mask=%04x error=%d ended=%d\n",
+		bytes.size(), unsigned(entry.slot), entry.extension.c_str(), int(wide_), unsigned(mask.size() > 1 ? mask[1] : 0),
+		int(error.ok()), int(ended.ok()));
+	for (int i = 0; i < 40; ++i) {
+		std::vector<std::uint16_t> info;
+		const Error polled = shell_.Exchange(kUserIoTarget, {0x36, 0}, &info, deadline);
+		std::vector<std::uint16_t> menu;
+		shell_.Exchange(kUserIoTarget, {0x2e, 0}, &menu, deadline);
+		std::fprintf(stderr, "mister-shell-diag poll=%d ok=%d info=%04x,%04x mask=%04x\n", i, int(polled.ok()),
+			unsigned(info.size() > 0 ? info[0] : 0xffff), unsigned(info.size() > 1 ? info[1] : 0xffff),
+			unsigned(menu.size() > 1 ? menu[1] : 0xffff));
+		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+	}
+	std::fflush(stderr);
 	return error.ok() ? ended : error;
 }
 
