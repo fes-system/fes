@@ -15,6 +15,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/tamago/usbcontrol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // The backend serializes report polls and transition callbacks. These local
@@ -336,3 +337,75 @@ func (s *sharedProgramMulti) ResumePolling(ctx context.Context) error {
 	return s.metrics.boundary(ctx, s.hub, false)
 }
 func (s *sharedProgramMulti) Ready() <-chan struct{} { return s.hub.Ready() }
+
+type programDevInputProxy struct {
+	target atomic.Pointer[nativefabric.VirtualMultiSource]
+}
+
+func (p *programDevInputProxy) set(v *nativefabric.VirtualMultiSource) {
+	if p != nil {
+		p.target.Store(v)
+	}
+}
+
+func (p *programDevInputProxy) unavailable() *protocol.APIError {
+	return &protocol.APIError{
+		Code:    protocol.CodeUnavailable,
+		Message: "virtual input source requires USB multi input mode",
+	}
+}
+
+func (p *programDevInputProxy) DevInputStatus(ctx context.Context) (agentapi.DevInputStatus, *protocol.APIError) {
+	if p == nil {
+		return agentapi.DevInputStatus{}, p.unavailable()
+	}
+	v := p.target.Load()
+	if v == nil {
+		return agentapi.DevInputStatus{}, p.unavailable()
+	}
+	return v.DevInputStatus(ctx)
+}
+
+func (p *programDevInputProxy) DevInputKeyboard(ctx context.Context, req agentapi.DevKeyboardRequest) (agentapi.DevInputStatus, *protocol.APIError) {
+	if p == nil {
+		return agentapi.DevInputStatus{}, p.unavailable()
+	}
+	v := p.target.Load()
+	if v == nil {
+		return agentapi.DevInputStatus{}, p.unavailable()
+	}
+	return v.DevInputKeyboard(ctx, req)
+}
+
+func (p *programDevInputProxy) DevInputGamepad(ctx context.Context, req agentapi.DevGamepadRequest) (agentapi.DevInputStatus, *protocol.APIError) {
+	if p == nil {
+		return agentapi.DevInputStatus{}, p.unavailable()
+	}
+	v := p.target.Load()
+	if v == nil {
+		return agentapi.DevInputStatus{}, p.unavailable()
+	}
+	return v.DevInputGamepad(ctx, req)
+}
+
+func (p *programDevInputProxy) DevInputMouse(ctx context.Context, req agentapi.DevMouseRequest) (agentapi.DevInputStatus, *protocol.APIError) {
+	if p == nil {
+		return agentapi.DevInputStatus{}, p.unavailable()
+	}
+	v := p.target.Load()
+	if v == nil {
+		return agentapi.DevInputStatus{}, p.unavailable()
+	}
+	return v.DevInputMouse(ctx, req)
+}
+
+func (p *programDevInputProxy) DevInputReset(ctx context.Context) (agentapi.DevInputStatus, *protocol.APIError) {
+	if p == nil {
+		return agentapi.DevInputStatus{}, p.unavailable()
+	}
+	v := p.target.Load()
+	if v == nil {
+		return agentapi.DevInputStatus{}, p.unavailable()
+	}
+	return v.DevInputReset(ctx)
+}

@@ -179,6 +179,7 @@ saved_cx equ -12
 saved_dx equ -16
 saved_bx equ -20
 saved_si equ -32
+saved_di equ -36
 
 disk:
     push bp
@@ -190,6 +191,7 @@ disk:
     push word EBDA
     pop ds
     cmp dl, 0x80
+    jb floppy_disk
     jne .bad
     cmp dword [sectors], 0
     je .bad
