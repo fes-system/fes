@@ -1054,7 +1054,7 @@ def export_bundle(destination: Path, *, record_bytes: bytes, signoff: dict, shel
 # * static/<key>.json: the final static snapshot (root_b2.qdb), the packaged
 #   shell.core.rbf, the pr_base_b2 compile row (timing and SOF POF0 evidence)
 #   and the shell.core.rbf PFG integrity row. key = static_cache_key(static
-#   shell identity).
+#   shell identity and installed Quartus contents).
 # * persona/<key>.json: one persona's slot0 RBF and its compile row (timing,
 #   root-partition reuse, slot0 integrity and POF0 evidence). key binds the
 #   static key, root_qdb_sha256, the persona spec and the persona's own inputs.
@@ -1062,7 +1062,7 @@ def export_bundle(destination: Path, *, record_bytes: bytes, signoff: dict, shel
 # Entries are written only after the whole build has passed sign-off and the
 # end-of-build input re-check. Every reuse re-hashes the blob it copies and
 # re-runs the row checks; an entry that fails is rejected and rebuilt.
-CACHE_FORMAT = 1
+CACHE_FORMAT = 2
 CACHE_ENV = 'FES_DE25_HDMI_PR_CACHE_DIR'
 CACHE_DOMAIN = b'fes-de25-hdmi-pr-build-cache'
 STATIC_CACHE_KIND = 'de25-hdmi-pr-static-snapshot'
@@ -1101,9 +1101,17 @@ def _cache_key(kind: bytes, material: dict) -> str:
     return hashlib.sha256(CACHE_DOMAIN + b'\0' + kind + b'\0' + _canonical_json(material)).hexdigest()
 
 
-def static_cache_key(static_shell: dict) -> str:
-    """Key of the static snapshot entry: the full stage-A static shell identity."""
-    return _cache_key(b'static', {'format': CACHE_FORMAT, 'kind': STATIC_CACHE_KIND, 'static_shell': static_shell})
+def quartus_cache_fingerprint(identities: dict, execution: dict, paths: dict) -> dict:
+    """Use the already recorded installation digest without its host-specific path."""
+    install = str(paths['quartus'].parent.parent.parent)
+    return {'version': identities['quartus'].split(' sha256:')[0],
+            'installation_sha256': execution['installations'][install]}
+
+
+def static_cache_key(static_shell: dict, quartus_fingerprint: dict) -> str:
+    """Key of the static snapshot entry and the installed Quartus contents."""
+    return _cache_key(b'static', {'format': CACHE_FORMAT, 'kind': STATIC_CACHE_KIND,
+                                  'static_shell': static_shell, 'quartus_fingerprint': quartus_fingerprint})
 
 
 def persona_cache_material(static_key: str, root_qdb_sha256: str, pid: str, source_inputs: dict) -> dict:
@@ -1239,13 +1247,14 @@ class BuildCache:
             temporary.unlink(missing_ok=True)
 
 
-def load_static_entry(cache: BuildCache, key: str, static_shell: dict) -> dict | None:
+def load_static_entry(cache: BuildCache, key: str, static_shell: dict, quartus_fingerprint: dict) -> dict | None:
     """Return a verified static snapshot entry, None on a miss, or raise CacheRejected."""
     doc = cache.get_entry('static', key)
     if doc is None:
         return None
     if (doc.get('format') != CACHE_FORMAT or doc.get('kind') != STATIC_CACHE_KIND or doc.get('key') != key
-            or doc.get('static_shell') != static_shell or static_cache_key(doc['static_shell']) != key):
+            or doc.get('static_shell') != static_shell or doc.get('quartus_fingerprint') != quartus_fingerprint
+            or static_cache_key(doc['static_shell'], doc['quartus_fingerprint']) != key):
         raise CacheRejected('static entry identity differs from its key')
     row = doc.get('base_row')
     if not isinstance(row, dict):
@@ -1335,7 +1344,8 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         selected_id = build_identity(record)
         static_shell = static_shell_for_record(root, record)
         ctrl_id = control_build_id_for(static_shell)
-        static_key = static_cache_key(static_shell)
+        quartus_fingerprint = quartus_cache_fingerprint(identities, execution, paths)
+        static_key = static_cache_key(static_shell, quartus_fingerprint)
         record_inputs = json.loads(record)['source_inputs']
         persona_inputs = {pid: persona_source_inputs(root, record_inputs, static_shell, pid) for pid in personas}
 
@@ -1366,7 +1376,7 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         static_doc = None
         if cache is not None:
             try:
-                static_doc = load_static_entry(cache, static_key, static_shell)
+                static_doc = load_static_entry(cache, static_key, static_shell, quartus_fingerprint)
                 if static_doc is not None:
                     cache.restore_blob(static_doc['shell_rbf'], shell_rbf)
             except CacheRejected as exc:
@@ -1531,6 +1541,7 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
                     'kind': STATIC_CACHE_KIND,
                     'key': static_key,
                     'static_shell': static_shell,
+                    'quartus_fingerprint': quartus_fingerprint,
                     'root_qdb': qdb_ref,
                     'shell_rbf': shell_ref,
                     'base_row': revisions['pr_base_b2'],

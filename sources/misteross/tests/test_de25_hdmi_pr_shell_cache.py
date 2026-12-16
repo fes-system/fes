@@ -174,7 +174,8 @@ class HdmiPrShellCacheTests(unittest.TestCase):
             mock.patch.object(producer.common, 'authenticate_tools',
                               lambda builder, root: ({'quartus': Path('/fake/bin/quartus')}, self.state.identities)),
             mock.patch.object(producer.common, 'execution_environment', lambda home, paths, license_file=None: {}),
-            mock.patch.object(producer.common, 'execution_inputs', lambda paths, env: {'toolchain': 'quartus'}),
+            mock.patch.object(producer.common, 'execution_inputs',
+                              lambda paths, env: {'toolchain': 'quartus', 'installations': {'/': 'a' * 64}}),
             mock.patch.object(producer.common, 'controlled_environment', lambda env: contextlib.nullcontext()),
         ]
         for patch in patches:
