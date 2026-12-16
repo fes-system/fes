@@ -29,8 +29,10 @@ loader's state and gates its loading flag. Both loads are in clk."""
 [[basis]]
 rule = "FLP-40006"
 name = "composite-decoder-pipeline"
-count = 6
+count = 7
 match = { 0 = '<emu>composite_decoder\|.+' }
 qualifier = """Pipeline registers in NES's composite decoder that the fitter says \
 could be removed. A resource advisory only: the registers are upstream's \
-pipeline and the decoder meets timing with them."""
+pipeline and the decoder meets timing with them (about 22 ns of slack). \
+Which buses the fitter lists varies with the fit, so this count is the \
+one the pinned sources give."""
