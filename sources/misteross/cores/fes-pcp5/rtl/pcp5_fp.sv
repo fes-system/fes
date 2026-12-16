@@ -1545,13 +1545,16 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire write_second = issue_write && fill_second;
     wire [79:0] second_value = (action == STORE_REGISTER && valid[src0]) || below_range ? arg0 :
                                trig_answer ? answer_value : INDEFINITE;
+    // Each register takes the first of the four ports in that order that
+    // names it. Its two-bit choice is found apart from the values, so a
+    // bit chooses among the four with that choice alone.
+    wire [3:0][79:0] port_value = {result.value,pushed_value,first_value,second_value};
     for (genvar r=0; r<8; r++) begin : register_file
-        always_ff @(posedge clk) begin
-            if (write_second && srci == 3'(r)) regs[r] <= second_value;
-            else if (write_first && src0 == 3'(r)) regs[r] <= first_value;
-            else if (write_pushed && push_reg == 3'(r)) regs[r] <= pushed_value;
-            else if (write_result && result_reg == 3'(r)) regs[r] <= result.value;
-        end
+        wire [3:0] names_this = {write_result && result_reg == 3'(r), write_pushed && push_reg == 3'(r),
+                                 write_first && src0 == 3'(r), write_second && srci == 3'(r)};
+        wire [1:0] port = names_this[0] ? 2'd0 : names_this[1] ? 2'd1 : names_this[2] ? 2'd2 : 2'd3;
+        always_ff @(posedge clk)
+            if (|names_this) regs[r] <= port_value[port];
     end
 
     always_ff @(posedge clk) begin
