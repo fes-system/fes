@@ -55,6 +55,27 @@ def _fake_revisions(personas=('idle', 'zx81', '486sx'), *, pof_hash='a' * 64):
 
 
 class ProducerUnitTests(unittest.TestCase):
+    def test_cache_keys_bind_installation_contents_not_path(self):
+        identities = {name: 'Version 26.3.0 sha256:' + 'b' * 64
+                      for name in ('quartus', 'qsys', 'ipgenerate', 'pfg')}
+        static_shell = {'tools': identities}
+
+        def keys(path, digest):
+            paths = {'quartus': Path(path) / 'quartus/bin/quartus_sh'}
+            execution = {'installations': {path: digest}}
+            fingerprint = producer.quartus_cache_fingerprint(identities, execution, paths)
+            static_key = producer.static_cache_key(static_shell, fingerprint)
+            personas = [producer.persona_cache_key(producer.persona_cache_material(
+                static_key, 'c' * 64, pid, {})) for pid in ('idle', 'zx81')]
+            return static_key, personas
+
+        original = keys('/host-a/quartus', 'a' * 64)
+        self.assertEqual(original, keys('/host-b/quartus', 'a' * 64))
+        changed = keys('/host-a/quartus', 'd' * 64)
+        self.assertNotEqual(original[0], changed[0])
+        for before, after in zip(original[1], changed[1]):
+            self.assertNotEqual(before, after)
+
     def test_selected_personas_and_control_build_id(self):
         self.assertEqual(
             producer.selected_personas('c64,riscv,486sx,idle,spectrum,pong,zx81'),
