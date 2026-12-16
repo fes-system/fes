@@ -1419,17 +1419,18 @@ void TestDe25StandardProfileAdmitsPc386Contract()
  ContainedCoreDriver shared,contained,bram;
  CoreDriverRegistry registry(&shared,contained,&bram,NativePlatform::de25_nano);
  const auto d=mister_test::De25Pc386Descriptor();
- assert(d.interfaces.size()==14);
+ assert(d.interfaces.size()==15);
  assert(CheckDe25StandardComputerContract(d).ok());
  assert(CheckCoreCompatibility(d,NativePlatform::de25_nano).ok());
  assert(CheckCoreCompatibility(d).code==ErrorCode::unsupported_target);
  ProgrammingProfile profile;CoreDriver* driver=nullptr;
  assert(registry.Resolve(d,&profile,&driver).ok()&&
   profile==ProgrammingProfile::de25_linux_computer_v1&&driver==&shared);
- const std::size_t window=11,paged=12,scanout=13;
+ const std::size_t floppy=11,window=12,paged=13,scanout=14;
+ assert(d.interfaces[floppy].id=="fes.media.pc-floppy");
  assert(d.interfaces[window].id=="fes.fabric.de25-hps-window");
  assert(d.interfaces[paged].id=="fes.fabric.de25-ata-paged");
- for(unsigned failure=0;failure<15;++failure) {
+ for(unsigned failure=0;failure<17;++failure) {
   auto bad=d;
   if(failure==0)bad.abi.minor=0;                                         // the 1.0 ABI lacks its interfaces
   if(failure==1)bad.interfaces.push_back({"fes.keyboard.hid",1,0,true});   // a second keyboard
@@ -1437,7 +1438,7 @@ void TestDe25StandardProfileAdmitsPc386Contract()
   if(failure==3)bad.interfaces[window].minor=1;
   if(failure==4)bad.interfaces[window].required=false;
   if(failure==5)bad.interfaces.erase(bad.interfaces.begin()+7);          // no ATA disk
-  if(failure==6)bad.interfaces.push_back({"fes.media.pc-floppy",1,0,true});
+  if(failure==6)bad.interfaces[floppy].major=2;                          // wrong floppy major
   if(failure==7)bad.interfaces[scanout].minor=2;                         // scanout 1.2
   if(failure==8)bad.format=3;
   if(failure==9)bad.interfaces.erase(bad.interfaces.begin()+4);          // a window with no HPS DDR
@@ -1446,10 +1447,17 @@ void TestDe25StandardProfileAdmitsPc386Contract()
   if(failure==12)bad.interfaces.erase(bad.interfaces.begin()+paged);     // no paged ATA
   if(failure==13)bad.interfaces[paged].minor=1;
   if(failure==14)bad.interfaces[paged].required=false;
+  if(failure==15)bad.interfaces[floppy].minor=1;
+  if(failure==16)bad.interfaces[floppy].required=false;
   const Error error=CheckCoreCompatibility(bad,NativePlatform::de25_nano);
   if(error.ok())fprintf(stderr,"pc386 failure %u admitted\n",failure);
   assert(!error.ok()&&!CheckDe25StandardComputerContract(bad).ok());
  }
+ // fes.pcp5 still declares the DE25 paged-ATA pc386 contract without floppies.
+ auto without_floppy=d;without_floppy.core.id="fes.pcp5";
+ without_floppy.interfaces.erase(without_floppy.interfaces.begin()+floppy);
+ assert(CheckDe25StandardComputerContract(without_floppy).ok());
+ assert(CheckCoreCompatibility(without_floppy,NativePlatform::de25_nano).ok());
  auto capture=d;
  capture.interfaces.push_back({"fes.capture.pc386-native",1,0,false});
  assert(CheckDe25StandardComputerContract(capture).ok());
