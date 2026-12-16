@@ -803,6 +803,52 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             x87_at(forms.back().setup,0xd9,5,0x3008);
             forms.back().name+=text;
         };
+        // Operands that are no finite number, on the forms that leave the
+        // stack as deep or deeper. Each form of ST(0) alone of an infinity
+        // of either sign, a quiet and a signalling NaN, and a value with no
+        // integer bit; FXTRACT of a zero of either sign. FPREM, FPREM1 and
+        // FSCALE of every pair of a number, a zero and an infinity that
+        // holds a zero or an infinity. The signalling NaN and the invalid
+        // pairs again with the invalid operation unmasked, and FXTRACT of a
+        // zero with the zero divide unmasked: nothing is written or pushed.
+        {
+            const Real number={0x4000,0xc90fdaa22168c235ull}, minus_number={0xc000,0xc90fdaa22168c235ull};
+            const Real nothing={0x0000,0}, minus_nothing={0x8000,0};
+            const Real inf={0x7fff,0x8000000000000000ull}, minus_inf={0xffff,0x8000000000000000ull};
+            const Real quiet={0x7fff,0xc000000000000001ull}, signalling={0x7fff,0x8000000000000001ull};
+            const Real minus_quiet={0xffff,0xe000000000000000ull}, no_integer_bit={0x4005,0x4000000000000000ull};
+            auto special=[&](unsigned rm,const std::string &text,const Real *y,const Real &x,unsigned control) {
+                const Operand st={"reg",3,rm&7,{},false};
+                Bytes loaded={0xdd,0xd8};                               // FSTP ST(0)
+                if (y) { loaded.insert(loaded.end(),{0xdd,0xd8}); load_real(loaded,*y); }
+                load_real(loaded,x);
+                loaded.insert(loaded.end(),{0xd9,0xe5,0xdb,0xe2});      // FXAM; FNCLEX
+                add({},0,0xd9,int(6+(rm>>3)),&st);
+                forms.back().setup=loaded; forms.back().name+=" of "+text;
+                if (control==0x037e) control_to(control," with the invalid operation unmasked");
+                else if (control==0x037b) control_to(control," with the zero divide unmasked");
+            };
+            for (unsigned rm:{14u,15u,11u,2u,0u,4u}) {      // FSIN, FCOS, FSINCOS, FPTAN, F2XM1, FXTRACT
+                for (unsigned control:{0x037fu,0x037eu}) {
+                    special(rm,"infinity",nullptr,inf,control); special(rm,"minus infinity",nullptr,minus_inf,control);
+                    special(rm,"a quiet NaN",nullptr,quiet,control); special(rm,"a negative quiet NaN",nullptr,minus_quiet,control);
+                    special(rm,"a signalling NaN",nullptr,signalling,control);
+                    special(rm,"a value with no integer bit",nullptr,no_integer_bit,control);
+                }
+            }
+            for (unsigned control:{0x037fu,0x037bu}) {
+                special(4,"zero",nullptr,nothing,control); special(4,"minus zero",nullptr,minus_nothing,control);
+            }
+            struct Named { const char *text; const Real *value; };
+            const std::vector<Named> values={{"pi",&number},{"minus pi",&minus_number},{"zero",&nothing},{"minus zero",&minus_nothing},
+                                             {"infinity",&inf},{"minus infinity",&minus_inf}};
+            for (unsigned rm:{8u,5u,13u})                   // FPREM, FPREM1, FSCALE
+                for (const Named &y:values) for (const Named &x:values) {
+                    if (y.value->significand==number.significand && x.value->significand==number.significand) continue;
+                    for (unsigned control:{0x037fu,0x037eu})
+                        special(rm,std::string(x.text)+" with "+y.text+" below",y.value,*x.value,control);
+                }
+        }
         const Real pi={0x4000,0xc90fdaa22168c235ull}, minus_pi={0xc000,0xc90fdaa22168c235ull};
         // FXTRACT: a negative value, the largest, the smallest normal, and
         // a significand with its last bit set.

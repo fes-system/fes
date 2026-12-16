@@ -719,8 +719,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // The logarithm of a negative value is an invalid operation, which
     // masked leaves the indefinite as a stack fault does. So is a zero by
     // the logarithm of a zero. A negative zero has the logarithm a zero has.
-    wire trig_invalid = sequenced && step == STEP_YL2X && !trig_underflow &&
-                        (is_zero(arg0) ? is_zero(argi) : arg0[79] && (is_normal(arg0) || is_denormal(arg0)));
+    wire trig_invalid = sequenced && !trig_underflow &&
+                        (step == STEP_YL2X ? (is_zero(arg0) ? is_zero(argi) :
+                                              arg0[79] && (is_normal(arg0) || is_denormal(arg0))) :
+                         (unary_invalid || exact_invalid) && !trig_overflow);
     wire trig_fault = trig_underflow || trig_overflow || trig_invalid;
     // What a zero in ST(0) or ST(1) makes of the three forms that pop needs
     // no engine. It is a zero: of FYL2X where ST(1) is one and ST(0) is
@@ -744,6 +746,48 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // oracle leaves ST(0) itself as the result, inexact, and so does this.
     wire below_range = pop_step && step == STEP_YL2XP1 && first_normal && arg0[79] && !below_one && second_normal;
     wire trig_answer = zero_answer || axis_answer || log_zero || below_range;
+    // What the forms that do not pop make of an operand that is no finite
+    // number needs no engine either.
+    // The forms of ST(0) alone give a NaN back quieted, where FPTAN,
+    // FSINCOS and FXTRACT push it as well, and a signalling one is an
+    // invalid operation. An infinity is one for all but two: F2XM1 leaves
+    // the positive one and makes -1 of the negative, and FXTRACT pushes it
+    // above an exponent of positive infinity. A value with no integer bit
+    // is one for all. FXTRACT pushes a zero above an exponent of negative
+    // infinity, which divides by zero.
+    wire unary = action == TRIG && !pair_step && valid[src0];
+    wire extract = modrm == 8'hf4;
+    wire unary_nan = unary && is_nan(arg0);
+    wire unary_invalid = unary && (is_unsupported(arg0) || (is_inf(arg0) && !extract && modrm != 8'hf0));
+    wire extract_zero = unary && extract && is_zero(arg0);
+    wire extract_inf = unary && extract && is_inf(arg0);
+    wire power_inf = unary && modrm == 8'hf0 && is_inf(arg0);
+    // FPREM and FPREM1 of an infinity, or by a zero, are invalid; of a zero,
+    // or of a number by an infinity, they leave ST(0) and a quotient of
+    // zero. FSCALE leaves a zero or an infinity in ST(0) whatever number
+    // ST(1) is, and any number where ST(1) is a zero; by positive infinity
+    // a number becomes an infinity and by negative infinity a zero, of its
+    // sign, an infinity stays by the positive and a zero by the negative,
+    // and the other two are invalid.
+    wire first_inf = valid[src0] && is_inf(arg0);
+    wire second_inf = valid[srci] && is_inf(argi);
+    wire scale_step = exact_step && step[1];
+    wire exact_invalid = exact_step &&
+                         (remainder_step ? (first_inf && (second_normal || second_zero || second_inf)) ||
+                                           (second_zero && (first_normal || first_zero)) :
+                          second_inf && (argi[79] ? first_inf : first_zero));
+    wire exact_same = exact_step &&
+                      (remainder_step ? (first_zero && (second_normal || second_inf)) || (first_normal && second_inf) :
+                       ((first_inf || first_zero) && (second_normal || second_zero)) || (first_normal && second_zero) ||
+                       (second_inf && (argi[79] ? first_zero : first_inf)));
+    wire scale_limit = scale_step && first_normal && second_inf;
+    wire special_write = unary_nan || extract_zero || extract_inf || scale_limit || (power_inf && arg0[79]);
+    wire special_operand = special_write || power_inf || exact_same || unary_invalid || exact_invalid;
+    wire [79:0] quieted = {arg0[79:63],1'b1,arg0[61:0]};
+    wire [79:0] special_value = unary_nan ? quieted :
+                                extract ? {extract_zero,15'h7fff,64'h8000000000000000} :
+                                scale_limit ? {arg0[79],argi[79] ? 79'd0 : {15'h7fff,64'h8000000000000000}} :
+                                80'hbfff8000000000000000;
     wire answer_sign = argi[79] ^ (step == STEP_YL2X ? below_one : step == STEP_YL2XP1 && arg0[79]);
     wire axis_up = control_word[11:10] == 0 || control_word[11:10] == (argi[79] ? 2'd1 : 2'd2);
     wire [79:0] answer_value = log_zero ? {!argi[79],15'h7fff,64'h8000000000000000} :
@@ -754,7 +798,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire trig_denormal_trap = action == TRIG && valid[src0] && is_denormal(arg0) && unmasked[1] &&
                               !trig_fault && !trig_answer;
     wire trig_calculate = action == TRIG && !is_zero(arg0) && !trig_range && !trig_fault && !trig_answer &&
-                          !trig_denormal_trap;
+                          !trig_denormal_trap && !special_operand;
     // FBLD pushes its packed decimal as a load does, and the engine sums
     // the eighteen digits of what is then ST(0) into the same register. The
     // sum is exact, a zero where every digit is, and the sign is the
@@ -1215,7 +1259,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                                 load_fault || exchange_fault || sign_fault || trig_fault;
     wire round_denormal_trap = action == ROUND_INTEGER && integral_flags[1] && unmasked[1];
     wire [6:0] nonreal_dispatch_flags = test_invalid || trig_invalid ? 7'h01 : dispatch_stack_fault ? 7'h41 :
-                                       axis_answer || below_range ? 7'h20 : log_zero ? 7'h04 :
+                                       axis_answer || below_range ? 7'h20 : log_zero || extract_zero ? 7'h04 :
+                                       unary_nan ? {6'd0,!arg0[62]} :
                                        trig_denormal_trap || round_denormal_trap ? 7'h02 :
                                        action == ROUND_INTEGER ? integral_flags :
                                        {1'b0,action == STORE_INT ? int_flags :
@@ -1230,7 +1275,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire dispatch_unmasked = action == STORE_INT ? invalid_integer && unmasked[0] :
                              (action == STORE_REAL || action == ROUND_INTEGER) ?
                                  (converted_real_invalid && unmasked[0]) || store_trap || round_denormal_trap :
-                             dispatch_stack_fault ? unmasked[0] : log_zero ? unmasked[2] : trig_denormal_trap ? 1'b1 :
+                             dispatch_stack_fault ? unmasked[0] : log_zero || extract_zero ? unmasked[2] :
+                             trig_denormal_trap ? 1'b1 : unary_nan ? !arg0[62] && unmasked[0] :
                              // A denormal real is loaded whether its exception is masked or not.
                              action == LOAD && memory && operand_flags[0] && unmasked[0];
     // Invalid operation and zero divide follow from the operands alone, and
@@ -1348,7 +1394,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                             (trig_invalid || !(trig_exact || pair_step) ||
                              ((is_normal(arg0) || (pop_step && is_denormal(arg0))) &&
                               (!pair_step || is_normal(argi)))));
-                if (trig_answer) supported = 1;
+                if (trig_answer || (sequenced && !trig_underflow && special_operand)) supported = 1;
                 ready &= !busy && available(src0) && (!trig_wants_push || available(push_reg));
             end
             SIGN_CHANGE: begin supported = valid[src0] || answer_fault; ready &= available(src0); end
@@ -1444,13 +1490,15 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire write_pushed = (trig_result && trig_push) || load_write || (trig_constant && trig_wants_push);
     wire [79:0] pushed_value = load_write ? (load_fault ? INDEFINITE : load_one ? loaded_constant :
                                              load_zero ? 80'd0 : load_copy ? argi : memory_value) :
-                               trig_constant ? (trig_fault ? INDEFINITE : ONE) :
+                               trig_constant ? (trig_fault ? INDEFINITE : unary_nan ? quieted :
+                                                extract_zero || extract_inf ? arg0 : ONE) :
                                trig_cosine ? trig_second : ONE;
     wire write_first = issue_write && (fill_first || action == ROUND_INTEGER ||
-                                       (trig_constant && ((trig_fault && !pop_step) || modrm == 8'hff)));
+                                       (trig_constant && ((trig_fault && !pop_step) || modrm == 8'hff || special_write)));
     wire [79:0] first_value = fill_first ? (action == SIGN_CHANGE && valid[src0] ?
                                             {modrm[0] ? 1'b0 : !arg0[79],arg0[78:0]} : INDEFINITE) :
-                              action == ROUND_INTEGER ? integral_value : trig_fault ? INDEFINITE : ONE;
+                              action == ROUND_INTEGER ? integral_value : trig_fault ? INDEFINITE :
+                              special_write ? special_value : ONE;
     wire write_second = issue_write && fill_second;
     wire [79:0] second_value = (action == STORE_REGISTER && valid[src0]) || below_range ? arg0 :
                                trig_answer ? answer_value : INDEFINITE;
@@ -1552,7 +1600,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             if (issue && memory && empty_arith) cc[tail] <= 3'b111;
             if (register_issue && action == TRIG)
                 // FPREM and FPREM1 clear C2 even where a stack fault ends them.
-                cc[tail] <= {condition_codes[2],trig_circular ? trig_range && !trig_underflow :
+                // A remainder that is ST(0) itself has a quotient of zero.
+                cc[tail] <= exact_same && remainder_step && !trig_fault ? 3'b000 :
+                            {condition_codes[2],trig_circular ? trig_range && !trig_underflow :
                                                 condition_codes[1] && !remainder_step,condition_codes[0]};
             if (register_issue && action == EXAMINE) cc[tail] <= examined;
             if (issue) begin
