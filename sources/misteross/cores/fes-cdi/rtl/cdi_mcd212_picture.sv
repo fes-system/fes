@@ -10,8 +10,18 @@
 // Not written, and shown as a transparent plane: CLUT4 and double
 // resolution, with the run-length files of pixel pairs; CLUT7+7; RGB555;
 // mosaic files.
-// Not written at all: region control, so a region flag is always false; the
-// transparency bit of RGB555; external video; the slave sync modes.
+// Not written at all: the transparency bit of RGB555; external video; the
+// slave sync modes.
+//
+// Region control, section 8.1 and tables 5-31 and 5-32: eight registers,
+// each an operation, a region flag, a weight and a position in double
+// resolution. Along each line they are examined in order, from register 0
+// with NR clear, or from 0 and from 4 at once with NR set, register 4's run
+// then setting region flag 1 and register 0's flag 0; a register is examined
+// once the one before it has been carried out at its position, and an
+// operation of 0000 ends its run. An operation sets or resets a region flag,
+// gives a plane's mix a new weight, or both. Both flags are reset as each
+// line is decoded, and transparency (table 5-19) can test either.
 //
 // A line's pixels are read and decoded in that line's own time, after the
 // DCA before it, into a line buffer, and shown one line later: every output
@@ -52,6 +62,20 @@
 //     are the top six of the eight here.
 //   - The colour key is false for a DYUV pixel: section 8.1 has it for CLUT
 //     pixels.
+//   - A region register's position is in double resolution and this module
+//     shows normal resolution: one at an odd position acts from the next
+//     whole pixel, as if one place later.
+//   - A weight a region register gives is the plane's weight register from
+//     then on, until it is changed again: section 8.1 resets only the flags
+//     at each line.
+//   - An operation the table marks N.U. does nothing, and the next register
+//     is examined. With NR set and both runs giving a plane's weight at one
+//     position, register 4's run has the last word. A register whose
+//     position the line has passed is never carried out, and neither is
+//     anything after it in its run.
+//   - With both channels loading region registers at once, channel 2's load
+//     is not carried out, whichever registers they are: "CH#2 will be
+//     ignored".
 //   - Black is 16 on each component, a full-brightness one 255 and a
 //     half-brightness one 135, for the backdrop and the cursor alike.
 //   - A bitmap wider than the display line shows its first pixels.
@@ -109,12 +133,16 @@ module cdi_mcd212_picture (
         on = c[3] ? 8'd255 : 8'd135;
         return {c[2] ? on : 8'd16, c[1] ? on : 8'd16, c[0] ? on : 8'd16};
     endfunction
-    // Table 5-19, with no region flags and no transparency bit.
-    function automatic logic transparent(input logic [3:0] code, input logic key);
+    // Table 5-19, with no transparency bit.
+    function automatic logic transparent(input logic [3:0] code, input logic key, input logic rf0, input logic rf1);
         logic t;
         case (code[2:0])
             3'd0: t = 1'b1;
-            3'd1, 3'd5, 3'd6: t = key;
+            3'd1: t = key;
+            3'd3: t = rf0;
+            3'd4: t = rf1;
+            3'd5: t = rf0 || key;
+            3'd6: t = rf1 || key;
             default: t = 1'b0;
         endcase
         return code[3] ? !t : t;
@@ -129,6 +157,14 @@ module cdi_mcd212_picture (
     logic [2:0]  con, cof;
     logic [15:0] pattern [16];
     logic [5:0]  weight_a, weight_b;
+    logic        nr;
+    typedef struct packed {
+        logic [3:0] op;
+        logic       rf;
+        logic [5:0] wf;
+        logic [9:0] x;
+    } region_t;
+    region_t     regions [8];
 
     logic [17:0] clut_a [256], clut_b [256];   // one CLUT, a copy for each plane's lookup
     logic [7:0]  index_a, index_b;
@@ -317,8 +353,43 @@ module cdi_mcd212_picture (
     // Overlay and mixing, figure 8-6, on the colours the CLUT gave.
     wire key_is_a = ((colour_a ^ key_a) & ~mask_a) == 18'd0;
     wire key_is_b = ((colour_b ^ key_b) & ~mask_b) == 18'd0;
-    wire there_a = on_a && !transparent(ta, key_a_true);
-    wire there_b = on_b && !transparent(tb, key_b_true);
+    // Region control for the pixel being mixed: the registers whose
+    // positions fall on it, double-resolution places 2x - 1 and 2x.
+    logic [3:0] rnext [2];                 // each run's next register; 8 when it has ended
+    logic       flag [2];
+    logic [3:0] rn [2];
+    logic       fn [2];
+    logic [5:0] wan, wbn;
+    region_t    g;
+    logic [9:0] place;
+    always_comb begin
+        g = '0;
+        place = '0;
+        rn = rnext;
+        fn = flag;
+        wan = weight_a;
+        wbn = weight_b;
+        for (int d = 0; d < 2; ++d) begin
+            for (int r = 0; r < 2; ++r) begin
+                g = regions[rn[r][2:0]];
+                place = {s2_x, 1'b0} - 10'(1 - d);
+                if (rn[r] != 4'd8 && (r == 0 || nr)) begin
+                    if (g.x == place && (d == 1 || s2_x != 9'd0)) begin
+                        if (g.op == 4'd0) rn[r] = 4'd8;
+                        else begin
+                            if (g.op[3]) fn[nr ? r : int'(g.rf)] = g.op[0];
+                            if (g.op == 4'b0100 || g.op[3:1] == 3'b110) wan = g.wf;
+                            if (g.op == 4'b0110 || g.op[3:1] == 3'b111) wbn = g.wf;
+                            rn[r] = rn[r] + 4'd1;
+                            if (rn[r] == (nr && r == 0 ? 4'd4 : 4'd8)) rn[r] = 4'd8;
+                        end
+                    end
+                end
+            end
+        end
+    end
+    wire there_a = on_a && !transparent(ta, key_a_true, fn[0], fn[1]);
+    wire there_b = on_b && !transparent(tb, key_b_true, fn[0], fn[1]);
     wire show_a = there_a && !(mx && b_front && there_b);
     wire show_b = there_b && !(mx && !b_front && there_a);
     function automatic logic [7:0] mix(input logic [7:0] ca, input logic sa, input logic [7:0] cb, input logic sb);
@@ -328,7 +399,7 @@ module cdi_mcd212_picture (
         ea = sa ? $signed({2'b00, ca}) - 10'sd16 : 10'sd0;
         eb = sb ? $signed({2'b00, cb}) - 10'sd16 : 10'sd0;
         // CHOICE: one sum, divided once.
-        sum = ea * $signed({1'b0, weight_a}) + eb * $signed({1'b0, weight_b});
+        sum = ea * $signed({1'b0, wan}) + eb * $signed({1'b0, wbn});
         level = 12'(sum >>> 6) + 12'sd16;
         return level < 12'sd0 ? 8'd0 : level > 12'sd255 ? 8'd255 : level[7:0];
     endfunction
@@ -363,7 +434,7 @@ module cdi_mcd212_picture (
     always_ff @(posedge clk) begin
         // Registers.
         if (instr1_valid) case (instr1[31:24])
-            8'hc0: {method_b, method_a} <= {instr1[11:8], instr1[3:0]};
+            8'hc0: {nr, method_b, method_a} <= {instr1[19], instr1[11:8], instr1[3:0]};
             8'hc1: {mx, tb, ta} <= {instr1[23], instr1[11:8], instr1[3:0]};
             8'hc2: b_front <= instr1[0];
             8'hc3: bank1 <= instr1[1:0];
@@ -385,6 +456,8 @@ module cdi_mcd212_picture (
             8'hdc: weight_b <= instr2[5:0];
             default: ;
         endcase
+        if (instr1_valid && instr1[31:27] == 5'b11010) regions[instr1[26:24]] <= region_t'({instr1[23:20], instr1[16:0]});
+        else if (instr2_valid && instr2[31:27] == 5'b11010) regions[instr2[26:24]] <= region_t'({instr2[23:20], instr2[16:0]});
 
         // Reading a line: after the DCA before it, a pair of pixels of each
         // plane in turn.
@@ -392,6 +465,11 @@ module cdi_mcd212_picture (
             IDLE: if (restart) state <= WAIT;
             WAIT: begin
                 restart <= 1'b0;
+                // Each line's region control starts again, its flags reset.
+                rnext[0] <= 4'd0;
+                rnext[1] <= 4'd4;
+                flag[0] <= 1'b0;
+                flag[1] <= 1'b0;
                 x <= 9'd0;
                 held_valid <= 1'b0;
                 state <= SETTLE;
@@ -498,6 +576,12 @@ module cdi_mcd212_picture (
         s3_valid <= s2_valid;
         s3_x <= s2_x;
         s3_rgb <= mixed;
+        if (s2_valid) begin
+            rnext <= rn;
+            flag <= fn;
+            weight_a <= wan;
+            weight_b <= wbn;
+        end
         if (s3_valid && s3_x < 9'd384) begin
             if (writing) buffer1[s3_x] <= s3_rgb;
             else buffer0[s3_x] <= s3_rgb;
@@ -553,6 +637,12 @@ module cdi_mcd212_picture (
             bank1 <= 2'd0;
             {key_a, key_b, mask_a, mask_b} <= '0;
             {cursor_x, cursor_y, con, cof, weight_a, weight_b} <= '0;
+            nr <= 1'b0;
+            for (int r = 0; r < 8; ++r) regions[r] <= '0;
+            rnext[0] <= 4'd8;
+            rnext[1] <= 4'd8;
+            flag[0] <= 1'b0;
+            flag[1] <= 1'b0;
             state <= IDLE;
             restart <= 1'b0;
             open <= 1'b0;

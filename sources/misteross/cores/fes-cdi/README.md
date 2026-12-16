@@ -11,7 +11,7 @@ no board top, no package and no recipe.
 | Processor | The first-party SCC68070 in `cores/fes-common/rtl/m68070` |
 | MCD212, system half | `rtl/cdi_mcd212.sv`: the reset memory swap, the address decode, the two DRAM banks, the ROM's data acknowledge delay, the bus-error watchdog with its flag, the control and status registers, the interrupt equation, and the line and field counters behind the DA and PA status bits |
 | MCD212, control programs | `rtl/cdi_mcd212_control.sv`, one for each channel inside `cdi_mcd212`: the ICA in the vertical retrace and the DCA after each active line, fetched from the DRAM the processor is using, with the pointer, video start, display parameter and interrupt instructions carried out. |
-| MCD212, picture | `rtl/cdi_mcd212_picture.sv`: the decoder's registers and CLUT, bitmap files in CLUT7 and DYUV on either plane and CLUT8 on plane A, and run-length files in CLUT7 on either plane, at normal resolution, the colour key with its mask, overlay in either order and mixing by the weights, the backdrop, the cursor with its blink, and HSYNC, VSYNC and blanking for the master mode. The picture comes out one line late, from a line buffer. **Not written:** CLUT4 and double resolution with the run-length files of pixel pairs, CLUT7+7, RGB555, mosaic files, region control, external video and the slave sync modes. A plane in a mode not written is transparent. Nothing takes the picture to a display yet: the core has no top level |
+| MCD212, picture | `rtl/cdi_mcd212_picture.sv`: the decoder's registers and CLUT, bitmap files in CLUT7 and DYUV on either plane and CLUT8 on plane A, and run-length files in CLUT7 on either plane, at normal resolution, the colour key with its mask, region control (both region flags in either mode, and weights changed along a line), overlay in either order and mixing by the weights, the backdrop, the cursor with its blink, and HSYNC, VSYNC and blanking for the master mode. The picture comes out one line late, from a line buffer. **Not written:** CLUT4 and double resolution with the run-length files of pixel pairs, CLUT7+7, RGB555, mosaic files, external video and the slave sync modes. A plane in a mode not written is transparent. Nothing takes the picture to a display yet: the core has no top level |
 | Machine | `rtl/cdi_machine.sv` joins the two, deselects the MCD212 for the board's devices at `h300000`-`h3FFFFF`, holds the clock and the slave, and puts the MCD212's interrupt on INT1N and the slave's on IN2N with an autovector. The DRAM, the ROM, the rest of the board's devices, two pointers and the slave's channel to the CD drive are ports |
 | Clock and non-volatile RAM | `rtl/cdi_m48t08.sv`: the M48T08's 8K bytes and its clock and calendar, with the read, write and stop bits. It takes a pulse each second from the machine. Nothing loads or saves its contents yet |
 | Slave processor, host side | `rtl/cdi_hc05i8_host.sv`: the MC68HC05i8's M68000 interface as the 68070 sees it, four channels of four-byte FIFOs each way with their status, interrupt and mode registers. The microcontroller's side is ports |
@@ -189,6 +189,22 @@ then on sectors 3417 to 4089, 43 of them and 9 seconds, are equal to the
 decoding sample for sample and follow one another with no gap. Whether
 a player gives the same break is not known.
 
+Region control: in 1250 million clocks the title loads no region register
+with anything in it, but the player's own start screen does, with the
+disc in. From about 3 seconds
+channel 2's DCA loads region registers on each line that change plane B's
+weight at double-resolution places 64, 276 and 488, which are the left
+edges of the Options button and of the Philips logo's box and the box's
+right edge in the picture. With them, both go dark (weight 0) and then
+stay dimmed (weight 18) for about 1.2 seconds until the screen clears for
+the disc; before region control they stayed at full brightness. No
+reference picture of this screen was found: MAME's `cdimono1` runs
+another ROM that does not show it, and its `cdi490a` machine stops at
+once with an exception with this ROM, which is not the dump it expects.
+The other region loads seen (all eight registers ending at once, NR set
+with nothing in them, a transparency code with region flag 0) change
+nothing on screen.
+
 The same disc was then run in MAME 0.276's `cdimono1` machine, a
 different player's board with its own ROM, as a picture to compare with:
 only its pictures were looked at, not its source. MAME's were taken
@@ -325,6 +341,11 @@ Where the data sheet disagrees with itself:
   followed.
 - The PA bit's text names an "interlace field repeat mode" that table 5-3
   does not have. SM alone selects interlace here.
+- Table 5-16 says NR clear means "one region flag is used"; table 5-31's RF
+  bit, "only valid if the NR bit ... is 0", and figure 8-4 let it set
+  either. The second pair is followed.
+- The table of contents gives the region control registers as hC0-hD7 and
+  the backdrop as hC8; their sections give hD0-hD7 and hD8, followed here.
 
 ## Verification
 
@@ -350,7 +371,17 @@ both plane orders, mixing with two weights, the backdrop, CLUT8 against
 CLUT7, a mode not written, the cursor's pattern at both widths with its
 colour and blink, lines following on and a DCA reload of the video start,
 the picture whole while the processor uses the DRAM, also with a DRAM a
-clock slow, and the backdrop where a slower one did not deliver.
+clock slow, and the backdrop where a slower one did not deliver. Region
+control is checked against section 8.1 and tables 5-31 and 5-32 restated in
+the bench: ten random sets of the eight registers, five with NR clear and
+five set, registers 0-3 loaded by channel 1 and 4-7 by channel 2, with
+positions odd, even, at zero, repeated and already passed, ends in the
+middle and every operation; plane A red over plane B blue on two lines,
+shown three ways so that region flag 0, region flag 1 and the two weights
+each decide every pixel. The bench fails if an odd position acts a pixel
+early, if the flags are not reset at a line, or if plane A's weight is not
+changed. Channel 2's load ignored for channel 1's at the same moment is not
+checked: the bench cannot make the two land together.
 
 `m48t08` checks `cdi_m48t08` against its data sheet: the RAM beside the
 clock's eight bytes; counting through the minute, hour, day, month and year,

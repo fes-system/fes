@@ -859,6 +859,103 @@ void picture() {
     equal("60 Hz, 28 MHz: HSYNC is 8 cycles and VSYNC three lines", part.hsync_last == 8 * 16 && part.vsync_last == 3 * 112 * 16, 1);
 }
 
+// Region control, section 8.1 and tables 5-31 and 5-32, against the rules
+// restated here: plane A all red and plane B all blue, on two lines, with
+// random region registers (0-3 from channel 1, 4-7 from channel 2), in turn
+// showing region flag 0, region flag 1 and the weights in each pixel.
+void regions() {
+    constexpr uint32_t A = 0x010000, B = 0x210000;
+    Part part;
+    part.keep = true;
+    part.reset();
+    part.end_swap();
+    for (unsigned n = 0; n < 768; n += 2) {
+        part.write(A + n, 0x0101);
+        part.write(B + n, 0x0505);
+    }
+    part.write(DCR2, 0x0200);
+    part.write(DCR1, 0xc200);
+    struct Reg { unsigned op, rf, wf, x; };
+    struct State { bool f[2]; int wa, wb; };
+    uint32_t seed = 777;
+    auto rnd = [&](unsigned n) { seed = seed * 1103515245u + 12345u; return (seed >> 8) % n; };
+    for (unsigned trial = 0; trial < 10; ++trial) {
+        const bool nr = trial & 1;
+        Reg reg[8];
+        unsigned x = rnd(40);
+        for (int r = 0; r < 8; ++r) {
+            if (nr && r == 4) x = rnd(60);
+            // Mostly ascending, sometimes the same place or one already passed.
+            const unsigned k = rnd(10);
+            x = k == 0 ? x : k == 1 && x > 20 ? x - 20 : x + 1 + rnd(150);
+            if (x > 1000) x = 1000;
+            static const unsigned OPS[] = {0x8, 0x9, 0x9, 0x8, 0x4, 0x6, 0xc, 0xd, 0xe, 0xf, 0x1, 0x0};
+            reg[r] = {OPS[rnd(trial < 2 ? 4 : 12)], rnd(2), rnd(64), x};
+        }
+        const int wa0 = int(rnd(64)), wb0 = int(rnd(64));
+        auto word = [&](int r) { return uint32_t(0xd0 + r) << 24 | reg[r].op << 20 | reg[r].rf << 16 | reg[r].wf << 10 | reg[r].x; };
+        // The restatement: the state each pixel of each line is shown with.
+        std::vector<std::vector<State>> want(2, std::vector<State>(384));
+        int wa = wa0, wb = wb0;
+        for (unsigned line = 0; line < 2; ++line) {
+            bool f[2] = {false, false};
+            int next[2] = {0, 4};
+            bool ended[2] = {false, !nr};
+            auto at = [&](unsigned place) {
+                for (int run = 0; run < 2; ++run) {
+                    if (ended[run]) continue;
+                    const Reg &g = reg[next[run]];
+                    if (g.x != place) continue;
+                    if (g.op == 0) { ended[run] = true; continue; }
+                    if (g.op & 8) f[nr ? run : g.rf] = g.op & 1;
+                    if (g.op == 4 || g.op == 0xc || g.op == 0xd) wa = int(g.wf);
+                    if (g.op == 6 || g.op == 0xe || g.op == 0xf) wb = int(g.wf);
+                    if (++next[run] == (nr && run == 0 ? 4 : 8)) ended[run] = true;
+                }
+            };
+            for (unsigned px = 0; px < 384; ++px) {
+                // CHOICE, as the module: a place in double resolution counts from the whole pixel it ends in.
+                if (px) at(2 * px - 1);
+                at(2 * px);
+                want[line][px] = {{f[0], f[1]}, wa, wb};
+            }
+        }
+        auto level = [](int ea, int wa, int eb, int wb) {
+            const int v = ((ea * wa + eb * wb) >> 6) + 16;
+            return uint32_t(v < 0 ? 0 : v > 255 ? 255 : v);
+        };
+        // Three looks: plane A transparent with flag 0, then with flag 1, over B;
+        // then both mixed, never transparent.
+        const uint32_t looks[3] = {0x800803, 0x800804, 0x000808};
+        const char *names[3] = {"region flag 0", "region flag 1", "the weights"};
+        for (int look = 0; look < 3; ++look) {
+            part.put(0x200400, {0xc3000002, 0x80202020, 0x81fcfcfc, 0x850000fc, 0xc6202020, 0xdc000000 | uint32_t(wb0),
+                                word(4), word(5), word(6), word(7), 0x50210000});
+            part.put(0x400, {0x78000000, 0xc0000303 | uint32_t(nr) << 19, 0xc1000000 | looks[look], 0xc2000000, 0xc3000000,
+                             0x80101010, 0x81fc0000, 0x8200fc00, 0x83fcfc00, 0xc4101010, 0xc7000000,
+                             0xd800000c, 0xdb000000 | uint32_t(wa0), 0xcd00200a, 0xce000000, word(0), word(1), word(2), word(3),
+                             0xcf008001, 0xcf01ffff, 0x10000000, 0x50010000});
+            part.shown();
+            unsigned wrong = 0, first = 0;
+            for (unsigned line = 0; line < 2; ++line)
+                for (unsigned px = 0; px < 384; ++px) {
+                    const State &w = want[line][px];
+                    const bool there_a = look == 2 || !w.f[look], there_b = true;
+                    const bool mixing = look == 2;
+                    const bool show_a = there_a, show_b = there_b && !(!mixing && there_a);
+                    const int ea_r = show_a ? 252 - 16 : 0, eb_b = show_b ? 252 - 16 : 0;
+                    const int ea_0 = show_a ? -16 : 0, eb_0 = show_b ? -16 : 0;
+                    const uint32_t expect = level(ea_r, w.wa, eb_0, w.wb) << 16 | level(ea_0, w.wa, eb_0, w.wb) << 8 | level(ea_0, w.wa, eb_b, w.wb);
+                    if (part.pixel(line, 2 * px) != expect || part.pixel(line, 2 * px + 1) != expect) {
+                        if (!wrong++) first = line << 16 | px;
+                    }
+                }
+            if (wrong) std::printf("  trial %u: first wrong pixel line %u x %u\n", trial, first >> 16, first & 0xffff);
+            equal(std::string("regions, NR ") + (nr ? "1" : "0") + ", trial " + std::to_string(trial) + ": " + names[look] + " in every pixel", wrong, 0);
+        }
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -871,6 +968,7 @@ int main(int argc, char **argv) {
     interrupt();
     control();
     picture();
+    regions();
     std::printf(failures ? "cdi_mcd212: %d failures\n" : "cdi_mcd212: PASS\n", failures);
     return failures ? 1 : 0;
 }
