@@ -513,6 +513,8 @@ module pcp5_boot16 (
     endfunction
     function automatic logic stack_end_fault(input logic [31:0] offset, limit,
                                               input logic expand_down, addr32, wide_access);
+        logic [31:0] span_extra;
+        span_extra=wide_access ? 32'd3 : 32'd1;
         // Move the span adjustment off the late phase-selected offset.
         // A short expand-up segment must not wrap the adjusted limit.
         if (expand_down) begin
@@ -520,15 +522,14 @@ module pcp5_boot16 (
                 offset>(addr32 ? 32'hfffffffc : 32'h0000fffc) :
                 offset>(addr32 ? 32'hfffffffe : 32'h0000fffe));
         end else begin
-            stack_end_fault=wide_access ? limit<32'd3 || offset>limit-32'd3 :
-                                           limit<32'd1 || offset>limit-32'd1;
+            stack_end_fault=limit<span_extra || offset>limit-span_extra;
         end
     endfunction
 
     function automatic logic segment_span_permits(input logic [31:0] offset, limit,
                                                     input logic expand_down, addr32, flat_wrap,
                                                                 byte_span, wide_span);
-        logic [31:0] down_last_start;
+        logic [31:0] down_last_start, span_extra;
         // Keep the span adjustment off the late phase-selected offset.
         // Guard short limits before subtracting so the inclusive bound never wraps.
         if (expand_down) begin
@@ -537,9 +538,9 @@ module pcp5_boot16 (
                                         (addr32 ? 32'hfffffffe : 32'h0000fffe);
             return offset>limit && offset<=down_last_start;
         end else begin
-            return flat_wrap || (byte_span ? offset<=limit :
-                                 wide_span ? limit>=32'd3 && offset<=limit-32'd3 :
-                                             limit!=0 && offset<=limit-32'd1);
+            // One subtraction serves every span: none for a byte.
+            span_extra=byte_span ? 32'd0 : wide_span ? 32'd3 : 32'd1;
+            return flat_wrap || (limit>=span_extra && offset<=limit-span_extra);
         end
     endfunction
     // Whether a 16-bit offset plus span passes the top of a 64 KiB segment,
@@ -852,7 +853,9 @@ module pcp5_boot16 (
     logic [4:0] rotate_remaining;
     logic rotate_once, rotate_carry;
     wire [4:0] rotate_top=mem_alu_byte ? 5'd7 : mem_alu_wide ? 5'd31 : 5'd15;
-    logic [32:0] sum;
+    // One carry chain adds and subtracts for every arithmetic form.
+    logic [32:0] alu_sum;
+    logic write_result;
     wire lea=op==8'h8d;
     logic address_only;
     wire register_setcc=setcc && after_mr[7:6]==3;
@@ -1117,6 +1120,9 @@ module pcp5_boot16 (
         XLAT_EA: pending_offset=first_ea_offset;
         FAR_PTR_IP,PTR_SELECTOR: pending_offset=far_selector_offset;
         PTR_EA: pending_offset=mem_ea32 ? operand_next : {16'd0,ptr_selector_offset};
+        // A pair's second half, and CMPXCHG8B's store back at the first.
+        MOV_MEM: pending_offset=far_selector_offset;
+        ALU_EXEC: pending_offset=pair_second ? first_ea_offset : far_selector_offset;
         default: pending_offset=operand_offset;
     endcase
     wire [31:0] pending_sum=mem_alu_segment+pending_offset;
@@ -1149,10 +1155,11 @@ module pcp5_boot16 (
     wire [4:0] memory_bit_imm=5'(operand_encoding >> ((2+int'(modrm_extra))*8));
     wire flag_wide=(phase==ALU_EXEC || phase==STRING_COMPARE) ? mem_alu_wide : wide;
     logic [1:0] mul_size; // 0 = byte, 1 = word, 2 = dword
-    logic mul_signed, mul_implicit, mul_negative, mul_adjust;
+    logic mul_signed, mul_implicit, mul_adjust;
     logic [2:0] mul_dest;
     logic [31:0] mul_hi, mul_lo, mul_term, mul_left, mul_right;
-    // Registered magnitudes feed one hard multiplier with a registered product.
+    // Registered operands feed one hard multiplier, signed or not, with a
+    // registered product.
     logic [63:0] mul_product;
     wire mul_has_high=mul_implicit && mul_size!=0;
     function automatic logic [31:0] mul_operand(input logic [31:0] v,
@@ -1298,7 +1305,7 @@ module pcp5_boot16 (
         wanted_selector=0; wanted_segment=0; wanted_target=0;
         load_segment=0; write_cr0=0; write_debug=0; far_jump=0; stack_pop=0;
         n_ip=ip; byte_mode=0; high=0; set_logic=0; compare=0; lhs=0; rhs=0;
-        pop_segment=0; add_flags=0; keep_carry=0; carry_in=0; sum=0; shift_amount=0; shift_sign=0; rotate_fill=0; loop_taken=0; shift_input=0;
+        pop_segment=0; add_flags=0; keep_carry=0; carry_in=0; alu_sum=0; write_result=0; shift_amount=0; shift_sign=0; rotate_fill=0; loop_taken=0; shift_input=0;
         mul_left=0; mul_right=0; run_alu=0; run_shift=0;
         result=0; operand_mask=wide ? 32'hffffffff : 32'hffff;
         alu_less=0; alu_zero=0;
@@ -1489,8 +1496,7 @@ module pcp5_boot16 (
                 byte_mode=group_incdec && !op[0]; high=byte_mode && rm[2];
                 write_reg=reg_a; reg_we=1; set_logic=1; keep_carry=1;
                 lhs=source(data_a,byte_mode,high,wide); rhs=1; compare=group_incdec ? field[0] : op[3]; add_flags=!compare;
-                result=compare ? lhs-1 : lhs+1;
-                write_merge=1; write_value=result; write_byte=byte_mode; write_high=high; write_wide=wide;
+                write_result=1; write_merge=1; write_byte=byte_mode; write_high=high; write_wide=wide;
             end else if (register_stack && (pm || !code32)) begin
                 length=length+5'(group_push || group_pop);
                 write_reg=4; reg_we=1;
@@ -1664,8 +1670,8 @@ module pcp5_boot16 (
                         write_reg=reg_a; reg_we=1;
                         write_merge=1; write_value=~source(data_a,byte_mode,rm[2],wide); write_byte=byte_mode; write_high=rm[2]; write_wide=wide;
                     end else if (field==3) begin
-                        rhs=source(data_a,byte_mode,rm[2],wide); lhs=0; result=0-rhs; compare=1; set_logic=1;
-                        reg_we=1; write_reg=reg_a; write_merge=1; write_value=result; write_byte=byte_mode; write_high=rm[2]; write_wide=wide;
+                        rhs=source(data_a,byte_mode,rm[2],wide); lhs=0; compare=1; set_logic=1;
+                        reg_we=1; write_reg=reg_a; write_result=1; write_merge=1; write_byte=byte_mode; write_high=rm[2]; write_wide=wide;
                     end else if (imm_test) begin
                         set_logic=1;
                         length=length+(byte_mode ? 1 : wide ? 4 : 2);
@@ -2006,7 +2012,7 @@ module pcp5_boot16 (
             operand_mask=mem_alu_wide ? 32'hffffffff : 32'hffff;
             lhs=source(active_string==STR_CMPS ? compare_source : data_a,byte_mode,0,mem_alu_wide);
             rhs=source(saved,byte_mode,0,mem_alu_wide);
-            result=lhs-rhs; set_logic=1; compare=1;
+            set_logic=1; compare=1;
             reg_we=1; write_reg=7; write_merge=0; write_data=next_index;
         end
         LODS_INDEX,MOVS_INDEX: begin
@@ -2091,8 +2097,8 @@ module pcp5_boot16 (
                     else result[15]=rotate_fill;
                 end
                 4: result=lhs<<shift_amount;
-                7: result=$signed(shift_input)>>>shift_amount;
-                default: result=lhs>>shift_amount;
+                // SHR and SAR share one shifter: only SAR fills with the sign.
+                default: result=32'($signed({shift_kind==7 && shift_input[31],shift_input})>>>shift_amount);
             endcase
             if (held_shift) begin
                 mem_valid=shift_amount!=0; mem_write=mem_valid; mem_sum=0; mem_direct=pending_addr;
@@ -2118,18 +2124,22 @@ module pcp5_boot16 (
             set_logic=1;
             carry_in=(selected_alu==2 || selected_alu==3) && eflags[0];
             case (selected_alu)
-                0,2: begin add_flags=1; result=lhs+rhs+32'(carry_in); end
-                3,5,7: begin compare=1; result=lhs-rhs-32'(carry_in); end
+                0,2: add_flags=1;
+                3,5,7: compare=1;
                 1: result=lhs|rhs;
                 4: result=lhs&rhs;
                 default: result=lhs^rhs;
             endcase
-            begin write_merge=1; write_value=result; write_byte=byte_mode; write_high=high; write_wide=flag_wide; end
-            if (phase==ALU_EXEC && mem_rmw) mem_wdata=result;
+            write_result=1; write_merge=1; write_byte=byte_mode; write_high=high; write_wide=flag_wide;
         end
+        // A subtraction adds the complement. The top bit is then the borrow,
+        // as it is the carry of an addition.
+        alu_sum={1'b0,lhs}+({1'b0,rhs}^{33{compare}})+33'(carry_in^compare);
+        if (compare || add_flags) result=alu_sum[31:0];
+        if (write_result) write_value=result;
+        if (run_alu && phase==ALU_EXEC && mem_rmw) mem_wdata=result;
         if (set_logic) begin
             operand_mask=byte_mode ? 32'hff : operand_mask;
-            sum={1'b0,lhs}+{1'b0,rhs}+33'(carry_in);
             alu_zero=(result&operand_mask)==0;
             // A CMP's signed less-than, for the two sizes BOUND has.
             alu_less=flag_wide ? (lhs[31]!=rhs[31] ? lhs[31] : result[31]) : (lhs[15]!=rhs[15] ? lhs[15] : result[15]);
@@ -2137,7 +2147,7 @@ module pcp5_boot16 (
         // BOUND and CMPXCHG8B compare as CMP does and keep its flags out.
         if (set_logic && !(phase==ALU_EXEC && pair_operand)) begin
             if (!keep_carry)
-                flags[0]=compare ? {1'b0,lhs}<({1'b0,rhs}+33'(carry_in)) : add_flags && (byte_mode ? sum[8] : flag_wide ? sum[32] : sum[16]);
+                flags[0]=compare ? alu_sum[32] : add_flags && (byte_mode ? alu_sum[8] : flag_wide ? alu_sum[32] : alu_sum[16]);
             flags[4]=(compare || add_flags) && (lhs[4]^rhs[4]^result[4]);
             flags[2]=~^result[7:0]; flags[6]=alu_zero;
             flags[7]=byte_mode ? result[7] : flag_wide ? result[31] : result[15];
@@ -2186,22 +2196,16 @@ module pcp5_boot16 (
         if (phase==TABLE_LIMIT && !mem_store &&
             !segment_span_permits(table_base_offset,access_limit,expand_down,access_ar[14],1'b0,1'b0,1'b1)) range_error=1;
         stack_limit_fault=0;
-        if (pm && all_access) begin
-            // Each slot can fault independently. Earlier PUSH stores stay visible,
-            // while every GPR (including SP/ESP) and the old IP remain unchanged.
+        // A PUSHA or POPA slot can fault independently. Earlier PUSH stores
+        // stay visible, while every GPR (including SP/ESP) and the old IP
+        // remain unchanged. SS.B chooses the address size independently of
+        // the bytes pushed. Check the offset beside linearization, not by
+        // subtracting the SS base from the already selected linear bus address.
+        if (pm && (all_access || (mem_valid && (direct_stack_access || staged_stack_access)))) begin
             if (!ss_valid) supported=0;
-            if (!(ss_base==0 && ss_full)) begin
-                stack_limit_fault=stack_end_fault(all_offset,ss_limit,ss_ar[2],stack_addr32,all_wide);
-            end
-            if (stack_limit_fault) range_error=1;
-        end else if (pm && mem_valid && (direct_stack_access || staged_stack_access)) begin
-            // SS.B chooses the address size independently of the bytes pushed.
-            if (!ss_valid) supported=0;
-            if (!(ss_base==0 && ss_full)) begin
-                // Check the offset beside linearization, not by subtracting
-                // the SS base from the already selected linear bus address.
-                stack_limit_fault=stack_end_fault(stack_bus_offset,ss_limit,ss_ar[2],stack_addr32,mem_be==15);
-            end
+            if (!(ss_base==0 && ss_full))
+                stack_limit_fault=stack_end_fault(all_access ? all_offset : stack_bus_offset,ss_limit,ss_ar[2],stack_addr32,
+                                                  all_access ? all_wide : mem_be==15);
             if (stack_limit_fault) range_error=1;
         end
         if (mem_valid && (phase==RUN || phase==PUSH_STACK)) begin
@@ -2953,7 +2957,7 @@ module pcp5_boot16 (
                     // CMPXCHG8B's high half follows its low half: ECX, or the
                     // half that was read, which EAX takes as EDX took the other.
                     pair_second<=0; mem_alu_dest<=0;
-                    pending_addr<=mem_alu_segment+far_selector_offset;
+                    pending_addr<=pending_sum;
                     if (exchange_memory) begin mem_alu_operand<=saved; saved<=mem_alu_operand; end
                     else mem_alu_operand<=data_b;
                 end else begin
@@ -2973,7 +2977,7 @@ module pcp5_boot16 (
                             mem_alu_reverse<=exchange_compare; mem_alu_dest<=2;
                             // CMPXCHG8B keeps the low half it read.
                             if (exchange_compare) mem_alu_operand<=saved;
-                            pending_addr<=mem_alu_segment+far_selector_offset; phase<=ALU_READ;
+                            pending_addr<=pending_sum; phase<=ALU_READ;
                         end else if (!exchange_memory) begin
                             // The verdict waits a step in a register, off the comparison.
                             first_test<=exchange_compare ? first_test && alu_zero : first_test || alu_less;
@@ -2983,7 +2987,7 @@ module pcp5_boot16 (
                             // the quadword it read, and EDX:EAX take it: the exchange
                             // store writes the low half while EDX takes the high one,
                             // then the high half while EAX takes the low one.
-                            pending_addr<=mem_alu_segment+first_ea_offset; phase<=MOV_MEM;
+                            pending_addr<=pending_sum; phase<=MOV_MEM;
                             if (first_test) begin mem_alu_operand<=data_b; exchange_memory<=0; end
                         end else if (first_test) instruction_fault(8'd5);
                         else begin ip<=pending_ip; retired<=1; phase<=RUN; end
@@ -3027,13 +3031,12 @@ module pcp5_boot16 (
                 end
                 DOUBLE_SHIFT,DIV_REMAINDER: begin ip<=pending_ip; retired<=1; phase<=RUN; end
                 MUL_PREP: begin
-                    mul_negative<=mul_signed && (mul_x[31]^mul_y[31]);
-                    mul_lo<=mul_signed && mul_x[31] ? -mul_x : mul_x;
-                    mul_term<=mul_signed && mul_y[31] ? -mul_y : mul_y;
+                    mul_lo<=mul_x; mul_term<=mul_y;
                     phase<=MUL_STEP;
                 end
                 MUL_STEP: begin
-                    mul_product<=mul_lo*mul_term;
+                    // AAD's operands are bytes, whatever mul_signed holds.
+                    mul_product<=64'($signed({mul_signed && mul_lo[31],mul_lo})*$signed({mul_signed && mul_term[31],mul_term}));
                     phase<=mul_adjust ? AAD_WRITE : MUL_SIGN;
                 end
                 AAD_WRITE: begin ip<=pending_ip; retired<=1; phase<=RUN; end
@@ -3052,7 +3055,7 @@ module pcp5_boot16 (
                 end
                 ROTATE_WRITE: begin ip<=pending_ip; retired<=1; phase<=RUN; end
                 MUL_SIGN: begin
-                    {mul_hi,mul_lo}<=mul_negative ? -mul_product : mul_product;
+                    {mul_hi,mul_lo}<=mul_product;
                     phase<=MUL_WRITE_LOW;
                 end
                 MUL_WRITE_LOW,MUL_WRITE_HIGH: begin
