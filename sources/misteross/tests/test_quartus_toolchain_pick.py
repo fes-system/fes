@@ -1,0 +1,96 @@
+import unittest
+from unittest import mock
+
+from scripts import quartus_jobs as jobs
+
+
+class ToolchainPickTests(unittest.TestCase):
+    def test_skips_unready_host(self):
+        def probe(host, edition, timeout=60):
+            return {"host": host, "free": 1, "available_kib": 100 * 1024 ** 2,
+                    "reserved_kib": 0, "home": "/fake"}
+        with mock.patch.object(jobs, "probe", side_effect=probe), \
+             mock.patch.object(jobs, "host_has_pc386_toolchain", side_effect=lambda host, *a, **k:
+                               (host == "chip-30x0-ai-dev", "missing")):
+            host, _, ready = jobs.pick("lite", allow_burst=False, needs_toolchain="pc386")
+        self.assertEqual((host, ready), ("chip-30x0-ai-dev", True))
+
+    def test_auto_retries_after_capability_refusal(self):
+        def select(edition, asked, deadline, label, command, commit, **kwargs):
+            host = "chip-30x0-ai-dev" if "powerboat" in kwargs["exclude"] else "powerboat"
+            return host, [{"host": host, "home": "/fake", "workload": {"reserved_peak_gib": 1}}]
+        def process(code):
+            child = mock.Mock()
+            child.poll.return_value = code
+            child.returncode = code
+            return child
+        with mock.patch.object(jobs, "_select_host", side_effect=select), \
+             mock.patch.object(jobs, "resolve_pushed", return_value="a" * 40), \
+             mock.patch.object(jobs.subprocess, "check_output", return_value="https://example.invalid/repo"), \
+             mock.patch.object(jobs, "remote_script", return_value=("script", "/fake/run")), \
+             mock.patch.object(jobs, "local_host", return_value="none"), \
+             mock.patch.object(jobs, "remote_capability_refusal", return_value=True) as refusal, \
+             mock.patch.object(jobs, "notify"), \
+             mock.patch.object(jobs, "_dispatch", side_effect=[process(75), process(0)]) as dispatch:
+            self.assertEqual(jobs.remote("lite", "auto", "HEAD", "", ["true"],
+                                         needs_toolchain="pc386"), 0)
+        self.assertEqual(dispatch.call_count, 2)
+        refusal.assert_called_once_with("powerboat", "/fake/run")
+
+    def _retry_count(self, codes, capability):
+        def select(edition, asked, deadline, label, command, commit, **kwargs):
+            host = "chip-30x0-ai-dev" if "powerboat" in kwargs["exclude"] else "powerboat"
+            return host, [{"host": host, "home": "/fake", "workload": {"reserved_peak_gib": 1}}]
+
+        def process(code):
+            child = mock.Mock()
+            child.poll.return_value = code
+            child.returncode = code
+            return child
+        with mock.patch.object(jobs, "_select_host", side_effect=select), \
+             mock.patch.object(jobs, "resolve_pushed", return_value="a" * 40), \
+             mock.patch.object(jobs.subprocess, "check_output", return_value="https://example.invalid/repo"), \
+             mock.patch.object(jobs, "remote_script", return_value=("script", "/fake/run")), \
+             mock.patch.object(jobs, "local_host", return_value="none"), \
+             mock.patch.object(jobs, "remote_capability_refusal", return_value=capability), \
+             mock.patch.object(jobs, "notify"), \
+             mock.patch.object(jobs, "_dispatch", side_effect=[process(c) for c in codes]) as dispatch:
+            code = jobs.remote("lite", "auto", "HEAD", "", ["true"], needs_toolchain="pc386")
+        return code, dispatch.call_count
+
+    def test_other_exit_75_refusals_are_not_retried(self):
+        # e.g. low disk space or a missing vendor archive: exit 75, but no capability marker.
+        self.assertEqual(self._retry_count([75, 0], capability=False), (75, 1))
+
+    def test_named_host_is_not_retried(self):
+        child = mock.Mock()
+        child.poll.return_value = 75
+        child.returncode = 75
+        with mock.patch.object(jobs, "_select_host",
+                               return_value=("powerboat", [{"host": "powerboat", "home": "/fake",
+                                                            "workload": {"reserved_peak_gib": 1}}])), \
+             mock.patch.object(jobs, "resolve_pushed", return_value="a" * 40), \
+             mock.patch.object(jobs.subprocess, "check_output", return_value="https://example.invalid/repo"), \
+             mock.patch.object(jobs, "remote_script", return_value=("script", "/fake/run")), \
+             mock.patch.object(jobs, "local_host", return_value="none"), \
+             mock.patch.object(jobs, "remote_capability_refusal", return_value=True) as refusal, \
+             mock.patch.object(jobs, "notify"), \
+             mock.patch.object(jobs, "_dispatch", return_value=child) as dispatch:
+            self.assertEqual(jobs.remote("lite", "powerboat", "HEAD", "", ["true"],
+                                         needs_toolchain="pc386"), 75)
+        self.assertEqual(dispatch.call_count, 1)
+        refusal.assert_not_called()
+
+    def test_capability_refusal_marker(self):
+        import subprocess as sp
+        cases = {
+            "no ready pc386-lock Yosys slot on chip-30x0-ai-dev\n": True,
+            "quartus_jobs: refusing: /data/projects has 12G free, under 30G\n": False,
+            "missing DE25 vendor archive on chip-30x0-ai-dev\n": False,
+            "": False,
+        }
+        for text, expected in cases.items():
+            with mock.patch.object(jobs, "local_host", return_value="powerboat"), \
+                 mock.patch.object(jobs.subprocess, "run",
+                                   return_value=sp.CompletedProcess([], 0, text, "")):
+                self.assertEqual(jobs.remote_capability_refusal("powerboat", "/fake/run"), expected, text)

@@ -50,6 +50,29 @@ def _publish(request: toolchain_cache.ToolchainRequest, tool: str, *, content: s
 
 
 class ToolchainCacheContractTests(unittest.TestCase):
+    def test_legacy_inventory_compatible_selection_and_pin_boundaries(self):
+        import dataclasses
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            compiler = {"commands": {"gcc-14": {"version": "gcc (Ubuntu) 14.2.0", "sha256": "a"},
+                                     "ar": {"version": "binutils", "sha256": "old"}}}
+            request = self._request(base / "checkout", base / "cache", compiler_identity=compiler)
+            # Simulate the original published identity without changing its manifest.
+            with mock.patch.object(toolchain_cache, "_effective_build", side_effect=lambda x: dict(x)):
+                old = _publish(request, "yosys")
+            changed = dataclasses.replace(request, compiler_identity={"commands": {
+                "gcc-14": {"version": "gcc (Ubuntu) 14.2.0", "sha256": "b"},
+                "ar": {"version": "binutils", "sha256": "new"}}})
+            self.assertEqual(toolchain_cache.resolve_install(changed, "yosys", hold=False).key, old.key)
+            self.assertEqual(toolchain_cache._planned_key(changed, "yosys", toolchain_cache.locked_pins(changed)), old.key)
+            newer = dataclasses.replace(changed, compiler_identity={"commands": {
+                "gcc-14": {"version": "gcc (Ubuntu) 15.1.0"}}})
+            with self.assertRaises(toolchain_cache.CacheError):
+                toolchain_cache.resolve_install(newer, "yosys", hold=False)
+            _set_pin(request.lock_path, "yosys", "commit", "1" * 40)
+            with self.assertRaises(toolchain_cache.CacheError):
+                toolchain_cache.resolve_install(changed, "yosys", hold=False)
+
     def test_prune_recipe_digest_uses_each_committed_layout(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
