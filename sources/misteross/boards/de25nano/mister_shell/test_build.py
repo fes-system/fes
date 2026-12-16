@@ -120,6 +120,7 @@ class PortSpecTest(unittest.TestCase):
         self.assertTrue(spec.BOARD_SDRAM)
         self.assertEqual(spec.SDRAM_PADS, "bidir")
         self.assertEqual(spec.GUEST_MEMORY, "core-block-ram")
+        self.assertEqual(spec.project_files({}), {"rtl/rom.mif": b"DEPTH = 1;\n"})
 
     def test_pll_request_is_the_cores_altera_pll_as_a_cascaded_iopll(self):
         with tempfile.TemporaryDirectory() as directory:
