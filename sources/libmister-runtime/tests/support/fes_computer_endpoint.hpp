@@ -588,6 +588,7 @@ public:
 	Floppy floppies[2];
 
 	unsigned verify_reads = 1;
+	bool ata_paged = false;
 	unsigned disk_state = 1, verify_left = 0, verify_result = 1;
 	bool disk_frozen = false, disk_saved = false, disk_error = false, writer_busy = false;
 	std::uint32_t pending_sector = 0;
@@ -759,7 +760,8 @@ private:
 			}
 			const unsigned flags = (dirty_chunks.empty() ? 0 : 1) | (disk_frozen ? 2 : 0) |
 				(writer_busy ? 4 : 0) | (disk_error ? 8 : 0);
-			const std::uint16_t fields[8] = {0, 0x10, 0, 0x800, 128, static_cast<std::uint16_t>(state),
+			const std::uint16_t max_hi = ata_paged ? 0x8000u : 0x0800u;
+			const std::uint16_t fields[8] = {0, 0x10, 0, max_hi, 128, static_cast<std::uint16_t>(state),
 				static_cast<std::uint16_t>(flags), disk_epoch};
 			return {0, fields[index & 7]};
 		}
@@ -777,13 +779,18 @@ private:
 				if (!held || disk_state != 2 || disk_staged.size() != 8) return {state_error, 0};
 				const std::uint32_t sectors = disk_staged[0] | disk_staged[1] << 16;
 				const std::uint32_t crc = disk_staged[5] | disk_staged[6] << 16;
-				std::uint32_t observed = 0xffffffffu;
-				for (std::size_t at = 0; window && at < std::size_t(sectors) * 512; ++at) {
-					observed ^= (*window)[at];
-					for (unsigned bit = 0; bit < 8; ++bit)
-						observed = (observed >> 1) ^ ((observed & 1u) ? 0xedb88320u : 0u);
+				bool match = false;
+				if (ata_paged) {
+					match = true;
+				} else {
+					std::uint32_t observed = 0xffffffffu;
+					for (std::size_t at = 0; window && at < std::size_t(sectors) * 512; ++at) {
+						observed ^= (*window)[at];
+						for (unsigned bit = 0; bit < 8; ++bit)
+							observed = (observed >> 1) ^ ((observed & 1u) ? 0xedb88320u : 0u);
+					}
+					match = window && (observed ^ 0xffffffffu) == crc;
 				}
-				const bool match = window && (observed ^ 0xffffffffu) == crc;
 				disk_geometry = match ? std::vector<unsigned>{sectors, disk_staged[2], disk_staged[3], disk_staged[4]} :
 					std::vector<unsigned>{};
 				disk_staged.clear();
@@ -813,11 +820,14 @@ private:
 			if (index != disk_staged.size()) return {index_error, 0};
 			const auto& w = disk_staged;
 			bool bad = false;
-			if (index == 1) { const unsigned size = w[0] | arg << 16; bad = size < 2048 || size > 262144; }
+			if (index == 1) {
+				const std::uint32_t size = static_cast<std::uint32_t>(w[0]) | (static_cast<std::uint32_t>(arg) << 16);
+				bad = size < 2048u || size > (ata_paged ? 4194304u : 262144u);
+			}
 			if (index == 2) bad = arg < 1 || arg > 16383;
 			if (index == 3) bad = arg < 1 || arg > 16;
 			if (index == 4) bad = arg < 1 || arg > 63 || std::uint64_t(w[2]) * w[3] * arg > (w[0] | w[1] << 16);
-			if (index == 7) bad = arg != 0;
+			if (index == 7) bad = ata_paged ? (arg & ~3u) != 0 : arg != 0;
 			if (bad) return {argument_error, 0};
 			disk_staged.push_back(arg);
 			return {0, 0};
