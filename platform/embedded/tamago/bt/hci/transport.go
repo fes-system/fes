@@ -106,6 +106,13 @@ func Open(bus usb.BusHost, dev usb.BusDevice) (*Transport, error) {
 	aclInEP, _ := iface.FindEndpoint(usb.TransferBulk, true)
 	aclOutEP, _ := iface.FindEndpoint(usb.TransferBulk, false)
 
+	finishBusSplits(bus, time.Now)
+	for _, ep := range []usb.EndpointDescriptor{evEP, aclInEP, aclOutEP} {
+		// Best-effort CLEAR_FEATURE(ENDPOINT_HALT) before OpenPipe resets the
+		// dongle endpoint's data toggle to DATA0 to match the newly opened pipe.
+		_, _ = bus.ControlTransfer(dev.Address, 0x02, 0x01, 0, uint16(ep.Address), nil)
+	}
+
 	evPipe, err := bus.OpenPipe(dev.Address, evEP)
 	if err != nil {
 		return nil, err
@@ -229,17 +236,16 @@ type activeSplitDrainBus interface {
 	ServiceInFlightSplits() error
 }
 
-func (t *Transport) finishActiveSplits() {
-	drain, ok := t.bus.(activeSplitDrainBus)
+func finishBusSplits(bus usb.BusHost, nowFn func() time.Time) {
+	drain, ok := bus.(activeSplitDrainBus)
 	if !ok || !drain.HasActiveSplit() {
 		return
 	}
-	nowFn := t.now
 	if nowFn == nil {
 		nowFn = time.Now
 	}
 	deadline := nowFn().Add(4 * time.Millisecond)
-	ready := t.bus.Ready()
+	ready := bus.Ready()
 	var timer *time.Timer
 	defer func() {
 		if timer != nil {
@@ -272,12 +278,16 @@ func (t *Transport) finishActiveSplits() {
 	}
 }
 
+func (t *Transport) finishActiveSplits() {
+	finishBusSplits(t.bus, t.now)
+}
+
 func isTransientSingleTTBusy(err error) bool {
 	if err == nil {
 		return false
 	}
 	msg := err.Error()
-	return strings.Contains(msg, "single-TT hub") && strings.Contains(msg, "busy")
+	return (strings.Contains(msg, "single-TT hub") || strings.Contains(msg, "TT busy")) && strings.Contains(msg, "busy")
 }
 
 // SendCommand transmits one HCI command via USB EP0 Class Control OUT
@@ -295,6 +305,7 @@ func (t *Transport) SendCommand(opcode uint16, params []byte, resp []byte) (int,
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	t.finishActiveSplits()
 	var ctrlErr error
 	busyDeadline := nowFn().Add(50 * time.Millisecond)
 	for attempt := 0; attempt < 8; attempt++ {
@@ -375,12 +386,18 @@ func (t *Transport) SendCommand(opcode uint16, params []byte, resp []byte) (int,
 		if ready != nil {
 			step := 2 * time.Millisecond
 			if hasSplitBus && splitBus.HasInFlightSplit() {
-				step = 125 * time.Microsecond
+				step = 50 * time.Microsecond
 			}
 			wait := min(rem, step)
 			if timer == nil {
 				timer = time.NewTimer(wait)
 			} else {
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
 				timer.Reset(wait)
 			}
 			select {
@@ -391,7 +408,11 @@ func (t *Transport) SendCommand(opcode uint16, params []byte, resp []byte) (int,
 			time.Sleep(min(rem, 250*time.Microsecond))
 		}
 	}
-	t.tracef("hci: cmd=%#04x timeout elapsed=%v evLen=%d", opcode, nowFn().Sub(startAt), t.evLen)
+	var pipeInfo string
+	if dbg, ok := t.bus.(interface{ PipeDebug(uint8, uint8) string }); ok && t.evPipe != nil {
+		pipeInfo = " pipe={" + dbg.PipeDebug(t.addr, t.evPipe.Endpoint().Address) + "}"
+	}
+	t.tracef("hci: cmd=%#04x timeout elapsed=%v evLen=%d%s", opcode, nowFn().Sub(startAt), t.evLen, pipeInfo)
 	return 0, fmt.Errorf("bt/hci: timeout waiting for command %#04x", opcode)
 }
 
@@ -419,6 +440,12 @@ func (t *Transport) readLocalVersion() error {
 // disables Hold/Sniff/Park link policies for deterministic gaming latency, and
 // enters Page Scan only mode (0x02) for fast bonded controller reconnects.
 func (t *Transport) Initialize(fw FirmwareLoader) error {
+	if t.aclInPipe != nil {
+		// Throttle Bulk-IN ACL polling while streaming EP0 init/patch commands
+		// so continuous Bulk-IN NAK splits do not contend with Interrupt/EP0 on hub TTs.
+		t.aclInPipe.SetIntervalOverride(100 * time.Millisecond)
+		defer t.aclInPipe.SetIntervalOverride(0)
+	}
 	if err := t.sendStatusCommand(OpcodeReset, nil); err != nil {
 		return fmt.Errorf("bt/hci: initial reset: %w", err)
 	}
