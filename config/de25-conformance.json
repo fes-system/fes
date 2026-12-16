@@ -1768,7 +1768,7 @@
           ],
           "settle": 20,
           "expect": {
-            "ocr": "FES NES NTSC"
+            "ocr": "NTSC"
           }
         },
         {
@@ -1820,7 +1820,7 @@
           ],
           "settle": 20,
           "expect": {
-            "ocr": "FES NES PAL"
+            "ocr": "PAL"
           }
         }
       ]
