@@ -49,8 +49,25 @@ init_floppy:
     mov [es:0x48f], al
     mov byte [es:0x490], 0
     mov byte [es:0x491], 0
+    xor bx, bx
+    call floppy_reset_media
+    inc bx
+    call floppy_reset_media
     call fdc_reset
 .done:
+    ret
+
+; Reset selected media geometry/rate for drive BX (0..1) to CMOS drive defaults.
+; Expects DS = EBDA. Preserves BX, CX, DX, ES. Clobbers AL, SI.
+floppy_reset_media:
+    movzx si, byte [floppy_types+bx]
+    shl si, 2
+    mov al, [cs:floppy_types_table+si]
+    mov [floppy_media_maxc+bx], al
+    mov al, [cs:floppy_types_table+si+1]
+    mov [floppy_media_eot+bx], al
+    mov al, [cs:floppy_types_table+si+2]
+    mov [floppy_media_rate+bx], al
     ret
 
 ; BP = INT 13h frame from disk:, DS = EBDA, DL < 80h.
@@ -176,6 +193,7 @@ floppy_disk:
     and [es:0x43e], al
     movzx bx, cl
     and byte [es:0x490+bx], 0xef
+    call floppy_reset_media
 .changed_ret:
     mov ah, 6
     jmp .result
@@ -186,6 +204,36 @@ floppy_disk:
     movzx bx, dl
     cmp byte [floppy_types+bx], 0
     je .timeout
+    mov al, [bp+saved_ax]
+    cmp al, 1
+    je .dasd_360_in_360
+    cmp al, 2
+    je .dasd_360_in_1200
+    cmp al, 3
+    je .dasd_1200
+    cmp al, 4
+    je .dasd_720
+    jmp short .dasd_ok
+.dasd_360_in_360:
+    mov byte [floppy_media_maxc+bx], 39
+    mov byte [floppy_media_eot+bx], 9
+    mov byte [floppy_media_rate+bx], 2
+    jmp short .dasd_ok
+.dasd_360_in_1200:
+    mov byte [floppy_media_maxc+bx], 39
+    mov byte [floppy_media_eot+bx], 9
+    mov byte [floppy_media_rate+bx], 1
+    jmp short .dasd_ok
+.dasd_1200:
+    mov byte [floppy_media_maxc+bx], 79
+    mov byte [floppy_media_eot+bx], 15
+    mov byte [floppy_media_rate+bx], 0
+    jmp short .dasd_ok
+.dasd_720:
+    mov byte [floppy_media_maxc+bx], 79
+    mov byte [floppy_media_eot+bx], 9
+    mov byte [floppy_media_rate+bx], 2
+.dasd_ok:
     xor ah, ah
     jmp .result
 
@@ -205,6 +253,17 @@ floppy_disk:
     jz .unsupported_media
     cmp ah, [cs:floppy_types_table+si+1]
     ja .unsupported_media
+    mov [floppy_media_maxc+bx], ch
+    mov [floppy_media_eot+bx], ah
+    mov dl, [cs:floppy_types_table+si+2]
+    cmp ah, 9
+    ja .set_media_rate
+    mov dl, 2
+    cmp al, 2
+    jne .set_media_rate
+    mov dl, 1
+.set_media_rate:
+    mov [floppy_media_rate+bx], dl
     mov word [bp+saved_es], ROM
     mov word [bp+saved_di], floppy_dbt
     xor ah, ah
@@ -303,6 +362,10 @@ floppy_disk:
     and [es:0x43e], al
     movzx bx, cl
     and byte [es:0x490+bx], 0xef
+    call floppy_reset_media
+    mov al, [floppy_media_rate+bx]
+    mov dx, 0x3f7
+    out dx, al
     mov ah, 1                               ; seek cylinder 1
     xor ch, ch
     call fdc_seek
@@ -325,6 +388,11 @@ floppy_disk:
     jc .fdc_timeout
 
 .check_track:
+    movzx bx, byte [floppy_drive]
+    mov al, [floppy_media_maxc+bx]
+    mov [floppy_maxc], al
+    mov al, [floppy_media_eot+bx]
+    mov [floppy_eot], al
     mov ah, [bp+saved_ax+1]
     cmp ah, 4
     je .do_verify
@@ -395,10 +463,18 @@ floppy_disk:
     mov al, [floppy_done]
     cmp al, [floppy_total]
     je .verify_ok
+    ; Roll over head/cylinder when the FDC wrapped back to sector 1 (using the
+    ; inserted medium's sectors_per_track) or once past selected [floppy_eot].
+    cmp byte [es:0x447], 1
+    jne .verify_next_sec
+    cmp byte [floppy_sec], 1
+    ja .verify_wrap_track
+.verify_next_sec:
     inc byte [floppy_sec]
     mov al, [floppy_sec]
     cmp al, [floppy_eot]
     jbe .verify_loop
+.verify_wrap_track:
     mov byte [floppy_sec], 1
     xor byte [floppy_head], 1
     jnz .verify_loop
@@ -563,9 +639,8 @@ fdc_select_motor:
     or al, cl
     mov dx, 0x3f2
     out dx, al
-    movzx si, byte [floppy_type]
-    shl si, 2
-    mov al, [cs:floppy_types_table+si+2]
+    movzx bx, byte [floppy_drive]
+    mov al, [floppy_media_rate+bx]
     mov dx, 0x3f7
     out dx, al
     ret

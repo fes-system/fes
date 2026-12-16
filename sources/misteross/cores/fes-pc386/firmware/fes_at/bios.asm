@@ -46,6 +46,9 @@ floppy_type  equ 0x5b
 floppy_total equ 0x5c
 floppy_done  equ 0x5d
 saved_vbe    equ 0x60
+floppy_media_maxc equ 0x64          ; 2 bytes (selected max_cyl per drive 0..1)
+floppy_media_eot  equ 0x66          ; 2 bytes (selected spt/EOT per drive 0..1)
+floppy_media_rate equ 0x68          ; 2 bytes (selected CCR rate per drive 0..1)
 identify    equ 0x200               ; POST scratch area
 
 %macro vector 2
