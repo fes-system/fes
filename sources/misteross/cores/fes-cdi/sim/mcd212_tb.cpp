@@ -7,6 +7,7 @@
 #include "Vcdi_mcd212.h"
 #include "verilated.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <initializer_list>
@@ -521,10 +522,10 @@ void picture() {
     part.put(0x200400, {0xc3000002, 0x80202020, 0x81fcfcfc, 0x850000fc, 0xc6202020, 0xdc00003f, 0x50210000});
     // Channel 1's ICA, with the registers a check changes.
     struct Setup {
-        uint32_t method = 0x0303, transparency = 0x800101, order = 0, mask = 0, weight = 0x3f, cursor = 0, dcp = 0x10000000;
+        uint32_t display = 0, method = 0x0303, transparency = 0x800101, order = 0, mask = 0, weight = 0x3f, cursor = 0, dcp = 0x10000000;
     };
     auto set = [&](const Setup &s) -> const std::vector<Part::Row> & {
-        part.put(0x400, {0xc0000000 | s.method, 0xc1000000 | s.transparency, 0xc2000000 | s.order, 0xc3000000,
+        part.put(0x400, {0x78000000 | s.display, 0xc0000000 | s.method, 0xc1000000 | s.transparency, 0xc2000000 | s.order, 0xc3000000,
                          0x80101010, 0x81fc0000, 0x8200fc00, 0x83fcfc00, 0xc4101010, 0xc7000000 | s.mask,
                          0xd800000c, 0xdb000000 | s.weight, 0xcd00200a, 0xce000000 | s.cursor,
                          0xcf008001, 0xcf01ffff, s.dcp, 0x50010000});
@@ -639,11 +640,11 @@ void picture() {
         s.method = 0x0305;                 // plane A in DYUV, never transparent
         s.transparency = 0x800108;
         set(s);
-        part.put(0x400 + 4 * 16, {0xca408080, 0x50014000});    // in place of the ICA's last two
+        part.put(0x400 + 4 * 17, {0xca408080, 0x50014000});    // in place of the ICA's last two
         part.shown();
         equal("DYUV: two lines of plane A, every pixel", whole(0, 0x408080), 0);
         equal("DYUV: the colour key is false for its pixels", part.pixel(0, 0) != BLUE && part.pixel(0, 0) != BLACK, 1);
-        part.put(0x400 + 4 * 16, {0xcaa06090, 0x50014000});
+        part.put(0x400 + 4 * 17, {0xcaa06090, 0x50014000});
         part.shown();
         equal("DYUV: from another start value", whole(0, 0xa06090), 0);
 
@@ -654,6 +655,132 @@ void picture() {
         set(s);
         equal("DYUV: two lines of plane B, every pixel", whole(1, 0x808080), 0);
         part.put(0x200400, {0xc3000002, 0x80202020, 0x81fcfcfc, 0x850000fc, 0xc6202020, 0xdc00003f, 0x50210000});
+    }
+
+    // Run-length files: lists of single pixels and runs against section 6.2.1 restated.
+    {
+        constexpr uint32_t RA = 0x016000, RB = 0x224000, RC = 0x017000;
+        static const uint32_t SHADE_A[4] = {BLACK, RED, GREEN, 0xf8f800}, SHADE_B[8] = {0x1f1f1f, 0xf8f8f8, 0, 0, 0, BLUE, 0, 0};
+        uint32_t seed = 777;
+        auto random = [&](unsigned below) { seed = seed * 1103515245u + 12345u; return (seed >> 16) % below; };
+        // A list for `lines` lines after one byte of filler, so that the first starts on a word's second byte.
+        auto lists = [&](unsigned lines, const uint8_t *colours, unsigned count, bool singles) {
+            std::vector<uint8_t> list{0x55};
+            for (unsigned line = 0; line < lines; ++line) {
+                const unsigned stop = singles ? 382 : line == 2 ? 384 : 40 + random(340);
+                unsigned x = 0;
+                while (x < stop) {
+                    const uint8_t colour = colours[random(count)];
+                    if (singles || random(3) == 0) { list.push_back(colour); ++x; continue; }
+                    // Line 2 has no count of zero: its last run goes past the width.
+                    const unsigned n = line == 2 && x > 300 ? 255 : 2 + random(random(4) ? 12 : 254);
+                    list.push_back(0x80 | colour);
+                    list.push_back(uint8_t(n));
+                    x += n;
+                }
+                if (x < 384) { list.push_back(0x80 | colours[random(count)]); list.push_back(0); }
+            }
+            list.push_back(0x55);
+            list.push_back(0x55);
+            return list;
+        };
+        auto store = [&](uint32_t addr, const std::vector<uint8_t> &list) {
+            for (size_t n = 0; n + 1 < list.size(); n += 2) part.bytes(addr + uint32_t(n), {list[n], list[n + 1]});
+        };
+        // The pixels of the lines from `at`, and where each line starts.
+        auto decode = [](const std::vector<uint8_t> &list, size_t at, unsigned lines, std::vector<size_t> *starts = nullptr) {
+            std::vector<uint8_t> out;
+            for (unsigned line = 0; line < lines; ++line) {
+                if (starts) starts->push_back(at);
+                unsigned x = 0;
+                while (x < 384) {
+                    const uint8_t b = list[at++];
+                    unsigned n = 1;
+                    if (b & 0x80) { n = list[at++]; if (n == 0) n = 384; }
+                    for (; n && x < 384; --n, ++x) out.push_back(b & 0x7f);
+                }
+            }
+            return out;
+        };
+        auto wrong = [&](const std::vector<uint8_t> &want, const uint32_t *shade, unsigned first_line = 0) {
+            unsigned n = 0;
+            for (size_t i = 0; i < want.size(); ++i) n += part.pixel(first_line + unsigned(i / 384), 2 * unsigned(i % 384)) != shade[want[i]];
+            return n;
+        };
+        static const uint8_t in_a[4] = {0, 1, 2, 3}, in_b[3] = {0, 1, 5};
+        const auto list_a = lists(6, in_a, 4, false);
+        std::vector<size_t> starts;
+        const auto want_a = decode(list_a, 1, 6, &starts);
+        bool odd = false, even = false;
+        for (size_t at : starts) (at & 1 ? odd : even) = true;
+        equal("run-length: the lists have lines starting on both bytes of a word", odd && even, 1);
+        store(RA, list_a);
+        s = {};
+        s.display = 2;
+        s.transparency = 0x800108;         // plane A is never transparent
+        set(s);
+        part.put(0x400 + 4 * 18, 0x50000001 | RA);
+        part.shown();
+        equal("run-length: six lines of plane A, each after the one before, every pixel", wrong(want_a, SHADE_A), 0);
+        equal("run-length: a single pixel, a run and a run to the line's end are all there",
+              std::count(list_a.begin(), list_a.end(), 0) > 4 && part.picture.size() == 280, 1);
+
+        // A reload in the second line's DCA: the third line's list, on a word's second byte too.
+        const auto list_c = lists(2, in_a, 4, false);
+        const auto want_c = decode(list_c, 1, 2);
+        store(RC, list_c);
+        s.dcp = 0x20003000;
+        part.put(0x3040, 0x40000001 | RC);
+        part.write(DCR1, 0xc300);
+        set(s);
+        part.put(0x400 + 4 * 18, 0x50000001 | RA);
+        part.shown();
+        equal("run-length: a reload in a line's DCA is the following line's list, and the next follows that",
+              wrong(std::vector<uint8_t>(want_a.begin(), want_a.begin() + 768), SHADE_A) + wrong(want_c, SHADE_A, 2), 0);
+        part.put(0x3040, 0x10000000);
+        part.write(DCR1, 0xc200);
+
+        // Plane B in runs under plane A's bitmap, then both in single pixels: the most bytes a line can have.
+        const auto list_b = lists(3, in_b, 3, false);
+        const auto want_b = decode(list_b, 1, 3);
+        store(RB, list_b);
+        part.put(0x200400, {0xc3000002, 0x80202020, 0x81fcfcfc, 0x850000fc, 0xc6202020, 0xdc00003f, 0x78000002, 0x50000001 | RB});
+        s = {};
+        s.transparency = 0x800800;         // plane A always transparent, plane B never
+        set(s);
+        equal("run-length: three lines of plane B, every pixel", wrong(want_b, SHADE_B), 0);
+        s.transparency = 0x800801;         // plane A where its colour key is false
+        set(s);
+        equal("run-length: plane B's list under plane A's bitmap",
+              part.pixel(0, 0) == RED && part.pixel(0, 2) == GREEN && part.pixel(0, 4) == SHADE_B[want_b[2]] &&
+              part.pixel(0, 766) == RED && part.pixel(1, 0) == 0xf8f800 && part.pixel(1, 2) == SHADE_B[want_b[385]], 1);
+        const auto ones_a = lists(2, in_a, 4, true), ones_b = lists(2, in_b, 3, true);
+        store(RC, ones_a);
+        store(RB, ones_b);
+        const auto want_1a = decode(ones_a, 1, 2), want_1b = decode(ones_b, 1, 2);
+        s.display = 2;
+        s.transparency = 0x800800;
+        set(s);
+        part.put(0x400 + 4 * 18, 0x50000001 | RC);
+        part.shown();
+        equal("run-length: lines of single pixels on both planes are read in time, plane B's", wrong(want_1b, SHADE_B), 0);
+        part.put(0x400 + 4 * 2, 0xc1800108);
+        part.shown();
+        equal("run-length: and plane A's", wrong(want_1a, SHADE_A), 0);
+        part.slow = 1;
+        {
+            const unsigned start = part.fields_out;
+            unsigned n = 0;
+            while (part.fields_out < start + 3) part.write(0x8000 + 2 * (n++ & 0xff), 0);
+        }
+        equal("run-length: and with a DRAM a clock slow and the processor in it", wrong(want_1a, SHADE_A), 0);
+        part.slow = 0;
+        s = {};
+        s.display = 3;
+        s.transparency = 0x800108;
+        set(s);
+        equal("a mosaic file, not written, is a transparent plane", part.pixel(0, 0), BLUE);
+        part.put(0x200400, {0xc3000002, 0x80202020, 0x81fcfcfc, 0x850000fc, 0xc6202020, 0xdc00003f, 0x78000000, 0x50210000});
     }
 
     // The cursor at double-resolution X 10, line 2: h8001 then hFFFF.

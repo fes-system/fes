@@ -6,8 +6,10 @@
 // 8. cdi_mcd212 holds the raster and shares the DRAM with it.
 //
 // Written: bitmap files in CLUT7 and DYUV on either plane and CLUT8 on plane
-// A, at normal resolution. Not written, and shown as a transparent plane:
-// CLUT4 and double resolution, CLUT7+7, RGB555, run-length and mosaic files.
+// A, and run-length files in CLUT7 on either plane, at normal resolution.
+// Not written, and shown as a transparent plane: CLUT4 and double
+// resolution, with the run-length files of pixel pairs; CLUT7+7; RGB555;
+// mosaic files.
 // Not written at all: region control, so a region flag is always false; the
 // transparency bit of RGB555; external video; the slave sync modes.
 //
@@ -24,6 +26,13 @@
 // pair's first pixel has the U and V; the second has the mean of those and
 // the next pair's, so a pair is decoded when the word after it has been
 // read, and the line's last pair repeats its own.
+//
+// Run-length files, section 6.2.1: a line is a list of bytes, a colour with
+// its top bit clear for one pixel, or a colour with its top bit set and a
+// count for a run; a count of zero runs to the line's end. The line ends at
+// its width whatever the list says, and a run past that is cut. The next
+// line's list starts at the byte after the last one this line took, on
+// either byte of a word, unless a reload moves it.
 //
 // The DRAM: each plane needs half a line's width in word reads, 192 for each
 // of 384 pixels, between the end of the line's DCA and the next line. Pixels
@@ -47,8 +56,16 @@
 //     half-brightness one 135, for the backdrop and the cursor alike.
 //   - A bitmap wider than the display line shows its first pixels.
 //   - The video address counter is loaded from the VSR register as an odd
-//     or a non-interlaced field starts, and by each reload instruction as it is carried out. Its
-//     lowest bit is not used: a line starts on a word.
+//     or a non-interlaced field starts, and by each reload instruction as it
+//     is carried out. A bitmap line starts on a word: the lowest bit is not
+//     used.
+//   - A run-length line takes a byte only when it needs a pixel: a line
+//     that fills its width without a count of zero leaves the bytes after
+//     for the next line, and a run's pixels left over at the width are
+//     dropped.
+//   - A count of one, which the data sheet forbids, is one pixel.
+//   - A run-length line the next line overtakes leaves the counter after
+//     the last byte it took.
 //   - The counter stands still on a line whose plane is off or is in a
 //     mode not written here: the plane's first line with a coding method
 //     starts where the reload left it.
@@ -67,9 +84,11 @@ module cdi_mcd212_picture (
     input  logic        cf, st, fd, de,
     input  logic        even,              // the even field of an interlaced frame
 
-    // By channel: the VSR register, CM and FT1, and what the controller carried out.
-    input  logic [21:1] vsr1, vsr2,
-    input  logic        cm1, cm2, ft1, ft2,
+    // By channel: the VSR register, CM, the file type {FT1, FT2}, and what
+    // the controller carried out.
+    input  logic [21:0] vsr1, vsr2,
+    input  logic        cm1, cm2,
+    input  logic [1:0]  file1, file2,
     input  logic        instr1_valid, instr2_valid,
     input  logic [31:0] instr1, instr2,
     input  logic        instr1_dca, instr2_dca,
@@ -128,13 +147,28 @@ module cdi_mcd212_picture (
     end
 
     // ---- The two planes' pixels into the line buffer.
-    typedef enum logic [2:0] {IDLE, WAIT, SETTLE, WORD_A, WORD_B, PUSH, FLUSH} state_t;
+    typedef enum logic [2:0] {IDLE, WAIT, SETTLE, FILL, WORD, PUSH, FLUSH} state_t;
     state_t      state;
     logic        restart, on_a, on_b, clut8, dyuv_a, dyuv_b;
     logic [23:0] start_a, start_b;         // the DYUV start values: Y, U, V
-    logic [21:1] va1, va2, at1, at2;       // the video address counters, and this line's reads
+    logic [21:0] va1, va2;                 // the video address counters
     logic [8:0]  width, x;
-    logic [15:0] word_a, word_b;
+    // By plane, A first: this line's next byte, the pair of pixels being
+    // put together, and a run-length line's list.
+    logic        plane;                    // the plane being read
+    logic        open;                     // a line's reads have started and not finished
+    typedef struct packed {
+        logic [21:0] at;                   // the next byte
+        logic [15:0] word;                 // the pair of pixels, the first in the high byte
+        logic [1:0]  made;                 // pixels of the pair so far
+        logic        raw_valid;            // the word the next byte is in has been read
+        logic        head, rest;           // a run's colour is in and its count is next; a run to the line's end
+        logic [6:0]  colour;
+        logic [7:0]  left;                 // pixels of a counted run still to come
+    } list_t;
+    list_t       list [2];
+    logic        runs [2];                 // the line is a run-length one
+    logic [15:0] raw [2];                  // the word the next byte is in
     logic        held_valid;               // a pair waiting for the word after it
     logic [15:0] held_a, held_b;
     logic [8:0]  held_x;
@@ -157,11 +191,73 @@ module cdi_mcd212_picture (
     // Table 5-37: 360 bytes at 28 MHz with ST clear, 384 otherwise.
     wire [8:0] bitmap_width = cf || st ? 9'd384 : 9'd360;
     // Tables 7-2 and 7-3, the modes written here.
-    wire plane_a = (method_a == 4'b0001 || method_a == 4'b0011 || method_a == 4'b0101) && !cm1 && !ft1;
-    wire plane_b = (method_b == 4'b0011 || method_b == 4'b0101) && !cm2 && !ft2;
+    // Tables 6-1 and 6-2: FT1 clear is a bitmap, 10 a run-length file.
+    wire runs_a = file1 == 2'b10;
+    wire runs_b = file2 == 2'b10;
+    wire plane_a = !cm1 && (runs_a ? method_a == 4'b0011 :
+                            !file1[1] && (method_a == 4'b0001 || method_a == 4'b0011 || method_a == 4'b0101));
+    wire plane_b = !cm2 && (runs_b ? method_b == 4'b0011 : !file2[1] && (method_b == 4'b0011 || method_b == 4'b0101));
 
-    assign fetch_req = state == WORD_A || state == WORD_B;
-    assign fetch_addr = state == WORD_A ? at1 : at2;
+    assign fetch_req = state == WORD;
+    assign fetch_addr = list[plane].at[21:1];
+    // One step of a run-length list: a pixel of a run into the pair, or
+    // the next byte taken.
+    function automatic list_t step(input list_t now, input logic [15:0] in);
+        list_t      next;
+        logic [7:0] b;
+        logic       pixel;
+        next = now;
+        b = now.at[0] ? in[7:0] : in[15:8];
+        pixel = 1'b0;
+        if (now.made == 2'd2) ;
+        else if (now.rest || now.left != 8'd0) begin
+            pixel = 1'b1;
+            if (!now.rest) next.left = now.left - 8'd1;
+        end else if (now.raw_valid) begin
+            next.at = now.at + 22'd1;
+            next.raw_valid = !now.at[0];
+            if (now.head) begin
+                next.head = 1'b0;
+                next.rest = b == 8'd0;
+                next.left = b;
+            end else if (b[7]) begin
+                next.head = 1'b1;
+                next.colour = b[6:0];
+            end else begin
+                next.colour = b[6:0];
+                pixel = 1'b1;
+            end
+        end
+        if (pixel) begin
+            if (now.made == 2'd0) next.word[15:8] = {1'b0, next.colour};
+            else next.word[7:0] = {1'b0, next.colour};
+            next.made = now.made + 2'd1;
+        end
+        return next;
+    endfunction
+    // Two steps a clock, the first of them as the word arrives: a word's
+    // two single pixels are in the pair on the clock after its read.
+    list_t list_in;
+    always_comb begin
+        list_in = list[plane];
+        if (state == WORD) list_in.raw_valid = 1'b1;
+    end
+    wire [15:0] raw_in = state == WORD ? fetch_data : raw[plane];
+    wire list_t stepped = step(step(list_in, raw_in), raw_in);
+    wire list_starved = !stepped.raw_valid && !stepped.rest && stepped.left == 8'd0;
+    list_t list_next;
+    always_comb begin
+        list_next = list[plane];
+        if (state == FILL || runs[plane]) begin
+            list_next = stepped;
+            if (stepped.made == 2'd2) list_next.made = 2'd0;
+        end else begin
+            list_next.word = fetch_data;
+            list_next.at = list[plane].at + 22'd2;
+        end
+    end
+    wire [15:0] word_a = list[0].word;
+    wire [15:0] word_b = list[1].word;
 
     wire [7:0] byte_a = second ? pair_a[7:0] : pair_a[15:8];
     assign index_a = clut8 ? byte_a : {1'b0, byte_a[6:0]};
@@ -290,16 +386,8 @@ module cdi_mcd212_picture (
             default: ;
         endcase
 
-        // The video address counters.
-        // The even field's bitmap follows the odd field's.
-        if (field && !even) begin
-            va1 <= vsr1;
-            va2 <= vsr2;
-        end
-        if (instr1_valid && (instr1[31:28] == 4'd5 || (instr1[31:28] == 4'd4 && instr1_dca))) va1 <= instr1[21:1];
-        if (instr2_valid && (instr2[31:28] == 4'd5 || (instr2[31:28] == 4'd4 && instr2_dca))) va2 <= instr2[21:1];
-
-        // Reading a line: after the DCA before it, a word of each plane in turn.
+        // Reading a line: after the DCA before it, a pair of pixels of each
+        // plane in turn.
         case (state)
             IDLE: if (restart) state <= WAIT;
             WAIT: begin
@@ -311,27 +399,34 @@ module cdi_mcd212_picture (
             SETTLE: if (!busy && !instr1_valid && !instr2_valid) begin
                 on_a <= plane_a;
                 on_b <= plane_b;
-                clut8 <= method_a == 4'b0001;
+                clut8 <= method_a == 4'b0001 && !runs_a;
                 dyuv_a <= method_a == 4'b0101;
                 dyuv_b <= method_b == 4'b0101;
                 at_a <= start_a;
                 at_b <= start_b;
                 width <= bitmap_width;
-                at1 <= va1;
-                at2 <= va2;
-                if (plane_a) va1 <= va1 + 21'(bitmap_width[8:1]);
-                if (plane_b) va2 <= va2 + 21'(bitmap_width[8:1]);
-                state <= plane_a ? WORD_A : plane_b ? WORD_B : IDLE;
+                runs[0] <= runs_a;
+                runs[1] <= runs_b;
+                list[0] <= list_t'({runs_a ? va1 : {va1[21:1], 1'b0}, 36'd0});
+                list[1] <= list_t'({runs_b ? va2 : {va2[21:1], 1'b0}, 36'd0});
+                if (plane_a && !runs_a) va1 <= va1 + 22'(bitmap_width);
+                if (plane_b && !runs_b) va2 <= va2 + 22'(bitmap_width);
+                plane <= !plane_a;
+                open <= plane_a || plane_b;
+                state <= !plane_a && !plane_b ? IDLE : (plane_a ? runs_a : runs_b) ? FILL : WORD;
             end
-            WORD_A: if (fetch_ack) begin
-                word_a <= fetch_data;
-                at1 <= at1 + 21'd1;
-                state <= restart ? WAIT : on_b ? WORD_B : PUSH;
-            end
-            WORD_B: if (fetch_ack) begin
-                word_b <= fetch_data;
-                at2 <= at2 + 21'd1;
-                state <= restart ? WAIT : PUSH;
+            // A plane's pair: a word of a bitmap, or as much of a list as
+            // gives two pixels.
+            FILL, WORD: if (state == FILL || fetch_ack) begin
+                list[plane] <= list_next;
+                if (state == WORD) raw[plane] <= fetch_data;
+                if (restart) state <= WAIT;
+                else if (!runs[plane] || stepped.made == 2'd2) begin
+                    if (!plane && on_b) begin
+                        plane <= 1'b1;
+                        state <= runs[1] ? FILL : WORD;
+                    end else state <= PUSH;
+                end else state <= list_starved ? WORD : FILL;
             end
             PUSH: if (restart) state <= WAIT;
             else if (!pair_valid) begin
@@ -349,7 +444,8 @@ module cdi_mcd212_picture (
                 held_b <= word_b;
                 held_x <= x;
                 x <= x + 9'd2;
-                state <= x + 9'd2 >= width ? FLUSH : on_a ? WORD_A : WORD_B;
+                plane <= !on_a;
+                state <= x + 9'd2 >= width ? FLUSH : (on_a ? runs[0] : runs[1]) ? FILL : WORD;
             end
             FLUSH: if (restart) state <= WAIT;
             else if (!pair_valid) begin
@@ -364,6 +460,21 @@ module cdi_mcd212_picture (
             end
             default: state <= IDLE;
         endcase
+        // A run-length line leaves its counter after the last byte it took.
+        if (open && (line_start || (state == PUSH && !restart && !pair_valid && x + 9'd2 >= width))) begin
+            open <= 1'b0;
+            if (on_a && runs[0]) va1 <= list[0].at;
+            if (on_b && runs[1]) va2 <= list[1].at;
+        end
+
+        // The video address counters. A reload comes after the line it follows.
+        // The even field's bitmap follows the odd field's.
+        if (field && !even) begin
+            va1 <= vsr1;
+            va2 <= vsr2;
+        end
+        if (instr1_valid && (instr1[31:28] == 4'd5 || (instr1[31:28] == 4'd4 && instr1_dca))) va1 <= instr1[21:0];
+        if (instr2_valid && (instr2[31:28] == 4'd5 || (instr2[31:28] == 4'd4 && instr2_dca))) va2 <= instr2[21:0];
 
         // Decoding: a pixel a clock, through the CLUT or the delta decoder,
         // the matrix, the mix and the buffer.
@@ -444,6 +555,7 @@ module cdi_mcd212_picture (
             {cursor_x, cursor_y, con, cof, weight_a, weight_b} <= '0;
             state <= IDLE;
             restart <= 1'b0;
+            open <= 1'b0;
             {pair_valid, s1_valid, s2_valid, s3_valid, held_valid} <= '0;
             {start_a, start_b} <= '0;
             writing <= 1'b0;

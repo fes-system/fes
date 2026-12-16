@@ -11,7 +11,7 @@ no board top, no package and no recipe.
 | Processor | The first-party SCC68070 in `cores/fes-common/rtl/m68070` |
 | MCD212, system half | `rtl/cdi_mcd212.sv`: the reset memory swap, the address decode, the two DRAM banks, the ROM's data acknowledge delay, the bus-error watchdog with its flag, the control and status registers, the interrupt equation, and the line and field counters behind the DA and PA status bits |
 | MCD212, control programs | `rtl/cdi_mcd212_control.sv`, one for each channel inside `cdi_mcd212`: the ICA in the vertical retrace and the DCA after each active line, fetched from the DRAM the processor is using, with the pointer, video start, display parameter and interrupt instructions carried out. |
-| MCD212, picture | `rtl/cdi_mcd212_picture.sv`: the decoder's registers and CLUT, bitmap files in CLUT7 and DYUV on either plane and CLUT8 on plane A at normal resolution, the colour key with its mask, overlay in either order and mixing by the weights, the backdrop, the cursor with its blink, and HSYNC, VSYNC and blanking for the master mode. The picture comes out one line late, from a line buffer. **Not written:** CLUT4 and double resolution, CLUT7+7, RGB555, run-length and mosaic files, region control, external video and the slave sync modes. A plane in a mode not written is transparent. Nothing takes the picture to a display yet: the core has no top level |
+| MCD212, picture | `rtl/cdi_mcd212_picture.sv`: the decoder's registers and CLUT, bitmap files in CLUT7 and DYUV on either plane and CLUT8 on plane A, and run-length files in CLUT7 on either plane, at normal resolution, the colour key with its mask, overlay in either order and mixing by the weights, the backdrop, the cursor with its blink, and HSYNC, VSYNC and blanking for the master mode. The picture comes out one line late, from a line buffer. **Not written:** CLUT4 and double resolution with the run-length files of pixel pairs, CLUT7+7, RGB555, mosaic files, region control, external video and the slave sync modes. A plane in a mode not written is transparent. Nothing takes the picture to a display yet: the core has no top level |
 | Machine | `rtl/cdi_machine.sv` joins the two, deselects the MCD212 for the board's devices at `h300000`-`h3FFFFF`, holds the clock and the slave, and puts the MCD212's interrupt on INT1N and the slave's on IN2N with an autovector. The DRAM, the ROM, the rest of the board's devices, two pointers and the slave's channel to the CD drive are ports |
 | Clock and non-volatile RAM | `rtl/cdi_m48t08.sv`: the M48T08's 8K bytes and its clock and calendar, with the read, write and stop bits. It takes a pulse each second from the machine. Nothing loads or saves its contents yet |
 | Slave processor, host side | `rtl/cdi_hc05i8_host.sv`: the MC68HC05i8's M68000 interface as the 68070 sees it, four channels of four-byte FIFOs each way with their status, interrupt and mode registers. The microcontroller's side is ports |
@@ -299,6 +299,17 @@ checks that a coding method a DCA loads is the following line's, as a
 reloaded video start is. Both of the choices in DYUV (the mean rounded
 down, seven bits out) are in the bench's restatement as they are in the
 module, so the bench does not test them.
+
+For run-length files, the bench holds section 6.2.1's rules restated and
+makes its own lists of single pixels, counted runs and runs to the line's
+end. It compares every pixel of six lines of plane A that follow one
+another with no reload, some starting on a word's second byte, one of them
+with no count of zero and its last run cut at the width; of two lines a
+DCA's reload points at; of three lines of plane B alone and under plane
+A's bitmap; and of lines of single pixels on both planes at once, the most
+bytes a line can have, also with a DRAM a clock slow and the processor in
+it. What happens after a line that fills its width with no count of zero
+is a choice, and the restatement has it as the module does.
 
 `cd` checks the drive stand-in and the MCD221 together through the slave,
 as the ROM drives them, with a disc of the bench's own: the status, start
