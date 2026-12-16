@@ -319,14 +319,15 @@ inline Error CheckDe25StandardComputerContract(const CoreDescriptor& descriptor)
 	return De25BuildWords(descriptor.build.id, &words);
 }
 // A MiSTer core behind fes.mister-shell 1.x declares exactly the shell's
-// interfaces, all required, and a mister.<name> identity. A core that loads
-// files also declares the media blob and its stream, both required.
+// interfaces, all required, and a mister.<name> identity. fes.gamepad is the
+// core's joystick 0, which the shell driver maps from the core's jn line. A
+// core that loads files also declares the media blob and its stream, both required.
 inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 {
 	using namespace generated;
 	static const struct { const char* id; std::uint16_t major, minor; } shell[] = {
 		{"fes.audio.pcm-s16-stereo-48k", 1, 0}, {"fes.fabric.de25-scanout", 1, 3},
-		{"fes.fabric.video.display-plane", 1, 0}, {"fes.video.fixed-720p60", 1, 0},
+		{"fes.fabric.video.display-plane", 1, 0}, {"fes.gamepad", 1, 0}, {"fes.video.fixed-720p60", 1, 0},
 		{"fes.video.session-display", 1, 0}};
 	static const struct { const char* id; std::uint16_t major, minor; } media[] = {
 		{FesSimpleComputerInterfaceMediaBlobID, 1, 0}, {FesSimpleComputerInterfaceMediaBlobStreamID, 1, 0}};

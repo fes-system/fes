@@ -163,11 +163,11 @@ func TestAppSettingsOverlayOpenCloseAndLocalPrefs(t *testing.T) {
 	for _, row := range snap.Settings.Rows {
 		listed = append(listed, row.Label)
 	}
-	if !snap.Settings.Open || snap.Settings.Title != "Settings" || snap.Settings.Index != 0 || strings.Join(listed, ", ") != "Games folders, Firmware, Display & sound, Network, Updates, Storage, About & help" {
+	if !snap.Settings.Open || snap.Settings.Title != "Settings" || snap.Settings.Index != 0 || strings.Join(listed, ", ") != "Display, Screen FX, Games folders, Firmware, Storage, Network, Updates, About & help" {
 		t.Fatalf("snapshot = %#v", snap.Settings)
 	}
 	focusSettingsRow(t, app, "safe-area", now)
-	if snap := app.Snapshot(); snap.Settings.Title != "Display & sound" || !strings.HasPrefix(snap.Settings.Hint, "Display & sound") {
+	if snap := app.Snapshot(); snap.Settings.Title != "Display" || !strings.HasPrefix(snap.Settings.Hint, "Display") {
 		t.Fatalf("section = %#v", snap.Settings)
 	}
 	app.HandleCommand(CmdRight, now)

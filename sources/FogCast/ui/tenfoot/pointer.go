@@ -178,11 +178,22 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 		}
 		return PointerHit{Kind: PointerBackdrop}
 	}
-	if panel, ok := settingsPanel(snap); ok {
-		if idx, hit := panel.rowAt(x, y); hit && idx >= 0 && idx < len(snap.Settings.Rows) {
+	if lay, ok := settingsControlPanelLayout(snap); ok {
+		if snap.Settings.Section == settingsSectionList {
+			for _, tile := range lay.Tiles {
+				if tile.Rect.contains(x, y) && tile.Index >= 0 && tile.Index < len(snap.Settings.Rows) {
+					return PointerHit{Kind: PointerSettings, Index: tile.Index}
+				}
+			}
+			if lay.Frame.contains(x, y) {
+				return PointerHit{}
+			}
+			return PointerHit{Kind: PointerBackdrop}
+		}
+		if idx, hit := lay.RowsPanel.rowAt(x, y); hit && idx >= 0 && idx < len(snap.Settings.Rows) {
 			return PointerHit{Kind: PointerSettings, Index: idx}
 		}
-		if panel.contains(x, y) {
+		if lay.Frame.contains(x, y) {
 			return PointerHit{}
 		}
 		return PointerHit{Kind: PointerBackdrop}

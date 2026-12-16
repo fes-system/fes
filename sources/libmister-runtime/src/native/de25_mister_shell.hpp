@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace mister { namespace native {
@@ -98,6 +99,17 @@ struct MisterFileEntry {
 	std::string extension;
 };
 bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, MisterFileEntry* entry);
+// The FES gamepad bits of the shell's input recipe (fes.gamepad 1.0).
+constexpr std::uint16_t kMisterShellPadUp = 0x1, kMisterShellPadDown = 0x2, kMisterShellPadLeft = 0x4,
+	kMisterShellPadRight = 0x8, kMisterShellPadA = 0x10, kMisterShellPadB = 0x20, kMisterShellPadSelect = 0x40,
+	kMisterShellPadStart = 0x80, kMisterShellPadX = 0x100, kMisterShellPadY = 0x200, kMisterShellPadL = 0x400,
+	kMisterShellPadR = 0x800;
+// Each FES gamepad bit and the MiSTer joystick bit it sets for a core. The
+// directions are upstream's fixed bits 0-3; button n of the core's J1 list is
+// bit 4+n. The configuration string's jn line names, per J1 button, the
+// standard pad button (A, B, X, Y, L, R, Select, Start) that drives it, as
+// Main_MiSTer maps a pad; without a jn line the J1 names are matched.
+std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std::string& config);
 
 // The de25-mister-shell-v1 driver: any upstream-shaped MiSTer core behind
 // fes.mister-shell. Identify proves the shell, the core magic and a
@@ -133,6 +145,7 @@ private:
 	std::string config_;
 	// hps_io's WIDE: the file port takes 16-bit words, low byte first.
 	bool wide_ = false;
+	std::vector<std::pair<std::uint16_t, std::uint32_t>> joystick_;
 	std::string uart_line_;
 	// After a reported loss, drop bytes through the next newline.
 	bool uart_skip_ = false;

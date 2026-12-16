@@ -118,6 +118,10 @@ least the minor the package declares, so a 1.0 package still runs on a newer
 runtime), the core magic and a
 configuration string read over user I/O, Start releases the core from reset and
 Quiesce holds it; the GP exchange uses the shell's GPO/GPI words, one in flight.
+A port requires `fes.gamepad` 1.0: the pad reaches the core's joystick 0 (user
+I/O 0x02), its directions on upstream's bits 0-3 and each button on the J1 bit
+that the core's `jn` line names for it, as Main_MiSTer maps a pad (the J1
+names when there is no `jn` line).
 It selects the allocated scanout overlay like the computer profile, and its
 session display binds through the shell's own DISPLAY/REPLY command channel
 (`De25MisterShellDisplay`, one display-plane command in flight). A port whose
