@@ -17,48 +17,19 @@
 // Begin and Data are valid only while execution is held, so the running
 // machine never sees a changing ROM. No FPGA-family primitive belongs
 // here.
-module fes_firmware_upload #(
-    parameter integer AW = 14,
-    parameter [31:0] BYTES = 32'd16384
-) (
-    input  wire          clk,
-    input  wire [31:0]   gpo,
-    output wire [31:0]   gpi,
-    output wire [31:0]   mailbox_gpo,
-    input  wire [31:0]   mailbox_gpi,
-    input  wire          exec_reset,
-    output wire          ready,
-    output wire [AW-1:0] write_addr,
-    output wire [15:0]   write_data,
-    output wire [1:0]    write_enable,
-    input  wire          write_ready
-);
-    fes_firmware_upload_resettable #(
-        .AW(AW),
-        .BYTES(BYTES)
-    ) core (
-        .clk(clk),
-        .reset(1'b0),
-        .gpo(gpo),
-        .gpi(gpi),
-        .mailbox_gpo(mailbox_gpo),
-        .mailbox_gpi(mailbox_gpi),
-        .exec_reset(exec_reset),
-        .ready(ready),
-        .write_addr(write_addr),
-        .write_data(write_data),
-        .write_enable(write_enable),
-        .write_ready(write_ready)
-    );
-endmodule
-
+`ifdef FES_FIRMWARE_UPLOAD_SYNC_RESET
 /* verilator lint_off DECLFILENAME */
 module fes_firmware_upload_resettable #(
+`else
+module fes_firmware_upload #(
+`endif
     parameter integer AW = 14,
     parameter [31:0] BYTES = 32'd16384
 ) (
     input  wire          clk,
+`ifdef FES_FIRMWARE_UPLOAD_SYNC_RESET
     input  wire          reset,
+`endif
     input  wire [31:0]   gpo,
     output wire [31:0]   gpi,
     output reg  [31:0]   mailbox_gpo = 32'd0,
@@ -108,7 +79,11 @@ module fes_firmware_upload_resettable #(
     assign ready = state == READY;
     assign write_addr = received[AW-1:0];
     assign write_data = argument;
+`ifdef FES_FIRMWARE_UPLOAD_SYNC_RESET
     assign write_enable = reset ? 2'b00 : {data_ok && remaining != 32'd1, data_ok};
+`else
+    assign write_enable = {data_ok && remaining != 32'd1, data_ok};
+`endif
     assign gpi = `FES_COMPUTER_SIGNATURE |
                  (acknowledged ? `FES_COMPUTER_ACK_MASK : 32'd0) |
                  (response_error ? `FES_COMPUTER_ERROR_MASK : 32'd0) |
@@ -136,6 +111,7 @@ module fes_firmware_upload_resettable #(
     endtask
 
     always @(posedge clk) begin
+`ifdef FES_FIRMWARE_UPLOAD_SYNC_RESET
         if (reset) begin
             request_meta <= 1'b0;
             request_sync <= 1'b0;
@@ -154,6 +130,7 @@ module fes_firmware_upload_resettable #(
             crc <= CRC_INIT;
             received <= 32'd0;
         end else begin
+`endif
         request_meta <= (gpo & `FES_COMPUTER_REQUEST_MASK) != 32'd0;
         request_sync <= request_meta;
         if (forwarded) begin
@@ -242,7 +219,11 @@ module fes_firmware_upload_resettable #(
                 end
             endcase
         end
+`ifdef FES_FIRMWARE_UPLOAD_SYNC_RESET
         end
+`endif
     end
 endmodule
+`ifdef FES_FIRMWARE_UPLOAD_SYNC_RESET
 /* verilator lint_on DECLFILENAME */
+`endif

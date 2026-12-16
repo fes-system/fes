@@ -30,7 +30,11 @@
 // ENABLE_KEYBOARD's rows: its two opcodes are checked here and answered by
 // the machine's keyboard over the storage port.
 /* verilator lint_off DECLFILENAME */
+`ifdef FES_MAILBOX_SYNC_RESET
 module fes_computer_mailbox_core_resettable #(
+`else
+module fes_computer_mailbox_core #(
+`endif
     parameter bit ENABLE_KEYBOARD = 0,
     parameter bit ENABLE_PORTS = 0,
     parameter bit ENABLE_MOUSE = 0,
@@ -61,7 +65,9 @@ module fes_computer_mailbox_core_resettable #(
     parameter [31:0] UNIT0_MAX = `FES_COMPUTER_APPLE2_FLOPPY_BYTES
 ) (
     input  wire         clk,
+`ifdef FES_MAILBOX_SYNC_RESET
     input  wire         reset,
+`endif
     input  wire [31:0]  gpo,
     input  wire [127:0] build_id,
     output wire [31:0]  gpi,
@@ -188,7 +194,11 @@ module fes_computer_mailbox_core_resettable #(
                     opcode == 7'(`FES_COMPUTER_OPCODE_MOUSE_RELATIVE) && index[7:2] == 6'd0;
     // GPO remains stable until ACK. The consumer and mailbox accept on the
     // same edge; keeping GPO held afterwards cannot repeat relative motion.
+`ifdef FES_MAILBOX_SYNC_RESET
     assign mouse_valid = !reset && mouse_ok;
+`else
+    assign mouse_valid = mouse_ok;
+`endif
     assign mouse_dx = {{8{argument[7]}}, argument[7:0]};
     assign mouse_dy = {{8{argument[15]}}, argument[15:8]};
     assign mouse_buttons = index[1:0];
@@ -219,7 +229,11 @@ module fes_computer_mailbox_core_resettable #(
                             snap_ready && !(ZX81_WRITE && save_busy) && snapshot_length != 10'd0;
     wire snapshot_complete = snapshot_data_ok &&
                              (snapshot_one ? read_phase == 2'd3 : read_phase == 2'd1 && media_read_ready);
+`ifdef FES_MAILBOX_SYNC_RESET
     assign media_read_req = !reset && snapshot_data_ok && (snapshot_one ? read_phase == 2'd0 : read_phase != 2'd2);
+`else
+    assign media_read_req = snapshot_data_ok && (snapshot_one ? read_phase == 2'd0 : read_phase != 2'd2);
+`endif
     wire [19:0] snapshot_address = snapshot_received[19:0] + {10'd0,snapshot_cursor} + (read_phase == 2'd1 ? 20'd1 : 20'd0);
     assign media_read_addr = snapshot_address;
     wire [31:0] snapshot_offset = {snapshot1,snapshot0};
@@ -259,9 +273,14 @@ module fes_computer_mailbox_core_resettable #(
     assign media_write_addr = received[MEDIA_AW-1:0];
     assign media_write_unit = UNIT1 && active_unit;
     assign media_write_data = argument;
+`ifdef FES_MAILBOX_SYNC_RESET
     assign media_write_enable = reset ? 2'b00 :
                                 {data_ok && !media_reset_active && remaining != 10'd1,
                                  data_ok && !media_reset_active};
+`else
+    assign media_write_enable = {data_ok && !media_reset_active && remaining != 10'd1,
+                                 data_ok && !media_reset_active};
+`endif
 
     function [15:0] identity_word;
         input [7:0] word_index;
@@ -380,6 +399,7 @@ module fes_computer_mailbox_core_resettable #(
     end
 
     always @(posedge clk) begin
+`ifdef FES_MAILBOX_SYNC_RESET
         if (reset) begin
             request_meta <= 1'b0;
             request_sync <= 1'b0;
@@ -436,6 +456,7 @@ module fes_computer_mailbox_core_resettable #(
             storage_argument <= 16'd0;
             execution_accepted <= 1'b0;
         end else begin
+`endif
         request_meta <= request_toggle;
         request_sync <= request_meta;
         execution_accepted <= 1'b0;
@@ -867,171 +888,13 @@ module fes_computer_mailbox_core_resettable #(
             end
         end
         end
+`ifdef FES_MAILBOX_SYNC_RESET
         end
+`endif
     end
 endmodule
 
-// Non-resettable compatibility wrapper keeping the original port contract for static cores.
-module fes_computer_mailbox_core #(
-    parameter bit ENABLE_KEYBOARD = 0,
-    parameter bit ENABLE_PORTS = 0,
-    parameter bit ENABLE_MOUSE = 0,
-    parameter bit ENABLE_AUDIO = 0,
-    parameter bit ENABLE_APPLE2_FLOPPY = 0,
-    parameter bit ENABLE_C64_DISK = 0,
-    parameter bit ENABLE_PCXT_FLOPPY = 0,
-    parameter bit ENABLE_PCXT_FLOPPY_WRITE = 0,
-    parameter bit ENABLE_SPECTRUM_TAPE = 0,
-    parameter bit ENABLE_ZX81_TAPE = 0,
-    parameter bit ENABLE_SESSION_DISPLAY = 0,
-    // A display may use a board-owned allocation instead of the DE10 window.
-    parameter bit ENABLE_HPS_DDR_WINDOW = ENABLE_SESSION_DISPLAY,
-    parameter bit ENABLE_ATARI_ST_FLOPPY = 0,
-    parameter bit ENABLE_ATARI_ST_FLOPPY_WRITE = 0,
-    parameter bit ENABLE_ATARI_ST_FLOPPY_GEOMETRY = 0,
-    parameter bit ENABLE_ZX81_TAPE_WRITE = 0,
-    parameter bit ENABLE_SPECTRUM_DISK = 0,
-    parameter bit ENABLE_ATA_DISK = 0,
-    parameter bit ENABLE_PERSISTENCE = 0,
-    parameter bit ENABLE_PC386_MACHINE = 0,
-    parameter bit ENABLE_PCXT_MACHINE = 0,
-    parameter bit ENABLE_WALL_CLOCK = 0,
-    parameter bit ENABLE_MEDIA_BACKPRESSURE = 0,
-    parameter bit ENABLE_KEYBOARD_EVENTS = 0,
-    parameter integer MEDIA_AW = 18,
-    parameter [31:0] UNIT0_MIN = `FES_COMPUTER_APPLE2_FLOPPY_BYTES,
-    parameter [31:0] UNIT0_MAX = `FES_COMPUTER_APPLE2_FLOPPY_BYTES
-) (
-    input  wire         clk,
-    input  wire [31:0]  gpo,
-    input  wire [127:0] build_id,
-    output wire [31:0]  gpi,
-    output wire         exec_reset,
-    output wire [143:0] keyboard_rows,
-    output wire [15:0]  controller_buttons,
-    output wire         mouse_valid,
-    output wire signed [15:0] mouse_dx,
-    output wire signed [15:0] mouse_dy,
-    output wire [1:0]   mouse_buttons,
-    input  wire         mouse_ready,
-    output wire [MEDIA_AW-1:0] media_write_addr,
-    output wire [15:0]  media_write_data,
-    output wire [1:0]   media_write_enable,
-    output wire         media_write_unit,
-    input  wire         media_write_ready,
-    input  wire         media_write_busy,
-    input  wire         media_changed,
-    input  wire         media_reset,
-    output wire         media_frozen,
-    output wire         media_read_req,
-    output wire [19:0]  media_read_addr,
-    input  wire         media_read_ready,
-    input  wire [7:0]   media_read_data,
-    input  wire         save_ready,
-    input  wire         save_busy,
-    input  wire [14:0]  save_size,
-    output wire [1:0]   unit0_state,
-    output wire [31:0]  unit0_size,
-    output wire [1:0]   unit1_state,
-    output wire [31:0]  unit1_size,
-    output wire         display_request,
-    output wire [6:0]   display_opcode,
-    output wire [7:0]   display_index,
-    output wire [15:0]  display_argument,
-    input  wire         display_response_valid,
-    input  wire         display_response_error,
-    input  wire [15:0]  display_response_data,
-    input  wire         display_quiesced,
-    output wire         storage_request,
-    output wire [6:0]   storage_opcode,
-    output wire [7:0]   storage_index,
-    output wire [15:0]  storage_argument,
-    input  wire         storage_response_valid,
-    input  wire         storage_response_error,
-    input  wire [15:0]  storage_response_data,
-    output wire         execution_accepted
-);
-    fes_computer_mailbox_core_resettable #(
-        .ENABLE_KEYBOARD(ENABLE_KEYBOARD),
-        .ENABLE_PORTS(ENABLE_PORTS),
-        .ENABLE_MOUSE(ENABLE_MOUSE),
-        .ENABLE_AUDIO(ENABLE_AUDIO),
-        .ENABLE_APPLE2_FLOPPY(ENABLE_APPLE2_FLOPPY),
-        .ENABLE_C64_DISK(ENABLE_C64_DISK),
-        .ENABLE_PCXT_FLOPPY(ENABLE_PCXT_FLOPPY),
-        .ENABLE_PCXT_FLOPPY_WRITE(ENABLE_PCXT_FLOPPY_WRITE),
-        .ENABLE_SPECTRUM_TAPE(ENABLE_SPECTRUM_TAPE),
-        .ENABLE_ZX81_TAPE(ENABLE_ZX81_TAPE),
-        .ENABLE_SESSION_DISPLAY(ENABLE_SESSION_DISPLAY),
-        .ENABLE_HPS_DDR_WINDOW(ENABLE_HPS_DDR_WINDOW),
-        .ENABLE_ATARI_ST_FLOPPY(ENABLE_ATARI_ST_FLOPPY),
-        .ENABLE_ATARI_ST_FLOPPY_WRITE(ENABLE_ATARI_ST_FLOPPY_WRITE),
-        .ENABLE_ATARI_ST_FLOPPY_GEOMETRY(ENABLE_ATARI_ST_FLOPPY_GEOMETRY),
-        .ENABLE_ZX81_TAPE_WRITE(ENABLE_ZX81_TAPE_WRITE),
-        .ENABLE_SPECTRUM_DISK(ENABLE_SPECTRUM_DISK),
-        .ENABLE_ATA_DISK(ENABLE_ATA_DISK),
-        .ENABLE_PERSISTENCE(ENABLE_PERSISTENCE),
-        .ENABLE_PC386_MACHINE(ENABLE_PC386_MACHINE),
-        .ENABLE_PCXT_MACHINE(ENABLE_PCXT_MACHINE),
-        .ENABLE_WALL_CLOCK(ENABLE_WALL_CLOCK),
-        .ENABLE_MEDIA_BACKPRESSURE(ENABLE_MEDIA_BACKPRESSURE),
-        .ENABLE_KEYBOARD_EVENTS(ENABLE_KEYBOARD_EVENTS),
-        .MEDIA_AW(MEDIA_AW),
-        .UNIT0_MIN(UNIT0_MIN),
-        .UNIT0_MAX(UNIT0_MAX)
-    ) core (
-        .clk(clk),
-        .reset(1'b0),
-        .gpo(gpo),
-        .build_id(build_id),
-        .gpi(gpi),
-        .exec_reset(exec_reset),
-        .keyboard_rows(keyboard_rows),
-        .controller_buttons(controller_buttons),
-        .mouse_valid(mouse_valid),
-        .mouse_dx(mouse_dx),
-        .mouse_dy(mouse_dy),
-        .mouse_buttons(mouse_buttons),
-        .mouse_ready(mouse_ready),
-        .media_write_addr(media_write_addr),
-        .media_write_data(media_write_data),
-        .media_write_enable(media_write_enable),
-        .media_write_unit(media_write_unit),
-        .media_write_ready(media_write_ready),
-        .media_write_busy(media_write_busy),
-        .media_changed(media_changed),
-        .media_reset(media_reset),
-        .media_frozen(media_frozen),
-        .media_read_req(media_read_req),
-        .media_read_addr(media_read_addr),
-        .media_read_ready(media_read_ready),
-        .media_read_data(media_read_data),
-        .save_ready(save_ready),
-        .save_busy(save_busy),
-        .save_size(save_size),
-        .unit0_state(unit0_state),
-        .unit0_size(unit0_size),
-        .unit1_state(unit1_state),
-        .unit1_size(unit1_size),
-        .display_request(display_request),
-        .display_opcode(display_opcode),
-        .display_index(display_index),
-        .display_argument(display_argument),
-        .display_response_valid(display_response_valid),
-        .display_response_error(display_response_error),
-        .display_response_data(display_response_data),
-        .display_quiesced(display_quiesced),
-        .storage_request(storage_request),
-        .storage_opcode(storage_opcode),
-        .storage_index(storage_index),
-        .storage_argument(storage_argument),
-        .storage_response_valid(storage_response_valid),
-        .storage_response_error(storage_response_error),
-        .storage_response_data(storage_response_data),
-        .execution_accepted(execution_accepted)
-    );
-endmodule
-
+`ifndef FES_MAILBOX_SYNC_RESET
 // PC/XT has a resettable SDRAM medium. Keep that physical invalidation
 // explicit instead of changing the port contract of existing 1.0 shells.
 module fes_computer_mailbox_pcxt #(
@@ -1084,7 +947,6 @@ module fes_computer_mailbox_pcxt #(
     );
     /* verilator lint_on PINCONNECTEMPTY */
 endmodule
-/* verilator lint_on DECLFILENAME */
 
 // Port list used by shells that leave the session-display plane off.
 // Response inputs are tied idle here because Verilator rejects ranged defaults.
@@ -1193,3 +1055,5 @@ module fes_computer_mailbox #(
         .execution_accepted(unused_execution_accepted)
     );
 endmodule
+`endif
+/* verilator lint_on DECLFILENAME */
