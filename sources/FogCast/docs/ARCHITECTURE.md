@@ -4621,9 +4621,14 @@ Legacy target delivery accepts role `blob`, 1..16384 bytes, for declared
 `fes.simple-computer` 1.0 or `fes.application` 1.0 and `fes.media.blob` 1.0
 capabilities. Application controller ports and keypads compose with either
 media transport; they do not change the selected transport or its size limit.
+A package with `fes.mister-shell` 1.x (any minor) and required
+`fes.media.blob` 1.0 declares `fes-mister-shell-file-io-v1` transport.
 A package with
 both required `fes.media.blob` 1.0 and required `fes.media.blob-stream` 1.0
-uses the explicit stream transport. The default library range is 1..32768
+uses the explicit stream transport; for the MiSTer shell this is
+`fes-mister-shell-file-io-stream-v1`. The `de25-mister-shell-v1` profile
+allows streams up to `MaxMediaStreamBytes` (33554432 bytes, or 32 MiB).
+The default library range is 1..32768
 bytes. The pinned MiSTer profiles declare 1..4194304 bytes for Mega Drive,
 1..524288 bytes for Master System, 32768..65536 bytes for Game Boy,
 32768..4194304 bytes for SNES, 24592..40976 bytes for NES, and
@@ -4632,9 +4637,14 @@ an unbound 32 KiB diagnostic, an 8 MiB library cartridge with SRAM, or an
 8 or 16 MiB library cartridge with 128 KiB Flash or EEPROM. The runtime
 also admits 16 MiB Flash-plus-RTC cartridges in the Pokémon Ruby, Sapphire,
 and Emerald families. Tenfoot uses the same launch and Stop path.
-Game Boy, Game Boy Advance, SNES, NES, and PC Engine library launches bind
-the ROM digest and game ID for persistent cartridge or console backup memory.
-The runtime checks the exact cartridge header and ROM length. Unknown
+Streamed library launches bind the ROM digest and game ID for persistent
+cartridge or console backup memory for the DE10 upstream-binary programming
+profiles `mister-megadrive-v1`, `mister-gameboy-v1`, `mister-snes-v1`,
+`mister-nes-v1`, `mister-pce-v1`, and `mister-megacd-v1`, and for
+`mister-gba-v1` at the 8 MiB retail or 16 MiB flash size. A MiSTer port
+using `de25-mister-shell-v1` can share those core IDs but does not receive
+that per-game cartridge save binding. For the applicable DE10 profiles, the
+runtime checks the exact cartridge header and ROM length. Unknown
 stream versions do not widen legacy delivery. The raw `core-media PATH`
 CLI and its host development endpoint retain their original 16 KiB limit.
 

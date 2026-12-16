@@ -329,7 +329,21 @@ class Fixtures(unittest.TestCase):
         for name, make in conf.FIXTURES.items():
             if make is conf.pc386_freedos:
                 continue  # built by the pc386 FreeDOS builder: test_pc386_freedos
+            if make is conf.nes_240p_suite:
+                continue  # downloaded and digest-checked: test_nes_240p_suite
             self.assertEqual(make(), make(), name)
+
+    def test_nes_240p_suite(self):
+        data = b"NES fixture"
+        digest = hashlib.sha256(data).hexdigest()
+        with mock.patch.object(conf.urllib.request, "urlopen", side_effect=lambda *a, **kw: io.BytesIO(data)) as urlopen, \
+                mock.patch.object(conf, "NES_240P_SHA256", digest):
+            self.assertEqual(conf.nes_240p_suite(), data)
+            urlopen.assert_called_once_with(conf.NES_240P_URL, timeout=60)
+        with mock.patch.object(conf.urllib.request, "urlopen", return_value=io.BytesIO(data)), \
+                mock.patch.object(conf, "NES_240P_SHA256", "0" * 64):
+            with self.assertRaisesRegex(ValueError, "pinned digest"):
+                conf.nes_240p_suite()
 
     def test_pc386_freedos(self):
         commands = []
