@@ -725,12 +725,15 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire zero_answer = pop_step && !axis_answer &&
                        (step == STEP_YL2X ? second_zero && first_normal && !arg0[79] :
                         step == STEP_YL2XP1 ? (first_zero && (second_zero || second_normal)) ||
-                                              (second_zero && first_normal && (!arg0[79] || below_one)) :
+                                              (second_zero && first_normal) :
                                               second_zero && (first_zero || first_normal));
     // The logarithm of a zero divides by zero: masked, an infinity of the
     // sign ST(1) does not have.
     wire log_zero = pop_step && step == STEP_YL2X && first_zero && second_normal;
-    wire trig_answer = zero_answer || axis_answer || log_zero;
+    // FYL2XP1 of an ST(0) of -1 or below is undefined on a Pentium. The
+    // oracle leaves ST(0) itself as the result, inexact, and so does this.
+    wire below_range = pop_step && step == STEP_YL2XP1 && first_normal && arg0[79] && !below_one && second_normal;
+    wire trig_answer = zero_answer || axis_answer || log_zero || below_range;
     wire answer_sign = argi[79] ^ (step == STEP_YL2X ? below_one : step == STEP_YL2XP1 && arg0[79]);
     wire axis_up = control_word[11:10] == 0 || control_word[11:10] == (argi[79] ? 2'd1 : 2'd2);
     wire [79:0] answer_value = log_zero ? {!argi[79],15'h7fff,64'h8000000000000000} :
@@ -1141,7 +1144,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire dispatch_stack_fault = empty_arith || empty_copy || empty_extended_store || empty_integer ||
                                 load_fault || exchange_fault || sign_fault || trig_fault;
     wire [6:0] nonreal_dispatch_flags = test_invalid || trig_invalid ? 7'h01 : dispatch_stack_fault ? 7'h41 :
-                                       axis_answer ? 7'h20 : log_zero ? 7'h04 :
+                                       axis_answer || below_range ? 7'h20 : log_zero ? 7'h04 :
                                        action == ROUND_INTEGER ? integral_flags :
                                        {1'b0,action == STORE_INT ? int_flags :
                                         action == LOAD && memory ? operand_flags : 6'd0};
@@ -1265,25 +1268,16 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             ROUND_INTEGER: begin supported = masks_supported; ready &= available(src0); end
             TRIG: begin
                 // The exact forms and those that take ST(1) run for normal
-                // operands only, and FYL2X and FPATAN for a denormal ST(0)
-                // too, which the engine takes with the exponent it has:
-                // FYL2X for an ST(1) of 2^-16255 or more,
-                // whose product with a logarithm is a normal value, and
-                // FPATAN for an ST(1) of 2^-4095 or more over an ST(0) below
-                // 2^8193, whose quotient is one, and FYL2XP1 for an ST(1)
-                // and an ST(0) of 2^-4095 or more, whose product is one, and
-                // an ST(0) above -1, below which it has no logarithm.
+                // operands only, and FYL2X, FPATAN and FYL2XP1 for a
+                // denormal ST(0) too, which the engine takes with the
+                // exponent it has. A result too small for a normal value is
+                // the rounding's to make and to flag.
                 supported = masks_supported && (trig_underflow ? answer_fault :
                             !is_unsupported(arg0) && !is_inf(arg0) && !is_nan(arg0) &&
                             (!(trig_overflow || trig_invalid) || answer_fault) &&
                             (trig_invalid || !(trig_exact || pair_step) ||
-                             ((is_normal(arg0) || (pop_step && step != STEP_YL2XP1 && is_denormal(arg0))) &&
-                              (!pair_step || is_normal(argi)))) &&
-                            (!pop_step || trig_invalid ||
-                                          (step == STEP_PATAN ? argi[78:76] >= 3'd3 && arg0[78:77] != 2'b11 :
-                                           step == STEP_YL2XP1 ? argi[78:76] >= 3'd3 && arg0[78:76] >= 3'd3 &&
-                                                                 !(arg0[79] && !below_one) :
-                                                                 argi[78:71] != 0)));
+                             ((is_normal(arg0) || (pop_step && is_denormal(arg0))) &&
+                              (!pair_step || is_normal(argi)))));
                 if (trig_answer) supported = masks_supported;
                 ready &= !busy && available(src0) && (!trig_wants_push || available(push_reg));
             end
@@ -1388,7 +1382,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                                             {modrm[0] ? 1'b0 : !arg0[79],arg0[78:0]} : INDEFINITE) :
                               action == ROUND_INTEGER ? integral_value : trig_fault ? INDEFINITE : ONE;
     wire write_second = issue_write && fill_second;
-    wire [79:0] second_value = action == STORE_REGISTER && valid[src0] ? arg0 :
+    wire [79:0] second_value = (action == STORE_REGISTER && valid[src0]) || below_range ? arg0 :
                                trig_answer ? answer_value : INDEFINITE;
     for (genvar r=0; r<8; r++) begin : register_file
         always_ff @(posedge clk) begin

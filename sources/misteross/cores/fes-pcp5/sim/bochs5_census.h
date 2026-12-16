@@ -68,6 +68,21 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         // A form of these whose operands leave nothing to approximate, a
         // zero among them, is outside the rule: exact says so.
         bool exact=false;
+        // FYL2X, FPATAN and FYL2XP1 of normal operands whose result, or
+        // for FPATAN whose quotient ST(1)/ST(0), is too small for a normal
+        // value. Measured on the oracle: it sets the denormal flag there
+        // though no operand is a denormal (FPATAN even where the result is
+        // pi), FPATAN leaves the underflow flag clear where the quotient
+        // is exact, and FYL2X's denormal differs from the engine's in its
+        // last bits as its normal results do. A Pentium raises the
+        // denormal flag for a denormal operand only, and underflow with
+        // precision for a result that is tiny and inexact, which is what
+        // the RTL does; the oracle's flags here are not followed. For a
+        // form marked so, and for no other, the 2^21 bound holds for a
+        // result that is a denormal or a zero as well, and the denormal
+        // and underflow flags are not compared. Precision, invalid, zero
+        // divide, overflow, the stack, the tags and the rest still are.
+        bool tiny=false;
         // The registers a result goes to, as a mask of ST(0) and ST(1).
         unsigned results() const {
             size_t at=0;
@@ -882,7 +897,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         with(1,"1.5 by log 0.5",&one_and_half,half);
         with(1,"the largest by log 3 2^99",&largest,{0x4064,0xc000000000000000ull});
         with(1,"the largest by log 2^100",&largest,{0x4063,0x8000000000000000ull});
-        with(1,"the smallest normal by log 1.5",&smallest,one_and_half);
+        with(1,"the smallest normal by log 1.5",&smallest,one_and_half); forms.back().tiny=true;
         with(1,"1.5 2^-16000 by log 3",&small,three);
         with(1,"1.5 2^-16000 by log of a little under 1",&small,just_under_one);
         with(1,"1.5 2^-16255 by log of a little over 1",&smaller,just_over_one);
@@ -893,6 +908,11 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         with(1,"pi by log -2",&pi,minus_two);
         with(1,"pi by log 0",&pi,zero);
         with(1,"zero by log 3",&zero,three); forms.back().exact=true;
+        // Products too small for a normal value, by a unit and by half
+        // the range, and one that is just large enough.
+        with(1,"the smallest normal by log of a little over 1",&smallest,just_over_one); forms.back().tiny=true;
+        with(1,"the smallest normal by log root two",&smallest,root_two); forms.back().tiny=true;
+        with(1,"the smallest normal by log 3",&smallest,three);
         with(1,"pi by log of a denormal",&pi,denormal);
         with(1,"-3.5 by log of a denormal",&minus_three_and_half,denormal);
         with(1,"pi by log of a negative denormal",&pi,{0x8000,0x4000000000000001ull});
@@ -926,12 +946,18 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         with(3,"pi over -1.5 2^8000",&pi,minus_huge);
         with(3,"1.5 2^-4000 over pi",&slight,pi);
         with(3,"1.5 2^-4000 over minus pi",&slight,minus_pi);
-        with(3,"1.5 2^-8000 over 1.5 2^8390",&slighter,huger);
-        with(3,"1.5 2^-8000 over -1.5 2^8390",&slighter,minus_huger);
-        with(3,"the smallest normal over 2^20",&smallest,two_to_20);
-        with(3,"the smallest normal over -2^20",&smallest,minus_two_to_20);
+        with(3,"1.5 2^-8000 over 1.5 2^8390",&slighter,huger); forms.back().tiny=true;
+        with(3,"1.5 2^-8000 over -1.5 2^8390",&slighter,minus_huger); forms.back().tiny=true;
+        with(3,"the smallest normal over 2^20",&smallest,two_to_20); forms.back().tiny=true;
+        with(3,"the smallest normal over -2^20",&smallest,minus_two_to_20); forms.back().tiny=true;
         with(3,"zero over 3",&zero,three); forms.back().exact=true;
         with(3,"pi over zero",&pi,zero); forms.back().exact=true;
+        // Quotients too small for a normal value, exact and not, and one
+        // that is just large enough.
+        with(3,"the smallest normal over 2",&smallest,two); forms.back().tiny=true;
+        with(3,"the smallest normal over 1.5",&smallest,one_and_half); forms.back().tiny=true;
+        with(3,"1.5 over the largest",&one_and_half,largest); forms.back().tiny=true;
+        with(3,"the smallest normal over a little under 1",&smallest,just_under_one);
         with(3,"pi over a denormal",&pi,denormal);
         with(3,"minus pi over a denormal",&minus_pi,denormal);
         with(3,"pi over a negative denormal",&pi,{0x8000,0x4000000000000001ull});
@@ -955,11 +981,19 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         with(9,"1.5 2^-4000 by log 1 - 1.5 2^-4000",&slight,minus_slight);
         with(9,"1.5 2^8000 by log 1 + 1.5 2^8000",&huge,huge);
         with(9,"1.5 2^-8000 by log 1 + 1.5 2^-8000",&slighter,slighter);
-        with(9,"the smallest normal by log 1 + 0.1",&smallest,tenth);
+        with(9,"the smallest normal by log 1 + 0.1",&smallest,tenth); forms.back().tiny=true;
         with(9,"pi by log 1 - 0.75",&pi,{0xbffe,0xc000000000000000ull});
         with(9,"pi by log 1 + 30000",&pi,thirty_thousand);
+        // At -1 and below the instruction is undefined: ST(0) is the result.
         with(9,"pi by log 1 - 1",&pi,minus_one);
         with(9,"pi by log 1 - 2",&pi,minus_two);
+        with(9,"1.5 by log 1 - 1.5",&one_and_half,{0xbfff,0xc000000000000000ull});
+        with(9,"minus pi by log 1 - 2^20",&minus_pi,minus_two_to_20);
+        with(9,"pi by log 1 - the largest",&pi,{0xfffe,0xffffffffffffffffull});
+        // A product that is nothing, and a denormal ST(0).
+        with(9,"the smallest normal by log 1 + the smallest normal",&smallest,smallest); forms.back().tiny=true;
+        with(9,"pi by log 1 + a denormal",&pi,denormal);
+        with(9,"pi by log 1 - a denormal",&pi,{0x8000,0x4000000000000001ull});
         with(9,"pi by log 1 + 0",&pi,zero); forms.back().exact=true;
         // The three with a zero in ST(1) or in ST(0), of each sign, which
         // are compared exactly: FYL2X's zeros on each side of one, FPATAN's
@@ -1552,11 +1586,27 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                                     return exponent!=0 && exponent!=0x7fff && significand>>63;
                                 };
                                 unsigned __int128 theirs=0, ours=0;
-                                const bool normal=order(pentium_ram,theirs) && order(seen,ours);
+                                bool normal=order(pentium_ram,theirs);
+                                normal=order(seen,ours) && normal;
+                                // A denormal or a zero orders below the smallest normal, a unit apart.
+                                auto small=[&](const std::vector<uint8_t> &ram) {
+                                    return !((ram[at+8] | ram[at+9]<<8)&0x7fff) && !(ram[at+7]&0x80);
+                                };
+                                if (f.tiny && (small(pentium_ram) || small(seen))) {
+                                    auto finite=[&](const std::vector<uint8_t> &ram) {
+                                        const unsigned exponent=(ram[at+8] | ram[at+9]<<8)&0x7fff;
+                                        return small(ram) || (exponent!=0x7fff && (ram[at+7]&0x80));
+                                    };
+                                    normal=finite(pentium_ram) && finite(seen);
+                                }
                                 if (normal && (pentium_ram[at+9]&0x80)==(seen[at+9]&0x80) &&
                                     (theirs>ours ? theirs-ours : ours-theirs)<=(1u<<21))
                                     std::copy_n(pentium_ram.begin()+at,10,seen.begin()+at);
                             }
+                            // The denormal and underflow flags of a form marked tiny.
+                            if (f.tiny)
+                                for (uint32_t status:{x87_saved,x87_environment+4})
+                                    seen[status]=uint8_t((seen[status]&~0x12u)|(pentium_ram[status]&0x12u));
                             // PE without SF in the status word as the form left it.
                             if ((pentium_ram[x87_saved]&0x60)==0x20)
                                 for (uint32_t status:{x87_saved,x87_environment+4})
@@ -1694,6 +1744,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         else ++agreed;
     }
     unsigned stopped=0, different=0, wrong=0, flagged=0, stored=0, reached=0;
+    std::fprintf(stderr,"TINY %zu forms compared under the rule for results too small for a normal value\n",
+                 size_t(std::count_if(forms.begin(),forms.end(),[](const Form &f) { return f.tiny; })));
     for (const auto &x:stops) { std::fprintf(stderr,"STOP %3u  %s\n",x.second,x.first.c_str()); stopped+=x.second; }
     for (const auto &x:differs) { std::fprintf(stderr,"DIFF %3u  %s\n",x.second,x.first.c_str()); different+=x.second; }
     for (const auto &x:registers) { std::fprintf(stderr,"GPR  %3u  %s\n",x.second,x.first.c_str()); wrong+=x.second; }
