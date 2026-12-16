@@ -10,6 +10,13 @@ records why ports are forks behind one versioned shell. The contract is
 
 ## What the shell provides
 
+- **Upstream's core-side audio filter.** `IIR_filter` (`sys/iir_filter.v`),
+  which cores instantiate inside `emu`, is compiled from Template_MiSTer
+  d6324f2 unchanged (`build.SYS_HELPERS`). It is built into the package, so
+  it needs no runtime minor. Upstream's video helpers (`video_mixer`,
+  `video_freak` and the scandoubler and effects under them) are not offered:
+  FES scales and places the picture itself, so a port gives the shell its
+  native picture.
 - **HPS link.** `fes_mister_hps_link.v` drives the core's `HPS_BUS`.
   `fes_mister_gp_crossing.v` moves each 32-bit GP word whole, in both
   directions, between the board's 100 MHz peripheral clock and the core's
@@ -138,7 +145,15 @@ port the shell's check accepts) on a model of the board's SDRAM chip
 addresses and masks, that DQ passes both ways through the one inout and is
 never driven from both ends, that the second chip stays deselected, and that
 `DRAM_CLK` is the core clock inverted. The model answers with zero delay:
-the pins' real timing is STA's and the kit's.
+the pins' real timing is STA's and the kit's. The probe runs twice, at 40 MHz
+and, after it retunes its PLL through `pll_cfg` with a K profile, at 43.33 MHz
+(an M change, so the bridge resets and recalibrates the PLL), and counts each
+pass's clock against `CLK_50M`. Its verdict goes out once on `UART_TXD`
+("SDRAM probe: match" or "mismatch"). On a kit its picture is blue while
+running, green when both passes matched at their rates and red otherwise, with
+its state bits in bands down the left. It is built as `mister.sdram-probe`,
+with reviewed constraints and an empty signoff table in `config/port-sdc` and
+`config/port-signoff`, as a kit-test package only.
 
 ## Runtime
 

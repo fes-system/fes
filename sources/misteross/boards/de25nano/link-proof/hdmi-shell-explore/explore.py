@@ -44,9 +44,11 @@ def sha(data: bytes) -> str:
 
 
 def run(cmd: list[str], cwd: Path, log_path: Path) -> None:
+    from scripts.qsys_java import launch
+    cmd, env = launch(cmd)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("w") as handle:
-        proc = subprocess.run(cmd, cwd=cwd, stdout=handle, stderr=subprocess.STDOUT, check=False)
+        proc = subprocess.run(cmd, cwd=cwd, env=env, stdout=handle, stderr=subprocess.STDOUT, check=False)
     if proc.returncode:
         tail = log_path.read_text(errors="replace").splitlines()[-40:]
         raise RuntimeError(f"command failed ({proc.returncode}): {' '.join(cmd)}\nLog tail:\n" + "\n".join(tail))
