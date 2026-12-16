@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "9dd8b4359eb8aa82f44cc5c2894fa134c482297a",
+  "source_revision": "9cbe8624a8050e396f44f7be0678d7bb92668c58",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -42,7 +42,7 @@
     "sources/misteross/boards/de25nano/scanout/fes_de25_scanout_board.v": "7286ac81bc732ef601101566263bc99c2973ce53c2ab2ded96cb41906f7b011c",
     "sources/misteross/boards/de25nano/scanout/hdmi_inputs.py": "e14cc505c5550b8412fcd55f52d094fa525cf2ceb3af00690a74dcc1060664e8",
     "sources/misteross/boards/de25nano/scanout/linux_dma.py": "eab3078266d13a680eb6b55d5c510419aa9d9e24f758a262d92b6a7b7687cad2",
-    "sources/misteross/boards/de25nano/shared-rtl/fes_computer_mailbox.v": "f7e52788c5777b2ee07c8c2df261ed391545526b3f206893a4a814889afb9375",
+    "sources/misteross/boards/de25nano/shared-rtl/fes_computer_mailbox.v": "f0a2e50b2cac0d25a2e1f7012cd650058a7bf68935e491677f026dcb543a0947",
     "sources/misteross/boards/de25nano/shared-rtl/fes_zx81_core.v": "eaca7261415f50f11de9774636137a5a1faa219627be778d14cc4781f40635e8",
     "sources/misteross/boards/de25nano/shared-rtl/zx81_machine.sv": "780b5b1698f7a801175cbf0988a6c9d7d20c2ed1be1bee191a52ed8e2a6b566a",
     "sources/misteross/boards/de25nano/shared-rtl/zx81_machine_clock.v": "d222d14bc64a9f7dd9cf1e3bad33be7708a70e0bfc94a9a6bf713d4d5ebbd501",
@@ -368,7 +368,7 @@
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
     "client-native": "68fda35090937e8ee966ef89057a73b5da6b538a4fda4141c12cd17e1cd76db2",
-    "Vfes_de25_combined_sim": "fb125ed072a544ff12095360cafb92fd38507e75d814afc493996494f3c9d834",
+    "Vfes_de25_combined_sim": "15e7b048c0d7f2fa91ac9456d6d27885e641dcb7ab1b83295c7827b8881741af",
     "client-aarch64": "848adb3e5335ec90e6ffef560e803da42e62b5a93da9c3e77fabd68e3b2d3855"
   },
   "physical_PR": "selection-mux-model-only",
