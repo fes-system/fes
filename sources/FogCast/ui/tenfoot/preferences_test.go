@@ -72,7 +72,7 @@ func TestPreferenceStoreRestoresAndPersists(t *testing.T) {
 	initial := tenfootPrefs{
 		SafeAreaPct: 0.08, Layout: "shelf", AttractEnabled: boolPtr(false),
 		Home: "rooms", HomeRoom: " arcade ", PinnedRooms: []string{"arcade", " arcade ", "", "computers"},
-		ReducedMotion: true, Surround: boolPtr(false), Theme: "preserved-theme",
+		ReducedMotion: true, Surround: boolPtr(false), Theme: "preserved-theme", UpdateChannel: "experimental",
 		Controllers: map[string]inputmap.Profile{guid: {Preset: inputmap.PresetSwapAB}},
 	}
 	data, err := encodeTenfootPrefs(initial)
@@ -90,6 +90,9 @@ func TestPreferenceStoreRestoresAndPersists(t *testing.T) {
 		!app.homeRooms || app.homeRoom != "arcade" || !app.reducedMotion || app.surround || strings.Join(app.pinnedRooms, ",") != "arcade,computers" {
 		t.Fatalf("stored settings were not applied: safe=%v layout=%v attract=%v home=%v/%q motion=%v surround=%v pins=%v",
 			app.safeAreaPct, app.grid.Mode, app.attractDisabled, app.homeRooms, app.homeRoom, app.reducedMotion, app.surround, app.pinnedRooms)
+	}
+	if ch := app.UpdateChannel(); ch != "experimental" {
+		t.Fatalf("update channel = %q, want the stored experimental", ch)
 	}
 	app.pinnedRooms = nil
 	app.loadPinnedRoomsLocked()

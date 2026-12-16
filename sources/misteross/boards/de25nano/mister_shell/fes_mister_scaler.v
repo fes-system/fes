@@ -25,6 +25,8 @@ module fes_mister_scaler #(
     input  wire [12:0] video_arx, video_ary,
     input  wire        pixel_clk,
     input  wire        pixel_reset_n,
+    input  wire        sync_en,
+    input  wire        sync_vs_fall,
     output reg  [7:0]  red = 8'd0, green = 8'd0, blue = 8'd0,
     output reg         de = 1'b0, hsync = 1'b0, vsync = 1'b0,
     // Diagnostics, pixel_clk domain: the geometry being shown.
@@ -141,10 +143,30 @@ module fes_mister_scaler #(
             computing <= 1'b0;
             h <= 11'd0;
             v <= 10'd0;
+            pic_pipe <= 3'd0;
+            de_pipe <= 3'd0;
+            hs_pipe <= 3'd0;
+            vs_pipe <= 3'd0;
         end else begin
             pub_sync <= {pub_sync[1:0], pub_toggle};
-            h <= line_end ? 11'd0 : h + 11'd1;
-            if (line_end) v <= v_next;
+            if (sync_en && sync_vs_fall) begin
+                // Four pipeline stages delay (h, v) -> outputs while scanout_video
+                // is already at (1, 730); loading (5, 730) aligns them at (5, 730).
+                h <= 11'd5;
+                v <= 10'd730;
+                pic_pipe <= 3'd0;
+                de_pipe <= 3'd0;
+                hs_pipe <= 3'd0;
+                vs_pipe <= 3'd0;
+                red <= 8'd0;
+                green <= 8'd0;
+                blue <= 8'd0;
+                de <= 1'b0;
+                hsync <= 1'b0;
+                vsync <= 1'b0;
+            end else begin
+                h <= line_end ? 11'd0 : h + 11'd1;
+                if (line_end) v <= v_next;
 
             // A changed geometry is taken at a frame boundary; the picture
             // stays black until it is derived, a few hundred clocks later.
@@ -272,6 +294,7 @@ module fes_mister_scaler #(
             de    <= de_pipe[2];
             hsync <= hs_pipe[2];
             vsync <= vs_pipe[2];
+            end
         end
     end
 endmodule
