@@ -160,7 +160,22 @@ plane's pixels as the module decoded them, every 50 million clocks; at
 each of the 26 moments that had run-length lines, the shell's and the
 first mark's among them, every such line of both planes is equal to a
 separate decoding of the DRAM by section 6.2.1's rules: 219 to 280 lines
-a plane, up to 117 colours on one. One disc; no sound.
+a plane, up to 117 colours on one. One disc.
+
+Sound, on the same disc: the ROM sets TACS to channel 15 and APCR to
+h0142 about twelve frames later, and stops with h0200. A run of
+600 million clocks recorded every sample `cdi_machine` gave. From the
+first sound on, 8.0 seconds of it, every sample is equal to a separate
+decoding of the disc's channel 15 audio sectors (77 of the logo's stereo
+ones and those after, sectors 2580 to 3184) in order, by the patent's
+rules with the module's choices: no sector dropped, no gap. The same disc
+in MAME gives the logo's sound too; decoded with a 16-bit history, as a
+check on the parts of the layout no document gives (which byte and which
+four bits are a unit's, and which units are left and right), the disc's
+sound correlates with MAME's at 0.9999 for the stereo logo and 0.99998
+for the film's mono sound at 18.9 kHz. Samples differ from MAME's by up
+to about 30, which a recording from another machine's mixer cannot
+settle, so the precision kept and the rounding remain choices.
 
 The same disc was then run in MAME 0.276's `cdimono1` machine, a
 different player's board with its own ROM, as a picture to compare with:
