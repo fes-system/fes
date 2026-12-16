@@ -5,10 +5,14 @@
 //
 // After reset: 100 us with CKE low, precharge all, two refreshes, mode CAS latency 2, burst 1,
 // single writes. Then it writes WORDS words across banks, rows and columns,
-// rewrites word 0 with its upper byte masked, and reads every word back. A
-// read word is the bus value CAS_LATENCY clocks after the READ is issued,
-// which is the zero-delay relationship of the inverted forwarded clock: the
-// bench checks wiring and protocol, and the pins' real timing is STA's.
+// rewrites word 0 with its upper byte masked, and reads every word back.
+// The chips sample on the clock's falling edge (the pin is the clock
+// inverted), and a read word is valid from tAC after the falling edge
+// CAS_LATENCY - 1 clocks after the READ's until tOH after the next. The
+// probe captures it on that next falling edge, CAS_LATENCY + 1/2 clocks
+// after the READ, where the default analysis of DRAM_CLK to clk times it:
+// the board's ~10 ns of clock-out and data-in delay put the word's window
+// past the rising edge between. It compares the word a half clock later.
 // result: 0 running, 1 every word matched, 2 a mismatch (failed_index).
 module probe #(parameter integer WORDS = 16, parameter integer CAS_LATENCY = 2)
 (
@@ -62,13 +66,16 @@ module probe #(parameter integer WORDS = 16, parameter integer CAS_LATENCY = 2)
 		SDRAM_nCS <= code == NOP;
 	endtask
 
+	reg [15:0] dq_in = 16'd0;
+	always @(negedge clk) dq_in <= SDRAM_DQ;
+
 	always @(posedge clk) begin
 		command(NOP);
 		dq_oe <= 1'b0;
 		capture <= {capture[CAS_LATENCY-1:0], 1'b0};
-		if (capture[CAS_LATENCY - 1]) begin
-			// The word the READ CAS_LATENCY clocks ago returned.
-			if (SDRAM_DQ !== (read_index == 0 ? {pattern(0)[15:8], 8'hff} : pattern(read_index)) && status == 0) begin
+		if (capture[CAS_LATENCY]) begin
+			// The word the READ CAS_LATENCY + 1 clocks ago returned, captured a half clock ago.
+			if (dq_in !== (read_index == 0 ? {pattern(0)[15:8], 8'hff} : pattern(read_index)) && status == 0) begin
 				status <= 2'd2;
 				failed_index <= read_index;
 			end else if (read_index == WORDS - 1 && status == 0) status <= 2'd1;

@@ -165,6 +165,26 @@ func (s *ProgramService) AttachPreferences(prefs *ProgramPreferences) error {
 	return nil
 }
 
+// CheckpointPendingPreferences flushes queued UI preferences to writable SD
+// while MENU is active in shared-SD mode, returning nil immediately when
+// nothing is pending or storage is not shared.
+func (s *ProgramService) CheckpointPendingPreferences(ctx context.Context) error {
+	if s == nil || s.state == nil || ctx == nil {
+		return ErrProgramSession
+	}
+	p := s.state
+	if p.store == nil || !p.store.Shared() || p.preferences == nil {
+		return nil
+	}
+	state := p.preferences.PreferenceSaveState()
+	if !state.Pending || state.Failed {
+		return nil
+	}
+	return s.RunWithStorage(ctx, func(runCtx context.Context) error {
+		return p.checkpointPreferences(runCtx)
+	})
+}
+
 // Caller holds programService.operation in a verified active-storage window.
 // Preference memory is unlocked during IO so newer UI changes are not lost.
 func (p *programService) checkpointPreferences(ctx context.Context) error {

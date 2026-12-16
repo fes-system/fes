@@ -63,6 +63,7 @@ class DiagnosticBuildTests(unittest.TestCase):
             BUILD.prepare_project(output)
             qsf = (output / "de25nano_blinky.qsf").read_text()
             self.assertIn("DEVICE A5EB013BB23BE4SCS", qsf)
+            self.assertIn("NUM_PARALLEL_PROCESSORS 4", qsf)
             self.assertIn("SDC_FILE clocks.sdc", qsf)
             self.assertIn("source pins.qsf", qsf)
             self.assertIn('STRATIXV_CONFIGURATION_SCHEME "ACTIVE SERIAL X4"', qsf)

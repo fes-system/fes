@@ -17,7 +17,8 @@ Terasic DE25-Nano (`A5EB013BB23BE4SCS`).
   - `pong` (`0xc0030004`, `fes.pong`, `persona_pong_b2` / `hdmi_pr_realcore_slot_pong`)
   - `riscv` (`0xc0030005`, `fes.riscv`, `persona_riscv_b2` / `hdmi_pr_realcore_slot_riscv`)
   - `spectrum` (`0xc0030006`, `fes.spectrum`, `persona_spectrum_b2` / `hdmi_pr_realcore_slot_spectrum`, emitting `persona_spectrum_b2.slot0.rbf` -> `persona_spectrum.rbf`; requires an uploaded 16 KiB ROM via `fes.fabric.firmware-upload` `1.0` and provides a 128 KiB M20K dual-bank store for `fes.media.spectrum-tape` and `fes.media.spectrum-snapshot`)
-  - `pcxt` (`0xc0030008`, `fes.pcxt-dos`, `persona_pcxt_b2` / `hdmi_pr_realcore_slot_pcxt`, emitting `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`; requires an uploaded 73,728-byte BIOS+CGA/MDA font image via `fes.fabric.firmware-upload` `1.0`, claims the 256 MiB HPS DDR window via `pcxt_pr_window_memory` for 1 MiB guest RAM/ROM and 360 KiB writable floppy storage, and outputs 720p60 CGA/MDA/Hercules via `pcxt_video_dynamic` + Agilex 5 M20K `pcxt_pr_video_dpram`; `0xc0030007` is left reserved)
+  - `c64` (`0xc0030007`, `fes.c64`, `persona_c64_b2` / `hdmi_pr_realcore_slot_c64`, emitting `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`; requires an uploaded 36 KiB ROM via `fes.fabric.firmware-upload` `1.0` and provides a 174,848-byte M20K dual-bank store for `fes.media.c64-disk`)
+  - `pcxt` (`0xc0030008`, `fes.pcxt-dos`, `persona_pcxt_b2` / `hdmi_pr_realcore_slot_pcxt`, emitting `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`; requires an uploaded 73,728-byte BIOS+CGA/MDA font image via `fes.fabric.firmware-upload` `1.0`, claims the 256 MiB HPS DDR window via `pcxt_pr_window_memory` for 1 MiB guest RAM/ROM and 360 KiB writable floppy storage, and outputs 720p60 CGA/MDA/Hercules via `pcxt_video_dynamic` + Agilex 5 M20K `pcxt_pr_video_dpram`)
 
 ## Resource & Timing Summary (5-Persona Sealed Build `45f7c1b24f6a549a30c3e8213bf1e9a2`)
 Sealed with Quartus Prime Pro `26.3.0 Build 114` (`100.00%` static `root_partition` reuse,
@@ -49,6 +50,27 @@ Adding `spectrum` (`0xc0030006`, `fes.spectrum`), sealed with Quartus Prime Pro 
 | `persona_pong_b2` | `0xc0030004` | `fes.pong` | `19` | `0` | `1` | `+0.001 ns` |
 | `persona_riscv_b2` | `0xc0030005` | `fes.riscv` | `19` | `0` | `1` | `+0.004 ns` |
 | `persona_spectrum_b2` | `0xc0030006` | `fes.spectrum` (16 KiB uploaded ROM, 128 KiB M20K store) | `19` | `0` | `1` | `+0.001 ns` |
+
+### 7-Persona Sealed Build (`83962f2edf415c1df4ff4e7baef9022f`)
+Adding `c64` (`0xc0030007`, `fes.c64`) and synchronous PR `slot_inst.reset` (`reset_q`) across `fes_pr_firmware_upload.v` / `fes_pr_computer_mailbox.v` (keeping static `fes_firmware_upload` and `fes_computer_mailbox_core` contracts and `gp_mailbox|exec_reset` hierarchy unchanged), sealed with Quartus Prime Pro `26.3.0 Build 114`
+(`package_timing_admission: true`, `control_build_id=b234a5ab500f8a678cca10c705998fa7`,
+`package_id=4217bb05bcd59491b3e58378124506cb8406ff89a293432af55c1fd6f69b8e4e`,
+`root_qdb_sha256=6234e56efa132c09c532cf28d5028b8273ec618dfab296572a38b2babd49383e`,
+`pof0=0x01000000` / `e79fe5419352dff8a09407cb3a7f1b0f35491088f3d458f646a4a588a9d43b3a`,
+`100.00%` static `root_partition` reuse, `0/19` negative STA rows across all 8 revisions;
+`shell.core.rbf` `1,351,680` bytes, `persona_c64.rbf` `1,413,120` bytes,
+`persona_c64_b2` total design `13,851 / 46,800` ALMs (30%), `268 / 358` M20Ks (75%), `5 / 188` DSPs (3%)):
+
+| Revision | Persona ID | Core / Role | `sta_rows` | Negative STA Rows | Critical Warnings | Worst STA Slack |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `pr_base_b2` | — | static base (`shell.core.rbf`, `1,351,680` B) | `19` | `0` | `0` | `+0.001 ns` |
+| `persona_idle_b2` | `0xc0030001` | `fes.menu` (`persona_idle.rbf`, `700,416` B) | `19` | `0` | `0` | `+0.001 ns` |
+| `persona_zx81_b2` | `0xc0030002` | `fes.zx81` (`persona_zx81.rbf`, `1,024,000` B) | `19` | `0` | `1` | `+0.001 ns` |
+| `persona_486sx_b2` | `0xc0030003` | `fes.pc386` (`persona_486sx.rbf`, `3,239,936` B, 256 MiB HPS window) | `19` | `0` | `12` | `+0.001 ns` |
+| `persona_pong_b2` | `0xc0030004` | `fes.pong` (`persona_pong.rbf`, `741,376` B) | `19` | `0` | `1` | `+0.001 ns` |
+| `persona_riscv_b2` | `0xc0030005` | `fes.riscv` (`persona_riscv.rbf`, `851,968` B) | `19` | `0` | `1` | `+0.000 ns` |
+| `persona_spectrum_b2` | `0xc0030006` | `fes.spectrum` (`persona_spectrum.rbf`, `1,081,344` B, 16 KiB ROM + 128 KiB M20K store) | `19` | `0` | `1` | `+0.001 ns` |
+| `persona_c64_b2` | `0xc0030007` | `fes.c64` (`persona_c64.rbf`, `1,413,120` B, 36 KiB ROM + 174,848 B M20K D64 store) | `19` | `0` | `1` | `+0.001 ns` |
 
 ### PC/XT Compile Proof (`601671c98017cbaa4b9043e89c850f02`)
 Adding `pcxt` (`0xc0030008`, `fes.pcxt-dos`), compile-only proof with Quartus Prime Pro `26.3.0 Build 114` (`--personas idle,pcxt`, `package_timing_admission: true`, `control_build_id=45748463ad74c953f537d4a1215ce510`, `root_qdb_sha256=07d42cac68e85e66873887d05f6cb179c7b99c9b5336e9e5ef8e8575dcad30f4`, `pof0=0x01000000` / `e393bda199c7b40e24f508b6e1a60e75c0ac18e0fc3b06e8e740a0a8f13be0f4`, `100.00%` static `root_partition` reuse, `0/19` negative STA rows across `pr_base_b2` / `persona_idle_b2` / `persona_pcxt_b2`, `shell.core.rbf` `1,355,776` bytes, `persona_pcxt_b2.slot0.rbf` `1,400,832` bytes, `integrity: OK`):

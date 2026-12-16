@@ -1168,6 +1168,7 @@ void PersonaDriverTests()
 	b.specs.push_back({"pong", "fes.pong", "persona_pong.rbf", 0xc0030004u, "pong-persona-bytes"});
 	b.specs.push_back({"riscv", "fes.riscv", "persona_riscv.rbf", 0xc0030005u, "riscv-persona-bytes"});
 	b.specs.push_back({"spectrum", "fes.spectrum", "persona_spectrum.rbf", 0xc0030006u, "spectrum-persona-bytes"});
+	b.specs.push_back({"c64", "fes.c64", "persona_c64.rbf", 0xc0030007u, "c64-persona-bytes"});
 	b.specs.push_back({"pcxt", "fes.pcxt-dos", "persona_pcxt.rbf", 0xc0030008u, "pcxt-persona-bytes"});
 	b.Materialize();
 	std::unique_ptr<De25HdmiPrShellBundle> bundle;
@@ -1350,9 +1351,59 @@ void PersonaDriverTests()
 	assert(phys_gp.firmware_state == FesFirmwareUploadStateReady && phys_gp.firmware_received == 16384u);
 	assert(phys_gp.firmware_upload_words == 8192u && phys_gp.running);
 	assert(drv.media_units().size() == 1 && drv.media_units()[0].unit == 0 && drv.media_units()[0].max_bytes == 131072u);
+
+	// 4c. c64 persona: upfront 36 KiB firmware validation preserves running spectrum persona
+	// before freezing the PR slot, then valid 36 KiB upload + 174,848 B M20K store succeed.
+	const std::string bad_c64_fw = root + "/c64-short.rom";
+	{
+		std::vector<unsigned char> bad(16384u, 0x22u);
+		std::ofstream fw_out(bad_c64_fw, std::ios::binary);
+		fw_out.write(reinterpret_cast<const char*>(bad.data()), static_cast<std::streamsize>(bad.size()));
+		assert(fw_out.good());
+	}
+	const std::uint64_t swaps_before_c64_err = session.Status().hot_swap_count;
+	for (const std::string& invalid_path :
+		{std::string(), std::string("relative.bin"), root + "/missing.bin", bad_c64_fw}) {
+		const Error no_fw = session.SwitchPersona(
+			"c64", false, clk.NowMs() + 500, &caps, &active_desc, &caps32, invalid_path);
+		assert(no_fw.code == ErrorCode::invalid_request);
+		const auto st_after_reject = session.Status();
+		assert(!st_after_reject.poisoned && st_after_reject.core_running);
+		assert(st_after_reject.active_persona_id == b.specs[5].hardware_id);
+		assert(st_after_reject.hot_swap_count == swaps_before_c64_err);
+		assert(session.ActiveDescriptor(&active_desc) && active_desc.core.id == "fes.spectrum");
+	}
+	ops.expected_persona = b.specs[6].bytes;
+	ops.loaded_hw_persona = b.specs[6].hardware_id;
+	phys_gp.abi_tag = FesComputerAbiTag;
+	phys_gp.abi_minor = 0;
+	phys_gp.caps = FesComputerCapabilityVideoFixed720p60 |
+		FesComputerCapabilityKeyboardHid | FesComputerCapabilityGamepadPorts |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMediaC64Disk;
+	phys_gp.build_lo = 0xc0030007u;
+	phys_gp.ack = false;
+	phys_gp.media_max_bytes = 174848u;
+	phys_gp.firmware_bytes = 36864u;
+	phys_gp.firmware_state = FesFirmwareUploadStateEmpty;
+	phys_gp.firmware_received = 0;
+	phys_gp.firmware_upload_words = 0;
+	const std::string c64_fw = root + "/c64-pal.bin";
+	{
+		std::vector<unsigned char> rom(36864u, 0x6bu);
+		std::ofstream fw_out(c64_fw, std::ios::binary);
+		fw_out.write(reinterpret_cast<const char*>(rom.data()), static_cast<std::streamsize>(rom.size()));
+		assert(fw_out.good());
+	}
+	assert(session.SwitchPersona("c64", false, clk.NowMs() + 500, &caps, &active_desc, &caps32, c64_fw).ok());
+	assert(active_desc.abi.id == FesComputerABIID && active_desc.abi.minor == 0);
+	assert(drv.FirmwareUploadDeclared() && De25Declares(active_desc, kFirmwareUploadInterfaceID));
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaC64DiskID));
+	assert(phys_gp.firmware_state == FesFirmwareUploadStateReady && phys_gp.firmware_received == 36864u);
+	assert(phys_gp.firmware_upload_words == 18432u && phys_gp.running);
+	assert(drv.media_units().size() == 1 && drv.media_units()[0].unit == 0 && drv.media_units()[0].max_bytes == 174848u);
 	phys_gp.firmware_bytes = 0;
 
-	// 4c. pcxt persona: upfront 73,728-byte firmware validation + HPS window requirement
+	// 4d. pcxt persona: upfront 73,728-byte firmware validation + HPS window requirement
 	// before freezing the PR slot, then fes.computer 1.1 upload and capability discovery.
 	const std::uint64_t swaps_before_pcxt_err = session.Status().hot_swap_count;
 	for (const std::string& invalid_path :
@@ -1362,12 +1413,12 @@ void PersonaDriverTests()
 		assert(no_fw.code == ErrorCode::invalid_request);
 		const auto st_after_reject = session.Status();
 		assert(!st_after_reject.poisoned && st_after_reject.core_running);
-		assert(st_after_reject.active_persona_id == b.specs[5].hardware_id);
+		assert(st_after_reject.active_persona_id == b.specs[6].hardware_id);
 		assert(st_after_reject.hot_swap_count == swaps_before_pcxt_err);
-		assert(session.ActiveDescriptor(&active_desc) && active_desc.core.id == "fes.spectrum");
+		assert(session.ActiveDescriptor(&active_desc) && active_desc.core.id == "fes.c64");
 	}
-	ops.expected_persona = b.specs[6].bytes;
-	ops.loaded_hw_persona = b.specs[6].hardware_id;
+	ops.expected_persona = b.specs[7].bytes;
+	ops.loaded_hw_persona = b.specs[7].hardware_id;
 	phys_gp.abi_tag = FesComputerAbiTag;
 	phys_gp.abi_minor = 1;
 	phys_gp.caps = FesComputerCapabilityVideoFixed720p60 |

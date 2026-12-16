@@ -96,6 +96,40 @@ static void writable_instruction_bytes() {
     check(after.cpu.retire_count==2 && after.reg(0)==1, "nonoverlapping byte store allows V");
 }
 
+// A store reaches an instruction that has already left decode behind it.
+// Every packet behind the store is dropped as it commits and decoded again
+// from the bytes it wrote: also when the store is the first of a pair
+// answered singly, which leaves execute before its packet does.
+static void patched_packets_in_flight() {
+    auto run=[](Machine& m) {
+        m.overlap=true;
+        unsigned seen=0;
+        for (unsigned clock=0; clock<200 && !m.cpu.stopped; ++clock) {
+            m.tick(16,true,false);
+            // The bytes fetched after a store are those it wrote.
+            if (m.writes!=seen) { seen=m.writes; std::copy(m.mem.begin(),m.mem.begin()+m.code.size(),m.code.begin()); }
+        }
+        check(m.cpu.stopped && m.cpu.stop_reason==1, "patched program did not reach its sentinel");
+    };
+    Machine one({0xc6,0x05,9,0,0,0,0x43,        // MOV byte [9],43h
+                 0x90,0x90,0x41,0x40,0xf4});    // NOP; NOP; INC ECX, patched to INC EBX; INC EAX
+    std::copy(one.code.begin(),one.code.end(),one.mem.begin());
+    run(one);
+    check(one.reg(3)==1 && one.reg(1)==0 && one.reg(0)==1 && one.cpu.pc==11, "a packet in flight ran the bytes a store replaced");
+    for (auto answers : {Machine::PairAlways, Machine::PairNever}) {
+        Machine two({0xc7,0x43,16,0x43,0x43,0x43,0x43,         // MOV dword [EBX+16],43434343h
+                     0xc7,0x43,20,0x90,0x90,0x90,0x90,         // MOV dword [EBX+20],90909090h: what is there
+                     0x90,0x90,0x41,0x41,0x41,0x41,            // NOP; NOP; INC ECX four times, patched to INC EBX
+                     0x90,0x90,0x90,0x90,0xf4});
+        std::copy(two.code.begin(),two.code.end(),two.mem.begin());
+        two.pair_answers=answers;
+        run(two);
+        check(two.writes==2 && (answers==Machine::PairAlways ? two.both==1 : two.halves==1),
+              "the patching stores did not pair as the case requires");
+        check(two.reg(3)==4 && two.reg(1)==0 && two.cpu.pc==24, "packets in flight ran the bytes a paired store replaced");
+    }
+}
+
 static void external_architecture() {
     Machine m({0x40,0xf4});
     m.cpu.scalar_gpr_we=1; m.cpu.scalar_gpr_addr=0; m.cpu.scalar_gpr_data=0x12345678;
@@ -283,6 +317,8 @@ static void randomized_oracle(bool pairing, bool overlap, bool stack=false) {
     stream.push_back(0xf4);
     Machine m(stream,pairing);
     m.pair_answers=Machine::PairRandom;
+    m.early_answers=Machine::EarlyRandom;
+    m.store_refusals=true;
     for (uint32_t at=0x30000; at<0x30040; ++at) m.mem[at]=data_byte(at);
     // With overlap the next packet decodes while this one executes, so pc
     // runs ahead of the committed state checked here.
@@ -300,6 +336,8 @@ static void randomized_oracle(bool pairing, bool overlap, bool stack=false) {
     check(!pairing || m.pairs>100, "random double issues");
     check(!pairing || !stack || (m.both>10 && m.halves>10), "random pairs of loads");
     check(pairing || (!m.both && !m.halves), "pair of loads announced with pairing off");
+    // Stores are committed on a promise, and refused ones wait for a reply.
+    check(!stack || (m.commits>10 && m.promises>m.commits+10 && m.writes>m.commits+10), "random committed stores");
     for (size_t n=0; n<pushed.size(); ++n) {
         uint32_t value=0;
         for (unsigned i=0;i<4;++i) value|=uint32_t(m.mem[0x20000-4*(n+1)+i])<<(8*i);
@@ -576,7 +614,8 @@ static void push_memory() {
     put(0x100,0x11223344); put(0x104,0x55667788); put(0x108,0x99aabbcc); put(0x200,0xa1b2c3d4);
     m.step();
     check(m.cpu.retire_count==2 && m.reg(4)==0x200 && m.reg(3)==0x100, "PUSH m fixture");
-    // Entry, the read, then the store, announced on the clock the read completes.
+    // Entry, the transit stages, the read, then the store, announced on the
+    // clock the read completes.
     bool store_announced=false;
     unsigned clocks=0;
     for (; clocks<8; ++clocks) {
@@ -588,7 +627,7 @@ static void push_memory() {
         }
         if (m.cpu.retire_count) break;
     }
-    check(m.cpu.retire_count==1 && m.cpu.retire_pc0==10 && store_announced && clocks==2 && m.reg(4)==0x1fc &&
+    check(m.cpu.retire_count==1 && m.cpu.retire_pc0==10 && store_announced && clocks==2+Machine::TRANSIT && m.reg(4)==0x1fc &&
           word(m,0x1fc)==0x11223344 && m.writes==1, "PUSH m alone in U");
     m.step();
     check(m.cpu.retire_count==1 && m.cpu.retire_pc0==12 && m.reg(4)==0x1f8 && word(m,0x1f8)==0xa1b2c3d4,
@@ -629,6 +668,7 @@ int main() {
         issue_and_flags();
         addressing_and_faults();
         writable_instruction_bytes();
+        patched_packets_in_flight();
         external_architecture();
         shifts_and_memory_alu();
         conditional_branch_pairs();

@@ -44,9 +44,11 @@ def sha(data: bytes) -> str:
 
 
 def run(cmd: list[str], cwd: Path, log_path: Path) -> None:
+    from scripts.qsys_java import launch
+    cmd, env = launch(cmd)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("w") as handle:
-        proc = subprocess.run(cmd, cwd=cwd, stdout=handle, stderr=subprocess.STDOUT, check=False)
+        proc = subprocess.run(cmd, cwd=cwd, env=env, stdout=handle, stderr=subprocess.STDOUT, check=False)
     if proc.returncode:
         tail = log_path.read_text(errors="replace").splitlines()[-40:]
         raise RuntimeError(f"command failed ({proc.returncode}): {' '.join(cmd)}\nLog tail:\n" + "\n".join(tail))
@@ -1376,6 +1378,8 @@ def stage_spectrum_sources(project: Path, output: Path) -> str:
         spec_rtl / "spectrum_keyboard.v",
         spec_rtl / "spectrum_audio.v",
         SHELL_RTL / "spectrum_pr_tape_store.v",
+        SHELL_RTL / "fes_pr_computer_mailbox.v",
+        SHELL_RTL / "fes_pr_firmware_upload.v",
         SHELL_RTL / "persona_spectrum_wrapper.v",
         SHELL_RTL / "persona_spectrum_b2.sdc",
     ):
@@ -1396,8 +1400,8 @@ def stage_spectrum_sources(project: Path, output: Path) -> str:
         "spectrum_fdd.sv",
         "spectrum_upd765.sv",
         "spectrum_machine.sv",
-        "fes_computer_mailbox.v",
-        "fes_firmware_upload.v",
+        "fes_pr_computer_mailbox.v",
+        "fes_pr_firmware_upload.v",
         "fes_spectrum_firmware_rom.v",
         "spectrum_ram.v",
         "spectrum_tape.v",
@@ -1493,7 +1497,11 @@ def stage_pcxt_sources(project: Path, output: Path) -> str:
         common_root / "vendor/kf8253/KF8253_Definitions.svh",
         common_root / "vendor/kf8259/KF8259_Common_Package.svh",
     )
-    shared_sv = (
+    pr_shared_sv = (
+        SHELL_RTL / "fes_pr_computer_mailbox.v",
+        SHELL_RTL / "fes_pr_firmware_upload.v",
+    )
+    shared_inc = (
         BOARD / "shared-rtl/fes_computer_mailbox.v",
         BOARD / "shared-rtl/fes_firmware_upload.v",
     )
@@ -1508,7 +1516,8 @@ def stage_pcxt_sources(project: Path, output: Path) -> str:
     )
     for rel in (
         *headers,
-        *shared_sv,
+        *shared_inc,
+        *pr_shared_sv,
         *shared_v,
         *slot_v,
         SHELL_RTL / "persona_pcxt_b2.sdc",
@@ -1524,7 +1533,7 @@ def stage_pcxt_sources(project: Path, output: Path) -> str:
     for sv in (
         *(Path(p).name for p in common_sv),
         *(Path(p).name for p in machine_sv),
-        *(p.name for p in shared_sv),
+        *(p.name for p in pr_shared_sv),
     ):
         qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_pcxt/{sv}')
     for v in (*shared_v, *slot_v):
@@ -1532,6 +1541,118 @@ def stage_pcxt_sources(project: Path, output: Path) -> str:
     qsf_lines.append('set_global_assignment -name SDC_FILE fes_pcxt/persona_pcxt_b2.sdc')
     qsf_lines.append('set_instance_assignment -name MAX_FANOUT 256 -to slot_inst|machine_reset')
     qsf_lines.append('set_instance_assignment -name AUTO_CLOCK_ENABLE_RECOGNITION OFF -to slot_inst|machine|cpu|cpu|u_biu_core')
+    return "\n".join(qsf_lines) + "\n"
+
+
+def retarget_c64_drive_100mhz(source: bytes) -> bytes:
+    """Propagate SYSTEM_CLOCK_HZ to c64_drive1541 and drop native opcode-decode taps."""
+    replacements = (
+        (b"    c64_drive1541 drive (\n",
+         b"    c64_drive1541 #(.SYSTEM_CLOCK_HZ(SYSTEM_CLOCK_HZ)) drive (\n", 1),
+        (b"    output wire decoded,\n    output wire [15:0] decoded_address,\n", b"", 1),
+        (b",\n        .decoded(decoded), .decoded_address(decoded_address)", b"", 1),
+    )
+    out = source
+    for before, after, count in replacements:
+        if out.count(before) != count:
+            raise ValueError(f"c64_machine PR retarget contract changed near {before!r}")
+        out = out.replace(before, after)
+    return out
+
+
+def stage_c64_sources(project: Path, output: Path) -> str:
+    """Stage derived C64 PAL RTL (100 MHz machine + M20K D64/frame store) into project/fes_c64/."""
+    del output
+    dst = project / "fes_c64"
+    dst.mkdir(parents=True, exist_ok=True)
+    c64_derive = load(BOARD / "c64/derive.py", "explore_c64_derive")
+    c64_rtl = ROOT / "sources/misteross/cores/fes-c64/rtl"
+    cpu_dir = ROOT / "sources/misteross/cores/fes-common/rtl/cpu6502"
+
+    derived_machine, _ = c64_derive.retarget_machine((c64_rtl / "c64_machine.sv").read_bytes(), native=True)
+    (dst / "c64_machine.sv").write_bytes(retarget_c64_drive_100mhz(derived_machine))
+    for name in ("c64_ram.v", "c64_color_ram.v"):
+        derived, _ = c64_derive.retarget_ram(name, (c64_rtl / name).read_bytes())
+        (dst / name).write_bytes(derived)
+    derived_medium, _ = c64_derive.retarget_medium((c64_rtl / "c64_d64_medium.sv").read_bytes())
+    (dst / "c64_d64_medium.sv").write_bytes(derived_medium)
+    derived_frame, _ = c64_derive.retarget_frame_store((c64_rtl / "c64_frame_store.sv").read_bytes(), native=True)
+    (dst / "c64_frame_store.sv").write_bytes(derived_frame)
+
+    for rel in (
+        ROOT / "sources/misteross/cores/fes-common/generated/fes_computer.vh",
+        BOARD / "shared-rtl/generated/fes_firmware_upload.vh",
+        cpu_dir / "cpu6502.v",
+        cpu_dir / "cpu6502_alu.v",
+        BOARD / "shared-rtl/fes_computer_mailbox.v",
+        BOARD / "shared-rtl/fes_firmware_upload.v",
+        BOARD / "shared-rtl/fes_c64_firmware_rom.v",
+        c64_rtl / "c64_bus.vh",
+        c64_rtl / "c64_timing.vh",
+        c64_rtl / "c64_sid_combined_waves.vh",
+        c64_rtl / "c64_sid_8580_waves.vh",
+        c64_rtl / "c64_sid_svf_tables.vh",
+        c64_rtl / "c64_vic_graphics_pixels.sv",
+        c64_rtl / "c64_vic_sprite_pixels.sv",
+        c64_rtl / "c64_vic_collisions.sv",
+        c64_rtl / "c64_vic_fetch.sv",
+        c64_rtl / "c64_vic_sprite_fetch.sv",
+        c64_rtl / "c64_vic.v",
+        c64_rtl / "c64_sid.v",
+        c64_rtl / "c64_sid_envelope.sv",
+        c64_rtl / "c64_sid_oscillator.sv",
+        c64_rtl / "c64_sid_wave_tables.sv",
+        c64_rtl / "c64_sid_svf.sv",
+        c64_rtl / "c64_cia.v",
+        c64_rtl / "c64_drive1541.sv",
+        c64_rtl / "c64_via.v",
+        c64_rtl / "c64_gcr_read.v",
+        c64_rtl / "c64_keyboard.v",
+        SHELL_RTL / "c64_pr_disk_store.v",
+        SHELL_RTL / "fes_pr_computer_mailbox.v",
+        SHELL_RTL / "fes_pr_firmware_upload.v",
+        SHELL_RTL / "persona_c64_wrapper.v",
+        SHELL_RTL / "persona_c64_b2.sdc",
+    ):
+        shutil.copyfile(rel, dst / rel.name)
+
+    qsf_lines = [
+        'set_global_assignment -name SEARCH_PATH fes_c64',
+        'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
+        'set_instance_assignment -name AUTO_CLOCK_ENABLE_RECOGNITION OFF -to "slot_inst|machine|sid"',
+    ]
+    for sv in (
+        "cpu6502.v",
+        "cpu6502_alu.v",
+        "c64_vic_graphics_pixels.sv",
+        "c64_vic_sprite_pixels.sv",
+        "c64_vic_collisions.sv",
+        "c64_vic_fetch.sv",
+        "c64_vic_sprite_fetch.sv",
+        "c64_frame_store.sv",
+        "c64_vic.v",
+        "c64_sid_envelope.sv",
+        "c64_sid_oscillator.sv",
+        "c64_sid_wave_tables.sv",
+        "c64_sid_svf.sv",
+        "c64_sid.v",
+        "c64_cia.v",
+        "c64_via.v",
+        "c64_drive1541.sv",
+        "c64_gcr_read.v",
+        "c64_d64_medium.sv",
+        "c64_keyboard.v",
+        "c64_ram.v",
+        "c64_color_ram.v",
+        "fes_pr_computer_mailbox.v",
+        "fes_pr_firmware_upload.v",
+        "fes_c64_firmware_rom.v",
+        "c64_machine.sv",
+        "c64_pr_disk_store.v",
+        "persona_c64_wrapper.v",
+    ):
+        qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_c64/{sv}')
+    qsf_lines.append('set_global_assignment -name SDC_FILE fes_c64/persona_c64_b2.sdc')
     return "\n".join(qsf_lines) + "\n"
 
 
@@ -1554,11 +1675,12 @@ def cmd_stage_b2(args):
     pong_qsf = stage_pong_sources(project, output)
     riscv_qsf = stage_riscv_sources(project, output)
     spectrum_qsf = stage_spectrum_sources(project, output)
+    c64_qsf = stage_c64_sources(project, output)
     pcxt_qsf = stage_pcxt_sources(project, output)
 
     common, partition, sdc_lines = split_qsf((project / "golden_top.qsf").read_text())
     reserved = region_qsf(placement, routing)
-    revs = ("pr_base_b2", "persona_idle_b2", "persona_zx81_b2", "persona_486sx_b2", "persona_pong_b2", "persona_riscv_b2", "persona_spectrum_b2", "persona_pcxt_b2")
+    revs = ("pr_base_b2", "persona_idle_b2", "persona_zx81_b2", "persona_486sx_b2", "persona_pong_b2", "persona_riscv_b2", "persona_spectrum_b2", "persona_c64_b2", "persona_pcxt_b2")
     (project / f"{PROJECT}.qpf").write_text(
         'QUARTUS_VERSION = "26.3"\n' + "".join(f'PROJECT_REVISION = "{r}"\n' for r in revs)
     )
@@ -1607,6 +1729,13 @@ def cmd_stage_b2(args):
         'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
         partition + spectrum_qsf +
         'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_spectrum -to slot_inst\n' +
+        sdc_lines
+    )
+    (project / "persona_c64_b2.qsf").write_text(
+        common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
+        'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
+        partition + c64_qsf +
+        'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_c64 -to slot_inst\n' +
         sdc_lines
     )
     (project / "persona_pcxt_b2.qsf").write_text(
@@ -1694,6 +1823,7 @@ def cmd_package_b2(args: argparse.Namespace) -> None:
         "persona_pong_b2.slot0.rbf",
         "persona_riscv_b2.slot0.rbf",
         "persona_spectrum_b2.slot0.rbf",
+        "persona_c64_b2.slot0.rbf",
         "persona_pcxt_b2.slot0.rbf",
     )
     for req in (src_qsf, src_boot, src_sof, *(src_out / n for n in slot_names)):

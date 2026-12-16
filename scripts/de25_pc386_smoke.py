@@ -4,12 +4,15 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tarfile
+import tempfile
 import time
 import tomllib
 
@@ -36,7 +39,8 @@ DISKS = {
 }
 QUAKE_SOUND_ON = "quake -condebug -nojoy -nocdaudio +exec mode0.cfg +timedemo demo1"
 QUAKE_COMMAND = QUAKE_SOUND_ON.replace(" -nocdaudio", " -nosound -nocdaudio")
-DOS_KEYS = {**TEXT_KEYS, ";": "semicolon", ">": "shift+period", "+": "shift+equal", "_": "shift+minus", "\\": "backslash"}
+DOS_KEYS = {**TEXT_KEYS, ";": "semicolon", ":": "shift+semicolon", ">": "shift+period",
+            "+": "shift+equal", "_": "shift+minus", "\\": "backslash"}
 SCORE = re.compile(r"\b969\s+frames\s+(\d+\.\d)\s+seconds\s+(\d+\.\d)\s+fps\b", re.I)
 QUAKE_RECORD_TIMEOUT_SECONDS = 30
 QUAKE_RECORD_RETRY_SECONDS = 0.25
@@ -60,6 +64,8 @@ def package_contract(package, head, slug):
         return "pcp5", bool(markers)
     require(descriptor["core"]["id"] == "fes.pc386" and descriptor["target"]["platform"] == "de25_nano",
             "expected a DE25 pc386 package")
+    interfaces = {entry["id"] for entry in descriptor.get("interfaces", [])}
+    require("fes.media.pc-floppy" in interfaces, "DE25 pc386 package must declare fes.media.pc-floppy")
     models = set(re.findall(r"\bi?(486sx|486dx)\b", descriptor["core"]["description"].lower()))
     require(len(models) == 1, "pc386 manifest must identify one supported CPU model")
     model = models.pop()
@@ -105,6 +111,9 @@ def preflight(drives, model, pair=False):
                     f"fixture identity mismatch: {path}")
     for tool in ("ffmpeg", "tesseract"):
         require(shutil.which(tool), f"required capture tool missing: {tool}")
+    if not pair:
+        for tool in ("mformat", "mcopy", "mtype"):
+            require(shutil.which(tool), f"required floppy tool missing: {tool}")
 
 
 def quake_console_ready(text):
@@ -153,12 +162,71 @@ def read_region(frame, video_filter, psm):
 
 
 MARKER_OCR_FILTER = "scale=iw*2:ih*2:flags=lanczos,format=gray,negate"
+# PSM 11 on the 1080p capture is the reading that missed on J8G. A miss retries
+# the same frame as one text block: 2x nearest-neighbour, dark-on-light, higher contrast.
+FREEDOS_OCR_FILTER = "scale=iw*2:ih*2:flags=neighbor,format=gray,negate,eq=contrast=2.5"
+
+# FreeDOS boot as tesseract reads it. fes#422 HIL on J8G got "FreeCon version 8.86"
+# and prompt lines "Ci\}-", "Cid", "Ci\d4i-". CBL got "FreeCom version 0.86" and "Ci\>".
+# Colon is read as ':', 'i' or '1'. The backslash is '\', '/', 'n', '}' or ']'.
+# '>' is '>', '_', '-' or a trailing 'd'. "Cid" is "\>" collapsed into one glyph.
+# The prompt is required: HimemX prints before FreeCOM accepts commands.
+# FreeCom, or HimemX plus an XMS line, is the other marker.
+# XMS_Swap on the FreeCom banner is not the XMS line.
+_FREECOM = re.compile(r"\bfree\s*co[mn]\b", re.IGNORECASE)
+_HIMEMX = re.compile(r"\bh[i1l]memx\b", re.IGNORECASE)
+_XMS = re.compile(r"\bxms\b", re.IGNORECASE)
+def _prompt_re(drive="c"):
+    return re.compile(
+        rf"(?im)^[ \t]*{re.escape(drive)}[:i1lN](?:"
+        r"[\\/n}\]][^\n]{0,3}(?:[>_\-}\)]|d(?![a-z]))"
+        r"|[}\]][_\-]"
+        r"|d[>_\-]?[ \t]*\r?$"
+        r")"
+    )
+
+
+_PROMPT = _prompt_re("c")
+
+
+def freedos_visible(text, drive="c"):
+    """True when OCR shows a DOS prompt for `drive` and another FreeDOS marker.
+
+    HimemX's banner is on screen before FreeCOM accepts keys, so that banner
+    alone is not a finished boot. The other marker is FreeCom, or HimemX plus
+    an XMS line.
+    """
+    if not _prompt_re(drive).search(text):
+        return False
+    if _FREECOM.search(text):
+        return True
+    return _HIMEMX.search(text) is not None and _XMS.search(text) is not None
+
+
+def freedos_boot_reading(frame, seen, drive="c"):
+    """Keep a PSM 11 reading that already shows FreeDOS; otherwise retry the text block."""
+    if freedos_visible(seen, drive=drive):
+        return seen
+    return read_region(frame, FREEDOS_OCR_FILTER, 6)
+
+
+MARKER_WORDS = (
+    "apple", "baker", "chair", "delta", "frost", "house", "north", "pearl",
+    "stone", "tiger", "cedar", "coral", "field", "green", "honey", "light",
+    "shore", "train", "bread", "crown", "earth", "flash", "glass", "heart",
+    "shell", "sound", "spark", "table", "track", "truck", "watch", "wheel",
+)
+
+
+def numeric_marker():
+    """Return a fresh 3-word lowercase persistence marker verified for VGA 8x16 OCR."""
+    return " ".join(secrets.choice(MARKER_WORDS) for _ in range(3))
 
 
 def marker_visible(frame, marker):
     """Match a standalone marker line, falling back to 2x dark-on-light OCR for VGA glyphs."""
     def has_line(text):
-        return marker in {line.strip() for line in text.splitlines()}
+        return marker in {" ".join(line.split()) for line in text.splitlines()}
 
     if has_line(tesseract(frame, 11)):
         return True
@@ -245,7 +313,35 @@ class Smoke:
             time.sleep(0.1 if timestamp else 3)
         raise RuntimeError(f"HDMI evidence timed out: {name}")
 
-    def boot(self, game, name):
+    def wait_for_dos(self, name, drive="c", timeout=90):
+        menu_frames = 0
+
+        def dos(frame):
+            nonlocal menu_frames
+            raw = tesseract(frame, 11)
+            if re.search(r"(?:error (?:reading|writing) to drive|sector not found)", raw, re.I) and re.search(
+                    r"(?:abort|ignore|retry)", raw, re.I):
+                raise RuntimeError(f"FreeDOS displayed a disk I/O error in {frame.name}")
+            if (not name.startswith("quake") and
+                    re.search(r"Select from Menu", raw, re.I) and
+                    re.search(r"Games:\s*DOS in conventional memory", raw, re.I)):
+                menu_frames += 1
+                if menu_frames == 2:
+                    self.keys("1")
+                    self.record(name + "_selected_game_profile", {"frame": frame.name, "key": "1"})
+            else:
+                menu_frames = 0
+            text = freedos_boot_reading(frame, raw, drive=drive)
+            if freedos_visible(text, drive=drive):
+                live = self.host.req("/api/v1/session")
+                return {"session": live.get("id", ""), "generation": (live.get("core_package") or {}).get("generation", 0)}
+            return None
+
+        result = self.wait_for(name, dos, timeout)
+        self.record(name, result)
+        return result
+
+    def boot(self, game, name, *, drive="c"):
         self.launched = True
         response = self.host.req("/api/v1/session/launch", {"game_id": game, "target": "de25"}, timeout=180)
         require(response.get("state") == "active", f"launch failed: {response}")
@@ -259,31 +355,7 @@ class Smoke:
         self.generation = generation
         self.session = self.host.input_session()
         require(self.session, "pc386 HID session unavailable")
-
-        menu_frames = 0
-
-        def dos(frame):
-            nonlocal menu_frames
-            text = tesseract(frame, 11)
-            if re.search(r"(?:error (?:reading|writing) to drive|sector not found)", text, re.I) and re.search(
-                    r"(?:abort|ignore|retry)", text, re.I):
-                raise RuntimeError(f"FreeDOS displayed a disk I/O error in {frame.name}")
-            if (not name.startswith("quake") and
-                    re.search(r"Select from Menu", text, re.I) and
-                    re.search(r"Games:\s*DOS in conventional memory", text, re.I)):
-                menu_frames += 1
-                if menu_frames == 2:
-                    self.keys("1")
-                    self.record(name + "_selected_game_profile", {"frame": frame.name, "key": "1"})
-            else:
-                menu_frames = 0
-            return {"session": live["id"], "generation": generation} if re.search(
-                r"free\s*com", text, re.I
-            ) and re.search(
-                r"(?im)^\s*c[1i:][\\/n].{0,3}[>_d]", text
-            ) else None
-
-        self.record(name, self.wait_for(name, dos, 90))
+        self.wait_for_dos(name, drive=drive)
 
     def stop(self, name):
         deadline = time.monotonic() + 90
@@ -430,6 +502,28 @@ class Smoke:
                     raise
                 time.sleep(QUAKE_RECORD_RETRY_SECONDS)
 
+    def read_saved_quake_qconsole(self, game):
+        core = "fes.pcp5" if self.receipt["model"] == "pcp5" else "fes.pc386"
+        image = self.args.drives / "bench.img"
+        deadline = time.monotonic() + QUAKE_RECORD_TIMEOUT_SECONDS
+        while True:
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    saved = Path(tmp) / "saved.img"
+                    delta = benchmark.saved_disk(image, DISKS["bench"][0], core, game, saved, kit=self.args.kit)
+                    raw = benchmark.file_from_disk(saved, "ID1/QCONSOLE.LOG")
+                break
+            except (subprocess.CalledProcessError, ValueError):
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(QUAKE_RECORD_RETRY_SECONDS)
+        (self.args.out / "quake-qconsole.log").write_bytes(raw)
+        log = raw.decode("latin-1").replace("\r", "")
+        score = timedemo_result(log)
+        require(score and len(SCORE.findall(log)) == 1 and "Playing demo from demo1.dem." in log,
+                "saved Quake log lacks a unique completed demo1 and its queried video mode")
+        return {**score, "log_sha256": benchmark.digest(raw), "delta_sha256": delta}
+
     def record_quake_arm(self, prefix, game, command, wall_upper, loud, sound_on, clock_start, clock_end,
                          console_timing):
         core = "fes.pcp5" if self.receipt["model"] == "pcp5" else "fes.pc386"
@@ -518,7 +612,7 @@ class Smoke:
                 "scale=900:-1:flags=neighbor,pad=iw+80:ih+80:40:40:white",
             ):
                 text = read_region(frame, video_filter, 7)
-                if r"c:\marks\quakes>" in "".join(text.lower().split()):
+                if re.search(r"c[:!i1]\\marks\\quakes[>)}\]_»]", "".join(text.lower().split())):
                     return {"prompt": "C:\\MARKS\\QUAKES>"}
             return None
 
@@ -537,9 +631,192 @@ class Smoke:
             (self.args.out / "quake-qconsole-ocr.txt").write_text(text)
             return timedemo_result(text)
 
-        score = self.wait_for("quake-demo1", read, 35)
+        try:
+            score = self.wait_for("quake-demo1", read, 15)
+            self.stop("quake_stop")
+        except RuntimeError:
+            # Slashed-0 glyphs in FES Super VGA BIOS can confuse HDMI OCR on
+            # "320 x 200" or fractional seconds; fall back to the exact guest
+            # ID1/QCONSOLE.LOG from the stopped ATA delta with the same strict check.
+            self.stop("quake_stop")
+            score = self.read_saved_quake_qconsole(game)
         self.record("quake_demo1", {**score, "command": QUAKE_COMMAND})
-        self.stop("quake_stop")
+
+    def wait_ocr(self, name, pattern, timeout=20):
+        regex = re.compile(pattern, re.I | re.M)
+
+        def check(frame):
+            if regex.search(tesseract(frame, 11)):
+                return {"matched": pattern}
+            for psm in (11, 6):
+                if regex.search(read_region(frame, MARKER_OCR_FILTER, psm)):
+                    return {"matched": pattern}
+            return None
+
+        evidence = self.wait_for(name, check, timeout)
+        self.record(name, evidence)
+        return evidence
+
+    def _build_floppy_fixtures(self):
+        floppy_dir = self.args.out / "floppies"
+        stage_dir = floppy_dir / "stage"
+        floppy_dir.mkdir(parents=True, exist_ok=True)
+        stage_dir.mkdir(parents=True, exist_ok=True)
+        mtools_env = dict(os.environ, MTOOLS_SKIP_CHECK="1", MTOOLSRC="/dev/null", TZ="UTC")
+
+        def make_floppy(filename, size_kb, label, files):
+            path = floppy_dir / filename
+            path.write_bytes(bytes(size_kb * 1024))
+            subprocess.run(["mformat", "-i", str(path), "-f", str(size_kb), "-v", label, "::"],
+                           check=True, env=mtools_env, capture_output=True, text=True, timeout=20)
+            for dest_name, content in files.items():
+                staged = stage_dir / dest_name
+                staged.write_bytes(content)
+                subprocess.run(["mcopy", "-m", "-i", str(path), str(staged), "::" + dest_name],
+                               check=True, env=mtools_env, capture_output=True, text=True, timeout=20)
+            installed = self.cli("core-media-install", str(path))
+            media_id = installed.get("media_id", "")
+            require(re.fullmatch(r"[0-9a-f]{64}", media_id) is not None,
+                    f"core-media-install returned invalid media_id for {filename}: {installed}")
+            return {"path": str(path), "media_id": media_id}
+
+        repo_root = Path(__file__).resolve().parents[1]
+        boot_src = repo_root / "sources/misteross/build/sim/fes-pc386/freedos-floppy.img"
+        if not boot_src.is_file():
+            subprocess.run([sys.executable, str(repo_root / "sources/misteross/scripts/build_pc386_freedos_image.py"),
+                            "--profile", "floppy-boot", "--download"],
+                           check=True, cwd=repo_root / "sources/misteross", timeout=300)
+        boot_dst = floppy_dir / "boot-1440.img"
+        shutil.copyfile(boot_src, boot_dst)
+        boot_installed = self.cli("core-media-install", str(boot_dst))
+        boot_id = boot_installed.get("media_id", "")
+        require(re.fullmatch(r"[0-9a-f]{64}", boot_id) is not None, f"invalid boot floppy media_id: {boot_installed}")
+
+        # 15-byte COM: xor ax,ax; mov ds,ax; mov word [0472h],0; jmp ffff:0000
+        reboot_com = b"\x31\xc0\x8e\xd8\xc7\x06\x72\x04\x00\x00\xea\x00\x00\xff\xff"
+        # mformat's default boot sector keeps 0x55AA for FreeDOS getbpb() while
+        # chain-booting hard disk 0x80 on reboot.
+        fixtures = {
+            "boot": {"path": str(boot_dst), "media_id": boot_id},
+            "a_noboot": make_floppy("a-1440-noboot.img", 1440, "DISK1",
+                                    {"HELLO.TXT": b"hello a1440\r\n", "REBOOT.COM": reboot_com}),
+            "a_720": make_floppy("a-720.img", 720, "DISK2",
+                                 {"D720.TXT": b"floppy 720k ok\r\n", "SEVEN.TXT": b"floppy 720k ok\r\n"}),
+            "a_wp": make_floppy("a-1440-wp.img", 1440, "WPDISK", {"WP.TXT": b"write protected\r\n"}),
+            "b_1200": make_floppy("b-1200.img", 1200, "B1200",
+                                  {"B12.TXT": b"drive b 1200\r\n", "BHIGH.TXT": b"drive b 1200\r\n"}),
+            "b_360": make_floppy("b-360.img", 360, "B360",
+                                 {"B360.TXT": b"drive b 360\r\n", "BLOW.TXT": b"drive b 360\r\n"}),
+        }
+        self.record("floppy_fixtures", fixtures)
+        return fixtures
+
+    def floppy_boot_smoke(self, boot_media_id):
+        entry = self.cli("core-entry", f"D25 pc386 HIL floppy-boot {self.run_id}",
+                         self.package, "floppy", boot_media_id)
+        game = entry["game_id"]
+        self.record("floppy_boot_entry", {"game_id": game, "media_id": boot_media_id})
+        self.boot(game, "floppy_boot_first", drive="a")
+        self.dos_command("dir")
+        self.wait_ocr("floppy_boot_dir", r"\bFDB[O08]{2}T\b")
+        boot_marker = numeric_marker()
+
+        def read_boot_marker(frame):
+            return {"value": boot_marker} if marker_visible(frame, boot_marker) else None
+
+        self.dos_command(f"echo {boot_marker} > a:\\persist.txt")
+        self.dos_command("type a:\\persist.txt")
+        self.record("floppy_boot_before_stop", self.wait_for("floppy-boot-before-stop", read_boot_marker, 20))
+        self.stop("floppy_boot_stop")
+        self.boot(game, "floppy_boot_relaunch", drive="a")
+        self.dos_command("cls")
+        self.dos_command("type a:\\persist.txt")
+        self.record("floppy_boot_persist", self.wait_for("floppy-boot-persist", read_boot_marker, 20))
+        self.stop("floppy_boot_relaunch_stop")
+
+    def clear_wp_prompt(self, timeout=45):
+        """Clear every FreeDOS write-protect INT 24h Fail? prompt before sending commands containing 'r'."""
+        wp_prompt_re = re.compile(r"(?:error writing|dos area|protection|violation|bort|retry|fail)", re.I)
+
+        def wp_cleared(frame):
+            text = tesseract(frame, 11)
+            if not wp_prompt_re.search(text):
+                return {"cleared": True}
+            self.keys("f")
+            time.sleep(1.5)
+            self.dos_command("cls")
+            return None
+
+        self.keys("f")
+        time.sleep(1.5)
+        self.dos_command("cls")
+        self.wait_for("floppy_a_wp_clear", wp_cleared, timeout)
+
+    def floppy_live_smoke(self, game, fixtures):
+        a_noboot = fixtures["a_noboot"]["media_id"]
+        a_720 = fixtures["a_720"]["media_id"]
+        a_wp = fixtures["a_wp"]["media_id"]
+        b_1200 = fixtures["b_1200"]["media_id"]
+        b_360 = fixtures["b_360"]["media_id"]
+
+        self.cli("insert-floppy", "A", game, a_noboot)
+        self.dos_command("dir a:")
+        self.wait_ocr("floppy_a_dir", r"\b(?:DISK1|HELLO)\b")
+        a_marker = numeric_marker()
+
+        def read_a_marker(frame):
+            return {"value": a_marker} if marker_visible(frame, a_marker) else None
+
+        self.dos_command(f"echo {a_marker} > a:\\out.txt")
+        self.dos_command("type a:\\out.txt")
+        self.record("floppy_a_write", self.wait_for("floppy-a-write", read_a_marker, 20))
+
+        # Reset with non-bootable A: still present; BIOS must fall through to C:.
+        self.dos_command("cls")
+        self.dos_command("a:\\reboot")
+        self.wait_for_dos("floppy_fallback_to_c", drive="c", timeout=90)
+
+        self.cli("insert-floppy", "A", game, a_720)
+        self.dos_command("dir a:")
+        self.wait_ocr("floppy_a_swap_720", r"\b(?:DISK2|D72[08]|SEVEN)\b")
+
+        self.cli("insert-floppy", "A", game, a_noboot)
+        self.dos_command("cls")
+        self.dos_command("type a:\\out.txt")
+        self.record("floppy_a_swap_persist", self.wait_for("floppy-a-swap-persist", read_a_marker, 20))
+
+        self.cli("insert-floppy", "A", game, a_wp, "write-protected")
+        self.dos_command("cls")
+        self.dos_command("echo no > a:\\wp.txt")
+        self.wait_ocr("floppy_a_wp_error", r"(?:write.?protect|abort)")
+        # FreeDOS flush_buffers/flush1 prompts once per dirty buffer/FAT copy;
+        # each failed write can trigger an FDC reset + 500ms motor spin-up and
+        # FreeDOS INT 24h flushes typeahead before prompting, so wait until
+        # "cls" visibly clears the critical-error screen before sending "ver"
+        # (which contains "r" = Retry).
+        self.clear_wp_prompt()
+        self.dos_command("ver")
+        self.wait_ocr("floppy_a_wp_abort", r"\bfree\s*co[mn]\b")
+
+        self.cli("insert-floppy", "B", game, b_1200)
+        self.dos_command("dir b:")
+        self.wait_ocr("floppy_b_1200_dir", r"\b(?:B12[08]{2}|BHIGH)\b")
+        b_marker = numeric_marker()
+
+        def read_b_marker(frame):
+            return {"value": b_marker} if marker_visible(frame, b_marker) else None
+
+        self.dos_command(f"echo {b_marker} > b:\\bout.txt")
+        self.dos_command("type b:\\bout.txt")
+        self.record("floppy_b_write", self.wait_for("floppy-b-write", read_b_marker, 20))
+
+        self.cli("insert-floppy", "B", game, b_360)
+        self.dos_command("dir b:")
+        self.wait_ocr("floppy_b_360_dir", r"\b(?:B36[08]|BLOW)\b")
+
+        self.cli("eject-floppy", "A")
+        self.cli("eject-floppy", "B")
+        self.record("floppy_live_ejected", {"A": True, "B": True})
 
     def run(self, model, native=False):
         installed = self.cli("core-install", str(self.args.package))
@@ -562,9 +839,11 @@ class Smoke:
                                           "target_fps": 20, "met_target": benchmark.met_target(scores)})
                 require(completed, "pcp5 requires two independently timed audible sound-on runs of all 969 frames")
             return
+        floppies = self._build_floppy_fixtures()
+        self.floppy_boot_smoke(floppies["boot"]["media_id"])
         game = self.entry("pmode")
         self.boot(game, "freedos")
-        marker = str(secrets.randbelow(89999999) + 10000000)
+        marker = numeric_marker()
 
         def read_marker(frame):
             return {"value": marker} if marker_visible(frame, marker) else None
@@ -572,6 +851,7 @@ class Smoke:
         self.dos_command(f"echo {marker} > feshil.txt")
         self.dos_command("type feshil.txt")
         self.record("save_before_stop", self.wait_for("save-before-stop", read_marker, 15))
+        self.floppy_live_smoke(game, floppies)
         self.doom("doom", native)
         abandoned = self.start_capture("live_at_core_stop") if native else None
         self.stop("doom_stop")

@@ -287,6 +287,8 @@ class TamagoAgentBuildOptionTests(unittest.TestCase):
             'panic_reboot',
             'sd_multi_block',
             'sd_cmd23',
+            'sd_shared',
+            'pr_shell',
         ):
             self.assertIs(getattr(resolved, flag), True, flag)
         self.assertEqual(resolved.sd_transfer_clock, 50000000)
@@ -337,6 +339,18 @@ class TamagoAgentBuildOptionTests(unittest.TestCase):
         self.assertEqual(resolved_custom.watchdog_timeout, 10)
         self.assertEqual(resolved_custom.watchdog_clock_hz, 100000000)
         self.assertEqual(resolved_custom.shared_usb_input, 'boot-keyboard')
+
+        dma_profile = dict(shipped, sd_control={'service': 'fes-owned-sd-dma-v1'})
+        dma_req = argparse.Namespace(
+            program='fpgaload',
+            menu_project=menu_dir,
+            de25_parity_profile=True,
+            sd_adma2=True,
+        )
+        resolved_dma, dma_enabled = build.apply_de25_parity_profile(dma_req, dma_profile)
+        self.assertTrue(dma_enabled)
+        self.assertIs(getattr(resolved_dma, 'sd_shared', False), False)
+        self.assertIs(getattr(resolved_dma, 'pr_shell', False), False)
 
         for bad_args, bad_profile in (
             (argparse.Namespace(program='probe', menu_project=menu_dir, de25_parity_profile=True), shipped),

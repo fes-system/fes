@@ -200,13 +200,16 @@ def replace_once(text, before, after):
 
 
 def configure_processors(output, processors):
-    """Override only the captured helper's two-worker compiler selection."""
+    """Replace the captured helper's NUM_PARALLEL_PROCESSORS assignment.
+
+    Frozen board revisions wrote 2 or 8. Current DE25 Pro projects write 4.
+    """
     if type(processors) is not int or not 1 <= processors <= 16:
         raise ValueError('compile processor count must be between 1 and 16')
     qsf = output/'hps/project/golden_top.qsf'
     source = qsf.read_text()
     pattern = r'(?m)^set_global_assignment -name NUM_PARALLEL_PROCESSORS ([^\r\n]+)$'
-    if re.findall(pattern, source) not in (['2'], ['8']):
+    if re.findall(pattern, source) not in (['2'], ['4'], ['8']):
         raise ValueError('captured compile processor selection differs')
     selected = re.sub(pattern, 'set_global_assignment -name NUM_PARALLEL_PROCESSORS '+str(processors), source)
     inputs_file = output/'hps/inputs.json'
@@ -558,8 +561,8 @@ def main():
                         help='captured machine and firmware selection; both retain diagnostic 16 KiB RAM')
     parser.add_argument('--external-rom', action='store_true',
                         help='explicit CPU-fed ROM variant; requires HPS-first and hps-ddr')
-    parser.add_argument("--jobs", type=int, choices=range(1, 17), default=2,
-                        help="explicit compiler worker limit, recorded in the functional identity (default: 2)")
+    parser.add_argument("--jobs", type=int, choices=range(1, 17), default=4,
+                        help="explicit compiler worker limit, recorded in the functional identity (default: 4)")
     args = parser.parse_args()
     try:
         sealed = args.sealed_diagnostic or args.sealed_computer

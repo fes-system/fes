@@ -101,8 +101,16 @@ func (a *App) configureCatalogService(opts Options) {
 	// Kit software comes from the catalog only where the kit's software
 	// supervisor manages this launcher; elsewhere there is nothing to switch.
 	var kitSoftware catalogmanager.SoftwareKit
+	var osImages catalogmanager.OSImageKit
+	osImageDir := ""
 	if a.managedKitSoftware && hc != nil {
 		kitSoftware = hc
+		// The OS image streams into the kit's release store; the cache
+		// directory keeps only the record of images the kit has tried.
+		if cacheDir != "" {
+			osImages = hc
+			osImageDir = filepath.Join(cacheDir, "os-images")
+		}
 	}
 	mgr, err := catalogmanager.New(catalogmanager.Config{
 		Remote: &corecatalog.RemoteClient{
@@ -110,12 +118,14 @@ func (a *App) configureCatalogService(opts Options) {
 			BlobHTTPClient: &http.Client{Transport: transport},
 			CacheDir:       cacheDir,
 		},
-		Cores:     hostCoreInstaller{client: hc},
-		CoreInfo:  a.coreInfo,
-		RoomsDir:  opts.RoomsDir,
-		ThemesDir: opts.ThemesDir,
-		Sources:   sources,
-		Software:  kitSoftware,
+		Cores:      hostCoreInstaller{client: hc},
+		CoreInfo:   a.coreInfo,
+		RoomsDir:   opts.RoomsDir,
+		ThemesDir:  opts.ThemesDir,
+		Sources:    sources,
+		Software:   kitSoftware,
+		OSImages:   osImages,
+		OSImageDir: osImageDir,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tenfoot: catalog manager: %v\n", err)
@@ -339,10 +349,19 @@ func (a *App) configureCatalogService(opts Options) {
 		a.kitSoftware = updater
 		a.mu.Unlock()
 	}
+	stopOSImage := func() {}
+	if osImages != nil {
+		follower := &launcherOSImage{mgr: mgr, idle: a.osImageIdleFor}
+		var osImageCtx context.Context
+		osImageCtx, stopOSImage = context.WithCancel(context.Background())
+		go follower.followChannel(osImageCtx)
+		a.SetOSImageService(follower)
+	}
 	a.mu.Lock()
 	a.catalogClose = func() error {
 		stopBackfill()
 		stopKitSoftware()
+		stopOSImage()
 		return mgr.Close()
 	}
 	a.catalogSetChannel = sourcesSvc.SetChannel

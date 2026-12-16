@@ -46,11 +46,13 @@ func startProgramAgent(
 	sntpSyncer *network.SNTPSyncer,
 	storageMetrics *block.Metrics,
 	inputDiag agentapi.InputDiagnosticsProvider,
+	devInput agentapi.DevelopmentInputController,
 	vol fs.FS,
 	writableFS agentapi.PackageFS,
 	writableVol *storagepolicy.Volume,
 	bootSwitchCtrl *programBootSwitcher,
 	bootSwitchReboot func(),
+	contentPage func() (int, string),
 	lease *sdcontrol.Session,
 ) (func(), error) {
 	spec, enabled, err := parseProgramAgentSpec()
@@ -163,12 +165,14 @@ func startProgramAgent(
 			StorageExpander:    programStorageCtrl,
 			ConsoleLog:         serial.ConsoleLog(),
 			HDMI:               hdmiCtrl,
+			ContentPage:        contentPage,
 			Storage:            storageMetrics,
 			Watchdog:           wdtSup,
 			Clock:              de25nano.WallClock(),
 			SNTP:               sntpSyncer,
 			GIC:                g,
 			Input:              inputDiag,
+			DevInput:           devInput,
 			OnDevReboot: func() {
 				go func() {
 					time.Sleep(250 * time.Millisecond)
@@ -208,6 +212,7 @@ func startProgramAgent(
 			StorageExpander:      programStorageCtrl,
 			ConsoleLog:           serial.ConsoleLog(),
 			HDMI:                 hdmiCtrl,
+			ContentPage:          contentPage,
 			Storage:              storageMetrics,
 			Watchdog:             wdtSup,
 			Clock:                de25nano.WallClock(),

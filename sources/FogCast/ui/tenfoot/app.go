@@ -196,11 +196,21 @@ type App struct {
 	kitSoftwareLoading  bool
 	kitSoftwareBusy     bool
 	kitSoftwareErr      string
-	thumbCache          ArtworkThumbCache
-	jobs                chan workItem
-	results             chan workResult
-	maxGames            int
-	pageLimit           int
+	// osImage and the fields beside it back the Settings row for the OS
+	// image from the catalog and the idle rule that applies it.
+	osImage          OSImageService
+	osImageView      OSImageView
+	osImageHaveView  bool
+	osImageLoading   bool
+	osImageBusy      bool
+	osImageErr       string
+	osImageLastGame  time.Time
+	osImageStartedAt time.Time
+	thumbCache       ArtworkThumbCache
+	jobs             chan workItem
+	results          chan workResult
+	maxGames         int
+	pageLimit        int
 
 	platforms                 []hostclient.Platform
 	platformID                string
@@ -519,6 +529,10 @@ type App struct {
 	attractIdleRefresh time.Duration
 	attractTried       map[string]bool
 	lastInput          time.Time
+	// userInputAt is the last real input. lastInput also moves when attract
+	// has nothing to show, so idle rules that must not run while someone is
+	// at the kit read this instead.
+	userInputAt        time.Time
 	attractActive      bool
 	attractItems       []hostclient.AttractItem
 	attractIndex       int
@@ -632,8 +646,10 @@ type App struct {
 	// bluetooth is the optional local Bluetooth stack for Settings › Bluetooth.
 	bluetooth BluetoothController
 	// kitDisplay is the kit's own menu display; kitID is its target ID.
-	kitDisplay bool
-	kitID      string
+	kitDisplay       bool
+	kitID            string
+	kitWiredStatusFn func() string
+	kitDefaultNameFn func() string
 	// kitName is the name Settings › About saves; empty shows kitDefaultName.
 	// kitShown is the name rooms read (room.kit_name) without a.mu.
 	kitName  string
@@ -834,6 +850,7 @@ func (a *App) Start(parent context.Context) {
 	a.cancel = cancel
 	a.loading = true
 	a.lastInput = time.Now()
+	a.userInputAt = a.lastInput
 	if a.kitHost && a.kitMenuStartedAt.IsZero() {
 		a.kitMenuStartedAt = time.Now()
 	}

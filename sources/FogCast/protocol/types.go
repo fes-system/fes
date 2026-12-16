@@ -48,6 +48,7 @@ const (
 	CodeUnauthorized         ErrorCode = "UNAUTHORIZED"
 	CodeROMNotFound          ErrorCode = "ROM_NOT_FOUND"
 	CodeBusy                 ErrorCode = "BUSY"
+	CodeUpdateNoSpace        ErrorCode = "UPDATE_NO_SPACE"
 	CodeUnavailable          ErrorCode = "UNAVAILABLE"
 	CodeUnsupportedSystem    ErrorCode = "UNSUPPORTED_SYSTEM"
 	CodeUnsupportedOperation ErrorCode = "UNSUPPORTED_OPERATION"

@@ -183,7 +183,10 @@ class Machine:
                 'programming_profile': profile, 'standard_core': True, 'linux_dma': not native_shell,
                 'expansion_socket': False, **self.memory_parameters(root, spec, model, native_shell),
                 'machine_clock_hz': spec.board.clocks(spec, model)[0], 'audio_clock_requested_hz': 12288000,
-                **({'minimal_scanout': True} if spec.board.minimal_scanout(spec, model) else
+                **({'minimal_scanout': True,
+                    **({} if spec.board.has_window(spec, model) else
+                       {'standard_scanout_reset': async_inputs.output_reset.SPLIT_RELEASE})}
+                   if spec.board.minimal_scanout(spec, model) else
                    {'fifo_reset_sharing': common.SHARED_FIFO_RESETS}),
                 'f2s_data_width': 0, 'scanout_master_data_width': 128,
                 'hps_warm_reset_handshake': True, 'reset_timing_policy': common.TIMED_RESET_RELEASE,

@@ -71,7 +71,7 @@ CSR_OFFSETS = {
     'fes_pr_bridge_win_ctrl': '0x10400',
 }
 
-PERSONA_ORDER = ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum', 'pcxt')
+PERSONA_ORDER = ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum', 'c64', 'pcxt')
 PERSONAS = {
     'idle': {
         'hardware_id': 0xc0030001,
@@ -108,6 +108,12 @@ PERSONAS = {
         'core_id': 'fes.spectrum',
         'revision': 'persona_spectrum_b2',
         'entity': 'hdmi_pr_realcore_slot_spectrum',
+    },
+    'c64': {
+        'hardware_id': 0xc0030007,
+        'core_id': 'fes.c64',
+        'revision': 'persona_c64_b2',
+        'entity': 'hdmi_pr_realcore_slot_c64',
     },
     'pcxt': {
         'hardware_id': 0xc0030008,
@@ -267,6 +273,17 @@ def source_roots_for(root: Path, personas: tuple[str, ...]) -> list[str]:
             'cores/fes-common/rtl/z80',
             'cores/fes-spectrum/rtl',
             'cores/fes-zx81/expansions/zonx_ay.v',
+        ))
+    if 'c64' in personas:
+        roots.update((
+            'boards/de25nano/c64/derive.py',
+            'boards/de25nano/shared-rtl/fes_computer_mailbox.v',
+            'boards/de25nano/shared-rtl/fes_firmware_upload.v',
+            'boards/de25nano/shared-rtl/fes_c64_firmware_rom.v',
+            'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh',
+            'cores/fes-common/generated/fes_computer.vh',
+            'cores/fes-common/rtl/cpu6502',
+            'cores/fes-c64/rtl',
         ))
     if 'pcxt' in personas:
         roots.update((
@@ -938,6 +955,8 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
                     extra_qsf['riscv'] = explore.stage_riscv_sources(project, output)
                 if 'spectrum' in personas:
                     extra_qsf['spectrum'] = explore.stage_spectrum_sources(project, output)
+                if 'c64' in personas:
+                    extra_qsf['c64'] = explore.stage_c64_sources(project, output)
                 if 'pcxt' in personas:
                     extra_qsf['pcxt'] = explore.stage_pcxt_sources(project, output)
 

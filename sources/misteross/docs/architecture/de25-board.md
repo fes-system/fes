@@ -1056,18 +1056,21 @@ error naming it. `--check-only` runs only the fetch and licence gate.
 ## Persistent HDMI+PR shell bundle (`de25-hdmi-pr-shell-v1`)
 
 `boards/de25nano/producers/build_hdmi_pr_shell_package.py` compiles and seals the
-persistent 720p60 HDMI shell base (`shell.core.rbf`) alongside its default 7
+persistent 720p60 HDMI shell base (`shell.core.rbf`) alongside its default 8
 partial-reconfiguration personas (`idle`, `zx81`, `486sx`, `pong`, `riscv`,
 `spectrum` emitting `persona_spectrum_b2.slot0.rbf` -> `persona_spectrum.rbf`,
+`c64` emitting `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`,
 and `pcxt` emitting `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`).
-Within that bundle, the Spectrum persona (`0xc0030006`, `fes.spectrum`) uses
+Within that bundle, `spectrum` (`0xc0030006`, `fes.spectrum`) uses
 `fes.fabric.firmware-upload` `1.0` for an uploaded 16 KiB ROM (held under reset
-while loading) and backs its `fes.media.spectrum-tape` and
-`fes.media.spectrum-snapshot` units with a 128 KiB M20K dual-bank store, while
-the PC/XT persona (`0xc0030008`, `fes.pcxt-dos`) uploads 73,728 bytes of
-BIOS+font firmware via `fes.fabric.firmware-upload` `1.0` and claims the
-256 MiB HPS DDR window (`pcxt_pr_window_memory`) for 1 MiB guest RAM/ROM and a
-writable 360 KiB floppy with 720p60 CGA/MDA/Hercules output via
-`pcxt_video_dynamic` and `pcxt_pr_video_dpram`. See
+while loading) with a 128 KiB M20K dual-bank store for `fes.media.spectrum-tape`
+and `fes.media.spectrum-snapshot`, `c64` (`0xc0030007`, `fes.c64`) uses
+`fes.fabric.firmware-upload` `1.0` for an uploaded 36 KiB ROM with a
+174,848-byte M20K dual-bank D64 disk store for `fes.media.c64-disk`, and `pcxt`
+(`0xc0030008`, `fes.pcxt-dos`) uploads 73,728 bytes of BIOS+font firmware via
+`fes.fabric.firmware-upload` `1.0` and claims the 256 MiB HPS DDR window
+(`pcxt_pr_window_memory`) for 1 MiB guest RAM/ROM and a writable 360 KiB floppy
+with 720p60 CGA/MDA/Hercules output via `pcxt_video_dynamic` and
+`pcxt_pr_video_dpram`. See
 [boards/de25nano/hdmi_pr_shell/README.md](../../boards/de25nano/hdmi_pr_shell/README.md)
 for persona IDs, timing signoff, and bundle layout.

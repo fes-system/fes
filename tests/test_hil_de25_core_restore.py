@@ -14,9 +14,98 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = ROOT / "scripts/powerboat/hil-de25-core.sh"
 RESTORE_MARKER = 'RESTORE_TOOL="$FES_SOURCE/scripts/de25_restore.py"'
+# One successful share per menu start. Back and a fogcast-tenfoot restart each
+# begin a new start. A later share in the same start prints the reader error.
+ONE_SHARE_READER = r"""#!/bin/sh
+echo capture >> "$D/logs/driver.log"
+log=$D/logs/driver.log
+backs=$(grep -c '^back$' "$log" 2>/dev/null || true)
+restarts=$(grep -c '^restart ' "$log" 2>/dev/null || true)
+key="$backs:$restarts"
+prev=$(cat "$D/share-key" 2>/dev/null || true)
+count=0
+if [ "$key" = "$prev" ]; then
+  count=$(cat "$D/share-count" 2>/dev/null || echo 0)
+fi
+count=$((count + 1))
+printf '%s\n' "$key" > "$D/share-key"
+printf '%s\n' "$count" > "$D/share-count"
+refuse() {
+  echo "DE25 MENU cannot share an unready allocation" >&2
+  exit 1
+}
+if [ "$restarts" = 0 ] && [ "$backs" = 0 ] && [ "${FAIL_FIRST_SHARE:-0}" = 1 ]; then
+  refuse
+fi
+if [ "${FAIL_EVERY_SHARE:-0}" = 1 ]; then
+  refuse
+fi
+if [ "$count" -gt 1 ]; then
+  refuse
+fi
+if [ "$restarts" != 0 ]; then
+  printf '%s\n' "$AFTER_RESTART_OCR"
+elif [ "$backs" != 0 ]; then
+  printf '%s\n' "$AFTER_BACK_OCR"
+else
+  printf '%s\n' "$START_OCR"
+fi
+"""
+READER_ERROR = "DE25 MENU cannot share an unready allocation"
+
+
+def ready_status(seq: int = 4) -> str:
+    return json.dumps({
+        "menu_display": {
+            "available": True,
+            "displayed_sequence": seq,
+            "package_id": "ab" * 32,
+            "live": {
+                "enabled": True,
+                "faulted": False,
+                "displayed_sequence": seq,
+                "scanout_frame": "matching",
+                "recovery_abandoned": False,
+            },
+        }
+    })
 
 
 class De25CoreRestoreTests(unittest.TestCase):
+    def test_copied_runner_resolves_menu_back_source(self) -> None:
+        source = DRIVER.read_text()
+        function = source[source.index("press_menu_back(){"):source.index("\nrestart_tenfoot(){")]
+        with tempfile.TemporaryDirectory(prefix="fes-de25-menu-back-") as temporary:
+            root = Path(temporary)
+            policy = root / "lander-hilq"
+            fes_source = root / "exact-head"
+            retained = root / "wt"
+            tools = root / "bin"
+            for directory in (policy, tools):
+                directory.mkdir()
+            go = tools / "go"
+            go.write_text('#!/bin/sh\npwd\nexit 1\n')
+            go.chmod(0o755)
+            candidates = [policy / "de25_menu_back", fes_source / "scripts/powerboat/de25_menu_back",
+                          retained / "scripts/powerboat/de25_menu_back"]
+            for candidate in candidates:
+                candidate.mkdir(parents=True)
+                (candidate / "go.mod").touch()
+                (candidate / "main.go").touch()
+            env = {**os.environ, "PATH": str(tools) + os.pathsep + os.environ.get("PATH", ""),
+                   "POLICY_DIR": str(policy), "FES_SOURCE": str(fes_source), "ROOT": str(root),
+                   "D": str(root), "MENU_BACK_CMD": ""}
+            for candidate in candidates:
+                result = subprocess.run(["bash", "-c", function + "\npress_menu_back"],
+                                        env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout.strip(), str(candidate))
+                shutil.rmtree(candidate)
+            result = subprocess.run(["bash", "-c", function + "\npress_menu_back"],
+                                    env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, "")
+
     def test_pc386_smoke_prefers_policy_checkout_then_falls_back_to_retained_source(self) -> None:
         source = DRIVER.read_text()
         selection = next(line for line in source.splitlines() if line.startswith("PC386_SMOKE="))
@@ -87,8 +176,9 @@ class De25CoreRestoreTests(unittest.TestCase):
                 self.assertEqual(list((evidence / "out").iterdir()), [])
 
     def run_restore_epilogue(
-        self, verifier_rc: int, ocr: str = "Home\n\n= FES", *, first_ocr: str = "", capture_rc: int = 0,
-        probe_ocr: str = "", recheck_ocr: str = "",
+        self, verifier_rc: int, *, status: str | None = None, serial: str = "", status_rc: int = 0,
+        package: str = "", ocr_script: str | None = None,
+        extra_env: dict[str, str] | None = None,
     ) -> tuple[subprocess.CompletedProcess[str], str, str, str]:
         source = DRIVER.read_text()
         epilogue = source[source.index(RESTORE_MARKER) :]
@@ -99,22 +189,29 @@ class De25CoreRestoreTests(unittest.TestCase):
             earlier_capture.mkdir(parents=True)
             (earlier_capture / "1.png").write_text("stale frame\n")
             (run_dir / "logs").mkdir()
-            status = run_dir / "kit-status.md"
-            status.write_text("## KIT D25 IN USE\n")
+            (run_dir / "out/menu-baseline-package.txt").write_text(package + "\n")
+            ledger_path = run_dir / "kit-status.md"
+            ledger_path.write_text("## KIT D25 IN USE\n")
+            status_cmd = run_dir / "menu-status"
+            status_cmd.write_text(
+                "#!/bin/sh\n"
+                'echo status >> "$D/logs/driver.log"\n'
+                '[ "$STATUS_RC" = 0 ] || exit "$STATUS_RC"\n'
+                'printf "%s\\n" "$STATUS_JSON"\n'
+            )
+            status_cmd.chmod(0o755)
+            serial_cmd = run_dir / "menu-serial"
+            serial_cmd.write_text(
+                "#!/bin/sh\n"
+                'echo serial >> "$D/logs/driver.log"\n'
+                'printf "%s\\n" "$SERIAL_TEXT"\n'
+            )
+            serial_cmd.chmod(0o755)
             back = run_dir / "menu-back"
             back.write_text('#!/bin/sh\necho back >> "$D/logs/driver.log"\n')
             back.chmod(0o755)
             ocr_cmd = run_dir / "menu-ocr"
-            ocr_cmd.write_text(
-                "#!/bin/sh\n"
-                'echo capture >> "$D/logs/driver.log"\n'
-                'name=$2\n'
-                '[ "$CAPTURE_RC" = 0 ] || exit "$CAPTURE_RC"\n'
-                'if [ "$name" = overlay ] && [ -n "$PROBE_OCR" ]; then printf "%s\\n" "$PROBE_OCR"; exit 0; fi\n'
-                'if [ "$name" = 1 ] && [ -n "$FIRST_OCR" ]; then printf "%s\\n" "$FIRST_OCR"; exit 0; fi\n'
-                'if [ "$name" = recheck ] && [ -n "$RECHECK_OCR" ]; then printf "%s\\n" "$RECHECK_OCR"; exit 0; fi\n'
-                'printf "%s\\n" "$OCR"\n'
-            )
+            ocr_cmd.write_text(ocr_script or "#!/bin/sh\nexit 1\n")
             ocr_cmd.chmod(0o755)
             restart = run_dir / "menu-restart"
             restart.write_text('#!/bin/sh\necho "restart $1" >> "$D/logs/driver.log"\n')
@@ -150,20 +247,37 @@ class De25CoreRestoreTests(unittest.TestCase):
             environment.update(
                 {
                     "D": str(run_dir),
-                    "STATUS": str(status),
+                    "STATUS": str(ledger_path),
                     "VERIFY_RC": str(verifier_rc),
-                    "CAPTURE_RC": str(capture_rc),
-                    "FIRST_OCR": first_ocr,
-                    "PROBE_OCR": probe_ocr,
-                    "RECHECK_OCR": recheck_ocr,
-                    "OCR": ocr,
-                    "HIL_DE25_MENU_BACK_CMD": str(back),
-                    "HIL_DE25_MENU_OCR_CMD": str(ocr_cmd),
-                    "HIL_DE25_MENU_RESTART_CMD": str(restart),
+                    "STATUS_RC": str(status_rc),
+                    "STATUS_JSON": "" if status is None else status,
+                    "SERIAL_TEXT": serial,
+                    "HIL_DE25_MENU_STATUS_CMD": str(status_cmd),
+                    "HIL_DE25_MENU_SERIAL_CMD": str(serial_cmd),
                     "HIL_DE25_RESTORE_RECHECK_SECS": "1",
                     "HIL_DE25_RESTORE_RECHECK_INTERVAL": "1",
                 }
             )
+            for key in (
+                "HIL_DE25_MENU_OCR_CMD",
+                "HIL_DE25_MENU_BACK_CMD",
+                "HIL_DE25_MENU_RESTART_CMD",
+                "HIL_DE25_FRAMEBUFFER_READER",
+                "HIL_DE25_UNREADY_READS",
+                "MENU_READER",
+                "SDK_CXX",
+            ):
+                environment.pop(key, None)
+            if ocr_script is not None:
+                environment.update(
+                    {
+                        "HIL_DE25_MENU_OCR_CMD": str(ocr_cmd),
+                        "HIL_DE25_MENU_BACK_CMD": str(back),
+                        "HIL_DE25_MENU_RESTART_CMD": str(restart),
+                    }
+                )
+            if extra_env:
+                environment.update(extra_env)
             result = subprocess.run(
                 ["bash", "-c", harness],
                 check=False,
@@ -172,7 +286,7 @@ class De25CoreRestoreTests(unittest.TestCase):
                 env=environment,
             )
 
-            ledger = status.read_text()
+            ledger = ledger_path.read_text()
             log_path = run_dir / "logs/driver.log"
             if not log_path.exists():
                 self.fail(
@@ -194,96 +308,231 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertNotIn("restore verified; TRWU8J8G released FREE", log)
         self.assertEqual(verdict, "FAIL\n")
 
-    def test_successful_verification_and_visible_menu_release_kit(self) -> None:
-        for ocr in (
-            "Home\n\n= FES",
-            "FES | Library\nB home GUIDE settings",
-            "Welcome to FES",
-            "Step 1 of 4\nSome computers have their built-in software",
-        ):
-            with self.subTest(ocr=ocr):
-                result, ledger, log, verdict = self.run_restore_epilogue(verifier_rc=0, ocr=ocr)
-
-                self.assertEqual(result.returncode, 0, log)
-                self.assertIn("KIT D25 FREE (baseline verified)", ledger)
-                self.assertNotIn("KIT D25 RESTORE_INCOMPLETE", ledger)
-                self.assertIn("restored MENU verified in", log)
-                self.assertNotIn("restarting fogcast-tenfoot", log)
-                self.assertEqual(verdict, "PASS\n")
-
-    def test_retry_waits_for_menu_after_room_error(self) -> None:
-        result, ledger, log, verdict = self.run_restore_epilogue(
-            verifier_rc=0, first_ocr="Home\n= FES\nRoom failed: Home"
-        )
+    def test_successful_verification_and_ready_status_release_kit(self) -> None:
+        # Screen text is not the gate. First-run wording used to be misread.
+        result, ledger, log, verdict = self.run_restore_epilogue(verifier_rc=0, status=ready_status())
 
         self.assertEqual(result.returncode, 0, log)
         self.assertIn("KIT D25 FREE (baseline verified)", ledger)
-        # One overlay probe, then the menu check's two frames. The probe is a
-        # normal menu, so Back is not pressed and the room-error frame is skipped.
-        self.assertEqual(log.splitlines().count("capture"), 3)
-        self.assertIn("/2.txt", log)
-        self.assertNotIn("back", log.splitlines())
-        self.assertNotIn("restarting fogcast-tenfoot", log)
+        self.assertNotIn("KIT D25 RESTORE_INCOMPLETE", ledger)
+        self.assertIn("restored MENU verified from runtime status", log)
+        self.assertNotIn("serial", log.splitlines())
+        self.assertEqual(log.splitlines().count("status"), 2)
         self.assertEqual(verdict, "PASS\n")
 
-    def test_room_overlay_gets_one_back_press_before_menu_check(self) -> None:
-        # The SA2 and Dreamcast boot runs of 4-5 Dec: "Room failed: Home ... B reopens Home".
+    def test_serial_marker_releases_when_status_is_unavailable(self) -> None:
+        # The first-run screen is valid. The line is the marker, not the OCR words around it.
+        serial = "Step 1 of 4\nSome computers have their built-in software\nFES_MENU_READY seq=3 package=menu\n"
         result, ledger, log, verdict = self.run_restore_epilogue(
-            verifier_rc=0, probe_ocr="Room failed: Home\nB reopens Home.")
+            verifier_rc=0, status_rc=1, serial=serial, package="menu")
+
         self.assertEqual(result.returncode, 0, log)
-        self.assertEqual(log.splitlines().count("back"), 1)
-        self.assertIn("pressing Back once", log)
         self.assertIn("KIT D25 FREE (baseline verified)", ledger)
+        self.assertNotIn("KIT D25 RESTORE_INCOMPLETE", ledger)
+        self.assertIn("restored MENU verified from serial marker", log)
+        self.assertIn("seq=3", log)
         self.assertEqual(verdict, "PASS\n")
 
-    def test_non_menu_frames_keep_kit_claimed(self) -> None:
-        for ocr in ("", "FES | Now playing\nB home"):
-            with self.subTest(ocr=ocr):
-                result, ledger, log, verdict = self.run_restore_epilogue(verifier_rc=0, ocr=ocr)
+    def test_candidate_package_marker_keeps_kit_claimed(self) -> None:
+        serial = "FES_MENU_READY seq=8 package=candidate\n"
+        result, ledger, log, verdict = self.run_restore_epilogue(
+            verifier_rc=0, status_rc=1, serial=serial, package="baseline-menu")
+
+        self.assertEqual(result.returncode, 1, log)
+        self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
+        self.assertNotIn("restored MENU verified", log)
+        self.assertEqual(verdict, "FAIL\n")
+
+    def test_missing_marker_keeps_kit_claimed(self) -> None:
+        for serial in ("", "Step 1 of 4\nRoom failed: Welcome\n"):
+            with self.subTest(serial=serial):
+                result, ledger, log, verdict = self.run_restore_epilogue(
+                    verifier_rc=0, status_rc=1, serial=serial)
 
                 self.assertEqual(result.returncode, 1, log)
                 self.assertNotIn("KIT D25 FREE (baseline verified)", ledger)
                 self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
                 self.assertIn("DE25 restored MENU not verified", log)
-                # One overlay probe, then the 12-frame MENU check.
-                self.assertEqual(log.splitlines().count("capture"), 13)
-                self.assertEqual(log.splitlines().count("back"), 0)
+                self.assertIn("restored MENU marker not ready", log)
                 self.assertNotIn("restarting fogcast-tenfoot", log)
                 self.assertEqual(verdict, "FAIL\n")
 
-    def test_room_failed_after_back_restarts_tenfoot_once(self) -> None:
+    def test_unhealthy_status_does_not_pass_on_screen_words(self) -> None:
+        unhealthy = json.dumps({
+            "menu_display": {
+                "available": True,
+                "displayed_sequence": 4,
+                "live": {
+                    "enabled": True,
+                    "faulted": True,
+                    "displayed_sequence": 4,
+                    "scanout_frame": "matching",
+                    "recovery_abandoned": False,
+                },
+            }
+        })
         result, ledger, log, verdict = self.run_restore_epilogue(
-            verifier_rc=0, ocr="Room failed: Welcome")
+            verifier_rc=0, status=unhealthy, serial="Welcome to FES\nHome\n")
 
         self.assertEqual(result.returncode, 1, log)
-        self.assertNotIn("KIT D25 FREE (baseline verified)", ledger)
         self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
-        self.assertIn("DE25 restored MENU not verified", log)
-        self.assertEqual(log.splitlines().count("back"), 1)
-        self.assertIn("restarting fogcast-tenfoot", log)
-        self.assertRegex(log, r"request [0-9a-f]{64}")
-        self.assertRegex(log, r"(?m)^restart [0-9a-f]{64}$")
-        # Probe, the frame that is still Room failed, and the single re-check.
-        self.assertEqual(log.splitlines().count("capture"), 3)
+        self.assertNotIn("restored MENU verified", log)
         self.assertEqual(verdict, "FAIL\n")
 
-    def test_restart_then_first_run_welcome_releases_kit(self) -> None:
+    def test_one_share_opening_menu_is_a_single_read(self) -> None:
         result, ledger, log, verdict = self.run_restore_epilogue(
             verifier_rc=0,
-            probe_ocr="Room failed: Welcome",
-            first_ocr="Room failed: Welcome",
-            recheck_ocr="Step 1 of 4\nSome computers have their built-in software",
-            ocr="unused",
+            status_rc=1,
+            ocr_script=ONE_SHARE_READER,
+            extra_env={"START_OCR": "Home\n\n= FES", "AFTER_BACK_OCR": "unused", "AFTER_RESTART_OCR": "unused"},
         )
 
         self.assertEqual(result.returncode, 0, log)
         self.assertIn("KIT D25 FREE (baseline verified)", ledger)
-        self.assertNotIn("KIT D25 RESTORE_INCOMPLETE", ledger)
+        self.assertEqual(log.splitlines().count("capture"), 1)
+        self.assertNotIn("back", log.splitlines())
+        self.assertNotIn("restarting fogcast-tenfoot", log)
+        self.assertNotIn(READER_ERROR, log)
+        self.assertEqual(verdict, "PASS\n")
+
+    def test_one_share_room_failed_reads_again_only_after_back(self) -> None:
+        result, ledger, log, verdict = self.run_restore_epilogue(
+            verifier_rc=0,
+            status_rc=1,
+            ocr_script=ONE_SHARE_READER,
+            extra_env={
+                "START_OCR": "Room failed: Welcome",
+                "AFTER_BACK_OCR": "Welcome to FES",
+                "AFTER_RESTART_OCR": "unused",
+            },
+        )
+
+        self.assertEqual(result.returncode, 0, log)
+        self.assertIn("KIT D25 FREE (baseline verified)", ledger)
         self.assertEqual(log.splitlines().count("back"), 1)
-        self.assertIn("restarting fogcast-tenfoot", log)
-        self.assertEqual(sum(line.startswith("restart ") for line in log.splitlines()), 1)
+        self.assertEqual(log.splitlines().count("capture"), 2)
+        self.assertNotIn("restarting fogcast-tenfoot", log)
+        self.assertNotIn(READER_ERROR, log)
         self.assertIn("(welcome)", log)
         self.assertEqual(verdict, "PASS\n")
+
+    def test_unready_opening_share_restarts_tenfoot_once(self) -> None:
+        result, ledger, log, verdict = self.run_restore_epilogue(
+            verifier_rc=0,
+            status_rc=1,
+            ocr_script=ONE_SHARE_READER,
+            extra_env={
+                "FAIL_FIRST_SHARE": "1",
+                "START_OCR": "unused",
+                "AFTER_BACK_OCR": "unused",
+                "AFTER_RESTART_OCR": "Step 1 of 4\nSome computers have their built-in software",
+                "HIL_DE25_UNREADY_READS": "3",
+            },
+        )
+
+        self.assertEqual(result.returncode, 0, log)
+        self.assertIn("KIT D25 FREE (baseline verified)", ledger)
+        self.assertNotIn("restored MENU not visible", ledger)
+        self.assertNotIn("DE25 restored MENU not verified", log)
+        self.assertEqual(log.splitlines().count("capture"), 2)
+        self.assertEqual(sum(line.startswith("restart ") for line in log.splitlines()), 1)
+        self.assertIn(READER_ERROR, log)
+        self.assertIn("(welcome)", log)
+        self.assertEqual(verdict, "PASS\n")
+
+    def test_unready_after_the_restart_names_the_reader_error(self) -> None:
+        result, ledger, log, verdict = self.run_restore_epilogue(
+            verifier_rc=0,
+            status_rc=1,
+            ocr_script=ONE_SHARE_READER,
+            extra_env={
+                "FAIL_EVERY_SHARE": "1",
+                "START_OCR": "unused",
+                "AFTER_BACK_OCR": "unused",
+                "AFTER_RESTART_OCR": "unused",
+                "HIL_DE25_UNREADY_READS": "2",
+            },
+        )
+
+        self.assertEqual(result.returncode, 1, log)
+        self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
+        self.assertNotIn("KIT D25 FREE (baseline verified)", ledger)
+        self.assertNotIn("restored MENU not visible", ledger)
+        self.assertNotIn("could not verify restore", ledger)
+        self.assertIn(f"MENU reader failed: {READER_ERROR}", ledger)
+        self.assertIn(f"DE25 MENU reader failed: {READER_ERROR}", log)
+        self.assertNotIn("DE25 restored MENU not verified", log)
+        self.assertEqual(sum(line.startswith("restart ") for line in log.splitlines()), 1)
+        self.assertEqual(log.splitlines().count("capture"), 3)
+        self.assertEqual(verdict, "FAIL\n")
+
+    def test_ready_status_does_not_share_the_framebuffer(self) -> None:
+        result, ledger, log, verdict = self.run_restore_epilogue(
+            verifier_rc=0,
+            status=ready_status(),
+            ocr_script=ONE_SHARE_READER,
+            extra_env={"START_OCR": "Room failed: Welcome", "AFTER_BACK_OCR": "unused", "AFTER_RESTART_OCR": "unused"},
+        )
+
+        self.assertEqual(result.returncode, 0, log)
+        self.assertIn("restored MENU verified from runtime status", log)
+        self.assertEqual(log.splitlines().count("capture"), 0)
+        self.assertNotIn("restarting fogcast-tenfoot", log)
+        self.assertEqual(verdict, "PASS\n")
+        self.assertIn("KIT D25 FREE (baseline verified)", ledger)
+
+    def test_rejected_status_and_marker_are_not_replaced_by_a_share(self) -> None:
+        welcome = {"START_OCR": "Welcome to FES", "AFTER_BACK_OCR": "unused", "AFTER_RESTART_OCR": "unused"}
+        unhealthy = json.dumps({
+            "menu_display": {
+                "available": True,
+                "displayed_sequence": 4,
+                "live": {
+                    "enabled": True,
+                    "faulted": True,
+                    "displayed_sequence": 4,
+                    "scanout_frame": "matching",
+                    "recovery_abandoned": False,
+                },
+            }
+        })
+        cases = (
+            {"status": unhealthy, "status_rc": 0, "serial": "", "package": ""},
+            {
+                "status": None,
+                "status_rc": 1,
+                "serial": "FES_MENU_READY seq=8 package=candidate\n",
+                "package": "baseline-menu",
+            },
+        )
+        for case in cases:
+            with self.subTest(**case):
+                result, ledger, log, verdict = self.run_restore_epilogue(
+                    verifier_rc=0,
+                    status=case["status"],
+                    status_rc=case["status_rc"],
+                    serial=case["serial"],
+                    package=case["package"],
+                    ocr_script=ONE_SHARE_READER,
+                    extra_env=welcome,
+                )
+                self.assertEqual(result.returncode, 1, log)
+                self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
+                self.assertNotIn("restored MENU verified", log)
+                self.assertEqual(log.splitlines().count("capture"), 0)
+                self.assertNotIn("restarting fogcast-tenfoot", log)
+                self.assertEqual(verdict, "FAIL\n")
+
+    def test_smoke_boundaries_are_taken_before_the_activation(self) -> None:
+        source = DRIVER.read_text()
+        activate = source.index('--action activate --candidate "$SW_BUNDLE_ID"')
+        recorded = source.index("live menu boundary before activation")
+        self.assertLess(recorded, activate)
+        menu = (ROOT / "scripts/powerboat/hil-de25-menu.py").read_text()
+        run = menu[menu.index("def run():"):]
+        self.assertLess(run.index("refresh_live_boundary()"), run.index("session/stop"))
+        self.assertEqual(run.count("refresh_boundary=False"), 2)
+        self.assertNotIn("wait_for_structured_menu()", run)
 
     def test_restore_menu_check_does_not_open_hdmi(self) -> None:
         source = DRIVER.read_text()
@@ -291,12 +540,243 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertNotIn("fes-ms2109-hil", epilogue)
         self.assertNotIn("ffmpeg", epilogue)
         self.assertNotIn("tesseract", epilogue)
+        self.assertIn("de25_menu_ready.py", epilogue)
         self.assertIn("capture_menu_ocr", epilogue)
         self.assertIn("menu_label", epilogue)
+        self.assertIn("de25_menu_back", epilogue)
         self.assertIn("fes-kit-software restart-service fogcast-tenfoot --request-id", epilogue)
+        self.assertLess(
+            epilogue.index("capture_restored_menu || menu_rc"),
+            epilogue.index("check_restored_menu && RESTORE=1"),
+        )
+        self.assertIn("FES_MENU_READY", epilogue)
+        self.assertIn("--package", epilogue)
+        self.assertLess(source.index("capture_baseline_menu_marker || true"), source.index("MUTATED=1"))
+        self.assertLess(
+            source.index("record_menu_restore_boundary || true"),
+            source.index('--requester "lander-hilq-$PR-restore"'))
+        self.assertNotIn("grep -h FES_MENU_READY", source)
+        self.assertIn("HIL_DE25_MENU_SCRIPTS", source)
+        self.assertIn("resolve_menu_scripts", source)
+        self.assertLess(source.index("resolve_menu_scripts"), source.index("CLAIMED=1"))
 
-    def test_capture_failure_cannot_reuse_stale_menu(self) -> None:
-        result, ledger, log, verdict = self.run_restore_epilogue(verifier_rc=0, capture_rc=124)
+    def _marker_shell(self) -> str:
+        source = DRIVER.read_text()
+        start = source.index("menu_log_since_boundary(){")
+        end = source.index("# end install_menu_marker_cmds")
+        return source[start:end]
+
+    def _bin_without_stat(self) -> str:
+        root = Path(tempfile.mkdtemp(prefix="fes-no-stat-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        bindir = root / "bin"
+        bindir.mkdir()
+        for name in ("ls", "wc", "tail", "cat"):
+            os.symlink(shutil.which(name), bindir / name)
+        return str(bindir)
+
+    def test_log_boundary_drops_bytes_from_before_the_restore(self) -> None:
+        fn = self._marker_shell().split("# end menu_log_since_boundary", 1)[0]
+        bindir = self._bin_without_stat()
+
+        def read(directory: Path, present: str, inode: str, offset: int) -> str:
+            result = subprocess.run(
+                ["/bin/bash", "-c", fn + "\nmenu_log_since_boundary\n"],
+                check=False, capture_output=True, text=True,
+                env={
+                    **os.environ, "PATH": bindir, "LOG_DIR": str(directory),
+                    "BOUNDARY_PRESENT": present, "BOUNDARY_INODE": inode,
+                    "BOUNDARY_OFFSET": str(offset),
+                },
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            log = directory / "supervisor.log"
+            log.write_text("FES_MENU_READY seq=4 package=baseline\n")
+            inode = str(log.stat().st_ino)
+            offset = log.stat().st_size
+            with log.open("a") as handle:
+                handle.write("FES_MENU_READY seq=1 package=baseline\n")
+            fresh = read(directory, "1", inode, offset)
+            self.assertNotIn("seq=4", fresh)
+            self.assertIn("seq=1", fresh)
+
+            rotated = Path(tempfile.mkdtemp())
+            self.addCleanup(shutil.rmtree, rotated, True)
+            previous = rotated / "supervisor.log"
+            previous.write_text("FES_MENU_READY seq=4 package=candidate\n")
+            old_inode = str(previous.stat().st_ino)
+            old_size = previous.stat().st_size
+            previous.rename(rotated / "supervisor.log.1")
+            (rotated / "supervisor.log").write_text("FES_MENU_READY seq=1 package=baseline\n")
+            after_rotation = read(rotated, "1", old_inode, old_size)
+            self.assertNotIn("candidate", after_rotation)
+            self.assertIn("seq=1", after_rotation)
+
+            absent = Path(tempfile.mkdtemp())
+            self.addCleanup(shutil.rmtree, absent, True)
+            (absent / "supervisor.log.1").write_text("FES_MENU_READY seq=9 package=ancient\n")
+            (absent / "supervisor.log").write_text("FES_MENU_READY seq=2 package=baseline\n")
+            created = read(absent, "0", "", 0)
+            self.assertNotIn("ancient", created)
+            self.assertIn("seq=2", created)
+
+    def test_boundary_fields_run_without_stat(self) -> None:
+        source = DRIVER.read_text()
+        start = source.index("menu_log_boundary_fields(){")
+        end = source.index("# end menu_log_boundary_fields")
+        fn = source[start:end]
+        self.assertNotIn("stat", fn)
+        since = source[source.index("menu_log_since_boundary(){"):source.index("# end menu_log_since_boundary")]
+        self.assertNotIn("stat", since)
+        bindir = self._bin_without_stat()
+        hidden = subprocess.run(
+            ["/bin/sh", "-c", "command -v stat"], check=False, capture_output=True, text=True,
+            env={**os.environ, "PATH": bindir})
+        self.assertNotEqual(hidden.returncode, 0)
+        with tempfile.TemporaryDirectory() as temporary:
+            log = Path(temporary) / "supervisor.log"
+            log.write_text("FES_MENU_READY seq=1 package=baseline\n")
+            result = subprocess.run(
+                ["/bin/sh", "-c", fn + "\nmenu_log_boundary_fields \"$1\"\n", "sh", str(log)],
+                check=False, capture_output=True, text=True,
+                env={**os.environ, "PATH": bindir})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), f"{log.stat().st_ino} {log.stat().st_size}")
+            absent = subprocess.run(
+                ["/bin/sh", "-c", fn + "\nmenu_log_boundary_fields \"$1\"\n", "sh", str(Path(temporary) / "missing")],
+                check=False, capture_output=True, text=True,
+                env={**os.environ, "PATH": bindir})
+            self.assertEqual(absent.returncode, 0, absent.stderr)
+            self.assertEqual(absent.stdout.strip(), "absent")
+
+    def test_absent_log_boundary_accepts_an_empty_inode(self) -> None:
+        body = self._marker_shell() + "\ninstall_menu_marker_cmds\n"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            evidence = root / "run"
+            (evidence / "logs").mkdir(parents=True)
+            (evidence / "out").mkdir()
+            policy = root / "policy"
+            policy.mkdir()
+            env = {**os.environ, "D": str(evidence), "KIT": "D25", "POLICY_DIR": str(policy)}
+            generated = subprocess.run(
+                ["bash", "-c", body], check=False, capture_output=True, text=True, env=env)
+            self.assertEqual(generated.returncode, 0, generated.stdout + generated.stderr)
+            script = (evidence / "out/menu-serial.sh").read_text()
+            self.assertNotIn("%q", script)
+            self.assertTrue(script.startswith("#!/bin/sh\n"))
+            preamble = script.split("\nexec ", 1)[0]
+            boundary = evidence / "out/menu-log-boundary"
+            boundary.write_text("present=0\ninode=\noffset=0\n")
+            absent = subprocess.run(
+                ["sh", "-c", preamble], check=False, capture_output=True, text=True)
+            self.assertEqual(absent.returncode, 0, absent.stderr)
+            self.assertNotIn("inode is not a number", absent.stderr)
+            boundary.write_text("present=1\ninode=\noffset=0\n")
+            recorded = subprocess.run(
+                ["sh", "-c", preamble], check=False, capture_output=True, text=True)
+            self.assertNotEqual(recorded.returncode, 0)
+            self.assertIn("inode is not a number", recorded.stderr)
+            boundary.write_text("present=0\ninode=1;echo\noffset=0\n")
+            injected = subprocess.run(
+                ["sh", "-c", preamble], check=False, capture_output=True, text=True)
+            self.assertNotEqual(injected.returncode, 0)
+            self.assertIn("inode is not a number", injected.stderr)
+
+    def test_baseline_package_comes_from_the_current_log(self) -> None:
+        source = DRIVER.read_text()
+        start = source.index("baseline_menu_package_line(){")
+        end = source.index("# Last FES_MENU_READY package while the kit")
+        fn = source[start:end]
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            (directory / "supervisor.log.1").write_text(
+                "FES_MENU_READY seq=3 package=rotated-baseline\n")
+            (directory / "supervisor.log").write_text(
+                "noise\nFES_MENU_READY seq=8 package=current-baseline\n")
+            current = subprocess.run(
+                ["bash", "-c", fn + "\nbaseline_menu_package_line \"$1\"\n", "bash", str(directory)],
+                check=False, capture_output=True, text=True)
+            self.assertEqual(current.returncode, 0, current.stderr)
+            self.assertEqual(current.stdout.strip(), "FES_MENU_READY seq=8 package=current-baseline")
+            (directory / "supervisor.log").write_text("tenfoot started\n")
+            rotated = subprocess.run(
+                ["bash", "-c", fn + "\nbaseline_menu_package_line \"$1\"\n", "bash", str(directory)],
+                check=False, capture_output=True, text=True)
+            self.assertEqual(rotated.stdout.strip(), "FES_MENU_READY seq=3 package=rotated-baseline")
+
+    def test_serial_reader_is_installed_when_the_status_reader_cannot_be_built(self) -> None:
+        body = self._marker_shell() + "\ninstall_menu_marker_cmds\n"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            evidence = root / "run"
+            (evidence / "logs").mkdir(parents=True)
+            (evidence / "out").mkdir()
+            policy = root / "policy"
+            policy.mkdir()
+            env = {**os.environ, "D": str(evidence), "KIT": "D25", "POLICY_DIR": str(policy)}
+            missing = subprocess.run(
+                ["bash", "-c", body], check=False, capture_output=True, text=True, env=env)
+            self.assertEqual(missing.returncode, 0, missing.stdout + missing.stderr)
+            serial = evidence / "out/menu-serial.sh"
+            live = evidence / "out/menu-serial-live.sh"
+            self.assertTrue(os.access(serial, os.X_OK))
+            self.assertTrue(os.access(live, os.X_OK))
+            live_text = live.read_text()
+            self.assertIn("menu-live-boundary", live_text)
+            self.assertNotIn("menu-log-boundary", live_text)
+            self.assertNotIn("grep", live_text)
+            self.assertNotIn("stat", live_text)
+            boundary_cmd = evidence / "out/menu-live-boundary.sh"
+            self.assertTrue(os.access(boundary_cmd, os.X_OK))
+            boundary_text = boundary_cmd.read_text()
+            self.assertIn("ls -i", boundary_text)
+            self.assertIn("wc -c", boundary_text)
+            self.assertNotIn("stat", boundary_text)
+            subprocess.run(["bash", "-n", str(live)], check=True)
+            subprocess.run(["bash", "-n", str(boundary_cmd)], check=True)
+            script = serial.read_text()
+            self.assertIn("menu-log-boundary", script)
+            self.assertNotIn("grep", script)
+            self.assertFalse((evidence / "out/menu-status.sh").exists())
+            subprocess.run(["bash", "-n", str(serial)], check=True)
+            self.assertIn("menu_log_since_boundary", (evidence / "out/menu-log-since.sh").read_text())
+
+            serial.unlink()
+            (evidence / "out/menu-log-since.sh").unlink()
+            source = policy / "de25_menu_status"
+            source.mkdir()
+            (source / "go.mod").write_text("module example.com/broken\n\ngo 1.22\n")
+            (source / "main.go").write_text("package main\nfunc main( {\n")
+            built = subprocess.run(
+                ["bash", "-c", body], check=False, capture_output=True, text=True, env=env)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            self.assertIn("restore marker will use the serial line only", built.stdout)
+            self.assertTrue(os.access(serial, os.X_OK))
+            self.assertFalse((evidence / "out/menu-status.sh").exists())
+
+            # The deployed runner's directory has no tool. The exact-head checkout does.
+            serial.unlink()
+            (evidence / "out/menu-log-since.sh").unlink()
+            shutil.rmtree(source)
+            checkout = root / "wt/scripts/powerboat/de25_menu_status"
+            checkout.mkdir(parents=True)
+            (checkout / "go.mod").write_text("module fes/de25menustatus\n\ngo 1.22\n")
+            (checkout / "main.go").write_text("package main\nimport \"os\"\nfunc main() { os.Stdout.Write([]byte(\"ok\\n\")) }\n")
+            found = subprocess.run(
+                ["bash", "-c", body], check=False, capture_output=True, text=True,
+                env={**env, "FES_SOURCE": str(root / "wt"), "ROOT": str(root)})
+            self.assertEqual(found.returncode, 0, found.stdout + found.stderr)
+            self.assertNotIn("tool is missing", found.stdout)
+            self.assertTrue((evidence / "out/de25-menu-status").is_file(), found.stdout + found.stderr)
+            self.assertTrue(os.access(evidence / "out/menu-status.sh", os.X_OK))
+
+    def test_status_read_failure_cannot_reuse_a_missing_marker(self) -> None:
+        result, ledger, log, verdict = self.run_restore_epilogue(verifier_rc=0, status_rc=1)
 
         self.assertEqual(result.returncode, 1)
         self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
@@ -309,7 +789,7 @@ class De25CoreRestoreTests(unittest.TestCase):
         epilogue = source[source.index(RESTORE_MARKER):]
         self.assertNotIn("POLICY_DIR/..", epilogue)
         self.assertIn("MENU_SCRIPTS", epilogue)
-        self.assertIn("HIL_DE25_FRAMEBUFFER_SCRIPTS", source)
+        self.assertIn("HIL_DE25_MENU_SCRIPTS", source)
         self.assertIn("resolve_menu_scripts", source)
         self.assertLess(source.index("resolve_menu_scripts"), source.index("CLAIMED=1"))
 
@@ -318,10 +798,10 @@ class De25CoreRestoreTests(unittest.TestCase):
         # ~/lander-hilq/hil-de25-core.sh. POLICY_DIR/.. is then the home
         # directory, not scripts/. The copy must find the checkout helper
         # and refuse a missing one before the kit claim.
-        helper = (ROOT / "scripts/de25_dreamcast_framebuffer.py").read_text()
+        ready = (ROOT / "scripts/de25_menu_ready.py").read_text()
         restore = (ROOT / "scripts/de25_restore.py").read_text()
         modules = {
-            "scripts/de25_dreamcast_framebuffer.py": helper,
+            "scripts/de25_menu_ready.py": ready,
             "scripts/de25_restore.py": restore,
         }
         kit_status = Path("/home/deano/kit-status")
@@ -334,13 +814,13 @@ class De25CoreRestoreTests(unittest.TestCase):
             checkout = root / "wt"
             head = _commit_checkout(checkout, {} if broken_checkout else files)
             if broken_checkout:
-                dest = checkout / "scripts/de25_dreamcast_framebuffer.py"
+                dest = checkout / "scripts/de25_menu_ready.py"
                 dest.parent.mkdir(parents=True)
                 dest.write_text("this is not a module\n")
             deployed_dir = root / "lander-hilq"
             deployed_dir.mkdir()
             # Nothing beside the copy, and nothing in its parent, is the helper.
-            self.assertFalse((deployed_dir.parent / "de25_dreamcast_framebuffer.py").exists())
+            self.assertFalse((deployed_dir.parent / "de25_menu_ready.py").exists())
             old_root = "ROOT=/home/deano/codex-jobs/de25-kit-parity-p3-20261116"
             script = DRIVER.read_text()
             self.assertIn(old_root, script)
@@ -357,7 +837,7 @@ class De25CoreRestoreTests(unittest.TestCase):
             env["PATH"] = str(tools) + os.pathsep + env.get("PATH", "")
             env["HIL_DE25_FRAMEBUFFER_READER"] = str(reader)
             if override is not None:
-                env["HIL_DE25_FRAMEBUFFER_SCRIPTS"] = str(override)
+                env["HIL_DE25_MENU_SCRIPTS"] = str(override)
             result = subprocess.run(
                 ["/bin/bash", str(deployed_dir / "hil-de25-core.sh"),
                  "D25", "398", head, str(root / "build"), str(evidence)],
@@ -379,7 +859,7 @@ class De25CoreRestoreTests(unittest.TestCase):
 
         missing = run("missing", {})
         self.assertEqual(missing.returncode, 3, missing.stdout + missing.stderr)
-        self.assertIn("needs scripts/de25_dreamcast_framebuffer.py", missing.stdout)
+        self.assertIn("needs scripts/de25_menu_ready.py", missing.stdout)
         self.assertNotIn("exact-head managed DE25 kit-software build failed", missing.stdout)
         self.assertNotIn("RESTORE_INCOMPLETE", missing.stdout + missing.stderr)
         self.assertEqual((missing.evidence / "verdict").read_text(), "NOTSTARTED\n")  # type: ignore[attr-defined]
@@ -388,7 +868,7 @@ class De25CoreRestoreTests(unittest.TestCase):
 
         override = Path(tempfile.mkdtemp(prefix="fes-de25-helper-override-"))
         self.addCleanup(shutil.rmtree, override, True)
-        (override / "de25_dreamcast_framebuffer.py").write_text(helper)
+        (override / "de25_menu_ready.py").write_text(ready)
         (override / "de25_restore.py").write_text(restore)
         chosen = run("override", {}, override=override)
         self.assertEqual(chosen.returncode, 3, chosen.stdout + chosen.stderr)
@@ -400,7 +880,7 @@ class De25CoreRestoreTests(unittest.TestCase):
 
         refused = run("override-missing", modules, override=override.parent)
         self.assertEqual(refused.returncode, 3, refused.stdout + refused.stderr)
-        self.assertIn("HIL_DE25_FRAMEBUFFER_SCRIPTS has no de25_dreamcast_framebuffer.py", refused.stdout)
+        self.assertIn("HIL_DE25_MENU_SCRIPTS has no de25_menu_ready.py", refused.stdout)
         self.assertNotIn("exact-head managed DE25 kit-software build failed", refused.stdout)
         self.assertNotIn("RESTORE_INCOMPLETE", refused.stdout + refused.stderr)
         self.assertEqual((refused.evidence / "verdict").read_text(), "NOTSTARTED\n")  # type: ignore[attr-defined]
@@ -491,10 +971,11 @@ class De25RestoreRecheckTests(unittest.TestCase):
             )
             status = run_dir / "kit-status.md"
             status.write_text("## KIT D25 IN USE (de25-j8g) — owner HILQ, PR 2246\n")
-            ocr_cmd = run_dir / "menu-ocr"
-            ocr_cmd.write_text('#!/bin/sh\nprintf "Home\\n\\n= FES\\n"\n')
-            ocr_cmd.chmod(0o755)
-            self.menu_ocr_cmd = str(ocr_cmd)
+            status_cmd = run_dir / "menu-status"
+            status_cmd.write_text('#!/bin/sh\nprintf "%s\\n" "$STATUS_JSON"\n')
+            status_cmd.chmod(0o755)
+            self.menu_status_cmd = str(status_cmd)
+            self.menu_status_json = ready_status()
             harness = "\n".join((
                 "set -euo pipefail",
                 f'D={run_dir}', f'STATUS={status}', f'FES_SOURCE={run_dir}/source', f'ROOT={run_dir}',
@@ -514,7 +995,9 @@ class De25RestoreRecheckTests(unittest.TestCase):
                 os.environ,
                 HIL_DE25_RESTORE_RECHECK_SECS="4",
                 HIL_DE25_RESTORE_RECHECK_INTERVAL="1",
-                HIL_DE25_MENU_OCR_CMD=self.menu_ocr_cmd,
+                HIL_DE25_MENU_STATUS_CMD=self.menu_status_cmd,
+                STATUS_JSON=self.menu_status_json,
+                HIL_DE25_MENU_SERIAL_CMD="/bin/true",
             )
             result = subprocess.run(["bash", "-c", harness], capture_output=True, text=True, env=environment, timeout=60)
             log = (run_dir / "logs/driver.log").read_text() if (run_dir / "logs/driver.log").exists() else ""

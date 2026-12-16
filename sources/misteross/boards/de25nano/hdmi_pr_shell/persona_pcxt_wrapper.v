@@ -58,8 +58,9 @@ module hdmi_pr_realcore_slot_pcxt (
     always @(posedge clk) machine_cold <= reset_q || firmware_restart;
 
     /* verilator lint_off PINCONNECTEMPTY */
-    fes_firmware_upload #(.AW(17), .BYTES(FIRMWARE_BYTES)) firmware (
+    fes_firmware_upload_resettable #(.AW(17), .BYTES(FIRMWARE_BYTES)) firmware (
         .clk(clk),
+        .reset(reset_q),
         .gpo(gpo_q),
         .gpi(firmware_gpi),
         .mailbox_gpo(mailbox_gpo),
@@ -95,7 +96,7 @@ module hdmi_pr_realcore_slot_pcxt (
     wire [7:0]   storage_index;
     wire [15:0]  storage_argument, storage_response_data;
 
-    fes_computer_mailbox_core #(
+    fes_computer_mailbox_core_resettable #(
         .ENABLE_PCXT_FLOPPY(1),
         .ENABLE_PCXT_FLOPPY_WRITE(1),
         .ENABLE_KEYBOARD(1),
@@ -111,6 +112,7 @@ module hdmi_pr_realcore_slot_pcxt (
         .UNIT0_MAX(`FES_COMPUTER_PCXT_FLOPPY_BYTES)
     ) gp_mailbox (
         .clk(clk),
+        .reset(reset_q),
         .gpo(mailbox_gpo),
         .build_id(PCXT_BUILD_ID),
         .gpi(mailbox_gpi),

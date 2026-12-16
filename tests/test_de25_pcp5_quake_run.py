@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -42,6 +43,7 @@ def quiet():
 
 class Fixture(unittest.TestCase):
     def setUp(self):
+        self._owner = run.OWNER
         self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.status = self.tmp / "STATUS.md"
         self.status.write_text("# J8G\n\n" + FREE_LINE + "\n")
@@ -49,6 +51,9 @@ class Fixture(unittest.TestCase):
         for name, value in (("STATUS", self.status), ("LOCKS", (self.tmp / "a.lock", self.tmp / "b.lock")),
                             ("BASELINE", self.tmp / "baseline.json")):
             self.enterContext(mock.patch.object(run, name, value))
+
+    def tearDown(self):
+        run.OWNER = self._owner
 
     def args(self, **changes):
         values = dict(dry_run=False, evidence=self.tmp / "evidence", head=HEAD, branch="claude/pcp5-kit-1way", sound_on=False, demo="demo1", keep_installed=False,
@@ -108,11 +113,35 @@ class Ledger(Fixture):
         self.assertEqual(self.status.read_bytes(), before)
         self.assertNotIn("start_host", session.calls)
 
+    def test_under_the_pool_its_claim_counts_as_free_and_its_locks_are_left_alone(self):
+        self.status.write_text(self.status.read_text() + "## " + run.pool_claim() + "; needs_video=False\n")
+        with run.LOCKS[0].open("a") as first, run.LOCKS[1].open("a") as second:
+            fcntl.flock(first, fcntl.LOCK_EX)
+            fcntl.flock(second, fcntl.LOCK_EX)
+            with mock.patch.dict(os.environ, {run.POOL_HELD: "1", "DE25_SERIAL": run.SERIAL}):
+                session = self.session()
+                self.assertEqual(self.execute(session), 0)
+        self.assertIn(run.FREE, self.headings()[-1])
+
+    def test_under_the_pool_another_kit_or_owner_is_refused(self):
+        with mock.patch.dict(os.environ, {run.POOL_HELD: "1", "DE25_SERIAL": "TRWU0000"}):
+            session = self.session()
+            self.assertEqual(self.execute(session), 3)
+        self.status.write_text("## KIT D25 IN USE (de25-j8g) \u2014 owner someone\n")
+        before = self.status.read_bytes()
+        with mock.patch.dict(os.environ, {run.POOL_HELD: "1", "DE25_SERIAL": run.SERIAL}):
+            session = self.session()
+            self.assertEqual(self.execute(session), 3)
+        self.assertEqual(self.status.read_bytes(), before)
+
     def test_a_clean_session_claims_then_frees(self):
+        run.OWNER = run.DEFAULT_OWNER
         session = self.session()
         self.assertEqual(self.execute(session), 0)
         claim, free = self.headings()[-2:]
-        self.assertIn("KIT D25 IN USE (de25-j8g) — owner Claude pcp5 session, branch claude/pcp5-kit-1way, head " + HEAD, claim)
+        self.assertIn("KIT D25 IN USE (de25-j8g) — owner " + run.DEFAULT_OWNER
+                      + ", branch claude/pcp5-kit-1way, head " + HEAD, claim)
+        self.assertNotIn("Claude", claim)
         for words in ("core-only diagnostic", "not issue #40 qualification", "no kit-software install",
                       "no image or boot-config change", "evidence " + str(self.tmp / "evidence")):
             self.assertIn(words, claim)
@@ -228,6 +257,25 @@ class Ledger(Fixture):
         self.assertEqual(self.execute(session), 1)
         self.assertIn("RESTORE_INCOMPLETE", self.headings()[-1])
         self.assertIn("failed while closing", self.headings()[-1])
+
+    def test_the_written_ledger_names_the_owner_current_when_the_line_is_written(self):
+        run.OWNER = "Lander"
+        session = self.session()
+        self.assertEqual(self.execute(session), 0)
+        self.assertIn("owner Lander,", self.headings()[-2])
+        self.status.write_text("# J8G\n\n" + FREE_LINE + "\n")
+        run.OWNER = "other-agent"
+
+        def measure():
+            session.launches = 1
+            raise TypeError("launch broke")
+
+        session = self.session(measure=measure, settle=(False, "after_lease_free"))
+        self.assertEqual(self.execute(session), 1)
+        last = self.headings()[-1]
+        self.assertIn("KIT D25 RESTORE_INCOMPLETE", last)
+        self.assertIn("owner other-agent,", last)
+        self.assertNotIn("Lander", last)
 
 
 class Guard(Fixture):
@@ -492,9 +540,62 @@ class Evidence(Fixture):
         self.assertEqual(run.delta_directory("game"), "/media/fat/fogcast/core-data/media/" + expected.hexdigest())
 
 
+class Owner(unittest.TestCase):
+    """--owner beats $DE25_OWNER, which beats the neutral default. Ledger lines read that name when written."""
+    def setUp(self):
+        self._owner = run.OWNER
+
+    def tearDown(self):
+        run.OWNER = self._owner
+        run.use_kit("J8G")
+
+    def main(self, extra, env_owner):
+        argv = ["--package", "p.fcore", "--package-sha256", "x", "--head", HEAD, "--branch", "b",
+                "--evidence", "e", "--dry-run", *extra]
+        with mock.patch.dict(os.environ, {} if env_owner is None else {"DE25_OWNER": env_owner}):
+            if env_owner is None:
+                os.environ.pop("DE25_OWNER", None)
+            with mock.patch.object(run, "Session") as session, mock.patch.object(run.signal, "signal"):
+                session.return_value.execute.return_value = 0
+                self.assertEqual(run.main(argv), 0)
+                session.return_value.execute.assert_called_once()
+        return run.OWNER
+
+    def test_the_owner_flag_beats_the_environment(self):
+        self.assertEqual(self.main(["--owner", "from-flag"], "from-env"), "from-flag")
+        self.assertIn("owner from-flag,", run.claim_line(HEAD, "b", "e", "t"))
+        self.assertIn("owner from-flag,", run.incomplete_line(HEAD, "b", "why", "e", "t"))
+
+    def test_the_environment_beats_the_default(self):
+        self.assertEqual(self.main([], "from-env"), "from-env")
+        self.assertIn("owner from-env,", run.claim_line(HEAD, "b", "e", "t"))
+        self.assertIn("owner from-env,", run.incomplete_line(HEAD, "b", "why", "e", "t"))
+        self.assertNotEqual(run.OWNER, run.DEFAULT_OWNER)
+
+    def test_neither_set_uses_the_neutral_default(self):
+        self.assertEqual(self.main([], None), run.DEFAULT_OWNER)
+        self.assertNotIn("Claude", run.OWNER)
+        self.assertIn("owner " + run.DEFAULT_OWNER + ",", run.claim_line(HEAD, "b", "e", "t"))
+        self.assertIn("owner " + run.DEFAULT_OWNER + ",", run.incomplete_line(HEAD, "b", "why", "e", "t"))
+
+    def test_ledger_lines_read_the_owner_when_called(self):
+        run.OWNER = "first"
+        self.assertIn("owner first,", run.claim_line(HEAD, "b", "e", "t"))
+        self.assertIn("owner first,", run.incomplete_line(HEAD, "b", "why", "e", "t"))
+        run.OWNER = "second"
+        self.assertIn("owner second,", run.claim_line(HEAD, "b", "e", "t"))
+        self.assertNotIn("first", run.claim_line(HEAD, "b", "e", "t"))
+        self.assertIn("owner second,", run.incomplete_line(HEAD, "b", "why", "e", "t"))
+        self.assertNotIn("first", run.incomplete_line(HEAD, "b", "why", "e", "t"))
+
+
 class Kits(unittest.TestCase):
     """--kit picks one kit's ledger, baseline and identity; the guard then refuses every other kit."""
+    def setUp(self):
+        self._owner = run.OWNER
+
     def tearDown(self):
+        run.OWNER = self._owner
         run.use_kit("J8G")
 
     def test_cbl_binds_its_own_ledger_baseline_and_identity(self):

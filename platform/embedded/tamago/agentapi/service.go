@@ -209,9 +209,11 @@ type ServiceConfig struct {
 	ConsoleLog           ConsoleLogReader
 	Capabilities         CapabilitiesProvider
 	Development          DevelopmentController
+	DevInput             DevelopmentInputController
 	OnDevReboot          func()
 	HdmiPrShell          HdmiPrShellController
 	HdmiPrShellStore     HdmiPrShellStore
+	ContentPage          func() (port int, pin string)
 	HDMI                 *adv7513.HDMIController
 	Storage              *block.Metrics
 	Watchdog             *wdt.Supervisor
@@ -366,8 +368,14 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if cfg.Development != nil || cfg.Capabilities != nil {
 		rootHandler = newDevMux(rootHandler, cfg.Development, cfg.Capabilities, cfg.OnDevReboot, cfg.ReadOnly, cfg.Token, cfg.AllowUnauthenticated, cfg.MaxUploadBytes)
 	}
+	if cfg.DevInput != nil {
+		rootHandler = newDevInputMux(rootHandler, cfg.DevInput, cfg.ReadOnly, cfg.Token, cfg.AllowUnauthenticated)
+	}
 	if cfg.HdmiPrShell != nil || cfg.HdmiPrShellStore != nil {
 		rootHandler = newHdmiPrShellMux(rootHandler, cfg.HdmiPrShell, cfg.HdmiPrShellStore, cfg.ReadOnly, cfg.Token, cfg.AllowUnauthenticated)
+	}
+	if cfg.ContentPage != nil {
+		rootHandler = newContentPageMux(rootHandler, cfg.ContentPage, cfg.Token, cfg.AllowUnauthenticated)
 	}
 
 	httpSrv, err := cfg.Endpoint.NewHTTPServer(network.ServerConfig{

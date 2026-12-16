@@ -76,6 +76,7 @@ std::string PersonaSystemName(const De25HdmiPrShellPersona& persona)
 	if (persona.core_id == "fes.pong") return "pong";
 	if (persona.core_id == "fes.riscv") return "riscv";
 	if (persona.core_id == "fes.spectrum") return "spectrum";
+	if (persona.core_id == "fes.c64") return "c64";
 	if (persona.core_id == "fes.pcxt-dos") return "pcxt-dos";
 	return persona.id;
 }
@@ -242,6 +243,7 @@ Error PrevalidateDe25PrPersonaFirmware(const De25HdmiPrShellPersona& persona,
 	}
 	const std::uint32_t required_firmware_bytes =
 		(persona.core_id == "fes.spectrum") ? 16384u :
+		(persona.core_id == "fes.c64") ? 36864u :
 		(persona.core_id == "fes.pcxt-dos") ? 73728u : 0u;
 	if (required_firmware_bytes > 0) {
 		if (firmware_path.empty()) {
