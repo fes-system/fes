@@ -178,15 +178,11 @@ static void check_integer_store_precision_mask() {
         else m.fistp(dest);
         m.bytes({0x9b,0x0f,0x0b});
         m.run();
-        if (wide) {
-            check(m.rtl.pc==store+6 && m.word(dest)==2 && m.word(dest+4)==0 && !m.rtl.fp_st0_valid &&
-                  (m.rtl.fp_status&0x80a0)==0x80a0,"m64 FISTP lost its store/pop or deferred precision exception");
-        } else {
-            check(m.rtl.pc==store && m.word(dest)==untouched && m.word(dest+4)==untouched &&
-                  m.rtl.fp_st0_valid && m.rtl.fp_st0[0]==0 && m.rtl.fp_st0[1]==0xa0000000 &&
-                  m.rtl.fp_st0[2]==0x4000 && (m.rtl.fp_status&0x80a0)==0,
-                  "unsupported m32 FISTP precision mask changed memory, stack or flags");
-        }
+        // Either width stores, pops and leaves the precision exception for the WAIT.
+        check(m.rtl.pc==store+6 && m.word(dest)==2 && m.word(dest+4)==(wide ? 0 : untouched) && !m.rtl.fp_st0_valid &&
+              (m.rtl.fp_status&0x80a0)==0x80a0,
+              wide ? "m64 FISTP lost its store/pop or deferred precision exception" :
+                     "m32 FISTP lost its store/pop or deferred precision exception");
     }
 }
 

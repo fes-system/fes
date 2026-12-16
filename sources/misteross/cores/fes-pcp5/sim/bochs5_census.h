@@ -894,6 +894,9 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         with(1,"pi by log 0",&pi,zero);
         with(1,"zero by log 3",&zero,three); forms.back().exact=true;
         with(1,"pi by log of a denormal",&pi,denormal);
+        with(1,"-3.5 by log of a denormal",&minus_three_and_half,denormal);
+        with(1,"pi by log of a negative denormal",&pi,{0x8000,0x4000000000000001ull});
+        with(1,"pi by log of all ones below the smallest normal",&pi,{0x0000,0x7fffffffffffffffull});
         // FPATAN: each quadrant, a slope above and below one and one itself,
         // slopes too steep and too flat to tell from an axis, quotients too
         // small for a normal value, and the axes.
@@ -930,6 +933,9 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         with(3,"zero over 3",&zero,three); forms.back().exact=true;
         with(3,"pi over zero",&pi,zero); forms.back().exact=true;
         with(3,"pi over a denormal",&pi,denormal);
+        with(3,"minus pi over a denormal",&minus_pi,denormal);
+        with(3,"pi over a negative denormal",&pi,{0x8000,0x4000000000000001ull});
+        with(3,"1.5 2^-4000 over all ones below the smallest normal",&slight,{0x0000,0x7fffffffffffffffull});
         // FYL2XP1: x of either sign, too small to change, on each side of
         // where 1 + x is summed, at the end of its range and outside it.
         const Real minus_hundredth={0xbff8,0xa3d70a3d70a3d70aull};
@@ -975,6 +981,9 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         zero_with(1,"zero by log 0",zero,zero);
         zero_with(1,"minus pi by log 0",minus_pi,zero);
         zero_with(1,"pi by log -0",pi,minus_zero);
+        // The same with the zero divide unmasked: nothing is written or popped.
+        zero_with(1,"pi by log 0",pi,zero); control_to(0x037b," under 037b");
+        zero_with(1,"minus pi by log -0",minus_pi,minus_zero); control_to(0x037b," under 037b");
         zero_with(3,"minus zero over 3",minus_zero,three);
         zero_with(3,"zero over -3",zero,minus_three);
         zero_with(3,"minus zero over -3",minus_zero,minus_three);
@@ -1044,9 +1053,37 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             if (control!=0x037f) {
                 char word[24];
                 std::snprintf(word,sizeof word," under %04x",control);
+                // A control word that unmasks an exception follows FNCLEX:
+                // on the empty and the full stack the loads above have
+                // raised a stack fault, and an instruction that waits with
+                // that pending and unmasked never ends in the oracle, where
+                // CR0.NE is clear and nothing answers IRQ 13.
+                if ((control&0x3f)!=0x3f) forms.back().setup.insert(forms.back().setup.end(),{0xdb,0xe2});
                 control_to(control,word);
             }
         };
+        // FIST and FISTP of a word, a doubleword and a quadword under a
+        // control word that unmasks the precision exception, the invalid
+        // operation or everything: an inexact value, an exact one and one
+        // the format does not hold.
+        auto integer_store=[&](unsigned op,unsigned field,const char *text,const Real &x,unsigned control) {
+            Bytes loaded={0xdd,0xd8};                                   // FSTP ST(0)
+            load_real(loaded,x);
+            loaded.insert(loaded.end(),{0xd9,0xe5,0xdb,0xe2});          // FXAM; FNCLEX
+            add({},0,op,int(field),&packed);
+            char word[24];
+            std::snprintf(word,sizeof word," under %04x",control);
+            forms.back().setup=loaded; forms.back().stores=true; forms.back().name+=std::string(" of ")+text;
+            control_to(control,word);
+        };
+        for (unsigned control:{0x035fu,0x037eu,0x0340u,0x1332u}) {
+            struct Store { unsigned op, field; };
+            for (Store store:{Store{0xdf,2},Store{0xdf,3},Store{0xdb,2},Store{0xdb,3},Store{0xdf,7}}) {
+                integer_store(store.op,store.field,"pi",{0x4000,0xc90fdaa22168c235ull},control);
+                integer_store(store.op,store.field,"3",{0x4000,0xc000000000000000ull},control);
+                integer_store(store.op,store.field,"2^100",{0x4063,0x8000000000000000ull},control);
+            }
+        }
         packs("1",{0x3fff,0x8000000000000000ull},0x037f);
         packs("-1",{0xbfff,0x8000000000000000ull},0x037f);
         packs("123456789012345678",{0x4037,0xdb4da5d31879a700ull},0x037f);
@@ -1099,11 +1136,18 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         packs("10^18",{0x403a,0xde0b6b3a76400000ull},0x027f);
         packs("0.75",{0x3ffe,0xc000000000000000ull},0x027f);
         packs("123456789012345678",{0x4037,0xdb4da5d31879a700ull},0x027f);
-        // With the precision exception unmasked the store is refused, exact
-        // or not. No form unmasks the invalid operation:
-        // the oracle's step does not return from FBSTP under it.
+        // With the precision exception unmasked an inexact value is still
+        // stored and popped, and the exception is left pending. With the
+        // invalid operation unmasked a value the format does not hold is
+        // not stored and not popped.
         packs("0.75",{0x3ffe,0xc000000000000000ull},0x035f);
         packs("123456789012345678",{0x4037,0xdb4da5d31879a700ull},0x035f);
+        for (unsigned control:{0x037eu,0x0340u,0x1332u}) {
+            packs("0.75",{0x3ffe,0xc000000000000000ull},control);
+            packs("123456789012345678",{0x4037,0xdb4da5d31879a700ull},control);
+            packs("2^100",{0x4063,0x8000000000000000ull},control);
+            packs("infinity",{0x7fff,0x8000000000000000ull},control);
+        }
         packs("-2^100",{0xc063,0x8000000000000000ull},0x027f);
         packs("10^18",{0x403a,0xde0b6b3a76400000ull},0x007f);
         packs("0.75",{0x3ffe,0xc000000000000000ull},0x007f);
