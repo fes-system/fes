@@ -2,12 +2,15 @@
 // The CD path as the CDI 490's system ROM drives it: packets to the drive
 // stand-in through the slave's channel D, the table of contents and sectors
 // arriving in the MCD221's buffers with their flags and interrupt, and a
-// sector taken out by DMA. The disc is this bench's own.
+// sector taken out by DMA. The disc is this bench's own. Its audio sectors
+// played through the ADPCM buffers, against the decoder restated here from
+// Philips' US patent 5,483,619 with the core's CHOICEs.
 //
 // Prints PASS <name> or FAIL <name>: <detail> per check; exits 1 on a failure.
 #include "Vcdi_cd_top.h"
 #include "verilated.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -25,12 +28,35 @@ void equal(const std::string &name, uint64_t got, uint64_t want) {
     }
 }
 
-constexpr unsigned IER = 0x2584, ISR = 0x2586, BMAN = 0x2594, CCR = 0x2596, APCR = 0x25a6, ASTAT = 0x25aa, DMACTL = 0x25c2, IDR = 0x25c4;
+constexpr unsigned IER = 0x2584, ISR = 0x2586, TACS = 0x2588, BMAN = 0x2594, CCR = 0x2596, APCR = 0x25a6, ASTAT = 0x25aa, DMACTL = 0x25c2, IDR = 0x25c4;
 constexpr unsigned DATA0 = 0x1200, Q0 = 0x1b24, DATA1 = 0x1bc2, Q1 = 0x24e6;
-constexpr unsigned FRAME = 6000;
+constexpr unsigned FRAME = 12000;
 
 uint8_t bcd(unsigned v) { return uint8_t(v / 10 << 4 | v % 10); }
-// Byte i of the disc's frame n (from 00:02:00): sync, header, then a pattern.
+uint32_t mix(uint32_t v) {
+    v ^= v >> 16; v *= 0x7feb352d; v ^= v >> 15; v *= 0x846ca68b; return v ^ v >> 16;
+}
+
+// The disc's sound: from frame 300, regions of 140 frames, each with an
+// audio sector of channel 3 every `period` frames from its second frame,
+// all of one coding, and data sectors of channel 0 between.
+struct Region { unsigned period; uint8_t coding; };
+constexpr Region REGIONS[] = {{4, 0x01}, {6, 0x01}, {8, 0x00}, {8, 0x05}, {16, 0x04}};
+constexpr unsigned AUDIO_START = 300, REGION = 140, CHANNEL = 3;
+unsigned region_start(unsigned r) { return AUDIO_START + REGION * r; }
+// The region frame n is in, -1 if none, and whether it is an audio sector.
+int region(unsigned n) {
+    return n >= AUDIO_START && n < AUDIO_START + REGION * 5 ? int((n - AUDIO_START) / REGION) : -1;
+}
+bool audio(unsigned n) {
+    const int r = region(n);
+    return r >= 0 && (n - region_start(unsigned(r))) % REGIONS[r].period == 1;
+}
+// The k-th audio sector of region r.
+unsigned audio_frame(unsigned r, unsigned k) { return region_start(r) + 1 + k * REGIONS[r].period; }
+
+// Byte i of the disc's frame n (from 00:02:00): sync, header, then a pattern,
+// or a subheader and sound groups in the sound regions.
 uint8_t disc_byte(unsigned n, unsigned i) {
     const unsigned abs = n + 150;
     if (i < 12) return i == 0 || i == 11 ? 0x00 : 0xff;
@@ -38,14 +64,74 @@ uint8_t disc_byte(unsigned n, unsigned i) {
     if (i == 13) return bcd(abs / 75 % 60);
     if (i == 14) return bcd(abs % 75);
     if (i == 15) return 0x02;
+    const int r = region(n);
+    if (r >= 0 && i < 24) {
+        const unsigned j = (i - 16) % 4;
+        const bool a = audio(n);
+        return j == 0 ? 0x01 : j == 1 ? (a ? CHANNEL : 0) : j == 2 ? (a ? 0x64 : 0x08) : (a ? REGIONS[r].coding : 0);
+    }
+    if (r >= 0 && audio(n) && i < 24 + 18 * 128) {
+        const unsigned g = (i - 24) / 128, b = (i - 24) % 128;
+        // A sound parameter: bytes 4-7 and 12-15 repeat 0-3 and 8-11.
+        if (b < 16) return uint8_t(mix(n << 12 | g << 4 | (b & 11)) % 16 | (mix(n << 12 | g << 4 | (b & 11) | 1 << 11) & 0xf0));
+        return uint8_t(mix(n << 12 | i << 1 | 1 << 31));
+    }
     return uint8_t(n * 7 + i * 3 + (i >> 8));
 }
+
+// The decoder, restated: a word scaled by 2^(12-R), plus the prediction
+// K0 * s1 + K1 * s2 from the last two sums, the sums kept in 64ths of a
+// sample step and limited to a sample's range, a sample the sum rounded to
+// the nearest (halves up) and limited.
+struct Decoder {
+    int64_t s1[2] = {0, 0}, s2[2] = {0, 0};
+    int16_t one(unsigned c, unsigned word, unsigned range, unsigned filter) {
+        static const int K0[4] = {0, 60, 115, 98}, K1[4] = {0, 0, -52, -55};
+        const int64_t step = int16_t(uint16_t(word << 12)) >> range;
+        const int64_t prediction = K0[filter] * s1[c] + K1[filter] * s2[c];
+        int64_t sum = step * 64 + (prediction >= 0 ? prediction / 64 : -((-prediction + 63) / 64));
+        sum = std::clamp<int64_t>(sum, -32768 * 64, 32767 * 64);
+        s2[c] = s1[c];
+        s1[c] = sum;
+        return int16_t(std::min<int64_t>((sum + 32) >> 6, 32767));
+    }
+    // A sector's samples, as the core gives them: L << 16 | R, an 18.9 kHz one twice.
+    std::vector<uint32_t> sector(unsigned n) {
+        const uint8_t coding = disc_byte(n, 19);
+        const bool stereo = coding & 1, slow = coding & 4;
+        std::vector<uint32_t> out;
+        for (unsigned g = 0; g < 18; ++g) {
+            auto at = [&](unsigned b) { return disc_byte(n, 24 + 128 * g + b); };
+            auto play = [&](unsigned u, unsigned s, unsigned c) {
+                const uint8_t p = at(u < 4 ? u : u + 4), d = at(16 + 4 * s + u / 2);
+                return one(c, u & 1 ? d >> 4 : d & 15, p & 15, p >> 4 & 3);
+            };
+            auto give = [&](int16_t l, int16_t r) {
+                for (int t = slow ? 2 : 1; t; --t) out.push_back(uint32_t(uint16_t(l)) << 16 | uint16_t(r));
+            };
+            if (stereo)
+                for (unsigned u = 0; u < 8; u += 2)
+                    for (unsigned s = 0; s < 28; ++s) {
+                        const int16_t l = play(u, s, 0);
+                        give(l, play(u + 1, s, 1));
+                    }
+            else
+                for (unsigned u = 0; u < 8; ++u)
+                    for (unsigned s = 0; s < 28; ++s) {
+                        const int16_t v = play(u, s, 0);
+                        give(v, v);
+                    }
+        }
+        return out;
+    }
+};
 
 struct Part {
     Vcdi_cd_top top;
     uint64_t clocks = 0;
     int feed = -1;
     unsigned feed_frame = 0, asked = 0;
+    std::vector<uint32_t> sound;               // every sample the core gave, L << 16 | R
     void clock() {
         top.media_valid = 0;
         if (feed >= 0) {
@@ -55,6 +141,7 @@ struct Part {
         }
         top.eval();
         if (top.media_req) { feed = 0; feed_frame = top.media_frame; ++asked; }
+        if (top.audio_ce) sound.push_back(uint32_t(uint16_t(top.audio_left)) << 16 | uint16_t(top.audio_right));
         top.clk = 1;
         top.eval();
         top.clk = 0;
@@ -275,6 +362,108 @@ void contents() {
     equal("end: with the lead-out's track number", part.read(Q1) << 8 | part.read(Q1 + 2) >> 8, 0x41aa01);
 }
 
+// Where each of these sectors' samples is in what the core gave, in order
+// from `from`: the samples between one sector's and the next's, or -1 for a
+// sector not found whole and exact. All between must be silence.
+std::vector<long> find(const std::vector<uint32_t> &sound, size_t from, const std::vector<unsigned> &frames, bool &silent) {
+    Decoder decoder;
+    std::vector<long> gaps;
+    silent = true;
+    size_t at = from;
+    bool first = true;
+    for (unsigned n : frames) {
+        const std::vector<uint32_t> want = decoder.sector(n);
+        auto it = std::search(sound.begin() + long(at), sound.end(), want.begin(), want.end());
+        if (it == sound.end()) { gaps.push_back(-1); continue; }
+        const size_t found = size_t(it - sound.begin());
+        if (!first) gaps.push_back(long(found - at));
+        for (size_t k = at; !first && k < found; ++k) silent = silent && sound[k] == 0;
+        first = false;
+        at = found + want.size();
+    }
+    return gaps;
+}
+
+// Frames by frame until both ADPCM buffers hold a sector.
+void until_full(Part &part, unsigned limit) {
+    for (unsigned n = 0; n < limit && (part.read(BMAN) & 3) != 3; ++n)
+        for (unsigned k = 0; k < 100; ++k) part.clock();
+}
+
+void sound() {
+    // Region 0: stereo at 37.8 kHz, a sector every 4 frames, as long as it
+    // plays, started with one sector in.
+    {
+        Part part;
+        part.write(IER, 0x0005);
+        part.write(TACS, 1 << CHANNEL);
+        const unsigned at = region_start(0) + 150;
+        part.start(0xe1000000 | bcd(at / 4500) << 16 | bcd(at / 75 % 60) << 8 | bcd(at % 75));
+        part.packet(200);
+        part.packet(4 * FRAME);
+        uint16_t isr[2];
+        for (unsigned f = 0; f < 2; ++f) {
+            part.interrupt(2 * FRAME);
+            isr[f] = part.read(ISR);
+            part.write(BMAN, 0x003c);
+        }
+        equal("sound: a data sector, then an audio one of TACS: its Q alone for the host", uint32_t(isr[0]) << 16 | isr[1], 0x00050004);
+        equal("sound: the audio sector is in ADPCM buffer 0", part.read(BMAN) & 3, 1);
+        const size_t from = part.sound.size();
+        part.write(APCR, 0x0142);
+        bool second = false;
+        for (unsigned n = 0; n < 6 * FRAME / 100 && !second; ++n) {
+            second = part.read(BMAN) & 2;
+            for (unsigned k = 0; k < 100; ++k) part.clock();
+        }
+        equal("sound: the next one in buffer 1", second, 1);
+        for (unsigned n = 0; n < 6 * 4 * FRAME + 2 * FRAME; ++n) part.clock();
+        std::vector<unsigned> frames;
+        for (unsigned k = 0; k < 6; ++k) frames.push_back(audio_frame(0, k));
+        bool silent;
+        const std::vector<long> gaps = find(part.sound, from, frames, silent);
+        equal("sound: stereo, 37.8 kHz: six sectors exact, one after another",
+              std::count(gaps.begin(), gaps.end(), 0) == 5 && gaps.size() == 5, 1);
+        part.write(APCR, 0x0200);
+        equal("sound: stopping empties the ADPCM buffers", part.read(BMAN) & 3, 0);
+        const size_t stopped = part.sound.size();
+        for (unsigned n = 0; n < FRAME; ++n) part.clock();
+        bool quiet = part.sound.size() > stopped + 400;
+        for (size_t k = stopped + 2; k < part.sound.size(); ++k) quiet = quiet && part.sound[k] == 0;
+        equal("sound: and silence", quiet, 1);
+    }
+    // The other regions, each started with one sector in, but region 1: a
+    // sector each 6 frames, longer than it plays, and play started a period
+    // after both buffers are full, so the third sector finds no room and is
+    // dropped.
+    const char *names[] = {"", "stereo, 37.8 kHz, a sector dropped", "mono, 37.8 kHz", "stereo, 18.9 kHz", "mono, 18.9 kHz"};
+    for (unsigned r = 1; r < 5; ++r) {
+        Part part;
+        part.write(TACS, 1 << CHANNEL);
+        const unsigned at = region_start(r) + 150, period = REGIONS[r].period;
+        part.start(0xe1000000 | bcd(at / 4500) << 16 | bcd(at / 75 % 60) << 8 | bcd(at % 75));
+        part.packet(200);
+        part.packet(4 * FRAME);
+        if (r == 1) {
+            until_full(part, 2 * period * FRAME / 100 + 100);
+            for (unsigned n = 0; n < period * FRAME + FRAME / 2; ++n) part.clock();
+        } else
+            for (unsigned n = 0; n < 2 * period * FRAME / 100 && !(part.read(BMAN) & 1); ++n)
+                for (unsigned k = 0; k < 100; ++k) part.clock();
+        const size_t from = part.sound.size();
+        part.write(APCR, 0x0142);
+        for (unsigned n = 0; n < 5 * period * FRAME + 2 * FRAME; ++n) part.clock();
+        std::vector<unsigned> frames;
+        for (unsigned k = 0; k < 5; ++k) if (r != 1 || k != 2) frames.push_back(audio_frame(r, k));
+        bool silent;
+        const std::vector<long> gaps = find(part.sound, from, frames, silent);
+        bool whole = gaps.size() == frames.size() - 1 && gaps.front() == 0;
+        for (long g : gaps) whole = whole && g >= 0;
+        equal(std::string("sound: ") + names[r] + ": the sectors exact, in order, the first two together", whole, 1);
+        equal(std::string("sound: ") + names[r] + ": silence between", silent, 1);
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -282,6 +471,7 @@ int main(int argc, char **argv) {
     status();
     reading();
     contents();
+    sound();
     if (failures) {
         std::printf("cdi_cd: %d failures\n", failures);
         return 1;

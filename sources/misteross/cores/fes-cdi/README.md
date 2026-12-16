@@ -16,7 +16,7 @@ no board top, no package and no recipe.
 | Clock and non-volatile RAM | `rtl/cdi_m48t08.sv`: the M48T08's 8K bytes and its clock and calendar, with the read, write and stop bits. It takes a pulse each second from the machine. Nothing loads or saves its contents yet |
 | Slave processor, host side | `rtl/cdi_hc05i8_host.sv`: the MC68HC05i8's M68000 interface as the 68070 sees it, four channels of four-byte FIFOs each way with their status, interrupt and mode registers. The microcontroller's side is ports |
 | Slave processor, program | `rtl/cdi_slave.sv`: a stand-in, not the microcontroller's program, which is not public. It takes everything the host sends, answers a query (`hF0`-`hFF`) with a four-byte reply, and sends each of two pointers to the host as Philips' absolute coordinate device, when its state changes and at most about 29 times a second. The pointers are inputs shaped as `fes.pointer.absolute` gives them; nothing drives them yet. The channel to the CD drive is passed out untouched. **Not written:** the front display, the keys and remote control, a relative device (mouse or pad), and what any command other than a query does |
-| MCD221 CD interface and audio processor | `rtl/cdi_mcd221.sv`: a sector's way to the host. Frames from the drive go into its two sets of data and Q buffers in turn, with the flags in BMAN, the bits in ISR and the interrupt on INT2N; the host takes a sector out through the 68070's DMA channel 1; CCR turns decoding on and off; the identification register reads `hCD02`. The audio processor answers a request for its interrupt and does nothing else. **Not written:** sound of any kind (ADPCM, CD-DA, mixing), file and channel selection, a sector's or Q's error flags, R-W subcode, the self test. The microcode the ROM downloads is held and not run |
+| MCD221 CD interface and audio processor | `rtl/cdi_mcd221.sv`: a sector's way to the host. Frames from the drive go into its two sets of data and Q buffers in turn, with the flags in BMAN, the bits in ISR and the interrupt on INT2N; the host takes a sector out through the 68070's DMA channel 1; CCR turns decoding on and off; the identification register reads `hCD02`. Sound: an audio sector of a channel set in TACS goes to the two ADPCM buffers in turn instead of to the host, and the audio processor plays them, started and stopped through APCR, at 37.8 or 18.9 kHz, in mono or stereo, each sample through `rtl/cdi_adpcm.sv`, the 4-bit decoder of Philips' patent; it answers a request for its interrupt. **Not written:** 8-bit sound (level A), emphasis, CD-DA, mixing and volume, sound from buffers the host fills, file selection and the channel masks, a sector's or Q's error flags, R-W subcode, the self test. The microcode the ROM downloads is held and not run |
 | CD drive | `rtl/cdi_drive.sv`: a stand-in for the drive half of the IKAT's program, the CD7 and the disc, on the slave's channel D. It answers status, disc start and drive kind, opens and closes a tray, goes to a time and sends frames at 75 a second (a sector from the media port and its Q), sends a table of contents in the lead-in, holds, goes on and stops. The disc is one data track. **Not written:** audio tracks and CD-DA, more than one session, the drive's errors and its service tests, seek times that depend on distance. Nothing feeds the media port yet outside a bench |
 | Digital video | **Not written** |
 
@@ -374,7 +374,15 @@ interrupt and its clearing, 1024 words taken by DMA as the ROM takes a
 sector, the next frame a frame time later in the other buffers, hold and
 go on, decoding off, stop, words into the chip by DMA, the table of
 contents' four Q frames, the track's last sector and the lead-out after
-it, and the audio processor's answer.
+it, and the audio processor's answer. Its disc also has five regions of
+audio sectors with random sound groups, stereo and mono at 37.8 and
+18.9 kHz: an audio sector of a TACS channel gives the host its Q alone and
+lands in an ADPCM buffer; every sector played comes out whole and equal to
+the decoder restated in the bench from the patent with the module's
+choices, one after another when sectors come as fast as they play; a
+sector that comes with both buffers full is dropped and silence is played
+where it would have been; stopping empties the buffers and gives silence.
+The bench's frame is 12000 clocks: the module needs 16 clocks a sample.
 
 `machine` runs a program of this bench's own from the ROM: reset vectors
 through the swap, all four DRAM quarters, an absent address ending in the
@@ -443,6 +451,20 @@ For the board:
   application note AN1244, *A Single Board CD-i Player with MPEG*, in the
   1995 data book below: Motorola's own board with an MC68341, not a Philips
   player. Not yet used.
+- Philips' US patent 5,483,619, *Method and apparatus for editing an audio
+  signal* (<https://patents.google.com/patent/US5483619A/en>, page images
+  from <https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/5483619>,
+  `c2ab439de3aef954054e0f9f55f78af1d8e81c8ff822ee5c19146a318f14412d`),
+  columns 5 to 7, figure 2 and table 1: the CD-i ADPCM decoder, its gains,
+  its four filters' coefficients, the sound unit of 28 words and the
+  delays set to zero at the start. Read from the page images.
+- Pioneer's US patent 5,336,844, *Information storage medium and apparatus
+  for reproducing information therefrom*
+  (<https://patents.google.com/patent/US5336844A/en>, page images from
+  <https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/5336844>,
+  `d580b60cbb1c6f088b33b8249be2fffa4b9e3a250886d23a4be4c986e14db80a`),
+  figures 3 and 5: an audio sector's 18 sound groups of 128 bytes, each a
+  16-byte parameter part and 112 bytes of samples, and the levels' rates.
 
 Read and found not to settle the open points:
 

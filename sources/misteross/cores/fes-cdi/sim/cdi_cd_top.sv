@@ -27,7 +27,9 @@ module cdi_cd_top (
     output logic [19:0] media_frame,
     input  logic        media_valid,
     input  logic [7:0]  media_data,
-    output logic        tray_open
+    output logic        tray_open,
+    output logic        audio_ce,
+    output logic signed [15:0] audio_left, audio_right
 );
     logic       send, sent, ready, take, rx_valid, rx_q, rx_end;
     logic [7:0] to_host, from_host, rx_data;
@@ -37,13 +39,13 @@ module cdi_cd_top (
         .drive_send(send), .drive_wdata(to_host), .drive_sent(sent), .drive_ready(ready), .drive_rdata(from_host),
         .drive_take(take)
     );
-    cdi_drive #(.FRAME_CLOCKS(6000), .SEEK_FRAMES(3)) drive (
+    cdi_drive #(.FRAME_CLOCKS(12000), .SEEK_FRAMES(3)) drive (
         .clk, .reset, .send, .wdata(to_host), .sent, .ready, .rdata(from_host), .take,
         .rx_valid, .rx_q, .rx_data, .rx_end,
         .disc_present, .disc_frames, .disc_leadout, .media_req, .media_frame, .media_valid, .media_data, .tray_open
     );
-    cdi_mcd221 ciap (
+    cdi_mcd221 #(.FRAME_CLOCKS(12000)) ciap (
         .clk, .reset, .cs(c_cs), .we(c_we), .addr(c_addr), .wdata(c_wdata), .ack(c_ack), .rdata(c_rdata), .irq(c_irq),
-        .dma_req, .dma_ack, .dma_dtc, .dma_done, .dma_wdata, .dma_rdata, .rx_valid, .rx_q, .rx_data, .rx_end
+        .dma_req, .dma_ack, .dma_dtc, .dma_done, .dma_wdata, .dma_rdata, .rx_valid, .rx_q, .rx_data, .rx_end, .audio_ce, .audio_left, .audio_right
     );
 endmodule

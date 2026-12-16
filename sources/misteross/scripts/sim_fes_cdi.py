@@ -18,8 +18,8 @@ BENCHES = {
     'm48t08': ('cdi_m48t08', (RTL / 'cdi_m48t08.sv',), 'm48t08_tb.cpp'),
     'hc05i8_host': ('cdi_hc05i8_host', (RTL / 'cdi_hc05i8_host.sv',), 'hc05i8_host_tb.cpp'),
     'slave': ('cdi_slave', (RTL / 'cdi_slave.sv', RTL / 'cdi_hc05i8_host.sv'), 'slave_tb.cpp'),
-    'cd': ('cdi_cd_top', (SIM / 'cdi_cd_top.sv', RTL / 'cdi_slave.sv', RTL / 'cdi_hc05i8_host.sv', RTL / 'cdi_drive.sv', RTL / 'cdi_mcd221.sv'), 'cd_tb.cpp'),
-    'machine': ('cdi_machine', (RTL / 'cdi_machine.sv', RTL / 'cdi_mcd212.sv', RTL / 'cdi_mcd212_control.sv', RTL / 'cdi_mcd212_picture.sv', RTL / 'cdi_m48t08.sv', RTL / 'cdi_hc05i8_host.sv', RTL / 'cdi_slave.sv', RTL / 'cdi_mcd221.sv', RTL / 'cdi_drive.sv',
+    'cd': ('cdi_cd_top', (SIM / 'cdi_cd_top.sv', RTL / 'cdi_slave.sv', RTL / 'cdi_hc05i8_host.sv', RTL / 'cdi_drive.sv', RTL / 'cdi_mcd221.sv', RTL / 'cdi_adpcm.sv'), 'cd_tb.cpp'),
+    'machine': ('cdi_machine', (RTL / 'cdi_machine.sv', RTL / 'cdi_mcd212.sv', RTL / 'cdi_mcd212_control.sv', RTL / 'cdi_mcd212_picture.sv', RTL / 'cdi_m48t08.sv', RTL / 'cdi_hc05i8_host.sv', RTL / 'cdi_slave.sv', RTL / 'cdi_mcd221.sv', RTL / 'cdi_adpcm.sv', RTL / 'cdi_drive.sv',
                 *(M68070 / name for name in CPU)),
                 'machine_tb.cpp'),
 }

@@ -96,6 +96,10 @@ module cdi_machine #(
     input  logic [7:0]  media_data,
     output logic        tray_open,
 
+    // Sound from the MCD221: a stereo sample each time `audio_ce` is high, 37.8 kHz.
+    output logic        audio_ce,
+    output logic signed [15:0] audio_left, audio_right,
+
     input  logic        uart_tick, i2c_tick,
     input  logic        t1_in, t2_in,
     output logic        t1_out, t2_out, t1_oe, t2_oe,
@@ -129,11 +133,11 @@ module cdi_machine #(
     logic        ciap_irq, ciap_req, rx_valid, rx_q, rx_end;
     logic [15:0] ciap_dma;
     logic [7:0]  rx_data;
-    cdi_mcd221 ciap (
+    cdi_mcd221 #(.FRAME_CLOCKS(CD_FRAME_CLOCKS)) ciap (
         .clk, .reset, .cs(bus_req && ciap_cs), .we(bus_we), .addr(bus_addr[13:1]), .wdata(bus_wdata),
         .ack(ciap_ack), .rdata(ciap_rdata), .irq(ciap_irq),
         .dma_req(ciap_req), .dma_ack(ack1), .dma_dtc(dtc), .dma_done(done_low), .dma_wdata(ciap_dma), .dma_rdata(bus_rdata),
-        .rx_valid, .rx_q, .rx_data, .rx_end
+        .rx_valid, .rx_q, .rx_data, .rx_end, .audio_ce, .audio_left, .audio_right
     );
     logic       drive_send, drive_sent, drive_ready, drive_take;
     logic [7:0] drive_wdata, drive_rdata;

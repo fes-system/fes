@@ -24,12 +24,36 @@
 //               direction (set: chip to memory), bits 12-0 the word it
 //               starts at; the word steps with each operand and DONE ends it
 //   h25C4       identification register: hCD02, CIAP 1.5
+//   h2588 TACS  a bit for each of channels 0-15: an audio sector of a
+//               channel set here goes to the audio processor
+//   h25A6 APCR  also: a word with bit 8 starts playing, one with bit 9
+//               stops it
+//   h0000 ADPCM buffer 0, h0900 ADPCM buffer 1: the 2304 sound bytes of an
+//               audio sector, its 18 sound groups; BMAN bit 0/1 says the
+//               buffer holds a sector not yet played
 // Every other address holds what is written to it, the microcode the host
 // downloads included, and does nothing.
 //
-// Not written: the audio processor beyond that answer (ADPCM, CD-DA,
-// mixing: there is no sound), file and channel selection, the error flags of a sector or of
-// Q, the R-W subcode, the self test, the vector the chip can give.
+// Sound: the audio processor plays the buffers in turn while it is playing,
+// each sample through cdi_adpcm, and gives a stereo sample at 37.8 kHz,
+// paced from FRAME_CLOCKS, the clocks in a 75th of a second: 504 samples a
+// frame time. A sound group is 16 bytes of sound parameters, bytes 0-3 and
+// 8-11 the parameter bytes of units 0-7 (4-7 and 12-15 repeat them), and
+// 112 bytes of data, 28 rows of four bytes, unit 2k's word in the low four
+// bits of byte k of a row and unit 2k+1's in the high four; row s is the
+// units' sample s. A parameter byte is the range in bits 3-0 and the filter
+// in bits 5-4. The units of a group play in turn, in mono; in stereo units
+// 0, 2, 4 and 6 are the left and 1, 3, 5 and 7 the right. The coding byte
+// of the sector's subheader gives stereo (bit 0) and 18.9 kHz (bit 2). The
+// sound group's size and parts and the 18 groups a sector are in Pioneer's
+// US patent 5,336,844 (figure 3); the rest of the layout was read from a
+// disc and checked by decoding it and comparing with an emulator's sound.
+//
+// Not written: 8-bit sound (level A; a sector with bit 4 of its coding
+// byte plays silence), emphasis, CD-DA, the mixing and volume registers,
+// external audio, playing from a buffer the host fills, file selection and
+// the channel masks, the error flags of a sector or of Q, the R-W subcode,
+// the self test, the vector the chip can give.
 //
 // CHOICE, where the ROM's use does not settle it:
 //   - A written one clears a BMAN flag of bits 7-2. The ROM writes both
@@ -46,7 +70,25 @@
 //     cleared again, and its h0400 is the reset value the cdichips notes
 //     give; the ROM is not seen to need either.
 //   - The registers repeat every 16 KB: the chip has address pins A13-A1.
-module cdi_mcd221 (
+//   - An audio sector of a TACS channel goes to an ADPCM buffer while
+//     decoding is on, and not to a data buffer: the cdichips notes say it
+//     is decoded "without being passed to the host processor". Its Q is
+//     still given, as any sector's is.
+//   - The ROM writes APCR h0142 after it has set TACS and h0200 when it is
+//     done with the sound; bit 8 and bit 9 are taken as start and stop.
+//     Stopping empties both ADPCM buffers. Starting sets the decoder's
+//     delays to zero, as the beginning of reproduction does in Philips'
+//     patent, and plays from the start of the buffer it is pointed at.
+//     Sectors are taken while stopped too, until both buffers are full.
+//   - While nothing is ready to play the output is zero, and the delays
+//     keep their values.
+//   - An 18.9 kHz sample is given twice.
+//   - Stopping also points both the filling and the playing back at
+//     buffer 0; a sector that comes while both buffers are full is dropped
+//     and is not given to the host either.
+module cdi_mcd221 #(
+    parameter int FRAME_CLOCKS = 400000    // a 75th of a second in clocks
+) (
     input  logic        clk,
     input  logic        reset,
 
@@ -71,10 +113,14 @@ module cdi_mcd221 (
     input  logic        rx_valid,
     input  logic        rx_q,
     input  logic [7:0]  rx_data,
-    input  logic        rx_end
+    input  logic        rx_end,
+
+    // Sound: a stereo sample each time `audio_ce` is high.
+    output logic        audio_ce,
+    output logic signed [15:0] audio_left, audio_right
 );
-    localparam logic [12:0] IER = 13'h12c2, ISR = 13'h12c3, BMAN = 13'h12ca, CCR = 13'h12cb, APCR = 13'h12d3,
-                            ASTAT = 13'h12d5, DMACTL = 13'h12e1, IDR = 13'h12e2;
+    localparam logic [12:0] IER = 13'h12c2, ISR = 13'h12c3, TACS = 13'h12c4, BMAN = 13'h12ca, CCR = 13'h12cb,
+                            APCR = 13'h12d3, ASTAT = 13'h12d5, DMACTL = 13'h12e1, IDR = 13'h12e2;
 
     logic [15:0] ram [8192];
     logic [15:0] ier, isr;
@@ -85,23 +131,73 @@ module cdi_mcd221 (
     logic [7:0]  high;
     logic        dma_out;
     logic [12:0] dma_at;
+    logic [15:0] tacs;
+    logic        audio_sector, keep, aset;     // this frame is an audio one of TACS, there is room for it, and where
+    logic        mode2;
+    logic [7:0]  chan;
+    logic [7:0]  coding [2];                    // the coding byte of the sector in each
+
+    // ---- The audio processor.
+    typedef enum logic [2:0] {A_WAIT, A_PREAD, A_PARAM, A_WREAD, A_WORD, A_NEXT, A_PAIR} astate_t;
+    astate_t     astate;
+    logic        playing, pbuf;                 // the buffer being played
+    logic [4:0]  group;
+    logic [2:0]  unit;
+    logic [4:0]  row;
+    logic [5:0]  param;
+    logic [3:0]  nib;
+    logic signed [21:0] h1 [2], h2 [2];         // the delays, by channel
+    logic signed [15:0] got [2];                // the samples of this tick
+    logic        half;                          // the second giving of an 18.9 kHz sample
+    logic [31:0] pace;
+    logic        tick;
+    wire         stereo = coding[pbuf][0];
+    wire         slow = coding[pbuf][2];
+    wire         eight = coding[pbuf][4];
+    // The byte of the buffer a unit's parameter or its word for this row is in.
+    wire [11:0]  group_at = 12'(group) * 12'd128;
+    wire [11:0]  param_at = group_at + {9'd0, unit} + (unit[2] ? 12'd4 : 12'd0);
+    wire [11:0]  word_at = group_at + 12'd16 + 12'(row) * 12'd4 + 12'(unit[2:1]);
+    wire [12:0]  abase = pbuf ? 13'h0480 : 13'h0000;
+    logic [11:0] abyte;                         // the byte the player reads, a clock later in `aword`
+    logic [15:0] aword;
+    logic        alow;
+    wire [7:0]   abyte_v = alow ? aword[7:0] : aword[15:8];
+    wire         ach = stereo && unit[0];
+    logic signed [21:0] dsum;
+    logic signed [15:0] dsample;
+    cdi_adpcm decode (
+        .word(nib), .range(param[3:0]), .filter(param[5:4]), .s1(h1[ach]), .s2(h2[ach]), .sum(dsum), .sample(dsample)
+    );
+
+    // A stereo pair takes 12 clocks to decode, and must be done by the next sample.
+    if (FRAME_CLOCKS < 504 * 16) begin : too_fast
+        $error("cdi_mcd221: FRAME_CLOCKS leaves too few clocks a sample");
+    end
 
     assign irq = |(isr & ier);
     wire [12:0] data_base = set ? 13'h0de1 : 13'h0900;
     wire [12:0] q_base = set ? 13'h1273 : 13'h0d92;
     wire        mine = cs && !ack;
     wire        rx_word = rx_valid && (taking || (!between && decoding)) && (rx_q ? q_n[0] : main_n[0]);
+    // A sector's bytes 4-7 are its subheader: file, channel, submode, coding.
+    // Its 2304 sound bytes start at byte 12.
+    wire        to_audio = audio_sector && keep && !rx_q && main_n >= 12'd12 && main_n < 12'd2316;
+    wire [12:0] rx_at = rx_q ? q_base + 13'(q_n[3:1]) :
+                        to_audio ? (aset ? 13'h0480 : 13'h0000) + 13'((main_n - 12'd12) >> 1) : data_base + 13'(main_n[11:1]);
     wire        dma_step = dma_req && dma_ack && dma_dtc;
     wire [12:0] dma_next = dma_at + 13'(dma_step);
 
     always_ff @(posedge clk) begin
         ack <= 1'b0;
         dma_wdata <= ram[dma_next];
+        aword <= ram[abase + 13'(abyte[11:1])];
+        alow <= abyte[0];
         dma_at <= dma_next;
         if (dma_step && dma_done) dma_req <= 1'b0;
 
         // One write a clock: the drive's first, then the DMA's, then the host's.
-        if (rx_word) ram[rx_q ? q_base + 13'(q_n[3:1]) : data_base + 13'(main_n[11:1])] <= {high, rx_data};
+        if (rx_word) ram[rx_at] <= {high, rx_data};
         else if (dma_step && !dma_out) ram[dma_at] <= dma_rdata;
         else if (mine && we) ram[addr] <= wdata;
 
@@ -117,12 +213,30 @@ module cdi_mcd221 (
             if (!we && addr == ISR) isr <= 16'd0;
             if (we) unique case (addr)
                 IER: ier <= wdata;
+                TACS: tacs <= wdata;
                 BMAN: bman <= {bman[7:2] & ~wdata[7:2], bman[1:0] | wdata[1:0]};
                 CCR: if (wdata[8]) decoding <= 1'b0;
                      else if (wdata[2] || wdata[4]) decoding <= 1'b1;
-                APCR: if (wdata[5]) begin
-                    isr[3] <= 1'b1;
-                    audio_int <= 1'b1;
+                APCR: begin
+                    if (wdata[5]) begin
+                        isr[3] <= 1'b1;
+                        audio_int <= 1'b1;
+                    end
+                    if (wdata[9]) begin
+                        playing <= 1'b0;
+                        bman[1:0] <= 2'b00;
+                        aset <= 1'b0;
+                        pbuf <= 1'b0;
+                    end else if (wdata[8]) begin
+                        playing <= 1'b1;
+                        group <= 5'd0;
+                        unit <= 3'd0;
+                        row <= 5'd0;
+                        half <= 1'b0;
+                        astate <= A_WAIT;
+                        h1[0] <= 22'sd0; h2[0] <= 22'sd0;
+                        h1[1] <= 22'sd0; h2[1] <= 22'sd0;
+                    end
                 end
                 DMACTL: begin
                     dma_req <= wdata[14];
@@ -136,12 +250,31 @@ module cdi_mcd221 (
         if (rx_valid) begin
             between <= 1'b1;
             if (!between) taking <= decoding;
+            // The coding byte: the sector is an audio one of a channel TACS has.
+            if (!rx_q && main_n == 12'd3) mode2 <= rx_data == 8'h02;
+            if (!rx_q && main_n == 12'd5) chan <= rx_data;
+            // At the coding byte, `high` is the submode: bit 2 an audio sector.
+            if (taking && !rx_q && main_n == 12'd7 && mode2 && high[2] && chan < 8'd16 && tacs[chan[3:0]]) begin
+                audio_sector <= 1'b1;
+                keep <= !bman[{2'b00, aset}];
+                if (!bman[{2'b00, aset}]) coding[aset] <= rx_data;
+            end
             high <= rx_data;
             if (rx_q) q_n <= q_n + 4'd1;
             else main_n <= main_n + 12'd1;
         end
         if (rx_end) begin
-            if (taking) begin
+            if (taking && audio_sector) begin
+                if (keep) begin
+                    bman[{2'b00, aset}] <= 1'b1;
+                    aset <= !aset;
+                end
+                if (q_n != 4'd0) begin
+                    bman[set ? 5 : 4] <= 1'b1;
+                    isr[2] <= 1'b1;
+                end
+                set <= !set;
+            end else if (taking) begin
                 if (main_n != 12'd0) begin
                     bman[set ? 3 : 2] <= 1'b1;
                     isr[0] <= 1'b1;
@@ -154,12 +287,108 @@ module cdi_mcd221 (
             end
             between <= 1'b0;
             taking <= 1'b0;
+            audio_sector <= 1'b0;
             main_n <= 12'd0;
             q_n <= 4'd0;
         end
 
+        // The audio processor: a tick at 37.8 kHz, and between ticks the
+        // next samples decoded, a parameter byte and a word at a time.
+        tick <= 1'b0;
+        if (pace + 32'd504 >= 32'(FRAME_CLOCKS)) begin
+            pace <= pace + 32'd504 - 32'(FRAME_CLOCKS);
+            tick <= 1'b1;
+        end else pace <= pace + 32'd504;
+        audio_ce <= tick;
+        if (tick) begin
+            audio_left <= got[0];
+            audio_right <= got[1];
+        end
+        if (!playing) begin
+            astate <= A_WAIT;
+            got[0] <= 16'sd0;
+            got[1] <= 16'sd0;
+        end else unique case (astate)
+            A_WAIT: if (tick) begin
+                if (!bman[{2'b00, pbuf}] || eight) begin
+                    got[0] <= 16'sd0;
+                    got[1] <= 16'sd0;
+                    // A sector of 8-bit sound is passed over.
+                    if (bman[{2'b00, pbuf}] && eight) begin
+                        bman[{2'b00, pbuf}] <= 1'b0;
+                        pbuf <= !pbuf;
+                    end
+                end else if (slow && half) half <= 1'b0;
+                else begin
+                    half <= slow;
+                    abyte <= param_at;
+                    astate <= A_PREAD;
+                end
+            end
+            A_PREAD: astate <= A_PARAM;
+            A_PARAM: begin
+                param <= abyte_v[5:0];
+                abyte <= word_at;
+                astate <= A_WREAD;
+            end
+            A_WREAD: astate <= A_WORD;
+            A_WORD: begin
+                nib <= unit[0] ? abyte_v[7:4] : abyte_v[3:0];
+                astate <= A_NEXT;
+            end
+            A_NEXT: begin
+                // One sample of one unit.
+                h2[ach] <= h1[ach];
+                h1[ach] <= dsum;
+                got[ach] <= dsample;
+                if (!stereo) got[1] <= dsample;
+                // The next unit, row, group and buffer: in stereo the
+                // odd unit of the pair, then the next row of the pair.
+                if (stereo && !unit[0]) begin
+                    unit <= unit + 3'd1;
+                    astate <= A_PAIR;
+                end else begin
+                    if (row != 5'd27) begin
+                        row <= row + 5'd1;
+                        if (stereo) unit <= unit - 3'd1;
+                    end else begin
+                        row <= 5'd0;
+                        unit <= unit + 3'd1;
+                        if (unit == 3'd7) begin
+                            if (group != 5'd17) group <= group + 5'd1;
+                            else begin
+                                group <= 5'd0;
+                                bman[{2'b00, pbuf}] <= 1'b0;
+                                pbuf <= !pbuf;
+                            end
+                        end
+                    end
+                    astate <= A_WAIT;
+                end
+            end
+            A_PAIR: begin
+                // The right channel's unit.
+                abyte <= param_at;
+                astate <= A_PREAD;
+            end
+            default: astate <= A_WAIT;
+        endcase
+
         if (reset) begin
             ack <= 1'b0;
+            tacs <= 16'd0;
+            playing <= 1'b0;
+            audio_sector <= 1'b0;
+            keep <= 1'b0;
+            aset <= 1'b0;
+            pbuf <= 1'b0;
+            abyte <= 12'd0;
+            astate <= A_WAIT;
+            pace <= 32'd0;
+            audio_left <= 16'sd0;
+            audio_right <= 16'sd0;
+            got[0] <= 16'sd0;
+            got[1] <= 16'sd0;
             ier <= 16'd0;
             isr <= 16'd0;
             bman <= 8'd0;
