@@ -3438,7 +3438,7 @@ void flat_scalar_fallback() {
     check(m.dword(0x4004)==0xbeefdcba && m.reg(3)==2 && m.reg(6)==0x14002 &&
           m.dword(0x15000)==0xdead5678,"flat word XCHG, LOOP, LODSW or STOSW did not retire through the scalar sequencer");
     check(m.word(0x16000)==0x17 && m.dword(0x16002)==0x500 &&
-          m.word(0x16008)==0x3ff && m.dword(0x1600a)==0,
+          m.word(0x16008)==0xffff && m.dword(0x1600a)==0, // IDTR keeps its reset limit until the first LIDT
           "flat SGDT or SIDT did not write the six-byte table register");
     check(m.word(0x16020)==0x123 && m.dword(0x16022)==0x00765432,
           "flat LIDT did not load both fields through a register-based address");
