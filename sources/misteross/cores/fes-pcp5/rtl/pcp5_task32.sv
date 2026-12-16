@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Memory phase of a JMP between 32-bit protected tasks. The caller validates
 // and installs the incoming segment caches under the incoming paging context.
+// The incoming general registers go to the caller's staging store as they
+// are read: load_gpr writes mem_rdata to register load_gpr_index.
 module pcp5_task32 (
     input logic clk, reset, start, paging,
     output logic ready, done, fault,
@@ -16,8 +18,8 @@ module pcp5_task32 (
     input logic [5:0][15:0] old_segments,
     output logic [2:0] save_reg,
     input logic [31:0] save_value,
-    input logic [2:0] restore_reg,
-    output logic [31:0] restore_value,
+    output logic load_gpr,
+    output logic [2:0] load_gpr_index,
     output logic [31:0] new_base, new_limit, new_cr3, new_eip, new_flags,
     output logic [6:0][15:0] new_segments,
     output logic trap_after_switch,
@@ -33,7 +35,6 @@ module pcp5_task32 (
     phase_t phase;
     logic [4:0] field;
     logic [31:0] old_high;
-    logic [7:0][31:0] incoming_gpr;
 
     wire [7:0] access_byte = target_descriptor[47:40];
     wire [19:0] limit20 = {target_descriptor[51:48],target_descriptor[15:0]};
@@ -47,7 +48,8 @@ module pcp5_task32 (
     assign new_base = {target_descriptor[63:56],target_descriptor[39:16]};
     assign new_limit = target_descriptor[55] ? {limit20,12'hfff} : {12'd0,limit20};
     assign save_reg = save_index;
-    assign restore_value = incoming_gpr[restore_reg];
+    assign load_gpr = !reset && phase == LOAD_TASK && mem_ready && !mem_fault && field >= 3 && field < 11;
+    assign load_gpr_index = load_index;
     assign ready = phase == IDLE && !reset;
     assign mem_valid = phase != IDLE && !reset;
     assign mem_lock = mem_valid;
@@ -131,9 +133,9 @@ module pcp5_task32 (
                 if (field == 0) new_cr3 <= mem_rdata;
                 else if (field == 1) new_eip <= mem_rdata;
                 else if (field == 2) new_flags <= mem_rdata;
-                else if (field < 11) incoming_gpr[load_index] <= mem_rdata;
-                else if (field < 18) new_segments[load_index] <= mem_rdata[15:0];
-                else begin
+                // Fields 3 to 10 are the general registers: load_gpr.
+                else if (field >= 11 && field < 18) new_segments[load_index] <= mem_rdata[15:0];
+                else if (field >= 18) begin
                     trap_after_switch <= mem_rdata[0];
                     phase <= SET_NEW_BUSY;
                 end

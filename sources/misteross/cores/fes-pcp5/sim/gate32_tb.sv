@@ -31,7 +31,29 @@ module gate32_tb;
     logic [15:0] call_selector=0;
     logic [15:0] es=0, ds=0, fs=0, gs=0, next_es, next_ds, next_fs, next_gs;
     logic v86_return, v86_entry;
+    // The gate asks the descriptor unit it shares with the sequencer.
+    logic desc_start, desc_check_offset, desc_bus;
+    logic [2:0] desc_operation;
+    logic [15:0] desc_request;
+    logic [1:0] desc_cpl;
+    logic [31:0] desc_target_offset;
+    logic desc_ready, desc_done, desc_fault, desc_mem_valid, desc_mem_write, desc_mem_lock;
+    logic [4:0] desc_fault_vector;
+    logic [31:0] desc_fault_error, desc_mem_addr, desc_mem_wdata, desc_base, desc_limit;
+    logic [15:0] desc_selector, desc_ar;
+    logic [63:0] raw_descriptor;
+    logic [3:0] desc_mem_be;
     pcp5_gate32 gate(.*);
+    pcp5_descriptor descriptor (
+        .clk,.reset,.start(desc_start),.ready(desc_ready),.operation(desc_operation),.selector(desc_request),
+        .cpl(desc_cpl),.check_offset(desc_check_offset),.target_offset(desc_target_offset),
+        .gdtr_base,.gdtr_limit,.ldtr_base,.ldtr_limit,.ldtr_valid,
+        .done(desc_done),.fault(desc_fault),.fault_vector(desc_fault_vector),.fault_error(desc_fault_error),
+        .cache_valid(),.cache_selector(desc_selector),.cache_ar(desc_ar),.cache_base(desc_base),.cache_limit(desc_limit),
+        .raw_descriptor,.mem_valid(desc_mem_valid),.mem_write(desc_mem_write),.mem_lock(desc_mem_lock),
+        .mem_addr(desc_mem_addr),.mem_wdata(desc_mem_wdata),.mem_be(desc_mem_be),
+        .mem_ready(mem_ready && desc_bus),.mem_fault,.mem_rdata,.mem_fault_error
+    );
 
     byte unsigned ram [0:65535];
     function automatic logic [31:0] word_at(input logic [31:0] addr);
