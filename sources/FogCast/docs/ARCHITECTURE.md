@@ -5909,13 +5909,15 @@ component traversal across `/usr/share/mister-runtime/hdmi-pr-shells`,
 verifies `signature.json` structure and SHA-256 bindings before loading PR
 bitstreams.
 
-When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`, `spectrum`) is active,
+When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`, `spectrum`, `c64`) is active,
 `De25HdmiPrShellSession` binds `FesGpCoreDriver`, constructs the live persona's
 `CoreDescriptor` (`de25-hdmi-pr-shell-v1`, including `fes.fabric.de25-hps-window`
 and `fes.fabric.de25-ata-paged` for `486sx` 2048 MiB paged ATA discovery,
 `fes.fabric.firmware-upload` `1.0` plus `fes.media.spectrum-tape` and
 `fes.media.spectrum-snapshot` on the 128 KiB M20K dual-bank store for `spectrum`
-`fes.spectrum`, while withholding `fes.video.session-display` until the
+(`fes.spectrum`), and `fes.fabric.firmware-upload` `1.0` plus `fes.media.c64-disk`
+on the 174,848-byte M20K dual-bank store for `c64` (`fes.c64`), while withholding
+`fes.video.session-display` until the
 persistent shell wires session menu state), and publishes Protocol 2
 `active_package` (`volatile` `core_data`) and `media_units`; `Runtime::HdmiPrShell`
 flushes any unsaved media/save state (`FlushSave()`) before switching away from
@@ -5931,9 +5933,10 @@ an optional `firmware_path` string carrying a target-local absolute filesystem p
 to the persona's firmware binary. Upfront pre-validation (`PrevalidateDe25PrPersonaFirmware`)
 opens, bounds-checks, and reads that file on the target host before detaching any
 active core driver or freezing the PR slot: `spectrum` requires an exact 16 KiB
-firmware image uploaded via `fes.fabric.firmware-upload` `1.0` while held under
-reset, so a missing, non-absolute, unreadable, or wrong-size Spectrum firmware file
+firmware image and `c64` requires an exact 36 KiB firmware image uploaded via
+`fes.fabric.firmware-upload` `1.0` while held under reset, so a missing,
+non-absolute, unreadable, or wrong-size firmware file
 is rejected upfront as `invalid_request` without poisoning or disturbing the
-running persona; if a non-Spectrum persona unexpectedly rejects a supplied
+running persona; if a persona without `firmware_path` upload unexpectedly rejects a supplied
 `firmware_path` after probing live capabilities, the detached shell returns
 cleanly to idle without poisoning.

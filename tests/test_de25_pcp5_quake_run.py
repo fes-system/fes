@@ -113,6 +113,27 @@ class Ledger(Fixture):
         self.assertEqual(self.status.read_bytes(), before)
         self.assertNotIn("start_host", session.calls)
 
+    def test_under_the_pool_its_claim_counts_as_free_and_its_locks_are_left_alone(self):
+        self.status.write_text(self.status.read_text() + "## " + run.pool_claim() + "; needs_video=False\n")
+        with run.LOCKS[0].open("a") as first, run.LOCKS[1].open("a") as second:
+            fcntl.flock(first, fcntl.LOCK_EX)
+            fcntl.flock(second, fcntl.LOCK_EX)
+            with mock.patch.dict(os.environ, {run.POOL_HELD: "1", "DE25_SERIAL": run.SERIAL}):
+                session = self.session()
+                self.assertEqual(self.execute(session), 0)
+        self.assertIn(run.FREE, self.headings()[-1])
+
+    def test_under_the_pool_another_kit_or_owner_is_refused(self):
+        with mock.patch.dict(os.environ, {run.POOL_HELD: "1", "DE25_SERIAL": "TRWU0000"}):
+            session = self.session()
+            self.assertEqual(self.execute(session), 3)
+        self.status.write_text("## KIT D25 IN USE (de25-j8g) \u2014 owner someone\n")
+        before = self.status.read_bytes()
+        with mock.patch.dict(os.environ, {run.POOL_HELD: "1", "DE25_SERIAL": run.SERIAL}):
+            session = self.session()
+            self.assertEqual(self.execute(session), 3)
+        self.assertEqual(self.status.read_bytes(), before)
+
     def test_a_clean_session_claims_then_frees(self):
         run.OWNER = run.DEFAULT_OWNER
         session = self.session()

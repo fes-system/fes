@@ -34,6 +34,11 @@ decides whether an absent signature is acceptable.
 - When `StorageExpander` is configured, `GET /v1/storage/data-partition` and
   `POST /v1/storage/data-partition/expand` inspect and expand or create the
   `FESDATA3` ext4 partition under closed-bridge SD ownership.
+- When `DevInput` is configured (`ReadOnly: false`), authenticated routes
+  `GET /v1/development/input`, `POST /v1/development/input/keyboard`,
+  `POST /v1/development/input/gamepad`, `POST /v1/development/input/mouse`, and
+  `POST /v1/development/input/reset` inject virtual keyboard, gamepad, and
+  mouse state alongside physical USB/Bluetooth devices.
 - `build.py:agent_runtime_options` keeps every `--agent-*` opt-in dormant on the
   shipped byte-pinned `nano/sd-profile.json` and `nano/sd-dma-profile.json`
   (`network: null`; `tests/test_tamago_build_agent.py` pins all dormancy routes).

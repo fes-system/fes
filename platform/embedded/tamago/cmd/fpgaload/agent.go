@@ -46,6 +46,7 @@ func startProgramAgent(
 	sntpSyncer *network.SNTPSyncer,
 	storageMetrics *block.Metrics,
 	inputDiag agentapi.InputDiagnosticsProvider,
+	devInput agentapi.DevelopmentInputController,
 	vol fs.FS,
 	writableFS agentapi.PackageFS,
 	writableVol *storagepolicy.Volume,
@@ -171,6 +172,7 @@ func startProgramAgent(
 			SNTP:               sntpSyncer,
 			GIC:                g,
 			Input:              inputDiag,
+			DevInput:           devInput,
 			OnDevReboot: func() {
 				go func() {
 					time.Sleep(250 * time.Millisecond)
