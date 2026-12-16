@@ -1577,24 +1577,34 @@ void x87_operand_lines() {
     }
 }
 // The head is checked against the stack the queue will leave. An add that
-// follows a queued multiply, compare and pop finds the stack empty, which this core
-// does not execute: it stops there, as it does with nothing queued, with
-// everything older retired.
+// follows a queued multiply, compare and pop finds the stack empty. The
+// pipes refuse it with everything older retired, and the sequencer gives
+// it the masked response: the indefinite in ST(0), with IE and SF and
+// nothing else. The add pushes nothing, so the store that writes the
+// indefinite pops from an empty stack's TOP and leaves it at 1.
 void x87_queued_stack() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
     constexpr unsigned start=0x3000, operands=0x7080;
     paged_packet_entry(m,start);
-    put_code(m,start,{0xdb,0xe3,0xbb,0x80,0x70,0,0,0xd9,0x03,0xd8,0x4b,0x04,0xd8,0x5b,0x04,0xd8,0x03,0xd9,0x5b,0x10,0xf4});
+    // FNINIT; MOV EBX,operands; FLD m32; FMUL m32; FCOMP m32; FADD m32; FSTP m32; FNSTSW AX; HLT
+    put_code(m,start,{0xdb,0xe3,0xbb,0x80,0x70,0,0,0xd9,0x03,0xd8,0x4b,0x04,0xd8,0x5b,0x04,0xd8,0x03,0xd9,0x5b,0x10,
+                      0xdf,0xe0,0xf4});
     m.put_dword(operands,float_bits(1.5f));
     m.put_dword(operands+4,float_bits(2.25f));
     m.until([&]{return m.cpu.pc==start;});
     m.free_bus=true;
     unsigned retired=0;
-    while (!m.cpu.stopped) { m.tick(); retired+=m.cpu.retire_count; }
+    for (unsigned clock=0;clock<2000 && !m.cpu.stopped;++clock) { m.tick(); retired+=m.cpu.retire_count; }
     for (unsigned i=0;i<40;++i) { m.tick(); retired+=m.cpu.retire_count; }
-    check(m.cpu.stop_reason==1 && m.cpu.pc==start+15 && retired==5 && m.dword(operands+16)==0,
-          "x87 add behind a queued pop did not stop at the empty stack");
+    if (!(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+22 && retired==8 &&
+          m.dword(operands+16)==0xffc00000 && (m.reg(0)&0xffff)==0x0841))
+        std::cerr<<"x87 add on the emptied stack: stopped "<<int(m.cpu.stopped)<<" reason "<<int(m.cpu.stop_reason)
+                 <<" at "<<std::hex<<m.cpu.pc<<" stored "<<m.dword(operands+16)<<" status "<<(m.reg(0)&0xffff)
+                 <<std::dec<<" after "<<retired<<" instructions\n";
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+22 && retired==8 &&
+          m.dword(operands+16)==0xffc00000 && (m.reg(0)&0xffff)==0x0841,
+          "x87 add behind a queued pop did not answer the empty stack with the indefinite");
 }
 // Every kind of instruction the queue takes, behind a multiply that keeps
 // it occupied: integer and qword loads, compares with and without pops,
