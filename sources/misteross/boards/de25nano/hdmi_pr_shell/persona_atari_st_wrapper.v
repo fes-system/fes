@@ -466,7 +466,9 @@ module hdmi_pr_realcore_slot_atari_st (
     (* preserve, dont_merge *) reg pix_reset_n_q;
     wire [`FES_VIDEO_PART_REQUEST_BITS-1:0]  video_request;
     wire [`FES_VIDEO_PART_RESPONSE_BITS-1:0] video_response;
-    wire [31:0] video_debug_underruns, video_debug_frame;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [31:0] video_debug_underruns /* verilator public_flat_rd */, video_debug_frame;
+    /* verilator lint_on UNUSEDSIGNAL */
 
     st_video_adapter #(.NATIVE_LOW_CAPTURE(1'b0)) video_adapter (
         .clk_sys(clk),
@@ -537,10 +539,6 @@ module hdmi_pr_realcore_slot_atari_st (
                     pr_rsp_data <= {8'd0, st_debug_addr};
                 end else if (pipe1_addr == 8'd2) begin
                     pr_rsp_data <= {29'd0, st_debug_halted, st_debug_overlay, st_debug_bus_error};
-                end else if (pipe1_addr == 8'd3) begin
-                    pr_rsp_data <= video_debug_frame;
-                end else if (pipe1_addr == 8'd4) begin
-                    pr_rsp_data <= video_debug_underruns;
                 end else begin
                     pr_rsp_data <= PERSONA_ID ^ counter ^ (unused_st ? 32'd0 : 32'd0);
                 end
