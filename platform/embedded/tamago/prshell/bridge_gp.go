@@ -317,6 +317,8 @@ func personaSystemName(p Persona) string {
 		return "pong"
 	case "fes.riscv":
 		return "riscv"
+	case "fes.atari-st":
+		return "atari-st"
 	default:
 		return p.ID
 	}

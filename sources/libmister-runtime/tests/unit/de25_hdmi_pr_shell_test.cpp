@@ -1108,6 +1108,7 @@ void PersonaDriverTests()
 		bool keyboard_matrix_seen = false;
 		bool buttons_seen = false;
 		std::uint16_t last_buttons = 0;
+		std::uint32_t media_min_bytes = 1u;
 		std::uint32_t media_max_bytes = 16384u;
 		std::uint32_t firmware_bytes = 0;
 		std::uint16_t firmware_state = FesFirmwareUploadStateEmpty;
@@ -1149,7 +1150,8 @@ void PersonaDriverTests()
 				else err = true;
 			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeMediaInfo) {
 				const std::uint8_t field = index & 7u;
-				if (field == FesComputerMediaInfoMinLoField) rsp = 1;
+				if (field == FesComputerMediaInfoMinLoField) rsp = static_cast<std::uint16_t>(media_min_bytes);
+				else if (field == FesComputerMediaInfoMinHiField) rsp = static_cast<std::uint16_t>(media_min_bytes >> 16);
 				else if (field == FesComputerMediaInfoMaxLoField) rsp = static_cast<std::uint16_t>(media_max_bytes);
 				else if (field == FesComputerMediaInfoMaxHiField) rsp = static_cast<std::uint16_t>(media_max_bytes >> 16);
 				else if (field == FesComputerMediaInfoChunkMaxField) rsp = FesComputerMediaChunkMaxBytes;
@@ -1246,6 +1248,7 @@ void PersonaDriverTests()
 	b.specs.push_back({"riscv", "fes.riscv", "persona_riscv.rbf", 0xc0030005u, "riscv-persona-bytes"});
 	b.specs.push_back({"spectrum", "fes.spectrum", "persona_spectrum.rbf", 0xc0030006u, "spectrum-persona-bytes"});
 	b.specs.push_back({"c64", "fes.c64", "persona_c64.rbf", 0xc0030007u, "c64-persona-bytes"});
+	b.specs.push_back({"atari_st", "fes.atari-st", "persona_atari_st.rbf", 0xc0030009u, "atari-st-persona-bytes"});
 	b.Materialize();
 	std::unique_ptr<De25HdmiPrShellBundle> bundle;
 	assert(OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
@@ -1477,6 +1480,64 @@ void PersonaDriverTests()
 	assert(phys_gp.firmware_state == FesFirmwareUploadStateReady && phys_gp.firmware_received == 36864u);
 	assert(phys_gp.firmware_upload_words == 18432u && phys_gp.running);
 	assert(drv.media_units().size() == 1 && drv.media_units()[0].unit == 0 && drv.media_units()[0].max_bytes == 174848u);
+	phys_gp.firmware_bytes = 0;
+
+	// 4d. atari_st persona: upfront 192 KiB firmware validation preserves running c64 persona
+	// before freezing the PR slot, then valid 192 KiB upload + HPS DDR window + ST floppy work.
+	const std::string bad_st_fw = root + "/atari-st-short.rom";
+	{
+		std::vector<unsigned char> bad(65536u, 0x33u);
+		std::ofstream fw_out(bad_st_fw, std::ios::binary);
+		fw_out.write(reinterpret_cast<const char*>(bad.data()), static_cast<std::streamsize>(bad.size()));
+		assert(fw_out.good());
+	}
+	const std::uint64_t swaps_before_st_err = session.Status().hot_swap_count;
+	for (const std::string& invalid_path :
+		{std::string(), std::string("relative.img"), root + "/missing.img", bad_st_fw}) {
+		const Error no_fw = session.SwitchPersona(
+			"atari_st", true, clk.NowMs() + 500, &caps, &active_desc, &caps32, invalid_path);
+		assert(no_fw.code == ErrorCode::invalid_request);
+		const auto st_after_reject = session.Status();
+		assert(!st_after_reject.poisoned && st_after_reject.core_running);
+		assert(st_after_reject.active_persona_id == b.specs[6].hardware_id);
+		assert(st_after_reject.hot_swap_count == swaps_before_st_err);
+		assert(session.ActiveDescriptor(&active_desc) && active_desc.core.id == "fes.c64");
+	}
+	ops.expected_persona = b.specs[7].bytes;
+	ops.loaded_hw_persona = b.specs[7].hardware_id;
+	phys_gp.abi_tag = FesComputerAbiTag;
+	phys_gp.abi_minor = 0;
+	phys_gp.caps = FesComputerCapabilityVideoFixed720p60 |
+		FesComputerCapabilityKeyboardHid | FesComputerCapabilityGamepadPorts |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMediaAtariStFloppy |
+		FesComputerCapabilityMouseRelative | FesComputerCapabilityMediaAtariStFloppyWrite |
+		FesComputerCapabilityMediaAtariStFloppyGeometry | FesComputerCapabilityMemoryHpsDdr;
+	phys_gp.build_lo = 0xc0030009u;
+	phys_gp.ack = false;
+	phys_gp.media_min_bytes = 368640u;
+	phys_gp.media_max_bytes = 839680u;
+	phys_gp.firmware_bytes = 196608u;
+	phys_gp.firmware_state = FesFirmwareUploadStateEmpty;
+	phys_gp.firmware_received = 0;
+	phys_gp.firmware_upload_words = 0;
+	const std::string st_fw = root + "/etos192us.img";
+	{
+		std::vector<unsigned char> rom(196608u, 0x4eu);
+		std::ofstream fw_out(st_fw, std::ios::binary);
+		fw_out.write(reinterpret_cast<const char*>(rom.data()), static_cast<std::streamsize>(rom.size()));
+		assert(fw_out.good());
+	}
+	assert(session.SwitchPersona("atari_st", true, clk.NowMs() + 500, &caps, &active_desc, &caps32, st_fw).ok());
+	assert(active_desc.abi.id == FesComputerABIID && active_desc.abi.minor == 0);
+	assert(active_desc.core.system == "atari-st");
+	assert(drv.FirmwareUploadDeclared() && De25Declares(active_desc, kFirmwareUploadInterfaceID));
+	assert(DeclaresDe25HpsWindow(active_desc));
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaAtariStFloppyID));
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaAtariStFloppyWriteID));
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaAtariStFloppyGeometryID));
+	assert(phys_gp.firmware_state == FesFirmwareUploadStateReady && phys_gp.firmware_received == 196608u);
+	assert(phys_gp.firmware_upload_words == 98304u && phys_gp.running);
+	assert(drv.media_units().size() == 1 && drv.media_units()[0].unit == 0 && drv.media_units()[0].max_bytes == 839680u);
 	phys_gp.firmware_bytes = 0;
 
 	// 5. StopToIdle clears ActiveDescriptor and returns idle.

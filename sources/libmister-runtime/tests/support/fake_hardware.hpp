@@ -326,13 +326,15 @@ public:
 				: (persona == "pong" ? "fes.pong"
 				: (persona == "riscv" ? "fes.riscv"
 				: (persona == "spectrum" ? "fes.spectrum"
-				: (persona == "c64" ? "fes.c64" : "fes.menu")))));
+				: (persona == "c64" ? "fes.c64"
+				: (persona == "atari_st" ? "fes.atari-st" : "fes.menu"))))));
 			hdmi_pr_shell_status.active_persona_id = persona == "zx81" ? 0xc0030002u
 				: (persona == "486sx" ? 0xc0030003u
 				: (persona == "pong" ? 0xc0030004u
 				: (persona == "riscv" ? 0xc0030005u
 				: (persona == "spectrum" ? 0xc0030006u
-				: (persona == "c64" ? 0xc0030007u : 0xc0030001u)))));
+				: (persona == "c64" ? 0xc0030007u
+				: (persona == "atari_st" ? 0xc0030009u : 0xc0030001u))))));
 			hdmi_pr_shell_status.window_open = requires_hps_window;
 			hdmi_pr_shell_status.core_running = persona != "idle";
 			hdmi_pr_shell_status.observed_caps = persona == "idle" ? 0 : 0x3109u;
@@ -345,7 +347,8 @@ public:
 				desc.format = 2;
 				desc.core.id = hdmi_pr_shell_status.active_core_id;
 				desc.core.name = persona;
-				desc.core.system = persona == "486sx" ? "pc386" : persona;
+				desc.core.system = persona == "486sx" ? "pc386"
+					: (persona == "atari_st" ? "atari-st" : persona);
 				desc.core.version = "0.1.0";
 				desc.target.platform = "de25_nano";
 				desc.target.device = "A5EB013BB23BE4SCS";
@@ -415,6 +418,22 @@ public:
 						{"fes.gamepad.ports", 1, 0, true},
 						{"fes.keyboard.hid", 1, 0, true},
 						{"fes.media.c64-disk", 1, 0, true},
+						{"fes.video.fixed-720p60", 1, 0, true},
+					};
+				} else if (persona == "atari_st") {
+					desc.abi = {"fes.computer", 1, 0};
+					desc.build.id = "000000000000000000000000c0030009";
+					desc.interfaces = {
+						{"fes.audio.pcm-s16-stereo-48k", 1, 0, true},
+						{"fes.fabric.de25-hps-window", 1, 0, true},
+						{"fes.fabric.firmware-upload", 1, 0, true},
+						{"fes.gamepad.ports", 1, 0, true},
+						{"fes.keyboard.hid", 1, 0, true},
+						{"fes.media.atari-st-floppy", 1, 0, true},
+						{"fes.media.atari-st-floppy-geometry", 1, 0, true},
+						{"fes.media.atari-st-floppy-write", 1, 0, true},
+						{"fes.memory.hps-ddr", 1, 0, true},
+						{"fes.mouse.relative", 1, 0, true},
 						{"fes.video.fixed-720p60", 1, 0, true},
 					};
 				} else {

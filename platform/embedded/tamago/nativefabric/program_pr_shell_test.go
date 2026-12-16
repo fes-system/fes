@@ -139,6 +139,7 @@ func buildTestFHShellArchive(t *testing.T, shellBytes []byte) []byte {
 	idleBytes := bytes.Repeat([]byte{0x11, 0x22, 0x33, 0x44}, 64)
 	zxBytes := bytes.Repeat([]byte{0x55, 0x66, 0x77, 0x88}, 64)
 	sxBytes := bytes.Repeat([]byte{0x99, 0xaa, 0xbb, 0xcc}, 64)
+	stBytes := bytes.Repeat([]byte{0xdd, 0xee, 0xff, 0x00}, 64)
 	shaHex := func(b []byte) string {
 		s := sha256.Sum256(b)
 		return hex.EncodeToString(s[:])
@@ -163,7 +164,7 @@ func buildTestFHShellArchive(t *testing.T, shellBytes []byte) []byte {
 		"source_closure_policy": "tracked-source-v1",
 		"system_clock_hz":       100000000,
 	}
-	recordParams := map[string]any{"identity_policy": "design-v1", "personas": "idle,zx81,486sx"}
+	recordParams := map[string]any{"identity_policy": "design-v1", "personas": "idle,zx81,486sx,atari_st"}
 	for k, v := range staticParams {
 		recordParams[k] = v
 	}
@@ -228,6 +229,7 @@ func buildTestFHShellArchive(t *testing.T, shellBytes []byte) []byte {
 			map[string]any{"id": "idle", "core_id": "fes.menu", "file": "persona_idle.rbf", "sha256": shaHex(idleBytes), "size": len(idleBytes), "hardware_id": prshell.IdlePersonaID, "selection": mkSel(idleBytes, prshell.IdlePersonaID)},
 			map[string]any{"id": "zx81", "core_id": "fes.zx81", "file": "persona_zx81.rbf", "sha256": shaHex(zxBytes), "size": len(zxBytes), "hardware_id": uint32(0xc0030002), "selection": mkSel(zxBytes, 0xc0030002)},
 			map[string]any{"id": "486sx", "core_id": "fes.pc386", "file": "persona_486sx.rbf", "sha256": shaHex(sxBytes), "size": len(sxBytes), "hardware_id": uint32(0xc0030003), "selection": mkSel(sxBytes, 0xc0030003)},
+			map[string]any{"id": "atari_st", "core_id": "fes.atari-st", "file": "persona_atari_st.rbf", "sha256": shaHex(stBytes), "size": len(stBytes), "hardware_id": uint32(0xc0030009), "selection": mkSel(stBytes, 0xc0030009)},
 		},
 		"pof0":                map[string]any{"region_id": "0x01000000", "hash": pofHash},
 		"programming_profile": "de25-linux-computer-v1",
@@ -266,7 +268,8 @@ func buildTestFHShellArchive(t *testing.T, shellBytes []byte) []byte {
 			"pr_base_b2":       mkRev(false),
 			"persona_idle_b2":  mkRev(true),
 			"persona_zx81_b2":  mkRev(true),
-			"persona_486sx_b2": mkRev(true),
+			"persona_486sx_b2":    mkRev(true),
+			"persona_atari_st_b2": mkRev(true),
 		},
 	})
 
@@ -277,7 +280,8 @@ func buildTestFHShellArchive(t *testing.T, shellBytes []byte) []byte {
 		"shell.core.rbf":      shellBytes,
 		"persona_idle.rbf":    idleBytes,
 		"persona_zx81.rbf":    zxBytes,
-		"persona_486sx.rbf":   sxBytes,
+		"persona_486sx.rbf":    sxBytes,
+		"persona_atari_st.rbf": stBytes,
 	}
 	names := make([]string, 0, len(members))
 	for k := range members {
@@ -655,8 +659,12 @@ func TestProgramServiceHdmiPrShellLifecycleAndNetworkCoexistence(t *testing.T) {
 	if apiErr != nil || st.ActivePersona != "486sx" || !st.WindowOpen || hw.zeroed != 1 || st.HotSwapCount != 2 {
 		t.Fatalf("switch 486sx st=%+v zeroed=%d err=%v", st, hw.zeroed, apiErr)
 	}
+	st, apiErr = f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "switch", Persona: "atari_st"})
+	if apiErr != nil || st.ActivePersona != "atari_st" || !st.WindowOpen || !st.CoreRunning || st.HotSwapCount != 3 {
+		t.Fatalf("switch atari_st (auto HPS window) st=%+v err=%v", st, apiErr)
+	}
 	st, apiErr = f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "stop_to_idle"})
-	if apiErr != nil || st.ActivePersona != "idle" || st.WindowOpen || st.HotSwapCount != 3 {
+	if apiErr != nil || st.ActivePersona != "idle" || st.WindowOpen || st.HotSwapCount != 4 {
 		t.Fatalf("stop_to_idle st=%+v err=%v", st, apiErr)
 	}
 	if got := netState.stops - pausesBefore; got != 1 {

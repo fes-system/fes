@@ -77,6 +77,7 @@ std::string PersonaSystemName(const De25HdmiPrShellPersona& persona)
 	if (persona.core_id == "fes.riscv") return "riscv";
 	if (persona.core_id == "fes.spectrum") return "spectrum";
 	if (persona.core_id == "fes.c64") return "c64";
+	if (persona.core_id == "fes.atari-st") return "atari-st";
 	return persona.id;
 }
 
@@ -240,7 +241,8 @@ Error PrevalidateDe25PrPersonaFirmware(const De25HdmiPrShellPersona& persona,
 		}
 		return {};
 	}
-	if (persona.core_id == "fes.spectrum" || persona.core_id == "fes.c64") {
+	if (persona.core_id == "fes.spectrum" || persona.core_id == "fes.c64" ||
+		persona.core_id == "fes.atari-st") {
 		if (firmware_path.empty()) {
 			return SessionFailure(ErrorCode::invalid_request,
 				"PR persona requires firmware_path", "firmware");
@@ -251,7 +253,8 @@ Error PrevalidateDe25PrPersonaFirmware(const De25HdmiPrShellPersona& persona,
 		}
 		ComputerMediaSnapshot local_snapshot;
 		ComputerMediaSnapshot* target_snapshot = out_snapshot ? out_snapshot : &local_snapshot;
-		const std::uint32_t expected_bytes = persona.core_id == "fes.c64" ? 36864u : 16384u;
+		const std::uint32_t expected_bytes = persona.core_id == "fes.atari-st" ? 196608u :
+			(persona.core_id == "fes.c64" ? 36864u : 16384u);
 		const Error err = target_snapshot->Prepare(firmware_path, expected_bytes, expected_bytes, clock, deadline);
 		if (!err.ok()) {
 			return {ErrorCode::invalid_request,

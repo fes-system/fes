@@ -258,7 +258,8 @@ func (p *programService) hdmiPrShellSwitchLocked(
 		return session.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "persistent HDMI+PR shell is not active"}
 	}
 	requiresWindow := req.RequiresHpsWindow
-	if strings.EqualFold(req.Persona, "486sx") || strings.EqualFold(req.Persona, "fes.pc386") {
+	if strings.EqualFold(req.Persona, "486sx") || strings.EqualFold(req.Persona, "fes.pc386") ||
+		strings.EqualFold(req.Persona, "atari_st") || strings.EqualFold(req.Persona, "fes.atari-st") {
 		requiresWindow = true
 	}
 	st, err := session.SwitchPersona(ctx, req.Persona, requiresWindow)

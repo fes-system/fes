@@ -79,7 +79,7 @@ CSR_OFFSETS = {
     'fes_pr_bridge_win_ctrl': '0x10400',
 }
 
-PERSONA_ORDER = ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum', 'c64')
+PERSONA_ORDER = ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum', 'c64', 'atari_st')
 PERSONAS = {
     'idle': {
         'hardware_id': 0xc0030001,
@@ -123,6 +123,12 @@ PERSONAS = {
         'revision': 'persona_c64_b2',
         'entity': 'hdmi_pr_realcore_slot_c64',
     },
+    'atari_st': {
+        'hardware_id': 0xc0030009,
+        'core_id': 'fes.atari-st',
+        'revision': 'persona_atari_st_b2',
+        'entity': 'hdmi_pr_realcore_slot_atari_st',
+    },
 }
 
 # Roots the static shell (pr_base_b2 plus its idle slot) reads whatever
@@ -163,9 +169,10 @@ PERSONA_SHELL_FILES = {
     'riscv': ('persona_riscv_wrapper.v', 'persona_riscv_b2.sdc'),
     'spectrum': ('spectrum_pr_tape_store.v', 'persona_spectrum_wrapper.v', 'persona_spectrum_b2.sdc'),
     'c64': ('c64_pr_disk_store.v', 'persona_c64_wrapper.v', 'persona_c64_b2.sdc'),
+    'atari_st': ('atari_st_pr_window_memory.v', 'persona_atari_st_wrapper.v', 'persona_atari_st_b2.sdc'),
     # Synchronous-reset PR-slot mailbox/firmware variants staged by the
-    # spectrum and c64 persona revisions only.
-    'spectrum+c64': ('fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v'),
+    # spectrum, c64, and atari_st persona revisions only.
+    'spectrum+c64+atari_st': ('fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v'),
 }
 PERSONA_ONLY_PATHS = frozenset(
     f'{SHELL_DIR}/{name}' for names in PERSONA_SHELL_FILES.values() for name in names
@@ -427,6 +434,20 @@ def persona_source_roots(pid: str) -> set[str]:
             'cores/fes-common/generated/fes_computer.vh',
             'cores/fes-common/rtl/cpu6502',
             'cores/fes-c64/rtl',
+        ))
+    if pid == 'atari_st':
+        roots.update((
+            'boards/de25nano/atari-st/derive.py',
+            'boards/de25nano/shared-rtl/fes_computer_mailbox.v',
+            'boards/de25nano/shared-rtl/fes_firmware_upload.v',
+            'boards/de25nano/shared-rtl/fes_st_rom_sdram.v',
+            'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh',
+            'cores/fes-common/generated/fes_computer.vh',
+            'cores/fes-common/generated/fes_video_part.vh',
+            'cores/fes-common/rtl/fes_video_part_direct.v',
+            'cores/fes-common/rtl/fx68k',
+            'cores/fes-atari-st/rtl',
+            'cores/fes-zx81/expansions/zonx_ay.v',
         ))
     if pid != 'idle' and not roots:
         # Without roots its cache key would bind only the persona tooling.
