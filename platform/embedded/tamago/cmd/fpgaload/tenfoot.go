@@ -598,6 +598,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	defer stopAgent()
 	if bootSwitch != nil {
 		bootSwitch.FinalizeStartupTrial(context.Background())
+		startOSImageFollower(app, iface, bootSwitch, targetOpts.OnBootSwitchReboot)
 	}
 	fmt.Printf("FES_NATIVE_TENFOOT_BEGIN display=%s input=%s preferences=%s home=%s home_room=%s entries=%d\n", display, inputMode, startup.PreferencesMode, uiHome, uiHomeRoom, len(startup.Entries))
 	stopPrefsCheckpoint := func() {}

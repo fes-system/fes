@@ -7,6 +7,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/soypat/lneto v0.3.2
 	github.com/usbarmory/tamago v1.26.5
+	golang.org/x/crypto/x509roots/fallback v0.0.0-20261204221139-988db5b9fb6e
 	golang.org/x/sys v0.46.0
 )
 

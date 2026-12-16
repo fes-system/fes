@@ -31,6 +31,12 @@ constexpr const char* kBundleKind = "de25-hdmi-pr-shell-bundle";
 constexpr const char* kContract = "de25-hdmi-pr-shell-v1";
 constexpr const char* kDevice = "A5EB013BB23BE4SCS";
 constexpr const char* kProfile = "de25-linux-computer-v1";
+// manifest.json schema version. Format 2 derives control_build_id from the
+// manifest static_shell identity, not from the full build_id.
+constexpr std::uint64_t kBundleFormat = 2;
+constexpr std::uint64_t kStaticShellFormat = 1;
+constexpr const char* kStaticShellKind = "de25-hdmi-pr-static-shell";
+constexpr const char* kControlDomain = "fes-de25-hdmi-pr-static-control-v1";
 constexpr const char* kRegionId = "0x01000000";
 constexpr std::uint32_t kIdlePersonaId = 0xc0030001u;
 constexpr std::uint64_t kMaxBundleFileBytes = 33554432u;
@@ -945,6 +951,69 @@ Error VerifyBuildInputsRecord(const JsonValue& record, std::string* out_build_id
 	return {};
 }
 
+bool SameCanonical(const JsonValue& a, const JsonValue& b)
+{
+	std::string ca, cb;
+	return CanonicalJson(a, true, &ca) && CanonicalJson(b, true, &cb) && ca == cb;
+}
+
+// Checks that the manifest static_shell object is a faithful projection of
+// build-inputs.json and derives control_build_id from it.
+Error StaticShellControlBuildId(const JsonValue* static_shell, const JsonValue& record,
+	std::string* out_control_build_id)
+{
+	// Parameters the producer binds into the static shell identity; persona
+	// selection is never one of them.
+	static const char* const kStaticParameters[] = {
+		"clock_reset_sha256", "contract", "device", "hps_initialization",
+		"interface_sha256", "pixel_clock_hz", "placement", "programming_profile",
+		"routing", "source_closure_policy", "system_clock_hz",
+	};
+	if (!static_shell || static_shell->type != JsonType::object || static_shell->object.size() != 5)
+		return AdmissionError("bundle manifest static_shell keys differ from schema");
+	std::uint64_t format = 0;
+	std::string kind;
+	const auto* inputs = FindField(*static_shell, "source_inputs");
+	const auto* tools = FindField(*static_shell, "tools");
+	const auto* params = FindField(*static_shell, "parameters");
+	if (!GetUint64(*static_shell, "format", &format) || !GetString(*static_shell, "kind", &kind) ||
+		!inputs || !tools || !params)
+		return AdmissionError("bundle manifest static_shell keys differ from schema");
+	if (format != kStaticShellFormat || kind != kStaticShellKind)
+		return AdmissionError("bundle manifest static_shell format or kind differs");
+	const auto* record_inputs = FindField(record, "source_inputs");
+	if (inputs->type != JsonType::object || inputs->object.empty() || !record_inputs)
+		return AdmissionError("bundle manifest static_shell has no source inputs");
+	for (const auto& entry : inputs->object) {
+		std::string want;
+		if (entry.second.type != JsonType::string || !IsLowerHex(entry.second.string_value, 64) ||
+			!GetString(*record_inputs, entry.first, &want) || want != entry.second.string_value)
+			return AdmissionError("bundle manifest static_shell source input " + entry.first +
+				" differs from build-inputs.json");
+	}
+	const auto* record_tools = FindField(record, "tools");
+	if (tools->type != JsonType::object || !record_tools || !SameCanonical(*tools, *record_tools))
+		return AdmissionError("bundle manifest static_shell tools differ from build-inputs.json");
+	const auto* record_params = FindField(record, "parameters");
+	const std::size_t param_count = sizeof(kStaticParameters) / sizeof(kStaticParameters[0]);
+	if (params->type != JsonType::object || params->object.size() != param_count || !record_params)
+		return AdmissionError("bundle manifest static_shell parameter set differs from schema");
+	for (const char* name : kStaticParameters) {
+		const auto* got = FindField(*params, name);
+		if (!got)
+			return AdmissionError("bundle manifest static_shell parameter set differs from schema");
+		const auto* want = FindField(*record_params, name);
+		if (!want || !SameCanonical(*got, *want))
+			return AdmissionError(std::string("bundle manifest static_shell parameter ") + name +
+				" differs from build-inputs.json");
+	}
+	std::string canon;
+	if (!CanonicalJson(*static_shell, true, &canon))
+		return AdmissionError("bundle manifest static_shell contains non-canonical values");
+	*out_control_build_id = DomainDigest(kControlDomain, canon).substr(0, 32);
+	return {};
+}
+
 Error VerifyManifestPackageId(const JsonValue& manifest, const std::string& expected_package_id)
 {
 	JsonValue payload;
@@ -1040,7 +1109,12 @@ Error OpenVerifiedDe25HdmiPrShellBundle(int dir_fd, const std::string& directory
 
 	std::uint64_t format = 0;
 	std::string kind, contract, device, profile;
-	if (!GetUint64(manifest, "format", &format) || format != 1 ||
+	if (GetUint64(manifest, "format", &format) && format == 1) {
+		close_dir();
+		return AdmissionError("bundle manifest format 1 is no longer accepted; format 2 derives "
+			"control_build_id from the static shell identity");
+	}
+	if (!GetUint64(manifest, "format", &format) || format != kBundleFormat ||
 		!GetString(manifest, "kind", &kind) || kind != kBundleKind ||
 		!GetString(manifest, "contract", &contract) || contract != kContract ||
 		!GetString(manifest, "device", &device) || device != kDevice ||
@@ -1068,9 +1142,12 @@ Error OpenVerifiedDe25HdmiPrShellBundle(int dir_fd, const std::string& directory
 		close_dir();
 		return AdmissionError("bundle manifest build_id differs from build-inputs.json");
 	}
-	if (bundle->control_build_id != DomainDigest("fes-de25-hdmi-pr-control-v1", bundle->build_id).substr(0, 32)) {
+	std::string static_control_build_id;
+	error = StaticShellControlBuildId(FindField(manifest, "static_shell"), build_inputs, &static_control_build_id);
+	if (!error.ok()) { close_dir(); return error; }
+	if (bundle->control_build_id != static_control_build_id) {
 		close_dir();
-		return AdmissionError("bundle manifest control_build_id differs from build_id");
+		return AdmissionError("bundle manifest control_build_id differs from its static shell identity");
 	}
 	error = VerifyManifestPackageId(manifest, bundle->package_id);
 	if (!error.ok()) { close_dir(); return error; }

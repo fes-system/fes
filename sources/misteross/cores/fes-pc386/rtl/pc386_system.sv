@@ -82,8 +82,9 @@ module pc386_system #(
     input wire p0_reset, p1_reset, p2_reset,
     // The plane's output, in pixel_clk
     output wire [27:0] video,
-    // Mixer output at 48 kHz
+    // Mixer output at 48 kHz (mono downmix and true stereo L/R)
     output wire signed [15:0] sample,
+    output wire signed [15:0] sample_left, sample_right,
     // What the system does, for system_tb, and in the status ring
     // (pc386_status, when STATUS_RING) for the HPS.
     //   0  flags [7:0] (halted, stopped, A20M, INTR, running, governor held D
@@ -337,11 +338,13 @@ module pc386_system #(
     wire [63:0] aux_writedata;
     wire [7:0] aux_byteenable;
 
-    // Channel 1 is the Sound Blaster's and channel 2 the floppy controller's,
-    // inside the AT core; 0 and 3 have no device, so their acknowledges
+    // Channel 1 is the Sound Blaster's 8-bit DMA, channel 5 is its 16-bit DMA,
+    // and channel 2 is the floppy controller's inside the AT core; 0 and 3
     // complete with FFh, as on an empty ISA bus.
     wire drq1, dsp_done;
     wire [7:0] dsp_rdata;
+    wire drq5, dma_ack16_valid, dma_ack16_write, dma_ack16_tc, dsp16_done;
+    wire [15:0] dma_ack16_wdata, dsp16_rdata;
     wire [15:0] sound_irq;
     wire channel1 = dma_ack_valid && dma_ack_channel == 2'd1;
     reg other_done;
@@ -376,7 +379,11 @@ module pc386_system #(
         // IRQ 13 is the coprocessor's error, which the CPU's x87 unit
         // raises through the board's latch (fes_i386_x87); the handler
         // clears the latch by writing port F0h.
-        .dma_ack_rdata(dma_ack_rdata), .device_irq(sound_irq | {2'b00, x87_irq13, 13'd0}),
+        .dma_ack_rdata(dma_ack_rdata),
+        .dma_drq5(drq5),
+        .dma_ack16_valid(dma_ack16_valid), .dma_ack16_write(dma_ack16_write), .dma_ack16_tc(dma_ack16_tc),
+        .dma_ack16_wdata(dma_ack16_wdata), .dma_ack16_done(dsp16_done), .dma_ack16_rdata(dsp16_rdata),
+        .device_irq(sound_irq | {2'b00, x87_irq13, 13'd0}),
         .speaker(speaker), .nmi_mask(nmi_mask),
         .sound_access(sound_access), .sound_write(sound_write), .sound_adlib(sound_adlib),
         .sound_address(sound_address), .sound_wdata(sound_wdata), .sound_rdata(sound_rdata),
@@ -438,23 +445,28 @@ module pc386_system #(
     // The 48 kHz frame request is a rational enable of clk; fes_audio_output
     // carries the newest sample into the I2S clock.
     wire request, sample_valid, opl2_valid;
-    wire signed [15:0] mixed, opl2_sample;
+    wire signed [15:0] mixed, mixed_left, mixed_right, opl2_sample;
     wire [7:0] dsp_dac;
     pc386_rate #(.N(AUDIO_N), .D(AUDIO_D)) audio_rate (.clk(clk), .reset(reset), .tick(request));
     pc386_audio #(.US_N(US_N), .US_D(US_D), .OPL2_N(OPL2_N), .OPL2_D(OPL2_D)) audio (
         .clk(clk), .reset(reset),
         .access(sound_access), .write(sound_write), .adlib(sound_adlib), .address(sound_address),
-        .wdata(sound_wdata), .rdata(sound_rdata), .sb_irq(sb_irq), .irq(sound_irq),
+        .wdata(sound_wdata), .rdata(sound_rdata), .sb_irq(sb_irq), .sb_dma(sb_dma), .irq(sound_irq),
         .drq1(drq1), .dack_valid(channel1), .dack_write(dma_ack_write), .dack_wdata(dma_ack_wdata),
         .dack_done(dsp_done), .dack_rdata(dsp_rdata),
-        .speaker(speaker), .request(request), .sample_valid(sample_valid), .sample(mixed),
+        .drq5(drq5), .dack16_valid(dma_ack16_valid), .dack16_write(dma_ack16_write), .dack16_wdata(dma_ack16_wdata),
+        .dack16_done(dsp16_done), .dack16_rdata(dsp16_rdata),
+        .speaker(speaker), .request(request), .sample_valid(sample_valid),
+        .sample(mixed), .sample_left(mixed_left), .sample_right(mixed_right),
         .opl2_valid(opl2_valid), .opl2_sample(opl2_sample), .dsp_dac(dsp_dac)
     );
-    reg signed [15:0] held;
+    reg signed [15:0] held, held_left, held_right;
     always @(posedge clk)
-        if (reset) held <= 0;
-        else if (sample_valid) held <= mixed;
+        if (reset) begin held <= 0; held_left <= 0; held_right <= 0; end
+        else if (sample_valid) begin held <= mixed; held_left <= mixed_left; held_right <= mixed_right; end
     assign sample = held;
+    assign sample_left = held_left;
+    assign sample_right = held_right;
 
     // ---- The CPU
     // It leaves reset once the machine has, the RTC's CMOS setup is done and
@@ -748,7 +760,7 @@ module pc386_system #(
         assign disk_aux_readdatavalid = aux_readdatavalid;
     end endgenerate
 
-    wire unused = ^{fdc_fenced, dma_ack_tc, mouse_dx[15:8], mouse_dy[15:8], start_latched, frame_start, frame_done, presenter_video, debug_port, opl2_sample,
+    wire unused = ^{fdc_fenced, dma_ack_tc, dma_ack16_tc, mouse_dx[15:8], mouse_dy[15:8], start_latched, frame_start, frame_done, presenter_video, debug_port, opl2_sample,
                     dsp_dac, frame_count, frame_buffer, frame_width, frame_height,
                     nmi_mask, cpu_mmio_address[fes_i386_pkg::PA-3:15], cpu_sel[5:2], cpu_sel[0],
                     settings[15:3], settings[31:26], settings[63:49], settings[127:104], settings[47:33], settings[79:76],
