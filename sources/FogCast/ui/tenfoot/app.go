@@ -740,6 +740,14 @@ func (a *App) SetCatalogSourcesService(svc CatalogSourcesService) {
 	a.catalogSourcesSvc = svc
 }
 
+// UpdateChannel is the channel Settings selects: stable, experimental or
+// nightly.
+func (a *App) UpdateChannel() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return normalizeUpdateChannel(a.updateChannel)
+}
+
 func (a *App) SetUpdateChannel(ch string) {
 	if a == nil {
 		return
