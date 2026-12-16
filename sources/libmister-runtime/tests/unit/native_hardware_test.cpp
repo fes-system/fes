@@ -7476,7 +7476,7 @@ static void TestDe25MisterShellPortOffersItsFileStream()
    "id = \"fes.mister-shell\"\nmajor = 1\nminor = "+std::to_string(generated::FesMisterShellABIMinor));
   // The session display plane is granted to the build the fake owner holds.
   ReplaceAll(&port_manifest,"0123456789abcdef0123456789abcdef","0123456789abcdeffedcba9876543210");
-  for(const char* id:{"fes.video.session-display","fes.fabric.video.display-plane"})
+  for(const char* id:{"fes.video.session-display","fes.fabric.video.display-plane","fes.gamepad"})
    port_manifest+=std::string("\n[[interfaces]]\nid=\"")+id+"\"\nmajor=1\nminor=0\nrequired=true\n";
   port_manifest+="\n[[interfaces]]\nid=\"fes.fabric.de25-scanout\"\nmajor=1\nminor=3\nrequired=true\n";
   if(files)
@@ -7493,7 +7493,7 @@ static void TestDe25MisterShellPortOffersItsFileStream()
   if(!loaded.ok())fprintf(stderr,"DE25 MiSTer shell port: %s (%s)\n",loaded.message.c_str(),loaded.phase.c_str());
   assert(loaded.ok()&&runtime.status().state==State::running_development);
   const auto& capabilities=runtime.status().capabilities;
-  assert(capabilities.active_interfaces.size()==(files?7U:5U));
+  assert(capabilities.active_interfaces.size()==(files?8U:6U));
   const bool streams=std::any_of(capabilities.active_interfaces.begin(),capabilities.active_interfaces.end(),
    [](const SupportedInterface& item){return item.id=="fes.media.blob-stream";});
   assert(streams==files);
