@@ -60,6 +60,11 @@ module pcp5_exec #(
     output logic [7:0] fetch_target,
     output logic [31:0] pc, commit_pc,
     output logic mem_valid, mem_write,
+    // The store requested on this clock is complete and takes no reply.
+    // The integer pipes commit one only as mem_store_busy and
+    // mem_store_room allow.
+    output logic mem_commit,
+    input logic mem_store_busy, mem_store_room,
     // A read-modify-write's read: write access is checked, and a fault is a write's.
     output logic mem_write_intent,
     output logic [31:0] mem_addr, mem_wdata,
@@ -85,8 +90,10 @@ module pcp5_exec #(
     // says mem_rdata answers it, and mem_early_pair that mem_second_rdata
     // answers its second. mem_early_void: those sent and not yet used may
     // have read too soon.
+    // mem_early_write: a store is sent for a promise that it can be
+    // committed. mem_early_intent: the load is a read-modify-write's.
     input logic mem_early_enable,
-    output logic mem_early, mem_early_dual,
+    output logic mem_early, mem_early_dual, mem_early_write, mem_early_intent,
     output logic [31:0] mem_early_addr,
     output logic [3:0] mem_early_be, mem_early_second,
     input logic mem_early_hit, mem_early_pair, mem_early_void,
@@ -513,6 +520,8 @@ module pcp5_exec #(
     // occupied, and no other x87 instruction requests until it is empty.
     assign mem_valid = movs_active ? movs_mem_valid : operand_request ? 1'b1 : fp_head ? fp_mem_valid : uv_mem_valid;
     assign mem_write = movs_active ? movs_storing : operand_request ? 1'b0 : fp_head ? fp_write : uv_mem_write;
+    logic uv_commit;
+    assign mem_commit = uv_commit;
     assign mem_write_intent = !movs_active && !operand_request && !fp_head && uv_write_intent;
     assign mem_addr = movs_active ? (movs_storing ? movs_dest : movs_source) :
                       operand_request ? (operand_beat ? operand_next : operand_address) :
@@ -701,6 +710,8 @@ module pcp5_exec #(
                      pc + 32'(head_step)), .pc, .commit_pc(uv_commit_pc), .insn_bytes,
         .insn_count(fp_head || movs_head || scalar_active || queue_busy ? 5'd0 : insn_count), .registered_u_length,
         .packet_finish(uv_finish), .packet_pair(uv_pair), .fetch_required(uv_fetch_required), .fetch_target_valid, .fetch_target, .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
+        .mem_commit(uv_commit), .store_busy(mem_store_busy), .store_room(mem_store_room),
+        .early_write(mem_early_write), .early_intent(mem_early_intent),
         .mem_write_intent(uv_write_intent),
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
         .announce(uv_announce), .announce_write(uv_announce_write), .announce_write_intent(uv_announce_write_intent),
@@ -748,9 +759,12 @@ module pcp5_exec #(
     );
 `ifndef SYNTHESIS
     // An x87 transfer is never answered by the same-clock load response.
-    always_ff @(posedge clk)
+    always_ff @(posedge clk) begin
+        // The pipes commit a store only while the request is theirs.
+        assert (reset || !uv_commit || (!movs_active && !operand_request && !fp_head && !queue_busy));
         if (!reset && fp_mem_valid)
             assert (mem_ready == mem_late_ready && (!mem_ready || mem_rdata == mem_late_rdata));
+    end
     // The stack check at the head admits only what the unit supports, and
     // nothing changes the masks or the stack under an occupied queue.
     always_ff @(posedge clk) if (!reset) begin

@@ -520,6 +520,9 @@ module pcp5_ram #(
     // The write buffer takes a single-line store on this edge, and still
     // holds one the bus has not accepted.
     output logic d_store_taken, store_pending,
+    // The buffer will take a detached store offered two clocks from now,
+    // and one more that may come on the clock between.
+    output logic store_room,
     // The lines of the acknowledged stores still in the write buffer: the
     // one on the bus, if acknowledged, and those waiting behind it.
     output logic [WB_CAP:0] acked_pending,
@@ -683,6 +686,7 @@ module pcp5_ram #(
     wire merge_take = store_offered && !direct_store && merge_store;
     wire buffer_take = store_offered && !direct_store && !merge_store && buffer_store;
     assign store_pending = state == SEND_WRITE || waiting[0];
+    assign store_room = 32'(waiting_count) + 2 < WB_CAP;
     assign acked_pending = {waiting, state == SEND_WRITE && bus_detached};
     assign acked_line = {waiting_line, bus_line};
 

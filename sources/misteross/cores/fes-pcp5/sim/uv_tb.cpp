@@ -318,6 +318,7 @@ static void randomized_oracle(bool pairing, bool overlap, bool stack=false) {
     Machine m(stream,pairing);
     m.pair_answers=Machine::PairRandom;
     m.early_answers=Machine::EarlyRandom;
+    m.store_refusals=true;
     for (uint32_t at=0x30000; at<0x30040; ++at) m.mem[at]=data_byte(at);
     // With overlap the next packet decodes while this one executes, so pc
     // runs ahead of the committed state checked here.
@@ -335,6 +336,8 @@ static void randomized_oracle(bool pairing, bool overlap, bool stack=false) {
     check(!pairing || m.pairs>100, "random double issues");
     check(!pairing || !stack || (m.both>10 && m.halves>10), "random pairs of loads");
     check(pairing || (!m.both && !m.halves), "pair of loads announced with pairing off");
+    // Stores are committed on a promise, and refused ones wait for a reply.
+    check(!stack || (m.commits>10 && m.promises>m.commits+10 && m.writes>m.commits+10), "random committed stores");
     for (size_t n=0; n<pushed.size(); ++n) {
         uint32_t value=0;
         for (unsigned i=0;i<4;++i) value|=uint32_t(m.mem[0x20000-4*(n+1)+i])<<(8*i);

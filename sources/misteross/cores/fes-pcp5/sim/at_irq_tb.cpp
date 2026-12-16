@@ -3810,13 +3810,13 @@ void memory_alu_clocks() {
     constexpr unsigned any=~0u;
     const std::vector<X87Step> body{
         {{0x8b,0x03},any,"MOV EAX,[EBX]"},
-        {{0x83,0x43,0x10,0x05},5,"ADD dword [EBX+10h],5"},
-        {{0xff,0x43,0x20},5,"INC dword [EBX+20h]"},
-        {{0x01,0x43,0x18},5,"ADD [EBX+18h],EAX"},
-        {{0x28,0x7b,0x30},5,"SUB byte [EBX+30h],BH"},
-        {{0xfe,0x4c,0x23,0x1d},5,"DEC byte [EBX+1Dh] by SIB"},
-        {{0x83,0x53,0x24,0x00},5,"ADC dword [EBX+24h],0"},
-        {{0xff,0x05,0xb4,0x70,0,0},5,"INC dword [70B4h]"},
+        {{0x83,0x43,0x10,0x05},2,"ADD dword [EBX+10h],5"},
+        {{0xff,0x43,0x20},2,"INC dword [EBX+20h]"},
+        {{0x01,0x43,0x18},2,"ADD [EBX+18h],EAX"},
+        {{0x28,0x7b,0x30},2,"SUB byte [EBX+30h],BH"},
+        {{0xfe,0x4c,0x23,0x1d},2,"DEC byte [EBX+1Dh] by SIB"},
+        {{0x83,0x53,0x24,0x00},2,"ADC dword [EBX+24h],0"},
+        {{0xff,0x05,0xb4,0x70,0,0},any,"INC dword [70B4h]"},
         {{0xd9,0x03},any,"FLD m32 behind a store"}, {{0xd9,0x5b,0x28},any,"FSTP m32"},
         {{0x8d,0x73,0x14},any,"LEA ESI,[EBX+14h]"}, {{0x8b,0x16},any,"MOV EDX,[ESI] behind its base"},
         {{0x8d,0x73,0x2c},any,"LEA ESI,[EBX+2Ch]"}, {{0xff,0x06},any,"INC dword [ESI] behind its base"},
@@ -3833,9 +3833,10 @@ void memory_alu_clocks() {
           run.stored[8]==0xb0 && run.stored[9]==3 && run.stored[7]==3 &&
           run.stored[11]==0x150000 && run.stored[12]==0,
           "memory ALU loop computed the wrong values");
+    std::cerr<<"memory ALU: the seventh in a row, behind a full write buffer, "<<run.clocks[7]<<" clocks\n";
     std::cerr<<"memory ALU: word form "<<run.clocks[15]<<" clocks, load behind its base "<<run.clocks[11]
              <<", read-modify-write behind its base "<<run.clocks[13]<<", across lines "<<run.clocks[14]<<"\n";
-    check(run.clocks[15]>=4 && run.clocks[13]>=run.clocks[11]+2 && run.clocks[14]>=3,
+    check(run.clocks[15]>=4 && run.clocks[13]>=run.clocks[11]+1 && run.clocks[14]>=3,
           "a read-modify-write ran faster than the Pentium");
     check(exact,"read-modify-write instructions did not take their pinned clocks");
 }
@@ -3899,23 +3900,24 @@ void irq_memory_alu_stream(bool paged, unsigned delay) {
 // where the Pentium's AGI stall is one. An x87 instruction may come directly before or
 // after it. The ESP-addressed operands lie in a line no store of the loop
 // has just written.
-// A store's clocks behind a register instruction it depends on: alone,
-// directly behind another store to a different line, as the first of two
-// in one line, and as a pair of pushes.
+// A store promised by its early answer is committed on its first clock in
+// execute: alone, and as a pair of pushes. One in the packet directly
+// behind a committed store waits for its reply, three clocks, as every
+// store did before, and the one behind that is committed again.
 void store_clocks() {
     constexpr unsigned any=~0u;
     const std::vector<X87Step> body{
         {{0xbc,0,0x78,0,0},any,"MOV ESP,7800h"},
         {{0x40},any,"INC EAX"},
-        {{0x89,0x43,0x10},3,"MOV [EBX+10h],EAX"},
+        {{0x89,0x43,0x10},1,"MOV [EBX+10h],EAX"},
         {{0x40},any,"INC EAX"},
-        {{0x89,0x43,0x20},3,"MOV [EBX+20h],EAX"},
-        {{0x89,0x53,0x30},3,"MOV [EBX+30h],EDX behind a store"},
+        {{0x89,0x43,0x20},3,"MOV [EBX+20h],EAX behind a committed store"},
+        {{0x89,0x53,0x30},1,"MOV [EBX+30h],EDX behind a store that waited"},
         {{0x40},any,"INC EAX"},
-        {{0x89,0x43,0x14},3,"MOV [EBX+14h],EAX with a second in its line"},
+        {{0x89,0x43,0x14},3,"MOV [EBX+14h],EAX with a second in its line, behind a committed store"},
         {{0x89,0x53,0x18},0,"MOV [EBX+18h],EDX in its line"},
         {{0x40},any,"INC EAX"},
-        {{0x50},3,"PUSH EAX with a second"},
+        {{0x50},1,"PUSH EAX with a second"},
         {{0x52},0,"PUSH EDX"},
         {{0x42},any,"INC EDX"},
         {{0xc6,0x43,0x25,0x5a},any,"MOV byte [EBX+25h],5Ah"},
@@ -3927,7 +3929,7 @@ void store_clocks() {
         std::cerr<<"store clocks: "<<body[n].name<<" took "<<run.clocks[n]<<", expected "<<body[n].clocks<<"\n";
         exact=false;
     }
-    std::cerr<<"store: alone "<<run.clocks[2]<<" clocks, behind a store "<<run.clocks[5]<<", a pair "<<run.clocks[7]
+    std::cerr<<"store: alone "<<run.clocks[2]<<" clocks, behind a committed store "<<run.clocks[4]<<", a pair behind one "<<run.clocks[7]
              <<", a push pair "<<run.clocks[10]<<", a load behind a store into its dword "<<run.clocks[14]<<"\n";
     check(run.stored[0]==run.eax-3 && run.stored[4]==run.eax-2 && run.stored[1]==run.eax-1 && run.stored[2]==run.stored[8] &&
           run.stored[5]==0x5a00 && run.stored[9]==0x5a00,"store loop stored the wrong values");
@@ -4374,8 +4376,8 @@ int main() {
         push_memory_clocks();
         store_clocks();
         for (unsigned kind=0;kind<6;++kind) for (unsigned pad=0;pad<6;++pad) paged_store_page_fault(kind,pad);
-        for (unsigned at=0;at<70;++at) for (unsigned length : {1u,2u,5u}) paged_store_stream_disturbed(0,at,length);
-        for (unsigned kind=1;kind<3;++kind) for (unsigned at=0;at<70;++at) paged_store_stream_disturbed(kind,at,0);
+        for (unsigned at=0;at<160;++at) for (unsigned length : {1u,2u,5u}) paged_store_stream_disturbed(0,at,length);
+        for (unsigned kind=1;kind<3;++kind) for (unsigned at=0;at<160;++at) paged_store_stream_disturbed(kind,at,0);
         for (unsigned at=0;at<56;++at) paged_store_stream_disturbed(3,at,0);
         store_pair_clocks();
         store_pair_immediates();

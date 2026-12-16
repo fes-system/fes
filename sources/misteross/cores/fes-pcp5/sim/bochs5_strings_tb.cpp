@@ -189,6 +189,8 @@ struct Machine {
     // after a fault, which the reference has delivered and the RTL has not),
     // and a flush leaves exactly that in DDR.
     void memory_matches(const char *where,const uint8_t *reference,const Example &x,bool compare=true) {
+        for (unsigned n=0;n<16 && !owed.empty();++n) tick(x,~0u);   // the last store may still be on its way
+        check(owed.empty(),"a retired store never completed");
         std::vector<uint8_t> seen(ddr);
         for (uint32_t line : stored_lines) {
             const auto v=program_line(line);
@@ -292,7 +294,12 @@ struct Machine {
                 const unsigned a=base+b,shift=(b%4)*8;
                 if (cpu.store_be & (1u<<b)) {
                     mem.ram[a]=cpu.store_wdata[b/4]>>shift;
-                    written.push_back(a);
+                    // A store that retired before it completed was owed, in order.
+                    if (!owed.empty()) {
+                        check(owed.front().first==a && owed.front().second==mem.ram[a],
+                              "a retired store completed elsewhere, out of order or with other data");
+                        owed.pop_front();
+                    } else written.push_back(a);
                     if (a>=es_base && a<es_base+65536) {
                         ++destination_bytes;
                         if (x.io==Example::Input)
@@ -311,6 +318,10 @@ struct Machine {
         cpu.clk=1; cpu.eval(); cpu.clk=0; cpu.eval();
     }
     bool counted_early=false;
+    // The bytes of stores that retired before they completed: a store the
+    // fast engine commits is in the request register, and then perhaps the
+    // write buffer, when its instruction retires.
+    std::deque<std::pair<uint32_t,uint8_t>> owed;
     void state(const State &s,uint32_t flag_mask=UINT32_MAX) {
         check(cpu.pc==s.seg[SEG_CS].base+s.eip && cpu.cs==s.seg[SEG_CS].selector &&
               !((cpu.eflags^s.eflags)&flag_mask) && cpu.cr0==s.cr0,"PC, CS, flags or CR0 differ");
@@ -325,7 +336,7 @@ struct Machine {
             for (unsigned j=0;j<w.length;++j) bytes.push_back(w.physical+j);
         }
         // A retired store may still be waiting for the bus. It belongs to this step.
-        if (cpu.store_on_bus && !counted_early && bytes.size()>written.size()) {
+        if (cpu.store_on_bus && !counted_early && owed.empty() && bytes.size()>written.size()) {
             const uint32_t base=cpu.store_line<<4;
             stored_lines.insert(cpu.store_line);
             for (unsigned b=0;b<16;++b) if (cpu.store_be & (1u<<b)) {
@@ -334,8 +345,10 @@ struct Machine {
             }
             counted_early=true;
         }
-        check(bytes==written,"MOVS write addresses or order differ");
+        check(written.size()<=bytes.size() && std::equal(written.begin(),written.end(),bytes.begin()),
+              "MOVS write addresses or order differ");
         for (auto a:written) check(mem.ram[a]==oracle_mem.ram[a],"MOVS written data differs");
+        for (size_t i=written.size();i<bytes.size();++i) owed.emplace_back(bytes[i],oracle_mem.ram[bytes[i]]);
         check(mem.ports==oracle_mem.ports,"port events differ from independent Pentium");
         written.clear();
     }

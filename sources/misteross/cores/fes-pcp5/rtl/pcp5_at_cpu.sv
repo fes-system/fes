@@ -89,8 +89,13 @@ module pcp5_at_cpu #(
     // delayed copies of an answered request are hidden from the memory unit.
     // An early load crosses the same two registers without a handshake: the
     // engine counts the clocks to its answer, which makes them stages of its
-    // pipe and no wait.
-    logic q_valid, q_write, q_write_intent, q_probe;
+    // pipe and no wait. A store sent early comes back as a promise, and the
+    // engine then commits it on one clock of the handshake and takes no
+    // reply. What it must know to do that, cpu_store_busy and
+    // cpu_store_room, crosses the reply register too.
+    logic q_valid, q_write, q_write_intent, q_probe, q_commit;
+    logic cpu_commit, cpu_store_busy, cpu_store_room, memory_store_busy, memory_store_room;
+    logic cpu_early_write, cpu_early_intent, q_early_write, q_early_intent;
     logic [31:0] q_addr, q_wdata, q_second_wdata;
     logic [3:0] q_be;
     logic [6:0] q_span;
@@ -118,6 +123,7 @@ module pcp5_at_cpu #(
             q_early <= 0;
             cpu_early_hit <= 0;
             cpu_early_void <= 0;
+            cpu_store_busy <= 1;
             answered <= 0;
             cpu_ready <= 0;
             cpu_late_ready <= 0;
@@ -129,13 +135,15 @@ module pcp5_at_cpu #(
             q_early <= cpu_early;
             cpu_early_hit <= memory_early_hit;
             cpu_early_void <= memory_early_void;
+            cpu_store_busy <= memory_store_busy;
             answered <= {answered[0],memory_ready};
             cpu_ready <= memory_ready;
             cpu_late_ready <= memory_late_ready;
             cpu_pair_done <= memory_pair_done;
             reply_fault <= memory_fault;
         end
-        q_write <= cpu_write; q_write_intent <= cpu_write_intent; q_probe <= cpu_probe;
+        q_write <= cpu_write; q_write_intent <= cpu_write_intent; q_probe <= cpu_probe; q_commit <= cpu_commit;
+        q_early_write <= cpu_early_write; q_early_intent <= cpu_early_intent; cpu_store_room <= memory_store_room;
         q_addr <= cpu_addr; q_wdata <= cpu_wdata; q_be <= cpu_be; q_span <= cpu_span;
         q_announce_write <= cpu_announce_write; q_announce_write_intent <= cpu_announce_write_intent;
         q_announce_void <= cpu_announce_void; q_announce_pair <= cpu_announce_pair;
@@ -147,6 +155,10 @@ module pcp5_at_cpu #(
         cpu_second_rdata <= memory_second_rdata;
         reply_fault_linear <= memory_fault_linear; reply_fault_code <= memory_fault_code;
     end
+`ifndef SYNTHESIS
+    // No reply is in flight to hide the one clock of a committed store.
+    always_ff @(posedge clk) assert (reset || cpu_reset || !(q_valid && q_commit) || answered == 0);
+`endif
     assign cpu_fault = reply_fault;
     assign fault_linear = reply_fault ? reply_fault_linear : memory_fault_linear;
     assign fault_code = reply_fault ? reply_fault_code : memory_fault_code;
@@ -195,7 +207,18 @@ module pcp5_at_cpu #(
     // an enabled request so a continuous packet stream still presents one.
     wire irq_drain = flat_active && intr && eflags[9] && !irq_shadow && !hold;
     logic code_store_hazard;
-    wire front_block = interrupt_stop || front_irq || irq_drain || inta_pending || code_store_hazard ||
+    // A committed store is in the write buffer, where code_store_hazard
+    // sees it, two clocks after its commit. On the clock of the commit,
+    // which is any on which an announced store is in the request register,
+    // and the next, nothing is decoded from the lines it may reach: by
+    // offset in the page, so through any alias.
+    function automatic logic at_head(input logic [7:0] line);
+        logic [7:0] ahead = line - fetch_pc[11:4];
+        return ahead[7:1] == 0;
+    endfunction
+    wire store_at_head = (q_announce && q_announce_write && at_head(q_announce_addr[11:4])) ||
+                         (q_valid && q_commit && at_head(q_addr[11:4]));
+    wire front_block = interrupt_stop || front_irq || irq_drain || inta_pending || code_store_hazard || store_at_head ||
                        (FETCH_PIPELINE && !fetch_executable);
     pcp5_system_exec engine (
 `ifdef PCP5_HIGH_CLOCK
@@ -207,6 +230,8 @@ module pcp5_at_cpu #(
         .front_block,.fetch_invalidate,.mem_valid(cpu_valid),.mem_write(cpu_write),.mem_lock,
         .mem_fetch_hold(cpu_fetch_hold),.speculative,
         .mem_write_intent(cpu_write_intent),.mem_probe(cpu_probe),
+        .mem_commit(cpu_commit),.mem_store_busy(cpu_store_busy),.mem_store_room(cpu_store_room),
+        .mem_early_write(cpu_early_write),.mem_early_intent(cpu_early_intent),
         .mem_addr(cpu_addr),.mem_wdata(cpu_wdata),.mem_be(cpu_be),.mem_span(cpu_span),.fetch_required,.fetch_target_valid,.fetch_target,
         .mem_announce(cpu_announce),.mem_announce_write(cpu_announce_write),.mem_announce_write_intent(cpu_announce_write_intent),.mem_announce_void(cpu_announce_void),
         .mem_announce_addr(cpu_announce_addr),.mem_announce_be(cpu_announce_be),
@@ -239,6 +264,8 @@ module pcp5_at_cpu #(
         .fetch_mmio,.fetch_class_ready,.fetch_executable,
         .cpu_valid(memory_valid),.cpu_fetch_hold,.cpu_hold_ready(cpu_ready),
         .cpu_write(q_write),.cpu_write_intent(q_write_intent),.cpu_probe(q_probe),
+        .cpu_commit(memory_valid && q_commit),.cpu_store_busy(memory_store_busy),.cpu_store_room(memory_store_room),
+        .cpu_early_write(q_early_write),.cpu_early_intent(q_early_intent),
         .cpu_addr(q_addr),.cpu_wdata(q_wdata),.cpu_be(q_be),.cpu_span(q_span),
         .cpu_ready(memory_ready),.cpu_rdata(memory_rdata),.cpu_late_ready(memory_late_ready),.cpu_late_rdata(memory_late_rdata),
         .cpu_announce(q_announce),.cpu_announce_void(q_announce_void),.cpu_announce_write(q_announce_write),

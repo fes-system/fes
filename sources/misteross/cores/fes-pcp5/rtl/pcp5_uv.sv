@@ -41,6 +41,13 @@ module pcp5_uv #(
     output logic fetch_target_valid,
     output logic [7:0] fetch_target,
     output logic mem_valid, mem_write,
+    // The store on the handshake is complete on this clock and waits for no
+    // reply: none is given. Only a store promised by its early answer is
+    // committed so, on the clock after its announcement, and never on two
+    // clocks running or while store_busy or without store_room, which the
+    // memory gave on the clock before.
+    output logic mem_commit,
+    input wire store_busy, store_room,
     // The read of a read-modify-write checks write access and reports any
     // fault as a write's.
     output logic mem_write_intent,
@@ -79,8 +86,13 @@ module pcp5_uv #(
     // a store's and has no data of its own. early_addr includes
     // announce_base. early_void: something outside the pipe has written
     // what a load already sent, and not yet used, may have read.
+    // early_write: a store is sent instead, and reads nothing. Its hit
+    // promises that a store of those bytes, and of its second if dual, can
+    // be committed: the page is translated, writable and already written,
+    // and the bytes are RAM in one line. early_intent: the load is a
+    // read-modify-write's, and its hit promises its store as well.
     input wire early_enable,
-    output logic early_announce, early_dual,
+    output logic early_announce, early_dual, early_write, early_intent,
     output logic [31:0] early_addr,
     output logic [3:0] early_be, early_second,
     input wire early_hit, early_pair, early_void,
@@ -748,6 +760,15 @@ module pcp5_uv #(
     logic [31:0] x_rmw_value, x_rmw_flags;
     wire x_two_step = xu.rmw || xu.pushm;
     wire x_wants = x_mem && !x_gap;
+    // A store's early answer is a promise, not data. A store is sent only
+    // as it leaves decode, so its answer is there on its first clock in
+    // execute. It is announced and requested as any other, and committed
+    // on that clock if the promise is good; otherwise it waits for its
+    // reply.
+    logic x_promised, committed;
+    function automatic logic plain_store(input decoded_t d);
+        return d.store && !d.pushm;
+    endfunction
     // Early answers. One is on the reply EARLY_CLOCKS after its load was
     // sent, whether or not its packet has reached execute, so those that
     // come first wait in order, one for each stage a packet can be held in.
@@ -784,12 +805,18 @@ module pcp5_uv #(
     wire early_now = x_valid && !x_wrong && x_early && (kept_any || arrive);
     wire early_hit_now = kept_any ? oldest.hit : early_hit;
     wire early_usable = early_hit_now && !x_stale && !early_void;
-    wire early_good = early_now && early_usable;
-    wire early_bad = early_now && !early_usable;
-    wire held_ready = x_wants && !x_early && mem_ready;
-    wire r_ready = early_good || held_ready;
+    wire x_probed = plain_store(x_memory_in_v ? xv : xu);
+    wire commit_free = !committed && !store_busy && store_room && !early_void;
+    wire store_commit = early_now && early_usable && x_probed && commit_free;
+    // The store of a read-modify-write whose read was answered early, on
+    // the clock after that read.
+    wire rmw_commit = x_valid && !x_wrong && x_store && x_promised && commit_free;
+    wire early_good = early_now && early_usable && !x_probed;
+    wire early_bad = early_now && !early_usable && !x_probed;
+    wire held_ready = x_wants && (!x_early || x_probed) && mem_ready;
+    wire r_ready = early_good || store_commit || rmw_commit || held_ready;
     wire r_fault = held_ready && mem_fault;
-    wire r_pair = x_early ? (kept_any ? oldest.pair : early_pair) : mem_pair_done;
+    wire r_pair = x_early && (!x_probed || store_commit) ? (kept_any ? oldest.pair : early_pair) : mem_pair_done;
     wire [31:0] r_data = x_kept ? oldest.data : mem_rdata;
     wire [31:0] r_second = x_kept ? oldest.second : mem_second_rdata;
     wire answer_t arriving = '{hit: early_hit, pair: early_pair, data: mem_rdata, second: mem_second_rdata};
@@ -799,8 +826,10 @@ module pcp5_uv #(
     // A PUSH m that entered past the stack limit makes no request and faults.
     wire x_rmw_wait = x_two_step && !x_store && !x_stack_limit && !(x_wants && r_ready && r_fault);
     wire x_read_back = x_live && x_two_step && !x_gap && !x_store && x_mem && r_ready && !r_fault;
-    // From registers alone: a PUSH m in execute that has not yet stored.
+    // From registers alone: a PUSH m in execute that has not yet stored,
+    // and a read-modify-write that has not yet read.
     wire x_push_read = x_valid && xu.pushm && !x_store;
+    wire x_rmw_read = x_valid && xu.rmw && !x_store && !x_gap;
     // A reply that answers only the first of two transfers retires U. V
     // stays in execute as a packet of its own and asks for its operand.
     wire x_half = x_dual && x_mem && r_ready && !r_fault && !r_pair;
@@ -973,8 +1002,9 @@ module pcp5_uv #(
         xvd = reg_id(xv.dst, xv.byte_size);
         xm = x_memory_in_v ? xv : xu;
         // The request itself, from the clock after its announcement.
-        mem_valid = x_live && x_wants && !x_early;
+        mem_valid = x_live && x_wants && (!x_early || x_probed);
         mem_write = mem_valid && ((xm.store && !xm.pushm) || x_store);
+        mem_commit = mem_valid && (store_commit || rmw_commit);
         mem_write_intent = mem_valid && xm.rmw && !x_store;
         mem_be = enables(xm);
         mem_addr = xu.pushm && x_store ? x_esp : x_addr;
@@ -1078,6 +1108,7 @@ module pcp5_uv #(
     // The second clock after a load's announcement is the first on which
     // the read is free again if that load hit, and is tried. If it missed,
     // the read is free when it is answered.
+    wire last_stores = plain_store(last.u.memory ? last.u : last.v);
     assign load_announce = early_bad || (x_take && !x_issue_fault && !redirect_valid && last.mem && last.early &&
                                          t_unsent[TRANSIT-1]);
     assign send_free = !load_announce && !load_announced[0] &&
@@ -1097,8 +1128,9 @@ module pcp5_uv #(
         head.control = control;
         head.predicted = jcc_packet;
         head.predicted_taken = predict_taken;
-        // A load, or the read of a read-modify-write or of a PUSH m.
-        head.early = early_enable && head.mem && !(dm.store && !dm.pushm);
+        // A load, the read of a read-modify-write or of a PUSH m, or a
+        // store, which is sent for its promise.
+        head.early = early_enable && head.mem;
         // LEA has no immediate, and execute adds its displacement from there.
         head.u.displacement = '0;
         head.v.displacement = '0;
@@ -1123,13 +1155,17 @@ module pcp5_uv #(
             waiting = t[i];
             tm = t[i].u.memory ? t[i].u : t[i].v;
         end
-        head_send = enter && head.early && !from_stage && send_free && !mispredict && !refetch;
+        // A store reads nothing, so it is sent whether or not the read is
+        // free, and one that cannot be sent in its turn is not sent at all.
+        head_send = enter && head.early && !from_stage && (send_free || plain_store(dm)) && !mispredict && !refetch;
         early_announce = head_send || (from_stage && send_free);
         early_terms = u.memory ? u_terms : v_terms;
         early_terms = compress(early_terms.sum, early_terms.carry, announce_base);
         if (from_stage) early_terms = '{sum: waiting.addr, carry: announce_base};
         early_addr = early_terms.sum + early_terms.carry;
         early_be = enables(from_stage ? tm : dm);
+        early_write = !from_stage && plain_store(dm);
+        early_intent = from_stage ? tm.rmw : dm.rmw;
         early_dual = from_stage ? waiting.dual : head.dual;
         early_second = from_stage ? waiting.second : head.second;
 
@@ -1148,13 +1184,15 @@ module pcp5_uv #(
         // leaves, which execute already holds.
         lm = last.u.memory ? last.u : last.v;
         stage_announce = x_take && !x_issue_fault && !redirect_valid && last.mem &&
-                         (!last.early || t_unsent[TRANSIT-1]);
-        announce = stage_announce || early_bad || (x_live && x_gap) || (x_read_back && xu.pushm);
+                         (!last.early || t_unsent[TRANSIT-1] || last_stores);
+        // A read-modify-write whose read was answered early announces its
+        // store on that clock, as a PUSH m does, and has no clock between.
+        announce = stage_announce || early_bad || (x_live && x_gap) || (x_read_back && (xu.pushm || early_good));
         announce_void = mispredict || refetch;
-        announce_write = !early_bad && (x_gap || x_push_read || (lm.store && !lm.pushm));
-        announce_write_intent = early_bad ? xu.rmw : !(x_gap || x_push_read) && last.u.rmw;
-        announce_addr = (early_bad || x_gap ? x_addr : x_push_read ? x_esp : last.addr) + announce_base;
-        announce_be = early_bad || x_gap ? mem_be : x_push_read ? 4'b1111 : enables(lm);
+        announce_write = !early_bad && (x_gap || x_push_read || x_rmw_read || last_stores);
+        announce_write_intent = early_bad ? xu.rmw : !(x_gap || x_push_read || x_rmw_read) && last.u.rmw;
+        announce_addr = (early_bad || x_gap || x_rmw_read ? x_addr : x_push_read ? x_esp : last.addr) + announce_base;
+        announce_be = early_bad || x_gap || x_rmw_read ? mem_be : x_push_read ? 4'b1111 : enables(lm);
         announce_pair = early_bad ? x_dual : stage_announce && last.dual;
         announce_second = early_bad ? x_second : last.second;
     end
@@ -1172,6 +1210,8 @@ module pcp5_uv #(
             x_store <= 0;
             x_early <= 0;
             x_wrong <= 0;
+            x_promised <= 0;
+            committed <= 0;
             load_announced <= '0;
             t_valid <= '0;
             due <= '0;
@@ -1183,6 +1223,8 @@ module pcp5_uv #(
         end else begin
             if (x_done || redirect_valid || x_wrong) x_valid <= 0;
             if (early_now) x_early <= 0;
+            x_promised <= x_read_back && xu.rmw && early_good;
+            committed <= mem_commit;
             load_announced <= {load_announced[0],load_announce};
             // An answer waits unless execute reads it as it comes.
             if (kill) begin
@@ -1203,8 +1245,8 @@ module pcp5_uv #(
                 x_gap <= 0;
                 x_store <= 0;
             end else if (x_read_back) begin
-                x_gap <= !xu.pushm;
-                x_store <= xu.pushm;
+                x_gap <= !xu.pushm && !early_good;
+                x_store <= xu.pushm || early_good;
                 x_rmw_value <= xu.pushm ? r_data : ru.value;
                 x_rmw_flags <= ru.flags;
             end else if (x_gap) begin
@@ -1281,7 +1323,8 @@ module pcp5_uv #(
                         t_valid[i] <= enter;
                         t[i] <= head;
                         t[i].stale <= head_stale;
-                        t_unsent[i] <= head.early && !head_send;
+                        t[i].early <= head.early && (head_send || !plain_store(dm));
+                        t_unsent[i] <= head.early && !head_send && !plain_store(dm);
                     end else begin
                         t_valid[i] <= t_valid[i-1];
                         t[i] <= t[i-1];
@@ -1414,6 +1457,10 @@ module pcp5_uv #(
                               ((u_addr - vpc < {28'b0,v.len}) ||
                                (vpc - u_addr < (u.byte_size ? 32'd1 : u.word_size ? 32'd2 : 32'd4)))));
         assert (!early_enable || load_announce == (announce && !announce_write));
+        // A store is committed on the clock after its announcement, and a
+        // reply never comes with the answer a store has yet to read.
+        assert (!mem_commit || (mem_write && !committed && !redirect_valid));
+        assert (!(x_valid && !x_wrong && x_early && x_probed) || early_now);
         assert (from_stage || early_addr == announce_base + (u.memory ? u_addr : v_addr));
         // pc holds at a return or indirect transfer until it commits, so the
         // head decode shows is that packet's own and the pipes never refuse it.

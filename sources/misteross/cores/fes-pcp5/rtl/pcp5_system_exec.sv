@@ -34,6 +34,9 @@ module pcp5_system_exec (
     // mem_fetch_hold marks a request whose owner still decodes from the
     // fetched head. speculative marks a fetch PC ahead of the committed one.
     output logic mem_valid, mem_write, mem_write_intent, mem_lock, mem_user, mem_fetch_hold, speculative,
+    // The fast engine's store on this clock is complete and takes no reply.
+    output logic mem_commit,
+    input logic mem_store_busy, mem_store_room,
     output wire mem_probe,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
@@ -51,8 +54,10 @@ module pcp5_system_exec (
     // has no effect, and mem_early_hit a fixed count of clocks later says
     // the reply's data answers it, mem_early_pair its second load too.
     // mem_early_void: those sent and not yet used may have read too soon.
+    // mem_early_write: a store, sent for a promise that it can be
+    // committed. mem_early_intent: the load is a read-modify-write's.
     input logic mem_early_enable,
-    output logic mem_early, mem_early_dual,
+    output logic mem_early, mem_early_dual, mem_early_write, mem_early_intent,
     output logic [31:0] mem_early_addr,
     output logic [3:0] mem_early_be, mem_early_second,
     input logic mem_early_hit, mem_early_pair, mem_early_void,
@@ -437,6 +442,11 @@ module pcp5_system_exec (
     assign mem_valid = use_fp_port ? flat_mem && !bounded_operand_fault && !scalar_x87_limit_fault : boot_mem;
     assign mem_fetch_hold = mem_valid && (!flat_active || fp_owner);
     assign mem_write = use_fp_port ? flat_store : boot_store;
+    logic flat_store_commit;
+    assign mem_commit = use_fp_port && flat_store_commit;
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) assert (reset || !flat_store_commit || (mem_valid && mem_write && use_fp_port));
+`endif
     logic flat_write_intent;
     assign mem_write_intent = flat_active ? flat_write_intent : boot_write_intent;
     assign mem_user = flat_active ? cs[1:0]==3 : boot_mem_user;
@@ -598,7 +608,8 @@ module pcp5_system_exec (
         .registered_fp_geometry(selected_fp_geometry),
         .insn_count(allow_fast_head && !shadow_packet ? fast_count : 5'd0),.fp_decode_count,
         .packet_admit(front_visible && allow_fast_head && !shadow_packet),.fetch_required(flat_need),.fetch_target_valid(flat_target_valid),.fetch_target,.pc(flat_fetch),.commit_pc(flat_commit),
-        .mem_valid(flat_mem),.mem_write(flat_store),.mem_write_intent(flat_write_intent),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
+        .mem_valid(flat_mem),.mem_write(flat_store),.mem_write_intent(flat_write_intent),
+        .mem_commit(flat_store_commit),.mem_store_busy,.mem_store_room,.mem_early_write,.mem_early_intent,.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
 .mem_announce(flat_announce),.mem_announce_void,.mem_announce_write,.mem_announce_write_intent,.announce_base(ds_base),.mem_announce_addr(flat_announce_addr),.mem_announce_be,
         .mem_announce_pair(flat_announce_pair),.mem_announce_second,.mem_second_wdata,.mem_pair_done,.mem_second_rdata,
         .mem_early_enable,.mem_early(flat_early),.mem_early_dual(flat_early_dual),
