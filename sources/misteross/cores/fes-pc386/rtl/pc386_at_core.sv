@@ -45,13 +45,19 @@ module pc386_at_core #(
     output reg [7:0] dma_wdata,
     input wire dma_done,
     input wire [7:0] dma_rdata,
-    // On-board DMA devices on channels 1 and 3 (channel 2 is the floppy's)
+    // On-board DMA devices on channels 1, 3 (channel 2 is the floppy's) and
+    // channel 5 (16-bit controller 2, used by SB16).
     input wire [3:1] dma_drq,
     output reg dma_ack_valid, dma_ack_write, dma_ack_tc,
     output reg [1:0] dma_ack_channel,
     output reg [7:0] dma_ack_wdata,
     input wire dma_ack_done,
     input wire [7:0] dma_ack_rdata,
+    input wire dma_drq5,
+    output reg dma_ack16_valid, dma_ack16_write, dma_ack16_tc,
+    output reg [15:0] dma_ack16_wdata,
+    input wire dma_ack16_done,
+    input wire [15:0] dma_ack16_rdata,
     // VGA ports
     output wire vga_valid, vga_write,
     output wire [15:0] vga_port,
@@ -255,23 +261,25 @@ module pc386_at_core #(
     );
     assign speaker = pit_out2 && speaker_enable;
 
-    // ---- DMA: controller 1 with a data path, controller 2 registers only ---
-    // Controller 2 is pc386_dma2_registers: it reads back as an 8237 does and
-    // runs no transfer, so a software request on channels 4-7 is not served.
-    // AT page registers 81h-8Fh are all readable; 87h, 83h, 81h and 82h page
-    // channels 0-3. The channel 4-7 pages (8Fh, 8Bh, 89h, 8Ah) are stored
-    // only.
+    // ---- DMA: 8-bit controller 1 (ch 0-3) and 16-bit controller 2 (ch 4-7) -
+    // AT page registers 81h-8Fh are all readable: 87h, 83h, 81h and 82h page
+    // controller 1 channels 0-3; 8Fh, 8Bh, 89h and 8Ah page controller 2
+    // channels 4-7 (word-addressed, {page[7:1], addr[15:0], 1'b0}).
     reg [7:0] pages [1:15];
     reg [1:0] page_channel;
-    reg page_first;
+    reg page_first, page_second;
     always @* begin
-        page_first = 1; page_channel = 0;
+        page_first = 0; page_second = 0; page_channel = 0;
         case (port[3:0])
-            4'h7: page_channel = 0;
-            4'h3: page_channel = 1;
-            4'h1: page_channel = 2;
-            4'h2: page_channel = 3;
-            default: page_first = 0;
+            4'h7: begin page_first = 1; page_channel = 0; end
+            4'h3: begin page_first = 1; page_channel = 1; end
+            4'h1: begin page_first = 1; page_channel = 2; end
+            4'h2: begin page_first = 1; page_channel = 3; end
+            4'hf: begin page_second = 1; page_channel = 0; end
+            4'hb: begin page_second = 1; page_channel = 1; end
+            4'h9: begin page_second = 1; page_channel = 2; end
+            4'ha: begin page_second = 1; page_channel = 3; end
+            default: begin end
         endcase
     end
     always @(posedge clk) if (access && cycle_write && select_page) pages[port[3:0]] <= cycle_wdata[7:0];
@@ -290,6 +298,11 @@ module pc386_at_core #(
     wire [1:0] dma1_kind, dma1_channel;
     reg dma1_ready, dma1_done;
     reg [7:0] dma1_rdata;
+    wire dma2_valid, dma2_write, dma2_tc, dma2_hold;
+    wire [23:0] dma2_address;
+    wire [1:0] dma2_kind, dma2_channel;
+    reg dma2_ready, dma2_done;
+    reg [7:0] dma2_rdata;
     /* verilator lint_off PINCONNECTEMPTY */
     fes_dma8237 #(.ADDRESS_BITS(24), .AT_PAGES(1), .REFRESH(0)) dma1 (
         .clk(clk), .reset(reset), .guest_ce(dma_tick),
@@ -305,46 +318,126 @@ module pc386_at_core #(
         .cycle_channel(dma1_channel), .cycle_write(dma1_write), .cycle_tc(dma1_tc),
         .cycle_rdata(dma1_rdata), .cycle_fault(2'b00), .fault(), .refresh_done()
     );
-    /* verilator lint_on PINCONNECTEMPTY */
-    pc386_dma2_registers dma2 (
-        .clk(clk), .reset(reset),
+    fes_dma8237 #(.ADDRESS_BITS(24), .AT_PAGES(1), .REFRESH(0), .WORD_ADDRESS(1)) dma2 (
+        .clk(clk), .reset(reset), .guest_ce(dma_tick),
         .reg_read(access && !cycle_write && select_dma2), .reg_write(access && cycle_write && select_dma2),
-        .reg_address(port[4:1]), .reg_wdata(cycle_wdata[7:0]), .reg_rdata(dma2_data)
+        .page_write(page_write && page_second),
+        .reg_address(select_page ? {2'b00, page_channel} : port[4:1]), .reg_wdata(cycle_wdata[7:0]),
+        .reg_rdata(dma2_data),
+        .drq({1'b0, 1'b0, dma_drq5}), .refresh_clock(1'b0), .hold_request(dma2_hold),
+        .granted(dma2_hold),
+        .cpu_waiting(1'b0), .cpu_done(1'b0),
+        .cycle_valid(dma2_valid), .cycle_ready(dma2_ready), .cycle_done(dma2_done),
+        .cycle_address(dma2_address), .cycle_wdata(), .cycle_kind(dma2_kind),
+        .cycle_channel(dma2_channel), .cycle_write(dma2_write), .cycle_tc(dma2_tc),
+        .cycle_rdata(dma2_rdata), .cycle_fault(2'b00), .fault(), .refresh_done()
     );
+    /* verilator lint_on PINCONNECTEMPTY */
 
-    // Controller 1's memory cycles go to the CPU's DMA port, its device cycles
-    // to the on-board device's DACK: channel 2 to the floppy controller, the
-    // others out to the shell. Controller 2 runs no cycle at all.
-    reg dma1_busy;
+    // Both DMA controllers share the 8-bit CPU/EMS memory port. Controller 2
+    // runs 16-bit word transfers (channel 5 -> dma_ack16_*), splitting each
+    // memory beat into even/odd bytes held in dma2_word.
+    localparam [2:0]
+        DMA_IDLE = 3'd0, DMA_CTL1 = 3'd1,
+        DMA_CTL2_MEM_LO = 3'd2, DMA_CTL2_MEM_GAP = 3'd3, DMA_CTL2_MEM_HI = 3'd4,
+        DMA_CTL2_DEV = 3'd5;
+    reg [2:0] dma_arb_state;
+    reg dma_last_ctl;
+    reg [15:0] dma2_word;
+    wire dma1_req = dma1_valid && !dma1_ready;
+    wire dma2_req = dma2_valid && !dma2_ready;
+    wire take_dma2 = dma2_req && (!dma1_req || !dma_last_ctl);
     always @(posedge clk) begin
         dma1_ready <= 0;
         dma1_done <= 0;
+        dma2_ready <= 0;
+        dma2_done <= 0;
         if (reset) begin
-            dma1_busy <= 0; dma1_rdata <= 8'hff;
+            dma_arb_state <= DMA_IDLE; dma_last_ctl <= 0; dma2_word <= 0;
+            dma1_rdata <= 8'hff; dma2_rdata <= 8'hff;
             dma_valid <= 0; dma_write <= 0; dma_address <= 0; dma_wdata <= 0;
             dma_ack_valid <= 0; dma_ack_write <= 0; dma_ack_tc <= 0; dma_ack_channel <= 0; dma_ack_wdata <= 0;
+            dma_ack16_valid <= 0; dma_ack16_write <= 0; dma_ack16_tc <= 0; dma_ack16_wdata <= 0;
             fdc_dack_valid <= 0; fdc_dack_tc <= 0; fdc_dack_wdata <= 0;
-        end else if (!dma1_busy) begin
-            if (dma1_valid && !dma1_ready) begin
-                dma1_ready <= 1;
-                dma1_busy <= 1;
-                if (dma1_kind == 0) begin
-                    dma_valid <= 1; dma_write <= dma1_write; dma_address <= dma1_address; dma_wdata <= dma1_wdata;
-                end else if (dma1_channel == 2'd2) begin
-                    fdc_dack_valid <= 1; fdc_dack_tc <= dma1_tc; fdc_dack_wdata <= dma1_wdata;
-                end else begin
-                    dma_ack_valid <= 1; dma_ack_write <= dma1_write; dma_ack_tc <= dma1_tc;
-                    dma_ack_channel <= dma1_channel; dma_ack_wdata <= dma1_wdata;
+        end else case (dma_arb_state)
+            DMA_IDLE: begin
+                if (take_dma2) begin
+                    dma2_ready <= 1;
+                    dma_last_ctl <= 1;
+                    if (dma2_kind == 2'd0) begin
+                        dma_arb_state <= DMA_CTL2_MEM_LO;
+                        dma_valid <= 1; dma_write <= dma2_write;
+                        dma_address <= dma2_address; dma_wdata <= dma2_word[7:0];
+                    end else if (dma2_channel == 2'd1) begin
+                        dma_arb_state <= DMA_CTL2_DEV;
+                        dma_ack16_valid <= 1; dma_ack16_write <= dma2_write;
+                        dma_ack16_tc <= dma2_tc; dma_ack16_wdata <= dma2_word;
+                    end else begin
+                        dma2_word <= 16'hffff;
+                        dma2_rdata <= 8'hff;
+                        dma2_done <= 1;
+                    end
+                end else if (dma1_req) begin
+                    dma1_ready <= 1;
+                    dma_last_ctl <= 0;
+                    dma_arb_state <= DMA_CTL1;
+                    if (dma1_kind == 2'd0) begin
+                        dma_valid <= 1; dma_write <= dma1_write;
+                        dma_address <= dma1_address; dma_wdata <= dma1_wdata;
+                    end else if (dma1_channel == 2'd2) begin
+                        fdc_dack_valid <= 1; fdc_dack_tc <= dma1_tc; fdc_dack_wdata <= dma1_wdata;
+                    end else begin
+                        dma_ack_valid <= 1; dma_ack_write <= dma1_write; dma_ack_tc <= dma1_tc;
+                        dma_ack_channel <= dma1_channel; dma_ack_wdata <= dma1_wdata;
+                    end
                 end
             end
-        end else if ((dma_valid && dma_done) || (dma_ack_valid && dma_ack_done) || (fdc_dack_valid && fdc_dack_done)) begin
-            dma1_rdata <= dma_valid ? dma_rdata : fdc_dack_valid ? fdc_dack_rdata : dma_ack_rdata;
-            dma_valid <= 0;
-            dma_ack_valid <= 0;
-            fdc_dack_valid <= 0;
-            dma1_done <= 1;
-            dma1_busy <= 0;
-        end
+            DMA_CTL1: begin
+                if ((dma_valid && dma_done) || (dma_ack_valid && dma_ack_done) || (fdc_dack_valid && fdc_dack_done)) begin
+                    dma1_rdata <= dma_valid ? dma_rdata : fdc_dack_valid ? fdc_dack_rdata : dma_ack_rdata;
+                    dma_valid <= 0;
+                    dma_ack_valid <= 0;
+                    fdc_dack_valid <= 0;
+                    dma1_done <= 1;
+                    dma_arb_state <= DMA_IDLE;
+                end
+            end
+            DMA_CTL2_MEM_LO: begin
+                if (dma_valid && dma_done) begin
+                    if (!dma2_write) dma2_word[7:0] <= dma_rdata;
+                    dma_valid <= 0;
+                    dma_arb_state <= DMA_CTL2_MEM_GAP;
+                end
+            end
+            DMA_CTL2_MEM_GAP: begin
+                dma_valid <= 1; dma_write <= dma2_write;
+                dma_address <= dma2_address | 24'd1; dma_wdata <= dma2_word[15:8];
+                dma_arb_state <= DMA_CTL2_MEM_HI;
+            end
+            DMA_CTL2_MEM_HI: begin
+                if (dma_valid && dma_done) begin
+                    if (!dma2_write) dma2_word[15:8] <= dma_rdata;
+                    dma2_rdata <= !dma2_write ? dma2_word[7:0] : 8'h00;
+                    dma_valid <= 0;
+                    dma2_done <= 1;
+                    dma_arb_state <= DMA_IDLE;
+                end
+            end
+            DMA_CTL2_DEV: begin
+                if (dma_ack16_valid && dma_ack16_done) begin
+                    dma_ack16_valid <= 0;
+                    if (!dma2_write) begin
+                        dma2_word <= dma_ack16_rdata;
+                        dma2_rdata <= dma_ack16_rdata[7:0];
+                    end else begin
+                        dma2_rdata <= 8'h00;
+                    end
+                    dma2_done <= 1;
+                    dma_arb_state <= DMA_IDLE;
+                end
+            end
+            default: dma_arb_state <= DMA_IDLE;
+        endcase
     end
 
     // ---- 8042 ---------------------------------------------------------------
