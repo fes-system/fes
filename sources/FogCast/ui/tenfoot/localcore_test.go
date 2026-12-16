@@ -3,6 +3,8 @@ package tenfoot
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -288,4 +290,30 @@ func (f *fakePadFeed) snapshot() []remoteinput.Event {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]remoteinput.Event(nil), f.events...)
+}
+
+func TestEnableNativeLocalCoresSkipsSessionDisplayPlane(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/kit/local-cores" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"cores":[{"core_id":"fes.zx81","package_id":"` + tenfootPongID + `","name":"Sinclair ZX81","abi":"fes.computer","needs":"","launchable":true}]}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	nativeApp := newTestApp(NewClient(srv.URL, srv.Client()), 1280, 720, 50)
+	nativeApp.EnableNativeLocalCores()
+	nativeApp.mu.Lock()
+	defer nativeApp.mu.Unlock()
+	if nativeApp.localCores == nil || !nativeApp.nativeLocalOnly || !nativeApp.localInstallKnown {
+		t.Fatalf("unexpected EnableNativeLocalCores state: cores=%v native=%v known=%v", nativeApp.localCores != nil, nativeApp.nativeLocalOnly, nativeApp.localInstallKnown)
+	}
+	if _, ok := nativeApp.localInstalled["fes.zx81"]; !ok {
+		t.Fatalf("expected fes.zx81 in nativeApp.localInstalled, got %v", nativeApp.localInstalled)
+	}
+	if nativeApp.needsSessionDisplayLocked() {
+		t.Fatal("EnableNativeLocalCores unexpectedly enabled session-display plane")
+	}
 }

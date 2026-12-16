@@ -1,0 +1,558 @@
+// A census of the code a mode can hold: every instruction form runs once on
+// the oracle and once on the RTL, in flat ring-0 32-bit code, in ring-0
+// 16-bit protected code, in real mode, in ring-3 16-bit code on LDT
+// segments, or in a virtual 8086 task. The RTL may not stop the CPU on a
+// form a Pentium runs or faults on, and has to end where the Pentium ends,
+// with its general registers, its defined flags and its memory.
+struct CensusOutcome {
+    enum Kind { End, Target, Fault, Stop, Lost } kind=Lost;
+    unsigned detail=0;
+    std::array<uint32_t,8> gpr{};
+    uint32_t eflags=0, where=0;
+    std::string text() const {
+        return kind==End ? "runs" : kind==Target ? "transfers" : kind==Fault ? "#"+std::to_string(detail) :
+               kind==Stop ? "stops("+std::to_string(detail)+")" : "lost";
+    }
+};
+
+enum class CensusMode { Flat32, Protected16, Real, User16, Virtual };
+
+void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
+    const uint32_t start=0x200, handlers=0x7000;
+    const bool code16=mode!=CensusMode::Flat32, user=mode==CensusMode::User16, virtual86=mode==CensusMode::Virtual;
+    // real: the code's segments are paragraphs. unprotected: so is the machine.
+    const bool unprotected=mode==CensusMode::Real, real=unprotected || virtual86, ring3=user || virtual86;
+    // The selectors of the code under test and of the fault handlers.
+    const unsigned code_cs=real ? 0 : user ? 0x07 : code16 ? 0x20 : 8, handler_cs=unprotected ? 0 : 8;
+    // setup runs before the form: the frame a return pops. relative counts
+    // the displacement bytes that end a branch, and pointers marks a form
+    // that takes its target from a register or from memory.
+    struct Form {
+        Bytes bytes, setup; std::string name; unsigned escape=0, op=0x90; int field=-1; unsigned variant=0, relative=0;
+        bool pointers=false, wide=false, iopl0=false, io=false, bitmap=false;
+    };
+    // Where every transfer goes: below the program, within a short branch of
+    // it. The table registers' images sit below the GDT.
+    const uint32_t target=0x1f0, tables=0x4e0;
+    // The data segment whose base is 2000h: FS, and the selector that memory holds.
+    const unsigned based=real ? 0x200 : user ? 0x17 : code16 ? 0x30 : 0x18;
+    // The arithmetic that depends on a count or on the carry runs with four
+    // sets of operands: EAX, ECX, EDX, the 8-bit immediate and CF.
+    struct Operands { uint32_t eax, ecx, edx; uint8_t imm8; bool carry, high=false, backward=false; };
+    // The fifth set is for the instructions that take a selector: ECX names
+    // the code segment and EAX the flat data segment, and in the eighth set
+    // they name the LDT's ring-3 segments. The sixth and seventh are for
+    // 16-bit addresses: the index and count registers, and in 16-bit code the
+    // stack pointer, hold more above their low word, which such an address
+    // and a 16-bit count must not use. The seventh counts to zero in CX and
+    // runs the strings backwards.
+    const std::array<Operands,8> variants={{{7,0x302,0,3,false},{0x80000081,0x1f09,0,0x11,true},
+                                           {0xffffff80,0x100,0xffffffff,0,true},{0x12345678,0x11f,0,1,false},
+                                           {0x10,8,0x13,7,false},
+                                           {0x12345678,0x00030001,0x9abc0000,3,false,true},
+                                           {0x12345678,0x00030000,0x9abc0000,3,true,true,true},
+                                           {0x0f,0x07,0x17,7,false}}};
+    unsigned variant=0;
+    struct Operand { const char *name; unsigned mod, rm; Bytes tail; bool memory; };
+    const std::vector<Operand> flat={
+        {"reg",3,1,{},false},{"reg",3,5,{},false},
+        {"mem",0,3,{},true},{"mem",1,5,{8},true},{"mem",0,5,{0x10,0x30,0,0},true},{"mem",0,4,{0x33},true},
+        {"mem",1,4,{0x24,4},true},{"mem",2,3,{0x10,0,0,0},true},{"mem",0,4,{0x8d,0,0x30,0,0},true}};
+    const std::vector<Operand> narrow={
+        {"mem16",0,7,{},true},{"mem16",1,6,{8},true},{"mem16",0,6,{0x10,0x30},true},{"mem16",0,0,{},true}};
+    // A mode's own address size, and the one an address-size prefix selects.
+    const std::vector<Operand> register_operands(flat.begin(),flat.begin()+2), memory32(flat.begin()+2,flat.end());
+    std::vector<Operand> natural=code16 ? register_operands : flat;
+    if (code16) natural.insert(natural.end(),narrow.begin(),narrow.end());
+    const std::vector<Operand> other=code16 ? memory32 : narrow;
+    auto hex=[](unsigned v) { char b[8]; std::snprintf(b,sizeof b,"%02x",v); return std::string(b); };
+    auto between=[](unsigned v,unsigned a,unsigned b) { return v>=a && v<=b; };
+    std::vector<Form> forms;
+    // escape: 0 for the one-byte map, 1 for the 0F map.
+    auto modrm=[&](unsigned escape,unsigned op) {
+        if (escape) return op<4 || op==0x20 || op==0x21 || between(op,0x90,0x9f) ||
+                           (between(op,0xa3,0xbf) && op!=0xa6 && op!=0xa7 && op!=0xa8 && op!=0xa9 && op!=0xaa &&
+                            op!=0xae && op!=0xb8 && op!=0xb9) || op==0xc0 || op==0xc1 || op==0xc7;
+        return (op<0x40 && (op&7)<4) || op==0x62 || op==0x63 || op==0x69 || op==0x6b || between(op,0x80,0x8f) ||
+               op==0xc0 || op==0xc1 || between(op,0xc4,0xc7) || between(op,0xd0,0xd3) || between(op,0xd8,0xdf) ||
+               op==0xf6 || op==0xf7 || op==0xfe || op==0xff;
+    };
+    // An opcode whose ModRM reg field selects the operation.
+    auto group=[&](unsigned escape,unsigned op) {
+        if (escape) return op==0 || op==1 || op==0x20 || op==0x21 || op==0xba || op==0xc7;
+        return between(op,0x80,0x83) || op==0x8c || op==0x8e || op==0x8f || op==0xc0 || op==0xc1 || op==0xc6 || op==0xc7 ||
+               between(op,0xd0,0xdf) || op==0xf6 || op==0xf7 || op==0xfe || op==0xff;
+    };
+    // HLT and the table and control register loads: other groups own them.
+    // The port instructions have their own forms below.
+    auto skipped=[&](unsigned escape,unsigned op) {
+        // 0F 38 and 0F 3A open opcode maps the Pentium does not have, and the
+        // oracle's Pentium decoder does not survive them.
+        if (escape) return op==0x22 || op==0x23 || between(op,0x30,0x32) || op==0xaa ||
+                           op==0x38 || op==0x3a;
+        return op==0x0f || op==0x26 || op==0x2e || op==0x36 || op==0x3e || between(op,0x64,0x67) || op==0xf0 || op==0xf2 ||
+               op==0xf3 || op==0xf4 || op==0xf1 || between(op,0xe4,0xe7) || between(op,0xec,0xef) || between(op,0x6c,0x6f);
+    };
+    auto immediate=[&](unsigned escape,unsigned op,unsigned field,bool word,bool address16) {
+        const Bytes byte={variants[variant].imm8}, wide=word ? Bytes{0x11,0} : Bytes{0x11,0,0,0};
+        if (escape) {
+            if (op==0xa4 || op==0xac || op==0xba) return byte;
+            if (between(op,0x80,0x8f)) return word ? Bytes{0,0} : Bytes{0,0,0,0};
+            return Bytes{};
+        }
+        if ((op<0x40 && (op&7)==4) || op==0x6a || op==0x6b || op==0x80 || op==0x82 || op==0x83 || op==0xa8 ||
+            between(op,0xb0,0xb7) || op==0xc0 || op==0xc1 || op==0xc6 || op==0xd4 || op==0xd5 || (op==0xf6 && field<2)) return byte;
+        if ((op<0x40 && (op&7)==5) || op==0x68 || op==0x69 || op==0x81 || op==0xa9 || between(op,0xb8,0xbf) || op==0xc7 ||
+            (op==0xf7 && field<2)) return wide;
+        if (between(op,0x70,0x7f) || between(op,0xe0,0xe3) || op==0xeb) return Bytes{0};
+        if (op==0xe8 || op==0xe9) return word ? Bytes{0,0} : Bytes{0,0,0,0};
+        if (between(op,0xa0,0xa3)) return address16 ? Bytes{0x10,0x30} : Bytes{0x10,0x30,0,0};
+        if (op==0xc8) return Bytes{0x10,0,0};
+        if (op==0x9a || op==0xea) {
+            Bytes pointer={uint8_t(target),uint8_t(target>>8)};
+            if (!word) pointer.insert(pointer.end(),{0,0});
+            pointer.insert(pointer.end(),{uint8_t(code_cs),0});
+            return pointer;
+        }
+        if (op==0xc2 || op==0xca) return Bytes{4,0};
+        if (op==0xcd) return Bytes{0x1c};
+        return Bytes{};
+    };
+    auto add=[&](const Bytes &prefixes,unsigned escape,unsigned op,int field,const Operand *operand) {
+        Form f;
+        f.escape=escape; f.op=op; f.field=field; f.variant=variant;
+        bool word=code16, address16=code16;
+        for (uint8_t p:prefixes) { f.bytes.push_back(p); f.name+=hex(p)+" "; word^=p==0x66; address16^=p==0x67; }
+        if (variants[variant].high && !address16) return;
+        if (escape) { f.bytes.push_back(0x0f); f.name+="0f "; }
+        f.bytes.push_back(op); f.name+=hex(op);
+        if (operand) {
+            f.bytes.push_back(uint8_t(operand->mod<<6 | unsigned(field)<<3 | operand->rm));
+            f.bytes.insert(f.bytes.end(),operand->tail.begin(),operand->tail.end());
+            f.name+=(group(escape,op) ? " /"+std::to_string(field) : std::string(" /r"))+" "+operand->name;
+        }
+        const Bytes imm=immediate(escape,op,field<0 ? 0 : unsigned(field),word,address16);
+        f.bytes.insert(f.bytes.end(),imm.begin(),imm.end());
+        if (variant) f.name+=" operands "+std::to_string(variant);
+        f.wide=!word;
+        if (escape ? between(op,0x80,0x8f) : op==0xe8 || op==0xe9) f.relative=word ? 2 : 4;
+        if (!escape && (between(op,0x70,0x7f) || between(op,0xe0,0xe3) || op==0xeb)) f.relative=1;
+        f.pointers=!escape && op==0xff && between(unsigned(field),2,5);
+        // A return pops what a call or an interrupt of its operand size pushed.
+        auto push=[&](uint32_t value) {
+            if (word!=code16) f.setup.push_back(0x66);
+            f.setup.push_back(0x68);
+            for (unsigned byte=0;byte<(word ? 2u : 4u);++byte) f.setup.push_back(uint8_t(value>>(8*byte)));
+        };
+        if (!escape && op==0xcf) { if (word!=code16) f.setup.push_back(0x66); f.setup.push_back(0x9c); }
+        if (!escape && (op==0xca || op==0xcb || op==0xcf)) push(code_cs);
+        if (!escape && (op==0xc2 || op==0xc3 || op==0xca || op==0xcb || op==0xcf)) push(target);
+        forms.push_back(f);
+    };
+    auto counted=[&](unsigned escape,unsigned op) {
+        if (escape) return op==0xa3 || op==0xa4 || op==0xa5 || op==0xab || op==0xac || op==0xad || op==0xaf || op==0xb3 ||
+                           between(op,0xba,0xbd);
+        return op==0xc0 || op==0xc1 || between(op,0xd0,0xd5) || op==0xf6 || op==0xf7 || op==0x69 || op==0x6b ||
+               op==0x27 || op==0x2f || op==0x37 || op==0x3f || (op<0x20 && (op&7)<6 && op>=0x10);
+    };
+    auto selects=[&](unsigned escape,unsigned op) { return escape ? op==0 || op==2 || op==3 : op==0x63 || op==0x8e; };
+    for (variant=0;variant<variants.size();++variant) for (unsigned escape=0;escape<2;++escape) for (unsigned op=0;op<256;++op) {
+        const bool string=!escape && (between(op,0xa4,0xa7) || between(op,0xaa,0xaf)), loop=!escape && between(op,0xe0,0xe3);
+        if (skipped(escape,op)) continue;
+        if (variants[variant].backward ? !string && !loop :
+            !variants[variant].high && variant && (variant==4 || variant==7 ? !selects(escape,op) : !counted(escape,op))) continue;
+        const bool x87=!escape && between(op,0xd8,0xdf), control=escape && (op==0x20 || op==0x21);
+        if (modrm(escape,op)) {
+            const std::vector<unsigned> fields=group(escape,op) ? std::vector<unsigned>{0,1,2,3,4,5,6,7} : std::vector<unsigned>{1,6};
+            for (unsigned field:fields) {
+                // A transfer goes through ECX, or through a pointer on an eight-byte boundary.
+                const bool transfer=!escape && op==0xff && between(field,2,5);
+                auto usable=[&](const Operand &operand) {
+                    return !transfer || (operand.memory ? !(operand.mod==1 && operand.rm==4) : operand.rm==1);
+                };
+                if (x87) for (unsigned rm=0;rm<8;++rm) { const Operand st={"reg",3,rm,{},false}; add({},0,op,int(field),&st); }
+                for (const auto &operand:natural) {
+                    if ((control && operand.rm!=1) || !usable(operand)) continue;
+                    if (x87 && !operand.memory) continue;
+                    add({},escape,op,int(field),&operand);
+                    if (!x87) add({0x66},escape,op,int(field),&operand);
+                    if (operand.memory) add({0x64},escape,op,int(field),&operand);
+                    // Two prefixes, in both orders.
+                    if (operand.memory && !x87 && !variant) {
+                        add({0x64,0x66},escape,op,int(field),&operand); add({0x66,0x64},escape,op,int(field),&operand);
+                    }
+                }
+                if (!control) for (const auto &operand:other) if (usable(operand)) {
+                    add({0x67},escape,op,int(field),&operand);
+                    if (!x87 && !variant) {
+                        add({0x66,0x67},escape,op,int(field),&operand); add({0x67,0x64,0x66},escape,op,int(field),&operand);
+                    }
+                }
+            }
+        } else {
+            const bool known=!escape || op==6 || op==8 || op==9 || between(op,0x80,0x8f) || op==0xa0 || op==0xa1 || op==0xa2 ||
+                             op==0xa8 || op==0xa9 || between(op,0xc8,0xcf);
+            if (!known) { const Operand reg={"reg",3,1,{},false}; add({},escape,op,0,&reg); continue; }
+            add({},escape,op,-1,nullptr);
+            add({0x66},escape,op,-1,nullptr);
+            if (string) for (const Bytes &p:{Bytes{0xf3},Bytes{0xf3,0x66},Bytes{0xf2},Bytes{0xf2,0x66},Bytes{0x64},Bytes{0x67},Bytes{0xf3,0x64},
+                                             Bytes{0xf3,0x67},Bytes{0xf2,0x67},Bytes{0x66,0x67},Bytes{0x67,0xf3,0x66},Bytes{0x64,0xf3,0x67}})
+                add(p,0,op,-1,nullptr);
+            if (!escape && between(op,0xa0,0xa3)) { add({0x64},0,op,-1,nullptr); add({0x67},0,op,-1,nullptr); }
+            if (!escape && op==0xd7) add({0x64},0,op,-1,nullptr);
+            if (!escape && between(op,0xe0,0xe3)) add({0x67},0,op,-1,nullptr);
+        }
+    }
+
+    // At ring 3 the instructions that IOPL governs run twice: with IOPL 3,
+    // as every other form does, and with IOPL 0.
+    if (ring3) {
+        const size_t count=forms.size();
+        for (size_t i=0;i<count;++i) {
+            const unsigned op=forms[i].op;
+            if (forms[i].escape || !(op==0x9c || op==0x9d || op==0xcd || op==0xcf || op==0xfa || op==0xfb)) continue;
+            Form f=forms[i];
+            f.iopl0=true; f.name+=" IOPL 0";
+            forms.push_back(f);
+        }
+    }
+
+    // Port input and output, at ports on each side of a bit and of a byte of
+    // the I/O bitmap. Ring 0 and real mode reach every port. Ring 3 below
+    // IOPL, and a virtual 8086 task at any IOPL, ask the bitmap of the TSS:
+    // there is none, or one that refuses ports 43h and 48h and ends at FFh.
+    {
+        const size_t first=forms.size();
+        auto io=[&](Bytes prefixes,unsigned op,unsigned port,int count) {
+            Form f;
+            f.op=op; f.io=true;
+            const bool immediate=between(op,0xe4,0xe7);
+            auto word=[&](uint8_t load,unsigned value) {
+                f.setup.push_back(load);
+                for (unsigned byte=0;byte<(code16 ? 2u : 4u);++byte) f.setup.push_back(uint8_t(value>>(8*byte)));
+            };
+            if (!immediate) word(0xba,port);
+            if (count>=0) word(0xb9,unsigned(count));
+            for (uint8_t prefix:prefixes) f.name+=hex(prefix)+" ";
+            f.name+=hex(op)+" port "+(port>0xff ? hex(port>>8) : "")+hex(port&0xff);
+            if (count>=0) f.name+=" count "+std::to_string(count);
+            f.bytes=prefixes; f.bytes.push_back(uint8_t(op));
+            if (immediate) f.bytes.push_back(uint8_t(port));
+            forms.push_back(f);
+        };
+        for (unsigned port:{0x40u,0x41u,0x42u,0x44u,0x45u,0x46u,0x47u,0xfdu,0xfeu,0xffu,0x100u,0x1234u,0xffffu}) {
+            for (unsigned op=0xe4;op<=0xe7 && port<0x100;++op) { io({},op,port,-1); io({0x66},op,port,-1); }
+            for (unsigned op=0xec;op<=0xef;++op) { io({},op,port,-1); io({0x66},op,port,-1); }
+            for (unsigned op=0x6c;op<=0x6f;++op) {
+                io({},op,port,-1); io({0x66},op,port,-1); io({0x67},op,port,-1);
+                io({0xf3},op,port,3); io({0xf3,0x66},op,port,2); io({0x66,0xf3},op,port,2); io({0xf3},op,port,0);
+            }
+        }
+        const size_t count=forms.size();
+        for (size_t i=first;ring3 && i<count;++i) for (unsigned layout=1;layout<4;++layout) {
+            Form f=forms[i];
+            f.iopl0=layout&1; f.bitmap=layout&2;
+            if (f.iopl0) f.name+=" IOPL 0";
+            if (f.bitmap) f.name+=" bitmap";
+            forms.push_back(f);
+        }
+    }
+
+    // The flags Intel leaves undefined after each instruction.
+    auto undefined=[&](const Form &f) -> uint32_t {
+        const uint32_t cf=1, pf=4, af=0x10, zf=0x40, sf=0x80, of=0x800;
+        const unsigned op=f.op, field=f.field<0 ? 0 : unsigned(f.field);
+        if (f.escape) {
+            if (op==0xaf) return sf|zf|af|pf;
+            if (op==0xa4 || op==0xa5 || op==0xac || op==0xad) return of|af;
+            if (op==0xa3 || op==0xab || op==0xb3 || op==0xbb || op==0xba) return of|sf|af|pf;
+            if (op==0xbc || op==0xbd) return cf|of|sf|af|pf;
+            return 0;
+        }
+        if ((op==0xf6 || op==0xf7) && field>=6) return cf|of|sf|zf|af|pf;
+        if ((op==0xf6 || op==0xf7) && field>=4) return sf|zf|af|pf;
+        if (op==0x69 || op==0x6b) return sf|zf|af|pf;
+        if (op==0xc0 || op==0xc1 || op==0xd2 || op==0xd3) return of|af;
+        if (op==0xd0 || op==0xd1) return af;
+        if (op==0x37 || op==0x3f) return of|sf|zf|pf;
+        if (op==0xd4 || op==0xd5) return of|af|cf;
+        if (op==0x27 || op==0x2f) return of;
+        const bool logic=(op<0x40 && (op&7)<6 && ((op>>3)==1 || (op>>3)==4 || (op>>3)==6)) ||
+                         (between(op,0x80,0x83) && (field==1 || field==4 || field==6)) || op==0x84 || op==0x85 ||
+                         op==0xa8 || op==0xa9 || ((op==0xf6 || op==0xf7) && field<2);
+        return logic ? af : 0;
+    };
+
+    auto prologue=[&](const Form &f) {
+        const auto &v=variants[f.variant];
+        // FS is the segment an override names. Its base is 2000h, so an
+        // access through the wrong segment reads or writes the wrong place.
+        // Data segments, then FS: selectors in protected mode, paragraphs in real mode.
+        Bytes code=real ? Bytes{0xb8,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb8,0,2,0x8e,0xe0} :
+                   user ? Bytes{0xb8,0x0f,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb0,0x17,0x8e,0xe0} :
+                   code16 ? Bytes{0xb8,0x28,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb0,0x30,0x8e,0xe0} :
+                            Bytes{0xb8,0x10,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb0,0x18,0x8e,0xe0};
+        // Every register is loaded whole, whatever the code's operand size.
+        auto load=[&](unsigned reg,uint32_t value) {
+            if (code16) code.push_back(0x66);
+            code.push_back(uint8_t(0xb8+reg));
+            for (unsigned byte=0;byte<4;++byte) code.push_back(uint8_t(value>>(8*byte)));
+        };
+        load(4,v.high && code16 ? 0x00057f00 : 0x7f00);
+        code.insert(code.end(),{0xdb,0xe3,0xd9,0xe8,0xd9,0xe8});                            // FNINIT; FLD1; FLD1
+        const uint32_t above=v.high ? 0xabcd0000 : 0;
+        load(3,above+0x3000); load(5,above+0x3100); load(6,above+0x3200); load(7,above+0x3300);
+        load(0,v.eax); load(1,f.pointers ? target+(v.ecx&0xffff0000) : v.ecx); load(2,v.edx);
+        code.push_back(v.carry ? 0xf9 : 0xf8);                                              // STC or CLC
+        if (v.backward) code.push_back(0xfd);                                               // STD
+        return code;
+    };
+    uint32_t end=0, arrived=0;
+    auto install=[&](const Form &f) {
+        std::fill_n(bus.ram.data(),bus.ram.size(),0);
+        auto put=[&](unsigned address,const Bytes &bytes) { std::copy(bytes.begin(),bytes.end(),bus.ram.data()+address); };
+        if (unprotected) put(0xffff0,{0xea,0,2,0,0});
+        else {
+            put(0xffff0,{0xea,0,0,0,0xf0});
+            put(bios,{0x0f,0x01,0x16,uint8_t(tables),uint8_t(tables>>8),0x0f,0x01,0x1e,uint8_t(tables+8),uint8_t(tables>>8),
+                      0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0});
+            put(bios+18,ring3 ? Bytes{0x66,0xea,0x40,0,0x0f,0,8,0} : code16 ? Bytes{0xea,0,2,0x20,0} : Bytes{0x66,0xea,0,2,0,0,8,0});
+        }
+        if (ring3) {
+            // Ring 0 loads LDTR and TR, then returns to the code under test:
+            // to ring 3 on the LDT's segments, or into a virtual 8086 task.
+            Bytes enter={0x66,0xb8,0x10,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0xbc,0,0x2c,0,0,
+                         0x66,0xb8,0x38,0,0x0f,0x00,0xd0,0x66,0xb8,0x40,0,0x0f,0x00,0xd8};
+            const uint8_t iopl=f.iopl0 ? 0 : 0x30;
+            if (virtual86) enter.insert(enter.end(),{0x6a,0,0x6a,0,0x6a,0,0x6a,0,0x6a,0,0x68,0,0x7f,0,0,
+                                                     0x68,2,iopl,2,0,0x6a,0,0x68,0,2,0,0,0xcf});
+            else enter.insert(enter.end(),{0x6a,0x0f,0x68,0,0x7f,0,0,0x68,2,iopl,0,0,0x6a,0x07,0x68,0,2,0,0,0xcf});
+            put(bios+0x40,enter);
+            // The TSS names the ring-0 stack a fault from ring 3 takes.
+            put(0x2c04,{0,0x2c,0,0,0x10,0});
+            put(0x2c66,{0x68,0});
+            // The LDT: 07 is 16-bit code, 0F data and 17 data at 2000h, all ring 3.
+            put(0x580,{0xff,0xff,0,0,0,0xfa,0,0, 0xff,0xff,0,0,0,0xf2,0,0, 0xff,0xff,0,0x20,0,0xf2,0,0});
+        }
+        put(tables,{0x47,0,0,5,0,0,0,0,0xff,0,0,0x10,0,0});
+        // 38 is the LDT and 40 the TSS.
+        put(0x538,{0x17,0,0x80,5,0,0x82,0,0, 0x67,0,0,0x2c,0,0x89,0,0});
+        if (f.bitmap) {
+            // The TSS grows by a bitmap for ports 0 to FFh and its closing byte.
+            bus.ram[0x540]=0x88;
+            bus.ram[0x2c68+0x43/8]=1<<(0x43&7); bus.ram[0x2c68+0x48/8]=1<<(0x48&7); bus.ram[0x2c88]=0xff;
+        }
+        // 08 and 10 are flat 32-bit code and data, and 18 data at 2000h. 20,
+        // 28 and 30 are their 16-bit, 64 KiB counterparts.
+        put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0, 0xff,0xff,0,0,0,0x92,0xcf,0, 0xff,0xff,0,0x20,0,0x92,0xcf,0,
+                   0xff,0xff,0,0,0,0x9a,0,0,    0xff,0xff,0,0,0,0x92,0,0,    0xff,0xff,0,0x20,0,0x92,0,0});
+        // Every operand and stack word holds the selector of the segment at
+        // 2000h, and so does the selector of a far pointer of the form's
+        // operand size: what a form loads from memory shows where it then
+        // points. An x87 instruction reads 1.5 instead, and an indirect
+        // transfer a pointer to the target, near or far.
+        const bool x87=!f.escape && f.op>=0xd8 && f.op<=0xdf;
+        const uint8_t low=uint8_t(target), high=uint8_t(target>>8), cs=uint8_t(code_cs);
+        const uint8_t data=uint8_t(based), data_high=uint8_t(based>>8);
+        const Bytes fill=x87 ? Bytes{0,0,0xc0,0x3f,0,0,0xc0,0x3f} :
+                         f.pointers ? (f.wide ? Bytes{low,high,0,0,cs,0,0,0} : Bytes{low,high,cs,0,low,high,cs,0}) :
+                         f.wide ? Bytes{data,data_high,0,0,data,data_high,0,0} :
+                                  Bytes{data,data_high,data,data_high,data,data_high,data,data_high};
+        for (unsigned a=0x3000;a<0x8000;a+=8) put(a,fill);
+        for (unsigned vector=0;vector<32;++vector) {
+            const uint32_t target=handlers+4*vector;
+            // Ring 3 may call the breakpoint, the overflow and the software interrupt gates.
+            const uint8_t gate=ring3 && (vector==3 || vector==4 || vector==0x1c) ? 0xee : 0x8e;
+            if (unprotected) put(4*vector,{uint8_t(target),uint8_t(target>>8),0,0});
+            else put(0x1000+8*vector,{uint8_t(target),uint8_t(target>>8),8,0,0,gate,0,0});
+            put(target,{0xeb,0xfe});
+        }
+        Bytes program=prologue(f);
+        program.insert(program.end(),f.setup.begin(),f.setup.end());
+        program.insert(program.end(),f.bytes.begin(),f.bytes.end());
+        const uint32_t displacement=target-(start+uint32_t(program.size()));
+        for (unsigned byte=0;byte<f.relative;++byte) program[program.size()-f.relative+byte]=uint8_t(displacement>>(8*byte));
+        // Eight exchanges follow the form. A decoder that takes too many
+        // bytes for the form skips some, and the registers end up elsewhere.
+        program.insert(program.end(),{0x91,0x92,0x93,0x95,0x96,0x97,0x91,0x92});
+        // What the general registers do not show goes to memory: the segment
+        // registers, the machine status word, LDTR, TR, GDTR and IDTR on the
+        // stack, then a byte through each data segment at its base.
+        // The stack pointer is kept first, and the stack moved to where a
+        // form that changed the pointer cannot have left it.
+        Bytes closing=code16 ? Bytes{0x66,0x89,0x26,0x80,0x2e,0x66,0xbc,0,0x7e,0,0} : Bytes{0x89,0x25,0x80,0x2e,0,0,0xbc,0,0x7e,0,0};
+        closing.insert(closing.end(),{0x06,0x0e,0x16,0x1e,0x0f,0xa0,0x0f,0xa8,0x0f,0x01,0xe0,0x50});
+        if (!real) closing.insert(closing.end(),{0x0f,0x00,0xc0,0x50,0x0f,0x00,0xc8,0x50});
+        for (uint8_t table:{0x04,0x0c}) {
+            if (code16) closing.insert(closing.end(),{0x66,0x50,0x66,0x50,0x67,0x0f,0x01,table,0x24});
+            else closing.insert(closing.end(),{0x50,0x50,0x0f,0x01,table,0x24});
+        }
+        unsigned mark=0x2e00;
+        for (uint8_t segment:{0x26,0x36,0x3e,0x64,0x65}) {
+            closing.insert(closing.end(),{segment,0xc6,uint8_t(code16 ? 0x06 : 0x05),uint8_t(mark),uint8_t(mark>>8)});
+            if (!code16) closing.insert(closing.end(),{0,0});
+            closing.push_back(0xa5);
+            mark+=0x10;
+        }
+        closing.insert(closing.end(),{0xeb,0xfe});
+        // A form that falls through closes here, and a transfer in a copy.
+        program.insert(program.end(),closing.begin(),closing.end());
+        end=start+uint32_t(program.size())-2;
+        const uint32_t copy=start+uint32_t(program.size());
+        program.insert(program.end(),closing.begin(),closing.end());
+        arrived=start+uint32_t(program.size())-2;
+        check(start+program.size()<=tables,"the census program runs into its tables");
+        put(start,program);
+        const uint32_t hop=copy-(target+(code16 ? 3 : 5));
+        put(target,code16 ? Bytes{0xe9,uint8_t(hop),uint8_t(hop>>8)} :
+                            Bytes{0xe9,uint8_t(hop),uint8_t(hop>>8),uint8_t(hop>>16),uint8_t(hop>>24)});
+    };
+    auto landed=[&](unsigned selector,uint32_t pc,uint32_t eflags,CensusOutcome &out) {
+        const bool vm=eflags>>17&1;
+        if (vm==virtual86 && selector==code_cs && pc==end) { out.kind=CensusOutcome::End; return true; }
+        if (vm==virtual86 && selector==code_cs && pc==arrived) { out.kind=CensusOutcome::Target; return true; }
+        if (!vm && selector==handler_cs && pc>=handlers && pc<handlers+4*32 && !(pc&3)) {
+            out.kind=CensusOutcome::Fault; out.detail=(pc-handlers)/4; return true;
+        }
+        return false;
+    };
+    std::vector<uint8_t> pentium_ram;
+    std::vector<Port> pentium_ports;
+    auto on_oracle=[&](const Form &f) {
+        CensusOutcome out;
+        install(f);
+        bus.ports.clear();
+        ref.reset(); ref.set_a20(true); ref.set_intr(false); ref.set_iteration_hook({});
+        ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
+        try { for (unsigned steps=0;steps<6000;++steps) {
+            const auto s=ref.get_state();
+            if (bool(s.cr0&1)!=unprotected && landed(s.seg[SEG_CS].selector,s.eip,s.eflags,out)) {
+                for (unsigned r=0;r<8;++r) out.gpr[r]=s.gpr[r];
+                out.eflags=s.eflags;
+                pentium_ram.assign(bus.ram.data(),bus.ram.data()+bus.ram.size());
+                pentium_ports=bus.ports;
+                return out;
+            }
+            const auto step=ref.step();
+            if (step.shutdown || step.halted) break;
+        } } catch (const std::exception &) {}
+        return out;
+    };
+    long memory_differs=-1;
+    std::string ports_differ;
+    auto on_rtl=[&](const Form &f) {
+        CensusOutcome out;
+        memory_differs=-1; ports_differ.clear();
+        install(f);
+        bus.ports.clear();
+        Machine m(bus);
+        m.limit=60000;
+        Example inputs;
+        // The fixture answers a port as the oracle's device does.
+        if (f.io) inputs.io=Example::Output;
+        try {
+            for (unsigned settled=0;;) {
+                m.tick(inputs);
+                if (m.cpu.stopped) {
+                    out.kind=CensusOutcome::Stop; out.detail=unsigned(m.cpu.stop_reason); out.where=m.cpu.pc;
+                    return out;
+                }
+                CensusOutcome here;
+                if (landed(m.cpu.cs,m.cpu.pc,m.cpu.eflags,here)) {
+                    if (++settled==40) {
+                        out=here;
+                        for (unsigned r=0;r<8;++r) out.gpr[r]=m.reg(r);
+                        out.eflags=m.cpu.eflags;
+                        // Memory as the program sees it: DDR under the lines the cache holds.
+                        std::vector<uint8_t> seen(m.ddr);
+                        for (uint32_t line:m.stored_lines) {
+                            const auto v=m.program_line(line);
+                            std::copy(v.begin(),v.end(),seen.begin()+16*line);
+                        }
+                        const auto at=std::mismatch(seen.begin(),seen.end(),pentium_ram.begin()).first-seen.begin();
+                        if (size_t(at)<seen.size()) memory_differs=at;
+                        if (m.mem.ports!=pentium_ports) {
+                            auto list=[](const std::vector<Port> &ports) {
+                                std::string text;
+                                for (size_t i=0;i<ports.size() && i<4;++i) {
+                                    char item[48];
+                                    std::snprintf(item,sizeof item," %s %04x/%u=%x",ports[i].write ? "out" : "in",
+                                                  unsigned(ports[i].address),ports[i].size,unsigned(ports[i].data));
+                                    text+=item;
+                                }
+                                return std::to_string(ports.size())+":"+text;
+                            };
+                            ports_differ=" ports "+list(pentium_ports)+", RTL "+list(m.mem.ports);
+                        }
+                        return out;
+                    }
+                } else settled=0;
+            }
+        } catch (const std::exception &) {}
+        return out;
+    };
+
+    {
+        Form nop;
+        nop.bytes={0x90}; nop.name="90";
+        const auto a=on_oracle(nop), b=on_rtl(nop);
+        if (a.kind!=CensusOutcome::End || b.kind!=CensusOutcome::End || a.gpr!=b.gpr || a.eflags!=b.eflags || memory_differs>=0) {
+            std::fprintf(stderr,"census prologue: Pentium %s EFLAGS %08x, RTL %s at %x EFLAGS %08x, memory differs at %lx\n",
+                         a.text().c_str(),a.eflags,b.text().c_str(),b.where,b.eflags,memory_differs);
+            for (unsigned r=0;r<8;++r) std::fprintf(stderr,"  register %u: %08x, RTL %08x\n",r,a.gpr[r],b.gpr[r]);
+        }
+        check(a.kind==CensusOutcome::End && b.kind==CensusOutcome::End && a.gpr==b.gpr && a.eflags==b.eflags && memory_differs<0,
+              "the census prologue does not run");
+    }
+    std::map<std::string,unsigned> stops, differs, registers, flags, memory, devices;
+    unsigned uncovered=0, agreed=0;
+    const bool verbose=std::getenv("CENSUS_VERBOSE");
+    // CENSUS_ONLY narrows a run to the forms whose name holds its text.
+    const char *only=std::getenv("CENSUS_ONLY");
+    for (const auto &f:forms) {
+        if (only && f.name.find(only)==std::string::npos) continue;
+        if (verbose) std::fprintf(stderr,"form %s\n",f.name.c_str());
+        const auto a=on_oracle(f);
+        if (a.kind==CensusOutcome::Lost) { ++uncovered; if (verbose) std::fprintf(stderr,"uncovered %s\n",f.name.c_str()); continue; }
+        auto b=on_rtl(f);
+        // The RTL's CPUID names the features it has: the FPU and PSE. The
+        // exchanges after the form leave that word in EBX, and 16-bit code
+        // leaves its upper half in EDX.
+        if (f.escape && f.op==0xa2 && b.kind==CensusOutcome::End) {
+            if (!code16 && b.gpr[REG_EBX]==9) b.gpr[REG_EBX]=a.gpr[REG_EBX];
+            if (code16 && (b.gpr[REG_EBX]&0xffff)==9 && !(b.gpr[REG_EDX]>>16)) {
+                b.gpr[REG_EBX]=(b.gpr[REG_EBX]&0xffff0000)|(a.gpr[REG_EBX]&0xffff);
+                b.gpr[REG_EDX]=(b.gpr[REG_EDX]&0xffff)|(a.gpr[REG_EDX]&0xffff0000);
+            }
+        }
+        // CENSUS_BYTES lists each form by its bytes instead of by its kind.
+        std::string label=f.name;
+        if (std::getenv("CENSUS_BYTES")) { label+=" ["; for (uint8_t byte:f.bytes) label+=hex(byte); label+="]"; }
+        const std::string line=label+": Pentium "+a.text()+", RTL "+b.text();
+        if (b.kind==CensusOutcome::Stop) ++stops[line];
+        else if (a.kind!=b.kind || a.detail!=b.detail) ++differs[line];
+        else if (a.gpr!=b.gpr) {
+            unsigned r=0;
+            while (a.gpr[r]==b.gpr[r]) ++r;
+            char text[64]; std::snprintf(text,sizeof text," register %u %08x, RTL %08x",r,a.gpr[r],b.gpr[r]);
+            ++registers[line+text];
+        }
+        else if ((a.eflags^b.eflags)&~undefined(f)) {
+            char text[64]; std::snprintf(text,sizeof text," EFLAGS %08x, RTL %08x",a.eflags,b.eflags);
+            ++flags[line+text];
+        } else if (memory_differs>=0) {
+            char text[32]; std::snprintf(text,sizeof text," at %05lx",memory_differs);
+            ++memory[line+text];
+        } else if (!ports_differ.empty()) ++devices[line+ports_differ];
+        else ++agreed;
+    }
+    unsigned stopped=0, different=0, wrong=0, flagged=0, stored=0, reached=0;
+    for (const auto &x:stops) { std::fprintf(stderr,"STOP %3u  %s\n",x.second,x.first.c_str()); stopped+=x.second; }
+    for (const auto &x:differs) { std::fprintf(stderr,"DIFF %3u  %s\n",x.second,x.first.c_str()); different+=x.second; }
+    for (const auto &x:registers) { std::fprintf(stderr,"GPR  %3u  %s\n",x.second,x.first.c_str()); wrong+=x.second; }
+    for (const auto &x:flags) { std::fprintf(stderr,"FLAG %3u  %s\n",x.second,x.first.c_str()); flagged+=x.second; }
+    for (const auto &x:memory) { std::fprintf(stderr,"MEM  %3u  %s\n",x.second,x.first.c_str()); stored+=x.second; }
+    for (const auto &x:devices) { std::fprintf(stderr,"PORT %3u  %s\n",x.second,x.first.c_str()); reached+=x.second; }
+    std::printf("{\"%s_census\":{\"forms\":%zu,\"agreed\":%u,\"stopped\":%u,\"differed\":%u,\"registers\":%u,\"flags\":%u,\"memory\":%u,\"ports\":%u,\"uncovered\":%u}}\n",
+                virtual86 ? "v86" : user ? "user16" : real ? "real" : code16 ? "pm16" : "flat32",forms.size(),agreed,stopped,different,wrong,flagged,stored,reached,uncovered);
+}

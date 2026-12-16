@@ -20,10 +20,20 @@ firmware (`linux-boot.hps.jic`) to boot either:
    `FES_DUALBOOT_SMC_EXEC`), and drops to EL2 at `0x80200000`.
 4. Selector U-Boot (`cmd/fesdualboot.c`) queries cold readiness, reads
    `/FES/BOOT.CFG`, offers a 2-second UART1 (`ttyS0`, `0x10c02100`, 115200 8N1)
-   override (`l` for Linux, `t` for TamaGo), stages the selected FIT into DRAM `[0x84000000, 0xBF000000)`,
-   disables caches, and calls `FES_DUALBOOT_SMC_EXEC`.
-   On warm/watchdog reset or missing/invalid `FES/UPLOAD.BIN`, Selector U-Boot
-   automatically falls back to `/FES/LINUX.ITB`.
+   override (`l` for Linux, `t` for TamaGo), clears any one-shot `next=` override
+   in `/FES/BOOT.CFG` before launching the target OS, stages the selected FIT into
+   DRAM `[0x84000000, 0xBF000000)`, disables caches, and calls
+   `FES_DUALBOOT_SMC_EXEC`.
+   Before launching TamaGo (`FES/UPLOAD.BIN`), Selector U-Boot checks
+   `/FES/TRIAL.CFG`: a `pending` trial is armed (`attempts` decremented) on
+   disk before jumping, while an unconfirmed `armed` trial (attempts exhausted)
+   or corrupt `FES/TRIAL.CFG` automatically rolls back to `FES/UPLOAD.BAK`
+   (only persisting `state=rolled_back` when `FES/UPLOAD.BAK` is present; if a
+   prior rollback already promoted `FES/UPLOAD.BAK` onto `FES/UPLOAD.BIN`
+   before `FES/TRIAL.CFG` was cleared, Selector U-Boot boots the promoted
+   `FES/UPLOAD.BIN` so TamaGo can clear the marker).
+   On warm/watchdog reset or missing/invalid `FES/UPLOAD.BIN` (and missing
+   `FES/UPLOAD.BAK`), Selector U-Boot automatically falls back to `/FES/LINUX.ITB`.
 5. For **Linux**, the trampoline copies vendor BL31/U-Boot/FDT to `0x80000000`
    / `0x80200000`, restores SPL's `bl31_params`, and branches in EL3.
 6. For **TamaGo**, the trampoline verifies SHA-256 of staged BL31 and `fes-entry`,

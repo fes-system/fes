@@ -7120,12 +7120,12 @@ void TestDe25FirmwareMachineUploadsBeforeRelease(bool atari_st,FirmwareTrial tri
  for(const auto& abi:hardware.capabilities().abis)for(const auto& interface:abi.interfaces)
   if(abi.id=="fes.computer"&&interface.id=="fes.fabric.firmware-upload"&&interface.major==1&&interface.minor==0)advertised=true;
  assert(advertised&&hardware.capabilities().rom_linking==0);
- // pc386 is in the table, but nothing behind an HPS DDR window is
- // advertised until this runtime has a window backend.
- for(const auto& abi:hardware.capabilities().abis)for(const auto& interface:abi.interfaces)
-  assert(interface.id!="fes.memory.hps-ddr"&&interface.id!="fes.fabric.de25-hps-window"&&
-   interface.id!="fes.fabric.de25-ata-paged"&&interface.id!="fes.media.ata-disk"&&
-   interface.id!="fes.pc386.machine");
+	// pc386 is in the table, but nothing behind an HPS DDR window is
+	// advertised until this runtime has a window backend.
+	for(const auto& abi:hardware.capabilities().abis)for(const auto& interface:abi.interfaces)
+		assert(interface.id!="fes.memory.hps-ddr"&&interface.id!="fes.fabric.de25-hps-window"&&
+			interface.id!="fes.fabric.de25-ata-paged"&&interface.id!="fes.media.ata-disk"&&
+			interface.id!="fes.pc386.machine"&&interface.id!="fes.media.pc-floppy");
  CoreROMLink link;
  link.rom_id="machine-rom";link.map_sha256=hash(map);link.source_sha256=hash(image);link.source_size=bytes;
  link.programmed_sha256=hash(payload);link.programmed_size=payload.size();
@@ -7196,6 +7196,221 @@ void TestDe25FirmwareMachineUploadsBeforeRelease(bool atari_st,FirmwareTrial tri
   return;
  }
  assert(runtime.Stop().ok()&&runtime.status().state==State::idle);
+}
+
+void TestDe25Pc386PagedAtaAndFloppyLifecycle() {
+	using namespace mister;
+	using namespace mister::native;
+	using namespace mister::native::generated;
+	namespace dm = mister_test::de25_menu;
+	Fixture base;
+	dm::Operations operations;
+	base.clock.has_local = true;
+	base.clock.local.tm_year = 126;
+	base.clock.local.tm_mday = 1;
+	base.clock.local.tm_wday = 4;
+	dm::SessionControl control(operations);
+	const auto d = mister_test::De25Pc386Descriptor();
+	const std::uint32_t caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityKeyboardEvents |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMouseRelative |
+		FesComputerCapabilityMemoryHpsDdr | FesComputerCapabilityVideoSessionDisplay |
+		FesComputerCapabilityMediaAtaDisk | FesComputerCapabilityPersistenceWords |
+		FesComputerCapabilityPc386Machine | FesComputerCapabilityRtcWallClock |
+		FesComputerCapabilityMediaPcFloppy;
+	mister_test::AtomicComputerBridge bridge(caps, d.build.id, {1, 2048});
+	bridge.endpoint.ata_paged = true;
+	bridge.endpoint.abi_minor = 1;
+	bridge.endpoint.verify_reads = 0;
+	base.disk_operations.region.assign(4u << 20, 0xee);
+	base.disk_operations.floppy.assign(2 * FesComputerPcFloppyWindowStride, 0xee);
+	bridge.endpoint.window = &base.disk_operations.region;
+	for (unsigned k = 0; k < 2; ++k) {
+		bridge.endpoint.floppies[k].region = &base.disk_operations.floppy;
+		bridge.endpoint.floppies[k].offset = k * FesComputerPcFloppyWindowStride;
+	}
+	De25ComputerMmio registers(bridge);
+	FesGp gp(registers, base.clock, FesGpTransport::de25_computer);
+	FesGpCoreDriver driver(gp);
+	MenuDisplayDriver display(gp, base.clock);
+	LinuxDe25Menu presenter(base.clock, operations, display, 5);
+	De25MenuCoreDriver menu_driver(presenter);
+	De25VideoBringup video;
+	NativeHardware hardware(base.opener, base.fpga, video, video, base.input, base.input_identity,
+		base.clock, base.log, base.idle, {}, &driver, {"/tmp"}, SplashIdle(), &presenter, &presenter,
+		&base.disk_window, NativePlatform::de25_nano, nullptr, &menu_driver);
+	struct PagedWindowOwner final : De25WindowOperations {
+		PagedWindowOwner(std::vector<std::string>& ev, const std::string& build) : events(ev) {
+			assert(De25BuildWords(build, &grant.build_id).ok());
+			grant.generation = 3;
+			grant.version = FesDe25HpsWindowVersion;
+			grant.span = FesDe25HpsWindowSpan;
+			grant.status = FesDe25HpsWindowStatusGranted | FesDe25HpsWindowStatusHeld | FesDe25HpsWindowStatusDrained;
+		}
+		bool Available() override { return available; }
+		Error Allocate(int* w) override { events.push_back("window.allocate"); *w = 40; return {}; }
+		Error Info(int, De25WindowGrant* out) override { *out = grant; return {}; }
+		Error Grant(int w, std::uint64_t offset, std::uint64_t bytes, int* fd) override {
+			assert(w == 40 && offset == FesDe25AtaPagedWindowOffset && bytes == FesDe25AtaPagedWindowBytes && !granted);
+			granted = true; *fd = 41; return {};
+		}
+		Error Map(int fd, std::size_t bytes, void** mapping) override {
+			assert(fd == 41 && bytes == FesDe25AtaPagedWindowBytes);
+			mapped = true; *mapping = ring.data(); return {};
+		}
+		void Unmap(void* mapping, std::size_t bytes) override {
+			assert(mapping == ring.data() && bytes == FesDe25AtaPagedWindowBytes);
+			mapped = false;
+		}
+		Error Revoke(int fd) override { assert(fd == 41); return {}; }
+		Error Release(int) override { events.push_back("window.release"); return {}; }
+		void Close(int fd) override { if (fd == 41) granted = false; }
+		std::vector<std::string>& events;
+		De25WindowGrant grant;
+		std::vector<unsigned char> ring = std::vector<unsigned char>(FesDe25AtaPagedWindowBytes, 0);
+		bool available = true, granted = false, mapped = false;
+	} owner(base.events, d.build.id);
+	De25HpsWindow window(owner);
+	hardware.SetHpsWindow(&window);
+	// On DE25 HPS-window machines, driver quiesce drains the display plane
+	// before releasing the HPS window and revoking the menu scanout.
+	bridge.display = [&](unsigned op, unsigned index, unsigned argument) -> std::pair<unsigned, std::uint16_t> {
+		if (op == FesApplicationOpcodeMenuControl && index == 0 && argument == FesApplicationMenuControlQuiesce &&
+			window.IsOpen()) {
+			control.enabled = false;
+			control.quiesced = true;
+			++control.quiesces;
+			return {0u, 0u};
+		}
+		return control.Command(op, index, argument);
+	};
+	const auto payload = ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf");
+	TempDirectory menu, game, data, media, images;
+	auto manifest = ReadText("tests/fixtures/core-bundle-v2/manifests/valid-basic.toml");
+	ReplaceAll(&manifest, "de10_nano", "de25_nano");
+	ReplaceAll(&manifest, "5CSEBA6U23I7", "A5EB013BB23BE4SCS");
+	ReplaceAll(&manifest, "0123456789abcdef0123456789abcdef", d.build.id);
+	auto menu_manifest = manifest;
+	ReplaceAll(&menu_manifest, "fes.pong", "fes.menu");
+	ReplaceAll(&menu_manifest, "fes-gp-v1", "de25-linux-menu-v1");
+	ReplaceAll(&menu_manifest, "fes.simple-game", "fes.application");
+	ReplaceAll(&menu_manifest, "fes.gamepad", "fes.video.menu-display");
+	menu_manifest += "\n[[interfaces]]\nid=\"fes.fabric.de25-scanout\"\nmajor=1\nminor=3\nrequired=true\n";
+	ReplaceAll(&manifest, "fes.pong", d.core.id);
+	ReplaceAll(&manifest, "fes-gp-v1", d.target.programming_profile);
+	ReplaceAll(&manifest, "fes.simple-game", d.abi.id);
+	ReplaceAll(&manifest, "minor = 0", "minor = 1");
+	manifest.erase(manifest.find("[[interfaces]]"), manifest.find("[build]") - manifest.find("[[interfaces]]"));
+	for (const auto& interface : d.interfaces)
+		manifest += "\n[[interfaces]]\nid=\"" + interface.id + "\"\nmajor=" + std::to_string(interface.major) +
+			"\nminor=" + std::to_string(interface.minor) + "\nrequired=" + (interface.required ? "true" : "false") + "\n";
+	menu.File("manifest.toml", menu_manifest);
+	menu.File("core.rbf", payload);
+	game.File("manifest.toml", manifest);
+	game.File("core.rbf", payload);
+	OpenedCorePackage menu_package, game_package;
+	assert(OpenCorePackage(menu.path, "", &menu_package).ok() && OpenCorePackage(game.path, "", &game_package).ok());
+	Runtime runtime(hardware, base.log);
+	assert(runtime.Start(menu.path, menu_package.package_id).ok());
+	bool has_floppy = false, has_paged = false;
+	for (const auto& abi : hardware.capabilities().abis)
+		for (const auto& interface : abi.interfaces)
+			if (abi.id == "fes.computer") {
+				if (interface.id == "fes.media.pc-floppy" && interface.major == 1 && interface.minor == 0) has_floppy = true;
+				if (interface.id == "fes.fabric.de25-ata-paged" && interface.major == 1 && interface.minor == 0) has_paged = true;
+			}
+	assert(has_floppy && has_paged);
+	owner.available = false;
+	for (const auto& abi : hardware.capabilities().abis)
+		for (const auto& interface : abi.interfaces)
+			assert(interface.id != "fes.media.pc-floppy" && interface.id != "fes.fabric.de25-ata-paged");
+	owner.available = true;
+	base.fpga.on_program = [&] {
+		bridge.endpoint.Reset();
+		for (auto& f : bridge.endpoint.floppies) f.Reset(1);
+	};
+	const std::uint32_t hd_bytes = 2u << 20;
+	const std::string hd_base(hd_bytes, '\x5a');
+	Sha256 hd_hash;
+	hd_hash.Update(hd_base.data(), hd_base.size());
+	AtaDiskImage disk{images.File("disk.img", hd_base), hd_bytes, Sha256Hex(hd_hash.Final()), media.path, 4, 16, 63, 1};
+	const auto loaded = runtime.LoadLibraryCore(game.path, game_package.package_id, data.path, "ultima-vi", &disk);
+	if (!loaded.ok())
+		std::fprintf(stderr, "DE25 pc386 load failed: %s (phase=%s)\n", loaded.message.c_str(), loaded.phase.c_str());
+	assert(loaded.ok());
+	assert(!bridge.endpoint.held && owner.granted && owner.mapped);
+	auto status = runtime.status();
+	const auto gen = status.generation;
+	std::vector<std::uint8_t> drives;
+	for (const auto& unit : status.capabilities.media_units)
+		if (unit.interface.id == FesComputerInterfaceMediaPcFloppyID) {
+			drives.push_back(unit.unit);
+			assert(unit.state == MediaUnitState::empty && unit.max_bytes == 2949120);
+		}
+	assert(drives == std::vector<std::uint8_t>({1, 2}));
+	const auto MakeFloppy = [&](const std::string& name, std::uint32_t size, MediaDataBinding* binding) {
+		std::string bytes(size, '\0');
+		for (std::uint32_t at = 0; at < size; ++at) bytes[at] = static_cast<char>(at * 7 + (at >> 11) + size);
+		Sha256 h;
+		h.Update(bytes.data(), bytes.size());
+		binding->game_id = "ultima-vi";
+		binding->base_media_id = Sha256Hex(h.Final());
+		return images.File(name, bytes);
+	};
+	MediaDataBinding a1440, a720, b1200;
+	const std::string a1440_path = MakeFloppy("a1440.img", 1474560, &a1440);
+	const std::string a720_path = MakeFloppy("a720.img", 737280, &a720);
+	const std::string b1200_path = MakeFloppy("b1200.img", 1228800, &b1200);
+	a1440.unit = 1;
+	a720.unit = 1;
+	b1200.unit = 2;
+	b1200.write_protected = true;
+	assert(runtime.InsertLibraryMedia(a1440_path, game_package.package_id, gen, 1, 1474560, media.path, a1440).ok());
+	assert(runtime.InsertLibraryMedia(b1200_path, game_package.package_id, gen, 2, 1228800, media.path, b1200).ok());
+	assert(bridge.endpoint.floppies[0].state == 3 && !bridge.endpoint.floppies[0].write_protect);
+	assert(bridge.endpoint.floppies[1].state == 3 && bridge.endpoint.floppies[1].write_protect);
+	base.disk_operations.floppy[512] ^= 0x5a;
+	bridge.endpoint.GuestFloppyWrite(1);
+	const std::vector<std::uint8_t> written(base.disk_operations.floppy.begin(),
+		base.disk_operations.floppy.begin() + 1474560);
+	assert(runtime.InsertLibraryMedia(a720_path, game_package.package_id, gen, 1, 737280, media.path, a720).ok());
+	assert(bridge.endpoint.floppies[0].state == 3 && bridge.endpoint.floppies[0].geometry ==
+		std::vector<unsigned>({1440, 0, 80, 2, 9}));
+	const MediaDataIdentity a1440_id{"fes.pc386", a1440.game_id, a1440.base_media_id, kPc386FloppyNamespaceUnit};
+	std::unique_ptr<MediaDataFile> record;
+	assert(MediaDataFile::Open(media.path, a1440_id, &record).ok());
+	MediaDiskRecord saved;
+	assert(record->Read(&saved).ok() && saved.bytes == written && saved.revision != "absent");
+	record.reset();
+	base.disk_operations.floppy[1024] ^= 0x33;
+	bridge.endpoint.GuestFloppyWrite(1);
+	const std::vector<std::uint8_t> a720_written(base.disk_operations.floppy.begin(),
+		base.disk_operations.floppy.begin() + 737280);
+	assert(runtime.Stop().ok() && runtime.status().state == State::idle);
+	assert(control.quiesces >= 1 && operations.reaps >= 1 && !owner.granted && !owner.mapped &&
+		Count(base.events, "window.release") == 1);
+	const MediaDataIdentity a720_id{"fes.pc386", a720.game_id, a720.base_media_id, kPc386FloppyNamespaceUnit};
+	assert(MediaDataFile::Open(media.path, a720_id, &record).ok());
+	assert(record->Read(&saved).ok() && saved.bytes == a720_written && saved.revision != "absent");
+	record.reset();
+	const MediaDataIdentity b_id{"fes.pc386", b1200.game_id, b1200.base_media_id, kPc386FloppyNamespaceUnit};
+	struct stat b_stat{};
+	assert(stat((media.path + "/" + MediaDataNamespace(b_id)).c_str(), &b_stat) != 0);
+	const auto rm_dir = [](const std::string& path) {
+		if (DIR* dir = opendir(path.c_str())) {
+			while (const dirent* entry = readdir(dir))
+				if (std::string(entry->d_name) != "." && std::string(entry->d_name) != "..")
+					assert(unlink((path + "/" + entry->d_name).c_str()) == 0);
+			closedir(dir);
+			assert(rmdir(path.c_str()) == 0);
+		}
+	};
+	rm_dir(media.path + "/" + MediaDataNamespace(a1440_id));
+	rm_dir(media.path + "/" + MediaDataNamespace(a720_id));
+	const MediaDataIdentity hd_id{"fes.pc386", "ultima-vi", disk.base_media_id, 0};
+	rm_dir(media.path + "/" + MediaDataNamespace(hd_id));
+	const std::string games = data.path + "/games/";
+	rm_dir(games + GameDataNamespace("fes.pc386", "ultima-vi"));
+	(void)rmdir(games.c_str());
 }
 
 void TestDe25FirmwareMachines() {
@@ -7515,6 +7730,7 @@ int main(int argc,char** argv)
  TestSessionDisplayIsRecognizedForTheMisterShell();
  TestStaticDispatch();
  TestDe25FirmwareMachines();
+ TestDe25Pc386PagedAtaAndFloppyLifecycle();
  TestDe25StandardComputerUsesSharedDriverAndAllocatedSession();
  TestDe25AllocatedMenuLaunchStopAndPinnedPeer();
  TestDe25AllocatedMenuLaunchStopAndPinnedPeer(true);

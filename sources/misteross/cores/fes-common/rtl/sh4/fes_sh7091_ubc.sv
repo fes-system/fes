@@ -1,3 +1,86 @@
+`ifdef FES_DC_NO_USER_BREAK
+// Holds the user break registers for a build that never breaks. The widths,
+// write lanes and reset values are those of the comparing controller.
+module fes_sh7091_ubc (
+    input  logic        clk, reset, power_reset,
+    input  logic        request,
+    input  logic        register_page, asid_page,
+    input  logic [3:0]  register_offset,
+    input  logic [3:0]  rmask, wstrb,
+    input  logic [31:0] wdata,
+    output logic        selected, rvalid,
+    output logic [31:0] rdata
+);
+    localparam logic [3:0] BBRA = 2, BBRB = 5, BRCR = 8, BASRA = 9, BASRB = 10;
+    // BARA, BAMRA, BARB, BAMRB, BDRB, BDMRB, BASRA and BASRB have no reset
+    // value. Narrow registers are stored zero-extended.
+    // A read needs wstrb == 0 and a write wstrb == lanes, so one access never
+    // does both. Without no_rw_check Quartus assumes old-data read-during-write,
+    // which an MLAB cannot give, and builds the array from 512 registers.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] comparand [0:15];
+    logic [6:0] break_bus [0:1];
+    logic [1:0] matched;
+    logic pc_after_a, pc_after_b, data_enable, sequence_enable, debug_vector;
+    logic reg_bank, asid_bank, byte_access, word_access, wide_access, write;
+    logic [3:0] index, lanes;
+
+    assign index = asid_bank ? (register_offset[0] ? BASRA : BASRB) : register_offset;
+    assign reg_bank = register_page && register_offset <= 4'd8;
+    assign asid_bank = asid_page && register_offset inside {4'd5, 4'd6};
+    assign selected = reg_bank || asid_bank;
+    assign byte_access = asid_bank || (reg_bank && register_offset inside {4'd1, 4'd4});
+    assign word_access = reg_bank && register_offset inside {4'd2, 4'd5, 4'd8};
+    assign wide_access = reg_bank && !byte_access && !word_access;
+    assign lanes = { {2{wide_access}}, wide_access || word_access, 1'b1};
+    assign write = !reset && request && selected && wstrb == lanes;
+
+    always_ff @(posedge clk) begin
+        if (write && !word_access)
+            comparand[index] <= wide_access ? wdata : asid_bank ? {24'b0, wdata[7:0]} : {28'b0, wdata[3:0]};
+    end
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            rvalid <= 0;
+            pc_after_a <= 0;
+            pc_after_b <= 0;
+            data_enable <= 0;
+            sequence_enable <= 0;
+            if (power_reset) begin
+                break_bus[0] <= 0;
+                break_bus[1] <= 0;
+                matched <= 0;
+                debug_vector <= 0;
+            end
+        end else begin
+            rvalid <= request && selected && wstrb == 0;
+            if (request && selected && wstrb == 0) begin
+                rdata <= 0;
+                if (rmask == lanes) case (index)
+                    BBRA: rdata[6:0] <= break_bus[0];
+                    BBRB: rdata[6:0] <= break_bus[1];
+                    BRCR: rdata[15:0] <= {matched[0], matched[1], 3'b0, pc_after_a, 2'b0, data_enable,
+                                           pc_after_b, 2'b0, sequence_enable, 2'b0, debug_vector};
+                    default: rdata <= comparand[index];
+                endcase
+            end
+            if (write) case (index)
+                BBRA: break_bus[0] <= wdata[6:0];
+                BBRB: break_bus[1] <= wdata[6:0];
+                BRCR: begin
+                    matched <= {wdata[14], wdata[15]};
+                    pc_after_a <= wdata[10];
+                    pc_after_b <= wdata[6];
+                    data_enable <= wdata[7];
+                    sequence_enable <= wdata[3];
+                    debug_vector <= wdata[0];
+                end
+                default: ;
+            endcase
+        end
+    end
+endmodule
+`else
 // Compares architectural fetch and operand events at the user break registers.
 module fes_sh7091_ubc (
     input  logic        clk, reset, power_reset,
@@ -190,3 +273,4 @@ module fes_sh7091_ubc (
         end
     end
 endmodule
+`endif

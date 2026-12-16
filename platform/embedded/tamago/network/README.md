@@ -63,7 +63,10 @@ driver using the pinned `lneto` TCP/IP stack
   is on the wrong network; it sets no such rule for a RENEWING/REBINDING
   request with `ciaddr` set. A `DHCPNAK` from any server, or an ACK for
   another address or gateway, halts the link immediately; a probe with no
-  answer keeps the still-valid lease until T1/T2.
+  answer keeps the still-valid lease until T1/T2. A DHCP build without
+  `--network-sntp-server` syncs the wall clock from `DefaultSNTPHost`
+  (`pool.ntp.org`), resolved through the lease's DNS before every query
+  (`SNTPHostQuery`); without a clock the kit cannot check HTTPS certificates.
 - **RFC 4330 SNTPv4 periodic discipline (`sntp_sync.go`):** `SNTPSyncer`
   (`NewSNTPSyncer`, `(*Interface).NewSNTPSyncer`) serializes `SyncOnce` calls,
   checks `[MinValidTime, MaxValidTime]` plausibility on every sample, enforces a

@@ -79,6 +79,8 @@ func DualBootAppliancePolicy() AppliancePolicy {
 			"idle.rbf",
 			"FES/LINUX.ITB",
 			"FES/UPLOAD.BIN",
+			"FES/UPLOAD.BAK",
+			"FES/UPLOAD.NEW",
 			"FES/RECOVERY.JSON",
 			"FES/BOOTCHAIN.JSON",
 		},

@@ -70,8 +70,29 @@ X87_ADDER_PIPELINE = advisory('FLP-40006', 'pcp5-x87-adder-pipeline', 0,
 
 # Every TMC-20602 basis, for the retimed proof's selection of its own rows.
 TENSION_BASES = (CPU_CONTROL_TENSION, RETIMED_CONTROL_TENSION, P5_HIERARCHY_TENSION)
-BASES = (*PC386.BASES, P5_HIERARCHY_TENSION, X87_ADDER_PIPELINE)
-BASES_NO_PRESENTER = (*PC386.BASES_NO_PRESENTER, P5_HIERARCHY_TENSION, X87_ADDER_PIPELINE)
+
+
+def _clocks():
+    path = Path(__file__).resolve().parent / 'clocks.py'
+    spec = importlib.util.spec_from_file_location('de25_pcp5_signoff_clocks', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# A high-clock package carries the display reply across in a dual-clock M20K
+# mailbox (video_mailboxes.py; Deano, 11 Dec 2026, "Yes, replace it"). The
+# presenter's fetch and status-count mailboxes went with the presenter (#201).
+CLOCKS = _clocks()
+MAILBOXES = CLOCKS.video_mailboxes(CLOCKS.PACKAGE_PROFILE)
+MAILBOX_REPLY_RAM = advisory('FLP-10000', 'pcp5-display-reply-mailbox', 3, E + re.escape(
+    'display|crossing|reply_payload|data_store|auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM'),
+    'Area advisory, mailbox packages: the display reply mailbox (reply_payload, 2 x 17, a dual-clock M20K '
+    'by construction; video_mailboxes.derive_display_reply) is a small logical RAM alone in a physical '
+    'M20K. Area is bounded by the fit\'s resource report, not by this rule.')
+P5_BASES = ((MAILBOX_REPLY_RAM,) if MAILBOXES else ()) + (P5_HIERARCHY_TENSION, X87_ADDER_PIPELINE)
+BASES = (*PC386.BASES, *P5_BASES)
+BASES_NO_PRESENTER = (*PC386.BASES_NO_PRESENTER, *P5_BASES)
 
 
 def toggle_assignment(record: dict) -> tuple[str, ...]:

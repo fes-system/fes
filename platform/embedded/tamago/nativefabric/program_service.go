@@ -145,6 +145,33 @@ type programService struct {
 	devPersistent   bool
 	activeDesc      corepackage.Descriptor
 	activeROMLink   *corepackage.ROMLinkIdentity
+	activeMediaPaths [2]string
+}
+
+// ErrMediaBusy reports that a media path is currently held by the active core session.
+var ErrMediaBusy = errors.New("native program service: media is in use")
+
+func (p *programService) isMediaInUse(path string) bool {
+	if p == nil || path == "" {
+		return false
+	}
+	p.viewMu.Lock()
+	defer p.viewMu.Unlock()
+	return p.activeMediaPaths[0] == path || p.activeMediaPaths[1] == path
+}
+
+// RunWithStorageIfMediaIdle acquires the SD storage lock and runs action
+// only if fesPath is not held by the running core or an open base image.
+func (s *ProgramService) RunWithStorageIfMediaIdle(ctx context.Context, fesPath string, action func(context.Context) error) error {
+	if s == nil || s.state == nil || ctx == nil || action == nil {
+		return ErrProgramSession
+	}
+	return s.RunWithStorage(ctx, func(runCtx context.Context) error {
+		if s.state.isMediaInUse(fesPath) {
+			return ErrMediaBusy
+		}
+		return action(runCtx)
+	})
 }
 
 // NewProgramService takes exclusive lifecycle ownership of this verifier once.
@@ -304,6 +331,9 @@ func (p *programService) fail(err error) error {
 		_ = p.ataBaseCloser.Close()
 		p.ataBaseCloser = nil
 	}
+	p.viewMu.Lock()
+	p.activeMediaPaths = [2]string{}
+	p.viewMu.Unlock()
 	if p.computer != nil && !p.closed {
 		p.closed = true
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -326,6 +356,7 @@ func (p *programService) fail(err error) error {
 	p.viewMu.Lock()
 	p.view.State, p.view.Error = ProgramRebootRequired, err.Error()
 	p.capabilities = 0
+	p.activeMediaPaths = [2]string{}
 	p.viewMu.Unlock()
 	return errors.Join(ErrProgramRetired, err)
 }
@@ -340,7 +371,7 @@ func (s *ProgramService) Launch(ctx context.Context, generation uint64, request 
 	reqCopy.Parts = append([]packagestore.Part(nil), request.Parts...)
 	return s.launchWithRetainer(ctx, generation, func(rctx context.Context) (*packagestore.Selection, error) {
 		return pStoreRetain(s, rctx, reqCopy)
-	}, true, false)
+	}, [2]string{request.Tape.Path, request.Disk.Path}, true, false)
 }
 
 func pStoreRetain(s *ProgramService, ctx context.Context, req packagestore.Request) (*packagestore.Selection, error) {
@@ -353,13 +384,14 @@ func pStoreRetain(s *ProgramService, ctx context.Context, req packagestore.Reque
 func (s *ProgramService) LaunchUploaded(ctx context.Context, generation uint64, uploaded packagestore.UploadedSelection, persistent bool) (ProgramSession, error) {
 	return s.launchWithRetainer(ctx, generation, func(rctx context.Context) (*packagestore.Selection, error) {
 		return s.state.store.RetainUploaded(rctx, uploaded)
-	}, persistent, true)
+	}, [2]string{}, persistent, true)
 }
 
 func (s *ProgramService) launchWithRetainer(
 	ctx context.Context,
 	generation uint64,
 	retain func(context.Context) (*packagestore.Selection, error),
+	mediaPaths [2]string,
 	persistent bool,
 	development bool,
 ) (_ ProgramSession, result error) {
@@ -439,6 +471,12 @@ func (s *ProgramService) launchWithRetainer(
 	view.Generation++
 	view.Identity = plan.Identity()
 	view.ROMReceiptSHA256 = plan.ROMReceiptSHA256()
+	p.viewMu.Lock()
+	p.activeMediaPaths = mediaPaths
+	if plan.state.program != nil && plan.state.program.media1Req.Path != "" && p.activeMediaPaths[1] == "" {
+		p.activeMediaPaths[1] = plan.state.program.media1Req.Path
+	}
+	p.viewMu.Unlock()
 	p.publish(view)
 	handoff, err := p.store.Contain(selection)
 	if err != nil {
@@ -643,6 +681,9 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 		_ = p.ataBaseCloser.Close()
 		p.ataBaseCloser = nil
 	}
+	p.viewMu.Lock()
+	p.activeMediaPaths = [2]string{}
+	p.viewMu.Unlock()
 
 	p.closed = true
 	observed, err := p.computer.Close(control)

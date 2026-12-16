@@ -60,6 +60,9 @@ def run(bench):
     if bench == "standard":
         run_standard()
         return
+    if bench == "min-standard":
+        run_min_standard()
+        return
     if bench == "board":
         run_board()
         return
@@ -127,11 +130,65 @@ def run_standard():
     subprocess.run([str(output / "Vfes_de25_standard_session_harness")], cwd=output, check=True)
 
 
+def run_min_standard():
+    output, _ = prepare("min-standard")
+    adapted = [output / "zx81_dpram.v", output / "zx81_tape_store.v"]
+    scanout = HERE.parent / "scanout"
+    pc386 = HERE.parent / "pc386"
+    # 1. Unit-test fes_zx81_raw_capture (PAL 270, NTSC 254->270 pad, FAST skip).
+    raw_dir = output / "raw-capture"
+    raw_dir.mkdir()
+    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-O3", "-Wall",
+                    "--top-module", "fes_zx81_raw_capture", "--Mdir", str(raw_dir),
+                    str(SHARED_RTL / "fes_zx81_raw_capture.v"), str(HERE / "raw_capture_tb.cpp"),
+                    "-CFLAGS", "-O2 -std=c++17"], cwd=ROOT, check=True)
+    subprocess.run([str(raw_dir / "Vfes_zx81_raw_capture")], cwd=raw_dir, check=True)
+
+    # 2. Full-system simulation of fes_de25_zx81_min_standard with real OpenROM.
+    sources = [
+        HERE / "fes_de25_zx81_min_standard.v",
+        HERE / "fes_de25_computer.v",
+        SHARED_RTL / "fes_zx81_min_core.v",
+        SHARED_RTL / "fes_zx81_raw_capture.v",
+        SHARED_RTL / "fes_computer_mailbox.v",
+        SHARED_RTL / "fes_display_plane.v",
+        SHARED_RTL / "fes_menu_control.v",
+        SHARED_RTL / "fes_de25_raw_capture_dyn.v",
+        SHARED_RTL / "fes_de25_hps_window_capture.v",
+        pc386 / "fes_de25_hps_window_control.v",
+        COMMON / "rtl/fes_hps_ddr_guard.v",
+        COMMON / "rtl/fes_display_cdc.v",
+        scanout / "fes_de25_min_session_display.v",
+        scanout / "fes_de25_min_scanout.v",
+        ZX81 / "zx81_keyboard.v",
+        SHARED_RTL / "zx81_machine_clock.v",
+        SHARED_RTL / "zx81_machine.sv",
+        *adapted,
+        *(Z80 / (name + ".sv") for name in ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos")),
+    ]
+    waivers = ("UNUSEDSIGNAL", "UNUSEDPARAM", "UNOPTFLAT", "CASEINCOMPLETE", "WIDTHTRUNC",
+               "WIDTHEXPAND", "SYNCASYNCNET", "PINCONNECTEMPTY", "DECLFILENAME", "IMPLICITSTATIC",
+               "VARHIDDEN", "CASEX", "BLKSEQ")
+    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-j", "2", "--public-flat-rw",
+                    "-O3", "-Wall", *["-Wno-" + name for name in waivers],
+                    "-GBUILD_ID=128'h00112233445566778899aabbccddeeff",
+                    '-GFIRMWARE_INIT="zx8x.hex"',
+                    "--top-module", "fes_de25_zx81_min_standard", "--Mdir", str(output),
+                    "-I" + str(HERE), "-I" + str(HERE / "generated"),
+                    "-I" + str(COMMON / "generated"), "-I" + str(ZX81), "-I" + str(Z80),
+                    "-I" + str(scanout), "-I" + str(scanout / "generated"), "-I" + str(pc386), "-I" + str(pc386 / "generated"),
+                    "-CFLAGS", "-O3 -std=c++17 -I" + str(output),
+                    *map(str, sources), str(HERE / "min_standard_tb.cpp")], cwd=ROOT, check=True)
+    started = time.monotonic()
+    subprocess.run([str(output / "Vfes_de25_zx81_min_standard")], cwd=output, check=True)
+    print(f"DE25 ZX81 min-standard simulation elapsed: {time.monotonic() - started:.3f} seconds; output {output}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bench", choices=("all", "endpoint", "machine", "board", "standard", "standard-expansion"), default="all")
+    parser.add_argument("--bench", choices=("all", "endpoint", "machine", "board", "standard", "min-standard", "standard-expansion"), default="all")
     selected = parser.parse_args().bench
-    for bench in (("endpoint", "machine", "board", "standard", "standard-expansion") if selected == "all" else (selected,)):
+    for bench in (("endpoint", "machine", "board", "standard", "min-standard", "standard-expansion") if selected == "all" else (selected,)):
         run(bench)
 
 

@@ -149,8 +149,17 @@ class Pc386SmokeTests(unittest.TestCase):
                                    ("486dx", "Standard DE25 pc386: the i486DX (387 on)")):
             with self.subTest(model=model), tempfile.TemporaryDirectory() as tmp:
                 package = Path(tmp) / "test.fcore"
-                content = (f'[core]\nid = "fes.pc386"\ndescription = "{description}"\n'
-                           '[target]\nplatform = "de25_nano"\n[build]\nrevision = "head"\n').encode()
+                base_toml = (f'[core]\nid = "fes.pc386"\ndescription = "{description}"\n'
+                             '[target]\nplatform = "de25_nano"\n[build]\nrevision = "head"\n')
+                with tarfile.open(package, "w") as archive:
+                    member = tarfile.TarInfo("manifest.toml")
+                    raw = base_toml.encode()
+                    member.size = len(raw)
+                    archive.addfile(member, io.BytesIO(raw))
+                with self.assertRaisesRegex(RuntimeError, "fes.media.pc-floppy"):
+                    smoke.package_contract(package, "head", f"fes.pc386-{model}")
+                content = (base_toml + '\n[[interfaces]]\nid = "fes.media.pc-floppy"\n'
+                           'major = 1\nminor = 0\nrequired = true\n').encode()
                 with tarfile.open(package, "w") as archive:
                     member = tarfile.TarInfo("manifest.toml")
                     member.size = len(content)
@@ -173,12 +182,13 @@ class Pc386SmokeTests(unittest.TestCase):
             case['interfaces'] = [{**smoke.CAPTURE, 'required': True}]
             with self.assertRaisesRegex(RuntimeError, 'fixed DE25 pc386-native contract'):
                 smoke.package_contract(None, 'head', 'fes.pcp5')
-            case['interfaces'] = [smoke.CAPTURE]
+            case['interfaces'] = [smoke.CAPTURE, {'id': 'fes.media.pc-floppy', 'major': 1, 'minor': 0, 'required': True}]
             case['core'] = {'id': 'fes.pc386', 'description': '486SX'}
             self.assertEqual(smoke.package_contract(None, 'head', 'fes.pc386-486sx'), ('486sx', True))
             case['core'] = {'id': 'fes.pc386', 'description': '486DX'}
             self.assertEqual(smoke.package_contract(None, 'head', 'fes.pc386-486dx'), ('486dx', True))
-            case['interfaces'] = [{**smoke.CAPTURE, 'required': True}]
+            case['interfaces'] = [{**smoke.CAPTURE, 'required': True},
+                                  {'id': 'fes.media.pc-floppy', 'major': 1, 'minor': 0, 'required': True}]
             with self.assertRaisesRegex(RuntimeError, 'fixed DE25 pc386-native contract'):
                 smoke.package_contract(None, 'head', 'fes.pc386-486dx')
 
@@ -191,6 +201,64 @@ class Pc386SmokeTests(unittest.TestCase):
                       maps.replace("01005000", "00000000"), maps + "reader 30 543\n"):
             with self.subTest(wrong=wrong), self.assertRaises(RuntimeError):
                 smoke.capture_views(wrong)
+
+    def test_freedos_boot_ocr_accepts_j8g_and_cbl_readings(self):
+        # J8G read the real C:\> prompt as these lines (backslash is a real character).
+        j8g_prompts = ("Ci\\}-", "Ci}-", "Cid", "Ci\\d4i-")
+        for prompt in j8g_prompts:
+            with self.subTest(prompt=prompt):
+                self.assertTrue(smoke.freedos_visible(f"FreeCon version 8.86\n{prompt}\n"))
+        self.assertTrue(smoke.freedos_visible("FreeCom version 0.86\nCi\\>\n"))
+        self.assertTrue(smoke.freedos_visible("free com\nC:\\>\n"))
+        self.assertTrue(smoke.freedos_visible(
+            "FreeCom version 0.86 - WATCOMC - XMS_Swap [Dec 30 2024 22:10:51]\nC:\\>_\n"))
+        self.assertTrue(smoke.freedos_visible("FreeCon version O.86\n  C1\\>\n"))
+        self.assertTrue(smoke.freedos_visible("FreeCon version 8.86\nC:/_\n"))
+        self.assertTrue(smoke.freedos_visible(
+            "HimemX 3.38 (XMS 3.00, Fast A20 method used)\nCi\\>\n"))
+        self.assertTrue(smoke.freedos_visible(
+            "H1memX\nInterface : XMS 3.00 80386 4G\nCid\n"))
+
+    def test_freedos_boot_ocr_rejects_partial_and_garbage(self):
+        rejected = (
+            "",
+            "\n\n",
+            "|\n.\nI\n",
+            "Video Signal is abnormal\nNo input",
+            "FreeCon version 8.86",
+            "FreeCom version 0.86",
+            "FreeCom version 0.86 - WATCOMC - XMS_Swap [Dec 30 2024 22:10:51]",
+            "C:\\>",
+            "Ci\\>",
+            "Cid",
+            "Ci\\}-",
+            "HimemX 3.38",
+            "Interface : XMS 3.00 80386 4G",
+            "HimemX 3.38\nFast A20 method used",
+            "HimemX 3.38 (XMS 3.00, Fast A20 method used)",
+            "H1memX\nInterface : XMS 3.00 80386 4G",
+            "Select from Menu\n1 - Games: DOS in conventional memory (default; Ultima VII needs this)",
+            "Booting from 0000:7c00\nC: HD1 Master 127 MB",
+            "free command\nC:\\>",
+            "Free commercial software\nC:\\>",
+            "FreeCon version 8.86\nC:\\MARKS\\QUAKES>",
+            "FreeCon version 8.86\nC:\\WINDOWS",
+            "the screen is black\ncon c: i \\",
+        )
+        for text in rejected:
+            with self.subTest(text=text):
+                self.assertFalse(smoke.freedos_visible(text))
+
+    def test_freedos_boot_reading_keeps_a_hit_and_retries_the_text_block(self):
+        frame = Path("freedos-01.png")
+        hit = "FreeCom version 0.86\nCi\\>"
+        with patch.object(smoke, "read_region") as region:
+            self.assertEqual(smoke.freedos_boot_reading(frame, hit), hit)
+        region.assert_not_called()
+        with patch.object(smoke, "read_region", return_value=hit) as region:
+            self.assertEqual(smoke.freedos_boot_reading(frame, "FreeCon version 8.86"), hit)
+        region.assert_called_once_with(frame, smoke.FREEDOS_OCR_FILTER, 6)
+        self.assertTrue(smoke.freedos_visible(hit))
 
 
 class QuakeBenchmarkTests(unittest.TestCase):
@@ -387,7 +455,7 @@ class QuakeBenchmarkTests(unittest.TestCase):
 
     def test_inputs_differ_only_by_sound(self):
         self.assertEqual(smoke.QUAKE_COMMAND.split(), [
-            "quake", "-condebug", "-nosound", "-nocdaudio", "+exec", "mode0.cfg", "+timedemo", "demo1"])
+            "quake", "-condebug", "-nojoy", "-nosound", "-nocdaudio", "+exec", "mode0.cfg", "+timedemo", "demo1"])
         self.assertEqual(smoke.QUAKE_COMMAND.replace(" -nosound", ""), smoke.QUAKE_SOUND_ON)
 
     def test_sound_requires_guest_sb2_and_post_run_dma(self):
@@ -500,3 +568,142 @@ class QuakeBenchmarkTests(unittest.TestCase):
         with patch.object(smoke, "tesseract", return_value="C:\\>echo 60987037 > feshil.txt\n6098703?"), \
                 patch.object(smoke, "read_region", side_effect=["C:\\>echo 60987037 > feshil.txt", "6098703?"]):
             self.assertFalse(smoke.marker_visible(frame, "60987037"))
+
+    def test_wait_for_dos_accepts_vga_8x16_ocr_variants_and_inverted_fallback(self):
+        out = Path("/tmp")
+        frame = out / "floppy_boot_first-01.png"
+
+        def make_run():
+            run = smoke.Smoke.__new__(smoke.Smoke)
+            run.args = SimpleNamespace(out=out)
+            run.host = Mock()
+            run.host.req.return_value = {"id": "sess-1", "core_package": {"generation": 3}}
+            run.keys = Mock()
+            run.record = Mock()
+            run.frame = Mock(return_value=frame)
+            return run
+
+        for transcript in (
+            "FreeCon version 0.86\nAN\\}-",
+            "FreeCon version 0.86\nAi\\)",
+        ):
+            run = make_run()
+            with patch.object(smoke, "tesseract", return_value=transcript), \
+                    patch.object(smoke, "read_region") as region:
+                result = run.wait_for_dos("floppy_boot_first", drive="a", timeout=5)
+            self.assertEqual(result["generation"], 3)
+            region.assert_not_called()
+
+        run = make_run()
+        with patch.object(smoke, "tesseract", return_value="FreeCom booting..."), \
+                patch.object(smoke, "read_region", return_value="FreeCon version 0.86\nAi\\)") as region:
+            result = run.wait_for_dos("floppy_boot_first", drive="a", timeout=5)
+        self.assertEqual(result["generation"], 3)
+        self.assertEqual(region.call_args_list, [call(frame, smoke.FREEDOS_OCR_FILTER, 6)])
+
+        for bad_transcript in (
+            "FreeCom version 0.86\nC:\\>",
+            "MS-DOS\nA:\\>",
+        ):
+            run = make_run()
+            with patch.object(smoke, "tesseract", return_value=bad_transcript), \
+                    patch.object(smoke, "read_region", return_value=bad_transcript), \
+                    patch.object(smoke.time, "monotonic", side_effect=[0.0, 0.0, 0.0, 6.0]), \
+                    self.assertRaisesRegex(RuntimeError, "HDMI evidence timed out: floppy_boot_first"):
+                run.wait_for_dos("floppy_boot_first", drive="a", timeout=5)
+
+    def test_word_markers_use_verified_vocabulary_and_normalize_spaces(self):
+        token = smoke.numeric_marker()
+        words = token.split(" ")
+        self.assertEqual(len(words), 3)
+        self.assertTrue(all(word in smoke.MARKER_WORDS for word in words))
+
+        frame = Path("floppy-boot-before-stop-01.png")
+        with patch.object(smoke, "tesseract", return_value=f"A:\\>echo {token} > a:\\persist.txt\nA:\\>"), \
+                patch.object(smoke, "read_region", return_value=f"A:\\>type a:\\persist.txt\n{'  '.join(words)}\nA:\\>"):
+            self.assertTrue(smoke.marker_visible(frame, token))
+
+        with patch.object(smoke, "tesseract", return_value=f"A:\\>echo {token} > a:\\persist.txt\nA:\\>"), \
+                patch.object(smoke, "read_region", return_value=f"A:\\>echo {token} > a:\\persist.txt\nA:\\>"):
+            self.assertFalse(smoke.marker_visible(frame, token))
+
+    def test_clear_wp_prompt_retries_fail_and_cls_until_prompt_clears(self):
+        out = Path("/tmp")
+        frames = [out / "wp-1.png", out / "wp-2.png", out / "wp-3.png"]
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.args = SimpleNamespace(out=out)
+        run.keys = Mock()
+        run.dos_command = Mock()
+        run.frame = Mock(side_effect=frames)
+
+        wp_screen = (
+            "Error writing to drive A: DOS area: write-protection violation attempted\n"
+            "(A)bort, (Ignore, (Retry, (Fail?"
+        )
+        with patch.object(smoke, "tesseract", side_effect=[wp_screen, wp_screen, "C:\\>"]), \
+                patch.object(smoke.time, "sleep"), \
+                patch.object(smoke.time, "monotonic", return_value=0.0):
+            run.clear_wp_prompt(timeout=45)
+
+        self.assertEqual(run.keys.call_args_list, [call("f"), call("f"), call("f")])
+        self.assertEqual(run.dos_command.call_args_list, [call("cls"), call("cls"), call("cls")])
+
+    def test_quake_return_to_dos_accepts_vga_8x16_ocr_punctuation(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.args = SimpleNamespace(console_timing=False, out=Path(tempfile.gettempdir()))
+        run.receipt = {"model": "486dx"}
+        run.entry = Mock(return_value="bench")
+        run.boot = Mock()
+        run.dos_command = Mock()
+        run.command = Mock()
+        run.keys = Mock()
+        run.record = Mock()
+        run.stop = Mock()
+        observed = {}
+
+        def fake_wait_for(name, predicate, timeout, *, timestamp=False):
+            if name.endswith("-return-to-dos"):
+                frame = Path("return.png")
+                with patch.object(smoke, "read_region", side_effect=[
+                    "aC: \\MARKS‘\\ QUAKES > pee",
+                    "C!\\MARKS\\ QUAKES)»",
+                ]):
+                    observed["rejected_first"] = predicate(frame)
+                with patch.object(smoke, "read_region", side_effect=[
+                    "C:\\MARKS\\QUAKES>",
+                ]):
+                    observed["accepted_clean"] = predicate(frame)
+                return observed["rejected_first"]
+            return {}
+
+        run.wait_for = Mock(side_effect=fake_wait_for)
+        with patch.object(smoke.time, "sleep"):
+            run.quake()
+        self.assertEqual(observed["rejected_first"], {"prompt": "C:\\MARKS\\QUAKES>"})
+        self.assertEqual(observed["accepted_clean"], {"prompt": "C:\\MARKS\\QUAKES>"})
+
+    def test_quake_demo1_falls_back_to_saved_qconsole_on_ocr_timeout(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.args = SimpleNamespace(console_timing=False, out=Path(tempfile.gettempdir()))
+        run.receipt = {"model": "486dx"}
+        run.entry = Mock(return_value="bench")
+        run.boot = Mock()
+        run.dos_command = Mock()
+        run.command = Mock()
+        run.keys = Mock()
+        run.record = Mock()
+        run.stop = Mock()
+        fallback = {"frames": 969, "seconds": 73.0, "fps": 13.3, "mode": "320x200", "log_sha256": "abc"}
+        run.read_saved_quake_qconsole = Mock(return_value=fallback)
+
+        def fake_wait_for(name, predicate, timeout, *, timestamp=False):
+            if name == "quake-demo1":
+                raise RuntimeError("HDMI evidence timed out: quake-demo1")
+            return {}
+
+        run.wait_for = Mock(side_effect=fake_wait_for)
+        with patch.object(smoke.time, "sleep"):
+            run.quake()
+        run.stop.assert_called_once_with("quake_stop")
+        run.read_saved_quake_qconsole.assert_called_once_with("bench")
+        run.record.assert_any_call("quake_demo1", {**fallback, "command": smoke.QUAKE_COMMAND})

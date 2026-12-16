@@ -56,6 +56,14 @@ void kernel_case(Oracle &ref,Memory &bus,const KernelCase &k) {
         bus.ram[loaded*16+0x1170]=0x73;
     }
     std::copy(code.begin(),code.end(),bus.ram.data()+bios+start);
+    // An undefined opcode is delivered through the real-mode vector table to
+    // a HLT. A real-mode limit fault still stops the CPU at the instruction.
+    constexpr unsigned handler=0x800;
+    const bool deliver=k.fault==6;
+    if (deliver) {
+        const Bytes vector={uint8_t(handler),uint8_t(handler>>8),0x00,0xf0};
+        std::copy(vector.begin(),vector.end(),bus.ram.data()+4*k.fault);
+    }
     if (k.far && k.target<=65535 && k.mod!=3) {
         bus.ram[next_cs*16+k.target]=0x46; // INC SI proves execution at the transferred CS:IP.
         bus.ram[next_cs*16+k.target+1]=0xf4;
@@ -65,8 +73,16 @@ void kernel_case(Oracle &ref,Memory &bus,const KernelCase &k) {
     auto ini=ref.get_state(); ini.gpr[REG_EDX]=0x543; ref.set_state(ini);
     ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
     Machine m(bus); Example setup;
+    bool delivered=false;
     while (!m.cpu.stopped) {
         m.tick(setup);
+        if (deliver && !delivered && m.cpu.pc==bios+handler) {
+            const auto before=ref.get_state(); const auto step=ref.step();
+            check(before.eip==operator_ip && !step.retired && step.events.size()==1 &&
+                  step.events[0].kind==EventKind::Exception && step.events[0].vector==k.fault &&
+                  !step.events[0].writes_before && !m.cpu.retire_count,"kernel exception or precision differs");
+            m.writes(step,step.writes.size(),bus); m.state(ref.get_state()); delivered=true;
+        }
         if (m.cpu.retire_count) {
             auto step=ref.step();
             check(m.cpu.retire_count==1 && step.retired && step.events.empty(),"kernel instruction retired despite a Pentium fault");
@@ -78,13 +94,16 @@ void kernel_case(Oracle &ref,Memory &bus,const KernelCase &k) {
     // What the program left in memory, then DDR after a flush, before Bochs
     // runs the instruction the RTL stopped at.
     m.memory_matches(__func__,bus.ram.data(),setup);
-    if (k.fault || k.addr32) {
+    if (deliver) {
+        check(delivered && m.cpu.stop_reason==1 && m.cpu.pc==bios+handler,"kernel fault did not reach its handler");
+    } else if (k.fault || (k.far && k.addr32)) {
         check(m.cpu.pc==bios+operator_ip,"kernel side exit changed IP");
         auto step=ref.step();
         if (k.fault) {
-            check(m.cpu.stop_reason==(k.fault==6 ? 1 : 3) && !step.retired && !step.events.empty() &&
+            check(m.cpu.stop_reason==3 && !step.retired && !step.events.empty() &&
                   step.events[0].kind==EventKind::Exception && step.events[0].vector==k.fault &&
                   !step.events[0].writes_before,"kernel exception or precision differs");
+        // The far jump through a 32-bit address is legal and not yet built.
         } else check(m.cpu.stop_reason==1 && step.retired && step.events.empty(),"address-size control is not legal on the Pentium");
     } else {
         unsigned expected=k.far ? next_cs*16+k.target+1 : bios+start+code.size();

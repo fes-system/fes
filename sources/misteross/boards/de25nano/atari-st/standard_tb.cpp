@@ -29,6 +29,13 @@ constexpr uint64_t kPixelHalfPs = 6734;  // nominal 74.25 MHz, rounded to ps
 constexpr uint32_t kGpo = 0x0c, kGpi = 0x10, kFault = 0x14;
 constexpr uint32_t kInfo = 29, kBegin = 30, kData = 31, kCommit = 32;
 constexpr uint32_t kErrorState = 4;
+constexpr uint32_t kWindowGrantBase = 0x80000000u;
+constexpr uint32_t kWindowGrantSpan = 0x10000000u;
+constexpr uint32_t kCaptureOffset = 0x00A00000u;
+constexpr uint32_t kCaptureSlotBytes = 2u * 1024u * 1024u;
+constexpr uint32_t kCaptureTotalBytes = 3u * kCaptureSlotBytes;
+constexpr uint32_t kFv56Magic = 0x36355646u;
+constexpr uint32_t kRastMagic = 0x52415354u;
 
 [[noreturn]] void fail(const std::string& message) {
     std::cerr << "de25 atari st standard: " << message << '\n';
@@ -126,16 +133,22 @@ struct Sdram {
 struct Board {
     Vfes_de25_atari_st_standard dut;
     Vfes_de25_atari_st_standard___024root& root;
-    uint64_t next_sys = 0, next_pixel = 0, next_bus = 0;
+    uint64_t next_sys = 0, next_pixel = 0, next_bus = 0, machine_clocks = 0;
     bool toggle = false;
     Sdram sdram;
+    std::vector<uint32_t> capture_ddr = std::vector<uint32_t>(kCaptureTotalBytes / 4u, 0);
+    uint32_t win_cur_addr = 0;
+    uint8_t win_rem = 0;
+    bool win_resp_next = false;
 
     Board() : root(*dut.rootp) {
         dut.clk_sys = 0;
         dut.machine_clk = 0;
         dut.pixel_clk = 0;
         dut.reset_n = 0;
+        dut.scanout_reset_n = 0;
         dut.pixel_reset_n = 0;
+        dut.machine_reset_n = 0;
         dut.video_ready = 1;
         dut.stream_ready = 1;
         dut.clock_fault = 0;
@@ -143,14 +156,27 @@ struct Board {
         dut.computer_write = 0;
         dut.scanout_read = 0;
         dut.scanout_write = 0;
+        dut.window_address = 0;
+        dut.window_read = 0;
+        dut.window_write = 0;
+        dut.window_byteenable = 0;
+        dut.window_writedata = 0;
+        dut.win_waitrequest = 0;
+        dut.win_readdata = {};
+        dut.win_readdatavalid = 0;
+        dut.win_writeresponsevalid = 0;
+        dut.win_response = 0;
         dut.avm_waitrequest = 0;
         dut.avm_readdatavalid = 0;
         dut.dram_dq_i = 0;
         dut.eval();
         run_clocks(8);
         dut.reset_n = 1;
+        dut.scanout_reset_n = 1;
         dut.pixel_reset_n = 1;
-        run_clocks(8);
+        dut.machine_reset_n = 1;
+        run_clocks(16);
+        grant_window(kWindowGrantBase, 1);
     }
     // Advance to the next edge of the three unrelated clocks: 0 pixel or a
     // falling edge, 1 a machine rise, 2 a peripheral (computer slave) rise.
@@ -169,9 +195,39 @@ struct Board {
         }
         next_sys += kSysHalfPs;
         // The fabric samples DQ on its rising edge.
-        if (!dut.machine_clk) dut.dram_dq_i = sdram.tick(dut);
+        if (!dut.machine_clk) {
+            dut.dram_dq_i = sdram.tick(dut);
+            dut.win_writeresponsevalid = win_resp_next ? 1 : 0;
+            win_resp_next = false;
+            if (dut.win_write && !dut.win_waitrequest) {
+                if (win_rem == 0) {
+                    win_cur_addr = dut.win_address;
+                    win_rem = dut.win_burstcount;
+                }
+                const uint32_t offset = win_cur_addr - kWindowGrantBase;
+                if (offset >= kCaptureOffset && offset + 16u <= kCaptureOffset + kCaptureTotalBytes) {
+                    const uint32_t word_base = (offset - kCaptureOffset) / 4u;
+                    const uint32_t mask = dut.win_byteenable;
+                    for (unsigned lane = 0; lane < 4; ++lane) {
+                        uint32_t next_word = capture_ddr[word_base + lane];
+                        const uint32_t val = dut.win_writedata[lane];
+                        for (unsigned b = 0; b < 4; ++b) {
+                            if ((mask >> (lane * 4 + b)) & 1u) {
+                                const uint32_t bmask = 0xFFu << (b * 8);
+                                next_word = (next_word & ~bmask) | (val & bmask);
+                            }
+                        }
+                        capture_ddr[word_base + lane] = next_word;
+                    }
+                }
+                win_cur_addr += 16u;
+                --win_rem;
+                if (win_rem == 0) win_resp_next = true;
+            }
+        }
         dut.machine_clk = !dut.machine_clk;
         dut.eval();
+        if (dut.machine_clk) ++machine_clocks;
         return dut.machine_clk ? 1 : 0;
     }
     void run_clocks(int clocks) {
@@ -234,6 +290,60 @@ struct Board {
         const uint32_t word = request(opcode, index, argument);
         require((word & 0x400000u) && (word & 0xffff) == error, std::string(what) + " was not refused");
     }
+    void window_write(uint32_t address, uint32_t value) {
+        dut.window_address = address;
+        dut.window_writedata = value;
+        dut.window_byteenable = 0xf;
+        dut.window_write = 1;
+        dut.eval();
+        for (int i = 0; i < 16; ++i) {
+            const bool accepted = !dut.window_waitrequest;
+            run_bus(1);
+            if (accepted) {
+                dut.window_write = 0;
+                require(dut.window_writeresponsevalid && dut.window_response == 0,
+                        "window write refused");
+                return;
+            }
+        }
+        fail("window write stalled");
+    }
+    uint32_t window_read(uint32_t address) {
+        dut.window_address = address;
+        dut.window_read = 1;
+        dut.eval();
+        for (int i = 0; i < 16; ++i) {
+            const bool accepted = !dut.window_waitrequest;
+            run_bus(1);
+            if (accepted) {
+                dut.window_read = 0;
+                require(dut.window_readdatavalid && dut.window_response == 0,
+                        "window read refused");
+                return dut.window_readdata;
+            }
+        }
+        fail("window read stalled");
+    }
+    void grant_window(uint32_t base, uint32_t generation) {
+        bool ready = false;
+        for (int i = 0; i < 128; ++i) {
+            if ((window_read(0x08) & 0x06u) == 0x06u) { ready = true; break; }
+            run_bus(2);
+        }
+        require(ready, "window never reported held+drained before grant");
+        window_write(0x10, base);
+        window_write(0x14, 0);
+        window_write(0x18, kWindowGrantSpan);
+        window_write(0x1c, generation);
+        window_write(0x20, 0);
+        window_write(0x0c, 1);
+        require((window_read(0x08) & 0x09u) == 0x01u, "window grant failed");
+        require(window_read(0x24) == 0, "window reported fault on initial grant");
+        run_clocks(16);
+    }
+    uint32_t capture_word(unsigned slot, uint32_t byte_offset) const {
+        return capture_ddr[(slot * kCaptureSlotBytes + byte_offset) / 4u];
+    }
     uint16_t ram_word(uint32_t address) const { return sdram.words[address / 2]; }
 };
 
@@ -250,8 +360,10 @@ int main(int argc, char** argv) {
     require(board.ok(1, 0, 0, "magic") == 0x4546, "identity magic");
     require(board.ok(1, 6, 0, "minor") == 0, "ABI minor");
     // video, keyboard, gamepad, audio (bits 0-3), ST floppy, mouse, floppy
-    // write and geometry (bits 7-10) and the session display (bit 13).
-    require(board.ok(1, 7, 0, "capabilities") == 0x278f, "capability word");
+    // write and geometry (bits 7-10), HPS DDR window (bit 12), session display (bit 13).
+    require(board.ok(1, 7, 0, "capabilities") == 0x378f, "capability word");
+    board.refused(0x14, 1, 1, 4u, "cpu-hdmi while quiesced");
+    board.refused(0x14, 1, 9, 3u, "cpu-hdmi invalid arg");
 
     require(board.ok(kInfo, 0, 0, "bytes") == 0, "firmware size");
     require(board.ok(kInfo, 1, 0, "bytes high") == 3, "firmware size high");
@@ -275,6 +387,14 @@ int main(int argc, char** argv) {
     // The 68000 runs the uploaded ROM with its RAM in SDRAM. With no card in
     // the expansion the diagnostic's probe fails at stage 5.
     board.ok(2, 0, 1, "release");
+    board.ok(0x13, 0, 1, "display configure");
+    board.ok(0x14, 0, 1, "display enable");
+    board.run_clocks(32);
+    require(board.ok(0x14, 1, 1, "cpu-hdmi on") == 0u, "cpu-hdmi arg 1 failed");
+    require(board.ok(0x14, 1, 3, "cpu-hdmi keep") == 0u, "cpu-hdmi arg 3 failed");
+    require(board.ok(0x14, 1, 7, "cpu-hdmi crop") == 0u, "cpu-hdmi arg 7 failed");
+    require(board.ok(0x14, 1, 0, "cpu-hdmi off") == 0u, "cpu-hdmi arg 0 failed");
+    board.ok(0x14, 0, 0, "display quiesce");
     // CPU clocks from each read's address strobe to its release, by target
     // (st_machine: ROM 0, RAM 1). A ROM word in SDRAM takes the CPU's phase
     // slot as a RAM word does, so ROM reads take no longer than RAM reads.
@@ -317,6 +437,26 @@ int main(int argc, char** argv) {
     require(board.ram_word(0x402) == 5, "the diagnostic stopped at stage " +
                                         std::to_string(board.ram_word(0x402)));
     require(board.sdram.initialized, "SDRAM was not initialized");
+
+    // Wait for at least one full FV56 Low-res (416x276) frame and RAST beacon
+    // to commit into the HPS DDR capture window while the CPU runs.
+    bool captured_fv56 = false;
+    for (uint64_t clocks = 0; clocks < 2500000 && !captured_fv56; clocks += 50000) {
+        board.run_clocks(50000);
+        for (unsigned slot = 0; slot < 3 && !captured_fv56; ++slot) {
+            const uint32_t seq = board.capture_word(slot, kCaptureSlotBytes - 64u);
+            const uint32_t dims = board.capture_word(slot, kCaptureSlotBytes - 60u);
+            const uint32_t fmt_seq = board.capture_word(slot, kCaptureSlotBytes - 24u);
+            const uint32_t fmt_magic = board.capture_word(slot, kCaptureSlotBytes - 20u);
+            const uint32_t rast = board.capture_word(0, kCaptureSlotBytes - 28u);
+            if (seq >= 1 && dims == ((276u << 16) | 416u) && fmt_seq == seq &&
+                fmt_magic == kFv56Magic && rast == kRastMagic) {
+                captured_fv56 = true;
+            }
+        }
+    }
+    require(captured_fv56, "raw capture did not commit a 416x276 FV56 frame with RAST beacon");
+    require(board.window_read(0x24) == 0, "window reported fault during capture");
 
     // fes.media.atari-st-floppy: one 360 KiB single-sided image, committed
     // while the machine runs, lands big-endian in the media region.

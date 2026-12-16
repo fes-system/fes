@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -566,46 +567,75 @@ func (p *publisher) buildSoftware(sw SoftwareSpec, defaultPublishedAt string) (c
 }
 
 func (p *publisher) buildOSImage(img OSImageSpec, defaultPublishedAt string) (corecatalog.OSImageV2, error) {
+	if strings.TrimSpace(img.Descriptor) == "" || strings.TrimSpace(img.Payload) == "" {
+		return corecatalog.OSImageV2{}, errors.New("descriptor and payload are required")
+	}
+	raw, err := readRegularBounded(p.resolvePath(img.Descriptor), corecatalog.MaxOSImageDescriptor)
+	if err != nil {
+		return corecatalog.OSImageV2{}, fmt.Errorf("descriptor: %w", err)
+	}
+	// The producer (fes-catalog-publish os-image) leaves payload.url empty:
+	// only the publisher knows the blob URL. Validate runs once it is set.
+	var desc corecatalog.OSImageDescriptor
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&desc); err != nil {
+		return corecatalog.OSImageV2{}, fmt.Errorf("descriptor: %w", err)
+	}
+	if desc.FormatVersion != fmt.Sprintf("%d.%d", corecatalog.OSImageDescriptorMajor, corecatalog.OSImageDescriptorMinor) {
+		return corecatalog.OSImageV2{}, fmt.Errorf("descriptor: publisher writes format_version %d.%d only", corecatalog.OSImageDescriptorMajor, corecatalog.OSImageDescriptorMinor)
+	}
+
+	payloadPath := p.resolvePath(img.Payload)
+	snapshotPath, shaHex, size, err := snapshotRegularFile(payloadPath, p.tempDir, maxOSImageSize)
+	if err != nil {
+		return corecatalog.OSImageV2{}, fmt.Errorf("payload: %w", err)
+	}
+	if shaHex != desc.Payload.SHA256 || size != desc.Payload.Size {
+		return corecatalog.OSImageV2{}, fmt.Errorf("payload %s (%d bytes) is not the descriptor's %s (%d bytes)", shaHex, size, desc.Payload.SHA256, desc.Payload.Size)
+	}
+	ext := ".img"
+	if desc.Payload.Kind == corecatalog.PayloadDualBootFIT {
+		ext = ".itb"
+		// Size is bounded by the descriptor check below and the snapshot.
+		if size > corecatalog.MaxDualBootFITSize {
+			return corecatalog.OSImageV2{}, errors.New("descriptor: dual-boot FIT exceeds 16 MiB")
+		}
+		fit, err := os.ReadFile(snapshotPath)
+		if err == nil {
+			err = checkDualBootFIT(fit)
+		}
+		if err != nil {
+			return corecatalog.OSImageV2{}, fmt.Errorf("payload: %w", err)
+		}
+	}
+	payload := p.stageSnapshotBlob(snapshotPath, shaHex, size, ext)
+	desc.Payload.URL = p.blobURL(payload.relPath)
+	if err := desc.Validate(); err != nil {
+		return corecatalog.OSImageV2{}, fmt.Errorf("descriptor: %w", err)
+	}
+	encoded, err := json.Marshal(desc)
+	if err != nil {
+		return corecatalog.OSImageV2{}, err
+	}
+	descBlob := p.stageBytesBlob(encoded, ".json")
+
+	id := strings.TrimSpace(img.ID)
+	if id == "" {
+		id = desc.Platform + "-" + desc.Version
+	}
 	publishedAt := strings.TrimSpace(img.PublishedAt)
 	if publishedAt == "" {
 		publishedAt = defaultPublishedAt
 	}
-	var artifactURL, artifactSHA string
-	var artifactSize int64
-
-	if strings.TrimSpace(img.File) != "" {
-		if strings.TrimSpace(img.URL) != "" {
-			return corecatalog.OSImageV2{}, errors.New("cannot set both file and url")
-		}
-		filePath := p.resolvePath(img.File)
-		snapshotPath, shaHex, size, err := snapshotRegularFile(filePath, p.tempDir, maxOSImageSize)
-		if err != nil {
-			return corecatalog.OSImageV2{}, err
-		}
-		blob := p.stageSnapshotBlob(snapshotPath, shaHex, size, sanitizeBlobExt(filepath.Ext(filePath)))
-		if strings.TrimSpace(img.SHA256) != "" && strings.TrimSpace(img.SHA256) != blob.sha256 {
-			return corecatalog.OSImageV2{}, fmt.Errorf("sha256 %s does not match file digest %s", img.SHA256, blob.sha256)
-		}
-		if img.Size != 0 && img.Size != blob.size {
-			return corecatalog.OSImageV2{}, fmt.Errorf("size %d does not match file size %d", img.Size, blob.size)
-		}
-		artifactURL = p.blobURL(blob.relPath)
-		artifactSHA = blob.sha256
-		artifactSize = blob.size
-	} else {
-		artifactURL = strings.TrimSpace(img.URL)
-		artifactSHA = strings.TrimSpace(img.SHA256)
-		artifactSize = img.Size
-	}
-
 	return corecatalog.OSImageV2{
-		ID:           strings.TrimSpace(img.ID),
-		Version:      strings.TrimSpace(img.Version),
-		Platform:     strings.TrimSpace(img.Platform),
+		ID:           id,
+		Version:      desc.Version,
+		Platform:     desc.Platform,
 		PublishedAt:  publishedAt,
 		ReleaseNotes: img.ReleaseNotes,
-		URL:          artifactURL,
-		SHA256:       artifactSHA,
-		Size:         artifactSize,
+		URL:          p.blobURL(descBlob.relPath),
+		SHA256:       descBlob.sha256,
+		Size:         descBlob.size,
 	}, nil
 }

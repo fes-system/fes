@@ -4,6 +4,8 @@
 #include <deque>
 #include <algorithm>
 #include <array>
+#include <cstdlib>
+#include <map>
 #include <cstdio>
 #include <cstdint>
 #include <stdexcept>
@@ -693,6 +695,8 @@ void string_io_suite(Oracle &ref,Memory &bus) {
 #include "bochs5_kernel.h"
 #include "bochs5_dos_helpers.h"
 #include "bochs5_mode_helpers.h"
+#include "bochs5_v86.h"
+#include "bochs5_census.h"
 } // namespace
 
 int main(int argc,char **argv) {
@@ -704,6 +708,12 @@ int main(int argc,char **argv) {
         if (std::string(argv[1])=="divide") { divide_suite(*ref,bus); return 0; }
         if (std::string(argv[1])=="helpers") { bios_helpers(*ref,bus); return 0; }
         if (std::string(argv[1])=="mode-controls") { mode_controls(*ref,bus); return 0; }
+        if (std::string(argv[1])=="v86") { v86_suite(*ref,bus); return 0; }
+        if (std::string(argv[1])=="census") { instruction_census(*ref,bus,CensusMode::Flat32); return 0; }
+        if (std::string(argv[1])=="census16") { instruction_census(*ref,bus,CensusMode::Protected16); return 0; }
+        if (std::string(argv[1])=="census-real") { instruction_census(*ref,bus,CensusMode::Real); return 0; }
+        if (std::string(argv[1])=="census-user16") { instruction_census(*ref,bus,CensusMode::User16); return 0; }
+        if (std::string(argv[1])=="census-v86") { instruction_census(*ref,bus,CensusMode::Virtual); return 0; }
         if (std::string(argv[1])=="dos-helpers") { dos_helpers(*ref,bus); return 0; }
         if (std::string(argv[1])=="kernel") { kernel_helpers(*ref,bus); return 0; }
         if (std::string(argv[1])=="scas" || std::string(argv[1])=="cmps") {

@@ -136,8 +136,12 @@ func TestGuardDoesNotConfirmAfterDeadline(t *testing.T) {
 	d := &fakeWatchdog{}
 	cfg := guardFixture()
 	cfg.TrialTimeout = time.Millisecond
-	err := runGuard(context.Background(), cfg, io.Discard, func(context.Context, string, string) (bool, error) {
-		time.Sleep(5 * time.Millisecond)
+	err := runGuard(context.Background(), cfg, io.Discard, func(ctx context.Context, _, _ string) (bool, error) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+			t.Error("trial context did not expire")
+		}
 		return true, nil
 	}, d)
 	if !errors.Is(err, context.DeadlineExceeded) {

@@ -15,6 +15,9 @@ HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location("de25_hps_zx81_builder", HERE / "build.py")
 B = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(B)
+MIN_SPEC = importlib.util.spec_from_file_location("de25_hps_zx81_min_builder", HERE / "min_build.py")
+MB = importlib.util.module_from_spec(MIN_SPEC)
+MIN_SPEC.loader.exec_module(MB)
 HPS = B.load(HERE.parent / "hps/build.py", "de25_hps_zx81_test_helpers")
 
 
@@ -658,6 +661,32 @@ class HpsZX81BuildTests(unittest.TestCase):
             ET.ElementTree(root).write(handoff)
             with self.subTest(mutation=mutation), self.assertRaisesRegex(ValueError, message):
                 B.verify_computer(project, HPS)
+
+    def test_min_build_component_and_board_guards(self):
+        sources = MB.capture_standard_board()
+        for required in (
+            MB.BOARD + "zx81-hps/min_build.py",
+            MB.BOARD + "zx81-hps/fes_de25_zx81_min_standard.v",
+            MB.BOARD + "zx81-hps/fes_de25_zx81_min_standard_hw.tcl",
+            MB.BOARD + "zx81-hps/standard-min-clocks.sdc",
+            MB.BOARD + "shared-rtl/fes_zx81_min_core.v",
+            MB.BOARD + "shared-rtl/fes_zx81_raw_capture.v",
+            MB.BOARD + "shared-rtl/fes_de25_raw_capture_dyn.v",
+            MB.BOARD + "shared-rtl/fes_de25_hps_window_capture.v",
+            MB.BOARD + "scanout/fes_de25_min_scanout.v",
+            MB.BOARD + "scanout/fes_de25_min_session_display.v",
+        ):
+            self.assertEqual(sources[required], (B.ROOT / required).read_bytes())
+        with self.assertRaisesRegex(ValueError, "does not support static expansion"):
+            MB.prepare_standard_board(None, self.root / "min-exp", expansion_socket=True)
+        with self.assertRaisesRegex(ValueError, "unknown standard ZX81-family model"):
+            MB.prepare_standard_component(self.root / "bad-model", model="zx82")
+        for model in ("zx81", "zx80"):
+            component = MB.prepare_standard_component(self.root / f"min-{model}", model=model)
+            self.assertTrue((component / "fes_de25_zx81_min_standard.v").is_file())
+            self.assertTrue((component / "fes_zx81_raw_capture.v").is_file())
+            self.assertTrue((component / "zx8x.mif").is_file())
+            self.assertFalse((component / "zx81_video_720p_de25.v").exists())
 
 
 if __name__ == "__main__":

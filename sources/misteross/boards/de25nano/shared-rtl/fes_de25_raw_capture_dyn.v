@@ -10,18 +10,19 @@ module fes_de25_raw_capture_dyn #(
     parameter [15:0] STRIDE_WORDS = 16'd50,
     parameter [6:0]  PALETTE_WORDS = 7'd4,
     parameter integer LINE_BEAT_BITS = 6,
-    parameter integer META_BITS = 4
+    parameter integer META_BITS = 4,
+    parameter [31:0] FORMAT_MAGIC = 32'h31495646
 ) (
     input  wire                  clk,
     input  wire                  reset,
     input  wire                  line_we,
     input  wire [9:0]            line_y,
-    input  wire [5:0]            line_beat,
+    input  wire [LINE_BEAT_BITS-1:0] line_beat,
     input  wire [127:0]          line_data,
     input  wire                  frame_done,
     input  wire [9:0]            frame_width,
     input  wire [9:0]            frame_height,
-    input  wire [5:0]            frame_beats,
+    input  wire [LINE_BEAT_BITS-1:0] frame_beats,
     input  wire [META_BITS-1:0]  frame_meta,
     output reg  [META_BITS-1:0]  active_meta = {META_BITS{1'b0}},
     output reg  [5:0]            pal_beat = 6'd0,
@@ -38,7 +39,9 @@ module fes_de25_raw_capture_dyn #(
 );
     localparam integer MAX_BEATS = 1 << LINE_BEAT_BITS;
     localparam integer BUF_DEPTH = 2 * MAX_BEATS;
-    localparam [31:0] FVI1_MAGIC = 32'h31495646;
+    localparam [LINE_BEAT_BITS-1:0] BEAT_ZERO = {LINE_BEAT_BITS{1'b0}};
+    localparam [LINE_BEAT_BITS-1:0] BEAT_ONE = {{(LINE_BEAT_BITS-1){1'b0}}, 1'b1};
+    localparam [LINE_BEAT_BITS-1:0] BEAT_TWO = {{(LINE_BEAT_BITS-2){1'b0}}, 2'd2};
     localparam [31:0] RAST_MAGIC = 32'h52415354;
 
     (* ramstyle = "M20K, no_rw_check" *) reg [127:0] line_buf [0:BUF_DEPTH-1];
@@ -65,7 +68,7 @@ module fes_de25_raw_capture_dyn #(
 
     reg [9:0]  active_width = 10'd0;
     reg [9:0]  active_height = 10'd0;
-    reg [5:0]  active_beats = 6'd0;
+    reg [LINE_BEAT_BITS-1:0] active_beats = BEAT_ZERO;
 
     localparam [3:0]
         ST_INIT_SETUP = 4'd0,
@@ -88,9 +91,9 @@ module fes_de25_raw_capture_dyn #(
     reg [9:0]  active_y = 10'd0;
     reg        active_buf = 1'b0;
     reg [27:0] cur_addr = 28'd0;
-    reg [5:0]  cur_beat = 6'd0;
-    reg [5:0]  line_rem = 6'd0;
-    reg [5:0]  burst_rem = 6'd0;
+    reg [LINE_BEAT_BITS-1:0] cur_beat = BEAT_ZERO;
+    reg [LINE_BEAT_BITS-1:0] line_rem = BEAT_ZERO;
+    reg [LINE_BEAT_BITS-1:0] burst_rem = BEAT_ZERO;
 
     function automatic [27:0] slot_offset(input [1:0] s);
         slot_offset = (s == 2'd0) ? CAPTURE_BASE :
@@ -103,18 +106,17 @@ module fes_de25_raw_capture_dyn #(
     wire [9:0]  progress_line = active_y + 10'd1;
 
     wire [8:0]  page_space = 9'd256 - {1'b0, cur_addr[7:0]};
-    wire [5:0]  next_burst_len = ({3'd0, line_rem} <= page_space) ? line_rem : page_space[5:0];
+    wire [LINE_BEAT_BITS-1:0] next_burst_len = ({{(9-LINE_BEAT_BITS){1'b0}}, line_rem} <= page_space) ? line_rem : page_space[LINE_BEAT_BITS-1:0];
     wire        valid_geom = (frame_width != 10'd0) && (frame_height != 10'd0) &&
-                             (frame_beats != 6'd0) && ({1'b0, frame_beats} <= MAX_BEATS[6:0]) &&
-                             ({1'b0, frame_beats} <= {1'b0, STRIDE_WORDS[5:0]});
-    wire        frame_start = line_we && (line_y == 10'd0) && (line_beat == 6'd0);
+                             (frame_beats != BEAT_ZERO) && ({{(32-LINE_BEAT_BITS){1'b0}}, frame_beats} <= MAX_BEATS) &&
+                             ({{(16-LINE_BEAT_BITS){1'b0}}, frame_beats} <= STRIDE_WORDS);
+    wire        frame_start = line_we && (line_y == 10'd0) && (line_beat == BEAT_ZERO);
     wire [9:0]  eff_height = frame_start ? frame_height : active_height;
-    wire [5:0]  eff_beats = frame_start ? frame_beats : active_beats;
-    wire [LINE_BEAT_BITS-1:0] last_beat_idx =
-        eff_beats[LINE_BEAT_BITS-1:0] - {{(LINE_BEAT_BITS-1){1'b0}}, 1'b1};
-    wire        last_line_beat = line_we && (eff_height != 10'd0) && (eff_beats != 6'd0) &&
+    wire [LINE_BEAT_BITS-1:0] eff_beats = frame_start ? frame_beats : active_beats;
+    wire [LINE_BEAT_BITS-1:0] last_beat_idx = eff_beats - BEAT_ONE;
+    wire        last_line_beat = line_we && (eff_height != 10'd0) && (eff_beats != BEAT_ZERO) &&
                                  (line_y < eff_height) &&
-                                 (line_beat[LINE_BEAT_BITS-1:0] == last_beat_idx);
+                                 (line_beat == last_beat_idx);
     wire        bank_in_use = (line_q_valid[0] && (line_q_buf[0] == line_y[0])) ||
                               (line_q_valid[1] && (line_q_buf[1] == line_y[0])) ||
                               ((state == ST_LINE_PREP || state == ST_LINE_READ || state == ST_LINE_BURST) &&
@@ -125,15 +127,15 @@ module fes_de25_raw_capture_dyn #(
     wire        line_wr_en = !reset && line_we && (frame_start
         ? (!bank_in_use && !eof_pending && valid_geom)
         : (line_y < active_height && line_beat < active_beats && !bank_in_use && frame_valid));
-    wire [LINE_BEAT_BITS:0] line_wr_addr = {line_y[0], line_beat[LINE_BEAT_BITS-1:0]};
+    wire [LINE_BEAT_BITS:0] line_wr_addr = {line_y[0], line_beat};
     wire [LINE_BEAT_BITS-1:0] line_rd_beat =
-        (state == ST_LINE_PREP) ? cur_beat[LINE_BEAT_BITS-1:0] :
-        (state == ST_LINE_READ) ? (cur_beat[LINE_BEAT_BITS-1:0] + {{(LINE_BEAT_BITS-1){1'b0}}, 1'b1}) :
-                                  (cur_beat[LINE_BEAT_BITS-1:0] + {{(LINE_BEAT_BITS-2){1'b0}}, 2'd2});
+        (state == ST_LINE_PREP) ? cur_beat :
+        (state == ST_LINE_READ) ? (cur_beat + BEAT_ONE) :
+                                  (cur_beat + BEAT_TWO);
     wire [LINE_BEAT_BITS:0] line_rd_addr = {active_buf, line_rd_beat};
     wire        line_rd_en = (state == ST_LINE_PREP) ||
-                             (state == ST_LINE_READ && (line_rem > 6'd1)) ||
-                             (state == ST_LINE_BURST && !avm_waitrequest && (burst_rem != 6'd1) && (line_rem > 6'd2));
+                             (state == ST_LINE_READ && (line_rem > BEAT_ONE)) ||
+                             (state == ST_LINE_BURST && !avm_waitrequest && (burst_rem != BEAT_ONE) && (line_rem > BEAT_TWO));
 
     always @(posedge clk) begin
         if (line_wr_en)
@@ -161,7 +163,7 @@ module fes_de25_raw_capture_dyn #(
             frame_stamp <= 64'd0;
             active_width <= 10'd0;
             active_height <= 10'd0;
-            active_beats <= 6'd0;
+            active_beats <= BEAT_ZERO;
             active_meta <= {META_BITS{1'b0}};
             state <= ST_INIT_SETUP;
             init_slot <= 2'd0;
@@ -173,9 +175,9 @@ module fes_de25_raw_capture_dyn #(
             active_y <= 10'd0;
             active_buf <= 1'b0;
             cur_addr <= 28'd0;
-            cur_beat <= 6'd0;
-            line_rem <= 6'd0;
-            burst_rem <= 6'd0;
+            cur_beat <= BEAT_ZERO;
+            line_rem <= BEAT_ZERO;
+            burst_rem <= BEAT_ZERO;
             avm_address <= 28'd0;
             avm_burstcount <= 8'd0;
             avm_write <= 1'b0;
@@ -271,7 +273,7 @@ module fes_de25_raw_capture_dyn #(
                             avm_burstcount <= 8'd1;
                             avm_address <= active_base + 28'h0001FFFD;
                             avm_byteenable <= 16'hFFFF;
-                            avm_writedata <= {1'b1, 1'b1, active_height, active_width, active_height, seq, 32'd0, FVI1_MAGIC};
+                            avm_writedata <= {1'b1, 1'b1, active_height, active_width, active_height, seq, 32'd0, FORMAT_MAGIC};
                             state <= ST_WRITE_ONE;
                         end else if (slot_dirty) begin
                             // Aborted frame already touched active_base: clear published
@@ -311,7 +313,7 @@ module fes_de25_raw_capture_dyn #(
                         active_y <= line_q_y[q_rd];
                         active_buf <= line_q_buf[q_rd];
                         cur_addr <= active_base + ({{18{1'b0}}, line_q_y[q_rd]} * {12'd0, STRIDE_WORDS});
-                        cur_beat <= 6'd0;
+                        cur_beat <= BEAT_ZERO;
                         line_rem <= active_beats;
                         state <= ST_LINE_PREP;
                     end
@@ -327,10 +329,19 @@ module fes_de25_raw_capture_dyn #(
                             avm_byteenable <= 16'hFF00;
                             avm_writedata <= 128'd0;
                         end else if (sof_step == 2'd1) begin
-                            avm_write <= 1'b0;
-                            pal_beat <= 6'd0;
-                            pal_rem <= PALETTE_WORDS;
-                            state <= ST_PAL_SETUP;
+                            if (PALETTE_WORDS == 7'd0) begin
+                                sof_step <= 2'd2;
+                                avm_write <= 1'b1;
+                                avm_burstcount <= 8'd1;
+                                avm_address <= active_base + 28'h0001FFFE;
+                                avm_byteenable <= 16'hFF00;
+                                avm_writedata <= {FORMAT_MAGIC, seq, 64'd0};
+                            end else begin
+                                avm_write <= 1'b0;
+                                pal_beat <= 6'd0;
+                                pal_rem <= PALETTE_WORDS;
+                                state <= ST_PAL_SETUP;
+                            end
                         end else if (sof_step == 2'd2) begin
                             sof_step <= 2'd3;
                             avm_write <= 1'b1;
@@ -363,7 +374,7 @@ module fes_de25_raw_capture_dyn #(
                             avm_burstcount <= 8'd1;
                             avm_address <= active_base + 28'h0001FFFE;
                             avm_byteenable <= 16'hFF00;
-                            avm_writedata <= {FVI1_MAGIC, seq, 64'd0};
+                            avm_writedata <= {FORMAT_MAGIC, seq, 64'd0};
                             state <= ST_SOF_WRITE;
                         end else begin
                             pal_rem <= pal_rem - 7'd1;
@@ -376,7 +387,7 @@ module fes_de25_raw_capture_dyn #(
                 ST_LINE_PREP: begin
                     burst_rem <= next_burst_len;
                     avm_address <= cur_addr;
-                    avm_burstcount <= {2'd0, next_burst_len};
+                    avm_burstcount <= {{(8-LINE_BEAT_BITS){1'b0}}, next_burst_len};
                     avm_byteenable <= 16'hFFFF;
                     state <= ST_LINE_READ;
                 end
@@ -389,7 +400,7 @@ module fes_de25_raw_capture_dyn #(
 
                 ST_LINE_BURST: begin
                     if (!avm_waitrequest) begin
-                        if (line_rem == 6'd1) begin
+                        if (line_rem == BEAT_ONE) begin
                             avm_write <= 1'b0;
                             line_q_valid[q_rd] <= 1'b0;
                             q_rd <= ~q_rd;
@@ -404,17 +415,17 @@ module fes_de25_raw_capture_dyn #(
                             end else begin
                                 state <= ST_IDLE;
                             end
-                        end else if (burst_rem == 6'd1) begin
+                        end else if (burst_rem == BEAT_ONE) begin
                             avm_write <= 1'b0;
                             cur_addr <= cur_addr + 28'd1;
-                            cur_beat <= cur_beat + 6'd1;
-                            line_rem <= line_rem - 6'd1;
+                            cur_beat <= cur_beat + BEAT_ONE;
+                            line_rem <= line_rem - BEAT_ONE;
                             state <= ST_LINE_PREP;
                         end else begin
                             cur_addr <= cur_addr + 28'd1;
-                            cur_beat <= cur_beat + 6'd1;
-                            line_rem <= line_rem - 6'd1;
-                            burst_rem <= burst_rem - 6'd1;
+                            cur_beat <= cur_beat + BEAT_ONE;
+                            line_rem <= line_rem - BEAT_ONE;
+                            burst_rem <= burst_rem - BEAT_ONE;
                             avm_writedata <= line_buf_q;
                         end
                     end

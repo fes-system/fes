@@ -214,6 +214,11 @@ else:
         tools = authenticate(root, cache_root=cache_root)
     if hasattr(producer, "record_tool_options"):
         options.update(producer.record_tool_options(tools))
+    # The selection-only record above names this router; the authenticated
+    # record must name the same one, not the producer's default.
+    if ("gpu_router" in kwargs and "gpu_router" not in options
+            and "gpu_router" in inspect.signature(producer.create_build_record).parameters):
+        options["gpu_router"] = kwargs["gpu_router"]
     identities = {name: tool.identity for name, tool in tools.items()}
     import tempfile
     from scripts.functional_execution import execution_environment, execution_inputs

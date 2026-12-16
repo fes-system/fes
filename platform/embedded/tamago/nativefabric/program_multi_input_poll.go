@@ -108,6 +108,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	if boundaryChanged {
 		p.pending = nil
 		p.returnRequested = false
+		p.pendingTogglePairing = false
 		p.kbRows = [9]uint16{}
 		p.padRows = [9]uint16{}
 		p.rawCtrlPorts = [usbhub.MaxPlayerPorts]uint8{}
@@ -119,7 +120,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.prevHome = false
 		p.menuKB = usb.BootKeyboard{}
 		p.coreKB = usb.BootKeyboard{}
-		p.menuPadPressed = [10]bool{}
+		p.menuPadPressed = [11]bool{}
 		// No source service has run since the boundary drained the queues,
 		// so the live state is the state at the boundary. Inputs held (or
 		// not yet reported) across it keep the fence closed until a queued
@@ -129,7 +130,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.mouseArmed = p.source.MouseNeutral()
 	}
 	wantGameplay := v.State == ProgramRunning
-	if !p.gameplaySynced || p.gameplayActive != wantGameplay {
+	if !buffer && (!p.gameplaySynced || p.gameplayActive != wantGameplay) {
 		if err := p.source.SetGameplayActive(wantGameplay); err == nil {
 			p.gameplaySynced = true
 			p.gameplayActive = wantGameplay
@@ -172,9 +173,19 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	}
 	p.mode, p.generation, p.boundary = v.State, v.Generation, b.inputBoundary
 
-	if err := p.source.Service(); err != nil {
-		b.inputFault = err
-		return nil, err
+	var serviceErr error
+	if buffer {
+		if fast, ok := p.source.(interface{ ServiceFast() error }); ok {
+			serviceErr = fast.ServiceFast()
+		} else {
+			serviceErr = p.source.Service()
+		}
+	} else {
+		serviceErr = p.source.Service()
+	}
+	if serviceErr != nil {
+		b.inputFault = serviceErr
+		return nil, serviceErr
 	}
 	if p.cfg.App != nil {
 		p.syncTenfootPadTopology(false)
@@ -266,7 +277,11 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		}
 		for _, edge := range edgeBuf[:edgeCount] {
 			if edge.Pressed && edge.Usage == 0x13 && edge.Modifiers&0x11 != 0 && edge.Modifiers&0x44 != 0 {
-				p.togglePairing()
+				if buffer {
+					p.pendingTogglePairing = true
+				} else {
+					p.togglePairing()
+				}
 				continue
 			}
 			if ev, ok := input.USBKeyPress(edge); ok {
@@ -309,12 +324,17 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 				usedQueuedPads = true
 				p.processPadStates(upd.Pads[:upd.PadCount], pollNow)
 			}
+			states := upd.Pads[:upd.PadCount]
+			if upd.PadCount == 0 && p.cfg.App != nil {
+				states = p.livePadStatesInto(liveBuf[:])
+			}
+			homeOrCombo := upd.HomePressed || p.settingsComboPressed(states)
 			if !p.padArmed {
-				p.padArmed = input.GamepadNeutral(upd.State) && !upd.HomePressed && upd.Ports == ([usbhub.MaxPlayerPorts]uint8{})
-				p.prevHome = upd.HomePressed
+				p.padArmed = input.GamepadNeutral(upd.State) && !homeOrCombo && upd.Ports == ([usbhub.MaxPlayerPorts]uint8{})
+				p.prevHome = homeOrCombo
 				continue
 			}
-			if upd.HomePressed && !p.prevHome {
+			if homeOrCombo && !p.prevHome {
 				if err := p.neutralizeCore(ctx); err != nil {
 					b.inputFault = err
 					return nil, err
@@ -324,12 +344,8 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 				events = append(events, input.Event{Key: "s"})
 				continue
 			}
-			p.prevHome = upd.HomePressed
+			p.prevHome = homeOrCombo
 			p.rawCtrlPorts = upd.Ports
-			states := upd.Pads[:upd.PadCount]
-			if upd.PadCount == 0 && p.cfg.App != nil {
-				states = p.livePadStatesInto(liveBuf[:])
-			}
 			if p.nativeControllers {
 				if err := p.writeControllerPorts(ctx, p.effectiveControllerPortsFromStates(p.rawCtrlPorts, states)); err != nil {
 					b.inputFault = err
@@ -353,7 +369,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		if !p.padArmed {
 			p.padArmed = input.GamepadNeutral(upd.State) && !upd.HomePressed && upd.Ports == ([usbhub.MaxPlayerPorts]uint8{})
 			p.prevHome = upd.HomePressed
-			p.menuPadPressed = [10]bool{}
+			p.menuPadPressed = [11]bool{}
 			continue
 		}
 		if upd.HomePressed && !p.prevHome {
@@ -371,7 +387,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		if p.cfg.App != nil && p.padCount > 0 {
 			continue
 		}
-		nextPressed := [10]bool{}
+		nextPressed := [11]bool{}
 		dirs := input.GamepadDirections(upd.State)
 		copy(nextPressed[:4], dirs[:])
 		nextPressed[4] = upd.State.Buttons&(uint32(1)<<(p.cfg.MenuButtons.Confirm-1)) != 0
@@ -453,9 +469,13 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.mouseArmed = p.source.MouseNeutral()
 	}
 
-	// Bond writes run between frames from Next, never from serviceMenuInput
-	// while the menu copies scanout rows; the source backs off failed writes.
+	// Control-plane pairing toggles and bond writes run between frames from
+	// Next, never from serviceMenuInput while menu copies scanout rows.
 	if v.State == ProgramReady && !buffer {
+		if p.pendingTogglePairing {
+			p.pendingTogglePairing = false
+			p.togglePairing()
+		}
 		if saved, err := p.source.SaveBondsIfDirty(ctx); (saved || err != nil) && p.cfg.OnBondsSaved != nil {
 			p.cfg.OnBondsSaved(err)
 		}

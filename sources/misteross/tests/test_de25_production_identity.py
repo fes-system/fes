@@ -21,12 +21,13 @@ class ProductionIdentityTests(unittest.TestCase):
     def repository(self, producer, directory):
         root = directory / 'sources/misteross'
         captured = (menu.scanout(ROOT).capture(minimal_scanout=True) if producer is menu else
+                    zx81.static_computer(ROOT).capture_standard_board() if producer is static else
                     zx81.computer(ROOT).capture_standard_board())
         files = {Path(name).relative_to('sources/misteross').as_posix(): data
                  for name, data in captured.items()}
         # Keep actual producer imports and fitted qualification inputs, rather
         # than stubbing the source-closure function under test.
-        helpers = {producer.RECIPE, 'boards/de25nano/build.py', 'boards/de25nano/quartus.lock',
+        helpers = {getattr(producer, 'RECIPE', zx81.RECIPE), 'boards/de25nano/build.py', 'boards/de25nano/quartus.lock',
                    'boards/de25nano/producers/build_menu_package.py',
                    'boards/de25nano/producers/build_zx81_package.py',
                    'boards/de25nano/package/core_package.py',
@@ -170,7 +171,7 @@ class ProductionIdentityTests(unittest.TestCase):
     def test_static_producer_helper_changes_static_identity(self):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
-            root, captured = self.repository(zx81, directory)
+            root, captured = self.repository(static, directory)
             def record():
                 return static.create_build_record(root, 'https://github.com/fes-system/fes',
                     self.git(root, 'rev-parse', 'HEAD'),

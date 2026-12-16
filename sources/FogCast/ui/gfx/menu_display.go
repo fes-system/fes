@@ -134,10 +134,12 @@ func (d *MenuDisplay) SetTraceSink(sink func(MenuPresentTrace)) {
 // MenuPresentAck is one frame the runtime acknowledged as presented on the
 // current binding. Probe is a present sent by a status probe, which is how a
 // scanout-loss recovery or an unchanged frame reaches the runtime.
+// PackageID is the menu package the runtime reported with that present.
 type MenuPresentAck struct {
 	Seq               uint64
 	Generation        uint64
 	DisplayedSequence uint64
+	PackageID         string
 	Probe             bool
 }
 

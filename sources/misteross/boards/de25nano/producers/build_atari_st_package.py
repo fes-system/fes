@@ -23,9 +23,9 @@ MACHINE = Machine(
     descriptions={
         '520st': 'Standard DE25 Atari 520ST with uploaded 192 KiB firmware, board SDRAM, '
                  'a writable variable-geometry floppy and a relative mouse'},
-    interfaces=tuple((name, 1, 0) for name in (
-        'fes.mouse.relative', 'fes.media.atari-st-floppy', 'fes.media.atari-st-floppy-write',
-        'fes.media.atari-st-floppy-geometry')))
+    interfaces=(('fes.mouse.relative', 1, 0), ('fes.media.atari-st-floppy', 1, 0),
+                ('fes.media.atari-st-floppy-write', 1, 0), ('fes.media.atari-st-floppy-geometry', 1, 0),
+                ('fes.memory.hps-ddr', 1, 0), ('fes.capture.de25-native', 1, 0, False)))
 
 
 def _require_clean_source(root, *, identity_version=2, pinned_inputs=(RECIPE, ABI)):

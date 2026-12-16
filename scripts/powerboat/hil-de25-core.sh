@@ -1,7 +1,7 @@
 #!/bin/bash
 # Exact-head HIL on a DE25 kit, J8G (HILQ kit D25) or CBL: claim both of its locks,
 # isolate the host DB, smoke the package,
-# and release FREE only after native restore and visible MENU verification.
+# and release FREE only after native restore and a structured MENU-up marker.
 set -Eeuo pipefail
 KIT=$1 PR=$2 HEAD=$3 B=$4 D=$5
 POLICY_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -31,9 +31,9 @@ if [ "${FES_DE25_QUAKE_PAIR:-0}" = 1 ] || [ "${FES_DE25_QUAKE_CONSOLE_TIMING:-0}
   echo "Quake measurement options are not valid for exact-head HIL acceptance"
   exit 3
 fi
-if ! command -v ffmpeg >/dev/null || ! command -v tesseract >/dev/null; then
+if ! command -v ffmpeg >/dev/null; then
   echo NOTSTARTED > "$D/verdict"
-  echo "DE25 restore capture requires ffmpeg and tesseract"
+  echo "DE25 HDMI checks require ffmpeg"
   exit 3
 fi
 if [ "${FES_DE25_COMPANION_BIOS:-0}" = 1 ]; then
@@ -97,6 +97,51 @@ if [ "$(git -C "$FES_SOURCE" rev-parse HEAD 2>/dev/null || true)" != "$HEAD" ]; 
   SOURCE_WORKTREE=$FES_SOURCE
 fi
 [ "$(git -C "$FES_SOURCE" rev-parse HEAD)" = "$HEAD" ] || { echo NOTSTARTED > "$D/verdict"; exit 3; }
+# Directory that contains de25_menu_ready.py. The deployed runner is copied to
+# ~/lander-hilq/hil-de25-core.sh, so POLICY_DIR/.. is /home/deano and is not
+# the checkout. HIL_DE25_MENU_SCRIPTS is the override and does not fall
+# through when the module is missing. Otherwise search the exact-head checkout,
+# the directory beside this script, then the retained worktree. A missing
+# module stops the run before the claim (NOTSTARTED).
+resolve_menu_scripts(){
+  local candidate
+  if [ -n "${HIL_DE25_MENU_SCRIPTS:-}" ]; then
+    if [ ! -f "$HIL_DE25_MENU_SCRIPTS/de25_menu_ready.py" ]; then
+      echo "HIL_DE25_MENU_SCRIPTS has no de25_menu_ready.py: $HIL_DE25_MENU_SCRIPTS"
+      return 1
+    fi
+    MENU_SCRIPTS=$(cd -P -- "$HIL_DE25_MENU_SCRIPTS" && pwd)
+  else
+    MENU_SCRIPTS=
+    for candidate in "${FES_SOURCE:-}/scripts" "$POLICY_DIR/.." "${ROOT:-}/wt/scripts"; do
+      [ -n "$candidate" ] && [ -f "$candidate/de25_menu_ready.py" ] || continue
+      MENU_SCRIPTS=$(cd -P -- "$candidate" && pwd)
+      break
+    done
+    if [ -z "${MENU_SCRIPTS:-}" ]; then
+      echo "DE25 MENU check needs scripts/de25_menu_ready.py (set HIL_DE25_MENU_SCRIPTS)"
+      return 1
+    fi
+  fi
+  # A file that cannot be imported must not claim a kit and then fail the marker.
+  if ! python3 - "$MENU_SCRIPTS" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from de25_menu_ready import statuses_settled, serial_ready
+assert callable(statuses_settled) and callable(serial_ready)
+PY
+  then
+    echo "DE25 MENU helper failed to import from $MENU_SCRIPTS"
+    unset MENU_SCRIPTS
+    return 1
+  fi
+  printf 'menu_scripts=%s\n' "$MENU_SCRIPTS" > "$D/out/menu-scripts.txt"
+  return 0
+}
+if ! resolve_menu_scripts; then
+  echo NOTSTARTED > "$D/verdict"
+  exit 3
+fi
 SW_OUT=$D/kit-software
 if ! python3 "$FES_SOURCE/scripts/kit_software.py" \
   --base "$D25_SW_BASE" --base-sha256 f6630dea5e0a4c9274a7787091dd306f06fddfb48beb3e2f047e4bf08fdd3a0b \
@@ -416,6 +461,242 @@ if ! before_check; then
   CLAIMED=0
   echo NOTSTARTED > "$D/verdict"; exit 3
 fi
+# Print supervisor.log bytes written after the pre-restore boundary.
+# LOG_DIR holds supervisor.log and, after a rotation, supervisor.log.1.
+# BOUNDARY_PRESENT=0 means the log did not exist yet, so the current file is new.
+# BOUNDARY_PRESENT=1 plus inode and offset keeps the tail of that inode and,
+# when rotation replaced it, the whole new file. An older .1 is not read.
+menu_log_since_boundary(){
+  local log="$LOG_DIR/supervisor.log" old="$LOG_DIR/supervisor.log.1"
+  local present="${BOUNDARY_PRESENT:-}" ino="${BOUNDARY_INODE:-}" off="${BOUNDARY_OFFSET:-0}"
+  local cur_ino old_ino
+  case "$off" in ''|*[!0-9]*) return 1;; esac
+  if [ "$present" = 0 ]; then
+    if [ -f "$log" ]; then cat "$log"; fi
+    return 0
+  fi
+  case "$ino" in ''|0|*[!0-9]*) return 1;; esac
+  # ls -i prints "<inode> <name>". BusyBox does not ship the coreutils metadata command.
+  old_ino=$(if [ -f "$old" ]; then set -- $(ls -i "$old" 2>/dev/null) || true; case "$1" in ''|*[!0-9]*) printf '%s\n' none ;; *) printf '%s\n' "$1" ;; esac; else printf '%s\n' none; fi)
+  cur_ino=$(if [ -f "$log" ]; then set -- $(ls -i "$log" 2>/dev/null) || true; case "$1" in ''|*[!0-9]*) printf '%s\n' none ;; *) printf '%s\n' "$1" ;; esac; else printf '%s\n' none; fi)
+  if [ "$old_ino" = "$ino" ]; then
+    tail -c +$((off + 1)) "$old" 2>/dev/null || true
+  fi
+  if [ "$cur_ino" = "$ino" ]; then
+    tail -c +$((off + 1)) "$log" 2>/dev/null || true
+  elif [ -f "$log" ]; then
+    cat "$log"
+  fi
+}
+# end menu_log_since_boundary
+
+# The serial reader is installed even when the status reader cannot be built.
+# A missing status tool leaves the menu smoke on its HDMI frame. The restore
+# check then uses only a post-boundary serial line, or fails closed.
+write_menu_serial_cmd(){
+  [ -n "${HIL_DE25_MENU_SERIAL_CMD:-}" ] && return 0
+  [ -x "$D/out/menu-serial.sh" ] && return 0
+  declare -f menu_log_since_boundary > "$D/out/menu-log-since.sh"
+  printf '\nmenu_log_since_boundary\n' >> "$D/out/menu-log-since.sh"
+  chmod 700 "$D/out/menu-log-since.sh"
+  # $? in the remote command must stay for the kit shell. The host expands
+  # only the boundary values, then single-quotes the remote status check.
+  python3 - "$D/out/menu-serial.sh" "$D/out/menu-log-boundary" "$D/out/menu-log-since.sh" "$KIT" <<'PY'
+import shlex, sys
+dest, boundary, since, kit = sys.argv[1:]
+script = """#!/bin/sh
+set -eu
+boundary=%s
+since=%s
+[ -f "$boundary" ] || { echo "menu log boundary missing" >&2; exit 1; }
+present=$(sed -n 's/^present=//p' "$boundary")
+ino=$(sed -n 's/^inode=//p' "$boundary")
+off=$(sed -n 's/^offset=//p' "$boundary")
+case "$present" in 0|1) ;; *) echo "menu log boundary is incomplete" >&2; exit 1;; esac
+case "$off" in ''|*[!0-9]*) echo "menu log boundary offset is not a number" >&2; exit 1;; esac
+# present=0 is a log that did not exist yet. Its inode is empty on purpose.
+# Anything else must be digits so the values can be passed unquoted to sh.
+case "$ino" in
+  '') [ "$present" = 0 ] || { echo "menu log boundary inode is not a number" >&2; exit 1; } ;;
+  *[!0-9]*) echo "menu log boundary inode is not a number" >&2; exit 1 ;;
+esac
+exec /home/deano/lander-hilq/kits/kssh %s -i "cat > /tmp/fes-menu-log.sh && chmod 700 /tmp/fes-menu-log.sh && LOG_DIR=/run/fogcast/software BOUNDARY_PRESENT=$present BOUNDARY_INODE=$ino BOUNDARY_OFFSET=$off sh /tmp/fes-menu-log.sh; "'rc=$?; rm -f /tmp/fes-menu-log.sh; exit $rc' < "$since"
+""" % (shlex.quote(boundary), shlex.quote(since), shlex.quote(kit))
+open(dest, "w").write(script)
+PY
+  chmod 700 "$D/out/menu-serial.sh"
+}
+# Same reader shape as the restore fallback, aimed at the smoke's own
+# boundary file. The supervisor log is append-only, so a marker from before
+# this activation is still in the file. The smoke records a fresh boundary
+# before each check and this reader returns only later bytes.
+write_menu_serial_live_cmd(){
+  [ -n "${HIL_DE25_MENU_SERIAL_LIVE_CMD:-}" ] && return 0
+  [ -x "$D/out/menu-serial-live.sh" ] && [ -x "$D/out/menu-live-boundary.sh" ] && return 0
+  if [ ! -f "$D/out/menu-log-since.sh" ]; then
+    declare -f menu_log_since_boundary > "$D/out/menu-log-since.sh"
+    printf '\nmenu_log_since_boundary\n' >> "$D/out/menu-log-since.sh"
+    chmod 700 "$D/out/menu-log-since.sh"
+  fi
+  python3 - "$D/out/menu-serial-live.sh" "$D/out/menu-live-boundary" "$D/out/menu-log-since.sh" "$KIT" <<'PY'
+import shlex, sys
+dest, boundary, since, kit = sys.argv[1:]
+script = """#!/bin/sh
+set -eu
+boundary=%s
+since=%s
+[ -f "$boundary" ] || { echo "menu log boundary missing" >&2; exit 1; }
+present=$(sed -n 's/^present=//p' "$boundary")
+ino=$(sed -n 's/^inode=//p' "$boundary")
+off=$(sed -n 's/^offset=//p' "$boundary")
+case "$present" in 0|1) ;; *) echo "menu log boundary is incomplete" >&2; exit 1;; esac
+case "$off" in ''|*[!0-9]*) echo "menu log boundary offset is not a number" >&2; exit 1;; esac
+case "$ino" in
+  '') [ "$present" = 0 ] || { echo "menu log boundary inode is not a number" >&2; exit 1; } ;;
+  *[!0-9]*) echo "menu log boundary inode is not a number" >&2; exit 1 ;;
+esac
+exec /home/deano/lander-hilq/kits/kssh %s -i "cat > /tmp/fes-menu-log.sh && chmod 700 /tmp/fes-menu-log.sh && LOG_DIR=/run/fogcast/software BOUNDARY_PRESENT=$present BOUNDARY_INODE=$ino BOUNDARY_OFFSET=$off sh /tmp/fes-menu-log.sh; "'rc=$?; rm -f /tmp/fes-menu-log.sh; exit $rc' < "$since"
+""" % (shlex.quote(boundary), shlex.quote(since), shlex.quote(kit))
+open(dest, "w").write(script)
+PY
+  chmod 700 "$D/out/menu-serial-live.sh"
+  python3 - "$D/out/menu-live-boundary.sh" "$D/out/menu-live-boundary" "$KIT" <<'PY'
+import shlex, sys
+dest, boundary, kit = sys.argv[1:]
+script = """#!/bin/sh
+set -eu
+dest=%s
+line=$(/home/deano/lander-hilq/kits/kssh %s 'log=/run/fogcast/software/supervisor.log
+if [ ! -f "$log" ]; then echo absent; exit 0; fi
+set -- $(ls -i "$log")
+ino=$1
+set -- $(wc -c < "$log")
+printf "%%s %%s\\n" "$ino" "$1"') || { echo "live menu boundary was not recorded" >&2; rm -f "$dest"; exit 1; }
+case "$line" in
+  absent)
+    printf 'present=0\\ninode=\\noffset=0\\n' > "$dest"
+    ;;
+  *)
+    ino=${line%%%% *}
+    off=${line##* }
+    case "$ino" in *[!0-9]*) ino=0 ;; esac
+    case "$off" in *[!0-9]*) off=0 ;; esac
+    printf 'present=1\\ninode=%%s\\noffset=%%s\\n' "$ino" "$off" > "$dest"
+    ;;
+esac
+""" % (shlex.quote(boundary), shlex.quote(kit))
+open(dest, "w").write(script)
+PY
+  chmod 700 "$D/out/menu-live-boundary.sh"
+}
+# A copy at ~/lander-hilq/hil-de25-core.sh has no de25_menu_status beside it.
+# The exact-head checkout does. POLICY_DIR wins when the runner is the checkout.
+resolve_menu_status_src(){
+  local candidate
+  MENU_STATUS_SRC=
+  for candidate in \
+      "$POLICY_DIR/de25_menu_status" \
+      "${FES_SOURCE:-}/scripts/powerboat/de25_menu_status" \
+      "${ROOT:-}/wt/scripts/powerboat/de25_menu_status"; do
+    [ -n "$candidate" ] && [ -f "$candidate/go.mod" ] && [ -f "$candidate/main.go" ] || continue
+    MENU_STATUS_SRC=$(cd -P -- "$candidate" && pwd)
+    return 0
+  done
+  return 1
+}
+install_menu_marker_cmds(){
+  write_menu_serial_cmd
+  write_menu_serial_live_cmd
+  [ -n "${HIL_DE25_MENU_STATUS_CMD:-}" ] && return 0
+  [ -x "$D/out/menu-status.sh" ] && return 0
+  local bin=$D/out/de25-menu-status src
+  if ! resolve_menu_status_src; then
+    echo "de25_menu_status tool is missing beside the runner and in the exact-head checkout" | tee -a "$D/logs/driver.log"
+    return 0
+  fi
+  src=$MENU_STATUS_SRC
+  if ! (cd "$src" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOFLAGS=-mod=mod \
+      go build -buildvcs=false -trimpath -o "$bin" .) >"$D/logs/menu-status-build.log" 2>&1; then
+    echo "de25-menu-status build failed; restore marker will use the serial line only" | tee -a "$D/logs/driver.log"
+    return 0
+  fi
+  printf '%s\n' '#!/bin/sh' \
+    "exec /home/deano/lander-hilq/kits/kssh $(printf %q "$KIT") -i 'cat > /tmp/fes-menu-status && chmod 700 /tmp/fes-menu-status && /tmp/fes-menu-status; rc=\$?; rm -f /tmp/fes-menu-status; exit \$rc' < $(printf %q "$bin")" \
+    > "$D/out/menu-status.sh"
+  chmod 700 "$D/out/menu-status.sh"
+}
+# end install_menu_marker_cmds
+
+# Last FES_MENU_READY line in a log directory. The rotated file is read
+# first, so a marker still in supervisor.log wins over an older one in
+# supervisor.log.1. The rotated file is the fallback when the current file
+# has no marker.
+baseline_menu_package_line(){
+  local dir="${1:-/run/fogcast/software}"
+  grep -h -o 'FES_MENU_READY seq=[0-9][0-9]* package=[A-Za-z0-9._:-][A-Za-z0-9._:-]*' \
+    "$dir/supervisor.log.1" "$dir/supervisor.log" 2>/dev/null | tail -n 1 || true
+}
+
+# Last FES_MENU_READY package while the kit is still the recorded baseline.
+# This is the package a post-restore marker must name. It is not the pass/fail
+# read: the whole log is allowed here because nothing under test has run.
+capture_baseline_menu_marker(){
+  local line pkg remote
+  remote="$(declare -f baseline_menu_package_line)
+baseline_menu_package_line /run/fogcast/software"
+  line=$(/home/deano/lander-hilq/kits/kssh "$KIT" "$remote" || true)
+  pkg=${line##* package=}
+  [ "$pkg" != "$line" ] || pkg=
+  printf '%s\n' "$pkg" > "$D/out/menu-baseline-package.txt"
+  echo "baseline menu package before mutation: ${pkg:-none}" | tee -a "$D/logs/driver.log"
+}
+
+# Inode and size of one log file. ls -i supplies the inode and wc -c the size.
+# BusyBox does not ship the coreutils metadata command. "absent" means the
+# file is not there yet.
+menu_log_boundary_fields(){
+  _log=$1
+  if [ ! -f "$_log" ]; then
+    echo absent
+    return 0
+  fi
+  set -- $(ls -i "$_log")
+  _ino=$1
+  set -- $(wc -c < "$_log")
+  _off=$1
+  printf '%s %s\n' "$_ino" "$_off"
+}
+# end menu_log_boundary_fields
+
+# Inode and size of supervisor.log immediately before restore. Missing file is
+# present=0, so the log created by the restored menu counts as new. A failed
+# read leaves no boundary file and the serial check fails closed.
+record_menu_restore_boundary(){
+  local line ino off remote
+  remote="$(declare -f menu_log_boundary_fields)
+menu_log_boundary_fields /run/fogcast/software/supervisor.log"
+  if ! line=$(/home/deano/lander-hilq/kits/kssh "$KIT" "$remote"); then
+    echo "menu log boundary was not recorded; serial marker will not pass" | tee -a "$D/logs/driver.log"
+    rm -f "$D/out/menu-log-boundary"
+    return 0
+  fi
+  if [ "$line" = absent ]; then
+    printf 'present=0\ninode=\noffset=0\n' > "$D/out/menu-log-boundary"
+  else
+    ino=${line%% *}
+    off=${line##* }
+    case "$ino" in *[!0-9]*) ino=0;; esac
+    case "$off" in *[!0-9]*) off=0;; esac
+    printf 'present=1\ninode=%s\noffset=%s\n' "$ino" "$off" > "$D/out/menu-log-boundary"
+  fi
+  echo "menu log boundary $(tr '\n' ' ' < "$D/out/menu-log-boundary")" | tee -a "$D/logs/driver.log"
+}
+
+# The kit is still the recorded baseline. Remember the menu package tenfoot
+# already printed, and install the serial reader before anything is mutated.
+# The status reader is optional: its build failure must not skip the serial reader.
+install_menu_marker_cmds || true
+capture_baseline_menu_marker || true
 # Install and activate the exact-head managed software before either smoke.
 SOFTWARE_CLI=(go run ./cmd/fes-software --config "$SWAP_HOME/.config/fogcast/config.toml")
 SW_READY=0
@@ -426,6 +707,17 @@ software_status(){
 MUTATED=1
 (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 900 "${SOFTWARE_CLI[@]}" --action install --bundle "$SW_BUNDLE") >"$D/out/software-install.json" 2>"$D/logs/software-install.log" || { fail "exact-head kit-software install failed"; echo FAIL > "$D/verdict"; }
 if [ "$(cat "$D/verdict" 2>/dev/null || true)" != FAIL ]; then
+  # Tenfoot prints FES_MENU_READY once per process. The smoke's frame capture
+  # runs after this activation, so the boundary has to be the log end now.
+  # A later snapshot would sit past that single line and the serial fallback
+  # could not see a healthy menu.
+  if [ -x "$D/out/menu-live-boundary.sh" ]; then
+    if "$D/out/menu-live-boundary.sh"; then
+      echo "live menu boundary before activation $(tr '\n' ' ' < "$D/out/menu-live-boundary")" | tee -a "$D/logs/driver.log"
+    else
+      echo "live menu boundary before activation was not recorded; serial marker will not pass this smoke" | tee -a "$D/logs/driver.log"
+    fi
+  fi
   (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 900 "${SOFTWARE_CLI[@]}" --action activate --candidate "$SW_BUNDLE_ID" --requester "lander-hilq-$PR") >"$D/out/software-activate.json" 2>"$D/logs/software-activate.log" || fail "exact-head kit-software activation request failed"
   for attempt in $(seq 1 36); do
     python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/candidate-active.json" >/dev/null 2>&1 || true
@@ -452,6 +744,7 @@ fi
 # Every package runs under this one claim and software activation; the run
 # passes only if every package passes. A single package keeps the $D/out
 # layout; several packages each get $D/out/<slug>.
+install_menu_marker_cmds || true
 ALL_PASS=1
 for i in "${!PKGS[@]}"; do
   PKG=${PKGS[$i]} CORE_ID=${CORE_IDS[$i]} SLUG=${SLUGS[$i]}
@@ -470,6 +763,10 @@ for i in "${!PKGS[@]}"; do
     MENU_SMOKE="$Q/hil-de25-menu.py"
     if [ -n "${FES_NIGHTLY_CORE:-}" ]; then MENU_SMOKE="$POLICY_DIR/hil-de25-menu.py"; fi
     C_KIT="$KIT" C_PR="$PR" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
+      C_MENU_STATUS_CMD="${HIL_DE25_MENU_STATUS_CMD:-${D}/out/menu-status.sh}" \
+      C_MENU_SERIAL_CMD="${HIL_DE25_MENU_SERIAL_LIVE_CMD:-${D}/out/menu-serial-live.sh}" \
+      C_MENU_BOUNDARY_CMD="${HIL_DE25_MENU_BOUNDARY_CMD:-${D}/out/menu-live-boundary.sh}" \
+      C_MENU_READY_TOOL="${MENU_SCRIPTS}/de25_menu_ready.py" \
       timeout 1800 python3 "$MENU_SMOKE" >"$SMOKE_LOG" 2>&1
     SMOKE_RC=$?
   elif [[ "$CORE_ID" = fes.pc386 || "$CORE_ID" = fes.pcp5 ]]; then
@@ -553,6 +850,10 @@ PY
   curl --noproxy '*' -sS --max-time 30 -H 'Content-Type: application/json' -d '{"target":"de25"}' "http://$API/api/v1/session/stop" > "$OUT/stop-after-smoke.json" 2>/dev/null || true
 done
 PASS=$ALL_PASS
+# Snapshot the supervisor log before Stop and baseline reactivation. A marker
+# already in the log, including one the candidate bundle printed, is before
+# this offset and cannot verify the restored menu.
+record_menu_restore_boundary || true
 # Stop is repeated idempotently, then the recorded baseline bundle is reactivated.
 curl --noproxy '*' -sS --max-time 30 -H 'Content-Type: application/json' -d '{"target":"de25"}' "http://$API/api/v1/session/stop" > "$D/out/stop-final.json" || true
 sleep 2
@@ -575,35 +876,75 @@ python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after.json" || fa
 RESTORE_TOOL="$FES_SOURCE/scripts/de25_restore.py"
 [ -f "$RESTORE_TOOL" ] || RESTORE_TOOL="$ROOT/wt/scripts/de25_restore.py"
 
+# One runtime status sample, as a single JSON line. Tests set
+# HIL_DE25_MENU_STATUS_CMD. Production runs the copied de25-menu-status
+# binary on the kit. This check does not open the HDMI capture device and
+# does not read the framebuffer.
+read_menu_status(){
+  if [ -n "${HIL_DE25_MENU_STATUS_CMD:-}" ]; then
+    "$HIL_DE25_MENU_STATUS_CMD"
+    return
+  fi
+  if [ -x "$D/out/menu-status.sh" ]; then
+    "$D/out/menu-status.sh"
+    return
+  fi
+  return 1
+}
+
+# Bytes of the supervisor log written after the pre-restore boundary.
+# Tests set HIL_DE25_MENU_SERIAL_CMD. A missing boundary fails closed.
+read_menu_serial(){
+  if [ -n "${HIL_DE25_MENU_SERIAL_CMD:-}" ]; then
+    "$HIL_DE25_MENU_SERIAL_CMD"
+    return
+  fi
+  if [ -x "$D/out/menu-serial.sh" ]; then
+    "$D/out/menu-serial.sh"
+    return
+  fi
+  return 1
+}
+
+judge_menu(){
+  local statuses=$1 serial=${2:-} pkg=
+  [ -n "${MENU_SCRIPTS:-}" ] && [ -f "$MENU_SCRIPTS/de25_menu_ready.py" ] || return 1
+  if [ -n "$serial" ]; then
+    # package is the baseline menu id captured before mutation. Empty rejects
+    # every line. The serial command already dropped bytes from before the
+    # restore boundary, so sequence order is not a second age check.
+    pkg=$(tr -d '\n' < "$D/out/menu-baseline-package.txt" 2>/dev/null || true)
+    command python3 "$MENU_SCRIPTS/de25_menu_ready.py" --statuses "$statuses" --serial "$serial" --package "$pkg"
+  else
+    command python3 "$MENU_SCRIPTS/de25_menu_ready.py" --statuses "$statuses"
+  fi
+}
+
+# Returns 0 when two status polls settle or a FES_MENU_READY line is present.
+# First-run setup counts. OCR and pixels are not consulted.
 capture_restored_menu(){
-  local evidence attempt frame ocr screen
+  local evidence attempt line n=0 statuses
   evidence=$(mktemp -d "$D/out/restore-menu.XXXXXX") || return 1
-  for attempt in {1..12}; do
+  statuses=$evidence/statuses.jsonl
+  : >"$statuses"
+  for attempt in $(seq 1 12); do
     [ "$attempt" = 1 ] || sleep 5
-    frame=$evidence/$attempt.png
-    ocr=$evidence/$attempt.txt
-    if ! timeout -k 3s 15s ffmpeg -nostdin -hide_banner -loglevel error \
-      -f v4l2 -i /dev/v4l/by-id/fes-ms2109-hil -vf 'select=gte(n\,10)' \
-      -frames:v 1 -threads 1 "$frame" >"$evidence/$attempt.capture.log" 2>&1 || [ ! -s "$frame" ]; then
-      continue
+    if line=$(read_menu_status 2>"$evidence/status-$attempt.err"); then
+      printf '%s\n' "$line" >"$evidence/status-$attempt.json"
+      printf '%s\n' "$line" >>"$statuses"
+      n=$((n + 1))
     fi
-    if ! timeout -k 3s 10s tesseract "$frame" stdout --psm 11 \
-      >"$ocr" 2>"$evidence/$attempt.ocr.log"; then
-      continue
-    fi
-    screen=$(<"$ocr")
-    # OCR may put the error title on separate lines. Recognize Home, the
-    # Library's Home navigation, or Welcome, and reject the room error overlay.
-    if grep -Eiq '\bRoom[[:space:]]+failed\b' <<< "${screen//$'\n'/ }"; then
-      continue
-    fi
-    if { grep -iwq FES "$ocr" && grep -Eiq '^[[:space:]]*Home[[:space:]]*$' "$ocr"; } ||
-       { grep -Eiq '^[[:space:]]*FES[[:space:]|]+Library[[:space:]]*$' "$ocr" && grep -iwq Home "$ocr"; } ||
-       grep -Eiq '\bWelcome[[:space:]]+to[[:space:]]+FES\b' "$ocr"; then
-      printf 'restored MENU verified in %s (OCR %s)\n' "$frame" "$ocr" | tee -a "$D/logs/driver.log"
+    if [ "$n" -ge 2 ] && judge_menu "$statuses" >"$evidence/judge.txt"; then
+      printf 'restored MENU verified from runtime status (%s)\n' "$(tr '\n' ' ' <"$evidence/judge.txt")" | tee -a "$D/logs/driver.log"
       return 0
     fi
   done
+  if read_menu_serial >"$evidence/serial.txt" 2>"$evidence/serial.err" \
+      && judge_menu "$statuses" "$evidence/serial.txt" >"$evidence/serial-judge.txt"; then
+    printf 'restored MENU verified from serial marker (%s)\n' "$(tr '\n' ' ' <"$evidence/serial-judge.txt")" | tee -a "$D/logs/driver.log"
+    return 0
+  fi
+  echo "restored MENU marker not ready" | tee -a "$D/logs/driver.log"
   return 1
 }
 
@@ -684,37 +1025,15 @@ if [ "$VERIFIED" = 1 ] && jq -e '.passed == true and .boot_id_changed == true' "
     VERIFIED=0
   fi
 fi
-# Deano 2026-12-10: under load right after a restore the Tenfoot Home room can
-# miss its script budget and show "Room failed: Home ... B reopens Home". Look
-# at one frame first; only when that overlay is on screen, press Back (KEY_ESC)
-# once with de25_menu_back, then run the unchanged MENU check. Never more than
-# one press per run.
-MENU_BACK_CMD=${HIL_DE25_MENU_BACK_CMD:-}
-room_overlay_visible(){
-  local probe screen
-  probe=$(mktemp -d "$D/out/restore-menu-overlay.XXXXXX") || return 1
-  timeout -k 3s 15s ffmpeg -nostdin -hide_banner -loglevel error \
-    -f v4l2 -i /dev/v4l/by-id/fes-ms2109-hil -vf 'select=gte(n\,10)' \
-    -frames:v 1 -threads 1 "$probe/probe.png" >"$probe/probe.capture.log" 2>&1 && [ -s "$probe/probe.png" ] || return 1
-  timeout -k 3s 10s tesseract "$probe/probe.png" stdout --psm 11 >"$probe/probe.txt" 2>"$probe/probe.ocr.log" || return 1
-  screen=$(<"$probe/probe.txt")
-  grep -Eiq '\bRoom[[:space:]]+failed\b' <<< "${screen//$'\n'/ }"
-}
-press_menu_back(){
-  if [ -n "$MENU_BACK_CMD" ]; then "$MENU_BACK_CMD"; return; fi
-  local bin=$D/out/de25-menu-back
-  (cd "${POLICY_DIR:?}/de25_menu_back" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOFLAGS=-mod=mod \
-    go build -buildvcs=false -trimpath -o "$bin" .) || return 1
-  /home/deano/lander-hilq/kits/kssh "$KIT" -i \
-    'cat > /tmp/fes-menu-back && chmod 700 /tmp/fes-menu-back && /tmp/fes-menu-back; rc=$?; rm -f /tmp/fes-menu-back; exit $rc' < "$bin"
-}
-if [ "$VERIFIED" = 1 ] && room_overlay_visible; then
-  echo "restored MENU shows the Room failed overlay; pressing Back once" | tee -a "$D/logs/driver.log"
-  press_menu_back >"$D/logs/menu-back.log" 2>&1 || fail "MENU Back press failed; running the MENU check anyway"
-  sleep 3
-fi
+# MENU is up from the runtime status JSON, or from tenfoot's FES_MENU_READY
+# console line when status cannot be read. First-run setup is a restored
+# menu. The check does not OCR the framebuffer and does not press keys.
 if [ "$VERIFIED" = 1 ]; then
-  if capture_restored_menu; then RESTORE=1; else fail "DE25 restored MENU not verified; ledger remains claimed for operator recovery"; fi
+  if capture_restored_menu; then
+    RESTORE=1
+  else
+    fail "DE25 restored MENU not verified; ledger remains claimed for operator recovery"
+  fi
 fi
 if [ "$RESTORE" = 1 ]; then
   PKG_NAMES=$(for P in "${PKGS[@]}"; do basename "$P"; done | paste -sd, -)

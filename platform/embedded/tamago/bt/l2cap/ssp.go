@@ -6,6 +6,7 @@ package l2cap
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/bt/hci"
@@ -30,6 +31,7 @@ type Manager struct {
 	connectAddr          BDAddr
 	connectGeneration    uint64
 	connectKind          controllers.Kind
+	connectName          string
 	inquiryActive        bool
 	inquiryRetryPending  bool
 	inquiryRetryAt       time.Time
@@ -37,6 +39,9 @@ type Manager struct {
 	cancelConnPending    bool
 	cancelConnAddr       BDAddr
 	cancelRetryAt        time.Time
+	cancelRetries        uint8
+	rejectedLogAddrs     [8]BDAddr
+	rejectedLogCount     uint8
 	pairingAccepted      [maxConnections]BDAddr
 	pairingAcceptedGen   [maxConnections]uint64
 	pairingAcceptedKind  [maxConnections]controllers.Kind
@@ -48,6 +53,8 @@ type Manager struct {
 	OnNameResolved func(handle uint16, addr BDAddr, name string, kind controllers.Kind)
 	OnHIDControl   func(handle uint16, payload []byte)
 	OnHIDInterrupt func(handle uint16, payload []byte)
+	// Optional bounded control-plane trace sink (never called on ACL input path).
+	OnTrace func(string)
 }
 
 // NewManager creates an L2CAP + SSP manager on top of an initialized hci.Transport.
@@ -62,6 +69,13 @@ func NewManager(tr *hci.Transport, bonds *BondStore, now func() time.Time) (*Man
 		now = time.Now
 	}
 	return &Manager{tr: tr, bonds: bonds, now: now}, nil
+}
+
+func (m *Manager) tracef(format string, args ...any) {
+	if m == nil || m.OnTrace == nil {
+		return
+	}
+	m.OnTrace(fmt.Sprintf(format, args...))
 }
 
 // Bonds returns the underlying BondStore for persistence checks.
@@ -117,26 +131,33 @@ func (m *Manager) SetPairingMode(enabled bool, duration time.Duration) error {
 				m.connectAddr = BDAddr{}
 				m.connectGeneration = 0
 				m.connectKind = controllers.KindUnknown
+				m.connectName = ""
 				m.inquiryRetryPending = false
 				m.inquiryRetryAt = time.Time{}
 				m.cancelConnPending = true
 				m.cancelConnAddr = cancelTarget
+				m.cancelRetries = 0
 				m.cancelRetryAt = m.now().Add(nameRetryBackoff)
+				m.tracef("l2cap: pairing_enable cancel_conn addr=%s err=%v", cancelTarget, err)
 				return err
 			}
 			m.cancelConnPending = false
 			m.cancelConnAddr = BDAddr{}
+			m.cancelRetries = 0
 		}
 		m.connecting = false
 		m.connectAddr = BDAddr{}
 		m.connectGeneration = 0
 		m.connectKind = controllers.KindUnknown
+		m.connectName = ""
 		if err := m.tr.WriteScanEnable(hci.ScanInquiryAndPage); err != nil {
+			m.tracef("l2cap: pairing_enable write_scan err=%v", err)
 			return err
 		}
 		// 8 * 1.28s = 10.24s inquiry burst (restarted if still pairing)
 		if !m.inquiryActive {
 			if err := m.tr.StartInquiry(8, 0); err != nil {
+				m.tracef("l2cap: pairing_enable start_inquiry err=%v", err)
 				_ = m.tr.WriteScanEnable(hci.ScanPageOnly)
 				return err
 			}
@@ -146,6 +167,7 @@ func (m *Manager) SetPairingMode(enabled bool, duration time.Duration) error {
 		if m.pairingGeneration == 0 {
 			m.pairingGeneration++
 		}
+		m.rejectedLogCount = 0
 		for i := range m.pairingAcceptedUsed {
 			m.pairingAcceptedUsed[i] = false
 			m.pairingAccepted[i] = BDAddr{}
@@ -157,16 +179,20 @@ func (m *Manager) SetPairingMode(enabled bool, duration time.Duration) error {
 		m.inquiryRetryPending = false
 		m.inquiryRetryAt = time.Time{}
 		m.cancelInquiryPending = false
+		m.tracef("l2cap: pairing_start gen=%d duration=%v", m.pairingGeneration, duration)
 		return nil
 	}
+	wasPairing := m.pairingActive
 	m.pairingActive = false
 	m.pairingUntil = time.Time{}
 	m.connecting = false
 	m.connectAddr = BDAddr{}
 	m.connectGeneration = 0
 	m.connectKind = controllers.KindUnknown
+	m.connectName = ""
 	m.inquiryRetryPending = false
 	m.inquiryRetryAt = time.Time{}
+	m.cancelRetries = 0
 
 	var firstErr error
 	if hasCancelTarget {
@@ -174,6 +200,7 @@ func (m *Manager) SetPairingMode(enabled bool, duration time.Duration) error {
 			m.cancelConnPending = true
 			m.cancelConnAddr = cancelTarget
 			m.cancelRetryAt = m.now().Add(nameRetryBackoff)
+			m.tracef("l2cap: pairing_stop cancel_conn addr=%s err=%v", cancelTarget, err)
 			firstErr = err
 		} else {
 			m.cancelConnPending = false
@@ -184,6 +211,7 @@ func (m *Manager) SetPairingMode(enabled bool, duration time.Duration) error {
 		if err := m.tr.CancelInquiry(); err != nil {
 			m.cancelInquiryPending = true
 			m.cancelRetryAt = m.now().Add(nameRetryBackoff)
+			m.tracef("l2cap: pairing_stop cancel_inquiry err=%v", err)
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -192,8 +220,14 @@ func (m *Manager) SetPairingMode(enabled bool, duration time.Duration) error {
 			m.cancelInquiryPending = false
 		}
 	}
-	if err := m.tr.WriteScanEnable(hci.ScanPageOnly); err != nil && firstErr == nil {
-		firstErr = err
+	if err := m.tr.WriteScanEnable(hci.ScanPageOnly); err != nil {
+		m.tracef("l2cap: pairing_stop write_scan err=%v", err)
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	if wasPairing {
+		m.tracef("l2cap: pairing_stop gen=%d err=%v", m.pairingGeneration, firstErr)
 	}
 	for i := range m.conns {
 		conn := &m.conns[i]
@@ -243,6 +277,7 @@ func (m *Manager) consumePairingAccepted(addr BDAddr) (uint64, controllers.Kind,
 const (
 	maxNameRetries   uint8 = 5
 	maxSecRetries    uint8 = 3
+	maxCancelRetries uint8 = 5
 	nameRetryBackoff       = 250 * time.Millisecond
 )
 
@@ -378,14 +413,17 @@ func (m *Manager) DisconnectAddr(addr BDAddr) (bool, error) {
 		m.connectAddr = BDAddr{}
 		m.connectGeneration = 0
 		m.connectKind = controllers.KindUnknown
+		m.connectName = ""
 		if err := m.tr.CreateConnectionCancel(addr); err != nil {
 			m.cancelConnPending = true
 			m.cancelConnAddr = addr
+			m.cancelRetries = 0
 			m.cancelRetryAt = m.now().Add(nameRetryBackoff)
 			firstErr = err
 		} else if m.cancelConnPending && m.cancelConnAddr == addr {
 			m.cancelConnPending = false
 			m.cancelConnAddr = BDAddr{}
+			m.cancelRetries = 0
 		}
 	}
 	if conn := m.findConnByAddr(addr); conn != nil {
@@ -434,17 +472,67 @@ func (m *Manager) pumpCancellations() {
 			retrying = true
 		}
 	}
-	if retrying {
-		m.cancelRetryAt = m.now().Add(nameRetryBackoff)
-	} else {
+	if !retrying {
+		m.cancelRetries = 0
 		m.cancelRetryAt = time.Time{}
+		return
 	}
+	m.cancelRetries++
+	if m.cancelRetries >= maxCancelRetries {
+		m.tracef("l2cap: cancel_retry abandoned retries=%d conn=%t inq=%t",
+			m.cancelRetries, m.cancelConnPending, m.cancelInquiryPending)
+		m.cancelConnPending = false
+		m.cancelConnAddr = BDAddr{}
+		m.cancelInquiryPending = false
+		m.inquiryActive = false
+		m.cancelRetries = 0
+		m.cancelRetryAt = time.Time{}
+		return
+	}
+	m.cancelRetryAt = m.now().Add(nameRetryBackoff)
+}
+
+// ServiceDataOnly pumps incoming ACL HID traffic and queued L2CAP channel
+// signaling for active connections without polling HCI events, expiring
+// pairing windows, or issuing blocking HCI control commands.
+func (m *Manager) ServiceDataOnly() error {
+	if err := m.tr.ServiceACLOnly(m.handleACL); err != nil {
+		return err
+	}
+	for i := range m.conns {
+		conn := &m.conns[i]
+		if !conn.active {
+			continue
+		}
+		if conn.pendingOpenPSM != 0 && conn.secured() {
+			if err := m.OpenChannel(conn.handle, conn.pendingOpenPSM); err == nil {
+				conn.pendingOpenPSM = 0
+			}
+		}
+		if conn.pendingOpenSDP {
+			if err := m.OpenChannel(conn.handle, PSMSDP); err == nil {
+				conn.pendingOpenSDP = false
+			}
+		}
+		if conn.sdpSendPending {
+			m.pumpSDP(conn)
+		}
+		m.pumpConnSignaling(conn)
+		for j := range conn.chans {
+			ch := &conn.chans[j]
+			if ch.inUse && (ch.pendingAuthRsp || ch.pendingConnRsp || ch.pendingCfg || ch.pendingCfgRsp) {
+				m.pumpChannelSignaling(conn, ch)
+			}
+		}
+	}
+	return nil
 }
 
 // Service pumps HCI events & ACL packets, enforces pairing mode expiry, and
 // advances L2CAP channels with zero steady-state allocations.
 func (m *Manager) Service() error {
 	if m.pairingActive && !m.now().Before(m.pairingUntil) {
+		m.tracef("l2cap: pairing_expired gen=%d", m.pairingGeneration)
 		_ = m.SetPairingMode(false, 0)
 	}
 	if err := m.tr.Service(m.handleEvent, m.handleACL); err != nil {
