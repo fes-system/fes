@@ -384,6 +384,10 @@ func writeSessionError(w http.ResponseWriter, err error) {
 			status = http.StatusBadRequest
 		}
 		message, phase := fogcast.SafeTargetDiagnostic(apiErr)
+		if apiErr.Code == protocol.CodeUpdateNoSpace {
+			// The kit's own space check; its message carries the sizes.
+			status, message = http.StatusInsufficientStorage, apiErr.Message
+		}
 		if message == "" {
 			message = publicErrorMessage(apiErr.Code)
 		}

@@ -128,3 +128,18 @@ class DiagnosticChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'room error'):
             fb.menu_screen('Room failed: Welcome\nWelcome to FES')
         self.assertEqual(fb.menu_label(''), 'absent')
+
+    def test_unready_allocation_is_not_retried(self):
+        calls = []
+
+        def fake(cmd, **kwargs):
+            calls.append(cmd[0])
+            if cmd[0] == fb.KSSH:
+                err = b'DE25 MENU cannot share an unready allocation\n'
+                return subprocess.CompletedProcess(cmd, 1, b'', err)
+            raise AssertionError(cmd)
+
+        with patch.object(fb.subprocess, 'run', side_effect=fake), \
+                self.assertRaisesRegex(ValueError, 'unready allocation'):
+            fb.capture_menu(self.serial, b'reader', self.args.out)
+        self.assertEqual(calls, [fb.KSSH])

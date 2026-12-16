@@ -1,5 +1,6 @@
 # The shell's SDRAM probe fixture (sources/misteross/boards/de25nano/
 # mister_shell/sim/sdram_probe), built as mister.sdram-probe for kit tests of
 # the shell. It has no reviewed Design Assistant findings of its own: the
-# shell's table (mister_shell/signoff_bases.py) covers every row it reports.
+# shell's table (mister_shell/signoff_bases.py) covers every row it reports,
+# including FLP-40006 on display|control|response_data (Deano, 16 Dec 2026).
 version = 1

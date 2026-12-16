@@ -305,6 +305,16 @@ class TamagoDeployTests(unittest.TestCase):
         self.assertNotIn("--tenfoot-uart-only", parity_cmd)
         self.assertNotIn("--shared-usb-input", parity_cmd)
 
+        parity_only_args = deploy.parse_args(["--target", "http://127.0.0.1:8182", "--parity-profile"])
+        default_bl31_flags = deploy.build_bl31_nano_flags(
+            deploy.parse_args(["--target", "http://127.0.0.1:8182"]),
+        )
+        self.assertNotIn("--nano-pr-shell", default_bl31_flags)
+        self.assertNotIn("--nano-shared-sd", default_bl31_flags)
+        parity_only_bl31_flags = deploy.build_bl31_nano_flags(parity_only_args)
+        self.assertIn("--nano-pr-shell", parity_only_bl31_flags)
+        self.assertIn("--nano-shared-sd", parity_only_bl31_flags)
+
         parity_uart_cmd = deploy.build_fpgaload_command(
             deploy.parse_args(
                 ["--target", "http://127.0.0.1:8182", "--parity-profile", "--usb-input", "uart-only"]

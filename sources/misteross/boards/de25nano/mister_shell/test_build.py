@@ -152,6 +152,58 @@ class PortSpecTest(unittest.TestCase):
         self.assertEqual(build.record_parameters(spec)["port_sdc_sha256"], build.sha(reviewed))
         self.assertNotIn("port_sdc_sha256", build.record_parameters(other))
 
+    def test_sdram_probe_constraints_cut_synchronisers_and_time_the_read(self):
+        # #433's probe captures SDRAM_DQ on negedge into dq_in. That path stays
+        # timed. The port SDC only false-paths the retune synchronisers, and
+        # the producer appends it by core id (board.py writes sdc_bytes).
+        import subprocess
+        spec = build.port_spec(HERE / "sim/sdram_probe", "mister.sdram-probe")
+        reviewed = spec.PORT_SDC
+        self.assertIsNotNone(reviewed)
+        text = reviewed.decode()
+        self.assertEqual([line.strip() for line in text.splitlines() if line.strip().startswith("set_")],
+                         ["set_false_path -to $first"])
+        for banned in ("DRAM_DQ", "dq_in", "probe|status", "set_false_path -from", "set_multicycle_path",
+                       "set_clock_groups"):
+            self.assertNotIn(banned, text)
+        names = ("passed_sync[0]", "retuned_sync[0]", "gate_sync[0]", "locked_50[0]", "good_50[0]", "bad_50[0]",
+                 "vlk_sync[0]", "vcb_sync[0]", "vs0_sync[0]", "vs1_sync[0]", "vs2_sync[0]", "vgd_sync[0]",
+                 "vbd_sync[0]")
+        for name in names:
+            self.assertIn(name, text)
+        sources = shell_sources()
+        combined = spec.sdc_bytes(sources)
+        marker = b"# mister.sdram-probe's reviewed constraints (config/port-sdc/mister.sdram-probe.sdc).\n"
+        self.assertTrue(combined.startswith(sources[build.SDC]))
+        self.assertTrue(combined.endswith(marker + reviewed))
+        self.assertEqual(build.record_parameters(spec)["port_sdc_sha256"], build.sha(reviewed))
+        harness = r"""
+set base {soc_inst|subsys_periph|fes_scanout|fes_scanout}
+set ::cuts {}
+set ::width 1
+proc get_registers {args} {return [lindex $args end]}
+proc get_collection_size {collection} {return $::width}
+proc set_false_path {args} {lappend ::cuts $args}
+"""
+        sdc_path = build.REPOSITORY / build.PORT_SDC / "mister.sdram-probe.sdc"
+        script = harness + "source {" + str(sdc_path) + "}\nforeach cut $::cuts {puts $cut}\n"
+
+        def run_tcl(body):
+            # tclsh reading stdin reports an error and carries on.
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "check.tcl"
+                path.write_text(body)
+                return subprocess.run(["tclsh", str(path)], text=True, capture_output=True, timeout=10)
+
+        ran = run_tcl(script)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        prefix = "-to soc_inst|subsys_periph|fes_scanout|fes_scanout|emu|"
+        shown = [line.replace("{", "").replace("}", "") for line in ran.stdout.splitlines() if "-to " in line]
+        self.assertEqual(shown, [prefix + name for name in names])
+        refused = run_tcl(script.replace("set ::width 1", "set ::width 2"))
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("synchroniser passed_sync[0] changed", refused.stderr)
+
     def test_refuses_a_linked_reviewed_sdc(self):
         with tempfile.TemporaryDirectory() as repository:
             (Path(repository) / build.PORT_SDC).mkdir(parents=True)
@@ -476,6 +528,22 @@ class PortSpecTest(unittest.TestCase):
             )
             problems = build.check_port(root)
             self.assertTrue(any("requires both reconfig_to_pll and reconfig_from_pll" in p for p in problems), problems)
+
+    def test_uses_minimal_scanout_and_clk_sys_avalon_bindings(self):
+        self.assertIs(build.MINIMAL_SCANOUT, True)
+        with tempfile.TemporaryDirectory() as directory:
+            spec = build.port_spec(tree(directory), "mister.core")
+        self.assertIs(spec.MINIMAL_SCANOUT, True)
+        files, _ = build.component_files(spec, shell_sources())
+        tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
+        self.assertIn("fes_de25_min_scanout.v", tcl)
+        self.assertIn("fes_de25_min_session_display.v", tcl)
+        self.assertIn("pixel_clk pixel_clk pixel_reset pixel_reset_n", tcl)
+        self.assertIn("avs scanout_ clk_sys reset 7 128", tcl)
+        self.assertIn("set_interface_property avm associatedClock clk_sys", tcl)
+        self.assertIn("add_interface_port reset scanout_reset_n reset_n Input 1", tcl)
+        self.assertNotIn("fes_de25_session_display.v", tcl)
+        self.assertNotIn("fes_menu_video.v", tcl)
 
 
 if __name__ == "__main__":

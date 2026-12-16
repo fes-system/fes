@@ -254,6 +254,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.installKitSoftwareLocked()
 		}
+	case "os-image":
+		if cmd == CmdSelect {
+			a.selectOSImageLocked()
+		}
 	case "update-channel":
 		switch cmd {
 		case CmdLeft:

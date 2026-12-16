@@ -246,7 +246,8 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(missing, [])
 
     def test_manifest_is_the_system_labelled_quartus(self):
-        record = quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40, IDENTITIES, 1, execution=EXECUTION)
+        seed = quartus.selected_recipe(ROOT)["quartus"]["seeds"][0]
+        record = quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40, IDENTITIES, seed, execution=EXECUTION)
         evidence = {"rbf": {"sha256": "3" * 64, "size": 4096}}
         fields = tomllib.loads(quartus.manifest(ROOT, record, evidence, "https://github.com/fes-system/fes", "a" * 40,
                                                 IDENTITIES).decode())
@@ -270,33 +271,40 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(len(parameters["machine_sources_sha256"]), 64)
 
     def test_the_record_names_its_files_from_the_repository_root(self):
+        seed = quartus.selected_recipe(ROOT)["quartus"]["seeds"][0]
         fields = json.loads(quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
-                                                        IDENTITIES, 1, execution=EXECUTION))
+                                                        IDENTITIES, seed, execution=EXECUTION))
         self.assertEqual(fields["source_path"], "sources/misteross")
         self.assertEqual(fields["recipe"], "cores/fes-pc386/tools/build_pc386_product.py")
         self.assertEqual(fields["abi_definition"], "cores/fes-common/generated/fes_computer.vh")
 
     def test_format2_build_id_enters_the_actual_quartus_project(self):
+        seed = quartus.selected_recipe(ROOT)["quartus"]["seeds"][0]
         record = quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
-                                            IDENTITIES, 1, execution=EXECUTION)
+                                            IDENTITIES, seed, execution=EXECUTION)
         build_id = build_identity(record)
         with tempfile.TemporaryDirectory() as temporary:
-            project = quartus.write_project(ROOT, Path(temporary), build_id, 1, threads=2)
+            project = quartus.write_project(ROOT, Path(temporary), build_id, seed, threads=2)
             qsf = (project / 'top.qsf').read_text()
         self.assertIn('FES_PC386_BUILD_ID=128\'h' + build_id, qsf)
         self.assertIn('NUM_PARALLEL_PROCESSORS 2', qsf)
 
     def test_the_product_seed_is_selected_by_the_recipe(self):
+        seed = quartus.selected_recipe(ROOT)["quartus"]["seeds"][0]
+        other = seed + 1
         first = quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
-                                            IDENTITIES, 1, execution=EXECUTION)
+                                            IDENTITIES, seed, execution=EXECUTION)
+        defaulted = quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
+                                                IDENTITIES, execution=EXECUTION)
+        self.assertEqual(defaulted, first)
         with self.assertRaisesRegex(board.BuildError, "seed differs"):
             quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
-                                        IDENTITIES, 2, execution=EXECUTION)
+                                        IDENTITIES, other, execution=EXECUTION)
         changed = quartus.selected_recipe(ROOT)
-        changed["quartus"]["seeds"] = [2]
+        changed["quartus"]["seeds"] = [other]
         with mock.patch.object(quartus, "selected_recipe", return_value=changed):
             second = quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
-                                                 IDENTITIES, 2, execution=EXECUTION)
+                                                 IDENTITIES, other, execution=EXECUTION)
         self.assertNotEqual(build_identity(first), build_identity(second))
 
 
@@ -306,7 +314,8 @@ class GpuRouterTest(unittest.TestCase):
     REPOSITORY = "https://github.com/fes-system/fes"
 
     def record(self, *args):
-        return quartus.create_build_record(ROOT, self.REPOSITORY, "a" * 40, IDENTITIES, 1, *args, execution=EXECUTION)
+        seed = quartus.selected_recipe(ROOT)["quartus"]["seeds"][0]
+        return quartus.create_build_record(ROOT, self.REPOSITORY, "a" * 40, IDENTITIES, seed, *args, execution=EXECUTION)
 
     def test_hip_is_the_default_slot(self):
         self.assertEqual(self.record(), self.record("HIP"))
@@ -803,8 +812,9 @@ class QuartusLockGoldenTest(unittest.TestCase):
     is byte-identical to the literals the producer wrote before the lock."""
 
     def test_locks_are_source_bound_and_described_in_the_record(self):
+        seed = quartus.selected_recipe(ROOT)["quartus"]["seeds"][0]
         fields = json.loads(quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
-                                                        IDENTITIES, 1, execution=EXECUTION))
+                                                        IDENTITIES, seed, execution=EXECUTION))
         self.assertEqual(fields["format"], 2)
         self.assertEqual(fields["parameters"]["identity_policy"], "design-v2")
         self.assertIn(quartus.TOOLCHAIN_LOCK, fields["source_inputs"])

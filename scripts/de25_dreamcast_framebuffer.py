@@ -130,6 +130,14 @@ def capture_menu(serial, reader, directory):
                                     env=dict(os.environ, OMP_THREAD_LIMIT='2'))
         except subprocess.SubprocessError as error:
             prefix.with_suffix('.error').write_text(str(error))
+            # J8G often allows one Share() per menu start. Later shares fail
+            # with this line, and sleeping does not make the allocation ready.
+            log = prefix.with_suffix('.log')
+            detail = log.read_text(errors='replace') if log.exists() else ''
+            detail += '\n' + str(error)
+            line = next((item for item in detail.splitlines() if 'unready allocation' in item), '')
+            if line:
+                raise ValueError(line) from error
             continue
         prefix.with_suffix('.txt').write_text(result.stdout)
         screen = menu_screen(result.stdout)

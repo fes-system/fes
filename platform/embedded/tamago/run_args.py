@@ -25,7 +25,7 @@ def build_parser(root, doc):
     parser.add_argument("--panic-reboot", action="store_true",
                         help="log panic stack trace and invoke PSCI system reset on unhandled main panic (dual-boot Linux fallback)")
     parser.add_argument("--de25-parity-profile", action="store_true",
-                        help="enable DE25-Nano dual-boot parity defaults (shared shell, standard cores, writable appliance+FESDATA3, fast SD, 20s WDT, panic-reboot, shared USB, DHCP)")
+                        help="enable DE25-Nano dual-boot parity defaults (shared shell, PR shell + shared SD on PIO profile, standard cores, writable appliance+FESDATA3, fast SD, 20s WDT, panic-reboot, shared USB, DHCP)")
     parser.add_argument("--sd-transfer-clock", type=int, choices=(25000000, 50000000), default=0,
                         help="opt in to 25 MHz or 50 MHz data transfers for bound Nano sdfile or writable native Tenfoot")
     parser.add_argument("--sd-bus-width", type=int, choices=(1, 4), default=1,
