@@ -227,9 +227,13 @@ def review(drc, sdc_text, bases, policy=POLICY):
         groups = []
         for basis in selected_bases:
             found = matched[basis['name']]
+            # A basis may name a minimum below its count where the fitter reports a reviewed
+            # crossing in some fits and not in others; it never covers more than its count.
             if basis['count'] is not None:
-                require(len(found) == basis['count'],
-                        '%s %s covers %d rows, reviewed %d' % (rule, basis['name'], len(found), basis['count']))
+                low = basis.get('minimum', basis['count'])
+                require(low <= len(found) <= basis['count'],
+                        '%s %s covers %d rows, reviewed %s' % (rule, basis['name'], len(found),
+                        basis['count'] if low == basis['count'] else '%d..%d' % (low, basis['count'])))
             missing = [line for line in basis['sdc'] if line not in sdc_lines]
             require(not missing, '%s %s constraint not in the compiled SDC: %s' % (rule, basis['name'], missing))
             groups.append({'name': basis['name'], 'rows': len(found), 'constraint': list(basis['sdc']),
