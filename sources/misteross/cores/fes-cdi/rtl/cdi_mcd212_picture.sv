@@ -60,7 +60,9 @@
 // CLUT. The Green Book (V.4.4.4) splits the pixel "into two halves, upper
 // and lower, the first in image store 0 and the second in image store 1":
 // T, R and green's top two bits from channel 1, the rest from channel 2.
-// Plane A shows nothing (table 7-4). Transparency code 2 is T set.
+// Plane A shows nothing (table 7-4). Transparency code 2 is T set; a CLUT
+// or DYUV pixel has no T and an RGB555 pixel no colour key (Green Book
+// V.5.7.2.1 and V.5.7.2.2).
 //
 // The DRAM: each plane needs half a line's width in word reads, 192 for each
 // of 384 bytes, between the end of the line's DCA and the next line, and the
@@ -89,8 +91,6 @@
 //     Green Book numbers its stores as it numbers its paths, path 0 being
 //     plane A. RGB555 needs both CM bits clear and a bitmap file on both
 //     channels, or plane B is transparent.
-//   - T is false for a CLUT or DYUV pixel, and the colour key is false for
-//     an RGB555 one: section 8.1 gives the key for CLUT pixels only.
 //   - A run-length file is one of pixel pairs when its channel is in CLUT4.
 //     Bit 3 of its byte is not looked at: each 3-bit colour has a 0 above
 //     it, as the text says and the Green Book (V.4.4.8: "the most

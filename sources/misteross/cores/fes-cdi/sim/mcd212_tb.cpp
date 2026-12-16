@@ -1295,6 +1295,26 @@ void direct() {
         if (l.tb != 8 && l.tb != 1) equal(std::string("RGB555: ") + l.name + " has pixels both ways", hidden > 50 && hidden < 1400, 1);
     }
 
+    // T is false for a CLUT pixel, though its byte's top bit is set, and plane B's though channel 1's
+    // is: code 2 never transparent, 10 always. Plane A is read, and always transparent, for plane B's.
+    for (int n = 0; n < 4; ++n) {
+        const bool b = n & 1, inverse = n & 2;
+        const unsigned code = inverse ? 10 : 2;
+        part.put(0x200400, {0x78000000, 0xdc00003f, 0x10000000, 0x50000000 | B});
+        part.put(0x400, {0x78000000, 0xc0000000 | (b ? 0x303u : 0x3u), 0xc1800000 | (b ? code << 8 : code), 0xc2000000,
+                         0xd800000c, 0xdb00003f, 0xd0000000, 0x10000000, 0x50000000 | A});
+        part.shown();
+        unsigned backdrop = 0, top = 0;
+        for (unsigned line = 0; line < 2; ++line)
+            for (unsigned px = 0; px < 768; ++px) {
+                backdrop += part.pixel(line, px) == BACKDROP;
+                top += (b ? pixels[384 * line + px / 2] & 0x80 : pixels[384 * line + px / 2] & 0x8000) != 0;
+            }
+        char name[96];
+        std::snprintf(name, sizeof name, "RGB555: code %u on a CLUT7 plane %c sees no transparency bit", code, b ? 'B' : 'A');
+        equal(name, backdrop == (inverse ? 1536u : 0u) && top > 300 && top < 1236, 1);
+    }
+
     // Both CM bits clear and bitmaps on both channels, or plane B is transparent.
     for (int n = 0; n < 4; ++n) {
         const bool cm = n < 2, ch2 = n & 1;
