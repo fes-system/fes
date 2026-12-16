@@ -201,8 +201,9 @@ The film's video sectors have a coding byte of 0, which reads as CLUT4,
 but their bytes cluster at 0 and hF; in six of MAME's pictures of the
 film no pixel pair has two different halves; and the core plays the film
 as MAME does loading only CLUT7 and DYUV methods, with CM never set. So
-the byte is taken as unset there. The rest of the disc is not checked. It stopped the core instead:
-after the player's start screen the picture stayed black while the ROM
+the byte is taken as unset there. The rest of the disc is not checked.
+
+The bumper stopped the core at first: after the player's start screen the picture stayed black while the ROM
 played the whole of its first film, the AIM bumper, to the end of the
 file and beyond, with both planes' weights left at 0. The ROM took every
 data sector by DMA but never heard of the audio ones, which went
@@ -234,6 +235,17 @@ to 0.96 in the quiet fade at the end; MAME's is 0.4% quieter and about 20
 higher, with the rest under 80, which as before a recording from another
 machine's mixer cannot settle. After the bumper the ROM selects no audio
 channel at all, and the menu gives no sound.
+
+Played with the pointer, through Person vs Machine, Novice, silver, Play
+All and Start Game, the core shows what MAME shows on every screen, then
+the cartoon and the board. The Choose Music screen is where the h78 bit
+below was found: before it, the Composer and Playlist lists were empty,
+and on the Exit path the core held the last credits page where MAME goes
+on to the copyright warning, which is the same CLUT4 plane. Both now show.
+The music MAME plays from the board on is not heard on the core yet: its
+first play stops at the music file's first sector, and after the copyright
+warning the core's screen stays dark where MAME's Mono-I goes to its own
+shell.
 
 Region control: in 1250 million clocks the title loads no region register
 with anything in it, but the player's own start screen does, with the
