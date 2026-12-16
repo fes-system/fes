@@ -16,7 +16,7 @@ no board top, no package and no recipe.
 | Clock and non-volatile RAM | `rtl/cdi_m48t08.sv`: the M48T08's 8K bytes and its clock and calendar, with the read, write and stop bits. It takes a pulse each second from the machine. Nothing loads or saves its contents yet |
 | Slave processor, host side | `rtl/cdi_hc05i8_host.sv`: the MC68HC05i8's M68000 interface as the 68070 sees it, four channels of four-byte FIFOs each way with their status, interrupt and mode registers. The microcontroller's side is ports |
 | Slave processor, program | `rtl/cdi_slave.sv`: a stand-in, not the microcontroller's program, which is not public. It takes everything the host sends, answers a query (`hF0`-`hFF`) with a four-byte reply, and sends each of two pointers to the host as Philips' absolute coordinate device, when its state changes and at most about 29 times a second. The pointers are inputs shaped as `fes.pointer.absolute` gives them; nothing drives them yet. The channel to the CD drive is passed out untouched. **Not written:** the front display, the keys and remote control, a relative device (mouse or pad), and what any command other than a query does |
-| MCD221 CD interface and audio processor | `rtl/cdi_mcd221.sv`: a sector's way to the host. Frames from the drive go into its two sets of data and Q buffers in turn, with the flags in BMAN, the bits in ISR and the interrupt on INT2N; the host takes a sector out through the 68070's DMA channel 1; CCR turns decoding on and off; the identification register reads `hCD02`. Sound: an audio sector of a channel set in TACS goes to the two ADPCM buffers in turn instead of to the host, and the audio processor plays them, started and stopped through APCR, at 37.8 or 18.9 kHz, in mono or stereo, each sample through `rtl/cdi_adpcm.sv`, the 4-bit decoder of Philips' patent; it answers a request for its interrupt. **Not written:** 8-bit sound (level A), emphasis, CD-DA, mixing and volume, sound from buffers the host fills, file selection and the channel masks, a sector's or Q's error flags, R-W subcode, the self test. The microcode the ROM downloads is held and not run |
+| MCD221 CD interface and audio processor | `rtl/cdi_mcd221.sv`: a sector's way to the host. Frames from the drive go into its two sets of data and Q buffers in turn, with the flags in BMAN, the bits in ISR and the interrupt on INT2N; the host takes a sector out through the 68070's DMA channel 1; CCR turns decoding on and off; the identification register reads `hCD02`. Sound: an audio sector of a channel set in TACS goes to the two ADPCM buffers in turn, the host given only its header, subheader and Q, and the audio processor plays them, started and stopped through APCR, at 37.8 or 18.9 kHz, in mono or stereo, each sample through `rtl/cdi_adpcm.sv`, the 4-bit decoder of Philips' patent; it answers a request for its interrupt. **Not written:** 8-bit sound (level A), emphasis, CD-DA, mixing and volume, sound from buffers the host fills, file selection and the channel masks, a sector's or Q's error flags, R-W subcode, the self test. The microcode the ROM downloads is held and not run |
 | CD drive | `rtl/cdi_drive.sv`: a stand-in for the drive half of the IKAT's program, the CD7 and the disc, on the slave's channel D. It answers status, disc start and drive kind, opens and closes a tray, goes to a time and sends frames at 75 a second (a sector from the media port and its Q), sends a table of contents in the lead-in, holds, goes on and stops. The disc is one data track. **Not written:** audio tracks and CD-DA, more than one session, the drive's errors and its service tests, seek times that depend on distance. Nothing feeds the media port yet outside a bench |
 | Digital video | **Not written** |
 
@@ -195,6 +195,24 @@ never set, by a DCR write or by a display-parameters instruction (only
 h70000000, h78000400 and h78000402 are loaded). Its 26 pictures and its sound are the same, byte for byte, with
 768 pixels a line as with 384, and with RGB555 written. Only this title
 has been run, so nothing here comes from a disc that uses CLUT4 or RGB555.
+
+Backgammon, a second title, has no CLUT4 or RGB555 either. Its sectors
+with a coding byte of 0, which reads as CLUT4, carry byte values
+clustered at 0 and hF, and its pictures in MAME never differ within a
+pixel pair, so the byte is taken as unset. It stopped the core instead:
+after the player's start screen the picture stayed black while the ROM
+played the whole of its first film, the AIM bumper, to the end of the
+file and beyond, with both planes' weights left at 0. The ROM took every
+data sector by DMA but never heard of the audio ones, which went
+straight to the ADPCM buffers, and one of them carries the file's only
+trigger bit. Given the audio sectors' subheaders with the data
+interrupt, the ROM reads each, takes nothing by DMA and gives the buffer
+back, which it has no reason to do unless the chip gives them, and the
+bumper plays: in 620 million clocks the core's pictures follow MAME's
+through the folding plane, the disc and the AIM logo to "A
+Philips/PolyGram Company". The title's 26 pictures and its sound are
+unchanged by it, byte for byte. This is a choice from one disc's
+behaviour, not from a document.
 
 Region control: in 1250 million clocks the title loads no region register
 with anything in it, but the player's own start screen does, with the
@@ -498,8 +516,8 @@ go on, decoding off, stop, words into the chip by DMA, the table of
 contents' four Q frames, the track's last sector and the lead-out after
 it, and the audio processor's answer. Its disc also has five regions of
 audio sectors with random sound groups, stereo and mono at 37.8 and
-18.9 kHz: an audio sector of a TACS channel gives the host its Q alone and
-lands in an ADPCM buffer; every sector played comes out whole and equal to
+18.9 kHz: an audio sector of a TACS channel gives the host its subheader in a data
+buffer, with ISR bit 0, and its Q, and lands in an ADPCM buffer; every sector played comes out whole and equal to
 the decoder restated in the bench from the patent with the module's
 choices, one after another when sectors come as fast as they play; a
 sector that comes with both buffers full is dropped and silence is played

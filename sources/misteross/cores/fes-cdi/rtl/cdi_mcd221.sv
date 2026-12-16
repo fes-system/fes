@@ -71,9 +71,14 @@
 //     give; the ROM is not seen to need either.
 //   - The registers repeat every 16 KB: the chip has address pins A13-A1.
 //   - An audio sector of a TACS channel goes to an ADPCM buffer while
-//     decoding is on, and not to a data buffer: the cdichips notes say it
-//     is decoded "without being passed to the host processor". Its Q is
-//     still given, as any sector's is.
+//     decoding is on: the cdichips notes say it is decoded "without being
+//     passed to the host processor". Its header and subheader still go to
+//     the data buffer, with its flag and ISR bit 0, and its Q is given as
+//     any sector's is: the ROM reads the subheader, takes nothing by DMA,
+//     and gives the buffer back, and without it Backgammon's first film
+//     stays black (an audio sector holds that file's trigger bit). What
+//     the data buffer holds past the subheader is not known; here the
+//     bytes before and after the sound.
 //   - The ROM writes APCR h0142 after it has set TACS and h0200 when it is
 //     done with the sound; bit 8 and bit 9 are taken as start and stop.
 //     Stopping empties both ADPCM buffers. Starting sets the decoder's
@@ -87,8 +92,8 @@
 //     played, it is played with the coding byte of the last sector that
 //     buffer took.
 //   - Stopping also points both the filling and the playing back at
-//     buffer 0; a sector that comes while both buffers are full is dropped
-//     and is not given to the host either.
+//     buffer 0; a sector that comes while both buffers are full is dropped,
+//     and the host still has its subheader.
 module cdi_mcd221 #(
     parameter int FRAME_CLOCKS = 400000    // a 75th of a second in clocks
 ) (
@@ -272,6 +277,8 @@ module cdi_mcd221 #(
                     bman[{2'b00, aset}] <= 1'b1;
                     aset <= !aset;
                 end
+                bman[set ? 3 : 2] <= 1'b1;
+                isr[0] <= 1'b1;
                 if (q_n != 4'd0) begin
                     bman[set ? 5 : 4] <= 1'b1;
                     isr[2] <= 1'b1;

@@ -402,12 +402,15 @@ void sound() {
         part.packet(200);
         part.packet(4 * FRAME);
         uint16_t isr[2];
+        uint32_t sub = 0;
         for (unsigned f = 0; f < 2; ++f) {
             part.interrupt(2 * FRAME);
             isr[f] = part.read(ISR);
+            if (f) sub = uint32_t(part.read(DATA1 + 4)) << 16 | part.read(DATA1 + 6);
             part.write(BMAN, 0x003c);
         }
-        equal("sound: a data sector, then an audio one of TACS: its Q alone for the host", uint32_t(isr[0]) << 16 | isr[1], 0x00050004);
+        equal("sound: a data sector, then an audio one of TACS: the host has both", uint32_t(isr[0]) << 16 | isr[1], 0x00050005);
+        equal("sound: the audio sector's subheader in the data buffer", sub, 0x01036401);
         equal("sound: the audio sector is in ADPCM buffer 0", part.read(BMAN) & 3, 1);
         const size_t from = part.sound.size();
         part.write(APCR, 0x0142);
