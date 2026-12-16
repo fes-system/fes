@@ -1603,15 +1603,22 @@ void paged_packet_patch_streaming_group() {
 // U stores into the V it would pair with: V runs the byte the store wrote,
 // once. The engine cut its next head after V, and cuts it again at V.
 // Elsewhere: the same store misses the code, and the two retire as a pair.
-void packet_patch_own_pair(bool paged, bool elsewhere) {
+// Push: U is a PUSH whose dword lands on V and the bytes after it.
+void packet_patch_own_pair(bool paged, unsigned kind) {
+    enum { store, elsewhere, push };
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
-    constexpr unsigned start=0x3010, v=start+7;
-    if (paged) paged_packet_entry(m,start); else flat_packet_entry(m,start);
-    const unsigned at=elsewhere ? 0x7000 : v;
-    m.put(start,{0xc6,0x05,uint8_t(at),uint8_t(at>>8),0,0,0x41,     // MOV byte [V],41h
-                 0x43,                                             // V: INC EBX, patched to INC ECX
-                 0xf4});                                           // HLT (diagnostic stop)
+    constexpr unsigned start=0x3010, pushed=0x9090f441;  // INC ECX; HLT
+    const unsigned v=kind==push ? start+6 : start+7, at=kind==elsewhere ? 0x7000 : v;
+    if (paged) paged_packet_entry(m,start,pushed); else flat_packet_entry(m,start,pushed);
+    if (kind==push)
+        m.put(start,{0xbc,uint8_t(v+4),uint8_t((v+4)>>8),0,0,       // MOV ESP,V+4
+                     0x50,                                          // PUSH EAX
+                     0x43,0xf4,0x90,0x90});                         // V: INC EBX; HLT
+    else
+        m.put(start,{0xc6,0x05,uint8_t(at),uint8_t(at>>8),0,0,0x41, // MOV byte [V],41h
+                     0x43,                                          // V: INC EBX, patched to INC ECX
+                     0xf4});                                        // HLT (diagnostic stop)
     m.until([&]{return m.cpu.pc==start;});
     check(bool(m.cpu.cr0&0x80000000u)==paged,"own-pair patch ran in the wrong mode");
     const auto ebx=m.reg(3), ecx=m.reg(1), splits=m.cpu.split_pairs;
@@ -1621,11 +1628,11 @@ void packet_patch_own_pair(bool paged, bool elsewhere) {
         pair|=m.cpu.retire_count==2;
     }
     for (unsigned i=0;i<20;++i) m.tick();
-    const bool patched=!elsewhere;
+    const bool patched=kind!=elsewhere;
     check(m.cpu.pc==v+1 && m.cpu.stop_reason==1 && m.ram[v]==(patched ? 0x41 : 0x43) &&
           m.reg(1)==ecx+patched && m.reg(3)==ebx+!patched,
           "a store into the V of its own pair did not run V's new byte exactly once");
-    check(pair==elsewhere && m.cpu.split_pairs-splits==patched,
+    check(pair==!patched && m.cpu.split_pairs-splits==patched,
           "the store and V did not pair, or split, as the case requires");
 }
 
@@ -4440,7 +4447,7 @@ int main() {
         paged_packet_patch_behind_held_store();
         paged_packet_reset_drains_buffer();
         paged_packet_patch_streaming_group();
-        for (bool paged : {false,true}) for (bool elsewhere : {false,true}) packet_patch_own_pair(paged,elsewhere);
+        for (bool paged : {false,true}) for (unsigned kind=0;kind<3;++kind) packet_patch_own_pair(paged,kind);
         paged_packet_dma_behind_buffered_store(false); paged_packet_dma_behind_buffered_store(true);
         std::cout<<"PASS PCP5 write buffer: two stores, refills and loads behind them, code patches\n";
         paged_packet_load_chain();

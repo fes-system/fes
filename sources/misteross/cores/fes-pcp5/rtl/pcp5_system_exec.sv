@@ -203,21 +203,32 @@ module pcp5_system_exec (
     // sixteen or more bytes on leaves no successor here.
     wire [3:0] step_one = flat_fp ? flat_fp_length : head_length;
     wire [4:0] step_two = {1'b0,step_one} + {1'b0,live_lengths[step_one]};
-    wire [3:0] step = flat_pair ? step_two[3:0] : step_one;
     wire head_ends_line = front_matches && head_count == arriving_count;
     wire join_head = insn_arriving_ahead && head_ends_line && head_count != 5'd16;
     wire join_next = insn_arriving_ahead && head_ends_line;
-    // The head after this one, or after a pair, from the bytes at pc.
-    wire [127:0] next_head_bytes = 128'(next_window >> {step,3'b000});
-    // The few bytes the joined head's length is decoded from, cut apart from
-    // the head itself so that its decode does not wait for the pair.
-    wire [39:0] next_joined_tap = 40'(next_window >> {step_one,3'b000});
+    // The heads after this one and after a pair, cut side by side from the
+    // bytes at pc. Decode says last whether it paired, so flat_pair only
+    // picks one of them at the head registers.
+    (* keep *) wire [127:0] single_head_bytes = 128'(next_window >> {step_one,3'b000});
+    (* keep *) wire [127:0] pair_head_bytes = 128'(next_window >> {step_two[3:0],3'b000});
+    (* keep *) wire [31:0] single_head_eip = flat_fetch + 32'(step_one);
+    (* keep *) wire [31:0] pair_head_eip = flat_fetch + 32'(step_two[3:0]);
+    (* keep *) wire [3:0] single_head_length = live_lengths[step_one];
+    (* keep *) wire [3:0] pair_head_length = live_lengths[step_two[3:0]];
+    (* keep *) wire [4:0] single_head_count = live_counts[step_one];
+    (* keep *) wire [4:0] pair_head_count = live_counts[step_two[3:0]];
+    (* keep *) wire [4:0] single_head_room = live_rooms[step_one];
+    (* keep *) wire [4:0] pair_head_room = live_rooms[step_two[3:0]];
+    (* keep *) wire pcp5_fp_geometry_pkg::geometry_t single_head_fp_geometry = live_fp_geometry[step_one];
+    (* keep *) wire pcp5_fp_geometry_pkg::geometry_t pair_head_fp_geometry = live_fp_geometry[step_two[3:0]];
+    // The few bytes the joined head's length is decoded from.
+    wire [39:0] next_joined_tap = single_head_bytes[39:0];
     wire [3:0] next_joined_length;
     pcp5_u_length next_joined_predecode (.bytes(next_joined_tap),.u_length(next_joined_length));
     pcp5_fp_geometry_pkg::geometry_t next_joined_fp_geometry;
     if (STAGE_FP_GEOMETRY) begin : next_joined_x87
         pcp5_fp_geometry decode (.bytes(next_joined_tap[31:0]),
-            .count(5'd16),.room(live_rooms[step_one]),.geometry(next_joined_fp_geometry));
+            .count(5'd16),.room(single_head_room),.geometry(next_joined_fp_geometry));
     end else begin : no_next_joined_x87
         assign next_joined_fp_geometry = '0;
     end
@@ -380,29 +391,31 @@ module pcp5_system_exec (
             if (front_block || fetch_invalidate) begin
                 if (!front_claimed || flat_finish) head_valid <= 0;
             end else if (flat_finish) begin
-                head_eip <= flat_fetch + 32'(step);
                 // The byte extent and x87 interpretation are one snapshot.
                 if (flat_pair) begin
-                    head_valid <= !step_two[4] && live_counts[step_two[3:0]] != 0;
-                    head_bytes <= next_head_bytes;
-                    head_count <= live_counts[step_two[3:0]];
-                    head_room <= live_rooms[step_two[3:0]];
-                    head_length <= live_lengths[step_two[3:0]];
-                    if (STAGE_FP_GEOMETRY) head_fp_geometry <= live_fp_geometry[step_two[3:0]];
+                    head_eip <= pair_head_eip;
+                    head_valid <= !step_two[4] && pair_head_count != 0;
+                    head_bytes <= pair_head_bytes;
+                    head_count <= pair_head_count;
+                    head_room <= pair_head_room;
+                    head_length <= pair_head_length;
+                    if (STAGE_FP_GEOMETRY) head_fp_geometry <= pair_head_fp_geometry;
                 end else if (join_next) begin
+                    head_eip <= single_head_eip;
                     head_valid <= 1;
-                    head_bytes <= next_head_bytes;
+                    head_bytes <= single_head_bytes;
                     head_count <= 5'd16;
-                    head_room <= live_rooms[step_one];
+                    head_room <= single_head_room;
                     head_length <= next_joined_length;
                     if (STAGE_FP_GEOMETRY) head_fp_geometry <= next_joined_fp_geometry;
                 end else begin
-                    head_valid <= live_counts[step_one] != 0;
-                    head_bytes <= next_head_bytes;
-                    head_count <= live_counts[step_one];
-                    head_room <= live_rooms[step_one];
-                    head_length <= live_lengths[step_one];
-                    if (STAGE_FP_GEOMETRY) head_fp_geometry <= live_fp_geometry[step_one];
+                    head_eip <= single_head_eip;
+                    head_valid <= single_head_count != 0;
+                    head_bytes <= single_head_bytes;
+                    head_count <= single_head_count;
+                    head_room <= single_head_room;
+                    head_length <= single_head_length;
+                    if (STAGE_FP_GEOMETRY) head_fp_geometry <= single_head_fp_geometry;
                 end
             end else if (!front_claimed && !flat_start && insn_arriving_head) begin
                 head_valid <= 1;
@@ -440,7 +453,7 @@ module pcp5_system_exec (
         for (int n=0; n<31; n++)
             if (!reset && n < int'(insn_extent)) assert (next_window[n*8+:8] == insn_window[n*8+:8]);
         if (head_updates && flat_finish && !flat_pair && join_next)
-            assert (next_head_bytes == 128'(joined_wide >> {step_one,3'b000}));
+            assert (single_head_bytes == 128'(joined_wide >> {step_one,3'b000}));
         if (head_updates && !flat_finish && !front_claimed && !flat_start && !insn_arriving_head && join_head)
             assert (next_window[127:0] == joined_head_bytes);
         if (!reset && insn_arriving_head)
