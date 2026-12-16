@@ -22,6 +22,42 @@ module fes_firmware_upload #(
     parameter [31:0] BYTES = 32'd16384
 ) (
     input  wire          clk,
+    input  wire [31:0]   gpo,
+    output wire [31:0]   gpi,
+    output wire [31:0]   mailbox_gpo,
+    input  wire [31:0]   mailbox_gpi,
+    input  wire          exec_reset,
+    output wire          ready,
+    output wire [AW-1:0] write_addr,
+    output wire [15:0]   write_data,
+    output wire [1:0]    write_enable,
+    input  wire          write_ready
+);
+    fes_firmware_upload_resettable #(
+        .AW(AW),
+        .BYTES(BYTES)
+    ) core (
+        .clk(clk),
+        .reset(1'b0),
+        .gpo(gpo),
+        .gpi(gpi),
+        .mailbox_gpo(mailbox_gpo),
+        .mailbox_gpi(mailbox_gpi),
+        .exec_reset(exec_reset),
+        .ready(ready),
+        .write_addr(write_addr),
+        .write_data(write_data),
+        .write_enable(write_enable),
+        .write_ready(write_ready)
+    );
+endmodule
+
+/* verilator lint_off DECLFILENAME */
+module fes_firmware_upload_resettable #(
+    parameter integer AW = 14,
+    parameter [31:0] BYTES = 32'd16384
+) (
+    input  wire          clk,
     input  wire          reset,
     input  wire [31:0]   gpo,
     output wire [31:0]   gpi,
@@ -209,3 +245,4 @@ module fes_firmware_upload #(
         end
     end
 endmodule
+/* verilator lint_on DECLFILENAME */

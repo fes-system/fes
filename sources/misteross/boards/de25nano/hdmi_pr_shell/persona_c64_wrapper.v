@@ -63,7 +63,7 @@ module hdmi_pr_realcore_slot_c64 (
     wire [15:0] display_argument;
 
     /* verilator lint_off PINCONNECTEMPTY */
-    fes_firmware_upload #(.AW(16), .BYTES(FIRMWARE_BYTES)) firmware (
+    fes_firmware_upload_resettable #(.AW(16), .BYTES(FIRMWARE_BYTES)) firmware (
         .clk(clk),
         .reset(reset_q),
         .gpo(gpo_q),
@@ -78,7 +78,7 @@ module hdmi_pr_realcore_slot_c64 (
         .write_ready(1'b1)
     );
 
-    fes_computer_mailbox_core #(
+    fes_computer_mailbox_core_resettable #(
         .ENABLE_KEYBOARD(1),
         .ENABLE_PORTS(1),
         .ENABLE_AUDIO(1),

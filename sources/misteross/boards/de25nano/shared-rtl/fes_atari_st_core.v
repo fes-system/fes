@@ -43,7 +43,7 @@ module fes_atari_st_core #(
     wire [1:0] firmware_write_enable;
     wire firmware_write_ready;
     fes_firmware_upload #(.AW(18), .BYTES(32'd196608)) firmware (
-        .clk(clk_sys), .reset(1'b0), .gpo(gpo), .gpi(gpi),
+        .clk(clk_sys), .gpo(gpo), .gpi(gpi),
         .mailbox_gpo(mailbox_gpo), .mailbox_gpi(mailbox_gpi), .exec_reset(exec_reset),
         .ready(), .write_addr(firmware_write_addr), .write_data(firmware_write_data),
         .write_enable(firmware_write_enable), .write_ready(firmware_write_ready)
@@ -71,7 +71,7 @@ module fes_atari_st_core #(
         .UNIT0_MIN(`FES_COMPUTER_ATARI_ST_FLOPPY_GEOMETRY_MIN_BYTES),
         .UNIT0_MAX(`FES_COMPUTER_ATARI_ST_FLOPPY_GEOMETRY_MAX_BYTES)
     ) gp_mailbox (
-        .clk(clk_sys), .reset(1'b0), .gpo(mailbox_gpo), .build_id(BUILD_ID), .gpi(mailbox_gpi),
+        .clk(clk_sys), .gpo(mailbox_gpo), .build_id(BUILD_ID), .gpi(mailbox_gpi),
         .exec_reset(exec_reset), .keyboard_rows(keyboard), .controller_buttons(controller_buttons),
         .mouse_valid(mouse_valid), .mouse_dx(mouse_dx), .mouse_dy(mouse_dy),
         .mouse_buttons(mouse_buttons), .mouse_ready(mouse_ready),

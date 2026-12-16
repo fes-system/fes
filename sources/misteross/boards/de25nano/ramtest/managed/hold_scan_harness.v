@@ -19,7 +19,7 @@ module fes_de25_ramtest_hold_scan_harness (
     fes_de25_ramtest_hold_guard guard (.clk(clk), .gpo(gpo), .mailbox_gpi(gpi),
         .drained(drained), .mailbox_gpo(mailbox_gpo), .hold_requested(hold_requested));
     fes_computer_mailbox_core mailbox_inst (
-        .clk(clk), .reset(1'b0), .gpo(mailbox_gpo), .build_id(128'd1), .gpi(gpi),
+        .clk(clk), .gpo(mailbox_gpo), .build_id(128'd1), .gpi(gpi),
         .exec_reset(exec_reset), .keyboard_rows(), .controller_buttons(),
         .mouse_valid(), .mouse_dx(), .mouse_dy(), .mouse_buttons(), .mouse_ready(1'b0),
         .media_write_addr(), .media_write_data(), .media_write_enable(), .media_write_unit(),
