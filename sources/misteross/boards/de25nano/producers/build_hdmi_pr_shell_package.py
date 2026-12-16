@@ -26,11 +26,10 @@ from boards.de25nano.package.export_core_package import (
     _is_read_only, _publish_no_replace, _snapshot_regular, _write_sealed,
     build_identity, encode_build_record, source_input_closure,
 )
-from boards.de25nano.pc386 import build as pc386_build
 from boards.de25nano.producers import build_menu_package as common
-from boards.de25nano.producers import build_zx81_package as zx81_pkg
-from boards.de25nano.zx81 import firmware as zx81_firmware
-from scripts import pc386_quartus
+from boards.de25nano.producers.hdmi_pr_shell_personas import (
+    PERSONA_ORDER, PERSONAS, PERSONA_SHELL_FILES, PERSONA_ONLY_PATHS, persona_source_roots,
+)
 from scripts.fes_build_common import AuthenticatedTool, BuildError, _require_clean_source as require_clean_source
 from scripts.quartus_tools import quartus_lease
 from scripts.input_identity import with_identities
@@ -79,52 +78,6 @@ CSR_OFFSETS = {
     'fes_pr_bridge_win_ctrl': '0x10400',
 }
 
-PERSONA_ORDER = ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum', 'c64')
-PERSONAS = {
-    'idle': {
-        'hardware_id': 0xc0030001,
-        'core_id': 'fes.menu',
-        'revision': 'persona_idle_b2',
-        'entity': 'hdmi_pr_realcore_slot_idle',
-    },
-    'zx81': {
-        'hardware_id': 0xc0030002,
-        'core_id': 'fes.zx81',
-        'revision': 'persona_zx81_b2',
-        'entity': 'hdmi_pr_realcore_slot_zx81',
-    },
-    '486sx': {
-        'hardware_id': 0xc0030003,
-        'core_id': 'fes.pc386',
-        'revision': 'persona_486sx_b2',
-        'entity': 'hdmi_pr_realcore_slot_486sx',
-    },
-    'pong': {
-        'hardware_id': 0xc0030004,
-        'core_id': 'fes.pong',
-        'revision': 'persona_pong_b2',
-        'entity': 'hdmi_pr_realcore_slot_pong',
-    },
-    'riscv': {
-        'hardware_id': 0xc0030005,
-        'core_id': 'fes.riscv',
-        'revision': 'persona_riscv_b2',
-        'entity': 'hdmi_pr_realcore_slot_riscv',
-    },
-    'spectrum': {
-        'hardware_id': 0xc0030006,
-        'core_id': 'fes.spectrum',
-        'revision': 'persona_spectrum_b2',
-        'entity': 'hdmi_pr_realcore_slot_spectrum',
-    },
-    'c64': {
-        'hardware_id': 0xc0030007,
-        'core_id': 'fes.c64',
-        'revision': 'persona_c64_b2',
-        'entity': 'hdmi_pr_realcore_slot_c64',
-    },
-}
-
 # Roots the static shell (pr_base_b2 plus its idle slot) reads whatever
 # personas are selected. SHELL_DIR also holds files only persona revisions
 # stage; PERSONA_SHELL_FILES takes those out of the static identity. Any other
@@ -147,28 +100,13 @@ STATIC_SOURCE_ROOTS = (
     'boards/de25nano/producers/build_menu_package.py',
 )
 
-# Persona tooling the recipe always records but the static shell never reads:
-# the zx81 producer (imported for its source roots) and the 486sx firmware
-# builder. They stay in every build record, outside the static identity.
+# Persona registry, staging and supporting tools are recorded for every build
+# and bound into persona keys, outside the static shell identity.
 PERSONA_TOOL_ROOTS = (
+    'boards/de25nano/producers/hdmi_pr_shell_personas.py',
+    'boards/de25nano/link-proof/hdmi-shell-explore/persona_staging.py',
     'boards/de25nano/producers/build_zx81_package.py',
     'scripts/build_pc386_firmware.py',
-)
-
-# Files under SHELL_DIR that only explore.stage_<persona>_sources copies in.
-PERSONA_SHELL_FILES = {
-    'zx81': ('persona_zx81_wrapper.v',),
-    '486sx': ('persona_486sx_wrapper.v', 'persona_486sx_b2.sdc'),
-    'pong': ('persona_pong_wrapper.v', 'persona_pong_b2.sdc'),
-    'riscv': ('persona_riscv_wrapper.v', 'persona_riscv_b2.sdc'),
-    'spectrum': ('spectrum_pr_tape_store.v', 'persona_spectrum_wrapper.v', 'persona_spectrum_b2.sdc'),
-    'c64': ('c64_pr_disk_store.v', 'persona_c64_wrapper.v', 'persona_c64_b2.sdc'),
-    # Synchronous-reset PR-slot mailbox/firmware variants staged by the
-    # spectrum and c64 persona revisions only.
-    'spectrum+c64': ('fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v'),
-}
-PERSONA_ONLY_PATHS = frozenset(
-    f'{SHELL_DIR}/{name}' for names in PERSONA_SHELL_FILES.values() for name in names
 )
 
 # Build-record parameters that set up the static shell. `personas` is a
@@ -329,11 +267,6 @@ def _authenticate_tools(root, *, cache_root=None):
     return common._authenticate_tools(root, cache_root=cache_root)
 
 
-def _repo_rel(path: str) -> str:
-    prefix = 'sources/misteross/'
-    return path[len(prefix):] if path.startswith(prefix) else path
-
-
 def static_source_roots(root: Path) -> list[str]:
     """Return sorted source roots read by the static shell build, whatever personas are selected."""
     roots = set(STATIC_SOURCE_ROOTS)
@@ -355,83 +288,6 @@ def source_roots_for(root: Path, personas: tuple[str, ...]) -> list[str]:
     for pid in personas:
         roots.update(persona_source_roots(pid))
     return sorted(roots)
-
-
-def persona_source_roots(pid: str) -> set[str]:
-    """Return the source roots one persona adds to the shell; the idle slot adds none."""
-    if pid not in PERSONAS:
-        raise BuildError('unknown HDMI+PR persona: ' + str(pid))
-    roots: set[str] = set()
-    if pid == 'zx81':
-        roots.update(zx81_pkg.SOURCE_ROOTS)
-        roots.update(('boards/de25nano/zx81', 'boards/de25nano/zx81-hps', 'cores/fes-zx81/openrom'))
-        roots.update(_repo_rel(path) for path in zx81_firmware.INPUTS)
-        # explore.stage_zx81_sources copies these beside the zx81 producer roots.
-        roots.update(('boards/de25nano/shared-rtl/fes_zx81_core.v', 'cores/fes-zx81/rtl/zx81_video_720p.v'))
-    if pid == '486sx':
-        roots.update((
-            'boards/de25nano/pc386',
-            'cores/fes-pc386/rtl',
-            'cores/fes-pc386/vendor/opl2_fpga',
-            'cores/fes-pc386/firmware',
-            'cores/fes-pc386/toolchain.lock',
-            'cores/fes-common/rtl/i386',
-            'cores/fes-common/vendor/kf8253',
-            'cores/fes-common/vendor/kf8259',
-            'cores/fes-common/rtl/fes_dma8237.sv',
-            'cores/fes-common/rtl/fes_hps_ddr_guard.v',
-            'cores/fes-common/generated/fes_application.vh',
-            'scripts/pc386_quartus.py',
-            'scripts/yosys_netlist.py',
-            'scripts/fit_i386_device.py',
-            'scripts/build_pc386_firmware.py',
-        ))
-        roots.update(pc386_quartus.MACHINE_SOURCES)
-        roots.update(_repo_rel(path) for path in pc386_build.SOURCES)
-    if pid == 'pong':
-        roots.update((
-            'cores/pong/rtl/pong_game.sv',
-            'cores/fes-pong/rtl/fes_gp.v',
-            'cores/fes-pong/generated/fes_gp.vh',
-            'cores/fes-common/rtl/fes_video_720p.v',
-            'boards/de25nano/shared-rtl/fes_gp_crossing.v',
-        ))
-    if pid == 'riscv':
-        roots.update((
-            'cores/fes-riscv/rtl',
-            'cores/fes-riscv/firmware',
-            'cores/fes-common/rtl/riscv',
-            'cores/fes-common/rtl/fes_video_720p.v',
-            'cores/fes-common/rtl/fes_application_gp.v',
-            'cores/fes-common/generated/fes_application.vh',
-            'boards/de25nano/shared-rtl/fes_gp_crossing.v',
-        ))
-    if pid == 'spectrum':
-        roots.update((
-            'boards/de25nano/spectrum/derive.py',
-            'boards/de25nano/shared-rtl/fes_computer_mailbox.v',
-            'boards/de25nano/shared-rtl/fes_firmware_upload.v',
-            'boards/de25nano/shared-rtl/fes_spectrum_firmware_rom.v',
-            'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh',
-            'cores/fes-common/rtl/z80',
-            'cores/fes-spectrum/rtl',
-            'cores/fes-zx81/expansions/zonx_ay.v',
-        ))
-    if pid == 'c64':
-        roots.update((
-            'boards/de25nano/c64/derive.py',
-            'boards/de25nano/shared-rtl/fes_computer_mailbox.v',
-            'boards/de25nano/shared-rtl/fes_firmware_upload.v',
-            'boards/de25nano/shared-rtl/fes_c64_firmware_rom.v',
-            'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh',
-            'cores/fes-common/generated/fes_computer.vh',
-            'cores/fes-common/rtl/cpu6502',
-            'cores/fes-c64/rtl',
-        ))
-    if pid != 'idle' and not roots:
-        # Without roots its cache key would bind only the persona tooling.
-        raise BuildError('HDMI+PR persona has no declared source roots: ' + pid)
-    return roots
 
 
 def persona_source_inputs(root: Path, record_inputs: dict, static_shell: dict, pid: str) -> dict:
@@ -1062,7 +918,7 @@ def export_bundle(destination: Path, *, record_bytes: bytes, signoff: dict, shel
 # Entries are written only after the whole build has passed sign-off and the
 # end-of-build input re-check. Every reuse re-hashes the blob it copies and
 # re-runs the row checks; an entry that fails is rejected and rebuilt.
-CACHE_FORMAT = 2
+CACHE_FORMAT = 3
 CACHE_ENV = 'FES_DE25_HDMI_PR_CACHE_DIR'
 CACHE_DOMAIN = b'fes-de25-hdmi-pr-build-cache'
 STATIC_CACHE_KIND = 'de25-hdmi-pr-static-snapshot'
