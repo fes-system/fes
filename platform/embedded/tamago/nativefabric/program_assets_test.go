@@ -50,8 +50,14 @@ func encodeTestPNGBytes(t *testing.T, w, h int, c color.RGBA) []byte {
 
 func buildTestAssetsDiskStore(t *testing.T, ext4Files map[string][]byte, fatFiles map[string][]byte) *packagestore.Store {
 	t.Helper()
-	mke2fs, err := exec.LookPath("mke2fs")
-	if err != nil {
+	var mke2fs string
+	for _, p := range []string{"mke2fs", "/usr/sbin/mke2fs"} {
+		if found, err := exec.LookPath(p); err == nil {
+			mke2fs = found
+			break
+		}
+	}
+	if mke2fs == "" {
 		t.Skip("mke2fs unavailable")
 	}
 	mformat, err := exec.LookPath("mformat")
@@ -282,8 +288,8 @@ func TestReadStartupRoomsThemesArtworkAndThumbCache(t *testing.T) {
 		t.Fatalf("covers = %#v", covers)
 	}
 
-	f, _, _ := backendFixture(t)
-	backend, err := NewProgramBackend(f.s, entries)
+	r, _ := mixedMenuTest(t)
+	backend, err := NewProgramBackend(r.f.s, entries)
 	if err != nil {
 		t.Fatalf("NewProgramBackend: %v", err)
 	}
