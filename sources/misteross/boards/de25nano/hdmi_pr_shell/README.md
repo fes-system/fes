@@ -148,3 +148,37 @@ verifiers are this producer, FogCast `internal/hdmiprshell`, libmister-runtime
 `de25_hdmi_pr_shell.cpp` and TamaGo `prshell`. All of them refuse format 1
 bundles, and a format 2 bundle whose `control_build_id` uses the old
 `build_id` derivation. Format 1 bundles must be rebuilt.
+
+### Build cache
+The producer reuses compiled parts across runs. It compiles `pr_base_b2` only
+when the static snapshot is not cached, and compiles only the personas without
+a cache entry. It then signs off and seals the bundle from cached and fresh
+parts together. A cached part gives the same bundle bytes as a fresh build of
+the same inputs.
+
+- Location: `--build-cache-dir`, else `$FES_DE25_HDMI_PR_CACHE_DIR`, else
+  `$XDG_CACHE_HOME/fes/de25-hdmi-pr-shell` (`~/.cache/...`). The producer
+  refuses a directory inside the source tree or overlapping
+  `--toolchain-cache-root`. `--no-build-cache` compiles everything and neither
+  reads nor writes the cache.
+- Static snapshot entry (`static/<key>.json`): `root_b2.qdb`, the packaged
+  `shell.core.rbf`, the `pr_base_b2` compile row (timing and SOF POF0 evidence)
+  and the `shell.core.rbf` PFG integrity row. Its key is a SHA-256 over the
+  manifest's `static_shell` (static source inputs, tools and parameters), so a
+  persona-only change reuses it.
+- Persona entry (`persona/<key>.json`): the persona's `slot0` RBF and its
+  compile row (timing, root-partition reuse, `slot0` integrity and POF0). Its key
+  binds the static key, `root_qdb_sha256`, the persona spec and the persona's
+  own record inputs: its roots, its persona-only shell files and the persona
+  tooling.
+- File bytes live in `blobs/<sha256>`. Every file and entry is written to
+  `tmp/`, fsynced and renamed into place.
+- On reuse the producer re-hashes every blob as it copies it and re-runs the
+  sign-off row checks on the cached evidence. An entry whose bytes, identity or
+  `root_qdb_sha256` differ is rejected and that part is rebuilt.
+- The producer writes entries only after the whole build passes sign-off and the
+  end-of-build input re-check. A failed build caches nothing.
+- `build-summary.json` records the cache directory, each part's key, whether
+  it came from `cache` or was `compiled`, any rejection reason,
+  `compiled_revisions` and `parts_sha256`. The sealed bundle format does not
+  change.
