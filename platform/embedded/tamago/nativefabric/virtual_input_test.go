@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package nativefabric
+
+import (
+	"context"
+	"encoding/binary"
+	"net/http"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
+)
+
+func TestVirtualMultiSourceKeyboardMenuCoreAndPhysicalMerge(t *testing.T) {
+	ctx := context.Background()
+	f, b, c := backendFixture(t)
+	src := newFakeMultiSource()
+	virt := NewVirtualMultiSource(src)
+	defer virt.Close()
+
+	p, err := NewProgramMultiInputPlatform(&programInputBase{}, b, virt, multiTestConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Arm startup neutral fences.
+	multiNext(t, p, "arm neutral")
+
+	// Physical key held + virtual key pressed: merged report must include both keys.
+	src.keys([8]byte{0x02, 0, 0x04}) // Left Shift + 'a'
+	if _, apiErr := virt.DevInputKeyboard(ctx, agentapi.DevKeyboardRequest{Action: "press", Key: "b"}); apiErr != nil {
+		t.Fatalf("virtual press: %v", apiErr)
+	}
+	frame, err := p.Next(ctx)
+	if err != nil {
+		t.Fatalf("Next merged press: %v", err)
+	}
+	if frame.Text != "bA" {
+		t.Fatalf("merged Text = %q, want %q", frame.Text, "bA")
+	}
+
+	// Release virtual 'b' and physical 'a'.
+	if _, apiErr := virt.DevInputKeyboard(ctx, agentapi.DevKeyboardRequest{Action: "release", Key: "b"}); apiErr != nil {
+		t.Fatalf("virtual release: %v", apiErr)
+	}
+	src.keys([8]byte{})
+	multiNext(t, p, "release both keyboards")
+
+	// Tap 'o' in MENU emits CmdSettings cleanly.
+	if _, apiErr := virt.DevInputKeyboard(ctx, agentapi.DevKeyboardRequest{Action: "tap", Key: "o", HoldMS: 15}); apiErr != nil {
+		t.Fatalf("virtual tap 'o': %v", apiErr)
+	}
+	multiNext(t, p, "menu tap 'o' opens Settings", tenfoot.CmdSettings)
+
+	// Launch core and verify virtual keyboard typing reaches computer rows and Ctrl+Alt+Esc returns.
+	if _, err := c.Launch(ctx, "native-0"); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	multiNext(t, p, "enter ProgramRunning")
+
+	if _, apiErr := virt.DevInputKeyboard(ctx, agentapi.DevKeyboardRequest{Action: "press", Key: "enter"}); apiErr != nil {
+		t.Fatalf("virtual press enter in core: %v", apiErr)
+	}
+	multiNext(t, p, "poll core enter")
+	if got := f.cpu.keyboardRows[2] & (1 << (0x28 % 16)); got == 0 {
+		t.Fatalf("expected enter usage in core keyboardRows[2], got %v", f.cpu.keyboardRows)
+	}
+	if _, apiErr := virt.DevInputKeyboard(ctx, agentapi.DevKeyboardRequest{Action: "release", Key: "enter"}); apiErr != nil {
+		t.Fatalf("virtual release enter: %v", apiErr)
+	}
+	multiNext(t, p, "release enter in core")
+
+	// Ctrl+Alt+Esc (0x01|0x04 = 0x05) stops the running core and returns CmdStop ("s").
+	if _, apiErr := virt.DevInputKeyboard(ctx, agentapi.DevKeyboardRequest{Action: "tap", Key: "escape", Modifiers: 0x05, HoldMS: 15}); apiErr != nil {
+		t.Fatalf("virtual Ctrl+Alt+Esc: %v", apiErr)
+	}
+	multiNext(t, p, "Ctrl+Alt+Esc emits CmdStop", tenfoot.CmdStop)
+	if _, err := c.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
+func TestVirtualMultiSourceGamepadsAndMouseAndReset(t *testing.T) {
+	ctx := context.Background()
+	var prefs *ProgramPreferences
+	f, b, c := backendFixture(t, func(fix *serviceFixture) {
+		var err error
+		prefs, err = LoadProgramPreferences(ctx, fix.s.state.store, false)
+		if err != nil {
+			t.Fatalf("LoadProgramPreferences: %v", err)
+		}
+		if err := fix.s.AttachPreferences(prefs); err != nil {
+			t.Fatalf("AttachPreferences: %v", err)
+		}
+	})
+	client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 5 * time.Second})
+	app := tenfoot.NewApp(client, 1280, 720, 40)
+	if err := app.SetPreferenceStore(prefs); err != nil {
+		t.Fatalf("SetPreferenceStore: %v", err)
+	}
+
+	src := newFakeMultiSource()
+	virt := NewVirtualMultiSource(src)
+	defer virt.Close()
+	cfg := multiTestConfig()
+	cfg.App = app
+	cfg.Preferences = prefs
+	p, err := NewProgramMultiInputPlatform(&programInputBase{}, b, virt, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Arm neutral.
+	multiNext(t, p, "arm neutral")
+
+	// Attach a virtual generic HID pad (NoGuide=true) and a virtual DualSense (BT).
+	if st, apiErr := virt.DevInputGamepad(ctx, agentapi.DevGamepadRequest{
+		Action: "attach",
+		ID:     1000,
+		Kind:   "hid",
+		Name:   "HIL Virtual SNES",
+	}); apiErr != nil || len(st.Gamepads) != 1 || st.Gamepads[0].Player != 1 {
+		t.Fatalf("attach virtual HID: st=%+v err=%v", st, apiErr)
+	}
+	if st, apiErr := virt.DevInputGamepad(ctx, agentapi.DevGamepadRequest{
+		Action:    "attach",
+		ID:        1001,
+		Kind:      "dualsense",
+		Bluetooth: true,
+	}); apiErr != nil || len(st.Gamepads) != 2 || st.Gamepads[1].Player != 2 {
+		t.Fatalf("attach virtual DualSense: st=%+v err=%v", st, apiErr)
+	}
+	multiNext(t, p, "sync Tenfoot virtual pad topology")
+
+	// Verify Tenfoot sees both virtual pads with correct families and prompt glyphs.
+	if app.Snapshot().Gamepads != 2 {
+		t.Fatalf("Tenfoot Gamepads = %d, want 2", app.Snapshot().Gamepads)
+	}
+	if _, apiErr := virt.DevInputGamepad(ctx, agentapi.DevGamepadRequest{
+		Action:  "tap",
+		ID:      1001,
+		Buttons: []string{"north"},
+		HoldMS:  15,
+	}); apiErr != nil {
+		t.Fatalf("DualSense tap north: %v", apiErr)
+	}
+	multiNext(t, p, "DualSense north sets PS glyphs", tenfoot.CmdDetails)
+	if got := app.Snapshot().Prompts["A"]; got != string(gfx.PromptRune(gfx.PromptPlayStation, gfx.PromptSouth)) {
+		t.Fatalf("Prompts[A] = %q, want PlayStation rune", got)
+	}
+
+	// Generic virtual HID pad Select+Start opens Settings (NoGuide=true).
+	if _, apiErr := virt.DevInputGamepad(ctx, agentapi.DevGamepadRequest{
+		Action:  "tap",
+		ID:      1000,
+		Buttons: []string{"select", "start"},
+		HoldMS:  15,
+	}); apiErr != nil {
+		t.Fatalf("Generic Select+Start tap: %v", apiErr)
+	}
+	multiNext(t, p, "Generic Select+Start opens Settings", tenfoot.CmdSettings)
+
+	if _, err := c.Launch(ctx, "native-0"); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+
+	// Re-open Computer handle advertising GamepadPorts and MouseRelative.
+	wantCaps := cg.FesComputerCapabilityVideoFixed720p60 | cg.FesComputerCapabilityKeyboardHid | cg.FesComputerCapabilityGamepadPorts | cg.FesComputerCapabilityMouseRelative
+	f.cpu.words[7] = uint16(wantCaps)
+	var build [16]byte
+	for i := range 8 {
+		binary.LittleEndian.PutUint16(build[2*i:], f.cpu.words[8+i])
+	}
+	reopened, reopenErr := computer.Open(ctx, f.s.state.computer.port, computerLimits(), computer.Identity{
+		Capabilities: wantCaps,
+		Build:        build,
+	})
+	if reopenErr != nil {
+		t.Fatalf("reopen Computer: %v", reopenErr)
+	}
+	f.s.state.computer.control = reopened
+	f.s.state.viewMu.Lock()
+	f.s.state.capabilities = wantCaps
+	f.s.state.viewMu.Unlock()
+
+	multiNext(t, p, "enter ProgramRunning")
+
+	// Concurrently click virtual mouse & drive virtual pad D-Pad Left + A while polling.
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, _ = virt.DevInputMouse(ctx, agentapi.DevMouseRequest{Action: "click", DX: 7, DY: -4, Buttons: 1, HoldMS: 15})
+	}()
+	if _, apiErr := virt.DevInputGamepad(ctx, agentapi.DevGamepadRequest{
+		Action:  "state",
+		ID:      1000,
+		Buttons: []string{"left", "a"},
+	}); apiErr != nil {
+		t.Fatalf("virtual pad state in core: %v", apiErr)
+	}
+	for i := 0; i < 4; i++ {
+		if _, err := p.Next(ctx); err != nil {
+			t.Fatalf("Next during core: %v", err)
+		}
+		time.Sleep(8 * time.Millisecond)
+	}
+	wg.Wait()
+	if f.cpu.mouseWrites == 0 || f.cpu.controllerPorts[0] == 0 {
+		t.Fatalf("expected mouse and controller port writes: mouseWrites=%d port0=%#x", f.cpu.mouseWrites, f.cpu.controllerPorts[0])
+	}
+
+	// Generic Select+Start in running core triggers CmdStop ("s").
+	if _, apiErr := virt.DevInputGamepad(ctx, agentapi.DevGamepadRequest{
+		Action:  "tap",
+		ID:      1000,
+		Buttons: []string{"select", "start"},
+		HoldMS:  15,
+	}); apiErr != nil {
+		t.Fatalf("Select+Start tap in core: %v", apiErr)
+	}
+	multiNext(t, p, "Generic Select+Start in core emits CmdStop", tenfoot.CmdStop)
+	if _, err := c.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+
+	// Reset detaches virtual pads and clears Tenfoot gamepads.
+	if st, apiErr := virt.DevInputReset(ctx); apiErr != nil || len(st.Gamepads) != 0 {
+		t.Fatalf("DevInputReset: st=%+v err=%v", st, apiErr)
+	}
+	multiNext(t, p, "sync Tenfoot after reset")
+	if app.Snapshot().Gamepads != 0 {
+		t.Fatalf("Tenfoot Gamepads after reset = %d, want 0", app.Snapshot().Gamepads)
+	}
+}
