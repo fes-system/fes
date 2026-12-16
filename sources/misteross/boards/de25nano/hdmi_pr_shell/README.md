@@ -120,3 +120,71 @@ python3 sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.
   --verify-key /path/to/ed25519-pub.pem \
   --require-signature
 ```
+
+### Bundle schema and `control_build_id`
+`manifest.json` `format` is the bundle schema version; the current one is `2`.
+The `de25-hdmi-pr-shell-v1` contract name and the PR control interface version
+are separate and do not change with it.
+
+Format 2 derives `control_build_id`, the controller BUILD_ID compiled into the
+static shell, from the static shell alone. Changing only a persona leaves it the
+same. The manifest's `static_shell` object holds:
+
+- `source_inputs`: the build-record digests under the static roots
+  (`STATIC_SOURCE_ROOTS` plus the producer's script imports). These include the
+  static RTL, the idle slot, `quartus.lock`, and `hps/vendor.lock.toml`, which
+  pins the vendor archive. The persona-only wrappers and SDCs in this directory
+  (`PERSONA_SHELL_FILES`) are left out, as is the persona tooling the record
+  always carries (`PERSONA_TOOL_ROOTS`).
+- `tools`: every Quartus tool identity.
+- `parameters`: device, programming profile, HPS initialization, Logic Lock
+  regions, interface and clock/reset digests, clocks, and source-closure policy.
+
+`control_build_id` is the first 32 hex digits of
+`SHA-256("fes-de25-hdmi-pr-static-control-v1" || 0x00 || canonical_json(static_shell))`.
+Canonical JSON uses sorted keys, no whitespace, and ASCII escapes.
+
+The full `build_id` still identifies the whole bundle, personas included.
+`execution_sha256` is left out of the static identity because it hashes the
+build host.
+
+Every verifier checks that `static_shell` is a projection of `build-inputs.json`:
+each source digest, the tools, and each static parameter must match. The
+verifiers are this producer, FogCast `internal/hdmiprshell`, libmister-runtime
+`de25_hdmi_pr_shell.cpp` and TamaGo `prshell`. All of them refuse format 1
+bundles, and a format 2 bundle whose `control_build_id` uses the old
+`build_id` derivation. Format 1 bundles must be rebuilt.
+
+### Build cache
+The producer reuses compiled parts across runs. It compiles `pr_base_b2` only
+when the static snapshot is not cached, and compiles only the personas without
+a cache entry. It then signs off and seals the bundle from cached and fresh
+parts together. A cached part gives the same bundle bytes as a fresh build of
+the same inputs.
+
+- Location: `--build-cache-dir`, else `$FES_DE25_HDMI_PR_CACHE_DIR`, else
+  `$XDG_CACHE_HOME/fes/de25-hdmi-pr-shell` (`~/.cache/...`). The producer
+  refuses a directory inside the source tree or overlapping
+  `--toolchain-cache-root`. `--no-build-cache` compiles everything and neither
+  reads nor writes the cache.
+- Static snapshot entry (`static/<key>.json`): `root_b2.qdb`, the packaged
+  `shell.core.rbf`, the `pr_base_b2` compile row (timing and SOF POF0 evidence)
+  and the `shell.core.rbf` PFG integrity row. Its key is a SHA-256 over the
+  manifest's `static_shell` (static source inputs, tools and parameters), so a
+  persona-only change reuses it.
+- Persona entry (`persona/<key>.json`): the persona's `slot0` RBF and its
+  compile row (timing, root-partition reuse, `slot0` integrity and POF0). Its key
+  binds the static key, `root_qdb_sha256`, the persona spec and the persona's
+  own record inputs: its roots, its persona-only shell files and the persona
+  tooling.
+- File bytes live in `blobs/<sha256>`. Every file and entry is written to
+  `tmp/`, fsynced and renamed into place.
+- On reuse the producer re-hashes every blob as it copies it and re-runs the
+  sign-off row checks on the cached evidence. An entry whose bytes, identity or
+  `root_qdb_sha256` differ is rejected and that part is rebuilt.
+- The producer writes entries only after the whole build passes sign-off and the
+  end-of-build input re-check. A failed build caches nothing.
+- `build-summary.json` records the cache directory, each part's key, whether
+  it came from `cache` or was `compiled`, any rejection reason,
+  `compiled_revisions` and `parts_sha256`. The sealed bundle format does not
+  change.

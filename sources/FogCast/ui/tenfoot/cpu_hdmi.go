@@ -148,9 +148,10 @@ func (a *App) syncCpuHdmiLocked() {
 		a.cpuHdmiFailed || a.stopPhase == "stopping" || a.retryStopLock || a.sessionDisplayBusy || a.displayOutbound {
 		return
 	}
-	mode := normalizeCpuHdmiMode(a.cpuHdmiMode)
-	scale := normalizeCpuHdmiScale(a.cpuHdmiScale)
-	crt := normalizeCpuHdmiCRT(a.cpuHdmiCRT)
+	eff := a.activeSessionEffectiveSettingsLocked()
+	mode := normalizeCpuHdmiMode(eff.CpuHdmiMode)
+	scale := normalizeCpuHdmiScale(eff.CpuHdmiScale)
+	crt := normalizeCpuHdmiCRT(eff.CpuHdmiCRT)
 	desiredKey := fmt.Sprintf("%s|%s|%s", mode, scale, crt)
 	if desiredKey == a.cpuHdmiAppliedKey {
 		return

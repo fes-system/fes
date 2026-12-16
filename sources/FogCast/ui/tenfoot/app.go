@@ -450,6 +450,13 @@ type App struct {
 	startupFrameNextCheck    time.Time
 	sessionDisplayUncertain  bool
 	surround, surroundFailed bool
+	displayModesEnabled      bool
+	displayResolution        string
+	displayRefresh           string
+	settingsOverrides        SettingsOverrides
+	settingsScopeKind        SettingsScopeKind
+	settingsScopeSystem      string
+	settingsScopeGame        string
 	cpuHdmiMode              string
 	cpuHdmiCRT               string
 	cpuHdmiScale             string
@@ -740,6 +747,14 @@ func (a *App) SetCatalogSourcesService(svc CatalogSourcesService) {
 	a.catalogSourcesSvc = svc
 }
 
+// UpdateChannel is the channel Settings selects: stable, experimental or
+// nightly.
+func (a *App) UpdateChannel() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return normalizeUpdateChannel(a.updateChannel)
+}
+
 func (a *App) SetUpdateChannel(ch string) {
 	if a == nil {
 		return
@@ -828,6 +843,8 @@ func NewApp(client *Client, width, height, maxGames int) *App {
 		sessionKick:        make(chan struct{}, 1),
 		nativeKeyboardWake: make(chan struct{}, 1),
 		stopPhase:          "idle",
+		displayResolution:  "auto",
+		displayRefresh:     "auto",
 		cpuHdmiMode:        "beam",
 		cpuHdmiCRT:         "none",
 		cpuHdmiScale:       "bilinear",

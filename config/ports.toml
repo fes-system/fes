@@ -26,3 +26,10 @@ repo = "https://github.com/fes-system/Template_MiSTer"
 commit = "1ea3632c9c7337854adf9f5963ab6134d20b96e7"
 boards = ["de25-nano"]
 release_scope = "held-back"
+
+[[ports]]
+core_id = "mister.nes"
+repo = "https://github.com/fes-system/NES_MiSTer"
+commit = "37483eb2d6c1eecbbedb3c7e0bbc53ebcd2e6fa3"
+boards = ["de25-nano"]
+release_scope = "held-back"

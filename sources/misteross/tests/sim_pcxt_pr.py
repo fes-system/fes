@@ -7,9 +7,10 @@ import subprocess
 import sys
 import tempfile
 
-HERE = Path(__file__).resolve().parent
-BOARD = HERE.parent
-ROOT = BOARD.parents[1]
+TESTS = Path(__file__).resolve().parent
+ROOT = TESTS.parent
+BOARD = ROOT / "boards/de25nano"
+SHELL = BOARD / "hdmi_pr_shell"
 CORE = ROOT / "cores/fes-pcxt"
 COMMON = ROOT / "cores/fes-common"
 SHARED = BOARD / "shared-rtl"
@@ -70,18 +71,18 @@ def main():
             (work / name).write_bytes(data)
 
         sources = [
-            HERE / "persona_pcxt_wrapper.v",
-            HERE / "pcxt_pr_window_memory.v",
-            HERE / "pcxt_pr_video_dpram.v",
-            HERE / "fes_pr_firmware_upload.v",
-            HERE / "fes_pr_computer_mailbox.v",
+            SHELL / "persona_pcxt_wrapper.v",
+            SHELL / "pcxt_pr_window_memory.v",
+            SHELL / "pcxt_pr_video_dpram.v",
+            SHELL / "fes_pr_firmware_upload.v",
+            SHELL / "fes_pr_computer_mailbox.v",
             SHARED / "fes_pcxt_firmware.v",
             *(CORE / path for path in MACHINE_FILES),
             *(COMMON / path for path in COMMON_FILES),
         ]
         includes = [
             work,
-            HERE,
+            SHELL,
             SHARED,
             SHARED / "generated",
             BOARD / "pcxt",
@@ -104,7 +105,7 @@ def main():
              *["-I" + str(p) for p in includes],
              "-CFLAGS", "-O2",
              *map(str, sources),
-             str(HERE / "sim_pcxt_pr_tb.cpp")],
+             str(TESTS / "sim_pcxt_pr_tb.cpp")],
             cwd=work, check=True,
         )
         subprocess.run([str(work / "Vhdmi_pr_realcore_slot_pcxt")], cwd=work, check=True)
