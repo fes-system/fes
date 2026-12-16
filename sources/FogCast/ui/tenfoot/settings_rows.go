@@ -421,9 +421,7 @@ func (a *App) settingsThemeValueLocked() string {
 
 func (a *App) settingsThemesSummaryLocked() string {
 	count := 4 // built-in: default, paper, arcade, night
-	if installed, err := theme.ListInstalled(a.themesDir); err == nil {
-		count += len(installed)
-	}
+	count += len(a.listInstalledThemesLocked())
 	return fmt.Sprintf("%s  ·  %d available", a.settingsThemeBaseNameLocked(), count)
 }
 
