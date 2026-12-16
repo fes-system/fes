@@ -240,7 +240,7 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertIn("fes_clock_cascade_ctrl", files["port/sys/fes_mister_core_pll.v"].decode())
         self.assertEqual(tcl.count("add_fileset_file port/sys/fes_clock_cascade_ctrl.v VERILOG"), 1)
         self.assertEqual(tcl.count("add_fileset_file port/sys/fes_mister_core_pll.v VERILOG"), 1)
-        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 11)
+        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 11 + len(build.SYS_HELPERS))
 
     def test_single_output_fractional_audio_can_use_hvio_cdiv_modulation(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -394,7 +394,7 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertIn("add_fileset_file port/sys/hps_io.sv SYSTEM_VERILOG", tcl)
         self.assertNotIn("sys_top", tcl)
         self.assertIn("add_fileset_file port/sys/altddio_out.v VERILOG", tcl)
-        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 9)
+        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 9 + len(build.SYS_HELPERS))
 
     def test_nes_shaped_reconfig_port_auto_selects_hvio_reconfig_and_stages_cfg(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -461,7 +461,7 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertIn(".NUM_PROFILES(2)", cfg_v)
         self.assertIn("32'd2537933971", cfg_v)
         self.assertIn("32'd2201376898", cfg_v)
-        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 12)
+        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 12 + len(build.SYS_HELPERS))
 
     def test_integer_reconfig_port_needs_no_k_profiles_and_cli_accepts_reconfig_profiles(self):
         import json, subprocess

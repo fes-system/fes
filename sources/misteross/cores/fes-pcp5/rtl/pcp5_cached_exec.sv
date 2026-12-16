@@ -48,13 +48,15 @@ module pcp5_cached_exec (
         .clk,.reset,.pair_enable,.integer_busy(),.fp_owner,.scalar_active(1'b0),.scalar_read_a(3'd0),.scalar_read_b(3'd0),
         .scalar_a(),.scalar_b(),.scalar_gpr_we(1'b0),.scalar_flags_we(1'b0),
         .scalar_gpr_addr(3'd0),.scalar_gpr_data(32'd0),.scalar_flags_data(32'd0),.redirect_valid(1'b0),.redirect_pc(32'd0),
-        .scalar_x87_active(1'b0),.scalar_x87('0),.scalar_x87_span(),
+        .scalar_x87_active(1'b0),.scalar_x87('0),.scalar_x87_span(),.scalar_x87_tword(),
         .insn_bytes(window_bytes),.insn_count(issue_count),.fp_decode_count(issue_count),.packet_admit(1'b1),
         .registered_fp_geometry('0),.registered_u_length(4'd0),
         .packet_start(),.packet_finish(),.packet_pair(),.packet_fp(),.packet_fp_length(),.fetch_required(),.fetch_target_valid(),.fetch_target(),
         .pc,.commit_pc(),.mem_valid(data_valid),.mem_write(data_write),.mem_write_intent(),.mem_addr(data_addr),.mem_wdata(data_wdata),
         .mem_be(data_be),.mem_span(),.mem_announce(),.mem_announce_void(),.mem_announce_write(),.mem_announce_write_intent(),.mem_announce_addr(),.mem_announce_be(),
         .mem_announce_pair(),.mem_announce_second(),.mem_second_wdata(),.mem_pair_done(1'b0),.mem_second_rdata(32'd0),
+        .mem_commit(),.mem_store_busy(1'b0),.mem_store_room(1'b0),.mem_early_write(),.mem_early_intent(),.mem_early_enable(1'b0),.mem_early(),.mem_early_dual(),.mem_early_addr(),
+        .mem_early_be(),.mem_early_second(),.mem_early_hit(1'b0),.mem_early_pair(1'b0),.mem_early_void(1'b0),
         .mem_ready(data_ready),.mem_fault(1'b0),.announce_base(32'd0),.mem_rdata(data_rdata),.mem_late_ready(data_ready),.mem_late_rdata(data_rdata),
         .stopped,.stop_reason,.retire_count,.retire_pc0,.retire_pc1,.eflags(),.debug_reg(3'd0),.debug_data(),
         .fp_busy,.wide_operand_active(),.fp_st0_valid(),.fp_st0(),.fp_status(),.fp_control()
@@ -64,9 +66,9 @@ module pcp5_cached_exec (
         .clk,.reset,.flush(1'b0),.idle(),.if_valid,.if_line(requested_line),.if_lookup_line(lookup_line),.if_ready,.if_data,
         .if_beat_data(),.if_beat_exact(),
         .d_valid(data_valid),.d_write(data_write),.d_addr(data_addr),.d_prefetch_line(data_addr[31:4]),.d_wdata(data_wdata),
-        .d_be(data_be),.d_ready(data_ready),.d_read_done(),.d_store_taken(),.store_pending(),.acked_pending(),.acked_line(),.d_detach(1'b0),.d_rdata(data_rdata),
+        .d_be(data_be),.d_ready(data_ready),.d_read_done(),.d_store_taken(),.store_pending(),.store_room(),.acked_pending(),.acked_line(),.d_detach(1'b0),.d_rdata(data_rdata),
         .d_early_read(1'b0),.d_early_line(28'd0),.d_early_offset(4'd0),.d_early_fast(1'b0),.d_early_done(),.d_early_rdata(),
-        .d_early_second(4'd0),.d_early_second_rdata(),.d_store_pair(1'b0),.d_second_wdata(32'd0),
+        .d_early_second(4'd0),.d_early_second_rdata(),.d_store_pair(1'b0),.d_store_second(4'd0),.d_second_wdata(32'd0),
         .snoop,.snoop_line,.store_pulse,.store_line,
         .av_address,.av_read,.av_write,.av_be,.av_burst,.av_wdata,.av_wait,.av_rvalid,.av_rdata
     );

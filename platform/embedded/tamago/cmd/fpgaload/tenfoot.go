@@ -340,6 +340,8 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		return 0, ""
 	}
 	targetOpts.ContentPage = contentPageProvider
+	devInputProxy := &programDevInputProxy{}
+	targetOpts.DevInput = devInputProxy
 	iface, sntpSyncer, publishNetwork, cleanupNetwork, err := startProgramNetwork(activeGIC, startup.Agent, targetOpts)
 	if err != nil {
 		panic(err)
@@ -364,13 +366,17 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		}
 	}
 	nativeProgramBackend.SetStagedSourceError(startup.StagedError)
-	if programStorageCtrl != nil {
+	var cpStorage *contentPageStorage
+	if programStorageCtrl != nil && programStorageCtrl.WritableExt4() && store != nil {
+		cpStorage = newContentPageStorage(programStorageCtrl, store, nativeProgramBackend)
+		nativeProgramBackend.SetStorageHandler(cpStorage)
+	} else if programStorageCtrl != nil {
 		nativeProgramBackend.SetStorageHandler(programStorageCtrl)
 	}
 	stopContentPage := func() {}
-	if iface != nil && programStorageCtrl != nil && programStorageCtrl.WritableExt4() && store != nil {
+	if iface != nil && cpStorage != nil {
 		cpSrv, cpErr := contentpage.NewServer(context.Background(), contentpage.Config{
-			Storage: newContentPageStorage(programStorageCtrl, store, nativeProgramBackend),
+			Storage: cpStorage,
 		})
 		if cpErr != nil {
 			fmt.Printf("FES_NATIVE_CONTENT_PAGE_WARN err=%q\n", cpErr)
@@ -404,6 +410,11 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	defer device.Close()
 	renderDevice := gfx.NewFrameCache(device)
 	app := tenfoot.NewApp(client, width, height, 400)
+	if paired && expectedTenfootUARTOnly != "1" {
+		if look, themeErr := theme.ResolveWithDir("", theme.NameRetro); themeErr == nil {
+			app.SetTheme(look)
+		}
+	}
 	if err := app.SetPreferenceStore(startup.Preferences); err != nil {
 		panic(err)
 	}
@@ -419,9 +430,6 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	uiHomeRoom := ""
 	if paired && expectedTenfootUARTOnly != "1" {
 		rooms.PrepareDrawAssets()
-		if look, themeErr := theme.ResolveWithDir("", theme.NameRetro); themeErr == nil {
-			app.SetTheme(look)
-		}
 		app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
 		app.EnableNativeLocalCores()
 		app.SetAllCores(true)
@@ -466,7 +474,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	inputMode := "uart"
 	var activeHub *usbhub.Hub
 	var sharedMulti *sharedProgramMulti
+	stopVirtMulti := func() {}
 	defer func() {
+		stopVirtMulti()
 		if activeHub != nil {
 			activeHub.Close()
 		}
@@ -528,8 +538,14 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			keys := nativefabric.ProgramGamepadKeys{Up: 0x52, Down: 0x51, Left: 0x50, Right: 0x4f}
 			keys.Buttons[0], keys.Buttons[1] = 0x16, 0x2c
 			sharedMulti = &sharedProgramMulti{hub: hub, metrics: &sharedInputMetrics, diag: &sharedInputDiagnostics}
+			virtMulti := nativefabric.NewVirtualMultiSource(sharedMulti)
+			devInputProxy.set(virtMulti)
+			stopVirtMulti = sync.OnceFunc(func() {
+				devInputProxy.set(nil)
+				virtMulti.Close()
+			})
 			var multiPlatform *nativefabric.ProgramMultiInputPlatform
-			multiPlatform, err = nativefabric.NewProgramMultiInputPlatform(serialPlatform, nativeProgramBackend, sharedMulti, nativefabric.ProgramMultiConfig{
+			multiPlatform, err = nativefabric.NewProgramMultiInputPlatform(serialPlatform, nativeProgramBackend, virtMulti, nativefabric.ProgramMultiConfig{
 				MenuButtons:     input.GamepadButtons{Confirm: 1, Back: 2},
 				CoreKeys:        keys,
 				PairingDuration: 30 * time.Second,
@@ -575,7 +591,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		platform = menu
 		display = "fpga-menu"
 	}
-	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, &sharedInputDiagnostics, programVolume, programWritableFS, programWritableVol, bootSwitch, targetOpts.OnBootSwitchReboot, contentPageProvider, lease)
+	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, &sharedInputDiagnostics, devInputProxy, programVolume, programWritableFS, programWritableVol, bootSwitch, targetOpts.OnBootSwitchReboot, contentPageProvider, lease)
 	if err != nil {
 		panic(err)
 	}
@@ -584,10 +600,41 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		bootSwitch.FinalizeStartupTrial(context.Background())
 	}
 	fmt.Printf("FES_NATIVE_TENFOOT_BEGIN display=%s input=%s preferences=%s home=%s home_room=%s entries=%d\n", display, inputMode, startup.PreferencesMode, uiHome, uiHomeRoom, len(startup.Entries))
+	stopPrefsCheckpoint := func() {}
+	if store != nil && store.Shared() && startup.Preferences != nil {
+		prefsCtx, prefsCancel := context.WithCancel(context.Background())
+		var prefsWG sync.WaitGroup
+		prefsWG.Add(1)
+		go func() {
+			defer prefsWG.Done()
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-prefsCtx.Done():
+					return
+				case <-ticker.C:
+					if !startup.Preferences.PreferenceSaveState().Pending {
+						continue
+					}
+					ckCtx, ckCancel := context.WithTimeout(prefsCtx, 10*time.Second)
+					_ = programService.CheckpointPendingPreferences(ckCtx)
+					ckCancel()
+				}
+			}
+		}()
+		stopPrefsCheckpoint = sync.OnceFunc(func() {
+			prefsCancel()
+			prefsWG.Wait()
+		})
+	}
+	defer stopPrefsCheckpoint()
 	nativeProgramPlatform = platform
 	if err := tenfoot.RunPlatform(context.Background(), app, renderDevice, nativeProgramPlatform); err != nil {
 		panic(err)
 	}
+	stopPrefsCheckpoint()
+	stopVirtMulti()
 	serial.FlushTX()
 	// ProgramSerialPlatform turns Quit during a running core into owned Stop,
 	// then waits for Ready or terminal containment before exiting the App.

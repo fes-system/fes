@@ -80,10 +80,18 @@ set_false_path -from $calc_words -to $calc_dout
 # RESET is asynchronous to the core by upstream's contract (sys_top drives it
 # from its own clock). It is one machine-clock register, held for the whole
 # time the host keeps RUN clear; the core synchronizes it, or uses it as a
-# level, in its own clocks.
+# level, in its own clocks. The cut applies only when RESET reaches a core
+# register, so a core whose RESET logic synthesis removes (NES uses it only for a
+# button the shell does not read) has no exception that covers no paths.
 set core_reset [get_registers "${base}|core_reset_sync[1]"]
 if {[get_collection_size $core_reset] != 1} {error "DE25 MiSTer shell core reset register changed"}
-set_false_path -from $core_reset -to [get_registers "${base}|emu|*"]
+set core_reset_emu 0
+foreach_in_collection load [get_fanouts $core_reset] {
+    if {[string match "${base}|emu|*" [get_node_info -name $load]]} {incr core_reset_emu}
+}
+if {$core_reset_emu > 0} {
+    set_false_path -from $core_reset -to [get_registers "${base}|emu|*"]
+}
 
 # Held bundles. Each word is held from its toggle until the receiver has
 # copied it (the GP words), or for a whole source frame after it (the picture

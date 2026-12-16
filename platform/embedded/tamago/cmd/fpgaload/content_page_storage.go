@@ -99,6 +99,32 @@ func (s *contentPageStorage) StorageStatus(ctx context.Context) (hostclient.Libr
 	return st, nil
 }
 
+func (s *contentPageStorage) ExpandDataPartition(ctx context.Context) (hostclient.DataPartitionExpandResult, error) {
+	res, err := s.ctrl.ExpandDataPartition(ctx)
+	if err != nil {
+		return res, err
+	}
+	res.Storage.UnusedObjects = s.unusedObjects.Load()
+	res.Storage.UnusedBytes = s.unusedBytes.Load()
+	return res, nil
+}
+
+func (s *contentPageStorage) RemoveUnusedMedia(ctx context.Context) (hostclient.UnusedMediaCleanup, error) {
+	deletedCount, deletedBytes, err := s.CleanupParts(ctx)
+	if err != nil {
+		return hostclient.UnusedMediaCleanup{}, err
+	}
+	st, err := s.StorageStatus(ctx)
+	if err != nil {
+		return hostclient.UnusedMediaCleanup{}, err
+	}
+	return hostclient.UnusedMediaCleanup{
+		DeletedObjects: deletedCount,
+		DeletedBytes:   deletedBytes,
+		Storage:        st,
+	}, nil
+}
+
 func (s *contentPageStorage) ScanUserGames(ctx context.Context) ([]nativefabric.FESData3UserGame, error) {
 	var games []nativefabric.FESData3UserGame
 	err := s.ctrl.runExt4(ctx, func(runCtx context.Context, vol *ext4.Volume) error {
@@ -242,4 +268,8 @@ func (s *contentPageStorage) CleanupParts(ctx context.Context) (int64, int64, er
 	return deletedCount, deletedBytes, err
 }
 
-var _ contentpage.Storage = (*contentPageStorage)(nil)
+var (
+	_ contentpage.Storage                  = (*contentPageStorage)(nil)
+	_ nativefabric.ProgramStorageHandler   = (*contentPageStorage)(nil)
+	_ nativefabric.ProgramUnusedMediaCleaner = (*contentPageStorage)(nil)
+)

@@ -120,7 +120,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.prevHome = false
 		p.menuKB = usb.BootKeyboard{}
 		p.coreKB = usb.BootKeyboard{}
-		p.menuPadPressed = [10]bool{}
+		p.menuPadPressed = [11]bool{}
 		// No source service has run since the boundary drained the queues,
 		// so the live state is the state at the boundary. Inputs held (or
 		// not yet reported) across it keep the fence closed until a queued
@@ -324,12 +324,17 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 				usedQueuedPads = true
 				p.processPadStates(upd.Pads[:upd.PadCount], pollNow)
 			}
+			states := upd.Pads[:upd.PadCount]
+			if upd.PadCount == 0 && p.cfg.App != nil {
+				states = p.livePadStatesInto(liveBuf[:])
+			}
+			homeOrCombo := upd.HomePressed || p.settingsComboPressed(states)
 			if !p.padArmed {
-				p.padArmed = input.GamepadNeutral(upd.State) && !upd.HomePressed && upd.Ports == ([usbhub.MaxPlayerPorts]uint8{})
-				p.prevHome = upd.HomePressed
+				p.padArmed = input.GamepadNeutral(upd.State) && !homeOrCombo && upd.Ports == ([usbhub.MaxPlayerPorts]uint8{})
+				p.prevHome = homeOrCombo
 				continue
 			}
-			if upd.HomePressed && !p.prevHome {
+			if homeOrCombo && !p.prevHome {
 				if err := p.neutralizeCore(ctx); err != nil {
 					b.inputFault = err
 					return nil, err
@@ -339,12 +344,8 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 				events = append(events, input.Event{Key: "s"})
 				continue
 			}
-			p.prevHome = upd.HomePressed
+			p.prevHome = homeOrCombo
 			p.rawCtrlPorts = upd.Ports
-			states := upd.Pads[:upd.PadCount]
-			if upd.PadCount == 0 && p.cfg.App != nil {
-				states = p.livePadStatesInto(liveBuf[:])
-			}
 			if p.nativeControllers {
 				if err := p.writeControllerPorts(ctx, p.effectiveControllerPortsFromStates(p.rawCtrlPorts, states)); err != nil {
 					b.inputFault = err
@@ -368,7 +369,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		if !p.padArmed {
 			p.padArmed = input.GamepadNeutral(upd.State) && !upd.HomePressed && upd.Ports == ([usbhub.MaxPlayerPorts]uint8{})
 			p.prevHome = upd.HomePressed
-			p.menuPadPressed = [10]bool{}
+			p.menuPadPressed = [11]bool{}
 			continue
 		}
 		if upd.HomePressed && !p.prevHome {
@@ -386,7 +387,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		if p.cfg.App != nil && p.padCount > 0 {
 			continue
 		}
-		nextPressed := [10]bool{}
+		nextPressed := [11]bool{}
 		dirs := input.GamepadDirections(upd.State)
 		copy(nextPressed[:4], dirs[:])
 		nextPressed[4] = upd.State.Buttons&(uint32(1)<<(p.cfg.MenuButtons.Confirm-1)) != 0

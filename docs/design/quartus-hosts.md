@@ -50,8 +50,10 @@ held.
   free (exit 75).
   Holding its slot, `run` waits for memory before it starts the command: the
   host's `MemAvailable`, less what every other slot holder's job may still
-  grow into (its edition's peak less its current resident memory), must
-  cover one more job. A host-wide lock serialises the check, so two jobs
+  grow into (its stage booking less its current resident memory), must
+  cover one more job. A Pro job's booking is its IP-generation peak until
+  `quartus_ipgenerate` has finished and a later module is running, then the
+  fit peak. A host-wide lock serialises the check, so two jobs
   cannot both pass on the same free memory, and a job still waiting marks
   itself so that two waiters never reserve memory against each other. The
   time cap runs from the moment the slot is held, so it covers that wait. A job ended by a relayed signal
@@ -62,10 +64,10 @@ held.
 - Admission is provided by `quartus_jobs.py run` (and `remote`, which starts
   `run` on the selected host). A producer that calls `locate_quartus` directly
   takes a slot but does not wait for memory or reserve its peak. Starting two
-  Powerboat Pro producers directly can therefore consume 52 GiB and breach
-  the documented 20 GiB host reserve. Run producer commands through `run` to
-  honor the host reserve; a direct producer invocation is limited by slot
-  count only. The producer inherits the wrapper's lease and does not take a
+  Powerboat Pro producers directly, while both are still in IP generation,
+  can therefore consume 52 GiB and breach the documented 20 GiB host reserve.
+  Run producer commands through `run` to honor the host reserve; a direct
+  producer invocation is limited by slot count only. The producer inherits the wrapper's lease and does not take a
   second slot. For example, from `sources/misteross`:
 
   ```bash
@@ -131,9 +133,15 @@ match `socket.gethostname()` or the file is refused. A dispatcher asking
 about a different host still uses `LEASE_POOLS` for that host. `[slots]` is
 either a count, which expands to canonical paths 1..N, or a list of absolute
 paths (Powerboat's list keeps Lander's lock last). `[peak_rss_gib]` is what
-`admit()` reserves. One job's peak must fit in `ram_gib - reserve_gib`, and
-one edition's slots at that peak must fit in `ram_gib`. Historical slot 0 is
-rejected in the list: it is not a pool slot.
+`admit()` reserves for a new job. For Pro that number is the IP-generation
+booking. Optional `[pro]` repeats it as `ipgen_peak_gib` (the two values
+must match) and sets `fit_peak_gib`, the booking after IP generation. When
+`fit_peak_gib` is omitted it is 12 GiB, or the ipgen peak when that is
+smaller. One job's ipgen peak must fit in `ram_gib - reserve_gib`, and one
+edition's slots at that peak must fit in `ram_gib`. Historical slot 0 is
+rejected in the list: it is not a pool slot. Powerboat's two Pro slots stay
+as they are, with Lander's lock last. No flock wraps every Pro job; the
+memory booking is what admits a second compile.
 
 fes-gcp-burst, two Pro slots and three Lite slots:
 
@@ -156,11 +164,15 @@ Powerboat. The last path of each edition is the lock Lander already takes:
 ```toml
 hostname = "powerboat"
 ram_gib = 62
-reserve_gib = 24
+reserve_gib = 20
 
 [peak_rss_gib]
 pro = 26
 lite = 6
+
+[pro]
+ipgen_peak_gib = 26
+fit_peak_gib = 12
 
 [slots]
 pro = ["/tmp/fes-quartus-pro-1.lock", "/tmp/lander-quartus-powerboat-pro.lock"]
@@ -214,9 +226,27 @@ every host.
 ### Sizing
 
 admit() reserves one verified workload peak before it starts Quartus.
-The host file's peak_rss_gib remains the conservative full-build peak on
-the machine where the file is installed; otherwise HOST_PEAK_RSS_GIB in
-quartus_tools.py. Exact direct Quartus version probes use the recorded
+For a full Pro compile that peak is the IP-generation booking: the host
+file's `peak_rss_gib.pro` (and `[pro].ipgen_peak_gib` when it is present
+and equal). The wrapper watches the job. While `quartus_ipgenerate` is
+running it keeps that booking. When IP generation has finished and a later
+module is running — `quartus_syn`, `quartus_fit`, or the same fact in the
+flow log — it writes `stage = "fit"` on the lease record and the booking
+drops to `[pro].fit_peak_gib`. A following `quartus_ipgenerate` puts the
+booking back to the ipgen peak, including after the fit reservation has
+been raised. The reported peak is the whole job's high water. Growth for
+the current stage is separate, so a fit that exceeds the fit booking is
+reserved at what that stage used, up to the ipgen peak, and that
+reservation stays after the resident set falls. The IP-generation high
+water does not keep the fit booking at the ipgen peak. The stage value
+counts only when the record's pid and start
+time match the live lock holder, so a marker left by a crashed or reused
+pid stays at the ipgen peak, and a crashed job drops out of the sum when
+its flock is released. A new Pro job is admitted when the sum of the
+running jobs' stage bookings plus its own ipgen peak fits in
+`ram_gib - reserve_gib`. The host file's peaks are the figures admission
+uses; otherwise HOST_PEAK_RSS_GIB in quartus_tools.py, with the same 12 GiB
+fit default. Exact direct Quartus version probes use the recorded
 identity measurement in quartus-workload-measurements.toml plus headroom.
 Fits use a smaller class only when both the exact build-input identity and
 canonical command digest match a recorded measurement. The identity is a
@@ -259,7 +289,8 @@ the new job.
 | DE10 pc386 Lite seal, Quartus Lite 17.0.2 | 5.65 GB virtual (largest of 18 seals since 17 Nov) | `Peak virtual memory` in `top.*.rpt` under `/data/projects/fes-pc386` on chip |
 | pc386 machine fit on Agilex 5, leased run (`fit_i386_device.py --device de25 --design machine`) | **5.93 GiB RSS**; Quartus reports 7.79 GB virtual | `quartus_jobs.py run` on Powerboat, 21 Nov, commit 2290d767a |
 | DE10 ZX81 Lite seal, leased run (`build_fes_zx81_quartus.py`) | **2.20 GiB RSS**; Quartus reports 2.74 GB virtual | the same |
-| DE25 Quartus Pro on Powerboat and fes-gcp-burst | **about 26 GiB RSS** | `peak-rss.json` from leased runs on those hosts, 3 Dec 2026 |
+| DE25 Quartus Pro on Powerboat and fes-gcp-burst, during `quartus_ipgenerate` | **about 26 GiB RSS** | `peak-rss.json` from leased runs on those hosts, 3 Dec 2026; the peak sits in IP generation |
+| DE25 Quartus Pro after IP generation (synthesis, fit, compile) | **9–12 GiB RSS** | the same runs; admission books 12 GiB for that stage |
 
 Powerboat keeps 20 GB back because it also carries Deano's harness, the
 kits, GPU routes and other sessions' simulations. On 21 Nov its baseline with
@@ -269,21 +300,30 @@ no Quartus job ran 14–23 GB used, of which the harness processes were about
 Quartus reports peak *virtual* memory per stage, which bounds resident memory
 from above for the smaller fits in the table. Those figures are not the
 DE25 Pro jobs that ran on Powerboat and fes-gcp-burst on 3 Dec 2026: their
-`peak-rss.json` resident peak was about 26 GiB. A fit without a matching
-measurement remains reserved at 26 GiB. Reserving 9 GiB admitted a
-second and a third job while each one still had room to grow into that 26.
-`PEAK_RSS_GIB` for Pro is 26, and Lite stays 6. chip overrides Pro to 9: its
-measured fits are the smaller rows above, it has 23 GB, and a 26 GiB
-reservation could never be admitted there.
+`peak-rss.json` resident peak was about 26 GiB, and that peak was during
+`quartus_ipgenerate`. After IP generation, synthesis and fit stayed in the
+9–12 GiB band, so the fit booking defaults to 12 GiB. A fit without a
+matching measurement is reserved at the ipgen peak until its stage moves.
+Reserving 9 GiB for a whole Pro compile admitted a second and a third job
+while each one still had room to grow into that 26. The generic
+`PEAK_RSS_GIB` for Pro stays 9, and Lite stays 6. Build hosts with the
+larger measurement set Pro to 26 in `HOST_PEAK_RSS_GIB` or the host file.
+chip keeps Pro at 9: its measured fits are the smaller rows above, it has
+23 GB, and a 26 GiB reservation could never be admitted there. Its fit
+booking is also 9, because the default is capped at the ipgen peak.
 
 chip's pool still fits one Pro job beside one Lite job at those figures
-(9 + 6 = 15 of 15 GB). fes-gcp-burst fits two Pro jobs at 26 GiB (52 of the
-54 GB left after the 8 GB reserve) and does not fit those two plus every
-Lite slot; `admit()` holds the extra job. Powerboat has a 42 GiB pool cap after its 20 GiB reserve. Two full Pro jobs
-still need 52 GiB and cannot be admitted together. A 1 GiB verified identity
-probe can fit beside a normal 26 GiB Pro fit, subject to live available memory.
-The pool cap, slot locks, FIFO lease behavior, timeout and heartbeat remain in
-force. A host file can set a different full peak without editing the checkout.
+(9 + 6 = 15 of 15 GB). fes-gcp-burst fits two Pro jobs at the 26 GiB ipgen
+peak (52 of the 54 GB left after the 8 GB reserve) and does not fit those
+two plus every Lite slot; `admit()` holds the extra job. Powerboat has a
+42 GiB pool cap after its 20 GiB reserve. Two Pro jobs that are both in IP
+generation need 52 GiB and wait. One job past IP generation books 12 GiB,
+and a new Pro job's 26 GiB ipgen peak fits beside it (38 of 42). A 1 GiB
+verified identity probe can fit beside a 26 GiB IP-generation booking,
+subject to live available memory. The pool cap, slot locks, FIFO lease
+behavior, timeout and heartbeat remain in force. A host file can set a
+different ipgen or fit peak without editing the checkout. Those peaks are
+retuned by editing the host file after a fresh measurement.
 
 ## Pro IP-generation memory
 
