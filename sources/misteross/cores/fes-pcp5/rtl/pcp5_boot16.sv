@@ -64,12 +64,15 @@ package pcp5_scalar_decode;
         return r;
     endfunction
 
-    // The rest of the shape, after the given leading prefixes.
-    function automatic header_t decode_after(input logic [127:0] window_bytes, input prefix_t leading,
-                                             input logic pe, code32);
+    // The whole shape of the instruction at the window's start.
+    function automatic header_t decode_run(input logic [127:0] window_bytes,
+                                           input logic pe, code32);
         header_t h;
+        prefix_t leading;
         logic q0, q1, q2, group3;
         logic [2:0] ea_reg;
+
+        leading = decode_prefix(window_bytes[31:0]);
 
         h.lock_prefix = leading.lock_prefix;
         h.has_seg = leading.has_seg;
@@ -242,11 +245,6 @@ package pcp5_scalar_decode;
         return h;
     endfunction
 
-    function automatic header_t decode_run(input logic [127:0] window_bytes,
-                                           input logic pe, code32);
-        return decode_after(window_bytes, decode_prefix(window_bytes[31:0]), pe, code32);
-    endfunction
-
     function automatic addr_shape_t decode_addr_shape(input header_t h);
         addr_shape_t shape;
         logic [1:0] mod_bits;
@@ -292,9 +290,9 @@ module pcp5_boot16 (
     input wire [4:0] insn_count,
     output wire [4:0] fetch_required,
     output logic [2:0] reg_a, reg_b,
-    input wire [2:0] packet_read_a, packet_read_b,
-    // The leading prefixes of insn_bytes, decoded as the packet was captured.
-    input wire pcp5_scalar_decode::prefix_t packet_prefix,
+    // The shape of insn_bytes, decoded as the packet was captured. Its
+    // bytes field is empty: the sequencer aligns insn_bytes itself.
+    input wire pcp5_scalar_decode::header_t packet_header,
 `ifdef PCP5_HIGH_CLOCK
     input wire insn_admitted,
     input wire pcp5_scalar_decode::addr_shape_t packet_addr_shape,
@@ -679,7 +677,11 @@ module pcp5_boot16 (
         return |origin[31:16];
     endfunction
 
-    wire pcp5_scalar_decode::header_t run_header = pcp5_scalar_decode::decode_after(insn_bytes, packet_prefix, pm, code32);
+    pcp5_scalar_decode::header_t run_header;
+    always_comb begin
+        run_header = packet_header;
+        run_header.bytes = 128'(insn_bytes >> {packet_header.prefix_count,3'b000});
+    end
     wire lock_prefix = run_header.lock_prefix, has_seg = run_header.has_seg, prefix = run_header.prefix,
         address_prefix = run_header.address_prefix, rep_prefix = run_header.rep_prefix,
         post_seg = run_header.post_seg, post_size = run_header.post_size,
@@ -1347,7 +1349,7 @@ module pcp5_boot16 (
             FRAME_SP,POP_MEM_READ: reg_a=4;
             FRAME_BP: reg_a=5;
             POP_WRITE,LEA_WRITE: reg_a=segment;
-            RUN: begin reg_a=packet_read_a; reg_b=packet_read_b; end
+            RUN: begin reg_a=packet_header.read_a; reg_b=packet_header.read_b; end
             default: needs_gpr=0;
         endcase
     end
@@ -3329,4 +3331,11 @@ module pcp5_boot16 (
             end
         end
     end
+`ifndef SYNTHESIS
+    // The captured shape is the one the bytes have in the current mode.
+    pcp5_scalar_decode::header_t live_header;
+    always_comb live_header = pcp5_scalar_decode::decode_run(insn_bytes, pm, code32);
+    always_ff @(posedge clk)
+        if (phase==RUN && valid) assert (run_header == live_header);
+`endif
 endmodule
