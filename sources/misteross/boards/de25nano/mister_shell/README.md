@@ -90,7 +90,10 @@ A port must meet all of these:
   packs the HVIO `core_avl_*` control signals across the 64-bit conduits;
   ports using `fractional_vco_multiplier = "true"` with dynamic reconfig
   supply their Cyclone V `K` -> `targets_hz` table in
-  `fes/pll_reconfig_profiles.json` (or `--reconfig-profiles`).
+  `fes/pll_reconfig_profiles.json` (or `--reconfig-profiles`). The base IP
+  and every profile are solved with one shared N counter, so a retune writes
+  only M and C: on J8G, NES's PAL retune from N 3 to N 4 stopped its PLL
+  (2026-12-16), while M and C changes retune cleanly.
   These wrapper renames are the only edits the shell makes to a port's
   source.
 - `DDRAM_*` are tied to constants outside any `` `ifdef ``, as

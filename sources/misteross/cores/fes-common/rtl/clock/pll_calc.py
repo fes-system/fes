@@ -33,13 +33,15 @@ def _eval_targets(vco_hz: float, targets_hz: list[float] | tuple[float, ...]):
 
 def best_single_multi(targets_hz: list[float] | tuple[float, ...],
                       ref_hz: float = 50_000_000.0,
-                      vco_max_hz: float = VCO_MAX_SG4_HZ) -> dict:
-    """Return the lowest-error single integer Agilex 5 IOPLL for one or more outputs."""
+                      vco_max_hz: float = VCO_MAX_SG4_HZ,
+                      n_only: int | None = None) -> dict:
+    """Return the lowest-error single integer Agilex 5 IOPLL for one or more outputs,
+    over every N or over n_only alone."""
     targets = tuple(float(t) for t in targets_hz)
     if not targets:
         raise ValueError("best_single_multi requires at least one target frequency")
     best = None
-    for n in range(1, N_MAX + 1):
+    for n in ([n_only] if n_only is not None else range(1, N_MAX + 1)):
         pfd = ref_hz / n
         if not (PFD_MIN_HZ <= pfd <= PFD_MAX_HZ):
             continue
@@ -58,6 +60,28 @@ def best_single_multi(targets_hz: list[float] | tuple[float, ...],
         "n": n, "m": m, "pfd_hz": ref_hz / n, "vco_hz": vco,
         "c_divs": c_divs, "out_hz": outs, "err_ppm": errs, "max_err_ppm": max_err,
     }
+
+
+def best_shared_n(target_sets, ref_hz: float = 50_000_000.0,
+                  vco_max_hz: float = VCO_MAX_SG4_HZ) -> list[dict]:
+    """One single-IOPLL solution per target set, all with the same N counter, chosen
+    for the lowest worst error over every set. A retune between them then changes
+    only the M and C counters."""
+    sets = [tuple(float(t) for t in targets) for targets in target_sets]
+    if not sets:
+        raise ValueError("best_shared_n requires at least one target set")
+    best = None
+    for n in range(1, N_MAX + 1):
+        try:
+            sols = [best_single_multi(targets, ref_hz, vco_max_hz, n_only=n) for targets in sets]
+        except ValueError:
+            continue
+        score = (round(max(sol["max_err_ppm"] for sol in sols), 9), n)
+        if best is None or score < best[0]:
+            best = (score, sols)
+    if best is None:
+        raise ValueError(f"No N counter reaches every target set {sets} from {ref_hz} Hz")
+    return best[1]
 
 
 def best_single(target_hz: float, ref_hz: float = 50_000_000.0) -> dict:

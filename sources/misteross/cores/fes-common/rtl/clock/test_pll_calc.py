@@ -43,6 +43,18 @@ class PllCalcTests(unittest.TestCase):
                 self.assertLessEqual(plan["cascade"]["vco1_hz"], CALC.VCO_MAX_SG4_HZ)
                 self.assertLessEqual(plan["cascade"]["vco2_hz"], CALC.VCO_MAX_SG4_HZ)
 
+    def test_shared_n_keeps_nes_ntsc_and_pal_on_one_n_counter(self):
+        ntsc = (85_909_088.0, 42_954_544.0, 21_477_272.0)
+        pal = (85_125_480.0, 42_562_740.0, 21_281_370.0)
+        # Alone, each picks a different N, so a retune between them would change N.
+        self.assertNotEqual(CALC.best_single_multi(ntsc)["n"], CALC.best_single_multi(pal)["n"])
+        sols = CALC.best_shared_n((ntsc, pal))
+        self.assertEqual([(sol["n"], sol["m"], sol["c_divs"]) for sol in sols],
+                         [(4, 55, [8, 16, 32]), (4, 109, [16, 32, 64])])
+        self.assertLess(max(sol["max_err_ppm"] for sol in sols), 400.0)
+        # A single set is just the best single IOPLL.
+        self.assertEqual(CALC.best_shared_n((ntsc,))[0], CALC.best_single_multi(ntsc))
+
     def test_hvio_cdiv_exact_12_288_mhz_fraction(self):
         params = CALC.hvio_cdiv_params(12_288_000, 1_020_000_000, 83, 20)
         self.assertEqual(params["slot_cycles"], 21)
