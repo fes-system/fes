@@ -255,7 +255,7 @@ count 18, so bit 4 changes every 15.09 µs
 | --- | --- | --- | --- |
 | 0 | PIT channel 0 | 8 | RTC |
 | 1 | 8042 keyboard | 9 | Sound Blaster if set to IRQ 2 (the card's IRQ 2 line), else free |
-| 2 | Cascade | 10 | Sound Blaster 16 if selected via CT1745 mixer register 80h, else free |
+| 2 | Cascade | 10 | Free |
 | 3 | Sound Blaster if set to 3, else free (no serial) | 11 | Free |
 | 4 | Free (no serial) | 12 | 8042 aux mouse |
 | 5 | Sound Blaster if set to 5, else free | 13 | x87, later |
@@ -279,21 +279,22 @@ and transfers 16-bit samples at two byte beats per sample period.
 
 ### Sound Blaster setting
 
-On a real card the base port, IRQ and DMA channels were configured by jumpers
-or software mixer registers, and DOS games asked the player for them in their
-setup programs. pc386 sets the card base port, IRQ and 8-bit DMA channel via a
-machine setting (`H5` 16-bit DMA is fixed on channel 5, matching CT1745 default):
+On a real card the base port, IRQ and DMA channels were jumpers or CT1745
+mixer registers, and DOS games asked the player for them in their setup
+programs. pc386 sets the card base port, IRQ and 8-bit DMA channel from the
+launch setting, and keeps 16-bit DMA on channel 5:
 
 | Resource | Choices | Default |
 | --- | --- | --- |
 | Base port | 220h or 240h | 220h |
-| IRQ | 2, 3, 5, 7 (plus 10 via CT1745 `80h`) | 7 |
+| IRQ | 2, 3, 5 or 7 | 7 |
 | DMA channels | 8-bit: 1 (`D1`), 16-bit: 5 (`H5`) | `D1 H5` |
 
 The games disk environment reports `SET BLASTER=A220 I7 D1 H5 T6` (matching
-Sound Blaster 16 Type 6 hardware). CT1745 mixer registers `80h` and `81h` read
-back and allow software reprogramming of IRQ selection (2/9, 5, 7, 10) and DMA
-channel selection (ch1, ch5).
+Sound Blaster 16 Type 6 hardware). CT1745 registers `80h` and `81h` read that
+launch setting back and ignore writes. `80h` reads `01h` for IRQ 2, `02h` for
+IRQ 5, `04h` for IRQ 7, and `00h` for IRQ 3. `81h` reads `22h` (8-bit channel
+1 and 16-bit channel 5). IRQ 10 stays free: the launch IRQ is 2, 3, 5 or 7.
 
 - **Stored** in the per-game `fes.pc386.machine` record
   ([persistence](#persistence)), written by FogCast's settings, like the speed
@@ -1152,11 +1153,13 @@ DOSBox-X as the behavioural reference for undocumented corner cases.
 - Write-status bit 7 reads busy for 1–2 µs after each command byte. Read and
   status ports return DOSBox-X status patterns; `base+E` acknowledges 8-bit
   IRQs and `base+F` acknowledges 16-bit IRQs.
-- CT1745 stereo mixer (`base+4` index, `base+5` data): implements reset (`00h`),
+- CT1745 stereo mixer (`base+4` index, `base+5` data): reset (`00h`),
   legacy mirrors (`04h` voice, `22h` master, `26h` FM), independent L/R
-  5-bit gains (`30h–35h` master, voice, FM), PC speaker gain (`3Bh`), IRQ
-  select (`80h`: bit0=IRQ2/9, bit1=IRQ5, bit2=IRQ7, bit3=IRQ10), DMA select
-  (`81h`: ch1 + ch5), and IRQ status (`82h`: bit0=8-bit, bit1=16-bit, bit2=MPU).
+  5-bit gains (`30h–35h` master, voice, FM), and PC speaker gain (`3Bh`).
+  `80h` and `81h` are read-only mirrors of the launch IRQ and DMA; writes
+  are ignored ([Sound Blaster setting](#sound-blaster-setting)). `82h`
+  reads `20h` when idle, with bit 0 set while an 8-bit IRQ is pending and
+  bit 1 set while a 16-bit IRQ is pending.
 - Reset completes 20 µs after release, keeping DOSBox-X timing for fixed-loop
   detection code.
 - DREQ uses channel 1 for 8-bit (`Cx` and legacy commands) and channel 5 for
