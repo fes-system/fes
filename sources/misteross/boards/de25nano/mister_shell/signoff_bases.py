@@ -149,10 +149,15 @@ BASES = (
              (PIXEL, SYS), 1, CALC_HEAD_SDC, CALC_INPUTS),
     crossing('CDC-50001', 'video-calc-words', CALC + r'vid_(?:htime|vtime|pix|vtime_hdmi)\[(?:\d+|\*)\]' + COPY,
              CALC + r'dout\[(?:\d+|\*)\]' + COPY, (SYS, CORE), 16, CALC_WORDS_SDC, CALC_WORDS),
-    crossing('CDC-50001', 'min-scanout-frame-started-ok', MIN_SCANOUT_MEM + 'frame_started_ok_pix',
-             MIN_SCANOUT_MEM + 'frame_started_ok_cap', (PIXEL, SYS), 1, MIN_SCANOUT_SDC, MIN_SCANOUT_FRAME_STATUS),
-    crossing('CDC-50001', 'min-scanout-frame-underflow', MIN_SCANOUT_MEM + 'frame_underflow_pix',
-             MIN_SCANOUT_MEM + 'frame_underflow_cap', (PIXEL, SYS), 1, MIN_SCANOUT_SDC, MIN_SCANOUT_FRAME_STATUS),
+    # The fitter reports these two status crossings in some fits and treats them as
+    # synchronised in others (an NES fit on 16 Dec 2026 reported neither); each is
+    # reviewed for 0 or 1 rows, and its constraint is required either way (Deano, 16 Dec 2026).
+    {**crossing('CDC-50001', 'min-scanout-frame-started-ok', MIN_SCANOUT_MEM + 'frame_started_ok_pix',
+                MIN_SCANOUT_MEM + 'frame_started_ok_cap', (PIXEL, SYS), 1, MIN_SCANOUT_SDC,
+                MIN_SCANOUT_FRAME_STATUS), 'minimum': 0},
+    {**crossing('CDC-50001', 'min-scanout-frame-underflow', MIN_SCANOUT_MEM + 'frame_underflow_pix',
+                MIN_SCANOUT_MEM + 'frame_underflow_cap', (PIXEL, SYS), 1, MIN_SCANOUT_SDC,
+                MIN_SCANOUT_FRAME_STATUS), 'minimum': 0},
     crossing('CDC-50002', 'picture-publish', reg('scaler|pub_toggle'), reg('scaler|pub_sync[*]'),
              (CORE, PIXEL), 1, FIRST_STAGE_SDC, PUBLISH),
     {'rule': 'CDC-50008', 'name': 'min-scanout-wr-gray', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
