@@ -130,6 +130,14 @@ python3 boards/de25nano/mister_shell/build.py build --port <tree> \
   --core-id mister.<name> --vendor-archive <DE25 resource package>
 ```
 
+Before a fit, `plan` prints the clock plan the shell would build and how
+close each output comes, in each retune setting, in a second and without
+Quartus. `check` lists every reason the shell would refuse the port.
+
+```sh
+python3 boards/de25nano/mister_shell/build.py plan --port <tree>
+```
+
 The farm producer is `../producers/build_mister_port_package.py`. It reads
 `fes/port.toml` and the licence gate, and calls `authenticate`,
 `create_build_record(..., port=...)` and `build_port` here. The build
