@@ -609,12 +609,10 @@ def pll_ip_requests(pll, plan):
                 "gui_reference_clock_frequency": "50.0",
                 "gui_use_coreclk": "true",
                 "gui_pll_mode": "Integer-N PLL",
-                # This stage compensates its clock network and the HVIO IOPLL does
-                # not, which puts the core's clocks between the shell's setup and
-                # hold bounds on its crossings. NES fits: both direct left the core
-                # 11 ns late (setup -3 ns); both normal 6 ns early (hold -2.9 ns);
-                # only the HVIO IOPLL normal left the scaler crossing at -0.004 ns.
-                # This stage compensates 8.1 ns and the HVIO IOPLL 6.5 ns.
+                # Both stages compensate their clock networks (this one 8.1 ns, the
+                # HVIO IOPLL 6.5 ns on NES). Left direct, the core's clocks reach
+                # its registers 11 ns after CLK_50M's and the shell's bounded
+                # crossings miss setup.
                 "gui_operation_mode": "normal",
                 "gui_number_of_clocks": "1",
                 "gui_use_locked": "true",
@@ -627,7 +625,7 @@ def pll_ip_requests(pll, plan):
             "gui_reference_clock_frequency": f"{s1['mid_hz'] / 1e6:.6f}" if s1 else "50.0",
             "gui_use_coreclk": "true",
             "gui_pll_mode": "Integer-N PLL",
-            "gui_operation_mode": "direct",
+            "gui_operation_mode": "normal" if s1 else "direct",
             "gui_number_of_clocks": str(len(pll.outputs)),
             "gui_use_locked": "true",
             "gui_en_hvio_reconf": "true",
