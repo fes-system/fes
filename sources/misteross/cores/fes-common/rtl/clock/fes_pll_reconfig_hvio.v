@@ -9,14 +9,16 @@
 //   - Fractional K (0x07) matched against parameterized Cyclone V K-profile LUTs
 //     to select pre-solved Agilex 5 (N, M, C0..C6) and optional C-divider modulation.
 //   - Glitch-free C-only updates skip reset (0x80) and recalibration (0x48/0x58/0x88);
-//     N or M changes follow the order in Altera's Agilex 5 Clocking and PLL User
+//   - N and M are fields of one word (0x40), written together in one
+//     read-modify-write.
+//   - N or M changes follow the order in Altera's Agilex 5 Clocking and PLL User
 //     Guide (813671, 6.2.2): clear the calibration statuses (0x58[21,7]), write the
 //     counters, pulse the PLL reset (0x80[2]), permit recalibration (0x48[14]),
 //     request it (0x88[11]), wait for lock, then withdraw the permit (0x48[14]=0)
 //     so the next reconfiguration can recalibrate again.
 //   - For a while after the first lock the HVIO core_avl interface ignores
 //     writes and reads all ones (seen on DE25). The init repeats its enable
-//     write and N read until N reads back a real word, and any other read of
+//     write and N/M word read until that word reads back real, and any other read of
 //     all ones is retried, so a retune never rebuilds a word from all ones.
 module fes_pll_reconfig_hvio #(
     parameter                  PRODUCTION_WORD_ADDR = 1'b1,
@@ -70,8 +72,10 @@ module fes_pll_reconfig_hvio #(
     output reg         lock_timeout
 );
     localparam [8:0] BYTE_ENABLE_RW = 9'h010;
-    localparam [8:0] BYTE_N_CNT     = 9'h03C;
-    localparam [8:0] BYTE_M_CNT     = 9'h040;
+    // N and M share one word (813671 Table 21): N's high[7:0], bypass[8],
+    // low[16:9] and odd[17] beside M's total[28:20] and bypass[31]. J8G read
+    // 0x00C00301 here for M 12 with N bypassed (PR 428).
+    localparam [8:0] BYTE_MN_CNT    = 9'h040;
     localparam [8:0] BYTE_RECAL_EN  = 9'h048;
     localparam [8:0] BYTE_CAL_STAT  = 9'h058;
     localparam [8:0] BYTE_C0_CNT    = 9'h05C;
@@ -162,13 +166,11 @@ module fes_pll_reconfig_hvio #(
     // Upper sequencer FSM
     localparam [4:0] FSM_WAIT_INIT_LOCK = 5'd0,
                      FSM_INIT_EN_WR     = 5'd1,
-                     FSM_INIT_N_RD      = 5'd2,
-                     FSM_INIT_M_RD      = 5'd3,
+                     FSM_INIT_MN_RD     = 5'd2,
                      FSM_INIT_C_RD      = 5'd4,
                      FSM_READY          = 5'd5,
                      FSM_APPLY_START    = 5'd6,
-                     FSM_APPLY_N_WR     = 5'd7,
-                     FSM_APPLY_M_WR     = 5'd8,
+                     FSM_APPLY_MN_WR    = 5'd7,
                      FSM_APPLY_C_LOOP   = 5'd9,
                      FSM_RECAL_EN_RD    = 5'd10,
                      FSM_RECAL_EN_WR    = 5'd11,
@@ -205,8 +207,7 @@ module fes_pll_reconfig_hvio #(
     reg        need_recal   = 1'b0;
 
     // HVIO register shadows
-    reg [31:0] shadow_n     = 32'd0;
-    reg [31:0] shadow_m     = 32'd0;
+    reg [31:0] shadow_mn    = 32'd0;
     reg [31:0] shadow_c [0:6];
     reg [31:0] rmw_word     = 32'd0;
     reg [31:0] rd_latch     = 32'd0;
@@ -276,10 +277,10 @@ module fes_pll_reconfig_hvio #(
     // recalibration, so the raw words are not compared.
     wire [8:0]  n_want        = cv_div(dirty_k && !dirty_n ? lut_n : pend_n);
     wire [8:0]  m_want        = cv_div(dirty_k && !dirty_m ? lut_m : pend_m);
-    wire        n_will_change = (dirty_k || dirty_n) && (n_want != hvio_n_div(shadow_n));
-    wire        m_will_change = (dirty_k || dirty_m) && (m_want != hvio_m_div(shadow_m));
-    wire [31:0] next_n_word   = pack_hvio_n(shadow_n, pend_n);
-    wire [31:0] next_m_word   = pack_hvio_m(shadow_m, pend_m);
+    wire        n_will_change = (dirty_k || dirty_n) && (n_want != hvio_n_div(shadow_mn));
+    wire        m_will_change = (dirty_k || dirty_m) && (m_want != hvio_m_div(shadow_mn));
+    wire [31:0] next_m_part   = dirty_m ? pack_hvio_m(shadow_mn, pend_m) : shadow_mn;
+    wire [31:0] next_mn_word  = dirty_n ? pack_hvio_n(next_m_part, pend_n) : next_m_part;
     wire [31:0] next_c_word   = pack_hvio_c(shadow_c[c_idx], pend_c[c_idx]);
     wire [31:0] rst_set_word  = rmw_word | 32'h0000_0004;
     wire [31:0] rst_clr_word  = rmw_word & ~(32'h0000_0004);
@@ -312,8 +313,7 @@ module fes_pll_reconfig_hvio #(
             dirty_c            <= 7'd0;
             need_recal         <= 1'b0;
 
-            shadow_n           <= 32'd0;
-            shadow_m           <= 32'd0;
+            shadow_mn          <= 32'd0;
             rmw_word           <= 32'd0;
             rd_latch           <= 32'd0;
 
@@ -394,7 +394,7 @@ module fes_pll_reconfig_hvio #(
                     endcase
                     if (bus_cyc < 3'd4) begin
                         bus_cyc <= bus_cyc + 3'd1;
-                    end else if (rd_all_ones && (fsm_state != FSM_INIT_N_RD)) begin
+                    end else if (rd_all_ones && (fsm_state != FSM_INIT_MN_RD)) begin
                         core_avl_read <= 1'b0;
                         retry_cnt     <= 24'd0;
                         bus_state     <= BUS_RETRY;
@@ -445,35 +445,22 @@ module fes_pll_reconfig_hvio #(
 
                 FSM_INIT_EN_WR: begin
                     if (bus_done) begin
-                        core_avl_address <= hvio_addr(BYTE_N_CNT);
+                        core_avl_address <= hvio_addr(BYTE_MN_CNT);
                         core_avl_read    <= 1'b1;
                         core_avl_write   <= 1'b0;
                         bus_rx_word      <= 32'd0;
                         bus_cyc          <= 3'd0;
                         bus_state        <= BUS_RD;
-                        fsm_state        <= FSM_INIT_N_RD;
+                        fsm_state        <= FSM_INIT_MN_RD;
                     end
                 end
 
-                FSM_INIT_N_RD: begin
+                FSM_INIT_MN_RD: begin
                     if (bus_done && (bus_rx_word == 32'hFFFF_FFFF)) begin
                         wait_cnt  <= 32'd0;
                         fsm_state <= FSM_INIT_RETRY;
                     end else if (bus_done) begin
-                        shadow_n         <= bus_rx_word;
-                        core_avl_address <= hvio_addr(BYTE_M_CNT);
-                        core_avl_read    <= 1'b1;
-                        core_avl_write   <= 1'b0;
-                        bus_rx_word      <= 32'd0;
-                        bus_cyc          <= 3'd0;
-                        bus_state        <= BUS_RD;
-                        fsm_state        <= FSM_INIT_M_RD;
-                    end
-                end
-
-                FSM_INIT_M_RD: begin
-                    if (bus_done) begin
-                        shadow_m         <= bus_rx_word;
+                        shadow_mn        <= bus_rx_word;
                         c_idx            <= 3'd0;
                         core_avl_address <= hvio_addr(BYTE_C0_CNT);
                         core_avl_read    <= 1'b1;
@@ -560,39 +547,20 @@ module fes_pll_reconfig_hvio #(
                 end
 
                 FSM_APPLY_PRE: begin
-                    fsm_state <= need_recal ? FSM_CAL_CLR_RD : FSM_APPLY_N_WR;
+                    fsm_state <= need_recal ? FSM_CAL_CLR_RD : FSM_APPLY_MN_WR;
                 end
 
-                FSM_APPLY_N_WR: begin
+                FSM_APPLY_MN_WR: begin
                     if ((bus_state == BUS_IDLE) && !bus_done) begin
-                        if (dirty_n) begin
-                            shadow_n           <= next_n_word;
+                        if (dirty_n || dirty_m) begin
+                            shadow_mn          <= next_mn_word;
                             dirty_n            <= 1'b0;
-                            core_avl_address   <= hvio_addr(BYTE_N_CNT);
-                            core_avl_write     <= 1'b1;
-                            core_avl_read      <= 1'b0;
-                            core_avl_writedata <= next_n_word[7:0];
-                            bus_tx_word        <= next_n_word;
-                            bus_cyc            <= 3'd0;
-                            bus_state          <= BUS_WR;
-                        end else begin
-                            fsm_state <= FSM_APPLY_M_WR;
-                        end
-                    end else if (bus_done) begin
-                        fsm_state <= FSM_APPLY_M_WR;
-                    end
-                end
-
-                FSM_APPLY_M_WR: begin
-                    if ((bus_state == BUS_IDLE) && !bus_done) begin
-                        if (dirty_m) begin
-                            shadow_m           <= next_m_word;
                             dirty_m            <= 1'b0;
-                            core_avl_address   <= hvio_addr(BYTE_M_CNT);
+                            core_avl_address   <= hvio_addr(BYTE_MN_CNT);
                             core_avl_write     <= 1'b1;
                             core_avl_read      <= 1'b0;
-                            core_avl_writedata <= next_m_word[7:0];
-                            bus_tx_word        <= next_m_word;
+                            core_avl_writedata <= next_mn_word[7:0];
+                            bus_tx_word        <= next_mn_word;
                             bus_cyc            <= 3'd0;
                             bus_state          <= BUS_WR;
                         end else begin
@@ -683,7 +651,7 @@ module fes_pll_reconfig_hvio #(
                         bus_cyc            <= 3'd0;
                         bus_state          <= BUS_WR;
                     end else if (bus_done) begin
-                        fsm_state <= FSM_APPLY_N_WR;
+                        fsm_state <= FSM_APPLY_MN_WR;
                     end
                 end
 
