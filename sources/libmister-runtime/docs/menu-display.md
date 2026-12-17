@@ -334,7 +334,7 @@ it becomes readable, not on every tick in between. Such a check also
 publishes nothing: `live` keeps whatever the registers last answered, because
 an unmeasured sample would otherwise overwrite a measured one and retract a
 give-up that is still in force. On DE25, where the display reader also owns
-and latches faults on its scanout allocation (`LinuxDe25Menu::AllocationUnready`),
+and latches faults on its scanout allocation (`LinuxDe25Menu::ReadInfo` / `Share`),
 a failed read against a faulted, unbootstrapped or retired allocation is treated
 as a lost picture rather than a transient bus miss: it publishes an unready
 faulted `live` sample (`enabled: false`, `faulted: true`, `scanout_frame:

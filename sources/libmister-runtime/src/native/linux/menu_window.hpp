@@ -61,7 +61,6 @@ public:
   return {ErrorCode::unsupported_interface,"owner idle observation unavailable","recovery"};
  }
  virtual Error Share(int* fd) const=0;
- virtual bool AllocationUnready() const {return false;}
  virtual Error Clean(std::uint8_t slot,const std::vector<MenuRect>& rects) const=0;
  virtual Error CleanBlit(std::uint32_t first,std::uint32_t count,const std::vector<MenuSpan>& uploaded) const=0;
 };

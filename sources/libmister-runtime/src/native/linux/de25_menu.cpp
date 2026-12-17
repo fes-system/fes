@@ -550,10 +550,6 @@ Error LinuxDe25Menu::Share(int* out) const {
  }
  return operations_->Duplicate(grant_,out);
 }
-bool LinuxDe25Menu::AllocationUnready() const {
- std::lock_guard<std::mutex> lock(mutex_);
- return !bootstrapped_||faulted_||grant_<0;
-}
 Error LinuxDe25Menu::Clean(std::uint8_t slot,const std::vector<MenuRect>& rects) const {
  std::lock_guard<std::mutex> lock(mutex_);
  if(!bootstrapped_||faulted_||grant_<0||slot>=2||info_.back_slot!=slot||rects.size()>kMenuWrittenMaxRects)

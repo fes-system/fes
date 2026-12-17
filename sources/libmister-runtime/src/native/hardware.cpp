@@ -3629,23 +3629,21 @@ void NativeHardware::SetSessionDisplayInputFocus(bool launcher_focus)
   input_.SetButtonDeliveryEnabled(enabled);
  }
 }
-// Reads the live display registers and, when the board owns the
-// transmitter, the ADV7513's link, PLL lock and detected mode. A board with
-// no transmitter has a valid display-only sample; a failed read from an owned
-// transmitter makes the sample incomplete.
-bool NativeHardware::ReadIdleDisplayLive(MenuDisplayLive* live, Error* display_error)
+namespace {
+bool ReadIdleDisplayLiveStatus(MenuDisplay* menu_display,CoreVideoBringup& game_video,
+ Clock& clock,std::uint32_t core_io_ms,MenuDisplayLive* live,Error* display_error)
 {
  if(display_error)*display_error={};
- const auto deadline=Deadline(clock_,timeouts_.core_io_ms);
+ const auto deadline=Deadline(clock,core_io_ms);
  MenuDisplayInfo info;
- const Error error=menu_display_->ReadInfo(deadline,&info);
+ const Error error=menu_display->ReadInfo(deadline,&info);
  if(!error.ok()){if(display_error)*display_error=error;return false;}
  live->read=true;
  live->enabled=info.enabled&&info.configured;
  live->faulted=info.faulted;live->quiesced=info.quiesced;
  live->displayed_sequence=info.displayed_sequence;live->underflows_total=info.underflows;
  VideoLinkHealth link;
- const Error link_error=game_video_.ReadLinkHealth(deadline,&link);
+ const Error link_error=game_video.ReadLinkHealth(deadline,&link);
  if(!link_error.ok())return link_error.code==ErrorCode::unsupported_interface;
  live->link=true;
  live->hot_plug=(link.status&adv7513::kStatusHpd)!=0;
@@ -3653,6 +3651,15 @@ bool NativeHardware::ReadIdleDisplayLive(MenuDisplayLive* live, Error* display_e
  live->pll_lock=(link.pll&adv7513::kPllLocked)!=0;
  live->vic=std::uint8_t(link.vic_raw>>adv7513::kVicShift);
  return true;
+}
+}
+// Reads the live display registers and, when the board owns the
+// transmitter, the ADV7513's link, PLL lock and detected mode. A board with
+// no transmitter has a valid display-only sample; a failed read from an owned
+// transmitter makes the sample incomplete.
+bool NativeHardware::ReadIdleDisplayLive(MenuDisplayLive* live)
+{
+ return ReadIdleDisplayLiveStatus(menu_display_,game_video_,clock_,timeouts_.core_io_ms,live,nullptr);
 }
 void NativeHardware::LogIdleDisplayLive(const MenuDisplayLive& live)
 {
@@ -3689,8 +3696,8 @@ Error NativeHardware::CheckIdleDisplayHealth()
  // healthy and start presenting again -- into the loss the runtime gave up
  // on.
  Error read_error;
- if(!ReadIdleDisplayLive(&live,&read_error)) {
-  if(!read_error.ok()&&menu_window_&&menu_window_->AllocationUnready()) {
+ if(!ReadIdleDisplayLiveStatus(menu_display_,game_video_,clock_,timeouts_.core_io_ms,&live,&read_error)) {
+  if(!read_error.ok()&&platform_==NativePlatform::de25_nano&&menu_window_&&menu_window_->FrameMapping()) {
    live={};
    live.read=true;
    live.enabled=false;
@@ -3892,7 +3899,8 @@ Error NativeHardware::ShareMenuWindow(int* fd)
  if(!menu_status_.available||menu_unsafe_||!menu_window_)
   return {ErrorCode::busy,"menu presentation unavailable","menu"};
  const Error error=menu_window_->Share(fd);
- if(!error.ok()&&menu_window_->AllocationUnready()) {
+ if(!error.ok()&&platform_==NativePlatform::de25_nano&&menu_window_->FrameMapping()&&
+    error.message.find("DE25 MENU cannot share an unready allocation")==0) {
   menu_status_.available=false;
   menu_status_.error=error;
   if(menu_status_.live.read) {

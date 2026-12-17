@@ -7100,7 +7100,7 @@ void TestDe25IdleDisplayHealthRecoversFaultedAllocation()
  const int allocs_before=operations.allocations;
  assert(!runtime.CheckIdleDisplayHealth().ok());
  operations.on_reap={};
- assert(operations.allocations==allocs_before+1&&!presenter.AllocationUnready());
+ assert(operations.allocations==allocs_before+1);
  st=runtime.status();
  assert(st.menu_display.available&&st.menu_display.generation>gen1&&!st.menu_display.error.ok());
  assert(runtime.ShareMenuWindow(st.menu_display.generation,&fd,&blitter,&minor,true,&mapping).ok()&&fd>=0);
@@ -7206,7 +7206,7 @@ void TestDe25QuiesceFailureAfterMenuRevokeRecoversIdleMenu()
  // run LoadIdle recovery and re-allocated a shareable MENU grant.
  const auto st=runtime.status();
  assert(st.state==State::idle&&st.menu_display.available&&st.menu_display.generation>gen1);
- assert(operations.allocations==2&&!presenter.AllocationUnready());
+ assert(operations.allocations==2);
  int fd=-1;bool blitter=false;std::uint16_t minor=0;bool mapping=false;
  assert(runtime.ShareMenuWindow(st.menu_display.generation,&fd,&blitter,&minor,true,&mapping).ok()&&fd>=0);
  operations.Close(fd);
