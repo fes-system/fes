@@ -197,6 +197,14 @@ func (s *Session) SwitchPersonaWithFirmware(ctx context.Context, personaIDOrCore
 	if target.HardwareID == IdlePersonaID && len(firmware) != 0 {
 		return s.statusLocked(), fmt.Errorf("%w: idle persona cannot accept firmware", ErrInvalidRequest)
 	}
+	// Validate the snapshot before disturbing the currently running persona.
+	required := map[string]int{"fes.spectrum": 16384, "fes.c64": 36864, "fes.pcxt-dos": 73728, "fes.atari-st": 196608}[target.CoreID]
+	if required == 0 && len(firmware) != 0 {
+		return s.statusLocked(), fmt.Errorf("%w: persona does not accept firmware", ErrInvalidRequest)
+	}
+	if required != 0 && len(firmware) != required {
+		return s.statusLocked(), fmt.Errorf("%w: persona requires %d firmware bytes, got %d", ErrInvalidRequest, required, len(firmware))
+	}
 	if requiresHPSWindow && s.hpsWindow == nil {
 		return s.statusLocked(), fmt.Errorf("%w: HPS DDR window is unavailable", ErrInvalidRequest)
 	}
@@ -271,10 +279,15 @@ func (s *Session) SwitchPersonaWithFirmware(ctx context.Context, personaIDOrCore
 				return s.statusLocked(), err
 			}
 		}
-		if err := s.gp.LoadFirmware(ctx, firmware); err != nil {
+		started := time.Now()
+		progress := func(step string, off int) {
+			fmt.Printf("FES_NATIVE_PR_SHELL_FIRMWARE step=%s id=%s off=%d bytes=%d elapsed_ms=%d\n", step, target.ID, off, len(firmware), time.Since(started).Milliseconds())
+		}
+		if err := s.gp.loadFirmware(ctx, firmware, progress); err != nil {
 			s.poisoned = true
 			return s.statusLocked(), err
 		}
+		progress("release", len(firmware))
 		if err := s.gp.Release(ctx); err != nil {
 			s.poisoned = true
 			return s.statusLocked(), err

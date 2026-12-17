@@ -684,9 +684,26 @@ func TestSessionLifecycleAndFailures(t *testing.T) {
 			t.Fatal("non-ROM persona uploaded firmware")
 		}
 	}
+	persona, _ := bundle.FindPersona("zx81")
+	persona.CoreID = "fes.atari-st"
+	for _, image := range [][]byte{nil, {1, 2}} {
+		before := hw.partialLoads
+		got, err := sess.SwitchPersonaWithFirmware(ctx, "zx81", false, image)
+		if !errors.Is(err, ErrInvalidRequest) || got.Poisoned || got.ActivePersona != "zx81" || !got.CoreRunning || hw.partialLoads != before {
+			t.Fatalf("prevalidation: %+v %v", got, err)
+		}
+	}
+	persona.CoreID = "fes.zx81"
+	before := hw.partialLoads
+	got, err := sess.SwitchPersonaWithFirmware(ctx, "zx81", false, []byte{1})
+	if !errors.Is(err, ErrInvalidRequest) || got.Poisoned || got.ActivePersona != "zx81" || hw.partialLoads != before {
+		t.Fatalf("non-ROM prevalidation: %+v %v", got, err)
+	}
 	bridgeIO.commands = nil
-	bridgeIO.firmwareSize = 1024
-	image := make([]byte, 1024)
+	persona, _ = bundle.FindPersona("zx81")
+	persona.CoreID = "fes.spectrum"
+	bridgeIO.firmwareSize = 16384
+	image := make([]byte, 16384)
 	for i := range image {
 		image[i] = byte(i)
 	}
@@ -717,6 +734,7 @@ func TestSessionLifecycleAndFailures(t *testing.T) {
 		t.Fatalf("firmware command order: %v", bridgeIO.commands)
 	}
 	bridgeIO.firmwareSize = 0
+	persona.CoreID = "fes.zx81"
 
 	st, err = sess.SwitchPersona(ctx, "486sx", true)
 	if err != nil || st.ActivePersona != "486sx" || !st.WindowOpen || !hw.zeroed || st.HotSwapCount != 3 {
@@ -1129,5 +1147,43 @@ func TestControlBuildIDDerivationAndSchemaVersion(t *testing.T) {
 		if !errors.Is(err, ErrInvalidBundle) || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: got %v, want ErrInvalidBundle containing %q", tc.name, err, tc.want)
 		}
+	}
+}
+
+func TestFirmwareCooperationDeadlineAndReady(t *testing.T) {
+	pr := newFakePrIO(strings.Repeat("0", 32))
+	pr.status = cg.FesDe25PrControlStatusRunning
+	io := &fakeBridgeIO{pr: pr, gpi: cg.FesComputerSignature, firmwareSize: 1024}
+	now := time.Unix(1, 0)
+	yields := 0
+	gp, err := NewBridgeGP(BridgeGPConfig{IO: io, Now: func() time.Time { return now }, Yield: func() { yields++ }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := bytes.Repeat([]byte{0x42}, 1024)
+	if err := gp.LoadFirmware(context.Background(), image); err != nil {
+		t.Fatal(err)
+	}
+	if yields < 2 || !bytes.Equal(io.firmware, image) {
+		t.Fatalf("yields=%d bytes=%d", yields, len(io.firmware))
+	}
+	io.commands = nil
+	if err := gp.LoadFirmware(context.Background(), image); err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range io.commands {
+		if op != cg.FesFirmwareUploadOpcodeInfo {
+			t.Fatalf("ready endpoint sent opcode %d", op)
+		}
+	}
+	io.firmware = nil
+	gp.yield = func() { now = now.Add(16 * time.Second) }
+	if err := gp.LoadFirmware(context.Background(), image); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("deadline: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := gp.LoadFirmware(ctx, image); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel: %v", err)
 	}
 }

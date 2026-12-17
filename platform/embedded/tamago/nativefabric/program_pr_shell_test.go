@@ -417,8 +417,17 @@ func (io fakePRBridgeIO) Write32(off, val uint32) error {
 	var gpError uint32
 	switch opcode {
 	case cg.FesFirmwareUploadOpcodeInfo:
-		gpError = cg.FesComputerErrorMask
-		resp = uint16(cg.FesComputerErrorInvalidOpcode)
+		if io.hw.ctrlPersona == 0xc0030009 {
+			switch index {
+			case cg.FesFirmwareUploadInfoBytesHigh, cg.FesFirmwareUploadInfoReceivedHigh:
+				resp = 3
+			case cg.FesFirmwareUploadInfoState:
+				resp = uint16(cg.FesFirmwareUploadStateReady)
+			}
+		} else {
+			gpError = cg.FesComputerErrorMask
+			resp = uint16(cg.FesComputerErrorInvalidOpcode)
+		}
 	case cg.FesComputerOpcodeIdentity:
 		bhex := make([]byte, 16)
 		p := io.hw.ctrlPersona
@@ -667,7 +676,20 @@ func TestProgramServiceHdmiPrShellLifecycleAndNetworkCoexistence(t *testing.T) {
 	if apiErr != nil || st.ActivePersona != "486sx" || !st.WindowOpen || hw.zeroed != 1 || st.HotSwapCount != 2 {
 		t.Fatalf("switch 486sx st=%+v zeroed=%d err=%v", st, hw.zeroed, apiErr)
 	}
-	st, apiErr = f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "switch", Persona: "atari_st"})
+	before := hw.swaps
+	for _, path := range []string{"", "/bad.rom"} {
+		memFS.files["bad.rom"] = []byte{1}
+		st, apiErr = f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "switch", Persona: "atari_st", FirmwarePath: path})
+		if apiErr == nil || apiErr.Code != protocol.CodeBadRequest || st.Poisoned || st.ActivePersona != "486sx" || hw.swaps != before {
+			t.Fatalf("prevalidation st=%+v err=%v", st, apiErr)
+		}
+	}
+	st, apiErr = f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "switch", Persona: "zx81", FirmwarePath: "/bad.rom"})
+	if apiErr == nil || apiErr.Code != protocol.CodeBadRequest || st.Poisoned || st.ActivePersona != "486sx" || hw.swaps != before {
+		t.Fatalf("non-ROM st=%+v err=%v", st, apiErr)
+	}
+	memFS.files["atari.rom"] = make([]byte, 196608)
+	st, apiErr = f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "switch", Persona: "atari_st", FirmwarePath: "/atari.rom"})
 	if apiErr != nil || st.ActivePersona != "atari_st" || !st.WindowOpen || !st.CoreRunning || st.HotSwapCount != 3 {
 		t.Fatalf("switch atari_st (auto HPS window) st=%+v err=%v", st, apiErr)
 	}

@@ -41,12 +41,53 @@ type BridgeMMIO interface {
 // LoadFirmware probes the live upload endpoint and commits the supplied ROM
 // while the persona is held in reset. An unsupported endpoint needs no ROM.
 func (g *BridgeGP) LoadFirmware(ctx context.Context, image []byte) error {
-	info := func(index uint32) (uint16, error) {
-		return g.Exchange(ctx, uint8(cg.FesFirmwareUploadOpcodeInfo), uint8(index), 0)
+	return g.loadFirmware(ctx, image, nil)
+}
+
+// loadFirmware bounds the entire transaction, including each mailbox exchange.
+func (g *BridgeGP) loadFirmware(ctx context.Context, image []byte, progress func(string, int)) error {
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	lo, err := info(cg.FesFirmwareUploadInfoBytesLow)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	start := g.now()
+	exchange := func(op, index uint8, arg uint16) (uint16, error) {
+		if err := ctx.Err(); err != nil {
+			return 0, fmt.Errorf("firmware upload: %w", err)
+		}
+		now := g.now()
+		if now.Before(start) {
+			return 0, errors.New("firmware upload: clock moved backwards")
+		}
+		if now.Sub(start) >= 15*time.Second {
+			return 0, fmt.Errorf("firmware upload deadline exceeded: %w", context.DeadlineExceeded)
+		}
+		return g.Exchange(ctx, op, index, arg)
+	}
+	mark := func(step string, off int) {
+		if progress != nil {
+			progress(step, off)
+		}
+	}
+	info := func() (uint32, uint16, uint32, error) {
+		var words [5]uint16
+		for i := range words {
+			w, err := exchange(uint8(cg.FesFirmwareUploadOpcodeInfo), uint8(i), 0)
+			if err != nil {
+				if i != 0 {
+					w = 0
+				}
+				return 0, w, 0, err
+			}
+			words[i] = w
+		}
+		return uint32(words[cg.FesFirmwareUploadInfoBytesLow]) | uint32(words[cg.FesFirmwareUploadInfoBytesHigh])<<16, words[cg.FesFirmwareUploadInfoState], uint32(words[cg.FesFirmwareUploadInfoReceivedLow]) | uint32(words[cg.FesFirmwareUploadInfoReceivedHigh])<<16, nil
+	}
+	mark("probe", 0)
+	size, state, received, err := info()
 	if err != nil {
-		if uint32(lo) == cg.FesComputerErrorInvalidOpcode && !g.Poisoned() {
+		if uint32(state) == cg.FesComputerErrorInvalidOpcode && !g.Poisoned() {
 			if len(image) != 0 {
 				return fmt.Errorf("%w: persona does not accept firmware", ErrInvalidRequest)
 			}
@@ -54,11 +95,6 @@ func (g *BridgeGP) LoadFirmware(ctx context.Context, image []byte) error {
 		}
 		return fmt.Errorf("firmware probe: %w", err)
 	}
-	hi, err := info(cg.FesFirmwareUploadInfoBytesHigh)
-	if err != nil {
-		return fmt.Errorf("firmware probe: %w", err)
-	}
-	size := uint32(lo) | uint32(hi)<<16
 	if size == 0 || size > cg.FesFirmwareUploadMaxBytes {
 		return fmt.Errorf("%w: invalid firmware endpoint size %d", ErrCoreMismatch, size)
 	}
@@ -66,44 +102,47 @@ func (g *BridgeGP) LoadFirmware(ctx context.Context, image []byte) error {
 		return fmt.Errorf("%w: persona requires firmware_path", ErrInvalidRequest)
 	}
 	if uint32(len(image)) != size {
-		return fmt.Errorf("%w: firmware size %d differs from endpoint size %d", ErrInvalidRequest, len(image), size)
+		return fmt.Errorf("%w: firmware size %d differs from endpoint size %d", ErrCoreMismatch, len(image), size)
+	}
+	if uint32(state) == cg.FesFirmwareUploadStateReady && received == size {
+		mark("ready", len(image))
+		return nil
 	}
 	crc := crc32.ChecksumIEEE(image)
+	mark("begin", 0)
 	for i, word := range [...]uint16{uint16(size), uint16(size >> 16), uint16(crc), uint16(crc >> 16)} {
-		if _, err := g.Exchange(ctx, uint8(cg.FesFirmwareUploadOpcodeBegin), uint8(i), word); err != nil {
+		if _, err := exchange(uint8(cg.FesFirmwareUploadOpcodeBegin), uint8(i), word); err != nil {
 			return fmt.Errorf("firmware begin: %w", err)
 		}
 	}
 	for base := 0; base < len(image); base += 512 {
+		if base%(16*1024) == 0 {
+			mark("data", base)
+		}
 		end := min(base+512, len(image))
 		for i := base; i < end; i += 2 {
 			word := uint16(image[i])
 			if i+1 < len(image) {
 				word |= uint16(image[i+1]) << 8
 			}
-			if _, err := g.Exchange(ctx, uint8(cg.FesFirmwareUploadOpcodeData), uint8(i/2), word); err != nil {
-				return fmt.Errorf("firmware data: %w", err)
+			if _, err := exchange(uint8(cg.FesFirmwareUploadOpcodeData), uint8(i/2), word); err != nil {
+				return fmt.Errorf("firmware data offset %d: %w", i, err)
 			}
 		}
+		g.yield()
 	}
-	if _, err := g.Exchange(ctx, uint8(cg.FesFirmwareUploadOpcodeCommit), 0, 0); err != nil {
+	mark("commit", len(image))
+	if _, err := exchange(uint8(cg.FesFirmwareUploadOpcodeCommit), 0, 0); err != nil {
 		return fmt.Errorf("firmware commit: %w", err)
 	}
-	state, err := info(cg.FesFirmwareUploadInfoState)
+	sizeAfter, state, received, err := info()
 	if err != nil {
-		return err
+		return fmt.Errorf("firmware verification: %w", err)
 	}
-	rlo, err := info(cg.FesFirmwareUploadInfoReceivedLow)
-	if err != nil {
-		return err
+	if sizeAfter != size || uint32(state) != cg.FesFirmwareUploadStateReady || received != size {
+		return errors.New("firmware not ready after commit")
 	}
-	rhi, err := info(cg.FesFirmwareUploadInfoReceivedHigh)
-	if err != nil {
-		return err
-	}
-	if uint32(state) != cg.FesFirmwareUploadStateReady || uint32(rlo)|uint32(rhi)<<16 != size {
-		return fmt.Errorf("firmware not ready after commit")
-	}
+	mark("ready", len(image))
 	return nil
 }
 
