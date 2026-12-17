@@ -1,0 +1,62 @@
+# SNES's reviewed Design Assistant findings inside its own core (ADR 0011).
+# The DE25 package gate admits a port's failed signoff rule only when every
+# row of it matches exactly one basis here or in the shell's table
+# (sources/misteross/boards/de25nano/mister_shell/signoff_bases.py). Patterns
+# are Python regular expressions over the report's cells; <emu> is the core's
+# emu instance. Counts are exact, except that TMC-20602 and FLP-40006 bases
+# carry none (machine_findings.UNCOUNTED). Review a change to this file in the PR that
+# moves the port's pin.
+version = 1
+
+[[basis]]
+rule = "FLP-10000"
+name = "small-block-rams"
+count = 3
+match = { 3 = '<emu>main\|SNES\|(?:PPU\|HOAM\|spram_sz|DSP\|(?:REGRAM|BRR_BUF)\|ram\|same_width)\.?\|?altsyncram_component\|auto_generated\|altera_syncram_impl1\|ALTERA_SYNCRAM' }
+qualifier = """Area advisory: three small upstream memories (the PPU's high OAM, 32 bytes; \
+the DSP's register file, 128 bytes; its BRR buffer, 240 bytes) each take a whole M20K. \
+They are block RAMs in upstream's RTL, read and written on the core's clock; moving them \
+to MLAB or registers is an area choice, not a timing or function one."""
+
+[[basis]]
+rule = "LNT-30010"
+name = "ppu-dot-clock-enable"
+count = 1
+match = { 0 = '<emu>main\|SNES\|PPU\|DOT_CLKR_CE' }
+qualifier = """The PPU's dot clock enable, registered in clk_sys, clears RANGE_WE on the \
+same edge it advances the counters it enables. Both are in clk_sys."""
+
+[[basis]]
+rule = "LNT-30010"
+name = "core-reset"
+count = 1
+match = { 0 = '<emu>RESET_N' }
+qualifier = """The core's reset, registered in clk_sys, resets the SMP and gates the DSP \
+cart timer's divider. Both are in clk_sys."""
+
+[[basis]]
+rule = "LNT-30010"
+name = "gsu-enable"
+count = 1
+match = { 0 = '<emu>main\|GSUMap\|GSU\|EN' }
+qualifier = """The Super FX's run enable, registered in clk_sys, clears its ROM cache enable \
+and gates its RAM state machine. Both are in clk_sys."""
+
+[[basis]]
+rule = "LNT-30010"
+name = "cpu-clock-enable"
+count = 1
+match = { 0 = '<emu>main\|SNES\|CPU\|INT_CLKF_CE' }
+qualifier = """The CPU's falling-phase clock enable, registered in clk_sys, clears the SA-1's \
+copy of the system clock and gates the CPU's refresh flag. Both are in clk_sys."""
+
+[[basis]]
+rule = "TMC-20602"
+name = "core-control-tension"
+match = { 0 = '<emu>(?:main\|SNES\|CPU\|[A-Za-z0-9_.|]+?(?:\[\d+\])?(?:~\d+)?|rom_type\[\d+\]|RESET_N)(?:~DUPLICATE|~_Duplicate(?:_?\d+)?)?' }
+qualifier = """Placement advisory, no fixed count: registers with many endpoints spread \
+across the core. They are the 65C816's state (address generator, stack pointer, \
+instruction and bank registers, microcode address fields), the CPU block's DMA and HDMA \
+state and bus strobes, the core's reset and the cartridge type that selects among the \
+coprocessor maps. Every clock meets setup, hold, recovery and removal, which the gate \
+requires separately. A fitter copy (~DUPLICATE) is the same register."""
