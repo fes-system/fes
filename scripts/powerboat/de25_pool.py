@@ -29,7 +29,9 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -268,23 +270,90 @@ def _append_status(path: Path, text: str) -> None:
             pass
 
 
-def _unverified_mutation(run_dir: str | None) -> str:
+def _foreign_claim_token(doc: dict, claim_token: str | None) -> bool:
+    """True when ``doc`` carries a non-empty ``claim_token`` from another invocation."""
+    if not isinstance(claim_token, str) or not claim_token.strip():
+        return False
+    tok = doc.get("claim_token")
+    return isinstance(tok, str) and bool(tok.strip()) and tok.strip() != claim_token.strip()
+
+
+def _has_matching_claim_token(doc: dict, claim_token: str | None) -> bool:
+    """True when ``doc`` carries a ``claim_token`` equal to ``claim_token``."""
+    if not isinstance(claim_token, str) or not claim_token.strip():
+        return False
+    tok = doc.get("claim_token")
+    return isinstance(tok, str) and bool(tok.strip()) and tok.strip() == claim_token.strip()
+
+
+def _read_claim_token_file(path: Path) -> tuple[str | None, str]:
+    """Read a claim-token file fail-closed: missing -> (None, ''), unreadable/empty -> error."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None, ""
+    except OSError:
+        return None, f"{path.name} unreadable"
+    if not stat.S_ISREG(st.st_mode):
+        return None, f"{path.name} unreadable"
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None, f"{path.name} unreadable"
+    if not text:
+        return None, f"{path.name} unreadable"
+    return text, ""
+
+
+def _snapshot_run_dir(run_dir: Path | None) -> dict[str, bool]:
+    """Record whether verdict.json / state.json already exist before the job runs."""
+    if run_dir is None:
+        return {"verdict": False, "state": False}
+    snap: dict[str, bool] = {}
+    for key, fname in (("verdict", "verdict.json"), ("state", "state.json")):
+        try:
+            os.lstat(run_dir / fname)
+            snap[key] = True
+        except FileNotFoundError:
+            snap[key] = False
+        except OSError:
+            snap[key] = True
+    return snap
+
+
+def _unverified_mutation(board: dict, run_dir: Path | str | None, *,
+                         claim_token: str | None = None,
+                         pre_existing_verdict: bool = False) -> str:
     """Why a run directory shows a kit change without a verified restore ('' if none)."""
     if not run_dir:
         return ""
+    state_path = Path(run_dir) / "state.json"
     try:
-        state = json.loads((Path(run_dir) / "state.json").read_text())
-    except (OSError, ValueError):
+        os.lstat(state_path)
+    except FileNotFoundError:
         return ""
-    if not state.get("mutated"):
+    except OSError:
+        return "state.json unreadable"
+    state = _read_json(state_path)
+    if state is None:
+        return "state.json unreadable"
+    if state.get("mutated") is not True:
         return ""
-    try:
-        verdict = json.loads((Path(run_dir) / "verdict.json").read_text())
-    except (OSError, ValueError):
+    if _verified_restore(board, run_dir, claim_token=claim_token,
+                         pre_existing_verdict=pre_existing_verdict):
+        return ""
+    verdict = _read_json(Path(run_dir) / "verdict.json")
+    if verdict is None:
         return "state.json mutated=true and no verdict.json"
+    if _foreign_claim_token(verdict, claim_token) or (
+        pre_existing_verdict and not _has_matching_claim_token(verdict, claim_token)
+    ):
+        return "state.json mutated=true and verdict.json is stale"
     if verdict.get("restore_verified") is not True:
         return "state.json mutated=true and restore_verified is not true"
-    return ""
+    if "head_match" in verdict and verdict["head_match"] is not True:
+        return "state.json mutated=true and head_match is not true"
+    return "state.json mutated=true and verdict.json does not match this kit"
 
 
 def _read_json(path: Path) -> dict | None:
@@ -295,12 +364,20 @@ def _read_json(path: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def _explicitly_unmutated(run_dir: str | None) -> bool:
-    """True only when ``DE25_RUN_DIR/state.json`` explicitly records ``mutated: false``."""
+def _explicitly_unmutated(run_dir: Path | str | None, *,
+                          claim_token: str | None = None,
+                          pre_existing_state: bool = False) -> bool:
+    """True only when ``state.json`` explicitly records ``mutated: false`` for this claim."""
     if not run_dir:
         return False
     state = _read_json(Path(run_dir) / "state.json")
-    return isinstance(state, dict) and state.get("mutated") is False
+    if not isinstance(state, dict) or state.get("mutated") is not False:
+        return False
+    if _foreign_claim_token(state, claim_token):
+        return False
+    if pre_existing_state and not _has_matching_claim_token(state, claim_token):
+        return False
+    return True
 
 
 def _kit_tokens(board: dict) -> set[str]:
@@ -325,17 +402,25 @@ def _verdict_matches_kit(board: dict, verdict: dict) -> bool:
     return all(value in accept for value in named)
 
 
-def _verified_restore(board: dict, run_dir: str | None) -> bool:
-    """True when ``verdict.json`` says this kit's restore was verified."""
+def _verified_restore(board: dict, run_dir: Path | str | None, *,
+                      claim_token: str | None = None,
+                      pre_existing_verdict: bool = False) -> bool:
+    """True when ``verdict.json`` says this kit's restore was verified for this claim."""
     if not run_dir:
         return False
     verdict = _read_json(Path(run_dir) / "verdict.json")
     if not verdict or verdict.get("restore_verified") is not True:
         return False
+    if _foreign_claim_token(verdict, claim_token):
+        return False
+    if pre_existing_verdict and not _has_matching_claim_token(verdict, claim_token):
+        return False
+    if "head_match" in verdict and verdict["head_match"] is not True:
+        return False
     return _verdict_matches_kit(board, verdict)
 
 
-def _never_claimed_or_mutated(run_dir: str | None) -> bool:
+def _never_claimed_or_mutated(run_dir: Path | str | None) -> bool:
     """True when the job left no claim and no mutation.
 
     A missing run directory or a missing ``state.json`` recorded nothing, so
@@ -345,8 +430,12 @@ def _never_claimed_or_mutated(run_dir: str | None) -> bool:
     if not run_dir:
         return True
     path = Path(run_dir) / "state.json"
-    if not path.exists():
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
         return True
+    except OSError:
+        return False
     state = _read_json(path)
     if state is None:
         return False
@@ -415,102 +504,309 @@ def _check_menu_statuses(evidence_dir: Path) -> tuple[bool, str]:
     return True, ""
 
 
-def _job_run_dirs(command) -> list[Path]:
-    """Run directories named by the job: $DE25_RUN_DIR and any --run-dir argument."""
+def _list_menu_evidence_dirs(run_dir: Path) -> tuple[list[Path] | None, str]:
+    """Enumerate ``out/restore-menu.*`` directories fail-closed."""
+    out_dir = run_dir / "out"
+    try:
+        os.lstat(out_dir)
+    except FileNotFoundError:
+        return [], ""
+    except OSError:
+        return None, "out/ unreadable"
+    try:
+        with os.scandir(out_dir) as entries:
+            candidates = sorted(
+                (entry for entry in entries if entry.name.startswith("restore-menu.")),
+                key=lambda entry: entry.name,
+            )
+    except OSError:
+        return None, "out/ unreadable"
     dirs: list[Path] = []
+    for entry in candidates:
+        try:
+            st = os.stat(entry.path)
+        except OSError:
+            return None, f"{entry.name} unreadable"
+        if stat.S_ISDIR(st.st_mode):
+            dirs.append(Path(entry.path))
+    return dirs, ""
+
+
+def _check_job_menu_statuses(run_dir: Path, *, claim_token: str | None = None) -> tuple[bool, list[Path], str]:
+    """Scan ``out/restore-menu.*`` dirs for hard menu failures, scoped to this claim."""
+    evidence_dirs, err = _list_menu_evidence_dirs(run_dir)
+    if evidence_dirs is None:
+        return False, [], err
+    matching_dirs: list[Path] = []
+    for evidence_dir in evidence_dirs:
+        dir_token, tok_err = _read_claim_token_file(evidence_dir / "claim-token.txt")
+        if tok_err:
+            return False, [], f"{evidence_dir.name}/{tok_err}"
+        if claim_token and dir_token is not None and dir_token != claim_token:
+            continue
+        ok, detail = _check_menu_statuses(evidence_dir)
+        if not ok:
+            return False, [], detail
+        if claim_token and dir_token == claim_token:
+            matching_dirs.append(evidence_dir)
+    return True, matching_dirs, ""
+
+
+def _resolve_job_run_dirs(command=None) -> tuple[Path | None, str]:
+    """Resolve explicit job run directories ($DE25_RUN_DIR and --run-dir), failing closed on ambiguity."""
+    raw_dirs: list[str] = []
     env_dir = os.environ.get("DE25_RUN_DIR")
     if env_dir:
-        dirs.append(Path(env_dir))
+        if not env_dir.strip():
+            return None, "malformed DE25_RUN_DIR"
+        raw_dirs.append(env_dir)
     args = [str(a) for a in (command or [])]
-    for i, arg in enumerate(args):
-        if arg == "--run-dir" and i + 1 < len(args):
-            dirs.append(Path(args[i + 1]))
-        elif arg.startswith("--run-dir="):
-            dirs.append(Path(arg.split("=", 1)[1]))
-    out: list[Path] = []
-    for d in dirs:
-        if d not in out:
-            out.append(d)
-    return out
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--run-dir":
+            if i + 1 >= len(args) or not args[i + 1].strip():
+                return None, "malformed --run-dir argument"
+            raw_dirs.append(args[i + 1])
+            i += 2
+            continue
+        if arg.startswith("--run-dir="):
+            val = arg.split("=", 1)[1]
+            if not val.strip():
+                return None, "malformed --run-dir argument"
+            raw_dirs.append(val)
+        i += 1
+    canonical: dict[tuple[str, str], Path] = {}
+    for raw in raw_dirs:
+        try:
+            resolved = Path(raw).resolve(strict=True)
+        except FileNotFoundError:
+            normalized = raw.rstrip("/") or raw
+            canonical[("missing", normalized)] = Path(raw)
+            continue
+        except OSError as exc:
+            return None, f"run directory {raw!r} unreadable ({exc})"
+        if not resolved.is_dir():
+            return None, f"run directory {raw!r} is not a directory"
+        canonical[("existing", str(resolved))] = resolved
+    if len(canonical) > 1:
+        return None, f"ambiguous run directories declared ({len(canonical)} distinct paths)"
+    if not canonical:
+        return None, ""
+    return next(iter(canonical.values())), ""
 
 
-def _restore_evidence(board: dict, run_dir: Path) -> tuple[bool, str]:
-    """LAN-663: True only when this job's own evidence proves the kit was restored.
-
-    Needs all of: a restore verification (out/restore-verification.json, or
-    kit/restore-after-rerecord.json when a boot-ID re-record ran, else
-    kit/restore-after.json) with passed=true, every check true and
-    boot_id_changed=false, naming this kit; no hard-failure status sample
-    (live.faulted=true, live.recovery_abandoned=true, or
-    live.scanout_frame="mismatched") in any out/restore-menu.*/statuses.jsonl
-    (each present restore-menu.* dir must have a readable statuses.jsonl,
-    including on the restore-receipt path); and either a valid kit-bound
-    de25_pool restore receipt or a FES_MENU_READY line for the baseline menu
-    package (out/menu-baseline-package.txt) in a post-restore serial capture
-    (out/restore-menu.*/serial.txt). Anything missing, unreadable, failing or
-    contradictory is not verified.
-    """
-    ver = None
-    for rel in ("out/restore-verification.json", "kit/restore-after-rerecord.json", "kit/restore-after.json"):
-        path = run_dir / rel
-        if path.exists():
-            ver = _read_json(path)
-            if ver is None:
-                return False, f"{rel} unreadable"
-            break
-    if ver is None:
-        return False, "no restore verification"
-    if ver.get("passed") is not True:
-        return False, "restore verification not passed"
-    checks = ver.get("checks")
-    if not isinstance(checks, dict) or not checks or not all(v is True for v in checks.values()):
-        return False, "restore verification checks not all true"
-    if ver.get("boot_id_changed") is not False:
-        return False, "boot_id changed or not recorded"
-    ids = ver.get("boot_ids")
-    if not isinstance(ids, dict) or not all(isinstance(ids.get(k), str) and ids[k] for k in ("before", "after", "baseline")) or len({ids[k] for k in ("before", "after", "baseline")}) != 1:
-        return False, "boot ids differ"
+def _verification_kit_error(board: dict, ver: dict, label: str) -> str:
     accept = _kit_tokens(board)
     for key in ("serial", "kit_id"):
         value = ver.get(key)
         if value is not None and value not in accept:
-            return False, f"restore verification names another kit ({key}={value})"
+            return f"{label} names another kit ({key}={value})"
     if ver.get("serial") is None and ver.get("kit_id") is None:
-        return False, "restore verification names no kit"
-    state = _read_json(run_dir / "state.json")
-    verdict = None
+        return f"{label} names no kit"
+    return ""
+
+
+def _release_veto_reason(board: dict, run_dir: Path | None, run_dir_error: str, *,
+                         claim_token: str | None = None) -> str:
+    """Fail-closed veto across all release paths (menu hard failures, failed verification, bad verdict)."""
+    if run_dir_error:
+        return run_dir_error
+    if run_dir is None:
+        return ""
+    try:
+        st = os.stat(run_dir)
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return "run directory unreadable"
+    if not stat.S_ISDIR(st.st_mode):
+        return f"run directory {str(run_dir)!r} is not a directory"
+    ok, _, detail = _check_job_menu_statuses(run_dir, claim_token=claim_token)
+    if not ok:
+        return detail
+    for rel in ("out/restore-verification.json", "kit/restore-after-rerecord.json", "kit/restore-after.json"):
+        path = run_dir / rel
+        try:
+            os.lstat(path)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return f"{rel} unreadable"
+        ver = _read_json(path)
+        if ver is None:
+            return f"{rel} unreadable"
+        if _foreign_claim_token(ver, claim_token):
+            continue
+        if ver.get("passed") is not True:
+            return f"{rel} not passed"
+        checks = ver.get("checks")
+        if not isinstance(checks, dict) or not checks or not all(v is True for v in checks.values()):
+            return f"{rel} checks not all true"
+        kit_err = _verification_kit_error(board, ver, rel)
+        if kit_err:
+            return kit_err
     verdict_path = run_dir / "verdict.json"
-    if verdict_path.exists():
+    try:
+        os.lstat(verdict_path)
+        verdict_exists = True
+    except FileNotFoundError:
+        verdict_exists = False
+    except OSError:
+        return "verdict.json unreadable"
+    if verdict_exists:
+        verdict = _read_json(verdict_path)
+        if verdict is None:
+            return "verdict.json unreadable"
+        if not _foreign_claim_token(verdict, claim_token):
+            if verdict.get("restore_verified") is False:
+                return "verdict.json says restore_verified=false"
+            has_kit_field = any(
+                isinstance(verdict.get(k), str) and verdict[k].strip()
+                for k in ("serial", "kit", "kit_id", "board")
+            )
+            if verdict.get("restore_verified") is True:
+                if "head_match" in verdict and verdict["head_match"] is not True:
+                    return "verdict.json head_match is not true"
+                if not _verdict_matches_kit(board, verdict):
+                    return "verdict.json names another or no kit"
+            elif has_kit_field and not _verdict_matches_kit(board, verdict):
+                return "verdict.json names another kit"
+    return ""
+
+
+def _restore_evidence(board: dict, run_dir: Path, *,
+                      claim_token: str | None = None) -> tuple[bool, str]:
+    """LAN-663: True only when this invocation's own evidence proves the kit was restored.
+
+    Requires a non-empty ``claim_token`` and all of: a restore verification
+    (``out/restore-verification.json``, ``kit/restore-after-rerecord.json``, or
+    ``kit/restore-after.json``) stamped with ``claim_token``, ``passed=true``,
+    every check true, ``boot_id_changed=false``, identical ``boot_ids``, and
+    naming this kit (any applicable failing or unreadable verification file
+    rejects); no hard-failure status sample in any applicable
+    ``out/restore-menu.*/statuses.jsonl``; and either a valid kit-bound
+    ``de25_pool restore receipt`` stamped with ``claim_token`` or a
+    ``FES_MENU_READY`` line for the baseline menu package
+    (``out/menu-baseline-package.txt`` with matching
+    ``out/menu-baseline-package.claim``) in a post-restore serial capture
+    stamped with ``claim_token``. Anything missing, stale, unreadable,
+    failing, or contradictory is not verified.
+    """
+    if not isinstance(claim_token, str) or not claim_token.strip():
+        return False, "missing claim token"
+    selected_ver: dict | None = None
+    for rel in ("out/restore-verification.json", "kit/restore-after-rerecord.json", "kit/restore-after.json"):
+        path = run_dir / rel
+        try:
+            os.lstat(path)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False, f"{rel} unreadable"
+        doc = _read_json(path)
+        if doc is None:
+            return False, f"{rel} unreadable"
+        if _foreign_claim_token(doc, claim_token):
+            continue
+        if doc.get("passed") is not True:
+            return False, f"{rel} not passed"
+        checks = doc.get("checks")
+        if not isinstance(checks, dict) or not checks or not all(v is True for v in checks.values()):
+            return False, f"{rel} checks not all true"
+        kit_err = _verification_kit_error(board, doc, rel)
+        if kit_err:
+            return False, kit_err
+        if _has_matching_claim_token(doc, claim_token) and selected_ver is None:
+            selected_ver = doc
+    if selected_ver is None:
+        return False, "no restore verification matching claim_token"
+    if selected_ver.get("boot_id_changed") is not False:
+        return False, "boot_id changed or not recorded"
+    ids = selected_ver.get("boot_ids")
+    if not isinstance(ids, dict):
+        return False, "boot ids missing"
+    boot_vals = [ids.get(k) for k in ("before", "after", "baseline")]
+    if not all(isinstance(v, str) and v for v in boot_vals):
+        return False, "boot ids incomplete"
+    if len(set(boot_vals)) != 1:
+        return False, "boot ids differ"
+    state = None
+    state_path = run_dir / "state.json"
+    try:
+        os.lstat(state_path)
+        state_exists = True
+    except FileNotFoundError:
+        state_exists = False
+    except OSError:
+        return False, "state.json unreadable"
+    if state_exists:
+        state = _read_json(state_path)
+        if state is None:
+            return False, "state.json unreadable"
+    current_verdict = None
+    verdict_path = run_dir / "verdict.json"
+    try:
+        os.lstat(verdict_path)
+        verdict_exists = True
+    except FileNotFoundError:
+        verdict_exists = False
+    except OSError:
+        return False, "verdict.json unreadable"
+    if verdict_exists:
         verdict = _read_json(verdict_path)
         if verdict is None:
             return False, "verdict.json unreadable"
-        if verdict.get("restore_verified") is False:
-            return False, "verdict.json says restore_verified=false"
-    if state and state.get("mutated") is True and (not verdict or verdict.get("restore_verified") is not True):
-        return False, "mutated run lacks verified restore verdict"
-    evidence_dirs = [p for p in sorted((run_dir / "out").glob("restore-menu.*")) if p.is_dir()]
-    for evidence_dir in evidence_dirs:
-        ok, detail = _check_menu_statuses(evidence_dir)
-        if not ok:
-            return False, detail
-    if verdict and verdict.get("kind") == "de25_pool restore receipt":
-        if verdict.get("restore_verified") is not True or not _verdict_matches_kit(board, verdict):
+        if not _foreign_claim_token(verdict, claim_token):
+            current_verdict = verdict
+            if current_verdict.get("restore_verified") is False:
+                return False, "verdict.json says restore_verified=false"
+            has_kit_field = any(
+                isinstance(current_verdict.get(k), str) and current_verdict[k].strip()
+                for k in ("serial", "kit", "kit_id", "board")
+            )
+            if has_kit_field and not _verdict_matches_kit(board, current_verdict):
+                return False, "verdict.json names another kit"
+    # Keep this mutated-state guard above the restore-receipt early return so a
+    # mutated run can never bypass verdict/token/kit-identity validation.
+    if state and not _foreign_claim_token(state, claim_token) and state.get("mutated") is True:
+        if (
+            not current_verdict
+            or current_verdict.get("restore_verified") is not True
+            or not _has_matching_claim_token(current_verdict, claim_token)
+            or not _verdict_matches_kit(board, current_verdict)
+        ):
+            return False, "mutated run lacks verified kit-bound restore verdict for this claim"
+    ok, matching_evidence_dirs, detail = _check_job_menu_statuses(run_dir, claim_token=claim_token)
+    if not ok:
+        return False, detail
+    if current_verdict and current_verdict.get("kind") == "de25_pool restore receipt":
+        if not _has_matching_claim_token(current_verdict, claim_token):
+            return False, "restore receipt missing matching claim_token"
+        if current_verdict.get("restore_verified") is not True or not _verdict_matches_kit(board, current_verdict):
             return False, "restore receipt missing verification or names another kit"
-        if "head_match" in verdict and verdict["head_match"] is not True:
+        if "head_match" in current_verdict and current_verdict["head_match"] is not True:
             return False, "restore receipt head mismatch"
         return True, "restore receipt and verification passed, boot_id unchanged"
-    base_pkg = None
+    base_claim, base_claim_err = _read_claim_token_file(run_dir / "out/menu-baseline-package.claim")
+    if base_claim_err:
+        return False, base_claim_err
+    if base_claim != claim_token:
+        return False, "no baseline menu package for this claim"
     base_file = run_dir / "out/menu-baseline-package.txt"
-    if base_file.exists():
-        try:
-            base_pkg = base_file.read_text().strip()
-        except OSError:
-            return False, "menu-baseline-package.txt unreadable"
-        if not base_pkg:
-            return False, "no baseline menu package"
+    try:
+        os.lstat(base_file)
+    except FileNotFoundError:
+        return False, "no baseline menu package"
+    except OSError:
+        return False, "menu-baseline-package.txt unreadable"
+    try:
+        base_pkg = base_file.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return False, "menu-baseline-package.txt unreadable"
     if not base_pkg:
         return False, "no baseline menu package"
-    for evidence_dir in evidence_dirs:
+    for evidence_dir in matching_evidence_dirs:
         serial = evidence_dir / "serial.txt"
         if not serial.is_file():
             continue
@@ -524,17 +820,9 @@ def _restore_evidence(board: dict, run_dir: Path) -> tuple[bool, str]:
     return False, "no FES_MENU_READY marker after the restore"
 
 
-def _job_restore_verified(board: dict, command) -> tuple[bool, str]:
-    dirs = _job_run_dirs(command)
-    if not dirs:
-        return False, "no run directory"
-    results = [_restore_evidence(board, d) for d in dirs]
-    if all(ok for ok, _ in results):
-        return True, results[0][1]
-    return False, "; ".join(detail for ok, detail in results if not ok)
-
-
-def _release_text(board: dict, name: str, rc, end: str, command=None) -> str:
+def _release_text(board: dict, name: str, rc, end: str, command=None, *,
+                  claim_token: str | None = None,
+                  pre_existing: dict[str, bool] | None = None) -> str:
     """Ledger entry written when a pool job exits. FREE only when nothing is left unrestored.
 
     A non-zero job rc is not itself a restore failure. ``verdict.json`` with
@@ -543,33 +831,49 @@ def _release_text(board: dict, name: str, rc, end: str, command=None) -> str:
     is unmutated. A real unverified change stays ``RESTORE_INCOMPLETE``.
     """
     last = _last_heading(board["status"])
+    run_dir, run_dir_error = _resolve_job_run_dirs(command)
+    veto = _release_veto_reason(board, run_dir, run_dir_error, claim_token=claim_token)
     if _heading_free(board, last):
+        if veto:
+            return (f"\n## KIT D25 RESTORE_INCOMPLETE \u2014 {board['kit_id']}; de25-pool-run ended {end} rc={rc}; "
+                    f"child wrote FREE but restore evidence failed ({veto}). "
+                    f"Needs a human restore check before the kit is FREE.\n")
         return ""  # the child runner already verified restore and released FREE
     # LAN-663 (Deano 2026-12-17): a non-zero job rc is not a restore failure when
-    # the job's own evidence proves the restore (verification all-pass, boot_id
-    # unchanged, menu-ready marker after the restore). This also covers a
+    # this invocation's own evidence proves the restore (verification all-pass,
+    # boot_id unchanged, menu-ready marker after the restore). This also covers a
     # RESTORE_INCOMPLETE the runner wrote itself (for example the restored-MENU
     # check failing on scanout_frame "unknown"). Anything short of that proof
     # keeps the old behaviour.
     if rc not in (0, None) and ("RESTORE_INCOMPLETE" in last or "IN USE" in last):
-        job_ok, job_detail = _job_restore_verified(board, command)
-        if job_ok:
-            return _free_line(board, end, f"job rc={rc}, restore verified ({job_detail})")
+        if not run_dir_error and run_dir is not None:
+            job_ok, job_detail = _restore_evidence(board, run_dir, claim_token=claim_token)
+            if job_ok:
+                return _free_line(board, end, f"job rc={rc}, restore verified ({job_detail})")
     if "RESTORE_INCOMPLETE" in last:
         return ""  # the runner already marked the kit; never write FREE over it
-    run_dir = os.environ.get("DE25_RUN_DIR")
-    verified = _verified_restore(board, run_dir)
-    preflight = rc == 3 and _never_claimed_or_mutated(run_dir)
+    pre_verdict = bool((pre_existing or {}).get("verdict"))
+    pre_state = bool((pre_existing or {}).get("state"))
+    verified = False if veto else _verified_restore(
+        board, run_dir, claim_token=claim_token, pre_existing_verdict=pre_verdict,
+    )
+    preflight = False if veto else (rc == 3 and _never_claimed_or_mutated(run_dir))
     reason = ""
-    if verified or preflight:
+    if veto:
+        reason = veto
+    elif verified or preflight:
         reason = ""
     elif rc is None:
         reason = "pool interrupted before the child exited"
     elif rc == 75:
         reason = "child exited rc=75 (runner reports no verified restore)"
-    elif unverified := _unverified_mutation(run_dir):
+    elif unverified := _unverified_mutation(
+        board, run_dir, claim_token=claim_token, pre_existing_verdict=pre_verdict,
+    ):
         reason = unverified
-    elif rc != 0 and not _explicitly_unmutated(run_dir):
+    elif rc != 0 and not _explicitly_unmutated(
+        run_dir, claim_token=claim_token, pre_existing_state=pre_state,
+    ):
         reason = "child exited non-zero without verified restore or explicit no-mutation state"
     if reason:
         return (f"\n## KIT D25 RESTORE_INCOMPLETE \u2014 {board['kit_id']}; de25-pool-run ended {end} rc={rc}; "
@@ -881,6 +1185,9 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
             board["status"],
             f"\n## KIT D25 IN USE ({name}) \u2014 owner de25-pool-run; needs_video={needs_video}{owner_tag}; started {stamp}.\n",
         )
+        claim_token = f"{board['serial']}-{time.time_ns()}-{os.getpid()}-{secrets.token_hex(8)}"
+        pre_run_dir, pre_err = _resolve_job_run_dirs(command)
+        pre_existing = {"verdict": True, "state": True} if pre_err else _snapshot_run_dir(pre_run_dir)
         env = os.environ.copy()
         env.update({
             "DE25_KIT_ID": board["kit_id"],
@@ -888,6 +1195,7 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
             "DE25_CAPABILITIES": ",".join(sorted(board_capabilities(name))),
             "DE25_RESTORE_BASELINE": board["restore_baseline"],
             "DE25_POOL_HELD": "1",
+            "DE25_CLAIM_TOKEN": claim_token,
         })
         if owner:
             env["DE25_POOL_OWNER"] = owner
@@ -896,6 +1204,7 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
             "needs_video": needs_video,
             "owner": owner,
             "capabilities": sorted(board_capabilities(name)),
+            "claim_token": claim_token,
             "command": command,
         }), flush=True)
         result = None
@@ -907,7 +1216,11 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
                 result = 127
         finally:
             end = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
-            _append_status(board["status"], _release_text(board, name, result, end, command))
+            _append_status(
+                board["status"],
+                _release_text(board, name, result, end, command,
+                              claim_token=claim_token, pre_existing=pre_existing),
+            )
         return result
     finally:
         for fd in reversed(fds):

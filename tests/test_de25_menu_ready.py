@@ -63,6 +63,12 @@ class MenuReadyTests(unittest.TestCase):
         self.assertFalse(self.mod.statuses_settled([status(), mismatch, status()])[0])
         self.assertFalse(self.mod.judge([status(), mismatch, status()],
             "FES_MENU_READY seq=1 package=menu", serial_if_not_ready=True)[0])
+        faulted = status(faulted=True)
+        abandoned = status(abandoned=True)
+        self.assertFalse(self.mod.judge([status(), status(), faulted],
+            "FES_MENU_READY seq=1 package=menu", serial_if_not_ready=True)[0])
+        self.assertFalse(self.mod.judge([status(), status(), abandoned],
+            "FES_MENU_READY seq=1 package=menu", serial_if_not_ready=True)[0])
 
     def test_unhealthy_display_is_not_ready(self) -> None:
         cases = (

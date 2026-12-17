@@ -354,6 +354,9 @@ PY
 TAG="lander-hilq $KIT fes#$PR @ $HEAD"
 printf '\n## KIT D25 IN USE (%s) — owner HILQ, PR %s, head %s, scope exact-head package HIL; evidence %s; started %s.\n' "$KIT_ID" "$PR" "$HEAD" "$D" "$(date -Is)" >> "$STATUS"
 CLAIMED=1
+rm -f "$D/out/restore-verification.json" "$D/out/restore-verification-first.json" \
+      "$D/out/restore-verification-recheck.json" "$D/out/menu-baseline-package.txt" \
+      "$D/out/menu-baseline-package.claim"
 echo "START $TAG" | tee -a "$D/logs/driver.log"
 PASS=0; RESTORE=0; HOSTPID=; SWAP_HOME=$D/private-home; API=127.0.0.1:$API_PORT
 fail(){ echo "$*" | tee -a "$D/logs/driver.log"; }
@@ -648,6 +651,9 @@ baseline_menu_package_line /run/fogcast/software"
   pkg=${line##* package=}
   [ "$pkg" != "$line" ] || pkg=
   printf '%s\n' "$pkg" > "$D/out/menu-baseline-package.txt"
+  if [ -n "${DE25_CLAIM_TOKEN:-}" ]; then
+    printf '%s\n' "$DE25_CLAIM_TOKEN" > "$D/out/menu-baseline-package.claim"
+  fi
   echo "baseline menu package before mutation: ${pkg:-none}" | tee -a "$D/logs/driver.log"
 }
 
@@ -927,6 +933,9 @@ judge_menu(){
 capture_restored_menu(){
   local evidence attempt line n=0 statuses saw_status=0 saw_marker=0
   evidence=$(mktemp -d "$D/out/restore-menu.XXXXXX") || return 1
+  if [ -n "${DE25_CLAIM_TOKEN:-}" ]; then
+    printf '%s\n' "$DE25_CLAIM_TOKEN" > "$evidence/claim-token.txt"
+  fi
   statuses=$evidence/statuses.jsonl
   : >"$statuses"
   for attempt in $(seq 1 12); do
@@ -1267,6 +1276,27 @@ restore_recheck(){
   return 1
 }
 
+stamp_restore_verification_claim(){
+  local path=$1
+  [ -n "${DE25_CLAIM_TOKEN:-}" ] && [ -s "$path" ] || return 0
+  command python3 - "$path" "$DE25_CLAIM_TOKEN" <<'PY' || true
+import json, os, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+token = sys.argv[2]
+try:
+    data = json.loads(path.read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    raise SystemExit(0)
+if not isinstance(data, dict):
+    raise SystemExit(0)
+data["claim_token"] = token
+tmp = path.with_name(path.name + ".claim.tmp")
+tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+os.replace(tmp, path)
+PY
+}
+
 # Preserve the claim and the evidence if either restore check fails.
 VERIFIED=0
 if python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
@@ -1276,6 +1306,7 @@ else
   fail "DE25 restore verification failed on first check ($(restore_failed_checks "$D/out/restore-verification.json")); re-checking"
   if restore_recheck; then VERIFIED=1; else fail "DE25 restore verification failed; ledger remains claimed for operator recovery"; fi
 fi
+stamp_restore_verification_claim "$D/out/restore-verification.json"
 # A clean reboot during the run passes verification and sets boot_id_changed.
 # Re-record the boot the kit is on now so the saved baseline does not drift.
 RESTORE_BOOT_REASON=
