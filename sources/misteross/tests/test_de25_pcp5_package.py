@@ -66,6 +66,11 @@ class Pcp5SignoffTableTests(unittest.TestCase):
         self.assertEqual(TABLE.BASES[:len(PC386.BASES)], PC386.BASES)
         self.assertEqual(TABLE.BASES[len(PC386.BASES):],
                          (TABLE.MAILBOX_REPLY_RAM, TABLE.P5_HIERARCHY_TENSION, TABLE.X87_ADDER_PIPELINE))
+        # The minimal scanout's frame-status flags are reviewed in pc386's table (#504),
+        # which this one extends, so a fit that reports one finds exactly one basis.
+        self.assertEqual({b['name'] for b in TABLE.BASES if b['rule'] == 'CDC-50001'} &
+                         {'min-scanout-frame-started-ok', 'min-scanout-frame-underflow'},
+                         {'min-scanout-frame-started-ok', 'min-scanout-frame-underflow'})
         self.assertEqual(TABLE.BASES_NO_PRESENTER,
                          (*PC386.BASES_NO_PRESENTER, *TABLE.BASES[len(PC386.BASES):]))
         self.assertIs(TABLE.select_bases({'parameters': {'presenter_removed': True}}), TABLE.BASES_NO_PRESENTER)
@@ -175,7 +180,7 @@ class Pcp5ProducerTests(unittest.TestCase):
         self.assertEqual(pcp5.MACHINE.core_id, 'fes.pcp5')
         self.assertEqual(pcp5.MACHINE.abi_minor, 1)
         self.assertEqual(pcp5.SEED, 11)
-        self.assertNotIn(('fes.media.pc-floppy', 1, 0), pcp5.MACHINE.interfaces)
+        self.assertIn(('fes.media.pc-floppy', 1, 0), pcp5.MACHINE.interfaces)
         self.assertIn(('fes.fabric.de25-ata-paged', 1, 0), pcp5.MACHINE.interfaces)
         self.assertIn(('fes.capture.pc386-native', 1, 0, False), pcp5.MACHINE.interfaces)
 

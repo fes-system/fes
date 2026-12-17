@@ -58,6 +58,16 @@ static SpanResult quake_span(const std::vector<uint8_t>& exe, bool paired) {
     for (unsigned i=0; i<500 && m.rtl.pc!=begin; i++) m.step();
     check(m.rtl.pc==begin,"failed to enter DOS kernel");
     m.cycles=m.issued=m.pairs=m.integer_during_fp=0;
+    // Fetch reaches the span before the setup code has all retired, and how
+    // much of it is still in flight depends on pairing. Its retirements are
+    // not the span's.
+    for (unsigned i=0; i<100; i++) {
+        m.step();
+        if (!m.rtl.retire_count) continue;
+        if (m.rtl.retire_pc0>=begin && m.rtl.retire_pc0<end) break;
+        m.issued-=m.rtl.retire_count;
+        m.pairs-=m.rtl.retire_count==2;
+    }
     m.run();
     check(m.rtl.pc==end,"unexpected side exit in DOS span");
     for (unsigned i=0; i<16; i++) check(m.mem[pixels+i]==i+1,"incorrect DOS span pixel");

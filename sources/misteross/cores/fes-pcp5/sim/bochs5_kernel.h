@@ -56,10 +56,11 @@ void kernel_case(Oracle &ref,Memory &bus,const KernelCase &k) {
         bus.ram[loaded*16+0x1170]=0x73;
     }
     std::copy(code.begin(),code.end(),bus.ram.data()+bios+start);
-    // An undefined opcode is delivered through the real-mode vector table to
-    // a HLT. A real-mode limit fault still stops the CPU at the instruction.
+    // An undefined opcode and a far jump's fault are delivered through the
+    // real-mode vector table to a HLT. A segment load's limit fault still
+    // stops the CPU at the instruction.
     constexpr unsigned handler=0x800;
-    const bool deliver=k.fault==6;
+    const bool deliver=k.fault==6 || (k.far && k.fault);
     if (deliver) {
         const Bytes vector={uint8_t(handler),uint8_t(handler>>8),0x00,0xf0};
         std::copy(vector.begin(),vector.end(),bus.ram.data()+4*k.fault);
@@ -96,15 +97,12 @@ void kernel_case(Oracle &ref,Memory &bus,const KernelCase &k) {
     m.memory_matches(__func__,bus.ram.data(),setup);
     if (deliver) {
         check(delivered && m.cpu.stop_reason==1 && m.cpu.pc==bios+handler,"kernel fault did not reach its handler");
-    } else if (k.fault || (k.far && k.addr32)) {
+    } else if (k.fault) {
         check(m.cpu.pc==bios+operator_ip,"kernel side exit changed IP");
         auto step=ref.step();
-        if (k.fault) {
-            check(m.cpu.stop_reason==3 && !step.retired && !step.events.empty() &&
-                  step.events[0].kind==EventKind::Exception && step.events[0].vector==k.fault &&
-                  !step.events[0].writes_before,"kernel exception or precision differs");
-        // The far jump through a 32-bit address is legal and not yet built.
-        } else check(m.cpu.stop_reason==1 && step.retired && step.events.empty(),"address-size control is not legal on the Pentium");
+        check(m.cpu.stop_reason==3 && !step.retired && !step.events.empty() &&
+              step.events[0].kind==EventKind::Exception && step.events[0].vector==k.fault &&
+              !step.events[0].writes_before,"kernel exception or precision differs");
     } else {
         unsigned expected=k.far ? next_cs*16+k.target+1 : bios+start+code.size();
         check(m.cpu.stop_reason==1 && m.cpu.pc==expected,"kernel fixture stopped at the wrong HLT");
