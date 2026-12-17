@@ -284,7 +284,11 @@ MCD212's window. Its sound is the reference run's sample for sample, 21
 milliseconds later; 63 of the 77 pictures kept are byte for byte among
 the core's, and the rest are the same screens caught at another step of
 an animation or a fade, as a DRAM three clocks slow gives too. The
-processor waited 0.55% of its clocks for SDRAM words. Getting there took
+processor waited 0.55% of its clocks for SDRAM words. Backgammon played
+into a game (5200 million) and its Exit path through the reset and the
+second boot (3700 million) are as clean, with their last pictures byte
+for byte the reference runs' and their sound the same samples, shifted by
+at most 21 milliseconds. Getting there took
 four changes, each found by a slot late on this ROM: the ROM in its own
 chip and the DRAM's rows spread over the banks; requests with the
 controller a memory clock after they are made, not a machine clock; no
