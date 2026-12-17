@@ -914,7 +914,7 @@ judge_menu(){
     # every line. The serial command already dropped bytes from before the
     # restore boundary, so sequence order is not a second age check.
     pkg=$(tr -d '\n' < "$D/out/menu-baseline-package.txt" 2>/dev/null || true)
-    command python3 "$MENU_SCRIPTS/de25_menu_ready.py" --statuses "$statuses" --serial "$serial" --package "$pkg"
+    command python3 "$MENU_SCRIPTS/de25_menu_ready.py" --statuses "$statuses" --serial "$serial" --package "$pkg" --serial-if-not-ready
   else
     command python3 "$MENU_SCRIPTS/de25_menu_ready.py" --statuses "$statuses"
   fi

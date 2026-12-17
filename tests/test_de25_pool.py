@@ -402,6 +402,47 @@ class De25PoolQueueTests(unittest.TestCase):
             self.assertIn("preflight rc=3 before claim or mutation", text)
             self.assertIn("KIT D25 FREE (baseline verified)", text)
 
+    def test_failed_job_restore_proof(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            board = _make_boards(root)["TRWU8CBL"]
+            run = root / "run"
+            (run / "kit").mkdir(parents=True)
+            (run / "out/restore-menu.1").mkdir(parents=True)
+            verification = {"passed": True, "checks": {"baseline": True},
+                "boot_id_changed": False, "boot_ids": {"baseline": "b", "before": "b", "after": "b"},
+                "serial": "TRWU8CBL"}
+            verify = run / "kit/restore-after.json"
+            verify.write_text(json.dumps(verification))
+            (run / "out/menu-baseline-package.txt").write_text("baseline")
+            marker = run / "out/restore-menu.1/serial.txt"
+            marker.write_text("FES_MENU_READY seq=1 package=baseline\n")
+            command = ["python3", "verifier", "--run-dir", str(run)]
+            def release():
+                board["status"].write_text("## KIT D25 IN USE (TRWU8CBL)\n")
+                with patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop("DE25_RUN_DIR", None)
+                    return pool._release_text(board, "TRWU8CBL", 1, "now", command)
+            self.assertIn("KIT D25 FREE", release())
+            marker.unlink()
+            self.assertIn("RESTORE_INCOMPLETE", release())
+            receipt = {"kind": "de25_pool restore receipt", "restore_verified": True,
+                       "kit": "de25-cbl", "head_match": True}
+            verdict = run / "verdict.json"
+            verdict.write_text(json.dumps(receipt))
+            self.assertIn("KIT D25 FREE", release())
+            for change in ({"restore_verified": False}, {"restore_verified": None},
+                           {"kit": "de25-j8g"}, {"head_match": False}):
+                verdict.write_text(json.dumps(receipt | change))
+                self.assertIn("RESTORE_INCOMPLETE", release())
+            verdict.write_text(json.dumps(receipt))
+            verify.write_text(json.dumps(verification | {"passed": False}))
+            self.assertIn("RESTORE_INCOMPLETE", release())
+            verify.write_text(json.dumps(verification))
+            (run / "state.json").write_text(json.dumps({"mutated": True}))
+            verdict.write_text(json.dumps({"kind": "de25_pool restore receipt", "kit": "de25-cbl"}))
+            self.assertIn("RESTORE_INCOMPLETE", release())
+
 
 if __name__ == "__main__":
     unittest.main()

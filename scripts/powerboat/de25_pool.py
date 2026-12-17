@@ -360,7 +360,117 @@ def _free_line(board: dict, end: str, note: str = "") -> str:
     return f"{line}.\n"
 
 
-def _release_text(board: dict, name: str, rc, end: str) -> str:
+_MENU_READY_RE = re.compile(r"FES_MENU_READY seq=([1-9][0-9]*) package=([A-Za-z0-9._:-]+)")
+
+
+def _job_run_dirs(command) -> list[Path]:
+    """Run directories named by the job: $DE25_RUN_DIR and any --run-dir argument."""
+    dirs: list[Path] = []
+    env_dir = os.environ.get("DE25_RUN_DIR")
+    if env_dir:
+        dirs.append(Path(env_dir))
+    args = [str(a) for a in (command or [])]
+    for i, arg in enumerate(args):
+        if arg == "--run-dir" and i + 1 < len(args):
+            dirs.append(Path(args[i + 1]))
+        elif arg.startswith("--run-dir="):
+            dirs.append(Path(arg.split("=", 1)[1]))
+    out: list[Path] = []
+    for d in dirs:
+        if d not in out:
+            out.append(d)
+    return out
+
+
+def _restore_evidence(board: dict, run_dir: Path) -> tuple[bool, str]:
+    """LAN-663: True only when this job's own evidence proves the kit was restored.
+
+    Needs all of: a restore verification (out/restore-verification.json, or
+    kit/restore-after-rerecord.json when a boot-ID re-record ran, else
+    kit/restore-after.json) with passed=true, every check true and
+    boot_id_changed=false, naming this kit; and a FES_MENU_READY line for the
+    baseline menu package (out/menu-baseline-package.txt) in a post-restore
+    serial capture (out/restore-menu.*/serial.txt). Anything missing,
+    unreadable, failing or contradictory is not verified.
+    """
+    ver = None
+    for rel in ("out/restore-verification.json", "kit/restore-after-rerecord.json", "kit/restore-after.json"):
+        path = run_dir / rel
+        if path.exists():
+            ver = _read_json(path)
+            if ver is None:
+                return False, f"{rel} unreadable"
+            break
+    if ver is None:
+        return False, "no restore verification"
+    if ver.get("passed") is not True:
+        return False, "restore verification not passed"
+    checks = ver.get("checks")
+    if not isinstance(checks, dict) or not checks or not all(v is True for v in checks.values()):
+        return False, "restore verification checks not all true"
+    if ver.get("boot_id_changed") is not False:
+        return False, "boot_id changed or not recorded"
+    ids = ver.get("boot_ids")
+    if not isinstance(ids, dict) or not all(isinstance(ids.get(k), str) and ids[k] for k in ("before", "after", "baseline")) or len({ids[k] for k in ("before", "after", "baseline")}) != 1:
+        return False, "boot ids differ"
+    accept = _kit_tokens(board)
+    for key in ("serial", "kit_id"):
+        value = ver.get(key)
+        if value is not None and value not in accept:
+            return False, f"restore verification names another kit ({key}={value})"
+    if ver.get("serial") is None and ver.get("kit_id") is None:
+        return False, "restore verification names no kit"
+    state = _read_json(run_dir / "state.json")
+    verdict = None
+    verdict_path = run_dir / "verdict.json"
+    if verdict_path.exists():
+        verdict = _read_json(verdict_path)
+        if verdict is None:
+            return False, "verdict.json unreadable"
+        if verdict.get("restore_verified") is False:
+            return False, "verdict.json says restore_verified=false"
+    if state and state.get("mutated") is True and (not verdict or verdict.get("restore_verified") is not True):
+        return False, "mutated run lacks verified restore verdict"
+    if verdict and verdict.get("kind") == "de25_pool restore receipt":
+        if verdict.get("restore_verified") is not True or not _verdict_matches_kit(board, verdict):
+            return False, "restore receipt missing verification or names another kit"
+        if "head_match" in verdict and verdict["head_match"] is not True:
+            return False, "restore receipt head mismatch"
+        return True, "restore receipt and verification passed, boot_id unchanged"
+    base_pkg = None
+    base_file = run_dir / "out/menu-baseline-package.txt"
+    if base_file.exists():
+        try:
+            base_pkg = base_file.read_text().strip()
+        except OSError:
+            return False, "menu-baseline-package.txt unreadable"
+        if not base_pkg:
+            return False, "no baseline menu package"
+    if not base_pkg:
+        return False, "no baseline menu package"
+    serials = sorted((run_dir / "out").glob("restore-menu.*/serial.txt"))
+    for serial in serials:
+        try:
+            text = serial.read_text(errors="replace")
+        except OSError:
+            continue
+        for _seq, pkg in _MENU_READY_RE.findall(text):
+            if pkg == base_pkg:
+                return True, f"restore verification passed, boot_id unchanged, {serial.parent.name} has FES_MENU_READY"
+    return False, "no FES_MENU_READY marker after the restore"
+
+
+def _job_restore_verified(board: dict, command) -> tuple[bool, str]:
+    dirs = _job_run_dirs(command)
+    if not dirs:
+        return False, "no run directory"
+    results = [_restore_evidence(board, d) for d in dirs]
+    if all(ok for ok, _ in results):
+        return True, results[0][1]
+    return False, "; ".join(detail for ok, detail in results if not ok)
+
+
+def _release_text(board: dict, name: str, rc, end: str, command=None) -> str:
     """Ledger entry written when a pool job exits. FREE only when nothing is left unrestored.
 
     A non-zero job rc is not itself a restore failure. ``verdict.json`` with
@@ -369,10 +479,20 @@ def _release_text(board: dict, name: str, rc, end: str) -> str:
     is unmutated. A real unverified change stays ``RESTORE_INCOMPLETE``.
     """
     last = _last_heading(board["status"])
-    if "RESTORE_INCOMPLETE" in last:
-        return ""  # the runner already marked the kit; never write FREE over it
     if _heading_free(board, last):
         return ""  # the child runner already verified restore and released FREE
+    # LAN-663 (Deano 2026-12-17): a non-zero job rc is not a restore failure when
+    # the job's own evidence proves the restore (verification all-pass, boot_id
+    # unchanged, menu-ready marker after the restore). This also covers a
+    # RESTORE_INCOMPLETE the runner wrote itself (for example the restored-MENU
+    # check failing on scanout_frame "unknown"). Anything short of that proof
+    # keeps the old behaviour.
+    if rc not in (0, None) and ("RESTORE_INCOMPLETE" in last or "IN USE" in last):
+        job_ok, job_detail = _job_restore_verified(board, command)
+        if job_ok:
+            return _free_line(board, end, f"job rc={rc}, restore verified ({job_detail})")
+    if "RESTORE_INCOMPLETE" in last:
+        return ""  # the runner already marked the kit; never write FREE over it
     run_dir = os.environ.get("DE25_RUN_DIR")
     verified = _verified_restore(board, run_dir)
     preflight = rc == 3 and _never_claimed_or_mutated(run_dir)
@@ -723,7 +843,7 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
                 result = 127
         finally:
             end = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
-            _append_status(board["status"], _release_text(board, name, result, end))
+            _append_status(board["status"], _release_text(board, name, result, end, command))
         return result
     finally:
         for fd in reversed(fds):

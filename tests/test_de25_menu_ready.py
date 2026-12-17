@@ -54,6 +54,16 @@ class MenuReadyTests(unittest.TestCase):
         self.assertFalse(ready)
         self.assertIn("went from 5 to 4", detail)
 
+    def test_unknown_advances_and_mismatch_is_a_hard_failure(self) -> None:
+        unknown = status(scanout="unknown")
+        advancing = status(scanout="unknown", live_seq=5, top_seq=5)
+        self.assertTrue(self.mod.statuses_settled([unknown, advancing])[0])
+        self.assertFalse(self.mod.statuses_settled([unknown, unknown])[0])
+        mismatch = status(scanout="mismatched")
+        self.assertFalse(self.mod.statuses_settled([status(), mismatch, status()])[0])
+        self.assertFalse(self.mod.judge([status(), mismatch, status()],
+            "FES_MENU_READY seq=1 package=menu", serial_if_not_ready=True)[0])
+
     def test_unhealthy_display_is_not_ready(self) -> None:
         cases = (
             status(available=False),

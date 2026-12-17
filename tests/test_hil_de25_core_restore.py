@@ -320,6 +320,13 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertEqual(log.splitlines().count("status"), 2)
         self.assertEqual(verdict, "PASS\n")
 
+    def test_serial_marker_releases_when_status_does_not_settle(self) -> None:
+        result, ledger, log, verdict = self.run_restore_epilogue(
+            verifier_rc=0, status=ready_status().replace('"displayed_sequence": 4', '"displayed_sequence": 0'),
+            serial="FES_MENU_READY seq=3 package=menu\n", package="menu")
+        self.assertIn("restored MENU verified from serial marker", log)
+        self.assertIn("FREE", ledger)
+
     def test_serial_marker_releases_when_status_is_unavailable(self) -> None:
         # The first-run screen is valid. The line is the marker, not the OCR words around it.
         serial = "Step 1 of 4\nSome computers have their built-in software\nFES_MENU_READY seq=3 package=menu\n"
