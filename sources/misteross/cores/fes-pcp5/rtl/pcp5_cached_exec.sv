@@ -26,10 +26,13 @@ module pcp5_cached_exec (
     logic data_valid, data_write, data_ready;
     logic [31:0] data_addr, data_wdata, data_rdata;
     logic [3:0] data_be;
-    logic fp_owner;
+    logic fp_owner, window_locked;
     // A completing store may have changed the bytes now offered to decode.
     // Withhold them on that clock; the invalidated lines are fetched again.
-    wire [4:0] issue_count = store_pulse ? 5'd0 : window_count;
+    // A locked window is the frozen group of the x87 head that owns the
+    // data port, which decodes its own store from those bytes as it is
+    // acknowledged. Every store waits a clock first, so it is locked by then.
+    wire [4:0] issue_count = store_pulse && !window_locked ? 5'd0 : window_count;
     pcp5_fetch_window fetch (
         .clk,.reset,.pc,.head(pc[31:4]),.ahead(pc[31:4]+28'd1),.head_valid(1'b1),.ahead_valid(1'b1),
         .snoop,.snoop_line,.store_pulse,.store_line,.data_valid(data_valid && fp_owner),.data_ready,
@@ -39,7 +42,7 @@ module pcp5_cached_exec (
         .scalar_fetch_low(5'd0),.scalar_meta_bytes(),
 `endif
         .insn_bytes(window_bytes),.insn_count(window_count),.insn_window(),.insn_extent(),
-        .insn_any(),.insn_full(),.insn_locked(),.insn_held_count(),
+        .insn_any(),.insn_full(),.insn_locked(window_locked),.insn_held_count(),
         .arriving_head(),.arriving_ahead(),.arriving_line(),.held_lines()
     );
     pcp5_exec exec (
