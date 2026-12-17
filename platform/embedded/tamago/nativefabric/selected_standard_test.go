@@ -1226,19 +1226,24 @@ func TestWithSharedCoreShellAndDE25StandardCores(t *testing.T) {
 
 type standardScopedCPU struct {
 	CPUTransport
-	system     *programMenuCPU
-	owner, mac uint64
-	active     bool
-	checks     int
+	system        *programMenuCPU
+	owner, mac    uint64
+	active        bool
+	checks        int
+	wantResetMask uint32
 }
 
 func (c *standardScopedCPU) Invoke(a [7]uint64) ([4]uint64, error) {
 	if a[0] == uint64(g.FesEmbeddedC64ScopeCall) {
-		if !c.active && c.system.kind == programRoleStandard && c.system.state.ResetMask == 5 &&
+		wantMask := c.wantResetMask
+		if wantMask == 0 {
+			wantMask = 13
+		}
+		if !c.active && c.system.kind == programRoleStandard && c.system.state.ResetMask == wantMask &&
 			a == [7]uint64{uint64(g.FesEmbeddedC64ScopeCall), 0, c.owner, uint64(g.FesEmbeddedC64ScopeCookie), c.system.state.Generation} {
 			return [4]uint64{0, uint64(g.FesEmbeddedC64ScopeTag) << 32, c.system.state.Generation, c.mac}, nil
 		}
-		if !c.active || c.system.kind != programRoleStandard || c.system.state.ResetMask != 5 ||
+		if !c.active || c.system.kind != programRoleStandard || c.system.state.ResetMask != wantMask ||
 			a != [7]uint64{uint64(g.FesEmbeddedC64ScopeCall), c.mac, c.owner, uint64(g.FesEmbeddedC64ScopeCookie), c.system.state.Generation} {
 			return [4]uint64{uint64(g.FesEmbeddedC64ScopeRejected), uint64(g.FesEmbeddedC64ScopeTag) << 32}, nil
 		}
@@ -1249,9 +1254,27 @@ func (c *standardScopedCPU) Invoke(a [7]uint64) ([4]uint64, error) {
 }
 
 func TestDE25StandardCoreNetworkInMenuOnlyAndLiveKeyboard(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		withScanout bool
+	}{
+		{name: "scanout_released", withScanout: true},
+		{name: "held_without_scanout", withScanout: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testDE25StandardCoreNetworkInMenuOnlyAndLiveKeyboard(t, tc.withScanout)
+		})
+	}
+}
+
+func testDE25StandardCoreNetworkInMenuOnlyAndLiveKeyboard(t *testing.T, withScanout bool) {
 	ctx := t.Context()
 	var scopeCPU *standardScopedCPU
 	var zxPort *standardMockPort
+	wantMask := uint32(13)
+	if withScanout {
+		wantMask = 5
+	}
 	f := newProgramMenuFixtureContext(t, ctx, "", func(f *programMenuFixture) {
 		f.networkInMenuOnly = true
 		sharedLoader, err := f.r.f.loader.WithSharedCoreShell()
@@ -1262,14 +1285,21 @@ func TestDE25StandardCoreNetworkInMenuOnlyAndLiveKeyboard(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if withScanout {
+			stdLoader, err = stdLoader.WithDE25StandardScanout()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
 		f.r.f.loader = stdLoader
 		f.cpu.configuration.sharedShell = true
 		scopeCPU = &standardScopedCPU{
-			CPUTransport: f.r.f.loader.boot.cpu.(CPUTransport),
-			system:       f.cpu,
-			owner:        f.cpu.state.Owner,
-			mac:          2,
-			active:       true,
+			CPUTransport:  f.r.f.loader.boot.cpu.(CPUTransport),
+			system:        f.cpu,
+			owner:         f.cpu.state.Owner,
+			mac:           2,
+			active:        true,
+			wantResetMask: wantMask,
 		}
 		f.r.f.loader.boot.cpu = scopeCPU
 		f.configureC64 = func(options *ProgramMenuOptions) {
@@ -1360,11 +1390,20 @@ func TestDE25StandardCoreNetworkInMenuOnlyAndLiveKeyboard(t *testing.T) {
 		t.Fatalf("authenticated lease did not use live standard-core proof: lease=%+v err=%v checks=%d before=%d", lease, err, scopeCPU.checks, beforeChecks)
 	}
 	info, err := authenticated.Status(ctx)
-	if !f.s.state.scanoutDMAReady || f.s.state.computer.port.want.ResetMask != 5 || f.s.state.computer.port.want.MastersContained {
-		t.Fatalf("expected standard core F2SDRAM released on launch: scanoutReady=%v want=%+v", f.s.state.scanoutDMAReady, f.s.state.computer.port.want)
-	}
-	if !protocol.SessionDisplayCapable(info.CorePackage) {
-		t.Fatalf("expected SessionDisplayCapable=true for launched standard core, got %+v", info.CorePackage.ActiveInterfaces)
+	if withScanout {
+		if !f.s.state.scanoutDMAReady || f.s.state.computer.port.want.ResetMask != 5 || f.s.state.computer.port.want.MastersContained {
+			t.Fatalf("expected standard core F2SDRAM released on launch: scanoutReady=%v want=%+v", f.s.state.scanoutDMAReady, f.s.state.computer.port.want)
+		}
+		if !protocol.SessionDisplayCapable(info.CorePackage) {
+			t.Fatalf("expected SessionDisplayCapable=true for launched standard core with scanout, got %+v", info.CorePackage.ActiveInterfaces)
+		}
+	} else {
+		if f.s.state.scanoutDMAReady || f.s.state.computer.port.want.ResetMask != 13 || !f.s.state.computer.port.want.MastersContained {
+			t.Fatalf("expected standard core F2SDRAM held without scanout: scanoutReady=%v want=%+v", f.s.state.scanoutDMAReady, f.s.state.computer.port.want)
+		}
+		if protocol.SessionDisplayCapable(info.CorePackage) {
+			t.Fatalf("expected SessionDisplayCapable=false without scanout, got %+v", info.CorePackage.ActiveInterfaces)
+		}
 	}
 	if err != nil || info.State != "active" || info.ObservedCore == nil || *info.ObservedCore != "fes.zx80" ||
 		info.CorePackage == nil || info.CorePackage.PackageID != status.Identity.PackageID || scopeCPU.checks != beforeChecks+2 {

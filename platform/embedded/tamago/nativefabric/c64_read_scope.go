@@ -33,7 +33,7 @@ func (c *computerIO) validScopeAperture() bool {
 	if !validBridgeSnapshot(c.want) || c.want.NeverEnabled {
 		return false
 	}
-	if c.standardCore {
+	if c.standardScanout {
 		return !c.want.MastersContained &&
 			c.want.ResetMask == g.FesEmbeddedBridgeMask&^(g.FesEmbeddedBridgeControlMask|scanoutDataBridgeResetBit)
 	}

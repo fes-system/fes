@@ -87,6 +87,7 @@ type computerIO struct {
 	base             uint64
 	retired          bool
 	standardCore     bool
+	standardScanout  bool
 	c64MACGeneration uint64
 	c64GrantPending  bool
 	closing          bool
@@ -362,8 +363,9 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 		held = v.reconfigurationSource(source)
 	}
 	standardCore := binding.program != nil && binding.program.standardCore
+	standardScanout := standardCore && binding.program.standardScanout
 	maxDelta := uint64(2)
-	if standardCore {
+	if standardScanout {
 		maxDelta = 3
 	}
 	if !held || source != binding.source || source.Bridges.Generation > math.MaxUint64-maxDelta {
@@ -381,8 +383,8 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	if opened != want {
 		return nil, errors.New("native fabric: computer control opening changed unexpected ownership or paths")
 	}
-	s := &ComputerSession{v: v, source: source, mapSHA: sha256.Sum256(raw), port: &computerIO{cpu: cpu, bridges: b, want: want, base: m.CPUBase, standardCore: standardCore}}
-	if standardCore {
+	s := &ComputerSession{v: v, source: source, mapSHA: sha256.Sum256(raw), port: &computerIO{cpu: cpu, bridges: b, want: want, base: m.CPUBase, standardCore: standardCore, standardScanout: standardScanout}}
+	if standardScanout {
 		dataOpened, dataErr := b.OpenBridges(BridgeOpenRequest{Before: want, Mask: scanoutDataBridgeResetBit})
 		if dataErr != nil {
 			_, cleanup := s.Close(ctx)

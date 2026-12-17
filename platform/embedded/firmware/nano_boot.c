@@ -116,7 +116,8 @@ static int retained_state(void *p,uint64_t owner,uint64_t epoch,
     return 0;
 }
 #if (defined(FES_NANO_MAC_C64_SCOPE_SUPPLIER) && FES_NANO_MAC_C64_SCOPE_SUPPLIER) || \
-    (defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER)
+    ((defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER) && \
+     (!defined(FES_NANO_PR_SHELL) || !FES_NANO_PR_SHELL))
 static int boot_retained_mac_view(struct fes_nano_bridges *b,uint64_t owner,uint64_t epoch,uint64_t generation)
 {
     if(!b || !b->initialized || b->failed || !b->observe_state || b->observe_state!=retained_state ||
