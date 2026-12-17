@@ -19,6 +19,7 @@ import (
 
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
 )
 
 type fakePrIO struct {
@@ -1176,14 +1177,77 @@ func TestFirmwareCooperationDeadlineAndReady(t *testing.T) {
 			t.Fatalf("ready endpoint sent opcode %d", op)
 		}
 	}
-	io.firmware = nil
-	gp.yield = func() { now = now.Add(16 * time.Second) }
-	if err := gp.LoadFirmware(context.Background(), image); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("deadline: %v", err)
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := gp.LoadFirmware(ctx, image); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel: %v", err)
+	}
+}
+
+// countingBridge measures host fake-MMIO operations, not hardware latency.
+type countingBridge struct {
+	*fakeBridgeIO
+	reads, writes int
+}
+
+func (b *countingBridge) Read32(off uint32) (uint32, error) {
+	b.reads++
+	return b.fakeBridgeIO.Read32(off)
+}
+func (b *countingBridge) Write32(off, value uint32) error {
+	b.writes++
+	return b.fakeBridgeIO.Write32(off, value)
+}
+
+func TestFirmwareFullSizeBurstAndWatchdog(t *testing.T) {
+	for _, kickErr := range []error{nil, errors.New("kick failed"), wdt.ErrNotRunning} {
+		pr := newFakePrIO(strings.Repeat("0", 32))
+		pr.status = cg.FesDe25PrControlStatusRunning
+		io := &countingBridge{fakeBridgeIO: &fakeBridgeIO{pr: pr, gpi: cg.FesComputerSignature, firmwareSize: 196608}}
+		kicks := 0
+		gp, err := NewBridgeGP(BridgeGPConfig{IO: io, Yield: func() {}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		gp.kick = func() error { kicks++; return kickErr }
+		image := make([]byte, 196608)
+		for i := range image {
+			image[i] = byte(i)
+		}
+		start := time.Now()
+		if err := gp.LoadFirmware(context.Background(), image); err != nil {
+			t.Fatal(err)
+		}
+		elapsed := time.Since(start)
+		if !bytes.Equal(io.firmware, image) || kicks != len(image)/512 {
+			t.Fatalf("bytes=%d kicks=%d", len(io.firmware), kicks)
+		}
+		ops := io.reads + io.writes
+		perWord := float64(ops) / float64(len(image)/2)
+		t.Logf("host fake timing=%s bytes/s=%.0f reads=%d writes=%d MMIO ops/data word=%.3f (old minimum 9)", elapsed, float64(len(image))/elapsed.Seconds(), io.reads, io.writes, perWord)
+		if perWord >= 6.1 {
+			t.Fatalf("too many MMIO ops per word: %.3f", perWord)
+		}
+	}
+}
+
+func TestFirmwareCancellationDuringUpload(t *testing.T) {
+	pr := newFakePrIO(strings.Repeat("0", 32))
+	pr.status = cg.FesDe25PrControlStatusRunning
+	io := &fakeBridgeIO{pr: pr, gpi: cg.FesComputerSignature, firmwareSize: 4096}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	gp, err := NewBridgeGP(BridgeGPConfig{IO: io, Yield: cancel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = gp.LoadFirmware(ctx, make([]byte, 4096))
+	if !errors.Is(err, context.Canceled) || len(io.firmware) != 512 {
+		t.Fatalf("err=%v uploaded=%d", err, len(io.firmware))
+	}
+	for _, op := range io.commands {
+		if op == cg.FesFirmwareUploadOpcodeCommit {
+			t.Fatal("committed cancelled upload")
+		}
 	}
 }

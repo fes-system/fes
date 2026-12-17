@@ -98,6 +98,15 @@ func NewSession(cfg SessionConfig) (*Session, error) {
 	}, nil
 }
 
+// SetFirmwareWatchdogKick sets an optional watchdog reload hook before serving requests.
+func (s *Session) SetFirmwareWatchdogKick(kick func() error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gp != nil {
+		s.gp.kick = kick
+	}
+}
+
 // Start loads bundle's static base bitstream, opens persistent 720p60 scanout,
 // and performs the initial cold freeze+reconfig into the idle persona (0xc0030001).
 func (s *Session) Start(ctx context.Context, bundle *Bundle) error {

@@ -8,12 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"runtime"
 	"sort"
 	"sync"
 	"time"
 
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	rag "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
 	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
@@ -44,26 +46,22 @@ func (g *BridgeGP) LoadFirmware(ctx context.Context, image []byte) error {
 	return g.loadFirmware(ctx, image, nil)
 }
 
-// loadFirmware bounds the entire transaction, including each mailbox exchange.
+// loadFirmware retains the caller deadline and the per-exchange timeout.
 func (g *BridgeGP) loadFirmware(ctx context.Context, image []byte, progress func(string, int)) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	start := g.now()
 	exchange := func(op, index uint8, arg uint16) (uint16, error) {
-		if err := ctx.Err(); err != nil {
-			return 0, fmt.Errorf("firmware upload: %w", err)
-		}
-		now := g.now()
-		if now.Before(start) {
-			return 0, errors.New("firmware upload: clock moved backwards")
-		}
-		if now.Sub(start) >= 15*time.Second {
-			return 0, fmt.Errorf("firmware upload deadline exceeded: %w", context.DeadlineExceeded)
-		}
 		return g.Exchange(ctx, op, index, arg)
+	}
+	kickLogged := false
+	kick := func() {
+		if g.kick != nil {
+			if err := g.kick(); err != nil && !errors.Is(err, wdt.ErrNotRunning) && !kickLogged {
+				fmt.Printf("FES_NATIVE_PR_SHELL_FIRMWARE watchdog_kick_error=%q\n", err)
+				kickLogged = true
+			}
+		}
 	}
 	mark := func(step string, off int) {
 		if progress != nil {
@@ -116,6 +114,10 @@ func (g *BridgeGP) loadFirmware(ctx context.Context, image []byte, progress func
 		}
 	}
 	for base := 0; base < len(image); base += 512 {
+		kick()
+		if err := g.uploadStatus(ctx); err != nil {
+			return fmt.Errorf("firmware chunk status: %w", err)
+		}
 		if base%(16*1024) == 0 {
 			mark("data", base)
 		}
@@ -125,9 +127,12 @@ func (g *BridgeGP) loadFirmware(ctx context.Context, image []byte, progress func
 			if i+1 < len(image) {
 				word |= uint16(image[i+1]) << 8
 			}
-			if _, err := exchange(uint8(cg.FesFirmwareUploadOpcodeData), uint8(i/2), word); err != nil {
+			if _, err := g.exchange(ctx, uint8(cg.FesFirmwareUploadOpcodeData), uint8(i/2), word, true); err != nil {
 				return fmt.Errorf("firmware data offset %d: %w", i, err)
 			}
+		}
+		if err := g.uploadStatus(ctx); err != nil {
+			return fmt.Errorf("firmware chunk status: %w", err)
 		}
 		g.yield()
 	}
@@ -162,6 +167,7 @@ type BridgeGP struct {
 	yield    func()
 	timeout  time.Duration
 	poisoned bool
+	kick     func() error
 }
 
 // NewBridgeGP constructs a fail-closed GP mailbox client over fes_pr_bridge.computer.
@@ -245,6 +251,26 @@ func (g *BridgeGP) timely(ctx context.Context, lastTime *time.Time, start time.T
 
 // Exchange sends one GP command over fes_pr_bridge.computer (0x00 GPO / 0x04 GPI).
 func (g *BridgeGP) Exchange(ctx context.Context, opcode, index uint8, argument uint16) (uint16, error) {
+	return g.exchange(ctx, opcode, index, argument, false)
+}
+
+// uploadStatus fences each burst; an invalid slot makes its completed data ambiguous.
+func (g *BridgeGP) uploadStatus(ctx context.Context) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.poisoned {
+		return ErrPoisoned
+	}
+	start := g.now()
+	last := start
+	if err := g.checkStatus(ctx, &last, start); err != nil {
+		g.poisoned = true
+		return err
+	}
+	return nil
+}
+
+func (g *BridgeGP) exchange(ctx context.Context, opcode, index uint8, argument uint16, burst bool) (uint16, error) {
 	if g == nil {
 		return 0, fmt.Errorf("%w: nil BridgeGP", ErrInvalidRequest)
 	}
@@ -258,8 +284,10 @@ func (g *BridgeGP) Exchange(ctx context.Context, opcode, index uint8, argument u
 	start := g.now()
 	lastTime := start
 
-	if err := g.checkStatus(ctx, &lastTime, start); err != nil {
-		return 0, err
+	if !burst {
+		if err := g.checkStatus(ctx, &lastTime, start); err != nil {
+			return 0, err
+		}
 	}
 	prev, err := g.io.Read32(bridgeComputerGpiOffset)
 	if err != nil {
@@ -297,9 +325,11 @@ func (g *BridgeGP) Exchange(ctx context.Context, opcode, index uint8, argument u
 	}
 
 	var confirmed uint32
-	for {
-		if err := g.checkStatus(ctx, &lastTime, start); err != nil {
-			return 0, err
+	for polls := 0; ; polls++ {
+		if !burst || polls%64 == 63 {
+			if err := g.checkStatus(ctx, &lastTime, start); err != nil {
+				return 0, err
+			}
 		}
 		obs, err := g.io.Read32(bridgeComputerGpiOffset)
 		if err != nil {
@@ -312,7 +342,11 @@ func (g *BridgeGP) Exchange(ctx context.Context, opcode, index uint8, argument u
 			return 0, fmt.Errorf("prshell: invalid GP response signature (%#x)", obs)
 		}
 		if ((obs & cg.FesComputerAckMask) != 0) != toggle {
-			g.yield()
+			if !burst {
+				g.yield()
+			} else if polls%64 == 63 {
+				runtime.Gosched()
+			}
 			continue
 		}
 		// Double-read confirmation to prevent torn GPI observation.
@@ -324,15 +358,21 @@ func (g *BridgeGP) Exchange(ctx context.Context, opcode, index uint8, argument u
 			return 0, err
 		}
 		if obs2 != obs {
-			g.yield()
+			if !burst {
+				g.yield()
+			} else if polls%64 == 63 {
+				runtime.Gosched()
+			}
 			continue
 		}
 		confirmed = obs2
 		break
 	}
 
-	if err := g.checkStatus(ctx, &lastTime, start); err != nil {
-		return 0, err
+	if !burst {
+		if err := g.checkStatus(ctx, &lastTime, start); err != nil {
+			return 0, err
+		}
 	}
 	held, err = g.io.Read32(bridgeComputerGpoOffset)
 	if err != nil {
