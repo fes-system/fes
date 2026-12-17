@@ -57,6 +57,7 @@ LIB_SOURCES := src/native/mister_cartridge.cpp src/native/mister_pce_cd.cpp src/
 	src/native/core_data.cpp \
 	src/native/media_data.cpp \
 	src/native/ata_disk.cpp \
+	src/native/atapi_cd.cpp \
 	src/native/core_driver.cpp \
 	src/native/fes_gp.cpp \
 	src/native/de25_computer.cpp \
@@ -117,6 +118,7 @@ TEST_BINS := \
 	$(BUILD_DIR)/tests/unit/keyboard_events_test \
 	$(BUILD_DIR)/tests/unit/core_data_test \
 	$(BUILD_DIR)/tests/unit/ata_disk_test \
+	$(BUILD_DIR)/tests/unit/atapi_cd_test \
 	$(BUILD_DIR)/tests/unit/media_data_test \
 	$(BUILD_DIR)/tests/unit/fes_gp_test \
 	$(BUILD_DIR)/tests/unit/de25_computer_test \
@@ -278,6 +280,10 @@ $(BUILD_DIR)/tests/unit/media_data_test: tests/unit/media_data_test.cpp src/nati
 $(BUILD_DIR)/tests/unit/ata_disk_test: tests/unit/ata_disk_test.cpp src/native/ata_disk.cpp src/native/media_data.cpp src/native/sha256.cpp src/daemon/json.cpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) tests/unit/ata_disk_test.cpp src/native/ata_disk.cpp src/native/media_data.cpp src/native/sha256.cpp src/daemon/json.cpp -o "$@"
+
+$(BUILD_DIR)/tests/unit/atapi_cd_test: tests/unit/atapi_cd_test.cpp src/native/atapi_cd.cpp
+	@mkdir -p "$(dir $@)"
+	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) tests/unit/atapi_cd_test.cpp src/native/atapi_cd.cpp -o "$@"
 
 $(BUILD_DIR)/tests/unit/core_data_test: tests/unit/core_data_test.cpp src/native/core_data.cpp src/native/sha256.cpp
 	@mkdir -p "$(dir $@)"

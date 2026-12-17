@@ -284,6 +284,7 @@ AT_RTL = (
     CORE / 'rtl/pc386_ram.sv',
     CORE / 'rtl/pc386_ata.sv',
     CORE / 'rtl/pc386_fdc.sv',
+    CORE / 'rtl/pc386_atapi.sv',
     CORE / 'rtl/pc386_gameport.sv',
     CORE / 'rtl/pc386_at_core.sv',
 )
@@ -357,6 +358,9 @@ EXPECTED_INTA = 2 * ISA8 + OVERHEAD
 # clocks, so the bench's drive times stay short).
 FDC_RTL = (CORE / 'rtl/pc386_rate.sv', CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_fdc.sv')
 FDC_DIVERGENCES = CORE / 'sim/fdc_divergences.toml'
+ATAPI_RTL = (CORE / 'rtl/pc386_rate.sv', CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_atapi.sv')
+ATAPI_DIVERGENCES = CORE / 'sim/atapi_divergences.toml'
+LIBMISTER_RUNTIME_SRC = ROOT.parent / 'libmister-runtime/src'
 VGA_RTL = (
     CORE / 'rtl/pc386_rate.sv',
     CORE / 'rtl/pc386_io.sv',
@@ -396,7 +400,8 @@ VBE_CHECKS = ('vbe-info', 'vbe-caps', 'vbe-dac8', 'vbe-state')
 
 # The suites that build and run machine_tb (machine_testbench).
 MACHINE_SUITES = frozenset(('boot', 'vga', 'vbe', 'sound', 'game', 'wfw', 'rtl-stops', 'a20', 'c2xx', 'floppy',
-                            'floppy-boot', 'ems', 'share', 'wait', 'speaker', 'x87', 'scroll', 'cpu-profile'))
+                            'floppy-boot', 'cd-boot', 'cdrom', 'ems', 'share', 'wait', 'speaker', 'x87', 'scroll',
+                            'cpu-profile'))
 
 
 class SimError(RuntimeError):
@@ -428,6 +433,11 @@ def verilate(verilator: str, name: str, top: str, rtl: tuple[Path, ...], testben
              threads: int = 1) -> Path:
     output = OUTPUT / name / ('obj' if testbench else f'obj-{top}')
     output.mkdir(parents=True, exist_ok=True)
+    binary = output / ('V' + top if testbench else f'V{top}__ALL.a')
+    if binary.is_file() and linked:
+        bin_mtime = binary.stat().st_mtime
+        if any(Path(path).is_file() and Path(path).stat().st_mtime > bin_mtime for path in linked):
+            binary.unlink()
     includes = ' '.join(f'-I{path}' for path in (COMMON / 'sim/i386', CORE / 'sim', NUKED, *include))
     procassinit_supported = verilator_supports_procassinit(verilator)
     command = [verilator, '--cc', *(['--exe'] if testbench else []), '--build', '-j', str(jobs), '-O3', '--top-module', top,
@@ -454,7 +464,7 @@ def parse_boot(text: str) -> dict:
     report = {'post': [], 'debug': [], 'panic': [], 'io': {}, 'io_wait': {}, 'inta': {}, 'screen': [], 'end': None,
               'prompt_cycle': None, 'cpu_resets': 0, 'snaps': {}, 'present': {}, 'vga': {}, 'marks': {},
               'game_launch': None, 'opl2': None, 'opl2_mismatch': None, 'audio_samples': None, 'sb': None, 'mouse': None,
-              'ems': None, 'rtl_begin': None, 'floppy': [], 'cmos_shutdown': None}
+              'ems': None, 'rtl_begin': None, 'floppy': [], 'cd': [], 'cmos_shutdown': None}
     rtl = {'stops': [], 'pmode': [], 'gaps': [], 'smc': [], 'notes': [], 'counters': None}
     for line in text.splitlines():
         kind, _, rest = line.partition(' ')
@@ -476,6 +486,8 @@ def parse_boot(text: str) -> dict:
         elif kind in ('FLOPPY', 'FLOPPY-SWAP', 'FLOPPY-OUT'):
             report['floppy'].append(('swap ' if kind == 'FLOPPY-SWAP' else
                                      'out ' if kind == 'FLOPPY-OUT' else 'disk ') + rest)
+        elif kind in ('CD', 'CD-SWAP'):
+            report['cd'].append(('swap ' if kind == 'CD-SWAP' else 'disc ') + rest)
         elif kind == 'NOTE':
             rtl['notes'].append(rest)
         elif kind == 'RTL-BEGIN':
@@ -610,9 +622,9 @@ def machine_testbench(args, linked: list[Path], vbe: bool = False) -> Path:
     cpu = verilate(args.verilator, name, 'fes_i386_cpu', CPU_RTL + (CORE / 'sim/cpu_profile.vlt',), None, [],
                    args.jobs, parameters, threads=threads)
     write_cpu_profile_layout(cpu.parent)
-    return verilate_with_audio(args, name, CORE / 'sim/machine_tb.cpp', [*linked, cpu],
+    return verilate_with_audio(args, name, CORE / 'sim/machine_tb.cpp', [*linked, atapi_cd_object(args), cpu],
                                {'VBE': "1'b1"} if vbe else None, top='pc386_machine', rtl=MACHINE_RTL,
-                               include=(cpu.parent,), threads=threads,
+                               include=(cpu.parent, LIBMISTER_RUNTIME_SRC), threads=threads,
                                flags=('-CFLAGS', '-DFES_PC386_VBE') if vbe else ())
 
 
@@ -631,8 +643,9 @@ def i486dx_machine_testbench(args, linked: list[Path], parameters: dict | None) 
     cpu = verilate(args.verilator, name, 'fes_i386_cpu', rtl + (CORE / 'sim/cpu_profile.vlt',), None, [],
                    args.jobs, parameters, threads=threads)
     write_cpu_profile_layout(cpu.parent)
-    return verilate_with_audio(args, name, CORE / 'sim/machine_tb.cpp', [*linked, cpu],
-                               top='pc386_machine', rtl=MACHINE_RTL, include=(cpu.parent,), threads=threads)
+    return verilate_with_audio(args, name, CORE / 'sim/machine_tb.cpp', [*linked, atapi_cd_object(args), cpu],
+                               top='pc386_machine', rtl=MACHINE_RTL, include=(cpu.parent, LIBMISTER_RUNTIME_SRC),
+                               threads=threads)
 
 
 PIPE_STAGES = ('ag_s', 'm1_s', 'm2_s', 'ex_s', 'wb_s')
@@ -1220,6 +1233,180 @@ def run_floppy_boot(args, linked: list[Path]) -> dict:
     return {'run': run, 'checks': run['floppy'] + [f'screen rows: {len(screen)}'], 'failures': failures}
 
 
+def make_eltorito_iso(boot_image: bytes, media_type: int, data_sectors: dict[int, bytes] | None = None,
+                      minimum_sectors: int = 32) -> bytes:
+    """Build a minimal ISO-9660 + El Torito bootable disc image (2048-byte sectors)."""
+    boot_lba = 20
+    boot_padded_len = ((max(len(boot_image), 2048) + 2047) // 2048) * 2048
+    boot_sectors = boot_padded_len // 2048
+    highest_lba = max([boot_lba + boot_sectors, minimum_sectors, *(k + 1 for k in (data_sectors or {}))])
+    buf = bytearray(highest_lba * 2048)
+
+    def put_both32(off: int, val: int) -> None:
+        buf[16 * 2048 + off:16 * 2048 + off + 4] = val.to_bytes(4, 'little')
+        buf[16 * 2048 + off + 4:16 * 2048 + off + 8] = val.to_bytes(4, 'big')
+
+    def put_both16(off: int, val: int) -> None:
+        buf[16 * 2048 + off:16 * 2048 + off + 2] = val.to_bytes(2, 'little')
+        buf[16 * 2048 + off + 2:16 * 2048 + off + 4] = val.to_bytes(2, 'big')
+
+    # LBA 16: ISO-9660 Primary Volume Descriptor
+    pvd = 16 * 2048
+    buf[pvd:pvd + 7] = b'\x01CD001\x01'
+    buf[pvd + 40:pvd + 72] = b'FESCD01'.ljust(32, b' ')
+    put_both32(80, highest_lba)
+    put_both16(120, 1)
+    put_both16(124, 1)
+    put_both16(128, 2048)
+
+    # LBA 17: El Torito Boot Record Volume Descriptor
+    br = 17 * 2048
+    buf[br:br + 7] = b'\x00CD001\x01'
+    buf[br + 7:br + 39] = b'EL TORITO SPECIFICATION'.ljust(32, b'\x00')
+    buf[br + 0x47:br + 0x4b] = (19).to_bytes(4, 'little')
+
+    # LBA 18: Volume Descriptor Set Terminator
+    buf[18 * 2048:18 * 2048 + 7] = b'\xffCD001\x01'
+
+    # LBA 19: El Torito Boot Catalog (Validation Entry + Initial/Default Entry)
+    cat = 19 * 2048
+    val = bytearray(32)
+    val[0] = 0x01
+    val[30] = 0x55
+    val[31] = 0xAA
+    words = [int.from_bytes(val[i:i + 2], 'little') for i in range(0, 32, 2)]
+    chk = (-sum(words)) & 0xffff
+    val[28:30] = chk.to_bytes(2, 'little')
+    buf[cat:cat + 32] = val
+
+    # rombios.c checks 512-byte sector_count at 0x26; 4 for 2048-byte no-emu image, 1 for floppy emulation boot sector.
+    sector_count = 4 if media_type == 0 else 1
+    ent = bytearray(32)
+    ent[0] = 0x88
+    ent[1] = media_type
+    ent[2:4] = (0x07c0).to_bytes(2, 'little')
+    ent[6:8] = sector_count.to_bytes(2, 'little')
+    ent[8:12] = boot_lba.to_bytes(4, 'little')
+    buf[cat + 32:cat + 64] = ent
+
+    # LBA 20+: Boot image and optional extra LBA data sectors
+    buf[boot_lba * 2048:boot_lba * 2048 + len(boot_image)] = boot_image
+    for lba, sector_bytes in (data_sectors or {}).items():
+        padded = sector_bytes[:2048].ljust(2048, b'\x00')
+        buf[lba * 2048:(lba + 1) * 2048] = padded
+    return bytes(buf)
+
+
+def write_eltorito_cue_bin(iso: bytes, directory: Path, stem: str) -> Path:
+    """Wrap a 2048-byte ISO image into a MODE1/2352 .bin + .cue pair."""
+    sync = b'\x00' + b'\xff' * 10 + b'\x00'
+    bin_path = directory / f'{stem}.bin'
+    cue_path = directory / f'{stem}.cue'
+    sectors = len(iso) // 2048
+    with bin_path.open('wb') as out:
+        for lba in range(sectors):
+            abs_lba = lba + 150
+            m, rem = divmod(abs_lba, 75 * 60)
+            s, f = divmod(rem, 75)
+            def bcd(x: int) -> int:
+                return ((x // 10) << 4) | (x % 10)
+            header = bytes((bcd(m), bcd(s), bcd(f), 0x01))
+            user = iso[lba * 2048:(lba + 1) * 2048]
+            out.write(sync + header + user + bytes(288))
+    cue_path.write_text(f'FILE "{bin_path.name}" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
+    return cue_path
+
+
+def build_cd_noemu_iso(args, directory: Path) -> Path:
+    """Assemble cd_boot_test.asm into an El Torito no-emulation ISO with LBA 21 magic."""
+    nasm = test386.nasm(args.download, args.jobs)
+    directory.mkdir(parents=True, exist_ok=True)
+    binary = directory / 'cd_boot_test.bin'
+    result = subprocess.run([str(nasm), '-f', 'bin', '-o', str(binary), str(CORE / 'sim/cd_boot_test.asm')],
+                            capture_output=True, text=True)
+    if result.returncode:
+        raise SimError('nasm failed on cd_boot_test.asm\n' + result.stderr)
+    data21 = b'FESCD01!' + bytes((i * 13 + 7) & 0xff for i in range(2040))
+    iso_bytes = make_eltorito_iso(binary.read_bytes(), media_type=0, data_sectors={21: data21}, minimum_sectors=32)
+    iso_path = directory / 'cd_noemu.iso'
+    iso_path.write_bytes(iso_bytes)
+    return iso_path
+
+
+def run_cd_boot(args, linked: list[Path]) -> dict:
+    """El Torito CD boot: no-emulation INT 13h 42h read and 1.44M FreeDOS floppy emulation."""
+    images = firmware.images(args.download, args.jobs)
+    testbench = machine_testbench(args, linked)
+    rtl = '-rtl' if args.cpu == 'rtl' else ''
+    suite = f'cd-boot{rtl}'
+    disk = freedos.image(args.download, args.jobs, 'boot')
+    noemu_dir = OUTPUT / suite / 'noemu'
+    noemu_iso = build_cd_noemu_iso(args, noemu_dir)
+    print(f'Booting El Torito no-emulation CD on the {args.cpu} CPU', flush=True)
+    noemu_run = run_machine(testbench, f'{suite}/noemu',
+                            ['--disk', str(disk), '--limit-seconds', str(min(args.limit_seconds, 12)),
+                             '--cd', str(noemu_iso), '--boot-device', '2',
+                             '--until-debug', 'CD NOEMU OK', '--cpu', args.cpu], images)
+    failures = list(noemu_run['failures'])
+    lines = [entry['text'] for entry in noemu_run['debug'] if entry['port'] == '0e9']
+    if not any('CD NOEMU OK' in line for line in lines):
+        failures.append(f'no-emulation CD boot did not report CD NOEMU OK (got {lines})')
+    if args.cpu == 'rtl':
+        failures += rtl_failures(noemu_run, 'cd-boot no-emulation')
+
+    floppy_img = freedos.image(args.download, args.jobs, 'floppy-boot')
+    floppy_iso = OUTPUT / suite / 'cd_floppy144.iso'
+    floppy_iso.write_bytes(make_eltorito_iso(floppy_img.read_bytes(), media_type=2))
+    print(f'Booting El Torito 1.44M floppy-emulation CD on the {args.cpu} CPU', flush=True)
+    fd_run = run_machine(testbench, f'{suite}/floppy-emu',
+                         ['--disk', str(disk), '--limit-seconds', str(args.limit_seconds),
+                          '--cd', str(floppy_iso), '--boot-device', '2',
+                          '--prompt', 'A:\\>', '--type', 'dir|', '--expect', 'bytes free',
+                          '--cpu', args.cpu], images)
+    failures.extend(fd_run['failures'])
+    screen = fd_run['screen']
+    if not any('A:\\>' in row for row in screen):
+        failures.append('floppy-emulation CD boot never reached the A: prompt')
+    if not any('FDBOOT' in row for row in screen):
+        failures.append("DIR did not show the emulated boot floppy's volume label FDBOOT")
+    failures += rtl_boot_failures(fd_run, args.cpu)
+    return {'noemu': noemu_run, 'floppy_emu': fd_run,
+            'checks': noemu_run['cd'] + fd_run['cd'] + lines + [f'screen rows: {len(screen)}'],
+            'failures': failures}
+
+
+def run_cdrom(args, linked: list[Path]) -> dict:
+    """Mount .iso and MODE1/2352 .cue/.bin images through machine_tb ATAPI CD window service."""
+    images = firmware.images(args.download, args.jobs)
+    testbench = machine_testbench(args, linked)
+    suite = 'cdrom' + ('-rtl' if args.cpu == 'rtl' else '')
+    disk = freedos.image(args.download, args.jobs, 'boot')
+    iso_dir = OUTPUT / suite / 'iso'
+    iso_path = build_cd_noemu_iso(args, iso_dir)
+    cue_dir = OUTPUT / suite / 'cue'
+    cue_dir.mkdir(parents=True, exist_ok=True)
+    cue_path = write_eltorito_cue_bin(iso_path.read_bytes(), cue_dir, 'disc')
+
+    iso_run = run_machine(testbench, f'{suite}/iso',
+                          ['--disk', str(disk), '--limit-seconds', str(min(args.limit_seconds, 12)),
+                           '--cd', str(iso_path), '--boot-device', '2',
+                           '--until-debug', 'CD NOEMU OK', '--cpu', args.cpu], images)
+    cue_run = run_machine(testbench, f'{suite}/cue',
+                          ['--disk', str(disk), '--limit-seconds', str(min(args.limit_seconds, 12)),
+                           '--cd', str(cue_path), '--boot-device', '2',
+                           '--until-debug', 'CD NOEMU OK', '--cpu', args.cpu], images)
+    failures = list(iso_run['failures']) + list(cue_run['failures'])
+    iso_lines = [entry['text'] for entry in iso_run['debug'] if entry['port'] == '0e9']
+    cue_lines = [entry['text'] for entry in cue_run['debug'] if entry['port'] == '0e9']
+    if not any('CD NOEMU OK' in line for line in iso_lines):
+        failures.append(f'ISO CD boot failed (got {iso_lines})')
+    if not any('CD NOEMU OK' in line for line in cue_lines):
+        failures.append(f'CUE/BIN MODE1/2352 CD boot failed (got {cue_lines})')
+    return {'iso': iso_run, 'cue': cue_run,
+            'checks': iso_run['cd'] + cue_run['cd'] + iso_lines + cue_lines,
+            'failures': failures}
+
+
 def run_c2xx(args, linked: list[Path]) -> dict:
     """C2TEST.COM at the FreeDOS prompt: INT 15h C2xx with keyboard bytes at the 8042."""
     images = firmware.images(args.download, args.jobs)
@@ -1249,7 +1436,7 @@ def default_limit_seconds(suite: str) -> int:
     """Return the suite's default simulated-time hang guard."""
     if suite == 'sound':
         return 14
-    if suite in ('floppy', 'floppy-boot'):
+    if suite in ('floppy', 'floppy-boot', 'cd-boot', 'cdrom'):
         return 30
     if suite in ('boot', 'governor', 'wait', 'speaker', 'x87', 'scroll', 'cpu-profile'):
         return 8
@@ -2037,6 +2224,91 @@ def run_floppy_verify(args) -> dict:
     return {'checks': [line] if result.returncode == 0 else [], 'failures': [] if result.returncode == 0 else [line]}
 
 
+def atapi_cd_object(args) -> Path:
+    """Shared MMC-1 / SFF-8020i ATAPI CD library object from libmister-runtime."""
+    source = LIBMISTER_RUNTIME_SRC / 'native/atapi_cd.cpp'
+    header = LIBMISTER_RUNTIME_SRC / 'native/atapi_cd.hpp'
+    gen = LIBMISTER_RUNTIME_SRC / 'native/generated/fes_pc386_atapi_cd.hpp'
+    output = OUTPUT / 'atapi-cd'
+    output.mkdir(parents=True, exist_ok=True)
+    target = output / 'atapi_cd.o'
+    newest = max(p.stat().st_mtime for p in (source, header, gen))
+    if not target.is_file() or target.stat().st_mtime < newest:
+        log = output / 'atapi_cd.log'
+        compiler = oracle._compiler()
+        cmd = [compiler, '-std=c++14', '-O2', '-D_FILE_OFFSET_BITS=64', f'-I{LIBMISTER_RUNTIME_SRC}',
+               '-c', str(source), '-o', str(target)]
+        with log.open('w') as stream:
+            result = subprocess.run(cmd, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
+        if result.returncode:
+            raise SimError(f'compiling atapi_cd.cpp failed; see {log}')
+    return target
+
+
+def atapi_reference_objects(args) -> list[Path]:
+    """Bochs's ATA/ATAPI controller from the oracle's configured checkout, and the adapter."""
+    bochs = oracle.build_bochs(oracle.bochs_source(args.download), args.jobs)
+    output = OUTPUT / 'atapi-reference' / bochs.name
+    if output.parent.is_dir():
+        for stale in output.parent.iterdir():
+            if stale != output:
+                shutil.rmtree(stale) if stale.is_dir() else stale.unlink()
+    output.mkdir(parents=True, exist_ok=True)
+    flags = ['-std=c++17', '-O2', f'-I{bochs}', f'-I{bochs}/instrument/fes', f'-I{bochs}/gui', f'-I{bochs}/iodev',
+             f'-I{CORE / "sim"}']
+    sources = {'harddrv.o': bochs / 'iodev/harddrv.cc',
+               'cdrom.o': bochs / 'iodev/hdimage/cdrom.cc',
+               'atapi_reference.o': CORE / 'sim/atapi_reference.cpp'}
+    inputs = [CORE / 'sim/atapi_reference.h', bochs / 'iodev/harddrv.h',
+              bochs / 'iodev/hdimage/cdrom.h', bochs / 'config.h']
+    objects = []
+    for name, source in sources.items():
+        target = output / name
+        newest = max(path.stat().st_mtime for path in (source, *inputs))
+        if not target.is_file() or target.stat().st_mtime < newest:
+            log = output / (name + '.log')
+            with log.open('w') as stream:
+                result = subprocess.run([oracle._compiler(), *flags, '-c', str(source), '-o', str(target)],
+                                        cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
+            if result.returncode:
+                raise SimError(f'compiling {source.name} failed; see {log}')
+        objects.append(target)
+    return objects + [bochs / 'fes-paramtree.o', atapi_cd_object(args)]
+
+
+def atapi_divergent_cases() -> list[str]:
+    """The ATAPI replay cases atapi_divergences.toml lists as differing from Bochs."""
+    entries = tomllib.loads(ATAPI_DIVERGENCES.read_text())['divergence']
+    return sorted({case for entry in entries for case in entry['cases']})
+
+
+def run_atapi(args) -> dict:
+    testbench = verilate(args.verilator, 'atapi-replay', 'pc386_atapi', ATAPI_RTL,
+                         CORE / 'sim/atapi_replay_tb.cpp', atapi_reference_objects(args), args.jobs,
+                         {'RATE_N': 1, 'RATE_D': 2, 'POLL_CLOCKS': 4},
+                         include=(LIBMISTER_RUNTIME_SRC,), defines=('PC386_RAM_COLLISION',))
+    listed = atapi_divergent_cases()
+    directory = OUTPUT / 'atapi'
+    shutil.rmtree(directory / 'cases', ignore_errors=True)
+    directory.mkdir(parents=True, exist_ok=True)
+    print('Replaying the ATAPI cases on pc386_atapi and Bochs\'s controller', flush=True)
+    result = subprocess.run([str(testbench), '--dir', str(directory / 'cases'), '--divergent', ','.join(listed)],
+                            cwd=directory, capture_output=True, text=True)
+    (directory / 'replay.log').write_text(result.stdout + result.stderr)
+    report = parse_fdc(result.stdout, listed)
+    report['failures'] = [
+        f.replace('fdc_divergences.toml', 'atapi_divergences.toml').replace('the floppy replay ran no case',
+                                                                            'the ATAPI replay ran no case')
+        for f in report['failures']
+    ]
+    report['exit'] = result.returncode
+    if result.returncode:
+        detail = result.stderr.strip() or f'exit status {result.returncode}'
+        if result.returncode < 0 or not report['failures']:
+            report['failures'].append(f'atapi_replay_tb exited {result.returncode}: {detail}')
+    return report
+
+
 def run_devices(args) -> dict:
     # A fast RTC (one guest second is 2^19 clocks) keeps the update test short.
     # The RAMs poison a read of the word being written, as M10K leaves it.
@@ -2384,7 +2656,8 @@ def wfw_checks(report: dict) -> list[str]:
 def main() -> int:
     global oracle, OUTPUT
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--suite', choices=('devices', 'fdc', 'floppy-verify', 'floppy', 'floppy-boot', 'storage',
+    parser.add_argument('--suite', choices=('devices', 'fdc', 'atapi', 'floppy-verify', 'floppy', 'floppy-boot',
+                                            'cd-boot', 'cdrom', 'storage',
                                             'audio', 'opl2',
                                             'benches', 'boot', 'rtl-stops',
                                             'a20', 'c2xx', 'ems', 'share', 'wait', 'speaker', 'x87', 'scroll',
@@ -2459,9 +2732,9 @@ def main() -> int:
     if args.threads > 1 and args.suite not in MACHINE_SUITES:
         parser.error('--threads builds machine_tb: ' + ', '.join(sorted(MACHINE_SUITES)) + ' only')
     if args.cpu == 'rtl' and args.suite not in ('boot', 'game', 'wfw', 'a20', 'c2xx', 'ems', 'share', 'wait',
-                                                'speaker', 'scroll', 'floppy', 'floppy-boot'):
-        parser.error('--cpu rtl runs the boot, game, wfw, a20, c2xx, ems, share, wait, speaker, scroll, floppy and '
-                     'floppy-boot suites only')
+                                                'speaker', 'scroll', 'floppy', 'floppy-boot', 'cd-boot'):
+        parser.error('--cpu rtl runs the boot, game, wfw, a20, c2xx, ems, share, wait, speaker, scroll, floppy, '
+                     'floppy-boot and cd-boot suites only')
     if args.x87_fitted and args.suite != 'game':
         parser.error('--x87-fitted is for the game suite; the x87 suite fits a 387 by itself')
     if args.oracle_profile and not (args.suite == 'game' and args.cpu == 'oracle'):
@@ -2494,7 +2767,7 @@ def main() -> int:
         return 2
     failed = False
     try:
-        suites = ('devices', 'fdc', 'floppy-verify', 'storage', 'audio', 'opl2', 'benches', 'boot', 'vga', 'vbe',
+        suites = ('devices', 'fdc', 'atapi', 'floppy-verify', 'storage', 'audio', 'opl2', 'benches', 'boot', 'vga', 'vbe',
                   'sound') \
             if args.suite == 'all' \
             else (args.suite,)
@@ -2506,6 +2779,8 @@ def main() -> int:
                 report = run_devices(args)
             elif suite == 'fdc':
                 report = run_fdc(args)
+            elif suite == 'atapi':
+                report = run_atapi(args)
             elif suite == 'floppy-verify':
                 report = run_floppy_verify(args)
             elif suite == 'storage':
@@ -2540,6 +2815,10 @@ def main() -> int:
                 report = run_floppy(args, oracle.link_inputs(args.jobs, args.download))
             elif suite == 'floppy-boot':
                 report = run_floppy_boot(args, oracle.link_inputs(args.jobs, args.download))
+            elif suite == 'cd-boot':
+                report = run_cd_boot(args, oracle.link_inputs(args.jobs, args.download))
+            elif suite == 'cdrom':
+                report = run_cdrom(args, oracle.link_inputs(args.jobs, args.download))
             elif suite == 'ems':
                 report = run_ems(args, oracle.link_inputs(args.jobs, args.download))
             elif suite == 'share':

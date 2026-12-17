@@ -1,0 +1,61 @@
+# Divergence list for the pc386 ATAPI CD-ROM replay (sim/atapi_replay_tb.cpp)
+# against Bochs's iodev/harddrv.cc at the oracle's pinned revision.
+
+[[divergence]]
+id = "atapi-absent-open-bus"
+title = "Absent secondary ATAPI drive reads open-bus FFh"
+cases = ["absent_drive"]
+reference = "Bochs keeps secondary channel registers allocated and returns 00h/A0h when no CD-ROM drive is present."
+rtl = "pc386_atapi drives FFh open-bus across 170h-177h and 376h when present is 0."
+deciding = "pc386 unpopulated-channel open-bus convention (matching devices_tb)."
+follow = "rtl"
+
+[[divergence]]
+id = "atapi-reset-signature-and-drdy"
+title = "ATAPI signature on power-on and DSC/DRDY after 08h/90h"
+cases = ["power_on_and_srst_signature", "device_reset_and_diag"]
+reference = "Bochs leaves 00h/00h in 174h/175h on initial hardware reset until 08h/90h, and clears both DRDY and DSC (status 00h) after 08h DEVICE RESET and 90h EXECUTE DEVICE DIAGNOSTIC."
+rtl = "pc386_atapi asserts 14h/EBh from reset, keeps DSC=1 (10h) with DRDY=0 after 08h, and restores DRDY=1 (50h) after 90h diagnostic."
+deciding = "ATA/ATAPI-4 reset signature and diagnostic completion status."
+follow = "rtl"
+
+[[divergence]]
+id = "atapi-identify-version-word"
+title = "IDENTIFY PACKET DEVICE major version mask (word 80)"
+cases = ["identify_packet_a1"]
+reference = "Bochs advertises ATA-1..ATA-4 bits (0x001e) in word 80."
+rtl = "AtapiCdDevice advertises ATA/ATAPI-5 / MMC bits (0x003e) in word 80."
+deciding = "Word 0 (0x85c0) and word 49 (0x0200) match; version bitmask reflects MMC/ATAPI-5 compatibility."
+follow = "rtl"
+
+[[divergence]]
+id = "atapi-error-register-and-signature-preservation"
+title = "Error register clearing, ABRT bit on Check Condition, and signature retention"
+cases = [
+  "set_features_and_idle",
+  "empty_tray_and_unit_attention",
+  "inquiry_and_read_capacity",
+  "unknown_packet_command",
+]
+reference = "Bochs leaves stale error-register values across subsequent good commands, sets error = sense_key << 4 without ABRT (bit 2 = 0) on Check Condition, zeroes cl/ch on EFh/E5h, and reports INQUIRY byte 3 = 0x21."
+rtl = "pc386_atapi clears error to 00h on good commands, sets {sense_key, 4'h4} (ABRT=0x04) on Check Condition, preserves 14h/EBh on EFh/E5h, raises Unit Attention 06/28/00 on hot insert, and sets standard SPC/MMC INQUIRY byte 3 = 0x02."
+deciding = "ATA/ATAPI-4 Error register definition, SPC-2/MMC-1 INQUIRY format, and SFF-8020i Unit Attention."
+follow = "rtl"
+
+[[divergence]]
+id = "atapi-read10-zero-and-oor"
+title = "READ(10) zero transfer length and LBA out-of-range handling"
+cases = ["read10_single_multi_and_oor"]
+reference = "Bochs underflows unsigned (lba + transfer_length - 1) on transfer_length=0 and transfers the entire disc, and explicitly comments out LBA out-of-range Check Condition."
+rtl = "AtapiCdDevice transfers 0 blocks cleanly for transfer_length=0 and returns Check Condition 05/21/00 when LBA + count exceeds capacity."
+deciding = "MMC-1 READ(10) zero-length and LBA range checking."
+follow = "rtl"
+
+[[divergence]]
+id = "atapi-read-toc-format-field"
+title = "READ TOC/PMA/ATIP Format field decoding (formats 1 and 2)"
+cases = ["read_toc_formats"]
+reference = "Bochs reads TOC format only from CDB byte 9 bits 7:6, ignoring CDB byte 2 and returning Format 0 (20 bytes) for Formats 1 and 2."
+rtl = "AtapiCdDevice decodes MMC CDB byte 2 (with byte-9 fallback when byte 2 is 0), returning 12 bytes for Format 1 (Session Info) and 48 bytes for Format 2 (Full TOC)."
+deciding = "MMC-1/MMC-2 READ TOC/PMA/ATIP CDB byte 2 Format field."
+follow = "rtl"
