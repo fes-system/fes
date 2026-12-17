@@ -26,7 +26,6 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
-	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 type catalogSourceFileEntry struct {
@@ -275,13 +274,11 @@ func (a *App) configureCatalogService(opts Options) {
 				return errors.New("theme name is required")
 			}
 			a.mu.Lock()
-			themesDir := a.themesDir
-			a.mu.Unlock()
-			th, err := theme.ResolveWithDir(themesDir, spec)
+			th, err := a.resolveThemeLocked(spec)
 			if err != nil {
+				a.mu.Unlock()
 				return err
 			}
-			a.mu.Lock()
 			a.applyThemePreviewLocked(th, spec, a.clockNowLocked())
 			a.mu.Unlock()
 			return nil

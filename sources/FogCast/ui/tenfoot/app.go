@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"io/fs"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -178,6 +179,7 @@ type App struct {
 	theme                theme.Theme
 	themeSpec            string
 	themesDir            string
+	installedThemes      []theme.InstalledTheme
 	themeRevertActive    bool
 	themeRevertDeadline  time.Time
 	themeRevertPrevTheme theme.Theme
@@ -683,6 +685,66 @@ func (a *App) SetThemesDir(dir string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.themesDir = strings.TrimSpace(dir)
+}
+
+// SetInstalledThemes registers preloaded custom theme packs (for platforms
+// without a direct kernel VFS mount under ThemesDir).
+func (a *App) SetInstalledThemes(items []theme.InstalledTheme) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	copied := make([]theme.InstalledTheme, len(items))
+	copy(copied, items)
+	a.installedThemes = copied
+}
+
+func (a *App) listInstalledThemesLocked() []theme.InstalledTheme {
+	byID := make(map[string]theme.InstalledTheme, len(a.installedThemes))
+	for _, it := range a.installedThemes {
+		id := strings.ToLower(strings.TrimSpace(it.ID))
+		if id != "" {
+			byID[id] = it
+		}
+	}
+	if a.themesDir != "" {
+		if installed, err := theme.ListInstalled(a.themesDir); err == nil {
+			for _, it := range installed {
+				id := strings.ToLower(strings.TrimSpace(it.ID))
+				if id != "" {
+					byID[id] = it
+				}
+			}
+		}
+	}
+	out := make([]theme.InstalledTheme, 0, len(byID))
+	for _, it := range byID {
+		out = append(out, it)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func (a *App) resolveThemeLocked(spec string) (theme.Theme, error) {
+	trimmed := strings.TrimSpace(spec)
+	if trimmed != "" {
+		if a.themesDir != "" {
+			if installed, err := theme.ListInstalled(a.themesDir); err == nil {
+				for _, it := range installed {
+					if strings.EqualFold(it.ID, trimmed) {
+						return it.Theme.Complete(), nil
+					}
+				}
+			}
+		}
+		for _, it := range a.installedThemes {
+			if strings.EqualFold(it.ID, trimmed) {
+				return it.Theme.Complete(), nil
+			}
+		}
+	}
+	return theme.ResolveWithDir(a.themesDir, spec)
 }
 
 // ArtworkThumbCache stores pre-scaled decoded artwork by handle and box bounds.

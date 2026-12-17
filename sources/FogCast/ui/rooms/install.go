@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -25,8 +26,11 @@ type roomSelection struct {
 	Previous string `json:"previous,omitempty"`
 }
 
-func readSelections(root string) (map[string]roomSelection, error) {
-	data, err := readPackFile(os.DirFS(filepath.Join(root, installedDir)), "selected.json", 1<<20)
+func readSelectionsFS(fsys fs.FS) (map[string]roomSelection, error) {
+	if fsys == nil {
+		return map[string]roomSelection{}, nil
+	}
+	data, err := readPackFile(fsys, path.Join(installedDir, "selected.json"), 1<<20)
 	if errors.Is(err, fs.ErrNotExist) {
 		return map[string]roomSelection{}, nil
 	}
@@ -46,6 +50,10 @@ func readSelections(root string) (map[string]roomSelection, error) {
 		}
 	}
 	return selections, nil
+}
+
+func readSelections(root string) (map[string]roomSelection, error) {
+	return readSelectionsFS(os.DirFS(root))
 }
 
 func validRevision(s string) bool {
@@ -258,9 +266,12 @@ func installWithExpectedID(root, source, expectedID string) (Pack, error) {
 	return installedPack(root, pack.ID, revision), nil
 }
 
-func installedPack(root, id, revision string) Pack {
-	dir := filepath.Join(root, installedDir, revision)
-	p := LoadPackFS(os.DirFS(dir), dir)
+func installedPackFS(fsys fs.FS, source, id, revision string) Pack {
+	sub, err := fs.Sub(fsys, path.Join(installedDir, revision))
+	if err != nil {
+		return Pack{Manifest: Manifest{ID: id, Title: id}, Source: source, Revision: revision, Err: err}
+	}
+	p := LoadPackFS(sub, source)
 	p.Revision = revision
 	if p.ID != id {
 		p.Err = errors.New("installed room id differs from selection")
@@ -269,14 +280,24 @@ func installedPack(root, id, revision string) Pack {
 	return p
 }
 
-func loadInstalled(root string) ([]Pack, error) {
-	selected, err := readSelections(root)
+func installedPack(root, id, revision string) Pack {
+	dir := filepath.Join(root, installedDir, revision)
+	return installedPackFS(os.DirFS(root), dir, id, revision)
+}
+
+func loadInstalledFS(fsys fs.FS, sourceFor func(string) string) ([]Pack, error) {
+	selected, err := readSelectionsFS(fsys)
 	if err != nil {
 		return nil, err
 	}
 	var packs []Pack
 	for id, selection := range selected {
-		packs = append(packs, installedPack(root, id, selection.Current))
+		rel := path.Join(installedDir, selection.Current)
+		source := rel
+		if sourceFor != nil {
+			source = sourceFor(rel)
+		}
+		packs = append(packs, installedPackFS(fsys, source, id, selection.Current))
 	}
 	sortPacks(packs)
 	return packs, nil

@@ -352,6 +352,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	if err != nil {
 		panic(err)
 	}
+	if len(startup.GameCovers) > 0 || len(startup.Artwork) > 0 {
+		nativeProgramBackend.AttachPresentationArtwork(startup.GameCovers, startup.Artwork)
+	}
 	if disks != nil {
 		if err := nativeProgramBackend.AttachC64DiskSet(disks); err != nil {
 			panic(err)
@@ -411,6 +414,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	renderDevice := gfx.NewFrameCache(device)
 	app := tenfoot.NewApp(client, width, height, 400)
 	if paired && expectedTenfootUARTOnly != "1" {
+		if len(startup.Themes) > 0 {
+			app.SetInstalledThemes(startup.Themes)
+		}
 		if look, themeErr := theme.ResolveWithDir("", theme.NameRetro); themeErr == nil {
 			app.SetTheme(look)
 		}
@@ -430,7 +436,16 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	uiHomeRoom := ""
 	if paired && expectedTenfootUARTOnly != "1" {
 		rooms.PrepareDrawAssets()
-		app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
+		app.SetRooms(rooms.NewIndex(rooms.Examples(), startup.Rooms), startup.RoomsLabel)
+		thumbCount := 0
+		if startup.ThumbCache != nil {
+			thumbCount = startup.ThumbCache.Len()
+			app.SetThumbCache(startup.ThumbCache)
+		} else {
+			app.SetThumbCache(nativefabric.NewProgramThumbCache(0))
+		}
+		fmt.Printf("FES_NATIVE_TENFOOT_ASSETS rooms=%d themes=%d covers=%d thumbs=%d\n",
+			len(startup.Rooms), len(startup.Themes), len(startup.GameCovers), thumbCount)
 		app.EnableNativeLocalCores()
 		app.SetAllCores(true)
 		targetID := ""

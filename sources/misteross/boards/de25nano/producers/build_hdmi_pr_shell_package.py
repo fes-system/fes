@@ -301,7 +301,7 @@ def persona_source_inputs(root: Path, record_inputs: dict, static_shell: dict, p
     roots = persona_tool_roots(Path(root)) | persona_source_roots(pid)
     own_names = list(PERSONA_SHELL_FILES.get(pid, ()))
     # Shared persona-only shell files are keyed by the personas that stage them,
-    # e.g. 'spectrum+c64' for the fes_pr_ mailbox/firmware variants.
+    # e.g. 'spectrum+c64+pcxt' for the fes_pr_ mailbox/firmware variants.
     for group, names in PERSONA_SHELL_FILES.items():
         if '+' in group and pid in group.split('+'):
             own_names.extend(names)

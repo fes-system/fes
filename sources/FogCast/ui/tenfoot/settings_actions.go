@@ -444,12 +444,10 @@ func (a *App) cycleThemeLocked(delta int) {
 	for _, c := range choices {
 		seen[c] = true
 	}
-	if installed, err := theme.ListInstalled(a.themesDir); err == nil {
-		for _, item := range installed {
-			if !seen[item.ID] {
-				choices = append(choices, item.ID)
-				seen[item.ID] = true
-			}
+	for _, item := range a.listInstalledThemesLocked() {
+		if !seen[item.ID] {
+			choices = append(choices, item.ID)
+			seen[item.ID] = true
 		}
 	}
 	current := strings.ToLower(strings.TrimSpace(a.themeSpec))
@@ -461,7 +459,7 @@ func (a *App) cycleThemeLocked(delta int) {
 		idx = 0
 	}
 	nextSpec := choices[(idx+delta+len(choices))%len(choices)]
-	th, err := theme.ResolveWithDir(a.themesDir, nextSpec)
+	th, err := a.resolveThemeLocked(nextSpec)
 	if err != nil {
 		a.settingsStatus = err.Error()
 		a.status = a.settingsStatus

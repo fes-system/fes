@@ -15,15 +15,17 @@ import (
 )
 
 type mockPipe struct {
-	mu       sync.Mutex
-	addr     uint8
-	ep       usb.EndpointDescriptor
-	inQueue  [][]byte
-	inRepeat []byte
-	outLog   [][]byte
-	noOutLog bool
-	outDone  bool
-	closed   bool
+	mu           sync.Mutex
+	addr         uint8
+	ep           usb.EndpointDescriptor
+	inQueue      [][]byte
+	inRepeat     []byte
+	outLog       [][]byte
+	noOutLog     bool
+	outDone      bool
+	closed       bool
+	intervals    []time.Duration
+	lastInterval time.Duration
 }
 
 func (p *mockPipe) pushIn(pkt []byte) {
@@ -34,7 +36,12 @@ func (p *mockPipe) pushIn(pkt []byte) {
 
 func (p *mockPipe) DeviceAddress() uint8             { return p.addr }
 func (p *mockPipe) Endpoint() usb.EndpointDescriptor { return p.ep }
-func (p *mockPipe) SetIntervalOverride(time.Duration) {}
+func (p *mockPipe) SetIntervalOverride(d time.Duration) {
+	p.mu.Lock()
+	p.intervals = append(p.intervals, d)
+	p.lastInterval = d
+	p.mu.Unlock()
+}
 func (p *mockPipe) Close() error                     { p.closed = true; return nil }
 func (p *mockPipe) WriteDone() (bool, error)         { return p.outDone, nil }
 func (p *mockPipe) Write(data []byte) error {
@@ -67,6 +74,7 @@ type mockBTBus struct {
 	suppressCC      bool
 	readBufHandler  func(op uint16)
 	cmdLog          [][]byte
+	ctrlLog         [][5]uint16
 	failSingleTTCnt int
 	rejectInqMode   bool
 	rtlChunks       int
@@ -139,7 +147,8 @@ func (b *mockBTBus) pushCmdComplete(op uint16, ret ...byte) {
 	b.evPipe.pushIn(ev)
 }
 
-func (b *mockBTBus) ControlTransfer(_ uint8, reqType, req byte, _, _ uint16, data []byte) (int, error) {
+func (b *mockBTBus) ControlTransfer(_ uint8, reqType, req byte, val, idx uint16, data []byte) (int, error) {
+	b.ctrlLog = append(b.ctrlLog, [5]uint16{uint16(reqType), uint16(req), val, idx, uint16(len(data))})
 	if reqType != 0x20 || req != 0x00 || len(data) < 3 {
 		return 0, nil
 	}
@@ -938,5 +947,56 @@ func TestSendCommandDrainsActiveSplitsBeforeReturning(t *testing.T) {
 	}
 	if bus.HasActiveSplit() {
 		t.Fatal("SendCommand returned with active splits still pending")
+	}
+}
+
+func TestOpenClearHaltInitializeThrottlesACLAndSendCommandPreDrainsSplits(t *testing.T) {
+	base := newMockBTBus(0x0bda, 0xa728, 1)
+	base.ready = make(chan struct{}, 4)
+	bus := &splitDrainMockBTBus{mockBTBus: base, activeSplits: 1}
+	tr, err := Open(bus, bus.dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+
+	// Open drains active splits and clears halt on evEP (0x81), aclInEP (0x82), aclOutEP (0x02).
+	if bus.splitServiceCnt != 1 {
+		t.Fatalf("Open splitServiceCnt = %d, want 1", bus.splitServiceCnt)
+	}
+	var cleared []uint16
+	for _, c := range base.ctrlLog {
+		if c[0] == 0x02 && c[1] == 0x01 && c[2] == 0 {
+			cleared = append(cleared, c[3])
+		}
+	}
+	wantClear := []uint16{0x81, 0x82, 0x02}
+	if len(cleared) != len(wantClear) || cleared[0] != wantClear[0] || cleared[1] != wantClear[1] || cleared[2] != wantClear[2] {
+		t.Fatalf("Open CLEAR_FEATURE endpoints = %x, want %x", cleared, wantClear)
+	}
+
+	// SendCommand drains active splits before ControlTransfer too.
+	pre := bus.splitServiceCnt
+	bus.activeSplits = 1
+	if err := tr.Initialize(nil); err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+	if bus.splitServiceCnt <= pre {
+		t.Fatalf("expected SendCommand during Initialize to pre-drain active splits")
+	}
+	// Initialize must throttle aclInPipe during init and restore it (0) on return.
+	base.aclInPipe.mu.Lock()
+	ivs := append([]time.Duration(nil), base.aclInPipe.intervals...)
+	lastIV := base.aclInPipe.lastInterval
+	base.aclInPipe.mu.Unlock()
+	if len(ivs) < 2 || ivs[0] != 100*time.Millisecond || lastIV != 0 {
+		t.Fatalf("aclInPipe interval overrides = %v (last=%v), want [100ms ..., 0]", ivs, lastIV)
+	}
+
+	// TT busy error wording also retries cleanly.
+	base.failSingleTTCnt = 1
+	bus.activeSplits = 0
+	if !isTransientSingleTTBusy(errors.New("dwc2: TT busy on hub 1 port 3 (singleTT=true); refusing CH0 split addr=3")) {
+		t.Fatal("expected isTransientSingleTTBusy to match new TT busy error")
 	}
 }

@@ -94,26 +94,42 @@ module pc386_rtc #(
 
     pc386_rate #(.N(RTC_N), .D(RTC_D)) rtc_rate (.clk(clk), .reset(reset), .tick(tick));
 
-    // Decimal and binary share bit 0. Each other output bit fits a
-    // six-input truth table. Keep the high digit saturated for 100..127.
-    function automatic [511:0] decimal_table();
-        integer i;
-        for (i = 0; i < 64; i = i + 1)
-            decimal_table[8*i +: 8] = {1'b0, i >= 45 ? 4'd9 : 4'(i / 5), 3'(i % 5)};
-    endfunction
-    localparam [511:0] DECIMAL = decimal_table();
+    // Binary (0..99, saturating >=90 tens digit at 9) to BCD: a pure 6-input
+    // truth table over value[6:1] with bit 0 passed through (7 LUT6s/instance).
     function automatic [7:0] to_bcd(input [6:0] value);
-        to_bcd = {DECIMAL[8*value[6:1] +: 7], value[0]};
+        reg [6:0] hi;
+        begin
+            case (value[6:1])
+                6'd0:  hi = {4'd0, 3'd0}; 6'd1:  hi = {4'd0, 3'd1}; 6'd2:  hi = {4'd0, 3'd2};
+                6'd3:  hi = {4'd0, 3'd3}; 6'd4:  hi = {4'd0, 3'd4}; 6'd5:  hi = {4'd1, 3'd0};
+                6'd6:  hi = {4'd1, 3'd1}; 6'd7:  hi = {4'd1, 3'd2}; 6'd8:  hi = {4'd1, 3'd3};
+                6'd9:  hi = {4'd1, 3'd4}; 6'd10: hi = {4'd2, 3'd0}; 6'd11: hi = {4'd2, 3'd1};
+                6'd12: hi = {4'd2, 3'd2}; 6'd13: hi = {4'd2, 3'd3}; 6'd14: hi = {4'd2, 3'd4};
+                6'd15: hi = {4'd3, 3'd0}; 6'd16: hi = {4'd3, 3'd1}; 6'd17: hi = {4'd3, 3'd2};
+                6'd18: hi = {4'd3, 3'd3}; 6'd19: hi = {4'd3, 3'd4}; 6'd20: hi = {4'd4, 3'd0};
+                6'd21: hi = {4'd4, 3'd1}; 6'd22: hi = {4'd4, 3'd2}; 6'd23: hi = {4'd4, 3'd3};
+                6'd24: hi = {4'd4, 3'd4}; 6'd25: hi = {4'd5, 3'd0}; 6'd26: hi = {4'd5, 3'd1};
+                6'd27: hi = {4'd5, 3'd2}; 6'd28: hi = {4'd5, 3'd3}; 6'd29: hi = {4'd5, 3'd4};
+                6'd30: hi = {4'd6, 3'd0}; 6'd31: hi = {4'd6, 3'd1}; 6'd32: hi = {4'd6, 3'd2};
+                6'd33: hi = {4'd6, 3'd3}; 6'd34: hi = {4'd6, 3'd4}; 6'd35: hi = {4'd7, 3'd0};
+                6'd36: hi = {4'd7, 3'd1}; 6'd37: hi = {4'd7, 3'd2}; 6'd38: hi = {4'd7, 3'd3};
+                6'd39: hi = {4'd7, 3'd4}; 6'd40: hi = {4'd8, 3'd0}; 6'd41: hi = {4'd8, 3'd1};
+                6'd42: hi = {4'd8, 3'd2}; 6'd43: hi = {4'd8, 3'd3}; 6'd44: hi = {4'd8, 3'd4};
+                6'd45, 6'd50, 6'd55, 6'd60: hi = {4'd9, 3'd0};
+                6'd46, 6'd51, 6'd56, 6'd61: hi = {4'd9, 3'd1};
+                6'd47, 6'd52, 6'd57, 6'd62: hi = {4'd9, 3'd2};
+                6'd48, 6'd53, 6'd58, 6'd63: hi = {4'd9, 3'd3};
+                default: hi = {4'd9, 3'd4};
+            endcase
+            to_bcd = {hi, value[0]};
+        end
     endfunction
     function automatic [6:0] from_bcd(input [7:0] value);
-        from_bcd = 7'(value[7:4] * 4'd10) + 7'(value[3:0]);
+        from_bcd = {value[7:4], 3'b0} + {2'b0, value[7:4], 1'b0} + {3'b0, value[3:0]};
     endfunction
-    // One time field in the guest's encoding, and back.
+    // One time field in the guest's encoding.
     function automatic [7:0] encode(input [6:0] value);
         encode = control_b[2] ? {1'b0, value} : to_bcd(value);
-    endfunction
-    function automatic [6:0] decode(input [7:0] value);
-        decode = control_b[2] ? value[6:0] : from_bcd(value);
     endfunction
     // Hours: 24-hour, or 1-12 with bit 7 for PM.
     function automatic [7:0] encode_hour(input [4:0] value);
@@ -124,12 +140,6 @@ module pc386_rtc #(
             coded = encode({2'b0, twelve});
             encode_hour = control_b[1] ? encode({2'b0, value}) : {value >= 12, coded[6:0]};
         end
-    endfunction
-    function automatic [4:0] decode_hour(input [7:0] value);
-        reg [4:0] twelve;
-        twelve = 5'(decode({1'b0, value[6:0]}));
-        decode_hour = control_b[1] ? 5'(decode(value)) :
-                      value[7] ? (twelve == 12 ? 5'd12 : twelve + 5'd12) : (twelve == 12 ? 5'd0 : twelve);
     endfunction
     function automatic [4:0] month_days(input [3:0] m, input [1:0] y);
         case (m)
@@ -270,20 +280,67 @@ module pc386_rtc #(
     reg [6:0] century;
     reg century_pending;
 
-    // 00h-0Dh as the guest reads them, byte n in bits 8n+7:8n.
-    wire [8*14-1:0] clock_bytes = {
-        8'h80,                              // 0Dh: VRT, the battery is good
-        {irqf, pf, af, uf, 4'b0},           // 0Ch
-        control_b, {uip, divider, rate},    // 0Bh, 0Ah
-        encode(year), encode({3'b0, month}), encode({2'b0, day}), encode({4'b0, weekday}),
-        alarm_hour, encode_hour(hour), alarm_minute, encode({1'b0, minute}),
-        alarm_second, encode({1'b0, second})
-    };
-    assign record_clock_pair = clock_bytes[16 * record_clock_index +: 16];
+    // 00h-0Dh as the guest and record read them, sharing one BCD encoder per
+    // output port instead of instantiating DECIMAL across every time field.
+    wire [4:0] hour_12 = hour == 5'd0 ? 5'd12 : hour > 5'd12 ? hour - 5'd12 : hour;
+    wire [4:0] hour_disp = control_b[1] ? hour : hour_12;
+    reg [6:0] rd_bin, rec_lo_bin;
     always @* begin
-        rdata = 8'hff;  // 70h is write-only
-        if (a0) rdata = index < 7'h0e ? clock_bytes[8 * index[3:0] +: 8] : ram_byte;
+        case (index[3:0])
+            4'h0: rd_bin = {1'b0, second};
+            4'h2: rd_bin = {1'b0, minute};
+            4'h4: rd_bin = {2'b0, hour_disp};
+            4'h6: rd_bin = {4'b0, weekday};
+            4'h7: rd_bin = {2'b0, day};
+            4'h8: rd_bin = {3'b0, month};
+            default: rd_bin = year;
+        endcase
+        case (record_clock_index)
+            3'd0: rec_lo_bin = {1'b0, second};
+            3'd1: rec_lo_bin = {1'b0, minute};
+            3'd2: rec_lo_bin = {2'b0, hour_disp};
+            3'd3: rec_lo_bin = {4'b0, weekday};
+            default: rec_lo_bin = {3'b0, month};
+        endcase
     end
+    wire [7:0] rd_enc = encode(rd_bin);
+    wire [7:0] rd_time = (index[3:0] == 4'h4 && !control_b[1]) ? {hour >= 5'd12, rd_enc[6:0]} : rd_enc;
+    wire [7:0] rec_lo_enc = encode(rec_lo_bin);
+    wire [7:0] rec_lo_time = (record_clock_index == 3'd2 && !control_b[1]) ? {hour >= 5'd12, rec_lo_enc[6:0]} : rec_lo_enc;
+    wire [7:0] rec_hi_enc = encode(record_clock_index == 3'd3 ? {2'b0, day} : year);
+    reg [7:0] clock_byte;
+    reg [15:0] rec_pair;
+    always @* begin
+        case (index[3:0])
+            4'h1: clock_byte = alarm_second;
+            4'h3: clock_byte = alarm_minute;
+            4'h5: clock_byte = alarm_hour;
+            4'ha: clock_byte = {uip, divider, rate};
+            4'hb: clock_byte = control_b;
+            4'hc: clock_byte = {irqf, pf, af, uf, 4'b0};
+            4'hd: clock_byte = 8'h80;
+            default: clock_byte = rd_time;
+        endcase
+        case (record_clock_index)
+            3'd0: rec_pair = {alarm_second, rec_lo_time};
+            3'd1: rec_pair = {alarm_minute, rec_lo_time};
+            3'd2: rec_pair = {alarm_hour, rec_lo_time};
+            3'd3, 3'd4: rec_pair = {rec_hi_enc, rec_lo_time};
+            3'd5: rec_pair = {control_b, {uip, divider, rate}};
+            3'd6: rec_pair = {8'h80, {irqf, pf, af, uf, 4'b0}};
+            default: rec_pair = 16'h0000;
+        endcase
+        rdata = 8'hff;  // 70h is write-only
+        if (a0) rdata = index < 7'h0e ? clock_byte : ram_byte;
+    end
+    assign record_clock_pair = rec_pair;
+
+    // Single shared BCD decoder for 70h/71h writes.
+    wire [7:0] wr_bcd_in = (index == 7'h04 && !control_b[1]) ? {1'b0, wdata[6:0]} : wdata;
+    wire [6:0] wr_decoded = control_b[2] ? wr_bcd_in[6:0] : from_bcd(wr_bcd_in);
+    wire [4:0] wr_hour = control_b[1] ? wr_decoded[4:0] :
+                         wdata[7] ? (wr_decoded[4:0] == 5'd12 ? 5'd12 : wr_decoded[4:0] + 5'd12) :
+                                    (wr_decoded[4:0] == 5'd12 ? 5'd0  : wr_decoded[4:0]);
 
     // The battery-backed state starts at configuration.
     initial begin
@@ -291,6 +348,11 @@ module pc386_rtc #(
         alarm_second = 0; alarm_minute = 0; alarm_hour = 0;
         divider = 3'b010; rate = 4'b0110; control_b = 8'h02; chain = 0;
     end
+
+    wire [14:0] chain_next = chain + 15'd1;
+    wire [14:0] chain_toggle = chain ^ chain_next;
+    wire [3:0] pf_tap = rate < 4'd3 ? rate + 4'd6 : rate - 4'd1;
+    wire pf_hit = rate != 4'd0 && chain_toggle[pf_tap];
 
     always @(posedge clk) begin
         if (reset) begin
@@ -336,9 +398,8 @@ module pc386_rtc #(
 
             // Divider chain, periodic flag and the once-a-second update.
             if (tick && running) begin
-                chain <= chain + 1'b1;
-                if (rate != 0 && (chain + 1'b1 & ((15'd1 << (rate < 3 ? rate + 6 : rate - 1)) - 1'b1)) == 0)
-                    pf <= 1;
+                chain <= chain_next;
+                if (pf_hit) pf <= 1;
                 if (chain == 15'h7fff && !control_b[7]) begin
                     uf <= 1;
                     if (alarm_match(alarm_second, encode({1'b0, second == 59 ? 6'd0 : second + 1'b1})) &&
@@ -385,16 +446,16 @@ module pc386_rtc #(
                 pf <= 0; af <= 0; uf <= 0;
             end
             if (selected_register && write) case (index)
-                7'h00: second <= 6'(decode(wdata));
+                7'h00: second <= wr_decoded[5:0];
                 7'h01: alarm_second <= wdata;
-                7'h02: minute <= 6'(decode(wdata));
+                7'h02: minute <= wr_decoded[5:0];
                 7'h03: alarm_minute <= wdata;
-                7'h04: hour <= decode_hour(wdata);
+                7'h04: hour <= wr_hour;
                 7'h05: alarm_hour <= wdata;
-                7'h06: weekday <= 3'(decode(wdata));
-                7'h07: day <= 5'(decode(wdata));
-                7'h08: month <= 4'(decode(wdata));
-                7'h09: year <= decode(wdata);
+                7'h06: weekday <= wr_decoded[2:0];
+                7'h07: day <= wr_decoded[4:0];
+                7'h08: month <= wr_decoded[3:0];
+                7'h09: year <= wr_decoded;
                 7'h0a: begin
                     divider <= wdata[6:4];
                     rate <= wdata[3:0];

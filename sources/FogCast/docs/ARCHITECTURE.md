@@ -5853,13 +5853,27 @@ out on paired kit launchers where `client.paired` is true).
 
 ### Unified themes and built-in game-core rooms
 `ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)
-with installed `.toml`/`.json` theme packs in `themes_dir`, exposed in Tenfoot
+with installed `.toml`/`.json` theme packs in `themes_dir` or RAM-preloaded
+slices registered via `App.SetInstalledThemes` (`ui/tenfoot`), exposed in Tenfoot
 via **Settings › Display › Theme** and **Settings › Updates › Themes**
-as well as the `example.catalog` (`Get More`) room. `ui/rooms` adds scalable
+as well as the `example.catalog` (`Get More`) room. `listInstalledThemesLocked`
+and `resolveThemeLocked` check installed packs on `themes_dir` first, then
+`installedThemes`, and finally built-in themes before loading preferences via
+`SetPreferenceStore` or cycling themes in Settings, so bare-metal targets without
+a kernel VFS mount resolve persisted custom theme IDs identically.
+
+`ui/rooms` adds `rooms.LoadFS(fsys, sourcePrefix)` (sharing `loadFromFS` /
+`.installed/selected.json` selection rules with `rooms.LoadDir`) alongside scalable
 built-in game rooms (`example.console` and `example.arcade` using
 `core_class`/`system_group`/`system_menu_label` and launch-with-system-menu
-options alongside `example.home`), `internal/systems/suggest.go` maps core
-extensions to library folder suggestions.
+options alongside `example.home`). On bare-metal DE25 TamaGo, `nativefabric.ReadProgramStartup`
+preloads bounded shared-SD assets into RAM while the card is owned:
+
+- **Rooms** (`ReadStartupRooms`): loads `fesdata3/rooms` overridden by `fogcast/state/FogCast/rooms` (loose packs and `.installed/selected.json`) via `rooms.LoadFS`, merged onto `rooms.Examples()` via `App.SetRooms`.
+- **Themes** (`ReadStartupThemes`): loads `fesdata3/themes` overridden by `fogcast/state/FogCast/themes` via `theme.ListInstalledFS`, passed to `App.SetInstalledThemes` before `App.SetPreferenceStore`.
+- **Artwork & Thumbnails** (`ReadStartupArtwork`, `LoadStartupThumbCache`, `ProgramThumbCache`): discovers bounded sidecar covers under `fesdata3/games/...` and `fesdata3/artwork/...` served by `ProgramBackend` (`GET /api/v1/presentation/games/{id}` and `GET /api/v1/presentation/artwork/{handle}`), and preloads cached `<handle>_<W>x<H>.png` covers from `fesdata3/catalog-cache/thumbnails` and `fogcast/state/FogCast/catalog-cache/thumbnails` into a bounded RAM LRU `ArtworkThumbCache` (`App.SetThumbCache`).
+
+`internal/systems/suggest.go` maps core extensions to library folder suggestions.
 
 ### Windowed game queries
 Large game-core libraries paginate server-side rather than fetching full lists
