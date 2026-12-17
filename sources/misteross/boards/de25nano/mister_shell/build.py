@@ -609,7 +609,10 @@ def pll_ip_requests(pll, plan):
                 "gui_reference_clock_frequency": "50.0",
                 "gui_use_coreclk": "true",
                 "gui_pll_mode": "Integer-N PLL",
-                "gui_operation_mode": "direct",
+                # Both stages compensate their core clock network, so the core's
+                # clocks reach its registers near CLK_50M's edges and the shell's
+                # bounded crossings keep their margin (direct mode left -11 ns of skew).
+                "gui_operation_mode": "normal",
                 "gui_number_of_clocks": "1",
                 "gui_use_locked": "true",
                 "gui_en_adv_params": "true",
@@ -621,7 +624,7 @@ def pll_ip_requests(pll, plan):
             "gui_reference_clock_frequency": f"{s1['mid_hz'] / 1e6:.6f}" if s1 else "50.0",
             "gui_use_coreclk": "true",
             "gui_pll_mode": "Integer-N PLL",
-            "gui_operation_mode": "direct",
+            "gui_operation_mode": "normal" if s1 else "direct",
             "gui_number_of_clocks": str(len(pll.outputs)),
             "gui_use_locked": "true",
             "gui_en_hvio_reconf": "true",

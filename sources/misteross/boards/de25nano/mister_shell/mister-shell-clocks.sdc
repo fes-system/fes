@@ -256,20 +256,31 @@ if {[get_collection_size $mid_div] > 0} {
         -source [get_pins -compatibility_mode -nocase "${base}|emu|*|mid_div|clk"] $mid_div
 }
 
-# Fractional-clock and dynamic-reconfig wrapper CDC paths (guarded with -nowarn
-# so single-IOPLL mode stays quiet).
+# Fractional-clock and dynamic-reconfig wrapper CDC paths: each IOPLL lock
+# enters its first synchronizer stage. The captures are named as registers so
+# a lock gated in the wrapper (the HVIO lock behind a first stage) still
+# matches, and an HVIO IOPLL whose lock no synchronizer takes is an error.
+set hvio_lock_cut 0
 foreach {src dst} {
-    u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll1_lock_sync\[0\]|d}
-    u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll2_lock_sync\[0\]|d}
-    u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_avl|lock_sync\[0\]|d}
-    u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_reconfig|lock_sync\[0\]|d}
+    u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll1_lock_sync\[0\]}
+    u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll2_lock_sync\[0\]}
+    u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_avl|lock_sync\[0\]}
+    u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_reconfig|lock_sync\[0\]}
 } {
-    set launch [get_registers -nowarn "${base}|emu|*|${src}"]
-    set first_d [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|${dst}"]
-    if {[get_collection_size $launch] > 0 && [get_collection_size $first_d] > 0} {
-        set_false_path -from $launch -to $first_d
+    set launch [get_keepers -nowarn "${base}|emu|*${src}"]
+    set first [get_keepers -nowarn "${base}|emu|*${dst}"]
+    if {[get_collection_size $launch] > 0 && [get_collection_size $first] > 0} {
+        set_false_path -from $launch -to $first
+        if {[string match u_hvio* $src]} {
+            incr hvio_lock_cut
+        }
     }
 }
+if {[get_collection_size [get_keepers -nowarn "${base}|emu|*u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg"]] > 0 &&
+    $hvio_lock_cut == 0} {
+    error "DE25 MiSTer shell HVIO lock synchroniser changed"
+}
+unset hvio_lock_cut
 foreach pat {
     {u_casc|rst_sync[*]}
     {dps_rst_sync[*]}
