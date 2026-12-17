@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "fed546f5b85806c658a31491ea6d7d2e30cdf0a2",
+  "source_revision": "51917df686369e742b006187902a6c599d029fd6",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -112,6 +112,7 @@
     "sources/libmister-runtime/src/native/video.hpp": "8fcfc89670ac03bc8f3f29718173c8d2767af0e3a75ad619d80eded73a8c874a",
     "sources/libmister-runtime/src/native/adv7513.hpp": "377562562bca4ef8fa5203870788d34c76d2480f7be40c954ca27289d38b58ae",
     "sources/libmister-runtime/src/native/hardware.hpp": "354b44d0f97749c1885748a257ec679dd30cdbf84bc6da3414029d736e94e50b",
+    "sources/libmister-runtime/src/native/atapi_cd.hpp": "011f858fdd4e02002c85ac09942db15f2a30752c629473f73e5f9f5436abeab6",
     "sources/libmister-runtime/src/native/core_package.hpp": "83d29a57ec5ccb4c5cb5e7e60a76feaa047b08a6314b9d1d86a7cac8a8bd2998",
     "sources/libmister-runtime/src/native/platform.hpp": "2b49e4ee2cce88c0505a3e092f7100ad4d453f2167efbd17d1adabb6b574c359",
     "sources/libmister-runtime/src/native/features.hpp": "69919cde790bf10ec44cf78bc9b2e2e853949567be806e697766c8fe613a9605",
@@ -141,6 +142,7 @@
     "sources/libmister-runtime/src/native/pcxt_machine.hpp": "8e930991a7a8dc1516414d6924b98039ec115c171c831a4c9f9764304f1b81cc",
     "sources/libmister-runtime/src/native/core_driver.hpp": "41e97808e4ad1e85fb45fb73b124500ce020876473619b3139bfa8721ee9ab5e",
     "sources/libmister-runtime/src/native/diagnostic.hpp": "778c93c96c5ae4c0eda141cc5c9fa498445ba5748e7b3ee651a370a075e78c7a",
+    "sources/libmister-runtime/src/native/generated/fes_pc386_atapi_cd.hpp": "7a604976305f90c4db936c66c6100e8fdf9aebdec51c9c15ad0f0f023bd9c442",
     "sources/libmister-runtime/src/native/generated/fes_de25_ata_paged.hpp": "09f3f5089225748faaf7bbed42dcf9686b8795b3beab780dfb613bd72c45ac3e",
     "sources/libmister-runtime/src/native/generated/fes_application.hpp": "0d8b84e6c305a4e63d70cd0718b57fb3a1158c3bfb15fe3a891a0dabc4e9c738",
     "sources/libmister-runtime/src/native/generated/fes_mister_shell.hpp": "9daba47ec8f900500f4526b0c297a2b2c29f86378bee114aaf2c049c37be6ab3",
@@ -368,7 +370,7 @@
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
     "client-native": "68fda35090937e8ee966ef89057a73b5da6b538a4fda4141c12cd17e1cd76db2",
-    "Vfes_de25_combined_sim": "1354b1ce462a3aae2765cb2ddd3f5ccf6f8c4f4d505f675bad6755ac2d9a0aa6",
+    "Vfes_de25_combined_sim": "bea01acbd0c0ba8344af43b1af7085e3aba8604418748f07801febbc6b2035cd",
     "client-aarch64": "848adb3e5335ec90e6ffef560e803da42e62b5a93da9c3e77fabd68e3b2d3855"
   },
   "physical_PR": "selection-mux-model-only",
