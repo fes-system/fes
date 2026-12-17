@@ -268,11 +268,13 @@ def top_after(spec, model=None):
     The shared PLL's top is TOP_AFTER exactly. A machine's own PLL replaces
     its comment, and its SDRAM clocks leave further PLL outputs for the
     component's SDRAM conduit. A machine without board SDRAM has neither
-    the pads nor the conduit.
+    the pads nor the conduit. A machine that says STEREO = True gives the
+    right channel on its audio conduit's right port; every other machine's
+    one sample goes to both.
     """
     sdram, own = board_sdram(spec), hasattr(spec, "MACHINE_HZ") or per_model_clocks(spec)
     sdram_clocks = clocks(spec, model)[3]
-    if sdram and not own:
+    if sdram and not own and not getattr(spec, "STEREO", False):
         return TOP_AFTER
     top = (TOP_WIRES + (TOP_SDRAM_WIRES if sdram else "") + TOP_PLL + (TOP_SDRAM_PADS if sdram else "") +
            TOP_SOC + (TOP_SDRAM_PORTS if sdram else ""))
@@ -285,6 +287,12 @@ def top_after(spec, model=None):
     if own:
         top = replace_once(top, SHARED_PLL_COMMENT,
                            spec.model_clock(model)["pll_comment"] if per_model_clocks(spec) else spec.PLL_COMMENT)
+    if getattr(spec, "STEREO", False):
+        top = replace_once(top, "wire [15:0] standard_audio_sample;\n",
+                           "wire [15:0] standard_audio_sample, standard_audio_right;\n")
+        top = replace_once(top, ".right_sample(standard_audio_sample),", ".right_sample(standard_audio_right),")
+        top = replace_once(top, ".fes_scanout_audio_sample(standard_audio_sample),",
+                           ".fes_scanout_audio_sample(standard_audio_sample), .fes_scanout_audio_right(standard_audio_right),")
     if getattr(spec, "MACHINE_CLOCK_PIN", None):
         # The machine clock is the board oscillator itself, as a core clock;
         # the PLL keeps only the audio master. A MiSTer core's own IOPLL
