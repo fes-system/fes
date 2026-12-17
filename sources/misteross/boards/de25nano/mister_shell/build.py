@@ -607,6 +607,8 @@ def pll_ip_requests(pll, plan):
                 "gui_operation_mode": "direct",
                 "gui_number_of_clocks": "1",
                 "gui_use_locked": "true",
+                # Error 22851: an IOPLL that drives another must be configured as upstream.
+                "gui_enable_upstream_out_clk": "true",
                 "gui_en_adv_params": "true",
                 "gui_divide_factor_n": str(s1["n1"]),
                 "gui_multiply_factor": str(s1["m1"]),
