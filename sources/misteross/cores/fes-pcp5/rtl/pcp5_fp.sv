@@ -851,9 +851,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // then, and the start waits a clock more for it.
     logic [79:0] trig_operand, trig_y;
     logic [5:0] trig_shift;
-    // y's biased exponent field, less the normalising shift. Loaded from the
-    // operand rather than cleared, so trig_y_load is only ever an enable
-    // (a load that is also a synchronous clear is LNT-30010).
+    // y's exponent field less 16384, less the normalising shift. Every bit is
+    // loaded from the operand ({~e[14], e[13:0]}, sign-extended, is e - 16384),
+    // never a constant, so trig_y_load is only ever an enable: a load of a
+    // constant becomes a synchronous clear on the enable's net (LNT-30010).
     logic signed [17:0] trig_y_field;
     logic trig_normalizing, trig_y_pair, trig_y_load;
     logic [3:0] trig_held_instruction;
@@ -880,7 +881,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         if (trig_issue || packed_go) trig_y_pair <= trig_issue && pair_step;
         if (trig_y_load) begin
             trig_y <= argi;
-            trig_y_field <= $signed({3'd0,argi[78:64]});
+            trig_y_field <= $signed({{4{!argi[78]}},argi[77:64]});
         end else if (trig_normalizing && trig_y_pair && !trig_y[63] && trig_y[63:0] != 0) begin
             if (trig_y[63:56] == 0) begin
                 trig_y[63:0] <= {trig_y[55:0],8'd0};
@@ -894,7 +895,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
 `ifndef SYNTHESIS
     always_comb assert (!trig_y_load || argi == read_reg(pair_srci));
 `endif
-    wire signed [17:0] trig_y_exp = trig_y_field + $signed({17'd0,trig_y[78:64] == 0}) - 18'sd16383;
+    wire signed [17:0] trig_y_exp = trig_y_field + $signed({17'd0,trig_y[78:64] == 0}) + 18'sd1;
     wire signed [17:0] trig_input_exp = (trig_operand[78:64] == 0 ? 18'sd1 : $signed({3'd0,trig_operand[78:64]}))
                                         - 18'sd16383 - $signed({12'd0,trig_shift});
     localparam logic [79:0] ONE = 80'h3fff8000000000000000;
