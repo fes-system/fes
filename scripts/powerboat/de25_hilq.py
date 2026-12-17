@@ -8,7 +8,7 @@ import re
 
 
 _NON_DEPLOYED = re.compile(r"(^docs/|\.md$|^tests?/|/_test\.|/test_)", re.I)
-_DE25_DEPLOYED = re.compile(
+_D25_DEPLOYED = re.compile(
     r"(^image/de25-nano/|^platform/.*de25|^sources/misteross/boards/de25nano/|"
     r"^sources/mister-packages/.*de25|^sources/libmister-runtime/.*de25|"
     r"^sources/FogCast/.*de25)", re.I
@@ -16,18 +16,18 @@ _DE25_DEPLOYED = re.compile(
 
 
 def kit_target(paths: list[str], labels: list[str] | None = None) -> str | None:
-    """Return DE25 for deployed DE25 work, otherwise preserve A/B routing."""
+    """Return D25 for deployed DE25 work, otherwise preserve A/B routing."""
     labels = labels or []
     if any(label.startswith("core:de25-") for label in labels):
-        return "DE25"
+        return "D25"
     deployed = [p for p in paths if not _NON_DEPLOYED.search(p)]
-    if any(_DE25_DEPLOYED.search(p) for p in deployed):
-        return "DE25"
+    if any(_D25_DEPLOYED.search(p) for p in deployed):
+        return "D25"
     return None
 
 
 def de25_producer(paths: list[str], labels: list[str] | None = None) -> str | None:
-    """Return the seal selection for a DE25 pull request.
+    """Return the seal selection for a D25 pull request.
 
     The poller always asks for ``de25:pr``. The exact head's
     ``scripts/de25_seal_plan.py`` then keeps the cores the diff directly
@@ -36,7 +36,7 @@ def de25_producer(paths: list[str], labels: list[str] | None = None) -> str | No
     nightly sealer; this function does not return them. A ``core:de25-all``
     label is not a full-fleet seal.
     """
-    return "de25:pr" if kit_target(paths, labels) == "DE25" else None
+    return "de25:pr" if kit_target(paths, labels) == "D25" else None
 
 
 def build_dir(builds_root, pr, head):
@@ -92,8 +92,13 @@ def arm_seal(entry: dict, builds_root) -> dict:
 
 
 def selected_kits(target: str | None) -> tuple[str, ...]:
-    """DE25 work routes to the DE25 pool; DE10 work routes to A/B."""
-    return ("DE25",) if target == "DE25" else ("B", "A")
+    """DE25 work stays on a DE25 kit; DE10 work stays on a DE10 kit.
+
+    The returned names are the historical dispatcher ids. Any kit of that
+    type can run the job; runners still hard-code one board until they take
+    a kit argument.
+    """
+    return ("D25",) if target == "D25" else ("B", "A")
 
 
 def recovery_write_allowed(expected_serial: str, observed_serial: str,

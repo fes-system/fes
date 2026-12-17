@@ -7,12 +7,12 @@ import re
 
 
 _NON_DEPLOYED = re.compile(r"(^docs/|\.md$|^tests?/|/_test\.|/test_)", re.I)
-_DE25_DEPLOYED = re.compile(
+_D25_DEPLOYED = re.compile(
     r"(^image/de25-nano/|^platform/.*de25|^sources/misteross/boards/de25nano/|"
     r"^sources/mister-packages/.*de25|^sources/libmister-runtime/.*de25|"
     r"^sources/FogCast/.*de25)", re.I
 )
-_DE25_PRODUCERS = (
+_D25_PRODUCERS = (
     (re.compile(r"(?:^|/)boards/de25nano/.*/menu/|"
                 r"(?:^|/)boards/de25nano/.*/build_menu_package\.py$", re.I),
      "build_menu_package.py"),
@@ -23,13 +23,13 @@ _DE25_PRODUCERS = (
 
 
 def kit_target(paths: list[str], labels: list[str] | None = None) -> str | None:
-    """Return DE25 for deployed DE25 work, otherwise preserve A/B routing."""
+    """Return D25 for deployed DE25 work, otherwise preserve A/B routing."""
     labels = labels or []
     if any(label.startswith("core:de25-") for label in labels):
-        return "DE25"
+        return "D25"
     deployed = [p for p in paths if not _NON_DEPLOYED.search(p)]
-    if any(_DE25_DEPLOYED.search(p) for p in deployed):
-        return "DE25"
+    if any(_D25_DEPLOYED.search(p) for p in deployed):
+        return "D25"
     return None
 
 
@@ -43,14 +43,19 @@ def de25_producer(paths: list[str], labels: list[str] | None = None) -> str | No
         return next(iter(selected))
     if selected:
         return None
-    hits = {producer for pattern, producer in _DE25_PRODUCERS
+    hits = {producer for pattern, producer in _D25_PRODUCERS
             if any(pattern.search(path) for path in paths)}
     return next(iter(hits)) if len(hits) == 1 else None
 
 
 def selected_kits(target: str | None) -> tuple[str, ...]:
-    """DE25 work routes to the DE25 pool; DE10 work routes to A/B."""
-    return ("DE25",) if target == "DE25" else ("B", "A")
+    """DE25 work stays on a DE25 kit; DE10 work stays on a DE10 kit.
+
+    The returned names are the historical dispatcher ids. Any kit of that
+    type can run the job; runners still hard-code one board until they take
+    a kit argument.
+    """
+    return ("D25",) if target == "D25" else ("B", "A")
 
 
 def recovery_write_allowed(expected_serial: str, observed_serial: str,

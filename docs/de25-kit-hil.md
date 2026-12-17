@@ -98,7 +98,7 @@ or model.
 
 #### Pull requests
 
-`scripts/powerboat/de25_hilq.py` gives every DE25 pull request (`kit_target() == "DE25"`) the selection
+`scripts/powerboat/de25_hilq.py` gives every DE25 pull request (`kit_target() == "D25"` (the legacy DE25-pool wire token)) the selection
 `de25:pr`. A `core:de25-<name>` or `core:de25-all` label does not widen that
 selection. The poller does not set `seal_producer` again when
 `builds/<pr>-<sha8>/seal.result` is a finished `DONE` or `FAIL` line,
