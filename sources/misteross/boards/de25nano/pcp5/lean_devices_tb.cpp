@@ -30,5 +30,6 @@ int main(int argc, char **argv) {
     b.top.sound_rdata = 0x5a;
     check("Sound Blaster and AdLib port decode remains connected", b.in(0x22e) == 0x5a && b.in(0x388) == 0x5a);
     check("VGA port decode remains connected", b.in(0x3da) == 0x42);
+    check("no CD-ROM on the secondary IDE channel", b.in(0x177) == 0xff && b.in(0x376) == 0xff);
     return failures ? 1 : 0;
 }
