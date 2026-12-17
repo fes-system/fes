@@ -72,21 +72,75 @@ def ready_sequence(doc: object) -> int | None:
     return seq
 
 
+def _unknown_candidate(doc: object) -> int | None:
+    """LAN-663: displayed sequence when a sample is healthy but scanout_frame is "unknown".
+
+    FogCast documents "unknown" as "no measurement describes the frame now on
+    the display" and treats only "mismatched" as a loss. Such a sample counts
+    only together with a later sample whose sequence advanced (see
+    statuses_settled).
+    """
+    menu = _menu(doc)
+    if menu is None or menu.get("available") is not True:
+        return None
+    live = menu.get("live")
+    if not isinstance(live, dict):
+        return None
+    if live.get("enabled") is not True or live.get("faulted") is not False:
+        return None
+    if live.get("recovery_abandoned") is True:
+        return None
+    if live.get("scanout_frame") != "unknown":
+        return None
+    if "displayed_sequence" in live:
+        seq = _positive_int(live.get("displayed_sequence"))
+    else:
+        seq = _positive_int(menu.get("displayed_sequence"))
+    if seq is None:
+        return None
+    if "displayed_sequence" in menu:
+        top = _positive_int(menu.get("displayed_sequence"))
+        if top is None:
+            return None
+    return seq
+
+
+def _scanout_mismatched(doc: object) -> bool:
+    menu = _menu(doc)
+    if menu is None:
+        return False
+    live = menu.get("live")
+    return isinstance(live, dict) and live.get("scanout_frame") == "mismatched"
+
+
 def statuses_settled(docs: list[object]) -> tuple[bool, str]:
     """True when two ready polls are stable or the sequence advanced.
 
     Not-ready samples are skipped. The latest two ready polls decide.
+    LAN-663: a healthy sample whose scanout_frame is "unknown" also counts,
+    but only when the displayed sequence advanced from the previous counted
+    poll. Any "mismatched" sample fails the status check.
     """
-    ready: list[int] = []
+    if any(_scanout_mismatched(doc) for doc in docs):
+        return False, "scanout_frame mismatched"
+    ready: list[tuple[int, bool]] = []
     for doc in docs:
         seq = ready_sequence(doc)
         if seq is not None:
-            ready.append(seq)
+            ready.append((seq, False))
+            continue
+        seq = _unknown_candidate(doc)
+        if seq is not None:
+            ready.append((seq, True))
     if len(ready) < 2:
         return False, "fewer than two ready status polls"
-    previous, current = ready[-2], ready[-1]
+    (previous, prev_unknown), (current, cur_unknown) = ready[-2], ready[-1]
     if current < previous:
         return False, f"displayed_sequence went from {previous} to {current}"
+    if (prev_unknown or cur_unknown) and current == previous:
+        return False, f"scanout_frame unknown and displayed_sequence stalled at {current}"
+    if prev_unknown or cur_unknown:
+        return True, f"displayed_sequence {previous} then {current} (scanout_frame unknown, advancing)"
     return True, f"displayed_sequence {previous} then {current}"
 
 
@@ -138,13 +192,15 @@ def judge(docs: list[object], serial_text: str = "", *, after_seq: int = 0,
     the menu still starting, and a ``FES_MENU_READY`` line written after
     that check's own log boundary is enough. A faulted or abandoned sample
     stays a failure. The caller must already have dropped bytes from before
-    the boundary. The restore gate leaves the flag unset.
+    the boundary.
     """
     ready, detail = statuses_settled(docs)
+    if any(_status_faulted(doc) for doc in docs):
+        return False, "faulted or abandoned menu status"
     if ready:
         return True, detail
-    if any(_status_faulted(doc) for doc in docs):
-        return False, detail
+    if any(_scanout_mismatched(doc) for doc in docs):
+        return False, detail  # LAN-663: a mismatched scanout is never covered by the serial marker
     if any(isinstance(doc, dict) for doc in docs) and not serial_if_not_ready:
         return False, detail
     if serial_text:

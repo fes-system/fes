@@ -51,14 +51,29 @@ join the file-backed FIFO lease queue (`DE25_QUEUE_DIR`, default
 and video jobs waiting on `J8G` do not block non-video (`--needs-video no`)
 jobs from claiming `CBL`. Inspect the queue read-only with `--queue`. When
 invoking [scripts/powerboat/hil-de25-core.sh](../scripts/powerboat/hil-de25-core.sh)
-under `--wait`, `de25_pool.py` exports `DE25_POOL_HELD=1` and `DE25_SERIAL` so
-the child inherits the held claim cleanly (note: Powerboat adoption copies the
-tracked file to `~/lander-hilq/de25_pool.py`). When that child exits, the pool
-releases FREE if `DE25_RUN_DIR/verdict.json` has `restore_verified: true` for
-this kit, and records the job rc on that FREE line. A preflight exit (rc=3)
-that never claimed or mutated the kit (no `state.json`, or `claimed` and
-`mutated` not true) is unmutated and is also FREE. A kit the job changed
-without a verified restore stays `RESTORE_INCOMPLETE`.
+under `--wait`, `de25_pool.py` exports `DE25_POOL_HELD=1`, `DE25_SERIAL`, and
+a per-invocation `DE25_CLAIM_TOKEN` so the child inherits the held claim cleanly
+(note: Powerboat adoption copies the tracked file to `~/lander-hilq/de25_pool.py`).
+When that child exits, the pool inspects the job's explicit run directory
+(`DE25_RUN_DIR` or `--run-dir`; positional arguments are not inferred, and
+multiple distinct run directories fail closed). It refuses FREE if any
+applicable `out/restore-menu.*/statuses.jsonl` is unreadable or has a hard
+menu failure (`faulted`, `recovery_abandoned`, or `scanout_frame="mismatched"`),
+or if an applicable restore verification or `verdict.json` failed or names
+another kit — even when the child wrote FREE. Otherwise it releases FREE if
+`verdict.json` has `restore_verified: true` for this kit (and a matching
+`claim_token` when `verdict.json` already existed before the job started),
+recording the job rc on that FREE line. For failed jobs with `IN USE` or
+`RESTORE_INCOMPLETE`, the pool releases FREE only when this invocation's own
+evidence proves restore: a restore verification stamped with `DE25_CLAIM_TOKEN`
+(`passed: true`, all checks true, `boot_id_changed: false`, matching kit), no
+hard menu failures, and either a kit-bound `de25_pool restore receipt` stamped
+with `DE25_CLAIM_TOKEN` or a post-restore `FES_MENU_READY` line for the
+claim-bound baseline menu package (`out/menu-baseline-package.txt` +
+`out/menu-baseline-package.claim` in a matching `out/restore-menu.*/claim-token.txt`
+capture). A preflight exit (rc=3) that never claimed or mutated the kit (no
+`state.json`, or `claimed` and `mutated` not true) is unmutated and is also
+FREE. A kit the job changed without a verified restore stays `RESTORE_INCOMPLETE`.
 
 [scripts/powerboat/de25-pcp5-quake-run.py](../scripts/powerboat/de25-pcp5-quake-run.py) runs under the pool the same way: with `DE25_POOL_HELD=1` it takes the kit from `DE25_SERIAL`, leaves the ledger locks to the pool, accepts the pool's own claim line where it otherwise requires FREE, and writes its own claim and its verified FREE line as before, which the pool then leaves alone. Start it as `de25_pool.py --needs-video no --wait --run python3 scripts/powerboat/de25-pcp5-quake-run.py ...`.
 
@@ -347,14 +362,17 @@ restore evidence. A run records a fresh pre-state, then verifies after Stop:
 - The restored MENU is up. `scripts/powerboat/hil-de25-core.sh` decides that
   with `scripts/de25_menu_ready.py`: two runtime status polls
   (`available`, live enabled, not faulted, recovery not abandoned,
-  `scanout_frame` `matching`, displayed sequence above zero and stable or
-  advancing). When those polls cannot be read, one new
+  `scanout_frame` `matching` with displayed sequence above zero and stable or
+  advancing, or `scanout_frame` `unknown` with displayed sequence strictly
+  advancing; any `scanout_frame` `mismatched` or faulted/abandoned sample is a
+  hard failure). When those polls cannot be read or do not settle without a hard
+  failure (`--serial-if-not-ready`), one new
   `FES_MENU_READY seq=<n> package=<id>` line is enough: it must be in the
   supervisor log bytes written after the pre-restore inode and offset, and
   `package` must be the baseline menu package captured before the job
   mutated the kit. A missing log is `present=0` with an empty inode, and
   that boundary is valid. The captured package is the last marker in the
-  current supervisor log, or the rotated log when the current log has none. A status sample that was read and is not ready fails the check.
+  current supervisor log, or the rotated log when the current log has none.
   Evidence is under `out/restore-menu.*`. The status and serial reads do not
   open the HDMI capture device. When neither a status sample nor a
   `FES_MENU_READY` line was read, one framebuffer share is both the overlay
