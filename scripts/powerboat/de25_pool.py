@@ -363,6 +363,58 @@ def _free_line(board: dict, end: str, note: str = "") -> str:
 _MENU_READY_RE = re.compile(r"FES_MENU_READY seq=([1-9][0-9]*) package=([A-Za-z0-9._:-]+)")
 
 
+def _menu_display(doc: object) -> dict | None:
+    """Mirror scripts/de25_menu_ready.py:_menu."""
+    if not isinstance(doc, dict):
+        return None
+    menu = doc.get("menu_display")
+    if isinstance(menu, dict):
+        return menu
+    if "available" in doc and "live" in doc:
+        return doc
+    return None
+
+
+def _menu_status_hard_failure(doc: object) -> str | None:
+    """Hard-failure check mirroring _status_faulted and _scanout_mismatched in scripts/de25_menu_ready.py."""
+    menu = _menu_display(doc)
+    if menu is None:
+        return None
+    live = menu.get("live")
+    if not isinstance(live, dict):
+        return None
+    if live.get("faulted") is True:
+        return "live.faulted=true"
+    if live.get("recovery_abandoned") is True:
+        return "live.recovery_abandoned=true"
+    if live.get("scanout_frame") == "mismatched":
+        return "live.scanout_frame=mismatched"
+    return None
+
+
+def _check_menu_statuses(evidence_dir: Path) -> tuple[bool, str]:
+    """Fail-closed hard-failure check on ``<evidence_dir>/statuses.jsonl``."""
+    statuses = evidence_dir / "statuses.jsonl"
+    if not statuses.is_file():
+        return False, f"{evidence_dir.name}/statuses.jsonl missing"
+    try:
+        raw = statuses.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False, f"{evidence_dir.name}/statuses.jsonl unreadable"
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            doc = json.loads(line)
+        except ValueError:
+            return False, f"{evidence_dir.name}/statuses.jsonl unreadable"
+        failure = _menu_status_hard_failure(doc)
+        if failure:
+            return False, f"{evidence_dir.name}/statuses.jsonl has {failure}"
+    return True, ""
+
+
 def _job_run_dirs(command) -> list[Path]:
     """Run directories named by the job: $DE25_RUN_DIR and any --run-dir argument."""
     dirs: list[Path] = []
@@ -388,10 +440,15 @@ def _restore_evidence(board: dict, run_dir: Path) -> tuple[bool, str]:
     Needs all of: a restore verification (out/restore-verification.json, or
     kit/restore-after-rerecord.json when a boot-ID re-record ran, else
     kit/restore-after.json) with passed=true, every check true and
-    boot_id_changed=false, naming this kit; and a FES_MENU_READY line for the
-    baseline menu package (out/menu-baseline-package.txt) in a post-restore
-    serial capture (out/restore-menu.*/serial.txt). Anything missing,
-    unreadable, failing or contradictory is not verified.
+    boot_id_changed=false, naming this kit; no hard-failure status sample
+    (live.faulted=true, live.recovery_abandoned=true, or
+    live.scanout_frame="mismatched") in any out/restore-menu.*/statuses.jsonl
+    (each present restore-menu.* dir must have a readable statuses.jsonl,
+    including on the restore-receipt path); and either a valid kit-bound
+    de25_pool restore receipt or a FES_MENU_READY line for the baseline menu
+    package (out/menu-baseline-package.txt) in a post-restore serial capture
+    (out/restore-menu.*/serial.txt). Anything missing, unreadable, failing or
+    contradictory is not verified.
     """
     ver = None
     for rel in ("out/restore-verification.json", "kit/restore-after-rerecord.json", "kit/restore-after.json"):
@@ -431,6 +488,11 @@ def _restore_evidence(board: dict, run_dir: Path) -> tuple[bool, str]:
             return False, "verdict.json says restore_verified=false"
     if state and state.get("mutated") is True and (not verdict or verdict.get("restore_verified") is not True):
         return False, "mutated run lacks verified restore verdict"
+    evidence_dirs = [p for p in sorted((run_dir / "out").glob("restore-menu.*")) if p.is_dir()]
+    for evidence_dir in evidence_dirs:
+        ok, detail = _check_menu_statuses(evidence_dir)
+        if not ok:
+            return False, detail
     if verdict and verdict.get("kind") == "de25_pool restore receipt":
         if verdict.get("restore_verified") is not True or not _verdict_matches_kit(board, verdict):
             return False, "restore receipt missing verification or names another kit"
@@ -448,15 +510,17 @@ def _restore_evidence(board: dict, run_dir: Path) -> tuple[bool, str]:
             return False, "no baseline menu package"
     if not base_pkg:
         return False, "no baseline menu package"
-    serials = sorted((run_dir / "out").glob("restore-menu.*/serial.txt"))
-    for serial in serials:
+    for evidence_dir in evidence_dirs:
+        serial = evidence_dir / "serial.txt"
+        if not serial.is_file():
+            continue
         try:
             text = serial.read_text(errors="replace")
         except OSError:
             continue
         for _seq, pkg in _MENU_READY_RE.findall(text):
             if pkg == base_pkg:
-                return True, f"restore verification passed, boot_id unchanged, {serial.parent.name} has FES_MENU_READY"
+                return True, f"restore verification passed, boot_id unchanged, {evidence_dir.name} has FES_MENU_READY"
     return False, "no FES_MENU_READY marker after the restore"
 
 

@@ -415,6 +415,11 @@ class De25PoolQueueTests(unittest.TestCase):
             verify = run / "kit/restore-after.json"
             verify.write_text(json.dumps(verification))
             (run / "out/menu-baseline-package.txt").write_text("baseline")
+            statuses = run / "out/restore-menu.1/statuses.jsonl"
+            healthy = {"protocol": 2, "ok": True, "menu_display": {"available": True,
+                "live": {"enabled": True, "faulted": False, "recovery_abandoned": False,
+                         "scanout_frame": "matching", "displayed_sequence": 2}}}
+            statuses.write_text(json.dumps(healthy) + "\n")
             marker = run / "out/restore-menu.1/serial.txt"
             marker.write_text("FES_MENU_READY seq=1 package=baseline\n")
             command = ["python3", "verifier", "--run-dir", str(run)]
@@ -442,6 +447,82 @@ class De25PoolQueueTests(unittest.TestCase):
             (run / "state.json").write_text(json.dumps({"mutated": True}))
             verdict.write_text(json.dumps({"kind": "de25_pool restore receipt", "kit": "de25-cbl"}))
             self.assertIn("RESTORE_INCOMPLETE", release())
+
+    def test_restore_evidence_rejects_menu_status_hard_failures(self) -> None:
+        def status_line(**live_overrides) -> str:
+            live = {"enabled": True, "faulted": False, "recovery_abandoned": False,
+                    "scanout_frame": "matching", "displayed_sequence": 2}
+            live.update(live_overrides)
+            return json.dumps({"protocol": 2, "ok": True,
+                               "menu_display": {"available": True, "live": live}})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            board = _make_boards(root)["TRWU8CBL"]
+            run = root / "run"
+            (run / "kit").mkdir(parents=True)
+            evidence_dir = run / "out/restore-menu.1"
+            evidence_dir.mkdir(parents=True)
+            verification = {"passed": True, "checks": {"baseline": True},
+                "boot_id_changed": False, "boot_ids": {"baseline": "b", "before": "b", "after": "b"},
+                "serial": "TRWU8CBL"}
+            (run / "kit/restore-after.json").write_text(json.dumps(verification))
+            (run / "out/menu-baseline-package.txt").write_text("baseline")
+            marker = evidence_dir / "serial.txt"
+            marker.write_text("FES_MENU_READY seq=1 package=baseline\n")
+            statuses = evidence_dir / "statuses.jsonl"
+            command = ["python3", "verifier", "--run-dir", str(run)]
+
+            def release(heading: str = "## KIT D25 IN USE (TRWU8CBL)\n") -> str:
+                board["status"].write_text(heading)
+                with patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop("DE25_RUN_DIR", None)
+                    return pool._release_text(board, "TRWU8CBL", 1, "now", command)
+
+            # Healthy statuses + matching marker -> accepted (no regression).
+            statuses.write_text(status_line() + "\n" + status_line(displayed_sequence=3) + "\n")
+            self.assertTrue(pool._restore_evidence(board, run)[0])
+            self.assertIn("KIT D25 FREE", release())
+            self.assertIn("KIT D25 FREE", release("## KIT D25 RESTORE_INCOMPLETE — runner\n"))
+
+            # Hard failures with matching marker -> rejected, release stays RESTORE_INCOMPLETE.
+            for label, override in (
+                ("faulted", {"faulted": True}),
+                ("scanout_mismatched", {"scanout_frame": "mismatched"}),
+                ("recovery_abandoned", {"recovery_abandoned": True}),
+            ):
+                with self.subTest(case=label):
+                    statuses.write_text(status_line() + "\n" + status_line(**override) + "\n")
+                    ok, _detail = pool._restore_evidence(board, run)
+                    self.assertFalse(ok)
+                    self.assertIn("RESTORE_INCOMPLETE", release())
+                    self.assertEqual(release("## KIT D25 RESTORE_INCOMPLETE — runner\n"), "")
+
+            # Missing or unreadable statuses.jsonl -> fail-closed rejection.
+            statuses.unlink()
+            self.assertFalse(pool._restore_evidence(board, run)[0])
+            self.assertIn("RESTORE_INCOMPLETE", release())
+            self.assertEqual(release("## KIT D25 RESTORE_INCOMPLETE — runner\n"), "")
+
+            statuses.write_text("{not valid json\n")
+            self.assertFalse(pool._restore_evidence(board, run)[0])
+            self.assertIn("RESTORE_INCOMPLETE", release())
+
+            # Faulted status + valid receipt verdict -> rejected.
+            receipt = {"kind": "de25_pool restore receipt", "restore_verified": True,
+                       "kit": "de25-cbl", "head_match": True}
+            (run / "verdict.json").write_text(json.dumps(receipt))
+            statuses.write_text(status_line(faulted=True) + "\n")
+            self.assertFalse(pool._restore_evidence(board, run)[0])
+            self.assertIn("RESTORE_INCOMPLETE", release())
+            self.assertEqual(release("## KIT D25 RESTORE_INCOMPLETE — runner\n"), "")
+
+            # Valid receipt verdict with no restore-menu.* dir (TamaGo run) -> accepted.
+            statuses.unlink()
+            marker.unlink()
+            evidence_dir.rmdir()
+            self.assertTrue(pool._restore_evidence(board, run)[0])
+            self.assertIn("KIT D25 FREE", release())
 
 
 if __name__ == "__main__":
