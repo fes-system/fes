@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hash/crc32"
 	"io/fs"
 	"path"
 	"sort"
@@ -106,16 +107,19 @@ func (f *fakePrIO) Write32(off, val uint32) error {
 }
 
 type fakeBridgeIO struct {
-	pr           *fakePrIO
-	gpo          uint32
-	gpi          uint32
-	winOpen      bool
-	persona      uint32
-	caps         uint32
-	resets       int
-	firmware     []byte
-	firmwareSize uint32
-	commands     []uint32
+	pr              *fakePrIO
+	gpo             uint32
+	gpi             uint32
+	winOpen         bool
+	persona         uint32
+	caps            uint32
+	resets          int
+	firmware        []byte
+	firmwareSize    uint32
+	firmwareCRC     uint32
+	firmwareReady   bool
+	corruptFirmware bool
+	commands        []uint32
 }
 
 func (b *fakeBridgeIO) Read32(off uint32) (uint32, error) {
@@ -168,7 +172,7 @@ func (b *fakeBridgeIO) Write32(off, val uint32) error {
 		case cg.FesFirmwareUploadInfoBytesHigh:
 			resp = uint16(b.firmwareSize >> 16)
 		case cg.FesFirmwareUploadInfoState:
-			if uint32(len(b.firmware)) == b.firmwareSize {
+			if b.firmwareReady {
 				resp = uint16(cg.FesFirmwareUploadStateReady)
 			}
 		case cg.FesFirmwareUploadInfoReceivedLow:
@@ -176,8 +180,29 @@ func (b *fakeBridgeIO) Write32(off, val uint32) error {
 		case cg.FesFirmwareUploadInfoReceivedHigh:
 			resp = uint16(uint32(len(b.firmware)) >> 16)
 		}
+	case cg.FesFirmwareUploadOpcodeBegin:
+		if index == 0 {
+			b.firmware = nil
+			b.firmwareReady = false
+		}
+		if index == 2 {
+			b.firmwareCRC = uint32(arg)
+		}
+		if index == 3 {
+			b.firmwareCRC |= uint32(arg) << 16
+		}
 	case cg.FesFirmwareUploadOpcodeData:
+		if b.corruptFirmware && len(b.firmware) == 0 {
+			arg ^= 1
+		}
 		b.firmware = append(b.firmware, byte(arg), byte(arg>>8))
+	case cg.FesFirmwareUploadOpcodeCommit:
+		if uint32(len(b.firmware)) != b.firmwareSize || crc32.ChecksumIEEE(b.firmware) != b.firmwareCRC {
+			gpError = cg.FesComputerErrorMask
+			resp = uint16(cg.FesComputerErrorInvalidArgument)
+		} else {
+			b.firmwareReady = true
+		}
 	case cg.FesComputerOpcodeIdentity:
 		bhex := make([]byte, 16)
 		raw, _ := hex.DecodeString(strings.Repeat("0", 24) + hex32(b.persona))
@@ -1205,7 +1230,8 @@ func TestFirmwareFullSizeBurstAndWatchdog(t *testing.T) {
 		pr.status = cg.FesDe25PrControlStatusRunning
 		io := &countingBridge{fakeBridgeIO: &fakeBridgeIO{pr: pr, gpi: cg.FesComputerSignature, firmwareSize: 196608}}
 		kicks := 0
-		gp, err := NewBridgeGP(BridgeGPConfig{IO: io, Yield: func() {}})
+		yields := 0
+		gp, err := NewBridgeGP(BridgeGPConfig{IO: io, Yield: func() { yields++ }})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1222,6 +1248,10 @@ func TestFirmwareFullSizeBurstAndWatchdog(t *testing.T) {
 		if !bytes.Equal(io.firmware, image) || kicks != len(image)/512 {
 			t.Fatalf("bytes=%d kicks=%d", len(io.firmware), kicks)
 		}
+		if yields != len(image)/512 {
+			t.Fatalf("unexpected per-word yield count %d", yields)
+		}
+		t.Logf("cooperative yields=%d, yields/data word=%.6f", yields, float64(yields)/float64(len(image)/2))
 		ops := io.reads + io.writes
 		perWord := float64(ops) / float64(len(image)/2)
 		t.Logf("host fake timing=%s bytes/s=%.0f reads=%d writes=%d MMIO ops/data word=%.3f (old minimum 9)", elapsed, float64(len(image))/elapsed.Seconds(), io.reads, io.writes, perWord)
@@ -1249,5 +1279,66 @@ func TestFirmwareCancellationDuringUpload(t *testing.T) {
 		if op == cg.FesFirmwareUploadOpcodeCommit {
 			t.Fatal("committed cancelled upload")
 		}
+	}
+}
+
+func TestFirmwareCorruptionRejectedAtCommit(t *testing.T) {
+	pr := newFakePrIO(strings.Repeat("0", 32))
+	pr.status = cg.FesDe25PrControlStatusRunning
+	io := &fakeBridgeIO{pr: pr, gpi: cg.FesComputerSignature, firmwareSize: 1024, corruptFirmware: true}
+	gp, err := NewBridgeGP(BridgeGPConfig{IO: io, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gp.LoadFirmware(context.Background(), make([]byte, 1024)); err == nil || io.firmwareReady {
+		t.Fatalf("corruption accepted: %v", err)
+	}
+}
+func TestFirmwareProgressMarkerThroughput(t *testing.T) {
+	got := firmwareProgressMarker("ready", "atari_st", 196608, 196608, 2*time.Second)
+	for _, field := range []string{"bytes=196608", "elapsed_ms=2000", "bytes_per_s=98304"} {
+		if !strings.Contains(got, field) {
+			t.Fatalf("marker %q missing %s", got, field)
+		}
+	}
+}
+
+type batchBridge struct {
+	*countingBridge
+	batches   int
+	failAfter bool
+}
+
+func (b *batchBridge) WithFirmwareBatch(send func(BridgeMMIO) error) error {
+	b.batches++
+	if err := send(b.countingBridge); err != nil {
+		return err
+	}
+	if b.failAfter {
+		return errors.New("mapping changed after batch")
+	}
+	return nil
+}
+func TestFirmwareBatchGuard(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		pr := newFakePrIO(strings.Repeat("0", 32))
+		pr.status = cg.FesDe25PrControlStatusRunning
+		b := &batchBridge{countingBridge: &countingBridge{fakeBridgeIO: &fakeBridgeIO{pr: pr, gpi: cg.FesComputerSignature, firmwareSize: 196608}}, failAfter: fail}
+		yields := 0
+		gp, err := NewBridgeGP(BridgeGPConfig{IO: b, Yield: func() { yields++ }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = gp.LoadFirmware(context.Background(), make([]byte, 196608))
+		if fail {
+			if err == nil || !gp.Poisoned() || b.batches != 1 {
+				t.Fatalf("err=%v poisoned=%v batches=%d", err, gp.Poisoned(), b.batches)
+			}
+			continue
+		}
+		if err != nil || b.batches != 384 || yields != 384 {
+			t.Fatalf("err=%v batches=%d yields=%d", err, b.batches, yields)
+		}
+		t.Logf("batches=%d yields=%d MMIO/data word=%.3f", b.batches, yields, float64(b.reads+b.writes)/98304)
 	}
 }

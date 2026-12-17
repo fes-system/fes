@@ -290,7 +290,7 @@ func (s *Session) SwitchPersonaWithFirmware(ctx context.Context, personaIDOrCore
 		}
 		started := time.Now()
 		progress := func(step string, off int) {
-			fmt.Printf("FES_NATIVE_PR_SHELL_FIRMWARE step=%s id=%s off=%d bytes=%d elapsed_ms=%d\n", step, target.ID, off, len(firmware), time.Since(started).Milliseconds())
+			fmt.Println(firmwareProgressMarker(step, target.ID, off, len(firmware), time.Since(started)))
 		}
 		if err := s.gp.loadFirmware(ctx, firmware, progress); err != nil {
 			s.poisoned = true
@@ -463,4 +463,16 @@ func (s *Session) statusLocked() protocol.HdmiPrShellStatus {
 		st.Personas = []string{}
 	}
 	return st
+}
+
+func firmwareProgressMarker(step, id string, off, size int, elapsed time.Duration) string {
+	ms := elapsed.Milliseconds()
+	if step == "ready" {
+		rate := int64(0)
+		if elapsed > 0 {
+			rate = int64(float64(off) / elapsed.Seconds())
+		}
+		return fmt.Sprintf("FES_NATIVE_PR_SHELL_FIRMWARE step=%s id=%s off=%d bytes=%d elapsed_ms=%d bytes_per_s=%d", step, id, off, size, ms, rate)
+	}
+	return fmt.Sprintf("FES_NATIVE_PR_SHELL_FIRMWARE step=%s id=%s off=%d bytes=%d elapsed_ms=%d", step, id, off, size, ms)
 }
