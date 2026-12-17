@@ -1,0 +1,31 @@
+{
+  "source": {
+    "repository": "fes-system/fes",
+    "runtime_base_commit": "7227e58beda7f2cb2af132fceecfc5398e90a726",
+    "note": "Reviewed fes.mister-shell 1.3 ABI contract and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
+    "header_sha256": "80a470e805d45f12be4583c142083cbd9d9652cbf71fe5c3cb689c0fe70cf659"
+  },
+  "abi_major": 1,
+  "abi_minor": 3,
+  "abi_tag": 5,
+  "constants": {
+    "FesMisterShellIdentity": 1144147283,
+    "FesMisterShellVersion": 65539,
+    "FesMisterShellPeripheralOffset": 66304,
+    "FesMisterShellSpan": 64,
+    "FesMisterShellAddressBits": 6,
+    "FesMisterShellIdOffset": 0,
+    "FesMisterShellVersionOffset": 4,
+    "FesMisterShellControlOffset": 8,
+    "FesMisterShellGpoOffset": 12,
+    "FesMisterShellGpiOffset": 16,
+    "FesMisterShellStatusOffset": 20,
+    "FesMisterShellDisplayOffset": 24,
+    "FesMisterShellReplyOffset": 28,
+    "FesMisterShellFaultOffset": 32,
+    "FesMisterShellPictureOffset": 36,
+    "FesMisterShellUartOffset": 40,
+    "FesMisterShellCoreMagic": 1554391972
+  },
+  "hardware_acceptance": "mister.nes exact-head de25-j8g (TRWU8J8G) HIL PASS"
+}
