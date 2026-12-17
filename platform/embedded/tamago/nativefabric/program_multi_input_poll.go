@@ -93,10 +93,11 @@ func (p *ProgramMultiInputPlatform) applyEvents(ctx context.Context, frame tenfo
 
 func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]input.Event, error) {
 	b := p.backend
-	if !b.operation.TryLock() {
+	unlock, ok := b.tryLockPoll()
+	if !ok {
 		return nil, nil
 	}
-	defer b.operation.Unlock()
+	defer unlock()
 	if b.inputFault != nil {
 		return nil, b.inputFault
 	}

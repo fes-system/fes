@@ -177,8 +177,11 @@ func c64DiskNoChange(r *http.Request, status int, code protocol.ErrorCode, messa
 }
 
 func (b *ProgramBackend) replaceC64Disk(r *http.Request, set *ProgramC64DiskSet) (*http.Response, error) {
-	if !b.operation.TryLock() {
-		return c64DiskNoChange(r, http.StatusConflict, protocol.CodeBusy, "another native operation is active")
+	if err := b.lockOperation(r.Context()); err != nil {
+		if errors.Is(err, ErrProgramBusy) {
+			return c64DiskNoChange(r, http.StatusConflict, protocol.CodeBusy, "another native operation is active")
+		}
+		return nil, err
 	}
 	defer b.operation.Unlock()
 	binding, ok := protocol.DevelopmentMediaHeaders(r.Header)

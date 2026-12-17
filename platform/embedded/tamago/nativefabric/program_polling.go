@@ -81,8 +81,8 @@ func (b *ProgramBackend) ParkMenuWithStorage(ctx context.Context, action func(co
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !b.operation.TryLock() {
-		return ErrProgramBusy
+	if err := b.lockOperation(ctx); err != nil {
+		return err
 	}
 	defer b.operation.Unlock()
 	if b.inputFault != nil || b.service.Status().State != ProgramReady {

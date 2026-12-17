@@ -692,9 +692,9 @@ func (b *ProgramBackend) mediaRequest(r *http.Request) (*http.Response, bool, er
 	}
 	switch path {
 	case "/api/v1/session/media/swap":
-		if !b.operation.TryLock() {
-			resp, err := programError(r, http.StatusConflict, "BUSY", "another native operation is active")
-			return resp, true, err
+		if err := b.lockOperation(r.Context()); err != nil {
+			resp, rerr := httpBusyOrLockError(r, err)
+			return resp, true, rerr
 		}
 		defer b.operation.Unlock()
 		var req struct {
@@ -722,9 +722,9 @@ func (b *ProgramBackend) mediaRequest(r *http.Request) (*http.Response, bool, er
 		return resp, true, rErr
 
 	case "/api/v1/session/media/eject":
-		if !b.operation.TryLock() {
-			resp, err := programError(r, http.StatusConflict, "BUSY", "another native operation is active")
-			return resp, true, err
+		if err := b.lockOperation(r.Context()); err != nil {
+			resp, rerr := httpBusyOrLockError(r, err)
+			return resp, true, rerr
 		}
 		defer b.operation.Unlock()
 		var req struct {
@@ -745,9 +745,9 @@ func (b *ProgramBackend) mediaRequest(r *http.Request) (*http.Response, bool, er
 		return resp, true, rErr
 
 	case "/api/v1/session/media/save":
-		if !b.operation.TryLock() {
-			resp, err := programError(r, http.StatusConflict, "BUSY", "another native operation is active")
-			return resp, true, err
+		if err := b.lockOperation(r.Context()); err != nil {
+			resp, rerr := httpBusyOrLockError(r, err)
+			return resp, true, rerr
 		}
 		defer b.operation.Unlock()
 		var req struct {

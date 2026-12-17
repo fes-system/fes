@@ -3,11 +3,13 @@ package nativefabric
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -46,6 +48,9 @@ type programPlay struct {
 // No filesystem access is needed to read the cached catalog while SD is held.
 type ProgramBackend struct {
 	operation       sync.Mutex
+	pollMu          sync.Mutex
+	pollDone        chan struct{}
+	pollWaiters     int
 	viewMu          sync.RWMutex
 	wire            map[string]any
 	service         *ProgramService
@@ -128,6 +133,83 @@ func programResponse(r *http.Request, status int, value any) (*http.Response, er
 }
 func programError(r *http.Request, status int, code, message string) (*http.Response, error) {
 	return programResponse(r, status, map[string]any{"error": map[string]any{"code": code, "message": message}})
+}
+
+func httpBusyOrLockError(r *http.Request, err error) (*http.Response, error) {
+	if errors.Is(err, ErrProgramBusy) {
+		return programError(r, http.StatusConflict, "BUSY", "another native operation is active")
+	}
+	return nil, err
+}
+
+func (b *ProgramBackend) tryLockPoll() (func(), bool) {
+	b.pollMu.Lock()
+	if b.pollWaiters > 0 || !b.operation.TryLock() {
+		waiters := b.pollWaiters > 0
+		b.pollMu.Unlock()
+		if waiters {
+			runtime.Gosched()
+		}
+		return nil, false
+	}
+	done := make(chan struct{})
+	b.pollDone = done
+	b.pollMu.Unlock()
+	return func() {
+		b.pollMu.Lock()
+		b.pollDone = nil
+		b.operation.Unlock()
+		waiters := b.pollWaiters > 0
+		b.pollMu.Unlock()
+		close(done)
+		if waiters {
+			runtime.Gosched()
+		}
+	}, true
+}
+
+func (b *ProgramBackend) lockOperation(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	waiting := false
+	defer func() {
+		if waiting {
+			b.pollMu.Lock()
+			b.pollWaiters--
+			b.pollMu.Unlock()
+		}
+	}()
+	for {
+		b.pollMu.Lock()
+		if b.operation.TryLock() {
+			if waiting {
+				b.pollWaiters--
+				waiting = false
+			}
+			b.pollMu.Unlock()
+			return nil
+		}
+		done := b.pollDone
+		if done == nil {
+			if waiting {
+				b.pollWaiters--
+				waiting = false
+			}
+			b.pollMu.Unlock()
+			return ErrProgramBusy
+		}
+		if !waiting {
+			b.pollWaiters++
+			waiting = true
+		}
+		b.pollMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done:
+		}
+	}
 }
 func (b *ProgramBackend) snapshot() map[string]any {
 	v := b.service.Status()
@@ -314,8 +396,8 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		return programResponse(r, 200, status)
 	}
-	if !b.operation.TryLock() {
-		return programError(r, 409, "BUSY", "another native operation is active")
+	if err := b.lockOperation(r.Context()); err != nil {
+		return httpBusyOrLockError(r, err)
 	}
 	defer b.operation.Unlock()
 	defer b.publish()
