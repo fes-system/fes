@@ -213,17 +213,8 @@ module pc386_system #(
     // fes_computer_storage.
     wire ata_request, ata_response_valid, ata_response_error;
     wire [15:0] ata_response_data;
-    wire fdc_storage_request, fdc_storage_response_valid, fdc_storage_response_error;
-    wire [15:0] fdc_storage_response_data;
-    wire cd_present, cd_busy;
-    pc386_atapi_media cd_media (
-        .clk(clk), .request(storage_request), .opcode(storage_opcode), .index(storage_index),
-        .argument(storage_argument), .response_valid(storage_response_valid),
-        .response_error(storage_response_error), .response_data(storage_response_data),
-        .storage_request(fdc_storage_request), .storage_response_valid(fdc_storage_response_valid),
-        .storage_response_error(fdc_storage_response_error), .storage_response_data(fdc_storage_response_data),
-        .cd_present(cd_present), .cd_busy(cd_busy)
-    );
+    wire cd_storage_request, cd_storage_response_valid, cd_storage_response_error;
+    wire [15:0] cd_storage_response_data;
     wire [1:0] floppy_present, floppy_write_protect, floppy_two_sided, floppy_verify;
     wire [1:0] floppy_verify_done, fdc_written;
     wire floppy_verify_match, fdc_frozen, fdc_busy, fdc_fenced;
@@ -231,17 +222,28 @@ module pc386_system #(
     wire [1:0][5:0] floppy_spt;
     wire [1:0][12:0] floppy_sectors;
     wire [1:0][31:0] floppy_crc;
+    // Place floppy_media ahead of cd_media so the floppy staging/geometry paths
+    // sit directly on storage_request without combinational chaining through cd_media.
     pc386_floppy_media floppy_media (
-        .clk(clk), .request(fdc_storage_request), .opcode(storage_opcode), .index(storage_index),
-        .argument(storage_argument), .response_valid(fdc_storage_response_valid),
-        .response_error(fdc_storage_response_error), .response_data(fdc_storage_response_data),
-        .storage_request(ata_request), .storage_response_valid(ata_response_valid),
-        .storage_response_error(ata_response_error), .storage_response_data(ata_response_data),
+        .clk(clk), .request(storage_request), .opcode(storage_opcode), .index(storage_index),
+        .argument(storage_argument), .response_valid(storage_response_valid),
+        .response_error(storage_response_error), .response_data(storage_response_data),
+        .storage_request(cd_storage_request), .storage_response_valid(cd_storage_response_valid),
+        .storage_response_error(cd_storage_response_error), .storage_response_data(cd_storage_response_data),
         .present(floppy_present), .write_protect(floppy_write_protect), .two_sided(floppy_two_sided),
         .cylinders(floppy_cylinders), .spt(floppy_spt),
         .fdc_frozen(fdc_frozen), .fdc_busy(fdc_busy), .fdc_fenced(fdc_fenced), .written(fdc_written),
         .verify(floppy_verify), .sectors(floppy_sectors), .crc(floppy_crc),
         .verify_done(floppy_verify_done), .verify_match(floppy_verify_match)
+    );
+    wire cd_present, cd_busy;
+    pc386_atapi_media cd_media (
+        .clk(clk), .request(cd_storage_request), .opcode(storage_opcode), .index(storage_index),
+        .argument(storage_argument), .response_valid(cd_storage_response_valid),
+        .response_error(cd_storage_response_error), .response_data(cd_storage_response_data),
+        .storage_request(ata_request), .storage_response_valid(ata_response_valid),
+        .storage_response_error(ata_response_error), .storage_response_data(ata_response_data),
+        .cd_present(cd_present), .cd_busy(cd_busy)
     );
     fes_computer_storage #(.ENABLE_ATA_DISK(1), .ENABLE_DATA(1), .ENABLE_WALL_CLOCK(1)) storage (
         .clk(clk), .request(ata_request), .opcode(storage_opcode), .index(storage_index),
