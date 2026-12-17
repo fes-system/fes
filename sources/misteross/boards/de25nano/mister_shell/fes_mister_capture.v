@@ -289,20 +289,6 @@ module fes_mister_capture #(
                         rd_fetch_beat <= 7'd0;
                         rd_out_beat <= 7'd0;
                         rd_state <= RD_PRIME;
-
-                        if (desc_y == 10'd0) begin
-                            if (!pic_valid_r && !pic_pending_update) begin
-                                pic_w_r <= desc_w;
-                                pic_h_r <= desc_h;
-                                pic_valid_r <= 1'b1;
-                            end else if (pic_w_r != desc_w || pic_h_r != desc_h) begin
-                                pic_valid_r <= 1'b0;
-                                pic_next_w <= desc_w;
-                                pic_next_h <= desc_h;
-                                pic_gap_cnt <= 3'd4;
-                                pic_pending_update <= 1'b1;
-                            end
-                        end
                     end
                 end
 
@@ -318,6 +304,22 @@ module fes_mister_capture #(
                     line_we <= (rd_beats != 7'd0);
                     rd_out_beat <= 7'd0;
                     rd_state <= (rd_beats == 7'd0) ? RD_EOF : RD_STREAM;
+
+                    // Launch picture size updates from the registered rd_* FFs
+                    // so desc_* CDC payloads only feed the rd_* capture stage.
+                    if (rd_y == 10'd0) begin
+                        if (!pic_valid_r && !pic_pending_update) begin
+                            pic_w_r <= rd_w;
+                            pic_h_r <= rd_h;
+                            pic_valid_r <= 1'b1;
+                        end else if (pic_w_r != rd_w || pic_h_r != rd_h) begin
+                            pic_valid_r <= 1'b0;
+                            pic_next_w <= rd_w;
+                            pic_next_h <= rd_h;
+                            pic_gap_cnt <= 3'd4;
+                            pic_pending_update <= 1'b1;
+                        end
+                    end
                 end
 
                 RD_STREAM: begin

@@ -10,8 +10,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
 
 
-def load():
-    spec = importlib.util.spec_from_file_location("de25_mister_shell_build_test", HERE / "build.py")
+def load(name="build"):
+    spec = importlib.util.spec_from_file_location("de25_mister_shell_" + name + "_test", HERE / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -19,6 +19,8 @@ def load():
 
 
 build = load()
+sys.path.insert(0, str(HERE.parents[2]))
+signoff_bases = load("signoff_bases")
 
 PLL_WRAPPER = """module pll (
 \tinput  wire  refclk,

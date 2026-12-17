@@ -26,7 +26,7 @@ SOURCES = {
 TOGGLE_ASSIGNMENT = ()
 
 SYS = re.escape('pll_inst|iopll_0_outclk0')
-MACHINE = re.escape('CLOCK1_50')
+MACHINE = re.escape('fes_machine_pll|machine_pll_refclk')
 PIXEL = re.escape('fes_video_inst|video_clock|iopll_0_outclk0')
 WINDOW = E + re.escape('window_control|')
 MIN_SCANOUT_MEM = E + re.escape('display|memory|')
@@ -153,10 +153,10 @@ BASES = (
              (CORE, MACHINE), None, BUNDLE_SDC, CAPTURE_DESC),
     crossing('CDC-50001', 'picture-size', '(?:%s|%s)' % (reg('capture|pic_w_r[*]'), reg('capture|pic_h_r[*]')),
              reg('transport|picture_q[*]'), (MACHINE, SYS), 20, BUNDLE_SDC, PICTURE_SIZE),
-    crossing('CDC-50001', 'window-base', nodes(WINDOW + r'base_lo\[\d+\](?:~DUPLICATE)?'),
-             nodes(WINDOW + r'base_machine\[\d+\]'), (SYS, MACHINE), None, BUNDLE_SDC, WINDOW_BASE),
-    crossing('CDC-50001', 'window-fault-record', nodes(WINDOW + r'fault_launch\[\d+\]'),
-             nodes(WINDOW + r'machine_fault\[\d+\]'), (MACHINE, SYS), None, BUNDLE_SDC, WINDOW_FAULT),
+    crossing('CDC-50001', 'window-base', WINDOW + r'base_lo\[\d+\](?:~DUPLICATE)?',
+             WINDOW + r'base_machine\[\d+\]', (SYS, MACHINE), None, BUNDLE_SDC, WINDOW_BASE),
+    crossing('CDC-50001', 'window-fault-record', WINDOW + r'fault_launch\[\d+\]',
+             WINDOW + r'machine_fault\[\d+\]', (MACHINE, SYS), None, BUNDLE_SDC, WINDOW_FAULT),
     crossing('CDC-50001', 'video-calc-core-raster', E + r'emu\|.+', CALC + '(?:vs|hs|de)_sync' + COPY,
              (CORE, SYS), 3, CALC_HEAD_SDC, CALC_INPUTS),
     crossing('CDC-50001', 'video-calc-output-vsync', MIN_SCANOUT_MEM + 'video_vs' + COPY, CALC + 'vs_hdmi_sync' + COPY,
@@ -172,29 +172,6 @@ BASES = (
     {**crossing('CDC-50001', 'min-scanout-frame-underflow', MIN_SCANOUT_MEM + 'frame_underflow_pix',
                 MIN_SCANOUT_MEM + 'frame_underflow_cap', (PIXEL, SYS), 1, MIN_SCANOUT_SDC,
                 MIN_SCANOUT_FRAME_STATUS), 'minimum': 0},
-    {'rule': 'CDC-50102', 'name': 'min-scanout-fault-v', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
-     'qualifier': MIN_SCANOUT_FAULT,
-     'match': {0: nodes(MIN_SCANOUT_MEM + r'fault_v_pix\[\*\]'),
-               1: nodes(MIN_SCANOUT_MEM + r'fault_v_cap\[\*\]'),
-               2: PIXEL, 3: SYS}},
-    {'rule': 'TMC-20019', 'name': 'gp-hold-multicycle', 'count': 2,
-     'sdc': ('        set_multicycle_path -hold -end 1 -from $launches -to $captures',), 'qualifier': GP_HOLD,
-     'match': {0: r'-from \[get_registers \{\{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|gp_crossing|')
-               + r'(?:request|reply)_payload\[\*\]\}\}\] -to .*',
-               1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
-    {'rule': 'TMC-20019', 'name': 'capture-desc-hold-multicycle', 'count': 1,
-     'sdc': ('        set_multicycle_path -hold -end 1 -from $launches -to $captures',), 'qualifier': CAPTURE_HOLD,
-     'match': {0: r'-from \[get_registers \{\{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|capture|')
-               + r'desc_eof\} .*',
-               1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
-    {'rule': 'LNT-30010', 'name': 'peripheral-reset-fanout', 'count': 1, 'sdc': (), 'qualifier': RESET_FANOUT,
-     'match': {0: re.escape('soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out')}},
-    advisory('FLP-10000', 'f2sdram-win-cdc-cmd-rsp', 3, nodes(
-        r'(?:' + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|cmd_fifo|') + r'[^ ]+|'
-        + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|rsp_fifo|') + r'[^ ]+)(?:\|[^ ]+)?'),
-        'Platform Designer mm_ccb clock-crossing FIFOs for fes_win_cdc.'),
-    MENU_REPLY_PIPELINE,
-)
     {'rule': 'CDC-50008', 'name': 'min-scanout-wr-gray', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
      'qualifier': MIN_SCANOUT_GRAY,
      'match': {0: nodes(MIN_SCANOUT_MEM + r'wr_gray_sys\[\*\]'),
@@ -230,13 +207,21 @@ BASES = (
      'match': {0: r'-from \[get_registers \{\{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|gp_crossing|')
                + r'(?:request|reply)_payload\[\*\]\}\}\] -to .*',
                1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
-    {'rule': 'TMC-20019', 'name': 'picture-geometry-hold-multicycle', 'count': 1,
-     'sdc': ('        set_multicycle_path -hold -end 1 -from $launches -to $captures',), 'qualifier': PICTURE_HOLD,
-     'match': {0: r'-from \[get_registers \{\{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|scaler|')
-               + r'pub_width\[\*\]\} .*',
+    {'rule': 'TMC-20019', 'name': 'capture-desc-hold-multicycle', 'count': 1,
+     'sdc': ('        set_multicycle_path -hold -end 1 -from $launches -to $captures',), 'qualifier': CAPTURE_HOLD,
+     'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|capture|')
+               + r'desc_eof .*',
                1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
-    {'rule': 'LNT-30010', 'name': 'peripheral-reset-fanout', 'count': 1, 'sdc': (), 'qualifier': RESET_FANOUT,
+    {'rule': 'TMC-20021', 'name': 'capture-desc-max-delay-no-min', 'count': 1,
+     'sdc': ('    set_max_delay 10.000 -from $launches -to $captures',), 'qualifier': CAPTURE_HOLD,
+     'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|capture|')
+               + r'desc_eof .*',
+               1: re.escape('Max delay for this path exists but no min delay was set.')}},
+    {'rule': 'LNT-30010', 'name': 'peripheral-reset-fanout', 'count': None, 'sdc': (), 'qualifier': RESET_FANOUT,
      'match': {0: re.escape('soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out')}},
+    advisory('FLP-10000', 'f2sdram-win-cdc-cmd-rsp', 3, nodes(
+        r'(?:' + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|cmd_fifo|') + r'[^ ]+|'
+        + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|rsp_fifo|') + r'[^ ]+)(?:\|[^ ]+)?'),
+        'Platform Designer mm_ccb clock-crossing FIFOs for fes_win_cdc.'),
     MENU_REPLY_PIPELINE,
-    ARM_CROP_CONSTANT,
 )

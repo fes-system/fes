@@ -48,10 +48,16 @@ class BridgeResetTests(unittest.TestCase):
         with self.assertRaises(Exception):  # a fourth domain is reviewed by nobody
             output_reset.findings(rdc(rows + [['other_clock', '2', 'a[0]   b[0]', 'c', '']]), bridge=True)
 
-    def reports(self, directory, *, drop=None, slack='0.259', outside=False, source=None):
+    def reports(self, directory, *, drop=None, slack='0.259', outside=False, source=None,
+                machine_clock=None, mixed_machine_clock=False):
         directory = Path(directory)
         chains, loads, paths = [], [], []
-        for inst, clock in br.INSTANCES.items():
+        idx = 0
+        for inst, base_clock in br.INSTANCES.items():
+            clock = (machine_clock or br.MACHINE) if base_clock == br.MACHINE else base_clock
+            if mixed_machine_clock and base_clock == br.MACHINE:
+                clock = br.MACHINE if idx == 0 else br.MACHINE_REFCLK
+                idx += 1
             fifo = inst.rsplit('|', 1)[0]
             for stage in br.STAGES:
                 for s in sorted(br.SOURCE_RESETS if source is None else {source}):
@@ -82,6 +88,21 @@ class BridgeResetTests(unittest.TestCase):
             with self.subTest(**{k: str(v) for k, v in kwargs.items()}), tempfile.TemporaryDirectory() as t:
                 with self.assertRaisesRegex(BuildError, message):
                     br.review_reports(self.reports(t, **kwargs))
+
+    def test_accepts_machine_refclk_in_rdc_and_paths_while_requiring_consistency(self):
+        rows = [row(br.ROWS[0]), row(br.ROWS[1], c0=br.MACHINE_REFCLK), VIDEO]
+        self.assertEqual(output_reset.findings(rdc(rows), bridge=True)['violations'], 1)
+        bad_rows = [row(br.ROWS[0]), row(br.ROWS[1], c0='other|machine_clock'), VIDEO]
+        with self.assertRaises(BuildError):
+            output_reset.findings(rdc(bad_rows), bridge=True)
+        with tempfile.TemporaryDirectory() as t:
+            result = br.review_reports(self.reports(t, machine_clock=br.MACHINE_REFCLK))
+            self.assertEqual(result['path_count'], 4 * 3 * 4 * 2)
+            mclocks = {info['clock'] for inst, info in result['instances'].items() if br.INSTANCES[inst] == br.MACHINE}
+            self.assertEqual(mclocks, {br.MACHINE_REFCLK})
+        for kwargs in (dict(machine_clock='other|machine_clock'), dict(mixed_machine_clock=True)):
+            with tempfile.TemporaryDirectory() as t, self.assertRaisesRegex(BuildError, 'changed/duplicate reset timing path'):
+                br.review_reports(self.reports(t, **kwargs))
 
     def test_the_basis_cites_where_the_synchronizers_are_fixed(self):
         doc = br.__doc__
