@@ -97,7 +97,9 @@ A port must meet all of these:
   `pll_calc.best_retune_cascade` picks the frequency that brings every
   setting closest. Quartus cannot cascade an IOPLL into an HVIO IOPLL, so the
   first stage runs at twice that reference and a fabric register (`mid_div`)
-  halves it. Both stages use normal compensation; NES comes to 24.5 ppm
+  halves it. The first stage uses normal compensation and the HVIO IOPLL
+  direct, which keeps the core's clocks near where one HVIO IOPLL on
+  `CLK_50M` puts them; NES comes to 24.5 ppm
   (NTSC) and 14.1 ppm (PAL). A setting still more than 200 ppm off is
   refused.
   These wrapper renames are the only edits the shell makes to a port's
