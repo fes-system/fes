@@ -1,23 +1,28 @@
 # DE25 kit development and HIL
 
-DE25-Nano kits are interchangeable. J8G is serial `TRWU8J8G`, kit id
-`de25-j8g`. CBL is serial `TRWU8CBL`, kit id `de25-cbl`. CBL is a normal
-DE25 kit. It is not on recovery hold.
+DE25-Nano kits are interchangeable and discovered dynamically by
+`de25_pool.py` from `DE25_KIT_STATUS_DIR` (default `~/kit-status`) via
+`de25-<SERIAL>-STATUS.md` files (currently J8G `TRWU8J8G` / `de25-j8g`, CBL
+`TRWU8CBL` / `de25-cbl`, plus any newly added DE25 serials; short name = last
+3 characters of serial, `kit_id = de25-<short>`).
 
-Any core is fine on either kit. Each kit has its own ledger
+Any core is fine on any free DE25 kit. Each kit has its own ledger
 (`~/kit-status/de25-<SERIAL>-STATUS.md`), locks, serial-bound identity check
-and restore baseline. One job per kit. A DE10 kit cannot satisfy a DE25 check.
+and restore baseline (`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`).
+One job per kit. A DE10 kit cannot satisfy a DE25 check.
 
-Both kits share one physical HDMI capture switch. Capture defaults to J8G
+DE25 kits share one physical HDMI capture switch. Capture defaults to J8G
 (`TRWU8J8G`). CBL (`TRWU8CBL`) has a USB fault, so automated non-video tests
-use CBL and video stays on J8G (Deano, 2026-12-15). Jobs that need video, and
-jobs that do not declare video, go to J8G and wait for it.
-`de25_pool.py --kit CBL` refuses a video job while capture is on J8G.
-Non-video jobs (`--needs-video no`) prefer CBL. `DE25_HDMI_SWITCH=J8G` still
-pins capture to J8G. `DE25_HDMI_SWITCH=CBL`, or the word `CBL` in the
-`DE25_HDMI_SWITCH` file next to `de25_pool.py`, selects CBL when the switch
-has been moved there. The capture node is `/dev/v4l/by-id/fes-ms2109-hil`.
-Do not open the raw MS2109 device.
+use a non-capture kit (such as CBL or another discovered board) and video stays
+on J8G (Deano, 2026-12-15). Jobs that need video, and jobs that do not declare
+video, go to the kit with HDMI capture and wait for it.
+`de25_pool.py --kit <SHORT>` refuses a video job on any kit without capture.
+Non-video jobs (`--needs-video no`) prefer a free kit without capture so the
+capture kit stays free for video. `DE25_HDMI_SWITCH=J8G` pins capture to J8G.
+`DE25_HDMI_SWITCH=<SHORT|SERIAL>`, or that token in the `DE25_HDMI_SWITCH`
+file next to `de25_pool.py`, moves capture when the physical switch is moved.
+The capture node is `/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw
+MS2109 device.
 
 Bare-metal TamaGo (`platform/embedded/`) needs exact-head HIL on a DE25 kit.
 A flaky result is investigated and rerun, not waived. SD boot trials need no
@@ -44,12 +49,13 @@ The pre-existing `.UART.lock` and `.reader.lock` are for those separate
 interfaces and do not replace the kit claim.
 
 Direct runs can use [scripts/powerboat/de25_pool.py](../scripts/powerboat/de25_pool.py)
-with `--wait` (and optional `--owner`, `--wait-timeout`, or `--kit CBL|J8G`) to
+with `--wait` (and optional `--owner`, `--wait-timeout`, or `--kit <SHORT|SERIAL>`) to
 join the file-backed FIFO lease queue (`DE25_QUEUE_DIR`, default
 `/home/deano/fes-hil/locks/de25-queue`). Each queued waiter holds an exclusive
 `flock` on its own ticket file so crashed processes are pruned automatically,
-and video jobs waiting on `J8G` do not block non-video (`--needs-video no`)
-jobs from claiming `CBL`. Inspect the queue read-only with `--queue`. When
+and video jobs waiting on the capture kit (default `J8G`) do not block non-video
+(`--needs-video no`) jobs from claiming any free non-capture kit (`CBL` or
+another discovered DE25 kit). Inspect the queue read-only with `--queue`. When
 invoking [scripts/powerboat/hil-de25-core.sh](../scripts/powerboat/hil-de25-core.sh)
 under `--wait`, `de25_pool.py` exports `DE25_POOL_HELD=1`, `DE25_SERIAL`, and
 a per-invocation `DE25_CLAIM_TOKEN` so the child inherits the held claim cleanly
@@ -92,7 +98,7 @@ or model.
 
 #### Pull requests
 
-`scripts/powerboat/de25_hilq.py` gives every D25 pull request the selection
+`scripts/powerboat/de25_hilq.py` gives every DE25 pull request (`kit_target() == "DE25"`) the selection
 `de25:pr`. A `core:de25-<name>` or `core:de25-all` label does not widen that
 selection. The poller does not set `seal_producer` again when
 `builds/<pr>-<sha8>/seal.result` is a finished `DONE` or `FAIL` line,
@@ -167,10 +173,10 @@ Automatic exact-head HIL
 exercises MENU through the normal volatile `fogcast core-load` path and other
 packages through the normal install/launch lifecycle, compatibility checks, and
 supported input path. The locked idle MENU is captured before and after as
-restore evidence. The D25 smoke reads named ROM state only when the package
+restore evidence. The DE25 smoke reads named ROM state only when the package
 descriptor declares a ROM, checks post-stop idleness through the paired
 session API, and fails closed if its generated API/ROM/idle probes do not
-compile and match the D25 host. The MENU rejection was an explicit runtime
+compile and match the DE25 host. The MENU rejection was an explicit runtime
 policy in `NativeHardware::LoadCoreInternal`: MENU was restricted to idle
 configuration. The deployed agent endpoint and format-2 package reader were
 present. The DE25 runtime now admits MENU for volatile development `core-load`;
@@ -208,7 +214,7 @@ descriptor, then checks that recording Stop and core Stop remove the reader.
 It rejects the retired capture after relaunch and makes another verified
 recording on the new generation. Nothing in that test changes the boot image.
 
-For packages other than MENU and pc386 the D25 smoke passes both saved core frames (`10-core`
+For packages other than MENU and pc386 the DE25 smoke passes both saved core frames (`10-core`
 and `11-core`) to the exact head's `scripts/de25_boot_screen.py` and writes its
 output to `boot-screen.json`; a recognised boot screen is a `boot_screen` check,
 and a core the utility does not know (exit 3) adds no check. To check a capture
@@ -247,7 +253,7 @@ acceptance.
 
 ## Dreamcast framebuffer diagnostics
 
-For Dreamcast gameplay, timing and guest image diagnostics, J8G and CBL can
+For Dreamcast gameplay, timing and guest image diagnostics, DE25 kits can
 run at the same time under independent claims. Select a free board with
 `de25_pool.py --needs-video no` on Powerboat. Hold its locks, write the
 owner, PR, head and evidence path to its ledger, and use that serial's
@@ -388,21 +394,21 @@ claimed and trigger the documented recovery path; do not report HIL PASS.
 ## Main baseline promotion and recovery
 
 DE25 main promotion is recorded in `current-restore-de25.json` independently
-from the Kit A/B promotion. The D25 promotion runner serializes on
+from the Kit A/B promotion. The DE25 promotion runner serializes on
 `hilq-state/de25-baseline-promote.lock`; it builds from fetched main with the
 DE25 Quartus Pro 26.3 MENU and ZX81 producers, runs both exact packages on J8G,
 and publishes only `current-restore-de25.json` after both smokes and the final
 restore verifier pass. It never edits the Kit A/B baseline.
 
-Before each exact-head package smoke, the Powerboat D25 runner also builds and
+Before each exact-head package smoke, the Powerboat DE25 runner also builds and
 installs a managed DE25 kit-software bundle from that same full FES revision.
 It checks that the active `mister-runtime` executable digest equals the
 bundle manifest, then reactivates the recorded baseline bundle before running
 the restore verifier. Bundle installation and activation use the ordinary
 managed software-release client; no image or boot configuration changes.
 
-The independent D25 timer stays enabled only after the first promotion passes
-cleanly. A failed promotion leaves the timer disabled and the prior D25
+The independent DE25 timer stays enabled only after the first promotion passes
+cleanly. A failed promotion leaves the timer disabled and the prior DE25
 baseline unchanged.
 
 ### J8G serial-checked recovery
@@ -420,7 +426,7 @@ and whether a login prompt exists;
 the production image removes the serial getty, so recovery uses the enabled
 kernel SysRq console path rather than an assumed login.
 
-When network restore fails, keep the D25 claim and both locks. Before using a
+When network restore fails, keep the DE25 claim and both locks. Before using a
 serial reboot, verify that Stop completed and J8G returned to MENU. An HPS
 reset can leave an older HPS-window bitstream running and stall the next boot
 ([#2245](https://github.com/DeanoC/fes/issues/2245)). If Stop fails or the
@@ -485,7 +491,7 @@ python3 scripts/powerboat/de25-image-gate.py --release-b /absolute/release-b \
   --owner NAME --pr PR
 ```
 
-Under the D25 claim and both ledger locks it runs, all through `fes-update`:
+Under the DE25 claim and both ledger locks it runs, all through `fes-update`:
 
 1. G1: update from baseline image A to B, through reboot, trial and confirm.
 2. G2: rollback from B to A, through trial and confirm. The post-confirm
@@ -522,14 +528,15 @@ Nothing on DE25 watches a runtime that hangs after its image is confirmed;
 the trial guard covers boot only
 ([#2535](https://github.com/DeanoC/fes/issues/2535)).
 
-## CBL is already a DE25 kit
+## Adding DE25 kits to the pool
 
-CBL (`TRWU8CBL`) is in normal use for automated non-video work, with its own
-ledger, locks and restore baseline. Video and HDMI capture stay on J8G.
-Do not reuse J8G's address, host key or baseline. A new DE25 board
-still needs its own serial, MAC, SSH host key, image, bundle, retained card
-backup, ledger, locks and restore record before anyone claims it. J8G's
-promotion runner does not update CBL's baseline; CBL promotion stays per kit.
+CBL (`TRWU8CBL`) is in normal use alongside J8G (`TRWU8J8G`), each with its own
+ledger, locks and restore baseline. Any newly provisioned DE25 board is discovered
+automatically by `de25_pool.py` once its `~/kit-status/de25-<SERIAL>-STATUS.md`
+ledger, locks, serial, MAC, SSH host key, image, bundle, retained card backup,
+and restore baseline (`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`)
+are in place. Do not reuse another kit's address, host key or baseline. J8G's
+promotion runner does not update other kits' baselines; promotion stays per kit.
 
 ## Evidence boundary
 
