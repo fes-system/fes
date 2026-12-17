@@ -29,10 +29,11 @@ MACHINE = BENCHES['machine'][1]
 SDRAM_RTL = ROOT / 'cores/fes-common/rtl/sdram'
 SDRAM_SIM = ROOT / 'cores/fes-common/sim/sdram'
 # cdi_core on the DE25's board SDRAM at 90 MHz, CAS 3: the part numbers from
-# the part tables, the read sample of the 100 MHz CAS 3 row (a board figure,
-# not yet measured at 90 MHz) and its capture phase as the PHY places it.
+# the part tables, and a read sample near the 100 MHz CAS 3 row's 15583 ps (a
+# board figure, not yet measured at 90 MHz) where the PLL can put the capture
+# clock: 245 steps of its 3060 MHz VCO's eighth, 10008 ps.
 CORE_CLK_PS = 11111
-CORE_READ_SAMPLE_PS = 15583
+CORE_READ_SAMPLE_PS = 15564
 CORE_STEPS = 8
 
 

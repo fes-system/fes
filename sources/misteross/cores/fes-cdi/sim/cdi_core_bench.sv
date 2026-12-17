@@ -10,7 +10,7 @@ module cdi_core_bench #(
     parameter integer CAS = 3,
     parameter integer OPEN_ROW = 1,
     parameter integer BANK_LOW = 0,
-    parameter integer READ_SAMPLE_PS = 15583,
+    parameter integer READ_SAMPLE_PS = 15564,
     parameter integer CAPTURE_PS = 10028,
     parameter integer STEPS = 8,
     parameter integer REFRESH_POSTPONE = 8,

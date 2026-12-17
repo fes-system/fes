@@ -1,0 +1,75 @@
+# DE25 CD-i
+
+This lane puts the [FES CD-i](../../../cores/fes-cdi/README.md) (`cdi_core`,
+a 490 with its memories in one SDRAM) behind the DE25-Nano's standard shell,
+as the [Atari ST](../atari-st/README.md) has it. It provides:
+
+- the managed board recipe's computer transport;
+- a launch-time upload of the 490's 512 KiB system ROM;
+- the board SDRAM at 90 MHz;
+- frames written into HPS DDR for CPU-HDMI;
+- the session display;
+- the I2S audio output in stereo.
+
+It has a simulated component and a Quartus project on the shared builder. It
+has no producer or recipe yet. It has never run on a kit.
+
+## What is here
+
+| Part | Where |
+| --- | --- |
+| Shell | `../shared-rtl/fes_cdi_core.sv`. It does five things: the firmware-upload endpoint, writing the ROM through `cdi_core`'s load port while the machine is held; the mailbox with the session display and audio; resets; `fes_sdram_de25` for both chips; and a packer that writes the MCD212's picture as `FVC1` (BGRX8888) beats, four pixels a beat. |
+| Component | `fes_de25_cdi_standard.v` and `_hw.tcl`. They come from the ST's: the same transport, HPS window, capture writer and session display, with `fes_de25_raw_capture_dyn` given a 768-pixel stride and `FVC1`. |
+| Clocks | `machine_pll.ip`, from `CLOCK1_50` through one 3060 MHz VCO: 30 MHz for the machine, 12.289156 MHz for the audio master (48.0045 kHz, 94 ppm fast), 90 MHz for the SDRAM controller (rising edges on the machine's), and 90 MHz 10.008 ns later for the read capture. `cdi-clocks.sdc` is the ST's, with DRAM_CLK from output 2 and the capture multicycle on `dq_capture`. |
+| Spec | `build.py`, for `../machine/board.py`; `STEREO` gives the right channel a wire of its own. |
+| Bench | `make sim`: `cdi_standard_bench.sv` and `standard_tb.cpp`, with the component and two timing-checking SDRAM chips. |
+| Contracts | `make test`: the files staged, the PLL's asked clocks, the capture phase against the read sample, the stride and the stereo top. |
+
+## What the bench shows
+
+The bench runs its own 512 KiB program, not the 490's ROM, and checks five
+things:
+
+- The mailbox: capabilities, the upload's Info, and a release refused before
+  the upload.
+- The upload: the program is written with its CRC and the state reaches 2.
+- A boot: a release, then the program draws plane A full of one CLUT colour.
+  The run must give a 768x280 frame in HPS DDR whose every pixel is that
+  colour.
+- A hold and release: the program draws its frame again. The ROM survives
+  the hold and the SDRAM is not reset by it.
+- No window, transport or chip timing fault, and refresh keeping up
+  throughout.
+
+Mutations it catches:
+
+- the ROM's bytes unswapped;
+- the pixel's channels as RGBX;
+- the SDRAM reset tied to the hold.
+
+## Not done, and what is not known
+
+- **No disc and no pointers.** The tray is shut on an empty drive. Both
+  pointers are held off the picture. The HPS sector ring and
+  `fes.pointer.absolute` are the next steps.
+- **The 490's ROM has not run through the component.** That it boots rests
+  on `cdi_core`'s runs in the core README with the same SDRAM model, together
+  with this bench's upload.
+- **Sound is not checked through the shell.** The bench looks at no audio.
+  With no disc the player makes no sound on its own. The stereo wiring is
+  checked only as text. The MCD221's 37.8 kHz (or 18.9 kHz) samples are held
+  into the 48 kHz output, not resampled. A resampler is the alternative if
+  the held samples sound rough.
+- **The capture phase is provisional.** 15.564 ns (10.008 ns from the
+  controller's edge) is the nearest the PLL places to the 100 MHz CAS-3 row's
+  sample time. No check fit has set it for 90 MHz.
+- **A frame's geometry is its field's predecessor's.** The capture writer
+  latches the size at the start of a field. A frame after a change of width
+  therefore carries the old size for one field.
+- **A mid-line change of CF.** A CPU write that sets CF partway through a line
+  shows six more pixel slots on that line after its first blanking edge. The
+  packer counts that line twice, which happened once in the bench. What the
+  MCD212 does in that case is not known.
+- **Timing.** A probe fit of `cdi_core` and the controller alone, with
+  virtual pins, used 9,098 ALMs and met 30/90 MHz. That says nothing of the
+  whole component, which has not been compiled.
