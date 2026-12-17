@@ -23,6 +23,7 @@ was agreed on 17 October; this update reconciles it with the native result.
 | [Concepts](concepts/README.md) | Portable interactive sketches, editable source and screenshots |
 | [Native references and Library target](references/README.md) | Current renderer captures, a proposed Library layout and reproduction commands |
 | [Core screens](references/core-screens/README.md) | Proposed per-computer screens for the tier 1 set and pc386: model, drives, games and disk creation |
+| [Settings Control Panel](settings-control-panel.md) | Vintage late-90s icon-grid Settings menu, DE25 Screen FX, Resolution/Hz modes and System/Game overrides |
 | [Acceptance](acceptance.md) | User tasks and the evidence required to assess the native result |
 
 Delivery status, owners, dependencies and PRs belong in GitHub issues and PRs

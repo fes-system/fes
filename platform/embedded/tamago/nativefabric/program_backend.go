@@ -66,6 +66,8 @@ type ProgramBackend struct {
 	c64Disks      *ProgramC64DiskSet
 	storage       ProgramStorageHandler
 	contentPage   ProgramContentPageProvider
+	gameCovers    map[string]string
+	artwork       map[string]ProgramArtworkAsset
 	pendingMu     sync.Mutex
 	pendingLaunch *pendingMenuLaunch
 }
@@ -256,6 +258,12 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 			return b.handleLibrarySettings(r)
 		case "/api/v1/kit/local-cores":
 			return b.handleKitLocalCores(r)
+		}
+		if strings.HasPrefix(path, "/api/v1/presentation/games/") {
+			return b.handlePresentationGame(r)
+		}
+		if strings.HasPrefix(path, "/api/v1/presentation/artwork/") {
+			return b.handlePresentationArtwork(r)
 		}
 		if strings.HasPrefix(path, "/api/v1/games/") {
 			return b.handleGameByID(r)

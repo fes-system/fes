@@ -18,6 +18,7 @@ Terasic DE25-Nano (`A5EB013BB23BE4SCS`).
   - `riscv` (`0xc0030005`, `fes.riscv`, `persona_riscv_b2` / `hdmi_pr_realcore_slot_riscv`)
   - `spectrum` (`0xc0030006`, `fes.spectrum`, `persona_spectrum_b2` / `hdmi_pr_realcore_slot_spectrum`, emitting `persona_spectrum_b2.slot0.rbf` -> `persona_spectrum.rbf`; requires an uploaded 16 KiB ROM via `fes.fabric.firmware-upload` `1.0` and provides a 128 KiB M20K dual-bank store for `fes.media.spectrum-tape` and `fes.media.spectrum-snapshot`)
   - `c64` (`0xc0030007`, `fes.c64`, `persona_c64_b2` / `hdmi_pr_realcore_slot_c64`, emitting `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`; requires an uploaded 36 KiB ROM via `fes.fabric.firmware-upload` `1.0` and provides a 174,848-byte M20K dual-bank store for `fes.media.c64-disk`)
+  - `pcxt` (`0xc0030008`, `fes.pcxt-dos`, `persona_pcxt_b2` / `hdmi_pr_realcore_slot_pcxt`, emitting `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`; requires an uploaded 73,728-byte BIOS+CGA/MDA font image via `fes.fabric.firmware-upload` `1.0`, claims the 256 MiB HPS DDR window via `pcxt_pr_window_memory` for 1 MiB guest RAM/ROM and 360 KiB writable floppy storage, and outputs 720p60 CGA/MDA/Hercules via `pcxt_video_dynamic` + Agilex 5 M20K `pcxt_pr_video_dpram`)
 
 ## Resource & Timing Summary (5-Persona Sealed Build `45f7c1b24f6a549a30c3e8213bf1e9a2`)
 Sealed with Quartus Prime Pro `26.3.0 Build 114` (`100.00%` static `root_partition` reuse,
@@ -71,6 +72,11 @@ Adding `c64` (`0xc0030007`, `fes.c64`) and synchronous PR `slot_inst.reset` (`re
 | `persona_spectrum_b2` | `0xc0030006` | `fes.spectrum` (`persona_spectrum.rbf`, `1,081,344` B, 16 KiB ROM + 128 KiB M20K store) | `19` | `0` | `1` | `+0.001 ns` |
 | `persona_c64_b2` | `0xc0030007` | `fes.c64` (`persona_c64.rbf`, `1,413,120` B, 36 KiB ROM + 174,848 B M20K D64 store) | `19` | `0` | `1` | `+0.001 ns` |
 
+### PC/XT Compile Proof (`601671c98017cbaa4b9043e89c850f02`)
+Adding `pcxt` (`0xc0030008`, `fes.pcxt-dos`), compile-only proof with Quartus Prime Pro `26.3.0 Build 114` (`--personas idle,pcxt`, `package_timing_admission: true`, `control_build_id=45748463ad74c953f537d4a1215ce510`, `root_qdb_sha256=07d42cac68e85e66873887d05f6cb179c7b99c9b5336e9e5ef8e8575dcad30f4`, `pof0=0x01000000` / `e393bda199c7b40e24f508b6e1a60e75c0ac18e0fc3b06e8e740a0a8f13be0f4`, `100.00%` static `root_partition` reuse, `0/19` negative STA rows across `pr_base_b2` / `persona_idle_b2` / `persona_pcxt_b2`, `shell.core.rbf` `1,355,776` bytes, `persona_pcxt_b2.slot0.rbf` `1,400,832` bytes, `integrity: OK`):
+- `slot_inst` fit: `7,884.2 / 37,840 ALMs` (`20%`), `188 / 301 M20Ks` (`62%`), `0 / 135 DSPs` (`1` Critical Warning `19854` for PR RAM init values).
+- STA slack (`persona_pcxt_b2`): Setup `100 MHz +2.971 ns` / `74.25 MHz +2.763 ns` / `HDMI_TX_CLK +0.998 ns`, Hold worst `0.000 ns`. Exact-head DE25 kit HIL remains pending.
+
 ## Live DE25-Nano Hardware Acceptance (`de25-cbl` / `TRWU8CBL`)
 Verified live on `de25-cbl` at code commit `1d9134ab1` using `de25-hdmi-pr-shell` against
 the sealed 5-persona bundle (`--verify-only` + `--run-cycle` with persistent 720p60 scanout
@@ -114,3 +120,71 @@ python3 sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.
   --verify-key /path/to/ed25519-pub.pem \
   --require-signature
 ```
+
+### Bundle schema and `control_build_id`
+`manifest.json` `format` is the bundle schema version; the current one is `2`.
+The `de25-hdmi-pr-shell-v1` contract name and the PR control interface version
+are separate and do not change with it.
+
+Format 2 derives `control_build_id`, the controller BUILD_ID compiled into the
+static shell, from the static shell alone. Changing only a persona leaves it the
+same. The manifest's `static_shell` object holds:
+
+- `source_inputs`: the build-record digests under the static roots
+  (`STATIC_SOURCE_ROOTS` plus the producer's script imports). These include the
+  static RTL, the idle slot, `quartus.lock`, and `hps/vendor.lock.toml`, which
+  pins the vendor archive. The persona-only wrappers and SDCs in this directory
+  (`PERSONA_SHELL_FILES`) are left out, as is the persona tooling the record
+  always carries (`PERSONA_TOOL_ROOTS`).
+- `tools`: every Quartus tool identity.
+- `parameters`: device, programming profile, HPS initialization, Logic Lock
+  regions, interface and clock/reset digests, clocks, and source-closure policy.
+
+`control_build_id` is the first 32 hex digits of
+`SHA-256("fes-de25-hdmi-pr-static-control-v1" || 0x00 || canonical_json(static_shell))`.
+Canonical JSON uses sorted keys, no whitespace, and ASCII escapes.
+
+The full `build_id` still identifies the whole bundle, personas included.
+`execution_sha256` is left out of the static identity because it hashes the
+build host.
+
+Every verifier checks that `static_shell` is a projection of `build-inputs.json`:
+each source digest, the tools, and each static parameter must match. The
+verifiers are this producer, FogCast `internal/hdmiprshell`, libmister-runtime
+`de25_hdmi_pr_shell.cpp` and TamaGo `prshell`. All of them refuse format 1
+bundles, and a format 2 bundle whose `control_build_id` uses the old
+`build_id` derivation. Format 1 bundles must be rebuilt.
+
+### Build cache
+The producer reuses compiled parts across runs. It compiles `pr_base_b2` only
+when the static snapshot is not cached, and compiles only the personas without
+a cache entry. It then signs off and seals the bundle from cached and fresh
+parts together. A cached part gives the same bundle bytes as a fresh build of
+the same inputs.
+
+- Location: `--build-cache-dir`, else `$FES_DE25_HDMI_PR_CACHE_DIR`, else
+  `$XDG_CACHE_HOME/fes/de25-hdmi-pr-shell` (`~/.cache/...`). The producer
+  refuses a directory inside the source tree or overlapping
+  `--toolchain-cache-root`. `--no-build-cache` compiles everything and neither
+  reads nor writes the cache.
+- Static snapshot entry (`static/<key>.json`): `root_b2.qdb`, the packaged
+  `shell.core.rbf`, the `pr_base_b2` compile row (timing and SOF POF0 evidence)
+  and the `shell.core.rbf` PFG integrity row. Its key is a SHA-256 over the
+  manifest's `static_shell` (static source inputs, tools and parameters), so a
+  persona-only change reuses it.
+- Persona entry (`persona/<key>.json`): the persona's `slot0` RBF and its
+  compile row (timing, root-partition reuse, `slot0` integrity and POF0). Its key
+  binds the static key, `root_qdb_sha256`, the persona spec and the persona's
+  own record inputs: its roots, its persona-only shell files and the persona
+  tooling.
+- File bytes live in `blobs/<sha256>`. Every file and entry is written to
+  `tmp/`, fsynced and renamed into place.
+- On reuse the producer re-hashes every blob as it copies it and re-runs the
+  sign-off row checks on the cached evidence. An entry whose bytes, identity or
+  `root_qdb_sha256` differ is rejected and that part is rebuilt.
+- The producer writes entries only after the whole build passes sign-off and the
+  end-of-build input re-check. A failed build caches nothing.
+- `build-summary.json` records the cache directory, each part's key, whether
+  it came from `cache` or was `compiled`, any rejection reason,
+  `compiled_revisions` and `parts_sha256`. The sealed bundle format does not
+  change.

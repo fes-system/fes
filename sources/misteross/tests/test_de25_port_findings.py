@@ -1,6 +1,7 @@
 """MiSTer port signoff tables (scanout/machine_findings.py PORT_POLICY)."""
 from pathlib import Path
 import tempfile
+import re
 import unittest
 from unittest import mock
 
@@ -40,6 +41,58 @@ class PortTableTests(unittest.TestCase):
         drc = LOOP % (E + 'scaler|lc|combout')
         with self.assertRaisesRegex(m.BuildError, 'inside emu'):
             m.review(drc, '', m.port_bases('mister.demo'), m.PORT_POLICY)
+
+    PIPELINE = ('Status: Failed\n'
+                '; FLP-40006 - Pipelining Registers That Might Be Recoverable ; Low ; 1 ;\n'
+                '; FLP-40006 - Pipelining Registers That Might Be Recoverable ;\n'
+                '; Bus Name ; Recommended Pipelining Stage Adjustment ; '
+                'Minimum Average Slack of One Bit Across Bus ; Bus Width ; Waived ;\n'
+                '; %s ; -1 ; 45.92 ; 28 ; ;\n')
+    PIPELINE_BASIS = ('version = 1\n[[basis]]\nrule = "FLP-40006"\nname = "bus"\ncount = 1\n'
+                      'match = { 0 = \'%s\' }\nqualifier = "reviewed"\n')
+
+    def test_a_port_basis_names_a_bus_inside_emu(self):
+        self.table(self.PIPELINE_BASIS % '<emu>mycore\\|bits')
+        entries = m.review(self.PIPELINE % (E + 'emu|mycore|bits'), '', m.port_bases('mister.demo'), m.PORT_POLICY)
+        self.assertEqual([(e['id'], e['groups'][0]['rows']) for e in entries], [('FLP-40006', 1)])
+        self.table(self.PIPELINE_BASIS % (m.re.escape(E) + 'scaler\\|bits'))
+        with self.assertRaisesRegex(m.BuildError, 'inside emu'):
+            m.review(self.PIPELINE % (E + 'scaler|bits'), '', m.port_bases('mister.demo'), m.PORT_POLICY)
+
+    TENSION = ('Status: Failed\n'
+               '; TMC-20602 - Registers with High Timing Path Endpoint Tension ; Low ; %d ;\n'
+               '; TMC-20602 - Registers with High Timing Path Endpoint Tension ;\n'
+               '; Register Name ; Register Location ; Number of Endpoints ; Endpoint Centroid ; '
+               'Average Distance of Endpoints to Centroid ; Total Distance of Endpoints to Centroid (Tension) ; '
+               'Waived ;\n')
+    TENSION_ROW = '; %s ; (57, 35) ; 11297 ; (75, 25) ; 28 ; 325383 ; ;\n'
+    TENSION_BASIS = ('version = 1\n[[basis]]\nrule = "TMC-20602"\nname = "tension"\n'
+                     'match = { 0 = \'%s\' }\nqualifier = "reviewed"\n')
+
+    def test_a_tension_basis_names_registers_inside_emu_without_a_count(self):
+        self.table(self.TENSION_BASIS % '<emu>mycore\\|pc\\[\\d+\\]')
+        for rows in (1, 3):
+            drc = self.TENSION % rows + ''.join(self.TENSION_ROW % (E + 'emu|mycore|pc[%d]' % i) for i in range(rows))
+            entries = m.review(drc, '', m.port_bases('mister.demo'), m.PORT_POLICY)
+            self.assertEqual([(e['id'], e['groups'][0]['rows']) for e in entries], [('TMC-20602', rows)])
+        drc = self.TENSION % 1 + self.TENSION_ROW % (E + 'emu|mycore|sp')
+        with self.assertRaisesRegex(m.BuildError, 'matches 0 bases'):
+            m.review(drc, '', m.port_bases('mister.demo'), m.PORT_POLICY)
+        self.table(self.TENSION_BASIS % (m.re.escape(E) + 'scaler\\|acc'))
+        with self.assertRaisesRegex(m.BuildError, 'inside emu'):
+            m.review(self.TENSION % 1 + self.TENSION_ROW % (E + 'scaler|acc'), '', m.port_bases('mister.demo'),
+                     m.PORT_POLICY)
+
+    def test_only_tension_and_pipelining_may_leave_out_their_count(self):
+        self.table(self.BASIS.replace('count = 1\n', '') % '<emu>x')
+        with self.assertRaisesRegex(m.BuildError, 'basis fields'):
+            m.port_bases('mister.demo')
+        # A pipelining hint present in some fits only: none, or one, row.
+        self.table(self.PIPELINE_BASIS.replace('count = 1\n', '') % '<emu>mycore\\|bits')
+        [basis] = m.port_bases('mister.demo')
+        self.assertIsNone(basis['count'])
+        [entry] = m.review(self.PIPELINE % (E + 'emu|mycore|bits'), '', m.port_bases('mister.demo'), m.PORT_POLICY)
+        self.assertEqual(entry['groups'][0]['rows'], 1)
 
     def test_a_port_table_needs_exact_counts_and_its_version(self):
         for text, message in ((self.BASIS.replace('count = 1', 'count = 0') % '<emu>x', 'exact and positive'),
@@ -148,6 +201,45 @@ class ArmCropConstantTests(unittest.TestCase):
             other[column] = value
             with self.subTest(column=column), self.assertRaisesRegex(m.BuildError, 'matches 0 bases'):
                 m.review(res_report([other]), '', self.shell.BASES, m.PORT_POLICY)
+
+
+CDC_COLUMNS = ['From', 'To', 'From Clock', 'To Clock', 'Synchronizer Chain Length', 'Waived']
+
+
+def cdc_report(rows):
+    rule = 'CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized'
+    body = ''.join('; ' + ' ; '.join(row) + ' ;\n' for row in rows)
+    return (f'; {rule} ; High ; {len(rows)} ; 0 ; synchronizer ;\n'
+            f'Status: FAIL\n; {rule} ;\n; ' + ' ; '.join(CDC_COLUMNS) + ' ;\n' + body)
+
+
+class FrameStatusTests(unittest.TestCase):
+    NAMES = ('min-scanout-frame-started-ok', 'min-scanout-frame-underflow')
+
+    def setUp(self):
+        self.shell = m.table_module(m.PORT_SHELL_TABLE, 'de25_mister_shell_signoff_frame_status')
+        self.by_name = {basis['name']: basis for basis in self.shell.BASES}
+
+    def test_only_the_frame_status_crossings_may_be_absent(self):
+        self.assertEqual({b['name'] for b in self.shell.BASES if 'minimum' in b}, set(self.NAMES))
+        for name in self.NAMES:
+            self.assertEqual((self.by_name[name]['minimum'], self.by_name[name]['count']), (0, 1))
+
+    def test_a_frame_status_basis_covers_none_or_one_row_never_two(self):
+        basis = self.by_name['min-scanout-frame-started-ok']
+        mem = E + 'display|memory|'
+        pixel, sys_clock = (basis['match'][i].replace('\\', '') for i in (2, 3))
+        row = [mem + 'frame_started_ok_pix', mem + 'frame_started_ok_cap', pixel, sys_clock, '2', '']
+        other = [mem + 'other_pix', mem + 'other_cap', pixel, sys_clock, '2', '']
+        rest = m.advisory('CDC-50001', 'rest', 0, re.escape(mem + 'other_pix'), 'test')
+        sdc = '\n'.join(basis['sdc'])
+        for rows, covered in (([other], 0), ([row, other], 1)):
+            [entry] = m.review(cdc_report(rows), sdc, (basis, rest), m.PORT_POLICY)
+            self.assertEqual(entry['groups'][0]['rows'], covered)
+        with self.assertRaisesRegex(m.BuildError, 'covers 2 rows, reviewed 0..1'):
+            m.review(cdc_report([row, row]), sdc, (basis, rest), m.PORT_POLICY)
+        with self.assertRaisesRegex(m.BuildError, 'constraint not in the compiled SDC'):
+            m.review(cdc_report([other]), '', (basis, rest), m.PORT_POLICY)
 
 
 if __name__ == '__main__':

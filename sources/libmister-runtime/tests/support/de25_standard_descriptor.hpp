@@ -22,7 +22,7 @@ inline mister::CoreDescriptor De25MisterShellDescriptor(const char* core="mister
  d.abi={"fes.mister-shell",1,0};d.build.id="0123456789abcdeffedcba9876543210";
  d.interfaces={{"fes.video.fixed-720p60",1,0,true},{"fes.audio.pcm-s16-stereo-48k",1,0,true},
   {"fes.video.session-display",1,0,true},{"fes.fabric.video.display-plane",1,0,true},
-  {"fes.fabric.de25-scanout",1,3,true}};
+  {"fes.fabric.de25-scanout",1,3,true},{"fes.gamepad",1,0,true}};
  return d;
 }
 // A ZX81-family package (boards/de25nano/producers/build_zx81_package.py)
