@@ -105,13 +105,16 @@ func (f *fakePrIO) Write32(off, val uint32) error {
 }
 
 type fakeBridgeIO struct {
-	pr      *fakePrIO
-	gpo     uint32
-	gpi     uint32
-	winOpen bool
-	persona uint32
-	caps    uint32
-	resets  int
+	pr           *fakePrIO
+	gpo          uint32
+	gpi          uint32
+	winOpen      bool
+	persona      uint32
+	caps         uint32
+	resets       int
+	firmware     []byte
+	firmwareSize uint32
+	commands     []uint32
 }
 
 func (b *fakeBridgeIO) Read32(off uint32) (uint32, error) {
@@ -149,7 +152,31 @@ func (b *fakeBridgeIO) Write32(off, val uint32) error {
 		ackMask = cg.FesComputerAckMask
 	}
 	var resp uint16
+	var gpError uint32
+	b.commands = append(b.commands, opcode)
 	switch opcode {
+	case cg.FesFirmwareUploadOpcodeInfo:
+		if b.firmwareSize == 0 {
+			gpError = cg.FesComputerErrorMask
+			resp = uint16(cg.FesComputerErrorInvalidOpcode)
+			break
+		}
+		switch index {
+		case cg.FesFirmwareUploadInfoBytesLow:
+			resp = uint16(b.firmwareSize)
+		case cg.FesFirmwareUploadInfoBytesHigh:
+			resp = uint16(b.firmwareSize >> 16)
+		case cg.FesFirmwareUploadInfoState:
+			if uint32(len(b.firmware)) == b.firmwareSize {
+				resp = uint16(cg.FesFirmwareUploadStateReady)
+			}
+		case cg.FesFirmwareUploadInfoReceivedLow:
+			resp = uint16(len(b.firmware))
+		case cg.FesFirmwareUploadInfoReceivedHigh:
+			resp = uint16(uint32(len(b.firmware)) >> 16)
+		}
+	case cg.FesFirmwareUploadOpcodeData:
+		b.firmware = append(b.firmware, byte(arg), byte(arg>>8))
 	case cg.FesComputerOpcodeIdentity:
 		bhex := make([]byte, 16)
 		raw, _ := hex.DecodeString(strings.Repeat("0", 24) + hex32(b.persona))
@@ -183,7 +210,7 @@ func (b *fakeBridgeIO) Write32(off, val uint32) error {
 		_ = arg
 		resp = 0
 	}
-	b.gpi = cg.FesComputerSignature | ackMask | uint32(resp)
+	b.gpi = cg.FesComputerSignature | ackMask | gpError | uint32(resp)
 	return nil
 }
 
@@ -321,10 +348,10 @@ func makeSyntheticBundleMembers(t *testing.T, priv ed25519.PrivateKey) map[strin
 		return r
 	}
 	tsObj := map[string]any{
-		"contract":                contractName,
-		"format":                  1,
+		"contract":                 contractName,
+		"format":                   1,
 		"package_timing_admission": true,
-		"pof0":                    map[string]any{"region_id": expectedRegionID, "hash": pofHash},
+		"pof0":                     map[string]any{"region_id": expectedRegionID, "hash": pofHash},
 		"revisions": map[string]any{
 			"pr_base_b2":       mkRev(false),
 			"persona_idle_b2":  mkRev(true),
@@ -349,12 +376,12 @@ func makeSyntheticBundleMembers(t *testing.T, priv ed25519.PrivateKey) map[strin
 		tsSHA := sha256Hex(tsRaw)
 		sig := ed25519.Sign(priv, SigningPayload(pkgID, biSHA, tsSHA))
 		sigDoc, _ := json.Marshal(map[string]any{
-			"algorithm":            "ed25519",
-			"build_inputs_sha256":  biSHA,
-			"format":               1,
-			"key_id":               KeyID(pub),
-			"package_id":           pkgID,
-			"signature":            base64.StdEncoding.EncodeToString(sig),
+			"algorithm":             "ed25519",
+			"build_inputs_sha256":   biSHA,
+			"format":                1,
+			"key_id":                KeyID(pub),
+			"package_id":            pkgID,
+			"signature":             base64.StdEncoding.EncodeToString(sig),
 			"timing_signoff_sha256": tsSHA,
 		})
 		members["signature.json"] = sigDoc
@@ -652,14 +679,52 @@ func TestSessionLifecycleAndFailures(t *testing.T) {
 	if err != nil || st.ActivePersona != "zx81" || !st.CoreRunning || st.HotSwapCount != 1 {
 		t.Fatalf("switch zx81 failed: st=%+v err=%v", st, err)
 	}
+	for _, opcode := range bridgeIO.commands {
+		if opcode == cg.FesFirmwareUploadOpcodeBegin || opcode == cg.FesFirmwareUploadOpcodeData || opcode == cg.FesFirmwareUploadOpcodeCommit {
+			t.Fatal("non-ROM persona uploaded firmware")
+		}
+	}
+	bridgeIO.commands = nil
+	bridgeIO.firmwareSize = 1024
+	image := make([]byte, 1024)
+	for i := range image {
+		image[i] = byte(i)
+	}
+	if _, err := sess.SwitchPersonaWithFirmware(ctx, "zx81", false, image); err != nil {
+		t.Fatalf("firmware switch: %v", err)
+	}
+	if !bytes.Equal(bridgeIO.firmware, image) {
+		t.Fatal("uploaded firmware differs")
+	}
+	begin, data, commit, release := -1, -1, -1, -1
+	for i, op := range bridgeIO.commands {
+		switch op {
+		case cg.FesFirmwareUploadOpcodeBegin:
+			if begin < 0 {
+				begin = i
+			}
+		case cg.FesFirmwareUploadOpcodeData:
+			if data < 0 {
+				data = i
+			}
+		case cg.FesFirmwareUploadOpcodeCommit:
+			commit = i
+		case cg.FesComputerOpcodeExecution:
+			release = i
+		}
+	}
+	if !(begin >= 0 && begin < data && data < commit && commit < release) {
+		t.Fatalf("firmware command order: %v", bridgeIO.commands)
+	}
+	bridgeIO.firmwareSize = 0
 
 	st, err = sess.SwitchPersona(ctx, "486sx", true)
-	if err != nil || st.ActivePersona != "486sx" || !st.WindowOpen || !hw.zeroed || st.HotSwapCount != 2 {
+	if err != nil || st.ActivePersona != "486sx" || !st.WindowOpen || !hw.zeroed || st.HotSwapCount != 3 {
 		t.Fatalf("switch 486sx failed: st=%+v zeroed=%t err=%v", st, hw.zeroed, err)
 	}
 
 	st, err = sess.StopToIdle(ctx)
-	if err != nil || st.ActivePersona != "idle" || st.WindowOpen || st.CoreRunning || st.HotSwapCount != 3 {
+	if err != nil || st.ActivePersona != "idle" || st.WindowOpen || st.CoreRunning || st.HotSwapCount != 4 {
 		t.Fatalf("stop_to_idle failed: st=%+v err=%v", st, err)
 	}
 
@@ -733,7 +798,7 @@ func (i cacheCountingInfo) ModTime() time.Time { return i.mtime }
 
 type cacheCountingFile struct {
 	*bytes.Reader
-	info  cacheCountingInfo
+	info   cacheCountingInfo
 	onRead func(int)
 }
 

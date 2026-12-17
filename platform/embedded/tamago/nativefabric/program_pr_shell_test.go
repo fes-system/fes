@@ -265,21 +265,21 @@ func buildTestFHShellArchive(t *testing.T, shellBytes []byte) []byte {
 		"package_timing_admission": true,
 		"pof0":                     map[string]any{"region_id": "0x01000000", "hash": pofHash},
 		"revisions": map[string]any{
-			"pr_base_b2":       mkRev(false),
-			"persona_idle_b2":  mkRev(true),
-			"persona_zx81_b2":  mkRev(true),
+			"pr_base_b2":          mkRev(false),
+			"persona_idle_b2":     mkRev(true),
+			"persona_zx81_b2":     mkRev(true),
 			"persona_486sx_b2":    mkRev(true),
 			"persona_atari_st_b2": mkRev(true),
 		},
 	})
 
 	members := map[string][]byte{
-		"build-inputs.json":   []byte(biFull),
-		"manifest.json":       manRaw,
-		"timing-signoff.json": tsRaw,
-		"shell.core.rbf":      shellBytes,
-		"persona_idle.rbf":    idleBytes,
-		"persona_zx81.rbf":    zxBytes,
+		"build-inputs.json":    []byte(biFull),
+		"manifest.json":        manRaw,
+		"timing-signoff.json":  tsRaw,
+		"shell.core.rbf":       shellBytes,
+		"persona_idle.rbf":     idleBytes,
+		"persona_zx81.rbf":     zxBytes,
 		"persona_486sx.rbf":    sxBytes,
 		"persona_atari_st.rbf": stBytes,
 	}
@@ -414,7 +414,11 @@ func (io fakePRBridgeIO) Write32(off, val uint32) error {
 		ackMask = cg.FesComputerAckMask
 	}
 	var resp uint16
+	var gpError uint32
 	switch opcode {
+	case cg.FesFirmwareUploadOpcodeInfo:
+		gpError = cg.FesComputerErrorMask
+		resp = uint16(cg.FesComputerErrorInvalidOpcode)
 	case cg.FesComputerOpcodeIdentity:
 		bhex := make([]byte, 16)
 		p := io.hw.ctrlPersona
@@ -447,7 +451,7 @@ func (io fakePRBridgeIO) Write32(off, val uint32) error {
 	case cg.FesComputerOpcodeExecution:
 		resp = 0
 	}
-	io.hw.gpGpi = cg.FesComputerSignature | ackMask | uint32(resp)
+	io.hw.gpGpi = cg.FesComputerSignature | ackMask | gpError | uint32(resp)
 	return nil
 }
 
@@ -648,6 +652,10 @@ func TestProgramServiceHdmiPrShellLifecycleAndNetworkCoexistence(t *testing.T) {
 	}
 
 	// 2. Live persona swaps (zx81 -> 486sx -> stop_to_idle) do NOT pause EMAC0.
+	st, apiErr = f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "switch", Persona: "atari_st", FirmwarePath: "/missing.rom"})
+	if apiErr == nil || !strings.Contains(apiErr.Message, "firmware") || st.ActivePersona != "idle" || st.CoreRunning {
+		t.Fatalf("missing firmware must leave idle held: st=%+v err=%v", st, apiErr)
+	}
 	st, apiErr = f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "switch", Persona: "zx81"})
 	if apiErr != nil || st.ActivePersona != "zx81" || st.WindowOpen || !st.CoreRunning || st.HotSwapCount != 1 {
 		t.Fatalf("switch zx81 st=%+v err=%v", st, apiErr)

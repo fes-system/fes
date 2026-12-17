@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"sort"
 	"sync"
 	"time"
@@ -35,6 +36,75 @@ const (
 type BridgeMMIO interface {
 	Read32(offset uint32) (uint32, error)
 	Write32(offset, value uint32) error
+}
+
+// LoadFirmware probes the live upload endpoint and commits the supplied ROM
+// while the persona is held in reset. An unsupported endpoint needs no ROM.
+func (g *BridgeGP) LoadFirmware(ctx context.Context, image []byte) error {
+	info := func(index uint32) (uint16, error) {
+		return g.Exchange(ctx, uint8(cg.FesFirmwareUploadOpcodeInfo), uint8(index), 0)
+	}
+	lo, err := info(cg.FesFirmwareUploadInfoBytesLow)
+	if err != nil {
+		if uint32(lo) == cg.FesComputerErrorInvalidOpcode && !g.Poisoned() {
+			if len(image) != 0 {
+				return fmt.Errorf("%w: persona does not accept firmware", ErrInvalidRequest)
+			}
+			return nil
+		}
+		return fmt.Errorf("firmware probe: %w", err)
+	}
+	hi, err := info(cg.FesFirmwareUploadInfoBytesHigh)
+	if err != nil {
+		return fmt.Errorf("firmware probe: %w", err)
+	}
+	size := uint32(lo) | uint32(hi)<<16
+	if size == 0 || size > cg.FesFirmwareUploadMaxBytes {
+		return fmt.Errorf("%w: invalid firmware endpoint size %d", ErrCoreMismatch, size)
+	}
+	if len(image) == 0 {
+		return fmt.Errorf("%w: persona requires firmware_path", ErrInvalidRequest)
+	}
+	if uint32(len(image)) != size {
+		return fmt.Errorf("%w: firmware size %d differs from endpoint size %d", ErrInvalidRequest, len(image), size)
+	}
+	crc := crc32.ChecksumIEEE(image)
+	for i, word := range [...]uint16{uint16(size), uint16(size >> 16), uint16(crc), uint16(crc >> 16)} {
+		if _, err := g.Exchange(ctx, uint8(cg.FesFirmwareUploadOpcodeBegin), uint8(i), word); err != nil {
+			return fmt.Errorf("firmware begin: %w", err)
+		}
+	}
+	for base := 0; base < len(image); base += 512 {
+		end := min(base+512, len(image))
+		for i := base; i < end; i += 2 {
+			word := uint16(image[i])
+			if i+1 < len(image) {
+				word |= uint16(image[i+1]) << 8
+			}
+			if _, err := g.Exchange(ctx, uint8(cg.FesFirmwareUploadOpcodeData), uint8(i/2), word); err != nil {
+				return fmt.Errorf("firmware data: %w", err)
+			}
+		}
+	}
+	if _, err := g.Exchange(ctx, uint8(cg.FesFirmwareUploadOpcodeCommit), 0, 0); err != nil {
+		return fmt.Errorf("firmware commit: %w", err)
+	}
+	state, err := info(cg.FesFirmwareUploadInfoState)
+	if err != nil {
+		return err
+	}
+	rlo, err := info(cg.FesFirmwareUploadInfoReceivedLow)
+	if err != nil {
+		return err
+	}
+	rhi, err := info(cg.FesFirmwareUploadInfoReceivedHigh)
+	if err != nil {
+		return err
+	}
+	if uint32(state) != cg.FesFirmwareUploadStateReady || uint32(rlo)|uint32(rhi)<<16 != size {
+		return fmt.Errorf("firmware not ready after commit")
+	}
+	return nil
 }
 
 // BridgeGPConfig configures a BridgeGP transport over fes_pr_bridge.computer.

@@ -171,6 +171,10 @@ func (s *Session) Start(ctx context.Context, bundle *Bundle) error {
 // partially reconfigures the PR slot into personaIDOrCoreID while 720p60 HDMI scanout
 // remains live, discovers the new GP persona, and releases execution.
 func (s *Session) SwitchPersona(ctx context.Context, personaIDOrCoreID string, requiresHPSWindow bool) (protocol.HdmiPrShellStatus, error) {
+	return s.SwitchPersonaWithFirmware(ctx, personaIDOrCoreID, requiresHPSWindow, nil)
+}
+
+func (s *Session) SwitchPersonaWithFirmware(ctx context.Context, personaIDOrCoreID string, requiresHPSWindow bool, firmware []byte) (protocol.HdmiPrShellStatus, error) {
 	if s == nil {
 		return protocol.HdmiPrShellStatus{}, fmt.Errorf("%w: nil session", ErrInvalidRequest)
 	}
@@ -189,6 +193,9 @@ func (s *Session) SwitchPersona(ctx context.Context, personaIDOrCoreID string, r
 	}
 	if target.HardwareID == IdlePersonaID && requiresHPSWindow {
 		return s.statusLocked(), fmt.Errorf("%w: idle persona cannot claim an HPS DDR window", ErrInvalidRequest)
+	}
+	if target.HardwareID == IdlePersonaID && len(firmware) != 0 {
+		return s.statusLocked(), fmt.Errorf("%w: idle persona cannot accept firmware", ErrInvalidRequest)
 	}
 	if requiresHPSWindow && s.hpsWindow == nil {
 		return s.statusLocked(), fmt.Errorf("%w: HPS DDR window is unavailable", ErrInvalidRequest)
@@ -263,6 +270,10 @@ func (s *Session) SwitchPersona(ctx context.Context, personaIDOrCoreID string, r
 				s.poisoned = true
 				return s.statusLocked(), err
 			}
+		}
+		if err := s.gp.LoadFirmware(ctx, firmware); err != nil {
+			s.poisoned = true
+			return s.statusLocked(), err
 		}
 		if err := s.gp.Release(ctx); err != nil {
 			s.poisoned = true
