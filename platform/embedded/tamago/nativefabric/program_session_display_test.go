@@ -84,7 +84,9 @@ func postSessionDisplayRequest(pb *ProgramBackend, sessionID string, target, tar
 
 func TestProgramServiceSessionDisplayDirectAndCpuHdmiCoexistence(t *testing.T) {
 	pkgID := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	directBackend := &fakeSessionDisplayBackend{openPic: stdimage.Rect(160, 0, 1120, 720)}
+	nativePic := stdimage.Rect(312, 90, 968, 630)
+	cpuPic := stdimage.Rect(smp.CpuHdmiPictureLeft, 0, smp.CpuHdmiPictureLeft+smp.CpuHdmiPictureWidth, smp.CpuHdmiOutHeight)
+	directBackend := &fakeSessionDisplayBackend{openPic: nativePic}
 	cpuBackend := newTestCpuHdmiBackend(t)
 
 	s := &ProgramService{state: &programService{
@@ -144,8 +146,8 @@ func TestProgramServiceSessionDisplayDirectAndCpuHdmiCoexistence(t *testing.T) {
 	if s.SessionDisplay() != protocol.SessionDisplayShown || s.SessionDisplayFocused() {
 		t.Fatalf("state=%+v, want Shown", s.SessionDisplay())
 	}
-	if got := s.SessionDisplayPicture(); got != stdimage.Rect(160, 0, 1120, 720) {
-		t.Fatalf("picture=%v, want (160,0)-(1120,720)", got)
+	if got := s.SessionDisplayPicture(); got != nativePic {
+		t.Fatalf("picture=%v, want %v", got, nativePic)
 	}
 
 	frame := stdimage.NewRGBA(stdimage.Rect(0, 0, cpuhdmi.OutWidth, cpuhdmi.OutHeight))
@@ -187,6 +189,9 @@ func TestProgramServiceSessionDisplayDirectAndCpuHdmiCoexistence(t *testing.T) {
 	if closesAfterCpuStart != 1 || !s.SessionDisplayFocused() {
 		t.Fatalf("expected direct close on CpuHdmi start and preserved focus: closes=%d state=%+v", closesAfterCpuStart, s.SessionDisplay())
 	}
+	if got := s.SessionDisplayPicture(); got != cpuPic {
+		t.Fatalf("cpu-hdmi picture=%v, want %v", got, cpuPic)
+	}
 
 	// PresentSessionDisplay now composites onto the active CpuHdmi worker.
 	frame.Pix[(10*cpuhdmi.OutWidth+cpuhdmi.PictureLeft+5)*4+3] = 0xFF
@@ -211,6 +216,9 @@ func TestProgramServiceSessionDisplayDirectAndCpuHdmiCoexistence(t *testing.T) {
 	directBackend.mu.Unlock()
 	if reopens != 2 {
 		t.Fatalf("expected direct backend reopen on CpuHdmi stop, opens=%d", reopens)
+	}
+	if got := s.SessionDisplayPicture(); got != nativePic {
+		t.Fatalf("restored native picture=%v, want %v", got, nativePic)
 	}
 
 	// Closed transition closes the direct backend.
@@ -277,17 +285,28 @@ func TestProgramMultiInputPlatformFocusedOverlayRouting(t *testing.T) {
 	src.keys([8]byte{0, 0, 0x45, 0, 0, 0, 0, 0}, [8]byte{})
 	multiNext(t, p, "F12 opens overlay", tenfoot.CmdHome)
 
-	// 2. When SessionDisplayFocused is true, keys and gamepad navigate Tenfoot,
-	// never touching the FPGA keyboard rows.
+	// 2. When SessionDisplayFocused is true, inputs held across the boundary stay
+	// fenced until neutral, then keys and gamepad navigate Tenfoot without touching
+	// the FPGA keyboard rows.
+	src.keys([8]byte{0, 0, 0x28, 0, 0, 0, 0, 0}) // Enter held during gameplay before focus transition
+	src.pads(usbhub.GamepadUpdate{State: usb.GamepadState{Buttons: 1, Hat: -1}})
+	if _, err := p.Next(ctx); err != nil {
+		t.Fatal(err)
+	}
 	b.service.state.sessionDisplay.mu.Lock()
 	b.service.state.sessionDisplay.state = protocol.SessionDisplayFocused
 	b.service.state.sessionDisplay.mu.Unlock()
+	if frame, err := p.Next(ctx); err != nil || len(frame.Commands) != 0 {
+		t.Fatalf("held gameplay inputs fired menu commands on focus entry: frame=%+v err=%v", frame, err)
+	}
 	src.keys(
+		[8]byte{},                          // neutral -> arms
 		[8]byte{0, 0, 0x52, 0, 0, 0, 0, 0}, // Up arrow
 		[8]byte{0, 0, 0x28, 0, 0, 0, 0, 0}, // Enter -> Select
 		[8]byte{},
 	)
 	src.pads(
+		usbhub.GamepadUpdate{State: usb.GamepadState{Hat: -1}},             // neutral -> arms
 		usbhub.GamepadUpdate{State: usb.GamepadState{Buttons: 2, Hat: -1}}, // Back
 		usbhub.GamepadUpdate{State: usb.GamepadState{Hat: -1}},
 	)

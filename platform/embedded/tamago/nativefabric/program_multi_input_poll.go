@@ -211,8 +211,8 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			p.padRows = [9]uint16{}
 			p.menuKB = usb.BootKeyboard{}
 			p.menuPadPressed = [11]bool{}
-			p.kbArmed = true
-			p.padArmed = true
+			p.kbArmed = p.source.KeyboardNeutral()
+			p.padArmed = p.source.GamepadNeutral()
 		} else {
 			p.kbRows = [9]uint16{}
 			p.padRows = [9]uint16{}

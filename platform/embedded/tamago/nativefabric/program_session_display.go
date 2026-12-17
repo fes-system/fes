@@ -394,12 +394,25 @@ func (s *ProgramService) SessionDisplayFocused() bool {
 	return s.SessionDisplay() == protocol.SessionDisplayFocused
 }
 
-// SessionDisplayPicture returns the active machine picture rectangle reported by the runtime.
+// SessionDisplayPicture returns the active machine picture rectangle reported by
+// the CPU-HDMI compositor when running, or the FPGA runtime otherwise.
 func (s *ProgramService) SessionDisplayPicture() stdimage.Rectangle {
 	if s == nil || s.state == nil {
 		return stdimage.Rectangle{}
 	}
 	p := s.state
+	p.cpuHdmi.mu.Lock()
+	w := p.cpuHdmi.worker
+	running := w != nil && w.Status().State == "running"
+	p.cpuHdmi.mu.Unlock()
+	if running {
+		return stdimage.Rect(
+			smp.CpuHdmiPictureLeft,
+			0,
+			smp.CpuHdmiPictureLeft+smp.CpuHdmiPictureWidth,
+			smp.CpuHdmiOutHeight,
+		)
+	}
 	p.sessionDisplay.mu.Lock()
 	defer p.sessionDisplay.mu.Unlock()
 	return p.sessionDisplay.picture
