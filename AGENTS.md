@@ -41,7 +41,7 @@ Merge authority: Lander may merge `lane:lander` PRs in fes, nextpnr, yosys and m
 - Before handing a PR off to `lane:lander` for merge, run a `@codex review` cycle (comment `@codex review` and address findings) until Codex reports okay (no major issues) or only nitpicky (P3) findings.
 - One full review, then re-reviews check only the fix.
 - P3s never block. File a follow-up issue instead.
-- Budget is 2 review rounds. After that the PR goes to one owner for a bigger fix, or to `needs:design` + `lane:deano`.
+- Budget is 4 review rounds. After that the PR goes to one owner for a bigger fix, or to `needs:design` + `lane:deano`.
 
 ### Stacks
 - Max stack depth is 2. Land deeper work on main behind feature flags.
