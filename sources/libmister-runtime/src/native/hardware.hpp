@@ -290,6 +290,8 @@ private:
 	CoreDriver* pce_driver_;
 	CoreDriver* megacd_driver_;
 	CoreDriver* gba_driver_;
+	bool ActiveMisterShell() const;
+	Error LoadMisterShellMedia(const std::string&, std::uint32_t, const MediaDataQuery&);
 	Error LoadGba(const std::string&, std::uint32_t, const MediaDataQuery&);
 	Error LoadMegaCd(const std::string&, std::uint32_t, const MediaDataQuery&);
 	CoreDriver* fes_gp_driver_;

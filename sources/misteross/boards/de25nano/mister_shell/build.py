@@ -1062,6 +1062,16 @@ SHELL_RECIPE = "boards/de25nano/mister_shell/build.py"
 # the core's own jn line, as Main_MiSTer does.
 SHELL_INTERFACES = ("fes.video.fixed-720p60", "fes.audio.pcm-s16-stereo-48k", "fes.video.session-display",
                     "fes.fabric.video.display-plane", "fes.gamepad")
+# A port that names file types (fes/port.toml media_profile.extensions) also
+# requires these: the runtime sends a file to the core as Main_MiSTer does.
+FILE_INTERFACES = ("fes.media.blob", "fes.media.blob-stream")
+
+
+def port_interfaces(metadata=None):
+    """The interfaces a port package requires, each (id, major, minor)."""
+    files = bool(((metadata or {}).get("media_profile") or {}).get("extensions"))
+    return (*((name, 1, 0) for name in SHELL_INTERFACES), ("fes.fabric.de25-scanout", 1, 3),
+            *((name, 1, 0) for name in (FILE_INTERFACES if files else ())))
 
 
 def _machine(spec=None, port_source=None, root=None):
@@ -1089,8 +1099,8 @@ def _machine(spec=None, port_source=None, root=None):
                 "payload": {"file": "core.rbf", "size": payload.stat().st_size, "sha256": machine.sha(payload)},
                 "abi": {"id": INTERFACE[0], "major": INTERFACE[1], "minor": INTERFACE[2]},
                 "interfaces": [{"id": name, "major": major, "minor": minor, "required": True}
-                               for name, major, minor in (*((name, 1, 0) for name in SHELL_INTERFACES),
-                                                          ("fes.fabric.de25-scanout", 1, 3))],
+                               for name, major, minor in port_interfaces(
+                                   port_source.metadata if port_source is not None else None)],
                 "build": {"id": machine.build_identity(record), "repository": fields["repository"],
                           "revision": fields["revision"], "recipe_sha256": fields["recipe_sha256"],
                           "toolchain": "; ".join(f"{name} {value}" for name, value in sorted(fields["tools"].items()))}})

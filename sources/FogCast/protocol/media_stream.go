@@ -124,5 +124,10 @@ func mediaStreamProfileMaximum(profile string) int64 {
 	if profile == "mister-sms-v1" {
 		return 512 << 10
 	}
+	// A MiSTer port's core takes what its upstream takes; the stream's own
+	// limit is the only bound.
+	if profile == "de25-mister-shell-v1" {
+		return MaxMediaStreamBytes
+	}
 	return MaxDeclaredMediaStreamBytes
 }
