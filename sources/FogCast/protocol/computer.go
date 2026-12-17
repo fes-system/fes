@@ -467,7 +467,7 @@ func declaredComputerMedia(descriptor corepackage.Descriptor) []CoreMediaCapabil
 		unit := AtapiCdUnit
 		result = append(result, CoreMediaCapability{Role: CDRole, Format: "atapi-cd",
 			MinBytes: AtapiCdMinBytes, MaxBytes: AtapiCdMaxBytes, Interface: AtapiCdInterface(),
-			Transport: ComputerMediaTransport, Unit: &unit, Extensions: []string{".iso", ".cue", ".bin"}})
+			Transport: ComputerMediaTransport, Unit: &unit, Extensions: []string{".iso"}})
 	}
 	floppy := Apple2FloppyInterface()
 	tape := SpectrumTapeInterface()

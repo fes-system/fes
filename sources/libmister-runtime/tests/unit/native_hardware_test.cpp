@@ -20,6 +20,7 @@
 #include "native/generated/fes_de25_computer.hpp"
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
+#include "native/generated/fes_pc386_atapi_cd.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/hardware.hpp"
 #include "native/de25_hps_window.hpp"
@@ -5010,6 +5011,33 @@ void TestPc386CdLaunchAndLiveSwap()
 	const std::string p2 = images.File("disc2.iso", iso2);
 	assert(fixture.runtime.InsertMedia(p2, opened.package_id, gen, FesComputerAtapiCdUnit, iso2.size()).ok());
 	assert(endpoint.cd_state == 3 && endpoint.cd_epoch == 3);
+
+	// Guest locks tray via PREVENT MEDIUM REMOVAL -> serialized worker refuses eject and retains READY state.
+	const auto send_prevent = [&](std::uint32_t seq, bool lock_medium) {
+		std::uint8_t* ctrl = window.cd.data();
+		const std::uint64_t lo = static_cast<std::uint64_t>(0x1eu) |
+			(static_cast<std::uint64_t>(lock_medium ? 1u : 0u) << 32);
+		const std::uint64_t hi = 0;
+		std::memcpy(ctrl + FesPc386AtapiCdRequestOffset + 8, &lo, sizeof(lo));
+		std::memcpy(ctrl + FesPc386AtapiCdRequestOffset + 16, &hi, sizeof(hi));
+		std::atomic_thread_fence(std::memory_order_release);
+		const std::uint64_t w0 = static_cast<std::uint64_t>(seq);
+		std::memcpy(ctrl + FesPc386AtapiCdRequestOffset, &w0, sizeof(w0));
+		for (int i = 0; i < 2000; ++i) {
+			std::uint64_t fw = 0;
+			std::memcpy(&fw, ctrl + FesPc386AtapiCdFinalOffset, sizeof(fw));
+			if (static_cast<std::uint32_t>(fw) == seq) break;
+			std::this_thread::sleep_for(std::chrono::microseconds(200));
+		}
+	};
+	send_prevent(1, true);
+	assert(fixture.runtime.EjectMedia(opened.package_id, gen, FesComputerAtapiCdUnit).code ==
+		mister::ErrorCode::busy);
+	assert(endpoint.cd_state == 3 && endpoint.cd_epoch == 3);
+	send_prevent(2, false);
+	assert(fixture.runtime.EjectMedia(opened.package_id, gen, FesComputerAtapiCdUnit).ok());
+	assert(endpoint.cd_state == 1 && endpoint.cd_epoch == 4);
+
 	assert(fixture.runtime.Stop().ok());
 	const std::string games = data.path + "/games/";
 	const std::string game = games + GameDataNamespace("fes.pc386", "descent");

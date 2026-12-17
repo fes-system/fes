@@ -2949,12 +2949,12 @@ Error NativeHardware::EjectPc386Cd()
 	if (!driver) return {ErrorCode::unsupported_interface, "ATAPI CD-ROM is unavailable", "request"};
 	if (!cd_service_ || !cd_service_->Running())
 		return {ErrorCode::unsupported_interface, "ATAPI CD service is inactive", "request"};
-	if (cd_service_->IsLocked())
-		return {ErrorCode::busy, "ATAPI CD tray is locked by the guest OS", "request"};
-	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
-	Error error = driver->AtapiCdControl(generated::FesComputerDiskControlEject, deadline);
+	// Perform the lock check and disc detachment inside the serialized worker
+	// before notifying the FPGA mailbox so a guest lock prevents mailbox mutation.
+	Error error = cd_service_->EjectDisc(false);
 	if (!error.ok()) return error;
-	error = cd_service_->EjectDisc(true);
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	error = driver->AtapiCdControl(generated::FesComputerDiskControlEject, deadline);
 	if (error.ok()) cd_base_media_id_.clear();
 	return error;
 }

@@ -14,7 +14,7 @@ import (
 // HPS DDR [0x02000000, 0x02500000) while execution runs. Read-only, no save
 // record.
 const (
-	// CDRole is the library media role of a CD-ROM image (.iso or .cue/.bin).
+	// CDRole is the library media role of an ISO CD-ROM image (.iso).
 	CDRole            = "cd"
 	AtapiCdUnit       = uint8(generated.FesComputerAtapiCdUnit)
 	AtapiCdMinBytes   = int64(generated.FesComputerAtapiCdMinBytes)
@@ -45,13 +45,12 @@ func AdmitAtapiCdSize(size int64) bool {
 	return size >= AtapiCdMinBytes && size <= AtapiCdMaxBytes
 }
 
-// AdmitAtapiCdName accepts .iso, .cue, or .bin image basenames.
+// AdmitAtapiCdName accepts .iso image basenames.
 func AdmitAtapiCdName(name string) bool {
 	if name == "" || strings.ContainsAny(name, `/\`) {
 		return false
 	}
-	ext := strings.ToLower(filepath.Ext(name))
-	return ext == ".iso" || ext == ".cue" || ext == ".bin"
+	return strings.EqualFold(filepath.Ext(name), ".iso")
 }
 
 // StagedCD names an immutable CD-ROM image staged on the kit by digest.
@@ -80,7 +79,7 @@ func CdImageRequestError() *APIError {
 	return &APIError{
 		Code:    CodeBadRequest,
 		Phase:   "request",
-		Message: fmt.Sprintf("CD media requires an .iso or .cue/.bin image from %d bytes to %d MiB", AtapiCdMinBytes, AtapiCdMaxBytes>>20),
+		Message: fmt.Sprintf("CD media requires an .iso image from %d bytes to %d MiB", AtapiCdMinBytes, AtapiCdMaxBytes>>20),
 	}
 }
 

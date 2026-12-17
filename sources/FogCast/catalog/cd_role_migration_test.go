@@ -46,7 +46,10 @@ func TestCdRoleImportSelectionAndSet(t *testing.T) {
 	if err != nil || named.MediaName != "DESCENT.ISO" {
 		t.Fatalf("SetCoreEntryMediaName = (%+v, %v)", named, err)
 	}
-	withSet, err := store.SetCoreEntryMediaSet(ctx, entry.GameID, pkg, disc1.MediaID, nil, []SetMedia{{MediaID: disc2.MediaID, MediaName: "DESCENT2.CUE"}})
+	if _, err := store.SetCoreEntryMediaSet(ctx, entry.GameID, pkg, disc1.MediaID, nil, []SetMedia{{MediaID: disc2.MediaID, MediaName: "DESCENT2.CUE"}}); err == nil {
+		t.Fatal("SetCoreEntryMediaSet should reject .cue in slice C2")
+	}
+	withSet, err := store.SetCoreEntryMediaSet(ctx, entry.GameID, pkg, disc1.MediaID, nil, []SetMedia{{MediaID: disc2.MediaID, MediaName: "DESCENT2.ISO"}})
 	if err != nil || len(withSet.MoreMedia) != 1 || withSet.MoreMedia[0].MediaID != disc2.MediaID {
 		t.Fatalf("SetCoreEntryMediaSet = (%+v, %v)", withSet, err)
 	}
@@ -59,19 +62,38 @@ func TestSchemaV30MigratesToV31CdRole(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	// Seed an existing v30 catalog with parent + child rows referencing core_entries
+	// to verify v31 table rebuild preserves foreign-key child rows without cascade deletion.
+	pkg := strings.Repeat("a", 64)
+	diskBytes := bytes.Repeat([]byte{0x5a}, 1024)
+	seedDisk1, _, err := store.ImportCoreMedia(ctx, diskBytes)
+	if err != nil {
+		t.Fatalf("ImportCoreMedia 1: %v", err)
+	}
+	seedDisk2, _, err := store.ImportCoreMedia(ctx, bytes.Repeat([]byte{0x6b}, 1024))
+	if err != nil {
+		t.Fatalf("ImportCoreMedia 2: %v", err)
+	}
+	seeded, err := store.CreateCoreMediaEntry(ctx, "Legacy Floppy", "fes.pc386", pkg, protocol.DiskRole, seedDisk1.MediaID)
+	if err != nil {
+		t.Fatalf("CreateCoreMediaEntry seed: %v", err)
+	}
+	if _, err := store.SetCoreEntryMediaSet(ctx, seeded.GameID, pkg, seedDisk1.MediaID, nil, []SetMedia{{MediaID: seedDisk2.MediaID, MediaName: "DISK2.IMG"}}); err != nil {
+		t.Fatalf("SetCoreEntryMediaSet seed: %v", err)
+	}
 	if err := store.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
 
 	// Simulate an existing v30 core_entries table (without 'cd' in CHECK) and
-	// verify reopening applies schemaV31 without losing rows or triggers.
+	// verify reopening applies schemaV31 without losing rows or child selections.
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `
-		DROP TABLE core_entries;
-		CREATE TABLE core_entries (
+		PRAGMA foreign_keys = OFF;
+		CREATE TABLE core_entries_v30 (
 		  game_id TEXT PRIMARY KEY REFERENCES games(game_id) ON DELETE CASCADE,
 		  core_id TEXT NOT NULL,
 		  package_id TEXT NOT NULL,
@@ -87,6 +109,11 @@ func TestSchemaV30MigratesToV31CdRole(t *testing.T) {
 		  CHECK ((disk_cylinders = 0 AND disk_heads = 0 AND disk_sectors = 0) OR
 		    (media_role = 'hard-disk' AND disk_cylinders BETWEEN 1 AND 16383 AND disk_heads BETWEEN 1 AND 16 AND disk_sectors BETWEEN 1 AND 63))
 		);
+		INSERT INTO core_entries_v30 SELECT game_id, core_id, package_id, media_role, media_id, firmware_required,
+		  disk_cylinders, disk_heads, disk_sectors, media_name, disk_translation FROM core_entries;
+		DROP TABLE core_entries;
+		ALTER TABLE core_entries_v30 RENAME TO core_entries;
+		CREATE INDEX core_entries_core_id ON core_entries(core_id);
 		PRAGMA user_version = 30;
 	`); err != nil {
 		_ = db.Close()
@@ -101,6 +128,18 @@ func TestSchemaV30MigratesToV31CdRole(t *testing.T) {
 		t.Fatalf("Open(v30): %v", err)
 	}
 	defer func() { _ = reopened.Close() }()
+
+	var mediaSetCount int
+	if err := reopened.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM core_entry_media_set WHERE game_id = ?`, seeded.GameID).Scan(&mediaSetCount); err != nil {
+		t.Fatalf("count core_entry_media_set after v31 migration: %v", err)
+	}
+	if mediaSetCount != 1 {
+		t.Fatalf("core_entry_media_set rows after v31 migration = %d, want 1", mediaSetCount)
+	}
+	gotSeeded, err := reopened.CoreEntry(ctx, seeded.GameID)
+	if err != nil || gotSeeded.MediaID != seedDisk1.MediaID || len(gotSeeded.MoreMedia) != 1 || gotSeeded.MoreMedia[0].MediaID != seedDisk2.MediaID {
+		t.Fatalf("seeded CoreEntry after v31 migration = (%+v, %v)", gotSeeded, err)
+	}
 
 	var version int
 	if err := reopened.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {

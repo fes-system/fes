@@ -56,4 +56,7 @@ func TestCDHeadersAndBounds(t *testing.T) {
 	if !AdmitAtapiCdSize(AtapiCdMaxBytes) || AdmitAtapiCdSize(AtapiCdMaxBytes+1) {
 		t.Fatal("ATAPI CD max size bounds wrong")
 	}
+	if !AdmitAtapiCdName("DESCENT.ISO") || AdmitAtapiCdName("disc.cue") || AdmitAtapiCdName("track01.bin") {
+		t.Fatal("AdmitAtapiCdName should admit only .iso in slice C2")
+	}
 }
