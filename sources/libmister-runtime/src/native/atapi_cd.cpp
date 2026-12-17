@@ -726,7 +726,7 @@ AtapiCdCommandResult AtapiCdDevice::HandleReadToc(const std::uint8_t cdb[12])
 		out[2] = first_track;
 		out[3] = last_track;
 		for (const auto& t : tracks) {
-			if (start_track != 0xaa && t.number < start_track) continue;
+			if (start_track == 0xaa || t.number < start_track) continue;
 			std::uint8_t desc[8] = {};
 			desc[1] = t.control;
 			desc[2] = t.number;

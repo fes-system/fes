@@ -210,8 +210,13 @@ private:
         if (do_write && addr >= CTL_WORD) {
             const size_t off = size_t(addr - CTL_WORD) * 8u;
             if (off + 8u <= window.size()) {
-                uint64_t wd = top->mem_writedata;
-                std::memcpy(window.data() + off, &wd, 8);
+                const uint64_t wd = top->mem_writedata;
+                const uint8_t be = top->mem_byteenable;
+                for (int lane = 0; lane < 8; ++lane) {
+                    if (be & (1u << lane)) {
+                        window[off + size_t(lane)] = uint8_t((wd >> (8 * lane)) & 0xffu);
+                    }
+                }
             }
         }
         if (do_read && addr >= CTL_WORD) {
@@ -455,6 +460,41 @@ std::vector<Case> make_cases() {
         log_bytes(o, "cap_bytes", cap_buf);
     }});
 
+    cases.push_back({"rtl_inquiry_sub8_bcl", true, [](pc386::AtapiReference &m, const std::string &iso, Outcome &o) {
+        auto &rtl = dynamic_cast<Rtl &>(m);
+        rtl.power_on(true);
+        rtl.insert(iso, false);
+        const uint8_t inq[12] = {0x12, 0, 0, 0, 36, 0};
+        const auto exp36 = rtl.service().device().ExecutePacket(inq).data_in;
+        std::vector<uint8_t> inq6;
+        if (!send_packet_and_xfer(rtl, inq, 6, &inq6, nullptr, o, "inq_bcl6") || inq6 != exp36) {
+            o.failed = true;
+            o.log.push_back("CHECK FAIL INQUIRY bcl=6 payload mismatch");
+            return;
+        }
+        std::vector<uint8_t> inq1;
+        if (!send_packet_and_xfer(rtl, inq, 1, &inq1, nullptr, o, "inq_bcl1") || inq1 != exp36) {
+            o.failed = true;
+            o.log.push_back("CHECK FAIL INQUIRY bcl=1 payload mismatch");
+            return;
+        }
+        const uint8_t inq35_cdb[12] = {0x12, 0, 0, 0, 35, 0};
+        const auto exp35 = rtl.service().device().ExecutePacket(inq35_cdb).data_in;
+        std::vector<uint8_t> inq2_odd;
+        if (!send_packet_and_xfer(rtl, inq35_cdb, 2, &inq2_odd, nullptr, o, "inq_bcl2") || inq2_odd != exp35) {
+            o.failed = true;
+            o.log.push_back("CHECK FAIL INQUIRY alloc=35 bcl=2 payload mismatch");
+            return;
+        }
+        const uint8_t rd_cdb[12] = {0x28, 0, 0, 0, 0, 3, 0, 0, 1, 0};
+        const auto exp_rd = rtl.service().device().ExecutePacket(rd_cdb).data_in;
+        std::vector<uint8_t> rd6;
+        if (!send_packet_and_xfer(rtl, rd_cdb, 6, &rd6, nullptr, o, "rd_bcl6") || rd6 != exp_rd) {
+            o.failed = true;
+            o.log.push_back("CHECK FAIL READ(10) bcl=6 payload mismatch");
+        }
+    }});
+
     cases.push_back({"read10_single_multi_and_oor", false, [](pc386::AtapiReference &m, const std::string &iso, Outcome &o) {
         m.power_on(true);
         m.insert(iso, false);
@@ -532,6 +572,37 @@ std::vector<Case> make_cases() {
             rtl.service().device().audio_control().volume[1] != 0xaa) {
             o.failed = true;
             o.log.push_back("CHECK FAIL MODE SELECT(10) volume update lost");
+        }
+    }});
+
+    cases.push_back({"rtl_mode_select_sub8_bcl", true, [](pc386::AtapiReference &m, const std::string &iso, Outcome &o) {
+        auto &rtl = dynamic_cast<Rtl &>(m);
+        rtl.power_on(true);
+        rtl.insert(iso, false);
+
+        const uint8_t msel[12] = {0x55, 0x10, 0, 0, 0, 0, 0, 0, 24, 0};
+        const std::vector<uint8_t> p6 = {
+            0, 0, 0, 0, 0, 0, 0, 0,
+            0x0e, 0x0e, 0x04, 0, 0, 0, 0, 75,
+            0x01, 0x61, 0x02, 0xb2, 0, 0, 0, 0
+        };
+        if (!send_packet_and_xfer(rtl, msel, 6, nullptr, &p6, o, "msel6") ||
+            rtl.service().device().audio_control().volume[0] != 0x61 ||
+            rtl.service().device().audio_control().volume[1] != 0xb2) {
+            o.failed = true;
+            o.log.push_back("CHECK FAIL MODE SELECT(10) bcl=6 failed");
+            return;
+        }
+        const std::vector<uint8_t> p4 = {
+            0, 0, 0, 0, 0, 0, 0, 0,
+            0x0e, 0x0e, 0x04, 0, 0, 0, 0, 75,
+            0x01, 0x73, 0x02, 0xc4, 0, 0, 0, 0
+        };
+        if (!send_packet_and_xfer(rtl, msel, 4, nullptr, &p4, o, "msel4") ||
+            rtl.service().device().audio_control().volume[0] != 0x73 ||
+            rtl.service().device().audio_control().volume[1] != 0xc4) {
+            o.failed = true;
+            o.log.push_back("CHECK FAIL MODE SELECT(10) bcl=4 failed");
         }
     }});
 

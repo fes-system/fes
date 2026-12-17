@@ -37,7 +37,7 @@ module pc386_atapi #(
     output wire [7:0] mem_burstcount,
     output reg mem_read, mem_write,
     output reg [63:0] mem_writedata,
-    output wire [7:0] mem_byteenable,
+    output reg [7:0] mem_byteenable,
     input wire mem_waitrequest,
     input wire mem_readdatavalid,
     input wire [63:0] mem_readdata
@@ -56,7 +56,6 @@ module pc386_atapi #(
     localparam [28:0] RING_END_WORD = RING_START_WORD + RING_WORDS;
 
     assign mem_burstcount = 8'd1;
-    assign mem_byteenable = 8'hff;
 
     // ---- 4x CD byte-rate pacer ----------------------------------------------
     wire rate_tick;
@@ -122,7 +121,7 @@ module pc386_atapi #(
 
     // 2 x 512B M10K buffer (128 x 64-bit, 2 M10Ks on Cyclone V)
     reg [1:0] loaded;
-    reg [15:0] fetch_left;               // bytes remaining to fetch for current chunk
+    reg [16:0] fetch_left;               // bytes remaining to fetch for current chunk (incl. start alignment)
     reg fetch_active;
     reg fetch_half;
     reg [5:0] fetch_word;
@@ -156,7 +155,7 @@ module pc386_atapi #(
     );
 
     always @* begin
-        if (state == S_OUT_STORE) buffer_raddr = {1'b0, store_word[5:0]};
+        if (state == S_OUT_STORE) buffer_raddr = store_word;
         else buffer_raddr = {half, pointer[7:2]};
     end
 
@@ -195,9 +194,16 @@ module pc386_atapi #(
     wire [31:0] next_chunk_cand = (remaining > {16'd0, effective_bcl}) ? {16'd0, effective_bcl} : remaining;
     wire [15:0] next_chunk_len = (remaining > next_chunk_cand && next_chunk_cand >= 32'd8)
                                  ? {next_chunk_cand[15:3], 3'b000}
-                                 : (next_chunk_cand[0] && remaining > next_chunk_cand && next_chunk_cand > 32'd1)
-                                   ? (next_chunk_cand[15:0] - 16'd1)
-                                   : next_chunk_cand[15:0];
+                                 : (remaining > next_chunk_cand && next_chunk_cand == 32'd1)
+                                   ? 16'd2
+                                   : (next_chunk_cand[0] && remaining > next_chunk_cand)
+                                     ? (next_chunk_cand[15:0] - 16'd1)
+                                     : next_chunk_cand[15:0];
+    wire [2:0] out_end_mod = consumed[2:0] + chunk_bytes[2:0];
+    wire [7:0] out_first_mask_w = 8'hff << consumed[2:0];
+    wire [7:0] out_last_mask_w  = (out_end_mod == 3'd0) ? 8'hff : ((8'h01 << out_end_mod) - 8'h01);
+    wire [7:0] out_beat_mask = ((store_word == 7'd0) ? out_first_mask_w : 8'hff) &
+                               ((store_word + 7'd1 == store_words_total) ? out_last_mask_w : 8'hff);
 
     wire [7:0] wcmd = wdata[7:0];
     wire guest_read_status = present && access && !write && command_block && reg_addr == 3'd7 && !device1;
@@ -224,12 +230,13 @@ module pc386_atapi #(
             chunk_bytes <= 16'd0; chunk_words_left <= 16'd0; id_words_left <= 8'd0;
             ring_word <= RING_START_WORD;
             final_status <= 1'b0; final_sense_key <= 4'd0; final_err_flags <= 4'd0;
-            loaded <= 2'b00; fetch_left <= 16'd0; fetch_active <= 1'b0;
+            loaded <= 2'b00; fetch_left <= 17'd0; fetch_active <= 1'b0;
             fetch_half <= 1'b0; fetch_word <= 6'd0;
             half <= 1'b0; pointer <= 8'd0; gathered <= 64'd0;
             store_words_total <= 7'd0; store_word <= 7'd0; store_prefetched <= 1'b0;
             out_write_addr <= 7'd0; out_write_data <= 64'd0;
             mem_address <= 29'd0; mem_read <= 1'b0; mem_write <= 1'b0; mem_writedata <= 64'd0;
+            mem_byteenable <= 8'hff;
             ddr_issued <= 1'b0; ddr_phase <= 2'd0;
         end else begin
             // Avalon-MM single-beat transaction engine
@@ -238,6 +245,7 @@ module pc386_atapi #(
                 ddr_phase <= 2'd2;
             end else if (mem_write && !mem_waitrequest) begin
                 mem_write <= 1'b0;
+                mem_byteenable <= 8'hff;
                 ddr_phase <= 2'd0;
                 ddr_issued <= 1'b0;
             end else if (ddr_phase == 2'd2 && mem_readdatavalid) begin
@@ -398,12 +406,12 @@ module pc386_atapi #(
                 ddr_issued <= 1'b1;
             end
             if (ring_beat) begin
-                ring_word <= next_ring_word(ring_word);
-                if (fetch_word == 6'd63 || fetch_left <= 16'd8) begin
+                if (fetch_left >= 17'd8) ring_word <= next_ring_word(ring_word);
+                if (fetch_word == 6'd63 || fetch_left <= 17'd8) begin
                     loaded[fetch_half] <= 1'b1;
-                    fetch_left <= (fetch_left > 16'd8) ? (fetch_left - 16'd8) : 16'd0;
+                    fetch_left <= (fetch_left > 17'd8) ? (fetch_left - 17'd8) : 17'd0;
                     fetch_word <= 6'd0;
-                    if (fetch_left <= 16'd8) begin
+                    if (fetch_left <= 17'd8) begin
                         fetch_active <= 1'b0;
                     end else if (!loaded[!fetch_half]) begin
                         fetch_half <= !fetch_half;
@@ -412,7 +420,7 @@ module pc386_atapi #(
                     end
                 end else begin
                     fetch_word <= fetch_word + 6'd1;
-                    fetch_left <= (fetch_left > 16'd8) ? (fetch_left - 16'd8) : 16'd0;
+                    fetch_left <= (fetch_left > 17'd8) ? (fetch_left - 17'd8) : 17'd0;
                 end
             end
 
@@ -604,10 +612,10 @@ module pc386_atapi #(
                             pace_debt == 16'd0) begin
                             loaded <= 2'b00;
                             half <= 1'b0;
-                            pointer <= 8'd0;
+                            pointer <= {6'd0, consumed[2:1]};
                             fetch_half <= 1'b0;
                             fetch_word <= 6'd0;
-                            fetch_left <= chunk_bytes;
+                            fetch_left <= {1'b0, chunk_bytes} + {14'd0, consumed[2:0]};
                             fetch_active <= 1'b1;
                             state <= S_IN_PREFETCH;
                         end else begin
@@ -617,15 +625,16 @@ module pc386_atapi #(
                 end
 
                 S_IN_PREFETCH: begin
-                    // Preload half 0 (and half 1 if chunk > 512 bytes) before exposing DRQ=1
+                    // Preload half 0 (and half 1 if spanned fetch > 512 bytes) before exposing DRQ=1
                     if (fetch_active && ddr_phase == 2'd0 && !ddr_issued) begin
                         mem_address <= ring_word;
                         mem_read <= 1'b1;
                         ddr_phase <= 2'd1;
                         ddr_issued <= 1'b1;
                     end
-                    // Wait until half 0 is loaded AND either chunk <= 512 or half 1 is also loaded
-                    if (!fetch_active || (loaded[0] && (chunk_bytes <= 16'd512 || loaded[1]))) begin
+                    // Wait until half 0 is loaded AND either span <= 512 or half 1 is also loaded
+                    if (!fetch_active ||
+                        (loaded[0] && ((({1'b0, chunk_bytes} + {14'd0, consumed[2:0]}) <= 17'd512) || loaded[1]))) begin
                         cyl_low <= chunk_bytes[7:0];
                         cyl_high <= chunk_bytes[15:8];
                         sector_count <= 8'h02; // C/D=0, I/O=1 (Data In)
@@ -651,7 +660,7 @@ module pc386_atapi #(
                                 loaded[half] <= 1'b0;
                                 half <= !half;
                                 pointer <= 8'd0;
-                                if (fetch_left != 16'd0 && !fetch_active) begin
+                            if (fetch_left != 17'd0 && !fetch_active) begin
                                     fetch_half <= half;
                                     fetch_word <= 6'd0;
                                     fetch_active <= 1'b1;
@@ -707,9 +716,9 @@ module pc386_atapi #(
                             sector_count <= 8'h00; // C/D=0, I/O=0 (Data Out)
                             chunk_words_left <= 16'(({1'b0, chunk_bytes} + 17'd1) >> 1);
                             half <= 1'b0;
-                            pointer <= 8'd0;
+                            pointer <= {6'd0, consumed[2:1]};
                             gathered <= 64'd0;
-                            store_words_total <= 7'((chunk_bytes + 16'd7) >> 3);
+                            store_words_total <= 7'(({1'b0, chunk_bytes} + {14'd0, consumed[2:0]} + 17'd7) >> 3);
                             store_word <= 7'd0;
                             store_prefetched <= 1'b0;
                             busy <= 1'b0; drdy <= 1'b1; drq <= 1'b1;
@@ -734,7 +743,7 @@ module pc386_atapi #(
                         gathered <= next_gath;
                         if (pointer[1:0] == 2'd3 || chunk_words_left == 16'd1) begin
                             out_write_buf <= 1'b1;
-                            out_write_addr <= {1'b0, pointer[7:2]};
+                            out_write_addr <= {half, pointer[7:2]};
                             out_write_data <= next_gath;
                         end
                         if (chunk_words_left == 16'd1) begin
@@ -744,7 +753,12 @@ module pc386_atapi #(
                             state <= S_OUT_STORE;
                         end else begin
                             chunk_words_left <= chunk_words_left - 16'd1;
-                            pointer <= pointer + 8'd1;
+                            if (pointer == 8'd255) begin
+                                half <= !half;
+                                pointer <= 8'd0;
+                            end else begin
+                                pointer <= pointer + 8'd1;
+                            end
                         end
                     end
                 end
@@ -762,12 +776,14 @@ module pc386_atapi #(
                             mem_address <= ring_word;
                             mem_write <= 1'b1;
                             mem_writedata <= buffer_rdata;
+                            mem_byteenable <= out_beat_mask;
                             ddr_phase <= 2'd1;
                             ddr_issued <= 1'b1;
                             store_prefetched <= 1'b0;
                         end
                     end else if (mem_write && !mem_waitrequest) begin
-                        ring_word <= next_ring_word(ring_word);
+                        if ((store_word + 7'd1 < store_words_total) || (out_end_mod == 3'd0))
+                            ring_word <= next_ring_word(ring_word);
                         store_word <= store_word + 7'd1;
                     end
                 end

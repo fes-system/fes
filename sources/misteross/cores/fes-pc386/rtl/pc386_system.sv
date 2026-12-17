@@ -421,7 +421,7 @@ module pc386_system #(
         .fdc_frozen(fdc_frozen), .fdc_busy(fdc_busy), .fdc_fenced(fdc_fenced), .fdc_written(fdc_written),
         .floppy_verify(floppy_verify), .floppy_sectors(floppy_sectors), .floppy_crc(floppy_crc),
         .floppy_verify_done(floppy_verify_done), .floppy_verify_match(floppy_verify_match),
-        .cd_present(1'b0), .cd_busy(),
+        .cd_present(1'b0), .cd_busy(cd_busy),
         .record_write(record_write), .record_index(record_index), .record_byte(record_byte),
         .record_load(record_load), .record_pair(record_pair), .record_word(record_word),
         .record_clock_index(record_clock_index), .record_clock_pair(record_clock_pair),
@@ -763,7 +763,8 @@ module pc386_system #(
         assign disk_aux_readdatavalid = aux_readdatavalid;
     end endgenerate
 
-    wire unused = ^{fdc_fenced, dma_ack_tc, dma_ack16_tc, mouse_dx[15:8], mouse_dy[15:8], start_latched, frame_start, frame_done, presenter_video, debug_port, opl2_sample,
+    wire cd_busy;
+    wire unused = ^{cd_busy, fdc_fenced, dma_ack_tc, dma_ack16_tc, mouse_dx[15:8], mouse_dy[15:8], start_latched, frame_start, frame_done, presenter_video, debug_port, opl2_sample,
                     dsp_dac, frame_count, frame_buffer, frame_width, frame_height,
                     nmi_mask, cpu_mmio_address[fes_i386_pkg::PA-3:15], cpu_sel[5:2], cpu_sel[0],
                     settings[15:3], settings[31:26], settings[63:49], settings[127:104], settings[47:33], settings[79:76],

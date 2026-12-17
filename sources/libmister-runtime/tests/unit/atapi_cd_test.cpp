@@ -204,6 +204,12 @@ void TestCommandsAndState()
 	assert(ReadBe16(&r.data_in[0]) == 18 && r.data_in[2] == 1 && r.data_in[3] == 1);
 	assert(r.data_in[6] == 1 && r.data_in[14] == 0xaa);
 
+	std::uint8_t toc_aa[12] = {0x43, 0x00, 0, 0, 0, 0, 0xaa, 0, 12, 0};
+	r = dev.ExecutePacket(toc_aa);
+	assert(r.status == FesPc386AtapiCdStatusGood && r.data_in.size() == 12);
+	assert(ReadBe16(&r.data_in[0]) == 10 && r.data_in[2] == 1 && r.data_in[3] == 1);
+	assert(r.data_in[6] == 0xaa);
+
 	toc[9] = 0x80; // legacy SFF-8020i format 2 (Full TOC)
 	r = dev.ExecutePacket(toc);
 	assert(r.status == FesPc386AtapiCdStatusGood && r.data_in.size() == 4 + 4 * 11);
