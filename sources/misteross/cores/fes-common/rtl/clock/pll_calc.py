@@ -60,6 +60,77 @@ def best_single_multi(targets_hz: list[float] | tuple[float, ...],
     }
 
 
+def _best_single_from(targets, ref_hz, vco_max_hz):
+    """best_single_multi's search, anchored on the fastest output so it stays
+    cheap enough to run for every candidate reference."""
+    anchor = max(targets)
+    best = None
+    for n in range(1, N_MAX + 1):
+        pfd = ref_hz / n
+        if pfd < PFD_MIN_HZ:
+            break
+        if pfd > PFD_MAX_HZ:
+            continue
+        for c in range(max(C_MIN, math.ceil(VCO_MIN_HZ / anchor)), min(C_MAX, math.floor(vco_max_hz / anchor)) + 1):
+            m_base = round(c * anchor / pfd)
+            for m in (m_base - 1, m_base, m_base + 1):
+                if not (M_MIN <= m <= M_MAX):
+                    continue
+                vco = pfd * m
+                if not (VCO_MIN_HZ <= vco <= vco_max_hz):
+                    continue
+                c_divs, outs, errs, max_err, mean_err = _eval_targets(vco, targets)
+                score = (round(max_err, 9), round(mean_err, 9), n, m)
+                if best is None or score < best[0]:
+                    best = (score, {"n": n, "m": m, "pfd_hz": pfd, "vco_hz": vco, "c_divs": c_divs,
+                                    "out_hz": outs, "err_ppm": errs, "max_err_ppm": max_err})
+    return None if best is None else best[1]
+
+
+def best_retune_cascade(target_sets, ref_hz: float = 50_000_000.0,
+                        vco_max_hz: float = VCO_MAX_SG4_HZ,
+                        max_mid_hz: float = 100_000_000.0) -> dict:
+    """A fixed first IOPLL and, for each target set, the second IOPLL's N, M and
+    C counters from that first stage's output: a core whose second PLL retunes
+    between the sets (NTSC and PAL, say) keeps every set close without
+    retuning the first stage. Chosen for the lowest worst error over all sets,
+    then the slower intermediate clock."""
+    sets = [tuple(float(t) for t in targets) for targets in target_sets]
+    if not sets:
+        raise ValueError("best_retune_cascade requires at least one target set")
+    mids: dict[tuple[int, int], tuple[int, int, int]] = {}
+    for n1 in range(1, N_MAX + 1):
+        pfd1 = ref_hz / n1
+        if pfd1 < PFD_MIN_HZ:
+            break
+        if pfd1 > PFD_MAX_HZ:
+            continue
+        for m1 in range(max(M_MIN, math.ceil(VCO_MIN_HZ / pfd1)), min(M_MAX, math.floor(vco_max_hz / pfd1)) + 1):
+            vco1 = pfd1 * m1
+            for c_mid in range(max(C_MIN, math.ceil(vco1 / max_mid_hz)), min(C_MAX, math.floor(vco1 / PFD_MIN_HZ)) + 1):
+                g = math.gcd(m1, n1 * c_mid)
+                mids.setdefault((m1 // g, n1 * c_mid // g), (n1, m1, c_mid))
+    best = None
+    for (num, den), (n1, m1, c_mid) in mids.items():
+        mid = ref_hz * num / den
+        stages = []
+        for targets in sets:
+            stage = _best_single_from(targets, mid, vco_max_hz)
+            if stage is None or (best is not None and stage["max_err_ppm"] > best[0][0]):
+                break
+            stages.append(stage)
+        if len(stages) != len(sets):
+            continue
+        score = (round(max(stage["max_err_ppm"] for stage in stages), 6), mid)
+        if best is None or score < best[0]:
+            best = (score, {"n1": n1, "m1": m1, "c_mid": c_mid, "mid_hz": mid,
+                            "vco1_hz": ref_hz / n1 * m1}, stages)
+    if best is None:
+        raise ValueError(f"No retunable cascade reaches {sets} from {ref_hz} Hz")
+    score, stage1, stages = best
+    return {"stage1": stage1, "stages": stages, "max_err_ppm": score[0]}
+
+
 def best_single(target_hz: float, ref_hz: float = 50_000_000.0) -> dict:
     """Return the lowest-error single Agilex 5 integer IOPLL configuration."""
     best = None
