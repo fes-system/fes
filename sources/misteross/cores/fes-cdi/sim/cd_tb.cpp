@@ -28,7 +28,8 @@ void equal(const std::string &name, uint64_t got, uint64_t want) {
     }
 }
 
-constexpr unsigned IER = 0x2584, ISR = 0x2586, TACS = 0x2588, BMAN = 0x2594, CCR = 0x2596, APCR = 0x25a6, ASTAT = 0x25aa, DMACTL = 0x25c2, IDR = 0x25c4;
+constexpr unsigned IER = 0x2584, ISR = 0x2586, TACS = 0x2588, BMAN = 0x2594, CCR = 0x2596, APCR = 0x25a6, ASTAT = 0x25aa, DMACTL = 0x25c2, IDR = 0x25c4,
+                   ASHDW = 0x259a;
 constexpr unsigned DATA0 = 0x1200, Q0 = 0x1b24, DATA1 = 0x1bc2, Q1 = 0x24e6;
 constexpr unsigned FRAME = 12000;
 
@@ -483,6 +484,43 @@ void sound() {
     }
 }
 
+// Sound the host puts in the ADPCM buffers, as ciapdriv plays a sound map:
+// a sector's 2304 sound bytes written into a buffer, A_SHDW set from its
+// coding byte, BMAN's bit set, play started with buffer 0, and a buffer
+// refilled on each interrupt that says one has been played. Three formats,
+// so each buffer must keep its own.
+void from_memory() {
+    Part part(false);
+    auto shadow = [](uint8_t c) { return uint16_t((c & 1) << 11 | (c & 4) << 10 | (c & 0x10) << 9 | (c & 0x40) >> 3); };
+    auto fill = [&](unsigned b, unsigned n) {
+        for (unsigned w = 0; w < 1152; ++w)
+            part.write(b * 0x900 + 2 * w, uint16_t(disc_byte(n, 24 + 2 * w) << 8 | disc_byte(n, 25 + 2 * w)));
+        part.write(ASHDW, shadow(disc_byte(n, 19)));
+        part.write(BMAN, uint16_t(1 << b));
+    };
+    const unsigned a = audio_frame(3, 0), b = audio_frame(2, 0), c = audio_frame(6, 0);
+    part.write(IER, 0x0002);
+    fill(0, a);
+    fill(1, b);
+    const size_t from = part.sound.size();
+    part.write(APCR, 0x0140);
+    const bool first = part.interrupt(20 * FRAME);
+    const uint16_t isr0 = part.read(ISR), bman0 = part.read(BMAN) & 3;
+    fill(0, c);
+    const bool second = part.interrupt(20 * FRAME);
+    const uint16_t isr1 = part.read(ISR), bman1 = part.read(BMAN) & 3;
+    const bool third = part.interrupt(20 * FRAME);
+    part.read(ISR);
+    equal("sound from memory: an interrupt as each buffer is played", first && second && third, 1);
+    equal("sound from memory: ISR bit 1, and BMAN shows which buffer is empty",
+          uint64_t(isr0 & 2) << 24 | uint64_t(bman0) << 16 | uint64_t(isr1 & 2) << 8 | bman1, 0x02020201);
+    for (unsigned n = 0; n < FRAME; ++n) part.clock();
+    bool silent;
+    const std::vector<long> gaps = find(part.sound, from, {a, b, c}, silent);
+    equal("sound from memory: stereo 18.9 kHz, mono 37.8 kHz, 8-bit mono, each exact, one after another",
+          gaps.size() == 2 && gaps[0] == 0 && gaps[1] == 0, 1);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -491,6 +529,7 @@ int main(int argc, char **argv) {
     reading();
     contents();
     sound();
+    from_memory();
     if (failures) {
         std::printf("cdi_cd: %d failures\n", failures);
         return 1;

@@ -17,6 +17,9 @@
 //               Q buffer; reading it clears it
 //   h2594 BMAN  bit 2/3 data buffer 0/1 holds a sector, bit 4/5 Q buffer 0/1
 //   h2596 CCR   h0100 stops decoding; a word with bit 2 or bit 4 starts it
+//   h259A A_SHDW the format of sound the host puts in an ADPCM buffer:
+//               bit 11 stereo, 12 18.9 kHz, 13 8 bits, 3 emphasis, the
+//               coding byte's bits 0, 2, 4 and 6
 //   h25A6 APCR  a word with bit 5 asks the audio processor for its
 //               interrupt: ISR bit 3 and ASTAT bit 7 are set at once
 //   h25AA ASTAT h0400, and bit 7 once the audio processor has interrupted
@@ -95,9 +98,15 @@
 //   - While nothing is ready to play the output is zero, and the delays
 //     keep their values.
 //   - An 18.9 kHz sample is given twice.
-//   - A host write of BMAN bits 0-1 marks an ADPCM buffer full as before;
-//     played, it is played with the coding byte of the last sector that
-//     buffer took.
+//   - A host write of BMAN bits 0-1 marks an ADPCM buffer full, and the
+//     buffer takes A_SHDW as its coding byte, as the cdichips notes have it;
+//     the ROM's ciapdriv sets A_SHDW from a sound map's coding byte by the
+//     bit mapping above before each such write. A sector of TACS takes its
+//     own coding byte instead.
+//   - When a buffer has been played, ISR bit 1 is set (CHOICE): the notes
+//     leave bit 1 unnamed, but ciapdriv enables it in IER (h060B) and, on
+//     bit 1 or bit 13 while it plays a sound map, refills whichever buffer
+//     BMAN shows empty. Bit 13, which leads it to stop, is never set here.
 //   - Stopping also points both the filling and the playing back at
 //     buffer 0; a sector that comes while both buffers are full is dropped,
 //     and the host still has its subheader.
@@ -135,7 +144,7 @@ module cdi_mcd221 #(
     output logic signed [15:0] audio_left, audio_right
 );
     localparam logic [12:0] IER = 13'h12c2, ISR = 13'h12c3, TACS = 13'h12c4, BMAN = 13'h12ca, CCR = 13'h12cb,
-                            APCR = 13'h12d3, ASTAT = 13'h12d5, DMACTL = 13'h12e1, IDR = 13'h12e2;
+                            APCR = 13'h12d3, ASTAT = 13'h12d5, DMACTL = 13'h12e1, IDR = 13'h12e2, ASHDW = 13'h12cd;
 
     logic [15:0] ram [8192];
     logic [15:0] ier, isr;
@@ -150,7 +159,8 @@ module cdi_mcd221 #(
     logic        audio_sector, keep, aset;     // this frame is an audio one of TACS, there is room for it, and where
     logic        mode2;
     logic [7:0]  chan;
-    logic [7:0]  coding [2];                    // the coding byte of the sector in each
+    logic [7:0]  coding [2];                    // the coding byte of the sound in each
+    logic [7:0]  shadow;                       // A_SHDW as a coding byte
 
     // ---- The audio processor.
     typedef enum logic [2:0] {A_WAIT, A_PREAD, A_PARAM, A_WREAD, A_WORD, A_NEXT, A_PAIR} astate_t;
@@ -229,7 +239,12 @@ module cdi_mcd221 #(
             if (we) unique case (addr)
                 IER: ier <= wdata;
                 TACS: tacs <= wdata;
-                BMAN: bman <= {bman[7:2] & ~wdata[7:2], bman[1:0] | wdata[1:0]};
+                BMAN: begin
+                    bman <= {bman[7:2] & ~wdata[7:2], bman[1:0] | wdata[1:0]};
+                    for (int n = 0; n < 2; n++)
+                        if (wdata[n]) coding[n] <= shadow;
+                end
+                ASHDW: shadow <= {1'b0, wdata[3], 1'b0, wdata[13], 1'b0, wdata[12], 1'b0, wdata[11]};
                 CCR: if (wdata[8]) decoding <= 1'b0;
                      else if (wdata[2] || wdata[4]) decoding <= 1'b1;
                 APCR: begin
@@ -330,7 +345,7 @@ module cdi_mcd221 #(
                 if (!bman[{2'b00, pbuf}]) begin
                     got[0] <= 16'sd0;
                     got[1] <= 16'sd0;
-                end else if (slow && half) half <= 1'b0;
+                end else if (half) half <= 1'b0;   // the second giving, whatever the next buffer's rate
                 else begin
                     half <= slow;
                     abyte <= param_at;
@@ -371,6 +386,7 @@ module cdi_mcd221 #(
                             else begin
                                 group <= 5'd0;
                                 bman[{2'b00, pbuf}] <= 1'b0;
+                                isr[1] <= 1'b1;
                                 pbuf <= !pbuf;
                             end
                         end
@@ -389,6 +405,7 @@ module cdi_mcd221 #(
         if (reset) begin
             ack <= 1'b0;
             tacs <= 16'd0;
+            shadow <= 8'd0;
             playing <= 1'b0;
             audio_sector <= 1'b0;
             keep <= 1'b0;

@@ -16,7 +16,7 @@ no board top, no package and no recipe.
 | Clock and non-volatile RAM | `rtl/cdi_m48t08.sv`: the M48T08's 8K bytes and its clock and calendar, with the read, write and stop bits. It takes a pulse each second from the machine. Nothing loads or saves its contents yet |
 | Slave processor, host side | `rtl/cdi_hc05i8_host.sv`: the MC68HC05i8's M68000 interface as the 68070 sees it, four channels of four-byte FIFOs each way with their status, interrupt and mode registers. The microcontroller's side is ports |
 | Slave processor, program | `rtl/cdi_slave.sv`: a stand-in, not the microcontroller's program, which is not public. It takes everything the host sends, answers a query (`hF0`-`hFF`) with a four-byte reply, and sends each of two pointers to the host as Philips' absolute coordinate device, when its state changes and at most about 29 times a second. The pointers are inputs shaped as `fes.pointer.absolute` gives them; nothing drives them yet. The channel to the CD drive is passed out untouched. **Not written:** the front display, the keys and remote control, a relative device (mouse or pad), and what any command other than a query does |
-| MCD221 CD interface and audio processor | `rtl/cdi_mcd221.sv`: a sector's way to the host. Frames from the drive go into its two sets of data and Q buffers in turn, with the flags in BMAN, the bits in ISR and the interrupt on INT2N; the host takes a sector out through the 68070's DMA channel 1; CCR turns decoding on and off; the identification register reads `hCD02`. Sound: an audio sector of a channel set in TACS goes to the two ADPCM buffers in turn, the host given only its header, subheader and Q, and the audio processor plays them, started and stopped through APCR, at 37.8 or 18.9 kHz, in mono or stereo, each sample through `rtl/cdi_adpcm.sv`, the decoder of Philips' patent, at 4 bits or 8 (level A, laid out and scaled as the Green Book's chapter IV gives it); it answers a request for its interrupt. **Not written:** emphasis, CD-DA, mixing and volume, sound from buffers the host fills, file selection and the channel masks, a sector's or Q's error flags, R-W subcode, the self test. The microcode the ROM downloads is held and not run |
+| MCD221 CD interface and audio processor | `rtl/cdi_mcd221.sv`: a sector's way to the host. Frames from the drive go into its two sets of data and Q buffers in turn, with the flags in BMAN, the bits in ISR and the interrupt on INT2N; the host takes a sector out through the 68070's DMA channel 1; CCR turns decoding on and off; the identification register reads `hCD02`. Sound: an audio sector of a channel set in TACS goes to the two ADPCM buffers in turn, the host given only its header, subheader and Q, and the audio processor plays them, started and stopped through APCR, at 37.8 or 18.9 kHz, in mono or stereo, each sample through `rtl/cdi_adpcm.sv`, the decoder of Philips' patent, at 4 bits or 8 (level A, laid out and scaled as the Green Book's chapter IV gives it); it answers a request for its interrupt. The host can fill the ADPCM buffers itself, as ciapdriv plays a sound map: each buffer takes its format from A_SHDW when the host marks it full, and ISR bit 1 says a buffer has been played. **Not written:** emphasis, CD-DA, mixing and volume, file selection and the channel masks, a sector's or Q's error flags, R-W subcode, the self test. The microcode the ROM downloads is held and not run |
 | CD drive | `rtl/cdi_drive.sv`: a stand-in for the drive half of the IKAT's program, the CD7 and the disc, on the slave's channel D. It answers status, disc start and drive kind, opens and closes a tray, goes to a time and sends frames at 75 a second (a sector from the media port and its Q), sends a table of contents in the lead-in, holds, goes on and stops. The disc is one data track. **Not written:** audio tracks and CD-DA, more than one session, the drive's errors and its service tests, seek times that depend on distance. Nothing feeds the media port yet outside a bench |
 | Digital video | **Not written** |
 
@@ -242,10 +242,15 @@ the cartoon and the board. The Choose Music screen is where the h78 bit
 below was found: before it, the Composer and Playlist lists were empty,
 and on the Exit path the core held the last credits page where MAME goes
 on to the copyright warning, which is the same CLUT4 plane. Both now show.
-The music MAME plays from the board on is not heard on the core yet: its
-first play stops at the music file's first sector, and after the copyright
-warning the core's screen stays dark where MAME's Mono-I goes to its own
-shell.
+The music is a sound map. The game reads the music file's two data
+sectors, then plays the file as data, taking only channel 12 (one of its
+15 interleaved pieces) into memory, and feeds that to the ADPCM buffers
+itself: A_SHDW h1800 (stereo, 18.9 kHz) before each buffer, BMAN, then
+APCR h0140. The core played the first two buffers and stopped there, as
+it raised no interrupt when a buffer had been played, and played them in
+the last disc sector's format. After the copyright warning the core's
+screen stays dark where MAME's Mono-I goes to its own shell; MAME's
+shell is not the 490's, so this is not yet a difference.
 
 Region control: in 1250 million clocks the title loads no region register
 with anything in it, but the player's own start screen does, with the
@@ -559,6 +564,12 @@ the decoder restated in the bench from the patent with the module's
 choices, one after another when sectors come as fast as they play; a
 sector that comes with both buffers full is dropped and silence is played
 where it would have been; stopping empties the buffers and gives silence.
+Sound the host writes into the ADPCM buffers, three sectors' sound in
+three formats (stereo 18.9 kHz, mono 37.8 kHz, 8-bit mono) each with its
+A_SHDW, played from buffer 0 and refilled on each interrupt, gives ISR
+bit 1 and the emptied buffer in BMAN each time, and all three sectors
+exact and one after another; this is where an 18.9 kHz sample before a
+change of rate was found to lose its second giving.
 The bench's frame is 12000 clocks: the module needs 16 clocks a sample.
 
 `machine` runs a program of this bench's own from the ROM: reset vectors
