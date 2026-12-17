@@ -75,7 +75,7 @@ module pc386_io #(
     wire [15:0] next_port = (starting ? (inta_valid ? 16'h0 : io_port) : base) + {14'b0, next_index};
     wire [31:0] next_wdata = starting ? io_wdata : wdata;
     wire next_dispi = VBE && !next_inta && (next_port == 16'h01ce || next_port == 16'h01cf);
-    wire next_word = !next_inta && (next_port == 16'h01f0 || next_dispi) && next_remaining >= 2;
+    wire next_word = !next_inta && (next_port == 16'h01f0 || next_port == 16'h0170 || next_dispi) && next_remaining >= 2;
     wire next_vga = !next_inta && (next_port >= 16'h03b0 && next_port <= 16'h03df || next_dispi);
 
     assign busy = state != IDLE;

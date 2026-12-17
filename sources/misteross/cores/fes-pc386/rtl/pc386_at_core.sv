@@ -21,6 +21,7 @@ module pc386_at_core #(
     parameter integer US_N = 1, US_D = 100,            // 1 MHz: PS/2 pacing
     parameter integer DMA_N = 1, DMA_D = 24,           // 4.17 MHz DMA clock
     parameter integer ATA_RESET_CLOCKS = 1000,
+    parameter integer CD_RATE_N = 3, CD_RATE_D = 500,  // 600 KB/s (4x CD-ROM)
     parameter bit VBE = 0                              // DISPI ports 1CEh-1CFh go to the VGA
 ) (
     input wire clk, reset,
@@ -141,6 +142,16 @@ module pc386_at_core #(
     input wire fdc_frozen,
     output wire fdc_busy, fdc_fenced,
     output wire [1:0] fdc_written,
+    // ATAPI CD-ROM on the secondary IDE channel (pc386_atapi, 170h-177h, 376h, IRQ 15)
+    input wire cd_present,
+    output wire cd_busy,
+    output wire [28:0] atapi_address,
+    output wire [7:0] atapi_burstcount,
+    output wire atapi_read, atapi_write,
+    output wire [63:0] atapi_writedata,
+    output wire [7:0] atapi_byteenable,
+    input wire atapi_waitrequest, atapi_readdatavalid,
+    input wire [63:0] atapi_readdata,
     // fes.media.ata-disk's fence, map clear and writer (pc386_ata)
     input wire disk_frozen,
     input wire disk_dirty_clear,
@@ -192,6 +203,8 @@ module pc386_at_core #(
     wire select_dma2 = io_cycle && port[15:5] == 11'h006;
     wire select_ata_block = io_cycle && port[15:3] == 13'h003e;
     wire select_ata_control = io_cycle && port == 16'h03f6;
+    wire select_atapi_block = io_cycle && port[15:3] == 13'h002e;
+    wire select_atapi_control = io_cycle && port == 16'h0376;
     wire select_gameport = io_cycle && port[15:3] == 13'h0040;
     wire select_fdc = io_cycle && port[15:3] == 13'h007e && (port[2:0] == 3'd2 || port[2] && port[1:0] != 2'd2);
     wire select_sound = io_cycle && (port[15:4] == {4'h0, sb_base_high} || port[15:1] == 15'h01c4);
@@ -217,14 +230,14 @@ module pc386_at_core #(
     assign sound_wdata = cycle_wdata[7:0];
 
     // ---- Interrupts -------------------------------------------------------
-    wire pit_out0, pit_out1, pit_out2, irq1, irq6, irq12, irq8, irq14;
+    wire pit_out0, pit_out1, pit_out2, irq1, irq6, irq12, irq8, irq14, irq15;
     wire [7:0] pic_data;
     pc386_pic pic (
         .clk(clk), .reset(reset),
         .master_cs(cycle_cs && select_pic1), .slave_cs(cycle_cs && select_pic2),
         .read_strobe(read_strobe), .write_strobe(write_strobe), .inta_strobe(inta_strobe),
         .a0(port[0]), .wdata(cycle_wdata[7:0]), .rdata(pic_data),
-        .irq(device_irq | {1'b0, irq14, 1'b0, irq12, 3'b000, irq8, 1'b0, irq6, 4'b0000, irq1, pit_out0}),
+        .irq(device_irq | {irq15, irq14, 1'b0, irq12, 3'b000, irq8, 1'b0, irq6, 4'b0000, irq1, pit_out0}),
         .intr(intr)
     );
 
@@ -504,6 +517,19 @@ module pc386_at_core #(
         .frozen(fdc_frozen), .busy(fdc_busy), .fenced(fdc_fenced), .written(fdc_written)
     );
 
+    // ---- ATAPI CD-ROM (170h-177h, 376h, IRQ 15) ------------------------------
+    wire [15:0] atapi_data;
+    pc386_atapi #(.RESET_CLOCKS(ATA_RESET_CLOCKS), .RATE_N(CD_RATE_N), .RATE_D(CD_RATE_D)) atapi (
+        .clk(clk), .reset(reset),
+        .access(access && (select_atapi_block || select_atapi_control)), .write(cycle_write), .word(cycle_word),
+        .command_block(select_atapi_block), .reg_addr(port[2:0]), .wdata(cycle_wdata), .rdata(atapi_data),
+        .irq15(irq15),
+        .present(cd_present), .busy_out(cd_busy),
+        .mem_address(atapi_address), .mem_burstcount(atapi_burstcount), .mem_read(atapi_read),
+        .mem_write(atapi_write), .mem_writedata(atapi_writedata), .mem_byteenable(atapi_byteenable),
+        .mem_waitrequest(atapi_waitrequest), .mem_readdatavalid(atapi_readdatavalid), .mem_readdata(atapi_readdata)
+    );
+
     // ---- Gameport (200h-207h) -----------------------------------------------
     wire [7:0] gameport_data;
     pc386_gameport #(.US_N(US_N), .US_D(US_D)) gameport (
@@ -524,6 +550,7 @@ module pc386_at_core #(
         else if (select_page) cycle_rdata = {8'hff, pages[port[3:0]]};
         else if (select_dma2) cycle_rdata = {8'hff, dma2_data};
         else if (select_ata_block || select_ata_control) cycle_rdata = ata_data;
+        else if (select_atapi_block || select_atapi_control) cycle_rdata = atapi_data;
         else if (select_gameport) cycle_rdata = {8'hff, gameport_data};
         else if (select_fdc) cycle_rdata = {8'hff, fdc_data};
         else if (select_sound) cycle_rdata = {8'hff, sound_rdata};

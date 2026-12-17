@@ -26,7 +26,8 @@ module pc386_machine #(
     parameter integer DOT0_N = 1007, DOT0_D = 4000,
     parameter integer DOT1_N = 14161, DOT1_D = 50000,
     parameter integer DOT2_N = 2, DOT2_D = 5,
-    parameter integer ATA_RESET_CLOCKS = 1000
+    parameter integer ATA_RESET_CLOCKS = 1000,
+    parameter integer CD_RATE_N = 3, CD_RATE_D = 500
 ) (
     input wire clk, reset, port2_reset,
     input wire [63:0] system_clocks,
@@ -138,6 +139,8 @@ module pc386_machine #(
     input wire [1:0][31:0] floppy_crc,
     output wire [1:0] floppy_verify_done,
     output wire floppy_verify_match,
+    input wire cd_present,
+    output wire cd_busy,
     output wire record_write,
     output wire [6:0] record_index,
     output wire [7:0] record_byte,
@@ -210,11 +213,12 @@ module pc386_machine #(
     assign at_dma_rdata = dma_in_frame ? ems_dma_rdata : dma_rdata;
     // The controller's image port, and port 2's floppy master behind the CRC
     // pass that shares it.
-    wire [28:0] fdc_address, fv_address;
-    wire [7:0] fdc_burstcount, fdc_byteenable, fv_burstcount, fv_byteenable;
+    wire [28:0] fdc_address, fv_address, atapi_address;
+    wire [7:0] fdc_burstcount, fdc_byteenable, fv_burstcount, fv_byteenable, atapi_burstcount, atapi_byteenable;
     wire fdc_read, fdc_write, fdc_waitrequest, fdc_readdatavalid;
     wire fv_read, fv_write, fv_waitrequest, fv_readdatavalid;
-    wire [63:0] fdc_writedata, fv_writedata;
+    wire atapi_read, atapi_write, atapi_waitrequest, atapi_readdatavalid;
+    wire [63:0] fdc_writedata, fv_writedata, atapi_writedata;
     pc386_floppy_verify floppy_verify_pass (
         .clk(clk), .reset(port2_reset),
         .verify(floppy_verify), .sectors(floppy_sectors), .crc(floppy_crc),
@@ -229,7 +233,7 @@ module pc386_machine #(
     pc386_at_core #(
         .ISA_N(ISA_N), .ISA_D(ISA_D), .PIT_N(PIT_N), .PIT_D(PIT_D), .RTC_N(RTC_N), .RTC_D(RTC_D),
         .US_N(US_N), .US_D(US_D), .DMA_N(DMA_N), .DMA_D(DMA_D), .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS),
-        .VBE(VBE)
+        .CD_RATE_N(CD_RATE_N), .CD_RATE_D(CD_RATE_D), .VBE(VBE)
     ) at (
         .clk(clk), .reset(reset),
         .io_valid(io_valid), .io_write(io_write), .io_port(io_port), .io_size(io_size), .io_wdata(io_wdata),
@@ -277,6 +281,10 @@ module pc386_machine #(
         .fdc_writedata(fdc_writedata), .fdc_byteenable(fdc_byteenable), .fdc_waitrequest(fdc_waitrequest),
         .fdc_readdatavalid(fdc_readdatavalid), .fdc_readdata(p2_readdata), .fdc_frozen(fdc_frozen),
         .fdc_busy(fdc_busy), .fdc_fenced(fdc_fenced), .fdc_written(fdc_written),
+        .cd_present(cd_present), .cd_busy(cd_busy),
+        .atapi_address(atapi_address), .atapi_burstcount(atapi_burstcount), .atapi_read(atapi_read),
+        .atapi_write(atapi_write), .atapi_writedata(atapi_writedata), .atapi_byteenable(atapi_byteenable),
+        .atapi_waitrequest(atapi_waitrequest), .atapi_readdatavalid(atapi_readdatavalid), .atapi_readdata(p2_readdata),
         .record_write(record_write), .record_index(record_index), .record_byte(record_byte),
         .record_load(record_load), .record_pair(record_pair), .record_word(record_word),
         .record_clock_index(record_clock_index), .record_clock_pair(record_clock_pair)
@@ -409,6 +417,9 @@ module pc386_machine #(
         .fdc_address(fv_address), .fdc_burstcount(fv_burstcount), .fdc_read(fv_read), .fdc_write(fv_write),
         .fdc_writedata(fv_writedata), .fdc_byteenable(fv_byteenable), .fdc_waitrequest(fv_waitrequest),
         .fdc_readdatavalid(fv_readdatavalid),
+        .atapi_address(atapi_address), .atapi_burstcount(atapi_burstcount), .atapi_read(atapi_read),
+        .atapi_write(atapi_write), .atapi_writedata(atapi_writedata), .atapi_byteenable(atapi_byteenable),
+        .atapi_waitrequest(atapi_waitrequest), .atapi_readdatavalid(atapi_readdatavalid),
         .address(p2_address), .burstcount(p2_burstcount), .read(p2_read), .write(p2_write),
         .writedata(p2_writedata), .byteenable(p2_byteenable), .waitrequest(p2_waitrequest),
         .readdatavalid(p2_readdatavalid)
