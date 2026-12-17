@@ -28,8 +28,8 @@
 // serializes them at 48 kHz, so 37.8 and 18.9 kHz ADPCM are repeated, not
 // resampled.
 //
-// Not connected yet: the disc (the tray is shut on an empty drive), and the
-// pointers (both held off the picture).
+// Not connected yet: the disc (the tray is shut on an empty drive), the
+// pointers (both held off the picture), and the digital-video slot (empty).
 // No FPGA-family primitive belongs here.
 module fes_cdi_core #(
     parameter [127:0] BUILD_ID = 128'd0,
@@ -155,6 +155,9 @@ module fes_cdi_core #(
         .media_req(), .media_frame(), .media_valid(1'b0), .media_data(8'd0), .tray_open(),
         .red(red), .green(green), .blue(blue), .hsync(), .vsync(), .hblank(hblank), .vblank(vblank),
         .pixel_ce(pixel_ce), .audio_ce(), .audio_left(audio_left), .audio_right(audio_right),
+        .slot_fitted(1'b0), .slot_req(), .slot_iack(), .slot_we(), .slot_word(), .slot_addr(), .slot_wdata(),
+        .slot_ack(1'b0), .slot_err(1'b0), .slot_rdata(16'h0000), .slot_irq(1'b0), .slot_dreq(1'b0),
+        .slot_done(1'b0), .slot_dack(), .slot_dtc(), .slot_dlast(), .slot_ddata(),
         .ram_late(), .queue_full(), .ram_wait(), .rom_wait(), .halted(), .stopped()
     );
     /* verilator lint_on PINCONNECTEMPTY */

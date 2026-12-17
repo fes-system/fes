@@ -12,9 +12,21 @@
 //
 // The board's devices: the CD and audio block, the slave and the clock and
 // non-volatile RAM are in the machine. The rest of h300000-h3FFFFF reads
-// zero, and an address at or above h800000 ends in a bus error. CHOICE:
+// zero. Nothing answers an address at or above h800000 with the slot below
+// empty, so the MCD212's watchdog ends it in a bus error. CHOICE:
 // nothing answers the MCD212's CSIO (h4FFC00-h4FFFDF), as no device there is
 // known on the CDI 490; its watchdog ends such a cycle.
+//
+// The digital-video slot. With `slot_fitted` low it is empty and the
+// player is as before. With it high, a board in it (the CDI 490's FMV board)
+// answers every processor cycle at or above h800000 through slot_*, held
+// until slot_ack (slot_err ends it in a bus error), and the level 4
+// interrupt acknowledge (`slot_iack`), whose vector is the low byte of
+// slot_rdata. It drives IN4N (`slot_irq`) and the 68070's DMA channel 2:
+// `slot_dreq` is REQ2N's request and `slot_done` DONEN; `slot_dack` is
+// ACK2N, and a memory-to-device operand is on `slot_ddata` while
+// `slot_dack` and `slot_dtc` are both up. `slot_dlast` is up for a
+// channel's last operand. CHOICE: RDYN stays low, as for the CD block.
 //
 // The clock and calendar is given a pulse each CLOCK_HZ clocks; 0 stops it.
 module cdi_core #(
@@ -62,6 +74,16 @@ module cdi_core #(
     output logic        audio_ce,
     output logic signed [15:0] audio_left, audio_right,
 
+    input  logic        slot_fitted,
+    output logic        slot_req, slot_iack, slot_we, slot_word,
+    output logic [23:0] slot_addr,
+    output logic [15:0] slot_wdata,
+    input  logic        slot_ack, slot_err,
+    input  logic [15:0] slot_rdata,
+    input  logic        slot_irq, slot_dreq, slot_done,
+    output logic        slot_dack, slot_dtc, slot_dlast,
+    output logic [15:0] slot_ddata,
+
     // What went wrong, until reset: a channel's words late (the picture may
     // be wrong), the MCD212's queue overrun. ram_wait and rom_wait: the
     // processor waits for a word this clock.
@@ -88,9 +110,17 @@ module cdi_core #(
         if (machine_reset || second) second_count <= 32'd0;
         else second_count <= second_count + 32'd1;
 
-    // Outside the machine's devices.
-    wire ext_ack = bus_req && board_cs;
-    wire ext_err = bus_req && bus_fc != 3'd7 && bus_addr >= 32'h00800000;
+    // Outside the machine's devices: the board's block, and the slot.
+    wire acknowledge = bus_fc == 3'd7;
+    assign slot_req = slot_fitted && bus_req &&
+                      (acknowledge ? bus_addr[3:1] == 3'd4 : bus_addr >= 32'h00800000);
+    assign slot_iack = acknowledge;
+    assign slot_we = bus_we;
+    assign slot_word = bus_word;
+    assign slot_addr = bus_addr[23:0];
+    assign slot_wdata = bus_wdata;
+    wire ext_ack = bus_req && board_cs || slot_req && slot_ack;
+    wire ext_err = slot_req && slot_err;
 
     /* verilator lint_off PINCONNECTEMPTY */
     cdi_machine #(.CD_FRAME_CLOCKS(CD_FRAME_CLOCKS)) machine (
@@ -101,10 +131,10 @@ module cdi_core #(
         .io_cs(), .io_ack(1'b0), .io_rdata(16'h0000),
         .bank1(1'b1), .bank2(1'b1),
         .bus_req, .bus_we, .bus_word, .bus_addr, .bus_wdata, .bus_fc, .bus_dma(),
-        .ext_ack, .ext_err, .ext_rdata(16'h0000), .ext_avec(1'b0),
+        .ext_ack, .ext_err, .ext_rdata(slot_req ? slot_rdata : 16'h0000), .ext_avec(1'b0),
         .board_cs, .ciap_cs(), .nvram_cs(), .slave_cs(),
         .second,
-        .in4_n(1'b1), .in5_n(1'b1), .nmi_n(1'b1),
+        .in4_n(!(slot_fitted && slot_irq)), .in5_n(1'b1), .nmi_n(1'b1),
         .pal,
         .pointer_x, .pointer_y, .pointer_buttons, .pointer_offscreen,
         .disc_present, .disc_frames, .disc_leadout,
@@ -114,8 +144,8 @@ module cdi_core #(
         .t1_in(1'b0), .t2_in(1'b0), .t1_out(), .t2_out(), .t1_oe(), .t2_oe(),
         .rxd(1'b1), .cts_n(1'b0), .txd(),
         .scl_in(!scl_low), .sda_in(!sda_low), .scl_low, .sda_low,
-        .req2_n(1'b1), .rdy_n(1'b0), .done_n(1'b1),
-        .ack1(), .ack2(), .dtc(), .done_low(),
+        .req2_n(!(slot_fitted && slot_dreq)), .rdy_n(1'b0), .done_n(!(slot_fitted && slot_done)),
+        .ack1(), .ack2(slot_dack), .dtc(slot_dtc), .done_low(slot_dlast), .dma_rdata(slot_ddata),
         .video_irq(), .da(), .pa(),
         .instr1_valid(), .instr2_valid(), .instr1(), .instr2(), .instr1_dca(), .instr2_dca(),
         .red, .green, .blue, .hsync, .vsync, .hblank, .vblank, .pixel_ce,

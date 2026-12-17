@@ -123,6 +123,7 @@ module cdi_machine #(
     output logic        scl_low, sda_low,
     input  logic        req2_n, rdy_n, done_n,
     output logic        ack1, ack2, dtc, done_low,
+    output logic [15:0] dma_rdata,         // the bus's read data: a memory-to-device operand when dtc is up
 
     output logic        video_irq,
     output logic        da, pa,
@@ -225,6 +226,7 @@ module cdi_machine #(
 
     assign bus_ack = ext_ack || nvram_ack || slave_ack || ciap_ack || iack2 || video_ack;
     assign bus_err = ext_ack ? ext_err : nvram_ack || slave_ack || ciap_ack || iack2 ? 1'b0 : video_err;
+    assign dma_rdata = bus_rdata;
     assign bus_rdata = ext_ack ? ext_rdata : nvram_ack ? (bus_word ? {nvram_rdata, 8'hff} : {8'd0, nvram_rdata}) :
                        slave_ack ? {8'hff, slave_host_rdata} : ciap_ack ? ciap_rdata : video_rdata;
 endmodule

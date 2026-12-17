@@ -4,7 +4,8 @@
 // and two timing-checking chip models) stands for the board. The timing
 // parameters come from the part tables, through scripts/sim_fes_cdi.py.
 // The processor's bus is brought out so the bench can read what the program
-// writes; the player's other connections are the bench's.
+// writes, and the digital-video slot so a bench can fit a board in it; the
+// player's other connections are the bench's.
 module cdi_core_bench #(
     parameter integer CLK_PS = 11111,
     parameter integer CAS = 3,
@@ -62,7 +63,17 @@ module cdi_core_bench #(
     // A channel slot under way, its clock, and whether its words are all in.
     output logic        channel_slot,
     output logic [3:0]  slot_clock,
-    output logic        slot_words_in
+    output logic        slot_words_in,
+    // The digital-video slot, as cdi_core has it.
+    input  logic        dv_fitted,
+    output logic        dv_req, dv_iack, dv_we, dv_word,
+    output logic [23:0] dv_addr,
+    output logic [15:0] dv_wdata,
+    input  logic        dv_ack, dv_err,
+    input  logic [15:0] dv_rdata,
+    input  logic        dv_irq, dv_dreq, dv_done,
+    output logic        dv_dack, dv_dtc, dv_dlast,
+    output logic [15:0] dv_ddata
 );
     logic        req_valid, req_ready, req_write, rd_valid, refresh_allow;
     logic [25:0] req_addr;
@@ -81,6 +92,10 @@ module cdi_core_bench #(
         .media_req, .media_frame, .media_valid, .media_data, .tray_open,
         .red, .green, .blue, .hsync, .vsync, .hblank, .vblank, .pixel_ce,
         .audio_ce, .audio_left, .audio_right,
+        .slot_fitted(dv_fitted), .slot_req(dv_req), .slot_iack(dv_iack), .slot_we(dv_we), .slot_word(dv_word),
+        .slot_addr(dv_addr), .slot_wdata(dv_wdata), .slot_ack(dv_ack), .slot_err(dv_err), .slot_rdata(dv_rdata),
+        .slot_irq(dv_irq), .slot_dreq(dv_dreq), .slot_done(dv_done),
+        .slot_dack(dv_dack), .slot_dtc(dv_dtc), .slot_dlast(dv_dlast), .slot_ddata(dv_ddata),
         .ram_late, .queue_full, .ram_wait, .rom_wait, .halted, .stopped
     );
 
