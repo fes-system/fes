@@ -260,14 +260,19 @@ The core's screen stayed dark there, as the stand-in ignored the byte.
 It now resets the player, and the 490 boots again, starts the disc and
 comes back to the game's first menu.
 
-With the DRAM in the slots of figure 4-1, Hotel Mario to 1300 million
-clocks and Backgammon's Exit path to 1700 million give the same pictures
-and sound, byte for byte, from a DRAM that answers in its next clock and
-one two clocks slower, and no slot is missed. Before the slots a DRAM two
-clocks slow lost the right of the DYUV and CLUT4 pictures. The processor
-now waits for its slot during the display, so both titles run a little
-later than before: their sound is the same, starting 0.7 and 0.9 seconds
-later, and every picture is whole.
+With the DRAM in the slots of figure 4-1, three runs give the same
+pictures and sound, byte for byte, from a DRAM that answers in its next
+clock and one two clocks slower: Hotel Mario to 1300 million clocks,
+Backgammon played into a game with its music to 5200 million, and
+Backgammon's Exit path through the reset and the second boot to 3700
+million. No slot is missed, and no line's fetches are still open when
+the next line starts. Before the slots a DRAM two clocks slow lost the
+right of the DYUV and CLUT4 pictures. The processor now waits for its
+slot during the display, so both titles run a little later than before:
+their sound is the same, starting 0.7 and 0.9 seconds later. After the
+reset the second boot's sound is equal to the first's, 59.2 seconds on.
+The run with the slots was not compared with the older game run, whose
+files are lost.
 
 Region control: in 1250 million clocks the title loads no region register
 with anything in it, but the player's own start screen does, with the
