@@ -214,7 +214,7 @@ private:
  Error RevokeMenuWindow();
  void SetSessionDisplayInputFocus(bool launcher_focus);
  bool MenuReactivationAllowed();
- bool ReadIdleDisplayLive(MenuDisplayLive*);
+ bool ReadIdleDisplayLive(MenuDisplayLive*, Error* display_error = nullptr);
  void LogIdleDisplayLive(const MenuDisplayLive&);
  Error FailMenuPresent(const Error&);
  Error PresentMenuSlotInternal(std::uint8_t,const MenuDraw&,std::uint32_t,bool,MenuDisplayInfo*);

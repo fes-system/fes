@@ -895,23 +895,25 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 		}
 	}
 	// No process writes the menu window once quiesce or programming begins.
+	const bool had_menu = menu_status_.available;
 	const Error revoked = RevokeMenuWindow();
 	if (!revoked.ok()) {
 		ObserveHandoff(operation, revoked);
 		return {WithPhase(revoked, "quiesce"), true, ""};
 	}
+	if (had_menu) menu_status_.available = false;
 	const VideoQuiesceResult video = game_video_.Quiesce(
 		Deadline(clock_, timeouts_.video_ms));
 	log_.Write({operation, system, core, "hdmi_quiesce", video.error});
 	if (!video.error.ok()) {
 		ObserveHandoff(operation, video.error);
 		return {WithPhase(video.error, "quiesce"),
-			video.mutation_attempted, ""};
+			had_menu || video.mutation_attempted, ""};
 	}
 	if (active_driver_ == nullptr) {
 		const Error blocked = ReleaseHpsWindow(operation, system, core);
 		ObserveHandoff(operation, blocked);
-		return {WithPhase(blocked, "quiesce"), video.mutation_attempted, ""};
+		return {WithPhase(blocked, "quiesce"), had_menu || video.mutation_attempted, ""};
 	}
 	CoreDriverResult driver = early;
 	if (!machine_quiesced) {
@@ -924,10 +926,10 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 		}
 	}
 	ObserveHandoff(operation, driver.error);
- if(!driver.error.ok()&&menu_status_.available){menu_unsafe_=true;menu_status_.available=false;menu_directory_.clear();menu_package_id_.clear();}
+ if(!driver.error.ok()&&had_menu){menu_unsafe_=true;menu_status_.available=false;menu_directory_.clear();menu_package_id_.clear();}
 	if (!driver.error.ok() && driver.mutation_attempted) ForgetActiveCore();
 	return {WithPhase(driver.error, "quiesce"),
-		video.mutation_attempted || driver.mutation_attempted,
+		had_menu || video.mutation_attempted || driver.mutation_attempted,
 		driver.observed_core};
 }
 
@@ -3631,11 +3633,13 @@ void NativeHardware::SetSessionDisplayInputFocus(bool launcher_focus)
 // transmitter, the ADV7513's link, PLL lock and detected mode. A board with
 // no transmitter has a valid display-only sample; a failed read from an owned
 // transmitter makes the sample incomplete.
-bool NativeHardware::ReadIdleDisplayLive(MenuDisplayLive* live)
+bool NativeHardware::ReadIdleDisplayLive(MenuDisplayLive* live, Error* display_error)
 {
+ if(display_error)*display_error={};
  const auto deadline=Deadline(clock_,timeouts_.core_io_ms);
  MenuDisplayInfo info;
- if(!menu_display_->ReadInfo(deadline,&info).ok())return false;
+ const Error error=menu_display_->ReadInfo(deadline,&info);
+ if(!error.ok()){if(display_error)*display_error=error;return false;}
  live->read=true;
  live->enabled=info.enabled&&info.configured;
  live->faulted=info.faulted;live->quiesced=info.quiesced;
@@ -3684,7 +3688,57 @@ Error NativeHardware::CheckIdleDisplayHealth()
  // no live reads at all, find its own cached sequence unchanged, call that
  // healthy and start presenting again -- into the loss the runtime gave up
  // on.
- if(!ReadIdleDisplayLive(&live)) {
+ Error read_error;
+ if(!ReadIdleDisplayLive(&live,&read_error)) {
+  if(!read_error.ok()&&menu_window_&&menu_window_->AllocationUnready()) {
+   live={};
+   live.read=true;
+   live.enabled=false;
+   live.faulted=true;
+   live.quiesced=false;
+   live.displayed_sequence=menu_status_.displayed_sequence;
+   live.underflows_total=menu_status_.live.underflows_total;
+   live.scanout_frame=MenuScanoutFrame::unknown;
+   menu_status_.live=live;
+   menu_health_sampled_=true;
+   menu_health_read_failed_=false;
+   menu_health_sequence_mismatch_=false;
+   LogIdleDisplayLive(live);
+   const std::string lost="DE25 MENU allocation is unready";
+   const Error failure={read_error.code==ErrorCode::none?ErrorCode::io_failed:read_error.code,
+    read_error.message.empty()?lost:read_error.message,"menu"};
+   if(lost==menu_health_unrecoverable_) {
+    menu_status_.live.recovery_abandoned=true;
+    menu_status_.available=false;
+    menu_status_.error=failure;
+    return {};
+   }
+   if(lost==menu_health_reactivated_for_) {
+    menu_health_unrecoverable_=lost;
+    menu_health_reactivated_for_.clear();
+    menu_status_.live.recovery_abandoned=true;
+    menu_status_.available=false;
+    menu_status_.error=failure;
+    log_.Write({"menu_display_health","","fes.menu","latched",
+     {ErrorCode::none,"reactivation did not clear it, so no further reactivation for: "+lost}});
+    return {};
+   }
+   if(!MenuReactivationAllowed()) {
+    menu_status_.live.recovery_abandoned=true;
+    menu_status_.available=false;
+    menu_status_.error=failure;
+    if(!menu_health_budget_logged_) {
+     menu_health_budget_logged_=true;
+     log_.Write({"menu_display_health","","fes.menu","budget",
+      {ErrorCode::none,"idle display reactivation budget is exhausted: "+lost}});
+    }
+    return {};
+   }
+   menu_health_budget_logged_=false;
+   menu_health_reactivated_for_=lost;
+   log_.Write({"menu_display_health","","fes.menu","present",failure});
+   return FailMenuPresent(failure);
+  }
   if(!menu_health_read_failed_){menu_health_read_failed_=true;LogIdleDisplayLive(live);}
   return {};
  }
@@ -3837,7 +3891,17 @@ Error NativeHardware::ShareMenuWindow(int* fd)
 {
  if(!menu_status_.available||menu_unsafe_||!menu_window_)
   return {ErrorCode::busy,"menu presentation unavailable","menu"};
- return menu_window_->Share(fd);
+ const Error error=menu_window_->Share(fd);
+ if(!error.ok()&&menu_window_->AllocationUnready()) {
+  menu_status_.available=false;
+  menu_status_.error=error;
+  if(menu_status_.live.read) {
+   menu_status_.live.enabled=false;
+   menu_status_.live.faulted=true;
+   menu_status_.live.scanout_frame=MenuScanoutFrame::unknown;
+  }
+ }
+ return error;
 }
 Error NativeHardware::MenuBackSlot(std::uint8_t* slot) const
 {

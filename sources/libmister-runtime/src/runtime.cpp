@@ -441,7 +441,13 @@ public:
   if(error.ok()) {
    {
     std::lock_guard<std::mutex> lock(mutex_);
-    status_.menu_display.live=hardware_.menu_display().live;
+    const auto& hw_menu=hardware_.menu_display();
+    status_.menu_display.live=hw_menu.live;
+    if(!hw_menu.available) {
+     status_.menu_display.available=false;
+     status_.menu_display.generation=0;
+     status_.menu_display.error=hw_menu.error;
+    }
     busy_=false;menu_frame_busy_=false;
    }
    condition_.notify_all();return {};
@@ -469,7 +475,14 @@ public:
    return {ErrorCode::unsupported_interface,"menu grant requires per-frame unmapping before commit","menu"};
   *blitter=status_.menu_display.blitter;*blitter_minor=status_.menu_display.blitter_minor;
   if(frame_mapping)*frame_mapping=status_.menu_display.frame_mapping;
-  return hardware_.ShareMenuWindow(fd);
+  error=hardware_.ShareMenuWindow(fd);
+  if(!error.ok()&&!hardware_.menu_display().available) {
+   status_.menu_display.available=false;
+   status_.menu_display.generation=0;
+   status_.menu_display.error=error;
+   status_.menu_display.live=hardware_.menu_display().live;
+  }
+  return error;
  }
  Error BeginMenuFrame(std::uint64_t generation,std::unique_ptr<MenuFrame>* output)
  {

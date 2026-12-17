@@ -371,6 +371,31 @@ void UnsupportedPathsAndBounds() {
  assert(!m.CleanBlit(0,1,{}).ok()&&!m.RunBlit(0,1,0,100).ok());
  assert(o.published.size()==2);assert(m.Revoke().ok());
 }
+void AllocationUnreadyAndShareErrorDetail() {
+ Operations o;LinuxDe25Menu m(o.clock,o);
+ int peer=-1;
+ assert(m.AllocationUnready());
+ auto err=m.Share(&peer);
+ assert(!err.ok()&&err.message.find("DE25 MENU cannot share an unready allocation")==0);
+ assert(err.message.find("grant=0 bootstrapped=0 faulted=0 revoke_failed=0")!=std::string::npos);
+
+ Start(m,o);
+ assert(!m.AllocationUnready());
+
+ o.poll_error=true;MenuDisplayInfo info;
+ assert(!m.ReadInfo(o.clock.now+100,&info).ok());
+ assert(m.AllocationUnready());
+ err=m.Share(&peer);
+ assert(!err.ok()&&err.message.find("DE25 MENU cannot share an unready allocation")==0);
+ assert(err.message.find("grant=1 bootstrapped=1 faulted=1 revoke_failed=0")!=std::string::npos);
+
+ o.poll_error=false;
+ assert(m.Revoke().ok());
+ assert(m.AllocationUnready());
+ err=m.Share(&peer);
+ assert(!err.ok()&&err.message.find("DE25 MENU cannot share an unready allocation")==0);
+ assert(err.message.find("grant=0 bootstrapped=1 faulted=0 revoke_failed=0")!=std::string::npos);
+}
 void SelectedSessionContractBindsBeforeAnyExposure() {
  Operations o;SessionControl gp(o);LinuxDe25Menu m(o.clock,o,gp);
  auto d=mister_test::De25StandardDescriptor();
@@ -609,4 +634,4 @@ void VerifyDisplayedSlot()
 #endif
 }
 
-int main(){VerifyDisplayedSlot();ConfigurationDeadlineDuringSessionInfoRequiresCleanRetirement();ConfigurationCancellationPreservesNonzeroLogicalHistory();ConfigurationTimeoutRequiresExactCleanRetirementReceipt();ConfigurationIntervalPreservesExactRunningGrant();RetainedAllocationRequiresIndependentDrainAndLastPeer();SessionRetirementConfirmsPendingFrameBeforeClear();SessionRetirementRefusesUnconfirmedOrUnclearedCounters();SelectedSessionContractBindsBeforeAnyExposure();MisterShellSessionBindsTheDisplayPlane();SessionReopenUsesNewStorageAndMonotonicLogicalFrames();SessionPinnedPeerAndUncertainCloseBlockReopen();SessionUncertainPublicationIsNotRetried();SelectedMenuDriverUsesItsOwnReadiness();AllocatedMenuContractRejectsFixedDdrAndOldIdentity();PollScanoutUsesKernelOnlyWithoutGpReadInfo();StopExposureDrainsGrantWithoutReapingOwner();AbiAndIdentityBeforeExposure();ConfirmBlackAndReuseOneAllocation();WaitForReadyBeforeAnyDma();RetainOnIdentityFaultAndUseKernelRetirement();FailedPollReportsCachedFaultWithoutRecovery();FailedPollReportsOnlyVerifiedFirstFault();LatePublicationDoesNotAcknowledgeOrReplay();FailedRetirementRemainsSticky();PeerReferencesCannotBecomeIdleByClosingRuntimeFd();UnsupportedPathsAndBounds();}
+int main(){VerifyDisplayedSlot();ConfigurationDeadlineDuringSessionInfoRequiresCleanRetirement();ConfigurationCancellationPreservesNonzeroLogicalHistory();ConfigurationTimeoutRequiresExactCleanRetirementReceipt();ConfigurationIntervalPreservesExactRunningGrant();RetainedAllocationRequiresIndependentDrainAndLastPeer();SessionRetirementConfirmsPendingFrameBeforeClear();SessionRetirementRefusesUnconfirmedOrUnclearedCounters();SelectedSessionContractBindsBeforeAnyExposure();MisterShellSessionBindsTheDisplayPlane();SessionReopenUsesNewStorageAndMonotonicLogicalFrames();SessionPinnedPeerAndUncertainCloseBlockReopen();SessionUncertainPublicationIsNotRetried();SelectedMenuDriverUsesItsOwnReadiness();AllocatedMenuContractRejectsFixedDdrAndOldIdentity();PollScanoutUsesKernelOnlyWithoutGpReadInfo();StopExposureDrainsGrantWithoutReapingOwner();AbiAndIdentityBeforeExposure();ConfirmBlackAndReuseOneAllocation();WaitForReadyBeforeAnyDma();RetainOnIdentityFaultAndUseKernelRetirement();FailedPollReportsCachedFaultWithoutRecovery();FailedPollReportsOnlyVerifiedFirstFault();LatePublicationDoesNotAcknowledgeOrReplay();FailedRetirementRemainsSticky();PeerReferencesCannotBecomeIdleByClosingRuntimeFd();UnsupportedPathsAndBounds();AllocationUnreadyAndShareErrorDetail();}

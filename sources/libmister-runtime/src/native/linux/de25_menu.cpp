@@ -541,8 +541,18 @@ Error LinuxDe25Menu::Share(int* out) const {
  std::lock_guard<std::mutex> lock(mutex_);
  if(!out)return Invalid("missing DE25 grant descriptor output");
  *out=-1;
- if(!bootstrapped_||faulted_||grant_<0)return Failed("DE25 MENU cannot share an unready allocation");
+ if(!bootstrapped_||faulted_||grant_<0) {
+  std::ostringstream detail;
+  detail<<"DE25 MENU cannot share an unready allocation"
+   <<"; grant="<<(grant_>=0)<<" bootstrapped="<<bootstrapped_
+   <<" faulted="<<faulted_<<" revoke_failed="<<revoke_failed_;
+  return {ErrorCode::io_failed,detail.str(),"menu"};
+ }
  return operations_->Duplicate(grant_,out);
+}
+bool LinuxDe25Menu::AllocationUnready() const {
+ std::lock_guard<std::mutex> lock(mutex_);
+ return !bootstrapped_||faulted_||grant_<0;
 }
 Error LinuxDe25Menu::Clean(std::uint8_t slot,const std::vector<MenuRect>& rects) const {
  std::lock_guard<std::mutex> lock(mutex_);
