@@ -38,10 +38,11 @@
 // effect on anything here.
 //
 // `ram_refresh` is up while a refresh started now would make no word late:
-// in display time on the 2nd to 9th clocks of a cycle once the channel's
+// in display time on the 2nd to 11th clocks of a cycle once the channel's
 // words are back, and otherwise while the processor asks for nothing. A
 // refresh (with the precharge before it) of about four clocks then ends
-// before the next channel slot asks, or leaves its words time to come back.
+// before the next channel slot asks, and before the system slot's 5th
+// clock, where a write in it is answered.
 //
 // The data sheet leaves these open; the choices are marked CHOICE below.
 //   - Nothing is selected at h500000-h7FFFFF, which table 3-1 leaves out.
@@ -114,12 +115,15 @@ module cdi_mcd212 (
     input  logic        ram_ack,           // the request is taken; a write is done
     input  logic        ram_rvalid,        // a read's next word
     input  logic [15:0] ram_rdata,
+    output logic        ram_soon,          // a channel slot may start within four clocks: hold other reads
     output logic        ram_late,          // the memory once missed a channel slot's time
     output logic        ram_wait,          // the processor waits for a late word this clock
     output logic        ram_refresh,       // the memory may start a refresh now
     output logic        rom_cs,            // CSROM: also up for a write
     output logic [19:0] rom_addr,
     input  logic [15:0] rom_rdata,
+    input  logic        rom_ready,         // rom_rdata is the word read: up at once for a ROM chip
+    output logic        rom_wait,          // a ROM read is held past its count for rom_ready
     output logic        io_cs,             // CSIO: the device acknowledges
     input  logic        io_ack,
     input  logic [15:0] io_rdata,
@@ -219,10 +223,16 @@ module cdi_mcd212 (
                                  !cpu_slot_passed && (!grid || sixteenth == 4'd10);
     // The read asks when the port is free: nothing asking, and no channel
     // words still to come, so its word comes back before any later slot's.
+    // CHOICE: not while `ram_soon`, before a channel slot may start: a
+    // memory that is slow to change rows (SDRAM) would then still be busy
+    // with the read when the channel asks. A read seen then is answered in
+    // the next system slot all the same, as the one under way was decided
+    // on clock 10.
+    assign ram_soon = grid && sixteenth >= 4'd12;
     wire         cpu_asks = cpu_read && !cpu_asking && !cpu_coming && !cpu_in && !asking &&
-                            !(slot == CHANNEL && got != want) && !channel_starts;
+                            !(slot == CHANNEL && got != want) && !ram_soon;
     assign ram_wait = cpu_read && (slot_answers || cpu_slot_passed) && !cpu_in;   // the answer is held back
-    assign ram_refresh = grid ? sixteenth >= 4'd1 && sixteenth <= 4'd8 && !asking && !cpu_asking &&
+    assign ram_refresh = grid ? sixteenth >= 4'd1 && sixteenth <= 4'd10 && !asking && !cpu_asking &&
                                 !(slot == CHANNEL && got != want) :
                                 !cpu_ram && !asking && !cpu_asking;
 
@@ -258,10 +268,14 @@ module cdi_mcd212 (
     assign fill_plane = push_plane;
     assign fill_data = pushing[push_k[1:0]];
 
-    // ---- Data acknowledge for the ROM, table 3-2.
+    // ---- Data acknowledge for the ROM, table 3-2. CHOICE: a read is held
+    // past its count until `rom_ready`, for a ROM in memory slower than
+    // the chips (SDRAM); the processor then waits.
     wire [3:0] rom_clocks = !dd ? 4'd12 : {1'b0, dd1, dd2, 1'b0} + 4'd4;
     logic [3:0] rom_count;
-    wire rom_ack = rom_cs && rom_count == rom_clocks - 4'd1;
+    wire rom_due = rom_cs && rom_count >= rom_clocks - 4'd1;
+    wire rom_ack = rom_due && (we || rom_ready);
+    assign rom_wait = rom_due && !we && !rom_ready;
 
     // ---- The watchdog: one whole line without an acknowledge.
     logic [1:0] lines_waited;
@@ -437,7 +451,7 @@ module cdi_mcd212 (
             {dcr2, ddr2, vsr2, dcp2} <= {a, b, c, d};
         end
 
-        rom_count <= rom_cs && !rom_ack ? rom_count + 4'd1 : 4'd0;
+        rom_count <= !rom_cs || rom_ack ? 4'd0 : rom_due ? rom_count : rom_count + 4'd1;
         if (!req || done) lines_waited <= 2'd0;
         else if (line_start && lines_waited != 2'd2) lines_waited <= lines_waited + 2'd1;
         if (req && done && word && swapping) swap <= swap - 3'd1;

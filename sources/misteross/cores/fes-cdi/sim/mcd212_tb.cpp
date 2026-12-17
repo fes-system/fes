@@ -77,6 +77,10 @@ struct Part {
     unsigned refresh_clocks = 0;
     uint64_t refresh_until = 0, refreshes = 0, window_gap = 0, window_since = 0;
 
+    // With rom_hold, the ROM's word is ready only from the cycle's
+    // rom_hold-th clock.
+    unsigned rom_hold = 0, rom_held = 0;
+    uint64_t rom_waits = 0;
     Part() {
         top.bank1 = top.bank2 = 1;
         top.cs = 1;
@@ -89,6 +93,7 @@ struct Part {
         top.ram_rvalid = !due.empty() && due.front().at <= clocks;
         if (top.ram_rvalid) top.ram_rdata = word(due.front().key);
         top.rom_rdata = uint16_t(0xb000 | (top.rom_addr & 0xfff));
+        top.rom_ready = !top.rom_cs || rom_held >= rom_hold;
         top.io_rdata = 0xc000;
         top.eval();
     }
@@ -119,10 +124,13 @@ struct Part {
             refresh_until = clocks + 1 + refresh_clocks;
             ++refreshes;
         }
+        rom_waits += top.rom_wait;
+        const bool in_rom = top.rom_cs && !top.ack;
         top.clk = 1;
         top.eval();
         top.clk = 0;
         top.eval();
+        rom_held = in_rom ? rom_held + 1 : 0;
         ++clocks;
         waits += top.ram_wait;
         if (top.instr1_valid) log[0].push_back({top.instr1, top.line, bool(top.instr1_dca), clocks});
@@ -252,6 +260,16 @@ void rom_delay() {
     }
     part.write(CSR1, 0x0300);
     equal("rom delay: DD clear gives 12 whatever DD1 and DD2", part.access(0x400000, false, true).clocks, 12);
+    part.rom_hold = 5;
+    equal("rom delay: a word ready before the count is answered at the count", part.access(0x400000, false, true).clocks, 12);
+    part.rom_hold = 15;
+    part.rom_waits = 0;
+    const Result held = part.access(0x400000, false, true);
+    equal("rom delay: a word ready late is answered the clock it is ready", held.clocks, 16);
+    equal("rom delay: with rom_wait up meanwhile", part.rom_waits, 4);
+    equal("rom delay: and the word right", held.data, 0xb000);
+    equal("rom delay: a write does not wait for it", part.access(0x400000, true, true).clocks, 12);
+    part.rom_hold = 0;
     equal("the registers answer at once", part.access(CSR1, false, true).clocks, 1);
     equal("the DRAM running free: a system slot decided at once, answered on its fifth clock",
           part.access(0x000000, false, true).clocks, 6);
@@ -949,17 +967,18 @@ void picture() {
         if (slow >= 4) equal(name + ": the processor waited for some words", part.waits > waited, 1);
         else equal(name + ": the processor never waited", part.waits == waited, 1);
     }
-    // With the DRAM four clocks slow, a read asked for in a line's reading
+    // With the DRAM three clocks slow, a read asked for in a line's reading
     // goes to the memory once the port is free: one asked for after the
-    // channel slot's words are back is still answered at its system slot's
-    // end, the place a fast DRAM gives. Asked for at its slot, none would be.
+    // channel slot's words are back, or held from the clocks before a
+    // channel slot until they are, is still answered at its system slot's
+    // end, the place a fast DRAM gives. Asked for at its slot, 1 of 16 is.
     {
         part.slow = 0;
         while (!(part.top.line_start && part.top.da)) part.clock();
         part.clock(300);
         part.access(0x8000, false, true);
         const unsigned place = unsigned(part.clocks % 16);
-        part.slow = 4;
+        part.slow = 3;
         unsigned in_place = 0;
         for (unsigned delay = 0; delay < 16; ++delay) {
             while (!(part.top.line_start && part.top.da)) part.clock();
@@ -967,8 +986,8 @@ void picture() {
             part.access(0x8000, false, true);
             in_place += part.clocks % 16 == place;
         }
-        std::printf("     DRAM 4 clocks slow: %u of 16 reads answered at their slot's end\n", in_place);
-        equal("DRAM 4 clocks slow: a read asked for early is answered at its slot's end", in_place >= 4, 1);
+        std::printf("     DRAM 3 clocks slow: %u of 16 reads answered at their slot's end\n", in_place);
+        equal("DRAM 3 clocks slow: a read asked for early is answered at its slot's end", in_place >= 12, 1);
     }
     // A memory that refreshes for 4 clocks, two clocks slow, whenever
     // ram_refresh lets it: the picture keeps its times, and the window

@@ -64,6 +64,7 @@ struct Machine {
         top.rxd = 1;
         top.req2_n = top.done_n = 1;
         top.bank1 = top.bank2 = 1;
+        top.rom_ready = 1;
     }
     void load(uint32_t at, const Words &words) {
         for (uint16_t w : words) {

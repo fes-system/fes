@@ -1,8 +1,9 @@
 # Original FES CD-i machine
 
 A CD-i player written from the parts' own documents. Nothing here is taken
-from another CD-i core or from an emulator. It is simulation only: there is
-no board top, no package and no recipe.
+from another CD-i core or from an emulator. It is simulation only: it has a
+board-neutral top, `cdi_core`, with its memories in one SDRAM, but no board
+shell, no package and no recipe.
 
 ## What it is today
 
@@ -11,8 +12,9 @@ no board top, no package and no recipe.
 | Processor | The first-party SCC68070 in `cores/fes-common/rtl/m68070` |
 | MCD212, system half | `rtl/cdi_mcd212.sv`: the reset memory swap, the address decode, the two DRAM banks shared in the slots of figure 4-1 (four-word bursts for the channels, a system slot every 16 clocks), the ROM's data acknowledge delay, the bus-error watchdog with its flag, the control and status registers, the interrupt equation, and the line and field counters behind the DA and PA status bits |
 | MCD212, control programs | `rtl/cdi_mcd212_control.sv`, one for each channel inside `cdi_mcd212`: the ICA in the vertical retrace and the DCA after each active line, fetched from the DRAM the processor is using, with the pointer, video start, display parameter and interrupt instructions carried out. |
-| MCD212, picture | `rtl/cdi_mcd212_picture.sv`: the decoder's registers and CLUT, bitmap files in CLUT7 and DYUV on either plane and CLUT8 on plane A, and run-length files in CLUT7 on either plane, at normal resolution; bitmap files in CLUT4 and run-length files of pixel pairs on either plane at double resolution, 768 pixels a line, beside a plane at normal resolution; RGB555 bitmaps on plane B with their transparency bit; the colour key with its mask, region control (both region flags in either mode, and weights changed along a line), overlay in either order and mixing by the weights, the backdrop, the cursor with its blink, and HSYNC, VSYNC and blanking for the master mode. The picture comes out one line late, from a line buffer. **Not written:** CLUT7+7, mosaic files, external video and the slave sync modes. A plane in a mode not written is transparent. Nothing takes the picture to a display yet: the core has no top level |
+| MCD212, picture | `rtl/cdi_mcd212_picture.sv`: the decoder's registers and CLUT, bitmap files in CLUT7 and DYUV on either plane and CLUT8 on plane A, and run-length files in CLUT7 on either plane, at normal resolution; bitmap files in CLUT4 and run-length files of pixel pairs on either plane at double resolution, 768 pixels a line, beside a plane at normal resolution; RGB555 bitmaps on plane B with their transparency bit; the colour key with its mask, region control (both region flags in either mode, and weights changed along a line), overlay in either order and mixing by the weights, the backdrop, the cursor with its blink, and HSYNC, VSYNC and blanking for the master mode. The picture comes out one line late, from a line buffer. **Not written:** CLUT7+7, mosaic files, external video and the slave sync modes. A plane in a mode not written is transparent. Nothing takes the picture to a display yet: no board shell has the core |
 | Machine | `rtl/cdi_machine.sv` joins the two, deselects the MCD212 for the board's devices at `h300000`-`h3FFFFF`, holds the clock and the slave, and puts the MCD212's interrupt on INT1N and the slave's on IN2N with an autovector. The DRAM, the ROM, the rest of the board's devices, two pointers and the slave's channel to the CD drive are ports |
+| Core and its memory | `rtl/cdi_core.sv`: the machine for a board, with the board's other devices answered (the rest of `h300000`-`h3FFFFF` reads zero, an address from `h800000` up ends in a bus error) and a pulse each second for the clock. `rtl/cdi_memory.sv` puts the two DRAM banks and the system ROM in one SDRAM through the shared `fes_sdram` controller's request port: a halfword a request, on a memory clock a whole multiple of the machine's from the same PLL (90 MHz against 30 MHz on the DE25), the MCD212's requests with the controller a memory clock after they are made and their words given back one a machine clock, the ROM loaded through a port while the machine is held, a ROM read sent as soon as the processor makes it and the word last read kept. The ROM is alone in one chip; the DRAM is in the other with the MCD212 bank and a hash of the row choosing the SDRAM bank, so the rows the two channels and the processor use are mostly open at once. The MCD212's `ram_refresh` becomes the controller's `refresh_allow`, and while its `ram_soon` is up no ROM read is sent. **Not written:** a board shell (video out, audio out, loading the ROM, the disc and the pointers from the board) |
 | Clock and non-volatile RAM | `rtl/cdi_m48t08.sv`: the M48T08's 8K bytes and its clock and calendar, with the read, write and stop bits. It takes a pulse each second from the machine. Nothing loads or saves its contents yet |
 | Slave processor, host side | `rtl/cdi_hc05i8_host.sv`: the MC68HC05i8's M68000 interface as the 68070 sees it, four channels of four-byte FIFOs each way with their status, interrupt and mode registers. The microcontroller's side is ports |
 | Slave processor, program | `rtl/cdi_slave.sv`: a stand-in, not the microcontroller's program, which is not public. It takes everything the host sends, answers a query (`hF0`-`hFF`) with a four-byte reply, resets the player on `h88`, and sends each of two pointers to the host as Philips' absolute coordinate device, when its state changes and at most about 29 times a second. The pointers are inputs shaped as `fes.pointer.absolute` gives them; nothing drives them yet. The channel to the CD drive is passed out untouched. **Not written:** the front display, the keys and remote control, a relative device (mouse or pad), and what any other command does |
@@ -274,6 +276,25 @@ reset the second boot's sound is equal to the first's, 59.2 seconds on.
 The run with the slots was not compared with the older game run, whose
 files are lost.
 
+On `cdi_core`, with the DRAM and the ROM in the DE25's SDRAM model at 90
+MHz (the controller, the DE25 PHY and timing-checking chips), Hotel Mario
+runs its 1300 million clocks with no channel slot late, no line's fetches
+open at the next line, no timing violation and every refresh in the
+MCD212's window. Its sound is the reference run's sample for sample, 21
+milliseconds later; 63 of the 77 pictures kept are byte for byte among
+the core's, and the rest are the same screens caught at another step of
+an animation or a fade, as a DRAM three clocks slow gives too. The
+processor waited 0.55% of its clocks for SDRAM words. Getting there took
+four changes, each found by a slot late on this ROM: the ROM in its own
+chip and the DRAM's rows spread over the banks; requests with the
+controller a memory clock after they are made, not a machine clock; no
+processor read and no ROM read sent while `ram_soon` is up (the
+controller takes requests in order, so a read changing row just before a
+channel slot held the channel's words up), with the ROM's acknowledge
+held for its word; and the refresh window to the 11th clock (Backgammon's
+two planes, in one SDRAM bank, left the old window shut until the
+controller had to refresh in a channel slot).
+
 Region control: in 1250 million clocks the title loads no region register
 with anything in it, but the player's own start screen does, with the
 disc in. From about 3 seconds channel 2's DCA loads region registers on
@@ -391,12 +412,26 @@ The data sheet leaves these open. Each is a marked `CHOICE` in the RTL:
   `ram_wait` is up for each clock it waits. A DRAM is never that late, so
   this is for memory slower than the part's, such as SDRAM: the processor
   then runs a little slower than on a CDI 490, and the picture and sound
-  keep their times.
+  keep their times. In grid time a read does not ask on clocks 12-15 of a
+  cycle, while `ram_soon` says a channel slot may start: a memory slow to
+  change rows would still be busy with it when the channel asks. The read is
+  answered in the next system slot all the same, as the slot under way was
+  decided on clock 10.
 - `ram_refresh` is up while a refresh of about four clocks started now would
-  make no channel word late: in display time on the 2nd to 9th clocks of a
-  cycle once the channel's words are back, and otherwise while the
+  make no channel word late: in display time on the 2nd to 11th clocks of
+  a cycle once the channel's words are back, and otherwise while the
   processor asks for nothing. A refresh then delays at most a processor
-  read, which waits.
+  read, which waits, or a write in the system slot, still answered on the
+  slot's 5th clock. With SDRAM a channel's words are back on the 8th to
+  10th clock, so a window ending on the 9th was too seldom open: the
+  controller then had to refresh when it was owed 8, in a channel slot.
+- A ROM read is held past its count of clocks until the memory says the
+  word is there (`rom_ready`); a ROM chip says so at once. This is for a
+  ROM in SDRAM: the processor then waits (`rom_wait`), and never reads a
+  wrong word.
+- In `cdi_core`, nothing answers the MCD212's CSIO (`h4FFC00`-`h4FFFDF`):
+  no device there is known on the CDI 490, and the watchdog ends such a
+  cycle.
 - Only word accesses count toward the four of the memory swap.
 - Write-only registers and unused status bits read zero.
 - The line and field counters run from reset whether or not DE is set. The
@@ -487,7 +522,7 @@ seen contradicts.
 
 ## Verification
 
-`make sim-fes-cdi` runs four Verilator benches.
+`make sim-fes-cdi` runs these Verilator benches.
 
 `mcd212` drives `cdi_mcd212` as the bus master and checks it against the data
 sheet's tables: the four swapped accesses and the fifth; every row of the
@@ -511,8 +546,9 @@ colour and blink, lines following on and a DCA reload of the video start,
 the picture whole while the processor uses the DRAM, with an access for
 it at least every 16 clocks, the same picture with a DRAM one, two, four
 and five clocks slower (from four the processor waits for some words, and
-at four a read asked for once the port is free is still answered at its
-slot's end in 4 of 16 places), a memory that refreshes for four clocks at
+at three a read asked for once the port is free is still answered at its
+slot's end in 12 or more of 16 places, where one asked for only in its
+slot is in 1), a memory that refreshes for four clocks at
 every chance `ram_refresh` gives it with no slot missed and a window at
 least every 22 clocks, and, running free, a word a clock late answered a
 clock late. Double
@@ -636,6 +672,34 @@ instruction in the ICA, takes the interrupt as level 5 through vector 61,
 and the machine's picture is that colour. A third sends h88 on the
 slave's channel C and boots twice, with the vectors from the ROM again
 and the slave's mask cleared; on channel A the same byte does nothing.
+
+`core` runs `cdi_core` on the DE25's board SDRAM: the shared `fes_sdram`
+bench with the real DE25 PHY and two timing-checking chips at 90 MHz, CAS 3,
+the machine at 30 MHz with its edges on the memory clock's. The ROM goes in
+through the load port; its program reads and writes both banks by word and
+by byte, reads ROM words and bytes, fills a CLUT8 bitmap and shows it on
+plane A in front of plane B (in plane A's SDRAM bank, another row, so that
+each channel's burst changes row), keeps the DRAM busy for 3000 copies while both
+channels fetch every line, then runs a chain of code blocks 8K bytes apart
+in the ROM, each reading a word 2K bytes on in the DRAM, so that the ROM and
+the DRAM change rows at every step. Each value read is right, every ROM
+word the processor is given is the ROM's, every active pixel is the
+bitmap's colour, every channel slot has its words in by its 9th clock (one
+to spare), the queue never overruns, the chips see no timing violation,
+every refresh starts inside the MCD212's window and none had to start
+outside it, and refresh keeps up.
+These changes fail it: a refresh at any time, a processor read asked
+while `ram_soon` is up (a channel slot's words late), a ROM read answered
+before its word is there, the ROM byte or a byte read from the wrong half,
+a byte written to the wrong lane, the ROM word kept for any address, and
+words given every memory clock. Four are not caught here: a ROM read sent
+while `ram_soon` is up, the DRAM in plain address order and the ROM in the
+DRAM's chip, which the program cannot line up with a channel's own row
+change, and the refresh window ending on the 9th clock, which the
+program's picture leaves open in each line's blanking. Each of the four
+made a channel slot late with the 490's own ROM (below). A reset that keeps the ROM word is not caught either: that
+needs a reloaded ROM that differs at the word kept. The read sample time is
+the 100 MHz CAS 3 row's, not measured at 90 MHz.
 
 Not tested: the CD path through `cdi_machine` in a repository bench (the
 68070's DMA channel with the MCD221, and INT2N); the pointers through
