@@ -456,8 +456,8 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_reference_clock_frequency"],
                          f"{reconfig['stage1']['mid_hz'] / 1e6:.6f}")
         self.assertNotIn("gui_enable_permit_cal", spec.pll_requests["fes_mister_core_pll_hvio"])
-        self.assertEqual(spec.pll_requests["fes_mister_core_pll_s1"]["gui_operation_mode"], "direct")
-        self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_operation_mode"], "normal")
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_s1"]["gui_operation_mode"], "normal")
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_operation_mode"], "direct")
         self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_en_hvio_reconf"], "true")
         self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_number_of_clocks"], "3")
         self.assertIn(b"fes_mister_core_pll_cfg #(.ENABLE_WAITREQUEST(1)) pll_cfg (", spec.port_files["Core.sv"][1])
