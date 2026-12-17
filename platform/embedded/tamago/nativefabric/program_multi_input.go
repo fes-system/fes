@@ -103,10 +103,12 @@ type ProgramMultiInputPlatform struct {
 	padRows           [9]uint16
 	rawCtrlPorts      [usbhub.MaxPlayerPorts]uint8
 	ctrlPorts         [usbhub.MaxPlayerPorts]uint8
-	nativeControllers bool
-	nativeMouse       bool
-	multiMedia        bool
-	mouseButtons      uint8
+	nativeControllers     bool
+	nativeMouse           bool
+	multiMedia            bool
+	sessionDisplayCapable bool
+	overlayFocused        bool
+	mouseButtons          uint8
 	prevHome          bool
 	kbArmed           bool
 	padArmed          bool

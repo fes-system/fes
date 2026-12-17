@@ -19,6 +19,7 @@ const (
 	DE25HPSWindowInterfaceID  = "fes.fabric.de25-hps-window"
 	DE25AtaPagedInterfaceID   = "fes.fabric.de25-ata-paged"
 	PC386NativeCaptureID      = "fes.capture.pc386-native"
+	DE25NativeCaptureID       = "fes.capture.de25-native"
 )
 
 // DE25StandardInterface describes one declared interface on a DE25 standard core.
@@ -263,8 +264,12 @@ func DeclaresDE25AtaPaged(d corepackage.Descriptor) bool {
 
 // DeclaresDE25HPSWindow reports whether the descriptor requires fes.fabric.de25-hps-window 1.0.
 func DeclaresDE25HPSWindow(d corepackage.Descriptor) bool {
+	return declaresRequiredV10(d, DE25HPSWindowInterfaceID)
+}
+
+func declaresRequiredV10(d corepackage.Descriptor, id string) bool {
 	for _, i := range d.Interfaces {
-		if i.ID == DE25HPSWindowInterfaceID && i.Required && i.Major == 1 && i.Minor == 0 {
+		if i.ID == id && i.Required && i.Major == 1 && i.Minor == 0 {
 			return true
 		}
 	}
@@ -340,6 +345,20 @@ func DE25StandardCoreCapabilities(id string) (uint16, uint32, bool) {
 		addCap(s.ID)
 	}
 	return core.ABIMinor, caps, true
+}
+
+// DE25StandardCoreDescriptorCapabilities derives the expected fes.computer ABI
+// minor and capability bitmap for a registered DE25 standard core descriptor,
+// including optional shared HPS DDR memory declared on the descriptor.
+func DE25StandardCoreDescriptorCapabilities(d corepackage.Descriptor) (uint16, uint32, bool) {
+	minor, caps, ok := DE25StandardCoreCapabilities(d.Core.ID)
+	if !ok {
+		return 0, 0, false
+	}
+	if declaresRequiredV10(d, c.FesComputerInterfaceMemoryHpsDdrID) {
+		caps |= c.FesComputerCapabilityMemoryHpsDdr
+	}
+	return minor, caps, true
 }
 
 // CheckDE25MenuContract verifies a DE25 Linux allocated scanout MENU package.
@@ -451,13 +470,20 @@ func checkDE25StandardComputerContract(d corepackage.Descriptor, allowStatic boo
 	if staticProfile {
 		expected++
 	}
-	allowCapture := !staticProfile && d.Core.ID == "fes.pc386"
-	if allowCapture {
-		for _, iface := range d.Interfaces {
-			if iface.ID == PC386NativeCaptureID {
-				expected++
-				break
-			}
+	allowPC386Capture := !staticProfile && d.Core.ID == "fes.pc386"
+	hasHPSWindow := DeclaresDE25HPSWindow(d)
+	hasHPSDdr := declaresRequiredV10(d, c.FesComputerInterfaceMemoryHpsDdrID)
+	allowExtraHPSWindow := !staticProfile && !core.HPSWindow && hasHPSWindow && hasHPSDdr
+	allowRawCapture := !staticProfile && hasHPSWindow && (core.HPSWindow || allowExtraHPSWindow)
+	if allowExtraHPSWindow {
+		expected += 2
+	}
+	for _, iface := range d.Interfaces {
+		if allowPC386Capture && iface.ID == PC386NativeCaptureID {
+			expected++
+		}
+		if allowRawCapture && iface.ID == DE25NativeCaptureID {
+			expected++
 		}
 	}
 	if len(d.Interfaces) != expected {
@@ -469,8 +495,20 @@ func checkDE25StandardComputerContract(d corepackage.Descriptor, allowStatic boo
 			return incompatible("DE25 standard computer interfaces differ")
 		}
 		seen[iface.ID] = true
-		if allowCapture && iface.ID == PC386NativeCaptureID {
+		if allowPC386Capture && iface.ID == PC386NativeCaptureID {
 			if iface.Required || iface.Major != 1 || iface.Minor != 0 {
+				return incompatible("DE25 standard computer interfaces differ")
+			}
+			continue
+		}
+		if allowRawCapture && iface.ID == DE25NativeCaptureID {
+			if iface.Required || iface.Major != 1 || iface.Minor != 0 {
+				return incompatible("DE25 standard computer interfaces differ")
+			}
+			continue
+		}
+		if allowExtraHPSWindow && (iface.ID == DE25HPSWindowInterfaceID || iface.ID == c.FesComputerInterfaceMemoryHpsDdrID) {
+			if !iface.Required || iface.Major != 1 || iface.Minor != 0 {
 				return incompatible("DE25 standard computer interfaces differ")
 			}
 			continue

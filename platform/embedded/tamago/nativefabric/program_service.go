@@ -114,8 +114,10 @@ type programService struct {
 	launchTrace    func(ProgramServiceStatus, string, error)
 	menu               *programServiceMenu
 	workerPool         *smp.Pool
-	cpuHdmi            programCpuHdmi
-	cpuHdmiBackendOpen func(context.Context, *programService, ProgramServiceStatus) (cpuhdmi.Backend, error)
+	cpuHdmi                   programCpuHdmi
+	cpuHdmiBackendOpen        func(context.Context, *programService, ProgramServiceStatus) (cpuhdmi.Backend, error)
+	sessionDisplay            programSessionDisplay
+	sessionDisplayBackendOpen func(context.Context, *programService, ProgramServiceStatus) (sessionDisplayBackend, error)
 	preferences    *ProgramPreferences
 	network        *network.Controller
 	networkStartup *network.Controller // Retain a partial startup; never reuse it after failure.
@@ -320,6 +322,7 @@ func (p *programService) fail(err error) error {
 		p.networkCancel()
 	}
 	err = errors.Join(err, p.stopCpuHdmi(context.Background()))
+	err = errors.Join(err, p.stopSessionDisplay(context.Background()))
 	p.preferences.seal(err)
 	if p.ataServer != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -630,6 +633,9 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	control, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if stopErr := p.stopCpuHdmi(control); stopErr != nil {
+		return ComputerObservation{}, p.fail(stopErr)
+	}
+	if stopErr := p.stopSessionDisplay(control); stopErr != nil {
 		return ComputerObservation{}, p.fail(stopErr)
 	}
 

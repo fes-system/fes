@@ -233,6 +233,8 @@ func (t programTarget) Capabilities(ctx context.Context) (protocol.TargetCapabil
 		cg.FesComputerInterfaceVideoSessionDisplayID:  {ID: cg.FesComputerInterfaceVideoSessionDisplayID, Major: 1},
 		"fes.fabric.video.display-plane":             {ID: "fes.fabric.video.display-plane", Major: 1},
 		runtimeadmission.DE25ScanoutInterfaceID:       {ID: runtimeadmission.DE25ScanoutInterfaceID, Major: 1, Minor: 3},
+		runtimeadmission.PC386NativeCaptureID:        {ID: runtimeadmission.PC386NativeCaptureID, Major: 1},
+		runtimeadmission.DE25NativeCaptureID:         {ID: runtimeadmission.DE25NativeCaptureID, Major: 1},
 	}
 	for _, core := range runtimeadmission.DE25StandardCores() {
 		for _, iface := range core.Interfaces {
