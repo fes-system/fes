@@ -123,10 +123,13 @@ foreach {label source sink minimum maximum} {
     set_data_delay 10.000 -from $launches -to $captures
     set_max_skew 10.000 -from $launches -to $captures
     set_max_delay 10.000 -from $launches -to $captures
-    if {[string match gp_* $label]} {
+    if {[string match gp_* $label] || $label eq "picture_geometry"} {
         # The GP captures are enabled only after the toggle's two-stage
         # synchronizer, so the word has been stable for at least two receiving
-        # clock edges. The core's IOPLL takes CLK_50M through the core clock
+        # clock edges. The picture geometry is held for a whole source frame
+        # and captured only after pub_sync's three stages (Deano, 2026-12-17:
+        # a first IOPLL in front of a retunable core moves its clock edges by
+        # several ns, the same reason as below). The core's IOPLL takes CLK_50M through the core clock
         # network, so its tree arrives 3-5 ns after clk_sys's and a zero hold
         # bound cannot be padded at every corner. Hold is checked one receiving
         # edge earlier instead (a set_min_delay would override this).
