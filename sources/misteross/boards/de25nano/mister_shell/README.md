@@ -91,6 +91,15 @@ A port must meet all of these:
   ports using `fractional_vco_multiplier = "true"` with dynamic reconfig
   supply their Cyclone V `K` -> `targets_hz` table in
   `fes/pll_reconfig_profiles.json` (or `--reconfig-profiles`).
+  When the HVIO IOPLL alone, fed by `CLK_50M`, misses any setting by more
+  than 50 ppm, a fixed first IOPLL (`fes_mister_core_pll_s1`, behind
+  `fes_clock_cascade_ctrl`) makes its reference instead:
+  `pll_calc.best_retune_cascade` picks the frequency that brings every
+  setting closest. Quartus cannot cascade an IOPLL into an HVIO IOPLL, so the
+  first stage runs at twice that reference and a fabric register (`mid_div`)
+  halves it. Both stages use normal compensation; NES comes to 24.5 ppm
+  (NTSC) and 14.1 ppm (PAL). A setting still more than 200 ppm off is
+  refused.
   These wrapper renames are the only edits the shell makes to a port's
   source.
 - `DDRAM_*` are tied to constants outside any `` `ifdef ``, as
