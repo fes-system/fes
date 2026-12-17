@@ -74,51 +74,7 @@ func drawCollectionMenu(dev gfx.Device, snap Snapshot, labels map[string]gpuText
 }
 
 func drawSettings(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
-	panel, ok := settingsPanel(snap)
-	if !ok {
-		return
-	}
-	x, y, panelW, panelH := panel.X, panel.Y, panel.W, panel.H
-	dimOutsidePanel(dev, snap.Grid, rectI{x - 4, y - 4, panelW + 8, panelH + 8})
-	rows := snap.Settings.Rows
-	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, loungeDivider)
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, loungeSurface)
-	loungeLine(dev, labels, used, x+16, y+12, panelW-32, 26, true, loungeText, snap.Settings.Title)
-	if cache, ok := dev.(interface{ CacheBackdrop() }); ok {
-		cache.CacheBackdrop()
-	}
-	labelW := 240
-	if labelW > panelW/3 {
-		labelW = panelW / 3
-	}
-	for i := 0; i < panel.Visible; i++ {
-		idx := panel.Start + i
-		if idx >= len(rows) {
-			break
-		}
-		rowY := panel.rowY(i)
-		if idx == snap.Settings.Index {
-			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY - 2), W: float32(panelW - 16), H: float32(panel.RowH - 2)}, loungeRaised)
-			loungeOutline(dev, x+8, rowY-2, panelW-16, panel.RowH-2, 2, loungeAccent)
-		}
-		row := rows[idx]
-		drawFESLabel(dev, labels, used, fmt.Sprintf("set-l-%s", row.ID), x+20, rowY+8, labelW, 20, row.Label)
-		drawFESLabel(dev, labels, used, fmt.Sprintf("set-v-%s-%d", row.ID, idx), x+20+labelW, rowY+8, panelW-labelW-40, 20, row.Value)
-	}
-	status := strings.TrimSpace(snap.Settings.Status)
-	if status == "" {
-		status = strings.TrimSpace(snap.Settings.Hint)
-	}
-	if status == "" {
-		status = settingsDefaultHint(snap.Affinity, "close")
-	}
-	if snap.Settings.Loading {
-		status = "loading host settings"
-	}
-	status = snap.padHint(status)
-	for i, line := range gfx.WrapText(status, 18, panelW-32, 2) {
-		drawFESLabel(dev, labels, used, fmt.Sprintf("set-status-%d", i), x+16, y+panelH-panel.FooterH+6+i*22, panelW-32, 18, line)
-	}
+	drawSettingsControlPanel(dev, snap, labels, used)
 }
 
 // The opaque settings panel overwrites its entire border and interior. Only

@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-
-	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 // PreferenceStore supplies the tenfoot JSON settings record without requiring
@@ -63,9 +61,12 @@ func (a *App) SetPreferenceStore(store PreferenceStore) error {
 	a.setReducedMotionLocked(prefs.ReducedMotion, false)
 	a.status = status
 	a.setSurroundLocked(prefs.Surround == nil || *prefs.Surround, false)
+	a.setDisplayResolutionLocked(prefs.DisplayResolution, false)
+	a.setDisplayRefreshLocked(prefs.DisplayRefresh, false)
 	a.setCpuHdmiModeLocked(prefs.CpuHdmiMode, false)
 	a.setCpuHdmiCRTLocked(prefs.CpuHdmiCRT, false)
 	a.setCpuHdmiScaleLocked(prefs.CpuHdmiScale, false)
+	a.settingsOverrides = prefs.Overrides.Clone()
 	a.kitName = normalizeKitName(prefs.KitName)
 	a.publishKitNameLocked()
 	a.allCores = prefs.AllCores
@@ -83,7 +84,7 @@ func (a *App) SetPreferenceStore(store PreferenceStore) error {
 	}
 	a.themeSpec = strings.TrimSpace(prefs.Theme)
 	if a.themeSpec != "" {
-		if look, err := theme.ResolveWithDir(a.themesDir, a.themeSpec); err == nil {
+		if look, err := a.resolveThemeLocked(a.themeSpec); err == nil {
 			a.theme = look
 		}
 	}

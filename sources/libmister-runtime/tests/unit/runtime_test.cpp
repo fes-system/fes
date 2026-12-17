@@ -3386,6 +3386,16 @@ int main(int argc, char** argv)
 
 		req = {};
 		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "pcxt";
+		req.requires_hps_window = true;
+		req.firmware_path = "/tmp/pcxt.rom";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(shell.active_persona == "pcxt" && shell.core_running && shell.window_open);
+		assert(f.hardware.hdmi_pr_shell_last_firmware_path == "/tmp/pcxt.rom");
+		assert(f.runtime.status().core == "fes.pcxt-dos");
+
+		req = {};
+		req.action = mister::HdmiPrShellAction::switch_persona;
 		req.persona = "zx81";
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());
 
@@ -3460,6 +3470,16 @@ int main(int argc, char** argv)
 		assert(shell.active_persona == "c64" && shell.core_running && !shell.window_open);
 		assert(f.hardware.hdmi_pr_shell_last_firmware_path == "/tmp/c64-pal.bin");
 		assert(f.runtime.status().core == "fes.c64");
+
+		req = {};
+		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "pcxt";
+		req.requires_hps_window = true;
+		req.firmware_path = "/tmp/pcxt.rom";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(shell.active_persona == "pcxt" && shell.core_running && shell.window_open);
+		assert(f.hardware.hdmi_pr_shell_last_firmware_path == "/tmp/pcxt.rom");
+		assert(f.runtime.status().core == "fes.pcxt-dos");
 
 		req = {};
 		req.action = mister::HdmiPrShellAction::switch_persona;

@@ -43,96 +43,89 @@ module pc386_floppy_verify (
     localparam [28:0] DRIVE_WORDS = 29'(`FES_COMPUTER_PC_FLOPPY_WINDOW_STRIDE / 8);
     localparam [31:0] POLY = `FES_COMPUTER_MEDIA_CRC32_POLYNOMIAL;
 
-    function automatic [31:0] crc32_word(input [31:0] value, input [63:0] data);
+    // GF(2) linear 16-bit-per-clock CRC-32/IEEE step over single-beat reads.
+    function automatic [31:0] crc32_chunk(input [31:0] value, input [15:0] data);
         integer i;
         reg [31:0] c;
         begin
-            c = value;
-            for (i = 0; i < 64; i = i + 1)
-                c = (c[0] ^ data[i]) ? ((c >> 1) ^ POLY) : (c >> 1);
-            crc32_word = c;
+            c = value ^ {16'd0, data};
+            for (i = 0; i < 16; i = i + 1)
+                c = c[0] ? ((c >> 1) ^ POLY) : (c >> 1);
+            crc32_chunk = c;
         end
     endfunction
 
     reg passing, drive;                // a pass runs, for drive
     reg [1:0] finished;                // answered; wait for verify to fall
-    reg [12:0] issued;                 // sectors asked for
-    reg [12:0] pass_sectors;           // latched sector count for active pass
-    reg [31:0] pass_crc;               // latched expected CRC for active pass
-    reg pass_req;                      // registered Avalon read request
-    reg [28:0] pass_addr;              // registered port address for active pass
-    reg [6:0] mine;                    // the pass's beats still owed
+    reg [18:0] word_idx;               // 64-bit words requested / finished
+    reg pass_req, pass_owed;           // single-beat read requested / awaiting beat
+    reg [1:0] chunks_left;             // remaining 16-bit chunks (3..1) in word_buf
+    reg [47:0] word_buf;
     reg [7:0] theirs;                  // the controller's beats still owed
     reg [31:0] state;
-    reg [12:0] returned;               // sectors whose 64 beats have come back
-    reg [5:0] beat;
-    // The pass asks for a sector only while the controller is quiet.
+    wire [18:0] target_words = {sectors[drive], 6'd0};
+    // The pass asks for a word only while the controller is quiet.
     wire controller_quiet = !fdc_read && !fdc_write && theirs == 8'd0;
-    wire pass_port = pass_req || mine != 7'd0;
+    wire pass_port = pass_req || pass_owed;
 
-    assign port_address = pass_port ? pass_addr : fdc_address;
-    assign port_burstcount = pass_port ? 8'd64 : fdc_burstcount;
+    assign port_address = pass_port ? (IMAGE0_WORD + (drive ? DRIVE_WORDS : 29'd0) + {10'd0, word_idx}) : fdc_address;
+    assign port_burstcount = pass_port ? 8'd1 : fdc_burstcount;
     assign port_read = pass_port ? pass_req : fdc_read;
     assign port_write = !pass_port && fdc_write;
     assign port_writedata = fdc_writedata;
     assign port_byteenable = pass_port ? 8'hff : fdc_byteenable;
     assign fdc_waitrequest = pass_port || port_waitrequest;
-    assign fdc_readdatavalid = port_readdatavalid && mine == 7'd0;
+    assign fdc_readdatavalid = port_readdatavalid && !pass_owed;
 
     wire pass_taken = pass_req && !port_waitrequest;
     wire fdc_taken = !pass_port && fdc_read && !port_waitrequest;
-    wire pass_beat = port_readdatavalid && mine != 7'd0;
+    wire pass_beat = port_readdatavalid && pass_owed;
 
     always @(posedge clk) begin
         done <= 2'b00;
         if (reset) begin
-            passing <= 0; drive <= 0; finished <= 0; issued <= 0;
-            pass_sectors <= 0; pass_crc <= 0; pass_req <= 0; pass_addr <= 0;
-            mine <= 0; theirs <= 0;
-            state <= 32'hffffffff; returned <= 0; beat <= 0; match <= 0;
+            passing <= 0; drive <= 0; finished <= 0; word_idx <= 0;
+            pass_req <= 0; pass_owed <= 0; chunks_left <= 0; word_buf <= 0;
+            theirs <= 0; state <= 32'hffffffff; match <= 0;
         end else begin
             // The controller's outstanding read beats.
             theirs <= theirs + (fdc_taken ? fdc_burstcount : 8'd0)
-                      - {7'd0, port_readdatavalid && mine == 7'd0 && theirs != 8'd0};
+                      - {7'd0, port_readdatavalid && !pass_owed && theirs != 8'd0};
             for (int k = 0; k < 2; k++) if (!verify[k]) finished[k] <= 0;
             if (!passing) begin
                 if (verify[0] && !finished[0]) begin
                     passing <= 1; drive <= 0;
-                    pass_sectors <= sectors[0];
-                    pass_crc <= crc[0];
-                    pass_addr <= IMAGE0_WORD;
                 end else if (verify[1] && !finished[1]) begin
                     passing <= 1; drive <= 1;
-                    pass_sectors <= sectors[1];
-                    pass_crc <= crc[1];
-                    pass_addr <= IMAGE0_WORD + DRIVE_WORDS;
                 end
-                pass_req <= 0;
-                issued <= 0; returned <= 0; beat <= 0; state <= 32'hffffffff;
+                pass_req <= 0; pass_owed <= 0; chunks_left <= 0;
+                word_idx <= 0; state <= 32'hffffffff;
             end else begin
                 if (pass_taken) begin
                     pass_req <= 0;
-                    issued <= issued + 13'd1;
-                    pass_addr <= pass_addr + 29'd64;
-                    mine <= 7'd64;
+                    pass_owed <= 1;
+                    word_idx <= word_idx + 19'd1;
                 end
                 if (pass_beat) begin
-                    state <= crc32_word(state, readdata);
-                    beat <= beat + 6'd1;
-                    mine <= mine - 7'd1;
-                    if (beat == 6'd63) returned <= returned + 13'd1;
-                end
-                // Every sector back, or the drive no longer verifying: answer
-                // (or drop) once no beat of the pass is owed; otherwise issue next beat.
-                if (!pass_req && mine == 7'd0) begin
-                    if (returned == pass_sectors || !verify[drive]) begin
+                    pass_owed <= 0;
+                    state <= crc32_chunk(state, readdata[15:0]);
+                    word_buf <= readdata[63:16];
+                    chunks_left <= 2'd3;
+                end else if (chunks_left != 2'd0) begin
+                    state <= crc32_chunk(state, word_buf[15:0]);
+                    word_buf <= {16'd0, word_buf[47:16]};
+                    chunks_left <= chunks_left - 2'd1;
+                end else if (!pass_req && !pass_owed) begin
+                    // Every word processed, or the drive no longer verifying:
+                    // answer (or drop) once nothing is owed; otherwise issue next word.
+                    if (word_idx == target_words || !verify[drive]) begin
                         if (verify[drive]) begin
                             done[drive] <= 1;
-                            match <= ~state == pass_crc;
+                            match <= ~state == crc[drive];
                             finished[drive] <= 1;
                         end
                         passing <= 0;
-                    end else if (issued != pass_sectors && controller_quiet) begin
+                    end else if (controller_quiet) begin
                         pass_req <= 1;
                     end
                 end

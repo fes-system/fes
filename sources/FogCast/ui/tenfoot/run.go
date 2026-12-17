@@ -93,10 +93,14 @@ type Options struct {
 	ReducedMotionSet bool
 	// Surround draws the TV surround around a running machine on kit HDMI,
 	// from tenfoot.json surround. It defaults on.
-	Surround     bool
-	CpuHdmiMode  string
-	CpuHdmiCRT   string
-	CpuHdmiScale string
+	Surround          bool
+	DisplayModes      bool
+	DisplayResolution string
+	DisplayRefresh    string
+	CpuHdmiMode       string
+	CpuHdmiCRT        string
+	CpuHdmiScale      string
+	Overrides         SettingsOverrides
 	// AllCores lists cores outside the v1 release. It is also set by
 	// FOGCAST_TENFOOT_ALL_CORES or tenfoot.json all_cores.
 	AllCores bool
@@ -257,16 +261,23 @@ func (o Options) normalized() Options {
 		o.ReducedMotion = prefs.ReducedMotion
 	}
 	o.Surround = prefsErr != nil || prefs.Surround == nil || *prefs.Surround
+	o.DisplayModes = o.DisplayModes || envTruthy(os.Getenv("FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES"))
 	if prefsErr == nil {
+		o.DisplayResolution = normalizeDisplayResolution(prefs.DisplayResolution)
+		o.DisplayRefresh = normalizeDisplayRefresh(prefs.DisplayRefresh)
 		o.CpuHdmiMode = normalizeCpuHdmiMode(prefs.CpuHdmiMode)
 		o.CpuHdmiCRT = normalizeCpuHdmiCRT(prefs.CpuHdmiCRT)
 		o.CpuHdmiScale = normalizeCpuHdmiScale(prefs.CpuHdmiScale)
+		o.Overrides = prefs.Overrides.Clone()
 	} else {
+		o.DisplayResolution = "auto"
+		o.DisplayRefresh = "auto"
 		o.CpuHdmiMode = "beam"
 		o.CpuHdmiCRT = "none"
 		o.CpuHdmiScale = "bilinear"
 	}
 	o.AllCores = o.AllCores || envTruthy(os.Getenv("FOGCAST_TENFOOT_ALL_CORES")) || prefsErr == nil && prefs.AllCores
+	o.DisplayModes = o.DisplayModes || envTruthy(os.Getenv("FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES"))
 	if prefsErr == nil {
 		o.KitName = normalizeKitName(prefs.KitName)
 	}
@@ -421,9 +432,15 @@ func configuredApp(opts Options) (*App, error) {
 	app.SetSafeAreaPct(opts.SafeAreaPct)
 	app.SetReducedMotion(opts.ReducedMotion)
 	app.SetSurround(opts.Surround)
+	app.SetDisplayModesEnabled(opts.DisplayModes)
+	app.SetDisplayResolution(opts.DisplayResolution)
+	app.SetDisplayRefresh(opts.DisplayRefresh)
 	app.SetCpuHdmiMode(opts.CpuHdmiMode)
 	app.SetCpuHdmiCRT(opts.CpuHdmiCRT)
 	app.SetCpuHdmiScale(opts.CpuHdmiScale)
+	app.mu.Lock()
+	app.settingsOverrides = opts.Overrides.Clone()
+	app.mu.Unlock()
 	app.SetAllCores(opts.AllCores)
 	if prefs := opts.prefsPath(); prefs != "" {
 		app.coreInfo = coreinfo.New(filepath.Join(filepath.Dir(prefs), "core-info"))

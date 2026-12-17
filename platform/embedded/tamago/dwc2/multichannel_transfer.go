@@ -104,9 +104,10 @@ func (h *MultiHost) controlTransferTarget(addr uint8, speed usb.Speed, ep0 uint1
 func (h *MultiHost) ch0Transfer(addr uint8, speed usb.Speed, ep0 uint16, route splitRoute, in bool, pid uint32, out []byte, limit int, doPing bool, deadline time.Time) (int, bool, error) {
 	split := route.hub != 0
 	hsOut := !in && !split && speed == usb.SpeedHigh && pid != 3
-	if split && h.isSingleTTHubBusy(route.hub, 0) {
+	if split && h.isTTBusy(route, 0) {
+		singleTT := h.isHubSingleTT(route.hub)
 		ttDeadline := h.io.Now().Add(4 * time.Millisecond)
-		for h.isSingleTTHubBusy(route.hub, 0) && h.io.Now().Before(ttDeadline) {
+		for h.isTTBusy(route, 0) && h.io.Now().Before(ttDeadline) {
 			if err := h.drainRXIntoSlots(64); err != nil {
 				return 0, false, err
 			}
@@ -117,6 +118,9 @@ func (h *MultiHost) ch0Transfer(addr uint8, speed usb.Speed, ep0 uint16, route s
 			for ch := 1; ch < h.channels; ch++ {
 				s := &h.slots[ch]
 				if !s.allocated || s.fault != nil || s.route.hub != route.hub {
+					continue
+				}
+				if !singleTT && s.route.port != route.port {
 					continue
 				}
 				if s.armed {
@@ -135,8 +139,8 @@ func (h *MultiHost) ch0Transfer(addr uint8, speed usb.Speed, ep0 uint16, route s
 				return 0, false, h.fault
 			}
 		}
-		if h.isSingleTTHubBusy(route.hub, 0) {
-			return 0, false, fmt.Errorf("dwc2: single-TT hub %d busy; refusing CH0 split addr=%d", route.hub, addr)
+		if h.isTTBusy(route, 0) {
+			return 0, false, fmt.Errorf("dwc2: TT busy on hub %d port %d (singleTT=%t); refusing CH0 split addr=%d", route.hub, route.port, singleTT, addr)
 		}
 	}
 	for retries := 0; retries < 1000; retries++ {

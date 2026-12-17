@@ -230,9 +230,15 @@ func (a *App) factoryResetLocked() {
 	a.setLayoutLocked(LayoutGrid, false)
 	a.setReducedMotionLocked(false, false)
 	a.setSurroundLocked(true, false)
+	a.setDisplayResolutionLocked("auto", false)
+	a.setDisplayRefreshLocked("auto", false)
 	a.setCpuHdmiModeLocked("beam", false)
 	a.setCpuHdmiCRTLocked("none", false)
 	a.setCpuHdmiScaleLocked("bilinear", false)
+	a.settingsOverrides = SettingsOverrides{}
+	a.settingsScopeKind = SettingsScopeDefault
+	a.settingsScopeSystem = ""
+	a.settingsScopeGame = ""
 	a.setAllCoresLocked(false, false)
 	if !a.attractForcedOff {
 		a.setAttractPrefLocked(true, false)
