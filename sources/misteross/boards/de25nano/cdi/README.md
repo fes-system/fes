@@ -70,6 +70,12 @@ Mutations it catches:
   shows six more pixel slots on that line after its first blanking edge. The
   packer counts that line twice, which happened once in the bench. What the
   MCD212 does in that case is not known.
-- **Timing.** A probe fit of `cdi_core` and the controller alone, with
-  virtual pins, used 9,098 ALMs and met 30/90 MHz. That says nothing of the
-  whole component, which has not been compiled.
+- **Timing, one diagnostic build.** The whole board at `c06641968` (Quartus
+  Pro 26.3, the builder's seed) used 13,608 ALMs (29%), 49 M20Ks and 11
+  DSPs. Every one of its 40 setup, hold, recovery and removal rows met
+  timing. The closest setup rows were the read-capture clock at +0.501 ns
+  and DRAM_CLK at +1.474 ns; the closest hold row was +0.001 ns, on the
+  shell's own PLL. Its design-rule checks found nothing. The unconstrained
+  ports are HDMI_MCLK and the HDMI I2C pair, which no DE25 lane constrains.
+  This is one route of one revision, not a seal, and the capture's margin
+  rests on the provisional sample time.
