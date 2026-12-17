@@ -7445,6 +7445,66 @@ bool HasSessionDisplayForTest(const mister::CoreDescriptor&);
 // LoadCore binds the session display, and SetSessionDisplay accepts the
 // running package, only for the ABIs this recognizes: a MiSTer core behind
 // fes.mister-shell is one, as are the FES computers.
+// A MiSTer port that declares the file pair runs with the stream active and
+// offered up to the stream's own limit, on the DE25 as on the host model.
+static void TestDe25MisterShellPortOffersItsFileStream()
+{
+ using namespace mister;using namespace mister::native;
+ namespace dm=mister_test::de25_menu;
+ for(bool files:{false,true}) {
+  Fixture base;dm::Operations operations;
+  LinuxDe25Menu presenter(operations.clock,operations,5);De25MenuCoreDriver menu_driver(presenter);
+  dm::SessionControl shell_display(operations);presenter.SetMisterShellEndpoint(shell_display);
+  RecordingDriver computer(base.events),shell(base.events);De25VideoBringup video;
+  NativeHardware hardware(base.opener,base.fpga,video,video,base.input,base.input_identity,
+   operations.clock,base.log,base.idle,{},nullptr,{"/tmp"},SplashIdle(),&presenter,&presenter,nullptr,
+   NativePlatform::de25_nano,&computer,&menu_driver,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,
+   nullptr,nullptr,&shell);
+  TempDirectory menu,port;
+  auto manifest=ReadText("tests/fixtures/core-bundle-v2/manifests/valid-basic.toml");
+  ReplaceAll(&manifest,"de10_nano","de25_nano");ReplaceAll(&manifest,"5CSEBA6U23I7","A5EB013BB23BE4SCS");
+  auto menu_manifest=manifest;
+  ReplaceAll(&menu_manifest,"fes.pong","fes.menu");ReplaceAll(&menu_manifest,"fes-gp-v1","de25-linux-menu-v1");
+  ReplaceAll(&menu_manifest,"fes.simple-game","fes.application");ReplaceAll(&menu_manifest,"fes.gamepad","fes.video.menu-display");
+  ReplaceAll(&menu_manifest,"0123456789abcdef0123456789abcdef","0123456789abcdeffedcba9876543210");
+  menu_manifest+="\n[[interfaces]]\nid=\"fes.fabric.de25-scanout\"\nmajor=1\nminor=3\nrequired=true\n";
+  auto port_manifest=manifest;
+  ReplaceAll(&port_manifest,"fes.pong","mister.nes");ReplaceAll(&port_manifest,"fes-gp-v1","de25-mister-shell-v1");
+  ReplaceAll(&port_manifest,"fes.simple-game","fes.mister-shell");ReplaceAll(&port_manifest,"fes.gamepad","fes.audio.pcm-s16-stereo-48k");
+  // A port's ABI minor is the shell's own, as the producer declares it.
+  ReplaceAll(&port_manifest,"id = \"fes.mister-shell\"\nmajor = 1\nminor = 0",
+   "id = \"fes.mister-shell\"\nmajor = 1\nminor = "+std::to_string(generated::FesMisterShellABIMinor));
+  // The session display plane is granted to the build the fake owner holds.
+  ReplaceAll(&port_manifest,"0123456789abcdef0123456789abcdef","0123456789abcdeffedcba9876543210");
+  for(const char* id:{"fes.video.session-display","fes.fabric.video.display-plane","fes.gamepad"})
+   port_manifest+=std::string("\n[[interfaces]]\nid=\"")+id+"\"\nmajor=1\nminor=0\nrequired=true\n";
+  port_manifest+="\n[[interfaces]]\nid=\"fes.fabric.de25-scanout\"\nmajor=1\nminor=3\nrequired=true\n";
+  if(files)
+   for(const char* id:{"fes.media.blob","fes.media.blob-stream"})
+    port_manifest+=std::string("\n[[interfaces]]\nid=\"")+id+"\"\nmajor=1\nminor=0\nrequired=true\n";
+  menu.File("manifest.toml",menu_manifest);port.File("manifest.toml",port_manifest);
+  const auto payload=ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf");
+  menu.File("core.rbf",payload);port.File("core.rbf",payload);
+  OpenedCorePackage menu_package,port_package;
+  assert(OpenCorePackage(menu.path,"",&menu_package).ok()&&OpenCorePackage(port.path,"",&port_package).ok());
+  Runtime runtime(hardware,base.log);
+  assert(runtime.Start(menu.path,menu_package.package_id).ok());
+  const auto loaded=runtime.LoadCore(port.path,port_package.package_id);
+  if(!loaded.ok())fprintf(stderr,"DE25 MiSTer shell port: %s (%s)\n",loaded.message.c_str(),loaded.phase.c_str());
+  assert(loaded.ok()&&runtime.status().state==State::running_development);
+  const auto& capabilities=runtime.status().capabilities;
+  assert(capabilities.active_interfaces.size()==(files?8U:6U));
+  const bool streams=std::any_of(capabilities.active_interfaces.begin(),capabilities.active_interfaces.end(),
+   [](const SupportedInterface& item){return item.id=="fes.media.blob-stream";});
+  assert(streams==files);
+  assert(capabilities.media_stream.interface.id==(files?"fes.media.blob-stream":""));
+  if(files)
+   assert(capabilities.media_stream.max_bytes==generated::FesSimpleComputerMediaStreamMaxBytes&&
+    capabilities.media_stream.min_bytes==generated::FesSimpleComputerMediaStreamMinBytes);
+  assert(runtime.Stop().ok());
+ }
+}
+
 static void TestSessionDisplayIsRecognizedForTheMisterShell()
 {
  using mister::native::HasSessionDisplayForTest;
@@ -7457,6 +7517,25 @@ static void TestSessionDisplayIsRecognizedForTheMisterShell()
  assert(without.interfaces.size()+1==shell.interfaces.size()&&!HasSessionDisplayForTest(without));
  auto other=shell;other.abi.id="fes.simple-game";
  assert(!HasSessionDisplayForTest(other));
+}
+
+// A MiSTer port that loads files declares the media blob and its stream,
+// both required, beside the shell's interfaces; never one without the other.
+static void TestMisterShellContractTakesTheFilePair()
+{
+ using mister::native::CheckDe25MisterShellContract;
+ auto shell=mister_test::De25MisterShellDescriptor();
+ assert(CheckDe25MisterShellContract(shell).ok());
+ auto files=shell;
+ files.interfaces.push_back({"fes.media.blob",1,0,true});
+ files.interfaces.push_back({"fes.media.blob-stream",1,0,true});
+ assert(CheckDe25MisterShellContract(files).ok());
+ auto blob=shell;blob.interfaces.push_back({"fes.media.blob",1,0,true});
+ auto stream=shell;stream.interfaces.push_back({"fes.media.blob-stream",1,0,true});
+ auto optional=files;optional.interfaces.back().required=false;
+ auto other=files;other.interfaces.back().id="fes.media.zx81-tape";
+ for(const auto& bad:{blob,stream,optional,other})
+  assert(CheckDe25MisterShellContract(bad).code==mister::ErrorCode::unsupported_interface);
 }
 
 static void TestZx81CaptureDestinationDiagnostics()
@@ -7728,6 +7807,8 @@ int main(int argc,char** argv)
  TestDreamcastControllerWord();
  TestZx81CaptureDestinationDiagnostics();
  TestSessionDisplayIsRecognizedForTheMisterShell();
+ TestMisterShellContractTakesTheFilePair();
+ TestDe25MisterShellPortOffersItsFileStream();
  TestStaticDispatch();
  TestDe25FirmwareMachines();
  TestDe25Pc386PagedAtaAndFloppyLifecycle();

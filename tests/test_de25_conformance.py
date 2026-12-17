@@ -304,11 +304,46 @@ class Fixtures(unittest.TestCase):
         self.assertEqual((info[0xE3], info[0xE4], info[0xE7]), (0x16, 0, 0x10))
         self.assertEqual(struct.unpack_from("<H", info, 0xE5)[0], 2544)
 
+    def test_nes_text_cartridge(self):
+        data = conf.nes_text_rom("FES NES OK")
+        # iNES NROM: one 16 KiB PRG bank, one 8 KiB CHR bank, mapper 0.
+        self.assertEqual(data[:8], b"NES\x1a\x01\x01\x00\x00")
+        self.assertEqual(len(data), 16 + 16384 + 8192)
+        prg, chr_rom = data[16:16 + 16384], data[16 + 16384:]
+        self.assertEqual(struct.unpack_from("<3H", prg, 0x3FFA), (0xC06F, 0xC000, 0xC06F))
+        self.assertEqual((prg[0x6C:0x6F], prg[0x6F]), (bytes([0x4C, 0x6C, 0xC0]), 0x40))
+        # Rows 14 and 15: each letter is four tiles, centred, spaces blank.
+        # The letters' tiles follow their sorted order (E F K N O S): F is
+        # the second, tiles 5 to 8.
+        rows = prg[0x90:0xD0]
+        self.assertEqual(rows[6:8], bytes([5, 6]))
+        self.assertEqual(rows[32 + 6:32 + 8], bytes([7, 8]))
+        self.assertEqual(rows[12:14], bytes(2))
+        self.assertEqual(sum(1 for t in rows if t), 4 * 8)
+        # F's top bar, doubled: its top-left tile's first rows are 0x3F.
+        self.assertEqual(chr_rom[16 * 5:16 * 5 + 2], bytes([0x3F, 0x3F]))
+        with self.assertRaises(ValueError):
+            conf.nes_text_rom("X" * 17)
+
     def test_every_fixture_is_deterministic(self):
         for name, make in conf.FIXTURES.items():
             if make is conf.pc386_freedos:
                 continue  # built by the pc386 FreeDOS builder: test_pc386_freedos
+            if make is conf.nes_240p_suite:
+                continue  # downloaded and digest-checked: test_nes_240p_suite
             self.assertEqual(make(), make(), name)
+
+    def test_nes_240p_suite(self):
+        data = b"NES fixture"
+        digest = hashlib.sha256(data).hexdigest()
+        with mock.patch.object(conf.urllib.request, "urlopen", side_effect=lambda *a, **kw: io.BytesIO(data)) as urlopen, \
+                mock.patch.object(conf, "NES_240P_SHA256", digest):
+            self.assertEqual(conf.nes_240p_suite(), data)
+            urlopen.assert_called_once_with(conf.NES_240P_URL, timeout=60)
+        with mock.patch.object(conf.urllib.request, "urlopen", return_value=io.BytesIO(data)), \
+                mock.patch.object(conf, "NES_240P_SHA256", "0" * 64):
+            with self.assertRaisesRegex(ValueError, "pinned digest"):
+                conf.nes_240p_suite()
 
     def test_pc386_freedos(self):
         commands = []
@@ -397,6 +432,7 @@ class Spec(unittest.TestCase):
                              "fes.media.atari-st-floppy-write", "fes.media.atari-st-floppy-geometry"],
             "fes.pcxt-dos": [audio, "fes.media.pcxt-floppy", "fes.media.pcxt-floppy-write"],
             "fes.pc386": [audio, "fes.mouse.relative", "fes.media.ata-disk"],
+            "mister.nes": [audio, "fes.media.blob", "fes.media.blob-stream"],
         }
         # Checks not written yet must show as pending, never as covered.
         pending = {}
@@ -408,6 +444,7 @@ class Spec(unittest.TestCase):
                              pending.get(core, []), core)
         self.assertEqual(list(spec["fes.zx81"]["not_applicable"]), [audio])
         self.assertEqual(list(spec["fes.zx80"]["not_applicable"]), [audio])
+        self.assertEqual(list(spec["mister.nes"]["not_applicable"]), [audio])
         # The Timex models run the ZX81's steps, SAVE round trip included.
         self.assertIs(spec["fes.ts1000"], spec["fes.zx81"])
         # The TS1500 swaps in the full-display tape and runs the same steps otherwise.

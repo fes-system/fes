@@ -82,20 +82,28 @@ public:
 	void Step(std::uint32_t old, std::uint32_t now)
 	{
 		if (!(now & FesMisterShellGpCoreIdStrobeMask)) { gpi = FesMisterShellCoreMagic; return; }
+		const std::uint32_t base = (FesMisterShellGpVersion << FesMisterShellGpVersionShift) |
+			(wide ? FesMisterShellGpWideMask : 0);
 		const bool io = now & FesMisterShellGpUserSelectMask;
+		const bool file = now & FesMisterShellGpFileSelectMask;
 		const bool strobe = now & FesMisterShellGpStrobeMask;
-		if (!io) { count = -1; gpi = 0; return; }
+		if (!io && !file) { count = -1; gpi = base; return; }
 		std::uint16_t dout = gpi & 0xffffu;
-		if (strobe && !(old & FesMisterShellGpStrobeMask)) {
+		if (strobe && !(old & FesMisterShellGpStrobeMask) && file) {
+			const std::uint16_t word = now & 0xffffu;
+			if (++count == 0) files.push_back({word}); else files.back().push_back(word);
+			dout = 0;
+		} else if (strobe && !(old & FesMisterShellGpStrobeMask)) {
 			const std::uint16_t word = now & 0xffffu;
 			if (++count == 0) { command = word; dout = 0; }
 			else if (command == 0x14) dout = count <= int(config.size()) ? std::uint8_t(config[count - 1]) : 0;
+			else if (command == 0x2e) dout = count == 1 ? osd_mask : 0;
 			else dout = 0;
 			if (command == 0x1e && count == 1) status_word = word;
 			if (command == 0x02 && count == 1) joystick = word;
 			if (command == 0x02 && count == 2) joystick_high = word;
 		}
-		gpi = (strobe ? FesMisterShellGpAckMask : 0) | dout;
+		gpi = base | (strobe ? FesMisterShellGpAckMask : 0) | dout;
 	}
 	std::uint32_t id = FesMisterShellIdentity, gpo = 0x80000000u, gpi = 0, gpi_before = 0;
 	std::uint32_t run = 0, fault = 0;
@@ -109,6 +117,10 @@ public:
 	std::string config = "Template;;O1,Aspect ratio,4:3,16:9;";
 	std::string uart;
 	bool uart_overflow = false;
+	bool wide = false;
+	std::uint16_t osd_mask = 0;
+	// Each file I/O command as the core received it, command word first.
+	std::vector<std::vector<std::uint16_t>> files;
 	std::vector<std::uint32_t> reads;
 };
 
@@ -409,6 +421,93 @@ void TestAnAmbiguousDisplayCommandPoisonsUntilTheShellIsIdle()
 	assert(!display.Poisoned());
 }
 
+// Main_MiSTer's slot for the first file entry: its digit, else its place
+// among the first page's visible entries, counted from one.
+void TestTheFirstFileEntryIsWhereMainSendsAFile()
+{
+	MisterFileEntry entry;
+	assert(MisterFirstFileEntry("NES;SS3E000000:200000,UART31250,MIDI;FS,NESFDSNSF;H1F2,BIN,Load FDS BIOS;-;", 0, &entry));
+	assert(entry.slot == 1 && entry.extension == "NES");
+	// Hidden entries and other pages' entries are not counted; separators
+	// never are.
+	assert(MisterFirstFileEntry("Core;;-;H3O1,A,B;P1,Audio;P1O2,C,D;O3,E,F;F,BINROM,Load;", 1u << 3, &entry));
+	assert(entry.slot == 3 && entry.extension == "BIN");
+	// A file entry on another page counts there (Template_MiSTer's d0P1F1).
+	assert(MisterFirstFileEntry("Template;;-;O[2],TV Mode,NTSC,PAL;P1,Test Page 1;P1-;P1O[5],Opt,Off,On;d0P1F1,BIN;", 0, &entry));
+	assert(entry.slot == 1 && entry.extension == "BIN");
+	assert(MisterFirstFileEntry("Core;;O1,A,B;P2,Media;P2O2,C,D;P2F,ROM;", 0, &entry));
+	assert(entry.slot == 2 && entry.extension == "ROM");
+	// A visible h<n> entry counts.
+	assert(MisterFirstFileEntry("Core;;h3O1,A,B;FC,GB;", 1u << 3, &entry));
+	assert(entry.slot == 2 && entry.extension == "GB");
+	// An entry hidden by the mask is not the first file entry.
+	assert(MisterFirstFileEntry("Core;;H2F,ROM;F3,BIN;", 1u << 2, &entry));
+	assert(entry.slot == 3 && entry.extension == "BIN");
+	assert(!MisterFirstFileEntry("Template;;O1,Aspect ratio,4:3,16:9;", 0, &entry));
+	// A wildcard extension names no file type to send.
+	assert(!MisterFirstFileEntry("Core;;F,*;", 0, &entry));
+}
+
+void IdentifyAndStart(De25MisterShellCoreDriver& driver, const CoreDescriptor& descriptor)
+{
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	assert(driver.Identify(context, 100).error.ok());
+	assert(driver.Start(context, 100).error.ok());
+}
+
+void TestAFileGoesToTheFirstEntryAsMainSendsIt()
+{
+	FakeShell fake;
+	fake.config = "NES;SS3E000000:200000;-;FS,NESFDSNSF;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	const std::vector<std::uint8_t> bytes{0x4e, 0x45, 0x53, 0x1a, 0x01};
+	assert(driver.LoadMedia(bytes, 100).ok());
+	assert(fake.files.size() == 5);
+	assert((fake.files[0] == std::vector<std::uint16_t>{0x55, 1}));
+	assert((fake.files[1] == std::vector<std::uint16_t>{0x56, 0x2e4e, 0x4553}));
+	assert((fake.files[2] == std::vector<std::uint16_t>{0x53, 0xff}));
+	assert((fake.files[3] == std::vector<std::uint16_t>{0x54, 0x4e, 0x45, 0x53, 0x1a, 0x01}));
+	assert((fake.files[4] == std::vector<std::uint16_t>{0x53, 0}));
+	assert((fake.gpo & FesMisterShellGpFileSelectMask) == 0);
+	assert(!fake.dropped);
+}
+
+void TestAWideCoreTakesWordsLowByteFirst()
+{
+	FakeShell fake;
+	fake.wide = true;
+	fake.osd_mask = 1u << 1;
+	fake.config = "Core;;H1F1,ROM;F2,BIN;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	assert(driver.LoadMedia({1, 2, 3}, 100).ok());
+	assert((fake.files[0] == std::vector<std::uint16_t>{0x55, 2}));
+	assert((fake.files[1] == std::vector<std::uint16_t>{0x56, 0x2e42, 0x494e}));
+	assert((fake.files[3] == std::vector<std::uint16_t>{0x54, 0x0201, 0x0003}));
+}
+
+void TestACoreWithoutAFileEntryRefusesMedia()
+{
+	FakeShell fake;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	assert(driver.LoadMedia({1}, 100).code == mister::ErrorCode::core_mismatch);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	assert(driver.LoadMedia({1}, 100).code == mister::ErrorCode::unsupported_interface);
+	assert(driver.LoadMedia({}, 100).code == mister::ErrorCode::invalid_request);
+	assert(fake.files.empty());
+}
+
 int main()
 {
 	TestIdentifyReadsTheConfigurationStringAndHoldsReset();
@@ -423,6 +522,10 @@ int main()
 	TestAnOlderImageHasNoConsole();
 	TestDisplayChannelExchangesOneCommandAtATime();
 	TestAnAmbiguousDisplayCommandPoisonsUntilTheShellIsIdle();
+	TestTheFirstFileEntryIsWhereMainSendsAFile();
+	TestAFileGoesToTheFirstEntryAsMainSendsIt();
+	TestAWideCoreTakesWordsLowByteFirst();
+	TestACoreWithoutAFileEntryRefusesMedia();
 	puts("de25_mister_shell_test: PASS");
 	return 0;
 }
