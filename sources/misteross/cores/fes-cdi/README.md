@@ -375,14 +375,28 @@ The data sheet leaves these open. Each is a marked `CHOICE` in the RTL:
   else. The rest of the time the DRAM runs free and a system access starts
   when asked for, 5 clocks long. Channel 1's slot comes first and a period
   starts on an even cycle of the line; the refresh slots of figure 4-2 are
-  left to the memory, which refreshes itself; a run-length line is read in
-  its channel's slots like a bitmap, though the data sheet counts
-  run-length files as free-running.
-- Each slot takes its words on its last clock and answers the processor
-  on its fifth, however soon the memory answered, so memory that meets the
-  slots makes no difference to anything: a single word within 4 clocks of
-  being asked for, a burst's four within 10. `ram_late` is set if the
-  memory ever misses, and the slot then waits for it.
+  left to the memory, which refreshes when `ram_refresh` lets it (below); a
+  run-length line is read in its channel's slots like a bitmap, though the
+  data sheet counts run-length files as free-running.
+- Each channel slot takes its words on its last clock, however soon the
+  memory answered, so its four words need only be back within 10 clocks.
+  `ram_late` is set if they ever are not, and the slot then waits for
+  them: the picture may then be wrong.
+- A system slot answers the processor on its fifth clock. A write asks on
+  the slot's first clock. A read goes to the memory as soon as the
+  processor asks and the port is free (no request asking and no channel
+  words still to come), often well before its slot. If the word is not back
+  by the fifth clock the slot still ends then, so the channel slots keep
+  their times, and the processor waits and is answered when the word comes;
+  `ram_wait` is up for each clock it waits. A DRAM is never that late, so
+  this is for memory slower than the part's, such as SDRAM: the processor
+  then runs a little slower than on a CDI 490, and the picture and sound
+  keep their times.
+- `ram_refresh` is up while a refresh of about four clocks started now would
+  make no channel word late: in display time on the 2nd to 9th clocks of a
+  cycle once the channel's words are back, and otherwise while the
+  processor asks for nothing. A refresh then delays at most a processor
+  read, which waits.
 - Only word accesses count toward the four of the memory swap.
 - Write-only registers and unused status bits read zero.
 - The line and field counters run from reset whether or not DE is set. The
@@ -495,8 +509,13 @@ both plane orders, mixing with two weights, the backdrop, CLUT8 against
 CLUT7, CLUT4 with CM clear, the cursor's pattern at both widths with its
 colour and blink, lines following on and a DCA reload of the video start,
 the picture whole while the processor uses the DRAM, with an access for
-it at least every 16 clocks, the same picture with a DRAM one and two
-clocks slower, and a DRAM too slow for a system slot flagged. Double
+it at least every 16 clocks, the same picture with a DRAM one, two, four
+and five clocks slower (from four the processor waits for some words, and
+at four a read asked for once the port is free is still answered at its
+slot's end in 4 of 16 places), a memory that refreshes for four clocks at
+every chance `ram_refresh` gives it with no slot missed and a window at
+least every 22 clocks, and, running free, a word a clock late answered a
+clock late. Double
 resolution is checked against sections 5.2, 6.2.2 and 7.2 restated in the
 bench, every one of the 768 pixels of two or three lines, with each of the
 256 CLUT entries a colour of its own: a CLUT4 bitmap on each plane alone,

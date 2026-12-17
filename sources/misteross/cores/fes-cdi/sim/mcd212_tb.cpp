@@ -71,6 +71,11 @@ struct Part {
     unsigned fields_out = 0, hsync_clocks = 0, vsync_clocks = 0, hsync_last = 0, vsync_last = 0;
     bool hblank_was = true, vsync_was = false, hsync_was = false;
     uint64_t cpu_done = 0;
+    uint64_t waits = 0;                    // clocks the processor waited for a late word
+    // With refresh_clocks, the memory refreshes for that many clocks at
+    // every chance ram_refresh gives it; a request taken meanwhile waits.
+    unsigned refresh_clocks = 0;
+    uint64_t refresh_until = 0, refreshes = 0, window_gap = 0, window_since = 0;
 
     Part() {
         top.bank1 = top.bank2 = 1;
@@ -103,15 +108,23 @@ struct Part {
                 if (column + top.ram_count > words) ++row_crossings;
                 if (top.ram_count < 4 && column + top.ram_count == words) ++row_ends;
                 const unsigned later = slow + (top.ram_count > 1 ? slow_burst : 0);
-                const uint64_t first = std::max<uint64_t>(clocks + 1 + later, due.empty() ? 0 : due.back().at + 1);
+                const uint64_t first = std::max<uint64_t>({clocks + 1 + later, refresh_until + 1 + later,
+                                                           due.empty() ? 0 : due.back().at + 1});
                 for (unsigned k = 0; k < top.ram_count; ++k) due.push_back({first + k, key + 2 * k});
             }
+        }
+        if (top.ram_refresh) window_since = 0;
+        else window_gap = std::max(window_gap, ++window_since);
+        if (refresh_clocks && top.ram_refresh && !top.ram_req && clocks >= refresh_until) {
+            refresh_until = clocks + 1 + refresh_clocks;
+            ++refreshes;
         }
         top.clk = 1;
         top.eval();
         top.clk = 0;
         top.eval();
         ++clocks;
+        waits += top.ram_wait;
         if (top.instr1_valid) log[0].push_back({top.instr1, top.line, bool(top.instr1_dca), clocks});
         if (top.instr2_valid) log[1].push_back({top.instr2, top.line, bool(top.instr2_dca), clocks});
         if (top.pixel_ce && !top.hblank && !top.vblank) row.push_back(uint32_t(top.red) << 16 | uint32_t(top.green) << 8 | top.blue);
@@ -142,15 +155,19 @@ struct Part {
         top.we = we;
         top.word = word;
         top.wdata = wdata;
-        // A DRAM access is asked for on the first clock of its system slot
-        // and answered on the fifth.
+        // A DRAM write is asked for on the first clock of its system slot
+        // and answered on the fifth; a read is asked for as soon as the port
+        // is free, as one word with the processor's size.
         struct Asked { bool req; unsigned bank; uint32_t addr; };
         std::vector<Asked> asked;
+        Asked read{false, 0, 0};
         for (unsigned n = 1; n <= limit; ++n) {
             serve();
             asked.push_back({bool(top.ram_req), top.ram_bank, top.ram_addr});
+            if (!we && !read.req && top.ram_req && top.ram_count == 1 && !top.ram_we && bool(top.ram_word) == word)
+                read = {true, top.ram_bank, top.ram_addr};
             if (top.ack) {
-                const Asked a = n > 4 ? asked[n - 5] : Asked{false, 0, 0};
+                const Asked a = !we ? read : n > 4 ? asked[n - 5] : Asked{false, 0, 0};
                 r.clocks = n;
                 r.target = top.err ? ERROR : a.req ? RAM : top.rom_cs ? ROM : top.io_cs ? IO : REGISTER;
                 r.bank = a.bank;
@@ -909,22 +926,74 @@ void picture() {
     equal("sharing: no slot was missed", part.top.ram_late, 0);
 
     // A DRAM that answers within its slots makes no difference at all, with
-    // the processor still in it: a read's word by a system slot's fourth
-    // clock, here up to three clocks after it is asked for, and a channel
-    // slot's four by its tenth. One that does not is flagged.
+    // the processor still in it: a channel slot's four words by its tenth
+    // clock. A read for the processor that is late makes it wait, but the
+    // picture keeps its times: the slot ends on time and the processor is
+    // answered when the word comes.
     const auto quick = part.picture;
-    for (unsigned slow : {1u, 2u}) {
+    for (unsigned slow : {1u, 2u, 4u, 5u}) {
         part.slow = slow;
         const unsigned start = part.fields_out;
+        const uint64_t waited = part.waits;
         unsigned n = 0;
+        bool right = true;
         while (part.fields_out < start + 3) {
             part.write(0x8000 + 2 * (n & 0xff), uint16_t(n));
+            right = right && part.access(0x8000 + 2 * (n & 0xff), false, true).data == uint16_t(n);
             ++n;
         }
         const std::string name = "DRAM " + std::to_string(slow) + " clocks slower";
         equal(name + ": the picture is the same, with the processor in it", part.picture == quick, 1);
         equal(name + ": and no slot was missed", part.top.ram_late, 0);
+        equal(name + ": the processor reads what it wrote", right, 1);
+        if (slow >= 4) equal(name + ": the processor waited for some words", part.waits > waited, 1);
+        else equal(name + ": the processor never waited", part.waits == waited, 1);
     }
+    // With the DRAM four clocks slow, a read asked for in a line's reading
+    // goes to the memory once the port is free: one asked for after the
+    // channel slot's words are back is still answered at its system slot's
+    // end, the place a fast DRAM gives. Asked for at its slot, none would be.
+    {
+        part.slow = 0;
+        while (!(part.top.line_start && part.top.da)) part.clock();
+        part.clock(300);
+        part.access(0x8000, false, true);
+        const unsigned place = unsigned(part.clocks % 16);
+        part.slow = 4;
+        unsigned in_place = 0;
+        for (unsigned delay = 0; delay < 16; ++delay) {
+            while (!(part.top.line_start && part.top.da)) part.clock();
+            part.clock(300 + delay);
+            part.access(0x8000, false, true);
+            in_place += part.clocks % 16 == place;
+        }
+        std::printf("     DRAM 4 clocks slow: %u of 16 reads answered at their slot's end\n", in_place);
+        equal("DRAM 4 clocks slow: a read asked for early is answered at its slot's end", in_place >= 4, 1);
+    }
+    // A memory that refreshes for 4 clocks, two clocks slow, whenever
+    // ram_refresh lets it: the picture keeps its times, and the window
+    // opens often enough for an SDRAM's refresh every 7.8 us (234 clocks).
+    part.slow = 2;
+    part.refresh_clocks = 4;
+    part.window_gap = part.window_since = 0;
+    {
+        const unsigned start = part.fields_out;
+        const uint64_t refreshed = part.refreshes;
+        unsigned n = 0;
+        bool right = true;
+        while (part.fields_out < start + 3) {
+            part.write(0x8000 + 2 * (n & 0xff), uint16_t(n));
+            right = right && part.access(0x8000 + 2 * (n & 0xff), false, true).data == uint16_t(n);
+            ++n;
+        }
+        equal("refresh in ram_refresh's windows: the picture is the same", part.picture == quick, 1);
+        equal("refresh in ram_refresh's windows: no slot was missed", part.top.ram_late, 0);
+        equal("refresh in ram_refresh's windows: the processor reads what it wrote", right, 1);
+        equal("refresh in ram_refresh's windows: it refreshed often", part.refreshes - refreshed > 3 * 312 * 1920 / 234, 1);
+        std::printf("     longest without a refresh window: %llu clocks\n", (unsigned long long)part.window_gap);
+        equal("refresh in ram_refresh's windows: one at least every 234 clocks", part.window_gap < 234, 1);
+    }
+    part.refresh_clocks = 0;
     part.slow = 0;
     for (unsigned burst : {5u, 6u}) {
         part.slow_burst = burst;
@@ -938,12 +1007,18 @@ void picture() {
     }
     part.slow_burst = 0;
     {
+        // Running free, a read whose word is a clock late is answered a
+        // clock late; a channel slot is not missed.
         Part late;
         late.reset();
         late.end_swap();
+        const unsigned on_time = late.access(0x8000, false, true).clocks;
         late.slow = 3;
-        late.access(0x8000, false, true);
-        equal("DRAM too slow for a system slot: it is flagged", late.top.ram_late, 1);
+        const Result r = late.access(0x8000, false, true);
+        equal("DRAM a clock late for a system slot: the processor is answered a clock later",
+              r.clocks == on_time + 1 && r.target == RAM, 1);
+        equal("DRAM a clock late for a system slot: it waited one clock", late.waits, 1);
+        equal("DRAM a clock late for a system slot: no channel slot missed", late.top.ram_late, 0);
     }
 
     // 60 Hz at 28 MHz: 360 pixels, 240 lines, a bitmap 360 bytes wide.

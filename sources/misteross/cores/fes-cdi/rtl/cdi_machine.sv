@@ -60,7 +60,9 @@ module cdi_machine #(
     input  logic        ram_ack,
     input  logic        ram_rvalid,
     input  logic [15:0] ram_rdata,
-    output logic        ram_late,
+    output logic        ram_late,          // a channel slot's words came late: the picture may be wrong
+    output logic        ram_wait,          // the processor waits for a late word this clock
+    output logic        ram_refresh,       // the memory may start a refresh now
     output logic        rom_cs,
     output logic [19:0] rom_addr,
     input  logic [15:0] rom_rdata,
@@ -208,7 +210,7 @@ module cdi_machine #(
         .req(bus_req && !acknowledge), .cs(video_cs), .we(bus_we), .word(bus_word), .addr(bus_addr[22:0]),
         .wdata(bus_wdata), .other_ack(ext_ack || nvram_ack || slave_ack || ciap_ack),
         .ack(video_ack), .err(video_err), .rdata(video_rdata),
-        .ram_req, .ram_bank, .ram_addr, .ram_count, .ram_we, .ram_word, .ram_ack, .ram_rvalid, .ram_rdata, .ram_late,
+        .ram_req, .ram_bank, .ram_addr, .ram_count, .ram_we, .ram_word, .ram_ack, .ram_rvalid, .ram_rdata, .ram_late, .ram_wait, .ram_refresh,
         .rom_cs, .rom_addr, .rom_rdata, .io_cs, .io_ack, .io_rdata,
         .irq(video_irq),
         .da, .pa, .line_start(), .line(),

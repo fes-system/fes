@@ -26,11 +26,22 @@
 // The port: `ram_req` is held with the first word's address and
 // `ram_count` until `ram_ack` takes the request; a read's words come back
 // in order on `ram_rvalid`. A channel slot asks on its first clock and
-// takes its words on its 11th, so they must be back on its 10th; a system
-// slot asks on its first and answers the processor on its 5th, so a read's
-// word must be back on its 4th and a write taken by then. When the memory
-// answers within that has no effect on anything here. `ram_late` is set,
-// until reset, if it ever did not; the slot then waits for it.
+// takes its words on its 11th, so they must be back on its 10th. `ram_late`
+// is set, until reset, if they ever were not; the slot then waits for
+// them. A system slot answers the processor on its 5th clock. A write asks
+// on the slot's first clock and must be taken by then. A read asks as soon
+// as the processor does and the port is free, which may be well before its
+// slot, so a memory slower than a DRAM can still have the word back by the
+// 5th clock. If it has not, the slot still ends there, so the channel slots
+// keep their times, and the processor waits for the word: `ram_wait` is up
+// for each clock it waits. When the memory answers within these times has no
+// effect on anything here.
+//
+// `ram_refresh` is up while a refresh started now would make no word late:
+// in display time on the 2nd to 9th clocks of a cycle once the channel's
+// words are back, and otherwise while the processor asks for nothing. A
+// refresh (with the precharge before it) of about four clocks then ends
+// before the next channel slot asks, or leaves its words time to come back.
 //
 // The data sheet leaves these open; the choices are marked CHOICE below.
 //   - Nothing is selected at h500000-h7FFFFF, which table 3-1 leaves out.
@@ -41,8 +52,11 @@
 //     here comes in the 12th, 4th, 6th, 8th or 10th clock of the request.
 //   - Channel 1's slot comes first in a period, and a period starts on an
 //     even cycle of the line. The refresh slots of figure 4-2 are left to
-//     the memory, which refreshes itself; a line's channel slots run on
-//     through them.
+//     the memory, which refreshes when `ram_refresh` lets it; a line's
+//     channel slots run on through them.
+//   - A processor read goes to the memory before its slot, and one that is
+//     late is answered when its word comes, outside any slot. A DRAM is
+//     never late, so neither happens on the real part.
 //   - A slot whose channel has nothing to read is not given to anything
 //     else. A system access waits for the next system slot, or, when the
 //     DRAM is running free, starts at once; one that is running when a
@@ -100,7 +114,9 @@ module cdi_mcd212 (
     input  logic        ram_ack,           // the request is taken; a write is done
     input  logic        ram_rvalid,        // a read's next word
     input  logic [15:0] ram_rdata,
-    output logic        ram_late,          // the memory once missed a slot's time
+    output logic        ram_late,          // the memory once missed a channel slot's time
+    output logic        ram_wait,          // the processor waits for a late word this clock
+    output logic        ram_refresh,       // the memory may start a refresh now
     output logic        rom_cs,            // CSROM: also up for a write
     output logic [19:0] rom_addr,
     input  logic [15:0] rom_rdata,
@@ -172,6 +188,11 @@ module cdi_mcd212 (
     logic [2:0]  want, got;                // words asked for and back
     logic [15:0] words [4];
     logic [21:1] base;                     // CHANNEL: the first word's address
+    // The processor's read, asked for before its slot: up to and after the
+    // ask, while its word is coming, and once its word is in.
+    logic        cpu_asking, cpu_coming, cpu_in;
+    logic        cpu_slot_passed;              // its slot reached its 5th clock
+    logic [15:0] cpu_word;
     // The slot to come: whose words, from where, and how many.
     wire         slot_ch_next = !cycle[0];        // for the cycle to come: channel 1 on even cycles
     wire         c_ctl = slot_ch_next ? fetch2_req : fetch1_req;
@@ -187,19 +208,33 @@ module cdi_mcd212 (
     // A slot is decided on the clock before its first: a channel slot runs
     // on clocks 0-10 of a cycle and a system slot in grid time on 11-15.
     wire         slot_done = !asking && got == want;
-    wire         cpu_answered = slot == SYSTEM && slot_clock >= 4'd4 && slot_done;
+    wire         cpu_read = cpu_ram && !we;
+    wire         slot_answers = slot == SYSTEM && slot_clock >= 4'd4;
+    wire         cpu_answered = cpu_ram && (we ? slot_answers && slot_done :
+                                            (slot_answers || cpu_slot_passed) && cpu_in);
     wire         channel_ends = slot == CHANNEL && slot_clock >= 4'd10 && slot_done;
-    wire         channel_starts = (slot == FREE || channel_ends || cpu_answered) && sixteenth == 4'd15 && grid;
+    wire         system_ends = slot == SYSTEM && slot_clock >= 4'd4 && slot_done;
+    wire         channel_starts = (slot == FREE || channel_ends || system_ends) && sixteenth == 4'd15 && grid;
     wire         system_starts = (slot == FREE || channel_ends) && !channel_starts && cpu_ram &&
-                                 (!grid || sixteenth == 4'd10);
+                                 !cpu_slot_passed && (!grid || sixteenth == 4'd10);
+    // The read asks when the port is free: nothing asking, and no channel
+    // words still to come, so its word comes back before any later slot's.
+    wire         cpu_asks = cpu_read && !cpu_asking && !cpu_coming && !cpu_in && !asking &&
+                            !(slot == CHANNEL && got != want) && !channel_starts;
+    assign ram_wait = cpu_read && (slot_answers || cpu_slot_passed) && !cpu_in;   // the answer is held back
+    assign ram_refresh = grid ? sixteenth >= 4'd1 && sixteenth <= 4'd8 && !asking && !cpu_asking &&
+                                !(slot == CHANNEL && got != want) :
+                                !cpu_ram && !asking && !cpu_asking;
 
-    assign ram_bank = slot == SYSTEM ? bank : td ? base[20] : base[18];
-    assign ram_addr = slot == SYSTEM ? (td ? {addr[21], addr[19:0]} : {2'b00, addr[21], addr[17:0]}) :
+    // The processor's read was asked for first, so it goes first.
+    wire         port_cpu = cpu_asking || (asking && slot == SYSTEM);
+    assign ram_bank = port_cpu ? bank : td ? base[20] : base[18];
+    assign ram_addr = port_cpu ? (td ? {addr[21], addr[19:0]} : {2'b00, addr[21], addr[17:0]}) :
                       td ? {base[21], base[19:1], 1'b0} : {2'b00, base[21], base[17:1], 1'b0};
-    assign ram_req = asking;
-    assign ram_count = slot == SYSTEM ? 3'd1 : want;
-    assign ram_word = slot != SYSTEM || word;
-    assign ram_we = slot == SYSTEM && we;
+    assign ram_req = asking || cpu_asking;
+    assign ram_count = port_cpu ? 3'd1 : want;
+    assign ram_word = !port_cpu || word;
+    assign ram_we = !cpu_asking && asking && slot == SYSTEM && we;
     assign rom_cs = req && in_rom;
     assign rom_addr = addr[19:0];
     assign io_cs = req && in_io;
@@ -247,7 +282,7 @@ module cdi_mcd212 (
     wire [15:0] reg_rdata = addr[3:1] == 3'd0 && lane_lo ? {8'h00, status} : 16'h0000;
     wire read_status2 = strobe && !we && !first && addr[3:1] == 3'd0 && lane_lo;
 
-    assign rdata = strobe ? reg_rdata : cpu_ram ? words[0] : rom_cs ? rom_rdata : io_rdata;
+    assign rdata = strobe ? reg_rdata : cpu_ram ? cpu_word : rom_cs ? rom_rdata : io_rdata;
     assign irq = (!di1 && it1) || (!di2 && it2);
 
     task automatic store(inout logic [15:0] value);
@@ -325,8 +360,17 @@ module cdi_mcd212 (
 
         // The DRAM's slots.
         fill_grant <= 2'b00;
-        if (ram_ack) asking <= 1'b0;
-        if (ram_rvalid && got < want) begin
+        if (ram_ack) begin
+            if (cpu_asking) begin
+                cpu_asking <= 1'b0;
+                cpu_coming <= 1'b1;
+            end else asking <= 1'b0;
+        end
+        if (ram_rvalid && cpu_coming) begin
+            cpu_word <= ram_rdata;
+            cpu_coming <= 1'b0;
+            cpu_in <= 1'b1;
+        end else if (ram_rvalid && got < want) begin
             words[got[1:0]] <= ram_rdata;
             got <= got + 3'd1;
         end
@@ -350,10 +394,15 @@ module cdi_mcd212 (
                 held_k[slot_ch] <= 3'd0;
             end
         end
-        if (cpu_answered) slot <= FREE;
+        if (system_ends) slot <= FREE;
+        if (system_ends && !cpu_answered) cpu_slot_passed <= 1'b1;
+        if (cpu_answered) begin
+            cpu_slot_passed <= 1'b0;
+            cpu_in <= 1'b0;
+        end
+        if (cpu_asks) cpu_asking <= 1'b1;
         if (slot != FREE && slot_clock != 4'd15) slot_clock <= slot_clock + 4'd1;
         if (slot == CHANNEL && slot_clock >= 4'd10 && !slot_done) ram_late <= 1'b1;
-        if (slot == SYSTEM && slot_clock >= 4'd4 && !slot_done) ram_late <= 1'b1;
         // The slot that starts.
         if (channel_starts) begin
             slot <= CHANNEL;
@@ -370,9 +419,9 @@ module cdi_mcd212 (
         end else if (system_starts) begin
             slot <= SYSTEM;
             slot_clock <= 4'd0;
-            want <= {2'b00, !we};
+            want <= 3'd0;                            // a read's word is the processor's own
             got <= 3'd0;
-            asking <= 1'b1;
+            asking <= we;
         end
 
         if (instr1_valid) begin
@@ -443,6 +492,10 @@ module cdi_mcd212 (
             slot <= FREE;
             asking <= 1'b0;
             ram_late <= 1'b0;
+            cpu_asking <= 1'b0;
+            cpu_coming <= 1'b0;
+            cpu_in <= 1'b0;
+            cpu_slot_passed <= 1'b0;
             push_n <= 3'd0;
             push_k <= 3'd0;
             held_n[0] <= 3'd0;
