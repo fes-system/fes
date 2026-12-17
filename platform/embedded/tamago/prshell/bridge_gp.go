@@ -7,12 +7,15 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/crc32"
+	"runtime"
 	"sort"
 	"sync"
 	"time"
 
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	rag "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
 	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
@@ -37,6 +40,138 @@ type BridgeMMIO interface {
 	Write32(offset, value uint32) error
 }
 
+// firmwareBatcher brackets a bounded data burst with the platform mapping guard.
+type firmwareBatcher interface {
+	WithFirmwareBatch(func(BridgeMMIO) error) error
+}
+
+// LoadFirmware probes the live upload endpoint and commits the supplied ROM
+// while the persona is held in reset. An unsupported endpoint needs no ROM.
+func (g *BridgeGP) LoadFirmware(ctx context.Context, image []byte) error {
+	return g.loadFirmware(ctx, image, nil)
+}
+
+// loadFirmware retains the caller deadline and the per-exchange timeout.
+func (g *BridgeGP) loadFirmware(ctx context.Context, image []byte, progress func(string, int)) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	exchange := func(op, index uint8, arg uint16) (uint16, error) {
+		return g.Exchange(ctx, op, index, arg)
+	}
+	kickLogged := false
+	kick := func() {
+		if g.kick != nil {
+			if err := g.kick(); err != nil && !errors.Is(err, wdt.ErrNotRunning) && !kickLogged {
+				fmt.Printf("FES_NATIVE_PR_SHELL_FIRMWARE watchdog_kick_error=%q\n", err)
+				kickLogged = true
+			}
+		}
+	}
+	mark := func(step string, off int) {
+		if progress != nil {
+			progress(step, off)
+		}
+	}
+	info := func() (uint32, uint16, uint32, error) {
+		var words [5]uint16
+		for i := range words {
+			w, err := exchange(uint8(cg.FesFirmwareUploadOpcodeInfo), uint8(i), 0)
+			if err != nil {
+				if i != 0 {
+					w = 0
+				}
+				return 0, w, 0, err
+			}
+			words[i] = w
+		}
+		return uint32(words[cg.FesFirmwareUploadInfoBytesLow]) | uint32(words[cg.FesFirmwareUploadInfoBytesHigh])<<16, words[cg.FesFirmwareUploadInfoState], uint32(words[cg.FesFirmwareUploadInfoReceivedLow]) | uint32(words[cg.FesFirmwareUploadInfoReceivedHigh])<<16, nil
+	}
+	mark("probe", 0)
+	size, state, received, err := info()
+	if err != nil {
+		if uint32(state) == cg.FesComputerErrorInvalidOpcode && !g.Poisoned() {
+			if len(image) != 0 {
+				return fmt.Errorf("%w: persona does not accept firmware", ErrInvalidRequest)
+			}
+			return nil
+		}
+		return fmt.Errorf("firmware probe: %w", err)
+	}
+	if size == 0 || size > cg.FesFirmwareUploadMaxBytes {
+		return fmt.Errorf("%w: invalid firmware endpoint size %d", ErrCoreMismatch, size)
+	}
+	if len(image) == 0 {
+		return fmt.Errorf("%w: persona requires firmware_path", ErrInvalidRequest)
+	}
+	if uint32(len(image)) != size {
+		return fmt.Errorf("%w: firmware size %d differs from endpoint size %d", ErrCoreMismatch, len(image), size)
+	}
+	if uint32(state) == cg.FesFirmwareUploadStateReady && received == size {
+		mark("ready", len(image))
+		return nil
+	}
+	crc := crc32.ChecksumIEEE(image)
+	mark("begin", 0)
+	for i, word := range [...]uint16{uint16(size), uint16(size >> 16), uint16(crc), uint16(crc >> 16)} {
+		if _, err := exchange(uint8(cg.FesFirmwareUploadOpcodeBegin), uint8(i), word); err != nil {
+			return fmt.Errorf("firmware begin: %w", err)
+		}
+	}
+	for base := 0; base < len(image); base += 512 {
+		kick()
+		if err := g.uploadStatus(ctx); err != nil {
+			return fmt.Errorf("firmware chunk status: %w", err)
+		}
+		if base%(16*1024) == 0 {
+			mark("data", base)
+		}
+		end := min(base+512, len(image))
+		send := func(port BridgeMMIO) error {
+			for i := base; i < end; i += 2 {
+				word := uint16(image[i])
+				if i+1 < len(image) {
+					word |= uint16(image[i+1]) << 8
+				}
+				if _, err := g.exchangeLocked(ctx, uint8(cg.FesFirmwareUploadOpcodeData), uint8(i/2), word, true, port); err != nil {
+					return fmt.Errorf("firmware data offset %d: %w", i, err)
+				}
+			}
+			return nil
+		}
+		g.mu.Lock()
+		if batch, ok := g.io.(firmwareBatcher); ok {
+			if err := batch.WithFirmwareBatch(send); err != nil {
+				g.poisoned = true
+				g.mu.Unlock()
+				return fmt.Errorf("firmware batch: %w", err)
+			}
+		} else if err := send(g.io); err != nil {
+			g.mu.Unlock()
+			return err
+		}
+		g.mu.Unlock()
+
+		if err := g.uploadStatus(ctx); err != nil {
+			return fmt.Errorf("firmware chunk status: %w", err)
+		}
+		g.yield()
+	}
+	mark("commit", len(image))
+	if _, err := exchange(uint8(cg.FesFirmwareUploadOpcodeCommit), 0, 0); err != nil {
+		return fmt.Errorf("firmware commit: %w", err)
+	}
+	sizeAfter, state, received, err := info()
+	if err != nil {
+		return fmt.Errorf("firmware verification: %w", err)
+	}
+	if sizeAfter != size || uint32(state) != cg.FesFirmwareUploadStateReady || received != size {
+		return errors.New("firmware not ready after commit")
+	}
+	mark("ready", len(image))
+	return nil
+}
+
 // BridgeGPConfig configures a BridgeGP transport over fes_pr_bridge.computer.
 type BridgeGPConfig struct {
 	IO      BridgeMMIO
@@ -53,6 +188,7 @@ type BridgeGP struct {
 	yield    func()
 	timeout  time.Duration
 	poisoned bool
+	kick     func() error
 }
 
 // NewBridgeGP constructs a fail-closed GP mailbox client over fes_pr_bridge.computer.
@@ -100,11 +236,11 @@ func (g *BridgeGP) Poisoned() bool {
 	return g.poisoned
 }
 
-func (g *BridgeGP) checkStatus(ctx context.Context, lastTime *time.Time, start time.Time) error {
+func (g *BridgeGP) checkStatusIO(ctx context.Context, lastTime *time.Time, start time.Time, port BridgeMMIO) error {
 	if err := g.timely(ctx, lastTime, start); err != nil {
 		return err
 	}
-	v, err := g.io.Read32(bridgeComputerStatusOffset)
+	v, err := port.Read32(bridgeComputerStatusOffset)
 	if err != nil {
 		return err
 	}
@@ -136,12 +272,35 @@ func (g *BridgeGP) timely(ctx context.Context, lastTime *time.Time, start time.T
 
 // Exchange sends one GP command over fes_pr_bridge.computer (0x00 GPO / 0x04 GPI).
 func (g *BridgeGP) Exchange(ctx context.Context, opcode, index uint8, argument uint16) (uint16, error) {
+	return g.exchange(ctx, opcode, index, argument, false)
+}
+
+// uploadStatus fences each burst; an invalid slot makes its completed data ambiguous.
+func (g *BridgeGP) uploadStatus(ctx context.Context) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.poisoned {
+		return ErrPoisoned
+	}
+	start := g.now()
+	last := start
+	if err := g.checkStatusIO(ctx, &last, start, g.io); err != nil {
+		g.poisoned = true
+		return err
+	}
+	return nil
+}
+
+func (g *BridgeGP) exchange(ctx context.Context, opcode, index uint8, argument uint16, burst bool) (uint16, error) {
 	if g == nil {
 		return 0, fmt.Errorf("%w: nil BridgeGP", ErrInvalidRequest)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.exchangeLocked(ctx, opcode, index, argument, burst, g.io)
+}
 
+func (g *BridgeGP) exchangeLocked(ctx context.Context, opcode, index uint8, argument uint16, burst bool, port BridgeMMIO) (uint16, error) {
 	if g.poisoned {
 		return 0, fmt.Errorf("%w: GP exchange state is ambiguous", ErrPoisoned)
 	}
@@ -149,10 +308,12 @@ func (g *BridgeGP) Exchange(ctx context.Context, opcode, index uint8, argument u
 	start := g.now()
 	lastTime := start
 
-	if err := g.checkStatus(ctx, &lastTime, start); err != nil {
-		return 0, err
+	if !burst {
+		if err := g.checkStatusIO(ctx, &lastTime, start, port); err != nil {
+			return 0, err
+		}
 	}
-	prev, err := g.io.Read32(bridgeComputerGpiOffset)
+	prev, err := port.Read32(bridgeComputerGpiOffset)
 	if err != nil {
 		return 0, err
 	}
@@ -170,13 +331,13 @@ func (g *BridgeGP) Exchange(ctx context.Context, opcode, index uint8, argument u
 	}
 	word := reqMask | uint32(opcode)<<24 | uint32(index)<<16 | uint32(argument)
 
-	if err := g.io.Write32(bridgeComputerGpoOffset, word); err != nil {
+	if err := port.Write32(bridgeComputerGpoOffset, word); err != nil {
 		return 0, err
 	}
 	if err := g.timely(ctx, &lastTime, start); err != nil {
 		return 0, err
 	}
-	held, err := g.io.Read32(bridgeComputerGpoOffset)
+	held, err := port.Read32(bridgeComputerGpoOffset)
 	if err != nil {
 		return 0, err
 	}
@@ -188,11 +349,13 @@ func (g *BridgeGP) Exchange(ctx context.Context, opcode, index uint8, argument u
 	}
 
 	var confirmed uint32
-	for {
-		if err := g.checkStatus(ctx, &lastTime, start); err != nil {
-			return 0, err
+	for polls := 0; ; polls++ {
+		if !burst || polls%64 == 63 {
+			if err := g.checkStatusIO(ctx, &lastTime, start, port); err != nil {
+				return 0, err
+			}
 		}
-		obs, err := g.io.Read32(bridgeComputerGpiOffset)
+		obs, err := port.Read32(bridgeComputerGpiOffset)
 		if err != nil {
 			return 0, err
 		}
@@ -203,11 +366,15 @@ func (g *BridgeGP) Exchange(ctx context.Context, opcode, index uint8, argument u
 			return 0, fmt.Errorf("prshell: invalid GP response signature (%#x)", obs)
 		}
 		if ((obs & cg.FesComputerAckMask) != 0) != toggle {
-			g.yield()
+			if !burst {
+				g.yield()
+			} else if polls%64 == 63 {
+				runtime.Gosched()
+			}
 			continue
 		}
 		// Double-read confirmation to prevent torn GPI observation.
-		obs2, err := g.io.Read32(bridgeComputerGpiOffset)
+		obs2, err := port.Read32(bridgeComputerGpiOffset)
 		if err != nil {
 			return 0, err
 		}
@@ -215,17 +382,23 @@ func (g *BridgeGP) Exchange(ctx context.Context, opcode, index uint8, argument u
 			return 0, err
 		}
 		if obs2 != obs {
-			g.yield()
+			if !burst {
+				g.yield()
+			} else if polls%64 == 63 {
+				runtime.Gosched()
+			}
 			continue
 		}
 		confirmed = obs2
 		break
 	}
 
-	if err := g.checkStatus(ctx, &lastTime, start); err != nil {
-		return 0, err
+	if !burst {
+		if err := g.checkStatusIO(ctx, &lastTime, start, port); err != nil {
+			return 0, err
+		}
 	}
-	held, err = g.io.Read32(bridgeComputerGpoOffset)
+	held, err = port.Read32(bridgeComputerGpoOffset)
 	if err != nil {
 		return 0, err
 	}
@@ -317,6 +490,8 @@ func personaSystemName(p Persona) string {
 		return "pong"
 	case "fes.riscv":
 		return "riscv"
+	case "fes.atari-st":
+		return "atari-st"
 	default:
 		return p.ID
 	}
