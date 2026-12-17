@@ -23,6 +23,11 @@ frame through a strongly ordered `/dev/mem` mapping. This is step 1 of the
   Use `MAP_SHARED` and `PROT_READ`. A read grant reserves its range exclusively
   until revoke or final close. Keep any separately mapped metadata on disjoint
   pages so the same physical bytes have a single memory type.
+- For bidirectional control pages and rings shared with FPGA fabric without
+  cache maintenance, `FES_WINDOW_GRANT_RW_NC` returns a shared read-write grant
+  mapped as ARM Normal non-cacheable memory, exclusive of every other grant on
+  overlapping pages. `FES_WINDOW_CLEAN` and `FES_WINDOW_INVALIDATE` return
+  `EACCES` on an `RW_NC` grant.
 - `FES_WINDOW_READ_NC` uses ARM Normal non-cacheable memory and requires no
   cache maintenance. `FES_WINDOW_READ_CACHED` uses the normal cached mapping.
   Before each cached read, pass the rows to `FES_WINDOW_INVALIDATE` using the

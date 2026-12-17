@@ -266,6 +266,12 @@ func migrate(ctx context.Context, connection *sql.Conn) (err error) {
 		if err := migrateGameKeys(ctx, connection); err != nil {
 			return fmt.Errorf("apply catalog schema version 30: %w", err)
 		}
+		version = 30
+	}
+	if version == 30 {
+		if _, err := connection.ExecContext(ctx, schemaV31); err != nil {
+			return fmt.Errorf("apply catalog schema version 31: %w", err)
+		}
 	}
 	if _, err := connection.ExecContext(ctx, "COMMIT"); err != nil {
 		return fmt.Errorf("commit catalog migration: %w", err)

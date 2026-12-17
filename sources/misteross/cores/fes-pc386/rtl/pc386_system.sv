@@ -166,7 +166,7 @@ module pc386_system #(
     fes_computer_mailbox_core #(
         .ENABLE_KEYBOARD_EVENTS(1), .ENABLE_PORTS(1), .ENABLE_MOUSE(1), .ENABLE_AUDIO(1), .ENABLE_SESSION_DISPLAY(1),
         .ENABLE_ATA_DISK(1), .ENABLE_PERSISTENCE(1), .ENABLE_PC386_MACHINE(1), .ENABLE_WALL_CLOCK(1),
-        .ENABLE_PC_FLOPPY(1)
+        .ENABLE_PC_FLOPPY(1), .ENABLE_ATAPI_CD(1)
     ) gp_mailbox (
         .clk(clk), .gpo(gpo), .build_id(build_id), .gpi(gpi),
         .exec_reset(exec_reset), .keyboard_rows(), .controller_buttons(controller_buttons),
@@ -213,6 +213,17 @@ module pc386_system #(
     // fes_computer_storage.
     wire ata_request, ata_response_valid, ata_response_error;
     wire [15:0] ata_response_data;
+    wire fdc_storage_request, fdc_storage_response_valid, fdc_storage_response_error;
+    wire [15:0] fdc_storage_response_data;
+    wire cd_present, cd_busy;
+    pc386_atapi_media cd_media (
+        .clk(clk), .request(storage_request), .opcode(storage_opcode), .index(storage_index),
+        .argument(storage_argument), .response_valid(storage_response_valid),
+        .response_error(storage_response_error), .response_data(storage_response_data),
+        .storage_request(fdc_storage_request), .storage_response_valid(fdc_storage_response_valid),
+        .storage_response_error(fdc_storage_response_error), .storage_response_data(fdc_storage_response_data),
+        .cd_present(cd_present), .cd_busy(cd_busy)
+    );
     wire [1:0] floppy_present, floppy_write_protect, floppy_two_sided, floppy_verify;
     wire [1:0] floppy_verify_done, fdc_written;
     wire floppy_verify_match, fdc_frozen, fdc_busy, fdc_fenced;
@@ -221,9 +232,9 @@ module pc386_system #(
     wire [1:0][12:0] floppy_sectors;
     wire [1:0][31:0] floppy_crc;
     pc386_floppy_media floppy_media (
-        .clk(clk), .request(storage_request), .opcode(storage_opcode), .index(storage_index),
-        .argument(storage_argument), .response_valid(storage_response_valid),
-        .response_error(storage_response_error), .response_data(storage_response_data),
+        .clk(clk), .request(fdc_storage_request), .opcode(storage_opcode), .index(storage_index),
+        .argument(storage_argument), .response_valid(fdc_storage_response_valid),
+        .response_error(fdc_storage_response_error), .response_data(fdc_storage_response_data),
         .storage_request(ata_request), .storage_response_valid(ata_response_valid),
         .storage_response_error(ata_response_error), .storage_response_data(ata_response_data),
         .present(floppy_present), .write_protect(floppy_write_protect), .two_sided(floppy_two_sided),
@@ -281,7 +292,7 @@ module pc386_system #(
     always @(posedge clk) begin
         quiet <= !exec_reset ? 3'd0 : quiet == 3'd4 ? 3'd4 : quiet + 3'd1;
         drained <= exec_reset && (drained || (quiet == 3'd4 && cpu_mem_idle && rom_idle && !disk_writer_busy &&
-                                              !fdc_busy));
+                                              !fdc_busy && !cd_busy));
         machine_held <= drained && (machine_held || p0_reset);
         ddr_hold <= drained && !verifying && !(|floppy_verify);
     end
@@ -421,7 +432,7 @@ module pc386_system #(
         .fdc_frozen(fdc_frozen), .fdc_busy(fdc_busy), .fdc_fenced(fdc_fenced), .fdc_written(fdc_written),
         .floppy_verify(floppy_verify), .floppy_sectors(floppy_sectors), .floppy_crc(floppy_crc),
         .floppy_verify_done(floppy_verify_done), .floppy_verify_match(floppy_verify_match),
-        .cd_present(1'b0), .cd_busy(cd_busy),
+        .cd_present(cd_present), .cd_hold(exec_reset), .cd_busy(cd_busy),
         .record_write(record_write), .record_index(record_index), .record_byte(record_byte),
         .record_load(record_load), .record_pair(record_pair), .record_word(record_word),
         .record_clock_index(record_clock_index), .record_clock_pair(record_clock_pair),
@@ -763,8 +774,7 @@ module pc386_system #(
         assign disk_aux_readdatavalid = aux_readdatavalid;
     end endgenerate
 
-    wire cd_busy;
-    wire unused = ^{cd_busy, fdc_fenced, dma_ack_tc, dma_ack16_tc, mouse_dx[15:8], mouse_dy[15:8], start_latched, frame_start, frame_done, presenter_video, debug_port, opl2_sample,
+    wire unused = ^{fdc_fenced, dma_ack_tc, dma_ack16_tc, mouse_dx[15:8], mouse_dy[15:8], start_latched, frame_start, frame_done, presenter_video, debug_port, opl2_sample,
                     dsp_dac, frame_count, frame_buffer, frame_width, frame_height,
                     nmi_mask, cpu_mmio_address[fes_i386_pkg::PA-3:15], cpu_sel[5:2], cpu_sel[0],
                     settings[15:3], settings[31:26], settings[63:49], settings[127:104], settings[47:33], settings[79:76],

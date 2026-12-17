@@ -144,6 +144,7 @@ module pc386_at_core #(
     output wire [1:0] fdc_written,
     // ATAPI CD-ROM on the secondary IDE channel (pc386_atapi, 170h-177h, 376h, IRQ 15)
     input wire cd_present,
+    input wire cd_hold,
     output wire cd_busy,
     output wire [28:0] atapi_address,
     output wire [7:0] atapi_burstcount,
@@ -524,7 +525,7 @@ module pc386_at_core #(
         .access(access && (select_atapi_block || select_atapi_control)), .write(cycle_write), .word(cycle_word),
         .command_block(select_atapi_block), .reg_addr(port[2:0]), .wdata(cycle_wdata), .rdata(atapi_data),
         .irq15(irq15),
-        .present(cd_present), .busy_out(cd_busy),
+        .present(cd_present), .hold(cd_hold), .busy_out(cd_busy),
         .mem_address(atapi_address), .mem_burstcount(atapi_burstcount), .mem_read(atapi_read),
         .mem_write(atapi_write), .mem_writedata(atapi_writedata), .mem_byteenable(atapi_byteenable),
         .mem_waitrequest(atapi_waitrequest), .mem_readdatavalid(atapi_readdatavalid), .mem_readdata(atapi_readdata)

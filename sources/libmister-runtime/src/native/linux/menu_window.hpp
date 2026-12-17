@@ -16,6 +16,11 @@ public:
  virtual ~MenuWindowOperations() {}
  // A grant file for bytes of the window starting at offset.
  virtual Error Grant(std::uint64_t offset,std::uint64_t bytes,int* fd)=0;
+ // A writable Normal non-cacheable grant, exclusive of all other grants.
+ // Boards whose normal Grant is already uncached/coherent reuse Grant.
+ virtual Error GrantReadWriteNc(std::uint64_t offset,std::uint64_t bytes,int* fd) {
+  return Grant(offset,bytes,fd);
+ }
  virtual Error Map(int fd,std::size_t bytes,void** mapping)=0;
  virtual void Unmap(void* mapping,std::size_t bytes)=0;
  // Writes back height rows of width bytes, stride apart, for fpga2sdram.
@@ -108,6 +113,10 @@ public:
  // Grants and maps [offset, offset+bytes) of the window, calls use, then
  // unmaps, revokes and closes. offset and bytes are page aligned.
  Error Access(std::uint64_t offset,std::size_t bytes,const std::function<Error(unsigned char*)>& use);
+ // Opens a long-lived writable non-cacheable mapping for streaming rings.
+ Error OpenPersistentNc(std::uint64_t offset,std::size_t bytes,int* grant_fd,void** mapping);
+ // Unmaps, revokes and closes a persistent mapping opened with OpenPersistentNc.
+ Error ClosePersistent(int grant_fd,void* mapping,std::size_t bytes);
 private:
  std::unique_ptr<MenuWindowOperations> owned_;
  MenuWindowOperations* operations_;

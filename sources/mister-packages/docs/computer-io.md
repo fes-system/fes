@@ -52,6 +52,7 @@ removable media by unit.
 | fes.media.pc-floppy | 22 | Units 1 and 2: a PC floppy controller's drives A: and B: ([PC floppy](#pc-floppy)) |
 | fes.pcxt.machine | 23 | The 4-word PC/XT settings layout of the persistence words |
 | fes.keyboard.events | 24 | Key press and release events, one key a request ([key events](#key-events)) |
+| fes.media.atapi-cd | 25 | Unit 3: an ATAPI CD-ROM drive ([ATAPI CD-ROM](#atapi-cd-rom)) |
 
 A session display is also declared with the manifest-only
 `fes.fabric.video.display-plane` 1.0, which has no capability bit; see
@@ -72,7 +73,9 @@ Bits 16..31 exist only in ABI 1.1: a manifest that declares one of their
 interfaces declares ABI 1.1, and a 1.0 manifest declares none. The ATA disk is
 a unit-0 medium and requires `fes.memory.hps-ddr`. The PC floppy
 (`fes.media.pc-floppy`) occupies units 1 and 2 and requires the ATA disk,
-whose Disk operations it shares; it is not a unit-0 medium. `fes.persistence.words`
+whose Disk operations it shares; it is not a unit-0 medium. The ATAPI CD-ROM
+(`fes.media.atapi-cd`) occupies unit 3 and requires both `fes.media.ata-disk`
+and `fes.memory.hps-ddr`; it is not a unit-0 medium. `fes.persistence.words`
 requires exactly one registered layout, and the only one in this registry is
 `fes.pc386.machine`; each requires the other.
 Expansion interfaces such as `fes.expansion.apple2-bus`,
@@ -653,6 +656,26 @@ words; Commit; poll DiskInfo until ready. Saved is sent even for a clean disk,
 because Eject while frozen needs it. At Stop each floppy is saved the same
 way, before the ATA disk. The durable record is `fes.pc386-floppy.image` 1.0
 ([media data](media-data.md#pc386-floppy-image)).
+
+## ATAPI CD-ROM
+
+`fes.media.atapi-cd` 1.0 (bit 25) is a secondary-IDE ATAPI CD-ROM drive on
+unit 3 (`FesComputerAtapiCdUnit`). It requires `fes.media.ata-disk` and
+`fes.memory.hps-ddr` and keeps ABI 1.1. Disc data does not pass through
+`DiskCommit`: the runtime maps `[0x02000000, 0x02500000)`
+(`FesComputerAtapiCdWindowOffset`, `FesComputerAtapiCdWindowBytes`) via an
+uncached read-write window grant and serves MMC-1 commands through the
+`fes.fabric.pc386-atapi-cd` control page and ring.
+
+- **DiskInfo** for unit 3 reports minimum bytes (`2048`), maximum bytes
+  (`943718400`, 900 MiB), chunk `0`, state (`EMPTY=0`, `LOADING=1`,
+  `READY=2`), flags `0`, and wrapping change `epoch` incremented on Commit and
+  Eject.
+- **DiskControl** accepts `Prepare` (`0`, waits for any in-flight DDR transfer
+  in the ATAPI transport to drain), `Commit` (`1`, from `LOADING` to `READY`),
+  and `Eject` (`2`, drains and clears to `EMPTY`). `Prepare`, `Commit`, and
+  `Eject` are valid while execution runs. `Freeze`, `Resume`, `Saved`, and
+  `DiskCommit` reject with `InvalidState`.
 
 ## Persistence words
 

@@ -232,6 +232,12 @@ constexpr std::uint32_t FesComputerPcFloppyMaxCylinders = 0x50u;
 constexpr std::uint32_t FesComputerPcFloppyMaxHeads = 0x2u;
 constexpr std::uint32_t FesComputerPcFloppyMaxSectorsPerTrack = 0x24u;
 constexpr std::uint32_t FesComputerDiskCommitWriteProtectMask = 0x1u;
+constexpr std::uint32_t FesComputerAtapiCdUnit = 0x3u;
+constexpr std::uint32_t FesComputerAtapiCdWindowOffset = 0x2000000u;
+constexpr std::uint32_t FesComputerAtapiCdWindowBytes = 0x500000u;
+constexpr std::uint32_t FesComputerAtapiCdMinBytes = 0x800u;
+constexpr std::uint32_t FesComputerAtapiCdMaxBytes = 0x38400000u;
+constexpr std::uint32_t FesComputerAtapiCdSectorBytes = 0x800u;
 constexpr std::uint32_t FesComputerDataFreeze = 0x0u;
 constexpr std::uint32_t FesComputerDataBegin = 0x1u;
 constexpr std::uint32_t FesComputerDataCommit = 0x2u;
@@ -387,6 +393,10 @@ constexpr const char* FesComputerInterfaceKeyboardEventsID = "fes.keyboard.event
 constexpr std::uint16_t FesComputerInterfaceKeyboardEventsMajor = 1u;
 constexpr std::uint16_t FesComputerInterfaceKeyboardEventsMinor = 0u;
 constexpr std::uint32_t FesComputerCapabilityKeyboardEvents = 0x1000000u;
+constexpr const char* FesComputerInterfaceMediaAtapiCdID = "fes.media.atapi-cd";
+constexpr std::uint16_t FesComputerInterfaceMediaAtapiCdMajor = 1u;
+constexpr std::uint16_t FesComputerInterfaceMediaAtapiCdMinor = 0u;
+constexpr std::uint32_t FesComputerCapabilityMediaAtapiCd = 0x2000000u;
 
 } // namespace generated
 } // namespace native

@@ -1141,7 +1141,7 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 		bool spectrum_tape = false;
 		bool spectrum_disk = false;
 		bool second_word = false;
-		bool ata_disk = false, pc_floppy = false;
+		bool ata_disk = false, pc_floppy = false, atapi_cd = false;
 		int keyboards = 0;
 		int media_units = 0;
 		int buses = 0;
@@ -1176,6 +1176,7 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 				interface.id == FesComputerInterfacePcxtMachineID ||
 				interface.id == FesComputerInterfaceRtcWallClockID ||
 				interface.id == FesComputerInterfaceMediaPcFloppyID ||
+				interface.id == FesComputerInterfaceMediaAtapiCdID ||
 				media;
 			const bool supported = (known || bus) && ComputerInterfaceCurrent(interface);
 			if (!supported && interface.required)
@@ -1210,11 +1211,13 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 				interface.id == FesComputerInterfacePcxtMachineID ||
 				interface.id == FesComputerInterfaceRtcWallClockID ||
 				interface.id == FesComputerInterfaceKeyboardEventsID ||
-				interface.id == FesComputerInterfaceMediaPcFloppyID) second_word = true;
+				interface.id == FesComputerInterfaceMediaPcFloppyID ||
+				interface.id == FesComputerInterfaceMediaAtapiCdID) second_word = true;
 			if (interface.id == FesComputerInterfaceKeyboardHidID ||
 				interface.id == FesComputerInterfaceKeyboardEventsID) keyboards++;
 			if (interface.id == FesComputerInterfaceMediaAtaDiskID) ata_disk = true;
 			if (interface.id == FesComputerInterfaceMediaPcFloppyID) pc_floppy = true;
+			if (interface.id == FesComputerInterfaceMediaAtapiCdID) atapi_cd = true;
 		}
 		if (second_word && descriptor.abi.minor < 1)
 			return CompatibilityError(ErrorCode::unsupported_abi,
@@ -1254,6 +1257,9 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 		if (pc_floppy && (!ata_disk || !ddr))
 			return CompatibilityError(ErrorCode::unsupported_interface,
 				"PC floppy requires the ATA disk and HPS DDR");
+		if (atapi_cd && !ddr)
+			return CompatibilityError(ErrorCode::unsupported_interface,
+				"ATAPI CD-ROM requires HPS DDR");
 		if (media_units > 1 || buses > 1)
 			return CompatibilityError(ErrorCode::unsupported_interface,
 				"computer declares more than one unit-0 medium or expansion bus");

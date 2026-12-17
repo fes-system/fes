@@ -75,10 +75,10 @@ func AdmitPcFloppySize(size int64) bool {
 }
 
 // AdmitStagedDiskImageSize reports a size the disk-image store holds: a hard
-// disk (up to 2 GiB for DE25 paged ATA) or a PC floppy. Each launch path checks
-// its own package's and role's size after.
+// disk (up to 2 GiB for DE25 paged ATA), a PC floppy, or an ATAPI CD-ROM image
+// (up to 900 MiB). Each launch path checks its own package's and role's bounds after.
 func AdmitStagedDiskImageSize(size int64) bool {
-	return AdmitHardDiskImportSize(size) || AdmitPcFloppySize(size)
+	return AdmitHardDiskImportSize(size) || AdmitPcFloppySize(size) || AdmitAtapiCdSize(size)
 }
 
 // PcFloppyDrive is the one drive that reads an image of size bytes.
