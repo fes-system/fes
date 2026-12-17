@@ -19,14 +19,11 @@
 //   bank 1 (MCD212 bank 0)   h000000-h0FFFFF (2 MB, a bank's address space)
 //   bank 2                   h100000-h1FFFFF
 //   ROM                      h200000-h27FFFF (1 MB, the MCD212's ROM space)
-// and in the SDRAM: the ROM alone in chip 1, so a ROM read never closes a
-// row the channels are reading; the DRAM in chip 0, 1024 halfwords to a
-// row, the MCD212 bank in the SDRAM bank's high bit, and in its low bit row
-// bit 0 crossed with row bit 7. Next rows are then in different banks, as
-// are two places 256K bytes apart (two planes, or two channels' control
-// programs, in one MCD212 bank). A DRAM row of the MCD212 (512 or 1024
-// words, table 4-2) is always within one SDRAM row, so a channel's burst is
-// a run of column commands.
+// and in the SDRAM: the DRAM in chip 0 in that order (1024 halfwords to a
+// row, next rows in the next bank), and the ROM alone in chip 1, so a ROM
+// read never closes a row the channels are reading. A DRAM row of the
+// MCD212 (512 or 1024 words, table 4-2) is always within one SDRAM row, so
+// a channel's burst is a run of column commands.
 //
 // The DRAM side. A request the MCD212 makes is taken at once (`ram_ack` is
 // `ram_req`) into a queue, and becomes `ram_count` requests to the
@@ -147,7 +144,7 @@ module cdi_memory (
     // A halfword's place in the SDRAM.
     function automatic logic [25:0] place(input logic [25:0] hw);
         if (hw >= ROM) place = {1'b1, 6'd0, hw[18:0]};
-        else place = {1'b0, 3'd0, hw[19:10], hw[20], hw[10] ^ hw[17], hw[9:0]};
+        else place = hw;
     endfunction
 
     // ---- Requests to the controller: the queue's first, a word at a time,
@@ -242,6 +239,10 @@ module cdi_memory (
         if (reset) rom_have <= 1'b0;       // loads come only in reset, so nothing kept outlives one
     end
 
-    assign rom_rdata = bus_word ? rom_word : {8'h00, rom_addr[0] ? rom_word[7:0] : rom_word[15:8]};
-    assign rom_ready = rom_kept;
+    // What the machine is given changes only on fresh edges, so each path
+    // to it has all but one memory clock of the machine's.
+    always_ff @(posedge mem_clk) if (fresh) begin
+        rom_ready <= rom_kept;
+        rom_rdata <= bus_word ? rom_word : {8'h00, rom_addr[0] ? rom_word[7:0] : rom_word[15:8]};
+    end
 endmodule

@@ -14,7 +14,7 @@ shell, no package and no recipe.
 | MCD212, control programs | `rtl/cdi_mcd212_control.sv`, one for each channel inside `cdi_mcd212`: the ICA in the vertical retrace and the DCA after each active line, fetched from the DRAM the processor is using, with the pointer, video start, display parameter and interrupt instructions carried out. |
 | MCD212, picture | `rtl/cdi_mcd212_picture.sv`: the decoder's registers and CLUT, bitmap files in CLUT7 and DYUV on either plane and CLUT8 on plane A, and run-length files in CLUT7 on either plane, at normal resolution; bitmap files in CLUT4 and run-length files of pixel pairs on either plane at double resolution, 768 pixels a line, beside a plane at normal resolution; RGB555 bitmaps on plane B with their transparency bit; the colour key with its mask, region control (both region flags in either mode, and weights changed along a line), overlay in either order and mixing by the weights, the backdrop, the cursor with its blink, and HSYNC, VSYNC and blanking for the master mode. The picture comes out one line late, from a line buffer. **Not written:** CLUT7+7, mosaic files, external video and the slave sync modes. A plane in a mode not written is transparent. Nothing takes the picture to a display yet: no board shell has the core |
 | Machine | `rtl/cdi_machine.sv` joins the two, deselects the MCD212 for the board's devices at `h300000`-`h3FFFFF`, holds the clock and the slave, and puts the MCD212's interrupt on INT1N and the slave's on IN2N with an autovector. The DRAM, the ROM, the rest of the board's devices, two pointers and the slave's channel to the CD drive are ports |
-| Core and its memory | `rtl/cdi_core.sv`: the machine for a board, with the board's other devices answered (the rest of `h300000`-`h3FFFFF` reads zero, an address from `h800000` up ends in a bus error) and a pulse each second for the clock. `rtl/cdi_memory.sv` puts the two DRAM banks and the system ROM in one SDRAM through the shared `fes_sdram` controller's request port: a halfword a request, on a memory clock a whole multiple of the machine's from the same PLL (90 MHz against 30 MHz on the DE25), the MCD212's requests with the controller a memory clock after they are made and their words given back one a machine clock, the ROM loaded through a port while the machine is held, a ROM read sent as soon as the processor makes it and the word last read kept. The ROM is alone in one chip; the DRAM is in the other with the MCD212 bank and a hash of the row choosing the SDRAM bank, so the rows the two channels and the processor use are mostly open at once. The MCD212's `ram_refresh` becomes the controller's `refresh_allow`, and while its `ram_soon` is up no ROM read is sent. **Not written:** a board shell (video out, audio out, loading the ROM, the disc and the pointers from the board) |
+| Core and its memory | `rtl/cdi_core.sv`: the machine for a board, with the board's other devices answered (the rest of `h300000`-`h3FFFFF` reads zero, an address from `h800000` up ends in a bus error) and a pulse each second for the clock. `rtl/cdi_memory.sv` puts the two DRAM banks and the system ROM in one SDRAM through the shared `fes_sdram` controller's request port: a halfword a request, on a memory clock a whole multiple of the machine's from the same PLL (90 MHz against 30 MHz on the DE25), the MCD212's requests with the controller a memory clock after they are made and their words given back one a machine clock, the ROM loaded through a port while the machine is held, a ROM read sent as soon as the processor makes it and the word last read kept. The DRAM is in one chip in address order and the ROM alone in the other, so a ROM read never closes a row the channels read. The MCD212's `ram_refresh` becomes the controller's `refresh_allow`, and while its `ram_soon` is up no ROM read is sent. **Not written:** a board shell (video out, audio out, loading the ROM, the disc and the pointers from the board) |
 | Clock and non-volatile RAM | `rtl/cdi_m48t08.sv`: the M48T08's 8K bytes and its clock and calendar, with the read, write and stop bits. It takes a pulse each second from the machine. Nothing loads or saves its contents yet |
 | Slave processor, host side | `rtl/cdi_hc05i8_host.sv`: the MC68HC05i8's M68000 interface as the 68070 sees it, four channels of four-byte FIFOs each way with their status, interrupt and mode registers. The microcontroller's side is ports |
 | Slave processor, program | `rtl/cdi_slave.sv`: a stand-in, not the microcontroller's program, which is not public. It takes everything the host sends, answers a query (`hF0`-`hFF`) with a four-byte reply, resets the player on `h88`, and sends each of two pointers to the host as Philips' absolute coordinate device, when its state changes and at most about 29 times a second. The pointers are inputs shaped as `fes.pointer.absolute` gives them; nothing drives them yet. The channel to the CD drive is passed out untouched. **Not written:** the front display, the keys and remote control, a relative device (mouse or pad), and what any other command does |
@@ -277,27 +277,37 @@ The run with the slots was not compared with the older game run, whose
 files are lost.
 
 On `cdi_core`, with the DRAM and the ROM in the DE25's SDRAM model at 90
-MHz (the controller, the DE25 PHY and timing-checking chips), Hotel Mario
-runs its 1300 million clocks with no channel slot late, no line's fetches
-open at the next line, no timing violation and every refresh in the
-MCD212's window. Its sound is the reference run's sample for sample, 21
-milliseconds later; 63 of the 77 pictures kept are byte for byte among
-the core's, and the rest are the same screens caught at another step of
-an animation or a fade, as a DRAM three clocks slow gives too. The
-processor waited 0.55% of its clocks for SDRAM words. Backgammon played
-into a game (5200 million) and its Exit path through the reset and the
-second boot (3700 million) are as clean, with their last pictures byte
-for byte the reference runs' and their sound the same samples, shifted by
-at most 21 milliseconds. Getting there took
-four changes, each found by a slot late on this ROM: the ROM in its own
-chip and the DRAM's rows spread over the banks; requests with the
-controller a memory clock after they are made, not a machine clock; no
-processor read and no ROM read sent while `ram_soon` is up (the
-controller takes requests in order, so a read changing row just before a
-channel slot held the channel's words up), with the ROM's acknowledge
-held for its word; and the refresh window to the 11th clock (Backgammon's
-two planes, in one SDRAM bank, left the old window shut until the
-controller had to refresh in a channel slot).
+MHz (the controller, the DE25 PHY and timing-checking chips), the three
+runs go as far: Hotel Mario 1300 million clocks, Backgammon into a game
+5200 million and its Exit path 3700 million. No channel slot is late
+(the latest has its words in on its 9th clock), no line's fetches are open
+at the next line, the chips see no timing violation, and every refresh is
+in the MCD212's window. The processor waits for about 0.5% of its clocks.
+The pointer's clicks land where they did, and the last pictures of both
+Backgammon runs are byte for byte the reference runs'. Of the pictures
+kept every 5 or 10 million clocks, 63 of 77, 127 of 155 and 96 of 125 are
+byte for byte among the core's; the rest are the same screens caught at
+another step of an animation or a fade (those of Hotel Mario are the ones
+a DRAM three clocks slow gives too). Sound, compared a second at a time:
+every second of Hotel Mario's and the Exit path's is the reference's
+samples, later by 12 to 801 samples; in Backgammon's game 88 of 101
+seconds are, and in 13 seconds of its music (142-171 s) a few short
+stretches differ, close in value and joining the reference again within
+about a thousand samples, as an ADPCM decoder started from another
+history would. Why is not yet known: it may be a buffer the processor now
+fills a little later.
+
+Getting there took four changes, each found by a channel slot late on
+this ROM: the ROM alone in its own SDRAM chip, so a ROM read never closes
+a DRAM row; requests with the controller a memory clock after they are
+made, not a machine clock; no processor read and no ROM read sent while
+`ram_soon` is up (the controller takes requests in order, so a read
+changing row just before a channel slot held the channel's words up),
+with the ROM's acknowledge held for its word; and the refresh window to
+the 11th clock (Backgammon's two planes left the old window shut until
+the controller had to refresh in a channel slot). With the ROM in the
+DRAM's chip and nothing else changed, no slot is late, but the processor
+waits for ROM words about four times as long.
 
 Region control: in 1250 million clocks the title loads no region register
 with anything in it, but the player's own start screen does, with the
@@ -696,12 +706,11 @@ These changes fail it: a refresh at any time, a processor read asked
 while `ram_soon` is up (a channel slot's words late), a ROM read answered
 before its word is there, the ROM byte or a byte read from the wrong half,
 a byte written to the wrong lane, the ROM word kept for any address, and
-words given every memory clock. Four are not caught here: a ROM read sent
-while `ram_soon` is up, the DRAM in plain address order and the ROM in the
-DRAM's chip, which the program cannot line up with a channel's own row
-change, and the refresh window ending on the 9th clock, which the
-program's picture leaves open in each line's blanking. Each of the four
-made a channel slot late with the 490's own ROM (below). A reset that keeps the ROM word is not caught either: that
+words given every memory clock. Two are not caught here, though each
+made a channel slot late with the 490's own ROM (below): a ROM read sent
+while `ram_soon` is up, which the program cannot line up with a channel's
+own row change, and the refresh window ending on the 9th clock, which the
+program's picture leaves open in each line's blanking. A reset that keeps the ROM word is not caught either: that
 needs a reloaded ROM that differs at the word kept. The read sample time is
 the 100 MHz CAS 3 row's, not measured at 90 MHz.
 

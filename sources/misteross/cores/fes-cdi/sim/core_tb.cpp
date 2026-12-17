@@ -174,7 +174,7 @@ void boot() {
     // loads plane B's start.
     // Plane B is in plane A's SDRAM bank in another row, so that each
     // channel's burst changes row, as two planes of a disc's often do.
-    constexpr uint32_t PLANE_A = 0x010000, PLANE_B = 0x210800;
+    constexpr uint32_t PLANE_A = 0x010000, PLANE_B = 0x210000;
     Words ica;
     uint32_t at = 0x400;
     for (uint32_t instr : {0x78000000u, 0xc0000303u, 0xc1800108u, 0xc2000000u, 0xc3000000u, 0x80101010u, 0x81fc0000u,
