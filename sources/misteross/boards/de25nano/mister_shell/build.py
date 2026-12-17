@@ -609,10 +609,12 @@ def pll_ip_requests(pll, plan):
                 "gui_reference_clock_frequency": "50.0",
                 "gui_use_coreclk": "true",
                 "gui_pll_mode": "Integer-N PLL",
-                # Both stages compensate their core clock network, so the core's
-                # clocks reach its registers near CLK_50M's edges and the shell's
-                # bounded crossings keep their margin (direct mode left -11 ns of skew).
-                "gui_operation_mode": "normal",
+                # The HVIO IOPLL compensates its clock network and this one does not,
+                # which puts the core's clocks between the shell's setup and hold
+                # bounds on NES (J8G fits: both direct left the core 11 ns late and
+                # failed setup by 3 ns; both normal left it 6 ns early and failed
+                # hold by 3 ns; this stage compensates 8 ns).
+                "gui_operation_mode": "direct",
                 "gui_number_of_clocks": "1",
                 "gui_use_locked": "true",
                 "gui_en_adv_params": "true",
