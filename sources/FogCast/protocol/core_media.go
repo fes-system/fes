@@ -44,6 +44,9 @@ func DeclaredCoreMediaCapabilities(descriptor corepackage.Descriptor) []CoreMedi
 	if descriptor.ABI.ID == "fes.application" {
 		transport = "fes-application-mailbox"
 	}
+	if descriptor.ABI.ID == "fes.mister-shell" {
+		transport = "fes-mister-shell-file-io"
+	}
 	legacyRequired, streamRequired := false, false
 	for _, contract := range descriptor.Interfaces {
 		if contract.Required && contract.Major == 1 && contract.Minor == 0 {
@@ -84,7 +87,10 @@ func DeclaredCoreMediaCapabilities(descriptor corepackage.Descriptor) []CoreMedi
 }
 
 func supportsBlobABI(id string, major, minor int64) bool {
-	return (id == "fes.simple-computer" || id == "fes.application") && major == 1 && minor == 0
+	// A MiSTer port behind fes.mister-shell 1.x takes a file as upstream's
+	// Main_MiSTer sends it, at any minor of the shell.
+	return (id == "fes.simple-computer" || id == "fes.application") && major == 1 && minor == 0 ||
+		id == "fes.mister-shell" && major == 1
 }
 
 // RequiresCoreMedia applies the application's explicit startup contract. Legacy

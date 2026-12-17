@@ -164,8 +164,10 @@ def _bind_compiled_sources(directory, record):
         'set_max_skew 8.000 -from $src_regs -to $dst_regs',
         'arm_crop       {arm_crop_sys} {armed_crop_pix} 1',
         'frame_start_ok {frame_started_ok_pix} {frame_started_ok_cap} 1',
-        'frame_end_meta {frame_complete_ok_pix frame_underflow_pix fault_h_pix[*] fault_v_pix[*] fault_lane_pix[*]}',
-        '{frame_complete_ok_cap frame_underflow_cap fault_h_cap[*] fault_v_cap[*] fault_lane_cap[*]} 25',
+        'frame_end_meta {frame_underflow_pix fault_h_pix[*] fault_v_pix[*] fault_lane_pix[*]}',
+        '{frame_underflow_cap fault_h_cap[*] fault_v_cap[*] fault_lane_cap[*]} 24',
+        'g_complete_frame_ack|frame_complete_ok_pix',
+        'g_complete_frame_ack|frame_complete_ok_cap',
         'set_net_delay -max 9.500 -from $launches -to $captures',
         'set_data_delay 9.500 -from $launches -to $captures',
         'set_max_skew 9.500 -from $launches -to $captures',
@@ -237,7 +239,7 @@ def findings(directory, drc):
     prefix = STANDARD_BASE if standard_core else BASE
     rows_50001, rows_50008, rows_50102 = _expected_rows(prefix)
     result = []
-    if not (standard_core and _rule_passed_zero_violations(drc, 'CDC-50001')):
+    if not _rule_passed_zero_violations(drc, 'CDC-50001'):
         single_bit_crossings = _verify_rule_table(
             drc, 'CDC-50001', CDC_50001_HEADER, rows_50001,
             {

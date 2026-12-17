@@ -123,10 +123,13 @@ foreach {label source sink minimum maximum} {
     set_data_delay 10.000 -from $launches -to $captures
     set_max_skew 10.000 -from $launches -to $captures
     set_max_delay 10.000 -from $launches -to $captures
-    if {[string match gp_* $label]} {
+    if {[string match gp_* $label] || $label eq "picture_geometry"} {
         # The GP captures are enabled only after the toggle's two-stage
         # synchronizer, so the word has been stable for at least two receiving
-        # clock edges. The core's IOPLL takes CLK_50M through the core clock
+        # clock edges. The picture geometry is held for a whole source frame
+        # and captured only after pub_sync's three stages (Deano, 2026-12-17:
+        # a first IOPLL in front of a retunable core moves its clock edges by
+        # several ns, the same reason as below). The core's IOPLL takes CLK_50M through the core clock
         # network, so its tree arrives 3-5 ns after clk_sys's and a zero hold
         # bound cannot be padded at every corner. Hold is checked one receiving
         # edge earlier instead (a set_min_delay would override this).
@@ -248,20 +251,39 @@ if {[get_collection_size $sdram_reference] == 1} {
     set_input_delay -clock DRAM_CLK -min 2.100 $sdram_data
 }
 
-# Fractional-clock and dynamic-reconfig wrapper CDC paths (guarded with -nowarn
-# so single-IOPLL mode stays quiet).
+# A retunable core whose clocks need a first IOPLL: that IOPLL's output, halved
+# by mid_div, is the HVIO IOPLL's reference (build.py MID_DIVIDER).
+set mid_div [get_registers -nowarn "${base}|emu|*|mid_div"]
+if {[get_collection_size $mid_div] > 0} {
+    create_generated_clock -name fes_mister_core_pll_mid -divide_by 2 \
+        -source [get_pins -compatibility_mode -nocase "${base}|emu|*|mid_div|clk"] $mid_div
+}
+
+# Fractional-clock and dynamic-reconfig wrapper CDC paths: each IOPLL lock
+# enters its first synchronizer stage. The captures are named as registers so
+# a lock gated in the wrapper (the HVIO lock behind a first stage) still
+# matches, and an HVIO IOPLL whose lock no synchronizer takes is an error.
+set hvio_lock_cut 0
 foreach {src dst} {
-    u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll1_lock_sync\[0\]|d}
-    u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll2_lock_sync\[0\]|d}
-    u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_avl|lock_sync\[0\]|d}
-    u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_reconfig|lock_sync\[0\]|d}
+    u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll1_lock_sync[0]}
+    u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll2_lock_sync[0]}
+    u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_avl|lock_sync[0]}
+    u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_reconfig|lock_sync[0]}
 } {
-    set launch [get_registers -nowarn "${base}|emu|*|${src}"]
-    set first_d [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|${dst}"]
-    if {[get_collection_size $launch] > 0 && [get_collection_size $first_d] > 0} {
-        set_false_path -from $launch -to $first_d
+    set launch [get_keepers -nowarn "${base}|emu|*${src}"]
+    set first [get_keepers -nowarn "${base}|emu|*${dst}"]
+    if {[get_collection_size $launch] > 0 && [get_collection_size $first] > 0} {
+        set_false_path -from $launch -to $first
+        if {[string match u_hvio* $src]} {
+            incr hvio_lock_cut
+        }
     }
 }
+if {[get_collection_size [get_keepers -nowarn "${base}|emu|*u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg"]] > 0 &&
+    $hvio_lock_cut == 0} {
+    error "DE25 MiSTer shell HVIO lock synchroniser changed"
+}
+unset hvio_lock_cut
 foreach pat {
     {u_casc|rst_sync[*]}
     {dps_rst_sync[*]}

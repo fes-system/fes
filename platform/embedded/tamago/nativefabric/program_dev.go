@@ -332,6 +332,13 @@ func (t controllableProgramTarget) LoadLibraryCore(ctx context.Context, size int
 	return t.loadUploaded(ctx, size, r, packageID, true)
 }
 
+func apiBusyOrLockError(err error) *protocol.APIError {
+	if errors.Is(err, ErrProgramBusy) {
+		return &protocol.APIError{Code: protocol.CodeBusy, Message: "another native operation is active"}
+	}
+	return &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error()}
+}
+
 func (t controllableProgramTarget) loadUploaded(ctx context.Context, size int64, r io.Reader, expectedPkgID string, library bool) (protocol.Status, *protocol.APIError) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -339,8 +346,8 @@ func (t controllableProgramTarget) loadUploaded(ctx context.Context, size int64,
 	if t.backend == nil || t.service == nil {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
 	}
-	if !t.backend.operation.TryLock() {
-		return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "another native operation is active"}
+	if err := t.backend.lockOperation(ctx); err != nil {
+		return t.Status(), apiBusyOrLockError(err)
 	}
 	defer t.backend.operation.Unlock()
 	defer t.backend.publish()
@@ -393,9 +400,11 @@ func (t controllableProgramTarget) loadUploaded(ctx context.Context, size int64,
 				SourceSize:   link.SourceSize,
 			}
 		}
+		// Dev uploads have no catalog game slug; dotted Core.ID values fail
+		// protocol.ValidateGameID in Tenfoot's StopExpectedStamped check.
 		t.backend.play = programPlay{
 			ID:         fmt.Sprintf("nano-%016x-%d", v.Owner, session.Generation()),
-			Game:       insp.Descriptor.Core.ID,
+			Game:       "",
 			Target:     "de25-nano",
 			TargetID:   fmt.Sprintf("%016x", v.Owner),
 			PackageID:  insp.PackageID,
@@ -413,8 +422,8 @@ func (t controllableProgramTarget) InsertMedia(ctx context.Context, size int64, 
 	if t.backend == nil || t.service == nil {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
 	}
-	if !t.backend.operation.TryLock() {
-		return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "another native operation is active"}
+	if err := t.backend.lockOperation(ctx); err != nil {
+		return t.Status(), apiBusyOrLockError(err)
 	}
 	defer t.backend.operation.Unlock()
 	defer t.backend.publish()
@@ -444,8 +453,8 @@ func (t controllableProgramTarget) EjectMedia(ctx context.Context, binding proto
 	if t.backend == nil || t.service == nil {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
 	}
-	if !t.backend.operation.TryLock() {
-		return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "another native operation is active"}
+	if err := t.backend.lockOperation(ctx); err != nil {
+		return t.Status(), apiBusyOrLockError(err)
 	}
 	defer t.backend.operation.Unlock()
 	defer t.backend.publish()
@@ -466,8 +475,8 @@ func (t controllableProgramTarget) ReplaceLiveMedia(ctx context.Context, size in
 	if t.backend == nil || t.service == nil {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
 	}
-	if !t.backend.operation.TryLock() {
-		return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "another native operation is active"}
+	if err := t.backend.lockOperation(ctx); err != nil {
+		return t.Status(), apiBusyOrLockError(err)
 	}
 	defer t.backend.operation.Unlock()
 	defer t.backend.publish()
@@ -496,8 +505,8 @@ func (t controllableProgramTarget) ClearLiveMedia(ctx context.Context, binding p
 	if t.backend == nil || t.service == nil {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
 	}
-	if !t.backend.operation.TryLock() {
-		return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "another native operation is active"}
+	if err := t.backend.lockOperation(ctx); err != nil {
+		return t.Status(), apiBusyOrLockError(err)
 	}
 	defer t.backend.operation.Unlock()
 	defer t.backend.publish()

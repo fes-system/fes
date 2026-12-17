@@ -59,7 +59,9 @@ module pc386_system #(
     // Optional independent recording cadence. Zero publishes the mixer samples unchanged.
     parameter integer CAPTURE_AUDIO_N = 0, CAPTURE_AUDIO_D = 1,
     parameter integer GOV_N = 1, GOV_D = 1000,  // 100 kHz, the governor's frequency unit
-    parameter integer ATA_RESET_CLOCKS = 1000, X87_PRESENT = 0,  // the board's 387: see the CPU
+    parameter integer ATA_RESET_CLOCKS = 1000,
+    parameter integer CD_RATE_N = 3, CD_RATE_D = 500,
+    parameter integer X87_PRESENT = 0,  // the board's 387: see the CPU
     parameter ROM_HEX = "build/firmware/pc386/pc386-rom.hex",
     // The CPU identity (fes_i386_cpu I486, #1962): 0 the 386DX every package
     // builds; 1 a 486SX (CPUID, no VME). A build parameter, no record word.
@@ -360,7 +362,7 @@ module pc386_system #(
         .ISA_N(ISA_N), .ISA_D(ISA_D), .PIT_N(PIT_N), .PIT_D(PIT_D), .RTC_N(RTC_N), .RTC_D(RTC_D),
         .US_N(US_N), .US_D(US_D), .DMA_N(DMA_N), .DMA_D(DMA_D), .DOT0_N(DOT0_N), .DOT0_D(DOT0_D),
         .DOT1_N(DOT1_N), .DOT1_D(DOT1_D), .DOT2_N(DOT2_N), .DOT2_D(DOT2_D),
-        .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS), .VBE(VBE)
+        .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS), .CD_RATE_N(CD_RATE_N), .CD_RATE_D(CD_RATE_D), .VBE(VBE)
     ) machine (
         .clk(clk), .reset(reset), .system_clocks(system_clocks),
         .port2_reset(p2_reset), .pixel_clk(pixel_clk), .pixel_locked(pixel_locked),
@@ -419,6 +421,7 @@ module pc386_system #(
         .fdc_frozen(fdc_frozen), .fdc_busy(fdc_busy), .fdc_fenced(fdc_fenced), .fdc_written(fdc_written),
         .floppy_verify(floppy_verify), .floppy_sectors(floppy_sectors), .floppy_crc(floppy_crc),
         .floppy_verify_done(floppy_verify_done), .floppy_verify_match(floppy_verify_match),
+        .cd_present(1'b0), .cd_busy(cd_busy),
         .record_write(record_write), .record_index(record_index), .record_byte(record_byte),
         .record_load(record_load), .record_pair(record_pair), .record_word(record_word),
         .record_clock_index(record_clock_index), .record_clock_pair(record_clock_pair),
@@ -760,7 +763,8 @@ module pc386_system #(
         assign disk_aux_readdatavalid = aux_readdatavalid;
     end endgenerate
 
-    wire unused = ^{fdc_fenced, dma_ack_tc, dma_ack16_tc, mouse_dx[15:8], mouse_dy[15:8], start_latched, frame_start, frame_done, presenter_video, debug_port, opl2_sample,
+    wire cd_busy;
+    wire unused = ^{cd_busy, fdc_fenced, dma_ack_tc, dma_ack16_tc, mouse_dx[15:8], mouse_dy[15:8], start_latched, frame_start, frame_done, presenter_video, debug_port, opl2_sample,
                     dsp_dac, frame_count, frame_buffer, frame_width, frame_height,
                     nmi_mask, cpu_mmio_address[fes_i386_pkg::PA-3:15], cpu_sel[5:2], cpu_sel[0],
                     settings[15:3], settings[31:26], settings[63:49], settings[127:104], settings[47:33], settings[79:76],

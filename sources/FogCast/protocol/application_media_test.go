@@ -60,6 +60,30 @@ func TestApplicationMediaComposition(t *testing.T) {
 	}
 }
 
+// A MiSTer port behind the shell declares the blob and its stream, at any
+// shell minor, and takes a file up to the stream's own limit.
+func TestMisterShellPortMedia(t *testing.T) {
+	d := corepackage.Descriptor{Core: corepackage.Core{ID: "mister.nes"},
+		Target: corepackage.Target{Platform: "de25_nano", ProgrammingProfile: "de25-mister-shell-v1"},
+		ABI:    corepackage.Contract{ID: "fes.mister-shell", Major: 1, Minor: 2},
+		Interfaces: []corepackage.Interface{{ID: "fes.video.fixed-720p60", Major: 1, Required: true},
+			{ID: "fes.media.blob", Major: 1, Required: true}, {ID: "fes.media.blob-stream", Major: 1, Required: true}}}
+	caps := DeclaredCoreMediaCapabilities(d)
+	if len(caps) != 1 || caps[0].MinBytes != 1 || caps[0].MaxBytes != MaxMediaStreamBytes ||
+		caps[0].Transport != "fes-mister-shell-file-io-stream-v1" || RequiresCoreMedia(d) {
+		t.Fatalf("capabilities=%+v required=%v", caps, RequiresCoreMedia(d))
+	}
+	d.Interfaces = d.Interfaces[:1]
+	if caps := DeclaredCoreMediaCapabilities(d); len(caps) != 0 {
+		t.Fatalf("a port without files has media: %+v", caps)
+	}
+	d.ABI.Major = 2
+	d.Interfaces = append(d.Interfaces, corepackage.Interface{ID: "fes.media.blob", Major: 1, Required: true})
+	if caps := DeclaredCoreMediaCapabilities(d); len(caps) != 0 {
+		t.Fatalf("another shell major has media: %+v", caps)
+	}
+}
+
 func TestApplicationMediaBindingRequiresActiveInterfaceAndExactGeneration(t *testing.T) {
 	binding := DevelopmentMediaBinding{PackageID: strings.Repeat("a", 64), Generation: 7}
 	s := Status{State: StateActive, Development: true, CorePackage: &CorePackageStatus{

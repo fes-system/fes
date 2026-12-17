@@ -28,6 +28,8 @@ GENERATED = (
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_hps_window.yaml', 'libmister-runtime', 'src/native/generated/fes_de25_hps_window.hpp'),
     ('emit-verilog', 'packages/fabric/fes_fabric_de25_ata_paged.yaml', 'misteross', 'boards/de25nano/pc386/generated/fes_de25_ata_paged.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_ata_paged.yaml', 'libmister-runtime', 'src/native/generated/fes_de25_ata_paged.hpp'),
+    ('emit-verilog', 'packages/fabric/fes_fabric_pc386_atapi_cd.yaml', 'misteross', 'cores/fes-common/generated/fes_pc386_atapi_cd.vh'),
+    ('emit-cpp', 'packages/fabric/fes_fabric_pc386_atapi_cd.yaml', 'libmister-runtime', 'src/native/generated/fes_pc386_atapi_cd.hpp'),
     ('emit-go', 'packages/fabric/fes_fabric_de25_ata_paged.yaml', 'FogCast', 'protocol/internal/generated/fes_de25_ata_paged.go'),
     ('emit-c', 'packages/fabric/fes_fabric_de25_scanout.yaml', 'misteross', 'boards/de25nano/scanout/generated/fes_de25_scanout.h'),
     ('emit-c', 'packages/fabric/fes_fabric_de25_scanout.yaml', 'FES', 'image/kernel/de25-dma/generated/fes_de25_scanout.h'),

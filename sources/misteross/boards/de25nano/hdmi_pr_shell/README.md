@@ -135,7 +135,10 @@ same. The manifest's `static_shell` object holds:
   static RTL, the idle slot, `quartus.lock`, and `hps/vendor.lock.toml`, which
   pins the vendor archive. The persona-only wrappers and SDCs in this directory
   (`PERSONA_SHELL_FILES`) are left out, as is the persona tooling the record
-  always carries (`PERSONA_TOOL_ROOTS`).
+  always carries (`PERSONA_TOOL_ROOTS`). The persona registry declares the
+  persona-only files and source roots; adding a file there keeps it out of the
+  static identity. The registry and persona staging module are recorded and
+  bound into persona cache keys. Other files under static roots remain static.
 - `tools`: every Quartus tool identity.
 - `parameters`: device, programming profile, HPS initialization, Logic Lock
   regions, interface and clock/reset digests, clocks, and source-closure policy.

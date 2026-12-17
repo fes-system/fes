@@ -304,11 +304,181 @@ class Fixtures(unittest.TestCase):
         self.assertEqual((info[0xE3], info[0xE4], info[0xE7]), (0x16, 0, 0x10))
         self.assertEqual(struct.unpack_from("<H", info, 0xE5)[0], 2544)
 
+    def test_nes_text_cartridge(self):
+        data = conf.nes_text_rom("FES NES OK")
+        # iNES NROM: one 16 KiB PRG bank, one 8 KiB CHR bank, mapper 0.
+        self.assertEqual(data[:8], b"NES\x1a\x01\x01\x00\x00")
+        self.assertEqual(len(data), 16 + 16384 + 8192)
+        prg, chr_rom = data[16:16 + 16384], data[16 + 16384:]
+        self.assertEqual(struct.unpack_from("<3H", prg, 0x3FFA), (0xC06F, 0xC000, 0xC06F))
+        self.assertEqual((prg[0x6C:0x6F], prg[0x6F]), (bytes([0x4C, 0x6C, 0xC0]), 0x40))
+        # Rows 14 and 15: each letter is four tiles, centred, spaces blank.
+        # The letters' tiles follow their sorted order (E F K N O S): F is
+        # the second, tiles 5 to 8.
+        rows = prg[0x90:0xD0]
+        self.assertEqual(rows[6:8], bytes([5, 6]))
+        self.assertEqual(rows[32 + 6:32 + 8], bytes([7, 8]))
+        self.assertEqual(rows[12:14], bytes(2))
+        self.assertEqual(sum(1 for t in rows if t), 4 * 8)
+        # F's top bar, doubled: its top-left tile's first rows are 0x3F.
+        self.assertEqual(chr_rom[16 * 5:16 * 5 + 2], bytes([0x3F, 0x3F]))
+        with self.assertRaises(ValueError):
+            conf.nes_text_rom("X" * 17)
+
+    @staticmethod
+    def run_nes(data, frame_cycles, miss=False, limit=2_000_000):
+        """Run an NROM cartridge's CPU on just the opcodes the test cartridges use,
+        with a PPU that raises the vblank flag every `frame_cycles` CPU cycles.
+        Returns nametable rows 14 and 15 ($21C0, 64 bytes) once it idles. With
+        miss, the read that meets the third rise sees 0: the timed frame's flag
+        is lost, as when a read lands on the cycle it rises."""
+        prg = data[16:16 + 16384]
+        ram, vram = bytearray(0x800), bytearray(0x4000)
+        state = {"flag": False, "next": frame_cycles, "addr": 0, "latch": [], "rises": 0, "missed": False}
+        a = x = y = 0
+        c = z = n = False
+        cycles = 0
+
+        def read(addr):
+            if addr < 0x2000:
+                return ram[addr & 0x7FF]
+            if addr == 0x2002:
+                flag, state["flag"] = state["flag"], False
+                if miss and state["rises"] == 3 and flag:
+                    state["missed"] = True
+                    return 0
+                return 0x80 if flag else 0
+            if addr >= 0x8000:
+                return prg[addr & 0x3FFF]
+            raise AssertionError("read %04X" % addr)
+
+        def write(addr, value):
+            if addr < 0x2000:
+                ram[addr & 0x7FF] = value
+            elif addr == 0x2006:
+                state["latch"].append(value)
+                if len(state["latch"]) == 2:
+                    state["addr"] = state["latch"][0] << 8 | state["latch"][1]
+                    state["latch"] = []
+            elif addr == 0x2007:
+                vram[state["addr"] & 0x3FFF] = value
+                state["addr"] += 1
+            elif addr not in (0x2000, 0x2001, 0x2005):
+                raise AssertionError("write %04X" % addr)
+
+        def word(addr):
+            return read(addr) | read(addr + 1) << 8
+
+        def nz(value):
+            nonlocal z, n
+            z, n = value == 0, bool(value & 0x80)
+            return value
+
+        def branch(taken):
+            nonlocal pc, cycles
+            offset = read(pc)
+            pc += 1
+            if taken:
+                target = (pc + (offset - 256 if offset & 0x80 else offset)) & 0xFFFF
+                cycles += 1 + ((target ^ pc) >> 8 != 0)
+                pc = target
+
+        pc = word(0xFFFC)
+        while cycles < limit:
+            while cycles >= state["next"]:
+                state["flag"] = True
+                state["rises"] += 1
+                state["next"] += frame_cycles
+            op = read(pc)
+            pc += 1
+            if op in (0x78, 0xD8):
+                cycles += 2
+            elif op == 0xA2:
+                x = nz(read(pc)); pc += 1; cycles += 2
+            elif op == 0xA0:
+                y = nz(read(pc)); pc += 1; cycles += 2
+            elif op == 0xA9:
+                a = nz(read(pc)); pc += 1; cycles += 2
+            elif op == 0x9A:
+                cycles += 2
+            elif op == 0x8D:
+                write(word(pc), a); pc += 2; cycles += 4
+            elif op == 0x85:
+                write(read(pc), a); pc += 1; cycles += 3
+            elif op == 0x2C:
+                value = read(word(pc)); pc += 2; cycles += 4
+                z, n = (a & value) == 0, bool(value & 0x80)
+            elif op == 0xBD:
+                a = nz(read(word(pc) + x)); pc += 2; cycles += 4
+            elif op == 0xB1:
+                base = read(read(pc)) | read(read(pc) + 1) << 8
+                a = nz(read(base + y)); pc += 1; cycles += 5
+            elif op == 0xE8:
+                x = nz((x + 1) & 0xFF); cycles += 2
+            elif op == 0xC8:
+                y = nz((y + 1) & 0xFF); cycles += 2
+            elif op == 0xCA:
+                x = nz((x - 1) & 0xFF); cycles += 2
+            elif op == 0x88:
+                y = nz((y - 1) & 0xFF); cycles += 2
+            elif op in (0xE0, 0xC0):
+                reg = x if op == 0xE0 else y
+                value = read(pc); pc += 1; cycles += 2
+                c = reg >= value
+                nz((reg - value) & 0xFF)
+            elif op in (0x10, 0xD0, 0x90, 0xB0):
+                cycles += 2
+                branch({0x10: not n, 0xD0: not z, 0x90: not c, 0xB0: c}[op])
+            elif op == 0x4C:
+                target = word(pc)
+                if target == pc - 1:
+                    assert state["missed"] == miss
+                    return bytes(vram[0x21C0:0x2200])
+                pc = target; cycles += 3
+            else:
+                raise AssertionError("opcode %02X at %04X" % (op, pc - 1))
+        raise AssertionError("the cartridge never idled")
+
+    def test_nes_region_cartridge_names_the_frame_rate(self):
+        data = conf.nes_region_rom()
+        # NES 2.0, NROM, timing 1 (PAL): the NES core's auto region takes PAL.
+        self.assertEqual(data[:8], b"NES\x1a\x01\x01\x00\x08")
+        self.assertEqual((data[7] >> 2 & 3, data[12] & 3), (2, 1))
+        self.assertEqual(len(data), 16 + 16384 + 8192)
+        _, (ntsc, pal) = conf._nes_text_tiles([conf.NES_NTSC_TEXT, conf.NES_PAL_TEXT])
+        self.assertNotEqual(ntsc, pal)
+        # NTSC, PAL and Dendy frames in CPU cycles.
+        for cycles, rows in ((29781, ntsc), (33248, pal), (35464, pal)):
+            with self.subTest(cycles=cycles):
+                self.assertEqual(self.run_nes(data, cycles), rows)
+                self.assertEqual(self.run_nes(data, cycles, miss=True), rows)
+        # The NTSC header changes only the timing byte.
+        ntsc_header = conf.nes_region_rom(pal=False)
+        self.assertEqual(ntsc_header[12], 0)
+        self.assertEqual(ntsc_header[:12] + ntsc_header[13:], data[:12] + data[13:])
+        # The text cartridge runs on the same model.
+        text = conf.nes_text_rom("FES NES OK")
+        self.assertEqual(self.run_nes(text, 29781), text[16 + 0x90:16 + 0xD0])
+
     def test_every_fixture_is_deterministic(self):
         for name, make in conf.FIXTURES.items():
             if make is conf.pc386_freedos:
                 continue  # built by the pc386 FreeDOS builder: test_pc386_freedos
+            if make is conf.nes_240p_suite:
+                continue  # downloaded and digest-checked: test_nes_240p_suite
             self.assertEqual(make(), make(), name)
+
+    def test_nes_240p_suite(self):
+        data = b"NES fixture"
+        digest = hashlib.sha256(data).hexdigest()
+        with mock.patch.object(conf.urllib.request, "urlopen", side_effect=lambda *a, **kw: io.BytesIO(data)) as urlopen, \
+                mock.patch.object(conf, "NES_240P_SHA256", digest):
+            self.assertEqual(conf.nes_240p_suite(), data)
+            urlopen.assert_called_once_with(conf.NES_240P_URL, timeout=60)
+        with mock.patch.object(conf.urllib.request, "urlopen", return_value=io.BytesIO(data)), \
+                mock.patch.object(conf, "NES_240P_SHA256", "0" * 64):
+            with self.assertRaisesRegex(ValueError, "pinned digest"):
+                conf.nes_240p_suite()
 
     def test_pc386_freedos(self):
         commands = []
@@ -397,6 +567,7 @@ class Spec(unittest.TestCase):
                              "fes.media.atari-st-floppy-write", "fes.media.atari-st-floppy-geometry"],
             "fes.pcxt-dos": [audio, "fes.media.pcxt-floppy", "fes.media.pcxt-floppy-write"],
             "fes.pc386": [audio, "fes.mouse.relative", "fes.media.ata-disk"],
+            "mister.nes": [audio, "fes.media.blob", "fes.media.blob-stream"],
         }
         # Checks not written yet must show as pending, never as covered.
         pending = {}
@@ -408,6 +579,7 @@ class Spec(unittest.TestCase):
                              pending.get(core, []), core)
         self.assertEqual(list(spec["fes.zx81"]["not_applicable"]), [audio])
         self.assertEqual(list(spec["fes.zx80"]["not_applicable"]), [audio])
+        self.assertEqual(list(spec["mister.nes"]["not_applicable"]), [audio])
         # The Timex models run the ZX81's steps, SAVE round trip included.
         self.assertIs(spec["fes.ts1000"], spec["fes.zx81"])
         # The TS1500 swaps in the full-display tape and runs the same steps otherwise.
