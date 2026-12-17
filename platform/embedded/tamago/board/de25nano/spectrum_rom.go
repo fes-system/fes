@@ -33,25 +33,58 @@ func (FabricCPUTransport) WithLiveMediaBatch(base uint64, send func(computer.IO)
 // WithInputBatch brackets one keyboard/controller/mouse input flush in a single
 // device-mapping check and permits writes only to FES input opcodes.
 func (FabricCPUTransport) WithInputBatch(base uint64, send func(computer.IO) error) error {
+	return withOpcodeBatch(base, maxInputBatchWrites, "input", func(opcode uint32) bool {
+		switch opcode {
+		case g.FesComputerOpcodeKeyboardHid, g.FesComputerOpcodeKeyboardEvent,
+			g.FesComputerOpcodeKeyboardStatus, g.FesComputerOpcodeControllerButtons,
+			g.FesComputerOpcodeMouseRelative:
+			return true
+		default:
+			return false
+		}
+	}, send)
+}
+
+// WithSessionDisplayBatch brackets one SessionDisplay control/info sequence in
+// a single device-mapping check and permits writes only to Menu opcodes.
+func (FabricCPUTransport) WithSessionDisplayBatch(base uint64, send func(computer.IO) error) error {
+	return withOpcodeBatch(base, maxSessionDisplayBatchWrites, "session display", func(opcode uint32) bool {
+		switch opcode {
+		case g.FesComputerOpcodeMenuInfo, g.FesComputerOpcodeMenuConfigure,
+			g.FesComputerOpcodeMenuControl:
+			return true
+		default:
+			return false
+		}
+	}, send)
+}
+
+const (
+	maxInputBatchWrites          = 12
+	maxSessionDisplayBatchWrites = 24
+)
+
+func withOpcodeBatch(base uint64, maxWrites uint32, name string, allowOpcode func(uint32) bool, send func(computer.IO) error) error {
 	if base != spectrumROMBase || send == nil {
-		return errors.New("DE25: input batch differs from the fixed mailbox")
+		return errors.New("DE25: " + name + " batch differs from the fixed mailbox")
 	}
 	return arm64map.WithDeviceMapping(profileRAMStart, profileRAMSize, spectrumROMBase,
 		uint64(g.FesDe25ComputerSpan), func() error {
-			port := inputBatchPort{active: true}
+			port := opcodeBatchPort{active: true, maxWrites: maxWrites, name: name, allowOpcode: allowOpcode}
 			defer func() { port.active = false }()
 			return send(&port)
 		})
 }
 
-const maxInputBatchWrites = 12
-
-type inputBatchPort struct {
-	active bool
-	writes uint32
+type opcodeBatchPort struct {
+	active      bool
+	writes      uint32
+	maxWrites   uint32
+	name        string
+	allowOpcode func(uint32) bool
 }
 
-func (p *inputBatchPort) Read32(offset uint32) (uint32, error) {
+func (p *opcodeBatchPort) Read32(offset uint32) (uint32, error) {
 	if p.active {
 		switch offset {
 		case g.FesDe25ComputerStatusOffset, g.FesDe25ComputerGpoOffset,
@@ -59,20 +92,16 @@ func (p *inputBatchPort) Read32(offset uint32) (uint32, error) {
 			return load32(spectrumROMBase + uintptr(offset)), nil
 		}
 	}
-	return 0, errors.New("DE25: read outside the input mailbox batch")
+	return 0, errors.New("DE25: read outside the " + p.name + " mailbox batch")
 }
 
-func (p *inputBatchPort) Write32(offset, value uint32) error {
-	if !p.active || offset != g.FesDe25ComputerGpoOffset || p.writes >= maxInputBatchWrites {
-		return errors.New("DE25: write outside the input mailbox batch")
+func (p *opcodeBatchPort) Write32(offset, value uint32) error {
+	if !p.active || offset != g.FesDe25ComputerGpoOffset || p.writes >= p.maxWrites {
+		return errors.New("DE25: write outside the " + p.name + " mailbox batch")
 	}
 	opcode := (value >> 24) & 0x7f
-	switch opcode {
-	case g.FesComputerOpcodeKeyboardHid, g.FesComputerOpcodeKeyboardEvent,
-		g.FesComputerOpcodeKeyboardStatus, g.FesComputerOpcodeControllerButtons,
-		g.FesComputerOpcodeMouseRelative:
-	default:
-		return errors.New("DE25: non-input opcode rejected in input batch")
+	if !p.allowOpcode(opcode) {
+		return errors.New("DE25: opcode rejected in " + p.name + " batch")
 	}
 	p.writes++
 	store32(spectrumROMBase+uintptr(offset), value)

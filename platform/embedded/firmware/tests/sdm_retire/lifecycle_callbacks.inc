@@ -47,8 +47,9 @@ static void lifecycle_write(uint64_t address,uint32_t value)
 {
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
  if(address==FES_NANO_SPECTRUM48_SCANOUT_BASE+0x0c){
-  assert(value==2 || value==8);
+  assert(value==2 || value==4 || value==8);
   if(value==2 && configuration_program.role!=FES_NANO_PROGRAM_ROLE_STANDARD)scanout_status|=0x80000000U;
+  else if(value==4)scanout_status&=~1U;
   else if(value==8)scanout_serial++;
   return;
  }
@@ -74,6 +75,16 @@ int fes_nano_platform_computer_rom(struct fes_nano_configuration *c,uint64_t own
 void fes_nano_platform_computer_rom_report(void){}
 void fes_nano_platform_window_report(unsigned phase){assert(phase>=1 && phase<=4);}
 struct fes_nano_identity_probe *fes_nano_platform_identity_probe(void){return &identity_probe;}
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+#ifndef INTEL_SIP_SMC_FPGA_CONFIG_START
+#define INTEL_SIP_SMC_FPGA_CONFIG_START FES_NANO_CONFIG_START
+#define INTEL_SIP_SMC_FPGA_CONFIG_WRITE FES_NANO_CONFIG_WRITE
+#define INTEL_SIP_SMC_FPGA_CONFIG_COMPLETED_WRITE FES_NANO_CONFIG_COMPLETED
+#define INTEL_SIP_SMC_FPGA_CONFIG_ISDONE FES_NANO_CONFIG_ISDONE
+#endif
+static void fes_nano_pr_smc(uint32_t fid,uint64_t op,uint64_t owner,uint64_t cookie,uint64_t gen,uint64_t r[4])
+{(void)fid;(void)op;(void)owner;(void)cookie;(void)gen;(void)r;assert(0);}
+#endif
 #include "nano_computer_control.inc"
 #include "nano_window_control.inc"
 #include "nano_program_control.inc"
@@ -150,7 +161,15 @@ static int lifecycle_control(uint64_t operation,uint64_t owner,uint64_t generati
 static void lifecycle_return(void)
 {
  uint64_t r[4];unsigned menu=configuration_program.role==FES_NANO_PROGRAM_ROLE_MENU;
+ unsigned data_window=menu
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+  || configuration_program.role==FES_NANO_PROGRAM_ROLE_STANDARD
+#endif
+  ;
  assert(lifecycle_control(FES_EMBEDDED_BRIDGE_CONTROL,17,configuration.generation,r)==1 && !r[0]);
+ if(data_window && !menu){
+  assert(lifecycle_control(FES_EMBEDDED_BRIDGE_RELEASE | (8ULL<<FES_EMBEDDED_BRIDGE_RELEASE_SHIFT),17,r[3],r)==1 && !r[0]);
+ }
 #ifdef FES_NANO_MAC_C64_SCOPE_SUPPLIER
  if(!menu)test_c64_window();
 #elif defined(FES_NANO_MAC_STANDARD_SCOPE_TEST)
@@ -159,21 +178,21 @@ static void lifecycle_return(void)
  if(menu){
   assert(lifecycle_control(FES_EMBEDDED_BRIDGE_RELEASE | (8ULL<<FES_EMBEDDED_BRIDGE_RELEASE_SHIFT),17,r[3],r)==1 && !r[0]);
  }
- if(menu || lifecycle_active_reader || lifecycle_drained_reader){
-  assert(menu || !fabric_stop.attempted);
+ if(data_window || lifecycle_active_reader || lifecycle_drained_reader){
+  assert(data_window || !fabric_stop.attempted);
   /* Model the endpoint's completed menu frame, never a secure receipt. */
   lifecycle_registers[FES_EMBEDDED_REG_GENERATION_LO/4]=1;
   lifecycle_registers[FES_EMBEDDED_REG_REQUEST_GENERATION_LO/4]=1;
   lifecycle_registers[FES_EMBEDDED_REG_REQUEST_COOKIE_LO/4]=7;
-  unsigned drained=menu || lifecycle_drained_reader;
+  unsigned drained=data_window || lifecycle_drained_reader;
   lifecycle_registers[FES_EMBEDDED_REG_STATUS/4]=drained ? FES_EMBEDDED_STATUS_DRAINED:FES_EMBEDDED_STATUS_ENABLED;
   lifecycle_registers[FES_EMBEDDED_REG_ACK_GENERATION_LO/4]=drained ? 1:0;
   lifecycle_registers[FES_EMBEDDED_REG_ACK_COOKIE_LO/4]=drained ? 7:0;
  }
- uint64_t returned=configuration.generation+(menu ? 3:2);
- assert(lifecycle_control(FES_EMBEDDED_BRIDGE_CLOSE | (menu ? 0:FES_EMBEDDED_BRIDGE_REQUEST_HELD),17,r[3],r)==1 && !r[0]);
+ uint64_t returned=configuration.generation+(data_window ? 3:2);
+ assert(lifecycle_control(FES_EMBEDDED_BRIDGE_CLOSE | (data_window ? 0:FES_EMBEDDED_BRIDGE_REQUEST_HELD),17,r[3],r)==1 && !r[0]);
  assert(r[3]==returned && fabric_stop.done && !fabric_stop.failed);
- if(!menu && configuration_program.role!=FES_NANO_PROGRAM_ROLE_STANDARD)assert(fabric_stop.disable_issued==lifecycle_active_reader);
+ if(!data_window && configuration_program.role!=FES_NANO_PROGRAM_ROLE_STANDARD)assert(fabric_stop.disable_issued==lifecycle_active_reader);
  assert(!call(&model.base,FES_EMBEDDED_SD_RESUME));native_prepare(&model.base);
  assert(!call(&model.base,FES_EMBEDDED_SD_PREPARE));model.base.h.srs[0x234/4]=0;
  assert(!call(&model.base,FES_EMBEDDED_SD_STOP));

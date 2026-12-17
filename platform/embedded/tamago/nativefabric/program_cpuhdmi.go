@@ -453,6 +453,7 @@ func defaultOpenDE25CpuHdmiBackend(_ context.Context, p *programService, view Pr
 		return nil, err
 	}
 	scanBase := p.loader.control.ArchitecturalLWBase + p.loader.control.BridgeBase + uint64(cg.FesDe25ScanoutPeripheralOffset)
+	nowFn, yieldFn, timeout, maxPolls := p.scanoutLimits()
 	return &de25CpuHdmiBackend{
 		comp:      p.computer.Computer(),
 		window:    p.window,
@@ -467,9 +468,10 @@ func defaultOpenDE25CpuHdmiBackend(_ context.Context, p *programService, view Pr
 			GrantSpan:   cg.FesDe25ScanoutAllocationBytes,
 			Generation:  view.Generation,
 			OrderStores: orderFn,
-			Now:         p.limits.Now,
-			Yield:       p.limits.Yield,
-			Timeout:     p.limits.Timeout,
+			Now:         nowFn,
+			Yield:       yieldFn,
+			Timeout:     timeout,
+			MaxPolls:    maxPolls,
 		},
 	}, nil
 }

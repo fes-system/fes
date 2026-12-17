@@ -87,15 +87,17 @@ type computerIO struct {
 	base             uint64
 	retired          bool
 	standardCore     bool
+	standardScanout  bool
 	c64MACGeneration uint64
 	c64GrantPending  bool
 	closing          bool
 	clock            func() time.Time
 	lastTiming       computer.AccessTiming
-	romBatch         spectrumROMBatchPlatform
-	mediaBatch       heldMediaBatchPlatform
-	liveMediaBatch   liveMediaBatchPlatform
-	inputBatch       inputBatchPlatform
+	romBatch            spectrumROMBatchPlatform
+	mediaBatch          heldMediaBatchPlatform
+	liveMediaBatch      liveMediaBatchPlatform
+	inputBatch          inputBatchPlatform
+	sessionDisplayBatch sessionDisplayBatchPlatform
 }
 
 // The board can batch the fixed, already-held held mailbox aperture.
@@ -115,11 +117,22 @@ type inputBatchPlatform interface {
 	WithInputBatch(uint64, func(computer.IO) error) error
 }
 
+type sessionDisplayBatchPlatform interface {
+	WithSessionDisplayBatch(uint64, func(computer.IO) error) error
+}
+
 func (c *computerIO) WithInputBatch(send func(computer.IO) error) error {
 	if c.inputBatch == nil {
 		return send(c)
 	}
 	return c.withDataBatch(send, c.inputBatch.WithInputBatch)
+}
+
+func (c *computerIO) WithSessionDisplayBatch(send func(computer.IO) error) error {
+	if c.sessionDisplayBatch == nil {
+		return send(c)
+	}
+	return c.withDataBatch(send, c.sessionDisplayBatch.WithSessionDisplayBatch)
 }
 
 func (c *computerIO) WithMediaChunkBatch(send func(computer.IO) error) error {
@@ -348,7 +361,7 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 		return nil, errors.New("native fabric: computer configuration consumed or prior return incomplete")
 	}
 	v.computerGeneration, v.computerClosed = binding.source.Bridges.Generation, false
-	v.computerReturn, v.computerSDResumed = BridgeSnapshot{}, false
+	v.computerReturn, v.computerReturnDelta, v.computerSDResumed = BridgeSnapshot{}, 0, false
 	v.computerMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -361,7 +374,13 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	if binding.rearm {
 		held = v.reconfigurationSource(source)
 	}
-	if !held || source != binding.source || source.Bridges.Generation > math.MaxUint64-2 {
+	standardCore := binding.program != nil && binding.program.standardCore
+	standardScanout := standardCore && binding.program.standardScanout
+	maxDelta := uint64(2)
+	if standardScanout {
+		maxDelta = 3
+	}
+	if !held || source != binding.source || source.Bridges.Generation > math.MaxUint64-maxDelta {
 		return nil, errors.New("native fabric: computer requires the completed transfer's unchanged closed ownership")
 	}
 	b := &FirmwareBridges{cpu: cpu}
@@ -376,8 +395,26 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	if opened != want {
 		return nil, errors.New("native fabric: computer control opening changed unexpected ownership or paths")
 	}
-	s := &ComputerSession{v: v, source: source, mapSHA: sha256.Sum256(raw), port: &computerIO{cpu: cpu, bridges: b, want: want, base: m.CPUBase, standardCore: binding.program != nil && binding.program.standardCore}}
+	s := &ComputerSession{v: v, source: source, mapSHA: sha256.Sum256(raw), port: &computerIO{cpu: cpu, bridges: b, want: want, base: m.CPUBase, standardCore: standardCore, standardScanout: standardScanout}}
+	if standardScanout {
+		dataOpened, dataErr := b.OpenBridges(BridgeOpenRequest{Before: want, Mask: scanoutDataBridgeResetBit})
+		if dataErr != nil {
+			_, cleanup := s.Close(ctx)
+			return nil, errors.Join(dataErr, cleanup)
+		}
+		wantData := want
+		wantData.Generation++
+		wantData.ResetMask &^= scanoutDataBridgeResetBit
+		wantData.MastersContained = false
+		if dataOpened != wantData {
+			_, cleanup := s.Close(ctx)
+			return nil, errors.Join(errors.New("native fabric: standard core data opening changed unexpected ownership or paths"), cleanup)
+		}
+		want = wantData
+		s.port.want = want
+	}
 	s.port.inputBatch, _ = cpu.(inputBatchPlatform)
+	s.port.sessionDisplayBatch, _ = cpu.(sessionDisplayBatchPlatform)
 	wantID := computer.Identity{Minor: m.Minor, Capabilities: m.Capabilities}
 	build, err := hex.DecodeString(m.BuildID)
 	if err != nil || len(build) != 16 {
@@ -427,19 +464,32 @@ func (s *ComputerSession) Close(ctx context.Context) (out ComputerObservation, e
 	}
 	s.port.retire()
 	before := s.port.want
-	closed, closeErr := s.port.bridges.CloseBridges(BridgeCloseRequest{Before: before, PreserveDataContainment: true})
+	dataOpened := before.ResetMask&scanoutDataBridgeResetBit == 0
+	closed, closeErr := s.port.bridges.CloseBridges(BridgeCloseRequest{Before: before, PreserveDataContainment: !dataOpened})
 	if closeErr != nil {
 		return out, errors.Join(err, closeErr)
 	}
 	want := before
 	want.Generation++
 	want.ResetMask = want.Capabilities.Mask
-	if closed.After != want || !closed.ProducersQuiescent || !closed.DataRemainedContained || closed.FabricAcknowledged || closed.HardwareDrainedMask != 0 {
-		return out, errors.Join(err, errors.New("native fabric: computer closure lacks owned control-only containment"))
+	want.MastersContained = true
+	wantDrain := uint32(0)
+	if dataOpened {
+		wantDrain = scanoutDataBridgeResetBit
+	}
+	if closed.After != want || !closed.ProducersQuiescent || closed.DataRemainedContained != !dataOpened || closed.FabricAcknowledged || closed.HardwareDrainedMask != wantDrain {
+		return out, errors.Join(err, errors.New("native fabric: computer closure lacks owned containment"))
 	}
 	after, verifyErr := s.v.Verify(s.v.Identity())
 	if verifyErr != nil || after.Digest != s.source.Digest || after.Bridges != want {
 		return out, errors.Join(err, verifyErr, errors.New("native fabric: computer closure lost trusted source"))
+	}
+	if dataOpened {
+		s.v.readerMemoryMu.Lock()
+		if s.v.readerMemoryRegion != nil && len(s.v.menuExpected) == len(s.v.readerMemoryRegion.Bytes) {
+			copy(s.v.menuExpected, s.v.readerMemoryRegion.Bytes)
+		}
+		s.v.readerMemoryMu.Unlock()
 	}
 	out.Source = s.source
 	out.After = want
@@ -450,6 +500,7 @@ func (s *ComputerSession) Close(ctx context.Context) (out ComputerObservation, e
 		if s.v.computerGeneration == s.source.Bridges.Generation {
 			s.v.computerClosed = true
 			s.v.computerReturn = want
+			s.v.computerReturnDelta = want.Generation - s.source.Bridges.Generation
 		}
 		s.v.computerMu.Unlock()
 	}
@@ -465,8 +516,13 @@ func (v *HPSContextVerifier) ResumeStorageAfterReturn(store *packagestore.Store)
 		return errors.New("native fabric: owned computer return and store required")
 	}
 	v.computerMu.Lock()
-	if !v.computerClosed || v.computerSDResumed || v.computerGeneration > math.MaxUint64-2 ||
-		v.computerReturn.Generation != v.computerGeneration+2 {
+	delta := v.computerReturnDelta
+	if delta == 0 {
+		delta = 2
+	}
+	if !v.computerClosed || v.computerSDResumed || (delta != 2 && delta != 3) ||
+		v.computerGeneration > math.MaxUint64-delta ||
+		v.computerReturn.Generation != v.computerGeneration+delta {
 		v.computerMu.Unlock()
 		return errors.New("native fabric: successful computer return unavailable or already consumed for SD")
 	}
