@@ -15,9 +15,9 @@ SOURCES = {
     'boards/de25nano/pc386/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
-        '0eb532e5dd90e711809826184bdacb5f6c30354e8a38924f4f26fc62364c6dc2',
+        'a24175f1db1f579bbe9bb47bfac0ef2a1e55b88921afb7fe9f345d43cbb694d5',
     'boards/de25nano/scanout/clocks_min.sdc':
-        '419a90d4d2520cd414c5873db5dba13f82699b2ebf9534b71d75679b9cc923dd',
+        '4c56c7ececb4fdca1bb7139582179ba0233396cfed4db4e695dee89cf44328cf',
 }
 TOGGLE_ASSIGNMENT = ()
 
