@@ -365,7 +365,7 @@ The data sheet leaves these open. Each is a marked `CHOICE` in the RTL:
 - The DRAM is shared in the slots of figure 4-1: while a controller
   fetches or a line's pixels are read, periods of 32 clocks, channel 1's
   slot of 11 (a burst of up to four words, ending at a DRAM row's end by
-  table 4-2), a system slot of 5, channel 2's, another system slot. A
+  table 4-2: 512 words, or 1024 with TD set), a system slot of 5, channel 2's, another system slot. A
   channel slot whose channel has nothing to read is not given to anything
   else. The rest of the time the DRAM runs free and a system access starts
   when asked for, 5 clocks long. Channel 1's slot comes first and a period

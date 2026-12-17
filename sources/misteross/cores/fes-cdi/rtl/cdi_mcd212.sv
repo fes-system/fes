@@ -179,8 +179,9 @@ module cdi_mcd212 (
     wire         c_any = c_ctl || fill_want[slot_ch_next];
     wire         c_bank = td ? c_addr[20] : c_addr[18];
     wire         c_there = (td || c_addr[20:19] == 2'b00) && (c_bank ? bank2 : bank1);
-    // Table 4-2: the column is A1-A10, or A1-A9 with TD set.
-    wire [10:0]  row_left = td ? 11'd512 - {2'b00, c_addr[9:1]} : 11'd1024 - {1'b0, c_addr[10:1]};
+    // Table 4-2: the column is A1-A9, with A10 in the row (Ax), or A1-A10
+    // with TD set.
+    wire [10:0]  row_left = td ? 11'd1024 - {1'b0, c_addr[10:1]} : 11'd512 - {2'b00, c_addr[9:1]};
     wire [2:0]   room = c_ctl ? 3'd4 : fill_room[slot_ch_next];
     wire [2:0]   c_count = !c_any ? 3'd0 : row_left < 11'(room) ? row_left[2:0] : room;
     // A slot is decided on the clock before its first: a channel slot runs

@@ -19,6 +19,9 @@
 namespace {
 
 int failures = 0;
+// Every bench's channel bursts: ones that cross a DRAM row (table 4-2), and
+// ones cut short at a row's end.
+unsigned row_crossings = 0, row_ends = 0;
 
 void equal(const std::string &name, uint32_t got, uint32_t want) {
     if (got == want) std::printf("PASS %s\n", name.c_str());
@@ -43,6 +46,7 @@ struct Fetched {
     uint32_t instr;
     unsigned line;
     bool dca;
+    uint64_t clock;
 };
 
 struct Part {
@@ -53,7 +57,8 @@ struct Part {
     bool keep = false;
     // A read's words come one a clock, the first 1 + `slow` clocks after the
     // request is taken.
-    unsigned slow = 0;
+    unsigned slow = 0, slow_burst = 0;     // slow_burst: more for a request of more than one word
+    bool td = false;                       // CSR1W's TD as last written
     struct Due { uint64_t at; uint32_t key; };
     std::deque<Due> due;
     std::map<uint32_t, uint16_t> mem;      // by bank and address in it
@@ -94,7 +99,11 @@ struct Part {
             if (top.ram_we) {
                 if (keep && top.ram_word) mem[key] = top.wdata;
             } else {
-                const uint64_t first = std::max<uint64_t>(clocks + 1 + slow, due.empty() ? 0 : due.back().at + 1);
+                const unsigned words = td ? 1024 : 512, column = (top.ram_addr >> 1) % words;
+                if (column + top.ram_count > words) ++row_crossings;
+                if (top.ram_count < 4 && column + top.ram_count == words) ++row_ends;
+                const unsigned later = slow + (top.ram_count > 1 ? slow_burst : 0);
+                const uint64_t first = std::max<uint64_t>(clocks + 1 + later, due.empty() ? 0 : due.back().at + 1);
                 for (unsigned k = 0; k < top.ram_count; ++k) due.push_back({first + k, key + 2 * k});
             }
         }
@@ -103,8 +112,8 @@ struct Part {
         top.clk = 0;
         top.eval();
         ++clocks;
-        if (top.instr1_valid) log[0].push_back({top.instr1, top.line, bool(top.instr1_dca)});
-        if (top.instr2_valid) log[1].push_back({top.instr2, top.line, bool(top.instr2_dca)});
+        if (top.instr1_valid) log[0].push_back({top.instr1, top.line, bool(top.instr1_dca), clocks});
+        if (top.instr2_valid) log[1].push_back({top.instr2, top.line, bool(top.instr2_dca), clocks});
         if (top.pixel_ce && !top.hblank && !top.vblank) row.push_back(uint32_t(top.red) << 16 | uint32_t(top.green) << 8 | top.blue);
         if (top.hblank && !hblank_was && !row.empty()) { rows.push_back(row); row.clear(); }
         hblank_was = top.hblank;
@@ -117,6 +126,7 @@ struct Part {
     }
     void clock(unsigned n) { while (n--) clock(); }
     void reset() {
+        td = false;
         top.reset = 1;
         clock();
         clock();
@@ -126,6 +136,7 @@ struct Part {
     // by its count, the DRAM at the end of its system slot.
     Result access(uint32_t addr, bool we, bool word, uint16_t wdata = 0, unsigned limit = 6000) {
         Result r;
+        if (we && addr == CSR1) td = wdata & 0x0020;
         top.req = 1;
         top.addr = addr;
         top.we = we;
@@ -528,6 +539,31 @@ void control() {
 }
 
 // The picture, sections 5.4, 7 and 8, through the ICA as a program would set it.
+// The controllers carry out each instruction on the same clock whatever
+// the DRAM's latency, so long as it meets the slots.
+void slot_timing() {
+    std::vector<uint64_t> seen[2];
+    const unsigned slows[2][2] = {{0, 0}, {2, 3}};      // {slow, slow_burst}
+    for (int k = 0; k < 2; ++k) {
+        Part part;
+        part.keep = true;
+        part.slow = slows[k][0];
+        part.slow_burst = slows[k][1];
+        part.reset();
+        part.end_swap();
+        part.put(0x400, {0x10000000, 0x30001000});
+        part.put(0x1000, {0x10000001, 0x20002000, 0x40014444, 0xd8abcdef, 0x10000002, 0x10000003, 0x10000004, 0x60000000});
+        part.put(0x1040, {0x10000005, 0x10000006, 0x10000007, 0x10000008, 0x10000009, 0x1000000a, 0x1000000b, 0x30001000});
+        part.write(DCR1, 0x8300);
+        part.to_field();
+        part.to_field();
+        for (const auto &f : part.log[0]) seen[k].push_back(f.clock << 1 | 0);
+        for (const auto &f : part.log[1]) seen[k].push_back(f.clock << 1 | 1);
+    }
+    equal("slots: the controllers' instructions are carried out on the same clocks with a slower DRAM",
+          seen[0] == seen[1] && seen[0].size() > 100, 1);
+}
+
 void picture() {
     constexpr uint32_t A = 0x010000, B = 0x210000;     // the two bitmaps
     constexpr uint32_t RED = 0xf80000, GREEN = 0x00f800, BLUE = 0x0000f8, BACKDROP = 0xff1010, BLACK = 0x101010;
@@ -889,10 +925,26 @@ void picture() {
         equal(name + ": the picture is the same, with the processor in it", part.picture == quick, 1);
         equal(name + ": and no slot was missed", part.top.ram_late, 0);
     }
-    part.slow = 3;
-    part.access(0x8000, false, true);
-    equal("DRAM too slow for a system slot: it is flagged", part.top.ram_late, 1);
     part.slow = 0;
+    for (unsigned burst : {5u, 6u}) {
+        part.slow_burst = burst;
+        const unsigned start = part.fields_out;
+        while (part.fields_out < start + 2) part.clock();
+        if (burst == 5) {
+            equal("DRAM bursts 5 clocks slower, their last word on a channel slot's tenth clock: the same picture",
+                  part.picture == quick, 1);
+            equal("DRAM bursts 5 clocks slower: no slot was missed", part.top.ram_late, 0);
+        } else equal("DRAM bursts 6 clocks slower: a channel slot missed, flagged", part.top.ram_late, 1);
+    }
+    part.slow_burst = 0;
+    {
+        Part late;
+        late.reset();
+        late.end_swap();
+        late.slow = 3;
+        late.access(0x8000, false, true);
+        equal("DRAM too slow for a system slot: it is flagged", late.top.ram_late, 1);
+    }
 
     // 60 Hz at 28 MHz: 360 pixels, 240 lines, a bitmap 360 bytes wide.
     part.bytes(A + 360, {2});
@@ -1406,10 +1458,13 @@ int main(int argc, char **argv) {
     watchdog();
     interrupt();
     control();
+    slot_timing();
     picture();
     regions();
     doubles();
     direct();
+    equal("DRAM rows: no burst crosses one", row_crossings, 0);
+    equal("DRAM rows: bursts were cut at a row's end", row_ends > 0, 1);
     std::printf(failures ? "cdi_mcd212: %d failures\n" : "cdi_mcd212: PASS\n", failures);
     return failures ? 1 : 0;
 }
