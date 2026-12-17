@@ -65,7 +65,14 @@ class Pcp5SignoffTableTests(unittest.TestCase):
         self.assertTrue(TABLE.MAILBOXES)
         self.assertEqual(TABLE.BASES[:len(PC386.BASES)], PC386.BASES)
         self.assertEqual(TABLE.BASES[len(PC386.BASES):],
-                         (TABLE.MAILBOX_REPLY_RAM, TABLE.P5_HIERARCHY_TENSION, TABLE.X87_ADDER_PIPELINE))
+                         (TABLE.MAILBOX_REPLY_RAM, *TABLE.MIN_SCANOUT_STATUS, TABLE.P5_HIERARCHY_TENSION,
+                          TABLE.X87_ADDER_PIPELINE))
+        # The minimal scanout's frame-status flags are reviewed for 0 or 1 rows each,
+        # pixel to sys, under the constraint pc386's minimal-scanout bases quote.
+        self.assertEqual([(b['name'], b['minimum'], b['count'], b['sdc']) for b in TABLE.MIN_SCANOUT_STATUS],
+                         [('min-scanout-frame-started-ok', 0, 1, PC386.MIN_SCANOUT_SDC),
+                          ('min-scanout-frame-underflow', 0, 1, PC386.MIN_SCANOUT_SDC)])
+        self.assertFalse({b['name'] for b in TABLE.MIN_SCANOUT_STATUS} & {b['name'] for b in PC386.BASES})
         self.assertEqual(TABLE.BASES_NO_PRESENTER,
                          (*PC386.BASES_NO_PRESENTER, *TABLE.BASES[len(PC386.BASES):]))
         self.assertIs(TABLE.select_bases({'parameters': {'presenter_removed': True}}), TABLE.BASES_NO_PRESENTER)
