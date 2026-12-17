@@ -10,6 +10,7 @@ import contextlib
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -22,6 +23,7 @@ if str(MISTEROSS) not in sys.path:
     sys.path.insert(0, str(MISTEROSS))
 
 from boards.de25nano.producers import build_hdmi_pr_shell_package as producer  # noqa: E402
+from boards.de25nano.producers import hdmi_pr_shell_personas as registry  # noqa: E402
 from scripts.fes_build_common import BuildError  # noqa: E402
 
 PERSONAS = ('idle', 'pong', 'riscv')
@@ -392,7 +394,7 @@ class HdmiPrShellCacheTests(unittest.TestCase):
 class PersonaInputAttributionTests(unittest.TestCase):
     def test_every_persona_has_roots_and_a_staging_function(self):
         import ast
-        tree = ast.parse((MISTEROSS / producer.EXPLORE_SCRIPT).read_text())
+        tree = ast.parse((MISTEROSS / 'boards/de25nano/link-proof/hdmi-shell-explore/persona_staging.py').read_text())
         stages = {node.name[len('stage_'):-len('_sources')] for node in tree.body
                   if isinstance(node, ast.FunctionDef) and node.name.startswith('stage_')
                   and node.name.endswith('_sources')}
@@ -405,9 +407,59 @@ class PersonaInputAttributionTests(unittest.TestCase):
                 self.assertTrue(producer.persona_source_roots(pid))
         unclassified = dict(producer.PERSONAS, c99={'hardware_id': 0, 'core_id': 'fes.c99',
                                                     'revision': 'persona_c99_b2', 'entity': 'x'})
-        with mock.patch.object(producer, 'PERSONAS', unclassified), \
+        with mock.patch.object(registry, 'PERSONAS', unclassified), \
                 self.assertRaisesRegex(BuildError, 'no declared source roots: c99'):
             producer.persona_source_roots('c99')
+
+    def test_persona_addition_preserves_real_static_identity(self):
+        # A separate git repository exercises the same tracked-file closure as a
+        # clean build, including new files and freshly imported registry bytes.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            root = repo / 'sources/misteross'
+            shutil.copytree(MISTEROSS, root, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+            subprocess.run(['git', 'add', '-f', 'sources/misteross'], cwd=repo, check=True)
+            script = """
+import json
+from pathlib import Path
+from boards.de25nano.producers import build_hdmi_pr_shell_package as p
+root = Path.cwd()
+ids = {k: 'Version 26.3.0 sha256:' + 'b' * 64 for k in ('quartus', 'qsys', 'ipgenerate', 'pfg')}
+record = p.create_build_record(root, 'https://github.com/fes-system/fes.git', '1' * 40, ids, {'version': 2, 'toolchain': 'quartus'})
+static = p.static_shell_for_record(root, record)
+inputs = json.loads(record)['source_inputs']
+owned = [p.persona_source_inputs(root, inputs, static, pid) for pid in p.PERSONA_ORDER]
+assert set(inputs) == set(static['source_inputs']).union(*owned)
+print(json.dumps([static, p.control_build_id_for(static), p.static_cache_key(static, {'quartus': 'fixed'}), inputs], sort_keys=True))
+"""
+            def record():
+                return json.loads(subprocess.check_output([sys.executable, '-B', '-c', script], cwd=root, text=True))
+
+            before = record()
+            reg = root / 'boards/de25nano/producers/hdmi_pr_shell_personas.py'
+            text = reg.read_text().replace("'spectrum', 'c64', 'pcxt', 'atari_st')", "'spectrum', 'c64', 'pcxt', 'atari_st', 'dummy')", 1)
+            text = text.replace("PERSONAS = {", "PERSONAS = {\n    'dummy': {'hardware_id': 0xc003000a, 'core_id': 'fes.dummy', 'revision': 'persona_dummy_b2', 'entity': 'dummy'},", 1)
+            text = text.replace("PERSONA_SHELL_FILES = {", "PERSONA_SHELL_FILES = {\n    'dummy': ('persona_dummy_wrapper.v',),", 1)
+            text = text.replace("    if pid == 'zx81':", "    if pid == 'dummy':\n        roots.add('cores/dummy/rtl')\n    if pid == 'zx81':", 1)
+            reg.write_text(text)
+            staging = root / 'boards/de25nano/link-proof/hdmi-shell-explore/persona_staging.py'
+            with staging.open('a') as f:
+                f.write('\ndef stage_dummy_sources(project, output):\n    return ""\n')
+            for name in ('boards/de25nano/hdmi_pr_shell/persona_dummy_wrapper.v', 'cores/dummy/rtl/dummy.v'):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('// dummy persona\n')
+            subprocess.run(['git', 'add', '-f', 'sources/misteross'], cwd=repo, check=True)
+            after = record()
+            self.assertEqual(before[:3], after[:3])
+            self.assertNotEqual(before[3], after[3])
+            self.assertIn(f'{SHELL}/persona_dummy_wrapper.v', after[3])
+            rtl = root / STATIC_FILE
+            rtl.write_text(rtl.read_text() + '\n// static change\n')
+            changed = record()
+            for old, new in zip(after[:3], changed[:3]):
+                self.assertNotEqual(old, new)
 
     def test_zx81_roots_cover_the_files_its_staging_copies(self):
         roots = producer.persona_source_roots('zx81')

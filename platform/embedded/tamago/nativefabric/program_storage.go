@@ -118,8 +118,8 @@ func (b *ProgramBackend) PlayingGameID() string {
 }
 
 func (b *ProgramBackend) runReadyStorageOp(r *http.Request, action func() (*http.Response, error)) (*http.Response, bool, error) {
-	if !b.operation.TryLock() {
-		resp, rerr := programError(r, http.StatusConflict, "BUSY", "another native operation is active")
+	if err := b.lockOperation(r.Context()); err != nil {
+		resp, rerr := httpBusyOrLockError(r, err)
 		return resp, true, rerr
 	}
 	defer b.operation.Unlock()

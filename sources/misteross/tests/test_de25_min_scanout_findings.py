@@ -5,12 +5,15 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
 
 from boards.de25nano.producers import build_menu_package as producer
 from boards.de25nano.scanout import min_scanout_findings
+from scripts.verilator_waivers import lint_config
 
 
 def _sha(path):
@@ -297,6 +300,39 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
         (self.root.parent / 'build-inputs.json').write_text(json.dumps(record))
         with self.assertRaises(producer.BuildError):
             min_scanout_findings.findings(self.root, drc)
+
+    def test_sdc_files_keep_exact_24_reg_frame_end_meta_and_optional_ack_guard(self):
+        scanout = Path(__file__).resolve().parents[1] / 'boards/de25nano/scanout'
+        rtl = (scanout / 'fes_de25_min_scanout.v').read_text()
+        self.assertNotIn('noprune', rtl)
+        self.assertIn('g_complete_frame_ack', rtl)
+        self.assertIn('g_no_complete_frame_ack', rtl)
+        for name in ('clocks_min.sdc', 'clocks_min_dreamcast.sdc'):
+            text = (scanout / name).read_text()
+            with self.subTest(sdc=name):
+                self.assertNotIn('minimum', text)
+                self.assertIn('{frame_underflow_cap fault_h_cap[*] fault_v_cap[*] fault_lane_cap[*]} 24', text)
+                self.assertNotIn('{frame_complete_ok_cap frame_underflow_cap fault_h_cap[*] fault_v_cap[*] fault_lane_cap[*]}', text)
+                self.assertIn('g_complete_frame_ack|frame_complete_ok_pix', text)
+                self.assertIn('g_complete_frame_ack|frame_complete_ok_cap', text)
+
+    @unittest.skipUnless(shutil.which('verilator'), 'Verilator is required to lint fes_de25_min_scanout')
+    def test_fes_de25_min_scanout_lints_clean_for_both_ack_modes(self):
+        misteross = Path(__file__).resolve().parents[1]
+        scanout = misteross / 'boards/de25nano/scanout'
+        for params in (
+            ("-GCOMPLETE_FRAME_ACK=1'b0", "-GCROP_RESET_SYNC=1'b0"),
+            ("-GCOMPLETE_FRAME_ACK=1'b1", "-GCROP_RESET_SYNC=1'b0"),
+            ("-GCOMPLETE_FRAME_ACK=1'b1", "-GCROP_RESET_SYNC=1'b1"),
+        ):
+            with self.subTest(params=params):
+                result = subprocess.run(
+                    ['verilator', *lint_config(), '--lint-only', '--top-module', 'fes_de25_min_scanout',
+                     '-Wall', '-Wno-UNUSEDSIGNAL', '-Wno-DECLFILENAME', '-Wno-SYNCASYNCNET',
+                     '-I' + str(scanout), *params, str(scanout / 'fes_de25_min_scanout.v')],
+                    cwd=misteross, capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr[-2000:])
 
 
 if __name__ == '__main__':
