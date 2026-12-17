@@ -1,0 +1,40 @@
+schema: mister-packages.v1
+kind: fabric
+id: fes.fabric.pc386-atapi-cd
+description: >-
+  ATAPI CD-ROM transport and control-page layout for pc386 cores over the
+  fixed HPS DDR window region 0x02000000..0x024FFFFF. The FPGA implements the
+  secondary IDE task file (170h-177h, 376h, IRQ 15), 12-byte packet intake,
+  2-block M10K PIO streamer, 4x rate limiter, and DDR ring consumer/producer
+  handshake while the runtime MMC-1/SFF-8020i library serves SCSI packets from
+  staged ISO or CUE/BIN disc images.
+major: 1
+minor: 0
+constants:
+  - {name: FesPc386AtapiCdMagic, value: 0x4344524d}
+  - {name: FesPc386AtapiCdVersion, value: 0x00010000}
+  - {name: FesPc386AtapiCdControlOffset, value: 0x02000000}
+  - {name: FesPc386AtapiCdControlBytes, value: 0x00010000}
+  - {name: FesPc386AtapiCdRingOffset, value: 0x02010000}
+  - {name: FesPc386AtapiCdRingBytes, value: 0x003f0000}
+  - {name: FesPc386AtapiCdCddaOffset, value: 0x02400000}
+  - {name: FesPc386AtapiCdCddaBytes, value: 0x00100000}
+  - {name: FesPc386AtapiCdIdentifyOffset, value: 0x0000}
+  - {name: FesPc386AtapiCdIdentifyBytes, value: 0x0200}
+  - {name: FesPc386AtapiCdRequestOffset, value: 0x0200}
+  - {name: FesPc386AtapiCdConsumedOffset, value: 0x0240}
+  - {name: FesPc386AtapiCdResponseOffset, value: 0x0280}
+  - {name: FesPc386AtapiCdProducedOffset, value: 0x02c0}
+  - {name: FesPc386AtapiCdFinalOffset, value: 0x0300}
+  - {name: FesPc386AtapiCdHostStatusOffset, value: 0x0340}
+  - {name: FesPc386AtapiCdCddaCtlOffset, value: 0x0380}
+  - {name: FesPc386AtapiCdSectorBytes, value: 2048}
+  - {name: FesPc386AtapiCdRawSectorBytes, value: 2352}
+  - {name: FesPc386AtapiCdDirNone, value: 0}
+  - {name: FesPc386AtapiCdDirIn, value: 1}
+  - {name: FesPc386AtapiCdDirOut, value: 2}
+  - {name: FesPc386AtapiCdStatusGood, value: 0}
+  - {name: FesPc386AtapiCdStatusCheck, value: 1}
+  - {name: FesPc386AtapiCdReqFlagAbort, value: 1}
+  - {name: FesPc386AtapiCdMediaPresentBit, value: 1}
+  - {name: FesPc386AtapiCdMediaTrayOpenBit, value: 2}

@@ -91,6 +91,17 @@ A port must meet all of these:
   ports using `fractional_vco_multiplier = "true"` with dynamic reconfig
   supply their Cyclone V `K` -> `targets_hz` table in
   `fes/pll_reconfig_profiles.json` (or `--reconfig-profiles`).
+  When the HVIO IOPLL alone, fed by `CLK_50M`, misses any setting by more
+  than 50 ppm, a fixed first IOPLL (`fes_mister_core_pll_s1`, behind
+  `fes_clock_cascade_ctrl`) makes its reference instead:
+  `pll_calc.best_retune_cascade` picks the frequency that brings every
+  setting closest. Quartus cannot cascade an IOPLL into an HVIO IOPLL, so the
+  first stage runs at twice that reference and a fabric register (`mid_div`)
+  halves it. The first stage uses normal compensation and the HVIO IOPLL
+  direct, which keeps the core's clocks near where one HVIO IOPLL on
+  `CLK_50M` puts them; NES comes to 24.5 ppm
+  (NTSC) and 14.1 ppm (PAL). A setting still more than 200 ppm off is
+  refused.
   These wrapper renames are the only edits the shell makes to a port's
   source.
 - `DDRAM_*` are tied to constants outside any `` `ifdef ``, as
@@ -117,6 +128,14 @@ A port must meet all of these:
 ```sh
 python3 boards/de25nano/mister_shell/build.py build --port <tree> \
   --core-id mister.<name> --vendor-archive <DE25 resource package>
+```
+
+Before a fit, `plan` prints the clock plan the shell would build and how
+close each output comes, in each retune setting, in a second and without
+Quartus. `check` lists every reason the shell would refuse the port.
+
+```sh
+python3 boards/de25nano/mister_shell/build.py plan --port <tree>
 ```
 
 The farm producer is `../producers/build_mister_port_package.py`. It reads

@@ -4,6 +4,7 @@ import importlib.util
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
@@ -106,6 +107,45 @@ def shell_sources():
     for name in (*build.CLOCK_RTL, "pll_calc.py"):
         sources[build.CLOCK + name] = (ROOT / build.CLOCK / name).read_bytes()
     return sources
+
+
+def nes_shaped_port(directory):
+    """A port shaped like NES_MiSTer: three outputs from a fractional-K PLL that pll_cfg retunes."""
+    root = tree(directory)
+    (root / "Core.sv").write_text(
+        "module emu;\n" + TIE_OFFS +
+        "wire [63:0] reconfig_to_pll, reconfig_from_pll;\n"
+        "pll pll (\n\t.refclk(CLK_50M),\n\t.reconfig_to_pll(reconfig_to_pll),\n"
+        "\t.reconfig_from_pll(reconfig_from_pll)\n);\n"
+        "pll_cfg #(.ENABLE_WAITREQUEST(1)) pll_cfg (\n\t.mgmt_clk(CLK_50M)\n);\nendmodule\n"
+    )
+    (root / "rtl/pll.v").write_text(
+        "module pll (\n\tinput wire refclk,\n\tinput wire rst,\n"
+        "\toutput wire outclk_0,\n\toutput wire outclk_1,\n\toutput wire outclk_2,\n"
+        "\toutput wire locked,\n"
+        "\tinput wire [63:0] reconfig_to_pll,\n\toutput wire [63:0] reconfig_from_pll\n);\nendmodule\n"
+    )
+    (root / "rtl/pll/pll_0002.v").write_text(
+        'altera_pll #(.fractional_vco_multiplier("true"), .k_fractional_division(2537933971), '
+        '.reference_clock_frequency("50.0 MHz"), .number_of_clocks(3), '
+        '.output_clock_frequency0("85.909088 MHz"), .phase_shift0("0 ps"), .duty_cycle0(50), '
+        '.output_clock_frequency1("42.954544 MHz"), .phase_shift1("0 ps"), .duty_cycle1(50), '
+        '.output_clock_frequency2("21.477272 MHz"), .phase_shift2("0 ps"), .duty_cycle2(50)) '
+        'altera_pll_i ();\n'
+    )
+    (root / "rtl/pll_cfg.v").write_text("module pll_cfg; endmodule\n")
+    (root / "rtl/pll_cfg").mkdir(parents=True, exist_ok=True)
+    (root / "rtl/pll_cfg/pll_cfg_0002.v").write_text("altera_pll_reconfig u(); \n")
+    return root
+
+
+def nes_profiles(root):
+    import json
+    (root / "fes").mkdir(parents=True, exist_ok=True)
+    (root / "fes/pll_reconfig_profiles.json").write_text(json.dumps([
+        {"k": 2537933971, "targets_hz": [85909088.0, 42954544.0, 21477272.0]},
+        {"k": 2201376898, "targets_hz": [53203424.0, 26601712.0, 13300856.0]},
+    ]))
 
 
 class PortSpecTest(unittest.TestCase):
@@ -361,6 +401,30 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertEqual(refused.returncode, 1)
         self.assertIn("Core.sdc:1: a port's own timing constraints", refused.stderr)
 
+    def test_plan_action_prints_each_settings_clocks_and_builds_nothing(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as directory:
+            root = nes_shaped_port(directory)
+            command = [sys.executable, str(HERE / "build.py"), "plan", "--port", str(root)]
+            missing = subprocess.run(command, capture_output=True, text=True)
+            nes_profiles(root)
+            planned = subprocess.run(command, capture_output=True, text=True)
+            simple = subprocess.run([sys.executable, str(HERE / "build.py"), "plan", "--port", str(tree(directory + "/plain"))],
+                                    capture_output=True, text=True)
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("fes/pll_reconfig_profiles.json", missing.stderr)
+        self.assertEqual(planned.returncode, 0, planned.stderr)
+        lines = planned.stdout.splitlines()
+        self.assertEqual(lines[0], "pll mode: hvio-reconfig")
+        self.assertIn("fixed first IOPLL", lines[1])
+        for label in ("setting 0", "K=2537933971", "K=2201376898"):
+            self.assertEqual(sum(line.startswith(f"  {label} outclk_") for line in lines), 3, planned.stdout)
+        self.assertIn("  setting 0 outclk_0: 85.909088 MHz -> ", planned.stdout)
+        worst = float(lines[-1].removeprefix("worst error: ").removesuffix(" ppm"))
+        self.assertLess(worst, 50.0)
+        self.assertEqual(simple.returncode, 0, simple.stderr)
+        self.assertTrue(simple.stdout.startswith("pll mode: cascade\n"), simple.stdout)
+
     def test_board_top_gives_the_core_dq_as_one_inout(self):
         with tempfile.TemporaryDirectory() as directory:
             spec = build.port_spec(tree(directory), "mister.core")
@@ -399,49 +463,35 @@ proc set_false_path {args} {lappend ::cuts $args}
 
     def test_nes_shaped_reconfig_port_auto_selects_hvio_reconfig_and_stages_cfg(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = tree(directory)
-            (root / "Core.sv").write_text(
-                "module emu;\n" + TIE_OFFS +
-                "wire [63:0] reconfig_to_pll, reconfig_from_pll;\n"
-                "pll pll (\n\t.refclk(CLK_50M),\n\t.reconfig_to_pll(reconfig_to_pll),\n"
-                "\t.reconfig_from_pll(reconfig_from_pll)\n);\n"
-                "pll_cfg #(.ENABLE_WAITREQUEST(1)) pll_cfg (\n\t.mgmt_clk(CLK_50M)\n);\nendmodule\n"
-            )
-            (root / "rtl/pll.v").write_text(
-                "module pll (\n\tinput wire refclk,\n\tinput wire rst,\n"
-                "\toutput wire outclk_0,\n\toutput wire outclk_1,\n\toutput wire outclk_2,\n"
-                "\toutput wire locked,\n"
-                "\tinput wire [63:0] reconfig_to_pll,\n\toutput wire [63:0] reconfig_from_pll\n);\nendmodule\n"
-            )
-            (root / "rtl/pll/pll_0002.v").write_text(
-                'altera_pll #(.fractional_vco_multiplier("true"), .k_fractional_division(2537933971), '
-                '.reference_clock_frequency("50.0 MHz"), .number_of_clocks(3), '
-                '.output_clock_frequency0("85.909088 MHz"), .phase_shift0("0 ps"), .duty_cycle0(50), '
-                '.output_clock_frequency1("42.954544 MHz"), .phase_shift1("0 ps"), .duty_cycle1(50), '
-                '.output_clock_frequency2("21.477272 MHz"), .phase_shift2("0 ps"), .duty_cycle2(50)) '
-                'altera_pll_i ();\n'
-            )
-            (root / "rtl/pll_cfg.v").write_text("module pll_cfg; endmodule\n")
-            (root / "rtl/pll_cfg").mkdir(parents=True, exist_ok=True)
-            (root / "rtl/pll_cfg/pll_cfg_0002.v").write_text("altera_pll_reconfig u(); \n")
+            root = nes_shaped_port(directory)
             # Missing fes/pll_reconfig_profiles.json on a fractional-K reconfig port must fail closed
             missing_problems = build.check_port(root)
             self.assertTrue(any("fes/pll_reconfig_profiles.json" in p for p in missing_problems), missing_problems)
             with self.assertRaisesRegex(build.PortSpecError, "fes/pll_reconfig_profiles.json"):
                 build.port_spec(root, "mister.nes")
             # Supplying fes/pll_reconfig_profiles.json in the port tree feeds normal _port_spec/check_port paths
-            import json
-            (root / "fes").mkdir(parents=True, exist_ok=True)
-            (root / "fes/pll_reconfig_profiles.json").write_text(json.dumps([
-                {"k": 2537933971, "targets_hz": [85909088.0, 42954544.0, 21477272.0]},
-                {"k": 2201376898, "targets_hz": [53203424.0, 26601712.0, 13300856.0]},
-            ]))
+            nes_profiles(root)
             self.assertEqual(build.check_port(root), [])
             spec = build.port_spec(root, "mister.nes")
         self.assertEqual(spec.pll_mode, "hvio-reconfig")
         self.assertTrue(spec.pll.has_reconfig)
         self.assertEqual(spec.pll.fractional_k, 2537933971)
-        self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_hvio.ip",))
+        # One HVIO IOPLL from 50 MHz misses these clocks by more than 50 ppm, so a
+        # fixed first IOPLL makes its reference and every setting comes close.
+        reconfig = spec.pll_plan["hvio_reconfig"]
+        self.assertIsNotNone(reconfig["stage1"])
+        self.assertLess(reconfig["base"]["err_ppm"], 50.0)
+        self.assertTrue(all(p["err_ppm"] < 50.0 for p in reconfig["profiles"]))
+        self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_s1.ip", "fes_mister_core_pll_hvio.ip"))
+        self.assertEqual(reconfig["stage1"]["c_mid"] % 2, 0)
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_s1"]["gui_divide_factor_c0"],
+                         str(reconfig["stage1"]["c_mid"] // 2))
+        self.assertNotIn("gui_enable_upstream_out_clk", spec.pll_requests["fes_mister_core_pll_s1"])
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_reference_clock_frequency"],
+                         f"{reconfig['stage1']['mid_hz'] / 1e6:.6f}")
+        self.assertNotIn("gui_enable_permit_cal", spec.pll_requests["fes_mister_core_pll_hvio"])
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_s1"]["gui_operation_mode"], "normal")
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_operation_mode"], "direct")
         self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_en_hvio_reconf"], "true")
         self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_number_of_clocks"], "3")
         self.assertIn(b"fes_mister_core_pll_cfg #(.ENABLE_WAITREQUEST(1)) pll_cfg (", spec.port_files["Core.sv"][1])
@@ -452,17 +502,29 @@ proc set_false_path {args} {lappend ::cuts $args}
         files, derived = build.component_files(spec, shell_sources())
         tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
         self.assertIn("port/sys/fes_pll_reconfig_hvio.v", files)
+        self.assertIn("port/sys/fes_clock_cascade_ctrl.v", files)
         self.assertIn("port/sys/fes_mister_core_pll.v", files)
         self.assertIn("port/sys/fes_mister_core_pll_cfg.v", files)
         self.assertEqual(tcl.count("add_fileset_file port/sys/fes_mister_core_pll_cfg.v VERILOG"), 1)
         pll_v = files["port/sys/fes_mister_core_pll.v"].decode()
         cfg_v = files["port/sys/fes_mister_core_pll_cfg.v"].decode()
         self.assertIn(".core_avl_address(reconfig_to_pll[11:3])", pll_v)
+        self.assertIn("always @(posedge s1_clk) mid_div <= ~mid_div;", pll_v)
+        self.assertIn(".refclk(mid_div), .rst(hvio_rst), .locked(hvio_locked)", pll_v)
+        self.assertIn(".pll2_locked(1'b1)", pll_v)
+        self.assertIn("assign locked = s1_ready & hvio_locked;", pll_v)
         self.assertIn("assign reconfig_from_pll = {55'd0, locked, avl_rdata};", pll_v)
         self.assertIn(".NUM_PROFILES(2)", cfg_v)
         self.assertIn("32'd2537933971", cfg_v)
         self.assertIn("32'd2201376898", cfg_v)
-        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 12 + len(build.SYS_HELPERS))
+        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 13 + len(build.SYS_HELPERS))
+        # A retune setting the PLLs cannot bring within the limit is refused.
+        with mock.patch.object(build, "RETUNE_LIMIT_PPM", 1e-9):
+            with self.assertRaisesRegex(build.PortSpecError, "refuses more than"):
+                build.pll_plan(spec.pll, reconfig_profiles=[
+                    {"k": 2537933971, "targets_hz": [85909088.0, 42954544.0, 21477272.0]},
+                    {"k": 2201376898, "targets_hz": [53203424.0, 26601712.0, 13300856.0]},
+                ])
 
     def test_integer_reconfig_port_needs_no_k_profiles_and_cli_accepts_reconfig_profiles(self):
         import json, subprocess

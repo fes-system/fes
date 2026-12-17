@@ -75,6 +75,10 @@ struct Bench {
         top.extended_kib = 15360;
         top.sb_base_high = 0x22; top.sb_irq = 7; top.sb_dma = 1;
         top.ems_pages = 128;
+        top.cd_present = 0;
+        top.atapi_waitrequest = 0;
+        top.atapi_readdatavalid = 0;
+        top.atapi_readdata = 0;
         for (int n = 0; n < 4; ++n) clock();
         top.reset = 0;
         while (top.cmos_busy) clock();
@@ -1546,6 +1550,48 @@ void gameport(Bench &b) {
     b.top.controller_buttons = 0;
 }
 
+void atapi(Bench &b) {
+    // Absent ATAPI secondary drive floats FFh across 170h-177h and 376h.
+    bool open_bus = b.in(0x376) == 0xff;
+    for (uint16_t port = 0x170; port <= 0x177; ++port) open_bus = open_bus && b.in(port) == 0xff;
+    check("ATAPI absent floats FFh on 170h-177h and 376h", open_bus);
+
+    // Enable secondary ATAPI drive and reset to populate signature & task file.
+    b.top.cd_present = 1;
+    b.top.reset = 1;
+    b.run(4);
+    b.top.reset = 0;
+    while (b.top.cmos_busy) b.clock();
+    b.run(4);
+
+    check("ATAPI power-on exposes 14h/EBh signature and ready status",
+          b.in(0x174) == 0x14 && b.in(0x175) == 0xeb && b.in(0x177) == 0x50 && b.in(0x376) == 0x50,
+          hex(b.in(0x174)) + " " + hex(b.in(0x175)) + " " + hex(b.in(0x177)) + " " + hex(b.in(0x376)));
+
+    // Unmask cascade IRQ 2 on master PIC and IRQ 15 on slave PIC, then issue ECh IDENTIFY DEVICE.
+    pic_init(b);
+    b.out(0x21, 0xfb);
+    b.out(0xa1, 0x7f);
+    b.out(0x176, 0xa0);
+    b.out(0x177, 0xec);
+    b.out(0xa0, 0x0a);  // OCW3 read slave IRR
+    uint8_t irr_before = b.in(0xa0);
+    uint8_t st = b.in(0x177);  // Clears pending IRQ 15
+    b.out(0xa0, 0x0a);
+    uint8_t irr_after = b.in(0xa0);
+    check("ATAPI ECh aborts with 14h/EBh signature, ABRT, and IRQ 15 cleared by 177h read",
+          (irr_before & 0x80) == 0x80 && (irr_after & 0x80) == 0 && (st & 0x01) == 0x01 &&
+              b.in(0x171) == 0x04 && b.in(0x174) == 0x14 && b.in(0x175) == 0xeb,
+          hex(irr_before) + " " + hex(irr_after) + " " + hex(st) + " " + hex(b.in(0x171)));
+
+    // Restore absent state.
+    b.top.cd_present = 0;
+    b.top.reset = 1;
+    b.run(4);
+    b.top.reset = 0;
+    while (b.top.cmos_busy) b.clock();
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -1562,6 +1608,7 @@ int main(int argc, char **argv) {
         pit(b);
         disk_and_record(b);
         gameport(b);
+        atapi(b);
     }
     std::printf("%s %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;

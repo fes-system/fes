@@ -320,6 +320,13 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertEqual(log.splitlines().count("status"), 2)
         self.assertEqual(verdict, "PASS\n")
 
+    def test_serial_marker_releases_when_status_does_not_settle(self) -> None:
+        result, ledger, log, verdict = self.run_restore_epilogue(
+            verifier_rc=0, status=ready_status().replace('"displayed_sequence": 4', '"displayed_sequence": 0'),
+            serial="FES_MENU_READY seq=3 package=menu\n", package="menu")
+        self.assertIn("restored MENU verified from serial marker", log)
+        self.assertIn("FREE", ledger)
+
     def test_serial_marker_releases_when_status_is_unavailable(self) -> None:
         # The first-run screen is valid. The line is the marker, not the OCR words around it.
         serial = "Step 1 of 4\nSome computers have their built-in software\nFES_MENU_READY seq=3 package=menu\n"
@@ -894,6 +901,116 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertEqual((broken.evidence / "verdict").read_text(), "NOTSTARTED\n")  # type: ignore[attr-defined]
         self.assertFalse((broken.evidence / "out/menu-scripts.txt").exists())  # type: ignore[attr-defined]
         self.assertEqual(kit_status.exists(), status_before)
+
+    def test_claim_token_provenance_in_runner(self) -> None:
+        source = DRIVER.read_text()
+        epilogue = source[source.index(RESTORE_MARKER) :]
+        token = "TRWU8J8G-123456-789-deadbeef"
+
+        # 1. Restore epilogue stamps out/restore-verification.json and out/restore-menu.*/claim-token.txt
+        with tempfile.TemporaryDirectory(prefix="fes-de25-claim-epilogue-") as temporary:
+            run_dir = Path(temporary)
+            (run_dir / "logs").mkdir()
+            (run_dir / "out").mkdir()
+            (run_dir / "out/menu-baseline-package.txt").write_text("menu\n")
+            ledger_path = run_dir / "kit-status.md"
+            ledger_path.write_text("## KIT D25 IN USE\n")
+            status_cmd = run_dir / "menu-status"
+            status_cmd.write_text('#!/bin/sh\nprintf "%s\\n" "$STATUS_JSON"\n')
+            status_cmd.chmod(0o755)
+            serial_cmd = run_dir / "menu-serial"
+            serial_cmd.write_text("#!/bin/sh\nexit 1\n")
+            serial_cmd.chmod(0o755)
+            harness = "\n".join((
+                "set -euo pipefail",
+                'D="${D:?}"',
+                'STATUS="${STATUS:?}"',
+                'FES_SOURCE="$D/source"',
+                'ROOT="$D"',
+                'BASE="$D/baseline.json"',
+                f'POLICY_DIR={ROOT / "scripts/powerboat"}',
+                f'MENU_SCRIPTS={ROOT / "scripts"}',
+                'KIT=D25',
+                'KIT_ID=de25-j8g',
+                'SERIAL=TRWU8J8G',
+                'PR=481',
+                'HEAD=0123456789abcdef',
+                'PASS=1',
+                'RESTORE=0',
+                'PKGS=(/tmp/test.fcore)',
+                'PKG_SHAS=(deadbeef)',
+                'fail() { printf "%s\\n" "$*" >> "$D/logs/driver.log"; }',
+                'python3() { printf \'{"passed": true, "checks": {"baseline": true}, "boot_id_changed": false, "serial": "TRWU8J8G"}\n\'; return 0; }',
+                'sleep() { :; }',
+                'timeout() { shift 3; "$@"; }',
+                epilogue,
+            ))
+            env = os.environ.copy()
+            env.update({
+                "D": str(run_dir),
+                "STATUS": str(ledger_path),
+                "STATUS_JSON": ready_status(),
+                "HIL_DE25_MENU_STATUS_CMD": str(status_cmd),
+                "HIL_DE25_MENU_SERIAL_CMD": str(serial_cmd),
+                "HIL_DE25_RESTORE_RECHECK_SECS": "1",
+                "HIL_DE25_RESTORE_RECHECK_INTERVAL": "1",
+                "DE25_CLAIM_TOKEN": token,
+            })
+            res = subprocess.run(["/bin/bash", "-c", harness], check=False, capture_output=True, text=True, env=env)
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            ver = json.loads((run_dir / "out/restore-verification.json").read_text())
+            self.assertEqual(ver.get("claim_token"), token)
+            menu_dirs = list((run_dir / "out").glob("restore-menu.*"))
+            self.assertEqual(len(menu_dirs), 1)
+            self.assertEqual((menu_dirs[0] / "claim-token.txt").read_text().strip(), token)
+
+        # 2. capture_baseline_menu_marker writes out/menu-baseline-package.claim
+        cap_start = source.index("baseline_menu_package_line(){")
+        cap_end = source.index("# Inode and size of one log file.")
+        cap_fn = source[cap_start:cap_end]
+        with tempfile.TemporaryDirectory(prefix="fes-de25-cap-claim-") as temporary:
+            run_dir = Path(temporary)
+            (run_dir / "logs").mkdir()
+            (run_dir / "out").mkdir()
+            kssh_dir = run_dir / "home/deano/lander-hilq/kits"
+            kssh_dir.mkdir(parents=True)
+            stub = kssh_dir / "kssh"
+            stub.write_text('#!/bin/sh\necho "FES_MENU_READY seq=2 package=baseline-pkg"\n')
+            stub.chmod(0o755)
+            patched_cap = cap_fn.replace("/home/deano/lander-hilq/kits/kssh", str(stub))
+            res = subprocess.run(
+                ["/bin/bash", "-c", f'set -euo pipefail\nD={str(run_dir)!r}\nKIT=D25\n{patched_cap}\ncapture_baseline_menu_marker\n'],
+                check=False, capture_output=True, text=True,
+                env={**os.environ, "DE25_CLAIM_TOKEN": token},
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            self.assertEqual((run_dir / "out/menu-baseline-package.txt").read_text().strip(), "baseline-pkg")
+            self.assertEqual((run_dir / "out/menu-baseline-package.claim").read_text().strip(), token)
+
+        # 3. CLAIMED=1 clears stale restore verification and menu-baseline-package files
+        claim_idx = source.index("CLAIMED=1\n")
+        start_idx = source.index('echo "START $TAG"', claim_idx)
+        clear_block = source[claim_idx:start_idx]
+        with tempfile.TemporaryDirectory(prefix="fes-de25-clear-stale-") as temporary:
+            run_dir = Path(temporary)
+            out_dir = run_dir / "out"
+            out_dir.mkdir()
+            stale = (
+                "restore-verification.json",
+                "restore-verification-first.json",
+                "restore-verification-recheck.json",
+                "menu-baseline-package.txt",
+                "menu-baseline-package.claim",
+            )
+            for name in stale:
+                (out_dir / name).write_text("stale\n")
+            res = subprocess.run(
+                ["/bin/bash", "-c", f'set -euo pipefail\nD={str(run_dir)!r}\n{clear_block}\n'],
+                check=False, capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            for name in stale:
+                self.assertFalse((out_dir / name).exists(), f"{name} should be removed at claim time")
 
 
 def _commit_checkout(path: Path, files: dict[str, str]) -> str:

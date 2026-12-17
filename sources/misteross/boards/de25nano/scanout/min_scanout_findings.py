@@ -239,7 +239,7 @@ def findings(directory, drc):
     prefix = STANDARD_BASE if standard_core else BASE
     rows_50001, rows_50008, rows_50102 = _expected_rows(prefix)
     result = []
-    if not (standard_core and _rule_passed_zero_violations(drc, 'CDC-50001')):
+    if not _rule_passed_zero_violations(drc, 'CDC-50001'):
         single_bit_crossings = _verify_rule_table(
             drc, 'CDC-50001', CDC_50001_HEADER, rows_50001,
             {

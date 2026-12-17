@@ -1,0 +1,366 @@
+// Copyright 2026 FogCast contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "native/atapi_cd.hpp"
+#include "native/generated/fes_pc386_atapi_cd.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+#include <fcntl.h>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+using namespace mister::native;
+using namespace mister::native::generated;
+
+namespace {
+
+std::uint16_t ReadBe16(const std::uint8_t* p)
+{
+	return static_cast<std::uint16_t>((std::uint16_t(p[0]) << 8) | p[1]);
+}
+
+std::uint32_t ReadBe32(const std::uint8_t* p)
+{
+	return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) |
+		(std::uint32_t(p[2]) << 8) | p[3];
+}
+
+std::uint64_t ReadLe64(const std::uint8_t* base, std::size_t off)
+{
+	std::uint64_t v = 0;
+	std::memcpy(&v, base + off, sizeof(v));
+	return v;
+}
+
+void WriteLe64(std::uint8_t* base, std::size_t off, std::uint64_t v)
+{
+	std::memcpy(base + off, &v, sizeof(v));
+}
+
+std::vector<std::uint8_t> MakeTestIso(std::uint32_t sectors)
+{
+	std::vector<std::uint8_t> iso(std::size_t(sectors) * FesPc386AtapiCdSectorBytes, 0);
+	for (std::uint32_t lba = 0; lba < sectors; ++lba) {
+		std::uint8_t* s = iso.data() + std::size_t(lba) * FesPc386AtapiCdSectorBytes;
+		for (std::size_t i = 0; i < FesPc386AtapiCdSectorBytes; ++i) {
+			s[i] = static_cast<std::uint8_t>((lba * 17u + i) & 0xffu);
+		}
+	}
+	return iso;
+}
+
+void TestMsfHelpers()
+{
+	std::uint8_t m = 0, s = 0, f = 0;
+	AtapiCdLbaToMsf(0, &m, &s, &f);
+	assert(m == 0 && s == 2 && f == 0);
+	assert(AtapiCdMsfToLba(m, s, f) == 0);
+
+	AtapiCdLbaToMsf(4500, &m, &s, &f);
+	assert(m == 1 && s == 2 && f == 0);
+	assert(AtapiCdMsfToLba(m, s, f) == 4500);
+}
+
+void TestCueParsingAndMixedMode()
+{
+	char dir_tmpl[] = "/tmp/fes-atapi-cue-XXXXXX";
+	char* dir = mkdtemp(dir_tmpl);
+	assert(dir != nullptr);
+	const std::string bin_path = std::string(dir) + "/disc.bin";
+	const std::string cue_path = std::string(dir) + "/disc.cue";
+
+	// 4 sectors: track 1 = 2 Mode1/2352 data sectors, track 2 = 1 sector pregap + 1 audio sector.
+	std::vector<std::uint8_t> bin(4u * 2352u, 0);
+	for (int s = 0; s < 2; ++s) {
+		std::uint8_t* sec = bin.data() + s * 2352;
+		sec[15] = 0x01;
+		for (int i = 0; i < 2048; ++i) sec[16 + i] = static_cast<std::uint8_t>(s + i);
+	}
+	for (int i = 0; i < 2352; ++i) {
+		bin[3 * 2352 + i] = static_cast<std::uint8_t>(0xa0 + (i & 0x1f));
+	}
+
+	{
+		FILE* bf = std::fopen(bin_path.c_str(), "wb");
+		assert(bf != nullptr);
+		assert(std::fwrite(bin.data(), 1, bin.size(), bf) == bin.size());
+		std::fclose(bf);
+
+		FILE* cf = std::fopen(cue_path.c_str(), "w");
+		assert(cf != nullptr);
+		std::fprintf(cf,
+			"FILE \"disc.bin\" BINARY\n"
+			"  TRACK 01 MODE1/2352\n"
+			"    INDEX 01 00:00:00\n"
+			"  TRACK 02 AUDIO\n"
+			"    INDEX 00 00:00:02\n"
+			"    INDEX 01 00:00:03\n");
+		std::fclose(cf);
+	}
+
+	std::unique_ptr<AtapiCdDisc> disc;
+	std::string err;
+	assert(AtapiCdDisc::OpenFile(cue_path, &disc, &err));
+	assert(disc != nullptr);
+	assert(disc->total_sectors() == 4);
+	assert(disc->tracks().size() == 2);
+	assert(disc->tracks()[0].number == 1 && !disc->tracks()[0].is_audio &&
+		disc->tracks()[0].start_lba == 0 && disc->tracks()[0].end_lba == 2);
+	assert(disc->tracks()[1].number == 2 && disc->tracks()[1].is_audio &&
+		disc->tracks()[1].pregap_lba == 2 && disc->tracks()[1].start_lba == 3 &&
+		disc->tracks()[1].end_lba == 4);
+
+	std::uint8_t user[2048];
+	assert(disc->ReadUser2048(1, user));
+	assert(user[0] == 1 && user[10] == 11);
+	assert(!disc->ReadUser2048(3, user)); // Audio track rejected for ReadUser2048
+
+	std::uint8_t raw[2352];
+	assert(disc->ReadRaw2352(3, raw));
+	assert(raw[0] == 0xa0 && raw[1] == 0xa1);
+
+	std::remove(cue_path.c_str());
+	std::remove(bin_path.c_str());
+	rmdir(dir);
+}
+
+void TestCommandsAndState()
+{
+	AtapiCdDevice dev;
+
+	// IDENTIFY PACKET words
+	std::uint16_t id[256];
+	AtapiCdDevice::FillIdentifyPacket(id);
+	assert((id[0] >> 14) == 2 && ((id[0] >> 8) & 0x1f) == 5 && (id[0] & 0x80) != 0);
+	assert(id[49] == 0x0200);
+
+	// Empty tray: TEST UNIT READY -> NOT READY 02/3A/00
+	std::uint8_t tur[12] = {0x00};
+	auto r = dev.ExecutePacket(tur);
+	assert(r.status == FesPc386AtapiCdStatusCheck && r.sense_key == 0x02 && r.asc == 0x3a);
+
+	// INQUIRY always succeeds cleanly
+	std::uint8_t inq[12] = {0x12, 0, 0, 0, 36, 0};
+	r = dev.ExecutePacket(inq);
+	assert(r.status == FesPc386AtapiCdStatusGood && r.data_in.size() == 36);
+	assert(r.data_in[0] == 0x05 && r.data_in[1] == 0x80);
+
+	// Insert disc -> Unit Attention on first non-exempt command, then clear
+	dev.InsertDisc(AtapiCdDisc::FromIsoBytes(MakeTestIso(32)));
+	r = dev.ExecutePacket(tur);
+	assert(r.status == FesPc386AtapiCdStatusCheck && r.sense_key == 0x06 && r.asc == 0x28);
+
+	std::uint8_t req_sense[12] = {0x03, 0, 0, 0, 18, 0};
+	r = dev.ExecutePacket(req_sense);
+	assert(r.status == FesPc386AtapiCdStatusGood && r.data_in.size() == 18 && r.data_in[2] == 0x06);
+
+	r = dev.ExecutePacket(tur);
+	assert(r.status == FesPc386AtapiCdStatusGood);
+
+	// READ CAPACITY
+	std::uint8_t cap[12] = {0x25};
+	r = dev.ExecutePacket(cap);
+	assert(r.status == FesPc386AtapiCdStatusGood && r.data_in.size() == 8);
+	assert(ReadBe32(&r.data_in[0]) == 31 && ReadBe32(&r.data_in[4]) == 2048);
+
+	// READ(10) multi-sector, 0-length, out-of-range
+	std::uint8_t rd10[12] = {0x28, 0, 0, 0, 0, 5, 0, 0, 3, 0};
+	r = dev.ExecutePacket(rd10);
+	assert(r.status == FesPc386AtapiCdStatusGood && r.data_in.size() == 3u * 2048u);
+	assert(r.data_in[0] == static_cast<std::uint8_t>((5u * 17u) & 0xffu));
+	assert(r.data_in[2 * 2048 + 7] == static_cast<std::uint8_t>((7u * 17u + 7u) & 0xffu));
+
+	rd10[8] = 0; // 0 blocks
+	r = dev.ExecutePacket(rd10);
+	assert(r.status == FesPc386AtapiCdStatusGood && r.direction == FesPc386AtapiCdDirNone);
+
+	rd10[5] = 31; rd10[8] = 2; // OOR
+	r = dev.ExecutePacket(rd10);
+	assert(r.status == FesPc386AtapiCdStatusCheck && r.sense_key == 0x05 && r.asc == 0x21);
+
+	// READ(12)
+	std::uint8_t rd12[12] = {0xa8, 0, 0, 0, 0, 10, 0, 0, 0, 2, 0, 0};
+	r = dev.ExecutePacket(rd12);
+	assert(r.status == FesPc386AtapiCdStatusGood && r.data_in.size() == 4096);
+
+	// READ CD (2048 user only = 0x10 and 2352 raw = 0xF8)
+	std::uint8_t rdcd[12] = {0xbe, 0, 0, 0, 0, 1, 0, 0, 1, 0x10, 0, 0};
+	r = dev.ExecutePacket(rdcd);
+	assert(r.status == FesPc386AtapiCdStatusGood && r.data_in.size() == 2048);
+	rdcd[9] = 0xf8;
+	r = dev.ExecutePacket(rdcd);
+	assert(r.status == FesPc386AtapiCdStatusGood && r.data_in.size() == 2352);
+	assert(r.data_in[0] == 0x00 && r.data_in[1] == 0xff && r.data_in[15] == 0x01);
+	assert(r.data_in[16] == static_cast<std::uint8_t>(17u & 0xffu));
+
+	// READ TOC format 0, 1, 2 & SFF-8020i legacy format bits in cdb[9]
+	std::uint8_t toc[12] = {0x43, 0x02, 0, 0, 0, 0, 1, 0, 64, 0};
+	r = dev.ExecutePacket(toc);
+	assert(r.status == FesPc386AtapiCdStatusGood && r.data_in.size() == 20);
+	assert(ReadBe16(&r.data_in[0]) == 18 && r.data_in[2] == 1 && r.data_in[3] == 1);
+	assert(r.data_in[6] == 1 && r.data_in[14] == 0xaa);
+
+	std::uint8_t toc_aa[12] = {0x43, 0x00, 0, 0, 0, 0, 0xaa, 0, 12, 0};
+	r = dev.ExecutePacket(toc_aa);
+	assert(r.status == FesPc386AtapiCdStatusGood && r.data_in.size() == 12);
+	assert(ReadBe16(&r.data_in[0]) == 10 && r.data_in[2] == 1 && r.data_in[3] == 1);
+	assert(r.data_in[6] == 0xaa);
+
+	toc[9] = 0x80; // legacy SFF-8020i format 2 (Full TOC)
+	r = dev.ExecutePacket(toc);
+	assert(r.status == FesPc386AtapiCdStatusGood && r.data_in.size() == 4 + 4 * 11);
+
+	// MODE SENSE(10) and MODE SELECT(10) round-trip on page 0x0E
+	std::uint8_t msense[12] = {0x5a, 0, 0x0e, 0, 0, 0, 0, 0, 64, 0};
+	r = dev.ExecutePacket(msense);
+	assert(r.status == FesPc386AtapiCdStatusGood && r.data_in.size() == 24);
+	assert(r.data_in[8] == 0x0e && r.data_in[17] == 0xff);
+
+	std::uint8_t msel[12] = {0x55, 0x10, 0, 0, 0, 0, 0, 0, 24, 0};
+	r = dev.ExecutePacket(msel);
+	assert(r.expects_data_out && r.total_bytes == 24);
+	std::vector<std::uint8_t> payload = {
+		0, 0, 0, 0, 0, 0, 0, 0,
+		0x0e, 0x0e, 0x04, 0, 0, 0, 0, 75,
+		0x01, 0x80, 0x02, 0x40, 0, 0, 0, 0
+	};
+	r = dev.FinishDataOut(msel, payload.data(), payload.size());
+	assert(r.status == FesPc386AtapiCdStatusGood);
+	assert(dev.audio_control().volume[0] == 0x80 && dev.audio_control().volume[1] == 0x40);
+
+	// PLAY AUDIO / SUB-CHANNEL / PAUSE / STOP on an audio track
+	std::vector<std::uint8_t> aud(10u * 2352u, 0x5a);
+	AtapiCdTrack atr;
+	atr.number = 1; atr.control = 0x10; atr.sector_size = 2352; atr.is_audio = true;
+	atr.start_lba = 0; atr.end_lba = 10;
+	dev.InsertDisc(AtapiCdDisc::FromMemoryFiles({aud}, {atr}, 10));
+	assert(dev.ExecutePacket(tur).status == FesPc386AtapiCdStatusCheck); // clear UA
+	std::uint8_t play10[12] = {0x45, 0, 0, 0, 0, 2, 0, 0, 5, 0};
+	assert(dev.ExecutePacket(play10).status == FesPc386AtapiCdStatusGood);
+	assert(dev.audio_status() == AtapiCdDevice::kAudioPlaying && dev.audio_lba() == 2);
+
+	std::uint8_t pause[12] = {0x4b, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+	assert(dev.ExecutePacket(pause).status == FesPc386AtapiCdStatusGood);
+	assert(dev.audio_status() == AtapiCdDevice::kAudioPaused);
+
+	std::uint8_t subq[12] = {0x42, 0, 0x40, 0x01, 0, 0, 0, 0, 16, 0};
+	r = dev.ExecutePacket(subq);
+	assert(r.status == FesPc386AtapiCdStatusGood && r.data_in[1] == AtapiCdDevice::kAudioPaused);
+
+	std::uint8_t stop[12] = {0x4e};
+	assert(dev.ExecutePacket(stop).status == FesPc386AtapiCdStatusGood);
+	assert(dev.audio_status() == AtapiCdDevice::kAudioNoStatus);
+
+	// GET EVENT STATUS NOTIFICATION + PREVENT + START STOP UNIT
+	std::uint8_t gesn[12] = {0x4a, 0x01, 0, 0, 0x10, 0, 0, 0, 8, 0};
+	r = dev.ExecutePacket(gesn);
+	assert(r.status == FesPc386AtapiCdStatusGood && r.data_in[4] == 2);
+	std::uint8_t prev[12] = {0x1e, 0, 0, 0, 1, 0};
+	assert(dev.ExecutePacket(prev).status == FesPc386AtapiCdStatusGood && dev.locked());
+	std::uint8_t eject[12] = {0x1b, 0, 0, 0, 2, 0};
+	r = dev.ExecutePacket(eject);
+	assert(r.status == FesPc386AtapiCdStatusCheck && r.asc == 0x53); // Locked
+
+	// Unknown command -> ILLEGAL REQUEST 05/20/00
+	std::uint8_t bogus[12] = {0xff};
+	r = dev.ExecutePacket(bogus);
+	assert(r.status == FesPc386AtapiCdStatusCheck && r.sense_key == 0x05 && r.asc == 0x20);
+}
+
+void TestWindowServiceRingWrapAndDataOut()
+{
+	std::vector<std::uint8_t> region(AtapiCdWindowService::kRequiredRegionBytes, 0);
+	AtapiCdWindowService svc;
+	// 2500 sectors = 5,120,000 bytes > FesPc386AtapiCdRingBytes (4,128,768), forcing ring wrap.
+	const auto iso = MakeTestIso(2500);
+	svc.device().InsertDisc(AtapiCdDisc::FromIsoBytes(iso));
+	svc.Init(region.data(), region.size());
+
+	// Verify magic & IDENTIFY PACKET in control page
+	assert(ReadLe64(region.data(), FesPc386AtapiCdHostStatusOffset) & 0xffffffffull);
+	assert(static_cast<std::uint32_t>(ReadLe64(region.data(), FesPc386AtapiCdHostStatusOffset)) ==
+		FesPc386AtapiCdMagic);
+	std::uint16_t id0 = 0;
+	std::memcpy(&id0, region.data() + FesPc386AtapiCdIdentifyOffset, 2);
+	assert(id0 == 0x85c0u);
+
+	auto post_req = [&](std::uint32_t seq, std::uint8_t flags, const std::uint8_t cdb[12]) {
+		std::uint64_t lo = 0, hi = 0;
+		for (int i = 0; i < 8; ++i) lo |= std::uint64_t(cdb[i]) << (i * 8);
+		for (int i = 0; i < 4; ++i) hi |= std::uint64_t(cdb[8 + i]) << (i * 8);
+		WriteLe64(region.data(), FesPc386AtapiCdRequestOffset + 8, lo);
+		WriteLe64(region.data(), FesPc386AtapiCdRequestOffset + 16, hi);
+		WriteLe64(region.data(), FesPc386AtapiCdConsumedOffset, std::uint64_t(seq) << 32);
+		WriteLe64(region.data(), FesPc386AtapiCdRequestOffset,
+			std::uint64_t(seq) | (std::uint64_t(2048) << 32) | (std::uint64_t(flags) << 48));
+	};
+
+	// Clear unit attention first
+	const std::uint8_t tur[12] = {0x00};
+	post_req(1, 0, tur);
+	svc.Poll(region.data(), region.size());
+	assert(static_cast<std::uint32_t>(ReadLe64(region.data(), FesPc386AtapiCdFinalOffset)) == 1u);
+
+	// Read 2200 sectors = 4,505,600 bytes across the 4,128,768-byte ring
+	const std::uint8_t rd10[12] = {0x28, 0, 0, 0, 0, 0, 0, 0x08, 0x98, 0}; // 0x0898 = 2200
+	post_req(2, 0, rd10);
+	svc.Poll(region.data(), region.size());
+
+	const std::uint64_t resp0 = ReadLe64(region.data(), FesPc386AtapiCdResponseOffset);
+	assert(static_cast<std::uint32_t>(resp0) == 2u);
+	assert(((resp0 >> 32) & 0xffu) == FesPc386AtapiCdDirIn);
+	assert(ReadLe64(region.data(), FesPc386AtapiCdResponseOffset + 8) == 2200ull * 2048ull);
+
+	const std::uint8_t* ring = region.data() + (FesPc386AtapiCdRingOffset - FesPc386AtapiCdControlOffset);
+	std::vector<std::uint8_t> received;
+	received.reserve(2200u * 2048u);
+	std::uint32_t consumed = 0;
+	while (consumed < 2200u * 2048u) {
+		const std::uint64_t prod_w = ReadLe64(region.data(), FesPc386AtapiCdProducedOffset);
+		assert(static_cast<std::uint32_t>(prod_w >> 32) == 2u);
+		const std::uint32_t prod = static_cast<std::uint32_t>(prod_w);
+		assert(prod >= consumed && prod - consumed <= FesPc386AtapiCdRingBytes);
+		while (consumed < prod) {
+			received.push_back(ring[consumed % FesPc386AtapiCdRingBytes]);
+			++consumed;
+		}
+		WriteLe64(region.data(), FesPc386AtapiCdConsumedOffset,
+			std::uint64_t(consumed) | (2ull << 32));
+		svc.Poll(region.data(), region.size());
+	}
+	assert(received.size() == 2200u * 2048u);
+	assert(std::equal(received.begin(), received.end(), iso.begin()));
+	assert(static_cast<std::uint32_t>(ReadLe64(region.data(), FesPc386AtapiCdFinalOffset)) == 2u);
+	assert(!svc.command_active());
+
+	// Data-out test via window service (MODE SELECT 10)
+	const std::uint8_t msel[12] = {0x55, 0x10, 0, 0, 0, 0, 0, 0, 24, 0};
+	post_req(3, 0, msel);
+	svc.Poll(region.data(), region.size());
+	assert(svc.command_active());
+	const std::uint8_t mod_payload[24] = {
+		0, 0, 0, 0, 0, 0, 0, 0,
+		0x0e, 0x0e, 0x04, 0, 0, 0, 0, 75,
+		0x01, 0x33, 0x02, 0x44, 0, 0, 0, 0
+	};
+	std::memcpy(const_cast<std::uint8_t*>(ring), mod_payload, sizeof(mod_payload));
+	WriteLe64(region.data(), FesPc386AtapiCdConsumedOffset, 24ull | (3ull << 32));
+	svc.Poll(region.data(), region.size());
+	assert(static_cast<std::uint32_t>(ReadLe64(region.data(), FesPc386AtapiCdFinalOffset)) == 3u);
+	assert(svc.device().audio_control().volume[0] == 0x33);
+}
+
+} // namespace
+
+int main()
+{
+	TestMsfHelpers();
+	TestCueParsingAndMixedMode();
+	TestCommandsAndState();
+	TestWindowServiceRingWrapAndDataOut();
+	return 0;
+}

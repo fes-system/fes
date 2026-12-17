@@ -25,6 +25,7 @@ module top #(
     parameter integer DOT2_N = 625, DOT2_D = 1088,
     parameter integer OPL2_N = 4375, OPL2_D = 6127616,
     parameter integer AUDIO_N = 3, AUDIO_D = 4352,
+    parameter integer CD_RATE_N = 75, CD_RATE_D = 8704,
     parameter integer GOV_N = 25, GOV_D = 17408,
     parameter integer ATA_RESET_CLOCKS = 697
 ) (
@@ -92,7 +93,8 @@ module top #(
         .US_N(US_N), .US_D(US_D), .DMA_N(DMA_N), .DMA_D(DMA_D), .DOT0_N(DOT0_N), .DOT0_D(DOT0_D),
         .DOT1_N(DOT1_N), .DOT1_D(DOT1_D), .DOT2_N(DOT2_N), .DOT2_D(DOT2_D),
         .OPL2_N(OPL2_N), .OPL2_D(OPL2_D),
-        .AUDIO_N(AUDIO_N), .AUDIO_D(AUDIO_D), .GOV_N(GOV_N), .GOV_D(GOV_D),
+        .AUDIO_N(AUDIO_N), .AUDIO_D(AUDIO_D), .CD_RATE_N(CD_RATE_N), .CD_RATE_D(CD_RATE_D),
+        .GOV_N(GOV_N), .GOV_D(GOV_D),
         .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS), .I486(1'b1), .VBE(1'b1), .L2_INDEX_BITS(12), .L2_WAYS(2)
     )
 `endif

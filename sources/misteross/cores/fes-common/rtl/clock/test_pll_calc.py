@@ -43,6 +43,23 @@ class PllCalcTests(unittest.TestCase):
                 self.assertLessEqual(plan["cascade"]["vco1_hz"], CALC.VCO_MAX_SG4_HZ)
                 self.assertLessEqual(plan["cascade"]["vco2_hz"], CALC.VCO_MAX_SG4_HZ)
 
+    def test_retune_cascade_brings_nes_ntsc_and_pal_close_with_one_first_stage(self):
+        ntsc = (85_909_088.0, 42_954_544.0, 21_477_272.0)
+        pal = (85_125_480.0, 42_562_740.0, 21_281_370.0)
+        # One integer IOPLL from 50 MHz misses PAL by hundreds of ppm.
+        self.assertGreater(CALC.best_single_multi(pal)["max_err_ppm"], 300.0)
+        plan = CALC.best_retune_cascade((ntsc, pal))
+        stage1 = plan["stage1"]
+        self.assertLess(plan["max_err_ppm"], 10.0)
+        self.assertEqual(len(plan["stages"]), 2)
+        self.assertLessEqual(stage1["mid_hz"], 100_000_000.0)
+        self.assertLessEqual(stage1["vco1_hz"], CALC.VCO_MAX_SG4_HZ)
+        for targets, stage in zip((ntsc, pal), plan["stages"]):
+            self.assertAlmostEqual(stage["pfd_hz"], stage1["mid_hz"] / stage["n"])
+            self.assertLessEqual(stage["vco_hz"], CALC.VCO_MAX_SG4_HZ)
+            for target, c in zip(targets, stage["c_divs"]):
+                self.assertLess(abs(stage["vco_hz"] / c - target) / target * 1e6, 10.0)
+
     def test_hvio_cdiv_exact_12_288_mhz_fraction(self):
         params = CALC.hvio_cdiv_params(12_288_000, 1_020_000_000, 83, 20)
         self.assertEqual(params["slot_cycles"], 21)
