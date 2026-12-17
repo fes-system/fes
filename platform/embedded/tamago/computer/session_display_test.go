@@ -220,3 +220,89 @@ func TestSessionDisplayQuiesceWaitsPastSmallMaxPolls(t *testing.T) {
 		t.Fatalf("QuiesceSessionDisplay with MaxPolls=4 failed: info=%+v err=%v", info, err)
 	}
 }
+
+type batchedSessionDisplayFake struct {
+	*faultIO
+	batches int
+}
+
+func (b *batchedSessionDisplayFake) WithSessionDisplayBatch(send func(IO) error) error {
+	b.batches++
+	return send(b.faultIO)
+}
+
+func TestSessionDisplayUsesBatchIO(t *testing.T) {
+	want := wanted()
+	want.Capabilities |= g.FesComputerCapabilityVideoSessionDisplay
+	base := fixture(want)
+	flags := sessionDisplayStateQuiesced
+	rejectCrop := false
+	base.writeHook = func(word uint32) error {
+		base.gpo = word
+		base.gpi = g.FesComputerSignature
+		if word&g.FesComputerRequestMask != 0 {
+			base.gpi |= g.FesComputerAckMask
+		}
+		op := (word >> 24) & 0x7f
+		idx := uint8((word >> 16) & 0xff)
+		arg := uint16(word & 0xffff)
+		switch op {
+		case g.FesComputerOpcodeIdentity:
+			base.gpi |= uint32(base.words[idx])
+		case g.FesComputerOpcodeMenuInfo:
+			words := [18]uint16{
+				sessionDisplayMenuWidth, sessionDisplayMenuHeight, sessionDisplayMenuStride,
+				uint16(sessionDisplayMenuFrameBytes & 0xffff), uint16(sessionDisplayMenuFrameBytes >> 16),
+				uint16(sessionDisplayMenuSlotBytes & 0xffff), uint16(sessionDisplayMenuSlotBytes >> 16),
+				sessionDisplayPixelFormatPremultRGBA, sessionDisplayMenuSlotCount, flags,
+				1, 0, 0, 0, 10, 20, 640, 480,
+			}
+			base.gpi |= uint32(words[idx])
+		case g.FesComputerOpcodeMenuConfigure:
+			flags |= sessionDisplayStateConfigured
+		case g.FesComputerOpcodeMenuControl:
+			switch idx {
+			case uint8(sessionDisplayControlCpuHdmiIndex):
+				if rejectCrop && arg == sessionDisplayControlCpuHdmiCrop960 {
+					base.gpi |= g.FesComputerErrorMask | g.FesComputerErrorInvalidArgument
+				}
+			default:
+				if arg == sessionDisplayControlEnable {
+					flags = (flags &^ sessionDisplayStateQuiesced) | sessionDisplayStateEnabled
+				} else {
+					flags = (flags &^ sessionDisplayStateEnabled) | sessionDisplayStateQuiesced
+				}
+			}
+		}
+		return nil
+	}
+
+	f := &batchedSessionDisplayFake{faultIO: base}
+	c, err := Open(context.Background(), f, limits(), want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := c.ReadSessionDisplayInfo(ctx); err != nil {
+		t.Fatalf("ReadSessionDisplayInfo: %v", err)
+	}
+	if err := c.ConfigureSessionDisplay(ctx); err != nil {
+		t.Fatalf("ConfigureSessionDisplay: %v", err)
+	}
+	if err := c.EnableSessionDisplay(ctx); err != nil {
+		t.Fatalf("EnableSessionDisplay: %v", err)
+	}
+	if err := c.SetSessionDisplayPresenterSuppressed(ctx, true); err != nil {
+		t.Fatalf("SetSessionDisplayPresenterSuppressed: %v", err)
+	}
+	rejectCrop = true
+	if err := c.SetSessionDisplayScanoutCrop(ctx, true); !errors.Is(err, ErrSessionDisplayCropUnsupported) {
+		t.Fatalf("expected ErrSessionDisplayCropUnsupported, got %v", err)
+	}
+	if _, err := c.QuiesceSessionDisplay(ctx); err != nil {
+		t.Fatalf("QuiesceSessionDisplay: %v", err)
+	}
+	if f.batches != 6 {
+		t.Fatalf("session display batches = %d, want 6", f.batches)
+	}
+}

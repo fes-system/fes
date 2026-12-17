@@ -120,7 +120,12 @@ func (c *Computer) ReadSessionDisplayInfo(ctx context.Context) (info SessionDisp
 		return SessionDisplayInfo{}, err
 	}
 	defer func() { o.finish(err) }()
-	return o.readSessionDisplayInfo()
+	err = o.withSessionDisplayBatch(func() error {
+		var readErr error
+		info, readErr = o.readSessionDisplayInfo()
+		return readErr
+	})
+	return info, err
 }
 
 // ConfigureSessionDisplay configures the fixed 1280x720 session display plane.
@@ -133,14 +138,16 @@ func (c *Computer) ConfigureSessionDisplay(ctx context.Context) (err error) {
 		return err
 	}
 	defer func() { o.finish(err) }()
-	info, err := o.readSessionDisplayInfo()
-	if err != nil {
-		return err
-	}
-	if info.Enabled || !info.Quiesced || info.Faulted {
-		return fmt.Errorf("%w: session display configure requires quiesced disabled state", ErrProtocol)
-	}
-	return o.mutate(g.FesComputerOpcodeMenuConfigure, 0, sessionDisplayMenuLayout)
+	return o.withSessionDisplayBatch(func() error {
+		info, err := o.readSessionDisplayInfo()
+		if err != nil {
+			return err
+		}
+		if info.Enabled || !info.Quiesced || info.Faulted {
+			return fmt.Errorf("%w: session display configure requires quiesced disabled state", ErrProtocol)
+		}
+		return o.mutate(g.FesComputerOpcodeMenuConfigure, 0, sessionDisplayMenuLayout)
+	})
 }
 
 // EnableSessionDisplay enables the configured session display overlay.
@@ -153,7 +160,9 @@ func (c *Computer) EnableSessionDisplay(ctx context.Context) (err error) {
 		return err
 	}
 	defer func() { o.finish(err) }()
-	return o.mutate(g.FesComputerOpcodeMenuControl, 0, sessionDisplayControlEnable)
+	return o.withSessionDisplayBatch(func() error {
+		return o.mutate(g.FesComputerOpcodeMenuControl, 0, sessionDisplayControlEnable)
+	})
 }
 
 // SubmitSessionDisplay submits slot (0 or 1) with non-zero sequence to the session display.
@@ -186,25 +195,28 @@ func (c *Computer) QuiesceSessionDisplay(ctx context.Context) (info SessionDispl
 		return SessionDisplayInfo{}, err
 	}
 	defer func() { o.finish(err) }()
-	maxPolls := c.limits.MaxPolls
-	if maxPolls < 512 {
-		maxPolls = 512
-	}
-	resp, err := o.exchangeWithPolls(g.FesComputerOpcodeMenuControl, 0, sessionDisplayControlQuiesce, maxPolls, true)
-	if err != nil {
-		return SessionDisplayInfo{}, err
-	}
-	if resp != 0 {
-		return SessionDisplayInfo{}, ErrProtocol
-	}
-	info, err = o.readSessionDisplayInfo()
-	if err != nil {
-		return SessionDisplayInfo{}, err
-	}
-	if info.Enabled || info.Pending || !info.Quiesced || info.Faulted {
-		return SessionDisplayInfo{}, fmt.Errorf("%w: session display did not reach quiesced state", ErrProtocol)
-	}
-	return info, nil
+	err = o.withSessionDisplayBatch(func() error {
+		maxPolls := c.limits.MaxPolls
+		if maxPolls < 512 {
+			maxPolls = 512
+		}
+		resp, qErr := o.exchangeWithPolls(g.FesComputerOpcodeMenuControl, 0, sessionDisplayControlQuiesce, maxPolls, true)
+		if qErr != nil {
+			return qErr
+		}
+		if resp != 0 {
+			return ErrProtocol
+		}
+		info, qErr = o.readSessionDisplayInfo()
+		if qErr != nil {
+			return qErr
+		}
+		if info.Enabled || info.Pending || !info.Quiesced || info.Faulted {
+			return fmt.Errorf("%w: session display did not reach quiesced state", ErrProtocol)
+		}
+		return nil
+	})
+	return info, err
 }
 
 type gpRejectionError struct {
@@ -235,7 +247,9 @@ func (c *Computer) SetSessionDisplayPresenterSuppressed(ctx context.Context, sup
 	if suppressed {
 		arg = sessionDisplayControlCpuHdmiSuppress
 	}
-	return o.mutate(g.FesComputerOpcodeMenuControl, sessionDisplayControlCpuHdmiIndex, arg)
+	return o.withSessionDisplayBatch(func() error {
+		return o.mutate(g.FesComputerOpcodeMenuControl, sessionDisplayControlCpuHdmiIndex, arg)
+	})
 }
 
 // SetSessionDisplayScanoutCrop requests 960x720 packed scanout cropping via
@@ -254,13 +268,22 @@ func (c *Computer) SetSessionDisplayScanoutCrop(ctx context.Context, crop960 boo
 	if crop960 {
 		arg = sessionDisplayControlCpuHdmiCrop960
 	}
-	err = o.mutate(g.FesComputerOpcodeMenuControl, sessionDisplayControlCpuHdmiIndex, arg)
-	if crop960 {
-		var rej *gpRejectionError
-		if errors.As(err, &rej) && rej.code == uint16(g.FesComputerErrorInvalidArgument) {
-			o.finish(nil)
-			return fmt.Errorf("%w: %w", ErrSessionDisplayCropUnsupported, err)
+	var cropErr error
+	unsupported := false
+	err = o.withSessionDisplayBatch(func() error {
+		cropErr = o.mutate(g.FesComputerOpcodeMenuControl, sessionDisplayControlCpuHdmiIndex, arg)
+		if crop960 {
+			var rej *gpRejectionError
+			if errors.As(cropErr, &rej) && rej.code == uint16(g.FesComputerErrorInvalidArgument) {
+				unsupported = true
+				return nil
+			}
 		}
+		return cropErr
+	})
+	if unsupported && err == nil {
+		o.finish(nil)
+		return fmt.Errorf("%w: %w", ErrSessionDisplayCropUnsupported, cropErr)
 	}
 	o.finish(err)
 	return err

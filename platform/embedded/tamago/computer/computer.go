@@ -101,6 +101,10 @@ type inputBatchIO interface {
 	WithInputBatch(func(IO) error) error
 }
 
+type sessionDisplayBatchIO interface {
+	WithSessionDisplayBatch(func(IO) error) error
+}
+
 type operation struct {
 	c                            *Computer
 	io                           IO
@@ -479,6 +483,19 @@ func (o *operation) withInputBatch(run func() error) error {
 		return run()
 	}
 	return batch.WithInputBatch(func(io IO) error {
+		prev := o.io
+		o.io = io
+		defer func() { o.io = prev }()
+		return run()
+	})
+}
+
+func (o *operation) withSessionDisplayBatch(run func() error) error {
+	batch, ok := o.c.io.(sessionDisplayBatchIO)
+	if !ok {
+		return run()
+	}
+	return batch.WithSessionDisplayBatch(func(io IO) error {
 		prev := o.io
 		o.io = io
 		defer func() { o.io = prev }()

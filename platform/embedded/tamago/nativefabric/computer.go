@@ -93,10 +93,11 @@ type computerIO struct {
 	closing          bool
 	clock            func() time.Time
 	lastTiming       computer.AccessTiming
-	romBatch         spectrumROMBatchPlatform
-	mediaBatch       heldMediaBatchPlatform
-	liveMediaBatch   liveMediaBatchPlatform
-	inputBatch       inputBatchPlatform
+	romBatch            spectrumROMBatchPlatform
+	mediaBatch          heldMediaBatchPlatform
+	liveMediaBatch      liveMediaBatchPlatform
+	inputBatch          inputBatchPlatform
+	sessionDisplayBatch sessionDisplayBatchPlatform
 }
 
 // The board can batch the fixed, already-held held mailbox aperture.
@@ -116,11 +117,22 @@ type inputBatchPlatform interface {
 	WithInputBatch(uint64, func(computer.IO) error) error
 }
 
+type sessionDisplayBatchPlatform interface {
+	WithSessionDisplayBatch(uint64, func(computer.IO) error) error
+}
+
 func (c *computerIO) WithInputBatch(send func(computer.IO) error) error {
 	if c.inputBatch == nil {
 		return send(c)
 	}
 	return c.withDataBatch(send, c.inputBatch.WithInputBatch)
+}
+
+func (c *computerIO) WithSessionDisplayBatch(send func(computer.IO) error) error {
+	if c.sessionDisplayBatch == nil {
+		return send(c)
+	}
+	return c.withDataBatch(send, c.sessionDisplayBatch.WithSessionDisplayBatch)
 }
 
 func (c *computerIO) WithMediaChunkBatch(send func(computer.IO) error) error {
@@ -402,6 +414,7 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 		s.port.want = want
 	}
 	s.port.inputBatch, _ = cpu.(inputBatchPlatform)
+	s.port.sessionDisplayBatch, _ = cpu.(sessionDisplayBatchPlatform)
 	wantID := computer.Identity{Minor: m.Minor, Capabilities: m.Capabilities}
 	build, err := hex.DecodeString(m.BuildID)
 	if err != nil || len(build) != 16 {
