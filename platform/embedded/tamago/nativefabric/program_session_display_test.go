@@ -266,6 +266,7 @@ func TestProgramMultiInputPlatformFocusedOverlayRouting(t *testing.T) {
 	b.service.state.viewMu.Lock()
 	b.service.state.view.Identity.ABI = protocol.ComputerABIID
 	b.service.state.view.Identity.Major = 1
+	b.service.state.scanoutDMAReady = true
 	b.service.state.activeDesc = corepackage.Descriptor{
 		Interfaces: []corepackage.Interface{
 			{ID: cg.FesComputerInterfaceVideoSessionDisplayID, Major: 1, Minor: 0},
@@ -378,6 +379,87 @@ func TestProgramPreferencesResolveAllCores(t *testing.T) {
 	if !on.ResolveAllCores(false) {
 		t.Fatal("expected saved all_cores=true")
 	}
+}
+
+func TestProgramSessionDisplayControlOnlyGating(t *testing.T) {
+	f, b, c := backendFixture(t)
+	src := newFakeMultiSource()
+	base := &programInputBase{}
+	p, err := NewProgramMultiInputPlatform(base, b, src, multiTestConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	if _, err := c.Launch(ctx, "native-0"); err != nil {
+		t.Fatal(err)
+	}
+	view := b.service.Status()
+	b.service.state.viewMu.Lock()
+	b.service.state.view.Identity.ABI = protocol.ComputerABIID
+	b.service.state.view.Identity.Major = 1
+	b.service.state.scanoutDMAReady = false
+	b.service.state.activeDesc = corepackage.Descriptor{
+		Interfaces: []corepackage.Interface{
+			{ID: cg.FesComputerInterfaceVideoSessionDisplayID, Major: 1, Minor: 0},
+			{ID: "fes.fabric.video.display-plane", Major: 1, Minor: 0},
+			{ID: runtimeadmission.DE25ScanoutInterfaceID, Major: 1, Minor: 3},
+			{ID: "fes.capture.de25-native", Major: 1, Minor: 0},
+		},
+	}
+	b.service.state.viewMu.Unlock()
+
+	cps := buildCorePackageStatus(b.service, b.service.Status())
+	if protocol.SessionDisplayCapable(cps) || protocol.CpuHdmiCapable(cps) {
+		t.Fatalf("expected SessionDisplay/CpuHdmi suppressed while F2SDRAM held in reset, got %+v", cps.ActiveInterfaces)
+	}
+
+	b.service.state.viewMu.Lock()
+	sessionID := b.play.ID
+	target := b.play.Target
+	targetID := b.play.TargetID
+	b.service.state.viewMu.Unlock()
+	if sessionID == "" {
+		b.play = programPlay{ID: "play-control-only", Game: "manic", Target: "de25-nano", TargetID: "t1", PackageID: view.Identity.PackageID, Generation: view.Generation}
+		sessionID, target, targetID = b.play.ID, b.play.Target, b.play.TargetID
+	}
+
+	beforeCalls := f.cpu.calls
+	resp, err := postSessionDisplayRequest(b, sessionID, target, targetID, view.Identity.PackageID, view.Generation, `{"visible":true,"focus":"machine"}`)
+	if err != nil || resp.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 for control-only SessionDisplay, got status=%v err=%v", resp, err)
+	}
+	_ = resp.Body.Close()
+	if b.service.Status().State != ProgramRunning || f.cpu.calls != beforeCalls {
+		t.Fatalf("control-only SessionDisplay rejection should not touch computer or retire service: state=%v calls=%d/%d", b.service.Status().State, f.cpu.calls, beforeCalls)
+	}
+	if _, bErr := defaultOpenDE25SessionDisplayBackend(ctx, b.service.state, b.service.Status()); bErr == nil || f.cpu.calls != beforeCalls {
+		t.Fatalf("expected defaultOpenDE25SessionDisplayBackend error without mailbox I/O: err=%v calls=%d/%d", bErr, f.cpu.calls, beforeCalls)
+	}
+
+	src.enumerated = true
+	if frame, err := p.Next(ctx); err != nil || len(frame.Commands) != 0 {
+		t.Fatalf("initial arming tick: frame=%+v err=%v", frame, err)
+	}
+	src.keys([8]byte{0, 0, 0x45, 0, 0, 0, 0, 0}, [8]byte{})
+	if frame, err := p.Next(ctx); err != nil || len(frame.Commands) != 0 {
+		t.Fatalf("F12 on control-only core must not emit CmdHome: frame=%+v err=%v", frame, err)
+	}
+
+	// Releasing F2SDRAM (scanoutDMAReady=true) restores SessionDisplayCapable + CmdHome.
+	b.service.state.viewMu.Lock()
+	b.service.state.scanoutDMAReady = true
+	b.service.state.viewMu.Unlock()
+	cps = buildCorePackageStatus(b.service, b.service.Status())
+	if !protocol.SessionDisplayCapable(cps) {
+		t.Fatalf("expected SessionDisplayCapable when scanoutDMAReady=true, got %+v", cps.ActiveInterfaces)
+	}
+	src.keys([8]byte{0, 0, 0x45, 0, 0, 0, 0, 0}, [8]byte{})
+	multiNext(t, p, "F12 with F2SDRAM ready opens overlay", tenfoot.CmdHome)
+
+	// Ctrl+Alt+Escape still returns cleanly to MENU.
+	src.keys([8]byte{0x05, 0, 0x29, 0, 0, 0, 0, 0}, [8]byte{})
+	multiNext(t, p, "Ctrl+Alt+Escape returns to menu", tenfoot.CmdStop)
 }
 
 var _ = slices.Equal[[]tenfoot.Command, tenfoot.Command]

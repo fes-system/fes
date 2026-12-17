@@ -4,6 +4,7 @@ package nativefabric
 import (
 	"context"
 	"errors"
+	"fmt"
 	stdimage "image"
 	"runtime"
 	"sync"
@@ -16,6 +17,9 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/smp"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
+
+// Bit 3 in FirmwareBridges ResetMask holds F2SDRAM in reset when set.
+const scanoutDataBridgeResetBit uint32 = 8
 
 type sessionDisplayBackend interface {
 	Open(ctx context.Context) (stdimage.Rectangle, error)
@@ -111,6 +115,9 @@ type de25SessionDisplayBackend struct {
 func defaultOpenDE25SessionDisplayBackend(_ context.Context, p *programService, view ProgramServiceStatus) (sessionDisplayBackend, error) {
 	if p == nil || p.computer == nil || p.closed || p.loader == nil || p.loader.boot == nil {
 		return nil, errors.New("native program session display: active core session required")
+	}
+	if p.computer.port == nil || p.computer.port.want.ResetMask&scanoutDataBridgeResetBit != 0 {
+		return nil, errors.New("native program session display: F2SDRAM scanout bridge held in reset")
 	}
 	boot := p.loader.boot
 	if boot.cpu == nil || boot.readerMemoryRegion == nil ||
@@ -328,6 +335,9 @@ func (s *ProgramService) SetSessionDisplay(ctx context.Context, target protocol.
 	}
 	p.sessionDisplay.mu.Unlock()
 	p.cpuHdmi.mu.Unlock()
+	if apiErr != nil {
+		fmt.Printf("FES_NATIVE_SESSION_DISPLAY_ERR visible=%t focus=%s code=%s err=%s\n", target.Visible, target.Focus, apiErr.Code, apiErr.Message)
+	}
 	return apiErr
 }
 

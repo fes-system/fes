@@ -425,6 +425,9 @@ func defaultOpenDE25CpuHdmiBackend(_ context.Context, p *programService, view Pr
 	if p == nil || p.computer == nil || p.closed || p.window == nil || p.loader == nil || p.loader.boot == nil {
 		return nil, errors.New("native program cpuhdmi: active core session and HPS window required")
 	}
+	if p.computer.port == nil || p.computer.port.want.ResetMask&scanoutDataBridgeResetBit != 0 {
+		return nil, errors.New("native program cpuhdmi: F2SDRAM scanout bridge held in reset")
+	}
 	boot := p.loader.boot
 	if boot.cpu == nil || boot.readerMemoryRegion == nil ||
 		uint64(len(boot.readerMemoryRegion.Bytes)) < uint64(cg.FesDe25ScanoutAllocationBytes) ||

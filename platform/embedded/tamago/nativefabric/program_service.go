@@ -108,9 +108,10 @@ type programService struct {
 	computer       *ComputerSession
 	closed         bool
 	rearm          bool
-	backendClaimed bool
-	capabilities   uint32
-	execution      ProgramFetchObservation
+	backendClaimed            bool
+	capabilities              uint32
+	scanoutDMAReady           bool
+	execution                 ProgramFetchObservation
 	launchTrace    func(ProgramServiceStatus, string, error)
 	menu               *programServiceMenu
 	workerPool         *smp.Pool
@@ -249,6 +250,7 @@ func (p *programService) publish(view ProgramServiceStatus) {
 	p.view = view
 	if view.State != ProgramRunning {
 		p.capabilities = 0
+		p.scanoutDMAReady = false
 	}
 	p.viewMu.Unlock()
 }
@@ -556,6 +558,8 @@ func (s *ProgramService) launchWithRetainer(
 	p.viewMu.Lock()
 	p.execution, p.view = execution, view
 	p.capabilities = p.computer.Computer().Capabilities()
+	p.scanoutDMAReady = p.computer != nil && p.computer.port != nil &&
+		p.computer.port.want.ResetMask&scanoutDataBridgeResetBit == 0
 	p.devMode = development
 	p.devPersistent = persistent
 	p.activeDesc = activeDesc

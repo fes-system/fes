@@ -1341,8 +1341,15 @@ func TestDE25StandardCoreNetworkInMenuOnlyAndLiveKeyboard(t *testing.T) {
 		t.Fatalf("expected Keyboard while MAC active to succeed: %v", err)
 	}
 	if !c64LiveMailboxWord(uint32(cg.FesComputerOpcodeKeyboardEvent)<<24) ||
-		!c64LiveMailboxWord(uint32(cg.FesComputerOpcodeKeyboardStatus)<<24) {
-		t.Fatal("c64LiveMailboxWord rejected KeyboardEvent/KeyboardStatus")
+		!c64LiveMailboxWord(uint32(cg.FesComputerOpcodeKeyboardStatus)<<24) ||
+		!c64LiveMailboxWord(uint32(cg.FesComputerOpcodeMenuInfo)<<24) ||
+		!c64LiveMailboxWord(uint32(cg.FesComputerOpcodeMenuConfigure)<<24) ||
+		!c64LiveMailboxWord(uint32(cg.FesComputerOpcodeMenuControl)<<24) {
+		t.Fatal("c64LiveMailboxWord rejected KeyboardEvent/KeyboardStatus/MenuInfo/MenuConfigure/MenuControl")
+	}
+	if c64LiveMailboxWord(uint32(cg.FesComputerOpcodeMenuSubmit)<<24) ||
+		c64LiveMailboxWord(uint32(cg.FesComputerOpcodeExecution)<<24) {
+		t.Fatal("c64LiveMailboxWord unexpectedly allowed MenuSubmit/Execution")
 	}
 
 	status := f.s.Status()

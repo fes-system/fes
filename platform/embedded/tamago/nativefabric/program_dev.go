@@ -29,9 +29,10 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 	desc := p.activeDesc
 	romLink := p.activeROMLink
 	mediaUnits := p.mediaUnits
+	scanoutReady := p.scanoutDMAReady || p.sessionDisplayBackendOpen != nil || p.cpuHdmiBackendOpen != nil
 	p.viewMu.Unlock()
 
-	ifaces := activeProtocolInterfaces(desc, s.Capabilities(ProgramSession{p, v.Generation}))
+	ifaces := activeProtocolInterfaces(desc, s.Capabilities(ProgramSession{p, v.Generation}), scanoutReady)
 	gamepad := false
 	for _, c := range ifaces {
 		if (c.ID == "fes.gamepad" || c.ID == "fes.gamepad.ports") && c.Major == 1 && c.Minor == 0 {
@@ -93,11 +94,17 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 	return cps
 }
 
-func activeProtocolInterfaces(desc corepackage.Descriptor, capMask uint32) []protocol.RuntimeInterface {
+func activeProtocolInterfaces(desc corepackage.Descriptor, capMask uint32, scanoutReady bool) []protocol.RuntimeInterface {
 	byID := make(map[string]protocol.RuntimeInterface)
 	for _, iface := range desc.Interfaces {
 		if iface.ID == "" || iface.Major < 1 {
 			continue
+		}
+		if !scanoutReady {
+			switch iface.ID {
+			case cg.FesComputerInterfaceVideoSessionDisplayID, "fes.fabric.video.display-plane", runtimeadmission.DE25ScanoutInterfaceID:
+				continue
+			}
 		}
 		byID[iface.ID] = protocol.RuntimeInterface{
 			ID:    iface.ID,
