@@ -878,13 +878,15 @@ module pcp5_uv #(
         // compressed carry has no bit 0, which takes the one.
         u_past_v = compress(u_terms.sum, u_terms.carry, ~vpc);
         u_from_v = u_past_v.sum + (u_past_v.carry | 32'd1);
-        // Intervals may cross the 32-bit wrap. With one store, either region's
-        // first byte is inside the other iff the store begins inside V, or at
-        // most its own size less one below V. That second distance is the
-        // same difference negated: zero, or -1 to -3.
+        // Compared within the page, like the check on packets in flight: a
+        // store through another linear alias of V's page still lands on V.
+        // With one store, either region's first byte is inside the other iff
+        // the store begins inside V, or at most its own size less one below
+        // V. That second distance is the same difference negated: zero, or
+        // -1 to -3, modulo the page.
         patches_v = u.memory && u.store &&
-                    ((u_from_v[31:4] == 0 && u_from_v[3:0] < v.len) || u_from_v == 0 ||
-                     (&u_from_v[31:2] && !u.byte_size && (u.word_size ? u_from_v[1:0] == 3 : u_from_v[1:0] != 0)));
+                    ((u_from_v[11:4] == 0 && u_from_v[3:0] < v.len) || u_from_v[11:0] == 0 ||
+                     (&u_from_v[11:2] && !u.byte_size && (u.word_size ? u_from_v[1:0] == 3 : u_from_v[1:0] != 0)));
         // U must fit before pairing. Calculate the rest of the window
         // from U's length while the second instruction is being decoded.
         v_available = insn_count - {1'b0,u.len};
@@ -1465,8 +1467,8 @@ module pcp5_uv #(
         // the two-sided overlap test.
         assert (u_addr == plain_agu(u) && v_addr == plain_agu(v));
         assert (patches_v == (u.memory && u.store &&
-                              ((u_addr - vpc < {28'b0,v.len}) ||
-                               (vpc - u_addr < (u.byte_size ? 32'd1 : u.word_size ? 32'd2 : 32'd4)))));
+                              ((12'(u_addr - vpc) < {8'b0,v.len}) ||
+                               (12'(vpc - u_addr) < (u.byte_size ? 12'd1 : u.word_size ? 12'd2 : 12'd4)))));
         assert (!early_enable || load_announce == (announce && !announce_write));
         // A store is committed on the clock after its announcement, and a
         // reply never comes with the answer a store has yet to read.

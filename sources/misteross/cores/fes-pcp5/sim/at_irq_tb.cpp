@@ -1604,12 +1604,14 @@ void paged_packet_patch_streaming_group() {
 // once. The engine cut its next head after V, and cuts it again at V.
 // Elsewhere: the same store misses the code, and the two retire as a pair.
 // Push: U is a PUSH whose dword lands on V and the bytes after it.
+// Alias (paged): the store goes through the writable linear alias of the
+// code page, so only the page offsets match.
 void packet_patch_own_pair(bool paged, unsigned kind) {
-    enum { store, elsewhere, push };
+    enum { store, elsewhere, push, alias };
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
     constexpr unsigned start=0x3010, pushed=0x9090f441;  // INC ECX; HLT
-    const unsigned v=kind==push ? start+6 : start+7, at=kind==elsewhere ? 0x7000 : v;
+    const unsigned v=kind==push ? start+6 : start+7, at=kind==elsewhere ? 0x7000 : kind==alias ? v+0x3000 : v;
     if (paged) paged_packet_entry(m,start,pushed); else flat_packet_entry(m,start,pushed);
     if (kind==push)
         m.put(start,{0xbc,uint8_t(v+4),uint8_t((v+4)>>8),0,0,       // MOV ESP,V+4
@@ -4447,7 +4449,7 @@ int main() {
         paged_packet_patch_behind_held_store();
         paged_packet_reset_drains_buffer();
         paged_packet_patch_streaming_group();
-        for (bool paged : {false,true}) for (unsigned kind=0;kind<3;++kind) packet_patch_own_pair(paged,kind);
+        for (bool paged : {false,true}) for (unsigned kind=0;kind<3+paged;++kind) packet_patch_own_pair(paged,kind);
         paged_packet_dma_behind_buffered_store(false); paged_packet_dma_behind_buffered_store(true);
         std::cout<<"PASS PCP5 write buffer: two stores, refills and loads behind them, code patches\n";
         paged_packet_load_chain();
