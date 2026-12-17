@@ -63,8 +63,7 @@ if {[info exists fes_de25_min_scanout_base]} {
 # Quartus Router may clone CDC launch/capture FFs as foo~DUPLICATE[0-9]* for routability.
 # Verify the logical register set equals $expected fail-closed while returning all physical
 # copies so every replica inherits the same cross-clock constraints.
-# Optional $minimum: accept $minimum..$expected logical registers instead of exactly $expected.
-proc _min_scanout_logical_regs {base patterns expected err_msg {minimum ""}} {
+proc _min_scanout_logical_regs {base patterns expected err_msg} {
     set full_patterns {}
     foreach pat $patterns {
         lappend full_patterns "${base}|${pat}" "${base}|${pat}~DUPLICATE*"
@@ -80,12 +79,8 @@ proc _min_scanout_logical_regs {base patterns expected err_msg {minimum ""}} {
         dict set logical_seen $logical 1
     }
     set logical_count [dict size $logical_seen]
-    if {$minimum eq ""} {
-        if {$logical_count != $expected} {
-            error "${err_msg} (expected ${expected} logical regs, got $logical_count, physical [get_collection_size $col])"
-        }
-    } elseif {$logical_count < $minimum || $logical_count > $expected} {
-        error "${err_msg} (expected ${minimum}..${expected} logical regs, got $logical_count, physical [get_collection_size $col])"
+    if {$logical_count != $expected} {
+        error "${err_msg} (expected ${expected} logical regs, got $logical_count, physical [get_collection_size $col])"
     }
     return $col
 }
@@ -132,18 +127,24 @@ foreach {label src dst_pin dst_next} {
 foreach {label src dst expected} {
     arm_crop       {arm_crop_sys} {armed_crop_pix} 1
     frame_start_ok {frame_started_ok_pix} {frame_started_ok_cap} 1
-    frame_end_meta {frame_complete_ok_pix frame_underflow_pix fault_h_pix[*] fault_v_pix[*] fault_lane_pix[*]}
-        {frame_complete_ok_cap frame_underflow_cap fault_h_cap[*] fault_v_cap[*] fault_lane_cap[*]} 25
+    frame_end_meta {frame_underflow_pix fault_h_pix[*] fault_v_pix[*] fault_lane_pix[*]}
+        {frame_underflow_cap fault_h_cap[*] fault_v_cap[*] fault_lane_cap[*]} 24
 } {
     set launches [_min_scanout_logical_regs $min_base $src $expected "DE25 minimal scanout held $label bundle launch endpoints changed"]
-    if {$label eq "frame_end_meta"} {
-        # Relaxed (#452): some fits drop one frame_end_meta capture register after placement
-        # (expected 25, got 24; suspected unused frame_complete_ok_cap). Accept 24 or 25 here only;
-        # the launch side and all other counts stay exact. Deano, 16 Dec 2026.
-        set captures [_min_scanout_logical_regs $min_base $dst $expected "DE25 minimal scanout held $label bundle capture endpoints changed" 24]
-    } else {
-        set captures [_min_scanout_logical_regs $min_base $dst $expected "DE25 minimal scanout held $label bundle capture endpoints changed"]
-    }
+    set captures [_min_scanout_logical_regs $min_base $dst $expected "DE25 minimal scanout held $label bundle capture endpoints changed"]
+    set_net_delay -max 9.500 -from $launches -to $captures
+    set_data_delay 9.500 -from $launches -to $captures
+    set_max_skew 9.500 -from $launches -to $captures
+    set_max_delay 9.500 -from $launches -to $captures
+    set_min_delay 0.000 -from $launches -to $captures
+}
+
+# Optional COMPLETE_FRAME_ACK=1 crossing: absent when COMPLETE_FRAME_ACK=0, exact 1->1 when enabled.
+set complete_ack_src [get_registers -nowarn "${min_base}|g_complete_frame_ack|frame_complete_ok_pix*"]
+set complete_ack_dst [get_registers -nowarn "${min_base}|g_complete_frame_ack|frame_complete_ok_cap*"]
+if {[get_collection_size $complete_ack_src] != 0 || [get_collection_size $complete_ack_dst] != 0} {
+    set launches [_min_scanout_logical_regs $min_base {g_complete_frame_ack|frame_complete_ok_pix} 1 "DE25 minimal scanout held frame_complete_ok launch endpoints changed"]
+    set captures [_min_scanout_logical_regs $min_base {g_complete_frame_ack|frame_complete_ok_cap} 1 "DE25 minimal scanout held frame_complete_ok capture endpoints changed"]
     set_net_delay -max 9.500 -from $launches -to $captures
     set_data_delay 9.500 -from $launches -to $captures
     set_max_skew 9.500 -from $launches -to $captures
