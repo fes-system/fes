@@ -1,4 +1,4 @@
-# DE25 MiSTer shell (`fes.mister-shell` 1.2)
+# DE25 MiSTer shell (`fes.mister-shell` 1.3)
 
 This shell runs an upstream-shaped MiSTer core on the DE25-Nano. The core
 keeps its own `emu` module and its `hps_io`. The shell stands in for
@@ -28,10 +28,14 @@ records why ports are forks behind one versioned shell. The contract is
   registers, FAULT, PICTURE and UART. A GPO write while one is in flight is
   dropped and recorded in FAULT, so the host polls `GPO_BUSY` first. Nothing
   here can hold the bus.
-- **Video.** `fes_mister_scaler.v` places the core's native picture,
-  integer-scaled, in the board's fixed 1280x720 raster. It reads the core's
-  `VIDEO_ARX`/`VIDEO_ARY` and `HDMI_WIDTH`/`HDMI_HEIGHT`. A new geometry is
-  applied at a frame boundary, after the picture has gone invalid.
+- **Video (1.3 CPU-HDMI capture).** `fes_mister_capture.v` measures the core's
+  native picture in `clk_vid` (up to `800x600`, packed as RGB565 `FV56` into a
+  2-bank M20K line buffer) and streams lines in `machine_clk` into
+  `fes_de25_raw_capture_dyn` and the HPS DDR capture window
+  (`fes.fabric.de25-hps-window` / `fes.capture.de25-native`) so Cortex-A76 CPU
+  HDMI scales, applies Screen FX/CRT, and composites overlays onto
+  `fes_de25_min_scanout`. `MENU_CONTROL(index=1)` handles presenter
+  suppression and `960x720` crop control.
 - **Audio.** The core's left and right 16-bit samples are mixed into the
   board's one PCM sample stream, which plays on both HDMI channels.
 - **Clocks.** `CLK_50M` is the board's 50 MHz `CLOCK1_50` itself, as a

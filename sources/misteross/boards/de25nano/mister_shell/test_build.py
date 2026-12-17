@@ -102,10 +102,7 @@ def tree(directory, *, sdc="derive_pll_clocks\nderive_clock_uncertainty\n"):
 
 
 def shell_sources():
-    sources = {build.SHELL + name: (ROOT / build.SHELL / name).read_bytes()
-               for name in build.LOCAL_FILES if (ROOT / build.SHELL / name).is_file()}
-    for name in (*build.CLOCK_RTL, "pll_calc.py"):
-        sources[build.CLOCK + name] = (ROOT / build.CLOCK / name).read_bytes()
+    sources = {path: (ROOT / path).read_bytes() for path in build.SOURCES if (ROOT / path).is_file()}
     return sources
 
 
@@ -397,7 +394,7 @@ proc set_false_path {args} {lappend ::cuts $args}
             (root / "Core.sdc").write_text("set_false_path -from *\n")
             refused = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        self.assertIn("fes.mister-shell 1.2 accepts", accepted.stdout)
+        self.assertIn("fes.mister-shell 1.3 accepts", accepted.stdout)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("Core.sdc:1: a port's own timing constraints", refused.stderr)
 
@@ -593,25 +590,44 @@ proc set_false_path {args} {lappend ::cuts $args}
 
     def test_uses_minimal_scanout_and_clk_sys_avalon_bindings(self):
         self.assertIs(build.MINIMAL_SCANOUT, True)
+        self.assertIs(build.WINDOW, True)
         with tempfile.TemporaryDirectory() as directory:
             spec = build.port_spec(tree(directory), "mister.core")
         self.assertIs(spec.MINIMAL_SCANOUT, True)
+        self.assertIs(spec.WINDOW, True)
         files, _ = build.component_files(spec, shell_sources())
         tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
         self.assertIn("fes_de25_min_scanout.v", tcl)
         self.assertIn("fes_de25_min_session_display.v", tcl)
+        self.assertIn("fes_mister_capture.v", tcl)
+        self.assertIn("fes_de25_raw_capture_dyn.v", tcl)
+        self.assertIn("fes_de25_hps_window_capture.v", tcl)
+        self.assertIn("fes_de25_hps_window_control.v", tcl)
         self.assertIn("pixel_clk pixel_clk pixel_reset pixel_reset_n", tcl)
         self.assertIn("avs scanout_ clk_sys reset 7 128", tcl)
+        self.assertIn("window window_ clk_sys system_reset 6 64", tcl)
         self.assertIn("set_interface_property avm associatedClock clk_sys", tcl)
+        self.assertIn("foreach {name width} {win 128}", tcl)
+        self.assertIn("set_interface_property $name associatedClock machine_clk", tcl)
         self.assertIn("add_interface_port reset scanout_reset_n reset_n Input 1", tcl)
+        self.assertNotIn("fes_mister_scaler.v", tcl)
         self.assertNotIn("fes_de25_session_display.v", tcl)
         self.assertNotIn("fes_menu_video.v", tcl)
 
 
 class PortInterfacesTest(unittest.TestCase):
     def test_a_port_that_names_file_types_requires_the_file_pair(self):
-        shell = [name for name, _, _ in build.port_interfaces()]
-        self.assertEqual(shell, [*build.SHELL_INTERFACES, "fes.fabric.de25-scanout"])
+        shell = [item[:3] for item in build.port_interfaces()]
+        self.assertEqual(
+            shell,
+            [
+                *((name, 1, 0) for name in build.SHELL_INTERFACES),
+                ("fes.fabric.de25-scanout", 1, 3),
+                ("fes.fabric.de25-hps-window", 1, 0),
+                ("fes.memory.hps-ddr", 1, 0),
+                ("fes.capture.de25-native", 1, 0),
+            ],
+        )
         self.assertEqual(build.port_interfaces({"media_profile": {"extensions": []}}), build.port_interfaces())
         files = build.port_interfaces({"media_profile": {"extensions": [".nes", ".fds"]}})
         self.assertEqual(files[:-2], build.port_interfaces())

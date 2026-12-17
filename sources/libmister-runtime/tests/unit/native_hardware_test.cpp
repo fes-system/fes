@@ -7449,59 +7449,87 @@ bool HasSessionDisplayForTest(const mister::CoreDescriptor&);
 // offered up to the stream's own limit, on the DE25 as on the host model.
 static void TestDe25MisterShellPortOffersItsFileStream()
 {
- using namespace mister;using namespace mister::native;
+ using namespace mister;using namespace mister::native;using namespace mister::native::generated;
  namespace dm=mister_test::de25_menu;
- for(bool files:{false,true}) {
-  Fixture base;dm::Operations operations;
-  LinuxDe25Menu presenter(operations.clock,operations,5);De25MenuCoreDriver menu_driver(presenter);
-  dm::SessionControl shell_display(operations);presenter.SetMisterShellEndpoint(shell_display);
-  RecordingDriver computer(base.events),shell(base.events);De25VideoBringup video;
-  NativeHardware hardware(base.opener,base.fpga,video,video,base.input,base.input_identity,
-   operations.clock,base.log,base.idle,{},nullptr,{"/tmp"},SplashIdle(),&presenter,&presenter,nullptr,
-   NativePlatform::de25_nano,&computer,&menu_driver,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,
-   nullptr,nullptr,&shell);
-  TempDirectory menu,port;
-  auto manifest=ReadText("tests/fixtures/core-bundle-v2/manifests/valid-basic.toml");
-  ReplaceAll(&manifest,"de10_nano","de25_nano");ReplaceAll(&manifest,"5CSEBA6U23I7","A5EB013BB23BE4SCS");
-  auto menu_manifest=manifest;
-  ReplaceAll(&menu_manifest,"fes.pong","fes.menu");ReplaceAll(&menu_manifest,"fes-gp-v1","de25-linux-menu-v1");
-  ReplaceAll(&menu_manifest,"fes.simple-game","fes.application");ReplaceAll(&menu_manifest,"fes.gamepad","fes.video.menu-display");
-  ReplaceAll(&menu_manifest,"0123456789abcdef0123456789abcdef","0123456789abcdeffedcba9876543210");
-  menu_manifest+="\n[[interfaces]]\nid=\"fes.fabric.de25-scanout\"\nmajor=1\nminor=3\nrequired=true\n";
-  auto port_manifest=manifest;
-  ReplaceAll(&port_manifest,"fes.pong","mister.nes");ReplaceAll(&port_manifest,"fes-gp-v1","de25-mister-shell-v1");
-  ReplaceAll(&port_manifest,"fes.simple-game","fes.mister-shell");ReplaceAll(&port_manifest,"fes.gamepad","fes.audio.pcm-s16-stereo-48k");
-  // A port's ABI minor is the shell's own, as the producer declares it.
-  ReplaceAll(&port_manifest,"id = \"fes.mister-shell\"\nmajor = 1\nminor = 0",
-   "id = \"fes.mister-shell\"\nmajor = 1\nminor = "+std::to_string(generated::FesMisterShellABIMinor));
-  // The session display plane is granted to the build the fake owner holds.
-  ReplaceAll(&port_manifest,"0123456789abcdef0123456789abcdef","0123456789abcdeffedcba9876543210");
-  for(const char* id:{"fes.video.session-display","fes.fabric.video.display-plane","fes.gamepad"})
-   port_manifest+=std::string("\n[[interfaces]]\nid=\"")+id+"\"\nmajor=1\nminor=0\nrequired=true\n";
-  port_manifest+="\n[[interfaces]]\nid=\"fes.fabric.de25-scanout\"\nmajor=1\nminor=3\nrequired=true\n";
-  if(files)
-   for(const char* id:{"fes.media.blob","fes.media.blob-stream"})
+ for(bool windowed:{false,true}) {
+  for(bool files:{false,true}) {
+   Fixture base;dm::Operations operations;
+   LinuxDe25Menu presenter(operations.clock,operations,5);De25MenuCoreDriver menu_driver(presenter);
+   dm::SessionControl shell_display(operations);presenter.SetMisterShellEndpoint(shell_display);
+   RecordingDriver computer(base.events),shell(base.events);De25VideoBringup video;
+   NativeHardware hardware(base.opener,base.fpga,video,video,base.input,base.input_identity,
+    operations.clock,base.log,base.idle,{},nullptr,{"/tmp"},SplashIdle(),&presenter,&presenter,nullptr,
+    NativePlatform::de25_nano,&computer,&menu_driver,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,
+    nullptr,nullptr,&shell);
+   struct MisterWindowOwner final : De25WindowOperations {
+    explicit MisterWindowOwner(const std::string& build) {
+     assert(De25BuildWords(build,&grant.build_id).ok());
+     grant.generation=3;grant.version=FesDe25HpsWindowVersion;grant.span=FesDe25HpsWindowSpan;
+     grant.status=FesDe25HpsWindowStatusGranted|FesDe25HpsWindowStatusHeld|FesDe25HpsWindowStatusDrained;
+    }
+    bool Available() override { return true; }
+    Error Allocate(int* w) override { *w=40; return {}; }
+    Error Info(int,De25WindowGrant* out) override { *out=grant; return {}; }
+    Error Grant(int,std::uint64_t,std::uint64_t,int* fd) override { *fd=41; return {}; }
+    Error Map(int,std::size_t,void**) override { return {}; }
+    void Unmap(void*,std::size_t) override {}
+    Error Revoke(int) override { return {}; }
+    Error Release(int) override { return {}; }
+    void Close(int) override {}
+    De25WindowGrant grant;
+   } owner("0123456789abcdeffedcba9876543210");
+   De25HpsWindow window(owner);
+   if(windowed)hardware.SetHpsWindow(&window);
+   TempDirectory menu,port;
+   auto manifest=ReadText("tests/fixtures/core-bundle-v2/manifests/valid-basic.toml");
+   ReplaceAll(&manifest,"de10_nano","de25_nano");ReplaceAll(&manifest,"5CSEBA6U23I7","A5EB013BB23BE4SCS");
+   auto menu_manifest=manifest;
+   ReplaceAll(&menu_manifest,"fes.pong","fes.menu");ReplaceAll(&menu_manifest,"fes-gp-v1","de25-linux-menu-v1");
+   ReplaceAll(&menu_manifest,"fes.simple-game","fes.application");ReplaceAll(&menu_manifest,"fes.gamepad","fes.video.menu-display");
+   ReplaceAll(&menu_manifest,"0123456789abcdef0123456789abcdef","0123456789abcdeffedcba9876543210");
+   menu_manifest+="\n[[interfaces]]\nid=\"fes.fabric.de25-scanout\"\nmajor=1\nminor=3\nrequired=true\n";
+   auto port_manifest=manifest;
+   ReplaceAll(&port_manifest,"fes.pong","mister.nes");ReplaceAll(&port_manifest,"fes-gp-v1","de25-mister-shell-v1");
+   ReplaceAll(&port_manifest,"fes.simple-game","fes.mister-shell");ReplaceAll(&port_manifest,"fes.gamepad","fes.audio.pcm-s16-stereo-48k");
+   const std::uint16_t minor=windowed?generated::FesMisterShellABIMinor:2;
+   ReplaceAll(&port_manifest,"id = \"fes.mister-shell\"\nmajor = 1\nminor = 0",
+    "id = \"fes.mister-shell\"\nmajor = 1\nminor = "+std::to_string(minor));
+   ReplaceAll(&port_manifest,"0123456789abcdef0123456789abcdef","0123456789abcdeffedcba9876543210");
+   for(const char* id:{"fes.video.session-display","fes.fabric.video.display-plane","fes.gamepad"})
     port_manifest+=std::string("\n[[interfaces]]\nid=\"")+id+"\"\nmajor=1\nminor=0\nrequired=true\n";
-  menu.File("manifest.toml",menu_manifest);port.File("manifest.toml",port_manifest);
-  const auto payload=ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf");
-  menu.File("core.rbf",payload);port.File("core.rbf",payload);
-  OpenedCorePackage menu_package,port_package;
-  assert(OpenCorePackage(menu.path,"",&menu_package).ok()&&OpenCorePackage(port.path,"",&port_package).ok());
-  Runtime runtime(hardware,base.log);
-  assert(runtime.Start(menu.path,menu_package.package_id).ok());
-  const auto loaded=runtime.LoadCore(port.path,port_package.package_id);
-  if(!loaded.ok())fprintf(stderr,"DE25 MiSTer shell port: %s (%s)\n",loaded.message.c_str(),loaded.phase.c_str());
-  assert(loaded.ok()&&runtime.status().state==State::running_development);
-  const auto& capabilities=runtime.status().capabilities;
-  assert(capabilities.active_interfaces.size()==(files?8U:6U));
-  const bool streams=std::any_of(capabilities.active_interfaces.begin(),capabilities.active_interfaces.end(),
-   [](const SupportedInterface& item){return item.id=="fes.media.blob-stream";});
-  assert(streams==files);
-  assert(capabilities.media_stream.interface.id==(files?"fes.media.blob-stream":""));
-  if(files)
-   assert(capabilities.media_stream.max_bytes==generated::FesSimpleComputerMediaStreamMaxBytes&&
-    capabilities.media_stream.min_bytes==generated::FesSimpleComputerMediaStreamMinBytes);
-  assert(runtime.Stop().ok());
+   port_manifest+="\n[[interfaces]]\nid=\"fes.fabric.de25-scanout\"\nmajor=1\nminor=3\nrequired=true\n";
+   if(windowed) {
+    for(const char* id:{"fes.fabric.de25-hps-window","fes.memory.hps-ddr"})
+     port_manifest+=std::string("\n[[interfaces]]\nid=\"")+id+"\"\nmajor=1\nminor=0\nrequired=true\n";
+    port_manifest+="\n[[interfaces]]\nid=\"fes.capture.de25-native\"\nmajor=1\nminor=0\nrequired=false\n";
+   }
+   if(files)
+    for(const char* id:{"fes.media.blob","fes.media.blob-stream"})
+     port_manifest+=std::string("\n[[interfaces]]\nid=\"")+id+"\"\nmajor=1\nminor=0\nrequired=true\n";
+   menu.File("manifest.toml",menu_manifest);port.File("manifest.toml",port_manifest);
+   const auto payload=ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf");
+   menu.File("core.rbf",payload);port.File("core.rbf",payload);
+   OpenedCorePackage menu_package,port_package;
+   assert(OpenCorePackage(menu.path,"",&menu_package).ok()&&OpenCorePackage(port.path,"",&port_package).ok());
+   Runtime runtime(hardware,base.log);
+   assert(runtime.Start(menu.path,menu_package.package_id).ok());
+   const auto loaded=runtime.LoadCore(port.path,port_package.package_id);
+   if(!loaded.ok())fprintf(stderr,"DE25 MiSTer shell port: %s (%s)\n",loaded.message.c_str(),loaded.phase.c_str());
+   assert(loaded.ok()&&runtime.status().state==State::running_development);
+   const auto& capabilities=runtime.status().capabilities;
+   assert(capabilities.active_interfaces.size()==(windowed?(files?11U:9U):(files?8U:6U)));
+   const bool streams=std::any_of(capabilities.active_interfaces.begin(),capabilities.active_interfaces.end(),
+    [](const SupportedInterface& item){return item.id=="fes.media.blob-stream";});
+   assert(streams==files);
+   const bool cap=std::any_of(capabilities.active_interfaces.begin(),capabilities.active_interfaces.end(),
+    [](const SupportedInterface& item){return item.id=="fes.capture.de25-native"&&item.major==1&&item.minor==0;});
+   assert(cap==windowed);
+   assert(capabilities.media_stream.interface.id==(files?"fes.media.blob-stream":""));
+   if(files)
+    assert(capabilities.media_stream.max_bytes==generated::FesSimpleComputerMediaStreamMaxBytes&&
+     capabilities.media_stream.min_bytes==generated::FesSimpleComputerMediaStreamMinBytes);
+   assert(runtime.Stop().ok());
+  }
  }
 }
 
@@ -7535,6 +7563,18 @@ static void TestMisterShellContractTakesTheFilePair()
  auto optional=files;optional.interfaces.back().required=false;
  auto other=files;other.interfaces.back().id="fes.media.zx81-tape";
  for(const auto& bad:{blob,stream,optional,other})
+  assert(CheckDe25MisterShellContract(bad).code==mister::ErrorCode::unsupported_interface);
+ auto cap=mister_test::De25MisterShellCaptureDescriptor();
+ assert(CheckDe25MisterShellContract(cap).ok());
+ auto cap_files=cap;
+ cap_files.interfaces.push_back({"fes.media.blob",1,0,true});
+ cap_files.interfaces.push_back({"fes.media.blob-stream",1,0,true});
+ assert(CheckDe25MisterShellContract(cap_files).ok());
+ auto old_win=cap;old_win.abi.minor=2;
+ auto req_cap=cap;req_cap.interfaces.back().required=true;
+ auto no_win=cap;no_win.interfaces.pop_back();no_win.interfaces.pop_back();
+ auto legacy_cap=shell;legacy_cap.interfaces.push_back({"fes.capture.de25-native",1,0,false});
+ for(const auto& bad:{old_win,req_cap,no_win,legacy_cap})
   assert(CheckDe25MisterShellContract(bad).code==mister::ErrorCode::unsupported_interface);
 }
 

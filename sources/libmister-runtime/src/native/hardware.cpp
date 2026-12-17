@@ -218,7 +218,8 @@ bool RequiresHpsDdr(const CoreDescriptor& descriptor)
 		descriptor.target.programming_profile == "mister-gba-v1") return true;
 	if (descriptor.abi.id != generated::FesApplicationABIID &&
 		descriptor.abi.id != generated::FesSimpleComputerABIID &&
-		descriptor.abi.id != generated::FesComputerABIID) return false;
+		descriptor.abi.id != generated::FesComputerABIID &&
+		descriptor.abi.id != generated::FesMisterShellABIID) return false;
 	for (const CoreInterface& interface : descriptor.interfaces)
 		if (interface.id == generated::FesApplicationInterfaceMemoryHpsDdrID &&
 			interface.required &&
@@ -1267,12 +1268,17 @@ Capabilities NativeHardware::capabilities() const
    result.programming_profiles.push_back("de25-mister-shell-v1");
    SupportedABI shell;
    shell.id = generated::FesMisterShellABIID; shell.major = generated::FesMisterShellABIMajor;
-   shell.minor = generated::FesMisterShellABIMinor;
-   shell.interfaces = {{"fes.audio.pcm-s16-stereo-48k",1,0}, {"fes.fabric.de25-scanout",1,3},
-    {"fes.fabric.video.display-plane",1,0}, {"fes.gamepad",1,0},
-    {generated::FesSimpleComputerInterfaceMediaBlobID,1,0},
-    {generated::FesSimpleComputerInterfaceMediaBlobStreamID,1,0},
-    {"fes.video.fixed-720p60",1,0}, {"fes.video.session-display",1,0}};
+   shell.minor = HpsDdrAvailable() ? generated::FesMisterShellABIMinor : 2;
+   shell.interfaces = {{"fes.audio.pcm-s16-stereo-48k",1,0}};
+   if (HpsDdrAvailable()) shell.interfaces.push_back({"fes.fabric.de25-hps-window",1,0});
+   shell.interfaces.push_back({"fes.fabric.de25-scanout",1,3});
+   shell.interfaces.push_back({"fes.fabric.video.display-plane",1,0});
+   shell.interfaces.push_back({"fes.gamepad",1,0});
+   shell.interfaces.push_back({generated::FesSimpleComputerInterfaceMediaBlobID,1,0});
+   shell.interfaces.push_back({generated::FesSimpleComputerInterfaceMediaBlobStreamID,1,0});
+   if (HpsDdrAvailable()) shell.interfaces.push_back({"fes.memory.hps-ddr",1,0});
+   shell.interfaces.push_back({"fes.video.fixed-720p60",1,0});
+   shell.interfaces.push_back({"fes.video.session-display",1,0});
    result.abis.push_back(std::move(shell));
   }
   if (pr_shell_driver_ != nullptr && active_driver_ == pr_shell_driver_ && pr_shell_descriptor_) {
