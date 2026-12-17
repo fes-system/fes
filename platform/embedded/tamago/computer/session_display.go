@@ -186,8 +186,16 @@ func (c *Computer) QuiesceSessionDisplay(ctx context.Context) (info SessionDispl
 		return SessionDisplayInfo{}, err
 	}
 	defer func() { o.finish(err) }()
-	if err := o.mutate(g.FesComputerOpcodeMenuControl, 0, sessionDisplayControlQuiesce); err != nil {
+	maxPolls := c.limits.MaxPolls
+	if maxPolls < 512 {
+		maxPolls = 512
+	}
+	resp, err := o.exchangeWithPolls(g.FesComputerOpcodeMenuControl, 0, sessionDisplayControlQuiesce, maxPolls, true)
+	if err != nil {
 		return SessionDisplayInfo{}, err
+	}
+	if resp != 0 {
+		return SessionDisplayInfo{}, ErrProtocol
 	}
 	info, err = o.readSessionDisplayInfo()
 	if err != nil {

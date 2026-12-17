@@ -399,7 +399,7 @@ static void test_program_role_admission(void)
     /* Without shared_core_shell enabled, capture must reject ROLE_PR_SHELL. */
     assert(fes_nano_program_capture(&p, 17U, 4U) != 0);
 
-    /* With shared_core_shell enabled, capture admits ROLE_PR_SHELL. */
+    /* With shared_core_shell enabled, capture admits ROLE_PR_SHELL and ROLE_STANDARD. */
     memset(&p, 0, sizeof(p));
     assert(fes_nano_program_init(&p, (struct fes_nano_program_ops){&p, prog_guard, prog_read},
                                  ctx, FES_NANO_PROGRAM_MAX_BYTES, chunk, 1U) == 0);
@@ -410,6 +410,18 @@ static void test_program_role_admission(void)
     uint32_t role = 0, abi = 0;
     assert(fes_nano_program_role(&p, &role, &abi) == 0);
     assert(role == FES_NANO_PROGRAM_ROLE_PR_SHELL && abi == FES_NANO_PROGRAM_PR_SHELL_ABI);
+
+    put_le32(prog_hdr + FES_NANO_PROGRAM_ROLE_OFFSET, FES_NANO_PROGRAM_ROLE_STANDARD);
+    put_le32(prog_hdr + FES_NANO_PROGRAM_ROLE_OFFSET + 4U, FES_NANO_PROGRAM_STANDARD_ABI);
+    memset(&p, 0, sizeof(p));
+    assert(fes_nano_program_init(&p, (struct fes_nano_program_ops){&p, prog_guard, prog_read},
+                                 ctx, FES_NANO_PROGRAM_MAX_BYTES, chunk, 1U) == 0);
+    assert(fes_nano_program_enable_rom(&p, rom_read_zero) == 0);
+    assert(fes_nano_program_enable_roles(&p) == 0);
+    assert(fes_nano_program_enable_shared_core_shell(&p) == 0);
+    assert(fes_nano_program_capture(&p, 17U, 4U) == 0);
+    assert(fes_nano_program_role(&p, &role, &abi) == 0);
+    assert(role == FES_NANO_PROGRAM_ROLE_STANDARD && abi == FES_NANO_PROGRAM_STANDARD_ABI);
 }
 
 static void test_scanout_stop_and_clear(void)
@@ -433,6 +445,22 @@ static void test_scanout_stop_and_clear(void)
     assert(sim_stop_count == 1U && sim_clear_count == 1U && sim_snapshot_count == 1U);
     assert((sim_sc_status & (TEST_SC_CONFIGURED | TEST_SC_DRAINED | TEST_SC_BUSY)) == TEST_SC_DRAINED);
     assert(fes_nano_fabric_stopped(&stop) == 0);
+
+    /* Standard cores with FES_NANO_PR_SHELL=1 must also stop and CLEAR SC_CONFIGURED. */
+    struct fes_nano_fabric_stop std_stop = stop;
+    std_stop.abi = FES_NANO_PROGRAM_STANDARD_ABI;
+    std_stop.io = (struct fes_nano_fabric_stop_io){NULL, sim_sc_owns, sim_sc_read, sim_sc_write, sim_sc_wait};
+    std_stop.done = std_stop.attempted = std_stop.disable_issued = std_stop.failed = 0;
+    std_stop.probe.done = std_stop.probe.attempted = std_stop.probe.failed = 0;
+    struct fes_nano_fabric_stop std_stop2 = std_stop;
+    sim_sc_status = TEST_SC_DRAINED;
+    assert(fes_nano_fabric_scanout_ready(&std_stop2) == 0);
+    sim_sc_status = TEST_SC_CONFIGURED | TEST_SC_DISPLAY_READY | TEST_SC_BUSY;
+    sim_clear_count = sim_stop_count = sim_snapshot_count = 0;
+    assert(fes_nano_fabric_stop(&std_stop) == 0);
+    assert(sim_stop_count == 1U && sim_clear_count == 1U && sim_snapshot_count == 1U);
+    assert((sim_sc_status & (TEST_SC_CONFIGURED | TEST_SC_DRAINED | TEST_SC_BUSY)) == TEST_SC_DRAINED);
+    assert(fes_nano_fabric_stopped(&std_stop) == 0);
 }
 
 static void test_pr_prepare_and_finish(void)

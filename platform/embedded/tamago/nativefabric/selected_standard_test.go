@@ -32,6 +32,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
@@ -1233,11 +1234,11 @@ type standardScopedCPU struct {
 
 func (c *standardScopedCPU) Invoke(a [7]uint64) ([4]uint64, error) {
 	if a[0] == uint64(g.FesEmbeddedC64ScopeCall) {
-		if !c.active && c.system.kind == programRoleStandard && c.system.state.ResetMask == 13 &&
+		if !c.active && c.system.kind == programRoleStandard && c.system.state.ResetMask == 5 &&
 			a == [7]uint64{uint64(g.FesEmbeddedC64ScopeCall), 0, c.owner, uint64(g.FesEmbeddedC64ScopeCookie), c.system.state.Generation} {
 			return [4]uint64{0, uint64(g.FesEmbeddedC64ScopeTag) << 32, c.system.state.Generation, c.mac}, nil
 		}
-		if !c.active || c.system.kind != programRoleStandard || c.system.state.ResetMask != 13 ||
+		if !c.active || c.system.kind != programRoleStandard || c.system.state.ResetMask != 5 ||
 			a != [7]uint64{uint64(g.FesEmbeddedC64ScopeCall), c.mac, c.owner, uint64(g.FesEmbeddedC64ScopeCookie), c.system.state.Generation} {
 			return [4]uint64{uint64(g.FesEmbeddedC64ScopeRejected), uint64(g.FesEmbeddedC64ScopeTag) << 32}, nil
 		}
@@ -1359,6 +1360,12 @@ func TestDE25StandardCoreNetworkInMenuOnlyAndLiveKeyboard(t *testing.T) {
 		t.Fatalf("authenticated lease did not use live standard-core proof: lease=%+v err=%v checks=%d before=%d", lease, err, scopeCPU.checks, beforeChecks)
 	}
 	info, err := authenticated.Status(ctx)
+	if !f.s.state.scanoutDMAReady || f.s.state.computer.port.want.ResetMask != 5 || f.s.state.computer.port.want.MastersContained {
+		t.Fatalf("expected standard core F2SDRAM released on launch: scanoutReady=%v want=%+v", f.s.state.scanoutDMAReady, f.s.state.computer.port.want)
+	}
+	if !protocol.SessionDisplayCapable(info.CorePackage) {
+		t.Fatalf("expected SessionDisplayCapable=true for launched standard core, got %+v", info.CorePackage.ActiveInterfaces)
+	}
 	if err != nil || info.State != "active" || info.ObservedCore == nil || *info.ObservedCore != "fes.zx80" ||
 		info.CorePackage == nil || info.CorePackage.PackageID != status.Identity.PackageID || scopeCPU.checks != beforeChecks+2 {
 		t.Fatalf("ordinary target status lost running standard core: info=%+v err=%v checks=%d before=%d", info, err, scopeCPU.checks, beforeChecks)

@@ -151,3 +151,72 @@ func TestSessionDisplayCpuHdmiControls(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionDisplayQuiesceWaitsPastSmallMaxPolls(t *testing.T) {
+	want := wanted()
+	want.Capabilities |= g.FesComputerCapabilityVideoSessionDisplay
+	f := fixture(want)
+
+	flags := sessionDisplayStateConfigured | sessionDisplayStateEnabled
+	pendingQuiescePolls := 0
+	var quiesceWord uint32
+	f.writeHook = func(word uint32) error {
+		f.gpo = word
+		f.gpi = g.FesComputerSignature
+		op := (word >> 24) & 0x7f
+		idx := uint8((word >> 16) & 0xff)
+		arg := uint16(word & 0xffff)
+		if op == g.FesComputerOpcodeMenuControl && arg == sessionDisplayControlQuiesce {
+			quiesceWord = word
+			pendingQuiescePolls = 12
+			f.status = g.FesDe25ComputerStatusReady | g.FesDe25ComputerStatusBusy
+			return nil
+		}
+		f.status = g.FesDe25ComputerStatusReady
+		if word&g.FesComputerRequestMask != 0 {
+			f.gpi |= g.FesComputerAckMask
+		}
+		switch op {
+		case g.FesComputerOpcodeIdentity:
+			f.gpi |= uint32(f.words[idx])
+		case g.FesComputerOpcodeMenuInfo:
+			words := [18]uint16{
+				sessionDisplayMenuWidth, sessionDisplayMenuHeight, sessionDisplayMenuStride,
+				uint16(sessionDisplayMenuFrameBytes & 0xffff), uint16(sessionDisplayMenuFrameBytes >> 16),
+				uint16(sessionDisplayMenuSlotBytes & 0xffff), uint16(sessionDisplayMenuSlotBytes >> 16),
+				sessionDisplayPixelFormatPremultRGBA, sessionDisplayMenuSlotCount, flags,
+				1, 0, 0, 0,
+				10, 20, 640, 480,
+			}
+			f.gpi |= uint32(words[idx])
+		}
+		return nil
+	}
+	origRead := f.readHook
+	f.readHook = func(offset uint32) (uint32, error, bool) {
+		if offset == g.FesDe25ComputerStatusOffset && pendingQuiescePolls > 0 {
+			pendingQuiescePolls--
+			if pendingQuiescePolls == 0 {
+				flags = sessionDisplayStateConfigured | sessionDisplayStateQuiesced
+				f.status = g.FesDe25ComputerStatusReady
+				f.gpi = g.FesComputerSignature
+				if quiesceWord&g.FesComputerRequestMask != 0 {
+					f.gpi |= g.FesComputerAckMask
+				}
+			}
+		}
+		if origRead != nil {
+			return origRead(offset)
+		}
+		return 0, nil, false
+	}
+
+	c, err := Open(context.Background(), f, limits(), want) // MaxPolls == 4
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := c.QuiesceSessionDisplay(context.Background())
+	if err != nil || !info.Quiesced || info.Enabled {
+		t.Fatalf("QuiesceSessionDisplay with MaxPolls=4 failed: info=%+v err=%v", info, err)
+	}
+}

@@ -29,6 +29,18 @@ func observeC64Scope(cpu FirmwareCaller, owner, bridgeGeneration, macGeneration 
 	return nil
 }
 
+func (c *computerIO) validScopeAperture() bool {
+	if !validBridgeSnapshot(c.want) || c.want.NeverEnabled {
+		return false
+	}
+	if c.standardCore {
+		return !c.want.MastersContained &&
+			c.want.ResetMask == g.FesEmbeddedBridgeMask&^(g.FesEmbeddedBridgeControlMask|scanoutDataBridgeResetBit)
+	}
+	return c.want.MastersContained &&
+		c.want.ResetMask == g.FesEmbeddedBridgeMask&^g.FesEmbeddedBridgeControlMask
+}
+
 // prepareC64Grant first proves the original control-only scope. This
 // observation cannot request a grant. An absent supplier leaves C64 playable
 // through the same independently checked legacy ownership.
@@ -36,8 +48,7 @@ func (c *computerIO) prepareC64Grant(r maccontrol.Receipt) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closing || c.retired || c.c64GrantPending || c.c64MACGeneration != 0 ||
-		!c.want.MastersContained || c.want.NeverEnabled || !validBridgeSnapshot(c.want) ||
-		c.want.ResetMask != g.FesEmbeddedBridgeMask&^g.FesEmbeddedBridgeControlMask ||
+		!c.validScopeAperture() ||
 		r.Active || r.Confirmed || r.Owner != c.want.Owner || r.Generation < 3 || r.Generation > ^uint64(0)-3 {
 		return false, errors.New("native C64: no fresh returned MENU MAC and original control scope")
 	}
@@ -112,8 +123,7 @@ func c64LiveMailboxWord(value uint32) bool {
 func (c *computerIO) enterC64Scope(r maccontrol.Receipt) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.retired || c.closing || !c.c64GrantPending || c.c64MACGeneration != r.Generation || !c.want.MastersContained || c.want.NeverEnabled ||
-		c.want.ResetMask != g.FesEmbeddedBridgeMask&^g.FesEmbeddedBridgeControlMask ||
+	if c.retired || c.closing || !c.c64GrantPending || c.c64MACGeneration != r.Generation || !c.validScopeAperture() ||
 		!r.Active || !r.Confirmed || r.Owner != c.want.Owner || r.Generation < 2 {
 		return errors.New("native C64: missing original control aperture or confirmed MAC grant")
 	}
