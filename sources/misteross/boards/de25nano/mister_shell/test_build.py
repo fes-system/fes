@@ -4,6 +4,7 @@ import importlib.util
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
@@ -441,7 +442,22 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertEqual(spec.pll_mode, "hvio-reconfig")
         self.assertTrue(spec.pll.has_reconfig)
         self.assertEqual(spec.pll.fractional_k, 2537933971)
-        self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_hvio.ip",))
+        # One HVIO IOPLL from 50 MHz misses these clocks by more than 50 ppm, so a
+        # fixed first IOPLL makes its reference and every setting comes close.
+        reconfig = spec.pll_plan["hvio_reconfig"]
+        self.assertIsNotNone(reconfig["stage1"])
+        self.assertLess(reconfig["base"]["err_ppm"], 50.0)
+        self.assertTrue(all(p["err_ppm"] < 50.0 for p in reconfig["profiles"]))
+        self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_s1.ip", "fes_mister_core_pll_hvio.ip"))
+        self.assertEqual(reconfig["stage1"]["c_mid"] % 2, 0)
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_s1"]["gui_divide_factor_c0"],
+                         str(reconfig["stage1"]["c_mid"] // 2))
+        self.assertNotIn("gui_enable_upstream_out_clk", spec.pll_requests["fes_mister_core_pll_s1"])
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_reference_clock_frequency"],
+                         f"{reconfig['stage1']['mid_hz'] / 1e6:.6f}")
+        self.assertNotIn("gui_enable_permit_cal", spec.pll_requests["fes_mister_core_pll_hvio"])
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_s1"]["gui_operation_mode"], "normal")
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_operation_mode"], "direct")
         self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_en_hvio_reconf"], "true")
         self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_number_of_clocks"], "3")
         self.assertIn(b"fes_mister_core_pll_cfg #(.ENABLE_WAITREQUEST(1)) pll_cfg (", spec.port_files["Core.sv"][1])
@@ -452,17 +468,29 @@ proc set_false_path {args} {lappend ::cuts $args}
         files, derived = build.component_files(spec, shell_sources())
         tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
         self.assertIn("port/sys/fes_pll_reconfig_hvio.v", files)
+        self.assertIn("port/sys/fes_clock_cascade_ctrl.v", files)
         self.assertIn("port/sys/fes_mister_core_pll.v", files)
         self.assertIn("port/sys/fes_mister_core_pll_cfg.v", files)
         self.assertEqual(tcl.count("add_fileset_file port/sys/fes_mister_core_pll_cfg.v VERILOG"), 1)
         pll_v = files["port/sys/fes_mister_core_pll.v"].decode()
         cfg_v = files["port/sys/fes_mister_core_pll_cfg.v"].decode()
         self.assertIn(".core_avl_address(reconfig_to_pll[11:3])", pll_v)
+        self.assertIn("always @(posedge s1_clk) mid_div <= ~mid_div;", pll_v)
+        self.assertIn(".refclk(mid_div), .rst(hvio_rst), .locked(hvio_locked)", pll_v)
+        self.assertIn(".pll2_locked(1'b1)", pll_v)
+        self.assertIn("assign locked = s1_ready & hvio_locked;", pll_v)
         self.assertIn("assign reconfig_from_pll = {55'd0, locked, avl_rdata};", pll_v)
         self.assertIn(".NUM_PROFILES(2)", cfg_v)
         self.assertIn("32'd2537933971", cfg_v)
         self.assertIn("32'd2201376898", cfg_v)
-        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 12 + len(build.SYS_HELPERS))
+        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 13 + len(build.SYS_HELPERS))
+        # A retune setting the PLLs cannot bring within the limit is refused.
+        with mock.patch.object(build, "RETUNE_LIMIT_PPM", 1e-9):
+            with self.assertRaisesRegex(build.PortSpecError, "refuses more than"):
+                build.pll_plan(spec.pll, reconfig_profiles=[
+                    {"k": 2537933971, "targets_hz": [85909088.0, 42954544.0, 21477272.0]},
+                    {"k": 2201376898, "targets_hz": [53203424.0, 26601712.0, 13300856.0]},
+                ])
 
     def test_integer_reconfig_port_needs_no_k_profiles_and_cli_accepts_reconfig_profiles(self):
         import json, subprocess

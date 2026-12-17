@@ -114,6 +114,13 @@ BUILD_DATE = "000000"
 CORE_PLL_MODULE = "fes_mister_core_pll"
 CORE_PLL_CFG_MODULE = "fes_mister_core_pll_cfg"
 RECONFIG_PROFILES_FILE = "fes/pll_reconfig_profiles.json"
+# An IOPLL cannot drive an HVIO IOPLL's reference (a cascade needs CAN_CASCADE
+# sites at both ends, and no HVIO site has one), so the first stage runs at
+# twice the HVIO IOPLL's reference and a register halves it in the fabric.
+MID_DIVIDER = 2
+# A retunable core's every setting must come within this of its clocks
+# (Deano, shell 1.2 plan, 2026-12-14).
+RETUNE_LIMIT_PPM = 200.0
 PLL_INSTANCE = re.compile(rb"(?m)^([ \t]*)pll(\s+\w+\s*\()")
 PLL_CFG_INSTANCE = re.compile(rb"(?m)^([ \t]*)pll_cfg(\s+(?:#\s*\((?:[^()]|\([^()]*\))*\)\s*)?\w+\s*\()")
 
@@ -438,19 +445,9 @@ def _cv_cnt_bits(val):
     return (odd << 17) | (high << 8) | low
 
 
-def _encode_hvio_profile(entry, *, expected_outputs=None, ref_hz=50_000_000.0):
-    """Solve integer Agilex 5 SG4 N/M/C parameters for one Cyclone V K-reconfig profile."""
+def _encode_hvio_profile(entry, sol):
+    """Encode one Cyclone V K-reconfig profile's Agilex 5 SG4 N/M/C solution."""
     k_val = int(entry["k"])
-    targets = tuple(float(hz) for hz in entry["targets_hz"])
-    if not targets or len(targets) > 7:
-        raise PortSpecError("reconfig profile must define 1..7 targets_hz")
-    if expected_outputs is not None and len(targets) != expected_outputs:
-        raise PortSpecError(
-            f"reconfig profile K={k_val} defines {len(targets)} outputs, expected {expected_outputs}"
-        )
-    sol = pll_calc.best_single_multi(
-        targets, ref_hz=ref_hz, vco_max_hz=pll_calc.VCO_MAX_SG4_HZ
-    )
     n, m = sol["n"], sol["m"]
     c_divs = list(sol["c_divs"])
     return {
@@ -480,27 +477,50 @@ def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
             raise PortSpecError(f"pll exposes reconfig_to_pll/reconfig_from_pll; pll_mode={mode!r} is incompatible")
         if len(targets) > 7:
             raise PortSpecError("hvio-reconfig supports at most 7 PLL outputs")
-        sol = pll_calc.best_single_multi(
-            targets, ref_hz=50_000_000.0, vco_max_hz=pll_calc.VCO_MAX_SG4_HZ
-        )
-        profiles = [_encode_hvio_profile(entry, expected_outputs=len(targets))
-                    for entry in (reconfig_profiles or ())]
-        if len(profiles) > 16:
+        entries = list(reconfig_profiles or ())
+        if len(entries) > 16:
             raise PortSpecError("hvio-reconfig supports at most 16 K profiles")
         seen_k = set()
-        for prof in profiles:
-            if prof["k"] in seen_k:
-                raise PortSpecError(f"duplicate reconfig profile K={prof['k']}")
-            seen_k.add(prof["k"])
+        target_sets = [targets]
+        for entry in entries:
+            k_val = int(entry["k"])
+            if k_val in seen_k:
+                raise PortSpecError(f"duplicate reconfig profile K={k_val}")
+            seen_k.add(k_val)
+            profile_targets = tuple(float(hz) for hz in entry["targets_hz"])
+            if len(profile_targets) != len(targets):
+                raise PortSpecError(
+                    f"reconfig profile K={k_val} defines {len(profile_targets)} outputs, expected {len(targets)}"
+                )
+            target_sets.append(profile_targets)
         uses_fractional_k = getattr(pll, "fractional_vco", False) or getattr(pll, "fractional_k", None) is not None
-        if uses_fractional_k and not profiles:
+        if uses_fractional_k and not entries:
             raise PortSpecError(
                 "module pll uses fractional_vco_multiplier with dynamic reconfiguration; "
                 f"provide K profiles in {RECONFIG_PROFILES_FILE} or --reconfig-profiles"
             )
+        # One HVIO IOPLL from CLK_50M when its integer counters reach every
+        # setting within single_tol_ppm; otherwise a fixed first IOPLL feeds it a
+        # reference from which every setting comes close (NES: 361 ppm -> 4.7).
+        sols = [pll_calc.best_single_multi(t, ref_hz=50_000_000.0, vco_max_hz=pll_calc.VCO_MAX_SG4_HZ)
+                for t in target_sets]
+        stage1 = None
+        if max(sol["max_err_ppm"] for sol in sols) > single_tol_ppm:
+            cascade = pll_calc.best_retune_cascade(target_sets, ref_hz=50_000_000.0,
+                                                   vco_max_hz=pll_calc.VCO_MAX_SG4_HZ,
+                                                   mid_divider=MID_DIVIDER)
+            stage1, sols = cascade["stage1"], cascade["stages"]
+        worst = max(sol["max_err_ppm"] for sol in sols)
+        if worst > RETUNE_LIMIT_PPM:
+            raise PortSpecError(
+                f"hvio-reconfig settings reach their clocks only within {worst:.1f} ppm; "
+                f"the shell refuses more than {RETUNE_LIMIT_PPM:.0f} ppm"
+            )
+        sol, *profile_sols = sols
         return {
             "mode": "hvio-reconfig",
             "hvio_reconfig": {
+                "stage1": stage1,
                 "base": {
                     "err_ppm": sol["max_err_ppm"],
                     "n": sol["n"],
@@ -508,7 +528,8 @@ def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
                     "vco_hz": sol["vco_hz"],
                     "c_divs": list(sol["c_divs"]),
                 },
-                "profiles": profiles,
+                "profiles": [_encode_hvio_profile(entry, profile_sol)
+                             for entry, profile_sol in zip(entries, profile_sols)],
             },
         }
     if mode == "hvio-reconfig":
@@ -581,8 +602,29 @@ def pll_ip_requests(pll, plan):
         return {"fes_mister_core_pll_hvio": p}
     if mode == "hvio-reconfig":
         b = plan["hvio_reconfig"]["base"]
+        s1 = plan["hvio_reconfig"].get("stage1")
+        requests = {}
+        if s1:
+            requests["fes_mister_core_pll_s1"] = {
+                "gui_reference_clock_frequency": "50.0",
+                "gui_use_coreclk": "true",
+                "gui_pll_mode": "Integer-N PLL",
+                # This stage compensates its clock network (8.1 ns on NES) and the
+                # HVIO IOPLL (6.5 ns) does not, which leaves the core's clocks about
+                # 4 ns behind the shell's, as one HVIO IOPLL on CLK_50M does. Both
+                # direct, they land 11 ns late and the bounded crossings miss setup;
+                # both normal, 6 ns early, and the audio samples' zero-hold bound
+                # pushes their route past its 10 ns net bound.
+                "gui_operation_mode": "normal",
+                "gui_number_of_clocks": "1",
+                "gui_use_locked": "true",
+                "gui_en_adv_params": "true",
+                "gui_divide_factor_n": str(s1["n1"]),
+                "gui_multiply_factor": str(s1["m1"]),
+                "gui_divide_factor_c0": str(s1["c_mid"] // MID_DIVIDER),
+            }
         p = {
-            "gui_reference_clock_frequency": "50.0",
+            "gui_reference_clock_frequency": f"{s1['mid_hz'] / 1e6:.6f}" if s1 else "50.0",
             "gui_use_coreclk": "true",
             "gui_pll_mode": "Integer-N PLL",
             "gui_operation_mode": "direct",
@@ -599,7 +641,8 @@ def pll_ip_requests(pll, plan):
             p[f"gui_ps_units{idx}"] = "ps"
             p[f"gui_phase_shift{idx}"] = repr(output.phase_ps)
             p[f"gui_duty_cycle{idx}"] = repr(float(output.duty_cycle))
-        return {"fes_mister_core_pll_hvio": p}
+        requests["fes_mister_core_pll_hvio"] = p
+        return requests
     raise ValueError(f"unsupported pll plan mode: {mode!r}")
 
 
@@ -679,14 +722,39 @@ def render_core_pll_wrapper(pll, plan):
             "    output wire [63:0] reconfig_from_pll",
         ]
         hvio_outs = ", ".join(f".outclk_{o.index}(outclk_{o.index})" for o in pll.outputs)
+        if plan["hvio_reconfig"].get("stage1"):
+            # A fixed first IOPLL, halved by mid_div, makes the HVIO IOPLL's
+            # reference over the core clock network. The sequencer holds the
+            # HVIO IOPLL in reset until the first has settled; its own lock is
+            # left to the bridge, which resets and recalibrates it on a retune,
+            # so the sequencer watches the first stage only.
+            front = (
+                "    wire s1_clk, s1_locked, s1_rst, hvio_rst, s1_ready, hvio_locked;\n"
+                + "    reg  mid_div = 1'b0;\n"
+                + "    fes_mister_core_pll_s1 u_s1 (\n"
+                + "        .refclk(refclk), .rst(s1_rst), .outclk_0(s1_clk), .locked(s1_locked)\n"
+                + "    );\n"
+                + "    always @(posedge s1_clk) mid_div <= ~mid_div;\n"
+                + "    fes_clock_cascade_ctrl #(.LOCK_SETTLE_CYCLES(128), .CAL_SETTLE_CYCLES(64)) u_casc (\n"
+                + "        .ref_clk(refclk), .rst_n(!rst), .pll1_locked(s1_locked), .pll2_locked(1'b1),\n"
+                + "        .pll1_rst(s1_rst), .pll2_permit_cal(), .pll2_rst(hvio_rst),\n"
+                + "        .cascade_locked(s1_ready), .lock_loss_count()\n"
+                + "    );\n"
+            )
+            hvio_head = "        .refclk(mid_div), .rst(hvio_rst), .locked(hvio_locked),\n"
+            tail = "    assign locked = s1_ready & hvio_locked;\n"
+        else:
+            front, tail = "", ""
+            hvio_head = "        .refclk(refclk), .rst(rst), .locked(locked),\n"
         return (
             "// Generated by fes.mister-shell: HVIO reconfigurable IOPLL + Cyclone V conduit adapter\n"
             + "module fes_mister_core_pll (\n"
             + ",\n".join(reconf_ports)
             + "\n);\n"
             + "    wire [7:0] avl_rdata;\n"
+            + front
             + "    fes_mister_core_pll_hvio u_hvio (\n"
-            + "        .refclk(refclk), .rst(rst), .locked(locked),\n"
+            + hvio_head
             + "        .core_avl_clk(reconfig_to_pll[0]),\n"
             + "        .core_avl_read(reconfig_to_pll[1]),\n"
             + "        .core_avl_write(reconfig_to_pll[2]),\n"
@@ -695,6 +763,7 @@ def render_core_pll_wrapper(pll, plan):
             + "        .core_avl_readdata(avl_rdata),\n"
             + f"        {hvio_outs}\n"
             + "    );\n"
+            + tail
             + "    assign reconfig_from_pll = {55'd0, locked, avl_rdata};\n"
             + "endmodule\n"
         ).encode("utf-8")
@@ -915,6 +984,8 @@ def component_files(spec, sources):
         port_files["sys/fes_dps_hvio_avl.v"] = ("VERILOG", sources[CLOCK + "fes_dps_hvio_avl.v"])
         port_files["sys/fes_mister_core_pll.v"] = ("VERILOG", render_core_pll_wrapper(spec.pll, spec.pll_plan))
     elif mode == "hvio-reconfig":
+        if spec.pll_plan["hvio_reconfig"].get("stage1"):
+            port_files["sys/fes_clock_cascade_ctrl.v"] = ("VERILOG", sources[CLOCK + "fes_clock_cascade_ctrl.v"])
         port_files["sys/fes_pll_reconfig_hvio.v"] = ("VERILOG", sources[CLOCK + "fes_pll_reconfig_hvio.v"])
         port_files["sys/fes_mister_core_pll.v"] = ("VERILOG", render_core_pll_wrapper(spec.pll, spec.pll_plan))
         port_files["sys/fes_mister_core_pll_cfg.v"] = ("VERILOG", render_pll_cfg_wrapper(spec.pll, spec.pll_plan))

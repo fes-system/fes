@@ -106,6 +106,11 @@ CALC_WORDS = ('clk_100 to the core\'s clock: video_calc\'s measurement words, re
 GP_HOLD = ('The GP bundles\' hold is checked one receiving edge earlier: each capture is enabled only after '
            'the toggle\'s two-stage synchroniser (Deano, 11 Dec 2026). Their setup is bounded by set_max_delay, '
            'which overrides a setup multicycle, so none is set.')
+PICTURE_HOLD = ('The picture geometry\'s hold is checked one receiving edge earlier: fes_mister_scaler.v holds '
+                'pub_width/pub_height/pub_aspect for a whole source frame after pub_toggle, and copies them into '
+                'next_w/next_h/next_aspect only after the three-stage pub_sync. A first IOPLL in front of a '
+                'retunable core moves its clock edges by several ns (Deano, 17 Dec 2026). Setup is bounded by '
+                'set_max_delay, which overrides a setup multicycle, so none is set.')
 RESET_FANOUT = ('Lint advisory: the peripheral reset synchroniser\'s output drives the display memory\'s '
                 'asynchronous clear, the scaler\'s synchronous clear and, through its logic, clock enables. '
                 'This is the board\'s shared reset; the counts move from fit to fit.')
@@ -194,6 +199,11 @@ BASES = (
      'sdc': ('        set_multicycle_path -hold -end 1 -from $launches -to $captures',), 'qualifier': GP_HOLD,
      'match': {0: r'-from \[get_registers \{\{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|gp_crossing|')
                + r'(?:request|reply)_payload\[\*\]\}\}\] -to .*',
+               1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
+    {'rule': 'TMC-20019', 'name': 'picture-geometry-hold-multicycle', 'count': 1,
+     'sdc': ('        set_multicycle_path -hold -end 1 -from $launches -to $captures',), 'qualifier': PICTURE_HOLD,
+     'match': {0: r'-from \[get_registers \{\{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|scaler|')
+               + r'pub_width\[\*\]\} .*',
                1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
     {'rule': 'LNT-30010', 'name': 'peripheral-reset-fanout', 'count': 1, 'sdc': (), 'qualifier': RESET_FANOUT,
      'match': {0: re.escape('soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out')}},
