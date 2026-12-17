@@ -484,7 +484,11 @@ module cdi_mcd212_picture (
     wire [9:0] half_x = {across, sixteenth[3:1]};
     logic        p_in, p_under, p_hsync, p_vsync, p_hblank, p_vblank;
     logic [9:0]  p_x, p_y;
-    logic [23:0] p_rgb;
+    // Each line buffer read into its own register, so both are block RAM;
+    // the one shown is chosen after.
+    logic [23:0] shown0, shown1;
+    logic        shown_sel;
+    wire  [23:0] p_rgb = shown_sel ? shown0 : shown1;
     logic        blink_on;
     logic [6:0]  blink_count;
 
@@ -704,7 +708,9 @@ module cdi_mcd212_picture (
         end
 
         // Showing the other buffer: the line read a line ago.
-        p_rgb <= writing ? buffer0[across < 7'd96 ? half_x : 10'd0] : buffer1[across < 7'd96 ? half_x : 10'd0];
+        shown0 <= buffer0[across < 7'd96 ? half_x : 10'd0];
+        shown1 <= buffer1[across < 7'd96 ? half_x : 10'd0];
+        shown_sel <= writing;
         p_under <= half_x >= count[!writing];
         p_in <= cycle >= left && across < shown && line > first_active && line <= first_active + active_lines;
         p_x <= half_x;

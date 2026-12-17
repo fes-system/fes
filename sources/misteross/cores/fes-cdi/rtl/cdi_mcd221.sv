@@ -147,6 +147,11 @@ module cdi_mcd221 #(
                             APCR = 13'h12d3, ASTAT = 13'h12d5, DMACTL = 13'h12e1, IDR = 13'h12e2, ASHDW = 13'h12cd;
 
     logic [15:0] ram [8192];
+    // The host's read: the buffer's word read every clock, so the buffer is
+    // block RAM with registered reads, or a register's, chosen after.
+    logic [15:0] host_word, rdata_q;
+    logic        rdata_ram;
+    assign rdata = rdata_ram ? host_word : rdata_q;
     logic [15:0] ier, isr;
     logic [7:0]  bman;
     logic        decoding, taking, set, between, audio_int;
@@ -217,6 +222,7 @@ module cdi_mcd221 #(
         ack <= 1'b0;
         dma_wdata <= ram[dma_next];
         aword <= ram[abase + 13'(abyte[11:1])];
+        host_word <= ram[addr];
         alow <= abyte[0];
         dma_at <= dma_next;
         if (dma_step && dma_done) dma_req <= 1'b0;
@@ -228,12 +234,13 @@ module cdi_mcd221 #(
 
         if (mine && !(we && (rx_word || (dma_step && !dma_out)))) begin
             ack <= 1'b1;
+            rdata_ram <= 1'b0;
             unique case (addr)
-                ISR: rdata <= isr;
-                BMAN: rdata <= {8'd0, bman};
-                IDR: rdata <= 16'hcd02;
-                ASTAT: rdata <= {8'h04, audio_int, 7'd0};
-                default: rdata <= ram[addr];
+                ISR: rdata_q <= isr;
+                BMAN: rdata_q <= {8'd0, bman};
+                IDR: rdata_q <= 16'hcd02;
+                ASTAT: rdata_q <= {8'h04, audio_int, 7'd0};
+                default: rdata_ram <= 1'b1;
             endcase
             if (!we && addr == ISR) isr <= 16'd0;
             if (we) unique case (addr)

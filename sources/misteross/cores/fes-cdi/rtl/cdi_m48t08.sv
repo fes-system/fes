@@ -31,7 +31,7 @@ module cdi_m48t08 (
 );
     logic [7:0] ram [0:8191];
     logic [7:0] ram_q;
-    initial for (int n = 0; n < 8192; ++n) ram[n] = 8'd0;
+    initial ram = '{default: 8'd0};
 
     // 1: seconds ... 7: year, as the addresses' low three bits.
     logic [7:0] count [1:7];               // the clock itself
