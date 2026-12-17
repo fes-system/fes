@@ -5,7 +5,9 @@
 // ROW_W, COL_W, BANK_W, REFI_CYCLES, CLK_KHZ; and STEPS, the steps a clock is
 // cut into, with CAP_STEP, the step after clk's rising edge at which cap_clk
 // rises (1 to STEPS; STEPS is with clk). step_clk has an edge every step.
-// Plusargs: +expect=pass|violation|mismatch  +fault=N  +fault_chip=N  +ops=N
+// Plusargs: +expect=pass|violation|mismatch|outside  +fault=N  +fault_chip=N  +ops=N
+// +window_period=P +window_len=L: refresh_allow is high L clocks in every P
+// (default: always high). "outside" expects a refresh started outside them.
 //
 // Phases: address-bit walk (aliasing), random mixed traffic with partial byte
 // enables over hot and cold addresses, sequential write/read streams (timed),
@@ -89,7 +91,10 @@ static void rise_half() {
 }
 
 // One clock. The request on the inputs is taken if ready is high before the edge.
+static uint64_t window_period = 0, window_len = 0;
 static bool tick() {
+    // refresh_allow: high for window_len clocks of every window_period.
+    top->refresh_allow = window_period ? cycles % window_period < window_len : 1;
     fall_half();
     bool take = top->req_valid && top->req_ready;
     bool w = top->req_write;
@@ -258,6 +263,8 @@ int main(int argc, char **argv) {
         else if (!std::strncmp(argv[i], "+fault_chip=", 12)) fault_chip = std::atoi(argv[i] + 12);
         else if (!std::strncmp(argv[i], "+ops=", 5)) ops = std::strtoull(argv[i] + 5, nullptr, 10);
         else if (!std::strncmp(argv[i], "+reset_test=", 12)) reset_test = argv[i] + 12;
+        else if (!std::strncmp(argv[i], "+window_period=", 15)) window_period = std::strtoull(argv[i] + 15, nullptr, 10);
+        else if (!std::strncmp(argv[i], "+window_len=", 12)) window_len = std::strtoull(argv[i] + 12, nullptr, 10);
     }
     top = new Vfes_sdram_bench;
     top->fault = fault;
@@ -366,13 +373,14 @@ int main(int argc, char **argv) {
     double bytes = double(stream) * BURST * 2;
     std::printf("RESULT mhz=%.3f burst=%d init_cycles=%" PRIu64 " accepted=%" PRIu64
                 " reads=%" PRIu64 " writes=%" PRIu64 " refreshes=%u activates=%u columns=%u"
-                " violations=%" PRIu64 " mismatches=%" PRIu64 " lost=%" PRIu64
+                " violations=%" PRIu64 " mismatches=%" PRIu64 " lost=%" PRIu64 " refresh_outside=%u"
                 " seq_write_mbs=%.1f seq_read_mbs=%.1f random_read_mbs=%.1f\n",
                 mhz, BURST, init_cycles, accepted, reads_done, writes_acked, top->refreshes,
-                top->activates, top->columns, violations, mismatches, lost,
+                top->activates, top->columns, violations, mismatches, lost, top->refresh_outside,
                 bytes * mhz / write_cycles, bytes * mhz / read_cycles, bytes * mhz / random_cycles);
     bool ok;
-    if (expect == "pass") ok = violations == 0 && mismatches == 0 && lost == 0;
+    if (expect == "pass") ok = violations == 0 && mismatches == 0 && lost == 0 && top->refresh_outside == 0;
+    else if (expect == "outside") ok = violations == 0 && mismatches == 0 && lost == 0 && top->refresh_outside > 0;
     else if (expect == "violation") ok = violations > 0;
     else if (expect == "mismatch") ok = violations == 0 && mismatches > 0;
     else ok = false;
