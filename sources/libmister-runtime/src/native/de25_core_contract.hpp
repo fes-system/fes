@@ -7,6 +7,7 @@
 #include "native/generated/fes_application.hpp"
 #include "native/generated/de25_nano_programming.hpp"
 #include "native/generated/fes_mister_shell.hpp"
+#include "native/generated/fes_simple_computer.hpp"
 #include "native/features.hpp"
 #include <array>
 #include <string>
@@ -319,7 +320,8 @@ inline Error CheckDe25StandardComputerContract(const CoreDescriptor& descriptor)
 }
 // A MiSTer core behind fes.mister-shell 1.x declares exactly the shell's
 // interfaces, all required, and a mister.<name> identity. fes.gamepad is the
-// core's joystick 0, which the shell driver maps from the core's jn line.
+// core's joystick 0, which the shell driver maps from the core's jn line. A
+// core that loads files also declares the media blob and its stream, both required.
 inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 {
 	using namespace generated;
@@ -327,6 +329,8 @@ inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 		{"fes.audio.pcm-s16-stereo-48k", 1, 0}, {"fes.fabric.de25-scanout", 1, 3},
 		{"fes.fabric.video.display-plane", 1, 0}, {"fes.gamepad", 1, 0}, {"fes.video.fixed-720p60", 1, 0},
 		{"fes.video.session-display", 1, 0}};
+	static const struct { const char* id; std::uint16_t major, minor; } media[] = {
+		{FesSimpleComputerInterfaceMediaBlobID, 1, 0}, {FesSimpleComputerInterfaceMediaBlobStreamID, 1, 0}};
 	if (descriptor.target.platform != kDe25NanoProgrammingPlatform ||
 		descriptor.target.device != kDe25NanoProgrammingDevice ||
 		descriptor.target.programming_profile != "de25-mister-shell-v1")
@@ -336,15 +340,21 @@ inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 		descriptor.abi.id != FesMisterShellABIID || descriptor.abi.major != FesMisterShellABIMajor ||
 		descriptor.abi.minor > FesMisterShellABIMinor)
 		return {ErrorCode::unsupported_abi, "DE25 MiSTer shell profile requires the fes.mister-shell contract", "compatibility"};
-	if (descriptor.interfaces.size() != sizeof shell / sizeof shell[0])
-		return {ErrorCode::unsupported_interface, "DE25 MiSTer shell interfaces differ", "compatibility"};
-	for (const auto& expected : shell) {
-		bool found = false;
+	auto declares = [&](const char* id, std::uint16_t major, std::uint16_t minor) {
 		for (const auto& interface : descriptor.interfaces)
-			found = found || (interface.id == expected.id && interface.required &&
-				interface.major == expected.major && interface.minor == expected.minor);
-		if (!found) return {ErrorCode::unsupported_interface, "DE25 MiSTer shell interfaces differ", "compatibility"};
-	}
+			if (interface.id == id && interface.required && interface.major == major && interface.minor == minor)
+				return true;
+		return false;
+	};
+	const std::size_t files = declares(media[0].id, 1, 0) ? sizeof media / sizeof media[0] : 0;
+	if (descriptor.interfaces.size() != sizeof shell / sizeof shell[0] + files)
+		return {ErrorCode::unsupported_interface, "DE25 MiSTer shell interfaces differ", "compatibility"};
+	for (const auto& expected : shell)
+		if (!declares(expected.id, expected.major, expected.minor))
+			return {ErrorCode::unsupported_interface, "DE25 MiSTer shell interfaces differ", "compatibility"};
+	for (std::size_t index = 0; index < files; ++index)
+		if (!declares(media[index].id, media[index].major, media[index].minor))
+			return {ErrorCode::unsupported_interface, "DE25 MiSTer shell interfaces differ", "compatibility"};
 	std::array<std::uint32_t,4> words{};
 	return De25BuildWords(descriptor.build.id, &words);
 }
