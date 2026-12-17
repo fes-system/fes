@@ -22,7 +22,7 @@ type SurroundSnapshot struct {
 // surroundShownLocked draws the surround while the machine has input on a
 // shown plane. Stop and a failed Stop's retry draw the parked status instead.
 func (a *App) surroundShownLocked() bool {
-	return a.menuDisplay != nil && a.gpuParked && a.sessionDisplay == protocol.SessionDisplayShown &&
+	return a.hasKitDisplayLocked() && a.gpuParked && a.sessionDisplay == protocol.SessionDisplayShown &&
 		a.stopPhase != "stopping" && !a.retryStopLock
 }
 
@@ -32,7 +32,7 @@ func (a *App) surroundShownLocked() bool {
 // so load and on_resume see the flag too. Host windows and an uncertain plane
 // draw rooms opaque.
 func (a *App) roomOverlayLocked() bool {
-	return a.menuDisplay != nil && a.session.State == "active" &&
+	return a.hasKitDisplayLocked() && a.session.State == "active" &&
 		a.sessionDisplay == protocol.SessionDisplayFocused && !a.sessionDisplayUncertain
 }
 

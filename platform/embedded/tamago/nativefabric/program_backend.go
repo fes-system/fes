@@ -354,8 +354,11 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 	if (r.Method == http.MethodPatch || r.Method == http.MethodPut) && path == "/api/v1/library/settings" {
 		return b.handleLibrarySettings(r)
 	}
-	if r.Method != "POST" || (path != "/api/v1/session/launch" && path != "/api/v1/session/stop" && path != "/api/v1/session/cpu-hdmi") {
+	if r.Method != "POST" || (path != "/api/v1/session/launch" && path != "/api/v1/session/stop" && path != "/api/v1/session/cpu-hdmi" && path != "/api/v1/session/display") {
 		return programError(r, 404, "UNSUPPORTED", "native operation unavailable")
+	}
+	if path == "/api/v1/session/display" {
+		return b.handleSessionDisplay(r)
 	}
 	if path == "/api/v1/session/cpu-hdmi" {
 		var data []byte
@@ -382,6 +385,12 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		binding, valid := protocol.DevelopmentMediaHeaders(r.Header)
 		if !valid || binding.Stream {
 			return programError(r, 400, string(protocol.CodeBadRequest), protocol.CpuHdmiRequestError().Message)
+		}
+		if req.Action != "status" {
+			if err := b.lockOperation(r.Context()); err != nil {
+				return httpBusyOrLockError(r, err)
+			}
+			defer b.operation.Unlock()
 		}
 		status, apiErr := b.service.CpuHdmi(r.Context(), req, binding)
 		if apiErr != nil {
@@ -545,4 +554,62 @@ func uniqueProgramJSON(raw []byte) bool {
 	}
 	_, err := d.Token()
 	return err == io.EOF
+}
+
+func (b *ProgramBackend) handleSessionDisplay(r *http.Request) (*http.Response, error) {
+	sessionIDs := r.Header.Values(protocol.HostSessionIDHeader)
+	contentTypes := r.Header.Values("Content-Type")
+	binding, valid := protocol.DevelopmentMediaHeaders(r.Header)
+	if !valid || binding.Stream || len(sessionIDs) != 1 || strings.TrimSpace(sessionIDs[0]) == "" ||
+		len(contentTypes) != 1 || strings.ToLower(strings.TrimSpace(strings.Split(contentTypes[0], ";")[0])) != "application/json" {
+		return programError(r, 400, string(protocol.CodeBadRequest), protocol.SessionDisplayRequestError().Message)
+	}
+	var data []byte
+	var err error
+	if r.Body != nil {
+		data, err = io.ReadAll(io.LimitReader(r.Body, 129))
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || len(data) > 128 {
+		return programError(r, 400, string(protocol.CodeBadRequest), protocol.SessionDisplayRequestError().Message)
+	}
+	var req protocol.SessionDisplayRequest
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		return programError(r, 400, string(protocol.CodeBadRequest), protocol.SessionDisplayRequestError().Message)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return programError(r, 400, string(protocol.CodeBadRequest), protocol.SessionDisplayRequestError().Message)
+	}
+	display, ok := req.Display()
+	if !ok {
+		return programError(r, 400, string(protocol.CodeBadRequest), protocol.SessionDisplayRequestError().Message)
+	}
+
+	if err := b.lockOperation(r.Context()); err != nil {
+		return httpBusyOrLockError(r, err)
+	}
+	defer b.operation.Unlock()
+	defer b.publish()
+
+	v := b.service.Status()
+	if v.State != ProgramRunning || sessionIDs[0] != b.play.ID ||
+		binding.Target != b.play.Target || binding.TargetID != b.play.TargetID {
+		return programError(r, 409, string(protocol.CodeBusy), protocol.SessionDisplayIdentityError().Message)
+	}
+	if apiErr := b.service.SetSessionDisplay(r.Context(), display, binding); apiErr != nil {
+		code := 503
+		switch apiErr.Code {
+		case protocol.CodeBadRequest:
+			code = 400
+		case protocol.CodeBusy:
+			code = 409
+		}
+		return programError(r, code, string(apiErr.Code), apiErr.Message)
+	}
+	return programResponse(r, 200, b.snapshot())
 }

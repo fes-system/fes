@@ -11,6 +11,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/input"
 	"github.com/fes-system/fes/platform/embedded/tamago/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/tamago/usb"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
@@ -117,6 +118,8 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.nativeControllers = false
 		p.nativeMouse = false
 		p.multiMedia = false
+		p.sessionDisplayCapable = false
+		p.overlayFocused = false
 		p.mouseButtons = 0
 		p.prevHome = false
 		p.menuKB = usb.BootKeyboard{}
@@ -161,6 +164,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			cg.FesComputerCapabilityMediaPcxtFloppy|
 			cg.FesComputerCapabilityMediaPcFloppy|
 			cg.FesComputerCapabilityMediaAtaDisk) != 0
+		p.sessionDisplayCapable = protocol.SessionDisplayCapable(buildCorePackageStatus(b.service, v))
 		if boundNew || boundaryChanged {
 			if err := p.neutralizeControllerPorts(ctx); err != nil {
 				b.inputFault = err
@@ -196,6 +200,30 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	p.pending = nil
 	var edgeBuf [28]usb.KeyEvent
 
+	focused := v.State == ProgramRunning && b.service.SessionDisplayFocused()
+	if focused != p.overlayFocused {
+		if focused {
+			if err := p.neutralizeCore(ctx); err != nil {
+				b.inputFault = err
+				return nil, err
+			}
+			p.kbRows = [9]uint16{}
+			p.padRows = [9]uint16{}
+			p.menuKB = usb.BootKeyboard{}
+			p.menuPadPressed = [11]bool{}
+			p.kbArmed = p.source.KeyboardNeutral()
+			p.padArmed = p.source.GamepadNeutral()
+		} else {
+			p.kbRows = [9]uint16{}
+			p.padRows = [9]uint16{}
+			p.coreKB = usb.BootKeyboard{}
+			p.kbArmed = false
+			p.padArmed = false
+			p.mouseArmed = false
+		}
+		p.overlayFocused = focused
+	}
+
 	kbDrained := false
 	for n := 0; n < 8; n++ {
 		if v.State == ProgramRunning && p.returnRequested {
@@ -213,7 +241,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		if p.traceKeyboard != nil {
 			p.traceKeyboard(ctx, v, rep[:], p.kbArmed)
 		}
-		if v.State == ProgramRunning {
+		if v.State == ProgramRunning && !p.overlayFocused {
 			next := p.coreKB
 			edgeCount, err := next.FeedInto(rep[:], edgeBuf[:])
 			if errors.Is(err, usb.ErrKeyboardRollover) {
@@ -240,7 +268,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 					events = append(events, input.Event{Key: "s"})
 					break
 				}
-				if p.multiMedia && edge.Pressed && (edge.Usage == 0x45 || (edge.Usage == 0x10 && edge.Modifiers&0x11 != 0 && edge.Modifiers&0x44 != 0)) {
+				if (p.multiMedia || p.sessionDisplayCapable) && edge.Pressed && (edge.Usage == 0x45 || (edge.Usage == 0x10 && edge.Modifiers&0x11 != 0 && edge.Modifiers&0x44 != 0)) {
 					if err := p.neutralizeCore(ctx); err != nil {
 						b.inputFault = err
 						return nil, err
@@ -320,7 +348,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			padDrained = true
 			break
 		}
-		if v.State == ProgramRunning {
+		if v.State == ProgramRunning && !p.overlayFocused {
 			if p.cfg.App != nil && upd.PadCount > 0 {
 				usedQueuedPads = true
 				p.processPadStates(upd.Pads[:upd.PadCount], pollNow)
@@ -374,7 +402,11 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			continue
 		}
 		if upd.HomePressed && !p.prevHome {
-			events = append(events, input.Event{Key: "o"})
+			if v.State == ProgramRunning {
+				events = append(events, input.Event{Key: "home"})
+			} else {
+				events = append(events, input.Event{Key: "o"})
+			}
 		}
 		p.prevHome = upd.HomePressed
 		if p.cfg.App != nil && upd.PadCount > 0 {
@@ -405,7 +437,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	if p.cfg.App != nil && !usedQueuedPads && (p.padCount > 0 || len(p.pads) > 0) {
 		live := p.livePadStatesInto(liveBuf[:])
 		p.processPadStates(live, pollNow)
-		if v.State == ProgramRunning && p.padArmed && !p.returnRequested && len(live) > 0 {
+		if v.State == ProgramRunning && !p.overlayFocused && p.padArmed && !p.returnRequested && len(live) > 0 {
 			if p.nativeControllers {
 				if err := p.writeControllerPorts(ctx, p.effectiveControllerPortsFromStates(p.rawCtrlPorts, live)); err != nil {
 					b.inputFault = err
@@ -422,7 +454,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 				}
 			}
 		}
-		if v.State == ProgramReady && p.padArmed && len(live) > 0 {
+		if (v.State == ProgramReady || (v.State == ProgramRunning && p.overlayFocused)) && p.padArmed && len(live) > 0 {
 			events, p.menuPadPressed = appendPadMenuEdges(events, p.menuPadPressed, p.menuControlsFromPadStates(live))
 			if len(events) > maxProgramMenuEvents {
 				b.inputFault = errors.New("native input: menu event queue exhausted")
@@ -446,6 +478,9 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			break
 		}
 		if v.State == ProgramRunning {
+			if p.overlayFocused {
+				continue
+			}
 			if !p.mouseArmed {
 				p.mouseArmed = upd.Buttons == 0
 				continue

@@ -434,6 +434,8 @@ type App struct {
 	// cancelled, so the requirement stays in front of the player.
 	firmwarePickerFromDetail bool
 	menuDisplay              *gfx.MenuDisplay
+	nativeSessionDisplay     bool
+	nativeSessionPicture     func() image.Rectangle
 	sessionDisplayBusy       bool
 	sessionDisplayNonHandoff bool
 	sessionDisplay           protocol.SessionDisplay

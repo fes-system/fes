@@ -143,10 +143,18 @@ so the room destination model does not import the database implementation.
 When embedded builds call `App.EnableNativeLocalCores()`, Tenfoot reads
 installed local-core inventory from the injected backend's
 `GET /api/v1/kit/local-cores` route instead of connecting Linux's local Unix
-input socket, and skips host-initiated `POST /api/v1/session/display`
-transitions because the embedded backend owns FPGA display handoff directly;
-other unsupported Unix-socket and host-managed operations remain explicitly
-rejected, without substituting weaker artifact checks.
+input socket. Calling `App.SetNativeSessionDisplay(true, pictureFn)` enables
+kit session-display transitions (`POST /api/v1/session/display` for TV Surround
+and focused in-core Hardware Room / Settings overlays) without a Linux
+`*gfx.MenuDisplay`: on DE25 TamaGo, `ProgramBackend` delegates
+`POST /api/v1/session/display` to `ProgramService.SetSessionDisplay`, which
+either drives the FPGA `SessionDisplay` + `OpenSessionScanout` plane directly
+(reporting the runtime's native picture bounds) or, when a `CpuHdmiWorker` is
+active, keeps the worker running, toggles Tenfoot overlay compositing via
+`PresentSessionDisplay` → `PresentOverlay`, and reports the CPU-HDMI 960×720
+picture rectangle `(160, 0)-(1120, 720)` while active. Unimplemented Unix-socket
+and host-managed operations remain explicitly rejected without substituting
+weaker artifact checks.
 
 The injected loop delegates physical ownership to its platform backend. An
 embedded presenter must keep its software framebuffer separate from live DMA

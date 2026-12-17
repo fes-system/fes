@@ -147,3 +147,81 @@ func TestDE25StandardContractRejectionsAndPC386Capture(t *testing.T) {
 		t.Fatalf("CheckDE25MenuContract failed: %v", err)
 	}
 }
+
+func TestDE25NativeCaptureAndHPSWindowAdmission(t *testing.T) {
+	for _, coreID := range []string{"fes.spectrum", "fes.zx81"} {
+		core, ok := FindDE25StandardCore(coreID)
+		if !ok {
+			t.Fatalf("missing %s", coreID)
+		}
+		base := standardDescriptorFor(t, core, core.FirmwareBytes[0])
+		_, baseCaps, ok := DE25StandardCoreDescriptorCapabilities(base)
+		if !ok || baseCaps&c.FesComputerCapabilityMemoryHpsDdr != 0 {
+			t.Fatalf("%s base caps unexpectedly include MemoryHpsDdr: caps=%#x ok=%t", coreID, baseCaps, ok)
+		}
+
+		withCapture := standardDescriptorFor(t, core, core.FirmwareBytes[0])
+		withCapture.Interfaces = append(withCapture.Interfaces,
+			corepackage.Interface{ID: c.FesComputerInterfaceMemoryHpsDdrID, Major: 1, Minor: 0, Required: true},
+			corepackage.Interface{ID: DE25HPSWindowInterfaceID, Major: 1, Minor: 0, Required: true},
+			corepackage.Interface{ID: DE25NativeCaptureID, Major: 1, Minor: 0, Required: false},
+		)
+		if err := CheckDE25StandardComputerContract(withCapture); err != nil {
+			t.Fatalf("%s DE25 native capture admitted failed: %v", coreID, err)
+		}
+		if err := checkContract(withCapture); err != nil {
+			t.Fatalf("%s checkContract failed: %v", coreID, err)
+		}
+		_, capCaps, ok := DE25StandardCoreDescriptorCapabilities(withCapture)
+		if !ok || capCaps&c.FesComputerCapabilityMemoryHpsDdr == 0 {
+			t.Fatalf("%s descriptor caps missing MemoryHpsDdr: caps=%#x ok=%t", coreID, capCaps, ok)
+		}
+
+		noWindow := standardDescriptorFor(t, core, core.FirmwareBytes[0])
+		noWindow.Interfaces = append(noWindow.Interfaces,
+			corepackage.Interface{ID: DE25NativeCaptureID, Major: 1, Minor: 0, Required: false},
+		)
+		if CheckDE25StandardComputerContract(noWindow) == nil {
+			t.Fatalf("%s accepted %s without HPS window", coreID, DE25NativeCaptureID)
+		}
+
+		reqCapture := standardDescriptorFor(t, core, core.FirmwareBytes[0])
+		reqCapture.Interfaces = append(reqCapture.Interfaces,
+			corepackage.Interface{ID: c.FesComputerInterfaceMemoryHpsDdrID, Major: 1, Minor: 0, Required: true},
+			corepackage.Interface{ID: DE25HPSWindowInterfaceID, Major: 1, Minor: 0, Required: true},
+			corepackage.Interface{ID: DE25NativeCaptureID, Major: 1, Minor: 0, Required: true},
+		)
+		if CheckDE25StandardComputerContract(reqCapture) == nil {
+			t.Fatalf("%s accepted required %s", coreID, DE25NativeCaptureID)
+		}
+
+		onlyDdr := standardDescriptorFor(t, core, core.FirmwareBytes[0])
+		onlyDdr.Interfaces = append(onlyDdr.Interfaces,
+			corepackage.Interface{ID: c.FesComputerInterfaceMemoryHpsDdrID, Major: 1, Minor: 0, Required: true},
+		)
+		if CheckDE25StandardComputerContract(onlyDdr) == nil {
+			t.Fatalf("%s accepted HPS DDR without HPS window", coreID)
+		}
+
+		onlyWin := standardDescriptorFor(t, core, core.FirmwareBytes[0])
+		onlyWin.Interfaces = append(onlyWin.Interfaces,
+			corepackage.Interface{ID: DE25HPSWindowInterfaceID, Major: 1, Minor: 0, Required: true},
+		)
+		if CheckDE25StandardComputerContract(onlyWin) == nil {
+			t.Fatalf("%s accepted HPS window without HPS DDR", coreID)
+		}
+	}
+
+	zx81, _ := FindDE25StandardCore("fes.zx81")
+	staticCapture := standardDescriptorFor(t, zx81, 0)
+	staticCapture.Target.ProgrammingProfile = DE25LinuxStaticComputerProfile
+	staticCapture.Interfaces = append(staticCapture.Interfaces,
+		corepackage.Interface{ID: zx81.StaticBus, Major: 2, Minor: 0, Required: false},
+		corepackage.Interface{ID: c.FesComputerInterfaceMemoryHpsDdrID, Major: 1, Minor: 0, Required: true},
+		corepackage.Interface{ID: DE25HPSWindowInterfaceID, Major: 1, Minor: 0, Required: true},
+		corepackage.Interface{ID: DE25NativeCaptureID, Major: 1, Minor: 0, Required: false},
+	)
+	if CheckDE25StandardComputerContract(staticCapture) == nil {
+		t.Fatal("static profile accepted HPS window / native capture")
+	}
+}

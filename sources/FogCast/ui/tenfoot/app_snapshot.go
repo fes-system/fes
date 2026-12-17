@@ -152,7 +152,13 @@ func (a *App) Snapshot() Snapshot {
 		Controllers:         a.controllersSnapshotLocked(),
 		Session:             session,
 		GPUParked:           a.gpuParked,
-		Surround:            SurroundSnapshot{Active: a.surroundShownLocked()},
+		Surround: func() SurroundSnapshot {
+			surround := SurroundSnapshot{Active: a.surroundShownLocked()}
+			if surround.Active && a.nativeSessionPicture != nil {
+				surround.Picture = a.nativeSessionPicture()
+			}
+			return surround
+		}(),
 		Attract:             a.attractSnapshotLocked(),
 		SafeAreaPct:         a.safeAreaPct,
 		Settings:            a.settingsSnapshotLocked(),

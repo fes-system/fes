@@ -108,14 +108,17 @@ type programService struct {
 	computer       *ComputerSession
 	closed         bool
 	rearm          bool
-	backendClaimed bool
-	capabilities   uint32
-	execution      ProgramFetchObservation
+	backendClaimed            bool
+	capabilities              uint32
+	scanoutDMAReady           bool
+	execution                 ProgramFetchObservation
 	launchTrace    func(ProgramServiceStatus, string, error)
 	menu               *programServiceMenu
 	workerPool         *smp.Pool
-	cpuHdmi            programCpuHdmi
-	cpuHdmiBackendOpen func(context.Context, *programService, ProgramServiceStatus) (cpuhdmi.Backend, error)
+	cpuHdmi                   programCpuHdmi
+	cpuHdmiBackendOpen        func(context.Context, *programService, ProgramServiceStatus) (cpuhdmi.Backend, error)
+	sessionDisplay            programSessionDisplay
+	sessionDisplayBackendOpen func(context.Context, *programService, ProgramServiceStatus) (sessionDisplayBackend, error)
 	preferences    *ProgramPreferences
 	network        *network.Controller
 	networkStartup *network.Controller // Retain a partial startup; never reuse it after failure.
@@ -247,6 +250,7 @@ func (p *programService) publish(view ProgramServiceStatus) {
 	p.view = view
 	if view.State != ProgramRunning {
 		p.capabilities = 0
+		p.scanoutDMAReady = false
 	}
 	p.viewMu.Unlock()
 }
@@ -320,6 +324,7 @@ func (p *programService) fail(err error) error {
 		p.networkCancel()
 	}
 	err = errors.Join(err, p.stopCpuHdmi(context.Background()))
+	err = errors.Join(err, p.stopSessionDisplay(context.Background()))
 	p.preferences.seal(err)
 	if p.ataServer != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -553,6 +558,8 @@ func (s *ProgramService) launchWithRetainer(
 	p.viewMu.Lock()
 	p.execution, p.view = execution, view
 	p.capabilities = p.computer.Computer().Capabilities()
+	p.scanoutDMAReady = p.computer != nil && p.computer.port != nil &&
+		p.computer.port.want.ResetMask&scanoutDataBridgeResetBit == 0
 	p.devMode = development
 	p.devPersistent = persistent
 	p.activeDesc = activeDesc
@@ -630,6 +637,9 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	control, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if stopErr := p.stopCpuHdmi(control); stopErr != nil {
+		return ComputerObservation{}, p.fail(stopErr)
+	}
+	if stopErr := p.stopSessionDisplay(control); stopErr != nil {
 		return ComputerObservation{}, p.fail(stopErr)
 	}
 
