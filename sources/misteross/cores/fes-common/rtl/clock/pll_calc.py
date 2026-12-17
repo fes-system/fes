@@ -89,12 +89,15 @@ def _best_single_from(targets, ref_hz, vco_max_hz):
 
 def best_retune_cascade(target_sets, ref_hz: float = 50_000_000.0,
                         vco_max_hz: float = VCO_MAX_SG4_HZ,
-                        max_mid_hz: float = 100_000_000.0) -> dict:
+                        max_mid_hz: float = 100_000_000.0,
+                        mid_divider: int = 1) -> dict:
     """A fixed first IOPLL and, for each target set, the second IOPLL's N, M and
     C counters from that first stage's output: a core whose second PLL retunes
     between the sets (NTSC and PAL, say) keeps every set close without
     retuning the first stage. Chosen for the lowest worst error over all sets,
-    then the slower intermediate clock."""
+    then the slower intermediate clock. With mid_divider, the first stage's C
+    counter is a multiple of it: the first IOPLL runs mid_divider times faster
+    and a divider outside it makes the intermediate clock."""
     sets = [tuple(float(t) for t in targets) for targets in target_sets]
     if not sets:
         raise ValueError("best_retune_cascade requires at least one target set")
@@ -108,6 +111,8 @@ def best_retune_cascade(target_sets, ref_hz: float = 50_000_000.0,
         for m1 in range(max(M_MIN, math.ceil(VCO_MIN_HZ / pfd1)), min(M_MAX, math.floor(vco_max_hz / pfd1)) + 1):
             vco1 = pfd1 * m1
             for c_mid in range(max(C_MIN, math.ceil(vco1 / max_mid_hz)), min(C_MAX, math.floor(vco1 / PFD_MIN_HZ)) + 1):
+                if c_mid % mid_divider:
+                    continue
                 g = math.gcd(m1, n1 * c_mid)
                 mids.setdefault((m1 // g, n1 * c_mid // g), (n1, m1, c_mid))
     best = None

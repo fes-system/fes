@@ -114,6 +114,10 @@ BUILD_DATE = "000000"
 CORE_PLL_MODULE = "fes_mister_core_pll"
 CORE_PLL_CFG_MODULE = "fes_mister_core_pll_cfg"
 RECONFIG_PROFILES_FILE = "fes/pll_reconfig_profiles.json"
+# An IOPLL cannot drive an HVIO IOPLL's reference (a cascade needs CAN_CASCADE
+# sites at both ends, and no HVIO site has one), so the first stage runs at
+# twice the HVIO IOPLL's reference and a register halves it in the fabric.
+MID_DIVIDER = 2
 # A retunable core's every setting must come within this of its clocks
 # (Deano, shell 1.2 plan, 2026-12-14).
 RETUNE_LIMIT_PPM = 200.0
@@ -503,7 +507,8 @@ def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
         stage1 = None
         if max(sol["max_err_ppm"] for sol in sols) > single_tol_ppm:
             cascade = pll_calc.best_retune_cascade(target_sets, ref_hz=50_000_000.0,
-                                                   vco_max_hz=pll_calc.VCO_MAX_SG4_HZ)
+                                                   vco_max_hz=pll_calc.VCO_MAX_SG4_HZ,
+                                                   mid_divider=MID_DIVIDER)
             stage1, sols = cascade["stage1"], cascade["stages"]
         worst = max(sol["max_err_ppm"] for sol in sols)
         if worst > RETUNE_LIMIT_PPM:
@@ -607,12 +612,10 @@ def pll_ip_requests(pll, plan):
                 "gui_operation_mode": "direct",
                 "gui_number_of_clocks": "1",
                 "gui_use_locked": "true",
-                # Error 22851: an IOPLL that drives another must be configured as upstream.
-                "gui_enable_upstream_out_clk": "true",
                 "gui_en_adv_params": "true",
                 "gui_divide_factor_n": str(s1["n1"]),
                 "gui_multiply_factor": str(s1["m1"]),
-                "gui_divide_factor_c0": str(s1["c_mid"]),
+                "gui_divide_factor_c0": str(s1["c_mid"] // MID_DIVIDER),
             }
         p = {
             "gui_reference_clock_frequency": f"{s1['mid_hz'] / 1e6:.6f}" if s1 else "50.0",
@@ -632,9 +635,6 @@ def pll_ip_requests(pll, plan):
             p[f"gui_ps_units{idx}"] = "ps"
             p[f"gui_phase_shift{idx}"] = repr(output.phase_ps)
             p[f"gui_duty_cycle{idx}"] = repr(float(output.duty_cycle))
-        if s1:
-            # Agilex 5 wants a cascaded IOPLL's permit_cal on its upstream's locked.
-            p["gui_enable_permit_cal"] = "true"
         requests["fes_mister_core_pll_hvio"] = p
         return requests
     raise ValueError(f"unsupported pll plan mode: {mode!r}")
@@ -717,23 +717,25 @@ def render_core_pll_wrapper(pll, plan):
         ]
         hvio_outs = ", ".join(f".outclk_{o.index}(outclk_{o.index})" for o in pll.outputs)
         if plan["hvio_reconfig"].get("stage1"):
-            # A fixed first IOPLL makes the HVIO IOPLL's reference. The sequencer
-            # holds the HVIO IOPLL in reset until the first has settled; its own
-            # lock is left to the bridge, which resets and recalibrates it on a
-            # retune, so the sequencer watches the first stage only.
+            # A fixed first IOPLL, halved by mid_div, makes the HVIO IOPLL's
+            # reference over the core clock network. The sequencer holds the
+            # HVIO IOPLL in reset until the first has settled; its own lock is
+            # left to the bridge, which resets and recalibrates it on a retune,
+            # so the sequencer watches the first stage only.
             front = (
-                "    wire mid_clk, s1_locked, s1_rst, hvio_rst, s1_ready, hvio_locked;\n"
+                "    wire s1_clk, s1_locked, s1_rst, hvio_rst, s1_ready, hvio_locked;\n"
+                + "    reg  mid_div = 1'b0;\n"
                 + "    fes_mister_core_pll_s1 u_s1 (\n"
-                + "        .refclk(refclk), .rst(s1_rst), .outclk_0(mid_clk), .locked(s1_locked)\n"
+                + "        .refclk(refclk), .rst(s1_rst), .outclk_0(s1_clk), .locked(s1_locked)\n"
                 + "    );\n"
+                + "    always @(posedge s1_clk) mid_div <= ~mid_div;\n"
                 + "    fes_clock_cascade_ctrl #(.LOCK_SETTLE_CYCLES(128), .CAL_SETTLE_CYCLES(64)) u_casc (\n"
                 + "        .ref_clk(refclk), .rst_n(!rst), .pll1_locked(s1_locked), .pll2_locked(1'b1),\n"
                 + "        .pll1_rst(s1_rst), .pll2_permit_cal(), .pll2_rst(hvio_rst),\n"
                 + "        .cascade_locked(s1_ready), .lock_loss_count()\n"
                 + "    );\n"
             )
-            hvio_head = ("        .refclk(mid_clk), .rst(hvio_rst), .permit_cal(s1_locked), "
-                         ".locked(hvio_locked),\n")
+            hvio_head = "        .refclk(mid_div), .rst(hvio_rst), .locked(hvio_locked),\n"
             tail = "    assign locked = s1_ready & hvio_locked;\n"
         else:
             front, tail = "", ""
