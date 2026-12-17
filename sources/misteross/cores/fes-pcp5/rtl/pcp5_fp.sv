@@ -684,9 +684,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // Those checks ask only ST(1)'s sign and whether it is a zero, a normal
     // number or an infinity. Each register's answers are chosen by the
     // stack, or the returning result's, instead of ST(1) read whole.
-    typedef struct packed {logic sign, zero, normal, inf;} operand_class_t;
+    typedef struct packed {logic sign, zero, normal, denormal, inf;} operand_class_t;
     function automatic operand_class_t operand_class(input logic [79:0] value);
-        return '{sign: value[79], zero: is_zero(value), normal: is_normal(value), inf: is_inf(value)};
+        return '{sign: value[79], zero: is_zero(value), normal: is_normal(value), denormal: is_denormal(value),
+                 inf: is_inf(value)};
     endfunction
     operand_class_t register_class [8];
     always_comb for (int i=0; i<8; i++) register_class[i] = operand_class(regs[i]);
@@ -815,9 +816,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire [79:0] answer_value = log_zero ? {!pair_second.sign,15'h7fff,64'h8000000000000000} :
                                {answer_sign,zero_answer ? 79'd0 :
                                 {pair_second_zero ? 15'h4000 : 15'h3fff,56'hc90fdaa22168c2,axis_up ? 8'h35 : 8'h34}};
-    // A denormal ST(0) with its exception unmasked ends the instruction
-    // before the engine starts.
-    wire trig_denormal_trap = action == TRIG && valid[src0] && is_denormal(arg0) && unmasked[1] &&
+    // A denormal operand, ST(0) or the ST(1) of a form that takes it, with
+    // its exception unmasked ends the instruction before the engine starts.
+    wire trig_denormal_operand = is_denormal(arg0) || (pair_step && valid[pair_srci] && pair_second.denormal);
+    wire trig_denormal_trap = action == TRIG && valid[src0] && trig_denormal_operand && unmasked[1] &&
                               !trig_fault && !trig_answer;
     wire trig_calculate = action == TRIG && !is_zero(arg0) && !trig_range && !trig_fault && !trig_answer &&
                           !trig_denormal_trap && !special_operand;
@@ -838,12 +840,22 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // busy until the microsequence and its final rounding complete.
     // A denormal x is normalized here first, a byte a clock while its top
     // byte is zero and then a bit a clock, and the start waits for it. A
-    // normal x, and FBLD's digits, start on the clock of issue.
-    logic [79:0] trig_operand;
-    logic [5:0] trig_shift;
-    logic trig_normalizing;
+    // normal x of a one-operand form, and FBLD's digits, start on the clock
+    // of issue.
+    //
+    // y, ST(1) of a form that takes it, is held here for the whole run and
+    // normalized the same way: the engine reads y on every step, and a
+    // denormal must reach it with the exponent it really has and its
+    // integer bit set. argi names ST(1) from the clock after issue, when the
+    // sequencer's wait, with the same ModR/M byte, is in decode; y is taken
+    // then, and the start waits a clock more for it.
+    logic [79:0] trig_operand, trig_y;
+    logic [5:0] trig_shift, trig_y_shift;
+    logic trig_normalizing, trig_y_pair, trig_y_load;
     logic [3:0] trig_held_instruction;
-    wire trig_start = (trig_issue && arg0[63]) || packed_go || (trig_normalizing && trig_operand[63]);
+    wire trig_y_ready = !trig_y_pair || (!trig_y_load && (trig_y[63] || trig_y[63:0] == 0));
+    wire trig_start = (trig_issue && arg0[63] && !pair_step) || packed_go ||
+                      (trig_normalizing && trig_operand[63] && trig_y_ready);
     wire [3:0] trig_instruction = packed_go ? TR_FBLD : trig_normalizing ? trig_held_instruction : issue_instruction;
     always_ff @(posedge clk) begin
         if (trig_issue || packed_go) begin
@@ -859,8 +871,27 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 trig_shift <= trig_shift + 6'd1;
             end
         end
-        trig_normalizing <= !reset && (trig_issue ? !arg0[63] : trig_normalizing && !trig_operand[63]);
+        trig_normalizing <= !reset && (trig_issue ? !arg0[63] || pair_step : trig_normalizing && !trig_start);
+        trig_y_load <= !reset && trig_issue && pair_step;
+        if (trig_issue || packed_go) trig_y_pair <= trig_issue && pair_step;
+        if (trig_y_load) begin
+            trig_y <= argi;
+            trig_y_shift <= 0;
+        end else if (trig_normalizing && trig_y_pair && !trig_y[63] && trig_y[63:0] != 0) begin
+            if (trig_y[63:56] == 0) begin
+                trig_y[63:0] <= {trig_y[55:0],8'd0};
+                trig_y_shift <= trig_y_shift + 6'd8;
+            end else begin
+                trig_y[63:0] <= {trig_y[62:0],1'b0};
+                trig_y_shift <= trig_y_shift + 6'd1;
+            end
+        end
     end
+`ifndef SYNTHESIS
+    always_comb assert (!trig_y_load || argi == read_reg(pair_srci));
+`endif
+    wire signed [17:0] trig_y_exp = (trig_y[78:64] == 0 ? 18'sd1 : $signed({3'd0,trig_y[78:64]}))
+                                    - 18'sd16383 - $signed({12'd0,trig_y_shift});
     wire signed [17:0] trig_input_exp = (trig_operand[78:64] == 0 ? 18'sd1 : $signed({3'd0,trig_operand[78:64]}))
                                         - 18'sd16383 - $signed({12'd0,trig_shift});
     localparam logic [79:0] ONE = 80'h3fff8000000000000000;
@@ -870,10 +901,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     fes_x87_trans trig (
         .clk,.reset,.cancel(1'b0),.start(trig_start),.instruction(trig_instruction),.rc(control_word[11:10]),
         .xs(trig_operand[79]),.xe(trig_input_exp),.xm(trig_operand[63:0]),
-        // y is ST(1) for the forms that take it: the sequencer's wait,
-        // which follows with the same ModR/M byte, names it until the run
-        // ends. No other form's microprogram reads y.
-        .ys(argi[79]),.ye($signed({3'd0,argi[78:64]}) - 18'sd16383),.ym(argi[63:0]),.bcd(trig_operand[71:0]),
+        // y is ST(1), held and normalized above, for the forms that take
+        // it. No other form's microprogram reads y.
+        .ys(trig_y[79]),.ye(trig_y_exp),.ym(trig_y[63:0]),.bcd(trig_operand[71:0]),
         .req_valid(trig_req),.req_ready(arith_ready),.req_op(trig_backend_op),.req_a(trig_left),.req_b(trig_right),
         .raw_valid(raw_valid && trig_active),.raw,.busy(),.done(trig_done),.fin_zero(trig_zero),.fin_sign(trig_sign),
         .fin_exp(trig_exponent),.fin_sig(trig_significand),.second_mode(),.second(trig_second),
@@ -1427,16 +1457,15 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             ROUND_INTEGER: ready &= available(src0);
             TRIG: begin
                 // The exact forms and those that take ST(1) run for normal
-                // operands only, and FYL2X, FPATAN and FYL2XP1 for a
-                // denormal ST(0) too, which the engine takes with the
-                // exponent it has. A result too small for a normal value is
-                // the rounding's to make and to flag.
+                // and denormal operands, which the engine takes with the
+                // exponent they have. A result too small for a normal value
+                // is the rounding's to make and to flag.
                 supported = (trig_underflow ? answer_fault :
                             !is_unsupported(arg0) && !is_inf(arg0) && !is_nan(arg0) &&
                             (!(trig_overflow || trig_invalid) || answer_fault) &&
                             (trig_invalid || !(trig_exact || pair_step) ||
-                             ((is_normal(arg0) || (pop_step && is_denormal(arg0))) &&
-                              (!pair_step || pair_second.normal))));
+                             ((is_normal(arg0) || is_denormal(arg0)) &&
+                              (!pair_step || pair_second.normal || pair_second.denormal))));
                 if (trig_answer || (sequenced && !trig_underflow && special_operand)) supported = 1;
                 ready &= !busy && available(src0) && (!trig_wants_push || available(push_reg));
             end
@@ -1722,7 +1751,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                         trig_slot <= tail;
                         trig_push <= trig_wants_push;
                         trig_cosine <= modrm == 8'hfb || modrm == 8'hf4;
-                        trig_denormal <= is_denormal(arg0);
+                        trig_denormal <= trig_denormal_operand;
                         trig_exact_run <= trig_exact;
                         trig_remainder <= remainder_step;
                         trig_pop <= pop_step;

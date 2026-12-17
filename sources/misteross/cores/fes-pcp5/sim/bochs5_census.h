@@ -1366,6 +1366,33 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                 under({0xd9,6,&st1},"zero above pi",pi,zero_v,control);            // FYL2X of a zero
                 under({0xd9,7,&st2r},"-2 above pi",pi,minus_two_v,control);        // FSQRT of a negative value
             }
+            // The forms that take ST(1), and the exact ones, with a denormal
+            // operand: in ST(1), in ST(0) and in both, masked and unmasked.
+            // A Pentium runs them on the denormal's own value and raises
+            // the denormal flag; unmasked, it leaves the stack as it found it.
+            {
+                const Real small_denormal={0x0000,0x0000000000000003ull}, minus_denormal={0x8000,0x4000000000000001ull};
+                const Real twelve={0x4002,0xc000000000000000ull}, quarter_v={0x3ffd,0x8000000000000000ull};
+                const Operand st3r={"reg",3,3,{},false};
+                for (unsigned control:{0x037fu,0x037du,0x1332u,0x0340u}) {
+                    for (const Run &run:{Run{0xd9,7,&st0},Run{0xd9,6,&st5},Run{0xd9,7,&st5}}) {   // FPREM, FPREM1, FSCALE
+                        under(run,"a denormal above pi",denormal,pi,control);
+                        under(run,"a negative denormal above 12",minus_denormal,twelve,control);
+                        under(run,"pi above a denormal",pi,denormal,control);
+                        under(run,"a denormal above a denormal",small_denormal,denormal,control);
+                    }
+                    // Their results are too small for a normal value, and
+                    // are compared as such (tiny, above).
+                    for (const Run &run:{Run{0xd9,6,&st1},Run{0xd9,6,&st3r},Run{0xd9,7,&st1}}) { // FYL2X, FPATAN, FYL2XP1
+                        under(run,"a denormal above 0.7",denormal,seven_tenths,control); forms.back().tiny=true;
+                        under(run,"a negative denormal above 0.25",minus_denormal,quarter_v,control); forms.back().tiny=true;
+                        under(run,"a denormal above a denormal",small_denormal,denormal,control); forms.back().tiny=true;
+                    }
+                    under({0xd9,6,&st4},"a denormal",pi,denormal,control);                    // FXTRACT
+                    under({0xd9,6,&st4},"a small denormal",pi,small_denormal,control);
+                    under({0xd9,6,&st4},"a negative denormal",pi,minus_denormal,control);
+                }
+            }
             // A result that goes to a register with the overflow or the
             // underflow unmasked and raised: it is written with its exponent
             // 24576 less or more and the instruction completes. Unmasked,
