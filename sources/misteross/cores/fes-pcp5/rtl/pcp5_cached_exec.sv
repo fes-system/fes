@@ -40,7 +40,7 @@ module pcp5_cached_exec (
 `endif
         .insn_bytes(window_bytes),.insn_count(window_count),.insn_window(),.insn_extent(),
         .insn_any(),.insn_full(),.insn_locked(),.insn_held_count(),
-        .arriving_head(),.arriving_ahead(),.arriving_line(),.held_lines()
+        .arriving_head(),.arriving_ahead(),.arriving_line(),.ahead_held(),.held_lines()
     );
     pcp5_exec exec (
         .bounded_x87(1'b0),.string_admit(1'b0),.string_busy(),.string_partial(),.fp_cr0(3'd0),.fp_cs(16'd0),.fp_ds(16'd0),.fp_ss(16'd0),
@@ -57,7 +57,7 @@ module pcp5_cached_exec (
         .mem_announce_pair(),.mem_announce_second(),.mem_second_wdata(),.mem_pair_done(1'b0),.mem_second_rdata(32'd0),
         .mem_commit(),.mem_store_busy(1'b0),.mem_store_room(1'b0),.mem_early_write(),.mem_early_intent(),.mem_early_enable(1'b0),.mem_early(),.mem_early_dual(),.mem_early_addr(),
         .mem_early_be(),.mem_early_second(),.mem_early_hit(1'b0),.mem_early_pair(1'b0),.mem_early_void(1'b0),
-        .mem_ready(data_ready),.mem_fault(1'b0),.announce_base(32'd0),.mem_rdata(data_rdata),.mem_late_ready(data_ready),.mem_late_rdata(data_rdata),
+        .mem_ready(data_ready),.mem_fault(1'b0),.announce_base(32'd0),.mem_rdata(data_rdata),.mem_late_ready(data_ready),.mem_late_rdata(data_rdata),.fp_limit_fault(1'b0),
         .stopped,.stop_reason,.retire_count,.retire_pc0,.retire_pc1,.eflags(),.debug_reg(3'd0),.debug_data(),
         .fp_busy,.wide_operand_active(),.fp_st0_valid(),.fp_st0(),.fp_status(),.fp_control()
     );
@@ -117,6 +117,8 @@ module pcp5_fetch_window (
     // after it. The packet register can take it from here on the same edge.
     output logic arriving_head, arriving_ahead,
     output logic [127:0] arriving_line,
+    // The line after pc's is held as well as pc's own.
+    output logic ahead_held,
     output logic [1:0][27:0] held_lines     // physical tags of both banks, valid or not
 );
     logic [127:0] line_buf [2];
@@ -173,6 +175,7 @@ module pcp5_fetch_window (
     assign arriving_head = arriving && !have_head;
     assign arriving_ahead = arriving && have_head;
     assign arriving_line = if_early_data;
+    assign ahead_held = have_ahead;
     always_ff @(posedge clk) begin
         if (reset) begin
             line_valid <= 0;

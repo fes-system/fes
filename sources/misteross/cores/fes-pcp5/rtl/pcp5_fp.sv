@@ -674,11 +674,31 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         return dispatch_forward && returned == tag ? result.value : regs[tag];
     endfunction
 
-    logic [79:0] arg0, argi, lhs, rhs;
+    logic [79:0] arg0, argi;
     assign arg0 = read_reg(src0);
     assign argi = memory ? memory_value : test_zero ? 80'd0 : read_reg(srci);
-    assign lhs = to_i ? argi : arg0;
-    assign rhs = to_i ? arg0 : argi;
+    // The sequencer issues each step that takes ST(1) as D9 C1, so what the
+    // steps decide at dispatch reads ST(1) by the stack alone: it waits
+    // neither for the ModR/M byte nor for a memory operand's conversion.
+    wire [2:0] pair_srci = names[top + 3'd1];
+    // Those checks ask only ST(1)'s sign and whether it is a zero, a normal
+    // number or an infinity. Each register's answers are chosen by the
+    // stack, or the returning result's, instead of ST(1) read whole.
+    typedef struct packed {logic sign, zero, normal, inf;} operand_class_t;
+    function automatic operand_class_t operand_class(input logic [79:0] value);
+        return '{sign: value[79], zero: is_zero(value), normal: is_normal(value), inf: is_inf(value)};
+    endfunction
+    operand_class_t register_class [8];
+    always_comb for (int i=0; i<8; i++) register_class[i] = operand_class(regs[i]);
+    wire operand_class_t pair_second = dispatch_forward && returned == pair_srci ? operand_class(result.value) :
+                                       register_class[pair_srci];
+`ifndef SYNTHESIS
+    always_comb assert (pair_second == operand_class(read_reg(pair_srci)));
+`endif
+    // ST(i) is the left operand where exactly one of the destination and
+    // the reversal names it, so each request input chooses from three
+    // values by one select worked out apart from them.
+    wire swap_args = reverse_args ^ to_i;
     assign busy = count != 0;
     assign retire = busy && done[head];
     wire pending_error = |(sticky[5:0] & unmasked);
@@ -714,13 +734,13 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // An empty ST(0) is a stack underflow, and a second result with no
     // free register to take it a stack overflow. Masked, and from the
     // sequencer, either leaves the indefinite in every result.
-    wire trig_underflow = action == TRIG && (!valid[src0] || (pair_step && !valid[srci]));
+    wire trig_underflow = action == TRIG && (!valid[src0] || (pair_step && !valid[pair_srci]));
     wire trig_overflow = action == TRIG && valid[src0] && trig_wants_push && valid[push_reg] && !trig_range;
     // The logarithm of a negative value is an invalid operation, which
     // masked leaves the indefinite as a stack fault does. So is a zero by
     // the logarithm of a zero. A negative zero has the logarithm a zero has.
     wire trig_invalid = sequenced && !trig_underflow &&
-                        (step == STEP_YL2X ? (is_zero(arg0) ? is_zero(argi) :
+                        (step == STEP_YL2X ? (is_zero(arg0) ? pair_second.zero :
                                               arg0[79] && (is_normal(arg0) || is_denormal(arg0))) :
                          (unary_invalid || exact_invalid) && !trig_overflow);
     wire trig_fault = trig_underflow || trig_overflow || trig_invalid;
@@ -731,20 +751,22 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // FPATAN's angle of an axis: pi where ST(1) is a zero and ST(0) is
     // negative, and half of pi where ST(0) alone is a zero, rounded as the
     // control word says and inexact.
+    wire pair_second_normal = valid[pair_srci] && pair_second.normal;
+    wire pair_second_zero = valid[pair_srci] && pair_second.zero;
     wire below_one = arg0[78:64] < 15'h3fff;
     wire axis_answer = pop_step && step == STEP_PATAN &&
-                       ((second_zero && arg0[79] && (first_zero || first_normal)) || (first_zero && second_normal));
+                       ((pair_second_zero && arg0[79] && (first_zero || first_normal)) || (first_zero && pair_second_normal));
     wire zero_answer = pop_step && !axis_answer &&
-                       (step == STEP_YL2X ? second_zero && first_normal && !arg0[79] :
-                        step == STEP_YL2XP1 ? (first_zero && (second_zero || second_normal)) ||
-                                              (second_zero && first_normal) :
-                                              second_zero && (first_zero || first_normal));
+                       (step == STEP_YL2X ? pair_second_zero && first_normal && !arg0[79] :
+                        step == STEP_YL2XP1 ? (first_zero && (pair_second_zero || pair_second_normal)) ||
+                                              (pair_second_zero && first_normal) :
+                                              pair_second_zero && (first_zero || first_normal));
     // The logarithm of a zero divides by zero: masked, an infinity of the
     // sign ST(1) does not have.
-    wire log_zero = pop_step && step == STEP_YL2X && first_zero && second_normal;
+    wire log_zero = pop_step && step == STEP_YL2X && first_zero && pair_second_normal;
     // FYL2XP1 of an ST(0) of -1 or below is undefined on a Pentium. The
     // oracle leaves ST(0) itself as the result, inexact, and so does this.
-    wire below_range = pop_step && step == STEP_YL2XP1 && first_normal && arg0[79] && !below_one && second_normal;
+    wire below_range = pop_step && step == STEP_YL2XP1 && first_normal && arg0[79] && !below_one && pair_second_normal;
     wire trig_answer = zero_answer || axis_answer || log_zero || below_range;
     // What the forms that do not pop make of an operand that is no finite
     // number needs no engine either.
@@ -770,29 +792,29 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // sign, an infinity stays by the positive and a zero by the negative,
     // and the other two are invalid.
     wire first_inf = valid[src0] && is_inf(arg0);
-    wire second_inf = valid[srci] && is_inf(argi);
+    wire second_inf = valid[pair_srci] && pair_second.inf;
     wire scale_step = exact_step && step[1];
     wire exact_invalid = exact_step &&
-                         (remainder_step ? (first_inf && (second_normal || second_zero || second_inf)) ||
-                                           (second_zero && (first_normal || first_zero)) :
-                          second_inf && (argi[79] ? first_inf : first_zero));
+                         (remainder_step ? (first_inf && (pair_second_normal || pair_second_zero || second_inf)) ||
+                                           (pair_second_zero && (first_normal || first_zero)) :
+                          second_inf && (pair_second.sign ? first_inf : first_zero));
     wire exact_same = exact_step &&
-                      (remainder_step ? (first_zero && (second_normal || second_inf)) || (first_normal && second_inf) :
-                       ((first_inf || first_zero) && (second_normal || second_zero)) || (first_normal && second_zero) ||
-                       (second_inf && (argi[79] ? first_zero : first_inf)));
+                      (remainder_step ? (first_zero && (pair_second_normal || second_inf)) || (first_normal && second_inf) :
+                       ((first_inf || first_zero) && (pair_second_normal || pair_second_zero)) || (first_normal && pair_second_zero) ||
+                       (second_inf && (pair_second.sign ? first_zero : first_inf)));
     wire scale_limit = scale_step && first_normal && second_inf;
     wire special_write = unary_nan || extract_zero || extract_inf || scale_limit || (power_inf && arg0[79]);
     wire special_operand = special_write || power_inf || exact_same || unary_invalid || exact_invalid;
     wire [79:0] quieted = {arg0[79:63],1'b1,arg0[61:0]};
     wire [79:0] special_value = unary_nan ? quieted :
                                 extract ? {extract_zero,15'h7fff,64'h8000000000000000} :
-                                scale_limit ? {arg0[79],argi[79] ? 79'd0 : {15'h7fff,64'h8000000000000000}} :
+                                scale_limit ? {arg0[79],pair_second.sign ? 79'd0 : {15'h7fff,64'h8000000000000000}} :
                                 80'hbfff8000000000000000;
-    wire answer_sign = argi[79] ^ (step == STEP_YL2X ? below_one : step == STEP_YL2XP1 && arg0[79]);
-    wire axis_up = control_word[11:10] == 0 || control_word[11:10] == (argi[79] ? 2'd1 : 2'd2);
-    wire [79:0] answer_value = log_zero ? {!argi[79],15'h7fff,64'h8000000000000000} :
+    wire answer_sign = pair_second.sign ^ (step == STEP_YL2X ? below_one : step == STEP_YL2XP1 && arg0[79]);
+    wire axis_up = control_word[11:10] == 0 || control_word[11:10] == (pair_second.sign ? 2'd1 : 2'd2);
+    wire [79:0] answer_value = log_zero ? {!pair_second.sign,15'h7fff,64'h8000000000000000} :
                                {answer_sign,zero_answer ? 79'd0 :
-                                {second_zero ? 15'h4000 : 15'h3fff,56'hc90fdaa22168c2,axis_up ? 8'h35 : 8'h34}};
+                                {pair_second_zero ? 15'h4000 : 15'h3fff,56'hc90fdaa22168c2,axis_up ? 8'h35 : 8'h34}};
     // A denormal ST(0) with its exception unmasked ends the instruction
     // before the engine starts.
     wire trig_denormal_trap = action == TRIG && valid[src0] && is_denormal(arg0) && unmasked[1] &&
@@ -806,21 +828,39 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // the digits where it reads x: in ST(0).
     wire packed_start = action == LOAD && load_packed && !load_fault;
     logic packed_go;
-    wire trig_start = (issue && trig_calculate) || packed_go;
-    wire [3:0] trig_instruction = packed_go ? TR_FBLD : pair_step ? step :
-                                  modrm == 8'hf2 ? TR_FPTAN : modrm == 8'hfb ? TR_FSINCOS :
-                                  modrm == 8'hfe ? TR_FSIN : modrm == 8'hf4 ? TR_FXTRACT :
-                                  modrm == 8'hf0 ? TR_F2XM1 : TR_FCOS;
-    logic [79:0] trig_operand;
-`ifdef PCP5_HIGH_CLOCK
+    wire trig_issue = issue && trig_calculate;
+    wire [3:0] issue_instruction = pair_step ? step :
+                                   modrm == 8'hf2 ? TR_FPTAN : modrm == 8'hfb ? TR_FSINCOS :
+                                   modrm == 8'hfe ? TR_FSIN : modrm == 8'hf4 ? TR_FXTRACT :
+                                   modrm == 8'hf0 ? TR_F2XM1 : TR_FCOS;
     // The microsequencer samples only the instruction on start. Its first
     // operand read is in S_INIT, after this snapshot, and x87 issue stays
     // busy until the microsequence and its final rounding complete.
-    always_ff @(posedge clk) if (trig_start) trig_operand <= arg0;
-`else
-    assign trig_operand = arg0;
-`endif
-    wire [5:0] trig_shift = normalization_shift(trig_operand[63:0]);
+    // A denormal x is normalized here first, a byte a clock while its top
+    // byte is zero and then a bit a clock, and the start waits for it. A
+    // normal x, and FBLD's digits, start on the clock of issue.
+    logic [79:0] trig_operand;
+    logic [5:0] trig_shift;
+    logic trig_normalizing;
+    logic [3:0] trig_held_instruction;
+    wire trig_start = (trig_issue && arg0[63]) || packed_go || (trig_normalizing && trig_operand[63]);
+    wire [3:0] trig_instruction = packed_go ? TR_FBLD : trig_normalizing ? trig_held_instruction : issue_instruction;
+    always_ff @(posedge clk) begin
+        if (trig_issue || packed_go) begin
+            trig_operand <= arg0;
+            trig_shift <= 0;
+            trig_held_instruction <= issue_instruction;
+        end else if (trig_normalizing && !trig_operand[63]) begin
+            if (trig_operand[63:56] == 0) begin
+                trig_operand[63:0] <= {trig_operand[55:0],8'd0};
+                trig_shift <= trig_shift + 6'd8;
+            end else begin
+                trig_operand[63:0] <= {trig_operand[62:0],1'b0};
+                trig_shift <= trig_shift + 6'd1;
+            end
+        end
+        trig_normalizing <= !reset && (trig_issue ? !arg0[63] : trig_normalizing && !trig_operand[63]);
+    end
     wire signed [17:0] trig_input_exp = (trig_operand[78:64] == 0 ? 18'sd1 : $signed({3'd0,trig_operand[78:64]}))
                                         - 18'sd16383 - $signed({12'd0,trig_shift});
     localparam logic [79:0] ONE = 80'h3fff8000000000000000;
@@ -829,7 +869,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // Their internal operations are private to the microsequence.
     fes_x87_trans trig (
         .clk,.reset,.cancel(1'b0),.start(trig_start),.instruction(trig_instruction),.rc(control_word[11:10]),
-        .xs(trig_operand[79]),.xe(trig_input_exp),.xm(trig_operand[63:0] << trig_shift),
+        .xs(trig_operand[79]),.xe(trig_input_exp),.xm(trig_operand[63:0]),
         // y is ST(1) for the forms that take it: the sequencer's wait,
         // which follows with the same ModR/M byte, names it until the run
         // ends. No other form's microprogram reads y.
@@ -908,18 +948,14 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     logic [31:0] last_ip, last_data;
     logic [15:0] last_cs, last_ds;
     logic [10:0] last_opcode;
-    // Tag each physical register, then order the 2-bit tags by stack name,
-    // so the tag word selects tags rather than whole 80-bit registers.
-    function automatic logic [1:0] register_tag(input logic [79:0] value, input logic in_use);
-        if (!in_use) return 2'b11;
-        if (is_zero(value)) return 2'b01;
-        if (value[63] && value[78:64] != 0 && value[78:64] != 15'h7fff) return 2'b00;
-        return 2'b10;
-    endfunction
+    // Tag each physical register by its class, then order the 2-bit tags by
+    // stack name, so the tag word selects tags rather than whole 80-bit
+    // registers.
     logic [1:0] physical_tag [8];
     logic [15:0] tag_word;
     always_comb begin
-        for (int i=0; i<8; i++) physical_tag[i] = register_tag(regs[i], valid[i]);
+        for (int i=0; i<8; i++)
+            physical_tag[i] = !valid[i] ? 2'b11 : register_class[i].zero ? 2'b01 : register_class[i].normal ? 2'b00 : 2'b10;
         for (int i=0; i<8; i++) tag_word[2*i+:2] = physical_tag[names[i]];
     end
     assign mem_load_env = action == LOAD_ENV;
@@ -1135,7 +1171,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         unit = 64'd1 << distance;
         // Precompute the next integral significand before the guard/sticky
         // decision. Filling the low bits with ones makes +1 advance by unit.
-        fraction_mask = unit - 1'b1;
+        // The bits below unit, without a subtraction.
+        fraction_mask = ~(64'hffff_ffff_ffff_ffff << distance);
         increment_source = arg0[63:0] | fraction_mask;
         rounded_up = increment_source + 1'b1;
         use_rounded_up = round_increment && distance < 7'd64;
@@ -1279,6 +1316,12 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                              trig_denormal_trap ? 1'b1 : unary_nan ? !arg0[62] && unmasked[0] :
                              // A denormal real is loaded whether its exception is masked or not.
                              action == LOAD && memory && operand_flags[0] && unmasked[0];
+    // The same answer for the three stores whose request it suppresses, from
+    // their register operand alone: no store waits on the memory operand's
+    // conversion or on the transcendental checks, which name no store.
+    wire store_unmasked = action == STORE_INT ? invalid_integer && unmasked[0] :
+                          action == STORE_REAL ? (converted_real_invalid && unmasked[0]) || store_trap :
+                          empty_extended_store && unmasked[0];
     // Invalid operation and zero divide follow from the operands alone, and
     // every result-dependent exception must stay masked. Arithmetic on normal
     // or zero operands (a divide on normal operands only) therefore cannot
@@ -1393,7 +1436,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                             (!(trig_overflow || trig_invalid) || answer_fault) &&
                             (trig_invalid || !(trig_exact || pair_step) ||
                              ((is_normal(arg0) || (pop_step && is_denormal(arg0))) &&
-                              (!pair_step || is_normal(argi)))));
+                              (!pair_step || pair_second.normal))));
                 if (trig_answer || (sequenced && !trig_underflow && special_operand)) supported = 1;
                 ready &= !busy && available(src0) && (!trig_wants_push || available(push_reg));
             end
@@ -1440,7 +1483,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         mem_be = operand_be;
         mem_extra_words = operand_extra_words;
         if (waits_for_error) supported = 0;
-        if (dispatch_unmasked && (action inside {STORE_INT,STORE_REAL,STORE_REAL80})) begin
+        if (store_unmasked && (action inside {STORE_INT,STORE_REAL,STORE_REAL80})) begin
             mem_be = 0;
             mem_extra_words = 0;
             mem_store = 0;
@@ -1452,8 +1495,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         .req_valid(trig_active ? trig_req : issue && action == ARITH && !empty_arith),
         .ext_ready(count < 8), .req_ready(arith_ready),
         .req_op(trig_active ? op_t'(trig_backend_op) : operation),
-        .req_a(trig_active ? trig_left : reverse_args ? rhs : lhs),
-        .req_b(trig_active ? trig_right : reverse_args ? lhs : rhs),
+        .req_a(trig_active ? trig_left : swap_args ? argi : arg0),
+        .req_b(trig_active ? trig_right : swap_args ? arg0 : argi),
         .req_pc(trig_active ? 2'b11 : control_word[9:8]),
         .req_rc(trig_active ? 2'b00 : control_word[11:10]),
         .req_slot({1'b0,tail}), .raw_valid, .raw
@@ -1488,10 +1531,12 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire [2:0] result_reg = !trig_active ? returned : trig_pop ? srci : src0;
     wire load_write = issue_write && (action == LOAD || action == IMAGE_LOAD);
     wire write_pushed = (trig_result && trig_push) || load_write || (trig_constant && trig_wants_push);
+    // A load copies ST(i) or converts its memory operand, either of which
+    // is argi; a NaN pushed back quiet is ST(0) with its quiet bit set.
     wire [79:0] pushed_value = load_write ? (load_fault ? INDEFINITE : load_one ? loaded_constant :
-                                             load_zero ? 80'd0 : load_copy ? argi : memory_value) :
-                               trig_constant ? (trig_fault ? INDEFINITE : unary_nan ? quieted :
-                                                extract_zero || extract_inf ? arg0 : ONE) :
+                                             load_zero ? 80'd0 : argi) :
+                               trig_constant ? (trig_fault ? INDEFINITE :
+                                                unary_nan || extract_zero || extract_inf ? arg0 | {17'd0,unary_nan,62'd0} : ONE) :
                                trig_cosine ? trig_second : ONE;
     wire write_first = issue_write && (fill_first || action == ROUND_INTEGER ||
                                        (trig_constant && ((trig_fault && !pop_step) || modrm == 8'hff || special_write)));
@@ -1502,13 +1547,16 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire write_second = issue_write && fill_second;
     wire [79:0] second_value = (action == STORE_REGISTER && valid[src0]) || below_range ? arg0 :
                                trig_answer ? answer_value : INDEFINITE;
+    // Each register takes the first of the four ports in that order that
+    // names it. Its two-bit choice is found apart from the values, so a
+    // bit chooses among the four with that choice alone.
+    wire [3:0][79:0] port_value = {result.value,pushed_value,first_value,second_value};
     for (genvar r=0; r<8; r++) begin : register_file
-        always_ff @(posedge clk) begin
-            if (write_second && srci == 3'(r)) regs[r] <= second_value;
-            else if (write_first && src0 == 3'(r)) regs[r] <= first_value;
-            else if (write_pushed && push_reg == 3'(r)) regs[r] <= pushed_value;
-            else if (write_result && result_reg == 3'(r)) regs[r] <= result.value;
-        end
+        wire [3:0] names_this = {write_result && result_reg == 3'(r), write_pushed && push_reg == 3'(r),
+                                 write_first && src0 == 3'(r), write_second && srci == 3'(r)};
+        wire [1:0] port = names_this[0] ? 2'd0 : names_this[1] ? 2'd1 : names_this[2] ? 2'd2 : 2'd3;
+        always_ff @(posedge clk)
+            if (|names_this) regs[r] <= port_value[port];
     end
 
     always_ff @(posedge clk) begin
@@ -1772,6 +1820,11 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         // The register file reads a transcendental's stack names for its result.
         assert (!issue || !trig_active);
         assert (!deferred_pop || exception_hold);
+        // The transcendental forms name registers only, the steps that take
+        // ST(1) are D9 C1, and a store's suppression is its dispatch answer.
+        assert (action != TRIG || !memory);
+        assert (!pair_step || (opcode == 8'hd9 && modrm == 8'hc1));
+        assert (!(action inside {STORE_INT,STORE_REAL,STORE_REAL80}) || store_unmasked == dispatch_unmasked);
         // A paired FXCH finds both of its registers full once its partner
         // has issued, raises nothing, and follows no other partner.
         if (issue && exchanging) begin

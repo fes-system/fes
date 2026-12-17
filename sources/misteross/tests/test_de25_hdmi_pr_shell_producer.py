@@ -65,13 +65,93 @@ class ProducerUnitTests(unittest.TestCase):
         for bad in ([], ['zx81'], ['idle', 'idle'], ['idle', 'unknown']):
             with self.subTest(bad=bad), self.assertRaises(BuildError):
                 producer.selected_personas(bad)
-        cid_a = producer.control_build_id_for('1' * 32)
-        cid_b = producer.control_build_id_for('2' * 32)
-        self.assertEqual(cid_a, producer.control_build_id_for('1' * 32))
-        self.assertNotEqual(cid_a, cid_b)
-        self.assertIsNotNone(producer.HEX32_RE.fullmatch(cid_a))
-        with self.assertRaises(BuildError):
-            producer.control_build_id_for('0' * 32)
+
+    def test_control_build_id_follows_static_shell_not_personas(self):
+        roots = producer.STATIC_SOURCE_ROOTS
+        source_inputs = {
+            producer.RECIPE: '1' * 64,
+            producer.ABI: '2' * 64,
+            producer.QUARTUS_LOCK: '3' * 64,
+            producer.VENDOR_LOCK: '4' * 64,
+            'boards/de25nano/hdmi_pr_shell/personas_realcore.v': '5' * 64,
+            'boards/de25nano/hdmi_pr_shell/persona_idle_b2.sdc': '6' * 64,
+            'boards/de25nano/hdmi_pr_shell/persona_zx81_wrapper.v': '7' * 64,
+            'cores/fes-zx81/rtl/zx81.v': '8' * 64,
+        }
+        tools = {'quartus': 'Version 26.3.0 sha256:' + 'b' * 64}
+        params = {name: 'value-' + name for name in producer.STATIC_PARAMETERS}
+        params.update(personas='idle,zx81', execution_sha256='9' * 64, identity_policy='design-v1')
+
+        def cid(inputs=source_inputs, tools=tools, params=params):
+            return producer.control_build_id_for(
+                producer.static_shell_projection(inputs, tools, params, roots))
+
+        base = cid()
+        self.assertIsNotNone(producer.HEX32_RE.fullmatch(base))
+        static = producer.static_shell_projection(source_inputs, tools, params, roots)
+        self.assertNotIn('boards/de25nano/hdmi_pr_shell/persona_zx81_wrapper.v', static['source_inputs'])
+        self.assertNotIn('cores/fes-zx81/rtl/zx81.v', static['source_inputs'])
+        self.assertIn('boards/de25nano/hdmi_pr_shell/persona_idle_b2.sdc', static['source_inputs'])
+        self.assertEqual(set(static['parameters']), set(producer.STATIC_PARAMETERS))
+
+        # Persona-only changes keep the id: persona RTL, persona shell wrapper,
+        # persona selection, and host-bound execution identity.
+        for path in ('boards/de25nano/hdmi_pr_shell/persona_zx81_wrapper.v', 'cores/fes-zx81/rtl/zx81.v'):
+            with self.subTest(persona_input=path):
+                self.assertEqual(cid(inputs={**source_inputs, path: 'f' * 64}), base)
+        without_zx81 = {k: v for k, v in source_inputs.items()
+                        if k not in ('cores/fes-zx81/rtl/zx81.v',
+                                     'boards/de25nano/hdmi_pr_shell/persona_zx81_wrapper.v')}
+        self.assertEqual(cid(inputs=without_zx81), base)
+        self.assertEqual(cid(params={**params, 'personas': 'idle'}), base)
+        self.assertEqual(cid(params={**params, 'execution_sha256': 'e' * 64}), base)
+
+        # Static shell changes move it: static RTL, the idle slot, the locked
+        # vendor archive and Quartus, the tool identity and the build settings.
+        for path in ('boards/de25nano/hdmi_pr_shell/personas_realcore.v',
+                     'boards/de25nano/hdmi_pr_shell/persona_idle_b2.sdc',
+                     producer.VENDOR_LOCK, producer.QUARTUS_LOCK, producer.RECIPE):
+            with self.subTest(static_input=path):
+                self.assertNotEqual(cid(inputs={**source_inputs, path: 'f' * 64}), base)
+        self.assertNotEqual(cid(tools={'quartus': 'Version 26.4.0 sha256:' + 'c' * 64}), base)
+        for name in ('placement', 'routing', 'device', 'interface_sha256'):
+            with self.subTest(parameter=name):
+                self.assertNotEqual(cid(params={**params, name: 'changed'}), base)
+
+        with self.assertRaisesRegex(BuildError, 'vendor.lock.toml'):
+            producer.static_shell_projection(
+                {k: v for k, v in source_inputs.items() if k != producer.VENDOR_LOCK}, tools, params, roots)
+        with self.assertRaisesRegex(BuildError, 'placement'):
+            producer.static_shell_projection(
+                source_inputs, tools, {k: v for k, v in params.items() if k != 'placement'}, roots)
+
+    def test_static_shell_of_real_records_ignores_persona_selection_and_revision(self):
+        identities = {k: 'Version 26.3.0 sha256:' + 'b' * 64 for k in ('quartus', 'qsys', 'ipgenerate', 'pfg')}
+        execution = {'version': 2, 'toolchain': 'quartus'}
+        repo = 'https://github.com/fes-system/fes.git'
+        rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=MISTEROSS, text=True).strip()
+        small = producer.create_build_record(MISTEROSS, repo, rev, identities, execution, personas=('idle', 'zx81'))
+        full = producer.create_build_record(MISTEROSS, repo, '1' * 40, identities, execution)
+        self.assertNotEqual(build_identity(small), build_identity(full))
+        static_small = producer.static_shell_for_record(MISTEROSS, small)
+        static_full = producer.static_shell_for_record(MISTEROSS, full)
+        self.assertEqual(static_small, static_full)
+        self.assertEqual(producer.control_build_id_for(static_small), producer.control_build_id_for(static_full))
+        self.assertFalse(producer.PERSONA_ONLY_PATHS & set(static_full['source_inputs']))
+        self.assertTrue(producer.PERSONA_ONLY_PATHS <= set(json.loads(full)['source_inputs']))
+        for tool in producer.PERSONA_TOOL_ROOTS:
+            self.assertIn(tool, json.loads(small)['source_inputs'])
+            self.assertNotIn(tool, static_full['source_inputs'])
+        persona_words = ('pc386', 'zx81', '486', 'pong', 'riscv', 'spectrum', 'c64', 'fes_pr_')
+        self.assertEqual([path for path in static_full['source_inputs']
+                          if any(word in path for word in persona_words)], [])
+        other_execution = {'version': 2, 'toolchain': 'quartus', 'kernel': 'other-host'}
+        moved = producer.create_build_record(MISTEROSS, repo, rev, identities, other_execution, personas=('idle', 'zx81'))
+        self.assertEqual(producer.static_shell_for_record(MISTEROSS, moved), static_small)
+        other_tools = dict(identities, quartus='Version 26.4.0 sha256:' + 'c' * 64)
+        retooled = producer.create_build_record(MISTEROSS, repo, rev, other_tools, execution, personas=('idle', 'zx81'))
+        self.assertNotEqual(producer.control_build_id_for(producer.static_shell_for_record(MISTEROSS, retooled)),
+                            producer.control_build_id_for(static_small))
 
     def test_create_build_record_deterministic_and_validated(self):
         identities = {k: 'Version 26.3.0 Build 114 10/14/2026 SC Pro Edition sha256:' + 'b' * 64
@@ -172,8 +252,8 @@ class ProducerUnitTests(unittest.TestCase):
         personas = ('idle', 'zx81')
         record = producer.create_build_record(MISTEROSS, 'https://github.com/fes-system/fes.git', rev,
                                               identities, execution, personas=personas)
-        bid = build_identity(record)
-        cid = producer.control_build_id_for(bid)
+        static_shell = producer.static_shell_for_record(MISTEROSS, record)
+        cid = producer.control_build_id_for(static_shell)
         pof_hash = 'd' * 64
         signoff = producer.signoff_check(_fake_revisions(personas, pof_hash=pof_hash), personas)
 
@@ -195,11 +275,55 @@ class ProducerUnitTests(unittest.TestCase):
                 persona_rbfs=prbfs,
                 root_qdb_sha256='e' * 64,
                 pof0={'region_id': producer.EXPECTED_REGION_ID, 'hash': pof_hash},
-                control_build_id=cid,
+                static_shell=static_shell,
                 personas=personas,
             )
             manifest = producer.verify_bundle(dest)
             self.assertEqual(manifest['control_build_id'], cid)
+            self.assertEqual(manifest['format'], producer.BUNDLE_FORMAT)
+            self.assertEqual(manifest['format'], 2)
+            self.assertEqual(manifest['contract'], 'de25-hdmi-pr-shell-v1')
+            self.assertEqual(manifest['static_shell'], static_shell)
+            self.assertEqual(manifest['build_id'], build_identity(record))
+
+            def rewrite_manifest(name, mutate):
+                copy = root / name
+                shutil.copytree(dest, copy)
+                path = copy / 'manifest.json'
+                body = json.loads(path.read_text())
+                mutate(body)
+                body.pop('package_id')
+                body['package_id'] = producer._manifest_package_id(body)
+                os.chmod(path, 0o644)
+                path.write_text(json.dumps(body, indent=2, sort_keys=True) + '\n')
+                os.chmod(path, 0o444)
+                return copy
+
+            # Old (v1) derivation from build_id under schema v2 is refused.
+            old_cid = hashlib.sha256(b'fes-de25-hdmi-pr-control-v1\0' + build_identity(record).encode()).hexdigest()[:32]
+
+            def old_derivation(body):
+                body['control_build_id'] = old_cid
+                for entry in body['personas']:
+                    entry['selection']['control_build_id'] = old_cid
+            with self.assertRaisesRegex(BuildError, 'control_build_id differs from its static shell identity'):
+                producer.verify_bundle(rewrite_manifest('v2-old-derivation', old_derivation))
+            # Schema v1 is refused even with the new derivation.
+            with self.assertRaisesRegex(BuildError, 'format 1 is no longer accepted'):
+                producer.verify_bundle(rewrite_manifest('v1-new-derivation', lambda body: body.update(format=1)))
+            # Static shell must be a faithful projection of build-inputs.json.
+            def forge_input(body):
+                body['static_shell']['source_inputs'][producer.RECIPE] = '0' * 64
+            with self.assertRaisesRegex(BuildError, 'static_shell source input differs'):
+                producer.verify_bundle(rewrite_manifest('forged-static-input', forge_input))
+            def forge_param(body):
+                body['static_shell']['parameters']['personas'] = 'idle,zx81'
+            with self.assertRaisesRegex(BuildError, 'static_shell parameter set differs'):
+                producer.verify_bundle(rewrite_manifest('persona-param', forge_param))
+            def drop_static(body):
+                del body['static_shell']
+            with self.assertRaisesRegex(BuildError, 'static_shell keys differ'):
+                producer.verify_bundle(rewrite_manifest('no-static', drop_static))
             self.assertEqual([p['id'] for p in manifest['personas']], ['idle', 'zx81'])
 
             # Tamper with a copy -> must fail closed.
@@ -236,8 +360,8 @@ class ProducerUnitTests(unittest.TestCase):
         personas = ('idle', 'zx81')
         record = producer.create_build_record(MISTEROSS, 'https://github.com/fes-system/fes.git', rev,
                                               identities, execution, personas=personas)
-        bid = build_identity(record)
-        cid = producer.control_build_id_for(bid)
+        static_shell = producer.static_shell_for_record(MISTEROSS, record)
+        cid = producer.control_build_id_for(static_shell)
         pof_hash = 'd' * 64
         signoff = producer.signoff_check(_fake_revisions(personas, pof_hash=pof_hash), personas)
 
@@ -259,7 +383,7 @@ class ProducerUnitTests(unittest.TestCase):
                 persona_rbfs=prbfs,
                 root_qdb_sha256='e' * 64,
                 pof0={'region_id': producer.EXPECTED_REGION_ID, 'hash': pof_hash},
-                control_build_id=cid,
+                static_shell=static_shell,
                 personas=personas,
             )
 

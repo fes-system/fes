@@ -327,7 +327,23 @@ trusted-root confinement + `expected_package_id` enforcement when called via the
 daemon `ProductionHardware` overload across
 `/usr/share/mister-runtime/hdmi-pr-shells`,
 `/run/fogcast/fesdata3/hdmi-pr-shells`, and
-`/tmp/fogcast-development/hdmi-pr-shells`). `De25HdmiPrShellSession`
+`/tmp/fogcast-development/hdmi-pr-shells`).
+
+Bundle admission requires `manifest.json` `format` 2, the bundle schema version.
+The `de25-hdmi-pr-shell-v1` contract name is separate and unchanged. This is a
+breaking change: format 1 manifests are refused unconditionally with
+"bundle manifest format 1 is no longer accepted". Format 2 derives
+`control_build_id` from the static shell identity: it is the first 32 hex digits of SHA-256("fes-de25-hdmi-pr-static-control-v1" || 0x00 || canonical_json(static_shell)), where `static_shell` records the static shell inputs, Quartus tool identities and static build parameters, and leaves out persona-only files, persona tooling, the revision and the persona selection. Format 1 derived `control_build_id` from the full `build_id`, so a
+format 2 bundle is also refused when its `control_build_id` does not match its
+`static_shell`. The reader also checks that `static_shell` is a projection of
+`build-inputs.json`. Existing sealed format 1 bundles, including any format 1
+bundles cited as kit evidence in the support matrix, must be rebuilt with the
+current producer and re-signed before this runtime admits them. There is no
+migration or compatibility path for format 1. FogCast `internal/hdmiprshell` and
+TamaGo `prshell` apply the same rule. See
+`sources/misteross/boards/de25nano/hdmi_pr_shell/README.md` for the schema.
+
+`De25HdmiPrShellSession`
 (`src/native/de25_hdmi_pr_shell_session.cpp`) holds no raw file or MMIO
 descriptors and orchestrates:
 

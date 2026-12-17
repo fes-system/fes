@@ -1,6 +1,7 @@
 """MiSTer port signoff tables (scanout/machine_findings.py PORT_POLICY)."""
 from pathlib import Path
 import tempfile
+import re
 import unittest
 from unittest import mock
 
@@ -148,6 +149,45 @@ class ArmCropConstantTests(unittest.TestCase):
             other[column] = value
             with self.subTest(column=column), self.assertRaisesRegex(m.BuildError, 'matches 0 bases'):
                 m.review(res_report([other]), '', self.shell.BASES, m.PORT_POLICY)
+
+
+CDC_COLUMNS = ['From', 'To', 'From Clock', 'To Clock', 'Synchronizer Chain Length', 'Waived']
+
+
+def cdc_report(rows):
+    rule = 'CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized'
+    body = ''.join('; ' + ' ; '.join(row) + ' ;\n' for row in rows)
+    return (f'; {rule} ; High ; {len(rows)} ; 0 ; synchronizer ;\n'
+            f'Status: FAIL\n; {rule} ;\n; ' + ' ; '.join(CDC_COLUMNS) + ' ;\n' + body)
+
+
+class FrameStatusTests(unittest.TestCase):
+    NAMES = ('min-scanout-frame-started-ok', 'min-scanout-frame-underflow')
+
+    def setUp(self):
+        self.shell = m.table_module(m.PORT_SHELL_TABLE, 'de25_mister_shell_signoff_frame_status')
+        self.by_name = {basis['name']: basis for basis in self.shell.BASES}
+
+    def test_only_the_frame_status_crossings_may_be_absent(self):
+        self.assertEqual({b['name'] for b in self.shell.BASES if 'minimum' in b}, set(self.NAMES))
+        for name in self.NAMES:
+            self.assertEqual((self.by_name[name]['minimum'], self.by_name[name]['count']), (0, 1))
+
+    def test_a_frame_status_basis_covers_none_or_one_row_never_two(self):
+        basis = self.by_name['min-scanout-frame-started-ok']
+        mem = E + 'display|memory|'
+        pixel, sys_clock = (basis['match'][i].replace('\\', '') for i in (2, 3))
+        row = [mem + 'frame_started_ok_pix', mem + 'frame_started_ok_cap', pixel, sys_clock, '2', '']
+        other = [mem + 'other_pix', mem + 'other_cap', pixel, sys_clock, '2', '']
+        rest = m.advisory('CDC-50001', 'rest', 0, re.escape(mem + 'other_pix'), 'test')
+        sdc = '\n'.join(basis['sdc'])
+        for rows, covered in (([other], 0), ([row, other], 1)):
+            [entry] = m.review(cdc_report(rows), sdc, (basis, rest), m.PORT_POLICY)
+            self.assertEqual(entry['groups'][0]['rows'], covered)
+        with self.assertRaisesRegex(m.BuildError, 'covers 2 rows, reviewed 0..1'):
+            m.review(cdc_report([row, row]), sdc, (basis, rest), m.PORT_POLICY)
+        with self.assertRaisesRegex(m.BuildError, 'constraint not in the compiled SDC'):
+            m.review(cdc_report([other]), '', (basis, rest), m.PORT_POLICY)
 
 
 if __name__ == '__main__':
