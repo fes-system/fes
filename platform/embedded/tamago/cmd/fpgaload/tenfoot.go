@@ -206,6 +206,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		}
 	}
 	var openedPRShellStore *prshell.Store
+	var firmwarePRSession *prshell.Session
 	if expectedHdmiPrShell == "1" {
 		if programWritableFS == nil {
 			panic("persistent HDMI+PR shell requires writable FESDATA3 storage")
@@ -231,6 +232,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		if prSessErr != nil {
 			panic(prSessErr)
 		}
+		firmwarePRSession = prSess
 		if err := programService.SetHdmiPrShell(openedPRShellStore, prSess, prScanout.PresentRGBA); err != nil {
 			panic(err)
 		}
@@ -269,6 +271,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		panic(err)
 	}
 	defer stopWatchdog()
+	if firmwarePRSession != nil && wdtSup != nil {
+		firmwarePRSession.SetFirmwareWatchdogKick(wdtSup.KickNow)
+	}
 	hdmiCtrl, stopHDMI, err := startProgramHDMI(context.Background())
 	if err != nil {
 		panic(err)
@@ -447,7 +452,8 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		fmt.Printf("FES_NATIVE_TENFOOT_ASSETS rooms=%d themes=%d covers=%d thumbs=%d\n",
 			len(startup.Rooms), len(startup.Themes), len(startup.GameCovers), thumbCount)
 		app.EnableNativeLocalCores()
-		app.SetAllCores(true)
+		app.SetAllCores(startup.Preferences.ResolveAllCores(true))
+		app.SetNativeSessionDisplay(true, programService.SessionDisplayPicture)
 		targetID := ""
 		if startup.Agent != nil {
 			targetID = startup.Agent.TargetID

@@ -32,7 +32,11 @@ if [ -z "$HOST" ] || ! "${SSH[@]}" "$HOST" true 2>/dev/null; then
   fail "DE25 requires fes-build-3090 Quartus Pro 26.3; no local fallback"
 fi
 echo RUNNING > "$B/seal.result"
-rm -f "$B/core-build.result" "$B/build.result"
+rm -f "$B/core-build.result"
+# core+sw: build.result holds the already-DONE kit-software build; hilq needs it
+# (with the sealed core-build.result) to move the PR from "waiting for sealed core"
+# to ready, so only core-only seals that own build.result may clear it.
+[[ "$K" != core && "$K" != de25-core ]] || rm -f "$B/build.result"
 "${SSH[@]}" "$HOST" "mkdir -p $RW/hilq && rm -f $RB/seal.result $RB/core-build.result $RB/build.result" || fail "remote prep"
 rsync -a "$Q/de25-seal-auto.sh" "$HOST:$RW/hilq/de25-seal-auto.sh" </dev/null || fail "remote runner copy"
 "${SSH[@]}" "$HOST" "cd $RW/hilq && QUARTUS_ROOTDIR=$QUARTUS_PRO FES_DE25_VENDOR_ARCHIVE=$VENDOR SEAL_Q=$RW/hilq SEAL_R=$RW/fes SEAL_TOOLROOT=$RW/toolchains timeout --signal=TERM --kill-after=60 $SEAL_CAP flock -w 2400 /tmp/lander-quartus-3090.lock bash ./de25-seal-auto.sh $PR $H $SELECTION $K"; rrc=$?

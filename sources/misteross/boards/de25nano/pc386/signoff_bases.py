@@ -294,6 +294,19 @@ MIN_SCANOUT_FAULT = ('Pixel to sys held fault-coordinate metadata in fes_de25_mi
                      'constant while the sticky fault flag is held across the frame_end_toggle_pix synchroniser; '
                      'clk_sys captures *_cap only after frame_end_sync completes two-stage synchronisation. '
                      'clocks_min.sdc bounds net, data, skew and max delay to 9.500 ns.')
+# The minimal scanout's two pixel-to-sys frame-status flags, reviewed as the
+# other fes_de25_min_scanout.v boards review them (mister_shell/signoff_bases.py).
+# The fitter reports them in some fits and treats them as synchronised in others
+# (PCP5 08636994 seed 11 reported frame_underflow alone), so each is reviewed for
+# 0 or 1 rows; clocks_min.sdc's frame_start_ok and frame_end_meta groups bound
+# both. Deano approved this form for PCP5 on 17 Dec 2026.
+MIN_SCANOUT_FRAME_STATUS = (
+    'Pixel to sys 1-bit held frame-status flag in fes_de25_min_scanout.v: '
+    'frame_started_ok_pix and frame_underflow_pix are updated strictly before toggling '
+    'frame_started_toggle_pix or frame_end_toggle_pix, held steady across the toggle '
+    'synchroniser round trip, and sampled into *_cap on the clk_sys edge edge-detecting '
+    'two-stage synchronisation. clocks_min.sdc bounds frame_start_ok and frame_end_meta '
+    'net, data, skew and max delay to 9.500 ns.')
 BIU_RESET = ('fes_i386_cpu\'s BIU reset, a machine-clock register: it drives synchronous clears, and the '
              'synthesis netlist also uses it in clock enables (fetch prediction). It is not an '
              'asynchronous reset; its paths are timed in the machine clock. In the post-fit atom database '
@@ -395,6 +408,11 @@ BASES = (
      'match': {0: nodes(MIN_SCANOUT_MEM + r'fault_v_pix\[\*\]'),
                1: nodes(MIN_SCANOUT_MEM + r'fault_v_cap\[\*\]'),
                2: re.escape(PIXEL), 3: re.escape(SYS)}},
+    *({'rule': 'CDC-50001', 'name': 'min-scanout-' + name, 'count': 1, 'minimum': 0, 'sdc': MIN_SCANOUT_SDC,
+       'qualifier': MIN_SCANOUT_FRAME_STATUS,
+       'match': {0: nodes(MIN_SCANOUT_MEM + flag + '_pix'), 1: nodes(MIN_SCANOUT_MEM + flag + '_cap'),
+                 2: re.escape(PIXEL), 3: re.escape(SYS)}}
+      for name, flag in (('frame-started-ok', 'frame_started_ok'), ('frame-underflow', 'frame_underflow'))),
     CPU_CONTROL_TENSION,
     RETIMED_CONTROL_TENSION,
 )

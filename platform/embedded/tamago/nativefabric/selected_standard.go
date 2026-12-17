@@ -146,7 +146,7 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 	if err := compat.CheckArchive(selection.Archive(), i.PackageID); err != nil {
 		return nil, err
 	}
-	minor, capabilities, ok := runtimeadmission.DE25StandardCoreCapabilities(d.Core.ID)
+	minor, capabilities, ok := runtimeadmission.DE25StandardCoreDescriptorCapabilities(d)
 	if !ok {
 		return nil, fmt.Errorf("native fabric: unsupported DE25 standard core %q", d.Core.ID)
 	}

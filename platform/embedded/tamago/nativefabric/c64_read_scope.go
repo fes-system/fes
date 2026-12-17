@@ -99,7 +99,9 @@ func c64LiveMailboxWord(value uint32) bool {
 		cg.FesComputerOpcodeDiskControl, cg.FesComputerOpcodeDiskCommit,
 		cg.FesComputerOpcodeDiskDirty, cg.FesComputerOpcodeDataInfo,
 		cg.FesComputerOpcodeDataControl, cg.FesComputerOpcodeDataRead,
-		cg.FesComputerOpcodeDataWrite, cg.FesComputerOpcodeWallClock:
+		cg.FesComputerOpcodeDataWrite, cg.FesComputerOpcodeWallClock,
+		cg.FesComputerOpcodeMenuInfo, cg.FesComputerOpcodeMenuConfigure,
+		cg.FesComputerOpcodeMenuControl:
 		return true
 	}
 	return false

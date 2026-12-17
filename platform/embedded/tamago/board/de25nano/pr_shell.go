@@ -75,6 +75,39 @@ func (m prShellMMIO) Write32(offset, value uint32) error {
 	return err
 }
 
+// WithFirmwareBatch holds the mapper lock and validates the whole fixed PR
+// mailbox before and after a bounded burst. Only data commands are permitted.
+func (m prShellMMIO) WithFirmwareBatch(send func(prshell.BridgeMMIO) error) error {
+	if m.base != prShellBridgeBase || send == nil {
+		return errors.New("DE25: invalid PR firmware batch")
+	}
+	return arm64map.WithDeviceMapping(profileRAMStart, profileRAMSize, m.base, 12, func() error {
+		port := &prFirmwarePort{active: true}
+		defer func() { port.active = false }()
+		return send(port)
+	})
+}
+
+type prFirmwarePort struct {
+	active bool
+	writes int
+}
+
+func (p *prFirmwarePort) Read32(off uint32) (uint32, error) {
+	if !p.active || (off != 0 && off != 4 && off != 8) {
+		return 0, errors.New("DE25: invalid PR firmware batch read")
+	}
+	return load32(uintptr(prShellBridgeBase) + uintptr(off)), nil
+}
+func (p *prFirmwarePort) Write32(off, value uint32) error {
+	if !p.active || off != 0 || p.writes >= 256 || (value>>24)&0x7f != cg.FesFirmwareUploadOpcodeData {
+		return errors.New("DE25: invalid PR firmware batch write")
+	}
+	p.writes++
+	store32(uintptr(prShellBridgeBase), value)
+	return nil
+}
+
 // PRShellScanoutBackend owns the persistent 720p60 fes_de25_scanout endpoint
 // over the pinned dual-slot uncached arena at 0x95000000.
 type PRShellScanoutBackend struct {

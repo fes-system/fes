@@ -438,8 +438,8 @@ print(json.dumps([static, p.control_build_id_for(static), p.static_cache_key(sta
 
             before = record()
             reg = root / 'boards/de25nano/producers/hdmi_pr_shell_personas.py'
-            text = reg.read_text().replace("'spectrum', 'c64', 'pcxt')", "'spectrum', 'c64', 'pcxt', 'dummy')", 1)
-            text = text.replace("PERSONAS = {", "PERSONAS = {\n    'dummy': {'hardware_id': 0xc0030009, 'core_id': 'fes.dummy', 'revision': 'persona_dummy_b2', 'entity': 'dummy'},", 1)
+            text = reg.read_text().replace("'spectrum', 'c64', 'pcxt', 'atari_st')", "'spectrum', 'c64', 'pcxt', 'atari_st', 'dummy')", 1)
+            text = text.replace("PERSONAS = {", "PERSONAS = {\n    'dummy': {'hardware_id': 0xc003000a, 'core_id': 'fes.dummy', 'revision': 'persona_dummy_b2', 'entity': 'dummy'},", 1)
             text = text.replace("PERSONA_SHELL_FILES = {", "PERSONA_SHELL_FILES = {\n    'dummy': ('persona_dummy_wrapper.v',),", 1)
             text = text.replace("    if pid == 'zx81':", "    if pid == 'dummy':\n        roots.add('cores/dummy/rtl')\n    if pid == 'zx81':", 1)
             reg.write_text(text)

@@ -184,30 +184,32 @@ unsigned stack_registers(Oracle &ref,Memory &mem,unsigned &faults) {
     return pairs;
 }
 
-void loops(Oracle &ref,Memory &mem,unsigned &cases,unsigned &faults,unsigned &unsupported) {
-    for (unsigned op=0xe0;op<=0xe3;++op) for (bool wide : {false,true}) {
-        for (bool zf : {false,true}) for (unsigned cx : {0u,1u,2u,0xffffu}) {
+void loops(Oracle &ref,Memory &mem,unsigned &cases,unsigned &faults,unsigned &addr32_cases) {
+    // A 67h prefix counts in ECX; without it CX counts and ECX's upper word
+    // (nonzero here) must survive the decrement.
+    const std::vector<uint32_t> counts16={0x34910000u,0x34910001u,0x34910002u,0x3491ffffu};
+    const std::vector<uint32_t> counts32={0u,1u,2u,0x10000u,0x10001u,0xffffffffu};
+    for (unsigned op=0xe0;op<=0xe3;++op) for (bool wide : {false,true}) for (bool addr32 : {false,true}) {
+        for (bool zf : {false,true}) for (uint32_t count : addr32 ? counts32 : counts16) {
             for (auto [site,rel] : {std::pair<unsigned,int>{0x190,21},{0x190,-19},{0x40,-128},{0xfff6,127}}) {
                 HelperCase h;
-                mov32(h.code,REG_ECX,0x34910000|cx); mov32(h.code,REG_ESP,0x9000);
+                mov32(h.code,REG_ECX,count); mov32(h.code,REG_ESP,0x9000);
                 h.code.insert(h.code.end(),{0xb0,0,0x3c,uint8_t(zf ? 0 : 1),0xe9});
                 int disp=int(site)-int(h.code.size()+2);
                 h.code.push_back(disp&255); h.code.push_back((disp>>8)&255);
                 h.transfer_at=site;
+                if (addr32) h.transfer.push_back(0x67);
                 if (wide) h.transfer.push_back(0x66);
                 h.transfer.insert(h.transfer.end(),{uint8_t(op),uint8_t(rel)});
                 unsigned next=site+h.transfer.size();
+                const uint32_t cx=addr32 ? count : count&0xffff;
                 const bool taken=op==0xe3 ? cx==0 : cx!=1 && (op==0xe2 || (op==0xe1)==zf);
                 const int target=int(next)+rel;
                 if (wide && taken && (target<0 || target>0xffff)) { h.stop=site; h.fault=13; ++faults; }
-                else { h.stop=taken ? unsigned(target)&0xffff : next; ++cases; }
+                else { h.stop=taken ? unsigned(target)&0xffff : next; ++(addr32 ? addr32_cases : cases); }
                 run_helper(ref,mem,h);
             }
         }
-        // The count is selected by address size; 67h remains a capability stop.
-        HelperCase u; mov32(u.code,REG_ECX,0x10000); u.stop=u.code.size(); u.unsupported=true;
-        u.code.push_back(0x67); if (wide) u.code.push_back(0x66);
-        u.code.insert(u.code.end(),{uint8_t(op),4}); run_helper(ref,mem,u); ++unsupported;
     }
 }
 
@@ -248,11 +250,11 @@ unsigned sign_extension(Oracle &ref,Memory &mem) {
 }
 
 void bios_helpers(Oracle &ref,Memory &mem) {
-    unsigned stack_faults=0,branches=0,branch_faults=0,unsupported=0;
+    unsigned stack_faults=0,branches=0,branch_faults=0,addr32_branches=0;
     auto stack=stack_registers(ref,mem,stack_faults);
-    loops(ref,mem,branches,branch_faults,unsupported);
+    loops(ref,mem,branches,branch_faults,addr32_branches);
     auto rotates=rotate_registers(ref,mem); auto signs=sign_extension(ref,mem);
     std::printf("{\"status\":\"pass\",\"stack_pairs\":%u,\"stack_faults\":%u,\"loop_cases\":%u,"
-                "\"loop_faults\":%u,\"address_override_stops\":%u,\"register_rotates\":%u,\"sign_extend\":%u}\n",
-                stack,stack_faults,branches,branch_faults,unsupported,rotates,signs);
+                "\"loop_faults\":%u,\"address32_loop_cases\":%u,\"register_rotates\":%u,\"sign_extend\":%u}\n",
+                stack,stack_faults,branches,branch_faults,addr32_branches,rotates,signs);
 }

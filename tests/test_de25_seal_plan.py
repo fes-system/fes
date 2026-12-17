@@ -273,6 +273,13 @@ class PowerboatScriptTests(unittest.TestCase):
         self.assertIn('core_id_for', sp.PROBE)
         self.assertIn('package_core_ids', sp.PROBE)
 
+    def test_seal_start_keeps_core_sw_software_result(self):
+        # core+sw: build.result holds the already-DONE kit-software build; the seal must not
+        # clear it (only core-only seals own build.result), or hilq stays "waiting for sealed core".
+        remote = (self.dir / 'de25-seal-remote.sh').read_text()
+        self.assertNotIn('rm -f "$B/core-build.result" "$B/build.result"', remote)
+        self.assertIn('[[ "$K" != core && "$K" != de25-core ]] || rm -f "$B/build.result"', remote)
+
     def test_runner_checks_and_smokes_every_package(self):
         runner = (self.dir / 'hil-de25-core.sh').read_text()
         self.assertIn('mapfile -t PACKAGE_LINES < "$B/core-build.result"', runner)

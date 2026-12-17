@@ -7059,6 +7059,159 @@ void TestDe25AllocatedMenuLaunchStopAndPinnedPeer(bool clean_shutdown = false)
  assert(!hardware.Shutdown().ok()&&base.fpga.release_calls==0);
 }
 
+void TestDe25IdleDisplayHealthRecoversFaultedAllocation()
+{
+ using namespace mister;using namespace mister::native;
+ namespace dm=mister_test::de25_menu;
+ Fixture base;dm::Operations operations;
+ LinuxDe25Menu presenter(operations.clock,operations,5);De25MenuCoreDriver menu_driver(presenter);
+ RecordingDriver computer(base.events);De25VideoBringup video;
+ NativeHardware hardware(base.opener,base.fpga,video,video,base.input,base.input_identity,
+  operations.clock,base.log,base.idle,{},nullptr,{"/tmp"},SplashIdle(),&presenter,&presenter,nullptr,
+  NativePlatform::de25_nano,&computer,&menu_driver);
+ TempDirectory menu;
+ auto menu_manifest=ReadText("tests/fixtures/core-bundle-v2/manifests/valid-basic.toml");
+ ReplaceAll(&menu_manifest,"de10_nano","de25_nano");ReplaceAll(&menu_manifest,"5CSEBA6U23I7","A5EB013BB23BE4SCS");
+ ReplaceAll(&menu_manifest,"fes.pong","fes.menu");ReplaceAll(&menu_manifest,"fes-gp-v1","de25-linux-menu-v1");
+ ReplaceAll(&menu_manifest,"fes.simple-game","fes.application");ReplaceAll(&menu_manifest,"fes.gamepad","fes.video.menu-display");
+ ReplaceAll(&menu_manifest,"0123456789abcdef0123456789abcdef","0123456789abcdeffedcba9876543210");
+ menu_manifest+="\n[[interfaces]]\nid=\"fes.fabric.de25-scanout\"\nmajor=1\nminor=3\nrequired=true\n";
+ menu.File("manifest.toml",menu_manifest);
+ menu.File("core.rbf",ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+ OpenedCorePackage menu_package;
+ assert(OpenCorePackage(menu.path,"",&menu_package).ok());
+ Runtime runtime(hardware,base.log);
+ assert(runtime.Start(menu.path,menu_package.package_id).ok());
+
+ // Healthy first health check keeps allocation ready and ShareMenuWindow working.
+ operations.clock.now+=kMenuHealthIntervalMs;
+ assert(runtime.CheckIdleDisplayHealth().ok());
+ auto st=runtime.status();
+ assert(st.menu_display.available&&st.menu_display.live.read&&st.menu_display.live.enabled&&!st.menu_display.live.faulted);
+ int fd=-1;bool blitter=false;std::uint16_t minor=0;bool mapping=false;
+ const auto gen1=st.menu_display.generation;
+ assert(runtime.ShareMenuWindow(gen1,&fd,&blitter,&minor,true,&mapping).ok()&&fd>=0&&mapping);
+ operations.Close(fd);fd=-1;
+
+ // Transient DE25 Poll fault reactivates idle MENU onto a fresh allocation.
+ operations.poll_error=true;
+ operations.on_reap=[&]{operations.poll_error=false;};
+ operations.clock.now+=kMenuHealthIntervalMs;
+ const int allocs_before=operations.allocations;
+ assert(!runtime.CheckIdleDisplayHealth().ok());
+ operations.on_reap={};
+ assert(operations.allocations==allocs_before+1);
+ st=runtime.status();
+ assert(st.menu_display.available&&st.menu_display.generation>gen1&&!st.menu_display.error.ok());
+ assert(runtime.ShareMenuWindow(st.menu_display.generation,&fd,&blitter,&minor,true,&mapping).ok()&&fd>=0);
+ operations.Close(fd);fd=-1;
+
+ // Second fault immediately after reactivation latches unrecoverable and clears availability.
+ operations.poll_error=true;
+ operations.clock.now+=kMenuHealthIntervalMs;
+ const int fpga_before=base.fpga.calls;
+ assert(runtime.CheckIdleDisplayHealth().ok());
+ st=runtime.status();
+ assert(base.fpga.calls==fpga_before);
+ assert(!st.menu_display.available&&st.menu_display.generation==0);
+ assert(!st.menu_display.error.ok());
+ assert(st.menu_display.live.read&&!st.menu_display.live.enabled&&st.menu_display.live.faulted&&st.menu_display.live.recovery_abandoned);
+ assert(!runtime.ShareMenuWindow(gen1,&fd,&blitter,&minor,true,&mapping).ok()&&fd==-1);
+}
+
+void TestDe25ShareFailureClearsUnreadyMenuAvailability()
+{
+ using namespace mister;using namespace mister::native;
+ namespace dm=mister_test::de25_menu;
+ Fixture base;dm::Operations operations;
+ LinuxDe25Menu presenter(operations.clock,operations,5);De25MenuCoreDriver menu_driver(presenter);
+ RecordingDriver computer(base.events);De25VideoBringup video;
+ NativeHardware hardware(base.opener,base.fpga,video,video,base.input,base.input_identity,
+  operations.clock,base.log,base.idle,{},nullptr,{"/tmp"},SplashIdle(),&presenter,&presenter,nullptr,
+  NativePlatform::de25_nano,&computer,&menu_driver);
+ TempDirectory menu;
+ auto menu_manifest=ReadText("tests/fixtures/core-bundle-v2/manifests/valid-basic.toml");
+ ReplaceAll(&menu_manifest,"de10_nano","de25_nano");ReplaceAll(&menu_manifest,"5CSEBA6U23I7","A5EB013BB23BE4SCS");
+ ReplaceAll(&menu_manifest,"fes.pong","fes.menu");ReplaceAll(&menu_manifest,"fes-gp-v1","de25-linux-menu-v1");
+ ReplaceAll(&menu_manifest,"fes.simple-game","fes.application");ReplaceAll(&menu_manifest,"fes.gamepad","fes.video.menu-display");
+ ReplaceAll(&menu_manifest,"0123456789abcdef0123456789abcdef","0123456789abcdeffedcba9876543210");
+ menu_manifest+="\n[[interfaces]]\nid=\"fes.fabric.de25-scanout\"\nmajor=1\nminor=3\nrequired=true\n";
+ menu.File("manifest.toml",menu_manifest);
+ menu.File("core.rbf",ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+ OpenedCorePackage menu_package;
+ assert(OpenCorePackage(menu.path,"",&menu_package).ok());
+ Runtime runtime(hardware,base.log);
+ assert(runtime.Start(menu.path,menu_package.package_id).ok());
+
+ // Fault presenter before ShareMenuWindow runs.
+ operations.poll_error=true;
+ MenuDisplayInfo info;
+ assert(!presenter.ReadInfo(operations.clock.now+100,&info).ok());
+ int fd=-1;bool blitter=false;std::uint16_t minor=0;bool mapping=false;
+ const auto gen=runtime.status().menu_display.generation;
+ const Error share_err=runtime.ShareMenuWindow(gen,&fd,&blitter,&minor,true,&mapping);
+ assert(!share_err.ok()&&fd==-1);
+ assert(share_err.message.find("DE25 MENU cannot share an unready allocation")==0);
+ assert(share_err.message.find("grant=1 bootstrapped=1 faulted=1 revoke_failed=0")!=std::string::npos);
+ const auto st=runtime.status();
+ assert(!st.menu_display.available&&st.menu_display.generation==0&&st.menu_display.error.message==share_err.message);
+}
+
+void TestDe25QuiesceFailureAfterMenuRevokeRecoversIdleMenu()
+{
+ using namespace mister;using namespace mister::native;
+ namespace dm=mister_test::de25_menu;
+ struct FailingQuiesceDe25Video final : CoreVideoBringup, VideoBringup {
+  bool fail_quiesce=false;
+  bool SupportsPlatform(NativePlatform p) const override {return p==NativePlatform::de25_nano;}
+  VideoResult BringUpCustom(std::uint64_t,bool=false) override {return {};}
+  VideoResult BringUpSelected(CoreDriver&,std::uint64_t,bool=false) override {return {};}
+  VideoResult BringUp(const IdleRecipe&,std::uint64_t) override {return {};}
+  VideoQuiesceResult Quiesce(std::uint64_t) override {
+   if(fail_quiesce){fail_quiesce=false;return {{ErrorCode::io_failed,"video quiesce failed","quiesce"},false};}
+   return {};
+  }
+ };
+ Fixture base;dm::Operations operations;
+ LinuxDe25Menu presenter(operations.clock,operations,5);De25MenuCoreDriver menu_driver(presenter);
+ RecordingDriver computer(base.events);FailingQuiesceDe25Video video;
+ NativeHardware hardware(base.opener,base.fpga,video,video,base.input,base.input_identity,
+  operations.clock,base.log,base.idle,{},nullptr,{"/tmp"},SplashIdle(),&presenter,&presenter,nullptr,
+  NativePlatform::de25_nano,&computer,&menu_driver);
+ TempDirectory menu,game;
+ auto manifest=ReadText("tests/fixtures/core-bundle-v2/manifests/valid-basic.toml");
+ ReplaceAll(&manifest,"de10_nano","de25_nano");ReplaceAll(&manifest,"5CSEBA6U23I7","A5EB013BB23BE4SCS");
+ auto menu_manifest=manifest;
+ ReplaceAll(&menu_manifest,"fes.pong","fes.menu");ReplaceAll(&menu_manifest,"fes-gp-v1","de25-linux-menu-v1");
+ ReplaceAll(&menu_manifest,"fes.simple-game","fes.application");ReplaceAll(&menu_manifest,"fes.gamepad","fes.video.menu-display");
+ ReplaceAll(&menu_manifest,"0123456789abcdef0123456789abcdef","0123456789abcdeffedcba9876543210");
+ menu_manifest+="\n[[interfaces]]\nid=\"fes.fabric.de25-scanout\"\nmajor=1\nminor=3\nrequired=true\n";
+ auto game_manifest=manifest;
+ ReplaceAll(&game_manifest,"fes.pong","zx81");ReplaceAll(&game_manifest,"fes-gp-v1","de25-hps-first-v1");
+ ReplaceAll(&game_manifest,"fes.simple-game","fes.computer");ReplaceAll(&game_manifest,"fes.gamepad","fes.keyboard.hid");
+ game_manifest+="\n[[interfaces]]\nid=\"fes.media.zx81-tape\"\nmajor=1\nminor=0\nrequired=true\n";
+ menu.File("manifest.toml",menu_manifest);game.File("manifest.toml",game_manifest);
+ const auto payload=ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf");
+ menu.File("core.rbf",payload);game.File("core.rbf",payload);
+ OpenedCorePackage menu_package,game_package;
+ assert(OpenCorePackage(menu.path,"",&menu_package).ok()&&OpenCorePackage(game.path,"",&game_package).ok());
+ Runtime runtime(hardware,base.log);
+ assert(runtime.Start(menu.path,menu_package.package_id).ok());
+
+ const auto gen1=runtime.status().menu_display.generation;
+ video.fail_quiesce=true;
+ const auto launch_err=runtime.LoadCore(game.path,game_package.package_id);
+ assert(!launch_err.ok());
+ // Quiesce revoked the menu allocation before failing, so Runtime must have
+ // run LoadIdle recovery and re-allocated a shareable MENU grant.
+ const auto st=runtime.status();
+ assert(st.state==State::idle&&st.menu_display.available&&st.menu_display.generation>gen1);
+ assert(operations.allocations==2);
+ int fd=-1;bool blitter=false;std::uint16_t minor=0;bool mapping=false;
+ assert(runtime.ShareMenuWindow(st.menu_display.generation,&fd,&blitter,&minor,true,&mapping).ok()&&fd>=0);
+ operations.Close(fd);
+}
+
 
 // A DE25 firmware machine end to end: package admission, the bound ROM
 // source, programming of the unpatched payload, upload while held, release.
@@ -7898,6 +8051,9 @@ int main(int argc,char** argv)
 	TestActivationRechecksRetainedPayloadIdentityBeforeMutation();
 	TestLiveComputerStatusResponsesMatchRuntime();
 	TestPersistentShellDriverAttachDetachAndFloppyIO();
+	TestDe25IdleDisplayHealthRecoversFaultedAllocation();
+	TestDe25ShareFailureClearsUnreadyMenuAvailability();
+	TestDe25QuiesceFailureAfterMenuRevokeRecoversIdleMenu();
 	puts("native_hardware_test: passed");
 	return 0;
 }
