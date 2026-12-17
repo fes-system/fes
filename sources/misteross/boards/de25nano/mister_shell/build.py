@@ -609,10 +609,12 @@ def pll_ip_requests(pll, plan):
                 "gui_reference_clock_frequency": "50.0",
                 "gui_use_coreclk": "true",
                 "gui_pll_mode": "Integer-N PLL",
-                # Both stages compensate their clock networks (this one 8.1 ns, the
-                # HVIO IOPLL 6.5 ns on NES). Left direct, the core's clocks reach
-                # its registers 11 ns after CLK_50M's and the shell's bounded
-                # crossings miss setup.
+                # This stage compensates its clock network (8.1 ns on NES) and the
+                # HVIO IOPLL (6.5 ns) does not, which leaves the core's clocks about
+                # 4 ns behind the shell's, as one HVIO IOPLL on CLK_50M does. Both
+                # direct, they land 11 ns late and the bounded crossings miss setup;
+                # both normal, 6 ns early, and the audio samples' zero-hold bound
+                # pushes their route past its 10 ns net bound.
                 "gui_operation_mode": "normal",
                 "gui_number_of_clocks": "1",
                 "gui_use_locked": "true",
@@ -625,7 +627,7 @@ def pll_ip_requests(pll, plan):
             "gui_reference_clock_frequency": f"{s1['mid_hz'] / 1e6:.6f}" if s1 else "50.0",
             "gui_use_coreclk": "true",
             "gui_pll_mode": "Integer-N PLL",
-            "gui_operation_mode": "normal" if s1 else "direct",
+            "gui_operation_mode": "direct",
             "gui_number_of_clocks": str(len(pll.outputs)),
             "gui_use_locked": "true",
             "gui_en_hvio_reconf": "true",
