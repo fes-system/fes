@@ -248,6 +248,14 @@ if {[get_collection_size $sdram_reference] == 1} {
     set_input_delay -clock DRAM_CLK -min 2.100 $sdram_data
 }
 
+# A retunable core whose clocks need a first IOPLL: that IOPLL's output, halved
+# by mid_div, is the HVIO IOPLL's reference (build.py MID_DIVIDER).
+set mid_div [get_registers -nowarn "${base}|emu|*|mid_div"]
+if {[get_collection_size $mid_div] > 0} {
+    create_generated_clock -name fes_mister_core_pll_mid -divide_by 2 \
+        -source [get_pins -compatibility_mode -nocase "${base}|emu|*|mid_div|clk"] $mid_div
+}
+
 # Fractional-clock and dynamic-reconfig wrapper CDC paths (guarded with -nowarn
 # so single-IOPLL mode stays quiet).
 foreach {src dst} {
