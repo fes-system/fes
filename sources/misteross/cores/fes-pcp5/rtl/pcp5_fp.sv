@@ -850,7 +850,11 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // sequencer's wait, with the same ModR/M byte, is in decode; y is taken
     // then, and the start waits a clock more for it.
     logic [79:0] trig_operand, trig_y;
-    logic [5:0] trig_shift, trig_y_shift;
+    logic [5:0] trig_shift;
+    // y's biased exponent field, less the normalising shift. Loaded from the
+    // operand rather than cleared, so trig_y_load is only ever an enable
+    // (a load that is also a synchronous clear is LNT-30010).
+    logic signed [17:0] trig_y_field;
     logic trig_normalizing, trig_y_pair, trig_y_load;
     logic [3:0] trig_held_instruction;
     wire trig_y_ready = !trig_y_pair || (!trig_y_load && (trig_y[63] || trig_y[63:0] == 0));
@@ -876,22 +880,21 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         if (trig_issue || packed_go) trig_y_pair <= trig_issue && pair_step;
         if (trig_y_load) begin
             trig_y <= argi;
-            trig_y_shift <= 0;
+            trig_y_field <= $signed({3'd0,argi[78:64]});
         end else if (trig_normalizing && trig_y_pair && !trig_y[63] && trig_y[63:0] != 0) begin
             if (trig_y[63:56] == 0) begin
                 trig_y[63:0] <= {trig_y[55:0],8'd0};
-                trig_y_shift <= trig_y_shift + 6'd8;
+                trig_y_field <= trig_y_field - 18'sd8;
             end else begin
                 trig_y[63:0] <= {trig_y[62:0],1'b0};
-                trig_y_shift <= trig_y_shift + 6'd1;
+                trig_y_field <= trig_y_field - 18'sd1;
             end
         end
     end
 `ifndef SYNTHESIS
     always_comb assert (!trig_y_load || argi == read_reg(pair_srci));
 `endif
-    wire signed [17:0] trig_y_exp = (trig_y[78:64] == 0 ? 18'sd1 : $signed({3'd0,trig_y[78:64]}))
-                                    - 18'sd16383 - $signed({12'd0,trig_y_shift});
+    wire signed [17:0] trig_y_exp = trig_y_field + $signed({17'd0,trig_y[78:64] == 0}) - 18'sd16383;
     wire signed [17:0] trig_input_exp = (trig_operand[78:64] == 0 ? 18'sd1 : $signed({3'd0,trig_operand[78:64]}))
                                         - 18'sd16383 - $signed({12'd0,trig_shift});
     localparam logic [79:0] ONE = 80'h3fff8000000000000000;
