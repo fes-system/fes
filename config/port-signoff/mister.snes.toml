@@ -11,12 +11,13 @@ version = 1
 [[basis]]
 rule = "FLP-10000"
 name = "small-block-rams"
-count = 3
-match = { 3 = '<emu>main\|SNES\|(?:PPU\|HOAM\|spram_sz|DSP\|(?:REGRAM|BRR_BUF)\|ram\|same_width)\.?\|?altsyncram_component\|auto_generated\|altera_syncram_impl1\|ALTERA_SYNCRAM' }
-qualifier = """Area advisory: three small upstream memories (the PPU's high OAM, 32 bytes; \
-the DSP's register file, 128 bytes; its BRR buffer, 240 bytes) each take a whole M20K. \
-They are block RAMs in upstream's RTL, read and written on the core's clock; moving them \
-to MLAB or registers is an area choice, not a timing or function one."""
+count = 4
+match = { 3 = '<emu>main\|(?:SNES\|(?:PPU\|HOAM\|spram_sz\|altsyncram_component|DSP\|(?:REGRAM|BRR_BUF)\|ram\|same_width\.altsyncram_component)|SPC7110Map\|SPC7110\|FIFO\|mem_rtl_0)\|auto_generated\|altera_syncram_impl1\|ALTERA_SYNCRAM' }
+qualifier = """Area advisory: four small memories each take a whole M20K: the PPU's high OAM \
+(32 bytes), the DSP's register file (128 bytes) and BRR buffer (240 bytes), and the SPC7110's \
+32-byte FIFO. They are block RAMs in upstream's RTL (the FIFO in the fork's inferred \
+replacement for upstream's scfifo), read and written on the core's clock; moving them to MLAB \
+or registers is an area choice, not a timing or function one."""
 
 [[basis]]
 rule = "LNT-30010"
@@ -44,19 +45,37 @@ and gates its RAM state machine. Both are in clk_sys."""
 
 [[basis]]
 rule = "LNT-30010"
-name = "cpu-clock-enable"
+name = "sdram-init-done"
 count = 1
-match = { 0 = '<emu>main\|SNES\|CPU\|INT_CLKF_CE' }
-qualifier = """The CPU's falling-phase clock enable, registered in clk_sys, clears the SA-1's \
-copy of the system clock and gates the CPU's refresh flag. Both are in clk_sys."""
+match = { 0 = '<emu>sdram\|init_done' }
+qualifier = """The SDRAM controller's init_done, registered in clk_mem, clears the read \
+requests until the chip's mode is loaded and gates the controller's request edge detect. \
+Both are in clk_mem."""
+
+[[basis]]
+rule = "LNT-30010"
+name = "cx4-cache-run"
+count = 1
+match = { 0 = '<emu>main\|CX4Map\|CX4\|CACHE_RUN' }
+qualifier = """The CX4's cache fill flag, registered in clk_sys, clears the cache address and \
+gates the cache bank select. Both are in clk_sys."""
+
+[[basis]]
+rule = "LNT-30010"
+name = "sdd1-init"
+count = 1
+match = { 0 = '<emu>main\|SDD1Map\|SDD1\|DS\.ds_init' }
+qualifier = """The S-DD1 decompressor's start, registered in clk_sys, clears the input \
+manager's counters and gates its byte load. Both are in clk_sys."""
 
 [[basis]]
 rule = "TMC-20602"
 name = "core-control-tension"
-match = { 0 = '<emu>(?:main\|SNES\|CPU\|[A-Za-z0-9_.|]+?(?:\[\d+\])?(?:~\d+)?|rom_type\[\d+\]|RESET_N)(?:~DUPLICATE|~_Duplicate(?:_?\d+)?)?' }
+match = { 0 = '<emu>(?:main\|(?:SNES\|(?:CPU|WRAM)|SA1Map\|SA1\|P65C816|CX4Map\|CX4)\|[A-Za-z0-9_.|]+?(?:\[\d+\])?(?:~\d+)?|rom_type\[\d+\]|mem_fill_addr\[\d+\]|clearing_ram|RESET_N)(?:~DUPLICATE|~_Duplicate(?:_?\d+)?)?' }
 qualifier = """Placement advisory, no fixed count: registers with many endpoints spread \
 across the core. They are the 65C816's state (address generator, stack pointer, \
-instruction and bank registers, microcode address fields), the CPU block's DMA and HDMA \
-state and bus strobes, the core's reset and the cartridge type that selects among the \
-coprocessor maps. Every clock meets setup, hold, recovery and removal, which the gate \
+instruction and bank registers, microcode address fields) and the SA-1's copy of it, the \
+CPU block's DMA and HDMA state and bus strobes, the WRAM port address, the CX4's DMA and \
+cache flags, the core's reset, its RAM-clear state and address, and the cartridge type that \
+selects among the coprocessor maps. Every clock meets setup, hold, recovery and removal, which the gate \
 requires separately. A fitter copy (~DUPLICATE) is the same register."""
