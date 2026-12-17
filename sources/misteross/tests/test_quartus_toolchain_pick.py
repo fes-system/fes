@@ -1,10 +1,30 @@
 import unittest
+import time
 from unittest import mock
 
 from scripts import quartus_jobs as jobs
 
 
 class ToolchainPickTests(unittest.TestCase):
+    def test_auto_wakes_burst_and_checks_toolchain(self):
+        host = "fes-gcp-burst"
+        commit = "a" * 40
+        for toolchain_ready in (True, False):
+            with self.subTest(toolchain_ready=toolchain_ready), \
+                 mock.patch.object(jobs, "pick", return_value=(None, [{"host": host, "error": "stopped"}], False)), \
+                 mock.patch.object(jobs, "active_burst_hosts", return_value=[host]), \
+                 mock.patch.object(jobs, "_wake_burst_host", return_value=True) as wake, \
+                 mock.patch.object(jobs, "probe", return_value={"host": host, "home": "/fake", "free": 1,
+                                    "available_kib": 100 * 1024 ** 2, "reserved_kib": 0}), \
+                 mock.patch.object(jobs, "is_ready", return_value=True), \
+                 mock.patch.object(jobs, "_workload_for", return_value={"reserved_peak_gib": 1}), \
+                 mock.patch.object(jobs, "host_has_pc386_toolchain", return_value=(toolchain_ready, "missing")) as check:
+                result = jobs._select_host("lite", "auto", time.monotonic() + 60, "test", ["true"],
+                                           commit, needs_toolchain="pc386")
+            wake.assert_called_once()
+            check.assert_called_once()
+            self.assertEqual(result[0] if toolchain_ready else result, host if toolchain_ready else 75)
+
     def test_skips_unready_host(self):
         def probe(host, edition, timeout=60):
             return {"host": host, "free": 1, "available_kib": 100 * 1024 ** 2,

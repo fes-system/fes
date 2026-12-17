@@ -2521,7 +2521,7 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
                 return 2
             if not ready and burst_allowed:
                 for bhost in active_burst_hosts():
-                    if bhost in woke or bhost in exclude or needs_toolchain or (needs_de25 and bhost in _VENDOR_BLOCK):
+                    if bhost in woke or bhost in exclude or (needs_de25 and bhost in _VENDOR_BLOCK):
                         continue
                     bprobe = next((p for p in probes if p["host"] == bhost), None)
                     if bprobe is not None and "error" not in bprobe:
@@ -2543,6 +2543,12 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
                     refreshed_workload = _workload_for(command, edition, bhost, commit)
                     refreshed["workload"] = refreshed_workload
                     if is_ready(refreshed, edition, refreshed_workload):
+                        if resolve_toolchain_need(needs_toolchain):
+                            ok, reason = host_has_pc386_toolchain(
+                                bhost, commit, timeout=min(60, max(deadline - time.monotonic(), 1)))
+                            if not ok:
+                                print(f"quartus_jobs: {bhost}: toolchain not ready: {reason}", file=sys.stderr)
+                                continue
                         host, ready = bhost, True
                         break
         else:

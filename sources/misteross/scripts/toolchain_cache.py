@@ -428,7 +428,7 @@ def _accelerator_compiler(compiler: Mapping[str, Any]) -> dict[str, Any]:
 
 def _compiler_family(compiler: Mapping[str, Any]) -> dict[str, Any]:
     """Use recorded compiler version output, never a PATH lookup, for compatibility."""
-    if set(compiler) == {"family", "major"}:
+    if set(compiler) <= {"family", "major", "dependencies"} and {"family", "major"} <= set(compiler):
         return dict(compiler)
     commands = compiler.get("commands", {})
     for name in ("gcc-14", "cc", "c++"):
@@ -442,7 +442,12 @@ def _compiler_family(compiler: Mapping[str, Any]) -> dict[str, Any]:
         if not match and family:
             match = re.search(r"\b(\d+)\.\d+", version)
         if family and match:
-            return {"family": family, "major": int(match.group(1))}
+            result = {"family": family, "major": int(match.group(1))}
+            # Keep host library/header identities; only host command identities
+            # (compiler patch versions, binutils, coreutils) are normalized away.
+            if "dependencies" in compiler:
+                result["dependencies"] = compiler["dependencies"]
+            return result
     # Unknown inventories remain exact-match only; never guess compatibility.
     return dict(compiler)
 
