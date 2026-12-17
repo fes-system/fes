@@ -15,7 +15,7 @@ no board top, no package and no recipe.
 | Machine | `rtl/cdi_machine.sv` joins the two, deselects the MCD212 for the board's devices at `h300000`-`h3FFFFF`, holds the clock and the slave, and puts the MCD212's interrupt on INT1N and the slave's on IN2N with an autovector. The DRAM, the ROM, the rest of the board's devices, two pointers and the slave's channel to the CD drive are ports |
 | Clock and non-volatile RAM | `rtl/cdi_m48t08.sv`: the M48T08's 8K bytes and its clock and calendar, with the read, write and stop bits. It takes a pulse each second from the machine. Nothing loads or saves its contents yet |
 | Slave processor, host side | `rtl/cdi_hc05i8_host.sv`: the MC68HC05i8's M68000 interface as the 68070 sees it, four channels of four-byte FIFOs each way with their status, interrupt and mode registers. The microcontroller's side is ports |
-| Slave processor, program | `rtl/cdi_slave.sv`: a stand-in, not the microcontroller's program, which is not public. It takes everything the host sends, answers a query (`hF0`-`hFF`) with a four-byte reply, and sends each of two pointers to the host as Philips' absolute coordinate device, when its state changes and at most about 29 times a second. The pointers are inputs shaped as `fes.pointer.absolute` gives them; nothing drives them yet. The channel to the CD drive is passed out untouched. **Not written:** the front display, the keys and remote control, a relative device (mouse or pad), and what any command other than a query does |
+| Slave processor, program | `rtl/cdi_slave.sv`: a stand-in, not the microcontroller's program, which is not public. It takes everything the host sends, answers a query (`hF0`-`hFF`) with a four-byte reply, resets the player on `h88`, and sends each of two pointers to the host as Philips' absolute coordinate device, when its state changes and at most about 29 times a second. The pointers are inputs shaped as `fes.pointer.absolute` gives them; nothing drives them yet. The channel to the CD drive is passed out untouched. **Not written:** the front display, the keys and remote control, a relative device (mouse or pad), and what any other command does |
 | MCD221 CD interface and audio processor | `rtl/cdi_mcd221.sv`: a sector's way to the host. Frames from the drive go into its two sets of data and Q buffers in turn, with the flags in BMAN, the bits in ISR and the interrupt on INT2N; the host takes a sector out through the 68070's DMA channel 1; CCR turns decoding on and off; the identification register reads `hCD02`. Sound: an audio sector of a channel set in TACS goes to the two ADPCM buffers in turn, the host given only its header, subheader and Q, and the audio processor plays them, started and stopped through APCR, at 37.8 or 18.9 kHz, in mono or stereo, each sample through `rtl/cdi_adpcm.sv`, the decoder of Philips' patent, at 4 bits or 8 (level A, laid out and scaled as the Green Book's chapter IV gives it); it answers a request for its interrupt. The host can fill the ADPCM buffers itself, as ciapdriv plays a sound map: each buffer takes its format from A_SHDW when the host marks it full, and ISR bit 1 says a buffer has been played. **Not written:** emphasis, CD-DA, mixing and volume, file selection and the channel masks, a sector's or Q's error flags, R-W subcode, the self test. The microcode the ROM downloads is held and not run |
 | CD drive | `rtl/cdi_drive.sv`: a stand-in for the drive half of the IKAT's program, the CD7 and the disc, on the slave's channel D. It answers status, disc start and drive kind, opens and closes a tray, goes to a time and sends frames at 75 a second (a sector from the media port and its Q), sends a table of contents in the lead-in, holds, goes on and stops. The disc is one data track. **Not written:** audio tracks and CD-DA, more than one session, the drive's errors and its service tests, seek times that depend on distance. Nothing feeds the media port yet outside a bench |
 | Digital video | **Not written** |
@@ -83,6 +83,11 @@ What is still not known:
   only from what the ROM's drivers expect, and `cdi_slave` is no more
   than that: of its replies only the one to `hF6` has a value the ROM is
   seen to use (2 for 50 Hz), and the rest are zero;
+- what `h88` to the slave does beyond resetting the player, and how long
+  the reset lasts. The ROM's reboot path sends it and then branches to
+  itself, and the CDI 605's technical document says the routine the
+  kernel runs when the last process ends resets the player; the reset
+  here lasts 16 clocks and keeps the DRAM and the non-volatile RAM;
 - how the slave marks a pointer packet as absolute. The ROM's driver
   looks at bit 7 of the fourth byte; Philips' document gives a device's
   bytes seven bits and has it say its kind in an identification byte, so
@@ -248,9 +253,12 @@ sectors, then plays the file as data, taking only channel 12 (one of its
 itself: A_SHDW h1800 (stereo, 18.9 kHz) before each buffer, BMAN, then
 APCR h0140. The core played the first two buffers and stopped there, as
 it raised no interrupt when a buffer had been played, and played them in
-the last disc sector's format. After the copyright warning the core's
-screen stays dark where MAME's Mono-I goes to its own shell; MAME's
-shell is not the 490's, so this is not yet a difference.
+the last disc sector's format. After the copyright warning the game
+ends, and with it the last process; the ROM's "Fatal System Error;
+rebooting system" path sends h88 to the slave and waits for the reset.
+The core's screen stayed dark there, as the stand-in ignored the byte.
+It now resets the player, and the 490 boots again, starts the disc and
+comes back to the game's first menu.
 
 Region control: in 1250 million clocks the title loads no region register
 with anything in it, but the player's own start screen does, with the
@@ -580,7 +588,9 @@ that the DRAM under it does not see, the non-volatile RAM on the even
 addresses at `h320010`, repeating at `h324010`, the MCD221's identification register, and a query to the slave
 whose reply arrives through one level 2 autovectored interrupt. A second program puts a backdrop colour and an interrupt
 instruction in the ICA, takes the interrupt as level 5 through vector 61,
-and the machine's picture is that colour.
+and the machine's picture is that colour. A third sends h88 on the
+slave's channel C and boots twice, with the vectors from the ROM again
+and the slave's mask cleared; on channel A the same byte does nothing.
 
 Not tested: the CD path through `cdi_machine` in a repository bench (the
 68070's DMA channel with the MCD221, and INT2N); the pointers through

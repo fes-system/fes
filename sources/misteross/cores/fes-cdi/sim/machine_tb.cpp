@@ -204,12 +204,36 @@ void video_interrupt() {
     equal("picture: the backdrop the ICA set is what comes out, and nothing else", m.backdrop > 100000 && m.other == 0, 1);
 }
 
+// h88 on the slave's channel C resets the player: the processor starts again
+// from the ROM's vectors, through the memory swap, with the DRAM kept and the
+// slave cleared. The same byte on channel A does nothing.
+void slave_reset(uint32_t channel_register, unsigned want_boots) {
+    Machine m;
+    const std::string name = channel_register == 0x310005 ? "slave reset: h88 on C" : "slave reset: h88 on A";
+    const Words second = copy_byte(0x31001b, 0x002072) + STOP;
+    const Words first = long_to(0xdeadbeef, 0x000000) + long_to(0x00badbad, 0x000004) +
+                        Words{0x13fc, 0x008f} + address(0x31001d) + Words{0x13fc, 0x00a0} + address(0x31001b) +
+                        copy_byte(0x31001b, 0x002073) +
+                        Words{0x13fc, 0x0088} + address(channel_register) +
+                        Words{0x323c, 0xffff, 0x51c9, 0xfffe} +         // MOVE.W #-1,D1; DBF D1,* (a while)
+                        STOP;
+    m.load(ROM, address(0x00008000) + address(ENTRY));
+    m.load(ENTRY, count(0x002070) + Words{0x0c79, 0x0002} + address(0x002070) +              // CMPI.W #2,$2070
+                  Words{0x6600, uint16_t(2 + 2 * second.size())} + second + first);          // BNE first
+    m.reset();
+    equal(name + ": the program ran to a STOP", m.run_to_stop(3000000), 1);
+    equal(name + ": boots", m.word(0x002070), want_boots);
+    equal(name + ": the slave's mask was set, and is clear after a reset", m.word(0x002072), 0x00a0);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     boot();
     video_interrupt();
+    slave_reset(0x310005, 2);
+    slave_reset(0x310001, 1);
     std::printf(failures ? "cdi_machine: %d failures\n" : "cdi_machine: PASS\n", failures);
     return failures ? 1 : 0;
 }

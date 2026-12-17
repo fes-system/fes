@@ -36,6 +36,11 @@
 // CHOICE: the MCD212 is selected for everything else below h800000, and
 // everything above is the `ext_*` ports'.
 //
+// The slave's reset request resets the player as `reset` does, for 16
+// clocks, all but the DRAM and the non-volatile RAM, which keep their
+// contents. CHOICE: how long the real reset lasts is not known; 16 clocks
+// is more than any part here needs.
+//
 // CHOICE: the processor's RESET instruction does not reset the MCD212. An
 // interrupt acknowledge cycle is kept from the MCD212, so its watchdog does
 // not end one that nothing answers.
@@ -122,6 +127,14 @@ module cdi_machine #(
     output logic        pixel_ce,
     output logic        halted, stopped
 );
+    logic       reset_request, player_reset;
+    logic [4:0] reset_left;                // clocks of the slave's reset still to come
+    assign player_reset = reset || reset_left != 5'd0;
+    always_ff @(posedge clk)
+        if (reset) reset_left <= 5'd0;
+        else if (reset_request) reset_left <= 5'd16;
+        else if (reset_left != 5'd0) reset_left <= reset_left - 5'd1;
+
     logic        bus_ack, bus_err, video_ack, video_err;
     logic [15:0] bus_rdata, video_rdata;
     wire acknowledge = bus_fc == 3'b111;
@@ -134,7 +147,7 @@ module cdi_machine #(
     logic [15:0] ciap_dma;
     logic [7:0]  rx_data;
     cdi_mcd221 #(.FRAME_CLOCKS(CD_FRAME_CLOCKS)) ciap (
-        .clk, .reset, .cs(bus_req && ciap_cs), .we(bus_we), .addr(bus_addr[13:1]), .wdata(bus_wdata),
+        .clk, .reset(player_reset), .cs(bus_req && ciap_cs), .we(bus_we), .addr(bus_addr[13:1]), .wdata(bus_wdata),
         .ack(ciap_ack), .rdata(ciap_rdata), .irq(ciap_irq),
         .dma_req(ciap_req), .dma_ack(ack1), .dma_dtc(dtc), .dma_done(done_low), .dma_wdata(ciap_dma), .dma_rdata(bus_rdata),
         .rx_valid, .rx_q, .rx_data, .rx_end, .audio_ce, .audio_left, .audio_right
@@ -142,7 +155,7 @@ module cdi_machine #(
     logic       drive_send, drive_sent, drive_ready, drive_take;
     logic [7:0] drive_wdata, drive_rdata;
     cdi_drive #(.FRAME_CLOCKS(CD_FRAME_CLOCKS)) drive (
-        .clk, .reset, .send(drive_send), .wdata(drive_wdata), .sent(drive_sent), .ready(drive_ready),
+        .clk, .reset(player_reset), .send(drive_send), .wdata(drive_wdata), .sent(drive_sent), .ready(drive_ready),
         .rdata(drive_rdata), .take(drive_take), .rx_valid, .rx_q, .rx_data, .rx_end,
         .disc_present, .disc_frames, .disc_leadout, .media_req, .media_frame, .media_valid, .media_data, .tray_open
     );
@@ -151,10 +164,11 @@ module cdi_machine #(
     logic       slave_ack, slave_irq;
     logic [7:0] slave_host_rdata;
     cdi_slave slave (
-        .clk, .reset, .cs(bus_req && slave_cs), .we(bus_we), .rs(bus_addr[4:1]), .wdata(bus_wdata[7:0]),
+        .clk, .reset(player_reset), .cs(bus_req && slave_cs), .we(bus_we), .rs(bus_addr[4:1]), .wdata(bus_wdata[7:0]),
         .ack(slave_ack), .rdata(slave_host_rdata), .irq(slave_irq),
         .pal, .pointer_x, .pointer_y, .pointer_buttons, .pointer_offscreen,
-        .drive_send, .drive_wdata, .drive_sent, .drive_ready, .drive_rdata, .drive_take
+        .drive_send, .drive_wdata, .drive_sent, .drive_ready, .drive_rdata, .drive_take,
+        .reset_request
     );
     // IACK2N goes to AVN: the level 2 acknowledge is answered with an autovector.
     wire iack2 = bus_req && acknowledge && bus_addr[3:1] == 3'd2;
@@ -168,7 +182,7 @@ module cdi_machine #(
 
     // verilator lint_off PINCONNECTEMPTY
     fes_68070 cpu (
-        .clk, .reset,
+        .clk, .reset(player_reset),
         .bus_req, .bus_we, .bus_word, .bus_addr, .bus_wdata, .bus_fc, .bus_lock(), .bus_dma,
         .bus_ack, .bus_err, .bus_rdata, .bus_avec(ext_avec || iack2),
         .in2_n(!slave_irq), .in4_n, .in5_n, .nmi_n, .int1_n(!video_irq), .int2_n(!ciap_irq),
@@ -183,10 +197,10 @@ module cdi_machine #(
     // for a 10 ms tick, hFA4E, hF9E6 and hF9DB, are 1458, 1562 and 1573
     // periods, which at 192 clocks each are 10 ms of 28, 30 and 30.2097 MHz.
     logic [7:0] timer_count;
-    always_ff @(posedge clk) timer_count <= reset || timer_count == 8'd191 ? 8'd0 : timer_count + 8'd1;
+    always_ff @(posedge clk) timer_count <= player_reset || timer_count == 8'd191 ? 8'd0 : timer_count + 8'd1;
 
     cdi_mcd212 video (
-        .clk, .reset, .bank1, .bank2,
+        .clk, .reset(player_reset), .bank1, .bank2,
         .req(bus_req && !acknowledge), .cs(video_cs), .we(bus_we), .word(bus_word), .addr(bus_addr[22:0]),
         .wdata(bus_wdata), .other_ack(ext_ack || nvram_ack || slave_ack || ciap_ack),
         .ack(video_ack), .err(video_err), .rdata(video_rdata),

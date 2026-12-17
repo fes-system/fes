@@ -33,12 +33,14 @@ module cdi_cd_top (
 );
     logic       send, sent, ready, take, rx_valid, rx_q, rx_end;
     logic [7:0] to_host, from_host, rx_data;
+    // verilator lint_off PINCONNECTEMPTY
     cdi_slave slave (
         .clk, .reset, .cs(s_cs), .we(s_we), .rs(s_rs), .wdata(s_wdata), .ack(s_ack), .rdata(s_rdata), .irq(s_irq),
         .pal(1'b1), .pointer_x(32'd0), .pointer_y(32'd0), .pointer_buttons(4'd0), .pointer_offscreen(2'b11),
         .drive_send(send), .drive_wdata(to_host), .drive_sent(sent), .drive_ready(ready), .drive_rdata(from_host),
-        .drive_take(take)
+        .drive_take(take), .reset_request()
     );
+    // verilator lint_on PINCONNECTEMPTY
     cdi_drive #(.FRAME_CLOCKS(12000), .SEEK_FRAMES(3)) drive (
         .clk, .reset, .send, .wdata(to_host), .sent, .ready, .rdata(from_host), .take,
         .rx_valid, .rx_q, .rx_data, .rx_end,

@@ -42,6 +42,11 @@
 //     four are sent, and the driver's interrupt handler reads the fourth as
 //     a packet of a kind it does not know and drops it.
 //   - Pointer coordinates are the top ten bits of the sixteen.
+//   - h88 on C asks for the player to be reset: `reset_request` is high for
+//     a clock. The ROM's "Fatal System Error; rebooting system" path, which
+//     the kernel's F$Panic reaches when the last process ends, sends it and
+//     then branches to itself; the CDI 605's technical document says that
+//     routine resets the player. Other bytes below hF0 are still not acted on.
 module cdi_slave (
     input  logic        clk,
     input  logic        reset,
@@ -67,7 +72,9 @@ module cdi_slave (
     input  logic [7:0]  drive_wdata,
     output logic        drive_sent, drive_ready,
     output logic [7:0]  drive_rdata,
-    input  logic        drive_take
+    input  logic        drive_take,
+
+    output logic        reset_request      // the host asked for the player to be reset
 );
     logic [3:0] send, sent, ready, take;
     logic [1:0] host_mask;
@@ -122,6 +129,7 @@ module cdi_slave (
     always_ff @(posedge clk) begin
         for (int n = 0; n < 2; ++n) if (rest[n] != 20'd0) rest[n] <= rest[n] - 20'd1;
 
+        reset_request <= ready[2] && from_host[2] == 8'h88;
         if (ready[2] && from_host[2] >= 8'hf0) begin
             query_waiting <= 1'b1;
             query <= from_host[2];
@@ -159,6 +167,7 @@ module cdi_slave (
             rest[1] <= 20'd0;
             index <= 2'd0;
             channel <= 2'd0;
+            reset_request <= 1'b0;
         end
     end
 endmodule
