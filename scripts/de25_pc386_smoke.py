@@ -44,6 +44,11 @@ DOS_KEYS = {**TEXT_KEYS, ";": "semicolon", ":": "shift+semicolon", ">": "shift+p
 SCORE = re.compile(r"\b969\s+frames\s+(\d+\.\d)\s+seconds\s+(\d+\.\d)\s+fps\b", re.I)
 QUAKE_RECORD_TIMEOUT_SECONDS = 30
 QUAKE_RECORD_RETRY_SECONDS = 0.25
+# The timedemo redraws every frame. The finished console is still for as long
+# as Quake waits, so this long a still screen marks the end of demo1.
+QUAKE_SETTLE_SECONDS = 15
+# The top 90% of the frame leaves out the blinking console cursor and the version tag.
+QUAKE_SETTLE_CROP = "crop=iw:ih*0.9:0:0"
 
 
 def require(condition, message):
@@ -133,10 +138,34 @@ def bound_console_demo(log):
                 and marker.end() < entered[0].start() < demos[0].start() < scores[0].start())
 
 
-def timedemo_visible(text):
-    # The console FPS digits can be obscured by the Quake background. The
-    # completion probe only advances to the separate score and mode checks.
-    return re.search(r"(?im)\b969\s+frames\s+\d+[.,]\s*\d+\s+seconds\b", text) is not None
+def screen_digest(frame):
+    return subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(frame), "-vf", QUAKE_SETTLE_CROP,
+                           "-f", "md5", "-"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                          check=True, timeout=15).stdout.strip()
+
+
+class ScreenSettle:
+    """Reads the end of demo1 from a still screen, not from OCR of its score line.
+
+    Quake's console font reads "969 frames" as "$69" or worse. The saved
+    ID1/QCONSOLE.LOG proves the demo completed and gives its score. This
+    probe gives the host's upper bound on the demo: the moment it first saw
+    the screen that then stayed still.
+    """
+
+    def __init__(self, seconds=QUAKE_SETTLE_SECONDS, clock=time.monotonic, digest=screen_digest):
+        self.seconds, self.clock, self.digest = seconds, clock, digest
+        self.seen, self.since = None, None
+
+    def __call__(self, frame):
+        now = self.clock()
+        digest = self.digest(frame)
+        if digest != self.seen:
+            self.seen, self.since = digest, now
+            return None
+        if now - self.since < self.seconds:
+            return None
+        return {"screen_settled": True, "settled_from_monotonic": self.since, "settled_seconds": now - self.since}
 
 
 def timedemo_result(text):
@@ -584,18 +613,11 @@ class Smoke:
         else:
             time.sleep(95)
 
-        def complete(frame):
-            screen = tesseract(frame, 6)
-            if not timedemo_visible(screen):
-                screen = tesseract(frame, 3)
-            if not timedemo_visible(screen) and arm:
-                screen = read_region(frame, "crop=iw*0.85:ih*0.95:iw*0.07:0,scale=1280:-1", 6)
-            return {"timedemo_complete": True} if timedemo_visible(screen) else None
-
-        completion = self.wait_for(f"{prefix}-console", complete, 210, timestamp=console_timing)
+        completion = self.wait_for(f"{prefix}-console", ScreenSettle(), 210 + QUAKE_SETTLE_SECONDS,
+                                   timestamp=console_timing)
         self.record(f"{prefix}_console", completion)
         if arm:
-            wall_upper = completion.get("captured_by_monotonic", time.monotonic()) - launch_time
+            wall_upper = completion["settled_from_monotonic"] - launch_time
         if arm == "sound_on":
             self.command("soundinfo")
         self.command("vid_describecurrentmode")

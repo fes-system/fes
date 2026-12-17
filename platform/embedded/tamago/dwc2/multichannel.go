@@ -71,6 +71,20 @@ type multiChannel struct {
 	completeSplit bool
 	startFrame    uint16
 	nextFrame     uint16
+	csplitFrame   uint16
+	ssplitFRREM   uint16
+
+	statSSplit       uint32
+	statCSplit       uint32
+	statRX           uint32
+	statNAK          uint32
+	statNYET         uint32
+	statDTErr        uint32
+	statMissedCSplit uint32
+	statMissedUFrame [8]uint32
+	lastMissStart    uint16
+	lastMissWire     uint16
+	lastMissFRREM    uint16
 
 	received bool
 	done     bool
@@ -559,11 +573,13 @@ func (h *MultiHost) PausePolling(ctx context.Context) error {
 				// CSPLIT returned NYET concurrently with halt: defer CSPLIT to the
 				// next microframe so Step 3 finishes it before pause completes.
 				s.nyet = false
+				s.statNYET++
+				next := (s.csplitFrame + 1) & 0x3fff
 				cur := uint16(h.io.Read32(hfnum)) & 0x3fff
-				if s.ep.TransferType == usb.TransferInterrupt {
-					cur = (cur + 1) & 0x3fff
+				if curNext := (cur + 1) & 0x3fff; s.ep.TransferType != usb.TransferInterrupt && frameBefore(next, curNext) {
+					next = curNext
 				}
-				s.nextFrame = (cur + 1) & 0x3fff
+				s.nextFrame = next
 				s.waitingSplit = true
 			} else {
 				s.waitingSplit = false

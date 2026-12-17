@@ -932,6 +932,28 @@ func TestProtocol2AcceptsAMisterShellPort(t *testing.T) {
 	}
 }
 
+// A port that loads files declares the blob and its stream; the runtime
+// offers both and reports the stream up to its own limit.
+func TestProtocol2AcceptsAMisterShellPortThatLoadsFiles(t *testing.T) {
+	r := misterShellResponse(t)
+	files := []corepackage.Interface{{ID: "fes.media.blob", Major: 1, Required: true}, {ID: "fes.media.blob-stream", Major: 1, Required: true}}
+	r.ActivePackage.Descriptor.Interfaces = append(r.ActivePackage.Descriptor.Interfaces, files...)
+	supported := []Protocol2Interface{{ID: "fes.audio.pcm-s16-stereo-48k", Major: 1}, {ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3},
+		{ID: "fes.fabric.video.display-plane", Major: 1}, {ID: "fes.media.blob", Major: 1}, {ID: "fes.media.blob-stream", Major: 1},
+		{ID: "fes.video.fixed-720p60", Major: 1}, {ID: "fes.video.session-display", Major: 1}}
+	r.Capabilities.ABIs = []Protocol2ABI{{ID: "fes.mister-shell", Major: 1, Interfaces: supported}}
+	r.Capabilities.ActiveInterfaces = append([]Protocol2Interface(nil), supported...)
+	r.Capabilities.MediaStream = &protocol.MediaStreamCapability{Interface: protocol.MediaStreamInterface(),
+		MinBytes: 1, MaxBytes: uint32(protocol.MaxMediaStreamBytes), ChunkBytes: 512}
+	if _, err := decodeProtocol2Response([]byte(responseLine(t, r))); err != nil {
+		t.Fatalf("MiSTer shell port with files rejected: %v", err)
+	}
+	r.Capabilities.MediaStream.MaxBytes++
+	if _, err := decodeProtocol2Response([]byte(responseLine(t, r))); err == nil {
+		t.Fatal("a stream past its limit was accepted")
+	}
+}
+
 func TestDreamcastFaultOnRuntimeSocket(t *testing.T) {
 	idle := currentDE25Fixture(t, fixtureLines(t, "protocol-v2-de25-idle.jsonl")[0]) + "\n"
 	const failure = `"error":{"code":"io_failed","phase":"transport","message":"private","expected":"dreamcast_memory_ok","observed":"dreamcast_memory_fault"}`

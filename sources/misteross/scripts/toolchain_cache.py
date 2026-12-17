@@ -5,8 +5,10 @@ The cache holds one install per tool, commit and build configuration under
 ``<cache>/tools/<tool>/<key>``. A lock does not own a slot: it resolves to the
 installs of the five tools it pins, so locks that pin the same Yosys share one
 Yosys install. The key reads each pin's repo and commit, the complete shared
-build driver, the host and the compiler inventory; only nextpnr adds the
-GPU lane and the Mistral pin it compiles against. The complete build driver
+build driver, the host and the compiler family and major version derived from
+recorded version output, rather than host command hashes. Only nextpnr adds the
+GPU lane and the Mistral pin it compiles against. Older keys remain usable via
+full verification of a compatible published manifest. The complete build driver
 is keyed because its shared checkout and build-environment helpers affect
 every tool; the separate cache coordinator is not a build recipe.
 
@@ -164,6 +166,10 @@ class CacheError(RuntimeError):
     """Raised when a shared cache request or ready install is unsafe."""
 
 
+class NoCompatibleInstall(CacheError):
+    """No exact or compatible published install exists."""
+
+
 @dataclasses.dataclass(frozen=True)
 class ToolchainRequest:
     """All inputs that select the installs one lock resolves to."""
@@ -192,7 +198,7 @@ def _nextpnr_error_context(request: ToolchainRequest, tool: str) -> Iterator[Non
         if tool != "nextpnr":
             raise
         router = str(request.gpu_router or DEFAULT_GPU_ROUTER).upper()
-        raise CacheError(f"nextpnr (gpu-router={router!r}): {exc}") from exc
+        raise type(exc)(f"nextpnr (gpu-router={router!r}): {exc}") from exc
 
 
 @dataclasses.dataclass(frozen=True)
@@ -420,6 +426,48 @@ def _accelerator_compiler(compiler: Mapping[str, Any]) -> dict[str, Any]:
     return {name: value for name, value in commands.items() if name in ACCELERATOR_COMMANDS}
 
 
+def _compiler_family(compiler: Mapping[str, Any]) -> dict[str, Any]:
+    """Use recorded compiler version output, never a PATH lookup, for compatibility."""
+    if set(compiler) <= {"family", "major", "dependencies"} and {"family", "major"} <= set(compiler):
+        return dict(compiler)
+    commands = compiler.get("commands", {})
+    for name in ("gcc-14", "cc", "c++"):
+        record = commands.get(name, {}) if isinstance(commands, Mapping) else {}
+        version = record.get("version", "") if isinstance(record, Mapping) else ""
+        if not isinstance(version, str):
+            continue
+        family = "clang" if "clang" in version.lower() else "gcc" if (
+            "gcc" in version.lower() or "free software foundation" in version.lower()) else None
+        match = re.search(r"(?:clang version\s+|gcc[^\n]*?\s)(\d+)(?:\.|\s)", version, re.I)
+        if not match and family:
+            match = re.search(r"\b(\d+)\.\d+", version)
+        if family and match:
+            result = {"family": family, "major": int(match.group(1))}
+            # Keep host library/header identities; only host command identities
+            # (compiler patch versions, binutils, coreutils) are normalized away.
+            if "dependencies" in compiler:
+                result["dependencies"] = compiler["dependencies"]
+            return result
+    # Unknown inventories remain exact-match only; never guess compatibility.
+    return dict(compiler)
+
+
+def _accelerator_identity(accelerator: Mapping[str, Any]) -> dict[str, Any]:
+    result = {}
+    for name, record in accelerator.items():
+        version = record.get("version", "") if isinstance(record, Mapping) else ""
+        match = re.search(r"(?:release|version)\s+(\d+)(?:\.|\s)", version, re.I)
+        result[name] = {"major": int(match.group(1))} if match else record
+    return result
+
+
+def _effective_build(build: Mapping[str, Any]) -> dict[str, Any]:
+    result = dict(build)
+    result["compiler"] = _compiler_family(result.get("compiler", {}))
+    if "accelerator" in result:
+        result["accelerator"] = _accelerator_identity(result["accelerator"])
+    return result
+
 def _build_identity(
     request: ToolchainRequest, tool: str, pins: Mapping[str, Mapping[str, str]]
 ) -> dict[str, Any]:
@@ -437,15 +485,15 @@ def _build_identity(
         identity["configuration"] = configuration
         identity["accelerator"] = _accelerator_compiler(request.compiler_identity)
         identity["environment"] = dict(request.environment)
-    return identity
+    return _effective_build(identity)
 
 
 def build_identity(request: ToolchainRequest, tool: str) -> dict[str, Any]:
     """Return everything that selects *tool*'s install for *request*.
 
     That is the tool's pin, the complete build driver, the host
-    and the compiler inventory. Only nextpnr adds the GPU lane, the
-    accelerator compiler and backend environment, and the Mistral pin it
+    and compiler family and major. Only nextpnr adds the GPU lane, the
+    accelerator compiler major and backend environment, and the Mistral pin it
     compiles against. The lock's other text never enters it.
     """
 
@@ -1062,11 +1110,35 @@ def _verify_files(manifest: InstallManifest) -> None:
 
 
 def _verify_install(
-    request: ToolchainRequest, tool: str, pins: Mapping[str, Mapping[str, str]]
+    request: ToolchainRequest, tool: str, pins: Mapping[str, Mapping[str, str]], *, hold: bool = False
 ) -> InstallManifest:
     with _nextpnr_error_context(request, tool):
         build = _build_identity(request, tool, pins)
-        return _verify_published_install(request.cache_root, tool, build, pins[tool])
+        root = _absolute(Path(request.cache_root), "cache root")
+        exact = root / "tools" / tool / _key(tool, build) / "ready.json"
+        if exact.exists() or exact.is_symlink():
+            if hold:
+                _hold_install_key(root, tool, _key(tool, build))
+            return _verify_published_install(root, tool, build, pins[tool])
+        directory = root / "tools" / tool
+        _check_no_symlink_components(directory, allow_missing=True)
+        for entry in sorted(directory.glob("*/ready.json")):
+            if not re.fullmatch(r"[0-9a-f]{64}", entry.parent.name):
+                continue
+            _check_no_symlink_components(entry, allow_missing=False)
+            manifest = read_manifest(entry)
+            if _effective_build(manifest.build) != build:
+                continue
+            if manifest.key != entry.parent.name or manifest.key != _key(tool, manifest.build):
+                raise CacheError("published key differs from its build identity")
+            if hold:
+                _hold_install_key(root, tool, manifest.key)
+            return _verify_published_install(root, tool, manifest.build, pins[tool])
+        try:
+            _verify_published_install(root, tool, build, pins[tool])
+        except CacheError as exc:
+            raise NoCompatibleInstall(str(exc)) from exc
+        raise AssertionError("missing install unexpectedly verified")
 
 
 def _verify_published_install(cache_root: Path, tool: str, build: Mapping[str, Any],
@@ -1103,6 +1175,13 @@ def _verify_published_install(cache_root: Path, tool: str, build: Mapping[str, A
     return manifest
 
 
+def _planned_key(request: ToolchainRequest, tool: str, pins: Mapping[str, Mapping[str, str]]) -> str:
+    try:
+        return _verify_install(request, tool, pins).key
+    except NoCompatibleInstall:
+        return _key(tool, _build_identity(request, tool, pins))
+
+
 def verify_install(request: ToolchainRequest, tool: str) -> InstallManifest:
     """Verify one tool's ready install without modifying any cache file."""
 
@@ -1117,9 +1196,10 @@ def resolve_install(request: ToolchainRequest, tool: str, *, hold: bool = True,
     _check_tool(tool)
     if binary_sha256 is not None:
         return _resolve_binary_install(request, tool, binary_sha256, hold=hold)
-    if hold:
-        _hold_install(request, tool)
-    return verify_install(request, tool)
+    try:
+        return _verify_install(request, tool, locked_pins(request), hold=hold)
+    except CacheError as exc:
+        raise CacheError(f"{tool} install is not ready: {exc}") from exc
 
 
 def _resolve_binary_install(request: ToolchainRequest, tool: str, digest: str,
@@ -1183,16 +1263,20 @@ def resolve_ready(request: ToolchainRequest, *, hold: bool = True) -> ToolchainR
     pins = locked_pins(request)
     installs: dict[str, InstallManifest] = {}
     for tool in TOOLS:
-        if hold:
-            _hold_install(request, tool)
-        installs[tool] = _verify_install(request, tool, pins)
+        try:
+            installs[tool] = _verify_install(request, tool, pins, hold=hold)
+        except CacheError as exc:
+            raise CacheError(f"{tool} install is not ready: {exc}") from exc
     return ToolchainResolution(tools=installs)
 
 
 def verify_ready(request: ToolchainRequest) -> ToolchainResolution:
     """Re-verify every install without taking or refreshing any lock."""
 
-    return resolve_ready(request, hold=False)
+    try:
+        return resolve_ready(request, hold=False)
+    except CacheError as exc:
+        raise CacheError(f"toolchain install is not ready: {exc}") from exc
 
 
 def stage_evidence(request: ToolchainRequest, tool: str, build_root: Path) -> Path:
@@ -1234,6 +1318,10 @@ def _command_identity(
 ) -> dict[str, Any]:
     probe_environment = None if environment is None else dict(environment)
     executable = _command_path(command, probe_environment)
+    if executable is None:
+        fallback = {"nvcc": "/usr/local/cuda/bin/nvcc", "hipcc": "/opt/rocm/bin/hipcc"}.get(command)
+        if fallback and os.path.isfile(fallback) and os.access(fallback, os.X_OK):
+            executable = fallback
     if executable is None:
         raise CacheError(f"required host command is missing: {command}")
     path = Path(executable)
@@ -2041,21 +2129,26 @@ def _main(argv: list[str]) -> int:
         if args.expect_key is not None:
             if args.tool is None:
                 raise CacheError("--expect-key requires --tool")
-            actual_key = tool_key(request, args.tool)
+            actual_key = (_planned_key(request, args.tool, locked_pins(request))
+                          if args.command == "verify" else tool_key(request, args.tool))
             if actual_key != args.expect_key:
                 raise CacheError(
                     f"request key changed across cache phases: expected {args.expect_key}, got {actual_key}"
                 )
         selected = (args.tool,) if args.tool else TOOLS
         if args.command == "init":
+            pins = locked_pins(request)
             for tool in selected:
-                ensure_lock_file(request, tool)
+                root = ensure_cache_root(request.cache_root)
+                key = _planned_key(request, tool, pins)
+                os.close(_open_lock(root / "locks" / f"{key}.lock"))
         elif args.command == "assert-build-lock":
             if args.tool is None or args.lock_fd is None:
                 raise CacheError("assert-build-lock requires --tool and --lock-fd")
             assert_external_lock(lock_path(request, args.tool), args.lock_fd)
         elif args.command == "plan":
-            keys = tool_keys(request)
+            pins = locked_pins(request)
+            keys = {tool: _planned_key(request, tool, pins) for tool in selected}
             root = _absolute(Path(request.cache_root), "cache root")
             values = {
                 tool: {

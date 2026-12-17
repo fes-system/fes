@@ -55,14 +55,28 @@ class Pc386SmokeTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(smoke.timedemo_result(text + mode))
 
-    def test_timedemo_completion_uses_frame_count_and_elapsed_time(self):
-        self.assertTrue(smoke.timedemo_visible("969 FRAMES 116, 25 SECONDS 8. 3 FPS /"))
-        self.assertTrue(smoke.timedemo_visible("969 frames 122.6 seconds 7.9 fps"))
-        self.assertFalse(smoke.timedemo_visible("96 frames 10.1 seconds 9.5 fps"))
-        self.assertFalse(smoke.timedemo_visible("969 frames"))
+    def test_timedemo_end_is_a_still_screen_timed_from_its_first_frame(self):
         self.assertIsNone(smoke.timedemo_result("969 frames 116.2 seconds"))
+        clock = iter([0.0, 3.0, 4.0, 10.0, 18.9, 19.0])
+        digests = iter(["demo-a", "demo-b", "console", "console", "console", "console"])
+        settle = smoke.ScreenSettle(seconds=15, clock=lambda: next(clock), digest=lambda frame: next(digests))
+        self.assertEqual([settle(Path("f.png")) for _ in range(5)], [None] * 5)
+        self.assertEqual(settle(Path("f.png")),
+                         {"screen_settled": True, "settled_from_monotonic": 4.0, "settled_seconds": 15.0})
 
-    def test_quake_completion_falls_back_to_psm3_before_cropped_ocr(self):
+    def test_timedemo_end_restarts_when_the_screen_changes(self):
+        clock = iter([0.0, 14.0, 15.0, 29.0, 30.0])
+        digests = iter(["loading", "loading", "demo", "demo", "demo"])
+        settle = smoke.ScreenSettle(seconds=15, clock=lambda: next(clock), digest=lambda frame: next(digests))
+        self.assertEqual([settle(Path("f.png")) for _ in range(4)], [None] * 4)
+        self.assertEqual(settle(Path("f.png"))["settled_from_monotonic"], 15.0)
+
+    def test_screen_digest_leaves_out_the_console_cursor_rows(self):
+        with patch.object(smoke.subprocess, "run", return_value=SimpleNamespace(stdout="MD5=ab\n")) as run:
+            self.assertEqual(smoke.screen_digest(Path("f.png")), "MD5=ab")
+        self.assertIn("crop=iw:ih*0.9:0:0", run.call_args.args[0])
+
+    def test_quake_bounds_the_demo_by_the_settled_screen(self):
         run = smoke.Smoke.__new__(smoke.Smoke)
         run.args = SimpleNamespace(console_timing=False, out=Path(tempfile.gettempdir()))
         run.receipt = {"model": "pcp5"}
@@ -75,34 +89,17 @@ class Pc386SmokeTests(unittest.TestCase):
         run.stop = Mock()
         run.sample_quake_audio = Mock(return_value=0)
         run.record_quake_arm = Mock()
-        observed = {}
 
         def fake_wait_for(name, predicate, timeout, *, timestamp=False):
             if name.endswith("-console"):
-                frame = Path("console.png")
-                with patch.object(smoke, "tesseract", side_effect=[
-                    "$69 FRAMES 53.9 SECONDS 18.0 FPS",
-                    "969 FRAMES 53.9 SECONDS 18.0 FPS",
-                ]) as ocr, patch.object(smoke, "read_region") as region:
-                    observed["psm3_result"] = predicate(frame)
-                    observed["psm3_calls"] = ocr.call_args_list
-                    observed["psm3_region_calls"] = region.call_count
-                with patch.object(smoke, "tesseract", side_effect=[
-                    "$69 FRAMES",
-                    "$69 FRAMES",
-                ]), patch.object(smoke, "read_region", return_value="969 FRAMES 53.9 SECONDS") as region:
-                    observed["crop_result"] = predicate(frame)
-                    observed["crop_calls"] = region.call_args_list
-                return {"captured_by_monotonic": 58.0}
+                self.assertIsInstance(predicate, smoke.ScreenSettle)
+                self.assertEqual(timeout, 210 + smoke.QUAKE_SETTLE_SECONDS)
+                return {"screen_settled": True, "settled_from_monotonic": 58.0, "settled_seconds": 15.0}
             return {}
 
         run.wait_for = Mock(side_effect=fake_wait_for)
         run.quake("sound_off")
-        self.assertEqual(observed["psm3_result"], {"timedemo_complete": True})
-        self.assertEqual(observed["psm3_calls"], [call(Path("console.png"), 6), call(Path("console.png"), 3)])
-        self.assertEqual(observed["psm3_region_calls"], 0)
-        self.assertEqual(observed["crop_result"], {"timedemo_complete": True})
-        self.assertEqual(observed["crop_calls"], [call(Path("console.png"), "crop=iw*0.85:ih*0.95:iw*0.07:0,scale=1280:-1", 6)])
+        self.assertEqual(run.record_quake_arm.call_args.args[3], 48.0)
 
     def test_quake_return_to_dos_falls_back_to_cpu_hdmi_filter(self):
         run = smoke.Smoke.__new__(smoke.Smoke)
@@ -129,6 +126,8 @@ class Pc386SmokeTests(unittest.TestCase):
                     observed["result"] = predicate(frame)
                     observed["calls"] = region.call_args_list
                 return observed["result"]
+            if name.endswith("-console"):
+                return {"settled_from_monotonic": 58.0}
             return {}
 
         run.wait_for = Mock(side_effect=fake_wait_for)
@@ -357,7 +356,7 @@ class QuakeBenchmarkTests(unittest.TestCase):
         run.command = Mock(return_value=10.0)
         run.dos_command = Mock(return_value=4.0)
         run.keys = Mock()
-        run.wait_for = Mock(side_effect=[{}, {'captured_by_monotonic': 58.0}, {}])
+        run.wait_for = Mock(side_effect=[{}, {'settled_from_monotonic': 58.0}, {}])
         run.record = Mock()
         run.stop = Mock()
         run.sample_quake_audio = Mock(return_value=4)
@@ -392,7 +391,7 @@ class QuakeBenchmarkTests(unittest.TestCase):
 
             def wait_for(name, read, seconds, *, timestamp=False):
                 if name.endswith('-console'):
-                    return {'captured_by_monotonic': 58.0}
+                    return {'settled_from_monotonic': 58.0}
                 return {}
 
             run.wait_for = Mock(side_effect=wait_for)

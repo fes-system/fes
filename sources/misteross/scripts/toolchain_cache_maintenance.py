@@ -24,7 +24,7 @@ from scripts.toolchain_cache import (
     DEFAULT_HIP_ARCHITECTURES, GPU_TOOLS, InstallManifest, LEGACY_MIN_KEEP_DAYS,
     TOOLS, TOOL_SOURCE_DEPENDENCIES, ToolchainRequest,
     _BACKEND_ENVIRONMENT_NAMES, _LANE_ACCELERATOR_COMMAND, _LANE_ENVIRONMENT_NAMES,
-    _absolute, _accelerator_compiler, _base_compiler, _build_recipe_digest,
+    _absolute, _accelerator_compiler, _accelerator_identity, _base_compiler, _compiler_family, _build_recipe_digest,
     _canonical, _check_no_symlink_components, _command_identity, _command_path,
     _controlled_probe_environment, _lockfile_module, _normalise_lane_configuration,
     _open_lock, _parse_max_gb, _pins_from_lock, _sha256_bytes, compiler_inventory,
@@ -357,7 +357,7 @@ def _prune_gpu_lanes(
 def _matches_gpu_lane(manifest: InstallManifest, gpu_lanes: Sequence[Mapping[str, Any]]) -> bool:
     return any(
         manifest.build.get("configuration") == lane["configuration"]
-        and manifest.build.get("accelerator") == lane["accelerator"]
+        and _accelerator_identity(manifest.build.get("accelerator", {})) == _accelerator_identity(lane["accelerator"])
         and manifest.build.get("environment") == lane["environment"]
         for lane in gpu_lanes
     )
@@ -665,7 +665,7 @@ def prune(
             if (
                 pinned_ref is not None
                 and manifest.build.get("host") == dict(host)
-                and manifest.build.get("compiler") == base_compiler
+                and _compiler_family(manifest.build.get("compiler", {})) == _compiler_family(base_compiler)
                 and (tool not in GPU_TOOLS or _matches_gpu_lane(manifest, gpu_lanes))
             ):
                 print(f"kept: {label} (pinned at {pinned_ref})", file=output)

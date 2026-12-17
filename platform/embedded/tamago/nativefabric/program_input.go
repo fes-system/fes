@@ -255,10 +255,11 @@ func (p *ProgramInputPlatform) serviceMenuInput(ctx context.Context) error {
 
 func (p *ProgramInputPlatform) poll(ctx context.Context, buffer bool) ([]input.Event, error) {
 	b := p.backend
-	if !b.operation.TryLock() {
+	unlock, ok := b.tryLockPoll()
+	if !ok {
 		return nil, nil
-	} // An owned transition is in flight.
-	defer b.operation.Unlock()
+	} // An owned transition or waiter is active.
+	defer unlock()
 	if b.inputFault != nil {
 		return nil, b.inputFault
 	}
