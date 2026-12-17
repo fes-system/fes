@@ -774,6 +774,9 @@ public:
 	{
 		const std::uint64_t cd_base = mister::native::generated::FesComputerAtapiCdWindowOffset;
 		if (!cd.empty() && offset == cd_base && bytes == cd.size()) {
+			if (cd_granted) return {mister::ErrorCode::io_failed, "grant uncached rw window: Device or resource busy"};
+			cd_granted = true;
+			++cd_grant_calls;
 			*fd = kCdFd;
 			return {};
 		}
@@ -814,7 +817,7 @@ public:
 	mister::Error Clean(int, std::uint64_t, std::uint32_t, std::uint32_t, std::uint32_t) override { return {}; }
 	mister::Error Revoke(int fd) override
 	{
-		if (fd == kCdFd) return {};
+		if (fd == kCdFd) { cd_granted = false; return {}; }
 		if (fd == kGuestFd) {
 			guest_grants.push_back({guest_offset, guest.size(),
 				std::all_of(guest.begin(), guest.end(), [](std::uint8_t b) { return b == 0; })});
@@ -835,6 +838,8 @@ public:
 	std::vector<GuestGrant> guest_grants;
 	std::function<void()> on_guest_revoke, on_disk_revoke;
 	unsigned revokes = 0, closes = 0;
+	unsigned cd_grant_calls = 0;
+	bool cd_granted = false;
 };
 
 struct Fixture {
@@ -5039,6 +5044,18 @@ void TestPc386CdLaunchAndLiveSwap()
 	assert(endpoint.cd_state == 1 && endpoint.cd_epoch == 4);
 
 	assert(fixture.runtime.Stop().ok());
+	assert(!window.cd_granted);
+	const unsigned grants_after_cd_session = window.cd_grant_calls;
+
+	// Loading a core without fes.media.atapi-cd on the same FesGpCoreDriver must reset
+	// atapi_cd_ so it does not attempt an RW-NC window grant on the next core.
+	endpoint.set_capabilities(caps & ~FesComputerCapabilityMediaAtapiCd);
+	assert(fixture.runtime.LoadLibraryCore(bare.path, opened_bare.package_id, data.path, "descent").ok());
+	assert(!driver.AtapiCdCapable());
+	assert(window.cd_grant_calls == grants_after_cd_session);
+	assert(!window.cd_granted);
+	assert(fixture.runtime.Stop().ok());
+
 	const std::string games = data.path + "/games/";
 	const std::string game = games + GameDataNamespace("fes.pc386", "descent");
 	assert(unlink((game + "/record.bin").c_str()) == 0 && rmdir(game.c_str()) == 0 && rmdir(games.c_str()) == 0);
@@ -5215,6 +5232,7 @@ void TestPcxtLibraryRecordAndSettings()
 	assert(!endpoint.held && fixture.runtime.status().core_data.layout.id == FesComputerInterfacePcxtMachineID);
 	assert(endpoint.machine_words == inspected.words);
 	assert(fixture.runtime.Stop().ok());
+
 	const std::string games = data.path + "/games/";
 	const std::string record_dir = games + GameDataNamespace("fes.pcxt-dos", "beast-1984");
 	assert(unlink((record_dir + "/record.bin").c_str()) == 0 && rmdir(record_dir.c_str()) == 0);

@@ -61,6 +61,8 @@ public:
 		}
 	}
 
+	void set_capabilities(std::uint32_t capabilities) { capabilities_ = capabilities; }
+
 	// Returns {error, data} exactly as the reference model does.
 	std::pair<unsigned, std::uint16_t> Handle(unsigned op, unsigned index, unsigned arg)
 	{

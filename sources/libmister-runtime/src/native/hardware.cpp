@@ -2869,6 +2869,7 @@ Error NativeHardware::PreparePc386Cd(AdmittedCorePackage* package, const Pc386Cd
 Error NativeHardware::StartPc386Cd(FesGpCoreDriver& driver, std::unique_ptr<AtapiCdDisc> disc,
 	const std::string& base_media_id)
 {
+	StopAtapiCdService();
 	if (!disk_window_) {
 		return disc ? Error{ErrorCode::unsupported_interface, "ATAPI CD window is unavailable", "input"} : Error{};
 	}
@@ -3475,7 +3476,7 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
 	}
 	admitted->launch_floppies_.clear();
-	if (computer && computer->AtapiCdCapable()) {
+	if (computer && computer->home_computer() && computer->AtapiCdCapable()) {
 		error = StartPc386Cd(*computer, std::move(admitted->launch_cd_disc_),
 			admitted->launch_cd_base_media_id_);
 		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
@@ -3757,6 +3758,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
 		const CoreDriverResult driver = active_driver_->Quiesce(active_context_, deadline);
 		quiesce_mutation = quiesce_mutation || driver.mutation_attempted;
 		log_.Write({"start", "", "", "driver_quiesce", driver.error});
+		StopAtapiCdService();
 		if (driver.error.ok()) {
 			const Error window = ReleaseHpsWindow("start", "", "", true, deadline);
 			if (!window.ok()) return {WithPhase(window, "quiesce"), true, driver.observed_core};
@@ -3768,6 +3770,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
 	}
 	{
 		// The idle image replaces a window machine as a core does.
+		StopAtapiCdService();
 		const Error blocked = ReleaseHpsWindow("start", "", "");
 		if (!blocked.ok()) return {WithPhase(blocked, "quiesce"), quiesce_mutation, ""};
 	}
@@ -3785,6 +3788,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
  ForgetMediaData();
  ForgetAtaDisk();
  ForgetPc386Floppies();
+ ForgetPc386Cd();
  menu_unsafe_=false;session_display_focused_=false;
  if(menu_status_.session)menu_status_={};else menu_status_.available=false;
 	const VideoResult video = idle_video_.BringUp(idle_recipe_,
@@ -4193,6 +4197,7 @@ HardwareResult NativeHardware::LoadContainedDevelopmentRBF(const std::string& rb
 	ForgetMediaData();
 	ForgetAtaDisk();
 	ForgetPc386Floppies();
+	ForgetPc386Cd();
 	CoreDriver* driver = ResolveDriver(profile);
 	if (driver == nullptr)
 		return {{ErrorCode::unsupported_abi,

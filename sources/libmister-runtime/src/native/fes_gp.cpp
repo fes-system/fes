@@ -999,6 +999,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 	ata_disk_ = false;
 	ata_disk_paged_ = false;
 	pc_floppy_ = false;
+	atapi_cd_ = false;
 	keyboard_hid_ = false;
 	keyboard_events_ = false;
 	key_events_.Reset();
@@ -1123,6 +1124,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 			ata_disk_ = false;
 			ata_disk_paged_ = false;
 			pc_floppy_ = false;
+			atapi_cd_ = false;
 			firmware_upload_ = false;
 			media_units_.clear();
 		}
