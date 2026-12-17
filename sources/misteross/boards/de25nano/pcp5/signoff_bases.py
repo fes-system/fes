@@ -22,7 +22,7 @@ import importlib.util
 from pathlib import Path
 import re
 
-from boards.de25nano.scanout.machine_findings import S, E, PIXEL, advisory, nodes
+from boards.de25nano.scanout.machine_findings import S, E, advisory
 
 
 def _pc386():
@@ -90,27 +90,7 @@ MAILBOX_REPLY_RAM = advisory('FLP-10000', 'pcp5-display-reply-mailbox', 3, E + r
     'Area advisory, mailbox packages: the display reply mailbox (reply_payload, 2 x 17, a dual-clock M20K '
     'by construction; video_mailboxes.derive_display_reply) is a small logical RAM alone in a physical '
     'M20K. Area is bounded by the fit\'s resource report, not by this rule.')
-# The minimal scanout's two pixel-to-sys frame-status flags, as the other
-# fes_de25_min_scanout.v boards review them (mister_shell/signoff_bases.py).
-# The fitter reports them in some fits and treats them as synchronised in
-# others (08636994 seed 11 reported frame_underflow alone); each is reviewed
-# for 0 or 1 rows, and clocks_min.sdc's frame_start_ok and frame_end_meta
-# groups bound both (Deano, 17 Dec 2026, "yes").
-MIN_SCANOUT_FRAME_STATUS = (
-    'Pixel to sys 1-bit held frame-status flag in fes_de25_min_scanout.v: '
-    'frame_started_ok_pix and frame_underflow_pix are updated strictly before toggling '
-    'frame_started_toggle_pix or frame_end_toggle_pix, held steady across the toggle '
-    'synchroniser round trip, and sampled into *_cap on the clk_sys edge edge-detecting '
-    'two-stage synchronisation. clocks_min.sdc bounds frame_start_ok and frame_end_meta '
-    'net, data, skew and max delay to 9.500 ns.')
-MIN_SCANOUT_STATUS = tuple(
-    {'rule': 'CDC-50001', 'name': 'min-scanout-' + name, 'count': 1, 'minimum': 0, 'sdc': PC386.MIN_SCANOUT_SDC,
-     'qualifier': MIN_SCANOUT_FRAME_STATUS,
-     'match': {0: nodes(PC386.MIN_SCANOUT_MEM + flag + '_pix'), 1: nodes(PC386.MIN_SCANOUT_MEM + flag + '_cap'),
-               2: re.escape(PIXEL), 3: re.escape(PC386.SYS)}}
-    for name, flag in (('frame-started-ok', 'frame_started_ok'), ('frame-underflow', 'frame_underflow')))
-P5_BASES = ((MAILBOX_REPLY_RAM,) if MAILBOXES else ()) + MIN_SCANOUT_STATUS + (P5_HIERARCHY_TENSION,
-                                                                                X87_ADDER_PIPELINE)
+P5_BASES = ((MAILBOX_REPLY_RAM,) if MAILBOXES else ()) + (P5_HIERARCHY_TENSION, X87_ADDER_PIPELINE)
 BASES = (*PC386.BASES, *P5_BASES)
 BASES_NO_PRESENTER = (*PC386.BASES_NO_PRESENTER, *P5_BASES)
 
