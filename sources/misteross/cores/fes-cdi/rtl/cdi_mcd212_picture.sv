@@ -64,11 +64,12 @@
 // or DYUV pixel has no T and an RGB555 pixel no colour key (Green Book
 // V.5.7.2.1 and V.5.7.2.2).
 //
-// The DRAM: each plane needs half a line's width in word reads, 192 for each
-// of 384 bytes, between the end of the line's DCA and the next line, and the
-// decoder takes four clocks a word, one for each of the 768 pixels. Pixels
-// not read by then show the backdrop. cdi_mcd212 gives these reads the port
-// ahead of the controllers and the processor, one word at a time.
+// The DRAM: each plane needs half a line's width in words, 192 for 384
+// bytes, between the end of the line's DCA and the next line. cdi_mcd212
+// reads them in the plane's channel slots, up to four words in each, into
+// a queue of eight words for each plane, from where the line's reading takes
+// them; the decoder takes four clocks a word, one for each of the 768
+// pixels. Pixels not read by the next line show the backdrop.
 //
 // The data sheet leaves these open; the choices are marked CHOICE below.
 //   - Every register here is zero after reset: planes off, cursor off.
@@ -148,11 +149,16 @@ module cdi_mcd212_picture (
     input  logic [31:0] instr1, instr2,
     input  logic        instr1_dca, instr2_dca,
     input  logic        busy,              // a controller is fetching
-
-    output logic        fetch_req,
-    output logic [21:1] fetch_addr,
-    input  logic        fetch_ack,
-    input  logic [15:0] fetch_data,
+    // Each plane's queue: whether its channel's next slot is wanted, from
+    // where and for how many words, and the words that slot read.
+    output logic [1:0]  fill_want,
+    output logic [21:1] fill_addr [2],
+    output logic [2:0]  fill_room [2],     // 1 to 4
+    input  logic [1:0]  fill_grant,        // one clk: the slot was given for these
+    input  logic        fill_push,         // one word for `fill_plane`
+    input  logic        fill_plane,
+    input  logic [15:0] fill_data,
+    output logic        reading,           // a line's words are being read
 
     output logic [7:0]  red, green, blue,
     output logic        hsync, vsync, hblank, vblank,   // active high
@@ -274,8 +280,21 @@ module cdi_mcd212_picture (
     wire read_a = plane_a || direct;
     wire read_b = plane_b || direct;
 
-    assign fetch_req = state == WORD;
-    assign fetch_addr = list[plane].at[21:1];
+    // The queues.
+    logic [15:0] queue [2][8];
+    logic [2:0]  queue_in [2], queue_out [2];
+    logic [3:0]  queued [2];
+    logic [21:1] next_fill [2];            // the word the next slot reads first
+    logic [1:0]  taking;                   // the plane's slot was given in this line
+    wire         have = queued[plane] != 4'd0;
+    wire [15:0]  fetch_data = queue[plane][queue_out[plane]];
+    wire         fetch_ack = state == WORD && have;
+    assign reading = open;
+    always_comb for (int n = 0; n < 2; n++) begin
+        fill_want[n] = open && (n == 0 ? on_a : on_b) && queued[n] <= 4'd7;
+        fill_addr[n] = next_fill[n];
+        fill_room[n] = queued[n] <= 4'd4 ? 3'd4 : 3'(4'd8 - queued[n]);
+    end
     // One step of a run-length list: a pixel of a run into the pair, or
     // the next byte taken.
     function automatic list_t step(input list_t now, input logic [15:0] in);
@@ -507,6 +526,21 @@ module cdi_mcd212_picture (
         if (instr1_valid && instr1[31:27] == 5'b11010) regions[instr1[26:24]] <= region_t'({instr1[23:20], instr1[16:0]});
         else if (instr2_valid && instr2[31:27] == 5'b11010) regions[instr2[26:24]] <= region_t'({instr2[23:20], instr2[16:0]});
 
+        // The queues: a word in from a slot, a word out to the reading.
+        for (int n = 0; n < 2; n++) begin
+            logic in_n, out_n;
+            in_n = fill_push && fill_plane == 1'(n) && taking[n];
+            out_n = fetch_ack && plane == 1'(n);
+            if (fill_grant[n]) taking[n] <= 1'b1;
+            if (in_n) begin
+                queue[n][queue_in[n]] <= fill_data;
+                queue_in[n] <= queue_in[n] + 3'd1;
+                next_fill[n] <= next_fill[n] + 21'd1;
+            end
+            if (out_n) queue_out[n] <= queue_out[n] + 3'd1;
+            queued[n] <= queued[n] + 4'(in_n) - 4'(out_n);
+        end
+
         // Reading a line: after the DCA before it, a pair of pixels of each
         // plane in turn.
         case (state)
@@ -539,6 +573,16 @@ module cdi_mcd212_picture (
                 runs[1] <= runs_b;
                 list[0] <= list_t'({runs_a ? va1 : {va1[21:1], 1'b0}, 36'd0});
                 list[1] <= list_t'({runs_b ? va2 : {va2[21:1], 1'b0}, 36'd0});
+                // The queues start again at the line's first words; words
+                // from a slot given before are dropped.
+                for (int n = 0; n < 2; n++) begin
+                    queue_in[n] <= 3'd0;
+                    queue_out[n] <= 3'd0;
+                    queued[n] <= 4'd0;
+                    taking[n] <= 1'b0;
+                end
+                next_fill[0] <= va1[21:1];
+                next_fill[1] <= va2[21:1];
                 if (read_a && !runs_a) va1 <= va1 + 22'(bitmap_width);
                 if (read_b && !runs_b) va2 <= va2 + 22'(bitmap_width);
                 plane <= !read_a;
@@ -656,7 +700,7 @@ module cdi_mcd212_picture (
             s2_valid <= 1'b0;
             s3_valid <= 1'b0;
             restart <= active && de;
-            if (!(active && de) && !fetch_req) state <= IDLE;
+            if (!(active && de)) state <= IDLE;
         end
 
         // Showing the other buffer: the line read a line ago.
@@ -704,6 +748,10 @@ module cdi_mcd212_picture (
             state <= IDLE;
             restart <= 1'b0;
             open <= 1'b0;
+            for (int n = 0; n < 2; n++) begin
+                queued[n] <= 4'd0;
+                taking[n] <= 1'b0;
+            end
             {pair_valid, s1_valid, s2_valid, s3_valid, held_valid} <= '0;
             {start_a, start_b} <= '0;
             writing <= 1'b0;

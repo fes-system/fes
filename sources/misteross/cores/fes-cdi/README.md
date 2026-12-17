@@ -9,7 +9,7 @@ no board top, no package and no recipe.
 | Part | State |
 | --- | --- |
 | Processor | The first-party SCC68070 in `cores/fes-common/rtl/m68070` |
-| MCD212, system half | `rtl/cdi_mcd212.sv`: the reset memory swap, the address decode, the two DRAM banks, the ROM's data acknowledge delay, the bus-error watchdog with its flag, the control and status registers, the interrupt equation, and the line and field counters behind the DA and PA status bits |
+| MCD212, system half | `rtl/cdi_mcd212.sv`: the reset memory swap, the address decode, the two DRAM banks shared in the slots of figure 4-1 (four-word bursts for the channels, a system slot every 16 clocks), the ROM's data acknowledge delay, the bus-error watchdog with its flag, the control and status registers, the interrupt equation, and the line and field counters behind the DA and PA status bits |
 | MCD212, control programs | `rtl/cdi_mcd212_control.sv`, one for each channel inside `cdi_mcd212`: the ICA in the vertical retrace and the DCA after each active line, fetched from the DRAM the processor is using, with the pointer, video start, display parameter and interrupt instructions carried out. |
 | MCD212, picture | `rtl/cdi_mcd212_picture.sv`: the decoder's registers and CLUT, bitmap files in CLUT7 and DYUV on either plane and CLUT8 on plane A, and run-length files in CLUT7 on either plane, at normal resolution; bitmap files in CLUT4 and run-length files of pixel pairs on either plane at double resolution, 768 pixels a line, beside a plane at normal resolution; RGB555 bitmaps on plane B with their transparency bit; the colour key with its mask, region control (both region flags in either mode, and weights changed along a line), overlay in either order and mixing by the weights, the backdrop, the cursor with its blink, and HSYNC, VSYNC and blanking for the master mode. The picture comes out one line late, from a line buffer. **Not written:** CLUT7+7, mosaic files, external video and the slave sync modes. A plane in a mode not written is transparent. Nothing takes the picture to a display yet: the core has no top level |
 | Machine | `rtl/cdi_machine.sv` joins the two, deselects the MCD212 for the board's devices at `h300000`-`h3FFFFF`, holds the clock and the slave, and puts the MCD212's interrupt on INT1N and the slave's on IN2N with an autovector. The DRAM, the ROM, the rest of the board's devices, two pointers and the slave's channel to the CD drive are ports |
@@ -260,6 +260,15 @@ The core's screen stayed dark there, as the stand-in ignored the byte.
 It now resets the player, and the 490 boots again, starts the disc and
 comes back to the game's first menu.
 
+With the DRAM in the slots of figure 4-1, Hotel Mario to 1300 million
+clocks and Backgammon's Exit path to 1700 million give the same pictures
+and sound, byte for byte, from a DRAM that answers in its next clock and
+one two clocks slower, and no slot is missed. Before the slots a DRAM two
+clocks slow lost the right of the DYUV and CLUT4 pictures. The processor
+now waits for its slot during the display, so both titles run a little
+later than before: their sound is the same, starting 0.7 and 0.9 seconds
+later, and every picture is whole.
+
 Region control: in 1250 million clocks the title loads no region register
 with anything in it, but the player's own start screen does, with the
 disc in. From about 3 seconds channel 2's DCA loads region registers on
@@ -353,9 +362,22 @@ The data sheet leaves these open. Each is a marked `CHOICE` in the RTL:
   second line start after it began.
 - Table 3-2 gives the ROM delay as "11 >= 12" clocks and so on. The
   acknowledge comes in the 12th, 4th, 6th, 8th or 10th clock of the request.
-- The DRAM is acknowledged as soon as the memory outside answers. The
-  16-clock system slots of figure 4-1 are not modelled, so nothing here has
-  the real machine's memory timing.
+- The DRAM is shared in the slots of figure 4-1: while a controller
+  fetches or a line's pixels are read, periods of 32 clocks, channel 1's
+  slot of 11 (a burst of up to four words, ending at a DRAM row's end by
+  table 4-2), a system slot of 5, channel 2's, another system slot. A
+  channel slot whose channel has nothing to read is not given to anything
+  else. The rest of the time the DRAM runs free and a system access starts
+  when asked for, 5 clocks long. Channel 1's slot comes first and a period
+  starts on an even cycle of the line; the refresh slots of figure 4-2 are
+  left to the memory, which refreshes itself; a run-length line is read in
+  its channel's slots like a bitmap, though the data sheet counts
+  run-length files as free-running.
+- Each slot takes its words on its last clock and answers the processor
+  on its fifth, however soon the memory answered, so memory that meets the
+  slots makes no difference to anything: a single word within 4 clocks of
+  being asked for, a burst's four within 10. `ram_late` is set if the
+  memory ever misses, and the slot then waits for it.
 - Only word accesses count toward the four of the memory swap.
 - Write-only registers and unused status bits read zero.
 - The line and field counters run from reset whether or not DE is set. The
@@ -367,12 +389,10 @@ The data sheet leaves these open. Each is a marked `CHOICE` in the RTL:
   490's video driver waits for PA to be one with interlace off.
 - The picture is one line late: a line's pixels are read and decoded in
   that line's time, after its DCA, and shown in the next. Each plane needs
-  192 word reads of the DRAM in a line for 384 pixels; what is not read
-  in time shows the backdrop. The DRAM port takes pixel reads first, then
-  the controllers in turn, then the processor, one word at a time. In
-  the bench a DRAM that answers in its second clock keeps up with the
-  processor using it throughout, and one that answers in its fourth does
-  not; where between the limit lies is not measured.
+  192 words of the DRAM in a line for 384 pixels, read in its channel's
+  slots into a queue of eight words; what is not read in time shows the
+  backdrop. A controller's slot reads four words from where it is
+  fetching, which it takes while it asks for them in order.
 - The rest of what the picture leaves open (reset values, the levels of
   the sixteen fixed colours, how the mix rounds, register bits the tables
   do not name) is listed in `cdi_mcd212_picture.sv`.
@@ -469,8 +489,9 @@ through the CLUT, the colour key, its mask and five transparency codes,
 both plane orders, mixing with two weights, the backdrop, CLUT8 against
 CLUT7, CLUT4 with CM clear, the cursor's pattern at both widths with its
 colour and blink, lines following on and a DCA reload of the video start,
-the picture whole while the processor uses the DRAM, also with a DRAM a
-clock slow, and the backdrop where a slower one did not deliver. Double
+the picture whole while the processor uses the DRAM, with an access for
+it at least every 16 clocks, the same picture with a DRAM one and two
+clocks slower, and a DRAM too slow for a system slot flagged. Double
 resolution is checked against sections 5.2, 6.2.2 and 7.2 restated in the
 bench, every one of the 768 pixels of two or three lines, with each of the
 256 CLUT entries a colour of its own: a CLUT4 bitmap on each plane alone,

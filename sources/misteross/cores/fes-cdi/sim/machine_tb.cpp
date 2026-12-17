@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -48,6 +49,8 @@ struct Machine {
     std::vector<uint8_t> rom = std::vector<uint8_t>(1u << 20, 0xff);
     std::vector<uint8_t> ram[2] = {std::vector<uint8_t>(BANK_BYTES, 0), std::vector<uint8_t>(BANK_BYTES, 0)};
     uint64_t clocks = 0;
+    struct Due { unsigned bank; uint32_t addr; bool word; };
+    std::deque<Due> due;
     std::vector<uint8_t> board = std::vector<uint8_t>(1u << 20, 0);   // h300000-h3FFFFF
     unsigned backdrop = 0, other = 0;      // unblanked pixels that are full red, and that are not
     unsigned board_outside = 0;            // board_cs up for another address
@@ -76,23 +79,38 @@ struct Machine {
         return uint16_t(bank[within] << 8 | bank[within + 1]);
     }
     void clock() {
-        top.ram_ack = top.io_ack = top.ext_ack = top.ext_err = top.ext_avec = 0;
+        top.ram_ack = top.ram_rvalid = top.io_ack = top.ext_ack = top.ext_err = top.ext_avec = 0;
         top.uart_tick = top.i2c_tick = 1;
         top.scl_in = !top.scl_low;
         top.sda_in = !top.sda_low;
         top.eval();
         const uint32_t r = top.rom_addr & 0xfffff;
         top.rom_rdata = top.bus_word ? uint16_t(rom[r] << 8 | rom[(r + 1) & 0xfffff]) : rom[r];
+        // The DRAM takes a request at once and gives a read's words one a
+        // clock from the next clock.
+        top.ram_ack = top.ram_req;
+        top.ram_rvalid = !due.empty();
+        if (top.ram_rvalid) {
+            const std::vector<uint8_t> &bank = ram[due.front().bank];
+            const uint32_t a = due.front().addr;
+            top.ram_rdata = due.front().word ? uint16_t(bank[a] << 8 | bank[a + 1]) : bank[a];
+        }
+        bool asked = false;
+        unsigned count_asked = 0;
+        Due d{};
         if (top.ram_req) {
             std::vector<uint8_t> &bank = ram[top.ram_bank];
             const uint32_t a = top.ram_addr & (BANK_BYTES - 1);
-            top.ram_ack = 1;
             if (top.ram_we) {
                 if (top.ram_word) {
                     bank[a] = uint8_t(top.bus_wdata >> 8);
                     bank[a + 1] = uint8_t(top.bus_wdata);
                 } else bank[a] = uint8_t(top.bus_wdata);
-            } else top.ram_rdata = top.ram_word ? uint16_t(bank[a] << 8 | bank[a + 1]) : bank[a];
+            } else {
+                asked = true;
+                d = {top.ram_bank, a, bool(top.ram_word)};
+                count_asked = top.ram_count;
+            }
         }
         const uint32_t block = top.bus_addr >> 16;
         if (top.board_cs != (block >= 0x33 && block <= 0x3f)) ++board_outside;
@@ -111,6 +129,8 @@ struct Machine {
         top.eval();
         top.clk = 0;
         top.eval();
+        if (top.ram_rvalid) due.pop_front();
+        if (asked) for (unsigned k = 0; k < count_asked; ++k) due.push_back({d.bank, (d.addr + 2 * k) & (BANK_BYTES - 1), d.word});
         ++clocks;
         if (top.pixel_ce && !top.hblank && !top.vblank)
             ++(top.red == 0xff && top.green == 0x10 && top.blue == 0x10 ? backdrop : other);

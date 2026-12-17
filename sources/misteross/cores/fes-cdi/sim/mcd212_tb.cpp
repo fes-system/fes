@@ -7,9 +7,11 @@
 #include "Vcdi_mcd212.h"
 #include "verilated.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <initializer_list>
+#include <deque>
 #include <map>
 #include <string>
 #include <vector>
@@ -49,7 +51,11 @@ struct Part {
     // With `keep`, the DRAM holds the words written to it and reads zero
     // elsewhere; without, a read gives a value made from its address.
     bool keep = false;
-    unsigned slow = 0, waited = 0;         // clocks the DRAM takes before it answers
+    // A read's words come one a clock, the first 1 + `slow` clocks after the
+    // request is taken.
+    unsigned slow = 0;
+    struct Due { uint64_t at; uint32_t key; };
+    std::deque<Due> due;
     std::map<uint32_t, uint16_t> mem;      // by bank and address in it
     std::vector<Fetched> log[2];           // what each controller carried out
     // The picture as it comes out: a row for each line's unblanked pixels,
@@ -68,19 +74,30 @@ struct Part {
     void serve() {
         top.ram_ack = top.io_ack = 0;
         top.eval();
-        top.ram_ack = top.ram_req && waited >= slow;
+        top.ram_ack = top.ram_req;
         top.io_ack = top.io_cs;
-        const uint32_t key = uint32_t(top.ram_bank) << 24 | (top.ram_addr & ~1u);
-        const auto held = mem.find(key);
-        top.ram_rdata = held != mem.end() ? held->second : keep ? 0 : uint16_t(0xa000 | (top.ram_addr & 0xfff));
-        if (keep && top.ram_req && top.ram_we && top.ram_word) mem[key] = top.wdata;
+        top.ram_rvalid = !due.empty() && due.front().at <= clocks;
+        if (top.ram_rvalid) top.ram_rdata = word(due.front().key);
         top.rom_rdata = uint16_t(0xb000 | (top.rom_addr & 0xfff));
         top.io_rdata = 0xc000;
         top.eval();
     }
+    uint16_t word(uint32_t key) const {
+        const auto held = mem.find(key);
+        return held != mem.end() ? held->second : keep ? 0 : uint16_t(0xa000 | (key & 0xfff));
+    }
     void clock() {
         serve();
-        waited = top.ram_req && !top.ram_ack ? waited + 1 : 0;
+        if (top.ram_rvalid) due.pop_front();
+        if (top.ram_req && top.ram_ack) {
+            const uint32_t key = uint32_t(top.ram_bank) << 24 | (top.ram_addr & ~1u);
+            if (top.ram_we) {
+                if (keep && top.ram_word) mem[key] = top.wdata;
+            } else {
+                const uint64_t first = std::max<uint64_t>(clocks + 1 + slow, due.empty() ? 0 : due.back().at + 1);
+                for (unsigned k = 0; k < top.ram_count; ++k) due.push_back({first + k, key + 2 * k});
+            }
+        }
         top.clk = 1;
         top.eval();
         top.clk = 0;
@@ -105,8 +122,8 @@ struct Part {
         clock();
         top.reset = 0;
     }
-    // One bus cycle. The memories answer at once with a value made from
-    // their address; the part alone decides when the ROM is acknowledged.
+    // One bus cycle. The part alone decides when it is answered: the ROM
+    // by its count, the DRAM at the end of its system slot.
     Result access(uint32_t addr, bool we, bool word, uint16_t wdata = 0, unsigned limit = 6000) {
         Result r;
         top.req = 1;
@@ -114,13 +131,19 @@ struct Part {
         top.we = we;
         top.word = word;
         top.wdata = wdata;
+        // A DRAM access is asked for on the first clock of its system slot
+        // and answered on the fifth.
+        struct Asked { bool req; unsigned bank; uint32_t addr; };
+        std::vector<Asked> asked;
         for (unsigned n = 1; n <= limit; ++n) {
             serve();
+            asked.push_back({bool(top.ram_req), top.ram_bank, top.ram_addr});
             if (top.ack) {
+                const Asked a = n > 4 ? asked[n - 5] : Asked{false, 0, 0};
                 r.clocks = n;
-                r.target = top.err ? ERROR : top.ram_req ? RAM : top.rom_cs ? ROM : top.io_cs ? IO : REGISTER;
-                r.bank = top.ram_bank;
-                r.addr = top.ram_req ? top.ram_addr : top.rom_addr;
+                r.target = top.err ? ERROR : a.req ? RAM : top.rom_cs ? ROM : top.io_cs ? IO : REGISTER;
+                r.bank = a.bank;
+                r.addr = a.req ? a.addr : top.rom_addr;
                 r.data = top.rdata;
                 clock();
                 break;
@@ -201,8 +224,9 @@ void rom_delay() {
     }
     part.write(CSR1, 0x0300);
     equal("rom delay: DD clear gives 12 whatever DD1 and DD2", part.access(0x400000, false, true).clocks, 12);
-    equal("the DRAM and the registers answer at once",
-          part.access(0x000000, false, true).clocks == 1 && part.access(CSR1, false, true).clocks == 1, 1);
+    equal("the registers answer at once", part.access(CSR1, false, true).clocks, 1);
+    equal("the DRAM running free: a system slot decided at once, answered on its fifth clock",
+          part.access(0x000000, false, true).clocks, 6);
 }
 
 void dram_banks() {
@@ -484,7 +508,7 @@ void control() {
     // the bit is seen by that read or by the next, never lost.
     bool never_lost = true;
     unsigned before = 0, after = 0;
-    for (unsigned delay = 0; delay < 16; ++delay) {
+    for (unsigned delay = 0; delay < 64; delay += 2) {
         Part part;
         part.keep = true;
         part.reset();
@@ -832,22 +856,42 @@ void picture() {
     equal("sharing: the picture is whole with the processor in the DRAM", part.pixel(0, 0) == RED && part.pixel(0, 766) == RED &&
           part.pixel(1, 0) == 0xf8f800 && part.picture.size() == 280, 1);
     equal("sharing: and the processor's reads and writes are right", held, 1);
-    equal("sharing: it had a cycle in every 8 clocks or better", done * 2 > 3 * 312 * 1920 / 8, 1);
-
-    // A DRAM that answers in its second clock keeps up, with the processor
-    // still in it; one too slow for a line leaves the backdrop.
-    part.slow = 1;
+    equal("sharing: it had a cycle in every 16 clocks or better", done * 2 > 3 * 312 * 1920 / 16, 1);
+    // While a line is read, an access asked for at any clock is answered at
+    // the end of a system slot: always at the same place in 16 clocks.
     {
+        std::vector<unsigned> phases;
+        for (unsigned delay = 0; delay < 32; ++delay) {
+            while (!(part.top.line_start && part.top.da)) part.clock();
+            part.clock(300 + delay);
+            part.access(0x8000, false, true);
+            phases.push_back(unsigned(part.clocks % 16));    // two clocks after the answer
+        }
+        equal("sharing: in a line's reading, every access answered at a system slot's end",
+              std::all_of(phases.begin(), phases.end(), [&](unsigned p) { return p == phases[0]; }), 1);
+    }
+    equal("sharing: no slot was missed", part.top.ram_late, 0);
+
+    // A DRAM that answers within its slots makes no difference at all, with
+    // the processor still in it: a read's word by a system slot's fourth
+    // clock, here up to three clocks after it is asked for, and a channel
+    // slot's four by its tenth. One that does not is flagged.
+    const auto quick = part.picture;
+    for (unsigned slow : {1u, 2u}) {
+        part.slow = slow;
         const unsigned start = part.fields_out;
         unsigned n = 0;
-        while (part.fields_out < start + 3) part.write(0x8000 + 2 * (n++ & 0xff), 0);
+        while (part.fields_out < start + 3) {
+            part.write(0x8000 + 2 * (n & 0xff), uint16_t(n));
+            ++n;
+        }
+        const std::string name = "DRAM " + std::to_string(slow) + " clocks slower";
+        equal(name + ": the picture is the same, with the processor in it", part.picture == quick, 1);
+        equal(name + ": and no slot was missed", part.top.ram_late, 0);
     }
-    equal("DRAM a clock slow: the picture is whole with the processor in it", part.pixel(0, 0) == RED && part.pixel(0, 766) == RED &&
-          part.pixel(279, 766) == BACKDROP && part.picture.size() == 280, 1);
     part.slow = 3;
-    part.shown();
-    equal("slow DRAM: the line's start is right", part.pixel(0, 0), RED);
-    equal("slow DRAM: its end is the backdrop", part.pixel(0, 766), BACKDROP);
+    part.access(0x8000, false, true);
+    equal("DRAM too slow for a system slot: it is flagged", part.top.ram_late, 1);
     part.slow = 0;
 
     // 60 Hz at 28 MHz: 360 pixels, 240 lines, a bitmap 360 bytes wide.

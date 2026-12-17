@@ -14,12 +14,23 @@
 // clocks. The DRAM, the ROM and the system I/O devices are outside; this
 // module selects them and passes their data back.
 //
-// The DRAM port is shared with the controllers. A cycle is `ram_req` held
-// with its address until `ram_ack`; the next may start on the clock after
-// with no gap. A controller's fetch waits for the processor's cycle to end
-// and the processor's cycle waits for a fetch, one word at a time. A
-// pixel read goes ahead of a controller's fetch, and the controllers take
-// turns.
+// The DRAM is shared in slots, section 4.2 and figures 4-1 to 4-3. While
+// a controller fetches or a line's pixels are read, time runs in display
+// periods of 32 clocks: channel 1's slot of 11 clocks and a system slot of
+// 5, then channel 2's and another system slot. A channel slot reads up to
+// four words for that channel's controller or plane, stopping at the end
+// of a DRAM row (table 4-2); a system slot is one access by the processor
+// or DMA. Otherwise the DRAM runs free, and a system access starts when it
+// is asked for and takes 5 clocks.
+//
+// The port: `ram_req` is held with the first word's address and
+// `ram_count` until `ram_ack` takes the request; a read's words come back
+// in order on `ram_rvalid`. A channel slot asks on its first clock and
+// takes its words on its 11th, so they must be back on its 10th; a system
+// slot asks on its first and answers the processor on its 5th, so a read's
+// word must be back on its 4th and a write taken by then. When the memory
+// answers within that has no effect on anything here. `ram_late` is set,
+// until reset, if it ever did not; the slot then waits for it.
 //
 // The data sheet leaves these open; the choices are marked CHOICE below.
 //   - Nothing is selected at h500000-h7FFFFF, which table 3-1 leaves out.
@@ -28,8 +39,20 @@
 //     passed without an acknowledge.
 //   - Table 3-2 gives the ROM delay as "11 >= 12" and so on; the acknowledge
 //     here comes in the 12th, 4th, 6th, 8th or 10th clock of the request.
-//   - The DRAM is acknowledged when the memory outside answers; the 16-clock
-//     system slots of figure 4-1 are not modelled.
+//   - Channel 1's slot comes first in a period, and a period starts on an
+//     even cycle of the line. The refresh slots of figure 4-2 are left to
+//     the memory, which refreshes itself; a line's channel slots run on
+//     through them.
+//   - A slot whose channel has nothing to read is not given to anything
+//     else. A system access waits for the next system slot, or, when the
+//     DRAM is running free, starts at once; one that is running when a
+//     period would start delays that period's channel slot to the next.
+//   - A run-length line is read in its channel's slots like a bitmap. The
+//     data sheet counts run-length files as free-running time.
+//   - A controller's slot reads four words from where it is fetching; it
+//     takes them while it asks for those addresses in order, and the rest
+//     are dropped when it asks for another or the channel's next slot
+//     starts.
 //   - Only word accesses are counted for the memory swap.
 //   - Write-only registers and unused status bits read zero.
 //   - The counters run from reset whether or not DE is set; the start-up
@@ -71,10 +94,13 @@ module cdi_mcd212 (
 
     output logic        ram_req,
     output logic        ram_bank,          // 0 is bank 1
-    output logic [20:0] ram_addr,          // within the bank
-    output logic        ram_we, ram_word,  // the processor's, or a word read for a controller
-    input  logic        ram_ack,
+    output logic [20:0] ram_addr,          // within the bank, the first word's
+    output logic [2:0]  ram_count,         // words, 1 to 4: more than one only for a read in a channel slot
+    output logic        ram_we, ram_word,  // the processor's, or words read for a channel
+    input  logic        ram_ack,           // the request is taken; a write is done
+    input  logic        ram_rvalid,        // a read's next word
     input  logic [15:0] ram_rdata,
+    output logic        ram_late,          // the memory once missed a slot's time
     output logic        rom_cs,            // CSROM: also up for a write
     output logic [19:0] rom_addr,
     input  logic [15:0] rom_rdata,
@@ -121,28 +147,80 @@ module cdi_mcd212 (
     wire mapped = td || addr[20:19] == 2'b00;
     wire cpu_ram = req && in_dram && mapped && (bank ? bank2 : bank1);
 
-    // ---- The controllers' fetches, through the same table.
-    logic        video_owns, video_second, video_pixel;
-    logic        fetch1_req, fetch2_req, pixel_req;
-    logic [21:1] fetch1_addr, fetch2_addr, pixel_addr;
-    wire [21:1]  fetch_addr = video_pixel ? pixel_addr : video_second ? fetch2_addr : fetch1_addr;
-    wire         fetch_wanted = video_pixel ? pixel_req : video_second ? fetch2_req : fetch1_req;
-    wire         fetch_bank = td ? fetch_addr[20] : fetch_addr[18];
-    wire         fetch_there = (td || fetch_addr[20:19] == 2'b00) && (fetch_bank ? bank2 : bank1);
-    wire         fetch_ack = video_owns && (ram_ack || !fetch_there);
-    wire [15:0]  fetch_data = fetch_there ? ram_rdata : 16'h0000;
+    // ---- The DRAM's slots.
+    logic [3:0]  sixteenth;                // the clock in a cycle of the line
+    logic [6:0]  cycle;
+    logic        fetch1_req, fetch2_req, fetch1_ack, fetch2_ack;
+    logic [21:1] fetch1_addr, fetch2_addr;
+    logic [15:0] fetch1_data, fetch2_data;
+    logic [1:0]  fill_want, fill_grant;
+    logic [21:1] fill_addr [2];
+    logic [2:0]  fill_room [2];
+    logic        fill_push, fill_plane, reading;
+    logic [15:0] fill_data;
     wire         it1_set = instr1_valid && instr1[31:28] == 4'd6;
     wire         it2_set = instr2_valid && instr2[31:28] == 4'd6;
 
-    assign ram_bank = video_owns ? fetch_bank : bank;
-    assign ram_addr = video_owns ? (td ? {fetch_addr[21], fetch_addr[19:1], 1'b0} : {2'b00, fetch_addr[21], fetch_addr[17:1], 1'b0}) :
-                      td ? {addr[21], addr[19:0]} : {2'b00, addr[21], addr[17:0]};
-    assign ram_req = video_owns ? fetch_there : cpu_ram;
-    assign ram_word = video_owns || word;
-    assign ram_we = !video_owns && we;
+    // Display periods run while either channel has video work.
+    wire grid = fetch1_req || fetch2_req || reading;
+    typedef enum logic [1:0] {FREE, CHANNEL, SYSTEM} slot_t;
+    slot_t       slot;
+    logic [3:0]  slot_clock;               // clocks into the slot
+    logic        slot_ch;                  // CHANNEL: 0 for channel 1
+    logic        slot_pixels;              // CHANNEL: for the plane, not the controller
+    logic        asking;                   // ram_req is up
+    logic [2:0]  want, got;                // words asked for and back
+    logic [15:0] words [4];
+    logic [21:1] base;                     // CHANNEL: the first word's address
+    // The slot to come: whose words, from where, and how many.
+    wire         slot_ch_next = !cycle[0];        // for the cycle to come: channel 1 on even cycles
+    wire         c_ctl = slot_ch_next ? fetch2_req : fetch1_req;
+    wire [21:1]  c_addr = c_ctl ? (slot_ch_next ? fetch2_addr : fetch1_addr) : fill_addr[slot_ch_next];
+    wire         c_any = c_ctl || fill_want[slot_ch_next];
+    wire         c_bank = td ? c_addr[20] : c_addr[18];
+    wire         c_there = (td || c_addr[20:19] == 2'b00) && (c_bank ? bank2 : bank1);
+    // Table 4-2: the column is A1-A10, or A1-A9 with TD set.
+    wire [10:0]  row_left = td ? 11'd512 - {2'b00, c_addr[9:1]} : 11'd1024 - {1'b0, c_addr[10:1]};
+    wire [2:0]   room = c_ctl ? 3'd4 : fill_room[slot_ch_next];
+    wire [2:0]   c_count = !c_any ? 3'd0 : row_left < 11'(room) ? row_left[2:0] : room;
+    // A slot is decided on the clock before its first: a channel slot runs
+    // on clocks 0-10 of a cycle and a system slot in grid time on 11-15.
+    wire         slot_done = !asking && got == want;
+    wire         cpu_answered = slot == SYSTEM && slot_clock >= 4'd4 && slot_done;
+    wire         channel_ends = slot == CHANNEL && slot_clock >= 4'd10 && slot_done;
+    wire         channel_starts = (slot == FREE || channel_ends || cpu_answered) && sixteenth == 4'd15 && grid;
+    wire         system_starts = (slot == FREE || channel_ends) && !channel_starts && cpu_ram &&
+                                 (!grid || sixteenth == 4'd10);
+
+    assign ram_bank = slot == SYSTEM ? bank : td ? base[20] : base[18];
+    assign ram_addr = slot == SYSTEM ? (td ? {addr[21], addr[19:0]} : {2'b00, addr[21], addr[17:0]}) :
+                      td ? {base[21], base[19:1], 1'b0} : {2'b00, base[21], base[17:1], 1'b0};
+    assign ram_req = asking;
+    assign ram_count = slot == SYSTEM ? 3'd1 : want;
+    assign ram_word = slot != SYSTEM || word;
+    assign ram_we = slot == SYSTEM && we;
     assign rom_cs = req && in_rom;
     assign rom_addr = addr[19:0];
     assign io_cs = req && in_io;
+
+    // A controller's words, taken while it asks for them in order.
+    logic [15:0] held [2][4];
+    logic [21:1] held_at [2];
+    logic [2:0]  held_n [2], held_k [2];
+    wire hit1 = fetch1_req && held_k[0] < held_n[0] && fetch1_addr == held_at[0] + 21'(held_k[0]);
+    wire hit2 = fetch2_req && held_k[1] < held_n[1] && fetch2_addr == held_at[1] + 21'(held_k[1]);
+    assign fetch1_ack = hit1;
+    assign fetch2_ack = hit2;
+    assign fetch1_data = held[0][held_k[0][1:0]];
+    assign fetch2_data = held[1][held_k[1][1:0]];
+
+    // A plane's words, put into its queue one a clock after its slot.
+    logic [15:0] pushing [4];
+    logic [2:0]  push_n, push_k;
+    logic        push_plane;
+    assign fill_push = push_k < push_n;
+    assign fill_plane = push_plane;
+    assign fill_data = pushing[push_k[1:0]];
 
     // ---- Data acknowledge for the ROM, table 3-2.
     wire [3:0] rom_clocks = !dd ? 4'd12 : {1'b0, dd1, dd2, 1'b0} + 4'd4;
@@ -154,7 +232,7 @@ module cdi_mcd212 (
     wire timed_out = req && watchdog && lines_waited == 2'd2;
 
     wire strobe = req && in_reg;
-    wire answered = strobe || (cpu_ram && !video_owns && ram_ack) || rom_ack || (io_cs && io_ack);
+    wire answered = strobe || (cpu_ram && cpu_answered) || rom_ack || (io_cs && io_ack);
     assign ack = answered || timed_out;
     assign err = timed_out && !answered;
     wire done = ack || other_ack;
@@ -168,7 +246,7 @@ module cdi_mcd212 (
     wire [15:0] reg_rdata = addr[3:1] == 3'd0 && lane_lo ? {8'h00, status} : 16'h0000;
     wire read_status2 = strobe && !we && !first && addr[3:1] == 3'd0 && lane_lo;
 
-    assign rdata = strobe ? reg_rdata : cpu_ram ? ram_rdata : rom_cs ? rom_rdata : io_rdata;
+    assign rdata = strobe ? reg_rdata : cpu_ram ? words[0] : rom_cs ? rom_rdata : io_rdata;
     assign irq = (!di1 && it1) || (!di2 && it2);
 
     task automatic store(inout logic [15:0] value);
@@ -182,8 +260,6 @@ module cdi_mcd212 (
     wire [9:0] lines = (fd ? 10'd262 : 10'd312) + {9'd0, sm && !pa};
     wire [9:0] first_active = fd ? 10'd18 : standard ? 10'd46 : 10'd26;
     wire [9:0] active_lines = fd || standard ? 10'd240 : 10'd280;
-    logic [3:0] sixteenth;
-    logic [6:0] cycle;
     assign da = line >= first_active && line < first_active + active_lines;
 
     // ---- ICA and DCA, section 5.4.
@@ -195,13 +271,13 @@ module cdi_mcd212 (
     cdi_mcd212_control control1 (
         .clk, .reset, .field, .ica(de && dcr1[9]), .ica_at(even ? 21'h000202 : 21'h000200), .retrace_end,
         .line(line_ended && de && dcr1[9] && dcr1[8]), .wide(cf), .dcp({ddr1[5:0], dcp1[15:2], 2'b00}),
-        .fetch_req(fetch1_req), .fetch_addr(fetch1_addr), .fetch_ack(fetch_ack && !video_pixel && !video_second), .fetch_data,
+        .fetch_req(fetch1_req), .fetch_addr(fetch1_addr), .fetch_ack(fetch1_ack), .fetch_data(fetch1_data),
         .valid(instr1_valid), .instr(instr1), .in_dca(instr1_dca)
     );
     cdi_mcd212_control control2 (
         .clk, .reset, .field, .ica(de && dcr2[9]), .ica_at(even ? 21'h100202 : 21'h100200), .retrace_end,
         .line(line_ended && de && dcr2[9] && dcr2[8]), .wide(cf), .dcp({ddr2[5:0], dcp2[15:2], 2'b00}),
-        .fetch_req(fetch2_req), .fetch_addr(fetch2_addr), .fetch_ack(fetch_ack && !video_pixel && video_second), .fetch_data,
+        .fetch_req(fetch2_req), .fetch_addr(fetch2_addr), .fetch_ack(fetch2_ack), .fetch_data(fetch2_data),
         .valid(instr2_valid), .instr(instr2), .in_dca(instr2_dca)
     );
 
@@ -212,7 +288,7 @@ module cdi_mcd212 (
         .cm1(dcr1[11]), .cm2(dcr2[11]), .file1(ddr1[9:8]), .file2(ddr2[9:8]),
         .instr1_valid, .instr2_valid, .instr1, .instr2, .instr1_dca, .instr2_dca,
         .busy(fetch1_req || fetch2_req),
-        .fetch_req(pixel_req), .fetch_addr(pixel_addr), .fetch_ack(fetch_ack && video_pixel), .fetch_data,
+        .fill_want, .fill_addr, .fill_room, .fill_grant, .fill_push, .fill_plane, .fill_data, .reading,
         .red, .green, .blue, .hsync, .vsync, .hblank, .vblank, .pixel_ce
     );
 
@@ -246,14 +322,56 @@ module cdi_mcd212 (
             end
         end
 
-        // The DRAM port: a fetch takes it when the processor's cycle ends or
-        // none is running, and gives it back after its one word.
-        if (video_owns) begin
-            if (fetch_ack || !fetch_wanted) video_owns <= 1'b0;
-        end else if ((pixel_req || fetch1_req || fetch2_req) && (!cpu_ram || ram_ack)) begin
-            video_owns <= 1'b1;
-            video_pixel <= pixel_req;
-            if (!pixel_req) video_second <= fetch1_req && fetch2_req ? !video_second : !fetch1_req;   // in turn
+        // The DRAM's slots.
+        fill_grant <= 2'b00;
+        if (ram_ack) asking <= 1'b0;
+        if (ram_rvalid && got < want) begin
+            words[got[1:0]] <= ram_rdata;
+            got <= got + 3'd1;
+        end
+        if (fill_push) push_k <= push_k + 3'd1;
+        if (hit1) held_k[0] <= held_k[0] + 3'd1;
+        else if (fetch1_req && held_k[0] < held_n[0]) held_n[0] <= 3'd0;      // it went elsewhere
+        if (hit2) held_k[1] <= held_k[1] + 3'd1;
+        else if (fetch2_req && held_k[1] < held_n[1]) held_n[1] <= 3'd0;
+        // The slot that ends.
+        if (channel_ends) begin
+            slot <= FREE;
+            if (slot_pixels) begin
+                pushing <= words;
+                push_n <= want;
+                push_k <= 3'd0;
+                push_plane <= slot_ch;
+            end else begin
+                held[slot_ch] <= words;
+                held_at[slot_ch] <= base;
+                held_n[slot_ch] <= want;
+                held_k[slot_ch] <= 3'd0;
+            end
+        end
+        if (cpu_answered) slot <= FREE;
+        if (slot != FREE && slot_clock != 4'd15) slot_clock <= slot_clock + 4'd1;
+        if (slot == CHANNEL && slot_clock >= 4'd10 && !slot_done) ram_late <= 1'b1;
+        if (slot == SYSTEM && slot_clock >= 4'd4 && !slot_done) ram_late <= 1'b1;
+        // The slot that starts.
+        if (channel_starts) begin
+            slot <= CHANNEL;
+            slot_clock <= 4'd0;
+            slot_ch <= slot_ch_next;
+            slot_pixels <= !c_ctl;
+            base <= c_addr;
+            want <= c_count;
+            got <= c_there ? 3'd0 : c_count;         // CHOICE: a word from no bank is zero
+            if (!c_there) for (int k = 0; k < 4; k++) words[k] <= 16'h0000;
+            asking <= c_there && c_count != 3'd0;
+            held_n[slot_ch_next] <= 3'd0;            // the channel's words before are dropped
+            if (!c_ctl && c_count != 3'd0) fill_grant[slot_ch_next] <= 1'b1;
+        end else if (system_starts) begin
+            slot <= SYSTEM;
+            slot_clock <= 4'd0;
+            want <= {2'b00, !we};
+            got <= 3'd0;
+            asking <= 1'b1;
         end
 
         if (instr1_valid) begin
@@ -321,9 +439,15 @@ module cdi_mcd212 (
             line_start <= 1'b0;
             rom_count <= 4'd0;
             lines_waited <= 2'd0;
-            video_owns <= 1'b0;
-            video_second <= 1'b0;
-            video_pixel <= 1'b0;
+            slot <= FREE;
+            asking <= 1'b0;
+            ram_late <= 1'b0;
+            push_n <= 3'd0;
+            push_k <= 3'd0;
+            held_n[0] <= 3'd0;
+            held_n[1] <= 3'd0;
+            held_k[0] <= 3'd0;
+            held_k[1] <= 3'd0;
         end
     end
 endmodule
