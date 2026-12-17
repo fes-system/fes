@@ -537,6 +537,63 @@ def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
     return pll_calc.choose_mister_pll_plan(targets, ref_hz=50_000_000.0, single_tol_ppm=single_tol_ppm, mode=mode)
 
 
+def _plan_lines(label, targets, sol):
+    """One line per output: target, achieved clock and ppm, from a solution's VCO and C counters."""
+    lines = []
+    for index, (target, c_div) in enumerate(zip(targets, sol["c_divs"])):
+        out = sol["vco_hz"] / c_div
+        lines.append(f"  {label} outclk_{index}: {target / 1e6:.6f} MHz -> {out / 1e6:.6f} MHz "
+                     f"({(out - target) / target * 1e6:+.1f} ppm)")
+    return lines
+
+
+def pll_report(tree, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
+    """The clock plan the shell would build for the port at tree, as text, without Quartus.
+
+    A porter reads it before a fit: which IOPLL arrangement the shell picks and
+    how close each output (and each retune setting) comes to the core's clock."""
+    tree = Path(tree).resolve()
+    pll = port.core_pll(tree)
+    profiles = reconfig_profiles if reconfig_profiles is not None else load_reconfig_profiles(tree)
+    plan = pll_plan(pll, mode=pll_mode, single_tol_ppm=single_tol_ppm, reconfig_profiles=profiles)
+    targets = [output.frequency_mhz * 1e6 for output in pll.outputs]
+    mode = plan["mode"]
+    lines = [f"pll mode: {mode}"]
+    if mode == "single":
+        sol = plan["single"]
+        lines.append(f"  one IOPLL from CLK_50M: N={sol['n']} M={sol['m']} VCO {sol['vco_hz'] / 1e6:.3f} MHz")
+        lines += _plan_lines("setting 0", targets, sol)
+        worst = sol["max_err_ppm"]
+    elif mode == "cascade":
+        sol = plan["cascade"]
+        lines.append(f"  first IOPLL N={sol['n1']} M={sol['m1']} C={sol['c_mid']} -> {sol['mid_hz'] / 1e6:.6f} MHz; "
+                     f"second N={sol['n2']} M={sol['m2']} VCO {sol['vco2_hz'] / 1e6:.3f} MHz")
+        lines += _plan_lines("setting 0", targets, {"vco_hz": sol["vco2_hz"], "c_divs": sol["c_divs"]})
+        worst = sol["max_err_ppm"]
+    elif mode == "hvio-cdiv":
+        sol = plan["hvio_cdiv"]
+        lines.append(f"  HVIO IOPLL N={sol['n']} M={sol['m']} with C {sol['c_base']}<->{sol['c_base'] + 1} modulation")
+        lines.append(f"  setting 0 outclk_0: {targets[0] / 1e6:.6f} MHz on average ({sol['err_ppm']:+.3f} ppm)")
+        worst = abs(sol["err_ppm"])
+    else:
+        reconfig = plan["hvio_reconfig"]
+        stage1 = reconfig["stage1"]
+        if stage1 is None:
+            lines.append("  one retunable HVIO IOPLL from CLK_50M")
+        else:
+            lines.append(f"  fixed first IOPLL N={stage1['n1']} M={stage1['m1']} C={stage1['c_mid'] // MID_DIVIDER}, "
+                         f"halved in fabric -> {stage1['mid_hz'] / 1e6:.6f} MHz reference for the retunable HVIO IOPLL")
+        settings = [("setting 0", targets, reconfig["base"])]
+        settings += [(f"K={entry['k']}", [float(hz) for hz in entry["targets_hz"]], sol)
+                     for entry, sol in zip(profiles or (), reconfig["profiles"])]
+        for label, setting_targets, sol in settings:
+            lines.append(f"  {label}: N={sol['n']} M={sol['m']} VCO {sol['vco_hz'] / 1e6:.3f} MHz")
+            lines += _plan_lines(label, setting_targets, sol)
+        worst = max(abs(sol["err_ppm"]) for _, _, sol in settings)
+    lines.append(f"worst error: {worst:.1f} ppm")
+    return lines
+
+
 def pll_ip_requests(pll, plan):
     """Ordered {ip_base_name: altera_iopll parameter dict} needed to realize plan."""
     mode = plan["mode"]
@@ -1241,8 +1298,9 @@ def main(argv=None, *, port_build=None):
     if port_build is not None:
         return producer_main(argv, port_build)
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("action", choices=("check", "project", "generate", "build"),
-                        help="check: list every reason 1.1 refuses the port, and build nothing")
+    parser.add_argument("action", choices=("check", "plan", "project", "generate", "build"),
+                        help="check: list every reason 1.1 refuses the port, and build nothing; "
+                             "plan: print the port's clock plan and each output's error, and build nothing")
     parser.add_argument("--port", type=Path, required=True,
                         help="the port's tree (upstream-shaped, its sys/ removed or ignored)")
     parser.add_argument("--core-id", default=None, help="mister.<name>")
@@ -1265,6 +1323,14 @@ def main(argv=None, *, port_build=None):
         if problems:
             parser.exit(1)
         print("fes.mister-shell " + ".".join(map(str, INTERFACE[1:])) + " accepts " + str(args.port), flush=True)
+        return
+    if args.action == "plan":
+        try:
+            profiles = load_reconfig_profiles(args.port, args.reconfig_profiles) if args.reconfig_profiles is not None else None
+            lines = pll_report(args.port, pll_mode=args.pll_mode, reconfig_profiles=profiles)
+        except (port.PortError, PortSpecError, ValueError) as error:
+            parser.exit(1, "de25-mister-shell: " + str(error) + "\n")
+        print("\n".join(lines), flush=True)
         return
     if args.output is None:
         parser.error("the " + args.action + " action needs --output")
