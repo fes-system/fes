@@ -438,6 +438,13 @@ func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.
 			disk = unit1
 			media1Fmt = unit1Fmt
 			media1BaseSHA = sha256HexBytes(unit1)
+		case packagestore.PcFloppyFormat:
+			if capabilities&cg.FesComputerCapabilityMediaPcFloppy == 0 || !hasWindow || !protocol.AdmitPcFloppySize(int64(len(unit1))) {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid PC floppy size or capability")
+			}
+			disk = unit1
+			media1Fmt = unit1Fmt
+			media1BaseSHA = sha256HexBytes(unit1)
 		case packagestore.SpectrumDiskFormat:
 			disk = unit1
 			media1Fmt = unit1Fmt

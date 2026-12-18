@@ -32,4 +32,4 @@ core_id = "mister.nes"
 repo = "https://github.com/fes-system/NES_MiSTer"
 commit = "37483eb2d6c1eecbbedb3c7e0bbc53ebcd2e6fa3"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"

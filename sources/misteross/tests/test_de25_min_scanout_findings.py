@@ -367,10 +367,17 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
         self.assertNotIn('noprune', rtl)
         self.assertIn('g_complete_frame_ack', rtl)
         self.assertIn('g_no_complete_frame_ack', rtl)
+        self.assertIn('parameter integer FIFO_ADDR_BITS = 11', rtl)
+        self.assertIn("parameter [8:0] MAX_OUTSTANDING_BEATS = 9'd511", rtl)
+        hw_tcl = (scanout / 'fes_de25_min_scanout_hw.tcl').read_text()
+        self.assertIn('add_parameter FIFO_ADDR_BITS INTEGER 11', hw_tcl)
         for name in ('clocks_min.sdc', 'clocks_min_dreamcast.sdc'):
             text = (scanout / name).read_text()
             with self.subTest(sdc=name):
                 self.assertNotIn('minimum', text)
+                self.assertIn('[_min_scanout_logical_regs $min_base [list $src] 12 ', text)
+                self.assertIn('[get_collection_size $dst_regs] != 12 || [get_collection_size $dst_pins] != 12', text)
+                self.assertNotIn('[_min_scanout_logical_regs $min_base [list $src] 10 ', text)
                 self.assertIn('{frame_underflow_cap fault_h_cap[*] fault_v_cap[*] fault_lane_cap[*]} 24', text)
                 self.assertNotIn('{frame_complete_ok_cap frame_underflow_cap fault_h_cap[*] fault_v_cap[*] fault_lane_cap[*]}', text)
                 self.assertIn('g_complete_frame_ack|frame_complete_ok_pix', text)

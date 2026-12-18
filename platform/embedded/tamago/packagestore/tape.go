@@ -5,6 +5,7 @@ import (
 	"bytes"
 
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // MaxRetainedTapeBytes is the shared ZX81 unit-0 media size bound. The selected
@@ -30,6 +31,9 @@ const MaxRetainedAtariStFloppyBytes = 2 << 20
 
 const PcxtFloppyFormat = "pcxt-floppy"
 const MaxRetainedPcxtFloppyBytes = 3 << 20
+
+const PcFloppyFormat = "pc-floppy"
+const MaxRetainedPcFloppyBytes = int(cg.FesComputerPcFloppyMaxBytes)
 
 const AtaDiskFormat = "ata-disk"
 const MinAtaDiskBytes = int64(cg.FesDe25AtaPagedMinBytes)
@@ -60,6 +64,8 @@ func (r TapeRequest) InputLimit() int {
 		return MaxRetainedAtariStFloppyBytes
 	case PcxtFloppyFormat:
 		return MaxRetainedPcxtFloppyBytes
+	case PcFloppyFormat:
+		return MaxRetainedPcFloppyBytes
 	default:
 		return 0
 	}
@@ -80,7 +86,8 @@ func (r TapeRequest) Validate() error {
 	}
 	limit := r.InputLimit()
 	if limit == 0 || r.Size < 1 || r.Size > int64(limit) ||
-		r.Format == C64DiskFormat && r.Size != int64(cg.FesComputerC64DiskBytes) {
+		(r.Format == C64DiskFormat && r.Size != int64(cg.FesComputerC64DiskBytes)) ||
+		(r.Format == PcFloppyFormat && !protocol.AdmitPcFloppySize(r.Size)) {
 		return ErrState
 	}
 	return nil
