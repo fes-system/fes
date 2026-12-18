@@ -122,7 +122,7 @@ void Usage(const char* argv0)
 }
 
 Error UploadPersonaMediaOverGp(FesGp& gp, const std::string& path,
-	const Clock& clock, std::uint64_t deadline)
+	Clock& clock, std::uint64_t deadline)
 {
 	ComputerMediaSnapshot media;
 	Error error = media.Prepare(path, FesSimpleComputerMediaMinBytes,
