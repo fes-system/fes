@@ -455,7 +455,8 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		fmt.Printf("FES_NATIVE_TENFOOT_ASSETS rooms=%d themes=%d covers=%d thumbs=%d\n",
 			len(startup.Rooms), len(startup.Themes), len(startup.GameCovers), thumbCount)
 		app.EnableNativeLocalCores()
-		app.SetAllCores(startup.Preferences.ResolveAllCores(true))
+		allCores := startup.Preferences.ResolveAllCores(true)
+		app.SetAllCores(allCores)
 		app.SetNativeSessionDisplay(true, programService.SessionDisplayPicture)
 		targetID := ""
 		if startup.Agent != nil {
@@ -486,7 +487,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			return "FES Kit"
 		})
 		if useRooms, homeRoom := startup.Preferences.ResolveNativeHome(); useRooms {
+			startup.Preferences.PromoteBootstrapHome(homeRoom, allCores)
 			app.SetHomeRooms(true)
+			app.SetFirstRun(true)
 			uiHome = "rooms"
 			if homeRoom != "" {
 				app.SetHomeRoom(homeRoom)
@@ -667,6 +670,13 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		panic(err)
 	}
 	stopPrefsCheckpoint()
+	if store != nil && store.Shared() && startup.Preferences != nil &&
+		startup.Preferences.PreferenceSaveState().Pending &&
+		programService.Status().State == nativefabric.ProgramReady {
+		ckCtx, ckCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_ = programService.CheckpointPendingPreferences(ckCtx)
+		ckCancel()
+	}
 	stopVirtMulti()
 	serial.FlushTX()
 	// ProgramSerialPlatform turns Quit during a running core into owned Stop,
