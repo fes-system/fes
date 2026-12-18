@@ -27,7 +27,7 @@ STANDARD_BASE = BASE + 'display|memory|'
 
 GRAY_QUALIFIER = (
     'Dual-clock M20K pixel FIFO pointer crossing in fes_de25_min_scanout.v (clk_sys '
-    '100 MHz <-> pixel_clk 74.25 MHz): 10-bit Gray-coded write/read pointers change at '
+    '100 MHz <-> pixel_clk 74.25 MHz): 12-bit Gray-coded write/read pointers change at '
     'most one bit per source clock and cross two-stage synchronisers (wr_gray_sync0/1, '
     'rd_gray_sync0/1). clocks_min.sdc cuts launch->stage0 D and bounds total net_delay, '
     'data_delay, and max_skew within 8.000 ns (under one 9.9 ns 100 MHz clock).'
