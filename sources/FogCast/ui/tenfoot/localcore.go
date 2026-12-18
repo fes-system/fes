@@ -98,6 +98,7 @@ func (a *App) setLocalCores(cores rooms.LocalCores, feed localPadSender, nativeO
 	a.localFeed = feed
 	a.localInstallKnown = false
 	a.localInstalled = nil
+	a.localNeeds = nil
 	a.mu.Unlock()
 	if previous != nil {
 		previous()
@@ -155,6 +156,7 @@ func (a *App) refreshKitInventoryLocked(parent context.Context) {
 		gen := a.localInstallGen
 		a.localInstallKnown = false
 		a.localInstalled = nil
+		a.localNeeds = nil
 		go func() {
 			listed, err := cores.List(ctx)
 			if ctx.Err() != nil {
@@ -174,10 +176,12 @@ func (a *App) refreshKitInventoryLocked(parent context.Context) {
 
 func (a *App) rememberInstalled(cores rooms.LocalCores, gen uint64, listed []localcores.Core) {
 	ids := make(map[string]struct{}, len(listed))
+	needs := make(map[string]string, len(listed))
 	for _, core := range listed {
 		id := strings.TrimSpace(core.CoreID)
 		if id != "" {
 			ids[id] = struct{}{}
+			needs[id] = core.Needs
 		}
 	}
 	a.mu.Lock()
@@ -186,6 +190,7 @@ func (a *App) rememberInstalled(cores rooms.LocalCores, gen uint64, listed []loc
 		return
 	}
 	a.localInstalled = ids
+	a.localNeeds = needs
 	a.localInstallKnown = true
 }
 

@@ -166,7 +166,14 @@ func (a *App) openFirmwareCardLocked(action rooms.Action) {
 	}
 	models := make([]firmwareCardModel, 0, len(coreIDs))
 	for _, id := range coreIDs {
-		models = append(models, firmwareCardModel{CoreID: id, Label: a.coreInfo.Name(id, ""), FirmwareFile: a.coreInfo.FirmwareFile(id)})
+		file := a.coreInfo.FirmwareFile(id)
+		// The catalog names a firmware file per core id; an installed package
+		// that takes none (the DE25 ZX81 has its ROM in the bitstream) asks
+		// for nothing, whatever an older build of the core needed.
+		if needs, known := a.localNeeds[id]; known && needs != "firmware" {
+			file = ""
+		}
+		models = append(models, firmwareCardModel{CoreID: id, Label: a.coreInfo.Name(id, ""), FirmwareFile: file})
 	}
 	setup := a.firmwareSetupAction(action.CoreID)
 	a.firmwareCard.Gen++

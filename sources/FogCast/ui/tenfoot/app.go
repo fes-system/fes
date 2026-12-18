@@ -631,6 +631,7 @@ type App struct {
 	localFeed                         localPadSender
 	localInstallKnown                 bool
 	localInstalled                    map[string]struct{}
+	localNeeds                        map[string]string // core id -> kit inventory needs (firmware, media, ...)
 	localInstallGen                   uint64
 	localInstallCancel                context.CancelFunc
 
