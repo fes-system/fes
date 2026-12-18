@@ -86,6 +86,9 @@ type WindowService struct {
 	produced       uint32
 	ringPos        uint32
 	dataOutBuf     []byte
+	streamBuf      [64 << 10]byte
+	streamOff      int
+	streamLen      int
 }
 
 func NewWindowService(device *Device) *WindowService {
@@ -115,6 +118,8 @@ func (w *WindowService) Init(r regionMem) {
 	w.produced = 0
 	w.ringPos = 0
 	w.dataOutBuf = nil
+	w.streamOff = 0
+	w.streamLen = 0
 	w.UpdateHostStatus(r)
 }
 
@@ -146,6 +151,20 @@ func (w *WindowService) publishFinal(r regionMem, seq uint32, res CommandResult)
 	r.store64(generated.FesPc386AtapiCdFinalOffset, w0)
 }
 
+func (w *WindowService) copyDataToRing(ring []byte, src []byte) {
+	first := generated.FesPc386AtapiCdRingBytes - w.ringPos
+	if uint32(len(src)) < first {
+		first = uint32(len(src))
+	}
+	copy(ring[w.ringPos:w.ringPos+first], src[:first])
+	if uint32(len(src)) > first {
+		rem := uint32(len(src)) - first
+		copy(ring[:rem], src[first:first+rem])
+	}
+	w.ringPos = (w.ringPos + uint32(len(src))) % generated.FesPc386AtapiCdRingBytes
+	w.produced += uint32(len(src))
+}
+
 func (w *WindowService) pumpDataIn(r regionMem) bool {
 	consWord := r.load64(generated.FesPc386AtapiCdConsumedOffset)
 	consSeq := uint32(consWord >> 32)
@@ -156,28 +175,59 @@ func (w *WindowService) pumpDataIn(r regionMem) bool {
 	total := w.activeResult.TotalBytes
 	progressed := false
 	if w.produced < total && w.produced >= consumed {
-		inRing := w.produced - consumed
-		if inRing < generated.FesPc386AtapiCdRingBytes {
-			freeRing := generated.FesPc386AtapiCdRingBytes - inRing
-			toCopy := total - w.produced
-			if freeRing < toCopy {
-				toCopy = freeRing
+		ring := r.buf[ringBaseOffset : ringBaseOffset+generated.FesPc386AtapiCdRingBytes]
+		copiedAny := false
+		if w.activeResult.Stream != nil {
+			for w.produced < total && (w.produced-consumed) < generated.FesPc386AtapiCdRingBytes {
+				if w.streamOff >= w.streamLen {
+					n, errRes := w.activeResult.Stream.Fill(w.streamBuf[:])
+					if errRes != nil {
+						w.activeResult = *errRes
+						w.publishFinal(r, w.lastSeq, *errRes)
+						w.active = false
+						return true
+					}
+					if n == 0 {
+						break
+					}
+					w.streamOff = 0
+					w.streamLen = n
+				}
+				freeRing := generated.FesPc386AtapiCdRingBytes - (w.produced - consumed)
+				avail := uint32(w.streamLen - w.streamOff)
+				remTotal := total - w.produced
+				toCopy := freeRing
+				if avail < toCopy {
+					toCopy = avail
+				}
+				if remTotal < toCopy {
+					toCopy = remTotal
+				}
+				if toCopy == 0 {
+					break
+				}
+				w.copyDataToRing(ring, w.streamBuf[w.streamOff:w.streamOff+int(toCopy)])
+				w.streamOff += int(toCopy)
+				copiedAny = true
 			}
-			ring := r.buf[ringBaseOffset : ringBaseOffset+generated.FesPc386AtapiCdRingBytes]
-			first := generated.FesPc386AtapiCdRingBytes - w.ringPos
-			if toCopy < first {
-				first = toCopy
+		} else {
+			inRing := w.produced - consumed
+			if inRing < generated.FesPc386AtapiCdRingBytes {
+				freeRing := generated.FesPc386AtapiCdRingBytes - inRing
+				toCopy := total - w.produced
+				if freeRing < toCopy {
+					toCopy = freeRing
+				}
+				if toCopy > 0 {
+					w.copyDataToRing(ring, w.activeResult.DataIn[w.produced:w.produced+toCopy])
+					copiedAny = true
+				}
 			}
-			copy(ring[w.ringPos:w.ringPos+first], w.activeResult.DataIn[w.produced:w.produced+first])
-			if toCopy > first {
-				rem := toCopy - first
-				copy(ring[:rem], w.activeResult.DataIn[w.produced+first:w.produced+toCopy])
-			}
-			w.ringPos = (w.ringPos + toCopy) % generated.FesPc386AtapiCdRingBytes
-			w.produced += toCopy
+		}
+		if copiedAny {
 			prodWord := uint64(w.produced) | (uint64(w.lastSeq) << 32)
 			r.store64(generated.FesPc386AtapiCdProducedOffset, prodWord)
-			progressed = toCopy > 0
+			progressed = true
 		}
 	}
 	if w.produced == total {
@@ -243,6 +293,8 @@ func (w *WindowService) Poll(r regionMem) bool {
 		w.produced = 0
 		w.ringPos = 0
 		w.dataOutBuf = nil
+		w.streamOff = 0
+		w.streamLen = 0
 		r.store64(generated.FesPc386AtapiCdProducedOffset, uint64(reqSeq)<<32)
 
 		if flags&uint8(generated.FesPc386AtapiCdReqFlagAbort) != 0 {

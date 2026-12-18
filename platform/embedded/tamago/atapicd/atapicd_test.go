@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -222,11 +223,12 @@ func TestDeviceMMCCommandsAndModeSelectDataOut(t *testing.T) {
 
 	// READ CD synthesized raw Mode 1 sector
 	rawRes := dev.ExecutePacket([12]byte{0xbe, 0, 0, 0, 0, 3, 0, 0, 1, 0xf8})
-	if rawRes.Status != 0 || len(rawRes.DataIn) != RawSectorBytes {
-		t.Fatalf("unexpected READ CD raw length=%d status=%d", len(rawRes.DataIn), rawRes.Status)
+	rawBytes := readResultBytes(t, rawRes)
+	if rawRes.Status != 0 || len(rawBytes) != RawSectorBytes {
+		t.Fatalf("unexpected READ CD raw length=%d status=%d", len(rawBytes), rawRes.Status)
 	}
-	if rawRes.DataIn[0] != 0 || rawRes.DataIn[1] != 0xff || rawRes.DataIn[15] != 0x01 || rawRes.DataIn[16] != 0xaa || rawRes.DataIn[17] != 0x03 {
-		t.Fatalf("unexpected synthesized Mode 1 sector header/user bytes: %x", rawRes.DataIn[:20])
+	if rawBytes[0] != 0 || rawBytes[1] != 0xff || rawBytes[15] != 0x01 || rawBytes[16] != 0xaa || rawBytes[17] != 0x03 {
+		t.Fatalf("unexpected synthesized Mode 1 sector header/user bytes: %x", rawBytes[:20])
 	}
 
 	// GET CONFIGURATION + GET EVENT STATUS NOTIFICATION
@@ -346,5 +348,157 @@ func TestWindowServiceAbortModeSelectAndRingWrap(t *testing.T) {
 	fw0 = waitFinal(t, ctrl, 5)
 	if uint32((fw0>>32)&0xff) != generated.FesPc386AtapiCdStatusGood {
 		t.Fatalf("MODE SELECT(10) Data-Out failed fw0=0x%x", fw0)
+	}
+}
+
+func readResultBytes(t *testing.T, res CommandResult) []byte {
+	t.Helper()
+	if res.Stream == nil {
+		return res.DataIn
+	}
+	out := make([]byte, 0, res.TotalBytes)
+	var scratch [16 * 1024]byte
+	for uint32(len(out)) < res.TotalBytes {
+		n, errRes := res.Stream.Fill(scratch[:])
+		if errRes != nil {
+			t.Fatalf("unexpected stream error: %+v", *errRes)
+		}
+		if n == 0 {
+			break
+		}
+		out = append(out, scratch[:n]...)
+	}
+	return out
+}
+
+type sparsePatternBacking struct {
+	sectors uint32
+}
+
+func (b *sparsePatternBacking) ReadAt(p []byte, off int64) (int, error) {
+	for i := range p {
+		abs := off + int64(i)
+		lba := uint32(abs / int64(SectorBytes))
+		inSec := int(abs % int64(SectorBytes))
+		switch inSec {
+		case 0:
+			p[i] = byte(lba)
+		case 1:
+			p[i] = byte(lba >> 8)
+		case 2:
+			p[i] = byte(lba >> 16)
+		default:
+			p[i] = 0xa5
+		}
+	}
+	return len(p), nil
+}
+
+func (b *sparsePatternBacking) Size() int64 { return int64(b.sectors) * int64(SectorBytes) }
+func (b *sparsePatternBacking) Close() error { return nil }
+
+func TestWindowServiceStreamsLargeRead12WithoutFullBuffer(t *testing.T) {
+	// 300 MiB = 153600 sectors (exceeds TamaGo's 256 MiB Go RAM budget if materialized).
+	const totalSectors = 153600
+	disc, err := FromISOImage(&sparsePatternBacking{sectors: totalSectors})
+	if err != nil {
+		t.Fatalf("FromISOImage(300MiB): %v", err)
+	}
+	ctrl := make([]byte, generated.FesComputerAtapiCdWindowBytes)
+	svc, err := Open(ctrl, nil, disc)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer svc.Stop()
+
+	// Clear UNIT ATTENTION.
+	sendPacketClean(ctrl, 1, [12]byte{}, 2048)
+	waitFinal(t, ctrl, 1)
+
+	runtime.GC()
+	var beforeMem runtime.MemStats
+	runtime.ReadMemStats(&beforeMem)
+
+	// READ(12) across the entire 300 MiB image.
+	var cdb12 [12]byte
+	cdb12[0] = 0xa8
+	binary.BigEndian.PutUint32(cdb12[6:10], totalSectors)
+	sendPacketClean(ctrl, 2, cdb12, 2048)
+
+	// Wait for total_bytes response (300 MiB) and initial ring fill without allocating 300 MiB.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		rw := readLE64(ctrl, generated.FesPc386AtapiCdResponseOffset)
+		tb := readLE64(ctrl, generated.FesPc386AtapiCdResponseOffset+8)
+		if uint32(rw) == 2 {
+			if uint32(tb) != uint32(totalSectors*SectorBytes) {
+				t.Fatalf("unexpected READ(12) total bytes: got %d, want %d", tb, totalSectors*SectorBytes)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for READ(12) response")
+		}
+		time.Sleep(200 * time.Microsecond)
+	}
+
+	ring := ctrl[ringBaseOffset : ringBaseOffset+generated.FesPc386AtapiCdRingBytes]
+	consumed := uint32(0)
+	for wrap := 0; wrap < 3; wrap++ {
+		targetProduced := consumed + generated.FesPc386AtapiCdRingBytes
+		deadline = time.Now().Add(3 * time.Second)
+		for {
+			pw := readLE64(ctrl, generated.FesPc386AtapiCdProducedOffset)
+			if uint32(pw>>32) == 2 && uint32(pw) >= targetProduced {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out at wrap=%d waiting for produced>=%d (pw=0x%x)", wrap, targetProduced, pw)
+			}
+			time.Sleep(200 * time.Microsecond)
+		}
+		if wrap == 0 && (ring[0] != 0x00 || ring[1] != 0x00 || ring[SectorBytes] != 0x01) {
+			t.Fatalf("unexpected LBA0/LBA1 pattern in ring: %x %x / %x", ring[0], ring[1], ring[SectorBytes])
+		}
+		consumed += generated.FesPc386AtapiCdRingBytes
+		writeLE64(ctrl, generated.FesPc386AtapiCdConsumedOffset, (uint64(2)<<32)|uint64(consumed))
+	}
+
+	var afterMem runtime.MemStats
+	runtime.ReadMemStats(&afterMem)
+	if afterMem.HeapAlloc > beforeMem.HeapAlloc+16<<20 {
+		t.Fatalf("unexpected heap growth during 300 MiB streaming read: before=%d after=%d", beforeMem.HeapAlloc, afterMem.HeapAlloc)
+	}
+
+	// Abort clears active transfer and raises UNIT ATTENTION (06/29/00); consume it.
+	writeLE64(ctrl, generated.FesPc386AtapiCdRequestOffset, uint64(3)|(uint64(generated.FesPc386AtapiCdReqFlagAbort)<<48))
+	fw0 := waitFinal(t, ctrl, 3)
+	if uint32((fw0>>32)&0xff) != generated.FesPc386AtapiCdStatusGood {
+		t.Fatalf("abort of streaming READ(12) failed fw0=0x%x", fw0)
+	}
+	sendPacketClean(ctrl, 4, [12]byte{}, 2048)
+	fw0 = waitFinal(t, ctrl, 4)
+	if uint32((fw0>>32)&0xff) != generated.FesPc386AtapiCdStatusCheck || ((fw0>>40)&0x0f) != 0x06 {
+		t.Fatalf("expected UNIT ATTENTION after abort reset, got fw0=0x%x", fw0)
+	}
+
+	// READ CD (0xbe) over 2100 raw sectors (> ring size) streams cleanly across wrap.
+	const rawSectors = 2100
+	sendPacketClean(ctrl, 5, [12]byte{0xbe, 0, 0, 0, 0, 0, 0, byte(rawSectors >> 8), byte(rawSectors & 0xff), 0xf8}, 2048)
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		pw := readLE64(ctrl, generated.FesPc386AtapiCdProducedOffset)
+		if uint32(pw>>32) == 5 && uint32(pw) == generated.FesPc386AtapiCdRingBytes {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for READ CD ring fill, pw=0x%x", pw)
+		}
+		time.Sleep(200 * time.Microsecond)
+	}
+	writeLE64(ctrl, generated.FesPc386AtapiCdConsumedOffset, (uint64(5)<<32)|uint64(generated.FesPc386AtapiCdRingBytes))
+	fw0 = waitFinal(t, ctrl, 5)
+	if uint32((fw0>>32)&0xff) != generated.FesPc386AtapiCdStatusGood {
+		t.Fatalf("streaming READ CD failed fw0=0x%x", fw0)
 	}
 }

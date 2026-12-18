@@ -3,6 +3,7 @@ package atapicd
 
 import (
 	"encoding/binary"
+	"math"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
@@ -25,6 +26,12 @@ type AudioControlPage struct {
 	Volume     [4]uint8
 }
 
+// DataInStream incrementally generates READ(10)/READ(12)/READ CD sector data
+// into bounded transport buffers without allocating the full transfer size.
+type DataInStream interface {
+	Fill(dst []byte) (int, *CommandResult)
+}
+
 // CommandResult captures the outcome and optional data payload of one ATAPI packet.
 type CommandResult struct {
 	Direction      uint8
@@ -35,6 +42,7 @@ type CommandResult struct {
 	ErrorFlags     uint8
 	TotalBytes     uint32
 	DataIn         []byte
+	Stream         DataInStream
 	ExpectsDataOut bool
 }
 
@@ -514,6 +522,163 @@ func (d *Device) handleModeSense(cdb [12]byte, tenByte bool) CommandResult {
 	return d.goodDataIn(clampAllocation(out, alloc))
 }
 
+type userReadStream struct {
+	dev     *Device
+	disc    *Disc
+	nextLBA uint32
+	rem     uint32
+}
+
+func (s *userReadStream) Fill(dst []byte) (int, *CommandResult) {
+	if s.rem == 0 {
+		return 0, nil
+	}
+	if s.disc == nil || s.disc != s.dev.disc || !s.dev.HasDisc() {
+		res := s.dev.checkCondition(0x02, 0x3a, 0x00)
+		return 0, &res
+	}
+	n := 0
+	for s.rem > 0 && n+SectorBytes <= len(dst) {
+		if !s.disc.ReadUser2048(s.nextLBA, dst[n:n+SectorBytes]) {
+			res := s.dev.checkCondition(0x05, 0x64, 0x00)
+			return 0, &res
+		}
+		s.nextLBA++
+		s.rem--
+		n += SectorBytes
+	}
+	return n, nil
+}
+
+type cdReadStream struct {
+	dev     *Device
+	disc    *Disc
+	nextLBA uint32
+	rem     uint32
+	flags   uint8
+	raw     [RawSectorBytes]byte
+}
+
+func readCDSectorLen(tr *Track, flags uint8) int {
+	n := 0
+	if tr.IsAudio {
+		if (flags & 0xf8) != 0 {
+			n += RawSectorBytes
+		}
+	} else {
+		wantSync := (flags & 0x80) != 0
+		headerCode := (flags >> 5) & 0x03
+		wantUser := (flags & 0x10) != 0
+		wantEDC := (flags & 0x08) != 0
+		if wantSync {
+			n += 12
+		}
+		if headerCode&0x01 != 0 {
+			n += 4
+		}
+		if headerCode&0x02 != 0 && tr.UserOffset == 24 {
+			n += 8
+		}
+		if wantUser {
+			n += SectorBytes
+		}
+		if wantEDC {
+			if tr.UserOffset == 24 {
+				n += RawSectorBytes - 2072
+			} else {
+				n += RawSectorBytes - 2064
+			}
+		}
+	}
+	switch (flags >> 1) & 0x03 {
+	case 1:
+		n += 294
+	case 2:
+		n += 296
+	}
+	return n
+}
+
+func writeCDSector(dst []byte, tr *Track, raw []byte, flags uint8) int {
+	n := 0
+	if tr.IsAudio {
+		if (flags & 0xf8) != 0 {
+			n += copy(dst[n:], raw[:RawSectorBytes])
+		}
+	} else {
+		wantSync := (flags & 0x80) != 0
+		headerCode := (flags >> 5) & 0x03
+		wantUser := (flags & 0x10) != 0
+		wantEDC := (flags & 0x08) != 0
+		if wantSync {
+			n += copy(dst[n:], raw[:12])
+		}
+		if headerCode&0x01 != 0 {
+			n += copy(dst[n:], raw[12:16])
+		}
+		if headerCode&0x02 != 0 && tr.UserOffset == 24 {
+			n += copy(dst[n:], raw[16:24])
+		}
+		if wantUser {
+			uoff := 16
+			if tr.UserOffset == 24 {
+				uoff = 24
+			}
+			n += copy(dst[n:], raw[uoff:uoff+SectorBytes])
+		}
+		if wantEDC {
+			eoff := 2064
+			if tr.UserOffset == 24 {
+				eoff = 2072
+			}
+			n += copy(dst[n:], raw[eoff:RawSectorBytes])
+		}
+	}
+	switch (flags >> 1) & 0x03 {
+	case 1:
+		clear(dst[n : n+294])
+		n += 294
+	case 2:
+		clear(dst[n : n+296])
+		n += 296
+	}
+	return n
+}
+
+func (s *cdReadStream) Fill(dst []byte) (int, *CommandResult) {
+	if s.rem == 0 {
+		return 0, nil
+	}
+	if s.disc == nil || s.disc != s.dev.disc || !s.dev.HasDisc() {
+		res := s.dev.checkCondition(0x02, 0x3a, 0x00)
+		return 0, &res
+	}
+	n := 0
+	for s.rem > 0 {
+		tr := s.disc.FindTrack(s.nextLBA)
+		if tr == nil {
+			res := s.dev.checkCondition(0x05, 0x21, 0x00)
+			return 0, &res
+		}
+		need := readCDSectorLen(tr, s.flags)
+		if need > len(dst) {
+			res := s.dev.checkCondition(0x05, 0x24, 0x00)
+			return 0, &res
+		}
+		if n+need > len(dst) {
+			break
+		}
+		if !s.disc.ReadRaw2352(s.nextLBA, s.raw[:]) {
+			res := s.dev.checkCondition(0x03, 0x11, 0x00)
+			return 0, &res
+		}
+		n += writeCDSector(dst[n:], tr, s.raw[:], s.flags)
+		s.nextLBA++
+		s.rem--
+	}
+	return n, nil
+}
+
 func (d *Device) handleReadUser(lba, blocks uint32) CommandResult {
 	if errRes, ok := d.checkReady(); !ok {
 		return errRes
@@ -525,15 +690,22 @@ func (d *Device) handleReadUser(lba, blocks uint32) CommandResult {
 	if lba >= total || blocks > total-lba {
 		return d.checkCondition(0x05, 0x21, 0x00)
 	}
-	out := make([]byte, int(blocks)*SectorBytes)
-	for i := uint32(0); i < blocks; i++ {
-		off := int(i) * SectorBytes
-		if !d.disc.ReadUser2048(lba+i, out[off:off+SectorBytes]) {
-			return d.checkCondition(0x05, 0x64, 0x00)
-		}
+	totalBytes := uint64(blocks) * uint64(SectorBytes)
+	if totalBytes > math.MaxUint32 {
+		return d.checkCondition(0x05, 0x24, 0x00)
 	}
 	d.currentLBA = lba + blocks - 1
-	return d.goodDataIn(out)
+	return CommandResult{
+		Direction:  uint8(generated.FesPc386AtapiCdDirIn),
+		Status:     uint8(generated.FesPc386AtapiCdStatusGood),
+		TotalBytes: uint32(totalBytes),
+		Stream: &userReadStream{
+			dev:     d,
+			disc:    d.disc,
+			nextLBA: lba,
+			rem:     blocks,
+		},
+	}
 }
 
 func (d *Device) handleReadCD(cdb [12]byte, lba, count uint32) CommandResult {
@@ -552,17 +724,11 @@ func (d *Device) handleReadCD(cdb [12]byte, lba, count uint32) CommandResult {
 	if flags == 0 {
 		return d.goodNone()
 	}
-	wantSync := (flags & 0x80) != 0
-	headerCode := (flags >> 5) & 0x03
-	wantUser := (flags & 0x10) != 0
-	wantEDC := (flags & 0x08) != 0
-	errorField := (flags >> 1) & 0x03
-
-	out := make([]byte, 0, int(count)*RawSectorBytes)
-	var raw [RawSectorBytes]byte
-	for i := uint32(0); i < count; i++ {
-		curLBA := lba + i
-		tr := d.disc.FindTrack(curLBA)
+	var totalBytes uint64
+	cur := lba
+	end := lba + count
+	for cur < end {
+		tr := d.disc.FindTrack(cur)
 		if tr == nil {
 			return d.checkCondition(0x05, 0x21, 0x00)
 		}
@@ -572,47 +738,36 @@ func (d *Device) handleReadCD(cdb [12]byte, lba, count uint32) CommandResult {
 		if sectorType == 2 && tr.IsAudio {
 			return d.checkCondition(0x05, 0x64, 0x00)
 		}
-		if !d.disc.ReadRaw2352(curLBA, raw[:]) {
-			return d.checkCondition(0x03, 0x11, 0x00)
+		spanEnd := tr.EndLBA
+		if end < spanEnd {
+			spanEnd = end
 		}
-		if tr.IsAudio {
-			if (flags & 0xf8) != 0 {
-				out = append(out, raw[:]...)
-			}
-		} else {
-			if wantSync {
-				out = append(out, raw[:12]...)
-			}
-			if headerCode&0x01 != 0 {
-				out = append(out, raw[12:16]...)
-			}
-			if headerCode&0x02 != 0 && tr.UserOffset == 24 {
-				out = append(out, raw[16:24]...)
-			}
-			if wantUser {
-				uoff := 16
-				if tr.UserOffset == 24 {
-					uoff = 24
-				}
-				out = append(out, raw[uoff:uoff+SectorBytes]...)
-			}
-			if wantEDC {
-				eoff := 2064
-				if tr.UserOffset == 24 {
-					eoff = 2072
-				}
-				out = append(out, raw[eoff:RawSectorBytes]...)
-			}
+		if spanEnd <= cur {
+			return d.checkCondition(0x05, 0x21, 0x00)
 		}
-		switch errorField {
-		case 1:
-			out = append(out, make([]byte, 294)...)
-		case 2:
-			out = append(out, make([]byte, 296)...)
+		span := spanEnd - cur
+		totalBytes += uint64(span) * uint64(readCDSectorLen(tr, flags))
+		if totalBytes > math.MaxUint32 {
+			return d.checkCondition(0x05, 0x24, 0x00)
 		}
+		cur = spanEnd
 	}
 	d.currentLBA = lba + count - 1
-	return d.goodDataIn(out)
+	if totalBytes == 0 {
+		return d.goodNone()
+	}
+	return CommandResult{
+		Direction:  uint8(generated.FesPc386AtapiCdDirIn),
+		Status:     uint8(generated.FesPc386AtapiCdStatusGood),
+		TotalBytes: uint32(totalBytes),
+		Stream: &cdReadStream{
+			dev:     d,
+			disc:    d.disc,
+			nextLBA: lba,
+			rem:     count,
+			flags:   flags,
+		},
+	}
 }
 
 func (d *Device) handlePlayAudio(lba, length uint32) CommandResult {
