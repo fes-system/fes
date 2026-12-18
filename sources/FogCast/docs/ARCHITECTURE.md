@@ -4070,7 +4070,11 @@ ground colour from a hash of its id when it is first drawn.
 The launcher converts family rows and editions to Lua in batches of at most
 128 items per Step, and Home and setup publish only completed counts.
 Machine admission remains independent in `hardware.computers`; catalog rows,
-cache refreshes and editions never establish that readiness. A refresh discards
+cache refreshes and editions never establish that readiness. A computer with no
+library entry yet falls back to its kit row; while the host answers the
+hardware read, a `fes.computer` kit row blocked only by "Needs host media
+delivery" (such as the DE25 ZX81's writable tape) counts as ready, since the
+host delivers that media once the system view sets up its entry. A refresh discards
 unfinished batches from the prior read. On refresh, prior library and kit results give way
 to Checking until fresh reads finish. Once the host machine and library reads
 have answered, an admitted ready host machine can be opened while kit inventory

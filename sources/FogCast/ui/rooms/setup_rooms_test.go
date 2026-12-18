@@ -1016,3 +1016,36 @@ func TestReadyWithNoMachinesIsNotUnreachable(t *testing.T) {
 		t.Fatalf("Ready with no machines:\n%s", text)
 	}
 }
+
+// A computer whose tape the kit cannot write on its own (the DE25 ZX81)
+// starts through the host, so with the host answering Ready counts it as
+// ready to start; without the host it stays blocked.
+func TestReadyCountsComputersTheHostDelivers(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"host answers", nil, "1\nREADY TO START\n"},
+		{"host down", errors.New("host unreachable"), "0\nREADY TO START\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &homeServices{hardwareErr: tc.err}
+			local := &fakeLocalCores{cores: []localcores.Core{{
+				PackageID: coreZXID, CoreID: "fes.zx81", Name: "ZX81", ABI: "fes.computer", Needs: "unsupported", Block: "Needs host media delivery",
+			}}}
+			r := newRoom(t, examplePack(t, "example.setup-ready"), Options{
+				Services: svc, Local: local, ReleaseOnly: true, Released: testReleased,
+				Setup: Setup{Step: 6, Steps: 6, ID: "ready"},
+			})
+			if err := r.Load(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(r.Close)
+			f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "READY TO START\n") && !strings.Contains(frameText(f), "…\nREADY TO START") })
+			if !strings.Contains(frameText(f), tc.want) {
+				t.Fatalf("want %q in:\n%s", tc.want, frameText(f))
+			}
+		})
+	}
+}
