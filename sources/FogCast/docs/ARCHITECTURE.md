@@ -4034,7 +4034,9 @@ catalog store) gets no family row; Home still lists it from `kit.cores`, and
 official catalog's `config/catalog-v2/icons`; `stdlib/families.lua` holds
 only marks and grounds keyed by family id, and a family without a stored
 icon (a kit with no catalog store, or before the download) draws its mark.
-The system view repaints its machine panel when that icon arrives.
+A presentation without a `mark` (MiSTer ports have none yet) gets the core
+id's short name, upper-cased and at most four letters (`mister.nes` reads NES),
+as `families.extra_cores` already does. The system view repaints its machine panel when that icon arrives.
 
 A family tile summarizes its models and readiness. Its Open action enters the
 system view (`example.core`); a catalog `presentation.room` is not read. It opens with a machine entry's
