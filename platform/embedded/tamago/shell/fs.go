@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"strings"
@@ -63,9 +64,10 @@ type VolumeFSOptions struct {
 	ReadOnly bool
 	// RunWithStorage wraps read operations under an SD/storage lease when set.
 	RunWithStorage func(ctx context.Context, fn func(context.Context) error) error
-	// RunWithStorageIfMediaIdle wraps mutating operations targeting fsPath so
-	// currently active core media cannot be overwritten or removed.
-	RunWithStorageIfMediaIdle func(ctx context.Context, fsPath string, fn func(context.Context) error) error
+	// RunWithStorageIfMediaIdle wraps mutating operations targeting fsPaths so
+	// currently active core media (including rename destinations) cannot be
+	// overwritten, moved, or removed.
+	RunWithStorageIfMediaIdle func(ctx context.Context, fsPaths []string, fn func(context.Context) error) error
 	// ExtraStatFS appends additional mount stats (for example FESDATA3 ext4) to df.
 	ExtraStatFS func(ctx context.Context) []StatFSInfo
 	// ProtectedRoots lists top-level directory names that rm -r refuses to delete
@@ -139,9 +141,9 @@ func (v *volumeFS) runRead(ctx context.Context, fn func(context.Context) error) 
 	return fn(ctx)
 }
 
-func (v *volumeFS) runWrite(ctx context.Context, fsPath string, fn func(context.Context) error) error {
+func (v *volumeFS) runWrite(ctx context.Context, fsPaths []string, fn func(context.Context) error) error {
 	if v.opts.RunWithStorageIfMediaIdle != nil {
-		return v.opts.RunWithStorageIfMediaIdle(ctx, fsPath, fn)
+		return v.opts.RunWithStorageIfMediaIdle(ctx, fsPaths, fn)
 	}
 	if v.opts.RunWithStorage != nil {
 		return v.opts.RunWithStorage(ctx, fn)
@@ -167,13 +169,177 @@ func (v *volumeFS) Open(name string) (fs.File, error) {
 	if !fs.ValidPath(name) {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
 	}
-	var f fs.File
+	if v.opts.RunWithStorage == nil {
+		return v.vol.Open(name)
+	}
+	// Probe existence/type inside the storage lease, then return a handle that
+	// re-acquires RunWithStorage for every subsequent Read/ReadAt/Seek/Stat/ReadDir
+	// so streamed reads never touch quiesced or unlocked storage.
+	var info fs.FileInfo
 	err := v.runRead(context.Background(), func(context.Context) error {
-		var openErr error
-		f, openErr = v.vol.Open(name)
-		return openErr
+		f, openErr := v.vol.Open(name)
+		if openErr != nil {
+			return openErr
+		}
+		var statErr error
+		info, statErr = f.Stat()
+		_ = f.Close()
+		return statErr
 	})
-	return f, err
+	if err != nil {
+		return nil, err
+	}
+	return &coordinatedFile{
+		v:     v,
+		name:  name,
+		isDir: info.IsDir(),
+		size:  info.Size(),
+	}, nil
+}
+
+type coordinatedFile struct {
+	v       *volumeFS
+	name    string
+	isDir   bool
+	size    int64
+	off     int64
+	dirOff  int
+	closed  bool
+}
+
+func (f *coordinatedFile) Stat() (fs.FileInfo, error) {
+	if f.closed {
+		return nil, &fs.PathError{Op: "stat", Path: f.name, Err: fs.ErrClosed}
+	}
+	var info fs.FileInfo
+	err := f.v.runRead(context.Background(), func(context.Context) error {
+		var statErr error
+		info, statErr = fs.Stat(f.v.vol, f.name)
+		return statErr
+	})
+	if err == nil {
+		f.size = info.Size()
+		f.isDir = info.IsDir()
+	}
+	return info, err
+}
+
+func (f *coordinatedFile) readRange(dst []byte, off int64) (int, error) {
+	if f.closed {
+		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fs.ErrClosed}
+	}
+	if off < 0 {
+		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fs.ErrInvalid}
+	}
+	var n int
+	var readErr error
+	err := f.v.runRead(context.Background(), func(context.Context) error {
+		inner, openErr := f.v.vol.Open(f.name)
+		if openErr != nil {
+			return openErr
+		}
+		defer inner.Close()
+		if ra, ok := inner.(io.ReaderAt); ok {
+			n, readErr = ra.ReadAt(dst, off)
+			return nil
+		}
+		if seeker, ok := inner.(io.Seeker); ok {
+			if off > 0 {
+				if _, seekErr := seeker.Seek(off, io.SeekStart); seekErr != nil {
+					return seekErr
+				}
+			}
+			n, readErr = inner.Read(dst)
+			return nil
+		}
+		if off > 0 {
+			if _, skipErr := io.CopyN(io.Discard, inner, off); skipErr != nil {
+				if skipErr == io.EOF {
+					readErr = io.EOF
+					return nil
+				}
+				return skipErr
+			}
+		}
+		n, readErr = inner.Read(dst)
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, readErr
+}
+
+func (f *coordinatedFile) Read(dst []byte) (int, error) {
+	n, err := f.readRange(dst, f.off)
+	f.off += int64(n)
+	return n, err
+}
+
+func (f *coordinatedFile) ReadAt(dst []byte, off int64) (int, error) {
+	return f.readRange(dst, off)
+}
+
+func (f *coordinatedFile) Seek(offset int64, whence int) (int64, error) {
+	if f.closed {
+		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fs.ErrClosed}
+	}
+	var next int64
+	switch whence {
+	case io.SeekStart:
+		next = offset
+	case io.SeekCurrent:
+		next = f.off + offset
+	case io.SeekEnd:
+		info, err := f.Stat()
+		if err != nil {
+			return 0, err
+		}
+		next = info.Size() + offset
+	default:
+		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fs.ErrInvalid}
+	}
+	if next < 0 {
+		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fs.ErrInvalid}
+	}
+	f.off = next
+	return next, nil
+}
+
+func (f *coordinatedFile) ReadDir(n int) ([]fs.DirEntry, error) {
+	if f.closed {
+		return nil, &fs.PathError{Op: "readdir", Path: f.name, Err: fs.ErrClosed}
+	}
+	if !f.isDir {
+		return nil, &fs.PathError{Op: "readdir", Path: f.name, Err: fs.ErrInvalid}
+	}
+	var entries []fs.DirEntry
+	err := f.v.runRead(context.Background(), func(context.Context) error {
+		var readErr error
+		entries, readErr = fs.ReadDir(f.v.vol, f.name)
+		return readErr
+	})
+	if err != nil {
+		return nil, err
+	}
+	if f.dirOff >= len(entries) {
+		if n > 0 {
+			return nil, io.EOF
+		}
+		return nil, nil
+	}
+	rem := entries[f.dirOff:]
+	if n <= 0 || n >= len(rem) {
+		f.dirOff = len(entries)
+		return rem, nil
+	}
+	f.dirOff += n
+	return rem[:n], nil
+}
+
+func (f *coordinatedFile) Close() error {
+	f.closed = true
+	return nil
 }
 
 func (v *volumeFS) Stat(name string) (fs.FileInfo, error) {
@@ -224,7 +390,7 @@ func (v *volumeFS) ReplaceFile(ctx context.Context, name string, data []byte) er
 	if !fs.ValidPath(name) || name == "." {
 		return &fs.PathError{Op: "write", Path: name, Err: fs.ErrInvalid}
 	}
-	return v.runWrite(ctx, name, func(runCtx context.Context) error {
+	return v.runWrite(ctx, []string{name}, func(runCtx context.Context) error {
 		return v.writer.ReplaceFile(runCtx, name, data)
 	})
 }
@@ -236,7 +402,7 @@ func (v *volumeFS) RemoveFile(ctx context.Context, name string) error {
 	if !fs.ValidPath(name) || name == "." {
 		return &fs.PathError{Op: "remove", Path: name, Err: fs.ErrInvalid}
 	}
-	return v.runWrite(ctx, name, func(runCtx context.Context) error {
+	return v.runWrite(ctx, []string{name}, func(runCtx context.Context) error {
 		return v.writer.RemoveFile(runCtx, name)
 	})
 }
@@ -248,7 +414,7 @@ func (v *volumeFS) MkdirAll(ctx context.Context, name string) error {
 	if !fs.ValidPath(name) || name == "." {
 		return &fs.PathError{Op: "mkdir", Path: name, Err: fs.ErrInvalid}
 	}
-	return v.runWrite(ctx, name, func(runCtx context.Context) error {
+	return v.runWrite(ctx, []string{name}, func(runCtx context.Context) error {
 		return v.writer.MkdirAll(runCtx, name)
 	})
 }
@@ -260,7 +426,7 @@ func (v *volumeFS) RemoveDir(ctx context.Context, name string) error {
 	if !fs.ValidPath(name) || v.isProtectedRoot(name) {
 		return &fs.PathError{Op: "rmdir", Path: name, Err: fs.ErrInvalid}
 	}
-	return v.runWrite(ctx, name, func(runCtx context.Context) error {
+	return v.runWrite(ctx, []string{name}, func(runCtx context.Context) error {
 		return v.writer.RemoveDir(runCtx, name)
 	})
 }
@@ -272,7 +438,7 @@ func (v *volumeFS) Rename(ctx context.Context, oldName, newName string) error {
 	if !fs.ValidPath(oldName) || !fs.ValidPath(newName) || v.isProtectedRoot(oldName) || newName == "." {
 		return &fs.PathError{Op: "rename", Path: oldName, Err: fs.ErrInvalid}
 	}
-	return v.runWrite(ctx, oldName, func(runCtx context.Context) error {
+	return v.runWrite(ctx, []string{oldName, newName}, func(runCtx context.Context) error {
 		return v.writer.Rename(runCtx, oldName, newName)
 	})
 }

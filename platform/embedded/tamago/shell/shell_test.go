@@ -238,6 +238,17 @@ func (f *memFile) Read(p []byte) (int, error) {
 	return n, nil
 }
 
+func (f *memFile) ReadAt(p []byte, off int64) (int, error) {
+	if off >= int64(len(f.data)) {
+		return 0, io.EOF
+	}
+	n := copy(p, f.data[off:])
+	if n < len(p) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
 func (f *memFile) Seek(offset int64, whence int) (int64, error) {
 	var next int64
 	switch whence {
@@ -585,4 +596,97 @@ func TestShellWithRealFATVolume(t *testing.T) {
 	if code, _, errS := execCmd(s, "rm -r /FES", ""); code != 0 {
 		t.Fatalf("rm -r FAT: %d %q", code, errS)
 	}
+}
+
+func TestVolumeFSCoordinatedReadsAndRenamePaths(t *testing.T) {
+	m := newMemFS(true)
+	_ = m.MkdirAll(context.Background(), "FES")
+	payload := bytes.Repeat([]byte("abcdef01"), 64)
+	_ = m.ReplaceFile(context.Background(), "FES/DATA.BIN", payload)
+
+	var inLease bool
+	var readCalls int
+	var checkedPaths []string
+	guarded := &leaseCheckFS{memFS: m, inLease: &inLease}
+
+	vfs := NewVolumeFS(guarded, VolumeFSOptions{
+		RunWithStorage: func(ctx context.Context, fn func(context.Context) error) error {
+			readCalls++
+			inLease = true
+			defer func() { inLease = false }()
+			return fn(ctx)
+		},
+		RunWithStorageIfMediaIdle: func(ctx context.Context, fsPaths []string, fn func(context.Context) error) error {
+			checkedPaths = append([]string(nil), fsPaths...)
+			inLease = true
+			defer func() { inLease = false }()
+			return fn(ctx)
+		},
+	})
+
+	f, err := vfs.Open("FES/DATA.BIN")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer f.Close()
+	beforeReads := readCalls
+	got, err := io.ReadAll(f)
+	if err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("ReadAll mismatch: len %d want %d", len(got), len(payload))
+	}
+	if readCalls <= beforeReads {
+		t.Fatalf("expected Read to run inside RunWithStorage (before=%d after=%d)", beforeReads, readCalls)
+	}
+	if ra, ok := f.(io.ReaderAt); ok {
+		var buf [8]byte
+		n, err := ra.ReadAt(buf[:], 8)
+		if err != nil || n != 8 || string(buf[:]) != "abcdef01" {
+			t.Fatalf("ReadAt: n=%d buf=%q err=%v", n, buf, err)
+		}
+	}
+
+	if err := vfs.Rename(context.Background(), "FES/DATA.BIN", "FES/OTHER.BIN"); err != nil {
+		t.Fatalf("Rename: %v", err)
+	}
+	if len(checkedPaths) != 2 || checkedPaths[0] != "FES/DATA.BIN" || checkedPaths[1] != "FES/OTHER.BIN" {
+		t.Fatalf("expected Rename to check both src and dst, got %q", checkedPaths)
+	}
+}
+
+type leaseCheckFS struct {
+	*memFS
+	inLease *bool
+}
+
+func (l *leaseCheckFS) Open(name string) (fs.File, error) {
+	if !*l.inLease {
+		return nil, errors.New("Open outside storage lease")
+	}
+	f, err := l.memFS.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return &leaseCheckFile{File: f, inLease: l.inLease}, nil
+}
+
+type leaseCheckFile struct {
+	fs.File
+	inLease *bool
+}
+
+func (f *leaseCheckFile) Read(p []byte) (int, error) {
+	if !*f.inLease {
+		return 0, errors.New("Read outside storage lease")
+	}
+	return f.File.Read(p)
+}
+
+func (f *leaseCheckFile) ReadAt(p []byte, off int64) (int, error) {
+	if !*f.inLease {
+		return 0, errors.New("ReadAt outside storage lease")
+	}
+	return f.File.(io.ReaderAt).ReadAt(p, off)
 }

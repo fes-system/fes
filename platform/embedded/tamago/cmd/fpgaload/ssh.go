@@ -105,9 +105,9 @@ func startProgramSSH(
 		RunWithStorage: func(rCtx context.Context, fn func(context.Context) error) error {
 			return runWithServiceOrLease(rCtx, service, lease, fn)
 		},
-		RunWithStorageIfMediaIdle: func(rCtx context.Context, fsPath string, fn func(context.Context) error) error {
+		RunWithStorageIfMediaIdle: func(rCtx context.Context, fsPaths []string, fn func(context.Context) error) error {
 			if service != nil {
-				return service.RunWithStorageIfMediaIdle(rCtx, fsPath, fn)
+				return service.RunWithStorageIfAllMediaIdle(rCtx, fsPaths, fn)
 			}
 			return runWithServiceOrLease(rCtx, service, lease, fn)
 		},

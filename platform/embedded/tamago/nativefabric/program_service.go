@@ -10,6 +10,7 @@ import (
 	stdimage "image"
 	"io"
 	"math"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -151,24 +152,51 @@ type programService struct {
 // ErrMediaBusy reports that a media path is currently held by the active core session.
 var ErrMediaBusy = errors.New("native program service: media is in use")
 
+func mediaPathMatches(active, candidate string) bool {
+	if active == "" || candidate == "" {
+		return false
+	}
+	active = strings.TrimPrefix(active, "/")
+	candidate = strings.TrimPrefix(candidate, "/")
+	if active == "" || candidate == "" {
+		return false
+	}
+	prefix := FESData3MountPrefix + "/"
+	if strings.HasPrefix(active, prefix) || strings.HasPrefix(candidate, prefix) {
+		return active == candidate || strings.HasPrefix(active, candidate+"/")
+	}
+	if strings.EqualFold(active, candidate) {
+		return true
+	}
+	return len(active) > len(candidate) && active[len(candidate)] == '/' && strings.EqualFold(active[:len(candidate)], candidate)
+}
+
 func (p *programService) isMediaInUse(path string) bool {
 	if p == nil || path == "" {
 		return false
 	}
 	p.viewMu.Lock()
 	defer p.viewMu.Unlock()
-	return p.activeMediaPaths[0] == path || p.activeMediaPaths[1] == path
+	return mediaPathMatches(p.activeMediaPaths[0], path) || mediaPathMatches(p.activeMediaPaths[1], path)
 }
 
 // RunWithStorageIfMediaIdle acquires the SD storage lock and runs action
 // only if fesPath is not held by the running core or an open base image.
 func (s *ProgramService) RunWithStorageIfMediaIdle(ctx context.Context, fesPath string, action func(context.Context) error) error {
+	return s.RunWithStorageIfAllMediaIdle(ctx, []string{fesPath}, action)
+}
+
+// RunWithStorageIfAllMediaIdle acquires the SD storage lock and runs action
+// only if none of fesPaths (or their descendants) are held by the running core.
+func (s *ProgramService) RunWithStorageIfAllMediaIdle(ctx context.Context, fesPaths []string, action func(context.Context) error) error {
 	if s == nil || s.state == nil || ctx == nil || action == nil {
 		return ErrProgramSession
 	}
 	return s.RunWithStorage(ctx, func(runCtx context.Context) error {
-		if s.state.isMediaInUse(fesPath) {
-			return ErrMediaBusy
+		for _, fesPath := range fesPaths {
+			if s.state.isMediaInUse(fesPath) {
+				return ErrMediaBusy
+			}
 		}
 		return action(runCtx)
 	})
