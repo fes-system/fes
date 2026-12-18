@@ -175,6 +175,7 @@ MACHINE_SOURCES = (
         "operator", "control_operators", "dac_prep", "channels")),
     *(f"cores/fes-pc386/rtl/{name}.sv" for name in (
         "pc386_opl2", "pc386_sb", "pc386_mixer", "pc386_audio", "pc386_rom", "pc386_read_cache", "pc386_disk", "pc386_floppy_media",
+        "pc386_atapi_media",
         "pc386_snapshot",
         "pc386_status", "pc386_native_pcm", "pc386_system")),
 )
@@ -227,7 +228,7 @@ INTERFACES = ("fes.video.fixed-720p60", "fes.keyboard.events", "fes.audio.pcm-s1
               "fes.gamepad.ports", "fes.mouse.relative",
               "fes.memory.hps-ddr", "fes.video.session-display", "fes.fabric.video.display-plane",
               "fes.media.ata-disk", "fes.persistence.words", "fes.rtc.wall-clock", "fes.pc386.machine",
-              "fes.media.pc-floppy")
+              "fes.media.pc-floppy", "fes.media.atapi-cd")
 # Every guest time base as a rational enable of the system clock
 # (docs/pc386-machine-design.md, "Clocks and timing"): N/D = rate / clock.
 GUEST_RATES = {

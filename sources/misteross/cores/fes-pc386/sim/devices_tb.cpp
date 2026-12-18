@@ -76,6 +76,7 @@ struct Bench {
         top.sb_base_high = 0x22; top.sb_irq = 7; top.sb_dma = 1;
         top.ems_pages = 128;
         top.cd_present = 0;
+        top.cd_hold = 0;
         top.atapi_waitrequest = 0;
         top.atapi_readdatavalid = 0;
         top.atapi_readdata = 0;

@@ -63,6 +63,8 @@ class FakeState:
         # Constant across shell changes on purpose: persona entries must still
         # miss when only the static shell identity moves.
         self.qdb_bytes = b'fake-root-b2-qdb'
+        self.slot0_pmsf_bytes = b'fake-pr-base-slot0-pmsf'
+        self.static_msf_bytes = b'fake-pr-base-static-msf'
         self.fail_rev = None
 
     def record(self, personas=PERSONAS) -> bytes:
@@ -134,11 +136,17 @@ class FakeExplore:
         if is_base:
             (Path(project) / 'root_b2.qdb').write_bytes(self.state.qdb_bytes)
             static = producer.static_shell_for_record(MISTEROSS, self.state.record())
+            (out / 'pr_base_b2.slot0.pmsf').write_bytes(self.state.slot0_pmsf_bytes)
+            (out / 'pr_base_b2.static.msf').write_bytes(self.state.static_msf_bytes)
             (out / 'pr_base_b2.sof').write_bytes(b'sof:' + producer._canonical_json(static))
             row['pfg'] = {'sof': {'region_id': producer.EXPECTED_REGION_ID, 'hash': POF_HASH, 'device': producer.DEVICE}}
             return row
         if not (Path(project) / f'{rev}.qsf').is_file():
             raise AssertionError(f'{rev} compiled without its QSF')
+        for _, rel in producer.STATIC_BASE_OUTPUTS:
+            base_file = Path(project) / rel
+            if not base_file.is_file() or not base_file.read_bytes():
+                raise AssertionError(f'{rev} missing required PR assembler baseline {rel}')
         qdb = (Path(project) / 'root_b2.qdb').read_bytes()
         owned = {path: self.state.inputs[path] for path in FAKE_OWNERS[rev]}
         (out / f'{rev}.slot0.rbf').write_bytes(
@@ -346,8 +354,31 @@ class HdmiPrShellCacheTests(unittest.TestCase):
         _, again, explore = self.run_build()
         self.assertIn('corrupt', again['cache']['static']['rejected'])
         self.assertEqual(explore.compiled, ['pr_base_b2'])
+
+        static_doc = json.loads(
+            (self.cache_dir / 'static' / f"{again['cache']['static']['key']}.json").read_text()
+        )
+        for field, _ in producer.STATIC_BASE_OUTPUTS:
+            with self.subTest(field=field):
+                self.corrupt_blob(static_doc[field]['sha256'])
+                _, again, explore = self.run_build()
+                self.assertIn('corrupt', again['cache']['static']['rejected'])
+                self.assertEqual(explore.compiled, ['pr_base_b2'])
+
         _, _, explore = self.run_build()
         self.assertEqual(explore.compiled, [])
+
+    def test_incremental_persona_addition_reuses_static_with_base_assembler_files(self):
+        self.run_build(personas=('idle', 'pong'))
+        bundle, summary, explore = self.run_build(personas=('idle', 'pong', 'riscv'))
+        self.assertEqual(explore.compiled, ['persona_riscv_b2'])
+        self.assertEqual(explore.staged, ['riscv'])
+        self.assertEqual(summary['cache']['static']['source'], 'cache')
+        self.assertEqual(summary['cache']['personas']['idle']['source'], 'cache')
+        self.assertEqual(summary['cache']['personas']['pong']['source'], 'cache')
+        self.assertEqual(summary['cache']['personas']['riscv']['source'], 'compiled')
+        fresh = self.run_build(use_cache=False, personas=('idle', 'pong', 'riscv'))[0]
+        self.assertEqual(self.files(bundle), self.files(fresh))
 
     def test_cached_evidence_must_still_pass_sign_off(self):
         _, summary, _ = self.run_build()
@@ -438,8 +469,8 @@ print(json.dumps([static, p.control_build_id_for(static), p.static_cache_key(sta
 
             before = record()
             reg = root / 'boards/de25nano/producers/hdmi_pr_shell_personas.py'
-            text = reg.read_text().replace("'spectrum', 'c64', 'pcxt')", "'spectrum', 'c64', 'pcxt', 'dummy')", 1)
-            text = text.replace("PERSONAS = {", "PERSONAS = {\n    'dummy': {'hardware_id': 0xc0030009, 'core_id': 'fes.dummy', 'revision': 'persona_dummy_b2', 'entity': 'dummy'},", 1)
+            text = reg.read_text().replace("'spectrum', 'c64', 'pcxt', 'atari_st')", "'spectrum', 'c64', 'pcxt', 'atari_st', 'dummy')", 1)
+            text = text.replace("PERSONAS = {", "PERSONAS = {\n    'dummy': {'hardware_id': 0xc003000a, 'core_id': 'fes.dummy', 'revision': 'persona_dummy_b2', 'entity': 'dummy'},", 1)
             text = text.replace("PERSONA_SHELL_FILES = {", "PERSONA_SHELL_FILES = {\n    'dummy': ('persona_dummy_wrapper.v',),", 1)
             text = text.replace("    if pid == 'zx81':", "    if pid == 'dummy':\n        roots.add('cores/dummy/rtl')\n    if pid == 'zx81':", 1)
             reg.write_text(text)

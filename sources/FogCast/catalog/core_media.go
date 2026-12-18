@@ -23,6 +23,9 @@ const (
 	// 2 GiB for DE25 paged ATA); every other role keeps MaxCoreMediaBytes and
 	// its own contract limits.
 	MaxHardDiskMediaBytes  = protocol.AtaDiskPagedMaxBytes
+	// MaxCdMediaBytes bounds the cd role's imports (2048 B to 900 MiB for
+	// ATAPI CD-ROM images).
+	MaxCdMediaBytes        = protocol.AtapiCdMaxBytes
 	CoreMediaChunkBytes    = 64 << 10
 	legacyCoreMediaBytes   = 16 << 10
 	maxRemoteCassetteBytes = 16 << 10
@@ -109,6 +112,14 @@ func (s *Store) ImportHardDiskMediaStream(ctx context.Context, size int64, body 
 		return CoreMedia{}, false, ErrInvalidCoreMedia
 	}
 	return s.importCoreMediaStream(ctx, size, body, MaxHardDiskMediaBytes, false)
+}
+
+// ImportCdMediaStream imports an ATAPI CD-ROM image: 2048 bytes to 900 MiB.
+func (s *Store) ImportCdMediaStream(ctx context.Context, size int64, body io.Reader) (CoreMedia, bool, error) {
+	if !protocol.AdmitAtapiCdSize(size) {
+		return CoreMedia{}, false, ErrInvalidCoreMedia
+	}
+	return s.importCoreMediaStream(ctx, size, body, MaxCdMediaBytes, false)
 }
 
 func (s *Store) importCoreMediaStream(ctx context.Context, size int64, body io.Reader, limit int64, remote bool) (resultMedia CoreMedia, created bool, err error) {
@@ -352,8 +363,8 @@ func validateCoreMediaSelection(role, id string) error {
 	if role == "" && id == "" {
 		return nil
 	}
-	if (role != "blob" && role != protocol.DiskRole && role != protocol.CassetteRole && role != protocol.HardDiskRole && role != protocol.FloppyRole) || protocol.ValidateDigest(id) != nil {
-		return fmt.Errorf("%w: expected blob, disk, cassette, hard-disk or floppy role and media digest, or both empty", ErrInvalidCoreMedia)
+	if (role != "blob" && role != protocol.DiskRole && role != protocol.CassetteRole && role != protocol.HardDiskRole && role != protocol.FloppyRole && role != protocol.CDRole) || protocol.ValidateDigest(id) != nil {
+		return fmt.Errorf("%w: expected blob, disk, cassette, hard-disk, floppy or cd role and media digest, or both empty", ErrInvalidCoreMedia)
 	}
 	return nil
 }

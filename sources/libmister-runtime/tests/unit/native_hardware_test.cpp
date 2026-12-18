@@ -20,6 +20,7 @@
 #include "native/generated/fes_de25_computer.hpp"
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
+#include "native/generated/fes_pc386_atapi_cd.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/hardware.hpp"
 #include "native/de25_hps_window.hpp"
@@ -764,10 +765,23 @@ class ScriptedDiskWindow final : public mister::native::MenuWindowOperations {
 public:
 	static constexpr int kGuestFd = 1 << 20;
 	static constexpr int kFloppyFd = 1 << 21;
+	static constexpr int kCdFd = 1 << 22;
 	struct GuestGrant {
 		std::uint64_t offset, bytes;
 		bool zeroed;
 	};
+	mister::Error GrantReadWriteNc(std::uint64_t offset, std::uint64_t bytes, int* fd) override
+	{
+		const std::uint64_t cd_base = mister::native::generated::FesComputerAtapiCdWindowOffset;
+		if (!cd.empty() && offset == cd_base && bytes == cd.size()) {
+			if (cd_granted) return {mister::ErrorCode::io_failed, "grant uncached rw window: Device or resource busy"};
+			cd_granted = true;
+			++cd_grant_calls;
+			*fd = kCdFd;
+			return {};
+		}
+		return {mister::ErrorCode::io_failed, "unexpected RW-NC grant"};
+	}
 	mister::Error Grant(std::uint64_t offset, std::uint64_t bytes, int* fd) override
 	{
 		const std::uint64_t base = mister::native::generated::FesComputerAtaDiskWindowOffset;
@@ -793,7 +807,8 @@ public:
 	}
 	mister::Error Map(int fd, std::size_t, void** mapping) override
 	{
-		*mapping = fd == kGuestFd ? guest.data() :
+		*mapping = fd == kCdFd ? cd.data() :
+			fd == kGuestFd ? guest.data() :
 			fd >= kFloppyFd ? floppy.data() + floppy_grants[static_cast<std::size_t>(fd - kFloppyFd)] :
 			region.data() + grants[static_cast<std::size_t>(fd - 1)].first;
 		return {};
@@ -802,6 +817,7 @@ public:
 	mister::Error Clean(int, std::uint64_t, std::uint32_t, std::uint32_t, std::uint32_t) override { return {}; }
 	mister::Error Revoke(int fd) override
 	{
+		if (fd == kCdFd) { cd_granted = false; return {}; }
 		if (fd == kGuestFd) {
 			guest_grants.push_back({guest_offset, guest.size(),
 				std::all_of(guest.begin(), guest.end(), [](std::uint8_t b) { return b == 0; })});
@@ -815,13 +831,15 @@ public:
 	}
 	mister::Error Duplicate(int, int*) override { return {mister::ErrorCode::io_failed, "unused"}; }
 	void Close(int) override { ++closes; }
-	std::vector<std::uint8_t> region, guest, floppy;
+	std::vector<std::uint8_t> region, guest, floppy, cd;
 	std::vector<std::uint64_t> floppy_grants;
 	std::uint64_t guest_offset = 0;
 	std::vector<std::pair<std::uint64_t, std::uint64_t>> grants;
 	std::vector<GuestGrant> guest_grants;
 	std::function<void()> on_guest_revoke, on_disk_revoke;
 	unsigned revokes = 0, closes = 0;
+	unsigned cd_grant_calls = 0;
+	bool cd_granted = false;
 };
 
 struct Fixture {
@@ -1562,7 +1580,7 @@ void TestInspectionReportsActualDriverCompatibilityWithoutMutation()
 	std::vector<std::string> computer_11_interfaces;
 	for (const auto& interface : computer_11.interfaces) computer_11_interfaces.push_back(interface.id);
 	std::vector<std::string> expected_11 = computer_interfaces;
-	expected_11.insert(expected_11.end(), {"fes.keyboard.events", "fes.media.ata-disk", "fes.media.pc-floppy", "fes.media.pcxt-floppy", "fes.media.pcxt-floppy-write", "fes.pc386.machine", "fes.pcxt.machine", "fes.persistence.words",
+	expected_11.insert(expected_11.end(), {"fes.keyboard.events", "fes.media.ata-disk", "fes.media.atapi-cd", "fes.media.pc-floppy", "fes.media.pcxt-floppy", "fes.media.pcxt-floppy-write", "fes.pc386.machine", "fes.pcxt.machine", "fes.persistence.words",
 		"fes.rtc.wall-clock"});
 	std::sort(expected_11.begin(), expected_11.end());
 	assert(computer_11_interfaces == expected_11);
@@ -4940,6 +4958,109 @@ void TestPc386FloppyLaunch()
 	assert(unlink((machine + "/record.bin").c_str()) == 0 && rmdir(machine.c_str()) == 0 && rmdir(games.c_str()) == 0);
 }
 
+void TestPc386CdLaunchAndLiveSwap()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+	const std::uint32_t caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityKeyboardHid |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMouseRelative |
+		FesComputerCapabilityMemoryHpsDdr | FesComputerCapabilityMediaAtaDisk |
+		FesComputerCapabilityPersistenceWords | FesComputerCapabilityPc386Machine |
+		FesComputerCapabilityRtcWallClock | FesComputerCapabilityMediaAtapiCd;
+	mister_test::ComputerEndpoint endpoint(caps, {}, "0123456789abcdef0123456789abcdef");
+	endpoint.abi_minor = 1;
+	FixedClock clock(100);
+	FesGp transport(endpoint, clock);
+	FesGpCoreDriver driver(transport);
+	IntegratedFixture fixture(&driver);
+	fixture.native.clock.has_local = true;
+	fixture.native.clock.local.tm_year = 126;
+	fixture.native.clock.local.tm_mday = 1;
+	fixture.native.clock.local.tm_wday = 4;
+	auto& window = fixture.native.disk_operations;
+	window.region.assign(4u << 20, 0xee);
+	window.cd.assign(FesComputerAtapiCdWindowBytes, 0);
+	endpoint.window = &window.region;
+	fixture.Start();
+	fixture.native.fpga.on_program = [&] { endpoint.Reset(); };
+	TempDirectory package, bare, data, images;
+	const auto Manifest = [](bool cd_cap) {
+		auto manifest = Pc386Manifest();
+		for (const auto* id : {"fes.memory.hps-ddr", "fes.media.ata-disk", "fes.media.atapi-cd"})
+			if (cd_cap || std::string(id) != "fes.media.atapi-cd")
+				manifest += std::string("\n[[interfaces]]\nid = \"") + id + "\"\nmajor = 1\nminor = 0\nrequired = true\n";
+		return manifest;
+	};
+	package.File("manifest.toml", Manifest(true));
+	package.File("core.rbf", ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+	bare.File("manifest.toml", Manifest(false));
+	bare.File("core.rbf", ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+	OpenedCorePackage opened, opened_bare;
+	assert(OpenCorePackage(package.path, "", &opened).ok());
+	assert(OpenCorePackage(bare.path, "", &opened_bare).ok());
+
+	std::string iso1(4096, '\0'), iso2(8192, '\0');
+	iso1[0] = 0x11; iso2[0] = 0x22;
+	Sha256 h1; h1.Update(iso1.data(), iso1.size());
+	mister::Pc386CdImage cd1{images.File("disc1.iso", iso1), Sha256Hex(h1.Final()), static_cast<std::uint64_t>(iso1.size())};
+	// Package without fes.media.atapi-cd refuses cd_image before programming.
+	assert(fixture.runtime.LoadLibraryCore(bare.path, opened_bare.package_id, data.path, "descent",
+		nullptr, nullptr, nullptr, &cd1).code == mister::ErrorCode::unsupported_interface);
+	assert(fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, "descent",
+		nullptr, nullptr, nullptr, &cd1).ok());
+	assert(endpoint.cd_state == 3 && endpoint.cd_epoch == 1);
+
+	const std::uint64_t gen = fixture.runtime.status().generation;
+	assert(fixture.runtime.EjectMedia(opened.package_id, gen, FesComputerAtapiCdUnit).ok());
+	assert(endpoint.cd_state == 1 && endpoint.cd_epoch == 2);
+	const std::string p2 = images.File("disc2.iso", iso2);
+	assert(fixture.runtime.InsertMedia(p2, opened.package_id, gen, FesComputerAtapiCdUnit, iso2.size()).ok());
+	assert(endpoint.cd_state == 3 && endpoint.cd_epoch == 3);
+
+	// Guest locks tray via PREVENT MEDIUM REMOVAL -> serialized worker refuses eject and retains READY state.
+	const auto send_prevent = [&](std::uint32_t seq, bool lock_medium) {
+		std::uint8_t* ctrl = window.cd.data();
+		const std::uint64_t lo = static_cast<std::uint64_t>(0x1eu) |
+			(static_cast<std::uint64_t>(lock_medium ? 1u : 0u) << 32);
+		const std::uint64_t hi = 0;
+		std::memcpy(ctrl + FesPc386AtapiCdRequestOffset + 8, &lo, sizeof(lo));
+		std::memcpy(ctrl + FesPc386AtapiCdRequestOffset + 16, &hi, sizeof(hi));
+		std::atomic_thread_fence(std::memory_order_release);
+		const std::uint64_t w0 = static_cast<std::uint64_t>(seq);
+		std::memcpy(ctrl + FesPc386AtapiCdRequestOffset, &w0, sizeof(w0));
+		for (int i = 0; i < 2000; ++i) {
+			std::uint64_t fw = 0;
+			std::memcpy(&fw, ctrl + FesPc386AtapiCdFinalOffset, sizeof(fw));
+			if (static_cast<std::uint32_t>(fw) == seq) break;
+			std::this_thread::sleep_for(std::chrono::microseconds(200));
+		}
+	};
+	send_prevent(1, true);
+	assert(fixture.runtime.EjectMedia(opened.package_id, gen, FesComputerAtapiCdUnit).code ==
+		mister::ErrorCode::busy);
+	assert(endpoint.cd_state == 3 && endpoint.cd_epoch == 3);
+	send_prevent(2, false);
+	assert(fixture.runtime.EjectMedia(opened.package_id, gen, FesComputerAtapiCdUnit).ok());
+	assert(endpoint.cd_state == 1 && endpoint.cd_epoch == 4);
+
+	assert(fixture.runtime.Stop().ok());
+	assert(!window.cd_granted);
+	const unsigned grants_after_cd_session = window.cd_grant_calls;
+
+	// Loading a core without fes.media.atapi-cd on the same FesGpCoreDriver must reset
+	// atapi_cd_ so it does not attempt an RW-NC window grant on the next core.
+	endpoint.set_capabilities(caps & ~FesComputerCapabilityMediaAtapiCd);
+	assert(fixture.runtime.LoadLibraryCore(bare.path, opened_bare.package_id, data.path, "descent").ok());
+	assert(!driver.AtapiCdCapable());
+	assert(window.cd_grant_calls == grants_after_cd_session);
+	assert(!window.cd_granted);
+	assert(fixture.runtime.Stop().ok());
+
+	const std::string games = data.path + "/games/";
+	const std::string game = games + GameDataNamespace("fes.pc386", "descent");
+	assert(unlink((game + "/record.bin").c_str()) == 0 && rmdir(game.c_str()) == 0 && rmdir(games.c_str()) == 0);
+}
+
 // An input fault, or an execution release lost at launch, leaves the
 // computer mailbox poisoned. The fault save realigns it before freezing the
 // ATA disk, stores the dirty chunks and the machine record, and reaches idle.
@@ -5111,6 +5232,7 @@ void TestPcxtLibraryRecordAndSettings()
 	assert(!endpoint.held && fixture.runtime.status().core_data.layout.id == FesComputerInterfacePcxtMachineID);
 	assert(endpoint.machine_words == inspected.words);
 	assert(fixture.runtime.Stop().ok());
+
 	const std::string games = data.path + "/games/";
 	const std::string record_dir = games + GameDataNamespace("fes.pcxt-dos", "beast-1984");
 	assert(unlink((record_dir + "/record.bin").c_str()) == 0 && rmdir(record_dir.c_str()) == 0);
@@ -7059,6 +7181,159 @@ void TestDe25AllocatedMenuLaunchStopAndPinnedPeer(bool clean_shutdown = false)
  assert(!hardware.Shutdown().ok()&&base.fpga.release_calls==0);
 }
 
+void TestDe25IdleDisplayHealthRecoversFaultedAllocation()
+{
+ using namespace mister;using namespace mister::native;
+ namespace dm=mister_test::de25_menu;
+ Fixture base;dm::Operations operations;
+ LinuxDe25Menu presenter(operations.clock,operations,5);De25MenuCoreDriver menu_driver(presenter);
+ RecordingDriver computer(base.events);De25VideoBringup video;
+ NativeHardware hardware(base.opener,base.fpga,video,video,base.input,base.input_identity,
+  operations.clock,base.log,base.idle,{},nullptr,{"/tmp"},SplashIdle(),&presenter,&presenter,nullptr,
+  NativePlatform::de25_nano,&computer,&menu_driver);
+ TempDirectory menu;
+ auto menu_manifest=ReadText("tests/fixtures/core-bundle-v2/manifests/valid-basic.toml");
+ ReplaceAll(&menu_manifest,"de10_nano","de25_nano");ReplaceAll(&menu_manifest,"5CSEBA6U23I7","A5EB013BB23BE4SCS");
+ ReplaceAll(&menu_manifest,"fes.pong","fes.menu");ReplaceAll(&menu_manifest,"fes-gp-v1","de25-linux-menu-v1");
+ ReplaceAll(&menu_manifest,"fes.simple-game","fes.application");ReplaceAll(&menu_manifest,"fes.gamepad","fes.video.menu-display");
+ ReplaceAll(&menu_manifest,"0123456789abcdef0123456789abcdef","0123456789abcdeffedcba9876543210");
+ menu_manifest+="\n[[interfaces]]\nid=\"fes.fabric.de25-scanout\"\nmajor=1\nminor=3\nrequired=true\n";
+ menu.File("manifest.toml",menu_manifest);
+ menu.File("core.rbf",ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+ OpenedCorePackage menu_package;
+ assert(OpenCorePackage(menu.path,"",&menu_package).ok());
+ Runtime runtime(hardware,base.log);
+ assert(runtime.Start(menu.path,menu_package.package_id).ok());
+
+ // Healthy first health check keeps allocation ready and ShareMenuWindow working.
+ operations.clock.now+=kMenuHealthIntervalMs;
+ assert(runtime.CheckIdleDisplayHealth().ok());
+ auto st=runtime.status();
+ assert(st.menu_display.available&&st.menu_display.live.read&&st.menu_display.live.enabled&&!st.menu_display.live.faulted);
+ int fd=-1;bool blitter=false;std::uint16_t minor=0;bool mapping=false;
+ const auto gen1=st.menu_display.generation;
+ assert(runtime.ShareMenuWindow(gen1,&fd,&blitter,&minor,true,&mapping).ok()&&fd>=0&&mapping);
+ operations.Close(fd);fd=-1;
+
+ // Transient DE25 Poll fault reactivates idle MENU onto a fresh allocation.
+ operations.poll_error=true;
+ operations.on_reap=[&]{operations.poll_error=false;};
+ operations.clock.now+=kMenuHealthIntervalMs;
+ const int allocs_before=operations.allocations;
+ assert(!runtime.CheckIdleDisplayHealth().ok());
+ operations.on_reap={};
+ assert(operations.allocations==allocs_before+1);
+ st=runtime.status();
+ assert(st.menu_display.available&&st.menu_display.generation>gen1&&!st.menu_display.error.ok());
+ assert(runtime.ShareMenuWindow(st.menu_display.generation,&fd,&blitter,&minor,true,&mapping).ok()&&fd>=0);
+ operations.Close(fd);fd=-1;
+
+ // Second fault immediately after reactivation latches unrecoverable and clears availability.
+ operations.poll_error=true;
+ operations.clock.now+=kMenuHealthIntervalMs;
+ const int fpga_before=base.fpga.calls;
+ assert(runtime.CheckIdleDisplayHealth().ok());
+ st=runtime.status();
+ assert(base.fpga.calls==fpga_before);
+ assert(!st.menu_display.available&&st.menu_display.generation==0);
+ assert(!st.menu_display.error.ok());
+ assert(st.menu_display.live.read&&!st.menu_display.live.enabled&&st.menu_display.live.faulted&&st.menu_display.live.recovery_abandoned);
+ assert(!runtime.ShareMenuWindow(gen1,&fd,&blitter,&minor,true,&mapping).ok()&&fd==-1);
+}
+
+void TestDe25ShareFailureClearsUnreadyMenuAvailability()
+{
+ using namespace mister;using namespace mister::native;
+ namespace dm=mister_test::de25_menu;
+ Fixture base;dm::Operations operations;
+ LinuxDe25Menu presenter(operations.clock,operations,5);De25MenuCoreDriver menu_driver(presenter);
+ RecordingDriver computer(base.events);De25VideoBringup video;
+ NativeHardware hardware(base.opener,base.fpga,video,video,base.input,base.input_identity,
+  operations.clock,base.log,base.idle,{},nullptr,{"/tmp"},SplashIdle(),&presenter,&presenter,nullptr,
+  NativePlatform::de25_nano,&computer,&menu_driver);
+ TempDirectory menu;
+ auto menu_manifest=ReadText("tests/fixtures/core-bundle-v2/manifests/valid-basic.toml");
+ ReplaceAll(&menu_manifest,"de10_nano","de25_nano");ReplaceAll(&menu_manifest,"5CSEBA6U23I7","A5EB013BB23BE4SCS");
+ ReplaceAll(&menu_manifest,"fes.pong","fes.menu");ReplaceAll(&menu_manifest,"fes-gp-v1","de25-linux-menu-v1");
+ ReplaceAll(&menu_manifest,"fes.simple-game","fes.application");ReplaceAll(&menu_manifest,"fes.gamepad","fes.video.menu-display");
+ ReplaceAll(&menu_manifest,"0123456789abcdef0123456789abcdef","0123456789abcdeffedcba9876543210");
+ menu_manifest+="\n[[interfaces]]\nid=\"fes.fabric.de25-scanout\"\nmajor=1\nminor=3\nrequired=true\n";
+ menu.File("manifest.toml",menu_manifest);
+ menu.File("core.rbf",ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+ OpenedCorePackage menu_package;
+ assert(OpenCorePackage(menu.path,"",&menu_package).ok());
+ Runtime runtime(hardware,base.log);
+ assert(runtime.Start(menu.path,menu_package.package_id).ok());
+
+ // Fault presenter before ShareMenuWindow runs.
+ operations.poll_error=true;
+ MenuDisplayInfo info;
+ assert(!presenter.ReadInfo(operations.clock.now+100,&info).ok());
+ int fd=-1;bool blitter=false;std::uint16_t minor=0;bool mapping=false;
+ const auto gen=runtime.status().menu_display.generation;
+ const Error share_err=runtime.ShareMenuWindow(gen,&fd,&blitter,&minor,true,&mapping);
+ assert(!share_err.ok()&&fd==-1);
+ assert(share_err.message.find("DE25 MENU cannot share an unready allocation")==0);
+ assert(share_err.message.find("grant=1 bootstrapped=1 faulted=1 revoke_failed=0")!=std::string::npos);
+ const auto st=runtime.status();
+ assert(!st.menu_display.available&&st.menu_display.generation==0&&st.menu_display.error.message==share_err.message);
+}
+
+void TestDe25QuiesceFailureAfterMenuRevokeRecoversIdleMenu()
+{
+ using namespace mister;using namespace mister::native;
+ namespace dm=mister_test::de25_menu;
+ struct FailingQuiesceDe25Video final : CoreVideoBringup, VideoBringup {
+  bool fail_quiesce=false;
+  bool SupportsPlatform(NativePlatform p) const override {return p==NativePlatform::de25_nano;}
+  VideoResult BringUpCustom(std::uint64_t,bool=false) override {return {};}
+  VideoResult BringUpSelected(CoreDriver&,std::uint64_t,bool=false) override {return {};}
+  VideoResult BringUp(const IdleRecipe&,std::uint64_t) override {return {};}
+  VideoQuiesceResult Quiesce(std::uint64_t) override {
+   if(fail_quiesce){fail_quiesce=false;return {{ErrorCode::io_failed,"video quiesce failed","quiesce"},false};}
+   return {};
+  }
+ };
+ Fixture base;dm::Operations operations;
+ LinuxDe25Menu presenter(operations.clock,operations,5);De25MenuCoreDriver menu_driver(presenter);
+ RecordingDriver computer(base.events);FailingQuiesceDe25Video video;
+ NativeHardware hardware(base.opener,base.fpga,video,video,base.input,base.input_identity,
+  operations.clock,base.log,base.idle,{},nullptr,{"/tmp"},SplashIdle(),&presenter,&presenter,nullptr,
+  NativePlatform::de25_nano,&computer,&menu_driver);
+ TempDirectory menu,game;
+ auto manifest=ReadText("tests/fixtures/core-bundle-v2/manifests/valid-basic.toml");
+ ReplaceAll(&manifest,"de10_nano","de25_nano");ReplaceAll(&manifest,"5CSEBA6U23I7","A5EB013BB23BE4SCS");
+ auto menu_manifest=manifest;
+ ReplaceAll(&menu_manifest,"fes.pong","fes.menu");ReplaceAll(&menu_manifest,"fes-gp-v1","de25-linux-menu-v1");
+ ReplaceAll(&menu_manifest,"fes.simple-game","fes.application");ReplaceAll(&menu_manifest,"fes.gamepad","fes.video.menu-display");
+ ReplaceAll(&menu_manifest,"0123456789abcdef0123456789abcdef","0123456789abcdeffedcba9876543210");
+ menu_manifest+="\n[[interfaces]]\nid=\"fes.fabric.de25-scanout\"\nmajor=1\nminor=3\nrequired=true\n";
+ auto game_manifest=manifest;
+ ReplaceAll(&game_manifest,"fes.pong","zx81");ReplaceAll(&game_manifest,"fes-gp-v1","de25-hps-first-v1");
+ ReplaceAll(&game_manifest,"fes.simple-game","fes.computer");ReplaceAll(&game_manifest,"fes.gamepad","fes.keyboard.hid");
+ game_manifest+="\n[[interfaces]]\nid=\"fes.media.zx81-tape\"\nmajor=1\nminor=0\nrequired=true\n";
+ menu.File("manifest.toml",menu_manifest);game.File("manifest.toml",game_manifest);
+ const auto payload=ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf");
+ menu.File("core.rbf",payload);game.File("core.rbf",payload);
+ OpenedCorePackage menu_package,game_package;
+ assert(OpenCorePackage(menu.path,"",&menu_package).ok()&&OpenCorePackage(game.path,"",&game_package).ok());
+ Runtime runtime(hardware,base.log);
+ assert(runtime.Start(menu.path,menu_package.package_id).ok());
+
+ const auto gen1=runtime.status().menu_display.generation;
+ video.fail_quiesce=true;
+ const auto launch_err=runtime.LoadCore(game.path,game_package.package_id);
+ assert(!launch_err.ok());
+ // Quiesce revoked the menu allocation before failing, so Runtime must have
+ // run LoadIdle recovery and re-allocated a shareable MENU grant.
+ const auto st=runtime.status();
+ assert(st.state==State::idle&&st.menu_display.available&&st.menu_display.generation>gen1);
+ assert(operations.allocations==2);
+ int fd=-1;bool blitter=false;std::uint16_t minor=0;bool mapping=false;
+ assert(runtime.ShareMenuWindow(st.menu_display.generation,&fd,&blitter,&minor,true,&mapping).ok()&&fd>=0);
+ operations.Close(fd);
+}
+
 
 // A DE25 firmware machine end to end: package admission, the bound ROM
 // source, programming of the unpatched payload, upload while held, release.
@@ -7908,6 +8183,7 @@ int main(int argc,char** argv)
 	TestPc386FloppySwapSaveAndResume();
 	TestPc386FloppySwapSaveAndResume(true);
 	TestPc386FloppyLaunch();
+	TestPc386CdLaunchAndLiveSwap();
 	TestPc386WindowFaultRefusesTheDiskSave();
 	TestDe25WindowOpensAfterTheSessionDisplayBinds();
 	TestPc386DiskFaultSaveRealignsMailbox();
@@ -7938,6 +8214,9 @@ int main(int argc,char** argv)
 	TestActivationRechecksRetainedPayloadIdentityBeforeMutation();
 	TestLiveComputerStatusResponsesMatchRuntime();
 	TestPersistentShellDriverAttachDetachAndFloppyIO();
+	TestDe25IdleDisplayHealthRecoversFaultedAllocation();
+	TestDe25ShareFailureClearsUnreadyMenuAvailability();
+	TestDe25QuiesceFailureAfterMenuRevokeRecoversIdleMenu();
 	puts("native_hardware_test: passed");
 	return 0;
 }

@@ -92,6 +92,7 @@ static int sdm_release_returned(const struct nano_probe_binding *binding)
  unsigned menu=configuration_program.role==FES_NANO_PROGRAM_ROLE_MENU
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
   || configuration_program.role==FES_NANO_PROGRAM_ROLE_PR_SHELL
+  || configuration_program.role==FES_NANO_PROGRAM_ROLE_STANDARD
 #endif
   ;
  const struct fes_nano_fabric_progress *last=&fabric_stop.last_observed;
@@ -113,7 +114,7 @@ static int sdm_release_returned(const struct nano_probe_binding *binding)
    (!last->generation && !last->cookie && !last->status && !fabric_stop.disable_issued)) &&
   fes_nano_bridges_held_return(&fes_nano_owned_bridges,&returned)==1;
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
- if(fes_nano_program_is_upload_shell_role(configuration_program.role))
+ if(!menu && fes_nano_program_is_upload_shell_role(configuration_program.role))
      session=spectrum48_held_return(&fes_nano_owned_bridges,&returned)==1;
 #endif
   return binding && !sdm_source_released && FES_PROBE_SD_IO_BINDING_VALID() && configuration.source_release_attempted==1 &&
@@ -230,7 +231,8 @@ static int sdm_probe_owns_mode(void *context,const struct nano_probe_binding *bi
        identity_probe.failed || identity_probe.first_error || identity_probe.cleanup_error ||
        identity_probe.bridges!=b || identity_probe.reader!=FES_NANO_READER_WINDOW ||
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
-       (identity_probe.abi!=0x10203043U && identity_probe.abi!=FES_NANO_PROGRAM_PR_SHELL_ABI) ||
+       (identity_probe.abi!=0x10203043U && identity_probe.abi!=FES_NANO_PROGRAM_PR_SHELL_ABI &&
+        identity_probe.abi!=FES_NANO_PROGRAM_STANDARD_ABI) ||
 #else
        identity_probe.abi!=0x10203043U ||
 #endif

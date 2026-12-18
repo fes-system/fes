@@ -44,6 +44,10 @@ module pcp5_divide (
     wire [32:0] shifted = {partial,qbits[31]};
     wire [33:0] difference = {1'b0,shifted} - {2'b0,denominator};
     wire take_bit = !difference[33];
+    // Two negators serve both ends: the operands' magnitudes, then the
+    // quotient's and remainder's signs.
+    wire [31:0] negated_low = -(phase == FINISH ? qbits : numerator[31:0]);
+    wire [31:0] negated_divisor = -(phase == FINISH ? partial : denominator);
     wire [31:0] signed_limit = (mask >> 1) + 32'(negative_quotient);
 
     always_ff @(posedge clk) begin
@@ -64,8 +68,8 @@ module pcp5_divide (
             MAGNITUDE: begin
                 // Negate the halves concurrently. Carry enters the upper half
                 // only when the original low half is zero.
-                if (negative_dividend) numerator <= {~numerator[63:32] + 32'(numerator[31:0]==0), -numerator[31:0]};
-                if (signed_q && denominator[31]) denominator <= -denominator;
+                if (negative_dividend) numerator <= {~numerator[63:32] + 32'(numerator[31:0]==0), negated_low};
+                if (signed_q && denominator[31]) denominator <= negated_divisor;
                 phase <= SEED;
             end
             SEED: if (high_half >= denominator) begin
@@ -87,8 +91,8 @@ module pcp5_divide (
             end
             FINISH: begin
                 fault <= signed_q && qbits > signed_limit;
-                quotient <= (negative_quotient ? -qbits : qbits) & mask;
-                remainder <= (negative_dividend ? -partial : partial) & mask;
+                quotient <= (negative_quotient ? negated_low : qbits) & mask;
+                remainder <= (negative_dividend ? negated_divisor : partial) & mask;
                 done <= 1;
                 phase <= IDLE;
             end

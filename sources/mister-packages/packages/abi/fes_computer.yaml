@@ -494,6 +494,22 @@ constants:
     value: 36
   - name: FesComputerDiskCommitWriteProtectMask
     value: 1
+  # fes.media.atapi-cd 1.0: ATAPI CD-ROM drive (unit 3) beside the unit-0 ATA
+  # disk and units 1-2 PC floppies. Unlike ATA/floppy, MMC commands stream
+  # through the uncached HPS DDR CD window [0x02000000, 0x02500000); unit 3
+  # carries lifecycle (Prepare, Commit, Eject) and DiskInfo only.
+  - name: FesComputerAtapiCdUnit
+    value: 3
+  - name: FesComputerAtapiCdWindowOffset
+    value: 0x02000000
+  - name: FesComputerAtapiCdWindowBytes
+    value: 0x00500000
+  - name: FesComputerAtapiCdMinBytes
+    value: 2048
+  - name: FesComputerAtapiCdMaxBytes
+    value: 943718400
+  - name: FesComputerAtapiCdSectorBytes
+    value: 2048
   # fes.persistence.words 1.0 on this registry. Control index 0.
   - name: FesComputerDataFreeze
     value: 0
@@ -731,3 +747,9 @@ interfaces:
     major: 1
     minor: 0
     capability_bit: 24
+  # ATAPI CD-ROM drive on unit 3 beside fes.media.ata-disk on unit 0.
+  # Requires fes.memory.hps-ddr and fes.media.ata-disk.
+  - id: fes.media.atapi-cd
+    major: 1
+    minor: 0
+    capability_bit: 25

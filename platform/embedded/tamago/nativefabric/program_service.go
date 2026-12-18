@@ -339,19 +339,24 @@ func (p *programService) fail(err error) error {
 	p.viewMu.Lock()
 	p.activeMediaPaths = [2]string{}
 	p.viewMu.Unlock()
+	if p.window != nil {
+		if p.computer != nil && !p.closed && p.computer.Computer() != nil {
+			holdCtx, holdCancel := context.WithTimeout(context.Background(), time.Second)
+			_ = p.computer.Computer().Hold(holdCtx)
+			holdCancel()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		wErr := p.window.ReleaseAfterQuiesce(ctx)
+		cancel()
+		p.window = nil
+		err = errors.Join(err, wErr)
+	}
 	if p.computer != nil && !p.closed {
 		p.closed = true
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_, cleanup := p.computer.Close(ctx)
 		cancel()
 		err = errors.Join(err, cleanup)
-	}
-	if p.window != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		wErr := p.window.ReleaseAfterQuiesce(ctx)
-		cancel()
-		p.window = nil
-		err = errors.Join(err, wErr)
 	}
 	if p.menu != nil && p.menu.session != nil && !p.menu.closed {
 		p.menu.closed = true
@@ -695,17 +700,17 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.activeMediaPaths = [2]string{}
 	p.viewMu.Unlock()
 
+	if p.window != nil {
+		if wErr := p.window.ReleaseAfterQuiesce(control); wErr != nil {
+			p.window = nil
+			return ComputerObservation{}, p.fail(wErr)
+		}
+		p.window = nil
+	}
 	p.closed = true
 	observed, err := p.computer.Close(control)
 	if err != nil || !observed.HoldAcknowledged {
 		return observed, p.fail(errors.Join(err, errors.New("native program service: owned Hold/return incomplete")))
-	}
-	if p.window != nil {
-		if wErr := p.window.ReleaseAfterQuiesce(control); wErr != nil {
-			p.window = nil
-			return observed, p.fail(wErr)
-		}
-		p.window = nil
 	}
 	p.dataLayout = computer.DataLayout{}
 	p.dataSaveKey = ""

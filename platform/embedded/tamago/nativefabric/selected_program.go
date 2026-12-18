@@ -114,9 +114,10 @@ type ProgramLoader struct {
 	compatibility   *runtimeadmission.RuntimeCompatibility
 	menu            *menuProgramDriver
 	spectrum48      *uploadShellProgram
-	sharedCoreShell bool
-	de25Standard    bool
-	planCache       *preflightCache
+	sharedCoreShell     bool
+	de25Standard        bool
+	de25StandardScanout bool
+	planCache           *preflightCache
 }
 
 func NewProgramLoader(boot *HPSContextVerifier, compiledSource, control, configuration, computerRaw []byte) (*ProgramLoader, error) {
@@ -214,6 +215,7 @@ type selectedProgram struct {
 	tape             []byte
 	disk             []byte
 	standardCore     bool
+	standardScanout  bool
 	hasHPSWindow     bool
 	hasAtaPaged      bool
 	hasFirmware      bool

@@ -42,8 +42,18 @@ func (f floppyRequest) valid() bool {
 	return ok && drive == f.Unit && validRuntimePath(f.Path) && validRuntimePath(f.DataRoot) && protocol2Hex64.MatchString(f.BaseMediaID)
 }
 
+type cdImageRequest struct {
+	Path        string `json:"path"`
+	Size        int64  `json:"size"`
+	BaseMediaID string `json:"base_media_id"`
+}
+
+func (c cdImageRequest) valid() bool {
+	return validRuntimePath(c.Path) && protocol.AdmitAtapiCdSize(c.Size) && protocol2Hex64.MatchString(c.BaseMediaID)
+}
+
 type protocol2MachineLibraryControl interface {
-	LoadLibraryMachineCore(context.Context, string, string, string, string, *ataDiskRequest, *InitialMediaRequest, []floppyRequest) (Protocol2Response, error)
+	LoadLibraryMachineCore(context.Context, string, string, string, string, *ataDiskRequest, *InitialMediaRequest, []floppyRequest, *cdImageRequest) (Protocol2Response, error)
 }
 
 type protocol2MachineDataControl interface {
@@ -53,11 +63,11 @@ type protocol2MachineDataControl interface {
 }
 
 // LoadLibraryMachineCore sends load_library_core with the library game that
-// keys the machine record and, when bound, the hard disk, initial floppy, or launch floppies.
-func (client *Client) LoadLibraryMachineCore(ctx context.Context, path, packageID, root, gameID string, disk *ataDiskRequest, initial *InitialMediaRequest, floppies []floppyRequest) (Protocol2Response, error) {
+// keys the machine record and, when bound, the hard disk, initial floppy, launch floppies, or ATAPI CD.
+func (client *Client) LoadLibraryMachineCore(ctx context.Context, path, packageID, root, gameID string, disk *ataDiskRequest, initial *InitialMediaRequest, floppies []floppyRequest, cd *cdImageRequest) (Protocol2Response, error) {
 	if !validRuntimePath(path) || !validRuntimePath(root) || !protocol2Hex64.MatchString(packageID) || !protocol.ValidMediaGameID(gameID) ||
-		(disk != nil && !disk.valid()) || !validInitialMediaRequest(initial) ||
-		(initial != nil && (disk != nil || len(floppies) != 0 || int64(initial.Size) != protocol.PcxtFloppyBytes)) ||
+		(disk != nil && !disk.valid()) || !validInitialMediaRequest(initial) || (cd != nil && !cd.valid()) ||
+		(initial != nil && (disk != nil || len(floppies) != 0 || cd != nil || int64(initial.Size) != protocol.PcxtFloppyBytes)) ||
 		len(floppies) > 2 || (len(floppies) == 2 && floppies[0].Unit == floppies[1].Unit) {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
@@ -80,7 +90,8 @@ func (client *Client) LoadLibraryMachineCore(ctx context.Context, path, packageI
 		ATADisk      *ataDiskRequest      `json:"ata_disk,omitempty"`
 		InitialMedia *InitialMediaRequest `json:"initial_media,omitempty"`
 		Floppies     []floppyRequest      `json:"floppies,omitempty"`
-	}{2, "load_library_core", path, packageID, root, gameID, disk, initial, floppies})
+		CDImage      *cdImageRequest      `json:"cd_image,omitempty"`
+	}{2, "load_library_core", path, packageID, root, gameID, disk, initial, floppies, cd})
 	if err != nil {
 		return Protocol2Response{}, protocol2MutationError{error: err, attempted: attempted}
 	}

@@ -995,8 +995,10 @@ class MachineFindingsTests(unittest.TestCase):
                     '[3]~_Duplicate', '[3]~_Duplicate_1', '[3]~DUPLICATE~_Duplicate1', '_q', '[3]_q']
         corpus = [stem + suffix for stem in sorted(stems) for suffix in suffixes]
         bases = [b for b in TABLE.BASES if b['rule'].startswith('CDC-') and b['sdc']]
-        self.assertEqual(len(bases), 17)
+        self.assertEqual(len(bases), 19)
         min_labels = {
+            'min-scanout-frame-started-ok': ['frame_start_ok'],
+            'min-scanout-frame-underflow': ['frame_end_meta'],
             'min-scanout-wr-gray': ['wr_gray'],
             'min-scanout-rd-gray': ['rd_gray'],
             'min-scanout-arm-crop': ['arm_crop'],
@@ -1149,6 +1151,48 @@ class MachineFindingsTests(unittest.TestCase):
             else:
                 with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
                     mf.review(report({'CDC-50001': (CDC, [underflow, started])}), sdc, table.BASES)
+
+    def test_pc386_reviews_the_minimal_scanout_frame_status_flags(self):
+        """pc386 reviews the frame-status flags as the shell does, 0 or 1 rows each.
+
+        PCP5 08636994 seed 11 reported frame_underflow alone (17 Dec 2026); other
+        fits report both or neither.
+        """
+        prefix = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory|'
+        underflow = [prefix + 'frame_underflow_pix', prefix + 'frame_underflow_cap',
+                     PIXEL, TABLE.SYS, 'Asynchronous transfer', '']
+        started = [prefix + 'frame_started_ok_pix', prefix + 'frame_started_ok_cap',
+                   PIXEL, TABLE.SYS, 'Asynchronous transfer', '']
+        shell = mf.table_module(mf.PORT_SHELL_TABLE, 'signoff_shell_frame_status')
+        for table in (TABLE.BASES, TABLE.BASES_NO_PRESENTER):
+            by_name = {basis['name']: basis for basis in table}
+            for name in ('min-scanout-frame-started-ok', 'min-scanout-frame-underflow'):
+                basis = by_name[name]
+                self.assertEqual((basis['rule'], basis['count'], basis['minimum'], basis['sdc']),
+                                 ('CDC-50001', 1, 0, TABLE.MIN_SCANOUT_SDC))
+                self.assertEqual(basis['qualifier'], shell.MIN_SCANOUT_FRAME_STATUS)
+        for rows in ([underflow], [started], [underflow, started]):
+            [entry] = mf.review(report({'CDC-50001': (CDC, rows)}), sdc_text(), TABLE.BASES_NO_PRESENTER)
+            groups = {group['name']: group['rows'] for group in entry['groups']}
+            self.assertEqual(groups['min-scanout-frame-underflow'], int(underflow in rows))
+            self.assertEqual(groups['min-scanout-frame-started-ok'], int(started in rows))
+        rejected = {
+            'frame_complete_ok, not part of this review': [
+                prefix + 'frame_complete_ok_pix', prefix + 'frame_complete_ok_cap',
+                PIXEL, TABLE.SYS, 'Asynchronous transfer', ''],
+            'clocks reversed': [
+                prefix + 'frame_underflow_pix', prefix + 'frame_underflow_cap',
+                TABLE.SYS, PIXEL, 'Asynchronous transfer', ''],
+            'machine clock, not sys': [
+                prefix + 'frame_underflow_pix', prefix + 'frame_underflow_cap',
+                PIXEL, MACHINE, 'Asynchronous transfer', ''],
+            'a fitter duplicate, outside the named registers': [
+                prefix + 'frame_underflow_pix~DUPLICATE', prefix + 'frame_underflow_cap',
+                PIXEL, TABLE.SYS, 'Asynchronous transfer', ''],
+        }
+        for label, row in rejected.items():
+            with self.subTest(label=label), self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
+                mf.review(report({'CDC-50001': (CDC, [row])}), sdc_text(), TABLE.BASES_NO_PRESENTER)
 
     def test_all_signoff_tables_pin_current_sources(self):
         for table_path in dict.fromkeys((*mf.TABLES.values(), mf.PORT_SHELL_TABLE)):

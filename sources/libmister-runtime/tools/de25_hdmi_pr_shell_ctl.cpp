@@ -216,7 +216,7 @@ int main(int argc, char** argv)
 
 	for (const auto& persona : bundle->personas) {
 		if (persona.id == "idle") continue;
-		const bool needs_window = (persona.id == "486sx" || persona.id == "pcxt");
+		const bool needs_window = (persona.id == "486sx" || persona.id == "pcxt" || persona.id == "atari_st");
 		std::string firmware_path;
 		if (firmware_paths.count(persona.id)) {
 			firmware_path = firmware_paths[persona.id];

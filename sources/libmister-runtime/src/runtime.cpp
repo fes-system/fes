@@ -458,7 +458,13 @@ public:
   if(error.ok()) {
    {
     std::lock_guard<std::mutex> lock(mutex_);
-    status_.menu_display.live=hardware_.menu_display().live;
+    const auto& hw_menu=hardware_.menu_display();
+    status_.menu_display.live=hw_menu.live;
+    if(!hw_menu.available) {
+     status_.menu_display.available=false;
+     status_.menu_display.generation=0;
+     status_.menu_display.error=hw_menu.error;
+    }
     busy_=false;menu_frame_busy_=false;
    }
    condition_.notify_all();return {};
@@ -486,7 +492,14 @@ public:
    return {ErrorCode::unsupported_interface,"menu grant requires per-frame unmapping before commit","menu"};
   *blitter=status_.menu_display.blitter;*blitter_minor=status_.menu_display.blitter_minor;
   if(frame_mapping)*frame_mapping=status_.menu_display.frame_mapping;
-  return hardware_.ShareMenuWindow(fd);
+  error=hardware_.ShareMenuWindow(fd);
+  if(!error.ok()&&!hardware_.menu_display().available) {
+   status_.menu_display.available=false;
+   status_.menu_display.generation=0;
+   status_.menu_display.error=error;
+   status_.menu_display.live=hardware_.menu_display().live;
+  }
+  return error;
  }
  Error BeginMenuFrame(std::uint64_t generation,std::unique_ptr<MenuFrame>* output)
  {
@@ -720,7 +733,8 @@ public:
 		const CoreROMLinks* rom_links = nullptr, const InitialComputerMedia* initial_media = nullptr,
 		const std::string& game_id = "", const AtaDiskImage* disk = nullptr,
 		const std::string& firmware_path = "", const std::vector<InitialComputerMedia>* floppies = nullptr,
-		const DreamcastLaunchFiles* dreamcast = nullptr)
+		const DreamcastLaunchFiles* dreamcast = nullptr,
+		const Pc386CdImage* cd_image = nullptr)
 	{
 		if (composition && composition->has_static_selection &&
 			(!programmed_path.empty() || rom_link || rom_links || initial_media || !game_id.empty() || disk ||
@@ -826,6 +840,8 @@ public:
 				prepared = hardware_.PrepareAtaDisk(package.get(), game_id, *disk);
 			if (prepared.ok() && floppies != nullptr && !floppies->empty())
 				prepared = hardware_.PreparePc386Floppies(package.get(), *floppies);
+			if (prepared.ok() && cd_image != nullptr)
+				prepared = hardware_.PreparePc386Cd(package.get(), *cd_image);
 			if (!prepared.ok()) {
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
@@ -1426,9 +1442,13 @@ public:
 		std::uint64_t generation, std::uint8_t unit, std::uint32_t size)
 	{
 		using namespace native::generated;
+		const std::uint32_t min_bytes = unit == FesComputerAtapiCdUnit
+			? FesComputerAtapiCdMinBytes : FesComputerMediaMinBytes;
+		const std::uint32_t max_bytes = unit == FesComputerAtapiCdUnit
+			? FesComputerAtapiCdMaxBytes : FesComputerMediaMaxBytes;
 		if (!ValidAbsolutePath(path) || !ValidPackageId(package_id) || generation == 0 ||
-			unit >= FesComputerMediaUnitCount || size < FesComputerMediaMinBytes ||
-			size > FesComputerMediaMaxBytes)
+			unit >= FesComputerMediaUnitCount || size < min_bytes ||
+			size > max_bytes)
 			return Invalid("invalid media unit request");
 		std::string system, core;
 		{
@@ -2960,19 +2980,24 @@ Error Runtime::LoadComposedCore(const std::string& directory, const std::string&
 Error Runtime::LoadLibraryCore(const std::string& directory, const std::string& id,
 	const std::string& root, const std::string& game_id, const AtaDiskImage* disk,
 	const InitialComputerMedia* initial_media,
-	const std::vector<InitialComputerMedia>* floppies)
+	const std::vector<InitialComputerMedia>* floppies,
+	const Pc386CdImage* cd_image)
 {
 	if (!ValidAbsolutePath(root) || (disk && (game_id.empty() || !ValidAbsolutePath(disk->path) ||
 		!ValidAbsolutePath(disk->data_root))))
 		return Invalid("invalid core-data root or ATA disk");
-	if (initial_media && (disk || floppies || game_id.empty() || initial_media->binding.game_id != game_id))
+	if (initial_media && (disk || floppies || cd_image || game_id.empty() || initial_media->binding.game_id != game_id))
 		return Invalid("initial_media game_id must match request game_id");
 	if (floppies)
 		for (const auto& floppy : *floppies)
 			if (!ValidAbsolutePath(floppy.path) || !ValidAbsolutePath(floppy.data_root) ||
 				!native::PcFloppySizeAdmitted(floppy.size) || game_id.empty() || floppy.binding.game_id != game_id)
 				return Invalid("invalid launch floppy");
-	return impl_->LoadCore(directory, id, root, nullptr, "", "", nullptr, nullptr, initial_media, game_id, disk, "", floppies);
+	if (cd_image && (!ValidAbsolutePath(cd_image->path) ||
+		cd_image->size < native::generated::FesComputerAtapiCdMinBytes ||
+		cd_image->size > native::generated::FesComputerAtapiCdMaxBytes))
+		return Invalid("invalid launch CD image");
+	return impl_->LoadCore(directory, id, root, nullptr, "", "", nullptr, nullptr, initial_media, game_id, disk, "", floppies, nullptr, cd_image);
 }
 Error Runtime::LoadLibraryPartsCore(const std::string& directory, const std::string& id,
 	const std::string& root, const CoreCompositionRequest& request)

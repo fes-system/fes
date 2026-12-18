@@ -183,8 +183,8 @@ public:
 	const AtapiCdDevice& device() const { return device_; }
 
 	void Init(std::uint8_t* region_base, std::size_t region_bytes);
-	void UpdateHostStatus(std::uint8_t* region_base, std::size_t region_bytes);
-	void Poll(std::uint8_t* region_base, std::size_t region_bytes);
+	bool UpdateHostStatus(std::uint8_t* region_base, std::size_t region_bytes);
+	bool Poll(std::uint8_t* region_base, std::size_t region_bytes);
 
 	std::uint32_t last_seq() const { return last_seq_; }
 	bool command_active() const { return active_; }
@@ -192,11 +192,13 @@ public:
 private:
 	void PublishFinal(std::uint8_t* region_base, std::uint32_t seq,
 		const AtapiCdCommandResult& result);
-	void PumpDataIn(std::uint8_t* region_base);
-	void PumpDataOut(std::uint8_t* region_base);
+	bool PumpDataIn(std::uint8_t* region_base);
+	bool PumpDataOut(std::uint8_t* region_base);
 
 	AtapiCdDevice device_;
 	std::uint32_t last_seq_ = 0;
+	std::uint64_t last_host_status_ = 0;
+	bool have_host_status_ = false;
 	bool active_ = false;
 	bool waiting_data_out_ = false;
 	std::uint8_t active_cdb_[12] = {};

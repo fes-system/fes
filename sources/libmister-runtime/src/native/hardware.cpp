@@ -7,6 +7,7 @@
 #include "native/de25_hps_window.hpp"
 
 #include "native/artifacts.hpp"
+#include "native/atapi_cd.hpp"
 #include "native/sha256.hpp"
 #include "native/core_driver.hpp"
 #include "native/core_package.hpp"
@@ -394,6 +395,8 @@ public:
 	std::unique_ptr<PreparedAtaDisk> ata_disk_;
 	// pc386 launch disks, inserted held after the ATA disk.
 	std::vector<InitialComputerMedia> launch_floppies_;
+	std::unique_ptr<AtapiCdDisc> launch_cd_disc_;
+	std::string launch_cd_base_media_id_;
 	CoreComposition composition() const override { return composition_ ? composition_->info : CoreComposition{}; }
 	CoreStaticComposition static_composition() const override { return static_composition_ ? static_composition_->info : CoreStaticComposition{}; }
 };
@@ -423,6 +426,7 @@ NativeHardware::NativeHardware(ArtifactOpener& opener, FpgaManager& fpga,
 NativeHardware::~NativeHardware()
 {
 	SetFaultSink(nullptr);
+	ForgetPc386Cd();
 	ForgetAtaDisk();
 	if (input_open_) (void)StopInput(Deadline(clock_, timeouts_.core_io_ms));
 	// The driver is owned by the production adapter and outlives this
@@ -528,6 +532,7 @@ Error NativeHardware::AttachPersistentShellDriver(CoreDriver* driver,
 	ForgetMediaData();
 	ForgetAtaDisk();
 	ForgetPc386Floppies();
+	ForgetPc386Cd();
 	keyboard_pending_ = false;
 	has_active_input_recipe_ = false;
 
@@ -589,6 +594,7 @@ Error NativeHardware::DetachPersistentShellDriver(std::uint64_t deadline_ms)
 	const Error input_err = StopInput(deadline_ms);
 	const Error floppy_err = FlushPc386FloppySaves();
 	ForgetPc386Floppies();
+	ForgetPc386Cd();
 	ForgetMediaData();
 	ForgetAtaDisk();
 	if (active_driver_ == pr_shell_driver_) {
@@ -835,6 +841,7 @@ void NativeHardware::ForgetActiveCore()
     ForgetMediaData();
     ForgetAtaDisk();
     ForgetPc386Floppies();
+    ForgetPc386Cd();
 	session_display_focused_ = false;
 	active_driver_ = nullptr;
 	active_context_ = {};
@@ -872,6 +879,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			}
 			early = active_driver_->Quiesce(active_context_, deadline);
 			log_.Write({operation, system, core, "driver_quiesce", early.error});
+			StopAtapiCdService();
 			if (early.error.ok()) {
 				early.error = ReleaseHpsWindow(operation, system, core, true, deadline);
 				if (!early.error.ok()) early.mutation_attempted = true;
@@ -888,6 +896,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 		} else {
 			// With no driver left, the owner itself must prove the window drained.
 			// Retire it before the menu can reap the allocation.
+			StopAtapiCdService();
 			const Error released = ReleaseHpsWindow(operation, system, core);
 			if (!released.ok()) {
 				ObserveHandoff(operation, released);
@@ -896,39 +905,42 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 		}
 	}
 	// No process writes the menu window once quiesce or programming begins.
+	const bool had_menu = menu_status_.available;
 	const Error revoked = RevokeMenuWindow();
 	if (!revoked.ok()) {
 		ObserveHandoff(operation, revoked);
 		return {WithPhase(revoked, "quiesce"), true, ""};
 	}
+	if (had_menu) menu_status_.available = false;
 	const VideoQuiesceResult video = game_video_.Quiesce(
 		Deadline(clock_, timeouts_.video_ms));
 	log_.Write({operation, system, core, "hdmi_quiesce", video.error});
 	if (!video.error.ok()) {
 		ObserveHandoff(operation, video.error);
 		return {WithPhase(video.error, "quiesce"),
-			video.mutation_attempted, ""};
+			had_menu || video.mutation_attempted, ""};
 	}
 	if (active_driver_ == nullptr) {
 		const Error blocked = ReleaseHpsWindow(operation, system, core);
 		ObserveHandoff(operation, blocked);
-		return {WithPhase(blocked, "quiesce"), video.mutation_attempted, ""};
+		return {WithPhase(blocked, "quiesce"), had_menu || video.mutation_attempted, ""};
 	}
 	CoreDriverResult driver = early;
 	if (!machine_quiesced) {
 		const auto deadline = Deadline(clock_, timeouts_.core_io_ms);
 		driver = active_driver_->Quiesce(active_context_, deadline);
 		log_.Write({operation, system, core, "driver_quiesce", driver.error});
+		StopAtapiCdService();
 		if (driver.error.ok()) {
 			driver.error = ReleaseHpsWindow(operation, system, core, true, deadline);
 			if (!driver.error.ok()) driver.mutation_attempted = true;
 		}
 	}
 	ObserveHandoff(operation, driver.error);
- if(!driver.error.ok()&&menu_status_.available){menu_unsafe_=true;menu_status_.available=false;menu_directory_.clear();menu_package_id_.clear();}
+ if(!driver.error.ok()&&had_menu){menu_unsafe_=true;menu_status_.available=false;menu_directory_.clear();menu_package_id_.clear();}
 	if (!driver.error.ok() && driver.mutation_attempted) ForgetActiveCore();
 	return {WithPhase(driver.error, "quiesce"),
-		video.mutation_attempted || driver.mutation_attempted,
+		had_menu || video.mutation_attempted || driver.mutation_attempted,
 		driver.observed_core};
 }
 
@@ -1347,18 +1359,23 @@ Capabilities NativeHardware::capabilities() const
     const bool has_pc_floppy = std::any_of(
      pr_shell_descriptor_->interfaces.begin(), pr_shell_descriptor_->interfaces.end(),
      [](const CoreInterface& iface) { return iface.id == generated::FesComputerInterfaceMediaPcFloppyID; });
-    if (has_pc_floppy) {
+    const bool has_atapi_cd = std::any_of(
+     pr_shell_descriptor_->interfaces.begin(), pr_shell_descriptor_->interfaces.end(),
+     [](const CoreInterface& iface) { return iface.id == generated::FesComputerInterfaceMediaAtapiCdID; });
+    auto ensure_shell_iface = [&](const char* iface_id) {
      for (auto& abi : result.abis) {
       if (abi.id != generated::FesComputerABIID) continue;
       const bool already = std::any_of(abi.interfaces.begin(), abi.interfaces.end(),
-       [](const SupportedInterface& iface) { return iface.id == generated::FesComputerInterfaceMediaPcFloppyID; });
+       [&](const SupportedInterface& iface) { return iface.id == iface_id; });
       if (!already) {
-       abi.interfaces.push_back({generated::FesComputerInterfaceMediaPcFloppyID, 1, 0});
+       abi.interfaces.push_back({iface_id, 1, 0});
        std::sort(abi.interfaces.begin(), abi.interfaces.end(),
         [](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
       }
      }
-    }
+    };
+    if (has_pc_floppy) ensure_shell_iface(generated::FesComputerInterfaceMediaPcFloppyID);
+    if (has_atapi_cd) ensure_shell_iface(generated::FesComputerInterfaceMediaAtapiCdID);
    }
   }
   if (active_driver_) result.media_units = active_driver_->media_units();
@@ -1366,6 +1383,7 @@ Capabilities NativeHardware::capabilities() const
   if (ActiveFesGpDriver() != nullptr) {
    ReportAtaDisk(&result.media_units);
    ReportPc386Floppies(&result.media_units);
+   ReportPc386Cd(&result.media_units);
    ReportDurableMedia(&result.media_units);
   }
   if (De25StaticEnabled() && fes_gp_driver_ && menu_display_ && menu_window_ &&
@@ -1567,6 +1585,7 @@ Capabilities NativeHardware::capabilities() const
 		if (fpga_.BootHpsDdrLayout() && disk_window_) {
 			computer_11.interfaces.push_back({generated::FesComputerInterfaceMediaAtaDiskID, 1, 0});
 			computer_11.interfaces.push_back({generated::FesComputerInterfaceMediaPcFloppyID, 1, 0});
+			computer_11.interfaces.push_back({generated::FesComputerInterfaceMediaAtapiCdID, 1, 0});
 		}
 		std::sort(computer_11.interfaces.begin(), computer_11.interfaces.end(),
 			[](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
@@ -1603,6 +1622,7 @@ Capabilities NativeHardware::capabilities() const
 		MediaStreamInfo info;
 		ReportAtaDisk(&result.media_units);
 		ReportPc386Floppies(&result.media_units);
+		ReportPc386Cd(&result.media_units);
 		ReportDurableMedia(&result.media_units);
 		if (driver->StreamInfo(&info).ok()) {
 			result.media_stream.interface = {generated::FesSimpleComputerInterfaceMediaBlobStreamID,
@@ -1952,6 +1972,8 @@ Error NativeHardware::InsertComputerMedia(std::uint8_t unit, const std::string& 
 	std::uint32_t size)
 {
 	if (Pc386FloppyDriver(unit)) return InsertPc386ReadOnlyFloppy(unit, path, size);
+	if (unit == generated::FesComputerAtapiCdUnit && Pc386CdDriver())
+		return InsertPc386Cd(path, size);
 	auto* driver = active_driver_;
 	const MediaUnitCapability* info = nullptr;
 	if (driver != nullptr)
@@ -2051,6 +2073,8 @@ Error NativeHardware::AcknowledgeZx81Tape()
 Error NativeHardware::EjectComputerMedia(std::uint8_t unit)
 {
 	if (Pc386FloppyDriver(unit)) return EjectPc386Floppy(unit);
+	if (unit == generated::FesComputerAtapiCdUnit && Pc386CdDriver())
+		return EjectPc386Cd();
 	auto* driver = active_driver_;
 	if (driver == nullptr)
 		return {ErrorCode::unsupported_interface, "FES computer media unit is not active", "request"};
@@ -2779,6 +2803,171 @@ void NativeHardware::ForgetPc386Floppies()
 	for (auto& drive : floppies_) drive = Pc386Floppy{};
 }
 
+FesGpCoreDriver* NativeHardware::Pc386CdDriver()
+{
+	FesGpCoreDriver* driver = ActiveFesGpDriver();
+	return (driver && driver->home_computer() && driver->AtapiCdCapable()) ? driver : nullptr;
+}
+
+void NativeHardware::ReportPc386Cd(std::vector<MediaUnitCapability>* units) const
+{
+	const auto* driver = ActiveFesGpDriver();
+	if (driver == nullptr || !driver->home_computer() || !driver->AtapiCdCapable()) return;
+	MediaUnitCapability unit;
+	unit.unit = generated::FesComputerAtapiCdUnit;
+	unit.interface = {generated::FesComputerInterfaceMediaAtapiCdID,
+		generated::FesComputerInterfaceMediaAtapiCdMajor,
+		generated::FesComputerInterfaceMediaAtapiCdMinor};
+	unit.min_bytes = generated::FesComputerAtapiCdMinBytes;
+	unit.max_bytes = generated::FesComputerAtapiCdMaxBytes;
+	unit.chunk_bytes = generated::FesComputerAtapiCdSectorBytes;
+	unit.state = (cd_service_ && cd_service_->HasDisc()) ? MediaUnitState::ready : MediaUnitState::empty;
+	unit.saveable = false;
+	units->push_back(unit);
+}
+
+void NativeHardware::StopAtapiCdService()
+{
+	if (cd_service_) {
+		cd_service_->Stop();
+		cd_service_.reset();
+	}
+	cd_base_media_id_.clear();
+}
+
+void NativeHardware::ForgetPc386Cd()
+{
+	StopAtapiCdService();
+	prepared_cd_disc_.reset();
+	prepared_cd_base_media_id_.clear();
+}
+
+Error NativeHardware::PreparePc386Cd(AdmittedCorePackage* package, const Pc386CdImage& cd_image)
+{
+	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (!admitted) return {ErrorCode::invalid_request, "invalid admitted package", "admission"};
+	const CoreDescriptor& descriptor = admitted->opened_.descriptor;
+	const bool declared = std::any_of(descriptor.interfaces.begin(), descriptor.interfaces.end(),
+		[](const CoreInterface& i) {
+			return i.id == generated::FesComputerInterfaceMediaAtapiCdID && i.required && i.major == 1 && i.minor == 0;
+		});
+	if (!declared)
+		return {ErrorCode::unsupported_interface, "package declares no ATAPI CD-ROM", "admission"};
+	if (!disk_window_)
+		return {ErrorCode::unsupported_interface, "ATAPI CD window is unavailable", "admission"};
+	if (cd_image.size < generated::FesComputerAtapiCdMinBytes ||
+		cd_image.size > generated::FesComputerAtapiCdMaxBytes)
+		return {ErrorCode::invalid_request, "CD image size is outside the unit limits", "admission"};
+	std::unique_ptr<AtapiCdDisc> disc;
+	std::string open_error;
+	if (!AtapiCdDisc::OpenFile(cd_image.path, &disc, &open_error) || !disc) {
+		return {ErrorCode::invalid_request,
+			open_error.empty() ? "cannot open CD image" : open_error, "admission"};
+	}
+	const std::uint64_t disc_bytes =
+		static_cast<std::uint64_t>(disc->total_sectors()) * generated::FesComputerAtapiCdSectorBytes;
+	if (disc_bytes < generated::FesComputerAtapiCdMinBytes ||
+		disc_bytes > generated::FesComputerAtapiCdMaxBytes)
+		return {ErrorCode::invalid_request, "CD disc sector count is outside the unit limits", "admission"};
+	admitted->launch_cd_disc_ = std::move(disc);
+	admitted->launch_cd_base_media_id_ = cd_image.base_media_id;
+	return {};
+}
+
+Error NativeHardware::StartPc386Cd(FesGpCoreDriver& driver, std::unique_ptr<AtapiCdDisc> disc,
+	const std::string& base_media_id)
+{
+	StopAtapiCdService();
+	if (!disk_window_) {
+		return disc ? Error{ErrorCode::unsupported_interface, "ATAPI CD window is unavailable", "input"} : Error{};
+	}
+	const bool has_disc = disc != nullptr;
+	std::unique_ptr<AtapiCdService> service(new AtapiCdService);
+	Error error = service->Start(disk_window_, std::move(disc));
+	if (!error.ok()) return error;
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	if (has_disc) {
+		error = driver.AtapiCdControl(generated::FesComputerDiskControlPrepare, deadline);
+		if (error.ok()) error = driver.AtapiCdControl(generated::FesComputerDiskControlCommit, deadline);
+	} else {
+		error = driver.AtapiCdControl(generated::FesComputerDiskControlEject, deadline);
+	}
+	if (!error.ok()) {
+		service->Stop();
+		return error;
+	}
+	cd_service_ = std::move(service);
+	cd_base_media_id_ = has_disc ? base_media_id : "";
+	return {};
+}
+
+Error NativeHardware::InsertPc386Cd(const std::string& path, std::uint64_t size,
+	const std::string& base_media_id)
+{
+	FesGpCoreDriver* driver = Pc386CdDriver();
+	if (!driver) return {ErrorCode::unsupported_interface, "ATAPI CD-ROM is unavailable", "request"};
+	if (!cd_service_ || !cd_service_->Running())
+		return {ErrorCode::unsupported_interface, "ATAPI CD service is inactive", "request"};
+	if (size < generated::FesComputerAtapiCdMinBytes || size > generated::FesComputerAtapiCdMaxBytes)
+		return {ErrorCode::invalid_request, "CD size is outside the observed unit limits", "request"};
+	if (cd_service_->IsLocked())
+		return {ErrorCode::busy, "ATAPI CD tray is locked by the guest OS", "request"};
+
+	std::unique_ptr<AtapiCdDisc> disc;
+	std::string open_error;
+	if (!AtapiCdDisc::OpenFile(path, &disc, &open_error) || !disc) {
+		return {ErrorCode::invalid_request,
+			open_error.empty() ? "cannot open CD image" : open_error, "request"};
+	}
+	const std::uint64_t disc_bytes =
+		static_cast<std::uint64_t>(disc->total_sectors()) * generated::FesComputerAtapiCdSectorBytes;
+	if (disc_bytes < generated::FesComputerAtapiCdMinBytes ||
+		disc_bytes > generated::FesComputerAtapiCdMaxBytes)
+		return {ErrorCode::invalid_request, "CD disc sector count is outside the unit limits", "request"};
+
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	Error error = driver->AtapiCdControl(generated::FesComputerDiskControlPrepare, deadline);
+	if (!error.ok()) return error;
+	error = cd_service_->InsertDisc(std::move(disc), false);
+	if (!error.ok()) {
+		if (cd_service_->HasDisc()) {
+			(void)driver->AtapiCdControl(generated::FesComputerDiskControlCommit,
+				Deadline(clock_, timeouts_.core_io_ms));
+		} else {
+			(void)driver->AtapiCdControl(generated::FesComputerDiskControlEject,
+				Deadline(clock_, timeouts_.core_io_ms));
+			cd_base_media_id_.clear();
+		}
+		return error;
+	}
+	error = driver->AtapiCdControl(generated::FesComputerDiskControlCommit, deadline);
+	if (!error.ok()) {
+		(void)cd_service_->EjectDisc(true);
+		(void)driver->AtapiCdControl(generated::FesComputerDiskControlEject,
+			Deadline(clock_, timeouts_.core_io_ms));
+		cd_base_media_id_.clear();
+		return error;
+	}
+	cd_base_media_id_ = base_media_id;
+	return {};
+}
+
+Error NativeHardware::EjectPc386Cd()
+{
+	FesGpCoreDriver* driver = Pc386CdDriver();
+	if (!driver) return {ErrorCode::unsupported_interface, "ATAPI CD-ROM is unavailable", "request"};
+	if (!cd_service_ || !cd_service_->Running())
+		return {ErrorCode::unsupported_interface, "ATAPI CD service is inactive", "request"};
+	// Perform the lock check and disc detachment inside the serialized worker
+	// before notifying the FPGA mailbox so a guest lock prevents mailbox mutation.
+	Error error = cd_service_->EjectDisc(false);
+	if (!error.ok()) return error;
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	error = driver->AtapiCdControl(generated::FesComputerDiskControlEject, deadline);
+	if (error.ok()) cd_base_media_id_.clear();
+	return error;
+}
+
 Error NativeHardware::PrepareInitialComputerMedia(AdmittedCorePackage* package,
 	const InitialComputerMedia& request)
 {
@@ -3167,6 +3356,7 @@ HardwareResult NativeHardware::LoadCoreInternal(
 	ForgetMediaData();
 	ForgetAtaDisk();
 	ForgetPc386Floppies();
+	ForgetPc386Cd();
 	menu_unsafe_=false;
 	admitted->driver_->BeginSession();
 	admitted->context_.generation = generation;
@@ -3294,6 +3484,13 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
 	}
 	admitted->launch_floppies_.clear();
+	if (computer && computer->home_computer() && computer->AtapiCdCapable()) {
+		error = StartPc386Cd(*computer, std::move(admitted->launch_cd_disc_),
+			admitted->launch_cd_base_media_id_);
+		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+			identified.observed_core, "atapi_cd", error});
+		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
+	}
 	if (admitted->dreamcast_) {
 		auto* driver = dynamic_cast<De25DreamcastCoreDriver*>(admitted->driver_);
 		error = driver ? driver->Install(std::move(admitted->dreamcast_), Deadline(clock_, timeouts_.media_io_ms)) :
@@ -3569,6 +3766,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
 		const CoreDriverResult driver = active_driver_->Quiesce(active_context_, deadline);
 		quiesce_mutation = quiesce_mutation || driver.mutation_attempted;
 		log_.Write({"start", "", "", "driver_quiesce", driver.error});
+		StopAtapiCdService();
 		if (driver.error.ok()) {
 			const Error window = ReleaseHpsWindow("start", "", "", true, deadline);
 			if (!window.ok()) return {WithPhase(window, "quiesce"), true, driver.observed_core};
@@ -3580,6 +3778,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
 	}
 	{
 		// The idle image replaces a window machine as a core does.
+		StopAtapiCdService();
 		const Error blocked = ReleaseHpsWindow("start", "", "");
 		if (!blocked.ok()) return {WithPhase(blocked, "quiesce"), quiesce_mutation, ""};
 	}
@@ -3597,6 +3796,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
  ForgetMediaData();
  ForgetAtaDisk();
  ForgetPc386Floppies();
+ ForgetPc386Cd();
  menu_unsafe_=false;session_display_focused_=false;
  if(menu_status_.session)menu_status_={};else menu_status_.available=false;
 	const VideoResult video = idle_video_.BringUp(idle_recipe_,
@@ -3633,21 +3833,21 @@ void NativeHardware::SetSessionDisplayInputFocus(bool launcher_focus)
   input_.SetButtonDeliveryEnabled(enabled);
  }
 }
-// Reads the live display registers and, when the board owns the
-// transmitter, the ADV7513's link, PLL lock and detected mode. A board with
-// no transmitter has a valid display-only sample; a failed read from an owned
-// transmitter makes the sample incomplete.
-bool NativeHardware::ReadIdleDisplayLive(MenuDisplayLive* live)
+namespace {
+bool ReadIdleDisplayLiveStatus(MenuDisplay* menu_display,CoreVideoBringup& game_video,
+ Clock& clock,std::uint32_t core_io_ms,MenuDisplayLive* live,Error* display_error)
 {
- const auto deadline=Deadline(clock_,timeouts_.core_io_ms);
+ if(display_error)*display_error={};
+ const auto deadline=Deadline(clock,core_io_ms);
  MenuDisplayInfo info;
- if(!menu_display_->ReadInfo(deadline,&info).ok())return false;
+ const Error error=menu_display->ReadInfo(deadline,&info);
+ if(!error.ok()){if(display_error)*display_error=error;return false;}
  live->read=true;
  live->enabled=info.enabled&&info.configured;
  live->faulted=info.faulted;live->quiesced=info.quiesced;
  live->displayed_sequence=info.displayed_sequence;live->underflows_total=info.underflows;
  VideoLinkHealth link;
- const Error link_error=game_video_.ReadLinkHealth(deadline,&link);
+ const Error link_error=game_video.ReadLinkHealth(deadline,&link);
  if(!link_error.ok())return link_error.code==ErrorCode::unsupported_interface;
  live->link=true;
  live->hot_plug=(link.status&adv7513::kStatusHpd)!=0;
@@ -3655,6 +3855,15 @@ bool NativeHardware::ReadIdleDisplayLive(MenuDisplayLive* live)
  live->pll_lock=(link.pll&adv7513::kPllLocked)!=0;
  live->vic=std::uint8_t(link.vic_raw>>adv7513::kVicShift);
  return true;
+}
+}
+// Reads the live display registers and, when the board owns the
+// transmitter, the ADV7513's link, PLL lock and detected mode. A board with
+// no transmitter has a valid display-only sample; a failed read from an owned
+// transmitter makes the sample incomplete.
+bool NativeHardware::ReadIdleDisplayLive(MenuDisplayLive* live)
+{
+ return ReadIdleDisplayLiveStatus(menu_display_,game_video_,clock_,timeouts_.core_io_ms,live,nullptr);
 }
 void NativeHardware::LogIdleDisplayLive(const MenuDisplayLive& live)
 {
@@ -3690,7 +3899,57 @@ Error NativeHardware::CheckIdleDisplayHealth()
  // no live reads at all, find its own cached sequence unchanged, call that
  // healthy and start presenting again -- into the loss the runtime gave up
  // on.
- if(!ReadIdleDisplayLive(&live)) {
+ Error read_error;
+ if(!ReadIdleDisplayLiveStatus(menu_display_,game_video_,clock_,timeouts_.core_io_ms,&live,&read_error)) {
+  if(!read_error.ok()&&platform_==NativePlatform::de25_nano&&menu_window_&&menu_window_->FrameMapping()) {
+   live={};
+   live.read=true;
+   live.enabled=false;
+   live.faulted=true;
+   live.quiesced=false;
+   live.displayed_sequence=menu_status_.displayed_sequence;
+   live.underflows_total=menu_status_.live.underflows_total;
+   live.scanout_frame=MenuScanoutFrame::unknown;
+   menu_status_.live=live;
+   menu_health_sampled_=true;
+   menu_health_read_failed_=false;
+   menu_health_sequence_mismatch_=false;
+   LogIdleDisplayLive(live);
+   const std::string lost="DE25 MENU allocation is unready";
+   const Error failure={read_error.code==ErrorCode::none?ErrorCode::io_failed:read_error.code,
+    read_error.message.empty()?lost:read_error.message,"menu"};
+   if(lost==menu_health_unrecoverable_) {
+    menu_status_.live.recovery_abandoned=true;
+    menu_status_.available=false;
+    menu_status_.error=failure;
+    return {};
+   }
+   if(lost==menu_health_reactivated_for_) {
+    menu_health_unrecoverable_=lost;
+    menu_health_reactivated_for_.clear();
+    menu_status_.live.recovery_abandoned=true;
+    menu_status_.available=false;
+    menu_status_.error=failure;
+    log_.Write({"menu_display_health","","fes.menu","latched",
+     {ErrorCode::none,"reactivation did not clear it, so no further reactivation for: "+lost}});
+    return {};
+   }
+   if(!MenuReactivationAllowed()) {
+    menu_status_.live.recovery_abandoned=true;
+    menu_status_.available=false;
+    menu_status_.error=failure;
+    if(!menu_health_budget_logged_) {
+     menu_health_budget_logged_=true;
+     log_.Write({"menu_display_health","","fes.menu","budget",
+      {ErrorCode::none,"idle display reactivation budget is exhausted: "+lost}});
+    }
+    return {};
+   }
+   menu_health_budget_logged_=false;
+   menu_health_reactivated_for_=lost;
+   log_.Write({"menu_display_health","","fes.menu","present",failure});
+   return FailMenuPresent(failure);
+  }
   if(!menu_health_read_failed_){menu_health_read_failed_=true;LogIdleDisplayLive(live);}
   return {};
  }
@@ -3843,7 +4102,18 @@ Error NativeHardware::ShareMenuWindow(int* fd)
 {
  if(!menu_status_.available||menu_unsafe_||!menu_window_)
   return {ErrorCode::busy,"menu presentation unavailable","menu"};
- return menu_window_->Share(fd);
+ const Error error=menu_window_->Share(fd);
+ if(!error.ok()&&platform_==NativePlatform::de25_nano&&menu_window_->FrameMapping()&&
+    error.message.find("DE25 MENU cannot share an unready allocation")==0) {
+  menu_status_.available=false;
+  menu_status_.error=error;
+  if(menu_status_.live.read) {
+   menu_status_.live.enabled=false;
+   menu_status_.live.faulted=true;
+   menu_status_.live.scanout_frame=MenuScanoutFrame::unknown;
+  }
+ }
+ return error;
 }
 Error NativeHardware::MenuBackSlot(std::uint8_t* slot) const
 {
@@ -4005,6 +4275,7 @@ HardwareResult NativeHardware::LoadContainedDevelopmentRBF(const std::string& rb
 	ForgetMediaData();
 	ForgetAtaDisk();
 	ForgetPc386Floppies();
+	ForgetPc386Cd();
 	CoreDriver* driver = ResolveDriver(profile);
 	if (driver == nullptr)
 		return {{ErrorCode::unsupported_abi,

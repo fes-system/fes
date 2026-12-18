@@ -361,8 +361,12 @@ Error ParseMediaUnitOperation(const json::Value& root, const std::string& operat
 		const std::string* path = nullptr;
 		if (!StringMember(root, "path", &path, &error)) return error;
 		const auto* size = Find(root, "size");
+		const std::int64_t min_bytes = unit->integer_value == FesComputerAtapiCdUnit
+			? FesComputerAtapiCdMinBytes : FesComputerMediaMinBytes;
+		const std::int64_t max_bytes = unit->integer_value == FesComputerAtapiCdUnit
+			? FesComputerAtapiCdMaxBytes : FesComputerMediaMaxBytes;
 		if (!Path(*path) ||
-			!BoundedInteger(size, FesComputerMediaMinBytes, FesComputerMediaMaxBytes))
+			!BoundedInteger(size, min_bytes, max_bytes))
 			return Invalid("invalid media unit path or size");
 		parsed->media_path = *path;
 		parsed->media_size = static_cast<std::uint32_t>(size->integer_value);

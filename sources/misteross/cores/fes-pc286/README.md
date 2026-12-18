@@ -999,6 +999,11 @@ Misses and stalled writes can still extend a bus cycle. Run
 `make sim-fes-pc286-memory` for the slow DDR, partial write, alias,
 eviction and restart cases.
 
+That target also runs a CPU memory-path test with a cold instruction
+stream and repeated reads and writes to one data line. It compares two
+DDR response latencies, checks that the slow response adds fetch waits,
+and checks the cached data reads and write-through result.
+
 For a longer check, run the full system bench with the scheduled CPU
 from the same project. This replaces the native simulation CPU with
 the generated one and drives the real AT logic from its bus pins.

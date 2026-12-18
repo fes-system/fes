@@ -1127,6 +1127,19 @@ void TestComputerCompatibilityComposesRecognizedInterfaces()
 		disk.interfaces.push_back({"fes.media.apple2-floppy", 1, 0, true});
 		assert(check(disk).code == mister::ErrorCode::unsupported_interface);
 	}
+	{
+		// ATAPI CD-ROM (unit 3) requires fes.computer 1.1 and fes.memory.hps-ddr.
+		auto cd = descriptor;
+		cd.abi.minor = 1;
+		cd.interfaces.erase(std::remove_if(cd.interfaces.begin(), cd.interfaces.end(),
+			[](const Interface& i) { return i.id == "fes.media.apple2-floppy"; }), cd.interfaces.end());
+		cd.interfaces.push_back({"fes.media.atapi-cd", 1, 0, true});
+		assert(check(cd).code == mister::ErrorCode::unsupported_interface);
+		cd.interfaces.push_back({"fes.memory.hps-ddr", 1, 0, true});
+		assert(check(cd).ok());
+		cd.abi.minor = 0;
+		assert(check(cd).code == mister::ErrorCode::unsupported_abi);
+	}
 	for (const auto* id : {"fes.rtc.wall-clock"}) {
 		auto high = descriptor;
 		high.abi.minor = 1;

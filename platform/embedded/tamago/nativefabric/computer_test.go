@@ -89,6 +89,15 @@ func (c *computerCPU) Invoke(r [7]uint64) ([4]uint64, error) {
 		c.state.NeverEnabled = false
 		flags = c.state.ResetMask | uint32(c.state.Capabilities.FabricHandshake)<<g.FesEmbeddedBridgeFabricShift | g.FesEmbeddedBridgeMastersContained
 		return reply(), nil
+	case uint64(g.FesEmbeddedBridgeRelease | 8<<g.FesEmbeddedBridgeReleaseShift):
+		if c.state.ResetMask != 13 {
+			return [4]uint64{}, errors.New("DDR release before control-only")
+		}
+		c.state.Generation++
+		c.state.ResetMask = 5
+		c.state.MastersContained = false
+		flags = c.state.ResetMask | uint32(c.state.Capabilities.FabricHandshake)<<g.FesEmbeddedBridgeFabricShift
+		return reply(), nil
 	case uint64(g.FesEmbeddedBridgeClose | g.FesEmbeddedBridgeRequestHeld):
 		c.closes++
 		if c.loseClose {
@@ -104,13 +113,29 @@ func (c *computerCPU) Invoke(r [7]uint64) ([4]uint64, error) {
 			flags &^= g.FesEmbeddedBridgeDataHeld
 		}
 		return reply(), nil
+	case uint64(g.FesEmbeddedBridgeClose):
+		c.closes++
+		if c.loseClose {
+			return [4]uint64{}, errors.New("lost close")
+		}
+		if c.state.ResetMask != 5 {
+			return [4]uint64{}, errors.New("close was not active data window")
+		}
+		c.state.Generation++
+		c.state.ResetMask = 15
+		c.state.MastersContained = true
+		flags = 15 | uint32(c.state.Capabilities.FabricHandshake)<<g.FesEmbeddedBridgeFabricShift | g.FesEmbeddedBridgeMastersContained | g.FesEmbeddedBridgeProducersQuiescent | 8<<g.FesEmbeddedBridgeDrainShift
+		if c.badClosure {
+			flags &^= 8 << g.FesEmbeddedBridgeDrainShift
+		}
+		return reply(), nil
 	default:
 		return [4]uint64{}, errors.New("computer attempted unqualified data release or configuration")
 	}
 }
 func (c *computerCPU) ReadPhysical32(address uint64) (uint32, error) {
 	c.reads++
-	if c.state.ResetMask != 13 || address < 0x20010300 || address >= 0x20010320 {
+	if (c.state.ResetMask != 13 && c.state.ResetMask != 5) || address < 0x20010300 || address >= 0x20010320 {
 		return 0, errors.New("invalid computer physical aperture")
 	}
 	if c.changeAfterRead {
@@ -145,7 +170,7 @@ func (c *computerCPU) ReadPhysical32(address uint64) (uint32, error) {
 }
 func (c *computerCPU) WritePhysical32(address uint64, word uint32) error {
 	c.writes++
-	if c.state.ResetMask != 13 || address != 0x2001030c {
+	if (c.state.ResetMask != 13 && c.state.ResetMask != 5) || address != 0x2001030c {
 		return errors.New("invalid computer write")
 	}
 	if c.port != nil {

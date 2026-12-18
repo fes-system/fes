@@ -154,19 +154,41 @@ static void window(unsigned problem)
  reconfigure(FES_NANO_PROGRAM_ROLE_SPECTRUM48,10);
 #endif
  assert(!fes_nano_menu_mac_admit() && registers[0x98/4]==8 && fes_nano_menu_mac_source_safe());
- lifecycle_active_reader=1;lifecycle_return();assert(fes_nano_owned_bridges.state.generation==15 && !fes_nano_menu_mac_admit());
+ lifecycle_active_reader=1;lifecycle_return();
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+ assert(fes_nano_owned_bridges.state.generation==16 && !fes_nano_menu_mac_admit() && !pr_state.scanout_ste_live && test_mac_load(0x94010000+832)==1ULL);
+ reconfigure(FES_NANO_PROGRAM_ROLE_MENU,16);
+#else
+ assert(fes_nano_owned_bridges.state.generation==15 && !fes_nano_menu_mac_admit());
  reconfigure(FES_NANO_PROGRAM_ROLE_MENU,15);
+#endif
  displayed=0;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+ assert(lifecycle_control(FES_EMBEDDED_BRIDGE_CONTROL,17,16,r) && !r[0]);
+#else
  assert(lifecycle_control(FES_EMBEDDED_BRIDGE_CONTROL,17,15,r) && !r[0]);
+#endif
  assert(lifecycle_control(FES_EMBEDDED_BRIDGE_RELEASE | (8ULL<<FES_EMBEDDED_BRIDGE_RELEASE_SHIFT),17,r[3],r) && !r[0]);
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+ assert(!fes_nano_menu_mac_admit() && mac_window.generation==16 && registers[0x98/4]==10);
+#else
  assert(!fes_nano_menu_mac_admit() && mac_window.generation==15 && registers[0x98/4]==10);
+#endif
  displayed=1;
  uint64_t returned=fes_nano_owned_mac.generation;
  assert(fes_nano_menu_mac_admit()==1 && !invoke(FES_EMBEDDED_MAC_ACQUIRE,returned));
  fes_mac_fixture_driver_start();
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+ assert(!invoke(FES_EMBEDDED_MAC_CONFIRM,returned+1) && menu_mac.vmid==3+returned/3 && menu_mac.menu_generation==16);
+#else
  assert(!invoke(FES_EMBEDDED_MAC_CONFIRM,returned+1) && menu_mac.vmid==3+returned/3 && menu_mac.menu_generation==15);
+#endif
  fes_mac_fixture_driver_stop();
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
  assert(!invoke(FES_EMBEDDED_MAC_STOP,returned+2) && registers[0x98/4]==4 && registers[0x9c/4]==4);
+#else
+ assert(!invoke(FES_EMBEDDED_MAC_STOP,returned+2) && registers[0x98/4]==4 && registers[0x9c/4]==4);
+#endif
  assert(fes_nano_menu_mac_source_safe() && fes_mac_fixture_restored());
 }
 int main(void)

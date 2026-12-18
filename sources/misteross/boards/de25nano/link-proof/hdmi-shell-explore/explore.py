@@ -1094,10 +1094,11 @@ def cmd_stage_b2(args):
     spectrum_qsf = _persona_staging().stage_spectrum_sources(project, output)
     c64_qsf = _persona_staging().stage_c64_sources(project, output)
     pcxt_qsf = _persona_staging().stage_pcxt_sources(project, output)
+    atari_st_qsf = _persona_staging().stage_atari_st_sources(project, output)
 
     common, partition, sdc_lines = split_qsf((project / "golden_top.qsf").read_text())
     reserved = region_qsf(placement, routing)
-    revs = ("pr_base_b2", "persona_idle_b2", "persona_zx81_b2", "persona_486sx_b2", "persona_pong_b2", "persona_riscv_b2", "persona_spectrum_b2", "persona_c64_b2", "persona_pcxt_b2")
+    revs = ("pr_base_b2", "persona_idle_b2", "persona_zx81_b2", "persona_486sx_b2", "persona_pong_b2", "persona_riscv_b2", "persona_spectrum_b2", "persona_c64_b2", "persona_pcxt_b2", "persona_atari_st_b2")
     (project / f"{PROJECT}.qpf").write_text(
         'QUARTUS_VERSION = "26.3"\n' + "".join(f'PROJECT_REVISION = "{r}"\n' for r in revs)
     )
@@ -1160,6 +1161,13 @@ def cmd_stage_b2(args):
         'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
         partition + pcxt_qsf +
         'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_pcxt -to slot_inst\n' +
+        sdc_lines
+    )
+    (project / "persona_atari_st_b2.qsf").write_text(
+        common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
+        'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
+        partition + atari_st_qsf +
+        'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_atari_st -to slot_inst\n' +
         sdc_lines
     )
 
@@ -1242,6 +1250,7 @@ def cmd_package_b2(args: argparse.Namespace) -> None:
         "persona_spectrum_b2.slot0.rbf",
         "persona_c64_b2.slot0.rbf",
         "persona_pcxt_b2.slot0.rbf",
+        "persona_atari_st_b2.slot0.rbf",
     )
     for req in (src_qsf, src_boot, src_sof, *(src_out / n for n in slot_names)):
         if not req.is_file():

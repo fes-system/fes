@@ -258,10 +258,29 @@ func (p *programService) hdmiPrShellSwitchLocked(
 		return session.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "persistent HDMI+PR shell is not active"}
 	}
 	requiresWindow := req.RequiresHpsWindow
-	if strings.EqualFold(req.Persona, "486sx") || strings.EqualFold(req.Persona, "fes.pc386") {
+	if strings.EqualFold(req.Persona, "486sx") || strings.EqualFold(req.Persona, "fes.pc386") ||
+		strings.EqualFold(req.Persona, "atari_st") || strings.EqualFold(req.Persona, "fes.atari-st") {
 		requiresWindow = true
 	}
-	st, err := session.SwitchPersona(ctx, req.Persona, requiresWindow)
+	var firmware []byte
+	if req.FirmwarePath != "" {
+		if p.prShellStore == nil {
+			return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "firmware store unavailable"}
+		}
+		var unlock func()
+		if p.store != nil && p.store.Shared() {
+			unlock = p.lockSharedStorage()
+		}
+		var err error
+		firmware, err = p.prShellStore.ReadFirmware(ctx, req.FirmwarePath)
+		if unlock != nil {
+			unlock()
+		}
+		if err != nil {
+			return session.Status(), prShellSessionAPIError(err)
+		}
+	}
+	st, err := session.SwitchPersonaWithFirmware(ctx, req.Persona, requiresWindow, firmware)
 	st.Supported = true
 	p.viewMu.Lock()
 	if st.PackageID == "" {
