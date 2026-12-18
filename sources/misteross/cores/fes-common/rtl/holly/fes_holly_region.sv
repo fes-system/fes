@@ -68,7 +68,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
         MOD_SCOPE, MOD_WAIT, MOD_CLASSIFY, MOD_HEADER, MOD_MERGE, MOD_APPLY,
         MOD_CLIP_START, MOD_CLIP_NEXT, TEX_Q_TAIL, TAG_DRAIN} state_t;
     state_t state;
-    logic [22:0] region_ptr, object_ptr, block_ptr, word_ptr;
+    logic [22:0] region_cursor, object_ptr, block_ptr, word_ptr;
     logic [22:0] origin;
     logic [2:0] list_word, field_index, skip;
     logic [1:0] vertex_index, header_word;
@@ -605,9 +605,23 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     assert property (@(posedge clk) disable iff (reset) batch_wait_lookup |-> !valid);
     assert property (@(posedge clk) disable iff (reset) !(batch_hit_word && batch_raw_word));
 `endif
+    // Both region headers and list pointers are committed cursor values.
+    // Move the cursor on the same edges that advance the list and region.
+    logic [22:0] list_step;
+    always_comb begin
+        list_step = 23'd4;
+        if (list_word == 5)
+            list_step = mod_tile ? -23'd12 : -23'd8;
+        else if (six && mod_tile && list_word == 1)
+            list_step = 23'd16;
+        else if (six && !mod_tile && list_word == 2)
+            list_step = 23'd12;
+    end
+    wire [22:0] region_step = state == NEXT_REGION && six ? 23'd8 :
+                              state == NEXT_LIST ? list_step : 23'd4;
+    wire [22:0] next_region_cursor = region_cursor + region_step;
     always_comb case (state)
-        REGION: address = region_ptr;
-        POINTER: address = region_ptr + (23'(list_word)<<2);
+        REGION, POINTER: address = region_cursor;
         OBJECT: address = object_ptr;
         default: address = word_ptr;
     endcase
@@ -698,7 +712,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
         end else if (mod_active && !shadow_roster_valid) state <= FAILED;
         else case (state)
             IDLE: if (start) begin
-                region_ptr <= region_base;
+                region_cursor <= region_base;
                 origin <= {render_context[2:0],20'd0};
                 six <= six_words;
                 presort <= feed_presort;
@@ -730,6 +744,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
             BG_FIRST: if (accepted) state <= BG_SECOND;
             BG_SECOND: if (accepted) state <= POINTER;
             REGION: if (ready) begin
+                region_cursor <= next_region_cursor;
                 auto_sort <= !(six ? rdata[29] : presort);
                 entry_count <= 0;
                 output_index <= 0;
@@ -1019,6 +1034,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 state <= no_writeout ? NEXT_REGION : WRITEOUT;
             else begin
                 resolving <= 0;
+                region_cursor <= next_region_cursor;
                 // In a six-word region the PT pointer is stored last, but
                 // its accepted fragments must set depth before transparency.
                 if (mod_tile) list_word <= list_word == 1 && six ? 3'd5 :
@@ -1074,7 +1090,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
             end
             WRITEOUT: if (accepted) state <= NEXT_REGION;
             NEXT_REGION: begin
-                region_ptr <= region_ptr + (six ? 23'd24 : 23'd20);
+                region_cursor <= next_region_cursor;
                 state <= last_region ? FINISH : REGION;
             end
             FINISH: state <= IDLE;

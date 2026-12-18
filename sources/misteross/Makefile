@@ -3064,8 +3064,8 @@ pc286-test-rom:
 	objcopy -O binary -j .text $(PC286_NATIVE_BUILD)/bootstrap.o $(PC286_NATIVE_BUILD)/bootstrap.bin
 	mcopy -o -i $(PC286_FLOPPY) ::KERNEL.SYS $(PC286_NATIVE_BUILD)/kernel.sys
 
-.PHONY: sim-fes-pc286-memory
-sim-fes-pc286-memory:
+.PHONY: sim-fes-pc286-memory sim-fes-pc286-memory-path
+sim-fes-pc286-memory: sim-fes-pc286-memory-path
 	mkdir -p $(PC286_NATIVE_BUILD)/memory
 	$(VERILATOR) --cc --exe --build -Wall --top-module pc286_memory \
 		--Mdir $(PC286_NATIVE_BUILD)/memory $(VERILATOR_WAIVERS) \
@@ -3073,6 +3073,18 @@ sim-fes-pc286-memory:
 		$(abspath $(PC286)/sim/memory_tb.cpp)
 	printf '@0000 1234\n@0800 abcd\n@17ff 0\n' >$(PC286_NATIVE_BUILD)/memory/test.hex
 	cd $(PC286_NATIVE_BUILD)/memory && ./Vpc286_memory
+
+sim-fes-pc286-memory-path:
+	mkdir -p $(PC286_NATIVE_BUILD)/memory-path
+	$(VERILATOR) --cc --exe --build -Wall --top-module pc286_memory_path_tb \
+		--Mdir $(PC286_NATIVE_BUILD)/memory-path $(VERILATOR_WAIVERS) \
+		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt \
+		$(if $(VERILATOR_PROCASSINIT),$(PC286_AT)/sim/pc386_verilator_5054.vlt $(PC286)/sim/pc286_verilator_5054.vlt) \
+		$(PC286_NATIVE_RTL) $(PC286_AT)/rtl/pc386_rate.sv $(PC286_AT)/rtl/pc386_rom.sv \
+		$(PC286)/rtl/pc286_native_cpu.sv $(PC286)/rtl/pc286_at_bus.sv $(PC286)/rtl/pc286_memory.sv \
+		$(PC286)/sim/pc286_memory_path_tb.sv $(abspath $(PC286)/sim/pc286_memory_path_tb.cpp)
+	printf '@17ff\n000000000000000000000000000100ea\n' >$(PC286_NATIVE_BUILD)/memory-path/test.hex
+	cd $(PC286_NATIVE_BUILD)/memory-path && ./Vpc286_memory_path_tb
 
 sim-fes-pc286-native: pc286-test-rom sim-fes-pc286-fabric sim-fes-pc286-at-bus sim-fes-pc286-refresh sim-fes-pc286-memory
 	mkdir -p $(PC286_NATIVE_BUILD)/obj
@@ -3311,7 +3323,7 @@ sim-fes-pc386-boot:
 sim-fes-pc386-fesenv:
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_pc386.py --suite boot --image games --type 'set|' \
-		--expect 'BLASTER=A220 I7 D1 T3' --limit-seconds 10 --download --verilator "$(VERILATOR)"
+		--expect 'BLASTER=A220 I7 D1 H5 T6' --limit-seconds 10 --download --verilator "$(VERILATOR)"
 
 sim-fes-pc386-mem:
 	$(require_local_sim)

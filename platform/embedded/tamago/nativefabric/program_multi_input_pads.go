@@ -25,9 +25,9 @@ const (
 	tamagoStickZone           = int16(16384)
 )
 
-var menuPadEventNames = [10]string{"up", "down", "left", "right", "return", "escape", "x", "i", "[", "]"}
+var menuPadEventNames = [11]string{"up", "down", "left", "right", "return", "escape", "x", "i", "[", "]", "o"}
 
-func appendPadMenuEdges(events []input.Event, prev, next [10]bool) ([]input.Event, [10]bool) {
+func appendPadMenuEdges(events []input.Event, prev, next [11]bool) ([]input.Event, [11]bool) {
 	for i, down := range next {
 		if down && !prev[i] {
 			events = append(events, input.Event{Key: menuPadEventNames[i]})
@@ -233,7 +233,10 @@ func (p *ProgramMultiInputPlatform) syncTenfootPadTopology(force bool) {
 		info := tamagoPadInfo(dev)
 		tracked, exists := p.pads[dev.ID]
 		if !exists {
-			tracked = &trackedMultiPad{info: info}
+			tracked = &trackedMultiPad{
+				info:          info,
+				settingsCombo: multiPadSettingsCombo(info, p.padProfiles[info.GUID]),
+			}
 			p.pads[dev.ID] = tracked
 			app.SetPadInfo(dev.ID, info)
 			app.AttachInput(tenfoot.InputGamepad, dev.ID)
@@ -242,23 +245,29 @@ func (p *ProgramMultiInputPlatform) syncTenfootPadTopology(force bool) {
 			if tracked.learning {
 				app.DetachInput(tenfoot.InputGamepad, dev.ID)
 			}
-			tracked = &trackedMultiPad{info: info}
+			tracked = &trackedMultiPad{
+				info:          info,
+				settingsCombo: multiPadSettingsCombo(info, p.padProfiles[info.GUID]),
+			}
 			p.pads[dev.ID] = tracked
 			app.SetPadInfo(dev.ID, info)
 			app.AttachInput(tenfoot.InputGamepad, dev.ID)
 		} else if tracked.info != info {
 			tracked.info = info
+			tracked.settingsCombo = multiPadSettingsCombo(info, p.padProfiles[info.GUID])
 			app.SetPadInfo(dev.ID, info)
 		}
 		tracked.seen = true
 
 		if tracked.profileGen == 0 {
-			prof, err := compileMultiProfile(p.padProfiles[info.GUID])
+			rawProf := p.padProfiles[info.GUID]
+			prof, err := compileMultiProfile(rawProf)
 			if err == nil {
 				tracked.profile = prof
 			} else {
 				tracked.profile = nil
 			}
+			tracked.settingsCombo = multiPadSettingsCombo(info, rawProf)
 			tracked.profileGen = p.padProfilesGen
 		}
 	}
@@ -283,12 +292,14 @@ func (p *ProgramMultiInputPlatform) processPadStates(states []usbhub.GamepadPadS
 			continue
 		}
 		if (tracked.profileGen == 0 || tracked.profileGen != p.padProfilesGen) && padStateNeutral(st) {
-			prof, err := compileMultiProfile(p.padProfiles[tracked.info.GUID])
+			rawProf := p.padProfiles[tracked.info.GUID]
+			prof, err := compileMultiProfile(rawProf)
 			if err == nil {
 				tracked.profile = prof
 			} else {
 				tracked.profile = nil
 			}
+			tracked.settingsCombo = multiPadSettingsCombo(tracked.info, rawProf)
 			tracked.profileGen = p.padProfilesGen
 		}
 
@@ -496,30 +507,71 @@ func usbGamepadStateFromControls(c map[remoteinput.Code]bool) usb.GamepadState {
 	return (controllers.State{Buttons: btns}).ToUSBGamepadState()
 }
 
-func (p *ProgramMultiInputPlatform) effectiveControllerPortsFromStates(base [usbhub.MaxPlayerPorts]uint8, states []usbhub.GamepadPadState) [usbhub.MaxPlayerPorts]uint8 {
-	ports := base
+func (p *ProgramMultiInputPlatform) effectiveControllerPortsFromStates(base [usbhub.MaxPlayerPorts]uint8, states []usbhub.GamepadPadState) [usbhub.MaxPlayerPorts]uint16 {
+	var ports [usbhub.MaxPlayerPorts]uint16
+	for i, v := range base {
+		ports[i] = uint16(v)
+	}
 	for _, st := range states {
 		if st.Player < 1 || st.Player > usbhub.MaxPlayerPorts {
 			continue
 		}
 		tracked := p.pads[st.ID]
+		if p.misterShell {
+			var prof *multiPadProfile
+			if tracked != nil {
+				prof = tracked.profile
+			}
+			ports[st.Player-1] = computerMask12FromControls(remappedControls(st, prof))
+			continue
+		}
 		if tracked == nil || tracked.profile == nil {
 			continue
 		}
-		ports[st.Player-1] = computerMaskFromControls(remappedControls(st, tracked.profile))
+		ports[st.Player-1] = uint16(computerMaskFromControls(remappedControls(st, tracked.profile)))
 	}
 	return ports
 }
 
-func (p *ProgramMultiInputPlatform) menuControlsFromPadStates(states []usbhub.GamepadPadState) [10]bool {
-	var held [10]bool
+func multiPadSettingsCombo(info tenfoot.PadInfo, profile inputmap.Profile) bool {
+	switch profile.SettingsCombo {
+	case inputmap.SettingsComboSelectStart:
+		return true
+	case inputmap.SettingsComboOff:
+		return false
+	default:
+		return info.NoGuide
+	}
+}
+
+func (p *ProgramMultiInputPlatform) settingsComboPressed(states []usbhub.GamepadPadState) bool {
+	if p == nil || p.cfg.App == nil {
+		return false
+	}
+	for _, st := range states {
+		tracked := p.pads[st.ID]
+		if tracked == nil || tracked.learning || !tracked.settingsCombo {
+			continue
+		}
+		c := remappedControls(st, tracked.profile)
+		if c[remoteinput.ButtonSelect] && c[remoteinput.ButtonStart] {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *ProgramMultiInputPlatform) menuControlsFromPadStates(states []usbhub.GamepadPadState) [11]bool {
+	var held [11]bool
 	for _, st := range states {
 		var profile *multiPadProfile
+		var settingsCombo bool
 		if tracked := p.pads[st.ID]; tracked != nil {
 			if tracked.learning {
 				continue
 			}
 			profile = tracked.profile
+			settingsCombo = tracked.settingsCombo
 		}
 		c := remappedControls(st, profile)
 		if c[remoteinput.ButtonDPadUp] {
@@ -551,6 +603,9 @@ func (p *ProgramMultiInputPlatform) menuControlsFromPadStates(states []usbhub.Ga
 		}
 		if c[remoteinput.ButtonR] {
 			held[9] = true
+		}
+		if settingsCombo && c[remoteinput.ButtonSelect] && c[remoteinput.ButtonStart] {
+			held[10] = true
 		}
 	}
 	return held
@@ -608,6 +663,23 @@ func remappedControls(st usbhub.GamepadPadState, profile *multiPadProfile) map[r
 	return out
 }
 
+func computerMask12FromControls(c map[remoteinput.Code]bool) uint16 {
+	mask := uint16(computerMaskFromControls(c))
+	if c[remoteinput.ButtonX] {
+		mask |= 1 << 8
+	}
+	if c[remoteinput.ButtonY] {
+		mask |= 1 << 9
+	}
+	if c[remoteinput.ButtonL] {
+		mask |= 1 << 10
+	}
+	if c[remoteinput.ButtonR] {
+		mask |= 1 << 11
+	}
+	return mask
+}
+
 func computerMaskFromControls(c map[remoteinput.Code]bool) uint8 {
 	var mask uint8
 	if c[remoteinput.ButtonDPadUp] {
@@ -654,6 +726,7 @@ func tamagoPadInfo(dev usbhub.GamepadDevice) tenfoot.PadInfo {
 		Family:     tamagoPromptFamily(dev.Kind, dev.Vendor),
 		Recognised: dev.Kind != controllers.KindGenericHID && dev.Kind != controllers.KindUnknown,
 		Bluetooth:  dev.Bluetooth,
+		NoGuide:    dev.Kind == controllers.KindGenericHID || dev.Kind == controllers.KindUnknown,
 		Player:     dev.Player,
 	}
 }

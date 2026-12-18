@@ -69,14 +69,15 @@ type ProgramMultiConfig struct {
 }
 
 type trackedMultiPad struct {
-	info       tenfoot.PadInfo
-	buttons    controllers.Button
-	rawButtons uint32
-	axes       [6][2]bool
-	profile    *multiPadProfile
-	profileGen uint64
-	learning   bool
-	seen       bool
+	info          tenfoot.PadInfo
+	buttons       controllers.Button
+	rawButtons    uint32
+	axes          [6][2]bool
+	profile       *multiPadProfile
+	profileGen    uint64
+	settingsCombo bool
+	learning      bool
+	seen          bool
 }
 
 // ProgramMultiInputPlatform routes live-hotplugged wired USB keyboards, wired
@@ -97,15 +98,18 @@ type ProgramMultiInputPlatform struct {
 	boundary          uint64
 	menuKB            usb.BootKeyboard
 	coreKB            usb.BootKeyboard
-	menuPadPressed    [10]bool
+	menuPadPressed    [11]bool
 	kbRows            [9]uint16
 	padRows           [9]uint16
 	rawCtrlPorts      [usbhub.MaxPlayerPorts]uint8
-	ctrlPorts         [usbhub.MaxPlayerPorts]uint8
-	nativeControllers bool
-	nativeMouse       bool
-	multiMedia        bool
-	mouseButtons      uint8
+	ctrlPorts         [usbhub.MaxPlayerPorts]uint16
+	nativeControllers     bool
+	misterShell           bool
+	nativeMouse           bool
+	multiMedia            bool
+	sessionDisplayCapable bool
+	overlayFocused        bool
+	mouseButtons          uint8
 	prevHome          bool
 	kbArmed           bool
 	padArmed          bool
@@ -384,7 +388,7 @@ func (p *ProgramMultiInputPlatform) neutralizeControllerPorts(ctx context.Contex
 			return err
 		}
 	}
-	p.ctrlPorts = [usbhub.MaxPlayerPorts]uint8{}
+	p.ctrlPorts = [usbhub.MaxPlayerPorts]uint16{}
 	return nil
 }
 
@@ -409,12 +413,12 @@ func (p *ProgramMultiInputPlatform) neutralizeCore(ctx context.Context) error {
 	return p.neutralizeMouse(ctx)
 }
 
-func (p *ProgramMultiInputPlatform) writeControllerPorts(ctx context.Context, next [usbhub.MaxPlayerPorts]uint8) error {
+func (p *ProgramMultiInputPlatform) writeControllerPorts(ctx context.Context, next [usbhub.MaxPlayerPorts]uint16) error {
 	for port := uint8(0); port < uint8(cg.FesComputerControllerPortCount) && int(port) < len(next); port++ {
 		if next[port] == p.ctrlPorts[port] {
 			continue
 		}
-		if err := p.backend.service.ControllerButtons(ctx, p.session, port, uint16(next[port])); err != nil {
+		if err := p.backend.service.ControllerButtons(ctx, p.session, port, next[port]); err != nil {
 			return err
 		}
 		p.ctrlPorts[port] = next[port]

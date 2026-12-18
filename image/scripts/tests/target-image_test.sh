@@ -233,6 +233,109 @@ for invalid in missing malformed; do
     exit 1
   fi
 done
+# Reject TARGET_IMAGE_SMOKE_FAILED even if TARGET_IMAGE_SMOKE_READY also appears.
+cp "$fixture/smoke-lf.log" "$fixture/smoke-with-failed.log"
+printf '%s\n' 'TARGET_IMAGE_SMOKE_FAILED mount=/run type=ext4' >> "$fixture/smoke-with-failed.log"
+if TARGET_IMAGE_TEST_MODE=1 sh "$repo/scripts/qemu-smoke-target-image.sh" \
+  --verify-log native-dev "$fixture/smoke-with-failed.log" >/dev/null 2>&1; then
+  echo 'QEMU smoke accepted TARGET_IMAGE_SMOKE_FAILED alongside READY' >&2
+  exit 1
+fi
+# Test mode gate and bounded observer contract (#279).
+grep -Fq 'SMOKE_TIMEOUT_SECONDS=120' "$smoke_script"
+grep -Fq 'printk.time=1' "$smoke_script"
+if sh "$smoke_script" --observe-command native-dev "$fixture/obs-unauth.log" 5 0.1 1 -- true >/dev/null 2>&1; then
+  echo 'observe-command accepted without TARGET_IMAGE_TEST_MODE=1' >&2
+  exit 1
+fi
+# 1. Early stop on CRLF sentinel + phase logging + child reap.
+obs_start=$(python3 -c 'import time; print(int(time.monotonic()))')
+TARGET_IMAGE_TEST_MODE=1 sh "$smoke_script" --observe-command native-dev \
+  "$fixture/obs-pass.log" 30 0.1 1 -- python3 -c "
+import os, signal, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+open('$fixture/obs-pass.pid', 'w').write(str(os.getpid()))
+lines = [
+    'Linux version 6.1',
+    'VFS: Mounted root (ext4 filesystem) readonly.',
+    'mister-network: eth0 did not appear within 10 seconds',
+    'Starting bluetoothd: OK',
+    'TARGET_IMAGE_SMOKE_ROOT options=ro,noatime',
+    'TARGET_IMAGE_SMOKE_VOLATILE /run /tmp /var/log writable tmpfs',
+    'TARGET_IMAGE_SMOKE_DBUS machine-id and system bus ready',
+    'TARGET_IMAGE_SMOKE_READY',
+]
+import sys
+for line in lines:
+    sys.stdout.write(line + '\\r\\n')
+sys.stdout.flush()
+time.sleep(60)
+" > "$fixture/obs-pass.out" 2> "$fixture/obs-pass.err"
+obs_elapsed=$(python3 -c "import time; print(int(time.monotonic()) - $obs_start)")
+test "$obs_elapsed" -lt 10
+grep -Fq 'reason=sentinel' "$fixture/obs-pass.out"
+grep -Fq 'smoke_ready:' "$fixture/obs-pass.out"
+if kill -0 "$(cat "$fixture/obs-pass.pid")" 2>/dev/null; then
+  echo 'sentinel observer left child alive' >&2
+  exit 1
+fi
+# 2. Timeout without sentinel falls back to SIGKILL, reports phase + last line.
+if TARGET_IMAGE_TEST_MODE=1 sh "$smoke_script" --observe-command native-dev \
+  "$fixture/obs-timeout.log" 0.3 0.1 0.2 -- python3 -c "
+import os, signal, sys, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+open('$fixture/obs-timeout.pid', 'w').write(str(os.getpid()))
+sys.stdout.write('Starting bluetoothd: OK\nStarting network: FAIL\n')
+sys.stdout.flush()
+time.sleep(60)
+" > "$fixture/obs-timeout.out" 2> "$fixture/obs-timeout.err"; then
+  echo 'timeout observer passed without sentinel' >&2
+  exit 1
+fi
+grep -Fq 'reason=timeout' "$fixture/obs-timeout.err"
+grep -Fq 'bluetoothd:' "$fixture/obs-timeout.err"
+grep -Fq "last_line='Starting network: FAIL'" "$fixture/obs-timeout.err"
+grep -Fq 'did not reach the smoke sentinel' "$fixture/obs-timeout.err"
+if kill -0 "$(cat "$fixture/obs-timeout.pid")" 2>/dev/null; then
+  echo 'timeout observer left SIGTERM-ignoring child alive' >&2
+  exit 1
+fi
+# 3. Early non-zero exit without sentinel fails promptly.
+if TARGET_IMAGE_TEST_MODE=1 sh "$smoke_script" --observe-command native-dev \
+  "$fixture/obs-early.log" 10 0.1 0.2 -- python3 -c 'import sys; print("Linux version 6.1"); sys.exit(7)' \
+  > "$fixture/obs-early.out" 2> "$fixture/obs-early.err"; then
+  echo 'early exit observer passed' >&2
+  exit 1
+fi
+grep -Fq 'reason=exited-early(rc=7)' "$fixture/obs-early.err"
+# 4. Non-zero self-exit after sentinel fails.
+if TARGET_IMAGE_TEST_MODE=1 sh "$smoke_script" --observe-command native-dev \
+  "$fixture/obs-nz.log" 10 0.5 0.2 -- python3 -c '
+import sys
+for line in (
+    "TARGET_IMAGE_SMOKE_ROOT options=ro,noatime",
+    "TARGET_IMAGE_SMOKE_VOLATILE /run /tmp /var/log writable tmpfs",
+    "TARGET_IMAGE_SMOKE_DBUS machine-id and system bus ready",
+    "TARGET_IMAGE_SMOKE_READY",
+):
+    print(line, flush=True)
+sys.exit(9)
+' > "$fixture/obs-nz.out" 2> "$fixture/obs-nz.err"; then
+  echo 'post-sentinel nonzero exit observer passed' >&2
+  exit 1
+fi
+grep -Fq 'reason=exited-nonzero(rc=9)' "$fixture/obs-nz.err"
+# 5. Failed sentinel stops promptly and fails verification.
+if TARGET_IMAGE_TEST_MODE=1 sh "$smoke_script" --observe-command native-dev \
+  "$fixture/obs-failed.log" 10 0.1 0.2 -- python3 -c '
+import sys, time
+print("TARGET_IMAGE_SMOKE_FAILED mount=/run type=ext4", flush=True)
+time.sleep(60)
+' > "$fixture/obs-failed.out" 2> "$fixture/obs-failed.err"; then
+  echo 'failed-sentinel observer passed' >&2
+  exit 1
+fi
+grep -Fq 'reason=failed-sentinel' "$fixture/obs-failed.err"
 ! grep -Fq 'FES_IMAGE_WORK = ' "$repo/Makefile"
 cat > "$fixture/fake-container-runtime" <<'RUNTIME'
 #!/bin/sh

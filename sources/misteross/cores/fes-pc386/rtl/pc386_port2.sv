@@ -53,6 +53,22 @@ module pc386_port2 (
     input wire [7:0] fdc_byteenable,
     output wire fdc_waitrequest,
     output wire fdc_readdatavalid,
+    // ATAPI controller: single-beat reads and writes
+    input wire [28:0] atapi_address,
+    input wire [7:0] atapi_burstcount,
+    input wire atapi_read, atapi_write,
+    input wire [63:0] atapi_writedata,
+    input wire [7:0] atapi_byteenable,
+    output wire atapi_waitrequest,
+    output wire atapi_readdatavalid,
+    // CD-DA audio ring reader: bursts up to 32 beats, single-beat status writes
+    input wire [28:0] cdda_address,
+    input wire [7:0] cdda_burstcount,
+    input wire cdda_read, cdda_write,
+    input wire [63:0] cdda_writedata,
+    input wire [7:0] cdda_byteenable,
+    output wire cdda_waitrequest,
+    output wire cdda_readdatavalid,
     // Port 2
     output wire [28:0] address,
     output wire [7:0] burstcount,
@@ -62,29 +78,46 @@ module pc386_port2 (
     input wire waitrequest,
     input wire readdatavalid
 );
-    localparam [2:0] PLANE = 3'd0, PRESENT = 3'd1, CAPTURE = 3'd2, EMS = 3'd3, AUX = 3'd4, FDC = 3'd5;
+    localparam [2:0] PLANE = 3'd0, PRESENT = 3'd1, CAPTURE = 3'd2, EMS = 3'd3, AUX = 3'd4, FDC = 3'd5, ATAPI = 3'd6, CDDA = 3'd7;
     reg granted;
     reg [2:0] owner;
     reg [7:0] write_left;
-    reg fdc_last;                     // the floppy had the last storage grant
+    reg [1:0] storage_rr;             // round-robin cursor across AUX(0), FDC(1), ATAPI(2), CDDA(3)
     wire aux_asks = aux_read || aux_write;
     wire fdc_asks = fdc_read || fdc_write;
+    wire atapi_asks = atapi_read || atapi_write;
+    wire cdda_asks = cdda_read || cdda_write;
+    wire [2:0] storage_choice =
+        (storage_rr == 2'd0) ? (aux_asks ? AUX : fdc_asks ? FDC : atapi_asks ? ATAPI : CDDA) :
+        (storage_rr == 2'd1) ? (fdc_asks ? FDC : atapi_asks ? ATAPI : cdda_asks ? CDDA : AUX) :
+        (storage_rr == 2'd2) ? (atapi_asks ? ATAPI : cdda_asks ? CDDA : aux_asks ? AUX : FDC) :
+                               (cdda_asks ? CDDA : aux_asks ? AUX : fdc_asks ? FDC : ATAPI);
     wire [2:0] choice = plane_read ? PLANE : present_read ? PRESENT : capture_write ? CAPTURE :
-                        ems_read || ems_write ? EMS : fdc_asks && (!aux_asks || !fdc_last) ? FDC : AUX;
-    wire any = plane_read || present_read || capture_write || ems_read || ems_write || aux_asks || fdc_asks;
+                        ems_read || ems_write ? EMS : storage_choice;
+    wire any = plane_read || present_read || capture_write || ems_read || ems_write ||
+               aux_asks || fdc_asks || atapi_asks || cdda_asks;
     assign address = owner == PLANE ? plane_address : owner == PRESENT ? present_address :
                       owner == CAPTURE ? capture_address : owner == EMS ? ems_address :
-                      owner == FDC ? fdc_address : aux_address;
+                      owner == FDC ? fdc_address : owner == ATAPI ? atapi_address :
+                      owner == CDDA ? cdda_address : aux_address;
     assign burstcount = owner == PLANE ? plane_burstcount : owner == PRESENT ? present_burstcount :
                         owner == CAPTURE ? capture_burstcount : owner == EMS ? 8'd1 :
-                        owner == FDC ? (fdc_write ? 8'd1 : fdc_burstcount) : aux_write ? 8'd1 : aux_burstcount;
+                        owner == FDC ? (fdc_write ? 8'd1 : fdc_burstcount) :
+                        owner == ATAPI ? (atapi_write ? 8'd1 : atapi_burstcount) :
+                        owner == CDDA ? (cdda_write ? 8'd1 : cdda_burstcount) :
+                        aux_write ? 8'd1 : aux_burstcount;
     assign read = granted && (owner == PLANE ? plane_read : owner == PRESENT ? present_read :
-                              owner == EMS ? ems_read : owner == FDC ? fdc_read : owner == AUX && aux_read);
+                              owner == EMS ? ems_read : owner == FDC ? fdc_read :
+                              owner == ATAPI ? atapi_read : owner == CDDA ? cdda_read :
+                              owner == AUX && aux_read);
     assign write = granted && (owner == CAPTURE ? capture_write : owner == EMS ? ems_write :
-                               owner == FDC ? fdc_write : owner == AUX && aux_write);
+                               owner == FDC ? fdc_write : owner == ATAPI ? atapi_write :
+                               owner == CDDA ? cdda_write : owner == AUX && aux_write);
     assign writedata = owner == AUX ? aux_writedata : owner == FDC ? fdc_writedata :
+                       owner == ATAPI ? atapi_writedata : owner == CDDA ? cdda_writedata :
                        owner == EMS ? ems_writedata : capture_writedata;
     assign byteenable = owner == AUX ? aux_byteenable : owner == FDC ? fdc_byteenable :
+                        owner == ATAPI ? atapi_byteenable : owner == CDDA ? cdda_byteenable :
                         owner == EMS ? ems_byteenable : 8'hff;
     assign plane_waitrequest = !(granted && owner == PLANE) || waitrequest;
     assign present_waitrequest = !(granted && owner == PRESENT) || waitrequest;
@@ -92,6 +125,8 @@ module pc386_port2 (
     assign ems_waitrequest = !(granted && owner == EMS) || waitrequest;
     assign aux_waitrequest = !(granted && owner == AUX) || waitrequest;
     assign fdc_waitrequest = !(granted && owner == FDC) || waitrequest;
+    assign atapi_waitrequest = !(granted && owner == ATAPI) || waitrequest;
+    assign cdda_waitrequest = !(granted && owner == CDDA) || waitrequest;
     wire read_taken = read && !waitrequest;
     wire write_taken = write && !waitrequest;
 
@@ -110,18 +145,22 @@ module pc386_port2 (
     assign ems_readdatavalid = readdatavalid && head[10:8] == EMS;
     assign aux_readdatavalid = readdatavalid && head[10:8] == AUX;
     assign fdc_readdatavalid = readdatavalid && head[10:8] == FDC;
+    assign atapi_readdatavalid = readdatavalid && head[10:8] == ATAPI;
+    assign cdda_readdatavalid = readdatavalid && head[10:8] == CDDA;
 
     always @(posedge clk) begin
         if (reset) begin
-            granted <= 0; owner <= PLANE; write_left <= 0; returned <= 0; fdc_last <= 0;
+            granted <= 0; owner <= PLANE; write_left <= 0; returned <= 0; storage_rr <= 2'd0;
         end else begin
             if (readdatavalid) returned <= last_beat ? 8'd0 : returned + 8'd1;
             if (!granted) begin
                 // A new grant waits while the read queue is full.
                 if (any && !owners_full) begin
                     granted <= 1; owner <= choice;
-                    if (choice == FDC) fdc_last <= 1;
-                    else if (choice == AUX) fdc_last <= 0;
+                    if (choice == AUX) storage_rr <= 2'd1;
+                    else if (choice == FDC) storage_rr <= 2'd2;
+                    else if (choice == ATAPI) storage_rr <= 2'd3;
+                    else if (choice == CDDA) storage_rr <= 2'd0;
                 end
             end else if (read_taken) granted <= 0;
             else if (write_taken) begin

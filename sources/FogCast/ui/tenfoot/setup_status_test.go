@@ -1,0 +1,213 @@
+package tenfoot
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+)
+
+// The Update step brings the kit up to date one piece at a time: storage
+// first, then kit software, the system image and what is installed.
+func TestSetupNextUpdatesOnePieceAtATime(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		st   rooms.SetupStatus
+		want string
+	}{
+		{"storage still growing", rooms.SetupStatus{Storage: "growing", KitSoftware: "available"}, "wait"},
+		{"kit software first", rooms.SetupStatus{Storage: "full", KitSoftware: "available", OSImage: "available", Cores: "available"}, "kit-software"},
+		{"then the system image", rooms.SetupStatus{KitSoftware: "current", OSImage: "available", Cores: "available"}, "os-image"},
+		{"a failed image is retried", rooms.SetupStatus{KitSoftware: "current", OSImage: "failed"}, "os-image"},
+		{"a staged image restarts", rooms.SetupStatus{KitSoftware: "current", OSImage: "staged", Cores: "available"}, "restart"},
+		{"then the installed cores", rooms.SetupStatus{KitSoftware: "current", OSImage: "current", Cores: "available"}, "cores"},
+		{"kit software switching over", rooms.SetupStatus{KitSoftware: "pending", OSImage: "software-first", Cores: "current"}, ""},
+		{"a download running", rooms.SetupStatus{KitSoftware: "busy", Cores: "available"}, "wait"},
+		{"still checking", rooms.SetupStatus{KitSoftware: "checking", Cores: "current"}, "wait"},
+		{"a failed check", rooms.SetupStatus{KitSoftware: "none", OSImage: "none", Cores: "failed"}, "check"},
+		{"up to date", rooms.SetupStatus{Storage: "full", KitSoftware: "current", OSImage: "current", Cores: "current"}, ""},
+		{"nothing managed", rooms.SetupStatus{Storage: "unknown", KitSoftware: "none", OSImage: "none", Cores: "none"}, ""},
+	} {
+		if got, _ := setupNext(tc.st); got != tc.want {
+			t.Errorf("%s: next = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Setup grows the data partition as soon as it reads the card, without the
+// confirm Settings asks for, and only once.
+func TestSetupGrowsTheDataPartitionWithoutAsking(t *testing.T) {
+	var expands atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/library/storage":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"disk_total_bytes": int64(8) << 30,
+				"data_partition": map[string]any{
+					"available": true, "action": "expand", "can_expand": true,
+					"current_bytes": uint64(8) << 30, "target_bytes": uint64(64) << 30,
+				},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/library/storage/expand":
+			expands.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"action": "expand",
+				"storage": map[string]any{
+					"disk_total_bytes": int64(64) << 30,
+					"data_partition":   map[string]any{"available": true, "action": "none", "current_bytes": uint64(64) << 30},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 0)
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
+	app.mu.Lock()
+	opened := app.openSetupStepLocked(0)
+	app.mu.Unlock()
+	if !opened {
+		t.Fatal("setup did not open")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var st rooms.SetupStatus
+	for now := time.Now(); now.Before(deadline); now = now.Add(setupStatusEvery) {
+		app.Tick(now)
+		st = app.shownSetupStatus()
+		if st.Storage == "full" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if st.Storage != "full" || st.StorageText != "The data partition fills the card (64.0 GiB)." {
+		t.Fatalf("storage = %q %q", st.Storage, st.StorageText)
+	}
+	for range 5 {
+		app.Tick(time.Now())
+	}
+	if n := expands.Load(); n != 1 {
+		t.Fatalf("expands = %d, want 1", n)
+	}
+}
+
+// An OS update that is waiting blocks growth; setup says it grows later
+// and does not try.
+func TestSetupStorageWaitsForAPendingUpdate(t *testing.T) {
+	app := &App{client: NewClient("http://127.0.0.1:9", http.DefaultClient)}
+	app.storage.loaded = true
+	app.storage.usage.DataPartition = &hostclient.DataPartitionStatus{Available: true, BlockedReason: "os_update_pending"}
+	if state, _ := app.setupStorageLocked(); state != "later" {
+		t.Fatalf("storage = %q, want later", state)
+	}
+}
+
+// fakeKitSoftware offers one kit software release until it is installed,
+// then waits for the kit to switch over.
+type fakeKitSoftware struct {
+	installs atomic.Int32
+}
+
+func (f *fakeKitSoftware) Offer(context.Context, bool) (kitSoftwareView, error) {
+	if f.installs.Load() > 0 {
+		return kitSoftwareView{State: "pending", Version: "0.2.0", RunningVersion: "0.1.0"}, nil
+	}
+	return kitSoftwareView{State: "available", Version: "0.2.0", RunningVersion: "0.1.0"}, nil
+}
+
+func (f *fakeKitSoftware) Install(context.Context) error {
+	f.installs.Add(1)
+	return nil
+}
+
+type fakeOSImage struct{}
+
+func (fakeOSImage) Offer(context.Context, bool) (OSImageView, error) {
+	return OSImageView{State: "software-first", Version: "0.2.0", RunningVersion: "0.1.0"}, nil
+}
+func (fakeOSImage) Download(context.Context) error { return nil }
+func (fakeOSImage) Apply(context.Context) error    { return nil }
+
+// The Update step's update button installs kit software first, then says
+// the system image waits for it, and Continue moves on.
+func TestFirstRunUpdateStepInstallsKitSoftwareFirst(t *testing.T) {
+	app := startFirstRun(t, t.TempDir(), 1280, 720)
+	kit := &fakeKitSoftware{}
+	app.mu.Lock()
+	app.kitSoftware = kit
+	app.mu.Unlock()
+	app.SetOSImageService(fakeOSImage{})
+	waitRoom(t, app, "example.setup-controllers")
+	app.HandleCommand(CmdSelect, time.Now())
+	snap := waitFor(t, app, "kit software offered", func(s Snapshot) bool {
+		return s.Room.ID == "example.setup-update" && roomTextHas(s, "LET'S UPDATE YOUR KIT") &&
+			s.Room.Destination.LauncherAction == "setup_update" && s.Room.Destination.Label == "Update kit software"
+	})
+	assertSetupTextClearOfButtons(t, snap)
+	writeHomeScreenshot(t, snap, "update-offered")
+	app.HandleCommand(CmdSelect, time.Now())
+	snap = waitFor(t, app, "kit software queued", func(s Snapshot) bool {
+		return roomTextHas(s, "AN UPDATE IS ON ITS WAY") && s.Room.Destination.LauncherAction == "setup_continue"
+	})
+	writeHomeScreenshot(t, snap, "update-waiting")
+	if n := kit.installs.Load(); n != 1 {
+		t.Fatalf("installs = %d", n)
+	}
+	app.HandleCommand(CmdSelect, time.Now())
+	waitRoom(t, app, "example.setup-start")
+}
+
+// A catalog source that failed hides every update, so setup reports the
+// check as failed rather than up to date.
+func TestSetupCoresReportsAFailedSourceCheck(t *testing.T) {
+	app := &App{catalogSvc: &fakeUpdatesCatalogSvc{}, updatesHaveSnap: true}
+	app.updatesSnap = rooms.CatalogSnapshot{Sources: []rooms.CatalogSourceItem{{ID: "official", Error: "offline"}}}
+	if state, _ := app.setupCoresLocked(); state != "failed" {
+		t.Fatalf("cores = %q, want failed", state)
+	}
+	if next, _ := setupNext(rooms.SetupStatus{KitSoftware: "none", OSImage: "none", Cores: "failed"}); next != "check" {
+		t.Fatalf("next = %q, want check", next)
+	}
+}
+
+// While downloads run, the Update step asks the catalog again, so it sees
+// them finish.
+func TestSetupUpdateStepFollowsRunningDownloads(t *testing.T) {
+	svc := &fakeUpdatesCatalogSvc{snap: rooms.CatalogSnapshot{Jobs: []rooms.CatalogJobItem{{ID: "j", Kind: "core", TargetID: "fes.zx81", Phase: "downloading"}}}}
+	app := newTestApp(nil, 1280, 720, 0)
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
+	app.SetCatalogService(svc)
+	app.mu.Lock()
+	opened := app.openSetupStepLocked(setupStepIndex("update"))
+	app.mu.Unlock()
+	if !opened {
+		t.Fatal("Update step did not open")
+	}
+	wait := func(want string) {
+		t.Helper()
+		now := time.Now()
+		for deadline := now.Add(10 * time.Second); now.Before(deadline); now = now.Add(time.Second) {
+			app.Tick(now)
+			if st := app.shownSetupStatus(); st.Cores == want {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("cores never %q: %+v", want, app.shownSetupStatus())
+	}
+	wait("busy")
+	svc.mu.Lock()
+	svc.snap.Jobs[0].Phase = "done"
+	svc.mu.Unlock()
+	wait("current")
+}

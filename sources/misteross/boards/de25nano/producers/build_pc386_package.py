@@ -11,17 +11,32 @@ it. Nothing routes on a GPU.
 from __future__ import annotations
 
 QUARTUS_NEEDS_VENDOR = "de25"
+import hashlib
+import json
 from pathlib import Path
 import sys
+import tomllib
 
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from boards.de25nano.producers.build_machine_package import ABI, Machine
+from boards.de25nano.package.core_package import encode_manifest
+from boards.de25nano.producers.build_machine_package import ABI, BuildError, Machine
 from boards.de25nano.producers.build_menu_package import execution_environment, execution_inputs  # noqa: F401
 from scripts.pc386_quartus import INTERFACES
 
 RECIPE = 'boards/de25nano/producers/build_pc386_package.py'
+ROOT = Path(__file__).resolve().parents[3]
+SOURCE_REPOSITORY = 'https://github.com/fes-system/fes'
+FIRMWARE = 'cores/fes-pc386/firmware/fes_at'
+GPL_TEXT = ('GNU GPL version 3', f'{FIRMWARE}/COPYING')
+INLINE_LICENCES = (
+    ('opl2_fpga (LGPL-3.0-or-later)', 'cores/fes-pc386/vendor/opl2_fpga/COPYING.LESSER'),
+    ('KF8253 (MIT)', 'cores/fes-common/vendor/kf8253/LICENSE'),
+    ('KF8259 (MIT)', 'cores/fes-common/vendor/kf8259/LICENSE'),
+)
+LICENCES = (GPL_TEXT, *INLINE_LICENCES)
+MAX_RUNTIME_NOTICE_BYTES = 16 * 1024
 
 
 class Pc386Machine(Machine):
@@ -31,12 +46,50 @@ class Pc386Machine(Machine):
         spec.SOURCES.update({
             'sources/misteross/scripts/build_pc386_firmware.py',
             'sources/misteross/scripts/test_fes_i386_test386.py',
+            *(f'sources/misteross/{path}' for _, path in LICENCES),
         })
         return spec
 
+    def manifest(self, record, payload):
+        fields = tomllib.loads(super().manifest(record, payload).decode('utf-8'))
+        build = json.loads(record)
+        revision = build['revision']
+        source_url = f'{SOURCE_REPOSITORY}/tree/{revision}'
+        file_url = f'{SOURCE_REPOSITORY}/blob/{revision}/sources/misteross'
+        notice_sections = [
+            'FES pc386 RTL follows the licence notices in its source files.',
+            'FES AT BIOS, Super VGA BIOS and FES Console glyphs are GPL-3.0-only.',
+            f'Corresponding source for this build: {source_url}',
+            f'Download the exact source archive: {SOURCE_REPOSITORY}/archive/{revision}.tar.gz',
+            f'Firmware, font generator, ROM lock and build instructions: {source_url}/sources/misteross/{FIRMWARE}',
+            f'Package build recipe: {file_url}/{RECIPE}',
+        ]
+        licence_texts = {}
+        for label, path in LICENCES:
+            licence = (ROOT / path).read_bytes()
+            if hashlib.sha256(licence).hexdigest() != build['source_inputs'].get(path):
+                raise BuildError(f'pc386 licence text differs from the build record: {path}')
+            licence_texts[path] = licence.decode('utf-8')
+            notice_sections.append(f'Full {label} text: {file_url}/{path}')
+        for label, path in INLINE_LICENCES:
+            notice_sections.append(f'{label}\n{licence_texts[path]}')
+        notice = '\n\n'.join(notice_sections)
+        # Match MaxSourceNotice in FogCast and libmister-runtime, which echo
+        # the descriptor as JSON. The GPL text alone exceeds this limit.
+        if len(json.dumps(notice, ensure_ascii=False).encode('utf-8')) - 2 > MAX_RUNTIME_NOTICE_BYTES:
+            raise BuildError('pc386 licence notice exceeds the runtime limit of 16384 JSON-escaped bytes')
+        fields['source'] = {
+            'license': 'GPL-3.0-only',
+            'repository': SOURCE_REPOSITORY,
+            'revision': revision,
+            'notice': notice,
+        }
+        return encode_manifest(fields)
 
-# The board uses fes.computer 1.1 and exposes only the ATA disk. It adds the
-# window and scanout interfaces to the shared pc386 interface set.
+
+# The board uses fes.computer 1.1 with demand-paged ATA and AT floppy drives.
+# It adds the paged-ATA and optional native-capture interfaces to the shared
+# pc386 interface set.
 MACHINE = Pc386Machine(
     recipe=RECIPE, directory='pc386', core_id='fes.pc386', rom_id=None,
     name='FES pc386', version='0.1.0',
@@ -45,7 +98,7 @@ MACHINE = Pc386Machine(
                   '486dx': 'Standard DE25 pc386: the i486DX (fes_i486dx_cpu: the 486 identity, the 387 on, '
                            '8 KiB two-way L1I, 16 KiB four-way L1D, no load forwarding), the Bochs BIOS and LGPL VGABios, all memory '
                            'in a window in HPS DDR. Development only.'},
-    interfaces=tuple((name, 1, 0) for name in INTERFACES if name != 'fes.media.pc-floppy') + (
+    interfaces=tuple((name, 1, 0) for name in INTERFACES) + (
         ('fes.fabric.de25-ata-paged', 1, 0), ('fes.capture.pc386-native', 1, 0, False)),
     shell=(), abi_minor=1, gpu_router='OFF')
 

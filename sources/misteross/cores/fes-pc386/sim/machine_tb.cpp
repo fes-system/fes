@@ -176,6 +176,8 @@
 #include "opl2_reference.h"
 #include "pc386_ddr_model.h"
 #include "pc386_presenter_model.h"
+#include "native/atapi_cd.hpp"
+#include "native/generated/fes_pc386_atapi_cd.hpp"
 #include "smc_stale.h"
 #include "key_events_host.h"
 #include "verilated.h"
@@ -352,8 +354,10 @@ pc386::PortSignals port2(Vpc386_machine &top) {
 class Machine final : public fes_i386::Bus {
 public:
     Machine(const std::vector<uint8_t> &bios, const std::vector<uint8_t> &vgabios, const std::string &disk,
-            unsigned ems_pages, bool x87, const FloppyUnit floppy[2], unsigned boot_device)
-        : image(read_file(disk)), ems_pages(ems_pages) {
+            unsigned ems_pages, bool x87, const FloppyUnit floppy[2], unsigned boot_device,
+            bool cd_present, const std::string &cd_path)
+        : image(read_file(disk)), ems_pages(ems_pages), cd_enabled(cd_present),
+          atapi_region(cd_present ? mister::native::AtapiCdWindowService::kRequiredRegionBytes : 0u, 0) {
         if (ems_pages > 255) throw std::runtime_error("--ems-pages is 0 to 255");
         if (bios.size() != 0x10000) throw std::runtime_error("the BIOS must be 64 KiB");
         if (vgabios.size() > 0x8000) throw std::runtime_error("the VGA BIOS must fit 32 KiB");
@@ -389,6 +393,18 @@ public:
         for (unsigned drive = 0; drive < 2; ++drive)
             if (!floppy[drive].path.empty())
                 load_floppy(drive, floppy[drive].path, floppy[drive].write_protected);
+        top.cd_present = cd_enabled ? 1 : 0;
+        top.cd_hold = 0;
+        if (cd_enabled) {
+            atapi_service.Init(atapi_region.data(), atapi_region.size());
+            if (!cd_path.empty()) {
+                load_cd(cd_path, false);
+            } else {
+                atapi_service.UpdateHostStatus(atapi_region.data(), atapi_region.size());
+                sync_atapi_control_to_window();
+                std::printf("CD empty\n");
+            }
+        }
         for (int n = 0; n < 4; ++n) clock();
         top.reset = 0;
         top.port2_reset = 0;
@@ -412,6 +428,11 @@ public:
     pc386::Window window;
     pc386::Port ddr1{window, 0x5eed0001, "port 1"};
     pc386::Port ddr2{window, 0x5eed0002, "port 2"};
+    bool cd_enabled = false;
+    mister::native::AtapiCdWindowService atapi_service;
+    std::vector<uint8_t> atapi_region;
+    uint32_t atapi_last_seq = 0, atapi_last_consumed = 0, atapi_last_produced = 0;
+    uint64_t atapi_last_cdda_pos = 0, atapi_last_cdda_stat = 0, atapi_last_cdda_prod = 0;
     fes_i386::PageMemory ram{RAM_BYTES};
     fes_i386::PageMemory rom_bios{0x10000};
     fes_i386::PageMemory rom_vga{0x8000};
@@ -502,6 +523,155 @@ public:
             if (!out) throw std::runtime_error("cannot write " + floppy_out[drive]);
             std::printf("FLOPPY-OUT %c %s %zu\n", char('A' + drive), floppy_out[drive].c_str(), bytes.size());
         }
+    }
+
+    static uint64_t read_u64_le(const uint8_t *p) {
+        uint64_t v = 0;
+        std::memcpy(&v, p, 8);
+        return v;
+    }
+
+    void sync_atapi_control_to_window() {
+        window_write(window, mister::native::generated::FesPc386AtapiCdControlOffset,
+                     atapi_region.data(), mister::native::generated::FesPc386AtapiCdCddaPositionOffset);
+    }
+
+    void load_cd(const std::string &path, bool /*unit_attention*/) {
+        if (path.empty()) {
+            atapi_service.device().EjectDisc();
+            atapi_service.UpdateHostStatus(atapi_region.data(), atapi_region.size());
+            sync_atapi_control_to_window();
+            std::printf("CD empty\n");
+            return;
+        }
+        std::unique_ptr<mister::native::AtapiCdDisc> disc;
+        std::string err;
+        if (!mister::native::AtapiCdDisc::OpenFile(path, &disc, &err))
+            throw std::runtime_error("cannot open CD image " + path + ": " + err);
+        atapi_service.device().InsertDisc(std::move(disc));
+        atapi_service.UpdateHostStatus(atapi_region.data(), atapi_region.size());
+        sync_atapi_control_to_window();
+        std::printf("CD %s\n", path.c_str());
+    }
+
+    void swap_cd(const std::string &path) {
+        if (!cd_enabled)
+            throw std::runtime_error("--cd-swap requires a CD drive (--cd, --cd-empty, or --cd-swap)");
+        load_cd(path, true);
+    }
+
+    void ring_window_to_shadow(uint32_t from, uint32_t to) {
+        using namespace mister::native::generated;
+        const uint32_t ring_rel = FesPc386AtapiCdRingOffset - FesPc386AtapiCdControlOffset;
+        uint32_t len = to - from;
+        if (len > FesPc386AtapiCdRingBytes) len = FesPc386AtapiCdRingBytes;
+        uint32_t pos = from % FesPc386AtapiCdRingBytes;
+        uint32_t first = std::min(len, FesPc386AtapiCdRingBytes - pos);
+        if (first) {
+            std::vector<uint8_t> chunk = window_read(window, FesPc386AtapiCdRingOffset + pos, first);
+            std::memcpy(atapi_region.data() + ring_rel + pos, chunk.data(), first);
+        }
+        uint32_t rest = len - first;
+        if (rest) {
+            std::vector<uint8_t> chunk = window_read(window, FesPc386AtapiCdRingOffset, rest);
+            std::memcpy(atapi_region.data() + ring_rel, chunk.data(), rest);
+        }
+    }
+
+    void ring_shadow_to_window(uint32_t from, uint32_t to) {
+        using namespace mister::native::generated;
+        const uint32_t ring_rel = FesPc386AtapiCdRingOffset - FesPc386AtapiCdControlOffset;
+        uint32_t len = to - from;
+        if (len > FesPc386AtapiCdRingBytes) len = FesPc386AtapiCdRingBytes;
+        uint32_t pos = from % FesPc386AtapiCdRingBytes;
+        uint32_t first = std::min(len, FesPc386AtapiCdRingBytes - pos);
+        if (first) {
+            window_write(window, FesPc386AtapiCdRingOffset + pos,
+                         atapi_region.data() + ring_rel + pos, first);
+        }
+        uint32_t rest = len - first;
+        if (rest) {
+            window_write(window, FesPc386AtapiCdRingOffset,
+                         atapi_region.data() + ring_rel, rest);
+        }
+    }
+
+    void cdda_ring_shadow_to_window(uint32_t from_sec, uint32_t to_sec) {
+        using namespace mister::native::generated;
+        const uint32_t ring_rel = FesPc386AtapiCdCddaOffset - FesPc386AtapiCdControlOffset;
+        for (uint32_t s = from_sec; s < to_sec; ++s) {
+            const uint32_t slot = s % FesPc386AtapiCdCddaSlots;
+            const uint32_t byte_off = slot * FesPc386AtapiCdRawSectorBytes;
+            window_write(window, FesPc386AtapiCdCddaOffset + byte_off,
+                         atapi_region.data() + ring_rel + byte_off, FesPc386AtapiCdRawSectorBytes);
+        }
+    }
+
+    void poll_atapi() {
+        using namespace mister::native::generated;
+        const uint64_t req_w0 = read_u64_le(window.at(FesPc386AtapiCdControlOffset + FesPc386AtapiCdRequestOffset));
+        const uint64_t cons_w0 = read_u64_le(window.at(FesPc386AtapiCdControlOffset + FesPc386AtapiCdConsumedOffset));
+        const uint64_t cdda_pos = read_u64_le(window.at(FesPc386AtapiCdControlOffset + FesPc386AtapiCdCddaPositionOffset));
+        const uint64_t cdda_stat = read_u64_le(window.at(FesPc386AtapiCdControlOffset + FesPc386AtapiCdCddaStatusOffset));
+        const uint32_t req_seq = uint32_t(req_w0);
+        const uint32_t cons_seq = uint32_t(cons_w0 >> 32);
+        const uint32_t cons_bytes = uint32_t(cons_w0);
+
+        const bool cdda_changed = (cdda_pos != atapi_last_cdda_pos) || (cdda_stat != atapi_last_cdda_stat);
+        const bool cdda_refill_due = atapi_service.cdda_active() && ((cycles & 1023u) == 0u);
+        if (req_seq == atapi_last_seq &&
+            !(cons_seq == atapi_last_seq && cons_bytes != atapi_last_consumed) &&
+            !cdda_changed && !cdda_refill_due)
+            return;
+
+        // Copy FPGA-written request/consumed (0x200..0x280) and CD-DA pos/status (0x3a0..0x3c0).
+        std::memcpy(atapi_region.data() + FesPc386AtapiCdRequestOffset,
+                    window.at(FesPc386AtapiCdControlOffset + FesPc386AtapiCdRequestOffset), 0x80u);
+        std::memcpy(atapi_region.data() + FesPc386AtapiCdCddaPositionOffset,
+                    window.at(FesPc386AtapiCdControlOffset + FesPc386AtapiCdCddaPositionOffset), 0x20u);
+
+        const uint64_t prev_resp_w0 = read_u64_le(atapi_region.data() + FesPc386AtapiCdResponseOffset);
+        const uint32_t prev_dir = uint32_t((prev_resp_w0 >> 32) & 0xffu);
+        if (req_seq != atapi_last_seq) {
+            atapi_last_consumed = 0;
+            atapi_last_produced = 0;
+        } else if (prev_dir == FesPc386AtapiCdDirOut && cons_seq == req_seq && cons_bytes > atapi_last_consumed) {
+            ring_window_to_shadow(atapi_last_consumed, cons_bytes);
+        }
+
+        atapi_service.Poll(atapi_region.data(), atapi_region.size());
+
+        const uint64_t new_resp_w0 = read_u64_le(atapi_region.data() + FesPc386AtapiCdResponseOffset);
+        const uint64_t new_prod_w0 = read_u64_le(atapi_region.data() + FesPc386AtapiCdProducedOffset);
+        const uint32_t new_prod_seq = uint32_t(new_prod_w0 >> 32);
+        const uint32_t new_prod = uint32_t(new_prod_w0);
+        const uint32_t new_dir = uint32_t((new_resp_w0 >> 32) & 0xffu);
+        if (new_prod_seq == req_seq) {
+            if (new_dir == FesPc386AtapiCdDirIn && new_prod > atapi_last_produced)
+                ring_shadow_to_window(atapi_last_produced, new_prod);
+            atapi_last_produced = new_prod;
+        }
+
+        const uint64_t new_cdda_prod_w = read_u64_le(atapi_region.data() + FesPc386AtapiCdCddaProducedOffset);
+        if (new_cdda_prod_w != atapi_last_cdda_prod) {
+            const uint32_t prev_sec = (uint32_t(new_cdda_prod_w >> 32) == uint32_t(atapi_last_cdda_prod >> 32))
+                ? uint32_t(atapi_last_cdda_prod) : 0u;
+            const uint32_t next_sec = uint32_t(new_cdda_prod_w);
+            if (next_sec > prev_sec) {
+                cdda_ring_shadow_to_window(prev_sec, next_sec);
+            }
+            atapi_last_cdda_prod = new_cdda_prod_w;
+        }
+
+        // Publish host-written slots (0x280..0x3a0: response..cdda_produced) without clobbering 0x3a0..0x3c0.
+        window_write(window, FesPc386AtapiCdControlOffset + FesPc386AtapiCdResponseOffset,
+                     atapi_region.data() + FesPc386AtapiCdResponseOffset,
+                     FesPc386AtapiCdCddaPositionOffset - FesPc386AtapiCdResponseOffset);
+
+        atapi_last_seq = req_seq;
+        if (cons_seq == req_seq) atapi_last_consumed = cons_bytes;
+        atapi_last_cdda_pos = cdda_pos;
+        atapi_last_cdda_stat = cdda_stat;
     }
     bool cpu_reset_seen = false;
     bool irq13 = false;  // the 387's ERROR#: the oracle's after its last step, or the RTL's x87 unit's
@@ -625,11 +795,14 @@ public:
         }
         ddr1.drive(port1(top), cycles);
         ddr2.drive(port2(top), cycles);
+        if (cd_enabled) poll_atapi();
         now_ps += SYS_PERIOD_PS;
         while (pixel_running && pixel_edge_ps <= now_ps) {
             pixel_edge();
             pixel_edge_ps += PIXEL_HALF_PS;
         }
+        link.cdda_left = int16_t(top.cdda_left);
+        link.cdda_right = int16_t(top.cdda_right);
         link.carry(cycles);
         // IRQ 13 from the 387's ERROR# (Oracle::x87_irq13), on the AT core's
         // device IRQs beside the sound card's.
@@ -769,7 +942,7 @@ public:
     static const char *io_class(uint16_t port, bool write) {
         if (port >= 0x3b0 && port <= 0x3df) return write ? "vga-out" : "vga-in";
         if (dispi(port)) return write ? "dispi-out" : "dispi-in";
-        if (port == 0x1f0) return "isa16";
+        if (port == 0x1f0 || port == 0x170) return "isa16";
         return "isa8";
     }
     uint32_t request(bool write, uint16_t port, unsigned length, uint32_t value) {
@@ -1537,6 +1710,10 @@ struct Options {
     std::vector<Swap> swaps;
     unsigned boot_device = 1;   // CMOS 3Dh: 0 hard disk, 1 A: then C: (the sealed machine), 2 CD
     int cmos_shutdown = -1;     // CMOS 0Fh at launch, as a restored record leaves it; -1 leaves it alone
+    bool cd_present = false;
+    std::string cd_path;
+    struct CdSwap { double at; std::string mark; std::string path; };
+    std::vector<CdSwap> cd_swaps;
 };
 
 template <typename Top, typename Clock>
@@ -1615,6 +1792,11 @@ Options parse(int argc, char **argv) {
     Options options;
     for (int n = 1; n < argc; ++n) {
         std::string flag = argv[n];
+        if (flag == "--cd-empty") {
+            options.cd_present = true;
+            options.cd_path.clear();
+            continue;
+        }
         if (n + 1 >= argc) throw std::runtime_error("missing value for " + flag);
         std::string value = argv[++n];
         if (flag == "--bios") options.bios = value;
@@ -1692,6 +1874,22 @@ Options parse(int argc, char **argv) {
             else if (parts.size() > 3) throw std::runtime_error("--swap's fourth field is ro");
             options.swaps.push_back(swap);
         } else if (flag == "--boot-device") options.boot_device = unsigned(std::stoul(value));
+        else if (flag == "--cd") {
+            options.cd_present = true;
+            options.cd_path = value;
+        } else if (flag == "--cd-swap") {
+            size_t colon = value.find(':');
+            if (colon == std::string::npos)
+                throw std::runtime_error("--cd-swap takes WHEN:[FILE], WHEN a time in seconds or a debug marker");
+            Options::CdSwap swap{0, "", value.substr(colon + 1)};
+            std::string when = value.substr(0, colon);
+            if (!when.empty() && when.find_first_not_of("0123456789.") == std::string::npos)
+                swap.at = std::stod(when);
+            else
+                swap.mark = when;
+            options.cd_present = true;
+            options.cd_swaps.push_back(swap);
+        }
         else if (flag == "--boot-key") {
             size_t colon = value.find(':');
             if (colon == std::string::npos) throw std::runtime_error("--boot-key takes SECONDS:TEXT");
@@ -1749,7 +1947,7 @@ int main(int argc, char **argv) {
             throw std::runtime_error("pc386 RTL physical address translation self-check failed");
         Options options = parse(argc, argv);
         Machine machine(read_file(options.bios), read_file(options.vgabios), options.disk, options.ems_pages,
-                        options.x87, options.floppy, options.boot_device);
+                        options.x87, options.floppy, options.boot_device, options.cd_present, options.cd_path);
         if (options.cmos_shutdown >= 0) {
             machine.request(true, 0x70, 1, 0x0f);
             machine.request(true, 0x71, 1, uint32_t(options.cmos_shutdown));
@@ -1894,6 +2092,7 @@ int main(int argc, char **argv) {
         bool mouse_pending = false;
         size_t mouse_sent = 0;
         std::vector<char> swap_done(options.swaps.size(), 0), swap_marked(options.swaps.size(), 0);
+        std::vector<char> cd_swap_done(options.cd_swaps.size(), 0), cd_swap_marked(options.cd_swaps.size(), 0);
         auto mouse_due = [&] {
             return mouse_sent < options.mouse.size() &&
                    machine.cycles >= uint64_t(options.mouse[mouse_sent].at * CLOCK_HZ);
@@ -2047,6 +2246,9 @@ int main(int argc, char **argv) {
                 for (size_t n = 0; n < options.swaps.size(); ++n)
                     if (!options.swaps[n].mark.empty() && line.find(options.swaps[n].mark) != std::string::npos)
                         swap_marked[n] = 1;
+                for (size_t n = 0; n < options.cd_swaps.size(); ++n)
+                    if (!options.cd_swaps[n].mark.empty() && line.find(options.cd_swaps[n].mark) != std::string::npos)
+                        cd_swap_marked[n] = 1;
                 if (line.rfind("SNAP ", 0) == 0) {
                     snap_name = line.substr(5);
                     if (machine.trace)
@@ -2142,6 +2344,14 @@ int main(int argc, char **argv) {
                 std::printf("FLOPPY-SWAP %.3f %c\n", double(machine.cycles) / CLOCK_HZ, char('A' + swap.drive));
                 machine.swap_floppy(swap.drive, swap.path, swap.write_protected,
                                     [&] { if (on_oracle) machine.clock(); else rtl->cycle(); });
+            }
+            for (size_t n = 0; n < options.cd_swaps.size(); ++n) {
+                const Options::CdSwap &swap = options.cd_swaps[n];
+                if (cd_swap_done[n]) continue;
+                if (swap.mark.empty() ? machine.cycles < uint64_t(swap.at * CLOCK_HZ) : !cd_swap_marked[n]) continue;
+                cd_swap_done[n] = 1;
+                std::printf("CD-SWAP %.3f\n", double(machine.cycles) / CLOCK_HZ);
+                machine.swap_cd(swap.path);
             }
             // Keep each scheduled packet pending until one ready handshake edge.
             if (mouse_pending || mouse_due()) {

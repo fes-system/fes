@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"errors"
 	stdimage "image"
-	"runtime"
 	"sync"
 	"time"
 	"unsafe"
@@ -67,6 +66,22 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 		return toProtocolCpuHdmiStatus(w.Status()), nil
 
 	case "stop":
+		lockedP, lockedView, bErr := s.begin(ctx)
+		if bErr != nil {
+			return protocol.CpuHdmiStatus{}, &protocol.APIError{
+				Code:    protocol.CodeBusy,
+				Message: bErr.Error(),
+				Phase:   "admission",
+			}
+		}
+		defer lockedP.operation.Unlock()
+		cps = buildCorePackageStatus(s, lockedView)
+		if lockedView.State != ProgramRunning || cps == nil ||
+			lockedView.Identity.PackageID != binding.PackageID || lockedView.Generation != binding.Generation ||
+			!protocol.CpuHdmiCapable(cps) {
+			return protocol.CpuHdmiStatus{}, protocol.CpuHdmiIdentityError()
+		}
+		view = lockedView
 		p.cpuHdmi.mu.Lock()
 		w := p.cpuHdmi.worker
 		p.cpuHdmi.mu.Unlock()
@@ -91,6 +106,20 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 				Phase:   "display",
 			}
 		}
+		p.cpuHdmi.mu.Lock()
+		if p.cpuHdmi.worker == w && w.Status().State != "running" {
+			p.sessionDisplay.mu.Lock()
+			if p.sessionDisplay.state.Visible && p.sessionDisplay.direct == nil {
+				if backend, pic, bErr := p.openDirectSessionDisplay(ctx, view); bErr == nil {
+					p.sessionDisplay.direct = backend
+					if !pic.Empty() {
+						p.sessionDisplay.picture = pic
+					}
+				}
+			}
+			p.sessionDisplay.mu.Unlock()
+		}
+		p.cpuHdmi.mu.Unlock()
 		return toProtocolCpuHdmiStatus(w.Status()), nil
 
 	case "start":
@@ -98,8 +127,37 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 		if err != nil {
 			return protocol.CpuHdmiStatus{}, protocol.CpuHdmiRequestError()
 		}
+		lockedP, lockedView, bErr := s.begin(ctx)
+		if bErr != nil {
+			return protocol.CpuHdmiStatus{}, &protocol.APIError{
+				Code:    protocol.CodeBusy,
+				Message: bErr.Error(),
+				Phase:   "admission",
+			}
+		}
+		defer lockedP.operation.Unlock()
+		cps = buildCorePackageStatus(s, lockedView)
+		if lockedView.State != ProgramRunning || cps == nil ||
+			lockedView.Identity.PackageID != binding.PackageID || lockedView.Generation != binding.Generation ||
+			!protocol.CpuHdmiCapable(cps) {
+			return protocol.CpuHdmiStatus{}, protocol.CpuHdmiIdentityError()
+		}
+		view = lockedView
 		p.cpuHdmi.mu.Lock()
 		defer p.cpuHdmi.mu.Unlock()
+		p.sessionDisplay.mu.Lock()
+		prevDirect := p.sessionDisplay.direct
+		p.sessionDisplay.direct = nil
+		p.sessionDisplay.mu.Unlock()
+		if prevDirect != nil {
+			if closeErr := prevDirect.Close(ctx); closeErr != nil {
+				return protocol.CpuHdmiStatus{}, &protocol.APIError{
+					Code:    protocol.CodeUnavailable,
+					Message: closeErr.Error(),
+					Phase:   "display",
+				}
+			}
+		}
 		if p.cpuHdmi.worker == nil {
 			openFn := p.cpuHdmiBackendOpen
 			if openFn == nil {
@@ -153,10 +211,9 @@ func (s *ProgramService) PresentOverlay(ctx context.Context, frame *stdimage.RGB
 		p.cpuHdmi.mu.Unlock()
 		return nil
 	}
-	if frame == nil || frame.Bounds() != stdimage.Rect(0, 0, cpuhdmi.OutWidth, cpuhdmi.OutHeight) ||
-		frame.Stride != cpuhdmi.OutWidth*4 || len(frame.Pix) < cpuhdmi.OutWidth*cpuhdmi.OutHeight*4 {
+	if err := validateOverlayFrame(frame); err != nil {
 		p.cpuHdmi.mu.Unlock()
-		return errors.New("native program cpuhdmi: tightly packed 1280x720 RGBA overlay frame required")
+		return err
 	}
 
 	slot := p.cpuHdmi.overlaySlot
@@ -168,46 +225,8 @@ func (s *ProgramService) PresentOverlay(ctx context.Context, frame *stdimage.RGB
 	dst := p.cpuHdmi.overlayBufs[slot]
 	p.cpuHdmi.overlaySlot = slot ^ 1
 
-	srcPtr := unsafe.Pointer(&frame.Pix[0])
 	dstPtr := unsafe.Pointer(&dst[0])
-	smp.RegisterCpuHdmiHostBuffer(srcPtr, uintptr(len(frame.Pix)))
-	defer smp.UnregisterCpuHdmiHostBuffer(srcPtr)
-
-	var left, right, center bool
-	var err error
-	if p.workerPool != nil {
-		left, right, center, err = p.workerPool.ConvertRGBAToPremultARGB(
-			uintptr(srcPtr), frame.Stride,
-			uintptr(dstPtr), cpuhdmi.OutWidth*4,
-			&p.cpuHdmi.overlayMask,
-		)
-	} else {
-		var summary [4]uint32
-		sumPtr := unsafe.Pointer(&summary[0])
-		maskPtr := unsafe.Pointer(&p.cpuHdmi.overlayMask[0])
-		smp.RegisterCpuHdmiHostBuffer(sumPtr, unsafe.Sizeof(summary))
-		smp.RegisterCpuHdmiHostBuffer(maskPtr, uintptr(len(p.cpuHdmi.overlayMask)))
-		args := smp.CpuHdmiOverlayConvertArgs{
-			Src:        uint64(uintptr(srcPtr)),
-			Dst:        uint64(uintptr(dstPtr)),
-			SrcStride:  uint64(frame.Stride),
-			DstStride:  cpuhdmi.OutWidth * 4,
-			RowMaskOut: uint64(uintptr(maskPtr)),
-			SummaryOut: uint64(uintptr(sumPtr)),
-			Width:      cpuhdmi.OutWidth,
-			Height:     cpuhdmi.OutHeight,
-		}
-		argsPtr := unsafe.Pointer(&args)
-		smp.RegisterCpuHdmiHostBuffer(argsPtr, unsafe.Sizeof(args))
-		smp.ExecuteCpuHdmiOverlayConvertScalar(&args)
-		smp.UnregisterCpuHdmiHostBuffer(argsPtr)
-		smp.UnregisterCpuHdmiHostBuffer(sumPtr)
-		smp.UnregisterCpuHdmiHostBuffer(maskPtr)
-		left = summary[0] != 0
-		right = summary[1] != 0
-		center = summary[2] != 0
-	}
-	runtime.KeepAlive(frame.Pix)
+	left, right, center, err := convertRGBAToPremultARGB(p.workerPool, frame, dst, &p.cpuHdmi.overlayMask)
 	if err != nil {
 		p.cpuHdmi.mu.Unlock()
 		return err
@@ -357,7 +376,7 @@ func (io scanoutCPUIO) Write32(offset, value uint32) error {
 }
 
 type de25CpuHdmiBackend struct {
-	comp                *computer.Computer
+	comp                sessionDisplayEndpoint
 	window              *hpswindow.Window
 	capSlice            []byte
 	scanBytes           []byte
@@ -406,6 +425,9 @@ func defaultOpenDE25CpuHdmiBackend(_ context.Context, p *programService, view Pr
 	if p == nil || p.computer == nil || p.closed || p.window == nil || p.loader == nil || p.loader.boot == nil {
 		return nil, errors.New("native program cpuhdmi: active core session and HPS window required")
 	}
+	if p.computer.port == nil || p.computer.port.want.ResetMask&scanoutDataBridgeResetBit != 0 {
+		return nil, errors.New("native program cpuhdmi: F2SDRAM scanout bridge held in reset")
+	}
 	boot := p.loader.boot
 	if boot.cpu == nil || boot.readerMemoryRegion == nil ||
 		uint64(len(boot.readerMemoryRegion.Bytes)) < uint64(cg.FesDe25ScanoutAllocationBytes) ||
@@ -431,8 +453,9 @@ func defaultOpenDE25CpuHdmiBackend(_ context.Context, p *programService, view Pr
 		return nil, err
 	}
 	scanBase := p.loader.control.ArchitecturalLWBase + p.loader.control.BridgeBase + uint64(cg.FesDe25ScanoutPeripheralOffset)
+	nowFn, yieldFn, timeout, maxPolls := p.scanoutLimits()
 	return &de25CpuHdmiBackend{
-		comp:      p.computer.Computer(),
+		comp:      p.computer.SessionDisplay(),
 		window:    p.window,
 		capSlice:  capSlice,
 		scanBytes: boot.readerMemoryRegion.Bytes[:cg.FesDe25ScanoutAllocationBytes],
@@ -445,9 +468,10 @@ func defaultOpenDE25CpuHdmiBackend(_ context.Context, p *programService, view Pr
 			GrantSpan:   cg.FesDe25ScanoutAllocationBytes,
 			Generation:  view.Generation,
 			OrderStores: orderFn,
-			Now:         p.limits.Now,
-			Yield:       p.limits.Yield,
-			Timeout:     p.limits.Timeout,
+			Now:         nowFn,
+			Yield:       yieldFn,
+			Timeout:     timeout,
+			MaxPolls:    maxPolls,
 		},
 	}, nil
 }

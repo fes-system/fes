@@ -254,6 +254,9 @@ func main() {
 		if err == nil && expectedDE25StandardCores == "1" {
 			loader, err = loader.WithDE25StandardCores()
 		}
+		if err == nil && expectedHdmiPrShell == "1" {
+			loader, err = loader.WithDE25StandardScanout()
+		}
 		if err != nil {
 			panic(err)
 		}
@@ -376,7 +379,12 @@ func main() {
 		if err := store.SetPreferencesPath(packagestore.FESData3PreferencesPath, true); err != nil {
 			panic(err)
 		}
-		fmt.Printf("FES_NATIVE_FESDATA3_STORAGE saves=%s prefs=%s\n", packagestore.FESData3SavesRoot, packagestore.FESData3PreferencesPath)
+		if err := store.SetLibraryDataRoots(packagestore.FESData3CoreDataRoot, packagestore.FESData3MediaDataRoot, packagestore.FESData3StagedDiskImagesRoot); err != nil {
+			panic(err)
+		}
+		fmt.Printf("FES_NATIVE_FESDATA3_STORAGE saves=%s prefs=%s coredata=%s mediadata=%s diskimages=%s\n",
+			packagestore.FESData3SavesRoot, packagestore.FESData3PreferencesPath,
+			packagestore.FESData3CoreDataRoot, packagestore.FESData3MediaDataRoot, packagestore.FESData3StagedDiskImagesRoot)
 	}
 	if err := store.EnableCache(64 << 20); err != nil {
 		panic(err)

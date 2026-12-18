@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/de25_mister_shell.hpp"
 
+#include <algorithm>
+#include <cctype>
+#include <cstring>
+
 namespace mister { namespace native {
 namespace {
 using namespace generated;
@@ -205,6 +209,25 @@ Error De25MisterShellSpi::Exchange(std::uint8_t target,
 	return {};
 }
 
+Error De25MisterShellSpi::ReadWide(bool* wide, std::uint64_t deadline)
+{
+	// Main_MiSTer's fpga_get_fio_size: GPI bit 16 once the core is selected.
+	// GPI shows the magic until gp_out[31] has crossed; the magic's own
+	// version bits read 1, so wait for a word that is not the magic.
+	for (;;) {
+		std::uint32_t gpi = 0;
+		Error error = mmio_.Read32(FesMisterShellGpiOffset, &gpi);
+		if (!error.ok()) return error;
+		if (gpi != FesMisterShellCoreMagic &&
+			(gpi & FesMisterShellGpVersionMask) >> FesMisterShellGpVersionShift == FesMisterShellGpVersion) {
+			*wide = gpi & FesMisterShellGpWideMask;
+			return {};
+		}
+		if (clock_.NowMs() >= deadline)
+			return {ErrorCode::core_mismatch, "MiSTer core did not leave its signature", "identity"};
+	}
+}
+
 Error De25MisterShellSpi::SetRun(bool run, std::uint64_t deadline)
 {
 	Error error = Expired(deadline);
@@ -263,11 +286,117 @@ std::string MisterCoreName(const std::string& config)
 	return config.substr(0, config.find(';'));
 }
 
+namespace {
+std::vector<std::string> ConfigFields(const std::string& config)
+{
+	std::vector<std::string> fields;
+	std::size_t start = 0;
+	for (;;) {
+		const std::size_t end = config.find(';', start);
+		fields.push_back(config.substr(start, end == std::string::npos ? std::string::npos : end - start));
+		if (end == std::string::npos) return fields;
+		start = end + 1;
+	}
+}
+
+// One status-bit name: 0-9, then A-V for 10 to 31.
+int StatusBit(char name)
+{
+	if (name >= '0' && name <= '9') return name - '0';
+	if (name >= 'A' && name <= 'V') return name - 'A' + 10;
+	return -1;
+}
+} // namespace
+
+bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, MisterFileEntry* found)
+{
+	// Main_MiSTer's menu (menu.cpp) starts at the third field: the first is
+	// the core's name and the second its own options.
+	const std::vector<std::string> fields = ConfigFields(config);
+	// Each page counts its own visible entries: P<n>... is on page n, and
+	// P<n>, is the first page's link to it.
+	unsigned positions[10] = {};
+	for (std::size_t index = 2; index < fields.size(); ++index) {
+		std::string entry = fields[index];
+		if (entry == "DIP" || entry.compare(0, 7, "DEFMRA,") == 0) continue;
+		bool hidden = false;
+		while (entry.size() > 2 && (entry[0] == 'H' || entry[0] == 'h' || entry[0] == 'D' || entry[0] == 'd')) {
+			const int bit = StatusBit(entry[1]);
+			const bool set = bit >= 0 && (hide_mask >> bit) & 1u;
+			if (entry[0] == 'H') hidden = hidden || set;
+			if (entry[0] == 'h') hidden = hidden || !set;
+			entry.erase(0, 2);
+		}
+		unsigned page = 0;
+		if (entry.size() > 2 && entry[0] == 'P' && entry[1] >= '1' && entry[1] <= '9' && entry[2] != ',') {
+			page = unsigned(entry[1] - '0');
+			entry.erase(0, 2);
+		}
+		if (hidden || entry.empty() || entry[0] < 'A' || entry[0] == 'f') continue;
+		unsigned& position = positions[page];
+		if (entry[0] == 'F') {
+			std::size_t at = 1;
+			if (at < entry.size() && entry[at] == 'S') ++at;
+			if (at < entry.size() && entry[at] == 'C') ++at;
+			const bool digit = at < entry.size() && entry[at] >= '0' && entry[at] <= '9';
+			const std::size_t comma = entry.find(',');
+			if (comma == std::string::npos) return false;
+			std::string extension = entry.substr(comma + 1, 3);
+			extension.erase(extension.find_last_not_of(' ') + 1);
+			if (extension.empty() || extension.find_first_of("*?,") != std::string::npos) return false;
+			found->slot = static_cast<std::uint8_t>(digit ? entry[at] - '0' : position + 1);
+			found->extension = extension;
+			return found->slot < 64;
+		}
+		++position;
+	}
+	return false;
+}
+
+std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std::string& config)
+{
+	std::vector<std::pair<std::uint16_t, std::uint32_t>> map = {{kMisterShellPadRight, 1u << 0},
+		{kMisterShellPadLeft, 1u << 1}, {kMisterShellPadDown, 1u << 2}, {kMisterShellPadUp, 1u << 3}};
+	static const struct { const char* name; std::uint16_t bit; } pad[] = {{"a", kMisterShellPadA},
+		{"b", kMisterShellPadB}, {"x", kMisterShellPadX}, {"y", kMisterShellPadY}, {"l", kMisterShellPadL},
+		{"r", kMisterShellPadR}, {"select", kMisterShellPadSelect}, {"start", kMisterShellPadStart}};
+	auto field = [&](const char* prefix) {
+		for (std::size_t start = 0; start <= config.size();) {
+			std::size_t end = config.find(';', start);
+			if (end == std::string::npos) end = config.size();
+			const std::string item = config.substr(start, end - start);
+			if (item.compare(0, std::strlen(prefix), prefix) == 0) return item.substr(std::strlen(prefix));
+			start = end + 1;
+		}
+		return std::string();
+	};
+	std::string names = field("jn,");
+	if (names.empty()) names = field("J1,");
+	if (names.empty()) names = field("J,");
+	std::uint32_t joystick_bit = 1u << 4;
+	for (std::size_t start = 0; start <= names.size() && joystick_bit; joystick_bit <<= 1) {
+		std::size_t end = names.find(',', start);
+		if (end == std::string::npos) end = names.size();
+		std::string name = names.substr(start, std::min(end, names.find('|', start)) - start);
+		for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
+		for (const auto& entry : pad) {
+			// A pad button drives one core button: the first that names it.
+			const bool used = std::any_of(map.begin(), map.end(),
+				[&](const auto& m) { return m.first == entry.bit; });
+			if (name == entry.name && !used) map.push_back({entry.bit, joystick_bit});
+		}
+		if (end == names.size()) break;
+		start = end + 1;
+	}
+	return map;
+}
+
 void De25MisterShellCoreDriver::BeginSession()
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	shell_seen_ = identified_ = false;
+	shell_seen_ = identified_ = wide_ = false;
 	config_.clear();
+	joystick_.clear();
 	uart_line_.clear();
 	uart_skip_ = false;
 	if (display_) display_->BeginSession();
@@ -289,7 +418,7 @@ Error De25MisterShellCoreDriver::WaitVideoReady(std::uint64_t deadline)
 CoreDriverResult De25MisterShellCoreDriver::Identify(const CoreDriverContext& context, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	shell_seen_ = identified_ = false;
+	shell_seen_ = identified_ = wide_ = false;
 	config_.clear();
 	if (!context.descriptor || context.descriptor->abi.id != FesMisterShellABIID)
 		return {{ErrorCode::unsupported_abi, "MiSTer shell driver selected for another contract", "compatibility"}, false, {}};
@@ -299,11 +428,13 @@ CoreDriverResult De25MisterShellCoreDriver::Identify(const CoreDriverContext& co
 	shell_seen_ = true;
 	error = shell_.SetRun(false, deadline);
 	if (error.ok()) error = shell_.SynchronizeCore(deadline);
+	if (error.ok()) error = shell_.ReadWide(&wide_, deadline);
 	std::vector<std::uint16_t> request(1 + kConfigBytes), response;
 	request[0] = 0x14;
 	if (error.ok()) error = shell_.Exchange(kUserIoTarget, request, &response, deadline);
 	if (!error.ok()) return {error, true, {}, true};
 	config_ = MisterConfigString(response);
+	joystick_ = MisterJoystickMap(config_);
 	if (MisterCoreName(config_).empty())
 		return {{ErrorCode::core_mismatch, "MiSTer core has no configuration string", "identity"}, true, {}, true};
 	error = Status(true, deadline);
@@ -327,7 +458,12 @@ CoreDriverResult De25MisterShellCoreDriver::SetButtons(const CoreDriverContext&,
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!identified_) return {Unidentified(), false, {}};
-	return {shell_.Exchange(kUserIoTarget, {0x02, map}, nullptr, deadline), true, {}};
+	std::uint32_t joystick = 0;
+	for (const auto& entry : joystick_)
+		if (map & entry.first) joystick |= entry.second;
+	// Upstream's joystick 0: the low word, then the high word.
+	return {shell_.Exchange(kUserIoTarget, {0x02, std::uint16_t(joystick), std::uint16_t(joystick >> 16)},
+		nullptr, deadline), true, {}};
 }
 
 void De25MisterShellCoreDriver::EndUartLine(bool overflow, std::vector<ConsoleLine>* lines)
@@ -366,6 +502,45 @@ Error De25MisterShellCoreDriver::ServiceConsole(std::uint64_t, std::vector<Conso
 		uart_skip_ = true;
 	}
 	return error;
+}
+
+Error De25MisterShellCoreDriver::LoadMedia(const std::vector<std::uint8_t>& bytes, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!identified_) return Unidentified();
+	if (bytes.empty()) return {ErrorCode::invalid_request, "empty MiSTer core file", "request"};
+	// Main_MiSTer reads the mask before it draws the menu (UIO_GET_OSDMASK).
+	std::vector<std::uint16_t> mask;
+	Error error = shell_.Exchange(kUserIoTarget, {0x2e, 0}, &mask, deadline);
+	if (!error.ok()) return error;
+	MisterFileEntry entry;
+	if (!MisterFirstFileEntry(config_, mask.size() > 1 ? mask[1] : 0, &entry))
+		return {ErrorCode::unsupported_interface, "MiSTer core offers no file to load", "request"};
+	// user_io_file_tx: the index is the extension's position (the first, 0)
+	// above the slot, then the name's extension with its dot, upper case.
+	const std::string name = "." + entry.extension;
+	auto letter = [&](std::size_t at) {
+		return std::uint16_t(at < name.size() ? std::toupper(static_cast<unsigned char>(name[at])) : 0);
+	};
+	error = shell_.Exchange(kFileIoTarget, {0x55, entry.slot}, nullptr, deadline);
+	if (error.ok()) error = shell_.Exchange(kFileIoTarget,
+		{std::uint16_t(0x56), std::uint16_t(letter(0) << 8 | letter(1)), std::uint16_t(letter(2) << 8 | letter(3))},
+		nullptr, deadline);
+	if (error.ok()) error = shell_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
+	for (std::size_t offset = 0; error.ok() && offset < bytes.size();) {
+		const std::size_t end = std::min(bytes.size(), offset + 4096);
+		std::vector<std::uint16_t> words{0x54};
+		words.reserve(1 + (end - offset + 1) / (wide_ ? 2 : 1));
+		while (offset < end) {
+			std::uint16_t word = bytes[offset++];
+			if (wide_ && offset < end) word |= std::uint16_t(bytes[offset++]) << 8;
+			words.push_back(word);
+		}
+		error = shell_.Exchange(kFileIoTarget, words, nullptr, deadline);
+	}
+	// End the download even after a failed word, so the core leaves it.
+	const Error ended = shell_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+	return error.ok() ? ended : error;
 }
 
 CoreDriverResult De25MisterShellCoreDriver::Start(const CoreDriverContext&, std::uint64_t deadline)

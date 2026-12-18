@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hash/crc32"
 	"io/fs"
 	"path"
 	"sort"
@@ -19,6 +20,7 @@ import (
 
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
 )
 
 type fakePrIO struct {
@@ -105,13 +107,19 @@ func (f *fakePrIO) Write32(off, val uint32) error {
 }
 
 type fakeBridgeIO struct {
-	pr      *fakePrIO
-	gpo     uint32
-	gpi     uint32
-	winOpen bool
-	persona uint32
-	caps    uint32
-	resets  int
+	pr              *fakePrIO
+	gpo             uint32
+	gpi             uint32
+	winOpen         bool
+	persona         uint32
+	caps            uint32
+	resets          int
+	firmware        []byte
+	firmwareSize    uint32
+	firmwareCRC     uint32
+	firmwareReady   bool
+	corruptFirmware bool
+	commands        []uint32
 }
 
 func (b *fakeBridgeIO) Read32(off uint32) (uint32, error) {
@@ -149,7 +157,52 @@ func (b *fakeBridgeIO) Write32(off, val uint32) error {
 		ackMask = cg.FesComputerAckMask
 	}
 	var resp uint16
+	var gpError uint32
+	b.commands = append(b.commands, opcode)
 	switch opcode {
+	case cg.FesFirmwareUploadOpcodeInfo:
+		if b.firmwareSize == 0 {
+			gpError = cg.FesComputerErrorMask
+			resp = uint16(cg.FesComputerErrorInvalidOpcode)
+			break
+		}
+		switch index {
+		case cg.FesFirmwareUploadInfoBytesLow:
+			resp = uint16(b.firmwareSize)
+		case cg.FesFirmwareUploadInfoBytesHigh:
+			resp = uint16(b.firmwareSize >> 16)
+		case cg.FesFirmwareUploadInfoState:
+			if b.firmwareReady {
+				resp = uint16(cg.FesFirmwareUploadStateReady)
+			}
+		case cg.FesFirmwareUploadInfoReceivedLow:
+			resp = uint16(len(b.firmware))
+		case cg.FesFirmwareUploadInfoReceivedHigh:
+			resp = uint16(uint32(len(b.firmware)) >> 16)
+		}
+	case cg.FesFirmwareUploadOpcodeBegin:
+		if index == 0 {
+			b.firmware = nil
+			b.firmwareReady = false
+		}
+		if index == 2 {
+			b.firmwareCRC = uint32(arg)
+		}
+		if index == 3 {
+			b.firmwareCRC |= uint32(arg) << 16
+		}
+	case cg.FesFirmwareUploadOpcodeData:
+		if b.corruptFirmware && len(b.firmware) == 0 {
+			arg ^= 1
+		}
+		b.firmware = append(b.firmware, byte(arg), byte(arg>>8))
+	case cg.FesFirmwareUploadOpcodeCommit:
+		if uint32(len(b.firmware)) != b.firmwareSize || crc32.ChecksumIEEE(b.firmware) != b.firmwareCRC {
+			gpError = cg.FesComputerErrorMask
+			resp = uint16(cg.FesComputerErrorInvalidArgument)
+		} else {
+			b.firmwareReady = true
+		}
 	case cg.FesComputerOpcodeIdentity:
 		bhex := make([]byte, 16)
 		raw, _ := hex.DecodeString(strings.Repeat("0", 24) + hex32(b.persona))
@@ -183,7 +236,7 @@ func (b *fakeBridgeIO) Write32(off, val uint32) error {
 		_ = arg
 		resp = 0
 	}
-	b.gpi = cg.FesComputerSignature | ackMask | uint32(resp)
+	b.gpi = cg.FesComputerSignature | ackMask | gpError | uint32(resp)
 	return nil
 }
 
@@ -198,7 +251,36 @@ func hex32(v uint32) string {
 
 func makeSyntheticBundleMembers(t *testing.T, priv ed25519.PrivateKey) map[string][]byte {
 	t.Helper()
-	bi := `{"format":2,"parameters":{"identity_policy":"design-v1","personas":"idle,zx81,486sx"},"source_inputs":{"a.v":"0000000000000000000000000000000000000000000000000000000000000000"}}`
+	staticParams := map[string]any{
+		"clock_reset_sha256":    "b3c7fb4298eef9ea81ed983633dd4eb527fb55423d73d0d605f24129c774ccc6",
+		"contract":              "de25-hdmi-pr-shell-v1",
+		"device":                "A5EB013BB23BE4SCS",
+		"hps_initialization":    "HPS FIRST",
+		"interface_sha256":      "065439cd6a8ba612b0d71e14b5069b6d8238fce8b250b9f9a5cc05929322f015",
+		"pixel_clock_hz":        74250000,
+		"placement":             "X2 Y5 X100 Y49",
+		"programming_profile":   "de25-linux-computer-v1",
+		"routing":               "X1 Y4 X101 Y50",
+		"source_closure_policy": "tracked-source-v1",
+		"system_clock_hz":       100000000,
+	}
+	recordParams := map[string]any{"identity_policy": "design-v1", "personas": "idle,zx81,486sx"}
+	for k, v := range staticParams {
+		recordParams[k] = v
+	}
+	paramsRaw, _ := json.Marshal(recordParams)
+	paramsJSON := string(paramsRaw)
+	srcJSON := `{"a.v":"` + strings.Repeat("0", 64) + `"}`
+	toolsJSON := `{"quartus":"26.3"}`
+	staticShellObj := map[string]any{
+		"format":        1,
+		"kind":          "de25-hdmi-pr-static-shell",
+		"parameters":    staticParams,
+		"source_inputs": map[string]any{"a.v": strings.Repeat("0", 64)},
+		"tools":         map[string]any{"quartus": "26.3"},
+	}
+	staticShellRaw, _ := json.Marshal(staticShellObj)
+	bi := `{"format":2,"parameters":` + paramsJSON + `,"source_inputs":` + srcJSON + `,"tools":` + toolsJSON + `}`
 	var bv jsonVal
 	var err error
 	bv, err = parseStrictJSONObject([]byte(bi))
@@ -217,9 +299,12 @@ func makeSyntheticBundleMembers(t *testing.T, priv ed25519.PrivateKey) map[strin
 	desCanon, _ := canonicalJSON(design, false)
 	desHash := domainDigest("fes-design-v1", desCanon)
 	buildID := desHash[:32]
-	ctrlBuildID := domainDigest("fes-de25-hdmi-pr-control-v1", []byte(buildID))[:32]
+	ctrlBuildID, err := ControlBuildIDForStaticShell(staticShellRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	biFull := `{"format":2,"identities":{"design":"` + desHash + `","record":"` + recHash + `"},"parameters":{"identity_policy":"design-v1","personas":"idle,zx81,486sx"},"source_inputs":{"a.v":"0000000000000000000000000000000000000000000000000000000000000000"}}`
+	biFull := `{"format":2,"identities":{"design":"` + desHash + `","record":"` + recHash + `"},"parameters":` + paramsJSON + `,"source_inputs":` + srcJSON + `,"tools":` + toolsJSON + `}`
 
 	shellBytes := []byte("SHELL-RBF-BYTES-1234")
 	idleBytes := []byte("IDLE-RBF-BYTES-1234")
@@ -253,7 +338,7 @@ func makeSyntheticBundleMembers(t *testing.T, priv ed25519.PrivateKey) map[strin
 			"fes_pr_control":         "0x10700",
 		},
 		"device":           deviceName,
-		"format":           1,
+		"format":           bundleFormat,
 		"interface_sha256": expectedInterfaceSHA,
 		"kind":             bundleKind,
 		"personas": []any{
@@ -265,6 +350,7 @@ func makeSyntheticBundleMembers(t *testing.T, priv ed25519.PrivateKey) map[strin
 		"programming_profile": programmingProfileName,
 		"root_qdb_sha256":     rootQDB,
 		"shell":               map[string]any{"file": "shell.core.rbf", "sha256": shellSHA, "size": len(shellBytes)},
+		"static_shell":        staticShellObj,
 	}
 	rawNoPkg, _ := json.Marshal(manNoPkg)
 	mv, _ := parseStrictJSONObject(rawNoPkg)
@@ -288,10 +374,10 @@ func makeSyntheticBundleMembers(t *testing.T, priv ed25519.PrivateKey) map[strin
 		return r
 	}
 	tsObj := map[string]any{
-		"contract":                contractName,
-		"format":                  1,
+		"contract":                 contractName,
+		"format":                   1,
 		"package_timing_admission": true,
-		"pof0":                    map[string]any{"region_id": expectedRegionID, "hash": pofHash},
+		"pof0":                     map[string]any{"region_id": expectedRegionID, "hash": pofHash},
 		"revisions": map[string]any{
 			"pr_base_b2":       mkRev(false),
 			"persona_idle_b2":  mkRev(true),
@@ -316,12 +402,12 @@ func makeSyntheticBundleMembers(t *testing.T, priv ed25519.PrivateKey) map[strin
 		tsSHA := sha256Hex(tsRaw)
 		sig := ed25519.Sign(priv, SigningPayload(pkgID, biSHA, tsSHA))
 		sigDoc, _ := json.Marshal(map[string]any{
-			"algorithm":            "ed25519",
-			"build_inputs_sha256":  biSHA,
-			"format":               1,
-			"key_id":               KeyID(pub),
-			"package_id":           pkgID,
-			"signature":            base64.StdEncoding.EncodeToString(sig),
+			"algorithm":             "ed25519",
+			"build_inputs_sha256":   biSHA,
+			"format":                1,
+			"key_id":                KeyID(pub),
+			"package_id":            pkgID,
+			"signature":             base64.StdEncoding.EncodeToString(sig),
 			"timing_signoff_sha256": tsSHA,
 		})
 		members["signature.json"] = sigDoc
@@ -619,14 +705,143 @@ func TestSessionLifecycleAndFailures(t *testing.T) {
 	if err != nil || st.ActivePersona != "zx81" || !st.CoreRunning || st.HotSwapCount != 1 {
 		t.Fatalf("switch zx81 failed: st=%+v err=%v", st, err)
 	}
+	for _, opcode := range bridgeIO.commands {
+		if opcode == cg.FesFirmwareUploadOpcodeBegin || opcode == cg.FesFirmwareUploadOpcodeData || opcode == cg.FesFirmwareUploadOpcodeCommit {
+			t.Fatal("non-ROM persona uploaded firmware")
+		}
+	}
+	persona, _ := bundle.FindPersona("zx81")
+	persona.CoreID = "fes.atari-st"
+	for _, image := range [][]byte{nil, {1, 2}} {
+		before := hw.partialLoads
+		got, err := sess.SwitchPersonaWithFirmware(ctx, "zx81", false, image)
+		if !errors.Is(err, ErrInvalidRequest) || got.Poisoned || got.ActivePersona != "zx81" || !got.CoreRunning || hw.partialLoads != before {
+			t.Fatalf("prevalidation: %+v %v", got, err)
+		}
+	}
+	persona.CoreID = "fes.zx81"
+	before := hw.partialLoads
+	got, err := sess.SwitchPersonaWithFirmware(ctx, "zx81", false, []byte{1})
+	if !errors.Is(err, ErrInvalidRequest) || got.Poisoned || got.ActivePersona != "zx81" || hw.partialLoads != before {
+		t.Fatalf("non-ROM prevalidation: %+v %v", got, err)
+	}
+	bridgeIO.commands = nil
+	persona, _ = bundle.FindPersona("zx81")
+	persona.CoreID = "fes.spectrum"
+	bridgeIO.firmwareSize = 16384
+	image := make([]byte, 16384)
+	for i := range image {
+		image[i] = byte(i)
+	}
+	if _, err := sess.SwitchPersonaWithFirmware(ctx, "zx81", false, image); err != nil {
+		t.Fatalf("firmware switch: %v", err)
+	}
+	if !bytes.Equal(bridgeIO.firmware, image) {
+		t.Fatal("uploaded firmware differs")
+	}
+	begin, data, commit, release := -1, -1, -1, -1
+	for i, op := range bridgeIO.commands {
+		switch op {
+		case cg.FesFirmwareUploadOpcodeBegin:
+			if begin < 0 {
+				begin = i
+			}
+		case cg.FesFirmwareUploadOpcodeData:
+			if data < 0 {
+				data = i
+			}
+		case cg.FesFirmwareUploadOpcodeCommit:
+			commit = i
+		case cg.FesComputerOpcodeExecution:
+			release = i
+		}
+	}
+	if !(begin >= 0 && begin < data && data < commit && commit < release) {
+		t.Fatalf("firmware command order: %v", bridgeIO.commands)
+	}
+	persona.CoreID = "fes.apple2"
+	for _, bad := range [][]byte{nil, make([]byte, 8192)} {
+		before := hw.partialLoads
+		got, err := sess.SwitchPersonaWithFirmware(ctx, "zx81", false, bad)
+		if !errors.Is(err, ErrInvalidRequest) || got.Poisoned || got.ActivePersona != "zx81" || hw.partialLoads != before {
+			t.Fatalf("apple2 prevalidation: %+v %v", got, err)
+		}
+	}
+	bridgeIO.commands = nil
+	if _, err := sess.SwitchPersonaWithFirmware(ctx, "zx81", false, image); err != nil {
+		t.Fatalf("apple2 firmware switch: %v", err)
+	}
+	if !bytes.Equal(bridgeIO.firmware, image) {
+		t.Fatal("uploaded apple2 firmware differs")
+	}
+	bridgeIO.firmwareSize = 0
+	persona.CoreID = "fes.zx81"
 
 	st, err = sess.SwitchPersona(ctx, "486sx", true)
-	if err != nil || st.ActivePersona != "486sx" || !st.WindowOpen || !hw.zeroed || st.HotSwapCount != 2 {
+	if err != nil || st.ActivePersona != "486sx" || !st.WindowOpen || !hw.zeroed || st.HotSwapCount != 4 {
 		t.Fatalf("switch 486sx failed: st=%+v zeroed=%t err=%v", st, hw.zeroed, err)
 	}
 
+	pc286Caps := uint32(cg.FesComputerCapabilityVideoFixed720p60 |
+		cg.FesComputerCapabilityAudioPcmS16Stereo48k |
+		cg.FesComputerCapabilityMemoryHpsDdr |
+		cg.FesComputerCapabilityVideoSessionDisplay |
+		cg.FesComputerCapabilityMediaAtaDisk |
+		cg.FesComputerCapabilityKeyboardEvents)
+	pc286Persona := Persona{
+		ID:         "pc286",
+		CoreID:     "fes.pc286",
+		HardwareID: 0xc003000b,
+		Size:       1024,
+		SHA256:     strings.Repeat("a", 64),
+	}
+	pc286BridgeIO := &fakeBridgeIO{
+		pr:      newFakePrIO(bundle.ControlBuildID),
+		gpi:     cg.FesComputerSignature,
+		persona: pc286Persona.HardwareID,
+		caps:    pc286Caps,
+	}
+	pc286BridgeIO.pr.status = cg.FesDe25PrControlStatusRunning
+	pc286GP, err := NewBridgeGP(BridgeGPConfig{IO: pc286BridgeIO, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := DiscoverPersona(ctx, pc286GP, pc286Persona, false); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("expected ErrInvalidRequest without HPS window for pc286, got %v", err)
+	}
+	pc286Desc, gotPC286Caps, err := DiscoverPersona(ctx, pc286GP, pc286Persona, true)
+	if err != nil {
+		t.Fatalf("DiscoverPersona pc286: %v", err)
+	}
+	if pc286Desc.Core.System != "pc286" || pc286Desc.ABI.ID != cg.FesComputerABIID || pc286Desc.ABI.Minor != 1 || gotPC286Caps != pc286Caps {
+		t.Fatalf("unexpected pc286 descriptor: %+v caps=%#x", pc286Desc, gotPC286Caps)
+	}
+	for _, wantIface := range []string{
+		cg.FesComputerInterfaceMemoryHpsDdrID,
+		"fes.fabric.de25-hps-window",
+		cg.FesComputerInterfaceMediaAtaDiskID,
+		"fes.fabric.de25-ata-paged",
+		cg.FesComputerInterfaceKeyboardEventsID,
+	} {
+		found := false
+		for _, iface := range pc286Desc.Interfaces {
+			if iface.ID == wantIface {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("pc286 descriptor missing %s: %+v", wantIface, pc286Desc.Interfaces)
+		}
+	}
+	persona.CoreID = "fes.pc286"
+	if got, err := sess.SwitchPersonaWithFirmware(ctx, "zx81", false, []byte{1}); !errors.Is(err, ErrInvalidRequest) || got.Poisoned {
+		t.Fatalf("pc286 firmware rejection: %+v %v", got, err)
+	}
+	persona.CoreID = "fes.zx81"
+
 	st, err = sess.StopToIdle(ctx)
-	if err != nil || st.ActivePersona != "idle" || st.WindowOpen || st.CoreRunning || st.HotSwapCount != 3 {
+	if err != nil || st.ActivePersona != "idle" || st.WindowOpen || st.CoreRunning || st.HotSwapCount != 5 {
 		t.Fatalf("stop_to_idle failed: st=%+v err=%v", st, err)
 	}
 
@@ -700,7 +915,7 @@ func (i cacheCountingInfo) ModTime() time.Time { return i.mtime }
 
 type cacheCountingFile struct {
 	*bytes.Reader
-	info  cacheCountingInfo
+	info   cacheCountingInfo
 	onRead func(int)
 }
 
@@ -963,5 +1178,240 @@ func TestInstallChunksVerifyMetadataAndPrecheck(t *testing.T) {
 	prePath, err := store.Precheck(ctx, "", arcPath)
 	if err != nil || prePath.PackageID != info.PackageID {
 		t.Fatalf("Precheck path err=%v info=%+v", err, prePath)
+	}
+}
+
+// TestControlBuildIDDerivationAndSchemaVersion checks schema v2 binds
+// control_build_id to the static shell identity and refuses the old
+// build_id derivation and schema v1 with specific errors.
+func TestControlBuildIDDerivationAndSchemaVersion(t *testing.T) {
+	base := makeSyntheticBundleMembers(t, nil)
+	if _, err := verifyMembers(base, VerifyOptions{}, ""); err != nil {
+		t.Fatalf("schema v2 with static-shell derivation rejected: %v", err)
+	}
+	rewrite := func(mutate func(m map[string]any)) map[string][]byte {
+		dec := json.NewDecoder(bytes.NewReader(base["manifest.json"]))
+		dec.UseNumber()
+		var m map[string]any
+		if err := dec.Decode(&m); err != nil {
+			t.Fatal(err)
+		}
+		delete(m, "package_id")
+		mutate(m)
+		raw, _ := json.Marshal(m)
+		mv, err := parseStrictJSONObject(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mc, _ := canonicalJSON(mv, true)
+		m["package_id"] = domainDigest("fes-hdmi-pr-shell-bundle-v1", mc)
+		out := map[string][]byte{}
+		for k, v := range base {
+			out[k] = v
+		}
+		out["manifest.json"], _ = json.Marshal(m)
+		return out
+	}
+	setControl := func(m map[string]any, id string) {
+		m["control_build_id"] = id
+		for _, p := range m["personas"].([]any) {
+			p.(map[string]any)["selection"].(map[string]any)["control_build_id"] = id
+		}
+	}
+	oldDerivation := func(m map[string]any) {
+		setControl(m, domainDigest("fes-de25-hdmi-pr-control-v1", []byte(m["build_id"].(string)))[:32])
+	}
+	cases := []struct {
+		name   string
+		mutate func(map[string]any)
+		want   string
+	}{
+		{"v2 with old build_id derivation", oldDerivation, "control_build_id differs from its static shell identity"},
+		{"v1 with new derivation", func(m map[string]any) { m["format"] = 1 }, "format 1 is no longer accepted"},
+		{"v1 with old derivation", func(m map[string]any) {
+			m["format"] = 1
+			delete(m, "static_shell")
+			oldDerivation(m)
+		}, "format 1 is no longer accepted"},
+		{"missing static shell", func(m map[string]any) { delete(m, "static_shell") }, "static_shell keys differ"},
+		{"static tools differ", func(m map[string]any) {
+			m["static_shell"].(map[string]any)["tools"] = map[string]any{"quartus": "26.4"}
+		}, "static_shell tools differ"},
+		{"persona selection in static parameters", func(m map[string]any) {
+			m["static_shell"].(map[string]any)["parameters"].(map[string]any)["personas"] = "idle"
+		}, "static_shell parameter set differs"},
+	}
+	for _, tc := range cases {
+		_, err := verifyMembers(rewrite(tc.mutate), VerifyOptions{}, "")
+		if !errors.Is(err, ErrInvalidBundle) || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want ErrInvalidBundle containing %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+func TestFirmwareCooperationDeadlineAndReady(t *testing.T) {
+	pr := newFakePrIO(strings.Repeat("0", 32))
+	pr.status = cg.FesDe25PrControlStatusRunning
+	io := &fakeBridgeIO{pr: pr, gpi: cg.FesComputerSignature, firmwareSize: 1024}
+	now := time.Unix(1, 0)
+	yields := 0
+	gp, err := NewBridgeGP(BridgeGPConfig{IO: io, Now: func() time.Time { return now }, Yield: func() { yields++ }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := bytes.Repeat([]byte{0x42}, 1024)
+	if err := gp.LoadFirmware(context.Background(), image); err != nil {
+		t.Fatal(err)
+	}
+	if yields < 2 || !bytes.Equal(io.firmware, image) {
+		t.Fatalf("yields=%d bytes=%d", yields, len(io.firmware))
+	}
+	io.commands = nil
+	if err := gp.LoadFirmware(context.Background(), image); err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range io.commands {
+		if op != cg.FesFirmwareUploadOpcodeInfo {
+			t.Fatalf("ready endpoint sent opcode %d", op)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := gp.LoadFirmware(ctx, image); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel: %v", err)
+	}
+}
+
+// countingBridge measures host fake-MMIO operations, not hardware latency.
+type countingBridge struct {
+	*fakeBridgeIO
+	reads, writes int
+}
+
+func (b *countingBridge) Read32(off uint32) (uint32, error) {
+	b.reads++
+	return b.fakeBridgeIO.Read32(off)
+}
+func (b *countingBridge) Write32(off, value uint32) error {
+	b.writes++
+	return b.fakeBridgeIO.Write32(off, value)
+}
+
+func TestFirmwareFullSizeBurstAndWatchdog(t *testing.T) {
+	for _, kickErr := range []error{nil, errors.New("kick failed"), wdt.ErrNotRunning} {
+		pr := newFakePrIO(strings.Repeat("0", 32))
+		pr.status = cg.FesDe25PrControlStatusRunning
+		io := &countingBridge{fakeBridgeIO: &fakeBridgeIO{pr: pr, gpi: cg.FesComputerSignature, firmwareSize: 196608}}
+		kicks := 0
+		yields := 0
+		gp, err := NewBridgeGP(BridgeGPConfig{IO: io, Yield: func() { yields++ }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		gp.kick = func() error { kicks++; return kickErr }
+		image := make([]byte, 196608)
+		for i := range image {
+			image[i] = byte(i)
+		}
+		start := time.Now()
+		if err := gp.LoadFirmware(context.Background(), image); err != nil {
+			t.Fatal(err)
+		}
+		elapsed := time.Since(start)
+		if !bytes.Equal(io.firmware, image) || kicks != len(image)/512 {
+			t.Fatalf("bytes=%d kicks=%d", len(io.firmware), kicks)
+		}
+		if yields != len(image)/512 {
+			t.Fatalf("unexpected per-word yield count %d", yields)
+		}
+		t.Logf("cooperative yields=%d, yields/data word=%.6f", yields, float64(yields)/float64(len(image)/2))
+		ops := io.reads + io.writes
+		perWord := float64(ops) / float64(len(image)/2)
+		t.Logf("host fake timing=%s bytes/s=%.0f reads=%d writes=%d MMIO ops/data word=%.3f (old minimum 9)", elapsed, float64(len(image))/elapsed.Seconds(), io.reads, io.writes, perWord)
+		if perWord >= 6.1 {
+			t.Fatalf("too many MMIO ops per word: %.3f", perWord)
+		}
+	}
+}
+
+func TestFirmwareCancellationDuringUpload(t *testing.T) {
+	pr := newFakePrIO(strings.Repeat("0", 32))
+	pr.status = cg.FesDe25PrControlStatusRunning
+	io := &fakeBridgeIO{pr: pr, gpi: cg.FesComputerSignature, firmwareSize: 4096}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	gp, err := NewBridgeGP(BridgeGPConfig{IO: io, Yield: cancel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = gp.LoadFirmware(ctx, make([]byte, 4096))
+	if !errors.Is(err, context.Canceled) || len(io.firmware) != 512 {
+		t.Fatalf("err=%v uploaded=%d", err, len(io.firmware))
+	}
+	for _, op := range io.commands {
+		if op == cg.FesFirmwareUploadOpcodeCommit {
+			t.Fatal("committed cancelled upload")
+		}
+	}
+}
+
+func TestFirmwareCorruptionRejectedAtCommit(t *testing.T) {
+	pr := newFakePrIO(strings.Repeat("0", 32))
+	pr.status = cg.FesDe25PrControlStatusRunning
+	io := &fakeBridgeIO{pr: pr, gpi: cg.FesComputerSignature, firmwareSize: 1024, corruptFirmware: true}
+	gp, err := NewBridgeGP(BridgeGPConfig{IO: io, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gp.LoadFirmware(context.Background(), make([]byte, 1024)); err == nil || io.firmwareReady {
+		t.Fatalf("corruption accepted: %v", err)
+	}
+}
+func TestFirmwareProgressMarkerThroughput(t *testing.T) {
+	got := firmwareProgressMarker("ready", "atari_st", 196608, 196608, 2*time.Second)
+	for _, field := range []string{"bytes=196608", "elapsed_ms=2000", "bytes_per_s=98304"} {
+		if !strings.Contains(got, field) {
+			t.Fatalf("marker %q missing %s", got, field)
+		}
+	}
+}
+
+type batchBridge struct {
+	*countingBridge
+	batches   int
+	failAfter bool
+}
+
+func (b *batchBridge) WithFirmwareBatch(send func(BridgeMMIO) error) error {
+	b.batches++
+	if err := send(b.countingBridge); err != nil {
+		return err
+	}
+	if b.failAfter {
+		return errors.New("mapping changed after batch")
+	}
+	return nil
+}
+func TestFirmwareBatchGuard(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		pr := newFakePrIO(strings.Repeat("0", 32))
+		pr.status = cg.FesDe25PrControlStatusRunning
+		b := &batchBridge{countingBridge: &countingBridge{fakeBridgeIO: &fakeBridgeIO{pr: pr, gpi: cg.FesComputerSignature, firmwareSize: 196608}}, failAfter: fail}
+		yields := 0
+		gp, err := NewBridgeGP(BridgeGPConfig{IO: b, Yield: func() { yields++ }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = gp.LoadFirmware(context.Background(), make([]byte, 196608))
+		if fail {
+			if err == nil || !gp.Poisoned() || b.batches != 1 {
+				t.Fatalf("err=%v poisoned=%v batches=%d", err, gp.Poisoned(), b.batches)
+			}
+			continue
+		}
+		if err != nil || b.batches != 384 || yields != 384 {
+			t.Fatalf("err=%v batches=%d yields=%d", err, b.batches, yields)
+		}
+		t.Logf("batches=%d yields=%d MMIO/data word=%.3f", b.batches, yields, float64(b.reads+b.writes)/98304)
 	}
 }

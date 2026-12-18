@@ -61,11 +61,34 @@ func (a *App) SetPreferenceStore(store PreferenceStore) error {
 	a.setReducedMotionLocked(prefs.ReducedMotion, false)
 	a.status = status
 	a.setSurroundLocked(prefs.Surround == nil || *prefs.Surround, false)
+	a.setDisplayResolutionLocked(prefs.DisplayResolution, false)
+	a.setDisplayRefreshLocked(prefs.DisplayRefresh, false)
 	a.setCpuHdmiModeLocked(prefs.CpuHdmiMode, false)
 	a.setCpuHdmiCRTLocked(prefs.CpuHdmiCRT, false)
 	a.setCpuHdmiScaleLocked(prefs.CpuHdmiScale, false)
+	a.settingsOverrides = prefs.Overrides.Clone()
 	a.kitName = normalizeKitName(prefs.KitName)
 	a.publishKitNameLocked()
+	a.allCores = prefs.AllCores
+	a.setup.done = prefs.SetupDone
+	a.setup.skipped = append([]string(nil), prefs.SetupSkipped...)
+	a.setup.resume, a.setup.guided = prefs.SetupStep, prefs.SetupGuided
+	a.setup.loaded = true
+	a.firmwareCardSeen = map[string]bool{}
+	for _, id := range prefs.FirmwareInfoSeen {
+		if id = strings.TrimSpace(id); id != "" {
+			a.firmwareCardSeen[id] = true
+		}
+	}
+	if ch := strings.TrimSpace(prefs.UpdateChannel); ch != "" {
+		a.updateChannel = normalizeUpdateChannel(ch)
+	}
+	a.themeSpec = strings.TrimSpace(prefs.Theme)
+	if a.themeSpec != "" {
+		if look, err := a.resolveThemeLocked(a.themeSpec); err == nil {
+			a.theme = look
+		}
+	}
 	return nil
 }
 

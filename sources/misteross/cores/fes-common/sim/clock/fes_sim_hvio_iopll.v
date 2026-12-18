@@ -14,6 +14,7 @@ module fes_sim_hvio_iopll #(
     parameter         INIT_ODD             = 1'b1,
     parameter         PRODUCTION_WORD_ADDR = 1'b1,
     parameter         ALLOW_FULL_RECONFIG  = 1'b0,
+    parameter         ALLOW_UNLOCKED_INIT  = 1'b0,
     parameter integer RELOCK_CYCLES        = 12,
     // Like the DE25's HVIO, the core_avl interface ignores writes and reads
     // all ones until this many cycles after the first lock.
@@ -37,8 +38,7 @@ module fes_sim_hvio_iopll #(
 
     // Full reconfiguration observability (optional when ALLOW_FULL_RECONFIG=1)
     output reg         sim_locked,
-    output reg  [31:0] cur_n_reg,
-    output reg  [31:0] cur_m_reg,
+    output reg  [31:0] cur_mn_reg,
     output wire [31:0] cur_c0_reg,
     output wire [31:0] cur_c1_reg,
     output wire [31:0] cur_c2_reg,
@@ -57,8 +57,9 @@ module fes_sim_hvio_iopll #(
     endfunction
 
     localparam [8:0] ADDR_ENABLE_RW = hvio_addr(9'h010);
-    localparam [8:0] ADDR_N         = hvio_addr(9'h03C);
-    localparam [8:0] ADDR_M         = hvio_addr(9'h040);
+    // N and M share one word (813671 Table 21). Any other address, 0x3C
+    // included, is not a divide register: a write there is error 8.
+    localparam [8:0] ADDR_MN        = hvio_addr(9'h040);
     localparam [8:0] ADDR_RECAL_EN  = hvio_addr(9'h048);
     localparam [8:0] ADDR_CAL_STAT  = hvio_addr(9'h058);
     localparam [8:0] ADDR_C0        = hvio_addr(9'h05C);
@@ -78,8 +79,9 @@ module fes_sim_hvio_iopll #(
         1'b0,              // [8] bypass
         INIT_HIGH_CNT      // [7:0]
     };
-    localparam [31:0] INITIAL_N_REG = 32'hA558_0201; // reserved[31:18]=0x2956, odd=0, low=1, bypass=0, high=1
-    localparam [31:0] INITIAL_M_REG = 32'h0150_ABCD; // bypass=0, total=21 (0x015), reserved[19:0]=0xABCD
+    // M bypass=0 [31], reserved [30:29]=01, M total=21 [28:20], reserved [19:18]=10,
+    // N odd=0 [17], low=1 [16:9], bypass=0 [8], high=1 [7:0] (N=2)
+    localparam [31:0] INITIAL_MN_REG = 32'h2158_0201;
 
     reg [31:0] c_regs [0:6];
     integer c_init_i;
@@ -87,8 +89,7 @@ module fes_sim_hvio_iopll #(
         for (c_init_i = 0; c_init_i < 7; c_init_i = c_init_i + 1) begin
             c_regs[c_init_i] = INITIAL_CK_REG;
         end
-        cur_n_reg       = INITIAL_N_REG;
-        cur_m_reg       = INITIAL_M_REG;
+        cur_mn_reg      = INITIAL_MN_REG;
         cal_stat_reg    = 32'h0020_0080;
     end
     assign cur_shadow         = c_regs[COUNTER_INDEX];
@@ -154,8 +155,7 @@ module fes_sim_hvio_iopll #(
             for (c_init_i = 0; c_init_i < 7; c_init_i = c_init_i + 1) begin
                 c_regs[c_init_i] <= INITIAL_CK_REG;
             end
-            cur_n_reg       <= INITIAL_N_REG;
-            cur_m_reg       <= INITIAL_M_REG;
+            cur_mn_reg      <= INITIAL_MN_REG;
             recal_en_reg    <= 32'h0000_0000;
             cal_stat_reg    <= 32'h0020_0080; // sticky cal bits set before clear
             pll_rst_reg     <= 32'h0000_0000;
@@ -184,7 +184,7 @@ module fes_sim_hvio_iopll #(
             seen_xfer       <= 1'b0;
         end else begin
             sim_locked <= locked_eff;
-            if (locked_eff && !avl_ready) ready_cnt <= ready_cnt + 16'd1;
+            if ((locked_eff || ALLOW_UNLOCKED_INIT) && !avl_ready) ready_cnt <= ready_cnt + 16'd1;
 
             if (relock_pending) begin
                 if (relock_cnt >= RELOCK_CYCLES[7:0] - 8'd1) begin
@@ -203,7 +203,11 @@ module fes_sim_hvio_iopll #(
                 if (core_avl_write || core_avl_read) begin
                     if (seen_xfer && idle_cyc < 8'd5)
                         flag_error(4'd2);
-                    if (!locked_eff && !(ALLOW_FULL_RECONFIG && ((core_avl_address == ADDR_PLL_RST) || (core_avl_address == ADDR_RECAL_EN) || (core_avl_address == ADDR_CAL_REQ))))
+                    if (!locked_eff && !(ALLOW_FULL_RECONFIG &&
+                            (ALLOW_UNLOCKED_INIT ||
+                             (core_avl_address == ADDR_PLL_RST) ||
+                             (core_avl_address == ADDR_RECAL_EN) ||
+                             (core_avl_address == ADDR_CAL_REQ))))
                         flag_error(4'd3);
                     latched_addr <= core_avl_address;
                     xfer_dummy   <= !avl_ready;
@@ -219,10 +223,8 @@ module fes_sim_hvio_iopll #(
                             rd_latch <= 32'hFFFF_FFFF;
                         else if (core_avl_address == ADDR_ENABLE_RW)
                             rd_latch <= {31'd0, rw_enabled};
-                        else if (ALLOW_FULL_RECONFIG && (core_avl_address == ADDR_N))
-                            rd_latch <= cur_n_reg;
-                        else if (ALLOW_FULL_RECONFIG && (core_avl_address == ADDR_M))
-                            rd_latch <= cur_m_reg;
+                        else if (ALLOW_FULL_RECONFIG && (core_avl_address == ADDR_MN))
+                            rd_latch <= cur_mn_reg;
                         else if (ALLOW_FULL_RECONFIG && (core_avl_address == ADDR_RECAL_EN))
                             rd_latch <= recal_en_reg;
                         else if (ALLOW_FULL_RECONFIG && (core_avl_address == ADDR_CAL_STAT))
@@ -260,19 +262,12 @@ module fes_sim_hvio_iopll #(
                                     flag_error(4'd7);
                                 c_regs[ALLOW_FULL_RECONFIG ? wr_c_idx_w : COUNTER_INDEX[2:0]] <= wr_accum;
                                 write_count <= write_count + 32'd1;
-                            end else if (ALLOW_FULL_RECONFIG && (latched_addr == ADDR_N)) begin
+                            end else if (ALLOW_FULL_RECONFIG && (latched_addr == ADDR_MN)) begin
                                 if (!rw_enabled) flag_error(4'd7);
                                 if (((cal_stat_reg & 32'h0020_0080) != 32'd0) || recal_en_reg[14]) flag_error(4'd11);
                                 mn_written    <= 1'b1;
                                 mn_reset_done <= 1'b0;
-                                cur_n_reg   <= wr_accum;
-                                write_count <= write_count + 32'd1;
-                            end else if (ALLOW_FULL_RECONFIG && (latched_addr == ADDR_M)) begin
-                                if (!rw_enabled) flag_error(4'd7);
-                                if (((cal_stat_reg & 32'h0020_0080) != 32'd0) || recal_en_reg[14]) flag_error(4'd11);
-                                mn_written    <= 1'b1;
-                                mn_reset_done <= 1'b0;
-                                cur_m_reg   <= wr_accum;
+                                cur_mn_reg  <= wr_accum;
                                 write_count <= write_count + 32'd1;
                             end else if (ALLOW_FULL_RECONFIG && (latched_addr == ADDR_RECAL_EN)) begin
                                 if (!rw_enabled) flag_error(4'd7);

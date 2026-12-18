@@ -174,7 +174,8 @@ class FitTests(unittest.TestCase):
 
 class BootSelectionTests(unittest.TestCase):
     def inspect_fixture(self, directory, selected="board-good", include_tree=True, after_verify=None,
-                        boot_script=None, uboot_environment=b"mmcroot=/dev/mmcblk0p2\0"):
+                        boot_script=None, uboot_environment=b"mmcroot=/dev/mmcblk0p2\0",
+                        allow_boot_splash=False):
         tree = fdt(node(properties=[("model", b"SoCFPGA Agilex5 Terasic DE25-Nano\0"),
                                     ("compatible", b"intel,socfpga-agilex5\0")], children=[
             node("aliases", [("serial0", b"/soc@0/serial@10c02100\0"),
@@ -214,7 +215,7 @@ class BootSelectionTests(unittest.TestCase):
                 after_verify(directory)
 
         boot = SimpleNamespace(_verify_prepared_boot=verify_prepared_boot, regular_file=BOOT.regular_file)
-        return CONTRACT.inspect_boot(directory, lock, boot)
+        return CONTRACT.inspect_boot(directory, lock, boot, allow_boot_splash=allow_boot_splash)
 
     def test_resolves_selected_configuration_and_keeps_mailbox_unqualified(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -278,6 +279,147 @@ class BootSelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, self.assertRaisesRegex(
                 ValueError, "decoded boot bytes differ from lock: u-boot.itb"):
             self.inspect_fixture(Path(temporary), after_verify=replace_unused_configuration)
+
+    def test_accepts_boot_splash_script_only_when_explicitly_enabled(self):
+        splash_script = (
+            b'echo "Trying to boot Linux from device ${target}";\n'
+            b'if test ${target} = "mmc0"; then\n'
+            b'        echo "Found kernel in mmc0";\n'
+            b'        mmc rescan;\n'
+            b'        if fatload mmc 0:1 ${kernel_addr_r} splash.rbf; then\n'
+            b'                fpga load 0 ${kernel_addr_r} ${filesize};\n'
+            b'        fi;\n'
+            b'        fatload mmc 0:1 ${kernel_addr_r} Image;\n'
+            b'        fatload mmc 0:1 ${fdt_addr_r} socfpga_agilex5_de25_nano.dtb;\n'
+            b'        setenv bootargs "console=ttyS0,115200 root=${mmcroot} rw rootwait";\n'
+            b'        booti ${kernel_addr_r} - ${fdt_addr_r};\n'
+            b'        exit;\n'
+            b'fi\n'
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            result = self.inspect_fixture(
+                Path(temporary), boot_script=splash_script, allow_boot_splash=True
+            )
+            self.assertFalse(result["boot_script"]["enables_fpga_bridges"])
+            self.assertEqual(
+                result["boot_script"]["boot_splash"],
+                {
+                    "enabled": True,
+                    "filename": "splash.rbf",
+                    "load_addr": "${kernel_addr_r}",
+                    "fpga_device": 0,
+                },
+            )
+        with tempfile.TemporaryDirectory() as temporary, self.assertRaisesRegex(
+                ValueError, "target condition differs"):
+            self.inspect_fixture(
+                Path(temporary), boot_script=splash_script, allow_boot_splash=False
+            )
+
+    def test_rejects_malformed_or_misordered_boot_splash_scripts(self):
+        bad_scripts = [
+            # bridge enable alongside splash
+            (
+                b'if test ${target} = "mmc0"; then\n'
+                b'        bridge enable;\n'
+                b'        mmc rescan;\n'
+                b'        if fatload mmc 0:1 ${kernel_addr_r} splash.rbf; then\n'
+                b'                fpga load 0 ${kernel_addr_r} ${filesize};\n'
+                b'        fi;\n'
+                b'        fatload mmc 0:1 ${kernel_addr_r} Image;\n'
+                b'        fatload mmc 0:1 ${fdt_addr_r} socfpga_agilex5_de25_nano.dtb;\n'
+                b'        setenv bootargs "console=ttyS0,115200 root=${mmcroot} rw rootwait";\n'
+                b'        booti ${kernel_addr_r} - ${fdt_addr_r};\n'
+                b'        exit;\n'
+                b'fi\n',
+                "must not enable or disable FPGA bridges",
+            ),
+            # wrong splash filename
+            (
+                b'if test ${target} = "mmc0"; then\n'
+                b'        mmc rescan;\n'
+                b'        if fatload mmc 0:1 ${kernel_addr_r} idle.rbf; then\n'
+                b'                fpga load 0 ${kernel_addr_r} ${filesize};\n'
+                b'        fi;\n'
+                b'        fatload mmc 0:1 ${kernel_addr_r} Image;\n'
+                b'        fatload mmc 0:1 ${fdt_addr_r} socfpga_agilex5_de25_nano.dtb;\n'
+                b'        setenv bootargs "console=ttyS0,115200 root=${mmcroot} rw rootwait";\n'
+                b'        booti ${kernel_addr_r} - ${fdt_addr_r};\n'
+                b'        exit;\n'
+                b'fi\n',
+                "splash condition differs",
+            ),
+            # wrong load address
+            (
+                b'if test ${target} = "mmc0"; then\n'
+                b'        mmc rescan;\n'
+                b'        if fatload mmc 0:1 0x82000000 splash.rbf; then\n'
+                b'                fpga load 0 0x82000000 ${filesize};\n'
+                b'        fi;\n'
+                b'        fatload mmc 0:1 ${kernel_addr_r} Image;\n'
+                b'        fatload mmc 0:1 ${fdt_addr_r} socfpga_agilex5_de25_nano.dtb;\n'
+                b'        setenv bootargs "console=ttyS0,115200 root=${mmcroot} rw rootwait";\n'
+                b'        booti ${kernel_addr_r} - ${fdt_addr_r};\n'
+                b'        exit;\n'
+                b'fi\n',
+                "splash condition differs",
+            ),
+            # loaded after Image
+            (
+                b'if test ${target} = "mmc0"; then\n'
+                b'        mmc rescan;\n'
+                b'        fatload mmc 0:1 ${kernel_addr_r} Image;\n'
+                b'        if fatload mmc 0:1 ${kernel_addr_r} splash.rbf; then\n'
+                b'                fpga load 0 ${kernel_addr_r} ${filesize};\n'
+                b'        fi;\n'
+                b'        fatload mmc 0:1 ${fdt_addr_r} socfpga_agilex5_de25_nano.dtb;\n'
+                b'        setenv bootargs "console=ttyS0,115200 root=${mmcroot} rw rootwait";\n'
+                b'        booti ${kernel_addr_r} - ${fdt_addr_r};\n'
+                b'        exit;\n'
+                b'fi\n',
+                "must follow mmc rescan and precede Image",
+            ),
+            # duplicate splash block
+            (
+                b'if test ${target} = "mmc0"; then\n'
+                b'        mmc rescan;\n'
+                b'        if fatload mmc 0:1 ${kernel_addr_r} splash.rbf; then\n'
+                b'                fpga load 0 ${kernel_addr_r} ${filesize};\n'
+                b'        fi;\n'
+                b'        if fatload mmc 0:1 ${kernel_addr_r} splash.rbf; then\n'
+                b'                fpga load 0 ${kernel_addr_r} ${filesize};\n'
+                b'        fi;\n'
+                b'        fatload mmc 0:1 ${kernel_addr_r} Image;\n'
+                b'        fatload mmc 0:1 ${fdt_addr_r} socfpga_agilex5_de25_nano.dtb;\n'
+                b'        setenv bootargs "console=ttyS0,115200 root=${mmcroot} rw rootwait";\n'
+                b'        booti ${kernel_addr_r} - ${fdt_addr_r};\n'
+                b'        exit;\n'
+                b'fi\n',
+                "duplicate splash block",
+            ),
+            # unexpected command inside splash block
+            (
+                b'if test ${target} = "mmc0"; then\n'
+                b'        mmc rescan;\n'
+                b'        if fatload mmc 0:1 ${kernel_addr_r} splash.rbf; then\n'
+                b'                fpga load 0 ${kernel_addr_r} ${filesize};\n'
+                b'                bridge enable;\n'
+                b'        fi;\n'
+                b'        fatload mmc 0:1 ${kernel_addr_r} Image;\n'
+                b'        fatload mmc 0:1 ${fdt_addr_r} socfpga_agilex5_de25_nano.dtb;\n'
+                b'        setenv bootargs "console=ttyS0,115200 root=${mmcroot} rw rootwait";\n'
+                b'        booti ${kernel_addr_r} - ${fdt_addr_r};\n'
+                b'        exit;\n'
+                b'fi\n',
+                "splash block differs",
+            ),
+        ]
+        for script, pattern in bad_scripts:
+            with self.subTest(pattern=pattern), tempfile.TemporaryDirectory() as temporary:
+                with self.assertRaisesRegex(ValueError, pattern):
+                    self.inspect_fixture(
+                        Path(temporary), boot_script=script, allow_boot_splash=True
+                    )
 
 
 class HpsReceiptTests(unittest.TestCase):

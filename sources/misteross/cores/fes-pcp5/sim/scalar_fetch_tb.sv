@@ -13,7 +13,7 @@ module scalar_fetch_tb;
     logic [4:0] count;
     logic [247:0] insn_window;
     logic [5:0] insn_extent;
-    logic insn_arriving_head, insn_arriving_ahead;
+    logic insn_arriving_head, insn_arriving_ahead, insn_ahead_held;
     logic [127:0] insn_arriving_line;
     logic insn_any, insn_full, insn_locked;
     logic [4:0] insn_held_count;
@@ -41,7 +41,7 @@ module scalar_fetch_tb;
         .if_valid,.requested_line(requested),.lookup_line(),.if_ready,.if_data,.if_early_data(if_data),.if_early_exact(1'b1),.insn_bytes(bytes),.insn_count(count),.insn_window,.insn_extent,
         .insn_any,.insn_full,.insn_locked,.insn_held_count,
         .arriving_head(insn_arriving_head),.arriving_ahead(insn_arriving_ahead),
-        .arriving_line(insn_arriving_line),.held_lines()
+        .arriving_line(insn_arriving_line),.ahead_held(insn_ahead_held),.held_lines()
     );
     pcp5_system_exec cpu (
 `ifdef PCP5_HIGH_CLOCK
@@ -51,9 +51,9 @@ module scalar_fetch_tb;
         .irq_enter(1'b0),.irq_vector(8'd0),.irq_shadow(),.x87_irq13(),.last_vector(),
         .clk,.protected_irq_enable(),.fetch_required(),.fetch_target_valid(),.fetch_target(),.reset,.pair_enable(1'b0),.fetch_addr(pc),.eip,.commit_eip(),.fetch_base(),.insn_bytes(bytes),.insn_count(count),
         .insn_window,.insn_extent,.insn_any,.insn_full,.insn_locked,.insn_held_count,
-        .insn_arriving_head,.insn_arriving_ahead,.insn_arriving_line,
+        .insn_arriving_head,.insn_arriving_ahead,.insn_arriving_line,.insn_ahead_held,
         .front_block,.fetch_invalidate(store_pulse || snoop),
-        .mem_valid,.mem_write(),.mem_addr,.mem_wdata(),.mem_be(),.mem_span(),.mem_announce(),.mem_announce_void(),.mem_announce_write(),.mem_announce_write_intent(),.mem_announce_addr(),.mem_announce_be(),.mem_announce_pair(),.mem_announce_second(),.mem_second_wdata(),.mem_pair_done(1'b0),.mem_second_rdata(32'd0),.mem_ready,.mem_late_ready(mem_ready),.mem_fault(1'b0),
+        .mem_valid,.mem_write(),.mem_addr,.mem_wdata(),.mem_be(),.mem_span(),.mem_announce(),.mem_announce_void(),.mem_announce_write(),.mem_announce_write_intent(),.mem_announce_addr(),.mem_announce_be(),.mem_announce_pair(),.mem_announce_second(),.mem_second_wdata(),.mem_pair_done(1'b0),.mem_second_rdata(32'd0),.mem_commit(),.mem_store_busy(1'b0),.mem_store_room(1'b0),.mem_early_write(),.mem_early_intent(),.mem_early_enable(1'b0),.mem_early(),.mem_early_dual(),.mem_early_addr(),.mem_early_be(),.mem_early_second(),.mem_early_hit(1'b0),.mem_early_pair(1'b0),.mem_early_void(1'b0),.mem_ready,.mem_late_ready(mem_ready),.mem_fault(1'b0),
         .fetch_exception(1'b0),.fault_linear(32'd0),.fault_code(4'd0),
         .mem_rdata(32'h5678),.mem_late_rdata(32'h5678),.io_valid,.io_write,.io_port(port),.io_size(),.io_wdata(),.io_ready,.io_rdata(32'd0),
         .stopped,.flat_active(),.boundary(),.stop_reason(),.retire_count(retired),

@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/fes-system/fes/sources/software/ui/inputmap"
 	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
@@ -173,7 +174,7 @@ func (a *App) refreshSettingsWiredLocked() {
 // is plugged in again, when tenfoot reads its (now absent) saved profile.
 func (a *App) factoryResetLocked() {
 	a.settingsConfirm = ""
-	// The reset replaces Home with Welcome, so it waits for a running or
+	// The reset replaces Home with setup, so it waits for a running or
 	// starting machine, as setup does.
 	if a.sessionStopOfferedLocked() || a.launch.Phase == "launching" {
 		a.settingsStatus = "Stop the running machine before a factory reset."
@@ -185,28 +186,59 @@ func (a *App) factoryResetLocked() {
 		a.status = a.settingsStatus
 		return
 	}
-	path := a.prefsPath
-	if path == "" {
-		path = defaultPrefsPath()
-	}
-	if path != "" {
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if a.preferenceStore != nil {
+		resetPrefs := tenfootPrefs{
+			SafeAreaPct: DefaultSafeAreaPct,
+			Layout:      LayoutGrid.String(),
+			KitName:     a.kitName,
+		}
+		data, err := encodeTenfootPrefs(resetPrefs)
+		if err == nil {
+			err = a.preferenceStore.WritePreferences(data)
+		}
+		if err != nil && !errors.Is(err, ErrPreferencesPending) {
+			a.warnPreferenceWriteLocked(err)
 			a.settingsStatus = "Could not erase settings: " + err.Error()
 			a.status = a.settingsStatus
 			return
 		}
+	} else {
+		path := a.prefsPath
+		if path == "" {
+			path = defaultPrefsPath()
+		}
+		if path != "" {
+			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				a.settingsStatus = "Could not erase settings: " + err.Error()
+				a.status = a.settingsStatus
+				return
+			}
+		}
+		// The kit's name says which board this is, not how it is set up.
+		if a.kitName != "" {
+			_ = a.persistPrefsLocked("kit-name")
+		}
 	}
-	// The kit's name says which board this is, not how it is set up.
-	if a.kitName != "" {
-		_ = a.persistPrefsLocked("kit-name")
+	a.padProfiles = map[string]inputmap.Profile{}
+	a.padProfilesUnread = false
+	a.padProfileGen++
+	for id := range a.pads {
+		a.refreshPadPromptsLocked(id)
 	}
+	a.themeSpec = ""
 	a.setSafeAreaPctLocked(DefaultSafeAreaPct, false)
 	a.setLayoutLocked(LayoutGrid, false)
 	a.setReducedMotionLocked(false, false)
 	a.setSurroundLocked(true, false)
+	a.setDisplayResolutionLocked("auto", false)
+	a.setDisplayRefreshLocked("auto", false)
 	a.setCpuHdmiModeLocked("beam", false)
 	a.setCpuHdmiCRTLocked("none", false)
 	a.setCpuHdmiScaleLocked("bilinear", false)
+	a.settingsOverrides = SettingsOverrides{}
+	a.settingsScopeKind = SettingsScopeDefault
+	a.settingsScopeSystem = ""
+	a.settingsScopeGame = ""
 	a.setAllCoresLocked(false, false)
 	if !a.attractForcedOff {
 		a.setAttractPrefLocked(true, false)
@@ -215,6 +247,7 @@ func (a *App) factoryResetLocked() {
 	a.firmwareCardSeen = map[string]bool{}
 	a.setup.done = false
 	a.setup.skipped = nil
+	a.setup.resume, a.setup.guided, a.setup.offline = "", false, false
 	a.setup.loaded = true
 	a.closeSettingsLocked()
 	a.discardLibraryOriginLocked()

@@ -85,7 +85,7 @@ func (a *App) showHomeLocked() {
 	}
 	a.roomStartup = roomStartup{until: time.Now().Add(roomStartupGrace)}
 	if a.openHomeRoomAsRootLocked() {
-		if a.rootHomeLocked() || (a.setup.step == 0 && a.setupRoomOpenLocked()) {
+		if a.rootHomeLocked() || a.setupRoomOpenLocked() {
 			a.roomStartup.room = a.room
 			if a.room.Err() != nil {
 				a.roomFailedLocked(time.Now())
@@ -207,7 +207,7 @@ func (a *App) openHomeRoomAsRootLocked() bool {
 		if a.setupRoomOpenLocked() {
 			return true
 		}
-		if a.openSetupStepLocked(max(a.setup.step, 0)) {
+		if a.openSetupStepLocked(a.setupStartStepLocked()) {
 			return true
 		}
 	}
@@ -546,6 +546,7 @@ func (a *App) newRoomInstanceLocked(pack rooms.Pack, initialGameID string, initi
 		CorePresentations:      a.coreInfo.Presented,
 		CoreIcon:               a.coreInfo.Icon,
 		KitName:                a.shownKitName,
+		SetupStatus:            a.shownSetupStatus,
 		Setup:                  a.roomSetupLocked(pack.ID),
 		InitialGameID:          initialGameID,
 		InitialCoreID:          coreID,

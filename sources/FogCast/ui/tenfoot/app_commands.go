@@ -325,10 +325,12 @@ func (a *App) Tick(now time.Time) Command {
 	a.mu.Lock()
 	a.lastTickAt = now
 	a.tickThemeRevertLocked(now)
+	a.tickSetupLocked(now)
 	a.flushPendingPlayKeyReleasesLocked()
 	a.frameLua = rooms.StepTiming{}
 	a.flushSearchLocked(now)
 	a.tickAttractLocked(now)
+	a.noteOSImageActivityLocked(now)
 	a.syncPreviewLocked()
 	a.tickSessionPadLocked(now)
 	a.tickLearnLocked(now)

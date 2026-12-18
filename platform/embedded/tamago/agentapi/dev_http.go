@@ -47,6 +47,12 @@ type LiveMediaDevelopmentController interface {
 	ClearLiveMedia(ctx context.Context, binding protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError)
 }
 
+// DevelopmentMediaController serves development blob and blob-stream upload
+// routes (/v1/development/media and /v1/development/media-stream).
+type DevelopmentMediaController interface {
+	LoadDevelopmentMedia(ctx context.Context, size int64, r io.Reader, binding protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError)
+}
+
 // CpuHdmiController serves DE25 CPU-driven HDMI capture-to-scanout control
 // (POST /v1/session/cpu-hdmi).
 type CpuHdmiController interface {
@@ -96,12 +102,26 @@ func newDevMux(
 	}
 	if dev != nil {
 		mux.Handle("POST /v1/development/core/inspect", h.authenticate(http.HandlerFunc(h.handleInspectCore)))
+		mux.Handle("POST /v1/library/core/data/inspect", h.authenticate(http.HandlerFunc(h.handleInspectCoreData)))
+		mux.Handle("POST /v1/library/media/record", h.authenticate(http.HandlerFunc(h.handleInspectMediaRecord)))
+		mux.Handle("POST /v1/library/media/records", h.authenticate(http.HandlerFunc(h.handleInspectMediaRecords)))
+		mux.Handle("POST /v1/library/media/record/export", h.authenticate(http.HandlerFunc(h.handleExportMediaRecord)))
+		mux.Handle("POST /v1/library/disk-images/probe", h.authenticate(http.HandlerFunc(h.handleDiskImageProbe)))
 		if !readOnly {
 			mux.Handle("POST /v1/development/core", h.authenticate(http.HandlerFunc(h.handleLoadCore)))
 			mux.Handle("POST /v1/library/core/load", h.authenticate(http.HandlerFunc(h.handleLoadLibraryCore)))
+			mux.Handle("POST /v1/library/core/settings", h.authenticate(http.HandlerFunc(h.handleUpdateCoreSettings)))
+			mux.Handle("POST /v1/library/disk-images", h.authenticate(http.HandlerFunc(h.handleDiskImageStage)))
+			mux.Handle("POST /v1/library/media/insert", h.authenticate(http.HandlerFunc(h.handleInsertLibraryMedia)))
+			mux.Handle("POST /v1/library/media/save", h.authenticate(http.HandlerFunc(h.handleSaveMedia)))
+			mux.Handle("POST /v1/library/media/record/discard", h.authenticate(http.HandlerFunc(h.handleDiscardMediaRecord)))
+			mux.Handle("POST /v1/zx81-tape/capture", h.authenticate(http.HandlerFunc(h.handleCaptureZX81Tape)))
+			mux.Handle("POST /v1/zx81-tape/acknowledge", h.authenticate(http.HandlerFunc(h.handleAcknowledgeZX81Tape)))
 			mux.Handle("POST /v1/development/reboot", h.authenticate(http.HandlerFunc(h.handleReboot)))
 			mux.Handle("POST /v1/development/insert-media", h.authenticate(http.HandlerFunc(h.handleInsertMedia)))
 			mux.Handle("POST /v1/development/eject-media", h.authenticate(http.HandlerFunc(h.handleEjectMedia)))
+			mux.Handle("POST /v1/development/media", h.authenticate(http.HandlerFunc(h.handleDevelopmentMedia)))
+			mux.Handle("POST /v1/development/media-stream", h.authenticate(http.HandlerFunc(h.handleDevelopmentMedia)))
 			mux.Handle("POST /v1/development/live-media", h.authenticate(http.HandlerFunc(h.handleReplaceLiveMedia)))
 			mux.Handle("POST /v1/development/clear-media", h.authenticate(http.HandlerFunc(h.handleClearLiveMedia)))
 			mux.Handle("POST /v1/session/cpu-hdmi", h.authenticate(http.HandlerFunc(h.handleCpuHdmi)))
@@ -173,8 +193,24 @@ func (h *devHandler) handleLoadLibraryCore(w http.ResponseWriter, r *http.Reques
 		writeProtocolBadRequest(w, "library core load requires an exact package identity and bounded archive")
 		return
 	}
+	machine, valid := protocol.LibraryMachineHeaders(r.Header)
+	if !valid {
+		writeProtocolBadRequest(w, "library game or disk binding is invalid")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, corepackage.MaxROMInputSize)
-	status, apiErr := h.dev.LoadLibraryCore(r.Context(), r.ContentLength, r.Body, ids[0])
+	var status protocol.Status
+	var apiErr *protocol.APIError
+	if machine != nil {
+		games, ok := h.dev.(MachineCoreController)
+		if !ok {
+			writeProtocolUnsupported(w)
+			return
+		}
+		status, apiErr = games.LoadLibraryMachineCore(r.Context(), r.ContentLength, r.Body, ids[0], *machine)
+	} else {
+		status, apiErr = h.dev.LoadLibraryCore(r.Context(), r.ContentLength, r.Body, ids[0])
+	}
 	if apiErr != nil {
 		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
 		return
@@ -204,8 +240,12 @@ func (h *devHandler) handleReboot(w http.ResponseWriter, r *http.Request) {
 func (h *devHandler) handleInsertMedia(w http.ResponseWriter, r *http.Request) {
 	extendDevDeadlines(w, devUploadDeadline)
 	binding, valid := protocol.MediaUnitHeaders(r.Header)
+	maxBytes := protocol.MaxComputerMediaBytes
+	if binding.Unit == protocol.AtapiCdUnit {
+		maxBytes = protocol.AtapiCdMaxBytes
+	}
 	if !valid || !exactDevContentType(r, "application/octet-stream") || len(r.TransferEncoding) != 0 ||
-		r.ContentLength < 1 || r.ContentLength > protocol.MaxComputerMediaBytes {
+		r.ContentLength < 1 || r.ContentLength > maxBytes {
 		writeProtocolError(w, http.StatusBadRequest, protocol.MediaUnitRequestError())
 		return
 	}
@@ -276,6 +316,41 @@ func (h *devHandler) handleClearLiveMedia(w http.ResponseWriter, r *http.Request
 		return
 	}
 	status, apiErr := live.ClearLiveMedia(r.Context(), binding)
+	if apiErr != nil {
+		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (h *devHandler) handleDevelopmentMedia(w http.ResponseWriter, r *http.Request) {
+	extendDevDeadlines(w, devUploadDeadline)
+	binding, valid := protocol.DevelopmentMediaHeaders(r.Header)
+	limit := protocol.MaxDevelopmentMediaBytes
+	binding.Stream = r.URL.Path == "/v1/development/media-stream"
+	if binding.Stream {
+		games, bases := r.Header.Values(protocol.MediaGameHeader), r.Header.Values(protocol.MediaBaseHeader)
+		if len(games) != 0 || len(bases) != 0 {
+			if len(games) != 1 || len(bases) != 1 || !protocol.ValidMediaGameID(games[0]) || protocol.ValidateDigest(bases[0]) != nil {
+				valid = false
+			} else {
+				binding.GameID, binding.BaseMediaID = games[0], bases[0]
+			}
+		}
+		limit = binding.StreamTransportLimit()
+	}
+	if !valid || !exactDevContentType(r, "application/octet-stream") || len(r.TransferEncoding) != 0 ||
+		r.ContentLength < 1 || r.ContentLength > limit {
+		writeProtocolError(w, http.StatusBadRequest, protocol.DevelopmentMediaRequestError())
+		return
+	}
+	media, ok := h.dev.(DevelopmentMediaController)
+	if !ok {
+		writeProtocolUnsupported(w)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	status, apiErr := media.LoadDevelopmentMedia(r.Context(), r.ContentLength, r.Body, binding)
 	if apiErr != nil {
 		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
 		return
@@ -370,6 +445,7 @@ func statusForProtocolError(apiErr *protocol.APIError) int {
 	case protocol.CodeROMNotFound, protocol.CodeContentNotCached, protocol.CodeTargetNotFound, protocol.CodeCorePackageNotFound, protocol.CodeHdmiPrShellNotFound:
 		return http.StatusNotFound
 	case protocol.CodeBusy, protocol.CodeKitLeaseBusy, protocol.CodeCoreSelectionConflict,
+		protocol.CodeCorePackageSelected, protocol.CodeCorePackageInUse,
 		protocol.CodeStaleRevision, protocol.CodeIncompatibleData, protocol.CodeCorruptData,
 		protocol.CodeKitLeaseDenied, protocol.CodeHdmiPrShellSelected, protocol.CodeHdmiPrShellInUse:
 		return http.StatusConflict

@@ -48,6 +48,9 @@ HOLLY_RECIPROCAL_ROM = "uv-reciprocal.hex"
 HOLLY_GOURAUD_POLICY = "de25-exact-stream-gouraud-reciprocal-v1"
 HOLLY_GOURAUD_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_HOLLY_GOURAUD_RECIPROCAL=1"
 HOLLY_GOURAUD_ROM = "color-seeds.hex"
+MMU_OFF_KEY = "sh4_mmu_translation"
+MMU_OFF_POLICY = "direct-addressing-v1"
+MMU_OFF_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DC_MMU_OFF=1"
 MMU_CAM_POLICY = "de25-explicit-32x2x33-m20k-v1"
 MMU_CAM_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_MMU_CAM_M20K=1"
 MMU_CAM_RTL = "fes_sh4_mmu.sv"
@@ -184,6 +187,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     core = ports(RTL / "sh4" / (CORE + ".sv"))
     gapc_machine = {name: core.pop(name, None) for name in GAPC_MACHINE}
     adapter = ports(HERE / (AXI + ".sv"))
+    isp_pack_ports = ("pvr_mem_pack_data", "pvr_mem_pack_mask")
     exposed_axi = {name: spec for name, spec in adapter.items() if name.startswith("axi_")}
     loader = ports(HERE / (LOADER + ".sv")) if board_loader else {}
     host = {name: spec for name, spec in loader.items() if name.startswith("host_")}
@@ -203,7 +207,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     exposed_core = {name: spec for name, spec in core.items() if name not in (
         "trace_c2dma", "trace_render", "trace_ta", "trace_fb_register", "trace_video_events", "framebuffer_write",
         "framebuffer_read", "framebuffer_read_beat", "framebuffer_row_beat", "framebuffer_last_lane", "texture_line", "pvr_region_line_available", "pvr_region_snoop", "pvr_region_snoop_line",
-        "ext_mem_read_line", "ext_mem_r_last")}
+        "ext_mem_read_line", "ext_mem_r_last", *isp_pack_ports)}
     if board_gdrom:
         extras["scanout_latch"] = ("input", "")
         extras["scanout_239_enable"] = ("output", "")
@@ -211,7 +215,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     exposed_core.pop("g2_retired")
     text = header(SYSTEM, {**exposed_core, **extras, **host_ports, **media})
     if marvel_trace:
-        text += "    wire [3:0] mvc_bus;\n"
+        text += "    wire [3:0] mvc_bus;\n    wire [1:0] trace_vram_read;\n"
     text += wire("trace_c2dma" if board_gdrom else "unused_trace_c2dma", core["trace_c2dma"])
     text += wire("trace_render" if board_gdrom else "unused_trace_render", core["trace_render"])
     text += wire("trace_ta" if board_gdrom else "unused_trace_ta", core["trace_ta"])
@@ -222,6 +226,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         text += wire(name, core[name])
     for name in sorted(OVERRIDE):
         text += wire("core_" + name, core[name])
+    for name in isp_pack_ports:
+        text += wire(name, core[name])
     text += """
     wire select_vram = core_pvr_mem_address[28:24] == 5'h04 ||
                        core_pvr_mem_address[28:24] == 5'h05;
@@ -325,6 +331,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
                  "pvr_mem_pio", "pvr_mem_last"):
         text += f"    assign {name} = core_{name};\n"
     parameters = ".EXTERNAL_MEMORY(1), .INTERNAL_HOLLY(1), .DOUBLE_CPU_CLOCK(1), .STREAM_WRAM_REFILL(1)"
+    parameters += ", .COMBINE_ISP_WRITES(1)"
     if board_loader:
         parameters += ", .ONE_HOT_STAGE(1)"
     if rtc_power_on_seconds:
@@ -598,7 +605,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
             "trace_fb_size": "pvr_fb_read_size", "scanout_239_enable": "scanout_239_enable",
             "scanout_address": "pvr_fb_read_address", "scanout_field": "pvr_field_number",
             "trace_c2dma": "trace_c2dma",
-            **({"mvc_bus": "mvc_bus"} if marvel_trace else {}),
+            **({"mvc_bus": "mvc_bus", "trace_vram_read": "trace_vram_read"} if marvel_trace else {}),
             "trace_bus_flags": "{" + ", ".join((
                 "core_ext_mem_valid ? ext_mem_rmask : 4'b0", "core_ext_mem_valid ? ext_mem_wstrb : 4'b0",
                 "running", "memory_ready", "core_pvr_mem_ready && core_pvr_mem_valid", "core_pvr_mem_valid",
@@ -645,7 +652,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
 """
     text += instance(CORE, "machine", machine_ports, f" #({parameters})")
     text += instance(AXI, "vram", {
-        **({"mvc_bus": "mvc_bus"} if marvel_trace else {}),
+        **({"mvc_bus": "mvc_bus", "trace_vram_read": "trace_vram_read"} if marvel_trace else {}),
         "clk": "clk", "reset": "reset || memory_reset" if board_loader else "reset",
         "memory_ready": "memory_ready",
         "framebuffer_write": "framebuffer_write", "framebuffer_last_lane": "framebuffer_last_lane",
@@ -653,6 +660,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         "framebuffer_row_beat": "framebuffer_row_beat",
         "valid": "core_pvr_mem_valid && select_vram", "write": "core_pvr_mem_write",
         "address": "core_pvr_mem_address", "mask": "core_pvr_mem_mask", "wdata": "core_pvr_mem_wdata",
+        **{name: name for name in isp_pack_ports},
         "sys_valid": "core_ext_mem_valid && select_system", "sys_ram": "select_ram",
         "sys_read_line": "core_ext_mem_read_line", "sys_r_last": "system_r_last",
         **({"sys_cpu_owner": "trace_ext_cpu_owner", "trace_wram_phase": "trace_wram_phase",
@@ -922,9 +930,10 @@ def icache_validity_record(digest):
 
 def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
             aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False,
-            mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False,
-            aica_live_trace_ram=False, wet_audio_ref=False, city_renderer=False, jtag_loader=True,
-            lean_telemetry=False, no_user_break=False, stub_serial=False):
+            mmu_cam_m20k=False, mmu_off=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False,
+            aica_live_trace_ram=False, wet_audio_ref=False, city_renderer=False, jtag_loader=True, lean_telemetry=False, no_user_break=False, stub_serial=False):
+    if mmu_off and (mmu_cam_m20k or not (managed and wet_audio_ref and city_renderer and lean_telemetry and not jtag_loader)):
+        raise ValueError("MMU-off requires the managed lean City diagnostic without a CAM")
     if not jtag_loader and not (managed and hps_boot and wet_audio_ref):
         raise ValueError("Removing the JTAG loader requires the wet managed HPS boot profile")
     if lean_telemetry and (not (managed and board_gdrom and wet_audio_ref) or gapc_diagnostic or
@@ -1091,6 +1100,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
           ("machine_pll.ip", "agilex_reset_release.ip", b_ip, "ip/EMIF_Qsys/EMIF_Qsys_reset_in.ip")),
         *(["set_global_assignment -name IP_FILE av_pll.ip"] if aica_audio else []),
         *([MMU_CAM_MACRO] if mmu_cam_m20k else []),
+        *([MMU_OFF_MACRO] if mmu_off else []),
         *([ICACHE_VALIDITY_MACRO] if icache_validity_tdp else []),
         *([HOLLY_RECIPROCAL_MACRO] if holly_stream_reciprocal else []),
         *([HOLLY_GOURAUD_MACRO] if holly_gouraud_reciprocal else []),
@@ -1116,6 +1126,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         "vendor_sha256": hps.digest(archive),
         "reference": ramtest.VENDOR_PREFIX,
         **({"sh4_mmu_cam_storage": MMU_CAM_POLICY} if mmu_cam_m20k else {}),
+        **({MMU_OFF_KEY: MMU_OFF_POLICY} if mmu_off else {}),
         **(icache_validity_record(sha256((directory / ICACHE_VALIDITY_RTL).read_bytes()).hexdigest())
            if icache_validity_tdp else {}),
         **({"holly_stream_reciprocal": HOLLY_RECIPROCAL_POLICY} if holly_stream_reciprocal else {}),

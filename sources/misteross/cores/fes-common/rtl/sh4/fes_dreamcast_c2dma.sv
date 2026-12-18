@@ -18,6 +18,9 @@ module fes_dreamcast_c2dma (
     output logic [28:0] pvr_address,
     output logic [31:0] pvr_data,
     output logic        complete
+`ifdef FES_DC_LEAN_TELEMETRY
+    , output logic     trace_ta_launch, trace_ta_final_offer
+`endif
 );
     localparam logic [28:2] DESTINATION = 27'h017da00, LENGTH = 27'h017da01, START = 27'h017da02,
                             LMMODE0 = 27'h017da21, LMMODE1 = 27'h017da22;
@@ -43,6 +46,14 @@ module fes_dreamcast_c2dma (
     assign pvr_lmmode = lmmode[destination[25]];
     assign device_ready = state == TRANSFER && pvr_ready;
     assign unit_finished = pvr_valid && pvr_ready && device_last;
+`ifdef FES_DC_LEAN_TELEMETRY
+    // pvr_last identifies a 32-byte unit. remaining also identifies the
+    // final unit of the DMA, and the offer does not depend on downstream ready.
+    wire ta_destination = pvr_address[28:23] inside {6'h20, 6'h24};
+    assign trace_ta_launch = state == IDLE && write_reg && reg_address == START &&
+                             reg_wdata[0] && remaining != 0 && ta_destination;
+    assign trace_ta_final_offer = pvr_valid && device_last && remaining == 1 && ta_destination;
+`endif
     always_ff @(posedge clk) begin
         reg_rvalid <= !reset && reg_valid && reg_selected && reg_wstrb == 0;
         case (reg_address)

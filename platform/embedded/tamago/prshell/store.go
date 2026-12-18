@@ -23,12 +23,12 @@ import (
 
 const (
 	// DefaultStoreRoot is the durable FAT32 directory for .fhshell archives on FESDATA3.
-	DefaultStoreRoot   = "FES/PRSHELLS"
-	shellExtension     = ".fhshell"
-	selectionFile      = "SELECTION.JSON"
-	maxSelectionBytes  = 4096
-	defaultMaxShells   = 16
-	minFreeHeadroom    = int64(64 << 10)
+	DefaultStoreRoot  = "FES/PRSHELLS"
+	shellExtension    = ".fhshell"
+	selectionFile     = "SELECTION.JSON"
+	maxSelectionBytes = 4096
+	defaultMaxShells  = 16
+	minFreeHeadroom   = int64(64 << 10)
 )
 
 var storePackageIDRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -98,6 +98,31 @@ func OpenStore(fsys PackageFS, cfg StoreConfig) (*Store, error) {
 		opts:        cfg.Verify,
 		infoCache:   map[string]cachedBundleInfo{},
 	}, nil
+}
+
+// ReadFirmware snapshots a switch request's absolute path on the shell volume.
+func (s *Store) ReadFirmware(ctx context.Context, name string) ([]byte, error) {
+	if s == nil || !strings.HasPrefix(name, "/") || path.Clean(name) != name || !fs.ValidPath(strings.TrimPrefix(name, "/")) {
+		return nil, fmt.Errorf("%w: invalid firmware path %q", ErrInvalidRequest, name)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	f, err := s.fsys.Open(strings.TrimPrefix(name, "/"))
+	if err != nil {
+		return nil, fmt.Errorf("firmware %q: %w", name, err)
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
+	if err != nil {
+		return nil, fmt.Errorf("firmware %q: %w", name, err)
+	}
+	if len(b) == 0 || len(b) > 1<<20 {
+		return nil, fmt.Errorf("%w: firmware %q size out of bounds", ErrInvalidRequest, name)
+	}
+	return b, nil
 }
 
 // PolicyRequired reports whether Ed25519 signature verification is active.

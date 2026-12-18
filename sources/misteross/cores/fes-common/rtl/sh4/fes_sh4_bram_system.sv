@@ -7,6 +7,7 @@ module fes_sh4_bram_system #(
     parameter bit DOUBLE_CPU_CLOCK = 0,
     parameter bit STREAM_WRAM_REFILL = 0,
     parameter bit ONE_HOT_STAGE = 0,
+    parameter bit COMBINE_ISP_WRITES = 0,
     parameter logic [31:0] AICA_RTC_POWER_ON_SECONDS = 0
 ) (
     input  logic        clk, cpu_clk,
@@ -53,6 +54,8 @@ module fes_sh4_bram_system #(
     output logic [28:0] pvr_mem_address,
     output logic [3:0]  pvr_mem_mask,
     output logic [31:0] pvr_mem_wdata,
+    output logic [127:0] pvr_mem_pack_data,
+    output logic [3:0] pvr_mem_pack_mask,
     input  logic        pvr_mem_ready,
     input  logic [31:0] pvr_mem_rdata,
     input  logic [255:0] texture_line,
@@ -415,6 +418,9 @@ module fes_sh4_bram_system #(
         .pvr_mem_ready(pvr_dma_mem_ready), .pvr_mem_rdata
     );
 
+`ifdef FES_DC_LEAN_TELEMETRY
+    wire c2_ta_launch, c2_ta_final_offer;
+`endif
     fes_dreamcast_c2dma c2dma (
         .clk, .reset,
         .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata), .reg_selected(c2_selected), .reg_rvalid(c2_rvalid), .reg_rdata(c2_rdata),
@@ -424,6 +430,9 @@ module fes_sh4_bram_system #(
         .busy(c2_busy), .pvr_valid(c2_pvr_valid), .pvr_last(c2_pvr_last), .pvr_lmmode(c2_pvr_lmmode),
         .pvr_ready(pvr_source == PVR_C2 && pvr_target_ready), .pvr_address(c2_pvr_address), .pvr_data(c2_pvr_data),
         .complete(c2_complete)
+`ifdef FES_DC_LEAN_TELEMETRY
+        , .trace_ta_launch(c2_ta_launch), .trace_ta_final_offer(c2_ta_final_offer)
+`endif
     );
 
     assign c2_device = c2_busy && sys_device_channel == 2;
@@ -470,6 +479,9 @@ module fes_sh4_bram_system #(
     // The CPU's eighth accepted word commits the packet. Its remaining
     // bridge beats and the partial staging slot must then survive watchdog.
     wire abort_sq = (|unused_watchdog_reset) && !sq_posted;
+`ifdef FES_DC_LEAN_TELEMETRY
+    wire sq_full;
+`endif
     if (EXTERNAL_MEMORY && INTERNAL_HOLLY) begin : staged_sq
         // Prevent a subsequent CPU command (including SOFTRESET, STARTRENDER,
         // TA list init, DMA kick or VRAM PIO) from passing an accepted packet.
@@ -482,6 +494,9 @@ module fes_sh4_bram_system #(
             .in_valid(sq_ta_valid), .in_ready(sq_ingress_ready), .in_line(addr[28:5]), .in_data(wdata),
             .existing_owned(pvr_owned), .existing_owner(pvr_owner), .sort_offer(sort_pvr_valid), .selected_source(source),
             .ordered_access, .order_block(sq_order_block),
+`ifdef FES_DC_LEAN_TELEMETRY
+            .trace_full(sq_full),
+`endif
             .out_valid(sq_sink_valid), .out_last(sq_sink_last), .out_address(sq_sink_address),
             .out_data(sq_sink_data), .out_ready(pvr_source == PVR_SQ && pvr_target_ready)
         );
@@ -489,6 +504,9 @@ module fes_sh4_bram_system #(
         assign pvr_source = pvr_owned ? pvr_owner : sort_pvr_valid ? PVR_SORT :
                             sq_ta_valid ? PVR_SQ : PVR_C2;
         assign sq_order_block = 0;
+`ifdef FES_DC_LEAN_TELEMETRY
+        assign sq_full = 1'b0;
+`endif
         assign sq_sink_valid = sq_ta_valid;
         assign sq_sink_last = &addr[4:2];
         assign sq_sink_address = addr[28:0];
@@ -520,6 +538,19 @@ module fes_sh4_bram_system #(
     assign pvr_lmmode = pvr_source == PVR_C2 && c2_pvr_lmmode;
     assign pvr_accept = pvr_valid && pvr_target_ready;
 
+`ifdef FES_DC_LEAN_TELEMETRY
+    wire [4:0] pt_trace;
+    wire [2:0] sq_block_reason;
+    wire [12:0] overlap_trace;
+    wire [1:0] region_port_trace;
+    logic c2_final_seen;
+    always_ff @(posedge clk) begin
+        if (reset || c2_ta_launch)
+            c2_final_seen <= 0;
+        else if (c2_ta_final_offer)
+            c2_final_seen <= 1;
+    end
+`endif
     if (INTERNAL_HOLLY) begin : renderer
         logic ta_selected, direct_selected, renderer_ready, renderer_progress;
         logic frame_begin, frame_end, pixel_ready;
@@ -537,6 +568,7 @@ module fes_sh4_bram_system #(
         logic scene_valid, scene_write, select_scene;
         logic [22:0] scene_address;
         logic [31:0] scene_wdata;
+        logic [3:0] scene_pack_mask;
         logic [23:0] next_opb, itp;
         logic [3:0] render_context;
         // SQ and sort both submit TA packets. Only channel 2 supplies a
@@ -548,6 +580,24 @@ module fes_sh4_bram_system #(
         logic ta_pending, ta_last_word;
         logic [31:0] ta_word;
         wire capture_ta = !ta_pending && pvr_valid && ta_selected;
+`ifdef FES_DC_LEAN_TELEMETRY
+        wire pt_eol_accept;
+        wire [2:0] profile_raster;
+        wire profile_region_port;
+        assign region_port_trace = {select_scene && profile_region_port, profile_region_port};
+        wire [2:0] profile_bin;
+        // Subdivide the previous full-slot binner bucket. Code six
+        // includes all remaining causes of offered SQ backpressure.
+        assign sq_block_reason = EXTERNAL_MEMORY && !reset && !abort_sq && !pvr_soft_reset[0] &&
+                                 pvr_source != PVR_C2 && pvr_source != PVR_SORT &&
+                                 sq_full && ta_pending ? profile_bin : 3'd6;
+        assign overlap_trace = {profile_raster, completed_lists,
+                                c2_ta_launch, c2_ta_final_offer && !c2_final_seen,
+                                trace_bin[2], (trace_bin[3] || trace_bin[4]), ta_pending && renderer_ready};
+        // The capture pulse timestamps the pending beat before decoder
+        // backpressure. The decoder later classifies that same beat.
+        assign pt_trace = {pvr_source, trace_bin[1], pt_eol_accept, capture_ta};
+`endif
         always_ff @(posedge clk) begin
             if (reset || pvr_soft_reset[0] || (ta_pending && renderer_ready)) begin
                 ta_pending <= 0;
@@ -576,6 +626,8 @@ module fes_sh4_bram_system #(
         wire port_granted = select_port || select_direct || select_writer || select_texture || select_scene;
         wire grant_port = !port_granted && !writer_valid && pvr_port_valid;
         wire direct_request = c2_pvr_valid && direct_selected;
+        wire grant_scene = !port_granted && !writer_valid && !pvr_port_valid &&
+                           !direct_request && !texture_valid && scene_valid;
         wire port_valid = (select_port && pvr_port_valid) || (select_direct && c2_pvr_valid) ||
                           (select_writer && writer_valid) || (select_texture && texture_valid) ||
                           (select_scene && scene_valid);
@@ -598,7 +650,7 @@ module fes_sh4_bram_system #(
                 else if (grant_port) select_port <= 1;
                 else if (direct_request) select_direct <= 1;
                 else if (texture_valid) select_texture <= 1;
-                else if (scene_valid) select_scene <= 1;
+                else if (grant_scene) select_scene <= 1;
             end else if (!port_valid || port_done)
                 {select_port,select_direct,select_writer,select_texture,select_scene} <= 0;
         end
@@ -617,6 +669,7 @@ module fes_sh4_bram_system #(
                               {2'b0, {2{select_writer}} & writer_trim};
         assign pvr_mem_wdata = ({32{select_scene}} & scene_wdata) |
                                ({32{select_direct}} & c2_pvr_data) | ({32{select_port}} & pvr_port_wdata);
+        assign pvr_mem_pack_mask = scene_pack_mask & {4{select_scene && scene_write}};
         assign framebuffer_write = select_writer && writer_valid;
         assign writer_ready = select_writer && port_done;
         assign texture_ready = select_texture && port_done;
@@ -641,7 +694,17 @@ module fes_sh4_bram_system #(
         logic opb_row_crosses_page;
         always_ff @(posedge clk) begin
             texture_write <= 0;
-            if (reset || !port_valid || port_done)
+            if (reset)
+                snoop_armed <= 0;
+            else if (grant_scene && scene_write) begin
+                // The scene payload is already registered. Launch its snoop
+                // with the grant so the memory port can issue on the next edge.
+                snoop_armed <= 1;
+                texture_write <= 1;
+                texture_write_word <= {2'b10, scene_address[22:2]};
+                texture_write_span <= 0;
+                opb_row_crosses_page <= 0;
+            end else if (!port_valid || port_done)
                 snoop_armed <= 0;
             else if (!snoop_armed && snooped_write) begin
                 snoop_armed <= 1;
@@ -674,6 +737,8 @@ module fes_sh4_bram_system #(
         assert property (@(posedge clk) disable iff (reset)
             select_port && port_valid |-> port_bank == pvr_port_address[28:24] &&
                 port_fog == (pvr_port_address[28:9] == 20'h02fc1));
+        assert property (@(posedge clk) disable iff (reset)
+            grant_scene && scene_write |=> select_scene && pvr_mem_valid && texture_write);
         assert property (@(posedge clk) disable iff (reset)
             $rose(pvr_mem_valid && snooped_write) |-> texture_write);
         assert property (@(posedge clk) disable iff (reset)
@@ -746,7 +811,7 @@ module fes_sh4_bram_system #(
                                writer_valid && !writer_ready, holly_frame_done, frame_begin};
         fes_holly_frame #(.MODIFIER_VOLUMES(1'b1), .CAPTION_ENABLE(1'b1),
                           .CAPTION_VQ_ENABLE(1'b1), .DIRECT_PROJECTED_MIP(1'b1),
-                          .PROJECTED_VQ64_MIP(1'b1)) frame (
+                          .PROJECTED_VQ64_MIP(1'b1), .COMBINE_ISP_WRITES(COMBINE_ISP_WRITES)) frame (
             .perspective_dividing(dividing),
             .clk, .reset, .ta_reset(pvr_soft_reset[0]), .isp_reset(pvr_soft_reset[1]),
             .row_pending(writer_valid),
@@ -755,11 +820,15 @@ module fes_sh4_bram_system #(
             .start(pvr_render_update && pvr_render_word == 7'h05),
             .ta_valid(ta_pending), .ta_last(ta_last_word),
             .ta_ready(renderer_ready), .ta_data(ta_word), .list_done(completed_lists),
+`ifdef FES_DC_LEAN_TELEMETRY
+            .pt_eol_accept, .profile_raster, .profile_bin, .profile_region_port,
+`endif
             .parameter_progress(renderer_progress), .next_opb, .itp,
             .reg_valid(pvr_render_update), .reg_word(pvr_render_word), .reg_data(pvr_render_data),
             .palette_wstrb, .palette_word, .palette_data,
             .fog_table_wstrb(fog_wstrb), .fog_table_word(fog_word), .fog_table_data(fog_data),
             .scene_valid, .scene_write, .scene_address, .scene_wdata, .opb_external_write_pages,
+            .scene_pack_data(pvr_mem_pack_data), .scene_pack_mask,
             .scene_ready(select_scene && port_done), .scene_rdata(pvr_mem_rdata),
             .region_line_available(pvr_region_line_available), .region_snoop(pvr_region_snoop),
             .region_snoop_line(pvr_region_snoop_line),
@@ -787,6 +856,10 @@ module fes_sh4_bram_system #(
                                      framebuffer_read, framebuffer_read_beat};
         assign {framebuffer_write, framebuffer_last_lane, framebuffer_row_beat} = 0;
         assign trace_render = 0;
+`ifdef FES_DC_LEAN_TELEMETRY
+        assign overlap_trace = 0;
+        assign region_port_trace = '0;
+`endif
         assign trace_ta = 0;
         assign trace_fb_register = 0;
         logic unused_frame_ready;
@@ -801,6 +874,7 @@ module fes_sh4_bram_system #(
                {pvr_port_valid, pvr_port_write, pvr_port_pio, pvr_port_last,
                 pvr_port_address, pvr_port_mask, pvr_port_wdata};
         assign pvr_port_ready = pvr_mem_ready;
+        assign {pvr_mem_pack_data, pvr_mem_pack_mask} = '0;
         assign {holly_frame_valid, holly_frame_accept, holly_frame_done, holly_scene_fault, holly_frame_x,
                 holly_primitive_count, holly_frame_y, holly_frame_color} = '0;
     end
@@ -825,6 +899,9 @@ module fes_sh4_bram_system #(
 `ifdef FES_DC_LEAN_TELEMETRY
     wire [31:0] mvc_pc;
     wire [1:0] mvc_gate;
+    wire [7:0] soul_cpu_samples;
+    wire [1:0] soul_posted_samples;
+    wire [5:0] soul_cpu_details;
 `endif
     fes_sh7091 #(
         .RESET_PC(EXTERNAL_MEMORY ? 32'ha000_0000 : 32'b0),
@@ -865,7 +942,7 @@ module fes_sh4_bram_system #(
         .refresh_irq(unused_refresh_irq), .sdram_command(unused_sdram_command),
         .sdram_mode_set(unused_sdram_mode_set), .sdram_mode_address(unused_sdram_mode_address),
 `ifdef FES_DC_LEAN_TELEMETRY
-        .mvc_pc, .mvc_gate,
+        .mvc_pc, .mvc_gate, .soul_cpu_samples, .soul_posted_samples, .soul_cpu_details,
 `endif
         .retired, .retired_pc, .fault, .fault_pc, .trace_channel2
     );
@@ -907,7 +984,16 @@ module fes_sh4_bram_system #(
     wire mvc_clear = valid && wstrb == 4'hf && holly_reg_address == 27'h017da40;
     wire [1:0] mvc_code = !mvc_clear ? 0 :
         wdata == 32'h7 ? 2'd1 : wdata == 32'h200000 ? 2'd2 : wdata == 32'h8 ? 2'd3 : 2'd0;
-    assign trace_c2dma = {60'b0,mvc_code,mvc_gate,mvc_pc};
+    wire soul_c2_ready = pvr_source == PVR_C2 && pvr_target_ready;
+    wire [3:0] soul_dma_sample = {
+        c2_pvr_valid && soul_c2_ready,
+        c2_pvr_valid && !soul_c2_ready,
+        c2_busy && !c2_ddt_valid && !c2_pvr_valid,
+        c2_ddt_valid && !(sys_ddt_ready && grant_c2)
+    };
+    assign trace_c2dma = {16'b0,region_port_trace,soul_cpu_details,soul_posted_samples,(INTERNAL_HOLLY ? sq_block_reason : 3'd6),
+                         soul_dma_sample,sq_ta_valid && !sq_ingress_ready,soul_cpu_samples,
+                         overlap_trace,(INTERNAL_HOLLY ? pt_trace : 5'b0),mvc_code,mvc_gate,mvc_pc};
 `else
     assign trace_c2dma = {c2_last_reply, trace_channel2, 5'b0, pvr_mem_ready, pvr_mem_valid,
                          pvr_valid, pvr_target_ready, pvr_source, pvr_owner, pvr_owned,

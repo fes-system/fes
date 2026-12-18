@@ -143,10 +143,18 @@ so the room destination model does not import the database implementation.
 When embedded builds call `App.EnableNativeLocalCores()`, Tenfoot reads
 installed local-core inventory from the injected backend's
 `GET /api/v1/kit/local-cores` route instead of connecting Linux's local Unix
-input socket, and skips host-initiated `POST /api/v1/session/display`
-transitions because the embedded backend owns FPGA display handoff directly;
-other unsupported Unix-socket and host-managed operations remain explicitly
-rejected, without substituting weaker artifact checks.
+input socket. Calling `App.SetNativeSessionDisplay(true, pictureFn)` enables
+kit session-display transitions (`POST /api/v1/session/display` for TV Surround
+and focused in-core Hardware Room / Settings overlays) without a Linux
+`*gfx.MenuDisplay`: on DE25 TamaGo, `ProgramBackend` delegates
+`POST /api/v1/session/display` to `ProgramService.SetSessionDisplay`, which
+either drives the FPGA `SessionDisplay` + `OpenSessionScanout` plane directly
+(reporting the runtime's native picture bounds) or, when a `CpuHdmiWorker` is
+active, keeps the worker running, toggles Tenfoot overlay compositing via
+`PresentSessionDisplay` → `PresentOverlay`, and reports the CPU-HDMI 960×720
+picture rectangle `(160, 0)-(1120, 720)` while active. Unimplemented Unix-socket
+and host-managed operations remain explicitly rejected without substituting
+weaker artifact checks.
 
 The injected loop delegates physical ownership to its platform backend. An
 embedded presenter must keep its software framebuffer separate from live DMA
@@ -178,12 +186,17 @@ The whole secure-system investigation remains open in
 are recorded in the embedded base guide. The existing Linux launch path and
 package/session contracts are unchanged.
 
-`App.SetPreferenceStore` optionally loads settings from an explicit JSON store
-before App startup. The embedding platform owns its durability contract; a
-successful write must include any required flushes. Existing native callers
-continue to use file paths. Settings are normalized through the same encoder
-and decoder in both paths. The QEMU adapter updates a preallocated FAT32 file;
-its guarantee is clean-restart persistence, not power-loss atomicity.
+`App.SetPreferenceStore` optionally loads settings (including setup state,
+update channel, theme selection when resolvable, all-cores toggle, seen
+firmware cards, kit name, and controller profiles) from an explicit JSON store
+before App startup, and `factoryResetLocked` clears them back to defaults via
+the same store (preserving only `kit_name` and treating `ErrPreferencesPending`
+as queued) without touching OS config files or `drives.json`. The embedding
+platform owns its durability contract; a successful write must include any
+required flushes. Existing native callers continue to use file paths. Settings
+are normalized through the same encoder and decoder in both paths. The QEMU
+adapter updates a preallocated FAT32 file; its guarantee is clean-restart
+persistence, not power-loss atomicity.
 
 A queued platform returns `ErrPreferencesPending`, serves the latest cached
 settings and exposes optional cached `PreferenceStatus`. Settings shows
@@ -770,6 +783,60 @@ per entry per process. It never retries a release whose switch was recovered
 or cancelled. Settings > Kit software shows the offer and installs it on
 request (requester `catalog-updater`).
 
+The host forwards the kit's appliance release store the same way, so a Linux
+kit can follow its channel's OS image ([ADR 0012](../../../docs/adr/0012-os-images-follow-update-channels.md)).
+`GET /api/v1/kit/image` returns the boot status and stored images.
+`POST /api/v1/kit/image/stage` takes the raw image as
+`application/octet-stream` with its `release.json` base64-encoded in
+`X-FES-Release-Manifest`; the body length must be the manifest's
+`image_size`, and the host checks the board, a stable release store and
+release capacity before the target stages it. `POST /api/v1/kit/image/activate`
+takes `{image_sha256}`, takes the kit lease and reboots into a trial of that
+image (202). `POST /api/v1/kit/image/confirm` confirms this boot's trial once
+the agent reports raw idle. The agent hashes the whole stored image before it
+records the confirmation (tens of seconds for a DE10 image), so the host
+waits up to 150 s (`ApplianceConfirmTimeout`) and hostclient 160 s, inside the
+bootstrap's 180 s trial deadline; an ordinary 12 s timeout cancelled every
+attempt and restarted the hash.
+
+Tenfoot drives these routes on the same managed kits.
+`catalogmanager.PlanOSImage` compares the store with the newest
+`<board>.linux` entry of the enabled official sources, whose descriptor it
+downloads and checks against the entry. An image is automatic when the kit
+boots its factory image or an older image of the same channel; an image the
+kit applied and fell back from (`os-images/tried.json` beside the catalog
+cache) is offered but not automatic; an image whose required interfaces the
+running kit software does not accept waits for kit software first. Two minutes
+after start and then hourly, Tenfoot streams an automatic image from the
+catalog straight into the kit's release store
+(`corecatalog.RemoteClient.OpenOSImagePayload`, which fails the final read
+on a SHA-256 mismatch); nothing is copied to the prefs partition, which on
+DE10 has no room for an image. The kit checks its release capacity first and
+answers 507 `UPDATE_NO_SPACE` with the sizes when it is short. Staging and
+confirming release the kit lease they claimed, so the kit is not left owned.
+The release runs under lifecycle admission and is skipped while any play is
+recorded, so a game launched during the upload keeps the grant it adopted.
+A staged automatic image is applied once the kit has had no real input
+(`App.userInputAt`; attract's empty-playlist reset of `lastInput` does not
+count) and no game for 15 minutes. Activation has its own bound
+(`fogcast.ApplianceActivateTimeout`, 3 min): the agent takes about 22 s on a
+DE10 before it answers. After the reboot, the new image's Tenfoot confirms its own trial;
+an image whose Tenfoot does not come up is not confirmed and the bootstrap
+falls back. Settings > System image downloads an image, or restarts into a
+staged one, on request.
+
+On a DE25 TamaGo kit there is no kit host or catalog manager. The kit
+firmware (`platform/embedded/tamago/osimage`, started by `cmd/fpgaload`)
+sets its own `OSImageService` with `App.SetOSImageService`, reads the
+channel with `App.UpdateChannel` (restored from the saved preferences by
+`App.SetPreferenceStore`, as `run.go` does on Linux) and applies the same idle rule through
+`App.IdleFor`. It reads the official catalog with
+`corecatalog.RemoteClient.FetchIndex`, `FetchOSImageDescriptor` and
+`FetchOSImagePayload` (the FIT is held in memory) and installs through the
+kit's `FES/UPLOAD.BIN` trial. Opening Settings > Updates refreshes the
+System image row whether or not a catalog service is set, so the row also
+works on TamaGo.
+
 Connection compatibility uses the target's existing `api_version` contract:
 the host supports exactly `v1`. Missing, malformed or unsupported versions
 fail closed before target mutation; different agent or runtime Git revisions
@@ -804,7 +871,7 @@ that span a control transition. It maps the validated loader fault to
 MENU, `idle` once it is ready, or `failed` if recovery requires a reboot.
 The host exposes the code on `/api/v1/status` and as an optional `notice_code`
 on `/api/v1/session`. Tenfoot reads the notice on its next session poll.
-When the display is available, rooms including Welcome and Home show the
+When the display is available, rooms including setup and Home show the
 recovery instructions across the footer. The kit pauses MENU presentation
 during Stop. The notice clears on a clean session and carries no private
 media paths or input authority. Only the local launcher can restart this profile.
@@ -2004,10 +2071,10 @@ picker is the fallback.
 On a kit, Tenfoot waits for the local host to report an idle or failed
 session before opening the initial room. An unavailable host or a running
 game keeps the menu hidden and consumes none of the room's retry window.
-During the first five seconds from opening the initial Home or first-run
-Welcome, Tenfoot can retry a room that fails with `rooms.ErrBudget`. The
+During the first five seconds from opening the initial Home or the
+first-run setup step it opens at, Tenfoot can retry a room that fails with `rooms.ErrBudget`. The
 watchdog stays active and logs each failure. While a retry is pending the
-launcher displays “Starting FES…” in the Home and Welcome theme and ignores
+launcher displays “Starting FES…” in the Home and setup theme and ignores
 Confirm. The next three attempts use fresh instances after waits of 250 ms,
 500 ms and 1 s. The original deadline includes time inside callbacks.
 A retry waits for Settings or the picker to close and expires at that same
@@ -2020,7 +2087,7 @@ Outside startup, a root Home that fails on its time budget shows the error
 panel and retries after 2 s, 10 s and 30 s (`ui/tenfoot/home_recover.go`).
 Home shares one limit of three automatic reopens per launcher process across
 both schedules. The count resets after ten minutes of healthy Home operation.
-An installed Home or initial Welcome that misses its trial deadline keeps its
+An installed Home or initial setup step that misses its trial deadline keeps its
 selected revision. Retries open that pack directly without triggering an
 update or rollback. Back or Confirm on a failed Home panel reopens Home
 without spending an automatic retry. On any other failed room Back returns
@@ -2063,12 +2130,9 @@ Rooms reuse immutable compiled Lua code for embedded standard library
 modules. Each VM creates its own functions and module tables. Pack files
 are read from the selected snapshot on every open. Dithered gradients
 calculate one four-pixel Bayer period per row and repeat it with row copies.
-Welcome wraps its copy and both focus hints, fits its tile labels and
-measures its tabs and buttons on load, on resize and when the kit changes
+The setup rooms measure their step tabs and buttons on load and on resize
 (the `setup` stdlib remembers wrapped paragraphs, `retro.measure` remembers
-measurements). The chrome, the introduction and the machine wall are
-`gfx.segment` runs, so changing focus draws only the hint and the buttons,
-and a settled frame is reused. The room builds its
+measurements). The room builds its
 display list before the renderer draws it. The DE25 Linux MENU runtime
 accepts pixel frames only. Tenfoot rasterizes them on the CPU and the FPGA
 scans them out. Runtimes that offer a blitter can accept drawing commands.
@@ -2127,9 +2191,10 @@ grid. Those rooms draw the same layout in every theme, so each text colour
 goes through `room.ink` (`ui/rooms/theme_ink.go`): it stays when it reaches
 WCAG contrast 4.5 (3 for secondary text) on the surface under it, else the
 theme's own colour that reads there takes its place. The built-in first-run
-setup rooms (`example.welcome`, `example.setup-controllers`,
-`example.setup-folders`, `example.setup-ready`) also inherit the active
-theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
+setup rooms (`example.setup-controllers`, `example.setup-network`,
+`example.setup-update`, `example.setup-start`, `example.setup-folders`,
+`example.setup-ready`) also inherit the active
+theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. Tenfoot moves between them on the `setup_*` actions (`ui/tenfoot/setup.go`): Controls, Network only without a wired address, Update, Start, the guided Games folders step, Ready. While one is open, `Tick` publishes `room.setup_status()` (`ui/tenfoot/setup_status.go`) every 500 ms and grows the data partition once through the host's storage expand, before any update blocks it; the Update step's `setup_update` runs kit software, then the system image, then the installed cores' updates. An unfinished first run saves its step in `tenfoot.json` so a restart reopens it ([kit-launcher.md](kit-launcher.md)). The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
 that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the
@@ -2195,7 +2260,7 @@ therefore cannot invalidate a scene whose visible header has not changed.
 Texture mutations preserve draw order and invalidate
 reuse. Settings marks a backdrop checkpoint after dimming and painting its
 fixed panel border, background and title. When two complete scenes differ
-only by the insertion or removal of one mask, such as the blinking Welcome
+only by the insertion or removal of one mask, such as a blinking
 cursor, the cache can also place a checkpoint immediately before that mask.
 An explicit checkpoint takes precedence. CPU devices retain one RGBA
 framebuffer copy (3.52 MiB at 1280×720). When only the panel changes, the cache
@@ -3949,7 +4014,7 @@ one fresh read after its callback. Home discards the superseded response and
 clears old host admission if the fresh read fails. The
 default scope shows the ZX81 and Spectrum families, Atari ST, C64, PC/XT and
 PC 386. Both open the system view and retain
-each package's disk and launch checks. Welcome, the Games step and the setup-completion summary list whatever is installed instead of a fixed set.
+each package's disk and launch checks. The Games step and the setup-completion summary list whatever is installed instead of a fixed set.
 PC 386 has quality tier 1 on DE10 with documented gameplay timing exceptions;
 release-plan scopes and board-specific acceptance are independent of this
 visibility.
@@ -4562,9 +4627,14 @@ Legacy target delivery accepts role `blob`, 1..16384 bytes, for declared
 `fes.simple-computer` 1.0 or `fes.application` 1.0 and `fes.media.blob` 1.0
 capabilities. Application controller ports and keypads compose with either
 media transport; they do not change the selected transport or its size limit.
+A package with `fes.mister-shell` 1.x (any minor) and required
+`fes.media.blob` 1.0 declares `fes-mister-shell-file-io-v1` transport.
 A package with
 both required `fes.media.blob` 1.0 and required `fes.media.blob-stream` 1.0
-uses the explicit stream transport. The default library range is 1..32768
+uses the explicit stream transport; for the MiSTer shell this is
+`fes-mister-shell-file-io-stream-v1`. The `de25-mister-shell-v1` profile
+allows streams up to `MaxMediaStreamBytes` (33554432 bytes, or 32 MiB).
+The default library range is 1..32768
 bytes. The pinned MiSTer profiles declare 1..4194304 bytes for Mega Drive,
 1..524288 bytes for Master System, 32768..65536 bytes for Game Boy,
 32768..4194304 bytes for SNES, 24592..40976 bytes for NES, and
@@ -4573,9 +4643,14 @@ an unbound 32 KiB diagnostic, an 8 MiB library cartridge with SRAM, or an
 8 or 16 MiB library cartridge with 128 KiB Flash or EEPROM. The runtime
 also admits 16 MiB Flash-plus-RTC cartridges in the Pokémon Ruby, Sapphire,
 and Emerald families. Tenfoot uses the same launch and Stop path.
-Game Boy, Game Boy Advance, SNES, NES, and PC Engine library launches bind
-the ROM digest and game ID for persistent cartridge or console backup memory.
-The runtime checks the exact cartridge header and ROM length. Unknown
+Streamed library launches bind the ROM digest and game ID for persistent
+cartridge or console backup memory for the DE10 upstream-binary programming
+profiles `mister-megadrive-v1`, `mister-gameboy-v1`, `mister-snes-v1`,
+`mister-nes-v1`, `mister-pce-v1`, and `mister-megacd-v1`, and for
+`mister-gba-v1` at the 8 MiB retail or 16 MiB flash size. A MiSTer port
+using `de25-mister-shell-v1` can share those core IDs but does not receive
+that per-game cartridge save binding. For the applicable DE10 profiles, the
+runtime checks the exact cartridge header and ROM length. Unknown
 stream versions do not widen legacy delivery. The raw `core-media PATH`
 CLI and its host development endpoint retain their original 16 KiB limit.
 
@@ -5363,22 +5438,20 @@ authority for kit status and lifecycle admission. Scoped Stop and status use
 the corresponding kit record. Library firmware and media bindings, including
 post-Start delivery, use the selected kit's play context.
 
-An active `de25-linux-computer-v1` package on `fes.computer` 1.1 that reports
-`fes.video.session-display` 1.0, `fes.capture.pc386-native` 1.0, and
-`fes.fabric.de25-scanout` 1.3 also exposes DE25 CPU-driven HDMI capture
-control across `POST /v1/session/cpu-hdmi` (target agent under kit-lease and
-maintenance guards) and `POST /api/v1/session/cpu-hdmi` (host API bound by
-captured target, package identity, generation, and `X-FogCast-Session-Id`),
-backed by Protocol 2 `cpu_hdmi_start`, `cpu_hdmi_status`, and `cpu_hdmi_stop`.
-Tenfoot exposes persistent Display & sound rows (`CPU HDMI · DE25 pc386`,
-`CPU HDMI CRT · DE25 pc386`, `CPU HDMI scale · DE25 pc386`, defaulting to
-`"beam"`, `"none"`, and `"bilinear"`, with mode cycling `"beam"` / `"stripe"` /
-`"frame"` and legacy `"off"` normalizing to `"beam"`), auto-starts CPU HDMI on DE25 `pc386`
-core load (`beam`, `bilinear`, `none`, `stripes=8`) with in-place
-reconfiguration on `cpu_hdmi_start`, and keeps CPU HDMI
-active across TV surround and focused launcher overlays, compositing the
-runtime menu window overlay directly on the CPU so surround and launcher focus
-transitions do not tear down or restart `CpuHdmi`.
+An active `de25-linux-computer-v1` package on `fes.computer` 1.0/1.1 (reporting
+`fes.capture.pc386-native` 1.0 or `fes.capture.de25-native` 1.0) or an active
+`de25-mister-shell-v1` package on `fes.mister-shell` 1.3+ (reporting
+`fes.capture.de25-native` 1.0) that also declares `fes.video.session-display` 1.0
+and `fes.fabric.de25-scanout` 1.3 (`protocol.CpuHdmiCapable`) exposes DE25
+CPU-driven HDMI capture control across `POST /v1/session/cpu-hdmi` (target agent
+under kit-lease and maintenance guards) and `POST /api/v1/session/cpu-hdmi`
+(host API bound by captured target, package identity, generation, and
+`X-FogCast-Session-Id`), backed by Protocol 2 `cpu_hdmi_start`,
+`cpu_hdmi_status`, and `cpu_hdmi_stop`. For `fes.mister-shell` 1.3+, CPU-HDMI
+capture requires `fes.fabric.de25-hps-window` 1.0 and `fes.memory.hps-ddr` 1.0 on
+the DE25 runtime so `fes.capture.de25-native` 1.0 is offered into
+`active_interfaces`.
+Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. Editable HDMI resolution and refresh-rate controls in **Settings › Display** stay read-only unless gated on via `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` until the hardware mode-switch runtime path lands. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`.
 
 On Stop of a running library ZX81 package that requires
 `fes.media.zx81-tape-write` 1.0, FogCast captures a completed BASIC SAVE for the
@@ -5783,8 +5856,8 @@ from the paired-launcher allowlist) and typed `hostclient` wrappers
 (`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`). In `ui/rooms`,
 optional `rooms.FolderScanServices` powers `library.folders_state`,
 `library.save_folders`, `library.start_scan`, and `library.scan_status`, used by
-the built-in first-run step 3 room `example.setup-folders` (`setupSteps` step 3
-in `ui/tenfoot/setup.go`, between `controllers` and `ready`). The
+the built-in first-run room `example.setup-folders` (the guided path's step
+in `ui/tenfoot/setup.go` `setupSteps`, between `start` and `ready`). The
 `library.save_folders` write is accepted only from that compiled-in example
 pack, identified by loader-set embedded provenance plus its room ID; a disk
 pack cannot gain that provenance from its ID, source string, or empty revision.
@@ -5802,13 +5875,27 @@ out on paired kit launchers where `client.paired` is true).
 
 ### Unified themes and built-in game-core rooms
 `ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)
-with installed `.toml`/`.json` theme packs in `themes_dir`, exposed in Tenfoot
-via **Settings › Display & sound › Theme** and **Settings › Updates › Themes**
-as well as the `example.catalog` (`Get More`) room. `ui/rooms` adds scalable
+with installed `.toml`/`.json` theme packs in `themes_dir` or RAM-preloaded
+slices registered via `App.SetInstalledThemes` (`ui/tenfoot`), exposed in Tenfoot
+via **Settings › Display › Theme** and **Settings › Updates › Themes**
+as well as the `example.catalog` (`Get More`) room. `listInstalledThemesLocked`
+and `resolveThemeLocked` check installed packs on `themes_dir` first, then
+`installedThemes`, and finally built-in themes before loading preferences via
+`SetPreferenceStore` or cycling themes in Settings, so bare-metal targets without
+a kernel VFS mount resolve persisted custom theme IDs identically.
+
+`ui/rooms` adds `rooms.LoadFS(fsys, sourcePrefix)` (sharing `loadFromFS` /
+`.installed/selected.json` selection rules with `rooms.LoadDir`) alongside scalable
 built-in game rooms (`example.console` and `example.arcade` using
 `core_class`/`system_group`/`system_menu_label` and launch-with-system-menu
-options alongside `example.home`), `internal/systems/suggest.go` maps core
-extensions to library folder suggestions.
+options alongside `example.home`). On bare-metal DE25 TamaGo, `nativefabric.ReadProgramStartup`
+preloads bounded shared-SD assets into RAM while the card is owned:
+
+- **Rooms** (`ReadStartupRooms`): loads `fesdata3/rooms` overridden by `fogcast/state/FogCast/rooms` (loose packs and `.installed/selected.json`) via `rooms.LoadFS`, merged onto `rooms.Examples()` via `App.SetRooms`.
+- **Themes** (`ReadStartupThemes`): loads `fesdata3/themes` overridden by `fogcast/state/FogCast/themes` via `theme.ListInstalledFS`, passed to `App.SetInstalledThemes` before `App.SetPreferenceStore`.
+- **Artwork & Thumbnails** (`ReadStartupArtwork`, `LoadStartupThumbCache`, `ProgramThumbCache`): discovers bounded sidecar covers under `fesdata3/games/...` and `fesdata3/artwork/...` served by `ProgramBackend` (`GET /api/v1/presentation/games/{id}` and `GET /api/v1/presentation/artwork/{handle}`), and preloads cached `<handle>_<W>x<H>.png` covers from `fesdata3/catalog-cache/thumbnails` and `fogcast/state/FogCast/catalog-cache/thumbnails` into a bounded RAM LRU `ArtworkThumbCache` (`App.SetThumbCache`).
+
+`internal/systems/suggest.go` maps core extensions to library folder suggestions.
 
 ### Windowed game queries
 Large game-core libraries paginate server-side rather than fetching full lists
@@ -5878,6 +5965,15 @@ build_inputs_sha256, timing_signoff_sha256)`) and installs verified bundles unde
 `/tmp/fogcast-development/hdmi-pr-shells/<package_id>`, alongside read-only
 factory bundles under `/usr/share/mister-runtime/hdmi-pr-shells`.
 
+Bundle verification requires `manifest.json` `format` 2. Format 1 HDMI+PR
+bundles are rejected ("manifest format 1 is no longer accepted"); the
+`de25-hdmi-pr-shell-v1` contract name is unchanged. Format 2 derives
+`control_build_id` from the static shell identity: it is the first 32 hex digits of SHA-256("fes-de25-hdmi-pr-static-control-v1" || 0x00 || canonical_json(static_shell)), where `static_shell` records the static shell inputs, Quartus tool identities and static build parameters, and leaves out persona-only files, persona tooling, the revision and the persona selection. The store checks `static_shell` against `build-inputs.json` and
+refuses a `control_build_id` that does not match it. Bundles sealed in format 1
+must be rebuilt with the current producer and re-signed, and a previously
+selected format 1 bundle will not resolve. TamaGo `prshell` and libmister-runtime
+`OpenDe25HdmiPrShellBundle` apply the same rule.
+
 Target configuration (`agent.toml`) configures `hdmi_pr_shell_trust_keys`
 (Ed25519 raw/SPKI public keys) and `hdmi_pr_shell_require_signature`. When
 trusted keys are present or `hdmi_pr_shell_require_signature = true`, `POST
@@ -5904,13 +6000,23 @@ component traversal across `/usr/share/mister-runtime/hdmi-pr-shells`,
 verifies `signature.json` structure and SHA-256 bindings before loading PR
 bitstreams.
 
-When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`, `spectrum`) is active,
+When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`, `spectrum`, `c64`, `pcxt`, `atari_st`, `apple2`, `pc286`) is active,
 `De25HdmiPrShellSession` binds `FesGpCoreDriver`, constructs the live persona's
 `CoreDescriptor` (`de25-hdmi-pr-shell-v1`, including `fes.fabric.de25-hps-window`
-and `fes.fabric.de25-ata-paged` for `486sx` 2048 MiB paged ATA discovery,
+and `fes.fabric.de25-ata-paged` for `486sx` and `pc286` 2048 MiB paged ATA discovery,
 `fes.fabric.firmware-upload` `1.0` plus `fes.media.spectrum-tape` and
 `fes.media.spectrum-snapshot` on the 128 KiB M20K dual-bank store for `spectrum`
-`fes.spectrum`, while withholding `fes.video.session-display` until the
+(`fes.spectrum`), `fes.fabric.firmware-upload` `1.0` plus `fes.media.c64-disk`
+on the 174,848-byte M20K dual-bank store for `c64` (`fes.c64`), `pcxt`
+(`0xc0030008`, `fes.pcxt-dos`) with `fes.fabric.firmware-upload` `1.0` and
+`fes.fabric.de25-hps-window`,
+`fes.fabric.firmware-upload` `1.0` plus `fes.fabric.de25-hps-window` (`fes.memory.hps-ddr`)
+and writable `fes.media.atari-st-floppy` for `atari_st` (`fes.atari-st`),
+`fes.fabric.firmware-upload` `1.0` plus `fes.media.apple2-disk` on the 143,360-byte
+M20K dual-bank Disk II store for `apple2` (`fes.apple2`), and built-in 96 KiB M20K
+VGA+AT BIOS ROM with `fes.computer` `1.1` (`fes.keyboard.events`, `fes.media.ata-disk`,
+`fes.fabric.de25-ata-paged`, `fes.fabric.de25-hps-window`) for `pc286` (`fes.pc286`), while withholding
+`fes.video.session-display` until the
 persistent shell wires session menu state), and publishes Protocol 2
 `active_package` (`volatile` `core_data`) and `media_units`; `Runtime::HdmiPrShell`
 flushes any unsaved media/save state (`FlushSave()`) before switching away from
@@ -5923,12 +6029,44 @@ permits transitions while a shell persona is active, and `internal/misterruntime
 Switch requests (`POST /v1/session/hdmi-pr-shell` with `action="switch"`,
 Protocol 2 `hdmi_pr_shell_switch`, and `misterruntime` `HdmiPrShellSwitch`) accept
 an optional `firmware_path` string carrying a target-local absolute filesystem path
-to the persona's firmware binary. Upfront pre-validation (`PrevalidateDe25PrPersonaFirmware`)
-opens, bounds-checks, and reads that file on the target host before detaching any
-active core driver or freezing the PR slot: `spectrum` requires an exact 16 KiB
-firmware image uploaded via `fes.fabric.firmware-upload` `1.0` while held under
-reset, so a missing, non-absolute, unreadable, or wrong-size Spectrum firmware file
+to the persona's firmware binary. Upfront pre-validation (`PrevalidateDe25PrPersonaFirmware`) opens, bounds-checks, and reads that file on the
+target host before detaching any active core driver or freezing the PR slot: `spectrum`
+and `apple2` each require an exact 16 KiB firmware image, `c64` requires an exact 36 KiB firmware image,
+`pcxt` requires an exact 72 KiB (73,728-byte) firmware image, and `atari_st` requires an
+exact 192 KiB firmware image uploaded via
+`fes.fabric.firmware-upload` `1.0` while held under reset, so a missing,
+non-absolute, unreadable, or wrong-size firmware file
 is rejected upfront as `invalid_request` without poisoning or disturbing the
-running persona; if a non-Spectrum persona unexpectedly rejects a supplied
+running persona; if a persona without `firmware_path` upload unexpectedly rejects a supplied
 `firmware_path` after probing live capabilities, the detached shell returns
 cleanly to idle without poisoning.
+
+### PC386 ATAPI CD-ROM media (unit 3)
+
+Cores declaring `fes.computer` `1.1` with `fes.media.atapi-cd` `1.0` expose
+a read-only secondary-IDE ATAPI CD-ROM unit (`unit 3`, capability bit `25`)
+for `.iso` and `.cue`/`.bin` disc images from 2048 B to 900 MiB (`943,718,400` B):
+
+```text
+hostclient / fogcast CLI (core-cd-install builds canonical FESCD01 streams from .cue/.bin)
+  -> internal/hostapi (POST /api/v1/core-media/cd, PUT /api/v1/library/core-entries/{game_id}/media,
+       POST /api/v1/session/cd/{insert,eject})
+  -> fogcast.Service -> targetclient (X-FogCast-CD-Image on launch,
+       POST /v1/development/insert-media & /v1/development/eject-media for live swaps)
+  -> internal/httpapi + internal/misterruntime (stages immutable .iso or FESCD01 container in diskImageRoot
+       under Gate D6 Statfs free-space check: avail >= size + 16 MiB)
+  -> mister-runtime (AtapiCdService worker over FES_WINDOW_GRANT_RW_NC DDR window
+       [0x02000000, 0x02500000), CD-DA 44.1 kHz ring producer, + unit-3 fes_computer_mailbox Prepare/Commit/Eject)
+```
+
+Catalog schema v31 adds the read-only `cd` role (`media_role = 'cd'`) alongside
+the existing single-image `core_media` store and multi-disc `core_entry_media_set`
+entries; migration from prior schemas disables foreign-key cascades around the
+`core_entries` rebuild and checks `PRAGMA foreign_key_check` before commit.
+The `pc386` runtime service runs the MMC-1 packet responder and CD-DA ring producer on an uncached RW
+grant (`FES_WINDOW_GRANT_RW_NC`) fenced with ARM `dsb sy` barriers and checks
+guest medium-removal locks (`PREVENT/ALLOW MEDIUM REMOVAL`) inside the serialized
+worker (after quiescing any active CD-DA stream) before altering mailbox media state.
+`.iso` images and canonical `FESCD01` containers built from single- or multi-file
+`.cue`/`.bin` sheets are admitted uniformly across CLI import, catalog validation,
+launch staging, and live disc swaps.

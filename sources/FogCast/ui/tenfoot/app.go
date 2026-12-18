@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"io/fs"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -178,6 +179,7 @@ type App struct {
 	theme                theme.Theme
 	themeSpec            string
 	themesDir            string
+	installedThemes      []theme.InstalledTheme
 	themeRevertActive    bool
 	themeRevertDeadline  time.Time
 	themeRevertPrevTheme theme.Theme
@@ -196,11 +198,21 @@ type App struct {
 	kitSoftwareLoading  bool
 	kitSoftwareBusy     bool
 	kitSoftwareErr      string
-	thumbCache          ArtworkThumbCache
-	jobs                chan workItem
-	results             chan workResult
-	maxGames            int
-	pageLimit           int
+	// osImage and the fields beside it back the Settings row for the OS
+	// image from the catalog and the idle rule that applies it.
+	osImage          OSImageService
+	osImageView      OSImageView
+	osImageHaveView  bool
+	osImageLoading   bool
+	osImageBusy      bool
+	osImageErr       string
+	osImageLastGame  time.Time
+	osImageStartedAt time.Time
+	thumbCache       ArtworkThumbCache
+	jobs             chan workItem
+	results          chan workResult
+	maxGames         int
+	pageLimit        int
 
 	platforms                 []hostclient.Platform
 	platformID                string
@@ -422,6 +434,8 @@ type App struct {
 	// cancelled, so the requirement stays in front of the player.
 	firmwarePickerFromDetail bool
 	menuDisplay              *gfx.MenuDisplay
+	nativeSessionDisplay     bool
+	nativeSessionPicture     func() image.Rectangle
 	sessionDisplayBusy       bool
 	sessionDisplayNonHandoff bool
 	sessionDisplay           protocol.SessionDisplay
@@ -440,6 +454,13 @@ type App struct {
 	startupFrameNextCheck    time.Time
 	sessionDisplayUncertain  bool
 	surround, surroundFailed bool
+	displayModesEnabled      bool
+	displayResolution        string
+	displayRefresh           string
+	settingsOverrides        SettingsOverrides
+	settingsScopeKind        SettingsScopeKind
+	settingsScopeSystem      string
+	settingsScopeGame        string
 	cpuHdmiMode              string
 	cpuHdmiCRT               string
 	cpuHdmiScale             string
@@ -519,6 +540,10 @@ type App struct {
 	attractIdleRefresh time.Duration
 	attractTried       map[string]bool
 	lastInput          time.Time
+	// userInputAt is the last real input. lastInput also moves when attract
+	// has nothing to show, so idle rules that must not run while someone is
+	// at the kit read this instead.
+	userInputAt        time.Time
 	attractActive      bool
 	attractItems       []hostclient.AttractItem
 	attractIndex       int
@@ -640,6 +665,8 @@ type App struct {
 	// kitShown is the name rooms read (room.kit_name) without a.mu.
 	kitName  string
 	kitShown atomic.Value
+	// setupShown is what room.setup_status() reads without a.mu.
+	setupShown atomic.Value
 }
 
 // SetTheme installs the sofa look. Zero Theme is Default.
@@ -662,6 +689,66 @@ func (a *App) SetThemesDir(dir string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.themesDir = strings.TrimSpace(dir)
+}
+
+// SetInstalledThemes registers preloaded custom theme packs (for platforms
+// without a direct kernel VFS mount under ThemesDir).
+func (a *App) SetInstalledThemes(items []theme.InstalledTheme) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	copied := make([]theme.InstalledTheme, len(items))
+	copy(copied, items)
+	a.installedThemes = copied
+}
+
+func (a *App) listInstalledThemesLocked() []theme.InstalledTheme {
+	byID := make(map[string]theme.InstalledTheme, len(a.installedThemes))
+	for _, it := range a.installedThemes {
+		id := strings.ToLower(strings.TrimSpace(it.ID))
+		if id != "" {
+			byID[id] = it
+		}
+	}
+	if a.themesDir != "" {
+		if installed, err := theme.ListInstalled(a.themesDir); err == nil {
+			for _, it := range installed {
+				id := strings.ToLower(strings.TrimSpace(it.ID))
+				if id != "" {
+					byID[id] = it
+				}
+			}
+		}
+	}
+	out := make([]theme.InstalledTheme, 0, len(byID))
+	for _, it := range byID {
+		out = append(out, it)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func (a *App) resolveThemeLocked(spec string) (theme.Theme, error) {
+	trimmed := strings.TrimSpace(spec)
+	if trimmed != "" {
+		if a.themesDir != "" {
+			if installed, err := theme.ListInstalled(a.themesDir); err == nil {
+				for _, it := range installed {
+					if strings.EqualFold(it.ID, trimmed) {
+						return it.Theme.Complete(), nil
+					}
+				}
+			}
+		}
+		for _, it := range a.installedThemes {
+			if strings.EqualFold(it.ID, trimmed) {
+				return it.Theme.Complete(), nil
+			}
+		}
+	}
+	return theme.ResolveWithDir(a.themesDir, spec)
 }
 
 // ArtworkThumbCache stores pre-scaled decoded artwork by handle and box bounds.
@@ -724,6 +811,14 @@ func (a *App) SetCatalogSourcesService(svc CatalogSourcesService) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.catalogSourcesSvc = svc
+}
+
+// UpdateChannel is the channel Settings selects: stable, experimental or
+// nightly.
+func (a *App) UpdateChannel() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return normalizeUpdateChannel(a.updateChannel)
 }
 
 func (a *App) SetUpdateChannel(ch string) {
@@ -814,6 +909,8 @@ func NewApp(client *Client, width, height, maxGames int) *App {
 		sessionKick:        make(chan struct{}, 1),
 		nativeKeyboardWake: make(chan struct{}, 1),
 		stopPhase:          "idle",
+		displayResolution:  "auto",
+		displayRefresh:     "auto",
 		cpuHdmiMode:        "beam",
 		cpuHdmiCRT:         "none",
 		cpuHdmiScale:       "bilinear",
@@ -836,6 +933,7 @@ func (a *App) Start(parent context.Context) {
 	a.cancel = cancel
 	a.loading = true
 	a.lastInput = time.Now()
+	a.userInputAt = a.lastInput
 	if a.kitHost && a.kitMenuStartedAt.IsZero() {
 		a.kitMenuStartedAt = time.Now()
 	}

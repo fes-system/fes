@@ -1,3 +1,4 @@
+/* verilator lint_off DECLFILENAME */
 // One aligned 256-bit LPDDR4 beat per line. Tags and data share a synchronous RAM.
 module fes_holly_texture_cache (
     input  logic clk, reset, invalidate_all, write_valid,
@@ -21,7 +22,7 @@ module fes_holly_texture_cache (
     localparam int MEMBER_BITS = INDEX_BITS - GROUP_BITS;
     localparam int GROUP_SIZE = 1 << MEMBER_BITS;
     localparam int TAG_BITS = 18 - INDEX_BITS;
-    typedef enum logic [2:0] {IDLE, LOOKUP, CHECK_HIT, MISS, REFILL} state_t;
+    typedef enum logic [1:0] {IDLE, LOOKUP, MISS, REFILL} state_t;
     state_t state;
     // A group holds one aligned block of neighbouring lines. A global
     // flush clears only its live flag. The first subsequent refill starts
@@ -35,9 +36,9 @@ module fes_holly_texture_cache (
     logic [TAG_BITS+255:0] cache_line;
     logic [22:1] active_address;
     logic [INDEX_BITS-1:0] index, request_index;
-    logic active_quad;
+    wire unused_request_quad = &{1'b0, request_quad};
     logic [3:1][3:0] active_adjacent;
-    logic hit, miss_invalidated, invalidated, fill, request, lookup_complete;
+    logic miss_invalidated, invalidated, fill, request, lookup_complete;
 
     // The linear aperture alternates banks every word in physical VRAM.
     wire [22:5] written_line = write_word[24] ? write_word[21:4] : write_word[22:5];
@@ -71,7 +72,7 @@ module fes_holly_texture_cache (
     // before another request can enter, so that refill can keep the
     // other valid lines. After a fill, the lookup mask can be stale.
     // Always clear the group on a write that forces a refill retry.
-    wire replaces_line = (state == LOOKUP || state == CHECK_HIT) &&
+    wire replaces_line = state == LOOKUP &&
                          write_span == 0 && written_line == active_address[22:5];
     wire [1:0][GROUP_BITS-1:0] written_groups;
     assign written_groups[0] = GROUP_BITS'(first_block ^ (first_block >> 5));
@@ -104,16 +105,12 @@ module fes_holly_texture_cache (
         end
     end
 
-    // Sample the write collision and tag together before advancing the lookup FSM.
-    always_ff @(posedge clk) begin
-        if (state == LOOKUP)
-            hit <= group_live[group_index] && lookup_mask[member] && !invalidate_all && !group_written &&
-                   cache_line[TAG_BITS+255:256] == active_address[22:INDEX_BITS+5];
-    end
-    wire returning_hit = state == CHECK_HIT && hit && !invalidated;
+    wire returning_hit = state == LOOKUP && group_live[group_index] && lookup_mask[member] &&
+                         !invalidated && !group_written &&
+                         cache_line[TAG_BITS+255:256] == active_address[22:INDEX_BITS+5];
     assign request_ready = !reset && (state == IDLE || returning_hit);
     assign request = request_valid && request_ready;
-    assign lookup_complete = returning_hit || (state == REFILL && !invalidated);
+    assign lookup_complete = state == REFILL && !invalidated;
     assign read_valid = !reset && state == MISS;
     assign read_address = {6'h08, active_address[22:5], 5'b0};
     // A write or flush can arrive while the VRAM request is outstanding.
@@ -126,11 +123,14 @@ module fes_holly_texture_cache (
             miss_invalidated <= 1;
     end
 
+    // A refill was written on the previous edge, so this read shares
+    // the hit port without relying on mixed-port read-during-write.
+    wire [INDEX_BITS-1:0] line_read_index = state == REFILL ? index : request_index;
     always_ff @(posedge clk) begin
-        if (request) begin
-            cache_line <= lines[request_index];
+        if (request || lookup_complete)
+            cache_line <= lines[line_read_index];
+        if (request)
             lookup_mask <= valid_masks[request_index[INDEX_BITS-1:MEMBER_BITS]];
-        end
         if (fill)
             lines[index] <= {active_address[22:INDEX_BITS+5], read_data};
     end
@@ -144,31 +144,18 @@ module fes_holly_texture_cache (
             valid_masks[group_index] <= refill_mask;
     end
 
-    // A hit returns one cycle after LOOKUP. A miss returns one cycle
-    // after fill. Select the taps in that common first stage, then let
-    // the existing invalidation checks qualify the registered result.
-    wire [255:0] tap_line = state == LOOKUP ? cache_line[255:0] : read_data;
-    logic [15:0] texel;
-    logic [3:1][15:0] adjacent_texels;
+    // A hit returns from the registered line immediately. A refill uses
+    // the same selectors after its usual final invalidation check.
+    logic refill_valid;
+    assign response_valid = !reset && (returning_hit || refill_valid);
+    assign response_data = cache_line[{1'b0,active_address[4:1],4'b0}+:16];
     always_ff @(posedge clk) begin
-        if (request) begin
-            active_quad <= request_quad;
+        if (request)
             active_adjacent <= request_adjacent;
-        end
-        if (state == LOOKUP || fill)
-            texel <= tap_line[{active_address[4:1], 4'b0}+:16];
-        response_valid <= !reset && lookup_complete;
-        if (lookup_complete)
-            response_data <= texel;
+        refill_valid <= !reset && lookup_complete;
     end
     for (genvar tap = 1; tap <= 3; ++tap) begin : adjacent
-        wire [7:0] offset = {active_adjacent[tap], 4'b0};
-        always_ff @(posedge clk) begin
-            if ((state == LOOKUP || fill) && active_quad)
-                adjacent_texels[tap] <= tap_line[offset+:16];
-            if (lookup_complete && active_quad)
-                response_adjacent[tap] <= adjacent_texels[tap];
-        end
+        assign response_adjacent[tap] = cache_line[{1'b0,active_adjacent[tap],4'b0}+:16];
     end
 
     always_ff @(posedge clk) begin
@@ -179,8 +166,7 @@ module fes_holly_texture_cache (
             state <= LOOKUP;
         end else begin
             case (state)
-                LOOKUP: state <= CHECK_HIT;
-                CHECK_HIT: state <= returning_hit ? IDLE : MISS;
+                LOOKUP: state <= returning_hit ? IDLE : MISS;
                 MISS: if (fill) state <= REFILL;
                 REFILL: state <= invalidated ? MISS : IDLE;
                 default: ;

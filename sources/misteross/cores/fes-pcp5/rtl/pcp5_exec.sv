@@ -34,6 +34,7 @@ module pcp5_exec #(
     input wire scalar_x87_active,
     input pcp5_fp_format_pkg::scalar_x87_t scalar_x87,
     output wire [6:0] scalar_x87_span,
+    output wire scalar_x87_tword,
     input logic [2:0] scalar_read_a, scalar_read_b,
     output logic [31:0] scalar_a, scalar_b,
     input logic [2:0] scalar_gpr_addr,
@@ -46,7 +47,8 @@ module pcp5_exec #(
     input logic [3:0] registered_u_length,
     // packet_start claims the fetched head for an x87 operand. An integer
     // packet owns a registered copy, so its transfer claims nothing.
-    // packet_pair: the finishing integer packet is two instructions.
+    // packet_pair: the next head follows the finishing integer packet as
+    // a pair. It may be a pair the pipes split, whose V is then at pc.
     // packet_fp: the head is an x87 instruction of packet_fp_length bytes.
     output logic packet_start, packet_finish, packet_pair, packet_fp, integer_busy, fp_owner,
     // string_busy: a REP MOVSD admission owns the data port and the three
@@ -59,6 +61,11 @@ module pcp5_exec #(
     output logic [7:0] fetch_target,
     output logic [31:0] pc, commit_pc,
     output logic mem_valid, mem_write,
+    // The store requested on this clock is complete and takes no reply.
+    // The integer pipes commit one only as mem_store_busy and
+    // mem_store_room allow.
+    output logic mem_commit,
+    input logic mem_store_busy, mem_store_room,
     // A read-modify-write's read: write access is checked, and a fault is a write's.
     output logic mem_write_intent,
     output logic [31:0] mem_addr, mem_wdata,
@@ -79,12 +86,28 @@ module pcp5_exec #(
     output logic [31:0] mem_second_wdata,
     input logic mem_pair_done,
     input logic [31:0] mem_second_rdata,
+    // A load the integer pipes send as its packet leaves decode. It has no
+    // effect and no handshake: mem_early_hit, exactly EARLY_CLOCKS later,
+    // says mem_rdata answers it, and mem_early_pair that mem_second_rdata
+    // answers its second. mem_early_void: those sent and not yet used may
+    // have read too soon.
+    // mem_early_write: a store is sent for a promise that it can be
+    // committed. mem_early_intent: the load is a read-modify-write's.
+    input logic mem_early_enable,
+    output logic mem_early, mem_early_dual, mem_early_write, mem_early_intent,
+    output logic [31:0] mem_early_addr,
+    output logic [3:0] mem_early_be, mem_early_second,
+    input logic mem_early_hit, mem_early_pair, mem_early_void,
     input logic mem_ready, mem_fault,
     input logic [31:0] mem_rdata,
     // The response without the same-clock answer to an announced load.
     // x87 transfers are never announced and take this pair.
     input logic mem_late_ready,
     input logic [31:0] mem_late_rdata,
+    // A bounded x87 transfer the wrapper refused against the segment limit:
+    // the x87 request reads it as answered with a fault. Only the x87 head
+    // can raise it, so it reaches no other requester, the pipes included.
+    input logic fp_limit_fault,
     output logic stopped,
     output logic [1:0] stop_reason, retire_count,
     output logic [31:0] retire_pc0, retire_pc1, eflags,
@@ -162,7 +185,7 @@ module pcp5_exec #(
     // prefix. Decode the live format without waiting for the byte-count check.
     wire [7:0] format_opcode = scalar_x87_active || wide_operand_active ? opcode : insn_bytes[7:0];
     wire [7:0] format_modrm = scalar_x87_active || wide_operand_active ? modrm : insn_bytes[15:8];
-    wire pcp5_fp_format_pkg::format_t scalar_format = pcp5_fp_format_pkg::decode_format(scalar_x87.opcode,scalar_x87.modrm);
+    wire pcp5_fp_format_pkg::format_t scalar_format = pcp5_fp_format_pkg::sequenced_format(scalar_x87.opcode,scalar_x87.modrm);
     wire scalar_qword_store = scalar_x87.opcode==8'hdf && scalar_x87.modrm[7:6]!=3 && scalar_x87.modrm[5:3]==7;
     assign fp_selected_format = wide_operand_active ? fp_latched_format :
                                 scalar_x87_active ? scalar_format : fp_geometry.memory_format;
@@ -241,12 +264,15 @@ module pcp5_exec #(
     assign fp_mem_ss = wide_operand_active ? fp_latched_ss : fp_uses_ss;
     // Validate the entire scalar operand before its first transfer, including
     // all ten bytes of an extended real. Later beats share that admission.
-    assign scalar_x87_span = fp_extra_words==2 ? 7'd10 : fp_operand_span;
+    // The encoding gives the span early. Whether a ten-byte store goes ahead
+    // comes late, out of the unit's registers, so it travels on its own.
+    assign scalar_x87_span = fp_operand_span;
+    assign scalar_x87_tword = fp_extra_words==2;
     logic [1:0] uv_count, uv_reason;
     logic [4:0] uv_fetch_required;
     wire [4:0] fp_required = wide_operand_active ? {1'b0,fp_latched_length} : fp_geometry.required;
     assign fetch_required = fp_head ? fp_required : uv_fetch_required;
-    logic [31:0] uv_pc0, uv_commit_pc;
+    logic [31:0] uv_pc0, uv_pc1, uv_commit_pc;
     logic fp_fault, fp_retired, fp_unit_busy;
     logic [31:0] fp_retired_pc;
     wire complete_fp = fp_candidate && (scalar_x87_active || wide_operand_active || fp_geometry.complete);
@@ -315,8 +341,12 @@ module pcp5_exec #(
     wire fp_request = fp_active && !queue_busy && supported && ready;
     wire fp_wants_memory = fp_request && fp_be != 0;
     wire prepare_operand = bounded_x87 && !wide_operand_active && fp_wants_memory;
-    wire fp_mem_success = fp_mem_valid && mem_late_ready && !mem_fault;
+    // The x87 request's own view of its reply, the wrapper's limit check included.
+    wire fp_reply = mem_late_ready || fp_limit_fault;
+    wire fp_reply_fault = mem_fault || fp_limit_fault;
+    wire fp_mem_success = fp_mem_valid && fp_reply && !fp_reply_fault;
     wire fp_handshake = fp_request && (fp_be == 0 || (fp_mem_success && fp_final_word));
+    // The queue takes no bounded instruction, so no limit fault reaches it.
     assign queue_unanswered = queue_head && fp_mem_valid && !mem_late_ready && head_class.load;
 
     // FXCH pairs in V behind FLD m32real, m64real or ST(i), real arithmetic
@@ -499,6 +529,8 @@ module pcp5_exec #(
     // occupied, and no other x87 instruction requests until it is empty.
     assign mem_valid = movs_active ? movs_mem_valid : operand_request ? 1'b1 : fp_head ? fp_mem_valid : uv_mem_valid;
     assign mem_write = movs_active ? movs_storing : operand_request ? 1'b0 : fp_head ? fp_write : uv_mem_write;
+    logic uv_commit;
+    assign mem_commit = uv_commit;
     assign mem_write_intent = !movs_active && !operand_request && !fp_head && uv_write_intent;
     assign mem_addr = movs_active ? (movs_storing ? movs_dest : movs_source) :
                       operand_request ? (operand_beat ? operand_next : operand_address) :
@@ -515,7 +547,7 @@ module pcp5_exec #(
     assign mem_be = movs_active || operand_request ? 4'hf : fp_head ? fp_beat_be : uv_be;
     // The integer pipes are empty for the whole of a string admission, so
     // registered state alone selects its announcements.
-    logic uv_announce, uv_announce_write, uv_announce_write_intent, uv_announce_held, uv_announce_pair, uv_announce_void;
+    logic uv_announce, uv_announce_write, uv_announce_write_intent, uv_announce_pair, uv_announce_void;
     logic [3:0] uv_announce_second;
     logic [31:0] uv_second_data;
     logic [31:0] uv_announce_addr;
@@ -528,9 +560,9 @@ module pcp5_exec #(
     wire queue_announce = operand_announce || (queue_enter && head_class.load);
     wire announce_held = movs_active || (operand_request && !operand_last);
     wire [31:0] held_announce_addr = !movs_active ? operand_next : movs_announce_write ? movs_dest : movs_source;
-    // A store the integer pipes announce from execute may have an x87
-    // instruction at the head behind it.
-    wire x87_head = fp_geometry.present && fp_geometry.x87_opcode && !uv_announce_held;
+    // The integer pipes announce from their own registers, and may have an
+    // x87 instruction at the head behind them.
+    wire x87_head = fp_geometry.present && fp_geometry.x87_opcode && !uv_busy;
     assign mem_announce = movs_active ? movs_announce : queue_announce || uv_announce;
     assign mem_announce_void = !movs_active && !queue_announce && uv_announce_void;
     assign mem_announce_write = movs_active ? movs_announce_write :
@@ -544,17 +576,19 @@ module pcp5_exec #(
     assign mem_announce_pair = movs_active ? movs_announce && movs_announce_pair : uv_announce_pair;
     // A queued instruction decodes from its own copy, not the fetched head.
     assign fp_owner = fp_head && !operand_request && !queue_enter;
-    assign packet_start = prepare_operand || (fp_mem_valid && !mem_late_ready && !queue_unanswered);
+    assign packet_start = prepare_operand || (fp_mem_valid && !fp_reply && !queue_unanswered);
     // A string admission claims nothing: it holds no fetched byte, and its
     // own stores may replace the head. Only its retirement moves the head.
     assign packet_finish = movs_active ? movs_finish :
-                           fp_head ? fp_handshake || queue_enter || (fp_mem_valid && mem_late_ready && mem_fault) :
+                           fp_head ? fp_handshake || queue_enter || (fp_mem_valid && fp_reply && fp_reply_fault) :
                            uv_finish;
     assign packet_pair = fp_head ? fold_leaving : !movs_active && uv_pair;
     assign packet_fp = fp_head || movs_active;
     assign packet_fp_length = movs_active ? 4'd2 : length;
     assign retire_count = fp_retired ? (fp_retired_two ? 2'd2 : 2'd1) : uv_count;
     assign retire_pc0 = fp_retired ? fp_retired_pc : uv_pc0;
+    // The second of an x87 pair is the FXCH folded behind it.
+    assign retire_pc1 = fp_retired ? unfold_pc : uv_pc1;
 
     assign commit_pc = issue_valid ? issue_pc : operand_valid && !operand_dead ? operand_pc : uv_commit_pc;
     // The reply to a discarded load is dropped, fault or not.
@@ -642,7 +676,7 @@ module pcp5_exec #(
                 7'd28: fp_latched_span <= SPAN_ENV;
                 default: fp_latched_span <= SPAN_DWORD;
             endcase
-        end else if (fp_mem_valid && mem_late_ready && mem_fault) begin
+        end else if (fp_mem_valid && fp_reply && fp_reply_fault) begin
             fp_fault <= 1;
             fp_word <= 0;
             fp_prepared <= 0;
@@ -685,15 +719,21 @@ module pcp5_exec #(
                      pc + 32'(head_step)), .pc, .commit_pc(uv_commit_pc), .insn_bytes,
         .insn_count(fp_head || movs_head || scalar_active || queue_busy ? 5'd0 : insn_count), .registered_u_length,
         .packet_finish(uv_finish), .packet_pair(uv_pair), .fetch_required(uv_fetch_required), .fetch_target_valid, .fetch_target, .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
+        .mem_commit(uv_commit), .store_busy(mem_store_busy), .store_room(mem_store_room),
+        .early_write(mem_early_write), .early_intent(mem_early_intent),
         .mem_write_intent(uv_write_intent),
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
         .announce(uv_announce), .announce_write(uv_announce_write), .announce_write_intent(uv_announce_write_intent),
-        .announce_held(uv_announce_held), .announce_void(uv_announce_void),
+        .announce_void(uv_announce_void),
         .announce_base, .announce_addr(uv_announce_addr), .announce_be(uv_announce_be),
         .announce_pair(uv_announce_pair), .announce_second(uv_announce_second), .mem_second_wdata(uv_second_data),
         .mem_pair_done, .mem_second_rdata,
+        .early_enable(mem_early_enable), .early_announce(mem_early),
+        .early_dual(mem_early_dual), .early_addr(mem_early_addr), .early_be(mem_early_be),
+        .early_second(mem_early_second), .early_hit(mem_early_hit), .early_pair(mem_early_pair),
+        .early_void(mem_early_void),
         .mem_ready(mem_ready && !fp_head && !movs_active && !queue_busy), .mem_fault, .mem_rdata, .stopped(uv_stopped),
-        .stop_reason(uv_reason), .retire_count(uv_count), .retire_pc0(uv_pc0), .retire_pc1,
+        .stop_reason(uv_reason), .retire_count(uv_count), .retire_pc0(uv_pc0), .retire_pc1(uv_pc1),
         .scalar_read_a, .scalar_read_b, .scalar_a, .scalar_b,
         .debug_reg, .debug_data, .ea_base_reg(base), .ea_index_reg(sib[5:3]),
         .ea_base_data(base_value), .ea_index_data(index_value),
@@ -715,6 +755,7 @@ module pcp5_exec #(
         .issue(fp_handshake || issue_queued),
         .exchange(unit_exchange), .exchange_index(issue_valid ? issue_fxch_index : fxch_index), .exchange_ip,
         .register_issue((fp_request && !has_operand) || (issue_queued && !issue_memory)),
+        .sequenced(scalar_x87_active),.step(scalar_x87.step),.step_real(scalar_x87.real_layout),
         .env_read({fp_env_read,mem_late_rdata}),.env_index(fp_word),
         .instruction_offset(issue_valid ? issue_pc : scalar_x87_active ? scalar_x87.ip : pc),
         .data_offset(issue_valid ? issue_address : fp_operand_address),
@@ -728,9 +769,12 @@ module pcp5_exec #(
     );
 `ifndef SYNTHESIS
     // An x87 transfer is never answered by the same-clock load response.
-    always_ff @(posedge clk)
+    always_ff @(posedge clk) begin
+        // The pipes commit a store only while the request is theirs.
+        assert (reset || !uv_commit || (!movs_active && !operand_request && !fp_head && !queue_busy));
         if (!reset && fp_mem_valid)
             assert (mem_ready == mem_late_ready && (!mem_ready || mem_rdata == mem_late_rdata));
+    end
     // The stack check at the head admits only what the unit supports, and
     // nothing changes the masks or the stack under an occupied queue.
     always_ff @(posedge clk) if (!reset) begin

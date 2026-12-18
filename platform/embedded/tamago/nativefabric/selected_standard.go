@@ -20,7 +20,10 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
 )
 
-const de25StandardProfile = runtimeadmission.DE25LinuxComputerProfile
+const (
+	de25StandardProfile    = runtimeadmission.DE25LinuxComputerProfile
+	de25MisterShellProfile = runtimeadmission.DE25MisterShellProfile
+)
 
 // WithDE25StandardCores enables package selection and execution for all 13
 // DE25 standard cores (de25-linux-computer-v1) over the shared mixed-role shell.
@@ -32,6 +35,18 @@ func (l *ProgramLoader) WithDE25StandardCores() (*ProgramLoader, error) {
 	}
 	paired := *l
 	paired.de25Standard = true
+	return &paired, nil
+}
+
+// WithDE25StandardScanout enables F2SDRAM (scanout bridge) release alongside
+// standard cores when paired with the FES_NANO_PR_SHELL continuous SMMU SID 13
+// firmware profile.
+func (l *ProgramLoader) WithDE25StandardScanout() (*ProgramLoader, error) {
+	if l == nil || l.boot == nil || l.menu == nil || !l.de25Standard || l.de25StandardScanout {
+		return nil, errors.New("native fabric: DE25 standard scanout requires DE25 standard core loading")
+	}
+	paired := *l
+	paired.de25StandardScanout = true
 	return &paired, nil
 }
 
@@ -146,7 +161,7 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 	if err := compat.CheckArchive(selection.Archive(), i.PackageID); err != nil {
 		return nil, err
 	}
-	minor, capabilities, ok := runtimeadmission.DE25StandardCoreCapabilities(d.Core.ID)
+	minor, capabilities, ok := runtimeadmission.DE25StandardCoreDescriptorCapabilities(d)
 	if !ok {
 		return nil, fmt.Errorf("native fabric: unsupported DE25 standard core %q", d.Core.ID)
 	}
@@ -283,6 +298,7 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 	p := &selectedProgram{
 		role:             programRoleStandard,
 		standardCore:     true,
+		standardScanout:  l.de25StandardScanout,
 		hasHPSWindow:     hasWindow,
 		hasAtaPaged:      hasAta,
 		hasFirmware:      hasFirmware,
@@ -309,6 +325,164 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 		media1BaseSHA: media1BaseSHA,
 		media1Req:     media1Req,
 		romReceipt:    r.ROMReceiptSHA256,
+	}
+	digest, ok := decodeSHA256Hex(shell.configuration.CoreSHA256)
+	return &StoredConfigurationPlan{state: &storedConfigurationPlan{
+		v:                l.boot,
+		program:          p,
+		selection:        selection,
+		control:          shell.raw,
+		configuration:    shell.configRaw,
+		payload:          payload,
+		payloadDigest:    digest,
+		payloadValidated: ok,
+	}}, nil
+}
+
+func (l *ProgramLoader) preflightDE25MisterShell(selection *packagestore.Selection) (*StoredConfigurationPlan, error) {
+	i := selection.Inspection()
+	d := i.Descriptor
+	compat, err := runtimeadmission.NewDE25Compatibility()
+	if err != nil {
+		return nil, err
+	}
+	if err := compat.CheckArchive(selection.Archive(), i.PackageID); err != nil {
+		return nil, err
+	}
+	if err := runtimeadmission.CheckDE25MisterShellContract(d); err != nil {
+		return nil, err
+	}
+	if d.Format != 2 || selection.Linked() != nil || selection.DiskRequest() != (packagestore.TapeRequest{}) {
+		return nil, errors.New("native fabric: DE25 MiSTer shell format-2 package cannot carry linked ROMs or disks")
+	}
+	hasWindow := runtimeadmission.DeclaresDE25HPSWindow(d)
+
+	var shell *uploadShellProgram
+	var payload []byte
+	metadata := selection.Metadata()
+	if len(metadata) > 0 {
+		shell, err = l.decodeStandardShell(metadata, false)
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(metadata, shell.raw) {
+			return nil, errors.New("native fabric: selection differs from DE25 MiSTer shell record")
+		}
+	} else {
+		if d.Target.Platform != l.platform.Platform || d.Target.Device != l.platform.Device ||
+			d.Payload.Size <= 0 || d.Payload.Size > MaxProgramBytes || d.Payload.Size%4 != 0 {
+			return nil, errors.New("native fabric: selection differs from DE25 standard platform")
+		}
+		key := preflightCacheKey{
+			packageID:  i.PackageID,
+			buildID:    d.Build.ID,
+			coreSHA256: d.Payload.SHA256,
+			coreSize:   int(d.Payload.Size),
+			chunkBytes: l.configuration.ChunkBytes,
+		}
+		if cached, coreSHA384, chunkSHA384, ok := l.planCache.get(key); ok {
+			shell, err = l.deriveStandardShell(selection, nil, coreSHA384, chunkSHA384, false)
+			if err != nil {
+				return nil, err
+			}
+			payload = cached
+		} else {
+			l.planCache.recordExtract()
+			payload, err = io.ReadAll(io.LimitReader(selection.Archive().Payload(), d.Payload.Size+1))
+			if err != nil {
+				return nil, err
+			}
+			shell, err = l.deriveStandardShell(selection, payload, "", nil, false)
+			if err != nil {
+				return nil, err
+			}
+			if err := checkConfigurationBytes(shell.configuration, payload); err != nil {
+				return nil, err
+			}
+			l.planCache.put(key, payload, shell.configuration.CoreSHA384, shell.configuration.ChunkSHA384)
+		}
+	}
+	r := shell.record
+	if i.PackageID != r.PackageID || d.Build.ID != r.BuildID ||
+		d.Target.Platform != l.platform.Platform || d.Target.Device != l.platform.Device ||
+		d.Payload.Size != int64(r.CoreSize) || d.Payload.SHA256 != r.CoreSHA256 {
+		return nil, errors.New("native fabric: selection differs from DE25 MiSTer shell record")
+	}
+	if payload == nil {
+		key := preflightCacheKey{
+			packageID:  i.PackageID,
+			buildID:    d.Build.ID,
+			coreSHA256: shell.configuration.CoreSHA256,
+			coreSize:   shell.configuration.CoreSize,
+			chunkBytes: shell.configuration.ChunkBytes,
+		}
+		if cached, coreSHA384, chunkSHA384, ok := l.planCache.get(key); ok {
+			if coreSHA384 != shell.configuration.CoreSHA384 || !slices.Equal(chunkSHA384, shell.configuration.ChunkSHA384) {
+				return nil, errors.New("native fabric: staged core differs from compiled package")
+			}
+			payload = cached
+		} else {
+			l.planCache.recordExtract()
+			payload, err = io.ReadAll(io.LimitReader(selection.Archive().Payload(), d.Payload.Size+1))
+			if err != nil {
+				return nil, err
+			}
+			if err := checkConfigurationBytes(shell.configuration, payload); err != nil {
+				return nil, err
+			}
+			l.planCache.put(key, payload, shell.configuration.CoreSHA384, shell.configuration.ChunkSHA384)
+		}
+	}
+
+	tape := selection.Tape()
+	var media0BaseSHA string
+	if len(tape) != 0 {
+		declaresBlob := false
+		for _, iface := range d.Interfaces {
+			if iface.ID == "fes.media.blob" && iface.Major == 1 && iface.Minor == 0 && iface.Required {
+				declaresBlob = true
+				break
+			}
+		}
+		if !declaresBlob || int64(len(tape)) > protocol.MaxMediaStreamBytes {
+			return nil, errors.New("native fabric: MiSTer shell initial media requires declared fes.media.blob within 32 MiB")
+		}
+		media0BaseSHA = sha256HexBytes(tape)
+	}
+
+	id := fabricmodel.PackageIdentity{
+		PackageID:          i.PackageID,
+		BuildID:            d.Build.ID,
+		CoreID:             d.Core.ID,
+		ABI:                d.ABI.ID,
+		Major:              uint16(d.ABI.Major),
+		Minor:              uint16(d.ABI.Minor),
+		Platform:           d.Target.Platform,
+		Device:             d.Target.Device,
+		ProgrammingProfile: d.Target.ProgrammingProfile,
+		ProgrammedSHA256:   r.CoreSHA256,
+	}
+	p := &selectedProgram{
+		role:             programRoleStandard,
+		standardCore:     true,
+		standardScanout:  l.de25StandardScanout,
+		misterShell:      true,
+		hasHPSWindow:     hasWindow,
+		loader:           l,
+		identity:         id,
+		configuration:    shell.configuration,
+		configurationRaw: shell.configRaw,
+		computer: computerMap{
+			CPUBase: r.ComputerCPUBase,
+			Span:    cg.FesMisterShellSpan,
+			Minor:   uint16(d.ABI.Minor),
+			BuildID: r.BuildID,
+		},
+		controlRaw:    shell.raw,
+		computerRaw:   shell.raw,
+		descriptor:    d,
+		tape:          tape,
+		media0BaseSHA: media0BaseSHA,
 	}
 	digest, ok := decodeSHA256Hex(shell.configuration.CoreSHA256)
 	return &StoredConfigurationPlan{state: &storedConfigurationPlan{
@@ -411,6 +585,13 @@ func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.
 			media1Fmt = packagestore.AtaDiskFormat
 			media1BaseSHA = unit1Req.SHA256
 			media1Req = unit1Req
+		case packagestore.AtapiCdFormat:
+			if capabilities&cg.FesComputerCapabilityMediaAtapiCd == 0 || !hasWindow {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: ATAPI CD requires fes.media.atapi-cd and HPS window interfaces")
+			}
+			media1Fmt = packagestore.AtapiCdFormat
+			media1BaseSHA = unit1Req.SHA256
+			media1Req = unit1Req
 		case packagestore.AtariStFloppyFormat:
 			if capabilities&cg.FesComputerCapabilityMediaAtariStFloppy == 0 || !computer.AtariStSizeAdmitted(uint32(len(unit1)), capabilities&cg.FesComputerCapabilityMediaAtariStFloppyGeometry != 0) {
 				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid Atari ST unit-1 floppy geometry or capability")
@@ -421,6 +602,13 @@ func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.
 		case packagestore.PcxtFloppyFormat:
 			if capabilities&(cg.FesComputerCapabilityMediaPcxtFloppy|cg.FesComputerCapabilityMediaPcFloppy) == 0 || len(unit1) == 0 || len(unit1)%512 != 0 {
 				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid PC unit-1 floppy size or capability")
+			}
+			disk = unit1
+			media1Fmt = unit1Fmt
+			media1BaseSHA = sha256HexBytes(unit1)
+		case packagestore.PcFloppyFormat:
+			if capabilities&cg.FesComputerCapabilityMediaPcFloppy == 0 || !hasWindow || !protocol.AdmitPcFloppySize(int64(len(unit1))) {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid PC floppy size or capability")
 			}
 			disk = unit1
 			media1Fmt = unit1Fmt

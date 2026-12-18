@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace mister { namespace native {
@@ -44,6 +45,9 @@ public:
 	Error Identify(std::uint16_t declared_minor, std::uint64_t absolute_deadline_ms);
 	Error SetRun(bool run, std::uint64_t absolute_deadline_ms);
 	Error WaitVideoReady(std::uint64_t absolute_deadline_ms);
+	// Whether the core's hps_io file port is WIDE (16-bit words), as GPI
+	// reports it once the core is selected.
+	Error ReadWide(bool* wide, std::uint64_t absolute_deadline_ms);
 	// The core's UART_TXD bytes the shell has received (1.2), oldest first,
 	// at most max_bytes. overflow means a newer byte was dropped while the
 	// FIFO was full, so the loss is after the bytes the FIFO kept. An image
@@ -85,6 +89,28 @@ std::string MisterConfigString(const std::vector<std::uint16_t>& words);
 // A configuration string's first field is the core's name.
 std::string MisterCoreName(const std::string& config);
 
+// Where Main_MiSTer sends a file the user picks from a core's first file
+// entry (F...), on any menu page: the entry's slot, which is the digit it
+// names or else its position among its page's visible entries plus one, and
+// its first extension. hide_mask is the core's OSD mask (UIO 0x2E), which
+// hides H<n> entries and shows h<n> ones.
+struct MisterFileEntry {
+	std::uint8_t slot = 0;
+	std::string extension;
+};
+bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, MisterFileEntry* entry);
+// The FES gamepad bits of the shell's input recipe (fes.gamepad 1.0).
+constexpr std::uint16_t kMisterShellPadUp = 0x1, kMisterShellPadDown = 0x2, kMisterShellPadLeft = 0x4,
+	kMisterShellPadRight = 0x8, kMisterShellPadA = 0x10, kMisterShellPadB = 0x20, kMisterShellPadSelect = 0x40,
+	kMisterShellPadStart = 0x80, kMisterShellPadX = 0x100, kMisterShellPadY = 0x200, kMisterShellPadL = 0x400,
+	kMisterShellPadR = 0x800;
+// Each FES gamepad bit and the MiSTer joystick bit it sets for a core. The
+// directions are upstream's fixed bits 0-3; button n of the core's J1 list is
+// bit 4+n. The configuration string's jn line names, per J1 button, the
+// standard pad button (A, B, X, Y, L, R, Select, Start) that drives it, as
+// Main_MiSTer maps a pad; without a jn line the J1 names are matched.
+std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std::string& config);
+
 // The de25-mister-shell-v1 driver: any upstream-shaped MiSTer core behind
 // fes.mister-shell. Identify proves the shell, the core magic and a
 // configuration string; Start releases the core from reset; Quiesce holds it.
@@ -103,6 +129,10 @@ public:
 	// The lines the core has finished on UART_TXD since the last step. A
 	// step that finds the driver in another call takes nothing.
 	Error ServiceConsole(std::uint64_t, std::vector<ConsoleLine>* lines) override;
+	// Sends the bytes to the core as Main_MiSTer sends a file picked from the
+	// core's first file entry with that entry's first extension, over the
+	// shell's file I/O. The core runs it as upstream does.
+	Error LoadMedia(const std::vector<std::uint8_t>& bytes, std::uint64_t deadline) override;
 	const std::string& config() const { return config_; }
 private:
 	Error Status(bool reset, std::uint64_t deadline);
@@ -113,6 +143,9 @@ private:
 	bool shell_seen_ = false;
 	bool identified_ = false;
 	std::string config_;
+	// hps_io's WIDE: the file port takes 16-bit words, low byte first.
+	bool wide_ = false;
+	std::vector<std::pair<std::uint16_t, std::uint32_t>> joystick_;
 	std::string uart_line_;
 	// After a reported loss, drop bytes through the next newline.
 	bool uart_skip_ = false;

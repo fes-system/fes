@@ -192,7 +192,7 @@ func TestNewHomeShowsFinishSetupAfterSkip(t *testing.T) {
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 
-	waitRoom(t, app, "example.welcome")
+	waitRoom(t, app, "example.setup-controllers")
 	app.HandleCommand(CmdRight, time.Now())
 	waitFor(t, app, "Skip focused", func(s Snapshot) bool { return s.Room.Destination.LauncherAction == "setup_skip" })
 	app.HandleCommand(CmdSelect, time.Now())

@@ -66,10 +66,15 @@ class Pcp5SignoffTableTests(unittest.TestCase):
         self.assertEqual(TABLE.BASES[:len(PC386.BASES)], PC386.BASES)
         self.assertEqual(TABLE.BASES[len(PC386.BASES):],
                          (TABLE.MAILBOX_REPLY_RAM, TABLE.P5_HIERARCHY_TENSION, TABLE.X87_ADDER_PIPELINE))
-        self.assertEqual(TABLE.BASES_NO_PRESENTER,
-                         (*PC386.BASES_NO_PRESENTER, *TABLE.BASES[len(PC386.BASES):]))
-        self.assertIs(TABLE.select_bases({'parameters': {'presenter_removed': True}}), TABLE.BASES_NO_PRESENTER)
-        self.assertFalse({b['name'] for b in TABLE.BASES_NO_PRESENTER} & PC386.PRESENTER_BASIS_NAMES)
+        # The minimal scanout's frame-status flags are reviewed in pc386's table (#504),
+        # which this one extends, so a fit that reports one finds exactly one basis.
+        self.assertEqual({b['name'] for b in TABLE.BASES if b['rule'] == 'CDC-50001'} &
+                         {'min-scanout-frame-started-ok', 'min-scanout-frame-underflow'},
+                         {'min-scanout-frame-started-ok', 'min-scanout-frame-underflow'})
+        self.assertIs(TABLE.select_bases({'parameters': {'presenter_removed': True}}), TABLE.BASES)
+        self.assertIs(TABLE.select_bases({'parameters': {}}), TABLE.BASES)
+        self.assertEqual(TABLE.toggle_assignment({'parameters': {'presenter_removed': True}}), ())
+        self.assertEqual(TABLE.toggle_assignment({'parameters': {}}), ())
         self.assertEqual(TABLE.SOURCES, PC386.SOURCES)
         self.assertEqual(TABLE.TOGGLE_ASSIGNMENT, PC386.TOGGLE_ASSIGNMENT)
         [entry] = mf.review(report({'TMC-20602': (TENSION, self.rows())}), '', TABLE.BASES)
@@ -175,7 +180,7 @@ class Pcp5ProducerTests(unittest.TestCase):
         self.assertEqual(pcp5.MACHINE.core_id, 'fes.pcp5')
         self.assertEqual(pcp5.MACHINE.abi_minor, 1)
         self.assertEqual(pcp5.SEED, 11)
-        self.assertNotIn(('fes.media.pc-floppy', 1, 0), pcp5.MACHINE.interfaces)
+        self.assertIn(('fes.media.pc-floppy', 1, 0), pcp5.MACHINE.interfaces)
         self.assertIn(('fes.fabric.de25-ata-paged', 1, 0), pcp5.MACHINE.interfaces)
         self.assertIn(('fes.capture.pc386-native', 1, 0, False), pcp5.MACHINE.interfaces)
 
@@ -227,7 +232,6 @@ class Pcp5ProducerTests(unittest.TestCase):
         self.assertEqual(spec.CORE_ID, pcp5.MACHINE.core_id)
         self.assertTrue(spec.board.per_model_clocks(spec))
         self.assertTrue(spec.board.has_window(spec))
-        self.assertTrue(spec.board.minimal_scanout(spec))
 
     def test_record_selects_the_reviewed_policy(self):
         spec = pcp5.MACHINE.spec(ROOT)
@@ -245,18 +249,17 @@ class Pcp5ProducerTests(unittest.TestCase):
         clock = spec.model_clock('pcp5')['clock']
         self.assertEqual(clock * capture['CAPTURE_AUDIO_N'] / capture['CAPTURE_AUDIO_D'], 48000)
 
-    def test_presenter_removed_record_selects_reduced_bases_and_no_toggle_assignment(self):
+    def test_record_keeps_reduced_bases_and_no_toggle_assignment(self):
         removed = {'parameters': {'core_id': 'fes.pcp5', 'presenter_removed': True}}
-        kept = {'parameters': {'core_id': 'fes.pcp5'}}
+        plain = {'parameters': {'core_id': 'fes.pcp5'}}
         self.assertEqual(TABLE.toggle_assignment(removed), ())
-        self.assertEqual(TABLE.toggle_assignment(kept), TABLE.TOGGLE_ASSIGNMENT)
+        self.assertEqual(TABLE.toggle_assignment(plain), ())
         selected = TABLE.select_bases(removed)
-        self.assertLess(len(selected), len(TABLE.BASES))
-        self.assertTrue(PC386.PRESENTER_BASIS_NAMES.isdisjoint({entry['name'] for entry in selected}))
+        self.assertIs(selected, TABLE.BASES)
         names = {entry['name'] for entry in selected}
         self.assertIn('pcp5-hierarchy-tension', names)
         self.assertIn('pcp5-x87-adder-pipeline', names)
-        self.assertEqual(TABLE.select_bases(kept), TABLE.BASES)
+        self.assertIs(TABLE.select_bases(plain), TABLE.BASES)
 
 
 if __name__ == '__main__':

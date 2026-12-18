@@ -113,6 +113,12 @@ struct BundleDir {
 	bool bad_control_build_id = false;
 	bool bad_package_id = false;
 	bool large_record = false;
+	int manifest_format = 2;
+	bool old_control_derivation = false;
+	bool omit_static_shell = false;
+	bool bad_static_input = false;
+	bool bad_static_tools = false;
+	bool persona_in_static_params = false;
 	mutable std::string last_build_id;
 	mutable std::string last_control_build_id;
 
@@ -169,30 +175,37 @@ struct BundleDir {
 			",\"boards/de25nano/quartus.lock\":\"" + std::string(64, 'c') + "\"" +
 			(design_src.find(',') == std::string::npos ? "" : design_src.substr(design_src.find(',')));
 
-		const std::string design_params =
-			"{"
-			"\"clock_reset_sha256\":\"" + std::string(kCrSha) + "\","
-			"\"contract\":\"de25-hdmi-pr-shell-v1\","
-			"\"device\":\"A5EB013BB23BE4SCS\","
-			"\"hps_initialization\":\"HPS FIRST\","
-			"\"identity_policy\":\"design-v1\","
-			"\"interface_sha256\":\"" + std::string(kIfSha) + "\","
-			"\"personas\":\"" + personas_csv + "\","
-			"\"programming_profile\":\"de25-linux-computer-v1\""
-			"}";
-		const std::string record_params =
-			"{"
-			"\"clock_reset_sha256\":\"" + std::string(kCrSha) + "\","
-			"\"contract\":\"de25-hdmi-pr-shell-v1\","
-			"\"device\":\"A5EB013BB23BE4SCS\","
-			"\"execution_sha256\":\"" + std::string(64, 'd') + "\","
-			"\"hps_initialization\":\"HPS FIRST\","
-			"\"identity_policy\":\"design-v1\","
-			"\"interface_sha256\":\"" + std::string(kIfSha) + "\","
-			"\"personas\":\"" + personas_csv + "\","
-			"\"programming_profile\":\"de25-linux-computer-v1\","
-			"\"toolchain_pins\":\"{}\""
-			"}";
+		// Canonical JSON objects: std::map keeps keys in sorted byte order.
+		auto object = [](const std::map<std::string, std::string>& fields) {
+			std::string out = "{";
+			for (const auto& field : fields) {
+				if (out.size() > 1) out += ",";
+				out += "\"" + field.first + "\":" + field.second;
+			}
+			return out + "}";
+		};
+		auto quoted = [](const std::string& value) { return "\"" + value + "\""; };
+		const std::map<std::string, std::string> static_fields = {
+			{"clock_reset_sha256", quoted(kCrSha)},
+			{"contract", quoted("de25-hdmi-pr-shell-v1")},
+			{"device", quoted("A5EB013BB23BE4SCS")},
+			{"hps_initialization", quoted("HPS FIRST")},
+			{"interface_sha256", quoted(kIfSha)},
+			{"pixel_clock_hz", "74250000"},
+			{"placement", quoted("X2 Y5 X100 Y49")},
+			{"programming_profile", quoted("de25-linux-computer-v1")},
+			{"routing", quoted("X1 Y4 X101 Y50")},
+			{"source_closure_policy", quoted("tracked-source-v1")},
+			{"system_clock_hz", "100000000"},
+		};
+		auto design_fields = static_fields;
+		design_fields["identity_policy"] = quoted("design-v1");
+		design_fields["personas"] = quoted(personas_csv);
+		auto record_fields = design_fields;
+		record_fields["execution_sha256"] = quoted(std::string(64, 'd'));
+		record_fields["toolchain_pins"] = quoted("{}");
+		const std::string design_params = object(design_fields);
+		const std::string record_params = object(record_fields);
 
 		const std::string design_canon =
 			"{"
@@ -244,7 +257,22 @@ struct BundleDir {
 
 		std::string build_id = design_digest.substr(0, 32);
 		if (bad_build_id) build_id[0] = (build_id[0] == '0' ? '1' : '0');
-		std::string ctrl_id = DomainSha("fes-de25-hdmi-pr-control-v1", build_id).substr(0, 32);
+		auto static_params = static_fields;
+		if (persona_in_static_params) static_params["personas"] = quoted(personas_csv);
+		const std::string static_shell =
+			"{"
+			"\"format\":1,"
+			"\"kind\":\"de25-hdmi-pr-static-shell\","
+			"\"parameters\":" + object(static_params) + ","
+			"\"source_inputs\":{"
+				"\"boards/de25nano/producers/build_hdmi_pr_shell_package.py\":\"" + std::string(64, 'a') + "\","
+				"\"boards/de25nano/quartus.lock\":\"" + std::string(64, bad_static_input ? 'e' : 'c') + "\""
+			"},"
+			"\"tools\":{\"quartus\":\"" + std::string(bad_static_tools ? "26.4" : "26.3") + "\"}"
+			"}";
+		std::string ctrl_id = old_control_derivation
+			? DomainSha("fes-de25-hdmi-pr-control-v1", build_id).substr(0, 32)
+			: DomainSha("fes-de25-hdmi-pr-static-control-v1", static_shell).substr(0, 32);
 		if (bad_control_build_id) ctrl_id[0] = (ctrl_id[0] == '0' ? '1' : '0');
 		last_build_id = build_id;
 		last_control_build_id = ctrl_id;
@@ -303,7 +331,7 @@ struct BundleDir {
 			"\"control_build_id\":\"" + ctrl_id + "\","
 			"\"csr_offsets\":{\"fes_pr_bridge_computer\":\"0x10300\",\"fes_pr_bridge_win_ctrl\":\"0x10400\",\"fes_pr_control\":\"0x10700\"},"
 			"\"device\":\"A5EB013BB23BE4SCS\","
-			"\"format\":1,"
+			"\"format\":" + std::to_string(manifest_format) + ","
 			"\"interface_sha256\":\"" + std::string(kIfSha) + "\","
 			"\"kind\":\"de25-hdmi-pr-shell-bundle\",";
 		const std::string manifest_tail =
@@ -311,7 +339,8 @@ struct BundleDir {
 			"\"pof0\":{\"hash\":\"" + std::string(kPof0Hash) + "\",\"region_id\":\"" + std::string(kPof0Region) + "\"},"
 			"\"programming_profile\":\"de25-linux-computer-v1\","
 			"\"root_qdb_sha256\":\"" + std::string(kRootQdbSha) + "\","
-			"\"shell\":{\"file\":\"shell.core.rbf\",\"sha256\":\"" + shell_sha + "\",\"size\":" + std::to_string(shell_bytes.size()) + "}"
+			"\"shell\":{\"file\":\"shell.core.rbf\",\"sha256\":\"" + shell_sha + "\",\"size\":" + std::to_string(shell_bytes.size()) + "}" +
+			(omit_static_shell ? std::string() : ",\"static_shell\":" + static_shell) +
 			"}";
 		std::string pkg_id = DomainSha("fes-hdmi-pr-shell-bundle-v1", manifest_head + manifest_tail);
 		if (bad_package_id) pkg_id[0] = (pkg_id[0] == '0' ? '1' : '0');
@@ -548,6 +577,61 @@ void BundleValidationTests()
 			"}\n");
 		assert(!chmod((installed + "/signature.json").c_str(), 0444));
 		assert(!OpenDe25HdmiPrShellBundle(roots, installed, pkg_id, &confined).ok());
+	}
+	{
+		// Schema v2 derives control_build_id from the static shell identity;
+		// the old build_id derivation and schema v1 are refused by name.
+		auto refused = [](BundleDir& b, const std::string& want) {
+			b.Materialize();
+			std::unique_ptr<De25HdmiPrShellBundle> bundle;
+			const Error err = OpenDe25HdmiPrShellBundle(b.dir, &bundle);
+			if (err.ok() || bundle || err.message.find(want) == std::string::npos) {
+				std::cerr << "expected refusal containing '" << want << "', got '" << err.message << "'\n";
+				assert(false);
+			}
+		};
+		{
+			BundleDir b;
+			b.old_control_derivation = true;
+			refused(b, "control_build_id differs from its static shell identity");
+		}
+		{
+			BundleDir b;
+			b.manifest_format = 1;
+			refused(b, "format 1 is no longer accepted");
+		}
+		{
+			BundleDir b;
+			b.manifest_format = 1;
+			b.old_control_derivation = true;
+			b.omit_static_shell = true;
+			refused(b, "format 1 is no longer accepted");
+		}
+		{
+			BundleDir b;
+			b.manifest_format = 3;
+			refused(b, "header/contract differs");
+		}
+		{
+			BundleDir b;
+			b.omit_static_shell = true;
+			refused(b, "static_shell keys differ");
+		}
+		{
+			BundleDir b;
+			b.bad_static_input = true;
+			refused(b, "static_shell source input boards/de25nano/quartus.lock differs");
+		}
+		{
+			BundleDir b;
+			b.bad_static_tools = true;
+			refused(b, "static_shell tools differ");
+		}
+		{
+			BundleDir b;
+			b.persona_in_static_params = true;
+			refused(b, "static_shell parameter set differs");
+		}
 	}
 	std::cout << "bundle validation & tamper detection pass\n";
 }
@@ -1024,6 +1108,7 @@ void PersonaDriverTests()
 		bool keyboard_matrix_seen = false;
 		bool buttons_seen = false;
 		std::uint16_t last_buttons = 0;
+		std::uint32_t media_min_bytes = 1u;
 		std::uint32_t media_max_bytes = 16384u;
 		std::uint32_t firmware_bytes = 0;
 		std::uint16_t firmware_state = FesFirmwareUploadStateEmpty;
@@ -1065,7 +1150,8 @@ void PersonaDriverTests()
 				else err = true;
 			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeMediaInfo) {
 				const std::uint8_t field = index & 7u;
-				if (field == FesComputerMediaInfoMinLoField) rsp = 1;
+				if (field == FesComputerMediaInfoMinLoField) rsp = static_cast<std::uint16_t>(media_min_bytes);
+				else if (field == FesComputerMediaInfoMinHiField) rsp = static_cast<std::uint16_t>(media_min_bytes >> 16);
 				else if (field == FesComputerMediaInfoMaxLoField) rsp = static_cast<std::uint16_t>(media_max_bytes);
 				else if (field == FesComputerMediaInfoMaxHiField) rsp = static_cast<std::uint16_t>(media_max_bytes >> 16);
 				else if (field == FesComputerMediaInfoChunkMaxField) rsp = FesComputerMediaChunkMaxBytes;
@@ -1094,7 +1180,12 @@ void PersonaDriverTests()
 				else if (index == 4) rsp = FesComputerAtaDiskChunkSectors;
 				else if (index == 5) rsp = FesComputerMediaStateEmpty;
 			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeDataInfo) {
-				const std::uint16_t vals[] = {FesComputerPc386MachineWordCount, FesComputerPc386MachineTag, 1, 0};
+				const bool pcxt = (caps & FesComputerCapabilityPcxtMachine) != 0;
+				const std::uint16_t vals[] = {
+					static_cast<std::uint16_t>(pcxt ? FesComputerPcxtMachineWordCount : FesComputerPc386MachineWordCount),
+					static_cast<std::uint16_t>(pcxt ? FesComputerPcxtMachineTag : FesComputerPc386MachineTag),
+					1, 0
+				};
 				rsp = index < 4 ? vals[index] : 0;
 			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeWallClock) {
 				if (index == FesComputerWallClockYearWord) wall_clock_year = arg;
@@ -1161,6 +1252,11 @@ void PersonaDriverTests()
 	b.specs.push_back({"pong", "fes.pong", "persona_pong.rbf", 0xc0030004u, "pong-persona-bytes"});
 	b.specs.push_back({"riscv", "fes.riscv", "persona_riscv.rbf", 0xc0030005u, "riscv-persona-bytes"});
 	b.specs.push_back({"spectrum", "fes.spectrum", "persona_spectrum.rbf", 0xc0030006u, "spectrum-persona-bytes"});
+	b.specs.push_back({"c64", "fes.c64", "persona_c64.rbf", 0xc0030007u, "c64-persona-bytes"});
+	b.specs.push_back({"pcxt", "fes.pcxt-dos", "persona_pcxt.rbf", 0xc0030008u, "pcxt-persona-bytes"});
+	b.specs.push_back({"atari_st", "fes.atari-st", "persona_atari_st.rbf", 0xc0030009u, "atari-st-persona-bytes"});
+	b.specs.push_back({"apple2", "fes.apple2", "persona_apple2.rbf", 0xc003000au, "apple2-persona-bytes"});
+	b.specs.push_back({"pc286", "fes.pc286", "persona_pc286.rbf", 0xc003000bu, "pc286-persona-bytes"});
 	b.Materialize();
 	std::unique_ptr<De25HdmiPrShellBundle> bundle;
 	assert(OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
@@ -1342,7 +1438,254 @@ void PersonaDriverTests()
 	assert(phys_gp.firmware_state == FesFirmwareUploadStateReady && phys_gp.firmware_received == 16384u);
 	assert(phys_gp.firmware_upload_words == 8192u && phys_gp.running);
 	assert(drv.media_units().size() == 1 && drv.media_units()[0].unit == 0 && drv.media_units()[0].max_bytes == 131072u);
+
+	// 4c. c64 persona: upfront 36 KiB firmware validation preserves running spectrum persona
+	// before freezing the PR slot, then valid 36 KiB upload + 174,848 B M20K store succeed.
+	const std::string bad_c64_fw = root + "/c64-short.rom";
+	{
+		std::vector<unsigned char> bad(16384u, 0x22u);
+		std::ofstream fw_out(bad_c64_fw, std::ios::binary);
+		fw_out.write(reinterpret_cast<const char*>(bad.data()), static_cast<std::streamsize>(bad.size()));
+		assert(fw_out.good());
+	}
+	const std::uint64_t swaps_before_c64_err = session.Status().hot_swap_count;
+	for (const std::string& invalid_path :
+		{std::string(), std::string("relative.bin"), root + "/missing.bin", bad_c64_fw}) {
+		const Error no_fw = session.SwitchPersona(
+			"c64", false, clk.NowMs() + 500, &caps, &active_desc, &caps32, invalid_path);
+		assert(no_fw.code == ErrorCode::invalid_request);
+		const auto st_after_reject = session.Status();
+		assert(!st_after_reject.poisoned && st_after_reject.core_running);
+		assert(st_after_reject.active_persona_id == b.specs[5].hardware_id);
+		assert(st_after_reject.hot_swap_count == swaps_before_c64_err);
+		assert(session.ActiveDescriptor(&active_desc) && active_desc.core.id == "fes.spectrum");
+	}
+	ops.expected_persona = b.specs[6].bytes;
+	ops.loaded_hw_persona = b.specs[6].hardware_id;
+	phys_gp.abi_tag = FesComputerAbiTag;
+	phys_gp.abi_minor = 0;
+	phys_gp.caps = FesComputerCapabilityVideoFixed720p60 |
+		FesComputerCapabilityKeyboardHid | FesComputerCapabilityGamepadPorts |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMediaC64Disk;
+	phys_gp.build_lo = 0xc0030007u;
+	phys_gp.ack = false;
+	phys_gp.media_max_bytes = 174848u;
+	phys_gp.firmware_bytes = 36864u;
+	phys_gp.firmware_state = FesFirmwareUploadStateEmpty;
+	phys_gp.firmware_received = 0;
+	phys_gp.firmware_upload_words = 0;
+	const std::string c64_fw = root + "/c64-pal.bin";
+	{
+		std::vector<unsigned char> rom(36864u, 0x6bu);
+		std::ofstream fw_out(c64_fw, std::ios::binary);
+		fw_out.write(reinterpret_cast<const char*>(rom.data()), static_cast<std::streamsize>(rom.size()));
+		assert(fw_out.good());
+	}
+	assert(session.SwitchPersona("c64", false, clk.NowMs() + 500, &caps, &active_desc, &caps32, c64_fw).ok());
+	assert(active_desc.abi.id == FesComputerABIID && active_desc.abi.minor == 0);
+	assert(drv.FirmwareUploadDeclared() && De25Declares(active_desc, kFirmwareUploadInterfaceID));
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaC64DiskID));
+	assert(phys_gp.firmware_state == FesFirmwareUploadStateReady && phys_gp.firmware_received == 36864u);
+	assert(phys_gp.firmware_upload_words == 18432u && phys_gp.running);
+	assert(drv.media_units().size() == 1 && drv.media_units()[0].unit == 0 && drv.media_units()[0].max_bytes == 174848u);
 	phys_gp.firmware_bytes = 0;
+
+	// 4d. pcxt persona: upfront 73,728-byte firmware validation + HPS window requirement
+	// before freezing the PR slot, then fes.computer 1.1 upload and capability discovery.
+	const std::uint64_t swaps_before_pcxt_err = session.Status().hot_swap_count;
+	for (const std::string& invalid_path :
+		{std::string(), std::string("relative.bin"), root + "/missing.bin", spec_fw}) {
+		const Error no_fw = session.SwitchPersona(
+			"pcxt", true, clk.NowMs() + 500, &caps, &active_desc, &caps32, invalid_path);
+		assert(no_fw.code == ErrorCode::invalid_request);
+		const auto st_after_reject = session.Status();
+		assert(!st_after_reject.poisoned && st_after_reject.core_running);
+		assert(st_after_reject.active_persona_id == b.specs[6].hardware_id);
+		assert(st_after_reject.hot_swap_count == swaps_before_pcxt_err);
+		assert(session.ActiveDescriptor(&active_desc) && active_desc.core.id == "fes.c64");
+	}
+	ops.expected_persona = b.specs[7].bytes;
+	ops.loaded_hw_persona = b.specs[7].hardware_id;
+	phys_gp.abi_tag = FesComputerAbiTag;
+	phys_gp.abi_minor = 1;
+	phys_gp.caps = FesComputerCapabilityVideoFixed720p60 |
+		FesComputerCapabilityKeyboardHid | FesComputerCapabilityAudioPcmS16Stereo48k |
+		FesComputerCapabilityMemoryHpsDdr | FesComputerCapabilityMediaPcxtFloppy |
+		FesComputerCapabilityMediaPcxtFloppyWrite | FesComputerCapabilityPersistenceWords |
+		FesComputerCapabilityPcxtMachine;
+	phys_gp.build_lo = 0xc0030008u;
+	phys_gp.ack = false;
+	phys_gp.media_min_bytes = FesComputerPcxtFloppyBytes;
+	phys_gp.media_max_bytes = FesComputerPcxtFloppyBytes;
+	phys_gp.firmware_bytes = 73728u;
+	phys_gp.firmware_state = FesFirmwareUploadStateEmpty;
+	phys_gp.firmware_received = 0;
+	phys_gp.firmware_upload_words = 0;
+	const std::string pcxt_fw = root + "/pcxt-bios-fonts.rom";
+	{
+		std::vector<unsigned char> rom(73728u, 0x3cu);
+		std::ofstream fw_out(pcxt_fw, std::ios::binary);
+		fw_out.write(reinterpret_cast<const char*>(rom.data()), static_cast<std::streamsize>(rom.size()));
+		assert(fw_out.good());
+	}
+	assert(session.SwitchPersona("pcxt", true, clk.NowMs() + 500, &caps, &active_desc, &caps32, pcxt_fw).ok());
+	assert(active_desc.core.system == "pcxt-dos");
+	assert(active_desc.abi.id == FesComputerABIID && active_desc.abi.minor == 1);
+	assert(drv.FirmwareUploadDeclared() && De25Declares(active_desc, kFirmwareUploadInterfaceID));
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaPcxtFloppyID));
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaPcxtFloppyWriteID));
+	assert(De25Declares(active_desc, FesComputerInterfacePcxtMachineID));
+	assert(De25Declares(active_desc, kDe25HpsWindowInterfaceID));
+	assert(phys_gp.firmware_state == FesFirmwareUploadStateReady && phys_gp.firmware_received == 73728u);
+	assert(phys_gp.firmware_upload_words == 36864u && phys_gp.running && session.Status().window_open && window.IsOpen());
+	phys_gp.firmware_bytes = 0;
+
+	// 4e. atari_st persona: upfront 192 KiB firmware validation preserves running pcxt persona
+	// before freezing the PR slot, then valid 192 KiB upload + HPS DDR window + ST floppy work.
+	const std::string bad_st_fw = root + "/atari-st-short.rom";
+	{
+		std::vector<unsigned char> bad(65536u, 0x33u);
+		std::ofstream fw_out(bad_st_fw, std::ios::binary);
+		fw_out.write(reinterpret_cast<const char*>(bad.data()), static_cast<std::streamsize>(bad.size()));
+		assert(fw_out.good());
+	}
+	const std::uint64_t swaps_before_st_err = session.Status().hot_swap_count;
+	for (const std::string& invalid_path :
+		{std::string(), std::string("relative.img"), root + "/missing.img", bad_st_fw}) {
+		const Error no_fw = session.SwitchPersona(
+			"atari_st", true, clk.NowMs() + 500, &caps, &active_desc, &caps32, invalid_path);
+		assert(no_fw.code == ErrorCode::invalid_request);
+		const auto st_after_reject = session.Status();
+		assert(!st_after_reject.poisoned && st_after_reject.core_running);
+		assert(st_after_reject.active_persona_id == b.specs[7].hardware_id);
+		assert(st_after_reject.hot_swap_count == swaps_before_st_err);
+		assert(session.ActiveDescriptor(&active_desc) && active_desc.core.id == "fes.pcxt-dos");
+	}
+	ops.expected_persona = b.specs[8].bytes;
+	ops.loaded_hw_persona = b.specs[8].hardware_id;
+	phys_gp.abi_tag = FesComputerAbiTag;
+	phys_gp.abi_minor = 0;
+	phys_gp.caps = FesComputerCapabilityVideoFixed720p60 |
+		FesComputerCapabilityKeyboardHid | FesComputerCapabilityGamepadPorts |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMediaAtariStFloppy |
+		FesComputerCapabilityMouseRelative | FesComputerCapabilityMediaAtariStFloppyWrite |
+		FesComputerCapabilityMediaAtariStFloppyGeometry | FesComputerCapabilityMemoryHpsDdr;
+	phys_gp.build_lo = 0xc0030009u;
+	phys_gp.ack = false;
+	phys_gp.media_min_bytes = 368640u;
+	phys_gp.media_max_bytes = 839680u;
+	phys_gp.firmware_bytes = 196608u;
+	phys_gp.firmware_state = FesFirmwareUploadStateEmpty;
+	phys_gp.firmware_received = 0;
+	phys_gp.firmware_upload_words = 0;
+	const std::string st_fw = root + "/etos192us.img";
+	{
+		std::vector<unsigned char> rom(196608u, 0x4eu);
+		std::ofstream fw_out(st_fw, std::ios::binary);
+		fw_out.write(reinterpret_cast<const char*>(rom.data()), static_cast<std::streamsize>(rom.size()));
+		assert(fw_out.good());
+	}
+	assert(session.SwitchPersona("atari_st", true, clk.NowMs() + 500, &caps, &active_desc, &caps32, st_fw).ok());
+	assert(active_desc.abi.id == FesComputerABIID && active_desc.abi.minor == 0);
+	assert(active_desc.core.system == "atari-st");
+	assert(drv.FirmwareUploadDeclared() && De25Declares(active_desc, kFirmwareUploadInterfaceID));
+	assert(DeclaresDe25HpsWindow(active_desc));
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaAtariStFloppyID));
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaAtariStFloppyWriteID));
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaAtariStFloppyGeometryID));
+	assert(phys_gp.firmware_state == FesFirmwareUploadStateReady && phys_gp.firmware_received == 196608u);
+	assert(phys_gp.firmware_upload_words == 98304u && phys_gp.running);
+	assert(drv.media_units().size() == 1 && drv.media_units()[0].unit == 0 && drv.media_units()[0].max_bytes == 839680u);
+	phys_gp.firmware_bytes = 0;
+
+	// 4f. apple2 persona: upfront 16 KiB firmware validation preserves running atari_st persona
+	// before freezing the PR slot, then valid 16 KiB upload + Apple II floppy work.
+	const std::string bad_apple2_fw = root + "/apple2-short.rom";
+	{
+		std::vector<unsigned char> bad(8192u, 0x55u);
+		std::ofstream fw_out(bad_apple2_fw, std::ios::binary);
+		fw_out.write(reinterpret_cast<const char*>(bad.data()), static_cast<std::streamsize>(bad.size()));
+		assert(fw_out.good());
+	}
+	const std::uint64_t swaps_before_apple2_err = session.Status().hot_swap_count;
+	for (const std::string& invalid_path :
+		{std::string(), std::string("relative.rom"), root + "/missing.rom", bad_apple2_fw}) {
+		const Error no_fw = session.SwitchPersona(
+			"apple2", false, clk.NowMs() + 500, &caps, &active_desc, &caps32, invalid_path);
+		assert(no_fw.code == ErrorCode::invalid_request);
+		const auto st_after_reject = session.Status();
+		assert(!st_after_reject.poisoned && st_after_reject.core_running);
+		assert(st_after_reject.active_persona_id == b.specs[8].hardware_id);
+		assert(st_after_reject.hot_swap_count == swaps_before_apple2_err);
+		assert(session.ActiveDescriptor(&active_desc) && active_desc.core.id == "fes.atari-st");
+	}
+	ops.expected_persona = b.specs[9].bytes;
+	ops.loaded_hw_persona = b.specs[9].hardware_id;
+	phys_gp.abi_tag = FesComputerAbiTag;
+	phys_gp.abi_minor = 0;
+	phys_gp.caps = FesComputerCapabilityVideoFixed720p60 |
+		FesComputerCapabilityKeyboardHid | FesComputerCapabilityGamepadPorts |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMediaApple2Floppy;
+	phys_gp.build_lo = 0xc003000au;
+	phys_gp.ack = false;
+	phys_gp.media_min_bytes = 143360u;
+	phys_gp.media_max_bytes = 143360u;
+	phys_gp.firmware_bytes = 16384u;
+	phys_gp.firmware_state = FesFirmwareUploadStateEmpty;
+	phys_gp.firmware_received = 0;
+	phys_gp.firmware_upload_words = 0;
+	const std::string apple2_fw = root + "/apple2.rom";
+	{
+		std::vector<unsigned char> rom(16384u, 0x6au);
+		std::ofstream fw_out(apple2_fw, std::ios::binary);
+		fw_out.write(reinterpret_cast<const char*>(rom.data()), static_cast<std::streamsize>(rom.size()));
+		assert(fw_out.good());
+	}
+	assert(session.SwitchPersona("apple2", false, clk.NowMs() + 500, &caps, &active_desc, &caps32, apple2_fw).ok());
+	assert(active_desc.abi.id == FesComputerABIID && active_desc.abi.minor == 0);
+	assert(active_desc.core.system == "apple2");
+	assert(drv.FirmwareUploadDeclared() && De25Declares(active_desc, kFirmwareUploadInterfaceID));
+	assert(!DeclaresDe25HpsWindow(active_desc));
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaApple2FloppyID));
+	assert(phys_gp.firmware_state == FesFirmwareUploadStateReady && phys_gp.firmware_received == 16384u);
+	assert(phys_gp.firmware_upload_words == 8192u && phys_gp.running);
+	assert(drv.media_units().size() == 1 && drv.media_units()[0].unit == 0 && drv.media_units()[0].max_bytes == 143360u);
+	phys_gp.firmware_bytes = 0;
+
+	// 4g. pc286 persona: built-in M20K BIOS/VGA ROM (no firmware upload), HPS DDR window,
+	// fes.computer 1.1 with paged ATA + keyboard events, and non-absolute firmware_path refused.
+	{
+		const std::uint64_t swaps_before_pc286_err = session.Status().hot_swap_count;
+		const Error reject_fw = session.SwitchPersona(
+			"pc286", true, clk.NowMs() + 500, &caps, &active_desc, &caps32, "relative.rom");
+		assert(reject_fw.code == ErrorCode::invalid_request);
+		const auto st_after_reject = session.Status();
+		assert(!st_after_reject.poisoned && st_after_reject.core_running);
+		assert(st_after_reject.active_persona_id == b.specs[9].hardware_id);
+		assert(st_after_reject.hot_swap_count == swaps_before_pc286_err);
+		assert(session.ActiveDescriptor(&active_desc) && active_desc.core.id == "fes.apple2");
+	}
+	ops.expected_persona = b.specs[10].bytes;
+	ops.loaded_hw_persona = b.specs[10].hardware_id;
+	phys_gp.abi_tag = FesComputerAbiTag;
+	phys_gp.abi_minor = 1;
+	phys_gp.caps = FesComputerCapabilityVideoFixed720p60 |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMemoryHpsDdr |
+		FesComputerCapabilityVideoSessionDisplay | FesComputerCapabilityMediaAtaDisk |
+		FesComputerCapabilityKeyboardEvents;
+	phys_gp.build_lo = 0xc003000bu;
+	phys_gp.ack = false;
+	phys_gp.firmware_bytes = 0;
+	assert(session.SwitchPersona("pc286", true, clk.NowMs() + 500, &caps, &active_desc, &caps32).ok());
+	assert(active_desc.core.id == "fes.pc286" && active_desc.core.system == "pc286");
+	assert(active_desc.abi.id == FesComputerABIID && active_desc.abi.minor == 1);
+	assert(caps == 0x3009u && caps32 == 0x01013009u);
+	assert(DeclaresDe25HpsWindow(active_desc) && DeclaresDe25AtaPaged(active_desc));
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaAtaDiskID));
+	assert(De25Declares(active_desc, FesComputerInterfaceKeyboardEventsID));
+	assert(!De25Declares(active_desc, FesComputerInterfaceVideoSessionDisplayID));
+	assert(!drv.FirmwareUploadDeclared() && drv.AtaDiskCapable() && drv.AtaDiskPagedCapable());
+	assert(phys_gp.running);
 
 	// 5. StopToIdle clears ActiveDescriptor and returns idle.
 	ops.expected_persona = b.specs[0].bytes;

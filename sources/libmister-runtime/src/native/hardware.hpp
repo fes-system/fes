@@ -8,6 +8,7 @@
 #include "native/de25_hdmi_pr_shell.hpp"
 #include "native/idle_recipe.hpp"
 #include "native/ata_disk.hpp"
+#include "native/atapi_cd_service.hpp"
 #include "native/media_data.hpp"
 
 #include <atomic>
@@ -165,6 +166,7 @@ public:
 	Error RefreshCoreData(AdmittedCorePackage*, CoreData*) override;
 	Error PrepareAtaDisk(AdmittedCorePackage*, const std::string&, const AtaDiskImage&) override;
 	Error PreparePc386Floppies(AdmittedCorePackage*, const std::vector<InitialComputerMedia>&) override;
+	Error PreparePc386Cd(AdmittedCorePackage*, const Pc386CdImage&) override;
 	Error PrepareInitialComputerMedia(AdmittedCorePackage*, const InitialComputerMedia&) override;
 	Error RefreshInitialComputerMedia(AdmittedCorePackage*) override;
 	Error InspectCoreData(const std::string&, const std::string&, const std::string&,
@@ -290,6 +292,8 @@ private:
 	CoreDriver* pce_driver_;
 	CoreDriver* megacd_driver_;
 	CoreDriver* gba_driver_;
+	bool ActiveMisterShell() const;
+	Error LoadMisterShellMedia(const std::string&, std::uint32_t, const MediaDataQuery&);
 	Error LoadGba(const std::string&, std::uint32_t, const MediaDataQuery&);
 	Error LoadMegaCd(const std::string&, std::uint32_t, const MediaDataQuery&);
 	CoreDriver* fes_gp_driver_;
@@ -362,6 +366,21 @@ private:
 	Error EjectPc386Floppy(std::uint8_t unit);
 	Error FlushPc386FloppySaves();
 	void ForgetPc386Floppies();
+	// fes.media.atapi-cd (unit 3): read-only ATAPI CD-ROM serviced through
+	// an uncached RW grant over [0x02000000, 0x02500000).
+	std::unique_ptr<AtapiCdService> cd_service_;
+	std::unique_ptr<AtapiCdDisc> prepared_cd_disc_;
+	std::string prepared_cd_base_media_id_;
+	std::string cd_base_media_id_;
+	FesGpCoreDriver* Pc386CdDriver();
+	void ReportPc386Cd(std::vector<MediaUnitCapability>* units) const;
+	Error StartPc386Cd(FesGpCoreDriver& driver, std::unique_ptr<AtapiCdDisc> disc,
+		const std::string& base_media_id);
+	Error InsertPc386Cd(const std::string& path, std::uint64_t size,
+		const std::string& base_media_id = "");
+	Error EjectPc386Cd();
+	void StopAtapiCdService();
+	void ForgetPc386Cd();
 };
 
 } // namespace native

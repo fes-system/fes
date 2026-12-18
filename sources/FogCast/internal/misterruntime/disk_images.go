@@ -84,6 +84,12 @@ func (r *Runtime) StageDiskImage(ctx context.Context, sha string, size int64, bo
 		return result, diskImageStorageError()
 	}
 	r.evictDiskImages(sha)
+	var stat syscall.Statfs_t
+	if err := syscall.Statfs(r.diskImageRoot, &stat); err == nil {
+		if uint64(stat.Bavail)*uint64(stat.Bsize) < uint64(size)+(16<<20) {
+			return result, &protocol.APIError{Code: protocol.CodeCacheFull, Message: protocol.DiskImageStorageFullMessage, Phase: "request"}
+		}
+	}
 	temporary, err := os.CreateTemp(r.diskImageRoot, ".stage-*")
 	if err != nil {
 		return result, diskImageStorageError()
@@ -269,4 +275,28 @@ func (r *Runtime) resolveStagedDisk(machine *protocol.LibraryMachineBinding, max
 	return &ataDiskRequest{Path: r.diskImagePath(machine.Disk.SHA256), Size: size, BaseMediaID: machine.Disk.SHA256,
 		DataRoot: MediaDataRoot, Cylinders: g.Cylinders, Heads: g.Heads, SectorsPerTrack: g.SectorsPerTrack,
 		Translation: g.Translation}, nil
+}
+
+// resolveStagedCD validates the launch CD image on the kit and fills its size.
+func (r *Runtime) resolveStagedCD(machine *protocol.LibraryMachineBinding) (*cdImageRequest, *protocol.APIError) {
+	if machine == nil || machine.CD == nil {
+		return nil, nil
+	}
+	if !machine.CD.Valid() {
+		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "CD image binding is invalid", Phase: "admission"}
+	}
+	if r.diskImageRoot == "" {
+		return nil, unsupportedOperationError()
+	}
+	path := r.diskImagePath(machine.CD.SHA256)
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "CD image is not staged on the kit", Phase: "admission"}
+	}
+	if err != nil || !info.Mode().IsRegular() || !protocol.AdmitAtapiCdSize(info.Size()) || !stagedImageMatches(path, machine.CD.SHA256) {
+		_ = os.Remove(path)
+		return nil, &protocol.APIError{Code: protocol.CodeDigestMismatch, Message: protocol.StagedCdCorruptMessage, Phase: "admission"}
+	}
+	machine.CD.Size = info.Size()
+	return &cdImageRequest{Path: path, Size: info.Size(), BaseMediaID: machine.CD.SHA256}, nil
 }

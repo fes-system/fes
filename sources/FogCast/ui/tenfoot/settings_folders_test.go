@@ -293,11 +293,8 @@ func TestSetupFoldersOpensSettingsFoldersAndResumesOnBack(t *testing.T) {
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 
-	// Welcome -> Controllers -> Folders.
-	waitRoom(t, app, "example.welcome")
-	app.HandleCommand(CmdSelect, time.Now())
-	waitRoom(t, app, "example.setup-controllers")
-	app.HandleCommand(CmdSelect, time.Now())
+	// Controls -> Update -> Start -> Folders.
+	walkSetupToFolders(t, app)
 	waitFor(t, app, "Folders suggestion loaded", func(s Snapshot) bool {
 		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "Scan 1 folder")
 	})
@@ -614,10 +611,7 @@ func TestSettingsFoldersDefersRoomResumeUntilPendingSaveSettles(t *testing.T) {
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 
-	waitRoom(t, app, "example.welcome")
-	app.HandleCommand(CmdSelect, time.Now())
-	waitRoom(t, app, "example.setup-controllers")
-	app.HandleCommand(CmdSelect, time.Now())
+	walkSetupToFolders(t, app)
 	waitFor(t, app, "Folders suggestion loaded", func(s Snapshot) bool {
 		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "Scan 1 folder")
 	})
@@ -808,10 +802,7 @@ func TestSettingsFoldersDefersRoomResumeUntilInFlightRescanStarts(t *testing.T) 
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 
-	waitRoom(t, app, "example.welcome")
-	app.HandleCommand(CmdSelect, time.Now())
-	waitRoom(t, app, "example.setup-controllers")
-	app.HandleCommand(CmdSelect, time.Now())
+	walkSetupToFolders(t, app)
 	waitFor(t, app, "Folders loaded", func(s Snapshot) bool {
 		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "/media/fat/games/Spectrum")
 	})
@@ -1265,10 +1256,7 @@ func TestSettingsFoldersDefersRoomResumeThroughUnchangedPatchScanFallback(t *tes
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 
-	waitRoom(t, app, "example.welcome")
-	app.HandleCommand(CmdSelect, time.Now())
-	waitRoom(t, app, "example.setup-controllers")
-	app.HandleCommand(CmdSelect, time.Now())
+	walkSetupToFolders(t, app)
 	waitFor(t, app, "Folders loaded", func(s Snapshot) bool {
 		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "/media/fat/games/Spectrum")
 	})
@@ -1619,10 +1607,7 @@ func TestSetupFoldersRowSelectFocusesMatchingFamilyInSettings(t *testing.T) {
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 
-	waitRoom(t, app, "example.welcome")
-	app.HandleCommand(CmdSelect, time.Now())
-	waitRoom(t, app, "example.setup-controllers")
-	app.HandleCommand(CmdSelect, time.Now())
+	walkSetupToFolders(t, app)
 	waitFor(t, app, "Folders suggestion loaded", func(s Snapshot) bool {
 		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "Scan 2 folders")
 	})
@@ -1669,10 +1654,7 @@ func TestSetupFoldersRowSelectFocusesOtherSystemInSettings(t *testing.T) {
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 
-	waitRoom(t, app, "example.welcome")
-	app.HandleCommand(CmdSelect, time.Now())
-	waitRoom(t, app, "example.setup-controllers")
-	app.HandleCommand(CmdSelect, time.Now())
+	walkSetupToFolders(t, app)
 	waitFor(t, app, "Games step", func(s Snapshot) bool {
 		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "WHERE ARE YOUR GAMES?")
 	})

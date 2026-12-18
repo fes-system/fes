@@ -79,7 +79,7 @@ func (p *ProgramMenuPlatform) Present(ctx context.Context, snapshot tenfoot.Snap
 		return p.service.Retire(err)
 	}
 	if view := p.service.Status(); view.State == ProgramRunning {
-		if err := p.service.PresentOverlay(ctx, p.framebuffer()); err != nil {
+		if err := p.service.PresentSessionDisplay(ctx, p.framebuffer()); err != nil {
 			return p.service.Retire(err)
 		}
 	}

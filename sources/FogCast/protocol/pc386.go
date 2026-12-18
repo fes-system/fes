@@ -505,10 +505,12 @@ type LibraryMachineBinding struct {
 	GameID   string
 	Disk     *StagedDisk
 	Floppies []StagedFloppy
+	CD       *StagedCD
 }
 
 func (b LibraryMachineBinding) Valid() bool {
-	if !ValidMediaGameID(b.GameID) || (b.Disk != nil && !b.Disk.Valid()) || len(b.Floppies) > 2 {
+	if !ValidMediaGameID(b.GameID) || (b.Disk != nil && !b.Disk.Valid()) || len(b.Floppies) > 2 ||
+		(b.CD != nil && !b.CD.Valid()) {
 		return false
 	}
 	for i, f := range b.Floppies {
@@ -530,19 +532,23 @@ func (b LibraryMachineBinding) SetHeaders(h http.Header) {
 	for _, f := range b.Floppies {
 		h.Add(FloppyImageHeader, f.header())
 	}
+	if b.CD != nil {
+		h.Set(CDImageHeader, b.CD.header())
+	}
 }
 
 // LibraryMachineHeaders reads an optional binding. It returns nil and true
 // when the request carries none; a partial or invalid binding is false.
-// Disk.Size and each floppy's Size are left zero for the kit to fill from
+// Disk.Size, each floppy's Size, and CD.Size are left zero for the kit to fill from
 // its staged files.
 func LibraryMachineHeaders(h http.Header) (*LibraryMachineBinding, bool) {
 	games, images, geometries := h.Values(LibraryGameHeader), h.Values(DiskImageHeader), h.Values(DiskGeometryHeader)
 	floppies := h.Values(FloppyImageHeader)
-	if len(games) == 0 && len(images) == 0 && len(geometries) == 0 && len(floppies) == 0 {
+	cds := h.Values(CDImageHeader)
+	if len(games) == 0 && len(images) == 0 && len(geometries) == 0 && len(floppies) == 0 && len(cds) == 0 {
 		return nil, true
 	}
-	if len(floppies) > 2 {
+	if len(floppies) > 2 || len(cds) > 1 {
 		return nil, false
 	}
 	if len(games) != 1 || !ValidMediaGameID(games[0]) || len(images) != len(geometries) || len(images) > 1 {
@@ -562,6 +568,13 @@ func LibraryMachineHeaders(h http.Header) (*LibraryMachineBinding, bool) {
 			return nil, false
 		}
 		binding.Floppies = append(binding.Floppies, floppy)
+	}
+	if len(cds) == 1 {
+		cd, ok := parseCDHeader(cds[0])
+		if !ok {
+			return nil, false
+		}
+		binding.CD = &cd
 	}
 	return binding, true
 }

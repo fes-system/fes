@@ -69,6 +69,9 @@ module fes_sh7091 #(
 `ifdef FES_DC_LEAN_TELEMETRY
     output logic [31:0] mvc_pc,
     output logic [1:0] mvc_gate,
+    output logic [7:0] soul_cpu_samples,
+    output logic [1:0] soul_posted_samples,
+    output logic [5:0] soul_cpu_details,
 `endif
     output logic [31:0] retired_pc,
     output logic [3:0]  fault,
@@ -148,6 +151,29 @@ module fes_sh7091 #(
         assign bus_events = core_events;
     end
 
+`ifdef FES_DC_LEAN_TELEMETRY
+    logic [3:0] soul_cpu_sample, soul_cpu_previous, soul_cpu_older;
+    // A posted PREF can retire early, then block the following bus request.
+    // Attribute that ordering wait to SQ even when the new request is a load.
+    wire soul_posted_wait = sq_posted && core_valid;
+    wire [3:0] soul_cpu_role = soul_posted_wait ?
+                               {soul_cpu_sample[3], 3'b100} : soul_cpu_sample;
+    // At a Holly edge these are the two preceding SH-4 edges, each once.
+    logic posted_previous, posted_older;
+    logic [2:0] soul_cpu_detail, detail_previous, detail_older;
+    always_ff @(posedge core_clk) begin
+        posted_previous <= !system_reset && soul_posted_wait;
+        posted_older <= posted_previous;
+        soul_cpu_previous <= system_reset ? 4'b0 : soul_cpu_role;
+        soul_cpu_older <= soul_cpu_previous;
+        detail_previous <= system_reset || soul_posted_wait ? 3'd0 : soul_cpu_detail;
+        detail_older <= detail_previous;
+    end
+    assign soul_cpu_samples = {DOUBLE_CPU_CLOCK ? soul_cpu_older : 4'b0, soul_cpu_previous};
+    assign soul_posted_samples = {DOUBLE_CPU_CLOCK && posted_older, posted_previous};
+    assign soul_cpu_details = {DOUBLE_CPU_CLOCK ? detail_older : 3'd0, detail_previous};
+`endif
+
     fes_sh4 #(.RESET_PC(RESET_PC), .RESET_CCR(RESET_CCR),
               .STOP_ON_RESET_EXCEPTION(STOP_ON_RESET_EXCEPTION), .ONE_HOT_STAGE(ONE_HOT_STAGE),
               .STREAM_WRAM_REFILL(STREAM_WRAM_REFILL)) cpu (
@@ -164,7 +190,7 @@ module fes_sh7091 #(
         .mem_read_line(cpu_read_line), .mem_r_last,
         .mem_rvalid(bus_edge && cpu_rvalid), .mem_rdata(cpu_rdata),
 `ifdef FES_DC_LEAN_TELEMETRY
-        .mvc_pc, .mvc_gate,
+        .mvc_pc, .mvc_gate, .soul_cpu_sample, .soul_cpu_detail,
 `endif
         .retired, .retired_pc, .fault, .fault_pc
     );

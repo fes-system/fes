@@ -17,11 +17,15 @@ firmware (`linux-boot.hps.jic`) to boot either:
 3. The trampoline relocates itself to free OCRAM (`0x40000..0x4C000`), saves
    SPL's `bl31_params` and SPL BSS header, samples `fes_nano_cold_begin()`,
    installs a minimal EL3 SMC vector table (`FES_DUALBOOT_SMC_QUERY`,
-   `FES_DUALBOOT_SMC_EXEC`), and drops to EL2 at `0x80200000`.
-4. Selector U-Boot (`cmd/fesdualboot.c`) queries cold readiness, reads
-   `/FES/BOOT.CFG`, offers a 2-second UART1 (`ttyS0`, `0x10c02100`, 115200 8N1)
-   override (`l` for Linux, `t` for TamaGo), clears any one-shot `next=` override
-   in `/FES/BOOT.CFG` before launching the target OS, stages the selected FIT into
+   `FES_DUALBOOT_SMC_EXEC`, `FES_DUALBOOT_SMC_SPLASH`), and drops to EL2 at
+   `0x80200000`.
+4. Selector U-Boot (`cmd/fesdualboot.c`) queries cold readiness, optionally
+   loads `/splash.rbf` (when present on `mmc 0:1`) via `FES_DUALBOOT_SMC_SPLASH`
+   while all FPGA-HPS bridges remain held in reset (`BRGMODRST[3:0] == 0xF`) and
+   restores SDM SYSMGR remap registers before proceeding, reads `/FES/BOOT.CFG`,
+   offers a 2-second UART1 (`ttyS0`, `0x10c02100`, 115200 8N1) override (`l` for
+   Linux, `t` for TamaGo), clears any one-shot `next=` override in
+   `/FES/BOOT.CFG` before launching the target OS, stages the selected FIT into
    DRAM `[0x84000000, 0xBF000000)`, disables caches, and calls
    `FES_DUALBOOT_SMC_EXEC`.
    Before launching TamaGo (`FES/UPLOAD.BIN`), Selector U-Boot checks

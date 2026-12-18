@@ -25,6 +25,7 @@ The JSON report goes to <out>/conformance.json and to stdout.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import re
@@ -490,6 +491,211 @@ def fesmouse_com(ticks: int = 364) -> bytes:
     return code + b"FESMOUSE READY\r\n$MOUSE RIGHT DOWN\r\n$MOUSE NONE\r\n$MOUSE FAIL\r\n$"  # 19F 1B0 1C3 1D0
 
 
+# 8x8 glyphs, the top row first and bit 7 the leftmost pixel.
+NES_FONT = {
+    " ": [0] * 8,
+    "E": [0x7E, 0x60, 0x60, 0x7C, 0x60, 0x60, 0x7E, 0x00],
+    "F": [0x7E, 0x60, 0x60, 0x7C, 0x60, 0x60, 0x60, 0x00],
+    "K": [0x66, 0x6C, 0x78, 0x70, 0x78, 0x6C, 0x66, 0x00],
+    "N": [0x63, 0x73, 0x7B, 0x6F, 0x67, 0x63, 0x63, 0x00],  # a thin diagonal: OCR read the 0x7E bar as W or H
+    "O": [0x3C, 0x66, 0x66, 0x66, 0x66, 0x66, 0x3C, 0x00],
+    "S": [0x3C, 0x66, 0x60, 0x3C, 0x06, 0x66, 0x3C, 0x00],
+    "A": [0x18, 0x3C, 0x66, 0x66, 0x7E, 0x66, 0x66, 0x00],
+    "C": [0x3C, 0x66, 0x60, 0x60, 0x60, 0x66, 0x3C, 0x00],
+    "L": [0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x7E, 0x00],
+    "P": [0x7C, 0x66, 0x66, 0x7C, 0x60, 0x60, 0x60, 0x00],
+    "T": [0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00],
+}
+
+
+def _nes_text_tiles(messages):
+    """CHR ROM holding every letter of `messages`, and for each message its two
+    nametable rows (64 tile numbers): each letter is its 8x8 glyph doubled,
+    four tiles, in the letters' sorted order from tile 1."""
+    if any(len(message) > 16 for message in messages):
+        raise ValueError("an NES text line holds 16 letters")
+    letters = sorted(set("".join(messages)) - {" "})
+    chr_rom = bytearray(8192)
+    for k, letter in enumerate(letters):
+        glyph = NES_FONT[letter]
+        big = [[(glyph[y // 2] >> (7 - x // 2)) & 1 for x in range(16)] for y in range(16)]
+        for quarter, (top, left) in enumerate(((0, 0), (0, 8), (8, 0), (8, 8))):
+            tile = 16 * (1 + 4 * k + quarter)
+            for row in range(8):
+                bits = big[top + row][left:left + 8]
+                chr_rom[tile + row] = sum(bit << (7 - i) for i, bit in enumerate(bits))
+    all_rows = []
+    for message in messages:
+        rows = [[0] * 32, [0] * 32]
+        left = (32 - 2 * len(message)) // 2
+        for i, letter in enumerate(message):
+            if letter == " ":
+                continue
+            first = 1 + 4 * letters.index(letter)
+            rows[0][left + 2 * i:left + 2 * i + 2] = [first, first + 1]
+            rows[1][left + 2 * i:left + 2 * i + 2] = [first + 2, first + 3]
+        all_rows.append(bytes(rows[0] + rows[1]))
+    return chr_rom, all_rows
+
+
+def nes_text_rom(message: str) -> bytes:
+    """An iNES NROM cartridge (16 KiB PRG, 8 KiB CHR, NTSC) that shows
+    `message` in black 16x16 letters across the middle of a white screen.
+
+    The program waits for the PPU, writes the palette, clears the first
+    nametable, copies two rows of tiles there, turns the background on and
+    idles with NMI off. Each letter is its 8x8 glyph doubled, four tiles.
+    Assembled from 6502 source; addresses are in the PRG bank at $C000.
+    """
+    chr_rom, [rows] = _nes_text_tiles([message])
+    code = bytes.fromhex(
+        "78 d8 a2ff 9a"            # C000: sei; cld; ldx #$FF; txs
+        "a900 8d0020 8d0120"       # C005: lda #0; sta PPUCTRL; sta PPUMASK
+        "2c0220 10fb"              # C00D: bit PPUSTATUS; bpl C00D: the first vblank
+        "2c0220 10fb"              # C012: bit PPUSTATUS; bpl C012: the second
+        "a93f 8d0620 a900 8d0620"  # C017: PPUADDR = $3F00
+        "a200 bd80c0 8d0720"       # C021: ldx #0; lda C080,x; sta PPUDATA
+        "e8 e004 d0f5"             # C029: inx; cpx #4; bne C023
+        "a920 8d0620 a900 8d0620"  # C02E: PPUADDR = $2000
+        "a004 a200 8d0720"         # C038: ldy #4; ldx #0; sta PPUDATA (a = 0)
+        "ca d0fa 88 d0f5"          # C03F: dex; bne C03C; dey; bne C03A: 1 KiB of tile 0
+        "a921 8d0620 a9c0 8d0620"  # C045: PPUADDR = $21C0, row 14
+        "a200 bd90c0 8d0720"       # C04F: ldx #0; lda C090,x; sta PPUDATA
+        "e8 e040 d0f5"             # C057: inx; cpx #64; bne C051
+        "a900 8d0520 8d0520"       # C05C: lda #0; PPUSCROLL = 0, 0
+        "8d0020 a90a 8d0120"       # C064: sta PPUCTRL; lda #$0A; sta PPUMASK: background on
+        "4c6cc0 40"                # C06C: jmp C06C; C06F: rti (NMI and IRQ)
+    )
+    prg = bytearray(16384)
+    prg[:len(code)] = code
+    prg[0x80:0x84] = bytes([0x30, 0x0F, 0x0F, 0x0F])      # C080: white backdrop, black letters
+    prg[0x90:0xD0] = rows                                 # C090: rows 14 and 15
+    prg[0x3FFA:0x4000] = bytes([0x6F, 0xC0, 0x00, 0xC0, 0x6F, 0xC0])  # NMI, RESET, IRQ
+    header = b"NES\x1a" + bytes([1, 1, 0, 0]) + bytes(8)
+    return header + bytes(prg) + bytes(chr_rom)
+
+
+def snes_text_rom(message: str) -> bytes:
+    """A 32 KiB LoROM SNES cartridge (NTSC, no RAM, no chip) that shows
+    `message` in black 16x16 letters across the middle of a white screen,
+    laid out as nes_text_rom lays out its message.
+
+    The program enters native mode with 16-bit X, forces blank, takes BG mode
+    0 with BG1's tiles at VRAM 0 and its map at word $0400, writes a white
+    backdrop and black colours 1-3, copies the letters' 2bpp tiles, clears the
+    map, writes rows 14 and 15, shows BG1 and idles with NMI off. Assembled
+    from 65816 source; ROM offset 0 is $8000, tiles at $9000, rows at $A000.
+    """
+    nes_tiles, [rows] = _nes_text_tiles([message])
+    count = 1 + max(rows)
+    tiles = bytearray(16 * count)
+    for tile in range(count):
+        for row in range(8):  # NES plane 0 row: SNES 2bpp row is plane 0 then plane 1
+            tiles[16 * tile + 2 * row] = nes_tiles[16 * tile + row]
+            tiles[16 * tile + 2 * row + 1] = nes_tiles[16 * tile + 8 + row]
+    code = bytes.fromhex(
+        "78 18 fb c210 e220"       # 8000: sei; clc; xce: native; rep #$10; sep #$20
+        "a2ff1f 9a"                # 8007: ldx #$1FFF; txs
+        "a98f 8d0021 9c0042"       # 800B: INIDISP = $8F: forced blank; NMITIMEN = 0
+        "9c0521 a904 8d0721"       # 8013: BGMODE = 0; BG1SC = $04: map at word $0400
+        "9c0b21"                   # 801B: BG12NBA = 0: tiles at word 0
+        "9c0d21 9c0d21 9c0e21 9c0e21"  # 801E: BG1HOFS = BG1VOFS = 0
+        "9c2121 a9ff 8d2221 a97f 8d2221"  # 802A: CGADD = 0; colour 0 = $7FFF, white
+        "a20600 9c2221 ca d0fa"    # 8037: colours 1-3 = 0, black
+        "a980 8d1521 9c1621 9c1721"  # 8040: VMAIN = $80; VMADD = 0
+        "a20000 bd0090 8d1821 e8 bd0090 8d1921 e8"  # 804B: the tiles, a word at a time
+        + "e0" + struct.pack("<H", len(tiles)).hex() + "d0ed"  # 805C: cpx #size; bne 804E
+        "a900 8d1621 a904 8d1721"  # 8061: VMADD = $0400
+        "a20004 9c1821 9c1921 ca d0f7"  # 806B: 1 Ki words of tile 0
+        "a9c0 8d1621 a905 8d1721"  # 8077: VMADD = $05C0, row 14
+        "a20000 bd00a0 8d1821 9c1921 e8 e04000 d0f1"  # 8081: 64 map entries, palette 0
+        "a901 8d2c21 a90f 8d0021"  # 8093: TM = BG1; INIDISP = $0F
+        "80fe 40"                  # 809D: bra 809D; 809F: rti (NMI, IRQ, BRK, COP)
+    )
+    if len(tiles) > 0x1000:
+        raise ValueError("an SNES text line holds 16 letters")
+    rom = bytearray(32768)
+    rom[:len(code)] = code
+    rom[0x1000:0x1000 + len(tiles)] = tiles
+    rom[0x2000:0x2040] = rows
+    rom[0x7FC0:0x7FD5] = b"FES TEXT".ljust(21)
+    rom[0x7FD5:0x7FDA] = bytes([0x20, 0x00, 0x05, 0x00, 0x01])  # LoROM, ROM only, 32 KiB, no RAM, USA
+    for vector in (0x7FE4, 0x7FE6, 0x7FEA, 0x7FEE, 0x7FF4, 0x7FFA, 0x7FFE):
+        rom[vector:vector + 2] = struct.pack("<H", 0x809F)
+    rom[0x7FFC:0x7FFE] = struct.pack("<H", 0x8000)
+    rom[0x7FDC:0x7FE0] = bytes([0xFF, 0xFF, 0x00, 0x00])
+    checksum = sum(rom) & 0xFFFF
+    struct.pack_into("<HH", rom, 0x7FDC, checksum ^ 0xFFFF, checksum)
+    return bytes(rom)
+
+
+NES_PAL_TEXT = "FES NES PAL"
+NES_NTSC_TEXT = "FES NES NTSC"
+
+
+def nes_region_rom(pal: bool = True) -> bytes:
+    """An NES 2.0 NROM cartridge whose header names PAL timing (or NTSC with
+    pal False). It times one
+    frame in CPU cycles and shows NES_PAL_TEXT for a 50 Hz frame (PAL 33,248
+    or Dendy 35,464 cycles) or NES_NTSC_TEXT for a 60 Hz one (29,781), laid
+    out as nes_text_rom lays out its message.
+
+    The count loop takes 12 cycles (13 when X wraps), so Y, its high byte,
+    ends 9 for NTSC, 10 for PAL and 11 for Dendy. Reading PPUSTATUS on the
+    cycle the vblank flag rises can miss that frame; a count of 15 or more
+    is such a miss and is taken again.
+    """
+    chr_rom, (ntsc_rows, pal_rows) = _nes_text_tiles([NES_NTSC_TEXT, NES_PAL_TEXT])
+    code = bytes.fromhex(
+        "78 d8 a2ff 9a"            # C000: sei; cld; ldx #$FF; txs
+        "a900 8d0020 8d0120"       # C005: lda #0; sta PPUCTRL; sta PPUMASK
+        "2c0220 10fb"              # C00D: bit PPUSTATUS; bpl C00D: a vblank
+        "2c0220 10fb"              # C012: bit PPUSTATUS; bpl C012: one frame later
+        "a200 a000"                # C017: ldx #0; ldy #0
+        "e8 d001 c8"               # C01B: inx; bne C01F; iny
+        "2c0220 10f7"              # C01F: bit PPUSTATUS; bpl C01B: the next vblank
+        "c00f b0ef"                # C024: cpy #15; bcs C017: a missed flag, again
+        "a910 c00a 9002 a950"      # C028: lda #<C110 (NTSC); cpy #10; bcc C030; lda #<C150 (PAL)
+        "8500 a9c1 8501"           # C030: the rows' pointer at $00
+        "a93f 8d0620 a900 8d0620"  # C036: PPUADDR = $3F00
+        "a200 bd00c1 8d0720"       # C040: ldx #0; lda C100,x; sta PPUDATA
+        "e8 e004 d0f5"             # C048: inx; cpx #4; bne C042
+        "a920 8d0620 a900 8d0620"  # C04D: PPUADDR = $2000
+        "a004 a200 8d0720"         # C057: ldy #4; ldx #0; sta PPUDATA (a = 0)
+        "ca d0fa 88 d0f5"          # C05E: dex; bne C05B; dey; bne C059: 1 KiB of tile 0
+        "a921 8d0620 a9c0 8d0620"  # C064: PPUADDR = $21C0, row 14
+        "a000 b100 8d0720"         # C06E: ldy #0; lda ($00),y; sta PPUDATA
+        "c8 c040 d0f6"             # C075: iny; cpy #64; bne C070
+        "a900 8d0520 8d0520"       # C07A: lda #0; PPUSCROLL = 0, 0
+        "8d0020 a90a 8d0120"       # C082: sta PPUCTRL; lda #$0A; sta PPUMASK: background on
+        "4c8ac0 40"                # C08A: jmp C08A; C08D: rti (NMI and IRQ)
+    )
+    prg = bytearray(16384)
+    prg[:len(code)] = code
+    prg[0x100:0x104] = bytes([0x30, 0x0F, 0x0F, 0x0F])    # C100: white backdrop, black letters
+    prg[0x110:0x150] = ntsc_rows                          # C110
+    prg[0x150:0x190] = pal_rows                           # C150
+    prg[0x3FFA:0x4000] = bytes([0x8D, 0xC0, 0x00, 0xC0, 0x8D, 0xC0])  # NMI, RESET, IRQ
+    # NES 2.0 (byte 7 bits 2-3 = 2), no PRG or CHR RAM, timing 1 (PAL) or 0 (NTSC).
+    header = b"NES\x1a" + bytes([1, 1, 0, 0x08, 0, 0, 0, 0, 1 if pal else 0, 0, 0, 0])
+    return header + bytes(prg) + bytes(chr_rom)
+
+
+# Real NES software: Damian Yerrick's port of Artemio Urbina's 240p Test
+# Suite (GPL-2.0-or-later), an UNROM cartridge with CHR RAM. Fetched from its
+# release at test time and checked against the pinned digest; not committed.
+NES_240P_URL = "https://github.com/pinobatch/240p-test-mini/releases/download/v0.23/240pee.nes"
+NES_240P_SHA256 = "04f01d7372f66ea2befe325b9bd655a9fcc395a31fa46d9466286bb8f9d2e62e"
+
+
+def nes_240p_suite() -> bytes:
+    with urllib.request.urlopen(NES_240P_URL, timeout=60) as response:
+        data = response.read(1 << 20)
+    if hashlib.sha256(data).hexdigest() != NES_240P_SHA256:
+        raise ValueError("240pee.nes does not match its pinned digest")
+    return data
+
+
 def pc386_freedos() -> bytes:
     """pc386's FreeDOS boot disk, built by build_pc386_freedos_image.py from
     its pinned sources (the kernel, FreeCOM and AUTOEXEC.BAT's VER), with
@@ -529,6 +735,11 @@ FIXTURES = {
     "plus3-fes-blank.dsk": plus3_blank_dsk,
     "trdos-fes-blank.trd": trdos_blank_trd,
     "pc386-freedos.img": pc386_freedos,
+    "nes-fes-text.nes": lambda: nes_text_rom("FES NES OK"),
+    "nes-fes-ntsc-timed.nes": lambda: nes_region_rom(pal=False),
+    "nes-fes-pal.nes": nes_region_rom,
+    "nes-240p-suite.nes": nes_240p_suite,
+    "snes-fes-text.sfc": lambda: snes_text_rom("FES SNES OK"),
 }
 
 
@@ -570,6 +781,9 @@ def load_spec(path: Path = SPEC) -> dict:
         gap = entry.get("key_gap", KEY_GAP)
         if isinstance(gap, bool) or not isinstance(gap, (int, float)) or not KEY_GAP <= gap <= 2:
             raise ValueError(f"{core}: key_gap is seconds between key taps, {KEY_GAP} to 2")
+        blank = entry.get("no_media_video")
+        if blank is not None and (not isinstance(blank, str) or len(blank) < 20):
+            raise ValueError(f"{core}: no_media_video is the stated reason the core shows no picture without media")
         for interface, reason in (entry.get("not_applicable") or {}).items():
             if not interface.startswith(COVERED_PREFIXES) or not isinstance(reason, str) or len(reason) < 20:
                 raise ValueError(f"{core}: not_applicable needs a covered interface and a stated reason")
@@ -1095,6 +1309,10 @@ def main(argv: list[str] | None = None) -> int:
                  Host(args.api, args.fogcast, args.out), args.video, args.out, kit=args.kit,
                  package_id=args.package_id, not_applicable=entry.get("not_applicable"),
                  key_gap=entry.get("key_gap", KEY_GAP))
+    if entry.get("no_media_video"):
+        # The smoke's core_video check (a picture with no media) is not
+        # applicable, for the stated reason.
+        report["no_media_video"] = entry["no_media_video"]
     text = json.dumps(report, indent=2)
     (args.out / "conformance.json").write_text(text + "\n")
     print(text)

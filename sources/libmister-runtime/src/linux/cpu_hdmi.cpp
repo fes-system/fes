@@ -29,6 +29,7 @@ constexpr unsigned CpuHdmiScaler::kMaxSourceWidth;
 constexpr unsigned CpuHdmiScaler::kMaxSourceHeight;
 constexpr unsigned CpuHdmiScaler::kCaptureStrideWords;
 constexpr unsigned CpuHdmiScaler::kCaptureRgb565StrideWords;
+constexpr unsigned CpuHdmiScaler::kCaptureBgr888StrideWords;
 constexpr unsigned CpuHdmiScaler::kCaptureIndex8StrideWords;
 constexpr std::size_t CpuHdmiScaler::kCapturePaletteByteOffset;
 constexpr std::size_t CpuHdmiScaler::kCapturePaletteWordOffset;
@@ -59,6 +60,7 @@ constexpr std::size_t kCaptureTrailerOffset = kCaptureSlotBytes - 64u;
 constexpr std::uint64_t kCaptureWindowOffset = 0x00A00000u;
 constexpr std::uint32_t kCaptureMagic = 0x31435646u;       // FVC1 (BGRX8888)
 constexpr std::uint32_t kCaptureMagicRgb565 = 0x36355646u; // FV56 (RGB565)
+constexpr std::uint32_t kCaptureMagicBgr888 = 0x34325646u; // FV24 (packed BGR888)
 constexpr std::uint32_t kCaptureMagicIndex8 = 0x31495646u; // FVI1 (INDEX8 + 1 KiB palette)
 constexpr std::size_t kProgressLoWord = 6;             // TRAILER + 3
 constexpr std::size_t kProgressHiWord = 7;
@@ -243,6 +245,9 @@ bool CaptureFormatFromMagic(std::uint32_t magic, CpuHdmiCaptureFormat* out)
 	case kCaptureMagicRgb565:
 		if (out) *out = CpuHdmiCaptureFormat::rgb565;
 		return true;
+	case kCaptureMagicBgr888:
+		if (out) *out = CpuHdmiCaptureFormat::bgr888;
+		return true;
 	case kCaptureMagicIndex8:
 		if (out) *out = CpuHdmiCaptureFormat::index8;
 		return true;
@@ -269,6 +274,7 @@ unsigned CaptureStrideWordsForFormat(CpuHdmiCaptureFormat format)
 	switch (format) {
 	case CpuHdmiCaptureFormat::index8: return CpuHdmiScaler::kCaptureIndex8StrideWords;
 	case CpuHdmiCaptureFormat::rgb565: return CpuHdmiScaler::kCaptureRgb565StrideWords;
+	case CpuHdmiCaptureFormat::bgr888: return CpuHdmiScaler::kCaptureBgr888StrideWords;
 	case CpuHdmiCaptureFormat::bgrx8888:
 	default: return CpuHdmiScaler::kCaptureStrideWords;
 	}
@@ -923,6 +929,22 @@ void CpuHdmiScaler::ScaleHorizRow(const volatile std::uint32_t* src, unsigned sr
 				src_row_[x] = palette[idx_bytes[x]];
 		} else {
 			std::memset(src_row_, 0, static_cast<std::size_t>(src_w) * sizeof(std::uint32_t));
+		}
+		linear_row = src_row_;
+	} else if (format == CpuHdmiCaptureFormat::bgr888) {
+		LoadCaptureRow(row, compact_row_, (src_w * 3u + 3u) / 4u);
+		const auto* bytes = reinterpret_cast<const std::uint8_t*>(compact_row_);
+		unsigned x = 0;
+#if defined(__aarch64__)
+		for (; x + 16 <= src_w; x += 16) {
+			const uint8x16x3_t bgr = vld3q_u8(bytes + x * 3u);
+			const uint8x16x4_t bgrx{{bgr.val[0], bgr.val[1], bgr.val[2], vdupq_n_u8(0)}};
+			vst4q_u8(reinterpret_cast<std::uint8_t*>(src_row_ + x), bgrx);
+		}
+#endif
+		for (; x < src_w; ++x) {
+			const auto* p = bytes + x * 3u;
+			src_row_[x] = (std::uint32_t(p[2]) << 16) | (std::uint32_t(p[1]) << 8) | p[0];
 		}
 		linear_row = src_row_;
 	} else if (format == CpuHdmiCaptureFormat::rgb565) {
@@ -1798,12 +1820,28 @@ Error CpuHdmiWorker::Start(const CpuHdmiRequest& request, std::unique_ptr<CpuHdm
 			owned = std::move(backend_);
 			status_.state = "failed";
 			status_.error = "failed to spawn CPU HDMI worker thread";
+			if (screenshot_) {
+				screenshot_->set_value({{ErrorCode::io_failed, status_.error, "capture"}, {}});
+				screenshot_.reset();
+			}
 			*result = status_;
 		}
 		if (owned) owned->Close();
 		TeardownOverlayStorage();
 		return {ErrorCode::io_failed, "failed to spawn CPU HDMI worker thread", "menu"};
 	}
+	return {};
+}
+
+Error CpuHdmiWorker::QueuePresentedFrame(std::future<DreamcastFrame>* result)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!running_.load(std::memory_order_acquire) || stop_requested_.load(std::memory_order_acquire))
+		return {ErrorCode::io_failed, "CPU HDMI presenter is unavailable", "capture"};
+	if (screenshot_)
+		return {ErrorCode::busy, "CPU HDMI screenshot is pending", "capture"};
+	screenshot_ = std::make_unique<std::promise<DreamcastFrame>>();
+	*result = screenshot_->get_future();
 	return {};
 }
 
@@ -1824,6 +1862,29 @@ CpuHdmiStatus CpuHdmiWorker::Stop()
 }
 
 namespace {
+
+std::string PresentedFramePpm(const std::uint32_t* pixels, bool cropped)
+{
+	constexpr auto width = CpuHdmiScaler::kOutWidth;
+	constexpr auto height = CpuHdmiScaler::kOutHeight;
+	const auto stride = cropped ? CpuHdmiScaler::kPictureWidth : width;
+	const auto left = cropped ? CpuHdmiScaler::kPictureLeft : 0u;
+	std::string ppm = "P6\n" + std::to_string(width) + " " + std::to_string(height) + "\n255\n";
+	const auto header = ppm.size();
+	alignas(64) std::uint32_t row[width];
+	ppm.resize(header + width * height * 3u);
+	for (unsigned y = 0; y < height; ++y) {
+		auto* dst = &ppm[header + (y * width + left) * 3u];
+		LoadCaptureRow(pixels + y * stride, row, stride);
+		for (unsigned x = 0; x < stride; ++x) {
+			const auto pixel = row[x];
+			*dst++ = static_cast<char>(pixel >> 16);
+			*dst++ = static_cast<char>(pixel >> 8);
+			*dst++ = static_cast<char>(pixel);
+		}
+	}
+	return ppm;
+}
 
 bool IsBeamHazard(std::uint32_t est_v, unsigned oy_begin, unsigned oy_end)
 {
@@ -1901,6 +1962,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 	bool crop_supported = true;
 	bool crop_armed = false;
 	bool active_slot_cropped = false;
+	bool screenshot_ready = false;
 	bool has_margin_sample = false;
 	std::int32_t min_beam_margin = 0;
 	bool has_poll_underflow_base = false;
@@ -1934,6 +1996,17 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 	std::uint64_t wait_start = NowNs();
 
 	while (!stop_requested_.load(std::memory_order_acquire)) {
+		if (screenshot_ready) {
+			std::unique_ptr<std::promise<DreamcastFrame>> screenshot;
+			{
+				std::lock_guard<std::mutex> lock(mutex_);
+				screenshot = std::move(screenshot_);
+			}
+			if (screenshot) {
+				screenshot->set_value({{}, PresentedFramePpm(
+					mapping.scanout_slots[active_slot], active_slot_cropped)});
+			}
+		}
 		const std::uint64_t latest_ov_seq = overlay_seq_.load(std::memory_order_acquire);
 		if (latest_ov_seq != overlay_gen_seen) {
 			std::lock_guard<std::mutex> ov_lock(overlay_mutex_);
@@ -2031,6 +2104,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 				}
 				active_slot = black_slot;
 				has_active_slot = true;
+				screenshot_ready = true;
 				active_slot_cropped = use_crop;
 				last_scanout_poll_ns = NowNs();
 				slot_pillarbox_version[black_slot] = use_crop ? 0 : pillarbox_version;
@@ -2065,6 +2139,8 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 
 		std::uint8_t target_slot = 0;
 		if (use_beam_direct) {
+			// A discarded beam update may have overwritten part of this slot.
+			screenshot_ready = false;
 			target_slot = active_slot;
 		} else {
 			const Error slot_err = backend_->BackSlot(&target_slot);
@@ -2151,6 +2227,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 
 			active_slot = target_slot;
 			has_active_slot = true;
+			screenshot_ready = true;
 			active_slot_cropped = use_crop;
 			slot_pillarbox_version[target_slot] = use_crop ? 0 : pillarbox_version;
 			last_rendered_overlay_gen = overlay_gen_seen;
@@ -2504,6 +2581,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			}
 			active_slot = target_slot;
 			has_active_slot = true;
+			screenshot_ready = true;
 			active_slot_cropped = use_crop;
 			last_scanout_poll_ns = after_present_ns;
 			if (request.mode == CpuHdmiDeliveryMode::beam && !has_poll_underflow_base) {
@@ -2610,6 +2688,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 					status_.last_displayed_sequence = poll_info.displayed_sequence;
 			}
 
+			screenshot_ready = true;
 			if (overlay_only_refresh) continue;
 
 			const std::uint64_t dist = (last_presented == 0) ? 1u : SequenceDistance(last_presented, frame.sequence);
@@ -2663,6 +2742,10 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 	const std::uint64_t finished_ns = NowNs();
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
+		if (screenshot_) {
+			screenshot_->set_value({{ErrorCode::io_failed, "CPU HDMI stopped before capture", "capture"}, {}});
+			screenshot_.reset();
+		}
 		end_ns_ = finished_ns;
 		status_.wall_ns = (end_ns_ >= start_ns_) ? (end_ns_ - start_ns_) : 0;
 		status_.realtime_active = false;

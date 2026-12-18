@@ -56,7 +56,7 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
         .axi_awaddr, .axi_awvalid, .axi_awready, .axi_wdata, .axi_wstrb, .axi_wvalid, .axi_wready, .axi_wlast,
         .axi_bvalid, .axi_bready, .axi_bresp, .fault(ram_fault),
         .valid(1'b0), .write(1'b0), .address('0), .mask('0), .wdata('0),
-        .framebuffer_write(1'b0), .framebuffer_read, .framebuffer_read_beat,
+        .pvr_mem_pack_data('0), .pvr_mem_pack_mask('0), .framebuffer_write(1'b0), .framebuffer_read, .framebuffer_read_beat,
         .framebuffer_row_beat('0), .framebuffer_last_lane('0),
         .loader_valid(1'b0), .loader_write(1'b0), .loader_word('0), .loader_mask('0), .loader_wdata('0),
         .wave_valid(1'b0), .wave_write(1'b0), .wave_word('0), .wave_mask('0), .wave_wdata('0)

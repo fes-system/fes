@@ -77,7 +77,7 @@ RULES = [
     # despite their original off-board/test-oriented names.
     *[(path, 'full', 'de25-nano-linux') for path in (
         'scripts/de25_kernel_test.py', 'scripts/de25_kernel_platform.py', 'scripts/de25_kernel_sources.py',
-        'scripts/de25_owner_image.py', 'scripts/de25_boot_contract.py',
+        'scripts/de25_owner_image.py', 'scripts/de25_boot_contract.py', 'scripts/de25_boot_script.py',
         'scripts/de25_first_boot.py', 'scripts/de25_pr_bl31_fix.py',
         'scripts/de25_sdm_diagnostic.py',
     )],
@@ -166,6 +166,8 @@ RULES = [
         'Makefile', 'test_build.py', 'test_de25nano.py', 'sim/**',
         'ramtest/**', 'link-proof/**', 'zx81/**',
     )],
+    ('sources/misteross/boards/de25nano/splash/sim_models.v', 'none', None),
+    ('sources/misteross/boards/de25nano/splash/**', 'full', 'de25-nano-linux'),
     ('sources/misteross/boards/de25nano/**', 'overlay', 'core:de25-ALL'),
     # These exact validation/generation tools have no deployed binary consumer.
     # A changed emitted artifact is classified through its actual consumer path.
@@ -272,11 +274,15 @@ RULES = [
     ('sources/misteross/scripts/build_coleco_bus_diagnostic.py', 'full', 'expansion-archive'),
     ('sources/misteross/scripts/build_coleco_sgm.py', 'full', 'expansion-archive'),
     ('sources/misteross/scripts/build_zx81_bus_validation_cart.py', 'full', 'expansion-archive'),
+    # fes.pcp5 is registered only for de25-nano in config/core-recipes.toml, so
+    # its deployed RTL routes to core:de25-pcp5 rather than a DE10 core.
+    ('sources/misteross/cores/fes-pcp5/**', 'overlay', 'core:de25-pcp5'),
     ('sources/misteross/cores/*/**', 'overlay', 'core:{core}'),
     ('sources/misteross/scripts/build_fes_*', 'overlay', 'core:{script}'),
     ('sources/misteross/scripts/**', 'overlay', 'core:ALL'),
     ('sources/misteross/boards/**', 'overlay', 'core:ALL'),
     # The sealed splash is the boot /idle.rbf, owned by the image, not a core package.
+    ('sources/misteross/sealed/fes-de25-splash*', 'full', 'de25-nano-linux'),
     ('sources/misteross/sealed/**', 'full', 'image-splash'),
     ('sources/misteross/Makefile', 'overlay', 'core:ALL'),
 ]

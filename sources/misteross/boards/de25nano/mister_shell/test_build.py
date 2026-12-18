@@ -4,13 +4,14 @@ import importlib.util
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
 
 
-def load():
-    spec = importlib.util.spec_from_file_location("de25_mister_shell_build_test", HERE / "build.py")
+def load(name="build"):
+    spec = importlib.util.spec_from_file_location("de25_mister_shell_" + name + "_test", HERE / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -18,6 +19,8 @@ def load():
 
 
 build = load()
+sys.path.insert(0, str(HERE.parents[2]))
+signoff_bases = load("signoff_bases")
 
 PLL_WRAPPER = """module pll (
 \tinput  wire  refclk,
@@ -101,11 +104,80 @@ def tree(directory, *, sdc="derive_pll_clocks\nderive_clock_uncertainty\n"):
 
 
 def shell_sources():
-    sources = {build.SHELL + name: (ROOT / build.SHELL / name).read_bytes()
-               for name in build.LOCAL_FILES if (ROOT / build.SHELL / name).is_file()}
-    for name in (*build.CLOCK_RTL, "pll_calc.py"):
-        sources[build.CLOCK + name] = (ROOT / build.CLOCK / name).read_bytes()
+    sources = {path: (ROOT / path).read_bytes() for path in build.SOURCES if (ROOT / path).is_file()}
     return sources
+
+
+class Repository:
+    """build.REPOSITORY swapped for a temporary one holding reviewed port files."""
+
+    def __init__(self, files):
+        self.files = files
+
+    def __enter__(self):
+        self.directory = tempfile.TemporaryDirectory()
+        root = Path(self.directory.name)
+        for name, data in self.files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data.encode() if isinstance(data, str) else data)
+        self.saved, build.REPOSITORY = build.REPOSITORY, root
+        return root
+
+    def __exit__(self, *exc):
+        build.REPOSITORY = self.saved
+        self.directory.cleanup()
+
+
+SDRAM_TABLE = "version = 1\ncas_latency = 2\nread_clock = 3\ncontroller_clock = 0\n"
+
+
+def sdram_port(directory):
+    """tree() with SDRAM driven through upstream's clock cell."""
+    root = tree(directory)
+    core = root / "Core.sv"
+    core.write_text(core.read_text().replace(TIE_OFFS.splitlines(True)[0], ""))
+    (root / "rtl/core.sv").write_text("module core;\n" + SDRAM_CLOCK_CELL + "endmodule\n")
+    return root
+
+
+def nes_shaped_port(directory):
+    """A port shaped like NES_MiSTer: three outputs from a fractional-K PLL that pll_cfg retunes."""
+    root = tree(directory)
+    (root / "Core.sv").write_text(
+        "module emu;\n" + TIE_OFFS +
+        "wire [63:0] reconfig_to_pll, reconfig_from_pll;\n"
+        "pll pll (\n\t.refclk(CLK_50M),\n\t.reconfig_to_pll(reconfig_to_pll),\n"
+        "\t.reconfig_from_pll(reconfig_from_pll)\n);\n"
+        "pll_cfg #(.ENABLE_WAITREQUEST(1)) pll_cfg (\n\t.mgmt_clk(CLK_50M)\n);\nendmodule\n"
+    )
+    (root / "rtl/pll.v").write_text(
+        "module pll (\n\tinput wire refclk,\n\tinput wire rst,\n"
+        "\toutput wire outclk_0,\n\toutput wire outclk_1,\n\toutput wire outclk_2,\n"
+        "\toutput wire locked,\n"
+        "\tinput wire [63:0] reconfig_to_pll,\n\toutput wire [63:0] reconfig_from_pll\n);\nendmodule\n"
+    )
+    (root / "rtl/pll/pll_0002.v").write_text(
+        'altera_pll #(.fractional_vco_multiplier("true"), .k_fractional_division(2537933971), '
+        '.reference_clock_frequency("50.0 MHz"), .number_of_clocks(3), '
+        '.output_clock_frequency0("85.909088 MHz"), .phase_shift0("0 ps"), .duty_cycle0(50), '
+        '.output_clock_frequency1("42.954544 MHz"), .phase_shift1("0 ps"), .duty_cycle1(50), '
+        '.output_clock_frequency2("21.477272 MHz"), .phase_shift2("0 ps"), .duty_cycle2(50)) '
+        'altera_pll_i ();\n'
+    )
+    (root / "rtl/pll_cfg.v").write_text("module pll_cfg; endmodule\n")
+    (root / "rtl/pll_cfg").mkdir(parents=True, exist_ok=True)
+    (root / "rtl/pll_cfg/pll_cfg_0002.v").write_text("altera_pll_reconfig u(); \n")
+    return root
+
+
+def nes_profiles(root):
+    import json
+    (root / "fes").mkdir(parents=True, exist_ok=True)
+    (root / "fes/pll_reconfig_profiles.json").write_text(json.dumps([
+        {"k": 2537933971, "targets_hz": [85909088.0, 42954544.0, 21477272.0]},
+        {"k": 2201376898, "targets_hz": [53203424.0, 26601712.0, 13300856.0]},
+    ]))
 
 
 class PortSpecTest(unittest.TestCase):
@@ -120,6 +192,7 @@ class PortSpecTest(unittest.TestCase):
         self.assertTrue(spec.BOARD_SDRAM)
         self.assertEqual(spec.SDRAM_PADS, "bidir")
         self.assertEqual(spec.GUEST_MEMORY, "core-block-ram")
+        self.assertEqual(spec.project_files({}), {"rtl/rom.mif": b"DEPTH = 1;\n"})
 
     def test_pll_request_is_the_cores_altera_pll_as_a_cascaded_iopll(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -150,6 +223,58 @@ class PortSpecTest(unittest.TestCase):
         self.assertEqual(other.sdc_bytes(sources), shell)
         self.assertEqual(build.record_parameters(spec)["port_sdc_sha256"], build.sha(reviewed))
         self.assertNotIn("port_sdc_sha256", build.record_parameters(other))
+
+    def test_sdram_probe_constraints_cut_synchronisers_and_time_the_read(self):
+        # #433's probe captures SDRAM_DQ on negedge into dq_in. That path stays
+        # timed. The port SDC only false-paths the retune synchronisers, and
+        # the producer appends it by core id (board.py writes sdc_bytes).
+        import subprocess
+        spec = build.port_spec(HERE / "sim/sdram_probe", "mister.sdram-probe")
+        reviewed = spec.PORT_SDC
+        self.assertIsNotNone(reviewed)
+        text = reviewed.decode()
+        self.assertEqual([line.strip() for line in text.splitlines() if line.strip().startswith("set_")],
+                         ["set_false_path -to $first"])
+        for banned in ("DRAM_DQ", "dq_in", "probe|status", "set_false_path -from", "set_multicycle_path",
+                       "set_clock_groups"):
+            self.assertNotIn(banned, text)
+        names = ("passed_sync[0]", "retuned_sync[0]", "gate_sync[0]", "locked_50[0]", "good_50[0]", "bad_50[0]",
+                 "vlk_sync[0]", "vcb_sync[0]", "vs0_sync[0]", "vs1_sync[0]", "vs2_sync[0]", "vgd_sync[0]",
+                 "vbd_sync[0]")
+        for name in names:
+            self.assertIn(name, text)
+        sources = shell_sources()
+        combined = spec.sdc_bytes(sources)
+        marker = b"# mister.sdram-probe's reviewed constraints (config/port-sdc/mister.sdram-probe.sdc).\n"
+        self.assertTrue(combined.startswith(sources[build.SDC]))
+        self.assertTrue(combined.endswith(marker + reviewed))
+        self.assertEqual(build.record_parameters(spec)["port_sdc_sha256"], build.sha(reviewed))
+        harness = r"""
+set base {soc_inst|subsys_periph|fes_scanout|fes_scanout}
+set ::cuts {}
+set ::width 1
+proc get_registers {args} {return [lindex $args end]}
+proc get_collection_size {collection} {return $::width}
+proc set_false_path {args} {lappend ::cuts $args}
+"""
+        sdc_path = build.REPOSITORY / build.PORT_SDC / "mister.sdram-probe.sdc"
+        script = harness + "source {" + str(sdc_path) + "}\nforeach cut $::cuts {puts $cut}\n"
+
+        def run_tcl(body):
+            # tclsh reading stdin reports an error and carries on.
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "check.tcl"
+                path.write_text(body)
+                return subprocess.run(["tclsh", str(path)], text=True, capture_output=True, timeout=10)
+
+        ran = run_tcl(script)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        prefix = "-to soc_inst|subsys_periph|fes_scanout|fes_scanout|emu|"
+        shown = [line.replace("{", "").replace("}", "") for line in ran.stdout.splitlines() if "-to " in line]
+        self.assertEqual(shown, [prefix + name for name in names])
+        refused = run_tcl(script.replace("set ::width 1", "set ::width 2"))
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("synchroniser passed_sync[0] changed", refused.stderr)
 
     def test_refuses_a_linked_reviewed_sdc(self):
         with tempfile.TemporaryDirectory() as repository:
@@ -188,7 +313,7 @@ class PortSpecTest(unittest.TestCase):
         self.assertIn("fes_clock_cascade_ctrl", files["port/sys/fes_mister_core_pll.v"].decode())
         self.assertEqual(tcl.count("add_fileset_file port/sys/fes_clock_cascade_ctrl.v VERILOG"), 1)
         self.assertEqual(tcl.count("add_fileset_file port/sys/fes_mister_core_pll.v VERILOG"), 1)
-        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 11)
+        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 11 + len(build.SYS_HELPERS))
 
     def test_single_output_fractional_audio_can_use_hvio_cdiv_modulation(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -241,11 +366,9 @@ class PortSpecTest(unittest.TestCase):
         self.assertIn("Core.sv: the core uses DDRAM (DDRAM_CLK not tied off)", problems[0])
 
     def test_accepts_sdram_through_upstreams_clock_cell(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = tree(directory)
-            core = root / "Core.sv"
-            core.write_text(core.read_text().replace(TIE_OFFS.splitlines(True)[0], ""))
-            (root / "rtl/core.sv").write_text("module core;\n" + SDRAM_CLOCK_CELL + "endmodule\n")
+        with tempfile.TemporaryDirectory() as directory, \
+                Repository({build.PORT_SDRAM + "/mister.core.toml": SDRAM_TABLE}):
+            root = sdram_port(directory)
             self.assertEqual(build.check_port(root), [])
             spec = build.port_spec(root, "mister.core")
         # The cell is the port's own source, unchanged; the shell brings the module.
@@ -304,9 +427,33 @@ class PortSpecTest(unittest.TestCase):
             (root / "Core.sdc").write_text("set_false_path -from *\n")
             refused = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        self.assertIn("fes.mister-shell 1.2 accepts", accepted.stdout)
+        self.assertIn("fes.mister-shell 1.3 accepts", accepted.stdout)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("Core.sdc:1: a port's own timing constraints", refused.stderr)
+
+    def test_plan_action_prints_each_settings_clocks_and_builds_nothing(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as directory:
+            root = nes_shaped_port(directory)
+            command = [sys.executable, str(HERE / "build.py"), "plan", "--port", str(root)]
+            missing = subprocess.run(command, capture_output=True, text=True)
+            nes_profiles(root)
+            planned = subprocess.run(command, capture_output=True, text=True)
+            simple = subprocess.run([sys.executable, str(HERE / "build.py"), "plan", "--port", str(tree(directory + "/plain"))],
+                                    capture_output=True, text=True)
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("fes/pll_reconfig_profiles.json", missing.stderr)
+        self.assertEqual(planned.returncode, 0, planned.stderr)
+        lines = planned.stdout.splitlines()
+        self.assertEqual(lines[0], "pll mode: hvio-reconfig")
+        self.assertIn("fixed first IOPLL", lines[1])
+        for label in ("setting 0", "K=2537933971", "K=2201376898"):
+            self.assertEqual(sum(line.startswith(f"  {label} outclk_") for line in lines), 3, planned.stdout)
+        self.assertIn("  setting 0 outclk_0: 85.909088 MHz -> ", planned.stdout)
+        worst = float(lines[-1].removeprefix("worst error: ").removesuffix(" ppm"))
+        self.assertLess(worst, 50.0)
+        self.assertEqual(simple.returncode, 0, simple.stderr)
+        self.assertTrue(simple.stdout.startswith("pll mode: cascade\n"), simple.stdout)
 
     def test_board_top_gives_the_core_dq_as_one_inout(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -342,53 +489,39 @@ class PortSpecTest(unittest.TestCase):
         self.assertIn("add_fileset_file port/sys/hps_io.sv SYSTEM_VERILOG", tcl)
         self.assertNotIn("sys_top", tcl)
         self.assertIn("add_fileset_file port/sys/altddio_out.v VERILOG", tcl)
-        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 9)
+        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 9 + len(build.SYS_HELPERS))
 
     def test_nes_shaped_reconfig_port_auto_selects_hvio_reconfig_and_stages_cfg(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = tree(directory)
-            (root / "Core.sv").write_text(
-                "module emu;\n" + TIE_OFFS +
-                "wire [63:0] reconfig_to_pll, reconfig_from_pll;\n"
-                "pll pll (\n\t.refclk(CLK_50M),\n\t.reconfig_to_pll(reconfig_to_pll),\n"
-                "\t.reconfig_from_pll(reconfig_from_pll)\n);\n"
-                "pll_cfg #(.ENABLE_WAITREQUEST(1)) pll_cfg (\n\t.mgmt_clk(CLK_50M)\n);\nendmodule\n"
-            )
-            (root / "rtl/pll.v").write_text(
-                "module pll (\n\tinput wire refclk,\n\tinput wire rst,\n"
-                "\toutput wire outclk_0,\n\toutput wire outclk_1,\n\toutput wire outclk_2,\n"
-                "\toutput wire locked,\n"
-                "\tinput wire [63:0] reconfig_to_pll,\n\toutput wire [63:0] reconfig_from_pll\n);\nendmodule\n"
-            )
-            (root / "rtl/pll/pll_0002.v").write_text(
-                'altera_pll #(.fractional_vco_multiplier("true"), .k_fractional_division(2537933971), '
-                '.reference_clock_frequency("50.0 MHz"), .number_of_clocks(3), '
-                '.output_clock_frequency0("85.909088 MHz"), .phase_shift0("0 ps"), .duty_cycle0(50), '
-                '.output_clock_frequency1("42.954544 MHz"), .phase_shift1("0 ps"), .duty_cycle1(50), '
-                '.output_clock_frequency2("21.477272 MHz"), .phase_shift2("0 ps"), .duty_cycle2(50)) '
-                'altera_pll_i ();\n'
-            )
-            (root / "rtl/pll_cfg.v").write_text("module pll_cfg; endmodule\n")
-            (root / "rtl/pll_cfg").mkdir(parents=True, exist_ok=True)
-            (root / "rtl/pll_cfg/pll_cfg_0002.v").write_text("altera_pll_reconfig u(); \n")
+            root = nes_shaped_port(directory)
             # Missing fes/pll_reconfig_profiles.json on a fractional-K reconfig port must fail closed
             missing_problems = build.check_port(root)
             self.assertTrue(any("fes/pll_reconfig_profiles.json" in p for p in missing_problems), missing_problems)
             with self.assertRaisesRegex(build.PortSpecError, "fes/pll_reconfig_profiles.json"):
-                build.port_spec(root, "mister.nes")
+                build.port_spec(root, "mister.nes-shaped")
             # Supplying fes/pll_reconfig_profiles.json in the port tree feeds normal _port_spec/check_port paths
-            import json
-            (root / "fes").mkdir(parents=True, exist_ok=True)
-            (root / "fes/pll_reconfig_profiles.json").write_text(json.dumps([
-                {"k": 2537933971, "targets_hz": [85909088.0, 42954544.0, 21477272.0]},
-                {"k": 2201376898, "targets_hz": [53203424.0, 26601712.0, 13300856.0]},
-            ]))
+            nes_profiles(root)
             self.assertEqual(build.check_port(root), [])
-            spec = build.port_spec(root, "mister.nes")
+            spec = build.port_spec(root, "mister.nes-shaped")
         self.assertEqual(spec.pll_mode, "hvio-reconfig")
         self.assertTrue(spec.pll.has_reconfig)
         self.assertEqual(spec.pll.fractional_k, 2537933971)
-        self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_hvio.ip",))
+        # One HVIO IOPLL from 50 MHz misses these clocks by more than 50 ppm, so a
+        # fixed first IOPLL makes its reference and every setting comes close.
+        reconfig = spec.pll_plan["hvio_reconfig"]
+        self.assertIsNotNone(reconfig["stage1"])
+        self.assertLess(reconfig["base"]["err_ppm"], 50.0)
+        self.assertTrue(all(p["err_ppm"] < 50.0 for p in reconfig["profiles"]))
+        self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_s1.ip", "fes_mister_core_pll_hvio.ip"))
+        self.assertEqual(reconfig["stage1"]["c_mid"] % 2, 0)
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_s1"]["gui_divide_factor_c0"],
+                         str(reconfig["stage1"]["c_mid"] // 2))
+        self.assertNotIn("gui_enable_upstream_out_clk", spec.pll_requests["fes_mister_core_pll_s1"])
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_reference_clock_frequency"],
+                         f"{reconfig['stage1']['mid_hz'] / 1e6:.6f}")
+        self.assertNotIn("gui_enable_permit_cal", spec.pll_requests["fes_mister_core_pll_hvio"])
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_s1"]["gui_operation_mode"], "normal")
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_operation_mode"], "direct")
         self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_en_hvio_reconf"], "true")
         self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_number_of_clocks"], "3")
         self.assertIn(b"fes_mister_core_pll_cfg #(.ENABLE_WAITREQUEST(1)) pll_cfg (", spec.port_files["Core.sv"][1])
@@ -399,17 +532,38 @@ class PortSpecTest(unittest.TestCase):
         files, derived = build.component_files(spec, shell_sources())
         tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
         self.assertIn("port/sys/fes_pll_reconfig_hvio.v", files)
+        self.assertIn("port/sys/fes_clock_cascade_ctrl.v", files)
         self.assertIn("port/sys/fes_mister_core_pll.v", files)
         self.assertIn("port/sys/fes_mister_core_pll_cfg.v", files)
         self.assertEqual(tcl.count("add_fileset_file port/sys/fes_mister_core_pll_cfg.v VERILOG"), 1)
         pll_v = files["port/sys/fes_mister_core_pll.v"].decode()
         cfg_v = files["port/sys/fes_mister_core_pll_cfg.v"].decode()
         self.assertIn(".core_avl_address(reconfig_to_pll[11:3])", pll_v)
-        self.assertIn("assign reconfig_from_pll = {55'd0, locked, avl_rdata};", pll_v)
+        self.assertIn("wire cfg_init_done = reconfig_to_pll[20];", pll_v)
+        self.assertIn("always @(posedge s1_clk) mid_div <= ~mid_div;", pll_v)
+        self.assertIn(".refclk(mid_div), .rst(hvio_rst), .locked(hvio_locked)", pll_v)
+        self.assertIn(".pll2_locked(1'b1)", pll_v)
+        self.assertIn("always @(posedge refclk) ready_q <= s1_ready & cfg_init_done;", pll_v)
+        self.assertIn("always @(posedge outclk_0 or negedge hvio_locked)", pll_v)
+        self.assertIn("locked_sync <= {locked_sync[0], ready_q};", pll_v)
+        self.assertIn("assign locked = locked_sync[1];", pll_v)
+        self.assertNotIn("s1_ready & cfg_init_done & hvio_locked", pll_v)
+        self.assertIn("assign reconfig_from_pll = {54'd0, s1_ready, hvio_locked, avl_rdata};", pll_v)
+        self.assertIn(".RECAL_ON_INIT(1'b1)", cfg_v)
+        self.assertIn(".ref_ready(reconfig_from_pll[9])", cfg_v)
+        self.assertIn(".init_done(cfg_init_done)", cfg_v)
+        self.assertIn("assign reconfig_to_pll = {43'd0, cfg_init_done, avl_wdata, avl_addr, avl_wr, avl_rd, mgmt_clk};", cfg_v)
         self.assertIn(".NUM_PROFILES(2)", cfg_v)
         self.assertIn("32'd2537933971", cfg_v)
         self.assertIn("32'd2201376898", cfg_v)
-        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 12)
+        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 13 + len(build.SYS_HELPERS))
+        # A retune setting the PLLs cannot bring within the limit is refused.
+        with mock.patch.object(build, "RETUNE_LIMIT_PPM", 1e-9):
+            with self.assertRaisesRegex(build.PortSpecError, "refuses more than"):
+                build.pll_plan(spec.pll, reconfig_profiles=[
+                    {"k": 2537933971, "targets_hz": [85909088.0, 42954544.0, 21477272.0]},
+                    {"k": 2201376898, "targets_hz": [53203424.0, 26601712.0, 13300856.0]},
+                ])
 
     def test_integer_reconfig_port_needs_no_k_profiles_and_cli_accepts_reconfig_profiles(self):
         import json, subprocess
@@ -475,6 +629,559 @@ class PortSpecTest(unittest.TestCase):
             )
             problems = build.check_port(root)
             self.assertTrue(any("requires both reconfig_to_pll and reconfig_from_pll" in p for p in problems), problems)
+
+    def test_uses_minimal_scanout_and_clk_sys_avalon_bindings(self):
+        self.assertIs(build.MINIMAL_SCANOUT, True)
+        self.assertIs(build.WINDOW, True)
+        with tempfile.TemporaryDirectory() as directory:
+            spec = build.port_spec(tree(directory), "mister.core")
+        self.assertIs(spec.MINIMAL_SCANOUT, True)
+        self.assertIs(spec.WINDOW, True)
+        files, _ = build.component_files(spec, shell_sources())
+        tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
+        self.assertIn("fes_de25_min_scanout.v", tcl)
+        self.assertIn("fes_de25_min_session_display.v", tcl)
+        self.assertIn("fes_mister_capture.v", tcl)
+        self.assertIn("fes_de25_raw_capture_dyn.v", tcl)
+        self.assertIn("fes_de25_hps_window_capture.v", tcl)
+        self.assertIn("fes_de25_hps_window_control.v", tcl)
+        self.assertIn("pixel_clk pixel_clk pixel_reset pixel_reset_n", tcl)
+        self.assertIn("avs scanout_ clk_sys reset 7 128", tcl)
+        self.assertIn("window window_ clk_sys system_reset 6 64", tcl)
+        self.assertIn("set_interface_property avm associatedClock clk_sys", tcl)
+        self.assertIn("foreach {name width} {win 128}", tcl)
+        self.assertIn("set_interface_property $name associatedClock machine_clk", tcl)
+        self.assertIn("add_interface_port reset scanout_reset_n reset_n Input 1", tcl)
+        self.assertNotIn("fes_mister_scaler.v", tcl)
+        self.assertNotIn("fes_de25_session_display.v", tcl)
+        self.assertNotIn("fes_menu_video.v", tcl)
+
+
+class PortInterfacesTest(unittest.TestCase):
+    def test_a_port_that_names_file_types_requires_the_file_pair(self):
+        shell = [item[:3] for item in build.port_interfaces()]
+        self.assertEqual(
+            shell,
+            [
+                *((name, 1, 0) for name in build.SHELL_INTERFACES),
+                ("fes.fabric.de25-scanout", 1, 3),
+                ("fes.fabric.de25-hps-window", 1, 0),
+                ("fes.memory.hps-ddr", 1, 0),
+                ("fes.capture.de25-native", 1, 0),
+            ],
+        )
+        self.assertEqual(build.port_interfaces({"media_profile": {"extensions": []}}), build.port_interfaces())
+        files = build.port_interfaces({"media_profile": {"extensions": [".nes", ".fds"]}})
+        self.assertEqual(files[:-2], build.port_interfaces())
+        self.assertEqual(files[-2:], (("fes.media.blob", 1, 0), ("fes.media.blob-stream", 1, 0)))
+
+
+class SdramReadTest(unittest.TestCase):
+    """The read constraints the shell writes from a port's reviewed SDRAM table."""
+
+    def test_multicycle_from_cas_latency_and_capture_edge(self):
+        def table(latency, read):
+            return {"version": 1, "cas_latency": latency, "read_clock": read, "controller_clock": 0}
+        # Upstream SNES and NES at CAS 2 take the word 3 clocks after READ's
+        # edge; the NES fork at CAS 3 takes it 4 after; the probe on the falling
+        # edge 2.5 after. All three are 1.5 or 1 clocks after the data's edge.
+        self.assertEqual(build.sdram_read_multicycle(table(2, 3), "t"), (2, 0, False))
+        self.assertEqual(build.sdram_read_multicycle(table(3, 4), "t"), (2, 0, False))
+        self.assertEqual(build.sdram_read_multicycle(table(2, 2.5), "t"), (1, 0, True))
+        self.assertEqual(build.sdram_read_multicycle(table(2, 4), "t"), (3, 0, False))
+        for latency, read in ((2, 1), (2, 1.5), (3, 2)):
+            with self.assertRaisesRegex(build.PortSpecError, "before CAS latency"):
+                build.sdram_read_multicycle(table(latency, read), "t")
+
+    def test_sdram_port_without_a_table_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory, Repository({}):
+            with self.assertRaisesRegex(build.PortSpecError,
+                                        "drives SDRAM_\\* and has no reviewed config/port-sdram/mister.core.toml"):
+                build.port_spec(sdram_port(directory), "mister.core")
+
+    def test_a_table_for_a_core_without_sdram_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                Repository({build.PORT_SDRAM + "/mister.core.toml": SDRAM_TABLE}):
+            with self.assertRaisesRegex(build.PortSpecError, "ties SDRAM_\\* off"):
+                build.port_spec(tree(directory), "mister.core")
+
+    def test_malformed_tables_are_refused(self):
+        for text, message in (
+                ("version = 1\ncas_latency = 2\nread_clock = 3\n", "exactly the keys"),
+                (SDRAM_TABLE + "extra = 1\n", "exactly the keys"),
+                (SDRAM_TABLE.replace("version = 1", "version = 2"), "version 1"),
+                (SDRAM_TABLE.replace("cas_latency = 2", "cas_latency = 1"), "cas_latency is one of 2, 3"),
+                (SDRAM_TABLE.replace("cas_latency = 2", "cas_latency = true"), "cas_latency is a whole"),
+                (SDRAM_TABLE.replace("read_clock = 3", "read_clock = 3.25"), "whole or half"),
+                (SDRAM_TABLE.replace("read_clock = 3", "read_clock = \"3\""), "whole or half"),
+                (SDRAM_TABLE.replace("read_clock = 3", "read_clock = 1"), "before CAS latency"),
+                (SDRAM_TABLE.replace("controller_clock = 0", "controller_clock = -1"), "PLL output index"),
+                ("version = ", "port-sdram/mister.core.toml: ")):
+            with self.subTest(text=text), Repository({build.PORT_SDRAM + "/mister.core.toml": text}):
+                with self.assertRaisesRegex(build.PortSpecError, message):
+                    build.port_sdram("mister.core")
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / build.PORT_SDRAM).mkdir(parents=True)
+            (Path(directory) / build.PORT_SDRAM / "mister.core.toml").symlink_to("/dev/null")
+            saved, build.REPOSITORY = build.REPOSITORY, Path(directory)
+            try:
+                with self.assertRaisesRegex(build.PortSpecError, "is a link"):
+                    build.port_sdram("mister.core")
+            finally:
+                build.REPOSITORY = saved
+
+    def test_controller_clock_must_exist_and_suit_the_cas_latency(self):
+        pll = build.port.CorePll(50.0, (build.port.PllOutput(0, 107.386, 0, 50),
+                                        build.port.PllOutput(1, 85.909, 0, 50)), (), False, None, False)
+        table = {"version": 1, "cas_latency": 2, "read_clock": 3, "controller_clock": 0}
+        problems = build.sdram_controller_problems(pll, table, (), "t")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("outclk_0 runs at 107.386000 MHz in setting 0; CAS latency 2 allows 100.000 MHz", problems[0])
+        self.assertEqual(build.sdram_controller_problems(pll, dict(table, cas_latency=3), (), "t"), [])
+        self.assertEqual(build.sdram_controller_problems(pll, dict(table, controller_clock=1), (), "t"), [])
+        retuned = [{"k": 1, "targets_hz": [50e6, 101e6]}]
+        self.assertIn("K=1", build.sdram_controller_problems(pll, dict(table, controller_clock=1), retuned, "t")[0])
+        self.assertIn("no output 2", build.sdram_controller_problems(pll, dict(table, controller_clock=2), (), "t")[0])
+
+    def test_a_reviewed_port_sdc_may_not_time_the_sdram_pins(self):
+        for line in ("set_multicycle_path -from [get_clocks DRAM_CLK] -to $c -setup -end 2\n",
+                     "set_input_delay -clock x 1 [get_ports {DRAM_DQ[*]}]\n"):
+            with self.subTest(line=line), Repository({build.PORT_SDC + "/mister.core.sdc": line}):
+                with self.assertRaisesRegex(build.PortSpecError, "names the SDRAM pins"):
+                    build.port_sdc("mister.core")
+        with Repository({build.PORT_SDC + "/mister.core.sdc": "# about DRAM_CLK\nset_false_path -to $x\n"}):
+            self.assertIsNotNone(build.port_sdc("mister.core"))
+
+    def test_read_constraints_follow_the_shells_and_precede_the_ports(self):
+        reviewed = 'set_false_path -to [get_registers "${base}|emu|core|sync[0]"]\n'
+        with tempfile.TemporaryDirectory() as directory, \
+                Repository({build.PORT_SDRAM + "/mister.core.toml": SDRAM_TABLE,
+                            build.PORT_SDC + "/mister.core.sdc": reviewed}):
+            spec = build.port_spec(sdram_port(directory), "mister.core")
+        sources = shell_sources()
+        combined = spec.sdc_bytes(sources).decode()
+        shell = sources[build.SDC].decode()
+        self.assertTrue(combined.startswith(shell))
+        read = combined[len(shell):combined.index("# mister.core's reviewed constraints")]
+        self.assertIn("set_input_delay -clock DRAM_CLK -max 8.000 $sdram_data", read)
+        self.assertIn("set_input_delay -clock DRAM_CLK -min 2.100 $sdram_data", read)
+        self.assertIn("set_multicycle_path -setup -end 2 -from $sdram_data -rise_to $sdram_controller", read)
+        self.assertIn("set_multicycle_path -hold -end 0 -from $sdram_data -rise_to $sdram_controller", read)
+        self.assertTrue(combined.endswith(reviewed))
+        self.assertNotIn("set_input_delay", shell)
+        self.assertEqual(build.record_parameters(spec)["port_sdram_sha256"], build.sha(SDRAM_TABLE.encode()))
+
+    def test_read_constraints_run_against_the_shells_sdram_block(self):
+        import shutil
+        import subprocess
+        if shutil.which("tclsh") is None:
+            self.skipTest("tclsh not installed")
+        table = {"version": 1, "cas_latency": 3, "read_clock": 4, "controller_clock": 0}
+        harness = r"""
+set sdram_reference {ref}
+set sdram_data {dq}
+set ::calls {}
+set ::reference 1
+set ::master 1
+proc get_collection_size {c} {
+    if {$c eq "ref"} {return $::reference}
+    if {$c eq "ctl"} {return $::master}
+    return 1
+}
+proc get_clocks {name} {if {$name eq "DRAM_CLK"} {return dram} {return ctl}}
+proc get_clock_info {args} {return outclk0}
+proc set_input_delay {args} {lappend ::calls [concat set_input_delay $args]}
+proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $args]}
+"""
+        def run(prefix):
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "read.tcl"
+                path.write_text(harness + prefix + build.sdram_read_sdc("mister.nes", table).decode()
+                                + "foreach call $::calls {puts $call}\n")
+                return subprocess.run(["tclsh", str(path)], text=True, capture_output=True, timeout=10)
+        ran = run("")
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout.splitlines(), [
+            "set_input_delay -clock DRAM_CLK -max 6.000 dq",
+            "set_input_delay -clock DRAM_CLK -min 2.100 dq",
+            "set_multicycle_path -setup -end 2 -from dq -rise_to ctl",
+            "set_multicycle_path -hold -end 0 -from dq -rise_to ctl"])
+        refused = run("set ::reference 0\n")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("declares an SDRAM read but forwards no SDRAM clock", refused.stderr)
+        refused = run("set ::master 0\n")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("SDRAM controller clock not found", refused.stderr)
+
+    def test_check_reviewed_reports_what_port_spec_would_refuse(self):
+        with tempfile.TemporaryDirectory() as directory, Repository({}):
+            root = sdram_port(directory)
+            self.assertEqual(len(build.check_reviewed(root, "mister.core")), 1)
+            self.assertIn("has no reviewed", build.check_reviewed(root, "mister.core")[0])
+        with tempfile.TemporaryDirectory() as directory, \
+                Repository({build.PORT_SDRAM + "/mister.core.toml": SDRAM_TABLE,
+                            build.PORT_SDC + "/mister.core.sdc": "set_x DRAM_DQ\n"}):
+            root = sdram_port(directory)
+            problems = build.check_reviewed(root, "mister.core")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("names the SDRAM pins", problems[0])
+        with tempfile.TemporaryDirectory() as directory, \
+                Repository({build.PORT_SDRAM + "/mister.core.toml": SDRAM_TABLE}):
+            self.assertEqual(build.check_reviewed(sdram_port(directory), "mister.core"), [])
+            self.assertIn("ties SDRAM_* off", build.check_reviewed(tree(directory + "/b"), "mister.core")[0])
+
+    def test_reviewed_tables_build_with_their_ports(self):
+        # The repository's own tables: NES (CAS 3, word 4 clocks after READ)
+        # and the probe (CAS 2, falling edge 2.5 clocks after).
+        nes = build.port_sdram("mister.nes")[1]
+        self.assertEqual(build.sdram_read_multicycle(nes, "t"), (2, 0, False))
+        probe = build.port_spec(HERE / "sim/sdram_probe", "mister.sdram-probe")
+        self.assertEqual(build.sdram_read_multicycle(probe.PORT_SDRAM[1], "t"), (1, 0, True))
+        self.assertIn(b"-fall_to $sdram_controller", probe.sdc_bytes(shell_sources()))
+
+    def test_core_pll_wrappers_synchronise_locked_across_all_modes(self):
+        import shutil
+        import subprocess
+        sources = shell_sources()
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            (root / "rtl/pll_cfg.v").write_text("module pll_cfg; endmodule\n")
+            (root / "rtl/pll_cfg").mkdir(parents=True, exist_ok=True)
+            (root / "rtl/pll_cfg/pll_cfg_0002.v").write_text("altera_pll_reconfig u();\n")
+            (root / "rtl/pll.v").write_text(
+                "module pll (input wire refclk, input wire rst, output wire outclk_0, "
+                "output wire outclk_1, output wire locked, "
+                "input wire [63:0] reconfig_to_pll, output wire [63:0] reconfig_from_pll);\nendmodule\n"
+            )
+            (root / "Core.sv").write_text(
+                "module emu;\n" + TIE_OFFS +
+                "wire [63:0] reconfig_to_pll, reconfig_from_pll;\n"
+                "pll pll (.refclk(CLK_50M), .reconfig_to_pll(reconfig_to_pll), .reconfig_from_pll(reconfig_from_pll));\n"
+                "pll_cfg pll_cfg (.mgmt_clk(CLK_50M));\nendmodule\n"
+            )
+            (root / "rtl/pll/pll_0002.v").write_text(
+                'altera_pll #(.fractional_vco_multiplier("false"), .reference_clock_frequency("50.0 MHz"), '
+                '.number_of_clocks(2), .output_clock_frequency0("50.000000 MHz"), '
+                '.phase_shift0("0 ps"), .duty_cycle0(50), .output_clock_frequency1("25.000000 MHz"), '
+                '.phase_shift1("0 ps"), .duty_cycle1(50)) altera_pll_i ();\n'
+            )
+            reconf_nostage1 = build.port_spec(root, "mister.core")
+        with tempfile.TemporaryDirectory() as directory:
+            cascade = build.port_spec(tree(directory), "mister.core")
+            (Path(directory) / "rtl/pll.v").write_text(
+                "module pll (input wire refclk, input wire rst, output wire outclk_0, output wire locked);\nendmodule\n"
+            )
+            (Path(directory) / "rtl/pll/pll_0002.v").write_text(
+                'altera_pll #(.fractional_vco_multiplier("true"), .reference_clock_frequency("50.0 MHz"), '
+                '.number_of_clocks(1), .output_clock_frequency0("12.288000 MHz"), '
+                '.phase_shift0("0 ps"), .duty_cycle0(50)) altera_pll_i ();\n'
+            )
+            cdiv = build.port_spec(Path(directory), "mister.core", pll_mode="hvio-cdiv")
+        with tempfile.TemporaryDirectory() as directory:
+            nes_root = nes_shaped_port(directory)
+            nes_profiles(nes_root)
+            reconf_stage1 = build.port_spec(nes_root, "mister.nes-shaped")
+
+        has_verilator = shutil.which("verilator") is not None
+        stubs = (
+            "module fes_mister_core_pll_s1(input wire refclk, input wire rst, output wire outclk_0, output wire locked);\n"
+            "  assign outclk_0 = refclk; assign locked = !rst;\nendmodule\n"
+            "module fes_mister_core_pll_s2(input wire refclk, input wire rst, input wire permit_cal, output wire locked, output wire outclk_0, output wire outclk_1);\n"
+            "  assign outclk_0 = refclk; assign outclk_1 = refclk; assign locked = !rst & permit_cal;\nendmodule\n"
+            "module fes_mister_core_pll_hvio(\n"
+            "  input wire refclk, input wire rst, output wire locked,\n"
+            "  input wire [8:0] core_avl_address, input wire core_avl_clk, input wire core_avl_read,\n"
+            "  output wire [7:0] core_avl_readdata, input wire core_avl_write, input wire [7:0] core_avl_writedata,\n"
+            "  output wire outclk_0, output wire outclk_1, output wire outclk_2\n"
+            ");\n"
+            "  /* verilator lint_off UNUSEDSIGNAL */ wire _u = ^{refclk, rst, core_avl_address, core_avl_clk, core_avl_read, core_avl_write, core_avl_writedata}; /* verilator lint_on UNUSEDSIGNAL */\n"
+            "  assign outclk_0 = refclk; assign outclk_1 = refclk; assign outclk_2 = refclk;\n"
+            "  assign locked = !rst; assign core_avl_readdata = 8'd0;\nendmodule\n"
+        )
+
+        for mode, spec, expected_snippet in (
+            ("cascade", cascade, "always @(posedge outclk_0 or negedge s2_locked)"),
+            ("hvio-cdiv", cdiv, "locked_sync <= {locked_sync[0], init_done};"),
+            ("hvio-reconfig-stage1", reconf_stage1, "locked_sync <= {locked_sync[0], ready_q};"),
+            ("hvio-reconfig-nostage1", reconf_nostage1, "locked_sync <= {locked_sync[0], 1'b1};"),
+        ):
+            with self.subTest(mode=mode):
+                files, _ = build.component_files(spec, sources)
+                pll_v = files["port/sys/fes_mister_core_pll.v"].decode()
+                self.assertIn("(* async_reg = \"true\"", pll_v)
+                self.assertIn("reg [1:0] locked_sync = 2'b00;", pll_v)
+                self.assertIn("assign locked = locked_sync[1];", pll_v)
+                self.assertIn(expected_snippet, pll_v)
+                if mode.startswith("hvio-reconfig"):
+                    self.assertNotIn("hvio_locked)\n    assign locked", pll_v)
+                    self.assertIn("hvio_locked, avl_rdata};", pll_v)
+                if has_verilator:
+                    with tempfile.TemporaryDirectory() as d:
+                        d_path = Path(d)
+                        wrapper = d_path / "fes_mister_core_pll.v"
+                        wrapper.write_text(pll_v)
+                        stub_path = d_path / "stubs.v"
+                        stub_path.write_text(stubs)
+                        rtl_args = [str(wrapper), str(stub_path)]
+                        for key, text in files.items():
+                            if key.startswith("port/sys/fes_") and key != "port/sys/fes_mister_core_pll.v":
+                                p = d_path / Path(key).name
+                                p.write_bytes(text)
+                                rtl_args.append(str(p))
+                        lint = subprocess.run(
+                            ["verilator", "--lint-only", "-Wall", "-Wno-DECLFILENAME", "-Wno-SYNCASYNCNET",
+                             "-Wno-PINCONNECTEMPTY", "-Wno-PINMISSING", "-Wno-UNUSEDSIGNAL",
+                             "--top-module", "fes_mister_core_pll", *rtl_args],
+                            capture_output=True, text=True,
+                        )
+                        self.assertEqual(lint.returncode, 0, lint.stderr)
+
+    def test_shell_sdc_audio_and_locked_sync_across_all_pll_modes(self):
+        import shutil
+        import subprocess
+        if shutil.which("tclsh") is None:
+            self.skipTest("tclsh not installed")
+        base = "soc_inst|subsys_periph|fes_scanout|fes_scanout"
+        sdc_text = (HERE / "mister-shell-clocks.sdc").read_text()
+
+        def run_sdc(mode_regs, mode_pins):
+            reg_map = {
+                f"{base}|core_reset_source": ["core_reset_source"],
+                f"{base}|exec_reset_source": ["exec_reset_source"],
+                f"{base}|gp_crossing|request_toggle": ["r0"],
+                f"{base}|gp_crossing|request_seen": ["r1"],
+                f"{base}|gp_crossing|reply_toggle": ["r2"],
+                f"{base}|gp_crossing|reply_seen": ["r3"],
+                f"{base}|video_ready_source": ["r4"],
+                f"{base}|capture|pic_valid_r": ["r5"],
+                f"{base}|capture|reset_source": ["r6"],
+                f"{base}|capture|wr_toggle": ["r7"],
+                f"{base}|capture|rd_ack": ["r8"],
+                f"{base}|display|memory|hdmi_vsync_toggle": ["r9"],
+                f"{base}|display|memory|hdmi_line16_toggle": ["r10"],
+                f"{base}|window_control|drained_source": ["r11"],
+                f"{base}|window_control|held_source": ["r12"],
+                f"{base}|window_control|fault_request": ["r13"],
+                f"{base}|window_control|fault_ack": ["r14"],
+                f"{base}|window_control|granted": ["r15"],
+                f"{base}|window_control|clear_toggle": ["r16"],
+                f"{base}|audio_toggle": ["audio_toggle"],
+                f"{base}|audio_seen": ["audio_seen"],
+                f"{base}|emu|*|video_calc|vid_htime[*]": ["w0"],
+                f"{base}|emu|*|video_calc|dout[*]": ["d0"],
+                f"{base}|gp_crossing|request_payload[*]": ["p" + str(i) for i in range(32)],
+                f"{base}|gp_crossing|core_gpo[*]": ["c" + str(i) for i in range(32)],
+                f"{base}|gp_crossing|reply_payload[*]": ["q" + str(i) for i in range(32)],
+                f"{base}|gp_crossing|gpi[*]": ["g" + str(i) for i in range(32)],
+                f"{base}|capture|desc_eof": ["ce0"],
+                f"{base}|capture|desc_y[*]": ["cy" + str(i) for i in range(30)],
+                f"{base}|capture|rd_eof": ["re0"],
+                f"{base}|capture|rd_y[*]": ["ry" + str(i) for i in range(30)],
+                f"{base}|capture|pic_w_r[*]": ["pw" + str(i) for i in range(20)],
+                f"{base}|transport|picture_q[*]": ["pq" + str(i) for i in range(20)],
+                f"{base}|core_signed": [f"{base}|core_signed"],
+                f"{base}|core_left[*]": [f"{base}|core_left[{i}]" for i in range(16)],
+                f"{base}|core_right[*]": [f"{base}|core_right[{i}]" for i in range(16)],
+                f"{base}|signed_q": [f"{base}|signed_q"],
+                f"{base}|left_q[*]": [f"{base}|left_q[{i}]" for i in range(16)],
+                f"{base}|right_q[*]": [f"{base}|right_q[{i}]" for i in range(16)],
+                f"{base}|window_control|base_lo[*]": ["wb" + str(i) for i in range(20)],
+                f"{base}|window_control|base_machine[*]": ["wm" + str(i) for i in range(20)],
+                f"{base}|window_control|fault_launch[*]": ["wf" + str(i) for i in range(5)],
+                f"{base}|window_control|machine_fault[*]": ["wfq" + str(i) for i in range(5)],
+                "fes_audio_inst|audio|held_sample[*]": ["hs"],
+                "fes_audio_inst|audio|pcm[*]": ["pc"],
+                "fes_audio_inst|audio|request": ["ar"],
+                "fes_audio_inst|audio|acknowledge": ["aa"],
+                "fes_video_inst|fault": ["vf"],
+                "fes_audio_inst|mute": ["am"],
+                "fes_audio_inst|audio|lock_meta": ["lm"],
+                "fes_audio_inst|audio|lock_sync": ["ls"],
+                "fes_audio_inst|audio|serializer|phase[1]": ["ph1"],
+                "fes_audio_inst|audio|serializer|phase[7]": ["ph7"],
+                "fes_audio_inst|audio|serializer|sdata": ["sd"],
+                "fes_machine_pll|machine_pll|tennm_ph2_iopll~pll_ctrl_reg": ["ml"],
+                **mode_regs,
+            }
+            pin_map = {
+                f"{base}|core_reset_sync[0]|d": ["cr0d"],
+                f"{base}|gp_crossing|request_sync[0]|d": ["gr0d"],
+                f"{base}|gp_crossing|request_echo[0]|d": ["ge0d"],
+                f"{base}|gp_crossing|reply_sync[0]|d": ["gp0d"],
+                f"{base}|gp_crossing|reply_echo[0]|d": ["gpe0d"],
+                f"{base}|transport|video_ready_sync[0]|d": ["vr0d"],
+                f"{base}|transport|picture_valid_sync[0]|d": ["pv0d"],
+                f"{base}|capture|vid_reset_sync[0]|d": ["cvr0d"],
+                f"{base}|capture|rd_toggle_sync[0]|d": ["crt0d"],
+                f"{base}|capture|wr_ack_sync[0]|d": ["cwa0d"],
+                f"{base}|display|execution_sync[0]|d": ["de0d"],
+                f"{base}|hdmi_vsync_sync[0]|d": ["hv0d"],
+                f"{base}|hdmi_line16_sync[0]|d": ["hl0d"],
+                f"{base}|window_control|drained_sync[0]|d": ["wd0d"],
+                f"{base}|window_control|held_sync[0]|d": ["wh0d"],
+                f"{base}|window_control|fault_request_sync[0]|d": ["wfr0d"],
+                f"{base}|window_control|fault_ack_sync[0]|d": ["wfa0d"],
+                f"{base}|window_control|granted_sync[0]|d": ["wg0d"],
+                f"{base}|window_control|clear_sync[0]|d": ["wc0d"],
+                f"{base}|audio_toggle_sync[0]|d": ["at0d"],
+                f"{base}|audio_ack_sync[0]|d": ["aa0d"],
+                f"{base}|link|out_vs_sync[0]|d": ["ov0d"],
+                f"{base}|emu|*|video_calc|vs_sync|d": ["vcs"],
+                f"{base}|emu|*|video_calc|hs_sync|d": ["hcs"],
+                f"{base}|emu|*|video_calc|de_sync|d": ["dcs"],
+                f"{base}|emu|*|video_calc|vs_hdmi_sync|d": ["vhcs"],
+                "fes_audio_inst|audio|request_meta|d": ["rmd"],
+                "fes_audio_inst|audio|ack_meta|d": ["amd"],
+                "fes_audio_inst|fault_sync[0]|d": ["fsd"],
+                "fes_audio_inst|audio|hold_meta|d": ["hmd"],
+                "fes_audio_inst|audio|lock_meta|aclr": ["lmclr"],
+                "fes_audio_inst|audio|lock_sync|aclr": ["lsclr"],
+                "fes_audio_inst|audio|serializer|phase[1]|clk": ["p1c"],
+                "fes_audio_inst|audio|serializer|phase[1]|q": ["p1q"],
+                "fes_audio_inst|audio|serializer|phase[7]|clk": ["p7c"],
+                "fes_audio_inst|audio|serializer|phase[7]|q": ["p7q"],
+                **mode_pins,
+            }
+            with tempfile.TemporaryDirectory() as d:
+                d_path = Path(d)
+                (d_path / "clocks.sdc").write_text("# stub clocks.sdc\n")
+                (d_path / "mister-shell-clocks.sdc").write_text(sdc_text)
+                lines = ["array set ::_REGS_LUT {", *(
+                    "  {" + k + "} {" + " ".join("{" + x + "}" for x in v) + "}" for k, v in reg_map.items()
+                ), "}", "array set ::_PINS_LUT {", *(
+                    "  {" + k + "} {" + " ".join("{" + x + "}" for x in v) + "}" for k, v in pin_map.items()
+                ), "}"]
+                tcl = "\n".join(lines) + r"""
+proc 0 {} {return {[0]}}
+proc * {} {return {[*]}}
+proc _resolve {arrName args} {
+    upvar #0 $arrName lut
+    set out {}
+    set pats [lindex $args end]
+    foreach p $pats {
+        if {[info exists lut($p)]} {
+            foreach item $lut($p) {lappend out $item}
+        }
+    }
+    return $out
+}
+proc get_registers {args} {return [_resolve ::_REGS_LUT {*}$args]}
+proc get_keepers {args} {return [_resolve ::_REGS_LUT {*}$args]}
+proc get_pins {args} {return [_resolve ::_PINS_LUT {*}$args]}
+proc get_ports {args} {return [lindex $args end]}
+proc get_fanouts {col} {return {}}
+proc foreach_in_collection {var col body} {}
+proc get_node_info {args} {return ""}
+proc get_collection_size {col} {return [llength $col]}
+proc set_false_path {args} {lappend ::CALLS [list set_false_path $args]}
+proc set_net_delay {args} {lappend ::CALLS [list set_net_delay $args]}
+proc set_data_delay {args} {lappend ::CALLS [list set_data_delay $args]}
+proc set_max_skew {args} {lappend ::CALLS [list set_max_skew $args]}
+proc set_max_delay {args} {lappend ::CALLS [list set_max_delay $args]}
+proc set_min_delay {args} {lappend ::CALLS [list set_min_delay $args]}
+proc set_multicycle_path {args} {lappend ::CALLS [list set_multicycle_path $args]}
+proc create_generated_clock {args} {}
+proc set_output_delay {args} {}
+set ::CALLS {}
+source [file join [file dirname [info script]] mister-shell-clocks.sdc]
+foreach c $::CALLS {puts $c}
+"""
+                script = d_path / "run.tcl"
+                script.write_text(tcl)
+                res = subprocess.run(["tclsh", str(script)], text=True, capture_output=True, timeout=10)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                return res.stdout.splitlines()
+
+        # Verify all 5 PLL modes execute cleanly and emit exact locked_sync / audio_sample constraints.
+        single_out = run_sdc({}, {})
+        self.assertTrue(any("audio_toggle_sync0|d" in l or "at0d" in l for l in single_out))
+        self.assertTrue(any("aa0d" in l for l in single_out))
+        audio_mc = [l for l in single_out if "set_multicycle_path" in l and f"{base}|signed_q" in l]
+        self.assertEqual(len(audio_mc), 1, single_out)
+        self.assertFalse(any("set_min_delay" in l and f"{base}|signed_q" in l for l in single_out))
+        self.assertFalse(any("locked_sync" in l for l in single_out))
+
+        for mode, regs, pins, expect_from in (
+            ("cascade",
+             {f"{base}|emu|*|u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg": ["s1l"],
+              f"{base}|emu|*|u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg": ["s2l"],
+              f"{base}|emu|*|u_casc|pll1_lock_sync[0]": ["p1"],
+              f"{base}|emu|*|u_casc|pll2_lock_sync[0]": ["p2"],
+              f"{base}|emu|*|u_casc|cascade_locked": ["casc_locked_reg"]},
+             {f"{base}|emu|*|u_casc|rst_sync[*]|aclr": ["cr"],
+              f"{base}|emu|*|locked_sync[*]|aclr": ["ls_aclr0", "ls_aclr1"],
+              f"{base}|emu|*|locked_sync[0]|d": ["ls0_d"]},
+             "casc_locked_reg"),
+            ("hvio-cdiv",
+             {f"{base}|emu|*|u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg": ["hl"],
+              f"{base}|emu|*|u_avl|lock_sync[0]": ["al"],
+              f"{base}|emu|*|u_avl|init_done": ["avl_init_reg"]},
+             {f"{base}|emu|*|dps_rst_sync[*]|aclr": ["dr"],
+              f"{base}|emu|*|locked_sync[*]|aclr": ["ls_aclr0", "ls_aclr1"],
+              f"{base}|emu|*|locked_sync[0]|d": ["ls0_d"]},
+             "avl_init_reg"),
+            ("hvio-reconfig-stage1",
+             {f"{base}|emu|*|u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg": ["hl"],
+              f"{base}|emu|*|u_reconfig|lock_sync[0]": ["rl"],
+              f"{base}|emu|*|ready_q": ["ready_q_reg"]},
+             {f"{base}|emu|*|u_casc|rst_sync[*]|aclr": ["cr"],
+              f"{base}|emu|*|locked_sync[*]|aclr": ["ls_aclr0", "ls_aclr1"],
+              f"{base}|emu|*|locked_sync[0]|d": ["ls0_d"]},
+             "ready_q_reg"),
+            ("hvio-reconfig-nostage1",
+             {f"{base}|emu|*|u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg": ["hl"],
+              f"{base}|emu|*|u_reconfig|lock_sync[0]": ["rl"]},
+             {f"{base}|emu|*|locked_sync[*]|aclr": ["ls_aclr0", "ls_aclr1"],
+              f"{base}|emu|*|locked_sync[0]|d": ["ls0_d"]},
+             None),
+        ):
+            with self.subTest(mode=mode):
+                out = run_sdc(regs, pins)
+                self.assertTrue(any("set_false_path" in l and "ls_aclr0" in l for l in out))
+                d_cuts = [l for l in out if "set_false_path" in l and "ls0_d" in l]
+                if expect_from is None:
+                    self.assertEqual(d_cuts, [])
+                else:
+                    self.assertEqual(len(d_cuts), 1)
+                    self.assertIn(expect_from, d_cuts[0])
+
+    def test_signoff_bases_cover_audio_sample_crossings_and_hold_multicycle(self):
+        from boards.de25nano.scanout import machine_findings as mf
+        sdc_text = (HERE / "mister-shell-clocks.sdc").read_text()
+        prefix = "soc_inst|subsys_periph|fes_scanout|fes_scanout|"
+        core_clk = prefix + "emu|pll|u_hvio|fes_mister_core_pll_hvio_outclk0"
+        machine_clk = "fes_machine_pll|machine_pll_refclk"
+        cdc = (
+            "Status: Failed\n"
+            "; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ; High ; 1 ; 0 ; synchronizer ;\n"
+            "; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ;\n"
+            "; From ; To ; From Clock ; To Clock ; Synchronizer Chain Length ; Waived ;\n"
+            f"; {prefix}core_signed {prefix}core_left[0] ; {prefix}signed_q {prefix}left_q[0] ; {core_clk} ; {machine_clk} ; 1 ; ;\n"
+        )
+        tmc19 = (
+            "Status: Failed\n"
+            "; TMC-20019 - Hold Multicycle Exceptions Found Without Setup Multicycle ; Medium ; 1 ; 0 ; timing ;\n"
+            "; TMC-20019 - Hold Multicycle Exceptions Found Without Setup Multicycle ;\n"
+            "; Exception ; Message ; Waived ;\n"
+            f"; -from [get_registers {{{prefix}core_signed {prefix}core_left[*] {prefix}core_right[*]}}] -to [get_registers {{{prefix}signed_q {prefix}left_q[*] {prefix}right_q[*]}}] ; "
+            "Hold multicycle for this path exists but no setup multicycle was set. ; ;\n"
+        )
+        tmc21 = (
+            "Status: Failed\n"
+            "; TMC-20021 - Max Delay Exceptions Found Without Min Delay ; Medium ; 1 ; 0 ; timing ;\n"
+            "; TMC-20021 - Max Delay Exceptions Found Without Min Delay ;\n"
+            "; Exception ; Message ; Waived ;\n"
+            f"; -from [get_registers {{{prefix}core_signed {prefix}core_left[*] {prefix}core_right[*]}}] -to [get_registers {{{prefix}signed_q {prefix}left_q[*] {prefix}right_q[*]}}] ; "
+            "Max delay for this path exists but no min delay was set. ; ;\n"
+        )
+        audio_bases = [b for b in signoff_bases.BASES if b["name"].startswith("audio-sample")]
+        entries = mf.review(cdc + tmc19 + tmc21, sdc_text, audio_bases, mf.PORT_POLICY)
+        by_rule = {e["id"]: {g["name"]: g["rows"] for g in e["groups"] if g["rows"]} for e in entries}
+        self.assertEqual(by_rule, {
+            "CDC-50001": {"audio-sample": 1},
+            "TMC-20019": {"audio-sample-hold-multicycle": 1},
+            "TMC-20021": {"audio-sample-max-delay-no-min": 1},
+        })
 
 
 if __name__ == "__main__":

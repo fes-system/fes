@@ -20,6 +20,8 @@ GENERATED = (
     ('emit-verilog', 'packages/abi/fes_computer.yaml', 'misteross', 'boards/de25nano/zx81-hps/generated/fes_computer.vh'),
     ('emit-verilog', 'packages/abi/fes_mister_shell.yaml', 'misteross', 'boards/de25nano/mister_shell/generated/fes_mister_shell.vh'),
     ('emit-cpp', 'packages/abi/fes_mister_shell.yaml', 'libmister-runtime', 'src/native/generated/fes_mister_shell.hpp'),
+    ('emit-c', 'packages/abi/fes_mister_shell.yaml', 'FES', 'platform/embedded/firmware/generated/fes_mister_shell.h'),
+    ('emit-go', 'packages/abi/fes_mister_shell.yaml', 'FES', 'platform/embedded/tamago/computer/generated/fes_mister_shell.go'),
     ('emit-verilog', 'packages/fabric/fes_fabric_firmware_upload.yaml', 'misteross', 'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_firmware_upload.yaml', 'libmister-runtime', 'src/native/generated/fes_firmware_upload.hpp'),
     ('emit-go', 'packages/fabric/fes_fabric_firmware_upload.yaml', 'FES', 'platform/embedded/tamago/computer/generated/fes_firmware_upload.go'),
@@ -28,6 +30,8 @@ GENERATED = (
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_hps_window.yaml', 'libmister-runtime', 'src/native/generated/fes_de25_hps_window.hpp'),
     ('emit-verilog', 'packages/fabric/fes_fabric_de25_ata_paged.yaml', 'misteross', 'boards/de25nano/pc386/generated/fes_de25_ata_paged.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_ata_paged.yaml', 'libmister-runtime', 'src/native/generated/fes_de25_ata_paged.hpp'),
+    ('emit-verilog', 'packages/fabric/fes_fabric_pc386_atapi_cd.yaml', 'misteross', 'cores/fes-common/generated/fes_pc386_atapi_cd.vh'),
+    ('emit-cpp', 'packages/fabric/fes_fabric_pc386_atapi_cd.yaml', 'libmister-runtime', 'src/native/generated/fes_pc386_atapi_cd.hpp'),
     ('emit-go', 'packages/fabric/fes_fabric_de25_ata_paged.yaml', 'FogCast', 'protocol/internal/generated/fes_de25_ata_paged.go'),
     ('emit-c', 'packages/fabric/fes_fabric_de25_scanout.yaml', 'misteross', 'boards/de25nano/scanout/generated/fes_de25_scanout.h'),
     ('emit-c', 'packages/fabric/fes_fabric_de25_scanout.yaml', 'FES', 'image/kernel/de25-dma/generated/fes_de25_scanout.h'),
@@ -35,6 +39,7 @@ GENERATED = (
     ('emit-c', 'packages/fabric/fes_fabric_de25_hps_window.yaml', 'FES', 'platform/embedded/firmware/generated/fes_de25_hps_window.h'),
     ('emit-go', 'packages/fabric/fes_fabric_de25_hps_window.yaml', 'FES', 'platform/embedded/tamago/computer/generated/fes_de25_hps_window.go'),
     ('emit-go', 'packages/fabric/fes_fabric_de25_ata_paged.yaml', 'FES', 'platform/embedded/tamago/computer/generated/fes_de25_ata_paged.go'),
+    ('emit-go', 'packages/fabric/fes_fabric_pc386_atapi_cd.yaml', 'FES', 'platform/embedded/tamago/computer/generated/fes_pc386_atapi_cd.go'),
     ('emit-go', 'packages/programming/de25_nano.yaml', 'FES', 'platform/embedded/tamago/runtimeadmission/de25generated/de25_nano_programming.go'),
     ('emit-go', 'packages/fabric/fes_fabric_de25_scanout.yaml', 'FES', 'platform/embedded/tamago/computer/generated/fes_de25_scanout.go'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_scanout.yaml', 'libmister-runtime', 'src/native/generated/fes_de25_scanout.hpp'),
@@ -258,8 +263,10 @@ def check(root: Path, sources: dict[str, Path] | None = None):
 def main():
     try:
         from inputs import validate
+        import de25_boot_script
         root = Path(__file__).resolve().parents[1]
         validate(root)
+        de25_boot_script.sealed_splash(root)
         result = check(root)
         import sys
         subprocess.run([sys.executable, str(root / 'scripts/hil_go_inventory.py'), '--check'],

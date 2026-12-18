@@ -69,6 +69,9 @@ lint_off -rule PROCASSINIT -file "*fes_sh4_tb.sv"
 lint_off -rule PROCASSINIT -file "*fes_sh7091.sv"
 lint_off -rule PROCASSINIT -file "*fes_sh7091_dmac_tb.sv"
 lint_off -rule PROCASSINIT -file "*fes_sh7091_rtc.sv"
+// The ISP packing selector is absent from the external-Holly SH-4 simulation.
+// The internal-Holly instance consumes it.
+lint_off -rule UNUSEDPARAM -file "*fes_sh4_bram_system.sv" -match "*'COMBINE_ISP_WRITES'*"
 // The shared SDRAM controller and timing models initialize power-on state.
 lint_off -rule PROCASSINIT -file "*/sdram/fes_sdram.v"
 lint_off -rule PROCASSINIT -file "*/sdram/fes_sdram_bench.v"

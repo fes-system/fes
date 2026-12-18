@@ -56,7 +56,19 @@ var de25CoreTitles = map[string]string{
 	"fes.c64":            "Commodore 64",
 	"fes.pcxt-dos":       "PC/XT",
 	"fes.ramtest":        "RAM Tester",
+	"fes.pc286":          "PC 286",
 	"fes.pc386":          "PC 386",
+	"fes.pcp5":           "PC P5",
+}
+
+func isSelectableDE25StandardCore(coreID string) bool {
+	if !strings.HasPrefix(coreID, "fes.") || coreID == "fes.menu" || coreID == "fes.dreamcast" {
+		return false
+	}
+	if spec, ok := runtimeadmission.FindDE25StandardCore(coreID); ok {
+		return spec.FirmwareBytes[0] == 0
+	}
+	return true
 }
 
 func coreDisplayTitle(coreID, id string) string {
@@ -137,8 +149,7 @@ func mergeCoreSelectionFile(ctx context.Context, store *packagestore.Store, init
 		if !nonzeroDigest(sel.PackageID) || seenPkg[sel.PackageID] {
 			continue
 		}
-		spec, ok := runtimeadmission.FindDE25StandardCore(sel.CoreID)
-		if !ok || spec.FirmwareBytes[0] != 0 {
+		if !isSelectableDE25StandardCore(sel.CoreID) {
 			continue
 		}
 		id := strings.TrimPrefix(sel.CoreID, "fes.")
@@ -284,6 +295,14 @@ var fesData3SystemScans = []fesData3SystemScan{
 			{ext: ".vhd", format: packagestore.AtaDiskFormat, minBytes: packagestore.MinAtaDiskBytes, maxBytes: packagestore.MaxAtaDiskBytes, align512: true, slot: fesMediaSlotAtaDisk},
 		},
 	},
+	{
+		system: "pcp5",
+		dirs:   []string{FESData3GamesRoot + "/pcp5", FESData3DiskImagesRoot},
+		rules: []fesData3MediaRule{
+			{ext: ".img", format: packagestore.AtaDiskFormat, minBytes: packagestore.MinAtaDiskBytes, maxBytes: packagestore.MaxAtaDiskBytes, align512: true, slot: fesMediaSlotAtaDisk},
+			{ext: ".vhd", format: packagestore.AtaDiskFormat, minBytes: packagestore.MinAtaDiskBytes, maxBytes: packagestore.MaxAtaDiskBytes, align512: true, slot: fesMediaSlotAtaDisk},
+		},
+	},
 }
 
 func baseSystemForEntry(e ProgramEntry) string {
@@ -293,7 +312,7 @@ func baseSystemForEntry(e ProgramEntry) string {
 	if e.System != "" {
 		return e.System
 	}
-	if _, ok := runtimeadmission.FindDE25StandardCore("fes." + e.ID); ok {
+	if _, ok := de25CoreTitles["fes."+e.ID]; ok {
 		return e.ID
 	}
 	return ""

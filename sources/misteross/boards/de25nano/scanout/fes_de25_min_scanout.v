@@ -6,8 +6,8 @@
 module fes_de25_min_scanout #(
     parameter [127:0] BUILD_ID = 128'd0,
     parameter [7:0] MAX_BURST_BEATS = 8'd64,
-    parameter [8:0] MAX_OUTSTANDING_BEATS = 9'd256,
-    parameter integer FIFO_ADDR_BITS = 9,
+    parameter [8:0] MAX_OUTSTANDING_BEATS = 9'd511,
+    parameter integer FIFO_ADDR_BITS = 11,
     parameter [31:0] FIXED_GRANT_BASE = 32'd0,
     parameter [0:0] COMPLETE_FRAME_ACK = 1'b0,
     parameter [0:0] CROP_RESET_SYNC = 1'b0
@@ -172,7 +172,7 @@ module fes_de25_min_scanout #(
     reg frame_end_seen = 1'b0;
     reg drain_ack_seen = 1'b0;
     (* preserve, dont_merge *) reg frame_started_ok_cap = 1'b0;
-    (* preserve, dont_merge, noprune *) reg frame_complete_ok_cap = 1'b0;
+    wire frame_complete_ok_ack;
     (* preserve, dont_merge *) reg frame_underflow_cap = 1'b0;
     (* preserve, dont_merge *) reg [10:0] fault_h_cap = 11'd0;
     (* preserve, dont_merge *) reg [9:0]  fault_v_cap = 10'd0;
@@ -189,7 +189,6 @@ module fes_de25_min_scanout #(
     (* preserve, dont_merge *) reg frame_started_toggle_pix = 1'b0;
     (* preserve, dont_merge *) reg frame_started_ok_pix = 1'b0;
     (* preserve, dont_merge *) reg frame_end_toggle_pix = 1'b0;
-    (* preserve, dont_merge, noprune *) reg frame_complete_ok_pix = 1'b0;
     (* preserve, dont_merge *) reg frame_underflow_pix = 1'b0;
     (* preserve, dont_merge *) reg [10:0] fault_h_pix = 11'd0;
     (* preserve, dont_merge *) reg [9:0]  fault_v_pix = 10'd0;
@@ -359,7 +358,8 @@ module fes_de25_min_scanout #(
     wire [15:0] diag_resp_eff_max = (diag_resp_next > diag_resp_max) ? diag_resp_next : diag_resp_max;
     wire [15:0] diag_cmd_eff_max  = (diag_cmd_next > diag_cmd_max) ? diag_cmd_next : diag_cmd_max;
 
-    wire [11:0] fifo_used_cap = {{(11-FIFO_ADDR_BITS){1'b0}}, fifo_used_sys};
+    wire [FIFO_ADDR_BITS+12:0] fifo_used_ext = {12'd0, fifo_used_sys};
+    wire [11:0] fifo_used_cap = fifo_used_ext[11:0];
     wire        submit_accepted_now = submit_command && (new_errors == 32'd0);
     wire        will_enable = video_enable || submit_accepted_now;
 
@@ -429,7 +429,6 @@ module fes_de25_min_scanout #(
             frame_end_seen <= 1'b0;
             drain_ack_seen <= 1'b0;
             frame_started_ok_cap <= 1'b0;
-            frame_complete_ok_cap <= 1'b0;
             frame_underflow_cap <= 1'b0;
             fault_h_cap <= 11'd0;
             fault_v_cap <= 10'd0;
@@ -454,7 +453,6 @@ module fes_de25_min_scanout #(
                 frame_started_ok_cap <= frame_started_ok_pix;
             frame_end_fire <= frame_end_edge;
             if (frame_end_edge) begin
-                frame_complete_ok_cap <= frame_complete_ok_pix;
                 frame_underflow_cap   <= frame_underflow_pix;
                 fault_h_cap           <= fault_h_pix;
                 fault_v_cap           <= fault_v_pix;
@@ -626,7 +624,7 @@ module fes_de25_min_scanout #(
                 SYS_WAIT_DRAIN: begin
                     if (!will_enable) drain_for_stop <= 1'b1;
                     if (drain_ack_edge) begin
-                        if (!drain_for_stop && COMPLETE_FRAME_ACK && frame_complete_ok_cap && running && (live_errors == 32'd0)) begin
+                        if (!drain_for_stop && frame_complete_ok_ack && running && (live_errors == 32'd0)) begin
                             displayed_sequence <= armed_sequence;
                             displayed_slot <= armed_slot;
                             if (pending && (accepted_sequence == armed_sequence))
@@ -753,7 +751,6 @@ module fes_de25_min_scanout #(
     reg [2:0]  pix_state = PIX_IDLE;
     reg        armed_crop_pix = 1'b0;
     reg        disp_crop_pix = 1'b0;
-    reg        frame_complete_pix = 1'b0;
     reg [127:0] ram_q = 128'd0;
     reg         ram_valid_q = 1'b0;
     reg [127:0] front_q = 128'd0;
@@ -783,7 +780,6 @@ module fes_de25_min_scanout #(
             pix_state <= PIX_IDLE;
             armed_crop_pix <= 1'b0;
             disp_crop_pix <= 1'b0;
-            frame_complete_pix <= 1'b0;
             ram_q <= 128'd0;
             ram_valid_q <= 1'b0;
             front_q <= 128'd0;
@@ -797,7 +793,6 @@ module fes_de25_min_scanout #(
             frame_started_toggle_pix <= 1'b0;
             frame_started_ok_pix <= 1'b0;
             frame_end_toggle_pix <= 1'b0;
-            frame_complete_ok_pix <= 1'b0;
             frame_underflow_pix <= 1'b0;
             fault_h_pix <= 11'd0;
             fault_v_pix <= 10'd0;
@@ -887,13 +882,11 @@ module fes_de25_min_scanout #(
                             disp_crop_pix <= armed_crop_pix;
                             frame_underflow_pix <= 1'b0;
                             if (front_valid_q) begin
-                                frame_complete_pix <= display_ready && stream_ready;
                                 frame_started_ok_pix <= display_ready && stream_ready;
                                 frame_started_toggle_pix <= ~frame_started_toggle_pix;
                                 pix_state <= PIX_DISPLAY;
                             end else begin
                                 // Wait for v=0,h=0 to record exact fault coordinates if FIFO stayed empty
-                                frame_complete_pix <= 1'b0;
                                 pix_state <= PIX_DISPLAY;
                             end
                         end
@@ -910,14 +903,10 @@ module fes_de25_min_scanout #(
                                 end else if (front_valid_q) begin
                                     video_rgb <= front_q[{lane_pix, 5'b00000} +: 24];
                                     lane_pix <= lane_pix + 2'd1;
-                                    if (!display_ready || !stream_ready)
-                                        frame_complete_pix <= 1'b0;
                                 end else begin
                                     // Real underflow: blank remainder and notify clk_sys
                                     video_rgb <= 24'd0;
-                                    frame_complete_pix <= 1'b0;
                                     frame_underflow_pix <= 1'b1;
-                                    frame_complete_ok_pix <= 1'b0;
                                     fault_h_pix <= h;
                                     fault_v_pix <= v;
                                     fault_lane_pix <= lane_pix;
@@ -927,7 +916,6 @@ module fes_de25_min_scanout #(
                             end
                             if (blank_start_pix && (disp_crop_pix || front_valid_q)) begin
                                 frame_underflow_pix <= 1'b0;
-                                frame_complete_ok_pix <= frame_complete_pix && display_ready && stream_ready;
                                 frame_end_toggle_pix <= ~frame_end_toggle_pix;
                                 pix_state <= PIX_ENDED;
                             end
@@ -951,4 +939,49 @@ module fes_de25_min_scanout #(
             end
         end
     end
+
+    // Instantiate the full-frame acknowledgement crossing only when COMPLETE_FRAME_ACK is enabled,
+    // so early-ack builds never emit a dead capture register that placement can prune (#382/#452).
+    generate
+        if (COMPLETE_FRAME_ACK) begin : g_complete_frame_ack
+            reg frame_complete_pix = 1'b0;
+            (* preserve, dont_merge *) reg frame_complete_ok_pix = 1'b0;
+            (* preserve, dont_merge *) reg frame_complete_ok_cap = 1'b0;
+
+            always @(posedge pixel_clk or negedge pixel_reset_n) begin
+                if (!pixel_reset_n) begin
+                    frame_complete_pix <= 1'b0;
+                    frame_complete_ok_pix <= 1'b0;
+                end else if (!drain_req_edge) begin
+                    if (pix_state == PIX_ARMED) begin
+                        if (frame_end_pix && !stop_now_sync[1])
+                            frame_complete_pix <= front_valid_q && display_ready && stream_ready;
+                    end else if (pix_state == PIX_DISPLAY && !stop_now_sync[1]) begin
+                        if (raw_de && !pillarbox_pix) begin
+                            if (front_valid_q) begin
+                                if (!display_ready || !stream_ready)
+                                    frame_complete_pix <= 1'b0;
+                            end else begin
+                                frame_complete_pix <= 1'b0;
+                                frame_complete_ok_pix <= 1'b0;
+                            end
+                        end
+                        if (blank_start_pix && (disp_crop_pix || front_valid_q))
+                            frame_complete_ok_pix <= frame_complete_pix && display_ready && stream_ready;
+                    end
+                end
+            end
+
+            always @(posedge clk_sys or negedge reset_n) begin
+                if (!reset_n)
+                    frame_complete_ok_cap <= 1'b0;
+                else if (frame_end_edge)
+                    frame_complete_ok_cap <= frame_complete_ok_pix;
+            end
+
+            assign frame_complete_ok_ack = frame_complete_ok_cap;
+        end else begin : g_no_complete_frame_ack
+            assign frame_complete_ok_ack = 1'b0;
+        end
+    endgenerate
 endmodule

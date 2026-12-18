@@ -76,6 +76,11 @@ std::string PersonaSystemName(const De25HdmiPrShellPersona& persona)
 	if (persona.core_id == "fes.pong") return "pong";
 	if (persona.core_id == "fes.riscv") return "riscv";
 	if (persona.core_id == "fes.spectrum") return "spectrum";
+	if (persona.core_id == "fes.c64") return "c64";
+	if (persona.core_id == "fes.pcxt-dos") return "pcxt-dos";
+	if (persona.core_id == "fes.atari-st") return "atari-st";
+	if (persona.core_id == "fes.apple2") return "apple2";
+	if (persona.core_id == "fes.pc286") return "pc286";
 	return persona.id;
 }
 
@@ -239,7 +244,13 @@ Error PrevalidateDe25PrPersonaFirmware(const De25HdmiPrShellPersona& persona,
 		}
 		return {};
 	}
-	if (persona.core_id == "fes.spectrum") {
+	const std::uint32_t required_firmware_bytes =
+		(persona.core_id == "fes.spectrum") ? 16384u :
+		(persona.core_id == "fes.c64") ? 36864u :
+		(persona.core_id == "fes.pcxt-dos") ? 73728u :
+		(persona.core_id == "fes.atari-st") ? 196608u :
+		(persona.core_id == "fes.apple2") ? 16384u : 0u;
+	if (required_firmware_bytes > 0) {
 		if (firmware_path.empty()) {
 			return SessionFailure(ErrorCode::invalid_request,
 				"PR persona requires firmware_path", "firmware");
@@ -250,7 +261,8 @@ Error PrevalidateDe25PrPersonaFirmware(const De25HdmiPrShellPersona& persona,
 		}
 		ComputerMediaSnapshot local_snapshot;
 		ComputerMediaSnapshot* target_snapshot = out_snapshot ? out_snapshot : &local_snapshot;
-		const Error err = target_snapshot->Prepare(firmware_path, 16384u, 16384u, clock, deadline);
+		const Error err = target_snapshot->Prepare(
+			firmware_path, required_firmware_bytes, required_firmware_bytes, clock, deadline);
 		if (!err.ok()) {
 			return {ErrorCode::invalid_request,
 				"firmware source cannot be admitted at its declared size: " + err.message, "firmware"};

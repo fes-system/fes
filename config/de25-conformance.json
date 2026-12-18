@@ -1613,6 +1613,273 @@
           }
         }
       ]
+    },
+    "mister.nes": {
+      "not_applicable": {
+        "fes.audio.pcm-s16-stereo-48k": "the text cartridge is silent; NES sound is upstream's audio path through the shell"
+      },
+      "steps": [
+        {
+          "name": "rom_imported",
+          "cli": [
+            "core-media-install",
+            "fixture:nes-fes-text.nes"
+          ],
+          "bind": {
+            "rom": "media_id"
+          }
+        },
+        {
+          "name": "rom_entry",
+          "covers": [
+            "fes.media.blob"
+          ],
+          "cli": [
+            "core-entry",
+            "FES NES text {stamp}",
+            "{package_id}",
+            "blob",
+            "{rom}"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "rom_runs",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "FES NES OK"
+          }
+        },
+        {
+          "name": "stop_text",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "suite_imported",
+          "cli": [
+            "core-media-install",
+            "fixture:nes-240p-suite.nes"
+          ],
+          "bind": {
+            "suite": "media_id"
+          }
+        },
+        {
+          "name": "suite_entry",
+          "cli": [
+            "core-entry",
+            "NES 240p Test Suite {stamp}",
+            "{package_id}",
+            "blob",
+            "{suite}"
+          ],
+          "bind": {
+            "suite_game": "game_id"
+          }
+        },
+        {
+          "name": "stop_suite",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "suite_runs",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{suite_game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "Artemio Urbina"
+          }
+        },
+        {
+          "name": "stop_suite_run",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "timed_imported",
+          "cli": [
+            "core-media-install",
+            "fixture:nes-fes-ntsc-timed.nes"
+          ],
+          "bind": {
+            "timed": "media_id"
+          }
+        },
+        {
+          "name": "timed_entry",
+          "cli": [
+            "core-entry",
+            "FES NES NTSC {stamp}",
+            "{package_id}",
+            "blob",
+            "{timed}"
+          ],
+          "bind": {
+            "timed_game": "game_id"
+          }
+        },
+        {
+          "name": "stop_timed",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "timed_runs",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{timed_game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "NTSC"
+          }
+        },
+        {
+          "name": "stop_timed_run",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "pal_imported",
+          "cli": [
+            "core-media-install",
+            "fixture:nes-fes-pal.nes"
+          ],
+          "bind": {
+            "pal": "media_id"
+          }
+        },
+        {
+          "name": "pal_entry",
+          "cli": [
+            "core-entry",
+            "FES NES PAL {stamp}",
+            "{package_id}",
+            "blob",
+            "{pal}"
+          ],
+          "bind": {
+            "pal_game": "game_id"
+          }
+        },
+        {
+          "name": "stop_pal",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "pal_runs",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{pal_game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "PAL"
+          }
+        }
+      ]
+    },
+    "mister.snes": {
+      "not_applicable": {
+        "fes.audio.pcm-s16-stereo-48k": "the text cartridge is silent; SNES sound is upstream's audio path through the shell"
+      },
+      "no_media_video": "an SNES with no cartridge shows a black screen, as the console does; the launcher offers SNES only with a game",
+      "steps": [
+        {
+          "name": "rom_imported",
+          "cli": [
+            "core-media-install",
+            "fixture:snes-fes-text.sfc"
+          ],
+          "bind": {
+            "rom": "media_id"
+          }
+        },
+        {
+          "name": "rom_entry",
+          "covers": [
+            "fes.media.blob"
+          ],
+          "cli": [
+            "core-entry",
+            "FES SNES text {stamp}",
+            "{package_id}",
+            "blob",
+            "{rom}"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "rom_runs",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "FES SNES OK"
+          }
+        }
+      ]
     }
   }
 }

@@ -109,6 +109,13 @@ def main() -> None:
     group.add_argument('--divide', action='store_true', help='check real-mode DIV/IDIV and divide-error delivery')
     group.add_argument('--string-io', action='store_true', help='check Pentium INS and OUTS through the AT ISA sequencer')
     group.add_argument('--mode-controls', action='store_true', help='check live 16-bit DPMI control state and mode entry/exit')
+    group.add_argument('--v86', action='store_true', help='check virtual 8086 entry, exits, IOPL traps and the I/O bitmap')
+    group.add_argument('--census', action='store_true', help='run every flat ring-0 32-bit instruction form on the Pentium oracle and the RTL')
+    group.add_argument('--census-paged', action='store_true', help='run every flat ring-0 32-bit instruction form with paging on, on the Pentium oracle and the RTL')
+    group.add_argument('--census16', action='store_true', help='run every 16-bit protected-mode instruction form on the Pentium oracle and the RTL')
+    group.add_argument('--census-real', action='store_true', help='run every real-mode instruction form on the Pentium oracle and the RTL')
+    group.add_argument('--census-user16', action='store_true', help='run every ring-3 16-bit instruction form on the Pentium oracle and the RTL')
+    group.add_argument('--census-v86', action='store_true', help='run every virtual 8086 instruction form on the Pentium oracle and the RTL')
     group.add_argument('--descriptor', action='store_true', help='check protected selector loads, table bounds and cache rights')
     group.add_argument('--dos-helpers', action='store_true', help='check real-mode instructions used after the FreeDOS banner')
     group.add_argument('--kernel', action='store_true', help='check real-mode kernel far jumps and selector loads')
@@ -142,7 +149,7 @@ def main() -> None:
     arguments = []
     verilator_options = []
     headers = []
-    at_test = args.mode_controls or args.dos_helpers or args.kernel or args.movs or args.scas or args.helpers or args.string_io or args.divide or args.stores or args.cmps
+    at_test = args.census or args.census_paged or args.census16 or args.census_real or args.census_user16 or args.census_v86 or args.v86 or args.mode_controls or args.dos_helpers or args.kernel or args.movs or args.scas or args.helpers or args.string_io or args.divide or args.stores or args.cmps
     if args.boot or args.fp32 or args.compare or at_test:
         common = ROOT / 'cores/fes-common/rtl/i386'
         arithmetic = [common / ('fes_x87_' + name + '.sv') for name in
@@ -171,7 +178,7 @@ def main() -> None:
         rtl.extend([ROOT/'cores/fes-pc386/sim/pc386.vlt', ROOT/'cores/fes-pc386/rtl/pc386_io.sv',
                     ROOT/'cores/fes-pc386/rtl/pc386_pic.sv', *sorted(pic.glob('*.sv')), HERE/'at_irq_probe.sv'])
         test, top = HERE/'bochs5_strings_tb.cpp', 'at_irq_probe'
-        mode = next(name for name in ('mode_controls', 'dos_helpers', 'kernel', 'helpers', 'scas', 'movs', 'string_io', 'divide', 'stores', 'cmps') if getattr(args, name)).replace('_', '-')
+        mode = next(name for name in ('census', 'census_paged', 'census16', 'census_real', 'census_user16', 'census_v86', 'v86', 'mode_controls', 'dos_helpers', 'kernel', 'helpers', 'scas', 'movs', 'string_io', 'divide', 'stores', 'cmps') if getattr(args, name)).replace('_', '-')
         label = 'bochs5-' + mode
         arguments = [mode]
     if args.boot:
@@ -240,7 +247,7 @@ def main() -> None:
         receipt['bios_sha256'] = digest(rom)
         receipt['vgabios_sha256'] = digest(vga)
     elif at_test:
-        for header in ('bochs5_bios_helpers.h', 'bochs5_divide_cases.h', 'bochs5_memory_alu.h', 'bochs5_kernel.h', 'bochs5_frame_helpers.h', 'bochs5_dos_helpers.h', 'bochs5_mode_helpers.h'):
+        for header in ('bochs5_bios_helpers.h', 'bochs5_divide_cases.h', 'bochs5_memory_alu.h', 'bochs5_kernel.h', 'bochs5_frame_helpers.h', 'bochs5_dos_helpers.h', 'bochs5_mode_helpers.h', 'bochs5_v86.h', 'bochs5_census.h'):
             receipt['test_sha256'][header] = digest(HERE/header)
     elif not (args.fp32 or args.compare or args.descriptor):
         receipt['test_sha256']['uv_sim.h'] = digest(HERE/'uv_sim.h')

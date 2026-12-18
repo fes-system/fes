@@ -75,8 +75,8 @@ func (b *ProgramBackend) AttachProgramInstalls(ctx context.Context, plans []*Pro
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !b.operation.TryLock() {
-		return ErrProgramBusy
+	if err := b.lockOperation(ctx); err != nil {
+		return err
 	}
 	defer b.operation.Unlock()
 	if b.service.Status().State != ProgramReady {

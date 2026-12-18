@@ -25,8 +25,12 @@ func registerMediaUnitRoutes(mux *http.ServeMux, token string, controller Develo
 func insertMediaHandler(controller DevelopmentController) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		binding, valid := protocol.MediaUnitHeaders(r.Header)
+		maxBytes := protocol.MaxComputerMediaBytes
+		if binding.Unit == protocol.AtapiCdUnit {
+			maxBytes = protocol.AtapiCdMaxBytes
+		}
 		if !valid || !exactContentType(r, "application/octet-stream") || len(r.TransferEncoding) != 0 ||
-			r.ContentLength < 1 || r.ContentLength > protocol.MaxComputerMediaBytes {
+			r.ContentLength < 1 || r.ContentLength > maxBytes {
 			writeBadRequest(w, r, protocol.MediaUnitRequestError().Message)
 			return
 		}

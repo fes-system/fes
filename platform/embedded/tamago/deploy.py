@@ -170,6 +170,24 @@ def build_fpgaload_command(args: argparse.Namespace, out_dir: Path) -> list[str]
     return fpgaload_cmd
 
 
+def build_bl31_nano_flags(args: argparse.Namespace) -> list[str]:
+    flags = [
+        "--nano-firmware-ocram",
+        "--nano-firmware-mmu",
+        "--nano-capability-observe",
+        "--nano-sdm-input-transfer",
+        "--nano-sdm-source-rearm",
+        "--nano-mac-handoff",
+        "--nano-mac-table-trial",
+        "--nano-mac-coexistence-trial",
+        "--nano-mac-menu-supplier",
+        "--nano-worker-cpus",
+    ]
+    if args.pr_shell or args.parity_profile:
+        flags.extend(["--nano-pr-shell", "--nano-shared-sd"])
+    return flags
+
+
 def _build_artifact(args: argparse.Namespace) -> Path:
     out_dir = Path(args.output).resolve()
     if out_dir.exists():
@@ -218,20 +236,7 @@ def _build_artifact(args: argparse.Namespace) -> Path:
         env=env,
         check=True,
     )
-    nano_flags = [
-        "--nano-firmware-ocram",
-        "--nano-firmware-mmu",
-        "--nano-capability-observe",
-        "--nano-sdm-input-transfer",
-        "--nano-sdm-source-rearm",
-        "--nano-mac-handoff",
-        "--nano-mac-table-trial",
-        "--nano-mac-coexistence-trial",
-        "--nano-mac-menu-supplier",
-        "--nano-worker-cpus",
-    ]
-    if args.pr_shell:
-        nano_flags.extend(["--nano-pr-shell", "--nano-shared-sd"])
+    nano_flags = build_bl31_nano_flags(args)
     subprocess.run(
         [
             sys.executable,
@@ -410,7 +415,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--build", action="store_true", help="Build DE25 u-boot.itb before uploading")
     ap.add_argument("--output", default=str(ROOT / "out/tamago-deploy"), help="Build output dir for --build")
     ap.add_argument("--hostname", default="de25-tamago", help="DHCP hostname for --build")
-    ap.add_argument("--parity-profile", action="store_true", help="Use --de25-parity-profile when building")
+    ap.add_argument("--parity-profile", action="store_true", help="Use --de25-parity-profile when building (includes PR shell and shared SD)")
     ap.add_argument(
         "--usb-input",
         choices=("uart-only", "boot-keyboard", "gamepad", "multi"),

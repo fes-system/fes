@@ -8,13 +8,14 @@ plane comes out of pc386_machine: video is the presenter's 720p word, the
 plane's port-2 requester is idle, and pc386_system carries the mailbox's
 display opcodes out to the board in place of into the machine.
 
-The DE25 package exposes only the ATA disk. Keep its unit-zero storage
-endpoint and hard-disk boot, with no floppy drives fitted.
+The DE25 package enables both the demand-paged ATA disk and the DE10 AT floppy
+drives (A: 3.5" 1.44M and B: 5.25" 1.2M, unit-1 and unit-2 storage endpoints),
+booting A: then C:.
 
 For the 486DX model, retarget_system_cpu then points pc386_system's CPU at the
 DE25's i486DX, fes_i486dx_cpu (i486dx/derive.py); the 486SX keeps fes_i386_cpu.
-Both models space presenter LOADED reports by at least eight machine clocks
-(retarget_presenter_loaded).
+CPU-HDMI owns DE25 display scanout, so retarget_machine and retarget_system
+unconditionally drop the fabric presenter and status snapshot.
 
 Each derivation fails if its anchor moves. A removed block is pinned by its
 SHA-256, so a change inside it fails too.
@@ -87,53 +88,22 @@ SYSTEM_MACHINE_AFTER = (b"        .display_request(1'b0), .display_opcode(7'd0),
                         b"        .compact_index8(compact_index8),\n"
                         b"        .beacon_valid(beacon_valid), .beacon_word(beacon_word),\n"
                         b"        .video(video),\n")
-# With no plane its underflow count is zero, so the counter snapshot takes only
-# the two live counts: a constant field would split its copy and snapshot
-# registers into auto-named parts, and the board's constraints name them.
+# With no plane or presenter its underflow/shown counts are zero, so the
+# counter snapshot is omitted cleanly.
 SYSTEM_SNAPSHOT_BEFORE = (b"    pc386_snapshot #(.W(96)) pixel_counts (\n"
                           b"        .source_clk(pixel_clk), .value({frames_shown, plane_underflows, present_underflows}),\n"
                           b"        .clk(clk), .snapshot({frames_shown_sys, plane_underflows_sys, present_underflows_sys})\n"
                           b"    );\n")
-SYSTEM_SNAPSHOT_AFTER = (b"    pc386_snapshot #(.W(64)) pixel_counts (\n"
-                         b"        .source_clk(pixel_clk), .value({frames_shown, present_underflows}),\n"
-                         b"        .clk(clk), .snapshot({frames_shown_sys, present_underflows_sys})\n"
-                         b"    );\n"
-                         b"    assign plane_underflows_sys = 32'd0;\n")
-SYSTEM_FLOPPY_CAPABILITY = (b".ENABLE_WALL_CLOCK(1),\n"
-                            b"        .ENABLE_PC_FLOPPY(1)\n")
-SYSTEM_FLOPPY_TYPES = (b"    // The floppy drives (docs/design/pc386-removable-media.md, slice F3, as\n"
-                       b'    // decided on #1694): A: is a 3.5" 1.44M drive and B: a 5.25" 1.2M one\n'
-                       b"    // (CMOS types 4 and 2), and the machine boots like an AT, A: then C:\n"
-                       b"    // (boot device 1: CMOS 3Dh=21h, 38h=30h, 2Dh bit 5).\n"
-                       b"    localparam [5:0] FLOPPY_TYPES = {3'd2, 3'd4};   // {B:, A:}\n")
-SYSTEM_FLOPPY_PORTS = (b"        .floppy_type(FLOPPY_TYPES), .boot_device(2'd1),\n"
-                       b"        .floppy_present(floppy_present), .floppy_write_protect(floppy_write_protect),\n"
-                       b"        .floppy_two_sided(floppy_two_sided), .floppy_cylinders(floppy_cylinders), .floppy_spt(floppy_spt),\n"
-                       b"        .fdc_frozen(fdc_frozen), .fdc_busy(fdc_busy), .fdc_fenced(fdc_fenced), .fdc_written(fdc_written),\n"
-                       b"        .floppy_verify(floppy_verify), .floppy_sectors(floppy_sectors), .floppy_crc(floppy_crc),\n"
-                       b"        .floppy_verify_done(floppy_verify_done), .floppy_verify_match(floppy_verify_match),\n")
-SYSTEM_ATA_ONLY_PORTS = (b"        .floppy_type(6'd0), .boot_device(2'd0),\n"
-                         b"        .floppy_present(2'd0), .floppy_write_protect(2'd0),\n"
-                         b"        .floppy_two_sided(2'd0), .floppy_cylinders(14'd0), .floppy_spt(12'd0),\n"
-                         b"        /* verilator lint_off PINCONNECTEMPTY */\n"
-                         b"        .fdc_frozen(1'b0), .fdc_busy(fdc_busy), .fdc_fenced(fdc_fenced), .fdc_written(),\n"
-                         b"        .floppy_verify(2'd0), .floppy_sectors(26'd0), .floppy_crc(64'd0),\n"
-                         b"        .floppy_verify_done(), .floppy_verify_match(),\n"
-                         b"        /* verilator lint_on PINCONNECTEMPTY */\n")
-SYSTEM_STORAGE_START = b"    // The floppy drives A: and B: (fes.media.pc-floppy, units 1 and 2) take\n"
-SYSTEM_STORAGE_END = (b"        .exec_reset(exec_reset), .execution_accepted(execution_accepted),\n"
-                      b"        .disk_state")
-SYSTEM_STORAGE_SHA256 = "c83af7ac25b76ee8f26c56d328f87fa665256b555814dab0b33734bd6e718051"
-SYSTEM_STORAGE_AFTER = (b"    wire [1:0] disk_translation;\n"
-                        b"    fes_computer_storage #(.ENABLE_ATA_DISK(1), .ENABLE_DATA(1), .ENABLE_WALL_CLOCK(1)) storage (\n"
-                        b"        .clk(clk), .request(storage_request), .opcode(storage_opcode), .index(storage_index),\n"
-                        b"        .argument(storage_argument), .response_valid(storage_response_valid),\n"
-                        b"        .response_error(storage_response_error), .response_data(storage_response_data),\n")
+SYSTEM_SNAPSHOT_NO_PRESENTER = (
+    b"    /* verilator lint_off UNUSEDSIGNAL */\n"
+    b"    wire pixel_counts_unused = ^{frames_shown, plane_underflows, present_underflows};\n"
+    b"    /* verilator lint_on UNUSEDSIGNAL */\n"
+    b"    assign {frames_shown_sys, plane_underflows_sys, present_underflows_sys} = 96'd0;\n"
+)
 SYSTEM = ((SYSTEM_WIRES_BEFORE, b"", 1), (SYSTEM_PORTS_BEFORE, SYSTEM_PORTS_AFTER, 1),
-          (SYSTEM_MACHINE_BEFORE, SYSTEM_MACHINE_AFTER, 1), (SYSTEM_SNAPSHOT_BEFORE, SYSTEM_SNAPSHOT_AFTER, 1),
-          (SYSTEM_FLOPPY_CAPABILITY, b".ENABLE_WALL_CLOCK(1)\n", 1),
-          (SYSTEM_FLOPPY_TYPES, b"    wire fdc_busy, fdc_fenced;\n", 1),
-          (SYSTEM_FLOPPY_PORTS, SYSTEM_ATA_ONLY_PORTS, 1),
+          (SYSTEM_MACHINE_BEFORE, SYSTEM_MACHINE_AFTER, 1), (SYSTEM_SNAPSHOT_BEFORE, SYSTEM_SNAPSHOT_NO_PRESENTER, 1),
+          (b"    wire [5:0] disk_spt;\n",
+           b"    wire [5:0] disk_spt;\n    wire [1:0] disk_translation;\n", 1),
           (b"        .disk_heads(disk_heads), .disk_spt(disk_spt), .disk_crc(disk_crc),\n",
            b"        .disk_heads(disk_heads), .disk_spt(disk_spt), .disk_translation(disk_translation), .disk_crc(disk_crc),\n", 1),
           (b"    wire [23:0] disk_address;\n",
@@ -145,9 +115,7 @@ SYSTEM = ((SYSTEM_WIRES_BEFORE, b"", 1), (SYSTEM_PORTS_BEFORE, SYSTEM_PORTS_AFTE
           (b"        .disk_ready(disk_ready), .disk_rvalid(disk_rvalid), .disk_rdata(disk_rdata),\n",
            b"        .disk_ready(disk_ready), .disk_rvalid(disk_rvalid), .disk_error(disk_error), .disk_rdata(disk_rdata),\n", 2),
           (b"    pc386_disk disk (\n",
-           b"    pc386_de25_ata_paged disk (\n", 1),
-          (b"        ddr_hold <= drained && !verifying && !(|floppy_verify);\n",
-           b"        ddr_hold <= drained && !verifying;\n", 1))
+           b"    pc386_de25_ata_paged disk (\n", 1))
 
 AT_CORE = (
     (b"    input wire [5:0] disk_spt,\n",
@@ -386,7 +354,7 @@ def _record(source, result, changes):
     return {"source_sha256": sha(source), "derived_sha256": sha(result), "changes": changes}
 
 
-MACHINE_EXTRA_COMMON = (
+MACHINE_EXTRA = (
     (b"    output wire [27:0] presenter_video\n);",
      b"    output wire [27:0] presenter_video,\n"
      b"    input wire suppress_presenter,\n"
@@ -398,14 +366,6 @@ MACHINE_EXTRA_COMMON = (
      b"        .compact_index8(compact_index8),\n"
      b"        .beacon_valid(beacon_valid), .beacon_word(beacon_word),\n", 1),
 )
-MACHINE_EXTRA_PRESENTER = (
-    (b"        .frame_sequence(frame_sequence), .present_buffer(present_buffer),\n"
-     b"        .ddr_address(present_address),",
-     b"        .frame_sequence(frame_sequence), .present_buffer(present_buffer),\n"
-     b"        .suppress_ddr(suppress_presenter),\n"
-     b"        .ddr_address(present_address),", 1),
-)
-MACHINE_EXTRA = MACHINE_EXTRA_COMMON + MACHINE_EXTRA_PRESENTER
 
 PRESENTER_START = b'    (* async_reg = "true" *) reg [1:0] pixel_reset_sync;\n'
 PRESENTER_END = b"    // DE25: the board's fes_de25_session_display"
@@ -453,30 +413,19 @@ PRESENTER_AFTER = (
 )
 
 
-def retarget_machine(source, *, drop_presenter=False):
-    """pc386_machine without its display plane, with 28-bit paged ATA disk ports."""
+def retarget_machine(source):
+    """pc386_machine without its display plane or presenter, with 28-bit paged ATA disk ports."""
     result, changes = source, []
-    for start, end, pinned, after in MACHINE:
+    for start, end, pinned, after in (*MACHINE, (PRESENTER_START, PRESENTER_END, PRESENTER_SHA256, PRESENTER_AFTER)):
         if result.count(start) != 1 or result.count(end) != 1:
-            raise ValueError("pc386 machine plane boundary changed")
+            raise ValueError("pc386 machine boundary changed")
         first, last = result.index(start), result.index(end)
         removed = result[first:last]
         if first > last or sha(removed) != pinned:
-            raise ValueError("pc386 machine plane block changed")
+            raise ValueError("pc386 machine block changed")
         result = result[:first] + after + result[last:]
         changes.append({"removed_sha256": pinned, "removed_bytes": len(removed), "after": after.decode()})
-    if drop_presenter:
-        if result.count(PRESENTER_START) != 1 or result.count(PRESENTER_END) != 1:
-            raise ValueError("pc386 machine presenter boundary changed")
-        first, last = result.index(PRESENTER_START), result.index(PRESENTER_END)
-        removed = result[first:last]
-        if first > last or sha(removed) != PRESENTER_SHA256:
-            raise ValueError("pc386 machine presenter block changed")
-        result = result[:first] + PRESENTER_AFTER + result[last:]
-        changes.append({"removed_sha256": PRESENTER_SHA256, "removed_bytes": len(removed),
-                        "after": PRESENTER_AFTER.decode()})
-    extra = MACHINE_EXTRA_COMMON if drop_presenter else MACHINE_EXTRA
-    for before, after, count in (*MACHINE_PAGED, *extra):
+    for before, after, count in (*MACHINE_PAGED, *MACHINE_EXTRA):
         if result.count(before) != count:
             raise ValueError("pc386 machine anchor changed")
         result = result.replace(before, after)
@@ -484,39 +433,9 @@ def retarget_machine(source, *, drop_presenter=False):
     return result, _record(source, result, changes)
 
 
-SYSTEM_SNAPSHOT_NO_PRESENTER = (
-    b"    /* verilator lint_off UNUSEDSIGNAL */\n"
-    b"    wire pixel_counts_unused = ^{frames_shown, plane_underflows, present_underflows};\n"
-    b"    /* verilator lint_on UNUSEDSIGNAL */\n"
-    b"    assign {frames_shown_sys, plane_underflows_sys, present_underflows_sys} = 96'd0;\n"
-)
-
-
-def retarget_system(source, *, drop_presenter=False):
-    """pc386_system with board display opcodes and the ATA-only media contract."""
-    result = source
-    steps = list(SYSTEM)
-    if drop_presenter:
-        steps = [
-            (SYSTEM_SNAPSHOT_BEFORE, SYSTEM_SNAPSHOT_NO_PRESENTER, 1) if item[0] == SYSTEM_SNAPSHOT_BEFORE else item
-            for item in steps
-        ]
-    for before, after, count in steps:
-        if result.count(before) != count:
-            raise ValueError("pc386 system adaptation contract changed")
-        result = result.replace(before, after)
-    if result.count(SYSTEM_STORAGE_START) != 1 or result.count(SYSTEM_STORAGE_END) != 1:
-        raise ValueError("pc386 system storage boundary changed")
-    first, last = result.index(SYSTEM_STORAGE_START), result.index(SYSTEM_STORAGE_END)
-    removed = result[first:last]
-    if first >= last or sha(removed) != SYSTEM_STORAGE_SHA256:
-        raise ValueError("pc386 system storage block changed")
-    result = result[:first] + SYSTEM_STORAGE_AFTER + result[last:]
-    changes = [{"before": before.decode(), "after": after.decode(), "count": count}
-               for before, after, count in steps]
-    changes.append({"removed_sha256": SYSTEM_STORAGE_SHA256, "removed_bytes": len(removed),
-                    "after": SYSTEM_STORAGE_AFTER.decode()})
-    return result, _record(source, result, changes)
+def retarget_system(source):
+    """pc386_system with board display opcodes, demand-paged ATA, AT floppy support, and no snapshot."""
+    return _apply_replacements(source, SYSTEM, "pc386 system adaptation contract")
 
 
 def retarget_at_core(source):
@@ -632,59 +551,6 @@ def retarget_system_cpu(source):
         result = result.replace(before, after)
     return result, _record(source, result, [{"before": b.decode(), "after": a.decode(), "count": 1}
                                           for b, a in changes])
-
-
-PRESENTER_UPSTREAM = "cores/fes-pc386/rtl/pc386_presenter.sv"
-PRESENTER_UPSTREAM_SHA256 = "aed6df2bcb71cf1d975d5591d20d3c35258a25839743f088f9a29bc028a251b3"
-LOADED_REARM_CYCLES = 8
-PRESENTER_LOADED = (
-    (b"    input wire pixel_clk, pixel_reset, timing_reset,\n",
-     b"    input wire pixel_clk, pixel_reset, timing_reset,\n"
-     b"    input wire suppress_ddr,\n"),
-    (b"            if (frame_setup) begin\n"
-     b"                showing <= frame_ok;\n"
-     b"                if (frame_ok) begin\n",
-     b"            if (frame_setup) begin\n"
-     b"                showing <= frame_ok && !suppress_ddr;\n"
-     b"                if (frame_ok && !suppress_ddr) begin\n"),
-    (b"            if (frame_setup) begin\n"
-     b"                ry <= 0; sy <= 0;\n"
-     b"                request_limit <= 10'd3;\n"
-     b"                request_toggle <= !request_toggle;\n"
-     b"            end else if (row_setup) begin\n",
-     b"            if (frame_setup) begin\n"
-     b"                ry <= 0; sy <= 0;\n"
-     b"                if (frame_ok && !suppress_ddr) begin\n"
-     b"                    request_limit <= 10'd3;\n"
-     b"                    request_toggle <= !request_toggle;\n"
-     b"                end\n"
-     b"            end else if (row_setup) begin\n"),
-    (b"    reg loaded_flag;",
-     b"    reg loaded_flag;\n    reg [2:0] loaded_report_gap;"),
-    (b"            loaded_flag <= 0;",
-     b"            loaded_report_gap <= 3'd0;\n            loaded_flag <= 0;"),
-    (b"            request_sync <= {request_sync[1:0], request_toggle};",
-     b"            if (loaded_report_gap != 0) loaded_report_gap <= loaded_report_gap - 3'd1;\n"
-     b"            request_sync <= {request_sync[1:0], request_toggle};"),
-    (b"            if (f_busy && f_received == f_beats && f_issued == f_beats && !ddr_read) begin",
-     b"            if (f_busy && f_received == f_beats && f_issued == f_beats && !ddr_read &&\n"
-     b"                loaded_report_gap == 0) begin\n"
-     + f"                loaded_report_gap <= 3'd{LOADED_REARM_CYCLES - 1};".encode()),
-)
-
-
-def retarget_presenter_loaded(source: bytes) -> tuple[bytes, dict]:
-    """Hold the completed DX fetch until its LOADED report and allow session-display DDR suppression."""
-    if sha(source) != PRESENTER_UPSTREAM_SHA256:
-        raise ValueError("pc386 presenter upstream changed; review the LOADED re-arm")
-    result = source
-    changes = []
-    for before, after in PRESENTER_LOADED:
-        if result.count(before) != 1:
-            raise ValueError("pc386 presenter LOADED completion anchor changed")
-        result = result.replace(before, after)
-        changes.append({"before": before.decode(), "after": after.decode(), "count": 1})
-    return result, {**_record(source, result, changes), "loaded_rearm_cycles": LOADED_REARM_CYCLES}
 
 
 VGA_UPSTREAM = "cores/fes-pc386/rtl/pc386_vga.sv"

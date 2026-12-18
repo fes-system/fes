@@ -75,6 +75,7 @@ line around it and is not imported by any producer.
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 from dataclasses import dataclass
 import fcntl
@@ -594,9 +595,62 @@ def _wake_burst_host(host: str, deadline: float) -> bool:
     return True
 
 
+def resolve_toolchain_need(value: str | None) -> str:
+    value = (value if value is not None else os.environ.get("FES_QUARTUS_NEEDS_TOOLCHAIN", "")).strip().lower()
+    if value not in ("", "pc386"):
+        raise SystemExit(f"unknown toolchain requirement {value!r}")
+    return value
+
+
+def host_has_pc386_toolchain(host: str, revision: str, timeout: float = 60) -> tuple[bool, str]:
+    """Authenticate the entire pc386 slot remotely using the selected source revision."""
+    paths = ("scripts/lockfile.py", "scripts/bootstrap-build.sh", "scripts/bootstrap-build.py",
+             "cores/fes-pc386/toolchain.lock")
+    try:
+        files = {}
+        for path in paths:
+            data = subprocess.check_output(["git", "-C", str(REPO), "show",
+                                            f"{revision}:sources/misteross/{path}"])
+            files[path] = base64.b64encode(data).decode("ascii")
+        files["scripts/toolchain_cache.py"] = base64.b64encode(
+            (ROOT / "scripts/toolchain_cache.py").read_bytes()).decode("ascii")
+        program = """import base64, json, os, pathlib, sys, tempfile
+payload = json.loads(PAYLOAD)
+with tempfile.TemporaryDirectory() as tmp:
+ root = pathlib.Path(tmp)
+ for name, value in payload['files'].items():
+  path = root / name
+  path.parent.mkdir(parents=True, exist_ok=True)
+  path.write_bytes(base64.b64decode(value))
+ sys.path.insert(0, str(root))
+ from scripts import toolchain_cache as cache
+ errors = []
+ for lane in ('OFF', 'HIP', 'CUDA'):
+  try:
+   req = cache.request_from_environment(root, root / 'cores/fes-pc386/toolchain.lock',
+       cache_root=pathlib.Path(os.path.expanduser(payload['cache'])), gpu_router=lane)
+   cache.verify_ready(req)
+   sys.exit(0)
+  except Exception as error:
+   errors.append(lane + ': ' + str(error))
+ print('; '.join(errors), file=sys.stderr)
+ sys.exit(75)
+"""
+        payload = json.dumps({"files": files, "cache": TOOLCHAIN_CACHES[host]}, separators=(",", ":"))
+        program = "PAYLOAD = " + repr(payload) + "\n" + program
+        command = [sys.executable, "-"] if host == local_host() else [
+            *SSH, host, "python3 -"]
+        with quartus_tools.stdin_program():
+            result = subprocess.run(command, input=program, text=True, capture_output=True, timeout=max(timeout, 1))
+        return result.returncode == 0, (result.stderr or result.stdout).strip()[-500:]
+    except (OSError, subprocess.SubprocessError, KeyError) as error:
+        return False, f"toolchain probe failed: {error}"
+
+
 def pick(edition: str, timeout: float = 60, *, allow_burst: bool = True,
          command: list[str] | None = None, needs_vendor: str | None = None,
-         revision: str = "HEAD") -> tuple[str | None, list[dict], bool]:
+         revision: str = "HEAD", needs_toolchain: str | None = None,
+         exclude: frozenset[str] = frozenset()) -> tuple[str | None, list[dict], bool]:
     """The host to run an edition job on, every probe, and whether that host
     is ready: a free slot and the unreserved memory for one job. Local hosts
     are always preferred when ready; configured burst hosts are probed only
@@ -604,12 +658,19 @@ def pick(edition: str, timeout: float = 60, *, allow_burst: bool = True,
     ``--needs-vendor de25`` runs only on a host whose Terasic resource zip
     matches vendor.lock.toml."""
     needs_de25 = resolve_vendor_need(needs_vendor, command) == _VENDOR_NAME
-    probes = [probe(host, edition, timeout=timeout / len(LOCAL_HOSTS)) for host in LOCAL_HOSTS]
+    needs_pc386 = resolve_toolchain_need(needs_toolchain) == "pc386"
+    probes = [probe(host, edition, timeout=timeout / len(LOCAL_HOSTS)) for host in LOCAL_HOSTS if host not in exclude]
+
+    def check_toolchain(p):
+        if needs_pc386 and "error" not in p and "toolchain_ok" not in p:
+            p["toolchain_ok"], p["toolchain_error"] = host_has_pc386_toolchain(
+                p["host"], revision, timeout=min(60, max(timeout, 1)))
+        return not needs_pc386 or p.get("toolchain_ok", False)
 
     def ready(p):
         workload = _workload_for(command, edition, p["host"], revision)
         p["workload"] = workload
-        return is_ready(p, edition, workload)
+        return is_ready(p, edition, workload) and check_toolchain(p)
 
     def rank(p):
         # A free slot below the memory threshold counts for nothing.
@@ -652,20 +713,20 @@ def pick(edition: str, timeout: float = 60, *, allow_burst: bool = True,
         burst = _burst_candidate_hosts(needs_de25, timeout=min(30.0, max(timeout, 1.0)))
         if burst:
             burst_timeout = min(10.0, max(timeout / len(burst), 1.0))
-            probes.extend(probe(host, edition, timeout=burst_timeout) for host in burst)
+            probes.extend(probe(host, edition, timeout=burst_timeout) for host in burst if host not in exclude)
 
     if needs_de25:
         eligible = [p for p in probes if p["host"] in BURST_HOSTS and "error" not in p]
         eligible = [p for p in eligible if p["host"] not in _VENDOR_BLOCK]
         for p in eligible:
             p["vendor_archive_ok"] = True
-        eligible = eligible_local + eligible
+        eligible = [p for p in eligible_local + eligible if check_toolchain(p)]
         if not eligible:
             return None, probes, False
         best = max(eligible, key=rank)
         return best["host"], probes, ready(best)
 
-    usable = [p for p in probes if "error" not in p]
+    usable = [p for p in probes if "error" not in p and check_toolchain(p)]
     if not usable:
         return None, probes, False
 
@@ -2435,7 +2496,8 @@ def url_has_credentials(url: str) -> bool:
 
 
 def _select_host(edition: str, asked: str, deadline: float, label: str, command: list[str],
-                 commit: str, *, allow_burst: bool = True, needs_vendor: str | None = None):
+                 commit: str, *, allow_burst: bool = True, needs_vendor: str | None = None,
+                 needs_toolchain: str | None = None, exclude: frozenset[str] = frozenset()):
     """(host, probes) once a host is ready, or the exit code when the cap ran
     out or no host answered (both notified)."""
     host = asked
@@ -2447,7 +2509,8 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
         left = max(deadline - time.monotonic(), 1)
         if asked == "auto":
             host, probes, ready = pick(edition, timeout=min(60, left), allow_burst=burst_allowed,
-                                        command=command, needs_vendor=requirement, revision=commit)
+                                        command=command, needs_vendor=requirement, revision=commit,
+                                        needs_toolchain=needs_toolchain, exclude=exclude)
             can_wake_for_vendor = (burst_allowed and any(
                 bhost not in _VENDOR_BLOCK for bhost in active_burst_hosts()))
             if (needs_de25 and host is None and
@@ -2458,7 +2521,7 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
                 return 2
             if not ready and burst_allowed:
                 for bhost in active_burst_hosts():
-                    if bhost in woke or (needs_de25 and bhost in _VENDOR_BLOCK):
+                    if bhost in woke or bhost in exclude or (needs_de25 and bhost in _VENDOR_BLOCK):
                         continue
                     bprobe = next((p for p in probes if p["host"] == bhost), None)
                     if bprobe is not None and "error" not in bprobe:
@@ -2480,6 +2543,12 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
                     refreshed_workload = _workload_for(command, edition, bhost, commit)
                     refreshed["workload"] = refreshed_workload
                     if is_ready(refreshed, edition, refreshed_workload):
+                        if resolve_toolchain_need(needs_toolchain):
+                            ok, reason = host_has_pc386_toolchain(
+                                bhost, commit, timeout=min(60, max(deadline - time.monotonic(), 1)))
+                            if not ok:
+                                print(f"quartus_jobs: {bhost}: toolchain not ready: {reason}", file=sys.stderr)
+                                continue
                         host, ready = bhost, True
                         break
         else:
@@ -2518,6 +2587,14 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
                     return 2
             ready = is_ready(probes[0], edition,
                              _workload_for(command, edition, probes[0]["host"], commit))
+            if ready and resolve_toolchain_need(needs_toolchain):
+                ok, reason = host_has_pc386_toolchain(asked, commit, timeout=min(60, left))
+                if not ok:
+                    print(f"quartus_jobs: {asked}: toolchain not ready: {reason}", file=sys.stderr)
+                    return 75
+        if asked == "auto" and resolve_toolchain_need(needs_toolchain) and not host:
+            print("quartus_jobs: no eligible host has a ready pc386 toolchain", file=sys.stderr)
+            return 75
         if all("error" in p for p in probes):
             print("quartus_jobs: no build host answered: " + "; ".join(p["error"] for p in probes),
                   file=sys.stderr, flush=True)
@@ -2563,9 +2640,32 @@ def _dispatch(target: list[str], script: str = "") -> subprocess.Popen:
     return process
 
 
+# A seal harness that finds no usable toolchain slot refuses with exit 75 and
+# says so, e.g. "no ready pc386-lock Yosys slot on <host>" (written to
+# $FES_QUARTUS_RUN_DIR/result/refused and, through tee, to job.log). Other
+# exit-75 refusals (low disk space, a missing vendor archive) are not retried.
+CAPABILITY_REFUSAL = re.compile(r"no ready\b.*\bslot\b|toolchain not ready|install is not ready",
+                               re.IGNORECASE)
+
+
+def remote_capability_refusal(host: str, run_dir: str, timeout: float = 30) -> bool:
+    """Whether the finished run on *host* refused for a missing toolchain slot."""
+    q = shlex.quote
+    script = (f"cat {q(run_dir)}/result/refused {q(run_dir)}/job.log 2>/dev/null; "
+              f"grep -hs . {q(run_dir)}/result.json 2>/dev/null; true\n")
+    target = ["bash", "-s"] if host == local_host() else [*SSH, host, "bash -s"]
+    try:
+        with quartus_tools.stdin_program():
+            result = subprocess.run(target, input=script, text=True, capture_output=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return CAPABILITY_REFUSAL.search(result.stdout or "") is not None
+
+
 def remote(edition: str, host: str, revision: str, label: str, command: list[str],
            cap_minutes: float = DEFAULT_CAP_MINUTES, *, allow_burst: bool = True,
-           needs_vendor: str | None = None) -> int:
+           needs_vendor: str | None = None, needs_toolchain: str | None = None,
+           _excluded: frozenset[str] = frozenset()) -> int:
     if not command:
         raise SystemExit("remote needs a command after --")
     commit = resolve_pushed(revision)
@@ -2589,7 +2689,7 @@ def remote(edition: str, host: str, revision: str, label: str, command: list[str
     try:
         requirement = resolve_vendor_need(needs_vendor, command)
         selected = _select_host(edition, asked, deadline, label, command, commit, allow_burst=allow_burst,
-                                needs_vendor=requirement)
+                                needs_vendor=requirement, needs_toolchain=needs_toolchain, exclude=_excluded)
     except Cancelled as cancelled:
         notify({"host": None, "edition": edition, "label": label, "command": command, "commit": commit,
                 "finished_utc": datetime.now(timezone.utc).isoformat(), "status": "cancelled",
@@ -2670,6 +2770,14 @@ def remote(edition: str, host: str, revision: str, label: str, command: list[str
             "workload": chosen_workload, "reserved_peak_gib": chosen_workload["reserved_peak_gib"],
             "run_dir": run_dir, "finished_utc": datetime.now(timezone.utc).isoformat(),
             "status": status, "exit": code})
+    if (code == 75 and asked == "auto" and resolve_toolchain_need(needs_toolchain)
+            and remote_capability_refusal(host, run_dir)):
+        remaining_minutes = (deadline - time.monotonic()) / 60
+        excluded = _excluded | {host}
+        if remaining_minutes > 0 and set(HOSTS) - excluded:
+            return remote(edition, "auto", revision, label, command, remaining_minutes,
+                          allow_burst=allow_burst, needs_vendor=needs_vendor,
+                          needs_toolchain=needs_toolchain, _excluded=frozenset(excluded))
     return result.returncode
 
 
@@ -2707,6 +2815,7 @@ def main(argv: list[str] | None = None) -> int:
                      help="require this vendor archive on a burst host "
                           "(also FES_QUARTUS_NEEDS_VENDOR; unpacking producers declare "
                           "QUARTUS_NEEDS_VENDOR = \"de25\", sealed entrypoints are registered)")
+    sub.add_argument("--needs-toolchain", choices=("pc386",), default=None)
     sub = commands.add_parser("prune", help="prune or slim completed Quartus run directories")
     sub.add_argument("--runs-root", type=Path, default=Path(os.environ.get("FES_QUARTUS_RUNS_ROOT", RUNS_ROOT)))
     sub.add_argument("--keep-last", type=int, default=argparse.SUPPRESS,
@@ -2731,6 +2840,7 @@ def main(argv: list[str] | None = None) -> int:
                               "(synthesis alone, timing analysis): it may only lower the reservation, "
                               "and a job that grows past it is charged what it uses")
         if name == "remote":
+            sub.add_argument("--needs-toolchain", choices=("pc386",), default=None)
             sub.add_argument("--host", default="auto")
             sub.add_argument("--commit", default="HEAD")
             sub.add_argument("--no-burst", action="store_true",
@@ -2750,7 +2860,7 @@ def main(argv: list[str] | None = None) -> int:
         return status(args.edition)
     if args.action == "pick":
         host, probes, ready = pick(args.edition, allow_burst=not args.no_burst,
-                                   needs_vendor=args.needs_vendor)
+                                   needs_vendor=args.needs_vendor, needs_toolchain=args.needs_toolchain)
         if host is None and not args.json:
             errors = "; ".join(p["error"] for p in probes if "error" in p)
             raise SystemExit("no eligible build host" + (f": {errors}" if errors else ""))
@@ -2790,7 +2900,8 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"quartus_jobs: extra {entry['action']} {entry['path']}")
         return 0
     return remote(args.edition, args.host, args.commit, args.label, command, args.cap_minutes,
-                  allow_burst=not args.no_burst, needs_vendor=getattr(args, "needs_vendor", None))
+                  allow_burst=not args.no_burst, needs_vendor=getattr(args, "needs_vendor", None),
+                  needs_toolchain=getattr(args, "needs_toolchain", None))
 
 
 if __name__ == "__main__":

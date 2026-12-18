@@ -5,12 +5,15 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
 
 from boards.de25nano.producers import build_menu_package as producer
 from boards.de25nano.scanout import min_scanout_findings
+from scripts.verilator_waivers import lint_config
 
 
 def _sha(path):
@@ -290,13 +293,113 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
             with self.assertRaises(producer.BuildError):
                 min_scanout_findings.findings(self.root, bad)
 
-        # Non-standard core (fes.menu) must still fail if CDC-50001 passes with 0 violations.
-        record['parameters']['core_id'] = 'fes.menu'
-        record['parameters']['standard_core'] = False
-        del record['source_inputs']['boards/de25nano/zx81-hps/standard-min-clocks.sdc']
-        (self.root.parent / 'build-inputs.json').write_text(json.dumps(record))
-        with self.assertRaises(producer.BuildError):
-            min_scanout_findings.findings(self.root, drc)
+    def test_non_standard_core_allows_cdc_50001_passing_with_zero_violations_and_fails_closed(self):
+        cdc_50001, cdc_50008, cdc_50102 = _format_cdc_sections()
+        cdc_50001_pass = (
+            '\t\tPASS\nSeverity:\t\tHigh\nNumber of violations: \t0\n'
+            '; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ;\n'
+        )
+        summary = '; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ; High ; 0 ; 0 ; synchronizer ;\n'
+        drc = summary + 'Status:' + '\nStatus:'.join((cdc_50001_pass, cdc_50008, cdc_50102))
+        entries = min_scanout_findings.findings(self.root, drc)
+        self.assertEqual([e['id'] for e in entries], ['CDC-50008', 'CDC-50102'])
+        self.assertEqual([e['violations'] for e in entries], [2, 4])
+        self.assertTrue(all(e['basis'] == min_scanout_findings.POLICY for e in entries))
+
+        # Full menu timing_evidence admits a clean zero-violation CDC-50001 pass.
+        full_drc = self.minimal_signoff_report()
+        full_drc = _replace_section(full_drc, 'CDC-50001', cdc_50001_pass)
+        full_drc = re.sub(r'(?m)^(; CDC-50001 - [^;]+; High\s*;)\s*\d+\s*;', r'\g<1> 0 ;', full_drc)
+        full_drc = full_drc.replace('6 of 85 Rules Failed', '5 of 85 Rules Failed')
+        (self.reports / 'golden_top.tq.drc.signoff.rpt').write_text(full_drc)
+        proof = {
+            'vendor_hdmi_reference': {'policy': producer.async_inputs.vendor_reference.POLICY,
+                                      'independent_pcb_timing_qualified': False},
+            'output_reset_review': {'finding': {'id': 'RDC-50003', 'violations': 1}},
+        }
+        with mock.patch.object(producer.async_inputs, 'verify', return_value=proof):
+            evidence = producer.timing_evidence(self.root, async_review='unit-wiring')
+        self.assertTrue(evidence['package_timing_admission'])
+        self.assertEqual(evidence['failed_rules'], 5)
+        self.assertEqual(evidence['unreviewed_failed_rules'], 0)
+        self.assertEqual({r['id'] for r in evidence['reviewed_findings']},
+                         {'TMC-20011', 'TMC-20012', 'RDC-50003', 'CDC-50008', 'CDC-50102'})
+
+        # Fail closed on missing section, non-PASS status, non-zero violations,
+        # waived summary, detail rows present, duplicate sections, or summary tampering.
+        bad_cases = (
+            'Status:' + '\nStatus:'.join((cdc_50008, cdc_50102)),
+            drc.replace('\t\tPASS\n', '\t\tFAIL\n'),
+            drc.replace('Number of violations: \t0\n', 'Number of violations: \t1\n'),
+            drc.replace('High ; 0 ; 0 ;', 'High ; 1 ; 0 ;'),
+            drc.replace('High ; 0 ; 0 ;', 'High ; 0 ; 1 ;'),
+            drc.replace(
+                '; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ;\n',
+                '; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ;\n; '
+                + ' ; '.join(min_scanout_findings.CDC_50001_HEADER) + ' ;\n',
+            ),
+            drc.replace(
+                '; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ;\n',
+                '; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ;\n'
+                '; extra ; row ; a ; b ; Asynchronous transfer ; ;\n',
+            ),
+            drc + '\nStatus:' + cdc_50001_pass,
+            'Status:' + '\nStatus:'.join((
+                cdc_50001,
+                '\t\tPASS\nSeverity:\t\tLow\nNumber of violations: \t0\n'
+                '; CDC-50008 - CDC Bus Constructed with Multi-bit Synchronizer Chains ;\n',
+                cdc_50102,
+            )),
+            'Status:' + '\nStatus:'.join((
+                cdc_50001,
+                cdc_50008,
+                '\t\tPASS\nSeverity:\t\tLow\nNumber of violations: \t0\n'
+                '; CDC-50102 - Synchronizer after CDC Topology with Control Signal ;\n',
+            )),
+        )
+        for bad in bad_cases:
+            with self.subTest(bad=bad[:120]), self.assertRaises(producer.BuildError):
+                min_scanout_findings.findings(self.root, bad)
+
+    def test_sdc_files_keep_exact_24_reg_frame_end_meta_and_optional_ack_guard(self):
+        scanout = Path(__file__).resolve().parents[1] / 'boards/de25nano/scanout'
+        rtl = (scanout / 'fes_de25_min_scanout.v').read_text()
+        self.assertNotIn('noprune', rtl)
+        self.assertIn('g_complete_frame_ack', rtl)
+        self.assertIn('g_no_complete_frame_ack', rtl)
+        self.assertIn('parameter integer FIFO_ADDR_BITS = 11', rtl)
+        self.assertIn("parameter [8:0] MAX_OUTSTANDING_BEATS = 9'd511", rtl)
+        hw_tcl = (scanout / 'fes_de25_min_scanout_hw.tcl').read_text()
+        self.assertIn('add_parameter FIFO_ADDR_BITS INTEGER 11', hw_tcl)
+        for name in ('clocks_min.sdc', 'clocks_min_dreamcast.sdc'):
+            text = (scanout / name).read_text()
+            with self.subTest(sdc=name):
+                self.assertNotIn('minimum', text)
+                self.assertIn('[_min_scanout_logical_regs $min_base [list $src] 12 ', text)
+                self.assertIn('[get_collection_size $dst_regs] != 12 || [get_collection_size $dst_pins] != 12', text)
+                self.assertNotIn('[_min_scanout_logical_regs $min_base [list $src] 10 ', text)
+                self.assertIn('{frame_underflow_cap fault_h_cap[*] fault_v_cap[*] fault_lane_cap[*]} 24', text)
+                self.assertNotIn('{frame_complete_ok_cap frame_underflow_cap fault_h_cap[*] fault_v_cap[*] fault_lane_cap[*]}', text)
+                self.assertIn('g_complete_frame_ack|frame_complete_ok_pix', text)
+                self.assertIn('g_complete_frame_ack|frame_complete_ok_cap', text)
+
+    @unittest.skipUnless(shutil.which('verilator'), 'Verilator is required to lint fes_de25_min_scanout')
+    def test_fes_de25_min_scanout_lints_clean_for_both_ack_modes(self):
+        misteross = Path(__file__).resolve().parents[1]
+        scanout = misteross / 'boards/de25nano/scanout'
+        for params in (
+            ("-GCOMPLETE_FRAME_ACK=1'b0", "-GCROP_RESET_SYNC=1'b0"),
+            ("-GCOMPLETE_FRAME_ACK=1'b1", "-GCROP_RESET_SYNC=1'b0"),
+            ("-GCOMPLETE_FRAME_ACK=1'b1", "-GCROP_RESET_SYNC=1'b1"),
+        ):
+            with self.subTest(params=params):
+                result = subprocess.run(
+                    ['verilator', *lint_config(), '--lint-only', '--top-module', 'fes_de25_min_scanout',
+                     '-Wall', '-Wno-UNUSEDSIGNAL', '-Wno-DECLFILENAME', '-Wno-SYNCASYNCNET',
+                     '-I' + str(scanout), *params, str(scanout / 'fes_de25_min_scanout.v')],
+                    cwd=misteross, capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr[-2000:])
 
 
 if __name__ == '__main__':

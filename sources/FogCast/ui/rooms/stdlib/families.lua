@@ -158,6 +158,12 @@ end
 
 function M.count_known() return not kit_error and next(overfull) == nil end
 
+-- library_failed is true when the last library read failed, so a caller
+-- can tell an unreachable library from one with nothing to count.
+function M.library_failed()
+  return library_err ~= nil
+end
+
 -- Host machine readiness, title counts and the independent kit shelf all
 -- settle before the opening focus is chosen.
 function M.settled()

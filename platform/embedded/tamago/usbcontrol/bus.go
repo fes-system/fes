@@ -162,6 +162,30 @@ func (b *BusHost) HasActiveSplit() bool {
 	return b.splitState(true)
 }
 
+// PipeDebug returns bounded channel diagnostics for (addr, epAddr) while the
+// lease is active and uncontended.
+func (b *BusHost) PipeDebug(addr, epAddr uint8) string {
+	if b == nil || b.lease == nil || b.host == nil {
+		return ""
+	}
+	s := b.lease
+	if !s.operation.TryLock() {
+		return ""
+	}
+	defer s.operation.Unlock()
+	if !s.client.operation.TryLock() {
+		return ""
+	}
+	defer s.client.operation.Unlock()
+	if b.checkActiveLocked() != nil {
+		return ""
+	}
+	if dbg, ok := b.host.(interface{ PipeDebug(uint8, uint8) string }); ok {
+		return dbg.PipeDebug(addr, epAddr)
+	}
+	return ""
+}
+
 // NextEvent pops the next queued dynamic attach/detach event while active.
 func (b *BusHost) NextEvent() (usb.HostEvent, bool) {
 	if b == nil || b.lease == nil || b.host == nil {

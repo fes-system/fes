@@ -98,6 +98,15 @@ func NewSession(cfg SessionConfig) (*Session, error) {
 	}, nil
 }
 
+// SetFirmwareWatchdogKick sets an optional watchdog reload hook before serving requests.
+func (s *Session) SetFirmwareWatchdogKick(kick func() error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gp != nil {
+		s.gp.kick = kick
+	}
+}
+
 // Start loads bundle's static base bitstream, opens persistent 720p60 scanout,
 // and performs the initial cold freeze+reconfig into the idle persona (0xc0030001).
 func (s *Session) Start(ctx context.Context, bundle *Bundle) error {
@@ -171,6 +180,10 @@ func (s *Session) Start(ctx context.Context, bundle *Bundle) error {
 // partially reconfigures the PR slot into personaIDOrCoreID while 720p60 HDMI scanout
 // remains live, discovers the new GP persona, and releases execution.
 func (s *Session) SwitchPersona(ctx context.Context, personaIDOrCoreID string, requiresHPSWindow bool) (protocol.HdmiPrShellStatus, error) {
+	return s.SwitchPersonaWithFirmware(ctx, personaIDOrCoreID, requiresHPSWindow, nil)
+}
+
+func (s *Session) SwitchPersonaWithFirmware(ctx context.Context, personaIDOrCoreID string, requiresHPSWindow bool, firmware []byte) (protocol.HdmiPrShellStatus, error) {
 	if s == nil {
 		return protocol.HdmiPrShellStatus{}, fmt.Errorf("%w: nil session", ErrInvalidRequest)
 	}
@@ -189,6 +202,17 @@ func (s *Session) SwitchPersona(ctx context.Context, personaIDOrCoreID string, r
 	}
 	if target.HardwareID == IdlePersonaID && requiresHPSWindow {
 		return s.statusLocked(), fmt.Errorf("%w: idle persona cannot claim an HPS DDR window", ErrInvalidRequest)
+	}
+	if target.HardwareID == IdlePersonaID && len(firmware) != 0 {
+		return s.statusLocked(), fmt.Errorf("%w: idle persona cannot accept firmware", ErrInvalidRequest)
+	}
+	// Validate the snapshot before disturbing the currently running persona.
+	required := map[string]int{"fes.spectrum": 16384, "fes.c64": 36864, "fes.pcxt-dos": 73728, "fes.atari-st": 196608, "fes.apple2": 16384}[target.CoreID]
+	if required == 0 && len(firmware) != 0 {
+		return s.statusLocked(), fmt.Errorf("%w: persona does not accept firmware", ErrInvalidRequest)
+	}
+	if required != 0 && len(firmware) != required {
+		return s.statusLocked(), fmt.Errorf("%w: persona requires %d firmware bytes, got %d", ErrInvalidRequest, required, len(firmware))
 	}
 	if requiresHPSWindow && s.hpsWindow == nil {
 		return s.statusLocked(), fmt.Errorf("%w: HPS DDR window is unavailable", ErrInvalidRequest)
@@ -264,6 +288,15 @@ func (s *Session) SwitchPersona(ctx context.Context, personaIDOrCoreID string, r
 				return s.statusLocked(), err
 			}
 		}
+		started := time.Now()
+		progress := func(step string, off int) {
+			fmt.Println(firmwareProgressMarker(step, target.ID, off, len(firmware), time.Since(started)))
+		}
+		if err := s.gp.loadFirmware(ctx, firmware, progress); err != nil {
+			s.poisoned = true
+			return s.statusLocked(), err
+		}
+		progress("release", len(firmware))
 		if err := s.gp.Release(ctx); err != nil {
 			s.poisoned = true
 			return s.statusLocked(), err
@@ -430,4 +463,16 @@ func (s *Session) statusLocked() protocol.HdmiPrShellStatus {
 		st.Personas = []string{}
 	}
 	return st
+}
+
+func firmwareProgressMarker(step, id string, off, size int, elapsed time.Duration) string {
+	ms := elapsed.Milliseconds()
+	if step == "ready" {
+		rate := int64(0)
+		if elapsed > 0 {
+			rate = int64(float64(off) / elapsed.Seconds())
+		}
+		return fmt.Sprintf("FES_NATIVE_PR_SHELL_FIRMWARE step=%s id=%s off=%d bytes=%d elapsed_ms=%d bytes_per_s=%d", step, id, off, size, ms, rate)
+	}
+	return fmt.Sprintf("FES_NATIVE_PR_SHELL_FIRMWARE step=%s id=%s off=%d bytes=%d elapsed_ms=%d", step, id, off, size, ms)
 }

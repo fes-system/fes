@@ -511,14 +511,18 @@ module pcp5_ram #(
     input logic [3:0] d_early_second,
     output logic [31:0] d_early_second_rdata,
     // The single-line store taken on this edge carries a second dword,
-    // d_second_wdata at offset d_early_second of the same line.
+    // d_second_wdata at offset d_store_second of the same line.
     input logic d_store_pair,
+    input logic [3:0] d_store_second,
     input logic [31:0] d_second_wdata,
     input logic [3:0] d_be,
     output logic d_ready, d_read_done,       // d_read_done: this clock returns registered read data
     // The write buffer takes a single-line store on this edge, and still
     // holds one the bus has not accepted.
     output logic d_store_taken, store_pending,
+    // The buffer will take a detached store offered two clocks from now,
+    // and one more that may come on the clock between.
+    output logic store_room,
     // The lines of the acknowledged stores still in the write buffer: the
     // one on the bus, if acknowledged, and those waiting behind it.
     output logic [WB_CAP:0] acked_pending,
@@ -559,16 +563,30 @@ module pcp5_ram #(
     wire [4:0] offset = {1'b0,d_addr[3:0]};
     wire [31:0] low_read = 32'(d_line_data >> {offset[3:0],3'b000});
     wire [31:0] high_read = d_line_data[31:0] << ((5'd16-offset)*8);
-    wire [159:0] shifted_write = {128'b0,d_wdata} << {offset[3:0],3'b000};
-    wire [15:0] second_mask = d_store_pair ? 16'hf << d_early_second : 16'd0;
-    wire [127:0] second_write = {96'b0,d_second_wdata} << {d_early_second,3'b000};
+    wire [15:0] second_mask = d_store_pair ? 16'hf << d_store_second : 16'd0;
     wire [15:0] store_be = second ? {12'b0,mask[19:16]} : mask[15:0] | second_mask;
+    // Every consumer of store_data writes only the lanes of store_be, and a
+    // dword written at a byte offset puts each of its bytes in the lanes
+    // congruent to that byte's place modulo four, in this line and in the
+    // next. So each store's dword is turned by its offset within a dword and
+    // repeated across the line, rather than shifted by its offset in it.
+    wire [31:0] turned_write = 32'({d_wdata,d_wdata} >> {3'd4-{1'b0,offset[1:0]},3'b000});
+    wire [31:0] turned_second = 32'({d_second_wdata,d_second_wdata} >> {3'd4-{1'b0,d_store_second[1:0]},3'b000});
     logic [127:0] store_data;
-    always_comb begin
-        store_data = second ? {96'b0,shifted_write[159:128]} : shifted_write[127:0];
+    always_comb
         for (int lane=0; lane<16; lane++)
-            if (second_mask[lane]) store_data[8*lane+:8] = second_write[8*lane+:8];
-    end
+            store_data[8*lane+:8] = second_mask[lane] ? turned_second[8*(lane%4)+:8] : turned_write[8*(lane%4)+:8];
+`ifndef SYNTHESIS
+    // The enabled lanes hold what the line-wide shifts would put there.
+    wire [159:0] shifted_write = {128'b0,d_wdata} << {offset[3:0],3'b000};
+    wire [127:0] second_write = {96'b0,d_second_wdata} << {d_store_second,3'b000};
+    always_comb
+        for (int lane=0; lane<16; lane++)
+            if (store_be[lane])
+                assert (store_data[8*lane+:8] == (second_mask[lane] ? second_write[8*lane+:8] :
+                                                  second ? shifted_write[128+8*(lane%4)+:8] : shifted_write[8*lane+:8]) ||
+                        (second && lane >= 4));
+`endif
 
     // The write buffer: at most WB_CAP stores, counting the one on the bus,
     // leave in the order taken (the P5 has two; PCP5 may run faster). With
@@ -652,8 +670,10 @@ module pcp5_ram #(
     wire [3:0] early_dwords = load_dwords(d_early_offset) | load_dwords(d_early_second);
     wire read_hit = !split_store && !pending_at(d_line, late_dwords) &&
                     !data_response && d_valid && !d_write && d_hit;
+    // A store offered on this clock reads nothing, and is not yet in the
+    // line: whoever reads beside it orders the two.
     wire early_hit = !pending_at(d_early_line, early_dwords) && !second &&
-                     !data_response && d_early_read && !d_valid && d_early_match;
+                     !data_response && d_early_read && !(d_valid && !d_write) && d_early_match;
     // The placed scalar design's worst path traversed instruction alignment,
     // the effective address, cached data shift and x87 operand conversion
     // inside one edge. A registered response ends the data path here.
@@ -680,6 +700,7 @@ module pcp5_ram #(
     wire merge_take = store_offered && !direct_store && merge_store;
     wire buffer_take = store_offered && !direct_store && !merge_store && buffer_store;
     assign store_pending = state == SEND_WRITE || waiting[0];
+    assign store_room = 32'(waiting_count) + 2 < WB_CAP;
     assign acked_pending = {waiting, state == SEND_WRITE && bus_detached};
     assign acked_line = {waiting_line, bus_line};
 

@@ -644,7 +644,7 @@ def run_tenfoot_program(ctx):
                 "FES_LIVE_SSH_PASS": ssh_password,
             }
             ctx.checked("live-ssh-check",
-                        ["go", "test", "-v", "-count=1", "-run", "^TestLiveSSH$", "./sshd"],
+                        ["go", "test", "-v", "-count=1", "-timeout", "25s", "-run", "^TestLiveSSH$", "./sshd"],
                         extra_env=ssh_env)
             record["ssh"] = {"port": 2222, "host_port": ssh_host_port, "live_check": "passed"}
             guest.press("right")

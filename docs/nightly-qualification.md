@@ -292,9 +292,10 @@ On Powerboat install `nightly-kit-launch.py` at the client's SSH entry point,
 the launcher checks the binding and main ancestry, then loads the worker,
 receipt validator and smoke adapters from a private checkout of that SHA.
 HILQ owns the kit claims and restore.
-A `DE10` requirement expands to B then A. A `DE25` requirement names both
-DE25 kits, and the worker asks `scripts/powerboat/de25_pool.py` which kit has
-HDMI capture. Capture defaults to J8G (`D25`, serial `TRWU8J8G`). An
+A `DE10` requirement expands to B then A. A `DE25` requirement uses
+`scripts/powerboat/de25_pool.py` to discover DE25 kits from
+`DE25_KIT_STATUS_DIR` (default `~/kit-status/de25-<SERIAL>-STATUS.md`) and choose
+capture order. Capture defaults to J8G (`TRWU8J8G`). An
 automatically expanded DE25 video cell runs on that capture kit and waits for
 it. Every DE25 cell is a video cell unless its request sets `hil.video` to
 `false`. A no-video cell prefers the kit without capture (CBL while capture

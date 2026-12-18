@@ -5,6 +5,7 @@ exercises the matching rules and never stands in for a fitted report.
 """
 from contextlib import nullcontext
 import csv
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -524,9 +525,10 @@ class RetimedTensionProofTests(unittest.TestCase):
 
 
 class MachineFindingsTests(unittest.TestCase):
-    def capture(self):
-        return [cdc(f'frame_width[{i}]', f'machine_presenter_latest_width[{i}]') for i in range(10)] + [
-            cdc(f'frame_height[{i}]', f'machine_presenter_latest_height[{i}]') for i in range(10)]
+    def window_base_rows(self):
+        w = S.replace('system|', '') + 'window_control|'
+        return [[w + f'base_lo[{i}]', w + f'base_machine[{i}]', TABLE.SYS, MACHINE, 'Asynchronous transfer', '']
+                for i in (13, 14, 15, 16, 22, 28, 29, 30, 31)]
 
     def bases(self, *names):
         return [b for b in TABLE.BASES if b['name'] in names]
@@ -556,31 +558,36 @@ class MachineFindingsTests(unittest.TestCase):
                          {'small-rams': 1, 'f2sdram-write-rsp-fifo': 1})
 
     def test_every_row_matches_exactly_one_basis_with_its_constraint(self):
-        drc = report({'CDC-50001': (CDC, self.capture())})
-        [entry] = mf.review(drc, sdc_text(), self.bases('presenter-capture'))
-        self.assertEqual((entry['id'], entry['violations'], entry['basis']), ('CDC-50001', 20, mf.POLICY))
+        drc = report({'CDC-50001': (CDC, self.window_base_rows())})
+        [entry] = mf.review(drc, sdc_text(), self.bases('window-base'))
+        self.assertEqual((entry['id'], entry['violations'], entry['basis']), ('CDC-50001', 9, mf.POLICY))
         [group] = entry['groups']
-        self.assertEqual((group['name'], group['rows']), ('presenter-capture', 20))
-        self.assertIn('machine_presenter_sequence_sync', group['qualifier'])
-        self.assertTrue(any('frame_sequence' in line for line in group['constraint']))
+        self.assertEqual((group['name'], group['rows']), ('window-base', 9))
+        self.assertIn('granted_sync', group['qualifier'])
+        self.assertTrue(any('base_lo' in line for line in group['constraint']))
 
     def test_an_unreviewed_row_a_wrong_count_a_wrong_clock_or_a_missing_constraint_refuses(self):
-        bases = self.bases('presenter-capture')
-        extra = self.capture() + [[S.replace('system|', '') + 'window_control|base_lo[3]',
-                                   S.replace('system|', '') + 'arbiter|w_address[3]',
-                                   'pll_inst|iopll_0_outclk0', MACHINE, 'Asynchronous transfer', '']]
+        bases = self.bases('window-base')
+        w = S.replace('system|', '') + 'window_control|'
+        rows = self.window_base_rows()
+        extra = rows + [[w + 'base_lo[3]', S.replace('system|', '') + 'arbiter|w_address[3]',
+                         TABLE.SYS, MACHINE, 'Asynchronous transfer', '']]
         with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
             mf.review(report({'CDC-50001': (CDC, extra)}), sdc_text(), bases)
-        with self.assertRaisesRegex(mf.BuildError, 'covers 19 rows, reviewed 20'):
-            mf.review(report({'CDC-50001': (CDC, self.capture()[:-1])}), sdc_text(), bases)
-        reversed_clock = self.capture()[:-1] + [cdc('frame_height[9]', 'machine_presenter_latest_height[9]',
-                                                    PIXEL, MACHINE)]
+        wr_gray_hdr = ['Source Nodes', 'Synchronization Nodes', 'From Clock', 'To Clock', 'Chain Length', 'Waived']
+        m = S.replace('system|', '') + 'display|memory|'
+        wr_gray_row = [m + 'wr_gray_sys[*]', m + 'wr_gray_sync0[*]', TABLE.SYS, PIXEL, '2', '']
+        with self.assertRaisesRegex(mf.BuildError, 'covers 2 rows, reviewed 1'):
+            mf.review(report({'CDC-50008': (wr_gray_hdr, [wr_gray_row, wr_gray_row])}, severity='Low'),
+                      sdc_text(), self.bases('min-scanout-wr-gray'))
+        reversed_clock = rows[:-1] + [[w + 'base_lo[31]', w + 'base_machine[31]',
+                                       MACHINE, TABLE.SYS, 'Asynchronous transfer', '']]
         with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
             mf.review(report({'CDC-50001': (CDC, reversed_clock)}), sdc_text(), bases)
-        missing = sdc_text().replace(TABLE.CAPTURE_SDC[2] + '\n', '')
+        missing = sdc_text().replace(TABLE.WINDOW_BASE_SDC[0] + '\n', '')
         with self.assertRaisesRegex(mf.BuildError, 'not in the compiled SDC'):
-            mf.review(report({'CDC-50001': (CDC, self.capture())}), missing, bases)
-        waived = self.capture()
+            mf.review(report({'CDC-50001': (CDC, rows)}), missing, bases)
+        waived = list(rows)
         waived[0] = waived[0][:-1] + ['Yes']
         with self.assertRaisesRegex(mf.BuildError, 'waived'):
             mf.review(report({'CDC-50001': (CDC, waived)}), sdc_text(), bases)
@@ -849,30 +856,7 @@ class MachineFindingsTests(unittest.TestCase):
             drc, TABLE.CPU_CONTROL_TENSION, TABLE.RETIMED_CONTROL_TENSION,
             TABLE.BIU_RESET_FIT_PROOF), tuple(row[0] for row in rows))
 
-    def test_the_toggle_basis_needs_its_direction_and_the_board_assignments(self):
-        rows = [cdc('machine_frame_sequence[0]', 'machine_presenter_sequence_sync[0]'),
-                cdc('machine_presenter_loaded_flag', 'machine_presenter_loaded_sync[0]'),
-                cdc('machine_presenter_request_toggle', 'machine_presenter_request_sync[0]', PIXEL, MACHINE)]
-        bases = self.bases('presenter-sequence-toggle', 'presenter-loaded-toggle', 'presenter-toggle-to-machine')
-        [entry] = mf.review(report({'CDC-50002': (CDC, rows)}), sdc_text(), bases)
-        self.assertEqual([g['rows'] for g in entry['groups']], [1, 1, 1])
-        # Each toggle's SDC cuts bit 0 into the first stage only.
-        for label, row in (('a later sequence bit', cdc('machine_frame_sequence[3]', 'machine_presenter_sequence_sync[0]')),
-                           ('a later stage', cdc('machine_frame_sequence[0]', 'machine_presenter_sequence_sync[1]')),
-                           ('an indexed loaded flag', cdc('machine_presenter_loaded_flag[0]',
-                                                          'machine_presenter_loaded_sync[0]')),
-                           ('one toggle into another\'s synchroniser',
-                            cdc('machine_frame_sequence[0]', 'machine_presenter_loaded_sync[0]'))):
-            with self.subTest(label), self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
-                mf.review(report({'CDC-50002': (CDC, rows[:1] + [row] + rows[2:])}), sdc_text(), bases)
-        rows[2] = cdc('machine_presenter_request_toggle', 'machine_presenter_request_sync[0]')
-        with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
-            mf.review(report({'CDC-50002': (CDC, rows)}), sdc_text(), bases)
-        qsf = ''.join('set_instance_assignment -name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS '
-                      f'-to "{S}{name}"\n' for name in TABLE.TOGGLE_ASSIGNMENT)
-        mf.assignments(qsf, TABLE.TOGGLE_ASSIGNMENT)
-        with self.assertRaisesRegex(mf.BuildError, 'machine_presenter_loaded_sync'):
-            mf.assignments(qsf.replace('machine_presenter_loaded_sync', 'other'), TABLE.TOGGLE_ASSIGNMENT)
+    def test_board_assignments_for_models(self):
         from boards.de25nano.producers import build_pc386_package as pc386
         spec = pc386.MACHINE.spec(ROOT)
         self.assertEqual({node for option, _, node in spec.ASSIGNMENTS if option == 'SYNCHRONIZER_IDENTIFICATION'},
@@ -897,12 +881,6 @@ class MachineFindingsTests(unittest.TestCase):
         with self.assertRaisesRegex(mf.BuildError, 'basis table'):
             mf.sources({'source_inputs': {**record['source_inputs'], TABLE.TABLE: '0' * 64}}, TABLE)
 
-    def presenter_cdc_50001(self):
-        return self.capture() + [
-            cdc(f'machine_presenter_epoch[{i}]', f'machine_presenter_f_epoch[{i}]', PIXEL, MACHINE)
-            for i in range(35)] + [
-            cdc(f'machine_presenter_loaded_in[{i}]', f'machine_presenter_loaded[{i}]') for i in range(12)]
-
     def window_groups(self, rows):
         [entry] = mf.review(report({'CDC-50001': (CDC, rows)}), sdc_text(), TABLE.BASES)
         return {g['name']: g['rows'] for g in entry['groups'] if g['name'].startswith('window-')}
@@ -916,9 +894,11 @@ class MachineFindingsTests(unittest.TestCase):
                  for i in range(5)]
         duplicate = [[w + 'base_lo[20]~DUPLICATE', w + 'base_machine[20]', TABLE.SYS, MACHINE,
                       'Asynchronous transfer', '']]
-        presenter = self.presenter_cdc_50001()
-        self.assertEqual(self.window_groups(presenter), {'window-base': 0, 'window-fault-record': 0})
-        self.assertEqual(self.window_groups(presenter + base + fault + duplicate),
+        underflow = [S.replace('system|', '') + 'display|memory|frame_underflow_pix',
+                     S.replace('system|', '') + 'display|memory|frame_underflow_cap',
+                     PIXEL, TABLE.SYS, 'Asynchronous transfer', '']
+        self.assertEqual(self.window_groups([underflow]), {'window-base': 0, 'window-fault-record': 0})
+        self.assertEqual(self.window_groups([underflow] + base + fault + duplicate),
                          {'window-base': 10, 'window-fault-record': 5})
         unreviewed = {
             'a base_lo outside window_control': [S + 'base_lo[13]', w + 'base_machine[13]', TABLE.SYS, MACHINE],
@@ -942,10 +922,10 @@ class MachineFindingsTests(unittest.TestCase):
         }
         for label, row in unreviewed.items():
             with self.subTest(label), self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
-                self.window_groups(presenter + base + [row + ['Asynchronous transfer', '']])
+                self.window_groups(base + [row + ['Asynchronous transfer', '']])
         for basis, line in (('window-base', TABLE.WINDOW_BASE_SDC[0]), ('window-fault-record', TABLE.WINDOW_FAULT_SDC[0])):
             with self.subTest(basis), self.assertRaisesRegex(mf.BuildError, basis + ' constraint not in the compiled SDC'):
-                mf.review(report({'CDC-50001': (CDC, presenter)}), sdc_text().replace(line + '\n', ''), TABLE.BASES)
+                mf.review(report({'CDC-50001': (CDC, base)}), sdc_text().replace(line + '\n', ''), TABLE.BASES)
 
     def test_every_crossing_basis_admits_only_registers_its_sdc_collects(self):
         # A row a crossing basis admits must be a launch and a capture of one SDC entry the basis quotes,
@@ -980,9 +960,6 @@ class MachineFindingsTests(unittest.TestCase):
                 launches = ['display|memory|' + p for p in entry['src'].split()]
                 captures = ['display|memory|' + p for p in entry['dst'].split()]
                 entries.setdefault(entry['label'], []).append((launches, captures))
-        launch = re.search(r'set launches \[get_registers "\$\{base\}\|(system\|reset)"\]', text).group(1)
-        head = re.search(r'"\$\{base\}\|(system\|machine_pixel_reset_sync\[0\])\|d"', text).group(1)
-        entries['pixel_reset'] = [([launch], [head])]
 
         def collects(globs, name):
             return any(re.fullmatch(re.escape(g).replace(r'\*', '[^ ]*'), name) for g in globs)
@@ -994,8 +971,10 @@ class MachineFindingsTests(unittest.TestCase):
                     '[3]~_Duplicate', '[3]~_Duplicate_1', '[3]~DUPLICATE~_Duplicate1', '_q', '[3]_q']
         corpus = [stem + suffix for stem in sorted(stems) for suffix in suffixes]
         bases = [b for b in TABLE.BASES if b['rule'].startswith('CDC-') and b['sdc']]
-        self.assertEqual(len(bases), 17)
+        self.assertEqual(len(bases), 10)
         min_labels = {
+            'min-scanout-frame-started-ok': ['frame_start_ok'],
+            'min-scanout-frame-underflow': ['frame_end_meta'],
             'min-scanout-wr-gray': ['wr_gray'],
             'min-scanout-rd-gray': ['rd_gray'],
             'min-scanout-arm-crop': ['arm_crop'],
@@ -1007,8 +986,6 @@ class MachineFindingsTests(unittest.TestCase):
             quoted = min_labels.get(basis['name']) or [
                 label for line in basis['sdc'] if not line.lstrip().startswith('if ')
                 for label in re.findall(r'^\s*(\w+) \{', line)]
-            if basis['name'] == 'pixel-reset':
-                quoted = ['pixel_reset']
             # Each quoted label names one entry (the GP blocks reuse theirs, but no basis quotes them).
             self.assertTrue(quoted and all(len(entries.get(label, ())) == 1 for label in quoted), (basis['name'], quoted))
             sources = [n for n in corpus if re.fullmatch(basis['match'][0], prefix + n)]
@@ -1036,7 +1013,7 @@ class MachineFindingsTests(unittest.TestCase):
         ]
         entries = mf.review(report({'CDC-50008': (cdc_50008_hdr, rows_50008),
                                     'CDC-50102': (cdc_50102_hdr, rows_50102)}, severity='Low'),
-                            sdc_text(), TABLE.BASES_NO_PRESENTER)
+                            sdc_text(), TABLE.BASES)
         by_rule = {e['id']: {g['name']: g['rows'] for g in e['groups']} for e in entries}
         self.assertEqual(by_rule, {
             'CDC-50008': {'min-scanout-wr-gray': 1, 'min-scanout-rd-gray': 1},
@@ -1046,12 +1023,12 @@ class MachineFindingsTests(unittest.TestCase):
         bad_dir = [rows_50008[0], [m + 'rd_gray_pix[*]', m + 'rd_gray_sync0[*]', TABLE.SYS, PIXEL, '2', '']]
         with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
             mf.review(report({'CDC-50008': (cdc_50008_hdr, bad_dir)}, severity='Low'),
-                      sdc_text(), TABLE.BASES_NO_PRESENTER)
+                      sdc_text(), TABLE.BASES)
         bad_node = [rows_50102[0], [S + 'fault_h_pix[*]', m + 'fault_h_cap[*]', PIXEL, TABLE.SYS,
                                     '2', 'CE-Type CDC Bus', '11', ''], *rows_50102[2:]]
         with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
             mf.review(report({'CDC-50102': (cdc_50102_hdr, bad_node)}, severity='Low'),
-                      sdc_text(), TABLE.BASES_NO_PRESENTER)
+                      sdc_text(), TABLE.BASES)
 
     def test_a_rule_that_passed_has_no_entry(self):
         self.assertEqual(mf.review(report({'CDC-50001': (CDC, [])}), sdc_text(), TABLE.BASES), [])
@@ -1077,15 +1054,121 @@ class MachineFindingsTests(unittest.TestCase):
         self.assertEqual(pc386.MACHINE.spec(ROOT).record_parameters(ROOT)['signoff_findings_review_policy'],
                          mf.POLICY)
 
-    def test_presenter_removed_record_selects_reduced_bases_and_no_toggle_assignment(self):
+    def test_select_bases_and_toggle_assignment_reflect_presenter_free_table(self):
         removed = {'parameters': {'core_id': 'fes.pc386', 'presenter_removed': True}}
-        kept = {'parameters': {'core_id': 'fes.pc386'}}
+        self.assertEqual(TABLE.TOGGLE_ASSIGNMENT, ())
         self.assertEqual(TABLE.toggle_assignment(removed), ())
-        self.assertEqual(TABLE.toggle_assignment(kept), TABLE.TOGGLE_ASSIGNMENT)
-        selected = TABLE.select_bases(removed)
-        self.assertLess(len(selected), len(TABLE.BASES))
-        self.assertTrue(TABLE.PRESENTER_BASIS_NAMES.isdisjoint({entry['name'] for entry in selected}))
-        self.assertEqual(TABLE.select_bases(kept), TABLE.BASES)
+        self.assertIs(TABLE.select_bases(removed), TABLE.BASES)
+
+    def test_spectrum_and_c64_admit_the_scanout_frame_underflow_row(self):
+        """The fes.spectrum@48 CDC-50001 row, matched the way ramtest names this scanout.
+
+        #336 did not retarget frame_underflow_pix/cap. C64 also admits the
+        # frame_started_ok flag; Spectrum's report contains only underflow.
+        """
+        prefix = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory|'
+        sys_clock = 'pll_inst|iopll_0_outclk0'
+        underflow = [prefix + 'frame_underflow_pix', prefix + 'frame_underflow_cap',
+                     PIXEL, sys_clock, 'Asynchronous transfer', '']
+        started = [prefix + 'frame_started_ok_pix', prefix + 'frame_started_ok_cap',
+                   PIXEL, sys_clock, 'Asynchronous transfer', '']
+        ramtest = mf.bases('fes.ramtest')
+        ram_by_name = {basis['name']: basis for basis in ramtest.BASES}
+        rejected = {
+            'frame_complete_ok, not part of this review': [
+                prefix + 'frame_complete_ok_pix', prefix + 'frame_complete_ok_cap',
+                PIXEL, sys_clock, 'Asynchronous transfer', ''],
+            'the underflow flag without the display|memory hierarchy': [
+                prefix.replace('display|memory|', '') + 'frame_underflow_pix',
+                prefix.replace('display|memory|', '') + 'frame_underflow_cap',
+                PIXEL, sys_clock, 'Asynchronous transfer', ''],
+            'clocks reversed': [
+                prefix + 'frame_underflow_pix', prefix + 'frame_underflow_cap',
+                sys_clock, PIXEL, 'Asynchronous transfer', ''],
+            'a fitter duplicate, outside the named registers': [
+                prefix + 'frame_underflow_pix~DUPLICATE', prefix + 'frame_underflow_cap',
+                PIXEL, sys_clock, 'Asynchronous transfer', ''],
+        }
+        for core, sdc_name in (('fes.spectrum', 'spectrum/spectrum-clocks.sdc'),
+                               ('fes.c64', 'c64/c64-clocks.sdc')):
+            table = mf.bases(core)
+            by_name = {basis['name']: basis for basis in table.BASES}
+            names = ('min-scanout-frame-underflow',)
+            if core == 'fes.c64':
+                names += ('min-scanout-frame-started-ok',)
+            else:
+                self.assertNotIn('min-scanout-frame-started-ok', by_name)
+            for name in names:
+                self.assertEqual(by_name[name]['count'], 1)
+                self.assertEqual(by_name[name]['match'], ram_by_name[name]['match'])
+                self.assertEqual(by_name[name]['qualifier'], ram_by_name[name]['qualifier'])
+                self.assertEqual(by_name[name]['sdc'], ram_by_name[name]['sdc'])
+            sdc = (ROOT / 'boards/de25nano' / sdc_name).read_text()
+            rows = [underflow, started] if core == 'fes.c64' else [underflow]
+            [entry] = mf.review(report({'CDC-50001': (CDC, rows)}), sdc, table.BASES)
+            groups = {group['name']: group['rows'] for group in entry['groups']}
+            self.assertEqual(groups['min-scanout-frame-underflow'], 1, core)
+            if core == 'fes.c64':
+                self.assertEqual(groups['min-scanout-frame-started-ok'], 1, core)
+            self.assertEqual(groups['window-base'], 0, core)
+            for label, row in rejected.items():
+                with self.subTest(core=core, label=label), self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
+                    mf.review(report({'CDC-50001': (CDC, rows + [row])}), sdc, table.BASES)
+            if core == 'fes.c64':
+                with self.subTest(core=core, label='underflow without its sibling'), self.assertRaisesRegex(
+                        mf.BuildError, 'min-scanout-frame-started-ok covers 0 rows'):
+                    mf.review(report({'CDC-50001': (CDC, [underflow])}), sdc, table.BASES)
+            else:
+                with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
+                    mf.review(report({'CDC-50001': (CDC, [underflow, started])}), sdc, table.BASES)
+
+    def test_pc386_reviews_the_minimal_scanout_frame_status_flags(self):
+        """pc386 reviews the frame-status flags as the shell does, 0 or 1 rows each.
+
+        PCP5 08636994 seed 11 reported frame_underflow alone (17 Dec 2026); other
+        fits report both or neither.
+        """
+        prefix = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory|'
+        underflow = [prefix + 'frame_underflow_pix', prefix + 'frame_underflow_cap',
+                     PIXEL, TABLE.SYS, 'Asynchronous transfer', '']
+        started = [prefix + 'frame_started_ok_pix', prefix + 'frame_started_ok_cap',
+                   PIXEL, TABLE.SYS, 'Asynchronous transfer', '']
+        shell = mf.table_module(mf.PORT_SHELL_TABLE, 'signoff_shell_frame_status')
+        by_name = {basis['name']: basis for basis in TABLE.BASES}
+        for name in ('min-scanout-frame-started-ok', 'min-scanout-frame-underflow'):
+            basis = by_name[name]
+            self.assertEqual((basis['rule'], basis['count'], basis['minimum'], basis['sdc']),
+                             ('CDC-50001', 1, 0, TABLE.MIN_SCANOUT_SDC))
+            self.assertEqual(basis['qualifier'], shell.MIN_SCANOUT_FRAME_STATUS)
+        for rows in ([underflow], [started], [underflow, started]):
+            [entry] = mf.review(report({'CDC-50001': (CDC, rows)}), sdc_text(), TABLE.BASES)
+            groups = {group['name']: group['rows'] for group in entry['groups']}
+            self.assertEqual(groups['min-scanout-frame-underflow'], int(underflow in rows))
+            self.assertEqual(groups['min-scanout-frame-started-ok'], int(started in rows))
+        rejected = {
+            'frame_complete_ok, not part of this review': [
+                prefix + 'frame_complete_ok_pix', prefix + 'frame_complete_ok_cap',
+                PIXEL, TABLE.SYS, 'Asynchronous transfer', ''],
+            'clocks reversed': [
+                prefix + 'frame_underflow_pix', prefix + 'frame_underflow_cap',
+                TABLE.SYS, PIXEL, 'Asynchronous transfer', ''],
+            'machine clock, not sys': [
+                prefix + 'frame_underflow_pix', prefix + 'frame_underflow_cap',
+                PIXEL, MACHINE, 'Asynchronous transfer', ''],
+            'a fitter duplicate, outside the named registers': [
+                prefix + 'frame_underflow_pix~DUPLICATE', prefix + 'frame_underflow_cap',
+                PIXEL, TABLE.SYS, 'Asynchronous transfer', ''],
+        }
+        for label, row in rejected.items():
+            with self.subTest(label=label), self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
+                mf.review(report({'CDC-50001': (CDC, [row])}), sdc_text(), TABLE.BASES)
+
+    def test_all_signoff_tables_pin_current_sources(self):
+        for table_path in dict.fromkeys((*mf.TABLES.values(), mf.PORT_SHELL_TABLE)):
+            module = mf.table_module(table_path, 'signoff_pin_check_' + Path(table_path).parent.name)
+            for rel, expected in module.SOURCES.items():
+                self.assertEqual(hashlib.sha256((ROOT / rel).read_bytes()).hexdigest(), expected,
+                                 f'{table_path}: {rel}')
 
 
 if __name__ == '__main__':

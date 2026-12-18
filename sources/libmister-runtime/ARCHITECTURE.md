@@ -327,7 +327,23 @@ trusted-root confinement + `expected_package_id` enforcement when called via the
 daemon `ProductionHardware` overload across
 `/usr/share/mister-runtime/hdmi-pr-shells`,
 `/run/fogcast/fesdata3/hdmi-pr-shells`, and
-`/tmp/fogcast-development/hdmi-pr-shells`). `De25HdmiPrShellSession`
+`/tmp/fogcast-development/hdmi-pr-shells`).
+
+Bundle admission requires `manifest.json` `format` 2, the bundle schema version.
+The `de25-hdmi-pr-shell-v1` contract name is separate and unchanged. This is a
+breaking change: format 1 manifests are refused unconditionally with
+"bundle manifest format 1 is no longer accepted". Format 2 derives
+`control_build_id` from the static shell identity: it is the first 32 hex digits of SHA-256("fes-de25-hdmi-pr-static-control-v1" || 0x00 || canonical_json(static_shell)), where `static_shell` records the static shell inputs, Quartus tool identities and static build parameters, and leaves out persona-only files, persona tooling, the revision and the persona selection. Format 1 derived `control_build_id` from the full `build_id`, so a
+format 2 bundle is also refused when its `control_build_id` does not match its
+`static_shell`. The reader also checks that `static_shell` is a projection of
+`build-inputs.json`. Existing sealed format 1 bundles, including any format 1
+bundles cited as kit evidence in the support matrix, must be rebuilt with the
+current producer and re-signed before this runtime admits them. There is no
+migration or compatibility path for format 1. FogCast `internal/hdmiprshell` and
+TamaGo `prshell` apply the same rule. See
+`sources/misteross/boards/de25nano/hdmi_pr_shell/README.md` for the schema.
+
+`De25HdmiPrShellSession`
 (`src/native/de25_hdmi_pr_shell_session.cpp`) holds no raw file or MMIO
 descriptors and orchestrates:
 
@@ -351,7 +367,7 @@ descriptors and orchestrates:
 `GetHdmiPrShellStatus`, `StartHdmiPrShell`, `SwitchHdmiPrShellPersona`,
 `StopHdmiPrShellToIdle`, and `ShutdownHdmiPrShell` through `Runtime::HdmiPrShell`
 and the protocol-2 daemon operations (`hdmi_pr_shell_status`, `hdmi_pr_shell_start`,
-`hdmi_pr_shell_switch` with optional `firmware_path` for `fes.fabric.firmware-upload` personas such as `spectrum`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
+`hdmi_pr_shell_switch` with optional `firmware_path` for `fes.fabric.firmware-upload` personas such as `spectrum` (16 KiB), `c64` (36 KiB), `pcxt` (73,728 B), `atari_st` (192 KiB), and `apple2` (16 KiB), plus built-in M20K ROM personas such as `486sx` and `pc286`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
 
 The persistent shell consumes the same controller snapshot as a loaded core.
 GP personas receive the button bits. The Dreamcast driver also consumes the
@@ -1240,6 +1256,11 @@ After eject, the runtime reads the incoming record again to pick up a save
 from a same-image replacement. An error in this second read reports a
 `media_data` failure so FogCast can reconcile the now-empty drive.
 
+`fes.media.atapi-cd` 1.0 is pc386's and pcp5's CD-ROM on unit 3. DE25
+admission takes it on `fes.computer` 1.1 only with the HPS window
+(`fes.fabric.de25-hps-window`), the same terms as `fes.media.pc-floppy`, and
+refuses it optional or at another version.
+
 `fes.media.atari-st-floppy` 1.0 uses capability bit 7 and unit 0. Discovery
 and every insertion without the geometry extension require live minimum and maximum sizes of 737,280 bytes,
 with 512-byte chunks. A changed limit is rejected before MediaBegin. The same
@@ -1602,7 +1623,11 @@ This does not establish native factory or physical display acceptance.
 ## DE25 Dreamcast disc transport
 
 The WIP driver and the standalone HPS client poll the same read-only GD-ROM
-task file. A data transfer advances the reported head only after its last
+task file. The local launch option `--no-disc` leaves media unmounted while
+the WIP driver continues to service that task file. Generation-checked local
+controller snapshots route digital buttons to the Dreamcast Maple driver on
+port zero and respect the existing session-display focus gate. A data transfer advances
+the reported head only after its last
 word has been accepted. GET SCD format 1 returns that head as track-relative
 and absolute frame addresses, with INDEX 01 for GDI tracks. CD PLAY accepts
 an exclusive-end FAD range of audio tracks and a repeat count. CD SEEK mode

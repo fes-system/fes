@@ -1,4 +1,4 @@
-# DE25 MiSTer shell (`fes.mister-shell` 1.2)
+# DE25 MiSTer shell (`fes.mister-shell` 1.3)
 
 This shell runs an upstream-shaped MiSTer core on the DE25-Nano. The core
 keeps its own `emu` module and its `hps_io`. The shell stands in for
@@ -10,6 +10,13 @@ records why ports are forks behind one versioned shell. The contract is
 
 ## What the shell provides
 
+- **Upstream's core-side audio filter.** `IIR_filter` (`sys/iir_filter.v`),
+  which cores instantiate inside `emu`, is compiled from Template_MiSTer
+  d6324f2 unchanged (`build.SYS_HELPERS`). It is built into the package, so
+  it needs no runtime minor. Upstream's video helpers (`video_mixer`,
+  `video_freak` and the scandoubler and effects under them) are not offered:
+  FES scales and places the picture itself, so a port gives the shell its
+  native picture.
 - **HPS link.** `fes_mister_hps_link.v` drives the core's `HPS_BUS`.
   `fes_mister_gp_crossing.v` moves each 32-bit GP word whole, in both
   directions, between the board's 100 MHz peripheral clock and the core's
@@ -21,10 +28,14 @@ records why ports are forks behind one versioned shell. The contract is
   registers, FAULT, PICTURE and UART. A GPO write while one is in flight is
   dropped and recorded in FAULT, so the host polls `GPO_BUSY` first. Nothing
   here can hold the bus.
-- **Video.** `fes_mister_scaler.v` places the core's native picture,
-  integer-scaled, in the board's fixed 1280x720 raster. It reads the core's
-  `VIDEO_ARX`/`VIDEO_ARY` and `HDMI_WIDTH`/`HDMI_HEIGHT`. A new geometry is
-  applied at a frame boundary, after the picture has gone invalid.
+- **Video (1.3 CPU-HDMI capture).** `fes_mister_capture.v` measures the core's
+  native picture in `clk_vid` (up to `800x600`, packed as RGB565 `FV56` into a
+  2-bank M20K line buffer) and streams lines in `machine_clk` into
+  `fes_de25_raw_capture_dyn` and the HPS DDR capture window
+  (`fes.fabric.de25-hps-window` / `fes.capture.de25-native`) so Cortex-A76 CPU
+  HDMI scales, applies Screen FX/CRT, and composites overlays onto
+  `fes_de25_min_scanout`. `MENU_CONTROL(index=1)` handles presenter
+  suppression and `960x720` crop control.
 - **Audio.** The core's left and right 16-bit samples are mixed into the
   board's one PCM sample stream, which plays on both HDMI channels.
 - **Clocks.** `CLK_50M` is the board's 50 MHz `CLOCK1_50` itself, as a
@@ -55,10 +66,39 @@ records why ports are forks behind one versioned shell. The contract is
   [`sys/altddio_out.v`](sys/altddio_out.v) stands in for it in the one form
   upstream controllers use, the inverted controller clock. The core's own
   source is not edited for it. `mister-shell-clocks.sdc` declares
-  `DRAM_CLK` from that cell and constrains every SDRAM pin against the
-  chip's data sheet. Which core edge captures a read word is the core's own
-  design, so a core's read paths need its reviewed constraints; without
-  them they fail timing, as they should. DDRAM is not offered yet.
+  `DRAM_CLK` from that cell and constrains the command, address and write
+  pins against the chip's data sheet. The read is the port's: see below.
+  DDRAM is not offered yet.
+- **SDRAM read timing.** Which CAS latency the controller programs and which
+  edge takes the word are the core's own design, so a port that drives
+  `SDRAM_*` declares them in a reviewed table in fes,
+  `config/port-sdram/<core_id>.toml`:
+
+  ```toml
+  version = 1
+  cas_latency = 2        # 2 or 3, as the controller's mode register sets it
+  read_clock = 3         # controller clocks from the edge that puts READ on
+                         # the pins to the edge whose register takes the word
+                         # (2.5 = a falling-edge register)
+  controller_clock = 0   # the core PLL output that clocks the controller
+  ```
+
+  `build.py` writes the read's constraints from it after the shell's: the
+  chips' access time for that CAS latency (tAC <= 8 ns at 2, 6 ns at 3, and
+  tOH >= 2.1 ns, the worst IS42/45VM16320G grade) on `DRAM_DQ`, and the
+  multicycle to the capture edge on the controller clock (DRAM_CLK's master),
+  only for registers on that edge. It refuses a port that drives `SDRAM_*`
+  without a table, a table for a core that ties them off, and a controller
+  clock faster than the CAS latency allows on every grade (100 MHz at 2,
+  133 MHz at 3) in any PLL setting. The table's digest is the build parameter
+  `port_sdram_sha256`. Upstream controllers take the word `cas_latency + 1`
+  clocks after READ (SNES and NES: 3 at CAS 2). The hold check stays at the
+  capture edge against the next DRAM_CLK edge's word (hold multicycle 0).
+  Measured on the DE25 (December 2026, Quartus Pro 26.3), the forwarded
+  clock's pin delay moves about 3 ns between the slow and fast corners. An
+  upstream-shaped CAS 2 read at 85.909 MHz closes with +0.07 ns setup
+  (Slow 100C) and +0.10 ns hold (Fast 0C); NES at CAS 3 with +1.11 / +0.33.
+  At 100 MHz CAS 2 has no window. STA decides, and nothing is relaxed.
 
 ## What a port may contain
 
@@ -84,6 +124,20 @@ A port must meet all of these:
   ports using `fractional_vco_multiplier = "true"` with dynamic reconfig
   supply their Cyclone V `K` -> `targets_hz` table in
   `fes/pll_reconfig_profiles.json` (or `--reconfig-profiles`).
+  When the HVIO IOPLL alone, fed by `CLK_50M`, misses any setting by more
+  than 50 ppm, a fixed first IOPLL (`fes_mister_core_pll_s1`, behind
+  `fes_clock_cascade_ctrl`) makes its reference instead:
+  `pll_calc.best_retune_cascade` picks the frequency that brings every
+  setting closest. Quartus cannot cascade an IOPLL into an HVIO IOPLL, so the
+  first stage runs at twice that reference, a fabric register (`mid_div`)
+  halves it and drives `u_hvio.refclk` over the core clock network. Because `u_hvio` leaves
+  configuration before `u_s1` locks, `u_reconfig` (`RECAL_ON_INIT=1`) runs a
+  full reset and recalibration on `u_hvio` once `s1_ready` rises (and on any
+  `s1_ready` re-assertion) and gates `locked` behind `init_done`. The first
+  stage uses normal compensation and the HVIO IOPLL direct, which keeps the
+  core's clocks near where one HVIO IOPLL on `CLK_50M` puts them; NES comes to
+  24.5 ppm (NTSC) and 14.1 ppm (PAL). A setting still more than 200 ppm off is
+  refused.
   These wrapper renames are the only edits the shell makes to a port's
   source.
 - `DDRAM_*` are tied to constants outside any `` `ifdef ``, as
@@ -91,6 +145,7 @@ A port must meet all of these:
   through exactly one `altddio_out`, width 1 with `datain_h` 0 and
   `datain_l` 1, enabled and never cleared: the form every upstream SDRAM
   controller has.
+- A port that drives `SDRAM_*` has a reviewed SDRAM table (above).
 - The port's own SDC says nothing beyond `derive_pll_clocks` and
   `derive_clock_uncertainty`. Upstream constraints name `sys_top` paths and
   cut clock groups wholesale. Every crossing the shell adds is named in
@@ -100,7 +155,8 @@ A port must meet all of these:
   fes as `config/port-sdc/<core_id>.sdc`, beside its signoff table. The
   build appends that file to the shell's constraints, so it names the core's
   nodes as `"${base}|emu|..."`, and records its digest as the build
-  parameter `port_sdc_sha256`. It names nodes inside `emu` only.
+  parameter `port_sdc_sha256`. It names nodes inside `emu` only, and never
+  the SDRAM pins (`DRAM_CLK`, `DRAM_DQ`): the shell times those.
 
 ## Building
 
@@ -110,6 +166,14 @@ A port must meet all of these:
 ```sh
 python3 boards/de25nano/mister_shell/build.py build --port <tree> \
   --core-id mister.<name> --vendor-archive <DE25 resource package>
+```
+
+Before a fit, `plan` prints the clock plan the shell would build and how
+close each output comes, in each retune setting, in a second and without
+Quartus. `check` lists every reason the shell would refuse the port.
+
+```sh
+python3 boards/de25nano/mister_shell/build.py plan --port <tree>
 ```
 
 The farm producer is `../producers/build_mister_port_package.py`. It reads

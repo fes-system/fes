@@ -101,6 +101,42 @@ func (p *ProgramPreferences) ResolveNativeHome() (bool, string) {
 	}
 }
 
+// ResolveAllCores returns the persisted "all_cores" setting from tenfoot.json
+// when explicitly configured, or defaultVal when absent or using the unconfigured
+// SD-image bootstrap sentinel.
+func (p *ProgramPreferences) ResolveAllCores(defaultVal bool) bool {
+	if p == nil {
+		return defaultVal
+	}
+	p.mu.Lock()
+	raw := bytes.Clone(p.data)
+	p.mu.Unlock()
+	trimmed := bytes.TrimRight(bytes.TrimSpace(raw), "\x00")
+	if len(trimmed) == 0 {
+		return defaultVal
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(trimmed, &fields); err != nil || len(fields) == 0 {
+		return defaultVal
+	}
+	if v, ok := fields["all_cores"].(bool); ok {
+		return v
+	}
+	if home, _ := fields["home"].(string); strings.EqualFold(strings.TrimSpace(home), "library") {
+		sentinel := true
+		for k := range fields {
+			if k != "home" && k != "attract_enabled" {
+				sentinel = false
+				break
+			}
+		}
+		if sentinel {
+			return defaultVal
+		}
+	}
+	return false
+}
+
 func (p *ProgramPreferences) WritePreferences(data []byte) error {
 	trimmed := bytes.TrimSpace(data)
 	if len(data) > packagestore.MaxPreferencesBytes || len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(data) {
@@ -163,6 +199,26 @@ func (s *ProgramService) AttachPreferences(prefs *ProgramPreferences) error {
 	prefs.attached = true
 	p.preferences = prefs
 	return nil
+}
+
+// CheckpointPendingPreferences flushes queued UI preferences to writable SD
+// while MENU is active in shared-SD mode, returning nil immediately when
+// nothing is pending or storage is not shared.
+func (s *ProgramService) CheckpointPendingPreferences(ctx context.Context) error {
+	if s == nil || s.state == nil || ctx == nil {
+		return ErrProgramSession
+	}
+	p := s.state
+	if p.store == nil || !p.store.Shared() || p.preferences == nil {
+		return nil
+	}
+	state := p.preferences.PreferenceSaveState()
+	if !state.Pending || state.Failed {
+		return nil
+	}
+	return s.RunWithStorage(ctx, func(runCtx context.Context) error {
+		return p.checkpointPreferences(runCtx)
+	})
 }
 
 // Caller holds programService.operation in a verified active-storage window.

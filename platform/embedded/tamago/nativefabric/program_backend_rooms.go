@@ -83,7 +83,16 @@ func programEntryCoreID(e ProgramEntry) string {
 			trimmed = "pcxt-dos"
 		}
 		cand := "fes." + strings.TrimPrefix(trimmed, "fes.")
+		if cand == "fes.menu" || cand == "fes.dreamcast" {
+			return "", false
+		}
 		if _, ok := runtimeadmission.FindDE25StandardCore(cand); ok {
+			return cand, true
+		}
+		if _, ok := de25CoreTitles[cand]; ok {
+			return cand, true
+		}
+		if protocol.ValidateGameID(strings.TrimPrefix(cand, "fes.")) == nil && e.Request.PackageID != "" {
 			return cand, true
 		}
 		return "", false
@@ -763,6 +772,16 @@ func DefaultDE25CoreRecords() []corecatalog.CoreRecord {
 			},
 		},
 		{
+			CoreID: "fes.pcp5", Label: "PC P5", System: "pcp5", FamilyID: "fes.pcp5",
+			CoreClass: corecatalog.ClassComputer, Origin: corecatalog.OriginFESNative,
+			Standing: corecatalog.StandingExperimental, ReleaseScope: corecatalog.ReleaseV2,
+			Presentation: &corecatalog.PresentationV2{
+				FamilyLabel: "PC P5", Order: 175, Mark: "P5", Model: "P5",
+				Media: "Hard disk .img / floppy .img", Hint: "Choose a hard disk or floppy image",
+				Maker: "PC compatible", Year: "1993",
+			},
+		},
+		{
 			CoreID: "fes.ramtest", Label: "RAM Tester", System: "ramtest", FamilyID: "fes.ramtest",
 			CoreClass: corecatalog.ClassUtility, Origin: corecatalog.OriginFESNative,
 			Standing: corecatalog.StandingSupported, ReleaseScope: corecatalog.ReleaseHeldBack,
@@ -781,4 +800,90 @@ func DefaultDE25CoreRecords() []corecatalog.CoreRecord {
 		})
 	}
 	return records
+}
+
+// AttachPresentationArtwork attaches startup-discovered cover artwork handles
+// and image blobs for /api/v1/presentation/games/{id} and /artwork/{handle}.
+func (b *ProgramBackend) AttachPresentationArtwork(covers map[string]string, assets map[string]ProgramArtworkAsset) {
+	if b == nil {
+		return
+	}
+	b.viewMu.Lock()
+	defer b.viewMu.Unlock()
+	if len(covers) > 0 {
+		b.gameCovers = make(map[string]string, len(covers))
+		for k, v := range covers {
+			b.gameCovers[k] = v
+		}
+	} else {
+		b.gameCovers = nil
+	}
+	if len(assets) > 0 {
+		b.artwork = make(map[string]ProgramArtworkAsset, len(assets))
+		for k, v := range assets {
+			b.artwork[k] = v
+		}
+	} else {
+		b.artwork = nil
+	}
+}
+
+func (b *ProgramBackend) handlePresentationGame(r *http.Request) (*http.Response, error) {
+	if r.URL.RawQuery != "" {
+		return programError(r, http.StatusBadRequest, "BAD_REQUEST", "presentation requests do not accept query parameters")
+	}
+	rawID := strings.TrimPrefix(r.URL.Path, "/api/v1/presentation/games/")
+	id, err := url.PathUnescape(rawID)
+	if err != nil || id == "" || strings.Contains(id, "/") || protocol.ValidateGameID(id) != nil {
+		return programError(r, http.StatusBadRequest, "BAD_REQUEST", "game ID is invalid")
+	}
+	b.viewMu.RLock()
+	found := false
+	for _, e := range b.entries {
+		if e.ID == id {
+			found = true
+			break
+		}
+	}
+	handle := b.gameCovers[id]
+	b.viewMu.RUnlock()
+	if !found {
+		return programError(r, http.StatusNotFound, "GAME_NOT_FOUND", "game was not found")
+	}
+	if handle == "" {
+		return programResponse(r, http.StatusOK, hostclient.Presentation{
+			GameID: id,
+			State:  "unconfigured",
+		})
+	}
+	return programResponse(r, http.StatusOK, hostclient.Presentation{
+		GameID: id,
+		State:  "ready",
+		Presentation: &hostclient.PresentationInfo{
+			CoverArtworkID: handle,
+		},
+	})
+}
+
+func (b *ProgramBackend) handlePresentationArtwork(r *http.Request) (*http.Response, error) {
+	if r.URL.RawQuery != "" {
+		return programError(r, http.StatusNotFound, "ARTWORK_UNAVAILABLE", "artwork is unavailable")
+	}
+	handle := strings.TrimPrefix(r.URL.Path, "/api/v1/presentation/artwork/")
+	if !validArtworkHandleRE.MatchString(handle) {
+		return programError(r, http.StatusNotFound, "ARTWORK_UNAVAILABLE", "artwork is unavailable")
+	}
+	b.viewMu.RLock()
+	asset, ok := b.artwork[handle]
+	b.viewMu.RUnlock()
+	if !ok || (asset.MIME != "image/png" && asset.MIME != "image/jpeg") || len(asset.Data) == 0 {
+		return programError(r, http.StatusNotFound, "ARTWORK_UNAVAILABLE", "artwork is unavailable")
+	}
+	return &http.Response{
+		Request:       r,
+		StatusCode:    http.StatusOK,
+		Header:        http.Header{"Content-Type": []string{asset.MIME}},
+		ContentLength: int64(len(asset.Data)),
+		Body:          io.NopCloser(bytes.NewReader(asset.Data)),
+	}, nil
 }

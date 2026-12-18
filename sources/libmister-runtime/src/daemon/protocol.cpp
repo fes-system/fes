@@ -41,12 +41,14 @@ Error ParseDreamcastLoad(const json::Value& root, Request* parsed)
 		!StringMember(root, "gdi_path", &gdi, &error) ||
 		(Find(root, "flash_path") && !StringMember(root, "flash_path", &flash, &error)))
 		return error;
-	if (!Path(*path) || !PackageID(*id) || !Path(*bios) || !Path(*gdi) || (flash && !Path(*flash)))
+	const DreamcastLaunchFiles files{*bios, *gdi, flash ? *flash : ""};
+	if (!Path(*path) || !PackageID(*id) || !Path(*bios) ||
+		(!files.no_disc() && !Path(*gdi)) || (flash && !Path(*flash)))
 		return Invalid("invalid local Dreamcast launch request");
 	parsed->operation = Operation::load_dreamcast_core;
 	parsed->package_path = *path;
 	parsed->package_id = *id;
-	parsed->dreamcast = {*bios, *gdi, flash ? *flash : ""};
+	parsed->dreamcast = files;
 	return {};
 }
 
@@ -361,8 +363,12 @@ Error ParseMediaUnitOperation(const json::Value& root, const std::string& operat
 		const std::string* path = nullptr;
 		if (!StringMember(root, "path", &path, &error)) return error;
 		const auto* size = Find(root, "size");
+		const std::int64_t min_bytes = unit->integer_value == FesComputerAtapiCdUnit
+			? FesComputerAtapiCdMinBytes : FesComputerMediaMinBytes;
+		const std::int64_t max_bytes = unit->integer_value == FesComputerAtapiCdUnit
+			? FesComputerAtapiCdMaxBytes : FesComputerMediaMaxBytes;
 		if (!Path(*path) ||
-			!BoundedInteger(size, FesComputerMediaMinBytes, FesComputerMediaMaxBytes))
+			!BoundedInteger(size, min_bytes, max_bytes))
 			return Invalid("invalid media unit path or size");
 		parsed->media_path = *path;
 		parsed->media_size = static_cast<std::uint32_t>(size->integer_value);

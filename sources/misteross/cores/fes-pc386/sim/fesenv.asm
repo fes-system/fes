@@ -61,5 +61,5 @@ cmos:   cli
 msg_blaster:    db 'SET BLASTER=A2'
 digit_base:     db '2', '0 I'
 digit_irq:      db '7', ' D'
-digit_dma:      db '1', ' T3', 13, 10, '$'
+digit_dma:      db '1', ' H5 T6', 13, 10, '$'
 msg_none:       db 'REM FESENV: CMOS 60h-62h hold no Sound Blaster setting', 13, 10, '$'

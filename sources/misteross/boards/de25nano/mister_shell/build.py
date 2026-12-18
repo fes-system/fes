@@ -26,6 +26,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 import types
 import xml.etree.ElementTree as ET
 import zipfile
@@ -39,9 +40,11 @@ CLOCK_RTL = ("fes_clock_cascade_ctrl.v", "fes_hvio_cdiv_mod.v", "fes_dps_hvio_av
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
-INTERFACE = ("fes.mister-shell", 1, 2)
+INTERFACE = ("fes.mister-shell", 1, 3)
 PROGRAMMING_PROFILE = "de25-mister-shell-v1"
 SDC = SHELL + "mister-shell-clocks.sdc"
+MINIMAL_SCANOUT = True
+WINDOW = True
 MODELS = {"port": None}
 ASSIGNMENTS = ()
 # The core's SDRAM_* drive the board's SDRAM pins (1.1); the core drives DQ
@@ -64,27 +67,34 @@ PLL_COMMENT = """// One PLL on CLOCK1_50 in place of the stock audio PLL, whose 
 // CLK_50M, is CLOCK1_50 itself.
 """
 # The reviewed peripheral subsystem Qsys writes for the shell's component
-# (Quartus Pro 26.3). It is the standard machine parent with the shell's
-# 6-bit computer slave and its SDRAM conduit, DQ one inout: the same ten
-# bridge/FIFO inputs, clocks and reset controllers. The shared FIFO reset
-# derivation checks it.
-PARENT_SHA256 = "28d42219cb73e00a36009587f1ebdeea9c19dd03c93769869926adc241fdfaef"
+# (Quartus Pro 26.3, minimal clk_sys scanout with no pixel-clock bridges).
+PARENT_SHA256 = "27363be16b27676e5ec605ca0c06bb1eb3bf49a0497d9c7ec6afb90c57b604a6"
+# Upstream's core-side sys/ modules the shell offers (Template_MiSTer d6324f2),
+# unchanged, compiled as SystemVerilog as upstream's .v ones are. Only
+# non-video ones: FES scales and places the picture itself, so video_mixer,
+# video_freak and the effects under them are not offered.
+SYS_HELPERS = ("iir_filter.v",)
+WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v")
 LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_gp_crossing.v",
-               "fes_mister_hps_link.v", "fes_mister_scaler.v", "fes_de25_mister_shell_hw.tcl",
+               "fes_mister_hps_link.v", "fes_mister_capture.v", "fes_de25_mister_shell_hw.tcl",
                "mister-shell-clocks.sdc", "machine_pll.ip", "generated/fes_mister_shell.vh",
-               "sys/hps_io.sv", "sys/emu_ports.vh", "sys/altddio_out.v", "port.py", "build.py")
+               "sys/hps_io.sv", "sys/emu_ports.vh", "sys/altddio_out.v", *(
+                   "sys/" + name for name in SYS_HELPERS), "port.py", "build.py")
 # The shell's reviewed signoff findings (../scanout/machine_findings.py) are in
 # its closure, so the record pins the table the package gate reads.
-SOURCES = {SHELL + name for name in (*LOCAL_FILES, "signoff_bases.py")} | {
-    CLOCK + name for name in (*CLOCK_RTL, "pll_calc.py")
-}
+SOURCES = ({SHELL + name for name in (*LOCAL_FILES, "signoff_bases.py")} |
+           {BOARD + "shared-rtl/" + name for name in WINDOW_SHARED_FILES} |
+           {CLOCK + name for name in (*CLOCK_RTL, "pll_calc.py")} |
+           {BOARD + "pc386/fes_de25_hps_window_control.v",
+            BOARD + "pc386/generated/fes_de25_hps_window.vh",
+            COMMON + "rtl/fes_hps_ddr_guard.v"})
 # Default IP file written for a single-IOPLL port; cascade/hvio-cdiv set per-spec IP_FILES.
 IP_FILES = ("fes_mister_core_pll.ip",)
 # The device the IOPLL is generated for (the board's machine PLL is the same part).
 DEVICE_PART = "A5EB013BB23BE4SCS"
 # The component's own RTL; the board adds the session display and its plane.
 SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_gp_crossing.v",
-             "fes_mister_hps_link.v", "fes_mister_scaler.v")
+             "fes_mister_hps_link.v", "fes_mister_capture.v")
 # Files a port carries that the component stages for the core: HDL the
 # qip lists is compiled, other HDL is an include, the rest is data.
 HDL_SUFFIXES = {".v", ".sv", ".vh", ".svh", ".vhd", ".vhdl", ".inc"}
@@ -101,6 +111,25 @@ SDC_ALLOWED = re.compile(r"^\s*(#.*)?$|^\s*derive_pll_clocks\s*$|^\s*derive_cloc
 # and names the core's nodes as "${base}|emu|...". A port's own SDC stays
 # refused: upstream's names sys_top paths and cuts clock groups wholesale.
 PORT_SDC = "config/port-sdc"
+# A port that drives SDRAM_* says how its controller reads, in a reviewed
+# table beside those: config/port-sdram/<core_id>.toml. The shell writes the
+# read's constraints from it, so a port's own SDC never names the SDRAM pins.
+#   version = 1
+#   cas_latency = 2 or 3        the CAS latency the controller programs
+#   read_clock = R              controller clocks from the edge that puts READ on
+#                               the pins to the edge whose register takes the word;
+#                               a half (2.5) is a falling-edge register
+#   controller_clock = N        the core PLL output that clocks the controller
+PORT_SDRAM = "config/port-sdram"
+SDRAM_TABLE_KEYS = {"version", "cas_latency", "read_clock", "controller_clock"}
+# ISSI IS42/45VM16320G data sheet Rev. 0A, Table 11, the worst of the -5, -6
+# and -75 grades (the fitted grade is unread): by CAS latency, the shortest
+# clock period tCK and the longest access time from the clock tAC. Data-out
+# hold tOH >= 2.1 ns at either latency.
+SDRAM_CAS = {2: {"tck_ns": 10.0, "tac_ns": 8.0}, 3: {"tck_ns": 7.5, "tac_ns": 6.0}}
+SDRAM_TOH_NS = 2.1
+# What a reviewed port SDC may not name: the shell times the SDRAM pins.
+PORT_SDC_SDRAM = re.compile(r"\bDRAM_(?:CLK|DQ)\b")
 REPOSITORY = HERE.parents[4]
 BUILD_DATE = "000000"
 # The board's own GHRD already has a module `pll` (its system PLL). The core's
@@ -110,6 +139,13 @@ BUILD_DATE = "000000"
 CORE_PLL_MODULE = "fes_mister_core_pll"
 CORE_PLL_CFG_MODULE = "fes_mister_core_pll_cfg"
 RECONFIG_PROFILES_FILE = "fes/pll_reconfig_profiles.json"
+# An IOPLL cannot drive an HVIO IOPLL's reference (a cascade needs CAN_CASCADE
+# sites at both ends, and no HVIO site has one), so the first stage runs at
+# twice the HVIO IOPLL's reference and a register halves it in the fabric.
+MID_DIVIDER = 2
+# A retunable core's every setting must come within this of its clocks
+# (Deano, shell 1.2 plan, 2026-12-14).
+RETUNE_LIMIT_PPM = 200.0
 PLL_INSTANCE = re.compile(rb"(?m)^([ \t]*)pll(\s+\w+\s*\()")
 PLL_CFG_INSTANCE = re.compile(rb"(?m)^([ \t]*)pll_cfg(\s+(?:#\s*\((?:[^()]|\([^()]*\))*\)\s*)?\w+\s*\()")
 
@@ -434,19 +470,9 @@ def _cv_cnt_bits(val):
     return (odd << 17) | (high << 8) | low
 
 
-def _encode_hvio_profile(entry, *, expected_outputs=None, ref_hz=50_000_000.0):
-    """Solve integer Agilex 5 SG4 N/M/C parameters for one Cyclone V K-reconfig profile."""
+def _encode_hvio_profile(entry, sol):
+    """Encode one Cyclone V K-reconfig profile's Agilex 5 SG4 N/M/C solution."""
     k_val = int(entry["k"])
-    targets = tuple(float(hz) for hz in entry["targets_hz"])
-    if not targets or len(targets) > 7:
-        raise PortSpecError("reconfig profile must define 1..7 targets_hz")
-    if expected_outputs is not None and len(targets) != expected_outputs:
-        raise PortSpecError(
-            f"reconfig profile K={k_val} defines {len(targets)} outputs, expected {expected_outputs}"
-        )
-    sol = pll_calc.best_single_multi(
-        targets, ref_hz=ref_hz, vco_max_hz=pll_calc.VCO_MAX_SG4_HZ
-    )
     n, m = sol["n"], sol["m"]
     c_divs = list(sol["c_divs"])
     return {
@@ -476,27 +502,50 @@ def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
             raise PortSpecError(f"pll exposes reconfig_to_pll/reconfig_from_pll; pll_mode={mode!r} is incompatible")
         if len(targets) > 7:
             raise PortSpecError("hvio-reconfig supports at most 7 PLL outputs")
-        sol = pll_calc.best_single_multi(
-            targets, ref_hz=50_000_000.0, vco_max_hz=pll_calc.VCO_MAX_SG4_HZ
-        )
-        profiles = [_encode_hvio_profile(entry, expected_outputs=len(targets))
-                    for entry in (reconfig_profiles or ())]
-        if len(profiles) > 16:
+        entries = list(reconfig_profiles or ())
+        if len(entries) > 16:
             raise PortSpecError("hvio-reconfig supports at most 16 K profiles")
         seen_k = set()
-        for prof in profiles:
-            if prof["k"] in seen_k:
-                raise PortSpecError(f"duplicate reconfig profile K={prof['k']}")
-            seen_k.add(prof["k"])
+        target_sets = [targets]
+        for entry in entries:
+            k_val = int(entry["k"])
+            if k_val in seen_k:
+                raise PortSpecError(f"duplicate reconfig profile K={k_val}")
+            seen_k.add(k_val)
+            profile_targets = tuple(float(hz) for hz in entry["targets_hz"])
+            if len(profile_targets) != len(targets):
+                raise PortSpecError(
+                    f"reconfig profile K={k_val} defines {len(profile_targets)} outputs, expected {len(targets)}"
+                )
+            target_sets.append(profile_targets)
         uses_fractional_k = getattr(pll, "fractional_vco", False) or getattr(pll, "fractional_k", None) is not None
-        if uses_fractional_k and not profiles:
+        if uses_fractional_k and not entries:
             raise PortSpecError(
                 "module pll uses fractional_vco_multiplier with dynamic reconfiguration; "
                 f"provide K profiles in {RECONFIG_PROFILES_FILE} or --reconfig-profiles"
             )
+        # One HVIO IOPLL from CLK_50M when its integer counters reach every
+        # setting within single_tol_ppm; otherwise a fixed first IOPLL feeds it a
+        # reference from which every setting comes close (NES: 361 ppm -> 4.7).
+        sols = [pll_calc.best_single_multi(t, ref_hz=50_000_000.0, vco_max_hz=pll_calc.VCO_MAX_SG4_HZ)
+                for t in target_sets]
+        stage1 = None
+        if max(sol["max_err_ppm"] for sol in sols) > single_tol_ppm:
+            cascade = pll_calc.best_retune_cascade(target_sets, ref_hz=50_000_000.0,
+                                                   vco_max_hz=pll_calc.VCO_MAX_SG4_HZ,
+                                                   mid_divider=MID_DIVIDER)
+            stage1, sols = cascade["stage1"], cascade["stages"]
+        worst = max(sol["max_err_ppm"] for sol in sols)
+        if worst > RETUNE_LIMIT_PPM:
+            raise PortSpecError(
+                f"hvio-reconfig settings reach their clocks only within {worst:.1f} ppm; "
+                f"the shell refuses more than {RETUNE_LIMIT_PPM:.0f} ppm"
+            )
+        sol, *profile_sols = sols
         return {
             "mode": "hvio-reconfig",
             "hvio_reconfig": {
+                "stage1": stage1,
                 "base": {
                     "err_ppm": sol["max_err_ppm"],
                     "n": sol["n"],
@@ -504,12 +553,70 @@ def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
                     "vco_hz": sol["vco_hz"],
                     "c_divs": list(sol["c_divs"]),
                 },
-                "profiles": profiles,
+                "profiles": [_encode_hvio_profile(entry, profile_sol)
+                             for entry, profile_sol in zip(entries, profile_sols)],
             },
         }
     if mode == "hvio-reconfig":
         raise PortSpecError("pll_mode='hvio-reconfig' requires reconfig_to_pll and reconfig_from_pll on module pll")
     return pll_calc.choose_mister_pll_plan(targets, ref_hz=50_000_000.0, single_tol_ppm=single_tol_ppm, mode=mode)
+
+
+def _plan_lines(label, targets, sol):
+    """One line per output: target, achieved clock and ppm, from a solution's VCO and C counters."""
+    lines = []
+    for index, (target, c_div) in enumerate(zip(targets, sol["c_divs"])):
+        out = sol["vco_hz"] / c_div
+        lines.append(f"  {label} outclk_{index}: {target / 1e6:.6f} MHz -> {out / 1e6:.6f} MHz "
+                     f"({(out - target) / target * 1e6:+.1f} ppm)")
+    return lines
+
+
+def pll_report(tree, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
+    """The clock plan the shell would build for the port at tree, as text, without Quartus.
+
+    A porter reads it before a fit: which IOPLL arrangement the shell picks and
+    how close each output (and each retune setting) comes to the core's clock."""
+    tree = Path(tree).resolve()
+    pll = port.core_pll(tree)
+    profiles = reconfig_profiles if reconfig_profiles is not None else load_reconfig_profiles(tree)
+    plan = pll_plan(pll, mode=pll_mode, single_tol_ppm=single_tol_ppm, reconfig_profiles=profiles)
+    targets = [output.frequency_mhz * 1e6 for output in pll.outputs]
+    mode = plan["mode"]
+    lines = [f"pll mode: {mode}"]
+    if mode == "single":
+        sol = plan["single"]
+        lines.append(f"  one IOPLL from CLK_50M: N={sol['n']} M={sol['m']} VCO {sol['vco_hz'] / 1e6:.3f} MHz")
+        lines += _plan_lines("setting 0", targets, sol)
+        worst = sol["max_err_ppm"]
+    elif mode == "cascade":
+        sol = plan["cascade"]
+        lines.append(f"  first IOPLL N={sol['n1']} M={sol['m1']} C={sol['c_mid']} -> {sol['mid_hz'] / 1e6:.6f} MHz; "
+                     f"second N={sol['n2']} M={sol['m2']} VCO {sol['vco2_hz'] / 1e6:.3f} MHz")
+        lines += _plan_lines("setting 0", targets, {"vco_hz": sol["vco2_hz"], "c_divs": sol["c_divs"]})
+        worst = sol["max_err_ppm"]
+    elif mode == "hvio-cdiv":
+        sol = plan["hvio_cdiv"]
+        lines.append(f"  HVIO IOPLL N={sol['n']} M={sol['m']} with C {sol['c_base']}<->{sol['c_base'] + 1} modulation")
+        lines.append(f"  setting 0 outclk_0: {targets[0] / 1e6:.6f} MHz on average ({sol['err_ppm']:+.3f} ppm)")
+        worst = abs(sol["err_ppm"])
+    else:
+        reconfig = plan["hvio_reconfig"]
+        stage1 = reconfig["stage1"]
+        if stage1 is None:
+            lines.append("  one retunable HVIO IOPLL from CLK_50M")
+        else:
+            lines.append(f"  fixed first IOPLL N={stage1['n1']} M={stage1['m1']} C={stage1['c_mid'] // MID_DIVIDER}, "
+                         f"halved in fabric -> {stage1['mid_hz'] / 1e6:.6f} MHz reference for the retunable HVIO IOPLL")
+        settings = [("setting 0", targets, reconfig["base"])]
+        settings += [(f"K={entry['k']}", [float(hz) for hz in entry["targets_hz"]], sol)
+                     for entry, sol in zip(profiles or (), reconfig["profiles"])]
+        for label, setting_targets, sol in settings:
+            lines.append(f"  {label}: N={sol['n']} M={sol['m']} VCO {sol['vco_hz'] / 1e6:.3f} MHz")
+            lines += _plan_lines(label, setting_targets, sol)
+        worst = max(abs(sol["err_ppm"]) for _, _, sol in settings)
+    lines.append(f"worst error: {worst:.1f} ppm")
+    return lines
 
 
 def pll_ip_requests(pll, plan):
@@ -577,8 +684,29 @@ def pll_ip_requests(pll, plan):
         return {"fes_mister_core_pll_hvio": p}
     if mode == "hvio-reconfig":
         b = plan["hvio_reconfig"]["base"]
+        s1 = plan["hvio_reconfig"].get("stage1")
+        requests = {}
+        if s1:
+            requests["fes_mister_core_pll_s1"] = {
+                "gui_reference_clock_frequency": "50.0",
+                "gui_use_coreclk": "true",
+                "gui_pll_mode": "Integer-N PLL",
+                # This stage compensates its clock network (8.1 ns on NES) and the
+                # HVIO IOPLL (6.5 ns) does not, which leaves the core's clocks about
+                # 4 ns behind the shell's, as one HVIO IOPLL on CLK_50M does. Both
+                # direct, they land 11 ns late and the bounded crossings miss setup;
+                # both normal, 6 ns early, and the audio samples' zero-hold bound
+                # pushes their route past its 10 ns net bound.
+                "gui_operation_mode": "normal",
+                "gui_number_of_clocks": "1",
+                "gui_use_locked": "true",
+                "gui_en_adv_params": "true",
+                "gui_divide_factor_n": str(s1["n1"]),
+                "gui_multiply_factor": str(s1["m1"]),
+                "gui_divide_factor_c0": str(s1["c_mid"] // MID_DIVIDER),
+            }
         p = {
-            "gui_reference_clock_frequency": "50.0",
+            "gui_reference_clock_frequency": f"{s1['mid_hz'] / 1e6:.6f}" if s1 else "50.0",
             "gui_use_coreclk": "true",
             "gui_pll_mode": "Integer-N PLL",
             "gui_operation_mode": "direct",
@@ -595,7 +723,8 @@ def pll_ip_requests(pll, plan):
             p[f"gui_ps_units{idx}"] = "ps"
             p[f"gui_phase_shift{idx}"] = repr(output.phase_ps)
             p[f"gui_duty_cycle{idx}"] = repr(float(output.duty_cycle))
-        return {"fes_mister_core_pll_hvio": p}
+        requests["fes_mister_core_pll_hvio"] = p
+        return requests
     raise ValueError(f"unsupported pll plan mode: {mode!r}")
 
 
@@ -607,23 +736,39 @@ def render_core_pll_wrapper(pll, plan):
     out_ports = [f"    output wire outclk_{o.index}" for o in pll.outputs]
     header_ports = ["    input  wire refclk", "    input  wire rst", *out_ports, "    output wire locked"]
     header = "module fes_mister_core_pll (\n" + ",\n".join(header_ports) + "\n);\n"
+    first_out = f"outclk_{pll.outputs[0].index}"
+
+    def locked_sync_block(raw_locked, ready):
+        # Synchronise PLL lock release onto the core's primary clock while
+        # dropping asynchronously whenever the IOPLL itself unlocks.
+        return (
+            '    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)\n'
+            + "    reg [1:0] locked_sync = 2'b00;\n"
+            + f"    always @(posedge {first_out} or negedge {raw_locked}) begin\n"
+            + f"        if (!{raw_locked}) locked_sync <= 2'b00;\n"
+            + f"        else               locked_sync <= {{locked_sync[0], {ready}}};\n"
+            + "    end\n"
+            + "    assign locked = locked_sync[1];\n"
+        )
+
     if mode == "cascade":
         s2_outs = ", ".join(f".outclk_{o.index}(outclk_{o.index})" for o in pll.outputs)
         return (
             "// Generated by fes.mister-shell: cascaded integer Agilex 5 IOPLLs\n"
             + header
-            + "    wire mid_clk, s1_locked, s2_locked, s1_rst, s2_rst;\n"
+            + "    wire mid_clk, s1_locked, s2_locked, s1_rst, s2_rst, casc_locked;\n"
             + "    fes_mister_core_pll_s1 u_s1 (\n"
             + "        .refclk(refclk), .rst(s1_rst), .outclk_0(mid_clk), .locked(s1_locked)\n"
             + "    );\n"
             + "    fes_clock_cascade_ctrl #(.LOCK_SETTLE_CYCLES(128), .CAL_SETTLE_CYCLES(64)) u_casc (\n"
             + "        .ref_clk(refclk), .rst_n(!rst), .pll1_locked(s1_locked), .pll2_locked(s2_locked),\n"
             + "        .pll1_rst(s1_rst), .pll2_permit_cal(), .pll2_rst(s2_rst),\n"
-            + "        .cascade_locked(locked), .lock_loss_count()\n"
+            + "        .cascade_locked(casc_locked), .lock_loss_count()\n"
             + "    );\n"
             + "    fes_mister_core_pll_s2 u_s2 (\n"
             + f"        .refclk(mid_clk), .rst(s2_rst), .permit_cal(s1_locked), .locked(s2_locked), {s2_outs}\n"
             + "    );\n"
+            + locked_sync_block("s2_locked", "casc_locked")
             + "endmodule\n"
         ).encode("utf-8")
     if mode == "hvio-cdiv":
@@ -661,7 +806,7 @@ def render_core_pll_wrapper(pll, plan):
             + "        .core_avl_address(avl_addr), .core_avl_read(avl_rd),\n"
             + "        .core_avl_write(avl_wr), .core_avl_writedata(avl_wdata), .core_avl_readdata(avl_rdata)\n"
             + "    );\n"
-            + "    assign locked = hvio_locked & init_done;\n"
+            + locked_sync_block("hvio_locked", "init_done")
             + "endmodule\n"
         ).encode("utf-8")
     if mode == "hvio-reconfig":
@@ -675,14 +820,52 @@ def render_core_pll_wrapper(pll, plan):
             "    output wire [63:0] reconfig_from_pll",
         ]
         hvio_outs = ", ".join(f".outclk_{o.index}(outclk_{o.index})" for o in pll.outputs)
+        if plan["hvio_reconfig"].get("stage1"):
+            # A fixed first IOPLL, halved by mid_div, makes the HVIO IOPLL's
+            # reference over the core clock network (gui_use_coreclk = "true").
+            # The sequencer holds the HVIO IOPLL in reset until the first has
+            # settled; because permit_cal is tied high on HVIO banks during
+            # configuration while mid_div is still idle, u_reconfig
+            # (RECAL_ON_INIT=1) runs a full reset + recalibration once s1_ready
+            # rises and holds locked gated until init_done. ready_q registers
+            # that gate in refclk so locked_sync takes one registered CDC bit.
+            front = (
+                "    wire s1_clk, s1_locked, s1_rst, hvio_rst, s1_ready, hvio_locked;\n"
+                + "    wire cfg_init_done = reconfig_to_pll[20];\n"
+                + "    reg  mid_div = 1'b0;\n"
+                + '    (* preserve, dont_merge *) reg ready_q = 1\'b0;\n'
+                + "    fes_mister_core_pll_s1 u_s1 (\n"
+                + "        .refclk(refclk), .rst(s1_rst), .outclk_0(s1_clk), .locked(s1_locked)\n"
+                + "    );\n"
+                + "    always @(posedge s1_clk) mid_div <= ~mid_div;\n"
+                + "    always @(posedge refclk) ready_q <= s1_ready & cfg_init_done;\n"
+                + "    fes_clock_cascade_ctrl #(.LOCK_SETTLE_CYCLES(128), .CAL_SETTLE_CYCLES(64)) u_casc (\n"
+                + "        .ref_clk(refclk), .rst_n(!rst), .pll1_locked(s1_locked), .pll2_locked(1'b1),\n"
+                + "        .pll1_rst(s1_rst), .pll2_permit_cal(), .pll2_rst(hvio_rst),\n"
+                + "        .cascade_locked(s1_ready), .lock_loss_count()\n"
+                + "    );\n"
+            )
+            hvio_head = "        .refclk(mid_div), .rst(hvio_rst), .locked(hvio_locked),\n"
+            tail = (
+                locked_sync_block("hvio_locked", "ready_q")
+                + "    assign reconfig_from_pll = {54'd0, s1_ready, hvio_locked, avl_rdata};\n"
+            )
+        else:
+            front = "    wire hvio_locked;\n"
+            hvio_head = "        .refclk(refclk), .rst(rst), .locked(hvio_locked),\n"
+            tail = (
+                locked_sync_block("hvio_locked", "1'b1")
+                + "    assign reconfig_from_pll = {55'd0, hvio_locked, avl_rdata};\n"
+            )
         return (
             "// Generated by fes.mister-shell: HVIO reconfigurable IOPLL + Cyclone V conduit adapter\n"
             + "module fes_mister_core_pll (\n"
             + ",\n".join(reconf_ports)
             + "\n);\n"
             + "    wire [7:0] avl_rdata;\n"
+            + front
             + "    fes_mister_core_pll_hvio u_hvio (\n"
-            + "        .refclk(refclk), .rst(rst), .locked(locked),\n"
+            + hvio_head
             + "        .core_avl_clk(reconfig_to_pll[0]),\n"
             + "        .core_avl_read(reconfig_to_pll[1]),\n"
             + "        .core_avl_write(reconfig_to_pll[2]),\n"
@@ -691,7 +874,7 @@ def render_core_pll_wrapper(pll, plan):
             + "        .core_avl_readdata(avl_rdata),\n"
             + f"        {hvio_outs}\n"
             + "    );\n"
-            + "    assign reconfig_from_pll = {55'd0, locked, avl_rdata};\n"
+            + tail
             + "endmodule\n"
         ).encode("utf-8")
     raise ValueError(f"unsupported pll plan mode: {mode!r}")
@@ -701,10 +884,14 @@ def render_pll_cfg_wrapper(pll, plan):
     """Verilog wrapper named fes_mister_core_pll_cfg bridging altera_pll_reconfig to HVIO."""
     if plan["mode"] != "hvio-reconfig":
         return None
+    has_stage1 = bool(plan["hvio_reconfig"].get("stage1"))
+    recal_on_init = "1'b1" if has_stage1 else "1'b0"
+    ref_ready = "reconfig_from_pll[9]" if has_stage1 else "1'b1"
     profiles = plan["hvio_reconfig"]["profiles"]
     n_prof = len(profiles)
     param_lines = [
         "        .PRODUCTION_WORD_ADDR(1'b1),",
+        f"        .RECAL_ON_INIT({recal_on_init}),",
         f"        .NUM_OUTPUTS({len(pll.outputs)}),",
         f"        .NUM_PROFILES({n_prof})",
     ]
@@ -746,7 +933,7 @@ def render_pll_cfg_wrapper(pll, plan):
         + "    output wire [63:0] reconfig_to_pll\n"
         + ");\n"
         + "    wire [8:0] avl_addr;\n"
-        + "    wire       avl_rd, avl_wr;\n"
+        + "    wire       avl_rd, avl_wr, cfg_init_done;\n"
         + "    wire [7:0] avl_wdata;\n"
         + "    fes_pll_reconfig_hvio #(\n"
         + f"{params_block}\n"
@@ -760,12 +947,13 @@ def render_pll_cfg_wrapper(pll, plan):
         + "        .mgmt_address(mgmt_address),\n"
         + "        .mgmt_writedata(mgmt_writedata),\n"
         + "        .pll_locked(reconfig_from_pll[8]),\n"
+        + f"        .ref_ready({ref_ready}),\n"
         + "        .core_avl_address(avl_addr),\n"
         + "        .core_avl_read(avl_rd),\n"
         + "        .core_avl_write(avl_wr),\n"
         + "        .core_avl_writedata(avl_wdata),\n"
         + "        .core_avl_readdata(reconfig_from_pll[7:0]),\n"
-        + "        .init_done(),\n"
+        + "        .init_done(cfg_init_done),\n"
         + "        .reconfig_busy(),\n"
         + "        .active_profile(),\n"
         + "        .cdiv_enable(),\n"
@@ -775,7 +963,7 @@ def render_pll_cfg_wrapper(pll, plan):
         + "        .unmapped_k(),\n"
         + "        .lock_timeout()\n"
         + "    );\n"
-        + "    assign reconfig_to_pll = {44'd0, avl_wdata, avl_addr, avl_wr, avl_rd, mgmt_clk};\n"
+        + "    assign reconfig_to_pll = {43'd0, cfg_init_done, avl_wdata, avl_addr, avl_wr, avl_rd, mgmt_clk};\n"
         + "endmodule\n"
     ).encode("utf-8")
 
@@ -799,6 +987,8 @@ def record_parameters(spec, provenance=None):
         parameters["port_signoff_sha256"] = table
     if spec.PORT_SDC is not None:
         parameters["port_sdc_sha256"] = sha(spec.PORT_SDC)
+    if getattr(spec, "PORT_SDRAM", None) is not None:
+        parameters["port_sdram_sha256"] = sha(spec.PORT_SDRAM[0])
     return parameters
 
 
@@ -807,11 +997,148 @@ def port_sdc(core_id):
     path = REPOSITORY / PORT_SDC / (core_id + ".sdc")
     if path.is_symlink():
         raise PortSpecError(f"{PORT_SDC}/{core_id}.sdc is a link")
-    return path.read_bytes() if path.is_file() else None
+    if not path.is_file():
+        return None
+    data = path.read_bytes()
+    text = re.sub(r"#[^\n]*", "", data.decode(errors="replace"))
+    if PORT_SDC_SDRAM.search(text):
+        raise PortSpecError(f"{PORT_SDC}/{core_id}.sdc names the SDRAM pins; the shell times the read "
+                            f"from {PORT_SDRAM}/{core_id}.toml")
+    return data
 
 
-def shell_sdc(shell, core_id, reviewed):
-    """The constraints the build applies: the shell's, then the port's reviewed ones."""
+def port_sdram(core_id):
+    """(bytes, table) of a port's reviewed SDRAM table (config/port-sdram/<core_id>.toml), or None."""
+    where = f"{PORT_SDRAM}/{core_id}.toml"
+    path = REPOSITORY / PORT_SDRAM / (core_id + ".toml")
+    if path.is_symlink():
+        raise PortSpecError(f"{where} is a link")
+    if not path.is_file():
+        return None
+    data = path.read_bytes()
+    try:
+        table = tomllib.loads(data.decode())
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        raise PortSpecError(f"{where}: {error}") from error
+    if set(table) != SDRAM_TABLE_KEYS:
+        raise PortSpecError(f"{where} has exactly the keys {', '.join(sorted(SDRAM_TABLE_KEYS))}")
+    def whole(name):
+        value = table[name]
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise PortSpecError(f"{where}: {name} is a whole number")
+        return value
+    if whole("version") != 1:
+        raise PortSpecError(f"{where}: version 1 is the only one")
+    if whole("cas_latency") not in SDRAM_CAS:
+        raise PortSpecError(f"{where}: cas_latency is one of {', '.join(map(str, SDRAM_CAS))}")
+    if whole("controller_clock") < 0:
+        raise PortSpecError(f"{where}: controller_clock is a core PLL output index")
+    read = table["read_clock"]
+    if isinstance(read, bool) or not isinstance(read, (int, float)) or read <= 0 or (read * 2) != int(read * 2):
+        raise PortSpecError(f"{where}: read_clock is a positive whole or half number of clocks")
+    sdram_read_multicycle(table, where)
+    return data, table
+
+
+def sdram_read_multicycle(table, where):
+    """(setup, hold, falling) of the read's multicycle, from DRAM_CLK to the controller clock.
+
+    DRAM_CLK is the controller clock inverted, so the chips take READ half a
+    clock after the edge that puts it on the pins, and drive the word tAC
+    after the DRAM_CLK edge CAS latency - 1 clocks after that: read_clock -
+    cas_latency + 1/2 clocks before the capture edge. The analysis's default
+    is the next capture edge after a DRAM_CLK edge, half a clock later for a
+    rising-edge register and a whole clock for a falling-edge one.
+
+    The hold multicycle is always 0. The chips replace the word tOH after the
+    next DRAM_CLK edge, one clock after its launch, and the setup multicycle
+    already moves the hold check to the capture edge against that next word.
+    A hold multicycle of 1 would move it a clock earlier, to an edge whose
+    sample nothing reads, and time nothing."""
+    gap = table["read_clock"] - table["cas_latency"] + 0.5
+    falling = int(table["read_clock"] * 2) % 2 == 1
+    setup = int(gap - (1.0 if falling else 0.5)) + 1
+    if setup < 1:
+        raise PortSpecError(f"{where}: read_clock {table['read_clock']} takes the word before CAS latency "
+                            f"{table['cas_latency']} returns it")
+    return setup, 0, falling
+
+
+def sdram_controller_problems(pll, table, profiles, where):
+    """The settings in which the controller clock runs faster than the chips allow at its CAS latency."""
+    index, latency = table["controller_clock"], table["cas_latency"]
+    if index >= len(pll.outputs):
+        return [f"{where}: the core PLL has no output {index}"]
+    settings = [("setting 0", pll.outputs[index].frequency_mhz * 1e6)]
+    settings += [(f"K={entry['k']}", float(entry["targets_hz"][index])) for entry in profiles or ()]
+    tck_ns = SDRAM_CAS[latency]["tck_ns"]
+    return [f"{where}: outclk_{index} runs at {hz / 1e6:.6f} MHz in {label}; CAS latency {latency} allows "
+            f"{1e3 / tck_ns:.3f} MHz at most on every IS42/45VM16320G grade"
+            for label, hz in settings if hz * tck_ns > 1e9 * (1 + 1e-9)]
+
+
+def _sdram_problems(core_id, sdram, drives_sdram, pll, profiles):
+    """Why a port's SDRAM table does not fit its core: missing, unneeded, or too fast a controller."""
+    where = f"{PORT_SDRAM}/{core_id}.toml"
+    if drives_sdram and sdram is None:
+        return [f"the core drives SDRAM_* and has no reviewed {where}: the shell cannot time its read without it"]
+    if not drives_sdram and sdram is not None:
+        return [f"{where} declares an SDRAM read, but the core ties SDRAM_* off"]
+    return sdram_controller_problems(pll, sdram[1], profiles, where) if sdram is not None else []
+
+
+def check_reviewed(tree, core_id):
+    """Every reason the port's reviewed files in fes (config/port-sdc, config/port-sdram) refuse it.
+
+    The producer's --check-only calls this beside check_port, which reads the tree alone."""
+    tree = Path(tree).resolve()
+    problems = []
+    try:
+        port_sdc(core_id)
+    except PortSpecError as error:
+        problems.append(str(error))
+    try:
+        sdram = port_sdram(core_id)
+        drives = not set(SDRAM_OUTPUTS) <= _emu_tie_offs(tree)[1]
+        pll = port.core_pll(tree) if sdram is not None and drives else None
+        profiles = load_reconfig_profiles(tree) if pll is not None else ()
+        problems += _sdram_problems(core_id, sdram, drives, pll, profiles)
+    except (PortSpecError, port.PortError) as error:
+        problems.append(str(error))
+    return problems
+
+
+def sdram_read_sdc(core_id, table):
+    """The read's constraints for a port's SDRAM table: the chips' window and the capture edge."""
+    latency, read = table["cas_latency"], table["read_clock"]
+    setup, hold, falling = sdram_read_multicycle(table, core_id)
+    edge, to = ("falling", "-fall_to") if falling else ("rising", "-rise_to")
+    tac = SDRAM_CAS[latency]["tac_ns"]
+    return f"""
+# {core_id}'s SDRAM read ({PORT_SDRAM}/{core_id}.toml): CAS latency {latency}; the
+# controller takes the word on the {edge} edge {read:g} clocks after the edge
+# that puts READ on the pins. The chips drive it from tAC <= {tac:.1f} ns after
+# the DRAM_CLK edge {latency - 1} clocks after they take READ, and hold it
+# tOH >= {SDRAM_TOH_NS:.1f} ns past the next one (IS42/45VM16320G Rev. 0A, Table 11,
+# worst grade). The capture edge is {read - latency + 0.5:g} clocks after that DRAM_CLK
+# edge: a setup multicycle of {setup} from the default. Hold is checked at that
+# edge against the next DRAM_CLK edge's word (a hold multicycle of 0, stated).
+# Only registers on the controller clock (DRAM_CLK's master) take it, and
+# only on that edge; any other capture of DRAM_DQ keeps the default analysis.
+if {{[get_collection_size $sdram_reference] != 1}} {{error "{core_id} declares an SDRAM read but forwards no SDRAM clock"}}
+set sdram_controller [get_clocks [get_clock_info -master_clock [get_clocks DRAM_CLK]]]
+if {{[get_collection_size $sdram_controller] != 1}} {{error "{core_id} SDRAM controller clock not found"}}
+set_input_delay -clock DRAM_CLK -max {tac:.3f} $sdram_data
+set_input_delay -clock DRAM_CLK -min {SDRAM_TOH_NS:.3f} $sdram_data
+set_multicycle_path -setup -end {setup} -from $sdram_data {to} $sdram_controller
+set_multicycle_path -hold -end {hold} -from $sdram_data {to} $sdram_controller
+""".encode()
+
+
+def shell_sdc(shell, core_id, reviewed, sdram=None):
+    """The constraints the build applies: the shell's, the port's SDRAM read, then its reviewed ones."""
+    if sdram is not None:
+        shell += sdram_read_sdc(core_id, sdram[1])
     if reviewed is None:
         return shell
     return (shell + f"\n# {core_id}'s reviewed constraints ({PORT_SDC}/{core_id}.sdc).\n".encode()
@@ -840,9 +1167,9 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     request = ip_requests["fes_mister_core_pll"] if plan["mode"] == "single" else ip_requests
     spec = types.ModuleType("de25_mister_port_" + core_id.replace(".", "_").replace("-", "_"))
     spec.__doc__ = __doc__
-    for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MODELS", "ASSIGNMENTS", "BOARD_SDRAM", "SDRAM_PADS",
-                 "MACHINE_HZ", "PLL_IP", "PLL_PARAMETERS", "SDRAM_CLOCKS", "PLL_COMMENT", "PARENT_SHA256",
-                 "SOURCES", "IP_FILES", "MACHINE_CLOCK_PIN"):
+    for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MINIMAL_SCANOUT", "WINDOW", "MODELS", "ASSIGNMENTS",
+                 "BOARD_SDRAM", "SDRAM_PADS", "MACHINE_HZ", "PLL_IP", "PLL_PARAMETERS", "SDRAM_CLOCKS",
+                 "PLL_COMMENT", "PARENT_SHA256", "SOURCES", "IP_FILES", "MACHINE_CLOCK_PIN"):
         setattr(spec, name, globals()[name])
     spec.CORE_ID = core_id
     # Where the core keeps its memory, as the build record names it: its own
@@ -866,9 +1193,17 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
             json.dumps(plan["hvio_reconfig"]["profiles"], sort_keys=True, separators=(",", ":")).encode()
         )
     spec.component_files = lambda sources: component_files(spec, sources)
-    spec.project_files = lambda sources: {}
+    # Quartus reads a memory initialisation file named relative to the project,
+    # as an upstream MiSTer project's own directory holds them: put the port's
+    # data files there at the paths its HDL names.
+    spec.project_files = lambda sources: {name: data for name, (kind, data) in files.items()
+                                          if PurePosixPath(name).suffix.lower() in DATA_SUFFIXES}
     spec.PORT_SDC = port_sdc(core_id)
-    spec.sdc_bytes = lambda sources: shell_sdc(sources[SDC], core_id, spec.PORT_SDC)
+    spec.PORT_SDRAM = port_sdram(core_id)
+    problems = _sdram_problems(core_id, spec.PORT_SDRAM, spec.GUEST_MEMORY == "board-sdram", pll, profiles)
+    if problems:
+        raise PortSpecError("; ".join(problems))
+    spec.sdc_bytes = lambda sources: shell_sdc(sources[SDC], core_id, spec.PORT_SDC, spec.PORT_SDRAM)
     spec.generate_ip = lambda project, tool: generate_core_pll(spec, project, tool)
     spec.record_parameters = lambda root: record_parameters(spec)
     # What the shared producer's tool locator reads from a spec.
@@ -890,11 +1225,18 @@ def component_files(spec, sources):
     files, derived = {}, {}
     for name in SHELL_RTL:
         files[name] = sources[SHELL + name]
+    for name in WINDOW_SHARED_FILES:
+        files[name] = sources[BOARD + "shared-rtl/" + name]
+    files["fes_de25_hps_window_control.v"] = sources[BOARD + "pc386/fes_de25_hps_window_control.v"]
+    files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]
+    files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "pc386/generated/fes_de25_hps_window.vh"]
     files["generated/fes_mister_shell.vh"] = sources[SHELL + "generated/fes_mister_shell.vh"]
     port_files = dict(spec.port_files)
     port_files["sys/hps_io.sv"] = ("SYSTEM_VERILOG", sources[SHELL + "sys/hps_io.sv"])
     port_files["sys/emu_ports.vh"] = ("VERILOG_INCLUDE", sources[SHELL + "sys/emu_ports.vh"])
     port_files["sys/altddio_out.v"] = ("VERILOG", sources[SHELL + "sys/altddio_out.v"])
+    for name in SYS_HELPERS:
+        port_files["sys/" + name] = ("SYSTEM_VERILOG", sources[SHELL + "sys/" + name])
     port_files["build_id.v"] = ("VERILOG_INCLUDE", ('`define BUILD_DATE "' + BUILD_DATE + '"\n').encode())
     mode = getattr(spec, "pll_mode", "single")
     if mode == "cascade":
@@ -905,6 +1247,8 @@ def component_files(spec, sources):
         port_files["sys/fes_dps_hvio_avl.v"] = ("VERILOG", sources[CLOCK + "fes_dps_hvio_avl.v"])
         port_files["sys/fes_mister_core_pll.v"] = ("VERILOG", render_core_pll_wrapper(spec.pll, spec.pll_plan))
     elif mode == "hvio-reconfig":
+        if spec.pll_plan["hvio_reconfig"].get("stage1"):
+            port_files["sys/fes_clock_cascade_ctrl.v"] = ("VERILOG", sources[CLOCK + "fes_clock_cascade_ctrl.v"])
         port_files["sys/fes_pll_reconfig_hvio.v"] = ("VERILOG", sources[CLOCK + "fes_pll_reconfig_hvio.v"])
         port_files["sys/fes_mister_core_pll.v"] = ("VERILOG", render_core_pll_wrapper(spec.pll, spec.pll_plan))
         port_files["sys/fes_mister_core_pll_cfg.v"] = ("VERILOG", render_pll_cfg_wrapper(spec.pll, spec.pll_plan))
@@ -1048,8 +1392,25 @@ def build(spec, archive, output, revision, quartus_root, *, action="build", pack
 PORT_RECIPE = "boards/de25nano/producers/build_mister_port_package.py"
 SHELL_RECIPE = "boards/de25nano/mister_shell/build.py"
 # The board interfaces a port package requires besides fes.mister-shell.
+# fes.gamepad is the core's joystick 0: the runtime maps the pad to it through
+# the core's own jn line, as Main_MiSTer does.
 SHELL_INTERFACES = ("fes.video.fixed-720p60", "fes.audio.pcm-s16-stereo-48k", "fes.video.session-display",
-                    "fes.fabric.video.display-plane")
+                    "fes.fabric.video.display-plane", "fes.gamepad")
+# 1.3 wires raw FV56 HPS DDR capture in place of the fabric scaler.
+CAPTURE_INTERFACES = (("fes.fabric.de25-hps-window", 1, 0, True),
+                      ("fes.memory.hps-ddr", 1, 0, True),
+                      ("fes.capture.de25-native", 1, 0, False))
+# A port that names file types (fes/port.toml media_profile.extensions) also
+# requires these: the runtime sends a file to the core as Main_MiSTer does.
+FILE_INTERFACES = ("fes.media.blob", "fes.media.blob-stream")
+
+
+def port_interfaces(metadata=None):
+    """The interfaces a port package requires or offers, each (id, major, minor[, required])."""
+    files = bool(((metadata or {}).get("media_profile") or {}).get("extensions"))
+    return (*((name, 1, 0) for name in SHELL_INTERFACES), ("fes.fabric.de25-scanout", 1, 3),
+            *CAPTURE_INTERFACES,
+            *((name, 1, 0) for name in (FILE_INTERFACES if files else ())))
 
 
 def _machine(spec=None, port_source=None, root=None):
@@ -1076,9 +1437,10 @@ def _machine(spec=None, port_source=None, root=None):
                            "programming_profile": parameters["programming_profile"]},
                 "payload": {"file": "core.rbf", "size": payload.stat().st_size, "sha256": machine.sha(payload)},
                 "abi": {"id": INTERFACE[0], "major": INTERFACE[1], "minor": INTERFACE[2]},
-                "interfaces": [{"id": name, "major": major, "minor": minor, "required": True}
-                               for name, major, minor in (*((name, 1, 0) for name in SHELL_INTERFACES),
-                                                          ("fes.fabric.de25-scanout", 1, 3))],
+                "interfaces": [{"id": name, "major": major, "minor": minor,
+                                "required": bool(required[0]) if required else True}
+                               for name, major, minor, *required in port_interfaces(
+                                   port_source.metadata if port_source is not None else None)],
                 "build": {"id": machine.build_identity(record), "repository": fields["repository"],
                           "revision": fields["revision"], "recipe_sha256": fields["recipe_sha256"],
                           "toolchain": "; ".join(f"{name} {value}" for name, value in sorted(fields["tools"].items()))}})
@@ -1148,8 +1510,9 @@ def main(argv=None, *, port_build=None):
     if port_build is not None:
         return producer_main(argv, port_build)
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("action", choices=("check", "project", "generate", "build"),
-                        help="check: list every reason 1.1 refuses the port, and build nothing")
+    parser.add_argument("action", choices=("check", "plan", "project", "generate", "build"),
+                        help="check: list every reason 1.1 refuses the port, and build nothing; "
+                             "plan: print the port's clock plan and each output's error, and build nothing")
     parser.add_argument("--port", type=Path, required=True,
                         help="the port's tree (upstream-shaped, its sys/ removed or ignored)")
     parser.add_argument("--core-id", default=None, help="mister.<name>")
@@ -1172,6 +1535,14 @@ def main(argv=None, *, port_build=None):
         if problems:
             parser.exit(1)
         print("fes.mister-shell " + ".".join(map(str, INTERFACE[1:])) + " accepts " + str(args.port), flush=True)
+        return
+    if args.action == "plan":
+        try:
+            profiles = load_reconfig_profiles(args.port, args.reconfig_profiles) if args.reconfig_profiles is not None else None
+            lines = pll_report(args.port, pll_mode=args.pll_mode, reconfig_profiles=profiles)
+        except (port.PortError, PortSpecError, ValueError) as error:
+            parser.exit(1, "de25-mister-shell: " + str(error) + "\n")
+        print("\n".join(lines), flush=True)
         return
     if args.output is None:
         parser.error("the " + args.action + " action needs --output")

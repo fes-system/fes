@@ -54,7 +54,7 @@ module fes_holly_isp_reset_tb;
         .ta_valid, .ta_last, .ta_data(32'd0), .ta_ready, .list_done, .itp, .trace_bin,
         .palette_wstrb('0), .palette_word('0), .palette_data('0),
         .fog_table_wstrb('0), .fog_table_data('0), .fog_table_word('0), .opb_external_write_pages('0),
-        .scene_valid, .scene_ready, .scene_address, .scene_write, .scene_wdata(scene_data),
+        .scene_valid, .scene_ready, .scene_pack_data(), .scene_pack_mask(), .scene_address, .scene_write, .scene_wdata(scene_data),
         .region_line_available(wide_scene), .region_snoop(1'b0), .region_snoop_line('0),
         .scene_rdata(mem[scene_address[13:2]]), .fault, .frame_begin, .frame_done(frame_end),
         .frame_valid(pixel_valid), .frame_ready(pixel_ready), .frame_x(x), .frame_y(y), .frame_color(color), .frame_rgb(rgb),
@@ -198,6 +198,9 @@ module fes_holly_isp_reset_tb;
         // Cache the self-link, then abort while it is being consumed locally.
         // Reuse its physical line in the next scene with a different end marker.
         wide_scene = 1;
+        // Exercise the warm hit, then restart immediately during the scrub.
+        wait (!frame.region_line.clearing);
+        step();
         for (int i=2; i<=5; i++) mem[i] = 32'h80000000;
         kick(0);
         wait (frame.local_region && frame.region_address == 'h400);

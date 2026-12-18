@@ -1,0 +1,303 @@
+"""Unit tests for scripts/powerboat/verify_tamago_2b.py."""
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import threading
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+POWERBOAT_DIR = ROOT / "scripts/powerboat"
+sys.path.insert(0, str(POWERBOAT_DIR))
+
+import de25_pool  # noqa: E402
+import verify_tamago_2b as v2b  # noqa: E402
+
+
+def _mock_tamago_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, threading.Thread, str]:
+    token = "unit-test-token-0123456789abcdef"
+    pkg_id = "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23"
+    state = {
+        "status": "idle",
+        "dev": False,
+        "unit0": "empty",
+        "gen": 0,
+        "logs": "FES dual-boot: cleared one-shot next in FES/BOOT.CFG\nFES_NATIVE_AGENT_READY\n",
+    }
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def _auth(self) -> bool:
+            return self.headers.get("Authorization") == f"Bearer {token}"
+
+        def _json(self, code: int, obj: dict) -> None:
+            raw = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            if not self._auth():
+                self._json(401, {"error": {"code": "unauthorized"}})
+                return
+            if self.path == "/v1/boot/os":
+                self._json(200, {"active": "tamago", "default": "linux", "next": boot_next, "source": "file"})
+                return
+            if self.path.startswith("/v1/logs"):
+                txt = state["logs"]
+                if "format=text" in self.path:
+                    raw = txt.encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/plain")
+                    self.send_header("X-Fes-Log-Next-Offset", str(len(raw)))
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+                self._json(200, {"total_bytes": len(txt), "next_offset": len(txt), "dropped": 0, "text": txt})
+                return
+            if self.path == "/v1/diagnostics":
+                self._json(200, {"console_log": {"capacity_bytes": 65536, "total_bytes": len(state["logs"])}})
+                return
+            if self.path == "/v1/capabilities":
+                self._json(
+                    200,
+                    {
+                        "platform": "de25_nano",
+                        "programming_profiles": ["de25-linux-computer-v1"],
+                        "abis": [{"id": "fes.computer", "interfaces": [{"id": "fes.video.fixed-720p60"}]}],
+                    },
+                )
+                return
+            self._json(404, {"error": {"code": "not_found"}})
+
+        def do_POST(self) -> None:
+            if not self._auth():
+                self._json(401, {"error": {"code": "unauthorized"}})
+                return
+            n = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(n) if n > 0 else b""
+            if self.path == "/v1/session/cpu-hdmi":
+                req = json.loads(body)
+                if req.get("action") not in ("status", "enable", "disable"):
+                    self._json(400, {"error": {"code": "bad_request"}})
+                    return
+                self._json(409, {"error": {"code": "conflict"}})
+                return
+            if self.path == "/v1/development/core/inspect":
+                self._json(200, {"compatible": True, "package_id": pkg_id, "descriptor": {"core": {"id": "fes.zx81"}}})
+                return
+            if self.path == "/v1/development/core":
+                state["status"] = "active"
+                state["dev"] = True
+                state["gen"] += 1
+                state["logs"] += "loaded fes.zx81\n"
+                self._json(
+                    200,
+                    {
+                        "state": "active",
+                        "development": True,
+                        "core_package": {
+                            "package_id": pkg_id,
+                            "core_id": "fes.zx81",
+                            "persistence_mode": "volatile",
+                            "generation": state["gen"],
+                        },
+                    },
+                )
+                return
+            if self.path == "/v1/development/insert-media":
+                state["unit0"] = "ready"
+                self._json(200, {"state": "active", "core_package": {"media_units": [{"unit": 0, "state": "ready"}]}})
+                return
+            if self.path == "/v1/development/eject-media":
+                state["unit0"] = "empty"
+                self._json(200, {"state": "active", "core_package": {"media_units": [{"unit": 0, "state": "empty"}]}})
+                return
+            if self.path == "/v1/stop":
+                state["status"] = "idle"
+                state["logs"] += "stopped\n"
+                self._json(200, {"state": "idle"})
+                return
+            if self.path == "/v1/development/reboot":
+                self._json(200, {"state": "idle"})
+                return
+            self._json(404, {"error": {"code": "not_found"}})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    return srv, t, token
+
+
+class VerifyTamago2BTests(unittest.TestCase):
+    def test_match_boot_cfg_cleared_accepts_uboot_and_tamago_markers(self) -> None:
+        self.assertEqual(
+            v2b.match_boot_cfg_cleared("FES dual-boot: attempting tamago\nFES dual-boot: cleared one-shot next in FES/BOOT.CFG\n"),
+            "uboot",
+        )
+        self.assertEqual(
+            v2b.match_boot_cfg_cleared("FES dual-boot: attempting tamago\nFES_NATIVE_BOOT_CFG_CLEARED next=tamago\n"),
+            "tamago",
+        )
+        self.assertIsNone(v2b.match_boot_cfg_cleared("FES dual-boot: attempting tamago\nFES_NATIVE_AGENT_READY\n"))
+
+    def test_boot_markers_accept_uboot_or_tamago_clear(self) -> None:
+        markers = dict((name, pat) for pat, name, _ in v2b.build_boot_markers("e2a51a4f-bae2-4041-a4e4-51f6774d4e45"))
+        cfg_rx = re.compile(markers["cfg_cleared"])
+        self.assertIsNotNone(cfg_rx.search("FES dual-boot: cleared one-shot next in FES/BOOT.CFG"))
+        self.assertIsNotNone(cfg_rx.search("FES_NATIVE_BOOT_CFG_CLEARED next=tamago"))
+        self.assertIsNone(cfg_rx.search("FES dual-boot: attempting tamago"))
+
+    def test_validate_boot_os_and_boot_cfg(self) -> None:
+        ok, _ = v2b.validate_boot_os_cleared({"active": "tamago", "default": "linux", "next": ""})
+        self.assertTrue(ok)
+        self.assertFalse(v2b.validate_boot_os_cleared({"active": "tamago", "next": "tamago"})[0])
+        self.assertFalse(v2b.validate_boot_os_cleared({"active": "linux", "next": ""})[0])
+
+        self.assertTrue(v2b.validate_boot_cfg_next_cleared("format=1\ndefault=linux\nnext=\n")[0])
+        self.assertFalse(v2b.validate_boot_cfg_next_cleared("format=1\ndefault=linux\nnext=tamago\n")[0])
+        self.assertFalse(v2b.validate_boot_cfg_next_cleared("format=1\ndefault=linux\n")[0])
+
+    def test_parse_agent_base_url(self) -> None:
+        self.assertEqual(
+            v2b.parse_agent_base_url("FES_NATIVE_AGENT_READY target_id=abc addr=192.168.10.207:8182\n"),
+            "http://192.168.10.207:8182",
+        )
+        self.assertEqual(
+            v2b.parse_agent_base_url("FES_NATIVE_AGENT_READY target_id=abc addr=192.168.10.3\n"),
+            "http://192.168.10.3:8182",
+        )
+        self.assertIsNone(v2b.parse_agent_base_url("FES_NATIVE_TENFOOT_BEGIN display=fpga-menu\n"))
+
+    def test_verdict_payload_matches_de25_pool_and_provenance(self) -> None:
+        for serial in ("TRWU8J8G", "TRWU8CBL"):
+            prof = v2b.select_kit_profile(serial)
+            verdict = v2b.build_verdict_payload(
+                profile=prof,
+                restore_verified=True,
+                mutated=True,
+                repo_root=ROOT,
+                pr="514",
+                head_sha="a" * 40,
+                dirty=False,
+                images={"u-boot.itb": "b" * 64},
+                started_at="2026-12-18T20:00:00+02:00",
+                finished_at="2026-12-18T20:02:00+02:00",
+                passed=True,
+                harness_path=str(POWERBOAT_DIR / "verify_tamago_2b.py"),
+                live_head="a" * 40,
+                claim_token="tok-123",
+                score={"passed": True},
+            )
+            board = {"serial": serial, "kit_id": prof["kit_id"]}
+            self.assertTrue(de25_pool._verdict_matches_kit(board, verdict))
+            self.assertTrue(verdict["head_match"])
+            self.assertEqual(verdict["verdict"], "PASS")
+            self.assertEqual(verdict["claim_token"], "tok-123")
+
+            standalone = v2b.build_verdict_payload(
+                profile=prof,
+                restore_verified=True,
+                mutated=True,
+                repo_root=ROOT,
+                pr="",
+                head_sha="a" * 40,
+                dirty=False,
+                images={"u-boot.itb": "b" * 64},
+                started_at="2026-12-18T20:00:00+02:00",
+                finished_at="2026-12-18T20:02:00+02:00",
+                passed=True,
+                harness_path=str(POWERBOAT_DIR / "verify_tamago_2b.py"),
+                claim_token="tok-123",
+            )
+            self.assertNotIn("head_match", standalone)
+            self.assertNotIn("live_head", standalone)
+            self.assertNotIn("pr", standalone)
+            with tempfile.TemporaryDirectory() as tmp:
+                run_dir = Path(tmp) / "run"
+                old_tok = os.environ.get("DE25_CLAIM_TOKEN")
+                os.environ["DE25_CLAIM_TOKEN"] = "tok-123"
+                try:
+                    art = Path(tmp) / "u-boot.itb"
+                    fcore = Path(tmp) / "core.fcore"
+                    art.write_bytes(b"fit")
+                    fcore.write_bytes(b"fcore")
+                    runner = v2b.Runner(run_dir, art, fcore, profile=prof)
+                    try:
+                        self.assertEqual(runner.claim_token, "tok-123")
+                        runner.write_state(True)
+                        runner.write_verdict(
+                            True,
+                            head_sha="a" * 40,
+                            dirty=False,
+                            images={"u-boot.itb": "b" * 64},
+                            started_at="2026-12-18T20:00:00+02:00",
+                            finished_at="2026-12-18T20:02:00+02:00",
+                            passed=True,
+                        )
+                    finally:
+                        runner.logf.close()
+                finally:
+                    if old_tok is None:
+                        os.environ.pop("DE25_CLAIM_TOKEN", None)
+                    else:
+                        os.environ["DE25_CLAIM_TOKEN"] = old_tok
+                self.assertTrue(de25_pool._verified_restore(board, run_dir, claim_token="tok-123"))
+
+    def test_exercise_tamago_http_checks_boot_os_and_routes(self) -> None:
+        pkg_id = "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23"
+        srv, thread, token = _mock_tamago_server(boot_next="")
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                art = tmp_path / "u-boot.itb"
+                fcore = tmp_path / f"{pkg_id}.fcore"
+                art.write_bytes(b"fit")
+                fcore.write_bytes(b"fcore")
+                runner = v2b.Runner(tmp_path / "run", art, fcore, profile=v2b.select_kit_profile("TRWU8CBL"))
+                try:
+                    res = runner.exercise_tamago_http(f"http://127.0.0.1:{srv.server_port}", token, b"fcore", pkg_id)
+                    self.assertEqual(res["checks"]["boot_os"]["next"], "")
+                    self.assertEqual(res["checks"]["cpu_hdmi_zx81_reject"], 409)
+                    self.assertEqual(res["checks"]["dev_reboot_linux"]["state"], "idle")
+                finally:
+                    runner.logf.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            thread.join(timeout=2)
+
+        # Still fails if GET /v1/boot/os reports uncleared next="tamago".
+        srv_bad, thread_bad, token_bad = _mock_tamago_server(boot_next="tamago")
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                art = tmp_path / "u-boot.itb"
+                fcore = tmp_path / f"{pkg_id}.fcore"
+                art.write_bytes(b"fit")
+                fcore.write_bytes(b"fcore")
+                runner = v2b.Runner(tmp_path / "run", art, fcore, profile=v2b.select_kit_profile("TRWU8CBL"))
+                try:
+                    with self.assertRaises(AssertionError):
+                        runner.exercise_tamago_http(f"http://127.0.0.1:{srv_bad.server_port}", token_bad, b"fcore", pkg_id)
+                finally:
+                    runner.logf.close()
+        finally:
+            srv_bad.shutdown()
+            srv_bad.server_close()
+            thread_bad.join(timeout=2)
+
+
+if __name__ == "__main__":
+    unittest.main()

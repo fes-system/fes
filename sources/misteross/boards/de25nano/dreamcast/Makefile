@@ -9,7 +9,6 @@ MANAGED_NATIVE_AICA ?= 0
 MANAGED_AICA_SDRAM ?= 0
 MANAGED_LIVE_VIDEO ?= 0
 MANAGED_WIP ?= 0
-MANAGED_MINIMAL_SCANOUT ?= 0
 HPS_CXX ?= aarch64-linux-g++
 VERILATOR ?= verilator
 VERILATOR_WAIVERS = $(shell $(PYTHON) ../../../scripts/verilator_waivers.py "$(VERILATOR)")
@@ -40,8 +39,7 @@ fit-managed:
 		$(if $(filter 1,$(MANAGED_PACKAGE)),--package) $(if $(filter 1,$(MANAGED_GDROM)),--gdrom) \
 		$(if $(filter 1,$(MANAGED_NATIVE_AICA)),--native-aica) \
 		$(if $(filter 1,$(MANAGED_AICA_SDRAM)),--aica-sdram) \
-		$(if $(filter 1,$(MANAGED_LIVE_VIDEO)),--live-video) $(if $(filter 1,$(MANAGED_WIP)),--wip) \
-		$(if $(filter 1,$(MANAGED_MINIMAL_SCANOUT)),--minimal-scanout)
+		$(if $(filter 1,$(MANAGED_LIVE_VIDEO)),--live-video) $(if $(filter 1,$(MANAGED_WIP)),--wip)
 
 test-frameburst:
 	mkdir -p "$(BUILD)/frameburst"
@@ -54,6 +52,15 @@ test-live-video:
 	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_live_video_tb \
 		--Mdir "$(BUILD)/live-video" fes_dreamcast_scanout.sv fes_dreamcast_video_read.sv fes_dreamcast_live_video_tb.sv
 	"$(BUILD)/live-video/Vfes_dreamcast_live_video_tb"
+
+.PHONY: test-frame-export
+test-frame-export:
+	mkdir -p "$(BUILD)/frame-export"
+	$(VERILATOR) --cc --exe --build --assert -Wall -Wno-DECLFILENAME -j 4 \
+		--top-module fes_dreamcast_frame_export_tb --Mdir "$(BUILD)/frame-export" \
+		fes_dreamcast_frame_export.sv fes_dreamcast_frame_capture_window.sv fes_dreamcast_video_read.sv \
+		sim/fes_dreamcast_frame_export_tb.sv "$(abspath sim/dreamcast_frame_export_test.cpp)"
+	"$(BUILD)/frame-export/Vfes_dreamcast_frame_export_tb"
 
 test-wram-clear:
 	mkdir -p "$(BUILD)/wram-clear"
