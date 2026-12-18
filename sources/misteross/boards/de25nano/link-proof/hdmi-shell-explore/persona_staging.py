@@ -841,6 +841,30 @@ def retarget_apple2_video(source: bytes) -> bytes:
     return source.replace(before, after)
 
 
+def retarget_apple2_keyboard(source: bytes) -> bytes:
+    """Widen apple2_keyboard repeat_timer from 25 to 26 bits for 100 MHz REPEAT_DELAY_CLOCKS."""
+    replacements = (
+        (b"    reg [24:0] repeat_timer = 25'd0;\n",
+         b"    reg [25:0] repeat_timer = 26'd0;\n", 1),
+        (b"            repeat_timer <= 25'd0;\n",
+         b"            repeat_timer <= 26'd0;\n", 1),
+        (b"                repeat_timer <= 25'(REPEAT_DELAY_CLOCKS);\n",
+         b"                repeat_timer <= 26'(REPEAT_DELAY_CLOCKS);\n", 1),
+        (b"                if (repeat_timer == 25'd0) begin\n",
+         b"                if (repeat_timer == 26'd0) begin\n", 1),
+        (b"                    repeat_timer <= 25'(REPEAT_RATE_CLOCKS);\n",
+         b"                    repeat_timer <= 26'(REPEAT_RATE_CLOCKS);\n", 1),
+        (b"                    repeat_timer <= repeat_timer - 25'd1;\n",
+         b"                    repeat_timer <= repeat_timer - 26'd1;\n", 1),
+    )
+    out = source
+    for before, after, count in replacements:
+        if out.count(before) != count:
+            raise ValueError(f"Apple II keyboard adaptation contract changed: {before!r}")
+        out = out.replace(before, after)
+    return out
+
+
 def stage_apple2_sources(project: Path, output: Path) -> str:
     """Stage derived Apple II+ RTL (100 MHz machine + M20K Disk II store) into project/fes_apple2/."""
     del output
@@ -852,6 +876,7 @@ def stage_apple2_sources(project: Path, output: Path) -> str:
     (dst / "apple2_machine.sv").write_bytes(retarget_apple2_machine((a2_rtl / "apple2_machine.sv").read_bytes()))
     (dst / "apple2_ram.v").write_bytes(retarget_apple2_ram((a2_rtl / "apple2_ram.v").read_bytes()))
     (dst / "apple2_video.v").write_bytes(retarget_apple2_video((a2_rtl / "apple2_video.v").read_bytes()))
+    (dst / "apple2_keyboard.v").write_bytes(retarget_apple2_keyboard((a2_rtl / "apple2_keyboard.v").read_bytes()))
 
     for rel in (
         ROOT / "sources/misteross/cores/fes-common/generated/fes_computer.vh",
@@ -862,7 +887,6 @@ def stage_apple2_sources(project: Path, output: Path) -> str:
         BOARD / "shared-rtl/fes_firmware_upload.v",
         a2_rtl / "apple2_bus.vh",
         a2_rtl / "apple2_font.vh",
-        a2_rtl / "apple2_keyboard.v",
         a2_rtl / "apple2_audio.v",
         a2_rtl / "apple2_disk2_card.v",
         a2_rtl / "apple2_disk2_drive.v",

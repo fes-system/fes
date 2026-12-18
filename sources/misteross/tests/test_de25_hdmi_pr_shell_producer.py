@@ -2819,6 +2819,11 @@ int main(int argc, char** argv) {
             work = Path(temp)
             qsf = explore.stage_apple2_sources(work, work / 'out')
             a2_dir = work / 'fes_apple2'
+            kb_text = (a2_dir / 'apple2_keyboard.v').read_text(encoding='utf-8')
+            self.assertIn("reg [25:0] repeat_timer = 26'd0;", kb_text)
+            self.assertIn("26'(REPEAT_DELAY_CLOCKS)", kb_text)
+            self.assertNotIn("reg [24:0] repeat_timer", kb_text)
+            self.assertNotIn("25'(REPEAT_DELAY_CLOCKS)", kb_text)
             diag_dir = work / 'diag'
             subprocess.run(
                 [sys.executable, str(MISTEROSS / 'cores/fes-apple2/diagnostic/firmware.py'),
