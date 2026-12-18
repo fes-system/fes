@@ -460,6 +460,80 @@ class Fixtures(unittest.TestCase):
         text = conf.nes_text_rom("FES NES OK")
         self.assertEqual(self.run_nes(text, 29781), text[16 + 0x90:16 + 0xD0])
 
+    @staticmethod
+    def run_snes(rom, limit=200_000):
+        """Run a LoROM cartridge's 65816 on just the opcodes the text cartridge
+        uses, from its emulation-mode reset vector, and return the PPU state it
+        leaves: VRAM words, CGRAM bytes, BGMODE, BG1SC, BG12NBA, TM, INIDISP."""
+        def fetch(addr):
+            return rom[addr - 0x8000]
+        pc, x, a, xwide, emulation = struct.unpack_from("<H", rom, 0x7FFC)[0], 0, 0, False, True
+        vram, cgram, regs = [0] * 0x8000, [], {}
+        vaddr, low, z = 0, 0, False
+        def write(addr, value):
+            nonlocal vaddr, low
+            regs[addr] = value
+            if addr == 0x2116: vaddr = (vaddr & 0xFF00) | value
+            elif addr == 0x2117: vaddr = (vaddr & 0xFF) | value << 8
+            elif addr == 0x2118: low = value
+            elif addr == 0x2119:
+                assert regs.get(0x2115) == 0x80
+                vram[vaddr & 0x7FFF] = low | value << 8; vaddr += 1
+            elif addr == 0x2122: cgram.append(value)
+        for _ in range(limit):
+            op = fetch(pc)
+            if op == 0x80 and fetch(pc + 1) == 0xFE:
+                break
+            word = lambda: fetch(pc + 1) | fetch(pc + 2) << 8
+            if op in (0x78, 0x18): pc += 1
+            elif op == 0xFB: emulation = False; pc += 1
+            elif op == 0xC2: xwide = xwide or bool(fetch(pc + 1) & 0x10); pc += 2
+            elif op == 0xE2: pc += 2
+            elif op == 0x9A: pc += 1
+            elif op == 0xA2:
+                if xwide: x = word(); pc += 3
+                else: x = fetch(pc + 1); pc += 2
+                z = x == 0
+            elif op == 0xA9: a = fetch(pc + 1); z = a == 0; pc += 2
+            elif op == 0x8D: write(word(), a); pc += 3
+            elif op == 0x9C: write(word(), 0); pc += 3
+            elif op == 0xBD: a = fetch(word() + x); z = a == 0; pc += 3
+            elif op == 0xE8: x = (x + 1) & 0xFFFF; z = x == 0; pc += 1
+            elif op == 0xCA: x = (x - 1) & 0xFFFF; z = x == 0; pc += 1
+            elif op == 0xE0: z = x == word(); pc += 3
+            elif op == 0xD0:
+                offset = fetch(pc + 1)
+                pc += 2 + (offset - 256 if offset & 0x80 else offset) if not z else 2
+            else:
+                raise AssertionError(f"opcode {op:02x} at {pc:04x}")
+        else:
+            raise AssertionError("never reached the idle loop")
+        assert not emulation and xwide
+        return vram, cgram, {k: regs.get(k) for k in (0x2105, 0x2107, 0x210B, 0x212C, 0x2100)}
+
+    def test_snes_text_cartridge(self):
+        rom = conf.snes_text_rom("FES SNES OK")
+        self.assertEqual(len(rom), 32768)
+        # A LoROM header Main_MiSTer's scoring takes: map $20, 32 KiB, no RAM,
+        # USA, a checksum and complement that add up, reset at $8000.
+        self.assertEqual(rom[0x7FD5:0x7FDA], bytes([0x20, 0x00, 0x05, 0x00, 0x01]))
+        complement, checksum = struct.unpack_from("<HH", rom, 0x7FDC)
+        self.assertEqual((complement ^ checksum, sum(rom) & 0xFFFF), (0xFFFF, checksum))
+        self.assertEqual(rom[0], 0x78)  # sei at the reset vector
+        vram, cgram, regs = self.run_snes(rom)
+        # Mode 0, BG1's map at word $0400 and tiles at 0, BG1 shown, blank off.
+        self.assertEqual(regs, {0x2105: 0, 0x2107: 4, 0x210B: 0, 0x212C: 1, 0x2100: 0x0F})
+        self.assertEqual(cgram, [0xFF, 0x7F] + [0] * 6)  # white backdrop, black 1-3
+        # Rows 14 and 15 hold nes_text_rom's layout, palette 0; the rest is tile 0.
+        _, [rows] = conf._nes_text_tiles(["FES SNES OK"])
+        self.assertEqual(vram[0x05C0:0x0600], list(rows))
+        self.assertEqual(sum(1 for w in vram[0x0400:0x0800] if w), sum(1 for t in rows if t))
+        # F (sorted E F K N O S: the second letter) is tiles 5 to 8; its top
+        # bar doubled is plane 0 of the first rows, plane 1 clear.
+        self.assertEqual(vram[8 * 5:8 * 5 + 2], [0x3F, 0x3F])
+        with self.assertRaises(ValueError):
+            conf.snes_text_rom("X" * 17)
+
     def test_every_fixture_is_deterministic(self):
         for name, make in conf.FIXTURES.items():
             if make is conf.pc386_freedos:
@@ -568,6 +642,7 @@ class Spec(unittest.TestCase):
             "fes.pcxt-dos": [audio, "fes.media.pcxt-floppy", "fes.media.pcxt-floppy-write"],
             "fes.pc386": [audio, "fes.mouse.relative", "fes.media.ata-disk"],
             "mister.nes": [audio, "fes.media.blob", "fes.media.blob-stream"],
+            "mister.snes": [audio, "fes.media.blob", "fes.media.blob-stream"],
         }
         # Checks not written yet must show as pending, never as covered.
         pending = {}
@@ -580,6 +655,7 @@ class Spec(unittest.TestCase):
         self.assertEqual(list(spec["fes.zx81"]["not_applicable"]), [audio])
         self.assertEqual(list(spec["fes.zx80"]["not_applicable"]), [audio])
         self.assertEqual(list(spec["mister.nes"]["not_applicable"]), [audio])
+        self.assertEqual(list(spec["mister.snes"]["not_applicable"]), [audio])
         # The Timex models run the ZX81's steps, SAVE round trip included.
         self.assertIs(spec["fes.ts1000"], spec["fes.zx81"])
         # The TS1500 swaps in the full-display tape and runs the same steps otherwise.
@@ -653,6 +729,14 @@ class Spec(unittest.TestCase):
             with self.subTest(step=step), self.assertRaises(ValueError):
                 conf.load_spec(path)
         conf.load_spec(self.write({"fes.x": {"steps": [{"name": "a", "api": "/api/v1/session", "bind": {"g": "game_id"}}]}}))
+
+    def test_no_media_video_needs_a_reason(self):
+        steps = [{"name": "a", "keys": ["p"]}]
+        conf.load_spec(self.write({"fes.x": {"no_media_video": "the console shows black with no cartridge",
+                                             "steps": steps}}))
+        for reason in ("short", 1):
+            with self.subTest(reason=reason), self.assertRaises(ValueError):
+                conf.load_spec(self.write({"fes.x": {"no_media_video": reason, "steps": steps}}))
 
     def test_not_applicable_needs_a_reason(self):
         for na in ({"fes.audio.x": "short"}, {"fes.keyboard.hid": "a reason that is long enough here"}):
