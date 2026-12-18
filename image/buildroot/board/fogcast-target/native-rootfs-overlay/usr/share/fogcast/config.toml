@@ -8,6 +8,8 @@ staging = "/run/fogcast/catalog/staging"
 
 [firmware]
 bundled_dir = "/usr/share/fogcast/firmware"
+# Firmware and disks installed from the catalog (ADR 0014), kept on FESDATA3.
+catalog_dir = "/run/fogcast/fesdata3/firmware"
 
 [[targets]]
 name = "kit"

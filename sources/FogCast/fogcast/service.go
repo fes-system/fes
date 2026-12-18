@@ -288,6 +288,11 @@ type Service struct {
 	megaCDBIOS        string
 	// bundledDisks are the imported disks, at most one per core.
 	bundledDisks []protocol.BundledDisk
+	// firmwareBundledDir and firmwareCatalogDir are where the objects come
+	// from (bundledFirmwareMu); firmwareLoadMu runs one import at a time.
+	firmwareBundledDir string
+	firmwareCatalogDir string
+	firmwareLoadMu     sync.Mutex
 	// kitHost is [core_packages] kit: this host drives only the kit's own
 	// agent at its loopback address. It never looks the agent up by mDNS
 	// and refuses settings edits to its target.

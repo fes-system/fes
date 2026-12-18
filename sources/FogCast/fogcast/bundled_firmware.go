@@ -16,15 +16,48 @@ import (
 
 var bundledFirmwareLogf = log.Printf
 
-// LoadBundledFirmware imports each valid object in dir into the core-media
-// store: firmware, kept as the default for its core's named ROM, and disks,
-// kept for their core. An object that fails validation or import is logged
-// and skipped; it never stops the host. Import is idempotent: the media ID is
-// the image's SHA-256.
-func (s *Service) LoadBundledFirmware(ctx context.Context, dir string) {
-	objects, problems := bundledfirmware.Load(dir)
-	for _, problem := range problems {
-		bundledFirmwareLogf("fogcast: skip %v", problem)
+// LoadFirmware imports each valid object in catalogDir, then in bundledDir,
+// into the core-media store: firmware, kept as the default for its core's
+// named ROM, and disks, kept for their core. An object from the catalog wins
+// over a bundled one for the same core and ROM (ADR 0014). An object that
+// fails validation or import is logged and skipped; it never stops the host.
+// Import is idempotent: the media ID is the image's SHA-256. Either
+// directory may be empty or missing.
+func (s *Service) LoadFirmware(ctx context.Context, bundledDir, catalogDir string) {
+	s.bundledFirmwareMu.Lock()
+	s.firmwareBundledDir, s.firmwareCatalogDir = bundledDir, catalogDir
+	s.bundledFirmwareMu.Unlock()
+	s.reloadFirmware(ctx)
+}
+
+// reloadFirmware imports the configured directories again, after the
+// catalog has added an object.
+func (s *Service) reloadFirmware(ctx context.Context) {
+	s.firmwareLoadMu.Lock()
+	defer s.firmwareLoadMu.Unlock()
+	s.bundledFirmwareMu.Lock()
+	bundledDir, catalogDir := s.firmwareBundledDir, s.firmwareCatalogDir
+	s.bundledFirmwareMu.Unlock()
+	var objects []bundledfirmware.Firmware
+	fromCatalog := map[string]bool{}
+	taken := map[[3]string]bool{}
+	for _, dir := range []string{catalogDir, bundledDir} {
+		if dir == "" {
+			continue
+		}
+		loaded, problems := bundledfirmware.Load(dir)
+		for _, problem := range problems {
+			bundledFirmwareLogf("fogcast: skip %v", problem)
+		}
+		for _, fw := range loaded {
+			key := [3]string{fw.Kind, fw.CoreID, fw.ROMID}
+			if taken[key] {
+				continue
+			}
+			taken[key] = true
+			fromCatalog[fw.ID] = dir == catalogDir
+			objects = append(objects, fw)
+		}
 	}
 	store, ok := s.catalog.(coreMediaCatalog)
 	if !ok {
@@ -44,6 +77,7 @@ func (s *Service) LoadBundledFirmware(ctx context.Context, dir string) {
 				MediaID: media.MediaID, Licence: fw.Licence, LicenceName: fw.LicenceName,
 				LicenceText: fw.LicenceText, Notice: fw.Notice,
 				Origins: bundledLocations(fw.Origins), Sources: bundledLocations(fw.Sources),
+				Catalog: fromCatalog[fw.ID],
 			})
 			continue
 		}
@@ -51,6 +85,7 @@ func (s *Service) LoadBundledFirmware(ctx context.Context, dir string) {
 			ID: fw.ID, Name: fw.Name, Version: fw.Version, CoreID: fw.CoreID, ROMID: fw.ROMID,
 			Size: fw.Size, MediaID: media.MediaID, Licence: fw.Licence, LicenceName: fw.LicenceName,
 			LicenceText: fw.LicenceText, Notice: fw.Notice, OriginURL: fw.Origins[0].URL,
+			Catalog: fromCatalog[fw.ID],
 		}
 		// Firmware is taken from one archive and has at most one source
 		// tarball, which is what the list's flat fields carry.

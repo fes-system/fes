@@ -307,3 +307,39 @@ func TestPutCoreEntryPcxtSettings(t *testing.T) {
 		t.Fatalf("expected 400 for mixed settings, got %d %s", badOut.Code, badOut.Body.String())
 	}
 }
+
+type catalogFirmwareAPIService struct {
+	coreFirmwareAPIService
+	id   string
+	body []byte
+}
+
+func (s *catalogFirmwareAPIService) InstallCatalogFirmware(_ context.Context, id string, size int64, body io.Reader) error {
+	data, err := io.ReadAll(body)
+	if err != nil || int64(len(data)) != size {
+		return err
+	}
+	s.id, s.body = id, data
+	return nil
+}
+
+func TestCatalogFirmwareInstallRoute(t *testing.T) {
+	svc := &catalogFirmwareAPIService{}
+	put := func(h http.Handler, contentType string, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/library/firmware/catalog/emutos-192us", strings.NewReader(body))
+		req.Host = "127.0.0.1"
+		req.Header.Set("Content-Type", contentType)
+		out := httptest.NewRecorder()
+		h.ServeHTTP(out, req)
+		return out
+	}
+	if got := put(hostapi.New(svc), "application/x-tar", "archive"); got.Code != http.StatusNoContent || svc.id != "emutos-192us" || string(svc.body) != "archive" {
+		t.Fatalf("install = %d %s (%q)", got.Code, got.Body.String(), svc.id)
+	}
+	if got := put(hostapi.New(svc), "application/json", "archive"); got.Code != http.StatusBadRequest {
+		t.Fatalf("wrong type = %d", got.Code)
+	}
+	if got := put(hostapi.New(&coreFirmwareAPIService{}), "application/x-tar", "archive"); got.Code != http.StatusNotImplemented {
+		t.Fatalf("host without catalog firmware = %d", got.Code)
+	}
+}

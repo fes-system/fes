@@ -96,6 +96,9 @@ type Config struct {
 	// images the kit has tried, on persistent storage.
 	OSImages   OSImageKit
 	OSImageDir string
+	// Firmware, when set, installs each core's catalog firmware with the
+	// core (ADR 0014).
+	Firmware FirmwareKit
 }
 
 type jobEntry struct {
@@ -114,6 +117,7 @@ type Manager struct {
 	software    SoftwareKit
 	osImages    OSImageKit
 	osImageDir  string
+	firmware    FirmwareKit
 	osImageMu   sync.Mutex
 	coreInfo    *coreinfo.Store
 	roomsDir    string
@@ -174,6 +178,7 @@ func New(cfg Config) (*Manager, error) {
 		software:    cfg.Software,
 		osImages:    cfg.OSImages,
 		osImageDir:  strings.TrimSpace(cfg.OSImageDir),
+		firmware:    cfg.Firmware,
 		coreInfo:    cfg.CoreInfo,
 		roomsDir:    strings.TrimSpace(cfg.RoomsDir),
 		themesDir:   strings.TrimSpace(cfg.ThemesDir),
@@ -466,6 +471,15 @@ func (m *Manager) EnqueueCore(sourceID string, entry corecatalog.CoreV2) (JobSna
 		if err := m.recordCoreInfo(sourceID, ins.PackageID, entry); err != nil {
 			return err
 		}
+		if idx, ok := m.IndexFor(sourceID); ok {
+			have, wanted, err := m.heldFirmware(ctx, idx, entry.CoreID)
+			if err == nil && wanted {
+				err = m.installFirmware(ctx, src, idx, entry.CoreID, have)
+			}
+			if err != nil {
+				return fmt.Errorf("catalog manager: core installed but its firmware was not: %w", err)
+			}
+		}
 		m.fetchCoreIcon(ctx, src, entry)
 		m.setJobPackageID(id, ins.PackageID)
 		_ = os.RemoveAll(tmpDir)
@@ -499,6 +513,8 @@ func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string
 	}
 	states := m.Sources()
 	var errs []error
+	// What the kit holds of each source's firmware, read once per call.
+	held := map[string]map[string]string{}
 	for coreID, packageID := range installed {
 		existing, have, err := m.coreInfo.Get(coreID)
 		if err != nil {
@@ -521,6 +537,9 @@ func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string
 				}
 			}
 			m.fetchCoreIcon(ctx, st.Source, entry)
+			if err := m.recordedCoreFirmware(ctx, st, coreID, held); err != nil {
+				errs = append(errs, err)
+			}
 			break
 		}
 	}

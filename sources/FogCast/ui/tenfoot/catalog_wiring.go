@@ -101,9 +101,12 @@ func (a *App) configureCatalogService(opts Options) {
 	// supervisor manages this launcher; elsewhere there is nothing to switch.
 	var kitSoftware catalogmanager.SoftwareKit
 	var osImages catalogmanager.OSImageKit
+	var firmware catalogmanager.FirmwareKit
 	osImageDir := ""
 	if a.managedKitSoftware && hc != nil {
 		kitSoftware = hc
+		// A kit's host keeps catalog firmware on its data partition.
+		firmware = hc
 		// The OS image streams into the kit's release store; the cache
 		// directory keeps only the record of images the kit has tried.
 		if cacheDir != "" {
@@ -125,6 +128,7 @@ func (a *App) configureCatalogService(opts Options) {
 		Software:   kitSoftware,
 		OSImages:   osImages,
 		OSImageDir: osImageDir,
+		Firmware:   firmware,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tenfoot: catalog manager: %v\n", err)

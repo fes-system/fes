@@ -169,3 +169,12 @@ func (b *verifiedBlob) Read(p []byte) (int, error) {
 }
 
 func (b *verifiedBlob) Close() error { return b.body.Close() }
+
+// FetchFirmwareArchive downloads a firmware entry's archive (ADR 0014),
+// checked against the entry's size and digest.
+func (c *RemoteClient) FetchFirmwareArchive(ctx context.Context, src Source, entry FirmwareV2) ([]byte, error) {
+	if entry.Size > MaxFirmwareArchive {
+		return nil, errors.New("catalog v2: firmware archive is too large")
+	}
+	return c.fetchBlobBytes(ctx, src, entry.URL, entry.SHA256, entry.Size)
+}
