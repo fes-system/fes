@@ -16,6 +16,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts import appliance, appliance_inside
+from scripts import de25_boot_script as boot_script
 from scripts import de25_owner_image as owner
 from scripts import media_inside as media
 boot, contract = owner.boot, owner.contract
@@ -44,6 +45,7 @@ class Inputs:
     agent_config: Path | None = None
     launcher_config: Path | None = None
     pr_bl31_bundle: Path | None = None
+    boot_splash: Path | None = None
 
 
 def appliance_layout(vendor):
@@ -130,27 +132,36 @@ def check_inputs(inputs, vendor, scratch):
     for config in (inputs.agent_config, inputs.launcher_config):
         if config is not None and boot.regular_file(config).stat().st_size > 65536:
             raise ValueError('DE25 private configuration exceeds 64 KiB')
+    if inputs.boot_splash is not None:
+        boot_script.validate_splash_file(inputs.boot_splash)
     _, report = owner.prepare_kernel_boot(inputs.vendor_boot, inputs.kernel, scratch,
                                           media.SOURCE_DATE_EPOCH, vendor=vendor,
-                                          pr_bl31_bundle=inputs.pr_bl31_bundle)
+                                          pr_bl31_bundle=inputs.pr_bl31_bundle,
+                                          boot_splash=inputs.boot_splash)
     if report['root_device'] != '/dev/mmcblk0p2':
         raise ValueError('DE25 boot script changed the root device')
-    owned = owned_files(inputs, manifest)
+    boot_script_path = (scratch / 'boot/boot.scr.uimg') if inputs.boot_splash is not None else None
+    owned = owned_files(inputs, manifest, boot_script_path=boot_script_path)
     check_capacity(manifest['image_size'], sum(p.stat().st_size for p in owned.values() if p != inputs.factory))
     return layout, manifest, report, pr_record
 
 
-def owned_files(inputs, manifest):
+def owned_files(inputs, manifest, *, boot_script_path=None):
     identity = manifest['image_sha256']
     fit_path = (inputs.pr_bl31_bundle / 'u-boot.itb'
                 if inputs.pr_bl31_bundle is not None else inputs.vendor_boot / 'u-boot.itb')
+    if inputs.boot_splash is not None and boot_script_path is None:
+        raise ValueError('DE25 boot splash requires prepared boot.scr.uimg')
     owned = {'/u-boot.itb': fit_path,
-             '/boot.scr.uimg': inputs.vendor_boot / 'boot.scr.uimg',
+             '/boot.scr.uimg': (boot_script_path if boot_script_path is not None
+                                else inputs.vendor_boot / 'boot.scr.uimg'),
              '/Image': inputs.kernel / 'Image',
              '/socfpga_agilex5_de25_nano.dtb': inputs.kernel / 'de25-owner.dtb',
              '/idle.rbf': inputs.idle,
              f'/fogcast/releases/images/{identity}.img': inputs.factory,
              f'/fogcast/releases/manifests/{identity}.json': inputs.manifest}
+    if inputs.boot_splash is not None:
+        owned['/' + boot_script.SPLASH_FILENAME] = inputs.boot_splash
     if inputs.agent_config:
         owned['/fogcast/agent.toml'] = inputs.agent_config
     if inputs.launcher_config:
@@ -194,7 +205,8 @@ def verify(image, inputs, vendor):
         device = str(image) + '@@' + str(FAT_START * SECTOR)
         listing = media.run('mdir', '-a', '-b', '-s', '-i', device, '::/')
         paths = sorted(line.removeprefix('::').rstrip('/') for line in listing.splitlines() if line)
-        owned = owned_files(inputs, manifest)
+        boot_script_path = (scratch / 'boot/boot.scr.uimg') if inputs.boot_splash is not None else None
+        owned = owned_files(inputs, manifest, boot_script_path=boot_script_path)
         expected = set(owned) | {'/fogcast', '/fogcast/releases', '/fogcast/releases/images', '/fogcast/releases/manifests'}
         if set(paths) != expected or len(paths) != len(expected):
             raise ValueError('DE25 FAT owned paths differ')
@@ -208,10 +220,12 @@ def verify(image, inputs, vendor):
                   'factory_sha256': manifest['image_sha256'], 'bootstrap_sha256': boot.digest(inputs.bootstrap),
                   'kernel_sha256': manifest['kernel_sha256'], 'boot_contract': report,
                   'uboot_itb_sha256': boot.digest(owned['/u-boot.itb']),
-                  'boot_script_sha256': boot.digest(inputs.vendor_boot / 'boot.scr.uimg'),
+                  'boot_script_sha256': boot.digest(owned['/boot.scr.uimg']),
                   'agent_config_sha256': boot.digest(inputs.agent_config) if inputs.agent_config else None,
                   'launcher_config_sha256': boot.digest(inputs.launcher_config) if inputs.launcher_config else None,
                   'structural': 'pass', 'hardware': 'not-run'}
+        if inputs.boot_splash is not None:
+            result['boot_splash_sha256'] = boot.digest(owned['/' + boot_script.SPLASH_FILENAME])
         if pr_record is not None:
             result['pr_bl31_fix'] = owner.pr_bl31_summary(pr_record, inputs.pr_bl31_bundle)
         return result
@@ -239,7 +253,8 @@ def assemble(output, inputs, vendor):
             device = str(output) + '@@' + str(FAT_START * SECTOR)
             for directory in ('fogcast', 'fogcast/releases', 'fogcast/releases/images', 'fogcast/releases/manifests'):
                 media.run('mmd', '-i', device, '::/' + directory)
-            for index, (name, source) in enumerate(sorted(owned_files(inputs, manifest).items())):
+            boot_script_path = (scratch / 'boot/boot.scr.uimg') if inputs.boot_splash is not None else None
+            for index, (name, source) in enumerate(sorted(owned_files(inputs, manifest, boot_script_path=boot_script_path).items())):
                 staged = scratch / ('staged-' + str(index))
                 shutil.copyfile(source, staged)
                 os.utime(staged, (media.SOURCE_DATE_EPOCH, media.SOURCE_DATE_EPOCH))

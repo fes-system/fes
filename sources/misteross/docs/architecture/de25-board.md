@@ -888,6 +888,17 @@ The Terasic pin locations and IO standards remain the bring-up baseline.
 External ADV7513 timing and native acceptance remain qualification gates;
 these SOFs are not boot/BSP artifacts.
 
+The separate [`boards/de25nano/splash/`](../../boards/de25nano/splash/README.md)
+lane (`splash/build.py`) builds the HPS-first pure-FPGA U-Boot loading screen
+(`<output>/hps/linux-boot.core.rbf`) with Quartus 26.3. It preserves the GHRD
+HPS instance with zero fabric-to-HPS bus masters (`f2s_data_width=0`,
+`f2sdram_data_width=0`, `H2F_Width=0`) and `Rst_hps_warm_en=true`, and reuses
+`fes_splash_core`, the 74.25 MHz pixel PLL, Reset Release IP, and FPGA-side
+ADV7513 I2C initializer on `CLOCK0_50`. This lane is distinct from the
+standalone `display/` and `combined/` `.sof` diagnostics and from `fes.menu`
+(`/idle.rbf`); it is consumed opt-in via `--boot-splash` or
+`APPLIANCE_BOOT_SPLASH` to stage `/splash.rbf` and `/boot.scr.uimg`.
+
 [`boards/de25nano/zx81/`](../../boards/de25nano/zx81/README.md) combines the real
 ZX81 machine/NMOS Z80 and its existing 720p capture renderer with that board's
 HDMI pins and FPGA-side transmitter initializer. A native Agilex PLL targets

@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 from scripts import de25_kernel_test as dep
 from scripts import de25_kernel_platform as kernel
 from scripts import de25_boot_contract as contract
+from scripts import de25_boot_script as boot_script
 from scripts import de25_first_boot as firstboot
 from scripts import de25_pr_bl31_fix as pr_fix
 from scripts.media_container import ensure_media_tools
@@ -35,7 +36,7 @@ OWNER_MDEV_RULE = (b'# Preserve the permanent owner control permissions after md
                    b'fes-de25-scanout root:root 600 @chmod 600 /dev/fes-de25-scanout\n')
 RECIPE_FILES = ('scripts/de25_owner_image.py', 'scripts/media_container.py',
                 'scripts/de25_kernel_test.py', 'scripts/de25_kernel_platform.py', 'scripts/de25_kernel_sources.py',
-                'scripts/de25_boot_contract.py', 'scripts/de25_first_boot.py',
+                'scripts/de25_boot_contract.py', 'scripts/de25_boot_script.py', 'scripts/de25_first_boot.py',
                 'scripts/de25_pr_bl31_fix.py', 'scripts/de25_sdm_diagnostic.py',
                 'image/de25-nano/build.py', 'image/de25-nano/boot.py',
                 'image/de25-nano/kernel_modules.py',
@@ -257,12 +258,14 @@ def verify_rootfs(directory, additions):
     return files
 
 
-def prepare_boot(base, candidate, output, epoch, *, pr_bl31_bundle=None):
-    return prepare_kernel_boot(base / 'vendor-boot', candidate, output, epoch, pr_bl31_bundle=pr_bl31_bundle)
+def prepare_boot(base, candidate, output, epoch, *, pr_bl31_bundle=None, boot_splash=None):
+    return prepare_kernel_boot(base / 'vendor-boot', candidate, output, epoch,
+                               pr_bl31_bundle=pr_bl31_bundle, boot_splash=boot_splash)
 
 
-def prepare_kernel_boot(vendor_boot, candidate, output, epoch, *, vendor=None, pr_bl31_bundle=None):
-    """Verify the kernel/DTB (and optional PR BL31 FIT) replacement while preserving boot dependencies."""
+def prepare_kernel_boot(vendor_boot, candidate, output, epoch, *, vendor=None, pr_bl31_bundle=None,
+                        boot_splash=None):
+    """Verify the kernel/DTB (and optional PR BL31 FIT / boot splash) replacement while preserving boot dependencies."""
     tree = output / 'boot'
     shutil.copytree(vendor_boot, tree)
     vendor = boot.load_lock() if vendor is None else vendor
@@ -283,6 +286,18 @@ def prepare_kernel_boot(vendor_boot, candidate, output, epoch, *, vendor=None, p
         shutil.copyfile(Path(pr_bl31_bundle) / 'u-boot.itb', tree / 'u-boot.itb')
         os.utime(tree / 'u-boot.itb', (epoch, epoch))
         copied_names.append('u-boot.itb')
+    splash_size = None
+    splash_sha256 = None
+    if boot_splash is not None:
+        splash_path = Path(boot_splash)
+        splash_size, splash_sha256 = boot_script.validate_splash_file(splash_path)
+        (tree / 'boot.scr.uimg').chmod(0o644)
+        (tree / 'boot.scr.uimg').write_bytes(boot_script.build_fit())
+        os.utime(tree / 'boot.scr.uimg', (epoch, epoch))
+        shutil.copyfile(splash_path, tree / boot_script.SPLASH_FILENAME)
+        (tree / boot_script.SPLASH_FILENAME).chmod(0o644)
+        os.utime(tree / boot_script.SPLASH_FILENAME, (epoch, epoch))
+        copied_names.extend(['boot.scr.uimg', boot_script.SPLASH_FILENAME])
     prefix = tree / 'vendor-boot-prefix.bin'
     prefix.chmod(0o644)
     offset = vendor['partitions'][0]['start_sector'] * 512
@@ -294,31 +309,50 @@ def prepare_kernel_boot(vendor_boot, candidate, output, epoch, *, vendor=None, p
     for row in selected['boot_files']:
         path = tree / row['name']
         row.update(size=path.stat().st_size, sha256=dep.digest(path))
+    if boot_splash is not None:
+        selected['boot_files'].append({
+            'name': boot_script.SPLASH_FILENAME,
+            'fat_name': boot_script.SPLASH_FAT_NAME,
+            'size': splash_size,
+            'sha256': splash_sha256,
+        })
     allowed = {'Image', 'socfpga_agilex5_de25_nano.dtb'}
     if pr_bl31_bundle is not None:
         allowed.add('u-boot.itb')
+    if boot_splash is not None:
+        allowed.add('boot.scr.uimg')
     # Unmodified U-Boot/script/factory bytes are still bound to the vendor lock.
-    for group in ('boot_files', 'factory_boot'):
-        for old, new in zip(vendor[group], selected[group]):
-            if old['name'] not in allowed and old != new:
-                raise ValueError('candidate altered a vendor boot dependency')
-            if group == 'boot_files' and old['name'] == 'u-boot.itb' and pr_record is not None:
-                patched_fit = pr_record['files']['u-boot.itb']
-                if (new['size'], new['sha256']) != (patched_fit['size'], patched_fit['sha256']):
-                    raise ValueError('candidate PR BL31 FIT differs from verified bundle')
+    for old, new in zip(vendor['boot_files'], selected['boot_files'][:len(vendor['boot_files'])], strict=True):
+        if old['name'] not in allowed and old != new:
+            raise ValueError('candidate altered a vendor boot dependency')
+        if old['name'] == 'u-boot.itb' and pr_record is not None:
+            patched_fit = pr_record['files']['u-boot.itb']
+            if (new['size'], new['sha256']) != (patched_fit['size'], patched_fit['sha256']):
+                raise ValueError('candidate PR BL31 FIT differs from verified bundle')
+    for old, new in zip(vendor['factory_boot'], selected['factory_boot'], strict=True):
+        if old != new:
+            raise ValueError('candidate altered a vendor boot dependency')
     boot._verify_prepared_boot(tree, selected)
     extracted = output / 'fat-readback'
     extracted.mkdir()
     boot.extract_boot_files(prefix, extracted, selected)
-    return selected, contract.inspect_boot(tree, selected, boot)
+    return selected, contract.inspect_boot(tree, selected, boot, allow_boot_splash=boot_splash is not None)
 
 
-def inside(revision, *, pr_bl31_bundle=None):
+def inside(revision, *, pr_bl31_bundle=None, boot_splash=None):
     base, candidate, output = Path('/base'), Path('/kernel'), Path('/export')
     base_record = build.verify_receipt(base)
     build.verify_rootfs(base)
     kernel_record = selected_kernel(candidate)
     pr_record = selected_pr_bl31_bundle(pr_bl31_bundle, kernel_record) if pr_bl31_bundle is not None else None
+    splash_meta = None
+    if boot_splash is not None:
+        splash_size, splash_sha256 = boot_script.validate_splash_file(Path(boot_splash))
+        splash_meta = {
+            'splash_rbf_sha256': splash_sha256,
+            'splash_rbf_size': splash_size,
+            'boot_script_sha256': hashlib.sha256(boot_script.build_fit()).hexdigest(),
+        }
     epoch = build.lock()['source_date_epoch']
     os.environ.update(TZ='UTC', LC_ALL='C', SOURCE_DATE_EPOCH=str(epoch),
                       E2FSPROGS_FAKE_TIME=str(epoch), MTOOLSRC='/dev/null')
@@ -329,7 +363,8 @@ def inside(revision, *, pr_bl31_bundle=None):
         stage = output / ('pass-' + str(number))
         stage.mkdir()
         patch_rootfs(base, stage, additions, epoch)
-        selected, report = prepare_boot(base, candidate, stage, epoch, pr_bl31_bundle=pr_bl31_bundle)
+        selected, report = prepare_boot(base, candidate, stage, epoch,
+                                        pr_bl31_bundle=pr_bl31_bundle, boot_splash=boot_splash)
         result = boot.assemble(stage / 'boot/vendor-boot-prefix.bin', stage / 'rootfs.ext4', stage / IMAGE, selected)
         hashes.append({name: dep.digest(stage / name) for name in (IMAGE, 'rootfs.ext4', 'rootfs.tar', 'boot/vendor-boot-prefix.bin')})
     if hashes[0] != hashes[1]:
@@ -349,6 +384,8 @@ def inside(revision, *, pr_bl31_bundle=None):
               'hardware_acceptance': 'not-run', 'files': {}}
     if pr_record is not None:
         record['pr_bl31_fix'] = pr_bl31_summary(pr_record, pr_bl31_bundle)
+    if splash_meta is not None:
+        record['boot_splash'] = splash_meta
     for name in [IMAGE, 'rootfs.ext4', 'rootfs.tar', 'boot-contract.json',
                  *('boot/' + p.relative_to(output / 'boot').as_posix() for p in sorted((output / 'boot').rglob('*')) if p.is_file())]:
         record['files'][name] = {'sha256': dep.digest(output / name), 'size': (output / name).stat().st_size}
@@ -379,13 +416,33 @@ def verify_candidate(directory):
             or assemblies[0] != assemblies[1]):
         raise ValueError('unsupported candidate image receipt or recipe')
     vendor = boot.load_lock()
+    boot_splash = record.get('boot_splash')
     expected = {IMAGE, 'rootfs.ext4', 'rootfs.tar', 'boot-contract.json', 'boot/vendor-boot-prefix.bin'}
     expected.update('boot/' + row['name'] for row in vendor['boot_files'])
     expected.update('boot/factory-boot/' + row['name'] for row in vendor['factory_boot'])
+    if boot_splash is not None:
+        expected.add('boot/' + boot_script.SPLASH_FILENAME)
     if set(record['files']) != expected:
         raise ValueError('candidate artifact file set differs')
     for name, row in record['files'].items():
         boot.check_payload(directory / name, row)
+    if boot_splash is not None:
+        if (not isinstance(boot_splash, dict) or
+                set(boot_splash) != {'splash_rbf_sha256', 'splash_rbf_size', 'boot_script_sha256'} or
+                type(boot_splash['splash_rbf_size']) is not int or
+                not 0 < boot_splash['splash_rbf_size'] <= boot_script.MAX_SPLASH_BYTES or
+                not re.fullmatch('[0-9a-f]{64}', boot_splash['splash_rbf_sha256']) or
+                not re.fullmatch('[0-9a-f]{64}', boot_splash['boot_script_sha256'])):
+            raise ValueError('candidate boot splash metadata is invalid')
+        expected_script = boot_script.build_fit()
+        if boot_splash['boot_script_sha256'] != hashlib.sha256(expected_script).hexdigest():
+            raise ValueError('candidate boot script digest differs from splash script')
+        if record['files']['boot/boot.scr.uimg'] != {'size': len(expected_script),
+                                                    'sha256': boot_splash['boot_script_sha256']}:
+            raise ValueError('candidate boot script differs from splash FIT')
+        if record['files']['boot/' + boot_script.SPLASH_FILENAME] != {
+                'size': boot_splash['splash_rbf_size'], 'sha256': boot_splash['splash_rbf_sha256']}:
+            raise ValueError('candidate boot splash differs from metadata')
     assembled = {name: record['files'][name]['sha256'] for name in
                  (IMAGE, 'rootfs.ext4', 'rootfs.tar', 'boot/vendor-boot-prefix.bin')}
     if assemblies[0] != assembled:
@@ -431,14 +488,26 @@ def verify_candidate(directory):
     allowed = {'Image', 'socfpga_agilex5_de25_nano.dtb'}
     if pr_bl31 is not None:
         allowed.add('u-boot.itb')
-    for old, new in zip(vendor['boot_files'], selected['boot_files'], strict=True):
+    if boot_splash is not None:
+        allowed.add('boot.scr.uimg')
+    expected_boot_count = len(vendor['boot_files']) + (1 if boot_splash is not None else 0)
+    if len(selected['boot_files']) != expected_boot_count:
+        raise ValueError('candidate boot file count differs from lock')
+    for old, new in zip(vendor['boot_files'], selected['boot_files'][:len(vendor['boot_files'])], strict=True):
         expected_row = dict(old, **record['files']['boot/' + old['name']])
         if new != expected_row:
             raise ValueError('candidate boot layout differs from payload receipt')
         if old['name'] not in allowed and old != new:
             raise ValueError('candidate changed vendor bootloader/script')
+    if boot_splash is not None:
+        expected_splash = {'name': boot_script.SPLASH_FILENAME, 'fat_name': boot_script.SPLASH_FAT_NAME,
+                           **record['files']['boot/' + boot_script.SPLASH_FILENAME]}
+        if selected['boot_files'][-1] != expected_splash:
+            raise ValueError('candidate boot splash layout differs from payload receipt')
     boot.verify_image(directory / IMAGE, directory / 'rootfs.ext4', selected)
-    actual = contract.inspect_boot(directory / 'boot', selected, boot)
+    actual = contract.inspect_boot(directory / 'boot', selected, boot, allow_boot_splash=boot_splash is not None)
+    if boot_splash is not None and actual.get('boot_script', {}).get('boot_splash', {}).get('enabled') is not True:
+        raise ValueError('candidate boot contract lacks enabled boot splash')
     if pr_bl31 is not None and actual['fit_images']['atf']['sha256'] != pr_bl31['bl31_sha256']:
         raise ValueError('candidate FIT ATF payload differs from locked PR BL31 fix')
     report = json.loads((directory / 'boot-contract.json').read_text())
@@ -469,6 +538,7 @@ def main(argv=None):
     parser.add_argument('--base', type=Path)
     parser.add_argument('--kernel', type=Path)
     parser.add_argument('--pr-bl31-bundle', type=Path)
+    parser.add_argument('--boot-splash', type=Path)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--container-runtime', default='docker')
     parser.add_argument('--inside', help=argparse.SUPPRESS)
@@ -477,25 +547,30 @@ def main(argv=None):
         if args.verify:
             if args.pr_bl31_bundle is not None:
                 parser.error('--pr-bl31-bundle cannot be combined with --verify')
+            if args.boot_splash is not None:
+                parser.error('--boot-splash cannot be combined with --verify')
             print(json.dumps(verify_candidate(args.verify.resolve()), sort_keys=True))
             return 0
         if args.inside:
             if ROOT != Path('/work') or not re.fullmatch('[0-9a-f]{40}', args.inside):
                 raise ValueError('inside requires a committed isolated source mount')
-            inside(args.inside, pr_bl31_bundle=args.pr_bl31_bundle)
+            inside(args.inside, pr_bl31_bundle=args.pr_bl31_bundle, boot_splash=args.boot_splash)
             return 0
         if not all((args.base, args.kernel, args.output)):
             parser.error('--base, --kernel and a new --output are required')
         revision, source = build.snapshot()
         base, candidate, output = args.base.resolve(), args.kernel.resolve(), args.output.resolve()
         pr_bl31 = args.pr_bl31_bundle.resolve() if args.pr_bl31_bundle is not None else None
-        for path in (base, candidate, *(p for p in (pr_bl31,) if p is not None)):
+        boot_splash = args.boot_splash.resolve() if args.boot_splash is not None else None
+        for path in (base, candidate, *(p for p in (pr_bl31, boot_splash) if p is not None)):
             if output == path or output in path.parents or path in output.parents:
                 raise ValueError('candidate output must be separate from inputs')
         build.verify_receipt(base)
         kernel_record = selected_kernel(candidate)
         if pr_bl31 is not None:
             selected_pr_bl31_bundle(pr_bl31, kernel_record)
+        if boot_splash is not None:
+            boot_script.validate_splash_file(boot_splash)
         existing = output.parent
         while not existing.exists():
             existing = existing.parent
@@ -510,9 +585,11 @@ def main(argv=None):
                    '--volume', f'{source}:/work:ro', '--volume', f'{base}:/base:ro',
                    '--volume', f'{candidate}:/kernel:ro',
                    *(['--volume', f'{pr_bl31}:/pr-bl31:ro'] if pr_bl31 is not None else []),
+                   *(['--volume', f'{boot_splash}:/boot-splash.rbf:ro'] if boot_splash is not None else []),
                    '--volume', f'{output}:/export',
                    tools, '/work/scripts/de25_owner_image.py', '--inside', revision,
-                   *(['--pr-bl31-bundle', '/pr-bl31'] if pr_bl31 is not None else [])]
+                   *(['--pr-bl31-bundle', '/pr-bl31'] if pr_bl31 is not None else []),
+                   *(['--boot-splash', '/boot-splash.rbf'] if boot_splash is not None else [])]
         kernel.run_container(command, args.container_runtime, name, output, 1800)
         return 0
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
