@@ -424,6 +424,13 @@ func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.
 			media1Fmt = packagestore.AtaDiskFormat
 			media1BaseSHA = unit1Req.SHA256
 			media1Req = unit1Req
+		case packagestore.AtapiCdFormat:
+			if capabilities&cg.FesComputerCapabilityMediaAtapiCd == 0 || !hasWindow {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: ATAPI CD requires fes.media.atapi-cd and HPS window interfaces")
+			}
+			media1Fmt = packagestore.AtapiCdFormat
+			media1BaseSHA = unit1Req.SHA256
+			media1Req = unit1Req
 		case packagestore.AtariStFloppyFormat:
 			if capabilities&cg.FesComputerCapabilityMediaAtariStFloppy == 0 || !computer.AtariStSizeAdmitted(uint32(len(unit1)), capabilities&cg.FesComputerCapabilityMediaAtariStFloppyGeometry != 0) {
 				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid Atari ST unit-1 floppy geometry or capability")

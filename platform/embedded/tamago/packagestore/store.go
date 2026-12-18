@@ -463,7 +463,7 @@ func retainSelection(ctx context.Context, files fs.FS, request Request) (selecti
 	}
 	if request.Tape != (TapeRequest{}) {
 		selection.tapeFormat = request.Tape.Format
-		if request.Tape.Format == AtaDiskFormat {
+		if request.Tape.Format == AtaDiskFormat || request.Tape.Format == AtapiCdFormat {
 			if err = validateRegularSize(ctx, files, request.Tape.Path, request.Tape.Size); err != nil {
 				return nil, err
 			}
@@ -477,7 +477,7 @@ func retainSelection(ctx context.Context, files fs.FS, request Request) (selecti
 	if request.Disk != (TapeRequest{}) {
 		selection.diskFormat = request.Disk.Format
 		selection.diskMeta = request.Disk
-		if request.Disk.Format == AtaDiskFormat {
+		if request.Disk.Format == AtaDiskFormat || request.Disk.Format == AtapiCdFormat {
 			if err = validateRegularSize(ctx, files, request.Disk.Path, request.Disk.Size); err != nil {
 				return nil, err
 			}

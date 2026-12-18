@@ -184,6 +184,37 @@ func (c *Computer) ReadFloppyFlags(ctx context.Context, unit uint8) (flags uint1
 	return o.exchange(g.FesComputerOpcodeDiskInfo, uint32(unit)*g.FesComputerDiskInfoStride+g.FesComputerDiskInfoFlagsField, 0)
 }
 
+// AtapiCdControl sends a DiskControl command to unit 3 (fes.media.atapi-cd).
+func (c *Computer) AtapiCdControl(ctx context.Context, argument uint16) (err error) {
+	if c.identity.Capabilities&g.FesComputerCapabilityMediaAtapiCd == 0 {
+		return ErrArgument
+	}
+	o, err := c.begin(ctx, "atapi-cd-control")
+	if err != nil {
+		return err
+	}
+	err = o.mutate(g.FesComputerOpcodeDiskControl, g.FesComputerAtapiCdUnit, argument)
+	if IsInvalidState(err) {
+		o.finish(nil)
+		return err
+	}
+	o.finish(err)
+	return err
+}
+
+// ReadAtapiCdInfo reads DiskInfo for unit 3 (fes.media.atapi-cd).
+func (c *Computer) ReadAtapiCdInfo(ctx context.Context) (info DiskInfo, err error) {
+	if c.identity.Capabilities&g.FesComputerCapabilityMediaAtapiCd == 0 {
+		return DiskInfo{}, ErrArgument
+	}
+	o, err := c.begin(ctx, "atapi-cd-info")
+	if err != nil {
+		return DiskInfo{}, err
+	}
+	defer func() { o.finish(err) }()
+	return o.readDiskInfo(uint8(g.FesComputerAtapiCdUnit))
+}
+
 // CommitFloppy writes the 8 DiskCommit words for unit 1/2, issues Commit, and polls until Ready.
 func (c *Computer) CommitFloppy(ctx context.Context, unit uint8, sectors uint32, cylinders, heads, sectorsPerTrack uint16, crc uint32, writeProtected bool, deadline time.Time) (err error) {
 	if c.identity.Capabilities&g.FesComputerCapabilityMediaPcFloppy == 0 ||

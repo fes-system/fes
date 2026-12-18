@@ -157,10 +157,10 @@ func (b *fsBaseImage) Close() error {
 	return err
 }
 
-// OpenBaseImage opens a validated demand-paged ATA base image under an active
-// SD lease without reading the full disk image into RAM.
+// OpenBaseImage opens a validated demand-paged ATA or streaming ATAPI CD base
+// image under an active SD lease without reading the full disk image into RAM.
 func (s *Store) OpenBaseImage(ctx context.Context, req TapeRequest) (img atapaged.BaseImage, closer io.Closer, err error) {
-	if s == nil || ctx == nil || req.Format != AtaDiskFormat || req.Validate() != nil {
+	if s == nil || ctx == nil || (req.Format != AtaDiskFormat && req.Format != AtapiCdFormat) || req.Validate() != nil {
 		return nil, nil, ErrState
 	}
 	s.mu.Lock()

@@ -39,6 +39,10 @@ const AtaDiskFormat = "ata-disk"
 const MinAtaDiskBytes = int64(cg.FesDe25AtaPagedMinBytes)
 const MaxAtaDiskBytes = int64(cg.FesDe25AtaPagedMaxBytes)
 
+const AtapiCdFormat = "atapi-cd"
+const MinAtapiCdBytes = int64(cg.FesComputerAtapiCdMinBytes)
+const MaxAtapiCdBytes = int64(cg.FesComputerAtapiCdMaxBytes)
+
 type TapeRequest struct {
 	Path   string `json:"path"`
 	Format string `json:"format,omitempty"`
@@ -80,6 +84,12 @@ func (r TapeRequest) Validate() error {
 	}
 	if r.Format == AtaDiskFormat {
 		if r.Size < MinAtaDiskBytes || r.Size > MaxAtaDiskBytes || r.Size%int64(cg.FesDe25AtaPagedSectorBytes) != 0 {
+			return ErrState
+		}
+		return nil
+	}
+	if r.Format == AtapiCdFormat {
+		if r.Size < MinAtapiCdBytes || r.Size > MaxAtapiCdBytes || r.Size%int64(cg.FesComputerAtapiCdSectorBytes) != 0 {
 			return ErrState
 		}
 		return nil

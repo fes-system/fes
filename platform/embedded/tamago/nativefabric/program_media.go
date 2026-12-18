@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/atapaged"
+	"github.com/fes-system/fes/platform/embedded/tamago/atapicd"
 	"github.com/fes-system/fes/platform/embedded/tamago/block"
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
@@ -347,10 +348,66 @@ func (p *programService) setupStandardCore(
 		if err := insertPCFloppyLocked(ctx, p, c, driveUnit, program.media1BaseSHA, program.disk, p.skipPersistence || p.store == nil, false, controlDeadline); err != nil {
 			return err
 		}
-	} else if len(program.disk) != 0 && program.media1Format != packagestore.AtaDiskFormat {
+	} else if len(program.disk) != 0 && program.media1Format != packagestore.AtaDiskFormat && program.media1Format != packagestore.AtapiCdFormat {
 		if err := loadUnit(1, program.media1Format, program.media1BaseSHA, program.disk, int64(len(program.disk)), true); err != nil {
 			return err
 		}
+	}
+	if caps&cg.FesComputerCapabilityMediaAtapiCd != 0 {
+		if p.window == nil {
+			return errors.New("native program service: ATAPI CD requires an open HPS window")
+		}
+		var initialDisc *atapicd.Disc
+		var initialSHA string
+		var initialBytes int
+		if program.media1Req.Format == packagestore.AtapiCdFormat {
+			baseImg, closer, openErr := p.store.OpenBaseImage(ctx, program.media1Req)
+			if openErr != nil {
+				return openErr
+			}
+			disc, discErr := atapicd.FromISOImage(atapicd.NewReaderAtImage(baseImg, baseImg.Size(), closer))
+			if discErr != nil {
+				_ = closer.Close()
+				return discErr
+			}
+			initialDisc = disc
+			initialSHA = program.media1Req.SHA256
+			initialBytes = int(program.media1Req.Size)
+		}
+		cdSvc, cdErr := atapicd.OpenFromWindow(p.window, initialDisc)
+		if cdErr != nil {
+			if initialDisc != nil {
+				_ = initialDisc.Close()
+			}
+			return cdErr
+		}
+		var ctrlErr error
+		if initialDisc != nil {
+			ctrlErr = c.AtapiCdControl(ctx, uint16(cg.FesComputerDiskControlPrepare))
+			if ctrlErr == nil {
+				ctrlErr = c.AtapiCdControl(ctx, uint16(cg.FesComputerDiskControlCommit))
+			}
+		} else {
+			ctrlErr = c.AtapiCdControl(ctx, uint16(cg.FesComputerDiskControlEject))
+		}
+		if ctrlErr != nil {
+			cdSvc.Stop()
+			return ctrlErr
+		}
+		p.atapiCdServer = cdSvc
+		p.viewMu.Lock()
+		if initialDisc != nil {
+			p.mediaUnits[cg.FesComputerAtapiCdUnit] = programMediaUnitState{
+				mounted:    true,
+				format:     packagestore.AtapiCdFormat,
+				bytes:      initialBytes,
+				sha256:     initialSHA,
+				baseSHA256: initialSHA,
+			}
+		} else {
+			p.mediaUnits[cg.FesComputerAtapiCdUnit] = programMediaUnitState{}
+		}
+		p.viewMu.Unlock()
 	}
 
 	if sample != nil {
@@ -647,6 +704,76 @@ func (s *ProgramService) SwapPCFloppy(ctx context.Context, session ProgramSessio
 	return s.swapMedia(ctx, session, unit, packagestore.PcFloppyFormat, data, true, forceWP)
 }
 
+// SwapATAPICD hot-swaps a Disc into ATAPI CD-ROM unit 3 while execution runs.
+func (s *ProgramService) SwapATAPICD(ctx context.Context, session ProgramSession, disc *atapicd.Disc, sha256Hex string, sizeBytes int) (result error) {
+	if disc == nil {
+		return computer.ErrArgument
+	}
+	closeDisc := true
+	defer func() {
+		if closeDisc {
+			_ = disc.Close()
+		}
+	}()
+	p, view, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if !p.session(view, session) {
+		return ErrProgramSession
+	}
+	c := p.computer.Computer()
+	if c.Capabilities()&cg.FesComputerCapabilityMediaAtapiCd == 0 || p.atapiCdServer == nil || !p.atapiCdServer.Running() {
+		return computer.ErrArgument
+	}
+	if p.atapiCdServer.IsLocked() {
+		return atapicd.ErrTrayLocked
+	}
+	if err := p.pauseNetwork(ctx); err != nil {
+		return err
+	}
+	defer p.finishNetwork(&result)
+	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := c.AtapiCdControl(bounded, uint16(cg.FesComputerDiskControlPrepare)); err != nil {
+		if computer.IsInvalidState(err) {
+			return err
+		}
+		return p.fail(err)
+	}
+	closeDisc = false
+	if err := p.atapiCdServer.InsertDisc(disc, false); err != nil {
+		if p.atapiCdServer.HasDisc() {
+			_ = c.AtapiCdControl(bounded, uint16(cg.FesComputerDiskControlCommit))
+		} else {
+			_ = c.AtapiCdControl(bounded, uint16(cg.FesComputerDiskControlEject))
+		}
+		return err
+	}
+	if err := c.AtapiCdControl(bounded, uint16(cg.FesComputerDiskControlCommit)); err != nil {
+		_ = p.atapiCdServer.EjectDisc(true)
+		_ = c.AtapiCdControl(bounded, uint16(cg.FesComputerDiskControlEject))
+		p.viewMu.Lock()
+		p.mediaUnits[protocol.AtapiCdUnit] = programMediaUnitState{}
+		p.viewMu.Unlock()
+		return p.fail(err)
+	}
+	if sha256Hex == "" {
+		sha256Hex = view.DiskSHA256
+	}
+	p.viewMu.Lock()
+	p.mediaUnits[protocol.AtapiCdUnit] = programMediaUnitState{
+		mounted:    true,
+		format:     packagestore.AtapiCdFormat,
+		bytes:      sizeBytes,
+		sha256:     sha256Hex,
+		baseSHA256: sha256Hex,
+	}
+	p.viewMu.Unlock()
+	return nil
+}
+
 func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, unit uint8, format string, data []byte, explicitWP, writeProtected bool) (result error) {
 	if unit > 2 || len(data) == 0 {
 		return computer.ErrArgument
@@ -745,7 +872,7 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 
 // EjectMedia ejects a mounted removable media unit on a running core.
 func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession, unit uint8) (result error) {
-	if unit > 2 {
+	if unit > protocol.AtapiCdUnit {
 		return computer.ErrArgument
 	}
 	p, view, err := s.begin(ctx)
@@ -758,7 +885,11 @@ func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession,
 	}
 	c := p.computer.Computer()
 	isPCFloppy := c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy != 0 && protocol.PcFloppyUnit(unit)
-	if !isPCFloppy && unit > 1 {
+	isATAPICD := c.Capabilities()&cg.FesComputerCapabilityMediaAtapiCd != 0 && unit == protocol.AtapiCdUnit
+	if !isPCFloppy && !isATAPICD && unit > 1 {
+		return computer.ErrArgument
+	}
+	if isATAPICD && (p.atapiCdServer == nil || !p.atapiCdServer.Running()) {
 		return computer.ErrArgument
 	}
 	if err := p.pauseNetwork(ctx); err != nil {
@@ -776,6 +907,18 @@ func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession,
 	defer cancel()
 	if isPCFloppy {
 		return ejectPCFloppyLocked(bounded, p, c, &view, unit, !p.skipPersistence)
+	}
+	if isATAPICD {
+		if err := p.atapiCdServer.EjectDisc(false); err != nil {
+			return err
+		}
+		if err := c.AtapiCdControl(bounded, uint16(cg.FesComputerDiskControlEject)); err != nil {
+			return p.fail(err)
+		}
+		p.viewMu.Lock()
+		p.mediaUnits[protocol.AtapiCdUnit] = programMediaUnitState{}
+		p.viewMu.Unlock()
+		return nil
 	}
 	var frozen bool
 	if mounted && !p.skipPersistence {

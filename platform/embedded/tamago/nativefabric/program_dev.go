@@ -10,6 +10,7 @@ import (
 	"io"
 	"sort"
 
+	"github.com/fes-system/fes/platform/embedded/tamago/atapicd"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
@@ -17,6 +18,8 @@ import (
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
+
+const maxDevAtapiCdRAMBytes = 32 << 20
 
 func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol.CorePackageStatus {
 	if s == nil || s.state == nil {
@@ -29,6 +32,9 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 	desc := p.activeDesc
 	romLink := p.activeROMLink
 	mediaUnits := p.mediaUnits
+	if p.atapiCdServer != nil {
+		mediaUnits[protocol.AtapiCdUnit].mounted = p.atapiCdServer.HasDisc()
+	}
 	scanoutReady := p.scanoutDMAReady || p.sessionDisplayBackendOpen != nil || p.cpuHdmiBackendOpen != nil
 	p.viewMu.Unlock()
 
@@ -279,6 +285,19 @@ func buildMediaUnitStatuses(
 				Saveable:   &falseVal,
 			},
 		}
+	case cg.FesComputerInterfaceMediaAtapiCdID:
+		if abi.Minor < uint16(cg.FesComputerExtendedAbiMinor) {
+			return nil
+		}
+		return []protocol.MediaUnitStatus{{
+			Unit:       protocol.AtapiCdUnit,
+			Interface:  contract,
+			MinBytes:   uint32(protocol.AtapiCdMinBytes),
+			MaxBytes:   uint32(protocol.AtapiCdMaxBytes),
+			ChunkBytes: protocol.AtapiCdSectorBytes,
+			State:      unitState(protocol.AtapiCdUnit),
+			Saveable:   &falseVal,
+		}}
 	default:
 		return nil
 	}
@@ -511,17 +530,40 @@ func (t controllableProgramTarget) InsertMedia(ctx context.Context, size int64, 
 			return st, protocol.PcFloppySizeError(binding.Unit, size)
 		}
 	}
+	if unit.Interface.ID == cg.FesComputerInterfaceMediaAtapiCdID {
+		if !protocol.AdmitAtapiCdSize(size) || size%int64(protocol.AtapiCdSectorBytes) != 0 {
+			return st, protocol.CdImageRequestError()
+		}
+		if size > maxDevAtapiCdRAMBytes {
+			return st, &protocol.APIError{
+				Code:    protocol.CodeCacheFull,
+				Message: fmt.Sprintf("development CD upload %d bytes exceeds %d MiB RAM limit", size, maxDevAtapiCdRAMBytes>>20),
+				Phase:   "request",
+			}
+		}
+	}
 	data, err := readExactMedia(ctx, size, r)
 	if err != nil {
 		return st, &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
 	}
 	format := mediaFormatForInterface(unit.Interface.ID, data)
 	if err := t.backend.withInputPaused(ctx, func() error {
-		if unit.Interface.ID == cg.FesComputerInterfaceMediaPcFloppyID {
+		switch unit.Interface.ID {
+		case cg.FesComputerInterfaceMediaPcFloppyID:
 			return t.service.SwapPCFloppy(ctx, t.backend.session, binding.Unit, data, true)
+		case cg.FesComputerInterfaceMediaAtapiCdID:
+			disc, discErr := atapicd.FromISOBytes(data)
+			if discErr != nil {
+				return discErr
+			}
+			return t.service.SwapATAPICD(ctx, t.backend.session, disc, sha256HexBytes(data), len(data))
+		default:
+			return t.service.SwapMedia(ctx, t.backend.session, binding.Unit, format, data)
 		}
-		return t.service.SwapMedia(ctx, t.backend.session, binding.Unit, format, data)
 	}); err != nil {
+		if errors.Is(err, atapicd.ErrTrayLocked) {
+			return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: protocol.CDTrayLockedMessage, Phase: "activation"}
+		}
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "activation"}
 	}
 	return t.Status(), nil
@@ -544,6 +586,9 @@ func (t controllableProgramTarget) EjectMedia(ctx context.Context, binding proto
 	if err := t.backend.withInputPaused(ctx, func() error {
 		return t.service.EjectMedia(ctx, t.backend.session, binding.Unit)
 	}); err != nil {
+		if errors.Is(err, atapicd.ErrTrayLocked) {
+			return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: protocol.CDTrayLockedMessage, Phase: "activation"}
+		}
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "activation"}
 	}
 	return t.Status(), nil
