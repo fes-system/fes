@@ -5809,8 +5809,17 @@ optional `firmware` array (`corecatalog.FirmwareV2`: id, kind `firmware` or
 `disk`, core_id, rom_id, licence, url, sha256, size; omitted when empty so
 older kits keep decoding the index). `verify` checks each firmware blob's digest
 and size and, for local blobs, unpacks it with `bundledfirmware.Extract` and
-checks the manifest matches the entry (`Manifest.MatchesEntry`). Kits do not
-install these entries yet; that comes in a separate change.
+checks the manifest matches the entry (`Manifest.MatchesEntry`). On managed
+Linux kits, `internal/catalogmanager` installs a core's firmware entries (those
+naming its core_id) right after the core, and catches up already installed
+cores in `RecordInstalledCores`: it fetches the archive
+(`corecatalog.FetchFirmwareArchive`), checks digest and size, and uploads it with
+`hostclient.InstallCatalogFirmware` to `PUT /api/v1/library/firmware/catalog/{id}`
+(`application/x-tar`, launcher-admitted). The host
+(`fogcast.InstallCatalogFirmware`) extracts it under `[firmware] catalog_dir`
+(kit: `/run/fogcast/fesdata3/firmware`), swaps it in atomically and reloads;
+catalog objects win over bundled objects with the same kind, core and ROM, and
+listings mark them `catalog: true`. A core job whose firmware fails is failed.
 In native builds (`!wasip1 && !tamago`),
 `ui/tenfoot`'s `configuredApp` wires `App.SetCatalogService` from optional
 `catalog-sources.json` (or `Options.CatalogSourcesPath`, seeding `org.fes.official`),
