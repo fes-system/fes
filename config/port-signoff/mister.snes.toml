@@ -56,9 +56,10 @@ Both are in clk_mem."""
 rule = "LNT-30010"
 name = "cx4-cache-run"
 count = 1
-match = { 0 = '<emu>main\|CX4Map\|CX4\|CACHE_RUN' }
+match = { 0 = '<emu>main\|CX4Map\|CX4\|CACHE_RUN(?:~DUPLICATE)?' }
 qualifier = """The CX4's cache fill flag, registered in clk_sys, clears the cache address and \
-gates the cache bank select. Both are in clk_sys."""
+gates the cache bank select. Both are in clk_sys; the fitter may drive them from a \
+duplicate of the flag."""
 
 [[basis]]
 rule = "LNT-30010"
