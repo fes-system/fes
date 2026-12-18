@@ -6000,7 +6000,7 @@ component traversal across `/usr/share/mister-runtime/hdmi-pr-shells`,
 verifies `signature.json` structure and SHA-256 bindings before loading PR
 bitstreams.
 
-When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`, `spectrum`, `c64`, `pcxt`, `atari_st`, `apple2`, `pc286`) is active,
+When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`, `spectrum`, `c64`, `pcxt`, `atari_st`, `apple2`, `pc286`, `sg1000`, `coleco`, `sms`) is active,
 `De25HdmiPrShellSession` binds `FesGpCoreDriver`, constructs the live persona's
 `CoreDescriptor` (`de25-hdmi-pr-shell-v1`, including `fes.fabric.de25-hps-window`
 and `fes.fabric.de25-ata-paged` for `486sx` and `pc286` 2048 MiB paged ATA discovery,
@@ -6013,9 +6013,13 @@ on the 174,848-byte M20K dual-bank store for `c64` (`fes.c64`), `pcxt`
 `fes.fabric.firmware-upload` `1.0` plus `fes.fabric.de25-hps-window` (`fes.memory.hps-ddr`)
 and writable `fes.media.atari-st-floppy` for `atari_st` (`fes.atari-st`),
 `fes.fabric.firmware-upload` `1.0` plus `fes.media.apple2-disk` on the 143,360-byte
-M20K dual-bank Disk II store for `apple2` (`fes.apple2`), and built-in 96 KiB M20K
+M20K dual-bank Disk II store for `apple2` (`fes.apple2`), built-in 96 KiB M20K
 VGA+AT BIOS ROM with `fes.computer` `1.1` (`fes.keyboard.events`, `fes.media.ata-disk`,
-`fes.fabric.de25-ata-paged`, `fes.fabric.de25-hps-window`) for `pc286` (`fes.pc286`), while withholding
+`fes.fabric.de25-ata-paged`, `fes.fabric.de25-hps-window`) for `pc286` (`fes.pc286`),
+and media-staged `sg1000` (`0xc003000c`, `fes.sg1000`, `fes.application` `1.0` `caps=0x0036`),
+`coleco` (`0xc003000d`, `fes.coleco`, `fes.application` `1.0` `caps=0x007e`), and
+`sms` (`0xc003000e`, `fes.sms`, `fes.simple-computer` `1.0` `caps=0x001f`) with
+deferred `ExecutionRelease` until cartridge commit, while withholding
 `fes.video.session-display` until the
 persistent shell wires session menu state), and publishes Protocol 2
 `active_package` (`volatile` `core_data`) and `media_units`; `Runtime::HdmiPrShell`

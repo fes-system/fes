@@ -93,6 +93,11 @@ class Guest:
         self.log = bytearray()
         self.console = (self.directory / "console.log").open("wb")
         self.process = self.serial = self.qmp = None
+        self._serial_lock = threading.Lock()
+        self._serial_cond = threading.Condition(self._serial_lock)
+        self._serial_stop = threading.Event()
+        self._serial_echo = False
+        self._serial_thread = None
         self.qmp_ready = False
         self.qmp_buffer = bytearray()
         self.stderr = (self.directory / "qemu.log").open("wb")
@@ -121,7 +126,11 @@ class Guest:
         if disk and ui:
             netdev = "user,id=hostnet"
             if hostfwd:
-                netdev += f",hostfwd={hostfwd}"
+                if isinstance(hostfwd, str):
+                    netdev += f",hostfwd={hostfwd}"
+                else:
+                    for rule in hostfwd:
+                        netdev += f",hostfwd={rule}"
             self.command += ["-netdev", netdev, "-device",
                              "virtio-net-device,netdev=hostnet,mac=52:54:00:12:34:56",
                              "-object", f"filter-dump,id=packets,netdev=hostnet,file={self.directory / 'network.pcap'}"]
@@ -137,6 +146,7 @@ class Guest:
             # the first guest log byte without a competing serial reader.
             self.serial = self.connect(self.serial_path)
             self.serial.setblocking(False)
+            self.start_serial_drain()
             self.qmp = self.connect(self.qmp_path)
             self.negotiate_qmp()
             self.qmp_ready = True
@@ -158,8 +168,75 @@ class Guest:
                 time.sleep(0.02)
         raise RuntimeError(f"QEMU socket startup timed out: {path}")
 
+    def _ensure_serial_sync(self):
+        if getattr(self, "_serial_lock", None) is None:
+            self._serial_lock = threading.Lock()
+            self._serial_cond = threading.Condition(self._serial_lock)
+            self._serial_stop = threading.Event()
+            self._serial_echo = False
+            self._serial_thread = None
+
+    def start_serial_drain(self):
+        self._ensure_serial_sync()
+        if self._serial_thread is not None and self._serial_thread.is_alive():
+            return
+        self._serial_stop.clear()
+        self._serial_thread = threading.Thread(
+            target=self._drain_serial_loop, name="qemu-serial-drain", daemon=True)
+        self._serial_thread.start()
+
+    def _stop_serial_drain(self):
+        thread = getattr(self, "_serial_thread", None)
+        if thread is None:
+            return
+        self._serial_stop.set()
+        thread.join(timeout=2)
+        self._serial_thread = None
+
+    def _drain_serial_loop(self):
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(self.serial, selectors.EVENT_READ)
+                while not self._serial_stop.is_set():
+                    if not selector.select(0.05):
+                        continue
+                    chunks = []
+                    eof = False
+                    while True:
+                        try:
+                            data = self.serial.recv(65536)
+                        except BlockingIOError:
+                            break
+                        except OSError:
+                            eof = True
+                            break
+                        if not data:
+                            eof = True
+                            break
+                        chunks.append(data)
+                    if chunks:
+                        joined = b"".join(chunks)
+                        with self._serial_lock:
+                            self.log.extend(joined)
+                            self.console.write(joined)
+                            self.console.flush()
+                            echo = self._serial_echo
+                            self._serial_cond.notify_all()
+                        if echo:
+                            sys.stdout.buffer.write(joined)
+                            sys.stdout.buffer.flush()
+                    if eof:
+                        break
+        finally:
+            with self._serial_lock:
+                self._serial_cond.notify_all()
+
     @property
     def text(self):
+        lock = getattr(self, "_serial_lock", None)
+        if lock is not None:
+            with lock:
+                return bytes(self.log).decode(errors="replace")
         return self.log.decode(errors="replace")
 
     def negotiate_qmp(self, timeout=5):
@@ -183,9 +260,11 @@ class Guest:
         # Commands and the greeting share one buffer. A recv can contain a
         # partial line or several complete records. Drain UART concurrently so
         # a chatty guest can make progress while the monitor is starting.
+        drain_active = getattr(self, "_serial_thread", None) is not None
         with selectors.DefaultSelector() as selector:
             selector.register(self.qmp, selectors.EVENT_READ, "qmp")
-            selector.register(self.serial, selectors.EVENT_READ, "serial")
+            if not drain_active:
+                selector.register(self.serial, selectors.EVENT_READ, "serial")
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -228,6 +307,14 @@ class Guest:
                 return response["return"]
 
     def pump(self, timeout=0.1, echo=False):
+        if getattr(self, "_serial_thread", None) is not None:
+            if timeout > 0:
+                with self._serial_lock:
+                    seen = len(self.log)
+                    self._serial_cond.wait_for(lambda: len(self.log) != seen, timeout=timeout)
+            if re.search(r"panic:|\bFAIL\b|fatal error:", self.text):
+                raise RuntimeError(f"guest failure; inspect {self.directory / 'console.log'}")
+            return
         with selectors.DefaultSelector() as selector:
             selector.register(self.serial, selectors.EVENT_READ)
             if not selector.select(timeout):
@@ -284,12 +371,17 @@ class Guest:
               "Ctrl-] in this terminal exits.", flush=True)
         descriptor = sys.stdin.fileno()
         saved = termios.tcgetattr(descriptor) if os.isatty(descriptor) else None
+        drain_active = getattr(self, "_serial_thread", None) is not None
         try:
             if saved is not None:
                 tty.setraw(descriptor)
+            if drain_active:
+                with self._serial_lock:
+                    self._serial_echo = True
             with selectors.DefaultSelector() as selector:
                 selector.register(descriptor, selectors.EVENT_READ, "stdin")
-                selector.register(self.serial, selectors.EVENT_READ, "serial")
+                if not drain_active:
+                    selector.register(self.serial, selectors.EVENT_READ, "serial")
                 while self.process.poll() is None:
                     for key, _ in selector.select(0.1):
                         if key.data == "serial":
@@ -301,6 +393,9 @@ class Guest:
                             if not self.usb:
                                 self.send(data)
         finally:
+            if drain_active:
+                with self._serial_lock:
+                    self._serial_echo = False
             if saved is not None:
                 termios.tcsetattr(descriptor, termios.TCSADRAIN, saved)
 
@@ -320,20 +415,32 @@ class Guest:
                 except subprocess.TimeoutExpired:
                     self.process.kill()
                     self.process.wait()
+        self._stop_serial_drain()
         if self.serial is not None:
             self.serial.setblocking(False)
+            lock = getattr(self, "_serial_lock", None)
             with contextlib.suppress(OSError):
                 while True:
                     data = self.serial.recv(65536)
                     if not data:
                         break
-                    self.log.extend(data)
+                    if lock is not None:
+                        with lock:
+                            self.log.extend(data)
+                    else:
+                        self.log.extend(data)
             self.serial.close()
         if self.qmp is not None:
             self.qmp.close()
         self.stderr.close()
         self.console.close()
-        (self.directory / "console.log").write_bytes(self.log)
+        lock = getattr(self, "_serial_lock", None)
+        if lock is not None:
+            with lock:
+                final_bytes = bytes(self.log)
+        else:
+            final_bytes = bytes(self.log)
+        (self.directory / "console.log").write_bytes(final_bytes)
         self.temporary.cleanup()
 
     def __enter__(self):

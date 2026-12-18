@@ -165,13 +165,16 @@ and `build_atari_st_package.py`, sharing `build_machine_package.py` and the ZX81
 their packages are format 3 with firmware uploaded at launch.
 
 The persistent HDMI+PR shell producer `boards/de25nano/producers/build_hdmi_pr_shell_package.py`
-seals the `de25-hdmi-pr-shell-v1` bundle (`shell.core.rbf` plus the default 11-persona set
+seals the `de25-hdmi-pr-shell-v1` bundle (`shell.core.rbf` plus the default 14-persona set
 `idle`, `zx81`, `486sx`, `pong`, `riscv`, `spectrum` / `persona_spectrum_b2.slot0.rbf` ->
 `persona_spectrum.rbf`, `c64` / `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`, `pcxt` /
 `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`, `atari_st` /
 `persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`, `apple2` /
-`persona_apple2_b2.slot0.rbf` -> `persona_apple2.rbf`, and `pc286` /
-`persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf` with `MAX_BUILD_RECORD_SIZE = 128 * 1024`).
+`persona_apple2_b2.slot0.rbf` -> `persona_apple2.rbf`, `pc286` /
+`persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf`, `sg1000` /
+`persona_sg1000_b2.slot0.rbf` -> `persona_sg1000.rbf`, `coleco` /
+`persona_coleco_b2.slot0.rbf` -> `persona_coleco.rbf`, and `sms` /
+`persona_sms_b2.slot0.rbf` -> `persona_sms.rbf` with `MAX_BUILD_RECORD_SIZE = 128 * 1024`).
 Unlike the standalone ZX81 persona's compiled ROM, `spectrum` requires a 16 KiB ROM (`128 KiB`
 M20K tape/snapshot store), `c64` requires a 36 KiB ROM (`174,848`-byte M20K D64 disk store),
 `pcxt` (`0xc0030008`, `fes.pcxt-dos`) requires a 73,728-byte BIOS+CGA/MDA font image plus the
@@ -179,7 +182,7 @@ M20K tape/snapshot store), `c64` requires a 36 KiB ROM (`174,848`-byte M20K D64 
 ROM plus an HPS DDR SMMU window (`512 KiB` ST RAM + `820 KiB` writable `.st` floppy store), and
 `apple2` (`0xc003000a`, `fes.apple2`) requires a 16 KiB Apple II+ ROM (`143,360`-byte M20K Disk II store), all uploaded at launch via
 `fes.fabric.firmware-upload` `1.0`, while `pc286` (`0xc003000b`, `fes.pc286`) uses a built-in
-96 KiB M20K VGA+AT BIOS ROM with the 256 MiB HPS DDR window and `fes.computer` `1.1` (`fes.media.ata-disk`, `fes.keyboard.events`); see [boards/de25nano/hdmi_pr_shell/README.md](boards/de25nano/hdmi_pr_shell/README.md).
+96 KiB M20K VGA+AT BIOS ROM with the 256 MiB HPS DDR window and `fes.computer` `1.1` (`fes.media.ata-disk`, `fes.keyboard.events`), and `sg1000` (`0xc003000c`, `fes.sg1000`, `fes.application` `1.0` `caps=0x0036`), `coleco` (`0xc003000d`, `fes.coleco`, `fes.application` `1.0` `caps=0x007e` with built-in 8 KiB reset ROM), and `sms` (`0xc003000e`, `fes.sms`, `fes.simple-computer` `1.0` `caps=0x001f`) stage cartridges over `fes.media.blob`/`fes.media.blob-stream` with deferred `ExecutionRelease`; see [boards/de25nano/hdmi_pr_shell/README.md](boards/de25nano/hdmi_pr_shell/README.md).
 The standard pc386 producer is `boards/de25nano/producers/build_pc386_package.py`;
 its package is format 2, with all machine memory in a window in HPS DDR.
 The 486SX and 486DX models link the GPLv3 [FES AT and Super VGA BIOS](cores/fes-pc386/firmware/fes_at/)

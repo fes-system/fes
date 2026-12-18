@@ -130,11 +130,15 @@ def main():
         record["commands"].append([str(x) for x in command])
         save()
 
-    def checked(name, command, *, native=False, utc=False):
+    def checked(name, command, *, native=False, utc=False, extra_env=None):
         command_record(command)
         run_env = env if native else os.environ
+        if utc or extra_env:
+            run_env = dict(run_env)
         if utc:
-            run_env = dict(run_env, TZ="UTC")
+            run_env["TZ"] = "UTC"
+        if extra_env:
+            run_env.update(extra_env)
         result = subprocess.run([str(x) for x in command], cwd=APP,
                                 env=run_env,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180)

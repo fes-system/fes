@@ -1067,14 +1067,17 @@ error naming it. `--check-only` runs only the fetch and licence gate.
 ## Persistent HDMI+PR shell bundle (`de25-hdmi-pr-shell-v1`)
 
 `boards/de25nano/producers/build_hdmi_pr_shell_package.py` compiles and seals the
-persistent 720p60 HDMI shell base (`shell.core.rbf`) alongside its default 11
+persistent 720p60 HDMI shell base (`shell.core.rbf`) alongside its default 14
 partial-reconfiguration personas (`idle`, `zx81`, `486sx`, `pong`, `riscv`,
 `spectrum` emitting `persona_spectrum_b2.slot0.rbf` -> `persona_spectrum.rbf`,
 `c64` emitting `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`,
 `pcxt` emitting `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`,
 `atari_st` emitting `persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`,
-`apple2` emitting `persona_apple2_b2.slot0.rbf` -> `persona_apple2.rbf`, and
-`pc286` emitting `persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf`).
+`apple2` emitting `persona_apple2_b2.slot0.rbf` -> `persona_apple2.rbf`,
+`pc286` emitting `persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf`,
+`sg1000` emitting `persona_sg1000_b2.slot0.rbf` -> `persona_sg1000.rbf`,
+`coleco` emitting `persona_coleco_b2.slot0.rbf` -> `persona_coleco.rbf`, and
+`sms` emitting `persona_sms_b2.slot0.rbf` -> `persona_sms.rbf`).
 Within that bundle, `spectrum` (`0xc0030006`, `fes.spectrum`) uses
 `fes.fabric.firmware-upload` `1.0` for an uploaded 16 KiB ROM (held under reset
 while loading) with a 128 KiB M20K dual-bank store for `fes.media.spectrum-tape`
@@ -1091,10 +1094,14 @@ together with a 256 MiB HPS DDR SMMU window (`fes.memory.hps-ddr`) backing 512 K
 ST RAM, 192 KiB ROM, and an 820 KiB writable `.st` floppy store
 (`fes.media.atari-st-floppy`), `apple2` (`0xc003000a`, `fes.apple2`) uses
 `fes.fabric.firmware-upload` `1.0` for an uploaded 16 KiB Apple II+ ROM with a
-143,360-byte M20K dual-bank Disk II store (`fes.media.apple2-disk`), and
+143,360-byte M20K dual-bank Disk II store (`fes.media.apple2-disk`),
 `pc286` (`0xc003000b`, `fes.pc286`) uses a built-in 96 KiB M20K VGA+AT BIOS ROM
 with the 256 MiB HPS DDR SMMU window (`fes.memory.hps-ddr` / `fes.fabric.de25-hps-window`)
 and `fes.computer` `1.1` (`fes.media.ata-disk` / `fes.fabric.de25-ata-paged` and
-`fes.keyboard.events`). See
+`fes.keyboard.events`), and `sg1000` (`0xc003000c`, `fes.sg1000`, `fes.application` `1.0` `caps=0x0036`),
+`coleco` (`0xc003000d`, `fes.coleco`, `fes.application` `1.0` `caps=0x007e` with built-in 8 KiB reset ROM),
+and `sms` (`0xc003000e`, `fes.sms`, `fes.simple-computer` `1.0` `caps=0x001f`)
+run 100 MHz M20K-inferred machines with `fes.media.blob`/`fes.media.blob-stream`
+cartridge staging and deferred `ExecutionRelease`. See
 [boards/de25nano/hdmi_pr_shell/README.md](../../boards/de25nano/hdmi_pr_shell/README.md)
 for persona IDs, timing signoff, and bundle layout.
