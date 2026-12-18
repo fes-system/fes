@@ -4,8 +4,6 @@
 QUARTUS_NEEDS_VENDOR = "de25"
 from pathlib import Path
 import importlib.util
-import json
-import re
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -18,10 +16,10 @@ CORE_ID = "fes.spectrum"
 COMPONENT = "fes_de25_spectrum_standard"
 SDC = BOARD + "spectrum/spectrum-clocks.sdc"
 MODELS = {"48": None, "128": "SPECTRUM_MODEL_128K", "plus3": "SPECTRUM_MODEL_PLUS3",
-          "pentagon": "SPECTRUM_MODEL_PENTAGON", "native48": "FES_DE25_NATIVE_SPECTRUM48"}
+          "pentagon": "SPECTRUM_MODEL_PENTAGON"}
 # The exact image each model's upload endpoint takes.
-FIRMWARE_BYTES = {"48": 16384, "128": 32768, "plus3": 65536, "pentagon": 49152, "native48": 16384}
-NATIVE_COMPUTER_HEADER = "sources/misteross/prototypes/de25_board_control/generated/fes_de25_computer.vh"
+FIRMWARE_BYTES = {"48": 16384, "128": 32768, "plus3": 65536, "pentagon": 49152}
+WINDOW = True
 ASSIGNMENTS = ()
 # Qsys writes this peripheral subsystem for the component: the standard ZX81
 # parent with the machine clock bridge and the SDRAM conduit in place of the
@@ -40,47 +38,22 @@ COMMON_FILES = ("derive.py", "build.py")
 Z80_FILES = tuple(name + ".sv" for name in ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos"))
 
 
-def is_native_model(model=None):
-    return model == "native48"
-
-
-def has_window(model=None):
-    return not is_native_model(model)
-
-
-def minimal_scanout(model=None):
-    return not is_native_model(model)
-
-
-def sdc(model=None):
-    return BOARD + "spectrum/" + ("spectrum-native-clocks.sdc" if is_native_model(model) else "spectrum-clocks.sdc")
-
-
-def sources(model=None):
-    base = (
-        {BOARD + "spectrum/" + name for name in COMMON_FILES} |
-        {BOARD + "shared-rtl/" + name for name in SHARED_FILES} |
-        {CORE + name for name in MACHINE_FILES + ("spectrum_machine.sv", "spectrum_ram.v", "spectrum_tape.v")} |
-        {COMMON + "rtl/z80/" + name for name in Z80_FILES} |
-        {BOARD + "ramtest/sdram.v", "sources/misteross/cores/fes-zx81/expansions/zonx_ay.v"}
-    )
-    if is_native_model(model):
-        return base | {
-            BOARD + "spectrum/" + name
-            for name in ("fes_de25_spectrum_native.v", "fes_de25_spectrum_native_hw.tcl", "spectrum-native-clocks.sdc")
-        } | {CORE + "spectrum_video.v", NATIVE_COMPUTER_HEADER}
-    return base | {
-        BOARD + "spectrum/" + name
-        for name in ("fes_de25_spectrum_standard.v", "fes_de25_spectrum_standard_hw.tcl",
-                     "spectrum-clocks.sdc", "signoff_bases.py")
-    } | {BOARD + "shared-rtl/" + name for name in WINDOW_SHARED_FILES} | {
+SOURCES = (
+    {BOARD + "spectrum/" + name for name in COMMON_FILES} |
+    {BOARD + "shared-rtl/" + name for name in SHARED_FILES} |
+    {CORE + name for name in MACHINE_FILES + ("spectrum_machine.sv", "spectrum_ram.v", "spectrum_tape.v")} |
+    {COMMON + "rtl/z80/" + name for name in Z80_FILES} |
+    {BOARD + "ramtest/sdram.v", "sources/misteross/cores/fes-zx81/expansions/zonx_ay.v"} |
+    {BOARD + "spectrum/" + name
+     for name in ("fes_de25_spectrum_standard.v", "fes_de25_spectrum_standard_hw.tcl",
+                  "spectrum-clocks.sdc", "signoff_bases.py")} |
+    {BOARD + "shared-rtl/" + name for name in WINDOW_SHARED_FILES} |
+    {
         BOARD + "pc386/fes_de25_hps_window_control.v",
         BOARD + "pc386/generated/fes_de25_hps_window.vh",
         COMMON + "rtl/fes_hps_ddr_guard.v",
     }
-
-
-SOURCES = sources("48")
+)
 
 
 def load(path, name):
@@ -93,21 +66,17 @@ def load(path, name):
 board = load(HERE.parent / "machine/board.py", "de25_spectrum_machine_board")
 
 
-def component_files(sources, *, native=False):
+def component_files(sources):
     """The machine's own component files; the board adds the shared shell."""
     derive = board.module(sources, BOARD + "spectrum/derive.py", "spectrum_selected_derive")
     files, derived = {}, {}
-    if native:
-        files["fes_de25_spectrum_standard.v"] = sources[BOARD + "spectrum/fes_de25_spectrum_native.v"]
-        files["fes_de25_spectrum_standard_hw.tcl"] = sources[BOARD + "spectrum/fes_de25_spectrum_native_hw.tcl"]
-    else:
-        for name in ("fes_de25_spectrum_standard.v", "fes_de25_spectrum_standard_hw.tcl"):
-            files[name] = sources[BOARD + "spectrum/" + name]
-        for name in WINDOW_SHARED_FILES:
-            files[name] = sources[BOARD + "shared-rtl/" + name]
-        files["fes_de25_hps_window_control.v"] = sources[BOARD + "pc386/fes_de25_hps_window_control.v"]
-        files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]
-        files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "pc386/generated/fes_de25_hps_window.vh"]
+    for name in ("fes_de25_spectrum_standard.v", "fes_de25_spectrum_standard_hw.tcl"):
+        files[name] = sources[BOARD + "spectrum/" + name]
+    for name in WINDOW_SHARED_FILES:
+        files[name] = sources[BOARD + "shared-rtl/" + name]
+    files["fes_de25_hps_window_control.v"] = sources[BOARD + "pc386/fes_de25_hps_window_control.v"]
+    files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]
+    files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "pc386/generated/fes_de25_hps_window.vh"]
     for name in SHARED_FILES:
         files[name] = sources[BOARD + "shared-rtl/" + name]
     for name in MACHINE_FILES:
@@ -119,36 +88,15 @@ def component_files(sources, *, native=False):
     files["spectrum_machine_de25.sv"], derived["spectrum_machine_de25.sv"] = derive.retarget_machine(
         sources[CORE + "spectrum_machine.sv"])
     for name in derive.RAM_FILES:
-        if not native and name == "spectrum_video.v":
-            continue
         target = name.replace(".v", "_de25.v")
         files[target], derived[target] = derive.retarget_ram(name, sources[CORE + name])
     files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = derive.transport(
-        sources[BOARD + "zx81-hps/fes_de25_computer.v"], native=native)
-    if native:
-        files["generated/fes_native_de25_computer.vh"] = sources[NATIVE_COMPUTER_HEADER]
+        sources[BOARD + "zx81-hps/fes_de25_computer.v"])
     return files, derived
 
 
 def project_files(sources):
     return {}
-
-
-def native_controls(build_id, payload_sha256):
-    """Relative Qsys routes, private to the native48 package producer."""
-    if any(re.fullmatch(pattern, value) is None for pattern, value in (
-            (r"[0-9a-f]{32}", build_id), (r"[0-9a-f]{64}", payload_sha256))):
-        raise ValueError("native Spectrum control maps require exact build and payload identity")
-    return (json.dumps({
-        "format": 1, "scope": "de25-native-spectrum48-controls-v1",
-        "build_id": build_id, "payload_sha256": payload_sha256,
-        "computer": {"peripheral_offset": board.OFFSET, "span": 32,
-                     "fetch_count_offset": 0x18, "fetch_address_offset": 0x1c},
-        "display_reader": {"peripheral_offset": 0x10200, "span": 128,
-                           "stop_command": 2, "status_offset": 8, "drained_mask": 8,
-                           "retired_mask": 0x80000000, "grant_base": 0x95000000, "grant_bytes": 8 << 20},
-        "firmware_bytes": FIRMWARE_BYTES["native48"],
-    }, sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
 if __name__ == "__main__":
