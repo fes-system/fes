@@ -4,6 +4,7 @@ This adapter requires an actual managed factory. Intermediates and construction
 fixtures cannot supply the factory, package verification or boot evidence.
 """
 from dataclasses import dataclass
+import hashlib
 import importlib
 import json
 import os
