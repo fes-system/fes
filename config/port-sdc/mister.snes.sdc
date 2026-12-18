@@ -13,10 +13,10 @@
 # one clock (rtl/bram.vhd dpram_difclk), so neither clock exists here.
 
 # The controller's read word. The pins run on DRAM_CLK, clk_mem inverted, and
-# the fork runs the chips at CAS 3: rbuf takes DQ on the clk_mem edge a clock
+# the chips run at upstream's CAS 2: rbuf takes DQ on the clk_mem edge a clock
 # and a half after the DRAM_CLK edge that launches the word (the read command
-# plus two clocks), not the next half clock. The shell's pin delays (worst tAC
-# of the three grades at CAS 2) stay as they are, as for mister.nes.
+# plus one clock), not the next half clock. The shell's pin delays are the
+# worst tAC of the three grades at CAS 2.
 set snes_clk_mem [get_clocks -nowarn "${base}|emu|pll|u_hvio|fes_mister_core_pll_hvio_outclk0"]
 if {[get_collection_size $snes_clk_mem] != 1} {error "mister.snes SDRAM clock changed"}
 set_multicycle_path -from [get_clocks DRAM_CLK] -to $snes_clk_mem -setup -end 2
