@@ -462,4 +462,90 @@ func TestProgramSessionDisplayControlOnlyGating(t *testing.T) {
 	multiNext(t, p, "Ctrl+Alt+Escape returns to menu", tenfoot.CmdStop)
 }
 
+func TestControllableProgramTargetSetSessionDisplay(t *testing.T) {
+	ctx := context.Background()
+	_, b, c := backendFixture(t)
+	directBackend := &fakeSessionDisplayBackend{openPic: stdimage.Rect(312, 90, 968, 630)}
+	b.service.state.viewMu.Lock()
+	b.service.state.sessionDisplayBackendOpen = func(context.Context, *programService, ProgramServiceStatus) (sessionDisplayBackend, error) {
+		return directBackend, nil
+	}
+	b.service.state.viewMu.Unlock()
+
+	bootID := "boot-session-display-test"
+	idleOwner := b.service.Status().Owner
+	target := controllableProgramTarget{
+		programTarget: programTarget{service: b.service, owner: idleOwner, bootID: bootID},
+		backend:       b,
+	}
+
+	binding := protocol.DevelopmentMediaBinding{
+		PackageID:  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		Generation: 1,
+		Target:     "de25-nano",
+		TargetID:   "t-sd",
+	}
+
+	// Idle session must reject with SessionDisplayIdentityError (CodeBusy -> 409).
+	if st, apiErr := target.SetSessionDisplay(ctx, protocol.SessionDisplayFocused, binding); apiErr == nil || apiErr.Code != protocol.CodeBusy {
+		t.Fatalf("idle SetSessionDisplay = (%+v, %+v), want CodeBusy", st, apiErr)
+	}
+
+	// Launch into active development session with SessionDisplayCapable interfaces.
+	if _, err := c.Launch(ctx, "native-0"); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	v := b.service.Status()
+	target.owner = v.Owner
+	b.service.state.viewMu.Lock()
+	b.service.state.devMode = true
+	b.service.state.scanoutDMAReady = true
+	b.service.state.view.Identity.ABI = "fes.application"
+	b.service.state.view.Identity.Major = 1
+	b.service.state.view.Identity.Minor = 0
+	b.service.state.activeDesc = corepackage.Descriptor{
+		Interfaces: []corepackage.Interface{
+			{ID: cg.FesComputerInterfaceVideoSessionDisplayID, Major: 1, Minor: 0},
+			{ID: cg.FesComputerInterfaceMemoryHpsDdrID, Major: 1, Minor: 0},
+			{ID: "fes.fabric.video.display-plane", Major: 1, Minor: 0},
+			{ID: runtimeadmission.DE25ScanoutInterfaceID, Major: 1, Minor: 3},
+		},
+	}
+	b.service.state.viewMu.Unlock()
+
+	activeBinding := protocol.DevelopmentMediaBinding{
+		PackageID:  v.Identity.PackageID,
+		Generation: v.Generation,
+		Target:     "de25-nano",
+		TargetID:   "t-sd",
+	}
+
+	// Wrong generation fails identity check cleanly.
+	wrongGen := activeBinding
+	wrongGen.Generation++
+	if _, apiErr := target.SetSessionDisplay(ctx, protocol.SessionDisplayFocused, wrongGen); apiErr == nil || apiErr.Code != protocol.CodeBusy {
+		t.Fatalf("wrong generation = %+v, want CodeBusy", apiErr)
+	}
+
+	// Valid binding opens session display and returns Status with InputAgentInstance.
+	st, apiErr := target.SetSessionDisplay(ctx, protocol.SessionDisplayFocused, activeBinding)
+	if apiErr != nil {
+		t.Fatalf("active SetSessionDisplay focused failed: %+v", apiErr)
+	}
+	if st.State != protocol.StateActive || st.InputAgentInstance != InputAgentInstanceID(bootID) {
+		t.Fatalf("unexpected status after SetSessionDisplay: %+v", st)
+	}
+	if !b.service.SessionDisplayFocused() {
+		t.Fatal("expected SessionDisplayFocused() to be true")
+	}
+
+	st, apiErr = target.SetSessionDisplay(ctx, protocol.SessionDisplayClosed, activeBinding)
+	if apiErr != nil {
+		t.Fatalf("active SetSessionDisplay closed failed: %+v", apiErr)
+	}
+	if b.service.SessionDisplay() != protocol.SessionDisplayClosed || directBackend.closes != 1 {
+		t.Fatalf("expected closed display (closes=%d, state=%+v)", directBackend.closes, b.service.SessionDisplay())
+	}
+}
+
 var _ = slices.Equal[[]tenfoot.Command, tenfoot.Command]

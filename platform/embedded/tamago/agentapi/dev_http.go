@@ -445,6 +445,7 @@ func statusForProtocolError(apiErr *protocol.APIError) int {
 	case protocol.CodeROMNotFound, protocol.CodeContentNotCached, protocol.CodeTargetNotFound, protocol.CodeCorePackageNotFound, protocol.CodeHdmiPrShellNotFound:
 		return http.StatusNotFound
 	case protocol.CodeBusy, protocol.CodeKitLeaseBusy, protocol.CodeCoreSelectionConflict,
+		protocol.CodeCorePackageSelected, protocol.CodeCorePackageInUse,
 		protocol.CodeStaleRevision, protocol.CodeIncompatibleData, protocol.CodeCorruptData,
 		protocol.CodeKitLeaseDenied, protocol.CodeHdmiPrShellSelected, protocol.CodeHdmiPrShellInUse:
 		return http.StatusConflict
