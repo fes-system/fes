@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "4384f41f95c5bb670bb91f29f7ce3143ba169bd1",
+  "source_revision": "098a4838b9f9b40b9923d9c64c4da657d9b4f352",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -106,7 +106,7 @@
     "sources/libmister-runtime/src/native/de25_hdmi_pr_shell_session.hpp": "26545a4e3c5b73b2e4d292f59dd4f569e629fb18f901035a86ebe2f3bb23a33b",
     "sources/libmister-runtime/src/native/mister_megacd.hpp": "d3abcd2b5d64a806a477f8097fe3aef7d7017519ee71fb3cf7c28b8dfab26533",
     "sources/libmister-runtime/src/native/menu_display.hpp": "9236b0a793167d44d0252fac21ae5b8e0dd314f4c62ef6c27f33f55146516495",
-    "sources/libmister-runtime/src/native/de25_mister_shell.hpp": "790bc3776e9e913a23ed9fc72bffbb87eae1b532a0f6a570d1c4ce9a21ac73bb",
+    "sources/libmister-runtime/src/native/de25_mister_shell.hpp": "11a080c1215cf915e60d964907dba3258654753b43b1a3f85415d36114b1aec8",
     "sources/libmister-runtime/src/native/idle_recipe.hpp": "743d820a3bdba213a5d806dc834236b0e149ed930982b5104cba732e47e62527",
     "sources/libmister-runtime/src/native/video_recipe.hpp": "b471a537d3ed136028465f5dd11db0e7fe52f2534a9762a28f63c8f89583e8c0",
     "sources/libmister-runtime/src/native/video.hpp": "8fcfc89670ac03bc8f3f29718173c8d2767af0e3a75ad619d80eded73a8c874a",
@@ -361,8 +361,8 @@
     "builder_image": "sha256:ea200655b92ab1211bc8b326c6e799815f1d648b2d5e5a6c982f597cb2b9650d",
     "sdk_volume": "fes-de25-managed-43c7f088cea8ffb5",
     "sdk_before": "c6f402e7a019bfce598ed2699ca4fd48a82f6d351f898d2234b284b22053446f  /build/558b2568b30f872536006e3b5c798b6b1a9899be3fa81c78e539bb9b1a5c8def/host/bin/aarch64-buildroot-linux-gnu-g++\n29f631250421bf3c2fbe113fadf1cc1b89e8714c3530a43db06b507ada50145f  /build/558b2568b30f872536006e3b5c798b6b1a9899be3fa81c78e539bb9b1a5c8def/host/bin/aarch64-buildroot-linux-gnu-g++.br_real\n",
-    "qemu_sha256": "73cc2584f119f9e74c85c0a8549dbb6fd104ae3897a06a7500797f9e5b4d0943",
-    "qemu_version": "qemu-aarch64 version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)\nCopyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers\n",
+    "qemu_sha256": "4f55e2e88dc05dc0f619562d5795b8eb25ed2ad2547504fb4835207a6911c350",
+    "qemu_version": "qemu-aarch64 version 7.2.22 (Debian 1:7.2+dfsg-7+deb12u18+b3)\nCopyright (c) 2003-2022 Fabrice Bellard and the QEMU Project developers\n",
     "native_tools_sha256": {
       "/usr/bin/verilator": "672a1ccf3468902f66387049f001b04f254bbcece7d5e816e3861715889bf252",
       "/usr/bin/x86_64-linux-gnu-g++-14": "6b3696e4dcb85e1c949c732a02befa50e3983ecf94ce7e8e58d9d503b954b79d"
@@ -371,7 +371,7 @@
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
     "client-native": "8fd7c7c3ff3116d4489b1adde1a450135f4d8164eaac5a96ce82e75f514316f4",
-    "Vfes_de25_combined_sim": "1eb1a6ed1b40133bf112109eadee2614ecbc2762def0f4a0f6652ab89efb0283",
+    "Vfes_de25_combined_sim": "d144f235b9afc2ac362c220884b21bf563a4c2876a6649bce61a76b87e7f40d8",
     "client-aarch64": "848adb3e5335ec90e6ffef560e803da42e62b5a93da9c3e77fabd68e3b2d3855"
   },
   "physical_PR": "selection-mux-model-only",
