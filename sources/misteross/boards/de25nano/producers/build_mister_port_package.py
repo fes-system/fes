@@ -128,8 +128,10 @@ def prepare(port_core_id, port_repo, port_commit, workdir, *, cache_root=None):
 
 
 def check(source):
-    """Refuse a port the shell would refuse, or whose reviewed signoff table does not parse."""
+    """Refuse a port the shell would refuse, or whose reviewed tables do not parse or fit it."""
     problems = shell().check_port(source.tree)
+    if not problems:
+        problems += shell().check_reviewed(source.tree, source.core_id)
     from boards.de25nano.scanout import machine_findings
     if machine_findings.port_table_sha256(source.core_id) is not None:
         try:

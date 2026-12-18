@@ -5,6 +5,7 @@ import (
 	"bytes"
 
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // MaxRetainedTapeBytes is the shared ZX81 unit-0 media size bound. The selected
@@ -31,9 +32,16 @@ const MaxRetainedAtariStFloppyBytes = 2 << 20
 const PcxtFloppyFormat = "pcxt-floppy"
 const MaxRetainedPcxtFloppyBytes = 3 << 20
 
+const PcFloppyFormat = "pc-floppy"
+const MaxRetainedPcFloppyBytes = int(cg.FesComputerPcFloppyMaxBytes)
+
 const AtaDiskFormat = "ata-disk"
 const MinAtaDiskBytes = int64(cg.FesDe25AtaPagedMinBytes)
 const MaxAtaDiskBytes = int64(cg.FesDe25AtaPagedMaxBytes)
+
+const AtapiCdFormat = "atapi-cd"
+const MinAtapiCdBytes = int64(cg.FesComputerAtapiCdMinBytes)
+const MaxAtapiCdBytes = int64(cg.FesComputerAtapiCdMaxBytes)
 
 type TapeRequest struct {
 	Path   string `json:"path"`
@@ -60,6 +68,8 @@ func (r TapeRequest) InputLimit() int {
 		return MaxRetainedAtariStFloppyBytes
 	case PcxtFloppyFormat:
 		return MaxRetainedPcxtFloppyBytes
+	case PcFloppyFormat:
+		return MaxRetainedPcFloppyBytes
 	default:
 		return 0
 	}
@@ -78,9 +88,16 @@ func (r TapeRequest) Validate() error {
 		}
 		return nil
 	}
+	if r.Format == AtapiCdFormat {
+		if r.Size < MinAtapiCdBytes || r.Size > MaxAtapiCdBytes || r.Size%int64(cg.FesComputerAtapiCdSectorBytes) != 0 {
+			return ErrState
+		}
+		return nil
+	}
 	limit := r.InputLimit()
 	if limit == 0 || r.Size < 1 || r.Size > int64(limit) ||
-		r.Format == C64DiskFormat && r.Size != int64(cg.FesComputerC64DiskBytes) {
+		(r.Format == C64DiskFormat && r.Size != int64(cg.FesComputerC64DiskBytes)) ||
+		(r.Format == PcFloppyFormat && !protocol.AdmitPcFloppySize(r.Size)) {
 		return ErrState
 	}
 	return nil

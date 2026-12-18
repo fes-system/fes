@@ -3,11 +3,19 @@ package computer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	g "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
+
+// IsInvalidState reports whether err is a clean protocol InvalidState rejection
+// from the core mailbox without transport corruption.
+func IsInvalidState(err error) bool {
+	var rej *gpRejectionError
+	return errors.As(err, &rej) && rej.code == uint16(g.FesComputerErrorInvalidState)
+}
 
 // DiskInfo describes the live state of unit 0 (ATA) or units 1..2 (PC floppy).
 type DiskInfo struct {
@@ -152,8 +160,14 @@ func (c *Computer) FloppyControl(ctx context.Context, unit uint8, argument uint1
 	if err != nil {
 		return err
 	}
-	defer func() { o.finish(err) }()
-	return o.mutate(g.FesComputerOpcodeDiskControl, uint32(unit), argument)
+	err = o.mutate(g.FesComputerOpcodeDiskControl, uint32(unit), argument)
+	if IsInvalidState(err) {
+		// Clean protocol InvalidState leaves the handshake settled; keep transport live for recovery probes.
+		o.finish(nil)
+		return err
+	}
+	o.finish(err)
+	return err
 }
 
 // ReadFloppyFlags reads DiskInfo field 6 (flags) for PC floppy unit 1 or 2.
@@ -168,6 +182,37 @@ func (c *Computer) ReadFloppyFlags(ctx context.Context, unit uint8) (flags uint1
 	}
 	defer func() { o.finish(err) }()
 	return o.exchange(g.FesComputerOpcodeDiskInfo, uint32(unit)*g.FesComputerDiskInfoStride+g.FesComputerDiskInfoFlagsField, 0)
+}
+
+// AtapiCdControl sends a DiskControl command to unit 3 (fes.media.atapi-cd).
+func (c *Computer) AtapiCdControl(ctx context.Context, argument uint16) (err error) {
+	if c.identity.Capabilities&g.FesComputerCapabilityMediaAtapiCd == 0 {
+		return ErrArgument
+	}
+	o, err := c.begin(ctx, "atapi-cd-control")
+	if err != nil {
+		return err
+	}
+	err = o.mutate(g.FesComputerOpcodeDiskControl, g.FesComputerAtapiCdUnit, argument)
+	if IsInvalidState(err) {
+		o.finish(nil)
+		return err
+	}
+	o.finish(err)
+	return err
+}
+
+// ReadAtapiCdInfo reads DiskInfo for unit 3 (fes.media.atapi-cd).
+func (c *Computer) ReadAtapiCdInfo(ctx context.Context) (info DiskInfo, err error) {
+	if c.identity.Capabilities&g.FesComputerCapabilityMediaAtapiCd == 0 {
+		return DiskInfo{}, ErrArgument
+	}
+	o, err := c.begin(ctx, "atapi-cd-info")
+	if err != nil {
+		return DiskInfo{}, err
+	}
+	defer func() { o.finish(err) }()
+	return o.readDiskInfo(uint8(g.FesComputerAtapiCdUnit))
 }
 
 // CommitFloppy writes the 8 DiskCommit words for unit 1/2, issues Commit, and polls until Ready.

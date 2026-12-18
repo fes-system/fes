@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Simulate fes.mister-shell 1.2 with an upstream MiSTer core (Template_MiSTer).
+"""Simulate fes.mister-shell 1.3 with an upstream MiSTer core (Template_MiSTer).
 
 The core's tree is an input, never part of FES: pass the checkout of the fork
 (or of upstream at the commit under test) with --core. Its own sys/ is not
@@ -29,7 +29,7 @@ WAIVERS = ("UNUSEDSIGNAL", "UNUSEDPARAM", "UNOPTFLAT", "CASEINCOMPLETE", "CASEOV
            "UNUSEDGENVAR", "GENUNNAMED", "VARHIDDEN", "ASCRANGE", "LITENDIAN", "PROCASSWIRE")
 OPTIONAL_WAIVERS = ("PROCASSINIT", "SIMILARNAME")
 SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_gp_crossing.v",
-             "fes_mister_hps_link.v", "fes_mister_scaler.v")
+             "fes_mister_hps_link.v", "fes_mister_capture.v")
 
 
 def load(path, name):
@@ -54,10 +54,15 @@ def run(core, bench="shell_tb.cpp"):
     (output / "build_id.v").write_text('`define BUILD_DATE "000000"\n')
     sources = [*(HERE / name for name in SHELL_RTL), HERE / "sim/models.v", HERE / "sys/hps_io.sv",
                HERE / "sys/altddio_out.v",
-               SHARED / "fes_menu_control.v", BOARD / "scanout/fes_de25_min_session_display.v",
+               SHARED / "fes_menu_control.v", SHARED / "fes_de25_hps_window_capture.v",
+               SHARED / "fes_de25_raw_capture_dyn.v",
+               BOARD / "pc386/fes_de25_hps_window_control.v",
+               COMMON / "rtl/fes_hps_ddr_guard.v",
+               BOARD / "scanout/fes_de25_min_session_display.v",
                BOARD / "scanout/fes_de25_min_scanout.v",
                COMMON / "rtl/fes_display_cdc.v", *core_sources(core)]
-    includes = [output, HERE, HERE / "sys", core, COMMON / "generated", COMMON / "rtl", SHARED / "generated",
+    includes = [output, HERE, HERE / "sys", core, COMMON, COMMON / "generated", COMMON / "rtl",
+                SHARED, SHARED / "generated", BOARD / "pc386", BOARD / "pc386/generated",
                 BOARD / "scanout", BOARD / "scanout/generated"]
     extra = [w for w in OPTIONAL_WAIVERS
              if subprocess.run(["verilator", f"-Wno-{w}", "--version"],

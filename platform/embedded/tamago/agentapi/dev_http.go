@@ -204,8 +204,12 @@ func (h *devHandler) handleReboot(w http.ResponseWriter, r *http.Request) {
 func (h *devHandler) handleInsertMedia(w http.ResponseWriter, r *http.Request) {
 	extendDevDeadlines(w, devUploadDeadline)
 	binding, valid := protocol.MediaUnitHeaders(r.Header)
+	maxBytes := protocol.MaxComputerMediaBytes
+	if binding.Unit == protocol.AtapiCdUnit {
+		maxBytes = protocol.AtapiCdMaxBytes
+	}
 	if !valid || !exactDevContentType(r, "application/octet-stream") || len(r.TransferEncoding) != 0 ||
-		r.ContentLength < 1 || r.ContentLength > protocol.MaxComputerMediaBytes {
+		r.ContentLength < 1 || r.ContentLength > maxBytes {
 		writeProtocolError(w, http.StatusBadRequest, protocol.MediaUnitRequestError())
 		return
 	}

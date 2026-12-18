@@ -1,4 +1,4 @@
-# fes.mister-shell 1.2 on the managed DE25 board (see ../machine/board.py).
+# fes.mister-shell 1.3 on the managed DE25 board (see ../machine/board.py).
 #
 # The shell uses the same qualified board, reset and fabric shell as MENU and
 # the standard machines: select only its display hierarchy in that shared
@@ -14,10 +14,7 @@ source [file join [file dirname [info script]] clocks.sdc]
 unset fes_de25_min_scanout_base
 set base {soc_inst|subsys_periph|fes_scanout|fes_scanout}
 
-# One launch register into one first-stage D pin. The display's drained
-# synchronizer is not here: nothing in 1.0 reads the display's quiesced state
-# (the transport reports DISPLAY_BUSY from its own command handshake), so
-# synthesis removes it.
+# One launch register into one first-stage D pin.
 foreach {label source head} {
     core_reset {core_reset_source} {core_reset_sync[0]}
     gp_request {gp_crossing|request_toggle} {gp_crossing|request_sync[0]}
@@ -25,10 +22,19 @@ foreach {label source head} {
     gp_reply {gp_crossing|reply_toggle} {gp_crossing|reply_sync[0]}
     gp_reply_echo {gp_crossing|reply_seen} {gp_crossing|reply_echo[0]}
     video_ready {video_ready_source} {transport|video_ready_sync[0]}
-    picture_valid {scaler|valid} {transport|picture_valid_sync[0]}
-    picture_publish {scaler|pub_toggle} {scaler|pub_sync[0]}
-    execution {core_reset_sync[1]} {display|execution_sync[0]}
-    ui_active {ui_active_source} {ui_active_sync[0]}
+    picture_valid {capture|pic_valid_r} {transport|picture_valid_sync[0]}
+    capture_reset {capture|reset_source} {capture|vid_reset_sync[0]}
+    capture_line {capture|wr_toggle} {capture|rd_toggle_sync[0]}
+    capture_ack {capture|rd_ack} {capture|wr_ack_sync[0]}
+    execution {exec_reset_source} {display|execution_sync[0]}
+    hdmi_vsync {display|memory|hdmi_vsync_toggle} {hdmi_vsync_sync[0]}
+    hdmi_line16 {display|memory|hdmi_line16_toggle} {hdmi_line16_sync[0]}
+    window_drained {window_control|drained_source} {window_control|drained_sync[0]}
+    window_held {window_control|held_source} {window_control|held_sync[0]}
+    window_fault_request {window_control|fault_request} {window_control|fault_request_sync[0]}
+    window_fault_ack {window_control|fault_ack} {window_control|fault_ack_sync[0]}
+    window_granted {window_control|granted} {window_control|granted_sync[0]}
+    window_clear {window_control|clear_toggle} {window_control|clear_sync[0]}
 } {
     set launches [get_registers "${base}|${source}"]
     set first_d [get_pins -compatibility_mode -nocase "${base}|${head}|d"]
@@ -83,7 +89,7 @@ set_false_path -from $calc_words -to $calc_dout
 # level, in its own clocks. The cut applies only when RESET reaches a core
 # register, so a core whose RESET logic synthesis removes (NES uses it only for a
 # button the shell does not read) has no exception that covers no paths.
-set core_reset [get_registers "${base}|core_reset_sync[1]"]
+set core_reset [get_registers "${base}|exec_reset_source"]
 if {[get_collection_size $core_reset] != 1} {error "DE25 MiSTer shell core reset register changed"}
 set core_reset_emu 0
 foreach_in_collection load [get_fanouts $core_reset] {
@@ -94,45 +100,42 @@ if {$core_reset_emu > 0} {
 }
 
 # Held bundles. Each word is held from its toggle until the receiver has
-# copied it (the GP words), or for a whole source frame after it (the picture
-# geometry), or while the receiver's synchronized valid is high (the picture
-# size the transport reports). A ten-nanosecond flight is less than either
-# two-stage control delay. Keep physical net, data, skew and min/max path
-# bounds rather than cutting the payloads. Constant bits leave synthesis
-# with no register, so a bundle may be narrower than its declaration.
+# copied it (the GP words, capture descriptors, and HPS window control), or
+# while the receiver's synchronized valid is high (the picture size reported by
+# transport). A ten-nanosecond flight is less than either two-stage control delay.
+# Keep physical net, data, skew and min/max path bounds rather than cutting payloads.
 foreach {label source sink minimum maximum} {
     gp_request {gp_crossing|request_payload[*]} {gp_crossing|core_gpo[*]} 17 32
     gp_reply {gp_crossing|reply_payload[*]} {gp_crossing|gpi[*]} 17 32
-    picture_geometry {scaler|pub_width[*] scaler|pub_height[*] scaler|pub_aspect[*]}
-        {scaler|next_w[*] scaler|next_h[*] scaler|next_aspect[*]} 24 50
-    picture_size {scaler|src_w[*] scaler|src_h[*]} {transport|picture_q[*]} 18 24
+    capture_desc {capture|desc_eof capture|desc_bank capture|desc_y[*] capture|desc_w[*] capture|desc_h[*] capture|desc_beats[*]}
+        {capture|rd_eof capture|rd_bank capture|rd_y[*] capture|rd_w[*] capture|rd_h[*] capture|rd_beats[*]} 30 39
+    picture_size {capture|pic_w_r[*] capture|pic_h_r[*]} {transport|picture_q[*]} 18 24
+    window_base {window_control|base_lo[*] window_control|base_lo[*]~DUPLICATE*} {window_control|base_machine[*]} 20 64
+    window_fault_record {window_control|fault_launch[*]} {window_control|machine_fault[*]} 5 5
 } {
     set patterns {}
     foreach name $source {lappend patterns "${base}|${name}"}
-    set launches [get_registers $patterns]
+    set launches [get_registers -nowarn $patterns]
     set patterns {}
     foreach name $sink {lappend patterns "${base}|${name}"}
-    set captures [get_registers $patterns]
-    foreach collection [list $launches $captures] {
-        set size [get_collection_size $collection]
-        if {$size < $minimum || $size > $maximum} {
-            error "DE25 MiSTer shell held $label bundle endpoints changed ($size)"
-        }
+    set captures [get_registers -nowarn $patterns]
+    set launch_size [get_collection_size $launches]
+    set capture_size [get_collection_size $captures]
+    if {$launch_size < $minimum || $launch_size > $maximum ||
+        $capture_size < $minimum || $capture_size > 64} {
+        error "DE25 MiSTer shell held $label bundle endpoints changed ($launch_size -> $capture_size)"
     }
     set_net_delay -max 10.000 -from $launches -to $captures
     set_data_delay 10.000 -from $launches -to $captures
     set_max_skew 10.000 -from $launches -to $captures
     set_max_delay 10.000 -from $launches -to $captures
-    if {[string match gp_* $label] || $label eq "picture_geometry"} {
-        # The GP captures are enabled only after the toggle's two-stage
-        # synchronizer, so the word has been stable for at least two receiving
-        # clock edges. The picture geometry is held for a whole source frame
-        # and captured only after pub_sync's three stages (Deano, 2026-12-17:
-        # a first IOPLL in front of a retunable core moves its clock edges by
-        # several ns, the same reason as below). The core's IOPLL takes CLK_50M through the core clock
-        # network, so its tree arrives 3-5 ns after clk_sys's and a zero hold
-        # bound cannot be padded at every corner. Hold is checked one receiving
-        # edge earlier instead (a set_min_delay would override this).
+    if {[string match gp_* $label] || $label eq "capture_desc"} {
+        # The GP and capture-line transfers are enabled only after the toggle's
+        # two-stage synchronizer, so the payload is held steady across two
+        # receiving clock edges. The core's IOPLL takes CLK_50M through the
+        # core clock network, so its tree arrives 3-5 ns after CLOCK1_50/clk_sys
+        # and a zero hold bound cannot be padded at every corner. Hold is checked
+        # one receiving edge earlier instead (set_min_delay would override this).
         set_multicycle_path -hold -end 1 -from $launches -to $captures
     } else {
         set_min_delay 0.000 -from $launches -to $captures
@@ -233,12 +236,12 @@ if {[get_collection_size $sdram_reference] == 1} {
     # ISSI IS42/45VM16320G data sheet Rev. 0A, Table 11, taking the worst of
     # the -5, -6 and -75 grades, as the DE25's own SDRAM machines do (see
     # ../atari-st/atari-st-clocks.sdc): command, address and data-in setup
-    # 2.0 ns and hold 1.0 ns; at CAS latency 2, access time tAC <= 8 ns and
-    # data-out hold tOH >= 2.1 ns. No board trace delay is documented, so the
-    # pin budget assumes zero external flight time for every signal. Which
-    # core edge captures a read word is the core's own design: its reviewed
-    # port constraints bind it, and without them a read is timed to the next
-    # edge and fails, as it should.
+    # 2.0 ns and hold 1.0 ns. No board trace delay is documented, so the pin
+    # budget assumes zero external flight time for every signal. The read is
+    # not timed here: its access time depends on the core's CAS latency and
+    # its capture edge on the core's controller, so build.py writes the read
+    # constraints after this file from the port's reviewed SDRAM table
+    # (config/port-sdram/<core_id>.toml), and refuses an SDRAM port without one.
     set sdram_outputs [get_ports {DRAM_ADDR[*] DRAM_BA[*] DRAM_CS_n[*] DRAM_CKE DRAM_RAS_n DRAM_CAS_n DRAM_WE_n
         DRAM_LDQM DRAM_UDQM DRAM_DQ[*]}]
     set sdram_data [get_ports {DRAM_DQ[*]}]
@@ -247,8 +250,6 @@ if {[get_collection_size $sdram_reference] == 1} {
     }
     set_output_delay -clock DRAM_CLK -max 2.000 $sdram_outputs
     set_output_delay -clock DRAM_CLK -min -1.000 $sdram_outputs
-    set_input_delay -clock DRAM_CLK -max 8.000 $sdram_data
-    set_input_delay -clock DRAM_CLK -min 2.100 $sdram_data
 }
 
 # A retunable core whose clocks need a first IOPLL: that IOPLL's output, halved

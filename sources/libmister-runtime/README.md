@@ -115,7 +115,7 @@ The `de25-mister-shell-v1` profile runs an upstream-shaped MiSTer core (ADR
 by the interfaces the shell declares, not by core id. `De25MisterShellCoreDriver`
 is a generic `hps_io` driver over the shell's registers at
 `De25MisterShellCpuBase`: Identify proves the shell (its VERSION offering at
-least the minor the package declares, so a 1.0 package still runs on a newer
+least the minor the package declares, so a 1.0–1.2 package still runs on a newer
 runtime), the core magic and a
 configuration string read over user I/O, Start releases the core from reset and
 Quiesce holds it; the GP exchange uses the shell's GPO/GPI words, one in flight.
@@ -123,9 +123,21 @@ A port requires `fes.gamepad` 1.0: the pad reaches the core's joystick 0 (user
 I/O 0x02), its directions on upstream's bits 0-3 and each button on the J1 bit
 that the core's `jn` line names for it, as Main_MiSTer maps a pad (the J1
 names when there is no `jn` line).
-It selects the allocated scanout overlay like the computer profile, and its
-session display binds through the shell's own DISPLAY/REPLY command channel
-(`De25MisterShellDisplay`, one display-plane command in flight). A port whose
+Packages on `fes.mister-shell` 1.0–1.2 select the `allocated_scanout` overlay,
+and session display binds through the shell's own DISPLAY/REPLY command channel
+(`De25MisterShellDisplay`, one display-plane command in flight). Packages on
+`fes.mister-shell` 1.3+ add required `fes.fabric.de25-hps-window` 1.0 and
+`fes.memory.hps-ddr` 1.0 alongside optional `fes.capture.de25-native` 1.0: when
+`HpsDdrAvailable()` holds, runtime advertises `fes.mister-shell` 1.3 (capping to
+1.2 otherwise), selects `allocated_scanout_window` via `ProgramWindowMachine`,
+grants the kernel HPS DDR capture window (`RequiresHpsDdr`), negotiates
+`fes.capture.de25-native` 1.0 (`IsDe25NativeCaptureTarget`,
+`OfferDe25NativeCapture`, `NegotiateActiveInterfaces`), and auto-starts
+`CpuHdmiWorker` (`MaybeAutoStartCpuHdmi`: `beam`/`bilinear`/`none`/`stripes=8`)
+to decode raw `FV56` RGB565 frames (`fes_mister_capture` ->
+`fes_de25_raw_capture_dyn`) into `fes_de25_min_session_display` under
+`MENU_CONTROL` index 1 scanout ownership and CPU overlay compositing. A port
+whose
 `fes/port.toml` names file types also declares `fes.media.blob` and
 `fes.media.blob-stream`, both required. The driver then takes a file as
 Main_MiSTer sends one picked from the core's first file entry: it reads the
@@ -190,8 +202,11 @@ an unordered capability list leaves the agent unavailable even when MENU is idle
 `LinuxDe25FpgaManager` selects the overlay from the described programming
 profile: `de25-hps-first-v1` is the BRAM computer, and `de25-linux-menu-v1` is the
 allocated MENU application. `de25-linux-computer-v1` and `de25-mister-shell-v1`
-also select that allocated scanout overlay; the computer then uses the shared
-computer control path and the MiSTer shell its own driver. It retains the actual outgoing overlay bytes before
+select `allocated_scanout` by default, or `allocated_scanout_window` via
+`ProgramWindowMachine` when the admitted descriptor `RequiresHpsDdr` (for
+example `fes.mister-shell` 1.3+ with `fes.fabric.de25-hps-window` 1.0); the
+computer then uses the shared computer control path and the MiSTer shell its own
+driver. It retains the actual outgoing overlay bytes before
 MENU/computer replacement; an unverified or modified overlay is refused. Firmware
 comes from the retained Artifact and is closed before the kernel reads it.
 Staging uses the root-only `/run/fes-de25-firmware` directory so the factory
