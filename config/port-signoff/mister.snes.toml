@@ -64,7 +64,7 @@ manager's counters and gates its byte load. Both are in clk_sys."""
 [[basis]]
 rule = "TMC-20602"
 name = "core-control-tension"
-match = { 0 = '<emu>(?:main\|(?:SNES\|(?:CPU|WRAM)|SA1Map\|SA1(?:\|P65C816)?|CX4Map\|CX4)\|[A-Za-z0-9_.|]+?(?:\[\d+\])?(?:~\d+)?|rom_type\[\d+\]|mem_fill_addr\[\d+\]|clearing_ram|RESET_N)(?:~DUPLICATE|~_Duplicate(?:_?\d+)?)?' }
+match = { 0 = '<emu>(?:main\|(?:SNES\|(?:CPU|WRAM)|SA1Map\|SA1(?:\|P65C816)?|CX4Map\|CX4)\|[A-Za-z0-9_.|]+?(?:\[\d+\])?(?:~\d+)?|rom_type\[\d+\]|mem_fill_addr\[\d+\]|clearing_ram|RESET_N)(?:~\d*DUPLICATE|~_Duplicate(?:_?\d+)?)?' }
 qualifier = """Placement advisory, no fixed count: registers with many endpoints spread \
 across the core. They are the 65C816's state (address generator, stack pointer, \
 instruction and bank registers, microcode address fields) the SA-1's copy of it and its DMA and window registers, the \
