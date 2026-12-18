@@ -5817,7 +5817,10 @@ cores in `RecordInstalledCores`: it fetches the archive
 `hostclient.InstallCatalogFirmware` to `PUT /api/v1/library/firmware/catalog/{id}`
 (`application/x-tar`, launcher-admitted). The host
 (`fogcast.InstallCatalogFirmware`) extracts it under `[firmware] catalog_dir`
-(kit: `/run/fogcast/fesdata3/firmware`), swaps it in atomically and reloads;
+(kit: `/run/fogcast/fesdata3/firmware`), swaps it in atomically in place of the
+same id and of any other object for the same kind, core and ROM, and reloads;
+if the reload does not import it, the store goes back to what it held and the
+install fails;
 catalog objects win over bundled objects with the same kind, core and ROM, and
 listings mark them `catalog: true`. A core job whose firmware fails is failed.
 In native builds (`!wasip1 && !tamago`),
