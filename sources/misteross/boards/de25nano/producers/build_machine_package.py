@@ -46,9 +46,6 @@ SOURCE_ROOTS = sorted([*common.SOURCE_ROOTS, SHARED, ABI])
 REVIEW_INPUTS = (*common.REVIEW_INPUTS, 'boards/de25nano/scanout/audio_reference.py',
                  'boards/de25nano/scanout/audio_clocks.tcl',
                  'boards/de25nano/producers/review_audio_clocks.py')
-NATIVE_SPECTRUM_PROFILE = 'de25-native-spectrum48-v1'
-NATIVE_C64_PROFILE = 'de25-native-c64-v1'
-NATIVE_SPECTRUM_COMPOSER = 'boards/de25nano/spectrum/native_hps.py'
 DEVICE = common.DEVICE
 SHELL = ('fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.gamepad.ports',
          'fes.audio.pcm-s16-stereo-48k', 'fes.video.session-display', 'fes.fabric.video.display-plane')
@@ -64,7 +61,7 @@ class Machine:
     """One machine: its board spec, its package identity and its own interfaces."""
 
     def __init__(self, *, recipe, directory, core_id, rom_id, name, version, descriptions, interfaces,
-                 model_core_ids=None, model_rom_ids=None, model_profiles=None, model_interfaces=None,
+                 model_core_ids=None, model_rom_ids=None, model_interfaces=None,
                  guest_memory='board-sdram', shell=SHELL, abi_minor=0, gpu_router='HIP'):
         self.recipe, self.directory, self.core_id, self.rom_id = recipe, directory, core_id, rom_id
         # Where the guest's RAM and media live: the board SDRAM, or the
@@ -72,7 +69,6 @@ class Machine:
         self.guest_memory = guest_memory
         self.model_core_ids = dict(model_core_ids or {})
         self.model_rom_ids = dict(model_rom_ids or {})
-        self.model_profiles = dict(model_profiles or {})
         self.name, self.version, self.descriptions = name, version, descriptions
         # The fes.computer minor its endpoint answers: 1 for a 1.1 interface.
         self.interfaces, self.shell, self.abi_minor = interfaces, shell, abi_minor
@@ -129,7 +125,7 @@ class Machine:
         """The tools a record names: Quartus's four, and a netlist front end's Yosys."""
         return {'quartus', 'qsys', 'ipgenerate', 'pfg'} | ({'yosys'} if hasattr(spec, 'authenticate_front_end') else set())
 
-    def memory_parameters(self, root, spec, model, native_shell):
+    def memory_parameters(self, root, spec, model):
         """Guest memory and firmware: the parameters that differ between machines."""
         if spec.board.has_window(spec, model):
             memory = {'f2sdram_master_profile': 'scanout+window', 'f2sdram_data_width': 128,
@@ -137,13 +133,13 @@ class Machine:
                       'window_contract': '%s %d.%d' % WINDOW_INTERFACE,
                       'window_bridge_reset_review_policy': bridge_reset.POLICY}
         else:
-            memory = {'f2sdram_master_profile': 'native-scanout-and-probe' if native_shell else 'scanout-only',
+            memory = {'f2sdram_master_profile': 'scanout-only',
                       'f2sdram_data_width': 256, 'guest_memory': self.guest_memory}
         if uploads_firmware(spec):
             from boards.de25nano.scanout import machine_findings
             core_id = self.core_id_for(model)
             extra = ({'signoff_findings_review_policy': machine_findings.POLICY}
-                     if spec.board.minimal_scanout(spec, model) and core_id in machine_findings.TABLES else {})
+                     if core_id in machine_findings.TABLES else {})
             return {**memory, **extra, 'firmware_delivery': UPLOAD_ENCODING, 'firmware_bytes': spec.FIRMWARE_BYTES[model]}
         # A machine whose models have their own clocks records the model's guest rates.
         record = spec.record_parameters(root, model) if spec.board.per_model_clocks(spec) else spec.record_parameters(root)
@@ -158,19 +154,13 @@ class Machine:
         if execution.get('toolchain') != 'quartus' or set(identities) != self.tool_set(spec):
             raise BuildError(self.label + ' requires actual controlled Quartus execution inputs')
         model = self.model(spec, model)
-        profile = self.model_profiles.get(model, 'de25-linux-computer-v1')
         if captured is None:
-            captured = spec.board.capture(
-                spec, revision, native=profile in (NATIVE_C64_PROFILE, NATIVE_SPECTRUM_PROFILE), model=model)
-        if profile == NATIVE_C64_PROFILE and not spec.NATIVE_SOURCES.issubset(captured):
-            raise BuildError("native C64 requires the captured upload-shell sources")
+            captured = spec.board.capture(spec, revision, model=model)
         top = Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], cwd=root, text=True).strip())
-        native_shell = profile in (NATIVE_SPECTRUM_PROFILE, NATIVE_C64_PROFILE)
         # The bound the board's QSF writer takes (board.seeded_qsf), so no record names a seed it refuses.
-        if type(seed) is not int or not 1 <= seed <= 2 ** 31 - 1 or (native_shell and seed != 1):
-            raise BuildError(self.label + ' records a positive fitter seed; a native shell builds seed 1 only')
-        review_inputs = (*REVIEW_INPUTS, NATIVE_SPECTRUM_COMPOSER) if native_shell else REVIEW_INPUTS
-        roots, closure = common.captured_source_closure(root, SOURCE_ROOTS, captured, self.recipe, review_inputs)
+        if type(seed) is not int or not 1 <= seed <= 2 ** 31 - 1:
+            raise BuildError(self.label + ' records a positive fitter seed')
+        roots, closure = common.captured_source_closure(root, SOURCE_ROOTS, captured, self.recipe, REVIEW_INPUTS)
         fields = {'format': 2, 'toolchain': 'quartus', 'repository': repository, 'revision': revision,
             'source_path': root.relative_to(top).as_posix(), 'source_roots': roots, 'source_inputs': closure,
             'recipe': self.recipe, 'recipe_sha256': sha(root / self.recipe), 'abi_definition': ABI,
@@ -179,15 +169,13 @@ class Machine:
                 **({'rom_id': self.rom_id_for(model)} if self.rom_id_for(model) else {}),
                 'model': model, 'device': DEVICE,
                 'hps_initialization': 'HPS FIRST', 'source_closure_policy': common.SOURCE_POLICY,
-                'fabric_initiator_policy': 'native-maintenance-absent-v1' if native_shell else common.MANAGED_FABRIC,
-                'programming_profile': profile, 'standard_core': True, 'linux_dma': not native_shell,
-                'expansion_socket': False, **self.memory_parameters(root, spec, model, native_shell),
+                'fabric_initiator_policy': common.MANAGED_FABRIC,
+                'programming_profile': 'de25-linux-computer-v1', 'standard_core': True, 'linux_dma': True,
+                'expansion_socket': False, **self.memory_parameters(root, spec, model),
                 'machine_clock_hz': spec.board.clocks(spec, model)[0], 'audio_clock_requested_hz': 12288000,
-                **({'minimal_scanout': True,
-                    **({} if spec.board.has_window(spec, model) else
-                       {'standard_scanout_reset': async_inputs.output_reset.SPLIT_RELEASE})}
-                   if spec.board.minimal_scanout(spec, model) else
-                   {'fifo_reset_sharing': common.SHARED_FIFO_RESETS}),
+                'minimal_scanout': True,
+                **({} if spec.board.has_window(spec, model) else
+                   {'standard_scanout_reset': async_inputs.output_reset.SPLIT_RELEASE}),
                 'f2s_data_width': 0, 'scanout_master_data_width': 128,
                 'hps_warm_reset_handshake': True, 'reset_timing_policy': common.TIMED_RESET_RELEASE,
                 'signoff_policy': async_inputs.POLICY, 'seed': seed, 'threads': 8,
@@ -249,8 +237,7 @@ class Machine:
         gpu_router = gpu_router or self.gpu_router
         board = spec.board
         model = self.model(spec, model)
-        profile = self.model_profiles.get(model)
-        captured = board.capture(spec, revision, native=profile in (NATIVE_C64_PROFILE, NATIVE_SPECTRUM_PROFILE), model=model)
+        captured = board.capture(spec, revision, model=model)
         paths, identities = common.authenticate_tools(spec, quartus_root)
 
         def front_end():
@@ -266,11 +253,6 @@ class Machine:
             record = self.create_build_record(root, repository, revision, identities, execution, captured,
                                               model=model, seed=seed, fes_bios=fes_bios)
             selected_id = build_identity(record)
-            native_shell = profile in (NATIVE_SPECTRUM_PROFILE, NATIVE_C64_PROFILE)
-            if native_shell:
-                from boards.de25nano.spectrum import native_hps
-                if sha(Path(native_hps.__file__)) != json.loads(record)['source_inputs'][NATIVE_SPECTRUM_COMPOSER]:
-                    raise BuildError('loaded Spectrum composer differs from the recorded commit')
             if output is None:
                 parent = root / 'build' / ('de25-' + self.directory) / selected_id
                 parent.mkdir(parents=True, exist_ok=True)
@@ -283,23 +265,12 @@ class Machine:
             print(self.label + ' build: ' + str(output), flush=True)
             with common.controlled_environment(env):
                 def compile_at(name):
-                    if native_shell:
-                        selected, hps, scanout = native_hps.project(
-                            vendor_archive, output / name, revision=revision, selected_id=selected_id,
-                            spectrum_spec=spec, model=model)
-                        native_hps.generate(selected, hps, scanout, quartus_root)
-                        native_hps.compile_package_candidate(selected, hps, scanout, paths['quartus'])
-                    else:
-                        selected, scanout, combined, hps, display = board.prepare(
-                            spec, vendor_archive, output / name, revision, model, package_build_id=selected_id,
-                            seed=seed)
-                        board.generate(spec, selected, scanout, combined, hps, display,
-                            paths['quartus'], identities['quartus'].split(' sha256:')[0])
-                        board.compile_board(spec, selected, scanout, hps, display, paths['quartus'])
-                    if native_shell and not compile_only:
-                        raw = common.timing_evidence(selected)
-                        (output / (name + '-raw-timing.json')).write_text(
-                            json.dumps(raw, indent=2, sort_keys=True) + '\n')
+                    selected, scanout, combined, hps, display = board.prepare(
+                        spec, vendor_archive, output / name, revision, model, package_build_id=selected_id,
+                        seed=seed)
+                    board.generate(spec, selected, scanout, combined, hps, display,
+                        paths['quartus'], identities['quartus'].split(' sha256:')[0])
+                    board.compile_board(spec, selected, scanout, hps, display, paths['quartus'])
                     # Compile-only is deliberately unadmitted: retain every raw rule
                     # without borrowing a reviewed input/output receipt from another fit.
                     review = None if compile_only else async_inputs.collect(
@@ -320,10 +291,7 @@ class Machine:
                     {**common.authenticate_tools(spec, quartus_root)[1], **front_end()} != identities or
                     common.execution_inputs(paths, env) != execution or
                     self.create_build_record(root, repository, revision, identities, execution,
-                                             board.capture(
-                                                 spec, revision,
-                                                 native=profile in (NATIVE_C64_PROFILE, NATIVE_SPECTRUM_PROFILE),
-                                                 model=model),
+                                             board.capture(spec, revision, model=model),
                                              model=model, seed=seed, fes_bios=fes_bios) != record):
                 raise BuildError(self.label + ' source/tool/execution inputs changed during build')
             shutil.copyfile(payload, output / 'core.rbf')
@@ -341,13 +309,9 @@ class Machine:
             if not uploads_firmware(spec):
                 return export_package(encoded, output / 'core.rbf', Path(package_output or root / 'build/packages'))
             (output / 'rom-map.json').write_bytes(self.rom_map(record, output / 'core.rbf'))
-            package = export_package(encoded, output / 'core.rbf', Path(package_output or root / 'build/packages'),
-                                     rom_map=output / 'rom-map.json',
-                                     rom_id=self.rom_id_for(model), rom_role='firmware')
-            if model in self.model_profiles:
-                (output / 'native-controls.json').write_bytes(
-                    spec.native_controls(selected_id, sha(output / 'core.rbf')))
-            return package
+            return export_package(encoded, output / 'core.rbf', Path(package_output or root / 'build/packages'),
+                                  rom_map=output / 'rom-map.json',
+                                  rom_id=self.rom_id_for(model), rom_role='firmware')
 
     def main(self, description, argv=None):
         parser = argparse.ArgumentParser(description=description)

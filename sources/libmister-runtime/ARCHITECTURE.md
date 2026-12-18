@@ -367,7 +367,7 @@ descriptors and orchestrates:
 `GetHdmiPrShellStatus`, `StartHdmiPrShell`, `SwitchHdmiPrShellPersona`,
 `StopHdmiPrShellToIdle`, and `ShutdownHdmiPrShell` through `Runtime::HdmiPrShell`
 and the protocol-2 daemon operations (`hdmi_pr_shell_status`, `hdmi_pr_shell_start`,
-`hdmi_pr_shell_switch` with optional `firmware_path` for `fes.fabric.firmware-upload` personas such as `spectrum` (16 KiB), `c64` (36 KiB), `pcxt` (73,728 B), `atari_st` (192 KiB), and `apple2` (16 KiB), `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
+`hdmi_pr_shell_switch` with optional `firmware_path` for `fes.fabric.firmware-upload` personas such as `spectrum` (16 KiB), `c64` (36 KiB), `pcxt` (73,728 B), `atari_st` (192 KiB), and `apple2` (16 KiB), plus built-in M20K ROM personas such as `486sx` and `pc286`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
 
 The persistent shell consumes the same controller snapshot as a loaded core.
 GP personas receive the button bits. The Dreamcast driver also consumes the
@@ -1255,6 +1255,11 @@ the incoming image and saved record before saving and ejecting the old disk.
 After eject, the runtime reads the incoming record again to pick up a save
 from a same-image replacement. An error in this second read reports a
 `media_data` failure so FogCast can reconcile the now-empty drive.
+
+`fes.media.atapi-cd` 1.0 is pc386's and pcp5's CD-ROM on unit 3. DE25
+admission takes it on `fes.computer` 1.1 only with the HPS window
+(`fes.fabric.de25-hps-window`), the same terms as `fes.media.pc-floppy`, and
+refuses it optional or at another version.
 
 `fes.media.atari-st-floppy` 1.0 uses capability bit 7 and unit 0. Discovery
 and every insertion without the geometry extension require live minimum and maximum sizes of 737,280 bytes,

@@ -26,8 +26,7 @@ MACHINE = Machine(
         'plus3': 'Standard DE25 ZX Spectrum +2A/+3 with uploaded firmware, board SDRAM, a PZX cassette '
                  'and a uPD765A +3 disk drive',
         'pentagon': 'Standard DE25 Pentagon 128 with uploaded firmware, board SDRAM, a PZX cassette '
-                    'and a Beta 128 TR-DOS drive',
-        'native48': 'Experimental native DE25 ZX Spectrum 48K with uploaded firmware and fetch observation'},
+                    'and a Beta 128 TR-DOS drive'},
     interfaces=(('fes.media.spectrum-tape', 2, 0),),
     model_core_ids={'128': 'fes.spectrum128', 'plus3': 'fes.spectrum-plus3', 'pentagon': 'fes.pentagon'},
     model_rom_ids={'128': 'spectrum128-firmware', 'plus3': 'spectrum-plus3-firmware',
@@ -55,8 +54,7 @@ MACHINE = Machine(
                                    ('fes.media.spectrum-snapshot', 1, 0, False),
                                    ('fes.media.spectrum-snapshot-128', 1, 0, False),
                                    ('fes.memory.hps-ddr', 1, 0),
-                                   ('fes.capture.de25-native', 1, 0, False))},
-    model_profiles={'native48': 'de25-native-spectrum48-v1'})
+                                   ('fes.capture.de25-native', 1, 0, False))})
 
 
 def _require_clean_source(root, *, identity_version=2, pinned_inputs=(RECIPE, ABI)):

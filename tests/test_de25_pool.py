@@ -444,6 +444,14 @@ class De25PoolQueueTests(unittest.TestCase):
             self.assertIn("KIT D25 RESTORE_INCOMPLETE", text)
             self.assertNotIn("job_rc=", text)
 
+            # Harnesses write the kit as "NAME (SERIAL)"; both halves must name this kit.
+            text = release(1, {"mutated": True}, {"restore_verified": True, "kit": "CBL (TRWU8CBL)"})
+            self.assertIn("KIT D25 FREE (baseline verified)", text)
+
+            for kit in ("J8G (TRWU8CBL)", "CBL (TRWU8J8G)", "CBL (TRWU8CBL) x", "CBL ()"):
+                text = release(1, {"mutated": True}, {"restore_verified": True, "kit": kit})
+                self.assertIn("KIT D25 RESTORE_INCOMPLETE", text, kit)
+
             text = release(1, {"mutated": True}, {"restore_verified": True})
             self.assertIn("KIT D25 RESTORE_INCOMPLETE", text)
 

@@ -108,7 +108,8 @@ class WorkflowTests(unittest.TestCase):
             root = Path(temporary); output = root / 'published'
             for kwargs in ({'board':'de25-nano'}, {'board':'de10-nano','factory':root},
                            {'board':'de10-nano','vendor_boot':root},
-                           {'board':'de10-nano','pr_bl31_bundle':root}):
+                           {'board':'de10-nano','pr_bl31_bundle':root},
+                           {'board':'de10-nano','boot_splash':root}):
                 with self.subTest(kwargs=kwargs), mock.patch.object(appliance_media, 'prepare') as prepare:
                     with self.assertRaises(ValueError):
                         appliance_media.execute(root,'build',root/'release',root/'bootstrap',output,**kwargs)
@@ -182,6 +183,21 @@ class CardSnapshotTests(unittest.TestCase):
             self.assertEqual((inputs.pr_bl31_bundle/'u-boot.itb').read_bytes(),b'patched fit')
             self.assertEqual(bindings['uboot_itb_sha256'],pr_record['files']['u-boot.itb']['sha256'])
             self.assertEqual(bindings['pr_bl31_fix'],base.owner.pr_bl31_summary(pr_record,inputs.pr_bl31_bundle))
+
+    def test_boot_splash_snapshot_stays_bound_and_records_provenance(self):
+        base,_,_,lane = de25_appliance.modules(ROOT)
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary); selected,vendor,release,bootstrap=self.fixture(root,base)
+            splash=root/'splash.rbf'; splash.write_bytes(b'fixture de25 splash')
+            scratch=root/'scratch'; scratch.mkdir()
+            with mock.patch.object(lane.boot,'_verify_prepared_boot'), \
+                    mock.patch.object(base.owner,'selected_kernel'):
+                inputs,bindings=de25_appliance.card_inputs(
+                    ROOT,selected,vendor,scratch,release,bootstrap,None,None,boot_splash=splash)
+            splash.write_bytes(b'changed original')
+            self.assertEqual(inputs.boot_splash.read_bytes(),b'fixture de25 splash')
+            self.assertEqual(bindings['boot_splash_sha256'],appliance.digest(inputs.boot_splash))
+            self.assertIn('boot_script_sha256',bindings)
 
     def test_changed_kernel_is_refused_before_it_can_enter_card_inputs(self):
         base,_,_,lane = de25_appliance.modules(ROOT)

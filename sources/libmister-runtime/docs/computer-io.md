@@ -81,8 +81,8 @@ package declaring either one without the other is refused at compatibility. A
 computer that does not implement the plane leaves the session-display bit clear.
 The 1.1 entry has the same interfaces plus `fes.media.pcxt-floppy`, `fes.pc386.machine`,
 `fes.persistence.words` and `fes.rtc.wall-clock`, each 1.0, and
-`fes.media.ata-disk` 1.0 and `fes.media.pc-floppy` 1.0 when the DDR layout is
-latched and the window driver is available.
+`fes.media.ata-disk` 1.0, `fes.media.pc-floppy` 1.0 and `fes.media.atapi-cd` 1.0
+when the DDR layout is latched and the window driver is available.
 
 ## Lifecycle
 
