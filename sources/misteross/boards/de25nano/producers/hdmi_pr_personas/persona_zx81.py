@@ -1,0 +1,95 @@
+"""DE25 HDMI+PR persona definition and source staging for ZX81 (0xc0030002)."""
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+import shutil
+
+def _load_common():
+    path = Path(__file__).resolve().parent / "_common.py"
+    spec = importlib.util.spec_from_file_location("de25_hdmi_pr_personas_common", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_common = _load_common()
+BOARD = _common.BOARD
+SHELL_RTL = _common.SHELL_RTL
+ROOT = _common.ROOT
+load = _common.load
+
+PERSONA_ID = "zx81"
+SPEC = {
+    "hardware_id": 0xc0030002,
+    "core_id": "fes.zx81",
+    "revision": "persona_zx81_b2",
+    "entity": "hdmi_pr_realcore_slot_zx81",
+}
+SHELL_FILES = ("persona_zx81_wrapper.v",)
+
+
+def source_roots() -> set[str]:
+    _common.ensure_misteross_on_path()
+    from boards.de25nano.producers import build_zx81_package as zx81_pkg
+    from boards.de25nano.zx81 import firmware as zx81_firmware
+
+    roots = set(zx81_pkg.SOURCE_ROOTS)
+    roots.update(("boards/de25nano/zx81", "boards/de25nano/zx81-hps", "cores/fes-zx81/openrom"))
+    roots.update(_common.repo_rel(path) for path in zx81_firmware.INPUTS)
+    # explore.stage_zx81_sources copies these beside the zx81 producer roots.
+    roots.update(("boards/de25nano/shared-rtl/fes_zx81_core.v", "cores/fes-zx81/rtl/zx81_video_720p.v"))
+    return roots
+
+
+def stage_sources(project: Path, output: Path) -> str:
+    """Assemble ZX81 openROM and copy derived DE25 ZX81 RTL into project/fes_zx81/."""
+    dst = project / "fes_zx81"
+    dst.mkdir(parents=True, exist_ok=True)
+    fw = load(BOARD / "zx81/firmware.py", "explore_zx81_fw")
+    zx81_bld = load(BOARD / "zx81/build.py", "explore_zx81_build")
+    fw_sources = {name: (ROOT / name).read_bytes() for name in fw.INPUTS}
+    fw_files, _ = fw.generate(fw_sources, output / "firmware_zx81", model="zx81")
+    for fname, data in fw_files.items():
+        (dst / fname).write_bytes(data)
+        if fname == "zx8x.mif":
+            (project / "zx8x.mif").write_bytes(data)
+
+    for rel in (
+        BOARD / "shared-rtl/fes_zx81_core.v",
+        BOARD / "shared-rtl/fes_computer_mailbox.v",
+        BOARD / "shared-rtl/zx81_machine.sv",
+        BOARD / "shared-rtl/zx81_machine_clock.v",
+        ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_keyboard.v",
+        ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_model.vh",
+        ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_bus_pack.vh",
+        ROOT / "sources/misteross/cores/fes-common/generated/fes_computer.vh",
+        BOARD / "zx81-hps/generated/fes_de25_computer.vh",
+        ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_alu.sv",
+        ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_engine.sv",
+        ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_bus.sv",
+        ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_nmos.sv",
+    ):
+        shutil.copyfile(rel, dst / rel.name)
+
+    shutil.copyfile(BOARD / "zx81-hps/tape_store.v", dst / "zx81_tape_store.v")
+    dpram_derived, _ = zx81_bld.retarget_ram((ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_dpram.v").read_bytes())
+    (dst / "zx81_dpram.v").write_bytes(dpram_derived)
+    video_derived, _ = zx81_bld.retarget_video((ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_video_720p.v").read_bytes())
+    (dst / "zx81_video_720p.v").write_bytes(video_derived)
+    shutil.copyfile(SHELL_RTL / "persona_zx81_wrapper.v", dst / "persona_zx81_wrapper.v")
+
+    qsf_lines = [
+        'set_global_assignment -name SEARCH_PATH fes_zx81',
+        'set_global_assignment -name MIF_FILE fes_zx81/zx8x.mif',
+        'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
+    ]
+    for sv in ("fes_z80_alu.sv", "fes_z80_engine.sv", "fes_z80_bus.sv", "fes_z80_nmos.sv", "zx81_machine.sv", "fes_computer_mailbox.v"):
+        qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_zx81/{sv}')
+    for v in (
+        "zx81_machine_clock.v", "zx81_keyboard.v",
+        "zx81_tape_store.v", "zx81_dpram.v", "zx81_video_720p.v",
+        "fes_zx81_core.v", "persona_zx81_wrapper.v",
+    ):
+        qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_zx81/{v}')
+    return "\n".join(qsf_lines) + "\n"

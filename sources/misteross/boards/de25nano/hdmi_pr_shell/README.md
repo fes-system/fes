@@ -191,10 +191,13 @@ same. The manifest's `static_shell` object holds:
   static RTL, the idle slot, `quartus.lock`, and `hps/vendor.lock.toml`, which
   pins the vendor archive. The persona-only wrappers and SDCs in this directory
   (`PERSONA_SHELL_FILES`) are left out, as is the persona tooling the record
-  always carries (`PERSONA_TOOL_ROOTS`). The persona registry declares the
-  persona-only files and source roots; adding a file there keeps it out of the
-  static identity. The registry and persona staging module are recorded and
-  bound into persona cache keys. Other files under static roots remain static.
+  always carries (`PERSONA_TOOL_ROOTS`). Each non-idle persona declares its
+  spec, persona-only shell files, source roots, and staging in its own
+  `boards/de25nano/producers/hdmi_pr_personas/persona_<pid>.py` module, and
+  `hdmi_pr_shell_personas.py` / `persona_staging.py` discover those modules
+  dynamically; adding or editing one persona stays out of the static identity
+  and out of every other persona's owned inputs. Other files under static
+  roots remain static.
 - `tools`: every Quartus tool identity.
 - `parameters`: device, programming profile, HPS initialization, Logic Lock
   regions, interface and clock/reset digests, clocks, and source-closure policy.
@@ -235,8 +238,10 @@ the same inputs.
 - Persona entry (`persona/<key>.json`): the persona's `slot0` RBF and its
   compile row (timing, root-partition reuse, `slot0` integrity and POF0). Its key
   binds the static key, `root_qdb_sha256`, the persona spec and the persona's
-  own record inputs: its roots, its persona-only shell files and the persona
-  tooling.
+  own record inputs: its `hdmi_pr_personas/persona_<pid>.py` module, its roots,
+  its persona-only shell files and the persona tooling. Adding or editing one
+  persona preserves both the static snapshot entry and every other persona's
+  cache entry.
 - File bytes live in `blobs/<sha256>`. Every file and entry is written to
   `tmp/`, fsynced and renamed into place.
 - On reuse the producer re-hashes every blob as it copies it and re-runs the
