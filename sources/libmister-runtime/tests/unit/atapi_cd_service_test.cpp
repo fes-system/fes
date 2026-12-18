@@ -237,17 +237,25 @@ void TestServiceCddaStopBeforeEject()
 	}
 	assert(gen == 1);
 
-	// Simulated RTL watcher acknowledges idle as soon as PlayBit drops on EjectDisc().
+	// Simulated RTL watcher models pc386_cdda's startup ack + STOP handshake:
+	// while !play_active it only adopts a PlayBit=1 generation (publishing IdleBit=0),
+	// and only acknowledges PlayBit=0 -> IdleBit=1 once active.
 	std::atomic<bool> stop_watcher{false};
 	std::thread rtl([&]() {
+		bool play_active = false;
+		std::uint16_t active_gen = 0;
 		while (!stop_watcher.load()) {
 			const std::uint64_t ctl = ReadLe64(ctrl, FesPc386AtapiCdCddaCtlOffset);
-			if ((ctl & FesPc386AtapiCdCddaCtlPlayBit) == 0) {
-				const std::uint16_t g = static_cast<std::uint16_t>((ctl >> 32) & 0xffffu);
-				if (g != 0) {
-					WriteLe64(ctrl, FesPc386AtapiCdCddaStatusOffset,
-						(std::uint64_t(g) << 32) | (std::uint64_t(FesPc386AtapiCdCddaStatusIdleBit) << 48));
-				}
+			const bool play = (ctl & FesPc386AtapiCdCddaCtlPlayBit) != 0;
+			const std::uint16_t g = static_cast<std::uint16_t>((ctl >> 32) & 0xffffu);
+			if (!play_active && play && g != 0 && g != active_gen) {
+				active_gen = g;
+				play_active = true;
+				WriteLe64(ctrl, FesPc386AtapiCdCddaStatusOffset, std::uint64_t(g) << 32);
+			} else if (play_active && !play && g == active_gen) {
+				play_active = false;
+				WriteLe64(ctrl, FesPc386AtapiCdCddaStatusOffset,
+					(std::uint64_t(g) << 32) | (std::uint64_t(FesPc386AtapiCdCddaStatusIdleBit) << 48));
 			}
 			std::this_thread::sleep_for(std::chrono::microseconds(100));
 		}

@@ -1490,6 +1490,7 @@ void AtapiCdWindowService::Init(std::uint8_t* region_base, std::size_t region_by
 	ring_pos_ = 0;
 	data_out_buf_.clear();
 	cdda_state_ = CddaState::kIdle;
+	cdda_start_paused_ = false;
 	cdda_gen_ = 0;
 	cdda_start_lba_ = 0;
 	cdda_end_lba_ = 0;
@@ -1666,7 +1667,8 @@ void AtapiCdWindowService::StartCddaRange(std::uint8_t* region_base, std::uint32
 		cdda_length_, generated::FesPc386AtapiCdCddaStartWatermark);
 	(void)RefillCddaRing(region_base, initial);
 	WriteCddaCtl(region_base, true, paused);
-	cdda_state_ = paused ? CddaState::kPaused : CddaState::kPlaying;
+	cdda_start_paused_ = paused;
+	cdda_state_ = CddaState::kStarting;
 	synced_play_seq_ = device_.audio_play_seq();
 	synced_audio_epoch_ = device_.audio_command_epoch();
 }
@@ -1709,6 +1711,29 @@ bool AtapiCdWindowService::PollCdda(std::uint8_t* region_base)
 			progressed = true;
 		}
 		return progressed;
+	}
+
+	if (cdda_state_ == CddaState::kStarting) {
+		if (stat_gen != cdda_gen_) {
+			// Keep PlayBit=1 asserted until the FPGA adopts cdda_gen_ and publishes
+			// CDDA_STATUS for it; otherwise a pre-poll PlayBit=0 STOP is ignored while
+			// pc386_cdda is still !play_active.
+			progressed |= RefillCddaRing(region_base, 16u);
+			return progressed;
+		}
+		if (core_idle) {
+			if (core_done && !new_play_cmd && want_play) {
+				cdda_consumed_ = cdda_length_;
+				const std::uint32_t cur_lba = (cdda_length_ == 0u) ? cdda_start_lba_ : (cdda_end_lba_ - 1u);
+				device_.SyncAudioPosition(cur_lba, true);
+				synced_audio_epoch_ = device_.audio_command_epoch();
+			}
+			WriteCddaCtl(region_base, false, false);
+			cdda_state_ = CddaState::kIdle;
+		} else {
+			cdda_state_ = cdda_start_paused_ ? CddaState::kPaused : CddaState::kPlaying;
+		}
+		progressed = true;
 	}
 
 	if (cdda_state_ == CddaState::kPlaying || cdda_state_ == CddaState::kPaused) {
@@ -1776,15 +1801,29 @@ bool AtapiCdWindowService::StopAudioAndWaitIdle(std::uint8_t* region_base,
 {
 	if (!region_base || region_bytes < kRequiredRegionBytes) return true;
 	if (cdda_state_ == CddaState::kIdle) return true;
-	WriteCddaCtl(region_base, false, false);
-	cdda_state_ = CddaState::kStopping;
+	if (cdda_state_ != CddaState::kStarting) {
+		WriteCddaCtl(region_base, false, false);
+		cdda_state_ = CddaState::kStopping;
+	}
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
 	for (;;) {
 		const std::uint64_t stat_w = LoadLe64(region_base, generated::FesPc386AtapiCdCddaStatusOffset);
 		const std::uint16_t stat_gen = static_cast<std::uint16_t>((stat_w >> 32) & 0xffffu);
 		const std::uint16_t stat_flags = static_cast<std::uint16_t>((stat_w >> 48) & 0xffffu);
-		if (stat_gen == cdda_gen_ &&
-			(stat_flags & generated::FesPc386AtapiCdCddaStatusIdleBit) != 0) {
+		const bool gen_idle = (stat_gen == cdda_gen_) &&
+			((stat_flags & generated::FesPc386AtapiCdCddaStatusIdleBit) != 0);
+		if (cdda_state_ == CddaState::kStarting) {
+			if (stat_gen == cdda_gen_) {
+				WriteCddaCtl(region_base, false, false);
+				if (gen_idle) {
+					cdda_state_ = CddaState::kIdle;
+					synced_play_seq_ = device_.audio_play_seq();
+					synced_audio_epoch_ = device_.audio_command_epoch();
+					return true;
+				}
+				cdda_state_ = CddaState::kStopping;
+			}
+		} else if (gen_idle) {
 			cdda_state_ = CddaState::kIdle;
 			synced_play_seq_ = device_.audio_play_seq();
 			synced_audio_epoch_ = device_.audio_command_epoch();

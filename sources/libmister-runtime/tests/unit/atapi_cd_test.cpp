@@ -468,6 +468,10 @@ void TestFesCdContainerAndCddaWindowService()
 	assert(static_cast<std::uint32_t>(prod1) == FesPc386AtapiCdCddaStartWatermark);
 	assert(static_cast<std::uint16_t>(prod1 >> 32) == gen1);
 
+	// Simulate FPGA startup acknowledgement for gen1 before consuming sectors.
+	WriteLe64(region.data(), FesPc386AtapiCdCddaStatusOffset, std::uint64_t(gen1) << 32);
+	svc.Poll(region.data(), region.size());
+
 	// Simulate core consuming 30 sectors and verify live READ SUB-CHANNEL sees LBA = play_start + 30.
 	WriteLe64(region.data(), FesPc386AtapiCdCddaPositionOffset,
 		std::uint64_t(30) | (std::uint64_t(gen1) << 48));
@@ -509,6 +513,8 @@ void TestFesCdContainerAndCddaWindowService()
 	assert(static_cast<std::uint32_t>(ReadLe64(region.data(), FesPc386AtapiCdCddaProducedOffset)) == 4u);
 
 	// Natural completion on DoneBit clears PlayBit and sets kAudioCompleted.
+	WriteLe64(region.data(), FesPc386AtapiCdCddaStatusOffset, 2ull << 32); // startup ack gen=2
+	svc.Poll(region.data(), region.size());
 	WriteLe64(region.data(), FesPc386AtapiCdCddaPositionOffset,
 		std::uint64_t(4) | (2ull << 48));
 	WriteLe64(region.data(), FesPc386AtapiCdCddaStatusOffset,
@@ -517,6 +523,90 @@ void TestFesCdContainerAndCddaWindowService()
 	assert(!svc.cdda_active());
 	assert((ReadLe64(region.data(), FesPc386AtapiCdCddaCtlOffset) & FesPc386AtapiCdCddaCtlPlayBit) == 0);
 	assert(svc.device().audio_status() == AtapiCdDevice::kAudioCompleted);
+}
+
+void TestCddaStartupAckBeforeStopRace()
+{
+	std::vector<std::uint8_t> region(AtapiCdWindowService::kRequiredRegionBytes, 0);
+	AtapiCdWindowService svc;
+	std::vector<std::uint8_t> audio(64u * 2352u, 0x2a);
+	AtapiCdTrack atr;
+	atr.number = 1; atr.control = 0x10; atr.sector_size = 2352; atr.is_audio = true;
+	atr.start_lba = 0; atr.end_lba = 64;
+	svc.device().InsertDisc(AtapiCdDisc::FromMemoryFiles({audio}, {atr}, 64));
+	svc.Init(region.data(), region.size());
+
+	auto post_req = [&](std::uint32_t seq, const std::uint8_t cdb[12]) {
+		std::uint64_t lo = 0, hi = 0;
+		for (int i = 0; i < 8; ++i) lo |= std::uint64_t(cdb[i]) << (i * 8);
+		for (int i = 0; i < 4; ++i) hi |= std::uint64_t(cdb[8 + i]) << (i * 8);
+		WriteLe64(region.data(), FesPc386AtapiCdRequestOffset + 8, lo);
+		WriteLe64(region.data(), FesPc386AtapiCdRequestOffset + 16, hi);
+		WriteLe64(region.data(), FesPc386AtapiCdConsumedOffset, std::uint64_t(seq) << 32);
+		WriteLe64(region.data(), FesPc386AtapiCdRequestOffset,
+			std::uint64_t(seq) | (std::uint64_t(2048) << 32));
+	};
+
+	const std::uint8_t tur[12] = {0x00};
+	post_req(1, tur);
+	svc.Poll(region.data(), region.size());
+
+	// 1. PLAY followed immediately by STOP before FPGA writes stat_gen=1:
+	//    PlayBit must stay 1 until startup ack arrives, then drop for IdleBit.
+	const std::uint8_t play1[12] = {0x45, 0, 0, 0, 0, 0, 0, 0, 16, 0};
+	post_req(2, play1);
+	svc.Poll(region.data(), region.size());
+	assert(svc.cdda_active());
+	assert((ReadLe64(region.data(), FesPc386AtapiCdCddaCtlOffset) & FesPc386AtapiCdCddaCtlPlayBit) != 0);
+
+	const std::uint8_t stop_cmd[12] = {0x4e}; // STOP PLAY/SCAN
+	post_req(3, stop_cmd);
+	svc.Poll(region.data(), region.size());
+	// PlayBit MUST stay 1 while stat_gen != 1.
+	std::uint64_t ctl = ReadLe64(region.data(), FesPc386AtapiCdCddaCtlOffset);
+	assert((ctl & FesPc386AtapiCdCddaCtlPlayBit) != 0);
+	assert(((ctl >> 32) & 0xffffu) == 1u);
+
+	// FPGA adopts gen1 and publishes CDDA_STATUS(gen1, IdleBit=0).
+	WriteLe64(region.data(), FesPc386AtapiCdCddaStatusOffset, 1ull << 32);
+	svc.Poll(region.data(), region.size());
+	// Now runtime clears PlayBit=0 to request stop.
+	ctl = ReadLe64(region.data(), FesPc386AtapiCdCddaCtlOffset);
+	assert((ctl & FesPc386AtapiCdCddaCtlPlayBit) == 0);
+	assert(((ctl >> 32) & 0xffffu) == 1u);
+	assert(svc.cdda_active());
+
+	// FPGA completes STOP handshake with IdleBit=1 for gen1.
+	WriteLe64(region.data(), FesPc386AtapiCdCddaStatusOffset,
+		(1ull << 32) | (std::uint64_t(FesPc386AtapiCdCddaStatusIdleBit) << 48));
+	svc.Poll(region.data(), region.size());
+	assert(!svc.cdda_active());
+
+	// 2. PLAY gen2 followed immediately by PLAY gen3 before FPGA acks gen2 startup.
+	const std::uint8_t play2[12] = {0x45, 0, 0, 0, 0, 0, 0, 0, 8, 0};
+	post_req(4, play2);
+	svc.Poll(region.data(), region.size());
+	ctl = ReadLe64(region.data(), FesPc386AtapiCdCddaCtlOffset);
+	assert((ctl & FesPc386AtapiCdCddaCtlPlayBit) != 0 && ((ctl >> 32) & 0xffffu) == 2u);
+
+	const std::uint8_t play3[12] = {0x45, 0, 0, 0, 0, 10, 0, 0, 12, 0};
+	post_req(5, play3);
+	svc.Poll(region.data(), region.size());
+	// Must keep PlayBit=1, gen=2 until FPGA acks gen2.
+	ctl = ReadLe64(region.data(), FesPc386AtapiCdCddaCtlOffset);
+	assert((ctl & FesPc386AtapiCdCddaCtlPlayBit) != 0 && ((ctl >> 32) & 0xffffu) == 2u);
+
+	// FPGA acks gen2 startup -> runtime clears PlayBit=0 -> FPGA acks gen2 idle -> gen3 starts.
+	WriteLe64(region.data(), FesPc386AtapiCdCddaStatusOffset, 2ull << 32);
+	svc.Poll(region.data(), region.size());
+	ctl = ReadLe64(region.data(), FesPc386AtapiCdCddaCtlOffset);
+	assert((ctl & FesPc386AtapiCdCddaCtlPlayBit) == 0 && ((ctl >> 32) & 0xffffu) == 2u);
+
+	WriteLe64(region.data(), FesPc386AtapiCdCddaStatusOffset,
+		(2ull << 32) | (std::uint64_t(FesPc386AtapiCdCddaStatusIdleBit) << 48));
+	svc.Poll(region.data(), region.size());
+	ctl = ReadLe64(region.data(), FesPc386AtapiCdCddaCtlOffset);
+	assert((ctl & FesPc386AtapiCdCddaCtlPlayBit) != 0 && ((ctl >> 32) & 0xffffu) == 3u);
 }
 
 } // namespace
@@ -528,5 +618,6 @@ int main()
 	TestCommandsAndState();
 	TestWindowServiceRingWrapAndDataOut();
 	TestFesCdContainerAndCddaWindowService();
+	TestCddaStartupAckBeforeStopRace();
 	return 0;
 }

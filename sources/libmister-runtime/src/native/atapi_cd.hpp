@@ -204,6 +204,7 @@ public:
 private:
 	enum class CddaState {
 		kIdle,
+		kStarting,
 		kPlaying,
 		kPaused,
 		kStopping,
@@ -233,6 +234,7 @@ private:
 	std::vector<std::uint8_t> data_out_buf_;
 
 	CddaState cdda_state_ = CddaState::kIdle;
+	bool cdda_start_paused_ = false;
 	std::uint16_t cdda_gen_ = 0;
 	std::uint32_t cdda_start_lba_ = 0;
 	std::uint32_t cdda_end_lba_ = 0;
