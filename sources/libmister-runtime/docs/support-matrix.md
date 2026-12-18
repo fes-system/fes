@@ -2,6 +2,9 @@
 
 Hardware-supported package paths: 0.
 
+The local `--no-disc` launch option has host coverage for BIOS staging with
+an empty drive and for rejection of a missing GDI.
+
 The opt-in DE25 Dreamcast loader has host tests for fault detection without
 input, reselection of the status cursor, sticky-fault STOP, blocked unsafe
 restart, MENU recovery and cold relaunch. The register model exercises

@@ -2944,7 +2944,7 @@ Status Runtime::status() const { return impl_->status(); }
 Error Runtime::LoadDreamcastCore(const std::string& directory, const std::string& id,
 	const DreamcastLaunchFiles& files)
 {
-	if (!ValidAbsolutePath(files.bios_path) || !ValidAbsolutePath(files.gdi_path) ||
+	if (!ValidAbsolutePath(files.bios_path) || (!files.no_disc() && !ValidAbsolutePath(files.gdi_path)) ||
 		(!files.flash_path.empty() && !ValidAbsolutePath(files.flash_path)))
 		return Invalid("Dreamcast media must use absolute paths");
 	return impl_->LoadCore(directory, id, "", nullptr, "", "", nullptr, nullptr, nullptr,

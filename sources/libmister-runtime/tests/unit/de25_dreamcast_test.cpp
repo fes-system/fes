@@ -9,6 +9,7 @@
 #include <cassert>
 #include <chrono>
 #include <future>
+#include <unistd.h>
 
 namespace {
 using namespace mister;
@@ -269,8 +270,31 @@ void FaultAndColdRestart()
 }
 }
 
+void TestNoDiscPreparedMedia()
+{
+    Session session;
+    char path[] = "/tmp/fes-dreamcast-bios-media-XXXXXX";
+    const int fd = mkstemp(path);
+    assert(fd >= 0);
+    assert(ftruncate(fd, 0x200000) == 0);
+    const unsigned char marker = 0x71;
+    assert(pwrite(fd, &marker, sizeof(marker), 0) == 1);
+    assert(close(fd) == 0);
+
+    De25DreamcastMedia media;
+    assert(media.Prepare({path, "--no-disc", ""}, session.ops.clock, 1000).ok());
+    assert(media.firmware.size() == 0x220000);
+    assert(media.firmware[0] == marker && media.firmware[0x200000] == 0xff);
+
+    De25DreamcastMedia missing_disc;
+    assert(!missing_disc.Prepare({path, std::string(path) + ".gdi", ""},
+                                 session.ops.clock, 1000).ok());
+    assert(unlink(path) == 0);
+}
+
 int main()
 {
+    TestNoDiscPreparedMedia();
     WindowCapture();
     CaptureFields();
     CaptureInterrupted();

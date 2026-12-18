@@ -267,7 +267,7 @@ Error De25DreamcastMedia::Prepare(const DreamcastLaunchFiles& files, Clock& cloc
     };
     Error e = copy(files.bios_path, kBiosSize, 0);
     if (e.ok() && !files.flash_path.empty()) e = copy(files.flash_path, kFlashSize, kBiosSize);
-    if (e.ok() && !drive->mount(files.gdi_path.c_str(), false, true))
+    if (e.ok() && !files.no_disc() && !drive->mount(files.gdi_path.c_str(), false, true))
         e = {ErrorCode::invalid_request, "Dreamcast requires a read-only GDI with adjacent regular tracks", "admission"};
     return e;
 }

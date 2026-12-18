@@ -1644,6 +1644,12 @@ Error NativeHardware::SetController(std::uint8_t port, std::uint16_t buttons,
 {
 	if (session_display_focused_ && (buttons != 0 || keypad != 0))
 		return {}; // UI focus never sends navigation buttons to the running machine.
+	if (active_package_ && HasDe25DreamcastWindow(active_package_->info().descriptor)) {
+		auto* dreamcast = dynamic_cast<De25DreamcastCoreDriver*>(active_driver_);
+		if (!dreamcast || port != 0 || keypad != 0)
+			return {ErrorCode::unsupported_interface, "Dreamcast capture supports one Maple controller", "input"};
+		return dreamcast->SetControllerInput(buttons, 0, 0).error;
+	}
 	auto* driver = ActiveFesGpDriver();
 	if (driver == nullptr)
 		return {ErrorCode::unsupported_interface, "controller ports are inactive", "input"};
