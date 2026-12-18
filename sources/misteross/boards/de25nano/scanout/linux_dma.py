@@ -404,7 +404,7 @@ def _managed_fabric_graph(project, hps, window, gdrom, minimal_scanout=False):
         control += (('subsys_periph_pb_cpu_0.m0', 'subsys_periph_fes_scanout.window', int(offsets[0], 16)),
                     ('subsys_periph_fes_scanout.win', 'subsys_periph_fes_win_cdc.s0', 0))
     if gdrom:
-        control += (('subsys_periph_pb_cpu_0.m0', 'subsys_periph_fes_gdrom_cdc.s0', 0x10400),
+        control += (('subsys_periph_pb_cpu_0.m0', 'subsys_periph_fes_gdrom_cdc.s0', 0x10440 if window else 0x10400),
                     ('subsys_periph_fes_gdrom_cdc.m0', 'subsys_periph_fes_gdrom_port.avs', 0))
         exported_master = [c.get('end') for c in routes if c.get('start') == 'subsys_periph_fes_gdrom_cdc.m0']
         if exported_master != ['subsys_periph_fes_gdrom_port.avs']:
@@ -455,9 +455,10 @@ def verify_managed_fabric(project, hps, *, window=False, gdrom=False, minimal_sc
     window: the build selected fes.fabric.de25-hps-window, whose master and
     bridge join the initiator inventory and the control routes.
     gdrom: the private Dreamcast diagnostic adds its isolated HPS-to-device
-    bridge without adding an ingress into HPS."""
-    if window and gdrom:
-        raise ValueError('the Dreamcast diagnostic cannot select the standard HPS window')
+    bridge without adding an ingress into HPS. With both options, the existing
+    window route additionally carries the Dreamcast CPU HDMI capture master."""
+    if window and gdrom and not (minimal_scanout and wet_audio_ref):
+        raise ValueError('the Dreamcast capture window requires the minimal wet profile')
     if wet_audio_ref and not gdrom:
         raise ValueError('the wet audio reference requires managed Dreamcast fabric')
     graph = _managed_fabric_graph(project, hps, window, gdrom, minimal_scanout=minimal_scanout)

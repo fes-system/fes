@@ -17,6 +17,9 @@ module fes_dreamcast_gdrom (
     input  logic [27:0] trace_bus_flags,
     input  logic [31:0] trace_bus_address, trace_bus_rdata,
     input  logic [3:0] mvc_bus,
+`ifdef FES_DC_LEAN_TELEMETRY
+    input  logic [1:0] trace_vram_read,
+`endif
     input  logic [95:0] trace_c2dma,
     input  logic [5:0] trace_render,
     input  logic [32:0] trace_fb_register,
@@ -420,22 +423,14 @@ module fes_dreamcast_gdrom (
             if (trace_render[0]) frame_seq <= frame_seq + 32'd1;
             if (scanout_latch) scan_seq <= scan_seq + 32'd1;
         end
-    wire [31:0] mvc_meta,mvc_anchor,mvc_previous;
-    wire [26:0] mvc_stalls,mvc_waits;
-    wire [71:0] mvc_row;
-    mvc2 marvel(.clk,.reset,.running,.ticks,.seq(frame_seq),.pc(trace_c2dma[31:0]),
-        .render(trace_render),.bus_state(mvc_bus),.clear_code(trace_c2dma[35:34]),
-        .gate(trace_c2dma[33:32]),.kick(trace_fb_register[32] && trace_fb_register[31:25]==7'h05),
-        .vbi(trace_video_events[2]),.select_row(select_trace),.addr(host_writedata[16:8]),
-        .meta(mvc_meta),.anchor(mvc_anchor),.previous(mvc_previous),.stalls(mvc_stalls),
-        .waits(mvc_waits),.row(mvc_row));
+
     // The machine keeps its trace ports. Without a load here, synthesis
     // removes their producers.
     wire unused_lean_telemetry = &{1'b0, cpu_clk, trace_retired_pc, trace_fault_pc, trace_fault,
         trace_bus_flags, trace_bus_address, trace_bus_rdata, trace_c2dma, trace_render[5:1],
         trace_fb_register, trace_ta, trace_video_events, trace_fb_control[31:1],
         trace_fb_size[31:20], trace_fb_size[9:0], scanout_field, scanout_address,
-        aica_release};
+        aica_release, mvc_bus, trace_vram_read};
 `endif
 
     // Bits [1:0] denote applied FB_R_CTRL/FB_R_SIZE writes, [3:2] VBlank
@@ -580,15 +575,7 @@ module fes_dreamcast_gdrom (
             8'h90: selected_trace = ticks;
             8'h91: selected_trace = frame_seq;
             8'h92: selected_trace = scan_seq;
-            8'h93: selected_trace = mvc_meta;
-            8'h94: selected_trace = 32'h4d564332;
-            8'h95: selected_trace = mvc_anchor;
-            8'h96: selected_trace = mvc_previous;
-            8'h97: selected_trace = {5'b0,mvc_stalls};
-            8'h98: selected_trace = {5'b0,mvc_waits};
-            8'h9a: selected_trace = mvc_row[31:0];
-            8'h9b: selected_trace = mvc_row[63:32];
-            8'h9c: selected_trace = {24'b0,mvc_row[71:64]};
+
             8'h99: selected_trace = 32'h4c544d31; // LTM1
             8'ha0: selected_trace = 32'h56425431; // VBT1 control and live status
             8'ha1: selected_trace = {24'b0, running, scanout_239_enable, 6'b0};
@@ -794,7 +781,8 @@ endmodule
 // One sample per 100 MHz edge. Keep simultaneous events in one row.
 module mvc2 #(
     parameter logic [31:0] TARGET = 540,
-    parameter logic [26:0] LAST = 99999999
+    parameter logic [26:0] LAST = 99999999,
+    parameter bit PT = 0, OVERLAP = 0
 )(
     input wire clk,reset,running,
     input wire [31:0] ticks,seq,pc,
@@ -802,24 +790,54 @@ module mvc2 #(
     input wire [3:0] bus_state, // WRITE_REPLY, burst, BREADY, BVALID
     input wire [1:0] clear_code,gate,
     input wire kick,vbi,select_row,
+    input wire [4:0] ta_edge, // source, context bank, PT PCW accepted, TA ingress captured
+    input wire pt_done,
+    input wire [12:0] overlap,
+    input wire [1:0] region_port, vram_read,
     input wire [8:0] addr,
     output wire [31:0] meta,
     output reg [31:0] anchor,previous,
     output reg [26:0] stalls,waits,
-    output reg [71:0] row
+    output reg [(OVERLAP ? 96 : 72)-1:0] row,
+    output wire [31:0] phase_meta,phase_word
 );
     // Pipeline related-clock PC, events and free-running ticks together.
     reg [31:0] t,p;
     reg [12:0] f;
     reg arm,valid,gate_d,gn;
+    localparam HISTORY_WIDTH = OVERLAP ? 96 : 72;
+    reg [10:0] geometry;
+    reg [9:0] phases;
+    wire region_external_wait = overlap[10] && region_port[0];
+    wire region_selected_wait = region_external_wait && region_port[1];
+    reg [1:0] geometry_seen;
+    wire bank = ta_edge[2];
+    wire init_matches = overlap[1] && overlap[2] == bank;
+    wire first_geometry = overlap[0] && (render[0] || init_matches || !geometry_seen[bank]);
+    always @(posedge clk) if (OVERLAP) begin
+        if (reset || !running || render[0])
+            geometry_seen <= 0;
+        if (overlap[1])
+            geometry_seen[overlap[2]] <= 0;
+        if (!reset && running && overlap[0])
+            geometry_seen[bank] <= 1;
+        geometry <= {overlap[9:5], overlap[4:3], overlap[2:1], bank, first_geometry};
+        // The extra phases are mutually exclusive subsets of region_wait.
+        phases <= {region_selected_wait && vram_read == 3,
+                   region_selected_wait && vram_read == 2,
+                   region_selected_wait && vram_read == 0,
+                   region_external_wait && !region_port[1],
+                   overlap[12:10], render[4:2]};
+    end
     always @(posedge clk) begin
         valid <= running && !reset;
         t <= ticks;
-        p <= pc;
+        p <= PT && ta_edge[1] ? previous : pc;
         arm <= render[0] && seq == TARGET-1;
         gate_d <= gate[1];
         gn <= gate[0];
-        f <= {gate[1]!=gate_d, vbi,kick,clear_code,bus_state,
+        f <= {PT ? ta_edge[1] : gate[1]!=gate_d, vbi,kick,clear_code,
+              PT ? {pt_done,ta_edge[4:2]} : bus_state,
               render[2],render[1],render[5],render[0]};
     end
     reg active,closed,overflow,ended,first_done,seen_wait,seen_vector;
@@ -829,15 +847,16 @@ module mvc2 #(
     wire start = arm && !active && !closed;
     wire finish = active && t[26:0]==deadline;
     wire capture = valid && (start || active) && running && !reset;
-    wire fb_wait = f[7:4]==4'b1110;
+    wire fb_wait = !PT && f[7:4]==4'b1110;
     wire drain = !first_done && (ended || f[1]);
     wire vector_wait = fb_wait && p==32'h8c00fa00;
-    wire record = capture && (finish || |f[12:8] || |f[2:0] ||
-        t[20:0]==0 || (vector_wait && !seen_vector) ||
-        (drain && ((fb_wait && !seen_wait) || &f[7:4])));
-    (* ramstyle="M20K" *) reg [71:0] history [0:511];
+    wire record = capture && (finish || |f[12:8] || (PT && f[7]) || |f[2:0] ||
+        (OVERLAP ? (|geometry[10:4] || geometry[2] || geometry[0]) : t[20:0]==0) ||
+        (vector_wait && !seen_vector) ||
+        (!PT && drain && ((fb_wait && !seen_wait) || &f[7:4])));
+    (* ramstyle="M20K" *) reg [HISTORY_WIDTH-1:0] history [0:511];
     always @(posedge clk) begin
-        if (record && !n[9]) history[n[8:0]] <= {f,p,t[26:0]};
+        if (record && !n[9]) history[n[8:0]] <= HISTORY_WIDTH'({OVERLAP ? geometry : 11'b0,f,p,t[26:0]});
         if (select_row) row <= history[addr];
     end
     always @(posedge clk) begin
@@ -846,7 +865,11 @@ module mvc2 #(
             anchor<=0; previous<=0; stalls<=0; waits<=0;
             ended<=0; first_done<=0; seen_wait<=0; seen_vector<=0; gate_seen<=0;
         end else begin
-            if (f[0] && !active && !closed && !start) previous<=t;
+            // PT records use the original capture tick as the row payload.
+            // The one-beat ingress latch cannot capture a new beat on the
+            // cycle that the decoder accepts the pending one.
+            if (PT ? ta_edge[0] && !closed : f[0] && !active && !closed && !start)
+                previous <= PT ? ticks : t;
             if (start) begin
                 active<=1;
                 anchor<=t;
@@ -862,7 +885,7 @@ module mvc2 #(
                     seen_wait<=1;
                 end
                 if (vector_wait) seen_vector<=1;
-                if (f[12]) gate_seen[gn]<=1;
+                if (!PT && f[12]) gate_seen[gn]<=1;
                 if (record) begin
                     if (n[9]) overflow<=1;
                     else n<=n+1'b1;
@@ -870,7 +893,219 @@ module mvc2 #(
             end
         end
     end
-    assign meta={TARGET[13:0],gate_seen,seen_vector,first_done,ended,overflow,closed,active,n};
+    if (OVERLAP) begin : render_profile
+        // DONE snapshots the counters for one frame. Serialize the snapshot
+        // into one small RAM while accumulating the following render.
+        reg [31:0] header;
+        reg [26:0] cycles [0:9], snapshot [0:9];
+        reg [4:0] frames;
+        reg [3:0] write_word;
+        reg rendering, saving, lost;
+        (* ramstyle="M20K" *) reg [31:0] samples [0:255];
+        reg [31:0] result;
+        always @(posedge clk) begin
+            if (select_row) result <= samples[addr[7:0]];
+            if (saving)
+                samples[{write_word[3], frames[3:0], write_word[2:0]}] <=
+                    write_word == 0 ? header :
+                    {5'b0,snapshot[write_word[3] ? 4'd6 + {2'b0,write_word[1:0]} : write_word - 4'd1]};
+        end
+        always @(posedge clk) begin
+            if (reset || !running || !valid) begin
+                frames <= 0;
+                write_word <= 0;
+                rendering <= 0;
+                saving <= 0;
+                lost <= 0;
+            end else begin
+                if (saving) begin
+                    if (write_word == 11) begin
+                        saving <= 0;
+                        frames <= frames + 1'b1;
+                    end else begin
+                        write_word <= write_word == 6 ? 4'd8 : write_word + 1'b1;
+                    end
+                end
+                if (capture && f[2]) begin
+                    if (rendering && !saving && !frames[4]) begin
+                        header <= t;
+                        for (int i=0; i<10; i++)
+                            snapshot[i] <= cycles[i];
+                        saving <= 1;
+                        write_word <= 0;
+                    end else begin
+                        lost <= 1;
+                    end
+                    rendering <= 0;
+                end
+                if (capture && f[0]) begin
+                    if (rendering && !f[2])
+                        lost <= 1;
+                    rendering <= 1;
+                    for (int i=0; i<10; i++)
+                        cycles[i] <= 27'(phases[i]);
+                end else if (capture && rendering && !f[2]) begin
+                    for (int i=0; i<10; i++)
+                        if (phases[i]) cycles[i] <= cycles[i]+1'b1;
+                end
+            end
+        end
+        assign phase_meta = {24'b0,closed && !saving,lost,1'b0,frames};
+        assign phase_word = result;
+    end else begin : no_profile
+        assign phase_meta = 0;
+        assign phase_word = 0;
+    end
+    assign meta={TARGET[13:0],PT ? (OVERLAP ? 2'b11 : 2'b10) : gate_seen,seen_vector,first_done,ended,overflow,closed,active,n};
 endmodule
 
+`endif
+
+`ifdef FES_DC_LEAN_TELEMETRY
+module soul_ta_wait_profile (
+    input wire clk, reset, running, active, closed,
+    input wire [31:0] ticks,
+    input wire render_ack, dma_launch, dma_final_offer, ta_bank,
+    input wire [7:0] cpu_samples,
+    input wire sq_wait,
+    input wire [3:0] dma_sample,
+    input wire [2:0] sq_reason,
+    input wire [1:0] posted_samples,
+    input wire [5:0] cpu_details,
+    input wire select_word,
+    input wire [8:0] addr,
+    output wire [31:0] meta,
+    output reg [31:0] word, sq_word
+);
+    typedef enum logic [1:0] {IDLE, CPU, DMA} phase_t;
+    phase_t phase;
+    reg armed, dma_bank, delayed_sq_wait;
+    reg [31:0] opened;
+    reg [27:0] count [0:4];
+    wire [1:0] delta [0:4];
+    for (genvar i=0; i<4; i++) begin : sample_delta
+        assign delta[i] = phase == CPU ? 2'(cpu_samples[i]) + 2'(cpu_samples[i+4]) :
+                                         2'(dma_sample[i]);
+    end
+    assign delta[4] = {1'b0, phase == CPU && delayed_sq_wait};
+
+    // CPU records cover W7 through the first DMA launch, using the two
+    // preceding SH-4 samples at each Holly edge. DMA records cover launch
+    // through the first offer of its last beat, excluding that offer edge.
+    wire cpu_end = phase == CPU && dma_launch;
+    wire dma_end = phase == DMA && dma_final_offer;
+    wire publish = active && (cpu_end || dma_end);
+    wire begin_cpu = active && render_ack;
+    wire begin_dma = active && armed && dma_launch;
+    wire count_now = active && (phase == CPU || (phase == DMA && !dma_final_offer));
+
+    // Companion words use the same record number and publication boundary.
+    // Six binner classes and the remaining causes partition SQ backpressure.
+    // Word seven counts posted-write interlocks in SH-4 cycles.
+    reg [2:0] delayed_sq_reason;
+    reg [27:0] sq_count [0:7];
+    wire [1:0] sq_delta [0:7];
+    for (genvar i=0; i<7; i++) begin : sq_reason_delta
+        assign sq_delta[i] = {1'b0, delayed_sq_wait && delayed_sq_reason == 3'(i)};
+    end
+    assign sq_delta[7] = 2'(posted_samples[0]) + 2'(posted_samples[1]);
+
+    // Associate the detailed CPU counts with the first DMA record. The
+    // companion words of DMA records were unused. Keep their existing size.
+    reg detail_pending;
+    reg [27:0] detail_count [1:7], detail_snapshot [1:7];
+    wire [1:0] detail_delta [1:7];
+    for (genvar i=1; i<=7; i++) begin : cpu_detail_delta
+        assign detail_delta[i] = 2'(cpu_details[2:0] == 3'(i)) +
+                                 2'(cpu_details[5:3] == 3'(i));
+    end
+    always @(posedge clk) begin
+        if (reset || !running) detail_pending <= 0;
+        else if (publish && dma_end) detail_pending <= 0;
+        else if (active && cpu_end) detail_pending <= 1;
+
+        for (int i=1; i<=7; i++) begin
+            if (begin_cpu) detail_count[i] <= 0;
+            else if (active && cpu_end)
+                detail_snapshot[i] <= detail_count[i] + 28'(detail_delta[i]);
+            else if (active && phase == CPU)
+                detail_count[i] <= detail_count[i] + 28'(detail_delta[i]);
+        end
+    end
+
+    reg [31:0] snapshot [0:7], sq_snapshot [0:7];
+    reg [6:0] records;
+    reg [2:0] index;
+    reg saving, lost;
+    (* ramstyle="M20K" *) reg [31:0] history [0:511];
+    (* ramstyle="M20K" *) reg [31:0] sq_history [0:511];
+    always @(posedge clk) begin
+        if (select_word) begin
+            word <= history[addr];
+            sq_word <= sq_history[addr];
+        end
+        if (saving && !reset && running)
+            sq_history[{records[5:0],index}] <= sq_snapshot[index];
+        delayed_sq_reason <= sq_reason;
+        if (saving && !reset && running)
+            history[{records[5:0],index}] <= snapshot[index];
+        delayed_sq_wait <= sq_wait;
+    end
+    always @(posedge clk) begin
+        if (reset || !running) begin
+            phase <= IDLE;
+            armed <= 0;
+            saving <= 0;
+            records <= 0;
+            lost <= 0;
+            index <= 0;
+        end else begin
+            if (saving) begin
+                if (index == 7) begin
+                    saving <= 0;
+                    records <= records + 1'b1;
+                end else index <= index + 1'b1;
+            end
+            if (publish) begin
+                if (saving || records[6] || (dma_end && ta_bank != dma_bank)) begin
+                    lost <= 1;
+                end else begin
+                    snapshot[0] <= {30'b0,dma_end,ta_bank};
+                    snapshot[1] <= opened;
+                    snapshot[2] <= ticks;
+                    for (int i=0; i<5; i++)
+                        snapshot[3+i] <= {4'b0,count[i]} + (cpu_end ? 32'(delta[i]) : 32'd0);
+                    if (cpu_end) begin
+                        for (int i=0; i<8; i++)
+                            sq_snapshot[i] <= 32'(sq_count[i]) + 32'(sq_delta[i]);
+                    end else begin
+                        sq_snapshot[0] <= detail_pending ? 32'h44575131 : 32'd0; // DWQ1
+                        for (int i=1; i<=7; i++)
+                            sq_snapshot[i] <= detail_pending ? {4'b0,detail_snapshot[i]} : 32'd0;
+                    end
+                    index <= 0;
+                    saving <= 1;
+                end
+            end
+            if (begin_cpu || begin_dma) begin
+                if ((begin_cpu && (phase != IDLE || begin_dma)) ||
+                    (begin_dma && phase == DMA && !dma_end))
+                    lost <= 1;
+                phase <= begin_dma ? DMA : CPU;
+                armed <= 1;
+                opened <= ticks;
+                dma_bank <= ta_bank;
+                for (int i=0; i<5; i++) count[i] <= 0;
+                for (int i=0; i<8; i++) sq_count[i] <= 0;
+            end else if (active && dma_end) begin
+                phase <= IDLE;
+            end else if (count_now) begin
+                for (int i=0; i<5; i++) count[i] <= count[i] + 28'(delta[i]);
+                if (phase == CPU)
+                    for (int i=0; i<8; i++) sq_count[i] <= sq_count[i] + 28'(sq_delta[i]);
+            end
+        end
+    end
+    assign meta = {22'b0,phase != IDLE,closed && !saving,lost,records};
+endmodule
 `endif

@@ -759,16 +759,31 @@ func TestSessionLifecycleAndFailures(t *testing.T) {
 	if !(begin >= 0 && begin < data && data < commit && commit < release) {
 		t.Fatalf("firmware command order: %v", bridgeIO.commands)
 	}
+	persona.CoreID = "fes.apple2"
+	for _, bad := range [][]byte{nil, make([]byte, 8192)} {
+		before := hw.partialLoads
+		got, err := sess.SwitchPersonaWithFirmware(ctx, "zx81", false, bad)
+		if !errors.Is(err, ErrInvalidRequest) || got.Poisoned || got.ActivePersona != "zx81" || hw.partialLoads != before {
+			t.Fatalf("apple2 prevalidation: %+v %v", got, err)
+		}
+	}
+	bridgeIO.commands = nil
+	if _, err := sess.SwitchPersonaWithFirmware(ctx, "zx81", false, image); err != nil {
+		t.Fatalf("apple2 firmware switch: %v", err)
+	}
+	if !bytes.Equal(bridgeIO.firmware, image) {
+		t.Fatal("uploaded apple2 firmware differs")
+	}
 	bridgeIO.firmwareSize = 0
 	persona.CoreID = "fes.zx81"
 
 	st, err = sess.SwitchPersona(ctx, "486sx", true)
-	if err != nil || st.ActivePersona != "486sx" || !st.WindowOpen || !hw.zeroed || st.HotSwapCount != 3 {
+	if err != nil || st.ActivePersona != "486sx" || !st.WindowOpen || !hw.zeroed || st.HotSwapCount != 4 {
 		t.Fatalf("switch 486sx failed: st=%+v zeroed=%t err=%v", st, hw.zeroed, err)
 	}
 
 	st, err = sess.StopToIdle(ctx)
-	if err != nil || st.ActivePersona != "idle" || st.WindowOpen || st.CoreRunning || st.HotSwapCount != 4 {
+	if err != nil || st.ActivePersona != "idle" || st.WindowOpen || st.CoreRunning || st.HotSwapCount != 5 {
 		t.Fatalf("stop_to_idle failed: st=%+v err=%v", st, err)
 	}
 

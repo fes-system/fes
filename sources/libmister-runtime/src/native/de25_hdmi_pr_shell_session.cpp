@@ -79,6 +79,7 @@ std::string PersonaSystemName(const De25HdmiPrShellPersona& persona)
 	if (persona.core_id == "fes.c64") return "c64";
 	if (persona.core_id == "fes.pcxt-dos") return "pcxt-dos";
 	if (persona.core_id == "fes.atari-st") return "atari-st";
+	if (persona.core_id == "fes.apple2") return "apple2";
 	return persona.id;
 }
 
@@ -246,7 +247,8 @@ Error PrevalidateDe25PrPersonaFirmware(const De25HdmiPrShellPersona& persona,
 		(persona.core_id == "fes.spectrum") ? 16384u :
 		(persona.core_id == "fes.c64") ? 36864u :
 		(persona.core_id == "fes.pcxt-dos") ? 73728u :
-		(persona.core_id == "fes.atari-st") ? 196608u : 0u;
+		(persona.core_id == "fes.atari-st") ? 196608u :
+		(persona.core_id == "fes.apple2") ? 16384u : 0u;
 	if (required_firmware_bytes > 0) {
 		if (firmware_path.empty()) {
 			return SessionFailure(ErrorCode::invalid_request,

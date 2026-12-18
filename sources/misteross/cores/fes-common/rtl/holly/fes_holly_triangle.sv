@@ -277,16 +277,19 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0) (
         state == ROW_BOUNDS && row_available && !empty_row &&
         (!change_offset || row_left <= 1);
     wire final_row = fragment_y == (clip_rows ? last_row : 5'd31);
-    wire step_y = (advance && end_row) || empty_row;
+    // Select the addends independently from downstream readiness. Only
+    // the register enables depend on whether the fragment was accepted.
+    wire y_successor = (state == WALK && end_row) || empty_row;
+    wire step_y = y_successor && (advance || empty_row);
     wire start_row_value = state == ROW_START || direct_row_start;
     // Keep the single-pixel successor independent: the paired pixel output
     // needs it even when the pair consumes the last columns of a row.
     wire plane_t depth_step_offset = (direct_row_start && change_offset) ?
                                     (row_left == 0 ? '0 : depth_dx) : depth_offset;
     wire plane_t depth_step_x = state == ROW_OFFSET ? depth_offset <<< 1 :
-                                step_y || start_row_value ? depth_row : depth_value;
+                                y_successor || start_row_value ? depth_row : depth_value;
     wire plane_t depth_step_y = state == ROW_OFFSET ? (offset_bits[4] ? depth_dx : '0) :
-                            step_y ? depth_dy : start_row_value ? depth_step_offset : depth_dx <<< 1;
+                            y_successor ? depth_dy : start_row_value ? depth_step_offset : depth_dx <<< 1;
     wire plane_t depth_step = depth_step_x + depth_step_y;
 `ifdef VERILATOR
     assert property (@(posedge clk) disable iff (reset)
@@ -403,10 +406,10 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0) (
         wire edge_t row_offset_term = (direct_row_start && change_offset) ?
                                      (row_left == 0 ? '0 : edge_dx[i]) : edge_t'(edge_offset);
         wire edge_t walk_a = state == ROW_OFFSET ? edge_t'(edge_offset) <<< 1 :
-                             step_y || start_row_value ? edge_row[i] : edge_value[i];
+                             y_successor || start_row_value ? edge_row[i] : edge_value[i];
         wire edge_t walk_b = state == ROW_OFFSET ? (offset_bits[4] ? edge_dx[i] : '0) :
-                       step_y ? edge_dy[i] : start_row_value ? row_offset_term :
-                       pair_advance ? edge_dx[i] <<< 1 : edge_dx[i];
+                       y_successor ? edge_dy[i] : start_row_value ? row_offset_term :
+                       fragment_pair ? edge_dx[i] <<< 1 : edge_dx[i];
         wire edge_t walked = walk_a + walk_b;
         always_ff @(posedge clk) begin
             // Both increments are invariant under winding normalization.

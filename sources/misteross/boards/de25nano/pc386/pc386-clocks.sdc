@@ -157,71 +157,15 @@ foreach {label sources sinks launches_min launches_max captures_min captures_max
     set_min_delay 0.000 -from $launches -to $captures
 }
 
-# pc386_system's own crossings between the machine and pixel clocks, in the
-# Yosys netlist's flattened names (system|machine_*: pc386_machine,
-# system|pixel_counts_*: the status counters' pc386_snapshot). Each is a
-# toggle or reset level into a synchronizer, or a bundle held behind one.
-set has_presenter [expr {[get_collection_size [get_registers -nowarn "${base}|system|machine_presenter_sequence_sync[0]"]] > 0}]
-if {$has_presenter} {
-# The machine reset into the pixel clock's reset synchronizer.
-set launches [get_registers "${base}|system|reset"]
-set first_d [get_pins -compatibility_mode -nocase "${base}|system|machine_pixel_reset_sync[0]|d"]
-if {[get_collection_size $launches] != 1 || [get_collection_size $first_d] != 1} {
-    error "DE25 pc386 pixel reset synchronizer endpoints changed"
-}
-set_false_path -from $launches -to $first_d
-# Toggles into three-stage (presenter) and two-stage (snapshot) synchronizers.
-# A launch is the toggle register, and the fitter's duplicate of it if it made one.
-foreach {label source head} {
-    frame_sequence {system|machine_frame_sequence[0]} {system|machine_presenter_sequence_sync[0]}
-    fetch_request {system|machine_presenter_request_toggle} {system|machine_presenter_request_sync[0]}
-    fetch_loaded {system|machine_presenter_loaded_flag} {system|machine_presenter_loaded_sync[0]}
-    counts_ask {system|pixel_counts_ask} {system|pixel_counts_ask_sync[0]}
-    counts_answer {system|pixel_counts_answer} {system|pixel_counts_answer_sync[0]}
+# DE25 pc386/pcp5 omit the fabric presenter and status snapshot. Refuse any build
+# that still contains presenter, snapshot or pixel-reset synchronizer registers.
+foreach pattern {
+    system|machine_presenter_*
+    system|pixel_counts_*
+    system|machine_pixel_reset_sync*
 } {
-    set launches [get_registers -nowarn [list "${base}|${source}" "${base}|${source}~DUPLICATE"]]
-    set first_d [get_pins -compatibility_mode -nocase "${base}|${head}|d"]
-    if {[get_collection_size $launches] < 1 || [get_collection_size $launches] > 2 || [get_collection_size $first_d] != 1} {
-        error "DE25 pc386 $label synchronizer endpoints changed"
-    }
-    set_false_path -from $launches -to $first_d
-}
-# The held bundles: each is copied in the receiving clock once its toggle has
-# crossed, and is still for at least two receiving clocks before that.
-foreach {label sources sinks} {
-    capture {system|frame_buffer[*] system|frame_width[*] system|frame_height[*]}
-            {system|machine_presenter_latest_buffer[*] system|machine_presenter_latest_width[*] system|machine_presenter_latest_height[*]}
-    fetch {system|machine_presenter_epoch[*] system|machine_presenter_width[*] system|machine_presenter_height[*] system|machine_presenter_request_limit[*] system|machine_presenter_shown_buffer[*]}
-          {system|machine_presenter_f_epoch[*] system|machine_presenter_f_new_epoch system|machine_presenter_f_width[*] system|machine_presenter_f_height[*] system|machine_presenter_f_limit[*] system|machine_present_buffer[*] system|machine_presenter_f_buffer[*]}
-    loaded {system|machine_presenter_loaded_in[*] system|machine_presenter_loaded_epoch_in[*]}
-           {system|machine_presenter_loaded[*] system|machine_presenter_loaded_epoch[*]}
-    counts {system|pixel_counts_copy[*]} {system|pixel_counts_snapshot[*]}
-} {
-    set patterns {}
-    foreach name $sources {lappend patterns "${base}|${name}"}
-    set launches [get_registers -nowarn $patterns]
-    set patterns {}
-    foreach name $sinks {lappend patterns "${base}|${name}"}
-    set captures [get_registers -nowarn $patterns]
-    if {[get_collection_size $launches] == 0 || [get_collection_size $captures] == 0} {
-        error "DE25 pc386 held $label bundle endpoints changed"
-    }
-    set bundle_max_ns [expr {$label eq "counts" ? $machine_bundle_max_ns : 10.000}]
-    set_net_delay -max $bundle_max_ns -from $launches -to $captures
-    set_data_delay $bundle_max_ns -from $launches -to $captures
-    set_max_skew $bundle_max_ns -from $launches -to $captures
-    set_max_delay $bundle_max_ns -from $launches -to $captures
-    set_min_delay 0.000 -from $launches -to $captures
-}
-} else {
-    foreach pattern {
-        system|machine_presenter_*
-        system|pixel_counts_*
-        system|machine_pixel_reset_sync*
-    } {
-        if {[get_collection_size [get_registers -nowarn "${base}|${pattern}"]] != 0} {
-            error "DE25 pc386 presenter-removed model still contains ${pattern}"
-        }
+    if {[get_collection_size [get_registers -nowarn "${base}|${pattern}"]] != 0} {
+        error "DE25 pc386 presenter-removed model still contains ${pattern}"
     }
 }
 

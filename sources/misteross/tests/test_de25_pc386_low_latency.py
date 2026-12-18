@@ -173,102 +173,6 @@ int main(int argc, char** argv) {
 }
 """
 
-PRESENTER_TB_CPP = r"""
-#include "Vpc386_presenter.h"
-#include "verilated.h"
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-
-static void require(bool cond, const char* msg) {
-    if (!cond) {
-        std::fprintf(stderr, "FAIL presenter_tb: %s\n", msg);
-        std::exit(1);
-    }
-}
-
-int main(int argc, char** argv) {
-    Verilated::commandArgs(argc, argv);
-    Vpc386_presenter dut;
-    dut.clk = 0; dut.reset = 1;
-    dut.pixel_clk = 0; dut.pixel_reset = 1; dut.timing_reset = 1;
-    dut.frame_buffer = 0; dut.frame_width = 320; dut.frame_height = 200; dut.frame_sequence = 1;
-    dut.ddr_waitrequest = 0; dut.ddr_readdata = 0x0010203000405060ull; dut.ddr_readdatavalid = 0;
-    dut.suppress_ddr = 0;
-
-    int pending_beats = 0;
-    auto tick = [&](int pclk_div) {
-        dut.clk = 1;
-        if (pclk_div == 0) dut.pixel_clk = 1;
-        dut.eval();
-        if (dut.ddr_read && !dut.ddr_waitrequest) {
-            pending_beats += dut.ddr_burstcount;
-        }
-        if (pending_beats > 0) {
-            dut.ddr_readdatavalid = 1;
-            --pending_beats;
-        } else {
-            dut.ddr_readdatavalid = 0;
-        }
-        dut.clk = 0;
-        if (pclk_div == 0) dut.pixel_clk = 0;
-        dut.eval();
-    };
-
-    for (int i = 0; i < 16; ++i) tick(i & 1);
-    dut.reset = 0; dut.pixel_reset = 0; dut.timing_reset = 0;
-
-    // Frame 1: suppress_ddr = 0 -> presenter must issue DDR reads.
-    uint64_t reads_active = 0;
-    for (int i = 0; i < 2 * 1650 * 750; ++i) {
-        if (dut.ddr_read) ++reads_active;
-        tick(i & 1);
-    }
-    require(reads_active > 0, "presenter failed to read DDR when suppress_ddr=0");
-
-    // Suppress DDR before frame_setup -> settle current frame, then verify
-    // an entire 720p60 frame performs 0 DDR reads while HDMI sync continues.
-    dut.suppress_ddr = 1;
-    // Also check 300 lines with valid capture; after frame_setup, reads stop.
-    for (int i = 0; i < 2 * 1650 * 750; ++i) tick(i & 1);
-    require(pending_beats == 0, "presenter left pending DDR beats before suppressed frame");
-
-    uint64_t reads_suppressed = 0, vs_edges = 0, de_edges = 0;
-    bool prev_vs = false, prev_de = false;
-    for (int i = 0; i < 2 * 1650 * 750; ++i) {
-        if (dut.ddr_read) ++reads_suppressed;
-        if ((i & 1) == 0) {
-            bool vs = (dut.video >> 26) & 1u;
-            bool de = (dut.video >> 24) & 1u;
-            if (vs && !prev_vs) ++vs_edges;
-            if (de && !prev_de) ++de_edges;
-            prev_vs = vs; prev_de = de;
-        }
-        tick(i & 1);
-    }
-    if (reads_suppressed != 0) {
-        std::fprintf(stderr, "reads_suppressed=%llu\n", (unsigned long long)reads_suppressed);
-        return 1;
-    }
-    require(vs_edges >= 1 && de_edges >= 700, "HDMI timing dropped while suppress_ddr=1");
-
-    // Re-enable -> presenter resumes DDR reads (need 2 frames for frame_setup).
-    dut.suppress_ddr = 0;
-    dut.frame_sequence = 2;
-    uint64_t reads_resumed = 0;
-    for (int i = 0; i < 4 * 1650 * 750; ++i) {
-        if (dut.ddr_read) ++reads_resumed;
-        tick(i & 1);
-    }
-    require(reads_resumed > 0, "presenter failed to resume DDR reads after suppress_ddr=0");
-    std::printf("PASS presenter suppress_ddr (active=%llu, suppressed=%llu, resumed=%llu)\n",
-                (unsigned long long)reads_active, (unsigned long long)reads_suppressed,
-                (unsigned long long)reads_resumed);
-    return 0;
-}
-"""
-
-
 # A 1-beat BEACON write held by cap_waitrequest across the source start-of-frame must not stop
 # that frame from being captured (review k72-r1 P2): every SOF where the writer is idle and no
 # frame is open begins capture, and the frame commits with a consecutive token.
@@ -413,26 +317,6 @@ class De25Pc386LowLatencyTests(unittest.TestCase):
             res = subprocess.run([str(mdir / 'Vpc386_vga_scanout')], check=False, capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, f'stdout={res.stdout}\nstderr={res.stderr}')
             self.assertIn('PASS scanout SOF during BEACON', res.stdout)
-
-    def test_presenter_suppress_ddr_stops_reads_and_keeps_sync(self):
-        derive = load(PC386 / 'derive.py', 'test_low_latency_derive_presenter')
-        with tempfile.TemporaryDirectory(prefix='de25-ll-presenter-') as tmp:
-            work = Path(tmp)
-            derived = work / 'pc386_presenter.sv'
-            derived.write_bytes(derive.retarget_presenter_loaded(
-                (ROOT / 'cores/fes-pc386/rtl/pc386_presenter.sv').read_bytes())[0])
-            cpp = work / 'presenter_tb.cpp'
-            cpp.write_text(PRESENTER_TB_CPP)
-            mdir = work / 'obj'
-            subprocess.run([
-                'verilator', '--cc', '--exe', '--build', '-O3', '-Wall', '-Wno-DECLFILENAME',
-                '-Wno-UNUSEDSIGNAL', '--top-module', 'pc386_presenter',
-                '--Mdir', str(mdir),
-                str(ROOT / 'cores/fes-pc386/rtl/pc386_ram.sv'),
-                str(derived), str(cpp),
-            ], check=True)
-            res = subprocess.run([str(mdir / 'Vpc386_presenter')], check=True, capture_output=True, text=True)
-            self.assertIn('PASS presenter suppress_ddr', res.stdout)
 
     def test_vga_text_font_shadow_and_burst_fetch(self):
         derive = load(PC386 / 'derive.py', 'test_low_latency_derive_vga_burst')
@@ -1596,14 +1480,14 @@ int main(int argc, char** argv) {
             self.assertIn('PASS fes_menu_video crop_960=1 active-box', res.stdout)
 
     def test_de25_machine_pure_black_720p60_and_present_buffer_rotation(self):
-        """When drop_presenter=True (DE25 486SX), pc386_machine removes pc386_presenter, embeds PRESENTER_AFTER pure-black CEA-861 720p60 timing, and rotates 3-slot present_buffer behind frame_buffer."""
+        """retarget_machine removes pc386_presenter, embeds PRESENTER_AFTER pure-black CEA-861 720p60 timing, and rotates 3-slot present_buffer behind frame_buffer."""
         derive = load(PC386 / 'derive.py', 'pc386_derive')
         machine_sv, _ = derive.retarget_machine(
-            (ROOT / 'cores/fes-pc386/rtl/pc386_machine.sv').read_bytes(), drop_presenter=True)
+            (ROOT / 'cores/fes-pc386/rtl/pc386_machine.sv').read_bytes())
         self.assertNotIn(b'pc386_presenter ', machine_sv)
         self.assertIn(derive.PRESENTER_AFTER, machine_sv)
         system_sv, _ = derive.retarget_system(
-            (ROOT / 'cores/fes-pc386/rtl/pc386_system.sv').read_bytes(), drop_presenter=True)
+            (ROOT / 'cores/fes-pc386/rtl/pc386_system.sv').read_bytes())
         self.assertNotIn(b'pc386_presenter ', system_sv)
         self.assertNotIn(b'pc386_snapshot #', system_sv)
 

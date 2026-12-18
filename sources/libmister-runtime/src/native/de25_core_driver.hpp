@@ -127,6 +127,8 @@ private:
     std::mutex registers_;
     std::thread service_;
     std::atomic<bool> stop_service_{true};
+    std::uint32_t mailbox_base_ = 0;
+    bool window_capture_ = false;
     bool identified_ = false, claimed_ = false, launch_ready_ = false;
 };
 

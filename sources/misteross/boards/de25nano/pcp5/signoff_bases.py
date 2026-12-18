@@ -92,7 +92,6 @@ MAILBOX_REPLY_RAM = advisory('FLP-10000', 'pcp5-display-reply-mailbox', 3, E + r
     'M20K. Area is bounded by the fit\'s resource report, not by this rule.')
 P5_BASES = ((MAILBOX_REPLY_RAM,) if MAILBOXES else ()) + (P5_HIERARCHY_TENSION, X87_ADDER_PIPELINE)
 BASES = (*PC386.BASES, *P5_BASES)
-BASES_NO_PRESENTER = (*PC386.BASES_NO_PRESENTER, *P5_BASES)
 
 
 def toggle_assignment(record: dict) -> tuple[str, ...]:
@@ -102,6 +101,4 @@ def toggle_assignment(record: dict) -> tuple[str, ...]:
 
 def select_bases(record: dict) -> tuple[dict, ...]:
     """Return the timing signoff basis table matching this build record."""
-    if record.get('parameters', {}).get('presenter_removed'):
-        return BASES_NO_PRESENTER
     return BASES

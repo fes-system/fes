@@ -258,3 +258,16 @@ Key takeaways from Run 2 silicon telemetry:
      - **`fes_machine_pll|machine_pll_outclk0` (`120.51 MHz` target)**: Fmax `126.74 MHz` (setup `+0.206 ns`, hold `+0.002 ns`) -> `126.47 MHz` (setup `+0.389 ns`, hold `0.000 ns`)
      - **`fes_video_inst|video_clock|iopll_0_outclk0` (`74.25 MHz` target)**: Fmax `139.28 MHz` (setup `+0.261 ns`, hold `+0.004 ns`) -> `152.88 MHz` (`+13.60 MHz`, setup `+0.016 ns`, hold `+0.005 ns`)
      - **Timing & Signoff**: `TNS = 0.000` across all corners/clocks, `0` failed clocks, `0` SDC errors, `0` unreviewed signoff findings.
+
+### Packed BGR888 capture experiment
+
+The Dreamcast frame-export model writes `FV24` (magic `0x34325646`) for
+packed BGR888 with 2,400 bytes per slot row. This is the three-byte native
+pixel order, with row padding outside the published width. The presenter
+reads an exact row into its local buffer, expands BGR to BGRX, and uses the
+existing horizontal scaler and overlay path. The native AArch64 expansion
+handles groups of 16 pixels with a scalar tail. The model also emits the
+existing `FV56` and `FVC1` formats. It publishes only completed
+frames or complete bobbed-field inputs, so its hardware interface does not
+publish an in-progress stripe or guest raster beacon. This format is
+covered by simulation and CPU presenter unit tests.

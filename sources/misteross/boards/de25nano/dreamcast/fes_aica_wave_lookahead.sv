@@ -1,4 +1,7 @@
-module fes_aica_wave_lookahead #(parameter bit INTEGRATED_SNOOPS=0)(
+module fes_aica_wave_lookahead #(
+    parameter bit INTEGRATED_SNOOPS=0,
+    parameter bit DSP_RING_PREFETCH=1
+)(
     input logic clk,sdram_clk,audio_reset,transport_reset,transport_reset_sd,sample_begin,
     input logic [63:0] wanted,playing,
     input logic cfg_write,
@@ -177,14 +180,14 @@ module fes_aica_wave_lookahead #(parameter bit INTEGRATED_SNOOPS=0)(
     wire room=outstanding<8 && have_free && !sample_begin && !submit_full && !audio_reset && !transport_reset;
     wire submit=present && room && !can_skip;
     wire ring_skip=ring_found;
-    wire ring_submit=ring_present&&room&&!scanning&&!present&&!ring_skip;
+    wire ring_submit=DSP_RING_PREFETCH&&ring_present&&room&&!scanning&&!present&&!ring_skip;
     wire queued=submit||ring_submit;
     wire [3:0] enqueue_slot=free_index;
     wire [16:0] enqueue_line=ring_submit?ring_line:planned_line;
     always_ff @(posedge clk) begin
         if(transport_reset || audio_reset)begin ring_scan<=0;ring_present<=0;ring_config_q<=0;end
         else if(sample_begin) begin
-            ring_scan<=dsp_idle&&dsp_program;ring_present<=0;ring_config_q<=0;
+            ring_scan<=DSP_RING_PREFETCH&&dsp_idle&&dsp_program;ring_present<=0;ring_config_q<=0;
             ring_pc<=0;sampled_base<=rbase;sampled_len<=rlength;sampled_dec<=rdec;
         end else if(!ring_present||ring_skip||ring_submit) begin
             ring_present<=ring_config_q&&ring_active;

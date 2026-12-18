@@ -41,12 +41,14 @@ Error ParseDreamcastLoad(const json::Value& root, Request* parsed)
 		!StringMember(root, "gdi_path", &gdi, &error) ||
 		(Find(root, "flash_path") && !StringMember(root, "flash_path", &flash, &error)))
 		return error;
-	if (!Path(*path) || !PackageID(*id) || !Path(*bios) || !Path(*gdi) || (flash && !Path(*flash)))
+	const DreamcastLaunchFiles files{*bios, *gdi, flash ? *flash : ""};
+	if (!Path(*path) || !PackageID(*id) || !Path(*bios) ||
+		(!files.no_disc() && !Path(*gdi)) || (flash && !Path(*flash)))
 		return Invalid("invalid local Dreamcast launch request");
 	parsed->operation = Operation::load_dreamcast_core;
 	parsed->package_path = *path;
 	parsed->package_id = *id;
-	parsed->dreamcast = {*bios, *gdi, flash ? *flash : ""};
+	parsed->dreamcast = files;
 	return {};
 }
 

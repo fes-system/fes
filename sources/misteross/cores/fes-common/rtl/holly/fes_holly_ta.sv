@@ -18,6 +18,9 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
     output logic [5:0] user_xmin, user_xmax,
     output logic [3:0] user_ymin, user_ymax,
     output logic [4:0] list_done,
+`ifdef FES_DC_LEAN_TELEMETRY
+    output logic pt_eol_accept,
+`endif
     output logic fault,
     output logic modifier_header_valid, modifier_list_end,
     output logic [31:0] modifier_header_isp,
@@ -136,6 +139,13 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
 
     wire reset_packet = reset || new_list;
     assign ready = state == RECEIVE && !reset_packet;
+`ifdef FES_DC_LEAN_TELEMETRY
+    // A continuation can also begin with zeroes. Only classify a
+    // genuine control word for the decoder's current punch-through list.
+    assign pt_eol_accept = ready && valid && beat == 0 && !last &&
+                           !sprite_second && !color_second && !float_vertex_second &&
+                           list == 4 && strip_size == 0 && data[31:29] == 0;
+`endif
     assign idle = state == RECEIVE && beat == 0 && !sprite_second && !color_second && !float_vertex_second;
     wire split_float_vertex = textured && float_color_mode && !intensity_mode && !sprite_mode;
     assign strip_valid = state == EMIT && !reset_packet;

@@ -1598,7 +1598,8 @@ public:
         {
             std::lock_guard<std::mutex> lock(mutex_);
             if (!active()) return Invalid("no matching running Dreamcast session");
-            auto e = hardware_.QueueDreamcastFrame(&result);
+            auto e = cpu_hdmi_active_ ? cpu_hdmi_.QueuePresentedFrame(&result)
+                                      : hardware_.QueueDreamcastFrame(&result);
             if (!e.ok()) return e;
         }
         // Never block input, Stop or the fault worker while pixels are copied.
@@ -2960,7 +2961,7 @@ Status Runtime::status() const { return impl_->status(); }
 Error Runtime::LoadDreamcastCore(const std::string& directory, const std::string& id,
 	const DreamcastLaunchFiles& files)
 {
-	if (!ValidAbsolutePath(files.bios_path) || !ValidAbsolutePath(files.gdi_path) ||
+	if (!ValidAbsolutePath(files.bios_path) || (!files.no_disc() && !ValidAbsolutePath(files.gdi_path)) ||
 		(!files.flash_path.empty() && !ValidAbsolutePath(files.flash_path)))
 		return Invalid("Dreamcast media must use absolute paths");
 	return impl_->LoadCore(directory, id, "", nullptr, "", "", nullptr, nullptr, nullptr,

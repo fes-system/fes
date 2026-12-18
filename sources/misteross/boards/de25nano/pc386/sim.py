@@ -42,9 +42,9 @@ DE25_RTL = (HERE / 'pc386_de25_ata_paged.sv',
             HERE / 'fes_de25_pc386_standard.v', HERE / 'sim/pc386_de25_sim.sv')
 
 
-def derived_sources(output: Path, model: str = MODELS[0], *, drop_presenter: bool = False) -> dict[Path, Path]:
-    """The DE10 files derive.py changes, written for this build, including the re-armed presenter when present;
-    for DE25 486SX pc386 the presenter is omitted when drop_presenter is set, and for 486DX its pc386_system's CPU is retargeted."""
+def derived_sources(output: Path, model: str = MODELS[0]) -> dict[Path, Path]:
+    """The DE10 files derive.py changes, written for this build with no fabric presenter;
+    for 486DX its pc386_system's CPU is also retargeted."""
     output.mkdir(parents=True, exist_ok=True)
     rtl = ROOT / 'cores/fes-pc386/rtl'
     common = ROOT / 'cores/fes-common/rtl'
@@ -53,8 +53,7 @@ def derived_sources(output: Path, model: str = MODELS[0], *, drop_presenter: boo
                        ('pc386_at_core.sv', derive.retarget_at_core), ('pc386_ata.sv', derive.retarget_ata),
                        ('pc386_rtc.sv', derive.retarget_rtc), ('pc386_vga.sv', derive.retarget_vga),
                        ('pc386_vga_scanout.sv', derive.retarget_vga_scanout)):
-        kwargs = {'drop_presenter': drop_presenter} if name in ('pc386_machine.sv', 'pc386_system.sv') else {}
-        data, _ = step((rtl / name).read_bytes(), **kwargs)
+        data, _ = step((rtl / name).read_bytes())
         if model == '486dx' and name == 'pc386_system.sv':
             data, _ = derive.retarget_system_cpu(data)
         (output / name).write_bytes(data)
@@ -62,11 +61,6 @@ def derived_sources(output: Path, model: str = MODELS[0], *, drop_presenter: boo
     storage_data, _ = derive.retarget_storage((common / 'fes_computer_storage.v').read_bytes())
     (output / 'fes_computer_storage.v').write_bytes(storage_data)
     result[common / 'fes_computer_storage.v'] = output / 'fes_computer_storage.v'
-    if not drop_presenter:
-        presenter = ROOT / derive.PRESENTER_UPSTREAM
-        guarded, _ = derive.retarget_presenter_loaded(presenter.read_bytes())
-        result[presenter] = output / presenter.name
-        result[presenter].write_bytes(guarded)
     if model == '486dx':
         for old, new in zip(sim.CPU_RTL, i486dx.sim_sources(output.parent / 'i486dx', ROOT, rename=True)):
             if old != new:
@@ -102,7 +96,7 @@ def system_testbench(args) -> Path:
                   'VBE': f"1'b{build.VBE}", 'X87_PRESENT': 1 if args.model == '486dx' else 0,
                   'STATUS_RING': "1'b1"}
     # Under rtl/, so the bench's .vlt waivers for those files apply as they do on the DE10.
-    swap = derived_sources(sim.OUTPUT / 'derived' / 'rtl', args.model, drop_presenter=True)
+    swap = derived_sources(sim.OUTPUT / 'derived' / 'rtl', args.model)
     missing = set(swap) - set(sim.SYSTEM_RTL)
     if missing:
         raise sim.SimError(f'derived files are not in the system RTL: {sorted(map(str, missing))}')
@@ -111,7 +105,7 @@ def system_testbench(args) -> Path:
     derived_guard.write_bytes(derive.retarget_window_guard(guard.read_bytes())[0])
     excluded = {
         ROOT / 'cores/fes-pc386/rtl/pc386_disk.sv',
-        ROOT / derive.PRESENTER_UPSTREAM,
+        ROOT / 'cores/fes-pc386/rtl/pc386_presenter.sv',
         ROOT / 'cores/fes-pc386/rtl/pc386_snapshot.sv',
     }
     rtl = tuple(swap.get(path, path) for path in sim.SYSTEM_RTL if path not in excluded) + DE25_RTL + (derived_guard,)
