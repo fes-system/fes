@@ -1,0 +1,172 @@
+"""DE25 HDMI+PR persona definition and source staging for 486SX (0xc0030003)."""
+from __future__ import annotations
+
+from fractions import Fraction
+import importlib.util
+import math
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+
+def _load_common():
+    path = Path(__file__).resolve().parent / "_common.py"
+    spec = importlib.util.spec_from_file_location("de25_hdmi_pr_personas_common", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_common = _load_common()
+BOARD = _common.BOARD
+SHELL_RTL = _common.SHELL_RTL
+ROOT = _common.ROOT
+load = _common.load
+
+PERSONA_ID = "486sx"
+SPEC = {
+    "hardware_id": 0xc0030003,
+    "core_id": "fes.pc386",
+    "revision": "persona_486sx_b2",
+    "entity": "hdmi_pr_realcore_slot_486sx",
+}
+SHELL_FILES = ("persona_486sx_wrapper.v", "persona_486sx_b2.sdc")
+
+
+def source_roots() -> set[str]:
+    _common.ensure_misteross_on_path()
+    from boards.de25nano.pc386 import build as pc386_build
+    from scripts import pc386_quartus
+
+    roots = {
+        "boards/de25nano/pc386",
+        "cores/fes-pc386/rtl",
+        "cores/fes-pc386/vendor/opl2_fpga",
+        "cores/fes-pc386/firmware",
+        "cores/fes-pc386/toolchain.lock",
+        "cores/fes-common/rtl/i386",
+        "cores/fes-common/vendor/kf8253",
+        "cores/fes-common/vendor/kf8259",
+        "cores/fes-common/rtl/fes_dma8237.sv",
+        "cores/fes-common/rtl/fes_hps_ddr_guard.v",
+        "cores/fes-common/generated/fes_application.vh",
+        "scripts/pc386_quartus.py",
+        "scripts/yosys_netlist.py",
+        "scripts/fit_i386_device.py",
+        "scripts/build_pc386_firmware.py",
+    }
+    roots.update(pc386_quartus.MACHINE_SOURCES)
+    roots.update(_common.repo_rel(path) for path in pc386_build.SOURCES)
+    return roots
+
+
+def stage_sources(project: Path, output: Path) -> str:
+    """Elaborate DE25 486SX pc386_system at 100 MHz via locked Yosys SEAL and stage into project/fes_486sx/."""
+    misteross_root = _common.MISTEROSS
+    _common.ensure_misteross_on_path()
+    from scripts import pc386_quartus as sealer
+    from scripts import yosys_netlist
+    from scripts import fit_i386_device as fit
+
+    rom_hex = misteross_root / sealer.ROM_HEX
+    if not rom_hex.is_file():
+        subprocess.run([sys.executable, "scripts/build_pc386_firmware.py", "--download"],
+                       cwd=misteross_root, check=True)
+    sealer.check_rom(misteross_root)
+
+    cache_root = os.environ.get("FES_TOOLCHAIN_CACHE_ROOT")
+    if not cache_root:
+        raise RuntimeError("stage-b2 requires FES_TOOLCHAIN_CACHE_ROOT for locked pc386 Yosys")
+    yosys = yosys_netlist.authenticate(
+        misteross_root, cache_root=Path(cache_root), gpu_router="OFF", lock=sealer.LOCK
+    )
+
+    pc386_bld = load(BOARD / "pc386/build.py", "explore_pc386_build")
+    derive = load(BOARD / "pc386/derive.py", "explore_pc386_derive")
+    sources = {path: (ROOT / path).read_bytes() for path in pc386_bld.SOURCES}
+    machine_files, _, _ = pc386_bld.elaboration(sources, model="486sx")
+
+    clk_hz = Fraction(100_000_000)
+    params_100mhz = {}
+    for name, rate in {**sealer.GUEST_RATES, **pc386_bld.VBE_RATES}.items():
+        ratio = Fraction(48_000) / clk_hz if name == "AUDIO" else rate / clk_hz
+        if ratio.numerator >= 2**31 or ratio.denominator >= 2**31:
+            raise ValueError(f"{name} does not fit pc386_system integer parameters at 100 MHz")
+        params_100mhz[f"{name}_N"] = ratio.numerator
+        params_100mhz[f"{name}_D"] = ratio.denominator
+    params_100mhz["ATA_RESET_CLOCKS"] = math.ceil(sealer.ATA_RESET_SECONDS * clk_hz)
+    params_100mhz["I486"] = pc386_bld.I486
+    params_100mhz["VBE"] = pc386_bld.VBE
+    params_100mhz["NATIVE_CAPTURE"] = 1
+    pcm_ratio = Fraction(48_000) / clk_hz
+    params_100mhz["CAPTURE_AUDIO_N"] = pcm_ratio.numerator
+    params_100mhz["CAPTURE_AUDIO_D"] = pcm_ratio.denominator
+
+    work = output / "yosys-486sx-work"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    by_name = {Path(p).name: p for p in sealer.MACHINE_SOURCES}
+    swap = {}
+    added = []
+    for name, data in machine_files.items():
+        (work / name).write_bytes(data)
+        if name in by_name:
+            swap[by_name[name]] = str(work / name)
+        else:
+            added.append(str(work / name))
+    drop = {"cores/fes-pc386/rtl/pc386_disk.sv"} if "pc386_de25_ata_paged.sv" in machine_files else set()
+    machine_srcs = tuple(swap.get(p, p) for p in sealer.MACHINE_SOURCES if p not in drop) + tuple(added)
+    netlist = work / "pc386_system.v"
+    includes = (*sealer.INCLUDE_DIRS, "boards/de25nano/pc386/generated")
+    prog = yosys_netlist.program(
+        yosys_netlist.SEAL, top=sealer.MACHINE_TOP, sources=machine_srcs,
+        includes=includes, parameters=params_100mhz, netlist=netlist.as_posix(),
+    )
+    yosys_netlist.run(yosys.path, prog, cwd=misteross_root, program_file=work / "machine.ys", log=work / "yosys.log")
+    if "implicitly declared" in (work / "yosys.log").read_text(errors="replace"):
+        raise RuntimeError("pc386 Yosys reported implicit declarations")
+    net_txt, _ = fit.retarget_ram_attribute(netlist.read_bytes().decode())
+    net_txt, _ = fit.drop_duplicate_attributes(net_txt)
+
+    dst = project / "fes_486sx"
+    dst.mkdir(parents=True, exist_ok=True)
+    (dst / "pc386_system.v").write_bytes(net_txt.encode())
+    guard_derived, _ = derive.retarget_window_guard(
+        (misteross_root / "cores/fes-common/rtl/fes_hps_ddr_guard.v").read_bytes()
+    )
+    (dst / "fes_hps_ddr_guard.v").write_bytes(guard_derived)
+    for src_path in (
+        BOARD / "pc386/fes_de25_hps_window.v",
+        BOARD / "pc386/fes_de25_window_arbiter.v",
+        BOARD / "pc386/fes_de25_window_unpack.v",
+        BOARD / "pc386/generated/fes_de25_hps_window.vh",
+        misteross_root / "cores/fes-common/generated/fes_application.vh",
+        SHELL_RTL / "persona_486sx_wrapper.v",
+        SHELL_RTL / "persona_486sx_b2.sdc",
+    ):
+        shutil.copyfile(src_path, dst / src_path.name)
+
+    qsf_lines = ['set_global_assignment -name SEARCH_PATH fes_486sx']
+    for v in (
+        "pc386_system.v",
+        "fes_hps_ddr_guard.v",
+        "fes_de25_hps_window.v",
+        "fes_de25_window_arbiter.v",
+        "fes_de25_window_unpack.v",
+        "persona_486sx_wrapper.v",
+    ):
+        qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_486sx/{v}')
+    for sync_pat in (
+        "machine_presenter_sequence_sync[*]",
+        "machine_presenter_request_sync[*]",
+        "machine_presenter_loaded_sync[*]",
+        "machine_pixel_reset_sync[*]",
+    ):
+        qsf_lines.append(
+            f'set_instance_assignment -name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS -to "slot_inst|system|{sync_pat}"'
+        )
+    qsf_lines.append('set_instance_assignment -name AUTO_CLOCK_ENABLE_RECOGNITION OFF -to "slot_inst|system|cpu_q16"')
+    qsf_lines.append('set_global_assignment -name SDC_FILE fes_486sx/persona_486sx_b2.sdc')
+    return "\n".join(qsf_lines) + "\n"
