@@ -167,10 +167,13 @@ func TestReadyListsFamiliesAndPublishesFinishAndBack(t *testing.T) {
 // total, as a host whose folders hold games no machine title counts.
 type readyTotalServices struct {
 	*homeServices
-	total int
+	total, machines int
 }
 
-func (s readyTotalServices) QueryWindow(context.Context, GameWindowQuery) (GameWindowPage, error) {
+func (s readyTotalServices) QueryWindow(_ context.Context, q GameWindowQuery) (GameWindowPage, error) {
+	if q.Query.CoreEntryKind == "machine" {
+		return GameWindowPage{Total: s.machines}, nil
+	}
 	return GameWindowPage{Total: s.total}, nil
 }
 
@@ -178,7 +181,7 @@ func TestReadyCountsBuiltInFirmwareAndFolderGames(t *testing.T) {
 	svc := &homeServices{builtIn: []string{"fes.c64"}}
 	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.c64", Needs: "firmware"}}}
 	r := newRoom(t, examplePack(t, "example.setup-ready"), Options{
-		Services: readyTotalServices{homeServices: svc, total: 2}, Local: local, ReleaseOnly: true, Released: testReleased,
+		Services: readyTotalServices{homeServices: svc, total: 3, machines: 1}, Local: local, ReleaseOnly: true, Released: testReleased,
 		Setup: Setup{Step: 6, Steps: 6, ID: "ready"},
 	})
 	if err := r.Load(); err != nil {

@@ -17,7 +17,8 @@ local focus = 1
 local generation = 0
 
 -- Every game in the library, counted as Home's GAMES tab counts them (one
--- per game, folder games included). nil until the read answers.
+-- per game, folder games included), less the saved bare machines, which
+-- are no game. nil until both reads answer.
 local all_games = nil
 local count_gen = 0
 local function count_games()
@@ -25,9 +26,19 @@ local function count_games()
   local gen = count_gen
   all_games = nil
   if library == nil or library.window == nil then return end
+  local total, machines = nil, nil
+  local function settle()
+    if total and machines then all_games = math.max(0, total - machines) end
+  end
   library.window({ by_game = true, limit = 1 }, function(page, err)
-    if gen ~= count_gen then return end
-    all_games = (not err and page) and (page.total or 0) or nil
+    if gen ~= count_gen or err or not page then return end
+    total = page.total or 0
+    settle()
+  end)
+  library.window({ by_game = true, limit = 1, core_entry_kind = "machine" }, function(page, err)
+    if gen ~= count_gen or err or not page then return end
+    machines = page.total or 0
+    settle()
   end)
 end
 

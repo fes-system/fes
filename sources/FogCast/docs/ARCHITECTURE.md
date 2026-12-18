@@ -4076,7 +4076,8 @@ counts as ready when `GET /api/v1/library/hardware` lists the core under
 `built_in_firmware` (bundled or catalog firmware that fits its installed
 package, from the host's bundled-firmware list), as on a new kit straight after
 setup installs it. The setup Ready step's games total is Home's by-game library
-window total, so folder games such as starter games count too; family counts
+window total less its saved bare machines (`core_entry_kind = "machine"`), so
+folder games such as starter games count too; family counts
 still list games by machine. A refresh discards
 unfinished batches from the prior read. On refresh, prior library and kit results give way
 to Checking until fresh reads finish. Once the host machine and library reads
