@@ -1050,6 +1050,7 @@ public:
         if (selected != normal &&
             !(selected == De25OverlayProfile::allocated_scanout_window &&
               (profile == ProgrammingProfile::de25_linux_computer_v1 ||
+               profile == ProgrammingProfile::de25_linux_dreamcast_v1 ||
                profile == ProgrammingProfile::de25_mister_shell_v1)) &&
             !((selected == De25OverlayProfile::static_expansion_base ||
                selected == De25OverlayProfile::persistent_hdmi_pr_base) &&
@@ -1242,8 +1243,9 @@ NativeResult LinuxDe25FpgaManager::Program(const Artifact& a, ProgrammingProfile
 NativeResult LinuxDe25FpgaManager::ProgramWindowMachine(const Artifact& a, ProgrammingProfile p, std::uint64_t d) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     if (p != ProgrammingProfile::de25_linux_computer_v1 &&
+        p != ProgrammingProfile::de25_linux_dreamcast_v1 &&
         p != ProgrammingProfile::de25_mister_shell_v1)
-        return {{ErrorCode::unsupported_programming_profile, "a window machine is a DE25 computer or MiSTer shell", "admission"}, false};
+        return {{ErrorCode::unsupported_programming_profile, "profile has no DE25 allocated capture window", "admission"}, false};
     return impl_->Program(a, p, d, De25OverlayProfile::allocated_scanout_window, "");
 }
 NativeResult LinuxDe25FpgaManager::ProgramStatic(const Artifact& base, const Artifact& persona,

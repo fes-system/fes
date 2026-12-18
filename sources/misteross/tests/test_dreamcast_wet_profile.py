@@ -813,7 +813,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
         g = build.holly_gouraud
         selected = g.derive(stream)
         self.assertEqual(sha256(selected).hexdigest(),
-                         "4c1a525af92de385c8eb54c2eaba3808d9662783e498349f7c485edd6734a112")
+                         "c18dd6962d5e491b00b5952d6fceb7ea7b5da5500d454f1f2bed8c330205376e")
         self.assertEqual(sha256(rgba_bytes).hexdigest(),
                          "3361cead2e3eca3e3831c3c836ebf78720b3e68f0ac8cbb46ffa26cade9d6fb0")
         with self.assertRaisesRegex(ValueError, "reviewed streaming sampler"):

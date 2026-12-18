@@ -2,6 +2,8 @@
 package runtimeadmission
 
 import (
+	"strings"
+
 	c "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	de25gen "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/de25generated"
 	g "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
@@ -13,6 +15,10 @@ const (
 	DE25LinuxDreamcastProfile      = "de25-linux-dreamcast-v1"
 	DE25LinuxComputerProfile       = "de25-linux-computer-v1"
 	DE25LinuxStaticComputerProfile = "de25-linux-static-computer-v1"
+	DE25MisterShellProfile         = "de25-mister-shell-v1"
+	DE25MisterShellABIID           = c.FesMisterShellABIID
+	DE25MisterShellABIMajor        = c.FesMisterShellABIMajor
+	DE25MisterShellMaxMinor        = c.FesMisterShellABIMinor
 
 	FirmwareUploadInterfaceID        = "fes.fabric.firmware-upload"
 	DE25ScanoutInterfaceID           = "fes.fabric.de25-scanout"
@@ -23,6 +29,7 @@ const (
 	DE25SpectrumDiskTrdosInterfaceID = "fes.media.spectrum-disk-trdos"
 	PC386NativeCaptureID             = "fes.capture.pc386-native"
 	DE25NativeCaptureID              = "fes.capture.de25-native"
+	GamepadInterfaceID               = "fes.gamepad"
 )
 
 // DE25StandardInterface describes one declared interface on a DE25 standard core.
@@ -666,6 +673,101 @@ func checkDE25StandardComputerContract(d corepackage.Descriptor, allowStatic boo
 	}
 	if firmware && (d.ROM == nil || d.ROM.Role != "firmware" || d.ROM.SourceSize <= 0 || d.ROM.SourceSize > int64(c.FesFirmwareUploadMaxBytes)) {
 		return reject("unsupported_abi", "DE25 machine firmware differs from its upload endpoint")
+	}
+	if _, ok := DE25BuildWords(d.Build.ID); !ok {
+		return reject("core_mismatch", "DE25 requires a valid nonzero 128-bit build identity")
+	}
+	return nil
+}
+
+var de25MisterShellRequired = []DE25StandardInterface{
+	{ID: c.FesComputerInterfaceAudioPcmS16Stereo48kID, Major: 1, Minor: 0, Required: true},
+	{ID: DE25ScanoutInterfaceID, Major: 1, Minor: 3, Required: true},
+	{ID: displayPlane, Major: 1, Minor: 0, Required: true},
+	{ID: GamepadInterfaceID, Major: 1, Minor: 0, Required: true},
+	{ID: c.FesComputerInterfaceVideoFixed720p60ID, Major: 1, Minor: 0, Required: true},
+	{ID: c.FesComputerInterfaceVideoSessionDisplayID, Major: 1, Minor: 0, Required: true},
+}
+
+var de25MisterShellWindow = []DE25StandardInterface{
+	{ID: DE25HPSWindowInterfaceID, Major: 1, Minor: 0, Required: true},
+	{ID: c.FesComputerInterfaceMemoryHpsDdrID, Major: 1, Minor: 0, Required: true},
+}
+
+var de25MisterShellMedia = []DE25StandardInterface{
+	{ID: g.FesSimpleComputerInterfaceMediaBlobID, Major: 1, Minor: 0, Required: true},
+	{ID: g.FesSimpleComputerInterfaceMediaBlobStreamID, Major: 1, Minor: 0, Required: true},
+}
+
+// DE25MisterShellInterfaces returns the supported fes.mister-shell 1.3
+// interface set advertised by DE25 /v1/capabilities.
+func DE25MisterShellInterfaces() []DE25StandardInterface {
+	out := make([]DE25StandardInterface, 0, len(de25MisterShellRequired)+len(de25MisterShellWindow)+len(de25MisterShellMedia)+1)
+	out = append(out, de25MisterShellRequired...)
+	out = append(out, de25MisterShellWindow...)
+	out = append(out, de25MisterShellMedia...)
+	out = append(out, DE25StandardInterface{ID: DE25NativeCaptureID, Major: 1, Minor: 0})
+	return out
+}
+
+// CheckDE25MisterShellContract mirrors CheckDe25MisterShellContract from
+// libmister-runtime/src/native/de25_core_contract.hpp.
+func CheckDE25MisterShellContract(d corepackage.Descriptor) error {
+	if err := corepackage.ValidateDescriptor(d); err != nil {
+		return reject("invalid_package", err.Error())
+	}
+	if d.Target.Platform != de25gen.De25NanoProgrammingPlatform ||
+		d.Target.Device != de25gen.De25NanoProgrammingDevice ||
+		d.Target.ProgrammingProfile != DE25MisterShellProfile {
+		return reject("unsupported_target", "DE25 MiSTer shell target/profile differs")
+	}
+	if d.Format != 2 || !strings.HasPrefix(d.Core.ID, "mister.") || len(d.Core.ID) <= len("mister.") ||
+		d.Core.System != "" ||
+		d.ABI.ID != DE25MisterShellABIID || d.ABI.Major != int64(DE25MisterShellABIMajor) ||
+		d.ABI.Minor < 0 || d.ABI.Minor > int64(DE25MisterShellMaxMinor) {
+		return reject("unsupported_abi", "DE25 MiSTer shell profile requires the fes.mister-shell contract")
+	}
+	declares := func(id string, major, minor uint16, required bool) bool {
+		for _, iface := range d.Interfaces {
+			if iface.ID == id && iface.Required == required &&
+				iface.Major == int64(major) && iface.Minor == int64(minor) {
+				return true
+			}
+		}
+		return false
+	}
+	files := 0
+	if declares(g.FesSimpleComputerInterfaceMediaBlobID, 1, 0, true) {
+		files = len(de25MisterShellMedia)
+	}
+	window := 0
+	if d.ABI.Minor >= 3 {
+		window = len(de25MisterShellWindow)
+	}
+	capture := 0
+	if d.ABI.Minor >= 3 && declares(DE25NativeCaptureID, 1, 0, false) {
+		capture = 1
+	}
+	if len(d.Interfaces) != len(de25MisterShellRequired)+files+window+capture {
+		return incompatible("DE25 MiSTer shell interfaces differ")
+	}
+	for _, want := range de25MisterShellRequired {
+		if !declares(want.ID, want.Major, want.Minor, want.Required) {
+			return incompatible("DE25 MiSTer shell interfaces differ")
+		}
+	}
+	if d.ABI.Minor >= 3 {
+		for _, want := range de25MisterShellWindow {
+			if !declares(want.ID, want.Major, want.Minor, want.Required) {
+				return incompatible("DE25 MiSTer shell interfaces differ")
+			}
+		}
+	}
+	for i := 0; i < files; i++ {
+		want := de25MisterShellMedia[i]
+		if !declares(want.ID, want.Major, want.Minor, want.Required) {
+			return incompatible("DE25 MiSTer shell interfaces differ")
+		}
 	}
 	if _, ok := DE25BuildWords(d.Build.ID); !ok {
 		return reject("core_mismatch", "DE25 requires a valid nonzero 128-bit build identity")

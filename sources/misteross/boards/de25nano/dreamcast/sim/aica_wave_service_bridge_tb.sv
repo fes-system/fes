@@ -88,8 +88,39 @@ module aica_wave_service_bridge_tb;
         assert(dut.refill);
         snoops(C,A);
         ht();clear_snoops();
-        assert(done && rdata==32'hc3 && !dut.valid_lines[A] && !dut.valid_lines[C]);
+        assert(!done && !dut.valid_lines[A] && !dut.valid_lines[C]);
+        ht();assert(done && rdata==32'hc3 && !dut.valid_lines[A] && !dut.valid_lines[C]);
         wait_idle();
+
+        // A snoop on the following cycle (when the RAM line is copied
+        // into the cache) must also win. Use a different reply slot and data.
+        word_address=address(B,3);valid=1;ht();valid=0;
+        wait_offer();
+        assert(req_addr==B);
+        req_ready=1;st();req_ready=0;
+        rd_data=128'hfedcba9876543210_deadbeef_a0a1a2a3;rd_valid=1;st();rd_valid=0;
+        for(int i=0;i<12 && !dut.refill;i++) ht();
+        assert(dut.refill);
+        ht();
+        assert(!done && dut.valid_lines[B]);
+        group_accept=1;group_accept_line=17'(B);
+        ht();clear_snoops();
+        assert(done && rdata==32'hfedcba98 && !dut.valid_lines[B]);
+        wait_idle();
+
+        // A no-fill read still selects the correct lane and never sets
+        // cache validity. Reset between read and return discards the reply.
+        word_address=address(B,1);valid=1;no_fill=1;ht();valid=0;
+        wait_offer();req_ready=1;st();req_ready=0;
+        rd_data=DATA;rd_valid=1;st();rd_valid=0;
+        for(int i=0;i<12 && !dut.read_reply;i++) ht();
+        assert(dut.read_reply && !dut.refill);
+        ht();
+        assert(!done && !dut.valid_lines[B]);
+        reset=1;sdram_reset=1;ht();st();st();
+        assert(!done && !req_valid && dut.valid_lines==0);
+        reset=0;sdram_reset=0;no_fill=0;repeat(4) ht();
+        assert(idle);
 
         // A cache-resident store and both group snoops invalidate their
         // three distinct lines on one edge without changing the offered beat.

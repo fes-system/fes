@@ -142,6 +142,19 @@ func (s *stubDevController) ClearLiveMedia(_ context.Context, b protocol.Develop
 	return s.activeStatus, nil
 }
 
+func (s *stubDevController) LoadDevelopmentMedia(_ context.Context, size int64, r io.Reader, b protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError) {
+	data, err := io.ReadAll(r)
+	if err != nil || int64(len(data)) != size {
+		return protocol.Status{}, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "short dev media"}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.liveCalls++
+	s.lastLive = b
+	s.lastPayload = data
+	return s.activeStatus, nil
+}
+
 func testDevStub() (*stubDevController, string) {
 	payload := bytes.Repeat([]byte{0x12}, 512)
 	sum := sha256.Sum256(payload)
@@ -503,4 +516,42 @@ func TestDevHTTPInsertMediaUnit3Bounds(t *testing.T) {
 	if got := sendUnit3("/v1/development/eject-media", nil); got != http.StatusOK {
 		t.Fatalf("unit 3 eject status=%d, want 200", got)
 	}
+}
+
+func TestDevHTTPDevelopmentMediaStreamRoute(t *testing.T) {
+	stub, _ := testDevStub()
+	mux := newDevMux(http.NotFoundHandler(), stub, stub, nil, false, "dev-secret", false, 0)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	payload := bytes.Repeat([]byte{0x4e, 0x45, 0x53, 0x1a}, 8192)
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/development/media-stream", bytes.NewReader(payload))
+	req.Header.Set("Authorization", "Bearer dev-secret")
+	req.Header.Set("Content-Type", "application/octet-stream")
+	protocol.DevelopmentMediaBinding{
+		PackageID:  stub.activeStatus.CorePackage.PackageID,
+		Generation: stub.activeStatus.CorePackage.Generation,
+	}.SetHeaders(req.Header)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("media-stream status=%v err=%v", resp, err)
+	}
+	_ = resp.Body.Close()
+	if !stub.lastLive.Stream || !bytes.Equal(stub.lastPayload, payload) {
+		t.Fatalf("unexpected dev media capture: stream=%v len=%d", stub.lastLive.Stream, len(stub.lastPayload))
+	}
+
+	// Non-stream route rejects >16 KiB blobs cleanly with 400.
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/development/media", bytes.NewReader(payload))
+	req.Header.Set("Authorization", "Bearer dev-secret")
+	req.Header.Set("Content-Type", "application/octet-stream")
+	protocol.DevelopmentMediaBinding{
+		PackageID:  stub.activeStatus.CorePackage.PackageID,
+		Generation: stub.activeStatus.CorePackage.Generation,
+	}.SetHeaders(req.Header)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("oversize non-stream status=%v err=%v", resp, err)
+	}
+	_ = resp.Body.Close()
 }

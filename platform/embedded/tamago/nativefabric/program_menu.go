@@ -117,7 +117,7 @@ func (m *programServiceMenu) scopedMACReceipt(id fabricmodel.PackageIdentity) (f
 	if m.c64MACReceipt != nil && id.CoreID == "fes.c64" && id.ProgrammingProfile == c64Profile && id.PackageID == m.c64NetworkPackageID {
 		return m.c64MACReceipt, true
 	}
-	if m.standardMACReceipt != nil && id.ProgrammingProfile == de25StandardProfile {
+	if m.standardMACReceipt != nil && (id.ProgrammingProfile == de25StandardProfile || id.ProgrammingProfile == de25MisterShellProfile) {
 		return m.standardMACReceipt, true
 	}
 	return nil, false

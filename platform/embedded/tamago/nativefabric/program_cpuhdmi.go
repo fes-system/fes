@@ -376,7 +376,7 @@ func (io scanoutCPUIO) Write32(offset, value uint32) error {
 }
 
 type de25CpuHdmiBackend struct {
-	comp                *computer.Computer
+	comp                sessionDisplayEndpoint
 	window              *hpswindow.Window
 	capSlice            []byte
 	scanBytes           []byte
@@ -455,7 +455,7 @@ func defaultOpenDE25CpuHdmiBackend(_ context.Context, p *programService, view Pr
 	scanBase := p.loader.control.ArchitecturalLWBase + p.loader.control.BridgeBase + uint64(cg.FesDe25ScanoutPeripheralOffset)
 	nowFn, yieldFn, timeout, maxPolls := p.scanoutLimits()
 	return &de25CpuHdmiBackend{
-		comp:      p.computer.Computer(),
+		comp:      p.computer.SessionDisplay(),
 		window:    p.window,
 		capSlice:  capSlice,
 		scanBytes: boot.readerMemoryRegion.Bytes[:cg.FesDe25ScanoutAllocationBytes],

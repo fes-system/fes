@@ -507,17 +507,28 @@ func usbGamepadStateFromControls(c map[remoteinput.Code]bool) usb.GamepadState {
 	return (controllers.State{Buttons: btns}).ToUSBGamepadState()
 }
 
-func (p *ProgramMultiInputPlatform) effectiveControllerPortsFromStates(base [usbhub.MaxPlayerPorts]uint8, states []usbhub.GamepadPadState) [usbhub.MaxPlayerPorts]uint8 {
-	ports := base
+func (p *ProgramMultiInputPlatform) effectiveControllerPortsFromStates(base [usbhub.MaxPlayerPorts]uint8, states []usbhub.GamepadPadState) [usbhub.MaxPlayerPorts]uint16 {
+	var ports [usbhub.MaxPlayerPorts]uint16
+	for i, v := range base {
+		ports[i] = uint16(v)
+	}
 	for _, st := range states {
 		if st.Player < 1 || st.Player > usbhub.MaxPlayerPorts {
 			continue
 		}
 		tracked := p.pads[st.ID]
+		if p.misterShell {
+			var prof *multiPadProfile
+			if tracked != nil {
+				prof = tracked.profile
+			}
+			ports[st.Player-1] = computerMask12FromControls(remappedControls(st, prof))
+			continue
+		}
 		if tracked == nil || tracked.profile == nil {
 			continue
 		}
-		ports[st.Player-1] = computerMaskFromControls(remappedControls(st, tracked.profile))
+		ports[st.Player-1] = uint16(computerMaskFromControls(remappedControls(st, tracked.profile)))
 	}
 	return ports
 }
@@ -650,6 +661,23 @@ func remappedControls(st usbhub.GamepadPadState, profile *multiPadProfile) map[r
 		}
 	}
 	return out
+}
+
+func computerMask12FromControls(c map[remoteinput.Code]bool) uint16 {
+	mask := uint16(computerMaskFromControls(c))
+	if c[remoteinput.ButtonX] {
+		mask |= 1 << 8
+	}
+	if c[remoteinput.ButtonY] {
+		mask |= 1 << 9
+	}
+	if c[remoteinput.ButtonL] {
+		mask |= 1 << 10
+	}
+	if c[remoteinput.ButtonR] {
+		mask |= 1 << 11
+	}
+	return mask
 }
 
 func computerMaskFromControls(c map[remoteinput.Code]bool) uint8 {

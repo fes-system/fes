@@ -116,6 +116,23 @@ Post-`main` merge combining `pcxt` (`0xc0030008`, `fes.pcxt-dos`, 73,728 B ROM +
 | `persona_pcxt_b2` | `0xc0030008` | `fes.pcxt-dos` (`persona_pcxt.rbf`, `1,409,024` B, 73,728 B ROM + HPS DDR window) | `19` | `0` | `1` | `+0.003 ns` |
 | `persona_atari_st_b2` | `0xc0030009` | `fes.atari-st` (`persona_atari_st.rbf`, `1,388,544` B, 192 KiB ROM + HPS DDR window/floppy) | `19` | `0` | `2` | `+0.002 ns` |
 
+### 10-Persona Sealed Build (`7361f73c772e7cdb2b6b28c01dc5b08d`)
+Adds `apple2` (`0xc003000a`, `fes.apple2`, 16 KiB ROM + 143,360 B M20K Disk II store) on `origin/main` (`fa884c482` including `#500` ATAPI CD-ROM, `#508` `CACHE_FORMAT=4` static baseline caching, and `#511` 2048-beat / 511-credit `fes_de25_min_scanout` FIFO), sealed with Quartus Prime Pro `26.3.0 Build 114` (`format: 2`, `package_timing_admission: true`, `control_build_id=c764fb0ccc35f887403f4808e7e86b2e`, `package_id=e1b810c4c5832b893fe48bac52ef0db9a06a2424a7640465879f745990d33664`, `root_qdb_sha256=44a0b7b716f175c9258884b858134f88119c56715024a61e60e229f7a4e163d4`, `pof0=0x01000000` / `ca01458968628c0a98254514a21c013c38b0d8c6f6185e0c3e3dce54501c5d01`, `100.00%` static `root_partition` reuse, `0/19` negative STA rows across all 11 revisions, `--verify` clean; `persona_apple2_b2` total design `8,862 / 46,800` ALMs (19%), `11,436` regs, `152 / 358` RAM Blocks (42%), `0 / 188` DSPs):
+
+| Revision | Persona ID | Core / Role | `sta_rows` | Negative STA Rows | Critical Warnings | Worst STA Slack |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `pr_base_b2` | — | static base (`shell.core.rbf`, `1,359,872` B) | `19` | `0` | `0` | `+0.007 ns` |
+| `persona_idle_b2` | `0xc0030001` | `fes.menu` (`persona_idle.rbf`, `712,704` B) | `19` | `0` | `0` | `+0.007 ns` |
+| `persona_zx81_b2` | `0xc0030002` | `fes.zx81` (`persona_zx81.rbf`, `1,044,480` B) | `19` | `0` | `1` | `+0.007 ns` |
+| `persona_486sx_b2` | `0xc0030003` | `fes.pc386` (`persona_486sx.rbf`, `3,387,392` B, 256 MiB HPS window) | `19` | `0` | `12` | `+0.004 ns` |
+| `persona_pong_b2` | `0xc0030004` | `fes.pong` (`persona_pong.rbf`, `757,760` B) | `19` | `0` | `1` | `0.000 ns` |
+| `persona_riscv_b2` | `0xc0030005` | `fes.riscv` (`persona_riscv.rbf`, `864,256` B) | `19` | `0` | `1` | `+0.005 ns` |
+| `persona_spectrum_b2` | `0xc0030006` | `fes.spectrum` (`persona_spectrum.rbf`, `1,101,824` B, 16 KiB ROM + 128 KiB M20K store) | `19` | `0` | `1` | `+0.007 ns` |
+| `persona_c64_b2` | `0xc0030007` | `fes.c64` (`persona_c64.rbf`, `1,425,408` B, 36 KiB ROM + 174,848 B M20K D64 store) | `19` | `0` | `1` | `+0.007 ns` |
+| `persona_pcxt_b2` | `0xc0030008` | `fes.pcxt-dos` (`persona_pcxt.rbf`, `1,409,024` B, 73,728 B ROM + HPS DDR window) | `19` | `0` | `1` | `+0.003 ns` |
+| `persona_atari_st_b2` | `0xc0030009` | `fes.atari-st` (`persona_atari_st.rbf`, `1,380,352` B, 192 KiB ROM + HPS DDR window/floppy) | `19` | `0` | `2` | `0.000 ns` |
+| `persona_apple2_b2` | `0xc003000a` | `fes.apple2` (`persona_apple2.rbf`, `978,944` B, 16 KiB ROM + 143,360 B M20K Disk II store) | `19` | `0` | `1` | `+0.007 ns` |
+
 ## Live DE25-Nano Hardware Acceptance (`de25-cbl` / `TRWU8CBL`)
 Verified live on `de25-cbl` at code commit `1d9134ab1` using `de25-hdmi-pr-shell` against
 the sealed 5-persona bundle (`--verify-only` + `--run-cycle` with persistent 720p60 scanout

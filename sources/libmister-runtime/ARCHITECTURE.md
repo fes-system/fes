@@ -367,7 +367,7 @@ descriptors and orchestrates:
 `GetHdmiPrShellStatus`, `StartHdmiPrShell`, `SwitchHdmiPrShellPersona`,
 `StopHdmiPrShellToIdle`, and `ShutdownHdmiPrShell` through `Runtime::HdmiPrShell`
 and the protocol-2 daemon operations (`hdmi_pr_shell_status`, `hdmi_pr_shell_start`,
-`hdmi_pr_shell_switch` with optional `firmware_path` for `fes.fabric.firmware-upload` personas such as `spectrum` (16 KiB), `c64` (36 KiB), `pcxt` (73,728 B), and `atari_st` (192 KiB), `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
+`hdmi_pr_shell_switch` with optional `firmware_path` for `fes.fabric.firmware-upload` personas such as `spectrum` (16 KiB), `c64` (36 KiB), `pcxt` (73,728 B), `atari_st` (192 KiB), and `apple2` (16 KiB), `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
 
 The persistent shell consumes the same controller snapshot as a loaded core.
 GP personas receive the button bits. The Dreamcast driver also consumes the
@@ -1618,7 +1618,11 @@ This does not establish native factory or physical display acceptance.
 ## DE25 Dreamcast disc transport
 
 The WIP driver and the standalone HPS client poll the same read-only GD-ROM
-task file. A data transfer advances the reported head only after its last
+task file. The local launch option `--no-disc` leaves media unmounted while
+the WIP driver continues to service that task file. Generation-checked local
+controller snapshots route digital buttons to the Dreamcast Maple driver on
+port zero and respect the existing session-display focus gate. A data transfer advances
+the reported head only after its last
 word has been accepted. GET SCD format 1 returns that head as track-relative
 and absolute frame addresses, with INDEX 01 for GDI tracks. CD PLAY accepts
 an exclusive-end FAD range of audio tracks and a repeat count. CD SEEK mode

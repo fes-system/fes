@@ -52,7 +52,7 @@ module wram_writeback_tb;
     bit row_request;
     logic row_read;
     fes_dreamcast_vram_axi adapter (
-        .clk, .reset(reset || memory_reset), .memory_ready(1'b1), .valid(row_request), .write(row_request), .framebuffer_write(row_request),
+        .clk, .reset(reset || memory_reset), .memory_ready(1'b1), .valid(row_request), .write(row_request), .pvr_mem_pack_data('0), .pvr_mem_pack_mask('0), .framebuffer_write(row_request),
         .framebuffer_read(row_read), .framebuffer_read_beat(), .framebuffer_row_beat('0),
         .framebuffer_last_lane('0), .address('0), .mask('0), .wdata('0),
         .ready(), .fault, .rdata(shared_rdata), .read_line(), .region_snoop(), .region_snoop_line(),

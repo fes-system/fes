@@ -87,11 +87,13 @@ def timed_reset_release(inputs):
     standard = (mode and
                 inputs.get("standard_zx81", {}).get("scope") == "standard-core-board-integration" and
                 inputs["standard_zx81"].get("runtime_admission") == "not-qualified")
+    dreamcast_capture = (scanout.get("minimal_scanout") is True
+                         and inputs.get("dreamcast", {}).get("dreamcast_cpu_capture") == "fixed-slot-cpu-hdmi-v1")
     policy = scanout.get("reset_timing")
     if canonical or standard:
         if (policy != TIMED_RESET_RELEASE or scanout["hps_initialization"] != "HPS FIRST" or
                 inputs.get("f2sdram_master_profile") not in
-                    (("scanout-only",) if canonical else ("scanout-only", "scanout+window")) or
+                    (("scanout-only",) if canonical and not dreamcast_capture else ("scanout-only", "scanout+window")) or
                 scanout.get("managed_fabric") != MANAGED_FABRIC):
             raise ValueError("managed display requires the selected same-clock reset timing profile")
     elif policy is not None or scanout.get("managed_fabric") is not None:

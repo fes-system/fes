@@ -44,27 +44,34 @@ gate. The repo HIL planner reports kit type `DE25` (and the legacy name
 `D25`). Runners that still hard-code J8G are a follow-up; until they take a
 kit argument, use the runner that matches the kit you claimed.
 
-Before accessing a DE25 kit, acquire both
-`~/kit-status/de25-<SERIAL>-STATUS.lock` and
-`~/kit-status/de25-<SERIAL>-STATUS.md.lock` with exclusive `flock`, inspect the
-last ledger line, and append an in-use entry containing owner, PR, head,
-scope and evidence path. Keep both locks for the whole run. On completion
-append the FREE (baseline verified) line only after all restore checks pass.
-The pre-existing `.UART.lock` and `.reader.lock` are for those separate
-interfaces and do not replace the kit claim.
+Every DE25 run (interactive, agent, or script) MUST claim through
+[scripts/powerboat/de25_pool.py](../scripts/powerboat/de25_pool.py)
+(Powerboat copy `~/lander-hilq/de25_pool.py`) with `--wait --run` — for
+example `~/lander-hilq/de25_pool.py --owner <name> --needs-video yes|no --wait --run -- <command>`
+(with optional `--wait-timeout` or `--kit <SHORT|SERIAL>`) — to join the
+file-backed FIFO lease queue (`DE25_QUEUE_DIR`, default
+`/home/deano/fes-hil/locks/de25-queue`). Waiters are served in FIFO ticket
+order. Hand-rolling `flock` on `~/kit-status/de25-<SERIAL>-STATUS.lock` /
+`STATUS.md.lock` or calling `de25_pool.py` without `--wait` jumps the queue
+and starves other waiters, including `hilq` HIL runs. Each queued waiter holds
+an exclusive `flock` on its own ticket file so crashed processes are pruned
+automatically, and video jobs waiting on the capture kit (default `J8G`) do
+not block non-video (`--needs-video no`) jobs from claiming any free
+non-capture kit (`CBL` or another discovered DE25 kit). Inspect the queue
+read-only with `--queue`.
 
-Direct runs can use [scripts/powerboat/de25_pool.py](../scripts/powerboat/de25_pool.py)
-with `--wait` (and optional `--owner`, `--wait-timeout`, or `--kit <SHORT|SERIAL>`) to
-join the file-backed FIFO lease queue (`DE25_QUEUE_DIR`, default
-`/home/deano/fes-hil/locks/de25-queue`). Each queued waiter holds an exclusive
-`flock` on its own ticket file so crashed processes are pruned automatically,
-and video jobs waiting on the capture kit (default `J8G`) do not block non-video
-(`--needs-video no`) jobs from claiming any free non-capture kit (`CBL` or
-another discovered DE25 kit). Inspect the queue read-only with `--queue`. When
-invoking [scripts/powerboat/hil-de25-core.sh](../scripts/powerboat/hil-de25-core.sh)
-under `--wait`, `de25_pool.py` exports `DE25_POOL_HELD=1`, `DE25_SERIAL`, and
-a per-invocation `DE25_CLAIM_TOKEN` so the child inherits the held claim cleanly
-(note: Powerboat adoption copies the tracked file to `~/lander-hilq/de25_pool.py`).
+`de25_pool.py --wait --run` acquires both `~/kit-status/de25-<SERIAL>-STATUS.lock`
+and `~/kit-status/de25-<SERIAL>-STATUS.md.lock` (plus the kit's `.UART.lock`
+and `de25-<short>.lock`), inspects the last ledger line, writes the enclosing
+`de25-pool-run` entry, and exports `DE25_POOL_HELD=1`, `DE25_SERIAL`,
+`DE25_RESTORE_BASELINE`, and a per-invocation `DE25_CLAIM_TOKEN` so the child
+inherits the held claim cleanly. Only the pool's `--run` child
+(`DE25_POOL_HELD=1`, such as
+[scripts/powerboat/hil-de25-core.sh](../scripts/powerboat/hil-de25-core.sh))
+writes its own ledger claim itself (recording owner, PR, head, scope and
+evidence path) and completes restore verification before `FREE`. The
+pre-existing `.UART.lock` and `.reader.lock` are for those separate interfaces
+and do not replace the pool claim.
 When that child exits, the pool inspects the job's explicit run directory
 (`DE25_RUN_DIR` or `--run-dir`; positional arguments are not inferred, and
 multiple distinct run directories fail closed). It refuses FREE if any
@@ -259,11 +266,12 @@ acceptance.
 ## Dreamcast framebuffer diagnostics
 
 For Dreamcast gameplay, timing and guest image diagnostics, DE25 kits can
-run at the same time under independent claims. Select a free board with
-`de25_pool.py --needs-video no` on Powerboat. Hold its locks, write the
-owner, PR, head and evidence path to its ledger, and use that serial's
-private host, target and native snapshots. Use a fresh private output
-directory per run. The pool supplies `DE25_SERIAL` and
+run at the same time under independent claims. Run under
+`de25_pool.py --owner <name> --needs-video no --wait --run -- <command>` on
+Powerboat so the pool holds the locks in FIFO order and the `--run` child
+(`DE25_POOL_HELD=1`) writes the owner, PR, head and evidence path to its
+ledger and uses that serial's private host, target and native snapshots. Use a
+fresh private output directory per run. The pool supplies `DE25_SERIAL` and
 `DE25_RESTORE_BASELINE`. The reader uses that serial's kssh selector and
 checks the MAC before running. It never uses the capture switch.
 

@@ -78,8 +78,8 @@ class ProducerUnitTests(unittest.TestCase):
 
     def test_selected_personas_and_control_build_id(self):
         self.assertEqual(
-            producer.selected_personas('c64,atari_st,riscv,pcxt,486sx,idle,spectrum,pong,zx81'),
-            ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum', 'c64', 'pcxt', 'atari_st'),
+            producer.selected_personas('apple2,c64,atari_st,riscv,pcxt,486sx,idle,spectrum,pong,zx81'),
+            ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum', 'c64', 'pcxt', 'atari_st', 'apple2'),
         )
         self.assertEqual(producer.selected_personas(['idle', 'pong', 'riscv']), ('idle', 'pong', 'riscv'))
         self.assertEqual(producer.selected_personas(['idle', 'zx81']), ('idle', 'zx81'))
@@ -185,7 +185,7 @@ class ProducerUnitTests(unittest.TestCase):
         self.assertEqual(a, b)
         decoded = json.loads(a)
         self.assertEqual(decoded['parameters']['contract'], producer.CONTRACT)
-        self.assertEqual(decoded['parameters']['personas'], 'idle,zx81,486sx,pong,riscv,spectrum,c64,pcxt,atari_st')
+        self.assertEqual(decoded['parameters']['personas'], 'idle,zx81,486sx,pong,riscv,spectrum,c64,pcxt,atari_st,apple2')
         closure = set(decoded['source_inputs'])
         from boards.de25nano.pc386 import build as pc386_build
         from boards.de25nano.zx81 import firmware as zx81_firmware
@@ -264,6 +264,16 @@ class ProducerUnitTests(unittest.TestCase):
             'cores/fes-common/rtl/fx68k/fx68k.sv',
             'cores/fes-common/rtl/fx68k/microrom.mem',
             'cores/fes-common/rtl/fx68k/nanorom.mem',
+            'boards/de25nano/hdmi_pr_shell/apple2_pr_firmware_rom.v',
+            'boards/de25nano/hdmi_pr_shell/apple2_pr_disk_store.v',
+            'boards/de25nano/hdmi_pr_shell/persona_apple2_wrapper.v',
+            'boards/de25nano/hdmi_pr_shell/persona_apple2_b2.sdc',
+            'cores/fes-apple2/rtl/apple2_machine.sv',
+            'cores/fes-apple2/rtl/apple2_ram.v',
+            'cores/fes-apple2/rtl/apple2_video.v',
+            'cores/fes-apple2/rtl/apple2_disk2_card.v',
+            'cores/fes-apple2/rtl/apple2_disk2_drive.v',
+            'cores/fes-common/rtl/cpu6502/cpu6502.v',
             'cores/fes-common/rtl/fes_video_part_direct.v',
             'cores/fes-common/generated/fes_video_part.vh',
         ):
@@ -505,7 +515,8 @@ class ProducerUnitTests(unittest.TestCase):
         for name in ('fes_de25_pr_core_bridge.v', 'pr_shell_bus.v', 'pr_video_mux.v',
                      'personas_realcore.v', 'spectrum_pr_tape_store.v', 'c64_pr_disk_store.v',
                      'pcxt_pr_video_dpram.v', 'pcxt_pr_window_memory.v',
-                     'atari_st_pr_window_memory.v'):
+                     'atari_st_pr_window_memory.v',
+                     'apple2_pr_firmware_rom.v', 'apple2_pr_disk_store.v'):
             with self.subTest(file=name):
                 res = subprocess.run(
                     ['verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME', str(rtl_dir / name)],
@@ -575,6 +586,32 @@ class ProducerUnitTests(unittest.TestCase):
                         )),
                     ],
                     cwd=st_dir,
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+
+        with self.subTest(file='persona_apple2_wrapper.v'):
+            explore = producer._load_explore(MISTEROSS)
+            with tempfile.TemporaryDirectory() as temp:
+                stage_root = Path(temp)
+                qsf = explore.stage_apple2_sources(stage_root, stage_root / 'out')
+                a2_dir = stage_root / 'fes_apple2'
+                rtl_files = [
+                    str(a2_dir / line.split('fes_apple2/', 1)[1])
+                    for line in qsf.splitlines()
+                    if 'fes_apple2/' in line and line.endswith(('.sv', '.v'))
+                ]
+                res = subprocess.run(
+                    [
+                        'verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME',
+                        '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
+                        '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
+                        '-Wno-CASEINCOMPLETE', '-Wno-CASEX', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
+                        f'-I{a2_dir}',
+                        '-DQUARTUS=1',
+                        '--top-module', 'hdmi_pr_realcore_slot_apple2',
+                        *rtl_files,
+                    ],
                     capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
@@ -772,6 +809,32 @@ class ProducerUnitTests(unittest.TestCase):
                         )),
                     ],
                     cwd=st_dir,
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+
+        with self.subTest(file='persona_apple2_wrapper.v'):
+            explore = producer._load_explore(MISTEROSS)
+            with tempfile.TemporaryDirectory() as temp:
+                stage_root = Path(temp)
+                qsf = explore.stage_apple2_sources(stage_root, stage_root / 'out')
+                a2_dir = stage_root / 'fes_apple2'
+                rtl_files = [
+                    str(a2_dir / line.split('fes_apple2/', 1)[1])
+                    for line in qsf.splitlines()
+                    if 'fes_apple2/' in line and line.endswith(('.sv', '.v'))
+                ]
+                res = subprocess.run(
+                    [
+                        'verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME',
+                        '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
+                        '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
+                        '-Wno-CASEINCOMPLETE', '-Wno-CASEX', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
+                        f'-I{a2_dir}',
+                        '-DQUARTUS=1',
+                        '--top-module', 'hdmi_pr_realcore_slot_apple2',
+                        *rtl_files,
+                    ],
                     capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
@@ -2495,6 +2558,310 @@ int main(int argc, char** argv) {
             )
             self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
             self.assertIn('PASS atari_st_pr_slot', res.stdout)
+
+    def test_apple2_pr_persona_firmware_video_and_floppy_sim(self):
+        if shutil.which('verilator') is None:
+            self.skipTest('verilator unavailable')
+        explore = producer._load_explore(MISTEROSS)
+        apple2_tb = r'''
+#include "Vhdmi_pr_realcore_slot_apple2.h"
+#include "Vhdmi_pr_realcore_slot_apple2___024root.h"
+#include "verilated.h"
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <vector>
+
+[[noreturn]] static void fail(const char* msg, uint64_t tick) {
+    std::fprintf(stderr, "FAIL[apple2] tick=%llu: %s\n", static_cast<unsigned long long>(tick), msg);
+    std::exit(1);
+}
+
+static uint32_t crc32(const std::vector<uint8_t>& data) {
+    uint32_t c = 0xffffffffu;
+    for (uint8_t b : data) {
+        c ^= b;
+        for (int i = 0; i < 8; ++i) c = (c & 1u) ? ((c >> 1) ^ 0xedb88320u) : (c >> 1);
+    }
+    return c ^ 0xffffffffu;
+}
+
+static std::vector<uint8_t> read_bin(const char* path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    if (argc != 3) return 2;
+    const auto firmware = read_bin(argv[1]);
+    const auto disk = read_bin(argv[2]);
+    if (firmware.size() != 16384) fail("missing 16 KiB diagnostic Apple II firmware", 0);
+    if (disk.size() != 143360) fail("missing 143,360 B Apple II disk", 0);
+
+    auto* top = new Vhdmi_pr_realcore_slot_apple2;
+    auto& root = *top->rootp;
+    top->clk = 0;
+    top->reset = 1;
+    top->pixel_clk = 0;
+    top->pixel_reset_n = 0;
+    top->pr_req = 0;
+    top->pr_address = 0;
+    top->gpo = 0;
+    top->win_grant_valid = 0;
+    top->win_waitrequest = 0;
+    top->win_readdata = {};
+    top->win_readdatavalid = 0;
+    top->win_writeresponsevalid = 0;
+    top->eval();
+
+    uint64_t next_sys = 0, next_pix = 0, tick = 0;
+    bool video_active_seen = false, black_bg_seen = false, white_fg_seen = false, color_pixel_seen = false;
+    uint32_t active_px = 0;
+    auto step_tick = [&]() {
+        if (next_sys <= next_pix) {
+            next_sys += 5000;
+            top->clk = !top->clk;
+        } else {
+            next_pix += 6734;
+            top->pixel_clk = !top->pixel_clk;
+            if (top->pixel_clk) {
+                const uint32_t v = top->machine_video;
+                const bool de = (v >> 24) & 1u;
+                const uint32_t rgb = v & 0xffffffu;
+                if (top->video_active) video_active_seen = true;
+                if (de) {
+                    ++active_px;
+                    if (rgb == 0x000000u) black_bg_seen = true;
+                    else if (rgb == 0xffffffu) white_fg_seen = true;
+                    else color_pixel_seen = true;
+                }
+            }
+        }
+        top->eval();
+        ++tick;
+    };
+    auto run_sys_cycles = [&](uint64_t cycles) {
+        int prev = top->clk;
+        for (uint64_t i = 0; i < cycles;) {
+            step_tick();
+            if (top->clk && !prev) ++i;
+            prev = top->clk;
+        }
+    };
+
+    // Dirty Agilex 5 PR flip-flop power-up state before slot reset.
+    root.hdmi_pr_realcore_slot_apple2__DOT__firmware__DOT__state = 2u;
+    root.hdmi_pr_realcore_slot_apple2__DOT__firmware__DOT__armed = 1u;
+    root.hdmi_pr_realcore_slot_apple2__DOT__firmware__DOT__begin_next = 3u;
+    root.hdmi_pr_realcore_slot_apple2__DOT__firmware__DOT__received = 0x1234u;
+    root.hdmi_pr_realcore_slot_apple2__DOT__firmware__DOT__acknowledged = 1u;
+    root.hdmi_pr_realcore_slot_apple2__DOT__firmware__DOT__forwarded = 1u;
+    root.hdmi_pr_realcore_slot_apple2__DOT__exec_reset = 0u;
+    root.hdmi_pr_realcore_slot_apple2__DOT__unit0_state = 3u;
+    root.hdmi_pr_realcore_slot_apple2__DOT__gp_mailbox__DOT__begin_next = 2u;
+    root.hdmi_pr_realcore_slot_apple2__DOT__gp_mailbox__DOT__active = 1u;
+    root.hdmi_pr_realcore_slot_apple2__DOT__gp_mailbox__DOT__acknowledged_toggle = 1u;
+    root.hdmi_pr_realcore_slot_apple2__DOT__gp_mailbox__DOT__response_error = 1u;
+    root.hdmi_pr_realcore_slot_apple2__DOT__gp_mailbox__DOT__response_data = 0x1234u;
+    top->gpo = 0x82000000u;
+    run_sys_cycles(24);
+    top->gpo = 0;
+    top->reset = 0;
+    top->pixel_reset_n = 1;
+    run_sys_cycles(16);
+
+    // 1. PR slot register ID 0xc003000a.
+    top->pr_address = 0;
+    top->pr_req = 1;
+    bool got_id = false;
+    for (int i = 0; i < 16; ++i) {
+        run_sys_cycles(1);
+        if (top->pr_rsp_valid) {
+            if (top->pr_rsp_data != 0xc003000au) fail("PR ID mismatch", tick);
+            got_id = true;
+            break;
+        }
+    }
+    top->pr_req = 0;
+    if (!got_id) fail("PR ID response missing", tick);
+
+    // 2. GP exchange helper.
+    bool toggle = false;
+    auto gp = [&](uint32_t op, uint32_t idx, uint32_t arg, bool expect_err = false, uint32_t err_code = 0) -> uint16_t {
+        toggle = !toggle;
+        top->gpo = (toggle ? 0x80000000u : 0u) | (op << 24) | (idx << 16) | (arg & 0xffffu);
+        for (int i = 0; i < 8192; ++i) {
+            run_sys_cycles(1);
+            const uint32_t w = top->gpi;
+            if ((w >> 24) == 0xf5 && (((w >> 23) & 1u) == static_cast<uint32_t>(toggle))) {
+                const bool is_err = (w & 0x400000u) != 0;
+                if (expect_err) {
+                    if (!is_err || (w & 0xffffu) != err_code) fail("expected GP error missing or mismatched", tick);
+                    return static_cast<uint16_t>(w);
+                }
+                if (is_err) {
+                    std::fprintf(stderr, "GP op=%u idx=%u err=%u\n", op, idx, w & 0xffffu);
+                    fail("GP command rejected", tick);
+                }
+                return static_cast<uint16_t>(w);
+            }
+        }
+        fail("GP exchange timed out", tick);
+    };
+
+    if (gp(1, 0, 0) != 0x4546) fail("identity magic mismatch", tick);
+    if (gp(1, 4, 0) != 4) fail("ABI tag mismatch", tick);
+    if (gp(1, 7, 0) != 0x001fu) fail("capabilities mismatch (expected 0x001f)", tick);
+    if (gp(1, 8, 0) != 0x0000u || gp(1, 14, 0) != 0x03c0u || gp(1, 15, 0) != 0x0a00u)
+        fail("build_id words mismatch", tick);
+
+    // 3. Execution release refused before firmware upload.
+    gp(2, 0, 1, true, 4);
+
+    // 4. Upload 16 KiB firmware + commit + release.
+    if (gp(29, 0, 0) != 16384u || gp(29, 1, 0) != 0u) fail("firmware bytes mismatch", tick);
+    if (gp(29, 2, 0) != 0u) fail("firmware initial state not empty", tick);
+    const uint32_t fw_crc = crc32(firmware);
+    gp(30, 0, firmware.size() & 0xffffu);
+    gp(30, 1, firmware.size() >> 16);
+    gp(30, 2, fw_crc & 0xffffu);
+    gp(30, 3, fw_crc >> 16);
+    for (size_t i = 0; i < firmware.size(); i += 2) {
+        const uint16_t word = static_cast<uint16_t>(firmware[i]) |
+            (static_cast<uint16_t>(firmware[i + 1]) << 8);
+        gp(31, static_cast<uint32_t>((i / 2) & 0xffu), word);
+    }
+    gp(32, 0, 0);
+    if (gp(29, 2, 0) != 2u) fail("firmware state not ready after commit", tick);
+    gp(2, 0, 1);
+
+    // 5. Upload 143,360-byte Disk II image into apple2_pr_disk_store.
+    const uint32_t disk_crc = crc32(disk);
+    gp(6, 0, disk.size() & 0xffffu);
+    gp(6, 1, disk.size() >> 16);
+    gp(6, 2, disk_crc & 0xffffu);
+    gp(6, 3, disk_crc >> 16);
+    for (size_t offset = 0; offset < disk.size(); offset += 512u) {
+        const size_t len = std::min<size_t>(512u, disk.size() - offset);
+        gp(7, 0, offset & 0xffffu);
+        gp(7, 1, offset >> 16);
+        gp(7, 2, static_cast<uint32_t>(len));
+        for (size_t i = 0; i < len; i += 2) {
+            gp(8, static_cast<uint32_t>(i / 2), disk[offset + i] | (disk[offset + i + 1] << 8));
+        }
+    }
+    gp(9, 0, 0);
+    if (gp(5, 5, 0) != 3u) fail("Apple II disk state did not reach ready", tick);
+
+    // 6. Wait for 6502 diagnostic self-test completion ($03F0 == $11) and live 720p60 text video.
+    bool selftest_ok = false;
+    for (uint64_t step_n = 0; step_n < 16000000ull; step_n += 100000ull) {
+        run_sys_cycles(100000ull);
+        if (root.hdmi_pr_realcore_slot_apple2__DOT__machine__DOT__main_ram__DOT__ram[0x03f0u] == 0x11u) {
+            selftest_ok = true;
+            if (video_active_seen && black_bg_seen && white_fg_seen && active_px >= 921600u) break;
+        }
+    }
+    if (!selftest_ok) fail("Apple II 6502 diagnostic self-test did not set $03F0 = $11", tick);
+    if (!video_active_seen || !black_bg_seen || !white_fg_seen)
+        fail("Apple II 720p60 text video missing expected white-on-black pixels", tick);
+
+    // 7. Send HID 'L' (usage 0x0f) for lo-res color mode via CDC, then 'B' (usage 0x05) to boot sector 0.
+    gp(3, 0, 1u << 15);
+    run_sys_cycles(250000ull);
+    gp(3, 0, 0);
+    bool lores_done = false;
+    for (uint64_t step_n = 0; step_n < 20000000ull; step_n += 500000ull) {
+        run_sys_cycles(500000ull);
+        if (root.hdmi_pr_realcore_slot_apple2__DOT__machine__DOT__main_ram__DOT__ram[0x03f1u] == 0xccu &&
+            color_pixel_seen) {
+            lores_done = true;
+            break;
+        }
+    }
+    if (!lores_done)
+        fail("Apple II HID 'L' did not complete lo-res mode ($03F1 == $CC + color pixels)", tick);
+
+    gp(3, 0, 1u << 5);
+    run_sys_cycles(250000ull);
+    gp(3, 0, 0);
+    bool motor_seen = false;
+    bool sector0_decoded = false;
+    for (uint64_t step_n = 0; step_n < 35000000ull; step_n += 500000ull) {
+        run_sys_cycles(500000ull);
+        if (root.hdmi_pr_realcore_slot_apple2__DOT__disk_card__DOT__motor)
+            motor_seen = true;
+        const uint8_t res_code = root.hdmi_pr_realcore_slot_apple2__DOT__machine__DOT__main_ram__DOT__ram[0x03f0u];
+        const auto* ram = &root.hdmi_pr_realcore_slot_apple2__DOT__machine__DOT__main_ram__DOT__ram[0];
+        if (res_code == 0xa5u || (ram[0x0800u] == disk[0] && ram[0x0801u] == disk[1] && ram[0x08ffu] == disk[255])) {
+            sector0_decoded = true;
+            break;
+        }
+        if ((res_code & 0xf0u) == 0xe0u) {
+            std::fprintf(stderr, "Disk II boot error $%02x\n", res_code);
+            fail("Apple II Disk II boot reported error", tick);
+        }
+    }
+    if (!motor_seen) fail("Apple II Disk II motor never turned on after 'B'", tick);
+    if (!sector0_decoded) fail("Apple II Disk II sector 0 was not decoded into $0800..$08FF", tick);
+
+    std::printf("PASS apple2_pr_slot active_px=%u white_fg=1 black_bg=1 lores_color=1 selftest=0x11 sector0=1\n",
+                active_px);
+    delete top;
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            qsf = explore.stage_apple2_sources(work, work / 'out')
+            a2_dir = work / 'fes_apple2'
+            kb_text = (a2_dir / 'apple2_keyboard.v').read_text(encoding='utf-8')
+            self.assertIn("reg [25:0] repeat_timer = 26'd0;", kb_text)
+            self.assertIn("26'(REPEAT_DELAY_CLOCKS)", kb_text)
+            self.assertNotIn("reg [24:0] repeat_timer", kb_text)
+            self.assertNotIn("25'(REPEAT_DELAY_CLOCKS)", kb_text)
+            diag_dir = work / 'diag'
+            subprocess.run(
+                [sys.executable, str(MISTEROSS / 'cores/fes-apple2/diagnostic/firmware.py'),
+                 '--output-dir', str(diag_dir)],
+                check=True,
+            )
+            tb_path = work / 'apple2_tb.cpp'
+            tb_path.write_text(apple2_tb, encoding='utf-8')
+            rtl_files = [
+                str(a2_dir / line.split('fes_apple2/', 1)[1])
+                for line in qsf.splitlines()
+                if 'fes_apple2/' in line and line.endswith(('.sv', '.v'))
+            ]
+            subprocess.run(
+                [
+                    'verilator', *lint_config(), '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME',
+                    '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
+                    '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
+                    '-Wno-CASEINCOMPLETE', '-Wno-CASEX', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
+                    '--x-initial', 'unique', '--x-assign', 'unique',
+                    f'-I{a2_dir}',
+                    '-DQUARTUS=1',
+                    '--top-module', 'hdmi_pr_realcore_slot_apple2',
+                    '--Mdir', str(work / 'obj-apple2'),
+                    *rtl_files,
+                    str(tb_path),
+                ],
+                cwd=a2_dir,
+                check=True, capture_output=True, text=True,
+            )
+            res = subprocess.run(
+                [str(work / 'obj-apple2' / 'Vhdmi_pr_realcore_slot_apple2'),
+                 str(diag_dir / 'firmware.bin'), str(diag_dir / 'disk.dsk')],
+                cwd=a2_dir,
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+            self.assertIn('PASS apple2_pr_slot', res.stdout)
 
 
 if __name__ == '__main__':
