@@ -32,6 +32,33 @@ func TestCpuHdmiCapableRequiresExactDE25CaptureContracts(t *testing.T) {
 	if !CpuHdmiCapable(spec) {
 		t.Fatal("expected DE25 fes.spectrum fes.capture.de25-native package to be CPU HDMI capable")
 	}
+	shell := testCpuHdmiPackage()
+	shell.CoreID = "mister.nes"
+	shell.ProgrammingProfile = "de25-mister-shell-v1"
+	shell.ABI = RuntimeContract{ID: "fes.mister-shell", Major: 1, Minor: 3}
+	shell.ActiveInterfaces[1] = RuntimeInterface{ID: "fes.capture.de25-native", Major: 1, Minor: 0}
+	if !CpuHdmiCapable(shell) {
+		t.Fatal("expected DE25 fes.mister-shell 1.3 package to be CPU HDMI capable")
+	}
+	shell.ProgrammingProfile = ""
+	if !CpuHdmiCapable(shell) {
+		t.Fatal("expected omitted hostclient profile for fes.mister-shell 1.3 to be capable")
+	}
+	shell.ProgrammingProfile = "de25-mister-shell-v1"
+	shell.ABI.Minor = 2
+	if CpuHdmiCapable(shell) {
+		t.Fatal("expected fes.mister-shell 1.2 without window capture to disable CPU HDMI")
+	}
+	shell.ABI.Minor = 3
+	shell.ProgrammingProfile = "de25-linux-computer-v1"
+	if CpuHdmiCapable(shell) {
+		t.Fatal("expected mismatched programming profile for fes.mister-shell to disable CPU HDMI")
+	}
+	shell.ProgrammingProfile = "de25-mister-shell-v1"
+	shell.ActiveInterfaces[1].ID = "fes.capture.pc386-native"
+	if CpuHdmiCapable(shell) {
+		t.Fatal("expected fes.mister-shell to require fes.capture.de25-native, not pc386-native")
+	}
 	p.ProgrammingProfile = ""
 	if !CpuHdmiCapable(p) {
 		t.Fatal("expected omitted hostclient profile with DE25 scanout 1.3 + capture to be capable")

@@ -30,6 +30,8 @@ POLICY = 'de25-reviewed-window-bridge-fifo-reset-v2'
 REPORTS = {'chains.tsv', 'loads.tsv', 'paths.tsv'}
 BRIDGE = 'soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|'
 MACHINE = 'fes_machine_pll|machine_pll_outclk0'
+MACHINE_REFCLK = 'fes_machine_pll|machine_pll_refclk'
+MACHINE_CLOCKS = frozenset((MACHINE, MACHINE_REFCLK))
 PERIPHERAL = 'pll_inst|iopll_0_outclk0'
 # Each FIFO's write side runs on its in_clk and its read side on its out_clk:
 # the command FIFO from the machine clock to the peripheral clock, the response
@@ -86,7 +88,8 @@ def selected(directory):
 
 def matches(row, expected):
     clock, count, heads, sources = expected
-    return (row[0] == clock and row[1] == count and set(row[2].split()) == heads and
+    clock_ok = row[0] in MACHINE_CLOCKS if clock == MACHINE else row[0] == clock
+    return (clock_ok and row[1] == count and set(row[2].split()) == heads and
             len(row[2].split()) == len(heads) and set(row[3].split()) == sources and
             len(row[3].split()) == len(sources) and not row[4])
 
@@ -135,19 +138,29 @@ def review_reports(directory):
         loads.setdefault(inst, set()).add(load)
     require(set(loads) == set(INSTANCES), 'a synchronizer has no loads')
     coverage, slack = set(), {}
+    machine_clock = None
     for model, kind, inst, target, value, launch, latch in table('paths.tsv', 7):
         key = model, kind, inst, target
+        expected_clock = INSTANCES.get(inst)
+        if expected_clock == MACHINE:
+            clock_ok = launch == latch and launch in MACHINE_CLOCKS and machine_clock in (None, launch)
+        else:
+            clock_ok = launch == latch == expected_clock
         require(model in video_outputs.MODELS and kind in ('recovery', 'removal') and inst in INSTANCES and
-                target in loads[inst] and launch == latch == INSTANCES[inst] and key not in coverage,
+                target in loads[inst] and clock_ok and key not in coverage,
                 'changed/duplicate reset timing path')
+        if expected_clock == MACHINE:
+            machine_clock = launch
         number = a.number(value, 'bridge reset ' + kind)
         coverage.add(key)
         slack[kind] = min(slack.get(kind, number), number)
     require(coverage == {(m, k, inst, load) for m in video_outputs.MODELS for k in ('recovery', 'removal')
                          for inst, targets in loads.items() for load in targets},
             'a load lacks recovery or removal timing at some corner')
-    return {'policy': POLICY, 'instances': {inst: {'clock': INSTANCES[inst], 'loads': len(loads[inst])}
-                                            for inst in sorted(INSTANCES)},
+    return {'policy': POLICY,
+            'instances': {inst: {'clock': machine_clock if INSTANCES[inst] == MACHINE else INSTANCES[inst],
+                                 'loads': len(loads[inst])}
+                          for inst in sorted(INSTANCES)},
             'source_resets': sorted(SOURCE_RESETS), 'path_count': len(coverage),
             'worst_slack_ns': {k: str(v) for k, v in sorted(slack.items())}}
 
@@ -189,6 +202,9 @@ def verify(directory, output, output_reset_finding):
     drc = (Path(directory) / 'combined/hps/project/output_files/golden_top.tq.drc.signoff.rpt').read_text()
     _, rows = machine_findings.table(drc, 'RDC-50003')
     admitted = bridge_rows(rows)
+    machine_clocks = {info['clock'] for inst, info in result['instances'].items() if INSTANCES[inst] == MACHINE}
+    require(len(machine_clocks) == 1 and any(r[0] in machine_clocks for r in admitted),
+            'machine reset row clock differs from STA review')
     finding = {'id': 'RDC-50003', 'violations': 3, 'basis': [output_reset_finding['basis'], POLICY],
                'output_reset': output_reset_finding,
                'window_bridge': [{'clock': r[0], 'heads': sorted(r[2].split()), 'sources': sorted(r[3].split())}

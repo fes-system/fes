@@ -39,10 +39,11 @@ CLOCK_RTL = ("fes_clock_cascade_ctrl.v", "fes_hvio_cdiv_mod.v", "fes_dps_hvio_av
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
-INTERFACE = ("fes.mister-shell", 1, 2)
+INTERFACE = ("fes.mister-shell", 1, 3)
 PROGRAMMING_PROFILE = "de25-mister-shell-v1"
 SDC = SHELL + "mister-shell-clocks.sdc"
 MINIMAL_SCANOUT = True
+WINDOW = True
 MODELS = {"port": None}
 ASSIGNMENTS = ()
 # The core's SDRAM_* drive the board's SDRAM pins (1.1); the core drives DQ
@@ -72,23 +73,27 @@ PARENT_SHA256 = "27363be16b27676e5ec605ca0c06bb1eb3bf49a0497d9c7ec6afb90c57b604a
 # non-video ones: FES scales and places the picture itself, so video_mixer,
 # video_freak and the effects under them are not offered.
 SYS_HELPERS = ("iir_filter.v",)
+WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v")
 LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_gp_crossing.v",
-               "fes_mister_hps_link.v", "fes_mister_scaler.v", "fes_de25_mister_shell_hw.tcl",
+               "fes_mister_hps_link.v", "fes_mister_capture.v", "fes_de25_mister_shell_hw.tcl",
                "mister-shell-clocks.sdc", "machine_pll.ip", "generated/fes_mister_shell.vh",
                "sys/hps_io.sv", "sys/emu_ports.vh", "sys/altddio_out.v", *(
                    "sys/" + name for name in SYS_HELPERS), "port.py", "build.py")
 # The shell's reviewed signoff findings (../scanout/machine_findings.py) are in
 # its closure, so the record pins the table the package gate reads.
-SOURCES = {SHELL + name for name in (*LOCAL_FILES, "signoff_bases.py")} | {
-    CLOCK + name for name in (*CLOCK_RTL, "pll_calc.py")
-}
+SOURCES = ({SHELL + name for name in (*LOCAL_FILES, "signoff_bases.py")} |
+           {BOARD + "shared-rtl/" + name for name in WINDOW_SHARED_FILES} |
+           {CLOCK + name for name in (*CLOCK_RTL, "pll_calc.py")} |
+           {BOARD + "pc386/fes_de25_hps_window_control.v",
+            BOARD + "pc386/generated/fes_de25_hps_window.vh",
+            COMMON + "rtl/fes_hps_ddr_guard.v"})
 # Default IP file written for a single-IOPLL port; cascade/hvio-cdiv set per-spec IP_FILES.
 IP_FILES = ("fes_mister_core_pll.ip",)
 # The device the IOPLL is generated for (the board's machine PLL is the same part).
 DEVICE_PART = "A5EB013BB23BE4SCS"
 # The component's own RTL; the board adds the session display and its plane.
 SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_gp_crossing.v",
-             "fes_mister_hps_link.v", "fes_mister_scaler.v")
+             "fes_mister_hps_link.v", "fes_mister_capture.v")
 # Files a port carries that the component stages for the core: HDL the
 # qip lists is compiled, other HDL is an include, the rest is data.
 HDL_SUFFIXES = {".v", ".sv", ".vh", ".svh", ".vhd", ".vhdl", ".inc"}
@@ -970,7 +975,7 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     request = ip_requests["fes_mister_core_pll"] if plan["mode"] == "single" else ip_requests
     spec = types.ModuleType("de25_mister_port_" + core_id.replace(".", "_").replace("-", "_"))
     spec.__doc__ = __doc__
-    for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MINIMAL_SCANOUT", "MODELS", "ASSIGNMENTS",
+    for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MINIMAL_SCANOUT", "WINDOW", "MODELS", "ASSIGNMENTS",
                  "BOARD_SDRAM", "SDRAM_PADS", "MACHINE_HZ", "PLL_IP", "PLL_PARAMETERS", "SDRAM_CLOCKS",
                  "PLL_COMMENT", "PARENT_SHA256", "SOURCES", "IP_FILES", "MACHINE_CLOCK_PIN"):
         setattr(spec, name, globals()[name])
@@ -1024,6 +1029,11 @@ def component_files(spec, sources):
     files, derived = {}, {}
     for name in SHELL_RTL:
         files[name] = sources[SHELL + name]
+    for name in WINDOW_SHARED_FILES:
+        files[name] = sources[BOARD + "shared-rtl/" + name]
+    files["fes_de25_hps_window_control.v"] = sources[BOARD + "pc386/fes_de25_hps_window_control.v"]
+    files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]
+    files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "pc386/generated/fes_de25_hps_window.vh"]
     files["generated/fes_mister_shell.vh"] = sources[SHELL + "generated/fes_mister_shell.vh"]
     port_files = dict(spec.port_files)
     port_files["sys/hps_io.sv"] = ("SYSTEM_VERILOG", sources[SHELL + "sys/hps_io.sv"])
@@ -1190,15 +1200,20 @@ SHELL_RECIPE = "boards/de25nano/mister_shell/build.py"
 # the core's own jn line, as Main_MiSTer does.
 SHELL_INTERFACES = ("fes.video.fixed-720p60", "fes.audio.pcm-s16-stereo-48k", "fes.video.session-display",
                     "fes.fabric.video.display-plane", "fes.gamepad")
+# 1.3 wires raw FV56 HPS DDR capture in place of the fabric scaler.
+CAPTURE_INTERFACES = (("fes.fabric.de25-hps-window", 1, 0, True),
+                      ("fes.memory.hps-ddr", 1, 0, True),
+                      ("fes.capture.de25-native", 1, 0, False))
 # A port that names file types (fes/port.toml media_profile.extensions) also
 # requires these: the runtime sends a file to the core as Main_MiSTer does.
 FILE_INTERFACES = ("fes.media.blob", "fes.media.blob-stream")
 
 
 def port_interfaces(metadata=None):
-    """The interfaces a port package requires, each (id, major, minor)."""
+    """The interfaces a port package requires or offers, each (id, major, minor[, required])."""
     files = bool(((metadata or {}).get("media_profile") or {}).get("extensions"))
     return (*((name, 1, 0) for name in SHELL_INTERFACES), ("fes.fabric.de25-scanout", 1, 3),
+            *CAPTURE_INTERFACES,
             *((name, 1, 0) for name in (FILE_INTERFACES if files else ())))
 
 
@@ -1226,8 +1241,9 @@ def _machine(spec=None, port_source=None, root=None):
                            "programming_profile": parameters["programming_profile"]},
                 "payload": {"file": "core.rbf", "size": payload.stat().st_size, "sha256": machine.sha(payload)},
                 "abi": {"id": INTERFACE[0], "major": INTERFACE[1], "minor": INTERFACE[2]},
-                "interfaces": [{"id": name, "major": major, "minor": minor, "required": True}
-                               for name, major, minor in port_interfaces(
+                "interfaces": [{"id": name, "major": major, "minor": minor,
+                                "required": bool(required[0]) if required else True}
+                               for name, major, minor, *required in port_interfaces(
                                    port_source.metadata if port_source is not None else None)],
                 "build": {"id": machine.build_identity(record), "repository": fields["repository"],
                           "revision": fields["revision"], "recipe_sha256": fields["recipe_sha256"],

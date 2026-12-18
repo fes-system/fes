@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// fes.mister-shell 1.2 SDRAM bench: the shell with sim/sdram_probe as its
+// fes.mister-shell 1.3 SDRAM bench: the shell with sim/sdram_probe as its
 // core, and a model of the board's first SDRAM chip on the DRAM pins. The
 // host releases RUN; the probe writes words across banks, rows and columns,
 // rewrites one with its upper byte masked, and reads them back; then it
@@ -21,9 +21,17 @@
 #include <map>
 #include <string>
 #include <tuple>
+#include <vector>
 
 namespace {
-constexpr uint32_t kControl = 0x08, kDisplay = 0x18, kReply = 0x1c, kUart = 0x28;
+constexpr uint32_t kControl = 0x08, kStatus = 0x14, kDisplay = 0x18, kReply = 0x1c, kPicture = 0x24, kUart = 0x28;
+constexpr uint32_t kWindowGrantBase = 0x80000000u, kWindowGrantSpan = 0x10000000u;
+constexpr uint32_t kCaptureOffset = 0x00A00000u;
+constexpr uint32_t kCaptureSlotBytes = 2u * 1024u * 1024u;
+constexpr uint32_t kCaptureTotalBytes = 3u * kCaptureSlotBytes;
+constexpr uint32_t kCaptureStrideWords = 400u;
+constexpr uint32_t kFv56Magic = 0x36355646u;
+constexpr uint32_t kRastMagic = 0x52415354u;
 constexpr unsigned kCasLatency = 2;
 
 void check(bool ok, const std::string& message)
@@ -109,39 +117,43 @@ struct Bench {
 	Chip chip;
 	uint64_t next_sys = 5000, next_machine = 10000, next_pixel = 6734, sys_edges = 0, pixel_edges = 0;
 	bool last_dram_clk = false;
-	bool track_video = false, prev_hs = false, saw_hs_rise = false, raster_locked = false;
-	uint64_t hs_rise_edge = 0, hs_periods = 0, hs_high = 0, aligned_checks = 0;
+	bool track_video = false, prev_hs = false, saw_hs_rise = false;
+	uint64_t hs_rise_edge = 0, hs_periods = 0, hs_high = 0;
+
+	std::vector<uint32_t> capture_ddr = std::vector<uint32_t>(kCaptureTotalBytes / 4u, 0u);
+	uint32_t win_cur_addr = 0;
+	uint32_t win_rem = 0;
+	bool win_resp_next = false;
 
 	Bench()
 	{
 		t.clk_sys = t.machine_clk = t.pixel_clk = 0;
-		t.reset_n = t.pixel_reset_n = t.scanout_reset_n = 0;
+		t.reset_n = t.pixel_reset_n = t.scanout_reset_n = t.machine_reset_n = 0;
 		t.computer_read = t.computer_write = 0;
 		t.computer_byteenable = 0xf;
 		t.scanout_read = t.scanout_write = 0;
+		t.scanout_byteenable = 0xf;
 		t.avm_waitrequest = 0;
 		t.avm_readdatavalid = 0;
+		t.window_read = t.window_write = 0;
+		t.window_byteenable = 0xf;
+		t.win_waitrequest = 0;
+		t.win_readdatavalid = 0;
+		t.win_writeresponsevalid = 0;
+		t.win_response = 0;
 		t.video_ready = t.stream_ready = 0;
 		t.clock_fault = 0;
 		t.eval();
 		for (int i = 0; i < 40; ++i) sys_cycle();
-		t.reset_n = t.pixel_reset_n = t.scanout_reset_n = 1;
+		t.reset_n = t.pixel_reset_n = t.scanout_reset_n = t.machine_reset_n = 1;
 		t.video_ready = t.stream_ready = 1;
 		for (int i = 0; i < 40; ++i) sys_cycle();
+		grant_window(kWindowGrantBase, 1u);
 	}
 
 	void observe_pixel()
 	{
 		if (!track_video) return;
-		auto& root = *t.rootp;
-		const bool aligned = root.fes_de25_mister_shell__DOT__raster_aligned;
-		if (aligned) {
-			raster_locked = true;
-			check(root.fes_de25_mister_shell__DOT__picture_vs == root.fes_de25_mister_shell__DOT__display__DOT__video_vs &&
-			      root.fes_de25_mister_shell__DOT__picture_hs == root.fes_de25_mister_shell__DOT__display__DOT__video_hs,
-			      "scaler VS/HS diverged from min_scanout after raster_aligned");
-			++aligned_checks;
-		}
 		const bool hs = t.video_hs;
 		if (hs && !prev_hs) {
 			if (saw_hs_rise) {
@@ -169,6 +181,35 @@ struct Bench {
 			if (t.clk_sys) ++sys_edges;
 		}
 		if (next == next_machine) {
+			if (!t.machine_clk) {
+				t.win_writeresponsevalid = win_resp_next ? 1 : 0;
+				win_resp_next = false;
+				if (t.win_write && !t.win_waitrequest) {
+					if (win_rem == 0) {
+						win_cur_addr = t.win_address;
+						win_rem = t.win_burstcount;
+					}
+					const uint32_t offset = win_cur_addr - kWindowGrantBase;
+					check(offset >= kCaptureOffset && offset + 16u <= kCaptureOffset + kCaptureTotalBytes,
+					      "win_write escaped capture window: offset=" + std::to_string(offset));
+					const uint32_t word_base = (offset - kCaptureOffset) / 4u;
+					const uint32_t mask = t.win_byteenable;
+					for (unsigned lane = 0; lane < 4; ++lane) {
+						uint32_t next_word = capture_ddr[word_base + lane];
+						const uint32_t val = t.win_writedata[lane];
+						for (unsigned b = 0; b < 4; ++b) {
+							if ((mask >> (lane * 4 + b)) & 1u) {
+								const uint32_t bmask = 0xFFu << (b * 8);
+								next_word = (next_word & ~bmask) | (val & bmask);
+							}
+						}
+						capture_ddr[word_base + lane] = next_word;
+					}
+					win_cur_addr += 16u;
+					--win_rem;
+					if (win_rem == 0) win_resp_next = true;
+				}
+			}
 			t.machine_clk = !t.machine_clk;
 			next_machine += 10000;
 		}
@@ -214,6 +255,84 @@ struct Bench {
 		sys_cycle();
 		t.computer_write = 0;
 		sys_cycle();
+	}
+
+	void window_write(uint32_t address, uint32_t value)
+	{
+		t.window_address = address;
+		t.window_writedata = value;
+		t.window_byteenable = 0xf;
+		t.window_write = 1;
+		t.eval();
+		for (int i = 0; i < 16; ++i) {
+			const bool accepted = !t.window_waitrequest;
+			sys_cycle();
+			if (accepted) {
+				t.window_write = 0;
+				check(t.window_writeresponsevalid && t.window_response == 0, "window write refused");
+				return;
+			}
+		}
+		check(false, "window write stalled");
+	}
+
+	uint32_t window_read(uint32_t address)
+	{
+		t.window_address = address;
+		t.window_read = 1;
+		t.eval();
+		for (int i = 0; i < 16; ++i) {
+			const bool accepted = !t.window_waitrequest;
+			sys_cycle();
+			if (accepted) {
+				t.window_read = 0;
+				check(t.window_readdatavalid && t.window_response == 0, "window read refused");
+				return t.window_readdata;
+			}
+		}
+		check(false, "window read stalled");
+		return 0;
+	}
+
+	void grant_window(uint32_t base, uint32_t generation)
+	{
+		bool ready = false;
+		for (int i = 0; i < 128; ++i) {
+			if ((window_read(0x08) & 0x06u) == 0x06u) { ready = true; break; }
+			sys_cycle();
+		}
+		check(ready, "window never reported held+drained before grant");
+		window_write(0x10, base);
+		window_write(0x14, 0);
+		window_write(0x18, kWindowGrantSpan);
+		window_write(0x1c, generation);
+		window_write(0x20, 0);
+		window_write(0x0c, 1);
+		check((window_read(0x08) & 0x09u) == 0x01u, "window grant failed");
+		check(window_read(0x24) == 0, "window reported fault on initial grant");
+		for (int i = 0; i < 16; ++i) sys_cycle();
+	}
+
+	uint32_t display_exchange(uint8_t opcode, uint8_t index, uint16_t arg, bool* error_out = nullptr)
+	{
+		const uint32_t prev_reply = read(kReply);
+		check(!(prev_reply & 0x80000000u), "display busy before command");
+		write(kDisplay, (uint32_t(opcode) << 24) | (uint32_t(index) << 16) | arg);
+		uint32_t reply = prev_reply;
+		for (int i = 0; i < 200; ++i) {
+			reply = read(kReply);
+			if (!(reply & 0x80000000u) && ((reply ^ prev_reply) & (1u << 30))) break;
+			sys_cycle();
+		}
+		check(!(reply & 0x80000000u) && ((reply ^ prev_reply) & (1u << 30)), "display reply never arrived");
+		if (error_out) *error_out = bool(reply & (1u << 16));
+		else check(!(reply & (1u << 16)), "display command rejected");
+		return reply & 0xffffu;
+	}
+
+	uint32_t capture_word(unsigned slot, uint32_t byte_offset) const
+	{
+		return capture_ddr[(slot * kCaptureSlotBytes + byte_offset) / 4u];
 	}
 };
 } // namespace
@@ -271,16 +390,79 @@ int main(int argc, char** argv)
 	}
 	check(!(reply & 0x80000000u) && ((reply ^ prev_reply) & (1u << 30)), "display reply never arrived");
 	check(!(reply & (1u << 16)), "display query returned error");
-	check((reply & 0xffffu) == 1280u, "unexpected display picture width: " + std::to_string(reply & 0xffffu));
+	check((reply & 0xffffu) == 960u, "unexpected display picture width: " + std::to_string(reply & 0xffffu));
 
-	// Observe at least two full 720p60 frames on pixel_clk to verify raster alignment and HS continuity.
+	// Observe at least two full 720p60 frames on pixel_clk to verify HS continuity
+	// while SdramProbe outputs 320x240 FV56 frames into HPS DDR.
 	b.track_video = true;
 	const uint64_t target_pixels = b.pixel_edges + 1650ull * 750ull * 2ull + 2000ull;
 	while (b.pixel_edges < target_pixels) b.step();
-	check(b.raster_locked && b.aligned_checks >= 1650ull * 750ull, "scaler never locked to min_scanout raster");
 	check(b.hs_periods >= 1500ull, "too few continuous HS periods observed");
+	check(b.read(kStatus) & 8u, "PICTURE_VALID not set during FV56 capture");
+	const uint32_t picture = b.read(kPicture);
+	const unsigned cap_w = (picture >> 16) & 0xfffu, cap_h = picture & 0xfffu;
+	check(cap_w == 320u && cap_h == 240u, "unexpected SdramProbe capture size: " +
+	      std::to_string(cap_w) + "x" + std::to_string(cap_h));
+	bool found_fv56 = false;
+	uint64_t green_lit = 0;
+	for (int attempt = 0; attempt < 4 && !found_fv56; ++attempt) {
+		for (unsigned slot = 0; slot < 3 && !found_fv56; ++slot) {
+			const uint32_t seq = b.capture_word(slot, kCaptureSlotBytes - 64u);
+			const uint32_t dims = b.capture_word(slot, kCaptureSlotBytes - 60u);
+			const uint32_t fmt_seq = b.capture_word(slot, kCaptureSlotBytes - 24u);
+			const uint32_t fmt_magic = b.capture_word(slot, kCaptureSlotBytes - 20u);
+			const uint32_t rast = b.capture_word(0, kCaptureSlotBytes - 28u);
+			if (seq >= 2u && dims == ((240u << 16) | 320u) && fmt_seq == seq &&
+			    fmt_magic == kFv56Magic && rast == kRastMagic) {
+				found_fv56 = true;
+				for (unsigned y = 0; y < 240u; ++y) {
+					const uint32_t row_base = (slot * kCaptureSlotBytes / 4u) + y * kCaptureStrideWords;
+					for (unsigned x = 0; x < 320u; ++x) {
+						const uint32_t w = b.capture_ddr[row_base + (x >> 1)];
+						const uint16_t px = uint16_t((x & 1u) ? (w >> 16) : (w & 0xffffu));
+						if (px) ++green_lit;
+					}
+				}
+			}
+		}
+		if (!found_fv56) {
+			const uint64_t more = b.pixel_edges + 1650ull * 750ull;
+			while (b.pixel_edges < more) b.step();
+		}
+	}
+	check(found_fv56, "SdramProbe FV56 capture slot + RAST beacon did not commit");
+	check(green_lit > 320u * 240u / 2u, "too few lit pixels in SdramProbe FV56 frame");
+	check(b.window_read(0x24) == 0u, "window reported fault during FV56 capture");
+
+	// Verify MENU_CONTROL(index=1) crop lifecycle while capture is running.
+	bool err = false;
+	b.display_exchange(0x14, 1, 1, &err);
+	check(err, "cpu-hdmi accepted while display is quiesced");
+	b.display_exchange(0x13, 0, 1);  // MENU_CONFIGURE layout 1
+	b.display_exchange(0x14, 0, 1);  // MENU_CONTROL enable
+	for (int i = 0; i < 8; ++i) b.sys_cycle();
+	b.display_exchange(0x14, 1, 9, &err);
+	check(err, "cpu-hdmi accepted invalid argument");
+	b.display_exchange(0x14, 1, 7);  // enable + suppress + crop_960
+	for (int i = 0; i < 8; ++i) b.sys_cycle();
+	check(root.fes_de25_mister_shell__DOT__crop_960_sys == 1, "crop_960_sys did not assert");
+	b.display_exchange(0x14, 1, 0);
+	for (int i = 0; i < 8; ++i) b.sys_cycle();
+	check(root.fes_de25_mister_shell__DOT__crop_960_sys == 0, "crop_960_sys did not clear");
+
+	// Quiesce via CONTROL.RUN=0 and verify window drains cleanly without faults.
+	b.write(kControl, 0);
+	bool drained = false;
+	for (int i = 0; i < 2048; ++i) {
+		if ((b.window_read(0x08) & 0x06u) == 0x06u) { drained = true; break; }
+		b.sys_cycle();
+	}
+	check(drained, "window did not report held+drained after RUN=0");
+	check(b.window_read(0x24) == 0u, "window reported fault on shutdown");
+
 	std::cout << "MiSTer shell SDRAM bench: PASS (" << b.chip.commands << " commands, " << b.chip.writes
 	          << " writes, " << b.chip.reads << " reads, masked byte kept, two passes around a PLL retune, "
-	          << "UART OK, display + " << b.hs_periods << " continuous 1650-px HS lines)\n";
+	          << "UART OK, FV56 capture lit=" << green_lit << ", MENU_CONTROL(1) OK, drain OK, display + "
+	          << b.hs_periods << " continuous 1650-px HS lines)\n";
 	return 0;
 }
