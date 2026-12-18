@@ -1469,7 +1469,8 @@ AICA_WET_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': '2d9f52aab1af4fb8a8a593fe7234303483f605e4c949eb73b5449bce300f938e',
     # Generated wrapper with the selected G2/PCM/ARM and wave service wiring.
     'dreamcast/fes_de25_dreamcast_system.sv': 'e010f63d828421da2d154b39923634ae83af6634cad5c5920a064fdfe3cd03f2',
-    'dreamcast/fes_holly_texture.sv': build.holly_gouraud.SAMPLER_SHA256,
+    # Historical non-City fitted sampler. A new derivation needs a fitted review.
+    'dreamcast/fes_holly_texture.sv': '4c1a525af92de385c8eb54c2eaba3808d9662783e498349f7c485edd6734a112',
 }
 
 

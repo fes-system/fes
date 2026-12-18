@@ -861,9 +861,8 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      logic [1:0] active_lane, response_lane;
      always_ff @(posedge clk) begin
          if (cache_request && cache_ready) active_lane <= direct_request[1:0];
--        response_lane <= active_lane;
      end
-+    assign response_lane = active_lane;
+     assign response_lane = active_lane;
      // YUV shares U/V across a horizontal pair. The partner lies in this
      // same cache line at x XOR 1, bit 1 of a twiddled texel index.
      wire [3:0] partner = direct_request[5:2] ^ (linear_texture ? 4'd1 : 4'd2);
