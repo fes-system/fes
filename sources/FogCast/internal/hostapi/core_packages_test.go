@@ -312,9 +312,13 @@ type catalogFirmwareAPIService struct {
 	coreFirmwareAPIService
 	id   string
 	body []byte
+	err  error
 }
 
 func (s *catalogFirmwareAPIService) InstallCatalogFirmware(_ context.Context, id string, size int64, body io.Reader) error {
+	if s.err != nil {
+		return s.err
+	}
 	data, err := io.ReadAll(body)
 	if err != nil || int64(len(data)) != size {
 		return err
@@ -341,5 +345,10 @@ func TestCatalogFirmwareInstallRoute(t *testing.T) {
 	}
 	if got := put(hostapi.New(&coreFirmwareAPIService{}), "application/x-tar", "archive"); got.Code != http.StatusNotImplemented {
 		t.Fatalf("host without catalog firmware = %d", got.Code)
+	}
+	// A damaged archive is the sender's fault, and says so.
+	bad := &catalogFirmwareAPIService{err: &protocol.APIError{Code: protocol.CodeInvalidArchive}}
+	if got := put(hostapi.New(bad), "application/x-tar", "archive"); got.Code != http.StatusBadRequest || !strings.Contains(got.Body.String(), `"archive is invalid"`) {
+		t.Fatalf("damaged archive = %d %s", got.Code, got.Body.String())
 	}
 }
