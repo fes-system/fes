@@ -21,7 +21,11 @@ static unsigned fes_nano_program_control_failed;
 static int fes_nano_program_uses_held_control(uint32_t role)
 {
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    if(role==FES_NANO_PROGRAM_ROLE_SPECTRUM48)return 1;
+#else
     if(fes_nano_program_is_upload_shell_role(role))return 1;
+#endif
 #endif
     return role==FES_NANO_PROGRAM_ROLE_COMPUTER;
 }
@@ -51,7 +55,8 @@ int fes_nano_program_control_activate(struct fes_nano_configuration *c,
     unsigned previous_closed=
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
         (fes_nano_program_active_role==FES_NANO_PROGRAM_ROLE_MENU ||
-         fes_nano_program_active_role==FES_NANO_PROGRAM_ROLE_PR_SHELL) ?
+         fes_nano_program_active_role==FES_NANO_PROGRAM_ROLE_PR_SHELL ||
+         fes_nano_program_active_role==FES_NANO_PROGRAM_ROLE_STANDARD) ?
 #else
         fes_nano_program_active_role==FES_NANO_PROGRAM_ROLE_MENU ?
 #endif
@@ -99,6 +104,7 @@ static int fes_nano_program_control(uint32_t fid,uint64_t operation,uint64_t own
     if(fes_nano_program_active_role==FES_NANO_PROGRAM_ROLE_MENU
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
        || fes_nano_program_active_role==FES_NANO_PROGRAM_ROLE_PR_SHELL
+       || fes_nano_program_active_role==FES_NANO_PROGRAM_ROLE_STANDARD
 #endif
        )
         return fes_nano_window_control(fid,operation,owner,cookie,generation,c,busy,r);

@@ -8,6 +8,7 @@ import (
 	stdimage "image"
 	"runtime"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
@@ -112,6 +113,28 @@ type de25SessionDisplayBackend struct {
 	rowMask        [cpuhdmi.OutHeight]uint8
 }
 
+func (p *programService) scanoutLimits() (now func() time.Time, yield func(), timeout time.Duration, maxPolls uint32) {
+	now = p.limits.Now
+	yield = p.limits.Yield
+	timeout = p.limits.Timeout
+	if p != nil && p.menu != nil {
+		rl := p.menu.limits.ReaderLimits
+		if rl.Now != nil {
+			now = rl.Now
+		}
+		if rl.Yield != nil {
+			yield = rl.Yield
+		}
+		if rl.Timeout > 0 {
+			timeout = rl.Timeout
+		}
+		if rl.MaxPolls > 0 {
+			maxPolls = rl.MaxPolls
+		}
+	}
+	return now, yield, timeout, maxPolls
+}
+
 func defaultOpenDE25SessionDisplayBackend(_ context.Context, p *programService, view ProgramServiceStatus) (sessionDisplayBackend, error) {
 	if p == nil || p.computer == nil || p.closed || p.loader == nil || p.loader.boot == nil {
 		return nil, errors.New("native program session display: active core session required")
@@ -140,6 +163,7 @@ func defaultOpenDE25SessionDisplayBackend(_ context.Context, p *programService, 
 		return nil, err
 	}
 	scanBase := p.loader.control.ArchitecturalLWBase + p.loader.control.BridgeBase + uint64(cg.FesDe25ScanoutPeripheralOffset)
+	nowFn, yieldFn, timeout, maxPolls := p.scanoutLimits()
 	return &de25SessionDisplayBackend{
 		comp:      p.computer.Computer(),
 		scanBytes: boot.readerMemoryRegion.Bytes[:cg.FesDe25ScanoutAllocationBytes],
@@ -151,9 +175,10 @@ func defaultOpenDE25SessionDisplayBackend(_ context.Context, p *programService, 
 			GrantSpan:   cg.FesDe25ScanoutAllocationBytes,
 			Generation:  view.Generation,
 			OrderStores: orderFn,
-			Now:         p.limits.Now,
-			Yield:       p.limits.Yield,
-			Timeout:     p.limits.Timeout,
+			Now:         nowFn,
+			Yield:       yieldFn,
+			Timeout:     timeout,
+			MaxPolls:    maxPolls,
 		},
 	}, nil
 }

@@ -35,6 +35,18 @@ func (l *ProgramLoader) WithDE25StandardCores() (*ProgramLoader, error) {
 	return &paired, nil
 }
 
+// WithDE25StandardScanout enables F2SDRAM (scanout bridge) release alongside
+// standard cores when paired with the FES_NANO_PR_SHELL continuous SMMU SID 13
+// firmware profile.
+func (l *ProgramLoader) WithDE25StandardScanout() (*ProgramLoader, error) {
+	if l == nil || l.boot == nil || l.menu == nil || !l.de25Standard || l.de25StandardScanout {
+		return nil, errors.New("native fabric: DE25 standard scanout requires DE25 standard core loading")
+	}
+	paired := *l
+	paired.de25StandardScanout = true
+	return &paired, nil
+}
+
 func (l *ProgramLoader) decodeStandardShell(compiled []byte, requireFirmware bool) (*uploadShellProgram, error) {
 	var record uploadShellRecord
 	if err := decodeCompleteRecord(compiled, 8192, &record); err != nil {
@@ -283,6 +295,7 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 	p := &selectedProgram{
 		role:             programRoleStandard,
 		standardCore:     true,
+		standardScanout:  l.de25StandardScanout,
 		hasHPSWindow:     hasWindow,
 		hasAtaPaged:      hasAta,
 		hasFirmware:      hasFirmware,
@@ -411,6 +424,13 @@ func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.
 			media1Fmt = packagestore.AtaDiskFormat
 			media1BaseSHA = unit1Req.SHA256
 			media1Req = unit1Req
+		case packagestore.AtapiCdFormat:
+			if capabilities&cg.FesComputerCapabilityMediaAtapiCd == 0 || !hasWindow {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: ATAPI CD requires fes.media.atapi-cd and HPS window interfaces")
+			}
+			media1Fmt = packagestore.AtapiCdFormat
+			media1BaseSHA = unit1Req.SHA256
+			media1Req = unit1Req
 		case packagestore.AtariStFloppyFormat:
 			if capabilities&cg.FesComputerCapabilityMediaAtariStFloppy == 0 || !computer.AtariStSizeAdmitted(uint32(len(unit1)), capabilities&cg.FesComputerCapabilityMediaAtariStFloppyGeometry != 0) {
 				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid Atari ST unit-1 floppy geometry or capability")
@@ -421,6 +441,13 @@ func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.
 		case packagestore.PcxtFloppyFormat:
 			if capabilities&(cg.FesComputerCapabilityMediaPcxtFloppy|cg.FesComputerCapabilityMediaPcFloppy) == 0 || len(unit1) == 0 || len(unit1)%512 != 0 {
 				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid PC unit-1 floppy size or capability")
+			}
+			disk = unit1
+			media1Fmt = unit1Fmt
+			media1BaseSHA = sha256HexBytes(unit1)
+		case packagestore.PcFloppyFormat:
+			if capabilities&cg.FesComputerCapabilityMediaPcFloppy == 0 || !hasWindow || !protocol.AdmitPcFloppySize(int64(len(unit1))) {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid PC floppy size or capability")
 			}
 			disk = unit1
 			media1Fmt = unit1Fmt

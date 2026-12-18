@@ -138,7 +138,12 @@ func (plan *StoredConfigurationPlan) newTransfer(handoff *packagestore.Handoff, 
 		}
 	} else if rearm {
 		v.computerMu.Lock()
-		returned := v.computerClosed && source.Bridges.Generation > 2 && v.computerGeneration == source.Bridges.Generation-2
+		delta := v.computerReturnDelta
+		if delta == 0 {
+			delta = 2
+		}
+		returned := v.computerClosed && (delta == 2 || delta == 3) &&
+			source.Bridges.Generation > delta && v.computerGeneration == source.Bridges.Generation-delta
 		fromReturn := handoff.ReturnedFrom()
 		if receipt.Shared {
 			if v.prShellClosed && source.Bridges.Generation > 3 && v.prShellGeneration == source.Bridges.Generation-3 &&

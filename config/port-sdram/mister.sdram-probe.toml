@@ -1,0 +1,9 @@
+# The shell's SDRAM probe fixture (sources/misteross/boards/de25nano/
+# mister_shell/sim/sdram_probe), built as mister.sdram-probe. rtl/probe.sv
+# programs CAS latency 2 and takes the word into dq_in on the falling edge
+# CAS_LATENCY + 1/2 clocks after the edge that puts READ on the pins. Its
+# clock is the PLL's outclk_0.
+version = 1
+cas_latency = 2
+read_clock = 2.5
+controller_clock = 0

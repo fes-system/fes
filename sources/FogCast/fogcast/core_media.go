@@ -238,7 +238,7 @@ func (s *Service) readCoreEntryMedia(ctx context.Context, descriptor corepackage
 		return nil, nil
 	}
 	role = savedZx81TapeRole(descriptor, role)
-	if (role != "blob" && role != protocol.DiskRole && role != protocol.CassetteRole && role != protocol.HardDiskRole && role != protocol.FloppyRole) || protocol.ValidateDigest(id) != nil {
+	if (role != "blob" && role != protocol.DiskRole && role != protocol.CassetteRole && role != protocol.HardDiskRole && role != protocol.FloppyRole && role != protocol.CDRole) || protocol.ValidateDigest(id) != nil {
 		return nil, canonicalError(protocol.CodeBadRequest, nil)
 	}
 	var capability *protocol.CoreMediaCapability
@@ -276,6 +276,13 @@ func (s *Service) readCoreEntryMedia(ctx context.Context, descriptor corepackage
 		if !protocol.AdmitPcFloppySize(media.Size) {
 			drive, _ := protocol.PcFloppyDrive(media.Size)
 			return nil, protocol.PcFloppySizeError(drive, media.Size)
+		}
+		return &coreEntryMedia{ReadCloser: io.NopCloser(bytes.NewReader(nil)), size: media.Size}, nil
+	}
+	if capability.Interface == protocol.AtapiCdInterface() {
+		// CD-ROM images travel via kit staging at launch or live insert, never load_media.
+		if !protocol.AdmitAtapiCdSize(media.Size) {
+			return nil, protocol.CdImageRequestError()
 		}
 		return &coreEntryMedia{ReadCloser: io.NopCloser(bytes.NewReader(nil)), size: media.Size}, nil
 	}

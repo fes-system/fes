@@ -805,12 +805,12 @@ void AllocatedWindowProfile() {
     expected["/fragment@0/__overlay__/window:compatible"] = std::string("fes,de25-linux-dma-window") + std::string(1, '\0');
     assert(OverlayProperties(window) == expected);
     assert(bytes(scanout).find("fes,de25-linux-dma-window") == std::string::npos);
-    {
+    for(auto profile:{ProgrammingProfile::de25_linux_computer_v1,ProgrammingProfile::de25_mister_shell_v1}) {
         Fixture f;auto m=f.Manager();
-        assert(m->ProgramWindowMachine(f.artifact,ProgrammingProfile::de25_linux_computer_v1,100).error.ok());
+        assert(m->ProgramWindowMachine(f.artifact,profile,100).error.ok());
         assert(Get(f.ops.Dir()+"/dtbo")==bytes(window));
-        // The window's bytes authorize its own replacement, by a plain computer.
-        assert(f.Program(*m,ProgrammingProfile::de25_linux_computer_v1).error.ok());
+        // The window's bytes authorize its own replacement, by a non-window load.
+        assert(f.Program(*m,profile).error.ok());
         assert(Get(f.ops.Dir()+"/dtbo")==bytes(scanout) && f.ops.removed==1);
     }
     for(auto profile:{ProgrammingProfile::de25_hps_first_v1,ProgrammingProfile::de25_linux_menu_v1}) {

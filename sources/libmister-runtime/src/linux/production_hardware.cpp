@@ -301,6 +301,8 @@ public:
 	}
 	Error PreparePc386Floppies(AdmittedCorePackage* package, const std::vector<InitialComputerMedia>& floppies) override
 	{ return hardware_->PreparePc386Floppies(package, floppies); }
+	Error PreparePc386Cd(AdmittedCorePackage* package, const Pc386CdImage& cd_image) override
+	{ return hardware_->PreparePc386Cd(package, cd_image); }
 	Error PrepareInitialComputerMedia(AdmittedCorePackage* package, const InitialComputerMedia& media) override
 	{ return hardware_->PrepareInitialComputerMedia(package, media); }
 	Error RefreshInitialComputerMedia(AdmittedCorePackage* package) override

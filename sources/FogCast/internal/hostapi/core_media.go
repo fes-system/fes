@@ -30,7 +30,7 @@ type coreMediaCapabilitiesService interface {
 }
 
 func validCoreMediaPair(role, id string) bool {
-	return role == "" && id == "" || (role == "blob" || role == protocol.DiskRole || role == protocol.CassetteRole || role == protocol.HardDiskRole || role == protocol.FloppyRole) && corePackageIDRE.MatchString(id)
+	return role == "" && id == "" || (role == "blob" || role == protocol.DiskRole || role == protocol.CassetteRole || role == protocol.HardDiskRole || role == protocol.FloppyRole || role == protocol.CDRole) && corePackageIDRE.MatchString(id)
 }
 
 type hardDiskMediaService interface {
@@ -69,6 +69,31 @@ func registerHardDiskMedia(mux *http.ServeMux, service Service) {
 		}
 		writeJSON(w, code, value)
 	}))
+	mux.HandleFunc("POST /api/v1/core-media/cd", func(w http.ResponseWriter, r *http.Request) {
+		s, ok := service.(interface {
+			ImportCdMedia(context.Context, int64, io.Reader) (catalog.CoreMedia, bool, error)
+		})
+		if !ok {
+			writeError(w, 501, "UNSUPPORTED_OPERATION", "CD media is unavailable")
+			return
+		}
+		types := r.Header.Values("Content-Type")
+		if len(types) != 1 || types[0] != "application/octet-stream" || len(r.TransferEncoding) != 0 || !protocol.AdmitAtapiCdSize(r.ContentLength) {
+			writeError(w, 400, "BAD_REQUEST", protocol.CdImageRequestError().Message)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, catalog.MaxCdMediaBytes)
+		value, created, err := s.ImportCdMedia(r.Context(), r.ContentLength, r.Body)
+		if err != nil {
+			writeCoreLibraryError(w, err)
+			return
+		}
+		code := http.StatusOK
+		if created {
+			code = http.StatusCreated
+		}
+		writeJSON(w, code, value)
+	})
 	mux.HandleFunc("PUT /api/v1/library/core-entries/{game_id}/disk-geometry", withService(func(w http.ResponseWriter, r *http.Request, s hardDiskMediaService) {
 		var request struct {
 			ExpectedPackageID *string                `json:"expected_package_id"`

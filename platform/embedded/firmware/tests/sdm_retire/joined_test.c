@@ -291,7 +291,15 @@ static jmp_buf terminal;
 #define FES_NANO_CONFIG_BASE 0x94800000ULL
 #define FES_NANO_CONFIG_ARENA_SIZE (8U<<20)
 int fes_nano_mmu_platform_scope(void){return 1;}
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+static uint64_t pr_tables_mem[0x8000 / 8];
+unsigned char __FES_PR_TABLES_START__[1],__FES_PR_TABLES_END__[1];
+#endif
 static uint64_t address_of(const char *name){
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+ if(!strcmp(name,"__FES_PR_TABLES_START__"))return 0x9401a000;
+ if(!strcmp(name,"__FES_PR_TABLES_END__"))return 0x94022000;
+#endif
 #ifdef FES_TEST_MAC_TABLE_IO
 #ifdef FES_TEST_MAC_COEXIST
  if(!strcmp(name,"__FES_MAC_QUEUES_START__"))return 0x94018000;
@@ -391,6 +399,9 @@ static uint64_t load_word(uint64_t address){
 #endif
  if(address>=0x94010000 && address<0x94017000)return test_mac_load(address);
 #endif
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+ if(address>=0x9401a000 && address<0x94022000)return pr_tables_mem[(address-0x9401a000)/8];
+#endif
  cb_loads++;assert(address>=0x94000000 && address<0x94010000 && !(address&7));return arena[(address-0x94000000)/8];}
 static void store_word(uint64_t address,uint64_t value){
 #ifdef FES_TEST_MAC_TABLE_IO
@@ -398,6 +409,9 @@ static void store_word(uint64_t address,uint64_t value){
  if(address>=0x94018000 && address<0x94018100){test_mac_cmd_store(address,value);return;}
 #endif
  if(address>=0x94010000 && address<0x94017000){test_mac_store(address,value);return;}
+#endif
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+ if(address>=0x9401a000 && address<0x94022000){pr_tables_mem[(address-0x9401a000)/8]=value;return;}
 #endif
  if(retire_armed && retire_fault==12 && !mutated){mutated=1;configuration_program.header[FES_NANO_PROGRAM_SHA384]^=1;}cb_stores++;assert(address>=0x94000000 && address<0x94010000 && !(address&7));arena[(address-0x94000000)/8]=value;mutate_on_memory();}
 static void park(void){parks++;longjmp(terminal,1);}

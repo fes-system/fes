@@ -83,6 +83,8 @@ class SourceRetirementTests(unittest.TestCase):
             ('static int fabric_write(', None), ('static int probe_read(', None),
             ('static int probe_write(', None), ('static int spectrum_scanout_owns(',None),
             ('static int spectrum_scanout_read(',None), ('static int spectrum_scanout_write(',None),
+            ('static int pr_scanout_owns(',None), ('static int pr_scanout_read(',None),
+            ('static int pr_scanout_write(',None),
             ('int fes_nano_platform_spectrum48_ready(',None), ('static void fabric_wait(', None),
             ('static int master_failure(', None),
             ('static int cold_master_quiesce(', 'production_master_quiesce'),
@@ -109,6 +111,8 @@ class SourceRetirementTests(unittest.TestCase):
                 text = text.replace(name+'(', rename+'(', 1)
             if "spectrum" in name:
                 text = "#if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48\n"+text+"\n#endif"
+            if "pr_scanout" in name:
+                text = "#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL\n"+text+"\n#endif"
             parts.append(text)
         (cls.output/'lifecycle_platform_test.inc').write_text('\n'.join(parts))
 
@@ -117,8 +121,8 @@ class SourceRetirementTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def build_model(self, name, joined=False):
-        binary = self.output / name
+    def build_model(self, name, joined=False, pr_shell=False):
+        binary = self.output / (name + ('_pr_shell' if pr_shell else ''))
         sources = [FIXTURE / (name + ".c"), FW / "source_retire.c", FW / "command_queue.c", FW / "input_tables.c"]
         if name in ("warm_probe_test", "setup_validation_test", "setup_batch_cost_test", "setup_preparation_budget_test", "setup_publication_test"):
             sources += [self.output / "probe_setup.c"]
@@ -152,6 +156,8 @@ class SourceRetirementTests(unittest.TestCase):
             command += ['-DFES_NANO_MAC_C64_SCOPE_SUPPLIER=1']
         if name == 'mac_standard_test':
             command += ['-DFES_NANO_SHARED_CORE_SHELL=1', '-DFES_NANO_MAC_STANDARD_SCOPE_TEST=1']
+            if pr_shell:
+                command += ['-DFES_NANO_PR_SHELL=1']
         if name in ('mac_menu_test', 'mac_c64_test', 'mac_standard_test'):
             command += ["-DFES_NANO_MAC_MENU_SUPPLIER=1", "-DFES_NANO_MAC_PHY_TEST",
                         "-DFES_NANO_MAC_CHANNEL_TEST", "-DFES_NANO_MAC_JOINED_TEST"]
@@ -163,8 +169,8 @@ class SourceRetirementTests(unittest.TestCase):
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
         return binary
 
-    def run_model(self, name, joined=False, arguments=()):
-        binary = self.build_model(name, joined)
+    def run_model(self, name, joined=False, arguments=(), pr_shell=False):
+        binary = self.build_model(name, joined, pr_shell=pr_shell)
         result = subprocess.run([str(binary), *map(str, arguments)], timeout=180, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout.splitlines()[-1])
@@ -193,6 +199,10 @@ class SourceRetirementTests(unittest.TestCase):
 
     def test_scoped_standard_core_keeps_ethernet_without_c64_supplier_or_fetch_latches(self):
         report = self.run_model("mac_standard_test", joined=True)
+        self.assertEqual((report["grants"], report["faults"]), (4, 6))
+
+    def test_scoped_standard_core_with_pr_shell_releases_f2sdram_and_sid13(self):
+        report = self.run_model("mac_standard_test", joined=True, pr_shell=True)
         self.assertEqual((report["grants"], report["faults"]), (4, 6))
 
     def test_actual_menu_release_and_close_wrap_private_mac_queue(self):

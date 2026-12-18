@@ -28,7 +28,7 @@ func (e *coreRemoveAdmissionError) Error() string { return "core entry removal b
 
 func coreLibraryCommand(name string) bool {
 	switch name {
-	case "video-parts", "video-part-install", "video-profile", "core-video", "core-media-capabilities", "core-media-install", "core-hard-disk-install", "core-disk-geometry", "core-media-select", "core-disk-set", "core-settings", "core-progress", "core-settings-set", "core-install", "core-list", "core-check", "core-entry", "core-select", "core-remove", "create-blank-st-disk", "shelf", "shelf-new", "shelf-copy", "shelf-revert", "shelf-rename", "shelf-delete":
+	case "video-parts", "video-part-install", "video-profile", "core-video", "core-media-capabilities", "core-media-install", "core-hard-disk-install", "core-cd-install", "core-disk-geometry", "core-media-select", "core-disk-set", "core-settings", "core-progress", "core-settings-set", "core-install", "core-list", "core-check", "core-entry", "core-select", "core-remove", "create-blank-st-disk", "shelf", "shelf-new", "shelf-copy", "shelf-revert", "shelf-rename", "shelf-delete":
 		return true
 	}
 	return false
@@ -80,10 +80,12 @@ func runCoreLibraryCommand(ctx context.Context, origin string, args []string) (r
 			return commandResult{err: &protocol.APIError{Code: protocol.CodeBadRequest, Message: "package ID is invalid"}, exit: 1}
 		}
 		path += "/" + url.PathEscape(args[1]) + "/media-capabilities"
-	case "core-media-install", "core-hard-disk-install":
+	case "core-media-install", "core-hard-disk-install", "core-cd-install":
 		snapshotFile := snapshotCoreMedia
 		if args[0] == "core-hard-disk-install" {
 			snapshotFile = snapshotHardDisk
+		} else if args[0] == "core-cd-install" {
+			snapshotFile = snapshotCd
 		}
 		snapshot, err := snapshotFile(ctx, args[1])
 		if err != nil {
@@ -101,6 +103,8 @@ func runCoreLibraryCommand(ctx context.Context, origin string, args []string) (r
 		if args[0] == "core-hard-disk-install" {
 			// The host gives a hard-disk import its own budget for slow links.
 			path, timeout = "/api/v1/core-media/hard-disk", fogcast.HardDiskImportBudget(snapshot.size)+30*time.Second
+		} else if args[0] == "core-cd-install" {
+			path, timeout = "/api/v1/core-media/cd", fogcast.CdImportBudget(snapshot.size)+30*time.Second
 		}
 	case "core-disk-geometry":
 		parsed, err := parseDiskGeometryCommand(args[1:])

@@ -10,8 +10,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
 
 
-def load():
-    spec = importlib.util.spec_from_file_location("de25_mister_shell_build_test", HERE / "build.py")
+def load(name="build"):
+    spec = importlib.util.spec_from_file_location("de25_mister_shell_" + name + "_test", HERE / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -19,6 +19,8 @@ def load():
 
 
 build = load()
+sys.path.insert(0, str(HERE.parents[2]))
+signoff_bases = load("signoff_bases")
 
 PLL_WRAPPER = """module pll (
 \tinput  wire  refclk,
@@ -102,11 +104,41 @@ def tree(directory, *, sdc="derive_pll_clocks\nderive_clock_uncertainty\n"):
 
 
 def shell_sources():
-    sources = {build.SHELL + name: (ROOT / build.SHELL / name).read_bytes()
-               for name in build.LOCAL_FILES if (ROOT / build.SHELL / name).is_file()}
-    for name in (*build.CLOCK_RTL, "pll_calc.py"):
-        sources[build.CLOCK + name] = (ROOT / build.CLOCK / name).read_bytes()
+    sources = {path: (ROOT / path).read_bytes() for path in build.SOURCES if (ROOT / path).is_file()}
     return sources
+
+
+class Repository:
+    """build.REPOSITORY swapped for a temporary one holding reviewed port files."""
+
+    def __init__(self, files):
+        self.files = files
+
+    def __enter__(self):
+        self.directory = tempfile.TemporaryDirectory()
+        root = Path(self.directory.name)
+        for name, data in self.files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data.encode() if isinstance(data, str) else data)
+        self.saved, build.REPOSITORY = build.REPOSITORY, root
+        return root
+
+    def __exit__(self, *exc):
+        build.REPOSITORY = self.saved
+        self.directory.cleanup()
+
+
+SDRAM_TABLE = "version = 1\ncas_latency = 2\nread_clock = 3\ncontroller_clock = 0\n"
+
+
+def sdram_port(directory):
+    """tree() with SDRAM driven through upstream's clock cell."""
+    root = tree(directory)
+    core = root / "Core.sv"
+    core.write_text(core.read_text().replace(TIE_OFFS.splitlines(True)[0], ""))
+    (root / "rtl/core.sv").write_text("module core;\n" + SDRAM_CLOCK_CELL + "endmodule\n")
+    return root
 
 
 def nes_shaped_port(directory):
@@ -334,11 +366,9 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertIn("Core.sv: the core uses DDRAM (DDRAM_CLK not tied off)", problems[0])
 
     def test_accepts_sdram_through_upstreams_clock_cell(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = tree(directory)
-            core = root / "Core.sv"
-            core.write_text(core.read_text().replace(TIE_OFFS.splitlines(True)[0], ""))
-            (root / "rtl/core.sv").write_text("module core;\n" + SDRAM_CLOCK_CELL + "endmodule\n")
+        with tempfile.TemporaryDirectory() as directory, \
+                Repository({build.PORT_SDRAM + "/mister.core.toml": SDRAM_TABLE}):
+            root = sdram_port(directory)
             self.assertEqual(build.check_port(root), [])
             spec = build.port_spec(root, "mister.core")
         # The cell is the port's own source, unchanged; the shell brings the module.
@@ -397,7 +427,7 @@ proc set_false_path {args} {lappend ::cuts $args}
             (root / "Core.sdc").write_text("set_false_path -from *\n")
             refused = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        self.assertIn("fes.mister-shell 1.2 accepts", accepted.stdout)
+        self.assertIn("fes.mister-shell 1.3 accepts", accepted.stdout)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("Core.sdc:1: a port's own timing constraints", refused.stderr)
 
@@ -468,11 +498,11 @@ proc set_false_path {args} {lappend ::cuts $args}
             missing_problems = build.check_port(root)
             self.assertTrue(any("fes/pll_reconfig_profiles.json" in p for p in missing_problems), missing_problems)
             with self.assertRaisesRegex(build.PortSpecError, "fes/pll_reconfig_profiles.json"):
-                build.port_spec(root, "mister.nes")
+                build.port_spec(root, "mister.nes-shaped")
             # Supplying fes/pll_reconfig_profiles.json in the port tree feeds normal _port_spec/check_port paths
             nes_profiles(root)
             self.assertEqual(build.check_port(root), [])
-            spec = build.port_spec(root, "mister.nes")
+            spec = build.port_spec(root, "mister.nes-shaped")
         self.assertEqual(spec.pll_mode, "hvio-reconfig")
         self.assertTrue(spec.pll.has_reconfig)
         self.assertEqual(spec.pll.fractional_k, 2537933971)
@@ -593,29 +623,212 @@ proc set_false_path {args} {lappend ::cuts $args}
 
     def test_uses_minimal_scanout_and_clk_sys_avalon_bindings(self):
         self.assertIs(build.MINIMAL_SCANOUT, True)
+        self.assertIs(build.WINDOW, True)
         with tempfile.TemporaryDirectory() as directory:
             spec = build.port_spec(tree(directory), "mister.core")
         self.assertIs(spec.MINIMAL_SCANOUT, True)
+        self.assertIs(spec.WINDOW, True)
         files, _ = build.component_files(spec, shell_sources())
         tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
         self.assertIn("fes_de25_min_scanout.v", tcl)
         self.assertIn("fes_de25_min_session_display.v", tcl)
+        self.assertIn("fes_mister_capture.v", tcl)
+        self.assertIn("fes_de25_raw_capture_dyn.v", tcl)
+        self.assertIn("fes_de25_hps_window_capture.v", tcl)
+        self.assertIn("fes_de25_hps_window_control.v", tcl)
         self.assertIn("pixel_clk pixel_clk pixel_reset pixel_reset_n", tcl)
         self.assertIn("avs scanout_ clk_sys reset 7 128", tcl)
+        self.assertIn("window window_ clk_sys system_reset 6 64", tcl)
         self.assertIn("set_interface_property avm associatedClock clk_sys", tcl)
+        self.assertIn("foreach {name width} {win 128}", tcl)
+        self.assertIn("set_interface_property $name associatedClock machine_clk", tcl)
         self.assertIn("add_interface_port reset scanout_reset_n reset_n Input 1", tcl)
+        self.assertNotIn("fes_mister_scaler.v", tcl)
         self.assertNotIn("fes_de25_session_display.v", tcl)
         self.assertNotIn("fes_menu_video.v", tcl)
 
 
 class PortInterfacesTest(unittest.TestCase):
     def test_a_port_that_names_file_types_requires_the_file_pair(self):
-        shell = [name for name, _, _ in build.port_interfaces()]
-        self.assertEqual(shell, [*build.SHELL_INTERFACES, "fes.fabric.de25-scanout"])
+        shell = [item[:3] for item in build.port_interfaces()]
+        self.assertEqual(
+            shell,
+            [
+                *((name, 1, 0) for name in build.SHELL_INTERFACES),
+                ("fes.fabric.de25-scanout", 1, 3),
+                ("fes.fabric.de25-hps-window", 1, 0),
+                ("fes.memory.hps-ddr", 1, 0),
+                ("fes.capture.de25-native", 1, 0),
+            ],
+        )
         self.assertEqual(build.port_interfaces({"media_profile": {"extensions": []}}), build.port_interfaces())
         files = build.port_interfaces({"media_profile": {"extensions": [".nes", ".fds"]}})
         self.assertEqual(files[:-2], build.port_interfaces())
         self.assertEqual(files[-2:], (("fes.media.blob", 1, 0), ("fes.media.blob-stream", 1, 0)))
+
+
+class SdramReadTest(unittest.TestCase):
+    """The read constraints the shell writes from a port's reviewed SDRAM table."""
+
+    def test_multicycle_from_cas_latency_and_capture_edge(self):
+        def table(latency, read):
+            return {"version": 1, "cas_latency": latency, "read_clock": read, "controller_clock": 0}
+        # Upstream SNES and NES at CAS 2 take the word 3 clocks after READ's
+        # edge; the NES fork at CAS 3 takes it 4 after; the probe on the falling
+        # edge 2.5 after. All three are 1.5 or 1 clocks after the data's edge.
+        self.assertEqual(build.sdram_read_multicycle(table(2, 3), "t"), (2, 0, False))
+        self.assertEqual(build.sdram_read_multicycle(table(3, 4), "t"), (2, 0, False))
+        self.assertEqual(build.sdram_read_multicycle(table(2, 2.5), "t"), (1, 0, True))
+        self.assertEqual(build.sdram_read_multicycle(table(2, 4), "t"), (3, 0, False))
+        for latency, read in ((2, 1), (2, 1.5), (3, 2)):
+            with self.assertRaisesRegex(build.PortSpecError, "before CAS latency"):
+                build.sdram_read_multicycle(table(latency, read), "t")
+
+    def test_sdram_port_without_a_table_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory, Repository({}):
+            with self.assertRaisesRegex(build.PortSpecError,
+                                        "drives SDRAM_\\* and has no reviewed config/port-sdram/mister.core.toml"):
+                build.port_spec(sdram_port(directory), "mister.core")
+
+    def test_a_table_for_a_core_without_sdram_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                Repository({build.PORT_SDRAM + "/mister.core.toml": SDRAM_TABLE}):
+            with self.assertRaisesRegex(build.PortSpecError, "ties SDRAM_\\* off"):
+                build.port_spec(tree(directory), "mister.core")
+
+    def test_malformed_tables_are_refused(self):
+        for text, message in (
+                ("version = 1\ncas_latency = 2\nread_clock = 3\n", "exactly the keys"),
+                (SDRAM_TABLE + "extra = 1\n", "exactly the keys"),
+                (SDRAM_TABLE.replace("version = 1", "version = 2"), "version 1"),
+                (SDRAM_TABLE.replace("cas_latency = 2", "cas_latency = 1"), "cas_latency is one of 2, 3"),
+                (SDRAM_TABLE.replace("cas_latency = 2", "cas_latency = true"), "cas_latency is a whole"),
+                (SDRAM_TABLE.replace("read_clock = 3", "read_clock = 3.25"), "whole or half"),
+                (SDRAM_TABLE.replace("read_clock = 3", "read_clock = \"3\""), "whole or half"),
+                (SDRAM_TABLE.replace("read_clock = 3", "read_clock = 1"), "before CAS latency"),
+                (SDRAM_TABLE.replace("controller_clock = 0", "controller_clock = -1"), "PLL output index"),
+                ("version = ", "port-sdram/mister.core.toml: ")):
+            with self.subTest(text=text), Repository({build.PORT_SDRAM + "/mister.core.toml": text}):
+                with self.assertRaisesRegex(build.PortSpecError, message):
+                    build.port_sdram("mister.core")
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / build.PORT_SDRAM).mkdir(parents=True)
+            (Path(directory) / build.PORT_SDRAM / "mister.core.toml").symlink_to("/dev/null")
+            saved, build.REPOSITORY = build.REPOSITORY, Path(directory)
+            try:
+                with self.assertRaisesRegex(build.PortSpecError, "is a link"):
+                    build.port_sdram("mister.core")
+            finally:
+                build.REPOSITORY = saved
+
+    def test_controller_clock_must_exist_and_suit_the_cas_latency(self):
+        pll = build.port.CorePll(50.0, (build.port.PllOutput(0, 107.386, 0, 50),
+                                        build.port.PllOutput(1, 85.909, 0, 50)), (), False, None, False)
+        table = {"version": 1, "cas_latency": 2, "read_clock": 3, "controller_clock": 0}
+        problems = build.sdram_controller_problems(pll, table, (), "t")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("outclk_0 runs at 107.386000 MHz in setting 0; CAS latency 2 allows 100.000 MHz", problems[0])
+        self.assertEqual(build.sdram_controller_problems(pll, dict(table, cas_latency=3), (), "t"), [])
+        self.assertEqual(build.sdram_controller_problems(pll, dict(table, controller_clock=1), (), "t"), [])
+        retuned = [{"k": 1, "targets_hz": [50e6, 101e6]}]
+        self.assertIn("K=1", build.sdram_controller_problems(pll, dict(table, controller_clock=1), retuned, "t")[0])
+        self.assertIn("no output 2", build.sdram_controller_problems(pll, dict(table, controller_clock=2), (), "t")[0])
+
+    def test_a_reviewed_port_sdc_may_not_time_the_sdram_pins(self):
+        for line in ("set_multicycle_path -from [get_clocks DRAM_CLK] -to $c -setup -end 2\n",
+                     "set_input_delay -clock x 1 [get_ports {DRAM_DQ[*]}]\n"):
+            with self.subTest(line=line), Repository({build.PORT_SDC + "/mister.core.sdc": line}):
+                with self.assertRaisesRegex(build.PortSpecError, "names the SDRAM pins"):
+                    build.port_sdc("mister.core")
+        with Repository({build.PORT_SDC + "/mister.core.sdc": "# about DRAM_CLK\nset_false_path -to $x\n"}):
+            self.assertIsNotNone(build.port_sdc("mister.core"))
+
+    def test_read_constraints_follow_the_shells_and_precede_the_ports(self):
+        reviewed = 'set_false_path -to [get_registers "${base}|emu|core|sync[0]"]\n'
+        with tempfile.TemporaryDirectory() as directory, \
+                Repository({build.PORT_SDRAM + "/mister.core.toml": SDRAM_TABLE,
+                            build.PORT_SDC + "/mister.core.sdc": reviewed}):
+            spec = build.port_spec(sdram_port(directory), "mister.core")
+        sources = shell_sources()
+        combined = spec.sdc_bytes(sources).decode()
+        shell = sources[build.SDC].decode()
+        self.assertTrue(combined.startswith(shell))
+        read = combined[len(shell):combined.index("# mister.core's reviewed constraints")]
+        self.assertIn("set_input_delay -clock DRAM_CLK -max 8.000 $sdram_data", read)
+        self.assertIn("set_input_delay -clock DRAM_CLK -min 2.100 $sdram_data", read)
+        self.assertIn("set_multicycle_path -setup -end 2 -from $sdram_data -rise_to $sdram_controller", read)
+        self.assertIn("set_multicycle_path -hold -end 0 -from $sdram_data -rise_to $sdram_controller", read)
+        self.assertTrue(combined.endswith(reviewed))
+        self.assertNotIn("set_input_delay", shell)
+        self.assertEqual(build.record_parameters(spec)["port_sdram_sha256"], build.sha(SDRAM_TABLE.encode()))
+
+    def test_read_constraints_run_against_the_shells_sdram_block(self):
+        import shutil
+        import subprocess
+        if shutil.which("tclsh") is None:
+            self.skipTest("tclsh not installed")
+        table = {"version": 1, "cas_latency": 3, "read_clock": 4, "controller_clock": 0}
+        harness = r"""
+set sdram_reference {ref}
+set sdram_data {dq}
+set ::calls {}
+set ::reference 1
+set ::master 1
+proc get_collection_size {c} {
+    if {$c eq "ref"} {return $::reference}
+    if {$c eq "ctl"} {return $::master}
+    return 1
+}
+proc get_clocks {name} {if {$name eq "DRAM_CLK"} {return dram} {return ctl}}
+proc get_clock_info {args} {return outclk0}
+proc set_input_delay {args} {lappend ::calls [concat set_input_delay $args]}
+proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $args]}
+"""
+        def run(prefix):
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "read.tcl"
+                path.write_text(harness + prefix + build.sdram_read_sdc("mister.nes", table).decode()
+                                + "foreach call $::calls {puts $call}\n")
+                return subprocess.run(["tclsh", str(path)], text=True, capture_output=True, timeout=10)
+        ran = run("")
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout.splitlines(), [
+            "set_input_delay -clock DRAM_CLK -max 6.000 dq",
+            "set_input_delay -clock DRAM_CLK -min 2.100 dq",
+            "set_multicycle_path -setup -end 2 -from dq -rise_to ctl",
+            "set_multicycle_path -hold -end 0 -from dq -rise_to ctl"])
+        refused = run("set ::reference 0\n")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("declares an SDRAM read but forwards no SDRAM clock", refused.stderr)
+        refused = run("set ::master 0\n")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("SDRAM controller clock not found", refused.stderr)
+
+    def test_check_reviewed_reports_what_port_spec_would_refuse(self):
+        with tempfile.TemporaryDirectory() as directory, Repository({}):
+            root = sdram_port(directory)
+            self.assertEqual(len(build.check_reviewed(root, "mister.core")), 1)
+            self.assertIn("has no reviewed", build.check_reviewed(root, "mister.core")[0])
+        with tempfile.TemporaryDirectory() as directory, \
+                Repository({build.PORT_SDRAM + "/mister.core.toml": SDRAM_TABLE,
+                            build.PORT_SDC + "/mister.core.sdc": "set_x DRAM_DQ\n"}):
+            root = sdram_port(directory)
+            problems = build.check_reviewed(root, "mister.core")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("names the SDRAM pins", problems[0])
+        with tempfile.TemporaryDirectory() as directory, \
+                Repository({build.PORT_SDRAM + "/mister.core.toml": SDRAM_TABLE}):
+            self.assertEqual(build.check_reviewed(sdram_port(directory), "mister.core"), [])
+            self.assertIn("ties SDRAM_* off", build.check_reviewed(tree(directory + "/b"), "mister.core")[0])
+
+    def test_reviewed_tables_build_with_their_ports(self):
+        # The repository's own tables: NES (CAS 3, word 4 clocks after READ)
+        # and the probe (CAS 2, falling edge 2.5 clocks after).
+        nes = build.port_sdram("mister.nes")[1]
+        self.assertEqual(build.sdram_read_multicycle(nes, "t"), (2, 0, False))
+        probe = build.port_spec(HERE / "sim/sdram_probe", "mister.sdram-probe")
+        self.assertEqual(build.sdram_read_multicycle(probe.PORT_SDRAM[1], "t"), (1, 0, True))
+        self.assertIn(b"-fall_to $sdram_controller", probe.sdc_bytes(shell_sources()))
 
 
 if __name__ == "__main__":

@@ -47,7 +47,8 @@ module pcp5_exec #(
     input logic [3:0] registered_u_length,
     // packet_start claims the fetched head for an x87 operand. An integer
     // packet owns a registered copy, so its transfer claims nothing.
-    // packet_pair: the finishing integer packet is two instructions.
+    // packet_pair: the next head follows the finishing integer packet as
+    // a pair. It may be a pair the pipes split, whose V is then at pc.
     // packet_fp: the head is an x87 instruction of packet_fp_length bytes.
     output logic packet_start, packet_finish, packet_pair, packet_fp, integer_busy, fp_owner,
     // string_busy: a REP MOVSD admission owns the data port and the three
@@ -103,6 +104,10 @@ module pcp5_exec #(
     // x87 transfers are never announced and take this pair.
     input logic mem_late_ready,
     input logic [31:0] mem_late_rdata,
+    // A bounded x87 transfer the wrapper refused against the segment limit:
+    // the x87 request reads it as answered with a fault. Only the x87 head
+    // can raise it, so it reaches no other requester, the pipes included.
+    input logic fp_limit_fault,
     output logic stopped,
     output logic [1:0] stop_reason, retire_count,
     output logic [31:0] retire_pc0, retire_pc1, eflags,
@@ -180,7 +185,7 @@ module pcp5_exec #(
     // prefix. Decode the live format without waiting for the byte-count check.
     wire [7:0] format_opcode = scalar_x87_active || wide_operand_active ? opcode : insn_bytes[7:0];
     wire [7:0] format_modrm = scalar_x87_active || wide_operand_active ? modrm : insn_bytes[15:8];
-    wire pcp5_fp_format_pkg::format_t scalar_format = pcp5_fp_format_pkg::decode_format(scalar_x87.opcode,scalar_x87.modrm);
+    wire pcp5_fp_format_pkg::format_t scalar_format = pcp5_fp_format_pkg::sequenced_format(scalar_x87.opcode,scalar_x87.modrm);
     wire scalar_qword_store = scalar_x87.opcode==8'hdf && scalar_x87.modrm[7:6]!=3 && scalar_x87.modrm[5:3]==7;
     assign fp_selected_format = wide_operand_active ? fp_latched_format :
                                 scalar_x87_active ? scalar_format : fp_geometry.memory_format;
@@ -336,8 +341,12 @@ module pcp5_exec #(
     wire fp_request = fp_active && !queue_busy && supported && ready;
     wire fp_wants_memory = fp_request && fp_be != 0;
     wire prepare_operand = bounded_x87 && !wide_operand_active && fp_wants_memory;
-    wire fp_mem_success = fp_mem_valid && mem_late_ready && !mem_fault;
+    // The x87 request's own view of its reply, the wrapper's limit check included.
+    wire fp_reply = mem_late_ready || fp_limit_fault;
+    wire fp_reply_fault = mem_fault || fp_limit_fault;
+    wire fp_mem_success = fp_mem_valid && fp_reply && !fp_reply_fault;
     wire fp_handshake = fp_request && (fp_be == 0 || (fp_mem_success && fp_final_word));
+    // The queue takes no bounded instruction, so no limit fault reaches it.
     assign queue_unanswered = queue_head && fp_mem_valid && !mem_late_ready && head_class.load;
 
     // FXCH pairs in V behind FLD m32real, m64real or ST(i), real arithmetic
@@ -567,11 +576,11 @@ module pcp5_exec #(
     assign mem_announce_pair = movs_active ? movs_announce && movs_announce_pair : uv_announce_pair;
     // A queued instruction decodes from its own copy, not the fetched head.
     assign fp_owner = fp_head && !operand_request && !queue_enter;
-    assign packet_start = prepare_operand || (fp_mem_valid && !mem_late_ready && !queue_unanswered);
+    assign packet_start = prepare_operand || (fp_mem_valid && !fp_reply && !queue_unanswered);
     // A string admission claims nothing: it holds no fetched byte, and its
     // own stores may replace the head. Only its retirement moves the head.
     assign packet_finish = movs_active ? movs_finish :
-                           fp_head ? fp_handshake || queue_enter || (fp_mem_valid && mem_late_ready && mem_fault) :
+                           fp_head ? fp_handshake || queue_enter || (fp_mem_valid && fp_reply && fp_reply_fault) :
                            uv_finish;
     assign packet_pair = fp_head ? fold_leaving : !movs_active && uv_pair;
     assign packet_fp = fp_head || movs_active;
@@ -667,7 +676,7 @@ module pcp5_exec #(
                 7'd28: fp_latched_span <= SPAN_ENV;
                 default: fp_latched_span <= SPAN_DWORD;
             endcase
-        end else if (fp_mem_valid && mem_late_ready && mem_fault) begin
+        end else if (fp_mem_valid && fp_reply && fp_reply_fault) begin
             fp_fault <= 1;
             fp_word <= 0;
             fp_prepared <= 0;
@@ -746,6 +755,7 @@ module pcp5_exec #(
         .issue(fp_handshake || issue_queued),
         .exchange(unit_exchange), .exchange_index(issue_valid ? issue_fxch_index : fxch_index), .exchange_ip,
         .register_issue((fp_request && !has_operand) || (issue_queued && !issue_memory)),
+        .sequenced(scalar_x87_active),.step(scalar_x87.step),.step_real(scalar_x87.real_layout),
         .env_read({fp_env_read,mem_late_rdata}),.env_index(fp_word),
         .instruction_offset(issue_valid ? issue_pc : scalar_x87_active ? scalar_x87.ip : pc),
         .data_offset(issue_valid ? issue_address : fp_operand_address),

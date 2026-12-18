@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/atapaged"
+	"github.com/fes-system/fes/platform/embedded/tamago/atapicd"
 	"github.com/fes-system/fes/platform/embedded/tamago/block"
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
@@ -25,6 +27,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/prshell"
 	"github.com/fes-system/fes/platform/embedded/tamago/smp"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // Enclosing configuration budget; shorter control/command limits remain separate.
@@ -127,6 +130,7 @@ type programService struct {
 	wallClockNow   func() time.Time
 	window         *hpswindow.Window
 	ataServer      *atapaged.Server
+	atapiCdServer  *atapicd.Service
 
 	prShellStore          *prshell.Store
 	prShellSession        *prshell.Session
@@ -142,7 +146,7 @@ type programService struct {
 	ataBaseCloser  io.Closer
 	dataLayout      computer.DataLayout
 	dataSaveKey     string
-	mediaUnits      [2]programMediaUnitState
+	mediaUnits      [4]programMediaUnitState
 	skipPersistence bool
 	devMode         bool
 	devPersistent   bool
@@ -332,6 +336,10 @@ func (p *programService) fail(err error) error {
 		cancel()
 		p.ataServer = nil
 	}
+	if p.atapiCdServer != nil {
+		p.atapiCdServer.Stop()
+		p.atapiCdServer = nil
+	}
 	if p.ataBaseCloser != nil {
 		_ = p.ataBaseCloser.Close()
 		p.ataBaseCloser = nil
@@ -339,19 +347,24 @@ func (p *programService) fail(err error) error {
 	p.viewMu.Lock()
 	p.activeMediaPaths = [2]string{}
 	p.viewMu.Unlock()
+	if p.window != nil {
+		if p.computer != nil && !p.closed && p.computer.Computer() != nil {
+			holdCtx, holdCancel := context.WithTimeout(context.Background(), time.Second)
+			_ = p.computer.Computer().Hold(holdCtx)
+			holdCancel()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		wErr := p.window.ReleaseAfterQuiesce(ctx)
+		cancel()
+		p.window = nil
+		err = errors.Join(err, wErr)
+	}
 	if p.computer != nil && !p.closed {
 		p.closed = true
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_, cleanup := p.computer.Close(ctx)
 		cancel()
 		err = errors.Join(err, cleanup)
-	}
-	if p.window != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		wErr := p.window.ReleaseAfterQuiesce(ctx)
-		cancel()
-		p.window = nil
-		err = errors.Join(err, wErr)
 	}
 	if p.menu != nil && p.menu.session != nil && !p.menu.closed {
 		p.menu.closed = true
@@ -644,12 +657,13 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	}
 
 	// Before holding execution, capture dirty machine persistence words (which
-	// require unheld execution). Then hold the core to capture writable media.
+	// require unheld execution) and any writable PC floppies over the still-open
+	// HPS window. Then hold the core to capture legacy writable media.
 	var capturedWords []uint16
 	capturedLayout := p.dataLayout
 	capturedSaveKey := p.dataSaveKey
-	var capturedMedia [2][]byte
-	var capturedMediaKeys [2]string
+	var capturedMedia [4][]byte
+	var capturedMediaKeys [4]string
 	if p.computer != nil && !p.closed {
 		c := p.computer.Computer()
 		if !p.skipPersistence && capturedLayout.WordCount > 0 && capturedSaveKey != "" {
@@ -659,23 +673,46 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 			}
 			capturedWords = words
 		}
+		if !p.skipPersistence && p.window != nil && c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy != 0 {
+			for _, u := range []uint8{protocol.PcFloppyUnitA, protocol.PcFloppyUnitB} {
+				st := p.mediaUnits[u]
+				if !st.mounted || st.writeProtected {
+					continue
+				}
+				data, dirty, capErr := capturePCFloppyLocked(control, p, c, u)
+				if capErr != nil {
+					return ComputerObservation{}, p.fail(capErr)
+				}
+				if dirty && len(data) > 0 {
+					capturedMedia[u] = data
+					capturedMediaKeys[u] = p.mediaSaveKey(view.Identity, protocol.PcFloppyRecordUnit, st.baseSHA256)
+				}
+			}
+		}
 		if holdErr := c.Hold(control); holdErr != nil {
 			return ComputerObservation{}, p.fail(holdErr)
 		}
 		if !p.skipPersistence {
-			for u := uint8(0); u < 2; u++ {
-				if p.mediaUnits[u].mounted {
-					data, dirty, capErr := c.CaptureWritableMedia(control, u)
-					if capErr != nil {
-						if errors.Is(capErr, computer.ErrArgument) {
-							continue
-						}
-						return ComputerObservation{}, p.fail(capErr)
+			for u := uint8(0); u < uint8(len(capturedMedia)); u++ {
+				if !p.mediaUnits[u].mounted {
+					continue
+				}
+				if c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy != 0 && protocol.PcFloppyUnit(u) {
+					continue
+				}
+				if c.Capabilities()&cg.FesComputerCapabilityMediaAtaDisk != 0 && u == uint8(cg.FesComputerAtaDiskUnit) {
+					continue
+				}
+				data, dirty, capErr := c.CaptureWritableMedia(control, u)
+				if capErr != nil {
+					if errors.Is(capErr, computer.ErrArgument) {
+						continue
 					}
-					if dirty && len(data) > 0 {
-						capturedMedia[u] = data
-						capturedMediaKeys[u] = p.mediaSaveKey(view.Identity, u, p.mediaUnits[u].baseSHA256)
-					}
+					return ComputerObservation{}, p.fail(capErr)
+				}
+				if dirty && len(data) > 0 {
+					capturedMedia[u] = data
+					capturedMediaKeys[u] = p.mediaSaveKey(view.Identity, u, p.mediaUnits[u].baseSHA256)
 				}
 			}
 		}
@@ -687,6 +724,10 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 		}
 		p.ataServer = nil
 	}
+	if p.atapiCdServer != nil {
+		p.atapiCdServer.Stop()
+		p.atapiCdServer = nil
+	}
 	if p.ataBaseCloser != nil {
 		_ = p.ataBaseCloser.Close()
 		p.ataBaseCloser = nil
@@ -695,21 +736,21 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.activeMediaPaths = [2]string{}
 	p.viewMu.Unlock()
 
+	if p.window != nil {
+		if wErr := p.window.ReleaseAfterQuiesce(control); wErr != nil {
+			p.window = nil
+			return ComputerObservation{}, p.fail(wErr)
+		}
+		p.window = nil
+	}
 	p.closed = true
 	observed, err := p.computer.Close(control)
 	if err != nil || !observed.HoldAcknowledged {
 		return observed, p.fail(errors.Join(err, errors.New("native program service: owned Hold/return incomplete")))
 	}
-	if p.window != nil {
-		if wErr := p.window.ReleaseAfterQuiesce(control); wErr != nil {
-			p.window = nil
-			return observed, p.fail(wErr)
-		}
-		p.window = nil
-	}
 	p.dataLayout = computer.DataLayout{}
 	p.dataSaveKey = ""
-	p.mediaUnits = [2]programMediaUnitState{}
+	p.mediaUnits = [4]programMediaUnitState{}
 	p.skipPersistence = false
 	p.viewMu.Lock()
 	p.devMode = false
@@ -748,7 +789,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 				}
 			}
 		}
-		for u := uint8(0); u < 2; u++ {
+		for u := uint8(0); u < uint8(len(capturedMedia)); u++ {
 			if len(capturedMedia[u]) > 0 && capturedMediaKeys[u] != "" {
 				if saveErr := p.store.SaveMedia(control, capturedMediaKeys[u], capturedMedia[u]); saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
 					if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {
@@ -774,7 +815,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 			if len(capturedWords) > 0 && capturedSaveKey != "" {
 				_ = p.store.SaveMachineWords(control, capturedSaveKey, capturedWords)
 			}
-			for u := uint8(0); u < 2; u++ {
+			for u := uint8(0); u < uint8(len(capturedMedia)); u++ {
 				if len(capturedMedia[u]) > 0 && capturedMediaKeys[u] != "" {
 					_ = p.store.SaveMedia(control, capturedMediaKeys[u], capturedMedia[u])
 				}

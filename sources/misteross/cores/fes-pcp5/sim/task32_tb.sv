@@ -13,8 +13,11 @@ module task32_tb;
     logic [63:0] target_descriptor = 'h004089004fe000f1;
     logic [31:0] return_eip = 'h12345678, old_flags = 'h00004246;
     logic [5:0][15:0] old_segments = {16'h30,16'h28,16'h20,16'h18,16'h10,16'h08};
-    logic [2:0] save_reg, restore_reg;
-    logic [31:0] save_value, restore_value;
+    logic [2:0] save_reg, load_gpr_index;
+    logic [31:0] save_value;
+    logic load_gpr;
+    logic [31:0] incoming_gpr [0:7];
+    always @(posedge clk) if (load_gpr) incoming_gpr[load_gpr_index] <= mem_rdata;
     assign save_value = 32'h11223340 + {29'd0,save_reg};
     logic [31:0] new_base, new_limit, new_cr3, new_eip, new_flags;
     logic [6:0][15:0] new_segments;
@@ -111,9 +114,7 @@ module task32_tb;
                 dword(old_base+'h20)==return_eip && dword(old_base+'h24)==old_flags)
             else $fatal(1,"task pointers or descriptor busy states were wrong");
         for (int i=0;i<8;i++) begin
-            restore_reg=3'(i);
-            #1;
-            assert (restore_value==32'hdabc0000+i && dword(old_base+'h28+4*i)==32'h11223340+i)
+            assert (incoming_gpr[i]==32'hdabc0000+i && dword(old_base+'h28+4*i)==32'h11223340+i)
                 else $fatal(1,"wrong task register %0d",i);
         end
         for (int i=0;i<7;i++) begin

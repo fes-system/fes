@@ -101,6 +101,10 @@ type inputBatchIO interface {
 	WithInputBatch(func(IO) error) error
 }
 
+type sessionDisplayBatchIO interface {
+	WithSessionDisplayBatch(func(IO) error) error
+}
+
 type operation struct {
 	c                            *Computer
 	io                           IO
@@ -111,13 +115,18 @@ type operation struct {
 	exchangeStart                time.Time
 	inExchange                   bool
 	offset, opcode, index, polls uint32
+	maxPolls                     uint32
 	reads, writes                uint32
 }
 
 func (o *operation) limit(reason string, now time.Time) error {
+	maxPolls := o.maxPolls
+	if maxPolls == 0 {
+		maxPolls = o.c.limits.MaxPolls
+	}
 	err := fmt.Errorf("%w: reason=%s operation=%s phase=%s elapsed=%s step=%s limit=%s offset=%#x opcode=%d index=%d polls=%d/%d reads=%d writes=%d",
 		ErrLimit, reason, o.name, o.phase, now.Sub(o.start), now.Sub(o.last), o.timeout,
-		o.offset, o.opcode, o.index, o.polls, o.c.limits.MaxPolls, o.reads, o.writes)
+		o.offset, o.opcode, o.index, o.polls, maxPolls, o.reads, o.writes)
 	if timer, ok := o.io.(AccessTimer); ok {
 		t := timer.LastAccessTiming()
 		return fmt.Errorf("%w access_offset=%#x access_write=%t ownership_before=%s register_io=%s ownership_after=%s access_complete=%t",
@@ -234,7 +243,17 @@ func (o *operation) stable() (snapshot, error) {
 }
 
 func (o *operation) exchange(opcode, index uint32, argument uint16) (uint16, error) {
+	return o.exchangeWithPolls(opcode, index, argument, o.c.limits.MaxPolls, false)
+}
+
+func (o *operation) exchangeWithPolls(opcode, index uint32, argument uint16, maxPolls uint32, slowYield bool) (uint16, error) {
 	c := o.c
+	if maxPolls == 0 {
+		maxPolls = c.limits.MaxPolls
+	}
+	prevMaxPolls := o.maxPolls
+	o.maxPolls = maxPolls
+	defer func() { o.maxPolls = prevMaxPolls }()
 	if err := o.check(); err != nil {
 		return 0, err
 	}
@@ -264,7 +283,7 @@ func (o *operation) exchange(opcode, index uint32, argument uint16) (uint16, err
 	if err := o.check(); err != nil {
 		return 0, err
 	}
-	for poll := uint32(0); poll < c.limits.MaxPolls; poll++ {
+	for poll := uint32(0); poll < maxPolls; poll++ {
 		o.polls = poll + 1
 		s, err = o.stable()
 		if err != nil && err != errChanging {
@@ -288,7 +307,16 @@ func (o *operation) exchange(opcode, index uint32, argument uint16) (uint16, err
 			}
 		}
 		o.phase = "ack-yield"
+		beforeYield := c.limits.Now()
 		c.limits.Yield()
+		if slowYield && c.limits.Now().Sub(beforeYield) < 200*time.Microsecond {
+			timer := time.NewTimer(200 * time.Microsecond)
+			select {
+			case <-o.ctx.Done():
+				timer.Stop()
+			case <-timer.C:
+			}
+		}
 		if err := o.check(); err != nil {
 			return 0, err
 		}
@@ -455,6 +483,19 @@ func (o *operation) withInputBatch(run func() error) error {
 		return run()
 	}
 	return batch.WithInputBatch(func(io IO) error {
+		prev := o.io
+		o.io = io
+		defer func() { o.io = prev }()
+		return run()
+	})
+}
+
+func (o *operation) withSessionDisplayBatch(run func() error) error {
+	batch, ok := o.c.io.(sessionDisplayBatchIO)
+	if !ok {
+		return run()
+	}
+	return batch.WithSessionDisplayBatch(func(io IO) error {
 		prev := o.io
 		o.io = io
 		defer func() { o.io = prev }()

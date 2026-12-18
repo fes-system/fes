@@ -39,6 +39,7 @@ module pcp5_at_memory #(
     output logic [4:0] insn_held_count,
     output logic insn_arriving_head, insn_arriving_ahead,
     output logic [127:0] insn_arriving_line,
+    output logic insn_ahead_held,
     output logic fetch_mmio, fetch_class_ready, fetch_executable,
     // cpu_fetch_hold accompanies a request whose owner decodes from the
     // fetched head and needs those bytes held until the reply.
@@ -390,7 +391,7 @@ module pcp5_at_memory #(
         .insn_bytes,.insn_count,.insn_window,.insn_extent,
         .insn_any,.insn_full,.insn_locked,.insn_held_count,
         .arriving_head(insn_arriving_head),.arriving_ahead(insn_arriving_ahead),
-        .arriving_line(insn_arriving_line),.held_lines
+        .arriving_line(insn_arriving_line),.ahead_held(insn_ahead_held),.held_lines
     );
 
     typedef enum logic [1:0] {AVAILABLE, TRANSFER, MMIO_RESPONSE, CPU_READ_RESPONSE} phase_t;

@@ -5440,13 +5440,19 @@ authority for kit status and lifecycle admission. Scoped Stop and status use
 the corresponding kit record. Library firmware and media bindings, including
 post-Start delivery, use the selected kit's play context.
 
-An active `de25-linux-computer-v1` package on `fes.computer` 1.1 that reports
-`fes.video.session-display` 1.0, `fes.capture.pc386-native` 1.0, and
-`fes.fabric.de25-scanout` 1.3 also exposes DE25 CPU-driven HDMI capture
-control across `POST /v1/session/cpu-hdmi` (target agent under kit-lease and
-maintenance guards) and `POST /api/v1/session/cpu-hdmi` (host API bound by
-captured target, package identity, generation, and `X-FogCast-Session-Id`),
-backed by Protocol 2 `cpu_hdmi_start`, `cpu_hdmi_status`, and `cpu_hdmi_stop`.
+An active `de25-linux-computer-v1` package on `fes.computer` 1.0/1.1 (reporting
+`fes.capture.pc386-native` 1.0 or `fes.capture.de25-native` 1.0) or an active
+`de25-mister-shell-v1` package on `fes.mister-shell` 1.3+ (reporting
+`fes.capture.de25-native` 1.0) that also declares `fes.video.session-display` 1.0
+and `fes.fabric.de25-scanout` 1.3 (`protocol.CpuHdmiCapable`) exposes DE25
+CPU-driven HDMI capture control across `POST /v1/session/cpu-hdmi` (target agent
+under kit-lease and maintenance guards) and `POST /api/v1/session/cpu-hdmi`
+(host API bound by captured target, package identity, generation, and
+`X-FogCast-Session-Id`), backed by Protocol 2 `cpu_hdmi_start`,
+`cpu_hdmi_status`, and `cpu_hdmi_stop`. For `fes.mister-shell` 1.3+, CPU-HDMI
+capture requires `fes.fabric.de25-hps-window` 1.0 and `fes.memory.hps-ddr` 1.0 on
+the DE25 runtime so `fes.capture.de25-native` 1.0 is offered into
+`active_interfaces`.
 Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. Editable HDMI resolution and refresh-rate controls in **Settings › Display** stay read-only unless gated on via `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` until the hardware mode-switch runtime path lands. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`.
 
 On Stop of a running library ZX81 package that requires
@@ -6032,3 +6038,33 @@ is rejected upfront as `invalid_request` without poisoning or disturbing the
 running persona; if a persona without `firmware_path` upload unexpectedly rejects a supplied
 `firmware_path` after probing live capabilities, the detached shell returns
 cleanly to idle without poisoning.
+
+### PC386 ATAPI CD-ROM media (unit 3)
+
+Cores declaring `fes.computer` `1.1` with `fes.media.atapi-cd` `1.0` expose
+a read-only secondary-IDE ATAPI CD-ROM unit (`unit 3`, capability bit `25`)
+for `.iso` images from 2048 B to 900 MiB (`943,718,400` B):
+
+```text
+hostclient / fogcast CLI
+  -> internal/hostapi (POST /api/v1/core-media/cd, PUT /api/v1/library/core-entries/{game_id}/media,
+       POST /api/v1/session/cd/{insert,eject})
+  -> fogcast.Service -> targetclient (X-FogCast-CD-Image on launch,
+       POST /v1/development/insert-media & /v1/development/eject-media for live swaps)
+  -> internal/httpapi + internal/misterruntime (stages immutable .iso in diskImageRoot
+       under Gate D6 Statfs free-space check: avail >= size + 16 MiB)
+  -> mister-runtime (AtapiCdService worker over FES_WINDOW_GRANT_RW_NC DDR window
+       [0x02000000, 0x02500000) + unit-3 fes_computer_mailbox Prepare/Commit/Eject)
+```
+
+Catalog schema v31 adds the read-only `cd` role (`media_role = 'cd'`) alongside
+the existing single-image `core_media` store and multi-disc `core_entry_media_set`
+entries; migration from prior schemas disables foreign-key cascades around the
+`core_entries` rebuild and checks `PRAGMA foreign_key_check` before commit.
+The `pc386` runtime service runs the MMC-1 packet responder on an uncached RW
+grant (`FES_WINDOW_GRANT_RW_NC`) fenced with ARM `dsb sy` barriers and checks
+guest medium-removal locks (`PREVENT/ALLOW MEDIUM REMOVAL`) inside the serialized
+worker before altering mailbox media state. Single-file `.iso` images are
+admitted by host import, launch staging, and live swap today; multi-file `.cue`/`.bin`
+staging is deferred and rejected at host/protocol admission until a resolved
+disc-set staging representation is wired through the target transport.

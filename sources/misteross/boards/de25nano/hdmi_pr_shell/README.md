@@ -209,11 +209,12 @@ the same inputs.
   refuses a directory inside the source tree or overlapping
   `--toolchain-cache-root`. `--no-build-cache` compiles everything and neither
   reads nor writes the cache.
-- Static snapshot entry (`static/<key>.json`): `root_b2.qdb`, the packaged
-  `shell.core.rbf`, the `pr_base_b2` compile row (timing and SOF POF0 evidence)
-  and the `shell.core.rbf` PFG integrity row. Its key is a SHA-256 over the
-  manifest's `static_shell` (static source inputs, tools and parameters), so a
-  persona-only change reuses it.
+- Static snapshot entry (`static/<key>.json`): `root_b2.qdb`, the `pr_base_b2`
+  assembler baselines (`pr_base_b2.slot0.pmsf`, `pr_base_b2.static.msf` and
+  `pr_base_b2.sof`), the packaged `shell.core.rbf`, the `pr_base_b2` compile row
+  (timing and SOF POF0 evidence) and the `shell.core.rbf` PFG integrity row. Its
+  key is a SHA-256 over the manifest's `static_shell` (static source inputs,
+  tools and parameters), so a persona-only change reuses it.
 - Persona entry (`persona/<key>.json`): the persona's `slot0` RBF and its
   compile row (timing, root-partition reuse, `slot0` integrity and POF0). Its key
   binds the static key, `root_qdb_sha256`, the persona spec and the persona's
