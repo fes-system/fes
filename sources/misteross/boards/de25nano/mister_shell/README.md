@@ -97,8 +97,7 @@ A port must meet all of these:
   `pll_calc.best_retune_cascade` picks the frequency that brings every
   setting closest. Quartus cannot cascade an IOPLL into an HVIO IOPLL, so the
   first stage runs at twice that reference, a fabric register (`mid_div`)
-  halves it, and a `GLOBAL` clock buffer (`u_mid_clk_buf`) promotes `mid_clk`
-  onto a global clock spine for `u_hvio.refclk`. Because `u_hvio` leaves
+  halves it and drives `u_hvio.refclk` over the core clock network. Because `u_hvio` leaves
   configuration before `u_s1` locks, `u_reconfig` (`RECAL_ON_INIT=1`) runs a
   full reset and recalibration on `u_hvio` once `s1_ready` rises (and on any
   `s1_ready` re-assertion) and gates `locked` behind `init_done`. The first

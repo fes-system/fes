@@ -780,33 +780,28 @@ def render_core_pll_wrapper(pll, plan):
         ]
         hvio_outs = ", ".join(f".outclk_{o.index}(outclk_{o.index})" for o in pll.outputs)
         if plan["hvio_reconfig"].get("stage1"):
-            # A fixed first IOPLL, halved by mid_div and promoted to a global
-            # clock spine by GLOBAL, makes the HVIO IOPLL's reference over the
-            # core clock network. The sequencer holds the HVIO IOPLL in reset
-            # until the first has settled; because permit_cal is tied high on
-            # HVIO banks during configuration while mid_div is still idle,
-            # u_reconfig (RECAL_ON_INIT=1) runs a full reset + recalibration
-            # once s1_ready rises and holds locked gated until init_done.
+            # A fixed first IOPLL, halved by mid_div, makes the HVIO IOPLL's
+            # reference over the core clock network (gui_use_coreclk = "true").
+            # The sequencer holds the HVIO IOPLL in reset until the first has
+            # settled; because permit_cal is tied high on HVIO banks during
+            # configuration while mid_div is still idle, u_reconfig
+            # (RECAL_ON_INIT=1) runs a full reset + recalibration once s1_ready
+            # rises and holds locked gated until init_done.
             front = (
-                "    wire s1_clk, mid_clk, s1_locked, s1_rst, hvio_rst, s1_ready, hvio_locked;\n"
+                "    wire s1_clk, s1_locked, s1_rst, hvio_rst, s1_ready, hvio_locked;\n"
                 + "    wire cfg_init_done = reconfig_to_pll[20];\n"
                 + "    reg  mid_div = 1'b0;\n"
                 + "    fes_mister_core_pll_s1 u_s1 (\n"
                 + "        .refclk(refclk), .rst(s1_rst), .outclk_0(s1_clk), .locked(s1_locked)\n"
                 + "    );\n"
                 + "    always @(posedge s1_clk) mid_div <= ~mid_div;\n"
-                + "`ifdef SYNTHESIS\n"
-                + "    GLOBAL u_mid_clk_buf (.in(mid_div), .out(mid_clk));\n"
-                + "`else\n"
-                + "    assign mid_clk = mid_div;\n"
-                + "`endif\n"
                 + "    fes_clock_cascade_ctrl #(.LOCK_SETTLE_CYCLES(128), .CAL_SETTLE_CYCLES(64)) u_casc (\n"
                 + "        .ref_clk(refclk), .rst_n(!rst), .pll1_locked(s1_locked), .pll2_locked(1'b1),\n"
                 + "        .pll1_rst(s1_rst), .pll2_permit_cal(), .pll2_rst(hvio_rst),\n"
                 + "        .cascade_locked(s1_ready), .lock_loss_count()\n"
                 + "    );\n"
             )
-            hvio_head = "        .refclk(mid_clk), .rst(hvio_rst), .locked(hvio_locked),\n"
+            hvio_head = "        .refclk(mid_div), .rst(hvio_rst), .locked(hvio_locked),\n"
             tail = (
                 "    assign locked = s1_ready & cfg_init_done & hvio_locked;\n"
                 + "    assign reconfig_from_pll = {54'd0, s1_ready, hvio_locked, avl_rdata};\n"
