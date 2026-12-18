@@ -367,6 +367,9 @@ def tamago_input(path):
 CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'menu', 'z80', 'atari-st', 'ramtest', 'riscv', 'pcxt',
          'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
          'de25-combined')
+# Simulations of runtime (not RTL) inputs: the plan selects them without the
+# fpga lane, whose producer suites they do not need.
+RUNTIME_SIMULATION_CORES = frozenset({'de25-combined'})
 SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
                                    'de25-combined'})
 EXPANSION_ROOT = 'sources/misteross/expansion'
