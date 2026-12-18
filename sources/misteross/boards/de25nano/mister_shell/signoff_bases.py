@@ -17,9 +17,9 @@ SHELL = 'boards/de25nano/mister_shell/'
 # The bases' arguments rest on these files; the record pins them (build.py SOURCES).
 SOURCES = {
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
-        'a24175f1db1f579bbe9bb47bfac0ef2a1e55b88921afb7fe9f345d43cbb694d5',
+        '153cdc092c6c0fa6d91c13e03d718b68e930182e052114e0950620452b7fb2e9',
     'boards/de25nano/scanout/clocks_min.sdc':
-        '4c56c7ececb4fdca1bb7139582179ba0233396cfed4db4e695dee89cf44328cf',
+        '9cdbfc75721bb1e3f76097bcf18b18a12d76c584c6c2cff5470c955c77190874',
 }
 TOGGLE_ASSIGNMENT = ()
 
@@ -75,7 +75,7 @@ PICTURE_SIZE = ('Pixel to transport: the picture size. fes_mister_scaler.v holds
 PUBLISH = ('Core to pixel: the scaler\'s publish toggle into its three-stage pub_sync synchroniser, the '
            'first stage\'s D pin a false path. The design assistant asks for a skew bound on a one-bit toggle.')
 MIN_SCANOUT_GRAY = ('Dual-clock M20K pixel FIFO pointer crossing in fes_de25_min_scanout.v (clk_sys 100 MHz <-> '
-                    'pixel_clk 74.25 MHz): 10-bit Gray-coded write/read pointers change at most one bit per '
+                    'pixel_clk 74.25 MHz): 12-bit Gray-coded write/read pointers change at most one bit per '
                     'source clock and cross two-stage synchronisers (wr_gray_sync0/1, rd_gray_sync0/1). '
                     'clocks_min.sdc cuts launch->stage0 D and bounds total net_delay, data_delay and max_skew '
                     'within 8.000 ns (under one 9.9 ns 100 MHz clock).')
