@@ -106,6 +106,10 @@ PAIR = '''module pc386_port2_pair (
         .fdc_address(fdc_address), .fdc_burstcount(fdc_burstcount), .fdc_read(fdc_read), .fdc_write(fdc_write),
         .fdc_writedata(fdc_writedata), .fdc_byteenable(fdc_byteenable), .fdc_waitrequest(fdc_waitrequest),
         .fdc_readdatavalid(fdc_readdatavalid),
+        .atapi_address(29'd0), .atapi_burstcount(8'd1), .atapi_read(1'b0), .atapi_write(1'b0), .atapi_writedata(64'd0),
+        .atapi_byteenable(8'd0), .atapi_waitrequest(), .atapi_readdatavalid(),
+        .cdda_address(29'd0), .cdda_burstcount(8'd1), .cdda_read(1'b0), .cdda_write(1'b0), .cdda_writedata(64'd0),
+        .cdda_byteenable(8'd0), .cdda_waitrequest(), .cdda_readdatavalid(),
         .address(address), .burstcount(burstcount), .read(read), .write(write), .writedata(writedata),
         .byteenable(byteenable), .waitrequest(waitrequest), .readdatavalid(readdatavalid));
 endmodule

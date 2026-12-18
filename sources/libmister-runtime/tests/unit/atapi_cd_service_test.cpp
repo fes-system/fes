@@ -202,10 +202,69 @@ void TestServiceLifecycleAndGuestLock()
 	assert(ops.closes == 1);
 }
 
+void TestServiceCddaStopBeforeEject()
+{
+	FakeWindowOperations ops(FesComputerAtapiCdWindowBytes);
+	DiskWindow window(ops);
+	AtapiCdService service;
+
+	std::vector<std::uint8_t> audio(20u * 2352u, 0x55);
+	AtapiCdTrack atr;
+	atr.number = 1; atr.control = 0x10; atr.sector_size = 2352; atr.is_audio = true;
+	atr.start_lba = 0; atr.end_lba = 20;
+	assert(service.Start(&window, AtapiCdDisc::FromMemoryFiles({audio}, {atr}, 20)).ok());
+
+	std::uint8_t* const ctrl = ops.memory.data();
+	std::uint8_t tur[12] = {};
+	SendPacket(ctrl, 1, tur);
+	std::uint64_t fw0 = 0;
+	assert(WaitFinal(ctrl, 1, &fw0));
+
+	std::uint8_t play10[12] = {0x45, 0, 0, 0, 0, 0, 0, 0, 10, 0};
+	SendPacket(ctrl, 2, play10);
+	assert(WaitFinal(ctrl, 2, &fw0));
+	assert(((fw0 >> 32) & 0xffu) == FesPc386AtapiCdStatusGood);
+
+	// Wait until worker publishes CddaCtl PlayBit=1.
+	std::uint16_t gen = 0;
+	for (int i = 0; i < 1000; ++i) {
+		const std::uint64_t ctl = ReadLe64(ctrl, FesPc386AtapiCdCddaCtlOffset);
+		if (ctl & FesPc386AtapiCdCddaCtlPlayBit) {
+			gen = static_cast<std::uint16_t>((ctl >> 32) & 0xffffu);
+			break;
+		}
+		std::this_thread::sleep_for(std::chrono::microseconds(200));
+	}
+	assert(gen == 1);
+
+	// Simulated RTL watcher acknowledges idle as soon as PlayBit drops on EjectDisc().
+	std::atomic<bool> stop_watcher{false};
+	std::thread rtl([&]() {
+		while (!stop_watcher.load()) {
+			const std::uint64_t ctl = ReadLe64(ctrl, FesPc386AtapiCdCddaCtlOffset);
+			if ((ctl & FesPc386AtapiCdCddaCtlPlayBit) == 0) {
+				const std::uint16_t g = static_cast<std::uint16_t>((ctl >> 32) & 0xffffu);
+				if (g != 0) {
+					WriteLe64(ctrl, FesPc386AtapiCdCddaStatusOffset,
+						(std::uint64_t(g) << 32) | (std::uint64_t(FesPc386AtapiCdCddaStatusIdleBit) << 48));
+				}
+			}
+			std::this_thread::sleep_for(std::chrono::microseconds(100));
+		}
+	});
+
+	assert(service.EjectDisc(false).ok());
+	assert(!service.HasDisc());
+	stop_watcher.store(true);
+	rtl.join();
+	service.Stop();
+}
+
 } // namespace
 
 int main()
 {
 	TestServiceLifecycleAndGuestLock();
+	TestServiceCddaStopBeforeEject();
 	return 0;
 }

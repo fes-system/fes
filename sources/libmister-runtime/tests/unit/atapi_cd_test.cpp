@@ -354,6 +354,171 @@ void TestWindowServiceRingWrapAndDataOut()
 	assert(svc.device().audio_control().volume[0] == 0x33);
 }
 
+void TestFesCdContainerAndCddaWindowService()
+{
+	// Build a 500-sector FESCD01 image: Track 1 = 20 Mode1/2048 sectors, Track 2 = 2 pregap + 478 audio sectors.
+	constexpr std::uint32_t kDataSectors = 20;
+	constexpr std::uint32_t kPregapSectors = 2;
+	constexpr std::uint32_t kAudioSectors = 478;
+	constexpr std::uint32_t kTotalSectors = kDataSectors + kPregapSectors + kAudioSectors;
+	constexpr std::uint64_t kDataOffset = 4096;
+	constexpr std::uint64_t kAudioOffset = kDataOffset + kDataSectors * 2048ull;
+	constexpr std::uint64_t kPayloadBytes = kDataSectors * 2048ull + kAudioSectors * 2352ull;
+	std::vector<std::uint8_t> img(4096u + kPayloadBytes, 0);
+
+	auto write_le16 = [](std::uint8_t* p, std::uint16_t v) {
+		p[0] = static_cast<std::uint8_t>(v & 0xffu);
+		p[1] = static_cast<std::uint8_t>(v >> 8);
+	};
+	auto write_le32 = [](std::uint8_t* p, std::uint32_t v) {
+		for (int i = 0; i < 4; ++i) p[i] = static_cast<std::uint8_t>((v >> (i * 8)) & 0xffu);
+	};
+	auto write_le64_p = [](std::uint8_t* p, std::uint64_t v) {
+		for (int i = 0; i < 8; ++i) p[i] = static_cast<std::uint8_t>((v >> (i * 8)) & 0xffu);
+	};
+
+	std::memcpy(img.data(), "FESCD01\0", 8);
+	write_le32(img.data() + 8, 1);
+	write_le32(img.data() + 12, 2);
+	write_le32(img.data() + 16, kTotalSectors);
+	write_le32(img.data() + 20, 4096);
+	write_le64_p(img.data() + 24, kPayloadBytes);
+
+	// Track 1
+	std::uint8_t* t1 = img.data() + 32;
+	t1[0] = 1; t1[1] = 0x14; t1[2] = 0;
+	write_le16(t1 + 4, 2048); write_le16(t1 + 6, 0);
+	write_le32(t1 + 8, 0); write_le32(t1 + 12, 0); write_le32(t1 + 16, kDataSectors);
+	write_le64_p(t1 + 24, kDataOffset);
+
+	// Track 2
+	std::uint8_t* t2 = img.data() + 32 + 40;
+	t2[0] = 2; t2[1] = 0x10; t2[2] = 1;
+	write_le16(t2 + 4, 2352); write_le16(t2 + 6, 0);
+	write_le32(t2 + 8, kDataSectors);
+	write_le32(t2 + 12, kDataSectors + kPregapSectors);
+	write_le32(t2 + 16, kTotalSectors);
+	write_le64_p(t2 + 24, kAudioOffset);
+
+	for (std::uint32_t s = 0; s < kDataSectors; ++s) {
+		img[kDataOffset + s * 2048u] = static_cast<std::uint8_t>(0x30 + s);
+	}
+	for (std::uint32_t s = 0; s < kAudioSectors; ++s) {
+		std::uint8_t* sec = img.data() + kAudioOffset + s * 2352u;
+		sec[0] = static_cast<std::uint8_t>(s & 0xffu);
+		sec[1] = static_cast<std::uint8_t>((s >> 8) & 0xffu);
+		sec[2351] = 0x77;
+	}
+
+	char tmpl[] = "/tmp/fes-cd-bin-XXXXXX";
+	const int fd = mkstemp(tmpl);
+	assert(fd >= 0);
+	const std::size_t wr = static_cast<std::size_t>(write(fd, img.data(), img.size()));
+	close(fd);
+	assert(wr == img.size());
+
+	std::unique_ptr<AtapiCdDisc> disc;
+	std::string err;
+	assert(AtapiCdDisc::OpenFile(tmpl, &disc, &err));
+	assert(disc != nullptr && disc->total_sectors() == kTotalSectors && disc->tracks().size() == 2);
+	std::remove(tmpl);
+
+	std::vector<std::uint8_t> region(AtapiCdWindowService::kRequiredRegionBytes, 0);
+	AtapiCdWindowService svc;
+	svc.device().InsertDisc(std::move(disc));
+	svc.Init(region.data(), region.size());
+
+	auto post_req = [&](std::uint32_t seq, const std::uint8_t cdb[12]) {
+		std::uint64_t lo = 0, hi = 0;
+		for (int i = 0; i < 8; ++i) lo |= std::uint64_t(cdb[i]) << (i * 8);
+		for (int i = 0; i < 4; ++i) hi |= std::uint64_t(cdb[8 + i]) << (i * 8);
+		WriteLe64(region.data(), FesPc386AtapiCdRequestOffset + 8, lo);
+		WriteLe64(region.data(), FesPc386AtapiCdRequestOffset + 16, hi);
+		WriteLe64(region.data(), FesPc386AtapiCdConsumedOffset, std::uint64_t(seq) << 32);
+		WriteLe64(region.data(), FesPc386AtapiCdRequestOffset,
+			std::uint64_t(seq) | (std::uint64_t(2048) << 32));
+	};
+
+	const std::uint8_t tur[12] = {0x00};
+	post_req(1, tur);
+	svc.Poll(region.data(), region.size()); // clears Unit Attention
+
+	// PLAY AUDIO(10) on track 2 for 460 sectors (> 445-slot ring -> forces refill & wrap).
+	const std::uint32_t play_start = kDataSectors + kPregapSectors;
+	const std::uint16_t play_len = 460;
+	const std::uint8_t play10[12] = {
+		0x45, 0,
+		0, 0, 0, static_cast<std::uint8_t>(play_start),
+		0, static_cast<std::uint8_t>(play_len >> 8), static_cast<std::uint8_t>(play_len & 0xff), 0
+	};
+	post_req(2, play10);
+	svc.Poll(region.data(), region.size());
+
+	assert(svc.cdda_active());
+	const std::uint64_t ctl0 = ReadLe64(region.data(), FesPc386AtapiCdCddaCtlOffset);
+	assert((ctl0 & FesPc386AtapiCdCddaCtlPlayBit) != 0);
+	assert((ctl0 & FesPc386AtapiCdCddaCtlPauseBit) == 0);
+	const std::uint16_t gen1 = static_cast<std::uint16_t>((ctl0 >> 32) & 0xffffu);
+	assert(gen1 == 1);
+	const std::uint64_t range1 = ReadLe64(region.data(), FesPc386AtapiCdCddaRangeOffset);
+	assert(static_cast<std::uint32_t>(range1) == play_start && static_cast<std::uint32_t>(range1 >> 32) == play_len);
+
+	// Initial watermark = 75 sectors produced.
+	const std::uint64_t prod1 = ReadLe64(region.data(), FesPc386AtapiCdCddaProducedOffset);
+	assert(static_cast<std::uint32_t>(prod1) == FesPc386AtapiCdCddaStartWatermark);
+	assert(static_cast<std::uint16_t>(prod1 >> 32) == gen1);
+
+	// Simulate core consuming 30 sectors and verify live READ SUB-CHANNEL sees LBA = play_start + 30.
+	WriteLe64(region.data(), FesPc386AtapiCdCddaPositionOffset,
+		std::uint64_t(30) | (std::uint64_t(gen1) << 48));
+	for (int i = 0; i < 30; ++i) svc.Poll(region.data(), region.size());
+	assert(static_cast<std::uint32_t>(ReadLe64(region.data(), FesPc386AtapiCdCddaProducedOffset)) == play_len);
+
+	const std::uint8_t subq[12] = {0x42, 0, 0x40, 0x01, 0, 0, 0, 0, 16, 0};
+	post_req(3, subq);
+	svc.Poll(region.data(), region.size());
+	const std::uint8_t* data_ring = region.data() + (FesPc386AtapiCdRingOffset - FesPc386AtapiCdControlOffset);
+	assert(data_ring[1] == AtapiCdDevice::kAudioPlaying);
+	assert(data_ring[6] == 2); // Track 2
+	assert(ReadBe32(&data_ring[8]) == play_start + 30u);
+	assert(ReadBe32(&data_ring[12]) == 30u);
+
+	// Check wrapped slot (sector 450 -> slot 450 % 445 = 5) in CD-DA ring.
+	const std::uint8_t* cdda_ring = region.data() + (FesPc386AtapiCdCddaOffset - FesPc386AtapiCdControlOffset);
+	const std::uint8_t* slot5 = cdda_ring + 5u * 2352u;
+	assert(slot5[0] == static_cast<std::uint8_t>(450u & 0xffu) &&
+		slot5[1] == static_cast<std::uint8_t>((450u >> 8) & 0xffu));
+
+	// PAUSE sets PauseBit, then PLAY AUDIO replaces range using gen idle handshake.
+	const std::uint8_t pause[12] = {0x4b};
+	post_req(4, pause);
+	svc.Poll(region.data(), region.size());
+	assert((ReadLe64(region.data(), FesPc386AtapiCdCddaCtlOffset) & FesPc386AtapiCdCddaCtlPauseBit) != 0);
+
+	const std::uint8_t play_new[12] = {0x45, 0, 0, 0, 0, static_cast<std::uint8_t>(play_start + 5), 0, 0, 4, 0};
+	post_req(5, play_new);
+	svc.Poll(region.data(), region.size());
+	// PlayBit cleared while waiting for gen1 idle.
+	assert((ReadLe64(region.data(), FesPc386AtapiCdCddaCtlOffset) & FesPc386AtapiCdCddaCtlPlayBit) == 0);
+	WriteLe64(region.data(), FesPc386AtapiCdCddaStatusOffset,
+		(std::uint64_t(gen1) << 32) | (std::uint64_t(FesPc386AtapiCdCddaStatusIdleBit) << 48));
+	svc.Poll(region.data(), region.size());
+	const std::uint64_t ctl2 = ReadLe64(region.data(), FesPc386AtapiCdCddaCtlOffset);
+	assert((ctl2 & FesPc386AtapiCdCddaCtlPlayBit) != 0);
+	assert(((ctl2 >> 32) & 0xffffu) == 2u);
+	assert(static_cast<std::uint32_t>(ReadLe64(region.data(), FesPc386AtapiCdCddaProducedOffset)) == 4u);
+
+	// Natural completion on DoneBit clears PlayBit and sets kAudioCompleted.
+	WriteLe64(region.data(), FesPc386AtapiCdCddaPositionOffset,
+		std::uint64_t(4) | (2ull << 48));
+	WriteLe64(region.data(), FesPc386AtapiCdCddaStatusOffset,
+		(2ull << 32) | (std::uint64_t(FesPc386AtapiCdCddaStatusIdleBit | FesPc386AtapiCdCddaStatusDoneBit) << 48));
+	svc.Poll(region.data(), region.size());
+	assert(!svc.cdda_active());
+	assert((ReadLe64(region.data(), FesPc386AtapiCdCddaCtlOffset) & FesPc386AtapiCdCddaCtlPlayBit) == 0);
+	assert(svc.device().audio_status() == AtapiCdDevice::kAudioCompleted);
+}
+
 } // namespace
 
 int main()
@@ -362,5 +527,6 @@ int main()
 	TestCueParsingAndMixedMode();
 	TestCommandsAndState();
 	TestWindowServiceRingWrapAndDataOut();
+	TestFesCdContainerAndCddaWindowService();
 	return 0;
 }

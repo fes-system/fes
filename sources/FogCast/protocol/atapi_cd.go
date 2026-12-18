@@ -1,7 +1,12 @@
 package protocol
 
 import (
+	"bytes"
+	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,14 +19,21 @@ import (
 // HPS DDR [0x02000000, 0x02500000) while execution runs. Read-only, no save
 // record.
 const (
-	// CDRole is the library media role of an ISO CD-ROM image (.iso).
-	CDRole            = "cd"
-	AtapiCdUnit       = uint8(generated.FesComputerAtapiCdUnit)
-	AtapiCdMinBytes   = int64(generated.FesComputerAtapiCdMinBytes)
-	AtapiCdMaxBytes   = int64(generated.FesComputerAtapiCdMaxBytes)
+	// CDRole is the library media role of an ISO or canonical FESCD01 CUE/BIN disc image.
+	CDRole             = "cd"
+	AtapiCdUnit        = uint8(generated.FesComputerAtapiCdUnit)
+	AtapiCdMinBytes    = int64(generated.FesComputerAtapiCdMinBytes)
+	AtapiCdMaxBytes    = int64(generated.FesComputerAtapiCdMaxBytes)
 	AtapiCdSectorBytes = uint32(generated.FesComputerAtapiCdSectorBytes)
+	// FESCD01 container header constants matching runtime OpenFesCd.
+	FesCdMagic       = "FESCD01\x00"
+	FesCdVersion     = 1
+	FesCdHeaderBytes = 4096
+	FesCdTrackBytes  = 40
+	FesCdMaxSectors  = 450000
+	maxCueSheetBytes = 1 << 20
 	// CDImageHeader carries the optional staged CD digest on launch as "3:<sha256>".
-	CDImageHeader        = "X-FogCast-CD-Image"
+	CDImageHeader          = "X-FogCast-CD-Image"
 	StagedCdCorruptMessage = "the staged CD image was corrupt and has been removed; launch again to stage it again"
 	CDTrayLockedMessage    = "the ATAPI CD tray is locked by the guest OS"
 )
@@ -45,12 +57,13 @@ func AdmitAtapiCdSize(size int64) bool {
 	return size >= AtapiCdMinBytes && size <= AtapiCdMaxBytes
 }
 
-// AdmitAtapiCdName accepts .iso image basenames.
+// AdmitAtapiCdName accepts .iso and .cue image basenames.
 func AdmitAtapiCdName(name string) bool {
 	if name == "" || strings.ContainsAny(name, `/\`) {
 		return false
 	}
-	return strings.EqualFold(filepath.Ext(name), ".iso")
+	ext := strings.ToLower(filepath.Ext(name))
+	return ext == ".iso" || ext == ".cue"
 }
 
 // StagedCD names an immutable CD-ROM image staged on the kit by digest.
@@ -79,7 +92,7 @@ func CdImageRequestError() *APIError {
 	return &APIError{
 		Code:    CodeBadRequest,
 		Phase:   "request",
-		Message: fmt.Sprintf("CD media requires an .iso image from %d bytes to %d MiB", AtapiCdMinBytes, AtapiCdMaxBytes>>20),
+		Message: fmt.Sprintf("CD media requires an .iso or .cue/.bin image from %d bytes to %d MiB", AtapiCdMinBytes, AtapiCdMaxBytes>>20),
 	}
 }
 
@@ -88,6 +101,7 @@ type CueTrack struct {
 	Number     uint8
 	Type       string // MODE1/2048, MODE1/2352, MODE2/2352, AUDIO
 	StartLBA   uint32
+	EndLBA     uint32
 	PregapLBA  uint32
 	File       string
 	FileOffset int64
@@ -282,19 +296,264 @@ func ParseCueSheet(cueText string, fileSize func(name string) (int64, error)) ([
 		} else {
 			nextFileSectors = (tr.fileSize - fileOffset) / tr.sectorSize
 		}
+		if uint64(nextFileSectors) > uint64(FesCdMaxSectors)-uint64(startLBA) {
+			return nil, &CueSheetError{Line: tr.line, Message: fmt.Sprintf("track %d exceeds maximum CD sector count", tr.number)}
+		}
+		endLBA := startLBA + uint32(nextFileSectors)
 		out = append(out, CueTrack{
 			Number:     tr.number,
 			Type:       tr.trackType,
 			StartLBA:   startLBA,
+			EndLBA:     endLBA,
 			PregapLBA:  pregap,
 			File:       tr.file,
 			FileOffset: fileOffset,
 			SectorSize: tr.sectorSize,
 			IsAudio:    tr.isAudio,
 		})
-		discLBA = startLBA + uint32(nextFileSectors)
+		discLBA = endLBA
 	}
 	return out, nil
+}
+
+// CueBackingFile is one deduplicated backing .bin file in a FESCD01 image.
+type CueBackingFile struct {
+	Path   string
+	Offset int64
+	Size   int64
+}
+
+// CueDiscPlan describes a validated .cue sheet plus its backing files ready for FESCD01 streaming.
+type CueDiscPlan struct {
+	Header     [FesCdHeaderBytes]byte
+	Files      []CueBackingFile
+	Tracks     []CueTrack
+	TotalBytes int64
+}
+
+func confinedCueReference(raw string) (string, bool) {
+	cleaned := strings.ReplaceAll(strings.TrimSpace(raw), `\`, "/")
+	if cleaned == "" || strings.HasPrefix(cleaned, "/") {
+		return "", false
+	}
+	if len(cleaned) >= 2 && cleaned[1] == ':' && ((cleaned[0] >= 'a' && cleaned[0] <= 'z') || (cleaned[0] >= 'A' && cleaned[0] <= 'Z')) {
+		return "", false
+	}
+	parts := strings.Split(cleaned, "/")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p == "" || p == "." {
+			continue
+		}
+		if p == ".." {
+			return "", false
+		}
+		out = append(out, p)
+	}
+	if len(out) == 0 {
+		return "", false
+	}
+	return filepath.Join(out...), true
+}
+
+// PlanCueDisc parses and validates a .cue sheet and its companion .bin files on disk
+// and prepares a canonical FESCD01 container header without loading the payloads into RAM.
+func PlanCueDisc(cuePath string) (*CueDiscPlan, error) {
+	info, err := os.Lstat(cuePath)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxCueSheetBytes {
+		return nil, &APIError{Code: CodeBadRequest, Phase: "request", Message: "CUE sheet must be a regular non-empty file up to 1 MiB"}
+	}
+	raw, err := os.ReadFile(cuePath)
+	if err != nil {
+		return nil, &APIError{Code: CodeBadRequest, Phase: "request", Message: fmt.Sprintf("cannot read CUE sheet: %v", err)}
+	}
+	baseDir := filepath.Dir(cuePath)
+	var files []CueBackingFile
+	fileIndex := map[string]int{}
+	var payloadBytes int64
+
+	tracks, err := ParseCueSheet(string(raw), func(name string) (int64, error) {
+		rel, ok := confinedCueReference(name)
+		if !ok {
+			return 0, fmt.Errorf("disallowed relative path %q", name)
+		}
+		if idx, exists := fileIndex[rel]; exists {
+			return files[idx].Size, nil
+		}
+		full := filepath.Join(baseDir, rel)
+		st, statErr := os.Lstat(full)
+		if statErr != nil || !st.Mode().IsRegular() || st.Size() <= 0 {
+			return 0, errors.New("missing or non-regular file")
+		}
+		if payloadBytes > AtapiCdMaxBytes-FesCdHeaderBytes-st.Size() {
+			return 0, fmt.Errorf("CUE disc exceeds %d MiB limit", AtapiCdMaxBytes>>20)
+		}
+		idx := len(files)
+		files = append(files, CueBackingFile{
+			Path:   full,
+			Offset: FesCdHeaderBytes + payloadBytes,
+			Size:   st.Size(),
+		})
+		fileIndex[rel] = idx
+		payloadBytes += st.Size()
+		return st.Size(), nil
+	})
+	if err != nil {
+		return nil, &APIError{Code: CodeBadRequest, Phase: "request", Message: err.Error()}
+	}
+	if len(tracks) == 0 || payloadBytes <= 0 {
+		return nil, &APIError{Code: CodeBadRequest, Phase: "request", Message: "CUE sheet contains no disc tracks"}
+	}
+	totalSectors := tracks[len(tracks)-1].EndLBA
+	if totalSectors == 0 || totalSectors > FesCdMaxSectors {
+		return nil, &APIError{Code: CodeBadRequest, Phase: "request", Message: "CUE disc sector count is outside the unit limits"}
+	}
+	for i := 1; i < len(tracks); i++ {
+		if tracks[i].Number <= tracks[i-1].Number {
+			return nil, &APIError{Code: CodeBadRequest, Phase: "request", Message: fmt.Sprintf("track %d is out of order", tracks[i].Number)}
+		}
+	}
+
+	var plan CueDiscPlan
+	plan.Files = files
+	plan.Tracks = tracks
+	plan.TotalBytes = FesCdHeaderBytes + payloadBytes
+	copy(plan.Header[0:8], []byte(FesCdMagic))
+	binary.LittleEndian.PutUint32(plan.Header[8:12], FesCdVersion)
+	binary.LittleEndian.PutUint32(plan.Header[12:16], uint32(len(tracks)))
+	binary.LittleEndian.PutUint32(plan.Header[16:20], totalSectors)
+	binary.LittleEndian.PutUint32(plan.Header[20:24], FesCdHeaderBytes)
+	binary.LittleEndian.PutUint64(plan.Header[24:32], uint64(payloadBytes))
+
+	for i, tr := range tracks {
+		rel, _ := confinedCueReference(tr.File)
+		bf := files[fileIndex[rel]]
+		e := plan.Header[32+i*FesCdTrackBytes:]
+		e[0] = tr.Number
+		if tr.IsAudio {
+			e[1] = 0x10
+			e[2] = 0x01
+		} else {
+			e[1] = 0x14
+			e[2] = 0x00
+		}
+		var userOffset uint16
+		switch strings.ToUpper(tr.Type) {
+		case "MODE1/2352":
+			userOffset = 16
+		case "MODE2/2352":
+			userOffset = 24
+		}
+		binary.LittleEndian.PutUint16(e[4:6], uint16(tr.SectorSize))
+		binary.LittleEndian.PutUint16(e[6:8], userOffset)
+		binary.LittleEndian.PutUint32(e[8:12], tr.PregapLBA)
+		binary.LittleEndian.PutUint32(e[12:16], tr.StartLBA)
+		binary.LittleEndian.PutUint32(e[16:20], tr.EndLBA)
+		binary.LittleEndian.PutUint64(e[24:32], uint64(bf.Offset+tr.FileOffset))
+	}
+	if err := ValidateFesCdHeader(plan.Header[:], plan.TotalBytes); err != nil {
+		return nil, &APIError{Code: CodeBadRequest, Phase: "request", Message: err.Error()}
+	}
+	return &plan, nil
+}
+
+// OpenCueDiscStream returns an io.ReadCloser streaming the 4 KiB FESCD01 header
+// followed by each deduplicated .bin file with O(1) memory overhead.
+func OpenCueDiscStream(plan *CueDiscPlan) (io.ReadCloser, error) {
+	if plan == nil {
+		return nil, errors.New("nil cue disc plan")
+	}
+	readers := make([]io.Reader, 0, 1+len(plan.Files))
+	closers := make([]io.Closer, 0, len(plan.Files))
+	readers = append(readers, bytes.NewReader(plan.Header[:]))
+	for _, bf := range plan.Files {
+		f, err := os.Open(bf.Path)
+		if err != nil {
+			for _, c := range closers {
+				_ = c.Close()
+			}
+			return nil, err
+		}
+		closers = append(closers, f)
+		readers = append(readers, io.LimitReader(f, bf.Size))
+	}
+	return &multiReadCloser{
+		reader:  io.MultiReader(readers...),
+		closers: closers,
+	}, nil
+}
+
+type multiReadCloser struct {
+	reader  io.Reader
+	closers []io.Closer
+}
+
+func (m *multiReadCloser) Read(p []byte) (int, error) {
+	return m.reader.Read(p)
+}
+
+func (m *multiReadCloser) Close() error {
+	var first error
+	for _, c := range m.closers {
+		if err := c.Close(); err != nil && first == nil {
+			first = err
+		}
+	}
+	m.closers = nil
+	return first
+}
+
+// ValidateFesCdHeader checks a 4 KiB FESCD01 header against totalSize.
+func ValidateFesCdHeader(hdr []byte, totalSize int64) error {
+	if len(hdr) < FesCdHeaderBytes || totalSize <= FesCdHeaderBytes || totalSize > AtapiCdMaxBytes {
+		return errors.New("invalid FESCD01 header or container size")
+	}
+	if string(hdr[0:8]) != FesCdMagic {
+		return errors.New("invalid FESCD01 magic")
+	}
+	version := binary.LittleEndian.Uint32(hdr[8:12])
+	trackCount := binary.LittleEndian.Uint32(hdr[12:16])
+	totalSectors := binary.LittleEndian.Uint32(hdr[16:20])
+	headerBytes := binary.LittleEndian.Uint32(hdr[20:24])
+	payloadBytes := binary.LittleEndian.Uint64(hdr[24:32])
+	if version != FesCdVersion || headerBytes != FesCdHeaderBytes ||
+		trackCount < 1 || trackCount > 99 ||
+		totalSectors < 1 || totalSectors > FesCdMaxSectors ||
+		payloadBytes == 0 || payloadBytes > uint64(totalSize)-FesCdHeaderBytes ||
+		uint64(headerBytes)+payloadBytes != uint64(totalSize) {
+		return errors.New("invalid FESCD01 metadata")
+	}
+	var expectedPrevEnd uint32
+	var prevNum uint8
+	for i := 0; i < int(trackCount); i++ {
+		e := hdr[32+i*FesCdTrackBytes:]
+		num := e[0]
+		isAudio := (e[2] & 0x01) != 0
+		sectorSize := binary.LittleEndian.Uint16(e[4:6])
+		userOffset := binary.LittleEndian.Uint16(e[6:8])
+		pregap := binary.LittleEndian.Uint32(e[8:12])
+		start := binary.LittleEndian.Uint32(e[12:16])
+		end := binary.LittleEndian.Uint32(e[16:20])
+		dataOffset := binary.LittleEndian.Uint64(e[24:32])
+		validMode := (!isAudio && sectorSize == 2048 && userOffset == 0) ||
+			(!isAudio && sectorSize == 2352 && (userOffset == 16 || userOffset == 24)) ||
+			(isAudio && sectorSize == 2352 && userOffset == 0)
+		if num < 1 || num > 99 || num <= prevNum || !validMode ||
+			pregap != expectedPrevEnd || pregap > start || start > end || end > totalSectors ||
+			dataOffset < FesCdHeaderBytes || dataOffset > uint64(totalSize) {
+			return fmt.Errorf("invalid FESCD01 track %d", i+1)
+		}
+		trackBytes := uint64(end-start) * uint64(sectorSize)
+		if trackBytes > uint64(totalSize)-dataOffset {
+			return fmt.Errorf("FESCD01 track %d extends past EOF", i+1)
+		}
+		prevNum = num
+		expectedPrevEnd = end
+	}
+	if expectedPrevEnd != totalSectors {
+		return errors.New("FESCD01 total_sectors mismatch")
+	}
+	return nil
 }
 
 func splitCueFields(line string) []string {

@@ -52,6 +52,8 @@ public:
 		std::string* error = nullptr);
 	static bool OpenCue(const std::string& cue_path, std::unique_ptr<AtapiCdDisc>* out,
 		std::string* error = nullptr);
+	static bool OpenFesCd(const std::string& path, std::unique_ptr<AtapiCdDisc>* out,
+		std::string* error = nullptr);
 	static std::unique_ptr<AtapiCdDisc> FromIsoBytes(std::vector<std::uint8_t> iso_bytes);
 	static std::unique_ptr<AtapiCdDisc> FromMemoryFiles(
 		std::vector<std::vector<std::uint8_t>> files,
@@ -132,9 +134,13 @@ public:
 	std::uint8_t ascq() const { return ascq_; }
 
 	AudioStatus audio_status() const { return audio_status_; }
+	std::uint32_t audio_start_lba() const { return audio_start_lba_; }
 	std::uint32_t audio_lba() const { return audio_lba_; }
 	std::uint32_t audio_end_lba() const { return audio_end_lba_; }
+	std::uint32_t audio_play_seq() const { return audio_play_seq_; }
+	std::uint32_t audio_command_epoch() const { return audio_command_epoch_; }
 	void SetAudioPosition(std::uint32_t lba, AudioStatus status);
+	void SyncAudioPosition(std::uint32_t lba, bool completed);
 	const AtapiCdAudioControlPage& audio_control() const { return audio_control_; }
 	const AtapiCdDisc* disc() const { return disc_.get(); }
 
@@ -167,17 +173,20 @@ private:
 
 	std::uint32_t current_lba_ = 0;
 	AudioStatus audio_status_ = kAudioNoStatus;
+	std::uint32_t audio_start_lba_ = 0;
 	std::uint32_t audio_lba_ = 0;
 	std::uint32_t audio_end_lba_ = 0;
+	std::uint32_t audio_play_seq_ = 0;
+	std::uint32_t audio_command_epoch_ = 0;
 	AtapiCdAudioControlPage audio_control_;
 };
 
-// Services the shared HPS DDR ATAPI CD control page and data ring.
+// Services the shared HPS DDR ATAPI CD control page and rings.
 // region_base must point to window offset FesPc386AtapiCdControlOffset (0x02000000)
-// with at least FesPc386AtapiCdControlBytes + FesPc386AtapiCdRingBytes (4 MiB).
+// covering control page, data ring and CD-DA ring (5 MiB = 0x00500000).
 class AtapiCdWindowService {
 public:
-	static constexpr std::size_t kRequiredRegionBytes = 0x00400000u;
+	static constexpr std::size_t kRequiredRegionBytes = 0x00500000u;
 
 	AtapiCdDevice& device() { return device_; }
 	const AtapiCdDevice& device() const { return device_; }
@@ -185,15 +194,31 @@ public:
 	void Init(std::uint8_t* region_base, std::size_t region_bytes);
 	bool UpdateHostStatus(std::uint8_t* region_base, std::size_t region_bytes);
 	bool Poll(std::uint8_t* region_base, std::size_t region_bytes);
+	bool StopAudioAndWaitIdle(std::uint8_t* region_base, std::size_t region_bytes,
+		unsigned timeout_ms = 100);
 
 	std::uint32_t last_seq() const { return last_seq_; }
 	bool command_active() const { return active_; }
+	bool cdda_active() const { return cdda_state_ != CddaState::kIdle; }
 
 private:
+	enum class CddaState {
+		kIdle,
+		kPlaying,
+		kPaused,
+		kStopping,
+		kStoppingForStart,
+	};
+
 	void PublishFinal(std::uint8_t* region_base, std::uint32_t seq,
 		const AtapiCdCommandResult& result);
 	bool PumpDataIn(std::uint8_t* region_base);
 	bool PumpDataOut(std::uint8_t* region_base);
+	void WriteCddaCtl(std::uint8_t* region_base, bool play, bool pause) const;
+	bool RefillCddaRing(std::uint8_t* region_base, std::uint32_t max_sectors);
+	void StartCddaRange(std::uint8_t* region_base, std::uint32_t start_lba,
+		std::uint32_t end_lba, bool paused);
+	bool PollCdda(std::uint8_t* region_base);
 
 	AtapiCdDevice device_;
 	std::uint32_t last_seq_ = 0;
@@ -206,6 +231,16 @@ private:
 	std::uint32_t produced_ = 0;
 	std::uint32_t ring_pos_ = 0;
 	std::vector<std::uint8_t> data_out_buf_;
+
+	CddaState cdda_state_ = CddaState::kIdle;
+	std::uint16_t cdda_gen_ = 0;
+	std::uint32_t cdda_start_lba_ = 0;
+	std::uint32_t cdda_end_lba_ = 0;
+	std::uint32_t cdda_length_ = 0;
+	std::uint32_t cdda_produced_ = 0;
+	std::uint32_t cdda_consumed_ = 0;
+	std::uint32_t synced_play_seq_ = 0;
+	std::uint32_t synced_audio_epoch_ = 0;
 };
 
 } // namespace native

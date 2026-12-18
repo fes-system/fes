@@ -48,16 +48,17 @@ TABLE = 'boards/de25nano/pc386/signoff_bases.py'
 # mixer, and pc386_atapi all run synchronously in clk and add zero new CDC
 # crossings. Each fit checks its reported crossings against the same constraints
 # and bases.
-# pc386_at_core and pc386_machine pass the synchronous cd_hold wire to pc386_atapi without altering any CDC handshake.
+# pc386_at_core and pc386_machine pass the synchronous cd_hold wire to pc386_atapi and pc386_cdda without altering any CDC handshake.
+# pc386_cdda, CT1745 CD-audio mixer gains, and stereo CD-DA mixing run synchronously in clk and add zero new CDC crossings.
 SOURCES = {
     'cores/fes-common/rtl/i386/fes_i386_cpu.sv': '0db4e61844acc19b3c949f731615f9c4bd6688449c8b78b952b8c62e03ef5e75',
     'cores/fes-pc386/rtl/pc386_at_core.sv': '0e110beccbc318084a5b6eb4c92aef15f4324f888730ec660a570e6e670f13db',
     'cores/fes-pc386/rtl/pc386_presenter.sv': 'aed6df2bcb71cf1d975d5591d20d3c35258a25839743f088f9a29bc028a251b3',
     'cores/fes-pc386/rtl/pc386_vga_scanout.sv': 'd4e15fd374318670da8bd28a41e10ef150cb78c2aa5a3c9d603db0e45636e3be',
     'cores/fes-pc386/rtl/pc386_snapshot.sv': '795254ffa671badf5c158abdc4b660461ad239683030546f4c5a9fd7bc5237c4',
-    'cores/fes-pc386/rtl/pc386_machine.sv': '809f8a437205796649207af4cfeebe10c5dd5b7a868439a4ca4387f392e86e15',
+    'cores/fes-pc386/rtl/pc386_machine.sv': '6ce361e808007b279a39518da7736cb282f6420dc1e18f378707041ea518f99c',
     'cores/fes-pc386/rtl/pc386_io.sv': '2fdd7aedbb19c3f542636018b3fe920e6bb6540cd28c8abed6e8520ea20ca8f2',
-    'cores/fes-pc386/rtl/pc386_audio.sv': '48e9d081512140af1dce256e3cf3acc0557f82c691012b03d4b6c0becd588d3f',
+    'cores/fes-pc386/rtl/pc386_audio.sv': '5043e528a777ce11b8806d3d77660d8a6113484136585cc80d6795fa602b74c0',
     'boards/de25nano/pc386/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
     'boards/de25nano/scanout/fes_de25_min_scanout.v':

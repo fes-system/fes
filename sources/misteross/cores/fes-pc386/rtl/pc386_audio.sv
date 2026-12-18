@@ -35,6 +35,7 @@ module pc386_audio #(
     output wire dack16_done,
     output wire [15:0] dack16_rdata,
     // Mixer
+    input wire signed [15:0] cdda_left, cdda_right,
     input wire speaker,
     input wire request,                                // 48 kHz frame request
     output wire sample_valid,
@@ -59,7 +60,7 @@ module pc386_audio #(
     wire [7:0] dsp_rdata;
     wire dsp_irq;
     wire signed [15:0] dsp_left, dsp_right;
-    wire [4:0] mix_master_l, mix_master_r, mix_voice_l, mix_voice_r, mix_fm_l, mix_fm_r;
+    wire [4:0] mix_master_l, mix_master_r, mix_voice_l, mix_voice_r, mix_fm_l, mix_fm_r, mix_cd_l, mix_cd_r;
     wire [1:0] mix_spk_vol;
     pc386_sb #(.RESET_US(DSP_RESET_US)) dsp (
         .clk(clk), .reset(reset), .us_tick(us_tick),
@@ -73,6 +74,7 @@ module pc386_audio #(
         .mix_master_l(mix_master_l), .mix_master_r(mix_master_r),
         .mix_voice_l(mix_voice_l), .mix_voice_r(mix_voice_r),
         .mix_fm_l(mix_fm_l), .mix_fm_r(mix_fm_r),
+        .mix_cd_l(mix_cd_l), .mix_cd_r(mix_cd_r),
         .mix_spk_vol(mix_spk_vol)
     );
     assign rdata = select_opl2 ? opl2_rdata : dsp_rdata;
@@ -87,10 +89,12 @@ module pc386_audio #(
         else if (opl2_valid) opl2_held <= opl2_sample;
     pc386_mixer mixer (
         .clk(clk), .reset(reset), .request(request),
-        .opl2(opl2_held), .dsp_left(dsp_left), .dsp_right(dsp_right), .speaker(speaker),
+        .opl2(opl2_held), .dsp_left(dsp_left), .dsp_right(dsp_right),
+        .cdda_left(cdda_left), .cdda_right(cdda_right), .speaker(speaker),
         .mix_master_l(mix_master_l), .mix_master_r(mix_master_r),
         .mix_voice_l(mix_voice_l), .mix_voice_r(mix_voice_r),
         .mix_fm_l(mix_fm_l), .mix_fm_r(mix_fm_r),
+        .mix_cd_l(mix_cd_l), .mix_cd_r(mix_cd_r),
         .mix_spk_vol(mix_spk_vol),
         .sample_valid(sample_valid), .sample(sample),
         .sample_left(sample_left), .sample_right(sample_right)
