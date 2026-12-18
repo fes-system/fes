@@ -59,6 +59,24 @@ class PortTableTests(unittest.TestCase):
         with self.assertRaisesRegex(m.BuildError, 'inside emu'):
             m.review(self.PIPELINE % (E + 'scaler|bits'), '', m.port_bases('mister.demo'), m.PORT_POLICY)
 
+    SMALL_RAM = ('Status: Failed\n'
+                 '; FLP-10000 - Physical RAM with Utilization Below Threshold ; Medium ; 1 ;\n'
+                 '; FLP-10000 - Physical RAM with Utilization Below Threshold ;\n'
+                 '; Physical RAM Location ; Physical RAM Usage Bits ; Physical RAM Usage Percentage ; '
+                 'Logical RAM Name ; Waived ;\n'
+                 '; M20K_X12_Y40_N0 ; 256 ; 1.25 ; %s ; ;\n')
+    SMALL_RAM_BASIS = ('version = 1\n[[basis]]\nrule = "FLP-10000"\nname = "ram"\ncount = 1\n'
+                       'match = { 3 = \'%s\' }\nqualifier = "reviewed"\n')
+
+    def test_a_port_basis_names_a_small_ram_inside_emu(self):
+        self.table(self.SMALL_RAM_BASIS % '<emu>mycore\\|ram\\|.*')
+        drc = self.SMALL_RAM % (E + 'emu|mycore|ram|altera_syncram_impl1|ALTERA_SYNCRAM')
+        entries = m.review(drc, '', m.port_bases('mister.demo'), m.PORT_POLICY)
+        self.assertEqual([(e['id'], e['groups'][0]['rows']) for e in entries], [('FLP-10000', 1)])
+        self.table(self.SMALL_RAM_BASIS % (m.re.escape(E) + 'scaler\\|.*'))
+        with self.assertRaisesRegex(m.BuildError, 'inside emu'):
+            m.review(self.SMALL_RAM % (E + 'scaler|store'), '', m.port_bases('mister.demo'), m.PORT_POLICY)
+
     TENSION = ('Status: Failed\n'
                '; TMC-20602 - Registers with High Timing Path Endpoint Tension ; Low ; %d ;\n'
                '; TMC-20602 - Registers with High Timing Path Endpoint Tension ;\n'
