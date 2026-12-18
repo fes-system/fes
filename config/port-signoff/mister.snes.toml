@@ -37,14 +37,6 @@ cart timer's divider. Both are in clk_sys."""
 
 [[basis]]
 rule = "LNT-30010"
-name = "gsu-enable"
-count = 1
-match = { 0 = '<emu>main\|GSUMap\|GSU\|EN' }
-qualifier = """The Super FX's run enable, registered in clk_sys, clears its ROM cache enable \
-and gates its RAM state machine. Both are in clk_sys."""
-
-[[basis]]
-rule = "LNT-30010"
 name = "sdram-init-done"
 count = 1
 match = { 0 = '<emu>sdram\|init_done' }
