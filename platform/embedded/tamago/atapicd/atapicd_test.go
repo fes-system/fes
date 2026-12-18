@@ -502,3 +502,71 @@ func TestWindowServiceStreamsLargeRead12WithoutFullBuffer(t *testing.T) {
 		t.Fatalf("streaming READ CD failed fw0=0x%x", fw0)
 	}
 }
+
+type failingSectorBacking struct {
+	sectors    uint32
+	failSector uint32
+}
+
+func (b *failingSectorBacking) ReadAt(p []byte, off int64) (int, error) {
+	startLBA := uint32(off / int64(SectorBytes))
+	endLBA := uint32((off + int64(len(p)) - 1) / int64(SectorBytes))
+	if b.failSector >= startLBA && b.failSector <= endLBA {
+		return 0, errors.New("injected read error")
+	}
+	for i := range p {
+		p[i] = 0x7e
+	}
+	return len(p), nil
+}
+
+func (b *failingSectorBacking) Size() int64 { return int64(b.sectors) * int64(SectorBytes) }
+func (b *failingSectorBacking) Close() error { return nil }
+
+func TestWindowServiceStreamErrorCompletesWithoutHang(t *testing.T) {
+	const sectors = 64 // 128 KiB (> 64 KiB single Fill chunk)
+	disc, err := FromISOImage(&failingSectorBacking{sectors: sectors, failSector: 40})
+	if err != nil {
+		t.Fatalf("FromISOImage: %v", err)
+	}
+	ctrl := make([]byte, generated.FesComputerAtapiCdWindowBytes)
+	svc, err := Open(ctrl, nil, disc)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer svc.Stop()
+
+	// Clear UNIT ATTENTION.
+	sendPacketClean(ctrl, 1, [12]byte{}, 2048)
+	waitFinal(t, ctrl, 1)
+
+	// Immediate first-chunk error reading LBA 40 directly -> DirNone + CHECK CONDITION.
+	sendPacketClean(ctrl, 2, [12]byte{0x28, 0, 0, 0, 0, 40, 0, 0, 1}, 2048)
+	fw0 := waitFinal(t, ctrl, 2)
+	if uint32((fw0>>32)&0xff) != generated.FesPc386AtapiCdStatusCheck {
+		t.Fatalf("expected immediate CHECK CONDITION on failing LBA 40, got fw0=0x%x", fw0)
+	}
+	if tb := readLE64(ctrl, generated.FesPc386AtapiCdResponseOffset+8); tb != 0 {
+		t.Fatalf("expected TotalBytes=0 on immediate stream error, got %d", tb)
+	}
+
+	// Mid-stream error starting at LBA 0 for 64 sectors (sector 40 fails on second 64 KiB chunk):
+	// produced must still reach 128 KiB (zero-padded) and finalize with CHECK CONDITION.
+	sendPacketClean(ctrl, 3, [12]byte{0x28, 0, 0, 0, 0, 0, 0, 0, sectors}, 2048)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		pw := readLE64(ctrl, generated.FesPc386AtapiCdProducedOffset)
+		if uint32(pw>>32) == 3 && uint32(pw) == uint32(sectors*SectorBytes) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for error-padded produced=%d, pw=0x%x", sectors*SectorBytes, pw)
+		}
+		time.Sleep(200 * time.Microsecond)
+	}
+	writeLE64(ctrl, generated.FesPc386AtapiCdConsumedOffset, (uint64(3)<<32)|uint64(sectors*SectorBytes))
+	fw0 = waitFinal(t, ctrl, 3)
+	if uint32((fw0>>32)&0xff) != generated.FesPc386AtapiCdStatusCheck || ((fw0>>40)&0x0f) != 0x05 {
+		t.Fatalf("expected CHECK CONDITION (sense 0x05) on mid-stream failure, got fw0=0x%x", fw0)
+	}
+}

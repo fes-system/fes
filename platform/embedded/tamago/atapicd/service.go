@@ -89,6 +89,7 @@ type WindowService struct {
 	streamBuf      [64 << 10]byte
 	streamOff      int
 	streamLen      int
+	streamErr      *CommandResult
 }
 
 func NewWindowService(device *Device) *WindowService {
@@ -120,6 +121,7 @@ func (w *WindowService) Init(r regionMem) {
 	w.dataOutBuf = nil
 	w.streamOff = 0
 	w.streamLen = 0
+	w.streamErr = nil
 	w.UpdateHostStatus(r)
 }
 
@@ -165,6 +167,20 @@ func (w *WindowService) copyDataToRing(ring []byte, src []byte) {
 	w.produced += uint32(len(src))
 }
 
+func (w *WindowService) zeroDataToRing(ring []byte, count uint32) {
+	first := generated.FesPc386AtapiCdRingBytes - w.ringPos
+	if count < first {
+		first = count
+	}
+	clear(ring[w.ringPos : w.ringPos+first])
+	if count > first {
+		rem := count - first
+		clear(ring[:rem])
+	}
+	w.ringPos = (w.ringPos + count) % generated.FesPc386AtapiCdRingBytes
+	w.produced += count
+}
+
 func (w *WindowService) pumpDataIn(r regionMem) bool {
 	consWord := r.load64(generated.FesPc386AtapiCdConsumedOffset)
 	consSeq := uint32(consWord >> 32)
@@ -177,15 +193,28 @@ func (w *WindowService) pumpDataIn(r regionMem) bool {
 	if w.produced < total && w.produced >= consumed {
 		ring := r.buf[ringBaseOffset : ringBaseOffset+generated.FesPc386AtapiCdRingBytes]
 		copiedAny := false
-		if w.activeResult.Stream != nil {
+		if w.activeResult.Stream != nil || w.streamErr != nil {
 			for w.produced < total && (w.produced-consumed) < generated.FesPc386AtapiCdRingBytes {
+				if w.streamErr != nil {
+					freeRing := generated.FesPc386AtapiCdRingBytes - (w.produced - consumed)
+					toZero := total - w.produced
+					if freeRing < toZero {
+						toZero = freeRing
+					}
+					if toZero == 0 {
+						break
+					}
+					w.zeroDataToRing(ring, toZero)
+					copiedAny = true
+					continue
+				}
 				if w.streamOff >= w.streamLen {
 					n, errRes := w.activeResult.Stream.Fill(w.streamBuf[:])
 					if errRes != nil {
-						w.activeResult = *errRes
-						w.publishFinal(r, w.lastSeq, *errRes)
-						w.active = false
-						return true
+						// Response already advertised TotalBytes: latch CHECK CONDITION
+						// and zero-pad the remainder so pc386_atapi.sv reaches S_WAIT_FINAL0.
+						w.streamErr = errRes
+						continue
 					}
 					if n == 0 {
 						break
@@ -231,7 +260,11 @@ func (w *WindowService) pumpDataIn(r regionMem) bool {
 		}
 	}
 	if w.produced == total {
-		w.publishFinal(r, w.lastSeq, w.activeResult)
+		finalRes := w.activeResult
+		if w.streamErr != nil {
+			finalRes = *w.streamErr
+		}
+		w.publishFinal(r, w.lastSeq, finalRes)
 		w.active = false
 		progressed = true
 	}
@@ -295,6 +328,7 @@ func (w *WindowService) Poll(r regionMem) bool {
 		w.dataOutBuf = nil
 		w.streamOff = 0
 		w.streamLen = 0
+		w.streamErr = nil
 		r.store64(generated.FesPc386AtapiCdProducedOffset, uint64(reqSeq)<<32)
 
 		if flags&uint8(generated.FesPc386AtapiCdReqFlagAbort) != 0 {
@@ -318,6 +352,15 @@ func (w *WindowService) Poll(r regionMem) bool {
 			w.activeCDB[8+i] = uint8(pktHi >> (i * 8))
 		}
 		w.activeResult = w.device.ExecutePacket(w.activeCDB)
+		if w.activeResult.Stream != nil && w.activeResult.TotalBytes > 0 {
+			n, errRes := w.activeResult.Stream.Fill(w.streamBuf[:])
+			if errRes != nil {
+				w.activeResult = *errRes
+			} else {
+				w.streamOff = 0
+				w.streamLen = n
+			}
+		}
 		w.UpdateHostStatus(r)
 
 		r.store64(generated.FesPc386AtapiCdResponseOffset+8, uint64(w.activeResult.TotalBytes))
