@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import secrets
+import socket
 import threading
 import time
 from urllib.error import HTTPError
@@ -611,8 +612,14 @@ def run_tenfoot_program(ctx):
         raise RuntimeError("unsupported initial layout in existing disk")
     screenshots = record["screenshots"] = []
     boot_started = datetime.now(timezone.utc)
-    agent_host_port = ctx.free_tcp_port()
-    ssh_host_port = ctx.free_tcp_port()
+    with contextlib.ExitStack() as port_holds:
+        def _reserve_port():
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.bind(("127.0.0.1", 0))
+            port_holds.enter_context(s)
+            return s.getsockname()[1]
+        agent_host_port = _reserve_port()
+        ssh_host_port = _reserve_port()
     def read_agent(path, port=agent_host_port):
         req = Request(f"http://127.0.0.1:{port}" + path,
                       headers={"Authorization": "Bearer " + agent_token})

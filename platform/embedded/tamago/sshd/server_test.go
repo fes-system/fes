@@ -872,8 +872,8 @@ func TestLiveSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	ws.Stdin = strings.NewReader("qemu-ssh-ok")
-	if err := ws.Run("write /FES/SSH_CHECK.TXT"); err != nil {
-		t.Fatalf("live write: %v", err)
+	if out, err := ws.CombinedOutput("write /FES/SSH_CHECK.TXT"); err != nil {
+		t.Fatalf("live write: %v out=%q", err, out)
 	}
 	ws.Close()
 

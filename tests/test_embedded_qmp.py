@@ -184,6 +184,33 @@ class QMPTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "unexpected QMP greeting"):
             guest2.negotiate_qmp(timeout=2)
 
+    def test_background_serial_drain_prevents_one_byte_backpressure_deadlock(self):
+        guest, _, serial_peer = self._make_guest()
+        serial_peer.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        serial_peer.settimeout(4)
+        guest.start_serial_drain()
+        self.addCleanup(guest._stop_serial_drain)
+        count = 2000
+        failures = []
+
+        def sender():
+            try:
+                for _ in range(count):
+                    serial_peer.sendall(b"X")
+            except Exception as exc:
+                failures.append(exc)
+
+        worker = threading.Thread(target=sender, daemon=True)
+        worker.start()
+        worker.join(4)
+        self.assertFalse(worker.is_alive(), "1-byte UART writes blocked without pump()")
+        self.assertFalse(failures)
+        deadline = time.monotonic() + 2
+        while len(guest.text) < count and time.monotonic() < deadline:
+            time.sleep(0.01)
+        guest._stop_serial_drain()
+        self.assertEqual(guest.text, "X" * count)
+
 
 if __name__ == "__main__":
     unittest.main()
