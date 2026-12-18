@@ -9,10 +9,12 @@ module pc386_mixer (
     input wire clk, reset,
     input wire request,
     input wire signed [15:0] opl2, dsp_left, dsp_right,
+    input wire signed [15:0] cdda_left, cdda_right,
     input wire speaker,
     input wire [4:0] mix_master_l, mix_master_r,
     input wire [4:0] mix_voice_l, mix_voice_r,
     input wire [4:0] mix_fm_l, mix_fm_r,
+    input wire [4:0] mix_cd_l, mix_cd_r,
     input wire [1:0] mix_spk_vol,
     output reg sample_valid,
     output wire signed [15:0] sample,
@@ -32,10 +34,10 @@ module pc386_mixer (
         end
     endfunction
 
-    reg [1:0] scale_phase;
-    reg signed [15:0] fm_l, fm_r, voc_l, voc_r;
+    reg [2:0] scale_phase;
+    reg signed [15:0] fm_l, fm_r, voc_l, voc_r, cd_l, cd_r;
 
-    // 29-bit accumulators hold up to 4095 clocks at max |level| = 49152 without overflow.
+    // 29-bit accumulators hold up to 4095 clocks at max |level| = 65536 without overflow.
     reg signed [28:0] area_l, area_r, area_r_snap;
     reg [11:0] clocks, divisor;
     reg dividing, div_ch, negative;
@@ -50,12 +52,17 @@ module pc386_mixer (
 
     wire signed [17:0] mean_raw = negative ? -(18'(quotient[17:0])) : 18'(quotient[17:0]);
     wire signed [17:0] att_x = div_finish ? mean_raw :
-        (scale_phase[1] ? (scale_phase[0] ? {{2{dsp_right[15]}}, dsp_right} : {{2{dsp_left[15]}}, dsp_left}) :
-                          {{2{opl2[15]}}, opl2});
+        (scale_phase == 3'd2 ? {{2{dsp_left[15]}}, dsp_left} :
+         scale_phase == 3'd3 ? {{2{dsp_right[15]}}, dsp_right} :
+         scale_phase == 3'd4 ? {{2{cdda_left[15]}}, cdda_left} :
+         scale_phase == 3'd5 ? {{2{cdda_right[15]}}, cdda_right} :
+                               {{2{opl2[15]}}, opl2});
     wire [3:0] att_v = div_finish ? (div_ch ? mix_master_r[4:1] : mix_master_l[4:1]) :
-        (scale_phase == 2'd0 ? mix_fm_l[4:1] :
-         scale_phase == 2'd1 ? mix_fm_r[4:1] :
-         scale_phase == 2'd2 ? mix_voice_l[4:1] : mix_voice_r[4:1]);
+        (scale_phase == 3'd0 ? mix_fm_l[4:1] :
+         scale_phase == 3'd1 ? mix_fm_r[4:1] :
+         scale_phase == 3'd2 ? mix_voice_l[4:1] :
+         scale_phase == 3'd3 ? mix_voice_r[4:1] :
+         scale_phase == 3'd4 ? mix_cd_l[4:1] : mix_cd_r[4:1]);
     wire signed [17:0] att_out = atten18(att_x, att_v);
 
     wire signed [27:0] mean = 28'(att_out);
@@ -64,18 +71,18 @@ module pc386_mixer (
     wire signed [15:0] hp_clamped = high_pass > 20'sd32767 ? 16'sd32767 :
                                     high_pass < -20'sd32768 ? -16'sd32768 : 16'(high_pass);
 
-    wire signed [16:0] spk_level = !speaker ? 17'sd0 :
-                                   mix_spk_vol == 2'd3 ? 17'sd16384 :
-                                   mix_spk_vol == 2'd2 ? 17'sd8192 :
-                                   mix_spk_vol == 2'd1 ? 17'sd4096 : 17'sd0;
-    wire signed [16:0] level_l = 17'(fm_l >>> 1) + 17'(voc_l >>> 1) + spk_level;
-    wire signed [16:0] level_r = 17'(fm_r >>> 1) + 17'(voc_r >>> 1) + spk_level;
+    wire signed [17:0] spk_level = !speaker ? 18'sd0 :
+                                   mix_spk_vol == 2'd3 ? 18'sd16384 :
+                                   mix_spk_vol == 2'd2 ? 18'sd8192 :
+                                   mix_spk_vol == 2'd1 ? 18'sd4096 : 18'sd0;
+    wire signed [17:0] level_l = 18'(fm_l >>> 1) + 18'(voc_l >>> 1) + 18'(cd_l >>> 1) + spk_level;
+    wire signed [17:0] level_r = 18'(fm_r >>> 1) + 18'(voc_r >>> 1) + 18'(cd_r >>> 1) + spk_level;
 
     always @(posedge clk) begin
         sample_valid <= 0;
         if (reset) begin
             scale_phase <= 0;
-            fm_l <= 0; fm_r <= 0; voc_l <= 0; voc_r <= 0;
+            fm_l <= 0; fm_r <= 0; voc_l <= 0; voc_r <= 0; cd_l <= 0; cd_r <= 0;
             area_l <= 0; area_r <= 0; area_r_snap <= 0;
             clocks <= 0; divisor <= 1;
             dividing <= 0; div_ch <= 0; negative <= 0; step <= 0;
@@ -85,12 +92,15 @@ module pc386_mixer (
         end else begin
             if (!div_finish) begin
                 case (scale_phase)
-                    2'd0: fm_l <= att_out[15:0];
-                    2'd1: fm_r <= att_out[15:0];
-                    2'd2: voc_l <= att_out[15:0];
-                    2'd3: voc_r <= att_out[15:0];
+                    3'd0: fm_l  <= att_out[15:0];
+                    3'd1: fm_r  <= att_out[15:0];
+                    3'd2: voc_l <= att_out[15:0];
+                    3'd3: voc_r <= att_out[15:0];
+                    3'd4: cd_l  <= att_out[15:0];
+                    3'd5: cd_r  <= att_out[15:0];
+                    default: ;
                 endcase
-                scale_phase <= scale_phase + 2'd1;
+                scale_phase <= (scale_phase == 3'd5) ? 3'd0 : (scale_phase + 3'd1);
             end
 
             if (request) begin
@@ -140,5 +150,5 @@ module pc386_mixer (
     end
 
     assign sample = 16'(($signed({sample_left[15], sample_left}) + $signed({sample_right[15], sample_right})) >>> 1);
-    wire unused = ^{mix_master_l[0], mix_master_r[0], mix_voice_l[0], mix_voice_r[0], mix_fm_l[0], mix_fm_r[0], quotient[28:18]};
+    wire unused = ^{mix_master_l[0], mix_master_r[0], mix_voice_l[0], mix_voice_r[0], mix_fm_l[0], mix_fm_r[0], mix_cd_l[0], mix_cd_r[0], quotient[28:18]};
 endmodule

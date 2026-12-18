@@ -948,6 +948,53 @@ void sb16_dma8_stereo_and_panning() {
           pr > 8500 && pl < 100, "L=" + std::to_string(pl) + " R=" + std::to_string(pr));
 }
 
+void cdda_stereo_mixer_and_ct1745() {
+    Bench b(0x220, 5);
+    b.mixer_write(0x36, 0x80);
+    b.mixer_write(0x37, 0x48);
+    check("CT1745 CD 36h/37h volumes reflect in SB Pro 28h", b.mixer_read(0x28) == 0x84, hex(b.mixer_read(0x28)));
+    b.mixer_write(0x28, 0xa2);
+    check("SB Pro 28h maps to CT1745 CD L/R 36h/37h",
+          b.mixer_read(0x36) == 0xa8 && b.mixer_read(0x37) == 0x20,
+          hex(b.mixer_read(0x36)) + " " + hex(b.mixer_read(0x37)));
+    b.mixer_write(0x00, 0x00);
+    check("CT1745 00h resets CD 36h/37h to full default F8h",
+          b.mixer_read(0x36) == 0xf8 && b.mixer_read(0x37) == 0xf8);
+
+    // Feed 1 kHz stereo square wave on Left only (Right = 0) through cdda_left/cdda_right.
+    b.mixer_write(0x36, 0xf8); b.mixer_write(0x37, 0xf8);
+    b.link.left_samples.clear(); b.link.right_samples.clear();
+    const uint64_t half_period = 50 * MS / 100; // 1 kHz at 100 MHz
+    for (uint64_t k = 0; k < 30 * MS; ++k) {
+        b.link.cdda_left = ((k / half_period) & 1u) ? 20000 : -20000;
+        b.link.cdda_right = 0;
+        b.clock();
+    }
+    b.link.cdda_left = 0; b.link.cdda_right = 0;
+    double hz_l = 0, hz_r = 0;
+    int pl = 0, pr = 0;
+    tone(b.link.left_samples, 0, hz_l, pl);
+    tone(b.link.right_samples, 0, hz_r, pr);
+    check("CD-DA stereo Left plays 1 kHz tone while Right stays < 50",
+          hz_l > 950 && hz_l < 1050 && pl > 8500 && pl < 11000 && pr < 50,
+          "L=" + std::to_string(hz_l) + "/" + std::to_string(pl) + " R=" + std::to_string(pr));
+
+    // Pan CD Left muted (36h=00h), CD Right full (37h=F8h) with Right tone.
+    b.mixer_write(0x36, 0x00); b.mixer_write(0x37, 0xf8);
+    b.run(25 * MS);
+    b.link.left_samples.clear(); b.link.right_samples.clear();
+    for (uint64_t k = 0; k < 20 * MS; ++k) {
+        b.link.cdda_left = ((k / half_period) & 1u) ? 20000 : -20000;
+        b.link.cdda_right = ((k / half_period) & 1u) ? 20000 : -20000;
+        b.clock();
+    }
+    b.link.cdda_left = 0; b.link.cdda_right = 0;
+    tone(b.link.left_samples, 0, hz_l, pl);
+    tone(b.link.right_samples, 0, hz_r, pr);
+    check("CT1745 CD panning 36h=00h/37h=F8h mutes Left CD-DA",
+          pl < 100 && pr > 8500, "L=" + std::to_string(pl) + " R=" + std::to_string(pr));
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -966,6 +1013,7 @@ int main(int argc, char **argv) {
     sb16_mixer_and_id();
     sb16_dma16_stereo();
     sb16_dma8_stereo_and_panning();
+    cdda_stereo_mixer_and_ct1745();
     std::printf("%s %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;
 }

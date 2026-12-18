@@ -206,6 +206,8 @@ void AtapiCdService::WorkerMain()
 			Error op_err;
 			if (!force && service_.device().locked()) {
 				op_err = {ErrorCode::busy, "ATAPI CD tray is locked by the guest OS", "request"};
+			} else if (!service_.StopAudioAndWaitIdle(region, region_bytes, 100)) {
+				op_err = {ErrorCode::io_failed, "ATAPI CD-DA player did not quiesce before media change", "recovery"};
 			} else if (op == ControlOp::insert) {
 				service_.device().InsertDisc(std::move(new_disc));
 				service_.UpdateHostStatus(region, region_bytes);
