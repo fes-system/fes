@@ -94,7 +94,7 @@ def source_roots() -> set[str]:
         "boards/de25nano/pc386/generated/fes_de25_hps_window.vh",
         f"{_COMMON_DIR}/vendor/kf8253",
         f"{_COMMON_DIR}/vendor/kf8259",
-        f"{_COMMON_DIR}/rtl/fes_computer_mailbox.v",
+        "boards/de25nano/shared-rtl/fes_computer_mailbox.v",
         f"{_COMMON_DIR}/rtl/fes_computer_storage.v",
         f"{_COMMON_DIR}/rtl/fes_hps_ddr_guard.v",
         f"{_COMMON_DIR}/generated/fes_computer.vh",
@@ -153,6 +153,11 @@ def retarget_pc286_machine(source: bytes) -> bytes:
     return out
 
 
+def retarget_pr_computer_mailbox(source: bytes) -> bytes:
+    """Enable synchronous PR-slot reset on fes_computer_mailbox_core_resettable."""
+    return b"`define FES_MAILBOX_SYNC_RESET\n" + source + b"\n`undef FES_MAILBOX_SYNC_RESET\n"
+
+
 def retarget_pc286_system(source: bytes, *, rom_hex: str) -> bytes:
     """Drop DE10 display plane, swap demand-paged ATA, and bind ROM_HEX on pc286_system."""
     out = source
@@ -165,6 +170,12 @@ def retarget_pc286_system(source: bytes, *, rom_hex: str) -> bytes:
     out = out[:start] + _SYSTEM_PLANE_REPLACEMENT + out[end:]
 
     replacements = (
+        (b"    input wire clk, pixel_clk, pixel_locked,\n",
+         b"    input wire clk, slot_reset, pixel_clk, pixel_locked,\n", 1),
+        (b"    fes_computer_mailbox_core #(\n",
+         b"    fes_computer_mailbox_core_resettable #(\n", 1),
+        (b"        .clk(clk), .gpo(gpo), .build_id(build_id), .gpi(gpi),\n",
+         b"        .clk(clk), .reset(slot_reset), .gpo(gpo), .build_id(build_id), .gpi(gpi),\n", 1),
         (b"    // The plane's output, in pixel_clk\n    output wire [27:0] video,\n",
          b"    // The presenter's 720p word, in pixel_clk\n"
          b"    output wire [27:0] video,\n"
@@ -315,6 +326,9 @@ def stage_sources(project: Path, output: Path) -> str:
     )
 
     derived_map = {
+        f"{_COMMON_DIR}/rtl/fes_computer_mailbox.v": retarget_pr_computer_mailbox(
+            (BOARD / "shared-rtl/fes_computer_mailbox.v").read_bytes()
+        ),
         f"{_COMMON_DIR}/rtl/fes_computer_storage.v": storage_derived,
         f"{_PC386_DIR}/rtl/pc386_ata.sv": ata_derived,
         f"{_PC386_DIR}/rtl/pc386_rtc.sv": rtc_derived,

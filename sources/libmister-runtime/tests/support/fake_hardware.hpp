@@ -330,7 +330,10 @@ public:
 				: (persona == "pcxt" ? "fes.pcxt-dos"
 				: (persona == "atari_st" ? "fes.atari-st"
 				: (persona == "apple2" ? "fes.apple2"
-				: (persona == "pc286" ? "fes.pc286" : "fes.menu")))))))));
+				: (persona == "pc286" ? "fes.pc286"
+				: (persona == "sg1000" ? "fes.sg1000"
+				: (persona == "coleco" ? "fes.coleco"
+				: (persona == "sms" ? "fes.sms" : "fes.menu"))))))))))));
 			hdmi_pr_shell_status.active_persona_id = persona == "zx81" ? 0xc0030002u
 				: (persona == "486sx" ? 0xc0030003u
 				: (persona == "pong" ? 0xc0030004u
@@ -340,7 +343,10 @@ public:
 				: (persona == "pcxt" ? 0xc0030008u
 				: (persona == "atari_st" ? 0xc0030009u
 				: (persona == "apple2" ? 0xc003000au
-				: (persona == "pc286" ? 0xc003000bu : 0xc0030001u)))))))));
+				: (persona == "pc286" ? 0xc003000bu
+				: (persona == "sg1000" ? 0xc003000cu
+				: (persona == "coleco" ? 0xc003000du
+				: (persona == "sms" ? 0xc003000eu : 0xc0030001u))))))))))));
 			hdmi_pr_shell_status.window_open = requires_hps_window;
 			hdmi_pr_shell_status.core_running = persona != "idle";
 			hdmi_pr_shell_status.observed_caps = persona == "idle" ? 0 : 0x3109u;
@@ -464,6 +470,36 @@ public:
 						{"fes.keyboard.events", 1, 0, true},
 						{"fes.media.ata-disk", 1, 0, true},
 						{"fes.memory.hps-ddr", 1, 0, true},
+						{"fes.video.fixed-720p60", 1, 0, true},
+					};
+				} else if (persona == "sg1000") {
+					desc.abi = {"fes.application", 1, 0};
+					desc.build.id = "000000000000000000000000c003000c";
+					desc.interfaces = {
+						{"fes.audio.pcm-s16-stereo-48k", 1, 0, true},
+						{"fes.gamepad.ports", 1, 0, true},
+						{"fes.media.blob", 1, 0, true},
+						{"fes.video.fixed-720p60", 1, 0, true},
+					};
+				} else if (persona == "coleco") {
+					desc.abi = {"fes.application", 1, 0};
+					desc.build.id = "000000000000000000000000c003000d";
+					desc.interfaces = {
+						{"fes.audio.pcm-s16-stereo-48k", 1, 0, true},
+						{"fes.gamepad.ports", 1, 0, true},
+						{"fes.keypad.ports", 1, 0, true},
+						{"fes.media.blob", 1, 0, true},
+						{"fes.media.blob-stream", 1, 0, true},
+						{"fes.video.fixed-720p60", 1, 0, true},
+					};
+				} else if (persona == "sms") {
+					desc.abi = {"fes.simple-computer", 1, 0};
+					desc.build.id = "000000000000000000000000c003000e";
+					desc.interfaces = {
+						{"fes.audio.pcm-s16-stereo-48k", 1, 0, true},
+						{"fes.keyboard", 1, 0, true},
+						{"fes.media.blob", 1, 0, true},
+						{"fes.media.blob-stream", 1, 0, true},
 						{"fes.video.fixed-720p60", 1, 0, true},
 					};
 				} else {

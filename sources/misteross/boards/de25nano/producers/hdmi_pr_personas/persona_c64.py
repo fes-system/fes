@@ -50,12 +50,23 @@ def source_roots() -> set[str]:
 
 
 def retarget_c64_drive_100mhz(source: bytes) -> bytes:
-    """Propagate SYSTEM_CLOCK_HZ to c64_drive1541 and drop native opcode-decode taps."""
+    """Propagate SYSTEM_CLOCK_HZ to c64_drive1541 and strip native raw-capture ports."""
     replacements = (
         (b"    c64_drive1541 drive (\n",
          b"    c64_drive1541 #(.SYSTEM_CLOCK_HZ(SYSTEM_CLOCK_HZ)) drive (\n", 1),
-        (b"    output wire decoded,\n    output wire [15:0] decoded_address,\n", b"", 1),
-        (b",\n        .decoded(decoded), .decoded_address(decoded_address)", b"", 1),
+        (b"    input  wire [1:0]  firmware_write_enable,\n"
+         b"    // Direct raw-frame pixel capture (fes_de25_raw_capture).\n"
+         b"    output wire        raw_pixel_valid,\n"
+         b"    output wire [8:0]  raw_pixel_x,\n"
+         b"    output wire [8:0]  raw_pixel_y,\n"
+         b"    output wire [3:0]  raw_pixel_color,\n"
+         b"    output wire        raw_frame_done\n);\n",
+         b"    input  wire [1:0]  firmware_write_enable\n);\n", 1),
+        (b"        .raster(), .irq(vic_irq),\n"
+         b"        .raw_pixel_valid(raw_pixel_valid), .raw_pixel_x(raw_pixel_x),\n"
+         b"        .raw_pixel_y(raw_pixel_y), .raw_pixel_color(raw_pixel_color),\n"
+         b"        .raw_frame_done(raw_frame_done)\n    );\n",
+         b"        .raster(), .irq(vic_irq)\n    );\n", 1),
     )
     out = source
     for before, after, count in replacements:
@@ -63,6 +74,18 @@ def retarget_c64_drive_100mhz(source: bytes) -> bytes:
             raise ValueError(f"c64_machine PR retarget contract changed near {before!r}")
         out = out.replace(before, after)
     return out
+
+
+def retarget_c64_frame_store_held_capture(source: bytes) -> bytes:
+    """Mark c64_frame_store.read_code as held CDC data (SYNCHRONIZER_IDENTIFICATION OFF)."""
+    before = b"    (* preserve, dont_merge *) reg [1:0] read_code = 2'd0;\n"
+    after = (
+        b'    (* preserve, dont_merge, altera_attribute="-name SYNCHRONIZER_IDENTIFICATION OFF" *)\n'
+        b"    reg [1:0] read_code = 2'd0;\n"
+    )
+    if source.count(before) != 1:
+        raise ValueError(f"c64_frame_store PR retarget contract changed near {before!r}")
+    return source.replace(before, after)
 
 
 def stage_sources(project: Path, output: Path) -> str:
@@ -74,15 +97,15 @@ def stage_sources(project: Path, output: Path) -> str:
     c64_rtl = ROOT / "sources/misteross/cores/fes-c64/rtl"
     cpu_dir = ROOT / "sources/misteross/cores/fes-common/rtl/cpu6502"
 
-    derived_machine, _ = c64_derive.retarget_machine((c64_rtl / "c64_machine.sv").read_bytes(), native=True)
+    derived_machine, _ = c64_derive.retarget_machine((c64_rtl / "c64_machine.sv").read_bytes())
     (dst / "c64_machine.sv").write_bytes(retarget_c64_drive_100mhz(derived_machine))
     for name in ("c64_ram.v", "c64_color_ram.v"):
         derived, _ = c64_derive.retarget_ram(name, (c64_rtl / name).read_bytes())
         (dst / name).write_bytes(derived)
     derived_medium, _ = c64_derive.retarget_medium((c64_rtl / "c64_d64_medium.sv").read_bytes())
     (dst / "c64_d64_medium.sv").write_bytes(derived_medium)
-    derived_frame, _ = c64_derive.retarget_frame_store((c64_rtl / "c64_frame_store.sv").read_bytes(), native=True)
-    (dst / "c64_frame_store.sv").write_bytes(derived_frame)
+    derived_frame, _ = c64_derive.retarget_frame_store((c64_rtl / "c64_frame_store.sv").read_bytes())
+    (dst / "c64_frame_store.sv").write_bytes(retarget_c64_frame_store_held_capture(derived_frame))
 
     for rel in (
         ROOT / "sources/misteross/cores/fes-common/generated/fes_computer.vh",
