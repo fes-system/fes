@@ -730,6 +730,7 @@ func TestKitHostStartupAcceptsTerminalSessionStates(t *testing.T) {
 func TestKitHostRoomConfirmPreparesAndLaunchesHostEntry(t *testing.T) {
 	packageID := strings.Repeat("b", 64)
 	nesPackage := strings.Repeat("c", 64)
+	zxPackage := strings.Repeat("d", 64)
 	cases := []struct{ name, script, wantPackage, wantGame string }{
 		{"core", `function load() destination.set{kind="core",package_id="` + packageID + `",core_id="fes.pong",label="Pong",launchable=true} end function draw() end`, packageID, ""},
 		{"cartridge", `function load() destination.set{kind="game",label="Game",matches={{id="cartridge",title="Game",system="sms",state="available",launchable=false}}} end function draw() end`, packageID, "cartridge"},
@@ -780,7 +781,7 @@ func TestKitHostRoomConfirmPreparesAndLaunchesHostEntry(t *testing.T) {
 			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
 			defer app.Stop()
 			app.SetCoreRecords([]corecatalog.CoreRecord{{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "mister.nes", System: "nes", Origin: corecatalog.OriginMiSTerPort}}})
-			app.SetKitLocal(&fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.sms", PackageID: packageID}, {CoreID: "mister.nes", PackageID: nesPackage}}}, &fakePadFeed{})
+			app.SetKitLocal(&fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.sms", PackageID: packageID, Cartridge: true}, {CoreID: "mister.nes", PackageID: nesPackage, Cartridge: true}, {CoreID: "fes.zx81", PackageID: zxPackage}}}, &fakePadFeed{})
 			app.kitHost, app.room = true, room
 			app.HandleCommand(CmdSelect, time.Now())
 			for _, want := range []string{"prepare", "launch"} {
@@ -794,5 +795,26 @@ func TestKitHostRoomConfirmPreparesAndLaunchesHostEntry(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Only a core that boots one cartridge image plays scanned folder games: a
+// tape machine of the same system is not offered.
+func TestCartridgeCoreSkipsCoresWithoutACartridge(t *testing.T) {
+	app := newTestApp(nil, 1280, 720, 50)
+	defer app.Stop()
+	app.SetCoreRecords([]corecatalog.CoreRecord{
+		{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "fes.zx81", System: "zx81", Origin: corecatalog.OriginFESNative}},
+		{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "mister.nes", System: "nes", Origin: corecatalog.OriginMiSTerPort}},
+	})
+	app.mu.Lock()
+	app.localInstallKnown = true
+	app.localInstalled = map[string]string{"fes.zx81": strings.Repeat("a", 64), "mister.nes": strings.Repeat("b", 64)}
+	app.localCartridges = map[string]string{"mister.nes": strings.Repeat("b", 64)}
+	_, zx := app.cartridgeCoreLocked("zx81")
+	nes, ok := app.cartridgeCoreLocked("NES")
+	app.mu.Unlock()
+	if zx || !ok || nes != strings.Repeat("b", 64) {
+		t.Fatalf("zx81 offered=%v; nes=%q ok=%v", zx, nes, ok)
 	}
 }

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
-	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/libraryuser"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -199,24 +198,6 @@ func TestKitHostEntryReusesBlankCore(t *testing.T) {
 	s.kitHost = false
 	if _, err := s.KitHostEntry(context.Background(), pkg, ""); err == nil {
 		t.Fatal("accepted request outside kit mode")
-	}
-}
-
-func TestTakesCartridge(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		d    corepackage.Descriptor
-		want bool
-	}{
-		{"cartridge rom", corepackage.Descriptor{ROM: &corepackage.ROM{Role: "cartridge"}}, true},
-		{"firmware rom", corepackage.Descriptor{ROM: &corepackage.ROM{Role: "firmware"}}, false},
-		{"required blob", corepackage.Descriptor{Interfaces: []corepackage.Interface{{ID: "fes.media.blob", Major: 1, Required: true}}}, true},
-		{"optional blob", corepackage.Descriptor{Interfaces: []corepackage.Interface{{ID: "fes.media.blob", Major: 1}}}, false},
-		{"neither", corepackage.Descriptor{}, false},
-	} {
-		if got := takesCartridge(tc.d); got != tc.want {
-			t.Errorf("%s: takesCartridge = %v", tc.name, got)
-		}
 	}
 }
 

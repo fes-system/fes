@@ -56,7 +56,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 	title := pkg.Descriptor.Core.Name
 	role, mediaID, romID := "", "", ""
 	if gameID != "" {
-		if !takesCartridge(pkg.Descriptor) {
+		if !corepackage.TakesCartridge(pkg.Descriptor) {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
 		game, err := s.Game(ctx, gameID)
@@ -246,20 +246,6 @@ func kitHostEntryTitle(name, coreID string) string {
 		b.WriteString(coreID)
 	}
 	return b.String()
-}
-
-// takesCartridge says whether a package boots a cartridge image: a declared
-// cartridge ROM, or required blob media (MiSTer ports and applications).
-func takesCartridge(d corepackage.Descriptor) bool {
-	if d.ROM != nil && d.ROM.Role == "cartridge" {
-		return true
-	}
-	for _, iface := range d.Interfaces {
-		if iface.ID == "fes.media.blob" && iface.Major == 1 && iface.Required {
-			return true
-		}
-	}
-	return false
 }
 
 // KitHostCores reports the agent's verified selected factory and durable

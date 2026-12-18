@@ -103,6 +103,7 @@ func (a *App) setLocalCores(cores rooms.LocalCores, feed localPadSender, nativeO
 	a.localFeed = feed
 	a.localInstallKnown = false
 	a.localInstalled = nil
+	a.localCartridges = nil
 	a.mu.Unlock()
 	if previous != nil {
 		previous()
@@ -160,6 +161,7 @@ func (a *App) refreshKitInventoryLocked(parent context.Context) {
 		gen := a.localInstallGen
 		a.localInstallKnown = false
 		a.localInstalled = nil
+		a.localCartridges = nil
 		go func() {
 			listed, err := cores.List(ctx)
 			if ctx.Err() != nil {
@@ -179,10 +181,14 @@ func (a *App) refreshKitInventoryLocked(parent context.Context) {
 
 func (a *App) rememberInstalled(cores rooms.LocalCores, gen uint64, listed []localcores.Core) {
 	ids := make(map[string]string, len(listed))
+	carts := map[string]string{}
 	for _, core := range listed {
 		id := strings.TrimSpace(core.CoreID)
 		if id != "" {
 			ids[id] = strings.TrimSpace(core.PackageID)
+			if core.Cartridge {
+				carts[id] = ids[id]
+			}
 		}
 	}
 	a.mu.Lock()
@@ -191,6 +197,7 @@ func (a *App) rememberInstalled(cores rooms.LocalCores, gen uint64, listed []loc
 		return
 	}
 	a.localInstalled = ids
+	a.localCartridges = carts
 	a.localInstalledAt = time.Now()
 	a.localInstallKnown = true
 }
@@ -220,7 +227,8 @@ func (a *App) HandleLocalPad(e remoteinput.Event, now time.Time) bool {
 }
 
 // cartridgeCoreLocked picks the installed core that plays a scanned
-// cartridge's system: the one whose catalog entry names that system, native
+// cartridge's system: one that boots a single cartridge image (the
+// inventory's cartridge flag) and whose catalog entry names that system, native
 // cores before MiSTer ports, then by core id. It returns that core's selected
 // package. The Master System core, which the catalog does not list yet, plays
 // "sms" without an entry.
@@ -234,7 +242,7 @@ func (a *App) cartridgeCoreLocked(system string) (string, bool) {
 		port    bool // not FES-native
 	}
 	var picks []pick
-	for id, pkg := range a.localInstalled {
+	for id, pkg := range a.localCartridges {
 		if pkg == "" {
 			continue
 		}
