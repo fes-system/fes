@@ -12,6 +12,16 @@
 # two block RAMs' second clocks. The fork runs both ports of those RAMs on
 # one clock (rtl/bram.vhd dpram_difclk), so neither clock exists here.
 
+# The controller's read word. The pins run on DRAM_CLK, clk_mem inverted, and
+# the fork runs the chips at CAS 3: rbuf takes DQ on the clk_mem edge a clock
+# and a half after the DRAM_CLK edge that launches the word (the read command
+# plus two clocks), not the next half clock. The shell's pin delays (worst tAC
+# of the three grades at CAS 2) stay as they are, as for mister.nes.
+set snes_clk_mem [get_clocks -nowarn "${base}|emu|pll|u_hvio|fes_mister_core_pll_hvio_outclk0"]
+if {[get_collection_size $snes_clk_mem] != 1} {error "mister.snes SDRAM clock changed"}
+set_multicycle_path -from [get_clocks DRAM_CLK] -to $snes_clk_mem -setup -end 2
+set_multicycle_path -from [get_clocks DRAM_CLK] -to $snes_clk_mem -hold -end 1
+
 # The SDRAM controller's reset: the PLL lock enters clk_mem through init_sync,
 # whose first register is the synchroniser's (the fork's rtl/sdram.sv). The
 # backslashes keep Tcl from reading [0] as a command; the name pattern gets
