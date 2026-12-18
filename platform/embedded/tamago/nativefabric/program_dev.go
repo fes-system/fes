@@ -422,6 +422,10 @@ func (t programTarget) InspectCore(ctx context.Context, size int64, r io.Reader)
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if t.service != nil {
+		releaseBulk := t.service.BeginBulkTransfer()
+		defer releaseBulk()
+	}
 	archive, err := corepackage.RetainArchive(ctx, size, r)
 	if err != nil {
 		return protocol.CoreInspection{}, &protocol.APIError{
@@ -506,6 +510,8 @@ func (t controllableProgramTarget) loadUploaded(
 	if t.backend == nil || t.service == nil {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
 	}
+	releaseBulk := t.service.BeginBulkTransfer()
+	defer releaseBulk()
 	if err := t.backend.lockOperation(ctx); err != nil {
 		return t.Status(), apiBusyOrLockError(err)
 	}
@@ -590,6 +596,8 @@ func (t controllableProgramTarget) InsertMedia(ctx context.Context, size int64, 
 	if t.backend == nil || t.service == nil {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
 	}
+	releaseBulk := t.service.BeginBulkTransfer()
+	defer releaseBulk()
 	if err := t.backend.lockOperation(ctx); err != nil {
 		return t.Status(), apiBusyOrLockError(err)
 	}
@@ -653,6 +661,8 @@ func (t controllableProgramTarget) EjectMedia(ctx context.Context, binding proto
 	if t.backend == nil || t.service == nil {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
 	}
+	releaseBulk := t.service.BeginBulkTransfer()
+	defer releaseBulk()
 	if err := t.backend.lockOperation(ctx); err != nil {
 		return t.Status(), apiBusyOrLockError(err)
 	}
@@ -678,6 +688,8 @@ func (t controllableProgramTarget) ReplaceLiveMedia(ctx context.Context, size in
 	if t.backend == nil || t.service == nil {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
 	}
+	releaseBulk := t.service.BeginBulkTransfer()
+	defer releaseBulk()
 	if err := t.backend.lockOperation(ctx); err != nil {
 		return t.Status(), apiBusyOrLockError(err)
 	}
@@ -708,6 +720,8 @@ func (t controllableProgramTarget) ClearLiveMedia(ctx context.Context, binding p
 	if t.backend == nil || t.service == nil {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
 	}
+	releaseBulk := t.service.BeginBulkTransfer()
+	defer releaseBulk()
 	if err := t.backend.lockOperation(ctx); err != nil {
 		return t.Status(), apiBusyOrLockError(err)
 	}

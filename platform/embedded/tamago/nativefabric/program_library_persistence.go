@@ -100,19 +100,25 @@ func (t programTarget) lockLibraryStore() (*packagestore.Store, func(), *protoco
 	if t.service == nil || t.service.state == nil || t.service.state.store == nil {
 		return nil, nil, &protocol.APIError{Code: protocol.CodeUnavailable, Message: "library storage is unavailable"}
 	}
+	releaseBulk := t.service.BeginBulkTransfer()
 	p := t.service.state
 	store := p.store
 	unlock := p.lockSharedStorage()
 	v := t.service.Status()
 	if v.Owner != t.owner {
 		unlock()
+		releaseBulk()
 		return nil, nil, &protocol.APIError{Code: protocol.CodeUnavailable, Message: "target runtime is unavailable"}
 	}
 	if v.State != ProgramReady && !store.Shared() {
 		unlock()
+		releaseBulk()
 		return nil, nil, &protocol.APIError{Code: protocol.CodeBusy, Message: "library storage is unavailable while a core is running"}
 	}
-	return store, unlock, nil
+	return store, func() {
+		unlock()
+		releaseBulk()
+	}, nil
 }
 
 func apiErrorFromStore(err error, noSpaceMsg string) *protocol.APIError {
@@ -198,6 +204,10 @@ func (t programTarget) InspectGameCoreData(ctx context.Context, size int64, r io
 }
 
 func (t programTarget) inspectCoreData(ctx context.Context, size int64, r io.Reader, packageID, gameID string) (protocol.CoreDataInspection, *protocol.APIError) {
+	if t.service != nil {
+		releaseBulk := t.service.BeginBulkTransfer()
+		defer releaseBulk()
+	}
 	uploaded, apiErr := admitLibraryArchive(ctx, size, r, packageID)
 	if apiErr != nil {
 		return protocol.CoreDataInspection{}, apiErr
@@ -361,6 +371,10 @@ func (t controllableProgramTarget) UpdateCoreSettings(ctx context.Context, size 
 	if !update.Valid() {
 		return protocol.CoreDataInspection{}, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "core settings request is invalid", Phase: "request"}
 	}
+	if t.service != nil {
+		releaseBulk := t.service.BeginBulkTransfer()
+		defer releaseBulk()
+	}
 	uploaded, apiErr := admitLibraryArchive(ctx, size, r, update.ExpectedPackageID)
 	if apiErr != nil {
 		return protocol.CoreDataInspection{}, apiErr
@@ -516,6 +530,8 @@ func (t controllableProgramTarget) DiscardMediaRecord(ctx context.Context, d pro
 	if t.backend == nil || t.service == nil || t.service.state == nil {
 		return protocol.MediaRecord{}, &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
 	}
+	releaseBulk := t.service.BeginBulkTransfer()
+	defer releaseBulk()
 	if err := t.backend.lockOperation(ctx); err != nil {
 		return protocol.MediaRecord{}, apiBusyOrLockError(err)
 	}
@@ -572,6 +588,8 @@ func (t controllableProgramTarget) StageDiskImage(ctx context.Context, sha strin
 	if protocol.ValidateDigest(sha) != nil || !protocol.AdmitStagedDiskImageSize(size) || body == nil {
 		return protocol.DiskImageStatus{}, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "disk image upload is invalid", Phase: "request"}
 	}
+	releaseBulk := t.service.BeginBulkTransfer()
+	defer releaseBulk()
 	store, unlock, storeErr := t.lockLibraryStore()
 	if storeErr != nil {
 		return protocol.DiskImageStatus{}, storeErr
@@ -617,6 +635,10 @@ func (t controllableProgramTarget) LoadLibraryMachineCore(
 ) (protocol.Status, *protocol.APIError) {
 	if !validateLibraryMachineRequest(machine) {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: "library game or disk binding is invalid", Phase: "request"}
+	}
+	if t.service != nil {
+		releaseBulk := t.service.BeginBulkTransfer()
+		defer releaseBulk()
 	}
 	return t.loadUploaded(ctx, size, r, packageID, true, LibraryLaunchOptions{
 		Persistent: true,
