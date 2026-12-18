@@ -739,7 +739,7 @@ module pcp5_uv #(
     end
 
     result_t ru, rv;
-    logic issue, pair_eligible, paired, memory_in_v, stack_limit, control, patches_v, hazard;
+    logic issue, pair_eligible, paired, pair_head, memory_in_v, stack_limit, control, patches_v, hazard;
     logic stack_pair, stack_in_v, stack_issue, load_pair, one_line, dual, pop_pair, pop_dual, settled, push_pair, push_dual;
     logic store_pair, store_dual;
     decoded_t ds;
@@ -857,7 +857,13 @@ module pcp5_uv #(
         for (int i = TRANSIT-1; i >= 0; i--) accept[i] = !t_valid[i] || accept[i+1];
     end
     assign packet_finish = issue;
-    assign packet_pair = paired;
+    // The engine cuts the next head by packet_pair on the clock a packet
+    // issues, for decode on the next, so that choice must not wait for the
+    // check that U's store misses V's bytes. It pairs without that check.
+    // In the rare packet the check splits, U issues alone, pc stays at V,
+    // and the engine's head, cut after V, is not at pc: the engine cuts
+    // the head at pc again, as it does behind a taken jump.
+    assign packet_pair = pair_head;
     always_comb begin
         ud = reg_id(u.dst, u.byte_size);
         vd = reg_id(v.dst, v.byte_size);
@@ -872,13 +878,15 @@ module pcp5_uv #(
         // compressed carry has no bit 0, which takes the one.
         u_past_v = compress(u_terms.sum, u_terms.carry, ~vpc);
         u_from_v = u_past_v.sum + (u_past_v.carry | 32'd1);
-        // Intervals may cross the 32-bit wrap. With one store, either region's
-        // first byte is inside the other iff the store begins inside V, or at
-        // most its own size less one below V. That second distance is the
-        // same difference negated: zero, or -1 to -3.
+        // Compared within the page, like the check on packets in flight: a
+        // store through another linear alias of V's page still lands on V.
+        // With one store, either region's first byte is inside the other iff
+        // the store begins inside V, or at most its own size less one below
+        // V. That second distance is the same difference negated: zero, or
+        // -1 to -3, modulo the page.
         patches_v = u.memory && u.store &&
-                    ((u_from_v[31:4] == 0 && u_from_v[3:0] < v.len) || u_from_v == 0 ||
-                     (&u_from_v[31:2] && !u.byte_size && (u.word_size ? u_from_v[1:0] == 3 : u_from_v[1:0] != 0)));
+                    ((u_from_v[11:4] == 0 && u_from_v[3:0] < v.len) || u_from_v[11:0] == 0 ||
+                     (&u_from_v[11:2] && !u.byte_size && (u.word_size ? u_from_v[1:0] == 3 : u_from_v[1:0] != 0)));
         // U must fit before pairing. Calculate the rest of the window
         // from U's length while the second instruction is being decoded.
         v_available = insn_count - {1'b0,u.len};
@@ -951,6 +959,10 @@ module pcp5_uv #(
                      (u.byte_size || (u.word_size ? u_addr[1:0] != 3 : u_addr[1:0] == 0));
         dual = (pair_eligible && load_pair && one_line && settled) || pop_dual || push_dual || store_dual;
         paired = pair_eligible && !patches_v && (!(load_pair || pop_pair || push_pair || store_pair) || dual);
+        // The same choice for the engine's head, without patches_v.
+        pair_head = pair_eligible && (!(load_pair || pop_pair || push_pair || store_pair) ||
+                                      (load_pair && one_line && settled) || pop_dual ||
+                                      (push_pair && u_addr[3:0] >= 4 && settled) || store_dual);
         // A stack transfer is at ESP, four below it, or at EBP for LEAVE. Its
         // limit check and the ESP it leaves come from those registers
         // rather than from the address adder.
@@ -1450,12 +1462,13 @@ module pcp5_uv #(
         assert (busy || d_esp == gpr[4]);
         assert (!busy || !(scalar_gpr_we || scalar_flags_we || advance_external));
         assert (!memory_in_v || paired);
+        assert (paired == (pair_head && !patches_v));
         // The compressed terms give the plain sums, and the one difference
         // the two-sided overlap test.
         assert (u_addr == plain_agu(u) && v_addr == plain_agu(v));
         assert (patches_v == (u.memory && u.store &&
-                              ((u_addr - vpc < {28'b0,v.len}) ||
-                               (vpc - u_addr < (u.byte_size ? 32'd1 : u.word_size ? 32'd2 : 32'd4)))));
+                              ((12'(u_addr - vpc) < {8'b0,v.len}) ||
+                               (12'(vpc - u_addr) < (u.byte_size ? 12'd1 : u.word_size ? 12'd2 : 12'd4)))));
         assert (!early_enable || load_announce == (announce && !announce_write));
         // A store is committed on the clock after its announcement, and a
         // reply never comes with the answer a store has yet to read.

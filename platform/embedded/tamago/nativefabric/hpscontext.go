@@ -112,6 +112,7 @@ type HPSContextVerifier struct {
 	computerGeneration     uint64
 	computerClosed         bool
 	computerReturn         BridgeSnapshot
+	computerReturnDelta    uint64
 	computerSDResumed      bool
 	prShellGeneration      uint64
 	prShellClosed          bool

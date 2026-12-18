@@ -116,7 +116,8 @@ static int retained_state(void *p,uint64_t owner,uint64_t epoch,
     return 0;
 }
 #if (defined(FES_NANO_MAC_C64_SCOPE_SUPPLIER) && FES_NANO_MAC_C64_SCOPE_SUPPLIER) || \
-    (defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER)
+    ((defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER) && \
+     (!defined(FES_NANO_PR_SHELL) || !FES_NANO_PR_SHELL))
 static int boot_retained_mac_view(struct fes_nano_bridges *b,uint64_t owner,uint64_t epoch,uint64_t generation)
 {
     if(!b || !b->initialized || b->failed || !b->observe_state || b->observe_state!=retained_state ||
@@ -137,7 +138,22 @@ int fes_nano_boot_c64_mac_view(struct fes_nano_bridges *b,uint64_t owner,uint64_
 #endif
 #if defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER
 int fes_nano_boot_standard_mac_view(struct fes_nano_bridges *b,uint64_t owner,uint64_t epoch,uint64_t generation)
-{ return boot_retained_mac_view(b,owner,epoch,generation); }
+{
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    if(!b || !b->initialized || b->failed || !b->observe_state || b->observe_state!=retained_state ||
+       b->ops.owns!=owns || b->state.owner!=owner || b->epoch!=epoch || b->state.generation!=generation ||
+       b->device_lease || b->state.masters_contained || b->state.reset!=5U)return 0;
+    struct fes_nano_boot *s=b->ops.context;
+    if(!s || !s->attempted || s->failed || s->owner!=owner || s->epoch!=epoch || !retained_policy(s))return 0;
+    uint32_t keep=0,bits=0,reset=0,per0=0;
+    if(s->retained.snapshot(s->retained.context,owner,epoch,&keep,&bits,&reset,&per0))return 0;
+    return !s->failed && retained_policy(s) && (reset&FES_NANO_BRIDGES_ALL)==5U &&
+        valid_retained_keep(keep) && bits==(FES_NANO_PRODUCERS_HPS & ~1U) &&
+        (per0 & FES_NANO_MASTER_RESET)==(FES_NANO_MASTER_RESET & ~(keep|0x101U));
+#else
+    return boot_retained_mac_view(b,owner,epoch,generation);
+#endif
+}
 #endif
 static int hold_reset(struct fes_nano_boot *s, uint32_t mask,uint32_t keep)
 {

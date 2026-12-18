@@ -62,3 +62,30 @@ func floppyThroughHostAPI(ctx context.Context, origin string, args []string) com
 		return writeHumanStatusResult(w, statusResult{State: protocol.State(after.State)})
 	}}
 }
+
+// cdThroughHostAPI drives pc386's ATAPI CD-ROM (unit 3):
+// insert-cd <game-id> <media-id> | eject-cd.
+func cdThroughHostAPI(ctx context.Context, origin string, args []string) commandResult {
+	fail := func(err error) commandResult { return commandResult{err: err, exit: 1} }
+	insert := args[0] == "insert-cd"
+	if (insert && len(args) != 3) || (!insert && len(args) != 1) {
+		return fail(errors.New("usage: fogcast insert-cd <game-id> <media-id> | eject-cd"))
+	}
+	client := hostclient.NewClient(origin, hostJSONClient())
+	prior, err := client.Session(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	var after hostclient.SessionResult
+	if insert {
+		after, err = client.InsertPcCdForSession(ctx, prior, args[1], args[2])
+	} else {
+		after, err = client.EjectPcCdForSession(ctx, prior)
+	}
+	if err != nil {
+		return fail(err)
+	}
+	return commandResult{jsonValue: after, human: func(w io.Writer) error {
+		return writeHumanStatusResult(w, statusResult{State: protocol.State(after.State)})
+	}}
+}

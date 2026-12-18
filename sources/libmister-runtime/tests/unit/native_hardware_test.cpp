@@ -20,6 +20,7 @@
 #include "native/generated/fes_de25_computer.hpp"
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
+#include "native/generated/fes_pc386_atapi_cd.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/hardware.hpp"
 #include "native/de25_hps_window.hpp"
@@ -764,10 +765,23 @@ class ScriptedDiskWindow final : public mister::native::MenuWindowOperations {
 public:
 	static constexpr int kGuestFd = 1 << 20;
 	static constexpr int kFloppyFd = 1 << 21;
+	static constexpr int kCdFd = 1 << 22;
 	struct GuestGrant {
 		std::uint64_t offset, bytes;
 		bool zeroed;
 	};
+	mister::Error GrantReadWriteNc(std::uint64_t offset, std::uint64_t bytes, int* fd) override
+	{
+		const std::uint64_t cd_base = mister::native::generated::FesComputerAtapiCdWindowOffset;
+		if (!cd.empty() && offset == cd_base && bytes == cd.size()) {
+			if (cd_granted) return {mister::ErrorCode::io_failed, "grant uncached rw window: Device or resource busy"};
+			cd_granted = true;
+			++cd_grant_calls;
+			*fd = kCdFd;
+			return {};
+		}
+		return {mister::ErrorCode::io_failed, "unexpected RW-NC grant"};
+	}
 	mister::Error Grant(std::uint64_t offset, std::uint64_t bytes, int* fd) override
 	{
 		const std::uint64_t base = mister::native::generated::FesComputerAtaDiskWindowOffset;
@@ -793,7 +807,8 @@ public:
 	}
 	mister::Error Map(int fd, std::size_t, void** mapping) override
 	{
-		*mapping = fd == kGuestFd ? guest.data() :
+		*mapping = fd == kCdFd ? cd.data() :
+			fd == kGuestFd ? guest.data() :
 			fd >= kFloppyFd ? floppy.data() + floppy_grants[static_cast<std::size_t>(fd - kFloppyFd)] :
 			region.data() + grants[static_cast<std::size_t>(fd - 1)].first;
 		return {};
@@ -802,6 +817,7 @@ public:
 	mister::Error Clean(int, std::uint64_t, std::uint32_t, std::uint32_t, std::uint32_t) override { return {}; }
 	mister::Error Revoke(int fd) override
 	{
+		if (fd == kCdFd) { cd_granted = false; return {}; }
 		if (fd == kGuestFd) {
 			guest_grants.push_back({guest_offset, guest.size(),
 				std::all_of(guest.begin(), guest.end(), [](std::uint8_t b) { return b == 0; })});
@@ -815,13 +831,15 @@ public:
 	}
 	mister::Error Duplicate(int, int*) override { return {mister::ErrorCode::io_failed, "unused"}; }
 	void Close(int) override { ++closes; }
-	std::vector<std::uint8_t> region, guest, floppy;
+	std::vector<std::uint8_t> region, guest, floppy, cd;
 	std::vector<std::uint64_t> floppy_grants;
 	std::uint64_t guest_offset = 0;
 	std::vector<std::pair<std::uint64_t, std::uint64_t>> grants;
 	std::vector<GuestGrant> guest_grants;
 	std::function<void()> on_guest_revoke, on_disk_revoke;
 	unsigned revokes = 0, closes = 0;
+	unsigned cd_grant_calls = 0;
+	bool cd_granted = false;
 };
 
 struct Fixture {
@@ -1562,7 +1580,7 @@ void TestInspectionReportsActualDriverCompatibilityWithoutMutation()
 	std::vector<std::string> computer_11_interfaces;
 	for (const auto& interface : computer_11.interfaces) computer_11_interfaces.push_back(interface.id);
 	std::vector<std::string> expected_11 = computer_interfaces;
-	expected_11.insert(expected_11.end(), {"fes.keyboard.events", "fes.media.ata-disk", "fes.media.pc-floppy", "fes.media.pcxt-floppy", "fes.media.pcxt-floppy-write", "fes.pc386.machine", "fes.pcxt.machine", "fes.persistence.words",
+	expected_11.insert(expected_11.end(), {"fes.keyboard.events", "fes.media.ata-disk", "fes.media.atapi-cd", "fes.media.pc-floppy", "fes.media.pcxt-floppy", "fes.media.pcxt-floppy-write", "fes.pc386.machine", "fes.pcxt.machine", "fes.persistence.words",
 		"fes.rtc.wall-clock"});
 	std::sort(expected_11.begin(), expected_11.end());
 	assert(computer_11_interfaces == expected_11);
@@ -4940,6 +4958,109 @@ void TestPc386FloppyLaunch()
 	assert(unlink((machine + "/record.bin").c_str()) == 0 && rmdir(machine.c_str()) == 0 && rmdir(games.c_str()) == 0);
 }
 
+void TestPc386CdLaunchAndLiveSwap()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+	const std::uint32_t caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityKeyboardHid |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMouseRelative |
+		FesComputerCapabilityMemoryHpsDdr | FesComputerCapabilityMediaAtaDisk |
+		FesComputerCapabilityPersistenceWords | FesComputerCapabilityPc386Machine |
+		FesComputerCapabilityRtcWallClock | FesComputerCapabilityMediaAtapiCd;
+	mister_test::ComputerEndpoint endpoint(caps, {}, "0123456789abcdef0123456789abcdef");
+	endpoint.abi_minor = 1;
+	FixedClock clock(100);
+	FesGp transport(endpoint, clock);
+	FesGpCoreDriver driver(transport);
+	IntegratedFixture fixture(&driver);
+	fixture.native.clock.has_local = true;
+	fixture.native.clock.local.tm_year = 126;
+	fixture.native.clock.local.tm_mday = 1;
+	fixture.native.clock.local.tm_wday = 4;
+	auto& window = fixture.native.disk_operations;
+	window.region.assign(4u << 20, 0xee);
+	window.cd.assign(FesComputerAtapiCdWindowBytes, 0);
+	endpoint.window = &window.region;
+	fixture.Start();
+	fixture.native.fpga.on_program = [&] { endpoint.Reset(); };
+	TempDirectory package, bare, data, images;
+	const auto Manifest = [](bool cd_cap) {
+		auto manifest = Pc386Manifest();
+		for (const auto* id : {"fes.memory.hps-ddr", "fes.media.ata-disk", "fes.media.atapi-cd"})
+			if (cd_cap || std::string(id) != "fes.media.atapi-cd")
+				manifest += std::string("\n[[interfaces]]\nid = \"") + id + "\"\nmajor = 1\nminor = 0\nrequired = true\n";
+		return manifest;
+	};
+	package.File("manifest.toml", Manifest(true));
+	package.File("core.rbf", ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+	bare.File("manifest.toml", Manifest(false));
+	bare.File("core.rbf", ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+	OpenedCorePackage opened, opened_bare;
+	assert(OpenCorePackage(package.path, "", &opened).ok());
+	assert(OpenCorePackage(bare.path, "", &opened_bare).ok());
+
+	std::string iso1(4096, '\0'), iso2(8192, '\0');
+	iso1[0] = 0x11; iso2[0] = 0x22;
+	Sha256 h1; h1.Update(iso1.data(), iso1.size());
+	mister::Pc386CdImage cd1{images.File("disc1.iso", iso1), Sha256Hex(h1.Final()), static_cast<std::uint64_t>(iso1.size())};
+	// Package without fes.media.atapi-cd refuses cd_image before programming.
+	assert(fixture.runtime.LoadLibraryCore(bare.path, opened_bare.package_id, data.path, "descent",
+		nullptr, nullptr, nullptr, &cd1).code == mister::ErrorCode::unsupported_interface);
+	assert(fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, "descent",
+		nullptr, nullptr, nullptr, &cd1).ok());
+	assert(endpoint.cd_state == 3 && endpoint.cd_epoch == 1);
+
+	const std::uint64_t gen = fixture.runtime.status().generation;
+	assert(fixture.runtime.EjectMedia(opened.package_id, gen, FesComputerAtapiCdUnit).ok());
+	assert(endpoint.cd_state == 1 && endpoint.cd_epoch == 2);
+	const std::string p2 = images.File("disc2.iso", iso2);
+	assert(fixture.runtime.InsertMedia(p2, opened.package_id, gen, FesComputerAtapiCdUnit, iso2.size()).ok());
+	assert(endpoint.cd_state == 3 && endpoint.cd_epoch == 3);
+
+	// Guest locks tray via PREVENT MEDIUM REMOVAL -> serialized worker refuses eject and retains READY state.
+	const auto send_prevent = [&](std::uint32_t seq, bool lock_medium) {
+		std::uint8_t* ctrl = window.cd.data();
+		const std::uint64_t lo = static_cast<std::uint64_t>(0x1eu) |
+			(static_cast<std::uint64_t>(lock_medium ? 1u : 0u) << 32);
+		const std::uint64_t hi = 0;
+		std::memcpy(ctrl + FesPc386AtapiCdRequestOffset + 8, &lo, sizeof(lo));
+		std::memcpy(ctrl + FesPc386AtapiCdRequestOffset + 16, &hi, sizeof(hi));
+		std::atomic_thread_fence(std::memory_order_release);
+		const std::uint64_t w0 = static_cast<std::uint64_t>(seq);
+		std::memcpy(ctrl + FesPc386AtapiCdRequestOffset, &w0, sizeof(w0));
+		for (int i = 0; i < 2000; ++i) {
+			std::uint64_t fw = 0;
+			std::memcpy(&fw, ctrl + FesPc386AtapiCdFinalOffset, sizeof(fw));
+			if (static_cast<std::uint32_t>(fw) == seq) break;
+			std::this_thread::sleep_for(std::chrono::microseconds(200));
+		}
+	};
+	send_prevent(1, true);
+	assert(fixture.runtime.EjectMedia(opened.package_id, gen, FesComputerAtapiCdUnit).code ==
+		mister::ErrorCode::busy);
+	assert(endpoint.cd_state == 3 && endpoint.cd_epoch == 3);
+	send_prevent(2, false);
+	assert(fixture.runtime.EjectMedia(opened.package_id, gen, FesComputerAtapiCdUnit).ok());
+	assert(endpoint.cd_state == 1 && endpoint.cd_epoch == 4);
+
+	assert(fixture.runtime.Stop().ok());
+	assert(!window.cd_granted);
+	const unsigned grants_after_cd_session = window.cd_grant_calls;
+
+	// Loading a core without fes.media.atapi-cd on the same FesGpCoreDriver must reset
+	// atapi_cd_ so it does not attempt an RW-NC window grant on the next core.
+	endpoint.set_capabilities(caps & ~FesComputerCapabilityMediaAtapiCd);
+	assert(fixture.runtime.LoadLibraryCore(bare.path, opened_bare.package_id, data.path, "descent").ok());
+	assert(!driver.AtapiCdCapable());
+	assert(window.cd_grant_calls == grants_after_cd_session);
+	assert(!window.cd_granted);
+	assert(fixture.runtime.Stop().ok());
+
+	const std::string games = data.path + "/games/";
+	const std::string game = games + GameDataNamespace("fes.pc386", "descent");
+	assert(unlink((game + "/record.bin").c_str()) == 0 && rmdir(game.c_str()) == 0 && rmdir(games.c_str()) == 0);
+}
+
 // An input fault, or an execution release lost at launch, leaves the
 // computer mailbox poisoned. The fault save realigns it before freezing the
 // ATA disk, stores the dirty chunks and the machine record, and reaches idle.
@@ -5111,6 +5232,7 @@ void TestPcxtLibraryRecordAndSettings()
 	assert(!endpoint.held && fixture.runtime.status().core_data.layout.id == FesComputerInterfacePcxtMachineID);
 	assert(endpoint.machine_words == inspected.words);
 	assert(fixture.runtime.Stop().ok());
+
 	const std::string games = data.path + "/games/";
 	const std::string record_dir = games + GameDataNamespace("fes.pcxt-dos", "beast-1984");
 	assert(unlink((record_dir + "/record.bin").c_str()) == 0 && rmdir(record_dir.c_str()) == 0);
@@ -8021,6 +8143,7 @@ int main(int argc,char** argv)
 	TestPc386FloppySwapSaveAndResume();
 	TestPc386FloppySwapSaveAndResume(true);
 	TestPc386FloppyLaunch();
+	TestPc386CdLaunchAndLiveSwap();
 	TestPc386WindowFaultRefusesTheDiskSave();
 	TestDe25WindowOpensAfterTheSessionDisplayBinds();
 	TestPc386DiskFaultSaveRealignsMailbox();

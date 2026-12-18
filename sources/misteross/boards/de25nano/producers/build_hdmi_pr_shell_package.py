@@ -907,10 +907,11 @@ def export_bundle(destination: Path, *, record_bytes: bytes, signoff: dict, shel
 # indexed by key under <cache>/static or <cache>/persona and pointing at
 # content-addressed blobs under <cache>/blobs:
 #
-# * static/<key>.json: the final static snapshot (root_b2.qdb), the packaged
-#   shell.core.rbf, the pr_base_b2 compile row (timing and SOF POF0 evidence)
-#   and the shell.core.rbf PFG integrity row. key = static_cache_key(static
-#   shell identity and installed Quartus contents).
+# * static/<key>.json: the final static snapshot (root_b2.qdb), the pr_base_b2
+#   assembler baselines (pr_base_b2.slot0.pmsf, pr_base_b2.static.msf and
+#   pr_base_b2.sof), the packaged shell.core.rbf, the pr_base_b2 compile row
+#   (timing and SOF POF0 evidence) and the shell.core.rbf PFG integrity row.
+#   key = static_cache_key(static shell identity and installed Quartus contents).
 # * persona/<key>.json: one persona's slot0 RBF and its compile row (timing,
 #   root-partition reuse, slot0 integrity and POF0 evidence). key binds the
 #   static key, root_qdb_sha256, the persona spec and the persona's own inputs.
@@ -918,12 +919,19 @@ def export_bundle(destination: Path, *, record_bytes: bytes, signoff: dict, shel
 # Entries are written only after the whole build has passed sign-off and the
 # end-of-build input re-check. Every reuse re-hashes the blob it copies and
 # re-runs the row checks; an entry that fails is rejected and rebuilt.
-CACHE_FORMAT = 3
+CACHE_FORMAT = 4
 CACHE_ENV = 'FES_DE25_HDMI_PR_CACHE_DIR'
 CACHE_DOMAIN = b'fes-de25-hdmi-pr-build-cache'
 STATIC_CACHE_KIND = 'de25-hdmi-pr-static-snapshot'
 PERSONA_CACHE_KIND = 'de25-hdmi-pr-persona'
 MAX_CACHE_META_BYTES = 16 * 1024 * 1024
+# Base-revision outputs quartus_asm reads when compiling a PR_IMPL persona
+# against a cached root_b2.qdb (mask and root-region preservation checks).
+STATIC_BASE_OUTPUTS = (
+    ('base_slot0_pmsf', 'output_files/pr_base_b2.slot0.pmsf'),
+    ('base_static_msf', 'output_files/pr_base_b2.static.msf'),
+    ('base_sof', 'output_files/pr_base_b2.sof'),
+)
 
 
 class CacheRejected(Exception):
@@ -1126,6 +1134,8 @@ def load_static_entry(cache: BuildCache, key: str, static_shell: dict, quartus_f
         raise CacheRejected('static entry shell.core.rbf integrity or POF0 evidence differs')
     cache.verify_blob(doc.get('root_qdb'))
     cache.verify_blob(doc.get('shell_rbf'))
+    for field, _ in STATIC_BASE_OUTPUTS:
+        cache.verify_blob(doc.get(field))
     return doc
 
 
@@ -1229,6 +1239,7 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         shell_rbf = output / 'shell.core.rbf'
         shell_pfg = None
         root_qdb_sha = None
+        base_output_shas: dict[str, str] = {}
         static_doc = None
         if cache is not None:
             try:
@@ -1243,6 +1254,7 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
             revisions['pr_base_b2'] = static_doc['base_row']
             shell_pfg = static_doc['shell_pfg']
             root_qdb_sha = static_doc['root_qdb']['sha256']
+            base_output_shas = {field: static_doc[field]['sha256'] for field, _ in STATIC_BASE_OUTPUTS}
         report['static']['source'] = 'cache' if static_doc is not None else 'compiled'
 
         persona_rbfs: dict[str, Path] = {}
@@ -1322,8 +1334,10 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
                     if static_doc is not None:
                         try:
                             cache.restore_blob(static_doc['root_qdb'], project / 'root_b2.qdb')
+                            for field, rel in STATIC_BASE_OUTPUTS:
+                                cache.restore_blob(static_doc[field], project / rel)
                         except CacheRejected as exc:
-                            raise BuildError('cached root_b2.qdb changed after it was verified: ' + str(exc)) from exc
+                            raise BuildError('cached static snapshot changed after it was verified: ' + str(exc)) from exc
                     else:
                         revisions['pr_base_b2'] = explore.compile_and_analyze_rev(
                             tools, project, output, 'pr_base_b2', is_base=True,
@@ -1331,6 +1345,11 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
                         )
                         base_pof_identity(revisions['pr_base_b2'])
                         root_qdb_sha = sha(project / 'root_b2.qdb')
+                        for field, rel in STATIC_BASE_OUTPUTS:
+                            base_file = project / rel
+                            if not base_file.is_file():
+                                raise BuildError(f'pr_base_b2 did not produce required PR baseline file {rel}')
+                            base_output_shas[field] = sha(base_file)
 
                         # Package static shell core.rbf with HPS FIRST bootloader image.
                         hps_work = output / 'hps-shell-work'
@@ -1375,8 +1394,12 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
                 or create_build_record(root, repository, revision, identities, execution,
                                        personas=personas, placement=placement, routing=routing) != record):
             raise BuildError('HDMI+PR shell source/tool/execution inputs changed during build')
-        if project is not None and sha(project / 'root_b2.qdb') != root_qdb_sha:
-            raise BuildError('root_b2.qdb changed while the personas compiled against it')
+        if project is not None:
+            if sha(project / 'root_b2.qdb') != root_qdb_sha:
+                raise BuildError('root_b2.qdb changed while the personas compiled against it')
+            for field, rel in STATIC_BASE_OUTPUTS:
+                if sha(project / rel) != base_output_shas[field]:
+                    raise BuildError(f'{rel} changed while the personas compiled against it')
 
         parts = {'shell.core.rbf': sha(shell_rbf)}
         parts.update({f'persona_{pid}.rbf': sha(persona_rbfs[pid]) for pid in personas})
@@ -1390,9 +1413,13 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
             if static_doc is None:
                 qdb_ref = cache.put_blob(project / 'root_b2.qdb')
                 shell_ref = cache.put_blob(shell_rbf)
-                if qdb_ref['sha256'] != root_qdb_sha or shell_ref['sha256'] != parts['shell.core.rbf']:
+                base_refs = {field: cache.put_blob(project / rel) for field, rel in STATIC_BASE_OUTPUTS}
+                if (qdb_ref['sha256'] != root_qdb_sha
+                        or shell_ref['sha256'] != parts['shell.core.rbf']
+                        or any(base_refs[field]['sha256'] != base_output_shas[field]
+                               for field, _ in STATIC_BASE_OUTPUTS)):
                     raise BuildError('static snapshot changed while it was cached')
-                cache.put_entry('static', static_key, {
+                entry = {
                     'format': CACHE_FORMAT,
                     'kind': STATIC_CACHE_KIND,
                     'key': static_key,
@@ -1402,7 +1429,9 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
                     'shell_rbf': shell_ref,
                     'base_row': revisions['pr_base_b2'],
                     'shell_pfg': shell_pfg,
-                })
+                }
+                entry.update(base_refs)
+                cache.put_entry('static', static_key, entry)
             for pid in compiled:
                 key, material = persona_keys[pid]
                 ref = cache.put_blob(persona_rbfs[pid])

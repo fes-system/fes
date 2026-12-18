@@ -30,10 +30,11 @@ class LeanTests(unittest.TestCase):
         machine = sources["pc386_machine.sv"]
         self.assertIn(b"EMS_PAGES = 8'd0", system)
         self.assertIn(b".ems_pages(EMS_PAGES)", system)
-        self.assertIn(b".floppy_type(FLOPPY_TYPES), .boot_device(2'd1)", system)
-        self.assertIn(b".floppy_present(floppy_present)", system)
+        self.assertNotIn(b".floppy_type(6'd0)", system)
         self.assertNotIn(b"pc386_ems ems (", machine)
-        self.assertNotIn(b"pc386_floppy_verify floppy_verify_pass (", machine)
+        self.assertNotIn(b"pc386_atapi #(", sources["pc386_at_core.sv"])
+        self.assertIn(b"pc386_floppy_verify floppy_verify_pass (", machine)
+        self.assertIn(b"pc386_fdc #(", sources["pc386_at_core.sv"])
         self.assertIn(b"pc386_vga #(", machine)
         self.assertIn(b"pc386_audio #(", system)
 
@@ -48,7 +49,7 @@ class LeanTests(unittest.TestCase):
                     replacement = derived / path.name
                     replacement.write_bytes(files[path.name])
                     rtl.append(replacement)
-                elif path.name != "pc386_fdc.sv":
+                else:
                     rtl.append(path)
             executable = sim.verilate("verilator", "lean", "pc386_at_core", tuple(rtl),
                                       HERE / "lean_devices_tb.cpp", [], 4)

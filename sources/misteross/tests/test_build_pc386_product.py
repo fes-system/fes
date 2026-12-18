@@ -231,6 +231,7 @@ class ManifestTest(unittest.TestCase):
         "SESSION_DISPLAY": "fes.video.session-display", "ATA_DISK": "fes.media.ata-disk",
         "PERSISTENCE": "fes.persistence.words", "PC386_MACHINE": "fes.pc386.machine",
         "WALL_CLOCK": "fes.rtc.wall-clock", "PC_FLOPPY": "fes.media.pc-floppy",
+        "ATAPI_CD": "fes.media.atapi-cd",
     }
 
     def test_every_enabled_mailbox_interface_is_declared(self):

@@ -71,6 +71,7 @@ public:
         svc_.device().EjectDisc();
         svc_.Init(window.data(), window.size());
         top->present = p ? 1 : 0;
+        top->hold = 0;
         top->access = 0;
         top->write = 0;
         top->word = 0;

@@ -61,6 +61,8 @@ public:
 		}
 	}
 
+	void set_capabilities(std::uint32_t capabilities) { capabilities_ = capabilities; }
+
 	// Returns {error, data} exactly as the reference model does.
 	std::pair<unsigned, std::uint16_t> Handle(unsigned op, unsigned index, unsigned arg)
 	{
@@ -136,6 +138,9 @@ public:
 			if ((capabilities_ & FesComputerCapabilityMediaPcFloppy) && op != FesComputerOpcodeDiskDirty &&
 				(unit == FesComputerPcFloppyUnitA || unit == FesComputerPcFloppyUnitB))
 				return FloppyStep(floppies[unit - 1], op, index, arg);
+			if ((capabilities_ & FesComputerCapabilityMediaAtapiCd) && op != FesComputerOpcodeDiskDirty &&
+				unit == FesComputerAtapiCdUnit)
+				return AtapiCdStep(op, index, arg);
 			return Disk(op, index, arg);
 		}
 		if (op == FesComputerOpcodeMouseRelative) {
@@ -433,6 +438,8 @@ public:
 			unit.second.state = 1;
 			unit.second.data.clear();
 		}
+		cd_state = 1;
+		cd_epoch = 0;
 		zx81_snapshot_.clear();
 		ClearTransfer();
 		// Reconfiguring the FPGA empties the image.
@@ -542,6 +549,8 @@ public:
 	std::uint8_t mouse_buttons = 0;
 	bool held = true;
 	bool plane_configured = false;
+	unsigned cd_state = 1;
+	std::uint16_t cd_epoch = 0;
 	std::vector<std::uint16_t> rows = std::vector<std::uint16_t>(9, 0);
 	std::vector<std::uint16_t> ports = {0, 0};
 	bool corrupt_next_data = false;
@@ -742,6 +751,43 @@ private:
 		if (bad) return {argument_error, 0};
 		f.staged.push_back(arg);
 		return {0, 0};
+	}
+
+	std::pair<unsigned, std::uint16_t> AtapiCdStep(unsigned op, unsigned index, unsigned arg)
+	{
+		using namespace mister::native::generated;
+		enum { index_error = 2, argument_error = 3, state_error = 4 };
+		if (op == FesComputerOpcodeDiskInfo) {
+			if (arg) return {argument_error, 0};
+			const std::uint16_t fields[8] = {
+				static_cast<std::uint16_t>(FesComputerAtapiCdMinBytes & 0xffffu),
+				static_cast<std::uint16_t>(FesComputerAtapiCdMinBytes >> 16),
+				static_cast<std::uint16_t>(FesComputerAtapiCdMaxBytes & 0xffffu),
+				static_cast<std::uint16_t>(FesComputerAtapiCdMaxBytes >> 16),
+				0,
+				static_cast<std::uint16_t>(cd_state),
+				0,
+				static_cast<std::uint16_t>(cd_epoch),
+			};
+			return {0, fields[index & 7]};
+		}
+		if (op == FesComputerOpcodeDiskControl) {
+			if (arg > 5) return {argument_error, 0};
+			if (arg == 0) {
+				cd_state = 2;
+			} else if (arg == 1) {
+				if (cd_state != 2) return {state_error, 0};
+				cd_state = 3;
+				cd_epoch = static_cast<std::uint16_t>(cd_epoch + 1);
+			} else if (arg == 2) {
+				cd_state = 1;
+				cd_epoch = static_cast<std::uint16_t>(cd_epoch + 1);
+			} else {
+				return {state_error, 0};
+			}
+			return {0, 0};
+		}
+		return {state_error, 0};
 	}
 
 	std::pair<unsigned, std::uint16_t> Disk(unsigned op, unsigned index, unsigned arg)

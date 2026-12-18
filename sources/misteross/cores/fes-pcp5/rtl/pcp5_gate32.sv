@@ -4,7 +4,8 @@
 // has VM set enters a virtual 8086 task; an event taken in one leaves it with
 // the task's four data segments stacked above SS:ESP.
 // The processor holds the architectural inputs stable until done and
-// commits the returned CS, EIP, ESP and flags together.
+// commits the returned CS, EIP, ESP and flags together. The selector checks
+// go to the sequencer's descriptor unit, which is idle while a gate runs.
 module pcp5_gate32 (
     input logic clk, reset, start, iret, iret_wide,
     // A far CALL whose selector named a system descriptor. The caller has
@@ -25,9 +26,8 @@ module pcp5_gate32 (
     input logic [31:0] tr_base, tr_limit,
     input logic [31:0] ss_base, ss_limit,
     input logic ss_big, ss_expand_down,
-    input logic [31:0] idtr_base, gdtr_base, ldtr_base, ldtr_limit,
-    input logic [15:0] idtr_limit, gdtr_limit,
-    input logic ldtr_valid,
+    input logic [31:0] idtr_base,
+    input logic [15:0] idtr_limit,
     output logic [31:0] next_eip, next_esp, next_flags, next_cs_base, next_cs_limit,
     output logic [15:0] next_cs, next_cs_ar,
     output logic change_stack,
@@ -45,7 +45,20 @@ module pcp5_gate32 (
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
     input logic mem_ready, mem_fault,
-    input logic [31:0] mem_rdata, mem_fault_error
+    input logic [31:0] mem_rdata, mem_fault_error,
+    // A request to the descriptor unit (pcp5_descriptor), and its answer.
+    // desc_bus marks the clocks its memory requests are the gate's.
+    output logic desc_start, desc_check_offset, desc_bus,
+    output logic [2:0] desc_operation,
+    output logic [15:0] desc_request,
+    output logic [1:0] desc_cpl,
+    output logic [31:0] desc_target_offset,
+    input logic desc_ready, desc_done, desc_fault, desc_mem_valid, desc_mem_write, desc_mem_lock,
+    input logic [4:0] desc_fault_vector,
+    input logic [31:0] desc_fault_error, desc_mem_addr, desc_mem_wdata, desc_base, desc_limit,
+    input logic [15:0] desc_selector, desc_ar,
+    input logic [63:0] raw_descriptor,
+    input logic [3:0] desc_mem_be
 );
     typedef enum logic [4:0] {
         IDLE, IDT_LOW, IDT_HIGH, GATE_CHECK, READ_CS_RAW, CHECK_CS,
@@ -97,25 +110,13 @@ module pcp5_gate32 (
         (cpl <= eflags[13:12] ? 32'h200 : 32'd0) | (cpl == 0 ? 32'h0018_3000 : 32'd0);
     wire [31:0] return_flag_mask = wide_frame ? iret_flag_mask : {16'd0,iret_flag_mask[15:0]};
 
-    logic desc_ready, desc_done, desc_fault, desc_mem_valid, desc_mem_write, desc_mem_lock;
-    logic [4:0] desc_fault_vector;
-    logic [31:0] desc_fault_error, desc_mem_addr, desc_mem_wdata, desc_base, desc_limit;
-    logic [15:0] desc_selector, desc_ar;
-    logic [63:0] raw_descriptor;
-    logic [3:0] desc_mem_be;
-    pcp5_descriptor descriptor (
-        .clk,.reset,.start(desc_ready && (phase == READ_CS_RAW || phase == CHECK_CS || phase == CHECK_SS)),.ready(desc_ready),
-        .operation(phase == READ_CS_RAW ? 3'd5 : phase == CHECK_SS ? 3'd1 : 3'd2),
-        .selector(phase == CHECK_SS ? saved_ss : returning ? target_selector : {target_selector[15:2],destination_cpl}),
-        .cpl(destination_cpl),
-        .check_offset(!change_stack && (phase == CHECK_CS || phase == WAIT_CS)),.target_offset(target_ip),
-        .gdtr_base,.gdtr_limit,.ldtr_base,.ldtr_limit,.ldtr_valid,
-        .done(desc_done),.fault(desc_fault),.fault_vector(desc_fault_vector),.fault_error(desc_fault_error),
-        .cache_valid(),.cache_selector(desc_selector),.cache_ar(desc_ar),.cache_base(desc_base),.cache_limit(desc_limit),
-        .raw_descriptor,.mem_valid(desc_mem_valid),.mem_write(desc_mem_write),.mem_lock(desc_mem_lock),
-        .mem_addr(desc_mem_addr),.mem_wdata(desc_mem_wdata),.mem_be(desc_mem_be),
-        .mem_ready(mem_ready && descriptor_selected),.mem_fault,.mem_rdata,.mem_fault_error
-    );
+    assign desc_start = desc_ready && (phase == READ_CS_RAW || phase == CHECK_CS || phase == CHECK_SS);
+    assign desc_operation = phase == READ_CS_RAW ? 3'd5 : phase == CHECK_SS ? 3'd1 : 3'd2;
+    assign desc_request = phase == CHECK_SS ? saved_ss : returning ? target_selector : {target_selector[15:2],destination_cpl};
+    assign desc_cpl = destination_cpl;
+    assign desc_check_offset = !change_stack && (phase == CHECK_CS || phase == WAIT_CS);
+    assign desc_target_offset = target_ip;
+    assign desc_bus = descriptor_selected;
 
     assign ready = phase == IDLE && !reset;
     assign mem_valid = !reset && (descriptor_selected ? desc_mem_valid :
@@ -125,11 +126,15 @@ module pcp5_gate32 (
     assign mem_lock = descriptor_selected && desc_mem_lock;
     assign mem_be = descriptor_selected ? desc_mem_be :
                     (phase == TSS_SS || (stack_transfer && (!wide_frame || return_ss_word))) ? 4'h3 : 4'hf;
+    // One adder forms the gate's own addresses: a frame slot, a TSS field or
+    // an IDT entry. The phase alone picks the base and the offset.
+    wire frame_phase = phase == PUSH_FRAME || phase == POP_FRAME || phase == V86_POP;
+    wire tss_phase = phase == TSS_ESP || phase == TSS_SS;
+    wire [31:0] bus_base = frame_phase ? (new_stack_write ? next_ss_base : ss_base) : tss_phase ? tr_base : idtr_base;
+    wire [31:0] bus_offset = frame_phase ? frame_offset : tss_phase ? (phase == TSS_SS ? 32'd8 : 32'd4) :
+                             {16'd0,gate_index[15:3],phase == IDT_HIGH,2'b00};
     always_comb begin
-        mem_addr = descriptor_selected ? desc_mem_addr :
-                   stack_transfer ? (new_stack_write ? next_ss_base : ss_base) + frame_offset :
-                   phase == TSS_ESP ? tr_base + 32'd4 : phase == TSS_SS ? tr_base + 32'd8 :
-                   idtr_base + {16'd0,gate_index} + (phase == IDT_HIGH ? 4 : 0);
+        mem_addr = descriptor_selected ? desc_mem_addr : bus_base + bus_offset;
         mem_wdata = desc_mem_wdata;
         if (phase == PUSH_FRAME && v86_segment_slot) begin
             mem_wdata = {16'd0,slot[1] ? (slot[0] ? es : ds) : (slot[0] ? fs : gs)};

@@ -346,6 +346,9 @@ func (u MediaUnitStatus) Valid() bool {
 	if u.Interface.ID == AtaDiskInterface().ID {
 		maxBytes = AtaDiskPagedMaxBytes
 		chunkBytes = AtaDiskChunkBytes
+	} else if u.Interface.ID == AtapiCdInterface().ID {
+		maxBytes = AtapiCdMaxBytes
+		chunkBytes = AtapiCdSectorBytes
 	}
 	if u.Unit >= uint8(generated.FesComputerMediaUnitCount) || u.MinBytes < generated.FesComputerMediaMinBytes ||
 		u.MinBytes > u.MaxBytes || int64(u.MaxBytes) > maxBytes || u.ChunkBytes != chunkBytes ||
@@ -375,6 +378,9 @@ func (u MediaUnitStatus) Valid() bool {
 		return u.Interface == PcFloppyInterface() && PcFloppyUnit(u.Unit) && !u.CanSave() &&
 			int64(u.MinBytes) == PcFloppyMinBytes && int64(u.MaxBytes) == PcFloppyMaxBytes &&
 			(u.Persistence == nil || u.State == MediaUnitReady)
+	case AtapiCdInterface().ID:
+		return u.Interface == AtapiCdInterface() && u.Unit == AtapiCdUnit && u.Persistence == nil &&
+			int64(u.MinBytes) == AtapiCdMinBytes && int64(u.MaxBytes) == AtapiCdMaxBytes
 	case AtaDiskInterface().ID:
 		return u.Interface == AtaDiskInterface() && u.Unit == AtaDiskUnit &&
 			int64(u.MinBytes) == AtaDiskMinBytes &&
@@ -407,7 +413,7 @@ func MediaUnit(p *CorePackageStatus, unit uint8) (MediaUnitStatus, bool) {
 	}
 	for _, u := range p.MediaUnits {
 		if u.Unit == unit && u.Valid() && activeInterface(p, u.Interface) {
-			if u.Interface == PcxtFloppyInterface() && uint32(p.ABI.Minor) < generated.FesComputerExtendedAbiMinor {
+			if (u.Interface == PcxtFloppyInterface() || u.Interface == AtapiCdInterface()) && uint32(p.ABI.Minor) < generated.FesComputerExtendedAbiMinor {
 				continue
 			}
 			if u.Interface == AtaDiskInterface() {
@@ -456,6 +462,12 @@ func declaredComputerMedia(descriptor corepackage.Descriptor) []CoreMediaCapabil
 		result = append(result, CoreMediaCapability{Role: FloppyRole, Format: "pc-floppy-raw",
 			MinBytes: PcFloppyMinBytes, MaxBytes: PcFloppyMaxBytes, Interface: PcFloppyInterface(),
 			Transport: ComputerMediaTransport, Unit: &unit, Extensions: []string{".img", ".ima", ".vfd"}})
+	}
+	if DeclaresAtapiCd(descriptor) {
+		unit := AtapiCdUnit
+		result = append(result, CoreMediaCapability{Role: CDRole, Format: "atapi-cd",
+			MinBytes: AtapiCdMinBytes, MaxBytes: AtapiCdMaxBytes, Interface: AtapiCdInterface(),
+			Transport: ComputerMediaTransport, Unit: &unit, Extensions: []string{".iso"}})
 	}
 	floppy := Apple2FloppyInterface()
 	tape := SpectrumTapeInterface()
@@ -734,7 +746,7 @@ func AdmitComputerDiskName(name string) bool {
 // The active package then chooses the exact contract.
 func AdmitLiveMediaName(name string) bool {
 	return AdmitTapeMediaName(name) || AdmitComputerDiskName(name) || AdmitSpectrumCassetteName(name) ||
-		AdmitSpectrumDiskName(name)
+		AdmitSpectrumDiskName(name) || AdmitAtapiCdName(name)
 }
 
 // MediaUnitBinding names one unit of the already active target package

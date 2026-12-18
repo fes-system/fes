@@ -206,8 +206,9 @@ static int scanout_stop(struct fes_nano_fabric_stop *s)
     if(scanout_identity(s,&v) || read_word(s,SC_STATUS_OFFSET,&status))return s->first_error;
     unsigned std=is_standard_abi(s->abi);
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
-    unsigned pr_shell=s->abi==FES_NANO_PROGRAM_PR_SHELL_ABI;
-    uint32_t allowed=std ? ((pr_shell ? SC_CONFIGURED : 0U)|SC_DRAINED|SC_DISPLAY_READY|SC_BUSY) : (SC_STOPPED_MASK|SC_BUSY);
+    unsigned allow_configured=s->abi==FES_NANO_PROGRAM_PR_SHELL_ABI ||
+        s->abi==FES_NANO_PROGRAM_STANDARD_ABI;
+    uint32_t allowed=std ? ((allow_configured ? SC_CONFIGURED : 0U)|SC_DRAINED|SC_DISPLAY_READY|SC_BUSY) : (SC_STOPPED_MASK|SC_BUSY);
 #else
     uint32_t allowed=std ? (SC_DRAINED|SC_DISPLAY_READY|SC_BUSY) : (SC_STOPPED_MASK|SC_BUSY);
 #endif
@@ -222,7 +223,7 @@ static int scanout_stop(struct fes_nano_fabric_stop *s)
         if((status&~allowed) || (!std && !(status&SC_RETIRED)))return fail(s,-71);
         if((status&(SC_DRAINED|SC_BUSY))==SC_DRAINED) {
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
-            if(pr_shell && (status&SC_CONFIGURED)) {
+            if(allow_configured && (status&SC_CONFIGURED)) {
                 if(write_word(s,SC_COMMAND_OFFSET,4U))return s->first_error;
                 s->io.wait(s->io.context);
                 continue;
