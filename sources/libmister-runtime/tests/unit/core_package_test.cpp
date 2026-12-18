@@ -1471,6 +1471,23 @@ void TestDe25StandardProfileAdmitsPc386Contract()
  without_floppy.interfaces.erase(without_floppy.interfaces.begin()+floppy);
  assert(CheckDe25StandardComputerContract(without_floppy).ok());
  assert(CheckCoreCompatibility(without_floppy,NativePlatform::de25_nano).ok());
+ // fes.pc386 and fes.pcp5 declare the ATAPI CD-ROM on unit 3 after the floppies
+ // (build_pcp5_package.py); it is served over the window like the floppies.
+ auto cd=d;cd.interfaces.insert(cd.interfaces.begin()+floppy+1,{"fes.media.atapi-cd",1,0,true});
+ assert(CheckDe25StandardComputerContract(cd).ok());
+ assert(CheckCoreCompatibility(cd,NativePlatform::de25_nano).ok());
+ assert(registry.Resolve(cd,&profile,&driver).ok()&&driver==&shared);
+ auto pcp5_cd=cd;pcp5_cd.core.id="fes.pcp5";
+ assert(CheckCoreCompatibility(pcp5_cd,NativePlatform::de25_nano).ok());
+ for(unsigned fault=0;fault<5;++fault) {
+  auto bad=cd;
+  if(fault==0)bad.interfaces[floppy+1].minor=1;
+  if(fault==1)bad.interfaces[floppy+1].major=2;
+  if(fault==2)bad.interfaces[floppy+1].required=false;
+  if(fault==3)bad.interfaces.erase(bad.interfaces.begin()+window+1);     // no window
+  if(fault==4)bad.abi.minor=0;
+  assert(!CheckDe25StandardComputerContract(bad).ok());
+ }
  auto capture=d;
  capture.interfaces.push_back({"fes.capture.pc386-native",1,0,false});
  assert(CheckDe25StandardComputerContract(capture).ok());
