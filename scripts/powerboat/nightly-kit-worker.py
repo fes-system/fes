@@ -106,7 +106,9 @@ def de25_try_kits(needs_video):
     for serial in de25_pool.eligible_boards(needs_video):
         kit = DE25_KITS.get(serial)
         if kit is None:
-            raise ValueError(f"de25_pool capture kit {serial} is not a nightly kit")
+            if needs_video:
+                raise ValueError(f"de25_pool capture kit {serial} is not a nightly kit")
+            continue
         if kit not in kits:
             kits.append(kit)
     if not kits:

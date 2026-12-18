@@ -231,6 +231,13 @@ class NightlyKitWorkerTest(unittest.TestCase):
             self.assertEqual(worker.de25_try_kits(True), ["CBL"])
         with patch.dict(os.environ, {"FES_NIGHTLY_ALLOW_J8G_VIDEO": "0"}, clear=True):
             self.assertEqual(worker.de25_try_kits(True), ["D25"])
+        with tempfile.TemporaryDirectory() as tmp:
+            sdir = Path(tmp)
+            for serial in ("TRWU8J8G", "TRWU8CBL", "TRWU8NEW"):
+                (sdir / f"de25-{serial}-STATUS.md").write_text("## KIT D25 FREE (baseline verified)\n")
+            with patch.dict(os.environ, {"DE25_KIT_STATUS_DIR": str(sdir)}, clear=True):
+                self.assertEqual(worker.de25_try_kits(False), ["CBL", "D25"])
+                self.assertEqual(worker.de25_try_kits(True), ["D25"])
 
     def test_free_on_first_check_runs_once_without_sleep_and_logs_to_stderr(self):
         self.configure(kits=("B", "A"))
