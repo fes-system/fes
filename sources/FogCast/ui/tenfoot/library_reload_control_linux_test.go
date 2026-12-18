@@ -27,7 +27,7 @@ func TestLibraryReloadControlWaitsAndKeepsBusyWarning(t *testing.T) {
 			host.state = "launching"
 			host.mu.Unlock()
 			app := startFirstRunWithHost(t, host, t.TempDir(), 1280, 720)
-			waitRoom(t, app, "example.welcome")
+			waitRoom(t, app, "example.setup-controllers")
 			waitFor(t, app, "initial library and busy session", func(s Snapshot) bool { return !s.Loading && s.Session.State == "launching" })
 			app.mu.Lock()
 			app.runSetupActionLocked("setup_continue")

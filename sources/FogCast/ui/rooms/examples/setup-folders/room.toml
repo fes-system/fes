@@ -1,7 +1,7 @@
 id = "example.setup-folders"
 title = "Games folders"
 author = "FES"
-description = "First-run setup, step 3: choose or confirm your computer games folders and scan what is there."
+description = "First-run setup, guided path (under Start): choose or confirm your games folders and scan what is there."
 version = 1
 main = "main.lua"
 destination_panel = "none"

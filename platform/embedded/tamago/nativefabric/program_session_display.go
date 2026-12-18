@@ -104,7 +104,7 @@ func sessionDisplayPictureRect(info computer.SessionDisplayInfo) stdimage.Rectan
 }
 
 type de25SessionDisplayBackend struct {
-	comp           *computer.Computer
+	comp           sessionDisplayEndpoint
 	scanBytes      []byte
 	scanSess       *scanout.SessionScanout
 	scanCfg        scanout.SessionScanoutConfig
@@ -165,7 +165,7 @@ func defaultOpenDE25SessionDisplayBackend(_ context.Context, p *programService, 
 	scanBase := p.loader.control.ArchitecturalLWBase + p.loader.control.BridgeBase + uint64(cg.FesDe25ScanoutPeripheralOffset)
 	nowFn, yieldFn, timeout, maxPolls := p.scanoutLimits()
 	return &de25SessionDisplayBackend{
-		comp:      p.computer.Computer(),
+		comp:      p.computer.SessionDisplay(),
 		scanBytes: boot.readerMemoryRegion.Bytes[:cg.FesDe25ScanoutAllocationBytes],
 		order:     orderFn,
 		scanCfg: scanout.SessionScanoutConfig{
@@ -315,8 +315,10 @@ func (s *ProgramService) SetSessionDisplay(ctx context.Context, target protocol.
 	p.sessionDisplay.mu.Lock()
 	if cpuHdmiRunning {
 		if p.sessionDisplay.picture.Empty() && p.computer != nil && !p.closed {
-			if info, iErr := p.computer.Computer().ReadSessionDisplayInfo(ctx); iErr == nil {
-				p.sessionDisplay.picture = sessionDisplayPictureRect(info)
+			if sd := p.computer.SessionDisplay(); sd != nil {
+				if info, iErr := sd.ReadSessionDisplayInfo(ctx); iErr == nil {
+					p.sessionDisplay.picture = sessionDisplayPictureRect(info)
+				}
 			}
 		}
 		p.sessionDisplay.state = target
@@ -470,4 +472,33 @@ func (p *programService) stopSessionDisplay(ctx context.Context) error {
 		return direct.Close(ctx)
 	}
 	return nil
+}
+
+// SetSessionDisplay opens, focuses, or closes the launcher display plane on the
+// active core generation for HTTP POST /v1/session/display requests.
+func (t controllableProgramTarget) SetSessionDisplay(ctx context.Context, display protocol.SessionDisplay, binding protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if t.backend == nil || t.service == nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
+	}
+	if err := t.backend.lockOperation(ctx); err != nil {
+		return t.Status(), apiBusyOrLockError(err)
+	}
+	defer t.backend.operation.Unlock()
+	defer t.backend.publish()
+
+	v := t.service.Status()
+	if v.Owner != t.owner {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native boot ownership unavailable"}
+	}
+	st := t.Status()
+	if !binding.MatchesSessionDisplay(st) {
+		return st, protocol.SessionDisplayIdentityError()
+	}
+	if apiErr := t.service.SetSessionDisplay(ctx, display, binding); apiErr != nil {
+		return t.Status(), apiErr
+	}
+	return t.Status(), nil
 }

@@ -1,6 +1,6 @@
 # 0006. Keep One Platform Monorepo; Split Only Catalog, Website and Toolchain Forks
 
-- **Status:** Accepted
+- **Status:** Accepted; the per-core repository rule is superseded for native cores by [ADR 0013](0013-native-cores-in-family-repositories.md)
 - **Date:** 2026-12-04
 - **Links:** [Component boundaries](../component-boundaries.md), [Core catalog design](../design/core-catalog-and-game-ui.md#github-organisation-layout), [ADR 0005](0005-new-org-fresh-repositories.md)
 

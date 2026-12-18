@@ -250,11 +250,13 @@ def parse_uboot_mmroot(data):
     return value
 
 
-def inspect_boot_script(script, mmroot):
+def inspect_boot_script(script, mmroot, *, allow_boot_splash=False):
     """Resolve direct boot commands and report the effective bridge/root handoff."""
     environment = {"mmcroot": mmroot}
     bridge_state = None
     bootargs_command_seen = False
+    mmc_rescan_seen = False
+    splash_enabled = False
     loaded_images = {}
     booti_count = 0
     exit_count = 0
@@ -274,36 +276,73 @@ def inspect_boot_script(script, mmroot):
     commands = []
     inside_target_block = False
     waiting_for_then = False
+    inside_splash_if = False
+    waiting_splash_then = False
+    splash_block_seen = False
+    splash_commands = []
     target_block_count = 0
     for tokens in parsed:
-        if tokens[0] == "if":
-            if inside_target_block or tokens != ["if", "test", "${target}", "=", "mmc0"]:
-                raise ValueError("boot script target condition differs")
-            inside_target_block = True
-            waiting_for_then = True
-            target_block_count += 1
-        elif tokens == ["then"]:
-            if not inside_target_block or not waiting_for_then:
-                raise ValueError("boot script has an unmatched then")
+        if inside_target_block and waiting_for_then:
+            if tokens != ["then"]:
+                raise ValueError("boot script target condition is missing then")
             waiting_for_then = False
+        elif inside_splash_if:
+            if waiting_splash_then:
+                if tokens != ["then"]:
+                    raise ValueError("boot script splash condition is missing then")
+                waiting_splash_then = False
+            elif tokens == ["fi"]:
+                if splash_commands != [["fpga", "load", "0", "${kernel_addr_r}", "${filesize}"]]:
+                    raise ValueError("boot script splash block differs")
+                inside_splash_if = False
+                commands.append(["__fes_splash_load__"])
+            elif tokens[0] in ("if", "then"):
+                raise ValueError("boot script splash block has unexpected control flow")
+            else:
+                splash_commands.append(tokens)
+        elif tokens[0] == "if":
+            if not inside_target_block:
+                if tokens != ["if", "test", "${target}", "=", "mmc0"]:
+                    raise ValueError("boot script target condition differs")
+                inside_target_block = True
+                waiting_for_then = True
+                target_block_count += 1
+            else:
+                if not allow_boot_splash:
+                    raise ValueError("boot script target condition differs")
+                if splash_block_seen:
+                    raise ValueError("boot script has duplicate splash block")
+                if tokens != ["if", "fatload", "mmc", "0:1", "${kernel_addr_r}", "splash.rbf"]:
+                    raise ValueError("boot script splash condition differs")
+                inside_splash_if = True
+                waiting_splash_then = True
+                splash_block_seen = True
+                splash_commands = []
+        elif tokens == ["then"]:
+            raise ValueError("boot script has an unmatched then")
         elif tokens == ["fi"]:
-            if not inside_target_block or waiting_for_then:
+            if not inside_target_block:
                 raise ValueError("boot script has an unmatched fi")
             inside_target_block = False
-        elif inside_target_block and waiting_for_then:
-            raise ValueError("boot script target condition is missing then")
         elif inside_target_block:
             commands.append(tokens)
         elif tokens[0] == "echo":
             continue
         else:
             raise ValueError("boot script command is outside the expected MMC boot branch")
-    if inside_target_block or waiting_for_then or target_block_count != 1:
+    if (inside_target_block or waiting_for_then or inside_splash_if or
+            waiting_splash_then or target_block_count != 1):
         raise ValueError("boot script is missing its MMC boot branch")
 
     for index, tokens in enumerate(commands):
         name = tokens[0]
-        if name == "bridge":
+        if name == "__fes_splash_load__":
+            if bridge_state is not None:
+                raise ValueError("boot script with splash must not enable or disable FPGA bridges")
+            if not mmc_rescan_seen or loaded_images or bootargs_command_seen:
+                raise ValueError("boot script splash load must follow mmc rescan and precede Image")
+            splash_enabled = True
+        elif name == "bridge":
             if len(tokens) != 2 or tokens[1] not in {"enable", "disable"}:
                 raise ValueError("boot script bridge command is malformed")
             bridge_state = tokens[1]
@@ -322,6 +361,7 @@ def inspect_boot_script(script, mmroot):
         elif name == "mmc":
             if tokens != ["mmc", "rescan"]:
                 raise ValueError("boot script MMC command differs")
+            mmc_rescan_seen = True
         elif name == "fatload":
             if tokens == ["fatload", "mmc", "0:1", "${kernel_addr_r}", "Image"]:
                 loaded_images["${kernel_addr_r}"] = "Image"
@@ -342,7 +382,10 @@ def inspect_boot_script(script, mmroot):
 
     expected_bootargs = f"console=ttyS0,115200 root={mmroot} rw rootwait"
     effective_bootargs = environment.get("bootargs")
-    if bridge_state != "enable":
+    if splash_enabled:
+        if bridge_state is not None:
+            raise ValueError("boot script with splash must not enable or disable FPGA bridges")
+    elif bridge_state != "enable":
         raise ValueError("boot script does not leave FPGA bridges enabled")
     if not bootargs_command_seen or effective_bootargs != expected_bootargs:
         raise ValueError("boot script final bootargs differ")
@@ -355,12 +398,20 @@ def inspect_boot_script(script, mmroot):
     root = re.search(r"(?:^|\s)root=([^\s]+)(?:$|\s)", effective_bootargs)
     if root is None or root.group(1) != mmroot:
         raise ValueError("boot script effective root differs from U-Boot environment")
-    return {"bridge_state": bridge_state,
-            "overrides_chosen_bootargs": bootargs_command_seen,
-            "root_device": root.group(1)}
+    result = {"bridge_state": bridge_state,
+              "overrides_chosen_bootargs": bootargs_command_seen,
+              "root_device": root.group(1)}
+    if splash_enabled:
+        result["boot_splash"] = {
+            "enabled": True,
+            "filename": "splash.rbf",
+            "load_addr": "${kernel_addr_r}",
+            "fpga_device": 0,
+        }
+    return result
 
 
-def inspect_boot(directory, lock, boot):
+def inspect_boot(directory, lock, boot, *, allow_boot_splash=False):
     boot._verify_prepared_boot(directory, lock)
 
     def pinned_bytes(name):
@@ -392,17 +443,20 @@ def inspect_boot(directory, lock, boot):
         if any(name not in images for name in references):
             raise ValueError("FIT configuration references missing image")
     mmroot = parse_uboot_mmroot(images["uboot"]["data"])
-    handoff = inspect_boot_script(script, mmroot)
+    handoff = inspect_boot_script(script, mmroot, allow_boot_splash=allow_boot_splash)
     if handoff["root_device"] != "/dev/mmcblk0p2":
         raise ValueError("U-Boot root-device environment differs")
     uboot_tree = tree_summary(images["fdt-0"]["data"])
+    boot_script_info = {"sha256": script_images[script_name]["sha256"], "text": script,
+                        "enables_fpga_bridges": handoff["bridge_state"] == "enable",
+                        "overrides_chosen_bootargs": handoff["overrides_chosen_bootargs"]}
+    if "boot_splash" in handoff:
+        boot_script_info["boot_splash"] = handoff["boot_splash"]
     return {"linux_device_tree": linux, "uboot_device_tree": uboot_tree,
             "fit_configuration": {"name": selected, **roles},
             "fit_images": {name: {key: value for key, value in image.items() if key != "data"}
                            for name, image in images.items()},
-            "boot_script": {"sha256": script_images[script_name]["sha256"], "text": script,
-                            "enables_fpga_bridges": handoff["bridge_state"] == "enable",
-                            "overrides_chosen_bootargs": handoff["overrides_chosen_bootargs"]},
+            "boot_script": boot_script_info,
             "root_device": handoff["root_device"], "cpu_mailbox_address": "not-established",
             "memory_size": "raw DT declarations; runtime memory banks require board observation"}
 

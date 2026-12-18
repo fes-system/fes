@@ -20,6 +20,8 @@ Terasic DE25-Nano (`A5EB013BB23BE4SCS`).
   - `c64` (`0xc0030007`, `fes.c64`, `persona_c64_b2` / `hdmi_pr_realcore_slot_c64`, emitting `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`; requires an uploaded 36 KiB ROM via `fes.fabric.firmware-upload` `1.0` and provides a 174,848-byte M20K dual-bank store for `fes.media.c64-disk`)
   - `pcxt` (`0xc0030008`, `fes.pcxt-dos`, `persona_pcxt_b2` / `hdmi_pr_realcore_slot_pcxt`, emitting `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`; requires an uploaded 73,728-byte BIOS+CGA/MDA font image via `fes.fabric.firmware-upload` `1.0`, claims the 256 MiB HPS DDR window via `pcxt_pr_window_memory` for 1 MiB guest RAM/ROM and 360 KiB writable floppy storage, and outputs 720p60 CGA/MDA/Hercules via `pcxt_video_dynamic` + Agilex 5 M20K `pcxt_pr_video_dpram`)
   - `atari_st` (`0xc0030009`, `fes.atari-st`, `persona_atari_st_b2` / `hdmi_pr_realcore_slot_atari_st`, emitting `persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`; requires an uploaded 192 KiB TOS/diagnostic ROM via `fes.fabric.firmware-upload` `1.0` and a 256 MiB HPS DDR SMMU window via `fes.memory.hps-ddr` backing 512 KiB ST RAM at `0x000000..0x07FFFF`, an 820 KiB writable `.st` floppy image at `0x080000..0x14CFFF` for `fes.media.atari-st-floppy`, and 192 KiB ROM at `0x180000..0x1AFFFF`)
+  - `apple2` (`0xc003000a`, `fes.apple2`, `persona_apple2_b2` / `hdmi_pr_realcore_slot_apple2`, emitting `persona_apple2_b2.slot0.rbf` -> `persona_apple2.rbf`; requires an uploaded 16 KiB ROM via `fes.fabric.firmware-upload` `1.0` and provides a 143,360-byte M20K dual-bank Disk II store for `fes.media.apple2-disk`)
+  - `pc286` (`0xc003000b`, `fes.pc286`, `persona_pc286_b2` / `hdmi_pr_realcore_slot_pc286`, emitting `persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf`; uses the 100 MHz scheduled `pc286_step` + 74.25 MHz `pc386_presenter` with a built-in 96 KiB M20K VGA+AT BIOS ROM, claims the 256 MiB HPS DDR SMMU window via `fes.memory.hps-ddr` / `fes.fabric.de25-hps-window`, and declares `fes.computer` `1.1` `caps=0x01013009` with `fes.media.ata-disk` / `fes.fabric.de25-ata-paged` and `fes.keyboard.events`)
 
 ## Resource & Timing Summary (5-Persona Sealed Build `45f7c1b24f6a549a30c3e8213bf1e9a2`)
 Sealed with Quartus Prime Pro `26.3.0 Build 114` (`100.00%` static `root_partition` reuse,
@@ -133,6 +135,24 @@ Adds `apple2` (`0xc003000a`, `fes.apple2`, 16 KiB ROM + 143,360 B M20K Disk II s
 | `persona_atari_st_b2` | `0xc0030009` | `fes.atari-st` (`persona_atari_st.rbf`, `1,380,352` B, 192 KiB ROM + HPS DDR window/floppy) | `19` | `0` | `2` | `0.000 ns` |
 | `persona_apple2_b2` | `0xc003000a` | `fes.apple2` (`persona_apple2.rbf`, `978,944` B, 16 KiB ROM + 143,360 B M20K Disk II store) | `19` | `0` | `1` | `+0.007 ns` |
 
+### 11-Persona Sealed Build (`c34b79d49994d1d6ea954cc7db04f515`)
+Adds `pc286` (`0xc003000b`, `fes.pc286`, built-in 96 KiB M20K VGA+AT BIOS ROM, 256 MiB HPS DDR window, `fes.computer` `1.1` `caps=0x01013009`) and preserves `pc386_presenter` in `persona_486sx_b2` on `origin/main` (`3e1554c9f` including `#533` per-persona cache isolation), sealed with Quartus Prime Pro `26.3.0 Build 114` (`format: 2`, `package_timing_admission: true`, `control_build_id=2c0f291a380a62c687e3ee1a39bc8c0a`, `package_id=d5065bd6c54f8bc1c0d7ac91a7b8d62324c7b7915e7670b673fa81d820580d4e`, `root_qdb_sha256=32c0b7eddd128cf49ab2bb83c1867fa4f31fe5381016bc75ebba2a7323b6062c`, `pof0=0x01000000` / `5270322639d95e21e07fa3627cf857ce08873bf587a3a3fe5c22647b6a12bc7a`, `100.00%` static `root_partition` reuse, `0/19` negative STA rows across all 12 revisions, `--verify` clean; `persona_pc286_b2` total design `22,931 / 46,800` ALMs (49%), `27,651` regs, `86 / 358` RAM Blocks (24%), `14 / 188` DSPs (7%)):
+
+| Revision | Persona ID | Core / Role | `sta_rows` | Negative STA Rows | Critical Warnings | Worst STA Slack |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `pr_base_b2` | — | static base (`shell.core.rbf`, `1,363,968` B) | `19` | `0` | `0` | `+0.002 ns` |
+| `persona_idle_b2` | `0xc0030001` | `fes.menu` (`persona_idle.rbf`, `716,800` B) | `19` | `0` | `0` | `+0.002 ns` |
+| `persona_zx81_b2` | `0xc0030002` | `fes.zx81` (`persona_zx81.rbf`, `1,052,672` B) | `19` | `0` | `1` | `+0.002 ns` |
+| `persona_486sx_b2` | `0xc0030003` | `fes.pc386` (`persona_486sx.rbf`, `3,371,008` B, 256 MiB HPS window) | `19` | `0` | `12` | `0.000 ns` |
+| `persona_pong_b2` | `0xc0030004` | `fes.pong` (`persona_pong.rbf`, `757,760` B) | `19` | `0` | `1` | `+0.002 ns` |
+| `persona_riscv_b2` | `0xc0030005` | `fes.riscv` (`persona_riscv.rbf`, `868,352` B) | `19` | `0` | `1` | `+0.001 ns` |
+| `persona_spectrum_b2` | `0xc0030006` | `fes.spectrum` (`persona_spectrum.rbf`, `1,105,920` B, 16 KiB ROM + 128 KiB M20K store) | `19` | `0` | `1` | `+0.002 ns` |
+| `persona_c64_b2` | `0xc0030007` | `fes.c64` (`persona_c64.rbf`, `1,413,120` B, 36 KiB ROM + 174,848 B M20K D64 store) | `19` | `0` | `1` | `+0.002 ns` |
+| `persona_pcxt_b2` | `0xc0030008` | `fes.pcxt-dos` (`persona_pcxt.rbf`, `1,404,928` B, 73,728 B ROM + HPS DDR window) | `19` | `0` | `1` | `+0.002 ns` |
+| `persona_atari_st_b2` | `0xc0030009` | `fes.atari-st` (`persona_atari_st.rbf`, `1,388,544` B, 192 KiB ROM + HPS DDR window/floppy) | `19` | `0` | `2` | `0.000 ns` |
+| `persona_apple2_b2` | `0xc003000a` | `fes.apple2` (`persona_apple2.rbf`, `991,232` B, 16 KiB ROM + 143,360 B M20K Disk II store) | `19` | `0` | `1` | `+0.002 ns` |
+| `persona_pc286_b2` | `0xc003000b` | `fes.pc286` (`persona_pc286.rbf`, `2,027,520` B, 96 KiB M20K ROM + HPS DDR window + paged ATA) | `19` | `0` | `2` | `+0.002 ns` |
+
 ## Live DE25-Nano Hardware Acceptance (`de25-cbl` / `TRWU8CBL`)
 Verified live on `de25-cbl` at code commit `1d9134ab1` using `de25-hdmi-pr-shell` against
 the sealed 5-persona bundle (`--verify-only` + `--run-cycle` with persistent 720p60 scanout
@@ -191,10 +211,13 @@ same. The manifest's `static_shell` object holds:
   static RTL, the idle slot, `quartus.lock`, and `hps/vendor.lock.toml`, which
   pins the vendor archive. The persona-only wrappers and SDCs in this directory
   (`PERSONA_SHELL_FILES`) are left out, as is the persona tooling the record
-  always carries (`PERSONA_TOOL_ROOTS`). The persona registry declares the
-  persona-only files and source roots; adding a file there keeps it out of the
-  static identity. The registry and persona staging module are recorded and
-  bound into persona cache keys. Other files under static roots remain static.
+  always carries (`PERSONA_TOOL_ROOTS`). Each non-idle persona declares its
+  spec, persona-only shell files, source roots, and staging in its own
+  `boards/de25nano/producers/hdmi_pr_personas/persona_<pid>.py` module, and
+  `hdmi_pr_shell_personas.py` / `persona_staging.py` discover those modules
+  dynamically; adding or editing one persona stays out of the static identity
+  and out of every other persona's owned inputs. Other files under static
+  roots remain static.
 - `tools`: every Quartus tool identity.
 - `parameters`: device, programming profile, HPS initialization, Logic Lock
   regions, interface and clock/reset digests, clocks, and source-closure policy.
@@ -235,8 +258,10 @@ the same inputs.
 - Persona entry (`persona/<key>.json`): the persona's `slot0` RBF and its
   compile row (timing, root-partition reuse, `slot0` integrity and POF0). Its key
   binds the static key, `root_qdb_sha256`, the persona spec and the persona's
-  own record inputs: its roots, its persona-only shell files and the persona
-  tooling.
+  own record inputs: its `hdmi_pr_personas/persona_<pid>.py` module, its roots,
+  its persona-only shell files and the persona tooling. Adding or editing one
+  persona preserves both the static snapshot entry and every other persona's
+  cache entry.
 - File bytes live in `blobs/<sha256>`. Every file and entry is written to
   `tmp/`, fsynced and renamed into place.
 - On reuse the producer re-hashes every blob as it copies it and re-runs the

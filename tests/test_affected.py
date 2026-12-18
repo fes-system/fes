@@ -16,6 +16,7 @@ from scripts.affected import (changed_paths, plan, fpga_cores, BENCH_INPUTS, LAN
 
 
 from scripts.affected import native_compatibility_input, skew_plan
+from scripts.test_policy import de25_combined_proof_paths
 
 
 def graph(paths):
@@ -1370,22 +1371,13 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         unrelated pull request's regression -- DeanoC/fes#1842, caused by #1804
         changing five captured runtime headers.
 
-        The capture set is derived here the way the proof test derives it, not
-        copied, so adding a captured file that `affected.plan` does not route to
-        the fpga lane fails this test rather than going unnoticed.
+        The capture set comes from `scripts/test_policy.py`, the declaration the
+        proof and its test read, so adding a captured file that `affected.plan`
+        does not route to the fpga lane fails this test rather than going
+        unnoticed.
         """
         root = Path(__file__).resolve().parents[1]
-        board = root/'sources/misteross/boards/de25nano/link-proof'
-        combined = board/'zx81-computer'
-        runtime = root/MODULE_ROOTS['runtime']
-        captured = list(combined.glob('*.cpp')) + list(combined.glob('*.hpp'))
-        captured += [combined/'sim_top.v', combined/'proof.py']
-        captured += list((runtime/'src/native').rglob('*.hpp'))
-        captured += list((board.parent/'zx81-hps/cosim').glob('*.hpp'))
-        captured += [runtime/'include/libmister-runtime/runtime.h',
-                     runtime/'src/native/de25_computer.cpp',
-                     runtime/'src/native/de25_pr_control.cpp',
-                     board.parent/'zx81-hps/client_proof.py']
+        captured = de25_combined_proof_paths(root)
         self.assertTrue(captured, 'the capture set must not be empty')
         for path in captured:
             relative = path.relative_to(root).as_posix()
@@ -1400,7 +1392,11 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         """The capture predicate must not widen the runtime module wholesale."""
         for relative in ('sources/libmister-runtime/src/daemon/controller.cpp',
                          'sources/libmister-runtime/src/daemon/protocol.cpp',
-                         'sources/libmister-runtime/src/native/de25_computer.cpp.orig'):
+                         'sources/libmister-runtime/src/native/de25_computer.cpp.orig',
+                         # Headers the ZX81 client does not compile.
+                         'sources/libmister-runtime/src/native/mister_megacd.hpp',
+                         'sources/libmister-runtime/src/native/de25_mister_shell.hpp',
+                         'sources/libmister-runtime/src/native/de25_core_contract.hpp'):
             with self.subTest(path=relative):
                 self.assertFalse(plan([relative])['lanes']['fpga'])
 

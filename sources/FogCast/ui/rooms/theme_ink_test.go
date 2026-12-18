@@ -158,16 +158,17 @@ func TestRetroRoomsReadInEveryBuiltinTheme(t *testing.T) {
 func TestSetupRoomsReadInEveryBuiltinTheme(t *testing.T) {
 	for _, th := range []theme.Theme{theme.Default(), theme.Paper(), theme.Arcade(), theme.Night(), theme.Retro()} {
 		t.Run(th.Name, func(t *testing.T) {
-			t.Run("welcome", func(t *testing.T) {
-				r := newRoom(t, examplePack(t, "example.welcome"), Options{Width: 1280, Height: 720, Theme: th, Setup: Setup{Step: 1, Steps: 4}})
+			t.Run("setup-network", func(t *testing.T) {
+				r := newRoom(t, examplePack(t, "example.setup-network"), Options{Width: 1280, Height: 720, Theme: th,
+					Setup: Setup{Step: 2, Steps: 6, ID: "network"}, SetupStatus: func() SetupStatus { return SetupStatus{Network: "down"} }})
 				if err := r.Load(); err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(r.Close)
-				f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "WELCOME TO FES") })
+				f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "PLUG IN A NETWORK CABLE") })
 				var sawClear, sawPanel bool
 				for i, op := range f.Ops {
-					if op.Kind != OpText || op.Text != "WELCOME TO FES" && op.Text != "ON THIS KIT" {
+					if op.Kind != OpText || op.Text != "PLUG IN A NETWORK CABLE" && op.Text != "NO NETWORK?" {
 						continue
 					}
 					covered := false
@@ -188,15 +189,43 @@ func TestSetupRoomsReadInEveryBuiltinTheme(t *testing.T) {
 					}
 				}
 				if !sawClear || !sawPanel {
-					t.Fatalf("welcome did not exercise both page background (%v) and shaded panel (%v)", sawClear, sawPanel)
+					t.Fatalf("network step did not exercise both page background (%v) and shaded panel (%v)", sawClear, sawPanel)
 				}
 				if bad := textContrastFailures(f, dimMinContrast); len(bad) > 0 {
-					t.Fatalf("welcome text that does not read: %v", bad)
+					t.Fatalf("network step text that does not read: %v", bad)
+				}
+			})
+
+			t.Run("setup-update", func(t *testing.T) {
+				st := SetupStatus{Network: "connected", Channel: "stable", Storage: "full", StorageText: "The data partition fills the card.",
+					KitSoftware: "available", KitSoftwareText: "Kit software 9 is ready to install.", OSImage: "current", OSImageText: "System image 3 is up to date.",
+					Cores: "current", CoresText: "Everything installed is up to date.", Next: "kit-software", NextLabel: "Update kit software"}
+				r := newRoom(t, examplePack(t, "example.setup-update"), Options{Width: 1280, Height: 720, Theme: th,
+					Setup: Setup{Step: 3, Steps: 6, ID: "update"}, SetupStatus: func() SetupStatus { return st }})
+				if err := r.Load(); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(r.Close)
+				f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "LET'S UPDATE YOUR KIT") })
+				if bad := textContrastFailures(f, dimMinContrast); len(bad) > 0 {
+					t.Fatalf("update step text that does not read: %v", bad)
+				}
+			})
+
+			t.Run("setup-start", func(t *testing.T) {
+				r := newRoom(t, examplePack(t, "example.setup-start"), Options{Width: 1280, Height: 720, Theme: th, Setup: Setup{Step: 4, Steps: 6, ID: "start"}})
+				if err := r.Load(); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(r.Close)
+				f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "HOW DO YOU WANT TO START?") })
+				if bad := textContrastFailures(f, dimMinContrast); len(bad) > 0 {
+					t.Fatalf("start step text that does not read: %v", bad)
 				}
 			})
 
 			t.Run("setup-controllers", func(t *testing.T) {
-				r := newRoom(t, examplePack(t, "example.setup-controllers"), Options{Width: 1280, Height: 720, Theme: th, Setup: Setup{Step: 2, Steps: 4}})
+				r := newRoom(t, examplePack(t, "example.setup-controllers"), Options{Width: 1280, Height: 720, Theme: th, Setup: Setup{Step: 1, Steps: 6, ID: "controllers"}})
 				if err := r.Load(); err != nil {
 					t.Fatal(err)
 				}
@@ -227,7 +256,7 @@ func TestSetupRoomsReadInEveryBuiltinTheme(t *testing.T) {
 					},
 					scan: hostclient.LibraryScanStatus{Generation: 1},
 				}
-				r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Width: 1280, Height: 720, Theme: th, Services: svc, Setup: Setup{Step: 3, Steps: 4}})
+				r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Width: 1280, Height: 720, Theme: th, Services: svc, Setup: Setup{Step: 5, Steps: 6, ID: "folders"}})
 				if err := r.Load(); err != nil {
 					t.Fatal(err)
 				}
@@ -283,7 +312,7 @@ func TestSetupRoomsReadInEveryBuiltinTheme(t *testing.T) {
 					Local:       &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.c64", Needs: "firmware"}}},
 					ReleaseOnly: true,
 					Released:    testReleased,
-					Setup:       Setup{Step: 4, Steps: 4},
+					Setup:       Setup{Step: 6, Steps: 6, ID: "ready"},
 				})
 				if err := r.Load(); err != nil {
 					t.Fatal(err)

@@ -1,0 +1,7 @@
+id = "example.setup-update"
+title = "Update"
+author = "FES"
+description = "First-run setup, step 3: the data partition grows to fill the card, then the update lane (Stable or Nightly) and the updates for kit software, the system image and what is installed."
+version = 1
+main = "main.lua"
+destination_panel = "none"

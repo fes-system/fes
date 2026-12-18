@@ -351,7 +351,7 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertEqual(verdict, "FAIL\n")
 
     def test_missing_marker_keeps_kit_claimed(self) -> None:
-        for serial in ("", "Step 1 of 4\nRoom failed: Welcome\n"):
+        for serial in ("", "FES SETUP 1 CONTROLS 2 NETWORK 3 UPDATE\nRoom failed: Controllers\n"):
             with self.subTest(serial=serial):
                 result, ledger, log, verdict = self.run_restore_epilogue(
                     verifier_rc=0, status_rc=1, serial=serial)
@@ -379,7 +379,7 @@ class De25CoreRestoreTests(unittest.TestCase):
             }
         })
         result, ledger, log, verdict = self.run_restore_epilogue(
-            verifier_rc=0, status=unhealthy, serial="Welcome to FES\nHome\n")
+            verifier_rc=0, status=unhealthy, serial="FES SETUP 1 CONTROLS 2 NETWORK\nHome\n")
 
         self.assertEqual(result.returncode, 1, log)
         self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
@@ -408,8 +408,8 @@ class De25CoreRestoreTests(unittest.TestCase):
             status_rc=1,
             ocr_script=ONE_SHARE_READER,
             extra_env={
-                "START_OCR": "Room failed: Welcome",
-                "AFTER_BACK_OCR": "Welcome to FES",
+                "START_OCR": "Room failed: Controllers",
+                "AFTER_BACK_OCR": "FES SETUP 1 CONTROLS 2 NETWORK 3 UPDATE",
                 "AFTER_RESTART_OCR": "unused",
             },
         )
@@ -420,7 +420,7 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertEqual(log.splitlines().count("capture"), 2)
         self.assertNotIn("restarting fogcast-tenfoot", log)
         self.assertNotIn(READER_ERROR, log)
-        self.assertIn("(welcome)", log)
+        self.assertIn("(setup)", log)
         self.assertEqual(verdict, "PASS\n")
 
     def test_unready_opening_share_restarts_tenfoot_once(self) -> None:
@@ -432,7 +432,7 @@ class De25CoreRestoreTests(unittest.TestCase):
                 "FAIL_FIRST_SHARE": "1",
                 "START_OCR": "unused",
                 "AFTER_BACK_OCR": "unused",
-                "AFTER_RESTART_OCR": "Step 1 of 4\nSome computers have their built-in software",
+                "AFTER_RESTART_OCR": "FES SETUP 1 CONTROLS 2 NETWORK 3 UPDATE",
                 "HIL_DE25_UNREADY_READS": "3",
             },
         )
@@ -444,7 +444,7 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertEqual(log.splitlines().count("capture"), 2)
         self.assertEqual(sum(line.startswith("restart ") for line in log.splitlines()), 1)
         self.assertIn(READER_ERROR, log)
-        self.assertIn("(welcome)", log)
+        self.assertIn("(setup)", log)
         self.assertEqual(verdict, "PASS\n")
 
     def test_unready_after_the_restart_names_the_reader_error(self) -> None:
@@ -478,7 +478,7 @@ class De25CoreRestoreTests(unittest.TestCase):
             verifier_rc=0,
             status=ready_status(),
             ocr_script=ONE_SHARE_READER,
-            extra_env={"START_OCR": "Room failed: Welcome", "AFTER_BACK_OCR": "unused", "AFTER_RESTART_OCR": "unused"},
+            extra_env={"START_OCR": "Room failed: Controllers", "AFTER_BACK_OCR": "unused", "AFTER_RESTART_OCR": "unused"},
         )
 
         self.assertEqual(result.returncode, 0, log)
@@ -489,7 +489,7 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertIn("KIT D25 FREE (baseline verified)", ledger)
 
     def test_rejected_status_and_marker_are_not_replaced_by_a_share(self) -> None:
-        welcome = {"START_OCR": "Welcome to FES", "AFTER_BACK_OCR": "unused", "AFTER_RESTART_OCR": "unused"}
+        setup = {"START_OCR": "FES SETUP 1 CONTROLS 2 NETWORK 3 UPDATE", "AFTER_BACK_OCR": "unused", "AFTER_RESTART_OCR": "unused"}
         unhealthy = json.dumps({
             "menu_display": {
                 "available": True,
@@ -521,7 +521,7 @@ class De25CoreRestoreTests(unittest.TestCase):
                     serial=case["serial"],
                     package=case["package"],
                     ocr_script=ONE_SHARE_READER,
-                    extra_env=welcome,
+                    extra_env=setup,
                 )
                 self.assertEqual(result.returncode, 1, log)
                 self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)

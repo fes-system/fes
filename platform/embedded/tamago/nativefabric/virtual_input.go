@@ -126,9 +126,23 @@ type VirtualMultiSource struct {
 
 	physMouseButtons       uint8
 	virtMouseButtons       uint8
+	remoteMouseButtons     uint8
 	lastMergedMouseButtons uint8
 	mouseQueue             []usbhub.MouseUpdate
 	virtMouseSeq           uint64
+
+	remoteKBHeld map[uint8]bool
+	remotePads   [usbhub.MaxPlayerPorts]remoteGamepadState
+}
+
+type remoteGamepadState struct {
+	buttons controllers.Button
+	leftX   int16
+	leftY   int16
+}
+
+func (g remoteGamepadState) neutral() bool {
+	return g.buttons == 0 && g.leftX == 0 && g.leftY == 0
 }
 
 var (
@@ -348,7 +362,7 @@ func (v *VirtualMultiSource) GamepadDevicesInto(dst []usbhub.GamepadDevice) int 
 func (v *VirtualMultiSource) KeyboardNeutral() bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.virtKB != ([8]byte{}) {
+	if v.virtKB != ([8]byte{}) || len(v.remoteKBHeld) != 0 {
 		return false
 	}
 	return v.base == nil || v.base.KeyboardNeutral()
@@ -362,13 +376,18 @@ func (v *VirtualMultiSource) GamepadNeutral() bool {
 			return false
 		}
 	}
+	for _, rp := range v.remotePads {
+		if !rp.neutral() {
+			return false
+		}
+	}
 	return v.base == nil || v.base.GamepadNeutral()
 }
 
 func (v *VirtualMultiSource) MouseNeutral() bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.virtMouseButtons != 0 {
+	if v.virtMouseButtons != 0 || v.remoteMouseButtons != 0 {
 		return false
 	}
 	return v.base == nil || v.base.MouseNeutral()
@@ -480,26 +499,43 @@ func (v *VirtualMultiSource) recomputeKeyboardLocked() {
 	var next [8]byte
 	next[0] = v.physKB[0] | v.virtKB[0]
 	n := 0
+	addUsage := func(usage uint8) {
+		if usage >= 0xe0 && usage <= 0xe7 {
+			next[0] |= 1 << (usage - 0xe0)
+			return
+		}
+		if usage < 4 || usage > 0xdf {
+			return
+		}
+		for i := 0; i < n; i++ {
+			if next[2+i] == usage {
+				return
+			}
+		}
+		if n < 6 {
+			next[2+n] = usage
+			n++
+		}
+	}
 	addKeys := func(src [8]byte) {
 		for _, usage := range src[2:] {
-			if usage < 4 || usage > 0xdf {
-				continue
-			}
-			dup := false
-			for i := 0; i < n; i++ {
-				if next[2+i] == usage {
-					dup = true
-					break
-				}
-			}
-			if !dup && n < 6 {
-				next[2+n] = usage
-				n++
-			}
+			addUsage(usage)
 		}
 	}
 	addKeys(v.physKB)
 	addKeys(v.virtKB)
+	if len(v.remoteKBHeld) > 0 {
+		remoteUsages := make([]uint8, 0, len(v.remoteKBHeld))
+		for usage, down := range v.remoteKBHeld {
+			if down {
+				remoteUsages = append(remoteUsages, usage)
+			}
+		}
+		sort.Slice(remoteUsages, func(i, j int) bool { return remoteUsages[i] < remoteUsages[j] })
+		for _, usage := range remoteUsages {
+			addUsage(usage)
+		}
+	}
 	if next != v.lastMergedKB {
 		v.lastMergedKB = next
 		if len(v.kbQueue) == maxVirtualQueue {
@@ -623,6 +659,31 @@ func (v *VirtualMultiSource) recomputeGamepadLocked(force bool) {
 		recordNonNeutral(snap)
 	}
 
+	for playerIdx, rp := range v.remotePads {
+		if rp.neutral() {
+			continue
+		}
+		st := controllers.State{
+			Buttons: rp.buttons,
+			LeftX:   rp.leftX,
+			LeftY:   rp.leftY,
+		}
+		merged = mergeUSBStates(merged, st.ToUSBGamepadState())
+		ports[playerIdx] |= st.ToComputerMask()
+		snap := usbhub.GamepadPadState{
+			ID:      RemoteGamepadBaseID + playerIdx,
+			Player:  uint8(playerIdx + 1),
+			Buttons: rp.buttons,
+			LeftX:   rp.leftX,
+			LeftY:   rp.leftY,
+		}
+		if int(padCount) < len(pads) {
+			pads[padCount] = snap
+			padCount++
+		}
+		recordNonNeutral(snap)
+	}
+
 	if force || !v.lastMergedPadValid || merged != v.lastMergedPad || home != v.lastMergedHome ||
 		ports != v.lastMergedPorts || nonNeutralCount != v.lastMergedActiveCnt || nonNeutral != v.lastMergedActivePads {
 		v.lastMergedPadValid = true
@@ -648,7 +709,7 @@ func (v *VirtualMultiSource) recomputeGamepadLocked(force bool) {
 }
 
 func (v *VirtualMultiSource) enqueueMouseLocked(dx, dy int8) {
-	buttons := (v.physMouseButtons | v.virtMouseButtons) & 0x07
+	buttons := (v.physMouseButtons | v.virtMouseButtons | v.remoteMouseButtons) & 0x07
 	if dx == 0 && dy == 0 && buttons == v.lastMergedMouseButtons {
 		return
 	}

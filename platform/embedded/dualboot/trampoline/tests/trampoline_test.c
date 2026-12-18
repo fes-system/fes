@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 #include "trampoline_core.h"
+#include "trampoline_splash.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -267,6 +268,224 @@ static void test_live_sdm_cold_reboot_snapshot(void)
 	assert(fes_nano_cold_begin(&cold, io, placeholder, 1ULL, 1ULL, 0U) < 0);
 }
 
+struct mock_sdm {
+	uint32_t brgmodrst;
+	uint32_t por1;
+	uint32_t ar_remap;
+	uint32_t aw_remap;
+	uint32_t cin;
+	uint32_t cout;
+	uint32_t rin;
+	uint32_t rout;
+	uint32_t urg;
+	uint32_t irq_en;
+	uint32_t status;
+	uint32_t db_to_sdm;
+	uint32_t db_from_sdm;
+	uint32_t cmd_buf[FES_SPLASH_MBOX_CMD_SIZE];
+	uint32_t resp_buf[FES_SPLASH_MBOX_RESP_SIZE];
+	uint32_t max_blocks;
+	uint32_t bytes_per_block;
+	int fail_data_at;
+	int fail_status_seu;
+	int busy_status_polls;
+	uint32_t data_cmds;
+	uint32_t data_addrs[16];
+	uint32_t data_sizes[16];
+	uint32_t cancels;
+};
+
+static void sdm_push_resp(struct mock_sdm *m, uint32_t cid, uint32_t jid,
+			  uint32_t err, uint32_t len, const uint32_t *words)
+{
+	uint32_t hdr = ((cid & 0xFU) << 28) | ((jid & 0xFU) << 24) |
+		       ((len & 0x7FFU) << 12) | (err & 0x7FFU);
+	m->resp_buf[m->rin] = hdr;
+	m->rin = (m->rin + 1U) % FES_SPLASH_MBOX_RESP_SIZE;
+	for (uint32_t i = 0; i < len; i++) {
+		m->resp_buf[m->rin] = words[i];
+		m->rin = (m->rin + 1U) % FES_SPLASH_MBOX_RESP_SIZE;
+	}
+	m->db_from_sdm = 1U;
+}
+
+static uint32_t sdm_pop_cmd(struct mock_sdm *m)
+{
+	uint32_t v = m->cmd_buf[m->cout];
+	m->cout = (m->cout + 1U) % FES_SPLASH_MBOX_CMD_SIZE;
+	return v;
+}
+
+static void sdm_process_doorbell(struct mock_sdm *m)
+{
+	if (m->urg == FES_SPLASH_MBOX_CMD_RESTART) {
+		m->status ^= FES_SPLASH_MBOX_STATUS_UA;
+		m->db_from_sdm = 1U;
+		return;
+	}
+	while (m->cout != m->cin) {
+		uint32_t hdr = sdm_pop_cmd(m);
+		uint32_t cid = (hdr >> 28) & 0xFU;
+		uint32_t jid = (hdr >> 24) & 0xFU;
+		uint32_t len = (hdr >> 12) & 0x3FFU;
+		uint32_t ind = (hdr >> 11) & 1U;
+		uint32_t cmd = hdr & 0x7FFU;
+		uint32_t args[8] = {0};
+		for (uint32_t i = 0; i < len && i < 8U; i++) {
+			args[i] = sdm_pop_cmd(m);
+		}
+		if (cmd == FES_SPLASH_MBOX_CMD_FPGA_CONFIG_COMP) {
+			sdm_push_resp(m, cid, jid, 0U, 0U, NULL);
+		} else if (cmd == FES_SPLASH_MBOX_CMD_CANCEL) {
+			m->cancels++;
+			sdm_push_resp(m, cid, jid, 0U, 0U, NULL);
+		} else if (cmd == FES_SPLASH_MBOX_CMD_RECONFIG) {
+			uint32_t w[2] = {m->max_blocks, m->bytes_per_block};
+			sdm_push_resp(m, cid, jid, 0U, 2U, w);
+		} else if (cmd == FES_SPLASH_MBOX_CMD_RECONFIG_DATA) {
+			assert(ind == 1U && len == 3U && args[0] == (1U << 8));
+			if (m->data_cmds < 16U) {
+				m->data_addrs[m->data_cmds] = args[1];
+				m->data_sizes[m->data_cmds] = args[2];
+			}
+			m->data_cmds++;
+			if (m->fail_data_at >= 0 &&
+			    (int)m->data_cmds - 1 == m->fail_data_at) {
+				sdm_push_resp(m, cid, jid, 0x10U, 0U, NULL);
+			} else {
+				sdm_push_resp(m, cid, jid, 0U, 0U, NULL);
+			}
+		} else if (cmd == FES_SPLASH_MBOX_CMD_RECONFIG_STATUS) {
+			uint32_t st[6] = {
+				FES_SPLASH_CFGSTAT_IDLE, 0U,
+				FES_SPLASH_PIN_NSTATUS,
+				FES_SPLASH_SOFT_CONF_DONE | FES_SPLASH_SOFT_INIT_DONE,
+				0U, 0U
+			};
+			if (m->busy_status_polls > 0) {
+				m->busy_status_polls--;
+				st[0] = FES_SPLASH_CFGSTAT_CONFIG;
+				st[3] = 0U;
+			} else if (m->fail_status_seu) {
+				st[3] |= FES_SPLASH_SOFT_SEU_ERR;
+			}
+			sdm_push_resp(m, cid, jid, 0U, 6U, st);
+		} else {
+			assert(0 && "unexpected SDM cmd");
+		}
+	}
+}
+
+static uint32_t sdm_read32(void *ctx, uintptr_t addr)
+{
+	struct mock_sdm *m = (struct mock_sdm *)ctx;
+	if (addr == FES_SPLASH_RSTMGR_BRGMODRST) return m->brgmodrst;
+	if (addr == FES_SPLASH_SYSMGR_POR1) return m->por1;
+	if (addr == FES_SPLASH_SYSMGR_AR_REMAP) return m->ar_remap;
+	if (addr == FES_SPLASH_SYSMGR_AW_REMAP) return m->aw_remap;
+	uintptr_t off = addr - FES_SPLASH_MBOX_BASE;
+	if (off == FES_SPLASH_MBOX_CIN) return m->cin;
+	if (off == FES_SPLASH_MBOX_ROUT) return m->rout;
+	if (off == FES_SPLASH_MBOX_COUT) return m->cout;
+	if (off == FES_SPLASH_MBOX_RIN) return m->rin;
+	if (off == FES_SPLASH_MBOX_STATUS) return m->status;
+	if (off == FES_SPLASH_MBOX_DB_FROM_SDM) return m->db_from_sdm;
+	if (off >= FES_SPLASH_MBOX_RESP_BUFFER &&
+	    off < FES_SPLASH_MBOX_RESP_BUFFER + FES_SPLASH_MBOX_RESP_SIZE * 4U) {
+		return m->resp_buf[(off - FES_SPLASH_MBOX_RESP_BUFFER) / 4U];
+	}
+	assert(0 && "unexpected sdm read32");
+	return 0U;
+}
+
+static void sdm_write32(void *ctx, uintptr_t addr, uint32_t val)
+{
+	struct mock_sdm *m = (struct mock_sdm *)ctx;
+	if (addr == FES_SPLASH_SYSMGR_AR_REMAP) { m->ar_remap = val; return; }
+	if (addr == FES_SPLASH_SYSMGR_AW_REMAP) { m->aw_remap = val; return; }
+	uintptr_t off = addr - FES_SPLASH_MBOX_BASE;
+	if (off == FES_SPLASH_MBOX_CIN) { m->cin = val; return; }
+	if (off == FES_SPLASH_MBOX_ROUT) { m->rout = val; return; }
+	if (off == FES_SPLASH_MBOX_URG) { m->urg = val; return; }
+	if (off == FES_SPLASH_MBOX_INT) { m->irq_en = val; return; }
+	if (off == FES_SPLASH_MBOX_DB_FROM_SDM) { m->db_from_sdm = val; return; }
+	if (off == FES_SPLASH_MBOX_DB_TO_SDM) {
+		m->db_to_sdm = val;
+		sdm_process_doorbell(m);
+		return;
+	}
+	if (off >= FES_SPLASH_MBOX_CMD_BUFFER &&
+	    off < FES_SPLASH_MBOX_CMD_BUFFER + FES_SPLASH_MBOX_CMD_SIZE * 4U) {
+		m->cmd_buf[(off - FES_SPLASH_MBOX_CMD_BUFFER) / 4U] = val;
+		return;
+	}
+	assert(0 && "unexpected sdm write32");
+}
+
+static struct mock_sdm make_mock_sdm(void)
+{
+	struct mock_sdm m;
+	memset(&m, 0, sizeof(m));
+	m.brgmodrst = 0xFU;
+	m.ar_remap = 0x11110000U;
+	m.aw_remap = 0x22220000U;
+	m.max_blocks = 4U;
+	m.bytes_per_block = 512U;
+	m.fail_data_at = -1;
+	return m;
+}
+
+static void test_trampoline_splash_loader(void)
+{
+	struct mock_sdm m = make_mock_sdm();
+	struct fes_dualboot_sdm_io io = {&m, sdm_read32, sdm_write32, mock_noop, mock_noop};
+
+	/* Invalid inputs fail before touching MMIO */
+	assert(fes_dualboot_load_splash(0x88000000ULL, 1024U, NULL) == FES_DUALBOOT_ERR_INVALID);
+	assert(fes_dualboot_load_splash(0x88000000ULL, 0U, &io) == FES_DUALBOOT_ERR_INVALID);
+	assert(fes_dualboot_load_splash(0x88000000ULL, 1022U, &io) == FES_DUALBOOT_ERR_INVALID);
+	assert(fes_dualboot_load_splash(0x88000000ULL, FES_DUALBOOT_SPLASH_MAX_BYTES + 4U, &io) == FES_DUALBOOT_ERR_INVALID);
+	assert(fes_dualboot_load_splash(0x88000020ULL, 1024U, &io) == FES_DUALBOOT_ERR_RANGE);
+	assert(fes_dualboot_load_splash(0x80000000ULL, 1024U, &io) == FES_DUALBOOT_ERR_RANGE);
+	assert(m.ar_remap == 0x11110000U && m.db_to_sdm == 0U);
+
+	/* Non-closed bridges reject cleanly before touching SDM */
+	m.brgmodrst = 0xDU;
+	assert(fes_dualboot_load_splash(0x88000000ULL, 1024U, &io) == FES_DUALBOOT_ERR_BRIDGES);
+	assert(m.db_to_sdm == 0U);
+	m.brgmodrst = 0xFU;
+
+	/* Multi-chunk load with busy -> done status poll; remapper restored cleanly */
+	m.busy_status_polls = 2;
+	assert(fes_dualboot_load_splash(0x88000000ULL, 1280U, &io) == 0U);
+	assert(m.data_cmds == 3U);
+	assert(m.data_addrs[0] == 0x08000000U && m.data_sizes[0] == 512U);
+	assert(m.data_addrs[1] == 0x08000200U && m.data_sizes[1] == 512U);
+	assert(m.data_addrs[2] == 0x08000400U && m.data_sizes[2] == 256U);
+	assert(m.busy_status_polls == 0);
+	assert(m.ar_remap == 0x11110000U && m.aw_remap == 0x22220000U);
+	assert(m.cancels == 1U);
+
+	/* POR1 bit 1 set preserves original remappers throughout */
+	m = make_mock_sdm();
+	m.por1 = 0x2U;
+	assert(fes_dualboot_load_splash(0x88000000ULL, 512U, &io) == 0U);
+	assert(m.ar_remap == 0x11110000U && m.aw_remap == 0x22220000U);
+
+	/* Chunk failure sends best-effort cancel AND restores remapper registers */
+	m = make_mock_sdm();
+	m.fail_data_at = 1;
+	assert(fes_dualboot_load_splash(0x88000000ULL, 1280U, &io) == FES_DUALBOOT_ERR_SDM);
+	assert(m.cancels == 2U);
+	assert(m.ar_remap == 0x11110000U && m.aw_remap == 0x22220000U);
+
+	/* SEU error during status poll fails cleanly */
+	m = make_mock_sdm();
+	m.fail_status_seu = 1;
+	assert(fes_dualboot_load_splash(0x88000000ULL, 512U, &io) == FES_DUALBOOT_ERR_SDM);
+	assert(m.ar_remap == 0x11110000U && m.aw_remap == 0x22220000U);
+}
+
 int main(void)
 {
 	test_sha256_abc();
@@ -274,6 +493,7 @@ int main(void)
 	test_validate_exec_req_cases();
 	test_prepare_tamago_and_corrupt_hash_preserves_hw();
 	test_live_sdm_cold_reboot_snapshot();
+	test_trampoline_splash_loader();
 	printf("trampoline_test: PASS\n");
 	return 0;
 }

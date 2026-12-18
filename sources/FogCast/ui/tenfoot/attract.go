@@ -164,6 +164,8 @@ func (a *App) persistPrefsLocked(field string) error {
 	case "setup":
 		existing.SetupDone = a.setup.done
 		existing.SetupSkipped = append([]string(nil), a.setup.skipped...)
+		existing.SetupStep = a.setup.resume
+		existing.SetupGuided = a.setup.guided
 	case "theme":
 		existing.Theme = strings.TrimSpace(a.themeSpec)
 	case "update-channel":

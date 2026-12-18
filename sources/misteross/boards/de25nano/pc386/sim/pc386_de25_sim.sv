@@ -26,6 +26,7 @@ module pc386_de25_sim #(
     parameter integer DOT2_N = 2, DOT2_D = 5,
     parameter integer OPL2_N = 7, OPL2_D = 14080,
     parameter integer AUDIO_N = 3, AUDIO_D = 6250,
+    parameter integer CD_RATE_N = 3, CD_RATE_D = 500,
     parameter integer GOV_N = 1, GOV_D = 1000,
     parameter integer ATA_RESET_CLOCKS = 1000,
     parameter ROM_HEX = "build/firmware/pc386/pc386-rom.hex",
@@ -114,7 +115,8 @@ module pc386_de25_sim #(
         .ISA_N(ISA_N), .ISA_D(ISA_D), .PIT_N(PIT_N), .PIT_D(PIT_D), .RTC_N(RTC_N), .RTC_D(RTC_D),
         .US_N(US_N), .US_D(US_D), .DMA_N(DMA_N), .DMA_D(DMA_D), .DOT0_N(DOT0_N), .DOT0_D(DOT0_D),
         .DOT1_N(DOT1_N), .DOT1_D(DOT1_D), .DOT2_N(DOT2_N), .DOT2_D(DOT2_D), .OPL2_N(OPL2_N), .OPL2_D(OPL2_D),
-        .AUDIO_N(AUDIO_N), .AUDIO_D(AUDIO_D), .GOV_N(GOV_N), .GOV_D(GOV_D),
+        .AUDIO_N(AUDIO_N), .AUDIO_D(AUDIO_D), .CD_RATE_N(CD_RATE_N), .CD_RATE_D(CD_RATE_D),
+        .GOV_N(GOV_N), .GOV_D(GOV_D),
         .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS), .ROM_HEX(ROM_HEX), .I486(I486), .X87_PRESENT(X87_PRESENT),
         .VBE(VBE), .STATUS_RING(STATUS_RING)
     ) system (

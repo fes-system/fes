@@ -54,6 +54,7 @@ module pc386_sb #(
     output reg [4:0] mix_master_l, mix_master_r,
     output reg [4:0] mix_voice_l, mix_voice_r,
     output reg [4:0] mix_fm_l, mix_fm_r,
+    output reg [4:0] mix_cd_l, mix_cd_r,
     output reg [1:0] mix_spk_vol
 );
     localparam [1:0] RUNNING = 2'd0, IN_RESET = 2'd1, RESET_WAIT = 2'd2;
@@ -145,12 +146,15 @@ module pc386_sb #(
             8'h04: mix_rdata = {mix_voice_l[4:1], mix_voice_r[4:1]};
             8'h22: mix_rdata = {mix_master_l[4:1], mix_master_r[4:1]};
             8'h26: mix_rdata = {mix_fm_l[4:1], mix_fm_r[4:1]};
+            8'h28: mix_rdata = {mix_cd_l[4:1], mix_cd_r[4:1]};
             8'h30: mix_rdata = {mix_master_l, 3'b000};
             8'h31: mix_rdata = {mix_master_r, 3'b000};
             8'h32: mix_rdata = {mix_voice_l, 3'b000};
             8'h33: mix_rdata = {mix_voice_r, 3'b000};
             8'h34: mix_rdata = {mix_fm_l, 3'b000};
             8'h35: mix_rdata = {mix_fm_r, 3'b000};
+            8'h36: mix_rdata = {mix_cd_l, 3'b000};
+            8'h37: mix_rdata = {mix_cd_r, 3'b000};
             8'h3b: mix_rdata = {mix_spk_vol, 6'b000000};
             8'h44, 8'h45, 8'h46, 8'h47: mix_rdata = 8'h80;
             8'h80: mix_rdata = mix_irq_reg;
@@ -339,6 +343,7 @@ module pc386_sb #(
             mix_master_l <= 5'd31; mix_master_r <= 5'd31;
             mix_voice_l <= 5'd31;  mix_voice_r <= 5'd31;
             mix_fm_l <= 5'd31;     mix_fm_r <= 5'd31;
+            mix_cd_l <= 5'd31;     mix_cd_r <= 5'd31;
             mix_spk_vol <= 2'd3;
         end else begin
             if (access && write && address == 4'h4) mix_addr <= wdata;
@@ -347,6 +352,7 @@ module pc386_sb #(
                     mix_master_l <= 5'd31; mix_master_r <= 5'd31;
                     mix_voice_l <= 5'd31;  mix_voice_r <= 5'd31;
                     mix_fm_l <= 5'd31;     mix_fm_r <= 5'd31;
+                    mix_cd_l <= 5'd31;     mix_cd_r <= 5'd31;
                     mix_spk_vol <= 2'd3;
                 end
                 8'h04: begin
@@ -361,12 +367,18 @@ module pc386_sb #(
                     mix_fm_l <= {wdata[7:4], wdata[7]};
                     mix_fm_r <= {wdata[3:0], wdata[3]};
                 end
+                8'h28: begin
+                    mix_cd_l <= {wdata[7:4], wdata[7]};
+                    mix_cd_r <= {wdata[3:0], wdata[3]};
+                end
                 8'h30: mix_master_l <= wdata[7:3];
                 8'h31: mix_master_r <= wdata[7:3];
                 8'h32: mix_voice_l <= wdata[7:3];
                 8'h33: mix_voice_r <= wdata[7:3];
                 8'h34: mix_fm_l <= wdata[7:3];
                 8'h35: mix_fm_r <= wdata[7:3];
+                8'h36: mix_cd_l <= wdata[7:3];
+                8'h37: mix_cd_r <= wdata[7:3];
                 8'h3b: mix_spk_vol <= wdata[7:6];
                 default: ;
             endcase

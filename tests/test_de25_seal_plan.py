@@ -292,9 +292,15 @@ class PowerboatScriptTests(unittest.TestCase):
         hilq = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(hilq)
         self.assertEqual(hilq.de25_producer(['sources/misteross/boards/de25nano/spectrum/build.py']), 'de25:pr')
+        self.assertEqual(hilq.kit_target(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], ['lane:lander']), 'D25')
+        self.assertEqual(hilq.de25_producer(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], ['lane:lander']), 'de25:pr')
         self.assertEqual(hilq.de25_producer([], ['core:de25-spectrum', 'core:de25-atari-st']), 'de25:pr')
         self.assertEqual(hilq.de25_producer([], ['core:de25-ALL']), 'de25:pr')
         self.assertIsNone(hilq.de25_producer(['sources/FogCast/internal/zx81machine/rom.go']))
+        self.assertIsNone(hilq.kit_target(['sources/misteross/cores/fes-nes/rtl/nes.sv'], ['lane:lander']))
+        self.assertIsNone(hilq.de25_producer(['sources/misteross/cores/fes-nes/rtl/nes.sv'], ['lane:lander']))
+        self.assertIsNone(hilq.kit_target(['sources/misteross/cores/fes-pc386/rtl/cpu.v'], ['lane:lander']))
+        self.assertIsNone(hilq.de25_producer(['sources/misteross/cores/fes-pc386/rtl/cpu.v'], ['lane:lander']))
 
     def test_poller_does_not_rearm_when_seal_result_exists(self):
         spec = importlib.util.spec_from_file_location('de25_hilq', self.dir / 'de25_hilq.py')
@@ -361,10 +367,11 @@ def scope_head():
     return probed(**{
         'fes.menu': {None: ids()},
         'fes.zx81': family, 'fes.zx80': family, 'fes.ts1000': family, 'fes.ts1500': family,
-        'fes.c64': {'pal': ids(), 'nativepal': ids()},
-        'fes.spectrum': {'48': ids(), '128': ids(), 'plus3': ids(), 'pentagon': ids(), 'native48': ids()},
+        'fes.c64': {'pal': ids()},
+        'fes.spectrum': {'48': ids(), '128': ids(), 'plus3': ids(), 'pentagon': ids()},
         'fes.atari-st': {'520st': ids()},
         'fes.pc386': {'486sx': ids(), '486dx': ids()},
+        'fes.pcp5': {None: ids()},
     })
 
 
@@ -401,9 +408,19 @@ class PrScopeTests(unittest.TestCase):
         self.assertEqual([(j['core_id'], j['model']) for j in mixed], [('fes.c64', 'pal')])
         self.assertFalse(scope['capped'])
 
+    def test_pcp5_core_rtl_only_plans_only_fes_pcp5(self):
+        path = 'sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'
+        self.assertEqual(sp.pr_probe_ids([path], self.recipes, 'fes.menu'), {'fes.pcp5'})
+        jobs, scope = self.jobs([path])
+        self.assertEqual([(j['core_id'], j['model'], j['slug'], j['package_core_id']) for j in jobs], [
+            ('fes.pcp5', None, 'fes.pcp5', 'fes.pcp5')])
+        self.assertEqual(jobs[0]['producer_script'], 'boards/de25nano/producers/build_pcp5_package.py')
+        self.assertEqual(scope['selection'], [('fes.pcp5', None)])
+        self.assertFalse(scope['capped'])
+
     def test_a_named_model_is_the_only_model(self):
-        jobs, _ = self.jobs(['sources/misteross/boards/de25nano/c64/nativepal/top.v'])
-        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.c64', 'nativepal')])
+        jobs, _ = self.jobs(['sources/misteross/boards/de25nano/pc386/486dx/top.v'])
+        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.pc386', '486dx')])
         jobs, _ = self.jobs(['sources/misteross/boards/de25nano/spectrum/model-128.v'])
         self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.spectrum', '128')])
 

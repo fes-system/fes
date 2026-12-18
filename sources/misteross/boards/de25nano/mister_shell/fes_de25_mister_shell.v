@@ -220,27 +220,37 @@ module fes_de25_mister_shell #(
     /* verilator lint_on PINCONNECTEMPTY */
 
     // ---------------------------------------------------------------- audio
-    // As sys_top samples AUDIO_L/R into its audio clock: a plain two-register
-    // capture, then one signed mono sample for the board's PCM path. The core
-    // makes its audio in its own clock; the shell registers it there first, so
-    // the crossing is always these 33 named registers into the 33 below, even
-    // for a core whose audio is constant.
+    // Move AUDIO_L/R/S whole across a closed-loop toggle handshake into
+    // machine_clk, then emit one signed mono sample for the board's PCM path.
+    // The core holds all 33 bits steady until machine_clk copies them and echoes
+    // audio_seen back, matching gp_crossing and capture descriptors.
     (* preserve, dont_merge *) reg [15:0] core_left = 16'd0, core_right = 16'd0;
     (* preserve, dont_merge *) reg core_signed = 1'b0;
-    always @(posedge io_clk) {core_left, core_right, core_signed} <= {audio_l, audio_r, audio_s};
+    (* preserve, dont_merge *) reg audio_toggle = 1'b0;
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] audio_ack_sync = 2'b00;
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] audio_toggle_sync = 2'b00;
+    (* preserve, dont_merge *) reg audio_seen = 1'b0;
     (* preserve, dont_merge *) reg [15:0] left_q = 16'd0, right_q = 16'd0;
     (* preserve, dont_merge *) reg signed_q = 1'b0;
-    reg [15:0] left_r = 16'd0, right_r = 16'd0;
-    reg signed_r = 1'b0;
+    always @(posedge io_clk) begin
+        audio_ack_sync <= {audio_ack_sync[0], audio_seen};
+        if (audio_toggle == audio_ack_sync[1]) begin
+            {core_left, core_right, core_signed} <= {audio_l, audio_r, audio_s};
+            audio_toggle <= ~audio_toggle;
+        end
+    end
     // AUDIO_S = 0 means offset binary: flipping the top bit makes it signed.
-    wire [15:0] left_v = {left_r[15] ^ !signed_r, left_r[14:0]};
-    wire [15:0] right_v = {right_r[15] ^ !signed_r, right_r[14:0]};
+    wire [15:0] left_v = {left_q[15] ^ !signed_q, left_q[14:0]};
+    wire [15:0] right_v = {right_q[15] ^ !signed_q, right_q[14:0]};
     wire signed [16:0] left_s = {left_v[15], left_v};
     wire signed [16:0] right_s = {right_v[15], right_v};
     wire signed [17:0] mix = left_s + right_s;
     always @(posedge machine_clk) begin
-        {left_q, right_q, signed_q} <= {core_left, core_right, core_signed};
-        {left_r, right_r, signed_r} <= {left_q, right_q, signed_q};
+        audio_toggle_sync <= {audio_toggle_sync[0], audio_toggle};
+        if (audio_toggle_sync[1] != audio_seen) begin
+            {left_q, right_q, signed_q} <= {core_left, core_right, core_signed};
+            audio_seen <= audio_toggle_sync[1];
+        end
         audio_sample <= exec_reset_source ? 16'sd0 : mix[16:1];
     end
 

@@ -1507,7 +1507,7 @@ def record_hps_only_loader(record):
     return True
 
 
-def record_wet_profile(record, *, diagnostic_minimal=False):
+def record_wet_profile(record, *, diagnostic_only=False):
     p = record['parameters']
     city_keys = {holly_city.KEY, holly_city.TA_RESET_KEY, 'holly_city_sampler_sha256'}
     if WET_WIP_KEY not in p:
@@ -1520,7 +1520,7 @@ def record_wet_profile(record, *, diagnostic_minimal=False):
         'dreamcast_aica_wave_service': 'experimental-open-dma-v1',
         'dreamcast_gdrom_snapshot_storage': build.GDROM_SNAPSHOT_STORAGE,
         'dreamcast_scanout_reset': 'first-lock-split-v1',
-        'dreamcast_response_fifo': 'dreamcast-scanout-response-m20k-v1',
+        'minimal_scanout': True,
         'dreamcast_hps_read_fifo': 'dreamcast-hps-read-response-ram-v1',
         'sh4_mmu_cam_storage': build.MMU_CAM_POLICY,
         build.ICACHE_VALIDITY_KEY: build.ICACHE_VALIDITY_POLICY,
@@ -1533,21 +1533,16 @@ def record_wet_profile(record, *, diagnostic_minimal=False):
     }
     if "dreamcast_cpu_capture" in p:
         from boards.de25nano.dreamcast import cpu_capture
-        require(diagnostic_minimal and p.get(cpu_capture.KEY) == cpu_capture.POLICY
+        require(diagnostic_only and p.get(cpu_capture.KEY) == cpu_capture.POLICY
                 and build.MMU_OFF_KEY in p, 'CPU HDMI requires the private MMU-off measurement')
         selected['dreamcast_hps_read_fifo'] = cpu_capture.FIFO_POLICY
         selected[cpu_capture.WRITE_FIFO_KEY] = cpu_capture.WRITE_FIFO_POLICY
     else:
         require('dreamcast_hps_write_fifo' not in p, 'write FIFO storage requires the CPU HDMI profile')
-    if diagnostic_minimal or mvc_record(record):
-        require(p.get('minimal_scanout') is True and 'dreamcast_response_fifo' not in p,
-                'minimal scanout diagnostic requires direct AVM without the CDC response FIFO')
-        del selected['dreamcast_response_fifo']
-        selected['minimal_scanout'] = True
-    else:
-        require('minimal_scanout' not in p, 'minimal scanout is not admitted for wet packaging')
+    require(p.get('minimal_scanout') is True and 'dreamcast_response_fifo' not in p,
+            'Dreamcast wet profile requires minimal_scanout without the CDC response FIFO')
     if build.MMU_OFF_KEY in p:
-        require(diagnostic_minimal and p.get(build.MMU_OFF_KEY) == build.MMU_OFF_POLICY and
+        require(diagnostic_only and p.get(build.MMU_OFF_KEY) == build.MMU_OFF_POLICY and
                 "sh4_mmu_cam_storage" not in p and holly_city.KEY in p and
                 p.get("dreamcast_lean_telemetry") == build.LEAN_TELEMETRY_POLICY and
                 record_hps_only_loader(record),

@@ -82,6 +82,13 @@ CAPTURE_DESC = ('Core to machine: held line descriptor bundle (desc_eof, desc_ba
                 'only flips wr_toggle afterward, holding desc_* until machine_clk finishes streaming '
                 'the line and flips rd_ack back. Bounded to 10 ns net/data/skew/max delay, with -hold 1 '
                 'because the core IOPLL clock tree arrives 3-5 ns after CLOCK1_50.')
+AUDIO_SAMPLE = ('Core to machine: held audio sample bundle (core_signed, core_left, core_right). '
+                'fes_de25_mister_shell.v loads core_* in io_clk only while audio_toggle equals '
+                'its synchronised echo audio_ack_sync[1] and flips audio_toggle afterward, holding '
+                'all 33 bits until machine_clk copies them into signed_q/left_q/right_q after '
+                'two-stage audio_toggle_sync and flips audio_seen back. Bounded to 10 ns '
+                'net/data/skew/max delay, with -hold 1 because the core IOPLL clock tree '
+                'arrives 3-5 ns after CLOCK1_50.')
 WINDOW_BASE = ('Peripheral to machine: the grant base. fes_de25_hps_window_control.v writes base_lo only '
                'while granted is clear, so base_lo is settled long before granted crosses granted_sync '
                'and base_machine copies it. Bounded to 10 ns of flight and skew.')
@@ -124,6 +131,11 @@ CAPTURE_HOLD = ('The line descriptor bundle\'s hold is checked one receiving edg
                 'captures rd_* only after the two-stage rd_toggle_sync synchroniser, while desc_* stays held '
                 'until rd_ack returns. A core IOPLL behind CLOCK1_50 moves its edges later, so hold is '
                 'checked one CLOCK1_50 edge earlier; setup is bounded by set_max_delay.')
+AUDIO_HOLD = ('The audio sample bundle\'s hold is checked one receiving edge earlier: fes_de25_mister_shell.v '
+              'captures {left_q, right_q, signed_q} only after the two-stage audio_toggle_sync synchroniser, '
+              'while {core_left, core_right, core_signed} stays held until audio_seen echoes back. A core '
+              'IOPLL behind CLOCK1_50 moves its edges later, so hold is checked one CLOCK1_50 edge '
+              'earlier; setup is bounded by set_max_delay.')
 RESET_FANOUT = ('Lint advisory: the peripheral reset synchroniser\'s output drives the display memory\'s '
                 'asynchronous clear and control logic. '
                 'This is the board\'s shared reset; the counts move from fit to fit.')
@@ -153,6 +165,10 @@ BASES = (
              (CORE, MACHINE), None, BUNDLE_SDC, CAPTURE_DESC),
     crossing('CDC-50001', 'picture-size', '(?:%s|%s)' % (reg('capture|pic_w_r[*]'), reg('capture|pic_h_r[*]')),
              reg('transport|picture_q[*]'), (MACHINE, SYS), 20, BUNDLE_SDC, PICTURE_SIZE),
+    crossing('CDC-50001', 'audio-sample',
+             '(?:%s|%s|%s)' % (reg('core_signed'), reg('core_left[*]'), reg('core_right[*]')),
+             '(?:%s|%s|%s)' % (reg('signed_q'), reg('left_q[*]'), reg('right_q[*]')),
+             (CORE, MACHINE), None, BUNDLE_SDC, AUDIO_SAMPLE),
     crossing('CDC-50001', 'window-base', WINDOW + r'base_lo\[\d+\](?:~DUPLICATE)?',
              WINDOW + r'base_machine\[\d+\]', (SYS, MACHINE), None, BUNDLE_SDC, WINDOW_BASE),
     crossing('CDC-50001', 'window-fault-record', WINDOW + r'fault_launch\[\d+\]',
@@ -216,6 +232,16 @@ BASES = (
      'sdc': ('    set_max_delay 10.000 -from $launches -to $captures',), 'qualifier': CAPTURE_HOLD,
      'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|capture|')
                + r'desc_eof .*',
+               1: re.escape('Max delay for this path exists but no min delay was set.')}},
+    {'rule': 'TMC-20019', 'name': 'audio-sample-hold-multicycle', 'count': 1,
+     'sdc': ('        set_multicycle_path -hold -end 1 -from $launches -to $captures',), 'qualifier': AUDIO_HOLD,
+     'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|')
+               + r'core_signed .*',
+               1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
+    {'rule': 'TMC-20021', 'name': 'audio-sample-max-delay-no-min', 'count': 1,
+     'sdc': ('    set_max_delay 10.000 -from $launches -to $captures',), 'qualifier': AUDIO_HOLD,
+     'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|')
+               + r'core_signed .*',
                1: re.escape('Max delay for this path exists but no min delay was set.')}},
     {'rule': 'LNT-30010', 'name': 'peripheral-reset-fanout', 'count': None, 'sdc': (), 'qualifier': RESET_FANOUT,
      'match': {0: re.escape('soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out')}},

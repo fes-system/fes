@@ -1,0 +1,7 @@
+id = "example.setup-network"
+title = "Network"
+author = "FES"
+description = "First-run setup, step 2: shown only when the kit has no network address. Waits for the wired network or carries on offline."
+version = 1
+main = "main.lua"
+destination_panel = "none"

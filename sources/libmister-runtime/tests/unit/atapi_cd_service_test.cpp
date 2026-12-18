@@ -202,10 +202,77 @@ void TestServiceLifecycleAndGuestLock()
 	assert(ops.closes == 1);
 }
 
+void TestServiceCddaStopBeforeEject()
+{
+	FakeWindowOperations ops(FesComputerAtapiCdWindowBytes);
+	DiskWindow window(ops);
+	AtapiCdService service;
+
+	std::vector<std::uint8_t> audio(20u * 2352u, 0x55);
+	AtapiCdTrack atr;
+	atr.number = 1; atr.control = 0x10; atr.sector_size = 2352; atr.is_audio = true;
+	atr.start_lba = 0; atr.end_lba = 20;
+	assert(service.Start(&window, AtapiCdDisc::FromMemoryFiles({audio}, {atr}, 20)).ok());
+
+	std::uint8_t* const ctrl = ops.memory.data();
+	std::uint8_t tur[12] = {};
+	SendPacket(ctrl, 1, tur);
+	std::uint64_t fw0 = 0;
+	assert(WaitFinal(ctrl, 1, &fw0));
+
+	std::uint8_t play10[12] = {0x45, 0, 0, 0, 0, 0, 0, 0, 10, 0};
+	SendPacket(ctrl, 2, play10);
+	assert(WaitFinal(ctrl, 2, &fw0));
+	assert(((fw0 >> 32) & 0xffu) == FesPc386AtapiCdStatusGood);
+
+	// Wait until worker publishes CddaCtl PlayBit=1.
+	std::uint16_t gen = 0;
+	for (int i = 0; i < 1000; ++i) {
+		const std::uint64_t ctl = ReadLe64(ctrl, FesPc386AtapiCdCddaCtlOffset);
+		if (ctl & FesPc386AtapiCdCddaCtlPlayBit) {
+			gen = static_cast<std::uint16_t>((ctl >> 32) & 0xffffu);
+			break;
+		}
+		std::this_thread::sleep_for(std::chrono::microseconds(200));
+	}
+	assert(gen == 1);
+
+	// Simulated RTL watcher models pc386_cdda's startup ack + STOP handshake:
+	// while !play_active it only adopts a PlayBit=1 generation (publishing IdleBit=0),
+	// and only acknowledges PlayBit=0 -> IdleBit=1 once active.
+	std::atomic<bool> stop_watcher{false};
+	std::thread rtl([&]() {
+		bool play_active = false;
+		std::uint16_t active_gen = 0;
+		while (!stop_watcher.load()) {
+			const std::uint64_t ctl = ReadLe64(ctrl, FesPc386AtapiCdCddaCtlOffset);
+			const bool play = (ctl & FesPc386AtapiCdCddaCtlPlayBit) != 0;
+			const std::uint16_t g = static_cast<std::uint16_t>((ctl >> 32) & 0xffffu);
+			if (!play_active && play && g != 0 && g != active_gen) {
+				active_gen = g;
+				play_active = true;
+				WriteLe64(ctrl, FesPc386AtapiCdCddaStatusOffset, std::uint64_t(g) << 32);
+			} else if (play_active && !play && g == active_gen) {
+				play_active = false;
+				WriteLe64(ctrl, FesPc386AtapiCdCddaStatusOffset,
+					(std::uint64_t(g) << 32) | (std::uint64_t(FesPc386AtapiCdCddaStatusIdleBit) << 48));
+			}
+			std::this_thread::sleep_for(std::chrono::microseconds(100));
+		}
+	});
+
+	assert(service.EjectDisc(false).ok());
+	assert(!service.HasDisc());
+	stop_watcher.store(true);
+	rtl.join();
+	service.Stop();
+}
+
 } // namespace
 
 int main()
 {
 	TestServiceLifecycleAndGuestLock();
+	TestServiceCddaStopBeforeEject();
 	return 0;
 }

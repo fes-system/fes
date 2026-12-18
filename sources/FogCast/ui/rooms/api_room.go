@@ -91,6 +91,8 @@ func (r *Instance) installRoom() *lua.LTable {
 	setup := L.NewTable()
 	setup.RawSetString("step", lua.LNumber(r.opts.Setup.Step))
 	setup.RawSetString("steps", lua.LNumber(r.opts.Setup.Steps))
+	setup.RawSetString("id", lua.LString(r.opts.Setup.ID))
+	setup.RawSetString("guided", lua.LBool(r.opts.Setup.Guided))
 	setup.RawSetString("unfinished", lua.LBool(r.opts.Setup.Unfinished))
 	skipped := L.NewTable()
 	for _, id := range r.opts.Setup.Skipped {
@@ -98,6 +100,9 @@ func (r *Instance) installRoom() *lua.LTable {
 	}
 	setup.RawSetString("skipped", skipped)
 	t.RawSetString("setup", setup)
+	// room.setup_status() is the live state the network and update steps
+	// show (see SetupStatus); an empty table off setup.
+	t.RawSetString("setup_status", L.NewFunction(r.luaSetupStatus))
 	// room.release_only is true when the launcher lists only the cores in
 	// this release; Home then leaves out its Library and Systems routes.
 	t.RawSetString("release_only", lua.LBool(r.opts.ReleaseOnly))
@@ -532,5 +537,29 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 		out.Append(row)
 	}
 	L.Push(out)
+	return 1
+}
+
+func (r *Instance) luaSetupStatus(L *lua.LState) int {
+	t := L.NewTable()
+	if r.opts.SetupStatus == nil {
+		L.Push(t)
+		return 1
+	}
+	st := r.opts.SetupStatus()
+	for k, v := range map[string]string{
+		"network": st.Network, "address": st.Address,
+		"storage": st.Storage, "storage_text": st.StorageText,
+		"channel":      st.Channel,
+		"kit_software": st.KitSoftware, "kit_software_text": st.KitSoftwareText,
+		"os_image": st.OSImage, "os_image_text": st.OSImageText,
+		"cores": st.Cores, "cores_text": st.CoresText,
+		"next": st.Next, "next_label": st.NextLabel,
+		"note": st.Note,
+	} {
+		t.RawSetString(k, lua.LString(v))
+	}
+	t.RawSetString("offline", lua.LBool(st.Offline))
+	L.Push(t)
 	return 1
 }

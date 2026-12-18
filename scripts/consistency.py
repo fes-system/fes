@@ -20,6 +20,8 @@ GENERATED = (
     ('emit-verilog', 'packages/abi/fes_computer.yaml', 'misteross', 'boards/de25nano/zx81-hps/generated/fes_computer.vh'),
     ('emit-verilog', 'packages/abi/fes_mister_shell.yaml', 'misteross', 'boards/de25nano/mister_shell/generated/fes_mister_shell.vh'),
     ('emit-cpp', 'packages/abi/fes_mister_shell.yaml', 'libmister-runtime', 'src/native/generated/fes_mister_shell.hpp'),
+    ('emit-c', 'packages/abi/fes_mister_shell.yaml', 'FES', 'platform/embedded/firmware/generated/fes_mister_shell.h'),
+    ('emit-go', 'packages/abi/fes_mister_shell.yaml', 'FES', 'platform/embedded/tamago/computer/generated/fes_mister_shell.go'),
     ('emit-verilog', 'packages/fabric/fes_fabric_firmware_upload.yaml', 'misteross', 'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_firmware_upload.yaml', 'libmister-runtime', 'src/native/generated/fes_firmware_upload.hpp'),
     ('emit-go', 'packages/fabric/fes_fabric_firmware_upload.yaml', 'FES', 'platform/embedded/tamago/computer/generated/fes_firmware_upload.go'),
@@ -261,8 +263,10 @@ def check(root: Path, sources: dict[str, Path] | None = None):
 def main():
     try:
         from inputs import validate
+        import de25_boot_script
         root = Path(__file__).resolve().parents[1]
         validate(root)
+        de25_boot_script.sealed_splash(root)
         result = check(root)
         import sys
         subprocess.run([sys.executable, str(root / 'scripts/hil_go_inventory.py'), '--check'],

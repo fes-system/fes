@@ -114,8 +114,18 @@ function draw()
   local sum = summary()
   local bw = math.floor((w - 16) / 3)
   local bh = 54
-  local games = sum.checking and "…" or (sum.known and (sum.games .. (sum.more and "+" or "")) or "?")
-  local games_sub = sum.known and (sum.games == 0 and "Add folders later" or "in your library") or "Library not reachable"
+  -- No count from any machine is an unreachable library only when the
+  -- read failed; a kit with no machines yet simply has nothing to count.
+  local unreachable = not sum.known and F.library_failed()
+  local games = sum.checking and "…" or (unreachable and "?" or (sum.games .. (sum.more and "+" or "")))
+  local games_sub = "in your library"
+  if unreachable then
+    games_sub = "Library not reachable"
+  elseif sum.on_kit == 0 then
+    games_sub = "Add systems from Get More"
+  elseif sum.games == 0 then
+    games_sub = "Add folders later"
+  end
   stat_box(g, x, y, bw, bh, games, sum.games == 1 and "GAME FOUND" or "GAMES FOUND", games_sub)
   stat_box(g, x + bw + 8, y, bw, bh, sum.checking and "…" or tostring(sum.ready), "READY TO START", "of " .. sum.on_kit .. " on this kit")
   stat_box(g, x + (bw + 8) * 2, y, w - (bw + 8) * 2, bh, sum.checking and "…" or tostring(#sum.firmware), "NEED FIRMWARE", #sum.firmware > 0 and "see below" or "none")

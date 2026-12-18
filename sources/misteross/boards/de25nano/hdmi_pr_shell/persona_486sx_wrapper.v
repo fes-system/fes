@@ -101,6 +101,7 @@ module hdmi_pr_realcore_slot_486sx (
         .display_response_data(16'd0),
         .display_quiesced(1'b1),
         .suppress_presenter(1'b0),
+        .compact_index8(1'b0),
         .beacon_valid(1'b0),
         .beacon_word(32'd0),
         .p0_address(p0_address),

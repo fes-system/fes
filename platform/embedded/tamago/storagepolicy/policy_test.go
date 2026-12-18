@@ -443,6 +443,7 @@ func TestDualBootAppliancePolicyProtectionAndLinuxPartition(t *testing.T) {
 	seeded := map[string][]byte{
 		"u-boot.itb":                    []byte("selector-fit-bytes"),
 		"boot.scr.uimg":                 []byte("linux-boot-scr"),
+		"splash.rbf":                    []byte("boot-splash-rbf"),
 		"Image":                         []byte("linux-kernel-image"),
 		"socfpga_agilex5_de25_nano.dtb": []byte("linux-dtb"),
 		"idle.rbf":                      []byte("idle-rbf"),
@@ -474,6 +475,8 @@ func TestDualBootAppliancePolicyProtectionAndLinuxPartition(t *testing.T) {
 	for _, target := range []string{
 		"u-boot.itb",
 		"U-BOOT.ITB",
+		"splash.rbf",
+		"SPLASH.RBF",
 		"FES/LINUX.ITB",
 		"fes/linux.itb",
 		"FES/UPLOAD.BIN",
@@ -504,7 +507,7 @@ func TestDualBootAppliancePolicyProtectionAndLinuxPartition(t *testing.T) {
 	}
 
 	// Verify protected files retained exact bytes.
-	for _, name := range []string{"u-boot.itb", "FES/LINUX.ITB", "FES/UPLOAD.BIN", "Image", "fogcast/agent.toml"} {
+	for _, name := range []string{"u-boot.itb", "splash.rbf", "FES/LINUX.ITB", "FES/UPLOAD.BIN", "Image", "fogcast/agent.toml"} {
 		got, err := vol.ReadFile(name)
 		if err != nil || !bytes.Equal(got, seeded[name]) {
 			t.Fatalf("%s modified or unreadable: err=%v got=%q", name, err, got)

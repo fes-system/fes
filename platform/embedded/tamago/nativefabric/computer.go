@@ -15,7 +15,23 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/mistershell"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+)
+
+type sessionDisplayEndpoint interface {
+	ReadSessionDisplayInfo(context.Context) (computer.SessionDisplayInfo, error)
+	ConfigureSessionDisplay(context.Context) error
+	EnableSessionDisplay(context.Context) error
+	SubmitSessionDisplay(context.Context, uint8, uint32) error
+	QuiesceSessionDisplay(context.Context) (computer.SessionDisplayInfo, error)
+	SetSessionDisplayPresenterSuppressed(context.Context, bool) error
+	SetSessionDisplayScanoutCrop(context.Context, bool) error
+}
+
+var (
+	_ sessionDisplayEndpoint = (*computer.Computer)(nil)
+	_ sessionDisplayEndpoint = (*mistershell.Display)(nil)
 )
 
 type computerMap struct {
@@ -88,6 +104,7 @@ type computerIO struct {
 	retired          bool
 	standardCore     bool
 	standardScanout  bool
+	misterShell      bool
 	c64MACGeneration uint64
 	c64GrantPending  bool
 	closing          bool
@@ -98,6 +115,7 @@ type computerIO struct {
 	liveMediaBatch      liveMediaBatchPlatform
 	inputBatch          inputBatchPlatform
 	sessionDisplayBatch sessionDisplayBatchPlatform
+	misterShellBatch    misterShellBatchPlatform
 }
 
 // The board can batch the fixed, already-held held mailbox aperture.
@@ -119,6 +137,17 @@ type inputBatchPlatform interface {
 
 type sessionDisplayBatchPlatform interface {
 	WithSessionDisplayBatch(uint64, func(computer.IO) error) error
+}
+
+type misterShellBatchPlatform interface {
+	WithMisterShellBatch(uint64, func(computer.IO) error) error
+}
+
+func (c *computerIO) WithMisterShellBatch(send func(computer.IO) error) error {
+	if c.misterShellBatch == nil {
+		return send(c)
+	}
+	return c.withDataBatch(send, c.misterShellBatch.WithMisterShellBatch)
 }
 
 func (c *computerIO) WithInputBatch(send func(computer.IO) error) error {
@@ -231,12 +260,25 @@ func (c *computerIO) access(offset uint32, write bool, value uint32) (uint32, er
 	valid := offset == cg.FesDe25ComputerIdOffset || offset == cg.FesDe25ComputerVersionOffset || offset == cg.FesDe25ComputerStatusOffset ||
 		offset == cg.FesDe25ComputerGpoOffset || offset == cg.FesDe25ComputerGpiOffset || offset == cg.FesDe25ComputerFaultOffset ||
 		(!c.standardCore && (offset == cg.FesDe25ComputerFetchCountOffset || offset == cg.FesDe25ComputerFetchAddressOffset))
-	if c.retired || !valid || write && offset != cg.FesDe25ComputerGpoOffset {
+	writeAllowed := offset == cg.FesDe25ComputerGpoOffset
+	if c.misterShell {
+		valid = offset&3 == 0 && offset <= cg.FesMisterShellUartOffset
+		writeAllowed = offset == cg.FesMisterShellControlOffset || offset == cg.FesMisterShellGpoOffset ||
+			offset == cg.FesMisterShellDisplayOffset || offset == cg.FesMisterShellFaultOffset
+	}
+	if c.retired || !valid || (write && !writeAllowed) {
 		return 0, errors.New("native fabric: computer aperture retired or access outside contract")
 	}
-	if c.closing && write && value & ^cg.FesComputerRequestMask != cg.FesComputerOpcodeExecution<<24 {
-		c.retired = true
-		return 0, errors.New("native fabric: only Hold is permitted during computer closure")
+	if c.closing {
+		if c.misterShell {
+			if write && (offset != cg.FesMisterShellControlOffset || value != 0) {
+				c.retired = true
+				return 0, errors.New("native fabric: only quiesce is permitted during MiSTer shell closure")
+			}
+		} else if write && value & ^cg.FesComputerRequestMask != cg.FesComputerOpcodeExecution<<24 {
+			c.retired = true
+			return 0, errors.New("native fabric: only Hold is permitted during computer closure")
+		}
 	}
 	now := c.clock
 	if now == nil {
@@ -307,6 +349,7 @@ type ComputerObservation struct {
 type ComputerSession struct {
 	mu      sync.Mutex
 	control *computer.Computer
+	mister  *mistershell.Driver
 	port    *computerIO
 	v       *HPSContextVerifier
 	source  HPSBootObservation
@@ -315,6 +358,21 @@ type ComputerSession struct {
 }
 
 func (s *ComputerSession) Computer() *computer.Computer { return s.control }
+
+func (s *ComputerSession) MisterShell() *mistershell.Driver { return s.mister }
+
+func (s *ComputerSession) SessionDisplay() sessionDisplayEndpoint {
+	if s == nil {
+		return nil
+	}
+	if s.control != nil {
+		return s.control
+	}
+	if s.mister != nil {
+		return s.mister.Display()
+	}
+	return nil
+}
 
 // OpenComputer uses a source-derived compiled map and the actual owned bridge
 // hooks after the supplied compiled-source transfer has completed. Each transfer
@@ -376,6 +434,7 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	}
 	standardCore := binding.program != nil && binding.program.standardCore
 	standardScanout := standardCore && binding.program.standardScanout
+	isMisterShell := binding.program != nil && binding.program.misterShell
 	maxDelta := uint64(2)
 	if standardScanout {
 		maxDelta = 3
@@ -395,7 +454,7 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	if opened != want {
 		return nil, errors.New("native fabric: computer control opening changed unexpected ownership or paths")
 	}
-	s := &ComputerSession{v: v, source: source, mapSHA: sha256.Sum256(raw), port: &computerIO{cpu: cpu, bridges: b, want: want, base: m.CPUBase, standardCore: standardCore, standardScanout: standardScanout}}
+	s := &ComputerSession{v: v, source: source, mapSHA: sha256.Sum256(raw), port: &computerIO{cpu: cpu, bridges: b, want: want, base: m.CPUBase, standardCore: standardCore, standardScanout: standardScanout, misterShell: isMisterShell}}
 	if standardScanout {
 		dataOpened, dataErr := b.OpenBridges(BridgeOpenRequest{Before: want, Mask: scanoutDataBridgeResetBit})
 		if dataErr != nil {
@@ -415,13 +474,14 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	}
 	s.port.inputBatch, _ = cpu.(inputBatchPlatform)
 	s.port.sessionDisplayBatch, _ = cpu.(sessionDisplayBatchPlatform)
+	s.port.misterShellBatch, _ = cpu.(misterShellBatchPlatform)
 	wantID := computer.Identity{Minor: m.Minor, Capabilities: m.Capabilities}
 	build, err := hex.DecodeString(m.BuildID)
 	if err != nil || len(build) != 16 {
 		return nil, errors.New("native fabric: computer build encoding invalid")
 	}
 	copy(wantID.Build[:], build)
-	spectrum := binding.program != nil && (binding.program.role.isUploadShell() || binding.program.standardCore)
+	spectrum := binding.program != nil && !isMisterShell && (binding.program.role.isUploadShell() || binding.program.standardCore)
 	if spectrum {
 		s.port.romBatch, _ = cpu.(spectrumROMBatchPlatform)
 		s.port.mediaBatch, _ = cpu.(heldMediaBatchPlatform)
@@ -429,7 +489,9 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 			s.port.liveMediaBatch, _ = cpu.(liveMediaBatchPlatform)
 		}
 	}
-	if _, secure := cpu.(InitialTapePlatform); secure && !spectrum {
+	if isMisterShell {
+		s.mister, err = mistershell.Open(ctx, s.port, limits, m.Minor)
+	} else if _, secure := cpu.(InitialTapePlatform); secure && !spectrum {
 		s.control, err = computer.OpenWithInitialTape(ctx, s.port, limits, wantID, s.port.loadInitialTape)
 	} else {
 		s.control, err = computer.Open(ctx, s.port, limits, wantID)
@@ -460,6 +522,9 @@ func (s *ComputerSession) Close(ctx context.Context) (out ComputerObservation, e
 	}
 	if s.control != nil {
 		err = s.control.Hold(ctx)
+		out.HoldAcknowledged = err == nil
+	} else if s.mister != nil {
+		err = s.mister.Quiesce(ctx)
 		out.HoldAcknowledged = err == nil
 	}
 	s.port.retire()

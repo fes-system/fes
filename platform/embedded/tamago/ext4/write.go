@@ -1973,6 +1973,12 @@ func (v *Volume) Create(name string) (*File, error) {
 	return v.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
 }
 
+// OpenWriteStream opens or creates the named regular file truncated to zero
+// bytes for sequential or offset-addressed streaming writes.
+func (v *Volume) OpenWriteStream(name string) (io.WriteCloser, error) {
+	return v.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+}
+
 // OpenFile opens the named file with POSIX-style flags and mode bits.
 func (v *Volume) OpenFile(name string, flag int, perm fs.FileMode) (*File, error) {
 	if !fs.ValidPath(name) {

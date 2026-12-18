@@ -181,15 +181,6 @@ CROSSING = (
      b"            acknowledge <= request_sync; have_frame <= 1;\n", 1),
 )
 
-# The pixel latch loads the 10 ns-bounded page alongside the synchronized
-# request and the producer holds it through acknowledgement. Identify this
-# latch as held data, as the DE25 PC/XT board does for its bank mailbox.
-NATIVE_PAGE_CAPTURE = (
-    (b"    (* preserve, dont_merge *) reg [1:0] read_code = 2'd0;\n",
-     b'    (* preserve, dont_merge, altera_attribute="-name SYNCHRONIZER_IDENTIFICATION OFF" *)\n'
-     b"    reg [1:0] read_code = 2'd0;\n", 1),
-)
-
 TRANSPORT_MARKER = b"// Atomic register transport shared by the bring-up and standard-core wrappers.\n"
 
 
@@ -208,37 +199,29 @@ def _derive(source, replacements, label):
                                 for a, b, n in replacements]}
 
 
-def retarget_machine(source, *, native=False):
+def retarget_machine(source):
     """Swap the linked ROM lanes for the uploaded firmware RAM; declare the CPU read bus first."""
     if b"MISTRAL" in source or b"c64_rom " in source.replace(ROM_BEFORE, b""):
         raise ValueError("C64 machine ROM adaptation contract changed")
     first_use = source.find(b"read_data")
     if first_use < 0 or first_use >= source.find(READ_BUS_BEFORE) or source.find(READ_BUS_ANCHOR) > first_use:
         raise ValueError("C64 machine read bus adaptation contract changed")
-    fetch = ()
-    ports_after = PORTS_AFTER
-    if native:
-        declaration = b"    output wire [15:0] debug_pc,\n"
-        connection = b".RDY(cpu_run_ce), .SO(1'b1)"
-        fetch = ((declaration, declaration + b"    output wire decoded,\n    output wire [15:0] decoded_address,\n", 1),
-                 (connection, connection + b",\n        .decoded(decoded), .decoded_address(decoded_address)", 1))
-    else:
-        ports_after = (b"    output wire [15:0] debug_pc,\n"
-                       b"    // Launch-time firmware (fes.fabric.firmware-upload), written while held.\n"
-                       b"    input  wire [15:0] firmware_write_addr,\n"
-                       b"    input  wire [15:0] firmware_write_data,\n"
-                       b"    input  wire [1:0]  firmware_write_enable,\n"
-                       b"    // Direct raw-frame pixel capture (fes_de25_raw_capture).\n"
-                       b"    output wire        raw_pixel_valid,\n"
-                       b"    output wire [8:0]  raw_pixel_x,\n"
-                       b"    output wire [8:0]  raw_pixel_y,\n"
-                       b"    output wire [3:0]  raw_pixel_color,\n"
-                       b"    output wire        raw_frame_done\n);\n")
-        vic_end = b"        .raster(), .irq(vic_irq)\n    );\n"
-        fetch = ((vic_end, b"        .raster(), .irq(vic_irq),\n"
-                  b"        .raw_pixel_valid(raw_pixel_valid), .raw_pixel_x(raw_pixel_x),\n"
-                  b"        .raw_pixel_y(raw_pixel_y), .raw_pixel_color(raw_pixel_color),\n"
-                  b"        .raw_frame_done(raw_frame_done)\n    );\n", 1),)
+    ports_after = (b"    output wire [15:0] debug_pc,\n"
+                   b"    // Launch-time firmware (fes.fabric.firmware-upload), written while held.\n"
+                   b"    input  wire [15:0] firmware_write_addr,\n"
+                   b"    input  wire [15:0] firmware_write_data,\n"
+                   b"    input  wire [1:0]  firmware_write_enable,\n"
+                   b"    // Direct raw-frame pixel capture (fes_de25_raw_capture).\n"
+                   b"    output wire        raw_pixel_valid,\n"
+                   b"    output wire [8:0]  raw_pixel_x,\n"
+                   b"    output wire [8:0]  raw_pixel_y,\n"
+                   b"    output wire [3:0]  raw_pixel_color,\n"
+                   b"    output wire        raw_frame_done\n);\n")
+    vic_end = b"        .raster(), .irq(vic_irq)\n    );\n"
+    fetch = ((vic_end, b"        .raster(), .irq(vic_irq),\n"
+              b"        .raw_pixel_valid(raw_pixel_valid), .raw_pixel_x(raw_pixel_x),\n"
+              b"        .raw_pixel_y(raw_pixel_y), .raw_pixel_color(raw_pixel_color),\n"
+              b"        .raw_frame_done(raw_frame_done)\n    );\n", 1),)
     return _derive(source, ((ROM_BEFORE, ROM_AFTER, 1), (PORTS_BEFORE, ports_after, 1), *fetch,
                             (READ_BUS_ANCHOR, READ_BUS_ANCHOR + READ_BUS_DECLARATION, 1),
                             (READ_BUS_BEFORE, READ_BUS_AFTER, 1), (RESET_BEFORE, RESET_AFTER, 1),
@@ -309,7 +292,7 @@ def retarget_medium(source):
     ), "C64 D64 fetch")
 
 
-def retarget_frame_store(source, *, native=False):
+def retarget_frame_store(source):
     """Inferred pages in place of the placed M10K primitives; signoff-shaped crossings."""
     if source.count(STORE_BEGIN) != 1 or source.count(STORE_END) != 1:
         raise ValueError("C64 frame store adaptation contract changed")
@@ -321,9 +304,6 @@ def retarget_frame_store(source, *, native=False):
         raise ValueError("C64 frame store adaptation contract changed")
     stored = source[:start] + STORE_AFTER + source[stop:]
     result, record = _derive(stored, CROSSING, "C64 frame store crossing")
-    if native:
-        result, capture = _derive(result, NATIVE_PAGE_CAPTURE, "native C64 held page capture")
-        record.update(native_page_capture=capture, derived_sha256=sha(result))
     record["source_sha256"] = sha(source)
     record["removed_sha256"] = sha(removed)
     record["storage"] = STORE_AFTER.decode()
@@ -338,19 +318,3 @@ def transport(source):
               source[source.index(TRANSPORT_MARKER):])
     return result, {"source_sha256": sha(source), "derived_sha256": sha(result),
                     "selection": "fes_de25_computer_transport and its two includes"}
-
-def retarget_cpu(source):
-    """Expose accepted opcode-decode activity in the native project only."""
-    ports = b"RDY, SO );"
-    declarations = b"wire nmi_take = branch_no_cross ? nmi_older : nmi_sampled;\n"
-    return _derive(source, (
-        (ports, b"RDY, SO, decoded, decoded_address );", 1),
-        (declarations, declarations + b"""
-output decoded;
-output [15:0] decoded_address;
-// The synchronous memory pipeline decodes the previous bus cycle's opcode.
-// A hardware interrupt substitutes its own opcode and is not a fetch sample.
-assign decoded = !reset && RDY && state == DECODE && !irq_take && !nmi_take && !IRHOLD_valid;
-assign decoded_address = {ABH, ABL};
-""", 1),
-    ), "C64 native opcode decode")

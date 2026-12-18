@@ -665,6 +665,8 @@ type App struct {
 	// kitShown is the name rooms read (room.kit_name) without a.mu.
 	kitName  string
 	kitShown atomic.Value
+	// setupShown is what room.setup_status() reads without a.mu.
+	setupShown atomic.Value
 }
 
 // SetTheme installs the sofa look. Zero Theme is Default.

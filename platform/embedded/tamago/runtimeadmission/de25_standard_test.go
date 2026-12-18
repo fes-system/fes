@@ -313,3 +313,108 @@ func TestDE25InterfaceDrivenAdmissionPCP5AndNovelCores(t *testing.T) {
 		t.Fatalf("atapi-cd with ABI 1.0 got %s want unsupported_abi", got)
 	}
 }
+
+func misterShellDescriptor(minor int64, withMedia, withCapture bool) corepackage.Descriptor {
+	ifaces := []corepackage.Interface{
+		{ID: c.FesComputerInterfaceAudioPcmS16Stereo48kID, Major: 1, Minor: 0, Required: true},
+		{ID: DE25ScanoutInterfaceID, Major: 1, Minor: 3, Required: true},
+		{ID: displayPlane, Major: 1, Minor: 0, Required: true},
+		{ID: GamepadInterfaceID, Major: 1, Minor: 0, Required: true},
+		{ID: c.FesComputerInterfaceVideoFixed720p60ID, Major: 1, Minor: 0, Required: true},
+		{ID: c.FesComputerInterfaceVideoSessionDisplayID, Major: 1, Minor: 0, Required: true},
+	}
+	if minor >= 3 {
+		ifaces = append(ifaces,
+			corepackage.Interface{ID: DE25HPSWindowInterfaceID, Major: 1, Minor: 0, Required: true},
+			corepackage.Interface{ID: c.FesComputerInterfaceMemoryHpsDdrID, Major: 1, Minor: 0, Required: true},
+		)
+	}
+	if withMedia {
+		ifaces = append(ifaces,
+			corepackage.Interface{ID: g.FesSimpleComputerInterfaceMediaBlobID, Major: 1, Minor: 0, Required: true},
+			corepackage.Interface{ID: g.FesSimpleComputerInterfaceMediaBlobStreamID, Major: 1, Minor: 0, Required: true},
+		)
+	}
+	if minor >= 3 && withCapture {
+		ifaces = append(ifaces, corepackage.Interface{ID: DE25NativeCaptureID, Major: 1, Minor: 0, Required: false})
+	}
+	return corepackage.Descriptor{
+		Format: 2,
+		Core:   corepackage.Core{ID: "mister.nes", Name: "NES", Version: "1.0.0", Description: "MiSTer NES"},
+		Target: corepackage.Target{
+			Platform:           de25gen.De25NanoProgrammingPlatform,
+			Device:             de25gen.De25NanoProgrammingDevice,
+			ProgrammingProfile: DE25MisterShellProfile,
+		},
+		Payload:    corepackage.Payload{File: "core.rbf", Size: 1024, SHA256: strings.Repeat("a", 64)},
+		ABI:        corepackage.Contract{ID: DE25MisterShellABIID, Major: 1, Minor: minor},
+		Interfaces: ifaces,
+		Build: corepackage.Build{
+			ID:           "0123456789abcdef0123456789abcdef",
+			Repository:   "https://example.invalid/fes.git",
+			Revision:     strings.Repeat("b", 40),
+			RecipeSHA256: strings.Repeat("c", 64),
+			Toolchain:    "quartus-pro 26.3",
+		},
+	}
+}
+
+func TestDE25MisterShellContract(t *testing.T) {
+	compat, err := NewDE25Compatibility()
+	if err != nil {
+		t.Fatalf("NewDE25Compatibility: %v", err)
+	}
+	for _, tc := range []struct {
+		name        string
+		minor       int64
+		withMedia   bool
+		withCapture bool
+	}{
+		{name: "1.0-bare", minor: 0},
+		{name: "1.2-media", minor: 2, withMedia: true},
+		{name: "1.3-window", minor: 3, withMedia: false, withCapture: false},
+		{name: "1.3-full", minor: 3, withMedia: true, withCapture: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := misterShellDescriptor(tc.minor, tc.withMedia, tc.withCapture)
+			if err := CheckDE25MisterShellContract(d); err != nil {
+				t.Fatalf("CheckDE25MisterShellContract: %v", err)
+			}
+			if err := compat.checkDescriptor(d); err != nil {
+				t.Fatalf("compat.checkDescriptor: %v", err)
+			}
+		})
+	}
+
+	// Reject wrong Core.ID prefix, non-empty system, half media pair, missing window on 1.3, required capture, and extra interface.
+	badPrefix := misterShellDescriptor(3, true, true)
+	badPrefix.Core.ID = "fes.nes"
+	if got := ErrorCode(CheckDE25MisterShellContract(badPrefix)); got != "unsupported_abi" {
+		t.Fatalf("badPrefix got %s want unsupported_abi", got)
+	}
+	badSystem := misterShellDescriptor(3, true, true)
+	badSystem.Core.System = "nes"
+	if got := ErrorCode(CheckDE25MisterShellContract(badSystem)); got != "unsupported_abi" {
+		t.Fatalf("badSystem got %s want unsupported_abi", got)
+	}
+	noWindow := misterShellDescriptor(2, false, false)
+	noWindow.ABI.Minor = 3
+	if got := ErrorCode(CheckDE25MisterShellContract(noWindow)); got != "unsupported_interface" {
+		t.Fatalf("1.3 without window got %s want unsupported_interface", got)
+	}
+	halfMedia := misterShellDescriptor(3, true, false)
+	halfMedia.Interfaces = halfMedia.Interfaces[:len(halfMedia.Interfaces)-1]
+	if got := ErrorCode(CheckDE25MisterShellContract(halfMedia)); got != "unsupported_interface" {
+		t.Fatalf("half media got %s want unsupported_interface", got)
+	}
+	reqCapture := misterShellDescriptor(3, true, true)
+	reqCapture.Interfaces[len(reqCapture.Interfaces)-1].Required = true
+	if got := ErrorCode(CheckDE25MisterShellContract(reqCapture)); got != "unsupported_interface" {
+		t.Fatalf("required capture got %s want unsupported_interface", got)
+	}
+	extra := misterShellDescriptor(3, false, false)
+	extra.Interfaces = append(extra.Interfaces, corepackage.Interface{ID: "fes.extra.iface", Major: 1, Minor: 0, Required: false})
+	if got := ErrorCode(CheckDE25MisterShellContract(extra)); got != "unsupported_interface" {
+		t.Fatalf("extra interface got %s want unsupported_interface", got)
+	}
+}
