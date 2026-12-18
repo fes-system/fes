@@ -4,7 +4,8 @@ module fes_holly_frame #(
     parameter bit MODIFIER_VOLUMES = 0,
     parameter bit CAPTION_ENABLE = 0,
     parameter bit CAPTION_VQ_ENABLE = 0,
-    parameter bit DIRECT_PROJECTED_MIP = 0, PROJECTED_VQ64_MIP = 0
+    parameter bit DIRECT_PROJECTED_MIP = 0, PROJECTED_VQ64_MIP = 0,
+    parameter bit COMBINE_ISP_WRITES = 0
 ) (
     output logic perspective_dividing,
     input  logic clk, reset, ta_reset, isp_reset, list_init, start,
@@ -14,6 +15,12 @@ module fes_holly_frame #(
     output logic ta_ready,
     input  logic [31:0] ta_data,
     output logic [4:0] list_done,
+`ifdef FES_DC_LEAN_TELEMETRY
+    output logic pt_eol_accept,
+    output logic [2:0] profile_raster,
+    output logic profile_region_port,
+    output logic [2:0] profile_bin,
+`endif
     output logic parameter_progress,
     output logic [23:0] itp, next_opb,
     input logic reg_valid,
@@ -28,6 +35,8 @@ module fes_holly_frame #(
     output logic scene_valid, scene_write,
     output logic [22:0] scene_address,
     output logic [31:0] scene_wdata,
+    output logic [127:0] scene_pack_data,
+    output logic [3:0] scene_pack_mask,
     input logic [7:0] opb_external_write_pages,
     input logic scene_ready,
     input logic [31:0] scene_rdata,
@@ -143,6 +152,12 @@ module fes_holly_frame #(
     logic bin_write_parameter;
     wire shadow_frame = MODIFIER_VOLUMES && shadow_roster_valid && active_shadow_scale[8];
 
+`ifdef FES_DC_LEAN_TELEMETRY
+    // These are occupancy counters and can overlap with texture/divider stalls.
+    assign profile_raster = {bank_conflict || (state == FINISH && draining),
+                             !tile_cmd_ready, region_valid && !(external_region || local_region)};
+`endif
+
     assign continuation = reg_valid && reg_word == 7'h58 && reg_data[31];
     // The BIOS alternates parameter banks. Keep same-context submissions
     // behind rasterization, including a pending initialization of that bank.
@@ -198,6 +213,8 @@ module fes_holly_frame #(
     // Latch each scene-memory transaction until acknowledged. Alternate owners
     // on contention. Keep an issued request stable even if its consumer resets.
     logic [31:0] bin_wdata;
+    logic parameter_tail;
+    wire gathering = COMBINE_ISP_WRITES && !scene_valid && |scene_pack_mask;
     // A region hit may retire while the binner owns the external port. An
     // outstanding write to this physical beat must reach the snoop first.
     logic region_hit, lookup_known;
@@ -205,9 +222,12 @@ module fes_holly_frame #(
     wire bin_writing_line = scene_valid && bin_owner && scene_write &&
                             scene_address[21:4] == region_address[21:4];
     wire region_active = region_valid && !aborting;
-    wire local_region = region_active && region_line_available && region_hit &&
+    wire local_region = region_active && region_line_available && region_hit && !gathering &&
                         (!scene_valid || bin_owner) && !bin_writing_line;
     wire request_region = region_active && !local_region && (lookup_known || !region_line_available);
+`ifdef FES_DC_LEAN_TELEMETRY
+    assign profile_region_port = scene_valid && !bin_owner && !scene_cancelled && !aborting;
+`endif
     wire external_region = scene_valid && scene_ready && !bin_owner && !scene_cancelled && !aborting;
     // The registered owner selects the data. A hit can retire alongside a
     // bin transfer, but never while the external port belongs to the walker.
@@ -219,7 +239,39 @@ module fes_holly_frame #(
         .fill_data(texture_data), .snoop(region_snoop), .snoop_line(region_snoop_line),
         .read_address(region_address[22:2]), .hit(region_hit), .known(lookup_known), .data(cached_word)
     );
-    wire choose_bin = bin_valid && !ta_reset && (!request_region || !bin_owner);
+    wire choose_bin = bin_valid && !ta_reset && (gathering || !request_region || !bin_owner);
+    wire pack_word = COMBINE_ISP_WRITES && !scene_valid && choose_bin &&
+                     bin_parameter_write && bin_address[1:0] == 0;
+    wire pack_end = bin_address[3:2] == 2'd3 || parameter_tail;
+    wire bin_buffered = pack_word && !pack_end;
+    wire bin_completed = scene_valid && scene_ready && bin_owner && !scene_cancelled && !ta_reset;
+    // The aligned physical line is shared by four contiguous words in the
+    // linear aperture. Hold the final word at the binner until AXI retires
+    // the whole line, before the strip can publish its OPB or finish.
+    if (COMBINE_ISP_WRITES) begin : isp_pack
+        always_ff @(posedge clk) begin
+            if (reset || (scene_valid && scene_ready) || (ta_reset && !scene_valid))
+                scene_pack_mask <= 0;
+            else if (pack_word) begin
+                scene_pack_data[32*bin_address[3:2] +: 32] <= bin_wdata;
+                scene_pack_mask[bin_address[3:2]] <= 1;
+            end
+        end
+`ifdef VERILATOR
+        logic [22:4] pack_line;
+        always_ff @(posedge clk) if (pack_word) pack_line <= bin_address[22:4];
+        assert property (@(posedge clk) disable iff (reset || ta_reset)
+            gathering |-> pack_word && bin_address[22:4] == pack_line &&
+                          !scene_pack_mask[bin_address[3:2]]);
+        assert property (@(posedge clk) disable iff (reset)
+            |scene_pack_mask |-> !frame_begin && !(|list_done));
+        assert property (@(posedge clk) disable iff (reset)
+            scene_valid && !scene_ready |=> $stable({scene_pack_mask, scene_pack_data}));
+`endif
+    end else begin : scalar_scene
+        assign scene_pack_mask = 0;
+        assign scene_pack_data = 0;
+    end
     always_ff @(posedge clk) begin
         if (reset) begin
             scene_valid <= 0;
@@ -228,7 +280,7 @@ module fes_holly_frame #(
             bin_write_context <= 0;
             bin_write_parameter <= 0;
         end else if (!scene_valid) begin
-            if (choose_bin || request_region) begin
+            if (!bin_buffered && (choose_bin || (request_region && !gathering))) begin
                 scene_valid <= 1;
                 bin_owner <= choose_bin;
                 scene_cancelled <= 0;
@@ -250,6 +302,9 @@ module fes_holly_frame #(
         .ready(decoder_ready),.idle(ta_idle),.data(ta_data),.strip_valid,.strip_ready,
         .strip_size,.list,.textured,.shadow,.read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,.finite_vertex,
         .modifier_header_valid,.modifier_list_end,.modifier_header_isp,.modifier_header_clip,
+`ifdef FES_DC_LEAN_TELEMETRY
+        .pt_eol_accept,
+`endif
         .user_clip_mode,.user_xmin,.user_xmax,.user_ymin,.user_ymax,.list_done,.fault(ta_fault)
     );
     fes_holly_bin binning (
@@ -261,8 +316,12 @@ module fes_holly_frame #(
         .read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,.finite_vertex,
         .user_clip_mode,.user_xmin,.user_xmax,.user_ymin,.user_ymax,.idle(bin_idle),.fault(bin_fault),
         .progress(parameter_progress),.itp,.next_opb,.valid(bin_valid),.write(bin_write),.address(bin_address),
-        .wdata(bin_wdata),.ready(scene_valid && scene_ready && bin_owner && !scene_cancelled),.rdata(scene_rdata),
-        .modifier_record_valid,.modifier_record_address,.parameter_write_port(bin_parameter_write)
+        .wdata(bin_wdata),.ready(bin_buffered || bin_completed),.rdata(scene_rdata),
+`ifdef FES_DC_LEAN_TELEMETRY
+        .profile_bin,
+`endif
+        .modifier_record_valid,.modifier_record_address,.parameter_write_port(bin_parameter_write),
+        .parameter_tail
     );
     function automatic logic [7:0] dependent_page_span(input logic [2:0] first, last);
         for (int i=0;i<8;i++)
@@ -283,8 +342,10 @@ module fes_holly_frame #(
             .producer_context(reset_lists ? init_context : submit_context),.producer_fresh(fresh_submission),
             .producer_continue(continued_submission),.producer_fault(ta_fault || bin_fault || list_queue_fault),
             .producer_dep_pages(producer_pages),.external_write_pages(opb_external_write_pages),
-            .bin_write_valid(scene_valid && scene_ready && scene_write && bin_owner),.bin_write_context,
-            .bin_write_address(scene_address),.bin_write_parameter,
+            .bin_write_valid(bin_buffered || (bin_completed && scene_write)),
+            .bin_write_context(bin_buffered ? submit_context : bin_write_context),
+            .bin_write_address(bin_buffered ? bin_address : scene_address),
+            .bin_write_parameter(bin_buffered || bin_write_parameter),
             .modifier_header_valid,.modifier_list_end,.modifier_header_isp,.modifier_header_clip,
             .modifier_record_valid,.modifier_record_address,
             .render_start(frame_begin),.render_stop(isp_reset || raster_flush || raster_done),

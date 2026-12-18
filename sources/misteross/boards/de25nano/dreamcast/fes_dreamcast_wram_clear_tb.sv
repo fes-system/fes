@@ -40,7 +40,7 @@ module fes_dreamcast_wram_clear_tb;
     fes_dreamcast_vram_axi adapter (
         .sys_read_line(1'b0), .sys_r_last(unused_system_last),
         .clk, .reset(reset || memory_reset), .memory_ready(mem_ready),
-        .valid(1'b0), .write(1'b0), .framebuffer_write(1'b0), .framebuffer_read, .framebuffer_read_beat,
+        .valid(1'b0), .write(1'b0), .pvr_mem_pack_data('0), .pvr_mem_pack_mask('0), .framebuffer_write(1'b0), .framebuffer_read, .framebuffer_read_beat,
         .framebuffer_row_beat('0),
         .framebuffer_last_lane('0), .address('0), .mask('0), .wdata('0),
         .ready(), .fault, .rdata(loader_rdata), .read_line(), .region_snoop(), .region_snoop_line(),

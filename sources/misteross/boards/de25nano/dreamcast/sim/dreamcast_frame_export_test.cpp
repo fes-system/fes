@@ -1,0 +1,360 @@
+#include "Vfes_dreamcast_frame_export_tb.h"
+
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <vector>
+
+namespace {
+constexpr unsigned kWordsPerSlot = (2u << 20) / 4;
+constexpr unsigned kFirstBeat = 0x20a0000;
+constexpr unsigned kCommitWord = kWordsPerSlot - 16;
+constexpr unsigned kMagic565 = 0x36355646;
+constexpr unsigned kMagic24 = 0x34325646;
+constexpr unsigned kMagic32 = 0x31435646;
+constexpr unsigned kGuestAddress = 0x1000000;
+
+std::uint32_t pattern(unsigned address)
+{
+    return (address * 0x134579bu) ^ 0x004292c5u;
+}
+
+struct Bus {
+    Vfes_dreamcast_frame_export_tb dut;
+    std::vector<std::uint32_t> slots = std::vector<std::uint32_t>(3u * kWordsPerSlot, 0xfacebad0u);
+    unsigned cycle = 0;
+    unsigned reads = 0;
+    unsigned guest_replies = 0;
+    unsigned writes = 0;
+    std::vector<std::uint32_t> before_frame;
+    unsigned starts = 0;
+    unsigned faults = 0;
+    unsigned drops = 0;
+    bool bad_read = false;
+    bool bad_write = false;
+    bool block_read_address = false;
+
+    unsigned read_latency = 0;
+    unsigned write_latency = 0;
+    unsigned read_delay = 0;
+    unsigned read_count = 0;
+    unsigned read_address = 0;
+    unsigned write_count = 0;
+    unsigned write_address = 0;
+    unsigned write_length = 0;
+    unsigned response_delay = 0;
+    bool response_fault = false;
+    bool stalled = false;
+    unsigned stalled_address = 0;
+    unsigned stalled_count = 0;
+    unsigned stalled_enable = 0;
+    std::array<std::uint32_t, 4> stalled_data{};
+
+    void Tick()
+    {
+        dut.clk = 0;
+        dut.axi_ready = !block_read_address && !read_count && cycle % 7 != 2;
+        dut.axi_response_valid = read_count && !read_delay && cycle % 9 != 4;
+        dut.axi_response = bad_read && read_address != kGuestAddress && dut.axi_response_valid ? 2 : 0;
+        dut.axi_last = read_count == 1;
+        const unsigned linear = (read_address & 0x7fffff) >> 1;
+        for (unsigned lane = 0; lane < 8; ++lane)
+            dut.axi_data[lane] = pattern(linear + (lane / 2) * 4 + (lane & 1u) * 0x400000);
+        dut.avm_waitrequest = cycle % 5 == 2 || response_delay;
+        dut.write_response_valid = response_delay == 1;
+        dut.write_response_error = dut.write_response_valid && response_fault;
+        dut.guest_response_ready = cycle % 11 != 0;
+        dut.eval();
+
+        if (stalled && !dut.reset) {
+            assert(dut.avm_write && dut.avm_address == stalled_address);
+            assert(dut.avm_burstcount == stalled_count && dut.avm_byteenable == stalled_enable);
+            for (unsigned lane = 0; lane < 4; ++lane)
+                assert(dut.avm_writedata[lane] == stalled_data[lane]);
+        }
+        stalled = dut.avm_write && dut.avm_waitrequest;
+        if (stalled) {
+            stalled_address = dut.avm_address;
+            stalled_count = dut.avm_burstcount;
+            stalled_enable = dut.avm_byteenable;
+            for (unsigned lane = 0; lane < 4; ++lane)
+                stalled_data[lane] = dut.avm_writedata[lane];
+        }
+
+        if (read_delay) --read_delay;
+        if (response_delay && !--response_delay) response_fault = false;
+        if (dut.avm_write && !dut.avm_waitrequest) {
+            if (!write_count) {
+                write_address = dut.avm_address;
+                write_length = write_count = dut.avm_burstcount;
+                assert(write_count >= 1 && write_count <= 8);
+                assert((write_address & 255) + write_count <= 256);
+            }
+            assert(dut.avm_burstcount == write_length && dut.avm_address == write_address);
+            const unsigned beat = write_address - kFirstBeat + write_length - write_count;
+            const unsigned word = beat * 4;
+            assert(word + 4 <= slots.size());
+            const unsigned position = word % kWordsPerSlot;
+            const unsigned slot_start = word - position;
+            if (position < kCommitWord || position == kCommitWord + 4)
+                assert(slots[slot_start + kCommitWord] == 0 || !dut.fb_enable);
+            if (!bad_write)
+                for (unsigned lane = 0; lane < 4; ++lane) {
+                    const unsigned enable = (dut.avm_byteenable >> (4 * lane)) & 15;
+                    assert(enable == 0 || enable == 15);
+                    if (enable) slots[word + lane] = dut.avm_writedata[lane];
+                }
+            ++writes;
+            if (!--write_count) {
+                response_fault = bad_write;
+                bad_write = false;
+                response_delay = write_latency + 3 + cycle % 3;
+            }
+        }
+        if (dut.axi_valid && dut.axi_ready) {
+            assert(read_count == 0);
+            read_count = dut.axi_length + 1;
+            read_delay = read_latency;
+            read_address = dut.axi_address;
+            assert(read_count <= 8 && (read_address & 4095) + 32 * read_count <= 4096);
+            ++reads;
+        }
+        if (dut.axi_response_ready && dut.axi_response_valid) {
+            assert(read_count);
+            --read_count;
+            if (dut.guest_response_valid) {
+                assert(read_address == kGuestAddress);
+                ++guest_replies;
+            }
+            if (dut.axi_response) bad_read = false;
+            read_address += 32;
+        }
+        if (dut.scanout_latch) ++starts;
+        if (dut.capture_drop) ++drops;
+        if (dut.capture_fault) ++faults;
+        dut.clk = 1;
+        dut.eval();
+        ++cycle;
+    }
+
+    void Idle()
+    {
+        for (unsigned i = 0; i < 1650000; ++i) {
+            if (!dut.capture_busy && !dut.capture_fault && !read_count && !response_delay && !write_count)
+                return;
+            Tick();
+        }
+        assert(false && "capture exceeded one 60 Hz field at 100 MHz");
+    }
+
+    void Reset()
+    {
+        dut.reset = 1;
+        dut.hold = 1;
+        dut.grant_valid = 0;
+        dut.fb_enable = 0;
+        Tick();
+        Tick();
+        dut.reset = 0;
+        for (unsigned i = 0; i < 10; ++i) Tick();
+        assert(writes == 0 && !dut.fault_port);
+        dut.hold = 0;
+        Tick();
+        assert(dut.window_idle && dut.fault_no_grant && writes == 0);
+        dut.grant_valid = 1;
+        dut.grant_base = 0x20000001;
+        Tick();
+        assert(dut.window_idle && dut.fault_outside && writes == 0);
+        dut.grant_base = 0xf0001000;
+        Tick();
+        assert(dut.window_idle && !dut.avm_write && writes == 0);
+        dut.grant_base = 0x20000000;
+        dut.fault_clear = 1;
+        Tick();
+        dut.fault_clear = 0;
+        Idle();
+        assert(!dut.fault_port);
+        assert(writes == 12);
+        for (unsigned slot = 0; slot < 3; ++slot)
+            for (unsigned i = 0; i < 16; ++i)
+                assert(slots[slot * kWordsPerSlot + kCommitWord + i] == 0);
+    }
+
+    void Start(unsigned depth, unsigned height, bool woven, unsigned base, bool allow_239 = false)
+    {
+        const unsigned words = 160 * (depth + 1);
+        dut.fb_depth = depth;
+        dut.fb_size = ((woven ? words + 1 : 1) << 20) | ((height - 1) << 10) | (words - 1);
+        dut.fb_address = base;
+        dut.fb_enable = 1;
+        dut.scanout_239_enable = allow_239;
+        dut.frame_start = 1;
+        Tick();
+        dut.frame_start = 0;
+    }
+
+    void Check(unsigned slot, unsigned sequence, unsigned depth, unsigned height, bool woven, unsigned base) const
+    {
+        const unsigned rows = height == 480 ? 480 : 240;
+        const unsigned stride = 200 * (depth + 1);
+        const unsigned words = 160 * (depth + 1);
+        const unsigned start = slot * kWordsPerSlot;
+        const auto* trailer = slots.data() + start + kCommitWord;
+        assert(trailer[0] == sequence && trailer[1] == (rows << 16 | 640));
+        assert(trailer[4] == (depth == 1 ? kMagic565 : depth == 2 ? kMagic24 : kMagic32));
+        assert(std::all_of(trailer + 6, trailer + 16, [](auto v) { return v == 0; }));
+        for (unsigned y = 0; y < rows; ++y) {
+            for (unsigned word = 0; word < words; ++word) {
+                const auto expected = y < height ? pattern(base + 4 * (y * words * (woven ? 2 : 1) + word)) : 0;
+                const auto actual = slots[start + y * stride + word];
+                if (actual != expected)
+                    std::fprintf(stderr, "slot=%u row=%u word=%u got=%08x expected=%08x\n",
+                        slot, y, word, actual, expected);
+                assert(actual == expected);
+            }
+            for (unsigned word = words; word < stride; ++word)
+                assert(slots[start + y * stride + word] == before_frame[start + y * stride + word]);
+        }
+    }
+};
+}
+
+int main()
+{
+    Bus bus;
+    bus.Reset();
+    // Interleave a guest beat after each capture burst. The request only
+    // starts once the capture has an active read so Reset/Idle can drain.
+    struct Scene { unsigned depth, height, base; bool woven, allow239; };
+    const Scene scenes[] = {
+        {1, 480, 0x003fff90, false, false}, // A row crosses the 4 MiB split.
+        {2, 238, 0x004001b0, true, false},
+        {3, 240, 0x00001010, true, false},
+        {2, 480, 0x00008ff0, false, false},
+        {1, 239, 0x00400250, true, true},
+        {3, 480, 0x00001400, false, false}
+    };
+    for (unsigned i = 0; i < 6; ++i) {
+        const Scene& scene = scenes[i];
+        bus.before_frame = bus.slots;
+        const unsigned start = bus.cycle;
+        bus.Start(scene.depth, scene.height, scene.woven, scene.base, scene.allow239);
+        while (bus.dut.capture_busy && bus.cycle - start < 1650000) {
+            bus.dut.guest_address = kGuestAddress;
+            bus.dut.guest_valid = bus.read_count || bus.cycle % 3 == 0;
+            bus.Tick();
+        }
+        bus.dut.guest_valid = 0;
+        bus.Idle();
+        assert(bus.cycle - start < 1650000);
+        bus.Check(i % 3, i + 1, scene.depth, scene.height, scene.woven, scene.base);
+        std::printf("PASS format=%u rows=%u woven=%u cycles=%u guest_replies=%u\n",
+            scene.depth, scene.height, scene.woven, bus.cycle - start, bus.guest_replies);
+    }
+    assert(bus.starts == 6 && bus.faults == 0 && bus.guest_replies > 1000);
+
+    const unsigned before = bus.writes;
+    bus.Start(1, 239, false, 0, false);
+    bus.Start(2, 480, false, 4, false);
+    bus.Start(3, 480, false, 0x7ff000, false);
+    assert(bus.writes == before && bus.drops == 3);
+
+    const unsigned target = kCommitWord;  // Slot 0 was last published as sequence 4.
+    bus.bad_read = true;
+    bus.Start(2, 480, false, 0);
+    bus.Idle();
+    assert(bus.slots[target] == 0 && bus.faults == 1);
+
+    bus.bad_write = true; // Rejected invalidation must never expose pixels.
+    bus.Start(2, 480, false, 0);
+    bus.Idle();
+    assert(bus.slots[target] == 0 && bus.faults == 2);
+
+    bus.Start(2, 480, false, 0);
+    for (unsigned i = 0; i < 50; ++i) bus.Tick();
+    bus.Start(1, 480, false, 0);
+    bus.Idle();
+    assert(bus.slots[target] == 0 && bus.drops == 4);
+    bus.before_frame = bus.slots;
+    bus.Start(2, 480, false, 0);
+    bus.Idle();
+    bus.Check(0, 7, 2, 480, false, 0);
+    std::puts("PASS three-slot wrap, reuse, invalid geometry, source and destination faults, expired field, and recovery");
+
+    bus.Start(3, 480, false, 0);
+    for (unsigned i = 0; i < 40000 && bus.write_count < 2; ++i) bus.Tick();
+    assert(bus.write_count >= 2);  // Hold in the middle of a real pixel burst.
+    bus.dut.hold = 1;
+    const auto held_burst_remaining = bus.write_count;
+    const auto writes_at_hold = bus.writes;
+    for (unsigned i = 0; i < 400 && !bus.dut.window_idle; ++i) {
+        bus.Tick();
+        if (bus.response_delay) assert(!bus.dut.window_idle);
+    }
+    assert(bus.writes == writes_at_hold + held_burst_remaining);
+    assert(bus.dut.window_idle && !bus.dut.fault_port);
+    assert(bus.slots[kWordsPerSlot + kCommitWord] == 0);
+    bus.dut.grant_valid = 0;
+    const auto writes_held = bus.writes;
+    for (unsigned i = 0; i < 50; ++i) bus.Tick();
+    assert(bus.writes == writes_held);
+    bus.dut.grant_valid = 1;
+    bus.dut.hold = 0;
+    bus.Idle();
+    bus.before_frame = bus.slots;
+    bus.Start(1, 240, false, 0);
+    bus.Idle();
+    bus.Check(0, 1, 1, 240, false, 0);
+    std::puts("PASS invalid grants, fixed-slot rebasing, exact burst drain, and regrant");
+
+    bus.read_latency = 24;
+    bus.write_latency = 32;
+    bus.before_frame = bus.slots;
+    const unsigned start = bus.cycle;
+    bus.Start(3, 480, false, 0x004001b0);
+    while (bus.dut.capture_busy && bus.cycle - start < 1650000) {
+        bus.dut.guest_valid = 1;
+        bus.Tick();
+    }
+    bus.dut.guest_valid = 0;
+    bus.Idle();
+    assert(bus.cycle - start < 1650000);
+    bus.Check(1, 2, 3, 480, false, 0x004001b0);
+    std::printf("PASS XRGB8888 under continuous guest reads with 24/32-cycle response delays, cycles=%u\n",
+        bus.cycle - start);
+
+    for (bool accepted : {false, true}) {
+        Bus rapid;
+        rapid.Reset();
+        rapid.read_latency = 512;
+        rapid.block_read_address = !accepted;
+        rapid.Start(1, 240, false, 0x00002000);
+        for (unsigned i = 0; i < 1000 && !(accepted ? rapid.read_count : rapid.dut.axi_valid); ++i)
+            rapid.Tick();
+        assert(accepted ? rapid.read_count == 8 : rapid.dut.axi_valid && rapid.read_count == 0);
+
+        rapid.dut.hold = 1;
+        rapid.Tick();
+        assert(rapid.dut.window_idle);
+        rapid.dut.hold = 0;
+        for (unsigned i = 0; i < 180 && rapid.dut.capture_busy; ++i)
+            rapid.Tick();
+        assert(!rapid.dut.capture_busy);
+        assert(accepted ? rapid.read_count == 8 : rapid.dut.axi_valid && rapid.read_count == 0);
+
+        rapid.before_frame = rapid.slots;
+        rapid.Start(1, 240, false, 0x00404000);
+        rapid.block_read_address = false;
+        for (unsigned i = 0; i < 15 && !rapid.read_count; ++i)
+            rapid.Tick();
+        assert(rapid.read_count == 8 && rapid.read_address == 0x00004000);
+        rapid.read_latency = 0;
+        rapid.Idle();
+        assert(rapid.faults == 0);
+        rapid.Check(0, 1, 1, 240, false, 0x00404000);
+        std::printf("PASS rapid resume with the previous source address %s\n",
+            accepted ? "accepted" : "stalled");
+    }
+}

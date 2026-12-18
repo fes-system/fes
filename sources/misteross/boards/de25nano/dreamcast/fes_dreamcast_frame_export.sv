@@ -1,0 +1,258 @@
+// Copies native PVR pixels into the existing DE25 CPU HDMI capture slots.
+// The source is the Dreamcast Bank B video reader. The destination is a
+// granted HPS capture window. Addresses on both sides count 128-bit beats.
+module fes_dreamcast_frame_export (
+    input  logic clk, reset, hold,
+    output logic window_idle,
+    input  logic frame_start, fb_enable, scanout_239_enable,
+    input  logic [1:0] fb_depth,
+    input  logic [29:0] fb_size,
+    input  logic [23:0] fb_address,
+    output logic scanout_latch, capture_busy, capture_drop, capture_fault,
+    output logic memory_read,
+    output logic [22:4] memory_address,
+    output logic [7:0] memory_beats_after_first,
+    input  logic memory_ready, memory_fault,
+    input  logic [127:0] memory_pixels,
+    output logic avm_write,
+    output logic [27:0] avm_address,
+    output logic [7:0] avm_burstcount,
+    output logic [127:0] avm_writedata,
+    output logic [15:0] avm_byteenable,
+    input  logic avm_waitrequest, write_response_valid, write_response_error
+);
+    localparam logic [27:0] CAPTURE_BASE = 28'h000a0000;
+    localparam logic [27:0] COMMIT_BEAT = 28'h0001fffc;
+    localparam logic [27:0] SIGNATURE_BEAT = 28'h0001fffd;
+
+    typedef enum logic [2:0] {HELD, IDLE, PREPARE, READ, LOAD, WRITE, ACK, HALTED} state_t;
+    typedef enum logic [2:0] {INITIALIZE, INVALIDATE, PIXELS, SIGNATURE, GEOMETRY, COMMIT} write_t;
+    state_t state;
+    write_t operation;
+
+    logic [1:0] slot;
+    logic [1:0] init_beat;
+    logic [31:0] sequence_number;
+    logic [31:0] format_magic;
+    logic [8:0] source_rows, output_rows, row;
+    logic [7:0] row_beats, column;
+    logic [8:0] source_stride;
+    logic [7:0] destination_stride;
+    logic [22:4] source_row, source_cursor;
+    logic [16:0] destination_cursor;
+    logic [3:0] burst_length;
+    logic [2:0] beat;
+    logic padding, source_expired;
+    (* ramstyle = "MLAB, no_rw_check" *) logic [127:0] burst_data[8];
+    logic [127:0] write_data;
+
+    wire [9:0] last_source_row = fb_size[19:10];
+    wire field_mode = last_source_row == 10'd237 || last_source_row == 10'd239 ||
+                      (last_source_row == 10'd238 && scanout_239_enable);
+    wire full_mode = last_source_row == 10'd479;
+    wire rgb565 = fb_depth == 2'd1 && fb_size[9:0] == 10'd319;
+    wire bgr888 = fb_depth == 2'd2 && fb_size[9:0] == 10'd479;
+    wire bgrx8888 = fb_depth == 2'd3 && fb_size[9:0] == 10'd639;
+    wire [9:0] woven_modulus = rgb565 ? 10'd321 : bgr888 ? 10'd481 : 10'd641;
+    wire woven = field_mode && fb_size[29:20] == woven_modulus;
+    wire [7:0] native_beats = rgb565 ? 8'd80 : bgr888 ? 8'd120 : 8'd160;
+    // Conservative bound at 240 source rows even for short fields.
+    wire [23:0] linear_limit = rgb565 ? 24'h76a000 : bgr888 ? 24'h71f000 : 24'h6d4000;
+    wire [23:0] field_limit = rgb565 ? 24'h7b5000 : bgr888 ? 24'h78f800 : 24'h76a000;
+    wire [23:0] woven_limit = linear_limit + (rgb565 ? 24'd1280 : bgr888 ? 24'd1920 : 24'd2560);
+    wire supported = fb_enable && (rgb565 || bgr888 || bgrx8888) &&
+                     (field_mode || full_mode) && (fb_size[29:20] == 10'd1 || woven) &&
+                     fb_address[3:0] == 0 &&
+                     fb_address <= (woven ? woven_limit : field_mode ? field_limit : linear_limit);
+    assign scanout_latch = !reset && !hold && state == IDLE && frame_start && supported;
+    assign window_idle = state == HELD;
+    assign capture_busy = state != IDLE;
+    assign capture_drop = !reset && frame_start && !scanout_latch;
+
+    wire [27:0] slot_base = CAPTURE_BASE + {9'd0, slot, 17'd0};
+    wire [7:0] row_remaining = row_beats - column;
+    wire [3:0] source_space = 4'd8 - {1'b0, source_cursor[6:4]};
+    wire [8:0] destination_space = 9'd256 - {1'b0, destination_cursor[7:0]};
+    wire [3:0] source_count = row_remaining < {4'd0, source_space} ? row_remaining[3:0] : source_space;
+    wire [3:0] group_count = destination_space < {5'd0, source_count} ? destination_space[3:0] : source_count;
+    wire data_last = {1'b0, beat} + 4'd1 == burst_length;
+    wire writing_pixels = operation == PIXELS;
+    wire final_group = row + 9'd1 == output_rows &&
+                       {4'd0, burst_length} == row_remaining;
+    wire field_ended = frame_start && (state == READ || state == PREPARE ||
+                      ((state == WRITE || state == ACK || state == LOAD) &&
+                       (operation == INVALIDATE || (writing_pixels && !final_group))));
+    wire source_stale = source_expired || field_ended;
+    wire write_accepted = avm_write && !avm_waitrequest;
+    wire write_last = write_accepted && (!writing_pixels || data_last);
+    wire response_expected = state == ACK || write_last;
+
+    assign memory_read = !reset && !hold && state == READ;
+    assign memory_address = source_cursor;
+    assign memory_beats_after_first = {4'd0, burst_length} - 8'd1;
+    assign avm_write = !reset && state == WRITE;
+    assign avm_burstcount = writing_pixels ? {4'd0, burst_length} : 8'd1;
+    assign avm_byteenable = operation == COMMIT ? 16'h000f : 16'hffff;
+
+    always_comb begin
+        avm_address = slot_base + COMMIT_BEAT;
+        avm_writedata = 0;
+        case (operation)
+            INITIALIZE: avm_address = slot_base + COMMIT_BEAT + {26'd0, init_beat};
+            PIXELS: begin
+                avm_address = slot_base + {11'd0, destination_cursor};
+                avm_writedata = padding ? 128'd0 : write_data;
+            end
+            SIGNATURE: begin
+                avm_address = slot_base + SIGNATURE_BEAT;
+                avm_writedata[31:0] = format_magic;
+            end
+            GEOMETRY: avm_writedata[63:32] = {7'd0, output_rows, 16'd640};
+            COMMIT: avm_writedata[31:0] = sequence_number;
+            default: begin end
+        endcase
+    end
+
+    // The Bank B video reader returns a burst without backpressure. Buffer
+    // one group and then hold the outbound beat until Avalon accepts it.
+    wire buffer_read = state == LOAD || (writing_pixels && write_accepted && !data_last);
+    wire [2:0] buffer_address = state == LOAD ? 3'd0 : beat + 3'd1;
+    always_ff @(posedge clk) begin
+        if (memory_read && memory_ready && !memory_fault)
+            burst_data[beat] <= memory_pixels;
+        if (buffer_read)
+            write_data <= burst_data[buffer_address];
+    end
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            state <= HELD;
+            operation <= INITIALIZE;
+            slot <= 0;
+            init_beat <= 0;
+            sequence_number <= 1;
+            capture_fault <= 0;
+            source_expired <= 0;
+        end else begin
+            capture_fault <= 0;
+            if (field_ended) source_expired <= 1;
+            case (state)
+                HELD: if (!hold) begin
+                    operation <= INITIALIZE;
+                    slot <= 0;
+                    init_beat <= 0;
+                    sequence_number <= 1;
+                    state <= WRITE;
+                end
+                IDLE: if (scanout_latch) begin
+                    source_expired <= 0;
+                    format_magic <= rgb565 ? 32'h36355646 : bgr888 ? 32'h34325646 : 32'h31435646;
+                    source_rows <= last_source_row[8:0] + 9'd1;
+                    output_rows <= field_mode ? 9'd240 : 9'd480;
+                    row_beats <= native_beats;
+                    source_stride <= woven ? {native_beats, 1'b0} : {1'b0, native_beats};
+                    destination_stride <= rgb565 ? 8'd100 : bgr888 ? 8'd150 : 8'd200;
+                    source_row <= fb_address[22:4];
+                    source_cursor <= fb_address[22:4];
+                    destination_cursor <= 0;
+                    row <= 0;
+                    column <= 0;
+                    operation <= INVALIDATE;
+                    state <= WRITE;
+                end
+                PREPARE: begin
+                    burst_length <= group_count;
+                    beat <= 0;
+                    padding <= row >= source_rows;
+                    operation <= PIXELS;
+                    state <= source_stale ? IDLE : row >= source_rows ? WRITE : READ;
+                end
+                READ: if (memory_ready) begin
+                    if (memory_fault) begin
+                        state <= IDLE;
+                        capture_fault <= 1;
+                    end else if (data_last) begin
+                        beat <= 0;
+                        state <= source_stale ? IDLE : LOAD;
+                    end else beat <= beat + 3'd1;
+                end
+                LOAD: state <= WRITE;
+                WRITE: if (write_accepted) begin
+                    if (write_last) state <= ACK;
+                    else beat <= beat + 3'd1;
+                end
+                default: begin end
+            endcase
+
+            if (hold && state != WRITE && state != ACK)
+                state <= HELD;
+
+            // The slot sequence is cleared before reuse and committed only
+            // after every pixel and metadata burst has completed successfully.
+            if (response_expected && write_response_valid) begin
+                if (write_response_error) begin
+                    capture_fault <= 1;
+                    state <= hold ? HELD : operation == INITIALIZE ? HALTED : IDLE;
+                end else if (hold) begin
+                    state <= HELD;
+                end else begin
+                    case (operation)
+                        INITIALIZE: begin
+                            if (init_beat == 2'd3) begin
+                                init_beat <= 0;
+                                if (slot == 2'd2) begin
+                                    slot <= 0;
+                                    state <= IDLE;
+                                end else begin
+                                    slot <= slot + 2'd1;
+                                    state <= WRITE;
+                                end
+                            end else begin
+                                init_beat <= init_beat + 2'd1;
+                                state <= WRITE;
+                            end
+                        end
+                        INVALIDATE: state <= source_stale ? IDLE : PREPARE;
+                        PIXELS: if (source_stale) begin
+                            state <= IDLE;
+                        end else begin
+                            if ({4'd0, burst_length} == row_remaining) begin
+                                if (row + 9'd1 == output_rows) begin
+                                    operation <= SIGNATURE;
+                                    state <= WRITE;
+                                end else begin
+                                    row <= row + 9'd1;
+                                    column <= 0;
+                                    source_row <= source_row + {10'd0, source_stride};
+                                    source_cursor <= source_row + {10'd0, source_stride};
+                                    destination_cursor <= destination_cursor +
+                                                          {9'd0, destination_stride - column};
+                                    state <= PREPARE;
+                                end
+                            end else begin
+                                column <= column + {4'd0, burst_length};
+                                source_cursor <= source_cursor + {15'd0, burst_length};
+                                destination_cursor <= destination_cursor + {13'd0, burst_length};
+                                state <= PREPARE;
+                            end
+                        end
+                        SIGNATURE: begin
+                            operation <= GEOMETRY;
+                            state <= WRITE;
+                        end
+                        GEOMETRY: begin
+                            operation <= COMMIT;
+                            state <= WRITE;
+                        end
+                        COMMIT: begin
+                            slot <= slot == 2'd2 ? 2'd0 : slot + 2'd1;
+                            sequence_number <= (&sequence_number) ? 32'd1 : sequence_number + 32'd1;
+                            state <= IDLE;
+                        end
+                        default: state <= HALTED;
+                    endcase
+                end
+            end
+        end
+    end
+endmodule

@@ -33,9 +33,18 @@ inline Error De25BuildWords(const std::string& text, std::array<std::uint32_t,4>
 	*words = value;
 	return {};
 }
+inline bool HasDe25DreamcastWindow(const CoreDescriptor& descriptor)
+{
+	if (descriptor.target.programming_profile != "de25-linux-dreamcast-v1") return false;
+	for (const auto& interface : descriptor.interfaces)
+		if (interface.id == "fes.fabric.de25-hps-window" && interface.required &&
+			interface.major == 1 && interface.minor == 0) return true;
+	return false;
+}
 inline Error CheckDe25AllocatedApplication(const CoreDescriptor& descriptor, bool dreamcast)
 {
 	using namespace generated;
+	const bool window = dreamcast && HasDe25DreamcastWindow(descriptor);
 	if (descriptor.target.platform != kDe25NanoProgrammingPlatform ||
 		descriptor.target.device != kDe25NanoProgrammingDevice ||
 		descriptor.target.programming_profile != (dreamcast ? "de25-linux-dreamcast-v1" : "de25-linux-menu-v1"))
@@ -43,7 +52,7 @@ inline Error CheckDe25AllocatedApplication(const CoreDescriptor& descriptor, boo
 	if (descriptor.format != 2 || descriptor.core.id != (dreamcast ? "fes.dreamcast" : "fes.menu") ||
 		descriptor.core.system != (dreamcast ? "dc" : "") ||
 		descriptor.abi.id != FesApplicationABIID || descriptor.abi.major != 1 ||
-		descriptor.abi.minor != 0 || descriptor.interfaces.size() != 3u)
+		descriptor.abi.minor != 0 || descriptor.interfaces.size() != (window ? 7u : 3u))
 		return {ErrorCode::unsupported_abi, "DE25 package requires the allocated scanout application contract", "compatibility"};
 	std::array<std::uint32_t,4> words{};
 	Error error = De25BuildWords(descriptor.build.id, &words);
@@ -53,8 +62,12 @@ inline Error CheckDe25AllocatedApplication(const CoreDescriptor& descriptor, boo
 		const unsigned bit = interface.id == FesApplicationInterfaceVideoFixed720p60ID ? 1 :
 			!dreamcast && interface.id == FesApplicationInterfaceVideoMenuDisplayID ? 2 :
 			interface.id == "fes.fabric.de25-scanout" ? 4 :
-			dreamcast && interface.id == FesApplicationInterfaceGamepadPortsID ? 8 : 0;
-		if (!bit || (seen & bit) || !interface.required || interface.major != 1 ||
+			dreamcast && interface.id == FesApplicationInterfaceGamepadPortsID ? 8 :
+			window && interface.id == FesApplicationInterfaceMemoryHpsDdrID ? 16 :
+			window && interface.id == "fes.fabric.de25-hps-window" ? 32 :
+			window && interface.id == "fes.capture.de25-native" ? 64 :
+			window && interface.id == FesApplicationInterfaceVideoSessionDisplayID ? 128 : 0;
+		if (!bit || (seen & bit) || interface.required != (bit != 64) || interface.major != 1 ||
 			interface.minor != (bit == 4 ? 3u : 0u))
 			return {ErrorCode::unsupported_interface, "DE25 allocated display interfaces do not match the selected profile", "compatibility"};
 		seen |= bit;

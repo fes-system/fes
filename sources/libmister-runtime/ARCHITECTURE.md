@@ -1618,7 +1618,11 @@ This does not establish native factory or physical display acceptance.
 ## DE25 Dreamcast disc transport
 
 The WIP driver and the standalone HPS client poll the same read-only GD-ROM
-task file. A data transfer advances the reported head only after its last
+task file. The local launch option `--no-disc` leaves media unmounted while
+the WIP driver continues to service that task file. Generation-checked local
+controller snapshots route digital buttons to the Dreamcast Maple driver on
+port zero and respect the existing session-display focus gate. A data transfer advances
+the reported head only after its last
 word has been accepted. GET SCD format 1 returns that head as track-relative
 and absolute frame addresses, with INDEX 01 for GDI tracks. CD PLAY accepts
 an exclusive-end FAD range of audio tracks and a repeat count. CD SEEK mode

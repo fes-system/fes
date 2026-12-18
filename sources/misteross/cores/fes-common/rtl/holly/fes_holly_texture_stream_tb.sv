@@ -64,6 +64,7 @@ module fes_holly_texture_stream_tb;
         assign shared_weights[n] = {11'b0,shade_request_weights[n]};
     end
     fes_holly_gouraud_shared shared_gouraud (
+        .slot_in(1'b0),.slot_out(1'b0),
         .clk,.reset,.cancel(1'b0),
         .in_valid(shade_request_valid),.tex(1'b1),
         .out_take(shade_response_ready),.area('0),

@@ -3166,11 +3166,34 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(hardware.cpu_hdmi_presenter_suppressed);
 	assert(runtime.Stop().ok());
 
+	// A Dreamcast package using the shared capture interface takes its screenshot
+	// from CPU HDMI. The native mailbox is still covered by TestDreamcastWipLifecycle.
+	rig.closed = false;
+	hardware.core_info.declared_core = hardware.core_info.descriptor.core.id = "fes.dreamcast";
+	hardware.core_info.descriptor.core.system = "dc";
+	hardware.core_result.observed_core = "fes.dreamcast";
+	hardware.on_dreamcast_frame = [](std::future<mister::DreamcastFrame>*) {
+		assert(false && "active CPU HDMI must bypass the native screenshot mailbox");
+	};
+	const mister::DreamcastLaunchFiles files{"/bios.bin", "/media/disc.gdi", "/flash.bin"};
+	assert(runtime.LoadDreamcastCore("/fixture", pkg, files).ok());
+	const auto dreamcast = runtime.status();
+	rig.Publish(1, 2, 0x00112233u);
+	std::string ppm;
+	assert(runtime.CaptureDreamcastFrame(dreamcast.runtime_instance, pkg, dreamcast.generation, &ppm).ok());
+	const std::string header = "P6\n1280 720\n255\n";
+	assert(ppm.compare(0, header.size(), header) == 0);
+	assert(ppm.compare(header.size() + 160 * 3, 3, "\x11\x22\x33", 3) == 0);
+	assert(runtime.StopDreamcast().ok());
+
 	// DE25 MiSTer shell 1.3 (mister.nes) + fes.fabric.de25-hps-window + optional
 	// fes.capture.de25-native negotiates active fes.capture.de25-native 1.0 and
 	// auto-starts CPU HDMI cleanly.
 	rig.closed = false;
-	hardware.core_info.descriptor.core.id = "mister.nes";
+	hardware.core_info.declared_core = hardware.core_info.descriptor.core.id = "mister.nes";
+	hardware.core_info.descriptor.core.system.clear();
+	hardware.core_result.observed_core.clear();
+	hardware.on_dreamcast_frame = nullptr;
 	hardware.core_info.descriptor.target.programming_profile = "de25-mister-shell-v1";
 	hardware.core_info.descriptor.abi = {"fes.mister-shell", 1, 3};
 	hardware.core_info.descriptor.interfaces = {

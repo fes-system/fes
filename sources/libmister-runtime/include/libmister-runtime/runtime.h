@@ -644,6 +644,7 @@ struct DreamcastFrame {
 
 struct DreamcastLaunchFiles {
     std::string bios_path, gdi_path, flash_path;
+    bool no_disc() const { return gdi_path == "--no-disc"; }
 };
 
 enum class HdmiPrShellAction { status, start, switch_persona, stop_to_idle, shutdown };

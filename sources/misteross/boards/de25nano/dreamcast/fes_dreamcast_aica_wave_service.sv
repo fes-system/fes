@@ -64,6 +64,8 @@ module fes_dreamcast_aica_wave_service (
     input logic req_ready,rd_valid,wr_ack,phy_busy,
     input logic [127:0] rd_data
 );
+    // Transport still commits writes through the demand bridge.
+    localparam bit POST_DSP_STORES = 1'b0;
     wire store_quiescent,look_quiescent,group_busy,direct_owner_live;
     wire hard_reset=bridge_reset||sdram_reset;
     (* preserve,dont_merge *) logic [1:0] fab_rst=2'b11,sd_rst=2'b11;
@@ -131,7 +133,7 @@ module fes_dreamcast_aica_wave_service (
     assign rdata=group_forward?group_read_data:arch_rdata;
     fes_aica_wave_store_queue storeq(.clk,
       .voice_line(mixer_line),.voice_line_conflict(queue_line_busy),
-      .reset(transport_fab),.soft_reset(audio_muted),.quiescent(store_quiescent),.direct_owner_live,.enable(store_enable),
+      .reset(transport_fab),.soft_reset(audio_muted),.quiescent(store_quiescent),.direct_owner_live,.enable(POST_DSP_STORES && store_enable),
       .valid(valid&&!loader_owner&&(!group_busy || (!write&&!group_probe_conflict&&!group_forward))),.write,.dsp_owner(wave_owner==2'd3),
       .word_address,.mask,.wdata,.done(arch_done),.rdata(arch_rdata),
       .look_hit(looked),.look_wait,.look_data,.look_allowed,
@@ -159,7 +161,7 @@ module fes_dreamcast_aica_wave_service (
     wire [127:0] legacy_phy_data;
     wire [15:0] legacy_phy_be;
     logic bulk_active,bulk_seen_ack,bulk_offer,bulk_completion,legacy_blocked;
-    fes_aica_wave_lookahead #(.INTEGRATED_SNOOPS(1)) look(
+    fes_aica_wave_lookahead #(.INTEGRATED_SNOOPS(1), .DSP_RING_PREFETCH(1'b0)) look(
       .group_accept,.group_retire,.group_accept_line,.group_retire_line,
       .quiescent(look_quiescent),
       .clk,.sdram_clk,.audio_reset(audio_muted),.transport_reset(transport_fab),.transport_reset_sd(transport_sd),

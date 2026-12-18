@@ -1469,7 +1469,8 @@ AICA_WET_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': '2d9f52aab1af4fb8a8a593fe7234303483f605e4c949eb73b5449bce300f938e',
     # Generated wrapper with the selected G2/PCM/ARM and wave service wiring.
     'dreamcast/fes_de25_dreamcast_system.sv': 'e010f63d828421da2d154b39923634ae83af6634cad5c5920a064fdfe3cd03f2',
-    'dreamcast/fes_holly_texture.sv': build.holly_gouraud.SAMPLER_SHA256,
+    # Historical non-City fitted sampler. A new derivation needs a fitted review.
+    'dreamcast/fes_holly_texture.sv': '4c1a525af92de385c8eb54c2eaba3808d9662783e498349f7c485edd6734a112',
 }
 
 
@@ -1530,6 +1531,14 @@ def record_wet_profile(record, *, diagnostic_minimal=False):
         build.holly_gouraud.OUTPUT_KEY: build.holly_gouraud.SAMPLER_SHA256,
         'linux_dma': True,
     }
+    if "dreamcast_cpu_capture" in p:
+        from boards.de25nano.dreamcast import cpu_capture
+        require(diagnostic_minimal and p.get(cpu_capture.KEY) == cpu_capture.POLICY
+                and build.MMU_OFF_KEY in p, 'CPU HDMI requires the private MMU-off measurement')
+        selected['dreamcast_hps_read_fifo'] = cpu_capture.FIFO_POLICY
+        selected[cpu_capture.WRITE_FIFO_KEY] = cpu_capture.WRITE_FIFO_POLICY
+    else:
+        require('dreamcast_hps_write_fifo' not in p, 'write FIFO storage requires the CPU HDMI profile')
     if diagnostic_minimal or mvc_record(record):
         require(p.get('minimal_scanout') is True and 'dreamcast_response_fifo' not in p,
                 'minimal scanout diagnostic requires direct AVM without the CDC response FIFO')
@@ -1537,9 +1546,23 @@ def record_wet_profile(record, *, diagnostic_minimal=False):
         selected['minimal_scanout'] = True
     else:
         require('minimal_scanout' not in p, 'minimal scanout is not admitted for wet packaging')
+    if build.MMU_OFF_KEY in p:
+        require(diagnostic_minimal and p.get(build.MMU_OFF_KEY) == build.MMU_OFF_POLICY and
+                "sh4_mmu_cam_storage" not in p and holly_city.KEY in p and
+                p.get("dreamcast_lean_telemetry") == build.LEAN_TELEMETRY_POLICY and
+                record_hps_only_loader(record),
+                "MMU-off requires the private lean City measurement profile")
+        del selected["sh4_mmu_cam_storage"]
+        selected[build.MMU_OFF_KEY] = build.MMU_OFF_POLICY
     if city_keys.intersection(p):
         selected.update(holly_city.record_fields(record.get('source_inputs', {}),
                                                  preserve_ta_reset=holly_city.TA_RESET_KEY in p))
+    soul_picker = (p.get('minimal_scanout') is True and
+                   p.get('dreamcast_lean_telemetry') == 'de25-gdrom-live-counters-v1' and
+                   record_hps_only_loader(record) and holly_city.soul_combat_source(record['source_inputs']))
+    if holly_city.SOUL_COMBAT_ROUTE_KEY in p or soul_picker:
+        require(soul_picker, 'invalid Soul combat routability profile')
+        selected[holly_city.SOUL_COMBAT_ROUTE_KEY] = holly_city.SOUL_COMBAT_ROUTE_VALUE
     if 'optimization_technique' in p:
         selected['optimization_technique'] = WET_OPTIMIZATION_TECHNIQUE
     require(all(type(p.get(key)) is type(value) and p.get(key) == value for key, value in selected.items()),
@@ -1748,6 +1771,12 @@ def verify_project_sources(project, *, gdrom, live_video, wip=False, native_aica
     if not jtag_loader:
         require(wet, 'removing the JTAG loader requires the fixed wet WIP profile')
         sources = sources | HPS_ONLY_LOADER_WRAPPERS
+    if (city_renderer and wet and source_inputs and holly_city.soul_combat_sources(source_inputs) in
+            (holly_city.SOUL_ISP_PACK_SOURCES, holly_city.SOUL_PERSPECTIVE_SOURCES,
+             holly_city.SOUL_REGION_SERVICE_SOURCES, holly_city.SOUL_LEAN_AICA_SOURCES,
+             holly_city.MAIN_CPU_HDMI_SOURCES)):
+        sources['dreamcast/' + holly_city.SYSTEM_RTL] = holly_city.board_source_hashes(
+            source_inputs, hps_only_loader=not jtag_loader)[holly_city.SYSTEM_RTL]
     names = ('dreamcast/de25nano_dreamcast.sv', 'dreamcast/fes_de25_dreamcast_system.sv',
              'dreamcast/fes_holly_texture.sv', 'dreamcast/fes_holly_texture_cache.sv')
     if aica_audio:
