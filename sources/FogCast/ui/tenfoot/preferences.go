@@ -72,6 +72,7 @@ func (a *App) SetPreferenceStore(store PreferenceStore) error {
 	a.allCores = prefs.AllCores
 	a.setup.done = prefs.SetupDone
 	a.setup.skipped = append([]string(nil), prefs.SetupSkipped...)
+	a.setup.resume, a.setup.guided = prefs.SetupStep, prefs.SetupGuided
 	a.setup.loaded = true
 	a.firmwareCardSeen = map[string]bool{}
 	for _, id := range prefs.FirmwareInfoSeen {

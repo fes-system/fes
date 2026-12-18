@@ -18,6 +18,9 @@ type settingsStorageState struct {
 	failed    bool
 	busy      bool
 	expanding bool
+	// restart is set when the last expand made a partition the kit only
+	// uses after a restart.
+	restart bool
 	// gen discards a reply that arrives after the section was opened again.
 	gen   int
 	usage hostclient.LibraryStorage
@@ -205,6 +208,13 @@ func (a *App) expandDataPartitionLocked() {
 		return
 	}
 	a.settingsConfirm = ""
+	a.startDataPartitionExpandLocked()
+}
+
+// startDataPartitionExpandLocked runs the expand Settings confirmed, or the
+// one first-run setup starts on its own.
+func (a *App) startDataPartitionExpandLocked() {
+	st := &a.storage
 	st.expanding = true
 	st.gen++
 	gen, client, ctx := st.gen, a.client, a.ctx
@@ -226,6 +236,7 @@ func (a *App) expandDataPartitionLocked() {
 			return
 		}
 		a.storage.loaded, a.storage.failed, a.storage.usage = true, false, result.Storage
+		a.storage.restart = result.RebootRequired
 		sizeBytes := targetBytes
 		if result.Storage.DiskTotalBytes > 0 {
 			sizeBytes = uint64(result.Storage.DiskTotalBytes)

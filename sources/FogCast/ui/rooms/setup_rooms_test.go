@@ -3,8 +3,8 @@ package rooms
 import (
 	"context"
 	"errors"
-	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,132 +13,125 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 )
 
-func TestWelcomePublishesContinueAndSkip(t *testing.T) {
-	r := newRoom(t, examplePack(t, "example.welcome"), Options{Setup: Setup{Step: 1, Steps: 2}})
+// setupStatusFeed is a room.setup_status() a test can change.
+type setupStatusFeed struct {
+	mu sync.Mutex
+	st SetupStatus
+}
+
+func (f *setupStatusFeed) set(st SetupStatus) {
+	f.mu.Lock()
+	f.st = st
+	f.mu.Unlock()
+}
+
+func (f *setupStatusFeed) get() SetupStatus {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.st
+}
+
+func setupRoom(t *testing.T, id, step string, feed *setupStatusFeed) *Instance {
+	t.Helper()
+	opts := Options{Setup: Setup{Step: 1, Steps: 6, ID: step}}
+	if feed != nil {
+		opts.SetupStatus = feed.get
+	}
+	r := newRoom(t, examplePack(t, id), opts)
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(r.Close)
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "WELCOME TO FES") })
+	return r
+}
+
+func wantText(t *testing.T, f Frame, wants ...string) {
+	t.Helper()
 	text := frameText(f)
-	for _, want := range []string{"STEP 1 OF 2\n", "ON THIS KIT\n", "Next: your controller"} {
+	for _, want := range wants {
 		if !strings.Contains(text, want) {
-			t.Fatalf("Welcome is missing %q:\n%s", want, text)
+			t.Fatalf("missing %q:\n%s", want, text)
 		}
 	}
-	if d := r.Destination(); d.Kind != KindAction || d.LauncherAction != "setup_continue" {
-		t.Fatalf("Welcome opens on %+v", d)
+}
+
+// The header names the five steps and puts the guided path's steps under
+// START.
+func TestSetupHeaderTabsFollowTheStepID(t *testing.T) {
+	r := setupRoom(t, "example.setup-folders", "folders", nil)
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "WHERE ARE YOUR GAMES?") })
+	wantText(t, f, "1 CONTROLS\n", "2 NETWORK\n", "3 UPDATE\n", "4 START\n", "5 READY\n")
+}
+
+// Network waits for an address, offers Continue offline until one
+// arrives, then Continue.
+func TestSetupNetworkWaitsThenContinues(t *testing.T) {
+	feed := &setupStatusFeed{st: SetupStatus{Network: "down"}}
+	r := setupRoom(t, "example.setup-network", "network", feed)
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "PLUG IN A NETWORK CABLE") })
+	wantText(t, f, "NOT CONNECTED", "NO NETWORK?", "Continue offline")
+	if d := r.Destination(); d.LauncherAction != "setup_offline" {
+		t.Fatalf("network down publishes %+v", d)
+	}
+	feed.set(SetupStatus{Network: "connected", Address: "192.0.2.7"})
+	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "YOU'RE CONNECTED") })
+	wantText(t, f, "Wired  ·  192.0.2.7")
+	if d := r.Destination(); d.LauncherAction != "setup_continue" {
+		t.Fatalf("connected publishes %+v", d)
 	}
 	r.Input("right")
-	if d := r.Destination(); d.LauncherAction != "setup_skip" {
+	if d := r.Destination(); d.LauncherAction != "setup_back" {
 		t.Fatalf("right %+v", d)
 	}
-	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Skip goes straight to Home.") })
-	r.Input("left")
-	if d := r.Destination(); d.LauncherAction != "setup_continue" {
-		t.Fatalf("left %+v", d)
-	}
 }
 
-func TestWelcomeOutsideSetupHasNoTracker(t *testing.T) {
-	r := newRoom(t, examplePack(t, "example.welcome"), Options{})
-	if err := r.Load(); err != nil {
-		t.Fatal(err)
+// Update lists storage and each piece, focuses the next update while there
+// is one, and offers the lane and Continue.
+func TestSetupUpdateFollowsTheNextUpdate(t *testing.T) {
+	feed := &setupStatusFeed{st: SetupStatus{
+		Network: "connected", Channel: "stable",
+		Storage: "full", StorageText: "The data partition fills the card (29.7 GB).",
+		KitSoftware: "available", KitSoftwareText: "Kit software 9 is ready to install.",
+		OSImage: "current", OSImageText: "System image 3 is up to date.",
+		Cores: "current", CoresText: "Everything installed is up to date.",
+		Next: "kit-software", NextLabel: "Update kit software",
+	}}
+	r := setupRoom(t, "example.setup-update", "update", feed)
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "LET'S UPDATE YOUR KIT") })
+	wantText(t, f, "3 UPDATE\n", "Storage  ·  The data partition fills the card (29.7 GB).", "Kit software  ·  Kit software 9", "Lane: Stable")
+	if d := r.Destination(); d.LauncherAction != "setup_update" || d.Label != "Update kit software" {
+		t.Fatalf("update step publishes %+v", d)
 	}
-	t.Cleanup(r.Close)
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "WELCOME TO FES") })
-	if strings.Contains(frameText(f), "Step ") {
-		t.Fatalf("tracker drawn outside setup:\n%s", frameText(f))
-	}
-}
-
-// Welcome lists what is on this kit: machines per class, how many need
-// firmware, and each machine by maker, but not machines the kit lacks.
-func TestWelcomeListsWhatIsOnTheKit(t *testing.T) {
-	svc := &homeServices{fakeServices: fakeServices{games: []hostclient.Game{
-		machineEntry("zx81", "fes.zx81", ""), machineEntry("c64", "fes.c64", "rom"),
-	}}}
-	svc.computers = []hostclient.ShelfComputer{computerEntry("zx81", "fes.zx81", "")}
-	r := newRoom(t, examplePack(t, "example.welcome"), Options{Services: svc, Local: &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.c64", Needs: "firmware"}}}, ReleaseOnly: true, Released: testReleased, Setup: Setup{Step: 1, Steps: 4}})
-	if err := r.Load(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(r.Close)
-	f := stepUntil(t, r, func(f Frame) bool {
-		return strings.Contains(frameText(f), "Computers\n") && !strings.Contains(frameText(f), "Checking")
-	})
-	text := frameText(f)
-	for _, want := range []string{"1 WELCOME\n", "ON THIS KIT\n", "Computers\n", "1 needs your firmware files.", "Firmware\n", "Ready\n"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("Welcome is missing %q:\n%s", want, text)
-		}
-	}
-	if strings.Contains(text, "PC 386") {
-		t.Fatalf("Welcome lists a machine the kit does not have:\n%s", text)
-	}
-}
-
-// Keep cold draw, focus changes and a settled tick separate. A kit can
-// spend most of its first callback waiting for storage, so bound the work
-// here and use the frame trace for wall time on the actual device.
-func TestWelcomeDrawWork(t *testing.T) {
-	pack := examplePack(t, "example.welcome")
-	opts := Options{Setup: Setup{Step: 1, Steps: 4}, KitName: func() string { return "CBL" }}
-	r := newRoom(t, pack, opts)
-	if err := r.Load(); err != nil {
-		t.Fatal(err)
-	}
-	r.work = &workMeter{}
-	draw := func(maxMeasures int, maxInstructions uint64) Frame {
-		t.Helper()
-		before := r.measures
-		f := r.Step(time.Now())
-		if err := r.Err(); err != nil {
-			t.Fatal(err)
-		}
-		call := r.work.calls[len(r.work.calls)-1]
-		n := r.measures - before
-		t.Logf("Welcome draw: %d measurements, %d instructions, %d ops, %v", n, call.instructions, call.ops, r.LastStep().Draw)
-		if call.kind != "draw" || n > maxMeasures || call.instructions > maxInstructions {
-			t.Fatalf("draw exceeded %d measurements or %d instructions", maxMeasures, maxInstructions)
-		}
-		return f
-	}
-	// The cold frame measures only the families' marks: Load wrapped the
-	// copy and measured the tabs and buttons. With no catalog icons stored,
-	// every family draws its mark.
-	cold := draw(12, 10000)
-	if countKinds(cold)[OpImage] != 0 || len(cold.Hits) != 2 {
-		t.Fatal("first frame needs the families' marks and both buttons")
-	}
-	// Readiness lands after the first frame; once it has, the kit is
-	// settled and an unchanged draw reuses the frame.
-	stepUntil(t, r, func(f Frame) bool { return !strings.Contains(frameText(f), "Checking") })
-	first := draw(10, 10000)
-	// A settled tick only asks each visible catalog icon whether a newer
-	// one arrived (at most one wall of tiles).
-	if settled := draw(0, 100); &settled.Ops[0] != &first.Ops[0] {
-		t.Fatal("unchanged Welcome did not reuse its frame")
-	}
-	// A focus change copies the chrome, introduction and wall runs.
 	r.Input("right")
-	if !strings.Contains(frameText(draw(0, 2200)), "Skip goes straight to Home.") {
-		t.Fatal("Skip hint did not follow focus")
+	r.Input("right")
+	if d := r.Destination(); d.LauncherAction != "setup_channel" {
+		t.Fatalf("right twice %+v", d)
 	}
-	r.Input("left")
-	if !reflect.DeepEqual(first, draw(0, 2200)) {
-		t.Fatal("returning focus changed the Continue frame")
+	st := feed.get()
+	st.KitSoftware, st.KitSoftwareText, st.Next, st.NextLabel, st.Channel = "current", "Kit software 9 is up to date.", "", "Up to date", "nightly"
+	feed.set(st)
+	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "YOUR KIT IS UP TO DATE") })
+	wantText(t, f, "Lane: Nightly")
+	if d := r.Destination(); d.LauncherAction != "setup_continue" {
+		t.Fatalf("up to date publishes %+v", d)
 	}
-	r.Resize(800, 480)
-	compact := draw(10, 10000)
-	opts.Width, opts.Height = 800, 480
-	fresh := newRoom(t, pack, opts)
-	if err := fresh.Load(); err != nil {
-		t.Fatal(err)
+}
+
+// Start offers the guided path first and setting up by hand second.
+func TestSetupStartOffersBothPaths(t *testing.T) {
+	r := setupRoom(t, "example.setup-start", "start", nil)
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "HOW DO YOU WANT TO START?") })
+	wantText(t, f, "4 START\n", "GET ME PLAYING", "SET UP MYSELF")
+	if d := r.Destination(); d.LauncherAction != "setup_guided" {
+		t.Fatalf("start opens on %+v", d)
 	}
-	settledFresh := stepUntil(t, fresh, func(f Frame) bool { return !strings.Contains(frameText(f), "Checking") })
-	if frameText(compact) != frameText(settledFresh) {
-		t.Fatalf("resized Welcome differs from a fresh compact layout:\n%s\n---\n%s", frameText(compact), frameText(settledFresh))
+	r.Input("right")
+	if d := r.Destination(); d.LauncherAction != "setup_manual" {
+		t.Fatalf("right %+v", d)
+	}
+	r.Activate("choice:1")
+	if d := r.Destination(); d.LauncherAction != "setup_guided" {
+		t.Fatalf("activating the guided panel %+v", d)
 	}
 }
 
@@ -148,14 +141,14 @@ func TestReadyListsFamiliesAndPublishesFinishAndBack(t *testing.T) {
 		machineEntry("c64", "fes.c64", "rom"),
 	}}}
 	svc.computers = []hostclient.ShelfComputer{computerEntry("zx81", "fes.zx81", "")}
-	r := newRoom(t, examplePack(t, "example.setup-ready"), Options{Services: svc, Local: &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.c64", Needs: "firmware"}}}, ReleaseOnly: true, Released: testReleased, Setup: Setup{Step: 2, Steps: 2, Skipped: []string{"folders"}}})
+	r := newRoom(t, examplePack(t, "example.setup-ready"), Options{Services: svc, Local: &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.c64", Needs: "firmware"}}}, ReleaseOnly: true, Released: testReleased, Setup: Setup{Step: 6, Steps: 6, ID: "ready", Skipped: []string{"folders"}}})
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(r.Close)
 	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "1 game\n") })
 	text := frameText(f)
-	for _, want := range []string{"YOU CAN PLAY NOW\n", "STEP 2 OF 2\n", "No games yet  ·  needs your firmware files\n", "READY TO START\n", "NEED FIRMWARE\n", "Change any of this later in Settings.\n"} {
+	for _, want := range []string{"YOU CAN PLAY NOW\n", "5 READY\n", "No games yet  ·  needs your firmware files\n", "READY TO START\n", "NEED FIRMWARE\n", "Change any of this later in Settings.\n"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("Ready is missing %q:\n%s", want, text)
 		}
@@ -180,7 +173,7 @@ func TestReadyFailedRefreshClearsStaleFamilyGames(t *testing.T) {
 	}}}
 	r := newRoom(t, examplePack(t, "example.setup-ready"), Options{
 		Services: svc, Local: local, ReleaseOnly: true, Released: testReleased,
-		Setup: Setup{Step: 2, Steps: 2},
+		Setup: Setup{Step: 6, Steps: 6, ID: "ready"},
 	})
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
@@ -231,7 +224,7 @@ func focusFolderButtons(t *testing.T, r *Instance) {
 
 func setupControllersRoom(t *testing.T) *Instance {
 	t.Helper()
-	r := newRoom(t, examplePack(t, "example.setup-controllers"), Options{Setup: Setup{Step: 2, Steps: 3}})
+	r := newRoom(t, examplePack(t, "example.setup-controllers"), Options{Setup: Setup{Step: 1, Steps: 6, ID: "controllers"}})
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +244,7 @@ func TestSetupControllersWaitsForAPad(t *testing.T) {
 	r := setupControllersRoom(t)
 	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "PICK UP A CONTROLLER") })
 	text := frameText(f)
-	for _, want := range []string{"STEP 2 OF 3\n", "Listening on USB and Bluetooth…\n", "Continue with keyboard\n", "pairing button until the light flashes"} {
+	for _, want := range []string{"1 CONTROLS\n", "Listening on USB and Bluetooth…\n", "Continue with keyboard\n", "pairing button until the light flashes"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("waiting step is missing %q:\n%s", want, text)
 		}
@@ -300,7 +293,11 @@ func TestSetupControllersShowsPlayersAndPresses(t *testing.T) {
 		t.Fatalf("right twice %+v", d)
 	}
 	r.Input("right")
-	if d := r.Destination(); d.LauncherAction != "controllers" {
+	if d := r.Destination(); d.LauncherAction != "setup_skip" {
+		t.Fatalf("right three times %+v", d)
+	}
+	r.Input("right")
+	if d := r.Destination(); d.LauncherAction != "setup_skip" {
 		t.Fatalf("right past the end %+v", d)
 	}
 }
@@ -376,7 +373,7 @@ func TestSetupControllersShowsTestedBadge(t *testing.T) {
 func TestSetupFoldersFallbackContinueWithoutFolderService(t *testing.T) {
 	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
 		Services: &fakeServices{},
-		Setup:    Setup{Step: 3, Steps: 4},
+		Setup:    Setup{Step: 5, Steps: 6, ID: "folders"},
 	})
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
@@ -384,7 +381,7 @@ func TestSetupFoldersFallbackContinueWithoutFolderService(t *testing.T) {
 	t.Cleanup(r.Close)
 	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "WHERE ARE YOUR GAMES?") })
 	text := frameText(f)
-	if !strings.Contains(text, "3 GAMES\n") || !strings.Contains(text, "Continue\n") {
+	if !strings.Contains(text, "4 START\n") || !strings.Contains(text, "Continue\n") {
 		t.Fatalf("unexpected setup-folders frame:\n%s", text)
 	}
 	if d := r.Destination(); d.Kind != KindAction || d.LauncherAction != "setup_continue" {
@@ -414,7 +411,7 @@ func TestSetupFoldersSuggestionsScanAndResults(t *testing.T) {
 	}
 	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
 		Services: svc,
-		Setup:    Setup{Step: 3, Steps: 4},
+		Setup:    Setup{Step: 5, Steps: 6, ID: "folders"},
 	})
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
@@ -424,7 +421,7 @@ func TestSetupFoldersSuggestionsScanAndResults(t *testing.T) {
 	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 2 folders") })
 	text := frameText(f)
 	for _, want := range []string{
-		"3 GAMES\n",
+		"4 START\n",
 		"WHERE ARE YOUR GAMES?\n",
 		"Suggested\n",
 		"USB drive / games/Spectrum  ·  18 games\n",
@@ -537,7 +534,7 @@ func TestSetupFoldersOfflineAndFailedScanSurfaceError(t *testing.T) {
 	}
 	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
 		Services: svc,
-		Setup:    Setup{Step: 3, Steps: 4},
+		Setup:    Setup{Step: 5, Steps: 6, ID: "folders"},
 	})
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
@@ -578,7 +575,7 @@ func TestSetupFoldersPreservesConfiguredRootsWhenSkipping(t *testing.T) {
 	}
 	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
 		Services: svc,
-		Setup:    Setup{Step: 3, Steps: 4},
+		Setup:    Setup{Step: 5, Steps: 6, ID: "folders"},
 	})
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
@@ -616,7 +613,7 @@ func TestSetupFoldersClearsSkipOnConfigureAndConsumesPatchScan(t *testing.T) {
 	}
 	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
 		Services: svc,
-		Setup:    Setup{Step: 3, Steps: 4},
+		Setup:    Setup{Step: 5, Steps: 6, ID: "folders"},
 	})
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
@@ -689,7 +686,7 @@ func TestSetupFoldersOnResumeShowsNewlyCompletedScanResults(t *testing.T) {
 	}
 	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
 		Services: svc,
-		Setup:    Setup{Step: 3, Steps: 4},
+		Setup:    Setup{Step: 5, Steps: 6, ID: "folders"},
 	})
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
@@ -760,7 +757,7 @@ func TestSetupFoldersSaveErrorRefetchesPersistedRoots(t *testing.T) {
 	svc := &saveThenFailFolderServices{fakeFolderServices: base}
 	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
 		Services: svc,
-		Setup:    Setup{Step: 3, Steps: 4},
+		Setup:    Setup{Step: 5, Steps: 6, ID: "folders"},
 	})
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
@@ -801,7 +798,7 @@ func TestSetupFoldersOnResumeAcceptsRestartedHostLowerGeneration(t *testing.T) {
 	}
 	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
 		Services: svc,
-		Setup:    Setup{Step: 3, Steps: 4},
+		Setup:    Setup{Step: 5, Steps: 6, ID: "folders"},
 	})
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
@@ -871,7 +868,7 @@ func TestSetupFoldersShowsScanningProgressWhileSaveFoldersRuns(t *testing.T) {
 	}
 	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
 		Services: svc,
-		Setup:    Setup{Step: 3, Steps: 4},
+		Setup:    Setup{Step: 5, Steps: 6, ID: "folders"},
 	})
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
@@ -924,7 +921,7 @@ func TestSetupFoldersResultsScroll(t *testing.T) {
 		Services: svc,
 		// No presentations: the rows are the systems the host has folders for.
 		CorePresentations: func() []corecatalog.CoreV2 { return nil },
-		Setup:             Setup{Step: 3, Steps: 4},
+		Setup:             Setup{Step: 5, Steps: 6, ID: "folders"},
 	})
 	if err := r.Load(); err != nil {
 		t.Fatal(err)

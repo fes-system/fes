@@ -1,16 +1,19 @@
--- First-run setup, step 2 (#980): find the player's pad, let them try its
--- buttons, and swap A and B if they feel the wrong way round. FES lists
--- the kit's pads in room.pads(): it makes the first pad Player 1 and the
--- second Player 2 as they attach. A Bluetooth pad pairs on its own when
--- its pairing button is held, so this step only says how. Mapping a pad
--- button by button is Settings › Controllers, which the controllers action
--- opens over this room and closes back to it.
+-- First-run setup, step 1: controls. Find the player's pad, let them try
+-- its buttons, and swap A and B if they feel the wrong way round. A
+-- keyboard works everywhere and a mouse points and clicks, so neither needs
+-- a step. FES lists the kit's pads in room.pads(): it makes the first pad
+-- Player 1 and the second Player 2 as they attach. A Bluetooth pad pairs on
+-- its own when its pairing button is held, so this step only says how.
+-- Mapping a pad button by button is Settings › Controllers, which the
+-- controllers action opens over this room and closes back to it. Skip setup
+-- goes straight to Home, which then shows what is still to do.
 
 local S = require "setup"
 local retro = require "retro"
 
 local WAITING_BUTTONS = {
   { label = "Continue with keyboard", action = "setup_continue" },
+  { label = "Skip setup", action = "setup_skip" },
 }
 
 local focus = 1
@@ -72,6 +75,7 @@ local function buttons()
     { label = "Continue", action = "setup_continue" },
     { label = p.swap_ab and "Swap A / B: on" or "Swap A / B", action = "setup_swap_ab" },
     { label = "Controller settings", action = "controllers" },
+    { label = "Skip setup", action = "setup_skip" },
   }
 end
 
@@ -278,7 +282,7 @@ function draw()
     y = S.title(g, "PICK UP A CONTROLLER", x, y, left_w)
     y = S.text(g, "Plug in a USB pad, or switch on a Bluetooth pad. FES names it and makes it Player 1.", x, y, left_w)
     y = y + 4
-    y = S.text(g, "No pad? The keyboard works everywhere: arrows move and Enter chooses.", x, y, left_w, { color = t.secondary, dim = true })
+    y = S.text(g, "No pad? The keyboard works everywhere: arrows move and Enter chooses. A USB mouse points and clicks.", x, y, left_w, { color = t.secondary, dim = true })
     y = y + 8
     local note = "Hold a Bluetooth pad's pairing button until the light flashes quickly. FES pairs it by itself. Pads paired before connect when you switch them on."
     local nh = #retro.wrap(g, note, left_w - 12, t.body_face) * 13 + 24

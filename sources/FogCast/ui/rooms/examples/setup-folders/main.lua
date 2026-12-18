@@ -1,7 +1,8 @@
--- First-run setup, step 3 (#1346): choose or confirm a games folder for each
--- computer family, then scan what is there. FES only reads chosen folders; it
--- never moves, renames or creates files. Selecting "Choose folders" or a family
--- row opens Tenfoot Settings › Games folders over this room and resumes here.
+-- First-run setup, guided path (under the Start tab, #1346): choose or
+-- confirm a games folder for each computer family, then scan what is there.
+-- FES only reads chosen folders; it never moves, renames or creates files.
+-- Selecting "Choose folders" or a family row opens Tenfoot Settings › Games
+-- folders over this room and resumes here.
 
 local F = require "families"
 local S = require "setup"

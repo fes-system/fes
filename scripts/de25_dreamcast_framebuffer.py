@@ -39,20 +39,19 @@ def require(ok, message):
 
 
 def menu_screen(ocr):
-    """Recognize the launcher, including the pale Retro Welcome theme.
+    """Recognize the launcher, including first-run setup in the pale Retro theme.
 
-    The first-run Welcome room counts: "Welcome to FES", or "Step N of M"
-    together with "built-in software" (for example "Step 1 of 4" and
-    "Some computers have their built-in software"). A room error does not.
+    A first-run setup step counts when the header's step tabs are read: "SETUP"
+    together with at least two of "1 CONTROLS", "2 NETWORK", "3 UPDATE",
+    "4 START" and "5 READY". A room error does not.
     """
     text = ' '.join(ocr.lower().split())
     if re.search(r'room failed|script exceeded|callback:|budget .?elapsed|deadline exceeded', text):
         raise ValueError('MENU shows a room error')
-    step = re.search(r'\bstep\s+\d+\s+of\s+\d+\b', text) and 'built-in software' in text
-    if ('welcome to fes' in text or step or
-            ('some computers have their built-in software' in text and
-             'where your games are' in text and 'continue' in text)):
-        return 'welcome'
+    tabs = sum(1 for tab in (r'1\s*controls', r'2\s*network', r'3\s*update', r'4\s*start', r'5\s*ready')
+               if re.search(r'\b' + tab + r'\b', text))
+    if re.search(r'\bsetup\b', text) and tabs >= 2:
+        return 'setup'
     if re.search(r'\bfes\b', text) and re.search(r'(?im)^\s*home\s*$', ocr):
         return 'home'
     # Home navigation on the Library screen, as the restore check accepts it.
@@ -64,7 +63,7 @@ def menu_screen(ocr):
 def menu_label(ocr):
     """Classify one MENU transcript for the restore check.
 
-    Returns ``welcome``, ``home``, ``room_failed`` or ``absent``.
+    Returns ``setup``, ``home``, ``room_failed`` or ``absent``.
     ``room_failed`` is not a restored menu.
     """
     try:
@@ -143,7 +142,7 @@ def capture_menu(serial, reader, directory):
         screen = menu_screen(result.stdout)
         if screen:
             return dict(frame, screen=screen)
-    raise ValueError('no stable Welcome or Home framebuffer')
+    raise ValueError('no stable setup or Home framebuffer')
 
 
 def run(args, serial, baseline):
