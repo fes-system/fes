@@ -21,6 +21,7 @@ using namespace mister_test::de25_menu;
 struct Mailbox final : Mmio {
     std::atomic<unsigned> status{1}, polls{0}, health_reads{0};
     std::atomic<unsigned> pixel_reads{0};
+    std::uint32_t mailbox_base = DreamcastGdromHost::cpu_base;
     unsigned id = 0x46425231, control = 13, size = 1u << 20, base = 0;
     unsigned fault_after = 0, slow_us = 0;
     std::vector<unsigned> seeks;
@@ -29,7 +30,7 @@ struct Mailbox final : Mmio {
 
     Error Read32(std::uint32_t offset, std::uint32_t* value) override
     {
-        switch (offset - DreamcastGdromHost::cpu_base) {
+        switch (offset - mailbox_base) {
         case DreamcastGdromHost::Id: *value = DreamcastGdromHost::id; break;
         case DreamcastGdromHost::Consumed: *value = 0; break;
         case DreamcastGdromHost::Status: *value = 4; ++polls; break; // DMA, not a fault
@@ -68,14 +69,14 @@ struct Mailbox final : Mmio {
     }
     Error Write32(std::uint32_t offset, std::uint32_t value) override
     {
-        if (offset == DreamcastGdromHost::cpu_base + 0x34) {
+        if (offset == mailbox_base + 0x34) {
             if (value == 0x434c414d) claimed = true;
             else {
                 if (value >= 0x02000000) seeks.push_back(value);
                 cursor = value;
             }
         } else {
-            assert(offset == DreamcastGdromHost::cpu_base + 0x38 && claimed);
+            assert(offset == mailbox_base + 0x38 && claimed);
             if (cursor >= 0x800000) cursor += 4;
             else {
                 assert(cursor == 8);
@@ -157,6 +158,25 @@ DreamcastFrame Snapshot(Session& s)
     assert(s.driver.QueueFrame(&reply).ok());
     assert(reply.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
     return reply.get();
+}
+
+void WindowCapture()
+{
+    Session s;
+    s.box.mailbox_base = DreamcastGdromHost::cpu_base + 0x40;
+    s.descriptor.interfaces.push_back({FesApplicationInterfaceMemoryHpsDdrID, 1, 0, true});
+    s.descriptor.interfaces.push_back({"fes.fabric.de25-hps-window", 1, 0, true});
+    s.descriptor.interfaces.push_back({"fes.capture.de25-native", 1, 0, false});
+    s.descriptor.interfaces.push_back({FesApplicationInterfaceVideoSessionDisplayID, 1, 0, true});
+    assert(CheckDe25DreamcastContract(s.descriptor).ok());
+    s.descriptor.interfaces[5].required = true;
+    assert(!CheckDe25DreamcastContract(s.descriptor).ok());
+    s.descriptor.interfaces[5].required = false;
+    s.Start();
+    std::future<DreamcastFrame> reply;
+    assert(s.driver.QueueFrame(&reply).code == ErrorCode::unsupported_interface);
+    assert(s.driver.Quiesce(s.context, 1000).error.ok());
+    assert(s.box.status == 1 && s.ops.reaps == 0 && !s.box.pixel_reads);
 }
 
 void CaptureFields()
@@ -251,6 +271,7 @@ void FaultAndColdRestart()
 
 int main()
 {
+    WindowCapture();
     CaptureFields();
     CaptureInterrupted();
     FaultAndColdRestart();

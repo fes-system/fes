@@ -315,9 +315,10 @@ stages blend the rows and apply
 shade and offset without changing the horizontal or vertical rounding.
 Point samples and bilinear samples that straddle a cache line use individual
 texel lookups. Cache hits and refills share four tap selectors. The cache
-registers the selected halfwords and checks for a concurrent write before
-returning them. It can accept the next address as it returns a hit, one
-lookup every two clocks.
+checks tags and concurrent writes as it returns a registered hit, and can
+accept the next lookup on that same edge. Consecutive hits can return one
+per clock. A refill captures the selected halfwords when the beat arrives
+and checks for invalidation again before returning them.
 
 The cache keeps a validity mask in RAM for each group of eight neighbouring
 lines. The cache snoops writes through both VRAM apertures. A framebuffer

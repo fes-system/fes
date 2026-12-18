@@ -1581,7 +1581,8 @@ public:
         {
             std::lock_guard<std::mutex> lock(mutex_);
             if (!active()) return Invalid("no matching running Dreamcast session");
-            auto e = hardware_.QueueDreamcastFrame(&result);
+            auto e = cpu_hdmi_active_ ? cpu_hdmi_.QueuePresentedFrame(&result)
+                                      : hardware_.QueueDreamcastFrame(&result);
             if (!e.ok()) return e;
         }
         // Never block input, Stop or the fault worker while pixels are copied.

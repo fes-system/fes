@@ -34,6 +34,8 @@ module fes_sh4 #(
 `ifdef FES_DC_LEAN_TELEMETRY
     output logic [31:0] mvc_pc,
     output logic [1:0] mvc_gate,
+    output logic [3:0] soul_cpu_sample,
+    output logic [2:0] soul_cpu_detail,
 `endif
     output logic [31:0] retired_pc,
     output logic [3:0]  fault,
@@ -74,6 +76,9 @@ module fes_sh4 #(
                            TLB_PROTECT = 4'd7, TLB_INITIAL_WRITE = 4'd8,
                            ADDRESS_ERROR = 4'd9, TRAP = 4'd10,
                            FPU_DISABLED = 4'd11, SLOT_FPU_DISABLED = 4'd12, FPU_EXCEPTION = 4'd13;
+`ifdef FES_DC_MMU_OFF
+    localparam logic [3:0] MMU_REQUIRED = 4'd14;
+`endif
     localparam logic [31:0] SR_MASK = 32'h7000_83f3;
 
     localparam int STAGE_COUNT = int'(STOP) + 1;
@@ -282,7 +287,7 @@ module fes_sh4 #(
     logic [31:0] data_read_word, data_bus_addr, data_bus_wdata;
     logic [3:0] data_bus_wstrb;
 
-    logic mmu_ready, mmu_response, mmu_enabled, mmu_cacheable, mmu_request;
+    logic mmu_ready, mmu_response, mmu_enabled, mmu_cacheable, mmu_request, mmu_required_store;
     logic [31:0] mmu_va, mmu_pa, mmu_reg_rdata, mmu_array_rdata;
     logic [3:0] mmu_fault, mmu_register_index;
     logic mmu_fault_free;
@@ -1622,6 +1627,11 @@ gapc_cpu_roles gapc_roles (
                               longword_store && !bad_data_region && !ubc_trap;
     assign mmu_reg_write = in_stage(stage, DATA_TRANSLATE) && !bad_data_region && mmu_register &&
                            longword_store;
+`ifdef FES_DC_MMU_OFF
+    assign mmu_required_store = mmu_reg_write && mmu_register_index == 4 && data_wdata[0];
+`else
+    assign mmu_required_store = 1'b0;
+`endif
     assign mmu_request = (in_stage(stage, DATA_TRANSLATE) && !bad_data_region &&
                           ((mmu_array || (cache_assoc && mmu_enabled)) ? size == LONGWORD : data_mapped) &&
                           (!plain_prefetch || oc_enable) && (!sq_region || sq_store || op == PREF)) ||
@@ -2051,7 +2061,7 @@ gapc_cpu_roles gapc_roles (
          (in_stage(stage, FP_RETIRE) && !fp_retire_trap) ||
          in_stage(stage, INTEGER_RESULT) ||
          (in_stage(stage, MUL_RESULT) && op != MAC) || in_stage(stage, MAC_HIGH) ||
-         (in_stage(stage, DATA_TRANSLATE) && !translate_address_error && !ubc_finish_access &&
+         (in_stage(stage, DATA_TRANSLATE) && !translate_address_error && !ubc_finish_access && !mmu_required_store &&
             (translation_immediate || (!cache_array && !ubc_selected && (qacr_register || (ccn_access && op != MAC))))) ||
 `ifdef FES_DC_NO_USER_BREAK
          (in_stage(stage, UBC_REG) && is_store) ||
@@ -2382,6 +2392,16 @@ gapc_cpu_roles gapc_roles (
                     stage <= stage_code(COMMIT);
                 end
                 in_stage(stage, DATA_TRANSLATE): begin
+`ifdef FES_DC_MMU_OFF
+                    // A guest requesting virtual memory must use the full-MMU
+                    // build. Stop at the enabling store before any access can
+                    // escape through the direct physical map.
+                    if (mmu_required_store) begin
+                        fault <= MMU_REQUIRED;
+                        fault_pc <= pc;
+                        stage <= stage_code(STOP);
+                    end else
+`endif
                     if (translation_immediate)
                         stage <= access_commit_stage;
                     else if (cache_array) begin
@@ -2515,6 +2535,29 @@ gapc_cpu_roles gapc_roles (
     end
 `ifdef FES_DC_LEAN_TELEMETRY
     assign mvc_pc = pc;
+    // Keep retirement independent. The three wait buckets are disjoint.
+    wire soul_sq_wait = in_stage(stage, SQ_SEND) && !sq_word_accepted;
+    wire soul_data_wait = bus_state != BUS_IDLE && !bus_fetch && !bus_sq;
+    wire soul_fetch_wait = in_stage(stage, ISSUE) && !fetch_valid &&
+                           !fetch_issue_fault && !interrupt_pending;
+    assign soul_cpu_sample = core_reset ? 4'b0 :
+        {in_stage(stage, COMMIT) && !ubc_trap, soul_sq_wait,
+         !soul_sq_wait && soul_data_wait,
+         !soul_sq_wait && !soul_data_wait && soul_fetch_wait};
+    // Partition each data wait by address and bus phase. Classify the
+    // remaining cycles only after the existing SQ, data and fetch priorities.
+    always_comb begin
+        soul_cpu_detail = 3'd0;
+        if (!core_reset && !soul_sq_wait) begin
+            if (soul_data_wait)
+                soul_cpu_detail = {1'b1, mem_addr[28:26] == 3'd3, bus_state == BUS_REPLY};
+            else if (!soul_fetch_wait) begin
+                if (in_stage(stage, COMMIT) && !ubc_trap) soul_cpu_detail = 3'd1;
+                else if (in_stage(stage, FP_WAIT)) soul_cpu_detail = 3'd2;
+                else if (sleeping || take_interrupt || nmi_ready) soul_cpu_detail = 3'd3;
+            end
+        end
+    end
     // Toggle at the specific MOV.L @R3,R2 writeback in Marvel US v1.001.
     always_ff @(posedge clk)
         if (reset) mvc_gate <= 0;

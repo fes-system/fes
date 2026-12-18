@@ -3165,6 +3165,25 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(st.state == "running");
 	assert(hardware.cpu_hdmi_presenter_suppressed);
 	assert(runtime.Stop().ok());
+
+	// A Dreamcast package using the shared capture interface takes its screenshot
+	// from CPU HDMI. The native mailbox is still covered by TestDreamcastWipLifecycle.
+	hardware.core_info.declared_core = hardware.core_info.descriptor.core.id = "fes.dreamcast";
+	hardware.core_info.descriptor.core.system = "dc";
+	hardware.core_result.observed_core = "fes.dreamcast";
+	hardware.on_dreamcast_frame = [](std::future<mister::DreamcastFrame>*) {
+		assert(false && "active CPU HDMI must bypass the native screenshot mailbox");
+	};
+	const mister::DreamcastLaunchFiles files{"/bios.bin", "/media/disc.gdi", "/flash.bin"};
+	assert(runtime.LoadDreamcastCore("/fixture", pkg, files).ok());
+	const auto dreamcast = runtime.status();
+	rig.Publish(1, 2, 0x00112233u);
+	std::string ppm;
+	assert(runtime.CaptureDreamcastFrame(dreamcast.runtime_instance, pkg, dreamcast.generation, &ppm).ok());
+	const std::string header = "P6\n1280 720\n255\n";
+	assert(ppm.compare(0, header.size(), header) == 0);
+	assert(ppm.compare(header.size() + 160 * 3, 3, "\x11\x22\x33", 3) == 0);
+	assert(runtime.StopDreamcast().ok());
 }
 #endif
 

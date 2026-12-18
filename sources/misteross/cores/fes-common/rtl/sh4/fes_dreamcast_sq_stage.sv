@@ -10,6 +10,9 @@ module fes_dreamcast_sq_stage (
     output logic out_valid, out_last,
     output logic [28:0] out_address,
     output logic [31:0] out_data,
+`ifdef FES_DC_LEAN_TELEMETRY
+    output logic trace_full,
+`endif
     input logic out_ready
 );
     // Count only committed packets. The uncommitted tail, if any, owns
@@ -30,6 +33,9 @@ module fes_dreamcast_sq_stage (
     wire defer_new_tail = !partial && committed != 0 && sort_offer;
     assign in_ready = !reset && !abort_partial && !ta_reset && committed != 2 &&
                       selected_source == SQ && !defer_new_tail;
+`ifdef FES_DC_LEAN_TELEMETRY
+    assign trace_full = committed == 2;
+`endif
     assign out_valid = !reset && !ta_reset && committed != 0;
     assign out_last = &read_lane;
     assign out_address = {line_address[read_slot], read_lane, 2'b00};
