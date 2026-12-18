@@ -163,6 +163,38 @@ func TestReadyListsFamiliesAndPublishesFinishAndBack(t *testing.T) {
 	}
 }
 
+// readyTotalServices answers Home's by-game window with a fixed library
+// total, as a host whose folders hold games no machine title counts.
+type readyTotalServices struct {
+	*homeServices
+	total int
+}
+
+func (s readyTotalServices) QueryWindow(context.Context, GameWindowQuery) (GameWindowPage, error) {
+	return GameWindowPage{Total: s.total}, nil
+}
+
+func TestReadyCountsBuiltInFirmwareAndFolderGames(t *testing.T) {
+	svc := &homeServices{builtIn: []string{"fes.c64"}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.c64", Needs: "firmware"}}}
+	r := newRoom(t, examplePack(t, "example.setup-ready"), Options{
+		Services: readyTotalServices{homeServices: svc, total: 2}, Local: local, ReleaseOnly: true, Released: testReleased,
+		Setup: Setup{Step: 6, Steps: 6, ID: "ready"},
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "GAMES FOUND\n") && strings.Contains(frameText(f), "2\n") })
+	text := frameText(f)
+	if strings.Contains(text, "needs your firmware files") || strings.Contains(text, "see below") {
+		t.Fatalf("Ready asks for firmware the host fills itself:\n%s", text)
+	}
+	if !strings.Contains(text, "of 1 on this kit\n") {
+		t.Fatalf("Ready does not count the C64 as on this kit:\n%s", text)
+	}
+}
+
 func TestReadyFailedRefreshClearsStaleFamilyGames(t *testing.T) {
 	svc := &homeServices{fakeServices: fakeServices{games: []hostclient.Game{
 		machineEntry("zx81", "fes.zx81", ""),
