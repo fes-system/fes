@@ -453,3 +453,66 @@ func TestOpenBaseImageProtectedFromEvictionAndOverwrite(t *testing.T) {
 		t.Fatalf("RemoveStagedDiskImage after Close = %v", err)
 	}
 }
+
+type failOnSecondObserveLease struct {
+	*uploadTestLease
+	failNextOpen bool
+	callsOnOpen  int
+}
+
+func (l *failOnSecondObserveLease) LastReceipt() (sdcontrol.Receipt, bool) {
+	if l.failNextOpen {
+		l.callsOnOpen++
+		if l.callsOnOpen >= 2 {
+			return sdcontrol.Receipt{}, false
+		}
+	}
+	return l.uploadTestLease.LastReceipt()
+}
+
+func TestOpenBaseImageObserveFailureReleasesPathWithoutDeadlock(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	fsys := newWritableMemFS(4 << 30)
+	lease := &failOnSecondObserveLease{
+		uploadTestLease: &uploadTestLease{r: sdcontrol.Receipt{Owner: 15, Generation: 1, Active: true, Prepared: true}},
+	}
+	store, err := New(fsys, lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetLibraryDataRoots(FESData3CoreDataRoot, FESData3MediaDataRoot, FESData3StagedDiskImagesRoot); err != nil {
+		t.Fatal(err)
+	}
+	mountedImg := bytes.Repeat([]byte{0x52}, 1<<20)
+	mountedSHA := sha256Hex(mountedImg)
+	if _, err := store.StageDiskImage(ctx, mountedSHA, int64(len(mountedImg)), bytes.NewReader(mountedImg)); err != nil {
+		t.Fatalf("StageDiskImage = %v", err)
+	}
+
+	// Arm lease failure for the post-open observe() inside OpenBaseImage (while s.mu is held).
+	lease.failNextOpen = true
+	lease.callsOnOpen = 0
+	done := make(chan error, 1)
+	go func() {
+		_, _, openErr := store.OpenBaseImage(ctx, TapeRequest{
+			Path:   store.DiskImagePath(mountedSHA),
+			Format: AtaDiskFormat,
+			SHA256: mountedSHA,
+			Size:   int64(len(mountedImg)),
+		})
+		done <- openErr
+	}()
+	select {
+	case openErr := <-done:
+		if openErr == nil {
+			t.Fatalf("expected OpenBaseImage observe failure, got nil")
+		}
+	case <-ctx.Done():
+		t.Fatalf("OpenBaseImage deadlocked on post-open observe failure")
+	}
+	if store.isOpenBasePathLocked(store.DiskImagePath(mountedSHA)) {
+		t.Fatalf("expected openBasePaths entry to be released on observe failure cleanup")
+	}
+}

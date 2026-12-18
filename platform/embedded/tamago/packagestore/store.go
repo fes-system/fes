@@ -180,21 +180,25 @@ func (s *Store) isOpenBasePathLocked(p string) bool {
 	return s.openBasePaths[path.Clean(p)] > 0
 }
 
-func (s *Store) releaseOpenBasePath(p string) {
-	if s == nil || p == "" {
+func (s *Store) releaseOpenBasePathLocked(p string) {
+	if s == nil || p == "" || s.openBasePaths == nil {
 		return
 	}
 	p = path.Clean(p)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.openBasePaths == nil {
-		return
-	}
 	if n := s.openBasePaths[p]; n <= 1 {
 		delete(s.openBasePaths, p)
 	} else {
 		s.openBasePaths[p] = n - 1
 	}
+}
+
+func (s *Store) releaseOpenBasePath(p string) {
+	if s == nil || p == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.releaseOpenBasePathLocked(p)
 }
 
 func (h *Handoff) Receipt() sdcontrol.Receipt {
