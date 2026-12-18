@@ -112,6 +112,40 @@ only while their digest matches. `FES_CACHE_ROOT` relocates the shared cache;
 the standalone downloader and `make kit-software` use the same firmware
 subdirectory.
 
+### Catalog-only objects
+
+FES's own clean-room ROMs reach kits only through the catalog (ADR 0014),
+never kit software. `--catalog` stages them instead of the bundled set:
+
+```sh
+python3 scripts/bundled_firmware.py --catalog --output /tmp/fes-catalog-firmware --commit <pushed commit>
+```
+
+It assembles the open ZX81 ROM (as `fes-open-zx81` for `fes.zx81` and
+`fes-open-ts1000` for `fes.ts1000`) and the work-in-progress open ZX80 ROM
+(`fes-open-zx80` for `fes.zx80`) with
+[`build_zx81_openrom.py`](../sources/misteross/scripts/build_zx81_openrom.py),
+which takes a few minutes. The licence is GPL-2.0-or-later with the GPL-2.0
+text beside the image; `origins` and `sources` are the commit's assembler
+files, font and build scripts on GitHub, each with its SHA-256. The commit
+must be pushed, and the tree must match it, or nothing is staged. Publish the
+directories with `[[firmware]] dir = "..."` in the catalog spec.
+
+### Starter games
+
+[`scripts/starter_games.py`](../scripts/starter_games.py) stages the
+catalog's starter games the same way (format 1 objects for
+[`internal/startergame`](../sources/FogCast/internal/startergame/startergame.go)):
+the game, `LICENSE.txt` and `manifest.json`, each taken from the author's
+release archive pinned by SHA-256, which is listed as both origin and source.
+The set is Thwaite 0.03 and Concentration Room 0.02 for the NES, both by
+Damian Yerrick under GPL-3.0-or-later. Publish them with
+`[[starter_games]] dir = "..."`.
+
+```sh
+python3 scripts/starter_games.py --output /tmp/fes-starter-games
+```
+
 ## Where it ships
 
 `make kit-software` stages the objects into the bundle at
