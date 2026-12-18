@@ -27,7 +27,11 @@
 // `slot_dreq` is REQ2N's request and `slot_done` DONEN; `slot_dack` is
 // ACK2N, and a memory-to-device operand is on `slot_ddata` while
 // `slot_dack` and `slot_dtc` are both up. `slot_dlast` is up for a
-// channel's last operand. CHOICE: RDYN stays low, as for the CD block.
+// channel's last operand. When channel 2 reads the board's own memory,
+// `slot_dtc` is up only in the clock the board acknowledges that read, and
+// `slot_ddata` is then the board's own `slot_rdata`: a board must take the
+// operand there, and must not make `slot_ack` wait on `slot_dtc`.
+// CHOICE: RDYN stays low, as for the CD block.
 //
 // The clock and calendar is given a pulse each CLOCK_HZ clocks; 0 stops it.
 module cdi_core #(
