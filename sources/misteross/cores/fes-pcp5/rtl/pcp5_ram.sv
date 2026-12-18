@@ -136,6 +136,8 @@ module pcp5_line_cache2 #(parameter int INDEX_BITS = 14, parameter bit WRITE_BAC
     output logic ready,
     input logic [27:0] prefetch, lookup, early_line,
     output logic lookup_done, hit, early_match,
+    // The early line's set was read and holds the line in neither way.
+    output logic early_absent,
     output logic [127:0] data, early_data,
     input logic refilling,                  // a data refill owns the probe read
     input logic took_lookup, took_early,    // the owner used this clock's hit or early match
@@ -451,6 +453,7 @@ module pcp5_line_cache2 #(parameter int INDEX_BITS = 14, parameter bit WRITE_BAC
     wire early_hit1 = tag1_q == valid_tag(early_line);
     wire early_hit0 = tag0_q == valid_tag(early_line);
     assign early_data = early_hit1 ? data1_q : data0_q;
+    assign early_absent = !reset && !sweeping && !collision && early_set && !early_hit0 && !early_hit1;
     assign early_match = !reset && !sweeping && !collision && early_set && (early_hit0 || early_hit1) &&
                          !(invalidate && invalid_line == early_line) && !(drop_pending && drop_line == early_line);
     // Remember which way served a hit the owner used; the use bit is
@@ -500,6 +503,9 @@ module pcp5_ram #(
     // of a transfer that crosses a line reads its own line instead.
     input logic [27:0] d_prefetch_line,
     input logic d_early_read,               // an admitted in-line load at d_early_line
+    // The early load was translated by a TLB hit into RAM, with nothing
+    // voiding it: if its line is absent, its group may be refilled for it.
+    input logic d_early_fill,
     input logic [27:0] d_early_line,
     input logic [3:0] d_early_offset,
     // An early load from the integer pipes is answered on its own clock,
@@ -554,7 +560,13 @@ module pcp5_ram #(
     logic [GROUP_BITS-1:0] demand_beat, beats_left;
     logic [15:0] bus_be;
     logic [127:0] bus_wdata;
-    logic d_hit, d_lookup_done, d_early_match, i_lookup_done, i_cache_ready, d_cache_ready;
+    logic d_hit, d_lookup_done, d_early_match, d_early_absent, i_lookup_done, i_cache_ready, d_cache_ready;
+    // A data refill started for an early load's absent line, not for a
+    // request: it answers no one, and a request for the line waits for it
+    // and then reads the line. One waits for an idle bus, behind every
+    // request, and any refill that starts first replaces it.
+    logic pf_valid, refill_demand;
+    logic [27:0] pf_line;
     wire caches_ready = i_cache_ready && d_cache_ready;
     logic [127:0] d_line_data, d_early_data;
     wire [19:0] mask = {16'b0,d_be} << d_addr[3:0];
@@ -617,6 +629,14 @@ module pcp5_ram #(
     // in a set the scan had passed, so the scan cleans nothing when it ends.
     logic i_clean, flushed, any_modified, absorbed;
     logic [27:0] i_clean_group;
+    // An instruction refill does not wait for its group scan: the burst is
+    // sent at once and the scan runs beside it, a set a clock, ahead of the
+    // beats. A beat fills only once the scan has found its line, and every
+    // line before it, unmodified; after a modified one, no later beat fills,
+    // and the fetch misses again once the victims have left.
+    logic i_overlap, i_dirty, scan_result;
+    logic [GROUP_BITS:0] i_clear;
+    wire i_fill_ok = !i_overlap || (!i_dirty && {1'b0,bus_line[GROUP_BITS-1:0]} < i_clear);
     logic [WB_CAP-1:0] waiting;
     logic [WB_CAP-1:0][27:0] waiting_line;
     logic [WB_CAP-1:0][15:0] waiting_be;
@@ -659,7 +679,7 @@ module pcp5_ram #(
     wire demanded = bus_line[GROUP_BITS-1:0] == demand_beat;
     // A single-line operand can use its beat on the same edge that fills
     // L1. Split operands still assemble through the cache.
-    wire return_refill = fill && read_data_port && refill_single && demanded;
+    wire return_refill = fill && read_data_port && refill_single && demanded && refill_demand;
     // Hits never use Avalon, so loads from resident lines go on while a
     // refill of either cache is outstanding. A pending store changes only
     // its own line. A load from any other resident line need not wait for
@@ -712,7 +732,7 @@ module pcp5_ram #(
     wire [27:0] store_probe = state == SEND_WRITE ? bus_line : waiting[0] ? waiting_line[0] : d_line;
     wire icache_hit;
     wire [127:0] icache_data;
-    wire fetch_beat = !reset && fill && !read_data_port;
+    wire fetch_beat = !reset && fill && !read_data_port && i_fill_ok;
     wire fetch_refill = fetch_beat && if_line == bus_line;
     assign if_ready = icache_hit || fetch_refill;
     assign if_data = fetch_refill ? av_rdata : icache_data;
@@ -720,7 +740,7 @@ module pcp5_ram #(
     assign if_beat_exact = fetch_refill || !fetch_beat;
     pcp5_line_cache #(.INDEX_BITS(I_INDEX_BITS)) icache (
         .clk,.reset,.ready(i_cache_ready),.prefetch(if_lookup_line),.lookup(if_line),.early_line(28'd0),.lookup_done(i_lookup_done),.hit(icache_hit),.early_match(),.data(icache_data),
-        .fill(fill && !read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
+        .fill(fetch_beat),.fill_line(bus_line),.fill_data(av_rdata),
         .invalidate(snoop),.invalid_line(snoop_line),.probe_line(store_probe),.cpu_store(store_pulse),.store_line,
         .store_be(16'd0),.store_data(128'd0)
     );
@@ -734,6 +754,7 @@ module pcp5_ram #(
             .store_be(bus_be),.store_data(bus_wdata)
         );
         assign d_early_data = d_line_data;
+        assign d_early_absent = 0;
         assign store_known = 1; assign store_resident = 0;
         assign d_victim_valid = 0; assign d_victim_line = '0; assign d_victim_data = '0;
     end else begin : two_way
@@ -744,7 +765,7 @@ module pcp5_ram #(
         pcp5_line_cache2 #(.INDEX_BITS(D_INDEX_BITS),.WRITE_BACK(WRITE_BACK)) dcache (
             .clk,.reset,.ready(d_cache_ready),.prefetch(second ? d_line : d_prefetch_line),.lookup(d_line),
             .early_line(d_early_line),.lookup_done(d_lookup_done),
-            .hit(d_hit),.early_match(d_early_match),.data(d_line_data),.early_data(d_early_data),
+            .hit(d_hit),.early_match(d_early_match),.early_absent(d_early_absent),.data(d_line_data),.early_data(d_early_data),
             .refilling,.fill_probe_line(next_beat),.took_lookup(read_hit),.took_early(early_hit),
             .fill_in(fill && read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
             .invalidate(snoop),.invalid_line(snoop_line),.probe_line(store_probe),.cpu_store(store_pulse),.store_line,
@@ -757,13 +778,25 @@ module pcp5_ram #(
     end
 
     wire need_d_fill = !data_response && d_valid && !d_write && d_lookup_done && !d_hit;
+    // The next beat filled is bus_line's, or the one after it if one is
+    // filling on this clock.
+    wire [GROUP_BITS:0] next_fill = {1'b0,bus_line[GROUP_BITS-1:0]} + (GROUP_BITS+1)'(read_response);
+    // Only a line the lookup found absent, as a demand refill's (a resident
+    // one may be newer than DDR), and only with no store to the load's
+    // dwords waiting in the buffer, which takes stores during a refill.
+    wire pf_adopt = d_valid && !d_write && !split && !second && !data_response && d_lookup_done && !d_hit &&
+                    !pending_at(d_line, late_dwords) &&
+                    d_line[27:GROUP_BITS] == bus_line[27:GROUP_BITS] &&
+                    {1'b0,d_line[GROUP_BITS-1:0]} > next_fill;
     wire need_i_fill = if_valid && i_lookup_done && !if_ready;
     // A scan reads a set while the buffer has room for this one's victim and
     // the one before; the flush wraps flush_step back to 0 when done, and
     // scan_step's top bit ends a group scan.
-    assign scan_issue = WRITE_BACK && state == SCAN && victim_count < 4'(VICTIMS - 1) && !scan_step[GROUP_BITS];
+    wire i_scanning = i_overlap && scan_active && (state == SEND_READ || state == WAIT_DATA);
+    assign scan_issue = WRITE_BACK && (state == SCAN || i_scanning) && victim_count < 4'(VICTIMS - 1) &&
+                        !scan_step[GROUP_BITS];
     // The clock a scan ends: its last set was read on the clock before.
-    wire scan_end = WRITE_BACK && state == SCAN && !scan_issue && scan_step[GROUP_BITS];
+    wire scan_end = WRITE_BACK && (state == SCAN || i_scanning) && !scan_issue && scan_step[GROUP_BITS];
     always_ff @(posedge clk) bus_presented <= !reset && store_write && av_wait;
     always_ff @(posedge clk) begin
         if (reset || !WRITE_BACK) begin
@@ -799,7 +832,21 @@ module pcp5_ram #(
             second <= 0;
             discard <= 0;
             scan_active <= 0; scan_step <= 0; scan_all <= 0; flush_step <= 0;
+            i_overlap <= 0; i_dirty <= 0; scan_result <= 0;
+            pf_valid <= 0;
         end else begin
+            // Not for the group a refill is already reading.
+            if (d_early_fill && d_early_read && d_early_absent &&
+                !((state == SEND_READ || state == WAIT_DATA) && d_early_line[27:GROUP_BITS] == bus_line[27:GROUP_BITS])) begin
+                pf_valid <= 1;
+                pf_line <= d_early_line;
+            end
+            // An overlapped scan's results, one a clock after each set read.
+            scan_result <= scan_issue;
+            if (i_overlap && scan_result) begin
+                if (d_victim_valid) i_dirty <= 1;
+                else i_clear <= i_clear + 1'b1;
+            end
             data_response <= (early_hit && !d_early_fast) || (read_hit && (!split || second)) || return_refill;
             if (snoop && snoop_line[27:GROUP_BITS] == bus_line[27:GROUP_BITS] && state != IDLE) discard <= 1;
             // A detached store is a single line and no longer the request on
@@ -841,12 +888,19 @@ module pcp5_ram #(
                         // The flush, or a scan resumed when the victims it found have left.
                         state <= SCAN;
                         if (!scan_active) begin scan_active <= 1; scan_all <= 1; flush_step <= 0; end
-                    end else if (WRITE_BACK && !need_d_fill && need_i_fill &&
-                                 !(i_clean && i_clean_group[27:GROUP_BITS] == if_line[27:GROUP_BITS])) begin
-                        // An instruction refill first writes back its group's modified data lines.
-                        state <= SCAN;
-                        scan_active <= 1; scan_all <= 0; scan_step <= 0; scan_group <= if_line;
                     end else if (need_d_fill || need_i_fill) begin
+                        // An instruction refill writes back its group's modified data
+                        // lines: the scan runs beside the burst, unless the group is
+                        // known clean.
+                        pf_valid <= 0;
+                        refill_demand <= 1;
+                        i_overlap <= WRITE_BACK && !need_d_fill &&
+                                     !(i_clean && i_clean_group[27:GROUP_BITS] == if_line[27:GROUP_BITS]);
+                        i_dirty <= 0; i_clear <= 0;
+                        if (WRITE_BACK && !need_d_fill &&
+                            !(i_clean && i_clean_group[27:GROUP_BITS] == if_line[27:GROUP_BITS])) begin
+                            scan_active <= 1; scan_all <= 0; scan_step <= 0; scan_group <= if_line;
+                        end
                         state <= SEND_READ;
                         read_data_port <= need_d_fill;
                         refill_single <= !split;
@@ -854,15 +908,35 @@ module pcp5_ram #(
                         bus_line <= {need_d_fill ? d_line[27:GROUP_BITS] : if_line[27:GROUP_BITS],GROUP_BITS'(0)};
                         demand_beat <= need_d_fill ? d_line[GROUP_BITS-1:0] : if_line[GROUP_BITS-1:0];
                         beats_left <= '1;
+                    end else if (pf_valid && !flush) begin
+                        state <= SEND_READ;
+                        read_data_port <= 1;
+                        refill_demand <= 0;
+                        i_overlap <= 0;
+                        pf_valid <= 0;
+                        bus_line <= {pf_line[27:GROUP_BITS],GROUP_BITS'(0)};
+                        demand_beat <= pf_line[GROUP_BITS-1:0];
+                        beats_left <= '1;
                     end
                 end
                 // No store is taken until the last beat has filled.
                 SEND_READ, WAIT_DATA: begin
+                    // A load of a line still to come in a refill nobody
+                    // asked for takes it as its own, and its beat as it fills.
+                    if (read_data_port && !refill_demand && pf_adopt) begin
+                        refill_demand <= 1;
+                        refill_single <= 1;
+                        refill_offset <= d_addr[3:0];
+                        demand_beat <= d_line[GROUP_BITS-1:0];
+                    end
+                    if (scan_issue) scan_step <= scan_step + 1'b1;
+                    // A scan that ends with the burst leaves no scan to resume.
+                    if (scan_end) begin scan_active <= 0; scan_step <= 0; end
                     if (av_read && !av_wait) state <= WAIT_DATA;
                     if (read_response) begin
                         bus_line[GROUP_BITS-1:0] <= bus_line[GROUP_BITS-1:0] + 1'b1;
                         beats_left <= beats_left - 1'b1;
-                        if (beats_left == 0) state <= IDLE;
+                        if (beats_left == 0) begin state <= IDLE; i_overlap <= 0; end
                     end
                 end
                 SEND_WRITE: if (!av_wait || wb_absorb) state <= IDLE;

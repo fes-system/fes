@@ -45,13 +45,14 @@ struct Capture {
     unsigned early_sent=0, early_used=0, early_stale=0, early_missed=0;
 };
 
-template<Delay delay, bool span16_mode=false, bool paged=false>
+template<Delay delay, bool span16_mode=false, bool paged=false, bool warm=false>
 struct Machine : GuestMemory {
     Vat_span_probe rtl;
     static inline std::array<Capture,2> runs;
     static inline bool no_wait=false;
     Capture &record;
     bool paired, measuring=false, settling=false;
+    bool armed=true;                // the timed window may open
     uint32_t entry_pc;
     unsigned cycles=0, issued=0, pairs=0, integer_during_fp=0;
     unsigned tick=0, return_at=0;
@@ -115,7 +116,7 @@ struct Machine : GuestMemory {
 
     void step() {
         rtl.clk=0;
-        if (!measuring && rtl.flat_active && rtl.guest_eip==entry_pc) {
+        if (!measuring && armed && rtl.flat_active && rtl.guest_eip==entry_pc) {
             record.entry=state();
             record.entry_clock=tick;
             measuring=true;
@@ -241,11 +242,11 @@ struct Machine : GuestMemory {
     }
 };
 
-template<bool paged>
+template<bool paged,bool warm>
 void measure16(const std::vector<uint8_t>& exe,bool no_wait) {
-    using M=Machine<Delay::CachedSpan,true,paged>;
+    using M=Machine<Delay::CachedSpan,true,paged,warm>;
     M::no_wait=no_wait;
-    const auto scalar=span16::run<M>(exe,false), paired=span16::run<M>(exe,true);
+    const auto scalar=span16::run<M>(exe,false,warm), paired=span16::run<M>(exe,true,warm);
     check(M::runs[0].entry==M::runs[1].entry && M::runs[0].entry_clock==M::runs[1].entry_clock,
           "16-pixel scalar and paired setup differ");
     check(scalar.pairs==M::runs[0].fxch_pairs && paired.pairs>M::runs[1].fxch_pairs &&
@@ -255,9 +256,9 @@ void measure16(const std::vector<uint8_t>& exe,bool no_wait) {
         for (auto n:data.buckets) sum+=n;
         check(time.clocks==sum && data.buckets[Retire]+time.pairs==time.issued,"incomplete cycle accounting");
         check(data.data_reads==67 && data.data_writes==30,"16-pixel data requests differ from Pentium");
-        check(paged ? data.translated_fetch_cycles && data.data_walks : !data.fetch_walks && !data.data_walks,
+        check(paged ? data.translated_fetch_cycles && (warm || data.data_walks) : !data.fetch_walks && !data.data_walks,
               "span did not exercise the requested translation path");
-        std::cout<<"{\"benchmark\":\"quake_at_span16\",\"paging\":"<<(paged ? "true" : "false")
+        std::cout<<"{\"benchmark\":\""<<(warm ? "quake_at_span16_warm" : "quake_at_span16")<<"\",\"paging\":"<<(paged ? "true" : "false")
                  <<",\"no_avalon_backpressure\":"<<(no_wait ? "true" : "false")
                  <<",\"clock_hz\":"<<reference_hz<<",\"mode\":\""<<mode<<"\",\"clocks\":"<<time.clocks
                  <<",\"retirements\":"<<time.issued<<",\"pairs\":"<<time.pairs<<",\"fxch_pairs\":"<<data.fxch_pairs<<",\"pixels\":16"
@@ -310,8 +311,9 @@ int main(int argc,char **argv) {
         check(file.is_open(),"unable to read Quake DOS executable");
         const std::vector<uint8_t> exe{std::istreambuf_iterator<char>(file),{}};
         if (argc>=3) {
-            if (std::string(argv[2])=="--span16") measure16<true>(exe,argc==4);
-            else measure16<false>(exe,argc==4);
+            // The cold lines come first; the warm pass follows as a second metric.
+            if (std::string(argv[2])=="--span16") { measure16<true,false>(exe,argc==4); measure16<true,true>(exe,argc==4); }
+            else { measure16<false,false>(exe,argc==4); measure16<false,true>(exe,argc==4); }
             return 0;
         }
         measure<Delay::CachedSpan>(exe,"cache_span");

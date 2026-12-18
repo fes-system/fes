@@ -32,7 +32,10 @@ inline void put_words(std::vector<uint8_t>& ram, uint32_t address,
     for (auto word : words) for (unsigned i=0; i<4; ++i) ram.at(address++) = word >> (8*i);
 }
 
-inline void set_up(GuestMemory& m, const std::vector<uint8_t>& exe) {
+// warm: the stub runs the iteration once, restores the inputs it changed
+// and enters it again, so the timed pass finds its code, data and
+// translations cached.
+inline void set_up(GuestMemory& m, const std::vector<uint8_t>& exe, bool warm=false) {
     constexpr uint32_t exe_bias=0x800;
     check(exe.size()>=end-exe_bias,"truncated Quake 16-pixel renderer");
     std::copy(exe.begin()+begin-exe_bias,exe.begin()+end-exe_bias,m.mem.begin()+begin);
@@ -63,6 +66,17 @@ inline void set_up(GuestMemory& m, const std::vector<uint8_t>& exe) {
     m.cursor=end;
     m.bytes({0xd9,0x35}); m.imm(result_environment); // FNSTENV before popping any values
     for (unsigned i=0;i<4;++i) { m.bytes({0xdb,0x3d}); m.imm(result_fp+16*i); }
+    if (warm) {
+        constexpr uint32_t passes=0x1300;
+        m.bytes({0xff,0x05}); m.imm(passes);               // INC dword [passes]
+        m.bytes({0x83,0x3d}); m.imm(passes); m.bytes({2}); // CMP dword [passes],2
+        m.bytes({0x74,0}); const uint32_t done=m.cursor;   // JE to the end
+        auto store=[&](uint32_t address,uint32_t value){ m.bytes({0xc7,0x05}); m.imm(address); m.imm(value); };
+        for (uint32_t address : {0x60558u,0x6055cu,0x60568u,0x6056cu}) store(address,m.word(address));
+        for (uint32_t i=0;i<16;i+=4) store(pixels+i,m.word(pixels+i));
+        m.bytes({0xe9}); m.imm(0u-(m.cursor+4));          // back to the setup stub
+        m.mem.at(done-1)=uint8_t(m.cursor-done);
+    }
     m.bytes({0x0f,0x0b});
 }
 
@@ -86,9 +100,17 @@ void check_state(M& m, const Gprs& expected, uint32_t flags) {
 }
 
 template<class M>
-SpanResult run(const std::vector<uint8_t>& exe, bool paired) {
+SpanResult run(const std::vector<uint8_t>& exe, bool paired, bool warm=false) {
     M m(paired,begin,16u<<20);
-    set_up(m,exe);
+    set_up(m,exe,warm);
+    if (warm) {
+        // The first pass runs untimed, in U-only issue.
+        m.armed=false;
+        for (unsigned i=0;i<10000 && m.rtl.guest_eip!=begin && !m.rtl.stopped;++i) m.step();
+        for (unsigned i=0;i<10000 && m.rtl.guest_eip!=end && !m.rtl.stopped;++i) m.step();
+        for (unsigned i=0;i<10000 && m.rtl.guest_eip==end && !m.rtl.stopped;++i) m.step();
+        m.armed=true;
+    }
     for (unsigned i=0;i<10000 && (m.rtl.guest_eip!=begin || !m.rtl.flat_active) && !m.rtl.stopped;++i) m.step();
     if (m.rtl.guest_eip!=begin || !m.rtl.flat_active) {
         std::cerr<<std::hex<<"entry: linear=0x"<<m.rtl.pc<<" EIP=0x"<<m.rtl.guest_eip

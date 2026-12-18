@@ -710,6 +710,8 @@ module pcp5_at_memory #(
         .d_valid((phase == TRANSFER && cacheable) || grant_store),.d_write((phase == TRANSFER && store) || grant_store),
         .d_addr(grant_payload ? paged_lookup_addr : pa),.d_prefetch_line(lookup_addr[31:4]),
         .d_early_read(early_cpu_read || early_only_read),
+        // Never a walk's translation, and nothing under early_void.
+        .d_early_fill(early_only_read && !hold && !cpu_early_void),
         .d_early_line(early_alone ? early_lookup_addr[31:4] : paged_lookup_addr[31:4]),
         .d_early_offset(early_alone ? early_addr[3:0] : request_addr[3:0]),
         .d_early_fast(early_alone || request_fast),.d_early_done(ram_early_done),.d_early_rdata(ram_early_rdata),
