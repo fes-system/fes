@@ -22,6 +22,9 @@ Terasic DE25-Nano (`A5EB013BB23BE4SCS`).
   - `atari_st` (`0xc0030009`, `fes.atari-st`, `persona_atari_st_b2` / `hdmi_pr_realcore_slot_atari_st`, emitting `persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`; requires an uploaded 192 KiB TOS/diagnostic ROM via `fes.fabric.firmware-upload` `1.0` and a 256 MiB HPS DDR SMMU window via `fes.memory.hps-ddr` backing 512 KiB ST RAM at `0x000000..0x07FFFF`, an 820 KiB writable `.st` floppy image at `0x080000..0x14CFFF` for `fes.media.atari-st-floppy`, and 192 KiB ROM at `0x180000..0x1AFFFF`)
   - `apple2` (`0xc003000a`, `fes.apple2`, `persona_apple2_b2` / `hdmi_pr_realcore_slot_apple2`, emitting `persona_apple2_b2.slot0.rbf` -> `persona_apple2.rbf`; requires an uploaded 16 KiB ROM via `fes.fabric.firmware-upload` `1.0` and provides a 143,360-byte M20K dual-bank Disk II store for `fes.media.apple2-disk`)
   - `pc286` (`0xc003000b`, `fes.pc286`, `persona_pc286_b2` / `hdmi_pr_realcore_slot_pc286`, emitting `persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf`; uses the 100 MHz scheduled `pc286_step` + 74.25 MHz `pc386_presenter` with a built-in 96 KiB M20K VGA+AT BIOS ROM, claims the 256 MiB HPS DDR SMMU window via `fes.memory.hps-ddr` / `fes.fabric.de25-hps-window`, and declares `fes.computer` `1.1` `caps=0x01013009` with `fes.media.ata-disk` / `fes.fabric.de25-ata-paged` and `fes.keyboard.events`)
+  - `sg1000` (`0xc003000c`, `fes.sg1000`, `persona_sg1000_b2` / `hdmi_pr_realcore_slot_sg1000`, emitting `persona_sg1000_b2.slot0.rbf` -> `persona_sg1000.rbf`; runs `sg1000_machine` + `sg1000_application_gp` + `coleco_video_720p` at 100 MHz with M20K RAM inference, declares `fes.application` `1.0` `caps=0x0036` with 16 KiB `fes.media.blob` cartridge upload and deferred `ExecutionRelease`)
+  - `coleco` (`0xc003000d`, `fes.coleco`, `persona_coleco_b2` / `hdmi_pr_realcore_slot_coleco`, emitting `persona_coleco_b2.slot0.rbf` -> `persona_coleco.rbf`; runs `coleco_machine` + `coleco_application_gp` + `coleco_video_720p` at 100 MHz with a built-in 8 KiB reset ROM (`coleco_reset_rom.hex`) and M20K RAM inference, declares `fes.application` `1.0` `caps=0x007e` with 32 KiB `fes.media.blob`/`fes.media.blob-stream` cartridge upload and deferred `ExecutionRelease`)
+  - `sms` (`0xc003000e`, `fes.sms`, `persona_sms_b2` / `hdmi_pr_realcore_slot_sms`, emitting `persona_sms_b2.slot0.rbf` -> `persona_sms.rbf`; runs `sms_machine` + `fes_computer_gp` + `sms_video_720p` at 100 MHz with M20K RAM inference, declares `fes.simple-computer` `1.0` `caps=0x001f` with 32 KiB `fes.media.blob`/`fes.media.blob-stream` cartridge upload and deferred `ExecutionRelease`)
 
 ## Resource & Timing Summary (5-Persona Sealed Build `45f7c1b24f6a549a30c3e8213bf1e9a2`)
 Sealed with Quartus Prime Pro `26.3.0 Build 114` (`100.00%` static `root_partition` reuse,
@@ -152,6 +155,27 @@ Adds `pc286` (`0xc003000b`, `fes.pc286`, built-in 96 KiB M20K VGA+AT BIOS ROM, 2
 | `persona_atari_st_b2` | `0xc0030009` | `fes.atari-st` (`persona_atari_st.rbf`, `1,388,544` B, 192 KiB ROM + HPS DDR window/floppy) | `19` | `0` | `2` | `0.000 ns` |
 | `persona_apple2_b2` | `0xc003000a` | `fes.apple2` (`persona_apple2.rbf`, `991,232` B, 16 KiB ROM + 143,360 B M20K Disk II store) | `19` | `0` | `1` | `+0.002 ns` |
 | `persona_pc286_b2` | `0xc003000b` | `fes.pc286` (`persona_pc286.rbf`, `2,027,520` B, 96 KiB M20K ROM + HPS DDR window + paged ATA) | `19` | `0` | `2` | `+0.002 ns` |
+
+### 14-Persona Sealed Build (`aadba8cda014cc5433ab4b5ff3c186eb`)
+Adds `sg1000` (`0xc003000c`, `fes.sg1000`, `fes.application` `1.0` `caps=0x0036`, 16 KiB `fes.media.blob`), `coleco` (`0xc003000d`, `fes.coleco`, `fes.application` `1.0` `caps=0x007e`, built-in 8 KiB reset ROM + 32 KiB `fes.media.blob`/`blob-stream`), and `sms` (`0xc003000e`, `fes.sms`, `fes.simple-computer` `1.0` `caps=0x001f`, 32 KiB `fes.media.blob`/`blob-stream`), plus `#546`-compatible `persona_c64.py` / `persona_spectrum.py` staging, sealed with Quartus Prime Pro `26.3.0 Build 114` (`format: 2`, `package_timing_admission: true`, `control_build_id=2c0f291a380a62c687e3ee1a39bc8c0a`, `package_id=820c481247f68985637e211c1c084bec8a3c60604cddb68420e1c3a7d75ef3e4`, `root_qdb_sha256=32c0b7eddd128cf49ab2bb83c1867fa4f31fe5381016bc75ebba2a7323b6062c`, `pof0=0x01000000` / `5270322639d95e21e07fa3627cf857ce08873bf587a3a3fe5c22647b6a12bc7a`, `100.00%` static `root_partition` reuse, `0/19` negative STA rows across all 15 revisions, `--verify` clean; `persona_sg1000_b2` total design `9,124 / 46,800` ALMs (19%), `10,745` regs, `85 / 358` RAM Blocks (24%), `0 / 188` DSPs; `persona_coleco_b2` total design `9,085 / 46,800` ALMs (19%), `10,891` regs, `107 / 358` RAM Blocks (30%), `0 / 188` DSPs; `persona_sms_b2` total design `9,562 / 46,800` ALMs (20%), `11,432` regs, `116 / 358` RAM Blocks (32%), `0 / 188` DSPs):
+
+| Revision | Persona ID | Core / Role | `sta_rows` | Negative STA Rows | Critical Warnings | Worst STA Slack |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `pr_base_b2` | — | static base (`shell.core.rbf`, `1,363,968` B) | `19` | `0` | `0` | `+0.002 ns` |
+| `persona_idle_b2` | `0xc0030001` | `fes.menu` (`persona_idle.rbf`, `716,800` B) | `19` | `0` | `0` | `+0.002 ns` |
+| `persona_zx81_b2` | `0xc0030002` | `fes.zx81` (`persona_zx81.rbf`, `1,052,672` B) | `19` | `0` | `1` | `+0.002 ns` |
+| `persona_486sx_b2` | `0xc0030003` | `fes.pc386` (`persona_486sx.rbf`, `3,420,160` B, 256 MiB HPS window) | `19` | `0` | `12` | `0.000 ns` |
+| `persona_pong_b2` | `0xc0030004` | `fes.pong` (`persona_pong.rbf`, `757,760` B) | `19` | `0` | `1` | `+0.002 ns` |
+| `persona_riscv_b2` | `0xc0030005` | `fes.riscv` (`persona_riscv.rbf`, `868,352` B) | `19` | `0` | `1` | `+0.001 ns` |
+| `persona_spectrum_b2` | `0xc0030006` | `fes.spectrum` (`persona_spectrum.rbf`, `1,105,920` B, 16 KiB ROM + 128 KiB M20K store) | `19` | `0` | `1` | `+0.002 ns` |
+| `persona_c64_b2` | `0xc0030007` | `fes.c64` (`persona_c64.rbf`, `1,413,120` B, 36 KiB ROM + 174,848 B M20K D64 store) | `19` | `0` | `1` | `+0.002 ns` |
+| `persona_pcxt_b2` | `0xc0030008` | `fes.pcxt-dos` (`persona_pcxt.rbf`, `1,404,928` B, 73,728 B ROM + HPS DDR window) | `19` | `0` | `1` | `+0.002 ns` |
+| `persona_atari_st_b2` | `0xc0030009` | `fes.atari-st` (`persona_atari_st.rbf`, `1,388,544` B, 192 KiB ROM + HPS DDR window/floppy) | `19` | `0` | `2` | `0.000 ns` |
+| `persona_apple2_b2` | `0xc003000a` | `fes.apple2` (`persona_apple2.rbf`, `991,232` B, 16 KiB ROM + 143,360 B M20K Disk II store) | `19` | `0` | `1` | `+0.002 ns` |
+| `persona_pc286_b2` | `0xc003000b` | `fes.pc286` (`persona_pc286.rbf`, `2,039,808` B, 96 KiB M20K ROM + HPS DDR window + paged ATA) | `19` | `0` | `2` | `+0.002 ns` |
+| `persona_sg1000_b2` | `0xc003000c` | `fes.sg1000` (`persona_sg1000.rbf`, `962,560` B, 16 KiB `fes.media.blob` + M20K VDP/media RAM) | `19` | `0` | `1` | `+0.002 ns` |
+| `persona_coleco_b2` | `0xc003000d` | `fes.coleco` (`persona_coleco.rbf`, `946,176` B, 8 KiB reset ROM + 32 KiB `fes.media.blob`/`blob-stream`) | `19` | `0` | `1` | `+0.002 ns` |
+| `persona_sms_b2` | `0xc003000e` | `fes.sms` (`persona_sms.rbf`, `1,007,616` B, 32 KiB `fes.media.blob`/`blob-stream` + Mode 4 VDP) | `19` | `0` | `1` | `+0.001 ns` |
 
 ## Live DE25-Nano Hardware Acceptance (`de25-cbl` / `TRWU8CBL`)
 Verified live on `de25-cbl` at code commit `1d9134ab1` using `de25-hdmi-pr-shell` against
