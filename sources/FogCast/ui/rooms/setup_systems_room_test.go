@@ -126,6 +126,18 @@ func TestSetupSystemsRoomWaitsForEveryJobBeforeDone(t *testing.T) {
 		CatalogJobItem{ID: "game-concentration-room", Kind: "starter-game", Phase: "ready"})
 	stepUntil(t, inst, func(f Frame) bool {
 		text := frameText(f)
-		return strings.Contains(text, "Done.") && strings.Contains(text, "Failed")
+		return strings.Contains(text, "Some downloads failed") && strings.Contains(text, "Failed") && strings.Contains(text, "Try again")
+	})
+	// Try again queues the failed row once more.
+	svc.mu.Lock()
+	before := len(svc.starter)
+	svc.mu.Unlock()
+	if !inst.Input("select") {
+		t.Fatal("A on Try again was not handled")
+	}
+	stepUntil(t, inst, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.starter) == before+2
 	})
 }

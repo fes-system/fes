@@ -20,6 +20,9 @@ local generation = 0
 local poll_elapsed, polling = 0, false
 -- The latest job snapshot by job id, while installing.
 local jobs = {}
+-- failed_note is why the first failed install failed, once every job has
+-- ended; empty when everything installed.
+local failed_note = ""
 
 local function changed() generation = generation + 1 end
 
@@ -156,6 +159,8 @@ local function buttons()
     return list
   elseif phase == "installing" then
     return { { label = "Installing…", op = "noop" }, { label = "Carry on", action = "setup_continue" } }
+  elseif phase == "done" and failed_note ~= "" then
+    return { { label = "Try again", op = "retry_failed" }, { label = "Continue", action = "setup_continue" }, { label = "Back", action = "setup_back" } }
   elseif phase == "done" then
     return { { label = "Continue", action = "setup_continue" }, { label = "Back", action = "setup_back" } }
   elseif phase == "error" then
@@ -240,11 +245,31 @@ local function row_state(row)
   return "Queued"
 end
 
+-- row_failure is why a settled row failed: its first queue error or failed
+-- job's message, or "" when it installed.
+local function row_failure(row)
+  if row.errors[1] then return row.errors[1] end
+  for _, id in ipairs(row.jobs) do
+    local j = jobs[id]
+    if j and (j.phase == "failed" or j.phase == "canceled") then
+      return (j.error and j.error ~= "") and j.error or j.phase
+    end
+  end
+  return ""
+end
+
 local function check_done()
   for _, row in ipairs(ROWS) do
     if row.ticked and not row_settled(row) then return end
   end
-  phase = "done"
+  phase, failed_note = "done", ""
+  for _, row in ipairs(ROWS) do
+    local why = row.ticked and row_failure(row) or ""
+    if why ~= "" then
+      log("setup-systems: " .. row.label .. " failed: " .. why)
+      if failed_note == "" then failed_note = row.label .. ": " .. why end
+    end
+  end
   section, btn_focus = "buttons", 1
   changed()
   publish()
@@ -263,12 +288,22 @@ local function queued(row)
   end
 end
 
-local function start_install()
-  phase = "installing"
-  section, btn_focus = "buttons", 2
-  jobs = {}
+-- start_install queues every ticked row, or with only_failed the ticked rows
+-- whose install failed (installed cores and games install again as no-ops).
+local function start_install(only_failed)
+  local again = {}
   for _, row in ipairs(ROWS) do
-    if row.ticked then
+    again[row] = row.ticked and (not only_failed or row_failure(row) ~= "")
+  end
+  phase, failed_note = "installing", ""
+  section, btn_focus = "buttons", 2
+  for _, row in ipairs(ROWS) do
+    if again[row] then
+      row.jobs, row.errors, row.pending = {}, {}, 0
+    end
+  end
+  for _, row in ipairs(ROWS) do
+    if again[row] then
       for _, c in ipairs(row.install) do
         row.pending = row.pending + 1
         catalog.install_core(c.source_id, c.core_id, queued(row))
@@ -285,7 +320,8 @@ end
 
 local function run_op(b)
   if not b or not b.op then return false end
-  if b.op == "install" then start_install()
+  if b.op == "install" then start_install(false)
+  elseif b.op == "retry_failed" then start_install(true)
   elseif b.op == "retry" then fetch(true) end
   return true
 end
@@ -329,7 +365,7 @@ function on_input(cmd)
     elseif cmd == "select" then
       -- A installs what is ticked from anywhere in the list.
       local b = buttons()[1]
-      if b and b.op == "install" then start_install() end
+      if b and b.op == "install" then start_install(false) end
       return true
     else
       return false
@@ -386,6 +422,7 @@ local function intro()
   if phase == "loading" then return "Asking the catalog what this kit can run…" end
   if phase == "error" then return load_err end
   if phase == "installing" then return "Installing. You can carry on; the downloads finish in the background." end
+  if phase == "done" and failed_note ~= "" then return "Some downloads failed. " .. failed_note end
   if phase == "done" then return "Done. Add or remove any of it later in Settings > Updates > Get More." end
   local _, _, bytes = ticked_totals()
   return "This kit starts empty. Tick what you want; it downloads now (" .. megabytes(bytes) .. "). Add or remove any of it later in Settings > Updates > Get More."
@@ -397,7 +434,8 @@ local function draw_screen()
   local x, y, w = g.left, g.top, g.right - g.left
   S.frame(g, room.title, legend())
   y = S.title(g, "PICK YOUR SYSTEMS", x, y, w)
-  y = S.text(g, intro(), x, y, w, { color = phase == "error" and t.highlight or t.secondary, dim = phase ~= "error", max_lines = 2 }) + 4
+  local alarm = phase == "error" or (phase == "done" and failed_note ~= "")
+  y = S.text(g, intro(), x, y, w, { color = alarm and t.highlight or t.secondary, dim = not alarm, max_lines = 2 }) + 4
 
   local buttons_y = g.bottom - S.BUTTON_H
   local gap, row_h = 4, 30
