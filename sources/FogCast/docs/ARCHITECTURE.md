@@ -5870,7 +5870,10 @@ lists the catalog's `starter_games` where the kit installs them
 (`can_install_starter_games`, managed kits only). `RoomsAdapter` implements
 `rooms.CatalogStarterGames` (`catalog.install_starter_game(source_id, id, cb)`):
 a `starter-game` job fetches the archive (`corecatalog.FetchStarterGameArchive`,
-digest-checked) and uploads it with `hostclient.InstallStarterGame` to the kit
+digest-checked), unpacks a copy to check its manifest against the signed
+entry (`startergame.Manifest.MatchesEntry`: id, name, version, system,
+author, licence), so a game listed for one system never lands in another's
+folder, and uploads it with `hostclient.InstallStarterGame` to the kit
 host's loopback-only `PUT /api/v1/library/starter-games/{id}`
 (`ContentPage.StarterGameHandler`). The host unpacks it
 (`internal/startergame.Extract`: manifest, game file, licence text), refuses
