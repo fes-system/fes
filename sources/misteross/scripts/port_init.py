@@ -23,7 +23,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import mister_port, port_licenses  # noqa: E402
 
-DEFAULT_WORKFLOW_REF = "port-workflows-v2"
+DEFAULT_WORKFLOW_REF = "port-workflows-v3"
 _CONF_STR = re.compile(r"\bCONF_STR\s*=\s*\{(.*?)\}\s*;", re.S)
 _STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 _PREFIX = re.compile(r"^(?:[HhDd][0-9A-Za-z]|P[0-9]+)+")
@@ -71,7 +71,7 @@ def port_toml(core_id, project, upstream_repo, name, extensions, default_licence
     licence = (f"default = {toml_string(default_licence)}  # applies only to files without a header\n"
                if default_licence else "# default = \"GPL-3.0-or-later\"  # only if upstream has a root licence file\n")
     return f"""# FES port metadata (ADR 0011). Read by the FES farm at the commit pinned in
-# fes-system/fes config/ports.toml. Fill every "todo", then rerun the licence scan.
+# fes-system/fes config/cores.toml. Fill every "todo", then rerun the licence scan.
 version = 1
 core_id = {toml_string(core_id)}
 project = {toml_string(project)}

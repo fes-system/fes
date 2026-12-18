@@ -1,10 +1,12 @@
-"""The MiSTer port registry, config/ports.toml (ADR 0011 D4).
+"""The core pin registry, config/cores.toml (ADR 0011 D4, ADR 0013).
 
-Each row pins one fork at one commit. From a row this module derives the
-port's DE25 producer recipe (one generic producer for every port), and, with
-the fork's fes/port.toml and fes/licenses.json at that commit, the port's
-official catalog row. The farm builds, qualifies and publishes ports through
-the same cells, channels and keys as native cores.
+Each row pins one core repository at one commit and names its origin. Today
+every row is a MiSTer port fork: from a row this module derives the port's
+DE25 producer recipe (one generic producer for every port), and, with the
+fork's fes/port.toml and fes/licenses.json at that commit, the port's official
+catalog row. The farm builds, qualifies and publishes ports through the same
+cells, channels and keys as native cores. Native family repositories (ADR
+0013) get rows once the first one exists; until then a native row is refused.
 """
 from dataclasses import dataclass
 import importlib.util
@@ -15,7 +17,7 @@ import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-REGISTRY = ROOT / "config/ports.toml"
+REGISTRY = ROOT / "config/cores.toml"
 MISTEROSS = ROOT / "sources/misteross"
 
 
@@ -40,12 +42,15 @@ PRODUCER_MODULE = "boards.de25nano.producers.build_mister_port_package"
 LOCK_PATH = "boards/de25nano/quartus.lock"
 PROGRAMMING_PROFILE = "de25-mister-shell-v1"
 RELEASE_SCOPES = ("v1", "v2", "held-back")
-ROW_FIELDS = {"core_id", "repo", "commit", "boards", "release_scope"}
+ROW_FIELDS = {"core_id", "origin", "repo", "commit", "boards", "release_scope"}
+PORT_ORIGIN = "mister-port"
+NATIVE_ORIGIN = "native"
 QUARTUS_FIELDS = {"version", "edition", "device_family", "seeds", "threads"}
 
 
 @dataclass(frozen=True)
 class Port:
+    """A pinned MiSTer port fork (origin mister-port)."""
     core_id: str
     repo: str
     commit: str
@@ -58,22 +63,29 @@ class Port:
 
 
 def load(path=REGISTRY):
-    """(ports, producer settings) from the registry, validated."""
+    """(ports, port producer settings) from the registry, validated."""
     data = tomllib.loads(Path(path).read_text())
-    if set(data) - {"version", "ports", "producer"} or data.get("version") != 1:
-        raise ValueError("ports registry requires version 1 and only ports and producer")
+    if set(data) - {"version", "cores", "producer"} or data.get("version") != 2:
+        raise ValueError("core registry requires version 2 and only cores and producer")
     producer = data.get("producer")
-    quartus = producer.get("quartus") if isinstance(producer, dict) else None
-    if (not isinstance(producer, dict) or set(producer) != {"quartus"} or not isinstance(quartus, dict)
+    if not isinstance(producer, dict) or set(producer) != {PORT_ORIGIN}:
+        raise ValueError("core registry needs exactly [producer.mister-port]")
+    settings = producer[PORT_ORIGIN]
+    quartus = settings.get("quartus") if isinstance(settings, dict) else None
+    if (not isinstance(settings, dict) or set(settings) != {"quartus"} or not isinstance(quartus, dict)
             or set(quartus) != QUARTUS_FIELDS or (quartus["edition"], quartus["device_family"]) != ("pro", "agilex5")):
-        raise ValueError("ports registry needs [producer] quartus settings for Quartus Pro on Agilex 5")
-    rows = data.get("ports", [])
+        raise ValueError("[producer.mister-port] needs quartus settings for Quartus Pro on Agilex 5")
+    rows = data.get("cores", [])
     if not isinstance(rows, list):
-        raise ValueError("ports must be an array of tables")
+        raise ValueError("cores must be an array of tables")
     ports, ids, repos = [], set(), set()
     for row in rows:
         if not isinstance(row, dict) or set(row) != ROW_FIELDS:
-            raise ValueError("each port row has exactly " + ", ".join(sorted(ROW_FIELDS)))
+            raise ValueError("each core row has exactly " + ", ".join(sorted(ROW_FIELDS)))
+        if row["origin"] == NATIVE_ORIGIN:
+            raise ValueError(f"{row['core_id']}: native core rows arrive with the first family repository (ADR 0013)")
+        if row["origin"] != PORT_ORIGIN:
+            raise ValueError(f"{row['core_id']}: origin must be {PORT_ORIGIN} or {NATIVE_ORIGIN}")
         if not mister_port.CORE_ID.match(str(row["core_id"])):
             raise ValueError(f"port core_id {row['core_id']!r} must be mister.<name>")
         mister_port.fork_name(row["repo"])
@@ -84,7 +96,7 @@ def load(path=REGISTRY):
         if row["release_scope"] not in RELEASE_SCOPES:
             raise ValueError(f"{row['core_id']}: invalid release_scope")
         if row["core_id"] in ids or row["repo"] in repos:
-            raise ValueError(f"{row['core_id']}: duplicate port core id or fork")
+            raise ValueError(f"{row['core_id']}: duplicate core id or repository")
         ids.add(row["core_id"])
         repos.add(row["repo"])
         ports.append(Port(row["core_id"], row["repo"], row["commit"], tuple(row["boards"]), row["release_scope"]))
@@ -185,15 +197,15 @@ def check(path=REGISTRY, cache_root=None):
 
 
 def move_pin(repo, commit, path=REGISTRY):
-    """Rewrite one port's pinned commit in place, keeping the file's comments and layout."""
+    """Rewrite one row's pinned commit in place, keeping the file's comments and layout."""
     if not mister_port.COMMIT.match(commit):
         raise ValueError("commit must be a 40-hex commit id")
     text = Path(path).read_text()
-    blocks = re.split(r"(?m)^(?=\[\[ports\]\]\s*$)", text)
+    blocks = re.split(r"(?m)^(?=\[\[cores\]\]\s*$)", text)
     matches = [i for i, block in enumerate(blocks)
-               if block.startswith("[[ports]]") and re.search(rf'(?m)^repo\s*=\s*"{re.escape(repo)}"\s*$', block)]
+               if block.startswith("[[cores]]") and re.search(rf'(?m)^repo\s*=\s*"{re.escape(repo)}"\s*$', block)]
     if len(matches) != 1:
-        raise ValueError(f"{repo} has no single row in the port registry")
+        raise ValueError(f"{repo} has no single row in the core registry")
     block = blocks[matches[0]]
     updated, count = re.subn(r'(?m)^(commit\s*=\s*")[0-9a-f]{40}(")', rf"\g<1>{commit}\g<2>", block)
     if count != 1:
@@ -206,18 +218,18 @@ def move_pin(repo, commit, path=REGISTRY):
 
 def main(argv=None):
     import argparse
-    parser = argparse.ArgumentParser(description="Check the MiSTer port registry, or move one pin.")
+    parser = argparse.ArgumentParser(description="Check the core pin registry, or move one pin.")
     parser.add_argument("command", choices=("check", "pin"))
     parser.add_argument("--paths-json-file", type=Path,
                         help="changed paths; the pins are fetched only when the registry changed")
-    parser.add_argument("--repo", help="pin: the fork whose row moves")
-    parser.add_argument("--commit", help="pin: the new commit on the fork's fes branch")
+    parser.add_argument("--repo", help="pin: the repository whose row moves")
+    parser.add_argument("--commit", help="pin: the new commit on the repository's fes branch")
     args = parser.parse_args(argv)
     if args.command == "pin":
         try:
             moved = move_pin(args.repo, args.commit)
         except ValueError as error:
-            print("ports:", error, file=sys.stderr)
+            print("cores:", error, file=sys.stderr)
             return 1
         print("moved" if moved else "unchanged")
         return 0
@@ -225,12 +237,12 @@ def main(argv=None):
         changed = json.loads(args.paths_json_file.read_text())
         if str(REGISTRY.relative_to(ROOT)) not in changed:
             load()
-            print("ports: registry unchanged; pins not fetched")
+            print("cores: registry unchanged; pins not fetched")
             return 0
     try:
         check()
     except (ValueError, mister_port.PortError, port_licenses.LicenceError) as error:
-        print("ports:", error, file=sys.stderr)
+        print("cores:", error, file=sys.stderr)
         return 1
     return 0
 

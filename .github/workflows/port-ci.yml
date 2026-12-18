@@ -4,7 +4,7 @@
 # It checks fes/port.toml, that the committed fes/licenses.json equals a
 # fresh scan that passes the licence gate, and that the DE25 MiSTer shell
 # accepts the core (its check_port). No Quartus runs here; the farm builds a
-# port once its pin lands in config/ports.toml.
+# port once its pin lands in config/cores.toml.
 name: FES port CI
 
 on:
@@ -13,7 +13,7 @@ on:
       fes_ref:
         description: fes-system/fes ref whose port tools run; keep it equal to the tag the caller uses
         type: string
-        default: port-workflows-v2
+        default: port-workflows-v3
 
 permissions:
   contents: read

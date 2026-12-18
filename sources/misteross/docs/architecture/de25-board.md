@@ -1053,7 +1053,7 @@ remain separate gates. No normal runtime profile is admitted by these models.
 
 `boards/de25nano/producers/build_mister_port_package.py` is the one producer
 every MiSTer port builds with (ADR 0011). Its options are the port's core id,
-fork and pinned commit from `config/ports.toml` in the FES parent. It fetches
+fork and pinned commit from `config/cores.toml` in the FES parent. It fetches
 the fork into the shared cache (`scripts/mister_port.py`), requires the pin on
 the fork's `fes` branch, exports the commit without upstream `sys/`, reads
 `fes/port.toml`, and requires the committed `fes/licenses.json` to equal a

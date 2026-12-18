@@ -1,0 +1,52 @@
+# Core pins (ADR 0011 D4, ADR 0013): each row pins one core repository in
+# the fes-system organization at one commit. Moving a pin is a reviewed PR;
+# it is the act that says "build and publish this commit". The nightly farm
+# rebuilds a core when its pin moves or an interface it declares moves to a
+# new major version.
+#
+# origin says what kind of repository a row pins:
+#   mister-port  a fork of a MiSTer core (ADR 0011); per-core catalog
+#                metadata lives in the fork's fes/port.toml at the pin.
+#   native       a native FES core family repository (ADR 0013). Not accepted
+#                yet: the first family repository (the Spectrum pilot) adds
+#                its producer contract and its first row together.
+#
+# A row carries only what the farm decides:
+#
+#   [[cores]]
+#   core_id = "mister.nes"                               # mister.<name>
+#   origin = "mister-port"
+#   repo = "https://github.com/fes-system/NES_MiSTer"    # the repository
+#   commit = "<40-hex commit on the repository's fes branch>"
+#   boards = ["de25-nano"]
+#   release_scope = "held-back"                          # v1 | v2 | held-back
+version = 2
+
+# The Quartus settings every MiSTer port producer runs with: the DE25 MiSTer
+# shell's toolchain (Quartus Pro 26.3 for Agilex 5).
+[producer.mister-port]
+quartus = { version = "26.3.0", edition = "pro", device_family = "agilex5", seeds = [1], threads = 2 }
+
+[[cores]]
+core_id = "mister.template"
+origin = "mister-port"
+repo = "https://github.com/fes-system/Template_MiSTer"
+commit = "f4e5e76fcfdb38296f3782e3b467e351f9269989"
+boards = ["de25-nano"]
+release_scope = "held-back"
+
+[[cores]]
+core_id = "mister.nes"
+origin = "mister-port"
+repo = "https://github.com/fes-system/NES_MiSTer"
+commit = "37483eb2d6c1eecbbedb3c7e0bbc53ebcd2e6fa3"
+boards = ["de25-nano"]
+release_scope = "v2"
+
+[[cores]]
+core_id = "mister.snes"
+origin = "mister-port"
+repo = "https://github.com/fes-system/SNES_MiSTer"
+commit = "9e6c5d370069d89ce24a6225ccdefde3d0231efe"
+boards = ["de25-nano"]
+release_scope = "held-back"

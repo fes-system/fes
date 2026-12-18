@@ -11,10 +11,10 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
 | --- | --- | --- |
 | Port metadata: core id, project, system, label, class, media, presentation, credits, declared interfaces, licence default and overrides | the fork's `fes/port.toml` | porter |
 | Per-file licence record and SPDX expression | the fork's `fes/licenses.json`, written by the scan | porter (generated) |
-| Pin: fork, commit on `fes`, board, release scope | [config/ports.toml](../config/ports.toml) | reviewed PR here |
+| Pin: fork, commit on `fes`, board, release scope | [config/cores.toml](../config/cores.toml) | reviewed PR here |
 | Generic DE25 producer | `sources/misteross/boards/de25nano/producers/build_mister_port_package.py` | FES |
 | Licence scan and gate | `sources/misteross/scripts/port_licenses.py` | FES |
-| Fork CI, weekly upstream sync, pin PR | reusable `.github/workflows/port-ci.yml`, `port-sync.yml`, `port-pin.yml`, called from the fork at tag `port-workflows-v2` | FES |
+| Fork CI, weekly upstream sync, pin PR | reusable `.github/workflows/port-ci.yml`, `port-sync.yml`, `port-pin.yml`, called from the fork at tag `port-workflows-v3` | FES |
 
 ## Steps
 
@@ -48,7 +48,7 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    the same port check on the tree
    (`sources/misteross/boards/de25nano/mister_shell/build.py check --port .`).
 5. **Kit smoke** on any free DE25 kit with a freely redistributable test ROM.
-6. **Register.** A PR adding the port's row to `config/ports.toml`
+6. **Register.** A PR adding the port's row to `config/cores.toml`
    (`release_scope = "held-back"` until it is ready to list). Main CI fetches
    the pin and reruns the gate. The next nightly builds, qualifies and
    publishes it to nightly; stable promotion needs Deano's OK as for every
