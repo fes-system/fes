@@ -8,7 +8,7 @@ from scripts.fes_build_common import BuildError
 
 SHELL_DIR = 'boards/de25nano/hdmi_pr_shell'
 
-PERSONA_ORDER = ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum', 'c64', 'pcxt', 'atari_st')
+PERSONA_ORDER = ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum', 'c64', 'pcxt', 'atari_st', 'apple2')
 PERSONAS = {
     'idle': {
         'hardware_id': 0xc0030001,
@@ -64,6 +64,12 @@ PERSONAS = {
         'revision': 'persona_atari_st_b2',
         'entity': 'hdmi_pr_realcore_slot_atari_st',
     },
+    'apple2': {
+        'hardware_id': 0xc003000a,
+        'core_id': 'fes.apple2',
+        'revision': 'persona_apple2_b2',
+        'entity': 'hdmi_pr_realcore_slot_apple2',
+    },
 }
 
 # Files under SHELL_DIR that only explore.stage_<persona>_sources copies in.
@@ -76,9 +82,10 @@ PERSONA_SHELL_FILES = {
     'c64': ('c64_pr_disk_store.v', 'persona_c64_wrapper.v', 'persona_c64_b2.sdc'),
     'pcxt': ('pcxt_pr_video_dpram.v', 'pcxt_pr_window_memory.v', 'persona_pcxt_wrapper.v', 'persona_pcxt_b2.sdc'),
     'atari_st': ('atari_st_pr_window_memory.v', 'persona_atari_st_wrapper.v', 'persona_atari_st_b2.sdc'),
+    'apple2': ('apple2_pr_firmware_rom.v', 'apple2_pr_disk_store.v', 'persona_apple2_wrapper.v', 'persona_apple2_b2.sdc'),
     # Synchronous-reset PR-slot mailbox/firmware variants staged by the
-    # spectrum, c64, pcxt, and atari_st persona revisions only.
-    'spectrum+c64+pcxt+atari_st': ('fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v'),
+    # spectrum, c64, pcxt, atari_st, and apple2 persona revisions only.
+    'spectrum+c64+pcxt+atari_st+apple2': ('fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v'),
 }
 PERSONA_ONLY_PATHS = frozenset(
     f'{SHELL_DIR}/{name}' for names in PERSONA_SHELL_FILES.values() for name in names
@@ -192,6 +199,15 @@ def persona_source_roots(pid: str) -> set[str]:
             'cores/fes-common/rtl/fx68k',
             'cores/fes-atari-st/rtl',
             'cores/fes-zx81/expansions/zonx_ay.v',
+        ))
+    if pid == 'apple2':
+        roots.update((
+            'boards/de25nano/shared-rtl/fes_computer_mailbox.v',
+            'boards/de25nano/shared-rtl/fes_firmware_upload.v',
+            'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh',
+            'cores/fes-common/generated/fes_computer.vh',
+            'cores/fes-common/rtl/cpu6502',
+            'cores/fes-apple2/rtl',
         ))
     if pid != 'idle' and not roots:
         # Without roots its cache key would bind only the persona tooling.

@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package mistershell implements the DE25-Nano MiSTer shell (fes.mister-shell 1.x)
+// GP SPI and display-plane transport protocol.
+package mistershell
+
+import (
+	"slices"
+	"strings"
+)
+
+// FES gamepad button bit positions mapped by fes.gamepad 1.0 onto the shell's
+// User I/O joystick command (0x02).
+const (
+	PadUp     uint16 = 1 << 0
+	PadDown   uint16 = 1 << 1
+	PadLeft   uint16 = 1 << 2
+	PadRight  uint16 = 1 << 3
+	PadA      uint16 = 1 << 4
+	PadB      uint16 = 1 << 5
+	PadSelect uint16 = 1 << 6
+	PadStart  uint16 = 1 << 7
+	PadX      uint16 = 1 << 8
+	PadY      uint16 = 1 << 9
+	PadL      uint16 = 1 << 10
+	PadR      uint16 = 1 << 11
+)
+
+// FileEntry identifies a core file slot and primary extension parsed from a
+// MiSTer configuration string.
+type FileEntry struct {
+	Slot      uint8
+	Extension string
+}
+
+// JoystickEntry binds one FES gamepad bit to one upstream MiSTer 32-bit
+// joystick word bit.
+type JoystickEntry struct {
+	PadBit  uint16
+	CoreBit uint32
+}
+
+var padButtonNames = []struct {
+	name string
+	bit  uint16
+}{
+	{name: "a", bit: PadA},
+	{name: "b", bit: PadB},
+	{name: "x", bit: PadX},
+	{name: "y", bit: PadY},
+	{name: "l", bit: PadL},
+	{name: "r", bit: PadR},
+	{name: "select", bit: PadSelect},
+	{name: "start", bit: PadStart},
+}
+
+// ConfigString decodes the User I/O 0x14 configuration string response. The first
+// word echoes the command opcode; each subsequent word holds one ASCII byte up
+// to the first NUL terminator.
+func ConfigString(words []uint16) string {
+	if len(words) <= 1 {
+		return ""
+	}
+	buf := make([]byte, 0, len(words)-1)
+	for _, w := range words[1:] {
+		b := byte(w & 0xff)
+		if b == 0 {
+			break
+		}
+		buf = append(buf, b)
+	}
+	return string(buf)
+}
+
+// CoreName returns the first semicolon-delimited field of a MiSTer
+// configuration string.
+func CoreName(config string) string {
+	if idx := strings.IndexByte(config, ';'); idx >= 0 {
+		return config[:idx]
+	}
+	return config
+}
+
+func statusBit(name byte) int {
+	switch {
+	case name >= '0' && name <= '9':
+		return int(name - '0')
+	case name >= 'A' && name <= 'V':
+		return int(name-'A') + 10
+	default:
+		return -1
+	}
+}
+
+// FirstFileEntry resolves the slot and primary extension of the core's first
+// visible F... menu entry under hideMask (from UIO 0x2E).
+func FirstFileEntry(config string, hideMask uint32) (FileEntry, bool) {
+	fields := strings.Split(config, ";")
+	var positions [10]uint
+	for i := 2; i < len(fields); i++ {
+		entry := fields[i]
+		if entry == "DIP" || strings.HasPrefix(entry, "DEFMRA,") {
+			continue
+		}
+		hidden := false
+		for len(entry) > 2 && (entry[0] == 'H' || entry[0] == 'h' || entry[0] == 'D' || entry[0] == 'd') {
+			bit := statusBit(entry[1])
+			set := bit >= 0 && ((hideMask >> uint(bit)) & 1) != 0
+			if entry[0] == 'H' && set {
+				hidden = true
+			}
+			if entry[0] == 'h' && !set {
+				hidden = true
+			}
+			entry = entry[2:]
+		}
+		var page uint
+		if len(entry) > 2 && entry[0] == 'P' && entry[1] >= '1' && entry[1] <= '9' && entry[2] != ',' {
+			page = uint(entry[1] - '0')
+			entry = entry[2:]
+		}
+		if hidden || len(entry) == 0 || entry[0] < 'A' || entry[0] == 'f' {
+			continue
+		}
+		if entry[0] == 'F' {
+			at := 1
+			if at < len(entry) && entry[at] == 'S' {
+				at++
+			}
+			if at < len(entry) && entry[at] == 'C' {
+				at++
+			}
+			digit := at < len(entry) && entry[at] >= '0' && entry[at] <= '9'
+			comma := strings.IndexByte(entry, ',')
+			if comma < 0 {
+				return FileEntry{}, false
+			}
+			ext := entry[comma+1:]
+			if len(ext) > 3 {
+				ext = ext[:3]
+			}
+			ext = strings.TrimRight(ext, " ")
+			if ext == "" || strings.ContainsAny(ext, "*?,") {
+				return FileEntry{}, false
+			}
+			slot := uint(positions[page] + 1)
+			if digit {
+				slot = uint(entry[at] - '0')
+			}
+			if slot >= 64 {
+				return FileEntry{}, false
+			}
+			return FileEntry{Slot: uint8(slot), Extension: ext}, true
+		}
+		positions[page]++
+	}
+	return FileEntry{}, false
+}
+
+// JoystickMap maps FES gamepad bits onto upstream MiSTer joystick 0 bits using
+// the configuration string's jn,/J1,/J, definitions.
+func JoystickMap(config string) []JoystickEntry {
+	entries := []JoystickEntry{
+		{PadBit: PadRight, CoreBit: 1 << 0},
+		{PadBit: PadLeft, CoreBit: 1 << 1},
+		{PadBit: PadDown, CoreBit: 1 << 2},
+		{PadBit: PadUp, CoreBit: 1 << 3},
+	}
+	fields := strings.Split(config, ";")
+	findField := func(prefix string) string {
+		for _, item := range fields {
+			if strings.HasPrefix(item, prefix) {
+				return item[len(prefix):]
+			}
+		}
+		return ""
+	}
+	names := findField("jn,")
+	if names == "" {
+		names = findField("J1,")
+	}
+	if names == "" {
+		names = findField("J,")
+	}
+	joystickBit := uint32(1 << 4)
+	for start := 0; start <= len(names) && joystickBit != 0; joystickBit <<= 1 {
+		end := strings.IndexByte(names[start:], ',')
+		if end < 0 {
+			end = len(names)
+		} else {
+			end += start
+		}
+		sub := names[start:end]
+		if pipe := strings.IndexByte(sub, '|'); pipe >= 0 {
+			sub = sub[:pipe]
+		}
+		name := strings.ToLower(sub)
+		for _, pb := range padButtonNames {
+			used := slices.ContainsFunc(entries, func(e JoystickEntry) bool { return e.PadBit == pb.bit })
+			if name == pb.name && !used {
+				entries = append(entries, JoystickEntry{PadBit: pb.bit, CoreBit: joystickBit})
+			}
+		}
+		if end == len(names) {
+			break
+		}
+		start = end + 1
+	}
+	return entries
+}

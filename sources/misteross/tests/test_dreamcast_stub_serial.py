@@ -300,7 +300,8 @@ class DreamcastStubSerialTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), (stub / "dreamcast" / path.name).read_bytes(), path.name)
             for project in (sealed, stub):
                 digest = lambda name: sha256((project / "dreamcast" / name).read_bytes()).hexdigest()
-                self.assertEqual(digest(build.SYSTEM + ".sv"), city.SYSTEM_SHA256)
+                self.assertEqual(digest(build.SYSTEM + ".sv"),
+                                 city.board_source_hashes(fields["source_inputs"])[city.SYSTEM_RTL])
                 self.assertEqual(digest("fes_sh7091_dmac.sv"),
                                  signoff.wet_pvr_reset.ROAD_TRACE_SOURCES["fes_sh7091_dmac.sv"])
             receipt = json.loads((stub.parent / "inputs.json").read_text())["dreamcast"]

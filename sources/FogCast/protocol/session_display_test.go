@@ -253,3 +253,26 @@ func TestSessionDisplayAdmitsObservedPc386HardDisk(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionDisplayAdmitsMisterShell(t *testing.T) {
+	b := DevelopmentMediaBinding{PackageID: strings.Repeat("a", 64), Generation: 5}
+	p := CorePackageStatus{
+		PackageID:  b.PackageID,
+		Generation: b.Generation,
+		ABI:        RuntimeContract{ID: "fes.mister-shell", Major: 1, Minor: 3},
+		ActiveInterfaces: []RuntimeInterface{
+			{ID: "fes.video.session-display", Major: 1},
+			{ID: "fes.fabric.video.display-plane", Major: 1},
+			{ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3},
+			{ID: "fes.memory.hps-ddr", Major: 1},
+		},
+	}
+	s := Status{State: StateActive, Development: true, CorePackage: &p}
+	if !SessionDisplayCapable(&p) || !b.MatchesSessionDisplay(s) {
+		t.Fatal("observed fes.mister-shell 1.3 display rejected")
+	}
+	p.ActiveInterfaces = p.ActiveInterfaces[:2]
+	if SessionDisplayCapable(&p) {
+		t.Fatal("incomplete fes.mister-shell display admitted without DDR/scanout")
+	}
+}

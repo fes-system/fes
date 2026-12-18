@@ -9,6 +9,10 @@ from unittest.mock import patch
 from boards.de25nano.dreamcast import build, signoff
 from boards.de25nano.scanout.video_outputs import MODELS
 from scripts.fes_build_common import BuildError
+from dreamcast_historical_sources import fitted_source
+
+
+PRE_PACKED_WRAPPER = "2871bfb008a99a774c7e9747f2090e699bc3b5cf"
 
 
 class DreamcastSdramSignoffTests(unittest.TestCase):
@@ -354,6 +358,17 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             topology.write_text('')
             self.assertEqual(signoff.verify_trace_snapshot_buses(reports, []), {})
 
+    def historical_wrapper(self, directory, **options):
+        # Reproduce the admitted wrapper with its original generator and port
+        # declarations. The current generator has additional ISP packing ports.
+        source = build.HERE / "build.py"
+        namespace = {"__file__": str(source), "__name__": "historical_dreamcast_build"}
+        exec(compile(fitted_source(source, revision=PRE_PACKED_WRAPPER), str(source), "exec"), namespace)
+        parse_ports = namespace["ports"]
+        namespace["ports"] = lambda path, end=");": parse_ports(
+            fitted_source(path, revision=PRE_PACKED_WRAPPER).decode(), end)
+        namespace["prepare_system"](directory, **options)
+
     def check_framebuffer_row(self, project, compiled, expected):
         path = project / compiled
         rtl = path.read_text()
@@ -383,9 +398,10 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             with self.subTest(gdrom=gdrom, wip=wip, aica=aica, sdram=sdram), tempfile.TemporaryDirectory() as temp:
                 project = Path(temp)
                 (project / 'dreamcast').mkdir()
-                build.prepare_system(project / 'dreamcast', build.GDROM_RTC if gdrom else 0,
-                                     board_loader=True, board_gdrom=gdrom, menu_controller=gdrom,
-                                     hps_boot=wip, native_aica=aica, aica_sdram=sdram)
+                options = dict(rtc_power_on_seconds=build.GDROM_RTC if gdrom else 0,
+                               board_loader=True, board_gdrom=gdrom, menu_controller=gdrom,
+                               hps_boot=wip, native_aica=aica, aica_sdram=sdram)
+                build.prepare_system(project / 'dreamcast', **options)
                 rtl = (project / compiled).read_text()
                 if aica:
                     self.assertIn('    fes_aica_boot aica (', rtl)
@@ -399,6 +415,10 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                 ):
                     self.assertEqual(rtl.count(connection), 1, connection)
                 expected = signoff.reviewed_sources(gdrom, gdrom, wip, native_aica=aica, aica_sdram=sdram)
+                with self.assertRaisesRegex(BuildError, 'reviewed compiled source changed'):
+                    signoff.verify_reviewed_source(project, compiled, expected[compiled])
+                self.check_framebuffer_row(project, compiled, signoff.a.sha(project / compiled))
+                self.historical_wrapper(project / 'dreamcast', **options)
                 self.check_framebuffer_row(project, compiled, expected[compiled])
 
     def test_audio_profile_selection_is_exact(self):
@@ -424,11 +444,16 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             project = Path(temp)
             (project / 'dreamcast').mkdir()
-            build.prepare_system(project / 'dreamcast', build.GDROM_RTC, board_loader=True, board_gdrom=True,
-                                 menu_controller=True, hps_boot=True, native_aica=True, aica_sdram=True,
-                                 aica_audio=True)
+            options = dict(rtc_power_on_seconds=build.GDROM_RTC, board_loader=True, board_gdrom=True,
+                           menu_controller=True, hps_boot=True, native_aica=True, aica_sdram=True,
+                           aica_audio=True)
+            build.prepare_system(project / 'dreamcast', **options)
             generated = 'dreamcast/fes_de25_dreamcast_system.sv'
             self.assertIn(".MIX_AUDIO(1'b1)", (project / generated).read_text())
+            with self.assertRaisesRegex(BuildError, 'reviewed compiled source changed'):
+                signoff.verify_reviewed_source(project, generated, signoff.AICA_AUDIO_WRAPPERS[generated])
+            self.check_framebuffer_row(project, generated, signoff.a.sha(project / generated))
+            self.historical_wrapper(project / 'dreamcast', **options)
             self.check_framebuffer_row(project, generated, signoff.AICA_AUDIO_WRAPPERS[generated])
             captured = {}
             for name, path in signoff.AICA_AUDIO_INPUTS.items():
@@ -621,8 +646,12 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             (project / name).parent.mkdir()
             (project / name).write_bytes(source.read_bytes())
             expected = signoff.SOURCES[name]
+            with self.assertRaisesRegex(BuildError, 'reviewed compiled source changed'):
+                signoff.verify_reviewed_source(project, name, expected)
+            original = fitted_source(source, revision=PRE_PACKED_WRAPPER)
+            (project / name).write_bytes(original)
             signoff.verify_reviewed_source(project, name, expected)
-            (project / name).write_bytes(source.read_bytes() + b'\n')
+            (project / name).write_bytes(original + b'\n')
             with self.assertRaisesRegex(BuildError, 'reviewed compiled source changed'):
                 signoff.verify_reviewed_source(project, name, expected)
 

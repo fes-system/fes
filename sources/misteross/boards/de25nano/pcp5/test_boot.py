@@ -180,7 +180,7 @@ class BootTests(unittest.TestCase):
             sources = {k: (fit.MODULE.parents[1] / k).read_bytes() for k in keys}
             # Use the hardware producer's independent motherboard derivation.
             # The P5 adapter replaces the DX-specific system, CPU and cache.
-            files, _, _ = pc.elaboration(sources, "486sx", drop_presenter=True)
+            files, _, _ = pc.elaboration(sources, "486sx")
             files[pc.DX_READ_CACHE] = b"unused"
             self.assertNotIn("pc386_disk.sv", sim_files)
             self.assertNotIn("pc386_presenter.sv", sim_files)

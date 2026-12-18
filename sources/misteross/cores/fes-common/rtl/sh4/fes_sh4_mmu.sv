@@ -30,6 +30,69 @@ module fes_sh4_mmu (
     output logic [31:0] array_rdata,
     input  logic        ldtlb
 );
+`ifdef FES_DC_MMU_OFF
+    // Keep the CCN interface and address-exception state. Firmware can
+    // clear the TLB arrays during startup, but this build holds AT clear.
+    logic [31:0] pteh, ptel, ttb, tea, mmucr;
+    logic [3:0] ptea;
+    logic response_pending;
+
+    assign enabled = 1'b0;
+    assign active_asid = pteh[7:0];
+    assign sqmd = mmucr[9];
+    assign ready = !response_pending;
+    assign response = response_pending;
+    assign physical_addr = '0;
+    assign cacheable = 1'b0;
+    assign write_through = 1'b0;
+    assign fault = '0;
+    assign fault_free = 1'b1;
+    assign array_rdata = '0;
+
+    always_comb begin
+        case (reg_select)
+            0: reg_rdata = pteh;
+            1: reg_rdata = ptel;
+            2: reg_rdata = ttb;
+            3: reg_rdata = tea;
+            4: reg_rdata = mmucr;
+            13: reg_rdata = {28'b0, ptea};
+            default: reg_rdata = '0;
+        endcase
+    end
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            response_pending <= 1'b0;
+            if (!preserve_fault) begin
+                pteh <= '0;
+                tea <= '0;
+            end
+            ptel <= '0;
+            ttb <= '0;
+            mmucr <= '0;
+            ptea <= '0;
+        end else begin
+            response_pending <= ready && request && array_access;
+            if (address_exception)
+                tea <= fault_address;
+            if (ready && reg_write) begin
+                case (reg_select)
+                    0: pteh <= reg_wdata & 32'hffff_fcff;
+                    1: ptel <= reg_wdata & 32'h1fff_fdff;
+                    2: ttb <= reg_wdata;
+                    3: tea <= reg_wdata;
+                    4: mmucr <= reg_wdata & 32'hfcfc_ff00;
+                    13: ptea <= reg_wdata[3:0];
+                    default: ;
+                endcase
+            end
+        end
+    end
+
+    wire unused_translation = &{1'b0, instruction, tag_probe, write, quiet,
+                                supervisor, virtual_addr, ldtlb};
+`else
     typedef struct packed {
         logic [31:10] vpn;
         logic [28:10] ppn;
@@ -514,6 +577,7 @@ module fes_sh4_mmu (
             endcase
         end
     end
+`endif
 endmodule
 
 `ifdef FES_DE25_MMU_CAM_M20K

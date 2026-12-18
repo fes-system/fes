@@ -72,7 +72,7 @@ int DreamcastCommand(int argc, char** argv, bool launch)
 {
 	using namespace mister::daemon;
 	if ((launch && argc != 6 && argc != 7) || (!launch && argc != 2)) {
-		std::fputs("usage: mister-runtime dreamcast-launch PACKAGE_DIR PACKAGE_ID BIOS GDI [FLASH]\n"
+		std::fputs("usage: mister-runtime dreamcast-launch PACKAGE_DIR PACKAGE_ID BIOS {GDI|--no-disc} [FLASH]\n"
 		           "       mister-runtime dreamcast-stop\n", stderr);
 		return 2;
 	}

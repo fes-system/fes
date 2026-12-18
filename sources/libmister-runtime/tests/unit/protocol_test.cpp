@@ -901,6 +901,11 @@ void TestDreamcastWipProtocol()
 	assert(Parse(mister::daemon::EncodeDreamcastLaunch("/package", id,
 		{"/boot.bin", "/disc.gdi", "/flash.bin"}), &request).ok());
 	assert(request.dreamcast.flash_path == "/flash.bin");
+	assert(Parse(mister::daemon::EncodeDreamcastLaunch("/package", id,
+		{"/boot.bin", "--no-disc", "/flash.bin"}), &request).ok());
+	assert(request.dreamcast.no_disc() && request.dreamcast.flash_path == "/flash.bin");
+	assert(!Parse(mister::daemon::EncodeDreamcastLaunch("/package", id,
+		{"/boot.bin", "", "/flash.bin"}), &request).ok());
 	assert(!Parse(mister::daemon::EncodeDreamcastLaunch("/package", id,
 		{"boot.bin", "/disc.gdi", ""}), &request).ok());
 	assert(!Parse(launch.substr(0, launch.size()-1) + ",\"writable\":true}", &request).ok());

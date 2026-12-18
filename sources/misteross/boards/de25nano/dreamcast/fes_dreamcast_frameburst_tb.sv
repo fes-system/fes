@@ -24,6 +24,9 @@ module fes_dreamcast_frameburst_tb;
     logic [28:0] address;
     logic [3:0] mask = 0;
     logic [31:0] data = 0;
+    logic [3:0] pack_mask = 0;
+    wire [3:0] unused_mvc_bus;
+    localparam logic [3:0][31:0] PACK_WORD = {32'h12345678,32'h87654321,32'hfeedbaad,32'h01020304};
     bit memory_ready = 1;
     logic [31:0] read_data;
     logic [255:0] read_line;
@@ -62,9 +65,11 @@ module fes_dreamcast_frameburst_tb;
     bit sys_read_line;
     wire sys_r_last;
     fes_dreamcast_vram_axi dut (
+        .mvc_bus(unused_mvc_bus),
         .sys_read_line, .sys_r_last,
         .region_snoop, .region_snoop_line,
         .clk, .reset, .memory_ready, .valid, .write(writing),
+        .pvr_mem_pack_data(PACK_WORD), .pvr_mem_pack_mask(pack_mask),
         .framebuffer_write(fb), .framebuffer_read, .framebuffer_read_beat, .framebuffer_row_beat,
         .framebuffer_last_lane(last_lane), .address, .mask,
         .wdata(data), .ready, .fault, .rdata(read_data), .read_line,
@@ -87,6 +92,37 @@ module fes_dreamcast_frameburst_tb;
         sys_address = {byte_address[23:2],2'b0};
         sys_mask = 4'b1 << byte_address[1:0];
         sys_wdata = {24'b0,value} << {byte_address[1:0],3'b0};
+    endtask
+
+    task automatic isp_pack(input bit bank, input logic [3:0] lanes);
+        @(negedge clk);
+        writing = 1;
+        fb = 0;
+        valid = 1;
+        pack_mask = lanes;
+        address = 29'h0500010c | (bank ? 29'h400000 : 29'd0);
+        do @(posedge clk); while (!awvalid || !wvalid);
+        repeat (3) begin
+            assert (!ready && !framebuffer_read && awaddr == 25'h200 && awlen == 0 && wlast);
+            for (int i=0; i<4; i++) begin
+                assert (wstrb[8*i +: 8] == (bank ? { {4{lanes[i]}}, 4'b0} : {4'b0, {4{lanes[i]}}}));
+                assert (wdata[64*i +: 64] == {2{PACK_WORD[i]}});
+            end
+            @(posedge clk);
+        end
+        @(negedge clk); wready = 1;
+        @(posedge clk); assert (wvalid && !ready);
+        @(negedge clk); wready = 0; awready = 1;
+        @(posedge clk); assert (awvalid && !ready);
+        @(negedge clk); awready = 0;
+        repeat (4) begin
+            @(posedge clk); assert (bready && !ready && !wvalid && !awvalid);
+        end
+        @(negedge clk); bvalid = 1;
+        @(posedge clk); assert (bready && !ready);
+        @(negedge clk); bvalid = 0;
+        @(posedge clk); assert (ready && !fault);
+        @(negedge clk); valid = 0; pack_mask = 0;
     endtask
 
     task automatic flash_command(input logic [23:0] byte_address, input logic [7:0] value);
@@ -708,6 +744,9 @@ module fes_dreamcast_frameburst_tb;
             burst(0,8,15,0);
         join
         assert (!fault && prefetch_count == 15);
+        isp_pack(0, 4'b0110);
+        isp_pack(1, 4'b1111);
+        $display("PASS ISP partial and full beats, both banks, and retirement after B");
         $display("PASS framebuffer synchronous quarter reads, hold/backpressure, split B, and reset/refetch (%0d reads)", prefetch_count);
         $finish;
     end
