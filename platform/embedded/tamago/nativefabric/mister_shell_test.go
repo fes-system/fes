@@ -542,6 +542,18 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 		t.Fatalf("expected display enabled & presenter suppressed, got enabled=%v suppr=%v", msPort.displayEnabled, msPort.displaySuppr)
 	}
 
+	// 3b. SessionDisplayCapable + SetSessionDisplay while CpuHdmi is active uses SessionDisplay() without nil-computer panic.
+	if !protocol.SessionDisplayCapable(st.CorePackage) {
+		t.Fatalf("expected SessionDisplayCapable(mister.nes)=true: %+v", st.CorePackage)
+	}
+	sdBind := protocol.DevelopmentMediaBinding{PackageID: pkgID, Generation: st.CorePackage.Generation}
+	if apiErr := r.f.s.SetSessionDisplay(ctx, protocol.SessionDisplayFocused, sdBind); apiErr != nil {
+		t.Fatalf("SetSessionDisplay(focused) during CpuHdmi: %v", apiErr)
+	}
+	if apiErr := r.f.s.SetSessionDisplay(ctx, protocol.SessionDisplayClosed, sdBind); apiErr != nil {
+		t.Fatalf("SetSessionDisplay(closed) during CpuHdmi: %v", apiErr)
+	}
+
 	// 4. Stream a 24 KiB NES ROM via POST /v1/development/media-stream -> FileIO 0x55/0x56/0x53/0x54/0x53.
 	rom := bytes.Repeat([]byte{0x4e, 0x45, 0x53, 0x1a, 0xde, 0xad, 0xbe, 0xef}, 3072)
 	msReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid/v1/development/media-stream", bytes.NewReader(rom))
@@ -588,5 +600,40 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 	fakeHdmi.mu.Unlock()
 	if !hdmiClosed || r.f.s.state.window != nil || msPort.control != 0 {
 		t.Fatalf("unexpected stop state hdmiClosed=%v win=%v control=%#x", hdmiClosed, r.f.s.state.window, msPort.control)
+	}
+
+	// 7. Retained initial media >16 KiB bypasses ZX81 tape budget during LaunchUploaded.
+	msPort.fileCmds = nil
+	archive, err := corepackage.RetainArchive(ctx, int64(len(fcoreBytes)), bytes.NewReader(fcoreBytes))
+	if err != nil {
+		t.Fatalf("RetainArchive: %v", err)
+	}
+	uploaded := packagestore.UploadedSelection{
+		Archive: archive,
+		Tape:    rom,
+	}
+	sess2, err := r.f.s.LaunchUploaded(ctx, r.f.s.Status().Generation, uploaded, false)
+	if err != nil {
+		t.Fatalf("LaunchUploaded with >16KiB initial MiSTer media: %v", err)
+	}
+	if st2 := r.f.s.Status(); st2.TapeBytes != len(rom) {
+		t.Fatalf("expected TapeBytes=%d, got %d", len(rom), st2.TapeBytes)
+	}
+	var gotInit []byte
+	for _, cmd := range msPort.fileCmds {
+		if cmd[0] == 0x54 {
+			for _, w := range cmd[1:] {
+				gotInit = append(gotInit, byte(w))
+				if len(gotInit) < len(rom) {
+					gotInit = append(gotInit, byte(w>>8))
+				}
+			}
+		}
+	}
+	if !bytes.Equal(gotInit, rom) {
+		t.Fatalf("initial media mismatch got=%d want=%d", len(gotInit), len(rom))
+	}
+	if _, err := r.f.s.Return(ctx, sess2); err != nil {
+		t.Fatalf("Return after initial-media session: %v", err)
 	}
 }

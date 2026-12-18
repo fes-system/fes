@@ -42,8 +42,12 @@ static int mac_controller_expected(void)
 #if defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER && \
     defined(FES_NANO_SHARED_CORE_SHELL) && FES_NANO_SHARED_CORE_SHELL
 #include "generated/fes_de25_computer.h"
+#include "generated/fes_mister_shell.h"
 #define STANDARD_MAC_GP (UINT32_C(0x20000000)+FES_DE25_COMPUTER_PERIPHERAL_OFFSET)
 _Static_assert(STANDARD_MAC_GP==0x20010300U,"matched shared-shell standard GP aperture");
+_Static_assert(FES_MISTER_SHELL_PERIPHERAL_OFFSET==FES_DE25_COMPUTER_PERIPHERAL_OFFSET,"matched shared-shell MiSTer GP aperture");
+_Static_assert(FES_MISTER_SHELL_ID_OFFSET==FES_DE25_COMPUTER_ID_OFFSET,"matched GP ID offset");
+_Static_assert(FES_MISTER_SHELL_VERSION_OFFSET==FES_DE25_COMPUTER_VERSION_OFFSET,"matched GP version offset");
 static struct {
     uint64_t configured, bridge;
 } standard_mac __attribute__((section(".data.fes_standard_mac")));
@@ -91,6 +95,28 @@ static int standard_mac_platform(void)
 #endif
 }
 static int mac_window_owner(unsigned);
+static int standard_gp_endpoint_ok(void)
+{
+    uint32_t id=FES_PROBE_READ32(STANDARD_MAC_GP+FES_DE25_COMPUTER_ID_OFFSET);
+    uint32_t ver=FES_PROBE_READ32(STANDARD_MAC_GP+FES_DE25_COMPUTER_VERSION_OFFSET);
+    if(id==FES_DE25_COMPUTER_IDENTITY && ver==FES_DE25_COMPUTER_VERSION){
+        uint32_t s=FES_PROBE_READ32(STANDARD_MAC_GP+FES_DE25_COMPUTER_STATUS_OFFSET);
+        return (s&~FES_DE25_COMPUTER_STATUS_BUSY)==FES_DE25_COMPUTER_STATUS_READY &&
+            !FES_PROBE_READ32(STANDARD_MAC_GP+FES_DE25_COMPUTER_FAULT_OFFSET);
+    }
+    if(id==FES_MISTER_SHELL_IDENTITY &&
+       (ver>>16)==(FES_MISTER_SHELL_VERSION>>16) &&
+       (ver&0xffffU)<=(FES_MISTER_SHELL_VERSION&0xffffU)){
+        uint32_t s=FES_PROBE_READ32(STANDARD_MAC_GP+FES_MISTER_SHELL_STATUS_OFFSET);
+        uint32_t ok_bits=FES_MISTER_SHELL_STATUS_GPO_BUSY |
+            FES_MISTER_SHELL_STATUS_VIDEO_READY |
+            FES_MISTER_SHELL_STATUS_DISPLAY_BUSY |
+            FES_MISTER_SHELL_STATUS_PICTURE_VALID;
+        return !(s&~ok_bits) &&
+            !FES_PROBE_READ32(STANDARD_MAC_GP+FES_MISTER_SHELL_FAULT_OFFSET);
+    }
+    return 0;
+}
 static int standard_mac_gp(void)
 {
     if(!mac_window_owner(WINDOW_RUNNING))return 0;
@@ -101,11 +127,7 @@ static int standard_mac_gp(void)
        memcmp(build,identity_probe.build,sizeof(build)))return 0;
     for(unsigned i=0;i<4;i++)
         if(FES_PROBE_READ32(FES_NANO_SPECTRUM48_SCANOUT_BASE+FES_NANO_SCANOUT_BUILD0+4U*i)!=build[i])return 0;
-    if(FES_PROBE_READ32(STANDARD_MAC_GP+FES_DE25_COMPUTER_ID_OFFSET)!=FES_DE25_COMPUTER_IDENTITY ||
-       FES_PROBE_READ32(STANDARD_MAC_GP+FES_DE25_COMPUTER_VERSION_OFFSET)!=FES_DE25_COMPUTER_VERSION)return 0;
-    uint32_t s=FES_PROBE_READ32(STANDARD_MAC_GP+FES_DE25_COMPUTER_STATUS_OFFSET);
-    return (s&~FES_DE25_COMPUTER_STATUS_BUSY)==FES_DE25_COMPUTER_STATUS_READY &&
-        !FES_PROBE_READ32(STANDARD_MAC_GP+FES_DE25_COMPUTER_FAULT_OFFSET) && mac_window_owner(WINDOW_RUNNING);
+    return standard_gp_endpoint_ok() && mac_window_owner(WINDOW_RUNNING);
 }
 static int standard_mac_witness(void)
 {
@@ -176,12 +198,7 @@ static int standard_window_hw_identity(void)
     for(unsigned i=0;i<4U;i++)
         if(FES_PROBE_READ32(FES_NANO_SPECTRUM48_SCANOUT_BASE+FES_NANO_SCANOUT_BUILD0+4U*i)!=identity_probe.build[i])
             return 0;
-    if(FES_PROBE_READ32(STANDARD_MAC_GP+FES_DE25_COMPUTER_ID_OFFSET)!=FES_DE25_COMPUTER_IDENTITY ||
-       FES_PROBE_READ32(STANDARD_MAC_GP+FES_DE25_COMPUTER_VERSION_OFFSET)!=FES_DE25_COMPUTER_VERSION)
-        return 0;
-    uint32_t s=FES_PROBE_READ32(STANDARD_MAC_GP+FES_DE25_COMPUTER_STATUS_OFFSET);
-    return (s&~FES_DE25_COMPUTER_STATUS_BUSY)==FES_DE25_COMPUTER_STATUS_READY &&
-        !FES_PROBE_READ32(STANDARD_MAC_GP+FES_DE25_COMPUTER_FAULT_OFFSET);
+    return standard_gp_endpoint_ok();
 }
 static int standard_mac_window_frame(struct mac_transaction *t,uint32_t *sequence)
 {

@@ -315,8 +315,10 @@ func (s *ProgramService) SetSessionDisplay(ctx context.Context, target protocol.
 	p.sessionDisplay.mu.Lock()
 	if cpuHdmiRunning {
 		if p.sessionDisplay.picture.Empty() && p.computer != nil && !p.closed {
-			if info, iErr := p.computer.Computer().ReadSessionDisplayInfo(ctx); iErr == nil {
-				p.sessionDisplay.picture = sessionDisplayPictureRect(info)
+			if sd := p.computer.SessionDisplay(); sd != nil {
+				if info, iErr := sd.ReadSessionDisplayInfo(ctx); iErr == nil {
+					p.sessionDisplay.picture = sessionDisplayPictureRect(info)
+				}
 			}
 		}
 		p.sessionDisplay.state = target

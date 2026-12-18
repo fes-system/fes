@@ -70,7 +70,8 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 		program = p.plan.state.program
 	}
 	upload := program != nil && program.role.isUploadShell()
-	standard := program != nil && program.standardCore
+	misterShell := program != nil && program.misterShell
+	standard := program != nil && program.standardCore && !misterShell
 	hasFirmware := program != nil && ((!standard && upload) || program.hasFirmware)
 	c64 := upload && !standard && program.identity.ProgrammingProfile == c64Profile
 	if standard {

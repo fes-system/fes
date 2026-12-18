@@ -403,7 +403,7 @@ func TestDE25MisterShellContract(t *testing.T) {
 		t.Fatalf("1.3 without window got %s want unsupported_interface", got)
 	}
 	halfMedia := misterShellDescriptor(3, true, false)
-	halfMedia.Interfaces = append(halfMedia.Interfaces[:len(halfMedia.Interfaces)-1])
+	halfMedia.Interfaces = halfMedia.Interfaces[:len(halfMedia.Interfaces)-1]
 	if got := ErrorCode(CheckDE25MisterShellContract(halfMedia)); got != "unsupported_interface" {
 		t.Fatalf("half media got %s want unsupported_interface", got)
 	}
