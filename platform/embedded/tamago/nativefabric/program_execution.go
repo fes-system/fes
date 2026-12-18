@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/mistershell"
 )
 
 var ErrProgramExecution = errors.New("native program service: instruction-fetch observation failed")
@@ -146,6 +148,9 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 		}
 		return check()
 	}
+	if m := p.computer.MisterShell(); m != nil {
+		return p.startMisterShellExecution(ctx, view, program, m, &o, start, &last)
+	}
 	c := p.computer.Computer()
 	if err := run(func() error { return c.Hold(ctx) }); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
@@ -264,4 +269,69 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 		p.limits.Yield()
 	}
 	return ProgramFetchObservation{}, fmt.Errorf("%w: no progress after %d observations", ErrProgramExecution, p.limits.MaxPolls)
+}
+
+func (p *programService) startMisterShellExecution(
+	ctx context.Context,
+	view ProgramServiceStatus,
+	program *selectedProgram,
+	m *mistershell.Driver,
+	o *ProgramFetchObservation,
+	start time.Time,
+	last *time.Time,
+) (ProgramFetchObservation, error) {
+	if program != nil && program.hasHPSWindow {
+		if p.hpsWindowOpen == nil {
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, errors.New("native program service: HPS window opener required for DE25 MiSTer shell"))
+		}
+		win, err := p.hpsWindowOpen(ctx, o.Generation, uint64(cg.FesDe25HpsWindowSpan))
+		if err != nil {
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
+		p.window = win
+		span := min(win.Config().Span, uint64(64<<10))
+		if err := win.ZeroGuestMemory(0, span); err != nil {
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
+	}
+	if err := m.SetButtons(ctx, 0); err != nil {
+		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+	}
+	if err := m.Start(ctx); err != nil {
+		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+	}
+	if err := m.WaitVideoReady(ctx); err != nil {
+		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+	}
+	if program != nil && len(program.tape) > 0 {
+		mediaStart := p.limits.Now()
+		if err := m.LoadMedia(ctx, program.tape); err != nil {
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
+		now := p.limits.Now()
+		if now.Before(mediaStart) {
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, computer.ErrLimit)
+		}
+		o.TapeBytes = uint32(len(program.tape))
+		o.TapeElapsedNS = int64(now.Sub(mediaStart))
+		*last = now
+		p.viewMu.Lock()
+		p.mediaUnits[0] = programMediaUnitState{
+			mounted:    true,
+			bytes:      len(program.tape),
+			sha256:     sha256HexBytes(program.tape),
+			baseSHA256: program.media0BaseSHA,
+		}
+		p.viewMu.Unlock()
+	}
+	end := p.limits.Now()
+	if end.Before(start) {
+		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, computer.ErrLimit)
+	}
+	o.Polls = 1
+	o.ElapsedNS = int64(end.Sub(start))
+	if o.TapeBytes != 0 {
+		o.ControlElapsedNS = o.ElapsedNS - o.TapeElapsedNS
+	}
+	return *o, nil
 }

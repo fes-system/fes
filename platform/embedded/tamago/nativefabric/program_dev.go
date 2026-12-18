@@ -88,6 +88,14 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 		ActiveInterfaces:   ifaces,
 		Gamepad:            gamepad,
 	}
+	if id.ABI == runtimeadmission.DE25MisterShellABIID && hasProtocolInterface(ifaces, protocol.MediaStreamInterface().ID) {
+		cps.MediaStream = &protocol.MediaStreamCapability{
+			Interface:  protocol.MediaStreamInterface(),
+			MinBytes:   1,
+			MaxBytes:   uint32(protocol.MaxMediaStreamBytes),
+			ChunkBytes: 512,
+		}
+	}
 	if devMode {
 		cps.PersistenceMode = "volatile"
 		if devPersistent && protocol.PersistentMediaStatusValid(cps) {
@@ -339,6 +347,7 @@ func (t programTarget) Capabilities(ctx context.Context) (protocol.TargetCapabil
 	profiles := []string{
 		runtimeadmission.DE25LinuxComputerProfile,
 		runtimeadmission.DE25LinuxMenuProfile,
+		runtimeadmission.DE25MisterShellProfile,
 	}
 	t.service.state.viewMu.Lock()
 	if t.service.state.prShellSession != nil {
@@ -346,15 +355,30 @@ func (t programTarget) Capabilities(ctx context.Context) (protocol.TargetCapabil
 	}
 	t.service.state.viewMu.Unlock()
 	sort.Strings(profiles)
-	return protocol.TargetCapabilities{
-		Platform:            "de25_nano",
-		ProgrammingProfiles: profiles,
-		ABIs: []protocol.RuntimeABI{{
+	misterIfaces := make([]protocol.RuntimeInterface, 0, len(runtimeadmission.DE25MisterShellInterfaces()))
+	for _, iface := range runtimeadmission.DE25MisterShellInterfaces() {
+		misterIfaces = append(misterIfaces, protocol.RuntimeInterface{ID: iface.ID, Major: iface.Major, Minor: iface.Minor})
+	}
+	sort.Slice(misterIfaces, func(i, j int) bool { return misterIfaces[i].ID < misterIfaces[j].ID })
+	abis := []protocol.RuntimeABI{
+		{
 			ID:         cg.FesComputerABIID,
 			Major:      uint16(cg.FesComputerABIMajor),
 			Minor:      uint16(cg.FesComputerExtendedAbiMinor),
 			Interfaces: ifaces,
-		}},
+		},
+		{
+			ID:         runtimeadmission.DE25MisterShellABIID,
+			Major:      runtimeadmission.DE25MisterShellABIMajor,
+			Minor:      runtimeadmission.DE25MisterShellMaxMinor,
+			Interfaces: misterIfaces,
+		},
+	}
+	sort.Slice(abis, func(i, j int) bool { return abis[i].ID < abis[j].ID })
+	return protocol.TargetCapabilities{
+		Platform:            "de25_nano",
+		ProgrammingProfiles: profiles,
+		ABIs:                abis,
 	}, nil
 }
 
@@ -467,8 +491,15 @@ func (t controllableProgramTarget) loadUploaded(ctx context.Context, size int64,
 	if err := compat.CheckArchive(uploaded.Archive, insp.PackageID); err != nil {
 		return t.Status(), apiErrorFromAdmission(err)
 	}
-	if err := runtimeadmission.CheckDE25StandardComputerContract(insp.Descriptor); err != nil {
-		return t.Status(), apiErrorFromAdmission(err)
+	switch insp.Descriptor.Target.ProgrammingProfile {
+	case runtimeadmission.DE25MisterShellProfile:
+		if err := runtimeadmission.CheckDE25MisterShellContract(insp.Descriptor); err != nil {
+			return t.Status(), apiErrorFromAdmission(err)
+		}
+	default:
+		if err := runtimeadmission.CheckDE25StandardComputerContract(insp.Descriptor); err != nil {
+			return t.Status(), apiErrorFromAdmission(err)
+		}
 	}
 
 	persistent := library && (len(uploaded.Tape) > 0 || len(uploaded.Disk) > 0)
@@ -640,6 +671,45 @@ func (t controllableProgramTarget) ClearLiveMedia(ctx context.Context, binding p
 	}
 	if err := t.backend.withInputPaused(ctx, func() error {
 		return t.service.EjectMedia(ctx, t.backend.session, 0)
+	}); err != nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "activation"}
+	}
+	return t.Status(), nil
+}
+
+func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, size int64, r io.Reader, binding protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError) {
+	if t.backend == nil || t.service == nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
+	}
+	if !binding.Valid() || binding.GameID != "" || size < 1 {
+		return t.Status(), protocol.DevelopmentMediaRequestError()
+	}
+	if err := t.backend.lockOperation(ctx); err != nil {
+		return t.Status(), apiBusyOrLockError(err)
+	}
+	defer t.backend.operation.Unlock()
+	defer t.backend.publish()
+
+	st := t.Status()
+	if !binding.Matches(st) {
+		return st, protocol.DevelopmentMediaIdentityError()
+	}
+	if !binding.AcceptsSize(st, size) {
+		return st, protocol.DevelopmentMediaRequestError()
+	}
+	if size > maxDevAtapiCdRAMBytes {
+		return st, &protocol.APIError{
+			Code:    protocol.CodeCacheFull,
+			Message: fmt.Sprintf("development media upload %d bytes exceeds %d MiB RAM limit", size, maxDevAtapiCdRAMBytes>>20),
+			Phase:   "request",
+		}
+	}
+	data, err := readExactMedia(ctx, size, r)
+	if err != nil {
+		return st, &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
+	}
+	if err := t.backend.withInputPaused(ctx, func() error {
+		return t.service.LoadMisterShellMedia(ctx, t.backend.session, data)
 	}); err != nil {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "activation"}
 	}

@@ -47,6 +47,12 @@ type LiveMediaDevelopmentController interface {
 	ClearLiveMedia(ctx context.Context, binding protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError)
 }
 
+// DevelopmentMediaController serves development blob and blob-stream upload
+// routes (/v1/development/media and /v1/development/media-stream).
+type DevelopmentMediaController interface {
+	LoadDevelopmentMedia(ctx context.Context, size int64, r io.Reader, binding protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError)
+}
+
 // CpuHdmiController serves DE25 CPU-driven HDMI capture-to-scanout control
 // (POST /v1/session/cpu-hdmi).
 type CpuHdmiController interface {
@@ -102,6 +108,8 @@ func newDevMux(
 			mux.Handle("POST /v1/development/reboot", h.authenticate(http.HandlerFunc(h.handleReboot)))
 			mux.Handle("POST /v1/development/insert-media", h.authenticate(http.HandlerFunc(h.handleInsertMedia)))
 			mux.Handle("POST /v1/development/eject-media", h.authenticate(http.HandlerFunc(h.handleEjectMedia)))
+			mux.Handle("POST /v1/development/media", h.authenticate(http.HandlerFunc(h.handleDevelopmentMedia)))
+			mux.Handle("POST /v1/development/media-stream", h.authenticate(http.HandlerFunc(h.handleDevelopmentMedia)))
 			mux.Handle("POST /v1/development/live-media", h.authenticate(http.HandlerFunc(h.handleReplaceLiveMedia)))
 			mux.Handle("POST /v1/development/clear-media", h.authenticate(http.HandlerFunc(h.handleClearLiveMedia)))
 			mux.Handle("POST /v1/session/cpu-hdmi", h.authenticate(http.HandlerFunc(h.handleCpuHdmi)))
@@ -280,6 +288,41 @@ func (h *devHandler) handleClearLiveMedia(w http.ResponseWriter, r *http.Request
 		return
 	}
 	status, apiErr := live.ClearLiveMedia(r.Context(), binding)
+	if apiErr != nil {
+		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (h *devHandler) handleDevelopmentMedia(w http.ResponseWriter, r *http.Request) {
+	extendDevDeadlines(w, devUploadDeadline)
+	binding, valid := protocol.DevelopmentMediaHeaders(r.Header)
+	limit := protocol.MaxDevelopmentMediaBytes
+	binding.Stream = r.URL.Path == "/v1/development/media-stream"
+	if binding.Stream {
+		games, bases := r.Header.Values(protocol.MediaGameHeader), r.Header.Values(protocol.MediaBaseHeader)
+		if len(games) != 0 || len(bases) != 0 {
+			if len(games) != 1 || len(bases) != 1 || !protocol.ValidMediaGameID(games[0]) || protocol.ValidateDigest(bases[0]) != nil {
+				valid = false
+			} else {
+				binding.GameID, binding.BaseMediaID = games[0], bases[0]
+			}
+		}
+		limit = binding.StreamTransportLimit()
+	}
+	if !valid || !exactDevContentType(r, "application/octet-stream") || len(r.TransferEncoding) != 0 ||
+		r.ContentLength < 1 || r.ContentLength > limit {
+		writeProtocolError(w, http.StatusBadRequest, protocol.DevelopmentMediaRequestError())
+		return
+	}
+	media, ok := h.dev.(DevelopmentMediaController)
+	if !ok {
+		writeProtocolUnsupported(w)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	status, apiErr := media.LoadDevelopmentMedia(r.Context(), r.ContentLength, r.Body, binding)
 	if apiErr != nil {
 		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
 		return

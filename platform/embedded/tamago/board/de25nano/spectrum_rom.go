@@ -59,6 +59,46 @@ func (FabricCPUTransport) WithSessionDisplayBatch(base uint64, send func(compute
 	}, send)
 }
 
+// WithMisterShellBatch brackets one fes.mister-shell GP SPI or display
+// sequence in a single device-mapping check, bounding reads and writes to the
+// documented MiSTer shell register offsets.
+func (FabricCPUTransport) WithMisterShellBatch(base uint64, send func(computer.IO) error) error {
+	if base != spectrumROMBase || send == nil {
+		return errors.New("DE25: mister-shell batch differs from the fixed aperture")
+	}
+	return arm64map.WithDeviceMapping(profileRAMStart, profileRAMSize, spectrumROMBase,
+		uint64(g.FesMisterShellSpan), func() error {
+			port := misterShellBatchPort{active: true}
+			defer func() { port.active = false }()
+			return send(&port)
+		})
+}
+
+type misterShellBatchPort struct {
+	active bool
+}
+
+func (p *misterShellBatchPort) Read32(offset uint32) (uint32, error) {
+	if !p.active || offset&3 != 0 || offset > g.FesMisterShellUartOffset {
+		return 0, errors.New("DE25: read outside the mister-shell batch")
+	}
+	return load32(spectrumROMBase + uintptr(offset)), nil
+}
+
+func (p *misterShellBatchPort) Write32(offset, value uint32) error {
+	if !p.active {
+		return errors.New("DE25: write outside the mister-shell batch")
+	}
+	switch offset {
+	case g.FesMisterShellControlOffset, g.FesMisterShellGpoOffset,
+		g.FesMisterShellDisplayOffset, g.FesMisterShellFaultOffset:
+		store32(spectrumROMBase+uintptr(offset), value)
+		return nil
+	default:
+		return errors.New("DE25: write outside the mister-shell batch")
+	}
+}
+
 const (
 	maxInputBatchWrites          = 12
 	maxSessionDisplayBatchWrites = 24
