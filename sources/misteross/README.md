@@ -224,6 +224,18 @@ RISC-V lane; `make sim-fes-riscv` checks it against an independent model and
 runs the [fes.riscv](cores/fes-riscv/README.md) system and board shell.
 `make build-fes-riscv` seals that package through the shared HIP lane.
 
+The DE25 combined client proof (`boards/de25nano/link-proof/zx81-computer/proof.py`)
+runs the runtime's DE25 computer and PR control code against the ZX81 RTL.
+`make sim-fes-de25-combined` runs it with the native client only and writes to
+`build/sim/de25-combined-native`; CI runs this target for pull requests that
+change a runtime file it compiles (the set is declared in
+`scripts/test_policy.py`). The full run, which adds the AArch64 client in the
+DE25 SDK container, produces the committed receipt
+`tests/fixtures/de25-combined-proof.json`. `boards/de25nano/link-proof/build_test.py`
+checks that receipt against the ZX81 bench inputs on every FPGA-lane run, and
+against the runtime files only in the nightly and manual full runs
+(`FES_DE25_COMBINED_RECEIPT=strict`, the default outside pull requests).
+
 The original shared Z80 CPU has NMOS and documented fast variants. Run
 `make sim-fes-z80` for standalone instruction, flag and pin timing checks; see
 [the CPU contract](cores/fes-common/rtl/z80/README.md) for interfaces and the

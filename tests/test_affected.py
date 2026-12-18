@@ -1038,6 +1038,12 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         for name in ('MAKEFLAGS', 'MFLAGS', 'FES_TOOLCHAIN_CACHE_ROOT', 'CACHE_ROOT'):
             environment.pop(name, None)
         for core in CORES:
+            if core == 'de25-combined':
+                # Its runtime inputs are the declared capture set (routed by
+                # de25_combined_proof_source, tested below) and its RTL inputs
+                # are the receipt's compiler sources, which build_test.py
+                # checks on every fpga-lane run.
+                continue
             targets = ['sim-fes-' + core]
             if core in ('sg1000', 'sms'):
                 targets.append('sim-fes-' + core + '-oss')
@@ -1362,7 +1368,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             self.assertTrue(tamago_fogcast_input('sources/FogCast/internal/input/local.go'))
 
     def test_de25_combined_proof_captured_inputs_select_the_lane_that_checks_them(self):
-        """Every captured input of the receipt must select the fpga lane.
+        """Every captured input of the receipt must reach a check of it.
 
         `boards/de25nano/link-proof/build_test.py` hashes a set of sources into
         `tests/fixtures/de25-combined-proof.json` and asserts the receipt still
@@ -1383,10 +1389,19 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             relative = path.relative_to(root).as_posix()
             with self.subTest(path=relative):
                 self.assertTrue(path.is_file(), f'{relative} is captured but missing')
-                self.assertTrue(plan([relative])['lanes']['fpga'],
-                                f'{relative} is hashed into the DE25 combined proof '
-                                'receipt but does not select the fpga lane that '
-                                'checks it')
+                result = plan([relative])
+                if relative.startswith(MODULE_ROOTS['runtime'] + '/'):
+                    # Runtime inputs run the proof itself; the nightly checks
+                    # the receipt against them.
+                    self.assertIn('de25-combined', result['cores'],
+                                  f'{relative} is compiled by the DE25 combined proof '
+                                  'but does not run it')
+                    self.assertFalse(result['lanes']['fpga'])
+                else:
+                    self.assertTrue(result['lanes']['fpga'],
+                                    f'{relative} is hashed into the DE25 combined proof '
+                                    'receipt but does not select the fpga lane that '
+                                    'checks it')
 
     def test_runtime_sources_outside_the_de25_capture_do_not_select_fpga(self):
         """The capture predicate must not widen the runtime module wholesale."""

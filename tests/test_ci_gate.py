@@ -227,6 +227,15 @@ class GateTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_plan(bad, ['coleco'])
 
+    def test_runtime_simulations_need_no_fpga_lane(self):
+        lanes = {lane: lane in ('parent', 'host', 'runtime') for lane in LANES}
+        validate_plan(lanes, ['de25-combined'])
+        require_success(results_for(('parent', 'host', 'runtime'), ('de25-combined',),
+                                    tier='smoke'), 'pull_request')
+        for cores in (['zx81'], ['de25-combined', 'zx81']):
+            with self.subTest(cores=cores), self.assertRaises(ValueError):
+                validate_plan(lanes, cores)
+
 
 class SimulationMatrixTests(unittest.TestCase):
     def test_pc386_vbe_runs_in_smoke_and_full_tiers(self):
