@@ -76,6 +76,9 @@ class SourcesTest(unittest.TestCase):
     def test_the_rom_contents_are_where_pc386_rom_reads_them(self):
         default = re.search(r'parameter ROM_HEX = "([^"]+)"', (ROOT / "cores/fes-pc386/rtl/pc386_rom.sv").read_text())
         self.assertEqual(default.group(1), quartus.ROM_HEX)
+        self.assertTrue((ROOT / quartus.FES_BIOS_LOCK).is_file())
+        fes_program = quartus.machine_program(Path("out/pc386_system.v"), "$MACHINE_SOURCES", fes_bios=True)
+        self.assertIn(quartus.FES_BIOS_HEX, fes_program)
 
     def test_machine_program_elaborates_at_the_sealed_rates(self):
         program = quartus.machine_program(Path("out/pc386_system.v"))

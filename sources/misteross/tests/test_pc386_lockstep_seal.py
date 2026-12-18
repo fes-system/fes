@@ -30,7 +30,8 @@ class OrchestratorTest(unittest.TestCase):
         self.sealer = self.root / 'cores/fes-pc386/tools/build_pc386_product.py'
         self.launcher = self.sealer.parent / 'pc386_run_lockstep.py'
         self.sealer.parent.mkdir(parents=True)
-        self.firmware = self.root / 'scripts/build_pc386_firmware.py'
+        self.firmware = self.root / 'cores/fes-pc386/firmware/fes_at/build.py'
+        self.firmware.parent.mkdir(parents=True)
         self.firmware.write_text('''import json,sys
 from pathlib import Path
 root=Path.cwd(); (root/'firmware-args.json').write_text(json.dumps(sys.argv[1:]))
@@ -69,7 +70,7 @@ with (root/'events').open('a') as f: f.write('seal\\n')
         seal = json.loads((self.root/'seal-args.json').read_text())
         # The seal checks the ROM hex but never writes it, so the firmware
         # recipe runs first (#1984 S1).
-        self.assertEqual(json.loads((self.root/'firmware-args.json').read_text()), ['--jobs', '2'])
+        self.assertEqual(json.loads((self.root/'firmware-args.json').read_text()), ['--rom'])
         self.assertEqual((self.root/'events').read_text().splitlines(), ['firmware', 'suite', 'seal'])
         self.assertEqual(suite, ['--netlist', '--cache-root', '/cache', '--gpu-router', 'CUDA'])
         report = Path(seal[seal.index('--lockstep-report') + 1])
@@ -84,7 +85,7 @@ with (root/'events').open('a') as f: f.write('seal\\n')
 
     def test_each_run_forwards_its_own_fresh_report(self):
         self.assertEqual(self.run_build(download=True, gpu_router='CUDA'), 0)
-        self.assertEqual(json.loads((self.root/'firmware-args.json').read_text()), ['--jobs', '2', '--download'])
+        self.assertEqual(json.loads((self.root/'firmware-args.json').read_text()), ['--rom', '--download'])
         self.assertEqual((self.root/'events').read_text().splitlines(), ['firmware', 'suite', 'seal'])
         suite = json.loads((self.root / 'suite-args.json').read_text())
         self.assertEqual(suite, ['--netlist', '--download', '--gpu-router', 'CUDA'])
@@ -99,7 +100,7 @@ with (root/'events').open('a') as f: f.write('seal\\n')
         self.assertEqual(first.read_text(), 'fresh')
         self.assertEqual(second.read_text(), 'fresh')
         self.assertEqual(self.run_build(download=False), 0)
-        self.assertEqual(json.loads((self.root/'firmware-args.json').read_text()), ['--jobs', '2'])
+        self.assertEqual(json.loads((self.root/'firmware-args.json').read_text()), ['--rom'])
 
     def test_product_firmware_failure_stops_before_lockstep_and_seal(self):
         self.launcher.write_text('raise AssertionError("must not run")')
