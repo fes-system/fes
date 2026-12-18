@@ -138,6 +138,8 @@ class De25PoolQueueTests(unittest.TestCase):
         env = patch.dict(os.environ, {}, clear=False)
         env.start()
         os.environ.pop("DE25_HDMI_SWITCH", None)
+        os.environ.pop("DE25_NO_CAPTURE_KITS", None)
+        os.environ.pop("DE25_CAPTURE_KITS", None)
         self.addCleanup(env.stop)
         switch = patch.object(pool, "SWITCH_FILE", Path("/no/such/de25-hdmi-switch"))
         switch.start()
@@ -322,6 +324,8 @@ class De25PoolQueueTests(unittest.TestCase):
             refused = pool.run_job(True, [sys.executable, "-c", "pass"], only="CBL")
         self.assertEqual(refused, 4)
         self.assertIn("refused: CBL", err.getvalue())
+        self.assertNotIn("flip the shared", err.getvalue())
+        self.assertNotIn("DE25_HDMI_SWITCH", err.getvalue())
         with redirect_stderr(err):
             undeclared = pool.run_job(None, [sys.executable, "-c", "pass"], only="CBL")
         self.assertEqual(undeclared, 4)
@@ -329,15 +333,79 @@ class De25PoolQueueTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             switch = Path(tmp) / "DE25_HDMI_SWITCH"
             switch.write_text("cbl\n")
+            # CBL is capture-incapable by default: switch file and env naming CBL fall back to J8G.
             with patch.object(pool, "SWITCH_FILE", switch):
-                self.assertEqual(pool.hdmi_switch(), "TRWU8CBL")
-            with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "J8G"}), patch.object(pool, "SWITCH_FILE", switch):
                 self.assertEqual(pool.hdmi_switch(), "TRWU8J8G")
-        with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "TRWU8CBL"}):
-            self.assertEqual(pool.hdmi_switch(), "TRWU8CBL")
-            self.assertEqual(pool.choose_board(True, ("TRWU8J8G", "TRWU8CBL")), "TRWU8CBL")
+            with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "TRWU8CBL"}):
+                self.assertEqual(pool.hdmi_switch(), "TRWU8J8G")
+                self.assertEqual(pool.choose_board(True, ("TRWU8J8G", "TRWU8CBL")), "TRWU8J8G")
+            # Once CBL is marked capture-capable (DE25_NO_CAPTURE_KITS=""), CBL can take the switch.
+            with patch.dict(os.environ, {"DE25_NO_CAPTURE_KITS": ""}):
+                with patch.object(pool, "SWITCH_FILE", switch):
+                    self.assertEqual(pool.hdmi_switch(), "TRWU8CBL")
+                with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "J8G"}), patch.object(pool, "SWITCH_FILE", switch):
+                    self.assertEqual(pool.hdmi_switch(), "TRWU8J8G")
+                with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "TRWU8CBL"}):
+                    self.assertEqual(pool.hdmi_switch(), "TRWU8CBL")
+                    self.assertEqual(pool.choose_board(True, ("TRWU8J8G", "TRWU8CBL")), "TRWU8CBL")
         with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "J8G"}):
             self.assertEqual(pool.hdmi_switch(), "TRWU8J8G")
+
+    def test_capture_capability_refusal_and_env_precedence(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="fes-pool-capflag-") as tmp:
+            sdir = Path(tmp)
+            for serial in ("TRWU8J8G", "TRWU8CBL", "TRWU8NEW"):
+                (sdir / f"de25-{serial}-STATUS.md").write_text("## KIT D25 FREE (baseline verified)\n")
+
+            with patch.dict(os.environ, {"DE25_KIT_STATUS_DIR": str(sdir)}):
+                boards = pool.discover_boards()
+                self.assertTrue(boards["TRWU8J8G"]["capture_capable"])
+                self.assertFalse(boards["TRWU8CBL"]["capture_capable"])
+                self.assertTrue(boards["TRWU8NEW"]["capture_capable"])
+
+                # (a) J8G busy + CBL free (CBL incapable) -> no flip advice, waits for J8G.
+                note_cbl = pool.refusal(True, ("TRWU8CBL",))
+                self.assertIn("J8G", note_cbl)
+                self.assertIn("CBL", note_cbl)
+                self.assertIn("Waiting for J8G", note_cbl)
+                self.assertNotIn("flip the shared HDMI switch", note_cbl)
+                self.assertNotIn("DE25_HDMI_SWITCH", note_cbl)
+
+                # (b) J8G busy + CBL free with DE25_NO_CAPTURE_KITS="" -> flip advice returns.
+                with patch.dict(os.environ, {"DE25_NO_CAPTURE_KITS": ""}):
+                    self.assertTrue(pool.discover_boards()["TRWU8CBL"]["capture_capable"])
+                    note_cbl_cap = pool.refusal(True, ("TRWU8CBL",))
+                    self.assertIn("flip the shared HDMI switch to CBL", note_cbl_cap)
+                    self.assertIn("DE25_HDMI_SWITCH=CBL", note_cbl_cap)
+
+                # (c) J8G busy + NEW free (alone or alongside incapable CBL) -> flip advice names NEW.
+                note_new_only = pool.refusal(True, ("TRWU8NEW",))
+                self.assertIn("flip the shared HDMI switch to NEW", note_new_only)
+                self.assertIn("DE25_HDMI_SWITCH=NEW", note_new_only)
+                note_both = pool.refusal(True, ("TRWU8CBL", "TRWU8NEW"))
+                self.assertIn("flip the shared HDMI switch to NEW", note_both)
+                self.assertIn("DE25_HDMI_SWITCH=NEW", note_both)
+
+                # (d) hdmi_switch ignores an incapable kit named by DE25_HDMI_SWITCH.
+                with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "CBL"}):
+                    self.assertEqual(pool.hdmi_switch(), "TRWU8J8G")
+                with patch.dict(os.environ, {"DE25_NO_CAPTURE_KITS": "CBL,NEW", "DE25_HDMI_SWITCH": "NEW"}):
+                    self.assertEqual(pool.hdmi_switch(), "TRWU8J8G")
+                    note_both_incap = pool.refusal(True, ("TRWU8CBL", "TRWU8NEW"))
+                    self.assertIn("Waiting for J8G", note_both_incap)
+                    self.assertNotIn("flip the shared HDMI switch", note_both_incap)
+                    self.assertNotIn("DE25_HDMI_SWITCH", note_both_incap)
+
+                # DE25_CAPTURE_KITS overrides DE25_NO_CAPTURE_KITS and DEFAULT_NO_CAPTURE_SERIALS.
+                with patch.dict(os.environ, {
+                    "DE25_NO_CAPTURE_KITS": "CBL,NEW",
+                    "DE25_CAPTURE_KITS": "NEW",
+                    "DE25_HDMI_SWITCH": "J8G",
+                }):
+                    self.assertFalse(pool.is_capture_capable("TRWU8J8G"))
+                    self.assertFalse(pool.is_capture_capable("TRWU8CBL"))
+                    self.assertTrue(pool.is_capture_capable("TRWU8NEW"))
+                    self.assertEqual(pool.hdmi_switch(), "TRWU8NEW")
 
     def test_release_text_trusts_verified_restore_and_untouched_preflight(self) -> None:
         with tempfile.TemporaryDirectory(prefix="fes-pool-release-verdict-") as tmp:
