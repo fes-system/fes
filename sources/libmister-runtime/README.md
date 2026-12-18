@@ -122,6 +122,12 @@ A port requires `fes.gamepad` 1.0: the pad reaches the core's joystick 0 (user
 I/O 0x02), its directions on upstream's bits 0-3 and each button on the J1 bit
 that the core's `jn` line names for it, as Main_MiSTer maps a pad (the J1
 names when there is no `jn` line).
+A file goes to the core's first file entry as Main_MiSTer sends it. For a core
+whose configuration string names SNES, `MisterSnesImage` first does what Main's
+`support/snes/snes.cpp` does for a ROM file: a 512-byte block naming the map,
+chip, ROM and RAM sizes and region, then the ROM without a copier header,
+mirrored up to a power of two. Like Main, it leaves the block empty for a
+Sufami Turbo cartridge loaded on its own at offset zero.
 Packages on `fes.mister-shell` 1.0–1.2 select the `allocated_scanout` overlay,
 and session display binds through the shell's own DISPLAY/REPLY command channel
 (`De25MisterShellDisplay`, one display-plane command in flight). Packages on
