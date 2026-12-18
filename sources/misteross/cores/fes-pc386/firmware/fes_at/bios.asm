@@ -149,6 +149,7 @@ post:
     jne .equip_done
     or byte [0x410], 0x40
 .equip_done:
+    call detect_serial
     mov al, 0x17
     call cmos_read
     mov [es:ext_kib], al
@@ -465,9 +466,6 @@ equipment:
 memory:
     mov ax, 639
     iret
-serial:
-    mov ah, 0x80                    ; timeout, no UART
-    iret
 printer:
     mov ah, 1                       ; timeout, no LPT
     iret
@@ -489,6 +487,7 @@ failure:
 %include "disk.inc"
 %include "floppy.inc"
 %include "cdrom.inc"
+%include "serial.inc"
 %include "keyboard.inc"
 %include "video.inc"
 %include "setup.inc"

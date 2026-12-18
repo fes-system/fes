@@ -6,6 +6,7 @@
 //   061 port B        070-071 RTC      080 POST             081-08F DMA pages
 //   092 port A        0A0-0A1 PIC 2    0C0-0DF DMA 2        1F0-1F7, 3F6 ATA
 //   3F2, 3F4, 3F5, 3F7 floppy controller (pc386_fdc: IRQ 6, DMA channel 2)
+//   3F8-3FF COM1 UART (pc386_uart: NS16550A, IRQ 4)
 //   220-22F or 240-24F, 388-389 sound port                  3B0-3DF VGA port
 //   400-403, 500, E9 debug sink                             anything else FFh
 //
@@ -208,6 +209,7 @@ module pc386_at_core #(
     wire select_atapi_control = io_cycle && port == 16'h0376;
     wire select_gameport = io_cycle && port[15:3] == 13'h0040;
     wire select_fdc = io_cycle && port[15:3] == 13'h007e && (port[2:0] == 3'd2 || port[2] && port[1:0] != 2'd2);
+    wire select_uart = io_cycle && port[15:3] == 13'h007f;
     wire select_sound = io_cycle && (port[15:4] == {4'h0, sb_base_high} || port[15:1] == 15'h01c4);
     wire select_debug = io_cycle && ((port >= 16'h0400 && port <= 16'h0403) || port == 16'h0500 || port == 16'h00e9);
     wire access = cycle_access && io_cycle;
@@ -231,14 +233,14 @@ module pc386_at_core #(
     assign sound_wdata = cycle_wdata[7:0];
 
     // ---- Interrupts -------------------------------------------------------
-    wire pit_out0, pit_out1, pit_out2, irq1, irq6, irq12, irq8, irq14, irq15;
+    wire pit_out0, pit_out1, pit_out2, irq1, irq4, irq6, irq12, irq8, irq14, irq15;
     wire [7:0] pic_data;
     pc386_pic pic (
         .clk(clk), .reset(reset),
         .master_cs(cycle_cs && select_pic1), .slave_cs(cycle_cs && select_pic2),
         .read_strobe(read_strobe), .write_strobe(write_strobe), .inta_strobe(inta_strobe),
         .a0(port[0]), .wdata(cycle_wdata[7:0]), .rdata(pic_data),
-        .irq(device_irq | {irq15, irq14, 1'b0, irq12, 3'b000, irq8, 1'b0, irq6, 4'b0000, irq1, pit_out0}),
+        .irq(device_irq | {irq15, irq14, 1'b0, irq12, 3'b000, irq8, 1'b0, irq6, 1'b0, irq4, 2'b00, irq1, pit_out0}),
         .intr(intr)
     );
 
@@ -538,6 +540,19 @@ module pc386_at_core #(
         .controller_buttons(controller_buttons), .rdata(gameport_data)
     );
 
+    // ---- COM1 UART (3F8h-3FFh, IRQ 4) ---------------------------------------
+    wire [7:0] uart_data;
+    /* verilator lint_off PINCONNECTEMPTY */
+    pc386_uart #(.US_N(US_N), .US_D(US_D)) uart (
+        .clk(clk), .reset(reset),
+        .access(access && select_uart), .write(cycle_write), .address(port[2:0]),
+        .wdata(cycle_wdata[7:0]), .rdata(uart_data), .irq(irq4),
+        .rx_valid(1'b0), .rx_byte(8'h00),
+        .cts_in(1'b0), .dsr_in(1'b0), .ri_in(1'b0), .dcd_in(1'b0),
+        .tx_valid(), .tx_byte(), .dtr_out(), .rts_out()
+    );
+    /* verilator lint_on PINCONNECTEMPTY */
+
     // ---- Read data ----------------------------------------------------------
     always @* begin
         cycle_rdata = 16'hffff;
@@ -553,6 +568,7 @@ module pc386_at_core #(
         else if (select_ata_block || select_ata_control) cycle_rdata = ata_data;
         else if (select_atapi_block || select_atapi_control) cycle_rdata = atapi_data;
         else if (select_gameport) cycle_rdata = {8'hff, gameport_data};
+        else if (select_uart) cycle_rdata = {8'hff, uart_data};
         else if (select_fdc) cycle_rdata = {8'hff, fdc_data};
         else if (select_sound) cycle_rdata = {8'hff, sound_rdata};
     end
