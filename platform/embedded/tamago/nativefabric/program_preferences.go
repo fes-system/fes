@@ -58,6 +58,55 @@ func (p *ProgramPreferences) ReadPreferences() ([]byte, error) {
 	return bytes.Clone(p.data), nil
 }
 
+func isBootstrapHomeSentinel(raw []byte) bool {
+	trimmed := bytes.TrimRight(bytes.TrimSpace(raw), "\x00")
+	if len(trimmed) == 0 {
+		return true
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(trimmed, &fields); err != nil || len(fields) == 0 {
+		return true
+	}
+	homeStr, _ := fields["home"].(string)
+	homeNorm := strings.ToLower(strings.TrimSpace(homeStr))
+	if homeNorm != "library" && homeNorm != "grid" {
+		return false
+	}
+	for k := range fields {
+		if k != "home" && k != "attract_enabled" {
+			return false
+		}
+	}
+	return true
+}
+
+// PromoteBootstrapHome normalizes an unconfigured or bootstrap-sentinel
+// preference record to "home":"rooms" in RAM without marking SD writes
+// pending, so subsequent tenfoot preference writes (such as setup_step,
+// setup_done, or update_channel) do not freeze "home":"library" onto SD
+// and disable Rooms Home on the next boot. Explicit user-saved preferences
+// (including explicit "home":"library") are left untouched.
+func (p *ProgramPreferences) PromoteBootstrapHome(homeRoom string) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !isBootstrapHomeSentinel(p.data) {
+		return
+	}
+	fields := map[string]any{
+		"home":            "rooms",
+		"attract_enabled": false,
+	}
+	if room := strings.TrimSpace(homeRoom); room != "" {
+		fields["home_room"] = room
+	}
+	if encoded, err := json.Marshal(fields); err == nil {
+		p.data = encoded
+	}
+}
+
 // ResolveNativeHome returns whether Tenfoot's modern Rooms home should be
 // enabled on bare-metal TamaGo and which home room ID to open. Unconfigured
 // cards (absent preferences or the uncustomized SD-image bootstrap sentinel
@@ -72,11 +121,11 @@ func (p *ProgramPreferences) ResolveNativeHome() (bool, string) {
 	p.mu.Lock()
 	raw := bytes.Clone(p.data)
 	p.mu.Unlock()
-	if len(raw) == 0 {
+	if isBootstrapHomeSentinel(raw) {
 		return true, defaultHomeRoom
 	}
 	var fields map[string]any
-	if err := json.Unmarshal(bytes.TrimRight(raw, "\x00"), &fields); err != nil || len(fields) == 0 {
+	if err := json.Unmarshal(bytes.TrimRight(bytes.TrimSpace(raw), "\x00"), &fields); err != nil || len(fields) == 0 {
 		return true, defaultHomeRoom
 	}
 	homeStr, _ := fields["home"].(string)
@@ -90,12 +139,7 @@ func (p *ProgramPreferences) ResolveNativeHome() (bool, string) {
 		}
 		return true, room
 	case "library", "grid":
-		for k := range fields {
-			if k != "home" && k != "attract_enabled" {
-				return false, ""
-			}
-		}
-		return true, defaultHomeRoom
+		return false, ""
 	default:
 		return false, ""
 	}
