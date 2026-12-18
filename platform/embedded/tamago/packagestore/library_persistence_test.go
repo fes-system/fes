@@ -404,3 +404,52 @@ func TestMediaRecordLifecycleInspectSaveExportDiscardAndDiskImages(t *testing.T)
 		t.Fatalf("StageDiskImage ErrNoSpace = %v want ErrNoSpace", err)
 	}
 }
+
+func TestOpenBaseImageProtectedFromEvictionAndOverwrite(t *testing.T) {
+	ctx := context.Background()
+	fsys := newWritableMemFS(4 << 30)
+	lease := &uploadTestLease{r: sdcontrol.Receipt{Owner: 12, Generation: 1, Active: true, Prepared: true}}
+	store, err := New(fsys, lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetLibraryDataRoots(FESData3CoreDataRoot, FESData3MediaDataRoot, FESData3StagedDiskImagesRoot); err != nil {
+		t.Fatal(err)
+	}
+	mountedImg := bytes.Repeat([]byte{0x44}, 1<<20)
+	mountedSHA := sha256Hex(mountedImg)
+	if _, err := store.StageDiskImage(ctx, mountedSHA, int64(len(mountedImg)), bytes.NewReader(mountedImg)); err != nil {
+		t.Fatalf("StageDiskImage(mounted) = %v", err)
+	}
+	_, closer, err := store.OpenBaseImage(ctx, TapeRequest{
+		Path:   store.DiskImagePath(mountedSHA),
+		Format: AtaDiskFormat,
+		SHA256: mountedSHA,
+		Size:   int64(len(mountedImg)),
+	})
+	if err != nil {
+		t.Fatalf("OpenBaseImage = %v", err)
+	}
+	if _, err := store.StageDiskImage(ctx, mountedSHA, int64(len(mountedImg)), bytes.NewReader(mountedImg)); !errors.Is(err, ErrBusy) {
+		t.Fatalf("StageDiskImage(open mounted SHA) = %v, want ErrBusy", err)
+	}
+	if err := store.RemoveStagedDiskImage(ctx, mountedSHA); !errors.Is(err, ErrBusy) {
+		t.Fatalf("RemoveStagedDiskImage(open mounted SHA) = %v, want ErrBusy", err)
+	}
+	for i := 0; i < 6; i++ {
+		other := bytes.Repeat([]byte{byte(0x80 + i)}, 1<<20)
+		otherSHA := sha256Hex(other)
+		if _, err := store.StageDiskImage(ctx, otherSHA, int64(len(other)), bytes.NewReader(other)); err != nil {
+			t.Fatalf("StageDiskImage(other %d) = %v", i, err)
+		}
+	}
+	if probe, err := store.ProbeDiskImage(ctx, mountedSHA); err != nil || !probe.Staged {
+		t.Fatalf("expected open base image to survive eviction, probe=%+v err=%v", probe, err)
+	}
+	if err := closer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RemoveStagedDiskImage(ctx, mountedSHA); err != nil {
+		t.Fatalf("RemoveStagedDiskImage after Close = %v", err)
+	}
+}

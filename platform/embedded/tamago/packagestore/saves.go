@@ -148,12 +148,14 @@ func readExactAt(r io.Reader, p []byte) (int, error) {
 func (b *fsBaseImage) Size() int64 { return b.size }
 func (b *fsBaseImage) Close() error {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.file == nil {
+	file := b.file
+	b.file = nil
+	b.mu.Unlock()
+	if file == nil {
 		return nil
 	}
-	err := b.file.Close()
-	b.file = nil
+	err := file.Close()
+	b.store.releaseOpenBasePath(b.path)
 	return err
 }
 
@@ -199,6 +201,7 @@ func (s *Store) OpenBaseImage(ctx context.Context, req TapeRequest) (img atapage
 	}
 	ra, _ := f.(io.ReaderAt)
 	rs, _ := f.(io.ReadSeeker)
+	s.retainOpenBasePathLocked(req.Path)
 	wrapped := &fsBaseImage{store: s, path: req.Path, file: f, ra: ra, rs: rs, size: info.Size()}
 	return wrapped, wrapped, nil
 }

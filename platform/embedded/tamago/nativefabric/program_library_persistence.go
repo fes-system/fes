@@ -133,6 +133,8 @@ func apiErrorFromStore(err error, noSpaceMsg string) *protocol.APIError {
 			msg = noSpaceMsg
 		}
 		return &protocol.APIError{Code: protocol.CodeCacheFull, Message: msg, Phase: "request"}
+	case errors.Is(err, packagestore.ErrBusy):
+		return &protocol.APIError{Code: protocol.CodeBusy, Message: err.Error(), Phase: "request"}
 	case errors.Is(err, block.ErrReadOnly):
 		return &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "persistence"}
 	default:
@@ -232,6 +234,9 @@ func (t programTarget) inspectCoreData(ctx context.Context, size int64, r io.Rea
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if fErr := t.service.state.flushPendingPersistenceLocked(ctx); fErr != nil && t.service.state.hasPendingCoreCaptureFor(desc.Core.ID, gameID) {
+		return protocol.CoreDataInspection{}, &protocol.APIError{Code: protocol.CodeSaveFailed, Message: fErr.Error(), Phase: "save"}
+	}
 	switch {
 	case pong:
 		rec, err := store.ReadCoreData(ctx, desc.Core.ID)
@@ -301,6 +306,9 @@ func (t programTarget) InspectMediaRecord(ctx context.Context, id protocol.Media
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if fErr := t.service.state.flushPendingPersistenceLocked(ctx); fErr != nil && t.service.state.hasPendingMediaCaptureFor(id) {
+		return protocol.MediaRecord{}, &protocol.APIError{Code: protocol.CodeSaveFailed, Message: fErr.Error(), Phase: "save"}
+	}
 	rec, err := store.InspectMediaRecord(ctx, id)
 	if err != nil {
 		return protocol.MediaRecord{}, apiErrorFromStore(err, "")
@@ -319,6 +327,9 @@ func (t programTarget) ExportMediaRecord(ctx context.Context, d protocol.MediaRe
 	defer unlock()
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if fErr := t.service.state.flushPendingPersistenceLocked(ctx); fErr != nil && t.service.state.hasPendingMediaCaptureFor(d.MediaRecordIdentity) {
+		return nil, &protocol.APIError{Code: protocol.CodeSaveFailed, Message: fErr.Error(), Phase: "save"}
 	}
 	data, err := store.ExportMediaRecord(ctx, d)
 	if err != nil {
@@ -408,6 +419,9 @@ func (t controllableProgramTarget) UpdateCoreSettings(ctx context.Context, size 
 	defer unlock()
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if fErr := p.flushPendingPersistenceLocked(ctx); fErr != nil && p.hasPendingCoreCaptureFor(desc.Core.ID, update.GameID) {
+		return protocol.CoreDataInspection{}, &protocol.APIError{Code: protocol.CodeSaveFailed, Message: fErr.Error(), Phase: "save"}
 	}
 	switch {
 	case pong:
@@ -543,6 +557,9 @@ func (t controllableProgramTarget) DiscardMediaRecord(ctx context.Context, d pro
 	defer unlock()
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if fErr := p.flushPendingPersistenceLocked(ctx); fErr != nil && p.hasPendingMediaCaptureFor(d.MediaRecordIdentity) {
+		return protocol.MediaRecord{}, &protocol.APIError{Code: protocol.CodeSaveFailed, Message: fErr.Error(), Phase: "save"}
 	}
 	rec, err := store.DiscardMediaRecord(ctx, d)
 	if err != nil {

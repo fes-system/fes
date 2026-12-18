@@ -15,6 +15,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
 	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
@@ -427,5 +428,80 @@ func TestLibraryPersistenceVolatileDiskImagesAndZX81Tape(t *testing.T) {
 	}
 	if _, stopErr := target.Stop(ctx); stopErr != nil {
 		t.Fatalf("Stop = %v", stopErr)
+	}
+}
+
+func TestLibraryPersistenceStopRetainsPendingCapturesAcrossNoSpace(t *testing.T) {
+	ctx, r, target, pcxtPort, fsWrap, pcxtPkg, pcxtROM, pcxtPkgID := setupDevPcxtPersistenceHarness(t)
+
+	romInEmpty, err := corepackage.WriteROMInput(corepackage.ROMInput{Package: pcxtPkg, ROM: pcxtROM})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stLoad, apiErr := target.LoadLibraryMachineCore(ctx, int64(len(romInEmpty)), bytes.NewReader(romInEmpty), pcxtPkgID, protocol.LibraryMachineBinding{
+		GameID: "pcxt-full",
+	})
+	if apiErr != nil || stLoad.State != protocol.StateActive || stLoad.CorePackage == nil {
+		t.Fatalf("LoadLibraryMachineCore = %+v err=%v", stLoad, apiErr)
+	}
+
+	floppy := bytes.Repeat([]byte{0x61}, 368640)
+	floppySum := sha256.Sum256(floppy)
+	baseID := hex.EncodeToString(floppySum[:])
+	insSt, apiErr := target.InsertLibraryMedia(ctx, int64(len(floppy)), bytes.NewReader(floppy), protocol.LibraryMediaBinding{
+		MediaUnitBinding: protocol.MediaUnitBinding{
+			PackageID:  pcxtPkgID,
+			Generation: stLoad.CorePackage.Generation,
+			Unit:       0,
+		},
+		GameID:      "pcxt-full",
+		BaseMediaID: baseID,
+	})
+	if apiErr != nil || insSt.CorePackage == nil || insSt.CorePackage.MediaUnits[0].Persistence == nil || insSt.CorePackage.MediaUnits[0].Persistence.BaseMediaID != baseID {
+		t.Fatalf("InsertLibraryMedia = %+v err=%v", insSt, apiErr)
+	}
+
+	// Simulate dirty machine words and dirty unit-0 floppy, then fill storage before Stop.
+	pcxtPort.dataWrite = true
+	pcxtPort.dataWords[0] = 1
+	pcxtPort.dataWords[1] = 2
+	pcxtPort.mediaUnits[0].dirty = true
+	pcxtPort.mediaUnits[0].data[0] = 0xcc
+	fsWrap.failWrite = fat.ErrNoSpace
+
+	stStop, stopErr := target.Stop(ctx)
+	if stopErr == nil || stopErr.Code != protocol.CodeSaveFailed {
+		t.Fatalf("Stop with ErrNoSpace = (%+v, %+v), want CodeSaveFailed", stStop, stopErr)
+	}
+	if cur := r.f.s.Status(); cur.State != ProgramReady {
+		t.Fatalf("expected service to stay ProgramReady after recoverable Stop ErrNoSpace, got %s", cur.State)
+	}
+
+	// While storage cannot accept the retained captures, launching a new core must fail cleanly.
+	if _, lErr := target.LoadLibraryCore(ctx, int64(len(romInEmpty)), bytes.NewReader(romInEmpty), pcxtPkgID); lErr == nil {
+		t.Fatalf("expected LoadLibraryCore to refuse while pending captures remain unflushed")
+	}
+
+	// Repair storage and retry Stop: retained captures flush cleanly without losing updates.
+	fsWrap.failWrite = nil
+	if stRetry, retryErr := target.Stop(ctx); retryErr != nil || stRetry.State != protocol.StateIdle {
+		t.Fatalf("Stop retry after clearing ErrNoSpace = (%+v, %+v)", stRetry, retryErr)
+	}
+	if cur := r.f.s.Status(); cur.Error != "" {
+		t.Fatalf("expected cleared service error after retry Stop, got %q", cur.Error)
+	}
+
+	recID := protocol.MediaRecordIdentity{CoreID: "fes.pcxt-dos", GameID: "pcxt-full", BaseMediaID: baseID, Unit: 0}
+	rec, inspErr := target.InspectMediaRecord(ctx, recID)
+	if inspErr != nil || rec.State != protocol.MediaRecordPresent || !rec.Changed {
+		t.Fatalf("InspectMediaRecord after retry = (%+v, %+v)", rec, inspErr)
+	}
+	exported, expErr := target.ExportMediaRecord(ctx, protocol.MediaRecordDiscard{MediaRecordIdentity: recID, ExpectedRevision: rec.Revision})
+	if expErr != nil || len(exported) != len(floppy) || exported[0] != 0xcc {
+		t.Fatalf("ExportMediaRecord after retry len=%d first=%#x err=%v", len(exported), exported[0], expErr)
+	}
+	gInsp, gErr := target.InspectGameCoreData(ctx, int64(len(romInEmpty)), bytes.NewReader(romInEmpty), pcxtPkgID, "pcxt-full")
+	if gErr != nil || gInsp.PcxtMachine == nil || gInsp.PcxtMachine.VideoCard != 1 || gInsp.PcxtMachine.MonoTint != 2 {
+		t.Fatalf("InspectGameCoreData after retry = (%+v, %+v)", gInsp, gErr)
 	}
 }

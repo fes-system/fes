@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"path"
 	"runtime"
 	"sync"
 
@@ -69,6 +70,7 @@ type Store struct {
 	coreDataRoot     string
 	mediaDataRoot    string
 	diskImagesRoot   string
+	openBasePaths    map[string]int
 }
 
 // Selection contains only privately retained archive/linker bytes. No open
@@ -158,6 +160,41 @@ func (h *Handoff) SameStore(other *Handoff) bool {
 // current lease, resume storage or grant fabric access.
 func (s *Store) OwnsHandoff(h *Handoff) bool {
 	return s != nil && h != nil && h.store == s && h.selection != nil
+}
+
+func (s *Store) retainOpenBasePathLocked(p string) {
+	if s == nil || p == "" {
+		return
+	}
+	p = path.Clean(p)
+	if s.openBasePaths == nil {
+		s.openBasePaths = make(map[string]int)
+	}
+	s.openBasePaths[p]++
+}
+
+func (s *Store) isOpenBasePathLocked(p string) bool {
+	if s == nil || p == "" || len(s.openBasePaths) == 0 {
+		return false
+	}
+	return s.openBasePaths[path.Clean(p)] > 0
+}
+
+func (s *Store) releaseOpenBasePath(p string) {
+	if s == nil || p == "" {
+		return
+	}
+	p = path.Clean(p)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.openBasePaths == nil {
+		return
+	}
+	if n := s.openBasePaths[p]; n <= 1 {
+		delete(s.openBasePaths, p)
+	} else {
+		s.openBasePaths[p] = n - 1
+	}
 }
 
 func (h *Handoff) Receipt() sdcontrol.Receipt {

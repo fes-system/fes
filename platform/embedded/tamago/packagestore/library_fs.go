@@ -37,6 +37,8 @@ var (
 	ErrDigestMismatch = errors.New("package store: digest differs from expected")
 	// ErrNoSpace indicates insufficient writable storage space.
 	ErrNoSpace = errors.New("package store: insufficient storage space")
+	// ErrBusy indicates a resource is currently mounted/open and cannot be evicted or overwritten.
+	ErrBusy = errors.New("package store: resource is currently in use")
 )
 
 type writableLibraryFS interface {

@@ -2,6 +2,7 @@
 package nativefabric
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	stdimage "image"
 	"io"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -151,10 +153,14 @@ type programService struct {
 	dataGameID        string
 	dataLayoutID      string
 	dataRevision      string
-	launchOptions     *LibraryLaunchOptions
-	pendingZX81Tape   []byte
-	pendingZX81Frozen bool
-	mediaUnits        [4]programMediaUnitState
+	launchOptions        *LibraryLaunchOptions
+	pendingZX81Tape      []byte
+	pendingZX81Frozen    bool
+	pendingMu            sync.Mutex
+	pendingFlushMu       sync.Mutex
+	pendingCoreCaptures  []pendingCoreCapture
+	pendingMediaCaptures []pendingMediaCapture
+	mediaUnits           [4]programMediaUnitState
 	skipPersistence   bool
 	devMode           bool
 	devPersistent     bool
@@ -193,6 +199,143 @@ type LibraryLaunchOptions struct {
 	ATADisk    *StagedATADiskLaunch
 	Floppies   []StagedFloppyLaunch
 	CD         *StagedCDLaunch
+}
+
+type pendingCoreCapture struct {
+	coreID      string
+	gameID      string
+	layoutID    string
+	expectedRev string
+	words       []uint16
+}
+
+type pendingMediaCapture struct {
+	id          protocol.MediaRecordIdentity
+	layoutID    string
+	expectedRev string
+	data        []byte
+}
+
+func (p *programService) enqueuePendingCoreCapture(cap pendingCoreCapture) {
+	cap.words = slices.Clone(cap.words)
+	p.pendingMu.Lock()
+	defer p.pendingMu.Unlock()
+	for i, existing := range p.pendingCoreCaptures {
+		if existing.coreID == cap.coreID && existing.gameID == cap.gameID && existing.layoutID == cap.layoutID {
+			p.pendingCoreCaptures[i] = cap
+			return
+		}
+	}
+	p.pendingCoreCaptures = append(p.pendingCoreCaptures, cap)
+}
+
+func (p *programService) enqueuePendingMediaCapture(cap pendingMediaCapture) {
+	cap.data = bytes.Clone(cap.data)
+	p.pendingMu.Lock()
+	defer p.pendingMu.Unlock()
+	for i, existing := range p.pendingMediaCaptures {
+		if existing.id == cap.id {
+			p.pendingMediaCaptures[i] = cap
+			return
+		}
+	}
+	p.pendingMediaCaptures = append(p.pendingMediaCaptures, cap)
+}
+
+func (p *programService) hasPendingCoreCaptureFor(coreID, gameID string) bool {
+	p.pendingMu.Lock()
+	defer p.pendingMu.Unlock()
+	for _, c := range p.pendingCoreCaptures {
+		if c.coreID == coreID && (gameID == "" || c.gameID == gameID) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *programService) hasPendingMediaCaptureFor(id protocol.MediaRecordIdentity) bool {
+	p.pendingMu.Lock()
+	defer p.pendingMu.Unlock()
+	for _, m := range p.pendingMediaCaptures {
+		if m.id == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *programService) flushPendingPersistenceLocked(ctx context.Context) error {
+	if p == nil || p.store == nil {
+		return nil
+	}
+	p.pendingFlushMu.Lock()
+	defer p.pendingFlushMu.Unlock()
+	p.pendingMu.Lock()
+	cores := append([]pendingCoreCapture(nil), p.pendingCoreCaptures...)
+	media := append([]pendingMediaCapture(nil), p.pendingMediaCaptures...)
+	p.pendingMu.Unlock()
+	if len(cores) == 0 && len(media) == 0 {
+		return nil
+	}
+	var remCores []pendingCoreCapture
+	var remMedia []pendingMediaCapture
+	var firstErr error
+	for _, c := range cores {
+		var saveErr error
+		if c.gameID != "" {
+			_, saveErr = p.store.WriteGameCoreData(ctx, c.coreID, c.gameID, c.layoutID, c.expectedRev, c.words)
+		} else if len(c.words) >= 2 {
+			_, saveErr = p.store.WriteCoreData(ctx, c.coreID, c.expectedRev, protocol.PaddleSpeed(c.words[0]), c.words[1])
+		}
+		if saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+			remCores = append(remCores, c)
+			if firstErr == nil {
+				firstErr = saveErr
+			}
+		}
+	}
+	for _, m := range media {
+		_, saveErr := p.store.SaveMediaRecord(ctx, m.id, m.layoutID, m.expectedRev, m.data)
+		if saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+			remMedia = append(remMedia, m)
+			if firstErr == nil {
+				firstErr = saveErr
+			}
+		}
+	}
+	p.pendingMu.Lock()
+	p.pendingCoreCaptures = remCores
+	p.pendingMediaCaptures = remMedia
+	p.pendingMu.Unlock()
+	if len(remCores) == 0 && len(remMedia) == 0 {
+		p.viewMu.Lock()
+		if p.view.State == ProgramReady {
+			p.view.Error = ""
+		}
+		p.viewMu.Unlock()
+	}
+	return firstErr
+}
+
+// FlushPendingPersistence retries publishing any unsaved canonical core or media
+// captures retained across a prior recoverable storage failure during Stop.
+func (s *ProgramService) FlushPendingPersistence(ctx context.Context) error {
+	if s == nil || s.state == nil {
+		return ErrProgramSession
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	p := s.state
+	unlock := p.lockSharedStorage()
+	defer unlock()
+	err := p.flushPendingPersistenceLocked(ctx)
+	if err != nil {
+		if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {
+			return errors.Join(err, leaseErr)
+		}
+	}
+	return err
 }
 
 // ErrMediaBusy reports that a media path is currently held by the active core session.
@@ -550,6 +693,9 @@ func (s *ProgramService) launchWithRetainer(
 	releaseStorage := sync.OnceFunc(p.lockSharedStorage())
 	defer releaseStorage()
 	err = p.checkpointPreferences(ctx)
+	if err == nil {
+		err = p.flushPendingPersistenceLocked(ctx)
+	}
 	if trace := p.launchTrace; trace != nil {
 		trace(view, "preferences-complete", err)
 	}
@@ -757,7 +903,16 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	defer p.finishNetwork(&result)
 	view.State = ProgramReturning
 	p.publish(view)
-	control, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	finishTimeout := 5 * time.Second
+	if !p.skipPersistence {
+		for u := 0; u <= 2; u++ {
+			if p.mediaUnits[u].mounted && !p.mediaUnits[u].writeProtected {
+				finishTimeout = 30 * time.Second
+				break
+			}
+		}
+	}
+	control, cancel := context.WithTimeout(context.Background(), finishTimeout)
 	defer cancel()
 	if stopErr := p.stopCpuHdmi(control); stopErr != nil {
 		return ComputerObservation{}, p.fail(stopErr)
@@ -935,6 +1090,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	}
 	releaseStorage := sync.OnceFunc(p.lockSharedStorage())
 	defer releaseStorage()
+	var firstSaveErr error
 	if resume {
 		if p.store.Shared() {
 			active, err := p.store.ActiveReceipt()
@@ -953,15 +1109,33 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 				return observed, p.fail(errors.Join(err, errors.New("native program service: SD lost the owned return")))
 			}
 		}
-		// Flush any captured dirty state once SD ownership is active.
+		// Flush any previously retained captures, then publish newly captured state.
+		if pendingErr := p.flushPendingPersistenceLocked(control); pendingErr != nil {
+			if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {
+				return observed, p.fail(errors.Join(pendingErr, leaseErr))
+			}
+			firstSaveErr = pendingErr
+		}
 		if len(capturedWords) > 0 && capturedDataCoreID != "" {
+			var saveErr error
 			if capturedDataGameID != "" {
-				if _, saveErr := p.store.WriteGameCoreData(control, capturedDataCoreID, capturedDataGameID, capturedDataLayoutID, capturedDataRev, capturedWords); saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
-					return observed, p.fail(saveErr)
-				}
+				_, saveErr = p.store.WriteGameCoreData(control, capturedDataCoreID, capturedDataGameID, capturedDataLayoutID, capturedDataRev, capturedWords)
 			} else if len(capturedWords) >= 2 {
-				if _, saveErr := p.store.WriteCoreData(control, capturedDataCoreID, capturedDataRev, protocol.PaddleSpeed(capturedWords[0]), capturedWords[1]); saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
-					return observed, p.fail(saveErr)
+				_, saveErr = p.store.WriteCoreData(control, capturedDataCoreID, capturedDataRev, protocol.PaddleSpeed(capturedWords[0]), capturedWords[1])
+			}
+			if saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+				if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {
+					return observed, p.fail(errors.Join(saveErr, leaseErr))
+				}
+				p.enqueuePendingCoreCapture(pendingCoreCapture{
+					coreID:      capturedDataCoreID,
+					gameID:      capturedDataGameID,
+					layoutID:    capturedDataLayoutID,
+					expectedRev: capturedDataRev,
+					words:       capturedWords,
+				})
+				if firstSaveErr == nil {
+					firstSaveErr = saveErr
 				}
 			}
 		} else if len(capturedWords) > 0 && capturedSaveKey != "" {
@@ -975,7 +1149,18 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 			if capturedCanonical[u].present {
 				cm := capturedCanonical[u]
 				if _, saveErr := p.store.SaveMediaRecord(control, cm.id, cm.layout, cm.rev, cm.data); saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
-					return observed, p.fail(saveErr)
+					if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {
+						return observed, p.fail(errors.Join(saveErr, leaseErr))
+					}
+					p.enqueuePendingMediaCapture(pendingMediaCapture{
+						id:          cm.id,
+						layoutID:    cm.layout,
+						expectedRev: cm.rev,
+						data:        cm.data,
+					})
+					if firstSaveErr == nil {
+						firstSaveErr = saveErr
+					}
 				}
 				continue
 			}
@@ -988,6 +1173,9 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 			}
 		}
 		view.State = ProgramReady
+		if firstSaveErr != nil {
+			view.Error = firstSaveErr.Error()
+		}
 		p.rearm = true
 		releaseStorage()
 		if p.menu != nil {
@@ -1024,7 +1212,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	view.DiskSHA256, view.DiskBytes = "", 0
 	p.rearm = true
 	p.publish(view)
-	return observed, nil
+	return observed, firstSaveErr
 }
 
 // Activity, Execution and Keyboard keep live control behind the session token.

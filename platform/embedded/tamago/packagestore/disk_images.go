@@ -86,6 +86,9 @@ func (s *Store) RemoveStagedDiskImage(ctx context.Context, sha string) error {
 		return err
 	}
 	target := s.activeDiskImagesRootLocked() + "/" + sha + ".img"
+	if s.isOpenBasePathLocked(target) {
+		return ErrBusy
+	}
 	s.invalidateCacheLocked()
 	if err := w.RemoveFile(ctx, target); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return s.mapStorageWriteErrLocked(err)
@@ -178,6 +181,9 @@ func (s *Store) inspectStagedDiskImage(ctx context.Context, sha string, maxBytes
 }
 
 func (s *Store) removeCorruptStagedLocked(ctx context.Context, target string) {
+	if s.isOpenBasePathLocked(target) {
+		return
+	}
 	w, err := s.removableLibraryFSLocked()
 	if err != nil {
 		return
@@ -203,6 +209,10 @@ func (s *Store) StageDiskImage(ctx context.Context, sha string, size int64, body
 		return protocol.DiskImageStatus{}, err
 	}
 	root := s.activeDiskImagesRootLocked()
+	finalPath := path.Join(root, sha+".img")
+	if s.isOpenBasePathLocked(finalPath) {
+		return protocol.DiskImageStatus{}, ErrBusy
+	}
 	s.invalidateCacheLocked()
 	if err := w.MkdirAll(ctx, root); err != nil {
 		return protocol.DiskImageStatus{}, s.mapStorageWriteErrLocked(err)
@@ -219,7 +229,6 @@ func (s *Store) StageDiskImage(ctx context.Context, sha string, size int64, body
 
 	tmpName := fmt.Sprintf(".stage-%d", stageSequence.Add(1))
 	tmpPath := path.Join(root, tmpName)
-	finalPath := path.Join(root, sha+".img")
 
 	if opener, ok := s.files.(interface {
 		OpenWriteStream(context.Context, string) (storagepolicy.StreamWriteFile, error)
@@ -424,6 +433,7 @@ func (s *Store) evictDiskImagesLocked(ctx context.Context, w writableLibraryFS, 
 		modTime time.Time
 	}
 	var images []stagedEntry
+	protectedCount := 0
 	for _, entry := range entries {
 		name := entry.Name()
 		if strings.HasPrefix(name, ".stage-") {
@@ -432,6 +442,11 @@ func (s *Store) evictDiskImagesLocked(ctx context.Context, w writableLibraryFS, 
 		}
 		entrySHA, ok := strings.CutSuffix(name, ".img")
 		if !ok || !digest(entrySHA) || entrySHA == keepSHA {
+			continue
+		}
+		fullPath := path.Join(root, name)
+		if s.isOpenBasePathLocked(fullPath) {
+			protectedCount++
 			continue
 		}
 		info, infoErr := entry.Info()
@@ -445,7 +460,8 @@ func (s *Store) evictDiskImagesLocked(ctx context.Context, w writableLibraryFS, 
 		}
 		return images[i].name < images[j].name
 	})
-	for i := StagedDiskImagesKept - 1; i < len(images); i++ {
+	keepEvictable := max(0, StagedDiskImagesKept-1-protectedCount)
+	for i := keepEvictable; i < len(images); i++ {
 		_ = rm.RemoveFile(ctx, path.Join(root, images[i].name))
 	}
 }

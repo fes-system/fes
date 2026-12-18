@@ -387,8 +387,15 @@ func (t controllableProgramTarget) Stop(ctx context.Context) (protocol.Status, *
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error()}
 	}
 	if resp != nil && resp.Body != nil {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			var env protocol.ErrorEnvelope
+			if json.Unmarshal(body, &env) == nil && env.Error.Code == protocol.CodeSaveFailed {
+				return t.Status(), &protocol.APIError{Code: protocol.CodeSaveFailed, Message: env.Error.Message, Phase: "save"}
+			}
+			return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("stop rejected with HTTP %d (%s)", resp.StatusCode, bytes.TrimSpace(body))}
+		}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("stop rejected with HTTP %d", resp.StatusCode)}
