@@ -20,7 +20,12 @@ video, go to the kit with HDMI capture and wait for it.
 Non-video jobs (`--needs-video no`) prefer a free kit without capture so the
 capture kit stays free for video. `DE25_HDMI_SWITCH=J8G` pins capture to J8G.
 `DE25_HDMI_SWITCH=<SHORT|SERIAL>`, or that token in the `DE25_HDMI_SWITCH`
-file next to `de25_pool.py`, moves capture when the physical switch is moved.
+file next to `de25_pool.py`, moves capture when the physical switch is moved to a
+capture-capable kit; incapable kits (currently `TRWU8CBL` by default due to its
+USB fault) are ignored and video jobs wait for the capture kit instead of
+advising a switch flip. Override capture capability at runtime with
+`DE25_NO_CAPTURE_KITS` (overrides the default incapable set, e.g. `""` once CBL
+is fixed) or `DE25_CAPTURE_KITS` (allowlist, highest precedence).
 The capture node is `/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw
 MS2109 device.
 

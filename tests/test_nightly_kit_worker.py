@@ -225,9 +225,13 @@ class NightlyKitWorkerTest(unittest.TestCase):
         with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "J8G"}, clear=True):
             self.assertEqual(worker.de25_try_kits(True), ["D25"])
         with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "CBL"}, clear=True):
+            self.assertEqual(worker.de25_pool.hdmi_switch(), "TRWU8J8G")
+            self.assertEqual(worker.de25_try_kits(True), ["D25"])
+            self.assertEqual(worker.de25_try_kits(False), ["CBL", "D25"])
+        with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "CBL", "DE25_NO_CAPTURE_KITS": ""}, clear=True):
             self.assertEqual(worker.de25_try_kits(True), ["CBL"])
             self.assertEqual(worker.de25_try_kits(False), ["D25", "CBL"])
-        with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "TRWU8CBL"}, clear=True):
+        with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "TRWU8CBL", "DE25_NO_CAPTURE_KITS": ""}, clear=True):
             self.assertEqual(worker.de25_try_kits(True), ["CBL"])
         with patch.dict(os.environ, {"FES_NIGHTLY_ALLOW_J8G_VIDEO": "0"}, clear=True):
             self.assertEqual(worker.de25_try_kits(True), ["D25"])
@@ -445,7 +449,7 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.configure(board="de25-nano", kits=("DE25",), core="fes.menu", video=False)
         self.set_status("CBL", "## KIT D25 FREE")
         self.set_status("D25", "## KIT D25 FREE")
-        with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "CBL"}):
+        with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "CBL", "DE25_NO_CAPTURE_KITS": ""}):
             raw, error, _, stderr = self.invoke()
         self.assertIsNone(error)
         self.assertEqual(json.loads(raw)["kit"], "TRWU8J8G")
@@ -459,6 +463,7 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.set_status("D25", "## KIT D25 FREE")
         with patch.dict(os.environ, {
             "DE25_HDMI_SWITCH": "CBL",
+            "DE25_NO_CAPTURE_KITS": "",
             "FES_NIGHTLY_KIT_WAIT_SECONDS": "0",
         }):
             raw, error, _, stderr = self.invoke()
@@ -477,7 +482,7 @@ class NightlyKitWorkerTest(unittest.TestCase):
         os.environ["FES_NIGHTLY_KIT_WAIT_SECONDS"] = "5"
         os.environ["FES_NIGHTLY_KIT_POLL_SECONDS"] = "1"
         self.clock.on_sleep = lambda count, seconds: self.set_status("CBL", "## KIT D25 FREE") if count == 2 else None
-        with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "CBL"}):
+        with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "CBL", "DE25_NO_CAPTURE_KITS": ""}):
             raw, error, _, stderr = self.invoke()
         self.assertIsNone(error)
         self.assertEqual(json.loads(raw)["kit"], "TRWU8CBL")

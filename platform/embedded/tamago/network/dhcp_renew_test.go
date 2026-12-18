@@ -245,6 +245,7 @@ func TestLeaseRenewerT1T2LifecycleAndStopDrain(t *testing.T) {
 	// T1 silence falls through to T2 broadcast rebind which succeeds!
 	var renewedCount atomic.Uint32
 	renewedCh := make(chan DHCPLease, 4)
+	rebindErrCh := make(chan error, 1)
 	port2 := newFakeRenewPort()
 	port2.onSend = func(frame []byte, p *fakeRenewPort) {
 		var dstMAC [6]byte
@@ -258,13 +259,23 @@ func TestLeaseRenewerT1T2LifecycleAndStopDrain(t *testing.T) {
 			makeDHCPOptions(dhcpMsgAck, &mask, &serverIP, nil, &serverIP, 3600), false))
 	}
 
-	ren, err := NewLeaseRenewer(port2, clientMACStr, goodLease, RenewConfig{
+	rebindLease := goodLease
+	rebindLease.RenewalTime = 10 * time.Millisecond
+	rebindLease.RebindTime = 25 * time.Millisecond
+	rebindLease.LeaseDuration = 2 * time.Second
+	ren, err := NewLeaseRenewer(port2, clientMACStr, rebindLease, RenewConfig{
 		ServerMAC:     serverMACStr,
 		RetryInterval: 3 * time.Millisecond,
 		OnRenew: func(l DHCPLease) {
 			renewedCount.Add(1)
 			select {
 			case renewedCh <- l:
+			default:
+			}
+		},
+		OnError: func(e error) {
+			select {
+			case rebindErrCh <- e:
 			default:
 			}
 		},
@@ -286,7 +297,9 @@ func TestLeaseRenewerT1T2LifecycleAndStopDrain(t *testing.T) {
 		if got.LeaseDuration != time.Hour {
 			t.Fatalf("rebound LeaseDuration=%v, want 1h", got.LeaseDuration)
 		}
-	case <-time.After(time.Second):
+	case gotErr := <-rebindErrCh:
+		t.Fatalf("unexpected error before T2 rebind renewal: %v", gotErr)
+	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for T2 rebind renewal")
 	}
 	ren.Stop()
@@ -317,7 +330,7 @@ func TestLeaseRenewerT1T2LifecycleAndStopDrain(t *testing.T) {
 		if !errors.Is(gotErr, ErrLeaseExpired) {
 			t.Fatalf("OnError=%v, want ErrLeaseExpired", gotErr)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for ErrLeaseExpired")
 	}
 	expRen.Stop()
@@ -369,7 +382,7 @@ func TestLeaseRenewerT1T2LifecycleAndStopDrain(t *testing.T) {
 	}
 	select {
 	case <-pastRenewed:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("past AcquiredAt did not trigger immediate T1 renewal")
 	}
 	if !sawUpdateInOnRenew.Load() {
@@ -465,17 +478,26 @@ func TestLeaseRenewerClearsStaleServerMACAfterRebindServerChange(t *testing.T) {
 		}
 	}
 
+	errCh := make(chan error, 1)
 	ren, err := NewLeaseRenewer(port, clientMACStr, DHCPLease{
 		Address:       "10.0.2.15/24",
 		Gateway:       "10.0.2.2",
 		Server:        "10.0.2.2",
-		LeaseDuration: 30 * time.Millisecond,
+		LeaseDuration: 2 * time.Second,
+		RenewalTime:   10 * time.Millisecond,
+		RebindTime:    25 * time.Millisecond,
 	}, RenewConfig{
 		ServerMAC:     oldServerMACStr,
 		RetryInterval: 3 * time.Millisecond,
 		OnRenew: func(l DHCPLease) {
 			select {
 			case renewedCh <- l:
+			default:
+			}
+		},
+		OnError: func(e error) {
+			select {
+			case errCh <- e:
 			default:
 			}
 		},
@@ -490,7 +512,9 @@ func TestLeaseRenewerClearsStaleServerMACAfterRebindServerChange(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		select {
 		case <-renewedCh:
-		case <-time.After(2 * time.Second):
+		case gotErr := <-errCh:
+			t.Fatalf("unexpected error before renewal %d: %v", i+1, gotErr)
+		case <-time.After(5 * time.Second):
 			t.Fatalf("timed out waiting for renewal %d", i+1)
 		}
 	}

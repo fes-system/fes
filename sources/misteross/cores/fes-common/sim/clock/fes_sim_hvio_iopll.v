@@ -14,6 +14,7 @@ module fes_sim_hvio_iopll #(
     parameter         INIT_ODD             = 1'b1,
     parameter         PRODUCTION_WORD_ADDR = 1'b1,
     parameter         ALLOW_FULL_RECONFIG  = 1'b0,
+    parameter         ALLOW_UNLOCKED_INIT  = 1'b0,
     parameter integer RELOCK_CYCLES        = 12,
     // Like the DE25's HVIO, the core_avl interface ignores writes and reads
     // all ones until this many cycles after the first lock.
@@ -183,7 +184,7 @@ module fes_sim_hvio_iopll #(
             seen_xfer       <= 1'b0;
         end else begin
             sim_locked <= locked_eff;
-            if (locked_eff && !avl_ready) ready_cnt <= ready_cnt + 16'd1;
+            if ((locked_eff || ALLOW_UNLOCKED_INIT) && !avl_ready) ready_cnt <= ready_cnt + 16'd1;
 
             if (relock_pending) begin
                 if (relock_cnt >= RELOCK_CYCLES[7:0] - 8'd1) begin
@@ -202,7 +203,11 @@ module fes_sim_hvio_iopll #(
                 if (core_avl_write || core_avl_read) begin
                     if (seen_xfer && idle_cyc < 8'd5)
                         flag_error(4'd2);
-                    if (!locked_eff && !(ALLOW_FULL_RECONFIG && ((core_avl_address == ADDR_PLL_RST) || (core_avl_address == ADDR_RECAL_EN) || (core_avl_address == ADDR_CAL_REQ))))
+                    if (!locked_eff && !(ALLOW_FULL_RECONFIG &&
+                            (ALLOW_UNLOCKED_INIT ||
+                             (core_avl_address == ADDR_PLL_RST) ||
+                             (core_avl_address == ADDR_RECAL_EN) ||
+                             (core_avl_address == ADDR_CAL_REQ))))
                         flag_error(4'd3);
                     latched_addr <= core_avl_address;
                     xfer_dummy   <= !avl_ready;
