@@ -72,8 +72,9 @@ struct Core {
     int field = -1;                        // vertical blanks begun since DE; pixels counted from the first
     bool was_vblank = false;
     // A board in the digital-video slot, when `board` is set.
-    bool board = false, answering = false, iacked = false;
+    bool board = false, answering = false, iacked = false, dreq_again = false;
     std::vector<uint16_t> board_writes, board_dma;
+    std::map<uint32_t, uint16_t> board_mem;   // its memory at hE80000, words
     unsigned iack_level = 0;
 
     Core() {
@@ -140,14 +141,13 @@ struct Core {
     }
     // The bench's board: h1A2B3C4D at hE40000, its register at hE04000
     // written, IN4 raised by a write of h1357 there until its acknowledge
-    // (vector h60), four DMA operands taken, and the rest of the slot an error.
+    // (vector h60), words of memory at hE80000-hEFFFFF, DMA operands taken
+    // (four, then four more once its register is written h2468), and the
+    // rest of the slot an error.
     void slot() {
         top.dv_ack = top.dv_err = 0;
         if (answering) { answering = false; return; }   // the edge just past took the answer
-        if (top.dv_dack && top.dv_dtc) {
-            board_dma.push_back(top.dv_ddata);
-            top.dv_dreq = board_dma.size() < 4;
-        }
+        if (top.dv_dack && top.dv_dtc) operand();
         if (!top.dv_req) return;
         answering = true;
         top.dv_ack = 1;
@@ -159,12 +159,24 @@ struct Core {
             iacked = true;
         } else if ((top.dv_addr & ~1u) == 0xe40000 && !top.dv_we) {
             top.dv_rdata = top.dv_word ? 0x1a2b : top.dv_addr & 1 ? 0x2b : 0x1a;
+        } else if (top.dv_addr >= 0xe80000 && top.dv_addr <= 0xefffff && top.dv_word) {
+            if (top.dv_we) board_mem[top.dv_addr] = top.dv_wdata;
+            else top.dv_rdata = board_mem.count(top.dv_addr) ? board_mem[top.dv_addr] : 0;
         } else if (top.dv_addr == 0xe04000 && top.dv_we && top.dv_word) {
             board_writes.push_back(top.dv_wdata);
             if (top.dv_wdata == 0x1357) top.dv_irq = 1;
+            if (top.dv_wdata == 0x2468) { dreq_again = true; top.dv_dreq = 1; }
         } else {
             top.dv_err = 1;
         }
+        // When channel 2 reads the board's own memory, DTC is up from the
+        // board's acknowledge to the edge: the operand is the board's own word.
+        top.eval();
+        if (top.dv_dack && top.dv_dtc) operand();
+    }
+    void operand() {
+        board_dma.push_back(top.dv_ddata);
+        top.dv_dreq = board_dma.size() < 4 || (dreq_again && board_dma.size() < 8);
     }
     bool load(const std::vector<uint8_t> &rom) {
         image = rom;
@@ -296,12 +308,26 @@ void slot(bool fitted) {
             at += 2;
         }
     };
-    constexpr uint32_t BUS_ERROR = ROM + 0x800, LEVEL4 = ROM + 0x900, DMA2 = 0x80004040;
+    constexpr uint32_t BUS_ERROR = ROM + 0x800, LEVEL4 = ROM + 0x900, DMA1 = 0x80004000, DMA2 = 0x80004040, DMACTL = 0x3025c2;
     put(ROM, address(0x00008000) + address(ENTRY));
     // The bus error stops; the interrupt marks that it ran.
     put(BUS_ERROR, word_to(0xbbbb, 0x002006) + STOP);
     put(LEVEL4, word_to(0x4444, 0x002004) + Words{0x4e73});                    // RTE
     const Words dma_wait = Words{0x0839, 0x0007} + address(DMA2) + Words{0x67f6};  // BTST #7,CSR; BEQ.S back
+    const Words dma1_wait = Words{0x0839, 0x0007} + address(DMA1) + Words{0x67f6};
+    // Fitted only: channel 2 from the board's own memory, and channel 1 from
+    // the MCD221's RAM (as a CD sector comes) into the board's memory.
+    const Words board_dma = !fitted ? Words{} :
+        word_to(0x5151, 0xe80010) + word_to(0x6262, 0xe80012) + word_to(0x7373, 0xe80014) + word_to(0x8484, 0xe80016) +
+        word_to(0x2468, 0xe04000) +
+        byte_to(0xff, DMA2) + long_to(0xe80010, DMA2 + 0x0c) + word_to(4, DMA2 + 0x0a) +
+        byte_to(0x04, DMA2 + 6) + byte_to(0x12, DMA2 + 5) + byte_to(0x30, DMA2 + 4) + byte_to(0x80, DMA2 + 7) +
+        dma_wait +
+        word_to(0x9a01, 0x300100) + word_to(0x9a02, 0x300102) + word_to(0x9a03, 0x300104) + word_to(0x9a04, 0x300106) +
+        byte_to(0xff, DMA1) + long_to(0xe80100, DMA1 + 0x0c) + word_to(4, DMA1 + 0x0a) +
+        byte_to(0x04, DMA1 + 6) + byte_to(0x92, DMA1 + 5) + byte_to(0x30, DMA1 + 4) + byte_to(0x80, DMA1 + 7) +
+        word_to(0x6000 | 0x100 >> 1, DMACTL) +
+        dma1_wait + word_to(0x6666, 0x00200c);
     // The MCD212's watchdog on (CSR1W bit 0), as the system ROM has it: it
     // ends a cycle nothing answers, which is how an empty slot answers.
     put(ENTRY, word_to(0x0001, 0x4ffff0) + long_to(BUS_ERROR, 0x000008) + long_to(LEVEL4, 0x60 * 4) +
@@ -312,25 +338,30 @@ void slot(bool fitted) {
                // DMA channel 2, as the FMV drivers set it: memory to the device, words, REQ held.
                byte_to(0xff, DMA2) + long_to(0x003000, DMA2 + 0x0c) + word_to(4, DMA2 + 0x0a) +
                byte_to(0x04, DMA2 + 6) + byte_to(0x12, DMA2 + 5) + byte_to(0x30, DMA2 + 4) + byte_to(0x80, DMA2 + 7) +
-               dma_wait + word_to(0x5555, 0x002008) +
+               dma_wait + word_to(0x5555, 0x002008) + board_dma +
                copy_word(0xe08000, 0x00200a) + STOP);
     equal("slot: the ROM went in", m.load(rom), 1);
     equal("slot: the program ran to a STOP", m.run_to_stop(400000), 1);
     if (fitted) {
         equal("slot: a word read from the board", m.wrote[0x2000], 0x1a2b);
         equal("slot: an odd byte read from the board", m.wrote[0x2002], 0x2b);
-        equal("slot: the board took one word written", m.board_writes.size() == 1 && m.board_writes[0] == 0x1357, 1);
+        equal("slot: the board took the words written", m.board_writes == std::vector<uint16_t>{0x1357, 0x2468}, 1);
         equal("slot: IN4 was acknowledged at level 4", m.iacked && m.iack_level == 4, 1);
         equal("slot: the board's vector ran", m.wrote[0x2004], 0x4444);
         equal("slot: DMA channel 2 gave the board the four words, in order",
-              m.board_dma == std::vector<uint16_t>{0x1111, 0x2222, 0x3333, 0x4444}, 1);
+              m.board_dma.size() >= 4 && std::vector<uint16_t>(m.board_dma.begin(), m.board_dma.begin() + 4) == std::vector<uint16_t>{0x1111, 0x2222, 0x3333, 0x4444}, 1);
         equal("slot: the program went on past the DMA", m.wrote[0x2008], 0x5555);
+        equal("slot: channel 2 from the board's own memory gave it those words, in order",
+              m.board_dma.size() == 8 && std::vector<uint16_t>(m.board_dma.begin() + 4, m.board_dma.end()) == std::vector<uint16_t>{0x5151, 0x6262, 0x7373, 0x8484}, 1);
+        equal("slot: channel 1 ran to its end", m.wrote[0x200c], 0x6666);
+        equal("slot: channel 1 put the MCD221's words in the board's memory, in order",
+              m.board_mem[0xe80100] == 0x9a01 && m.board_mem[0xe80102] == 0x9a02 && m.board_mem[0xe80104] == 0x9a03 && m.board_mem[0xe80106] == 0x9a04, 1);
         equal("slot: an address the board refuses ends in a bus error", m.wrote[0x2006], 0xbbbb);
-        std::printf("     refused address to its handler: %llu clocks\n", (unsigned long long)(m.wrote_at[0x2006] - m.wrote_at[0x2008]));
+        std::printf("     refused address to its handler: %llu clocks\n", (unsigned long long)(m.wrote_at[0x2006] - m.wrote_at[0x200c]));
         // The board's error, not the watchdog's, which waits out a whole
         // line (1920 clocks) and more; the 68070's bus error frame takes
         // some 250.
-        equal("slot: and that error was the board's, not the watchdog's", m.wrote_at[0x2006] - m.wrote_at[0x2008] < 1000, 1);
+        equal("slot: and that error was the board's, not the watchdog's", m.wrote_at[0x2006] - m.wrote_at[0x200c] < 1000, 1);
         equal("slot: and nothing was read from it", m.wrote.count(0x200a), 0);
     } else {
         equal("empty slot: its first address ends in a bus error", m.wrote[0x2006], 0xbbbb);
