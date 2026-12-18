@@ -134,6 +134,7 @@ module cdi_machine #(
     // The picture: one line behind `da`, a `pixel_ce` for each double-resolution pixel.
     output logic [7:0]  red, green, blue,
     output logic        hsync, vsync, hblank, vblank,
+    output logic        ext_video,         // the MCD212's VSD: the slot's picture shows here
     output logic        pixel_ce,
     output logic        halted, stopped
 );
@@ -220,7 +221,7 @@ module cdi_machine #(
         .da, .pa, .line_start(), .line(),
         .dcr1(), .dcr2(), .ddr1(), .ddr2(), .vsr1(), .vsr2(), .dcp1(), .dcp2(), .standard(),
         .instr1_valid, .instr2_valid, .instr1, .instr2, .instr1_dca, .instr2_dca,
-        .red, .green, .blue, .hsync, .vsync, .hblank, .vblank, .pixel_ce
+        .red, .green, .blue, .hsync, .vsync, .hblank, .vblank, .ext_video, .pixel_ce
     );
     // verilator lint_on PINCONNECTEMPTY
 

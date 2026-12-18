@@ -70,6 +70,7 @@ struct Part {
     std::vector<Row> rows, picture;
     unsigned fields_out = 0, hsync_clocks = 0, vsync_clocks = 0, hsync_last = 0, vsync_last = 0;
     bool hblank_was = true, vsync_was = false, hsync_was = false;
+    uint64_t ext_blanked = 0;              // clocks with VSD high in the blanking
     uint64_t cpu_done = 0;
     uint64_t waits = 0;                    // clocks the processor waited for a late word
     // With refresh_clocks, the memory refreshes for that many clocks at
@@ -135,7 +136,10 @@ struct Part {
         waits += top.ram_wait;
         if (top.instr1_valid) log[0].push_back({top.instr1, top.line, bool(top.instr1_dca), clocks});
         if (top.instr2_valid) log[1].push_back({top.instr2, top.line, bool(top.instr2_dca), clocks});
-        if (top.pixel_ce && !top.hblank && !top.vblank) row.push_back(uint32_t(top.red) << 16 | uint32_t(top.green) << 8 | top.blue);
+        // Bit 24: VSD (ext_video) with the pixel.
+        if (top.pixel_ce && !top.hblank && !top.vblank)
+            row.push_back(uint32_t(top.ext_video) << 24 | uint32_t(top.red) << 16 | uint32_t(top.green) << 8 | top.blue);
+        ext_blanked += top.ext_video && (top.hblank || top.vblank);
         if (top.hblank && !hblank_was && !row.empty()) { rows.push_back(row); row.clear(); }
         hblank_was = top.hblank;
         if (top.vsync && !vsync_was) { picture = rows; rows.clear(); ++fields_out; vsync_last = vsync_clocks; vsync_clocks = 0; }
@@ -214,7 +218,11 @@ struct Part {
         return picture;
     }
     uint32_t pixel(unsigned line, unsigned x) const {
-        return line < picture.size() && x < picture[line].size() ? picture[line][x] : 0xffffffffu;
+        return line < picture.size() && x < picture[line].size() ? picture[line][x] & 0xffffff : 0xffffffffu;
+    }
+    // VSD at a pixel, 2 where there is no such pixel.
+    unsigned ext(unsigned line, unsigned x) const {
+        return line < picture.size() && x < picture[line].size() ? picture[line][x] >> 24 : 2;
     }
     // To the clock after a field has started.
     void to_field() {
@@ -898,6 +906,25 @@ void picture() {
         lit += part.pixel(2, 10) == 0xffffff;
     }
     equal("cursor: it blinks, 12 fields on and 12 off", lit, 24);
+
+    // External video (section 8.2): VSD where the backdrop is shown, with EV set.
+    s = {};
+    set(s);
+    equal("external video: no VSD with EV clear", part.ext(0, 6) == 0 && part.ext(0, 0) == 0, 1);
+    s.method = 0x040303;                   // EV
+    s.cursor = 0x80000f;
+    set(s);
+    part.ext_blanked = 0;
+    part.shown();
+    equal("external video: VSD where the backdrop is shown", part.ext(0, 6), 1);
+    equal("external video: the pixel keeps the backdrop's colour", part.pixel(0, 6), BACKDROP);
+    equal("external video: no VSD under plane A's pixel", part.ext(0, 0), 0);
+    equal("external video: no VSD under plane B's pixel", part.ext(0, 4), 0);
+    equal("external video: no VSD under the cursor", part.ext(3, 20) == 0 && part.pixel(3, 20) == 0xffffff, 1);
+    equal("external video: no VSD in the blanking", part.ext_blanked, 0);
+    s.transparency = 0x000101;             // mixing: a mixed pixel is not the backdrop
+    set(s);
+    equal("external video: VSD with mixing, where both planes are transparent", part.ext(0, 6) == 1 && part.ext(0, 0) == 0, 1);
 
     // The second line's DCA reloads the video start: it is the third line's; the fourth follows it.
     s = {};

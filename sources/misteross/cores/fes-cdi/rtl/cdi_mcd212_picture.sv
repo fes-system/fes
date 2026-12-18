@@ -10,7 +10,13 @@
 // bitmap files in CLUT4 and run-length files of pixel pairs on either plane
 // at double resolution; RGB555 bitmaps on plane B.
 // Not written, and shown as a transparent plane: CLUT7+7; mosaic files.
-// Not written at all: external video; the slave sync modes.
+// Not written at all: the slave sync modes.
+//
+// External video, section 8.2 and table 5-17: with the coding method
+// register's EV set, `ext_video` (the part's VSD) is high for every shown
+// pixel where the backdrop is shown, so an outside switch can put another
+// picture there in its place. It is low under the cursor and outside the
+// active area. The pixel here still carries the backdrop's colour.
 //
 // Region control, section 8.1 and tables 5-31 and 5-32: eight registers,
 // each an operation, a region flag, a weight and a position in double
@@ -162,6 +168,7 @@ module cdi_mcd212_picture (
 
     output logic [7:0]  red, green, blue,
     output logic        hsync, vsync, hblank, vblank,   // active high
+    output logic        ext_video,         // VSD: show the outside picture here
     output logic        pixel_ce           // one for each double-resolution pixel
 );
     // CHOICE: the levels of the sixteen backdrop and cursor colours.
@@ -196,6 +203,7 @@ module cdi_mcd212_picture (
     logic [15:0] pattern [16];
     logic [5:0]  weight_a, weight_b;
     logic        nr;
+    logic        ev;                     // external video enable, table 5-17
     typedef struct packed {
         logic [3:0] op;
         logic       rf;
@@ -258,8 +266,9 @@ module cdi_mcd212_picture (
     logic [15:0] direct_in;              // an RGB555 pixel
     logic        s1_valid, s2_valid, s3_valid;
     logic [9:0]  s1_x, s2_x, s3_x;         // in double resolution
-    logic [23:0] s3_rgb;
-    logic [23:0] buffer0 [768], buffer1 [768];
+    logic [24:0] s3_rgb;
+    // Bit 24: the backdrop is shown at this pixel.
+    logic [24:0] buffer0 [768], buffer1 [768];
     logic        writing;                  // the buffer this line is decoded into
     logic [9:0]  count [2];                // pixels in each
 
@@ -486,9 +495,10 @@ module cdi_mcd212_picture (
     logic [9:0]  p_x, p_y;
     // Each line buffer read into its own register, so both are block RAM;
     // the one shown is chosen after.
-    logic [23:0] shown0, shown1;
+    logic [24:0] shown0, shown1;
     logic        shown_sel;
-    wire  [23:0] p_rgb = shown_sel ? shown0 : shown1;
+    wire  [24:0] p_pixel = shown_sel ? shown0 : shown1;
+    wire  [23:0] p_rgb = p_pixel[23:0];
     logic        blink_on;
     logic [6:0]  blink_count;
 
@@ -505,7 +515,7 @@ module cdi_mcd212_picture (
     always_ff @(posedge clk) begin
         // Registers.
         if (instr1_valid) case (instr1[31:24])
-            8'hc0: {nr, method_b, method_a} <= {instr1[19], instr1[11:8], instr1[3:0]};
+            8'hc0: {nr, ev, method_b, method_a} <= {instr1[19], instr1[18], instr1[11:8], instr1[3:0]};
             8'hc1: {mx, tb, ta} <= {instr1[23], instr1[11:8], instr1[3:0]};
             8'hc2: b_front <= instr1[0];
             8'hc3: bank1 <= instr1[1:0];
@@ -681,7 +691,7 @@ module cdi_mcd212_picture (
         key_b_true <= !dyuv_b && !rgb555 && key_is_b;
         s3_valid <= s2_valid;
         s3_x <= s2_x;
-        s3_rgb <= mixed;
+        s3_rgb <= {!show_a && !show_b, mixed};
         if (s2_valid) begin
             rnext <= rn;
             flag <= fn;
@@ -722,6 +732,8 @@ module cdi_mcd212_picture (
         p_vblank <= !(line > first_active && line <= first_active + active_lines);
 
         {red, green, blue} <= !p_in ? {3{blank_level}} : on_cursor ? cursor_rgb : p_under ? yrgb(backdrop) : p_rgb;
+        // CHOICE: EV as it is when the pixel is shown, as for the cursor.
+        ext_video <= ev && p_in && !on_cursor && (p_under || p_pixel[24]);
         hsync <= p_hsync;
         vsync <= p_vsync;
         hblank <= p_hblank;
@@ -746,6 +758,7 @@ module cdi_mcd212_picture (
             {key_a, key_b, mask_a, mask_b} <= '0;
             {cursor_x, cursor_y, con, cof, weight_a, weight_b} <= '0;
             nr <= 1'b0;
+            ev <= 1'b0;
             for (int r = 0; r < 8; ++r) regions[r] <= '0;
             rnext[0] <= 4'd8;
             rnext[1] <= 4'd8;

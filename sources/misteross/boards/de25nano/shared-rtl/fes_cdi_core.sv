@@ -153,7 +153,7 @@ module fes_cdi_core #(
         .pal(1'b1), .pointer_x(32'd0), .pointer_y(32'd0), .pointer_buttons(4'd0), .pointer_offscreen(2'b11),
         .disc_present(1'b0), .disc_frames(20'd0), .disc_leadout(24'd0),
         .media_req(), .media_frame(), .media_valid(1'b0), .media_data(8'd0), .tray_open(),
-        .red(red), .green(green), .blue(blue), .hsync(), .vsync(), .hblank(hblank), .vblank(vblank),
+        .red(red), .green(green), .blue(blue), .hsync(), .vsync(), .hblank(hblank), .vblank(vblank), .ext_video(),
         .pixel_ce(pixel_ce), .audio_ce(), .audio_left(audio_left), .audio_right(audio_right),
         .slot_fitted(1'b0), .slot_req(), .slot_iack(), .slot_we(), .slot_word(), .slot_addr(), .slot_wdata(),
         .slot_ack(1'b0), .slot_err(1'b0), .slot_rdata(16'h0000), .slot_irq(1'b0), .slot_dreq(1'b0),

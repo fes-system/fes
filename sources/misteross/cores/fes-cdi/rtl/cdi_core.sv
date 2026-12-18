@@ -75,6 +75,7 @@ module cdi_core #(
 
     output logic [7:0]  red, green, blue,
     output logic        hsync, vsync, hblank, vblank,
+    output logic        ext_video,         // the MCD212's VSD: the slot's picture shows here
     output logic        pixel_ce,
     output logic        audio_ce,
     output logic signed [15:0] audio_left, audio_right,
@@ -153,7 +154,7 @@ module cdi_core #(
         .ack1(), .ack2(slot_dack), .dtc(slot_dtc), .done_low(slot_dlast), .dma_rdata(slot_ddata),
         .video_irq(), .da(), .pa(),
         .instr1_valid(), .instr2_valid(), .instr1(), .instr2(), .instr1_dca(), .instr2_dca(),
-        .red, .green, .blue, .hsync, .vsync, .hblank, .vblank, .pixel_ce,
+        .red, .green, .blue, .hsync, .vsync, .hblank, .vblank, .ext_video, .pixel_ce,
         .halted, .stopped
     );
     /* verilator lint_on PINCONNECTEMPTY */

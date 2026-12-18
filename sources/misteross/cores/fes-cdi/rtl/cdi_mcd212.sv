@@ -145,6 +145,7 @@ module cdi_mcd212 (
     // The picture, a line later than the raster above.
     output logic [7:0]  red, green, blue,
     output logic        hsync, vsync, hblank, vblank,
+    output logic        ext_video,         // VSD, section 8.2
     output logic        pixel_ce
 );
     logic       di1, di2, dd1, dd2, td, dd, watchdog;
@@ -339,7 +340,7 @@ module cdi_mcd212 (
         .instr1_valid, .instr2_valid, .instr1, .instr2, .instr1_dca, .instr2_dca,
         .busy(fetch1_req || fetch2_req),
         .fill_want, .fill_addr, .fill_room, .fill_grant, .fill_push, .fill_plane, .fill_data, .reading,
-        .red, .green, .blue, .hsync, .vsync, .hblank, .vblank, .pixel_ce
+        .red, .green, .blue, .hsync, .vsync, .hblank, .vblank, .ext_video, .pixel_ce
     );
 
     // What an instruction loads, tables 5-11 and 5-12.
