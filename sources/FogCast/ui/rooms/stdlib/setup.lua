@@ -33,6 +33,24 @@ function M.kit_name()
   return kit_name()
 end
 
+-- Setup screens are mostly still, and a kit's first draw of one can miss
+-- the frame budget. reuse(key) keeps the frame already presented while key
+-- (with the size, theme, kit name and focus blink) is unchanged; a draw
+-- that goes on ends with painted(), so even a slow first frame is
+-- presented and the next unchanged draw reuses it.
+local painted_key
+function M.reuse(key)
+  local parts = { key or "", room.width, room.height, th().background or "", kit_name(), tostring(retro.cursor_on()) }
+  local now = table.concat(parts, "|")
+  if room.presented and painted_key == now and gfx.reuse() then return true end
+  painted_key = now
+  return false
+end
+
+function M.painted()
+  gfx.paint({ { "c", th().background } })
+end
+
 -- The background, the header (FES, SETUP and the five tabs, the open
 -- step's on the selection bar) and the footer with legend and the kit name.
 -- Outside setup the header names the screen instead of the steps.
@@ -149,6 +167,14 @@ function M.status()
   end
   st.offline = st.offline == true
   return st
+end
+
+-- status_key is one string of every status line, for reuse keys.
+function M.status_key(st)
+  local parts = {}
+  for i, k in ipairs(STATUS_KEYS) do parts[i] = tostring(st[k]) end
+  parts[#parts + 1] = tostring(st.offline)
+  return table.concat(parts, "\1")
 end
 
 -- focus keeps the focused button of a row that list() returns ({label,

@@ -266,7 +266,7 @@ local function plate(g, text, x, y, lit)
   return 14
 end
 
-function draw()
+local function draw_screen()
   local g = S.grid()
   local t = room.theme
   local list = buttons()
@@ -344,4 +344,11 @@ function draw()
   local lines = math.max(1, math.floor((buttons_y - 12 - (cy + ch + 6)) / 13))
   S.text(g, hint, px + 10, cy + ch + 6, pw - 20, { on = "raised", max_lines = lines })
   S.buttons(g, x, buttons_y, list, focus)
+end
+
+-- An unchanged screen keeps the frame already presented.
+function draw()
+  if S.reuse(focus .. "|" .. gen .. "|" .. shown .. "|" .. #pads) then return end
+  draw_screen()
+  S.painted()
 end

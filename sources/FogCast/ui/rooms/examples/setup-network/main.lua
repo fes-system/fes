@@ -51,7 +51,7 @@ local LINES = {
   none = "This kit has no wired network port FES can use.",
 }
 
-function draw()
+local function draw_screen()
   local g = S.grid()
   local t = room.theme
   local x, y, w = g.left, g.top, g.right - g.left
@@ -69,4 +69,11 @@ function draw()
     S.text(g, note, x + 6, ty, w - 12, { on = "raised" })
   end
   S.buttons(g, x, g.bottom - S.BUTTON_H, buttons(), F.at)
+end
+
+-- An unchanged screen keeps the frame already presented.
+function draw()
+  if S.reuse(F.at .. "|" .. S.status_key(st)) then return end
+  draw_screen()
+  S.painted()
 end

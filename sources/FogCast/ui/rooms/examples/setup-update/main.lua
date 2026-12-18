@@ -76,7 +76,7 @@ local function row(g, x, y, w, heading, state, line)
   return S.status_row(g, x, y, w, chip, heading .. "  ·  " .. line, state == "current" or state == "full")
 end
 
-function draw()
+local function draw_screen()
   local g = S.grid()
   local t = room.theme
   local x, y, w = g.left, g.top, g.right - g.left
@@ -96,4 +96,11 @@ function draw()
     y = S.text(g, st.note, x, y + 4, w, { color = t.secondary, max_lines = 2 })
   end
   S.buttons(g, x, g.bottom - S.BUTTON_H, buttons(), F.at)
+end
+
+-- An unchanged screen keeps the frame already presented.
+function draw()
+  if S.reuse(F.at .. "|" .. S.status_key(st)) then return end
+  draw_screen()
+  S.painted()
 end

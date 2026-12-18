@@ -3,6 +3,7 @@ package rooms
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -948,5 +949,70 @@ func TestSetupFoldersResultsScroll(t *testing.T) {
 	}
 	if d := r.Destination(); d.LauncherAction != "setup_continue" {
 		t.Fatalf("scrolling moved the button focus: %+v", d)
+	}
+}
+
+// A setup screen that has not changed keeps the frame already presented. A
+// DE25 retired the Controls screen for missing the frame budget on every
+// redraw of the same picture.
+func TestSetupScreensReuseAnUnchangedFrame(t *testing.T) {
+	for _, id := range []string{"controllers", "network", "update", "start"} {
+		t.Run(id, func(t *testing.T) {
+			opts := Options{Setup: Setup{Step: 1, Steps: 6, ID: id}, ReducedMotion: true, KitName: func() string { return "J8G" }}
+			r := newRoom(t, examplePack(t, "example.setup-"+id), opts)
+			if err := r.Load(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(r.Close)
+			r.work = &workMeter{}
+			draw := func() (Frame, callWork) {
+				t.Helper()
+				f := r.Step(time.Now())
+				if err := r.Err(); err != nil {
+					t.Fatal(err)
+				}
+				return f, r.work.calls[len(r.work.calls)-1]
+			}
+			first, _ := draw()
+			settled, call := draw()
+			if call.kind != "draw" || call.instructions > 2000 || &settled.Ops[0] != &first.Ops[0] {
+				t.Fatalf("unchanged %s screen drew again (%d instructions)", id, call.instructions)
+			}
+			r.Input("right")
+			if moved, _ := draw(); reflect.DeepEqual(moved.Ops, first.Ops) {
+				t.Fatalf("%s screen kept its frame after focus moved", id)
+			}
+			if id != "controllers" {
+				return
+			}
+			r.SetPads(1, []Pad{xboxPad(1)})
+			if found, _ := draw(); !strings.Contains(frameText(found), "PLAYER 1 IS READY") {
+				t.Fatal("a new pad did not redraw the Controls screen")
+			}
+			pad := xboxPad(1)
+			pad.Pressed = []string{"south"}
+			r.SetPads(2, []Pad{pad})
+			if pressed, _ := draw(); !strings.Contains(frameText(pressed), "Ⓐ pressed") {
+				t.Fatal("a press did not redraw the Controls screen")
+			}
+			if _, call := draw(); call.instructions > 2000 {
+				t.Fatalf("held press drew again (%d instructions)", call.instructions)
+			}
+		})
+	}
+}
+
+// A kit with no machines has nothing to count, which is not an unreachable
+// library.
+func TestReadyWithNoMachinesIsNotUnreachable(t *testing.T) {
+	r := newRoom(t, examplePack(t, "example.setup-ready"), Options{Services: &homeServices{}, ReleaseOnly: true, Released: testReleased, Setup: Setup{Step: 6, Steps: 6, ID: "ready"}})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "GAMES FOUND") && !strings.Contains(frameText(f), "…") })
+	text := frameText(f)
+	if strings.Contains(text, "Library not reachable") || !strings.Contains(text, "Add systems from Get More\n") {
+		t.Fatalf("Ready with no machines:\n%s", text)
 	}
 }

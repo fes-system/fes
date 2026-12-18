@@ -44,7 +44,7 @@ end
 function on_hover(id) hit(id) end
 function on_activate(id) hit(id) end
 
-function draw()
+local function draw_screen()
   local g = S.grid()
   local t = room.theme
   local x, y, w = g.left, g.top, g.right - g.left
@@ -71,4 +71,11 @@ function draw()
     if F.at == i then retro.focus(g, cx, y, cw, ch) end
   end
   S.buttons(g, x, buttons_y, buttons(), F.at)
+end
+
+-- An unchanged screen keeps the frame already presented.
+function draw()
+  if S.reuse(tostring(F.at)) then return end
+  draw_screen()
+  S.painted()
 end
