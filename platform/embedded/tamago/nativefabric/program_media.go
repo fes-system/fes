@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,14 +23,16 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type programMediaUnitState struct {
-	mounted    bool
-	format     string
-	bytes      int
-	sha256     string
-	baseSHA256 string
+	mounted        bool
+	writeProtected bool
+	format         string
+	bytes          int
+	sha256         string
+	baseSHA256     string
 }
 
 // ProgramMediaUnit describes an actively mounted media slot on a running core.
@@ -81,8 +85,8 @@ func (s *ProgramService) MediaUnits() []ProgramMediaUnit {
 	if p.view.State != ProgramRunning {
 		return nil
 	}
-	out := make([]ProgramMediaUnit, 0, 2)
-	for u := uint8(0); u < 2; u++ {
+	out := make([]ProgramMediaUnit, 0, len(p.mediaUnits))
+	for u := uint8(0); u < uint8(len(p.mediaUnits)); u++ {
 		st := p.mediaUnits[u]
 		if !st.mounted {
 			continue
@@ -146,6 +150,11 @@ func standardMediaTransferBudget(format string, size int, step time.Duration) (t
 		return computer.AtariStFloppyTransferBudget(size, step)
 	case packagestore.PcxtFloppyFormat:
 		return computer.PcxtFloppyTransferBudget(size, step)
+	case packagestore.PcFloppyFormat:
+		if size <= 0 {
+			return 0, computer.ErrArgument
+		}
+		return 30 * time.Second, nil
 	case packagestore.C64DiskFormat:
 		return computer.C64DiskTransferBudget(size, step)
 	default:
@@ -203,11 +212,11 @@ func (p *programService) setupStandardCore(
 	if !p.skipPersistence && caps&cg.FesComputerCapabilityPersistenceWords != 0 {
 		var layout computer.DataLayout
 		var defaults []uint16
-		switch program.identity.CoreID {
-		case "fes.pcxt-dos":
+		switch {
+		case caps&cg.FesComputerCapabilityPcxtMachine != 0:
 			layout = computer.PcxtMachineLayout
 			defaults = computer.PcxtMachineDefaults()
-		case "fes.pc386":
+		case caps&cg.FesComputerCapabilityPc386Machine != 0:
 			layout = computer.Pc386MachineLayout
 			defaults = computer.Pc386MachineDefaults()
 		}
@@ -278,7 +287,7 @@ func (p *programService) setupStandardCore(
 			}
 		}
 		p.viewMu.Lock()
-		p.mediaUnits[1] = programMediaUnitState{
+		p.mediaUnits[cg.FesComputerAtaDiskUnit] = programMediaUnitState{
 			mounted:    true,
 			format:     packagestore.AtaDiskFormat,
 			bytes:      int(program.media1Req.Size),
@@ -330,7 +339,15 @@ func (p *programService) setupStandardCore(
 	if err := loadUnit(0, program.media0Format, program.media0BaseSHA, program.tape, int64(len(program.tape)), false); err != nil {
 		return err
 	}
-	if len(program.disk) != 0 && program.media1Format != packagestore.AtaDiskFormat {
+	if len(program.disk) != 0 && program.media1Format == packagestore.PcFloppyFormat {
+		driveUnit, ok := protocol.PcFloppyDrive(int64(len(program.disk)))
+		if !ok {
+			return fmt.Errorf("native fabric: invalid PC floppy size %d", len(program.disk))
+		}
+		if err := insertPCFloppyLocked(ctx, p, c, driveUnit, program.media1BaseSHA, program.disk, p.skipPersistence || p.store == nil, false, controlDeadline); err != nil {
+			return err
+		}
+	} else if len(program.disk) != 0 && program.media1Format != packagestore.AtaDiskFormat {
 		if err := loadUnit(1, program.media1Format, program.media1BaseSHA, program.disk, int64(len(program.disk)), true); err != nil {
 			return err
 		}
@@ -387,9 +404,251 @@ func loadUnitMedia(ctx context.Context, c *computer.Computer, unit uint8, format
 	}
 }
 
+func pcFloppyWindowOffset(unit uint8) uint64 {
+	return uint64(cg.FesComputerPcFloppyWindowOffset) +
+		uint64(unit-protocol.PcFloppyUnitA)*uint64(cg.FesComputerPcFloppyWindowStride)
+}
+
+func freezeAndCapturePCFloppyLocked(ctx context.Context, p *programService, c *computer.Computer, unit uint8, size int) ([]byte, bool, error) {
+	if err := c.FloppyControl(ctx, unit, uint16(cg.FesComputerDiskControlFreeze)); err != nil {
+		return nil, false, err
+	}
+	flags, err := c.ReadFloppyFlags(ctx, unit)
+	if err != nil {
+		return nil, false, err
+	}
+	if flags&uint16(cg.FesComputerDiskFlagDirtyMask) == 0 {
+		return nil, false, nil
+	}
+	if p.window == nil {
+		return nil, false, errors.New("native program service: PC floppy save requires an open HPS window")
+	}
+	winSlice, err := p.window.GrantSlice(pcFloppyWindowOffset(unit), uint64(size))
+	if err != nil {
+		return nil, false, err
+	}
+	captured := slices.Clone(winSlice)
+	p.window.Barrier()
+	if err := p.window.Check(); err != nil {
+		return nil, false, err
+	}
+	return captured, true, nil
+}
+
+func capturePCFloppyLocked(ctx context.Context, p *programService, c *computer.Computer, unit uint8) ([]byte, bool, error) {
+	p.viewMu.Lock()
+	st := p.mediaUnits[unit]
+	p.viewMu.Unlock()
+	if !st.mounted || st.writeProtected {
+		return nil, false, nil
+	}
+	data, dirty, err := freezeAndCapturePCFloppyLocked(ctx, p, c, unit, st.bytes)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := c.FloppyControl(ctx, unit, uint16(cg.FesComputerDiskControlSaved)); err != nil {
+		return nil, false, err
+	}
+	return data, dirty, nil
+}
+
+func savePCFloppyLocked(ctx context.Context, p *programService, c *computer.Computer, view *ProgramServiceStatus, unit uint8, ignoreReadOnly, resumeOnSuccess bool) ([]byte, bool, error) {
+	p.viewMu.Lock()
+	st := p.mediaUnits[unit]
+	p.viewMu.Unlock()
+	if !st.mounted || st.writeProtected {
+		return nil, false, nil
+	}
+	data, isDirty, err := freezeAndCapturePCFloppyLocked(ctx, p, c, unit, st.bytes)
+	if err != nil {
+		return nil, false, p.fail(err)
+	}
+	if !isDirty || len(data) == 0 {
+		if err := c.FloppyControl(ctx, unit, uint16(cg.FesComputerDiskControlSaved)); err != nil {
+			return nil, false, p.fail(err)
+		}
+		if resumeOnSuccess {
+			if err := c.FloppyControl(ctx, unit, uint16(cg.FesComputerDiskControlResume)); err != nil {
+				return nil, false, p.fail(err)
+			}
+		}
+		return data, isDirty, nil
+	}
+	if p.store == nil {
+		if rErr := c.FloppyControl(ctx, unit, uint16(cg.FesComputerDiskControlResume)); rErr != nil {
+			return nil, false, p.fail(errors.Join(block.ErrReadOnly, rErr))
+		}
+		if ignoreReadOnly {
+			return nil, false, nil
+		}
+		return nil, false, block.ErrReadOnly
+	}
+	saveKey := p.mediaSaveKey(view.Identity, protocol.PcFloppyRecordUnit, st.baseSHA256)
+	unlockStorage := p.lockSharedStorage()
+	saveErr := p.store.SaveMedia(ctx, saveKey, data)
+	var leaseErr error
+	if saveErr != nil {
+		_, leaseErr = p.store.ActiveReceipt()
+	}
+	unlockStorage()
+	if saveErr != nil {
+		if rErr := c.FloppyControl(ctx, unit, uint16(cg.FesComputerDiskControlResume)); rErr != nil {
+			return nil, false, p.fail(errors.Join(saveErr, rErr))
+		}
+		if errors.Is(saveErr, block.ErrReadOnly) && ignoreReadOnly {
+			return nil, false, nil
+		}
+		if leaseErr != nil {
+			return nil, false, p.fail(errors.Join(saveErr, leaseErr))
+		}
+		return nil, false, saveErr
+	}
+	if err := c.FloppyControl(ctx, unit, uint16(cg.FesComputerDiskControlSaved)); err != nil {
+		return nil, false, p.fail(err)
+	}
+	if resumeOnSuccess {
+		if err := c.FloppyControl(ctx, unit, uint16(cg.FesComputerDiskControlResume)); err != nil {
+			return nil, false, p.fail(err)
+		}
+	}
+	sumHex := sha256HexBytes(data)
+	p.viewMu.Lock()
+	p.mediaUnits[unit].bytes = len(data)
+	p.mediaUnits[unit].sha256 = sumHex
+	if unit == 1 {
+		view.DiskSHA256, view.DiskBytes = sumHex, len(data)
+	}
+	p.view = *view
+	p.viewMu.Unlock()
+	return data, true, nil
+}
+
+func ejectPCFloppyLocked(ctx context.Context, p *programService, c *computer.Computer, view *ProgramServiceStatus, unit uint8, persist bool) error {
+	p.viewMu.Lock()
+	st := p.mediaUnits[unit]
+	p.viewMu.Unlock()
+	if st.mounted && persist {
+		if _, _, err := savePCFloppyLocked(ctx, p, c, view, unit, true, false); err != nil {
+			return err
+		}
+	}
+	if err := c.FloppyControl(ctx, unit, uint16(cg.FesComputerDiskControlEject)); err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return err
+		}
+		probeErr := c.FloppyControl(ctx, unit, uint16(cg.FesComputerDiskControlFreeze))
+		flags, flagsErr := c.ReadFloppyFlags(ctx, unit)
+		if computer.IsInvalidState(probeErr) && flagsErr == nil && flags == 0 {
+			p.viewMu.Lock()
+			p.mediaUnits[unit] = programMediaUnitState{}
+			if unit == 1 {
+				view.DiskSHA256, view.DiskBytes = "", 0
+			}
+			p.view = *view
+			p.viewMu.Unlock()
+			return nil
+		}
+		if st.writeProtected || !persist || p.store == nil {
+			if rErr := c.FloppyControl(ctx, unit, uint16(cg.FesComputerDiskControlResume)); rErr != nil {
+				return p.fail(errors.Join(err, rErr))
+			}
+			return p.fail(err)
+		}
+		return p.fail(err)
+	}
+	p.viewMu.Lock()
+	p.mediaUnits[unit] = programMediaUnitState{}
+	if unit == 1 {
+		view.DiskSHA256, view.DiskBytes = "", 0
+	}
+	p.view = *view
+	p.viewMu.Unlock()
+	return nil
+}
+
+func insertPCFloppyLocked(ctx context.Context, p *programService, c *computer.Computer, unit uint8, baseSHA string, data []byte, writeProtected, lockStorage bool, deadline time.Time) error {
+	if p.window == nil || c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy == 0 || !protocol.PcFloppyUnit(unit) {
+		return computer.ErrArgument
+	}
+	pf, ok := protocol.PcFloppyFormatFor(int64(len(data)))
+	if !ok || (unit == protocol.PcFloppyUnitA && !pf.DriveA) || (unit == protocol.PcFloppyUnitB && !pf.DriveB) {
+		return fmt.Errorf("%w: %s", computer.ErrArgument, protocol.PcFloppySizeError(unit, int64(len(data))).Message)
+	}
+	if baseSHA == "" {
+		baseSHA = sha256HexBytes(data)
+	}
+	p.viewMu.Lock()
+	mounted := p.mediaUnits[unit].mounted
+	view := p.view
+	p.viewMu.Unlock()
+	if mounted {
+		if err := ejectPCFloppyLocked(ctx, p, c, &view, unit, !p.skipPersistence); err != nil {
+			return err
+		}
+	}
+	image := data
+	if !writeProtected && !p.skipPersistence && p.store != nil {
+		saveKey := p.mediaSaveKey(view.Identity, protocol.PcFloppyRecordUnit, baseSHA)
+		unlockStorage := func() {}
+		if lockStorage {
+			unlockStorage = p.lockSharedStorage()
+		}
+		if saved, ok, loadErr := p.store.LoadSavedMedia(ctx, saveKey, int64(len(data))); loadErr == nil && ok && len(saved) == len(data) {
+			image = saved
+		}
+		unlockStorage()
+	}
+	if err := c.FloppyControl(ctx, unit, uint16(cg.FesComputerDiskControlPrepare)); err != nil {
+		return err
+	}
+	rollback := func(orig error) error {
+		_ = c.FloppyControl(ctx, unit, uint16(cg.FesComputerDiskControlEject))
+		return orig
+	}
+	winSlice, err := p.window.GrantSlice(pcFloppyWindowOffset(unit), uint64(len(image)))
+	if err != nil {
+		return rollback(err)
+	}
+	copy(winSlice, image)
+	p.window.Barrier()
+	if err := p.window.Check(); err != nil {
+		return rollback(err)
+	}
+	crc := crc32.ChecksumIEEE(image)
+	if err := c.CommitFloppy(ctx, unit, uint32(len(image)/512), uint16(pf.Cylinders), uint16(pf.Heads), uint16(pf.Sectors), crc, writeProtected, deadline); err != nil {
+		return rollback(err)
+	}
+	sumHex := sha256HexBytes(image)
+	p.viewMu.Lock()
+	p.mediaUnits[unit] = programMediaUnitState{
+		mounted:        true,
+		writeProtected: writeProtected,
+		format:         packagestore.PcFloppyFormat,
+		bytes:          len(image),
+		sha256:         sumHex,
+		baseSHA256:     baseSHA,
+	}
+	if unit == 1 {
+		view.DiskSHA256, view.DiskBytes = sumHex, len(image)
+	}
+	p.view = view
+	p.viewMu.Unlock()
+	return nil
+}
+
 // SwapMedia replaces or inserts unit media on a running computer session.
 func (s *ProgramService) SwapMedia(ctx context.Context, session ProgramSession, unit uint8, format string, data []byte) (result error) {
-	if unit > 1 || len(data) == 0 {
+	return s.swapMedia(ctx, session, unit, format, data, false, false)
+}
+
+// SwapPCFloppy inserts or replaces a PC floppy on unit 1 (A:) or 2 (B:), forcing
+// writeProtected when forceWP is true.
+func (s *ProgramService) SwapPCFloppy(ctx context.Context, session ProgramSession, unit uint8, data []byte, forceWP bool) (result error) {
+	return s.swapMedia(ctx, session, unit, packagestore.PcFloppyFormat, data, true, forceWP)
+}
+
+func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, unit uint8, format string, data []byte, explicitWP, writeProtected bool) (result error) {
+	if unit > 2 || len(data) == 0 {
 		return computer.ErrArgument
 	}
 	p, view, err := s.begin(ctx)
@@ -400,9 +659,17 @@ func (s *ProgramService) SwapMedia(ctx context.Context, session ProgramSession, 
 	if !p.session(view, session) {
 		return ErrProgramSession
 	}
+	c := p.computer.Computer()
+	isPCFloppy := c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy != 0 && protocol.PcFloppyUnit(unit)
+	if !isPCFloppy && unit > 1 {
+		return computer.ErrArgument
+	}
+	if isPCFloppy && format != packagestore.PcFloppyFormat && format != "" {
+		return computer.ErrArgument
+	}
 	baseSHA := sha256HexBytes(data)
 	payload := data
-	if format == packagestore.SpectrumSnapshotFormat {
+	if !isPCFloppy && format == packagestore.SpectrumSnapshotFormat {
 		if p.plan == nil || p.plan.state == nil || p.plan.state.program == nil {
 			return ErrProgramSession
 		}
@@ -426,7 +693,16 @@ func (s *ProgramService) SwapMedia(ctx context.Context, session ProgramSession, 
 	deadline := p.limits.Now().Add(budget)
 	bounded, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	c := p.computer.Computer()
+	if isPCFloppy {
+		wp := p.skipPersistence || p.store == nil || (explicitWP && writeProtected)
+		if err := insertPCFloppyLocked(bounded, p, c, unit, baseSHA, payload, wp, true, deadline); err != nil {
+			if errors.Is(err, computer.ErrArgument) {
+				return err
+			}
+			return p.fail(err)
+		}
+		return nil
+	}
 	p.viewMu.Lock()
 	mounted := p.mediaUnits[unit].mounted
 	p.viewMu.Unlock()
@@ -469,7 +745,7 @@ func (s *ProgramService) SwapMedia(ctx context.Context, session ProgramSession, 
 
 // EjectMedia ejects a mounted removable media unit on a running core.
 func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession, unit uint8) (result error) {
-	if unit > 1 {
+	if unit > 2 {
 		return computer.ErrArgument
 	}
 	p, view, err := s.begin(ctx)
@@ -479,6 +755,11 @@ func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession,
 	defer p.operation.Unlock()
 	if !p.session(view, session) {
 		return ErrProgramSession
+	}
+	c := p.computer.Computer()
+	isPCFloppy := c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy != 0 && protocol.PcFloppyUnit(unit)
+	if !isPCFloppy && unit > 1 {
+		return computer.ErrArgument
 	}
 	if err := p.pauseNetwork(ctx); err != nil {
 		return err
@@ -493,7 +774,9 @@ func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession,
 	}
 	bounded, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	c := p.computer.Computer()
+	if isPCFloppy {
+		return ejectPCFloppyLocked(bounded, p, c, &view, unit, !p.skipPersistence)
+	}
 	var frozen bool
 	if mounted && !p.skipPersistence {
 		var saveErr error
@@ -527,7 +810,7 @@ func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession,
 // SaveMedia captures dirty writable media for unit (if modified) and persists
 // it to packagestore when storage is active and writable.
 func (s *ProgramService) SaveMedia(ctx context.Context, session ProgramSession, unit uint8) (saved []byte, dirty bool, result error) {
-	if unit > 1 {
+	if unit > 2 {
 		return nil, false, computer.ErrArgument
 	}
 	p, view, err := s.begin(ctx)
@@ -538,6 +821,11 @@ func (s *ProgramService) SaveMedia(ctx context.Context, session ProgramSession, 
 	if !p.session(view, session) {
 		return nil, false, ErrProgramSession
 	}
+	c := p.computer.Computer()
+	isPCFloppy := c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy != 0 && protocol.PcFloppyUnit(unit)
+	if !isPCFloppy && unit > 1 {
+		return nil, false, computer.ErrArgument
+	}
 	if p.skipPersistence {
 		return nil, false, block.ErrReadOnly
 	}
@@ -547,7 +835,10 @@ func (s *ProgramService) SaveMedia(ctx context.Context, session ProgramSession, 
 	defer p.finishNetwork(&result)
 	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	saved, dirty, _, err = saveMountedMediaLocked(bounded, p, p.computer.Computer(), &view, unit, false, false, true)
+	if isPCFloppy {
+		return savePCFloppyLocked(bounded, p, c, &view, unit, false, true)
+	}
+	saved, dirty, _, err = saveMountedMediaLocked(bounded, p, c, &view, unit, false, false, true)
 	return saved, dirty, err
 }
 
@@ -698,9 +989,10 @@ func (b *ProgramBackend) mediaRequest(r *http.Request) (*http.Response, bool, er
 		}
 		defer b.operation.Unlock()
 		var req struct {
-			Unit       uint8  `json:"unit"`
-			Format     string `json:"format"`
-			DataBase64 string `json:"data_base64"`
+			Unit           uint8  `json:"unit"`
+			Format         string `json:"format"`
+			DataBase64     string `json:"data_base64"`
+			WriteProtected bool   `json:"write_protected,omitempty"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&req); err != nil {
 			resp, rErr := programError(r, http.StatusBadRequest, "INVALID_REQUEST", "invalid swap request")
@@ -712,6 +1004,9 @@ func (b *ProgramBackend) mediaRequest(r *http.Request) (*http.Response, bool, er
 			return resp, true, rErr
 		}
 		if err := b.withInputPaused(r.Context(), func() error {
+			if req.WriteProtected && req.Format == packagestore.PcFloppyFormat {
+				return b.service.SwapPCFloppy(r.Context(), b.session, req.Unit, raw, true)
+			}
 			return b.service.SwapMedia(r.Context(), b.session, req.Unit, req.Format, raw)
 		}); err != nil {
 			resp, rErr := programError(r, http.StatusConflict, "MEDIA_SWAP_FAILED", err.Error())

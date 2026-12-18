@@ -3,11 +3,19 @@ package computer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	g "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
+
+// IsInvalidState reports whether err is a clean protocol InvalidState rejection
+// from the core mailbox without transport corruption.
+func IsInvalidState(err error) bool {
+	var rej *gpRejectionError
+	return errors.As(err, &rej) && rej.code == uint16(g.FesComputerErrorInvalidState)
+}
 
 // DiskInfo describes the live state of unit 0 (ATA) or units 1..2 (PC floppy).
 type DiskInfo struct {
@@ -152,8 +160,14 @@ func (c *Computer) FloppyControl(ctx context.Context, unit uint8, argument uint1
 	if err != nil {
 		return err
 	}
-	defer func() { o.finish(err) }()
-	return o.mutate(g.FesComputerOpcodeDiskControl, uint32(unit), argument)
+	err = o.mutate(g.FesComputerOpcodeDiskControl, uint32(unit), argument)
+	if IsInvalidState(err) {
+		// Clean protocol InvalidState leaves the handshake settled; keep transport live for recovery probes.
+		o.finish(nil)
+		return err
+	}
+	o.finish(err)
+	return err
 }
 
 // ReadFloppyFlags reads DiskInfo field 6 (flags) for PC floppy unit 1 or 2.
