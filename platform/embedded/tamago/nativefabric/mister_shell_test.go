@@ -22,7 +22,9 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/cpuhdmi"
+	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
+	"github.com/fes-system/fes/platform/embedded/tamago/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/tamago/mistershell"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
@@ -635,5 +637,25 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 	}
 	if _, err := r.f.s.Return(ctx, sess2); err != nil {
 		t.Fatalf("Return after initial-media session: %v", err)
+	}
+}
+
+func TestDE25MisterShellScopedMACReceipt(t *testing.T) {
+	want := maccontrol.Receipt{Owner: 42, Generation: 7}
+	menu := &programServiceMenu{
+		standardMACReceipt: func() (maccontrol.Receipt, bool) { return want, true },
+	}
+	for _, profile := range []string{de25MisterShellProfile, de25StandardProfile} {
+		fn, ok := menu.scopedMACReceipt(fabricmodel.PackageIdentity{ProgrammingProfile: profile})
+		if !ok || fn == nil {
+			t.Fatalf("scopedMACReceipt(%q) = (%v, %t), want (non-nil, true)", profile, fn != nil, ok)
+		}
+		got, gotOK := fn()
+		if !gotOK || got != want {
+			t.Fatalf("scopedMACReceipt(%q)() = (%+v, %t), want (%+v, true)", profile, got, gotOK, want)
+		}
+	}
+	if fn, ok := menu.scopedMACReceipt(fabricmodel.PackageIdentity{ProgrammingProfile: HPSFirstMenuProfile}); ok || fn != nil {
+		t.Fatalf("scopedMACReceipt(%q) = (%v, %t), want (nil, false)", HPSFirstMenuProfile, fn != nil, ok)
 	}
 }
