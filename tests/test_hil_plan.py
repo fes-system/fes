@@ -914,9 +914,19 @@ class HilPlanTest(unittest.TestCase):
         self.assertEqual(planner.plan([
             'sources/misteross/boards/de25nano/producers/build_menu_package.py'], texts={})[
                 'kit_targets'], kit_names('DE25'))
+        pcp5 = planner.plan(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], texts={})
+        self.assertEqual(pcp5['decision'], 'OVERLAY core:de25-pcp5')
+        self.assertEqual(pcp5['kit_types'], ['DE25'])
+        self.assertEqual(pcp5['kit_targets'], kit_names('DE25'))
         self.assertEqual(planner.plan([
-            'sources/misteross/boards/fes-c64/producers/build_package.py'], texts={})[
-                'kit_targets'], kit_names('DE10'))
+            'sources/misteross/cores/fes-pcp5/sim/pcp5_tb.cpp'], texts={})['decision'], 'NO_DEPLOY_CHANGE')
+        for de10_path, expected in (
+                ('sources/misteross/boards/fes-c64/producers/build_package.py', 'OVERLAY core:ALL'),
+                ('sources/misteross/cores/fes-nes/rtl/nes.sv', 'OVERLAY core:nes'),
+                ('sources/misteross/cores/fes-pc386/rtl/cpu.v', 'OVERLAY core:pc386')):
+            plan_data = planner.plan([de10_path], texts={})
+            self.assertEqual(plan_data['decision'], expected)
+            self.assertEqual(plan_data['kit_targets'], kit_names('DE10'))
         self.assertEqual(planner.plan(['docs/de25-kit-hil.md'], texts={})['kit_targets'], [])
 
     def test_board_local_de25_inputs_select_their_package_consumers(self):
