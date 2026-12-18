@@ -1824,6 +1824,62 @@
           }
         }
       ]
+    },
+    "mister.snes": {
+      "not_applicable": {
+        "fes.audio.pcm-s16-stereo-48k": "the text cartridge is silent; SNES sound is upstream's audio path through the shell"
+      },
+      "no_media_video": "an SNES with no cartridge shows a black screen, as the console does; the launcher offers SNES only with a game",
+      "steps": [
+        {
+          "name": "rom_imported",
+          "cli": [
+            "core-media-install",
+            "fixture:snes-fes-text.sfc"
+          ],
+          "bind": {
+            "rom": "media_id"
+          }
+        },
+        {
+          "name": "rom_entry",
+          "covers": [
+            "fes.media.blob"
+          ],
+          "cli": [
+            "core-entry",
+            "FES SNES text {stamp}",
+            "{package_id}",
+            "blob",
+            "{rom}"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "rom_runs",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "FES SNES OK"
+          }
+        }
+      ]
     }
   }
 }

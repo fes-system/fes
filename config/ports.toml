@@ -33,3 +33,10 @@ repo = "https://github.com/fes-system/NES_MiSTer"
 commit = "37483eb2d6c1eecbbedb3c7e0bbc53ebcd2e6fa3"
 boards = ["de25-nano"]
 release_scope = "v2"
+
+[[ports]]
+core_id = "mister.snes"
+repo = "https://github.com/fes-system/SNES_MiSTer"
+commit = "9e6c5d370069d89ce24a6225ccdefde3d0231efe"
+boards = ["de25-nano"]
+release_scope = "held-back"

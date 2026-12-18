@@ -314,6 +314,7 @@ MACHINE_RTL = AT_RTL + (
     CORE / 'rtl/pc386_ems.sv',
     CORE / 'rtl/pc386_port2.sv',
     CORE / 'rtl/pc386_floppy_verify.sv',
+    CORE / 'rtl/pc386_cdda.sv',
     CORE / 'rtl/pc386_machine.sv',
     COMMON / 'rtl/fes_display_plane.v',
     COMMON / 'rtl/fes_display_cdc.v',
@@ -361,6 +362,8 @@ FDC_RTL = (CORE / 'rtl/pc386_rate.sv', CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc
 FDC_DIVERGENCES = CORE / 'sim/fdc_divergences.toml'
 ATAPI_RTL = (CORE / 'rtl/pc386_rate.sv', CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_atapi.sv')
 ATAPI_DIVERGENCES = CORE / 'sim/atapi_divergences.toml'
+CDDA_RTL = (CORE / 'rtl/pc386_rate.sv', CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_cdda.sv')
+PORT2_RTL = (CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_port2.sv')
 LIBMISTER_RUNTIME_SRC = ROOT.parent / 'libmister-runtime/src'
 VGA_RTL = (
     CORE / 'rtl/pc386_rate.sv',
@@ -2310,6 +2313,27 @@ def run_atapi(args) -> dict:
     return report
 
 
+def run_cdda(args) -> dict:
+    cdda_tb = verilate(args.verilator, 'cdda', 'pc386_cdda', CDDA_RTL, CORE / 'sim/cdda_tb.cpp', [],
+                       args.jobs, {'CDDA_N': 1, 'CDDA_D': 20, 'POLL_DIV': 64},
+                       include=(LIBMISTER_RUNTIME_SRC,), defines=('PC386_RAM_COLLISION',))
+    cdda_dir = OUTPUT / 'cdda'
+    cdda_log = cdda_dir / 'cdda.log'
+    cdda_log.write_text('')
+    cdda_checks, cdda_failures, _ = run_checks([str(cdda_tb)], cdda_dir, cdda_log)
+
+    port2_tb = verilate(args.verilator, 'port2-arb', 'pc386_port2', PORT2_RTL, CORE / 'sim/port2_arb_tb.cpp', [],
+                        args.jobs, defines=('PC386_RAM_COLLISION',))
+    port2_dir = OUTPUT / 'port2-arb'
+    port2_log = port2_dir / 'port2_arb.log'
+    port2_log.write_text('')
+    port2_checks, port2_failures, _ = run_checks([str(port2_tb)], port2_dir, port2_log)
+
+    return {'checks': cdda_checks + port2_checks,
+            'failures': cdda_failures + port2_failures,
+            'exit': 1 if (cdda_failures or port2_failures) else 0}
+
+
 def run_devices(args) -> dict:
     # A fast RTC (one guest second is 2^19 clocks) keeps the update test short.
     # The RAMs poison a read of the word being written, as M10K leaves it.
@@ -2657,7 +2681,7 @@ def wfw_checks(report: dict) -> list[str]:
 def main() -> int:
     global oracle, OUTPUT
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--suite', choices=('devices', 'fdc', 'atapi', 'floppy-verify', 'floppy', 'floppy-boot',
+    parser.add_argument('--suite', choices=('devices', 'fdc', 'atapi', 'cdda', 'floppy-verify', 'floppy', 'floppy-boot',
                                             'cd-boot', 'cdrom', 'storage',
                                             'audio', 'opl2',
                                             'benches', 'boot', 'rtl-stops',
@@ -2768,7 +2792,7 @@ def main() -> int:
         return 2
     failed = False
     try:
-        suites = ('devices', 'fdc', 'atapi', 'floppy-verify', 'storage', 'audio', 'opl2', 'benches', 'boot', 'vga', 'vbe',
+        suites = ('devices', 'fdc', 'atapi', 'cdda', 'floppy-verify', 'storage', 'audio', 'opl2', 'benches', 'boot', 'vga', 'vbe',
                   'sound') \
             if args.suite == 'all' \
             else (args.suite,)
@@ -2782,6 +2806,8 @@ def main() -> int:
                 report = run_fdc(args)
             elif suite == 'atapi':
                 report = run_atapi(args)
+            elif suite == 'cdda':
+                report = run_cdda(args)
             elif suite == 'floppy-verify':
                 report = run_floppy_verify(args)
             elif suite == 'storage':

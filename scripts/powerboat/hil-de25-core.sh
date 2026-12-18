@@ -302,7 +302,7 @@ new_frames = old_frames + """
 if old_frames not in s: raise SystemExit('HIL smoke core frame capture changed')
 s=s.replace(old_frames,new_frames,1)
 old_video = '    check("core_video", ok, f"{s1} / {s2} (bright_frac info only)")'
-new_video = old_video + """
+new_video = """
     # Conformance steps from config/de25-conformance.json: HID taps through the
     # host's confirmed tap, a relative mouse move, and media changes through
     # the FogCast CLI, each judged on the HDMI capture. Exit 3 means the core
@@ -323,7 +323,13 @@ new_video = old_video + """
             R["conformance_pending"] = report.get("pending")
             for name, v in (report.get("checks") or {}).items():
                 check(name, v.get("ok") is True, str(v.get("detail", ""))[:400])
-            check("conformance", cf.returncode == 0 and report.get("verdict") == "PASS", f"rc={cf.returncode}")"""
+            check("conformance", cf.returncode == 0 and report.get("verdict") == "PASS", f"rc={cf.returncode}")
+            # A core whose spec states why it shows nothing without media (the
+            # SNES console's own black screen) has no core_video check.
+            if report.get("no_media_video"):
+                R["core_video_not_applicable"] = report["no_media_video"]
+    if not R.get("core_video_not_applicable"):
+        check("core_video", ok, f"{s1} / {s2} (bright_frac info only)")"""
 if old_video not in s: raise SystemExit('HIL smoke core video check changed')
 s=s.replace(old_video,new_video,1)
 compile(s, str(p), 'exec')

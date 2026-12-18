@@ -61,6 +61,7 @@ module pc386_system #(
     parameter integer GOV_N = 1, GOV_D = 1000,  // 100 kHz, the governor's frequency unit
     parameter integer ATA_RESET_CLOCKS = 1000,
     parameter integer CD_RATE_N = 3, CD_RATE_D = 500,
+    parameter integer CDDA_N = 441, CDDA_D = 1000000,
     parameter integer X87_PRESENT = 0,  // the board's 387: see the CPU
     parameter ROM_HEX = "build/firmware/pc386/pc386-rom.hex",
     // The CPU identity (fes_i386_cpu I486, #1962): 0 the 386DX every package
@@ -370,12 +371,15 @@ module pc386_system #(
     // The CPU's shutdown (a fault in a double fault's delivery), which the
     // AT core turns into a CPU reset, as an AT does.
     wire cpu_shutdown;
+    wire signed [15:0] cdda_left, cdda_right;
+    wire [31:0] cdda_underruns;
     pc386_machine #(
         .NATIVE_CAPTURE(NATIVE_CAPTURE),
         .ISA_N(ISA_N), .ISA_D(ISA_D), .PIT_N(PIT_N), .PIT_D(PIT_D), .RTC_N(RTC_N), .RTC_D(RTC_D),
         .US_N(US_N), .US_D(US_D), .DMA_N(DMA_N), .DMA_D(DMA_D), .DOT0_N(DOT0_N), .DOT0_D(DOT0_D),
         .DOT1_N(DOT1_N), .DOT1_D(DOT1_D), .DOT2_N(DOT2_N), .DOT2_D(DOT2_D),
-        .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS), .CD_RATE_N(CD_RATE_N), .CD_RATE_D(CD_RATE_D), .VBE(VBE)
+        .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS), .CD_RATE_N(CD_RATE_N), .CD_RATE_D(CD_RATE_D),
+        .CDDA_N(CDDA_N), .CDDA_D(CDDA_D), .VBE(VBE)
     ) machine (
         .clk(clk), .reset(reset), .system_clocks(system_clocks),
         .port2_reset(p2_reset), .pixel_clk(pixel_clk), .pixel_locked(pixel_locked),
@@ -435,6 +439,7 @@ module pc386_system #(
         .floppy_verify(floppy_verify), .floppy_sectors(floppy_sectors), .floppy_crc(floppy_crc),
         .floppy_verify_done(floppy_verify_done), .floppy_verify_match(floppy_verify_match),
         .cd_present(cd_present), .cd_hold(exec_reset), .cd_busy(cd_busy),
+        .cdda_left(cdda_left), .cdda_right(cdda_right), .cdda_underruns(cdda_underruns),
         .record_write(record_write), .record_index(record_index), .record_byte(record_byte),
         .record_load(record_load), .record_pair(record_pair), .record_word(record_word),
         .record_clock_index(record_clock_index), .record_clock_pair(record_clock_pair),
@@ -472,6 +477,7 @@ module pc386_system #(
         .dack_done(dsp_done), .dack_rdata(dsp_rdata),
         .drq5(drq5), .dack16_valid(dma_ack16_valid), .dack16_write(dma_ack16_write), .dack16_wdata(dma_ack16_wdata),
         .dack16_done(dsp16_done), .dack16_rdata(dsp16_rdata),
+        .cdda_left(cdda_left), .cdda_right(cdda_right),
         .speaker(speaker), .request(request), .sample_valid(sample_valid),
         .sample(mixed), .sample_left(mixed_left), .sample_right(mixed_right),
         .opl2_valid(opl2_valid), .opl2_sample(opl2_sample), .dsp_dac(dsp_dac)
@@ -776,7 +782,7 @@ module pc386_system #(
         assign disk_aux_readdatavalid = aux_readdatavalid;
     end endgenerate
 
-    wire unused = ^{fdc_fenced, dma_ack_tc, dma_ack16_tc, mouse_dx[15:8], mouse_dy[15:8], start_latched, frame_start, frame_done, presenter_video, debug_port, opl2_sample,
+    wire unused = ^{cdda_underruns, fdc_fenced, dma_ack_tc, dma_ack16_tc, mouse_dx[15:8], mouse_dy[15:8], start_latched, frame_start, frame_done, presenter_video, debug_port, opl2_sample,
                     dsp_dac, frame_count, frame_buffer, frame_width, frame_height,
                     nmi_mask, cpu_mmio_address[fes_i386_pkg::PA-3:15], cpu_sel[5:2], cpu_sel[0],
                     settings[15:3], settings[31:26], settings[63:49], settings[127:104], settings[47:33], settings[79:76],

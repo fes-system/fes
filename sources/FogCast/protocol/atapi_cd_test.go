@@ -1,7 +1,12 @@
 package protocol
 
 import (
+	"bytes"
+	"encoding/binary"
+	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -27,7 +32,8 @@ func TestParseCueSheetAndLineErrors(t *testing.T) {
 		t.Fatalf("ParseCueSheet: %v", err)
 	}
 	if len(tracks) != 2 || tracks[0].Type != "MODE1/2352" || tracks[0].StartLBA != 0 ||
-		tracks[1].Number != 2 || !tracks[1].IsAudio || tracks[1].StartLBA != 154 {
+		tracks[0].EndLBA != 2 || tracks[1].Number != 2 || !tracks[1].IsAudio ||
+		tracks[1].StartLBA != 154 || tracks[1].EndLBA != 160 {
 		t.Fatalf("unexpected tracks: %+v", tracks)
 	}
 
@@ -56,7 +62,65 @@ func TestCDHeadersAndBounds(t *testing.T) {
 	if !AdmitAtapiCdSize(AtapiCdMaxBytes) || AdmitAtapiCdSize(AtapiCdMaxBytes+1) {
 		t.Fatal("ATAPI CD max size bounds wrong")
 	}
-	if !AdmitAtapiCdName("DESCENT.ISO") || AdmitAtapiCdName("disc.cue") || AdmitAtapiCdName("track01.bin") {
-		t.Fatal("AdmitAtapiCdName should admit only .iso in slice C2")
+	if !AdmitAtapiCdName("DESCENT.ISO") || !AdmitAtapiCdName("disc.cue") || AdmitAtapiCdName("track01.bin") {
+		t.Fatal("AdmitAtapiCdName should admit .iso and .cue")
+	}
+}
+
+func TestPlanAndStreamCueDiscFesCd01(t *testing.T) {
+	dir := t.TempDir()
+	bin1 := bytes.Repeat([]byte{0x11}, 4*2352)
+	bin2 := bytes.Repeat([]byte{0x22}, 3*2352)
+	if err := os.WriteFile(filepath.Join(dir, "t1.bin"), bin1, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "t2.bin"), bin2, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cue := "FILE \"t1.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n" +
+		"FILE \"t2.bin\" BINARY\n  TRACK 02 AUDIO\n    PREGAP 00:00:02\n    INDEX 01 00:00:00\n"
+	cuePath := filepath.Join(dir, "disc.cue")
+	if err := os.WriteFile(cuePath, []byte(cue), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanCueDisc(cuePath)
+	if err != nil {
+		t.Fatalf("PlanCueDisc: %v", err)
+	}
+	if len(plan.Tracks) != 2 || len(plan.Files) != 2 || plan.TotalBytes != int64(FesCdHeaderBytes+len(bin1)+len(bin2)) {
+		t.Fatalf("unexpected plan: tracks=%d files=%d total=%d", len(plan.Tracks), len(plan.Files), plan.TotalBytes)
+	}
+	rc, err := OpenCueDiscStream(plan)
+	if err != nil {
+		t.Fatalf("OpenCueDiscStream: %v", err)
+	}
+	container, err := io.ReadAll(rc)
+	_ = rc.Close()
+	if err != nil || int64(len(container)) != plan.TotalBytes {
+		t.Fatalf("stream len=%d err=%v", len(container), err)
+	}
+	if err := ValidateFesCdHeader(container[:FesCdHeaderBytes], int64(len(container))); err != nil {
+		t.Fatalf("ValidateFesCdHeader: %v", err)
+	}
+	if binary.LittleEndian.Uint32(container[16:20]) != 9 {
+		t.Fatalf("total_sectors = %d, want 9", binary.LittleEndian.Uint32(container[16:20]))
+	}
+	if !bytes.Equal(container[FesCdHeaderBytes:FesCdHeaderBytes+len(bin1)], bin1) ||
+		!bytes.Equal(container[FesCdHeaderBytes+len(bin1):], bin2) {
+		t.Fatal("stream payload mismatch")
+	}
+
+	// Corrupt payload length must fail ValidateFesCdHeader.
+	if err := ValidateFesCdHeader(container[:FesCdHeaderBytes], int64(len(container))-1); err == nil {
+		t.Fatal("ValidateFesCdHeader accepted mismatched file length")
+	}
+
+	// Path traversal in CUE FILE must be rejected.
+	badCue := filepath.Join(dir, "bad.cue")
+	if err := os.WriteFile(badCue, []byte("FILE \"../escape.bin\" BINARY\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PlanCueDisc(badCue); err == nil {
+		t.Fatal("PlanCueDisc accepted path traversal")
 	}
 }
