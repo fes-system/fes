@@ -121,7 +121,11 @@ class Guest:
         if disk and ui:
             netdev = "user,id=hostnet"
             if hostfwd:
-                netdev += f",hostfwd={hostfwd}"
+                if isinstance(hostfwd, str):
+                    netdev += f",hostfwd={hostfwd}"
+                else:
+                    for rule in hostfwd:
+                        netdev += f",hostfwd={rule}"
             self.command += ["-netdev", netdev, "-device",
                              "virtio-net-device,netdev=hostnet,mac=52:54:00:12:34:56",
                              "-object", f"filter-dump,id=packets,netdev=hostnet,file={self.directory / 'network.pcap'}"]
