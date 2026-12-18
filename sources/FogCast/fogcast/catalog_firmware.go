@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/fes-system/fes/sources/software/internal/bundledfirmware"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -37,13 +38,24 @@ func (s *Service) InstallCatalogFirmware(ctx context.Context, id string, size in
 	if int64(len(data)) != size {
 		return canonicalError(protocol.CodeBadRequest, errors.New("firmware archive is not its declared size"))
 	}
-	if err := installFirmwareObject(dir, id, data); err != nil {
+	// One install at a time: each reads the store to find what it replaces.
+	s.firmwareInstallMu.Lock()
+	defer s.firmwareInstallMu.Unlock()
+	undo, done, err := installFirmwareObject(dir, id, data)
+	if err != nil {
 		if errors.Is(err, errFirmwareStore) {
 			return canonicalError(protocol.CodeCorePackageStoreUnavailable, err)
 		}
 		return canonicalError(protocol.CodeInvalidArchive, err)
 	}
-	s.reloadFirmware(ctx)
+	defer done()
+	// The object counts only once the host has imported it; otherwise the
+	// store goes back to what it held, so the old default stays.
+	if !s.reloadFirmware(ctx)[id] {
+		undo()
+		s.reloadFirmware(ctx)
+		return canonicalError(protocol.CodeCorePackageStoreUnavailable, fmt.Errorf("firmware %s did not import", id))
+	}
 	return nil
 }
 
@@ -51,28 +63,74 @@ var errFirmwareStore = errors.New("catalog firmware store is unavailable")
 
 // installFirmwareObject unpacks data into dir/<id>. The new copy is
 // unpacked and checked beside the old one first, so a bad archive leaves
-// the installed object as it was.
-func installFirmwareObject(dir, id string, data []byte) error {
+// the store as it was. Installed, it takes the place of the old copy of
+// the same id and of any other object serving the same kind, core and
+// ROM, since the host loads only one of those. undo puts the store back as
+// it was; done removes what was replaced.
+func installFirmwareObject(dir, id string, data []byte) (undo, done func(), err error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("%w: %v", errFirmwareStore, err)
+		return nil, nil, fmt.Errorf("%w: %v", errFirmwareStore, err)
 	}
 	incoming, err := os.MkdirTemp(dir, ".incoming-")
 	if err != nil {
-		return fmt.Errorf("%w: %v", errFirmwareStore, err)
+		return nil, nil, fmt.Errorf("%w: %v", errFirmwareStore, err)
 	}
-	defer os.RemoveAll(incoming)
-	if _, err := bundledfirmware.Extract(data, filepath.Join(incoming, id)); err != nil {
-		return err
+	cleanup := func() { _ = os.RemoveAll(incoming) }
+	fw, err := bundledfirmware.Extract(data, filepath.Join(incoming, id))
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	// What the new object replaces: its own id, and any other object
+	// serving the same kind, core and ROM.
+	replaced := []string{id}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		cleanup()
+		return nil, nil, fmt.Errorf("%w: %v", errFirmwareStore, err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == id || strings.HasPrefix(name, ".") || !entry.IsDir() {
+			continue
+		}
+		other, err := bundledfirmware.LoadDir(filepath.Join(dir, name))
+		if err == nil && other.Kind == fw.Kind && other.CoreID == fw.CoreID && other.ROMID == fw.ROMID {
+			replaced = append(replaced, name)
+		}
+	}
+	aside := filepath.Join(incoming, "replaced")
+	if err := os.Mkdir(aside, 0o755); err != nil {
+		cleanup()
+		return nil, nil, fmt.Errorf("%w: %v", errFirmwareStore, err)
+	}
+	var moved []string
+	restore := func() {
+		for _, name := range moved {
+			_ = os.Rename(filepath.Join(aside, name), filepath.Join(dir, name))
+		}
+	}
+	for _, name := range replaced {
+		err := os.Rename(filepath.Join(dir, name), filepath.Join(aside, name))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			restore()
+			cleanup()
+			return nil, nil, fmt.Errorf("%w: %v", errFirmwareStore, err)
+		}
+		moved = append(moved, name)
 	}
 	target := filepath.Join(dir, id)
-	old := filepath.Join(incoming, "old")
-	if err := os.Rename(target, old); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%w: %v", errFirmwareStore, err)
-	}
 	if err := os.Rename(filepath.Join(incoming, id), target); err != nil {
-		// Put the old copy back so the host keeps what it had.
-		_ = os.Rename(old, target)
-		return fmt.Errorf("%w: %v", errFirmwareStore, err)
+		restore()
+		cleanup()
+		return nil, nil, fmt.Errorf("%w: %v", errFirmwareStore, err)
 	}
-	return nil
+	undo = func() {
+		_ = os.RemoveAll(target)
+		restore()
+	}
+	return undo, cleanup, nil
 }
