@@ -17,9 +17,24 @@ func (a *App) tickSetupLocked(now time.Time) {
 		return
 	}
 	a.growDataPartitionForSetupLocked()
+	a.followSetupUpdatesLocked(now)
 	if now.Sub(a.setup.statusAt) >= setupStatusEvery {
 		a.publishSetupStatusLocked(now)
 	}
+}
+
+// followSetupUpdatesLocked asks the catalog again while the Update step
+// shows downloads running, so it sees them finish or fail.
+func (a *App) followSetupUpdatesLocked(now time.Time) {
+	i := a.setup.step
+	if setupSteps[i].id != "update" || a.updatesLoading || a.updatesBulkBusy || now.Sub(a.setup.updatesAt) < setupUpdatesEvery {
+		return
+	}
+	if state, _ := a.setupCoresLocked(); state != "busy" {
+		return
+	}
+	a.setup.updatesAt = now
+	a.refreshSettingsUpdatesLocked(false)
 }
 
 func (a *App) growDataPartitionForSetupLocked() {
@@ -187,6 +202,11 @@ func (a *App) setupCoresLocked() (string, string) {
 			return "failed", "Couldn't reach the catalog."
 		}
 		return "checking", "Checking the catalog..."
+	}
+	// A source that failed hides every update (collectBulkUpdateTargets),
+	// so it must not read as up to date.
+	if errs, _ := snapshotSourceErrors(a.updatesSnap); errs > 0 {
+		return "failed", "Couldn't check the catalog."
 	}
 	cores, roomsCount, themes, active := a.updatesCountsLocked()
 	switch n := cores + roomsCount + themes; {

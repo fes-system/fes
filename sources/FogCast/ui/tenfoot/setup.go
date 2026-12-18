@@ -33,6 +33,10 @@ const setupBlockedStatus = "Stop the running machine to continue setup."
 // is read again.
 const setupStatusEvery = 500 * time.Millisecond
 
+// setupUpdatesEvery is how often the Update step asks the catalog again
+// while downloads run.
+const setupUpdatesEvery = 3 * time.Second
+
 // setupState is first-run setup. done is the first-run marker; skipped
 // lists the steps Skip setup left, which Home's banner offers to finish.
 // step is the open setup room's index, or -1. resume is the step id an
@@ -50,7 +54,7 @@ type setupState struct {
 	// the data partition once per run; updateNoted shows the update
 	// action's outcome in room.setup_status().
 	storageAsked, growTried, updateNoted bool
-	statusAt                             time.Time
+	statusAt, updatesAt                  time.Time
 }
 
 // SetFirstRun turns the first-run gate on: with no marker in tenfoot.json,

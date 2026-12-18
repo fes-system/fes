@@ -165,3 +165,49 @@ func TestFirstRunUpdateStepInstallsKitSoftwareFirst(t *testing.T) {
 	app.HandleCommand(CmdSelect, time.Now())
 	waitRoom(t, app, "example.setup-start")
 }
+
+// A catalog source that failed hides every update, so setup reports the
+// check as failed rather than up to date.
+func TestSetupCoresReportsAFailedSourceCheck(t *testing.T) {
+	app := &App{catalogSvc: &fakeUpdatesCatalogSvc{}, updatesHaveSnap: true}
+	app.updatesSnap = rooms.CatalogSnapshot{Sources: []rooms.CatalogSourceItem{{ID: "official", Error: "offline"}}}
+	if state, _ := app.setupCoresLocked(); state != "failed" {
+		t.Fatalf("cores = %q, want failed", state)
+	}
+	if next, _ := setupNext(rooms.SetupStatus{KitSoftware: "none", OSImage: "none", Cores: "failed"}); next != "check" {
+		t.Fatalf("next = %q, want check", next)
+	}
+}
+
+// While downloads run, the Update step asks the catalog again, so it sees
+// them finish.
+func TestSetupUpdateStepFollowsRunningDownloads(t *testing.T) {
+	svc := &fakeUpdatesCatalogSvc{snap: rooms.CatalogSnapshot{Jobs: []rooms.CatalogJobItem{{ID: "j", Kind: "core", TargetID: "fes.zx81", Phase: "downloading"}}}}
+	app := newTestApp(nil, 1280, 720, 0)
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
+	app.SetCatalogService(svc)
+	app.mu.Lock()
+	opened := app.openSetupStepLocked(setupStepIndex("update"))
+	app.mu.Unlock()
+	if !opened {
+		t.Fatal("Update step did not open")
+	}
+	wait := func(want string) {
+		t.Helper()
+		now := time.Now()
+		for deadline := now.Add(10 * time.Second); now.Before(deadline); now = now.Add(time.Second) {
+			app.Tick(now)
+			if st := app.shownSetupStatus(); st.Cores == want {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("cores never %q: %+v", want, app.shownSetupStatus())
+	}
+	wait("busy")
+	svc.mu.Lock()
+	svc.snap.Jobs[0].Phase = "done"
+	svc.mu.Unlock()
+	wait("current")
+}
