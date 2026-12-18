@@ -1067,13 +1067,14 @@ error naming it. `--check-only` runs only the fetch and licence gate.
 ## Persistent HDMI+PR shell bundle (`de25-hdmi-pr-shell-v1`)
 
 `boards/de25nano/producers/build_hdmi_pr_shell_package.py` compiles and seals the
-persistent 720p60 HDMI shell base (`shell.core.rbf`) alongside its default 10
+persistent 720p60 HDMI shell base (`shell.core.rbf`) alongside its default 11
 partial-reconfiguration personas (`idle`, `zx81`, `486sx`, `pong`, `riscv`,
 `spectrum` emitting `persona_spectrum_b2.slot0.rbf` -> `persona_spectrum.rbf`,
 `c64` emitting `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`,
 `pcxt` emitting `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`,
-`atari_st` emitting `persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`, and
-`apple2` emitting `persona_apple2_b2.slot0.rbf` -> `persona_apple2.rbf`).
+`atari_st` emitting `persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`,
+`apple2` emitting `persona_apple2_b2.slot0.rbf` -> `persona_apple2.rbf`, and
+`pc286` emitting `persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf`).
 Within that bundle, `spectrum` (`0xc0030006`, `fes.spectrum`) uses
 `fes.fabric.firmware-upload` `1.0` for an uploaded 16 KiB ROM (held under reset
 while loading) with a 128 KiB M20K dual-bank store for `fes.media.spectrum-tape`
@@ -1088,8 +1089,12 @@ with 720p60 CGA/MDA/Hercules output via `pcxt_video_dynamic` and
 `fes.fabric.firmware-upload` `1.0` for an uploaded 192 KiB TOS/diagnostic ROM
 together with a 256 MiB HPS DDR SMMU window (`fes.memory.hps-ddr`) backing 512 KiB
 ST RAM, 192 KiB ROM, and an 820 KiB writable `.st` floppy store
-(`fes.media.atari-st-floppy`), and `apple2` (`0xc003000a`, `fes.apple2`) uses
+(`fes.media.atari-st-floppy`), `apple2` (`0xc003000a`, `fes.apple2`) uses
 `fes.fabric.firmware-upload` `1.0` for an uploaded 16 KiB Apple II+ ROM with a
-143,360-byte M20K dual-bank Disk II store (`fes.media.apple2-disk`). See
+143,360-byte M20K dual-bank Disk II store (`fes.media.apple2-disk`), and
+`pc286` (`0xc003000b`, `fes.pc286`) uses a built-in 96 KiB M20K VGA+AT BIOS ROM
+with the 256 MiB HPS DDR SMMU window (`fes.memory.hps-ddr` / `fes.fabric.de25-hps-window`)
+and `fes.computer` `1.1` (`fes.media.ata-disk` / `fes.fabric.de25-ata-paged` and
+`fes.keyboard.events`). See
 [boards/de25nano/hdmi_pr_shell/README.md](../../boards/de25nano/hdmi_pr_shell/README.md)
 for persona IDs, timing signoff, and bundle layout.

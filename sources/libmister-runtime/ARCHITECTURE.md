@@ -367,7 +367,7 @@ descriptors and orchestrates:
 `GetHdmiPrShellStatus`, `StartHdmiPrShell`, `SwitchHdmiPrShellPersona`,
 `StopHdmiPrShellToIdle`, and `ShutdownHdmiPrShell` through `Runtime::HdmiPrShell`
 and the protocol-2 daemon operations (`hdmi_pr_shell_status`, `hdmi_pr_shell_start`,
-`hdmi_pr_shell_switch` with optional `firmware_path` for `fes.fabric.firmware-upload` personas such as `spectrum` (16 KiB), `c64` (36 KiB), `pcxt` (73,728 B), `atari_st` (192 KiB), and `apple2` (16 KiB), `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
+`hdmi_pr_shell_switch` with optional `firmware_path` for `fes.fabric.firmware-upload` personas such as `spectrum` (16 KiB), `c64` (36 KiB), `pcxt` (73,728 B), `atari_st` (192 KiB), and `apple2` (16 KiB), plus built-in M20K ROM personas such as `486sx` and `pc286`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
 
 The persistent shell consumes the same controller snapshot as a loaded core.
 GP personas receive the button bits. The Dreamcast driver also consumes the

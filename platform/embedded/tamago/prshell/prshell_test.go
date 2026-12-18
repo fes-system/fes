@@ -782,6 +782,64 @@ func TestSessionLifecycleAndFailures(t *testing.T) {
 		t.Fatalf("switch 486sx failed: st=%+v zeroed=%t err=%v", st, hw.zeroed, err)
 	}
 
+	pc286Caps := uint32(cg.FesComputerCapabilityVideoFixed720p60 |
+		cg.FesComputerCapabilityAudioPcmS16Stereo48k |
+		cg.FesComputerCapabilityMemoryHpsDdr |
+		cg.FesComputerCapabilityVideoSessionDisplay |
+		cg.FesComputerCapabilityMediaAtaDisk |
+		cg.FesComputerCapabilityKeyboardEvents)
+	pc286Persona := Persona{
+		ID:         "pc286",
+		CoreID:     "fes.pc286",
+		HardwareID: 0xc003000b,
+		Size:       1024,
+		SHA256:     strings.Repeat("a", 64),
+	}
+	pc286BridgeIO := &fakeBridgeIO{
+		pr:      newFakePrIO(bundle.ControlBuildID),
+		gpi:     cg.FesComputerSignature,
+		persona: pc286Persona.HardwareID,
+		caps:    pc286Caps,
+	}
+	pc286BridgeIO.pr.status = cg.FesDe25PrControlStatusRunning
+	pc286GP, err := NewBridgeGP(BridgeGPConfig{IO: pc286BridgeIO, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := DiscoverPersona(ctx, pc286GP, pc286Persona, false); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("expected ErrInvalidRequest without HPS window for pc286, got %v", err)
+	}
+	pc286Desc, gotPC286Caps, err := DiscoverPersona(ctx, pc286GP, pc286Persona, true)
+	if err != nil {
+		t.Fatalf("DiscoverPersona pc286: %v", err)
+	}
+	if pc286Desc.Core.System != "pc286" || pc286Desc.ABI.ID != cg.FesComputerABIID || pc286Desc.ABI.Minor != 1 || gotPC286Caps != pc286Caps {
+		t.Fatalf("unexpected pc286 descriptor: %+v caps=%#x", pc286Desc, gotPC286Caps)
+	}
+	for _, wantIface := range []string{
+		cg.FesComputerInterfaceMemoryHpsDdrID,
+		"fes.fabric.de25-hps-window",
+		cg.FesComputerInterfaceMediaAtaDiskID,
+		"fes.fabric.de25-ata-paged",
+		cg.FesComputerInterfaceKeyboardEventsID,
+	} {
+		found := false
+		for _, iface := range pc286Desc.Interfaces {
+			if iface.ID == wantIface {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("pc286 descriptor missing %s: %+v", wantIface, pc286Desc.Interfaces)
+		}
+	}
+	persona.CoreID = "fes.pc286"
+	if got, err := sess.SwitchPersonaWithFirmware(ctx, "zx81", false, []byte{1}); !errors.Is(err, ErrInvalidRequest) || got.Poisoned {
+		t.Fatalf("pc286 firmware rejection: %+v %v", got, err)
+	}
+	persona.CoreID = "fes.zx81"
+
 	st, err = sess.StopToIdle(ctx)
 	if err != nil || st.ActivePersona != "idle" || st.WindowOpen || st.CoreRunning || st.HotSwapCount != 5 {
 		t.Fatalf("stop_to_idle failed: st=%+v err=%v", st, err)
