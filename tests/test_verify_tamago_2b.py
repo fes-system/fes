@@ -4,6 +4,7 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -204,6 +205,55 @@ class VerifyTamago2BTests(unittest.TestCase):
             self.assertTrue(verdict["head_match"])
             self.assertEqual(verdict["verdict"], "PASS")
             self.assertEqual(verdict["claim_token"], "tok-123")
+
+            standalone = v2b.build_verdict_payload(
+                profile=prof,
+                restore_verified=True,
+                mutated=True,
+                repo_root=ROOT,
+                pr="",
+                head_sha="a" * 40,
+                dirty=False,
+                images={"u-boot.itb": "b" * 64},
+                started_at="2026-12-18T20:00:00+02:00",
+                finished_at="2026-12-18T20:02:00+02:00",
+                passed=True,
+                harness_path=str(POWERBOAT_DIR / "verify_tamago_2b.py"),
+                claim_token="tok-123",
+            )
+            self.assertNotIn("head_match", standalone)
+            self.assertNotIn("live_head", standalone)
+            self.assertNotIn("pr", standalone)
+            with tempfile.TemporaryDirectory() as tmp:
+                run_dir = Path(tmp) / "run"
+                old_tok = os.environ.get("DE25_CLAIM_TOKEN")
+                os.environ["DE25_CLAIM_TOKEN"] = "tok-123"
+                try:
+                    art = Path(tmp) / "u-boot.itb"
+                    fcore = Path(tmp) / "core.fcore"
+                    art.write_bytes(b"fit")
+                    fcore.write_bytes(b"fcore")
+                    runner = v2b.Runner(run_dir, art, fcore, profile=prof)
+                    try:
+                        self.assertEqual(runner.claim_token, "tok-123")
+                        runner.write_state(True)
+                        runner.write_verdict(
+                            True,
+                            head_sha="a" * 40,
+                            dirty=False,
+                            images={"u-boot.itb": "b" * 64},
+                            started_at="2026-12-18T20:00:00+02:00",
+                            finished_at="2026-12-18T20:02:00+02:00",
+                            passed=True,
+                        )
+                    finally:
+                        runner.logf.close()
+                finally:
+                    if old_tok is None:
+                        os.environ.pop("DE25_CLAIM_TOKEN", None)
+                    else:
+                        os.environ["DE25_CLAIM_TOKEN"] = old_tok
+                self.assertTrue(de25_pool._verified_restore(board, run_dir, claim_token="tok-123"))
 
     def test_exercise_tamago_http_checks_boot_os_and_routes(self) -> None:
         pkg_id = "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23"

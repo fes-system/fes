@@ -188,7 +188,6 @@ def build_verdict_payload(
         "kit_id": profile["kit_id"],
         "at": finished_at,
         "repo": "fes-system/fes",
-        "pr": int(pr) if pr.isdigit() else pr,
         "head": head_sha,
         "dirty": bool(dirty),
         "images": dict(images),
@@ -196,9 +195,11 @@ def build_verdict_payload(
         "finished_at": finished_at,
         "verdict": "PASS" if passed else "FAIL",
         "harness": harness_path,
-        "live_head": live_head,
-        "head_match": bool(live_head and live_head == head_sha),
     }
+    if pr:
+        payload["pr"] = int(pr) if pr.isdigit() else pr
+        payload["live_head"] = live_head
+        payload["head_match"] = bool(live_head and live_head == head_sha)
     if claim_token:
         payload["claim_token"] = claim_token
     if score is not None:
@@ -230,7 +231,7 @@ class Runner:
         self.host_bin = host_bin or resolve_host_bin()
         self.restore_py = restore_py
         self.rerecord_py = rerecord_py
-        self.claim_token = os.environ.get("DE25_POOL_CLAIM_TOKEN", "").strip()
+        self.claim_token = os.environ.get("DE25_CLAIM_TOKEN", "").strip()
 
         for sub in ("logs", "kit", "private"):
             (self.D / sub).mkdir(parents=True, exist_ok=True)
