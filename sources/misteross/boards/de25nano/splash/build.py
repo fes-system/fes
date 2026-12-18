@@ -14,13 +14,19 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import tomllib
 import xml.etree.ElementTree as ET
 import zipfile
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[4]
+MISTEROSS = HERE.parents[2]
+if str(MISTEROSS) not in sys.path:
+    sys.path.insert(0, str(MISTEROSS))
+# Installs the Quartus lease's launch guard for this process.
+from scripts import quartus_tools  # noqa: F401, E402
+ROOT = MISTEROSS.parents[1]
 BOARD = "sources/misteross/boards/de25nano/"
 HPS = BOARD + "hps/"
 DISPLAY = BOARD + "display/"
