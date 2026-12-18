@@ -397,7 +397,9 @@ func descriptorNeeds(d corepackage.Descriptor) (needs, block string, launchable 
 	// The format-2 ZX81 package leaves its machine-ROM lanes empty. The host
 	// library path splices the machine ROM after package identity is fixed, but
 	// the local path only loads the installed archive.
-	if d.Format == 2 && d.Core.ID == "fes.zx81" {
+	// A DE25 package carries its machine ROM in the bitstream (the host's
+	// zx81FirmwareReady admits it with no ROM), so only the DE10 one waits.
+	if d.Format == 2 && d.Core.ID == "fes.zx81" && d.Target.Platform != "de25_nano" {
 		return "firmware", "Needs machine ROM", false
 	}
 	if d.Format == 4 || len(d.ROMs) != 0 || (d.ROM != nil && d.ROM.Role == "firmware") {
