@@ -519,6 +519,21 @@ func readRemoteHandshakeLine(r *bufio.Reader) ([]byte, error) {
 	}
 }
 
+func writeRemoteStreamBytes(conn net.Conn, data []byte, timeout time.Duration) error {
+	if err := conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
+		return err
+	}
+	n, err := conn.Write(data)
+	_ = conn.SetWriteDeadline(time.Time{})
+	if err != nil {
+		return err
+	}
+	if n != len(data) {
+		return io.ErrShortWrite
+	}
+	return nil
+}
+
 // ServeStream executes the authenticated MSTR stream loop over an already-hijacked
 // CONNECT connection until EOF, heartbeat timeout, detach, or protocol violation.
 func (b *RemoteInputBridge) ServeStream(ctx context.Context, session uint64, conn net.Conn, buffered *bufio.Reader) error {
@@ -585,11 +600,15 @@ func (b *RemoteInputBridge) ServeStream(ctx context.Context, session uint64, con
 		close(done)
 	}()
 
+	heartbeat := b.heartbeatTimeout
+	if heartbeat <= 0 {
+		heartbeat = remoteStreamHeartbeatDefault
+	}
 	if err := conn.SetReadDeadline(time.Time{}); err != nil {
 		return err
 	}
 	const welcome = "{\"ok\":true}\n"
-	if n, err := io.WriteString(conn, welcome); err != nil || n != len(welcome) {
+	if err := writeRemoteStreamBytes(conn, []byte(welcome), heartbeat); err != nil {
 		return err
 	}
 
@@ -597,31 +616,22 @@ func (b *RemoteInputBridge) ServeStream(ctx context.Context, session uint64, con
 	rejectedSinceReceipt := false
 	tapProbed := false
 	chordProbed := false
-	last := time.Now()
-	heartbeat := b.heartbeatTimeout
-	if heartbeat <= 0 {
-		heartbeat = remoteStreamHeartbeatDefault
-	}
 
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		if err := conn.SetReadDeadline(time.Now().Add(heartbeat)); err != nil {
 			return err
 		}
 		f, err := protocol.DecodeInputFrame(buffered, remoteStreamFrameMaxBytes)
 		if err != nil {
 			var netErr net.Error
 			if errors.As(err, &netErr) && netErr.Timeout() {
-				if time.Since(last) > heartbeat {
-					return errors.New("remote input heartbeat timeout")
-				}
-				continue
+				return errors.New("remote input heartbeat timeout")
 			}
 			return err
 		}
-		last = time.Now()
 
 		switch f.Header.Type {
 		case protocol.InputTypePing:
@@ -653,7 +663,7 @@ func (b *RemoteInputBridge) ServeStream(ctx context.Context, session uint64, con
 			if encErr != nil {
 				return encErr
 			}
-			if n, wErr := conn.Write(wire); wErr != nil || n != len(wire) {
+			if wErr := writeRemoteStreamBytes(conn, wire, heartbeat); wErr != nil {
 				return wErr
 			}
 			if wantsReceipt {
@@ -689,7 +699,6 @@ func (b *RemoteInputBridge) ServeStream(ctx context.Context, session uint64, con
 				}
 				tapErr = b.src.TapRemoteKey(ctx, usage, mods, time.Duration(f.Value)*time.Millisecond)
 			}
-			last = time.Now()
 			reply := protocol.InputFrame{
 				Header:       protocol.InputHeader{Type: protocol.InputTypeReceipt, Session: session},
 				Seq:          f.Seq,
@@ -703,7 +712,7 @@ func (b *RemoteInputBridge) ServeStream(ctx context.Context, session uint64, con
 			if encErr != nil {
 				return encErr
 			}
-			if n, wErr := conn.Write(wire); wErr != nil || n != len(wire) {
+			if wErr := writeRemoteStreamBytes(conn, wire, heartbeat); wErr != nil {
 				return wErr
 			}
 			if tapErr != nil {

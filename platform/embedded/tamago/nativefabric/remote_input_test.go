@@ -356,4 +356,77 @@ func TestRemoteInputBridgeStreamAndLocalKeyboardGating(t *testing.T) {
 	if !virt.KeyboardNeutral() {
 		t.Fatal("expected KeyboardNeutral() true after stream disconnect/timeout")
 	}
+
+	// Partial frame split across >100ms stays framed cleanly within heartbeatTimeout.
+	cliFrag, srvFrag := net.Pipe()
+	defer func() { _ = cliFrag.Close() }()
+	fragDone := make(chan error, 1)
+	go func() {
+		fragDone <- bridge.ServeStream(ctx, 9, srvFrag, nil)
+		_ = srvFrag.Close()
+	}()
+	if _, err := io.WriteString(cliFrag, `{"version":1,"session":9,"core":"fes.spectrum","proof":"`+tokHex+`"}`+"\n"); err != nil {
+		t.Fatalf("frag write hello: %v", err)
+	}
+	rFrag := bufio.NewReader(cliFrag)
+	if w, err := rFrag.ReadString('\n'); err != nil || strings.TrimSpace(w) != `{"ok":true}` {
+		t.Fatalf("frag welcome = (%q, %v)", w, err)
+	}
+	pingWire, err := protocol.EncodeInputFrame(protocol.InputFrame{
+		Header:       protocol.InputHeader{Type: protocol.InputTypePing, Session: 9},
+		ClientMonoNS: 99,
+	})
+	if err != nil {
+		t.Fatalf("EncodeInputFrame: %v", err)
+	}
+	if _, err := cliFrag.Write(pingWire[:10]); err != nil {
+		t.Fatalf("frag write prefix: %v", err)
+	}
+	time.Sleep(140 * time.Millisecond)
+	if _, err := cliFrag.Write(pingWire[10:]); err != nil {
+		t.Fatalf("frag write suffix: %v", err)
+	}
+	pongFrag, err := protocol.DecodeInputFrame(rFrag, 4096)
+	if err != nil || pongFrag.Header.Type != protocol.InputTypePong {
+		t.Fatalf("fragmented ping pong = (%+v, %v)", pongFrag, err)
+	}
+	_ = cliFrag.Close()
+	<-fragDone
+
+	// Stalled write (unresponsive peer stops reading) bounds write wait and releases held keys.
+	cliStall, srvStall := net.Pipe()
+	defer func() { _ = cliStall.Close() }()
+	stallDone := make(chan error, 1)
+	go func() {
+		stallDone <- bridge.ServeStream(ctx, 9, srvStall, nil)
+		_ = srvStall.Close()
+	}()
+	if _, err := io.WriteString(cliStall, `{"version":1,"session":9,"core":"fes.spectrum","proof":"`+tokHex+`"}`+"\n"); err != nil {
+		t.Fatalf("stall write hello: %v", err)
+	}
+	rStall := bufio.NewReader(cliStall)
+	if w, err := rStall.ReadString('\n'); err != nil || strings.TrimSpace(w) != `{"ok":true}` {
+		t.Fatalf("stall welcome = (%q, %v)", w, err)
+	}
+	holdWire, _ := protocol.EncodeInputFrame(protocol.InputFrame{
+		Header: protocol.InputHeader{Type: protocol.InputTypeInput, Session: 9},
+		Seq:    1, Device: 0, Kind: 0, Action: 1, Code: 0x1004,
+	})
+	if _, err := cliStall.Write(holdWire); err != nil {
+		t.Fatalf("stall write key down: %v", err)
+	}
+	if _, err := cliStall.Write(pingWire); err != nil {
+		t.Fatalf("stall write ping without reading pong: %v", err)
+	}
+	select {
+	case sErr := <-stallDone:
+		if sErr == nil {
+			t.Fatal("expected write timeout error on stalled peer")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("ServeStream hung on stalled peer write")
+	}
+	if !virt.KeyboardNeutral() {
+		t.Fatal("expected KeyboardNeutral() true after stalled write cleanup")
+	}
 }
