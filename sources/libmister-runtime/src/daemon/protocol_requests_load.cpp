@@ -91,6 +91,28 @@ Error ParseLibraryFloppies(const json::Value& root, const json::Value& floppies,
 	return {};
 }
 
+Error ParseLibraryCdImage(const json::Value& cd, Request* parsed)
+{
+	Error error;
+	const char* keys[] = {"path", "size", "base_media_id"};
+	if (cd.type != json::Type::object || !HasOnly(cd, keys, 3, &error))
+		return Invalid("invalid launch CD image");
+	const std::string *path = nullptr, *base = nullptr;
+	if (!StringMember(cd, "path", &path, &error) ||
+		!StringMember(cd, "base_media_id", &base, &error))
+		return error;
+	const auto* size = Find(cd, "size");
+	if (!Path(*path) || !PackageID(*base) ||
+		!BoundedInteger(size, native::generated::FesComputerAtapiCdMinBytes,
+			native::generated::FesComputerAtapiCdMaxBytes))
+		return Invalid("invalid launch CD image path, digest or size");
+	parsed->cd_image.path = *path;
+	parsed->cd_image.base_media_id = *base;
+	parsed->cd_image.size = static_cast<std::uint64_t>(size->integer_value);
+	parsed->has_cd_image = true;
+	return {};
+}
+
 Error ParseLibraryAtaDisk(const json::Value& root, const json::Value& disk, Request* parsed)
 {
 	// The prepared base image of a fes.media.ata-disk package and its
@@ -531,14 +553,14 @@ Error ParseLibraryCoreOrDataRequest(const json::Value& root, const std::string& 
 	if (update && machine && pcxt_machine)
 		return Invalid("settings update cannot include both machine and pcxt_machine");
 	const bool load = operation == "load_library_core";
-	if (load && Find(root, "initial_media") && (Find(root, "ata_disk") || Find(root, "floppies")))
-		return Invalid("library load cannot combine initial_media with ata_disk or floppies");
+	if (load && Find(root, "initial_media") && (Find(root, "ata_disk") || Find(root, "floppies") || Find(root, "cd_image")))
+		return Invalid("library load cannot combine initial_media with ata_disk, floppies or cd_image");
 	const char* const fields[] = {"protocol", "operation", "package_path", "package_id",
 		"data_root", "game_id", update ? "expected_revision" : "ata_disk",
 		pcxt_machine ? "pcxt_machine" : (machine ? "machine" : "paddle_speed")};
 	const char* const load_fields[] = {"protocol", "operation", "package_path", "package_id",
-		"data_root", "game_id", "ata_disk", "floppies", "initial_media"};
-	if (!(load ? HasOnly(root, load_fields, 9, &error) : HasOnly(root, fields, update ? 8 : 6, &error)))
+		"data_root", "game_id", "ata_disk", "floppies", "cd_image", "initial_media"};
+	if (!(load ? HasOnly(root, load_fields, 10, &error) : HasOnly(root, fields, update ? 8 : 6, &error)))
 		return error;
 	if (const auto* initial = Find(root, "initial_media")) {
 		error = ParseLibraryInitialMedia(*initial, parsed);
@@ -546,6 +568,10 @@ Error ParseLibraryCoreOrDataRequest(const json::Value& root, const std::string& 
 	}
 	if (const auto* floppies = Find(root, "floppies")) {
 		error = ParseLibraryFloppies(root, *floppies, parsed);
+		if (!error.ok()) return error;
+	}
+	if (const auto* cd = Find(root, "cd_image")) {
+		error = ParseLibraryCdImage(*cd, parsed);
 		if (!error.ok()) return error;
 	}
 	if (const auto* disk = Find(root, "ata_disk")) {

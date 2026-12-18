@@ -102,6 +102,10 @@ func TestFesComputerContract(t *testing.T) {
 		"FesComputerKeyboardStatusDroppedShift": 8, "FesComputerKeyboardStatusDroppedMask": 0x3f00,
 		"FesComputerKeyboardStatusCountModulus": 64,
 		"FesComputerKeyboardStatusQueuedMask":   0x4000,
+		"FesComputerAtapiCdUnit": 3, "FesComputerAtapiCdWindowOffset": 0x02000000,
+		"FesComputerAtapiCdWindowBytes": 0x00500000,
+		"FesComputerAtapiCdMinBytes": 2048, "FesComputerAtapiCdMaxBytes": 943718400,
+		"FesComputerAtapiCdSectorBytes": 2048,
 	} {
 		got, ok := abi.Constant(name)
 		if !ok || got != want {
@@ -126,7 +130,7 @@ func TestFesComputerContract(t *testing.T) {
 		{"fes.rtc.wall-clock", 18, 1}, {"fes.pc386.machine", 19, 1},
 		{"fes.media.pcxt-floppy", 20, 1}, {"fes.media.pcxt-floppy-write", 21, 1},
 		{"fes.media.pc-floppy", 22, 1}, {"fes.pcxt.machine", 23, 1},
-		{"fes.keyboard.events", 24, 1},
+		{"fes.keyboard.events", 24, 1}, {"fes.media.atapi-cd", 25, 1},
 	}
 	if len(abi.Interfaces) != len(want) {
 		t.Fatalf("interfaces = %+v", abi.Interfaces)

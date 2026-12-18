@@ -31,6 +31,7 @@ module pc386_atapi #(
     output reg [15:0] rdata,
     output wire irq15,
     input wire present,
+    input wire hold,
     output wire busy_out,
     // DDR port 2 master: 64-bit single-beat reads/writes in the HPS DDR window.
     output reg [28:0] mem_address,
@@ -161,7 +162,7 @@ module pc386_atapi #(
 
     wire [7:0] status = device1 ? 8'h00 : {busy, !busy && drdy, 1'b0, 1'b1, drq, 2'b00, err};
     assign irq15 = present && pending_interrupt && !nien && !device1;
-    assign busy_out = present && (state != S_IDLE || mem_read || mem_write || ddr_phase != 2'd0);
+    assign busy_out = present && (mem_read || mem_write || ddr_phase != 2'd0);
 
     // Current raw buffer word for 16-bit data port read (zero upper byte if last odd byte)
     wire [15:0] buf_word16 = buffer_rdata[16 * pointer[1:0] +: 16];
@@ -399,7 +400,7 @@ module pc386_atapi #(
             end
 
             // Background prefetch engine during DIR_IN chunk (when DDR is free from control-page op)
-            if (state == S_IN_XFER && fetch_active && ddr_phase == 2'd0 && !ddr_issued) begin
+            if (state == S_IN_XFER && fetch_active && ddr_phase == 2'd0 && !ddr_issued && !hold) begin
                 mem_address <= ring_word;
                 mem_read <= 1'b1;
                 ddr_phase <= 2'd1;
@@ -438,7 +439,7 @@ module pc386_atapi #(
                 end
 
                 S_ID_FETCH: begin
-                    if (ddr_phase == 2'd0 && !ddr_issued) begin
+                    if (ddr_phase == 2'd0 && !ddr_issued && !hold) begin
                         mem_address <= ID_WORD + {23'd0, fetch_word};
                         mem_read <= 1'b1;
                         ddr_phase <= 2'd1;
@@ -488,7 +489,7 @@ module pc386_atapi #(
                 end
 
                 S_REQ_W1: begin
-                    if (ddr_phase == 2'd0 && !ddr_issued) begin
+                    if (ddr_phase == 2'd0 && !ddr_issued && !hold) begin
                         mem_address <= REQ_WORD + 29'd1;
                         mem_write <= 1'b1;
                         mem_writedata <= {pkt_words[3], pkt_words[2], pkt_words[1], pkt_words[0]};
@@ -500,7 +501,7 @@ module pc386_atapi #(
                 end
 
                 S_REQ_W2: begin
-                    if (ddr_phase == 2'd0 && !ddr_issued) begin
+                    if (ddr_phase == 2'd0 && !ddr_issued && !hold) begin
                         mem_address <= REQ_WORD + 29'd2;
                         mem_write <= 1'b1;
                         mem_writedata <= {32'd0, pkt_words[5], pkt_words[4]};
@@ -512,7 +513,7 @@ module pc386_atapi #(
                 end
 
                 S_REQ_CONS: begin
-                    if (ddr_phase == 2'd0 && !ddr_issued) begin
+                    if (ddr_phase == 2'd0 && !ddr_issued && !hold) begin
                         mem_address <= CONS_WORD;
                         mem_write <= 1'b1;
                         mem_writedata <= {req_seq, 32'd0};
@@ -524,7 +525,7 @@ module pc386_atapi #(
                 end
 
                 S_REQ_W0: begin
-                    if (ddr_phase == 2'd0 && !ddr_issued) begin
+                    if (ddr_phase == 2'd0 && !ddr_issued && !hold) begin
                         mem_address <= REQ_WORD;
                         mem_write <= 1'b1;
                         mem_writedata <= {8'd0, 7'd0, req_abort_flag, effective_bcl, req_seq};
@@ -554,7 +555,7 @@ module pc386_atapi #(
                 end
 
                 S_POLL_RESP0: begin
-                    if (ddr_phase == 2'd0 && !ddr_issued) begin
+                    if (ddr_phase == 2'd0 && !ddr_issued && !hold) begin
                         mem_address <= RESP_WORD;
                         mem_read <= 1'b1;
                         ddr_phase <= 2'd1;
@@ -571,7 +572,7 @@ module pc386_atapi #(
                 end
 
                 S_POLL_RESP1: begin
-                    if (ddr_phase == 2'd0 && !ddr_issued) begin
+                    if (ddr_phase == 2'd0 && !ddr_issued && !hold) begin
                         mem_address <= RESP_WORD + 29'd1;
                         mem_read <= 1'b1;
                         ddr_phase <= 2'd1;
@@ -601,7 +602,7 @@ module pc386_atapi #(
                 S_IN_WAIT_PROD: begin
                     if (prod_timer != 16'd0) begin
                         prod_timer <= prod_timer - 16'd1;
-                    end else if (ddr_phase == 2'd0 && !ddr_issued) begin
+                    end else if (ddr_phase == 2'd0 && !ddr_issued && !hold) begin
                         mem_address <= PROD_WORD;
                         mem_read <= 1'b1;
                         ddr_phase <= 2'd1;
@@ -626,7 +627,7 @@ module pc386_atapi #(
 
                 S_IN_PREFETCH: begin
                     // Preload half 0 (and half 1 if spanned fetch > 512 bytes) before exposing DRQ=1
-                    if (fetch_active && ddr_phase == 2'd0 && !ddr_issued) begin
+                    if (fetch_active && ddr_phase == 2'd0 && !ddr_issued && !hold) begin
                         mem_address <= ring_word;
                         mem_read <= 1'b1;
                         ddr_phase <= 2'd1;
@@ -674,7 +675,7 @@ module pc386_atapi #(
 
                 S_IN_CONS_UPD: begin
                     // Wait for any in-flight prefetch beat to drain before updating CONS_WORD
-                    if (ddr_phase == 2'd0 && !ddr_issued) begin
+                    if (ddr_phase == 2'd0 && !ddr_issued && !hold) begin
                         mem_address <= CONS_WORD;
                         mem_write <= 1'b1;
                         mem_writedata <= {req_seq, consumed};
@@ -702,7 +703,7 @@ module pc386_atapi #(
                 S_OUT_WAIT_CONS: begin
                     if (prod_timer != 16'd0) begin
                         prod_timer <= prod_timer - 16'd1;
-                    end else if (ddr_phase == 2'd0 && !ddr_issued) begin
+                    end else if (ddr_phase == 2'd0 && !ddr_issued && !hold) begin
                         mem_address <= PROD_WORD;
                         mem_read <= 1'b1;
                         ddr_phase <= 2'd1;
@@ -772,7 +773,7 @@ module pc386_atapi #(
                         end else if (!out_write_buf && !store_prefetched) begin
                             // Wait one clock with buffer_raddr stable so M10K rdata settles
                             store_prefetched <= 1'b1;
-                        end else if (store_prefetched) begin
+                        end else if (store_prefetched && !hold) begin
                             mem_address <= ring_word;
                             mem_write <= 1'b1;
                             mem_writedata <= buffer_rdata;
@@ -789,7 +790,7 @@ module pc386_atapi #(
                 end
 
                 S_OUT_CONS_UPD: begin
-                    if (ddr_phase == 2'd0 && !ddr_issued) begin
+                    if (ddr_phase == 2'd0 && !ddr_issued && !hold) begin
                         mem_address <= CONS_WORD;
                         mem_write <= 1'b1;
                         mem_writedata <= {req_seq, consumed};
@@ -808,7 +809,7 @@ module pc386_atapi #(
                 S_WAIT_FINAL0: begin
                     if (poll_timer != 16'd0) begin
                         poll_timer <= poll_timer - 16'd1;
-                    end else if (ddr_phase == 2'd0 && !ddr_issued) begin
+                    end else if (ddr_phase == 2'd0 && !ddr_issued && !hold) begin
                         mem_address <= FINAL_WORD;
                         mem_read <= 1'b1;
                         ddr_phase <= 2'd1;

@@ -27,18 +27,10 @@ Error Io(const char* text){return {ErrorCode::io_failed,std::string(text)+": "+s
 class DriverOperations final : public MenuWindowOperations {
 public:
  Error Grant(std::uint64_t offset,std::uint64_t bytes,int* fd) override {
-#if defined(__linux__)
-  const int device=open("/dev/fes-window",O_RDWR|O_CLOEXEC);
-  if(device<0)return Io("open fes-window");
-  fes_window_grant grant{};grant.offset=offset;grant.length=bytes;
-  const int result=ioctl(device,FES_WINDOW_GRANT,&grant);
-  const Error error=result<0?Io("grant menu window"):Error{};
-  close(device);
-  if(error.ok())*fd=grant.fd;
-  return error;
-#else
-  (void)offset;(void)bytes;(void)fd;return Invalid("menu window grants require the Linux fes-window driver");
-#endif
+  return GrantWithRequest(FES_WINDOW_GRANT,"grant menu window",offset,bytes,fd);
+ }
+ Error GrantReadWriteNc(std::uint64_t offset,std::uint64_t bytes,int* fd) override {
+  return GrantWithRequest(FES_WINDOW_GRANT_RW_NC,"grant uncached rw window",offset,bytes,fd);
  }
  Error Map(int fd,std::size_t bytes,void** mapping) override {
   void* mapped=mmap(nullptr,bytes,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
@@ -65,6 +57,22 @@ public:
   *copy=fcntl(fd,F_DUPFD_CLOEXEC,0);return *copy<0?Io("share menu window"):Error{};
  }
  void Close(int fd) override {(void)close(fd);}
+private:
+ Error GrantWithRequest(unsigned long request,const char* label,std::uint64_t offset,std::uint64_t bytes,int* fd) {
+#if defined(__linux__)
+  const int device=open("/dev/fes-window",O_RDWR|O_CLOEXEC);
+  if(device<0)return Io("open fes-window");
+  fes_window_grant grant{};grant.offset=offset;grant.length=bytes;
+  const int result=ioctl(device,request,&grant);
+  const Error error=result<0?Io(label):Error{};
+  close(device);
+  if(error.ok())*fd=grant.fd;
+  return error;
+#else
+  (void)request;(void)label;(void)offset;(void)bytes;(void)fd;
+  return Invalid("menu window grants require the Linux fes-window driver");
+#endif
+ }
 };
 }
 MenuWindow::MenuWindow():owned_(new DriverOperations),operations_(owned_.get()){}
@@ -82,6 +90,27 @@ Error DiskWindow::Access(std::uint64_t offset,std::size_t bytes,const std::funct
  const Error revoked=operations_->Revoke(grant);
  operations_->Close(grant);
  return error.ok()?revoked:error;
+}
+Error DiskWindow::OpenPersistentNc(std::uint64_t offset,std::size_t bytes,int* grant_fd,void** mapping)
+{
+ if(!grant_fd||!mapping||!bytes)return Invalid("invalid persistent window request");
+ int grant=-1;Error error=operations_->GrantReadWriteNc(offset,bytes,&grant);
+ if(!error.ok())return error;
+ void* mapped=nullptr;error=operations_->Map(grant,bytes,&mapped);
+ if(!error.ok()) {
+  (void)operations_->Revoke(grant);
+  operations_->Close(grant);
+  return error;
+ }
+ *grant_fd=grant;*mapping=mapped;return {};
+}
+Error DiskWindow::ClosePersistent(int grant_fd,void* mapping,std::size_t bytes)
+{
+ if(grant_fd<0)return {};
+ if(mapping)operations_->Unmap(mapping,bytes);
+ const Error revoked=operations_->Revoke(grant_fd);
+ operations_->Close(grant_fd);
+ return revoked;
 }
 MenuWindow::MenuWindow(MenuWindowOperations& operations):operations_(&operations){}
 MenuWindow::~MenuWindow(){Revoke();}

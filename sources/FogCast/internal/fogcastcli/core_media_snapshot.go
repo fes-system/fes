@@ -45,6 +45,10 @@ func snapshotHardDisk(ctx context.Context, path string) (*coreMediaSnapshot, err
 	return snapshotMediaFile(ctx, path, catalog.MaxHardDiskMediaBytes, protocol.AdmitHardDiskImportSize, invalidHardDiskSnapshot())
 }
 
+func snapshotCd(ctx context.Context, path string) (*coreMediaSnapshot, error) {
+	return snapshotMediaFile(ctx, path, catalog.MaxCdMediaBytes, protocol.AdmitAtapiCdSize, invalidCdSnapshot())
+}
+
 func snapshotMediaFile(ctx context.Context, path string, limit int64, admit func(int64) bool, invalid error) (*coreMediaSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -133,4 +137,8 @@ func invalidCoreMediaSnapshot() error {
 
 func invalidHardDiskSnapshot() error {
 	return &protocol.APIError{Code: protocol.CodeBadRequest, Message: fmt.Sprintf("hard-disk image must be a regular file of %d to %d bytes in whole %d-byte sectors", protocol.AtaDiskMinBytes, catalog.MaxHardDiskMediaBytes, protocol.AtaDiskSectorBytes)}
+}
+
+func invalidCdSnapshot() error {
+	return protocol.CdImageRequestError()
 }

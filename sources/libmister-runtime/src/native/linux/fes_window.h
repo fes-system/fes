@@ -55,5 +55,10 @@ struct fes_window_clean {
  * expanded to whole cache lines inside this grant. Use the grant's kernel
  * mapping; userspace supplies offsets only. */
 #define FES_WINDOW_INVALIDATE _IOW(FES_WINDOW_IOC_MAGIC, 0x05, struct fes_window_clean)
+/*
+ * FES_WINDOW_GRANT_RW_NC: writable Normal non-cacheable mapping, exclusive of
+ * all other grants, requiring reserved == 0 in struct fes_window_grant.
+ */
+#define FES_WINDOW_GRANT_RW_NC _IOWR(FES_WINDOW_IOC_MAGIC, 0x06, struct fes_window_grant)
 
 #endif

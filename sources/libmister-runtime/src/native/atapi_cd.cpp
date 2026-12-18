@@ -5,6 +5,7 @@
 #include "native/generated/fes_pc386_atapi_cd.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstring>
 #include <errno.h>
@@ -75,16 +76,38 @@ inline void StoreIdentifyWord(std::uint16_t* words, std::size_t start, std::size
 	}
 }
 
+inline void DmaReadBarrier()
+{
+#if defined(__arm__) || defined(__aarch64__)
+	asm volatile("dsb sy" ::: "memory");
+#else
+	std::atomic_thread_fence(std::memory_order_acquire);
+#endif
+}
+
+inline void DmaWriteBarrier()
+{
+#if defined(__arm__) || defined(__aarch64__)
+	asm volatile("dsb sy" ::: "memory");
+#else
+	std::atomic_thread_fence(std::memory_order_release);
+#endif
+}
+
 inline std::uint64_t LoadLe64(const std::uint8_t* base, std::size_t offset)
 {
 	const auto* ptr = reinterpret_cast<const std::uint64_t*>(base + offset);
-	return __atomic_load_n(ptr, __ATOMIC_ACQUIRE);
+	const std::uint64_t val = __atomic_load_n(ptr, __ATOMIC_ACQUIRE);
+	DmaReadBarrier();
+	return val;
 }
 
 inline void StoreLe64(std::uint8_t* base, std::size_t offset, std::uint64_t val)
 {
+	DmaWriteBarrier();
 	auto* ptr = reinterpret_cast<std::uint64_t*>(base + offset);
 	__atomic_store_n(ptr, val, __ATOMIC_RELEASE);
+	DmaWriteBarrier();
 }
 
 inline bool ReadFdAll(int fd, std::uint64_t offset, std::uint8_t* out, std::size_t len)
@@ -1295,6 +1318,8 @@ void AtapiCdWindowService::Init(std::uint8_t* region_base, std::size_t region_by
 	std::memcpy(region_base + generated::FesPc386AtapiCdIdentifyOffset, id, sizeof(id));
 
 	last_seq_ = 0;
+	have_host_status_ = false;
+	last_host_status_ = 0;
 	active_ = false;
 	waiting_data_out_ = false;
 	produced_ = 0;
@@ -1303,16 +1328,20 @@ void AtapiCdWindowService::Init(std::uint8_t* region_base, std::size_t region_by
 	UpdateHostStatus(region_base, region_bytes);
 }
 
-void AtapiCdWindowService::UpdateHostStatus(std::uint8_t* region_base, std::size_t region_bytes)
+bool AtapiCdWindowService::UpdateHostStatus(std::uint8_t* region_base, std::size_t region_bytes)
 {
-	if (!region_base || region_bytes < kRequiredRegionBytes) return;
+	if (!region_base || region_bytes < kRequiredRegionBytes) return false;
 	const std::uint8_t state = static_cast<std::uint8_t>(
 		(device_.has_disc() ? generated::FesPc386AtapiCdMediaPresentBit : 0u) |
 		(device_.tray_open() ? generated::FesPc386AtapiCdMediaTrayOpenBit : 0u));
 	const std::uint64_t val = static_cast<std::uint64_t>(generated::FesPc386AtapiCdMagic) |
 		(static_cast<std::uint64_t>(state) << 32) |
 		(static_cast<std::uint64_t>(device_.media_gen()) << 40);
+	if (have_host_status_ && val == last_host_status_) return false;
 	StoreLe64(region_base, generated::FesPc386AtapiCdHostStatusOffset, val);
+	last_host_status_ = val;
+	have_host_status_ = true;
+	return true;
 }
 
 void AtapiCdWindowService::PublishFinal(std::uint8_t* region_base, std::uint32_t seq,
@@ -1328,12 +1357,13 @@ void AtapiCdWindowService::PublishFinal(std::uint8_t* region_base, std::uint32_t
 	StoreLe64(region_base, generated::FesPc386AtapiCdFinalOffset, w0);
 }
 
-void AtapiCdWindowService::PumpDataIn(std::uint8_t* region_base)
+bool AtapiCdWindowService::PumpDataIn(std::uint8_t* region_base)
 {
 	const std::uint64_t cons_word = LoadLe64(region_base, generated::FesPc386AtapiCdConsumedOffset);
 	const std::uint32_t cons_seq = static_cast<std::uint32_t>(cons_word >> 32);
 	const std::uint32_t consumed = (cons_seq == last_seq_) ? static_cast<std::uint32_t>(cons_word) : 0u;
 	const std::uint32_t total = active_result_.total_bytes;
+	bool progressed = false;
 
 	if (produced_ < total && produced_ >= consumed) {
 		const std::uint32_t in_ring = produced_ - consumed;
@@ -1354,21 +1384,25 @@ void AtapiCdWindowService::PumpDataIn(std::uint8_t* region_base)
 			const std::uint64_t prod_word = static_cast<std::uint64_t>(produced_) |
 				(static_cast<std::uint64_t>(last_seq_) << 32);
 			StoreLe64(region_base, generated::FesPc386AtapiCdProducedOffset, prod_word);
+			progressed = to_copy > 0;
 		}
 	}
 	if (produced_ == total) {
 		PublishFinal(region_base, last_seq_, active_result_);
 		active_ = false;
+		progressed = true;
 	}
+	return progressed;
 }
 
-void AtapiCdWindowService::PumpDataOut(std::uint8_t* region_base)
+bool AtapiCdWindowService::PumpDataOut(std::uint8_t* region_base)
 {
 	const std::uint64_t cons_word = LoadLe64(region_base, generated::FesPc386AtapiCdConsumedOffset);
 	const std::uint32_t cons_seq = static_cast<std::uint32_t>(cons_word >> 32);
-	if (cons_seq != last_seq_) return;
+	if (cons_seq != last_seq_) return false;
 	const std::uint32_t consumed = static_cast<std::uint32_t>(cons_word);
 	const std::uint32_t total = active_result_.total_bytes;
+	bool progressed = false;
 
 	if (consumed > produced_ && produced_ < total) {
 		const std::uint32_t target = std::min(consumed, total);
@@ -1386,6 +1420,7 @@ void AtapiCdWindowService::PumpDataOut(std::uint8_t* region_base)
 		const std::uint64_t prod_word = static_cast<std::uint64_t>(produced_) |
 			(static_cast<std::uint64_t>(last_seq_) << 32);
 		StoreLe64(region_base, generated::FesPc386AtapiCdProducedOffset, prod_word);
+		progressed = to_copy > 0;
 	}
 	if (produced_ == total) {
 		const AtapiCdCommandResult res = device_.FinishDataOut(
@@ -1393,13 +1428,15 @@ void AtapiCdWindowService::PumpDataOut(std::uint8_t* region_base)
 		PublishFinal(region_base, last_seq_, res);
 		waiting_data_out_ = false;
 		active_ = false;
+		progressed = true;
 	}
+	return progressed;
 }
 
-void AtapiCdWindowService::Poll(std::uint8_t* region_base, std::size_t region_bytes)
+bool AtapiCdWindowService::Poll(std::uint8_t* region_base, std::size_t region_bytes)
 {
-	if (!region_base || region_bytes < kRequiredRegionBytes) return;
-	UpdateHostStatus(region_base, region_bytes);
+	if (!region_base || region_bytes < kRequiredRegionBytes) return false;
+	bool progressed = UpdateHostStatus(region_base, region_bytes);
 
 	const std::uint64_t req_w0 = LoadLe64(region_base, generated::FesPc386AtapiCdRequestOffset);
 	const std::uint32_t req_seq = static_cast<std::uint32_t>(req_w0);
@@ -1427,7 +1464,7 @@ void AtapiCdWindowService::Poll(std::uint8_t* region_base, std::size_t region_by
 			r.direction = generated::FesPc386AtapiCdDirNone;
 			r.status = generated::FesPc386AtapiCdStatusGood;
 			PublishFinal(region_base, req_seq, r);
-			return;
+			return true;
 		}
 
 		const std::uint64_t pkt_lo = LoadLe64(region_base, generated::FesPc386AtapiCdRequestOffset + 8);
@@ -1456,13 +1493,14 @@ void AtapiCdWindowService::Poll(std::uint8_t* region_base, std::size_t region_by
 		} else {
 			PublishFinal(region_base, req_seq, active_result_);
 		}
-		return;
+		return true;
 	}
 
 	if (active_) {
-		if (waiting_data_out_) PumpDataOut(region_base);
-		else PumpDataIn(region_base);
+		if (waiting_data_out_) progressed |= PumpDataOut(region_base);
+		else progressed |= PumpDataIn(region_base);
 	}
+	return progressed;
 }
 
 } // namespace native
