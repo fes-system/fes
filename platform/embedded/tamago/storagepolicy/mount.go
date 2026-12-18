@@ -4,6 +4,7 @@ package storagepolicy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -13,6 +14,49 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/tamago/block"
 )
+
+// StreamWriteFile is a writable streaming file handle returned by OpenWriteStream.
+type StreamWriteFile interface {
+	io.Writer
+	io.WriterAt
+	Sync() error
+	Close() error
+}
+
+type streamWriteWrapper struct {
+	file   io.WriteCloser
+	mount  WritableMount
+	closed bool
+}
+
+func (w *streamWriteWrapper) Write(p []byte) (int, error) {
+	return w.file.Write(p)
+}
+
+func (w *streamWriteWrapper) WriteAt(p []byte, off int64) (int, error) {
+	if wa, ok := w.file.(io.WriterAt); ok {
+		return wa.WriteAt(p, off)
+	}
+	return 0, errors.ErrUnsupported
+}
+
+func (w *streamWriteWrapper) Sync() error {
+	if s, ok := w.file.(interface{ Sync() error }); ok {
+		return s.Sync()
+	}
+	if w.mount != nil {
+		return w.mount.Flush()
+	}
+	return nil
+}
+
+func (w *streamWriteWrapper) Close() error {
+	if w.closed {
+		return nil
+	}
+	w.closed = true
+	return w.file.Close()
+}
 
 // WritableMount is a secondary writable filesystem attached under a top-level
 // directory name (for example a writable ext4 partition mounted at "fesdata3").

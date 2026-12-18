@@ -588,10 +588,14 @@ func TestLibraryPersistentSessionSavesBeforeEjectAndInsertMedia(t *testing.T) {
 		t.Fatalf("expected disk A to stay frozen until MediaBegin without ResumeMedia: atBegin=%t frozen=%t resumes=%d->%d",
 			pcxtPort.mediaUnits[0].frozenAtBegin, pcxtPort.mediaUnits[0].frozen, resumesBeforeInsert, pcxtPort.mediaUnits[0].resumeCount)
 	}
-	keyA := r.f.s.state.mediaSaveKey(id, 0, floppyASum)
-	savedA := fsWrap.MapFS["FES/SAVES/"+keyA+".BIN"]
-	if savedA == nil || len(savedA.Data) != len(floppyA) || savedA.Data[0] != 0x99 {
-		t.Fatalf("expected InsertMedia to persist dirty disk A before replacing unit 0, savedA=%v", savedA != nil)
+	savedA, _, presentA, recErr := r.f.s.state.store.LoadMediaRecord(ctx, protocol.MediaRecordIdentity{
+		CoreID:      id.CoreID,
+		GameID:      "pcxt-lib",
+		BaseMediaID: floppyASum,
+		Unit:        0,
+	}, packagestore.LayoutPcxtFloppy)
+	if recErr != nil || !presentA || len(savedA) != len(floppyA) || savedA[0] != 0x99 {
+		t.Fatalf("expected InsertMedia to persist dirty disk A canonically before replacing unit 0, present=%t err=%v", presentA, recErr)
 	}
 
 	// Recoverable SwapMedia argument error must resume the frozen persistent unit
