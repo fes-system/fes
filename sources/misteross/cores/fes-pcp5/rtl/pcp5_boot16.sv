@@ -350,7 +350,7 @@ module pcp5_boot16 (
                               MOVS_READ, MOVS_WRITE, MOVS_INDEX, STRING_COUNT, STRING_BOUNDARY, STRING_READ_DST, STRING_COMPARE, INS_PORT, OUTS_PORT,
                               DIV_EA, DIV_READ, DIV_START, DIV_WAIT, DIV_REMAINDER, EXT_READ, EXT_WRITE, FRAME_SP, FRAME_BP, PTR_EA, PTR_SELECTOR, PTR_OFFSET, RET_NEAR, XCHG_WRITE, POP_MEM_READ, PUSH_MEM_READ, PM_EVENT, CPUID_WRITE, LEA_WRITE, BIT_DISPLACEMENT,
                               AAD_WRITE, XLAT_EA, XLAT_READ, ROTATE_STEP, ROTATE_WRITE, X87_EA, X87_EXEC, ARPL_WRITE, LODS_LOAD,
-                              TABLE_LIMIT, TABLE_BASE, IO_MAP_PORT, IO_MAP_BASE, IO_MAP_BITS} phase_t;
+                              TABLE_PROBE, TABLE_LIMIT, TABLE_BASE, IO_MAP_PORT, IO_MAP_BASE, IO_MAP_BITS} phase_t;
     phase_t phase;
     logic needs_gpr;
     logic [31:0] data_a, data_b;
@@ -548,20 +548,6 @@ module pcp5_boot16 (
     endfunction
     function automatic logic [31:0] stack_pointer(input logic [31:0] old, next);
         return stack_addr32 ? next : {old[31:16],next[15:0]};
-    endfunction
-    function automatic logic stack_end_fault(input logic [31:0] offset, limit,
-                                              input logic expand_down, addr32, wide_access);
-        logic [31:0] span_extra;
-        span_extra=wide_access ? 32'd3 : 32'd1;
-        // Move the span adjustment off the late phase-selected offset.
-        // A short expand-up segment must not wrap the adjusted limit.
-        if (expand_down) begin
-            stack_end_fault=offset<=limit || (wide_access ?
-                offset>(addr32 ? 32'hfffffffc : 32'h0000fffc) :
-                offset>(addr32 ? 32'hfffffffe : 32'h0000fffe));
-        end else begin
-            stack_end_fault=limit<span_extra || offset>limit-span_extra;
-        end
     endfunction
 
     function automatic logic segment_span_permits(input logic [31:0] offset, limit,
@@ -1092,12 +1078,13 @@ module pcp5_boot16 (
     wire [31:0] operand_offset=mem_ea32 ? (mem_no_base ? 32'd0 : operand_base) +
                     (mem_has_index ? (data_b << mem_scale) : 32'd0) + mem_disp32 : {16'd0,mem_alu_offset};
     logic [31:0] first_ea_offset;
-    wire table_access=phase==TABLE_LIMIT || phase==TABLE_BASE;
+    // A table load checks its base's span before it reads the limit.
+    wire table_access=phase==TABLE_PROBE || phase==TABLE_LIMIT || phase==TABLE_BASE;
     wire first_ea_access=table_access || phase inside {ALU_READ,DIV_READ,FAR_PTR_IP,NEAR_READ,EXT_READ,PUSH_MEM_READ,XLAT_READ} ||
                          (phase==MOV_MEM && !exchange_memory);
     // One adder steps the first operand's offset: on to a table's base, or
     // to an x87 image's next field.
-    wire [31:0] ea_stepped=first_ea_offset+32'(phase==TABLE_LIMIT ? 8'sd2 : x87_advance);
+    wire [31:0] ea_stepped=first_ea_offset+32'(phase==TABLE_LIMIT || phase==TABLE_PROBE ? 8'sd2 : x87_advance);
     wire [31:0] table_base_offset=mem_ea32 || !mem_store ? ea_stepped : {16'd0,ea_stepped[15:0]};
     wire [2:0] selected_segment=has_seg ? seg_id : mov_moffs ? 3'd3 :
                               ea32 ? (!no_base32 && (ea_base_reg==4 || ea_base_reg==5) ? 3'd2 : 3'd3) :
@@ -1107,8 +1094,12 @@ module pcp5_boot16 (
     logic seg_valid;
     logic [15:0] access_ar;
     logic [31:0] access_limit;
+    // The stack checks ask SS through the operand's span check. Their phases
+    // check no other segment.
+    wire stack_check_phase=phase inside {RUN,PUSH_ALL,POP_ALL_READ,PM_CALL_CS,PM_CALL_IP,PM_RET_CS,PM_RET_IP,
+                                         PUSH_STACK,NEAR_TRANSFER,POP_MEM_READ,RET_IP,FRAME_SP};
     always_comb begin
-        case (string_destination ? 3'd0 : mem_segment_id)
+        case (stack_check_phase ? 3'd2 : string_destination ? 3'd0 : mem_segment_id)
             0: {seg_valid,access_ar,access_limit}={es_valid,es_ar,es_limit};
             1: {seg_valid,access_ar,access_limit}={1'b1,cs_ar,cs_limit};
             2: {seg_valid,access_ar,access_limit}={ss_valid,ss_ar,ss_limit};
@@ -1178,27 +1169,29 @@ module pcp5_boot16 (
     // operand: its end is checked with the first half read, before any page
     // is asked for, and its start with the second.
     wire pair_high=pair_second!=(exchange_compare && pair_operand);
-    wire [31:0] checked_offset=phase==FAR_PTR_CS || pair_high ? far_selector_offset :
-                               checked_string ? string_offset :
-                               phase==PTR_OFFSET ? (mem_ea32 ? mem_disp32 : {16'd0,mem_alu_disp}) : first_ea_offset;
-    // The last byte of a 32-bit string element passes its segment limit,
-    // compared against the limit less the span rather than after an add.
-    wire [31:0] string_limit=string_destination ? es_limit : access_limit;
-    wire [31:0] string_extra={16'd0,string_step}-32'd1;
-    wire string_past_limit=string_limit<string_extra || string_offset>string_limit-string_extra;
-    wire expand_down=!access_ar[3] && access_ar[2];
+    wire string_phase=phase inside {LODS_READ,MOVS_READ,MOVS_WRITE,STRING_READ_DST,INS_PORT};
+    // One span check serves every segment limit: an operand's, a string
+    // element's, a stack slot's and a table base's.
+    // The offset is the stack slot's on a stack check phase: the sequencer selects it below.
+    wire [31:0] operand_checked_offset=
+                               phase==FAR_PTR_CS || pair_high ? far_selector_offset :
+                               string_phase ? string_offset :
+                               phase==PTR_OFFSET ? (mem_ea32 ? mem_disp32 : {16'd0,mem_alu_disp}) :
+                               phase==TABLE_PROBE ? table_base_offset : first_ea_offset;
+    // An unchecked 32-bit string element is limited as an expand-up segment.
+    // A stack's expand-down bit counts whatever its type.
+    wire expand_down=access_ar[2] && (stack_check_phase || (!access_ar[3] && !(string_phase && !checked_string)));
     // A flat 4 GiB segment on the Pentium permits operand bytes to wrap at 4 GiB.
     wire flat_wrap=access_limit==32'hffffffff &&
                    (checked_string ? (string_destination ? es_base : mem_alu_segment)==0 :
                                      first_ea_access && bit_memory_active && mem_alu_segment==0);
     wire checked_write=checked_string ? phase==MOVS_WRITE : mem_store;
     wire selector_word=phase==PTR_SELECTOR || phase==FAR_PTR_CS;
+    logic span_permits, segment_permits;
     // A segment's cached type is asked in every mode. Real-mode CS is the
     // exception: whatever type it keeps, it reads and writes as data.
-    wire segment_permits=seg_valid && ((!cr0[0] && mem_segment_id==1) ||
-                                       (checked_write ? !access_ar[3] && access_ar[1] : !access_ar[3] || access_ar[1])) &&
-                        segment_span_permits(checked_offset,access_limit,expand_down,access_ar[14],flat_wrap,
-                                             !selector_word && mem_alu_byte,!selector_word && mem_alu_wide);
+    wire segment_type_permits=seg_valid && ((!cr0[0] && mem_segment_id==1) ||
+                                           (checked_write ? !access_ar[3] && access_ar[1] : !access_ar[3] || access_ar[1]));
     // What follows the operand: its ModR/M, SIB and displacement take at
     // most five bytes after the two of the opcode and ModR/M.
     logic [31:0] following_imm;
@@ -2252,17 +2245,22 @@ module pcp5_boot16 (
         if (phase==RUN && has_seg && !table_memory && !sequencer_x87 && !xlat && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !bit_scan && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bit && !memory_double && !descriptor_probe && !arpl && !invlpg && !memory_xchg && !memory_shift && !machine_status && !exchange && !cmpxchg8b && !bound && !hint && !short_jcc) supported=0;
         if (phase==RUN && has_seg && !table_memory && !sequencer_x87 && !xlat && seg_id[2] && !staged_mov && !checked_alu && !(memory_alu && !pm) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !bit_scan && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bit && !memory_double && !descriptor_probe && !arpl && !invlpg && !memory_xchg && !memory_shift && !machine_status && !exchange && !cmpxchg8b && !bound && !hint && !short_jcc) supported=0;
         if (phase==RUN && address_prefix && !sequencer_x87 && !cpuid && !aad && !xlat && !bit_register && !register_setcc && !pm_operand && !lea && !invlpg && !string_transfer && !lods && !all_stack && !loop_branch && !exchange && !hint && op!=8'h90) supported=0;
+        // The last byte of an element passes its segment's limit.
+        span_permits=segment_span_permits(stack_check_phase ? (all_access ? all_offset : stack_bus_offset) : operand_checked_offset,
+                                          access_limit,expand_down,access_ar[14],flat_wrap,
+                                          !stack_check_phase && !selector_word && mem_alu_byte,
+                                          stack_check_phase ? (all_access ? all_wide : mem_be==15) :
+                                          phase==TABLE_PROBE || (!selector_word && mem_alu_wide));
+        segment_permits=segment_type_permits && span_permits;
         if ((phase==LODS_READ || phase==MOVS_READ || phase==MOVS_WRITE || phase==STRING_READ_DST || phase==INS_PORT) &&
             (checked_string ? !segment_permits :
-             string_addr32 ? string_past_limit :
+             string_addr32 ? !span_permits :
                               past16(data_b[15:0],{1'b0,string_step}))) range_error=1;
         // Check the wrapped offset in the first request phase. A fault still
         // inhibits mem_valid, before translation or any architectural commit.
         if (first_ea_access && !mem_checked && past16(first_ea_offset[15:0],mem_alu_byte ? 17'd1 : mem_alu_wide ? 17'd4 : 17'd2))
             range_error=1;
         if ((first_ea_access || phase==PTR_SELECTOR || phase==PTR_OFFSET || phase==FAR_PTR_CS) && mem_checked && !segment_permits) range_error=1;
-        if (phase==TABLE_LIMIT && !mem_store &&
-            !segment_span_permits(table_base_offset,access_limit,expand_down,access_ar[14],1'b0,1'b0,1'b1)) range_error=1;
         stack_limit_fault=0;
         // A PUSHA or POPA slot can fault independently. Earlier PUSH stores
         // stay visible, while every GPR (including SP/ESP) and the old IP
@@ -2272,8 +2270,7 @@ module pcp5_boot16 (
         if (pm && (all_access || (mem_valid && (direct_stack_access || staged_stack_access)))) begin
             if (!ss_valid) supported=0;
             if (!(ss_base==0 && ss_full))
-                stack_limit_fault=stack_end_fault(all_access ? all_offset : stack_bus_offset,ss_limit,ss_ar[2],stack_addr32,
-                                                  all_access ? all_wide : mem_be==15);
+                stack_limit_fault=!span_permits;
             if (stack_limit_fault) range_error=1;
         end
         if (mem_valid && (phase==RUN || phase==PUSH_STACK)) begin
@@ -2879,7 +2876,7 @@ module pcp5_boot16 (
                 ALU_EA,DIV_EA: begin
                     pending_addr<=pending_sum;
                     first_ea_offset<=mem_checked ? operand_offset : {16'd0,mem_alu_offset};
-                    phase<=phase==DIV_EA ? DIV_READ : table_pending ? TABLE_LIMIT : read_far_pointer ? FAR_PTR_IP : read_near_pointer ? NEAR_READ : memory_extend ? EXT_READ : group_push_mem ? PUSH_MEM_READ : transfer_mov ? MOV_MEM : ALU_READ;
+                    phase<=phase==DIV_EA ? DIV_READ : table_pending ? (mem_store ? TABLE_LIMIT : TABLE_PROBE) : read_far_pointer ? FAR_PTR_IP : read_near_pointer ? NEAR_READ : memory_extend ? EXT_READ : group_push_mem ? PUSH_MEM_READ : transfer_mov ? MOV_MEM : ALU_READ;
                     if (phase==ALU_EA && address_only) begin
                         saved<=operand_offset; phase<=LEA_WRITE;
                     end
@@ -2891,6 +2888,7 @@ module pcp5_boot16 (
                         mem_disp32<=operand_next;
                     end
                 end
+                TABLE_PROBE: phase<=TABLE_LIMIT;
                 TABLE_LIMIT: begin
                     // The base is a separate dword transfer following the word limit.
                     if (!mem_store) saved<=mem_rdata;
