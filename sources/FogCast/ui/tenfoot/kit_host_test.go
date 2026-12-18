@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/internal/testwait"
@@ -473,7 +474,7 @@ func TestKitHostPreparesCartridgeBeforeLaunchingHostEntry(t *testing.T) {
 				GameID    string `json:"game_id"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
-			if req.PackageID != "" || req.GameID != "cartridge" {
+			if req.PackageID != packageID || req.GameID != "cartridge" {
 				t.Errorf("preparation request = %+v", req)
 			}
 			prepares.Add(1)
@@ -498,7 +499,7 @@ func TestKitHostPreparesCartridgeBeforeLaunchingHostEntry(t *testing.T) {
 	defer app.Stop()
 	app.kitHost = true
 	app.mu.Lock()
-	app.startKitHostEntryLocked("", "cartridge", "Game")
+	app.startKitHostEntryLocked(packageID, "cartridge", "Game")
 	app.mu.Unlock()
 	select {
 	case <-started:
@@ -506,7 +507,7 @@ func TestKitHostPreparesCartridgeBeforeLaunchingHostEntry(t *testing.T) {
 		t.Fatal("host preparation did not start")
 	}
 	app.mu.Lock()
-	app.startKitHostEntryLocked("", "cartridge", "Game")
+	app.startKitHostEntryLocked(packageID, "cartridge", "Game")
 	app.mu.Unlock()
 	close(release)
 	select {
@@ -728,9 +729,12 @@ func TestKitHostStartupAcceptsTerminalSessionStates(t *testing.T) {
 
 func TestKitHostRoomConfirmPreparesAndLaunchesHostEntry(t *testing.T) {
 	packageID := strings.Repeat("b", 64)
+	nesPackage := strings.Repeat("c", 64)
 	cases := []struct{ name, script, wantPackage, wantGame string }{
 		{"core", `function load() destination.set{kind="core",package_id="` + packageID + `",core_id="fes.pong",label="Pong",launchable=true} end function draw() end`, packageID, ""},
-		{"cartridge", `function load() destination.set{kind="game",label="Game",matches={{id="cartridge",title="Game",system="sms",state="available",launchable=false}}} end function draw() end`, "", "cartridge"},
+		{"cartridge", `function load() destination.set{kind="game",label="Game",matches={{id="cartridge",title="Game",system="sms",state="available",launchable=false}}} end function draw() end`, packageID, "cartridge"},
+		// Any system's cartridge goes to the installed core the catalog says plays it.
+		{"port cartridge", `function load() destination.set{kind="game",label="Game",matches={{id="cartridge",title="Game",system="nes",state="available",launchable=false}}} end function draw() end`, nesPackage, "cartridge"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -746,11 +750,7 @@ func TestKitHostRoomConfirmPreparesAndLaunchesHostEntry(t *testing.T) {
 						t.Errorf("prepare request %+v: %v", req, err)
 					}
 					requests <- "prepare"
-					coreID := "fes.pong"
-					if tc.wantGame != "" {
-						coreID = "fes.sms"
-					}
-					_ = json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "prepared", CoreID: coreID, PackageID: packageID})
+					_ = json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "prepared", CoreID: "picked.core", PackageID: tc.wantPackage})
 				case "/api/v1/games/prepared":
 					_ = json.NewEncoder(w).Encode(hostclient.Game{ID: "prepared", Title: "Pong", State: "available", RootOnline: true, Launchable: true})
 				case "/api/v1/session/launch":
@@ -779,7 +779,8 @@ func TestKitHostRoomConfirmPreparesAndLaunchesHostEntry(t *testing.T) {
 			}
 			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
 			defer app.Stop()
-			app.SetKitLocal(&fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.sms"}}}, &fakePadFeed{})
+			app.SetCoreRecords([]corecatalog.CoreRecord{{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "mister.nes", System: "nes", Origin: corecatalog.OriginMiSTerPort}}})
+			app.SetKitLocal(&fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.sms", PackageID: packageID}, {CoreID: "mister.nes", PackageID: nesPackage}}}, &fakePadFeed{})
 			app.kitHost, app.room = true, room
 			app.HandleCommand(CmdSelect, time.Now())
 			for _, want := range []string{"prepare", "launch"} {

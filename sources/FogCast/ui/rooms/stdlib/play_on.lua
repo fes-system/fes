@@ -6,7 +6,9 @@
 -- release names its core_id; any other release pairs with every installed
 -- core whose catalog `system` is the release's system. Rows are
 -- {game, core_id, system, label, model, origin, port, ready, word}, FES
--- native cores before ports, then by label. `word` is Ready or Unavailable;
+-- native cores before ports, then by label. A release is Ready when the
+-- library can launch it, or when it is a kit cartridge (kit_cartridge) paired
+-- with an installed core. `word` is Ready or Unavailable;
 -- the host's destination check still decides at Play.
 --
 -- play_on.default(rows) is the row to pre-select: the core last picked for
@@ -29,7 +31,8 @@ local function cores_by_id()
 end
 
 local function row_for(game, core, system)
-  local ready = game.launchable == true
+  -- A scanned cartridge on a kit plays on its system's installed core.
+  local ready = game.launchable == true or (core ~= nil and game.kit_cartridge == true)
   local origin = core and core.origin or ""
   return {
     game = game,

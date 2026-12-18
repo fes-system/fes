@@ -42,7 +42,7 @@ func registerKitHostEntry(mux *http.ServeMux, service Service) {
 		if decodeSingleJSON(w, r, &req) != nil {
 			return
 		}
-		if (req.PackageID == "" && req.GameID == "") || (req.PackageID != "" && protocol.ValidateDigest(req.PackageID) != nil) || (req.GameID != "" && protocol.ValidateGameID(req.GameID) != nil) {
+		if protocol.ValidateDigest(req.PackageID) != nil || (req.GameID != "" && protocol.ValidateGameID(req.GameID) != nil) {
 			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid package or game identity")
 			return
 		}
