@@ -285,6 +285,24 @@ type standardMockPort struct {
 	ataSectors   uint32
 	ataCommitted bool
 
+	// PC floppy units 1..2 state
+	pcFloppies [3]struct {
+		prepared      bool
+		committed     bool
+		wp            bool
+		frozen        bool
+		dirty         bool
+		ejectProbe    bool
+		ejectRejected bool
+		sectors       uint32
+		cylinders     uint16
+		heads         uint16
+		spt           uint16
+		crc           uint32
+		commitWords   [8]uint16
+		controls      []uint32
+	}
+
 	// Media units
 	mediaUnits [2]struct {
 		data            []byte
@@ -495,16 +513,85 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 			case cg.FesComputerDiskInfoFlagsField:
 				resp = 0
 			}
+		} else if unit == cg.FesComputerPcFloppyUnitA || unit == cg.FesComputerPcFloppyUnitB {
+			fl := &p.pcFloppies[unit]
+			switch field {
+			case cg.FesComputerDiskInfoStateField:
+				if fl.committed {
+					resp = uint16(cg.FesComputerMediaStateReady)
+				} else {
+					resp = uint16(cg.FesComputerMediaStateEmpty)
+				}
+			case cg.FesComputerDiskInfoFlagsField:
+				if fl.dirty {
+					resp |= uint16(cg.FesComputerDiskFlagDirtyMask)
+				}
+				if fl.frozen {
+					resp |= uint16(cg.FesComputerDiskFlagFrozenMask)
+				}
+			}
 		}
 	case cg.FesComputerOpcodeDiskCommit:
-		if index == 0 {
-			p.ataSectors = uint32(arg)
-		} else if index == 1 {
-			p.ataSectors |= uint32(arg) << 16
+		unit := index / cg.FesComputerDiskCommitWordCount
+		field := index % cg.FesComputerDiskCommitWordCount
+		if unit == 0 {
+			if index == 0 {
+				p.ataSectors = uint32(arg)
+			} else if index == 1 {
+				p.ataSectors |= uint32(arg) << 16
+			}
+		} else if unit == cg.FesComputerPcFloppyUnitA || unit == cg.FesComputerPcFloppyUnitB {
+			p.pcFloppies[unit].commitWords[field] = arg
 		}
 	case cg.FesComputerOpcodeDiskControl:
 		if index == cg.FesComputerAtaDiskUnit && uint32(arg) == cg.FesComputerDiskControlCommit {
 			p.ataCommitted = true
+		} else if index == cg.FesComputerPcFloppyUnitA || index == cg.FesComputerPcFloppyUnitB {
+			fl := &p.pcFloppies[index]
+			fl.controls = append(fl.controls, uint32(arg))
+			switch uint32(arg) {
+			case cg.FesComputerDiskControlPrepare:
+				fl.prepared = true
+				fl.committed = false
+				fl.frozen = false
+				fl.dirty = false
+			case cg.FesComputerDiskControlCommit:
+				fl.prepared = false
+				fl.committed = true
+				fl.frozen = false
+				fl.sectors = uint32(fl.commitWords[0]) | uint32(fl.commitWords[1])<<16
+				fl.cylinders = fl.commitWords[2]
+				fl.heads = fl.commitWords[3]
+				fl.spt = fl.commitWords[4]
+				fl.crc = uint32(fl.commitWords[5]) | uint32(fl.commitWords[6])<<16
+				fl.wp = fl.commitWords[7]&uint16(cg.FesComputerDiskCommitWriteProtectMask) != 0
+			case cg.FesComputerDiskControlFreeze:
+				if !fl.committed || fl.ejectProbe {
+					errFlag = true
+					resp = uint16(cg.FesComputerErrorInvalidState)
+				} else {
+					fl.frozen = true
+				}
+			case cg.FesComputerDiskControlSaved:
+				fl.dirty = false
+			case cg.FesComputerDiskControlResume:
+				fl.frozen = false
+			case cg.FesComputerDiskControlEject:
+				if fl.ejectRejected {
+					fl.committed = false
+					fl.frozen = false
+					fl.dirty = false
+					fl.ejectProbe = true
+					errFlag = true
+					resp = uint16(cg.FesComputerErrorInvalidState)
+				} else {
+					fl.prepared = false
+					fl.committed = false
+					fl.wp = false
+					fl.frozen = false
+					fl.dirty = false
+				}
+			}
 		}
 	case cg.FesComputerOpcodeMediaInfo:
 		unit := index / cg.FesComputerMediaInfoStride
@@ -1421,5 +1508,376 @@ func testDE25StandardCoreNetworkInMenuOnlyAndLiveKeyboard(t *testing.T, withScan
 	}
 	if err := lan.link.Available(); err != nil {
 		t.Fatalf("expected network to recover in menu after zx80 stop: %v", err)
+	}
+}
+
+func TestDE25InterfaceDrivenPCP5AndPCFloppyParity(t *testing.T) {
+	ctx := context.Background()
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pc386Spec, ok := runtimeadmission.FindDE25StandardCore("fes.pc386")
+	if !ok {
+		t.Fatal("missing fes.pc386 spec")
+	}
+	pcp5Spec := pc386Spec
+	pcp5Spec.ID = "fes.pcp5"
+	pcp5Spec.Gamepad = true
+	pcp5Spec.Interfaces = append(append([]runtimeadmission.DE25StandardInterface(nil), pc386Spec.Interfaces...),
+		runtimeadmission.DE25StandardInterface{ID: cg.FesComputerInterfaceMediaPcFloppyID, Major: 1, Minor: 0, Required: true},
+	)
+
+	req, files, _, _ := standardPackageFixture(t, loader, pcp5Spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+	fcoreBytes := files[req.Path]
+
+	_, caps, ok := runtimeadmission.DE25StandardCoreCapabilities("fes.pc386")
+	if !ok {
+		t.Fatal("missing pc386 caps")
+	}
+	caps |= cg.FesComputerCapabilityGamepadPorts | cg.FesComputerCapabilityMediaPcFloppy
+	mockPort := newStandardMockPort(r.f.cpu.computerCPU, 1, caps, "0123456789abcdef0123456789abcdef", computer.Pc386MachineLayout.WordCount)
+	r.f.cpu.port = mockPort
+
+	svc := r.f.s
+	svc.state.loader = loader
+	r.f.loader.boot.cpu = r.f.cpu
+	sl := &sharedTestLease{r: r.f.lease.r}
+	sl.r.Shared = true
+	fsWrap := &rwStandardFS{MapFS: r.f.files.files}
+	sharedStore, err := packagestore.New(fsWrap, sl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.state.store = sharedStore
+
+	winMem := &fakeWindowMem{buf: make([]byte, int(cg.FesDe25AtaPagedWindowOffset)+int(cg.FesDe25AtaPagedWindowBytes))}
+	winIO := &fakeWindowIO{regs: map[uint32]uint32{
+		cg.FesDe25HpsWindowIdOffset:      cg.FesDe25HpsWindowIdentity,
+		cg.FesDe25HpsWindowVersionOffset: cg.FesDe25HpsWindowVersion,
+		cg.FesDe25HpsWindowStatusOffset:  cg.FesDe25HpsWindowStatusHeld | cg.FesDe25HpsWindowStatusDrained,
+	}}
+	if err := svc.SetHPSWindowOpener(func(ctx context.Context, gen uint64, span uint64) (*hpswindow.Window, error) {
+		return hpswindow.Open(winIO, winMem, hpswindow.GrantConfig{
+			Base:       0x2000_0000,
+			Span:       uint64(len(winMem.buf)),
+			Generation: gen,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fixedNow := time.Date(2026, 12, 18, 7, 30, 0, 0, time.UTC)
+	if err := svc.SetWallClock(func() time.Time { return fixedNow }); err != nil {
+		t.Fatal(err)
+	}
+
+	nic, controller := newProgramNetwork(t)
+	if err := svc.AttachNetwork(controller); err != nil {
+		t.Fatal(err)
+	}
+	backend, err := NewProgramBackend(svc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := &nonNilBodyTransport{rt: &c64ScopeEndpoint{Endpoint: agentapi.NewLinkEndpoint(nic.link, "02:00:00:00:00:03")}}
+	const bearer = "test-pcp5-pcfloppy-token"
+	cfg := agentapi.Provisioning{TargetID: "ae31209a-c49c-4add-a5b1-287b7ea4caf2", Token: bearer, Port: 8182}
+	if _, err := backend.NewControllableTargetService(ep.rt, cfg, svc.Status().Owner, testProgramBootID, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	httpCli := &http.Client{Transport: ep}
+	doReq := func(method, path string, headers map[string]string, body []byte) *http.Response {
+		t.Helper()
+		var hReq *http.Request
+		var reqErr error
+		if body != nil {
+			hReq, reqErr = http.NewRequestWithContext(ctx, method, "http://native.invalid"+path, bytes.NewReader(body))
+		} else {
+			hReq, reqErr = http.NewRequestWithContext(ctx, method, "http://native.invalid"+path, nil)
+		}
+		if reqErr != nil {
+			t.Fatal(reqErr)
+		}
+		hReq.Header.Set("Authorization", "Bearer "+bearer)
+		for k, v := range headers {
+			hReq.Header.Set(k, v)
+		}
+		resp, err := httpCli.Do(hReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	// 1. Capabilities advertises fes.media.pc-floppy and fes.keyboard.events.
+	capResp := doReq(http.MethodGet, "/v1/capabilities", nil, nil)
+	if capResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/capabilities status = %d", capResp.StatusCode)
+	}
+	var gotCaps protocol.TargetCapabilities
+	_ = json.NewDecoder(capResp.Body).Decode(&gotCaps)
+	_ = capResp.Body.Close()
+	sawPCFloppy := false
+	for _, abi := range gotCaps.ABIs {
+		for _, iface := range abi.Interfaces {
+			if iface.ID == cg.FesComputerInterfaceMediaPcFloppyID && iface.Major == 1 && iface.Minor == 0 {
+				sawPCFloppy = true
+			}
+		}
+	}
+	if !sawPCFloppy {
+		t.Fatalf("/v1/capabilities missing %s: %+v", cg.FesComputerInterfaceMediaPcFloppyID, gotCaps)
+	}
+
+	// 2. Inspect and launch fes.pcp5 over /v1/development/*.
+	insResp := doReq(http.MethodPost, "/v1/development/core/inspect", map[string]string{"Content-Type": "application/octet-stream"}, fcoreBytes)
+	var ins protocol.CoreInspection
+	_ = json.NewDecoder(insResp.Body).Decode(&ins)
+	_ = insResp.Body.Close()
+	if insResp.StatusCode != http.StatusOK || !ins.Compatible || ins.Descriptor.Core.ID != "fes.pcp5" {
+		t.Fatalf("inspect-core(fes.pcp5) = status=%d %+v", insResp.StatusCode, ins)
+	}
+
+	loadResp := doReq(http.MethodPost, "/v1/development/core", map[string]string{"Content-Type": "application/octet-stream"}, fcoreBytes)
+	var st protocol.Status
+	_ = json.NewDecoder(loadResp.Body).Decode(&st)
+	_ = loadResp.Body.Close()
+	if loadResp.StatusCode != http.StatusOK || st.State != protocol.StateActive || st.CorePackage == nil || st.CorePackage.CoreID != "fes.pcp5" {
+		t.Fatalf("POST /v1/development/core = status=%d %+v", loadResp.StatusCode, st)
+	}
+	if len(st.CorePackage.MediaUnits) != 3 {
+		t.Fatalf("expected 3 media units (ATA + A: + B:), got %d: %+v", len(st.CorePackage.MediaUnits), st.CorePackage.MediaUnits)
+	}
+	for _, u := range st.CorePackage.MediaUnits {
+		if !u.Valid() {
+			t.Fatalf("invalid MediaUnitStatus reported for unit %d: %+v", u.Unit, u)
+		}
+		if _, ok := protocol.MediaUnit(st.CorePackage, u.Unit); !ok {
+			t.Fatalf("protocol.MediaUnit rejected unit %d: %+v", u.Unit, u)
+		}
+	}
+
+	floppy144 := bytes.Repeat([]byte{0xeb, 0x3c, 0x90, 0x46}, 1474560/4)
+	floppy12 := bytes.Repeat([]byte{0xaa, 0x55, 0x42, 0x21}, 1228800/4)
+
+	unitHeaders := func(unit uint8, contentType bool) map[string]string {
+		hdr := make(http.Header)
+		protocol.MediaUnitBinding{
+			PackageID:  st.CorePackage.PackageID,
+			Generation: st.CorePackage.Generation,
+			Unit:       unit,
+			Target:     "de25-nano",
+			TargetID:   cfg.TargetID,
+		}.SetHeaders(hdr)
+		h := make(map[string]string, len(hdr)+1)
+		for k, v := range hdr {
+			if len(v) > 0 {
+				h[k] = v[0]
+			}
+		}
+		if contentType {
+			h["Content-Type"] = "application/octet-stream"
+		}
+		return h
+	}
+
+	// 3. Negative size tests (1.2M rejected in A:, 1.44M rejected in B:).
+	badA := doReq(http.MethodPost, "/v1/development/insert-media", unitHeaders(protocol.PcFloppyUnitA, true), floppy12)
+	_ = badA.Body.Close()
+	if badA.StatusCode != http.StatusBadRequest {
+		t.Fatalf("1.2M in A: status = %d, want 400", badA.StatusCode)
+	}
+	badB := doReq(http.MethodPost, "/v1/development/insert-media", unitHeaders(protocol.PcFloppyUnitB, true), floppy144)
+	_ = badB.Body.Close()
+	if badB.StatusCode != http.StatusBadRequest {
+		t.Fatalf("1.44M in B: status = %d, want 400", badB.StatusCode)
+	}
+
+	// 4. Insert 1.44M in A: and 1.2M in B:, check HPS window bytes & CommitFloppy state.
+	insA := doReq(http.MethodPost, "/v1/development/insert-media", unitHeaders(protocol.PcFloppyUnitA, true), floppy144)
+	var stA protocol.Status
+	_ = json.NewDecoder(insA.Body).Decode(&stA)
+	_ = insA.Body.Close()
+	if insA.StatusCode != http.StatusOK {
+		t.Fatalf("insert 1.44M in A: status = %d", insA.StatusCode)
+	}
+	if uA, ok := protocol.MediaUnit(stA.CorePackage, protocol.PcFloppyUnitA); !ok || uA.State != protocol.MediaUnitReady {
+		t.Fatalf("unit A: after insert = %+v (ok=%t)", uA, ok)
+	}
+	offA := int(cg.FesComputerPcFloppyWindowOffset)
+	if !bytes.Equal(winMem.buf[offA:offA+len(floppy144)], floppy144) {
+		t.Fatal("HPS window A: bytes mismatch")
+	}
+	if flA := mockPort.pcFloppies[protocol.PcFloppyUnitA]; !flA.committed || !flA.wp ||
+		flA.sectors != 2880 || flA.cylinders != 80 || flA.heads != 2 || flA.spt != 18 || flA.crc != crc32.ChecksumIEEE(floppy144) {
+		t.Fatalf("unexpected CommitFloppy A: state: %+v", flA)
+	}
+
+	insB := doReq(http.MethodPost, "/v1/development/insert-media", unitHeaders(protocol.PcFloppyUnitB, true), floppy12)
+	var stB protocol.Status
+	_ = json.NewDecoder(insB.Body).Decode(&stB)
+	_ = insB.Body.Close()
+	if insB.StatusCode != http.StatusOK {
+		t.Fatalf("insert 1.2M in B: status = %d", insB.StatusCode)
+	}
+	if uB, ok := protocol.MediaUnit(stB.CorePackage, protocol.PcFloppyUnitB); !ok || uB.State != protocol.MediaUnitReady {
+		t.Fatalf("unit B: after insert = %+v (ok=%t)", uB, ok)
+	}
+	offB := int(cg.FesComputerPcFloppyWindowOffset + cg.FesComputerPcFloppyWindowStride)
+	if !bytes.Equal(winMem.buf[offB:offB+len(floppy12)], floppy12) {
+		t.Fatal("HPS window B: bytes mismatch")
+	}
+	if flB := mockPort.pcFloppies[protocol.PcFloppyUnitB]; !flB.committed || !flB.wp ||
+		flB.sectors != 2400 || flB.cylinders != 80 || flB.heads != 2 || flB.spt != 15 || flB.crc != crc32.ChecksumIEEE(floppy12) {
+		t.Fatalf("unexpected CommitFloppy B: state: %+v", flB)
+	}
+
+	// 5. Eject B: normally, then verify drained-empty probe fallback on A:.
+	ejB := doReq(http.MethodPost, "/v1/development/eject-media", unitHeaders(protocol.PcFloppyUnitB, false), nil)
+	var stEjB protocol.Status
+	_ = json.NewDecoder(ejB.Body).Decode(&stEjB)
+	_ = ejB.Body.Close()
+	if ejB.StatusCode != http.StatusOK {
+		t.Fatalf("eject B: status = %d", ejB.StatusCode)
+	}
+	if uB, _ := protocol.MediaUnit(stEjB.CorePackage, protocol.PcFloppyUnitB); uB.State != protocol.MediaUnitEmpty {
+		t.Fatalf("unit B: after eject = %+v", uB)
+	}
+	if uA, _ := protocol.MediaUnit(stEjB.CorePackage, protocol.PcFloppyUnitA); uA.State != protocol.MediaUnitReady {
+		t.Fatalf("unit A: should stay ready after ejecting B:, got %+v", uA)
+	}
+
+	mockPort.pcFloppies[protocol.PcFloppyUnitA].ejectRejected = true
+	ejA := doReq(http.MethodPost, "/v1/development/eject-media", unitHeaders(protocol.PcFloppyUnitA, false), nil)
+	var stEjA protocol.Status
+	_ = json.NewDecoder(ejA.Body).Decode(&stEjA)
+	_ = ejA.Body.Close()
+	if ejA.StatusCode != http.StatusOK {
+		t.Fatalf("drained-empty eject A: fallback failed: status=%d", ejA.StatusCode)
+	}
+	if uA, _ := protocol.MediaUnit(stEjA.CorePackage, protocol.PcFloppyUnitA); uA.State != protocol.MediaUnitEmpty {
+		t.Fatalf("unit A: after drained-empty fallback = %+v", uA)
+	}
+
+	stopResp := doReq(http.MethodPost, "/v1/stop", nil, nil)
+	_ = stopResp.Body.Close()
+	if stopResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/stop = %d", stopResp.StatusCode)
+	}
+	if winIO.regs[cg.FesDe25HpsWindowStatusOffset]&cg.FesDe25HpsWindowStatusGranted != 0 {
+		t.Fatal("expected HPS window released cleanly on stop")
+	}
+
+	// 6. Persistent writable PC floppy save + finish() flush-before-release + reload restore.
+	testDE25PersistentPCFloppySaveAndRestore(t, pcp5Spec, floppy144)
+}
+
+func testDE25PersistentPCFloppySaveAndRestore(t *testing.T, pcp5Spec runtimeadmission.DE25StandardCore, floppy144 []byte) {
+	t.Helper()
+	ctx := context.Background()
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	floppyReq := packagestore.TapeRequest{
+		Path:   "FES/BOOT144.IMG",
+		Format: packagestore.PcFloppyFormat,
+		SHA256: sha256HexBytes(floppy144),
+		Size:   int64(len(floppy144)),
+	}
+	req, files, _, _ := standardPackageFixture(t, loader, pcp5Spec, 0, packagestore.TapeRequest{}, floppyReq)
+	for k, v := range files {
+		r.f.files.files[k] = &fstest.MapFile{Data: v}
+	}
+	r.f.files.files[floppyReq.Path] = &fstest.MapFile{Data: floppy144}
+
+	_, caps, ok := runtimeadmission.DE25StandardCoreCapabilities("fes.pc386")
+	if !ok {
+		t.Fatal("missing pc386 caps")
+	}
+	caps |= cg.FesComputerCapabilityGamepadPorts | cg.FesComputerCapabilityMediaPcFloppy
+	mockPort := newStandardMockPort(r.f.cpu.computerCPU, 1, caps, "0123456789abcdef0123456789abcdef", computer.Pc386MachineLayout.WordCount)
+	r.f.cpu.port = mockPort
+
+	svc := r.f.s
+	svc.state.loader = loader
+	r.f.loader.boot.cpu = r.f.cpu
+	sl := &sharedTestLease{r: r.f.lease.r}
+	sl.r.Shared = true
+	fsWrap := &rwStandardFS{MapFS: r.f.files.files}
+	sharedStore, err := packagestore.New(fsWrap, sl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.state.store = sharedStore
+
+	winMem := &fakeWindowMem{buf: make([]byte, int(cg.FesDe25AtaPagedWindowOffset)+int(cg.FesDe25AtaPagedWindowBytes))}
+	winIO := &fakeWindowIO{regs: map[uint32]uint32{
+		cg.FesDe25HpsWindowIdOffset:      cg.FesDe25HpsWindowIdentity,
+		cg.FesDe25HpsWindowVersionOffset: cg.FesDe25HpsWindowVersion,
+		cg.FesDe25HpsWindowStatusOffset:  cg.FesDe25HpsWindowStatusHeld | cg.FesDe25HpsWindowStatusDrained,
+	}}
+	if err := svc.SetHPSWindowOpener(func(ctx context.Context, gen uint64, span uint64) (*hpswindow.Window, error) {
+		return hpswindow.Open(winIO, winMem, hpswindow.GrantConfig{
+			Base:       0x2000_0000,
+			Span:       uint64(len(winMem.buf)),
+			Generation: gen,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fixedNow := time.Date(2026, 12, 18, 7, 30, 0, 0, time.UTC)
+	if err := svc.SetWallClock(func() time.Time { return fixedNow }); err != nil {
+		t.Fatal(err)
+	}
+
+	backend2, err := NewProgramBackend(svc, []ProgramEntry{{ID: "pcp5", Title: "PC P5", System: "pcp5", Request: req}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	launchReq2, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid/api/v1/session/launch", strings.NewReader(`{"game_id":"pcp5"}`))
+	lResp, err := backend2.RoundTrip(launchReq2)
+	if err != nil || lResp.StatusCode != http.StatusOK {
+		t.Fatalf("persistent pcp5 launch failed: resp=%v err=%v", lResp, err)
+	}
+	_ = lResp.Body.Close()
+	if flA := mockPort.pcFloppies[protocol.PcFloppyUnitA]; !flA.committed || flA.wp {
+		t.Fatalf("expected writable initial floppy in A:, got %+v", flA)
+	}
+
+	offA := int(cg.FesComputerPcFloppyWindowOffset)
+	// Mark A: dirty after launch, mutate byte[0]=0x77, test SaveMedia, then byte[1]=0x88, test Stop flush before ReleaseAfterQuiesce.
+	winMem.buf[offA] = 0x77
+	mockPort.pcFloppies[protocol.PcFloppyUnitA].dirty = true
+	saved, dirty, saveErr := svc.SaveMedia(ctx, backend2.session, protocol.PcFloppyUnitA)
+	if saveErr != nil || !dirty || len(saved) != len(floppy144) || saved[0] != 0x77 || mockPort.pcFloppies[protocol.PcFloppyUnitA].frozen {
+		t.Fatalf("SaveMedia(unit A) = len=%d dirty=%t err=%v frozen=%t", len(saved), dirty, saveErr, mockPort.pcFloppies[protocol.PcFloppyUnitA].frozen)
+	}
+
+	winMem.buf[offA+1] = 0x88
+	mockPort.pcFloppies[protocol.PcFloppyUnitA].dirty = true
+	stopReq2, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid/api/v1/session/stop", strings.NewReader(`{}`))
+	stopResp2, err := backend2.RoundTrip(stopReq2)
+	if err != nil || stopResp2.StatusCode != http.StatusOK {
+		t.Fatalf("persistent pcp5 stop failed: resp=%v err=%v", stopResp2, err)
+	}
+	_ = stopResp2.Body.Close()
+	if winIO.regs[cg.FesDe25HpsWindowStatusOffset]&cg.FesDe25HpsWindowStatusGranted != 0 {
+		t.Fatal("expected HPS window released after persistent stop")
+	}
+
+	// Relaunch same package+base floppy and verify both saved mutations were restored into A:.
+	launchReq3, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid/api/v1/session/launch", strings.NewReader(`{"game_id":"pcp5"}`))
+	lResp2, err := backend2.RoundTrip(launchReq3)
+	if err != nil || lResp2.StatusCode != http.StatusOK {
+		t.Fatalf("relaunch pcp5 failed: resp=%v err=%v", lResp2, err)
+	}
+	_ = lResp2.Body.Close()
+	if winMem.buf[offA] != 0x77 || winMem.buf[offA+1] != 0x88 {
+		t.Fatalf("relaunched floppy did not restore saved bytes: got [%#x, %#x], want [0x77, 0x88]", winMem.buf[offA], winMem.buf[offA+1])
 	}
 }
