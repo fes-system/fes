@@ -2,6 +2,7 @@
 package nativefabric
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -24,16 +25,22 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type programMediaUnitState struct {
 	mounted        bool
 	writeProtected bool
+	persistent     bool
 	format         string
+	recordLayout   string
+	gameID         string
+	revision       string
 	bytes          int
 	sha256         string
 	baseSHA256     string
+	lastImage      []byte
 }
 
 // ProgramMediaUnit describes an actively mounted media slot on a running core.
@@ -171,6 +178,22 @@ func standardMediaTransferBudget(format string, size int, step time.Duration) (t
 	}
 }
 
+var pongProgressLayout = computer.DataLayout{
+	Tag:       1,
+	Major:     1,
+	Minor:     0,
+	WordCount: 2,
+}
+
+func descriptorDeclaresInterface(d corepackage.Descriptor, id string) bool {
+	for _, iface := range d.Interfaces {
+		if iface.ID == id && iface.Major >= 1 {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *programService) setupStandardCore(
 	ctx context.Context,
 	controlDeadline time.Time,
@@ -213,53 +236,125 @@ func (p *programService) setupStandardCore(
 	if !p.skipPersistence && caps&cg.FesComputerCapabilityPersistenceWords != 0 {
 		var layout computer.DataLayout
 		var defaults []uint16
+		var canonicalLayoutID string
 		switch {
 		case caps&cg.FesComputerCapabilityPcxtMachine != 0:
 			layout = computer.PcxtMachineLayout
 			defaults = computer.PcxtMachineDefaults()
+			canonicalLayoutID = cg.FesComputerInterfacePcxtMachineID
 		case caps&cg.FesComputerCapabilityPc386Machine != 0:
 			layout = computer.Pc386MachineLayout
 			defaults = computer.Pc386MachineDefaults()
+			canonicalLayoutID = cg.FesComputerInterfacePc386MachineID
+		case descriptorDeclaresInterface(program.descriptor, "fes.pong.progress"):
+			layout = pongProgressLayout
+			defaults = []uint16{uint16(protocol.PaddleNormal), 0}
+			canonicalLayoutID = "fes.pong.progress"
 		}
 		if layout.WordCount > 0 {
-			saveKey := p.machineSaveKey(program.identity)
-			words := defaults
-			if loaded, ok, loadErr := p.store.LoadMachineWords(ctx, saveKey, int(layout.WordCount)); loadErr == nil && ok {
-				words = loaded
-			} else if loadErr != nil && !errors.Is(loadErr, packagestore.ErrState) {
-				return loadErr
+			if p.launchOptions != nil && canonicalLayoutID != "" && ((canonicalLayoutID == "fes.pong.progress" && p.launchOptions.GameID == "") || (canonicalLayoutID != "fes.pong.progress" && p.launchOptions.GameID != "")) {
+				words := defaults
+				rev := protocol.MediaRecordAbsent
+				if canonicalLayoutID == "fes.pong.progress" {
+					rec, loadErr := p.store.ReadCoreData(ctx, program.identity.CoreID)
+					if loadErr != nil && !errors.Is(loadErr, packagestore.ErrState) {
+						return loadErr
+					}
+					if loadErr == nil {
+						words = []uint16{uint16(rec.PaddleSpeed), rec.BestRally}
+						rev = rec.Revision
+					}
+				} else {
+					rec, loadErr := p.store.ReadGameCoreData(ctx, program.identity.CoreID, p.launchOptions.GameID, canonicalLayoutID)
+					if loadErr != nil && !errors.Is(loadErr, packagestore.ErrState) {
+						return loadErr
+					}
+					if loadErr == nil {
+						words = rec.Words
+						rev = rec.Revision
+					}
+				}
+				if err := c.RestoreData(ctx, layout, words); err != nil {
+					return fmt.Errorf("restore-data: %w", err)
+				}
+				p.dataLayout = layout
+				p.dataSaveKey = ""
+				p.dataCoreID = program.identity.CoreID
+				p.dataGameID = p.launchOptions.GameID
+				p.dataLayoutID = canonicalLayoutID
+				p.dataRevision = rev
+			} else if p.launchOptions == nil && (canonicalLayoutID == cg.FesComputerInterfacePcxtMachineID || canonicalLayoutID == cg.FesComputerInterfacePc386MachineID) {
+				saveKey := p.machineSaveKey(program.identity)
+				words := defaults
+				if loaded, ok, loadErr := p.store.LoadMachineWords(ctx, saveKey, int(layout.WordCount)); loadErr == nil && ok {
+					words = loaded
+				} else if loadErr != nil && !errors.Is(loadErr, packagestore.ErrState) {
+					return loadErr
+				}
+				if err := c.RestoreData(ctx, layout, words); err != nil {
+					return fmt.Errorf("restore-data: %w", err)
+				}
+				p.dataLayout = layout
+				p.dataSaveKey = saveKey
 			}
-			if err := c.RestoreData(ctx, layout, words); err != nil {
-				return fmt.Errorf("restore-data: %w", err)
-			}
-			p.dataLayout = layout
-			p.dataSaveKey = saveKey
 		}
 	}
 
-	if program.hasAtaPaged && program.media1Req.Format == packagestore.AtaDiskFormat {
+	ataReq := program.media1Req
+	ataGameID := "ata-disk"
+	ataKey := ""
+	ataHeads := uint16(16)
+	ataSpt := uint16(63)
+	var ataCyls uint16
+	var ataFlags uint16
+	if p.launchOptions != nil && p.launchOptions.ATADisk != nil {
+		d := p.launchOptions.ATADisk
+		ataReq = packagestore.TapeRequest{
+			Path:   d.Path,
+			Format: packagestore.AtaDiskFormat,
+			SHA256: d.SHA256,
+			Size:   d.Size,
+		}
+		ataGameID = p.launchOptions.GameID
+		ataCyls = d.Geometry.Cylinders
+		ataHeads = d.Geometry.Heads
+		ataSpt = d.Geometry.SectorsPerTrack
+		ataFlags = uint16(d.Geometry.Translation)
+		if ataGameID != "" {
+			ataKey = packagestore.ATADeltaStoreKey(program.identity.CoreID, ataGameID, ataReq.SHA256)
+		}
+	} else if ataReq.Format == packagestore.AtaDiskFormat {
+		sectors := uint32(ataReq.Size / int64(atapaged.SectorBytes))
+		ataCyls = uint16(max(1, min(65535, sectors/uint32(ataHeads*ataSpt))))
+		ataKey = p.mediaSaveKey(program.identity, 1, ataReq.SHA256)
+	}
+
+	if program.hasAtaPaged && ataReq.Format == packagestore.AtaDiskFormat {
 		if p.window == nil {
 			return errors.New("native program service: paged ATA requires an open HPS window")
 		}
-		baseImg, closer, err := p.store.OpenBaseImage(ctx, program.media1Req)
+		baseImg, closer, err := p.store.OpenBaseImage(ctx, ataReq)
 		if err != nil {
 			return err
 		}
 		p.ataBaseCloser = closer
-		ataKey := p.mediaSaveKey(program.identity, 1, program.media1Req.SHA256)
-		ds, dsErr := p.store.OpenATADeltaStore(ctx, ataKey)
-		if dsErr != nil && !errors.Is(dsErr, block.ErrReadOnly) && !errors.Is(dsErr, packagestore.ErrState) {
-			return dsErr
+		var ds atapaged.DeltaStore
+		if !p.skipPersistence && ataKey != "" {
+			openedDS, dsErr := p.store.OpenATADeltaStore(ctx, ataKey)
+			if dsErr != nil && !errors.Is(dsErr, block.ErrReadOnly) && !errors.Is(dsErr, packagestore.ErrState) {
+				return dsErr
+			}
+			ds = openedDS
 		}
-		sectors := uint32(program.media1Req.Size / int64(atapaged.SectorBytes))
+		sectors := uint32(ataReq.Size / int64(atapaged.SectorBytes))
 		if ds != nil {
 			committed, hasCommitted, loadErr := ds.LoadCommitted(ctx)
 			if loadErr != nil {
 				return loadErr
 			}
-			if hasCommitted && (committed.BaseSHA256 != program.media1Req.SHA256 || committed.Sectors != sectors) {
+			if hasCommitted && (committed.BaseSHA256 != ataReq.SHA256 || committed.Sectors != sectors) {
 				return fmt.Errorf("native program service: ATA delta store base mismatch (got %q/%d want %q/%d)",
-					committed.BaseSHA256, committed.Sectors, program.media1Req.SHA256, sectors)
+					committed.BaseSHA256, committed.Sectors, ataReq.SHA256, sectors)
 			}
 		}
 		srv, err := atapaged.OpenFromWindow(p.window, baseImg, sectors, ds)
@@ -270,19 +365,16 @@ func (p *programService) setupStandardCore(
 			return err
 		}
 		p.ataServer = srv
-		const heads = uint16(16)
-		const spt = uint16(63)
-		cyls := uint16(max(1, min(65535, sectors/uint32(heads*spt))))
-		if err := c.CommitAtaDisk(ctx, sectors, cyls, heads, spt, 0, 0, controlDeadline); err != nil {
+		if err := c.CommitAtaDisk(ctx, sectors, ataCyls, ataHeads, ataSpt, 0, ataFlags, controlDeadline); err != nil {
 			return fmt.Errorf("commit-ata: %w", err)
 		}
 		if ds != nil {
 			if saveErr := ds.SaveCommitted(ctx, atapaged.CommittedState{
 				Sectors:         sectors,
-				Cylinders:       cyls,
-				Heads:           heads,
-				SectorsPerTrack: spt,
-				BaseSHA256:      program.media1Req.SHA256,
+				Cylinders:       ataCyls,
+				Heads:           ataHeads,
+				SectorsPerTrack: ataSpt,
+				BaseSHA256:      ataReq.SHA256,
 			}); saveErr != nil {
 				return saveErr
 			}
@@ -290,12 +382,21 @@ func (p *programService) setupStandardCore(
 		p.viewMu.Lock()
 		p.mediaUnits[cg.FesComputerAtaDiskUnit] = programMediaUnitState{
 			mounted:    true,
+			persistent: !p.skipPersistence,
 			format:     packagestore.AtaDiskFormat,
-			bytes:      int(program.media1Req.Size),
-			sha256:     program.media1Req.SHA256,
-			baseSHA256: program.media1Req.SHA256,
+			gameID:     ataGameID,
+			bytes:      int(ataReq.Size),
+			sha256:     ataReq.SHA256,
+			baseSHA256: ataReq.SHA256,
+			revision:   protocol.MediaRecordAbsent,
 		}
 		p.viewMu.Unlock()
+	}
+
+	var initGameID, initBaseSHA string
+	if p.plan != nil && p.plan.state != nil && p.plan.state.selection != nil {
+		initGameID = p.plan.state.selection.InitialGameID()
+		initBaseSHA = p.plan.state.selection.InitialBaseMediaID()
 	}
 
 	loadUnit := func(unit uint8, format, baseSHA string, image []byte, limit int64, isDisk bool) error {
@@ -305,7 +406,35 @@ func (p *programService) setupStandardCore(
 		if baseSHA == "" {
 			baseSHA = sha256HexBytes(image)
 		}
-		if !p.skipPersistence && limit > 0 {
+		var canonicalLayout, canonicalGame, canonicalRev string
+		var canonicalPersistent bool
+		if unit == 0 && !p.skipPersistence && initGameID != "" && initBaseSHA != "" &&
+			(format == packagestore.AtariStFloppyFormat || format == packagestore.PcxtFloppyFormat) {
+			canonicalLayout = packagestore.LayoutAtariStFloppy
+			if format == packagestore.PcxtFloppyFormat {
+				canonicalLayout = packagestore.LayoutPcxtFloppy
+			}
+			canonicalGame = initGameID
+			baseSHA = initBaseSHA
+			canonicalPersistent = true
+			id := protocol.MediaRecordIdentity{
+				CoreID:      program.identity.CoreID,
+				GameID:      canonicalGame,
+				BaseMediaID: baseSHA,
+				Unit:        0,
+			}
+			saved, rev, present, recErr := p.store.LoadMediaRecord(ctx, id, canonicalLayout)
+			if recErr != nil {
+				return recErr
+			}
+			canonicalRev = rev
+			if present {
+				if len(saved) != len(image) {
+					return fmt.Errorf("%w: saved disk length %d != base length %d", packagestore.ErrIncompatibleData, len(saved), len(image))
+				}
+				image = saved
+			}
+		} else if !p.skipPersistence && limit > 0 {
 			key := p.mediaSaveKey(program.identity, unit, baseSHA)
 			if saved, ok, err := p.store.LoadSavedMedia(ctx, key, limit); err == nil && ok && len(saved) == len(image) {
 				image = saved
@@ -325,14 +454,22 @@ func (p *programService) setupStandardCore(
 			o.TapeElapsedNS += int64(after.Sub(start))
 		}
 		*last = after
-		p.viewMu.Lock()
-		p.mediaUnits[unit] = programMediaUnitState{
-			mounted:    true,
-			format:     format,
-			bytes:      len(image),
-			sha256:     sha256HexBytes(image),
-			baseSHA256: baseSHA,
+		st := programMediaUnitState{
+			mounted:      true,
+			persistent:   canonicalPersistent,
+			format:       format,
+			recordLayout: canonicalLayout,
+			gameID:       canonicalGame,
+			revision:     canonicalRev,
+			bytes:        len(image),
+			sha256:       sha256HexBytes(image),
+			baseSHA256:   baseSHA,
 		}
+		if canonicalPersistent {
+			st.lastImage = bytes.Clone(image)
+		}
+		p.viewMu.Lock()
+		p.mediaUnits[unit] = st
 		p.viewMu.Unlock()
 		return nil
 	}
@@ -340,17 +477,34 @@ func (p *programService) setupStandardCore(
 	if err := loadUnit(0, program.media0Format, program.media0BaseSHA, program.tape, int64(len(program.tape)), false); err != nil {
 		return err
 	}
-	if len(program.disk) != 0 && program.media1Format == packagestore.PcFloppyFormat {
+	if p.launchOptions != nil && len(p.launchOptions.Floppies) > 0 {
+		for _, fl := range p.launchOptions.Floppies {
+			wp := fl.WriteProtected || p.skipPersistence || p.store == nil
+			canonical := !wp && p.launchOptions.GameID != ""
+			if err := insertPCFloppyLocked(ctx, p, c, fl.Unit, fl.BaseMediaID, p.launchOptions.GameID, fl.Data, wp, canonical, false, controlDeadline); err != nil {
+				return err
+			}
+		}
+	} else if len(program.disk) != 0 && program.media1Format == packagestore.PcFloppyFormat {
 		driveUnit, ok := protocol.PcFloppyDrive(int64(len(program.disk)))
 		if !ok {
 			return fmt.Errorf("native fabric: invalid PC floppy size %d", len(program.disk))
 		}
-		if err := insertPCFloppyLocked(ctx, p, c, driveUnit, program.media1BaseSHA, program.disk, p.skipPersistence || p.store == nil, false, controlDeadline); err != nil {
+		if err := insertPCFloppyLocked(ctx, p, c, driveUnit, program.media1BaseSHA, "", program.disk, p.skipPersistence || p.store == nil, false, false, controlDeadline); err != nil {
 			return err
 		}
 	} else if len(program.disk) != 0 && program.media1Format != packagestore.AtaDiskFormat && program.media1Format != packagestore.AtapiCdFormat {
 		if err := loadUnit(1, program.media1Format, program.media1BaseSHA, program.disk, int64(len(program.disk)), true); err != nil {
 			return err
+		}
+	}
+	cdReq := program.media1Req
+	if p.launchOptions != nil && p.launchOptions.CD != nil {
+		cdReq = packagestore.TapeRequest{
+			Path:   p.launchOptions.CD.Path,
+			Format: packagestore.AtapiCdFormat,
+			SHA256: p.launchOptions.CD.SHA256,
+			Size:   p.launchOptions.CD.Size,
 		}
 	}
 	if caps&cg.FesComputerCapabilityMediaAtapiCd != 0 {
@@ -360,8 +514,8 @@ func (p *programService) setupStandardCore(
 		var initialDisc *atapicd.Disc
 		var initialSHA string
 		var initialBytes int
-		if program.media1Req.Format == packagestore.AtapiCdFormat {
-			baseImg, closer, openErr := p.store.OpenBaseImage(ctx, program.media1Req)
+		if cdReq.Format == packagestore.AtapiCdFormat {
+			baseImg, closer, openErr := p.store.OpenBaseImage(ctx, cdReq)
 			if openErr != nil {
 				return openErr
 			}
@@ -371,8 +525,8 @@ func (p *programService) setupStandardCore(
 				return discErr
 			}
 			initialDisc = disc
-			initialSHA = program.media1Req.SHA256
-			initialBytes = int(program.media1Req.Size)
+			initialSHA = cdReq.SHA256
+			initialBytes = int(cdReq.Size)
 		}
 		cdSvc, cdErr := atapicd.OpenFromWindow(p.window, initialDisc)
 		if cdErr != nil {
@@ -540,6 +694,52 @@ func savePCFloppyLocked(ctx context.Context, p *programService, c *computer.Comp
 		}
 		return nil, false, block.ErrReadOnly
 	}
+	if st.persistent && st.gameID != "" {
+		id := protocol.MediaRecordIdentity{
+			CoreID:      view.Identity.CoreID,
+			GameID:      st.gameID,
+			BaseMediaID: st.baseSHA256,
+			Unit:        protocol.PcFloppyRecordUnit,
+		}
+		unlockStorage := p.lockSharedStorage()
+		newRev, err := p.store.SaveMediaRecord(ctx, id, packagestore.LayoutPc386Floppy, st.revision, data)
+		var leaseErr error
+		if err != nil {
+			_, leaseErr = p.store.ActiveReceipt()
+		}
+		unlockStorage()
+		if err != nil {
+			if rErr := c.FloppyControl(ctx, unit, uint16(cg.FesComputerDiskControlResume)); rErr != nil {
+				return nil, false, p.fail(errors.Join(err, rErr))
+			}
+			if errors.Is(err, block.ErrReadOnly) && ignoreReadOnly {
+				return nil, false, nil
+			}
+			if leaseErr != nil {
+				return nil, false, p.fail(errors.Join(err, leaseErr))
+			}
+			return nil, false, err
+		}
+		if err := c.FloppyControl(ctx, unit, uint16(cg.FesComputerDiskControlSaved)); err != nil {
+			return nil, false, p.fail(err)
+		}
+		if resumeOnSuccess {
+			if err := c.FloppyControl(ctx, unit, uint16(cg.FesComputerDiskControlResume)); err != nil {
+				return nil, false, p.fail(err)
+			}
+		}
+		sumHex := sha256HexBytes(data)
+		p.viewMu.Lock()
+		p.mediaUnits[unit].revision = newRev
+		p.mediaUnits[unit].bytes = len(data)
+		p.mediaUnits[unit].sha256 = sumHex
+		if unit == 1 {
+			view.DiskSHA256, view.DiskBytes = sumHex, len(data)
+		}
+		p.view = *view
+		p.viewMu.Unlock()
+		return data, true, nil
+	}
 	saveKey := p.mediaSaveKey(view.Identity, protocol.PcFloppyRecordUnit, st.baseSHA256)
 	unlockStorage := p.lockSharedStorage()
 	saveErr := p.store.SaveMedia(ctx, saveKey, data)
@@ -623,7 +823,7 @@ func ejectPCFloppyLocked(ctx context.Context, p *programService, c *computer.Com
 	return nil
 }
 
-func insertPCFloppyLocked(ctx context.Context, p *programService, c *computer.Computer, unit uint8, baseSHA string, data []byte, writeProtected, lockStorage bool, deadline time.Time) error {
+func insertPCFloppyLocked(ctx context.Context, p *programService, c *computer.Computer, unit uint8, baseSHA, gameID string, data []byte, writeProtected, canonical, lockStorage bool, deadline time.Time) error {
 	if p.window == nil || c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy == 0 || !protocol.PcFloppyUnit(unit) {
 		return computer.ErrArgument
 	}
@@ -644,16 +844,38 @@ func insertPCFloppyLocked(ctx context.Context, p *programService, c *computer.Co
 		}
 	}
 	image := data
+	rev := protocol.MediaRecordAbsent
 	if !writeProtected && !p.skipPersistence && p.store != nil {
-		saveKey := p.mediaSaveKey(view.Identity, protocol.PcFloppyRecordUnit, baseSHA)
 		unlockStorage := func() {}
 		if lockStorage {
 			unlockStorage = p.lockSharedStorage()
 		}
-		if saved, ok, loadErr := p.store.LoadSavedMedia(ctx, saveKey, int64(len(data))); loadErr == nil && ok && len(saved) == len(data) {
-			image = saved
+		if canonical && gameID != "" {
+			id := protocol.MediaRecordIdentity{
+				CoreID:      view.Identity.CoreID,
+				GameID:      gameID,
+				BaseMediaID: baseSHA,
+				Unit:        protocol.PcFloppyRecordUnit,
+			}
+			saved, loadedRev, present, loadErr := p.store.LoadMediaRecord(ctx, id, packagestore.LayoutPc386Floppy)
+			unlockStorage()
+			if loadErr != nil {
+				return loadErr
+			}
+			rev = loadedRev
+			if present {
+				if len(saved) != len(data) {
+					return fmt.Errorf("%w: saved PC floppy length %d != %d", packagestore.ErrIncompatibleData, len(saved), len(data))
+				}
+				image = saved
+			}
+		} else {
+			saveKey := p.mediaSaveKey(view.Identity, protocol.PcFloppyRecordUnit, baseSHA)
+			if saved, ok, loadErr := p.store.LoadSavedMedia(ctx, saveKey, int64(len(data))); loadErr == nil && ok && len(saved) == len(data) {
+				image = saved
+			}
+			unlockStorage()
 		}
-		unlockStorage()
 	}
 	if err := c.FloppyControl(ctx, unit, uint16(cg.FesComputerDiskControlPrepare)); err != nil {
 		return err
@@ -677,14 +899,21 @@ func insertPCFloppyLocked(ctx context.Context, p *programService, c *computer.Co
 	}
 	sumHex := sha256HexBytes(image)
 	p.viewMu.Lock()
-	p.mediaUnits[unit] = programMediaUnitState{
+	st := programMediaUnitState{
 		mounted:        true,
 		writeProtected: writeProtected,
+		persistent:     canonical && !writeProtected,
 		format:         packagestore.PcFloppyFormat,
 		bytes:          len(image),
 		sha256:         sumHex,
 		baseSHA256:     baseSHA,
 	}
+	if canonical && !writeProtected {
+		st.recordLayout = packagestore.LayoutPc386Floppy
+		st.gameID = gameID
+		st.revision = rev
+	}
+	p.mediaUnits[unit] = st
 	if unit == 1 {
 		view.DiskSHA256, view.DiskBytes = sumHex, len(image)
 	}
@@ -774,9 +1003,18 @@ func (s *ProgramService) SwapATAPICD(ctx context.Context, session ProgramSession
 	return nil
 }
 
-func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, unit uint8, format string, data []byte, explicitWP, writeProtected bool) (result error) {
+// SwapLibraryMedia replaces or inserts bound durable unit media on a running computer session.
+func (s *ProgramService) SwapLibraryMedia(ctx context.Context, session ProgramSession, b protocol.LibraryMediaBinding, data []byte) error {
+	return s.swapMedia(ctx, session, b.Unit, "", data, protocol.PcFloppyUnit(b.Unit), b.WriteProtected, &b)
+}
+
+func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, unit uint8, format string, data []byte, explicitWP, writeProtected bool, lib ...*protocol.LibraryMediaBinding) (result error) {
 	if unit > 2 || len(data) == 0 {
 		return computer.ErrArgument
+	}
+	var libBinding *protocol.LibraryMediaBinding
+	if len(lib) > 0 {
+		libBinding = lib[0]
 	}
 	p, view, err := s.begin(ctx)
 	if err != nil {
@@ -791,10 +1029,38 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 	if !isPCFloppy && unit > 1 {
 		return computer.ErrArgument
 	}
+	if format == "" && libBinding != nil {
+		if isPCFloppy {
+			format = packagestore.PcFloppyFormat
+		} else if c.Capabilities()&cg.FesComputerCapabilityMediaPcxtFloppy != 0 {
+			format = packagestore.PcxtFloppyFormat
+		} else {
+			format = packagestore.AtariStFloppyFormat
+		}
+	}
 	if isPCFloppy && format != packagestore.PcFloppyFormat && format != "" {
 		return computer.ErrArgument
 	}
+	if libBinding != nil && p.skipPersistence {
+		return block.ErrReadOnly
+	}
+	if libBinding != nil && isPCFloppy && !writeProtected {
+		otherUnit := protocol.PcFloppyUnitB
+		if unit == protocol.PcFloppyUnitB {
+			otherUnit = protocol.PcFloppyUnitA
+		}
+		p.viewMu.Lock()
+		other := p.mediaUnits[otherUnit]
+		p.viewMu.Unlock()
+		if other.mounted && other.persistent && !other.writeProtected &&
+			other.gameID == libBinding.GameID && other.baseSHA256 == libBinding.BaseMediaID {
+			return fmt.Errorf("%w: disk is already writable in %s", packagestore.ErrIncompatibleData, protocol.PcFloppyDriveName(otherUnit))
+		}
+	}
 	baseSHA := sha256HexBytes(data)
+	if libBinding != nil {
+		baseSHA = libBinding.BaseMediaID
+	}
 	payload := data
 	if !isPCFloppy && format == packagestore.SpectrumSnapshotFormat {
 		if p.plan == nil || p.plan.state == nil || p.plan.state.program == nil {
@@ -822,13 +1088,13 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 	defer cancel()
 	if isPCFloppy {
 		wp := p.skipPersistence || p.store == nil || (explicitWP && writeProtected)
-		if err := insertPCFloppyLocked(bounded, p, c, unit, baseSHA, payload, wp, true, deadline); err != nil {
-			if errors.Is(err, computer.ErrArgument) {
-				return err
-			}
-			return p.fail(err)
+		gameID := ""
+		canonical := false
+		if libBinding != nil {
+			gameID = libBinding.GameID
+			canonical = !wp
 		}
-		return nil
+		return insertPCFloppyLocked(bounded, p, c, unit, baseSHA, gameID, payload, wp, canonical, true, deadline)
 	}
 	p.viewMu.Lock()
 	mounted := p.mediaUnits[unit].mounted
@@ -838,6 +1104,43 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 		var saveErr error
 		if _, _, frozen, saveErr = saveMountedMediaLocked(bounded, p, c, &view, unit, true, true, false); saveErr != nil {
 			return saveErr
+		}
+	}
+	var canonicalLayout, canonicalGame, canonicalRev string
+	canonicalPersistent := false
+	if libBinding != nil {
+		if !p.skipPersistence && p.store != nil {
+			canonicalLayout = packagestore.LayoutAtariStFloppy
+			if format == packagestore.PcxtFloppyFormat {
+				canonicalLayout = packagestore.LayoutPcxtFloppy
+			}
+			canonicalGame = libBinding.GameID
+			canonicalPersistent = true
+			id := protocol.MediaRecordIdentity{
+				CoreID:      view.Identity.CoreID,
+				GameID:      canonicalGame,
+				BaseMediaID: baseSHA,
+				Unit:        0,
+			}
+			unlockStorage := p.lockSharedStorage()
+			saved, rev, present, recErr := p.store.LoadMediaRecord(bounded, id, canonicalLayout)
+			unlockStorage()
+			if recErr != nil {
+				if frozen {
+					_ = c.ResumeMedia(bounded, unit)
+				}
+				return recErr
+			}
+			canonicalRev = rev
+			if present {
+				if len(saved) != len(payload) {
+					if frozen {
+						_ = c.ResumeMedia(bounded, unit)
+					}
+					return fmt.Errorf("%w: saved disk length %d != %d", packagestore.ErrIncompatibleData, len(saved), len(payload))
+				}
+				payload = saved
+			}
 		}
 	}
 	if err := loadUnitMedia(bounded, c, unit, format, payload, deadline, true); err != nil {
@@ -852,14 +1155,22 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 		return p.fail(err)
 	}
 	sumHex := sha256HexBytes(payload)
-	p.viewMu.Lock()
-	p.mediaUnits[unit] = programMediaUnitState{
-		mounted:    true,
-		format:     format,
-		bytes:      len(payload),
-		sha256:     sumHex,
-		baseSHA256: baseSHA,
+	st := programMediaUnitState{
+		mounted:      true,
+		persistent:   canonicalPersistent,
+		format:       format,
+		recordLayout: canonicalLayout,
+		gameID:       canonicalGame,
+		revision:     canonicalRev,
+		bytes:        len(payload),
+		sha256:       sumHex,
+		baseSHA256:   baseSHA,
 	}
+	if canonicalPersistent {
+		st.lastImage = bytes.Clone(payload)
+	}
+	p.viewMu.Lock()
+	p.mediaUnits[unit] = st
 	if unit == 0 {
 		view.TapeSHA256, view.TapeBytes = sumHex, len(payload)
 	} else {
@@ -1013,7 +1324,13 @@ func saveMountedMediaLocked(
 		}
 		return nil, false, false, p.fail(err)
 	}
-	if !isDirty || len(data) == 0 {
+	p.viewMu.Lock()
+	unitState := p.mediaUnits[unit]
+	p.viewMu.Unlock()
+	needsCanonicalInitialPublish := (!isDirty || len(data) == 0) &&
+		unitState.persistent && unitState.gameID != "" &&
+		unitState.revision == protocol.MediaRecordAbsent && len(unitState.lastImage) > 0
+	if (!isDirty || len(data) == 0) && !needsCanonicalInitialPublish {
 		if !resumeOnSuccess && frozen {
 			// RTL requires saved_authorized before accepting MediaBegin/MediaEject while frozen.
 			if err := c.MarkMediaSaved(bounded, unit); err != nil {
@@ -1023,29 +1340,57 @@ func saveMountedMediaLocked(
 		}
 		return data, isDirty, false, nil
 	}
+	if needsCanonicalInitialPublish {
+		data = unitState.lastImage
+	}
 	if p.store == nil {
-		if rErr := c.ResumeMedia(bounded, unit); rErr != nil {
-			return nil, false, false, p.fail(errors.Join(block.ErrReadOnly, rErr))
+		if frozen {
+			if rErr := c.ResumeMedia(bounded, unit); rErr != nil {
+				return nil, false, false, p.fail(errors.Join(block.ErrReadOnly, rErr))
+			}
 		}
 		if ignoreReadOnly {
 			return nil, false, false, nil
 		}
 		return nil, false, false, block.ErrReadOnly
 	}
-	p.viewMu.Lock()
-	baseSHA := p.mediaUnits[unit].baseSHA256
-	p.viewMu.Unlock()
-	saveKey := p.mediaSaveKey(view.Identity, unit, baseSHA)
-	unlockStorage := p.lockSharedStorage()
-	saveErr := p.store.SaveMedia(bounded, saveKey, data)
+	var saveErr error
 	var leaseErr error
-	if saveErr != nil {
-		_, leaseErr = p.store.ActiveReceipt()
+	if unitState.persistent && unitState.gameID != "" {
+		recordUnit := uint8(0)
+		id := protocol.MediaRecordIdentity{
+			CoreID:      view.Identity.CoreID,
+			GameID:      unitState.gameID,
+			BaseMediaID: unitState.baseSHA256,
+			Unit:        recordUnit,
+		}
+		unlockStorage := p.lockSharedStorage()
+		newRev, sErr := p.store.SaveMediaRecord(bounded, id, unitState.recordLayout, unitState.revision, data)
+		if sErr != nil {
+			_, leaseErr = p.store.ActiveReceipt()
+		}
+		unlockStorage()
+		saveErr = sErr
+		if saveErr == nil {
+			p.viewMu.Lock()
+			p.mediaUnits[unit].revision = newRev
+			p.mediaUnits[unit].lastImage = bytes.Clone(data)
+			p.viewMu.Unlock()
+		}
+	} else {
+		saveKey := p.mediaSaveKey(view.Identity, unit, unitState.baseSHA256)
+		unlockStorage := p.lockSharedStorage()
+		saveErr = p.store.SaveMedia(bounded, saveKey, data)
+		if saveErr != nil {
+			_, leaseErr = p.store.ActiveReceipt()
+		}
+		unlockStorage()
 	}
-	unlockStorage()
 	if saveErr != nil {
-		if rErr := c.ResumeMedia(bounded, unit); rErr != nil {
-			return nil, false, false, p.fail(errors.Join(saveErr, rErr))
+		if frozen {
+			if rErr := c.ResumeMedia(bounded, unit); rErr != nil {
+				return nil, false, false, p.fail(errors.Join(saveErr, rErr))
+			}
 		}
 		if errors.Is(saveErr, block.ErrReadOnly) && ignoreReadOnly {
 			return nil, false, false, nil
@@ -1055,12 +1400,14 @@ func saveMountedMediaLocked(
 		}
 		return nil, false, false, saveErr
 	}
-	if err := c.MarkMediaSaved(bounded, unit); err != nil {
-		return nil, false, false, p.fail(err)
-	}
-	if resumeOnSuccess {
-		if err := c.ResumeMedia(bounded, unit); err != nil {
+	if frozen {
+		if err := c.MarkMediaSaved(bounded, unit); err != nil {
 			return nil, false, false, p.fail(err)
+		}
+		if resumeOnSuccess {
+			if err := c.ResumeMedia(bounded, unit); err != nil {
+				return nil, false, false, p.fail(err)
+			}
 		}
 	}
 	sumHex := sha256HexBytes(data)

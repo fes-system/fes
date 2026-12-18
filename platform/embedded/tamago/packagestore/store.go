@@ -66,21 +66,42 @@ type Store struct {
 	savesRoot        string
 	prefsPath        string
 	allowCreatePrefs bool
+	coreDataRoot     string
+	mediaDataRoot    string
+	diskImagesRoot   string
 }
 
 // Selection contains only privately retained archive/linker bytes. No open
 // filesystem handle or mutable source slice escapes.
 type Selection struct {
-	store      *Store
-	generation uint64
-	archive    *corepackage.Archive
-	linked     *corepackage.LinkedArchive
-	metadata   []byte
-	tape       []byte
-	tapeFormat string
-	disk       []byte
-	diskFormat string
-	diskMeta   TapeRequest
+	store              *Store
+	generation         uint64
+	archive            *corepackage.Archive
+	linked             *corepackage.LinkedArchive
+	metadata           []byte
+	tape               []byte
+	tapeFormat         string
+	disk               []byte
+	diskFormat         string
+	diskMeta           TapeRequest
+	initialGameID      string
+	initialBaseMediaID string
+}
+
+// InitialGameID returns the library game ID bound to initial uploaded media, if any.
+func (p *Selection) InitialGameID() string {
+	if p == nil {
+		return ""
+	}
+	return p.initialGameID
+}
+
+// InitialBaseMediaID returns the base media digest bound to initial uploaded media, if any.
+func (p *Selection) InitialBaseMediaID() string {
+	if p == nil {
+		return ""
+	}
+	return p.initialBaseMediaID
 }
 
 // Metadata is a private copy of a bounded, explicitly selected attachment. Its

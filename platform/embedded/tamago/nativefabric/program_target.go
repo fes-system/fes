@@ -31,7 +31,19 @@ type programTarget struct {
 	bootID  string
 }
 
-var _ agentapi.DevelopmentMediaController = controllableProgramTarget{}
+var (
+	_ agentapi.CoreDataInspector           = programTarget{}
+	_ agentapi.GameCoreDataInspector       = programTarget{}
+	_ agentapi.MediaRecordReadController   = programTarget{}
+	_ agentapi.DiskImageProbeController    = programTarget{}
+	_ agentapi.DevelopmentMediaController  = controllableProgramTarget{}
+	_ agentapi.CoreSettingsController      = controllableProgramTarget{}
+	_ agentapi.MachineCoreController       = controllableProgramTarget{}
+	_ agentapi.DiskImageStageController    = controllableProgramTarget{}
+	_ agentapi.LibraryMediaController      = controllableProgramTarget{}
+	_ agentapi.MediaRecordDiscardController = controllableProgramTarget{}
+	_ agentapi.ZX81TapeController          = controllableProgramTarget{}
+)
 
 // TargetServiceOptions configures optional platform handlers attached to NewTargetServiceWithOptions.
 type TargetServiceOptions struct {

@@ -1,0 +1,431 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package nativefabric
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io/fs"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
+)
+
+type libraryTestFS struct {
+	*rwStandardFS
+}
+
+func (l *libraryTestFS) RemoveFile(ctx context.Context, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, ok := l.MapFS[name]; !ok {
+		return fs.ErrNotExist
+	}
+	delete(l.MapFS, name)
+	return nil
+}
+
+func newLibraryTestStore(t *testing.T, r *romProgramFixture, mapFS fstest.MapFS) (*packagestore.Store, *libraryTestFS) {
+	t.Helper()
+	lfs := &libraryTestFS{rwStandardFS: &rwStandardFS{MapFS: mapFS}}
+	sl := &sharedTestLease{r: r.f.lease.r}
+	sl.r.Shared = true
+	store, err := packagestore.New(lfs, sl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store, lfs
+}
+
+func TestLibraryPersistencePCXTSettingsAndMachineLaunch(t *testing.T) {
+	ctx, r, target, pcxtPort, fsWrap, pcxtPkg, pcxtROM, pcxtPkgID := setupDevPcxtPersistenceHarness(t)
+	store, _ := newLibraryTestStore(t, r, fsWrap.MapFS)
+	r.f.s.state.store = store
+
+	romInEmpty, err := corepackage.WriteROMInput(corepackage.ROMInput{Package: pcxtPkg, ROM: pcxtROM})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Package-without-game rejects PCXT machine inspection.
+	if _, apiErr := target.InspectCoreData(ctx, int64(len(romInEmpty)), bytes.NewReader(romInEmpty), pcxtPkgID); apiErr == nil || apiErr.Code != protocol.CodeBadRequest {
+		t.Fatalf("InspectCoreData without gameID = %+v, want CodeBadRequest", apiErr)
+	}
+
+	// 2. Inspect defaults -> update settings -> stale CAS rejection.
+	insp, apiErr := target.InspectGameCoreData(ctx, int64(len(romInEmpty)), bytes.NewReader(romInEmpty), pcxtPkgID, "doom-xt")
+	if apiErr != nil || insp.Mode != "persistent" || insp.PcxtMachine == nil || insp.Revision != protocol.MediaRecordAbsent {
+		t.Fatalf("InspectGameCoreData = %+v err=%v", insp, apiErr)
+	}
+	wantSettings := protocol.PcxtMachineSettings{VideoCard: 1, MonoTint: 2}
+	updated, apiErr := target.UpdateCoreSettings(ctx, int64(len(romInEmpty)), bytes.NewReader(romInEmpty), protocol.CoreSettingsUpdate{
+		ExpectedPackageID: pcxtPkgID,
+		ExpectedRevision:  protocol.MediaRecordAbsent,
+		GameID:            "doom-xt",
+		PcxtMachine:       &wantSettings,
+	})
+	if apiErr != nil || updated.PcxtMachine == nil || *updated.PcxtMachine != wantSettings || updated.Revision == protocol.MediaRecordAbsent {
+		t.Fatalf("UpdateCoreSettings = %+v err=%v", updated, apiErr)
+	}
+	if _, staleErr := target.UpdateCoreSettings(ctx, int64(len(romInEmpty)), bytes.NewReader(romInEmpty), protocol.CoreSettingsUpdate{
+		ExpectedPackageID: pcxtPkgID,
+		ExpectedRevision:  protocol.MediaRecordAbsent,
+		GameID:            "doom-xt",
+		PcxtMachine:       &wantSettings,
+	}); staleErr == nil || staleErr.Code != protocol.CodeStaleRevision {
+		t.Fatalf("expected CodeStaleRevision, got %+v", staleErr)
+	}
+
+	// 3. LoadLibraryMachineCore restores the updated machine words and blocks concurrent same-game updates.
+	stLoad, apiErr := target.LoadLibraryMachineCore(ctx, int64(len(romInEmpty)), bytes.NewReader(romInEmpty), pcxtPkgID, protocol.LibraryMachineBinding{
+		GameID: "doom-xt",
+	})
+	if apiErr != nil || stLoad.State != protocol.StateActive || stLoad.CorePackage == nil || stLoad.CorePackage.PersistenceMode != "persistent" {
+		t.Fatalf("LoadLibraryMachineCore = %+v err=%v", stLoad, apiErr)
+	}
+	if len(pcxtPort.dataWords) < 2 || pcxtPort.dataWords[0] != 1 || pcxtPort.dataWords[1] != 2 {
+		t.Fatalf("expected restored PCXT words [1,2,...], got %v", pcxtPort.dataWords)
+	}
+	if _, busyErr := target.UpdateCoreSettings(ctx, int64(len(romInEmpty)), bytes.NewReader(romInEmpty), protocol.CoreSettingsUpdate{
+		ExpectedPackageID: pcxtPkgID,
+		ExpectedRevision:  updated.Revision,
+		GameID:            "doom-xt",
+		PcxtMachine:       &protocol.PcxtMachineSettings{VideoCard: 0, MonoTint: 0},
+	}); busyErr == nil || busyErr.Code != protocol.CodeBusy {
+		t.Fatalf("expected CodeBusy for active game settings update, got %+v", busyErr)
+	}
+	otherUpdated, otherErr := target.UpdateCoreSettings(ctx, int64(len(romInEmpty)), bytes.NewReader(romInEmpty), protocol.CoreSettingsUpdate{
+		ExpectedPackageID: pcxtPkgID,
+		ExpectedRevision:  protocol.MediaRecordAbsent,
+		GameID:            "other-xt",
+		PcxtMachine:       &wantSettings,
+	})
+	if otherErr != nil || otherUpdated.GameID != "other-xt" {
+		t.Fatalf("expected different game settings update to succeed while doom-xt runs: %+v err=%v", otherUpdated, otherErr)
+	}
+	if _, stopErr := target.Stop(ctx); stopErr != nil {
+		t.Fatalf("Stop = %v", stopErr)
+	}
+}
+
+func TestLibraryPersistencePCXTMediaSaveExportAndDiscard(t *testing.T) {
+	ctx, r, target, pcxtPort, fsWrap, pcxtPkg, pcxtROM, pcxtPkgID := setupDevPcxtPersistenceHarness(t)
+	store, _ := newLibraryTestStore(t, r, fsWrap.MapFS)
+	r.f.s.state.store = store
+
+	floppyA := bytes.Repeat([]byte{0x55}, 368640)
+	sumA := sha256.Sum256(floppyA)
+	baseA := hex.EncodeToString(sumA[:])
+	romInMedia, err := corepackage.WriteROMInput(corepackage.ROMInput{
+		Package: pcxtPkg,
+		ROM:     pcxtROM,
+		InitialMedia: &corepackage.InitialMedia{
+			GameID:      "pcxt-disk",
+			BaseMediaID: baseA,
+			Unit:        0,
+			Bytes:       floppyA,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stMedia, apiErr := target.LoadLibraryCore(ctx, int64(len(romInMedia)), bytes.NewReader(romInMedia), pcxtPkgID)
+	if apiErr != nil || stMedia.CorePackage == nil || stMedia.CorePackage.PersistenceMode != "persistent" {
+		t.Fatalf("LoadLibraryCore(initial media) = %+v err=%v", stMedia, apiErr)
+	}
+	binding := protocol.MediaUnitBinding{PackageID: pcxtPkgID, Generation: stMedia.CorePackage.Generation, Unit: 0}
+	saveUnmod, apiErr := target.SaveMedia(ctx, binding)
+	if apiErr != nil || saveUnmod.CorePackage == nil || saveUnmod.CorePackage.MediaUnits[0].Persistence.Revision == protocol.MediaRecordAbsent {
+		t.Fatalf("SaveMedia(unmodified initial publish) = %+v err=%v", saveUnmod, apiErr)
+	}
+
+	recID := protocol.MediaRecordIdentity{CoreID: "fes.pcxt-dos", GameID: "pcxt-disk", BaseMediaID: baseA, Unit: 0}
+	rec, apiErr := target.InspectMediaRecord(ctx, recID)
+	if apiErr != nil || rec.State != protocol.MediaRecordPresent || rec.Changed {
+		t.Fatalf("InspectMediaRecord(unmodified) = %+v err=%v", rec, apiErr)
+	}
+	if _, busyErr := target.DiscardMediaRecord(ctx, protocol.MediaRecordDiscard{MediaRecordIdentity: recID, ExpectedRevision: rec.Revision}); busyErr == nil || busyErr.Code != protocol.CodeBusy {
+		t.Fatalf("expected CodeBusy discarding mounted record, got %+v", busyErr)
+	}
+
+	pcxtPort.mediaUnits[0].dirty = true
+	pcxtPort.mediaUnits[0].data[0] = 0x99
+	if _, saveErr := target.SaveMedia(ctx, binding); saveErr != nil {
+		t.Fatalf("SaveMedia(dirty) = %v", saveErr)
+	}
+	recDirty, apiErr := target.InspectMediaRecord(ctx, recID)
+	if apiErr != nil || recDirty.State != protocol.MediaRecordPresent || !recDirty.Changed {
+		t.Fatalf("InspectMediaRecord(dirty) = %+v err=%v", recDirty, apiErr)
+	}
+	exported, apiErr := target.ExportMediaRecord(ctx, protocol.MediaRecordDiscard{MediaRecordIdentity: recID, ExpectedRevision: recDirty.Revision})
+	if apiErr != nil || len(exported) != len(floppyA) || exported[0] != 0x99 {
+		t.Fatalf("ExportMediaRecord len=%d first=%#x err=%v", len(exported), exported[0], apiErr)
+	}
+
+	floppyB := bytes.Repeat([]byte{0x77}, 368640)
+	sumB := sha256.Sum256(floppyB)
+	baseB := hex.EncodeToString(sumB[:])
+	insSt, apiErr := target.InsertLibraryMedia(ctx, int64(len(floppyB)), bytes.NewReader(floppyB), protocol.LibraryMediaBinding{
+		MediaUnitBinding: binding,
+		GameID:           "pcxt-disk",
+		BaseMediaID:      baseB,
+	})
+	if apiErr != nil || insSt.CorePackage.MediaUnits[0].Persistence == nil || insSt.CorePackage.MediaUnits[0].Persistence.BaseMediaID != baseB {
+		t.Fatalf("InsertLibraryMedia = %+v err=%v", insSt, apiErr)
+	}
+
+	if _, stopErr := target.Stop(ctx); stopErr != nil {
+		t.Fatalf("Stop = %v", stopErr)
+	}
+	discarded, apiErr := target.DiscardMediaRecord(ctx, protocol.MediaRecordDiscard{MediaRecordIdentity: recID, ExpectedRevision: recDirty.Revision})
+	if apiErr != nil || discarded.State != protocol.MediaRecordAbsent {
+		t.Fatalf("DiscardMediaRecord(after stop) = %+v err=%v", discarded, apiErr)
+	}
+}
+
+func TestLibraryPersistencePC386MachineLaunchWithStagedDisk(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.f.loader = loader
+	r.f.s.state.loader = loader
+
+	store, lfs := newLibraryTestStore(t, r, r.f.files.files)
+	r.f.s.state.store = store
+
+	pc386Spec, ok := runtimeadmission.FindDE25StandardCore("fes.pc386")
+	if !ok {
+		t.Fatal("missing fes.pc386 spec")
+	}
+	if !protocol.DeclaresPcFloppy(corepackage.Descriptor{
+		ABI: corepackage.Contract{ID: "fes.computer", Major: 1, Minor: 1},
+		Interfaces: func() []corepackage.Interface {
+			out := make([]corepackage.Interface, len(pc386Spec.Interfaces))
+			for i, v := range pc386Spec.Interfaces {
+				out[i] = corepackage.Interface{ID: v.ID, Major: int64(v.Major), Minor: int64(v.Minor), Required: v.Required}
+			}
+			return out
+		}(),
+	}) {
+		pc386Spec.Interfaces = append(append([]runtimeadmission.DE25StandardInterface(nil), pc386Spec.Interfaces...),
+			runtimeadmission.DE25StandardInterface{ID: cg.FesComputerInterfaceMediaPcFloppyID, Major: 1, Minor: 0, Required: true},
+		)
+	}
+	fwSize := 0
+	if len(pc386Spec.FirmwareBytes) > 0 {
+		fwSize = int(pc386Spec.FirmwareBytes[0])
+	}
+	req, files, _, _ := standardPackageFixture(t, loader, pc386Spec, fwSize, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+	romIn := files[req.Path]
+	if len(req.Sources) > 0 {
+		romIn, err = corepackage.WriteROMInput(corepackage.ROMInput{Package: romIn, ROM: files[req.Sources[0].Path]})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	minor, caps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.pc386")
+	caps |= cg.FesComputerCapabilityMediaPcFloppy
+	pc386Port := newStandardMockPort(r.f.cpu.computerCPU, minor, caps, "0123456789abcdef0123456789abcdef", computer.Pc386MachineLayout.WordCount)
+	pc386Port.fwExpectedBytes = uint32(fwSize)
+	pc386Port.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+	pc386Port.dataTag = uint16(cg.FesComputerPc386MachineTag)
+	pc386Port.dataMajor = computer.Pc386MachineLayout.Major
+	pc386Port.dataMinor = computer.Pc386MachineLayout.Minor
+	r.f.cpu.port = pc386Port
+	r.f.loader.boot.cpu = &batchedStandardCPU{reloadCPU: r.f.cpu, port: pc386Port}
+
+	winMem := &fakeWindowMem{buf: make([]byte, int(cg.FesDe25AtaPagedWindowOffset)+int(cg.FesDe25AtaPagedWindowBytes))}
+	winIO := &fakeWindowIO{regs: map[uint32]uint32{
+		cg.FesDe25HpsWindowIdOffset:      cg.FesDe25HpsWindowIdentity,
+		cg.FesDe25HpsWindowVersionOffset: cg.FesDe25HpsWindowVersion,
+		cg.FesDe25HpsWindowStatusOffset:  cg.FesDe25HpsWindowStatusHeld | cg.FesDe25HpsWindowStatusDrained,
+	}}
+	if err := r.f.s.SetHPSWindowOpener(func(ctx context.Context, gen uint64, span uint64) (*hpswindow.Window, error) {
+		return hpswindow.Open(winIO, winMem, hpswindow.GrantConfig{
+			Base:       0x2000_0000,
+			Span:       uint64(len(winMem.buf)),
+			Generation: gen,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, controller := newProgramNetwork(t)
+	if err := r.f.s.AttachNetwork(controller); err != nil {
+		t.Fatal(err)
+	}
+	backend, err := NewProgramBackend(r.f.s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := controllableProgramTarget{
+		programTarget: programTarget{r.f.s, r.f.s.Status().Owner, testProgramBootID},
+		backend:       backend,
+	}
+
+	// Stage 1 MiB ATA disk + 1.44 MiB A: floppy.
+	hdBytes := make([]byte, 1<<20)
+	hdBytes[0] = 0xeb
+	hdSum := sha256.Sum256(hdBytes)
+	hdSHA := hex.EncodeToString(hdSum[:])
+	if _, err := target.StageDiskImage(ctx, hdSHA, int64(len(hdBytes)), bytes.NewReader(hdBytes)); err != nil {
+		t.Fatalf("StageDiskImage(hd) = %v", err)
+	}
+	floppyBytes := bytes.Repeat([]byte{0x3c}, 1474560)
+	floppySum := sha256.Sum256(floppyBytes)
+	floppySHA := hex.EncodeToString(floppySum[:])
+	if _, err := target.StageDiskImage(ctx, floppySHA, int64(len(floppyBytes)), bytes.NewReader(floppyBytes)); err != nil {
+		t.Fatalf("StageDiskImage(floppy) = %v", err)
+	}
+
+	geom := protocol.DiskGeometry{Cylinders: 64, Heads: 2, SectorsPerTrack: 16, Translation: protocol.AtaDiskTranslationLBA}
+	st, apiErr := target.LoadLibraryMachineCore(ctx, int64(len(romIn)), bytes.NewReader(romIn), req.PackageID, protocol.LibraryMachineBinding{
+		GameID: "doom-386",
+		Disk:   &protocol.StagedDisk{SHA256: hdSHA, Geometry: geom},
+		Floppies: []protocol.StagedFloppy{{
+			Unit:   protocol.PcFloppyUnitA,
+			SHA256: floppySHA,
+		}},
+	})
+	if apiErr != nil || st.State != protocol.StateActive || st.CorePackage == nil || st.CorePackage.PersistenceMode != "persistent" {
+		t.Fatalf("LoadLibraryMachineCore(pc386) = %+v err=%v", st, apiErr)
+	}
+	if !pc386Port.ataCommitted || pc386Port.ataSectors != uint32(len(hdBytes)/512) {
+		t.Fatalf("unexpected committed ATA state: committed=%t sectors=%d", pc386Port.ataCommitted, pc386Port.ataSectors)
+	}
+	if _, stopErr := target.Stop(ctx); stopErr != nil {
+		t.Fatalf("Stop = %v", stopErr)
+	}
+
+	// Corrupt staged floppy must be removed and return CodeDigestMismatch.
+	corruptPath := store.DiskImagePath(floppySHA)
+	lfs.MapFS[corruptPath].Data[0] ^= 0xff
+	if _, badErr := target.LoadLibraryMachineCore(ctx, int64(len(romIn)), bytes.NewReader(romIn), req.PackageID, protocol.LibraryMachineBinding{
+		GameID: "doom-386",
+		Floppies: []protocol.StagedFloppy{{
+			Unit:   protocol.PcFloppyUnitA,
+			SHA256: floppySHA,
+		}},
+	}); badErr == nil || badErr.Code != protocol.CodeDigestMismatch {
+		t.Fatalf("expected CodeDigestMismatch for corrupt staged floppy, got %+v", badErr)
+	}
+	if probe, pErr := target.DiskImage(ctx, floppySHA); pErr != nil || probe.Staged {
+		t.Fatalf("expected corrupt staged floppy to be removed, probe=%+v err=%v", probe, pErr)
+	}
+}
+
+func TestLibraryPersistenceVolatileDiskImagesAndZX81Tape(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.f.loader = loader
+	r.f.s.state.loader = loader
+	r.f.loader.boot.cpu = r.f.cpu
+
+	sharedStore, _ := newLibraryTestStore(t, r, r.f.files.files)
+	r.f.s.state.store = sharedStore
+
+	zxSpec, ok := runtimeadmission.FindDE25StandardCore("fes.zx81")
+	if !ok {
+		t.Fatal("missing fes.zx81")
+	}
+	zxReq, zxFiles, _, _ := standardPackageFixture(t, loader, zxSpec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+	zxBytes := zxFiles[zxReq.Path]
+
+	minor, caps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.zx81")
+	zxPort := newStandardMockPort(r.f.cpu.computerCPU, minor, caps, "0123456789abcdef0123456789abcdef", 0)
+	zxPort.mediaMin = 1
+	zxPort.mediaMax = 16384
+	zxPort.snapTag = 2 // FesComputerZx81TapeLayoutTag
+	zxPort.snapMajor = 1
+	zxPort.snapMinor = 0
+	r.f.cpu.port = zxPort
+
+	_, controller := newProgramNetwork(t)
+	if err := r.f.s.AttachNetwork(controller); err != nil {
+		t.Fatal(err)
+	}
+	backend, err := NewProgramBackend(r.f.s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := controllableProgramTarget{
+		programTarget: programTarget{r.f.s, r.f.s.Status().Owner, testProgramBootID},
+		backend:       backend,
+	}
+
+	// 1. Volatile core data inspect & unsupported update.
+	vol, apiErr := target.InspectCoreData(ctx, int64(len(zxBytes)), bytes.NewReader(zxBytes), zxReq.PackageID)
+	if apiErr != nil || vol.Mode != "volatile" || vol.PaddleSpeed != protocol.PaddleNormal || vol.Revision != protocol.MediaRecordAbsent {
+		t.Fatalf("InspectCoreData(volatile) = %+v err=%v", vol, apiErr)
+	}
+	if _, updErr := target.UpdateCoreSettings(ctx, int64(len(zxBytes)), bytes.NewReader(zxBytes), protocol.CoreSettingsUpdate{
+		ExpectedPackageID: zxReq.PackageID,
+		ExpectedRevision:  protocol.MediaRecordAbsent,
+		PaddleSpeed:       protocol.PaddleFast,
+	}); updErr == nil || updErr.Code != protocol.CodeUnsupportedOperation {
+		t.Fatalf("expected CodeUnsupportedOperation for volatile update, got %+v", updErr)
+	}
+
+	// 2. Staged disk image probe / stage / digest mismatch.
+	img := bytes.Repeat([]byte{0xa5}, 1<<20)
+	sum := sha256.Sum256(img)
+	imgSHA := hex.EncodeToString(sum[:])
+	if probe, pErr := target.DiskImage(ctx, imgSHA); pErr != nil || probe.Staged {
+		t.Fatalf("DiskImage(absent) = %+v err=%v", probe, pErr)
+	}
+	if _, badErr := target.StageDiskImage(ctx, fmt.Sprintf("%064d", 9), int64(len(img)), bytes.NewReader(img)); badErr == nil || badErr.Code != protocol.CodeDigestMismatch {
+		t.Fatalf("expected CodeDigestMismatch, got %+v", badErr)
+	}
+	if staged, sErr := target.StageDiskImage(ctx, imgSHA, int64(len(img)), bytes.NewReader(img)); sErr != nil || !staged.Staged || staged.Size != int64(len(img)) {
+		t.Fatalf("StageDiskImage = %+v err=%v", staged, sErr)
+	}
+
+	// 3. ZX81 capture (empty vs dirty) & acknowledge.
+	stZX, apiErr := target.LoadCore(ctx, int64(len(zxBytes)), bytes.NewReader(zxBytes))
+	if apiErr != nil || stZX.CorePackage == nil {
+		t.Fatalf("LoadCore(zx81) = %+v err=%v", stZX, apiErr)
+	}
+	gen := stZX.CorePackage.Generation
+	if capEmpty, cErr := target.CaptureZX81Tape(ctx, zxReq.PackageID, gen); cErr != nil || len(capEmpty) != 0 {
+		t.Fatalf("CaptureZX81Tape(empty) = %x err=%v", capEmpty, cErr)
+	}
+	if _, ackErr := target.AcknowledgeZX81Tape(ctx, zxReq.PackageID, gen); ackErr == nil || ackErr.Code != protocol.CodeSaveFailed {
+		t.Fatalf("expected CodeSaveFailed when nothing pending ack, got %+v", ackErr)
+	}
+	zxPort.mediaUnits[0].data = []byte{0x00, 0x01, 0x02, 0x76}
+	zxPort.mediaUnits[0].dirty = true
+	captured, apiErr := target.CaptureZX81Tape(ctx, zxReq.PackageID, gen)
+	if apiErr != nil || !bytes.Equal(captured, []byte{0x00, 0x01, 0x02, 0x76}) {
+		t.Fatalf("CaptureZX81Tape(dirty) = %x err=%v", captured, apiErr)
+	}
+	if _, ackErr := target.AcknowledgeZX81Tape(ctx, zxReq.PackageID, gen); ackErr != nil {
+		t.Fatalf("AcknowledgeZX81Tape = %v", ackErr)
+	}
+	if _, stopErr := target.Stop(ctx); stopErr != nil {
+		t.Fatalf("Stop = %v", stopErr)
+	}
+}

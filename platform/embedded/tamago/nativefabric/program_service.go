@@ -144,16 +144,55 @@ type programService struct {
 	prShellBridges        *FirmwareBridges
 	prShellOpened         BridgeSnapshot
 	prShellOpenedKnown    bool
-	ataBaseCloser  io.Closer
-	dataLayout      computer.DataLayout
-	dataSaveKey     string
-	mediaUnits      [4]programMediaUnitState
-	skipPersistence bool
-	devMode         bool
-	devPersistent   bool
-	activeDesc      corepackage.Descriptor
-	activeROMLink   *corepackage.ROMLinkIdentity
-	activeMediaPaths [2]string
+	ataBaseCloser     io.Closer
+	dataLayout        computer.DataLayout
+	dataSaveKey       string
+	dataCoreID        string
+	dataGameID        string
+	dataLayoutID      string
+	dataRevision      string
+	launchOptions     *LibraryLaunchOptions
+	pendingZX81Tape   []byte
+	pendingZX81Frozen bool
+	mediaUnits        [4]programMediaUnitState
+	skipPersistence   bool
+	devMode           bool
+	devPersistent     bool
+	activeDesc        corepackage.Descriptor
+	activeROMLink     *corepackage.ROMLinkIdentity
+	activeMediaPaths  [2]string
+}
+
+// StagedATADiskLaunch describes a staged hard-disk image and CHS geometry for library launch.
+type StagedATADiskLaunch struct {
+	Path     string
+	Size     int64
+	SHA256   string
+	Geometry protocol.DiskGeometry
+}
+
+// StagedFloppyLaunch describes a pre-resolved floppy image and persistence binding for pc386 launch.
+type StagedFloppyLaunch struct {
+	Unit           uint8
+	Data           []byte
+	BaseMediaID    string
+	WriteProtected bool
+}
+
+// StagedCDLaunch describes a staged ISO CD-ROM image for library launch.
+type StagedCDLaunch struct {
+	Path   string
+	Size   int64
+	SHA256 string
+}
+
+// LibraryLaunchOptions supplies optional persistent library bindings for uploaded core launches.
+type LibraryLaunchOptions struct {
+	Persistent bool
+	GameID     string
+	ATADisk    *StagedATADiskLaunch
+	Floppies   []StagedFloppyLaunch
+	CD         *StagedCDLaunch
 }
 
 // ErrMediaBusy reports that a media path is currently held by the active core session.
@@ -404,10 +443,25 @@ func (p *programService) fail(err error) error {
 		_, cleanup := p.menu.session.Close()
 		err = errors.Join(err, cleanup)
 	}
+	p.dataLayout = computer.DataLayout{}
+	p.dataSaveKey = ""
+	p.dataCoreID = ""
+	p.dataGameID = ""
+	p.dataLayoutID = ""
+	p.dataRevision = ""
+	p.launchOptions = nil
+	p.pendingZX81Tape = nil
+	p.pendingZX81Frozen = false
+	p.mediaUnits = [4]programMediaUnitState{}
+	p.skipPersistence = false
 	p.viewMu.Lock()
 	p.view.State, p.view.Error = ProgramRebootRequired, err.Error()
 	p.capabilities = 0
 	p.misterShellActive = false
+	p.devMode = false
+	p.devPersistent = false
+	p.activeDesc = corepackage.Descriptor{}
+	p.activeROMLink = nil
 	p.activeMediaPaths = [2]string{}
 	p.viewMu.Unlock()
 	return errors.Join(ErrProgramRetired, err)
@@ -423,7 +477,7 @@ func (s *ProgramService) Launch(ctx context.Context, generation uint64, request 
 	reqCopy.Parts = append([]packagestore.Part(nil), request.Parts...)
 	return s.launchWithRetainer(ctx, generation, func(rctx context.Context) (*packagestore.Selection, error) {
 		return pStoreRetain(s, rctx, reqCopy)
-	}, [2]string{request.Tape.Path, request.Disk.Path}, true, false)
+	}, [2]string{request.Tape.Path, request.Disk.Path}, true, false, nil)
 }
 
 func pStoreRetain(s *ProgramService, ctx context.Context, req packagestore.Request) (*packagestore.Selection, error) {
@@ -434,9 +488,23 @@ func pStoreRetain(s *ProgramService, ctx context.Context, req packagestore.Reque
 // linked ROM / initial unit-0 media over the same hardware ownership and
 // containment pipeline as Launch.
 func (s *ProgramService) LaunchUploaded(ctx context.Context, generation uint64, uploaded packagestore.UploadedSelection, persistent bool) (ProgramSession, error) {
+	return s.LaunchUploadedWithOptions(ctx, generation, uploaded, LibraryLaunchOptions{Persistent: persistent})
+}
+
+// LaunchUploadedWithOptions launches an uploaded core package with optional
+// durable library machine, ATA disk, floppy, and ATAPI CD bindings.
+func (s *ProgramService) LaunchUploadedWithOptions(ctx context.Context, generation uint64, uploaded packagestore.UploadedSelection, opts LibraryLaunchOptions) (ProgramSession, error) {
+	var mediaPaths [2]string
+	if opts.ATADisk != nil && opts.ATADisk.Path != "" {
+		mediaPaths[1] = opts.ATADisk.Path
+	} else if opts.CD != nil && opts.CD.Path != "" {
+		mediaPaths[1] = opts.CD.Path
+	}
+	optsCopy := opts
+	optsCopy.Floppies = append([]StagedFloppyLaunch(nil), opts.Floppies...)
 	return s.launchWithRetainer(ctx, generation, func(rctx context.Context) (*packagestore.Selection, error) {
 		return s.state.store.RetainUploaded(rctx, uploaded)
-	}, [2]string{}, persistent, true)
+	}, mediaPaths, opts.Persistent, true, &optsCopy)
 }
 
 func (s *ProgramService) launchWithRetainer(
@@ -446,6 +514,7 @@ func (s *ProgramService) launchWithRetainer(
 	mediaPaths [2]string,
 	persistent bool,
 	development bool,
+	opts *LibraryLaunchOptions,
 ) (_ ProgramSession, result error) {
 	p, view, err := s.begin(ctx)
 	if err != nil {
@@ -520,6 +589,7 @@ func (s *ProgramService) launchWithRetainer(
 	}
 	p.plan = plan // Pin the plan before containment or a possibly partial reservation.
 	p.skipPersistence = !persistent
+	p.launchOptions = opts
 	view.Generation++
 	view.Identity = plan.Identity()
 	view.ROMReceiptSHA256 = plan.ROMReceiptSHA256()
@@ -563,7 +633,8 @@ func (s *ProgramService) launchWithRetainer(
 		standardSharedResumed = true
 	}
 	execTimeout := controlTimeout
-	if prog := plan.state.program; prog != nil && prog.standardCore && (len(prog.firmware) > 0 || len(prog.tape) > 0 || len(prog.disk) > 0) {
+	if prog := plan.state.program; prog != nil && prog.standardCore && (len(prog.firmware) > 0 || len(prog.tape) > 0 || len(prog.disk) > 0 ||
+		(p.launchOptions != nil && (p.launchOptions.ATADisk != nil || len(p.launchOptions.Floppies) > 0 || p.launchOptions.CD != nil))) {
 		execTimeout = 30 * time.Second
 		if len(prog.tape) > 0 {
 			if tb, tbErr := standardMediaTransferBudget(prog.media0Format, len(prog.tape), p.limits.Timeout); tbErr == nil && tb+controlTimeout > execTimeout {
@@ -701,15 +772,27 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	var capturedWords []uint16
 	capturedLayout := p.dataLayout
 	capturedSaveKey := p.dataSaveKey
+	capturedDataCoreID := p.dataCoreID
+	capturedDataGameID := p.dataGameID
+	capturedDataLayoutID := p.dataLayoutID
+	capturedDataRev := p.dataRevision
 	var capturedMedia [4][]byte
 	var capturedMediaKeys [4]string
+	type capturedCanonicalMedia struct {
+		present bool
+		id      protocol.MediaRecordIdentity
+		layout  string
+		rev     string
+		data    []byte
+	}
+	var capturedCanonical [4]capturedCanonicalMedia
 	if p.computer != nil && !p.closed {
 		if m := p.computer.MisterShell(); m != nil {
 			if qErr := m.Quiesce(control); qErr != nil {
 				return ComputerObservation{}, p.fail(qErr)
 			}
 		} else if c := p.computer.Computer(); c != nil {
-			if !p.skipPersistence && capturedLayout.WordCount > 0 && capturedSaveKey != "" {
+			if !p.skipPersistence && capturedLayout.WordCount > 0 && (capturedSaveKey != "" || capturedDataCoreID != "") {
 				words, capErr := c.CaptureData(control, capturedLayout)
 				if capErr != nil {
 					return ComputerObservation{}, p.fail(fmt.Errorf("native program service: persistence capture failed: %w", capErr))
@@ -727,8 +810,23 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 						return ComputerObservation{}, p.fail(capErr)
 					}
 					if dirty && len(data) > 0 {
-						capturedMedia[u] = data
-						capturedMediaKeys[u] = p.mediaSaveKey(view.Identity, protocol.PcFloppyRecordUnit, st.baseSHA256)
+						if st.persistent && st.gameID != "" {
+							capturedCanonical[u] = capturedCanonicalMedia{
+								present: true,
+								id: protocol.MediaRecordIdentity{
+									CoreID:      view.Identity.CoreID,
+									GameID:      st.gameID,
+									BaseMediaID: st.baseSHA256,
+									Unit:        protocol.PcFloppyRecordUnit,
+								},
+								layout: st.recordLayout,
+								rev:    st.revision,
+								data:   data,
+							}
+						} else {
+							capturedMedia[u] = data
+							capturedMediaKeys[u] = p.mediaSaveKey(view.Identity, protocol.PcFloppyRecordUnit, st.baseSHA256)
+						}
 					}
 				}
 			}
@@ -737,13 +835,17 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 			}
 			if !p.skipPersistence {
 				for u := uint8(0); u < uint8(len(capturedMedia)); u++ {
-					if !p.mediaUnits[u].mounted {
+					st := p.mediaUnits[u]
+					if !st.mounted {
 						continue
 					}
 					if c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy != 0 && protocol.PcFloppyUnit(u) {
 						continue
 					}
 					if c.Capabilities()&cg.FesComputerCapabilityMediaAtaDisk != 0 && u == uint8(cg.FesComputerAtaDiskUnit) {
+						continue
+					}
+					if c.Capabilities()&cg.FesComputerCapabilityMediaZx81TapeWrite != 0 && u == 0 && p.pendingZX81Frozen {
 						continue
 					}
 					data, dirty, capErr := c.CaptureWritableMedia(control, u)
@@ -753,9 +855,28 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 						}
 						return ComputerObservation{}, p.fail(capErr)
 					}
-					if dirty && len(data) > 0 {
+					if st.persistent && st.gameID != "" {
+						saveBytes := data
+						if (!dirty || len(saveBytes) == 0) && st.revision == protocol.MediaRecordAbsent && len(st.lastImage) > 0 {
+							saveBytes = st.lastImage
+						}
+						if len(saveBytes) > 0 {
+							capturedCanonical[u] = capturedCanonicalMedia{
+								present: true,
+								id: protocol.MediaRecordIdentity{
+									CoreID:      view.Identity.CoreID,
+									GameID:      st.gameID,
+									BaseMediaID: st.baseSHA256,
+									Unit:        0,
+								},
+								layout: st.recordLayout,
+								rev:    st.revision,
+								data:   saveBytes,
+							}
+						}
+					} else if dirty && len(data) > 0 {
 						capturedMedia[u] = data
-						capturedMediaKeys[u] = p.mediaSaveKey(view.Identity, u, p.mediaUnits[u].baseSHA256)
+						capturedMediaKeys[u] = p.mediaSaveKey(view.Identity, u, st.baseSHA256)
 					}
 				}
 			}
@@ -794,6 +915,13 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	}
 	p.dataLayout = computer.DataLayout{}
 	p.dataSaveKey = ""
+	p.dataCoreID = ""
+	p.dataGameID = ""
+	p.dataLayoutID = ""
+	p.dataRevision = ""
+	p.launchOptions = nil
+	p.pendingZX81Tape = nil
+	p.pendingZX81Frozen = false
 	p.mediaUnits = [4]programMediaUnitState{}
 	p.skipPersistence = false
 	p.viewMu.Lock()
@@ -826,7 +954,17 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 			}
 		}
 		// Flush any captured dirty state once SD ownership is active.
-		if len(capturedWords) > 0 && capturedSaveKey != "" {
+		if len(capturedWords) > 0 && capturedDataCoreID != "" {
+			if capturedDataGameID != "" {
+				if _, saveErr := p.store.WriteGameCoreData(control, capturedDataCoreID, capturedDataGameID, capturedDataLayoutID, capturedDataRev, capturedWords); saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+					return observed, p.fail(saveErr)
+				}
+			} else if len(capturedWords) >= 2 {
+				if _, saveErr := p.store.WriteCoreData(control, capturedDataCoreID, capturedDataRev, protocol.PaddleSpeed(capturedWords[0]), capturedWords[1]); saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+					return observed, p.fail(saveErr)
+				}
+			}
+		} else if len(capturedWords) > 0 && capturedSaveKey != "" {
 			if saveErr := p.store.SaveMachineWords(control, capturedSaveKey, capturedWords); saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
 				if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {
 					return observed, p.fail(errors.Join(saveErr, leaseErr))
@@ -834,6 +972,13 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 			}
 		}
 		for u := uint8(0); u < uint8(len(capturedMedia)); u++ {
+			if capturedCanonical[u].present {
+				cm := capturedCanonical[u]
+				if _, saveErr := p.store.SaveMediaRecord(control, cm.id, cm.layout, cm.rev, cm.data); saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+					return observed, p.fail(saveErr)
+				}
+				continue
+			}
 			if len(capturedMedia[u]) > 0 && capturedMediaKeys[u] != "" {
 				if saveErr := p.store.SaveMedia(control, capturedMediaKeys[u], capturedMedia[u]); saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
 					if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {

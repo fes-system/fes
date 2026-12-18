@@ -98,11 +98,25 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 	}
 	if devMode {
 		cps.PersistenceMode = "volatile"
-		if devPersistent && protocol.PersistentMediaStatusValid(cps) {
+		if devPersistent && (protocol.PersistentMediaStatusValid(cps) || hasPongPersistence(desc)) {
 			cps.PersistenceMode = "persistent"
 		}
 	}
 	return cps
+}
+
+func hasPongPersistence(desc corepackage.Descriptor) bool {
+	return descriptorDeclaresInterface(desc, "fes.persistence.words") &&
+		descriptorDeclaresInterface(desc, "fes.pong.progress")
+}
+
+func hasProtocolInterface(ifaces []protocol.RuntimeInterface, id string) bool {
+	for _, c := range ifaces {
+		if c.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func activeProtocolInterfaces(desc corepackage.Descriptor, capMask uint32, scanoutReady bool) []protocol.RuntimeInterface {
@@ -145,13 +159,24 @@ func activeProtocolInterfaces(desc corepackage.Descriptor, capMask uint32, scano
 	return out
 }
 
-func hasProtocolInterface(ifaces []protocol.RuntimeInterface, id string) bool {
-	for _, iface := range ifaces {
-		if iface.ID == id {
-			return true
-		}
+func persistentMediaStatus(st programMediaUnitState) *protocol.MediaDataStatus {
+	if !st.mounted || !st.persistent || st.writeProtected || !protocol.ValidMediaGameID(st.gameID) {
+		return nil
 	}
-	return false
+	baseID := st.baseSHA256
+	if protocol.ValidateDigest(baseID) != nil {
+		return nil
+	}
+	rev := st.revision
+	if !protocol.ValidCoreDataRevision(rev) {
+		rev = protocol.MediaRecordAbsent
+	}
+	return &protocol.MediaDataStatus{
+		Mode:        "persistent",
+		GameID:      st.gameID,
+		BaseMediaID: baseID,
+		Revision:    rev,
+	}
 }
 
 func buildMediaUnitStatuses(
@@ -212,24 +237,26 @@ func buildMediaUnitStatuses(
 			maxB = uint32(protocol.AtariStFloppyGeometryMaxBytes)
 		}
 		return []protocol.MediaUnitStatus{{
-			Unit:       protocol.AtariStFloppyUnit,
-			Interface:  contract,
-			MinBytes:   minB,
-			MaxBytes:   maxB,
-			ChunkBytes: protocol.ComputerMediaChunkBytes,
-			State:      unitState(protocol.AtariStFloppyUnit),
+			Unit:        protocol.AtariStFloppyUnit,
+			Interface:   contract,
+			MinBytes:    minB,
+			MaxBytes:    maxB,
+			ChunkBytes:  protocol.ComputerMediaChunkBytes,
+			State:       unitState(protocol.AtariStFloppyUnit),
+			Persistence: persistentMediaStatus(states[protocol.AtariStFloppyUnit]),
 		}}
 	case cg.FesComputerInterfaceMediaPcxtFloppyID:
 		if abi.Minor < uint16(cg.FesComputerExtendedAbiMinor) {
 			return nil
 		}
 		return []protocol.MediaUnitStatus{{
-			Unit:       protocol.PcxtFloppyUnit,
-			Interface:  contract,
-			MinBytes:   uint32(protocol.PcxtFloppyBytes),
-			MaxBytes:   uint32(protocol.PcxtFloppyBytes),
-			ChunkBytes: protocol.ComputerMediaChunkBytes,
-			State:      unitState(protocol.PcxtFloppyUnit),
+			Unit:        protocol.PcxtFloppyUnit,
+			Interface:   contract,
+			MinBytes:    uint32(protocol.PcxtFloppyBytes),
+			MaxBytes:    uint32(protocol.PcxtFloppyBytes),
+			ChunkBytes:  protocol.ComputerMediaChunkBytes,
+			State:       unitState(protocol.PcxtFloppyUnit),
+			Persistence: persistentMediaStatus(states[protocol.PcxtFloppyUnit]),
 		}}
 	case cg.FesComputerInterfaceMediaAtaDiskID:
 		if abi.Minor < uint16(cg.FesComputerExtendedAbiMinor) {
@@ -241,8 +268,11 @@ func buildMediaUnitStatuses(
 		}
 		st := states[protocol.AtaDiskUnit]
 		var persistence *protocol.MediaDataStatus
-		if st.mounted {
-			rev := st.sha256
+		if st.mounted && st.persistent {
+			rev := st.revision
+			if !protocol.ValidCoreDataRevision(rev) {
+				rev = st.sha256
+			}
 			if !protocol.ValidCoreDataRevision(rev) {
 				rev = "absent"
 			}
@@ -250,10 +280,14 @@ func buildMediaUnitStatuses(
 			if protocol.ValidateDigest(baseID) != nil {
 				baseID = rev
 			}
+			gameID := st.gameID
+			if !protocol.ValidMediaGameID(gameID) {
+				gameID = "ata-disk"
+			}
 			if protocol.ValidateDigest(baseID) == nil {
 				persistence = &protocol.MediaDataStatus{
 					Mode:        "persistent",
-					GameID:      "ata-disk",
+					GameID:      gameID,
 					BaseMediaID: baseID,
 					Revision:    rev,
 				}
@@ -275,22 +309,24 @@ func buildMediaUnitStatuses(
 		}
 		return []protocol.MediaUnitStatus{
 			{
-				Unit:       protocol.PcFloppyUnitA,
-				Interface:  contract,
-				MinBytes:   uint32(protocol.PcFloppyMinBytes),
-				MaxBytes:   uint32(protocol.PcFloppyMaxBytes),
-				ChunkBytes: protocol.ComputerMediaChunkBytes,
-				State:      unitState(protocol.PcFloppyUnitA),
-				Saveable:   &falseVal,
+				Unit:        protocol.PcFloppyUnitA,
+				Interface:   contract,
+				MinBytes:    uint32(protocol.PcFloppyMinBytes),
+				MaxBytes:    uint32(protocol.PcFloppyMaxBytes),
+				ChunkBytes:  protocol.ComputerMediaChunkBytes,
+				State:       unitState(protocol.PcFloppyUnitA),
+				Saveable:    &falseVal,
+				Persistence: persistentMediaStatus(states[protocol.PcFloppyUnitA]),
 			},
 			{
-				Unit:       protocol.PcFloppyUnitB,
-				Interface:  contract,
-				MinBytes:   uint32(protocol.PcFloppyMinBytes),
-				MaxBytes:   uint32(protocol.PcFloppyMaxBytes),
-				ChunkBytes: protocol.ComputerMediaChunkBytes,
-				State:      unitState(protocol.PcFloppyUnitB),
-				Saveable:   &falseVal,
+				Unit:        protocol.PcFloppyUnitB,
+				Interface:   contract,
+				MinBytes:    uint32(protocol.PcFloppyMinBytes),
+				MaxBytes:    uint32(protocol.PcFloppyMaxBytes),
+				ChunkBytes:  protocol.ComputerMediaChunkBytes,
+				State:       unitState(protocol.PcFloppyUnitB),
+				Saveable:    &falseVal,
+				Persistence: persistentMediaStatus(states[protocol.PcFloppyUnitB]),
 			},
 		}
 	case cg.FesComputerInterfaceMediaAtapiCdID:
@@ -441,11 +477,11 @@ func apiErrorFromAdmission(err error) *protocol.APIError {
 }
 
 func (t controllableProgramTarget) LoadCore(ctx context.Context, size int64, r io.Reader) (protocol.Status, *protocol.APIError) {
-	return t.loadUploaded(ctx, size, r, "", false)
+	return t.loadUploaded(ctx, size, r, "", false, LibraryLaunchOptions{Persistent: false})
 }
 
 func (t controllableProgramTarget) LoadLibraryCore(ctx context.Context, size int64, r io.Reader, packageID string) (protocol.Status, *protocol.APIError) {
-	return t.loadUploaded(ctx, size, r, packageID, true)
+	return t.loadUploaded(ctx, size, r, packageID, true, LibraryLaunchOptions{Persistent: true})
 }
 
 func apiBusyOrLockError(err error) *protocol.APIError {
@@ -455,7 +491,15 @@ func apiBusyOrLockError(err error) *protocol.APIError {
 	return &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error()}
 }
 
-func (t controllableProgramTarget) loadUploaded(ctx context.Context, size int64, r io.Reader, expectedPkgID string, library bool) (protocol.Status, *protocol.APIError) {
+func (t controllableProgramTarget) loadUploaded(
+	ctx context.Context,
+	size int64,
+	r io.Reader,
+	expectedPkgID string,
+	library bool,
+	opts LibraryLaunchOptions,
+	resolveMachine ...func(desc corepackage.Descriptor, opts *LibraryLaunchOptions) *protocol.APIError,
+) (protocol.Status, *protocol.APIError) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -502,9 +546,14 @@ func (t controllableProgramTarget) loadUploaded(ctx context.Context, size int64,
 		}
 	}
 
-	persistent := library && (len(uploaded.Tape) > 0 || len(uploaded.Disk) > 0)
+	if len(resolveMachine) > 0 && resolveMachine[0] != nil {
+		if apiErr := resolveMachine[0](insp.Descriptor, &opts); apiErr != nil {
+			return t.Status(), apiErr
+		}
+	}
+	opts.Persistent = library && (opts.Persistent || len(uploaded.Tape) > 0 || len(uploaded.Disk) > 0)
 	err = t.backend.withInputPaused(ctx, func() error {
-		session, launchErr := t.service.LaunchUploaded(ctx, v.Generation, uploaded, persistent)
+		session, launchErr := t.service.LaunchUploadedWithOptions(ctx, v.Generation, uploaded, opts)
 		if launchErr != nil {
 			return launchErr
 		}
