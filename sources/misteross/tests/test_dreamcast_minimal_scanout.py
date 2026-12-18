@@ -305,7 +305,7 @@ class DreamcastMinimalScanoutTests(unittest.TestCase):
         }
         managed.verify_gdrom_route(project, hps, minimal_scanout=True)
         hps.verify_scanout_memory_handoff.assert_called_once_with(
-            project, scanout_master="subsys_periph_fes_scanout.avm")
+            project, None, scanout_master="subsys_periph_fes_scanout.avm")
 
 
 if __name__ == "__main__":
