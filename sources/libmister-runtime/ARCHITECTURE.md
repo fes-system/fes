@@ -1256,6 +1256,11 @@ After eject, the runtime reads the incoming record again to pick up a save
 from a same-image replacement. An error in this second read reports a
 `media_data` failure so FogCast can reconcile the now-empty drive.
 
+`fes.media.atapi-cd` 1.0 is pc386's and pcp5's CD-ROM on unit 3. DE25
+admission takes it on `fes.computer` 1.1 only with the HPS window
+(`fes.fabric.de25-hps-window`), the same terms as `fes.media.pc-floppy`, and
+refuses it optional or at another version.
+
 `fes.media.atari-st-floppy` 1.0 uses capability bit 7 and unit 0. Discovery
 and every insertion without the geometry extension require live minimum and maximum sizes of 737,280 bytes,
 with 512-byte chunks. A changed limit is rejected before MediaBegin. The same
