@@ -207,7 +207,7 @@ func (s *Session) SwitchPersonaWithFirmware(ctx context.Context, personaIDOrCore
 		return s.statusLocked(), fmt.Errorf("%w: idle persona cannot accept firmware", ErrInvalidRequest)
 	}
 	// Validate the snapshot before disturbing the currently running persona.
-	required := map[string]int{"fes.spectrum": 16384, "fes.c64": 36864, "fes.pcxt-dos": 73728, "fes.atari-st": 196608}[target.CoreID]
+	required := map[string]int{"fes.spectrum": 16384, "fes.c64": 36864, "fes.pcxt-dos": 73728, "fes.atari-st": 196608, "fes.apple2": 16384}[target.CoreID]
 	if required == 0 && len(firmware) != 0 {
 		return s.statusLocked(), fmt.Errorf("%w: persona does not accept firmware", ErrInvalidRequest)
 	}
