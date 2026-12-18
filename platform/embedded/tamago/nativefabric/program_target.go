@@ -31,7 +31,20 @@ type programTarget struct {
 	bootID  string
 }
 
-var _ agentapi.DevelopmentMediaController = controllableProgramTarget{}
+var (
+	_ agentapi.CoreDataInspector           = programTarget{}
+	_ agentapi.GameCoreDataInspector       = programTarget{}
+	_ agentapi.MediaRecordReadController   = programTarget{}
+	_ agentapi.DiskImageProbeController    = programTarget{}
+	_ agentapi.DevelopmentMediaController  = controllableProgramTarget{}
+	_ agentapi.CoreSettingsController      = controllableProgramTarget{}
+	_ agentapi.MachineCoreController       = controllableProgramTarget{}
+	_ agentapi.DiskImageStageController    = controllableProgramTarget{}
+	_ agentapi.LibraryMediaController      = controllableProgramTarget{}
+	_ agentapi.MediaRecordDiscardController = controllableProgramTarget{}
+	_ agentapi.ZX81TapeController           = controllableProgramTarget{}
+	_ agentapi.SessionDisplayController     = controllableProgramTarget{}
+)
 
 // TargetServiceOptions configures optional platform handlers attached to NewTargetServiceWithOptions.
 type TargetServiceOptions struct {
@@ -48,6 +61,7 @@ type TargetServiceOptions struct {
 	SNTP               *network.SNTPSyncer
 	GIC                *gic.Controller
 	Input              agentapi.InputDiagnosticsProvider
+	RemoteInput        agentapi.RemoteInputController
 	DevInput           agentapi.DevelopmentInputController
 	HdmiPrShell        agentapi.HdmiPrShellController
 	HdmiPrShellStore   agentapi.HdmiPrShellStore
@@ -91,6 +105,7 @@ func (s *ProgramService) NewTargetServiceWithOptions(endpoint agentapi.Endpoint,
 		SNTP:            opts.SNTP,
 		GIC:             opts.GIC,
 		Input:           opts.Input,
+		RemoteInput:     opts.RemoteInput,
 		AdvertiseMDNS:   true, OnError: onError,
 	})
 }
@@ -156,21 +171,22 @@ func (t programTarget) Status() protocol.Status {
 	}
 	switch v.State {
 	case ProgramReady:
-		return protocol.Status{State: protocol.StateIdle}
+		return protocol.Status{State: protocol.StateIdle, InputAgentInstance: InputAgentInstanceID(t.bootID)}
 	case ProgramLoading:
-		return protocol.Status{State: protocol.StateLaunching}
+		return protocol.Status{State: protocol.StateLaunching, InputAgentInstance: InputAgentInstanceID(t.bootID)}
 	case ProgramReturning:
-		return protocol.Status{State: protocol.StateStopping}
+		return protocol.Status{State: protocol.StateStopping, InputAgentInstance: InputAgentInstanceID(t.bootID)}
 	case ProgramRunning:
 		id := v.Identity
 		t.service.state.viewMu.Lock()
 		devMode := t.service.state.devMode
 		t.service.state.viewMu.Unlock()
 		return protocol.Status{
-			State:        protocol.StateActive,
-			Development:  devMode,
-			ObservedCore: &id.CoreID,
-			CorePackage:  buildCorePackageStatus(t.service, v),
+			State:              protocol.StateActive,
+			Development:        devMode,
+			ObservedCore:       &id.CoreID,
+			CorePackage:        buildCorePackageStatus(t.service, v),
+			InputAgentInstance: InputAgentInstanceID(t.bootID),
 		}
 	default:
 		return protocol.Status{State: protocol.StateFailed, LastError: &protocol.APIError{Code: protocol.CodeUnavailable, Message: string(v.State)}}
@@ -231,6 +247,7 @@ func (b *ProgramBackend) NewControllableTargetServiceWithOptions(endpoint agenta
 		SNTP:               opts.SNTP,
 		GIC:                opts.GIC,
 		Input:              opts.Input,
+		RemoteInput:        opts.RemoteInput,
 		DevInput:           opts.DevInput,
 		AdvertiseMDNS:      true,
 		OnError:            onError,
@@ -375,8 +392,15 @@ func (t controllableProgramTarget) Stop(ctx context.Context) (protocol.Status, *
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error()}
 	}
 	if resp != nil && resp.Body != nil {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			var env protocol.ErrorEnvelope
+			if json.Unmarshal(body, &env) == nil && env.Error.Code == protocol.CodeSaveFailed {
+				return t.Status(), &protocol.APIError{Code: protocol.CodeSaveFailed, Message: env.Error.Message, Phase: "save"}
+			}
+			return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("stop rejected with HTTP %d (%s)", resp.StatusCode, bytes.TrimSpace(body))}
+		}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("stop rejected with HTTP %d", resp.StatusCode)}

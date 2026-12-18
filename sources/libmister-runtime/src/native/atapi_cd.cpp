@@ -7,11 +7,13 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstring>
 #include <errno.h>
 #include <fcntl.h>
 #include <sstream>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 
 namespace mister {
@@ -19,6 +21,24 @@ namespace native {
 namespace {
 
 constexpr std::uint64_t kMaxCdImageBytes = 900ull << 20;
+
+inline std::uint16_t ReadLe16(const std::uint8_t* p)
+{
+	return static_cast<std::uint16_t>(p[0] | (std::uint16_t(p[1]) << 8));
+}
+
+inline std::uint32_t ReadLe32(const std::uint8_t* p)
+{
+	return std::uint32_t(p[0]) | (std::uint32_t(p[1]) << 8) |
+		(std::uint32_t(p[2]) << 16) | (std::uint32_t(p[3]) << 24);
+}
+
+inline std::uint64_t ReadLe64Bytes(const std::uint8_t* p)
+{
+	std::uint64_t v = 0;
+	for (int i = 0; i < 8; ++i) v |= std::uint64_t(p[i]) << (i * 8);
+	return v;
+}
 
 inline std::uint16_t ReadBe16(const std::uint8_t* p)
 {
@@ -201,10 +221,129 @@ AtapiCdDisc::~AtapiCdDisc()
 bool AtapiCdDisc::OpenFile(const std::string& path, std::unique_ptr<AtapiCdDisc>* out,
 	std::string* error)
 {
+	const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+	if (fd >= 0) {
+		struct stat st {};
+		if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size >= 8) {
+			std::uint8_t magic[8] = {};
+			if (ReadFdAll(fd, 0, magic, sizeof(magic)) && std::memcmp(magic, "FESCD01\0", 8) == 0) {
+				close(fd);
+				return OpenFesCd(path, out, error);
+			}
+		}
+		close(fd);
+	}
 	if (EndsWithInsensitive(path, ".cue")) {
 		return OpenCue(path, out, error);
 	}
 	return OpenIso(path, out, error);
+}
+
+bool AtapiCdDisc::OpenFesCd(const std::string& path, std::unique_ptr<AtapiCdDisc>* out,
+	std::string* error)
+{
+	constexpr std::size_t kHeaderBytes = 4096;
+	constexpr std::size_t kTrackEntryBytes = 40;
+	constexpr std::uint32_t kMaxSectors = 450000;
+
+	const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+	if (fd < 0) {
+		if (error) *error = "cannot open FESCD01 CD image: " + path;
+		return false;
+	}
+	struct stat st {};
+	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= static_cast<off_t>(kHeaderBytes)) {
+		close(fd);
+		if (error) *error = "FESCD01 CD image is not a valid regular file: " + path;
+		return false;
+	}
+	const std::uint64_t size = static_cast<std::uint64_t>(st.st_size);
+	if (size > kMaxCdImageBytes) {
+		close(fd);
+		if (error) *error = "CD image exceeds 900 MiB limit";
+		return false;
+	}
+
+	std::uint8_t hdr[kHeaderBytes];
+	if (!ReadFdAll(fd, 0, hdr, sizeof(hdr))) {
+		close(fd);
+		if (error) *error = "failed reading FESCD01 header: " + path;
+		return false;
+	}
+	if (std::memcmp(hdr, "FESCD01\0", 8) != 0) {
+		close(fd);
+		if (error) *error = "invalid FESCD01 header magic";
+		return false;
+	}
+	const std::uint32_t version = ReadLe32(hdr + 8);
+	const std::uint32_t track_count = ReadLe32(hdr + 12);
+	const std::uint32_t total_sectors = ReadLe32(hdr + 16);
+	const std::uint32_t header_bytes = ReadLe32(hdr + 20);
+	const std::uint64_t payload_bytes = ReadLe64Bytes(hdr + 24);
+	if (version != 1u || header_bytes != kHeaderBytes ||
+		track_count == 0u || track_count > 99u ||
+		total_sectors == 0u || total_sectors > kMaxSectors ||
+		payload_bytes == 0u || payload_bytes > size - kHeaderBytes ||
+		kHeaderBytes + payload_bytes != size) {
+		close(fd);
+		if (error) *error = "invalid FESCD01 metadata";
+		return false;
+	}
+
+	std::vector<AtapiCdTrack> tracks;
+	tracks.reserve(track_count);
+	std::uint32_t expected_prev_end = 0;
+	for (std::uint32_t i = 0; i < track_count; ++i) {
+		const std::uint8_t* e = hdr + 32u + i * kTrackEntryBytes;
+		AtapiCdTrack t;
+		t.number = e[0];
+		t.control = e[1];
+		const std::uint8_t flags = e[2];
+		t.is_audio = (flags & 0x01u) != 0;
+		t.sector_size = ReadLe16(e + 4);
+		t.user_offset = ReadLe16(e + 6);
+		t.pregap_lba = ReadLe32(e + 8);
+		t.start_lba = ReadLe32(e + 12);
+		t.end_lba = ReadLe32(e + 16);
+		t.file_index = 0;
+		t.file_offset = ReadLe64Bytes(e + 24);
+
+		const bool valid_mode =
+			(!t.is_audio && t.sector_size == 2048u && t.user_offset == 0u) ||
+			(!t.is_audio && t.sector_size == 2352u && (t.user_offset == 16u || t.user_offset == 24u)) ||
+			(t.is_audio && t.sector_size == 2352u && t.user_offset == 0u);
+		if (t.number < 1u || t.number > 99u || !valid_mode ||
+			(i > 0u && t.number <= tracks.back().number) ||
+			t.pregap_lba != expected_prev_end ||
+			t.pregap_lba > t.start_lba || t.start_lba > t.end_lba || t.end_lba > total_sectors ||
+			t.file_offset < kHeaderBytes || t.file_offset > size) {
+			close(fd);
+			if (error) *error = "invalid track table entry in FESCD01";
+			return false;
+		}
+		const std::uint64_t track_sectors = t.end_lba - t.start_lba;
+		const std::uint64_t track_bytes = track_sectors * static_cast<std::uint64_t>(t.sector_size);
+		if (track_bytes > size - t.file_offset) {
+			close(fd);
+			if (error) *error = "FESCD01 track data extends past EOF";
+			return false;
+		}
+		expected_prev_end = t.end_lba;
+		tracks.push_back(t);
+	}
+	if (expected_prev_end != total_sectors) {
+		close(fd);
+		if (error) *error = "FESCD01 track table total_sectors mismatch";
+		return false;
+	}
+
+	BackingFile bf;
+	bf.fd = fd;
+	bf.size = size;
+	std::vector<BackingFile> files;
+	files.push_back(std::move(bf));
+	out->reset(new AtapiCdDisc(std::move(files), std::move(tracks), total_sectors));
+	return true;
 }
 
 bool AtapiCdDisc::OpenIso(const std::string& path, std::unique_ptr<AtapiCdDisc>* out,
@@ -598,9 +737,11 @@ void AtapiCdDevice::InsertDisc(std::unique_ptr<AtapiCdDisc> disc)
 	disc_ = std::move(disc);
 	tray_open_ = false;
 	current_lba_ = 0;
+	audio_start_lba_ = 0;
 	audio_lba_ = 0;
 	audio_end_lba_ = 0;
 	audio_status_ = kAudioNoStatus;
+	++audio_command_epoch_;
 	media_event_ = 2; // New Media
 	++media_gen_;
 	if (disc_) {
@@ -618,8 +759,10 @@ void AtapiCdDevice::EjectDisc()
 	tray_open_ = true;
 	locked_ = false;
 	audio_status_ = kAudioNoStatus;
+	audio_start_lba_ = 0;
 	audio_lba_ = 0;
 	audio_end_lba_ = 0;
+	++audio_command_epoch_;
 	media_event_ = 3; // Media Removal
 	++media_gen_;
 	SetSense(0x02, 0x3a, 0x00);
@@ -628,8 +771,10 @@ void AtapiCdDevice::EjectDisc()
 void AtapiCdDevice::ResetDevice()
 {
 	audio_status_ = kAudioNoStatus;
+	audio_start_lba_ = 0;
 	audio_lba_ = 0;
 	audio_end_lba_ = 0;
+	++audio_command_epoch_;
 	locked_ = false;
 	if (has_disc()) {
 		unit_attention_ = true;
@@ -661,7 +806,17 @@ void AtapiCdDevice::FillIdentifyPacket(std::uint16_t words[256])
 void AtapiCdDevice::SetAudioPosition(std::uint32_t lba, AudioStatus status)
 {
 	audio_lba_ = lba;
+	current_lba_ = lba;
 	audio_status_ = status;
+}
+
+void AtapiCdDevice::SyncAudioPosition(std::uint32_t lba, bool completed)
+{
+	audio_lba_ = lba;
+	current_lba_ = lba;
+	if (completed && (audio_status_ == kAudioPlaying || audio_status_ == kAudioPaused)) {
+		audio_status_ = kAudioCompleted;
+	}
 }
 
 void AtapiCdDevice::SetSense(std::uint8_t key, std::uint8_t asc, std::uint8_t ascq)
@@ -826,7 +981,8 @@ AtapiCdCommandResult AtapiCdDevice::HandleReadSubChannel(const std::uint8_t cdb[
 	}
 	WriteBe16(&out[2], 12);
 	out[4] = 0x01; // Sub-channel data format code = Current Position
-	const std::uint32_t pos = (audio_status_ == kAudioPlaying || audio_status_ == kAudioPaused)
+	const std::uint32_t pos = (audio_status_ == kAudioPlaying ||
+		audio_status_ == kAudioPaused || audio_status_ == kAudioCompleted)
 		? audio_lba_ : current_lba_;
 	const AtapiCdTrack* tr = disc_->FindTrack(pos);
 	if (tr) {
@@ -1026,10 +1182,13 @@ AtapiCdCommandResult AtapiCdDevice::HandlePlayAudio(std::uint32_t lba, std::uint
 	if (!tr || !tr->is_audio) {
 		return CheckCondition(0x05, 0x64, 0x00); // Illegal Mode for This Track
 	}
+	audio_start_lba_ = lba;
 	audio_lba_ = lba;
 	audio_end_lba_ = lba + len;
 	audio_status_ = kAudioPlaying;
 	current_lba_ = lba;
+	++audio_play_seq_;
+	++audio_command_epoch_;
 	return GoodNone();
 }
 
@@ -1157,6 +1316,7 @@ AtapiCdCommandResult AtapiCdDevice::ExecutePacket(const std::uint8_t cdb[12])
 		current_lba_ = lba;
 		if (audio_status_ == kAudioPlaying || audio_status_ == kAudioPaused) {
 			audio_status_ = kAudioNoStatus;
+			++audio_command_epoch_;
 		}
 		return GoodNone();
 	}
@@ -1193,8 +1353,10 @@ AtapiCdCommandResult AtapiCdDevice::ExecutePacket(const std::uint8_t cdb[12])
 		const bool resume = (cdb[8] & 0x01u) != 0;
 		if (!resume && audio_status_ == kAudioPlaying) {
 			audio_status_ = kAudioPaused;
+			++audio_command_epoch_;
 		} else if (resume && audio_status_ == kAudioPaused) {
 			audio_status_ = kAudioPlaying;
+			++audio_command_epoch_;
 		} else {
 			return CheckCondition(0x05, 0x2c, 0x00); // Command Sequence Error
 		}
@@ -1204,6 +1366,7 @@ AtapiCdCommandResult AtapiCdDevice::ExecutePacket(const std::uint8_t cdb[12])
 		AtapiCdCommandResult err;
 		if (!CheckReady(&err)) return err;
 		audio_status_ = kAudioNoStatus;
+		++audio_command_epoch_;
 		return GoodNone();
 	}
 	case 0x46: { // GET CONFIGURATION
@@ -1303,6 +1466,7 @@ AtapiCdCommandResult AtapiCdDevice::FinishDataOut(const std::uint8_t cdb[12],
 				audio_control_.out_port_sel[ch] = data[off + 8 + ch * 2] & 0x0fu;
 				audio_control_.volume[ch] = data[off + 9 + ch * 2];
 			}
+			++audio_command_epoch_;
 		}
 		off += 2 + page_len;
 	}
@@ -1325,6 +1489,16 @@ void AtapiCdWindowService::Init(std::uint8_t* region_base, std::size_t region_by
 	produced_ = 0;
 	ring_pos_ = 0;
 	data_out_buf_.clear();
+	cdda_state_ = CddaState::kIdle;
+	cdda_start_paused_ = false;
+	cdda_gen_ = 0;
+	cdda_start_lba_ = 0;
+	cdda_end_lba_ = 0;
+	cdda_length_ = 0;
+	cdda_produced_ = 0;
+	cdda_consumed_ = 0;
+	synced_play_seq_ = device_.audio_play_seq();
+	synced_audio_epoch_ = device_.audio_command_epoch();
 	UpdateHostStatus(region_base, region_bytes);
 }
 
@@ -1433,6 +1607,235 @@ bool AtapiCdWindowService::PumpDataOut(std::uint8_t* region_base)
 	return progressed;
 }
 
+void AtapiCdWindowService::WriteCddaCtl(std::uint8_t* region_base, bool play, bool pause) const
+{
+	const auto& ac = device_.audio_control();
+	std::uint64_t val =
+		(play ? static_cast<std::uint64_t>(generated::FesPc386AtapiCdCddaCtlPlayBit) : 0ull) |
+		(pause ? static_cast<std::uint64_t>(generated::FesPc386AtapiCdCddaCtlPauseBit) : 0ull) |
+		(static_cast<std::uint64_t>(ac.volume[0]) << 8) |
+		(static_cast<std::uint64_t>(ac.volume[1]) << 16) |
+		(static_cast<std::uint64_t>(ac.out_port_sel[0] & 0x0fu) << 24) |
+		(static_cast<std::uint64_t>(ac.out_port_sel[1] & 0x0fu) << 28) |
+		(static_cast<std::uint64_t>(cdda_gen_) << 32);
+	StoreLe64(region_base, generated::FesPc386AtapiCdCddaCtlOffset, val);
+}
+
+bool AtapiCdWindowService::RefillCddaRing(std::uint8_t* region_base, std::uint32_t max_sectors)
+{
+	if (!device_.disc() || cdda_produced_ >= cdda_length_) return false;
+	std::uint8_t* const ring_ptr = region_base +
+		(generated::FesPc386AtapiCdCddaOffset - generated::FesPc386AtapiCdControlOffset);
+	std::uint32_t written = 0;
+	while (written < max_sectors &&
+		cdda_produced_ < cdda_length_ &&
+		cdda_produced_ < cdda_consumed_ + generated::FesPc386AtapiCdCddaSlots) {
+		const std::uint32_t lba = cdda_start_lba_ + cdda_produced_;
+		const std::uint32_t slot = cdda_produced_ % generated::FesPc386AtapiCdCddaSlots;
+		std::uint8_t* const dst = ring_ptr +
+			static_cast<std::size_t>(slot) * generated::FesPc386AtapiCdRawSectorBytes;
+		if (!device_.disc()->ReadRaw2352(lba, dst)) {
+			std::memset(dst, 0, generated::FesPc386AtapiCdRawSectorBytes);
+		}
+		++cdda_produced_;
+		++written;
+	}
+	if (written == 0) return false;
+	const std::uint64_t prod_w = static_cast<std::uint64_t>(cdda_produced_) |
+		(static_cast<std::uint64_t>(cdda_gen_) << 32);
+	StoreLe64(region_base, generated::FesPc386AtapiCdCddaProducedOffset, prod_w);
+	return true;
+}
+
+void AtapiCdWindowService::StartCddaRange(std::uint8_t* region_base, std::uint32_t start_lba,
+	std::uint32_t end_lba, bool paused)
+{
+	cdda_gen_ = static_cast<std::uint16_t>(cdda_gen_ + 1u);
+	if (cdda_gen_ == 0u) cdda_gen_ = 1u;
+	cdda_start_lba_ = start_lba;
+	cdda_end_lba_ = end_lba;
+	cdda_length_ = (end_lba > start_lba) ? (end_lba - start_lba) : 0u;
+	cdda_produced_ = 0;
+	cdda_consumed_ = 0;
+
+	const std::uint64_t range_w = static_cast<std::uint64_t>(cdda_start_lba_) |
+		(static_cast<std::uint64_t>(cdda_length_) << 32);
+	StoreLe64(region_base, generated::FesPc386AtapiCdCddaRangeOffset, range_w);
+	StoreLe64(region_base, generated::FesPc386AtapiCdCddaProducedOffset,
+		static_cast<std::uint64_t>(cdda_gen_) << 32);
+	const std::uint32_t initial = std::min<std::uint32_t>(
+		cdda_length_, generated::FesPc386AtapiCdCddaStartWatermark);
+	(void)RefillCddaRing(region_base, initial);
+	WriteCddaCtl(region_base, true, paused);
+	cdda_start_paused_ = paused;
+	cdda_state_ = CddaState::kStarting;
+	synced_play_seq_ = device_.audio_play_seq();
+	synced_audio_epoch_ = device_.audio_command_epoch();
+}
+
+bool AtapiCdWindowService::PollCdda(std::uint8_t* region_base)
+{
+	const std::uint64_t pos_w = LoadLe64(region_base, generated::FesPc386AtapiCdCddaPositionOffset);
+	const std::uint64_t stat_w = LoadLe64(region_base, generated::FesPc386AtapiCdCddaStatusOffset);
+	const std::uint16_t pos_gen = static_cast<std::uint16_t>((pos_w >> 48) & 0xffffu);
+	const std::uint32_t pos_consumed = static_cast<std::uint32_t>(pos_w);
+	const std::uint16_t stat_gen = static_cast<std::uint16_t>((stat_w >> 32) & 0xffffu);
+	const std::uint16_t stat_flags = static_cast<std::uint16_t>((stat_w >> 48) & 0xffffu);
+	const bool core_idle = (stat_gen == cdda_gen_) &&
+		((stat_flags & generated::FesPc386AtapiCdCddaStatusIdleBit) != 0);
+	const bool core_done = (stat_gen == cdda_gen_) &&
+		((stat_flags & generated::FesPc386AtapiCdCddaStatusDoneBit) != 0);
+
+	const auto cur_status = device_.audio_status();
+	const bool want_play = device_.has_disc() &&
+		(cur_status == AtapiCdDevice::kAudioPlaying || cur_status == AtapiCdDevice::kAudioPaused);
+	const bool new_play_cmd = device_.audio_play_seq() != synced_play_seq_;
+	const bool new_epoch = device_.audio_command_epoch() != synced_audio_epoch_;
+	bool progressed = false;
+
+	if (cdda_state_ == CddaState::kStopping || cdda_state_ == CddaState::kStoppingForStart) {
+		if (new_play_cmd && want_play) {
+			cdda_state_ = CddaState::kStoppingForStart;
+		} else if (!want_play) {
+			cdda_state_ = CddaState::kStopping;
+		}
+		if (core_idle) {
+			if (cdda_state_ == CddaState::kStoppingForStart && want_play) {
+				StartCddaRange(region_base, device_.audio_start_lba(), device_.audio_end_lba(),
+					cur_status == AtapiCdDevice::kAudioPaused);
+			} else {
+				cdda_state_ = CddaState::kIdle;
+				synced_play_seq_ = device_.audio_play_seq();
+				synced_audio_epoch_ = device_.audio_command_epoch();
+			}
+			progressed = true;
+		}
+		return progressed;
+	}
+
+	if (cdda_state_ == CddaState::kStarting) {
+		if (stat_gen != cdda_gen_) {
+			// Keep PlayBit=1 asserted until the FPGA adopts cdda_gen_ and publishes
+			// CDDA_STATUS for it; otherwise a pre-poll PlayBit=0 STOP is ignored while
+			// pc386_cdda is still !play_active.
+			progressed |= RefillCddaRing(region_base, 16u);
+			return progressed;
+		}
+		if (core_idle) {
+			if (core_done && !new_play_cmd && want_play) {
+				cdda_consumed_ = cdda_length_;
+				const std::uint32_t cur_lba = (cdda_length_ == 0u) ? cdda_start_lba_ : (cdda_end_lba_ - 1u);
+				device_.SyncAudioPosition(cur_lba, true);
+				synced_audio_epoch_ = device_.audio_command_epoch();
+			}
+			WriteCddaCtl(region_base, false, false);
+			cdda_state_ = CddaState::kIdle;
+		} else {
+			cdda_state_ = cdda_start_paused_ ? CddaState::kPaused : CddaState::kPlaying;
+		}
+		progressed = true;
+	}
+
+	if (cdda_state_ == CddaState::kPlaying || cdda_state_ == CddaState::kPaused) {
+		if (pos_gen == cdda_gen_) {
+			const std::uint32_t consumed_now = std::min(pos_consumed, cdda_length_);
+			const bool completed = core_done || (cdda_length_ > 0 && consumed_now >= cdda_length_);
+			if (consumed_now != cdda_consumed_ || completed) {
+				cdda_consumed_ = consumed_now;
+				if (!new_play_cmd && want_play) {
+					const std::uint32_t cur_lba = (cdda_length_ == 0u) ? cdda_start_lba_ :
+						(completed ? (cdda_end_lba_ - 1u) : (cdda_start_lba_ + cdda_consumed_));
+					device_.SyncAudioPosition(cur_lba, completed);
+					synced_audio_epoch_ = device_.audio_command_epoch();
+				}
+				if (completed) {
+					WriteCddaCtl(region_base, false, false);
+					cdda_state_ = CddaState::kIdle;
+					progressed = true;
+					if (!new_play_cmd) return progressed;
+				} else {
+					progressed = true;
+				}
+			}
+		}
+	}
+
+	if (new_play_cmd || new_epoch) {
+		if (want_play) {
+			if (cdda_state_ == CddaState::kIdle) {
+				StartCddaRange(region_base, device_.audio_start_lba(), device_.audio_end_lba(),
+					cur_status == AtapiCdDevice::kAudioPaused);
+				return true;
+			} else if (new_play_cmd) {
+				WriteCddaCtl(region_base, false, false);
+				cdda_state_ = CddaState::kStoppingForStart;
+				synced_play_seq_ = device_.audio_play_seq();
+				synced_audio_epoch_ = device_.audio_command_epoch();
+				return true;
+			} else {
+				const bool pause_now = (cur_status == AtapiCdDevice::kAudioPaused);
+				WriteCddaCtl(region_base, true, pause_now);
+				cdda_state_ = pause_now ? CddaState::kPaused : CddaState::kPlaying;
+				synced_audio_epoch_ = device_.audio_command_epoch();
+			}
+			progressed = true;
+		} else {
+			if (cdda_state_ == CddaState::kPlaying || cdda_state_ == CddaState::kPaused) {
+				WriteCddaCtl(region_base, false, false);
+				cdda_state_ = CddaState::kStopping;
+				progressed = true;
+			}
+			synced_play_seq_ = device_.audio_play_seq();
+			synced_audio_epoch_ = device_.audio_command_epoch();
+		}
+	}
+
+	if (cdda_state_ == CddaState::kPlaying || cdda_state_ == CddaState::kPaused) {
+		progressed |= RefillCddaRing(region_base, 16u);
+	}
+	return progressed;
+}
+
+bool AtapiCdWindowService::StopAudioAndWaitIdle(std::uint8_t* region_base,
+	std::size_t region_bytes, unsigned timeout_ms)
+{
+	if (!region_base || region_bytes < kRequiredRegionBytes) return true;
+	if (cdda_state_ == CddaState::kIdle) return true;
+	if (cdda_state_ != CddaState::kStarting) {
+		WriteCddaCtl(region_base, false, false);
+		cdda_state_ = CddaState::kStopping;
+	}
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+	for (;;) {
+		const std::uint64_t stat_w = LoadLe64(region_base, generated::FesPc386AtapiCdCddaStatusOffset);
+		const std::uint16_t stat_gen = static_cast<std::uint16_t>((stat_w >> 32) & 0xffffu);
+		const std::uint16_t stat_flags = static_cast<std::uint16_t>((stat_w >> 48) & 0xffffu);
+		const bool gen_idle = (stat_gen == cdda_gen_) &&
+			((stat_flags & generated::FesPc386AtapiCdCddaStatusIdleBit) != 0);
+		if (cdda_state_ == CddaState::kStarting) {
+			if (stat_gen == cdda_gen_) {
+				WriteCddaCtl(region_base, false, false);
+				if (gen_idle) {
+					cdda_state_ = CddaState::kIdle;
+					synced_play_seq_ = device_.audio_play_seq();
+					synced_audio_epoch_ = device_.audio_command_epoch();
+					return true;
+				}
+				cdda_state_ = CddaState::kStopping;
+			}
+		} else if (gen_idle) {
+			cdda_state_ = CddaState::kIdle;
+			synced_play_seq_ = device_.audio_play_seq();
+			synced_audio_epoch_ = device_.audio_command_epoch();
+			return true;
+		}
+		if (std::chrono::steady_clock::now() >= deadline) {
+			return false;
+		}
+		std::this_thread::sleep_for(std::chrono::microseconds(250));
+	}
+}
+
 bool AtapiCdWindowService::Poll(std::uint8_t* region_base, std::size_t region_bytes)
 {
 	if (!region_base || region_bytes < kRequiredRegionBytes) return false;
@@ -1464,6 +1867,7 @@ bool AtapiCdWindowService::Poll(std::uint8_t* region_base, std::size_t region_by
 			r.direction = generated::FesPc386AtapiCdDirNone;
 			r.status = generated::FesPc386AtapiCdStatusGood;
 			PublishFinal(region_base, req_seq, r);
+			(void)PollCdda(region_base);
 			return true;
 		}
 
@@ -1493,6 +1897,7 @@ bool AtapiCdWindowService::Poll(std::uint8_t* region_base, std::size_t region_by
 		} else {
 			PublishFinal(region_base, req_seq, active_result_);
 		}
+		(void)PollCdda(region_base);
 		return true;
 	}
 
@@ -1500,6 +1905,7 @@ bool AtapiCdWindowService::Poll(std::uint8_t* region_base, std::size_t region_by
 		if (waiting_data_out_) progressed |= PumpDataOut(region_base);
 		else progressed |= PumpDataIn(region_base);
 	}
+	progressed |= PollCdda(region_base);
 	return progressed;
 }
 

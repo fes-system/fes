@@ -430,6 +430,11 @@ func (v *Volume) StatFS() VolumeStats {
 	}
 }
 
+// FreeBytes returns the approximate free byte capacity reported by StatFS.
+func (v *Volume) FreeBytes() uint64 {
+	return v.StatFS().FreeBytes
+}
+
 // Info returns the parsed superblock metadata for this volume.
 func (v *Volume) Info() Info {
 	if v == nil {

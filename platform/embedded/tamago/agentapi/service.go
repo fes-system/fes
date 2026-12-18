@@ -209,6 +209,7 @@ type ServiceConfig struct {
 	ConsoleLog           ConsoleLogReader
 	Capabilities         CapabilitiesProvider
 	Development          DevelopmentController
+	RemoteInput          RemoteInputController
 	DevInput             DevelopmentInputController
 	OnDevReboot          func()
 	HdmiPrShell          HdmiPrShellController
@@ -365,8 +366,22 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if cfg.ConsoleLog != nil {
 		rootHandler = newLogsMux(rootHandler, cfg.ConsoleLog, cfg.Token, cfg.AllowUnauthenticated)
 	}
+	if cfg.Packages != nil {
+		protectedIDs := func() map[string]struct{} {
+			st := cfg.Controller.Status()
+			if st.CorePackage == nil || st.CorePackage.PackageID == "" {
+				return nil
+			}
+			return map[string]struct{}{st.CorePackage.PackageID: {}}
+		}
+		rootHandler = newCorePackageManageMux(rootHandler, cfg.Packages, protectedIDs, cfg.ReadOnly, cfg.Token, cfg.AllowUnauthenticated)
+	}
 	if cfg.Development != nil || cfg.Capabilities != nil {
 		rootHandler = newDevMux(rootHandler, cfg.Development, cfg.Capabilities, cfg.OnDevReboot, cfg.ReadOnly, cfg.Token, cfg.AllowUnauthenticated, cfg.MaxUploadBytes)
+		rootHandler = newSessionDisplayMux(rootHandler, cfg.Development, cfg.ReadOnly, cfg.Token, cfg.AllowUnauthenticated)
+	}
+	if cfg.RemoteInput != nil {
+		rootHandler = newRemoteInputMux(rootHandler, cfg.RemoteInput, cfg.ReadOnly, cfg.Token, cfg.AllowUnauthenticated)
 	}
 	if cfg.DevInput != nil {
 		rootHandler = newDevInputMux(rootHandler, cfg.DevInput, cfg.ReadOnly, cfg.Token, cfg.AllowUnauthenticated)

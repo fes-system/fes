@@ -46,6 +46,7 @@ func startProgramAgent(
 	sntpSyncer *network.SNTPSyncer,
 	storageMetrics *block.Metrics,
 	inputDiag agentapi.InputDiagnosticsProvider,
+	remoteInput agentapi.RemoteInputController,
 	devInput agentapi.DevelopmentInputController,
 	vol fs.FS,
 	writableFS agentapi.PackageFS,
@@ -172,6 +173,7 @@ func startProgramAgent(
 			SNTP:               sntpSyncer,
 			GIC:                g,
 			Input:              inputDiag,
+			RemoteInput:        remoteInput,
 			DevInput:           devInput,
 			OnDevReboot: func() {
 				go func() {
@@ -794,6 +796,48 @@ func (s *programPackageStore) Select(ctx context.Context, coreID string, req pro
 		return &protocol.APIError{Code: protocol.CodeCorePackageStoreUnavailable, Message: runErr.Error()}
 	}
 	return apiErr
+}
+
+func (s *programPackageStore) Deselect(ctx context.Context, coreID, expectedID string) (bool, *protocol.APIError) {
+	var (
+		removed bool
+		apiErr  *protocol.APIError
+	)
+	runErr := s.service.RunWithStorage(ctx, func(runCtx context.Context) error {
+		removed, apiErr = s.store.Deselect(runCtx, coreID, expectedID)
+		return nil
+	})
+	if runErr != nil {
+		return false, &protocol.APIError{Code: protocol.CodeCorePackageStoreUnavailable, Message: runErr.Error()}
+	}
+	return removed, apiErr
+}
+
+func (s *programPackageStore) Remove(ctx context.Context, packageID string, protectedIDs map[string]struct{}) *protocol.APIError {
+	var apiErr *protocol.APIError
+	runErr := s.service.RunWithStorage(ctx, func(runCtx context.Context) error {
+		apiErr = s.store.Remove(runCtx, packageID, protectedIDs)
+		return nil
+	})
+	if runErr != nil {
+		return &protocol.APIError{Code: protocol.CodeCorePackageStoreUnavailable, Message: runErr.Error()}
+	}
+	return apiErr
+}
+
+func (s *programPackageStore) PruneUnselected(ctx context.Context, protectedIDs map[string]struct{}) ([]string, *protocol.APIError) {
+	var (
+		pruned []string
+		apiErr *protocol.APIError
+	)
+	runErr := s.service.RunWithStorage(ctx, func(runCtx context.Context) error {
+		pruned, apiErr = s.store.PruneUnselected(runCtx, protectedIDs)
+		return nil
+	})
+	if runErr != nil {
+		return nil, &protocol.APIError{Code: protocol.CodeCorePackageStoreUnavailable, Message: runErr.Error()}
+	}
+	return pruned, apiErr
 }
 
 type programPRShellStore struct {

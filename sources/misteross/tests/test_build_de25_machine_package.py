@@ -23,7 +23,6 @@ from boards.de25nano.producers import build_machine_package as shared
 from boards.de25nano.producers import build_pcxt_package as pcxt
 from boards.de25nano.producers import build_pc386_package as pc386
 from boards.de25nano.producers import build_spectrum_package as spectrum
-from boards.de25nano.spectrum import native_hps
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'https://github.com/fes-system/fes'
@@ -65,18 +64,14 @@ class MachineProducerTests(unittest.TestCase):
         for producer in PRODUCERS:
             spec = producer.MACHINE.selected_spec(ROOT, None)
             cls.captured[producer] = spec.board.capture(spec)
-        c64_spec = c64.MACHINE.spec(ROOT)
-        cls.native_c64_captured = c64_spec.board.capture(c64_spec, model='nativepal')
-        spectrum_spec = spectrum.MACHINE.spec(ROOT)
-        cls.native_spectrum_captured = spectrum_spec.board.capture(spectrum_spec, native=True, model='native48')
         data = {}
-        for captured in (*cls.captured.values(), cls.native_c64_captured, cls.native_spectrum_captured):
+        for captured in cls.captured.values():
             data.update({Path(name).relative_to('sources/misteross').as_posix(): value
                          for name, value in captured.items()})
         for name in (spectrum.RECIPE, atari_st.RECIPE, c64.RECIPE, pcxt.RECIPE, pc386.RECIPE, shared.SHARED, shared.ABI, 'boards/de25nano/build.py',
                      'boards/de25nano/producers/__init__.py', 'boards/de25nano/producers/build_menu_package.py',
                      'boards/de25nano/quartus.lock', 'boards/de25nano/package/core_package.py',
-                     'boards/de25nano/package/export_core_package.py', shared.NATIVE_SPECTRUM_COMPOSER, *shared.REVIEW_INPUTS):
+                     'boards/de25nano/package/export_core_package.py', *shared.REVIEW_INPUTS):
             data.setdefault(name, (ROOT / name).read_bytes())
         for root in shared.SOURCE_ROOTS:
             if not Path(root).suffix and not any(name.startswith(root + '/') for name in data):
@@ -163,101 +158,6 @@ class MachineProducerTests(unittest.TestCase):
                 self.assertEqual(mapping, {'format': 1, 'device': shared.DEVICE,
                                            'encoding': 'gp-firmware-upload-v1',
                                            'base_sha256': manifest['payload']['sha256'], 'source_size': size})
-
-    def test_native_c64_seals_its_own_identity_and_shared_aperture(self):
-        build = self.root / 'build'
-        build.mkdir(exist_ok=True)
-        payload = build / 'nativepal.rbf'
-        payload.write_bytes(b'unqualified native C64 payload fixture')
-        record = c64.create_build_record(self.root, REPOSITORY, self.revision,
-                                         self.tools, self.execution, self.native_c64_captured,
-                                         model='nativepal')
-        with self.assertRaisesRegex(shared.BuildError, "captured upload-shell sources"):
-            self.record(c64, 'nativepal')
-        fields = verify_record_source_at_revision(self.root, record)
-        self.assertIn(shared.NATIVE_SPECTRUM_COMPOSER, fields['source_inputs'])
-        self.assertIn('boards/de25nano/spectrum/derive.py', fields['source_inputs'])
-        self.assertFalse(fields['parameters']['linux_dma'])
-        self.assertEqual(fields['parameters']['guest_memory'], 'fabric-bram')
-        self.assertNotEqual(build_identity(record), build_identity(self.record(c64, 'pal')))
-        manifest = tomllib.loads(c64.manifest(record, payload).decode())
-        self.assertEqual(manifest['target']['programming_profile'], 'de25-native-c64-v1')
-        self.assertIn(dict(id='fes.media.c64-disk', major=1, minor=0, required=True), manifest['interfaces'])
-        spec = c64.MACHINE.spec(self.root)
-        maps = json.loads(spec.native_controls(manifest['build']['id'], manifest['payload']['sha256']))
-        self.assertEqual(maps['firmware_bytes'], 36864)
-        self.assertEqual(maps['computer']['peripheral_offset'], 0x10300)
-        self.assertEqual(maps['display_reader']['grant_base'], 0x95000000)
-        self.assertEqual(json.loads(c64.MACHINE.rom_map(record, payload))['source_size'], 36864)
-
-    def test_native48_uses_its_own_profile_identity_and_control_maps(self):
-        build = self.root / 'build'
-        build.mkdir(exist_ok=True)
-        payload = build / 'native48.rbf'
-        payload.write_bytes(b'unqualified native payload fixture')
-        self.addCleanup(payload.unlink)
-        record = spectrum.create_build_record(self.root, REPOSITORY, self.revision,
-                                              self.tools, self.execution, self.native_spectrum_captured,
-                                              model='native48')
-        fields = verify_record_source_at_revision(self.root, record)
-        self.assertIn(shared.NATIVE_SPECTRUM_COMPOSER, fields['source_inputs'])
-        self.assertEqual(fields['parameters']['f2sdram_master_profile'], 'native-scanout-and-probe')
-        self.assertEqual(fields['parameters']['f2sdram_data_width'], 256)
-        self.assertEqual(fields['parameters']['fabric_initiator_policy'], 'native-maintenance-absent-v1')
-        self.assertFalse(fields['parameters']['linux_dma'])
-        linux = json.loads(self.record(spectrum, '48'))
-        self.assertNotIn(shared.NATIVE_SPECTRUM_COMPOSER, linux['source_inputs'])
-        self.assertTrue(linux['parameters']['linux_dma'])
-        self.assertEqual(linux['parameters']['f2sdram_data_width'], 128)
-        self.assertEqual(linux['parameters']['guest_memory'], 'hps-window')
-        self.assertTrue(linux['parameters']['minimal_scanout'])
-        manifest = tomllib.loads(spectrum.manifest(record, payload).decode())
-        self.assertEqual(manifest['target']['programming_profile'], 'de25-native-spectrum48-v1')
-        self.assertNotEqual(build_identity(record), build_identity(self.record(spectrum, '48')))
-        self.assertEqual(json.loads(spectrum.MACHINE.rom_map(record, payload))['source_size'], 16384)
-        spec = spectrum.MACHINE.spec(ROOT)
-        maps = json.loads(spec.native_controls(manifest['build']['id'], manifest['payload']['sha256']))
-        self.assertEqual(maps['build_id'], manifest['build']['id'])
-        self.assertEqual(maps['payload_sha256'], manifest['payload']['sha256'])
-        self.assertEqual(maps['computer'], {'peripheral_offset': 0x10300, 'span': 32,
-                                            'fetch_count_offset': 0x18, 'fetch_address_offset': 0x1c})
-        self.assertEqual(maps['display_reader'], {'peripheral_offset': 0x10200, 'span': 128,
-                                                  'stop_command': 2, 'status_offset': 8, 'drained_mask': 8,
-                                           'retired_mask': 0x80000000, 'grant_base': 0x95000000, 'grant_bytes': 8 << 20})
-        with tempfile.TemporaryDirectory(dir=build) as name:
-            work = Path(name)
-            (work / 'build-inputs.json').write_bytes(record)
-            candidate = work / 'core.rbf'
-            candidate.write_bytes(payload.read_bytes())
-            rom_map = work / 'rom-map.json'
-            rom_map.write_bytes(spectrum.MACHINE.rom_map(record, candidate))
-            store = work / 'packages'
-            try:
-                exported = export_package(spectrum.manifest(record, candidate), candidate, store,
-                    rom_map=rom_map, rom_id=spectrum.MACHINE.rom_id_for('native48'), rom_role='firmware')
-                package = read_package(exported.with_suffix('.fcore'))
-                self.assertEqual(package.fields['format'], 3)
-                self.assertEqual(package.fields['target'], manifest['target'])
-                self.assertEqual(package.fields['rom']['source_size'], maps['firmware_bytes'])
-                self.assertEqual(package.fields['payload']['sha256'], maps['payload_sha256'])
-            finally:
-                if store.exists():
-                    subprocess.run(['chmod', '-R', 'u+w', str(store)], check=True)
-
-    def test_native_phase_export_rechecks_the_generated_handoff(self):
-        with tempfile.TemporaryDirectory() as name:
-            output = Path(name)
-            directory = output / 'combined/hps'
-            directory.mkdir(parents=True)
-            hps, scanout, tool = mock.Mock(), mock.Mock(), Path('/fixture/quartus_sh')
-            before, changed = {'endpoint': 'selected'}, {'endpoint': 'changed'}
-            for values, export_count in (([before, changed], 0), ([before, before, changed], 1)):
-                hps.reset_mock()
-                with mock.patch.object(native_hps, 'verify_handoff', side_effect=values):
-                    with self.assertRaisesRegex(ValueError, 'handoff changed'):
-                        native_hps.compile_package_candidate(output, hps, scanout, tool)
-                self.assertEqual(hps.linux_configuration_artifacts.call_count, export_count)
-                self.assertFalse((directory / 'generation.json').exists())
 
     def test_refuses_before_any_build(self):
         for producer in PRODUCERS:

@@ -277,6 +277,47 @@ func TestVolumeAttachWritableExt4MountAndRemount(t *testing.T) {
 	if err := vol.Rename(ctx, "fesdata3/saves/notes-moved.txt", "FES/notes.txt"); !errors.Is(err, fs.ErrInvalid) {
 		t.Fatalf("cross-FS rename returned %v, want fs.ErrInvalid", err)
 	}
+	// Streaming write & FreeBytes queries on writable ext4 mount and FAT32 root.
+	if freeExt4, ok := vol.FreeBytes(ctx, "fesdata3/saves/stream.bin"); !ok || freeExt4 == 0 {
+		t.Fatalf("FreeBytes(ext4) = %d, %t; want non-zero true", freeExt4, ok)
+	}
+	if freeFAT, ok := vol.FreeBytes(ctx, "FES/stream.bin"); !ok || freeFAT == 0 {
+		t.Fatalf("FreeBytes(FAT) = %d, %t; want non-zero true", freeFAT, ok)
+	}
+	if _, err := vol.OpenWriteStream(ctx, "fogcast/blocked.bin"); !errors.Is(err, ErrWriteProtected) {
+		t.Fatalf("OpenWriteStream(fogcast) = %v, want ErrWriteProtected", err)
+	}
+	if _, err := vol.OpenWriteStream(ctx, "FES/fat-unsupported.bin"); !errors.Is(err, errors.ErrUnsupported) {
+		t.Fatalf("OpenWriteStream(FAT) = %v, want errors.ErrUnsupported", err)
+	}
+	sw, err := vol.OpenWriteStream(ctx, "fesdata3/saves/stream.bin")
+	if err != nil {
+		t.Fatalf("OpenWriteStream(ext4): %v", err)
+	}
+	partA := make([]byte, 64<<10)
+	partB := make([]byte, 32<<10)
+	for i := range partA {
+		partA[i] = byte(i ^ 0x5a)
+	}
+	for i := range partB {
+		partB[i] = byte(i ^ 0xa5)
+	}
+	if n, err := sw.Write(partA); err != nil || n != len(partA) {
+		t.Fatalf("stream Write(partA) = (%d, %v)", n, err)
+	}
+	if n, err := sw.Write(partB); err != nil || n != len(partB) {
+		t.Fatalf("stream Write(partB) = (%d, %v)", n, err)
+	}
+	if err := sw.Sync(); err != nil {
+		t.Fatalf("stream Sync: %v", err)
+	}
+	if err := sw.Close(); err != nil {
+		t.Fatalf("stream Close: %v", err)
+	}
+	gotStream, err := fs.ReadFile(vol, "fesdata3/saves/stream.bin")
+	if err != nil || len(gotStream) != len(partA)+len(partB) {
+		t.Fatalf("ReadFile stream.bin = len %d err=%v", len(gotStream), err)
+	}
 	if err := vol.Flush(); err != nil {
 		t.Fatalf("Flush: %v", err)
 	}

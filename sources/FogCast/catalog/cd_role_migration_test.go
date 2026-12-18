@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -46,12 +47,20 @@ func TestCdRoleImportSelectionAndSet(t *testing.T) {
 	if err != nil || named.MediaName != "DESCENT.ISO" {
 		t.Fatalf("SetCoreEntryMediaName = (%+v, %v)", named, err)
 	}
-	if _, err := store.SetCoreEntryMediaSet(ctx, entry.GameID, pkg, disc1.MediaID, nil, []SetMedia{{MediaID: disc2.MediaID, MediaName: "DESCENT2.CUE"}}); err == nil {
-		t.Fatal("SetCoreEntryMediaSet should reject .cue in slice C2")
-	}
-	withSet, err := store.SetCoreEntryMediaSet(ctx, entry.GameID, pkg, disc1.MediaID, nil, []SetMedia{{MediaID: disc2.MediaID, MediaName: "DESCENT2.ISO"}})
+	withSet, err := store.SetCoreEntryMediaSet(ctx, entry.GameID, pkg, disc1.MediaID, nil, []SetMedia{{MediaID: disc2.MediaID, MediaName: "DESCENT2.CUE"}})
 	if err != nil || len(withSet.MoreMedia) != 1 || withSet.MoreMedia[0].MediaID != disc2.MediaID {
 		t.Fatalf("SetCoreEntryMediaSet = (%+v, %v)", withSet, err)
+	}
+
+	// Non-2048 aligned non-FESCD01 bytes must be rejected.
+	if _, _, err := store.ImportCdMediaStream(ctx, 2049, bytes.NewReader(make([]byte, 2049))); !errors.Is(err, ErrInvalidCoreMedia) {
+		t.Fatalf("ImportCdMediaStream unaligned raw = %v, want %v", err, ErrInvalidCoreMedia)
+	}
+	// Truncated or corrupted FESCD01 header must be rejected.
+	badFes := make([]byte, protocol.FesCdHeaderBytes+2352)
+	copy(badFes[:], []byte(protocol.FesCdMagic))
+	if _, _, err := store.ImportCdMediaStream(ctx, int64(len(badFes)), bytes.NewReader(badFes)); !errors.Is(err, ErrInvalidCoreMedia) {
+		t.Fatalf("ImportCdMediaStream corrupt FESCD01 = %v, want %v", err, ErrInvalidCoreMedia)
 	}
 }
 

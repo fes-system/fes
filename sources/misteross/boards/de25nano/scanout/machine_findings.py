@@ -62,8 +62,10 @@ EMU_TOKEN = '<emu>'
 # (FLP-40006) are placement and area advisories; timing is gated separately.
 # Their bases name registers or buses inside emu (Deano, 16 Dec 2026).
 UNCOUNTED = {'TMC-20602', 'FLP-40006'}
+# A port basis names its rows inside emu in every one of these columns its rule's table has;
+# 'Logical RAM Name' is FLP-10000's (a block RAM the fitter reports as mostly empty).
 NODE_COLUMNS = {'From', 'To', 'Starting node', 'Driver', 'Source Nodes', 'Synchronization Nodes', 'Bus Name',
-                'Register Name'}
+                'Register Name', 'Logical RAM Name'}
 SDC = 'combined/hps/project/fes_mailbox/machine-clocks.sdc'
 QSF = 'combined/hps/project/golden_top.qsf'
 E = re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|')

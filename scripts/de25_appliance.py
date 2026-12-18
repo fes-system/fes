@@ -4,6 +4,7 @@ This adapter requires an actual managed factory. Intermediates and construction
 fixtures cannot supply the factory, package verification or boot evidence.
 """
 from dataclasses import dataclass
+import hashlib
 import importlib
 import json
 import os
@@ -16,6 +17,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from . import appliance
+from . import de25_boot_script as boot_script
 from . import de25_kernel_sources
 from .environment import build_environment
 from .media_inputs import digest
@@ -202,7 +204,8 @@ def export_artifacts(root, directory, output):
         return manifest
 
 
-def card_inputs(root, selection, vendor_boot, scratch, release, bootstrap, config, launcher, *, pr_bl31_bundle=None):
+def card_inputs(root, selection, vendor_boot, scratch, release, bootstrap, config, launcher, *,
+                pr_bl31_bundle=None, boot_splash=None):
     if not isinstance(selection, Factory) or vendor_boot is None:
         raise ValueError('DE25 card requires its selected factory and --vendor-boot')
     base, _, _, media = modules(root)
@@ -226,13 +229,20 @@ def card_inputs(root, selection, vendor_boot, scratch, release, bootstrap, confi
         pr_copy = scratch / 'pr-bl31-bundle'
         shutil.copytree(pr_bl31_bundle, pr_copy)
         pr_record = base.owner.selected_pr_bl31_bundle(pr_copy, kernel_record)
+    splash_copy = None
+    if boot_splash is not None:
+        boot_script.validate_splash_file(boot_splash)
+        splash_copy = scratch / boot_script.SPLASH_FILENAME
+        shutil.copyfile(boot_splash, splash_copy)
+        boot_script.validate_splash_file(splash_copy)
     idle = scratch / 'idle.rbf'
     shutil.copyfile(appliance.regular(selection.idle), idle)
     idle_name = selection.idle.relative_to(selection.directory).as_posix()
     if digest(idle) != selection.receipt['files'][idle_name]:
         raise ValueError('DE25 factory idle changed during card snapshot')
     inputs = media.Inputs(release.image, bootstrap.image, release.manifest, idle,
-                          kernel, vendor_copy, config, launcher, pr_bl31_bundle=pr_copy)
+                          kernel, vendor_copy, config, launcher,
+                          pr_bl31_bundle=pr_copy, boot_splash=splash_copy)
     bindings = {'board': BOARD, 'kernel_sha256': digest(kernel / 'Image'),
                 'owner_dtb_sha256': digest(kernel / 'de25-owner.dtb'),
                 'vendor_boot': {p.relative_to(vendor_copy).as_posix(): digest(p)
@@ -241,4 +251,7 @@ def card_inputs(root, selection, vendor_boot, scratch, release, bootstrap, confi
     if pr_record is not None:
         bindings['pr_bl31_fix'] = base.owner.pr_bl31_summary(pr_record, pr_copy)
         bindings['uboot_itb_sha256'] = digest(pr_copy / 'u-boot.itb')
+    if splash_copy is not None:
+        bindings['boot_splash_sha256'] = digest(splash_copy)
+        bindings['boot_script_sha256'] = hashlib.sha256(boot_script.build_fit()).hexdigest()
     return inputs, bindings

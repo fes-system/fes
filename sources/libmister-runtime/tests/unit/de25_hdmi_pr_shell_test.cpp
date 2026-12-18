@@ -1256,6 +1256,7 @@ void PersonaDriverTests()
 	b.specs.push_back({"pcxt", "fes.pcxt-dos", "persona_pcxt.rbf", 0xc0030008u, "pcxt-persona-bytes"});
 	b.specs.push_back({"atari_st", "fes.atari-st", "persona_atari_st.rbf", 0xc0030009u, "atari-st-persona-bytes"});
 	b.specs.push_back({"apple2", "fes.apple2", "persona_apple2.rbf", 0xc003000au, "apple2-persona-bytes"});
+	b.specs.push_back({"pc286", "fes.pc286", "persona_pc286.rbf", 0xc003000bu, "pc286-persona-bytes"});
 	b.Materialize();
 	std::unique_ptr<De25HdmiPrShellBundle> bundle;
 	assert(OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
@@ -1650,6 +1651,41 @@ void PersonaDriverTests()
 	assert(phys_gp.firmware_upload_words == 8192u && phys_gp.running);
 	assert(drv.media_units().size() == 1 && drv.media_units()[0].unit == 0 && drv.media_units()[0].max_bytes == 143360u);
 	phys_gp.firmware_bytes = 0;
+
+	// 4g. pc286 persona: built-in M20K BIOS/VGA ROM (no firmware upload), HPS DDR window,
+	// fes.computer 1.1 with paged ATA + keyboard events, and non-absolute firmware_path refused.
+	{
+		const std::uint64_t swaps_before_pc286_err = session.Status().hot_swap_count;
+		const Error reject_fw = session.SwitchPersona(
+			"pc286", true, clk.NowMs() + 500, &caps, &active_desc, &caps32, "relative.rom");
+		assert(reject_fw.code == ErrorCode::invalid_request);
+		const auto st_after_reject = session.Status();
+		assert(!st_after_reject.poisoned && st_after_reject.core_running);
+		assert(st_after_reject.active_persona_id == b.specs[9].hardware_id);
+		assert(st_after_reject.hot_swap_count == swaps_before_pc286_err);
+		assert(session.ActiveDescriptor(&active_desc) && active_desc.core.id == "fes.apple2");
+	}
+	ops.expected_persona = b.specs[10].bytes;
+	ops.loaded_hw_persona = b.specs[10].hardware_id;
+	phys_gp.abi_tag = FesComputerAbiTag;
+	phys_gp.abi_minor = 1;
+	phys_gp.caps = FesComputerCapabilityVideoFixed720p60 |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMemoryHpsDdr |
+		FesComputerCapabilityVideoSessionDisplay | FesComputerCapabilityMediaAtaDisk |
+		FesComputerCapabilityKeyboardEvents;
+	phys_gp.build_lo = 0xc003000bu;
+	phys_gp.ack = false;
+	phys_gp.firmware_bytes = 0;
+	assert(session.SwitchPersona("pc286", true, clk.NowMs() + 500, &caps, &active_desc, &caps32).ok());
+	assert(active_desc.core.id == "fes.pc286" && active_desc.core.system == "pc286");
+	assert(active_desc.abi.id == FesComputerABIID && active_desc.abi.minor == 1);
+	assert(caps == 0x3009u && caps32 == 0x01013009u);
+	assert(DeclaresDe25HpsWindow(active_desc) && DeclaresDe25AtaPaged(active_desc));
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaAtaDiskID));
+	assert(De25Declares(active_desc, FesComputerInterfaceKeyboardEventsID));
+	assert(!De25Declares(active_desc, FesComputerInterfaceVideoSessionDisplayID));
+	assert(!drv.FirmwareUploadDeclared() && drv.AtaDiskCapable() && drv.AtaDiskPagedCapable());
+	assert(phys_gp.running);
 
 	// 5. StopToIdle clears ActiveDescriptor and returns idle.
 	ops.expected_persona = b.specs[0].bytes;

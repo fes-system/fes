@@ -27,7 +27,8 @@ module pc386_machine #(
     parameter integer DOT1_N = 14161, DOT1_D = 50000,
     parameter integer DOT2_N = 2, DOT2_D = 5,
     parameter integer ATA_RESET_CLOCKS = 1000,
-    parameter integer CD_RATE_N = 3, CD_RATE_D = 500
+    parameter integer CD_RATE_N = 3, CD_RATE_D = 500,
+    parameter integer CDDA_N = 441, CDDA_D = 1000000
 ) (
     input wire clk, reset, port2_reset,
     input wire [63:0] system_clocks,
@@ -142,6 +143,8 @@ module pc386_machine #(
     input wire cd_present,
     input wire cd_hold,
     output wire cd_busy,
+    output wire signed [15:0] cdda_left, cdda_right,
+    output wire [31:0] cdda_underruns,
     output wire record_write,
     output wire [6:0] record_index,
     output wire [7:0] record_byte,
@@ -214,12 +217,14 @@ module pc386_machine #(
     assign at_dma_rdata = dma_in_frame ? ems_dma_rdata : dma_rdata;
     // The controller's image port, and port 2's floppy master behind the CRC
     // pass that shares it.
-    wire [28:0] fdc_address, fv_address, atapi_address;
-    wire [7:0] fdc_burstcount, fdc_byteenable, fv_burstcount, fv_byteenable, atapi_burstcount, atapi_byteenable;
+    wire [28:0] fdc_address, fv_address, atapi_address, cdda_address;
+    wire [7:0] fdc_burstcount, fdc_byteenable, fv_burstcount, fv_byteenable, atapi_burstcount, atapi_byteenable, cdda_burstcount, cdda_byteenable;
     wire fdc_read, fdc_write, fdc_waitrequest, fdc_readdatavalid;
     wire fv_read, fv_write, fv_waitrequest, fv_readdatavalid;
     wire atapi_read, atapi_write, atapi_waitrequest, atapi_readdatavalid;
-    wire [63:0] fdc_writedata, fv_writedata, atapi_writedata;
+    wire cdda_read, cdda_write, cdda_waitrequest, cdda_readdatavalid;
+    wire atapi_busy, cdda_busy;
+    wire [63:0] fdc_writedata, fv_writedata, atapi_writedata, cdda_writedata;
     pc386_floppy_verify floppy_verify_pass (
         .clk(clk), .reset(port2_reset),
         .verify(floppy_verify), .sectors(floppy_sectors), .crc(floppy_crc),
@@ -282,7 +287,7 @@ module pc386_machine #(
         .fdc_writedata(fdc_writedata), .fdc_byteenable(fdc_byteenable), .fdc_waitrequest(fdc_waitrequest),
         .fdc_readdatavalid(fdc_readdatavalid), .fdc_readdata(p2_readdata), .fdc_frozen(fdc_frozen),
         .fdc_busy(fdc_busy), .fdc_fenced(fdc_fenced), .fdc_written(fdc_written),
-        .cd_present(cd_present), .cd_hold(cd_hold), .cd_busy(cd_busy),
+        .cd_present(cd_present), .cd_hold(cd_hold), .cd_busy(atapi_busy),
         .atapi_address(atapi_address), .atapi_burstcount(atapi_burstcount), .atapi_read(atapi_read),
         .atapi_write(atapi_write), .atapi_writedata(atapi_writedata), .atapi_byteenable(atapi_byteenable),
         .atapi_waitrequest(atapi_waitrequest), .atapi_readdatavalid(atapi_readdatavalid), .atapi_readdata(p2_readdata),
@@ -290,6 +295,16 @@ module pc386_machine #(
         .record_load(record_load), .record_pair(record_pair), .record_word(record_word),
         .record_clock_index(record_clock_index), .record_clock_pair(record_clock_pair)
     );
+
+    pc386_cdda #(.CDDA_N(CDDA_N), .CDDA_D(CDDA_D)) cdda (
+        .clk(clk), .reset(port2_reset),
+        .present(cd_present), .hold(cd_hold), .busy_out(cdda_busy),
+        .mem_address(cdda_address), .mem_burstcount(cdda_burstcount), .mem_read(cdda_read),
+        .mem_write(cdda_write), .mem_writedata(cdda_writedata), .mem_byteenable(cdda_byteenable),
+        .mem_waitrequest(cdda_waitrequest), .mem_readdatavalid(cdda_readdatavalid), .mem_readdata(p2_readdata),
+        .cdda_left(cdda_left), .cdda_right(cdda_right), .underruns(cdda_underruns)
+    );
+    assign cd_busy = atapi_busy || cdda_busy;
 
     // MMIO: the frame goes to the board, everything else to the VGA. The CPU
     // waits for a read's answer before it sends another access, so at most
@@ -421,6 +436,9 @@ module pc386_machine #(
         .atapi_address(atapi_address), .atapi_burstcount(atapi_burstcount), .atapi_read(atapi_read),
         .atapi_write(atapi_write), .atapi_writedata(atapi_writedata), .atapi_byteenable(atapi_byteenable),
         .atapi_waitrequest(atapi_waitrequest), .atapi_readdatavalid(atapi_readdatavalid),
+        .cdda_address(cdda_address), .cdda_burstcount(cdda_burstcount), .cdda_read(cdda_read),
+        .cdda_write(cdda_write), .cdda_writedata(cdda_writedata), .cdda_byteenable(cdda_byteenable),
+        .cdda_waitrequest(cdda_waitrequest), .cdda_readdatavalid(cdda_readdatavalid),
         .address(p2_address), .burstcount(p2_burstcount), .read(p2_read), .write(p2_write),
         .writedata(p2_writedata), .byteenable(p2_byteenable), .waitrequest(p2_waitrequest),
         .readdatavalid(p2_readdatavalid)

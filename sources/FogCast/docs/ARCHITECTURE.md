@@ -6002,10 +6002,10 @@ component traversal across `/usr/share/mister-runtime/hdmi-pr-shells`,
 verifies `signature.json` structure and SHA-256 bindings before loading PR
 bitstreams.
 
-When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`, `spectrum`, `c64`, `pcxt`, `atari_st`, `apple2`) is active,
+When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`, `spectrum`, `c64`, `pcxt`, `atari_st`, `apple2`, `pc286`) is active,
 `De25HdmiPrShellSession` binds `FesGpCoreDriver`, constructs the live persona's
 `CoreDescriptor` (`de25-hdmi-pr-shell-v1`, including `fes.fabric.de25-hps-window`
-and `fes.fabric.de25-ata-paged` for `486sx` 2048 MiB paged ATA discovery,
+and `fes.fabric.de25-ata-paged` for `486sx` and `pc286` 2048 MiB paged ATA discovery,
 `fes.fabric.firmware-upload` `1.0` plus `fes.media.spectrum-tape` and
 `fes.media.spectrum-snapshot` on the 128 KiB M20K dual-bank store for `spectrum`
 (`fes.spectrum`), `fes.fabric.firmware-upload` `1.0` plus `fes.media.c64-disk`
@@ -6013,9 +6013,11 @@ on the 174,848-byte M20K dual-bank store for `c64` (`fes.c64`), `pcxt`
 (`0xc0030008`, `fes.pcxt-dos`) with `fes.fabric.firmware-upload` `1.0` and
 `fes.fabric.de25-hps-window`,
 `fes.fabric.firmware-upload` `1.0` plus `fes.fabric.de25-hps-window` (`fes.memory.hps-ddr`)
-and writable `fes.media.atari-st-floppy` for `atari_st` (`fes.atari-st`), and
+and writable `fes.media.atari-st-floppy` for `atari_st` (`fes.atari-st`),
 `fes.fabric.firmware-upload` `1.0` plus `fes.media.apple2-disk` on the 143,360-byte
-M20K dual-bank Disk II store for `apple2` (`fes.apple2`), while withholding
+M20K dual-bank Disk II store for `apple2` (`fes.apple2`), and built-in 96 KiB M20K
+VGA+AT BIOS ROM with `fes.computer` `1.1` (`fes.keyboard.events`, `fes.media.ata-disk`,
+`fes.fabric.de25-ata-paged`, `fes.fabric.de25-hps-window`) for `pc286` (`fes.pc286`), while withholding
 `fes.video.session-display` until the
 persistent shell wires session menu state), and publishes Protocol 2
 `active_package` (`volatile` `core_data`) and `media_units`; `Runtime::HdmiPrShell`
@@ -6045,28 +6047,28 @@ cleanly to idle without poisoning.
 
 Cores declaring `fes.computer` `1.1` with `fes.media.atapi-cd` `1.0` expose
 a read-only secondary-IDE ATAPI CD-ROM unit (`unit 3`, capability bit `25`)
-for `.iso` images from 2048 B to 900 MiB (`943,718,400` B):
+for `.iso` and `.cue`/`.bin` disc images from 2048 B to 900 MiB (`943,718,400` B):
 
 ```text
-hostclient / fogcast CLI
+hostclient / fogcast CLI (core-cd-install builds canonical FESCD01 streams from .cue/.bin)
   -> internal/hostapi (POST /api/v1/core-media/cd, PUT /api/v1/library/core-entries/{game_id}/media,
        POST /api/v1/session/cd/{insert,eject})
   -> fogcast.Service -> targetclient (X-FogCast-CD-Image on launch,
        POST /v1/development/insert-media & /v1/development/eject-media for live swaps)
-  -> internal/httpapi + internal/misterruntime (stages immutable .iso in diskImageRoot
+  -> internal/httpapi + internal/misterruntime (stages immutable .iso or FESCD01 container in diskImageRoot
        under Gate D6 Statfs free-space check: avail >= size + 16 MiB)
   -> mister-runtime (AtapiCdService worker over FES_WINDOW_GRANT_RW_NC DDR window
-       [0x02000000, 0x02500000) + unit-3 fes_computer_mailbox Prepare/Commit/Eject)
+       [0x02000000, 0x02500000), CD-DA 44.1 kHz ring producer, + unit-3 fes_computer_mailbox Prepare/Commit/Eject)
 ```
 
 Catalog schema v31 adds the read-only `cd` role (`media_role = 'cd'`) alongside
 the existing single-image `core_media` store and multi-disc `core_entry_media_set`
 entries; migration from prior schemas disables foreign-key cascades around the
 `core_entries` rebuild and checks `PRAGMA foreign_key_check` before commit.
-The `pc386` runtime service runs the MMC-1 packet responder on an uncached RW
+The `pc386` runtime service runs the MMC-1 packet responder and CD-DA ring producer on an uncached RW
 grant (`FES_WINDOW_GRANT_RW_NC`) fenced with ARM `dsb sy` barriers and checks
 guest medium-removal locks (`PREVENT/ALLOW MEDIUM REMOVAL`) inside the serialized
-worker before altering mailbox media state. Single-file `.iso` images are
-admitted by host import, launch staging, and live swap today; multi-file `.cue`/`.bin`
-staging is deferred and rejected at host/protocol admission until a resolved
-disc-set staging representation is wired through the target transport.
+worker (after quiescing any active CD-DA stream) before altering mailbox media state.
+`.iso` images and canonical `FESCD01` containers built from single- or multi-file
+`.cue`/`.bin` sheets are admitted uniformly across CLI import, catalog validation,
+launch staging, and live disc swaps.

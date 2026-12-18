@@ -424,27 +424,36 @@ class HdmiPrShellCacheTests(unittest.TestCase):
 
 class PersonaInputAttributionTests(unittest.TestCase):
     def test_every_persona_has_roots_and_a_staging_function(self):
-        import ast
-        tree = ast.parse((MISTEROSS / 'boards/de25nano/link-proof/hdmi-shell-explore/persona_staging.py').read_text())
-        stages = {node.name[len('stage_'):-len('_sources')] for node in tree.body
-                  if isinstance(node, ast.FunctionDef) and node.name.startswith('stage_')
-                  and node.name.endswith('_sources')}
+        import importlib.util
+
+        staging_path = MISTEROSS / 'boards/de25nano/link-proof/hdmi-shell-explore/persona_staging.py'
+        spec = importlib.util.spec_from_file_location('test_de25_persona_staging', staging_path)
+        staging = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(staging)
+
+        modules_dir = MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas'
         for pid in producer.PERSONAS:
             if pid == 'idle':
                 self.assertEqual(producer.persona_source_roots(pid), set())
                 continue
             with self.subTest(persona=pid):
-                self.assertIn(pid, stages)
-                self.assertTrue(producer.persona_source_roots(pid))
+                mod_path = modules_dir / f'persona_{pid}.py'
+                self.assertTrue(mod_path.is_file(), f'missing {mod_path}')
+                stage_fn = getattr(staging, f'stage_{pid}_sources')
+                self.assertTrue(callable(stage_fn))
+                roots = producer.persona_source_roots(pid)
+                self.assertTrue(roots)
+                self.assertIn(f'boards/de25nano/producers/hdmi_pr_personas/persona_{pid}.py', roots)
+                self.assertIn('boards/de25nano/producers/hdmi_pr_personas/_common.py', roots)
         unclassified = dict(producer.PERSONAS, c99={'hardware_id': 0, 'core_id': 'fes.c99',
                                                     'revision': 'persona_c99_b2', 'entity': 'x'})
         with mock.patch.object(registry, 'PERSONAS', unclassified), \
                 self.assertRaisesRegex(BuildError, 'no declared source roots: c99'):
             producer.persona_source_roots('c99')
 
-    def test_persona_addition_preserves_real_static_identity(self):
+    def test_persona_addition_preserves_real_static_and_existing_persona_keys(self):
         # A separate git repository exercises the same tracked-file closure as a
-        # clean build, including new files and freshly imported registry bytes.
+        # clean build, including new per-persona modules discovered automatically.
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             root = repo / 'sources/misteross'
@@ -459,38 +468,72 @@ root = Path.cwd()
 ids = {k: 'Version 26.3.0 sha256:' + 'b' * 64 for k in ('quartus', 'qsys', 'ipgenerate', 'pfg')}
 record = p.create_build_record(root, 'https://github.com/fes-system/fes.git', '1' * 40, ids, {'version': 2, 'toolchain': 'quartus'})
 static = p.static_shell_for_record(root, record)
+static_key = p.static_cache_key(static, {'quartus': 'fixed'})
 inputs = json.loads(record)['source_inputs']
-owned = [p.persona_source_inputs(root, inputs, static, pid) for pid in p.PERSONA_ORDER]
-assert set(inputs) == set(static['source_inputs']).union(*owned)
-print(json.dumps([static, p.control_build_id_for(static), p.static_cache_key(static, {'quartus': 'fixed'}), inputs], sort_keys=True))
+owned = {pid: p.persona_source_inputs(root, inputs, static, pid) for pid in p.PERSONA_ORDER}
+assert set(inputs) == set(static['source_inputs']).union(*owned.values())
+persona_keys = {
+    pid: p.persona_cache_key(p.persona_cache_material(static_key, 'a' * 64, pid, owned[pid]))
+    for pid in p.PERSONA_ORDER
+}
+print(json.dumps({
+    'static': static,
+    'control_build_id': p.control_build_id_for(static),
+    'static_key': static_key,
+    'inputs': inputs,
+    'owned': owned,
+    'persona_keys': persona_keys,
+    'personas': list(p.PERSONA_ORDER),
+}, sort_keys=True))
 """
             def record():
                 return json.loads(subprocess.check_output([sys.executable, '-B', '-c', script], cwd=root, text=True))
 
             before = record()
-            reg = root / 'boards/de25nano/producers/hdmi_pr_shell_personas.py'
-            text = reg.read_text().replace("'spectrum', 'c64', 'pcxt', 'atari_st', 'apple2')", "'spectrum', 'c64', 'pcxt', 'atari_st', 'apple2', 'dummy')", 1)
-            text = text.replace("PERSONAS = {", "PERSONAS = {\n    'dummy': {'hardware_id': 0xc00300ff, 'core_id': 'fes.dummy', 'revision': 'persona_dummy_b2', 'entity': 'dummy'},", 1)
-            text = text.replace("PERSONA_SHELL_FILES = {", "PERSONA_SHELL_FILES = {\n    'dummy': ('persona_dummy_wrapper.v',),", 1)
-            text = text.replace("    if pid == 'zx81':", "    if pid == 'dummy':\n        roots.add('cores/dummy/rtl')\n    if pid == 'zx81':", 1)
-            reg.write_text(text)
-            staging = root / 'boards/de25nano/link-proof/hdmi-shell-explore/persona_staging.py'
-            with staging.open('a') as f:
-                f.write('\ndef stage_dummy_sources(project, output):\n    return ""\n')
+            # Adding a new persona drops only new files (no edits to registry/staging/other personas).
+            (root / 'boards/de25nano/producers/hdmi_pr_personas/persona_dummy.py').write_text(
+                "from pathlib import Path\n"
+                "PERSONA_ID = 'dummy'\n"
+                "SPEC = {'hardware_id': 0xc00300ff, 'core_id': 'fes.dummy', 'revision': 'persona_dummy_b2', 'entity': 'dummy'}\n"
+                "SHELL_FILES = ('persona_dummy_wrapper.v',)\n"
+                "def source_roots():\n    return {'cores/dummy/rtl'}\n"
+                "def stage_sources(project: Path, output: Path) -> str:\n    return ''\n"
+            )
             for name in ('boards/de25nano/hdmi_pr_shell/persona_dummy_wrapper.v', 'cores/dummy/rtl/dummy.v'):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('// dummy persona\n')
             subprocess.run(['git', 'add', '-f', 'sources/misteross'], cwd=repo, check=True)
             after = record()
-            self.assertEqual(before[:3], after[:3])
-            self.assertNotEqual(before[3], after[3])
-            self.assertIn(f'{SHELL}/persona_dummy_wrapper.v', after[3])
+            self.assertEqual(before['static'], after['static'])
+            self.assertEqual(before['control_build_id'], after['control_build_id'])
+            self.assertEqual(before['static_key'], after['static_key'])
+            self.assertNotEqual(before['inputs'], after['inputs'])
+            self.assertIn(f'{SHELL}/persona_dummy_wrapper.v', after['inputs'])
+            self.assertIn('dummy', after['personas'])
+            for pid in before['personas']:
+                self.assertEqual(after['owned'][pid], before['owned'][pid], pid)
+                self.assertEqual(after['persona_keys'][pid], before['persona_keys'][pid], pid)
+
+            # Editing the new persona invalidates only its own cache key.
+            dummy_mod = root / 'boards/de25nano/producers/hdmi_pr_personas/persona_dummy.py'
+            dummy_mod.write_text(dummy_mod.read_text() + '# dummy edit\n')
+            subprocess.run(['git', 'add', '-f', 'sources/misteross'], cwd=repo, check=True)
+            edited = record()
+            self.assertEqual(edited['static_key'], after['static_key'])
+            self.assertNotEqual(edited['persona_keys']['dummy'], after['persona_keys']['dummy'])
+            for pid in before['personas']:
+                self.assertEqual(edited['persona_keys'][pid], before['persona_keys'][pid], pid)
+
+            # Editing a static RTL file still invalidates static + all personas.
             rtl = root / STATIC_FILE
             rtl.write_text(rtl.read_text() + '\n// static change\n')
             changed = record()
-            for old, new in zip(after[:3], changed[:3]):
-                self.assertNotEqual(old, new)
+            self.assertNotEqual(after['static'], changed['static'])
+            self.assertNotEqual(after['control_build_id'], changed['control_build_id'])
+            self.assertNotEqual(after['static_key'], changed['static_key'])
+            for pid in after['personas']:
+                self.assertNotEqual(after['persona_keys'][pid], changed['persona_keys'][pid], pid)
 
     def test_zx81_roots_cover_the_files_its_staging_copies(self):
         roots = producer.persona_source_roots('zx81')

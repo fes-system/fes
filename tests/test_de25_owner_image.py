@@ -383,3 +383,94 @@ class KernelIdentityTests(unittest.TestCase):
                 (root / 'owner-image.json').write_text(json.dumps(without_pr))
                 with self.assertRaisesRegex(ValueError, 'changed vendor bootloader'):
                     owner.verify_candidate(root)
+
+    def test_verify_candidate_authenticates_and_guards_boot_splash(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root, krec, selected, vendor_expected, _, base_mdev, _ = (
+                self._minimal_candidate_dir(Path(temp) / 'cand', static_enabled=False, include_pr_fix=False)
+            )
+            splash_bytes = b'fixture de25 splash core rbf'
+            splash_sha = hashlib.sha256(splash_bytes).hexdigest()
+            script_bytes = owner.boot_script.build_fit()
+            script_sha = hashlib.sha256(script_bytes).hexdigest()
+            (root / 'boot/boot.scr.uimg').write_bytes(script_bytes)
+            (root / 'boot/splash.rbf').write_bytes(splash_bytes)
+            for row in selected['boot_files']:
+                if row['name'] == 'boot.scr.uimg':
+                    row.update(size=len(script_bytes), sha256=script_sha)
+            selected['boot_files'].append({
+                'name': 'splash.rbf',
+                'fat_name': owner.boot_script.SPLASH_FAT_NAME,
+                'size': len(splash_bytes),
+                'sha256': splash_sha,
+            })
+            additions = owner.root_changes({'fes_revision': 'b' * 40}, krec, 'c' * 40, base_mdev)
+            rootfs_tar = root / 'rootfs.tar'
+            with tarfile.open(rootfs_tar, 'w') as archive:
+                for path, (data, mode) in [('etc/mdev.conf', additions['etc/mdev.conf']),
+                                           ('usr/share/fes/kernel-modules.json', additions['usr/share/fes/kernel-modules.json']),
+                                           ('etc/fes-kernel-release', additions['etc/fes-kernel-release']),
+                                           ('etc/init.d/S15fpga', additions['etc/init.d/S15fpga']),
+                                           (owner.NETWORK_ID, additions[owner.NETWORK_ID])]:
+                    info = tarfile.TarInfo('./' + path)
+                    info.size, info.mode = len(data), mode
+                    archive.addfile(info, io.BytesIO(data))
+            (root / 'rootfs.ext4').write_bytes(b'ext4')
+            (root / owner.IMAGE).write_bytes(b'img')
+            boot_report_inner = {'boot_script': {'boot_splash': {'enabled': True}}}
+            boot_report = {'image_sha256': hashlib.sha256(b'img').hexdigest(), 'boot': boot_report_inner}
+            (root / 'boot-contract.json').write_text(json.dumps(boot_report))
+            files_map = {
+                owner.IMAGE: {'sha256': hashlib.sha256(b'img').hexdigest(), 'size': 3},
+                'rootfs.ext4': {'sha256': hashlib.sha256(b'ext4').hexdigest(), 'size': 4},
+                'rootfs.tar': {'sha256': hashlib.sha256(rootfs_tar.read_bytes()).hexdigest(), 'size': rootfs_tar.stat().st_size},
+                'boot-contract.json': {'sha256': hashlib.sha256((root / 'boot-contract.json').read_bytes()).hexdigest(),
+                                       'size': (root / 'boot-contract.json').stat().st_size},
+                'boot/vendor-boot-prefix.bin': {'sha256': hashlib.sha256(b'prefix').hexdigest(), 'size': 6},
+            }
+            for p in sorted((root / 'boot').rglob('*')):
+                if p.is_file():
+                    rel = 'boot/' + p.relative_to(root / 'boot').as_posix()
+                    data = p.read_bytes()
+                    files_map[rel] = {'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)}
+            assembly = {name: files_map[name]['sha256'] for name in
+                        (owner.IMAGE, 'rootfs.ext4', 'rootfs.tar', 'boot/vendor-boot-prefix.bin')}
+            owner_record = {
+                'format': 1, 'classification': 'de25-owner-candidate-image', 'board': 'de25-nano',
+                'architecture': 'aarch64', 'fes_revision': 'c' * 40, 'kernel': krec,
+                'recipe_sha256': owner.recipe_key(), 'base_image_producer': 'b' * 40,
+                'base_image_receipt_sha256': 'd' * 64,
+                'base_mdev_sha256': hashlib.sha256(base_mdev).hexdigest(),
+                'kernel_receipt_sha256': 'e' * 64, 'derived_boot_layout': selected,
+                'assembly_hashes': [assembly, assembly], 'source_date_epoch': 1,
+                'normal_runtime_admission': 'closed', 'hardware_acceptance': 'not-run',
+                'files': files_map,
+                'boot_splash': {
+                    'splash_rbf_sha256': splash_sha,
+                    'splash_rbf_size': len(splash_bytes),
+                    'boot_script_sha256': script_sha,
+                },
+            }
+            (root / 'owner-image.json').write_text(json.dumps(owner_record))
+            expected_files = {'/etc/mdev.conf': 'm'}
+            expectation = {
+                'format': 1, 'kind': 'de25-first-boot-expectation', 'boot_contract': boot_report,
+                'kernel_release': owner.kernel.RELEASE, 'file_sha256': expected_files,
+                'image_receipt_sha256': owner.dep.digest(root / 'owner-image.json'),
+                'rootfs_tar_sha256': files_map['rootfs.tar']['sha256'],
+                'whole_image_observation': 'unavailable: no installed image digest marker',
+            }
+            (root / 'first-boot-expectation.json').write_text(json.dumps(expectation))
+            with mock.patch.object(owner.boot, 'load_lock', return_value=vendor_expected), \
+                    mock.patch.object(owner.boot, 'verify_image'), \
+                    mock.patch.object(owner.contract, 'inspect_boot', return_value=boot_report_inner), \
+                    mock.patch.object(owner, 'verify_rootfs', return_value=expected_files), \
+                    mock.patch.object(owner.firstboot, 'validate_expectation'):
+                verified = owner.verify_candidate(root)
+                self.assertEqual(verified['classification'], 'off-board candidate structural verification')
+
+                without_splash = dict(owner_record)
+                without_splash.pop('boot_splash')
+                (root / 'owner-image.json').write_text(json.dumps(without_splash))
+                with self.assertRaisesRegex(ValueError, 'artifact file set differs'):
+                    owner.verify_candidate(root)

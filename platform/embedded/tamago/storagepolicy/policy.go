@@ -74,6 +74,7 @@ func DualBootAppliancePolicy() AppliancePolicy {
 		WriteProtectedPaths: []string{
 			"u-boot.itb",
 			"boot.scr.uimg",
+			"splash.rbf",
 			"Image",
 			"socfpga_agilex5_de25_nano.dtb",
 			"idle.rbf",
@@ -912,4 +913,56 @@ func (v *Volume) Rename(ctx context.Context, oldName, newName string) error {
 		return oldSubMount.Rename(ctx, oldSub, newSub)
 	}
 	return v.Volume.Rename(ctx, oldName, newName)
+}
+
+// OpenWriteStream opens name on an attached writable mount for chunked
+// streaming writes without buffering large payloads in memory.
+func (v *Volume) OpenWriteStream(ctx context.Context, name string) (StreamWriteFile, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	if err := v.checkWritePath(name, false, false); err != nil {
+		return nil, err
+	}
+	sub, subPath, _, ok := v.routeWritableMount(name)
+	if !ok {
+		return nil, errors.ErrUnsupported
+	}
+	opener, ok := sub.(interface {
+		OpenWriteStream(string) (io.WriteCloser, error)
+	})
+	if !ok {
+		return nil, errors.ErrUnsupported
+	}
+	f, err := opener.OpenWriteStream(subPath)
+	if err != nil {
+		return nil, err
+	}
+	return &streamWriteWrapper{file: f, mount: sub}, nil
+}
+
+// FreeBytes returns the free space reported for the filesystem owning name.
+func (v *Volume) FreeBytes(ctx context.Context, name string) (uint64, bool) {
+	if v == nil || v.Volume == nil {
+		return 0, false
+	}
+	if sub, _, _, ok := v.routeWritableMount(name); ok {
+		if fb, hasFB := sub.(interface{ FreeBytes() uint64 }); hasFB {
+			return fb.FreeBytes(), true
+		}
+		return 0, false
+	}
+	if _, _, _, ok := v.routeMount(name); ok {
+		return 0, false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	st, err := v.Volume.StatFS(ctx)
+	if err != nil {
+		return 0, false
+	}
+	return st.FreeBytes, true
 }

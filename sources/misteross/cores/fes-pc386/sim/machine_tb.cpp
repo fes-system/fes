@@ -432,6 +432,7 @@ public:
     mister::native::AtapiCdWindowService atapi_service;
     std::vector<uint8_t> atapi_region;
     uint32_t atapi_last_seq = 0, atapi_last_consumed = 0, atapi_last_produced = 0;
+    uint64_t atapi_last_cdda_pos = 0, atapi_last_cdda_stat = 0, atapi_last_cdda_prod = 0;
     fes_i386::PageMemory ram{RAM_BYTES};
     fes_i386::PageMemory rom_bios{0x10000};
     fes_i386::PageMemory rom_vga{0x8000};
@@ -532,7 +533,7 @@ public:
 
     void sync_atapi_control_to_window() {
         window_write(window, mister::native::generated::FesPc386AtapiCdControlOffset,
-                     atapi_region.data(), 0x3c0u);
+                     atapi_region.data(), mister::native::generated::FesPc386AtapiCdCddaPositionOffset);
     }
 
     void load_cd(const std::string &path, bool /*unit_attention*/) {
@@ -595,20 +596,39 @@ public:
         }
     }
 
+    void cdda_ring_shadow_to_window(uint32_t from_sec, uint32_t to_sec) {
+        using namespace mister::native::generated;
+        const uint32_t ring_rel = FesPc386AtapiCdCddaOffset - FesPc386AtapiCdControlOffset;
+        for (uint32_t s = from_sec; s < to_sec; ++s) {
+            const uint32_t slot = s % FesPc386AtapiCdCddaSlots;
+            const uint32_t byte_off = slot * FesPc386AtapiCdRawSectorBytes;
+            window_write(window, FesPc386AtapiCdCddaOffset + byte_off,
+                         atapi_region.data() + ring_rel + byte_off, FesPc386AtapiCdRawSectorBytes);
+        }
+    }
+
     void poll_atapi() {
         using namespace mister::native::generated;
         const uint64_t req_w0 = read_u64_le(window.at(FesPc386AtapiCdControlOffset + FesPc386AtapiCdRequestOffset));
         const uint64_t cons_w0 = read_u64_le(window.at(FesPc386AtapiCdControlOffset + FesPc386AtapiCdConsumedOffset));
+        const uint64_t cdda_pos = read_u64_le(window.at(FesPc386AtapiCdControlOffset + FesPc386AtapiCdCddaPositionOffset));
+        const uint64_t cdda_stat = read_u64_le(window.at(FesPc386AtapiCdControlOffset + FesPc386AtapiCdCddaStatusOffset));
         const uint32_t req_seq = uint32_t(req_w0);
         const uint32_t cons_seq = uint32_t(cons_w0 >> 32);
         const uint32_t cons_bytes = uint32_t(cons_w0);
 
-        if (req_seq == atapi_last_seq && !(cons_seq == atapi_last_seq && cons_bytes != atapi_last_consumed))
+        const bool cdda_changed = (cdda_pos != atapi_last_cdda_pos) || (cdda_stat != atapi_last_cdda_stat);
+        const bool cdda_refill_due = atapi_service.cdda_active() && ((cycles & 1023u) == 0u);
+        if (req_seq == atapi_last_seq &&
+            !(cons_seq == atapi_last_seq && cons_bytes != atapi_last_consumed) &&
+            !cdda_changed && !cdda_refill_due)
             return;
 
-        // Copy FPGA-written request & consumed slots (0x200..0x280) into shadow buffer.
+        // Copy FPGA-written request/consumed (0x200..0x280) and CD-DA pos/status (0x3a0..0x3c0).
         std::memcpy(atapi_region.data() + FesPc386AtapiCdRequestOffset,
                     window.at(FesPc386AtapiCdControlOffset + FesPc386AtapiCdRequestOffset), 0x80u);
+        std::memcpy(atapi_region.data() + FesPc386AtapiCdCddaPositionOffset,
+                    window.at(FesPc386AtapiCdControlOffset + FesPc386AtapiCdCddaPositionOffset), 0x20u);
 
         const uint64_t prev_resp_w0 = read_u64_le(atapi_region.data() + FesPc386AtapiCdResponseOffset);
         const uint32_t prev_dir = uint32_t((prev_resp_w0 >> 32) & 0xffu);
@@ -632,12 +652,26 @@ public:
             atapi_last_produced = new_prod;
         }
 
-        // Publish response, produced, final, and host status slots (0x280..0x3C0) to DDR window.
+        const uint64_t new_cdda_prod_w = read_u64_le(atapi_region.data() + FesPc386AtapiCdCddaProducedOffset);
+        if (new_cdda_prod_w != atapi_last_cdda_prod) {
+            const uint32_t prev_sec = (uint32_t(new_cdda_prod_w >> 32) == uint32_t(atapi_last_cdda_prod >> 32))
+                ? uint32_t(atapi_last_cdda_prod) : 0u;
+            const uint32_t next_sec = uint32_t(new_cdda_prod_w);
+            if (next_sec > prev_sec) {
+                cdda_ring_shadow_to_window(prev_sec, next_sec);
+            }
+            atapi_last_cdda_prod = new_cdda_prod_w;
+        }
+
+        // Publish host-written slots (0x280..0x3a0: response..cdda_produced) without clobbering 0x3a0..0x3c0.
         window_write(window, FesPc386AtapiCdControlOffset + FesPc386AtapiCdResponseOffset,
-                     atapi_region.data() + FesPc386AtapiCdResponseOffset, 0x140u);
+                     atapi_region.data() + FesPc386AtapiCdResponseOffset,
+                     FesPc386AtapiCdCddaPositionOffset - FesPc386AtapiCdResponseOffset);
 
         atapi_last_seq = req_seq;
         if (cons_seq == req_seq) atapi_last_consumed = cons_bytes;
+        atapi_last_cdda_pos = cdda_pos;
+        atapi_last_cdda_stat = cdda_stat;
     }
     bool cpu_reset_seen = false;
     bool irq13 = false;  // the 387's ERROR#: the oracle's after its last step, or the RTL's x87 unit's
@@ -767,6 +801,8 @@ public:
             pixel_edge();
             pixel_edge_ps += PIXEL_HALF_PS;
         }
+        link.cdda_left = int16_t(top.cdda_left);
+        link.cdda_right = int16_t(top.cdda_right);
         link.carry(cycles);
         // IRQ 13 from the 387's ERROR# (Oracle::x87_irq13), on the AT core's
         // device IRQs beside the sound card's.

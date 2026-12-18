@@ -102,9 +102,21 @@ func newDevMux(
 	}
 	if dev != nil {
 		mux.Handle("POST /v1/development/core/inspect", h.authenticate(http.HandlerFunc(h.handleInspectCore)))
+		mux.Handle("POST /v1/library/core/data/inspect", h.authenticate(http.HandlerFunc(h.handleInspectCoreData)))
+		mux.Handle("POST /v1/library/media/record", h.authenticate(http.HandlerFunc(h.handleInspectMediaRecord)))
+		mux.Handle("POST /v1/library/media/records", h.authenticate(http.HandlerFunc(h.handleInspectMediaRecords)))
+		mux.Handle("POST /v1/library/media/record/export", h.authenticate(http.HandlerFunc(h.handleExportMediaRecord)))
+		mux.Handle("POST /v1/library/disk-images/probe", h.authenticate(http.HandlerFunc(h.handleDiskImageProbe)))
 		if !readOnly {
 			mux.Handle("POST /v1/development/core", h.authenticate(http.HandlerFunc(h.handleLoadCore)))
 			mux.Handle("POST /v1/library/core/load", h.authenticate(http.HandlerFunc(h.handleLoadLibraryCore)))
+			mux.Handle("POST /v1/library/core/settings", h.authenticate(http.HandlerFunc(h.handleUpdateCoreSettings)))
+			mux.Handle("POST /v1/library/disk-images", h.authenticate(http.HandlerFunc(h.handleDiskImageStage)))
+			mux.Handle("POST /v1/library/media/insert", h.authenticate(http.HandlerFunc(h.handleInsertLibraryMedia)))
+			mux.Handle("POST /v1/library/media/save", h.authenticate(http.HandlerFunc(h.handleSaveMedia)))
+			mux.Handle("POST /v1/library/media/record/discard", h.authenticate(http.HandlerFunc(h.handleDiscardMediaRecord)))
+			mux.Handle("POST /v1/zx81-tape/capture", h.authenticate(http.HandlerFunc(h.handleCaptureZX81Tape)))
+			mux.Handle("POST /v1/zx81-tape/acknowledge", h.authenticate(http.HandlerFunc(h.handleAcknowledgeZX81Tape)))
 			mux.Handle("POST /v1/development/reboot", h.authenticate(http.HandlerFunc(h.handleReboot)))
 			mux.Handle("POST /v1/development/insert-media", h.authenticate(http.HandlerFunc(h.handleInsertMedia)))
 			mux.Handle("POST /v1/development/eject-media", h.authenticate(http.HandlerFunc(h.handleEjectMedia)))
@@ -181,8 +193,24 @@ func (h *devHandler) handleLoadLibraryCore(w http.ResponseWriter, r *http.Reques
 		writeProtocolBadRequest(w, "library core load requires an exact package identity and bounded archive")
 		return
 	}
+	machine, valid := protocol.LibraryMachineHeaders(r.Header)
+	if !valid {
+		writeProtocolBadRequest(w, "library game or disk binding is invalid")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, corepackage.MaxROMInputSize)
-	status, apiErr := h.dev.LoadLibraryCore(r.Context(), r.ContentLength, r.Body, ids[0])
+	var status protocol.Status
+	var apiErr *protocol.APIError
+	if machine != nil {
+		games, ok := h.dev.(MachineCoreController)
+		if !ok {
+			writeProtocolUnsupported(w)
+			return
+		}
+		status, apiErr = games.LoadLibraryMachineCore(r.Context(), r.ContentLength, r.Body, ids[0], *machine)
+	} else {
+		status, apiErr = h.dev.LoadLibraryCore(r.Context(), r.ContentLength, r.Body, ids[0])
+	}
 	if apiErr != nil {
 		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
 		return
@@ -417,6 +445,7 @@ func statusForProtocolError(apiErr *protocol.APIError) int {
 	case protocol.CodeROMNotFound, protocol.CodeContentNotCached, protocol.CodeTargetNotFound, protocol.CodeCorePackageNotFound, protocol.CodeHdmiPrShellNotFound:
 		return http.StatusNotFound
 	case protocol.CodeBusy, protocol.CodeKitLeaseBusy, protocol.CodeCoreSelectionConflict,
+		protocol.CodeCorePackageSelected, protocol.CodeCorePackageInUse,
 		protocol.CodeStaleRevision, protocol.CodeIncompatibleData, protocol.CodeCorruptData,
 		protocol.CodeKitLeaseDenied, protocol.CodeHdmiPrShellSelected, protocol.CodeHdmiPrShellInUse:
 		return http.StatusConflict

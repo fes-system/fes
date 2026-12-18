@@ -473,3 +473,32 @@ func (p *programService) stopSessionDisplay(ctx context.Context) error {
 	}
 	return nil
 }
+
+// SetSessionDisplay opens, focuses, or closes the launcher display plane on the
+// active core generation for HTTP POST /v1/session/display requests.
+func (t controllableProgramTarget) SetSessionDisplay(ctx context.Context, display protocol.SessionDisplay, binding protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if t.backend == nil || t.service == nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
+	}
+	if err := t.backend.lockOperation(ctx); err != nil {
+		return t.Status(), apiBusyOrLockError(err)
+	}
+	defer t.backend.operation.Unlock()
+	defer t.backend.publish()
+
+	v := t.service.Status()
+	if v.Owner != t.owner {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native boot ownership unavailable"}
+	}
+	st := t.Status()
+	if !binding.MatchesSessionDisplay(st) {
+		return st, protocol.SessionDisplayIdentityError()
+	}
+	if apiErr := t.service.SetSessionDisplay(ctx, display, binding); apiErr != nil {
+		return t.Status(), apiErr
+	}
+	return t.Status(), nil
+}
