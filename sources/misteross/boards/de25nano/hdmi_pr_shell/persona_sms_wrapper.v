@@ -55,6 +55,7 @@ module hdmi_pr_realcore_slot_sms (
         .ENABLE_AUDIO(1)
     ) gp_mailbox (
         .clk(clk),
+        .reset(reset_q),
         .gpo(gpo_q),
         .build_id(SMS_BUILD_ID),
         .gpi(mailbox_gpi),

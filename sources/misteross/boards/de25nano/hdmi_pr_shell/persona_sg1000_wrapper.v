@@ -50,6 +50,7 @@ module hdmi_pr_realcore_slot_sg1000 (
 
     sg1000_application_gp gp_mailbox (
         .clk(clk),
+        .reset(reset_q),
         .gpo(gpo_q),
         .build_id(SG1000_BUILD_ID),
         .gpi(mailbox_gpi),

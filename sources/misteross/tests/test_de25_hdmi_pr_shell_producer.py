@@ -2968,6 +2968,9 @@ int main(int argc, char** argv) {
             derive, (MISTEROSS / 'cores/fes-pc386/rtl/pc386_presenter.sv').read_bytes()
         )
         derived_map = {
+            'cores/fes-common/rtl/fes_computer_mailbox.v': p286.retarget_pr_computer_mailbox(
+                (MISTEROSS / 'boards/de25nano/shared-rtl/fes_computer_mailbox.v').read_bytes()
+            ),
             'cores/fes-common/rtl/fes_computer_storage.v': storage_derived,
             'cores/fes-pc386/rtl/pc386_ata.sv': ata_derived,
             'cores/fes-pc386/rtl/pc386_rtc.sv': rtc_derived,

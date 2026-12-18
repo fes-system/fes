@@ -53,6 +53,7 @@ module hdmi_pr_realcore_slot_coleco (
     /* verilator lint_off PINCONNECTEMPTY */
     coleco_application_gp #(.ENABLE_SESSION_DISPLAY(0)) gp_mailbox (
         .clk(clk),
+        .reset(reset_q),
         .gpo(gpo_q),
         .build_id(COLECO_BUILD_ID),
         .gpi(mailbox_gpi),

@@ -168,6 +168,67 @@ def retarget_sg1000_machine_100mhz(source: bytes) -> bytes:
     return out
 
 
+def retarget_fes_application_gp_sync_reset(source: bytes) -> bytes:
+    """Add synchronous PR-slot reset to fes_application_gp so Agilex 5 PR clears retained state."""
+    replacements = (
+        (b"    input  wire         clk,\n",
+         b"    input  wire         clk,\n    input  wire         reset,\n", 1),
+        (b"    always @(posedge clk) begin\n"
+         b"        request_meta <= request_toggle;\n"
+         b"        request_sync <= request_meta;\n",
+         b"    always @(posedge clk) begin\n"
+         b"        if (reset) begin\n"
+         b"            request_meta <= 1'b0;\n"
+         b"            request_sync <= 1'b0;\n"
+         b"            acknowledged_toggle <= 1'b0;\n"
+         b"            response_error <= 1'b0;\n"
+         b"            response_data <= 16'h0000;\n"
+         b"            exec_reset <= 1'b1;\n"
+         b"            media_open <= 1'b0;\n"
+         b"            media_ready <= 1'b0;\n"
+         b"            media_size <= 0;\n"
+         b"            media_ptr <= 15'd0;\n"
+         b"            media_expected <= 15'd0;\n"
+         b"            stream_active <= 1'b0;\n"
+         b"            stream_begin_next <= 3'd0;\n"
+         b"            stream_chunk_next <= 2'd0;\n"
+         b"            stream_chunk_length <= 32'd0;\n"
+         b"            stream_chunk_received <= 32'd0;\n"
+         b"            stream_ordinal <= 9'd0;\n"
+         b"            buttons <= 8'd0;\n"
+         b"            controller_buttons <= 16'd0;\n"
+         b"            controller_keypad <= 24'd0;\n"
+         b"            menu_request <= 1'b0;\n"
+         b"        end else begin\n"
+         b"        request_meta <= request_toggle;\n"
+         b"        request_sync <= request_meta;\n", 1),
+        (b"            endcase\n        end\n    end\nendmodule\n",
+         b"            endcase\n        end\n        end\n    end\nendmodule\n", 1),
+    )
+    out = source
+    for before, after, count in replacements:
+        if out.count(before) != count:
+            raise ValueError(f"fes_application_gp sync-reset contract changed near {before!r}")
+        out = out.replace(before, after)
+    return out
+
+
+def retarget_sg1000_application_gp_sync_reset(source: bytes) -> bytes:
+    """Wire PR-slot reset through sg1000_application_gp into fes_application_gp."""
+    replacements = (
+        (b"    input wire clk,\n",
+         b"    input wire clk,\n    input wire reset,\n", 1),
+        (b"        .clk(clk), .gpo(gpo),",
+         b"        .clk(clk), .reset(reset), .gpo(gpo),", 1),
+    )
+    out = source
+    for before, after, count in replacements:
+        if out.count(before) != count:
+            raise ValueError(f"sg1000_application_gp sync-reset contract changed near {before!r}")
+        out = out.replace(before, after)
+    return out
+
+
 def stage_sources(project: Path, output: Path) -> str:
     """Stage derived Sega SG-1000 RTL (100 MHz machine + M20K VDP/media RAM) into project/fes_sg1000/."""
     del output
@@ -184,6 +245,12 @@ def stage_sources(project: Path, output: Path) -> str:
     (dst / "sg1000_machine.sv").write_bytes(
         retarget_sg1000_machine_100mhz((sg_rtl / "sg1000_machine.sv").read_bytes())
     )
+    (dst / "fes_application_gp.v").write_bytes(
+        retarget_fes_application_gp_sync_reset((common_rtl / "fes_application_gp.v").read_bytes())
+    )
+    (dst / "sg1000_application_gp.v").write_bytes(
+        retarget_sg1000_application_gp_sync_reset((sg_rtl / "sg1000_application_gp.v").read_bytes())
+    )
 
     for rel in (
         ROOT / "sources/misteross/cores/fes-common/generated/fes_application.vh",
@@ -194,8 +261,6 @@ def stage_sources(project: Path, output: Path) -> str:
         common_rtl / "fes_sn76489.sv",
         common_rtl / "coleco_vdp.sv",
         common_rtl / "coleco_video_720p.v",
-        common_rtl / "fes_application_gp.v",
-        sg_rtl / "sg1000_application_gp.v",
         SHELL_RTL / "persona_sg1000_wrapper.v",
     ):
         shutil.copyfile(rel, dst / rel.name)
