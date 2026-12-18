@@ -23,6 +23,7 @@ var setupSteps = []setupStep{
 	{id: "update", room: "example.setup-update"},
 	{id: "start", room: "example.setup-start"},
 	// The guided path's steps; Set up myself goes from Start to Ready.
+	{id: "systems", room: "example.setup-systems"},
 	{id: "folders", room: "example.setup-folders"},
 	{id: "ready", room: "example.setup-ready"},
 }
@@ -246,6 +247,9 @@ func (a *App) setupStepShownLocked(i int) bool {
 		return kitWiredAddressFrom(a.kitWiredStatusLocked()) == ""
 	case "update":
 		return !a.setup.offline
+	case "systems":
+		// Systems come from the catalog, so an offline kit skips the step.
+		return a.setup.guided && !a.setup.offline
 	case "folders":
 		return a.setup.guided
 	}

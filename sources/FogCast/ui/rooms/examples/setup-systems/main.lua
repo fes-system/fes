@@ -1,0 +1,444 @@
+-- First-run setup, guided path (under the Start tab): pick your systems.
+-- A new kit has no systems, so this lists the catalog's machines a family
+-- at a time. Each row says what it needs: nothing, a free system file the
+-- catalog brings with it (named, with its licence), or the owner's own ROM
+-- files. Ticked rows install together with their starter games; the
+-- catalog manager does the work, and its jobs carry on if the person moves
+-- on before they finish.
+
+local F = require "families"
+local S = require "setup"
+local retro = require "retro"
+
+local phase = "loading" -- "loading" | "pick" | "installing" | "done" | "error"
+local load_err = ""
+local ROWS = {}
+local section = "rows" -- "rows" | "buttons"
+local row_focus, btn_focus = 1, 1
+local fits = 1
+local generation = 0
+local poll_elapsed, polling = 0, false
+-- The latest job snapshot by job id, while installing.
+local jobs = {}
+
+local function changed() generation = generation + 1 end
+
+local function plural(n, one, many)
+  if n == 1 then return "1 " .. one end
+  return n .. " " .. (many or (one .. "s"))
+end
+
+local function family_art(family_id, label, sys)
+  for _, fam in ipairs(F.list) do
+    if fam.id == family_id then return fam end
+  end
+  return { id = family_id, label = label, variants = {}, art = { mark = string.upper(string.sub(sys, 1, 3)), ground = F.ground(nil, sys) } }
+end
+
+-- A core needs the owner's files when the catalog serves none for it but
+-- the core names a file to bring.
+local function needs_rom(c)
+  return #(c.firmware or {}) == 0 and (c.firmware_file or "") ~= ""
+end
+
+local function megabytes(bytes)
+  local mb = math.floor(bytes / 1048576 + 0.5)
+  if mb < 1 then return "under 1 MB" end
+  return "about " .. mb .. " MB"
+end
+
+-- build_rows makes one row per family from the snapshot's ready cores, an
+-- official source's entry winning over a second source's same core.
+local function build_rows(snap)
+  local official = {}
+  for _, s in ipairs(snap.sources or {}) do official[s.id] = s.official end
+  local by_core = {}
+  for _, c in ipairs(snap.cores or {}) do
+    if c.status == "ready" then
+      local have = by_core[c.core_id]
+      if not have or (official[c.source_id] and not official[have.source_id]) then by_core[c.core_id] = c end
+    end
+  end
+  local by_family, list = {}, {}
+  for _, c in pairs(by_core) do
+    local fam_id = (c.family_id ~= "" and c.family_id) or c.system
+    local row = by_family[fam_id]
+    if not row then
+      row = { id = fam_id, cores = {}, systems = {}, games = {}, label = c.label }
+      by_family[fam_id] = row
+      list[#list + 1] = row
+    end
+    row.cores[#row.cores + 1] = c
+    row.systems[c.system] = true
+  end
+  for _, row in ipairs(list) do
+    table.sort(row.cores, function(a, b) return a.core_id < b.core_id end)
+    local first = row.cores[1]
+    row.fam = family_art(row.id, first.label, first.system)
+    row.label = (row.fam.label and row.fam.label ~= "") and row.fam.label or first.label
+    local free, rom, installed = {}, {}, 0
+    for _, c in ipairs(row.cores) do
+      if c.installed then
+        installed = installed + 1
+      elseif needs_rom(c) then
+        rom[#rom + 1] = c
+      else
+        free[#free + 1] = c
+      end
+    end
+    row.installed = installed == #row.cores
+    row.needs_rom = #free == 0 and #rom > 0
+    row.install = row.needs_rom and rom or free
+    row.size = 0
+    for _, c in ipairs(row.install) do row.size = row.size + (c.size or 0) end
+    if snap.can_install_starter_games then
+      for _, g in ipairs(snap.starter_games or {}) do
+        if row.systems[g.system] then
+          row.games[#row.games + 1] = g
+          row.size = row.size + (g.size or 0)
+        end
+      end
+    end
+    local fw
+    for _, c in ipairs(row.install) do
+      if c.firmware and c.firmware[1] then fw = c.firmware[1]; break end
+    end
+    if row.installed then
+      row.detail = "Already on this kit"
+    elseif row.needs_rom then
+      row.detail = "Needs your ROM files"
+    elseif fw then
+      row.detail = "Free " .. fw.name .. " included  ·  " .. fw.licence
+    else
+      row.detail = "No system file needed"
+    end
+    if not row.needs_rom and #rom > 0 then
+      row.detail = row.detail .. "  ·  " .. plural(#rom, "model needs", "models need") .. " your ROM"
+    end
+    row.ticked = not row.installed and not row.needs_rom
+    row.jobs, row.errors, row.pending = {}, {}, 0
+  end
+  table.sort(list, function(a, b) return string.lower(a.label) < string.lower(b.label) end)
+  return list
+end
+
+local function ticked_totals()
+  local systems_n, games_n, bytes = 0, 0, 0
+  for _, row in ipairs(ROWS) do
+    if row.ticked then
+      systems_n = systems_n + 1
+      games_n = games_n + #row.games
+      bytes = bytes + row.size
+    end
+  end
+  return systems_n, games_n, bytes
+end
+
+local function buttons()
+  if phase == "pick" then
+    local n, m = ticked_totals()
+    local list = {}
+    if n > 0 then
+      local label = "Install " .. n
+      if m > 0 then label = label .. " + " .. m end
+      list[#list + 1] = { label = label, op = "install" }
+    end
+    list[#list + 1] = { label = "Skip", action = "setup_continue" }
+    list[#list + 1] = { label = "Back", action = "setup_back" }
+    return list
+  elseif phase == "installing" then
+    return { { label = "Installing…", op = "noop" }, { label = "Carry on", action = "setup_continue" } }
+  elseif phase == "done" then
+    return { { label = "Continue", action = "setup_continue" }, { label = "Back", action = "setup_back" } }
+  elseif phase == "error" then
+    return { { label = "Try again", op = "retry" }, { label = "Continue", action = "setup_continue" }, { label = "Back", action = "setup_back" } }
+  end
+  return { { label = "Skip", action = "setup_continue" }, { label = "Back", action = "setup_back" } }
+end
+
+local function publish()
+  if section == "rows" and (phase ~= "pick" or #ROWS == 0) then section = "buttons" end
+  if section == "rows" then
+    row_focus = math.max(1, math.min(row_focus, #ROWS))
+    destination.clear()
+    return
+  end
+  local list = buttons()
+  btn_focus = math.max(1, math.min(btn_focus, #list))
+  local b = list[btn_focus]
+  if b and b.action then
+    destination.set{ kind = "action", action = b.action, label = b.label, status = b.label }
+  else
+    destination.clear()
+  end
+end
+
+local function fetch(refresh)
+  phase, load_err = "loading", ""
+  changed()
+  publish()
+  catalog.snapshot(refresh, function(snap, err)
+    if err or not snap then
+      phase, load_err = "error", "Can't reach the catalog: " .. tostring(err or "no answer")
+    else
+      ROWS = build_rows(snap)
+      phase = "pick"
+      if #ROWS == 0 then
+        local why = "The catalog lists no systems for this kit."
+        for _, s in ipairs(snap.sources or {}) do
+          if s.error and s.error ~= "" then why = "Can't reach the catalog: " .. s.error end
+        end
+        phase, load_err = "error", why
+      end
+      section = #ROWS > 0 and "rows" or "buttons"
+      row_focus, btn_focus = 1, 1
+    end
+    -- With nothing to pick, Continue is the likely way on.
+    if phase == "error" then section, btn_focus = "buttons", 2 end
+    changed()
+    publish()
+  end)
+end
+
+-- row_state is a row's install progress from its jobs: "", "Queued",
+-- "N%", "Installed" or "Failed".
+local function row_state(row)
+  if #row.errors > 0 then return "Failed" end
+  if #row.jobs == 0 then return row.pending > 0 and "Queued" or "" end
+  local done, got, total = 0, 0, 0
+  for _, id in ipairs(row.jobs) do
+    local j = jobs[id]
+    if j then
+      if j.phase == "failed" or j.phase == "canceled" then return "Failed" end
+      if j.phase == "ready" then done = done + 1 end
+      got, total = got + (j.downloaded or 0), total + (j.total or 0)
+    end
+  end
+  if done == #row.jobs and row.pending == 0 then return "Installed" end
+  if total > 0 and got > 0 then return math.floor(got * 100 / total) .. "%" end
+  return "Queued"
+end
+
+local function check_done()
+  for _, row in ipairs(ROWS) do
+    if row.ticked then
+      local st = row_state(row)
+      if st ~= "Installed" and st ~= "Failed" then return end
+    end
+  end
+  phase = "done"
+  section, btn_focus = "buttons", 1
+  changed()
+  publish()
+end
+
+local function queued(row)
+  return function(job, err)
+    row.pending = row.pending - 1
+    if err or not job then
+      row.errors[#row.errors + 1] = tostring(err or "not queued")
+    else
+      row.jobs[#row.jobs + 1] = job.id
+      jobs[job.id] = job
+    end
+    changed()
+  end
+end
+
+local function start_install()
+  phase = "installing"
+  section, btn_focus = "buttons", 2
+  jobs = {}
+  for _, row in ipairs(ROWS) do
+    if row.ticked then
+      for _, c in ipairs(row.install) do
+        row.pending = row.pending + 1
+        catalog.install_core(c.source_id, c.core_id, queued(row))
+      end
+      for _, g in ipairs(row.games) do
+        row.pending = row.pending + 1
+        catalog.install_starter_game(g.source_id, g.id, queued(row))
+      end
+    end
+  end
+  changed()
+  publish()
+end
+
+local function run_op(b)
+  if not b or not b.op then return false end
+  if b.op == "install" then start_install()
+  elseif b.op == "retry" then fetch(true) end
+  return true
+end
+
+local function toggle(i)
+  local row = ROWS[i]
+  if not row or row.installed then return end
+  row.ticked = not row.ticked
+  changed()
+  publish()
+end
+
+function load()
+  S.prepare(S.grid(), buttons())
+  fetch(false)
+end
+
+function update(dt)
+  if phase ~= "installing" or polling then return end
+  poll_elapsed = poll_elapsed + (dt or 0)
+  if poll_elapsed < 1 then return end
+  poll_elapsed, polling = 0, true
+  catalog.snapshot(false, function(snap, err)
+    polling = false
+    if phase ~= "installing" or err or not snap then return end
+    for _, j in ipairs(snap.jobs or {}) do jobs[j.id] = j end
+    changed()
+    check_done()
+  end)
+end
+
+function on_input(cmd)
+  if section == "rows" then
+    if cmd == "up" then
+      row_focus = math.max(1, row_focus - 1)
+    elseif cmd == "down" then
+      if row_focus < #ROWS then row_focus = row_focus + 1 else section, btn_focus = "buttons", 1 end
+    elseif cmd == "sort" then
+      toggle(row_focus)
+      return true
+    elseif cmd == "select" then
+      -- A installs what is ticked from anywhere in the list.
+      local b = buttons()[1]
+      if b and b.op == "install" then start_install() end
+      return true
+    else
+      return false
+    end
+    changed()
+    publish()
+    return true
+  end
+  local list = buttons()
+  if cmd == "up" and phase == "pick" and #ROWS > 0 then
+    section, row_focus = "rows", #ROWS
+  elseif cmd == "left" then
+    btn_focus = math.max(1, btn_focus - 1)
+  elseif cmd == "right" then
+    btn_focus = math.min(#list, btn_focus + 1)
+  elseif cmd == "select" then
+    return run_op(list[btn_focus])
+  else
+    return false
+  end
+  changed()
+  publish()
+  return true
+end
+
+local function hit(id, activate)
+  local rn = tonumber(string.match(id or "", "^row:(%d+)$"))
+  if rn and ROWS[rn] and phase == "pick" then
+    section, row_focus = "rows", rn
+    if activate then toggle(rn) end
+    changed()
+    publish()
+    return
+  end
+  local bn = tonumber(string.match(id or "", "^button:(%d+)$"))
+  local list = buttons()
+  if bn and list[bn] then
+    section, btn_focus = "buttons", bn
+    changed()
+    publish()
+    if activate then run_op(list[bn]) end
+  end
+end
+function on_hover(id) hit(id, false) end
+function on_activate(id) hit(id, true) end
+
+local function legend()
+  if phase == "pick" and section == "rows" then return "A Install ticked   X Tick / untick   B Back" end
+  if phase == "installing" then return "Downloads carry on if you move on" end
+  return "A Choose   B Back   D-pad Move"
+end
+
+local function intro()
+  if phase == "loading" then return "Asking the catalog what this kit can run…" end
+  if phase == "error" then return load_err end
+  if phase == "installing" then return "Installing. You can carry on; the downloads finish in the background." end
+  if phase == "done" then return "Done. Add or remove any of it later in Settings > Updates > Get More." end
+  local _, _, bytes = ticked_totals()
+  return "This kit starts empty. Tick what you want; it downloads now (" .. megabytes(bytes) .. "). Add or remove any of it later in Settings > Updates > Get More."
+end
+
+local function draw_screen()
+  local g = S.grid()
+  local t = room.theme
+  local x, y, w = g.left, g.top, g.right - g.left
+  S.frame(g, room.title, legend())
+  y = S.title(g, "PICK YOUR SYSTEMS", x, y, w)
+  y = S.text(g, intro(), x, y, w, { color = phase == "error" and t.highlight or t.secondary, dim = phase ~= "error", max_lines = 2 }) + 4
+
+  local buttons_y = g.bottom - S.BUTTON_H
+  local gap, row_h = 4, 30
+  fits = math.max(1, math.floor((buttons_y - 12 - y + gap) / (row_h + gap)))
+  local first = 1
+  if #ROWS > fits then
+    local anchor = section == "rows" and row_focus or 1
+    first = math.max(1, math.min(anchor - math.floor(fits / 2), #ROWS - fits + 1))
+    if first > 1 then retro.text(g, "▲", g.right - 8, y - 10, { face = "pixel", color = t.highlight, on = "background" }) end
+    if first + fits - 1 < #ROWS then
+      retro.text(g, (#ROWS - (first + fits - 1)) .. " more ▼", g.right, buttons_y + 4, { face = "pixel", color = t.highlight, on = "background", align = "right" })
+    end
+  end
+  for i = first, math.min(#ROWS, first + fits - 1) do
+    local row = ROWS[i]
+    local ry = y + (i - first) * (row_h + gap)
+    local focused = section == "rows" and row_focus == i
+    local under = "raised"
+    if focused then
+      retro.select_bar(g, x, ry, w, row_h)
+      under = "highlight"
+    else
+      retro.bevel(g, x, ry, w, row_h)
+    end
+    retro.hit(g, "row:" .. i, x, ry, w, row_h)
+    -- The tick box.
+    local by = ry + math.floor((row_h - 10) / 2)
+    retro.rect(g, x + 6, by, 10, 10, t.bevel_dark)
+    if row.ticked or row.installed then retro.rect(g, x + 8, by + 2, 6, 6, row.installed and t.secondary or t.highlight) end
+    local mh = row_h - 8
+    local mw = math.floor(mh * 1.4)
+    S.mark(g, F, row.fam, x + 22, ry + 4, mw, mh)
+    local tx = x + 22 + mw + 8
+    -- The right side: progress while installing, else the starter games.
+    local right = ""
+    if phase == "installing" or phase == "done" then
+      right = row.ticked and row_state(row) or ""
+    elseif #row.games > 0 and not row.installed then
+      right = "+ " .. plural(#row.games, "free game")
+    end
+    local rw = 0
+    if right ~= "" then
+      rw = retro.measure(g, right, 8) + 8
+      retro.text(g, right, x + w - 8, ry + 10, { color = t.on_accent, on = under, align = "right" })
+    end
+    local avail = math.max(40, w - (tx - x) - rw - 12)
+    retro.text(g, retro.fit(g, row.label, avail), tx, ry + 3, { color = t.on_accent, on = under })
+    local detail_color = row.needs_rom and t.highlight or t.on_accent
+    retro.text(g, retro.fit(g, row.detail, avail), tx, ry + 16, { color = detail_color, on = under, dim = not row.needs_rom })
+    if focused then retro.focus(g, x, ry, w, row_h) end
+  end
+  local list = buttons()
+  S.buttons(g, x, buttons_y, list, section == "buttons" and btn_focus or 0)
+end
+
+-- An unchanged screen keeps the frame already presented.
+function draw()
+  local key = table.concat({ generation, phase, section, row_focus, btn_focus }, "|")
+  if S.reuse(key) then return end
+  draw_screen()
+  S.painted()
+end

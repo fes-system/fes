@@ -14,7 +14,7 @@ local M = {}
 -- The header tabs, and the tab each step id sits under: the guided
 -- path's steps sit under START.
 local TABS = { "CONTROLS", "NETWORK", "UPDATE", "START", "READY" }
-local TAB_OF = { controllers = 1, network = 2, update = 3, start = 4, folders = 4, ready = 5 }
+local TAB_OF = { controllers = 1, network = 2, update = 3, start = 4, systems = 4, folders = 4, ready = 5 }
 
 local function th() return room.theme or {} end
 
