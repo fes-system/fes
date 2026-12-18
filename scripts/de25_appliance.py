@@ -205,9 +205,11 @@ def export_artifacts(root, directory, output):
 
 
 def card_inputs(root, selection, vendor_boot, scratch, release, bootstrap, config, launcher, *,
-                pr_bl31_bundle=None, boot_splash=None):
+                pr_bl31_bundle=None, boot_splash=None, no_boot_splash=False):
     if not isinstance(selection, Factory) or vendor_boot is None:
         raise ValueError('DE25 card requires its selected factory and --vendor-boot')
+    if boot_splash is not None and no_boot_splash:
+        raise ValueError('--boot-splash and --no-boot-splash are mutually exclusive')
     base, _, _, media = modules(root)
     vendor_boot = Path(vendor_boot)
     vendor = media.boot.load_lock()
@@ -229,11 +231,14 @@ def card_inputs(root, selection, vendor_boot, scratch, release, bootstrap, confi
         pr_copy = scratch / 'pr-bl31-bundle'
         shutil.copytree(pr_bl31_bundle, pr_copy)
         pr_record = base.owner.selected_pr_bl31_bundle(pr_copy, kernel_record)
+    splash_source = boot_splash
+    if splash_source is None and not no_boot_splash:
+        splash_source, _ = boot_script.sealed_splash(root)
     splash_copy = None
-    if boot_splash is not None:
-        boot_script.validate_splash_file(boot_splash)
+    if splash_source is not None:
+        boot_script.validate_splash_file(splash_source)
         splash_copy = scratch / boot_script.SPLASH_FILENAME
-        shutil.copyfile(boot_splash, splash_copy)
+        shutil.copyfile(splash_source, splash_copy)
         boot_script.validate_splash_file(splash_copy)
     idle = scratch / 'idle.rbf'
     shutil.copyfile(appliance.regular(selection.idle), idle)

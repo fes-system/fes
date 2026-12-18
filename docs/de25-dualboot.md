@@ -70,14 +70,14 @@ Requires `FES_EXPERIMENTAL_DE25_EMBEDDED=1`, `mtools` (`mcopy`, `mmd`, `mdir`), 
    FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/dualboot/trampoline/build.py --output out/trampoline
    ```
 2. Build the Dual-Boot Selector U-Boot FIT (`platform/embedded/firmware/build_terasic_uboot.py --dualboot-selector --trampoline-build out/trampoline ...`).
-3. Assemble and verify the dual-boot SD image (`--linux-image`, `--selector-uboot-build`, `--tamago-uboot-build`, optional `--tamago-staging`, optional `--boot-splash` with the HPS-first `hps/linux-boot.core.rbf` from `sources/misteross/boards/de25nano/splash/build.py`, `--default-os linux|tamago`):
+3. Assemble and verify the dual-boot SD image (`--linux-image`, `--selector-uboot-build`, `--tamago-uboot-build`, optional `--tamago-staging`, optional `--boot-splash <path>` override or `--no-boot-splash` opt-out, `--default-os linux|tamago`):
    ```sh
    FES_EXPERIMENTAL_DE25_EMBEDDED=1 make de25-dualboot-image \
      DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --tamago-uboot-build /abs/tamago --tamago-staging /abs/staging"
    FES_EXPERIMENTAL_DE25_EMBEDDED=1 make verify-de25-dualboot-image \
      DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --tamago-uboot-build /abs/tamago --tamago-staging /abs/staging"
    ```
-   Output lands in `out/de25-nano-dualboot/` (`de25-nano-dualboot.img` + `dualboot-image.json`) unless overridden via `DE25_DUALBOOT_OUTPUT`. When `/splash.rbf` is staged on FAT partition 1 (either via `--boot-splash` or preserved from the Linux card), Selector U-Boot loads it through EL3 `FES_DUALBOOT_SMC_SPLASH` before the 2-second boot prompt so both TamaGo and Linux display the 720p60 HDMI loading screen early without changing QSPI or TamaGo BL31 containment.
+   Output lands in `out/de25-nano-dualboot/` (`de25-nano-dualboot.img` + `dualboot-image.json`) unless overridden via `DE25_DUALBOOT_OUTPUT`. When the input Linux card lacks `/splash.rbf`, assembly stages [`sources/misteross/sealed/fes-de25-splash.core.rbf`](../sources/misteross/sealed/fes-de25-splash.core.rbf) by default (unless `--no-boot-splash` is passed); when the Linux card already carries `/splash.rbf`, default assembly preserves it unchanged. Selector U-Boot loads `/splash.rbf` through EL3 `FES_DUALBOOT_SMC_SPLASH` before the 2-second boot prompt so both TamaGo and Linux display the 720p60 HDMI loading screen early without changing QSPI or TamaGo BL31 containment.
 
 ## Physical Hardware Qualification (Kit D25 / `TRWU8J8G`)
 

@@ -113,7 +113,8 @@ def private_card(directory):
 
 
 def prepare(root,profile,release_directory,bootstrap_directory,scratch,*,agent_config=None,unprovisioned=False,
-            board=appliance.BOARD,factory=None,vendor_boot=None,pr_bl31_bundle=None,boot_splash=None):
+            board=appliance.BOARD,factory=None,vendor_boot=None,pr_bl31_bundle=None,boot_splash=None,
+            no_boot_splash=False):
     """Establish trust from cold receipts, selected source builds and locked tools.
 
     Supplied evidence is compared to freshly reconstructed evidence; none of its
@@ -126,6 +127,10 @@ def prepare(root,profile,release_directory,bootstrap_directory,scratch,*,agent_c
         raise ValueError('--pr-bl31-bundle requires DE25 selection')
     if board==appliance.BOARD and boot_splash is not None:
         raise ValueError('--boot-splash requires DE25 selection')
+    if board==appliance.BOARD and no_boot_splash:
+        raise ValueError('--no-boot-splash requires DE25 selection')
+    if boot_splash is not None and no_boot_splash:
+        raise ValueError('--boot-splash and --no-boot-splash are mutually exclusive')
     board_args={} if board==appliance.BOARD else {'board':board}
     input_args={} if board==appliance.BOARD else {'board':board,'factory':factory}
     rootfs,kernel,provenance,fogcast,env,lock=appliance.verified_inputs(root,profile,**input_args)
@@ -173,7 +178,7 @@ def prepare(root,profile,release_directory,bootstrap_directory,scratch,*,agent_c
         boot_bindings={'kernel_sha256':lock.kernel.sha256,'uboot_sha256':lock.uboot.sha256}
     else:
         from scripts import de25_appliance
-        inputs,boot_bindings=de25_appliance.card_inputs(root,lock,vendor_boot,scratch,expected_release,expected_bootstrap,None,None,pr_bl31_bundle=pr_bl31_bundle,boot_splash=boot_splash)
+        inputs,boot_bindings=de25_appliance.card_inputs(root,lock,vendor_boot,scratch,expected_release,expected_bootstrap,None,None,pr_bl31_bundle=pr_bl31_bundle,boot_splash=boot_splash,no_boot_splash=no_boot_splash)
         if boot_bindings['factory_receipt_sha256']!=provenance.image_receipt_sha256:
             raise ValueError('DE25 factory receipt changed during card preparation')
     config,config_sha=media.resolve_agent_config(agent_config,scratch,auto=not unprovisioned)
@@ -236,15 +241,18 @@ def publish(output,image,evidence,*,check_recipe=None):
 
 
 def execute(root,command,release,bootstrap,output,*,profile=None,agent_config=None,unprovisioned=False,
-            board=appliance.BOARD,factory=None,vendor_boot=None,pr_bl31_bundle=None,boot_splash=None):
+            board=appliance.BOARD,factory=None,vendor_boot=None,pr_bl31_bundle=None,boot_splash=None,
+            no_boot_splash=False):
     root=Path(root).resolve();output=Path(output).absolute()
     if agent_config and unprovisioned:raise ValueError('agent configuration and unprovisioned mode are mutually exclusive')
     profile=appliance.selection(board,profile,factory)
     board_args={} if board==appliance.BOARD else {'board':board}
-    prepare_args={} if board==appliance.BOARD else {'board':board,'factory':factory,'vendor_boot':vendor_boot,'pr_bl31_bundle':pr_bl31_bundle,'boot_splash':boot_splash}
+    prepare_args={} if board==appliance.BOARD else {'board':board,'factory':factory,'vendor_boot':vendor_boot,'pr_bl31_bundle':pr_bl31_bundle,'boot_splash':boot_splash,'no_boot_splash':no_boot_splash}
     if board==appliance.BOARD and vendor_boot is not None:raise ValueError('--vendor-boot requires DE25 selection')
     if board==appliance.BOARD and pr_bl31_bundle is not None:raise ValueError('--pr-bl31-bundle requires DE25 selection')
     if board==appliance.BOARD and boot_splash is not None:raise ValueError('--boot-splash requires DE25 selection')
+    if board==appliance.BOARD and no_boot_splash:raise ValueError('--no-boot-splash requires DE25 selection')
+    if boot_splash is not None and no_boot_splash:raise ValueError('--boot-splash and --no-boot-splash are mutually exclusive')
     sys.path.insert(0,str(Path(__file__).resolve().parent));import media
     with media.operation(root,profile,**board_args):
         scratch_root=root/'out/tmp';scratch_root.mkdir(parents=True,exist_ok=True)
@@ -273,7 +281,9 @@ def main():
         appliance.add_selection_arguments(child)
         child.add_argument('--vendor-boot',type=Path,help='locked prepared Terasic boot artifacts for DE25')
         child.add_argument('--pr-bl31-bundle',type=Path,help='verified DE25 BL31 PR isolation FIT bundle for --static-expansion')
-        child.add_argument('--boot-splash',type=Path,help='DE25 HPS-first core.rbf splash for U-Boot early loading screen')
+        splash_group=child.add_mutually_exclusive_group()
+        splash_group.add_argument('--boot-splash',type=Path,help='DE25 HPS-first core.rbf splash for U-Boot early loading screen (defaults to sealed DE25 splash)')
+        splash_group.add_argument('--no-boot-splash',action='store_true',help='omit DE25 U-Boot early boot splash')
         provisioning=child.add_mutually_exclusive_group();provisioning.add_argument('--agent-config',type=Path)
         provisioning.add_argument('--unprovisioned',action='store_true')
     args=parser.parse_args()
@@ -283,7 +293,7 @@ def main():
             result=execute(Path(__file__).resolve().parents[1],args.command,args.release,args.bootstrap,args.output,
                 profile=args.profile,agent_config=args.agent_config,unprovisioned=args.unprovisioned,
                 board=args.board,factory=args.factory,vendor_boot=args.vendor_boot,pr_bl31_bundle=args.pr_bl31_bundle,
-                boot_splash=args.boot_splash)
+                boot_splash=args.boot_splash,no_boot_splash=args.no_boot_splash)
         print(result.image);print('Appliance disk verified by exact reconstruction; hardware not run. No block device written.')
     except media.TerminationRequested as error:parser.exit(128+error.signum,f'appliance media: {error}\n')
     except (OSError,ValueError,subprocess.CalledProcessError) as error:parser.exit(1,f'appliance media: {error}\n')

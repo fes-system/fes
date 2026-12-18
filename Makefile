@@ -164,7 +164,7 @@ appliance-media verify-appliance-media:
 	$(if $(strip $(RELEASE)),,$(error appliance media requires RELEASE=/absolute/path/to/release-directory))
 	$(if $(strip $(BOOTSTRAP)),,$(error appliance media requires BOOTSTRAP=/absolute/path/to/bootstrap-directory))
 	$(if $(strip $(OUTPUT)),,$(error appliance media requires OUTPUT=/absolute/path/to/card-directory))
-	$(PYTHON) scripts/appliance_media.py $(if $(filter appliance-media,$@),build,verify) --profile "$(APPLIANCE_PROFILE)" $(APPLIANCE_SELECTION) $(if $(APPLIANCE_VENDOR_BOOT),--vendor-boot "$(APPLIANCE_VENDOR_BOOT)") $(if $(APPLIANCE_PR_BL31_BUNDLE),--pr-bl31-bundle "$(APPLIANCE_PR_BL31_BUNDLE)") $(if $(APPLIANCE_BOOT_SPLASH),--boot-splash "$(APPLIANCE_BOOT_SPLASH)") --release "$(RELEASE)" --bootstrap "$(BOOTSTRAP)" --output "$(OUTPUT)"
+	$(PYTHON) scripts/appliance_media.py $(if $(filter appliance-media,$@),build,verify) --profile "$(APPLIANCE_PROFILE)" $(APPLIANCE_SELECTION) $(if $(APPLIANCE_VENDOR_BOOT),--vendor-boot "$(APPLIANCE_VENDOR_BOOT)") $(if $(APPLIANCE_PR_BL31_BUNDLE),--pr-bl31-bundle "$(APPLIANCE_PR_BL31_BUNDLE)") $(if $(APPLIANCE_BOOT_SPLASH),--boot-splash "$(APPLIANCE_BOOT_SPLASH)") $(if $(filter 1 true yes on,$(APPLIANCE_NO_BOOT_SPLASH)),--no-boot-splash) --release "$(RELEASE)" --bootstrap "$(BOOTSTRAP)" --output "$(OUTPUT)"
 
 .PHONY: source-status
 SOURCE_STATUS_ARGS ?=

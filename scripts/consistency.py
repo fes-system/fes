@@ -256,6 +256,8 @@ def check(root: Path, sources: dict[str, Path] | None = None):
             raise ValueError(f'fixture {component}/{destination} differs from {owner}')
     for table_check in TABLE_CHECKS:
         table_check(sources)
+    import de25_boot_script
+    de25_boot_script.sealed_splash(root)
     return {'generated_files': len(GENERATED), 'source_pin_copies': 0,
             'fixture_copies': len(COPIED_TREES) + len(COPIED_FILES) + len(COMPONENT_FIXTURES)}
 

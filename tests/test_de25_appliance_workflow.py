@@ -109,7 +109,10 @@ class WorkflowTests(unittest.TestCase):
             for kwargs in ({'board':'de25-nano'}, {'board':'de10-nano','factory':root},
                            {'board':'de10-nano','vendor_boot':root},
                            {'board':'de10-nano','pr_bl31_bundle':root},
-                           {'board':'de10-nano','boot_splash':root}):
+                           {'board':'de10-nano','boot_splash':root},
+                           {'board':'de10-nano','no_boot_splash':True},
+                           {'board':'de25-nano','factory':root,'vendor_boot':root,
+                            'boot_splash':root,'no_boot_splash':True}):
                 with self.subTest(kwargs=kwargs), mock.patch.object(appliance_media, 'prepare') as prepare:
                     with self.assertRaises(ValueError):
                         appliance_media.execute(root,'build',root/'release',root/'bootstrap',output,**kwargs)
@@ -198,6 +201,34 @@ class CardSnapshotTests(unittest.TestCase):
             self.assertEqual(inputs.boot_splash.read_bytes(),b'fixture de25 splash')
             self.assertEqual(bindings['boot_splash_sha256'],appliance.digest(inputs.boot_splash))
             self.assertIn('boot_script_sha256',bindings)
+
+    def test_default_sealed_boot_splash_and_opt_out(self):
+        base,_,_,lane = de25_appliance.modules(ROOT)
+        from scripts import de25_boot_script
+        sealed_path, _ = de25_boot_script.sealed_splash(ROOT)
+        sealed_digest = appliance.digest(sealed_path)
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary); selected,vendor,release,bootstrap=self.fixture(root,base)
+            scratch=root/'scratch'; scratch.mkdir()
+            with mock.patch.object(lane.boot,'_verify_prepared_boot'), \
+                    mock.patch.object(base.owner,'selected_kernel'):
+                inputs,bindings=de25_appliance.card_inputs(
+                    ROOT,selected,vendor,scratch,release,bootstrap,None,None)
+                self.assertEqual(bindings['boot_splash_sha256'], sealed_digest)
+                self.assertIn('boot_script_sha256', bindings)
+                self.assertEqual(appliance.digest(inputs.boot_splash), sealed_digest)
+
+                scratch_off=root/'scratch-off'; scratch_off.mkdir()
+                inputs_off,bindings_off=de25_appliance.card_inputs(
+                    ROOT,selected,vendor,scratch_off,release,bootstrap,None,None,no_boot_splash=True)
+                self.assertIsNone(inputs_off.boot_splash)
+                self.assertNotIn('boot_splash_sha256', bindings_off)
+                self.assertNotIn('boot_script_sha256', bindings_off)
+
+                with self.assertRaisesRegex(ValueError, 'mutually exclusive'):
+                    de25_appliance.card_inputs(
+                        ROOT,selected,vendor,scratch_off,release,bootstrap,None,None,
+                        boot_splash=sealed_path,no_boot_splash=True)
 
     def test_changed_kernel_is_refused_before_it_can_enter_card_inputs(self):
         base,_,_,lane = de25_appliance.modules(ROOT)
