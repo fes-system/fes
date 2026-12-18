@@ -752,22 +752,23 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // FPATAN's angle of an axis: pi where ST(1) is a zero and ST(0) is
     // negative, and half of pi where ST(0) alone is a zero, rounded as the
     // control word says and inexact.
-    wire pair_second_normal = valid[pair_srci] && pair_second.normal;
+    wire pair_second_finite = valid[pair_srci] && (pair_second.normal || pair_second.denormal);
     wire pair_second_zero = valid[pair_srci] && pair_second.zero;
+    wire first_finite = valid[src0] && (is_normal(arg0) || is_denormal(arg0));
     wire below_one = arg0[78:64] < 15'h3fff;
     wire axis_answer = pop_step && step == STEP_PATAN &&
-                       ((pair_second_zero && arg0[79] && (first_zero || first_normal)) || (first_zero && pair_second_normal));
+                       ((pair_second_zero && arg0[79] && (first_zero || first_finite)) || (first_zero && pair_second_finite));
     wire zero_answer = pop_step && !axis_answer &&
-                       (step == STEP_YL2X ? pair_second_zero && first_normal && !arg0[79] :
-                        step == STEP_YL2XP1 ? (first_zero && (pair_second_zero || pair_second_normal)) ||
-                                              (pair_second_zero && first_normal) :
-                                              pair_second_zero && (first_zero || first_normal));
+                       (step == STEP_YL2X ? pair_second_zero && first_finite && !arg0[79] :
+                        step == STEP_YL2XP1 ? (first_zero && (pair_second_zero || pair_second_finite)) ||
+                                              (pair_second_zero && first_finite) :
+                                              pair_second_zero && (first_zero || first_finite));
     // The logarithm of a zero divides by zero: masked, an infinity of the
     // sign ST(1) does not have.
-    wire log_zero = pop_step && step == STEP_YL2X && first_zero && pair_second_normal;
+    wire log_zero = pop_step && step == STEP_YL2X && first_zero && pair_second_finite;
     // FYL2XP1 of an ST(0) of -1 or below is undefined on a Pentium. The
     // oracle leaves ST(0) itself as the result, inexact, and so does this.
-    wire below_range = pop_step && step == STEP_YL2XP1 && first_normal && arg0[79] && !below_one && pair_second_normal;
+    wire below_range = pop_step && step == STEP_YL2XP1 && first_finite && arg0[79] && !below_one && pair_second_finite;
     wire trig_answer = zero_answer || axis_answer || log_zero || below_range;
     // What the forms that do not pop make of an operand that is no finite
     // number needs no engine either.
@@ -796,14 +797,14 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire second_inf = valid[pair_srci] && pair_second.inf;
     wire scale_step = exact_step && step[1];
     wire exact_invalid = exact_step &&
-                         (remainder_step ? (first_inf && (pair_second_normal || pair_second_zero || second_inf)) ||
-                                           (pair_second_zero && (first_normal || first_zero)) :
+                         (remainder_step ? (first_inf && (pair_second_finite || pair_second_zero || second_inf)) ||
+                                           (pair_second_zero && (first_finite || first_zero)) :
                           second_inf && (pair_second.sign ? first_inf : first_zero));
     wire exact_same = exact_step &&
-                      (remainder_step ? (first_zero && (pair_second_normal || second_inf)) || (first_normal && second_inf) :
-                       ((first_inf || first_zero) && (pair_second_normal || pair_second_zero)) || (first_normal && pair_second_zero) ||
+                      (remainder_step ? (first_zero && (pair_second_finite || second_inf)) || (first_finite && second_inf) :
+                       ((first_inf || first_zero) && (pair_second_finite || pair_second_zero)) || (first_finite && pair_second_zero) ||
                        (second_inf && (pair_second.sign ? first_zero : first_inf)));
-    wire scale_limit = scale_step && first_normal && second_inf;
+    wire scale_limit = scale_step && first_finite && second_inf;
     wire special_write = unary_nan || extract_zero || extract_inf || scale_limit || (power_inf && arg0[79]);
     wire special_operand = special_write || power_inf || exact_same || unary_invalid || exact_invalid;
     wire [79:0] quieted = {arg0[79:63],1'b1,arg0[61:0]};
@@ -816,11 +817,12 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire [79:0] answer_value = log_zero ? {!pair_second.sign,15'h7fff,64'h8000000000000000} :
                                {answer_sign,zero_answer ? 79'd0 :
                                 {pair_second_zero ? 15'h4000 : 15'h3fff,56'hc90fdaa22168c2,axis_up ? 8'h35 : 8'h34}};
-    // A denormal operand, ST(0) or the ST(1) of a form that takes it, with
-    // its exception unmasked ends the instruction before the engine starts.
+    // A denormal operand, ST(0) or the ST(1) of a form that takes it, ends the
+    // instruction before any result write when unmasked (after IE and ZE), and
+    // sets DE when masked.
     wire trig_denormal_operand = is_denormal(arg0) || (pair_step && valid[pair_srci] && pair_second.denormal);
-    wire trig_denormal_trap = action == TRIG && valid[src0] && trig_denormal_operand && unmasked[1] &&
-                              !trig_fault && !trig_answer;
+    wire trig_denormal_active = action == TRIG && valid[src0] && trig_denormal_operand && !trig_fault && !log_zero;
+    wire trig_denormal_trap = trig_denormal_active && unmasked[1];
     wire trig_calculate = action == TRIG && !is_zero(arg0) && !trig_range && !trig_fault && !trig_answer &&
                           !trig_denormal_trap && !special_operand;
     // FBLD pushes its packed decimal as a load does, and the engine sums
@@ -1330,9 +1332,11 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                                 load_fault || exchange_fault || sign_fault || trig_fault;
     wire round_denormal_trap = action == ROUND_INTEGER && integral_flags[1] && unmasked[1];
     wire [6:0] nonreal_dispatch_flags = test_invalid || trig_invalid ? 7'h01 : dispatch_stack_fault ? 7'h41 :
-                                       axis_answer || below_range ? 7'h20 : log_zero || extract_zero ? 7'h04 :
-                                       unary_nan ? {6'd0,!arg0[62]} :
+                                       log_zero || extract_zero ? 7'h04 :
                                        trig_denormal_trap || round_denormal_trap ? 7'h02 :
+                                       axis_answer || below_range ? {1'b0,1'b1,3'd0,trig_denormal_active,1'b0} :
+                                       trig_denormal_active ? 7'h02 :
+                                       unary_nan ? {6'd0,!arg0[62]} :
                                        action == ROUND_INTEGER ? integral_flags :
                                        {1'b0,action == STORE_INT ? int_flags :
                                         action == LOAD && memory ? operand_flags : 6'd0};
@@ -1682,7 +1686,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             if (register_issue && action == TRIG)
                 // FPREM and FPREM1 clear C2 even where a stack fault ends them.
                 // A remainder that is ST(0) itself has a quotient of zero.
-                cc[tail] <= exact_same && remainder_step && !trig_fault ? 3'b000 :
+                cc[tail] <= exact_same && remainder_step && !trig_fault && !trig_denormal_trap ? 3'b000 :
                             {condition_codes[2],trig_circular ? trig_range && !trig_underflow :
                                                 condition_codes[1] && !remainder_step,condition_codes[0]};
             if (register_issue && action == EXAMINE) cc[tail] <= examined;
@@ -1710,7 +1714,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 increments[tail] <= exchanging ? 1'b0 : action == STORE_REAL ? real_store_increment :
                                     action == ROUND_INTEGER ? integral_up && !round_denormal_trap : action == EXAMINE ? arg0[79] :
                                     load_overflow || trig_overflow || (action == STORE_INT && int_increment) ||
-                                    (axis_answer && axis_up);
+                                    (axis_answer && axis_up && !trig_denormal_trap);
                 writes_value[tail] <= action == ARITH && !compare_op;
                 result_dest[tail] <= destination;
                 tail <= tail + 1'b1;

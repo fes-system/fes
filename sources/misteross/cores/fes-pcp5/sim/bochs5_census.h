@@ -1392,6 +1392,31 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                     under({0xd9,6,&st4},"a small denormal",pi,small_denormal,control);
                     under({0xd9,6,&st4},"a negative denormal",pi,minus_denormal,control);
                 }
+                // Pair-step forms combining a denormal operand with a zero, an
+                // infinity or a FYL2XP1 value at or below -1, masked and with
+                // DE/IE/ZE unmasked.
+                const Real inf_v={0x7fff,0x8000000000000000ull}, minus_inf_v={0xffff,0x8000000000000000ull};
+                const Real minus_zero_v={0x8000,0};
+                for (unsigned control:{0x037fu,0x037du,0x037bu,0x037eu,0x1332u,0x0340u}) {
+                    for (const Run &run:{Run{0xd9,7,&st0},Run{0xd9,6,&st5},Run{0xd9,7,&st5}}) {   // FPREM, FPREM1, FSCALE
+                        under(run,"a denormal above zero",denormal,zero_v,control);
+                        under(run,"a denormal above minus zero",denormal,minus_zero_v,control);
+                        under(run,"zero above a denormal",zero_v,denormal,control);
+                        under(run,"minus zero above a negative denormal",minus_zero_v,minus_denormal,control);
+                        under(run,"a denormal above infinity",denormal,inf_v,control);
+                        under(run,"a denormal above minus infinity",denormal,minus_inf_v,control);
+                        under(run,"infinity above a denormal",inf_v,denormal,control);
+                        under(run,"minus infinity above a negative denormal",minus_inf_v,minus_denormal,control);
+                    }
+                    for (const Run &run:{Run{0xd9,6,&st1},Run{0xd9,6,&st3r},Run{0xd9,7,&st1}}) { // FYL2X, FPATAN, FYL2XP1
+                        under(run,"a denormal above zero",denormal,zero_v,control); forms.back().exact=true;
+                        under(run,"a denormal above minus zero",denormal,minus_zero_v,control); forms.back().exact=true;
+                        under(run,"zero above a denormal",zero_v,denormal,control); forms.back().exact=true;
+                        under(run,"minus zero above a negative denormal",minus_zero_v,minus_denormal,control); forms.back().exact=true;
+                    }
+                    under({0xd9,7,&st1},"a denormal above -1",denormal,minus_one,control);      // FYL2XP1
+                    under({0xd9,7,&st1},"a negative denormal above -2",minus_denormal,minus_two_v,control);
+                }
             }
             // A result that goes to a register with the overflow or the
             // underflow unmasked and raised: it is written with its exponent
