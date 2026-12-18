@@ -31,8 +31,8 @@ func (s *Service) LoadFirmware(ctx context.Context, bundledDir, catalogDir strin
 }
 
 // reloadFirmware imports the configured directories again, after the
-// catalog has added an object.
-func (s *Service) reloadFirmware(ctx context.Context) {
+// catalog has added an object, and reports the ids it imported.
+func (s *Service) reloadFirmware(ctx context.Context) map[string]bool {
 	s.firmwareLoadMu.Lock()
 	defer s.firmwareLoadMu.Unlock()
 	s.bundledFirmwareMu.Lock()
@@ -59,9 +59,10 @@ func (s *Service) reloadFirmware(ctx context.Context) {
 			objects = append(objects, fw)
 		}
 	}
+	imported := map[string]bool{}
 	store, ok := s.catalog.(coreMediaCatalog)
 	if !ok {
-		return
+		return imported
 	}
 	var loaded []protocol.BundledFirmware
 	var disks []protocol.BundledDisk
@@ -71,6 +72,7 @@ func (s *Service) reloadFirmware(ctx context.Context) {
 			bundledFirmwareLogf("fogcast: skip bundled %s %s: import failed: %v", fw.Kind, fw.ID, err)
 			continue
 		}
+		imported[fw.ID] = true
 		if fw.Kind == bundledfirmware.KindDisk {
 			disks = append(disks, protocol.BundledDisk{
 				ID: fw.ID, Name: fw.Name, Version: fw.Version, CoreID: fw.CoreID, Size: fw.Size,
@@ -98,6 +100,7 @@ func (s *Service) reloadFirmware(ctx context.Context) {
 	s.bundledFirmware = loaded
 	s.bundledDisks = disks
 	s.bundledFirmwareMu.Unlock()
+	return imported
 }
 
 func bundledLocations(in []bundledfirmware.Location) []protocol.BundledLocation {
