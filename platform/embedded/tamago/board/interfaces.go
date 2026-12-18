@@ -8,6 +8,7 @@ package board
 import (
 	"context"
 	"image"
+	"net"
 	"net/http"
 	"net/netip"
 
@@ -31,6 +32,7 @@ type Network interface {
 	AddTap(func([]byte)) func()
 	NewHTTPServer(network.ServerConfig) (*network.HTTPServer, error)
 	NewHTTPTransport(network.TransportConfig) (*http.Transport, error)
+	ListenTCP(context.Context, uint16) (net.Listener, error)
 	Lease() (network.DHCPLease, bool)
 	NewLeaseRenewer(network.RenewConfig) (*network.LeaseRenewer, error)
 	RenewLeaseOnce(context.Context, bool, network.RenewConfig) (network.DHCPLease, error)
