@@ -72,7 +72,12 @@ local function build_rows(snap)
     row.systems[c.system] = true
   end
   for _, row in ipairs(list) do
-    table.sort(row.cores, function(a, b) return a.core_id < b.core_id end)
+    -- A model that needs no ROM of the owner's names the row when the
+    -- family has no label of its own.
+    table.sort(row.cores, function(a, b)
+      if needs_rom(a) ~= needs_rom(b) then return not needs_rom(a) end
+      return a.core_id < b.core_id
+    end)
     local first = row.cores[1]
     row.fam = family_art(row.id, first.label, first.system)
     row.label = (row.fam.label and row.fam.label ~= "") and row.fam.label or first.label
@@ -108,7 +113,10 @@ local function build_rows(snap)
     elseif row.needs_rom then
       row.detail = "Needs your ROM files"
     elseif fw then
-      row.detail = "Free " .. fw.name .. " included  ·  " .. fw.licence
+      -- A permission (LicenseRef-*) reads better by its name.
+      local licence = fw.licence
+      if string.find(licence, "^LicenseRef%-") and (fw.licence_name or "") ~= "" then licence = fw.licence_name end
+      row.detail = "Free " .. fw.name .. " included  ·  " .. licence
     else
       row.detail = "No system file needed"
     end
@@ -408,7 +416,11 @@ local function draw_screen()
     -- The tick box.
     local by = ry + math.floor((row_h - 10) / 2)
     retro.rect(g, x + 6, by, 10, 10, t.bevel_dark)
-    if row.ticked or row.installed then retro.rect(g, x + 8, by + 2, 6, 6, row.installed and t.secondary or t.highlight) end
+    if row.ticked or row.installed then
+      local fill = focused and t.on_accent or t.highlight
+      if row.installed then fill = t.secondary end
+      retro.rect(g, x + 8, by + 2, 6, 6, fill)
+    end
     local mh = row_h - 8
     local mw = math.floor(mh * 1.4)
     S.mark(g, F, row.fam, x + 22, ry + 4, mw, mh)

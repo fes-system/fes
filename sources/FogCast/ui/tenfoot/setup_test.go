@@ -648,6 +648,10 @@ func assertSetupTextClearOfButtons(t *testing.T, snap Snapshot) {
 			"Try again", "Skip", "Carry on", "Installing…":
 			continue
 		}
+		// Pick your systems' first button counts what it installs.
+		if strings.HasPrefix(op.Text, "Install ") {
+			continue
+		}
 		width := gfx.MeasureTextWeight(op.Text, op.Size, op.Face)
 		if op.MaxW > 0 && width > op.MaxW {
 			width = op.MaxW
