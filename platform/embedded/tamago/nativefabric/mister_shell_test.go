@@ -1,0 +1,661 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package nativefabric
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	stdimage "image"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/cpuhdmi"
+	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
+	"github.com/fes-system/fes/platform/embedded/tamago/maccontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/mistershell"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targetclient"
+)
+
+type fakeMisterShellPort struct {
+	mu      sync.Mutex
+	id      uint32
+	version uint32
+	control uint32
+	gpo     uint32
+	gpi     uint32
+	status  uint32
+	fault   uint32
+	wide    bool
+	config  string
+
+	activeTarget string
+	curCmd       []uint16
+	strobeHigh   bool
+
+	joyWords []uint32
+	fileCmds [][]uint16
+
+	reply          uint32
+	displayLayout  uint16
+	displayEnabled bool
+	displaySuppr   bool
+	displayCrop960 bool
+}
+
+func newFakeMisterShellPort(config string, wide bool) *fakeMisterShellPort {
+	return &fakeMisterShellPort{
+		id:      cg.FesMisterShellIdentity,
+		version: cg.FesMisterShellVersion,
+		gpo:     cg.FesMisterShellGpCoreIdStrobeMask,
+		status:  cg.FesMisterShellStatusVideoReady,
+		wide:    wide,
+		config:  config,
+	}
+}
+
+func (f *fakeMisterShellPort) Read32(offset uint32) (uint32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch offset {
+	case cg.FesMisterShellIdOffset:
+		return f.id, nil
+	case cg.FesMisterShellVersionOffset:
+		return f.version, nil
+	case cg.FesMisterShellControlOffset:
+		return f.control, nil
+	case cg.FesMisterShellGpoOffset:
+		return f.gpo, nil
+	case cg.FesMisterShellGpiOffset:
+		if f.gpo&cg.FesMisterShellGpCoreIdStrobeMask == 0 {
+			return cg.FesMisterShellCoreMagic, nil
+		}
+		return f.gpi, nil
+	case cg.FesMisterShellStatusOffset:
+		return f.status, nil
+	case cg.FesMisterShellFaultOffset:
+		return f.fault, nil
+	case cg.FesMisterShellReplyOffset:
+		return f.reply, nil
+	case cg.FesMisterShellUartOffset:
+		return 0, nil
+	default:
+		return 0, computer.ErrArgument
+	}
+}
+
+func (f *fakeMisterShellPort) Write32(offset, value uint32) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch offset {
+	case cg.FesMisterShellControlOffset:
+		f.control = value & cg.FesMisterShellControlRun
+		return nil
+	case cg.FesMisterShellFaultOffset:
+		f.fault &^= value
+		return nil
+	case cg.FesMisterShellGpoOffset:
+		f.gpo = value
+		if value&cg.FesMisterShellGpCoreIdStrobeMask == 0 {
+			f.gpi = cg.FesMisterShellCoreMagic
+			return nil
+		}
+		baseGpi := cg.FesMisterShellGpVersion << cg.FesMisterShellGpVersionShift
+		if f.wide {
+			baseGpi |= cg.FesMisterShellGpWideMask
+		}
+		target := ""
+		if value&cg.FesMisterShellGpUserSelectMask != 0 {
+			target = "user"
+		} else if value&cg.FesMisterShellGpFileSelectMask != 0 {
+			target = "file"
+		}
+		if target == "" {
+			if f.activeTarget != "" && len(f.curCmd) > 0 {
+				cp := append([]uint16(nil), f.curCmd...)
+				if f.activeTarget == "user" {
+					if cp[0] == 0x02 && len(cp) >= 3 {
+						f.joyWords = append(f.joyWords, uint32(cp[1])|(uint32(cp[2])<<16))
+					}
+				} else {
+					f.fileCmds = append(f.fileCmds, cp)
+				}
+				f.curCmd = nil
+			}
+			f.activeTarget = ""
+			f.strobeHigh = false
+			f.gpi = baseGpi
+			return nil
+		}
+		f.activeTarget = target
+		strobe := value&cg.FesMisterShellGpStrobeMask != 0
+		if strobe && !f.strobeHigh {
+			word := uint16(value & cg.FesMisterShellGpDataMask)
+			f.curCmd = append(f.curCmd, word)
+			resp := word
+			if target == "user" && len(f.curCmd) >= 2 && f.curCmd[0] == 0x14 {
+				idx := len(f.curCmd) - 2
+				if idx < len(f.config) {
+					resp = uint16(f.config[idx])
+				} else {
+					resp = 0
+				}
+			} else if target == "user" && len(f.curCmd) >= 2 && f.curCmd[0] == 0x2e {
+				resp = 0
+			}
+			f.strobeHigh = true
+			f.gpi = baseGpi | cg.FesMisterShellGpAckMask | uint32(resp)
+		} else if !strobe && f.strobeHigh {
+			f.strobeHigh = false
+			f.gpi = baseGpi
+		}
+		return nil
+	case cg.FesMisterShellDisplayOffset:
+		op := uint8(value >> 24)
+		idx := uint8(value >> 16)
+		arg := uint16(value)
+		nextToggle := (f.reply & cg.FesMisterShellReplyToggle) ^ cg.FesMisterShellReplyToggle
+		var out uint16
+		switch uint32(op) {
+		case cg.FesComputerOpcodeMenuInfo:
+			switch idx {
+			case 0:
+				out = 1280
+			case 1:
+				out = 720
+			case 2:
+				out = 5120
+			case 3:
+				out = uint16((1280 * 720 * 4) & 0xffff)
+			case 4:
+				out = uint16((1280 * 720 * 4) >> 16)
+			case 5:
+				out = 0
+			case 6:
+				out = uint16((4 << 20) >> 16)
+			case 7:
+				out = 2
+			case 8:
+				out = 2
+			case 9:
+				var st uint16 = 8
+				if f.displayLayout != 0 {
+					st |= 1
+				}
+				if f.displayEnabled {
+					st |= 2
+					st &^= 8
+				}
+				out = st
+			case 14:
+				out = 80
+			case 15:
+				out = 0
+			case 16:
+				out = 960
+			case 17:
+				out = 720
+			}
+		case cg.FesComputerOpcodeMenuConfigure:
+			f.displayLayout = arg
+		case cg.FesComputerOpcodeMenuControl:
+			switch idx {
+			case 0:
+				f.displayEnabled = arg != 0
+			case 1:
+				f.displaySuppr = arg != 0
+				f.displayCrop960 = arg == 7
+			}
+		}
+		f.reply = nextToggle | uint32(out)
+		return nil
+	default:
+		return computer.ErrArgument
+	}
+}
+
+type misterShellCPU struct {
+	*reloadCPU
+	msPort   *fakeMisterShellPort
+	winMem   *fakeWindowMem
+	winIO    *fakeWindowIO
+	baseAddr uint64
+}
+
+func (c *misterShellCPU) WithMisterShellBatch(base uint64, send func(computer.IO) error) error {
+	return send(c.msPort)
+}
+
+func (c *misterShellCPU) ReadPhysical32(address uint64) (uint32, error) {
+	if c.msPort != nil && address >= c.baseAddr && address < c.baseAddr+uint64(cg.FesMisterShellSpan) {
+		return c.msPort.Read32(uint32(address - c.baseAddr))
+	}
+	return c.reloadCPU.ReadPhysical32(address)
+}
+
+func (c *misterShellCPU) WritePhysical32(address uint64, value uint32) error {
+	if c.msPort != nil && address >= c.baseAddr && address < c.baseAddr+uint64(cg.FesMisterShellSpan) {
+		return c.msPort.Write32(uint32(address-c.baseAddr), value)
+	}
+	return c.reloadCPU.WritePhysical32(address, value)
+}
+
+func buildMisterShellPackageBytes(t *testing.T, loader *ProgramLoader) ([]byte, string) {
+	t.Helper()
+	payload := bytes.Repeat([]byte{0x5a, 0xa5, 0x3c, 0xc3}, 128)
+	payloadSum := fmtSum256(payload)
+	manifest := fmtManifest(loader.platform.Platform, loader.platform.Device, len(payload), payloadSum)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "manifest.toml"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "core.rbf"), payload, 0600); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := corepackage.CanonicalArchive(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := corepackage.RetainArchive(t.Context(), int64(len(raw)), bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw, archive.Inspection().PackageID
+}
+
+func fmtSum256(b []byte) string {
+	s := sha256.Sum256(b)
+	return strings.ToLower(strings.TrimSpace(string(hexBytes(s[:]))))
+}
+
+func hexBytes(b []byte) []byte {
+	const hexDigits = "0123456789abcdef"
+	out := make([]byte, len(b)*2)
+	for i, v := range b {
+		out[i*2] = hexDigits[v>>4]
+		out[i*2+1] = hexDigits[v&0xf]
+	}
+	return out
+}
+
+func fmtManifest(platform, device string, size int, sum string) string {
+	return `format = 2
+
+[core]
+id = "mister.nes"
+name = "NES"
+description = "MiSTer NES"
+version = "1.0.0"
+
+[target]
+platform = "` + platform + `"
+device = "` + device + `"
+programming_profile = "` + runtimeadmission.DE25MisterShellProfile + `"
+
+[payload]
+file = "core.rbf"
+size = ` + strings.TrimSpace(strconvItoa(size)) + `
+sha256 = "` + sum + `"
+
+[abi]
+id = "` + runtimeadmission.DE25MisterShellABIID + `"
+major = 1
+minor = 3
+
+[build]
+id = "0dcbcbcdc488833d902af13c58aa8565"
+repository = "https://example.invalid/fes.git"
+revision = "` + strings.Repeat("b", 40) + `"
+recipe_sha256 = "` + strings.Repeat("c", 64) + `"
+toolchain = "quartus-pro 26.3"
+
+[[interfaces]]
+id = "fes.audio.pcm-s16-stereo-48k"
+major = 1
+minor = 0
+required = true
+
+[[interfaces]]
+id = "fes.capture.de25-native"
+major = 1
+minor = 0
+required = false
+
+[[interfaces]]
+id = "fes.fabric.de25-hps-window"
+major = 1
+minor = 0
+required = true
+
+[[interfaces]]
+id = "fes.fabric.de25-scanout"
+major = 1
+minor = 3
+required = true
+
+[[interfaces]]
+id = "fes.fabric.video.display-plane"
+major = 1
+minor = 0
+required = true
+
+[[interfaces]]
+id = "fes.gamepad"
+major = 1
+minor = 0
+required = true
+
+[[interfaces]]
+id = "fes.media.blob"
+major = 1
+minor = 0
+required = true
+
+[[interfaces]]
+id = "fes.media.blob-stream"
+major = 1
+minor = 0
+required = true
+
+[[interfaces]]
+id = "fes.memory.hps-ddr"
+major = 1
+minor = 0
+required = true
+
+[[interfaces]]
+id = "fes.video.fixed-720p60"
+major = 1
+minor = 0
+required = true
+
+[[interfaces]]
+id = "fes.video.session-display"
+major = 1
+minor = 0
+required = true
+`
+}
+
+func strconvItoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(buf[i:])
+}
+
+func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	loader, err = loader.WithDE25StandardScanout()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	msPort := newFakeMisterShellPort("NES;;F,NES,Load *.NES;jn,A,B,Select,Start,X,Y,L,R;", true)
+	msCPU := &misterShellCPU{
+		reloadCPU: r.f.cpu,
+		msPort:    msPort,
+		winMem:    &fakeWindowMem{buf: make([]byte, cg.FesDe25HpsWindowSpan)},
+		winIO: &fakeWindowIO{regs: map[uint32]uint32{
+			cg.FesDe25HpsWindowIdOffset:      cg.FesDe25HpsWindowIdentity,
+			cg.FesDe25HpsWindowVersionOffset: cg.FesDe25HpsWindowVersion,
+			cg.FesDe25HpsWindowStatusOffset:  cg.FesDe25HpsWindowStatusHeld | cg.FesDe25HpsWindowStatusDrained,
+		}},
+		baseAddr:  r.f.loader.control.ArchitecturalLWBase + r.f.loader.control.BridgeBase + uint64(cg.FesMisterShellPeripheralOffset),
+	}
+	loader.boot.cpu = msCPU
+	r.f.s.state.loader = loader
+
+	sl := &sharedTestLease{r: r.f.lease.r}
+	sl.r.Shared = true
+	sharedStore, err := packagestore.New(r.f.files.files, sl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.f.s.state.store = sharedStore
+
+	if err := r.f.s.SetHPSWindowOpener(func(ctx context.Context, generation uint64, span uint64) (*hpswindow.Window, error) {
+		return hpswindow.Open(msCPU.winIO, msCPU.winMem, hpswindow.GrantConfig{
+			Generation: generation,
+			Base:       0x20000000,
+			Span:       span,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeHdmi := newTestCpuHdmiBackend(t)
+	r.f.s.state.cpuHdmiBackendOpen = func(ctx context.Context, p *programService, view ProgramServiceStatus) (cpuhdmi.Backend, error) {
+		disp := p.computer.SessionDisplay()
+		if err := disp.ConfigureSessionDisplay(ctx); err != nil {
+			return nil, err
+		}
+		if err := disp.EnableSessionDisplay(ctx); err != nil {
+			return nil, err
+		}
+		if err := disp.SetSessionDisplayPresenterSuppressed(ctx, true); err != nil {
+			return nil, err
+		}
+		return fakeHdmi, nil
+	}
+	r.f.s.state.sessionDisplayBackendOpen = func(context.Context, *programService, ProgramServiceStatus) (sessionDisplayBackend, error) {
+		return &fakeSessionDisplayBackend{openPic: stdimage.Rect(80, 0, 1040, 720)}, nil
+	}
+
+	nic, controller := newProgramNetwork(t)
+	if err := r.f.s.AttachNetwork(controller); err != nil {
+		t.Fatal(err)
+	}
+	backend, err := NewProgramBackend(r.f.s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := &nonNilBodyTransport{rt: &c64ScopeEndpoint{Endpoint: agentapi.NewLinkEndpoint(nic.link, "02:00:00:00:00:11")}}
+	cfg := agentapi.Provisioning{TargetID: "63e03f44-8b14-4d04-bea4-1f0707bb00f9", Token: "secret-ms", Port: 8283}
+	if _, err := backend.NewControllableTargetService(ep.rt, cfg, r.f.s.Status().Owner, testProgramBootID, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	httpCli := &http.Client{Transport: ep}
+	baseURL, _ := url.Parse("http://native.invalid")
+	client := targetclient.NewClient(baseURL, cfg.Token, httpCli)
+
+	// 1. Capabilities advertises de25-mister-shell-v1 + fes.mister-shell 1.3.
+	capReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://native.invalid/v1/capabilities", nil)
+	capReq.Header.Set("Authorization", "Bearer "+cfg.Token)
+	capResp, err := httpCli.Do(capReq)
+	if err != nil || capResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/capabilities = %v err=%v", capResp, err)
+	}
+	var caps protocol.TargetCapabilities
+	_ = json.NewDecoder(capResp.Body).Decode(&caps)
+	_ = capResp.Body.Close()
+	if !slices.Contains(caps.ProgrammingProfiles, runtimeadmission.DE25MisterShellProfile) {
+		t.Fatalf("missing %s in capabilities profiles: %+v", runtimeadmission.DE25MisterShellProfile, caps.ProgrammingProfiles)
+	}
+	hasShellABI := false
+	for _, abi := range caps.ABIs {
+		if abi.ID == runtimeadmission.DE25MisterShellABIID && abi.Major == 1 && abi.Minor == 3 {
+			hasShellABI = true
+		}
+	}
+	if !hasShellABI {
+		t.Fatalf("missing fes.mister-shell 1.3 in ABIs: %+v", caps.ABIs)
+	}
+
+	// 2. InspectCore + LoadCore for fes.mister-shell 1.3 mister.nes.
+	fcoreBytes, pkgID := buildMisterShellPackageBytes(t, loader)
+	insp, err := client.InspectCore(ctx, int64(len(fcoreBytes)), bytes.NewReader(fcoreBytes))
+	if err != nil || !insp.Compatible || insp.PackageID != pkgID {
+		t.Fatalf("InspectCore(mister.nes) = %+v err=%v", insp, err)
+	}
+	st, err := client.LoadCore(ctx, int64(len(fcoreBytes)), bytes.NewReader(fcoreBytes))
+	if err != nil || st.State != protocol.StateActive || st.CorePackage == nil ||
+		st.CorePackage.PackageID != pkgID || !st.CorePackage.Gamepad ||
+		!protocol.MediaStreamCapable(st.CorePackage) || !protocol.CpuHdmiCapable(st.CorePackage) {
+		t.Fatalf("LoadCore(mister.nes) = %+v err=%v", st, err)
+	}
+	if r.f.s.state.window == nil {
+		t.Fatal("expected HPS window opened for fes.mister-shell 1.3")
+	}
+
+	// 3. Start CPU-HDMI via POST /v1/session/cpu-hdmi -> configures/enables Display channel.
+	cpuReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid/v1/session/cpu-hdmi",
+		strings.NewReader(`{"action":"start","mode":"beam","scale":"bilinear","crt":"none","stripes":8}`))
+	cpuReq.Header.Set("Authorization", "Bearer "+cfg.Token)
+	cpuReq.Header.Set("Content-Type", "application/json")
+	protocol.DevelopmentMediaBinding{PackageID: pkgID, Generation: st.CorePackage.Generation}.SetHeaders(cpuReq.Header)
+	cpuResp, err := httpCli.Do(cpuReq)
+	if err != nil || cpuResp.StatusCode != http.StatusOK {
+		t.Fatalf("cpu-hdmi start resp=%v err=%v", cpuResp, err)
+	}
+	_ = cpuResp.Body.Close()
+	if !msPort.displayEnabled || !msPort.displaySuppr {
+		t.Fatalf("expected display enabled & presenter suppressed, got enabled=%v suppr=%v", msPort.displayEnabled, msPort.displaySuppr)
+	}
+
+	// 3b. SessionDisplayCapable + SetSessionDisplay while CpuHdmi is active uses SessionDisplay() without nil-computer panic.
+	if !protocol.SessionDisplayCapable(st.CorePackage) {
+		t.Fatalf("expected SessionDisplayCapable(mister.nes)=true: %+v", st.CorePackage)
+	}
+	sdBind := protocol.DevelopmentMediaBinding{PackageID: pkgID, Generation: st.CorePackage.Generation}
+	if apiErr := r.f.s.SetSessionDisplay(ctx, protocol.SessionDisplayFocused, sdBind); apiErr != nil {
+		t.Fatalf("SetSessionDisplay(focused) during CpuHdmi: %v", apiErr)
+	}
+	if apiErr := r.f.s.SetSessionDisplay(ctx, protocol.SessionDisplayClosed, sdBind); apiErr != nil {
+		t.Fatalf("SetSessionDisplay(closed) during CpuHdmi: %v", apiErr)
+	}
+
+	// 4. Stream a 24 KiB NES ROM via POST /v1/development/media-stream -> FileIO 0x55/0x56/0x53/0x54/0x53.
+	rom := bytes.Repeat([]byte{0x4e, 0x45, 0x53, 0x1a, 0xde, 0xad, 0xbe, 0xef}, 3072)
+	msReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid/v1/development/media-stream", bytes.NewReader(rom))
+	msReq.Header.Set("Authorization", "Bearer "+cfg.Token)
+	msReq.Header.Set("Content-Type", "application/octet-stream")
+	protocol.DevelopmentMediaBinding{PackageID: pkgID, Generation: st.CorePackage.Generation}.SetHeaders(msReq.Header)
+	msResp, err := httpCli.Do(msReq)
+	if err != nil || msResp.StatusCode != http.StatusOK {
+		t.Fatalf("media-stream resp=%v err=%v", msResp, err)
+	}
+	_ = msResp.Body.Close()
+	var received []byte
+	for _, cmd := range msPort.fileCmds {
+		if cmd[0] == 0x54 {
+			for _, w := range cmd[1:] {
+				received = append(received, byte(w))
+				if len(received) < len(rom) {
+					received = append(received, byte(w>>8))
+				}
+			}
+		}
+	}
+	if !bytes.Equal(received, rom) {
+		t.Fatalf("streamed ROM mismatch got=%d want=%d", len(received), len(rom))
+	}
+
+	// 5. Exercise 12-bit ControllerButtons mapping onto UIO 0x02 joystick 0.
+	sess := backend.session
+	if err := r.f.s.ControllerButtons(ctx, sess, 0, mistershell.PadRight|mistershell.PadStart|mistershell.PadR); err != nil {
+		t.Fatalf("ControllerButtons: %v", err)
+	}
+	wantJoy := uint32((1 << 0) | (1 << 7) | (1 << 11))
+	if len(msPort.joyWords) == 0 || msPort.joyWords[len(msPort.joyWords)-1] != wantJoy {
+		t.Fatalf("joyWords=%#x want last=%#x", msPort.joyWords, wantJoy)
+	}
+
+	// 6. Stop returns cleanly to idle MENU and releases HPS window + stops CpuHdmi.
+	stopped, err := client.Stop(ctx)
+	if err != nil || stopped.State != protocol.StateIdle {
+		t.Fatalf("Stop = %+v err=%v", stopped, err)
+	}
+	fakeHdmi.mu.Lock()
+	hdmiClosed := fakeHdmi.closed
+	fakeHdmi.mu.Unlock()
+	if !hdmiClosed || r.f.s.state.window != nil || msPort.control != 0 {
+		t.Fatalf("unexpected stop state hdmiClosed=%v win=%v control=%#x", hdmiClosed, r.f.s.state.window, msPort.control)
+	}
+
+	// 7. Retained initial media >16 KiB bypasses ZX81 tape budget during LaunchUploaded.
+	msPort.fileCmds = nil
+	archive, err := corepackage.RetainArchive(ctx, int64(len(fcoreBytes)), bytes.NewReader(fcoreBytes))
+	if err != nil {
+		t.Fatalf("RetainArchive: %v", err)
+	}
+	uploaded := packagestore.UploadedSelection{
+		Archive: archive,
+		Tape:    rom,
+	}
+	sess2, err := r.f.s.LaunchUploaded(ctx, r.f.s.Status().Generation, uploaded, false)
+	if err != nil {
+		t.Fatalf("LaunchUploaded with >16KiB initial MiSTer media: %v", err)
+	}
+	if st2 := r.f.s.Status(); st2.TapeBytes != len(rom) {
+		t.Fatalf("expected TapeBytes=%d, got %d", len(rom), st2.TapeBytes)
+	}
+	var gotInit []byte
+	for _, cmd := range msPort.fileCmds {
+		if cmd[0] == 0x54 {
+			for _, w := range cmd[1:] {
+				gotInit = append(gotInit, byte(w))
+				if len(gotInit) < len(rom) {
+					gotInit = append(gotInit, byte(w>>8))
+				}
+			}
+		}
+	}
+	if !bytes.Equal(gotInit, rom) {
+		t.Fatalf("initial media mismatch got=%d want=%d", len(gotInit), len(rom))
+	}
+	if _, err := r.f.s.Return(ctx, sess2); err != nil {
+		t.Fatalf("Return after initial-media session: %v", err)
+	}
+}
+
+func TestDE25MisterShellScopedMACReceipt(t *testing.T) {
+	want := maccontrol.Receipt{Owner: 42, Generation: 7}
+	menu := &programServiceMenu{
+		standardMACReceipt: func() (maccontrol.Receipt, bool) { return want, true },
+	}
+	for _, profile := range []string{de25MisterShellProfile, de25StandardProfile} {
+		fn, ok := menu.scopedMACReceipt(fabricmodel.PackageIdentity{ProgrammingProfile: profile})
+		if !ok || fn == nil {
+			t.Fatalf("scopedMACReceipt(%q) = (%v, %t), want (non-nil, true)", profile, fn != nil, ok)
+		}
+		got, gotOK := fn()
+		if !gotOK || got != want {
+			t.Fatalf("scopedMACReceipt(%q)() = (%+v, %t), want (%+v, true)", profile, got, gotOK, want)
+		}
+	}
+	if fn, ok := menu.scopedMACReceipt(fabricmodel.PackageIdentity{ProgrammingProfile: HPSFirstMenuProfile}); ok || fn != nil {
+		t.Fatalf("scopedMACReceipt(%q) = (%v, %t), want (nil, false)", HPSFirstMenuProfile, fn != nil, ok)
+	}
+}

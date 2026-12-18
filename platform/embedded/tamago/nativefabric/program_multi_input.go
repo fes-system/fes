@@ -102,8 +102,9 @@ type ProgramMultiInputPlatform struct {
 	kbRows            [9]uint16
 	padRows           [9]uint16
 	rawCtrlPorts      [usbhub.MaxPlayerPorts]uint8
-	ctrlPorts         [usbhub.MaxPlayerPorts]uint8
+	ctrlPorts         [usbhub.MaxPlayerPorts]uint16
 	nativeControllers     bool
+	misterShell           bool
 	nativeMouse           bool
 	multiMedia            bool
 	sessionDisplayCapable bool
@@ -387,7 +388,7 @@ func (p *ProgramMultiInputPlatform) neutralizeControllerPorts(ctx context.Contex
 			return err
 		}
 	}
-	p.ctrlPorts = [usbhub.MaxPlayerPorts]uint8{}
+	p.ctrlPorts = [usbhub.MaxPlayerPorts]uint16{}
 	return nil
 }
 
@@ -412,12 +413,12 @@ func (p *ProgramMultiInputPlatform) neutralizeCore(ctx context.Context) error {
 	return p.neutralizeMouse(ctx)
 }
 
-func (p *ProgramMultiInputPlatform) writeControllerPorts(ctx context.Context, next [usbhub.MaxPlayerPorts]uint8) error {
+func (p *ProgramMultiInputPlatform) writeControllerPorts(ctx context.Context, next [usbhub.MaxPlayerPorts]uint16) error {
 	for port := uint8(0); port < uint8(cg.FesComputerControllerPortCount) && int(port) < len(next); port++ {
 		if next[port] == p.ctrlPorts[port] {
 			continue
 		}
-		if err := p.backend.service.ControllerButtons(ctx, p.session, port, uint16(next[port])); err != nil {
+		if err := p.backend.service.ControllerButtons(ctx, p.session, port, next[port]); err != nil {
 			return err
 		}
 		p.ctrlPorts[port] = next[port]

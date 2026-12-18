@@ -114,8 +114,9 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.kbRows = [9]uint16{}
 		p.padRows = [9]uint16{}
 		p.rawCtrlPorts = [usbhub.MaxPlayerPorts]uint8{}
-		p.ctrlPorts = [usbhub.MaxPlayerPorts]uint8{}
+		p.ctrlPorts = [usbhub.MaxPlayerPorts]uint16{}
 		p.nativeControllers = false
+		p.misterShell = false
 		p.nativeMouse = false
 		p.multiMedia = false
 		p.sessionDisplayCapable = false
@@ -156,7 +157,8 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			boundNew = true
 		}
 		caps := b.service.Capabilities(b.session)
-		p.nativeControllers = caps&cg.FesComputerCapabilityGamepadPorts != 0
+		p.nativeControllers = b.service.GamepadCapable(b.session)
+		p.misterShell = b.service.IsMisterShell(b.session)
 		p.nativeMouse = caps&cg.FesComputerCapabilityMouseRelative != 0
 		p.multiMedia = b.c64Disks != nil || caps&(cg.FesComputerCapabilityMediaC64Disk|
 			cg.FesComputerCapabilityMediaAtariStFloppy|

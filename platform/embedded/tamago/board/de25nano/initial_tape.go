@@ -34,6 +34,7 @@ type c64LiveBatcher interface {
 	WithLiveMediaBatch(uint64, func(computer.IO) error) error
 	WithC64PickerBatch(uint64, func(computer.IO) error) error
 	WithSessionDisplayBatch(uint64, func(computer.IO) error) error
+	WithMisterShellBatch(uint64, func(computer.IO) error) error
 }
 
 type menuCSRBatcher interface {

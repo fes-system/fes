@@ -9,6 +9,7 @@
 #define FES_NANO_C64_SCOPE_IDENTITY {2002944U,{1},{2},{3},{4},{{5}}}
 #endif
 #include "generated/fes_de25_computer.h"
+#include "generated/fes_mister_shell.h"
 #ifdef FES_NANO_MAC_C64_SCOPE_SUPPLIER
 static void test_c64_window(void);
 #endif
@@ -18,6 +19,15 @@ static void test_standard_window(void);
 static unsigned test_problem,fetch_reads,gp_error,changed_scanout_build;
 static uint32_t gp_read(uint64_t address)
 {
+#ifdef FES_NANO_MAC_MISTER_SHELL_TEST
+ switch(address-0x20010300U){
+ case FES_MISTER_SHELL_ID_OFFSET:return FES_MISTER_SHELL_IDENTITY;
+ case FES_MISTER_SHELL_VERSION_OFFSET:return FES_MISTER_SHELL_VERSION;
+ case FES_MISTER_SHELL_STATUS_OFFSET:return FES_MISTER_SHELL_STATUS_VIDEO_READY|FES_MISTER_SHELL_STATUS_PICTURE_VALID|(gp_error ? FES_MISTER_SHELL_STATUS_FAULT:0U);
+ case FES_MISTER_SHELL_FAULT_OFFSET:return gp_error;
+ default:assert(0);return 0;
+ }
+#else
  switch(address-0x20010300U){
  case FES_DE25_COMPUTER_ID_OFFSET:return FES_DE25_COMPUTER_IDENTITY;
  case FES_DE25_COMPUTER_VERSION_OFFSET:return FES_DE25_COMPUTER_VERSION;
@@ -29,6 +39,7 @@ static uint32_t gp_read(uint64_t address)
 #endif
  default:assert(0);return 0;
  }
+#endif
 }
 #endif
 #define FES_NANO_SPECTRUM48 1

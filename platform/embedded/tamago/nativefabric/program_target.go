@@ -31,6 +31,8 @@ type programTarget struct {
 	bootID  string
 }
 
+var _ agentapi.DevelopmentMediaController = controllableProgramTarget{}
+
 // TargetServiceOptions configures optional platform handlers attached to NewTargetServiceWithOptions.
 type TargetServiceOptions struct {
 	Packages           targethttp.PackageStore

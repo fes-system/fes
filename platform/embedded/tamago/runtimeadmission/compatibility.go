@@ -134,6 +134,8 @@ func checkContract(d corepackage.Descriptor) error {
 			return checkDE25AllocatedApplication(d, true)
 		case DE25LinuxComputerProfile, DE25LinuxStaticComputerProfile:
 			return CheckDE25StandardComputerContract(d)
+		case DE25MisterShellProfile:
+			return CheckDE25MisterShellContract(d)
 		}
 	}
 	if nanoComputerProfile(d) && !nanoComputerROM(d) {

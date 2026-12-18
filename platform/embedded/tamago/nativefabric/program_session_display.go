@@ -104,7 +104,7 @@ func sessionDisplayPictureRect(info computer.SessionDisplayInfo) stdimage.Rectan
 }
 
 type de25SessionDisplayBackend struct {
-	comp           *computer.Computer
+	comp           sessionDisplayEndpoint
 	scanBytes      []byte
 	scanSess       *scanout.SessionScanout
 	scanCfg        scanout.SessionScanoutConfig
@@ -165,7 +165,7 @@ func defaultOpenDE25SessionDisplayBackend(_ context.Context, p *programService, 
 	scanBase := p.loader.control.ArchitecturalLWBase + p.loader.control.BridgeBase + uint64(cg.FesDe25ScanoutPeripheralOffset)
 	nowFn, yieldFn, timeout, maxPolls := p.scanoutLimits()
 	return &de25SessionDisplayBackend{
-		comp:      p.computer.Computer(),
+		comp:      p.computer.SessionDisplay(),
 		scanBytes: boot.readerMemoryRegion.Bytes[:cg.FesDe25ScanoutAllocationBytes],
 		order:     orderFn,
 		scanCfg: scanout.SessionScanoutConfig{
@@ -315,8 +315,10 @@ func (s *ProgramService) SetSessionDisplay(ctx context.Context, target protocol.
 	p.sessionDisplay.mu.Lock()
 	if cpuHdmiRunning {
 		if p.sessionDisplay.picture.Empty() && p.computer != nil && !p.closed {
-			if info, iErr := p.computer.Computer().ReadSessionDisplayInfo(ctx); iErr == nil {
-				p.sessionDisplay.picture = sessionDisplayPictureRect(info)
+			if sd := p.computer.SessionDisplay(); sd != nil {
+				if info, iErr := sd.ReadSessionDisplayInfo(ctx); iErr == nil {
+					p.sessionDisplay.picture = sessionDisplayPictureRect(info)
+				}
 			}
 		}
 		p.sessionDisplay.state = target

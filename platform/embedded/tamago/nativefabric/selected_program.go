@@ -216,6 +216,7 @@ type selectedProgram struct {
 	disk             []byte
 	standardCore     bool
 	standardScanout  bool
+	misterShell      bool
 	hasHPSWindow     bool
 	hasAtaPaged      bool
 	hasFirmware      bool
@@ -250,6 +251,10 @@ func (l *ProgramLoader) Preflight(selection *packagestore.Selection) (*StoredCon
 	case de25StandardProfile:
 		if l.de25Standard {
 			return l.preflightDE25Standard(selection)
+		}
+	case de25MisterShellProfile:
+		if l.de25Standard {
+			return l.preflightDE25MisterShell(selection)
 		}
 	}
 	p := l.platform

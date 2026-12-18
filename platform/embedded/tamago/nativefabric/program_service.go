@@ -113,6 +113,7 @@ type programService struct {
 	rearm          bool
 	backendClaimed            bool
 	capabilities              uint32
+	misterShellActive         bool
 	scanoutDMAReady           bool
 	execution                 ProgramFetchObservation
 	launchTrace    func(ProgramServiceStatus, string, error)
@@ -249,11 +250,39 @@ func (s *ProgramService) Capabilities(session ProgramSession) uint32 {
 	return p.capabilities
 }
 
+// GamepadCapable reports whether controller button inputs should route to the
+// active session (either via fes.gamepad.ports on fes.computer or via
+// fes.gamepad 1.0 on fes.mister-shell).
+func (s *ProgramService) GamepadCapable(session ProgramSession) bool {
+	if s == nil || s.state == nil || session.Generation() == 0 {
+		return false
+	}
+	p := s.state
+	p.viewMu.Lock()
+	defer p.viewMu.Unlock()
+	if p.view.State != ProgramRunning || session.service != p || session.generation != p.view.Generation {
+		return false
+	}
+	return p.capabilities&cg.FesComputerCapabilityGamepadPorts != 0 || p.misterShellActive
+}
+
+// IsMisterShell reports whether session is running on fes.mister-shell.
+func (s *ProgramService) IsMisterShell(session ProgramSession) bool {
+	if s == nil || s.state == nil || session.Generation() == 0 {
+		return false
+	}
+	p := s.state
+	p.viewMu.Lock()
+	defer p.viewMu.Unlock()
+	return p.view.State == ProgramRunning && session.service == p && session.generation == p.view.Generation && p.misterShellActive
+}
+
 func (p *programService) publish(view ProgramServiceStatus) {
 	p.viewMu.Lock()
 	p.view = view
 	if view.State != ProgramRunning {
 		p.capabilities = 0
+		p.misterShellActive = false
 		p.scanoutDMAReady = false
 	}
 	p.viewMu.Unlock()
@@ -348,9 +377,13 @@ func (p *programService) fail(err error) error {
 	p.activeMediaPaths = [2]string{}
 	p.viewMu.Unlock()
 	if p.window != nil {
-		if p.computer != nil && !p.closed && p.computer.Computer() != nil {
+		if p.computer != nil && !p.closed {
 			holdCtx, holdCancel := context.WithTimeout(context.Background(), time.Second)
-			_ = p.computer.Computer().Hold(holdCtx)
+			if c := p.computer.Computer(); c != nil {
+				_ = c.Hold(holdCtx)
+			} else if m := p.computer.MisterShell(); m != nil {
+				_ = m.Quiesce(holdCtx)
+			}
 			holdCancel()
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -374,6 +407,7 @@ func (p *programService) fail(err error) error {
 	p.viewMu.Lock()
 	p.view.State, p.view.Error = ProgramRebootRequired, err.Error()
 	p.capabilities = 0
+	p.misterShellActive = false
 	p.activeMediaPaths = [2]string{}
 	p.viewMu.Unlock()
 	return errors.Join(ErrProgramRetired, err)
@@ -570,7 +604,12 @@ func (s *ProgramService) launchWithRetainer(
 	}
 	p.viewMu.Lock()
 	p.execution, p.view = execution, view
-	p.capabilities = p.computer.Computer().Capabilities()
+	if c := p.computer.Computer(); c != nil {
+		p.capabilities = c.Capabilities()
+	} else {
+		p.capabilities = 0
+	}
+	p.misterShellActive = p.computer.MisterShell() != nil
 	p.scanoutDMAReady = p.computer != nil && p.computer.port != nil &&
 		p.computer.port.want.ResetMask&scanoutDataBridgeResetBit == 0
 	p.devMode = development
@@ -665,54 +704,59 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	var capturedMedia [4][]byte
 	var capturedMediaKeys [4]string
 	if p.computer != nil && !p.closed {
-		c := p.computer.Computer()
-		if !p.skipPersistence && capturedLayout.WordCount > 0 && capturedSaveKey != "" {
-			words, capErr := c.CaptureData(control, capturedLayout)
-			if capErr != nil {
-				return ComputerObservation{}, p.fail(fmt.Errorf("native program service: persistence capture failed: %w", capErr))
+		if m := p.computer.MisterShell(); m != nil {
+			if qErr := m.Quiesce(control); qErr != nil {
+				return ComputerObservation{}, p.fail(qErr)
 			}
-			capturedWords = words
-		}
-		if !p.skipPersistence && p.window != nil && c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy != 0 {
-			for _, u := range []uint8{protocol.PcFloppyUnitA, protocol.PcFloppyUnitB} {
-				st := p.mediaUnits[u]
-				if !st.mounted || st.writeProtected {
-					continue
-				}
-				data, dirty, capErr := capturePCFloppyLocked(control, p, c, u)
+		} else if c := p.computer.Computer(); c != nil {
+			if !p.skipPersistence && capturedLayout.WordCount > 0 && capturedSaveKey != "" {
+				words, capErr := c.CaptureData(control, capturedLayout)
 				if capErr != nil {
-					return ComputerObservation{}, p.fail(capErr)
+					return ComputerObservation{}, p.fail(fmt.Errorf("native program service: persistence capture failed: %w", capErr))
 				}
-				if dirty && len(data) > 0 {
-					capturedMedia[u] = data
-					capturedMediaKeys[u] = p.mediaSaveKey(view.Identity, protocol.PcFloppyRecordUnit, st.baseSHA256)
-				}
+				capturedWords = words
 			}
-		}
-		if holdErr := c.Hold(control); holdErr != nil {
-			return ComputerObservation{}, p.fail(holdErr)
-		}
-		if !p.skipPersistence {
-			for u := uint8(0); u < uint8(len(capturedMedia)); u++ {
-				if !p.mediaUnits[u].mounted {
-					continue
-				}
-				if c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy != 0 && protocol.PcFloppyUnit(u) {
-					continue
-				}
-				if c.Capabilities()&cg.FesComputerCapabilityMediaAtaDisk != 0 && u == uint8(cg.FesComputerAtaDiskUnit) {
-					continue
-				}
-				data, dirty, capErr := c.CaptureWritableMedia(control, u)
-				if capErr != nil {
-					if errors.Is(capErr, computer.ErrArgument) {
+			if !p.skipPersistence && p.window != nil && c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy != 0 {
+				for _, u := range []uint8{protocol.PcFloppyUnitA, protocol.PcFloppyUnitB} {
+					st := p.mediaUnits[u]
+					if !st.mounted || st.writeProtected {
 						continue
 					}
-					return ComputerObservation{}, p.fail(capErr)
+					data, dirty, capErr := capturePCFloppyLocked(control, p, c, u)
+					if capErr != nil {
+						return ComputerObservation{}, p.fail(capErr)
+					}
+					if dirty && len(data) > 0 {
+						capturedMedia[u] = data
+						capturedMediaKeys[u] = p.mediaSaveKey(view.Identity, protocol.PcFloppyRecordUnit, st.baseSHA256)
+					}
 				}
-				if dirty && len(data) > 0 {
-					capturedMedia[u] = data
-					capturedMediaKeys[u] = p.mediaSaveKey(view.Identity, u, p.mediaUnits[u].baseSHA256)
+			}
+			if holdErr := c.Hold(control); holdErr != nil {
+				return ComputerObservation{}, p.fail(holdErr)
+			}
+			if !p.skipPersistence {
+				for u := uint8(0); u < uint8(len(capturedMedia)); u++ {
+					if !p.mediaUnits[u].mounted {
+						continue
+					}
+					if c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy != 0 && protocol.PcFloppyUnit(u) {
+						continue
+					}
+					if c.Capabilities()&cg.FesComputerCapabilityMediaAtaDisk != 0 && u == uint8(cg.FesComputerAtaDiskUnit) {
+						continue
+					}
+					data, dirty, capErr := c.CaptureWritableMedia(control, u)
+					if capErr != nil {
+						if errors.Is(capErr, computer.ErrArgument) {
+							continue
+						}
+						return ComputerObservation{}, p.fail(capErr)
+					}
+					if dirty && len(data) > 0 {
+						capturedMedia[u] = data
+						capturedMediaKeys[u] = p.mediaSaveKey(view.Identity, u, p.mediaUnits[u].baseSHA256)
+					}
 				}
 			}
 		}
@@ -858,27 +902,51 @@ func (s *ProgramService) Execution(ctx context.Context, session ProgramSession, 
 	}, &run)
 }
 func (s *ProgramService) Keyboard(ctx context.Context, session ProgramSession, rows [9]uint16) error {
-	return s.control(ctx, session, func(c *computer.Computer) error { return c.Keyboard(ctx, rows) }, nil)
+	return s.controlService(ctx, session, func(p *programService) error {
+		if p.computer.MisterShell() != nil {
+			return nil
+		}
+		return p.computer.Computer().Keyboard(ctx, rows)
+	}, nil)
 }
 func (s *ProgramService) KeyboardEvents(ctx context.Context, session ProgramSession, rows [9]uint16) error {
-	return s.control(ctx, session, func(c *computer.Computer) error { return c.KeyboardEvents(ctx, rows) }, nil)
+	return s.controlService(ctx, session, func(p *programService) error {
+		if p.computer.MisterShell() != nil {
+			return nil
+		}
+		return p.computer.Computer().KeyboardEvents(ctx, rows)
+	}, nil)
 }
 func (s *ProgramService) ServiceKeyboard(ctx context.Context, session ProgramSession) (bool, error) {
 	var pending bool
-	err := s.control(ctx, session, func(c *computer.Computer) error {
+	err := s.controlService(ctx, session, func(p *programService) error {
+		if p.computer.MisterShell() != nil {
+			return nil
+		}
 		var e error
-		pending, e = c.ServiceKeyboard(ctx)
+		pending, e = p.computer.Computer().ServiceKeyboard(ctx)
 		return e
 	}, nil)
 	return pending, err
 }
 func (s *ProgramService) ControllerButtons(ctx context.Context, session ProgramSession, port uint8, mask uint16) error {
-	return s.control(ctx, session, func(c *computer.Computer) error { return c.ControllerButtons(ctx, port, mask) }, nil)
+	return s.controlService(ctx, session, func(p *programService) error {
+		if m := p.computer.MisterShell(); m != nil {
+			if port != 0 {
+				return nil
+			}
+			return m.SetButtons(ctx, mask)
+		}
+		return p.computer.Computer().ControllerButtons(ctx, port, mask)
+	}, nil)
 }
 func (s *ProgramService) MouseRelative(ctx context.Context, session ProgramSession, dx, dy int8, buttons uint8) error {
 	return s.control(ctx, session, func(c *computer.Computer) error { return c.MouseRelative(ctx, dx, dy, buttons) }, nil)
 }
-func (s *ProgramService) control(ctx context.Context, session ProgramSession, perform func(*computer.Computer) error, running *bool) error {
+
+// LoadMisterShellMedia sends a file over FileIO (0x55/0x56/0x53/0x54/0x53) to an
+// active fes.mister-shell session that declares fes.media.blob.
+func (s *ProgramService) LoadMisterShellMedia(ctx context.Context, session ProgramSession, data []byte) (result error) {
 	p, view, err := s.begin(ctx)
 	if err != nil {
 		return err
@@ -887,7 +955,57 @@ func (s *ProgramService) control(ctx context.Context, session ProgramSession, pe
 	if !p.session(view, session) {
 		return ErrProgramSession
 	}
-	if err := perform(p.computer.Computer()); err != nil {
+	m := p.computer.MisterShell()
+	cps := buildCorePackageStatus(s, view)
+	if m == nil || !protocol.DevelopmentMediaCapable(cps) {
+		return computer.ErrArgument
+	}
+	if err := p.pauseNetwork(ctx); err != nil {
+		return err
+	}
+	defer p.finishNetwork(&result)
+	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := m.LoadMedia(bounded, data); err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return err
+		}
+		return p.fail(err)
+	}
+	sum := sha256HexBytes(data)
+	p.viewMu.Lock()
+	p.mediaUnits[0] = programMediaUnitState{
+		mounted:    true,
+		bytes:      len(data),
+		sha256:     sum,
+		baseSHA256: sum,
+	}
+	view.TapeSHA256, view.TapeBytes = sum, len(data)
+	p.view = view
+	p.viewMu.Unlock()
+	return nil
+}
+
+func (s *ProgramService) control(ctx context.Context, session ProgramSession, perform func(*computer.Computer) error, running *bool) error {
+	return s.controlService(ctx, session, func(p *programService) error {
+		c := p.computer.Computer()
+		if c == nil {
+			return computer.ErrArgument
+		}
+		return perform(c)
+	}, running)
+}
+
+func (s *ProgramService) controlService(ctx context.Context, session ProgramSession, perform func(*programService) error, running *bool) error {
+	p, view, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if !p.session(view, session) {
+		return ErrProgramSession
+	}
+	if err := perform(p); err != nil {
 		if errors.Is(err, computer.ErrArgument) {
 			return err // Driver argument validation precedes I/O.
 		}
