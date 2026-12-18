@@ -20,6 +20,7 @@
 #define FES_DUALBOOT_LINUX_PATH     "FES/LINUX.ITB"
 #define FES_DUALBOOT_TAMAGO_PATH    "FES/UPLOAD.BIN"
 #define FES_DUALBOOT_BACKUP_PATH    "FES/UPLOAD.BAK"
+#define FES_DUALBOOT_SPLASH_PATH    "splash.rbf"
 
 static int fat_file_exists(const char *path)
 {
@@ -221,6 +222,41 @@ static void launch_tamago_with_trial(void)
 	try_exec_fit(FES_DUALBOOT_TAMAGO_PATH, FES_DUALBOOT_MODE_TAMAGO);
 }
 
+static void try_load_splash(void)
+{
+	if (!fat_file_exists(FES_DUALBOOT_SPLASH_PATH)) {
+		return;
+	}
+	loff_t splash_len = 0;
+	if (read_fat_file(FES_DUALBOOT_SPLASH_PATH,
+			  (void *)(uintptr_t)FES_DUALBOOT_STAGE_FIT_ADDR,
+			  FES_DUALBOOT_SPLASH_MAX_BYTES, &splash_len) != 0) {
+		printf("FES dual-boot: warning: failed to read %s from FAT mmc %s\n",
+		       FES_DUALBOOT_SPLASH_PATH, FES_DUALBOOT_MMC_PART);
+		return;
+	}
+	if (splash_len < 4 || (splash_len & 3) != 0) {
+		printf("FES dual-boot: warning: invalid %s size (%llu bytes)\n",
+		       FES_DUALBOOT_SPLASH_PATH,
+		       (unsigned long long)splash_len);
+		return;
+	}
+	flush_dcache_all();
+
+	struct arm_smccc_res res;
+	arm_smccc_smc(FES_DUALBOOT_SMC_SPLASH,
+		      (unsigned long)FES_DUALBOOT_STAGE_FIT_ADDR,
+		      (unsigned long)splash_len, 0, 0, 0, 0, 0, &res);
+	if (res.a0 == 0) {
+		printf("FES dual-boot: loaded %s (%llu bytes)\n",
+		       FES_DUALBOOT_SPLASH_PATH,
+		       (unsigned long long)splash_len);
+	} else {
+		printf("FES dual-boot: warning: %s load failed (err=%lu)\n",
+		       FES_DUALBOOT_SPLASH_PATH, res.a0);
+	}
+}
+
 static int do_fesdualboot(struct cmd_tbl *cmdtp, int flag, int argc,
 			  char *const argv[])
 {
@@ -239,6 +275,8 @@ static int do_fesdualboot(struct cmd_tbl *cmdtp, int flag, int argc,
 	unsigned boot_kind = (unsigned)res.a3;
 	printf("FES dual-boot: query ok abi=%lu cold_ready=%u boot_kind=%u\n",
 	       (res.a1 >> 32) & 0xffffffffUL, cold_ready, boot_kind);
+
+	try_load_splash();
 
 	struct fes_dualboot_cfg cfg;
 	char cfg_buf[FES_DUALBOOT_CFG_MAX_BYTES + 1U];

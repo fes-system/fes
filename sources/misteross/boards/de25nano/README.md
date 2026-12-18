@@ -82,6 +82,14 @@ FPGA-only 720p HDMI SOFs with Quartus Pro 26.3. They reuse portable FES video
 RTL and the pinned Terasic HDMI/Agilex reference; menu mode is a local pattern
 diagnostic without HPS, DDR, GP or runtime presentation support.
 
+The separate [HPS-first U-Boot boot splash](splash/README.md) lane
+(`splash/build.py`) builds the fabric-only `hps/linux-boot.core.rbf` (`f2s=0`,
+`f2sdram=0`, `h2f=0`, `Rst_hps_warm_en=true`) for opt-in `--boot-splash` /
+`APPLIANCE_BOOT_SPLASH` DE25-Nano Linux boot media (`/splash.rbf` +
+`/boot.scr.uimg`). It stays distinct from the standalone `display/` and
+`combined/` JTAG diagnostics and leaves `/idle.rbf`, QSPI, SPL, TF-A BL31,
+`u-boot.itb`, kernel, DTB and `mister-runtime` unchanged.
+
 The [allocated-buffer scanout diagnostic](scanout/README.md) connects the real
 menu reader to the preserved HPS memory path through explicit clock-crossing
 bridges. It tests full-frame completion and buffer ownership while production

@@ -77,7 +77,7 @@ RULES = [
     # despite their original off-board/test-oriented names.
     *[(path, 'full', 'de25-nano-linux') for path in (
         'scripts/de25_kernel_test.py', 'scripts/de25_kernel_platform.py', 'scripts/de25_kernel_sources.py',
-        'scripts/de25_owner_image.py', 'scripts/de25_boot_contract.py',
+        'scripts/de25_owner_image.py', 'scripts/de25_boot_contract.py', 'scripts/de25_boot_script.py',
         'scripts/de25_first_boot.py', 'scripts/de25_pr_bl31_fix.py',
         'scripts/de25_sdm_diagnostic.py',
     )],
@@ -166,6 +166,8 @@ RULES = [
         'Makefile', 'test_build.py', 'test_de25nano.py', 'sim/**',
         'ramtest/**', 'link-proof/**', 'zx81/**',
     )],
+    ('sources/misteross/boards/de25nano/splash/sim_models.v', 'none', None),
+    ('sources/misteross/boards/de25nano/splash/**', 'full', 'de25-nano-linux'),
     ('sources/misteross/boards/de25nano/**', 'overlay', 'core:de25-ALL'),
     # These exact validation/generation tools have no deployed binary consumer.
     # A changed emitted artifact is classified through its actual consumer path.

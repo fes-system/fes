@@ -70,14 +70,13 @@ class Derivations(unittest.TestCase):
 
     def test_frame_store_is_inferred_and_its_reader_reset_synchronized(self):
         source = (C64 / "c64_frame_store.sv").read_bytes()
-        native, native_record = derive.retarget_frame_store(source, native=True)
-        self.assertNotIn(b"MISTRAL", native)
-        self.assertNotIn(b"FES_SIMULATION", native)
-        self.assertEqual(native.count(b'(* ramstyle = "M20K" *) reg [7:0] page'), 3)
-        self.assertEqual(native.count(b"SYNCHRONIZER_IDENTIFICATION OFF"), 1)
-        self.assertIn(b"read_code <= published_code; read_loaded <= 1'b1;", native)
-        self.assertIn(b"frame_start && request_sync != acknowledge", native)
-        self.assertEqual(native_record["derived_sha256"], derive.sha(native))
+        result, record = derive.retarget_frame_store(source)
+        self.assertNotIn(b"MISTRAL", result)
+        self.assertNotIn(b"FES_SIMULATION", result)
+        self.assertEqual(result.count(b'(* ramstyle = "M20K" *) reg [7:0] page'), 3)
+        self.assertIn(b"read_code <= published_code; read_loaded <= 1'b1;", result)
+        self.assertIn(b"frame_start && request_sync != acknowledge", result)
+        self.assertEqual(record["derived_sha256"], derive.sha(result))
 
     def test_vic_exports_raw_pixels_without_frame_store(self):
         source = (C64 / "c64_vic.v").read_bytes()
@@ -125,11 +124,7 @@ class Derivations(unittest.TestCase):
                     self.assertIn(Path(included.decode()).name, staged, name)
         self.assertEqual(set(derived), {"c64_machine_de25.sv", "c64_ram_de25.v", "c64_color_ram_de25.v",
             "c64_d64_medium_de25.sv", "c64_vic_de25.v", "fes_de25_computer_transport.v"})
-        native_files, native_derived, _ = build.board.component_files(
-            build, build.board.capture(build, native=True, model="nativepal"), native=True, model="nativepal")
-        self.assertIn("c64_frame_store_de25.sv", native_derived)
-        self.assertIn("fes_menu_reader_de25.v", native_files)
-        self.assertEqual(build.FIRMWARE_BYTES, {"pal": 36864, "nativepal": 36864})
+        self.assertEqual(build.FIRMWARE_BYTES, {"pal": 36864})
 
     def test_signoff_bases_match_c64_sdc_and_sources(self):
         if str(ROOT) not in sys.path:

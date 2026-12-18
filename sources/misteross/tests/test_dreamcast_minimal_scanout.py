@@ -119,7 +119,7 @@ class DreamcastMinimalScanoutTests(unittest.TestCase):
             "dreamcast": {"gdrom_integration_sha256": "c" * 64},
         }))
 
-    def test_build_record_minimal_scanout_captures_minimal_files_and_changes_build_id(self):
+    def test_build_record_always_captures_minimal_scanout_and_omits_response_fifo(self):
         std_sources = B.capture(None, minimal_scanout=False)
         min_sources = B.capture(None, minimal_scanout=True)
         for name in B.MINIMAL_LOCAL:
@@ -134,61 +134,49 @@ class DreamcastMinimalScanoutTests(unittest.TestCase):
             "revision": "a" * 40, "source_path": "sources/misteross", "tools": fake_tools,
             "parameters": {"core_id": "fes.menu"},
         }
-        fake_closure = (["boards/de25nano/dreamcast"], {"boards/de25nano/dreamcast/managed.py": "d" * 64})
-
-        def run_record(minimal):
-            sources = min_sources if minimal else std_sources
-            closure = {managed.RECIPE: "d" * 64,
-                       **{k: hashlib.sha256(v).hexdigest() for k, v in sources.items()}}
-            with mock.patch.object(B, "capture", return_value=sources), \
-                    mock.patch.object(managed.menu, "create_build_record", return_value=json.dumps(fake_menu)), \
-                    mock.patch.object(managed.menu, "captured_source_closure",
-                                      return_value=(["boards/de25nano/dreamcast"], closure)), \
-                    mock.patch.object(managed, "with_identities", side_effect=lambda f, **kw: {**f, "identities": {"test": "1"}}), \
-                    mock.patch.object(managed, "encode_build_record", side_effect=lambda f: json.dumps(f, sort_keys=True).encode()):
-                return managed.build_record(
-                    B, "https://github.com/fes-system/fes", "a" * 40, fake_tools, fake_exec, 4,
-                    gdrom=True, live_video=True, wip=True, native_aica=True, aica_sdram=True,
-                    minimal_scanout=minimal)
-
-        raw_std = run_record(False)
-        raw_min = run_record(True)
-        rec_std = json.loads(raw_std)
+        closure = {managed.RECIPE: "d" * 64,
+                   **{k: hashlib.sha256(v).hexdigest() for k, v in min_sources.items()}}
+        with mock.patch.object(B, "capture", return_value=min_sources) as capture, \
+                mock.patch.object(managed.menu, "create_build_record", return_value=json.dumps(fake_menu)), \
+                mock.patch.object(managed.menu, "captured_source_closure",
+                                  return_value=(["boards/de25nano/dreamcast"], closure)), \
+                mock.patch.object(managed, "with_identities", side_effect=lambda f, **kw: {**f, "identities": {"test": "1"}}), \
+                mock.patch.object(managed, "encode_build_record", side_effect=lambda f: json.dumps(f, sort_keys=True).encode()):
+            raw_min = managed.build_record(
+                B, "https://github.com/fes-system/fes", "a" * 40, fake_tools, fake_exec, 4,
+                gdrom=True, live_video=True, wip=True, native_aica=True, aica_sdram=True)
+        capture.assert_called_once_with("a" * 40, minimal_scanout=True)
         rec_min = json.loads(raw_min)
-        self.assertNotIn("minimal_scanout", rec_std["parameters"])
-        self.assertTrue(rec_min["parameters"]["minimal_scanout"])
+        self.assertIs(rec_min["parameters"]["minimal_scanout"], True)
         self.assertEqual(rec_min["parameters"]["minimal_scanout_cdc_review_policy"], menu.min_scanout_findings.POLICY)
-        self.assertNotEqual(hashlib.sha256(raw_std).hexdigest(), hashlib.sha256(raw_min).hexdigest())
+        self.assertNotIn("dreamcast_response_fifo", rec_min["parameters"])
+        self.assertEqual(rec_min["parameters"]["dreamcast_hps_read_fifo"], managed.HPS_READ_FIFO_POLICY)
 
     def test_build_record_real_menu_isolates_dreamcast_parameters(self):
         fake_tools = {"quartus": "26.3 sha256:" + "1" * 64, "qsys": "26.3 sha256:" + "2" * 64,
                       "ipgenerate": "26.3 sha256:" + "3" * 64, "pfg": "26.3 sha256:" + "4" * 64}
         fake_exec = {"toolchain": "quartus", "host": "test", "tools": {}}
         cases = (
-            (False, True, True, True),
-            (True, True, True, True),
-            (True, False, False, False),
+            (True, True, True),
+            (False, False, False),
         )
-        for minimal, gdrom, aica_sdram, wip in cases:
-            with self.subTest(minimal=minimal, gdrom=gdrom, aica_sdram=aica_sdram, wip=wip):
-                captured = B.capture(None, minimal_scanout=minimal)
+        for gdrom, aica_sdram, wip in cases:
+            with self.subTest(gdrom=gdrom, aica_sdram=aica_sdram, wip=wip):
+                captured = B.capture(None, minimal_scanout=True)
                 with mock.patch.object(B, "capture", return_value=captured):
                     raw = managed.build_record(
                         B, "https://github.com/fes-system/fes", "a" * 40, fake_tools, fake_exec, 4,
                         gdrom=gdrom, live_video=gdrom, wip=wip,
-                        native_aica=aica_sdram, aica_sdram=aica_sdram, minimal_scanout=minimal)
+                        native_aica=aica_sdram, aica_sdram=aica_sdram)
                 params = json.loads(raw)["parameters"]
                 self.assertNotIn("menu_scanout_reset", params)
+                self.assertNotIn("dreamcast_response_fifo", params)
                 if aica_sdram:
                     self.assertTrue(output_reset.split_release(params))
-                if minimal:
-                    self.assertIs(params.get("minimal_scanout"), True)
-                    self.assertEqual(params.get("minimal_scanout_cdc_review_policy"),
-                                     menu.min_scanout_findings.POLICY)
-                else:
-                    self.assertNotIn("minimal_scanout", params)
-                    self.assertNotIn("minimal_scanout_cdc_review_policy", params)
-                if not minimal or gdrom:
+                self.assertIs(params.get("minimal_scanout"), True)
+                self.assertEqual(params.get("minimal_scanout_cdc_review_policy"),
+                                 menu.min_scanout_findings.POLICY)
+                if gdrom:
                     self.assertEqual(params.get("fifo_reset_sharing"), menu.SHARED_FIFO_RESETS)
                 else:
                     self.assertNotIn("fifo_reset_sharing", params)
@@ -251,8 +239,7 @@ class DreamcastMinimalScanoutTests(unittest.TestCase):
                     mock.patch.object(B, "prepare", side_effect=fake_scanout_prepare):
                 _, selected, _, _, _, _ = managed.prepare(
                     B, out, fixture.archive, "e" * 40, seed=4, package_build_id="f" * 32,
-                    gdrom=gdrom, live_video=gdrom, wip=False, native_aica=gdrom, aica_sdram=gdrom,
-                    minimal_scanout=True)
+                    gdrom=gdrom, live_video=gdrom, wip=False, native_aica=gdrom, aica_sdram=gdrom)
 
             inputs = json.loads((selected / "combined/hps/inputs.json").read_text())
             self.assertTrue(inputs["scanout"]["minimal_scanout"])
@@ -303,7 +290,7 @@ class DreamcastMinimalScanoutTests(unittest.TestCase):
         hps.verify_scanout_memory_handoff.return_value = {
             "peripheral_slave_map": [{"base": 0x10400, "name": "subsys_periph.fes_gdrom_port.avs", "span": 64}],
         }
-        managed.verify_gdrom_route(project, hps, minimal_scanout=True)
+        managed.verify_gdrom_route(project, hps)
         hps.verify_scanout_memory_handoff.assert_called_once_with(
             project, None, scanout_master="subsys_periph_fes_scanout.avm")
 

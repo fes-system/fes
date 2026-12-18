@@ -26,6 +26,7 @@ FDT_END = 9
 
 SECTOR_SIZE = 512
 MAX_FIT_BYTES = 16 << 20
+MAX_SPLASH_BYTES = 8 << 20
 MAX_STAGING_BYTES = 80 << 20
 BOOT_CFG_MAX_BYTES = 256
 MANIFEST_NAME = "dualboot-image.json"
@@ -42,6 +43,7 @@ PROTECTED_STAGING_DESTS = {
     "fes/recovery.json",
     "fes/bootchain.json",
     "boot.scr.uimg",
+    "splash.rbf",
     "image",
     "socfpga_agilex5_de25_nano.dtb",
     "idle.rbf",
@@ -370,6 +372,14 @@ def load_tamago_staging(staging_dir):
     return payload
 
 
+def load_boot_splash(path):
+    """Read and validate an optional HPS-first FPGA boot splash .core.rbf."""
+    data = read_regular(path, MAX_SPLASH_BYTES)
+    if len(data) < 4 or (len(data) & 3) != 0:
+        raise ValueError(f"boot splash must be at least 4 bytes and 32-bit aligned: {path}")
+    return data
+
+
 def canonical_boot_cfg(default_os):
     if default_os not in ("linux", "tamago"):
         raise ValueError(f"invalid default OS: {default_os}")
@@ -469,6 +479,7 @@ def assemble(
     *,
     tamago_staging=None,
     default_os="linux",
+    boot_splash=None,
 ):
     experiment.require_experiment()
     linux_image = Path(linux_image).resolve()
@@ -483,6 +494,7 @@ def assemble(
     selector_fit, selector_receipt = validate_selector_build(selector_uboot_build)
     tamago_fit, tamago_receipt, tamago_meta = validate_tamago_build(tamago_uboot_build)
     staged_files = load_tamago_staging(tamago_staging.resolve()) if tamago_staging else {}
+    splash_bytes = load_boot_splash(boot_splash.resolve()) if boot_splash else None
     boot_cfg = canonical_boot_cfg(default_os)
 
     output.mkdir(mode=0o755, parents=True)
@@ -500,6 +512,8 @@ def assemble(
         for protected in ("fes/linux.itb", "fes/upload.bin", "fes/boot.cfg"):
             if protected in orig_by_cf:
                 raise ValueError(f"Linux SD image already contains {orig_by_cf[protected]}")
+        if splash_bytes is not None and "splash.rbf" in orig_by_cf:
+            raise ValueError(f"Linux SD image already contains {orig_by_cf['splash.rbf']}")
 
         linux_fit_name = orig_by_cf["u-boot.itb"]
         linux_fit = read_fat_file(fat_spec, linux_fit_name, scratch / "linux-uboot.itb")
@@ -521,11 +535,16 @@ def assemble(
             if parent not in (".", ""):
                 ensure_fat_dir(fat_spec, parent, dirs_cf)
 
-        writes = {
+        dualboot_writes = {
             "u-boot.itb": selector_fit,
             "FES/LINUX.ITB": linux_fit,
             "FES/UPLOAD.BIN": tamago_fit,
             "FES/BOOT.CFG": boot_cfg,
+        }
+        if splash_bytes is not None:
+            dualboot_writes["splash.rbf"] = splash_bytes
+        writes = {
+            **dualboot_writes,
             **staged_files,
         }
         for idx, (rel, data) in enumerate(sorted(writes.items())):
@@ -547,6 +566,17 @@ def assemble(
     if after_non_fat != before_non_fat:
         raise ValueError("non-FAT partition or MBR region mutated during FAT assembly")
 
+    manifest_inputs = {
+        "linux_image_sha256": sha256_file(linux_image),
+        "selector_uboot_fit_sha256": sha256_bytes(selector_fit),
+        "tamago_uboot_fit_sha256": sha256_bytes(tamago_fit),
+        "tamago_staging_sha256": {
+            rel: sha256_bytes(data) for rel, data in sorted(staged_files.items())
+        },
+    }
+    if splash_bytes is not None:
+        manifest_inputs["boot_splash_sha256"] = sha256_bytes(splash_bytes)
+
     manifest = {
         "format": 1,
         "status": "assembled",
@@ -557,26 +587,12 @@ def assemble(
         "image_sha256": sha256_file(disk),
         "layout": layout,
         "non_fat_digests": after_non_fat,
-        "inputs": {
-            "linux_image_sha256": sha256_file(linux_image),
-            "selector_uboot_fit_sha256": sha256_bytes(selector_fit),
-            "tamago_uboot_fit_sha256": sha256_bytes(tamago_fit),
-            "tamago_staging_sha256": {
-                rel: sha256_bytes(data) for rel, data in sorted(staged_files.items())
-            },
-        },
+        "inputs": manifest_inputs,
         "selector": selector_receipt["dualboot_selector"],
         "tamago_handoff": tamago_meta,
         "dualboot_files": {
             rel: {"bytes": len(data), "sha256": sha256_bytes(data)}
-            for rel, data in sorted(
-                {
-                    "u-boot.itb": selector_fit,
-                    "FES/LINUX.ITB": linux_fit,
-                    "FES/UPLOAD.BIN": tamago_fit,
-                    "FES/BOOT.CFG": boot_cfg,
-                }.items()
-            )
+            for rel, data in sorted(dualboot_writes.items())
         },
         "tamago_staged_files": {
             rel: {"bytes": len(data), "sha256": sha256_bytes(data)}
@@ -597,6 +613,7 @@ def parse_args(description):
     parser.add_argument("--selector-uboot-build", required=True, type=Path)
     parser.add_argument("--tamago-uboot-build", required=True, type=Path)
     parser.add_argument("--tamago-staging", type=Path)
+    parser.add_argument("--boot-splash", type=Path)
     parser.add_argument("--default-os", choices=("linux", "tamago"), default="linux")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
@@ -605,6 +622,7 @@ def parse_args(description):
         selector_uboot_build=args.selector_uboot_build,
         tamago_uboot_build=args.tamago_uboot_build,
         tamago_staging=args.tamago_staging,
+        boot_splash=args.boot_splash,
         default_os=args.default_os,
         output=args.output,
     )

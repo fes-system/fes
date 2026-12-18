@@ -505,9 +505,18 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 				return nil
 			})
 			if err != nil {
-				return programError(r, 409, "NATIVE_RETURN_FAILED", err.Error())
+				code := "NATIVE_RETURN_FAILED"
+				if b.service.Status().State == ProgramReady {
+					code = string(protocol.CodeSaveFailed)
+				}
+				return programError(r, 409, code, err.Error())
 			}
-		} else if v.State != ProgramReady {
+		} else if v.State == ProgramReady {
+			if err := b.service.FlushPendingPersistence(r.Context()); err != nil {
+				return programError(r, 409, string(protocol.CodeSaveFailed), err.Error())
+			}
+			b.session, b.play = ProgramSession{}, programPlay{}
+		} else {
 			return programError(r, 409, "NOT_READY", "native service is not ready")
 		}
 	}

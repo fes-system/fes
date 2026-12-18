@@ -1,7 +1,6 @@
 """Build a managed DE25 MENU shell with the headless Dreamcast diagnostic."""
 from argparse import ArgumentParser
 from contextlib import ExitStack
-from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -60,7 +59,7 @@ def validate_wet_wip_profile(profile, seed, options, *, action=None, package=Fal
     if mmu_off and (profile != WET_WIP_PROFILE or options.get("mmu_cam_m20k") or package or
                     action not in (None, "project", "synth") or
                     not (options.get("city_renderer", options.get("holly_city")) and
-                         options.get("minimal_scanout") and options.get("lean_telemetry") and
+                         options.get("lean_telemetry") and
                          (options.get("jtag_loader") is False or options.get("no_jtag_loader")))):
         raise ValueError("MMU-off requires the lean minimal City project or synthesis with the HPS-only loader")
     if profile is not None and (profile != WET_WIP_PROFILE or seed != WET_WIP_SEED or
@@ -87,8 +86,6 @@ GAPC_NATIVE_IP = (
     'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_scanout_pixel_reset.ip',
     'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_scanout_system_reset.ip',
     'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_scanout.ip',
-    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_ctrl_cdc.ip',
-    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_mem_cdc.ip',
     'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_scanout_guard.ip',
     'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_gdrom_clock.ip',
     'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_gdrom_reset.ip',
@@ -122,29 +119,11 @@ def reset_sdcs(*, jtag_loader=True):
     return RESET_SDCS if jtag_loader else tuple(name for name in RESET_SDCS if JTAG_LOADER_IP not in name)
 
 
-RESPONSE_FIFO_POLICY = "dreamcast-scanout-response-m20k-v1"
-PERIPHERAL = "peripheral_subsys/peripheral_subsys/"
-RESPONSE_FIFO_MODULE = "peripheral_subsys_altera_avalon_sc_fifo_1932_22gxxgi"
-RESPONSE_FIFO_MODEL = PERIPHERAL + f"altera_avalon_sc_fifo_1932/synth/{RESPONSE_FIFO_MODULE}.v"
-RESPONSE_FIFO_PARENT = (PERIPHERAL + "altera_mm_interconnect_1920/synth/"
-                        "peripheral_subsys_altera_mm_interconnect_1920_gskaniy.v")
-RESPONSE_FIFO_MODEL_SHA256 = "59f88c1bf872bc6cdfe2b1852bda13fc4cdb259f8c0d96e64530f71d057ff143"
-RESPONSE_FIFO_PARENT_SHA256 = "e1991140580c5e71f2db4ef713012943097dfdac332242562a7f5108fc384d38"
 HPS_READ_FIFO_POLICY = "dreamcast-hps-read-response-ram-v1"
 HPS_NI = "qsys_top/altera_merlin_axi_slave_ni_19135/synth/"
-HPS_READ_FIFO_WRAPPER = HPS_NI + "qsys_top_altera_merlin_axi_slave_ni_altera_avalon_sc_fifo_19135_tk4g2fi.v"
+HPS_READ_FIFO_WRAPPER = HPS_NI + "qsys_top_altera_merlin_axi_slave_ni_altera_avalon_sc_fifo_19135_vfga2oi.v"
 HPS_READ_FIFO_SOURCE_HASHES = {
-    HPS_READ_FIFO_WRAPPER: "7110bef3c734a17f5e3e7fadd79b03f71eb66a50f9793aee295389b602633818",
-    HPS_NI + "qsys_top_altera_merlin_axi_slave_ni_19135_s2jsurq.sv":
-        "a083fd14d1933b7bc38c51b29d0a491a87430e0bfb1a5670d81ad5d9dd20edb7",
-    "qsys_top/altera_mm_interconnect_1920/synth/qsys_top_altera_mm_interconnect_1920_j4hjxli.v":
-        "60bf2b6577ab5e33b67a2e7a70e251940e25fbdcd4b8bd6ff5081dba7e28b334",
-    "qsys_top/altera_avalon_sc_fifo_1932/synth/qsys_top_altera_avalon_sc_fifo_1932_22gxxgi.v":
-        "c564a429fc05dd521d9000ba7c696247266d952ab33103849f7e95dbc38b9881",
-}
-MINIMAL_HPS_READ_FIFO_WRAPPER = HPS_NI + "qsys_top_altera_merlin_axi_slave_ni_altera_avalon_sc_fifo_19135_vfga2oi.v"
-MINIMAL_HPS_READ_FIFO_SOURCE_HASHES = {
-    MINIMAL_HPS_READ_FIFO_WRAPPER: "1a809a5ad7109f32416416f0c9290c12be52aa98b098f471c91b770249f4aeb7",
+    HPS_READ_FIFO_WRAPPER: "1a809a5ad7109f32416416f0c9290c12be52aa98b098f471c91b770249f4aeb7",
     HPS_NI + "qsys_top_altera_merlin_axi_slave_ni_19135_p6utb6i.sv":
         "6839a3a5353c280f84287e960519c79ba73baf406925d8d19d04e12fce38293a",
     "qsys_top/altera_mm_interconnect_1920/synth/qsys_top_altera_mm_interconnect_1920_gxfm4ny.v":
@@ -155,7 +134,7 @@ MINIMAL_HPS_READ_FIFO_SOURCE_HASHES = {
 
 
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
-                 wip=False, *, minimal_scanout=False, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None,
+                 wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None,
                  mmu_cam_m20k=False, mmu_off=False, stub_serial=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False, aica_live_trace_ram=False,
                  wet_wip_profile=None, pfg_native_identity=None, city_renderer=False, city_preserve_ta_reset=False,
                  jtag_loader=True, lean_telemetry=False, no_user_break=False, cpu_hdmi=False):
@@ -185,14 +164,14 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         raise ValueError("Holly Gouraud reciprocal requires the streaming sampler")
     if gapc_diagnostic and not all((wip, gdrom, live_video, native_aica, aica_sdram, aica_audio)):
         raise ValueError("GAPC requires the managed boot, video, and audio diagnostic")
-    if minimal_scanout and wet_wip_profile is not None:
+    if wet_wip_profile is not None:
         captured = scanout.capture(revision, minimal_scanout=True, dreamcast_minimal_sdc=True)
     else:
-        captured = scanout.capture(revision, minimal_scanout=True) if minimal_scanout else scanout.capture(revision)
+        captured = scanout.capture(revision, minimal_scanout=True)
     fields = json.loads(menu.create_build_record(ROOT, repository, revision, tools, execution, captured))
     for key in ("minimal_scanout", "minimal_scanout_cdc_review_policy", "menu_scanout_reset"):
         fields["parameters"].pop(key, None)
-    if not minimal_scanout or gdrom:
+    if gdrom:
         fields["parameters"]["fifo_reset_sharing"] = menu.SHARED_FIFO_RESETS
     sh4 = dreamcast.RTL / "sh4"
     core_qsf = sh4 / (dreamcast.CORE + ".qsf")
@@ -291,17 +270,14 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         fields["parameters"]["dreamcast_aica_wave_service"] = "experimental-open-dma-v1"
         fields["parameters"]["dreamcast_gdrom_snapshot_storage"] = (
             dreamcast.gdrom_copy_publish.SNAPSHOT_STORAGE if gdrom_copy_publish_storage else dreamcast.GDROM_SNAPSHOT_STORAGE)
-    if minimal_scanout:
-        fields["parameters"]["minimal_scanout"] = True
-        # The wet sidecar reviews the Dreamcast reset and audio crossings
-        # together with its dedicated fitted scanout constraints.
-        if wet_wip_profile is None:
-            fields["parameters"]["minimal_scanout_cdc_review_policy"] = menu.min_scanout_findings.POLICY
+    fields["parameters"]["minimal_scanout"] = True
+    # The wet sidecar reviews the Dreamcast reset and audio crossings
+    # together with its dedicated fitted scanout constraints.
+    if wet_wip_profile is None:
+        fields["parameters"]["minimal_scanout_cdc_review_policy"] = menu.min_scanout_findings.POLICY
     if aica_wet_dsp:
         fields["parameters"]["dreamcast_aica_wet_dsp"] = "experimental-g2-wet-v1"
     if wip and gdrom and live_video and native_aica and aica_sdram:
-        if not minimal_scanout:
-            fields["parameters"]["dreamcast_response_fifo"] = RESPONSE_FIFO_POLICY
         fields["parameters"]["dreamcast_hps_read_fifo"] = cpu_capture.FIFO_POLICY if cpu_hdmi else HPS_READ_FIFO_POLICY
     if gapc_diagnostic:
         if not isinstance(synthesis_entrypoint_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", synthesis_entrypoint_sha256):
@@ -319,7 +295,7 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         fields["tools"]["pfg_native"] = pfg_native_identity
         fields["parameters"][WET_WIP_KEY] = wet_wip_profile
         fields["parameters"]["optimization_technique"] = signoff.WET_OPTIMIZATION_TECHNIQUE
-        if lean_telemetry and minimal_scanout and holly_city.soul_combat_source(closure):
+        if lean_telemetry and not jtag_loader and holly_city.soul_combat_source(closure):
             fields["parameters"][holly_city.SOUL_COMBAT_ROUTE_KEY] = holly_city.SOUL_COMBAT_ROUTE_VALUE
             fields["parameters"][SOUL_HOLD_KEY] = True
         fields["parameters"]["dreamcast_hps_io_compatibility"] = signoff.wet_hps_compat.POLICY
@@ -335,57 +311,17 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
     return encode_build_record(with_identities(fields, root=ROOT, policy=DESIGN_V2))
 
 
-def derive_response_fifo(scanout, project, original):
-    # The reviewed parent fixes all ports and parameters of the 274-bit,
-    # 193-entry packet FIFO, including its one-cycle empty latency.
-    model = checked_file(project, RESPONSE_FIFO_MODEL).read_bytes()
-    if (hashlib.sha256(original).hexdigest() != RESPONSE_FIFO_PARENT_SHA256 or
-            hashlib.sha256(model).hexdigest() != RESPONSE_FIFO_MODEL_SHA256):
-        raise ValueError("Dreamcast response FIFO generated source differs")
-    text = original.decode()
-    _, parameters = text.split(f"{RESPONSE_FIFO_MODULE} #(\n")
-    parameters, _ = parameters.split(") fes_mem_cdc_s0_agent_rsp_fifo (")
-    changed = scanout.replace_once(parameters, ".USE_MEMORY_BLOCKS   (0)", ".USE_MEMORY_BLOCKS   (1)")
-    return scanout.replace_once(text, parameters, changed).encode()
-
-
-def response_fifo_storage(scanout, directory, *, apply=False):
+def hps_read_fifo_storage(scanout, directory, *, apply=False):
     project = directory / "project"
-    parent = checked_file(project, RESPONSE_FIFO_PARENT)
-    original_path = checked_file(directory, "dreamcast-response-fifo-original.v")
-    original = (parent if apply else original_path).read_bytes()
-    derived = derive_response_fifo(scanout, project, original)
-    generation_path = directory / "generation.json"
-    generation = json.loads(generation_path.read_text())
-    receipt = {"policy": RESPONSE_FIFO_POLICY, "instance": "fes_mem_cdc_s0_agent_rsp_fifo",
-               "path": RESPONSE_FIFO_PARENT, "original_sha256": RESPONSE_FIFO_PARENT_SHA256,
-               "compiled_sha256": hashlib.sha256(derived).hexdigest(), "fifo_source": RESPONSE_FIFO_MODEL,
-               "fifo_source_sha256": RESPONSE_FIFO_MODEL_SHA256}
-    if apply:
-        if "dreamcast_response_fifo" in generation:
-            raise ValueError("Dreamcast response FIFO already selected")
-        with original_path.open("xb") as output:
-            output.write(original)
-        parent.write_bytes(derived)
-        generation["dreamcast_response_fifo"] = receipt
-        generation_path.write_text(json.dumps(generation, indent=2, sort_keys=True) + "\n")
-    elif parent.read_bytes() != derived or generation.get("dreamcast_response_fifo") != receipt:
-        raise ValueError("Dreamcast response FIFO source or generation receipt differs")
-
-
-def hps_read_fifo_storage(scanout, directory, *, apply=False, minimal_scanout=False):
-    wrapper_path = MINIMAL_HPS_READ_FIFO_WRAPPER if minimal_scanout else HPS_READ_FIFO_WRAPPER
-    sources = MINIMAL_HPS_READ_FIFO_SOURCE_HASHES if minimal_scanout else HPS_READ_FIFO_SOURCE_HASHES
-    project = directory / "project"
-    wrapper = checked_file(project, wrapper_path)
+    wrapper = checked_file(project, HPS_READ_FIFO_WRAPPER)
     original_path = checked_file(directory, "dreamcast-hps-read-fifo-original.v")
     original = (wrapper if apply else original_path).read_bytes()
-    # The generated parents select the registered 16-entry read
-    # queue (441 bits normally, 447 with minimal scanout).
-    # Change only the inner FIFO parameter to leave the AXI NI's
-    # separate R-channel logic and write queue on their existing paths.
-    for path, digest in sources.items():
-        source = original if path == wrapper_path else checked_file(project, path).read_bytes()
+    # The generated parent selects the registered 16-entry read queue
+    # (447 bits with minimal scanout). Change only the inner FIFO
+    # parameter to leave the AXI NI's separate R-channel logic and
+    # write queue on their existing paths.
+    for path, digest in HPS_READ_FIFO_SOURCE_HASHES.items():
+        source = original if path == HPS_READ_FIFO_WRAPPER else checked_file(project, path).read_bytes()
         if hashlib.sha256(source).hexdigest() != digest:
             raise ValueError(f"Dreamcast HPS read FIFO generated source differs: {path}")
     derived = scanout.replace_once(original.decode(), ".USE_MEMORY_BLOCKS   (USE_MEMORY_BLOCKS),",
@@ -394,7 +330,7 @@ def hps_read_fifo_storage(scanout, directory, *, apply=False, minimal_scanout=Fa
     generation = json.loads(generation_path.read_text())
     key = "dreamcast_hps_read_fifo"
     receipt = {"policy": HPS_READ_FIFO_POLICY, "instance": "read_rsp_fifo.my_altera_avalon_sc_fifo_rd",
-               "path": wrapper_path, "source_sha256": sources,
+               "path": HPS_READ_FIFO_WRAPPER, "source_sha256": HPS_READ_FIFO_SOURCE_HASHES,
                "compiled_sha256": hashlib.sha256(derived).hexdigest()}
     if apply:
         if key in generation:
@@ -448,7 +384,7 @@ set_interface_property fes_gdrom_media EXPORT_OF subsys_periph.fes_gdrom_media
     return scanout.replace_once(top, "qsys_top soc_inst (\n", nets + "qsys_top soc_inst (\n" + connection)
 
 
-def verify_gdrom_route(project, hps, *, minimal_scanout=False, cpu_hdmi=False):
+def verify_gdrom_route(project, hps, *, cpu_hdmi=False):
     sopc = ET.parse(project / "qsys_top/qsys_top.sopcinfo")
     gdrom_offset = 0x10440 if cpu_hdmi else 0x10400
     for master, slave, offset in (
@@ -458,7 +394,7 @@ def verify_gdrom_route(project, hps, *, minimal_scanout=False, cpu_hdmi=False):
         if (len(routes) != 1 or routes[0].get("kind") != "avalon" or routes[0].get("start") != master or
                 int(routes[0].findtext("parameter[@name='baseAddress']/value") or "-1", 0) != offset):
             raise ValueError("Dreamcast GD-ROM LW bridge route differs")
-    master = "subsys_periph_fes_scanout.avm" if minimal_scanout else "subsys_periph_fes_mem_cdc.m0"
+    master = "subsys_periph_fes_scanout.avm"
     window = "subsys_periph_fes_win_cdc.m0" if cpu_hdmi else None
     handoff = hps.verify_scanout_memory_handoff(project, window, scanout_master=master)
     regions = [r for r in handoff["peripheral_slave_map"] if r["base"] == gdrom_offset]
@@ -1026,7 +962,7 @@ def gapc_audio_pll_bytes(archive):
 
 
 def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False,
-            wip=False, *, minimal_scanout=False, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, gapc_build_id=None,
+            wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, gapc_build_id=None,
             mmu_cam_m20k=False, mmu_off=False, stub_serial=False, icache_validity_tdp=False, icache_validity_build_id=None, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False,
             holly_gouraud_build_id=None, gdrom_copy_publish_storage=False, gdrom_copy_publish_build_id=None,
             aica_live_trace_ram=False, aica_live_trace_build_id=None, wet_wip_profile=None, city_renderer=False,
@@ -1108,8 +1044,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                                (b"\x00" + wet_wip_profile.encode() if wet_wip_profile else b"")).hexdigest()[:32])
     selected, combined, hps, display = scanout.prepare(
         archive, output / "managed", revision, hps_first=True, linux_dma=True, package_build_id=build_id,
-        minimal_scanout=minimal_scanout, window=cpu_hdmi,
-        **({"dreamcast_minimal_sdc": True} if minimal_scanout and wet_wip_profile is not None else {}))
+        minimal_scanout=True, window=cpu_hdmi,
+        **({"dreamcast_minimal_sdc": True} if wet_wip_profile is not None else {}))
     directory = selected / "combined/hps"
     project = directory / "project"
     local = project / "dreamcast"
@@ -1192,7 +1128,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     assignments.append(f'set_global_assignment -name OPTIMIZATION_MODE "{OPTIMIZATION_MODE}"')
     if wet_wip_profile is not None:
         assignments.append(f"set_global_assignment -name OPTIMIZATION_TECHNIQUE {signoff.WET_OPTIMIZATION_TECHNIQUE}")
-    if wet_wip_profile is not None and lean_telemetry and minimal_scanout:
+    if wet_wip_profile is not None and lean_telemetry and not jtag_loader:
         gdrom_sha = hashlib.sha256((local / "fes_dreamcast_gdrom.sv").read_bytes()).hexdigest()
         soul_route = (any(gdrom_sha == sources[holly_city.SOUL_COMBAT_GDROM] for sources in
                           (holly_city.SOUL_PERSPECTIVE_SOURCES, holly_city.SOUL_REGION_SERVICE_SOURCES)) or
@@ -1249,7 +1185,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
         scanout.managed_fabric_helper(directory).add_wet_audio_reference(project)
     if city_preserve_ta_reset:
         qsf += "\n".join(holly_city.TA_RESET_ASSIGNMENTS) + "\n"
-    if minimal_scanout and wet_wip_profile is not None:
+    if wet_wip_profile is not None:
         # Keep each HDMI bit on its own terminal output register. Moving
         # logic across the gate also changes its asynchronous reset loads.
         for bit in range(24):
@@ -1334,8 +1270,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
             dreamcast.gdrom_copy_publish.SNAPSHOT_STORAGE if gdrom_copy_publish_storage else dreamcast.GDROM_SNAPSHOT_STORAGE)
     if gdrom:
         receipt["dreamcast"]["gdrom_integration_sha256"] = hps.digest(project / "integrate-mailbox.tcl")
-        if minimal_scanout:
-            receipt["scanout"]["shared_fifo_resets"] = scanout.SHARED_FIFO_RESETS
+        receipt["scanout"]["shared_fifo_resets"] = scanout.SHARED_FIFO_RESETS
     if aica_sdram:
         receipt["dreamcast"]["aica_wave_memory"] = "2 MiB board SDRAM, 50 MHz, shared DE25 PHY"
         board = project / "fes_mailbox/fes_de25_scanout_board.v"
@@ -1532,10 +1467,10 @@ def verify_wet_wip_inputs(project, fields):
     receipt = inputs["dreamcast"]
     identity = build_identity(encode_build_record(fields))
     tcl = (project / "integrate-mailbox.tcl").read_text()
-    minimal = fields['parameters'].get('minimal_scanout', False)
-    if inputs["scanout"].get("minimal_scanout", False) is not minimal:
+    if (fields["parameters"].get("minimal_scanout") is not True or
+            inputs["scanout"].get("minimal_scanout") is not True):
         raise ValueError("scanout selection differs from the wet build record")
-    if (not signoff.record_wet_profile(fields, diagnostic_minimal=minimal) or
+    if (not signoff.record_wet_profile(fields, diagnostic_only=True) or
             receipt.get(WET_WIP_KEY) != WET_WIP_PROFILE or
             inputs["scanout"].get("build_id") != identity or
             re.findall(r"^set_instance_parameter_value fes_scanout BUILD_ID (\S+)$", tcl, re.M) != ["0x" + identity]):
@@ -1630,8 +1565,7 @@ def build(args, scanout, archive, output):
         env = menu.execution_environment(Path(home), tools, license_file=args.license_file)
         execution = menu.execution_inputs(tools, env)
         record_args = (scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video, args.wip)
-        record_options = dict(minimal_scanout=getattr(args, "minimal_scanout", False),
-                native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio,
+        record_options = dict(native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio,
                               aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
                               gapc_diagnostic=args.gapc_diagnostic, synthesis_entrypoint_sha256=synthesis_sha,
                               gapc_av_pll_sha256=gapc_av_pll_sha, mmu_cam_m20k=args.mmu_cam_m20k, mmu_off=getattr(args, "mmu_off", False), stub_serial=getattr(args, "stub_serial", False),
@@ -1656,7 +1590,6 @@ def build(args, scanout, archive, output):
                 holly_gouraud_build_id=identity if holly_gouraud_reciprocal else None,
                 gapc_diagnostic=args.gapc_diagnostic,
                 gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
-                minimal_scanout=getattr(args, "minimal_scanout", False),
                 native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
                 mmu_cam_m20k=args.mmu_cam_m20k, mmu_off=getattr(args, "mmu_off", False), stub_serial=getattr(args, "stub_serial", False), holly_stream_reciprocal=args.holly_stream_reciprocal,
                 holly_gouraud_reciprocal=holly_gouraud_reciprocal,
@@ -1711,18 +1644,15 @@ def build(args, scanout, archive, output):
                 verify_icache_validity_inputs(local.parent, fields, staged_qsf=staged_qsf)
             parameters = fields["parameters"]
             fifo_recipes = (
-                ("dreamcast_response_fifo", RESPONSE_FIFO_POLICY, response_fifo_storage),
                 (cpu_capture.WRITE_FIFO_KEY, cpu_capture.WRITE_FIFO_POLICY, cpu_capture.write_response_storage),
-                ("dreamcast_hps_read_fifo", HPS_READ_FIFO_POLICY,
-                 partial(hps_read_fifo_storage, minimal_scanout=parameters.get("minimal_scanout") is True)),
+                ("dreamcast_hps_read_fifo", HPS_READ_FIFO_POLICY, hps_read_fifo_storage),
             )
             generated_fifos = [storage for key, policy, storage in fifo_recipes if parameters.get(key) == policy]
             for storage in generated_fifos:
                 storage(scanout, selected / "combined/hps", apply=True)
                 storage(scanout, selected / "combined/hps")
             if args.gdrom:
-                verify_gdrom_route(local.parent, hps, minimal_scanout=getattr(args, "minimal_scanout", False),
-                                   **({"cpu_hdmi": True} if cpu_hdmi else {}))
+                verify_gdrom_route(local.parent, hps, **({"cpu_hdmi": True} if cpu_hdmi else {}))
             if cpu_hdmi:
                 proof = cpu_capture.verify_generated(dreamcast, scanout, hps, local.parent)
                 (output / "cpu-hdmi-window.json").write_text(json.dumps(proof, indent=2, sort_keys=True) + "\n")
@@ -1848,7 +1778,7 @@ def build(args, scanout, archive, output):
             for storage in generated_fifos:
                 storage(scanout, selected / "combined/hps")
             if args.gdrom:
-                verify_gdrom_route(local.parent, hps, minimal_scanout=getattr(args, "minimal_scanout", False))
+                verify_gdrom_route(local.parent, hps)
             timing_path = output / "timing.json"
             timing = menu.timing_evidence(selected)
             timing_path.write_text(json.dumps(timing, indent=2, sort_keys=True) + "\n")
@@ -1956,7 +1886,6 @@ def parse_args(argv=None):
     parser.add_argument("--seed", type=int)
     parser.add_argument("--license-file", type=Path)
     parser.add_argument("--package", action="store_true", help="Export a private volatile-load package after signoff")
-    parser.add_argument("--minimal-scanout", action="store_true", help="Use the direct clk_sys scanout master")
     parser.add_argument("--gdrom", action="store_true", help="Add the private HPS read-only GD-ROM transport")
     parser.add_argument("--native-aica", action="store_true", help="Enable the fabric ARM/AICA boot endpoint")
     parser.add_argument("--aica-sdram", action="store_true", help="Route the fabric AICA wave memory to board SDRAM")
@@ -1998,7 +1927,7 @@ def parse_args(argv=None):
     if args.cpu_hdmi:
         args.mmu_off = True
     wet = args.wet_wip_profile is not None
-    if args.mmu_off and (not (wet and args.holly_city and args.minimal_scanout and
+    if args.mmu_off and (not (wet and args.holly_city and
                                   args.lean_telemetry and args.no_jtag_loader) or
                          args.action not in {"project", "synth"}):
         parser.error("--mmu-off requires lean minimal City project or synthesis with the HPS-only loader")
@@ -2077,7 +2006,6 @@ def main():
     else:
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dreamcast.HERE, text=True).strip()
         prepare(scanout, output, archive, revision, args.seed, gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
-                minimal_scanout=getattr(args, "minimal_scanout", False),
                 native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
                 gapc_diagnostic=args.gapc_diagnostic, mmu_cam_m20k=args.mmu_cam_m20k, mmu_off=getattr(args, "mmu_off", False), stub_serial=getattr(args, "stub_serial", False),
                 icache_validity_tdp=args.icache_validity_tdp,

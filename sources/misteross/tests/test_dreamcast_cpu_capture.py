@@ -73,7 +73,7 @@ class WriteResponseStorageTests(unittest.TestCase):
 
 class CpuHdmiProfileTests(unittest.TestCase):
     def test_cpu_hdmi_defaults_to_direct_translation_with_ram_write_fifo(self):
-        flags = [*OPTS, *WET, "--holly-city", "--minimal-scanout", "--lean-telemetry", "--no-jtag-loader"]
+        flags = [*OPTS, *WET, "--holly-city", "--lean-telemetry", "--no-jtag-loader"]
         native = managed.parse_args(["synth", *flags])
         self.assertFalse(native.mmu_off)
         self.assertTrue(native.mmu_cam_m20k)
@@ -81,7 +81,7 @@ class CpuHdmiProfileTests(unittest.TestCase):
         self.assertTrue(selected.mmu_off)
         self.assertFalse(selected.mmu_cam_m20k)
         record, wet, _ = records()
-        parameters = json.loads(record(**wet, minimal_scanout=True, lean_telemetry=True,
+        parameters = json.loads(record(**wet, lean_telemetry=True,
                                        jtag_loader=False, mmu_off=True, mmu_cam_m20k=False,
                                        cpu_hdmi=True))["parameters"]
         self.assertEqual(parameters[managed.dreamcast.MMU_OFF_KEY], managed.dreamcast.MMU_OFF_POLICY)

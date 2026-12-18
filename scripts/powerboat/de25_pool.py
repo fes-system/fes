@@ -687,6 +687,21 @@ def _kit_tokens(board: dict) -> set[str]:
     return {serial, board["kit_id"], _short_for(serial)}
 
 
+_NAME_SERIAL = re.compile(r"^(\S+)\s*\((\S+)\)$")
+
+
+def _names_this_kit(value: str, accept: set[str]) -> bool:
+    """True when ``value`` names this kit, alone or as ``NAME (SERIAL)``.
+
+    Both halves of ``NAME (SERIAL)`` must name this kit, so ``J8G (TRWU8CBL)``
+    matches neither kit.
+    """
+    if value in accept:
+        return True
+    match = _NAME_SERIAL.match(value)
+    return bool(match) and match.group(1) in accept and match.group(2) in accept
+
+
 def _verdict_matches_kit(board: dict, verdict: dict) -> bool:
     """True when every kit identity the verdict names is this board.
 
@@ -701,7 +716,7 @@ def _verdict_matches_kit(board: dict, verdict: dict) -> bool:
     if not named:
         return False
     accept = _kit_tokens(board)
-    return all(value in accept for value in named)
+    return all(_names_this_kit(value, accept) for value in named)
 
 
 def _verified_restore(board: dict, run_dir: Path | str | None, *,

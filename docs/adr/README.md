@@ -18,10 +18,11 @@ This directory records lasting architectural and project-structure decisions for
 | [0003](0003-tenfoot-sole-interactive-ui.md) | Standardize on Tenfoot as the Sole Interactive UI | Accepted |
 | [0004](0004-de25-tamago-primary-linux-backup.md) | Treat Bare-Metal TamaGo as Primary DE25 OS Path with Linux Backup | Accepted |
 | [0005](0005-new-org-fresh-repositories.md) | Publish FES from Fresh Repositories in a New GitHub Organization | Accepted |
-| [0006](0006-platform-monorepo-and-satellite-repositories.md) | Keep One Platform Monorepo; Split Only Catalog, Website and Toolchain Forks | Accepted |
+| [0006](0006-platform-monorepo-and-satellite-repositories.md) | Keep One Platform Monorepo; Split Only Catalog, Website and Toolchain Forks | Accepted; native cores superseded by 0013 |
 | [0007](0007-core-release-is-a-signed-catalog-entry.md) | A Release Is a Signed Catalog Entry with a Readable Version | Accepted |
 | [0008](0008-core-type-abi-lock.md) | Lock Core-Type ABIs: Additive Within a Major, Two Majors Supported | Accepted |
 | [0009](0009-release-channels-and-cadence.md) | Release Channels and Cadence | Accepted |
 | [0010](0010-signing-key-hierarchy.md) | Signing Key Hierarchy | Accepted |
 | [0011](0011-mister-ports-as-forks.md) | MiSTer Ports Are Pinned Forks Built Against One DE25 MiSTer Shell | Accepted |
 | [0012](0012-os-images-follow-update-channels.md) | OS Images Follow Update Channels | Accepted |
+| [0013](0013-native-cores-in-family-repositories.md) | Native Cores Move to Per-Family Repositories Pinned Like Ports | Accepted |

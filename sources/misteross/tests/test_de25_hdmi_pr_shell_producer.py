@@ -78,8 +78,8 @@ class ProducerUnitTests(unittest.TestCase):
 
     def test_selected_personas_and_control_build_id(self):
         self.assertEqual(
-            producer.selected_personas('apple2,c64,atari_st,riscv,pcxt,486sx,idle,spectrum,pong,zx81'),
-            ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum', 'c64', 'pcxt', 'atari_st', 'apple2'),
+            producer.selected_personas('pc286,apple2,c64,atari_st,riscv,pcxt,486sx,idle,spectrum,pong,zx81'),
+            ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum', 'c64', 'pcxt', 'atari_st', 'apple2', 'pc286'),
         )
         self.assertEqual(producer.selected_personas(['idle', 'pong', 'riscv']), ('idle', 'pong', 'riscv'))
         self.assertEqual(producer.selected_personas(['idle', 'zx81']), ('idle', 'zx81'))
@@ -163,7 +163,7 @@ class ProducerUnitTests(unittest.TestCase):
         for tool in producer.PERSONA_TOOL_ROOTS:
             self.assertIn(tool, json.loads(small)['source_inputs'])
             self.assertNotIn(tool, static_full['source_inputs'])
-        persona_words = ('pc386', 'zx81', '486', 'pong', 'riscv', 'spectrum', 'c64', 'atari', 'fes_pr_')
+        persona_words = ('pc386', 'zx81', '486', 'pong', 'riscv', 'spectrum', 'c64', 'atari', 'apple2', 'pc286', 'fes_pr_')
         self.assertEqual([path for path in static_full['source_inputs']
                           if any(word in path for word in persona_words)], [])
         other_execution = {'version': 2, 'toolchain': 'quartus', 'kernel': 'other-host'}
@@ -185,7 +185,7 @@ class ProducerUnitTests(unittest.TestCase):
         self.assertEqual(a, b)
         decoded = json.loads(a)
         self.assertEqual(decoded['parameters']['contract'], producer.CONTRACT)
-        self.assertEqual(decoded['parameters']['personas'], 'idle,zx81,486sx,pong,riscv,spectrum,c64,pcxt,atari_st,apple2')
+        self.assertEqual(decoded['parameters']['personas'], 'idle,zx81,486sx,pong,riscv,spectrum,c64,pcxt,atari_st,apple2,pc286')
         closure = set(decoded['source_inputs'])
         from boards.de25nano.pc386 import build as pc386_build
         from boards.de25nano.zx81 import firmware as zx81_firmware
@@ -276,6 +276,12 @@ class ProducerUnitTests(unittest.TestCase):
             'cores/fes-common/rtl/cpu6502/cpu6502.v',
             'cores/fes-common/rtl/fes_video_part_direct.v',
             'cores/fes-common/generated/fes_video_part.vh',
+            'boards/de25nano/hdmi_pr_shell/persona_pc286_wrapper.v',
+            'boards/de25nano/hdmi_pr_shell/persona_pc286_b2.sdc',
+            'boards/de25nano/producers/hdmi_pr_personas/persona_pc286.py',
+            'cores/fes-pc286/rtl/pc286_system.sv',
+            'cores/fes-pc286/firmware.lock',
+            'scripts/pc286_pipeline.py',
         ):
             self.assertIn(required, closure)
         with self.assertRaises(BuildError):
@@ -900,6 +906,28 @@ class ProducerUnitTests(unittest.TestCase):
                         )),
                     ],
                     cwd=st_dir,
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+
+        with self.subTest(file='persona_pc286_wrapper.v'):
+            with tempfile.TemporaryDirectory() as temp:
+                pc286_dir, rtl_files, include_flags = self._prepare_pc286_behavioral(Path(temp))
+                res = subprocess.run(
+                    [
+                        'verilator', *lint_config(), '--lint-only', '-Wall',
+                        '-Wno-DECLFILENAME', '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL',
+                        '-Wno-UNUSEDPARAM', '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND',
+                        '-Wno-BLKSEQ', '-Wno-CASEINCOMPLETE', '-Wno-SYNCASYNCNET',
+                        str(MISTEROSS / 'cores/fes-pc386/sim/pc386.vlt'),
+                        str(MISTEROSS / 'cores/fes-pc286/sim/pc286.vlt'),
+                        *include_flags,
+                        f'-I{pc286_dir}',
+                        '-DQUARTUS=1',
+                        '--top-module', 'hdmi_pr_realcore_slot_pc286',
+                        *rtl_files,
+                    ],
+                    cwd=pc286_dir,
                     capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
@@ -2862,6 +2890,253 @@ int main(int argc, char** argv) {
             )
             self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
             self.assertIn('PASS apple2_pr_slot', res.stdout)
+
+    @staticmethod
+    def _prepare_pc286_behavioral(work: Path):
+        import importlib.util
+        from scripts import pc286_diagnostic as diag
+
+        def load_mod(rel: str, name: str):
+            spec = importlib.util.spec_from_file_location(name, MISTEROSS / rel)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        p286 = load_mod('boards/de25nano/producers/hdmi_pr_personas/persona_pc286.py', 'test_persona_pc286')
+        derive = load_mod('boards/de25nano/pc386/derive.py', 'test_pc386_derive')
+
+        stage_dir = work / 'fes_pc286'
+        stage_dir.mkdir(parents=True, exist_ok=True)
+        rom_hex = stage_dir / 'pc286-rom.hex'
+        rom_hex.write_text('00000000000000000000000000000000\n' * 6144, encoding='utf-8')
+
+        storage_derived, _ = derive.retarget_storage(
+            (MISTEROSS / 'cores/fes-common/rtl/fes_computer_storage.v').read_bytes()
+        )
+        ata_derived, _ = derive.retarget_ata((MISTEROSS / 'cores/fes-pc386/rtl/pc386_ata.sv').read_bytes())
+        rtc_derived, _ = derive.retarget_rtc((MISTEROSS / 'cores/fes-pc386/rtl/pc386_rtc.sv').read_bytes())
+        presenter_derived = p286._retarget_presenter_loaded(
+            derive, (MISTEROSS / 'cores/fes-pc386/rtl/pc386_presenter.sv').read_bytes()
+        )
+        derived_map = {
+            'cores/fes-common/rtl/fes_computer_storage.v': storage_derived,
+            'cores/fes-pc386/rtl/pc386_ata.sv': ata_derived,
+            'cores/fes-pc386/rtl/pc386_rtc.sv': rtc_derived,
+            'cores/fes-pc386/rtl/pc386_presenter.sv': presenter_derived,
+            'cores/fes-pc286/rtl/pc286_at.sv': p286.retarget_pc286_at(
+                (MISTEROSS / 'cores/fes-pc286/rtl/pc286_at.sv').read_bytes()
+            ),
+            'cores/fes-pc286/rtl/pc286_machine.sv': p286.retarget_pc286_machine(
+                (MISTEROSS / 'cores/fes-pc286/rtl/pc286_machine.sv').read_bytes()
+            ),
+            'cores/fes-pc286/rtl/pc286_system.sv': p286.retarget_pc286_system(
+                (MISTEROSS / 'cores/fes-pc286/rtl/pc286_system.sv').read_bytes(),
+                rom_hex=rom_hex.as_posix(),
+            ),
+        }
+        drop = {
+            'cores/fes-pc386/rtl/pc386_plane_bridge.sv',
+            'cores/fes-pc386/rtl/pc386_disk.sv',
+            'cores/fes-common/rtl/fes_display_plane.v',
+            'cores/fes-common/rtl/fes_display_cdc.v',
+            'cores/fes-menu/rtl/fes_menu_control.v',
+            'cores/fes-menu/rtl/fes_menu_video.v',
+            'cores/fes-menu/rtl/fes_menu_reader.v',
+        }
+        rtl_files: list[str] = []
+        for path in diag.CPU:
+            rtl_files.append(str(MISTEROSS / path))
+        for path in diag.MACHINE:
+            if path in drop:
+                continue
+            if path in derived_map:
+                out_file = stage_dir / Path(path).name
+                out_file.write_bytes(derived_map[path])
+                rtl_files.append(str(out_file))
+            else:
+                rtl_files.append(str(MISTEROSS / path))
+        rtl_files.append(str(MISTEROSS / 'boards/de25nano/pc386/pc386_de25_ata_paged.sv'))
+
+        guard_derived, _ = derive.retarget_window_guard(
+            (MISTEROSS / 'cores/fes-common/rtl/fes_hps_ddr_guard.v').read_bytes()
+        )
+        (stage_dir / 'fes_hps_ddr_guard.v').write_bytes(guard_derived)
+        rtl_files.append(str(stage_dir / 'fes_hps_ddr_guard.v'))
+        for rel in (
+            'boards/de25nano/pc386/fes_de25_hps_window.v',
+            'boards/de25nano/pc386/fes_de25_window_arbiter.v',
+            'boards/de25nano/pc386/fes_de25_window_unpack.v',
+            'boards/de25nano/hdmi_pr_shell/persona_pc286_wrapper.v',
+        ):
+            rtl_files.append(str(MISTEROSS / rel))
+
+        include_flags = [
+            *(f'-I{MISTEROSS / inc}' for inc in diag.INCLUDES),
+            f'-I{MISTEROSS / "boards/de25nano/pc386/generated"}',
+        ]
+        return stage_dir, rtl_files, include_flags
+
+    def test_pc286_and_486sx_retarget_and_pc286_pr_slot_sim(self):
+        import importlib.util
+
+        def load_mod(rel: str, name: str):
+            spec = importlib.util.spec_from_file_location(name, MISTEROSS / rel)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        derive = load_mod('boards/de25nano/pc386/derive.py', 'test_pc386_derive_retarget')
+        p486 = load_mod('boards/de25nano/producers/hdmi_pr_personas/persona_486sx.py', 'test_persona_486sx')
+        machine_486 = p486._retarget_pr_machine(
+            derive, (MISTEROSS / 'cores/fes-pc386/rtl/pc386_machine.sv').read_bytes()
+        )
+        self.assertIn(b'pc386_presenter presenter (', machine_486)
+        self.assertIn(b'.suppress_ddr(suppress_presenter),', machine_486)
+        pres_486 = p486._retarget_presenter_loaded(
+            derive, (MISTEROSS / 'cores/fes-pc386/rtl/pc386_presenter.sv').read_bytes()
+        )
+        self.assertIn(b'loaded_report_gap', pres_486)
+
+        if shutil.which('verilator') is None:
+            self.skipTest('verilator unavailable')
+
+        pc286_tb = r'''
+#include "Vhdmi_pr_realcore_slot_pc286.h"
+#include "verilated.h"
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+
+[[noreturn]] static void fail(const char* msg, uint64_t tick) {
+    std::fprintf(stderr, "FAIL[pc286] tick=%llu: %s\n", static_cast<unsigned long long>(tick), msg);
+    std::exit(1);
+}
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    auto* top = new Vhdmi_pr_realcore_slot_pc286;
+    top->clk = 0;
+    top->reset = 1;
+    top->pixel_clk = 0;
+    top->pixel_reset_n = 0;
+    top->pr_req = 0;
+    top->pr_address = 0;
+    top->gpo = 0;
+    top->win_grant_valid = 1;
+    top->win_waitrequest = 0;
+    top->win_readdata = {};
+    top->win_readdatavalid = 0;
+    top->win_writeresponsevalid = 0;
+    top->eval();
+
+    uint64_t next_sys = 0, next_pix = 0, tick = 0;
+    bool saw_ddr_clear = false;
+    auto step_tick = [&]() {
+        if (next_sys <= next_pix) {
+            next_sys += 5000;
+            top->clk = !top->clk;
+            if (top->clk && top->win_write && top->win_address == 0x04000000u) {
+                saw_ddr_clear = true;
+            }
+        } else {
+            next_pix += 6734;
+            top->pixel_clk = !top->pixel_clk;
+        }
+        top->eval();
+        ++tick;
+    };
+    auto run_sys_cycles = [&](uint64_t cycles) {
+        int prev = top->clk;
+        for (uint64_t i = 0; i < cycles;) {
+            step_tick();
+            if (top->clk && !prev) ++i;
+            prev = top->clk;
+        }
+    };
+
+    run_sys_cycles(16);
+    top->reset = 0;
+    top->pixel_reset_n = 1;
+    run_sys_cycles(16);
+
+    top->pr_address = 0;
+    top->pr_req = 1;
+    bool got_id = false;
+    for (int i = 0; i < 16; ++i) {
+        run_sys_cycles(1);
+        if (top->pr_rsp_valid) {
+            if (top->pr_rsp_data != 0xc003000bu) fail("PR ID mismatch", tick);
+            got_id = true;
+            break;
+        }
+    }
+    top->pr_req = 0;
+    if (!got_id) fail("PR ID missing", tick);
+
+    bool toggle = false;
+    auto gp = [&](uint32_t op, uint32_t idx, uint32_t arg) -> uint16_t {
+        toggle = !toggle;
+        top->gpo = (toggle ? 0x80000000u : 0u) | (op << 24) | (idx << 16) | (arg & 0xffffu);
+        for (int i = 0; i < 8192; ++i) {
+            run_sys_cycles(1);
+            const uint32_t w = top->gpi;
+            if ((w >> 24) == 0xf5 && (((w >> 23) & 1u) == static_cast<uint32_t>(toggle))) {
+                if (w & 0x400000u) fail("GP command rejected", tick);
+                return static_cast<uint16_t>(w);
+            }
+        }
+        fail("GP exchange timed out", tick);
+    };
+
+    if (gp(1, 0, 0) != 0x4546) fail("identity magic mismatch", tick);
+    if (gp(1, 4, 0) != 4) fail("ABI tag mismatch", tick);
+    if (gp(1, 5, 0) != 1 || gp(1, 6, 0) != 1) fail("ABI version mismatch", tick);
+    if (gp(1, 7, 0) != 0x3009u) fail("low capabilities mismatch", tick);
+    if (gp(1, 16, 0) != 0x0101u) fail("high capabilities mismatch", tick);
+    if (gp(1, 8, 0) != 0x0000u || gp(1, 14, 0) != 0x03c0u || gp(1, 15, 0) != 0x0b00u)
+        fail("build_id words mismatch", tick);
+
+    gp(2, 0, 0);
+    gp(2, 0, 1);
+    run_sys_cycles(64);
+    if (!saw_ddr_clear) fail("pc286_memory did not initiate DDR clear after execution release", tick);
+
+    std::printf("PASS pc286_pr_slot id=0xc003000b caps=0x01013009 ddr_clear=1\n");
+    delete top;
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            pc286_dir, rtl_files, include_flags = self._prepare_pc286_behavioral(work)
+            tb_path = work / 'pc286_tb.cpp'
+            tb_path.write_text(pc286_tb, encoding='utf-8')
+            subprocess.run(
+                [
+                    'verilator', *lint_config(), '--cc', '--exe', '--build', '-O2', '-Wall',
+                    '-Wno-DECLFILENAME', '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL',
+                    '-Wno-UNUSEDPARAM', '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND',
+                    '-Wno-BLKSEQ', '-Wno-CASEINCOMPLETE', '-Wno-SYNCASYNCNET',
+                    str(MISTEROSS / 'cores/fes-pc386/sim/pc386.vlt'),
+                    str(MISTEROSS / 'cores/fes-pc286/sim/pc286.vlt'),
+                    *include_flags,
+                    f'-I{pc286_dir}',
+                    '-DQUARTUS=1',
+                    '--top-module', 'hdmi_pr_realcore_slot_pc286',
+                    '--Mdir', str(work / 'obj-pc286'),
+                    *rtl_files,
+                    str(tb_path),
+                ],
+                cwd=pc286_dir,
+                check=True, capture_output=True, text=True,
+            )
+            res = subprocess.run(
+                [str(work / 'obj-pc286' / 'Vhdmi_pr_realcore_slot_pc286')],
+                cwd=pc286_dir,
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+            self.assertIn('PASS pc286_pr_slot', res.stdout)
 
 
 if __name__ == '__main__':

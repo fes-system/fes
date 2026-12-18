@@ -106,6 +106,8 @@ def main(argv=None):
         DUALBOOT_DIR / "dualboot_abi.h",
         HERE / "trampoline_core.h",
         HERE / "trampoline_core.c",
+        HERE / "trampoline_splash.h",
+        HERE / "trampoline_splash.c",
         HERE / "trampoline.c",
         HERE / "trampoline.S",
         HERE / "trampoline.ld",
@@ -136,6 +138,7 @@ def main(argv=None):
         str(HERE / "trampoline.S"),
         str(HERE / "trampoline.c"),
         str(HERE / "trampoline_core.c"),
+        str(HERE / "trampoline_splash.c"),
         str(FW_DIR / "nano_cold.c"),
     ]
     cmd = [
