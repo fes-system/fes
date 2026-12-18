@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "7cb59b1d68d5ce13aae5bea594420aa3fd4a58c4",
+  "source_revision": "5f04b52341cb80a85c4941802c2817d59a615182",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -120,7 +120,7 @@
     "sources/libmister-runtime/src/native/media_data.hpp": "ce77016f8230fd07725cb59ba5733f81b4fe663e6ec44ee7f161ba9d9444c0b2",
     "sources/libmister-runtime/src/native/platform.hpp": "2b49e4ee2cce88c0505a3e092f7100ad4d453f2167efbd17d1adabb6b574c359",
     "sources/misteross/boards/de25nano/link-proof/zx81-computer/client.cpp": "4bf3c2d58ee6ed7600bf3c61bd8e12612f263800d8bfa9add0515ed2fc68203d",
-    "sources/misteross/boards/de25nano/link-proof/zx81-computer/proof.py": "b29c5b535994b0b0a7ae52a3e7e866bd1f3fbd1e314ed16f85e7ce8e53e7661e",
+    "sources/misteross/boards/de25nano/link-proof/zx81-computer/proof.py": "31e984726b9d1b7149028943fa13056e4260866429660d423d44723b24473395",
     "sources/misteross/boards/de25nano/link-proof/zx81-computer/server.cpp": "c9b4fee734531a435edb8bebaeedabc027a915aa47bd36eba5348b50b4142909",
     "sources/misteross/boards/de25nano/link-proof/zx81-computer/sim.hpp": "f0a6c1a98ab7822fcec7a1eb54e70da6a3082ff3f8b99a4820ae45799fe3e49f",
     "sources/misteross/boards/de25nano/link-proof/zx81-computer/sim_top.v": "1626f02019a4be46227c8cba800db273dfc44d2e47ec3e2e9f2d80fd16c4a9ba",
@@ -322,7 +322,7 @@
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
     "client-native": "8fd7c7c3ff3116d4489b1adde1a450135f4d8164eaac5a96ce82e75f514316f4",
-    "Vfes_de25_combined_sim": "3d891e5ff2a7e16f6b6878978cc03910d58da15a5838dc7b3aaf4bce54596637",
+    "Vfes_de25_combined_sim": "b8b397a948f733414ec953a61ce0de1f6cad5c5e1a09073059f4d4a7a878c449",
     "client-aarch64": "848adb3e5335ec90e6ffef560e803da42e62b5a93da9c3e77fabd68e3b2d3855"
   },
   "physical_PR": "selection-mux-model-only",
