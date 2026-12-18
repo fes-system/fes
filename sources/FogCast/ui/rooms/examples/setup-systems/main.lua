@@ -208,31 +208,41 @@ local function fetch(refresh)
   end)
 end
 
+-- row_settled says whether every job a row asked for has ended (ready,
+-- failed or canceled) and none is still being queued.
+local function row_settled(row)
+  if row.pending > 0 then return false end
+  for _, id in ipairs(row.jobs) do
+    local j = jobs[id]
+    if not j or (j.phase ~= "ready" and j.phase ~= "failed" and j.phase ~= "canceled") then
+      return false
+    end
+  end
+  return true
+end
+
 -- row_state is a row's install progress from its jobs: "", "Queued",
--- "N%", "Installed" or "Failed".
+-- "N%", "Installed" or "Failed". A row with a failed job still shows its
+-- progress until every other job has ended too.
 local function row_state(row)
-  if #row.errors > 0 then return "Failed" end
-  if #row.jobs == 0 then return row.pending > 0 and "Queued" or "" end
-  local done, got, total = 0, 0, 0
+  if #row.jobs == 0 and #row.errors == 0 then return row.pending > 0 and "Queued" or "" end
+  local done, failed, got, total = 0, #row.errors > 0, 0, 0
   for _, id in ipairs(row.jobs) do
     local j = jobs[id]
     if j then
-      if j.phase == "failed" or j.phase == "canceled" then return "Failed" end
+      if j.phase == "failed" or j.phase == "canceled" then failed = true end
       if j.phase == "ready" then done = done + 1 end
       got, total = got + (j.downloaded or 0), total + (j.total or 0)
     end
   end
-  if done == #row.jobs and row.pending == 0 then return "Installed" end
+  if row_settled(row) then return failed and "Failed" or "Installed" end
   if total > 0 and got > 0 then return math.floor(got * 100 / total) .. "%" end
   return "Queued"
 end
 
 local function check_done()
   for _, row in ipairs(ROWS) do
-    if row.ticked then
-      local st = row_state(row)
-      if st ~= "Installed" and st ~= "Failed" then return end
-    end
+    if row.ticked and not row_settled(row) then return end
   end
   phase = "done"
   section, btn_focus = "buttons", 1

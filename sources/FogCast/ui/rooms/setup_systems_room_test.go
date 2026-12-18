@@ -1,9 +1,11 @@
 package rooms
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSetupSystemsRoomListsFamiliesAndInstallsTicked(t *testing.T) {
@@ -67,4 +69,63 @@ func TestSetupSystemsRoomTicksAndUnticks(t *testing.T) {
 	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Install 1") })
 	inst.Input("sort")
 	stepUntil(t, inst, func(f Frame) bool { return !strings.Contains(frameText(f), "Install 1") })
+}
+
+// numberedStarterCatalogSvc gives each starter game its own job id.
+type numberedStarterCatalogSvc struct {
+	*fakeCatalogSvc
+	starter []string
+}
+
+func (f *numberedStarterCatalogSvc) InstallStarterGame(_ context.Context, sourceID, gameID string) (CatalogJobItem, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.starter = append(f.starter, sourceID+":"+gameID)
+	return CatalogJobItem{ID: "game-" + gameID, Kind: "starter-game", TargetID: gameID, Phase: "queued"}, nil
+}
+
+func TestSetupSystemsRoomWaitsForEveryJobBeforeDone(t *testing.T) {
+	svc := &numberedStarterCatalogSvc{fakeCatalogSvc: &fakeCatalogSvc{snap: CatalogSnapshot{
+		CanInstallStarterGames: true,
+		Sources:                []CatalogSourceItem{{ID: "official", Official: true}},
+		Cores:                  []CatalogCoreItem{{SourceID: "official", CoreID: "mister.nes", System: "nes", FamilyID: "nes", Label: "NES", Status: "ready"}},
+		StarterGames: []CatalogStarterGameItem{
+			{SourceID: "official", ID: "thwaite", Name: "Thwaite", System: "nes"},
+			{SourceID: "official", ID: "concentration-room", Name: "Concentration Room", System: "nes"},
+		},
+	}}}
+	inst := newRoom(t, examplePack(t, "example.setup-systems"), Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Install 1 + 2") })
+	setJobs := func(jobs ...CatalogJobItem) {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		svc.snap.Jobs = jobs
+	}
+	// One game fails while the other is still downloading.
+	setJobs(CatalogJobItem{ID: "job-1", Kind: "core", Phase: "ready"},
+		CatalogJobItem{ID: "game-thwaite", Kind: "starter-game", Phase: "failed"},
+		CatalogJobItem{ID: "game-concentration-room", Kind: "starter-game", Phase: "downloading", Downloaded: 1, Total: 4})
+	inst.Input("select")
+	now := time.Unix(1000, 0)
+	var text string
+	for i := 0; i < 400; i++ { // a little over six seconds of polling
+		now = now.Add(16 * time.Millisecond)
+		text = frameText(inst.Step(now))
+		if inst.Err() != nil {
+			t.Fatal(inst.Err())
+		}
+	}
+	if strings.Contains(text, "Done.") || strings.Contains(text, "Failed") || !strings.Contains(text, "25%") {
+		t.Fatalf("finished before every job ended:\n%s", text)
+	}
+	setJobs(CatalogJobItem{ID: "job-1", Kind: "core", Phase: "ready"},
+		CatalogJobItem{ID: "game-thwaite", Kind: "starter-game", Phase: "failed"},
+		CatalogJobItem{ID: "game-concentration-room", Kind: "starter-game", Phase: "ready"})
+	stepUntil(t, inst, func(f Frame) bool {
+		text := frameText(f)
+		return strings.Contains(text, "Done.") && strings.Contains(text, "Failed")
+	})
 }
