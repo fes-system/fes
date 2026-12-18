@@ -543,7 +543,11 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertIn("always @(posedge s1_clk) mid_div <= ~mid_div;", pll_v)
         self.assertIn(".refclk(mid_div), .rst(hvio_rst), .locked(hvio_locked)", pll_v)
         self.assertIn(".pll2_locked(1'b1)", pll_v)
-        self.assertIn("assign locked = s1_ready & cfg_init_done & hvio_locked;", pll_v)
+        self.assertIn("always @(posedge refclk) ready_q <= s1_ready & cfg_init_done;", pll_v)
+        self.assertIn("always @(posedge outclk_0 or negedge hvio_locked)", pll_v)
+        self.assertIn("locked_sync <= {locked_sync[0], ready_q};", pll_v)
+        self.assertIn("assign locked = locked_sync[1];", pll_v)
+        self.assertNotIn("s1_ready & cfg_init_done & hvio_locked", pll_v)
         self.assertIn("assign reconfig_from_pll = {54'd0, s1_ready, hvio_locked, avl_rdata};", pll_v)
         self.assertIn(".RECAL_ON_INIT(1'b1)", cfg_v)
         self.assertIn(".ref_ready(reconfig_from_pll[9])", cfg_v)
@@ -834,6 +838,350 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
         probe = build.port_spec(HERE / "sim/sdram_probe", "mister.sdram-probe")
         self.assertEqual(build.sdram_read_multicycle(probe.PORT_SDRAM[1], "t"), (1, 0, True))
         self.assertIn(b"-fall_to $sdram_controller", probe.sdc_bytes(shell_sources()))
+
+    def test_core_pll_wrappers_synchronise_locked_across_all_modes(self):
+        import shutil
+        import subprocess
+        sources = shell_sources()
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            (root / "rtl/pll_cfg.v").write_text("module pll_cfg; endmodule\n")
+            (root / "rtl/pll_cfg").mkdir(parents=True, exist_ok=True)
+            (root / "rtl/pll_cfg/pll_cfg_0002.v").write_text("altera_pll_reconfig u();\n")
+            (root / "rtl/pll.v").write_text(
+                "module pll (input wire refclk, input wire rst, output wire outclk_0, "
+                "output wire outclk_1, output wire locked, "
+                "input wire [63:0] reconfig_to_pll, output wire [63:0] reconfig_from_pll);\nendmodule\n"
+            )
+            (root / "Core.sv").write_text(
+                "module emu;\n" + TIE_OFFS +
+                "wire [63:0] reconfig_to_pll, reconfig_from_pll;\n"
+                "pll pll (.refclk(CLK_50M), .reconfig_to_pll(reconfig_to_pll), .reconfig_from_pll(reconfig_from_pll));\n"
+                "pll_cfg pll_cfg (.mgmt_clk(CLK_50M));\nendmodule\n"
+            )
+            (root / "rtl/pll/pll_0002.v").write_text(
+                'altera_pll #(.fractional_vco_multiplier("false"), .reference_clock_frequency("50.0 MHz"), '
+                '.number_of_clocks(2), .output_clock_frequency0("50.000000 MHz"), '
+                '.phase_shift0("0 ps"), .duty_cycle0(50), .output_clock_frequency1("25.000000 MHz"), '
+                '.phase_shift1("0 ps"), .duty_cycle1(50)) altera_pll_i ();\n'
+            )
+            reconf_nostage1 = build.port_spec(root, "mister.core")
+        with tempfile.TemporaryDirectory() as directory:
+            cascade = build.port_spec(tree(directory), "mister.core")
+            (Path(directory) / "rtl/pll.v").write_text(
+                "module pll (input wire refclk, input wire rst, output wire outclk_0, output wire locked);\nendmodule\n"
+            )
+            (Path(directory) / "rtl/pll/pll_0002.v").write_text(
+                'altera_pll #(.fractional_vco_multiplier("true"), .reference_clock_frequency("50.0 MHz"), '
+                '.number_of_clocks(1), .output_clock_frequency0("12.288000 MHz"), '
+                '.phase_shift0("0 ps"), .duty_cycle0(50)) altera_pll_i ();\n'
+            )
+            cdiv = build.port_spec(Path(directory), "mister.core", pll_mode="hvio-cdiv")
+        with tempfile.TemporaryDirectory() as directory:
+            nes_root = nes_shaped_port(directory)
+            nes_profiles(nes_root)
+            reconf_stage1 = build.port_spec(nes_root, "mister.nes-shaped")
+
+        has_verilator = shutil.which("verilator") is not None
+        stubs = (
+            "module fes_mister_core_pll_s1(input wire refclk, input wire rst, output wire outclk_0, output wire locked);\n"
+            "  assign outclk_0 = refclk; assign locked = !rst;\nendmodule\n"
+            "module fes_mister_core_pll_s2(input wire refclk, input wire rst, input wire permit_cal, output wire locked, output wire outclk_0, output wire outclk_1);\n"
+            "  assign outclk_0 = refclk; assign outclk_1 = refclk; assign locked = !rst & permit_cal;\nendmodule\n"
+            "module fes_mister_core_pll_hvio(\n"
+            "  input wire refclk, input wire rst, output wire locked,\n"
+            "  input wire [8:0] core_avl_address, input wire core_avl_clk, input wire core_avl_read,\n"
+            "  output wire [7:0] core_avl_readdata, input wire core_avl_write, input wire [7:0] core_avl_writedata,\n"
+            "  output wire outclk_0, output wire outclk_1, output wire outclk_2\n"
+            ");\n"
+            "  /* verilator lint_off UNUSEDSIGNAL */ wire _u = ^{refclk, rst, core_avl_address, core_avl_clk, core_avl_read, core_avl_write, core_avl_writedata}; /* verilator lint_on UNUSEDSIGNAL */\n"
+            "  assign outclk_0 = refclk; assign outclk_1 = refclk; assign outclk_2 = refclk;\n"
+            "  assign locked = !rst; assign core_avl_readdata = 8'd0;\nendmodule\n"
+        )
+
+        for mode, spec, expected_snippet in (
+            ("cascade", cascade, "always @(posedge outclk_0 or negedge s2_locked)"),
+            ("hvio-cdiv", cdiv, "locked_sync <= {locked_sync[0], init_done};"),
+            ("hvio-reconfig-stage1", reconf_stage1, "locked_sync <= {locked_sync[0], ready_q};"),
+            ("hvio-reconfig-nostage1", reconf_nostage1, "locked_sync <= {locked_sync[0], 1'b1};"),
+        ):
+            with self.subTest(mode=mode):
+                files, _ = build.component_files(spec, sources)
+                pll_v = files["port/sys/fes_mister_core_pll.v"].decode()
+                self.assertIn("(* async_reg = \"true\"", pll_v)
+                self.assertIn("reg [1:0] locked_sync = 2'b00;", pll_v)
+                self.assertIn("assign locked = locked_sync[1];", pll_v)
+                self.assertIn(expected_snippet, pll_v)
+                if mode.startswith("hvio-reconfig"):
+                    self.assertNotIn("hvio_locked)\n    assign locked", pll_v)
+                    self.assertIn("hvio_locked, avl_rdata};", pll_v)
+                if has_verilator:
+                    with tempfile.TemporaryDirectory() as d:
+                        d_path = Path(d)
+                        wrapper = d_path / "fes_mister_core_pll.v"
+                        wrapper.write_text(pll_v)
+                        stub_path = d_path / "stubs.v"
+                        stub_path.write_text(stubs)
+                        rtl_args = [str(wrapper), str(stub_path)]
+                        for key, text in files.items():
+                            if key.startswith("port/sys/fes_") and key != "port/sys/fes_mister_core_pll.v":
+                                p = d_path / Path(key).name
+                                p.write_bytes(text)
+                                rtl_args.append(str(p))
+                        lint = subprocess.run(
+                            ["verilator", "--lint-only", "-Wall", "-Wno-DECLFILENAME", "-Wno-SYNCASYNCNET",
+                             "-Wno-PINCONNECTEMPTY", "-Wno-PINMISSING", "-Wno-UNUSEDSIGNAL",
+                             "--top-module", "fes_mister_core_pll", *rtl_args],
+                            capture_output=True, text=True,
+                        )
+                        self.assertEqual(lint.returncode, 0, lint.stderr)
+
+    def test_shell_sdc_audio_and_locked_sync_across_all_pll_modes(self):
+        import shutil
+        import subprocess
+        if shutil.which("tclsh") is None:
+            self.skipTest("tclsh not installed")
+        base = "soc_inst|subsys_periph|fes_scanout|fes_scanout"
+        sdc_text = (HERE / "mister-shell-clocks.sdc").read_text()
+
+        def run_sdc(mode_regs, mode_pins):
+            reg_map = {
+                f"{base}|core_reset_source": ["core_reset_source"],
+                f"{base}|exec_reset_source": ["exec_reset_source"],
+                f"{base}|gp_crossing|request_toggle": ["r0"],
+                f"{base}|gp_crossing|request_seen": ["r1"],
+                f"{base}|gp_crossing|reply_toggle": ["r2"],
+                f"{base}|gp_crossing|reply_seen": ["r3"],
+                f"{base}|video_ready_source": ["r4"],
+                f"{base}|capture|pic_valid_r": ["r5"],
+                f"{base}|capture|reset_source": ["r6"],
+                f"{base}|capture|wr_toggle": ["r7"],
+                f"{base}|capture|rd_ack": ["r8"],
+                f"{base}|display|memory|hdmi_vsync_toggle": ["r9"],
+                f"{base}|display|memory|hdmi_line16_toggle": ["r10"],
+                f"{base}|window_control|drained_source": ["r11"],
+                f"{base}|window_control|held_source": ["r12"],
+                f"{base}|window_control|fault_request": ["r13"],
+                f"{base}|window_control|fault_ack": ["r14"],
+                f"{base}|window_control|granted": ["r15"],
+                f"{base}|window_control|clear_toggle": ["r16"],
+                f"{base}|audio_toggle": ["audio_toggle"],
+                f"{base}|audio_seen": ["audio_seen"],
+                f"{base}|emu|*|video_calc|vid_htime[*]": ["w0"],
+                f"{base}|emu|*|video_calc|dout[*]": ["d0"],
+                f"{base}|gp_crossing|request_payload[*]": ["p" + str(i) for i in range(32)],
+                f"{base}|gp_crossing|core_gpo[*]": ["c" + str(i) for i in range(32)],
+                f"{base}|gp_crossing|reply_payload[*]": ["q" + str(i) for i in range(32)],
+                f"{base}|gp_crossing|gpi[*]": ["g" + str(i) for i in range(32)],
+                f"{base}|capture|desc_eof": ["ce0"],
+                f"{base}|capture|desc_y[*]": ["cy" + str(i) for i in range(30)],
+                f"{base}|capture|rd_eof": ["re0"],
+                f"{base}|capture|rd_y[*]": ["ry" + str(i) for i in range(30)],
+                f"{base}|capture|pic_w_r[*]": ["pw" + str(i) for i in range(20)],
+                f"{base}|transport|picture_q[*]": ["pq" + str(i) for i in range(20)],
+                f"{base}|core_signed": [f"{base}|core_signed"],
+                f"{base}|core_left[*]": [f"{base}|core_left[{i}]" for i in range(16)],
+                f"{base}|core_right[*]": [f"{base}|core_right[{i}]" for i in range(16)],
+                f"{base}|signed_q": [f"{base}|signed_q"],
+                f"{base}|left_q[*]": [f"{base}|left_q[{i}]" for i in range(16)],
+                f"{base}|right_q[*]": [f"{base}|right_q[{i}]" for i in range(16)],
+                f"{base}|window_control|base_lo[*]": ["wb" + str(i) for i in range(20)],
+                f"{base}|window_control|base_machine[*]": ["wm" + str(i) for i in range(20)],
+                f"{base}|window_control|fault_launch[*]": ["wf" + str(i) for i in range(5)],
+                f"{base}|window_control|machine_fault[*]": ["wfq" + str(i) for i in range(5)],
+                "fes_audio_inst|audio|held_sample[*]": ["hs"],
+                "fes_audio_inst|audio|pcm[*]": ["pc"],
+                "fes_audio_inst|audio|request": ["ar"],
+                "fes_audio_inst|audio|acknowledge": ["aa"],
+                "fes_video_inst|fault": ["vf"],
+                "fes_audio_inst|mute": ["am"],
+                "fes_audio_inst|audio|lock_meta": ["lm"],
+                "fes_audio_inst|audio|lock_sync": ["ls"],
+                "fes_audio_inst|audio|serializer|phase[1]": ["ph1"],
+                "fes_audio_inst|audio|serializer|phase[7]": ["ph7"],
+                "fes_audio_inst|audio|serializer|sdata": ["sd"],
+                "fes_machine_pll|machine_pll|tennm_ph2_iopll~pll_ctrl_reg": ["ml"],
+                **mode_regs,
+            }
+            pin_map = {
+                f"{base}|core_reset_sync[0]|d": ["cr0d"],
+                f"{base}|gp_crossing|request_sync[0]|d": ["gr0d"],
+                f"{base}|gp_crossing|request_echo[0]|d": ["ge0d"],
+                f"{base}|gp_crossing|reply_sync[0]|d": ["gp0d"],
+                f"{base}|gp_crossing|reply_echo[0]|d": ["gpe0d"],
+                f"{base}|transport|video_ready_sync[0]|d": ["vr0d"],
+                f"{base}|transport|picture_valid_sync[0]|d": ["pv0d"],
+                f"{base}|capture|vid_reset_sync[0]|d": ["cvr0d"],
+                f"{base}|capture|rd_toggle_sync[0]|d": ["crt0d"],
+                f"{base}|capture|wr_ack_sync[0]|d": ["cwa0d"],
+                f"{base}|display|execution_sync[0]|d": ["de0d"],
+                f"{base}|hdmi_vsync_sync[0]|d": ["hv0d"],
+                f"{base}|hdmi_line16_sync[0]|d": ["hl0d"],
+                f"{base}|window_control|drained_sync[0]|d": ["wd0d"],
+                f"{base}|window_control|held_sync[0]|d": ["wh0d"],
+                f"{base}|window_control|fault_request_sync[0]|d": ["wfr0d"],
+                f"{base}|window_control|fault_ack_sync[0]|d": ["wfa0d"],
+                f"{base}|window_control|granted_sync[0]|d": ["wg0d"],
+                f"{base}|window_control|clear_sync[0]|d": ["wc0d"],
+                f"{base}|audio_toggle_sync[0]|d": ["at0d"],
+                f"{base}|audio_ack_sync[0]|d": ["aa0d"],
+                f"{base}|link|out_vs_sync[0]|d": ["ov0d"],
+                f"{base}|emu|*|video_calc|vs_sync|d": ["vcs"],
+                f"{base}|emu|*|video_calc|hs_sync|d": ["hcs"],
+                f"{base}|emu|*|video_calc|de_sync|d": ["dcs"],
+                f"{base}|emu|*|video_calc|vs_hdmi_sync|d": ["vhcs"],
+                "fes_audio_inst|audio|request_meta|d": ["rmd"],
+                "fes_audio_inst|audio|ack_meta|d": ["amd"],
+                "fes_audio_inst|fault_sync[0]|d": ["fsd"],
+                "fes_audio_inst|audio|hold_meta|d": ["hmd"],
+                "fes_audio_inst|audio|lock_meta|aclr": ["lmclr"],
+                "fes_audio_inst|audio|lock_sync|aclr": ["lsclr"],
+                "fes_audio_inst|audio|serializer|phase[1]|clk": ["p1c"],
+                "fes_audio_inst|audio|serializer|phase[1]|q": ["p1q"],
+                "fes_audio_inst|audio|serializer|phase[7]|clk": ["p7c"],
+                "fes_audio_inst|audio|serializer|phase[7]|q": ["p7q"],
+                **mode_pins,
+            }
+            with tempfile.TemporaryDirectory() as d:
+                d_path = Path(d)
+                (d_path / "clocks.sdc").write_text("# stub clocks.sdc\n")
+                (d_path / "mister-shell-clocks.sdc").write_text(sdc_text)
+                lines = ["array set ::_REGS_LUT {", *(
+                    "  {" + k + "} {" + " ".join("{" + x + "}" for x in v) + "}" for k, v in reg_map.items()
+                ), "}", "array set ::_PINS_LUT {", *(
+                    "  {" + k + "} {" + " ".join("{" + x + "}" for x in v) + "}" for k, v in pin_map.items()
+                ), "}"]
+                tcl = "\n".join(lines) + r"""
+proc 0 {} {return {[0]}}
+proc * {} {return {[*]}}
+proc _resolve {arrName args} {
+    upvar #0 $arrName lut
+    set out {}
+    set pats [lindex $args end]
+    foreach p $pats {
+        if {[info exists lut($p)]} {
+            foreach item $lut($p) {lappend out $item}
+        }
+    }
+    return $out
+}
+proc get_registers {args} {return [_resolve ::_REGS_LUT {*}$args]}
+proc get_keepers {args} {return [_resolve ::_REGS_LUT {*}$args]}
+proc get_pins {args} {return [_resolve ::_PINS_LUT {*}$args]}
+proc get_ports {args} {return [lindex $args end]}
+proc get_fanouts {col} {return {}}
+proc foreach_in_collection {var col body} {}
+proc get_node_info {args} {return ""}
+proc get_collection_size {col} {return [llength $col]}
+proc set_false_path {args} {lappend ::CALLS [list set_false_path $args]}
+proc set_net_delay {args} {lappend ::CALLS [list set_net_delay $args]}
+proc set_data_delay {args} {lappend ::CALLS [list set_data_delay $args]}
+proc set_max_skew {args} {lappend ::CALLS [list set_max_skew $args]}
+proc set_max_delay {args} {lappend ::CALLS [list set_max_delay $args]}
+proc set_min_delay {args} {lappend ::CALLS [list set_min_delay $args]}
+proc set_multicycle_path {args} {lappend ::CALLS [list set_multicycle_path $args]}
+proc create_generated_clock {args} {}
+proc set_output_delay {args} {}
+set ::CALLS {}
+source [file join [file dirname [info script]] mister-shell-clocks.sdc]
+foreach c $::CALLS {puts $c}
+"""
+                script = d_path / "run.tcl"
+                script.write_text(tcl)
+                res = subprocess.run(["tclsh", str(script)], text=True, capture_output=True, timeout=10)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                return res.stdout.splitlines()
+
+        # Verify all 5 PLL modes execute cleanly and emit exact locked_sync / audio_sample constraints.
+        single_out = run_sdc({}, {})
+        self.assertTrue(any("audio_toggle_sync0|d" in l or "at0d" in l for l in single_out))
+        self.assertTrue(any("aa0d" in l for l in single_out))
+        audio_mc = [l for l in single_out if "set_multicycle_path" in l and f"{base}|signed_q" in l]
+        self.assertEqual(len(audio_mc), 1, single_out)
+        self.assertFalse(any("set_min_delay" in l and f"{base}|signed_q" in l for l in single_out))
+        self.assertFalse(any("locked_sync" in l for l in single_out))
+
+        for mode, regs, pins, expect_from in (
+            ("cascade",
+             {f"{base}|emu|*|u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg": ["s1l"],
+              f"{base}|emu|*|u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg": ["s2l"],
+              f"{base}|emu|*|u_casc|pll1_lock_sync[0]": ["p1"],
+              f"{base}|emu|*|u_casc|pll2_lock_sync[0]": ["p2"],
+              f"{base}|emu|*|u_casc|cascade_locked": ["casc_locked_reg"]},
+             {f"{base}|emu|*|u_casc|rst_sync[*]|aclr": ["cr"],
+              f"{base}|emu|*|locked_sync[*]|aclr": ["ls_aclr0", "ls_aclr1"],
+              f"{base}|emu|*|locked_sync[0]|d": ["ls0_d"]},
+             "casc_locked_reg"),
+            ("hvio-cdiv",
+             {f"{base}|emu|*|u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg": ["hl"],
+              f"{base}|emu|*|u_avl|lock_sync[0]": ["al"],
+              f"{base}|emu|*|u_avl|init_done": ["avl_init_reg"]},
+             {f"{base}|emu|*|dps_rst_sync[*]|aclr": ["dr"],
+              f"{base}|emu|*|locked_sync[*]|aclr": ["ls_aclr0", "ls_aclr1"],
+              f"{base}|emu|*|locked_sync[0]|d": ["ls0_d"]},
+             "avl_init_reg"),
+            ("hvio-reconfig-stage1",
+             {f"{base}|emu|*|u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg": ["hl"],
+              f"{base}|emu|*|u_reconfig|lock_sync[0]": ["rl"],
+              f"{base}|emu|*|ready_q": ["ready_q_reg"]},
+             {f"{base}|emu|*|u_casc|rst_sync[*]|aclr": ["cr"],
+              f"{base}|emu|*|locked_sync[*]|aclr": ["ls_aclr0", "ls_aclr1"],
+              f"{base}|emu|*|locked_sync[0]|d": ["ls0_d"]},
+             "ready_q_reg"),
+            ("hvio-reconfig-nostage1",
+             {f"{base}|emu|*|u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg": ["hl"],
+              f"{base}|emu|*|u_reconfig|lock_sync[0]": ["rl"]},
+             {f"{base}|emu|*|locked_sync[*]|aclr": ["ls_aclr0", "ls_aclr1"],
+              f"{base}|emu|*|locked_sync[0]|d": ["ls0_d"]},
+             None),
+        ):
+            with self.subTest(mode=mode):
+                out = run_sdc(regs, pins)
+                self.assertTrue(any("set_false_path" in l and "ls_aclr0" in l for l in out))
+                d_cuts = [l for l in out if "set_false_path" in l and "ls0_d" in l]
+                if expect_from is None:
+                    self.assertEqual(d_cuts, [])
+                else:
+                    self.assertEqual(len(d_cuts), 1)
+                    self.assertIn(expect_from, d_cuts[0])
+
+    def test_signoff_bases_cover_audio_sample_crossings_and_hold_multicycle(self):
+        from boards.de25nano.scanout import machine_findings as mf
+        sdc_text = (HERE / "mister-shell-clocks.sdc").read_text()
+        prefix = "soc_inst|subsys_periph|fes_scanout|fes_scanout|"
+        core_clk = prefix + "emu|pll|u_hvio|fes_mister_core_pll_hvio_outclk0"
+        machine_clk = "fes_machine_pll|machine_pll_refclk"
+        cdc = (
+            "Status: Failed\n"
+            "; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ; High ; 1 ; 0 ; synchronizer ;\n"
+            "; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ;\n"
+            "; From ; To ; From Clock ; To Clock ; Synchronizer Chain Length ; Waived ;\n"
+            f"; {prefix}core_signed {prefix}core_left[0] ; {prefix}signed_q {prefix}left_q[0] ; {core_clk} ; {machine_clk} ; 1 ; ;\n"
+        )
+        tmc19 = (
+            "Status: Failed\n"
+            "; TMC-20019 - Hold Multicycle Exceptions Found Without Setup Multicycle ; Medium ; 1 ; 0 ; timing ;\n"
+            "; TMC-20019 - Hold Multicycle Exceptions Found Without Setup Multicycle ;\n"
+            "; Exception ; Message ; Waived ;\n"
+            f"; -from [get_registers {{{prefix}core_signed {prefix}core_left[*] {prefix}core_right[*]}}] -to [get_registers {{{prefix}signed_q {prefix}left_q[*] {prefix}right_q[*]}}] ; "
+            "Hold multicycle for this path exists but no setup multicycle was set. ; ;\n"
+        )
+        tmc21 = (
+            "Status: Failed\n"
+            "; TMC-20021 - Max Delay Exceptions Found Without Min Delay ; Medium ; 1 ; 0 ; timing ;\n"
+            "; TMC-20021 - Max Delay Exceptions Found Without Min Delay ;\n"
+            "; Exception ; Message ; Waived ;\n"
+            f"; -from [get_registers {{{prefix}core_signed {prefix}core_left[*] {prefix}core_right[*]}}] -to [get_registers {{{prefix}signed_q {prefix}left_q[*] {prefix}right_q[*]}}] ; "
+            "Max delay for this path exists but no min delay was set. ; ;\n"
+        )
+        audio_bases = [b for b in signoff_bases.BASES if b["name"].startswith("audio-sample")]
+        entries = mf.review(cdc + tmc19 + tmc21, sdc_text, audio_bases, mf.PORT_POLICY)
+        by_rule = {e["id"]: {g["name"]: g["rows"] for g in e["groups"] if g["rows"]} for e in entries}
+        self.assertEqual(by_rule, {
+            "CDC-50001": {"audio-sample": 1},
+            "TMC-20019": {"audio-sample-hold-multicycle": 1},
+            "TMC-20021": {"audio-sample-max-delay-no-min": 1},
+        })
 
 
 if __name__ == "__main__":

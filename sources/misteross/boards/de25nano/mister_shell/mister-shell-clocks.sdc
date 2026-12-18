@@ -35,6 +35,8 @@ foreach {label source head} {
     window_fault_ack {window_control|fault_ack} {window_control|fault_ack_sync[0]}
     window_granted {window_control|granted} {window_control|granted_sync[0]}
     window_clear {window_control|clear_toggle} {window_control|clear_sync[0]}
+    audio_toggle {audio_toggle} {audio_toggle_sync[0]}
+    audio_ack {audio_seen} {audio_ack_sync[0]}
 } {
     set launches [get_registers "${base}|${source}"]
     set first_d [get_pins -compatibility_mode -nocase "${base}|${head}|d"]
@@ -110,6 +112,7 @@ foreach {label source sink minimum maximum} {
     capture_desc {capture|desc_eof capture|desc_bank capture|desc_y[*] capture|desc_w[*] capture|desc_h[*] capture|desc_beats[*]}
         {capture|rd_eof capture|rd_bank capture|rd_y[*] capture|rd_w[*] capture|rd_h[*] capture|rd_beats[*]} 30 39
     picture_size {capture|pic_w_r[*] capture|pic_h_r[*]} {transport|picture_q[*]} 18 24
+    audio_sample {core_signed core_left[*] core_right[*]} {signed_q left_q[*] right_q[*]} 33 33
     window_base {window_control|base_lo[*] window_control|base_lo[*]~DUPLICATE*} {window_control|base_machine[*]} 20 64
     window_fault_record {window_control|fault_launch[*]} {window_control|machine_fault[*]} 5 5
 } {
@@ -129,10 +132,10 @@ foreach {label source sink minimum maximum} {
     set_data_delay 10.000 -from $launches -to $captures
     set_max_skew 10.000 -from $launches -to $captures
     set_max_delay 10.000 -from $launches -to $captures
-    if {[string match gp_* $label] || $label eq "capture_desc"} {
-        # The GP and capture-line transfers are enabled only after the toggle's
-        # two-stage synchronizer, so the payload is held steady across two
-        # receiving clock edges. The core's IOPLL takes CLK_50M through the
+    if {[string match gp_* $label] || $label eq "capture_desc" || $label eq "audio_sample"} {
+        # The GP, capture-line, and audio-sample transfers are enabled only after
+        # the toggle's two-stage synchronizer, so the payload is held steady across
+        # two receiving clock edges. The core's IOPLL takes CLK_50M through the
         # core clock network, so its tree arrives 3-5 ns after CLOCK1_50/clk_sys
         # and a zero hold bound cannot be padded at every corner. Hold is checked
         # one receiving edge earlier instead (set_min_delay would override this).
@@ -141,21 +144,6 @@ foreach {label source sink minimum maximum} {
         set_min_delay 0.000 -from $launches -to $captures
     }
 }
-
-# AUDIO_L/R/S as sys_top takes them: the shell registers them in the core's
-# I/O clock, then samples those into the machine clock by a plain register
-# stage. A sample can mix two adjacent core samples; the skew bound keeps that
-# to one machine-clock edge in a million. The later stages stay timed.
-set audio_launch [get_registers [list "${base}|core_left[*]" "${base}|core_right[*]" "${base}|core_signed"]]
-set audio_capture [get_registers [list "${base}|left_q[*]" "${base}|right_q[*]" "${base}|signed_q"]]
-if {[get_collection_size $audio_launch] != 33 || [get_collection_size $audio_capture] != 33} {
-    error "DE25 MiSTer shell audio capture endpoints changed"
-}
-set_net_delay -max 10.000 -from $audio_launch -to $audio_capture
-set_data_delay 10.000 -from $audio_launch -to $audio_capture
-set_max_skew 10.000 -from $audio_launch -to $audio_capture
-set_max_delay 10.000 -from $audio_launch -to $audio_capture
-set_min_delay 0.000 -from $audio_launch -to $audio_capture
 
 # The peripheral reset asserts no machine-clock state here: the core's reset
 # is the RUN synchronizer above. The shared PCM and I2S constraints follow,
@@ -288,10 +276,24 @@ unset hvio_lock_cut
 foreach pat {
     {u_casc|rst_sync[*]}
     {dps_rst_sync[*]}
+    {locked_sync[*]}
 } {
     set clr [get_pins -compatibility_mode -nocase -nowarn [list "${base}|emu|*|${pat}|aclr" "${base}|emu|*|${pat}|clrn"]]
     if {[get_collection_size $clr] > 0} {
         set_false_path -to $clr
+    }
+}
+set locked_first_d [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|locked_sync\[0\]|d"]
+if {[get_collection_size $locked_first_d] > 0} {
+    set ready_launch [get_registers -nowarn "${base}|emu|*|ready_q"]
+    set casc_launch [get_registers -nowarn "${base}|emu|*|u_casc|cascade_locked"]
+    set avl_launch [get_registers -nowarn "${base}|emu|*|u_avl|init_done"]
+    if {[get_collection_size $ready_launch] > 0} {
+        set_false_path -from $ready_launch -to $locked_first_d
+    } elseif {[get_collection_size $casc_launch] > 0} {
+        set_false_path -from $casc_launch -to $locked_first_d
+    } elseif {[get_collection_size $avl_launch] > 0} {
+        set_false_path -from $avl_launch -to $locked_first_d
     }
 }
 set casc_permit_src [get_registers -nowarn "${base}|emu|*|u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg"]
