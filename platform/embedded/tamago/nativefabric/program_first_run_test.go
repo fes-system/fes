@@ -131,13 +131,14 @@ func startFirstRunHarness(t *testing.T, prefs *ProgramPreferences, wired string,
 	}
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
 	app.EnableNativeLocalCores()
-	app.SetAllCores(true)
+	allCores := prefs.ResolveAllCores(true)
+	app.SetAllCores(allCores)
 	app.SetKitWiredStatus(func() string { return wired })
 	if osImg != nil {
 		app.SetOSImageService(osImg)
 	}
 	if useRooms, homeRoom := prefs.ResolveNativeHome(); useRooms {
-		prefs.PromoteBootstrapHome(homeRoom)
+		prefs.PromoteBootstrapHome(homeRoom, allCores)
 		app.SetHomeRooms(true)
 		app.SetFirstRun(true)
 		if homeRoom != "" {
@@ -269,6 +270,9 @@ func TestProgramFirstRunWiredManualAndAutoExpand(t *testing.T) {
 	if m["setup_done"] != true {
 		t.Fatalf("setup_done = %v, want true (%+v)", m["setup_done"], m)
 	}
+	if m["all_cores"] != true || !prefs.ResolveAllCores(true) {
+		t.Fatalf("all_cores not preserved after setup finish (%+v)", m)
+	}
 	if _, hasStep := m["setup_step"]; hasStep {
 		t.Fatalf("setup_step should be cleared after finish (%+v)", m)
 	}
@@ -342,6 +346,9 @@ func TestProgramFirstRunResumeMidSetup(t *testing.T) {
 	h2.waitUntil(t, "setup-update resumed", func(s tenfoot.Snapshot) bool {
 		return s.Room.Open && s.Room.ID == "example.setup-update" && s.Room.Err == ""
 	})
+	if !prefs.ResolveAllCores(true) {
+		t.Fatalf("all_cores dropped on mid-setup resume: %+v", decodePrefsMap(t, prefs))
+	}
 }
 
 func TestProgramFirstRunSkipAndAlreadyDone(t *testing.T) {
@@ -368,38 +375,47 @@ func TestProgramFirstRunSkipAndAlreadyDone(t *testing.T) {
 }
 
 func TestProgramPreferencesPromoteBootstrapHome(t *testing.T) {
-	// Zero-value (nil data) promotes to rooms without marking SD writes pending.
+	// Zero-value (nil data) promotes to rooms with all_cores without marking SD writes pending.
 	volatile := &ProgramPreferences{}
-	volatile.PromoteBootstrapHome("example.home")
+	volatile.PromoteBootstrapHome("example.home", true)
 	if volatile.PreferenceSaveState().Pending {
 		t.Fatal("PromoteBootstrapHome unexpectedly marked volatile prefs pending")
 	}
-	if m := decodePrefsMap(t, volatile); m["home"] != "rooms" || m["home_room"] != "example.home" {
+	if m := decodePrefsMap(t, volatile); m["home"] != "rooms" || m["home_room"] != "example.home" || m["all_cores"] != true {
 		t.Fatalf("promoted volatile prefs = %+v", m)
+	}
+	if !volatile.ResolveAllCores(false) {
+		t.Fatal("promoted volatile prefs lost all_cores=true")
 	}
 
 	// NUL-padded bootstrap sentinel promotes cleanly without marking pending.
 	padded := append([]byte(`{"home":"library","attract_enabled":false}`), make([]byte, 64)...)
 	sentinel := &ProgramPreferences{data: padded}
-	sentinel.PromoteBootstrapHome("example.home")
+	sentinel.PromoteBootstrapHome("example.home", true)
 	if sentinel.PreferenceSaveState().Pending {
 		t.Fatal("PromoteBootstrapHome unexpectedly marked sentinel prefs pending")
 	}
-	if m := decodePrefsMap(t, sentinel); m["home"] != "rooms" || m["home_room"] != "example.home" {
+	if m := decodePrefsMap(t, sentinel); m["home"] != "rooms" || m["home_room"] != "example.home" || m["all_cores"] != true {
 		t.Fatalf("promoted sentinel prefs = %+v", m)
+	}
+	if !sentinel.ResolveAllCores(false) {
+		t.Fatal("promoted sentinel prefs lost all_cores=true")
 	}
 
 	// Explicit user-saved library preference is preserved.
 	explicitLib := &ProgramPreferences{data: []byte(`{"safe_area_pct":0.05,"layout":"grid","home":"library","attract_enabled":false}`)}
-	explicitLib.PromoteBootstrapHome("example.home")
+	explicitLib.PromoteBootstrapHome("example.home", true)
 	if useRooms, room := explicitLib.ResolveNativeHome(); useRooms || room != "" {
 		t.Fatalf("explicitLib ResolveNativeHome = (%t, %q), want (false, \"\")", useRooms, room)
 	}
+	if explicitLib.ResolveAllCores(true) {
+		t.Fatal("explicitLib should not gain all_cores=true")
+	}
 
-	// Explicit custom rooms preference is preserved unchanged.
-	custom := &ProgramPreferences{data: []byte(`{"home":"rooms","home_room":"example.computers"}`)}
-	custom.PromoteBootstrapHome("example.home")
-	if m := decodePrefsMap(t, custom); m["home"] != "rooms" || m["home_room"] != "example.computers" {
+	// Explicit custom rooms preference (including all_cores:false) is preserved unchanged.
+	custom := &ProgramPreferences{data: []byte(`{"home":"rooms","home_room":"example.computers","all_cores":false}`)}
+	custom.PromoteBootstrapHome("example.home", true)
+	if m := decodePrefsMap(t, custom); m["home"] != "rooms" || m["home_room"] != "example.computers" || m["all_cores"] != false {
 		t.Fatalf("custom prefs modified: %+v", m)
 	}
 }

@@ -455,7 +455,8 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		fmt.Printf("FES_NATIVE_TENFOOT_ASSETS rooms=%d themes=%d covers=%d thumbs=%d\n",
 			len(startup.Rooms), len(startup.Themes), len(startup.GameCovers), thumbCount)
 		app.EnableNativeLocalCores()
-		app.SetAllCores(startup.Preferences.ResolveAllCores(true))
+		allCores := startup.Preferences.ResolveAllCores(true)
+		app.SetAllCores(allCores)
 		app.SetNativeSessionDisplay(true, programService.SessionDisplayPicture)
 		targetID := ""
 		if startup.Agent != nil {
@@ -486,7 +487,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			return "FES Kit"
 		})
 		if useRooms, homeRoom := startup.Preferences.ResolveNativeHome(); useRooms {
-			startup.Preferences.PromoteBootstrapHome(homeRoom)
+			startup.Preferences.PromoteBootstrapHome(homeRoom, allCores)
 			app.SetHomeRooms(true)
 			app.SetFirstRun(true)
 			uiHome = "rooms"

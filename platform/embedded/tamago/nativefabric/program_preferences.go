@@ -81,12 +81,12 @@ func isBootstrapHomeSentinel(raw []byte) bool {
 }
 
 // PromoteBootstrapHome normalizes an unconfigured or bootstrap-sentinel
-// preference record to "home":"rooms" in RAM without marking SD writes
-// pending, so subsequent tenfoot preference writes (such as setup_step,
-// setup_done, or update_channel) do not freeze "home":"library" onto SD
-// and disable Rooms Home on the next boot. Explicit user-saved preferences
-// (including explicit "home":"library") are left untouched.
-func (p *ProgramPreferences) PromoteBootstrapHome(homeRoom string) {
+// preference record to "home":"rooms" (and preserves the resolved allCores
+// default) in RAM without marking SD writes pending, so subsequent tenfoot
+// preference writes (such as setup_step, setup_done, or update_channel) do not
+// freeze "home":"library" or drop all_cores onto SD on the next boot. Explicit
+// user-saved preferences (including explicit "home":"library") are left untouched.
+func (p *ProgramPreferences) PromoteBootstrapHome(homeRoom string, allCores bool) {
 	if p == nil {
 		return
 	}
@@ -98,6 +98,9 @@ func (p *ProgramPreferences) PromoteBootstrapHome(homeRoom string) {
 	fields := map[string]any{
 		"home":            "rooms",
 		"attract_enabled": false,
+	}
+	if allCores {
+		fields["all_cores"] = true
 	}
 	if room := strings.TrimSpace(homeRoom); room != "" {
 		fields["home_room"] = room
@@ -166,17 +169,8 @@ func (p *ProgramPreferences) ResolveAllCores(defaultVal bool) bool {
 	if v, ok := fields["all_cores"].(bool); ok {
 		return v
 	}
-	if home, _ := fields["home"].(string); strings.EqualFold(strings.TrimSpace(home), "library") {
-		sentinel := true
-		for k := range fields {
-			if k != "home" && k != "attract_enabled" {
-				sentinel = false
-				break
-			}
-		}
-		if sentinel {
-			return defaultVal
-		}
+	if isBootstrapHomeSentinel(raw) {
+		return defaultVal
 	}
 	return false
 }
