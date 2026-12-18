@@ -224,7 +224,7 @@ class ProducerUnitTests(unittest.TestCase):
             'boards/de25nano/hdmi_pr_shell/persona_spectrum_b2.sdc',
             'boards/de25nano/spectrum/derive.py',
             'boards/de25nano/shared-rtl/fes_firmware_upload.v',
-            'boards/de25nano/shared-rtl/fes_spectrum_firmware_rom.v',
+            'boards/de25nano/spectrum/fes_spectrum_firmware_rom.v',
             'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh',
             'cores/fes-spectrum/rtl/spectrum_machine.sv',
             'cores/fes-spectrum/rtl/spectrum_ula.sv',
