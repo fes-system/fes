@@ -1,6 +1,7 @@
 """Focused fail-closed controls for the real Quartus proof recipe."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -244,7 +245,16 @@ class RecipeTests(unittest.TestCase):
         # assertion and the proof that produces the receipt cannot disagree.
         paths = _test_policy(root).de25_combined_proof_paths(root)
         runtime_hashes = {path.relative_to(root).as_posix(): build.sha(path.read_bytes()) for path in paths}
-        self.assertEqual(receipt["test_runtime_source_sha256"], runtime_hashes)
+        recorded = receipt["test_runtime_source_sha256"]
+        self.assertEqual(set(recorded), set(runtime_hashes))
+        if os.environ.get("FES_DE25_COMBINED_RECEIPT", "strict") != "strict":
+            # Pull requests: a runtime change runs the proof itself (make
+            # sim-fes-de25-combined), so only the ZX81 bench's own inputs
+            # must match here. The nightly sets strict and checks every file.
+            runtime = "sources/libmister-runtime/"
+            recorded = {k: v for k, v in recorded.items() if not k.startswith(runtime)}
+            runtime_hashes = {k: v for k, v in runtime_hashes.items() if not k.startswith(runtime)}
+        self.assertEqual(recorded, runtime_hashes)
         self.assertEqual(len(receipt["results"]), 14)
         self.assertTrue(all(result["result"] == "passed" for result in receipt["results"]))
         self.assertEqual({result["architecture"] for result in receipt["results"]},
