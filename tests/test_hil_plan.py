@@ -201,6 +201,8 @@ class HilPlanTest(unittest.TestCase):
         self.assertTrue(all(row['component'] == 'de25-nano-linux' for row in result['rows']))
         self.assertEqual(planner.plan(['docs/de25-linux.md'], texts={})['decision'],
                          'NO_DEPLOY_CHANGE')
+        splash_seal = planner.classify_path('sources/misteross/sealed/fes-de25-splash.core.rbf')
+        self.assertEqual((splash_seal['class'], splash_seal['component']), ('full', 'de25-nano-linux'))
         for path, component in (('image/scripts/build-target-image.sh', 'image'),
                                 ('image/de25-nano-other/build.py', 'image'),
                                 ('boot-media.lock.toml', 'boot-media')):

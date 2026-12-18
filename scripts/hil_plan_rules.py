@@ -279,6 +279,7 @@ RULES = [
     ('sources/misteross/scripts/**', 'overlay', 'core:ALL'),
     ('sources/misteross/boards/**', 'overlay', 'core:ALL'),
     # The sealed splash is the boot /idle.rbf, owned by the image, not a core package.
+    ('sources/misteross/sealed/fes-de25-splash*', 'full', 'de25-nano-linux'),
     ('sources/misteross/sealed/**', 'full', 'image-splash'),
     ('sources/misteross/Makefile', 'overlay', 'core:ALL'),
 ]
