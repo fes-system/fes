@@ -22,7 +22,7 @@ sim = board.sim
 
 def sources(output):
     # Select the motherboard without adding a 486 execution engine or read cache.
-    swap = board.derived_sources(output, drop_presenter=True)
+    swap = board.derived_sources(output)
     selected = {path.name: dest.read_bytes() for path, dest in swap.items()}
     selected = lean.configure(selected)
     selected['pc386_system.sv'] = at_machine.connect(selected['pc386_system.sv'], at_machine.CONNECTION.read_bytes())

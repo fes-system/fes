@@ -587,9 +587,9 @@ def machine_netlist(sources, derived_files, model=None, cpu=None, *, fes_bios=Fa
         staged[Path(dx.CPU_UPSTREAM).name] = cpu
         replaced = dx.cpu_sources(yosys_netlist.CPU_SOURCES, f"{ELABORATION}/{Path(dx.CPU_UPSTREAM).name}")
         swap.update({old: new for old, new in zip(yosys_netlist.CPU_SOURCES, replaced) if old != new})
-    drop = {"cores/fes-pc386/rtl/pc386_disk.sv"} if "pc386_de25_ata_paged.sv" in derived_files else set()
-    if "pc386_presenter.sv" not in derived_files:
-        drop |= {"cores/fes-pc386/rtl/pc386_presenter.sv", "cores/fes-pc386/rtl/pc386_snapshot.sv"}
+    drop = {"cores/fes-pc386/rtl/pc386_presenter.sv", "cores/fes-pc386/rtl/pc386_snapshot.sv"}
+    if "pc386_de25_ata_paged.sv" in derived_files:
+        drop.add("cores/fes-pc386/rtl/pc386_disk.sv")
     machine = tuple(swap.get(path, path) for path in sealer.MACHINE_SOURCES if path not in drop) + tuple(added)
     if fes_bios:
         staged[FES_BIOS_IMAGES["rom_hex"]] = checked_fes_bios(root)
@@ -608,16 +608,16 @@ def machine_netlist(sources, derived_files, model=None, cpu=None, *, fes_bios=Fa
                            "function_results_ranked": results}
 
 
-def elaboration(sources, model=None, *, drop_presenter=False):
+def elaboration(sources, model=None):
     """A model's derived machine files (keyed by name, as machine_netlist takes them), the 486DX's derived
     CPU (None for the 486SX) and their records, without running Yosys."""
     model = selected(model)
     derive = board.module(sources, DERIVE, "pc386_selected_derive")
     derived = {}
     machine, derived["pc386_machine.sv"] = derive.retarget_machine(
-        sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_machine.sv"], drop_presenter=drop_presenter)
+        sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_machine.sv"])
     system, derived["pc386_system.sv"] = derive.retarget_system(
-        sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"], drop_presenter=drop_presenter)
+        sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"])
     at_core, derived["pc386_at_core.sv"] = derive.retarget_at_core(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_at_core.sv"])
     ata, derived["pc386_ata.sv"] = derive.retarget_ata(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_ata.sv"])
     rtc, derived["pc386_rtc.sv"] = derive.retarget_rtc(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_rtc.sv"])
@@ -641,10 +641,6 @@ def elaboration(sources, model=None, *, drop_presenter=False):
         files["pc386_system.sv"], derived["pc386_system_486dx_cpu"] = derive.retarget_system_cpu(system)
         files[DX_READ_CACHE] = sources[BOARD + "pc386/i486dx/" + DX_READ_CACHE]
         cpu, derived[i486dx.CPU_FILE] = i486dx.derive_cpu(sources[MISTEROSS + i486dx.CPU_UPSTREAM])
-    if not drop_presenter:
-        presenter = Path(derive.PRESENTER_UPSTREAM).name
-        files[presenter], derived[presenter] = derive.retarget_presenter_loaded(
-            sources[MISTEROSS + derive.PRESENTER_UPSTREAM])
     return files, cpu, derived
 
 
@@ -656,7 +652,7 @@ def component_files(sources, model=None):
     for name in LOCAL_FILES:
         if name.endswith((".v", ".tcl", ".vh")):
             files[name] = sources[BOARD + "pc386/" + name]
-    machine_files, cpu, derived = elaboration(sources, model, drop_presenter=True)
+    machine_files, cpu, derived = elaboration(sources, model)
     derive = board.module(sources, BOARD + "pc386/derive.py", "pc386_selected_derive")
     guard = "fes_hps_ddr_guard.v"
     files[guard], derived[guard] = derive.retarget_window_guard(

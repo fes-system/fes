@@ -10,7 +10,8 @@ DE25 selects the explicit profiles below. Protocol 2 is the only local socket pr
 
 The opt-in `de25-linux-dreamcast-v1` profile uses the ordinary package
 admission and Stop lifecycle with a separate local launch request for private
-BIOS and read-only GDI inputs. It must be selected explicitly and is not
+BIOS and read-only GDI inputs. Use `--no-disc` in the GDI position to boot the
+BIOS with an empty drive. The profile must be selected explicitly and is not
 available through ordinary library Play. See the [DE25 Dreamcast WIP workflow](../misteross/boards/de25nano/dreamcast/README.md#opt-in-de25-wip-package).
 During play the disc service also checks the loader for memory faults. A fault
 retires that session and starts a return to MENU. After status confirms

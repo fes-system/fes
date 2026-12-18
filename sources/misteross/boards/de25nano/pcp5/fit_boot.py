@@ -67,9 +67,8 @@ def boot_netlist(sources, files, model, unused_cpu, *, connect, bus, core, lean_
     derive = pc.board.module(sources, pc.DERIVE, "pcp5_boot_board_derive")
     files = files.copy()
     del files[pc.DX_READ_CACHE]
-    drop_presenter = "pc386_presenter.sv" not in files
     files["pc386_system.sv"], _ = derive.retarget_system(
-        sources[pc.MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"], drop_presenter=drop_presenter)
+        sources[pc.MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"])
     files = lean_configure(files)
     files["pc386_system.sv"] = connect(files["pc386_system.sv"], bus)
     derivations.update({name: fit.sha(data) for name, data in files.items()})

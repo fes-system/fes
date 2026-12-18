@@ -94,16 +94,18 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
                 _, extras = build.prepare_system(directory, build.GDROM_RTC, **WET_SYSTEM, **options)
                 self.assertEqual(any(name.startswith("host_") for name in extras), directory is stock)
             name = build.SYSTEM + ".sv"
-            # The sealed wrapper bytes do not depend on the new option.
-            self.assertEqual(sha256((stock / name).read_bytes()).hexdigest(), city.SYSTEM_SHA256)
-            self.assertEqual(sha256((direct / name).read_bytes()).hexdigest(), city.HPS_ONLY_SYSTEM_SHA256)
-            self.assertEqual(signoff.HPS_ONLY_LOADER_WRAPPERS["dreamcast/" + name], city.HPS_ONLY_SYSTEM_SHA256)
+            sources = json.loads(records()[0](**records()[1]))["source_inputs"]
+            self.assertIs(city.soul_combat_sources(sources), city.MAIN_CPU_HDMI_SOURCES)
+            self.assertEqual(sha256((stock / name).read_bytes()).hexdigest(),
+                             city.board_source_hashes(sources)[name])
+            self.assertEqual(sha256((direct / name).read_bytes()).hexdigest(),
+                             city.board_source_hashes(sources, hps_only_loader=True)[name])
             traced = Path(temp, "traced")
             traced.mkdir()
             build.prepare_system(traced, build.GDROM_RTC, **WET_SYSTEM, jtag_loader=False, marvel_trace=True)
-            self.assertEqual(sha256((traced / name).read_bytes()).hexdigest(), city.MVC2_SYSTEM_VARIANTS[-1][1])
+            self.assertEqual(sha256((traced / name).read_bytes()).hexdigest(), city.SOUL_REGION_SERVICE_SYSTEM_SHA256)
             self.assertEqual(sha256((build.HERE / "build.py").read_bytes()).hexdigest(),
-                             city.MVC2_SCOPED_WRAPPER_SOURCES[city.BOARD + "build.py"])
+                             city.MAIN_CPU_HDMI_SOURCES[city.BOARD + "build.py"])
             self.assertNotIn(b"polygon_read", (direct / name).read_bytes())
             self.assertIn(b"polygon_read", (traced / name).read_bytes())
             text = (direct / name).read_text()
@@ -207,7 +209,7 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
                 if lean and not jtag:
                     expected = city.board_source_hashes(fields["source_inputs"], hps_only_loader=True)
                     self.assertEqual(expected[city.SYSTEM_RTL],
-                                     city.HPS_ONLY_SYSTEM_SHA256)
+                                     "9ff948b945553e27a65eecebe70f77487e2f4c94839557cd345681fe084e8d22")
                     modified = dict(fields["parameters"], **{build.LEAN_TELEMETRY_KEY: "unknown"})
                     with self.assertRaisesRegex(ValueError, "no fitted"):
                         signoff.combined_area_record(dict(fields, parameters=modified))

@@ -132,10 +132,18 @@ module fes_holly_modifier_roster (
                                  (bin_write_valid && render_dep_pages[write_page]);
     wire active_extra_collision = |(render_extra_pages & external_write_pages) ||
                                   (bin_write_valid && render_extra_pages[write_page]);
+    // A live attached owner is frozen, and reusing a detached owner retires
+    // the render before it can build. Its bin writes only need the page mask.
+    wire render_page_kill = external_kill[render_owner] ||
+                            (bin_write_valid && writer_users[render_owner]);
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        render_live |-> render_page_kill == physical_kill[render_owner]);
+`endif
     // TA reset clears producer metadata, not an already accepted raster snapshot.
     // A detached reader retains the producer page-owner bit until that context
     // is reused. Real VRAM writes and explicit same-context reuse still kill it.
-    wire selected_lost = active_extra_collision || physical_kill[render_owner] ||
+    wire selected_lost = active_extra_collision || render_page_kill ||
         (!render_detached && (!context_present[render_owner] || !context_sealed[render_owner])) ||
         (!producer_reset && ((producer_kill[render_owner] && context_present[render_owner]) ||
          ((producer_fresh || producer_continue) && producer_context == render_owner) ||
@@ -262,7 +270,7 @@ module fes_holly_modifier_roster (
                          !(boundary && build_context == render_context);
             read_pending<=0;
         end else begin
-            if (selected_lost) begin
+            if (render_live && selected_lost) begin
                 render_live<=0;
                 render_detached<=0;
             end else if (producer_reset && render_live)

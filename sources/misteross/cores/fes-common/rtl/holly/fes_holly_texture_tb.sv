@@ -26,6 +26,8 @@ module fes_holly_texture_tb;
     logic overwrite_word = 0, white_texture = 0;
     localparam logic [28:0] CHANGED_WORD = 29'h0400_0110;
     logic format_test = 0, linear_layout = 0, uniform_texel = 0;
+    logic verify_batched_taps = 0;
+    int tap_requests = 0, batch_cycles = 0;
     logic expect_clamp_fault = 0;
     bit checking_layers;
     int layer_cycles = 0;
@@ -42,7 +44,7 @@ module fes_holly_texture_tb;
 
     logic unused_dividing;
     logic [4:0] unused_trace_bin;
-    fes_holly_frame #(.TILES_X(1), .TILES_Y(1)) dut (.opb_external_write_pages(8'd0), .perspective_dividing(unused_dividing), .trace_bin(unused_trace_bin), .*);
+    fes_holly_frame #(.TILES_X(1), .TILES_Y(1)) dut (.opb_external_write_pages(8'd0), .perspective_dividing(unused_dividing), .trace_bin(unused_trace_bin), .scene_pack_data(), .scene_pack_mask(), .*);
 
     // Twiddled 8x8 texture: alpha 8, red follows X, green follows Y.
     // Adjacent halfwords are adjacent in Y in each Morton pair.
@@ -56,11 +58,17 @@ module fes_holly_texture_tb;
             y = {index[4], index[2], index[0]};
             texture_data[lane*32+:32] = {4'h8, 1'b0, x, 1'b0, (y + 3'd1), 4'h0,
                             4'h8, 1'b0, x, 1'b0, y, 4'h0};
+            if (verify_batched_taps && linear_layout) begin
+                x = index[2:0];
+                y = index[5:3];
+                texture_data[lane*32+:32] = {4'h8, 1'b0, (x + 3'd1), 1'b0, y, 4'h0,
+                               4'h8, 1'b0, x, 1'b0, y, 4'h0};
+            end
             if (format_test) begin
                 // In a 16x8 texture, (9,2) is halfword 41 in row order
                 // and halfword 70 in the second 8x8 Morton block.
                 texture_data[lane*32+:32] = linear_layout ? {format_texel, 16'b0} : {16'b0, format_texel};
-            end else if (white_texture)
+            end else if (white_texture && !verify_batched_taps)
                 texture_data[lane*32+:32] = 32'hffff_ffff;
             if (uniform_texel)
                 texture_data[lane*32+:32] = {2{format_texel}};
@@ -88,6 +96,9 @@ module fes_holly_texture_tb;
                 assert (texture_valid && texture_address == stalled_address);
             stalled <= texture_valid && !texture_ready;
             stalled_address <= texture_address;
+            if (verify_batched_taps && dut.raster.texture_raster.sampler.cache_request &&
+                dut.raster.texture_raster.sampler.cache_ready)
+                tap_requests <= tap_requests + 1;
             if (overlap_test && dut.tag_read) begin
                 // One frame-resolve read covers four adjacent owner tags.
                 assert (dut.tag_address == 10'(4*tag_reads));
@@ -195,6 +206,32 @@ module fes_holly_texture_tb;
         assert (reads == previous_reads + 1 && primitive_count == 1 && pixels[1][1] == expected_pixel)
             else $fatal(1, "layout %d format %d texel %h got %h expected %h",
                         linear, fmt, texel, pixels[1][1], expected_pixel);
+    endtask
+
+    task automatic check_batched_taps(input bit linear, input logic [31:0] u, v,
+                                      input int expected_requests, input logic [15:0] expected_pixel);
+        int start_requests;
+        start_requests = tap_requests;
+        verify_batched_taps = 1;
+        linear_layout = linear;
+        format_test = 0;
+        list_init = 1;
+        texture_invalidate = 1;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        packet('{32'h808c000a, 32'hc8800000, 32'h208820c0,
+                 32'h10000020 | (32'(linear) << 26), 0, 0, 0, 0});
+        packet('{32'he0000000, 0, 0, 32'h3f800000, u, v, '1, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h3f800000, u, v, '1, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, u, v, '1, 0});
+        packet('{default:0});
+        render_frame();
+        assert (tap_requests == start_requests + expected_requests && pixels[1][1] == expected_pixel)
+            else $fatal(1, "linear=%b u=%h v=%h got %d requests, pixel %h, expected %d and %h",
+                        linear, u, v, tap_requests-start_requests, pixels[1][1],
+                        expected_requests, expected_pixel);
+        verify_batched_taps = 0;
     endtask
 
     task automatic check_video_pitch(input bit selected);
@@ -770,6 +807,14 @@ module fes_holly_texture_tb;
             check_direct_format(layout_index[0], 0, 16'h7fff, 16'hffff, 1);
             check_direct_format(layout_index[0], 2, 16'hacf3, 16'h8544);
         end
+        // Unequal U/V fractions expose a swapped lane in either pair.
+        // Cover a Morton block edge in each direction and then both at once.
+        check_batched_taps(0, 32'h3ef00000, 32'h3e900000, 2, 16'h30e0);
+        check_batched_taps(0, 32'h3e600000, 32'h3f080000, 2, 16'h11e0);
+        check_batched_taps(0, 32'h3ef00000, 32'h3f080000, 4, 16'h31e0);
+        // Natural 8-texel linear pitch places odd and even rows in
+        // different halves of the line. Rows 1 and 2 cross a line boundary.
+        check_batched_taps(1, 32'h3ef00000, 32'h3e900000, 2, 16'h30e0);
         check_video_pitch(1);
         check_video_pitch(0);
         check_split_intensity_and_additive();
@@ -845,11 +890,12 @@ module fes_holly_texture_tb;
         $finish;
     end
 
-    // Give the four layer and fog frames their own budget while
-    // retaining the original bound for the rest of the sequence.
+    // Keep separate bounds for the layer and fog cases and for tap batching.
     always @(posedge clk) begin
         if (checking_layers) layer_cycles <= layer_cycles + 1;
         if (layer_cycles >= 20000) $fatal(1, "layer checks timed out");
-        if (cycles - layer_cycles >= 200000) $fatal(1, "textured frame timed out");
+        if (verify_batched_taps) batch_cycles <= batch_cycles + 1;
+        if (batch_cycles >= 24000) $fatal(1, "tap batch checks timed out");
+        if (cycles - layer_cycles - batch_cycles >= 200000) $fatal(1, "textured frame timed out");
     end
 endmodule
