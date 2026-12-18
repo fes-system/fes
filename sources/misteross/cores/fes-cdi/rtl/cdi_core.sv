@@ -20,7 +20,8 @@
 // The digital-video slot. With `slot_fitted` low it is empty and the
 // player is as before. With it high, a board in it (the CDI 490's FMV board)
 // answers every processor cycle at or above h800000 through slot_*, held
-// until slot_ack (slot_err ends it in a bus error), and the level 4
+// until slot_ack (slot_err, with slot_ack, ends it in a bus error; slot_err
+// alone does nothing), and the level 4
 // interrupt acknowledge (`slot_iack`), whose vector is the low byte of
 // slot_rdata. It drives IN4N (`slot_irq`) and the 68070's DMA channel 2:
 // `slot_dreq` is REQ2N's request and `slot_done` DONEN; `slot_dack` is

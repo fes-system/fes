@@ -62,6 +62,7 @@ struct Core {
     Vcdi_core_bench top;
     uint64_t steps = 0, clocks = 0;        // machine clocks
     std::map<uint32_t, uint16_t> wrote;    // the program's writes to h2000-h20FF, by address
+    std::map<uint32_t, uint64_t> wrote_at; // and the clock of each
     uint64_t de_clock = 0, stop_clock = 0, waits = 0, rom_waits = 0, ready_clock = 0;
     unsigned shown = 0, other = 0;          // active pixels plane A's red, and not
     std::vector<uint8_t> image;            // the ROM loaded
@@ -115,6 +116,7 @@ struct Core {
             if (top.bus_addr >= 0x2000 && top.bus_addr < 0x2100) {
                 if (top.bus_word) wrote[top.bus_addr] = top.bus_wdata;
                 else wrote[top.bus_addr] = top.bus_wdata & 0xff;
+                wrote_at[top.bus_addr] = clocks;
             }
             if (top.bus_addr == DCR1 && (top.bus_wdata & 0x8000) && !de_clock) {
                 de_clock = clocks;
@@ -324,6 +326,11 @@ void slot(bool fitted) {
               m.board_dma == std::vector<uint16_t>{0x1111, 0x2222, 0x3333, 0x4444}, 1);
         equal("slot: the program went on past the DMA", m.wrote[0x2008], 0x5555);
         equal("slot: an address the board refuses ends in a bus error", m.wrote[0x2006], 0xbbbb);
+        std::printf("     refused address to its handler: %llu clocks\n", (unsigned long long)(m.wrote_at[0x2006] - m.wrote_at[0x2008]));
+        // The board's error, not the watchdog's, which waits out a whole
+        // line (1920 clocks) and more; the 68070's bus error frame takes
+        // some 250.
+        equal("slot: and that error was the board's, not the watchdog's", m.wrote_at[0x2006] - m.wrote_at[0x2008] < 1000, 1);
         equal("slot: and nothing was read from it", m.wrote.count(0x200a), 0);
     } else {
         equal("empty slot: its first address ends in a bus error", m.wrote[0x2006], 0xbbbb);
