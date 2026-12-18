@@ -575,6 +575,60 @@ def nes_text_rom(message: str) -> bytes:
     return header + bytes(prg) + bytes(chr_rom)
 
 
+def snes_text_rom(message: str) -> bytes:
+    """A 32 KiB LoROM SNES cartridge (NTSC, no RAM, no chip) that shows
+    `message` in black 16x16 letters across the middle of a white screen,
+    laid out as nes_text_rom lays out its message.
+
+    The program enters native mode with 16-bit X, forces blank, takes BG mode
+    0 with BG1's tiles at VRAM 0 and its map at word $0400, writes a white
+    backdrop and black colours 1-3, copies the letters' 2bpp tiles, clears the
+    map, writes rows 14 and 15, shows BG1 and idles with NMI off. Assembled
+    from 65816 source; ROM offset 0 is $8000, tiles at $9000, rows at $A000.
+    """
+    nes_tiles, [rows] = _nes_text_tiles([message])
+    count = 1 + max(rows)
+    tiles = bytearray(16 * count)
+    for tile in range(count):
+        for row in range(8):  # NES plane 0 row: SNES 2bpp row is plane 0 then plane 1
+            tiles[16 * tile + 2 * row] = nes_tiles[16 * tile + row]
+            tiles[16 * tile + 2 * row + 1] = nes_tiles[16 * tile + 8 + row]
+    code = bytes.fromhex(
+        "78 18 fb c210 e220"       # 8000: sei; clc; xce: native; rep #$10; sep #$20
+        "a2ff1f 9a"                # 8007: ldx #$1FFF; txs
+        "a98f 8d0021 9c0042"       # 800B: INIDISP = $8F: forced blank; NMITIMEN = 0
+        "9c0521 a904 8d0721"       # 8013: BGMODE = 0; BG1SC = $04: map at word $0400
+        "9c0b21"                   # 801B: BG12NBA = 0: tiles at word 0
+        "9c0d21 9c0d21 9c0e21 9c0e21"  # 801E: BG1HOFS = BG1VOFS = 0
+        "9c2121 a9ff 8d2221 a97f 8d2221"  # 802A: CGADD = 0; colour 0 = $7FFF, white
+        "a20600 9c2221 ca d0fa"    # 8037: colours 1-3 = 0, black
+        "a980 8d1521 9c1621 9c1721"  # 8040: VMAIN = $80; VMADD = 0
+        "a20000 bd0090 8d1821 e8 bd0090 8d1921 e8"  # 804B: the tiles, a word at a time
+        + "e0" + struct.pack("<H", len(tiles)).hex() + "d0ed"  # 805C: cpx #size; bne 804E
+        "a900 8d1621 a904 8d1721"  # 8061: VMADD = $0400
+        "a20004 9c1821 9c1921 ca d0f7"  # 806B: 1 Ki words of tile 0
+        "a9c0 8d1621 a905 8d1721"  # 8077: VMADD = $05C0, row 14
+        "a20000 bd00a0 8d1821 9c1921 e8 e04000 d0f1"  # 8081: 64 map entries, palette 0
+        "a901 8d2c21 a90f 8d0021"  # 8093: TM = BG1; INIDISP = $0F
+        "80fe 40"                  # 809D: bra 809D; 809F: rti (NMI, IRQ, BRK, COP)
+    )
+    if len(tiles) > 0x1000:
+        raise ValueError("an SNES text line holds 16 letters")
+    rom = bytearray(32768)
+    rom[:len(code)] = code
+    rom[0x1000:0x1000 + len(tiles)] = tiles
+    rom[0x2000:0x2040] = rows
+    rom[0x7FC0:0x7FD5] = b"FES TEXT".ljust(21)
+    rom[0x7FD5:0x7FDA] = bytes([0x20, 0x00, 0x05, 0x00, 0x01])  # LoROM, ROM only, 32 KiB, no RAM, USA
+    for vector in (0x7FE4, 0x7FE6, 0x7FEA, 0x7FEE, 0x7FF4, 0x7FFA, 0x7FFE):
+        rom[vector:vector + 2] = struct.pack("<H", 0x809F)
+    rom[0x7FFC:0x7FFE] = struct.pack("<H", 0x8000)
+    rom[0x7FDC:0x7FE0] = bytes([0xFF, 0xFF, 0x00, 0x00])
+    checksum = sum(rom) & 0xFFFF
+    struct.pack_into("<HH", rom, 0x7FDC, checksum ^ 0xFFFF, checksum)
+    return bytes(rom)
+
+
 NES_PAL_TEXT = "FES NES PAL"
 NES_NTSC_TEXT = "FES NES NTSC"
 
@@ -685,6 +739,7 @@ FIXTURES = {
     "nes-fes-ntsc-timed.nes": lambda: nes_region_rom(pal=False),
     "nes-fes-pal.nes": nes_region_rom,
     "nes-240p-suite.nes": nes_240p_suite,
+    "snes-fes-text.sfc": lambda: snes_text_rom("FES SNES OK"),
 }
 
 
@@ -726,6 +781,9 @@ def load_spec(path: Path = SPEC) -> dict:
         gap = entry.get("key_gap", KEY_GAP)
         if isinstance(gap, bool) or not isinstance(gap, (int, float)) or not KEY_GAP <= gap <= 2:
             raise ValueError(f"{core}: key_gap is seconds between key taps, {KEY_GAP} to 2")
+        blank = entry.get("no_media_video")
+        if blank is not None and (not isinstance(blank, str) or len(blank) < 20):
+            raise ValueError(f"{core}: no_media_video is the stated reason the core shows no picture without media")
         for interface, reason in (entry.get("not_applicable") or {}).items():
             if not interface.startswith(COVERED_PREFIXES) or not isinstance(reason, str) or len(reason) < 20:
                 raise ValueError(f"{core}: not_applicable needs a covered interface and a stated reason")
@@ -1251,6 +1309,10 @@ def main(argv: list[str] | None = None) -> int:
                  Host(args.api, args.fogcast, args.out), args.video, args.out, kit=args.kit,
                  package_id=args.package_id, not_applicable=entry.get("not_applicable"),
                  key_gap=entry.get("key_gap", KEY_GAP))
+    if entry.get("no_media_video"):
+        # The smoke's core_video check (a picture with no media) is not
+        # applicable, for the stated reason.
+        report["no_media_video"] = entry["no_media_video"]
     text = json.dumps(report, indent=2)
     (args.out / "conformance.json").write_text(text + "\n")
     print(text)
