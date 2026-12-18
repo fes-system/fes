@@ -124,17 +124,6 @@ class I486dxDeriveTest(unittest.TestCase):
             data = data.replace(change["after"].encode(), change["before"].encode(), 1)
         self.assertEqual(data, sx)
 
-    def test_loaded_rearm_matches_the_qualified_presenter(self):
-        source = (ROOT / board.PRESENTER_UPSTREAM).read_bytes()
-        data, record = board.retarget_presenter_loaded(source)
-        self.assertEqual(record["source_sha256"], board.sha(source))
-        self.assertEqual(record["derived_sha256"], board.sha(data))
-        self.assertEqual(record["derived_sha256"], "f1c45292a12fb5be96dfdd93728e546c7a2e7c92f11de6dcdfd82fc0979ab8fa")
-        self.assertEqual(record["loaded_rearm_cycles"], 8)
-        self.assertIn(b"input wire suppress_ddr,", data)
-        with self.assertRaisesRegex(ValueError, "presenter upstream changed"):
-            board.retarget_presenter_loaded(source + b"\n")
-
 
 class DE25ModelsTest(unittest.TestCase):
     """Each DE25 pc386 model builds its own elaboration, and --model 486dx builds the DX or refuses."""
@@ -145,7 +134,7 @@ class DE25ModelsTest(unittest.TestCase):
         cls.sources = cls.build.board.capture(cls.build, model='486dx')
 
     def model(self, model):
-        files, cpu, _ = self.build.elaboration(self.sources, model, drop_presenter=True)
+        files, cpu, _ = self.build.elaboration(self.sources, model)
         return files, cpu, self.build.machine_parameters(model)
 
     def test_the_models(self):

@@ -240,14 +240,15 @@ constexpr const char* kCore = "fes.dreamcast";
 
 struct DreamcastDriveIo {
     Mmio& mmio;
+    std::uint32_t base;
     std::uint32_t read(unsigned address) {
         std::uint32_t value = 0;
-        const Error error = mmio.Read32(DreamcastGdromHost::cpu_base + address, &value);
+        const Error error = mmio.Read32(base + address, &value);
         if (!error.ok()) throw std::runtime_error(error.message);
         return value;
     }
     void write(unsigned address, std::uint32_t value) {
-        const Error error = mmio.Write32(DreamcastGdromHost::cpu_base + address, value);
+        const Error error = mmio.Write32(base + address, value);
         if (!error.ok()) throw std::runtime_error(error.message);
     }
 };
@@ -266,7 +267,7 @@ Error De25DreamcastMedia::Prepare(const DreamcastLaunchFiles& files, Clock& cloc
     };
     Error e = copy(files.bios_path, kBiosSize, 0);
     if (e.ok() && !files.flash_path.empty()) e = copy(files.flash_path, kFlashSize, kBiosSize);
-    if (e.ok() && !drive->mount(files.gdi_path.c_str(), false, true))
+    if (e.ok() && !files.no_disc() && !drive->mount(files.gdi_path.c_str(), false, true))
         e = {ErrorCode::invalid_request, "Dreamcast requires a read-only GDI with adjacent regular tracks", "admission"};
     return e;
 }
@@ -284,12 +285,13 @@ void De25DreamcastCoreDriver::BeginSession()
     StopService();
     std::lock_guard<std::mutex> guard(registers_);
     media_.reset();
-    identified_ = claimed_ = launch_ready_ = false;
+    identified_ = claimed_ = launch_ready_ = window_capture_ = false;
+    mailbox_base_ = DreamcastGdromHost::cpu_base;
 }
 Error De25DreamcastCoreDriver::Read(unsigned address, std::uint32_t* value)
-{ return mmio_.Read32(DreamcastGdromHost::cpu_base + address, value); }
+{ return mmio_.Read32(mailbox_base_ + address, value); }
 Error De25DreamcastCoreDriver::Write(unsigned address, std::uint32_t value)
-{ return mmio_.Write32(DreamcastGdromHost::cpu_base + address, value); }
+{ return mmio_.Write32(mailbox_base_ + address, value); }
 Error De25DreamcastCoreDriver::WaitRegister(std::uint32_t address, std::uint32_t expected, std::uint64_t deadline)
 {
     Error e = Write(kBootCursor, address);
@@ -330,6 +332,8 @@ CoreDriverResult De25DreamcastCoreDriver::Identify(const CoreDriverContext& cont
     if (e.ok()) e = menu_.Bind(words, deadline);
     if (!e.ok()) return {e, false, ""};
     std::lock_guard<std::mutex> guard(registers_);
+    window_capture_ = HasDe25DreamcastWindow(*context.descriptor);
+    mailbox_base_ = DreamcastGdromHost::cpu_base + (window_capture_ ? 0x40u : 0u);
     std::uint32_t id = 0;
     e = Read(DreamcastGdromHost::Id, &id);
     if (e.ok() && id != DreamcastGdromHost::id)
@@ -413,6 +417,8 @@ Error De25DreamcastCoreDriver::CheckRunning()
 Error De25DreamcastCoreDriver::QueueFrame(std::future<DreamcastFrame>* result)
 {
     std::lock_guard<std::mutex> guard(registers_);
+    if (window_capture_)
+        return {ErrorCode::unsupported_interface, "Dreamcast capture uses CPU HDMI", "capture"};
     if (!result || stop_service_ || capture_)
         return {ErrorCode::busy, "Dreamcast capture needs a free running worker", "capture"};
     capture_.reset(new Capture);
@@ -505,7 +511,7 @@ void De25DreamcastCoreDriver::RunService(CoreDriverContext context)
 {
     const auto start = std::chrono::steady_clock::now();
     auto next_check = start;
-    DreamcastDriveIo io{mmio_};
+    DreamcastDriveIo io{mmio_, mailbox_base_};
     try {
         while (!stop_service_) {
             const auto now = std::chrono::steady_clock::now();
@@ -592,7 +598,8 @@ CoreDriverResult De25DreamcastCoreDriver::Quiesce(const CoreDriverContext& conte
         stop_service_ = true;
     }
     StopService();
-    if (e.ok()) e = menu_.Quiesce(deadline);
+    // Hardware releases the drained capture window before it retires scanout.
+    if (e.ok() && !window_capture_) e = menu_.Quiesce(deadline);
     if (e.ok()) media_.reset();
     return {e, held, kCore};
 }

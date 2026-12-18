@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ordered 32-bit AICA/loader access to the board SDRAM controller's BL8
 // port. A 16-byte cache line fills in one BL8, without blocking on its neighbor.
-// Both clocks are timed from CLOCK0_50. The held request and response
-// packets cross only after their synchronized control levels.
+// Both clocks are timed from CLOCK0_50. The request travels as held data.
+// The response crosses in RAM, with the synchronized reply level authorizing
+// the Holly read.
 module fes_dreamcast_wave_service_bridge (
     input  logic clk, reset, sdram_clk, sdram_reset,
     input logic group_accept,group_retire,
@@ -24,7 +25,7 @@ module fes_dreamcast_wave_service_bridge (
     input  logic req_ready, rd_valid, wr_ack, phy_busy,
     input  logic [127:0] rd_data
 );
-    typedef enum logic [2:0] {IDLE, LOOKUP, WAIT_REPLY, RETURN, DRAIN} host_state_t;
+    typedef enum logic [2:0] {IDLE, LOOKUP, WAIT_REPLY, READ_REPLY, RETURN, DRAIN} host_state_t;
     typedef enum logic [2:0] {SD_IDLE, ISSUE, READ, WRITE_ACK, WRITE_DRAIN, ACK} sd_state_t;
     host_state_t host_state;
     sd_state_t sd_state;
@@ -42,7 +43,18 @@ module fes_dreamcast_wave_service_bridge (
     logic [20:4] active_line;
     logic [15:0] active_be;
     logic [127:0] active_wdata;
-    logic [127:0] reply_packet;
+    // One transaction is outstanding. The SDRAM address and its held
+    // Holly copy select the same slot. The reply level stays high until
+    // the read port has sampled that slot and the request is released.
+    (* ramstyle = "M20K,no_rw_check" *) logic [127:0] reply_lines [0:15];
+    logic [127:0] reply_q;
+    wire read_reply = !reset && host_state == WAIT_REPLY && reply_sync[1] && !saved_write;
+    always_ff @(posedge sdram_clk)
+        if (!sdram_reset && sd_state == READ && rd_valid)
+            reply_lines[active_line[7:4]] <= rd_data;
+    always_ff @(posedge clk)
+        if (read_reply)
+            reply_q <= reply_lines[saved_word[7:4]];
 
     localparam int CACHE_BITS = 7, TAG_BITS = 17 - CACHE_BITS;
     (* ramstyle = "M20K" *) logic [127+TAG_BITS:0] lines [0:(1<<CACHE_BITS)-1];
@@ -52,7 +64,10 @@ module fes_dreamcast_wave_service_bridge (
     wire [CACHE_BITS-1:0] index = saved_word[4+:CACHE_BITS];
     wire hit = line_valid_q && line_q[127+TAG_BITS:128] == saved_word[20:4+CACHE_BITS];
     wire [6:0] lane = {saved_word[3:2], 5'b0};
-    wire refill = host_state == WAIT_REPLY && reply_sync[1] && !saved_write && !saved_no_fill;
+    // Reserve validity at the original acknowledgement edge. No new
+    // lookup can start before READ_REPLY writes the line. An invalidation
+    // on either edge must win over the refill.
+    wire refill = read_reply && !saved_no_fill;
 
     // Decode the valid-bit updates in fixed rows. Reads still sample the
     // old bitmap at the request edge. Invalidation wins over any fill on
@@ -105,8 +120,8 @@ module fes_dreamcast_wave_service_bridge (
             line_q <= lines[word_address[4+:CACHE_BITS]];
             line_valid_q <= valid_lines[word_address[4+:CACHE_BITS]];
         end
-        if (refill)
-            lines[index] <= {saved_word[20:4+CACHE_BITS], reply_packet};
+        if (!reset && host_state == READ_REPLY && !saved_no_fill)
+            lines[index] <= {saved_word[20:4+CACHE_BITS], reply_q};
         else if(demand_fill)
             lines[demand_fill_word[4+:CACHE_BITS]] <= {demand_fill_word[20:4+CACHE_BITS],demand_fill_data};
     end
@@ -139,9 +154,10 @@ module fes_dreamcast_wave_service_bridge (
                 end
                 WAIT_REPLY: if (reply_sync[1]) begin
                     request_level <= 0;
-                    if (!saved_write) begin
-                        rdata <= reply_packet[lane+:32];
-                    end
+                    host_state <= saved_write ? RETURN : READ_REPLY;
+                end
+                READ_REPLY: begin
+                    rdata <= reply_q[lane+:32];
                     host_state <= RETURN;
                 end
                 RETURN: host_state <= reply_sync[1] ? DRAIN : IDLE;
@@ -173,7 +189,6 @@ module fes_dreamcast_wave_service_bridge (
                 end
                 ISSUE: if (req_ready) sd_state <= active_write ? WRITE_ACK : READ;
                 READ: if (rd_valid) begin
-                    reply_packet <= rd_data;
                     reply_level <= 1;
                     sd_state <= ACK;
                 end

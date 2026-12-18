@@ -3165,6 +3165,68 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(st.state == "running");
 	assert(hardware.cpu_hdmi_presenter_suppressed);
 	assert(runtime.Stop().ok());
+
+	// A Dreamcast package using the shared capture interface takes its screenshot
+	// from CPU HDMI. The native mailbox is still covered by TestDreamcastWipLifecycle.
+	rig.closed = false;
+	hardware.core_info.declared_core = hardware.core_info.descriptor.core.id = "fes.dreamcast";
+	hardware.core_info.descriptor.core.system = "dc";
+	hardware.core_result.observed_core = "fes.dreamcast";
+	hardware.on_dreamcast_frame = [](std::future<mister::DreamcastFrame>*) {
+		assert(false && "active CPU HDMI must bypass the native screenshot mailbox");
+	};
+	const mister::DreamcastLaunchFiles files{"/bios.bin", "/media/disc.gdi", "/flash.bin"};
+	assert(runtime.LoadDreamcastCore("/fixture", pkg, files).ok());
+	const auto dreamcast = runtime.status();
+	rig.Publish(1, 2, 0x00112233u);
+	std::string ppm;
+	assert(runtime.CaptureDreamcastFrame(dreamcast.runtime_instance, pkg, dreamcast.generation, &ppm).ok());
+	const std::string header = "P6\n1280 720\n255\n";
+	assert(ppm.compare(0, header.size(), header) == 0);
+	assert(ppm.compare(header.size() + 160 * 3, 3, "\x11\x22\x33", 3) == 0);
+	assert(runtime.StopDreamcast().ok());
+
+	// DE25 MiSTer shell 1.3 (mister.nes) + fes.fabric.de25-hps-window + optional
+	// fes.capture.de25-native negotiates active fes.capture.de25-native 1.0 and
+	// auto-starts CPU HDMI cleanly.
+	rig.closed = false;
+	hardware.core_info.declared_core = hardware.core_info.descriptor.core.id = "mister.nes";
+	hardware.core_info.descriptor.core.system.clear();
+	hardware.core_result.observed_core.clear();
+	hardware.on_dreamcast_frame = nullptr;
+	hardware.core_info.descriptor.target.programming_profile = "de25-mister-shell-v1";
+	hardware.core_info.descriptor.abi = {"fes.mister-shell", 1, 3};
+	hardware.core_info.descriptor.interfaces = {
+		{"fes.audio.pcm-s16-stereo-48k", 1, 0, true},
+		{"fes.fabric.de25-hps-window", 1, 0, true},
+		{"fes.fabric.de25-scanout", 1, 3, true},
+		{"fes.fabric.video.display-plane", 1, 0, true},
+		{"fes.gamepad", 1, 0, true},
+		{"fes.memory.hps-ddr", 1, 0, true},
+		{"fes.video.fixed-720p60", 1, 0, true},
+		{"fes.video.session-display", 1, 0, true},
+		{"fes.capture.de25-native", 1, 0, false},
+	};
+	hardware.supported.programming_profiles.push_back("de25-mister-shell-v1");
+	hardware.supported.abis = {{"fes.mister-shell", 1, 3, {
+		{"fes.audio.pcm-s16-stereo-48k", 1, 0},
+		{"fes.fabric.de25-hps-window", 1, 0},
+		{"fes.fabric.de25-scanout", 1, 3},
+		{"fes.fabric.video.display-plane", 1, 0},
+		{"fes.gamepad", 1, 0},
+		{"fes.memory.hps-ddr", 1, 0},
+		{"fes.video.fixed-720p60", 1, 0},
+		{"fes.video.session-display", 1, 0},
+	}}};
+	assert(runtime.LoadCore("/fixture", pkg).ok());
+	const auto& shell_active = runtime.status().capabilities.active_interfaces;
+	assert(std::any_of(shell_active.begin(), shell_active.end(), [](const mister::SupportedInterface& item) {
+		return item.id == "fes.capture.de25-native" && item.major == 1 && item.minor == 0;
+	}));
+	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
+	assert(st.state == "running");
+	assert(hardware.cpu_hdmi_presenter_suppressed);
+	assert(runtime.Stop().ok());
 }
 #endif
 

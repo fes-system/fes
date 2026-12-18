@@ -15,17 +15,6 @@ set_multicycle_path -from $nes_sdram -to $nes_clk -start -hold 1
 set_multicycle_path -from $nes_clk -to $nes_sdram -setup 2
 set_multicycle_path -from $nes_clk -to $nes_sdram -hold 1
 
-# The controller's read word. The pins run on DRAM_CLK, clk85 inverted, and
-# data_reg samples DQ on every clk85 rising edge; the word the controller
-# keeps (at STATE_READY) is the one the chips drove for the edge a clock and a
-# half after the edge before it, so the read is timed to the second clk85 edge
-# after its DRAM_CLK launch, not the next half clock. The shell's pin delays
-# (worst tAC of the three grades at CAS 2) stay as they are; NES runs CAS 3.
-set nes_clk85 [get_clocks -nowarn "${base}|emu|pll|u_hvio|fes_mister_core_pll_hvio_outclk0"]
-if {[get_collection_size $nes_clk85] != 1} {error "mister.nes SDRAM clock changed"}
-set_multicycle_path -from [get_clocks DRAM_CLK] -to $nes_clk85 -setup -end 2
-set_multicycle_path -from [get_clocks DRAM_CLK] -to $nes_clk85 -hold -end 1
-
 # The SDRAM controller's reset: the PLL lock enters clk through init_sync,
 # whose first register is the synchroniser's (the fork's rtl/sdram.sv). The
 # backslashes keep Tcl from reading [0] as a command; the name pattern gets

@@ -11,6 +11,8 @@ module fes_dreamcast_vram_axi (
     input  logic [28:0] address,
     input  logic [3:0] mask,
     input  logic [31:0] wdata,
+    input  logic [127:0] pvr_mem_pack_data,
+    input  logic [3:0] pvr_mem_pack_mask,
     output logic ready, fault,
     output logic [31:0] rdata,
     output logic [255:0] read_line,
@@ -43,6 +45,9 @@ module fes_dreamcast_vram_axi (
     input  logic [3:0] loader_mask,
     input  logic [31:0] loader_wdata,
     output logic loader_started, loader_ready, idle,
+`ifdef FES_DC_LEAN_TELEMETRY
+    output logic [1:0] trace_vram_read,
+`endif
     output logic [24:0] axi_awaddr, axi_araddr,
     output logic axi_awvalid, axi_arvalid, axi_wvalid,
     input  logic axi_awready, axi_arready, axi_wready,
@@ -124,6 +129,14 @@ module fes_dreamcast_vram_axi (
     assign grant_wave = wave_request && ((!system_request && !valid) || !last_wave);
     assign grant_system = !grant_wave && system_request && (!valid || !last_system);
     wire row_grant = valid && framebuffer_write && !grant_system && !grant_wave && !loader_valid;
+    wire pack_grant = valid && write && !loader_valid && !grant_wave && !grant_system &&
+                      |pvr_mem_pack_mask;
+    logic [31:0] pack_strobes;
+    always_comb begin
+        for (int i=0; i<4; i++)
+            pack_strobes[8*i +: 8] = { {4{pvr_mem_pack_mask[i] && address[22]}},
+                                       {4{pvr_mem_pack_mask[i] && !address[22]}} };
+    end
     // The enabled synchronous RAM read lands on the same edge that the
     // bus consumes the already prefetched word. Never issue on W stalls.
     wire [2:0] row_lookahead = {1'b0, send_beat} + 3'd2;
@@ -219,6 +232,12 @@ module fes_dreamcast_vram_axi (
     assign axi_wlast = !burst || send_beat == last_beat;
     assign axi_awvalid = !reset && state == WRITE_BEAT && aw_pending;
     assign axi_wvalid = !reset && state == WRITE_BEAT && w_pending;
+`ifdef FES_DC_LEAN_TELEMETRY
+    // 0: awaiting adapter ownership, 1: local service, 2: AXI address,
+    // 3: AXI read response. The PVR qualifies this with its held region grant.
+    assign trace_vram_read = !vram_owner || state == IDLE ? 2'd0 :
+                             axi_arvalid ? 2'd2 : axi_rready ? 2'd3 : 2'd1;
+`endif
     assign mvc_bus = {state == WRITE_REPLY, burst, axi_bready, axi_bvalid};
     assign axi_bready = !reset && state == WRITE_REPLY;
     assign axi_arvalid = !reset && state == READ_ADDR && !video_hit;
@@ -486,8 +505,9 @@ module fes_dreamcast_vram_axi (
                                 state <= WRITE_BEAT;
                             end else state <= DONE;
                         end else if (selected_write) begin
-                            axi_wdata <= {8{selected_data}};
-                            axi_wstrb <= {28'b0, selected_mask} << {word_address[4:2], 2'b0};
+                            axi_wdata <= pack_grant ? beat_data(pvr_mem_pack_data) : {8{selected_data}};
+                            axi_wstrb <= pack_grant ? pack_strobes :
+                                         ({28'b0, selected_mask} << {word_address[4:2], 2'b0});
                             aw_pending <= 1;
                             w_pending <= 1;
                             state <= WRITE_BEAT;

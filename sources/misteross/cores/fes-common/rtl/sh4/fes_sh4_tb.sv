@@ -34,7 +34,8 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
     logic [1:0] unused_c2_max_burst;
     logic pvr_valid, pvr_last, pvr_lmmode, pvr_ready = 0;
     logic pvr_mem_valid, pvr_mem_write, pvr_mem_pio, pvr_mem_last, pvr_mem_ready = 0;
-    logic [3:0] pvr_mem_mask;
+    logic [3:0] pvr_mem_mask, unused_pvr_mem_pack_mask;
+    logic [127:0] unused_pvr_mem_pack_data;
     logic [31:0] pvr_sdram_config, pvr_sdram_refresh, pvr_sdram_arb_config;
     logic pvr_render_update;
     logic pvr_ta_progress = 0;
@@ -171,6 +172,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         .holly_primitive_count({unused_count_high,unused_holly_outputs[34:25]}), .holly_frame_y(unused_holly_outputs[24:16]),
         .holly_frame_color(unused_holly_outputs[15:0]),
         .pvr_mem_valid, .pvr_mem_write, .pvr_mem_pio, .pvr_mem_last, .pvr_mem_address, .pvr_mem_mask,
+        .pvr_mem_pack_data(unused_pvr_mem_pack_data), .pvr_mem_pack_mask(unused_pvr_mem_pack_mask),
         .pvr_mem_wdata, .pvr_mem_ready, .pvr_mem_rdata, .texture_line('0), .pvr_region_line_available(1'b0), .pvr_region_snoop(1'b0), .pvr_region_snoop_line('0), .pvr_sdram_config, .pvr_sdram_refresh, .pvr_sdram_arb_config,
         .pvr_render_update, .pvr_render_word, .pvr_render_data, .pvr_ta_progress, .pvr_ta_next_opb, .pvr_ta_itp_current,
         .pvr_reference_tick, .pvr_soft_reset, .pvr_pixel_tick, .pvr_hblank, .pvr_vblank, .pvr_hsync(unused_pvr_hsync),

@@ -377,14 +377,22 @@ class ProducerTest(unittest.TestCase):
     def test_check_refuses_what_the_shell_or_the_signoff_table_refuses(self):
         from boards.de25nano.scanout import machine_findings
         source = types.SimpleNamespace(tree=Path("/port"), core_id="mister.nes", repo=FORK, commit="a" * 40)
-        accepts = types.SimpleNamespace(check_port=lambda tree: [])
-        refuses = types.SimpleNamespace(check_port=lambda tree: ["NES.sdc:4: needs review", "no reconfig"])
+        accepts = types.SimpleNamespace(check_port=lambda tree: [], check_reviewed=lambda tree, core_id: [])
+        refuses = types.SimpleNamespace(check_port=lambda tree: ["NES.sdc:4: needs review", "no reconfig"],
+                                        check_reviewed=lambda tree, core_id: ["not reached"])
+        unreviewed = types.SimpleNamespace(
+            check_port=lambda tree: [],
+            check_reviewed=lambda tree, core_id: [f"{core_id} has no reviewed config/port-sdram table"])
         with mock.patch.object(self.producer, "shell", return_value=accepts), \
                 mock.patch.object(machine_findings, "port_table_sha256", return_value=None):
             self.producer.check(source)
         with mock.patch.object(self.producer, "shell", return_value=refuses), \
                 mock.patch.object(machine_findings, "port_table_sha256", return_value=None):
             with self.assertRaisesRegex(self.producer.BuildError, "NES.sdc:4: needs review; no reconfig"):
+                self.producer.check(source)
+        with mock.patch.object(self.producer, "shell", return_value=unreviewed), \
+                mock.patch.object(machine_findings, "port_table_sha256", return_value=None):
+            with self.assertRaisesRegex(self.producer.BuildError, "mister.nes has no reviewed config/port-sdram"):
                 self.producer.check(source)
         broken = self.producer.BuildError("mister.nes table must be version 1")
         with mock.patch.object(self.producer, "shell", return_value=accepts), \

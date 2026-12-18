@@ -27,6 +27,10 @@ DREAMCAST_GDROM_PARENT_SHA256 = "df8e95737a3b670059f73448c1c9be698f7318d3f6a2197
 # Same managed Dreamcast GD-ROM parent built with minimal_scanout=True
 # (fes_de25_min_scanout without fes_ctrl_cdc / fes_mem_cdc); pinned from Qsys generation.
 DREAMCAST_GDROM_MINIMAL_PARENT_SHA256 = "908fd100887dc9e4283815d55b81f7090e7a1c45f78fb4b09b93fbd49bc5fb13"
+# Fixed-slot CPU HDMI adds a separate Win bridge and window CSR. GD-ROM
+# retains its original bridge and both of its parent reset/clock sources.
+DREAMCAST_CPU_CAPTURE_PARENT_SHA256 = "baa4ce5ee38a1f379ab254d66cc28dcb64897cd41cd2b1c4423730a15fff6173"
+
 GDROM_BRIDGE = "fes_gdrom_cdc"
 GDROM_IP = "peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_gdrom_cdc/"
 GDROM_SHA256 = {GDROM_IP + name: digest for name, digest in {
@@ -160,13 +164,17 @@ def reset_functional_state_from_parent(text):
     return text
 
 
-def derive(originals, *, standard=False, standard_pr=False, dreamcast_gdrom=False, minimal_scanout=False):
+def derive(originals, *, standard=False, standard_pr=False, dreamcast_gdrom=False, minimal_scanout=False,
+           dreamcast_cpu_capture=False):
     """Derive the shared reset stages from the exact pinned Quartus inputs."""
     require(not standard_pr or standard, "PR reset derivation requires the standard board")
     require(not dreamcast_gdrom or not standard, "Dreamcast reset derivation requires the managed board")
     require(not minimal_scanout or (dreamcast_gdrom and not standard),
             "minimal scanout reset derivation requires Dreamcast GD-ROM on managed board")
-    expected = ({PARENT: DREAMCAST_GDROM_MINIMAL_PARENT_SHA256} | GDROM_SHA256 if minimal_scanout
+    require(not dreamcast_cpu_capture or (minimal_scanout and dreamcast_gdrom),
+            "CPU capture reset derivation requires the minimal Dreamcast parent")
+    minimal_parent = DREAMCAST_CPU_CAPTURE_PARENT_SHA256 if dreamcast_cpu_capture else DREAMCAST_GDROM_MINIMAL_PARENT_SHA256
+    expected = ({PARENT: minimal_parent} | GDROM_SHA256 if minimal_scanout
                 else ORIGINAL_SHA256 | (GDROM_SHA256 if dreamcast_gdrom else {}))
     require(set(originals) == set(expected), "generated file inventory differs")
     for name, digest in expected.items():
@@ -334,7 +342,12 @@ def derive_selected(inputs, originals):
     return derive(originals, standard=scheme in STANDARD_SCHEMES,
                   standard_pr=scheme == "standard-pr-computer-v1",
                   dreamcast_gdrom="gdrom_integration_sha256" in selected.get("dreamcast", {}),
-                  minimal_scanout=bool(selected["scanout"].get("minimal_scanout")))
+                  minimal_scanout=bool(selected["scanout"].get("minimal_scanout")),
+                  dreamcast_cpu_capture=cpu_capture_selected(selected))
+
+
+def cpu_capture_selected(inputs):
+    return inputs.get("dreamcast", {}).get("dreamcast_cpu_capture") == "fixed-slot-cpu-hdmi-v1"
 
 
 def inventory(inputs):
@@ -342,7 +355,8 @@ def inventory(inputs):
     gdrom = "gdrom_integration_sha256" in selected.get("dreamcast", {})
     if selected["scanout"].get("minimal_scanout"):
         require(gdrom, "minimal scanout shared FIFO resets only apply to Dreamcast GD-ROM")
-        return {PARENT: DREAMCAST_GDROM_MINIMAL_PARENT_SHA256} | GDROM_SHA256
+        parent = DREAMCAST_CPU_CAPTURE_PARENT_SHA256 if cpu_capture_selected(selected) else DREAMCAST_GDROM_MINIMAL_PARENT_SHA256
+        return {PARENT: parent} | GDROM_SHA256
     return ORIGINAL_SHA256 | (GDROM_SHA256 if gdrom else {})
 
 

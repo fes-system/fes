@@ -328,7 +328,8 @@ public:
 				: (persona == "spectrum" ? "fes.spectrum"
 				: (persona == "c64" ? "fes.c64"
 				: (persona == "pcxt" ? "fes.pcxt-dos"
-				: (persona == "atari_st" ? "fes.atari-st" : "fes.menu")))))));
+				: (persona == "atari_st" ? "fes.atari-st"
+				: (persona == "apple2" ? "fes.apple2" : "fes.menu"))))))));
 			hdmi_pr_shell_status.active_persona_id = persona == "zx81" ? 0xc0030002u
 				: (persona == "486sx" ? 0xc0030003u
 				: (persona == "pong" ? 0xc0030004u
@@ -336,7 +337,8 @@ public:
 				: (persona == "spectrum" ? 0xc0030006u
 				: (persona == "c64" ? 0xc0030007u
 				: (persona == "pcxt" ? 0xc0030008u
-				: (persona == "atari_st" ? 0xc0030009u : 0xc0030001u)))))));
+				: (persona == "atari_st" ? 0xc0030009u
+				: (persona == "apple2" ? 0xc003000au : 0xc0030001u))))))));
 			hdmi_pr_shell_status.window_open = requires_hps_window;
 			hdmi_pr_shell_status.core_running = persona != "idle";
 			hdmi_pr_shell_status.observed_caps = persona == "idle" ? 0 : 0x3109u;
@@ -437,6 +439,17 @@ public:
 						{"fes.media.atari-st-floppy-write", 1, 0, true},
 						{"fes.memory.hps-ddr", 1, 0, true},
 						{"fes.mouse.relative", 1, 0, true},
+						{"fes.video.fixed-720p60", 1, 0, true},
+					};
+				} else if (persona == "apple2") {
+					desc.abi = {"fes.computer", 1, 0};
+					desc.build.id = "000000000000000000000000c003000a";
+					desc.interfaces = {
+						{"fes.audio.pcm-s16-stereo-48k", 1, 0, true},
+						{"fes.fabric.firmware-upload", 1, 0, true},
+						{"fes.gamepad.ports", 1, 0, true},
+						{"fes.keyboard.hid", 1, 0, true},
+						{"fes.media.apple2-floppy", 1, 0, true},
 						{"fes.video.fixed-720p60", 1, 0, true},
 					};
 				} else {

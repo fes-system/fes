@@ -219,7 +219,8 @@ bool RequiresHpsDdr(const CoreDescriptor& descriptor)
 		descriptor.target.programming_profile == "mister-gba-v1") return true;
 	if (descriptor.abi.id != generated::FesApplicationABIID &&
 		descriptor.abi.id != generated::FesSimpleComputerABIID &&
-		descriptor.abi.id != generated::FesComputerABIID) return false;
+		descriptor.abi.id != generated::FesComputerABIID &&
+		descriptor.abi.id != generated::FesMisterShellABIID) return false;
 	for (const CoreInterface& interface : descriptor.interfaces)
 		if (interface.id == generated::FesApplicationInterfaceMemoryHpsDdrID &&
 			interface.required &&
@@ -1269,8 +1270,17 @@ Capabilities NativeHardware::capabilities() const
    application.interfaces = {{"fes.fabric.de25-scanout",1,3},
     {generated::FesApplicationInterfaceVideoFixed720p60ID,1,0},
 	{generated::FesApplicationInterfaceVideoMenuDisplayID,1,0}};
-   if (has_dreamcast) application.interfaces.insert(application.interfaces.begin()+1,
-       {generated::FesApplicationInterfaceGamepadPortsID,1,0});
+   if (has_dreamcast) {
+    application.interfaces.push_back({generated::FesApplicationInterfaceGamepadPortsID,1,0});
+    if (HpsDdrAvailable()) {
+     application.interfaces.push_back({"fes.capture.de25-native",1,0});
+     application.interfaces.push_back({"fes.fabric.de25-hps-window",1,0});
+     application.interfaces.push_back({generated::FesApplicationInterfaceMemoryHpsDdrID,1,0});
+     application.interfaces.push_back({generated::FesApplicationInterfaceVideoSessionDisplayID,1,0});
+    }
+    std::sort(application.interfaces.begin(), application.interfaces.end(),
+     [](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
+   }
    // Protocol 2 requires ascending ABI identities. Driver construction puts
    // the computer first; the application belongs before it on the wire.
    result.abis.insert(result.abis.begin(), std::move(application));
@@ -1279,12 +1289,17 @@ Capabilities NativeHardware::capabilities() const
    result.programming_profiles.push_back("de25-mister-shell-v1");
    SupportedABI shell;
    shell.id = generated::FesMisterShellABIID; shell.major = generated::FesMisterShellABIMajor;
-   shell.minor = generated::FesMisterShellABIMinor;
-   shell.interfaces = {{"fes.audio.pcm-s16-stereo-48k",1,0}, {"fes.fabric.de25-scanout",1,3},
-    {"fes.fabric.video.display-plane",1,0}, {"fes.gamepad",1,0},
-    {generated::FesSimpleComputerInterfaceMediaBlobID,1,0},
-    {generated::FesSimpleComputerInterfaceMediaBlobStreamID,1,0},
-    {"fes.video.fixed-720p60",1,0}, {"fes.video.session-display",1,0}};
+   shell.minor = HpsDdrAvailable() ? generated::FesMisterShellABIMinor : 2;
+   shell.interfaces = {{"fes.audio.pcm-s16-stereo-48k",1,0}};
+   if (HpsDdrAvailable()) shell.interfaces.push_back({"fes.fabric.de25-hps-window",1,0});
+   shell.interfaces.push_back({"fes.fabric.de25-scanout",1,3});
+   shell.interfaces.push_back({"fes.fabric.video.display-plane",1,0});
+   shell.interfaces.push_back({"fes.gamepad",1,0});
+   shell.interfaces.push_back({generated::FesSimpleComputerInterfaceMediaBlobID,1,0});
+   shell.interfaces.push_back({generated::FesSimpleComputerInterfaceMediaBlobStreamID,1,0});
+   if (HpsDdrAvailable()) shell.interfaces.push_back({"fes.memory.hps-ddr",1,0});
+   shell.interfaces.push_back({"fes.video.fixed-720p60",1,0});
+   shell.interfaces.push_back({"fes.video.session-display",1,0});
    result.abis.push_back(std::move(shell));
   }
   if (pr_shell_driver_ != nullptr && active_driver_ == pr_shell_driver_ && pr_shell_descriptor_) {
@@ -1635,6 +1650,12 @@ Error NativeHardware::SetController(std::uint8_t port, std::uint16_t buttons,
 {
 	if (session_display_focused_ && (buttons != 0 || keypad != 0))
 		return {}; // UI focus never sends navigation buttons to the running machine.
+	if (active_package_ && HasDe25DreamcastWindow(active_package_->info().descriptor)) {
+		auto* dreamcast = dynamic_cast<De25DreamcastCoreDriver*>(active_driver_);
+		if (!dreamcast || port != 0 || keypad != 0)
+			return {ErrorCode::unsupported_interface, "Dreamcast capture supports one Maple controller", "input"};
+		return dreamcast->SetControllerInput(buttons, 0, 0).error;
+	}
 	auto* driver = ActiveFesGpDriver();
 	if (driver == nullptr)
 		return {ErrorCode::unsupported_interface, "controller ports are inactive", "input"};
@@ -3257,6 +3278,7 @@ HardwareResult NativeHardware::LoadCoreInternal(
 			"native video shell requires a video parts composition", "admission"}, false, ""};
  const bool menu=HasMenu(admitted->opened_.descriptor);
  const bool session_display=HasSessionDisplay(admitted->opened_.descriptor);
+ const bool dreamcast_window=HasDe25DreamcastWindow(admitted->opened_.descriptor);
  const bool blitter=menu&&HasMenuBlitter(admitted->opened_.descriptor)&&
   MenuBlitterMinor(admitted->opened_.descriptor)>=kMenuBlitterMinimumMinor;
  if(menu&&!allow_menu)return {{ErrorCode::unsupported_interface,"menu packages require idle configuration","admission"},false,""};
@@ -3395,7 +3417,7 @@ HardwareResult NativeHardware::LoadCoreInternal(
 			}
 		}
 	}
- if(menu||session_display) {
+ if(menu||(session_display&&!dreamcast_window)) {
   if(session_display)error=menu_window_->BindSession(admitted->opened_.descriptor,Deadline(clock_,timeouts_.core_io_ms));
   if(error.ok())error=menu_window_->Activate(true,blitter);
   if(error.ok())menu_underflow_streak_=0;
@@ -3590,11 +3612,15 @@ HardwareResult NativeHardware::LoadCoreInternal(
    menu_status_.blitter_minor=blitter?MenuBlitterMinor(admitted->opened_.descriptor):0;
   } else if(session_display) {
    MenuDisplayInfo info;error=menu_display_->ReadInfo(Deadline(clock_,timeouts_.core_io_ms),&info);
-   if(error.ok()&&(!info.configured||info.enabled||!info.quiesced||info.pending||info.faulted||info.displayed_sequence||info.underflows))
-    error={ErrorCode::io_failed,"session display initial state is not drained","menu"};
-   // Admission required the declared shared plane; the live bitstream must be it.
-   if(error.ok()&&info.pixel_format!=generated::FesDisplayPlanePixelFormatPremultipliedRgba)
-    error={ErrorCode::io_failed,"session display must blend premultiplied RGBA","menu"};
+   if(error.ok()&&(!info.configured||info.enabled!=dreamcast_window||info.quiesced==dreamcast_window||
+      info.pending||info.faulted||info.displayed_sequence||info.underflows))
+    error={ErrorCode::io_failed,dreamcast_window ? "Dreamcast CPU HDMI bootstrap is not ready" :
+        "session display initial state is not drained","menu"};
+   const auto pixel_format = dreamcast_window ? generated::FesApplicationMenuPixelFormat :
+       generated::FesDisplayPlanePixelFormatPremultipliedRgba;
+   if(error.ok()&&info.pixel_format!=pixel_format)
+    error={ErrorCode::io_failed,dreamcast_window ? "Dreamcast CPU HDMI must scan the XRGB format" :
+        "session display must blend premultiplied RGBA","menu"};
    if(!error.ok())return {error,true,identified.observed_core};
    menu_status_={};menu_status_.session=true;menu_status_.core_generation=generation;
    menu_status_.package_id=admitted->opened_.package_id;menu_status_.geometry=info.geometry;
@@ -3664,9 +3690,12 @@ Error NativeHardware::SetSessionDisplay(bool visible,bool launcher_focus)
   if(menu_status_.available){SetSessionDisplayInputFocus(launcher_focus);return {};}
   // DE10 regrants retained pixels. A per-frame DE25 allocation starts with
   // cleared slots and hardware front slot0, while its logical sequence continues.
-  Error error=menu_window_->Activate(false,false);
-  if(error.ok()&&menu_window_->FreshSlotsOnActivate())menu_slot_=0;
-  if(error.ok())error=menu_display_->Enable(deadline);
+  Error error;
+  if (!HasDe25DreamcastWindow(active_package_->info().descriptor)) {
+   error=menu_window_->Activate(false,false);
+   if(error.ok()&&menu_window_->FreshSlotsOnActivate())menu_slot_=0;
+   if(error.ok())error=menu_display_->Enable(deadline);
+  }
   if(!error.ok())return FailMenuPresent(error);
   SetSessionDisplayInputFocus(launcher_focus);
   MenuDisplayInfo info;error=menu_display_->ReadInfo(deadline,&info);

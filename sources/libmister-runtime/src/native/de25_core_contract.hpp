@@ -33,9 +33,18 @@ inline Error De25BuildWords(const std::string& text, std::array<std::uint32_t,4>
 	*words = value;
 	return {};
 }
+inline bool HasDe25DreamcastWindow(const CoreDescriptor& descriptor)
+{
+	if (descriptor.target.programming_profile != "de25-linux-dreamcast-v1") return false;
+	for (const auto& interface : descriptor.interfaces)
+		if (interface.id == "fes.fabric.de25-hps-window" && interface.required &&
+			interface.major == 1 && interface.minor == 0) return true;
+	return false;
+}
 inline Error CheckDe25AllocatedApplication(const CoreDescriptor& descriptor, bool dreamcast)
 {
 	using namespace generated;
+	const bool window = dreamcast && HasDe25DreamcastWindow(descriptor);
 	if (descriptor.target.platform != kDe25NanoProgrammingPlatform ||
 		descriptor.target.device != kDe25NanoProgrammingDevice ||
 		descriptor.target.programming_profile != (dreamcast ? "de25-linux-dreamcast-v1" : "de25-linux-menu-v1"))
@@ -43,7 +52,7 @@ inline Error CheckDe25AllocatedApplication(const CoreDescriptor& descriptor, boo
 	if (descriptor.format != 2 || descriptor.core.id != (dreamcast ? "fes.dreamcast" : "fes.menu") ||
 		descriptor.core.system != (dreamcast ? "dc" : "") ||
 		descriptor.abi.id != FesApplicationABIID || descriptor.abi.major != 1 ||
-		descriptor.abi.minor != 0 || descriptor.interfaces.size() != 3u)
+		descriptor.abi.minor != 0 || descriptor.interfaces.size() != (window ? 7u : 3u))
 		return {ErrorCode::unsupported_abi, "DE25 package requires the allocated scanout application contract", "compatibility"};
 	std::array<std::uint32_t,4> words{};
 	Error error = De25BuildWords(descriptor.build.id, &words);
@@ -53,8 +62,12 @@ inline Error CheckDe25AllocatedApplication(const CoreDescriptor& descriptor, boo
 		const unsigned bit = interface.id == FesApplicationInterfaceVideoFixed720p60ID ? 1 :
 			!dreamcast && interface.id == FesApplicationInterfaceVideoMenuDisplayID ? 2 :
 			interface.id == "fes.fabric.de25-scanout" ? 4 :
-			dreamcast && interface.id == FesApplicationInterfaceGamepadPortsID ? 8 : 0;
-		if (!bit || (seen & bit) || !interface.required || interface.major != 1 ||
+			dreamcast && interface.id == FesApplicationInterfaceGamepadPortsID ? 8 :
+			window && interface.id == FesApplicationInterfaceMemoryHpsDdrID ? 16 :
+			window && interface.id == "fes.fabric.de25-hps-window" ? 32 :
+			window && interface.id == "fes.capture.de25-native" ? 64 :
+			window && interface.id == FesApplicationInterfaceVideoSessionDisplayID ? 128 : 0;
+		if (!bit || (seen & bit) || interface.required != (bit != 64) || interface.major != 1 ||
 			interface.minor != (bit == 4 ? 3u : 0u))
 			return {ErrorCode::unsupported_interface, "DE25 allocated display interfaces do not match the selected profile", "compatibility"};
 		seen |= bit;
@@ -318,10 +331,12 @@ inline Error CheckDe25StandardComputerContract(const CoreDescriptor& descriptor)
 	std::array<std::uint32_t,4> words{};
 	return De25BuildWords(descriptor.build.id, &words);
 }
-// A MiSTer core behind fes.mister-shell 1.x declares exactly the shell's
-// interfaces, all required, and a mister.<name> identity. fes.gamepad is the
-// core's joystick 0, which the shell driver maps from the core's jn line. A
-// core that loads files also declares the media blob and its stream, both required.
+// A MiSTer core behind fes.mister-shell 1.x declares the shell's interfaces,
+// all required, and a mister.<name> identity. fes.gamepad is the core's
+// joystick 0, which the shell driver maps from the core's jn line. From 1.3
+// upward the shell owns an HPS DDR capture window (`fes.fabric.de25-hps-window`,
+// `fes.memory.hps-ddr`, and optional `fes.capture.de25-native`). A core that
+// loads files also declares the media blob and its stream, both required.
 inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 {
 	using namespace generated;
@@ -329,6 +344,8 @@ inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 		{"fes.audio.pcm-s16-stereo-48k", 1, 0}, {"fes.fabric.de25-scanout", 1, 3},
 		{"fes.fabric.video.display-plane", 1, 0}, {"fes.gamepad", 1, 0}, {"fes.video.fixed-720p60", 1, 0},
 		{"fes.video.session-display", 1, 0}};
+	static const struct { const char* id; std::uint16_t major, minor; } window_ifaces[] = {
+		{"fes.fabric.de25-hps-window", 1, 0}, {"fes.memory.hps-ddr", 1, 0}};
 	static const struct { const char* id; std::uint16_t major, minor; } media[] = {
 		{FesSimpleComputerInterfaceMediaBlobID, 1, 0}, {FesSimpleComputerInterfaceMediaBlobStreamID, 1, 0}};
 	if (descriptor.target.platform != kDe25NanoProgrammingPlatform ||
@@ -340,18 +357,25 @@ inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 		descriptor.abi.id != FesMisterShellABIID || descriptor.abi.major != FesMisterShellABIMajor ||
 		descriptor.abi.minor > FesMisterShellABIMinor)
 		return {ErrorCode::unsupported_abi, "DE25 MiSTer shell profile requires the fes.mister-shell contract", "compatibility"};
-	auto declares = [&](const char* id, std::uint16_t major, std::uint16_t minor) {
+	auto declares = [&](const char* id, std::uint16_t major, std::uint16_t minor, bool required = true) {
 		for (const auto& interface : descriptor.interfaces)
-			if (interface.id == id && interface.required && interface.major == major && interface.minor == minor)
+			if (interface.id == id && interface.required == required &&
+				interface.major == major && interface.minor == minor)
 				return true;
 		return false;
 	};
 	const std::size_t files = declares(media[0].id, 1, 0) ? sizeof media / sizeof media[0] : 0;
-	if (descriptor.interfaces.size() != sizeof shell / sizeof shell[0] + files)
+	const std::size_t window = descriptor.abi.minor >= 3 ? sizeof window_ifaces / sizeof window_ifaces[0] : 0;
+	const std::size_t capture = (descriptor.abi.minor >= 3 && declares(kDe25RawCaptureInterfaceID, 1, 0, false)) ? 1 : 0;
+	if (descriptor.interfaces.size() != sizeof shell / sizeof shell[0] + files + window + capture)
 		return {ErrorCode::unsupported_interface, "DE25 MiSTer shell interfaces differ", "compatibility"};
 	for (const auto& expected : shell)
 		if (!declares(expected.id, expected.major, expected.minor))
 			return {ErrorCode::unsupported_interface, "DE25 MiSTer shell interfaces differ", "compatibility"};
+	if (descriptor.abi.minor >= 3)
+		for (const auto& expected : window_ifaces)
+			if (!declares(expected.id, expected.major, expected.minor))
+				return {ErrorCode::unsupported_interface, "DE25 MiSTer shell interfaces differ", "compatibility"};
 	for (std::size_t index = 0; index < files; ++index)
 		if (!declares(media[index].id, media[index].major, media[index].minor))
 			return {ErrorCode::unsupported_interface, "DE25 MiSTer shell interfaces differ", "compatibility"};

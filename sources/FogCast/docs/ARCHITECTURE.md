@@ -5440,13 +5440,19 @@ authority for kit status and lifecycle admission. Scoped Stop and status use
 the corresponding kit record. Library firmware and media bindings, including
 post-Start delivery, use the selected kit's play context.
 
-An active `de25-linux-computer-v1` package on `fes.computer` 1.1 that reports
-`fes.video.session-display` 1.0, `fes.capture.pc386-native` 1.0, and
-`fes.fabric.de25-scanout` 1.3 also exposes DE25 CPU-driven HDMI capture
-control across `POST /v1/session/cpu-hdmi` (target agent under kit-lease and
-maintenance guards) and `POST /api/v1/session/cpu-hdmi` (host API bound by
-captured target, package identity, generation, and `X-FogCast-Session-Id`),
-backed by Protocol 2 `cpu_hdmi_start`, `cpu_hdmi_status`, and `cpu_hdmi_stop`.
+An active `de25-linux-computer-v1` package on `fes.computer` 1.0/1.1 (reporting
+`fes.capture.pc386-native` 1.0 or `fes.capture.de25-native` 1.0) or an active
+`de25-mister-shell-v1` package on `fes.mister-shell` 1.3+ (reporting
+`fes.capture.de25-native` 1.0) that also declares `fes.video.session-display` 1.0
+and `fes.fabric.de25-scanout` 1.3 (`protocol.CpuHdmiCapable`) exposes DE25
+CPU-driven HDMI capture control across `POST /v1/session/cpu-hdmi` (target agent
+under kit-lease and maintenance guards) and `POST /api/v1/session/cpu-hdmi`
+(host API bound by captured target, package identity, generation, and
+`X-FogCast-Session-Id`), backed by Protocol 2 `cpu_hdmi_start`,
+`cpu_hdmi_status`, and `cpu_hdmi_stop`. For `fes.mister-shell` 1.3+, CPU-HDMI
+capture requires `fes.fabric.de25-hps-window` 1.0 and `fes.memory.hps-ddr` 1.0 on
+the DE25 runtime so `fes.capture.de25-native` 1.0 is offered into
+`active_interfaces`.
 Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. Editable HDMI resolution and refresh-rate controls in **Settings › Display** stay read-only unless gated on via `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` until the hardware mode-switch runtime path lands. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`.
 
 On Stop of a running library ZX81 package that requires
@@ -5996,7 +6002,7 @@ component traversal across `/usr/share/mister-runtime/hdmi-pr-shells`,
 verifies `signature.json` structure and SHA-256 bindings before loading PR
 bitstreams.
 
-When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`, `spectrum`, `c64`, `pcxt`, `atari_st`) is active,
+When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`, `spectrum`, `c64`, `pcxt`, `atari_st`, `apple2`) is active,
 `De25HdmiPrShellSession` binds `FesGpCoreDriver`, constructs the live persona's
 `CoreDescriptor` (`de25-hdmi-pr-shell-v1`, including `fes.fabric.de25-hps-window`
 and `fes.fabric.de25-ata-paged` for `486sx` 2048 MiB paged ATA discovery,
@@ -6005,9 +6011,11 @@ and `fes.fabric.de25-ata-paged` for `486sx` 2048 MiB paged ATA discovery,
 (`fes.spectrum`), `fes.fabric.firmware-upload` `1.0` plus `fes.media.c64-disk`
 on the 174,848-byte M20K dual-bank store for `c64` (`fes.c64`), `pcxt`
 (`0xc0030008`, `fes.pcxt-dos`) with `fes.fabric.firmware-upload` `1.0` and
-`fes.fabric.de25-hps-window`, and
+`fes.fabric.de25-hps-window`,
 `fes.fabric.firmware-upload` `1.0` plus `fes.fabric.de25-hps-window` (`fes.memory.hps-ddr`)
-and writable `fes.media.atari-st-floppy` for `atari_st` (`fes.atari-st`), while withholding
+and writable `fes.media.atari-st-floppy` for `atari_st` (`fes.atari-st`), and
+`fes.fabric.firmware-upload` `1.0` plus `fes.media.apple2-disk` on the 143,360-byte
+M20K dual-bank Disk II store for `apple2` (`fes.apple2`), while withholding
 `fes.video.session-display` until the
 persistent shell wires session menu state), and publishes Protocol 2
 `active_package` (`volatile` `core_data`) and `media_units`; `Runtime::HdmiPrShell`
@@ -6023,7 +6031,7 @@ Protocol 2 `hdmi_pr_shell_switch`, and `misterruntime` `HdmiPrShellSwitch`) acce
 an optional `firmware_path` string carrying a target-local absolute filesystem path
 to the persona's firmware binary. Upfront pre-validation (`PrevalidateDe25PrPersonaFirmware`) opens, bounds-checks, and reads that file on the
 target host before detaching any active core driver or freezing the PR slot: `spectrum`
-requires an exact 16 KiB firmware image, `c64` requires an exact 36 KiB firmware image,
+and `apple2` each require an exact 16 KiB firmware image, `c64` requires an exact 36 KiB firmware image,
 `pcxt` requires an exact 72 KiB (73,728-byte) firmware image, and `atari_st` requires an
 exact 192 KiB firmware image uploaded via
 `fes.fabric.firmware-upload` `1.0` while held under reset, so a missing,

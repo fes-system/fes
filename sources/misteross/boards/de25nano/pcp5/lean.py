@@ -46,7 +46,7 @@ def configure(files):
     files[at_core] = replace_instance(
         files[at_core],
         b"    pc386_atapi #(.RESET_CLOCKS(ATA_RESET_CLOCKS), .RATE_N(CD_RATE_N), .RATE_D(CD_RATE_D)) atapi (",
-        "e93bb8fd480ad65e6a092af82af93217d2ce5d4156fe8ed8f9c344dd4a6ba1b8", b"""    wire [31:0] unused_cd = CD_RATE_N ^ CD_RATE_D ^ {31'd0, cd_present ^ atapi_waitrequest ^ atapi_readdatavalid};
+        "ab2a27a3271022a06ca95ea1f2def604bbd3142654560ca3a03aec17b8a554eb", b"""    wire [31:0] unused_cd = CD_RATE_N ^ CD_RATE_D ^ {31'd0, cd_present ^ cd_hold ^ atapi_waitrequest ^ atapi_readdatavalid};
     assign atapi_data = 16'hffff;
     assign irq15 = 1'b0;
     assign cd_busy = 1'b0;

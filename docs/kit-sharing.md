@@ -2,7 +2,7 @@
 
 ## Shared kits and Powerboat (READ FIRST)
 
-The checklist is [Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). Kits of one type are equivalent: DE10 kits A and B, DE25 kits J8G and CBL. One job per kit. Never substitute across types.
+The checklist is [Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). Kits of one type are equivalent: DE10 kits A and B, and DE25 kits discovered from `~/kit-status/de25-<SERIAL>-STATUS.md` (short serial names, e.g. J8G and CBL). One job per kit. Never substitute across types.
 
 ## Development host protocol
 

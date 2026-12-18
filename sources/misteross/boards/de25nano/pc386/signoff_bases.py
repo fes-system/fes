@@ -8,7 +8,7 @@ in pc386's source closure only.
 """
 import re
 
-from boards.de25nano.scanout.machine_findings import S, E, MACHINE, PIXEL, nodes, crossing, advisory
+from boards.de25nano.scanout.machine_findings import S, E, MACHINE, PIXEL, nodes, advisory
 
 # A fitter copy of a register keeps its name with a suffix. The recorded fits'
 # reports and timing.tsv files spell it ~DUPLICATE, or ~_Duplicate with no
@@ -21,17 +21,6 @@ from boards.de25nano.scanout.machine_findings import S, E, MACHINE, PIXEL, nodes
 # copies of the names the bases accept on 24 Nov 2026 (#2187), when a fit
 # reported cpu_biu_reset~_Duplicate.
 COPY = r'(?:~DUPLICATE|~_Duplicate(?:_?\d+)?(?:DUPLICATE)?)?'
-
-
-def regs(*names):
-    """system| registers, spelled as the SDC line that bounds them collects them: name[*] is any one
-    bit of the bus (or the report's name[*] group of it), any other name is that register exactly.
-
-    machine_findings.bus admits any index or none for every name, wider than the SDC collections;
-    it is in every DE25 machine's closure, so the pc386 table builds its own rather than move
-    their BUILD_IDs."""
-    return S + '(?:' + '|'.join(re.escape(n[:-3]) + r'\[(?:\d+|\*)\]' if n.endswith('[*]') else re.escape(n)
-                               for n in names) + ')'
 
 
 def lint(name, driver_pattern, qualifier):
@@ -53,25 +42,20 @@ TABLE = 'boards/de25nano/pc386/signoff_bases.py'
 SOURCES = {
     'cores/fes-common/rtl/i386/fes_i386_cpu.sv': '0db4e61844acc19b3c949f731615f9c4bd6688449c8b78b952b8c62e03ef5e75',
     'cores/fes-pc386/rtl/pc386_at_core.sv': '0e110beccbc318084a5b6eb4c92aef15f4324f888730ec660a570e6e670f13db',
-    'cores/fes-pc386/rtl/pc386_presenter.sv': 'aed6df2bcb71cf1d975d5591d20d3c35258a25839743f088f9a29bc028a251b3',
     'cores/fes-pc386/rtl/pc386_vga_scanout.sv': 'd4e15fd374318670da8bd28a41e10ef150cb78c2aa5a3c9d603db0e45636e3be',
-    'cores/fes-pc386/rtl/pc386_snapshot.sv': '795254ffa671badf5c158abdc4b660461ad239683030546f4c5a9fd7bc5237c4',
     'cores/fes-pc386/rtl/pc386_machine.sv': '6ce361e808007b279a39518da7736cb282f6420dc1e18f378707041ea518f99c',
     'cores/fes-pc386/rtl/pc386_io.sv': '2fdd7aedbb19c3f542636018b3fe920e6bb6540cd28c8abed6e8520ea20ca8f2',
     'cores/fes-pc386/rtl/pc386_audio.sv': '5043e528a777ce11b8806d3d77660d8a6113484136585cc80d6795fa602b74c0',
     'boards/de25nano/pc386/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
-        'a24175f1db1f579bbe9bb47bfac0ef2a1e55b88921afb7fe9f345d43cbb694d5',
+        '153cdc092c6c0fa6d91c13e03d718b68e930182e052114e0950620452b7fb2e9',
     'boards/de25nano/scanout/clocks_min.sdc':
-        '4c56c7ececb4fdca1bb7139582179ba0233396cfed4db4e695dee89cf44328cf',
+        '9cdbfc75721bb1e3f76097bcf18b18a12d76c584c6c2cff5470c955c77190874',
 }
 
 
-# The constraints each crossing basis quotes, verbatim from pc386-clocks.sdc.
-# The handshakes are in cores/fes-pc386/rtl/pc386_presenter.sv (capture,
-# fetch, loaded), pc386_vga_scanout.sv (the capture bundle's source),
-# pc386_snapshot.sv (counts) and pc386_machine.sv (the pixel reset).
+# The constraints each window crossing basis quotes, verbatim from pc386-clocks.sdc.
 def bundle_sdc(maximum):
     return (f'    set_net_delay -max {maximum} -from $launches -to $captures',
             f'    set_data_delay {maximum} -from $launches -to $captures',
@@ -87,95 +71,7 @@ MACHINE_BUNDLE_LIMIT_SDC = (
     'set machine_period [get_clock_info -period $machine_clock]',
     'set machine_bundle_max_ns [format %.3f [expr {min(10.0, (floor($machine_period * 1000.0) - 1.0) / 1000.0)}]]',
 )
-PRESENTER_BUNDLE_SDC = (
-    '    set bundle_max_ns [expr {$label eq "counts" ? $machine_bundle_max_ns : 10.000}]',
-    *bundle_sdc('$bundle_max_ns'),
-)
-CAPTURE_SDC = (
-    '    capture {system|frame_buffer[*] system|frame_width[*] system|frame_height[*]}',
-    '            {system|machine_presenter_latest_buffer[*] system|machine_presenter_latest_width[*] '
-    'system|machine_presenter_latest_height[*]}',
-    '    frame_sequence {system|machine_frame_sequence[0]} {system|machine_presenter_sequence_sync[0]}',
-    *PRESENTER_BUNDLE_SDC)
-FETCH_SDC = (
-    '    fetch {system|machine_presenter_epoch[*] system|machine_presenter_width[*] '
-    'system|machine_presenter_height[*] system|machine_presenter_request_limit[*] '
-    'system|machine_presenter_shown_buffer[*]}',
-    '    fetch_request {system|machine_presenter_request_toggle} {system|machine_presenter_request_sync[0]}',
-    *PRESENTER_BUNDLE_SDC)
-LOADED_SDC = (
-    '    loaded {system|machine_presenter_loaded_in[*] system|machine_presenter_loaded_epoch_in[*]}',
-    '           {system|machine_presenter_loaded[*] system|machine_presenter_loaded_epoch[*]}',
-    '    fetch_loaded {system|machine_presenter_loaded_flag} {system|machine_presenter_loaded_sync[0]}',
-    *PRESENTER_BUNDLE_SDC)
-COUNTS_SDC = (
-    '    counts {system|pixel_counts_copy[*]} {system|pixel_counts_snapshot[*]}',
-    '    counts_ask {system|pixel_counts_ask} {system|pixel_counts_ask_sync[0]}',
-    '    counts_answer {system|pixel_counts_answer} {system|pixel_counts_answer_sync[0]}',
-    *MACHINE_BUNDLE_LIMIT_SDC, *PRESENTER_BUNDLE_SDC)
-TOGGLE_SDC = (
-    '    frame_sequence {system|machine_frame_sequence[0]} {system|machine_presenter_sequence_sync[0]}',
-    '    fetch_request {system|machine_presenter_request_toggle} {system|machine_presenter_request_sync[0]}',
-    '    fetch_loaded {system|machine_presenter_loaded_flag} {system|machine_presenter_loaded_sync[0]}',
-    '    set first_d [get_pins -compatibility_mode -nocase "${base}|${head}|d"]',
-    '    set_false_path -from $launches -to $first_d')
-TOGGLE_ASSIGNMENT = ('machine_presenter_sequence_sync[*]', 'machine_presenter_request_sync[*]',
-                     'machine_presenter_loaded_sync[*]')
-RESET_SDC = (
-    'set launches [get_registers "${base}|system|reset"]',
-    'set first_d [get_pins -compatibility_mode -nocase "${base}|system|machine_pixel_reset_sync[0]|d"]',
-    'set_false_path -from $launches -to $first_d')
-
-CAPTURE = ('Machine to pixel: the newest capture {buffer, width, height}. pc386_vga_scanout.sv assigns '
-           'frame_buffer, frame_width and frame_height on the edge that increments frame_sequence and '
-           'changes them only at the next completed capture, a VGA frame later. Bit 0 of the sequence is '
-           'a toggle (machine_frame_sequence[0]) into a three-stage pixel-clock synchroniser '
-           '(machine_presenter_sequence_sync); pc386_presenter.sv copies the bundle only when stages 2 '
-           'and 1 differ, so the bundle has been still since the toggle left and stays still for a VGA '
-           'frame after the copy. The bundle paths are bounded to 10 ns, with skew, net and data delay '
-           'bounds, less than the two pixel-clock synchroniser stages (26.9 ns at 74.25 MHz) before the copy.')
-FETCH = ('Pixel to machine: the fetch window {epoch, width, height, request limit, shown buffer}. '
-         'pc386_presenter.sv assigns the window on the pixel edge that flips '
-         'machine_presenter_request_toggle (frame setup, or a row setup that moves the limit), or '
-         'earlier, and holds it until the next flip, at least one raster line (1,650 pixel clocks) '
-         'later. The toggle crosses a three-stage machine-clock synchroniser '
-         '(machine_presenter_request_sync); the machine side copies the window only when stages 2 and '
-         '1 differ. The bundle paths are bounded to 10 ns, less than two machine clocks at every '
-         'frequency in the DX and SX clock ladders (#2263).')
-LOADED = ('Machine to pixel: the loaded-row report {row, epoch}. pc386_presenter.sv assigns loaded_out '
-          'and loaded_epoch_out on the machine edge that flips machine_presenter_loaded_flag. The '
-          'derived presenter (derive.retarget_presenter_loaded, both models) holds a completed row '
-          'until eight machine clocks have elapsed since the previous report. '
-          'The flag crosses a three-stage pixel-clock synchroniser '
-          '(machine_presenter_loaded_sync), and the pixel side copies the report when stages 2 and 1 '
-          'differ: at most three pixel clocks (40.4 ns) after the flag reaches stage 0, plus the bundle '
-          'paths\' 10 ns bound. The flag route to stage 0 is cut by the existing false path. '
-          'Fit qualification measures its delay plus absolute skew against the re-arm interval '
-          'at the actual machine clock, with a maximum allowance of 3.9 ns (#2228 and #2263).')
-COUNTS = ('Pixel to machine: the 96-bit status counters through pc386_snapshot.sv. The machine asks with '
-          'a toggle (pixel_counts_ask, two-stage pixel synchroniser); the pixel side copies the value '
-          'into pixel_counts_copy and flips pixel_counts_answer, which crosses a two-stage machine-clock '
-          'synchroniser (pixel_counts_answer_sync); the machine takes the copy only once that answer has '
-          'crossed, and the copy does not change until the next ask. The design assistant reports the '
-          'copy as a CE-type bus followed by a synchroniser. The bundle paths are bounded to 10 ns '
-          'or one machine period rounded down, whichever is shorter.')
-RESET = ('Machine to pixel: pc386_machine.sv synchronises (reset || !pixel_locked) into the pixel clock with '
-         'a two-stage synchroniser (machine_pixel_reset_sync, power-up asserted). The launch from the '
-         'machine reset register into stage 0 is a named false path; the synchronised reset\'s loads are '
-         'timed in the pixel clock. Observed in STA on the fit: the crossing path is cut, and the one timed '
-         'path into stage 0 is the pixel PLL lock\'s, from its pixel-clock reset synchroniser '
-         '(rst_controller_001). The design assistant still reports the chain.')
-TOGGLES = ('The presenter\'s three handshake toggles, each into its own three-stage synchroniser in '
-           'pc386_presenter.sv: the capture sequence (machine_frame_sequence[0] into '
-           'machine_presenter_sequence_sync) and the loaded-row flag (machine_presenter_loaded_flag into '
-           'machine_presenter_loaded_sync), machine to pixel; the fetch request '
-           '(machine_presenter_request_toggle into machine_presenter_request_sync), pixel to machine. Each '
-           'stage 0 drives only stage 1. The launch into each stage 0 is a named false path, and the board '
-           'assigns SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS to the three chains (pc386/build.py '
-           'ASSIGNMENTS), so the design assistant finds them as synchronisers. Observed in STA on the fit: each '
-           'crossing path into stage 0 is cut, and the one timed path into each stage 0 is its synchronous '
-           'reset in the receiving clock (pixel_reset or the machine reset). The design assistant still '
-           'reports the three chains; pixel_counts\' toggles, whose stage 0 has no reset, it does not.')
+TOGGLE_ASSIGNMENT = ()
 RAM = ('Area advisory: a small logical RAM placed alone in a physical M20K. These are the machine '
        'netlist\'s cache tags and probes, VGA, keyboard-controller, RTC, CMOS and FDC tables and OPL2 '
        'banks; the window guards\' two-bank command stores (fes_hps_ddr_guard) and the arbiter\'s unpack '
@@ -282,7 +178,7 @@ MIN_SCANOUT_SDC = (
     'source [file join [file dirname [info script]] clocks.sdc]',
 )
 MIN_SCANOUT_GRAY = ('Dual-clock M20K pixel FIFO pointer crossing in fes_de25_min_scanout.v (clk_sys 100 MHz <-> '
-                    'pixel_clk 74.25 MHz): 10-bit Gray-coded write/read pointers change at most one bit per '
+                    'pixel_clk 74.25 MHz): 12-bit Gray-coded write/read pointers change at most one bit per '
                     'source clock and cross two-stage synchronisers (wr_gray_sync0/1, rd_gray_sync0/1). '
                     'clocks_min.sdc cuts launch->stage0 D and bounds total net_delay, data_delay and max_skew '
                     'within 8.000 ns (under one 9.9 ns 100 MHz clock).')
@@ -333,35 +229,6 @@ MACHINE_RESET = ('pc386_system\'s machine reset, a machine-clock register fed by
                  'machine clock.')
 
 BASES = (
-    crossing('CDC-50001', 'presenter-capture', regs('frame_width[*]', 'frame_height[*]'),
-             regs('machine_presenter_latest_width[*]', 'machine_presenter_latest_height[*]'),
-             'machine-to-pixel', 20, CAPTURE_SDC, CAPTURE),
-    crossing('CDC-50002', 'presenter-capture-buffer', regs('frame_buffer[*]'),
-             regs('machine_presenter_latest_buffer[*]'), 'machine-to-pixel', 2, CAPTURE_SDC, CAPTURE),
-    crossing('CDC-50001', 'presenter-fetch',
-             regs('machine_presenter_epoch[*]', 'machine_presenter_width[*]', 'machine_presenter_height[*]',
-                  'machine_presenter_request_limit[*]', 'machine_presenter_shown_buffer[*]'),
-             regs('machine_presenter_f_epoch[*]', 'machine_presenter_f_new_epoch', 'machine_presenter_f_width[*]',
-                  'machine_presenter_f_height[*]', 'machine_presenter_f_limit[*]', 'machine_present_buffer[*]',
-                  'machine_presenter_f_buffer[*]'),
-             'pixel-to-machine', 35, FETCH_SDC, FETCH),
-    crossing('CDC-50001', 'presenter-loaded',
-             regs('machine_presenter_loaded_in[*]', 'machine_presenter_loaded_epoch_in[*]'),
-             regs('machine_presenter_loaded[*]', 'machine_presenter_loaded_epoch[*]'),
-             'machine-to-pixel', 12, LOADED_SDC, LOADED),
-    crossing('CDC-50102', 'status-counts', regs('pixel_counts_copy[*]'), regs('pixel_counts_snapshot[*]'),
-             'pixel-to-machine', 1, COUNTS_SDC, COUNTS),
-    # Each toggle's SDC cuts its launch (and a ~DUPLICATE of it, which no recorded fit makes) into
-    # the first stage's d pin only, so a basis admits the launch and that first stage alone, one
-    # basis per toggle so that no launch is admitted into another toggle's synchroniser.
-    crossing('CDC-50002', 'presenter-sequence-toggle', regs('machine_frame_sequence[0]'),
-             regs('machine_presenter_sequence_sync[0]'), 'machine-to-pixel', 1, TOGGLE_SDC, TOGGLES),
-    crossing('CDC-50002', 'presenter-loaded-toggle', regs('machine_presenter_loaded_flag'),
-             regs('machine_presenter_loaded_sync[0]'), 'machine-to-pixel', 1, TOGGLE_SDC, TOGGLES),
-    crossing('CDC-50002', 'presenter-toggle-to-machine', regs('machine_presenter_request_toggle'),
-             regs('machine_presenter_request_sync[0]'), 'pixel-to-machine', 1, TOGGLE_SDC, TOGGLES),
-    crossing('CDC-50002', 'pixel-reset', regs('reset'), regs('machine_pixel_reset_sync[0]'),
-             'machine-to-pixel', 1, RESET_SDC, RESET),
     {'rule': 'CDC-50001', 'name': 'window-base', 'count': None, 'sdc': WINDOW_BASE_SDC,
      'qualifier': WINDOW_BASE,
      # Only the launches window_base's SDC collects (base_lo[*] and base_lo[*]~DUPLICATE*), and of
@@ -419,30 +286,11 @@ BASES = (
     RETIMED_CONTROL_TENSION,
 )
 
-PRESENTER_BASIS_NAMES = frozenset({
-    'presenter-capture',
-    'presenter-capture-buffer',
-    'presenter-fetch',
-    'presenter-loaded',
-    'status-counts',
-    'presenter-sequence-toggle',
-    'presenter-loaded-toggle',
-    'presenter-toggle-to-machine',
-    'pixel-reset',
-})
-
-BASES_NO_PRESENTER = tuple(entry for entry in BASES if entry['name'] not in PRESENTER_BASIS_NAMES)
-
-
 def toggle_assignment(record: dict) -> tuple[str, ...]:
     """Return the SDC toggle assignment list for this build record."""
-    if record.get('parameters', {}).get('presenter_removed'):
-        return ()
-    return TOGGLE_ASSIGNMENT
+    return ()
 
 
 def select_bases(record: dict) -> tuple[dict, ...]:
     """Return the timing signoff basis table matching this build record."""
-    if record.get('parameters', {}).get('presenter_removed'):
-        return BASES_NO_PRESENTER
     return BASES

@@ -12,6 +12,7 @@
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_computer.hpp"
+#include "native/generated/fes_mister_shell.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -212,11 +213,26 @@ void OfferPC386Capture(const CoreDescriptor& descriptor, const std::string& test
 	}
 }
 
+bool IsDe25NativeCaptureTarget(const CoreDescriptor& descriptor, const SupportedABI& abi)
+{
+	if (descriptor.target.platform != "de25_nano") return false;
+	if (descriptor.target.programming_profile == "de25-linux-computer-v1") {
+		return abi.id == native::generated::FesComputerABIID &&
+			descriptor.abi.major == 1 &&
+			descriptor.abi.minor <= native::generated::FesComputerABIMinor;
+	}
+	if (descriptor.target.programming_profile == "de25-mister-shell-v1") {
+		return abi.id == native::generated::FesMisterShellABIID &&
+			descriptor.abi.major == 1 &&
+			descriptor.abi.minor >= 3 &&
+			descriptor.abi.minor <= native::generated::FesMisterShellABIMinor;
+	}
+	return false;
+}
+
 void OfferDe25NativeCapture(const CoreDescriptor& descriptor, SupportedABI& abi)
 {
-	if (!IsDe25PC386CaptureTarget(descriptor) ||
-		abi.id != native::generated::FesComputerABIID ||
-		descriptor.abi.major != 1 || descriptor.abi.minor > native::generated::FesComputerABIMinor ||
+	if (!IsDe25NativeCaptureTarget(descriptor, abi) ||
 		std::none_of(descriptor.interfaces.begin(), descriptor.interfaces.end(), [](const CoreInterface& item) {
 			return item.id == "fes.fabric.de25-hps-window" && item.required &&
 				item.major == 1 && item.minor == 0;
@@ -239,7 +255,8 @@ void NegotiateActiveInterfaces(const CoreDescriptor& descriptor, const std::stri
 	for (SupportedABI& abi : capabilities.abis) {
 		if (abi.id != descriptor.abi.id || abi.major != descriptor.abi.major ||
 			(abi.minor != descriptor.abi.minor &&
-				!(abi.id == native::generated::FesComputerABIID && descriptor.abi.minor < abi.minor))) continue;
+				!((abi.id == native::generated::FesComputerABIID ||
+					abi.id == native::generated::FesMisterShellABIID) && descriptor.abi.minor < abi.minor))) continue;
 		OfferPC386Capture(descriptor, test_reader, abi);
 		OfferDe25NativeCapture(descriptor, abi);
 		for (const CoreInterface& declared : descriptor.interfaces) {
@@ -1581,7 +1598,8 @@ public:
         {
             std::lock_guard<std::mutex> lock(mutex_);
             if (!active()) return Invalid("no matching running Dreamcast session");
-            auto e = hardware_.QueueDreamcastFrame(&result);
+            auto e = cpu_hdmi_active_ ? cpu_hdmi_.QueuePresentedFrame(&result)
+                                      : hardware_.QueueDreamcastFrame(&result);
             if (!e.ok()) return e;
         }
         // Never block input, Stop or the fault worker while pixels are copied.
@@ -2943,7 +2961,7 @@ Status Runtime::status() const { return impl_->status(); }
 Error Runtime::LoadDreamcastCore(const std::string& directory, const std::string& id,
 	const DreamcastLaunchFiles& files)
 {
-	if (!ValidAbsolutePath(files.bios_path) || !ValidAbsolutePath(files.gdi_path) ||
+	if (!ValidAbsolutePath(files.bios_path) || (!files.no_disc() && !ValidAbsolutePath(files.gdi_path)) ||
 		(!files.flash_path.empty() && !ValidAbsolutePath(files.flash_path)))
 		return Invalid("Dreamcast media must use absolute paths");
 	return impl_->LoadCore(directory, id, "", nullptr, "", "", nullptr, nullptr, nullptr,

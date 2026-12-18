@@ -225,3 +225,91 @@ func TestDE25NativeCaptureAndHPSWindowAdmission(t *testing.T) {
 		t.Fatal("static profile accepted HPS window / native capture")
 	}
 }
+
+func TestDE25InterfaceDrivenAdmissionPCP5AndNovelCores(t *testing.T) {
+	pc386, ok := FindDE25StandardCore("fes.pc386")
+	if !ok {
+		t.Fatal("missing fes.pc386")
+	}
+
+	// fes.pcp5: adds fes.gamepad.ports and fes.media.pc-floppy alongside PC386-style interfaces.
+	pcp5 := standardDescriptorFor(t, pc386, 0)
+	pcp5.Core = corepackage.Core{ID: "fes.pcp5", Name: "FES pcp5", Version: "0.1.0", Description: "Pentium-class PC"}
+	pcp5.Interfaces = append(pcp5.Interfaces,
+		corepackage.Interface{ID: c.FesComputerInterfaceGamepadPortsID, Major: 1, Minor: 0, Required: true},
+		corepackage.Interface{ID: c.FesComputerInterfaceMediaPcFloppyID, Major: 1, Minor: 0, Required: true},
+		corepackage.Interface{ID: PC386NativeCaptureID, Major: 1, Minor: 0, Required: false},
+	)
+	if err := CheckDE25StandardComputerContract(pcp5); err != nil {
+		t.Fatalf("CheckDE25StandardComputerContract(fes.pcp5) failed: %v", err)
+	}
+	if err := checkContract(pcp5); err != nil {
+		t.Fatalf("checkContract(fes.pcp5) failed: %v", err)
+	}
+	minor, caps, ok := DE25StandardCoreDescriptorCapabilities(pcp5)
+	if !ok || minor != 1 ||
+		caps&c.FesComputerCapabilityMediaPcFloppy == 0 ||
+		caps&c.FesComputerCapabilityGamepadPorts == 0 ||
+		caps&c.FesComputerCapabilityPc386Machine == 0 ||
+		caps&c.FesComputerCapabilityKeyboardEvents == 0 {
+		t.Fatalf("unexpected fes.pcp5 capabilities: minor=%d caps=%#x ok=%t", minor, caps, ok)
+	}
+
+	// Novel standard machine ID (e.g. fes.pc286 / fes.custom-pc) admitted purely by interfaces.
+	zx81, _ := FindDE25StandardCore("fes.zx81")
+	pc286 := standardDescriptorFor(t, zx81, 0)
+	pc286.Core = corepackage.Core{ID: "fes.pc286", Name: "FES pc286", Version: "1.0.0", Description: "PC/286"}
+	if err := CheckDE25StandardComputerContract(pc286); err != nil {
+		t.Fatalf("CheckDE25StandardComputerContract(fes.pc286) failed: %v", err)
+	}
+
+	// Unknown optional interface is ignored; unknown required interface is rejected.
+	opt := standardDescriptorFor(t, pc386, 0)
+	opt.Interfaces = append(opt.Interfaces, corepackage.Interface{ID: "fes.future.optional", Major: 1, Minor: 0, Required: false})
+	if err := CheckDE25StandardComputerContract(opt); err != nil {
+		t.Fatalf("unknown optional interface rejected: %v", err)
+	}
+	req := standardDescriptorFor(t, pc386, 0)
+	req.Interfaces = append(req.Interfaces, corepackage.Interface{ID: "fes.future.required", Major: 1, Minor: 0, Required: true})
+	if got := ErrorCode(CheckDE25StandardComputerContract(req)); got != "unsupported_interface" {
+		t.Fatalf("unknown required interface got %s want unsupported_interface", got)
+	}
+
+	// fes.media.pc-floppy requires fes.fabric.de25-hps-window and ABI minor >= 1.
+	pcxt, _ := FindDE25StandardCore("fes.pcxt-dos")
+	noWinFloppy := standardDescriptorFor(t, pcxt, int64(pcxt.FirmwareBytes[0]))
+	noWinFloppy.Interfaces = append(noWinFloppy.Interfaces, corepackage.Interface{ID: c.FesComputerInterfaceMediaPcFloppyID, Major: 1, Minor: 0, Required: true})
+	if got := ErrorCode(CheckDE25StandardComputerContract(noWinFloppy)); got != "unsupported_interface" {
+		t.Fatalf("pc-floppy without HPS window got %s want unsupported_interface", got)
+	}
+	lowABI := pcp5
+	lowABI.ABI.Minor = 0
+	if got := ErrorCode(CheckDE25StandardComputerContract(lowABI)); got != "unsupported_abi" {
+		t.Fatalf("pc-floppy with ABI 1.0 got %s want unsupported_abi", got)
+	}
+
+	// fes.media.atapi-cd admission, capability bit, HPS window dependency, and ABI >= 1.1 guard.
+	pcp5CD := standardDescriptorFor(t, pc386, 0)
+	pcp5CD.Core = corepackage.Core{ID: "fes.pcp5", Name: "FES pcp5", Version: "0.1.0", Description: "Pentium-class PC"}
+	pcp5CD.Interfaces = append(pcp5CD.Interfaces,
+		corepackage.Interface{ID: c.FesComputerInterfaceMediaPcFloppyID, Major: 1, Minor: 0, Required: true},
+		corepackage.Interface{ID: c.FesComputerInterfaceMediaAtapiCdID, Major: 1, Minor: 0, Required: true},
+	)
+	if err := CheckDE25StandardComputerContract(pcp5CD); err != nil {
+		t.Fatalf("CheckDE25StandardComputerContract(atapi-cd) failed: %v", err)
+	}
+	minor, caps, ok = DE25StandardCoreDescriptorCapabilities(pcp5CD)
+	if !ok || minor != 1 || caps&c.FesComputerCapabilityMediaAtapiCd == 0 {
+		t.Fatalf("expected FesComputerCapabilityMediaAtapiCd in caps: minor=%d caps=%#x ok=%t", minor, caps, ok)
+	}
+	noWinCD := standardDescriptorFor(t, pcxt, int64(pcxt.FirmwareBytes[0]))
+	noWinCD.Interfaces = append(noWinCD.Interfaces, corepackage.Interface{ID: c.FesComputerInterfaceMediaAtapiCdID, Major: 1, Minor: 0, Required: true})
+	if got := ErrorCode(CheckDE25StandardComputerContract(noWinCD)); got != "unsupported_interface" {
+		t.Fatalf("atapi-cd without HPS window got %s want unsupported_interface", got)
+	}
+	lowCdABI := pcp5CD
+	lowCdABI.ABI.Minor = 0
+	if got := ErrorCode(CheckDE25StandardComputerContract(lowCdABI)); got != "unsupported_abi" {
+		t.Fatalf("atapi-cd with ABI 1.0 got %s want unsupported_abi", got)
+	}
+}

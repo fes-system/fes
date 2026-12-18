@@ -37,6 +37,7 @@ GENERATED = (
     ('emit-c', 'packages/fabric/fes_fabric_de25_hps_window.yaml', 'FES', 'platform/embedded/firmware/generated/fes_de25_hps_window.h'),
     ('emit-go', 'packages/fabric/fes_fabric_de25_hps_window.yaml', 'FES', 'platform/embedded/tamago/computer/generated/fes_de25_hps_window.go'),
     ('emit-go', 'packages/fabric/fes_fabric_de25_ata_paged.yaml', 'FES', 'platform/embedded/tamago/computer/generated/fes_de25_ata_paged.go'),
+    ('emit-go', 'packages/fabric/fes_fabric_pc386_atapi_cd.yaml', 'FES', 'platform/embedded/tamago/computer/generated/fes_pc386_atapi_cd.go'),
     ('emit-go', 'packages/programming/de25_nano.yaml', 'FES', 'platform/embedded/tamago/runtimeadmission/de25generated/de25_nano_programming.go'),
     ('emit-go', 'packages/fabric/fes_fabric_de25_scanout.yaml', 'FES', 'platform/embedded/tamago/computer/generated/fes_de25_scanout.go'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_scanout.yaml', 'libmister-runtime', 'src/native/generated/fes_de25_scanout.hpp'),

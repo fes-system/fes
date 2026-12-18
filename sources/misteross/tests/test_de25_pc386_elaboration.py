@@ -93,7 +93,7 @@ class ProgramTest(unittest.TestCase):
                 calls.append((staged, machine, arguments))
                 return b'module pc386_system; endmodule\n'
 
-            files, cpu, _ = build.elaboration(sources, model, drop_presenter=True)
+            files, cpu, _ = build.elaboration(sources, model)
             with mock.patch.object(build, 'elaborate', elaborate), \
                     mock.patch.object(build.sealer, 'check_rom'), \
                     mock.patch.object(build, 'FRONT_END', SimpleNamespace(path='yosys')):
@@ -108,7 +108,7 @@ class ProgramTest(unittest.TestCase):
 
     def test_fes_at_rom_is_staged_with_the_selected_parameter(self):
         sources = build.board.capture(build, model='486sx')
-        files, cpu, _ = build.elaboration(sources, '486sx', drop_presenter=True)
+        files, cpu, _ = build.elaboration(sources, '486sx')
         with mock.patch.object(build, 'elaborate', return_value=b'module pc386_system; endmodule\n') as elaborate, \
                 mock.patch.object(build, 'checked_fes_bios', return_value=b'selected hex'), \
                 mock.patch.object(build.sealer, 'check_rom') as locked_rom, \

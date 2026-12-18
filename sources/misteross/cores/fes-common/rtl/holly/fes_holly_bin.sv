@@ -26,7 +26,10 @@ module fes_holly_bin (
     input logic [31:0] rdata,
     output logic modifier_record_valid,
     output logic [22:0] modifier_record_address,
-    output logic parameter_write_port
+`ifdef FES_DC_LEAN_TELEMETRY
+    output logic [2:0] profile_bin,
+`endif
+    output logic parameter_write_port, parameter_tail
 );
     typedef enum logic [4:0] {IDLE, INIT_LIST, INIT_TILE, HEADER, VERTICES,
         SET_BOUNDS, MASK, WALK, LINK, APPEND, TERMINATE, ADVANCE, FINISH, FAILED, LOOKUP} state_t;
@@ -137,12 +140,27 @@ module fes_holly_bin (
     assign intersects = (&finite_triangle) && include_tile &&
                         !((&below_x) || (&above_x) || (&below_y) || (&above_y));
     assign idle = state == IDLE;
+`ifdef FES_DC_LEAN_TELEMETRY
+    // Count the scene handshake the state machine uses. A forwarded marker
+    // in WALK has valid low and belongs to local binner work.
+    always_comb begin
+        if (idle) profile_bin = 3'd6;
+        else if (!valid) profile_bin = 3'd5;
+        else if (state == HEADER || state == VERTICES)
+            profile_bin = ready ? 3'd0 : 3'd1;
+        else if (!ready) profile_bin = 3'd4;
+        else profile_bin = write ? 3'd3 : 3'd2;
+    end
+`endif
     assign strip_ready = state == FINISH;
     assign fault = state == FAILED;
     // ISP bit 24 adds a packed offset color after the base color.
     wire modifier = list inside {3'd1, 3'd3};
     wire [2:0] vertex_skip = modifier ? 3'd0 : textured ? (isp[24] ? 3'd4 : 3'd3) : 3'd1;
     wire last_vertex_word = read_field == vertex_skip + 3'd2;
+    assign parameter_tail = (state == VERTICES && last_vertex_word &&
+                             4'(writing_vertex) + 4'd1 == strip_size) ||
+                            itp[23:2] == limit_isp[23:2];
     // Collect a conservative rectangle in tile coordinates while writing
     // the existing vertex stream. Negative vertices clamp to tile zero.
     // The pixel-center and user-clip tests in MASK remain authoritative.

@@ -71,10 +71,10 @@ class Pcp5SignoffTableTests(unittest.TestCase):
         self.assertEqual({b['name'] for b in TABLE.BASES if b['rule'] == 'CDC-50001'} &
                          {'min-scanout-frame-started-ok', 'min-scanout-frame-underflow'},
                          {'min-scanout-frame-started-ok', 'min-scanout-frame-underflow'})
-        self.assertEqual(TABLE.BASES_NO_PRESENTER,
-                         (*PC386.BASES_NO_PRESENTER, *TABLE.BASES[len(PC386.BASES):]))
-        self.assertIs(TABLE.select_bases({'parameters': {'presenter_removed': True}}), TABLE.BASES_NO_PRESENTER)
-        self.assertFalse({b['name'] for b in TABLE.BASES_NO_PRESENTER} & PC386.PRESENTER_BASIS_NAMES)
+        self.assertIs(TABLE.select_bases({'parameters': {'presenter_removed': True}}), TABLE.BASES)
+        self.assertIs(TABLE.select_bases({'parameters': {}}), TABLE.BASES)
+        self.assertEqual(TABLE.toggle_assignment({'parameters': {'presenter_removed': True}}), ())
+        self.assertEqual(TABLE.toggle_assignment({'parameters': {}}), ())
         self.assertEqual(TABLE.SOURCES, PC386.SOURCES)
         self.assertEqual(TABLE.TOGGLE_ASSIGNMENT, PC386.TOGGLE_ASSIGNMENT)
         [entry] = mf.review(report({'TMC-20602': (TENSION, self.rows())}), '', TABLE.BASES)
@@ -250,18 +250,17 @@ class Pcp5ProducerTests(unittest.TestCase):
         clock = spec.model_clock('pcp5')['clock']
         self.assertEqual(clock * capture['CAPTURE_AUDIO_N'] / capture['CAPTURE_AUDIO_D'], 48000)
 
-    def test_presenter_removed_record_selects_reduced_bases_and_no_toggle_assignment(self):
+    def test_record_keeps_reduced_bases_and_no_toggle_assignment(self):
         removed = {'parameters': {'core_id': 'fes.pcp5', 'presenter_removed': True}}
-        kept = {'parameters': {'core_id': 'fes.pcp5'}}
+        plain = {'parameters': {'core_id': 'fes.pcp5'}}
         self.assertEqual(TABLE.toggle_assignment(removed), ())
-        self.assertEqual(TABLE.toggle_assignment(kept), TABLE.TOGGLE_ASSIGNMENT)
+        self.assertEqual(TABLE.toggle_assignment(plain), ())
         selected = TABLE.select_bases(removed)
-        self.assertLess(len(selected), len(TABLE.BASES))
-        self.assertTrue(PC386.PRESENTER_BASIS_NAMES.isdisjoint({entry['name'] for entry in selected}))
+        self.assertIs(selected, TABLE.BASES)
         names = {entry['name'] for entry in selected}
         self.assertIn('pcp5-hierarchy-tension', names)
         self.assertIn('pcp5-x87-adder-pipeline', names)
-        self.assertEqual(TABLE.select_bases(kept), TABLE.BASES)
+        self.assertIs(TABLE.select_bases(plain), TABLE.BASES)
 
 
 if __name__ == '__main__':

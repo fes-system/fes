@@ -31,10 +31,10 @@ FITTED = ["--wet-wip-profile", managed.WET_WIP_PROFILE, "--holly-city", "--city-
 KEY, POLICY, MACRO = build.NO_USER_BREAK_KEY, build.NO_USER_BREAK_POLICY, build.NO_USER_BREAK_MACRO
 SH4 = build.HERE.parents[2] / "cores/fes-common/rtl/sh4"
 NAME = MACRO.partition("VERILOG_MACRO ")[2].partition("=")[0]
-# Without the macro, fes_sh4.sv is the SH-4 on main at 136797d2. The UBC
-# module is the same text reviewed before the selector existed.
+# Without the macro, fes_sh4.sv retains the MMU-off integration source.
+# The UBC module retains the original reviewed text.
 REVIEWED = {
-    "fes_sh4.sv": "0b1d87cb10dc4764169962c984baa0a3349efd9652ab51e7c4ea2c889714ff51",
+    "fes_sh4.sv": "be256c319bde72014b3319e67708385659cf8121cc0b09a83feaa64a9a1a4341",
     "fes_sh7091_ubc.sv": "3c3223918b5e407c115a085276271d4d357e5004b8f83b948313f58f67689a5f",
 }
 
@@ -270,7 +270,7 @@ class DreamcastNoUserBreakTests(unittest.TestCase):
                 self.assertNotEqual(select(text, defined=True), select(text, defined=False))
         # The staged file is the whole source, pinned for the reviewed profile.
         self.assertEqual(sha256((SH4 / "fes_sh4.sv").read_bytes()).hexdigest(),
-                         managed.signoff.wet_pvr_reset.ROAD_TRACE_SOURCES["fes_sh4.sv"])
+                         managed.holly_city.MAIN_CPU_HDMI_SOURCES[managed.holly_city.SH4 + "fes_sh4.sv"])
 
     def test_variant_has_registers_and_no_break_logic(self):
         cpu, ubc = (select((SH4 / name).read_text(), defined=True) for name in REVIEWED)

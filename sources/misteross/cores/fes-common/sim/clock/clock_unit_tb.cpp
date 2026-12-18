@@ -390,6 +390,78 @@ int main(int argc, char **argv) {
     require(rsim.top->reconf_reset_count == resets_before + 1,
             "A bypassed N = 1 in another encoding must not recalibrate");
 
+    // 10. Test fes_pll_reconfig_hvio with RECAL_ON_INIT=1 (stage1 cascade startup & ref_ready drop recovery)
+    SimEnv r2sim;
+    auto mgmt2_write = [&](uint8_t addr, uint32_t data, int max_wait = 1000) {
+        r2sim.top->reconf2_address = addr;
+        r2sim.top->reconf2_writedata = data;
+        r2sim.top->reconf2_write = 1;
+        r2sim.top->eval();
+        int waited = 0;
+        while (r2sim.top->reconf2_waitrequest && waited < max_wait) {
+            r2sim.step_ref_cycle();
+            ++waited;
+            require(r2sim.top->reconf2_protocol_error == 0, "RECAL_ON_INIT protocol error while waiting");
+        }
+        require(!r2sim.top->reconf2_waitrequest, "reconf2 mgmt_waitrequest timed out");
+        r2sim.step_ref_cycle();
+        r2sim.top->reconf2_write = 0;
+        r2sim.top->eval();
+    };
+
+    r2sim.top->rst_n = 1;
+    r2sim.top->reconf2_reset = 0;
+    r2sim.top->reconf2_read = 0;
+    r2sim.top->reconf2_write = 0;
+    r2sim.top->reconf2_ref_ready = 0;
+    for (int i = 0; i < 100; ++i) {
+        r2sim.step_ref_cycle();
+        require(!r2sim.top->reconf2_init_done && r2sim.top->reconf2_reset_count == 0 && r2sim.top->reconf2_recal_count == 0,
+                "RECAL_ON_INIT must hold off init and recalibration while ref_ready=0");
+    }
+
+    r2sim.top->reconf2_ref_ready = 1;
+    for (int i = 0; i < 3000 && !r2sim.top->reconf2_init_done; ++i) {
+        r2sim.step_ref_cycle();
+        if (r2sim.top->reconf2_protocol_error) {
+            std::cerr << "r2sim error code=" << unsigned(r2sim.top->reconf2_error_code) << " at cycle " << i << "\n";
+        }
+        require(r2sim.top->reconf2_protocol_error == 0, "RECAL_ON_INIT startup triggered protocol error");
+    }
+    require(r2sim.top->reconf2_init_done == 1, "RECAL_ON_INIT startup did not reach init_done");
+    require(r2sim.top->reconf2_reset_count == 1 && r2sim.top->reconf2_recal_count == 1,
+            "RECAL_ON_INIT startup must assert 1 full reset and 1 recalibration");
+    require(r2sim.top->reconf2_sim_locked == 1 && r2sim.top->reconf2_lock_timeout == 0,
+            "RECAL_ON_INIT PLL must lock cleanly after startup recalibration");
+    require((r2sim.top->reconf2_recal_en_reg & 0x4000u) == 0u,
+            "RECAL_ON_INIT must withdraw 0x48[14] permit_cal after startup relock");
+    require(r2sim.top->reconf2_c0_reg == 0x94C00C2Au, "RECAL_ON_INIT initial C0 shadow mismatch");
+
+    // 10c. Subsequent PAL K-profile retune still works after startup recalibration
+    mgmt2_write(0x00, 0);
+    mgmt2_write(0x07, 2201376898u);
+    mgmt2_write(0x02, 0);
+    require(r2sim.top->reconf2_protocol_error == 0 && r2sim.top->reconf2_active_profile == 1,
+            "RECAL_ON_INIT PAL retune failed");
+    require(r2sim.top->reconf2_reset_count == 2 && r2sim.top->reconf2_recal_count == 2,
+            "RECAL_ON_INIT PAL retune must reset and recalibrate once");
+    require(r2sim.top->reconf2_c0_reg == 0x84400C09u && r2sim.top->reconf2_c2_reg == 0x11400C22u,
+            "RECAL_ON_INIT PAL C0/C2 mismatch");
+
+    // 10d. Dropping and restoring ref_ready re-triggers startup recalibration cleanly
+    r2sim.top->reconf2_ref_ready = 0;
+    for (int i = 0; i < 20; ++i) r2sim.step_ref_cycle();
+    require(r2sim.top->reconf2_init_done == 0, "RECAL_ON_INIT must drop init_done when ref_ready drops");
+    r2sim.top->reconf2_ref_ready = 1;
+    for (int i = 0; i < 2000 && !r2sim.top->reconf2_init_done; ++i) {
+        r2sim.step_ref_cycle();
+        require(r2sim.top->reconf2_protocol_error == 0, "RECAL_ON_INIT recovery triggered protocol error");
+    }
+    require(r2sim.top->reconf2_init_done == 1 && r2sim.top->reconf2_sim_locked == 1,
+            "RECAL_ON_INIT recovery did not reach init_done + locked");
+    require(r2sim.top->reconf2_reset_count == 3 && r2sim.top->reconf2_recal_count == 3,
+            "RECAL_ON_INIT recovery must reset and recalibrate once");
+
     std::cout << "PASS: clock_unit_top (cascade, HVIO AVL DPS, C-div mod, reconfig bridge, native DPS, freq meter)\n";
     return 0;
 }

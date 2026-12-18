@@ -55,6 +55,15 @@ test-live-video:
 		--Mdir "$(BUILD)/live-video" fes_dreamcast_scanout.sv fes_dreamcast_video_read.sv fes_dreamcast_live_video_tb.sv
 	"$(BUILD)/live-video/Vfes_dreamcast_live_video_tb"
 
+.PHONY: test-frame-export
+test-frame-export:
+	mkdir -p "$(BUILD)/frame-export"
+	$(VERILATOR) --cc --exe --build --assert -Wall -Wno-DECLFILENAME -j 4 \
+		--top-module fes_dreamcast_frame_export_tb --Mdir "$(BUILD)/frame-export" \
+		fes_dreamcast_frame_export.sv fes_dreamcast_frame_capture_window.sv fes_dreamcast_video_read.sv \
+		sim/fes_dreamcast_frame_export_tb.sv "$(abspath sim/dreamcast_frame_export_test.cpp)"
+	"$(BUILD)/frame-export/Vfes_dreamcast_frame_export_tb"
+
 test-wram-clear:
 	mkdir -p "$(BUILD)/wram-clear"
 	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_wram_clear_tb \

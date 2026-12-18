@@ -91,7 +91,11 @@ class HollyCityTest(unittest.TestCase):
                                  menu_controller=True, hps_boot=True, native_aica=True, aica_sdram=True,
                                  aica_audio=True, aica_wet_dsp=True, aica_wave_service=True)
             wrapper = (directory / holly_city.SYSTEM_RTL).read_bytes()
-            self.assertEqual(sha256(wrapper).hexdigest(), holly_city.SYSTEM_SHA256)
+            roots = set(holly_city.MAIN_CPU_HDMI_SOURCES).union(holly_city.COMPILED_SOURCES.values())
+            sources = {name: sha256((build.MISTEROSS / name).read_bytes()).hexdigest() for name in roots}
+            self.assertEqual(holly_city.soul_combat_sources(sources), holly_city.MAIN_CPU_HDMI_SOURCES)
+            expected = holly_city.board_source_hashes(sources)[holly_city.SYSTEM_RTL]
+            self.assertEqual(sha256(wrapper).hexdigest(), expected)
             for port in (b"framebuffer_read", b"framebuffer_read_beat", b"framebuffer_row_beat"):
                 self.assertEqual(wrapper.count(b"." + port + b"(" + port + b")"), 2)
 
