@@ -9,9 +9,9 @@ Kits of the same type are equivalent. Any core is fine on any kit of that
 type, whichever one is free.
 
 - DE10-Nano: Kit A and Kit B.
-- DE25-Nano: J8G (serial `TRWU8J8G`, kit id `de25-j8g`) and CBL (serial
-  `TRWU8CBL`, kit id `de25-cbl`). CBL is a normal DE25 kit. It is not on
-  recovery hold.
+- DE25-Nano: discovered dynamically from `~/kit-status/de25-<SERIAL>-STATUS.md`
+  (short serial names, e.g. J8G `TRWU8J8G` / `de25-j8g` and CBL `TRWU8CBL` /
+  `de25-cbl`). CBL is a normal DE25 kit. It is not on recovery hold.
 
 Never substitute across types. A DE10 pass does not satisfy DE25, or the
 reverse. Each kit keeps its own claim ledger, locks, serial-bound identity

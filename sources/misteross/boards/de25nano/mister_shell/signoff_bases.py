@@ -16,6 +16,8 @@ TABLE = 'boards/de25nano/mister_shell/signoff_bases.py'
 SHELL = 'boards/de25nano/mister_shell/'
 # The bases' arguments rest on these files; the record pins them (build.py SOURCES).
 SOURCES = {
+    'boards/de25nano/pc386/fes_de25_hps_window_control.v':
+        'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
         '153cdc092c6c0fa6d91c13e03d718b68e930182e052114e0950620452b7fb2e9',
     'boards/de25nano/scanout/clocks_min.sdc':
@@ -24,7 +26,9 @@ SOURCES = {
 TOGGLE_ASSIGNMENT = ()
 
 SYS = re.escape('pll_inst|iopll_0_outclk0')
+MACHINE = re.escape('fes_machine_pll|machine_pll_refclk')
 PIXEL = re.escape('fes_video_inst|video_clock|iopll_0_outclk0')
+WINDOW = E + re.escape('window_control|')
 MIN_SCANOUT_MEM = E + re.escape('display|memory|')
 MIN_SCANOUT_SDC = (
     'set fes_de25_min_scanout_base {soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory}',
@@ -69,11 +73,21 @@ GP_REPLY = ('Core to transport: the GP reply word. fes_mister_gp_crossing.v load
             'transport has copied it: gpi takes reply_payload only when the two-stage reply_sync has seen the '
             'new toggle. The bundle is bounded to 10 ns of flight and skew, less than the two-stage delay. '
             'Its width is the bits the core drives (the SDC requires 17 to 32 registers).')
-PICTURE_SIZE = ('Pixel to transport: the picture size. fes_mister_scaler.v holds src_w/src_h while its valid is '
-                'high; fes_mister_transport.v copies them into picture_q only while the two-stage '
-                'picture_valid_sync is high. The bundle is bounded to 10 ns of flight and skew.')
-PUBLISH = ('Core to pixel: the scaler\'s publish toggle into its three-stage pub_sync synchroniser, the '
-           'first stage\'s D pin a false path. The design assistant asks for a skew bound on a one-bit toggle.')
+PICTURE_SIZE = ('Machine to transport: the picture size. fes_mister_capture.v holds pic_w_r/pic_h_r '
+                'steady while pic_valid_r is high; fes_mister_transport.v copies them into picture_q '
+                'only while the two-stage picture_valid_sync is high. The bundle is bounded to 10 ns '
+                'of flight and skew.')
+CAPTURE_DESC = ('Core to machine: held line descriptor bundle (desc_eof, desc_bank, desc_y, desc_w, '
+                'desc_h, desc_beats). fes_mister_capture.v loads desc_* after any M20K write settles and '
+                'only flips wr_toggle afterward, holding desc_* until machine_clk finishes streaming '
+                'the line and flips rd_ack back. Bounded to 10 ns net/data/skew/max delay, with -hold 1 '
+                'because the core IOPLL clock tree arrives 3-5 ns after CLOCK1_50.')
+WINDOW_BASE = ('Peripheral to machine: the grant base. fes_de25_hps_window_control.v writes base_lo only '
+               'while granted is clear, so base_lo is settled long before granted crosses granted_sync '
+               'and base_machine copies it. Bounded to 10 ns of flight and skew.')
+WINDOW_FAULT = ('Machine to peripheral: the held fault record. fes_de25_hps_window_control.v launches '
+                'fault_launch alongside fault_request until fault_ack returns. Bounded to 10 ns of '
+                'flight and skew.')
 MIN_SCANOUT_GRAY = ('Dual-clock M20K pixel FIFO pointer crossing in fes_de25_min_scanout.v (clk_sys 100 MHz <-> '
                     'pixel_clk 74.25 MHz): 12-bit Gray-coded write/read pointers change at most one bit per '
                     'source clock and cross two-stage synchronisers (wr_gray_sync0/1, rd_gray_sync0/1). '
@@ -106,13 +120,12 @@ CALC_WORDS = ('clk_100 to the core\'s clock: video_calc\'s measurement words, re
 GP_HOLD = ('The GP bundles\' hold is checked one receiving edge earlier: each capture is enabled only after '
            'the toggle\'s two-stage synchroniser (Deano, 11 Dec 2026). Their setup is bounded by set_max_delay, '
            'which overrides a setup multicycle, so none is set.')
-PICTURE_HOLD = ('The picture geometry\'s hold is checked one receiving edge earlier: fes_mister_scaler.v holds '
-                'pub_width/pub_height/pub_aspect for a whole source frame after pub_toggle, and copies them into '
-                'next_w/next_h/next_aspect only after the three-stage pub_sync. A first IOPLL in front of a '
-                'retunable core moves its clock edges by several ns (Deano, 17 Dec 2026). Setup is bounded by '
-                'set_max_delay, which overrides a setup multicycle, so none is set.')
+CAPTURE_HOLD = ('The line descriptor bundle\'s hold is checked one receiving edge earlier: fes_mister_capture.v '
+                'captures rd_* only after the two-stage rd_toggle_sync synchroniser, while desc_* stays held '
+                'until rd_ack returns. A core IOPLL behind CLOCK1_50 moves its edges later, so hold is '
+                'checked one CLOCK1_50 edge earlier; setup is bounded by set_max_delay.')
 RESET_FANOUT = ('Lint advisory: the peripheral reset synchroniser\'s output drives the display memory\'s '
-                'asynchronous clear, the scaler\'s synchronous clear and, through its logic, clock enables. '
+                'asynchronous clear and control logic. '
                 'This is the board\'s shared reset; the counts move from fit to fit.')
 MENU_REPLY_HOLD = (
     'Area advisory, mister.sdram-probe (Deano reviewed and approved it on 2026-12-16): '
@@ -127,30 +140,26 @@ MENU_REPLY_PIPELINE = advisory(
 MENU_REPLY_PIPELINE['match'][1] = '-1'
 MENU_REPLY_PIPELINE['match'][3] = '16'
 
-ARM_CROP_HOLD = (
-    'Reset advisory, mister.sdram-probe (Deano reviewed and approved it on 2026-12-16): '
-    'fes_de25_mister_shell.v ties the session display crop_960 to 0; its min-scanout '
-    'instance leaves CROP_RESET_SYNC at its default 0. The g_arm_crop_async branch '
-    'asynchronously clears arm_crop_sys to 0 on reset_n and otherwise only loads crop_960, '
-    'so this held crop control is constant by construction in the shell. It is not a '
-    'stuck reset synchroniser and its value does not affect reset release. From and to '
-    'clock are the same clk_sys.')
-ARM_CROP_CONSTANT = advisory(
-    'RES-50010', 'min-scanout-arm-crop-constant', 0,
-    E + re.escape('display|memory|arm_crop_sys') + COPY, ARM_CROP_HOLD)
-ARM_CROP_CONSTANT['match'][1] = re.escape(
-    'soc_inst|rst_controller_002|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out')
-ARM_CROP_CONSTANT['match'][2] = SYS
-ARM_CROP_CONSTANT['match'][3] = SYS
-
 BASES = (
     crossing('CDC-50001', 'gp-reply', reg('gp_crossing|reply_payload[*]'), reg('gp_crossing|gpi[*]'),
              (CORE, SYS), None, BUNDLE_SDC, GP_REPLY),
-    crossing('CDC-50001', 'picture-size', '(?:%s|%s)' % (reg('scaler|src_w[*]'), reg('scaler|src_h[*]')),
-             reg('transport|picture_q[*]'), (PIXEL, SYS), 24, BUNDLE_SDC, PICTURE_SIZE),
+    crossing('CDC-50001', 'capture-desc',
+             '(?:%s|%s|%s|%s|%s|%s)' % (reg('capture|desc_eof'), reg('capture|desc_bank'),
+                                        reg('capture|desc_y[*]'), reg('capture|desc_w[*]'),
+                                        reg('capture|desc_h[*]'), reg('capture|desc_beats[*]')),
+             '(?:%s|%s|%s|%s|%s|%s)' % (reg('capture|rd_eof'), reg('capture|rd_bank'),
+                                        reg('capture|rd_y[*]'), reg('capture|rd_w[*]'),
+                                        reg('capture|rd_h[*]'), reg('capture|rd_beats[*]')),
+             (CORE, MACHINE), None, BUNDLE_SDC, CAPTURE_DESC),
+    crossing('CDC-50001', 'picture-size', '(?:%s|%s)' % (reg('capture|pic_w_r[*]'), reg('capture|pic_h_r[*]')),
+             reg('transport|picture_q[*]'), (MACHINE, SYS), 20, BUNDLE_SDC, PICTURE_SIZE),
+    crossing('CDC-50001', 'window-base', WINDOW + r'base_lo\[\d+\](?:~DUPLICATE)?',
+             WINDOW + r'base_machine\[\d+\]', (SYS, MACHINE), None, BUNDLE_SDC, WINDOW_BASE),
+    crossing('CDC-50001', 'window-fault-record', WINDOW + r'fault_launch\[\d+\]',
+             WINDOW + r'machine_fault\[\d+\]', (MACHINE, SYS), None, BUNDLE_SDC, WINDOW_FAULT),
     crossing('CDC-50001', 'video-calc-core-raster', E + r'emu\|.+', CALC + '(?:vs|hs|de)_sync' + COPY,
              (CORE, SYS), 3, CALC_HEAD_SDC, CALC_INPUTS),
-    crossing('CDC-50001', 'video-calc-output-vsync', reg('video_mux[*]'), CALC + 'vs_hdmi_sync' + COPY,
+    crossing('CDC-50001', 'video-calc-output-vsync', MIN_SCANOUT_MEM + 'video_vs' + COPY, CALC + 'vs_hdmi_sync' + COPY,
              (PIXEL, SYS), 1, CALC_HEAD_SDC, CALC_INPUTS),
     crossing('CDC-50001', 'video-calc-words', CALC + r'vid_(?:htime|vtime|pix|vtime_hdmi)\[(?:\d+|\*)\]' + COPY,
              CALC + r'dout\[(?:\d+|\*)\]' + COPY, (SYS, CORE), 16, CALC_WORDS_SDC, CALC_WORDS),
@@ -163,8 +172,6 @@ BASES = (
     {**crossing('CDC-50001', 'min-scanout-frame-underflow', MIN_SCANOUT_MEM + 'frame_underflow_pix',
                 MIN_SCANOUT_MEM + 'frame_underflow_cap', (PIXEL, SYS), 1, MIN_SCANOUT_SDC,
                 MIN_SCANOUT_FRAME_STATUS), 'minimum': 0},
-    crossing('CDC-50002', 'picture-publish', reg('scaler|pub_toggle'), reg('scaler|pub_sync[*]'),
-             (CORE, PIXEL), 1, FIRST_STAGE_SDC, PUBLISH),
     {'rule': 'CDC-50008', 'name': 'min-scanout-wr-gray', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
      'qualifier': MIN_SCANOUT_GRAY,
      'match': {0: nodes(MIN_SCANOUT_MEM + r'wr_gray_sys\[\*\]'),
@@ -200,13 +207,21 @@ BASES = (
      'match': {0: r'-from \[get_registers \{\{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|gp_crossing|')
                + r'(?:request|reply)_payload\[\*\]\}\}\] -to .*',
                1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
-    {'rule': 'TMC-20019', 'name': 'picture-geometry-hold-multicycle', 'count': 1,
-     'sdc': ('        set_multicycle_path -hold -end 1 -from $launches -to $captures',), 'qualifier': PICTURE_HOLD,
-     'match': {0: r'-from \[get_registers \{\{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|scaler|')
-               + r'pub_width\[\*\]\} .*',
+    {'rule': 'TMC-20019', 'name': 'capture-desc-hold-multicycle', 'count': 1,
+     'sdc': ('        set_multicycle_path -hold -end 1 -from $launches -to $captures',), 'qualifier': CAPTURE_HOLD,
+     'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|capture|')
+               + r'desc_eof .*',
                1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
-    {'rule': 'LNT-30010', 'name': 'peripheral-reset-fanout', 'count': 1, 'sdc': (), 'qualifier': RESET_FANOUT,
+    {'rule': 'TMC-20021', 'name': 'capture-desc-max-delay-no-min', 'count': 1,
+     'sdc': ('    set_max_delay 10.000 -from $launches -to $captures',), 'qualifier': CAPTURE_HOLD,
+     'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|capture|')
+               + r'desc_eof .*',
+               1: re.escape('Max delay for this path exists but no min delay was set.')}},
+    {'rule': 'LNT-30010', 'name': 'peripheral-reset-fanout', 'count': None, 'sdc': (), 'qualifier': RESET_FANOUT,
      'match': {0: re.escape('soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out')}},
+    advisory('FLP-10000', 'f2sdram-win-cdc-cmd-rsp', 3, nodes(
+        r'(?:' + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|cmd_fifo|') + r'[^ ]+|'
+        + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|rsp_fifo|') + r'[^ ]+)(?:\|[^ ]+)?'),
+        'Platform Designer mm_ccb clock-crossing FIFOs for fes_win_cdc.'),
     MENU_REPLY_PIPELINE,
-    ARM_CROP_CONSTANT,
 )

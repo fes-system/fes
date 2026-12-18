@@ -1,6 +1,9 @@
 package pack
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -400,5 +403,48 @@ func TestDe25ProfileMatchesRealBoard(t *testing.T) {
 			profile.ABIs[0].ID != expected.abi || profile.ABIs[0].Major != 1 {
 			t.Errorf("DE25 programming pair %d: %+v, want %s and %s 1", i, profile, expected.profile, expected.abi)
 		}
+	}
+}
+
+func TestFesMisterShellMatchesRuntimeOracle(t *testing.T) {
+	root := repoRoot(t)
+	abi, err := LoadABI(filepath.Join(root, "packages/abi/fes_mister_shell.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var oracle struct {
+		Source struct {
+			Repository        string
+			RuntimeBaseCommit string `json:"runtime_base_commit"`
+			HeaderSHA256      string `json:"header_sha256"`
+		}
+		Major     uint16 `json:"abi_major"`
+		Minor     uint16 `json:"abi_minor"`
+		Tag       uint16 `json:"abi_tag"`
+		Constants map[string]uint32
+	}
+	data, err := os.ReadFile(filepath.Join(root, "testdata/oracles/fes-mister-shell.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(data, &oracle); err != nil {
+		t.Fatal(err)
+	}
+	if oracle.Source.Repository != "fes-system/fes" || len(oracle.Source.RuntimeBaseCommit) != 40 ||
+		abi.ID != "fes.mister-shell" || abi.Major != oracle.Major || abi.Minor != oracle.Minor || abi.Tag != oracle.Tag {
+		t.Fatalf("mister-shell oracle identity differs: abi=%#v oracle=%#v", abi, oracle)
+	}
+	for name, want := range oracle.Constants {
+		if got, ok := abi.Constant(name); !ok || got != want {
+			t.Errorf("%s=%x present=%t want=%x", name, got, ok, want)
+		}
+	}
+	header, err := os.ReadFile(filepath.Join(root, "../libmister-runtime/src/native/generated/fes_mister_shell.hpp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(header)
+	if hex.EncodeToString(digest[:]) != oracle.Source.HeaderSHA256 {
+		t.Fatal("reviewed runtime fes_mister_shell header differs")
 	}
 }

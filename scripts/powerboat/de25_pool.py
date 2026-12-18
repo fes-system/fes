@@ -1,16 +1,31 @@
 #!/usr/bin/env python3
 """Capability-aware physical-board selection and FIFO lease queue for DE25 kits.
 
-DE25 kits of one type are equivalent (Deano, 2026-12-10, fes#133): both J8G and
-CBL take any DE25 job and the first free capable one is used. The one difference
-is HDMI capture. Both kits share a single physical HDMI switch. Capture defaults
-to J8G (Deano, 2026-12-15): CBL has a USB fault, so video jobs and jobs that do
-not declare ``needs_video`` go to J8G and wait for it. ``--kit CBL`` with video
-is refused while capture is on J8G. Jobs that declare ``needs_video`` = no prefer
-CBL, which leaves J8G free for video. Record a moved switch with
-DE25_HDMI_SWITCH=CBL or J8G, or a one-word file ``DE25_HDMI_SWITCH`` next to this
-module. ``DE25_HDMI_SWITCH=J8G`` still pins capture to J8G. A video job is never
-put on the kit that does not have capture.
+DE25 kits are equivalent (Deano, 2026-12-10, fes#133): boards are discovered
+dynamically from ``DE25_KIT_STATUS_DIR`` (default ``/home/deano/kit-status``)
+using ``de25-<SERIAL>-STATUS.md`` files, and the first free capable board is
+used. The one difference is HDMI capture. DE25 kits share a single physical
+HDMI switch. Capture defaults to J8G (``TRWU8J8G``): video jobs and jobs that
+do not declare ``needs_video`` go to the capture kit and wait for it. ``--kit``
+on a non-capture kit with video is refused while capture is elsewhere. Jobs
+that declare ``needs_video`` = no prefer a free kit without capture, leaving
+the capture kit free for video. Record a moved switch with
+``DE25_HDMI_SWITCH=<SHORT|SERIAL>``, or a one-word file ``DE25_HDMI_SWITCH``
+next to this module. A video job is never put on a kit without capture.
+
+Physical capture capability is tracked per kit via ``board["capture_capable"]``:
+new discovered kits default to capture-capable, while ``DEFAULT_NO_CAPTURE_SERIALS``
+marks ``TRWU8CBL`` (CBL) capture-incapable (USB fault since 2026-12-15).
+``hdmi_switch()`` only ever returns a capture-capable kit and falls back to
+J8G (or the first capture-capable kit) if ``DE25_HDMI_SWITCH`` names an
+incapable kit. Runtime overrides (comma/space-separated short names, serials,
+or ``kit_id``s), in order of precedence:
+
+1. ``DE25_CAPTURE_KITS`` (when non-empty): explicit allowlist of the only
+   capture-capable kits (overrides ``DE25_NO_CAPTURE_KITS`` and the default).
+2. ``DE25_NO_CAPTURE_KITS`` (when set in the environment, including ``""`` to
+   clear the default): overrides ``DEFAULT_NO_CAPTURE_SERIALS``.
+3. ``DEFAULT_NO_CAPTURE_SERIALS`` (``TRWU8CBL`` only).
 
 Callers passing ``--wait`` join a file-backed FIFO ticket queue under
 ``DE25_QUEUE_DIR`` (default ``/home/deano/fes-hil/locks/de25-queue``). Each waiter
@@ -21,6 +36,7 @@ waiters are pruned automatically with zero daemon processes.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 from contextlib import contextmanager
 import datetime
 import fcntl
@@ -40,48 +56,216 @@ import time
 from typing import Iterable
 
 
-BOARDS = {
-    "TRWU8J8G": {
-        "kit_id": "de25-j8g",
-        "serial": "TRWU8J8G",
-        "capabilities": frozenset({"serial", "ssh"}),  # hdmi_capture is dynamic: see hdmi_switch()
-        "status": Path("/home/deano/kit-status/de25-TRWU8J8G-STATUS.md"),
+DEFAULT_KIT_STATUS_DIR = Path("/home/deano/kit-status")
+DEFAULT_LOCKS_DIR = Path("/home/deano/fes-hil/locks")
+DEFAULT_BASELINES_DIR = Path("/home/deano/fes-hil/baselines")
+DEFAULT_SWITCH_SERIAL = "TRWU8J8G"
+DEFAULT_SERIALS = ("TRWU8J8G", "TRWU8CBL")
+DEFAULT_NO_CAPTURE_SERIALS = frozenset({"TRWU8CBL"})  # CBL HDMI capture unusable: USB fault since 2026-12-15
+SHORT_OVERRIDES: dict[str, str] = {}
+_STATUS_FILE_RE = re.compile(r"^de25-([A-Za-z0-9]+)-STATUS\.md$")
+
+
+def _parse_kit_tokens(raw: str) -> set[str]:
+    return {tok.upper() for tok in re.split(r"[\s,]+", raw.strip()) if tok}
+
+
+def _capture_capable_for(serial: str, short: str, kit_id: str,
+                         board_flag: object = None) -> bool:
+    """Resolve whether a DE25 board can physically capture HDMI."""
+    tokens = {serial.upper(), short.upper(), kit_id.upper()}
+    cap_env = os.environ.get("DE25_CAPTURE_KITS")
+    if cap_env is not None and cap_env.strip():
+        return bool(tokens & _parse_kit_tokens(cap_env))
+    no_cap_env = os.environ.get("DE25_NO_CAPTURE_KITS")
+    if no_cap_env is not None:
+        return not bool(tokens & _parse_kit_tokens(no_cap_env))
+    if board_flag is not None:
+        return bool(board_flag)
+    return serial.upper() not in {s.upper() for s in DEFAULT_NO_CAPTURE_SERIALS}
+
+
+def kit_status_dir(override: str | os.PathLike | None = None) -> Path:
+    """Directory storing ``de25-<SERIAL>-STATUS.md`` ledger files."""
+    if override is not None:
+        return Path(override)
+    raw = os.environ.get("DE25_KIT_STATUS_DIR")
+    return Path(raw) if raw else DEFAULT_KIT_STATUS_DIR
+
+
+def locks_dir(override: str | os.PathLike | None = None) -> Path:
+    """Directory storing per-kit ``de25-<short>.lock`` files."""
+    if override is not None:
+        return Path(override)
+    raw = os.environ.get("DE25_LOCKS_DIR")
+    return Path(raw) if raw else DEFAULT_LOCKS_DIR
+
+
+def baselines_dir(override: str | os.PathLike | None = None) -> Path:
+    """Directory storing ``current-restore-de25-<SERIAL>.json`` files."""
+    if override is not None:
+        return Path(override)
+    raw = os.environ.get("DE25_BASELINES_DIR")
+    return Path(raw) if raw else DEFAULT_BASELINES_DIR
+
+
+def short_name(serial: str) -> str:
+    """Short display name for a DE25 board serial (override or last 3 chars)."""
+    if serial in SHORT_OVERRIDES:
+        return SHORT_OVERRIDES[serial]
+    token = serial.strip()
+    return (token[-3:] if len(token) >= 3 else token).upper()
+
+
+def _restore_baseline_path(serial: str, bdir: Path) -> str:
+    candidate = bdir / f"current-restore-de25-{serial}.json"
+    try:
+        if not candidate.exists() and serial == "TRWU8J8G":
+            legacy = bdir / "current-restore-de25.json"
+            if legacy.exists():
+                return str(legacy)
+    except OSError:
+        pass
+    return str(candidate)
+
+
+def _build_board(serial: str, status_dir: Path,
+                 ldir: Path | None = None,
+                 bdir: Path | None = None) -> dict:
+    short = short_name(serial)
+    kit_id = f"de25-{short.lower()}"
+    resolved_ldir = ldir if ldir is not None else locks_dir()
+    resolved_bdir = bdir if bdir is not None else baselines_dir()
+    return {
+        "kit_id": kit_id,
+        "short": short,
+        "serial": serial,
+        "capture_capable": _capture_capable_for(serial, short, kit_id),
+        "capabilities": frozenset({"serial", "ssh"}),  # hdmi_capture is dynamic: see hdmi_switch() and capture_capable
+        "status": status_dir / f"de25-{serial}-STATUS.md",
         "locks": (
-            Path("/home/deano/kit-status/de25-TRWU8J8G-STATUS.lock"),
-            Path("/home/deano/kit-status/de25-TRWU8J8G-STATUS.md.lock"),
-            Path("/home/deano/kit-status/de25-TRWU8J8G-UART.lock"),
-            Path("/home/deano/fes-hil/locks/de25-j8g.lock"),
+            status_dir / f"de25-{serial}-STATUS.lock",
+            status_dir / f"de25-{serial}-STATUS.md.lock",
+            status_dir / f"de25-{serial}-UART.lock",
+            resolved_ldir / f"de25-{short.lower()}.lock",
         ),
         "free_marker": "KIT D25 FREE (baseline verified)",
         "free_markers": ("KIT D25 FREE (baseline verified)", "KIT D25 FREE (Linux image verified)"),
-        "restore_baseline": "/home/deano/fes-hil/baselines/current-restore-de25.json",
-    },
-    "TRWU8CBL": {
-        "kit_id": "de25-cbl",
-        "serial": "TRWU8CBL",
-        "capabilities": frozenset({"serial", "ssh"}),  # hdmi_capture is dynamic: see hdmi_switch()
-        "status": Path("/home/deano/kit-status/de25-TRWU8CBL-STATUS.md"),
-        "locks": (
-            Path("/home/deano/kit-status/de25-TRWU8CBL-STATUS.lock"),
-            Path("/home/deano/kit-status/de25-TRWU8CBL-STATUS.md.lock"),
-            Path("/home/deano/kit-status/de25-TRWU8CBL-UART.lock"),
-            Path("/home/deano/fes-hil/locks/de25-cbl.lock"),
-        ),
-        "free_marker": "KIT D25 FREE (baseline verified)",
-        "free_markers": ("KIT D25 FREE (baseline verified)", "KIT D25 FREE (Linux image verified)"),
-        "restore_baseline": "/home/deano/fes-hil/baselines/current-restore-de25-TRWU8CBL.json",
-    },
-}
+        "restore_baseline": _restore_baseline_path(serial, resolved_bdir),
+    }
 
 
+def discover_boards(status_dir: str | os.PathLike | None = None) -> dict[str, dict]:
+    """Discover DE25 boards from ``de25-<SERIAL>-STATUS.md`` files in ``status_dir``.
+
+    When neither ``status_dir`` nor ``DE25_KIT_STATUS_DIR`` is set and
+    ``DEFAULT_KIT_STATUS_DIR`` does not exist (for example in host unit tests),
+    fall back to ``DEFAULT_SERIALS`` so capability-routing checks still work.
+    """
+    explicit = status_dir is not None or bool(os.environ.get("DE25_KIT_STATUS_DIR"))
+    sdir = kit_status_dir(status_dir)
+    ldir = locks_dir()
+    bdir = baselines_dir()
+    try:
+        entries = sorted(sdir.iterdir(), key=lambda p: p.name) if sdir.is_dir() else None
+    except OSError:
+        entries = None
+    if entries is not None:
+        serials: list[str] = []
+        for entry in entries:
+            match = _STATUS_FILE_RE.fullmatch(entry.name)
+            try:
+                is_file = entry.is_file()
+            except OSError:
+                is_file = False
+            if match and is_file:
+                serials.append(match.group(1))
+        return {serial: _build_board(serial, sdir, ldir, bdir) for serial in sorted(serials)}
+    if explicit:
+        return {}
+    return {serial: _build_board(serial, sdir, ldir, bdir) for serial in DEFAULT_SERIALS}
+
+
+class _BoardsView(Mapping):
+    """Dynamic read-only mapping of discovered DE25 boards keyed by serial."""
+
+    def __getitem__(self, key: str) -> dict:
+        return discover_boards()[key]
+
+    def __iter__(self):
+        return iter(discover_boards())
+
+    def __len__(self) -> int:
+        return len(discover_boards())
+
+    def __contains__(self, key: object) -> bool:
+        return key in discover_boards()
+
+    def copy(self) -> dict[str, dict]:
+        return discover_boards()
+
+    def __repr__(self) -> str:
+        return repr(discover_boards())
+
+
+class _ShortView(Mapping):
+    """Dynamic read-only mapping from DE25 board serial to short display name."""
+
+    def _data(self) -> dict[str, str]:
+        return {
+            serial: board.get("short") or short_name(serial)
+            for serial, board in _boards().items()
+        }
+
+    def __getitem__(self, key: str) -> str:
+        data = self._data()
+        if key in data:
+            return data[key]
+        if key in SHORT_OVERRIDES:
+            return SHORT_OVERRIDES[key]
+        raise KeyError(key)
+
+    def __iter__(self):
+        return iter(self._data())
+
+    def __len__(self) -> int:
+        return len(self._data())
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._data() or key in SHORT_OVERRIDES
+
+    def __repr__(self) -> str:
+        return repr(self._data())
+
+
+_BOARDS_VIEW = _BoardsView()
+BOARDS: Mapping[str, dict] = _BOARDS_VIEW
+_SHORT_VIEW = _ShortView()
+SHORT: Mapping[str, str] = _SHORT_VIEW
 SWITCH_FILE = Path(__file__).resolve().parent / "DE25_HDMI_SWITCH"
-SHORT = {"TRWU8J8G": "J8G", "TRWU8CBL": "CBL"}
 DEFAULT_QUEUE_DIR = Path("/home/deano/fes-hil/locks/de25-queue")
 DEFAULT_POLL_SECONDS = 2.0
 _TICKET_SEQ = itertools.count()
 
 # Deano: J8G is out of dispatch until he says otherwise (Dec 7 2026). Set DE25_ALLOW_J8G=1 only with his OK.
 OUT_OF_DISPATCH = set()  # J8G back in dispatch: Deano via Bob 2026-12-08 20:29 Sofia
+
+
+def _boards() -> Mapping[str, dict]:
+    """Return active boards mapping: explicit override if patched, else live discovery."""
+    if BOARDS is not _BOARDS_VIEW:
+        return BOARDS
+    return discover_boards()
+
+
+def _short_for(serial: str, boards: Mapping[str, dict] | None = None) -> str:
+    if SHORT is not _SHORT_VIEW and serial in SHORT:
+        return SHORT[serial]
+    active = boards if boards is not None else _boards()
+    board = active.get(serial)
+    if board and board.get("short"):
+        return str(board["short"])
+    return short_name(serial)
 
 
 def queue_dir(override: str | os.PathLike | None = None) -> Path:
@@ -104,11 +288,33 @@ def _poll_seconds(override: float | None = None) -> float:
         return DEFAULT_POLL_SECONDS
 
 
-def hdmi_switch() -> str:
+def is_capture_capable(name: str, boards: Mapping[str, dict] | None = None) -> bool:
+    """Return True if board ``name`` is physically capable of HDMI capture."""
+    active = boards if boards is not None else _boards()
+    board = active.get(name, {})
+    short = _short_for(name, active)
+    kit_id = str(board.get("kit_id") or f"de25-{short.lower()}")
+    return _capture_capable_for(name, short, kit_id, board.get("capture_capable"))
+
+
+def _default_capture_switch(boards: Mapping[str, dict]) -> str:
+    """Return J8G when capture-capable, else the first capture-capable board."""
+    if DEFAULT_SWITCH_SERIAL in boards and is_capture_capable(DEFAULT_SWITCH_SERIAL, boards):
+        return DEFAULT_SWITCH_SERIAL
+    for serial in boards:
+        if is_capture_capable(serial, boards):
+            return serial
+    return DEFAULT_SWITCH_SERIAL
+
+
+def hdmi_switch(boards: Mapping[str, dict] | None = None) -> str:
     """Serial of the board the shared HDMI capture switch is routed to (default J8G).
 
-    Unset, empty, J8G and TRWU8J8G select J8G. CBL and TRWU8CBL select CBL.
-    The environment wins over the switch file. Any other value selects J8G.
+    Only capture-capable kits can be selected. Unset, empty, J8G and TRWU8J8G
+    select J8G (when capture-capable). Any discovered capture-capable board's
+    short name, serial or kit_id selects that board. The environment wins over
+    the switch file. Any unknown or capture-incapable value falls back to J8G
+    (or the first capture-capable board).
     """
     raw = os.environ.get("DE25_HDMI_SWITCH")
     if not raw:
@@ -116,51 +322,109 @@ def hdmi_switch() -> str:
             raw = SWITCH_FILE.read_text()
         except OSError:
             raw = ""
-    if raw.strip().upper() in ("CBL", "TRWU8CBL"):
-        return "TRWU8CBL"
-    return "TRWU8J8G"
+    token = raw.strip().upper()
+    active = boards if boards is not None else _boards()
+    if token:
+        for serial, board in active.items():
+            if token in (
+                serial.upper(),
+                _short_for(serial, active).upper(),
+                str(board.get("kit_id", "")).upper(),
+            ):
+                if is_capture_capable(serial, active):
+                    return serial
+                return _default_capture_switch(active)
+        if token in ("CBL", "TRWU8CBL") and is_capture_capable("TRWU8CBL", active):
+            return "TRWU8CBL"
+    return _default_capture_switch(active)
 
 
-def board_capabilities(name: str, switch: str | None = None) -> frozenset:
-    caps = set(BOARDS[name]["capabilities"])
-    if name == (switch or hdmi_switch()):
+def board_capabilities(name: str, switch: str | None = None,
+                       boards: Mapping[str, dict] | None = None) -> frozenset:
+    active = boards if boards is not None else _boards()
+    caps = set(active[name]["capabilities"])
+    sw = switch or hdmi_switch(active)
+    if name == sw and is_capture_capable(name, active):
         caps.add("hdmi_capture")
     return frozenset(caps)
 
 
-def eligible_boards(needs_video: bool | None = None, switch: str | None = None) -> tuple[str, ...]:
+def eligible_boards(needs_video: bool | None = None, switch: str | None = None,
+                    boards: Mapping[str, dict] | None = None) -> tuple[str, ...]:
     """Return board order for a job; unspecified needs are video jobs."""
     video = True if needs_video is None else bool(needs_video)
-    sw = switch or hdmi_switch()
+    active = boards if boards is not None else _boards()
+    sw = switch or hdmi_switch(active)
     needed = {"serial", "ssh"} | ({"hdmi_capture"} if video else set())
-    names = [n for n in BOARDS if needed <= board_capabilities(n, sw)]
+    names = [n for n in active if needed <= board_capabilities(n, sw, boards=active)]
     if not video:  # keep the capture kit free for video jobs
-        names.sort(key=lambda n: "hdmi_capture" in board_capabilities(n, sw))
+        names.sort(key=lambda n: "hdmi_capture" in board_capabilities(n, sw, boards=active))
     return tuple(names)
 
 
 def choose_board(needs_video: bool | None = None,
                  available: Iterable[str] | None = None,
-                 switch: str | None = None) -> str | None:
-    """Choose the first free capable board; both DE25 kits are otherwise equivalent."""
-    free = set(available) if available is not None else set(BOARDS)
-    return next((name for name in eligible_boards(needs_video, switch) if name in free), None)
+                 switch: str | None = None,
+                 boards: Mapping[str, dict] | None = None) -> str | None:
+    """Choose the first free capable board; DE25 kits are otherwise equivalent."""
+    active = boards if boards is not None else _boards()
+    free = set(available) if available is not None else set(active)
+    return next((name for name in eligible_boards(needs_video, switch, boards=active) if name in free), None)
 
 
 def refusal(needs_video: bool | None, available: Iterable[str],
-            switch: str | None = None) -> str:
+            switch: str | None = None,
+            boards: Mapping[str, dict] | None = None) -> str:
     """Why a video job gets no board although another DE25 kit is free ('' if none)."""
     video = True if needs_video is None else bool(needs_video)
-    sw = switch or hdmi_switch()
+    active = boards if boards is not None else _boards()
+    sw = switch or hdmi_switch(active)
     free = set(available)
-    if not video or choose_board(needs_video, free, sw) is not None:
+    if not video or choose_board(needs_video, free, sw, boards=active) is not None:
         return ""
-    other = next((n for n in free if n != sw), None)
-    if other is None:
+    others = [n for n in active if n in free and n != sw]
+    for n in sorted(free):
+        if n != sw and n not in others:
+            others.append(n)
+    if not others:
         return ""
-    return (f"video job waits: HDMI capture is on {SHORT[sw]} (busy); {SHORT[other]} is free but has no capture. "
-            f"Deano must flip the shared HDMI switch to {SHORT[other]}, then set DE25_HDMI_SWITCH={SHORT[other]} "
-            f"(or write it to {SWITCH_FILE}); nothing flips it automatically")
+    sw_short = _short_for(sw, active)
+    capable_others = [n for n in others if is_capture_capable(n, active)]
+    incapable_others = [n for n in others if not is_capture_capable(n, active)]
+    if not capable_others:
+        if len(incapable_others) == 1:
+            incap_serial = incapable_others[0]
+            incap_short = _short_for(incap_serial, active)
+            reason = (
+                f" ({incap_short} HDMI capture unusable: USB fault)"
+                if incap_serial.upper() in {s.upper() for s in DEFAULT_NO_CAPTURE_SERIALS}
+                else ""
+            )
+            return (f"video job waits: HDMI capture is on {sw_short}, which is busy; "
+                    f"{incap_short} is free but cannot capture{reason}. Waiting for {sw_short} to be free.")
+        incap_shorts = ", ".join(_short_for(n, active) for n in incapable_others)
+        return (f"video job waits: HDMI capture is on {sw_short}, which is busy; "
+                f"{incap_shorts} are free but cannot capture. Waiting for {sw_short} to be free.")
+    target_short = _short_for(capable_others[0], active)
+    if len(capable_others) == 1 and not incapable_others:
+        return (f"video job waits: HDMI capture is on {sw_short} (busy); {target_short} is free but has no capture. "
+                f"Deano must flip the shared HDMI switch to {target_short}, then set DE25_HDMI_SWITCH={target_short} "
+                f"(or write it to {SWITCH_FILE}); nothing flips it automatically")
+    if len(capable_others) == 1:
+        incap_shorts = ", ".join(_short_for(n, active) for n in incapable_others)
+        return (f"video job waits: HDMI capture is on {sw_short} (busy); {target_short} is free without capture "
+                f"({incap_shorts} also free but cannot capture). "
+                f"Deano must flip the shared HDMI switch to {target_short}, then set DE25_HDMI_SWITCH={target_short} "
+                f"(or write it to {SWITCH_FILE}); nothing flips it automatically")
+    capable_shorts = ", ".join(_short_for(n, active) for n in capable_others)
+    extra = (
+        f" ({', '.join(_short_for(n, active) for n in incapable_others)} also free but cannot capture)"
+        if incapable_others
+        else ""
+    )
+    return (f"video job waits: HDMI capture is on {sw_short} (busy); {capable_shorts} are free but have no capture{extra}. "
+            f"Deano must flip the shared HDMI switch to {target_short} (or another free capture-capable kit), "
+            f"then set DE25_HDMI_SWITCH={target_short} (or write it to {SWITCH_FILE}); nothing flips it automatically")
 
 
 def _lock_held(path: Path) -> bool:
@@ -171,6 +435,16 @@ def _lock_held(path: Path) -> bool:
     wanted = (os.major(st.st_dev), os.minor(st.st_dev), st.st_ino)
     try:
         rows = Path("/proc/locks").read_text().splitlines()
+    except FileNotFoundError:
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            return False
+        except BlockingIOError:
+            return True
+        finally:
+            os.close(fd)
     except OSError:
         return False
     for row in rows:
@@ -203,7 +477,7 @@ def _heading_free(board: dict, heading: str) -> bool:
 def available_boards() -> tuple[str, ...]:
     """Return currently FREE boards with the required locks unheld."""
     result = []
-    for name, board in BOARDS.items():
+    for name, board in _boards().items():
         if name in OUT_OF_DISPATCH:
             continue
         try:
@@ -221,24 +495,52 @@ def available_boards() -> tuple[str, ...]:
 
 def check() -> dict:
     """Policy checks with synthetic availability and switch, independent of live claims."""
-    both = ("TRWU8J8G", "TRWU8CBL")
-    j8g, cbl = "TRWU8J8G", "TRWU8CBL"
+    j8g, cbl, new = "TRWU8J8G", "TRWU8CBL", "TRWU8NEW"
+    both = (j8g, cbl)
+    three = (j8g, cbl, new)
+    synthetic = {s: _build_board(s, DEFAULT_KIT_STATUS_DIR) for s in three}
+    two_only = {s: synthetic[s] for s in both}
+    two_only_cbl_capable = {
+        j8g: dict(synthetic[j8g], capture_capable=True),
+        cbl: dict(synthetic[cbl], capture_capable=True),
+    }
+    incap_refusal = refusal(True, (cbl,), j8g, boards=two_only)
+    cap_refusal = refusal(True, (cbl, new), j8g, boards=synthetic)
     checks = {
-        "video_picks_j8g": choose_board(True, both, j8g) == j8g,
-        "undeclared_defaults_to_video": choose_board(None, both, j8g) == j8g,
-        "nonvideo_prefers_kit_without_capture": choose_board(False, both, j8g) == cbl,
-        "nonvideo_uses_j8g_when_cbl_busy": choose_board(False, (j8g,), j8g) == j8g,
-        "nonvideo_uses_cbl_when_j8g_busy": choose_board(False, (cbl,), j8g) == cbl,
-        "video_never_uses_cbl_while_switch_on_j8g": choose_board(True, (cbl,), j8g) is None,
-        "undeclared_never_uses_cbl_while_switch_on_j8g": choose_board(None, (cbl,), j8g) is None,
-        "video_kit_cbl_refused": _ticket_candidates(True, "CBL", j8g) == (),
-        "undeclared_kit_cbl_refused": _ticket_candidates(None, "CBL", j8g) == (),
-        "nonvideo_kit_cbl_allowed": _ticket_candidates(False, "CBL", j8g) == (cbl,),
-        "refusal_names_hdmi_switch": "flip the shared HDMI switch" in refusal(True, (cbl,), j8g),
-        "no_refusal_when_capture_kit_free": refusal(True, both, j8g) == "",
-        "cbl_switch_video_picks_cbl": choose_board(True, both, cbl) == cbl,
-        "cbl_switch_video_never_uses_j8g": choose_board(True, (j8g,), cbl) is None,
-        "cbl_switch_nonvideo_prefers_j8g": choose_board(False, both, cbl) == j8g,
+        "video_picks_j8g": choose_board(True, both, j8g, boards=two_only) == j8g,
+        "undeclared_defaults_to_video": choose_board(None, both, j8g, boards=two_only) == j8g,
+        "nonvideo_prefers_kit_without_capture": choose_board(False, both, j8g, boards=two_only) == cbl,
+        "nonvideo_uses_j8g_when_cbl_busy": choose_board(False, (j8g,), j8g, boards=two_only) == j8g,
+        "nonvideo_uses_cbl_when_j8g_busy": choose_board(False, (cbl,), j8g, boards=two_only) == cbl,
+        "video_never_uses_cbl_while_switch_on_j8g": choose_board(True, (cbl,), j8g, boards=two_only) is None,
+        "undeclared_never_uses_cbl_while_switch_on_j8g": choose_board(None, (cbl,), j8g, boards=two_only) is None,
+        "video_kit_cbl_refused": _ticket_candidates(True, "CBL", j8g, boards=two_only) == (),
+        "undeclared_kit_cbl_refused": _ticket_candidates(None, "CBL", j8g, boards=two_only) == (),
+        "nonvideo_kit_cbl_allowed": _ticket_candidates(False, "CBL", j8g, boards=two_only) == (cbl,),
+        "cbl_incapable_by_default": (
+            not is_capture_capable(cbl, two_only)
+            and is_capture_capable(j8g, two_only)
+            and is_capture_capable(new, synthetic)
+        ),
+        "incapable_kit_never_gets_capture": choose_board(True, (cbl,), cbl, boards=two_only) is None,
+        "refusal_with_only_incapable_free_waits_for_capture_kit": (
+            "J8G" in incap_refusal
+            and "CBL" in incap_refusal
+            and "flip the shared HDMI switch" not in incap_refusal
+            and "DE25_HDMI_SWITCH" not in incap_refusal
+        ),
+        "refusal_advises_flip_when_capture_capable_free": (
+            "flip the shared HDMI switch to NEW" in cap_refusal
+            and "DE25_HDMI_SWITCH=NEW" in cap_refusal
+        ),
+        "no_refusal_when_capture_kit_free": refusal(True, both, j8g, boards=two_only) == "",
+        "cbl_switch_video_picks_cbl": choose_board(True, both, cbl, boards=two_only_cbl_capable) == cbl,
+        "cbl_switch_video_never_uses_j8g": choose_board(True, (j8g,), cbl, boards=two_only_cbl_capable) is None,
+        "cbl_switch_nonvideo_prefers_j8g": choose_board(False, both, cbl, boards=two_only_cbl_capable) == j8g,
+        "nonvideo_uses_third_kit_when_cbl_busy": choose_board(False, (j8g, new), j8g, boards=synthetic) == new,
+        "video_never_uses_third_kit_while_switch_on_j8g": choose_board(True, (cbl, new), j8g, boards=synthetic) is None,
+        "nonvideo_kit_third_allowed": _ticket_candidates(False, "NEW", j8g, boards=synthetic) == (new,),
+        "third_kit_switch_video_picks_third": choose_board(True, three, new, boards=synthetic) == new,
     }
     return {"passed": all(checks.values()), "checks": checks}
 
@@ -382,7 +684,7 @@ def _explicitly_unmutated(run_dir: Path | str | None, *,
 
 def _kit_tokens(board: dict) -> set[str]:
     serial = board["serial"]
-    return {serial, board["kit_id"], SHORT[serial]}
+    return {serial, board["kit_id"], _short_for(serial)}
 
 
 def _verdict_matches_kit(board: dict, verdict: dict) -> bool:
@@ -949,10 +1251,23 @@ def _prune_dead_tickets(qdir: Path, own_id: str | None = None) -> list[dict]:
     return live
 
 
-def _ticket_candidates(needs_video: bool | None, only: str | None, switch: str | None = None) -> tuple[str, ...]:
-    names = tuple(n for n in eligible_boards(needs_video, switch) if n not in OUT_OF_DISPATCH)
+def _matches_only(serial: str, only: str, boards: Mapping[str, dict]) -> bool:
+    norm = only.strip().upper()
+    board = boards.get(serial, {})
+    return norm in (
+        serial.upper(),
+        _short_for(serial, boards).upper(),
+        str(board.get("kit_id", "")).upper(),
+    )
+
+
+def _ticket_candidates(needs_video: bool | None, only: str | None,
+                       switch: str | None = None,
+                       boards: Mapping[str, dict] | None = None) -> tuple[str, ...]:
+    active = boards if boards is not None else _boards()
+    names = tuple(n for n in eligible_boards(needs_video, switch, boards=active) if n not in OUT_OF_DISPATCH)
     if only is not None:
-        names = tuple(n for n in names if SHORT[n] == only)
+        names = tuple(n for n in names if _matches_only(n, only, active))
     return names
 
 
@@ -1034,7 +1349,7 @@ def queue_status(qdir_override: str | os.PathLike | None = None) -> dict:
     sw = hdmi_switch()
     return {
         "queue_dir": str(qdir),
-        "hdmi_switch": SHORT[sw],
+        "hdmi_switch": _short_for(sw),
         "available": free,
         "waiters": waiters,
     }
@@ -1042,13 +1357,14 @@ def queue_status(qdir_override: str | os.PathLike | None = None) -> dict:
 
 def _try_acquire_board(names: tuple[str, ...], my_id: str | None, live_tickets: list[dict]):
     """Try to lock the first eligible unreserved FREE board; returns ``(name, board, fds)`` or ``None``."""
-    sw = hdmi_switch()
+    active = _boards()
+    sw = hdmi_switch(active)
     for name in names:
         if name in OUT_OF_DISPATCH:
             continue
         if _board_reserved_by_earlier(name, my_id, live_tickets, sw):
             continue
-        board = BOARDS[name]
+        board = active[name]
         fds: list[int] = []
         claimed = False
         try:
@@ -1103,16 +1419,26 @@ def run_job(needs_video: bool | None, command: list[str], only: str | None = Non
         raise ValueError("--run requires a command after --")
     initial_names = _ticket_candidates(needs_video, only)
     if only is not None and not initial_names:
-        print(
-            f"refused: {only} cannot take this job"
-            + (
-                f" (HDMI capture is on {SHORT[hdmi_switch()]}; Deano must flip the shared switch to {only} "
-                f"and set DE25_HDMI_SWITCH={only})"
-                if (needs_video is None or needs_video)
-                else ""
-            ),
-            file=sys.stderr,
-        )
+        active = _boards()
+        matched = [s for s in active if _matches_only(s, only, active)]
+        sw = hdmi_switch(active)
+        sw_short = _short_for(sw, active)
+        if not matched:
+            print(f"refused: unknown DE25 kit {only!r}", file=sys.stderr)
+            return 4
+        target_short = _short_for(matched[0], active)
+        detail = ""
+        if (needs_video is None or needs_video) and matched[0] != sw:
+            if is_capture_capable(matched[0], active):
+                detail = (
+                    f" (HDMI capture is on {sw_short}; Deano must flip the shared switch to {target_short} "
+                    f"and set DE25_HDMI_SWITCH={target_short})"
+                )
+            elif matched[0].upper() in {s.upper() for s in DEFAULT_NO_CAPTURE_SERIALS}:
+                detail = f" (HDMI capture is on {sw_short}; {target_short} cannot capture: USB fault)"
+            else:
+                detail = f" (HDMI capture is on {sw_short}; {target_short} cannot capture)"
+        print(f"refused: {only} cannot take this job{detail}", file=sys.stderr)
         return 4
 
     qdir = queue_dir(queue_dir_override)
@@ -1246,8 +1572,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--queue", action="store_true", help="inspect live FIFO queue waiters (read-only)")
     parser.add_argument("--needs-video", choices=("yes", "no"), default=None,
                         help="job requirement; omitted means video")
-    parser.add_argument("--kit", choices=("J8G", "CBL"), default=None,
-                        help="optional: restrict --run to one kit; a video job on CBL is refused while HDMI capture is on J8G")
+    parser.add_argument("--kit", default=None,
+                        help="optional: restrict --run to one DE25 kit (short name, serial, or kit id); a video job on a non-capture kit is refused")
     parser.add_argument("--wait", action="store_true",
                         help="wait in FIFO queue until an eligible DE25 kit is free")
     parser.add_argument("--wait-timeout", type=float, default=0.0,
@@ -1273,7 +1599,7 @@ def main(argv: list[str] | None = None) -> int:
     free = available_boards()
     out = {
         "needs_video": need,
-        "hdmi_switch": SHORT[hdmi_switch()],
+        "hdmi_switch": _short_for(hdmi_switch()),
         "available": free,
         "selected": choose_board(need, free),
     }

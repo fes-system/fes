@@ -83,7 +83,16 @@ func programEntryCoreID(e ProgramEntry) string {
 			trimmed = "pcxt-dos"
 		}
 		cand := "fes." + strings.TrimPrefix(trimmed, "fes.")
+		if cand == "fes.menu" || cand == "fes.dreamcast" {
+			return "", false
+		}
 		if _, ok := runtimeadmission.FindDE25StandardCore(cand); ok {
+			return cand, true
+		}
+		if _, ok := de25CoreTitles[cand]; ok {
+			return cand, true
+		}
+		if protocol.ValidateGameID(strings.TrimPrefix(cand, "fes.")) == nil && e.Request.PackageID != "" {
 			return cand, true
 		}
 		return "", false
@@ -760,6 +769,16 @@ func DefaultDE25CoreRecords() []corecatalog.CoreRecord {
 				FamilyLabel: "PC 386", Order: 170, Mark: "386", Model: "386",
 				Media: "Hard disk .img", Hint: "Choose a machine setup and hard disk image",
 				Maker: "PC compatible", Year: "1986",
+			},
+		},
+		{
+			CoreID: "fes.pcp5", Label: "PC P5", System: "pcp5", FamilyID: "fes.pcp5",
+			CoreClass: corecatalog.ClassComputer, Origin: corecatalog.OriginFESNative,
+			Standing: corecatalog.StandingExperimental, ReleaseScope: corecatalog.ReleaseV2,
+			Presentation: &corecatalog.PresentationV2{
+				FamilyLabel: "PC P5", Order: 175, Mark: "P5", Model: "P5",
+				Media: "Hard disk .img / floppy .img", Hint: "Choose a hard disk or floppy image",
+				Maker: "PC compatible", Year: "1993",
 			},
 		},
 		{

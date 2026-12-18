@@ -10,6 +10,7 @@ import (
 	"io"
 	"sort"
 
+	"github.com/fes-system/fes/platform/embedded/tamago/atapicd"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
@@ -17,6 +18,8 @@ import (
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
+
+const maxDevAtapiCdRAMBytes = 32 << 20
 
 func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol.CorePackageStatus {
 	if s == nil || s.state == nil {
@@ -29,6 +32,9 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 	desc := p.activeDesc
 	romLink := p.activeROMLink
 	mediaUnits := p.mediaUnits
+	if p.atapiCdServer != nil {
+		mediaUnits[protocol.AtapiCdUnit].mounted = p.atapiCdServer.HasDisc()
+	}
 	scanoutReady := p.scanoutDMAReady || p.sessionDisplayBackendOpen != nil || p.cpuHdmiBackendOpen != nil
 	p.viewMu.Unlock()
 
@@ -44,14 +50,11 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 	id := v.Identity
 	abi := protocol.RuntimeContract{ID: id.ABI, Major: id.Major, Minor: id.Minor}
 	hasGeom := hasProtocolInterface(ifaces, protocol.AtariStFloppyGeometryInterface().ID)
+	hasAtaPaged := hasProtocolInterface(ifaces, runtimeadmission.DE25AtaPagedInterfaceID)
 
 	var units []protocol.MediaUnitStatus
 	for _, c := range ifaces {
-		unit, ok := buildMediaUnitStatus(c, abi, hasGeom, mediaUnits)
-		if !ok {
-			continue
-		}
-		units = append(units, unit)
+		units = append(units, buildMediaUnitStatuses(c, abi, hasGeom, hasAtaPaged, mediaUnits)...)
 	}
 	sort.Slice(units, func(i, j int) bool { return units[i].Unit < units[j].Unit })
 	// Deduplicate any shared unit slot (keeping first sorted entry).
@@ -143,84 +146,160 @@ func hasProtocolInterface(ifaces []protocol.RuntimeInterface, id string) bool {
 	return false
 }
 
-func buildMediaUnitStatus(
+func buildMediaUnitStatuses(
 	iface protocol.RuntimeInterface,
 	abi protocol.RuntimeContract,
-	hasSTGeom bool,
-	states [2]programMediaUnitState,
-) (protocol.MediaUnitStatus, bool) {
+	hasSTGeom, hasAtaPaged bool,
+	states [4]programMediaUnitState,
+) []protocol.MediaUnitStatus {
 	unitState := func(u uint8) string {
 		if u < uint8(len(states)) && states[u].mounted {
 			return protocol.MediaUnitReady
 		}
 		return protocol.MediaUnitEmpty
 	}
+	falseVal := false
 	contract := protocol.RuntimeContract(iface)
 	switch iface.ID {
 	case cg.FesComputerInterfaceMediaZx81TapeID:
-		return protocol.MediaUnitStatus{
+		return []protocol.MediaUnitStatus{{
 			Unit:       protocol.Zx81TapeUnit,
 			Interface:  contract,
 			MinBytes:   uint32(protocol.Zx81TapeMinBytes),
 			MaxBytes:   cg.FesDe25ComputerZx81TapeMaxBytes,
 			ChunkBytes: protocol.ComputerMediaChunkBytes,
 			State:      unitState(protocol.Zx81TapeUnit),
-		}, true
+		}}
 	case cg.FesComputerInterfaceMediaSpectrumTapeID:
-		return protocol.MediaUnitStatus{
+		return []protocol.MediaUnitStatus{{
 			Unit:       protocol.SpectrumTapeUnit,
 			Interface:  contract,
 			MinBytes:   uint32(protocol.SpectrumTapeMinBytes),
 			MaxBytes:   uint32(protocol.SpectrumTapeMaxBytes),
 			ChunkBytes: protocol.ComputerMediaChunkBytes,
 			State:      unitState(protocol.SpectrumTapeUnit),
-		}, true
+		}}
 	case cg.FesComputerInterfaceMediaSpectrumDiskID:
-		return protocol.MediaUnitStatus{
+		return []protocol.MediaUnitStatus{{
 			Unit:       protocol.SpectrumDiskUnit,
 			Interface:  contract,
 			MinBytes:   uint32(protocol.SpectrumDiskMinBytes),
 			MaxBytes:   uint32(protocol.SpectrumDiskMaxBytes),
 			ChunkBytes: protocol.ComputerMediaChunkBytes,
 			State:      unitState(protocol.SpectrumDiskUnit),
-		}, true
+		}}
 	case cg.FesComputerInterfaceMediaC64DiskID:
-		return protocol.MediaUnitStatus{
+		return []protocol.MediaUnitStatus{{
 			Unit:       protocol.C64DiskUnit,
 			Interface:  contract,
 			MinBytes:   uint32(protocol.C64DiskBytes),
 			MaxBytes:   uint32(protocol.C64DiskBytes),
 			ChunkBytes: protocol.ComputerMediaChunkBytes,
 			State:      unitState(protocol.C64DiskUnit),
-		}, true
+		}}
 	case cg.FesComputerInterfaceMediaAtariStFloppyID:
 		minB, maxB := uint32(protocol.AtariStFloppyBytes), uint32(protocol.AtariStFloppyBytes)
 		if hasSTGeom {
 			minB = uint32(protocol.AtariStFloppyGeometryMinBytes)
 			maxB = uint32(protocol.AtariStFloppyGeometryMaxBytes)
 		}
-		return protocol.MediaUnitStatus{
+		return []protocol.MediaUnitStatus{{
 			Unit:       protocol.AtariStFloppyUnit,
 			Interface:  contract,
 			MinBytes:   minB,
 			MaxBytes:   maxB,
 			ChunkBytes: protocol.ComputerMediaChunkBytes,
 			State:      unitState(protocol.AtariStFloppyUnit),
-		}, true
+		}}
 	case cg.FesComputerInterfaceMediaPcxtFloppyID:
 		if abi.Minor < uint16(cg.FesComputerExtendedAbiMinor) {
-			return protocol.MediaUnitStatus{}, false
+			return nil
 		}
-		return protocol.MediaUnitStatus{
+		return []protocol.MediaUnitStatus{{
 			Unit:       protocol.PcxtFloppyUnit,
 			Interface:  contract,
 			MinBytes:   uint32(protocol.PcxtFloppyBytes),
 			MaxBytes:   uint32(protocol.PcxtFloppyBytes),
 			ChunkBytes: protocol.ComputerMediaChunkBytes,
 			State:      unitState(protocol.PcxtFloppyUnit),
-		}, true
+		}}
+	case cg.FesComputerInterfaceMediaAtaDiskID:
+		if abi.Minor < uint16(cg.FesComputerExtendedAbiMinor) {
+			return nil
+		}
+		maxB := uint32(protocol.AtaDiskMaxBytes)
+		if hasAtaPaged {
+			maxB = uint32(protocol.AtaDiskPagedMaxBytes)
+		}
+		st := states[protocol.AtaDiskUnit]
+		var persistence *protocol.MediaDataStatus
+		if st.mounted {
+			rev := st.sha256
+			if !protocol.ValidCoreDataRevision(rev) {
+				rev = "absent"
+			}
+			baseID := st.baseSHA256
+			if protocol.ValidateDigest(baseID) != nil {
+				baseID = rev
+			}
+			if protocol.ValidateDigest(baseID) == nil {
+				persistence = &protocol.MediaDataStatus{
+					Mode:        "persistent",
+					GameID:      "ata-disk",
+					BaseMediaID: baseID,
+					Revision:    rev,
+				}
+			}
+		}
+		return []protocol.MediaUnitStatus{{
+			Unit:        protocol.AtaDiskUnit,
+			Interface:   contract,
+			MinBytes:    uint32(protocol.AtaDiskMinBytes),
+			MaxBytes:    maxB,
+			ChunkBytes:  protocol.AtaDiskChunkBytes,
+			State:       unitState(protocol.AtaDiskUnit),
+			Saveable:    &falseVal,
+			Persistence: persistence,
+		}}
+	case cg.FesComputerInterfaceMediaPcFloppyID:
+		if abi.Minor < uint16(cg.FesComputerExtendedAbiMinor) {
+			return nil
+		}
+		return []protocol.MediaUnitStatus{
+			{
+				Unit:       protocol.PcFloppyUnitA,
+				Interface:  contract,
+				MinBytes:   uint32(protocol.PcFloppyMinBytes),
+				MaxBytes:   uint32(protocol.PcFloppyMaxBytes),
+				ChunkBytes: protocol.ComputerMediaChunkBytes,
+				State:      unitState(protocol.PcFloppyUnitA),
+				Saveable:   &falseVal,
+			},
+			{
+				Unit:       protocol.PcFloppyUnitB,
+				Interface:  contract,
+				MinBytes:   uint32(protocol.PcFloppyMinBytes),
+				MaxBytes:   uint32(protocol.PcFloppyMaxBytes),
+				ChunkBytes: protocol.ComputerMediaChunkBytes,
+				State:      unitState(protocol.PcFloppyUnitB),
+				Saveable:   &falseVal,
+			},
+		}
+	case cg.FesComputerInterfaceMediaAtapiCdID:
+		if abi.Minor < uint16(cg.FesComputerExtendedAbiMinor) {
+			return nil
+		}
+		return []protocol.MediaUnitStatus{{
+			Unit:       protocol.AtapiCdUnit,
+			Interface:  contract,
+			MinBytes:   uint32(protocol.AtapiCdMinBytes),
+			MaxBytes:   uint32(protocol.AtapiCdMaxBytes),
+			ChunkBytes: protocol.AtapiCdSectorBytes,
+			State:      unitState(protocol.AtapiCdUnit),
+			Saveable:   &falseVal,
+		}}
 	default:
-		return protocol.MediaUnitStatus{}, false
+		return nil
 	}
 }
 
@@ -243,6 +322,10 @@ func (t programTarget) Capabilities(ctx context.Context) (protocol.TargetCapabil
 		runtimeadmission.PC386NativeCaptureID:        {ID: runtimeadmission.PC386NativeCaptureID, Major: 1},
 		runtimeadmission.DE25NativeCaptureID:         {ID: runtimeadmission.DE25NativeCaptureID, Major: 1},
 	}
+	for _, iface := range runtimeadmission.DE25MachineInterfaces() {
+		seen[iface.ID] = protocol.RuntimeInterface{ID: iface.ID, Major: iface.Major, Minor: iface.Minor}
+	}
+	seen[cg.FesComputerInterfaceKeyboardEventsID] = protocol.RuntimeInterface{ID: cg.FesComputerInterfaceKeyboardEventsID, Major: 1}
 	for _, core := range runtimeadmission.DE25StandardCores() {
 		for _, iface := range core.Interfaces {
 			seen[iface.ID] = protocol.RuntimeInterface{ID: iface.ID, Major: iface.Major, Minor: iface.Minor}
@@ -384,12 +467,8 @@ func (t controllableProgramTarget) loadUploaded(ctx context.Context, size int64,
 	if err := compat.CheckArchive(uploaded.Archive, insp.PackageID); err != nil {
 		return t.Status(), apiErrorFromAdmission(err)
 	}
-	if _, ok := runtimeadmission.FindDE25StandardCore(insp.Descriptor.Core.ID); !ok {
-		return t.Status(), &protocol.APIError{
-			Code:    protocol.CodeUnsupportedOperation,
-			Message: fmt.Sprintf("core %q requires DE25 standard core profile", insp.Descriptor.Core.ID),
-			Phase:   "compatibility",
-		}
+	if err := runtimeadmission.CheckDE25StandardComputerContract(insp.Descriptor); err != nil {
+		return t.Status(), apiErrorFromAdmission(err)
 	}
 
 	persistent := library && (len(uploaded.Tape) > 0 || len(uploaded.Disk) > 0)
@@ -445,14 +524,46 @@ func (t controllableProgramTarget) InsertMedia(ctx context.Context, size int64, 
 		return st, protocol.MediaUnitRequestError()
 	}
 	unit, _ := protocol.MediaUnit(st.CorePackage, binding.Unit)
+	if unit.Interface.ID == cg.FesComputerInterfaceMediaPcFloppyID {
+		drive, ok := protocol.PcFloppyDrive(size)
+		if !ok || drive != binding.Unit {
+			return st, protocol.PcFloppySizeError(binding.Unit, size)
+		}
+	}
+	if unit.Interface.ID == cg.FesComputerInterfaceMediaAtapiCdID {
+		if !protocol.AdmitAtapiCdSize(size) || size%int64(protocol.AtapiCdSectorBytes) != 0 {
+			return st, protocol.CdImageRequestError()
+		}
+		if size > maxDevAtapiCdRAMBytes {
+			return st, &protocol.APIError{
+				Code:    protocol.CodeCacheFull,
+				Message: fmt.Sprintf("development CD upload %d bytes exceeds %d MiB RAM limit", size, maxDevAtapiCdRAMBytes>>20),
+				Phase:   "request",
+			}
+		}
+	}
 	data, err := readExactMedia(ctx, size, r)
 	if err != nil {
 		return st, &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
 	}
 	format := mediaFormatForInterface(unit.Interface.ID, data)
 	if err := t.backend.withInputPaused(ctx, func() error {
-		return t.service.SwapMedia(ctx, t.backend.session, binding.Unit, format, data)
+		switch unit.Interface.ID {
+		case cg.FesComputerInterfaceMediaPcFloppyID:
+			return t.service.SwapPCFloppy(ctx, t.backend.session, binding.Unit, data, true)
+		case cg.FesComputerInterfaceMediaAtapiCdID:
+			disc, discErr := atapicd.FromISOBytes(data)
+			if discErr != nil {
+				return discErr
+			}
+			return t.service.SwapATAPICD(ctx, t.backend.session, disc, sha256HexBytes(data), len(data))
+		default:
+			return t.service.SwapMedia(ctx, t.backend.session, binding.Unit, format, data)
+		}
 	}); err != nil {
+		if errors.Is(err, atapicd.ErrTrayLocked) {
+			return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: protocol.CDTrayLockedMessage, Phase: "activation"}
+		}
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "activation"}
 	}
 	return t.Status(), nil
@@ -475,6 +586,9 @@ func (t controllableProgramTarget) EjectMedia(ctx context.Context, binding proto
 	if err := t.backend.withInputPaused(ctx, func() error {
 		return t.service.EjectMedia(ctx, t.backend.session, binding.Unit)
 	}); err != nil {
+		if errors.Is(err, atapicd.ErrTrayLocked) {
+			return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: protocol.CDTrayLockedMessage, Phase: "activation"}
+		}
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "activation"}
 	}
 	return t.Status(), nil
@@ -578,6 +692,8 @@ func mediaFormatForInterface(ifaceID string, data []byte) string {
 		return packagestore.AtariStFloppyFormat
 	case cg.FesComputerInterfaceMediaPcxtFloppyID:
 		return packagestore.PcxtFloppyFormat
+	case cg.FesComputerInterfaceMediaPcFloppyID:
+		return packagestore.PcFloppyFormat
 	default:
 		return ifaceID
 	}

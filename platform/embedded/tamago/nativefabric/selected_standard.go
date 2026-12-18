@@ -424,6 +424,13 @@ func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.
 			media1Fmt = packagestore.AtaDiskFormat
 			media1BaseSHA = unit1Req.SHA256
 			media1Req = unit1Req
+		case packagestore.AtapiCdFormat:
+			if capabilities&cg.FesComputerCapabilityMediaAtapiCd == 0 || !hasWindow {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: ATAPI CD requires fes.media.atapi-cd and HPS window interfaces")
+			}
+			media1Fmt = packagestore.AtapiCdFormat
+			media1BaseSHA = unit1Req.SHA256
+			media1Req = unit1Req
 		case packagestore.AtariStFloppyFormat:
 			if capabilities&cg.FesComputerCapabilityMediaAtariStFloppy == 0 || !computer.AtariStSizeAdmitted(uint32(len(unit1)), capabilities&cg.FesComputerCapabilityMediaAtariStFloppyGeometry != 0) {
 				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid Atari ST unit-1 floppy geometry or capability")
@@ -434,6 +441,13 @@ func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.
 		case packagestore.PcxtFloppyFormat:
 			if capabilities&(cg.FesComputerCapabilityMediaPcxtFloppy|cg.FesComputerCapabilityMediaPcFloppy) == 0 || len(unit1) == 0 || len(unit1)%512 != 0 {
 				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid PC unit-1 floppy size or capability")
+			}
+			disk = unit1
+			media1Fmt = unit1Fmt
+			media1BaseSHA = sha256HexBytes(unit1)
+		case packagestore.PcFloppyFormat:
+			if capabilities&cg.FesComputerCapabilityMediaPcFloppy == 0 || !hasWindow || !protocol.AdmitPcFloppySize(int64(len(unit1))) {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid PC floppy size or capability")
 			}
 			disk = unit1
 			media1Fmt = unit1Fmt
