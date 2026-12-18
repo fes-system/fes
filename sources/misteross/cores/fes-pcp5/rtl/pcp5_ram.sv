@@ -617,6 +617,14 @@ module pcp5_ram #(
     // in a set the scan had passed, so the scan cleans nothing when it ends.
     logic i_clean, flushed, any_modified, absorbed;
     logic [27:0] i_clean_group;
+    // An instruction refill does not wait for its group scan: the burst is
+    // sent at once and the scan runs beside it, a set a clock, ahead of the
+    // beats. A beat fills only once the scan has found its line, and every
+    // line before it, unmodified; after a modified one, no later beat fills,
+    // and the fetch misses again once the victims have left.
+    logic i_overlap, i_dirty, scan_result;
+    logic [GROUP_BITS:0] i_clear;
+    wire i_fill_ok = !i_overlap || (!i_dirty && {1'b0,bus_line[GROUP_BITS-1:0]} < i_clear);
     logic [WB_CAP-1:0] waiting;
     logic [WB_CAP-1:0][27:0] waiting_line;
     logic [WB_CAP-1:0][15:0] waiting_be;
@@ -712,7 +720,7 @@ module pcp5_ram #(
     wire [27:0] store_probe = state == SEND_WRITE ? bus_line : waiting[0] ? waiting_line[0] : d_line;
     wire icache_hit;
     wire [127:0] icache_data;
-    wire fetch_beat = !reset && fill && !read_data_port;
+    wire fetch_beat = !reset && fill && !read_data_port && i_fill_ok;
     wire fetch_refill = fetch_beat && if_line == bus_line;
     assign if_ready = icache_hit || fetch_refill;
     assign if_data = fetch_refill ? av_rdata : icache_data;
@@ -720,7 +728,7 @@ module pcp5_ram #(
     assign if_beat_exact = fetch_refill || !fetch_beat;
     pcp5_line_cache #(.INDEX_BITS(I_INDEX_BITS)) icache (
         .clk,.reset,.ready(i_cache_ready),.prefetch(if_lookup_line),.lookup(if_line),.early_line(28'd0),.lookup_done(i_lookup_done),.hit(icache_hit),.early_match(),.data(icache_data),
-        .fill(fill && !read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
+        .fill(fetch_beat),.fill_line(bus_line),.fill_data(av_rdata),
         .invalidate(snoop),.invalid_line(snoop_line),.probe_line(store_probe),.cpu_store(store_pulse),.store_line,
         .store_be(16'd0),.store_data(128'd0)
     );
@@ -761,9 +769,11 @@ module pcp5_ram #(
     // A scan reads a set while the buffer has room for this one's victim and
     // the one before; the flush wraps flush_step back to 0 when done, and
     // scan_step's top bit ends a group scan.
-    assign scan_issue = WRITE_BACK && state == SCAN && victim_count < 4'(VICTIMS - 1) && !scan_step[GROUP_BITS];
+    wire i_scanning = i_overlap && scan_active && (state == SEND_READ || state == WAIT_DATA);
+    assign scan_issue = WRITE_BACK && (state == SCAN || i_scanning) && victim_count < 4'(VICTIMS - 1) &&
+                        !scan_step[GROUP_BITS];
     // The clock a scan ends: its last set was read on the clock before.
-    wire scan_end = WRITE_BACK && state == SCAN && !scan_issue && scan_step[GROUP_BITS];
+    wire scan_end = WRITE_BACK && (state == SCAN || i_scanning) && !scan_issue && scan_step[GROUP_BITS];
     always_ff @(posedge clk) bus_presented <= !reset && store_write && av_wait;
     always_ff @(posedge clk) begin
         if (reset || !WRITE_BACK) begin
@@ -799,7 +809,14 @@ module pcp5_ram #(
             second <= 0;
             discard <= 0;
             scan_active <= 0; scan_step <= 0; scan_all <= 0; flush_step <= 0;
+            i_overlap <= 0; i_dirty <= 0; scan_result <= 0;
         end else begin
+            // An overlapped scan's results, one a clock after each set read.
+            scan_result <= scan_issue;
+            if (i_overlap && scan_result) begin
+                if (d_victim_valid) i_dirty <= 1;
+                else i_clear <= i_clear + 1'b1;
+            end
             data_response <= (early_hit && !d_early_fast) || (read_hit && (!split || second)) || return_refill;
             if (snoop && snoop_line[27:GROUP_BITS] == bus_line[27:GROUP_BITS] && state != IDLE) discard <= 1;
             // A detached store is a single line and no longer the request on
@@ -841,12 +858,17 @@ module pcp5_ram #(
                         // The flush, or a scan resumed when the victims it found have left.
                         state <= SCAN;
                         if (!scan_active) begin scan_active <= 1; scan_all <= 1; flush_step <= 0; end
-                    end else if (WRITE_BACK && !need_d_fill && need_i_fill &&
-                                 !(i_clean && i_clean_group[27:GROUP_BITS] == if_line[27:GROUP_BITS])) begin
-                        // An instruction refill first writes back its group's modified data lines.
-                        state <= SCAN;
-                        scan_active <= 1; scan_all <= 0; scan_step <= 0; scan_group <= if_line;
                     end else if (need_d_fill || need_i_fill) begin
+                        // An instruction refill writes back its group's modified data
+                        // lines: the scan runs beside the burst, unless the group is
+                        // known clean.
+                        i_overlap <= WRITE_BACK && !need_d_fill &&
+                                     !(i_clean && i_clean_group[27:GROUP_BITS] == if_line[27:GROUP_BITS]);
+                        i_dirty <= 0; i_clear <= 0;
+                        if (WRITE_BACK && !need_d_fill &&
+                            !(i_clean && i_clean_group[27:GROUP_BITS] == if_line[27:GROUP_BITS])) begin
+                            scan_active <= 1; scan_all <= 0; scan_step <= 0; scan_group <= if_line;
+                        end
                         state <= SEND_READ;
                         read_data_port <= need_d_fill;
                         refill_single <= !split;
@@ -858,11 +880,14 @@ module pcp5_ram #(
                 end
                 // No store is taken until the last beat has filled.
                 SEND_READ, WAIT_DATA: begin
+                    if (scan_issue) scan_step <= scan_step + 1'b1;
+                    // A scan that ends with the burst leaves no scan to resume.
+                    if (scan_end) begin scan_active <= 0; scan_step <= 0; end
                     if (av_read && !av_wait) state <= WAIT_DATA;
                     if (read_response) begin
                         bus_line[GROUP_BITS-1:0] <= bus_line[GROUP_BITS-1:0] + 1'b1;
                         beats_left <= beats_left - 1'b1;
-                        if (beats_left == 0) state <= IDLE;
+                        if (beats_left == 0) begin state <= IDLE; i_overlap <= 0; end
                     end
                 end
                 SEND_WRITE: if (!av_wait || wb_absorb) state <= IDLE;

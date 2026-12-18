@@ -516,6 +516,45 @@ static void two_way_data_cache(Machine& m) {
     std::cout<<"PASS group refill leaves resident lines in their ways\n";
 }
 
+
+// An instruction refill's group holds data lines modified in the write-back
+// cache and not yet in DDR, late in the group or at its demanded line. The
+// burst is read beside the scan that writes them back, and no fetch may see
+// the bytes DDR held before the stores.
+static void fetch_against_modified_group(Machine& m) {
+    auto fetch_fresh = [&](uint32_t pc, uint32_t expected, uint32_t stale) {
+        m.rtl.pc = m.rtl.fetch_eip = pc;
+        for (unsigned i=0; i!=400; ++i) {
+            m.step();
+            if (m.rtl.insn_count >= 4) {
+                check(m.rtl.insn_bytes[0] != stale, "fetch saw a line modified in the data cache");
+                if (m.rtl.insn_bytes[0] == expected) return;
+            }
+        }
+        throw std::runtime_error("instruction fetch never saw the modified line");
+    };
+    auto settle = [&] { for (unsigned n = 0; n != 40; ++n) m.step(); };
+    for (uint32_t g : {0x400000u, 0x400400u}) {
+        for (uint32_t n = 0; n != group_bytes; n += 4)
+            for (unsigned b = 0; b != 4; ++b) m.mem[g+n+b] = uint8_t((0xa0000000u + g + n) >> (8*b));
+        auto old_word = [&](uint32_t a) { return 0xa0000000u + a; };
+        check(m.transfer(g+0x70,15) == old_word(g+0x70), "group did not read into the data cache");
+        settle();
+        const auto writes = m.ram_writes;
+        // Late in the group for the first, the demanded line itself for the second.
+        const uint32_t late = g == 0x400000u ? g+0x70 : g;
+        m.transfer(late,15,true,0x5eed0000u + late);
+        m.transfer(g+0x50,15,true,0x5eed0000u + g+0x50);
+        settle();
+        check(m.ram_writes == writes, "stores to resident lines reached DDR");
+        if (late != g) fetch_fresh(g, old_word(g), 0);
+        fetch_fresh(late, 0x5eed0000u + late, old_word(late));
+        fetch_fresh(g+0x50, 0x5eed0000u + g+0x50, old_word(g+0x50));
+        settle();
+    }
+    std::cout<<"PASS fetch sees data lines modified in its refill group\n";
+}
+
 int main() {
     try {
         paged_l1_latency();
@@ -578,6 +617,7 @@ int main() {
         check(m.ram_reads.size()==reads_before_return,"data store evicted an instruction line it did not write");
         std::cout<<"PASS data store keeps the instruction line of its set\n";
         two_way_data_cache(m);
+        if (write_back) fetch_against_modified_group(m);
         m.rtl.a20m=0;
         check(m.transfer(0x1000000,15)==0xffffffff,"top of RAM aliased");
         m.rtl.pc=m.rtl.fetch_eip=0x9000; m.step(); m.step();
