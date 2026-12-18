@@ -19,9 +19,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
+	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
@@ -303,6 +305,13 @@ type standardMockPort struct {
 		controls      []uint32
 	}
 
+	// ATAPI CD unit 3 state
+	atapiCd struct {
+		prepared  bool
+		committed bool
+		controls  []uint32
+	}
+
 	// Media units
 	mediaUnits [2]struct {
 		data            []byte
@@ -530,6 +539,25 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 					resp |= uint16(cg.FesComputerDiskFlagFrozenMask)
 				}
 			}
+		} else if unit == cg.FesComputerAtapiCdUnit {
+			switch field {
+			case cg.FesComputerDiskInfoMinLoField:
+				resp = uint16(cg.FesComputerAtapiCdMinBytes)
+			case cg.FesComputerDiskInfoMinHiField:
+				resp = uint16(cg.FesComputerAtapiCdMinBytes >> 16)
+			case cg.FesComputerDiskInfoMaxLoField:
+				resp = uint16(cg.FesComputerAtapiCdMaxBytes & 0xffff)
+			case cg.FesComputerDiskInfoMaxHiField:
+				resp = uint16(cg.FesComputerAtapiCdMaxBytes >> 16)
+			case cg.FesComputerDiskInfoChunkSectorsField:
+				resp = 4
+			case cg.FesComputerDiskInfoStateField:
+				if p.atapiCd.committed {
+					resp = uint16(cg.FesComputerMediaStateReady)
+				} else {
+					resp = uint16(cg.FesComputerMediaStateEmpty)
+				}
+			}
 		}
 	case cg.FesComputerOpcodeDiskCommit:
 		unit := index / cg.FesComputerDiskCommitWordCount
@@ -546,6 +574,19 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 	case cg.FesComputerOpcodeDiskControl:
 		if index == cg.FesComputerAtaDiskUnit && uint32(arg) == cg.FesComputerDiskControlCommit {
 			p.ataCommitted = true
+		} else if index == cg.FesComputerAtapiCdUnit {
+			p.atapiCd.controls = append(p.atapiCd.controls, uint32(arg))
+			switch uint32(arg) {
+			case cg.FesComputerDiskControlPrepare:
+				p.atapiCd.prepared = true
+				p.atapiCd.committed = false
+			case cg.FesComputerDiskControlCommit:
+				p.atapiCd.prepared = false
+				p.atapiCd.committed = true
+			case cg.FesComputerDiskControlEject:
+				p.atapiCd.prepared = false
+				p.atapiCd.committed = false
+			}
 		} else if index == cg.FesComputerPcFloppyUnitA || index == cg.FesComputerPcFloppyUnitB {
 			fl := &p.pcFloppies[index]
 			fl.controls = append(fl.controls, uint32(arg))
@@ -1879,5 +1920,205 @@ func testDE25PersistentPCFloppySaveAndRestore(t *testing.T, pcp5Spec runtimeadmi
 	_ = lResp2.Body.Close()
 	if winMem.buf[offA] != 0x77 || winMem.buf[offA+1] != 0x88 {
 		t.Fatalf("relaunched floppy did not restore saved bytes: got [%#x, %#x], want [0x77, 0x88]", winMem.buf[offA], winMem.buf[offA+1])
+	}
+}
+
+func TestDE25AtapiCdLifecycleAndGuestLock(t *testing.T) {
+	ctx := context.Background()
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc386, _ := runtimeadmission.FindDE25StandardCore("fes.pc386")
+	pcp5CdSpec := pc386
+	pcp5CdSpec.ID = "fes.pcp5"
+	pcp5CdSpec.Gamepad = true
+	pcp5CdSpec.Interfaces = append(append([]runtimeadmission.DE25StandardInterface(nil), pc386.Interfaces...),
+		runtimeadmission.DE25StandardInterface{ID: cg.FesComputerInterfaceMediaPcFloppyID, Major: 1, Minor: 0, Required: true},
+		runtimeadmission.DE25StandardInterface{ID: cg.FesComputerInterfaceMediaAtapiCdID, Major: 1, Minor: 0, Required: true},
+	)
+	req, files, _, _ := standardPackageFixture(t, loader, pcp5CdSpec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+	fcoreBytes := files[req.Path]
+	for k, v := range files {
+		r.f.files.files[k] = &fstest.MapFile{Data: v}
+	}
+
+	_, caps, ok := runtimeadmission.DE25StandardCoreCapabilities("fes.pc386")
+	if !ok {
+		t.Fatal("missing pc386 caps")
+	}
+	caps |= cg.FesComputerCapabilityGamepadPorts | cg.FesComputerCapabilityMediaPcFloppy | cg.FesComputerCapabilityMediaAtapiCd
+	mockPort := newStandardMockPort(r.f.cpu.computerCPU, 1, caps, "0123456789abcdef0123456789abcdef", computer.Pc386MachineLayout.WordCount)
+	r.f.cpu.port = mockPort
+	r.f.loader.boot.cpu = r.f.cpu
+
+	svc := r.f.s
+	svc.state.loader = loader
+	sl := &sharedTestLease{r: r.f.lease.r}
+	sl.r.Shared = true
+	sharedStore, err := packagestore.New(r.f.files.files, sl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.state.store = sharedStore
+
+	winSpan := int(cg.FesDe25AtaPagedWindowOffset) + int(cg.FesDe25AtaPagedWindowBytes)
+	winMem := &fakeWindowMem{buf: make([]byte, winSpan)}
+	winIO := &fakeWindowIO{regs: map[uint32]uint32{
+		cg.FesDe25HpsWindowIdOffset:      cg.FesDe25HpsWindowIdentity,
+		cg.FesDe25HpsWindowVersionOffset: cg.FesDe25HpsWindowVersion,
+		cg.FesDe25HpsWindowStatusOffset:  cg.FesDe25HpsWindowStatusHeld | cg.FesDe25HpsWindowStatusDrained,
+	}}
+	if err := svc.SetHPSWindowOpener(func(ctx context.Context, gen uint64, span uint64) (*hpswindow.Window, error) {
+		return hpswindow.Open(winIO, winMem, hpswindow.GrantConfig{
+			Base:       0x2000_0000,
+			Span:       uint64(len(winMem.buf)),
+			Generation: gen,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fixedNow := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	if err := svc.SetWallClock(func() time.Time { return fixedNow }); err != nil {
+		t.Fatal(err)
+	}
+
+	backend, err := NewProgramBackend(svc, []ProgramEntry{{ID: "pcp5", Title: "PC P5", System: "pcp5", Request: req}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := controllableProgramTarget{
+		programTarget: programTarget{service: svc, owner: svc.Status().Owner, bootID: testProgramBootID},
+		backend:       backend,
+	}
+
+	// 1. Capabilities include fes.media.atapi-cd 1.0.
+	tCaps, apiErr := target.Capabilities(ctx)
+	if apiErr != nil {
+		t.Fatalf("Capabilities failed: %v", apiErr)
+	}
+	var foundAtapi bool
+	for _, abi := range tCaps.ABIs {
+		for _, iface := range abi.Interfaces {
+			if iface.ID == cg.FesComputerInterfaceMediaAtapiCdID && iface.Major == 1 && iface.Minor == 0 {
+				foundAtapi = true
+			}
+		}
+	}
+	if !foundAtapi {
+		t.Fatalf("Capabilities missing fes.media.atapi-cd: %+v", tCaps)
+	}
+
+	// 2. LoadCore with empty CD drive -> Eject mailbox sentinel and unit 3 empty status.
+	st, apiErr := target.LoadCore(ctx, int64(len(fcoreBytes)), bytes.NewReader(fcoreBytes))
+	if apiErr != nil || st.State != protocol.StateActive || st.CorePackage == nil {
+		t.Fatalf("LoadCore failed: st=%+v err=%+v", st, apiErr)
+	}
+	u3, ok := protocol.MediaUnit(st.CorePackage, protocol.AtapiCdUnit)
+	if !ok || u3.Interface.ID != cg.FesComputerInterfaceMediaAtapiCdID || u3.State != protocol.MediaUnitEmpty || u3.CanSave() || u3.MaxBytes != uint32(protocol.AtapiCdMaxBytes) {
+		t.Fatalf("unexpected unit 3 status: ok=%t unit=%+v", ok, u3)
+	}
+	if len(mockPort.atapiCd.controls) == 0 || mockPort.atapiCd.controls[0] != cg.FesComputerDiskControlEject || mockPort.atapiCd.committed {
+		t.Fatalf("expected initial Eject mailbox call for empty CD, got %+v", mockPort.atapiCd)
+	}
+
+	bind3 := protocol.MediaUnitBinding{
+		PackageID:  st.CorePackage.PackageID,
+		Generation: st.CorePackage.Generation,
+		Target:     "de25-nano",
+		TargetID:   "tgt-de25",
+		Unit:       protocol.AtapiCdUnit,
+	}
+
+	// 3. Reject non-2048-aligned ISO size -> HTTP 400 (CodeBadRequest).
+	if _, apiErr := target.InsertMedia(ctx, 1024, bytes.NewReader(make([]byte, 1024)), bind3); apiErr == nil || apiErr.Code != protocol.CodeBadRequest {
+		t.Fatalf("expected CodeBadRequest for unaligned ISO, got %+v", apiErr)
+	}
+
+	// 4. Insert valid 4-sector ISO -> HTTP 200 ready, host status magic + media present.
+	iso := make([]byte, 4*int(protocol.AtapiCdSectorBytes))
+	for lba := 0; lba < 4; lba++ {
+		iso[lba*int(protocol.AtapiCdSectorBytes)] = 0x44
+		iso[lba*int(protocol.AtapiCdSectorBytes)+1] = byte(lba)
+	}
+	st, apiErr = target.InsertMedia(ctx, int64(len(iso)), bytes.NewReader(iso), bind3)
+	if apiErr != nil {
+		t.Fatalf("InsertMedia unit 3 failed: %+v", apiErr)
+	}
+	u3, ok = protocol.MediaUnit(st.CorePackage, protocol.AtapiCdUnit)
+	if !ok || u3.State != protocol.MediaUnitReady || !mockPort.atapiCd.committed {
+		t.Fatalf("expected ready ATAPI CD unit 3 after insert: unit=%+v cd=%+v", u3, mockPort.atapiCd)
+	}
+
+	cdBase := uint32(cg.FesComputerAtapiCdWindowOffset)
+	readCD64 := func(off uint32) uint64 {
+		return atomic.LoadUint64((*uint64)(unsafe.Pointer(&winMem.buf[cdBase+off])))
+	}
+	writeCD64 := func(off uint32, v uint64) {
+		atomic.StoreUint64((*uint64)(unsafe.Pointer(&winMem.buf[cdBase+off])), v)
+	}
+	sendCD := func(seq uint32, cdb [12]byte) uint64 {
+		writeCD64(cg.FesPc386AtapiCdRequestOffset+8, binary.LittleEndian.Uint64(cdb[:8]))
+		writeCD64(cg.FesPc386AtapiCdRequestOffset+16, uint64(binary.LittleEndian.Uint32(cdb[8:12])))
+		writeCD64(cg.FesPc386AtapiCdRequestOffset, uint64(seq)|(uint64(2048)<<32))
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			w0 := readCD64(cg.FesPc386AtapiCdFinalOffset)
+			if uint32(w0) == seq {
+				return w0
+			}
+			time.Sleep(200 * time.Microsecond)
+		}
+		t.Fatalf("timed out waiting for ATAPI CD seq=%d", seq)
+		return 0
+	}
+
+	// 5. Guest sends TUR (unit attention), READ(10) LBA 1, then locks tray.
+	fw0 := sendCD(1, [12]byte{})
+	if uint32((fw0>>32)&0xff) != cg.FesPc386AtapiCdStatusCheck || ((fw0>>40)&0x0f) != 0x06 {
+		t.Fatalf("expected UNIT ATTENTION on first guest packet, got fw0=0x%x", fw0)
+	}
+	fw0 = sendCD(2, [12]byte{0x28, 0, 0, 0, 0, 1, 0, 0, 1})
+	if uint32((fw0>>32)&0xff) != cg.FesPc386AtapiCdStatusGood {
+		t.Fatalf("READ(10) failed fw0=0x%x", fw0)
+	}
+	ringOff := int(cg.FesPc386AtapiCdRingOffset)
+	if winMem.buf[ringOff] != 0x44 || winMem.buf[ringOff+1] != 0x01 {
+		t.Fatalf("unexpected ring data after READ(10): %x %x", winMem.buf[ringOff], winMem.buf[ringOff+1])
+	}
+	fw0 = sendCD(3, [12]byte{0x1e, 0, 0, 0, 1})
+	if uint32((fw0>>32)&0xff) != cg.FesPc386AtapiCdStatusGood {
+		t.Fatalf("PREVENT lock failed fw0=0x%x", fw0)
+	}
+
+	// 6. Guest-locked EjectMedia & InsertMedia both fail with CodeBusy (409).
+	if _, apiErr := target.EjectMedia(ctx, bind3); apiErr == nil || apiErr.Code != protocol.CodeBusy || apiErr.Message != protocol.CDTrayLockedMessage {
+		t.Fatalf("expected CodeBusy on locked eject, got %+v", apiErr)
+	}
+	if _, apiErr := target.InsertMedia(ctx, int64(len(iso)), bytes.NewReader(iso), bind3); apiErr == nil || apiErr.Code != protocol.CodeBusy {
+		t.Fatalf("expected CodeBusy on locked insert, got %+v", apiErr)
+	}
+
+	// 7. Unlock tray -> EjectMedia succeeds with unit 3 empty, then clean stop releases HPS window.
+	fw0 = sendCD(4, [12]byte{0x1e, 0, 0, 0, 0})
+	if uint32((fw0>>32)&0xff) != cg.FesPc386AtapiCdStatusGood {
+		t.Fatalf("PREVENT unlock failed fw0=0x%x", fw0)
+	}
+	st, apiErr = target.EjectMedia(ctx, bind3)
+	if apiErr != nil {
+		t.Fatalf("EjectMedia after unlock failed: %+v", apiErr)
+	}
+	u3, ok = protocol.MediaUnit(st.CorePackage, protocol.AtapiCdUnit)
+	if !ok || u3.State != protocol.MediaUnitEmpty || mockPort.atapiCd.committed {
+		t.Fatalf("expected empty ATAPI CD after eject: unit=%+v cd=%+v", u3, mockPort.atapiCd)
+	}
+
+	stStop, apiErr := target.Stop(ctx)
+	if apiErr != nil || stStop.State != protocol.StateIdle {
+		t.Fatalf("stop failed: st=%+v err=%+v", stStop, apiErr)
+	}
+	if winIO.regs[cg.FesDe25HpsWindowStatusOffset]&cg.FesDe25HpsWindowStatusGranted != 0 {
+		t.Fatal("expected HPS window released after stop")
 	}
 }

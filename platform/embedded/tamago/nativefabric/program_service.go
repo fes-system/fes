@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/atapaged"
+	"github.com/fes-system/fes/platform/embedded/tamago/atapicd"
 	"github.com/fes-system/fes/platform/embedded/tamago/block"
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
@@ -129,6 +130,7 @@ type programService struct {
 	wallClockNow   func() time.Time
 	window         *hpswindow.Window
 	ataServer      *atapaged.Server
+	atapiCdServer  *atapicd.Service
 
 	prShellStore          *prshell.Store
 	prShellSession        *prshell.Session
@@ -333,6 +335,10 @@ func (p *programService) fail(err error) error {
 		_ = p.ataServer.Stop(ctx)
 		cancel()
 		p.ataServer = nil
+	}
+	if p.atapiCdServer != nil {
+		p.atapiCdServer.Stop()
+		p.atapiCdServer = nil
 	}
 	if p.ataBaseCloser != nil {
 		_ = p.ataBaseCloser.Close()
@@ -687,7 +693,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 			return ComputerObservation{}, p.fail(holdErr)
 		}
 		if !p.skipPersistence {
-			for u := uint8(0); u < 2; u++ {
+			for u := uint8(0); u < uint8(len(capturedMedia)); u++ {
 				if !p.mediaUnits[u].mounted {
 					continue
 				}
@@ -717,6 +723,10 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 			return ComputerObservation{}, p.fail(stopErr)
 		}
 		p.ataServer = nil
+	}
+	if p.atapiCdServer != nil {
+		p.atapiCdServer.Stop()
+		p.atapiCdServer = nil
 	}
 	if p.ataBaseCloser != nil {
 		_ = p.ataBaseCloser.Close()
@@ -805,7 +815,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 			if len(capturedWords) > 0 && capturedSaveKey != "" {
 				_ = p.store.SaveMachineWords(control, capturedSaveKey, capturedWords)
 			}
-			for u := uint8(0); u < 2; u++ {
+			for u := uint8(0); u < uint8(len(capturedMedia)); u++ {
 				if len(capturedMedia[u]) > 0 && capturedMediaKeys[u] != "" {
 					_ = p.store.SaveMedia(control, capturedMediaKeys[u], capturedMedia[u])
 				}

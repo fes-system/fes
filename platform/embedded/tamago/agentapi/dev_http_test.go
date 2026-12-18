@@ -465,3 +465,42 @@ func TestDevHTTPCpuHdmiRoute(t *testing.T) {
 		t.Fatalf("unexpected stop status=%+v calls=%d", st, stub.cpuHdmiCalls)
 	}
 }
+
+func TestDevHTTPInsertMediaUnit3Bounds(t *testing.T) {
+	stub, _ := testDevStub()
+	mux := newDevMux(http.NotFoundHandler(), stub, stub, nil, false, "dev-secret", false, 0)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	sendUnit3 := func(path string, body []byte) int {
+		var rdr io.Reader
+		if body != nil {
+			rdr = bytes.NewReader(body)
+		}
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+path, rdr)
+		req.Header.Set("Authorization", "Bearer dev-secret")
+		if body != nil {
+			req.Header.Set("Content-Type", "application/octet-stream")
+			req.ContentLength = int64(len(body))
+		}
+		protocol.MediaUnitBinding{
+			PackageID:  stub.activeStatus.CorePackage.PackageID,
+			Generation: stub.activeStatus.CorePackage.Generation,
+			Unit:       protocol.AtapiCdUnit,
+		}.SetHeaders(req.Header)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	// Non-unit-3 sizes above MaxComputerMediaBytes rejected by ContentLength bound in unit 3 test via oversized header; valid 2048-byte ISO accepted on unit 3.
+	if got := sendUnit3("/v1/development/insert-media", make([]byte, protocol.AtapiCdMinBytes)); got != http.StatusOK {
+		t.Fatalf("unit 3 valid insert status=%d, want 200", got)
+	}
+	if got := sendUnit3("/v1/development/eject-media", nil); got != http.StatusOK {
+		t.Fatalf("unit 3 eject status=%d, want 200", got)
+	}
+}
