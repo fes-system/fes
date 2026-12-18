@@ -102,11 +102,14 @@ func (a *App) configureCatalogService(opts Options) {
 	var kitSoftware catalogmanager.SoftwareKit
 	var osImages catalogmanager.OSImageKit
 	var firmware catalogmanager.FirmwareKit
+	var starterGames catalogmanager.StarterGameKit
 	osImageDir := ""
 	if a.managedKitSoftware && hc != nil {
 		kitSoftware = hc
 		// A kit's host keeps catalog firmware on its data partition.
 		firmware = hc
+		// Starter games go in the kit's own games folders.
+		starterGames = hc
 		// The OS image streams into the kit's release store; the cache
 		// directory keeps only the record of images the kit has tried.
 		if cacheDir != "" {
@@ -120,15 +123,16 @@ func (a *App) configureCatalogService(opts Options) {
 			BlobHTTPClient: &http.Client{Transport: transport},
 			CacheDir:       cacheDir,
 		},
-		Cores:      hostCoreInstaller{client: hc},
-		CoreInfo:   a.coreInfo,
-		RoomsDir:   opts.RoomsDir,
-		ThemesDir:  opts.ThemesDir,
-		Sources:    sources,
-		Software:   kitSoftware,
-		OSImages:   osImages,
-		OSImageDir: osImageDir,
-		Firmware:   firmware,
+		Cores:        hostCoreInstaller{client: hc},
+		CoreInfo:     a.coreInfo,
+		RoomsDir:     opts.RoomsDir,
+		ThemesDir:    opts.ThemesDir,
+		Sources:      sources,
+		Software:     kitSoftware,
+		OSImages:     osImages,
+		OSImageDir:   osImageDir,
+		Firmware:     firmware,
+		StarterGames: starterGames,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tenfoot: catalog manager: %v\n", err)

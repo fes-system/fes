@@ -178,3 +178,12 @@ func (c *RemoteClient) FetchFirmwareArchive(ctx context.Context, src Source, ent
 	}
 	return c.fetchBlobBytes(ctx, src, entry.URL, entry.SHA256, entry.Size)
 }
+
+// FetchStarterGameArchive downloads a starter game entry's archive,
+// checked against the entry's size and digest.
+func (c *RemoteClient) FetchStarterGameArchive(ctx context.Context, src Source, entry StarterGameV2) ([]byte, error) {
+	if entry.Size > MaxStarterGameArchive {
+		return nil, errors.New("catalog v2: starter game archive is too large")
+	}
+	return c.fetchBlobBytes(ctx, src, entry.URL, entry.SHA256, entry.Size)
+}

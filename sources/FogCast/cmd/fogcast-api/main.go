@@ -693,6 +693,9 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 		}
 		// The PIN is read only by the kit's own screen, over loopback.
 		mux.Handle("GET /api/v1/content-page", page.LoopbackHandler())
+		// Tenfoot's catalog manager installs starter games here, after it
+		// has checked them against the signed index.
+		mux.Handle("PUT /api/v1/library/starter-games/{id}", page.StarterGameHandler())
 	}
 	server := &http.Server{
 		Handler:           mux,

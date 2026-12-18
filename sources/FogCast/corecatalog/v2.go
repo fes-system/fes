@@ -94,6 +94,9 @@ type IndexV2 struct {
 	// (ADR 0014). Left out when empty: a kit too old to read it refuses an
 	// index that names it.
 	Firmware []FirmwareV2 `json:"firmware,omitempty"`
+	// StarterGames are free games a kit may install for a system, each with
+	// its licence text. Left out when empty, as Firmware.
+	StarterGames []StarterGameV2 `json:"starter_games,omitempty"`
 }
 
 type BlobRef struct {
@@ -399,6 +402,26 @@ type FirmwareV2 struct {
 	Size        int64  `json:"size"`
 }
 
+// MaxStarterGameArchive bounds a starter game entry's archive.
+const MaxStarterGameArchive = 9 << 20
+
+// StarterGameV2 is one free game FES may install for a system. The archive
+// is a plain tar of manifest.json, the game file and its licence text; the
+// kit refuses one whose manifest disagrees with the entry. A game names its
+// system, not a core: any core for that system plays it.
+type StarterGameV2 struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	System      string `json:"system"`
+	Author      string `json:"author"`
+	Licence     string `json:"licence"`
+	LicenceName string `json:"licence_name"`
+	URL         string `json:"url"`
+	SHA256      string `json:"sha256"`
+	Size        int64  `json:"size"`
+}
+
 // LoadIndexV2 reads, bounds-checks, and validates a Catalog v2 JSON file.
 func LoadIndexV2(path string) (IndexV2, error) {
 	f, err := os.Open(path)
@@ -547,6 +570,17 @@ func validateIndexV2(idx IndexV2) error {
 			return fmt.Errorf("firmware[%d]: %s already serves %s %s", i, first, fw.CoreID, fw.ROMID)
 		}
 		seenUse[use] = fw.ID
+	}
+
+	seenGame := make(map[string]bool, len(idx.StarterGames))
+	for i, game := range idx.StarterGames {
+		if err := validateStarterGameV2(game); err != nil {
+			return fmt.Errorf("starter_games[%d]: %w", i, err)
+		}
+		if seenGame[game.ID] {
+			return fmt.Errorf("starter_games[%d]: duplicate id %q", i, game.ID)
+		}
+		seenGame[game.ID] = true
 	}
 
 	return nil
@@ -851,6 +885,24 @@ func validateFirmwareV2(fw FirmwareV2) error {
 		}
 	}
 	if !validCatalogURL(fw.URL, true) || !digest.MatchString(fw.SHA256) || fw.Size < 1 || fw.Size > MaxFirmwareArchive {
+		return errors.New("invalid archive")
+	}
+	return nil
+}
+
+func validateStarterGameV2(game StarterGameV2) error {
+	if !firmwareIDRE.MatchString(game.ID) {
+		return errors.New("invalid id")
+	}
+	if !identRE.MatchString(game.System) {
+		return errors.New("invalid system")
+	}
+	for _, f := range []struct{ name, value string }{{"name", game.Name}, {"version", game.Version}, {"author", game.Author}, {"licence", game.Licence}, {"licence_name", game.LicenceName}} {
+		if err := cleanText(f.value, true, 128, false); err != nil {
+			return fmt.Errorf("%s: %w", f.name, err)
+		}
+	}
+	if !validCatalogURL(game.URL, true) || !digest.MatchString(game.SHA256) || game.Size < 1 || game.Size > MaxStarterGameArchive {
 		return errors.New("invalid archive")
 	}
 	return nil

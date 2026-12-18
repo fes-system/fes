@@ -99,6 +99,8 @@ type Config struct {
 	// Firmware, when set, installs each core's catalog firmware with the
 	// core (ADR 0014).
 	Firmware FirmwareKit
+	// StarterGames, when set, installs starter games the person picks.
+	StarterGames StarterGameKit
 }
 
 type jobEntry struct {
@@ -118,6 +120,7 @@ type Manager struct {
 	osImages    OSImageKit
 	osImageDir  string
 	firmware    FirmwareKit
+	starter     StarterGameKit
 	osImageMu   sync.Mutex
 	coreInfo    *coreinfo.Store
 	roomsDir    string
@@ -179,6 +182,7 @@ func New(cfg Config) (*Manager, error) {
 		osImages:    cfg.OSImages,
 		osImageDir:  strings.TrimSpace(cfg.OSImageDir),
 		firmware:    cfg.Firmware,
+		starter:     cfg.StarterGames,
 		coreInfo:    cfg.CoreInfo,
 		roomsDir:    strings.TrimSpace(cfg.RoomsDir),
 		themesDir:   strings.TrimSpace(cfg.ThemesDir),
