@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Simulate the DE25 Commodore 64 standard component with the open diagnostic firmware and disk."""
-import argparse
 from pathlib import Path
 import importlib.util
 import os
@@ -32,12 +31,11 @@ def load(path, name):
     return module
 
 
-def sources(output, native):
+def sources(output):
     """The compiled source set: DE10 machine files as they are, plus the DE25 derivations."""
     build = load(HERE / "build.py", "de25_c64_build_sources")
-    model = "nativepal" if native else "pal"
-    captured = build.board.capture(build, native=native, model=model)
-    staged, _, _ = build.board.component_files(build, captured, native=native, model=model)
+    captured = build.board.capture(build, model="pal")
+    staged, _, _ = build.board.component_files(build, captured, model="pal")
     paths = []
     for name, data in staged.items():
         path = output / name
@@ -48,12 +46,10 @@ def sources(output, native):
     return paths
 
 
-def includes(native=False):
-    paths = [C64, COMMON / "generated", COMMON / "rtl", SHARED / "generated",
-             BOARD / "zx81-hps", BOARD / "scanout", BOARD / "scanout/generated"]
-    if not native:
-        paths.append(BOARD / "pc386/generated")
-    return paths
+def includes():
+    return [C64, COMMON / "generated", COMMON / "rtl", SHARED / "generated",
+            BOARD / "zx81-hps", BOARD / "scanout", BOARD / "scanout/generated",
+            BOARD / "pc386/generated"]
 
 
 def _stop_child(proc, own_group):
@@ -136,9 +132,6 @@ def run_phase(phase, cmd, *, cwd=None):
 
 def main():
     install_signal_handlers()
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--native", action="store_true")
-    native = parser.parse_args().native
     diagnostic = ROOT / "build/diagnostics/fes-c64-de25"
     diagnostic.mkdir(parents=True, exist_ok=True)
     # The DE25 sockets are vacant, so the firmware skips its cartridge stages.
@@ -154,27 +147,14 @@ def main():
     parent.mkdir(parents=True, exist_ok=True)
     output = Path(tempfile.mkdtemp(prefix="standard-", dir=parent))
     print(f"DE25 C64 simulation directory: {output}", flush=True)
-    link, defines, flags = [], [], "-O2"
-    if native:
-        firmware = ROOT.parents[1] / "platform/embedded/firmware"
-        flags += f" -DC64_NATIVE -I{firmware}"
-        defines = ["-DFES_DE25_NATIVE_C64=1", "-Wno-PINMISSING"]
-        objects = []
-        for name in ("nano_fabric_stop", "nano_probe_stop"):
-            obj = output / (name + ".o")
-            run_phase(f"c64-native-cc-{name}",
-                      ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(firmware),
-                       "-c", str(firmware / (name + ".c")), "-o", str(obj)])
-            objects.append(str(obj))
-        link = ["-LDFLAGS", " ".join(objects)]
-    staged_sources = sources(output, native)
+    staged_sources = sources(output)
     run_phase("c64-standard-build",
               ["verilator", *lint_config(), "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
                "-Wall", *["-Wno-" + name for name in WAIVERS],
-               *defines, "--top-module", "fes_de25_c64_standard", "--Mdir", str(output),
+               "--top-module", "fes_de25_c64_standard", "--Mdir", str(output),
                "-GBUILD_ID=128'h00112233445566778899aabbccddeeff", "-GSDRAM_POWERUP_CYCLES=16",
-               *["-I" + str(path) for path in ([output] + includes(native))],
-               "-CFLAGS", flags, *link,
+               *["-I" + str(path) for path in ([output] + includes())],
+               "-CFLAGS", "-O2",
                *map(str, staged_sources), str(HERE / "standard_tb.cpp")],
               cwd=ROOT)
     run_phase("c64-standard-sim",
@@ -187,7 +167,7 @@ def main():
     frame.mkdir()
     derive = load(HERE / "derive.py", "de25_c64_frame_derive")
     store = frame / "c64_frame_store.sv"
-    store.write_bytes(derive.retarget_frame_store((C64 / "c64_frame_store.sv").read_bytes(), native=native)[0])
+    store.write_bytes(derive.retarget_frame_store((C64 / "c64_frame_store.sv").read_bytes())[0])
     run_phase("c64-frame-build",
               ["verilator", *lint_config(), "--cc", "--exe", "--build", "-O2", "-Wall",
                *["-Wno-" + name for name in WAIVERS], "-Wno-MULTIDRIVEN",

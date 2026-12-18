@@ -361,8 +361,8 @@ def scope_head():
     return probed(**{
         'fes.menu': {None: ids()},
         'fes.zx81': family, 'fes.zx80': family, 'fes.ts1000': family, 'fes.ts1500': family,
-        'fes.c64': {'pal': ids(), 'nativepal': ids()},
-        'fes.spectrum': {'48': ids(), '128': ids(), 'plus3': ids(), 'pentagon': ids(), 'native48': ids()},
+        'fes.c64': {'pal': ids()},
+        'fes.spectrum': {'48': ids(), '128': ids(), 'plus3': ids(), 'pentagon': ids()},
         'fes.atari-st': {'520st': ids()},
         'fes.pc386': {'486sx': ids(), '486dx': ids()},
     })
@@ -402,8 +402,8 @@ class PrScopeTests(unittest.TestCase):
         self.assertFalse(scope['capped'])
 
     def test_a_named_model_is_the_only_model(self):
-        jobs, _ = self.jobs(['sources/misteross/boards/de25nano/c64/nativepal/top.v'])
-        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.c64', 'nativepal')])
+        jobs, _ = self.jobs(['sources/misteross/boards/de25nano/pc386/486dx/top.v'])
+        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.pc386', '486dx')])
         jobs, _ = self.jobs(['sources/misteross/boards/de25nano/spectrum/model-128.v'])
         self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.spectrum', '128')])
 

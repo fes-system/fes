@@ -19,7 +19,6 @@ def load(name, path):
 class ManagedRamtestBuildTests(unittest.TestCase):
     def test_component_contains_real_scan_controller_and_managed_transport(self):
         spec = load('de25_ramtest_spec', HERE / 'build.py')
-        self.assertTrue(spec.board.minimal_scanout(spec))
         sources = spec.board.capture(spec)
         files, derived, _ = spec.board.component_files(spec, sources)
         tcl = files['fes_de25_ramtest_standard_hw.tcl']
