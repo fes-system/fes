@@ -584,10 +584,10 @@ MENU_SESSION_INPUTS = frozenset({
     'rtl/fes_menu_reader.v', 'rtl/fes_menu_control.v', 'rtl/fes_menu_video.v',
     'sim/ddr_model.v',
 })
-# ST reuses existing board clock, PSG and rate-0 SDRAM implementations.
+# ST reuses existing board clock and rate-0 SDRAM implementations (its PSG is
+# the shared AY engine in fes-common rtl/ay).
 ATARI_ST_SHARED_INPUTS = frozenset({
     'cores/fes-c64/rtl/c64_system_pll.v',
-    'cores/fes-zx81/expansions/zonx_ay.v',
     'cores/fes-ramtest/rtl/sdram_addon_port.v',
 })
 SHARED_RTL = {
@@ -760,7 +760,7 @@ def fpga_cores(path):
         return ('ramtest', 'pcxt'), 'shared CAS-3 retained-word consumers'
     if relative.as_posix() == 'cores/fes-ramtest/rtl/sdram_addon_port.v':
         return ('ramtest', 'atari-st', 'pcxt'), 'shared SDRAM controller consumers'
-    if relative.as_posix() == 'cores/fes-zx81/expansions/zonx_ay.v':
+    if parts[:2] == ('cores', 'fes-common') and parts[2:3] in (('rtl',), ('sim',)) and parts[3:4] == ('ay',):
         return ('zx81', 'atari-st', 'spectrum'), 'shared AY/YM sound engine consumers'
     if relative.as_posix() in ATARI_ST_SHARED_INPUTS:
         original = CORE_DIRECTORIES.get(parts[1], CORES)

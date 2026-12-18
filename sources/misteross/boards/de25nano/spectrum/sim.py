@@ -67,7 +67,7 @@ def sources(output):
                 "spectrum_ula.sv", "spectrum_contention.sv", "spectrum_snapshot.v",
                 "spectrum_beta.sv", "spectrum_fdd.sv", "spectrum_upd765.sv",
                 "spectrum_keyboard.v", "spectrum_audio.v")),
-            ROOT / "cores/fes-zx81/expansions/zonx_ay.v",
+            ROOT / "cores/fes-common/rtl/ay/zonx_ay.v",
             *(Z80 / (name + ".sv") for name in
               ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos"))]
 

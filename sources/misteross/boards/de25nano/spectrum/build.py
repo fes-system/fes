@@ -43,7 +43,7 @@ SOURCES = (
     {BOARD + "shared-rtl/" + name for name in SHARED_FILES} |
     {CORE + name for name in MACHINE_FILES + ("spectrum_machine.sv", "spectrum_ram.v", "spectrum_tape.v")} |
     {COMMON + "rtl/z80/" + name for name in Z80_FILES} |
-    {BOARD + "ramtest/sdram.v", "sources/misteross/cores/fes-zx81/expansions/zonx_ay.v"} |
+    {BOARD + "ramtest/sdram.v", "sources/misteross/cores/fes-common/rtl/ay/zonx_ay.v"} |
     {BOARD + "spectrum/" + name
      for name in ("fes_de25_spectrum_standard.v", "fes_de25_spectrum_standard_hw.tcl",
                   "spectrum-clocks.sdc", "signoff_bases.py")} |
@@ -83,7 +83,7 @@ def component_files(sources):
         files[name] = sources[CORE + name]
     for name in Z80_FILES:
         files[name] = sources[COMMON + "rtl/z80/" + name]
-    files["zonx_ay.v"] = sources["sources/misteross/cores/fes-zx81/expansions/zonx_ay.v"]
+    files["zonx_ay.v"] = sources["sources/misteross/cores/fes-common/rtl/ay/zonx_ay.v"]
     files["fes_de25_sdram.v"] = sources[BOARD + "ramtest/sdram.v"]
     files["spectrum_machine_de25.sv"], derived["spectrum_machine_de25.sv"] = derive.retarget_machine(
         sources[CORE + "spectrum_machine.sv"])

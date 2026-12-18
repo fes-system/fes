@@ -69,7 +69,7 @@ def sources(output):
             BOARD / "pc386/fes_de25_hps_window_control.v", COMMON / "rtl/fes_hps_ddr_guard.v",
             BOARD / "scanout/fes_de25_min_session_display.v", BOARD / "scanout/fes_de25_min_scanout.v",
             COMMON / "rtl/fes_display_cdc.v",
-            ROOT / "cores/fes-zx81/expansions/zonx_ay.v",
+            ROOT / "cores/fes-common/rtl/ay/zonx_ay.v",
             *(ST / name for name in MACHINE),
             *(CPU / name for name in ("fx68kAlu.sv", "uaddrPla.sv"))]
 
