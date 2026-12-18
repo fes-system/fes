@@ -80,6 +80,7 @@ std::string PersonaSystemName(const De25HdmiPrShellPersona& persona)
 	if (persona.core_id == "fes.pcxt-dos") return "pcxt-dos";
 	if (persona.core_id == "fes.atari-st") return "atari-st";
 	if (persona.core_id == "fes.apple2") return "apple2";
+	if (persona.core_id == "fes.pc286") return "pc286";
 	return persona.id;
 }
 
