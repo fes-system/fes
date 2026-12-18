@@ -16,6 +16,7 @@ def verify(
     output,
     *,
     tamago_staging=None,
+    boot_splash=None,
     default_os="linux",
 ):
     image.experiment.require_experiment()
@@ -55,6 +56,7 @@ def verify(
     selector_fit, selector_receipt = image.validate_selector_build(selector_uboot_build)
     tamago_fit, _tamago_receipt, tamago_meta = image.validate_tamago_build(tamago_uboot_build)
     staged_files = image.load_tamago_staging(tamago_staging.resolve()) if tamago_staging else {}
+    splash_bytes = image.load_boot_splash(boot_splash.resolve()) if boot_splash else None
     boot_cfg = image.canonical_boot_cfg(default_os)
 
     if manifest.get("default_os") != default_os:
@@ -72,6 +74,8 @@ def verify(
             rel: image.sha256_bytes(data) for rel, data in sorted(staged_files.items())
         },
     }
+    if splash_bytes is not None:
+        expected_inputs["boot_splash_sha256"] = image.sha256_bytes(splash_bytes)
     if manifest.get("inputs") != expected_inputs:
         raise ValueError("manifest inputs differ from current build artifacts")
 
@@ -88,12 +92,16 @@ def verify(
             "FES/UPLOAD.BIN": tamago_fit,
             "FES/BOOT.CFG": boot_cfg,
         }
+        if splash_bytes is not None:
+            dualboot_expected["splash.rbf"] = splash_bytes
         linux_fat_offset = linux_layout["fat_partition"]["start_lba"] * image.SECTOR_SIZE
         linux_fat_spec = f"{linux_image}@@{linux_fat_offset}"
         orig_files, _ = image.list_fat_entries(linux_fat_spec)
         orig_by_cf = {f.casefold(): f for f in orig_files}
         if "u-boot.itb" not in orig_by_cf:
             raise ValueError("source Linux SD image lacks /u-boot.itb")
+        if splash_bytes is not None and "splash.rbf" in orig_by_cf:
+            raise ValueError(f"source Linux SD image already contains {orig_by_cf['splash.rbf']}")
         linux_fit = image.read_fat_file(linux_fat_spec, orig_by_cf["u-boot.itb"], scratch / "src-linux-uboot.itb")
         image.validate_linux_fit(linux_fit)
         dualboot_expected["FES/LINUX.ITB"] = linux_fit

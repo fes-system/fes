@@ -27,7 +27,7 @@ flowchart TD
 | **EL3 Dual-Boot Trampoline** | [trampoline](../platform/embedded/dualboot/trampoline/build.py) | Position-independent/static non-PIE AArch64 EL3 relocator living strictly in OCRAM `0x40000..0x4C000`. Preserves TF-A `bl31_params` (`x0`) on first entry and cleanly boots either Linux or TamaGo without touching DDR targets (`0x80000000` / `0x80200000`). |
 | **PIO Selector U-Boot** | [uboot selector](../platform/embedded/dualboot/uboot/selector.c) | Stripped U-Boot (`env nowhere`, `FAT write`/`QSPI`/`DMA`/`NET` disabled) packaged into `/u-boot.itb`. Evaluates `BOOT.CFG` + 2s `UART1` (`ttyS0`, `0x10c02100`, 115200 8N1) override, verifies `cold_ready == 1` (`L4WD`/cold reset checks) and `/FES/UPLOAD.BIN` headers/`fes,*` metadata, then invokes `fesdualboot`. |
 | **Linux Switcher** | [fes-os-select](../platform/cmd/fes-os-select/main.go) | Built for `aarch64` into `/usr/sbin/fes-os-select` on managed DE25 images. Validates target FITs before atomically rewriting `/FES/BOOT.CFG`; `S31fes-dualboot` runs `fes-os-select ack` on startup to consume `next=linux`. |
-| **TamaGo Switcher & Policy** | [bootconfig](../platform/embedded/tamago/bootconfig/bootconfig.go), [DualBootAppliancePolicy](../platform/embedded/tamago/storagepolicy/policy.go) | Swappable-card FAT32 write access blocking writes/renames/deletes to boot FITs, Linux assets, and `/fogcast/*` while clearing one-shot `next=tamago` on startup and switching back to Linux via `Ctrl-B` (`0x02` on UART1) or `GET`/`POST /v1/boot/os` (`agentapi`). |
+| **TamaGo Switcher & Policy** | [bootconfig](../platform/embedded/tamago/bootconfig/bootconfig.go), [DualBootAppliancePolicy](../platform/embedded/tamago/storagepolicy/policy.go) | Swappable-card FAT32 write access blocking writes/renames/deletes to boot FITs, `/splash.rbf`, Linux assets, and `/fogcast/*` while clearing one-shot `next=tamago` on startup and switching back to Linux via `Ctrl-B` (`0x02` on UART1) or `GET`/`POST /v1/boot/os` (`agentapi`). |
 | **SD Image Assembler** | [dualboot_image.py](../platform/embedded/nano/dualboot_image.py) | Converts a regular Linux SD card image into a verified dual-boot card image while proving MBR and non-FAT ext4 partitions (`0x83`) remain bit-identical. |
 
 ## Boot Selection Contract (`/FES/BOOT.CFG`)
@@ -70,14 +70,14 @@ Requires `FES_EXPERIMENTAL_DE25_EMBEDDED=1`, `mtools` (`mcopy`, `mmd`, `mdir`), 
    FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/dualboot/trampoline/build.py --output out/trampoline
    ```
 2. Build the Dual-Boot Selector U-Boot FIT (`platform/embedded/firmware/build_terasic_uboot.py --dualboot-selector --trampoline-build out/trampoline ...`).
-3. Assemble and verify the dual-boot SD image (`--linux-image`, `--selector-uboot-build`, `--tamago-uboot-build`, optional `--tamago-staging`, `--default-os linux|tamago`):
+3. Assemble and verify the dual-boot SD image (`--linux-image`, `--selector-uboot-build`, `--tamago-uboot-build`, optional `--tamago-staging`, optional `--boot-splash` with the HPS-first `hps/linux-boot.core.rbf` from `sources/misteross/boards/de25nano/splash/build.py`, `--default-os linux|tamago`):
    ```sh
    FES_EXPERIMENTAL_DE25_EMBEDDED=1 make de25-dualboot-image \
      DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --tamago-uboot-build /abs/tamago --tamago-staging /abs/staging"
    FES_EXPERIMENTAL_DE25_EMBEDDED=1 make verify-de25-dualboot-image \
      DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --tamago-uboot-build /abs/tamago --tamago-staging /abs/staging"
    ```
-   Output lands in `out/de25-nano-dualboot/` (`de25-nano-dualboot.img` + `dualboot-image.json`) unless overridden via `DE25_DUALBOOT_OUTPUT`.
+   Output lands in `out/de25-nano-dualboot/` (`de25-nano-dualboot.img` + `dualboot-image.json`) unless overridden via `DE25_DUALBOOT_OUTPUT`. When `/splash.rbf` is staged on FAT partition 1 (either via `--boot-splash` or preserved from the Linux card), Selector U-Boot loads it through EL3 `FES_DUALBOOT_SMC_SPLASH` before the 2-second boot prompt so both TamaGo and Linux display the 720p60 HDMI loading screen early without changing QSPI or TamaGo BL31 containment.
 
 ## Physical Hardware Qualification (Kit D25 / `TRWU8J8G`)
 

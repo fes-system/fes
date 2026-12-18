@@ -88,6 +88,7 @@ class DualBootHostAndImageTests(unittest.TestCase):
                 "-I" + str(FIRMWARE_DIR),
                 str(DUALBOOT_DIR / "trampoline/tests/trampoline_test.c"),
                 str(DUALBOOT_DIR / "trampoline/trampoline_core.c"),
+                str(DUALBOOT_DIR / "trampoline/trampoline_splash.c"),
                 str(FIRMWARE_DIR / "nano_cold.c"),
                 "-o", str(tramp_bin),
             ], check=True)
@@ -311,6 +312,56 @@ class DualBootHostAndImageTests(unittest.TestCase):
                 check_tamper("p2-linux", tamper_p2)
                 for rel in ("u-boot.itb", "FES/LINUX.ITB", "FES/UPLOAD.BIN", "FES/BOOT.CFG", "fogcast/agent.toml"):
                     check_tamper(rel.replace("/", "_"), tamper_fat_file(rel))
+
+                # Opt-in --boot-splash stages and verifies /splash.rbf cleanly.
+                splash_path = root / "linux-boot.core.rbf"
+                splash_path.write_bytes(b"SPLASH_RBF_V1___" * 64)
+                out_splash = root / "out-dualboot-splash"
+                m_splash = builder.assemble(
+                    linux_sd, selector_dir, tamago_dir, out_splash,
+                    tamago_staging=staging_dir, boot_splash=splash_path,
+                )
+                self.assertIn("boot_splash_sha256", m_splash["inputs"])
+                self.assertIn("splash.rbf", m_splash["dualboot_files"])
+                verifier.verify(
+                    linux_sd, selector_dir, tamago_dir, out_splash,
+                    tamago_staging=staging_dir, boot_splash=splash_path,
+                )
+                # Tampering /splash.rbf on FAT fails verification.
+                bad_splash_dir = root / "tamper-splash"
+                shutil.copytree(out_splash, bad_splash_dir)
+                tamper_fat_file("splash.rbf")(bad_splash_dir)
+                with self.assertRaises(ValueError):
+                    verifier.verify(
+                        linux_sd, selector_dir, tamago_dir, bad_splash_dir,
+                        tamago_staging=staging_dir, boot_splash=splash_path,
+                    )
+
+                # Invalid splash alignment / collision fails closed.
+                unaligned_splash = root / "bad.rbf"
+                unaligned_splash.write_bytes(b"12345")
+                with self.assertRaisesRegex(ValueError, "32-bit aligned"):
+                    builder.assemble(
+                        linux_sd, selector_dir, tamago_dir, root / "bad-splash-out",
+                        boot_splash=unaligned_splash,
+                    )
+
+                linux_with_splash = root / "linux-with-splash.img"
+                shutil.copyfile(linux_sd, linux_with_splash)
+                subprocess.run([
+                    "mcopy", "-o", "-i", f"{linux_with_splash}@@{2048 * SECTOR}",
+                    str(splash_path), "::/splash.rbf",
+                ], check=True)
+                with self.assertRaisesRegex(ValueError, "already contains"):
+                    builder.assemble(
+                        linux_with_splash, selector_dir, tamago_dir, root / "collide-splash-out",
+                        boot_splash=splash_path,
+                    )
+                # Omitting --boot-splash preserves an already-present Linux /splash.rbf.
+                out_keep_splash = root / "out-keep-splash"
+                m_keep = builder.assemble(linux_with_splash, selector_dir, tamago_dir, out_keep_splash)
+                self.assertIn("splash.rbf", m_keep["preserved_linux_files"])
+                verifier.verify(linux_with_splash, selector_dir, tamago_dir, out_keep_splash)
 
 
 if __name__ == "__main__":

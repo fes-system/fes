@@ -74,6 +74,7 @@ func DualBootAppliancePolicy() AppliancePolicy {
 		WriteProtectedPaths: []string{
 			"u-boot.itb",
 			"boot.scr.uimg",
+			"splash.rbf",
 			"Image",
 			"socfpga_agilex5_de25_nano.dtb",
 			"idle.rbf",
