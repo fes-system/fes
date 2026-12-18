@@ -708,14 +708,16 @@ local function kit_name()
 end
 
 -- The banner names the setup steps Skip setup left, in words.
-local SKIPPED_WORDS = { controllers = "your controller", folders = "your games folders" }
+local SKIPPED_WORDS = { controllers = "your controller", update = "updates", folders = "your games folders" }
 local function banner_line()
   local left = {}
   for _, id in ipairs(room.setup.skipped or {}) do
     if SKIPPED_WORDS[id] then left[#left + 1] = SKIPPED_WORDS[id] end
   end
   if #left == 0 then return "Setup isn't finished." end
-  return "Setup isn't finished: " .. table.concat(left, " and ") .. "."
+  local last = table.remove(left)
+  if #left == 0 then return "Setup isn't finished: " .. last .. "." end
+  return "Setup isn't finished: " .. table.concat(left, ", ") .. " and " .. last .. "."
 end
 
 local function draw_continue(grid)

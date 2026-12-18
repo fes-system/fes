@@ -150,6 +150,11 @@ type tenfootPrefs struct {
 	// SetupSkipped lists the steps Skip setup left (#1345).
 	SetupDone    bool     `json:"setup_done,omitempty"`
 	SetupSkipped []string `json:"setup_skipped,omitempty"`
+	// SetupStep is the step an unfinished first run reopens at after a
+	// restart (an update can restart the kit mid-setup); SetupGuided is the
+	// path Start picked.
+	SetupStep   string `json:"setup_step,omitempty"`
+	SetupGuided bool   `json:"setup_guided,omitempty"`
 }
 
 func homePrefValue(rooms bool) string {

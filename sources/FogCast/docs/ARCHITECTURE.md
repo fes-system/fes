@@ -871,7 +871,7 @@ that span a control transition. It maps the validated loader fault to
 MENU, `idle` once it is ready, or `failed` if recovery requires a reboot.
 The host exposes the code on `/api/v1/status` and as an optional `notice_code`
 on `/api/v1/session`. Tenfoot reads the notice on its next session poll.
-When the display is available, rooms including Welcome and Home show the
+When the display is available, rooms including setup and Home show the
 recovery instructions across the footer. The kit pauses MENU presentation
 during Stop. The notice clears on a clean session and carries no private
 media paths or input authority. Only the local launcher can restart this profile.
@@ -2071,10 +2071,10 @@ picker is the fallback.
 On a kit, Tenfoot waits for the local host to report an idle or failed
 session before opening the initial room. An unavailable host or a running
 game keeps the menu hidden and consumes none of the room's retry window.
-During the first five seconds from opening the initial Home or first-run
-Welcome, Tenfoot can retry a room that fails with `rooms.ErrBudget`. The
+During the first five seconds from opening the initial Home or the
+first-run setup step it opens at, Tenfoot can retry a room that fails with `rooms.ErrBudget`. The
 watchdog stays active and logs each failure. While a retry is pending the
-launcher displays “Starting FES…” in the Home and Welcome theme and ignores
+launcher displays “Starting FES…” in the Home and setup theme and ignores
 Confirm. The next three attempts use fresh instances after waits of 250 ms,
 500 ms and 1 s. The original deadline includes time inside callbacks.
 A retry waits for Settings or the picker to close and expires at that same
@@ -2087,7 +2087,7 @@ Outside startup, a root Home that fails on its time budget shows the error
 panel and retries after 2 s, 10 s and 30 s (`ui/tenfoot/home_recover.go`).
 Home shares one limit of three automatic reopens per launcher process across
 both schedules. The count resets after ten minutes of healthy Home operation.
-An installed Home or initial Welcome that misses its trial deadline keeps its
+An installed Home or initial setup step that misses its trial deadline keeps its
 selected revision. Retries open that pack directly without triggering an
 update or rollback. Back or Confirm on a failed Home panel reopens Home
 without spending an automatic retry. On any other failed room Back returns
@@ -2130,12 +2130,9 @@ Rooms reuse immutable compiled Lua code for embedded standard library
 modules. Each VM creates its own functions and module tables. Pack files
 are read from the selected snapshot on every open. Dithered gradients
 calculate one four-pixel Bayer period per row and repeat it with row copies.
-Welcome wraps its copy and both focus hints, fits its tile labels and
-measures its tabs and buttons on load, on resize and when the kit changes
+The setup rooms measure their step tabs and buttons on load and on resize
 (the `setup` stdlib remembers wrapped paragraphs, `retro.measure` remembers
-measurements). The chrome, the introduction and the machine wall are
-`gfx.segment` runs, so changing focus draws only the hint and the buttons,
-and a settled frame is reused. The room builds its
+measurements). The room builds its
 display list before the renderer draws it. The DE25 Linux MENU runtime
 accepts pixel frames only. Tenfoot rasterizes them on the CPU and the FPGA
 scans them out. Runtimes that offer a blitter can accept drawing commands.
@@ -2194,9 +2191,10 @@ grid. Those rooms draw the same layout in every theme, so each text colour
 goes through `room.ink` (`ui/rooms/theme_ink.go`): it stays when it reaches
 WCAG contrast 4.5 (3 for secondary text) on the surface under it, else the
 theme's own colour that reads there takes its place. The built-in first-run
-setup rooms (`example.welcome`, `example.setup-controllers`,
-`example.setup-folders`, `example.setup-ready`) also inherit the active
-theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
+setup rooms (`example.setup-controllers`, `example.setup-network`,
+`example.setup-update`, `example.setup-start`, `example.setup-folders`,
+`example.setup-ready`) also inherit the active
+theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. Tenfoot moves between them on the `setup_*` actions (`ui/tenfoot/setup.go`): Controls, Network only without a wired address, Update, Start, the guided Games folders step, Ready. While one is open, `Tick` publishes `room.setup_status()` (`ui/tenfoot/setup_status.go`) every 500 ms and grows the data partition once through the host's storage expand, before any update blocks it; the Update step's `setup_update` runs kit software, then the system image, then the installed cores' updates. An unfinished first run saves its step in `tenfoot.json` so a restart reopens it ([kit-launcher.md](kit-launcher.md)). The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
 that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the
@@ -2262,7 +2260,7 @@ therefore cannot invalidate a scene whose visible header has not changed.
 Texture mutations preserve draw order and invalidate
 reuse. Settings marks a backdrop checkpoint after dimming and painting its
 fixed panel border, background and title. When two complete scenes differ
-only by the insertion or removal of one mask, such as the blinking Welcome
+only by the insertion or removal of one mask, such as a blinking
 cursor, the cache can also place a checkpoint immediately before that mask.
 An explicit checkpoint takes precedence. CPU devices retain one RGBA
 framebuffer copy (3.52 MiB at 1280×720). When only the panel changes, the cache
@@ -4016,7 +4014,7 @@ one fresh read after its callback. Home discards the superseded response and
 clears old host admission if the fresh read fails. The
 default scope shows the ZX81 and Spectrum families, Atari ST, C64, PC/XT and
 PC 386. Both open the system view and retain
-each package's disk and launch checks. Welcome, the Games step and the setup-completion summary list whatever is installed instead of a fixed set.
+each package's disk and launch checks. The Games step and the setup-completion summary list whatever is installed instead of a fixed set.
 PC 386 has quality tier 1 on DE10 with documented gameplay timing exceptions;
 release-plan scopes and board-specific acceptance are independent of this
 visibility.
@@ -5858,8 +5856,8 @@ from the paired-launcher allowlist) and typed `hostclient` wrappers
 (`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`). In `ui/rooms`,
 optional `rooms.FolderScanServices` powers `library.folders_state`,
 `library.save_folders`, `library.start_scan`, and `library.scan_status`, used by
-the built-in first-run step 3 room `example.setup-folders` (`setupSteps` step 3
-in `ui/tenfoot/setup.go`, between `controllers` and `ready`). The
+the built-in first-run room `example.setup-folders` (the guided path's step
+in `ui/tenfoot/setup.go` `setupSteps`, between `start` and `ready`). The
 `library.save_folders` write is accepted only from that compiled-in example
 pack, identified by loader-set embedded provenance plus its room ID; a disk
 pack cannot gain that provenance from its ID, source string, or empty revision.

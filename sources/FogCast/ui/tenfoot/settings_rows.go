@@ -395,7 +395,7 @@ func (a *App) settingsAboutRowsLocked() []SettingsRow {
 		reset = "A again to erase"
 	}
 	return append(rows,
-		SettingsRow{ID: "setup-again", Label: "Run setup again", Value: "A start from the welcome screen"},
+		SettingsRow{ID: "setup-again", Label: "Run setup again", Value: "Start again from Controls"},
 		SettingsRow{ID: settingsSectionRowPrefix + settingsSectionDiagnostics, Label: "Diagnostics", Value: "Diagnostic RBF, release kit, all cores"},
 		SettingsRow{ID: "factory-reset", Label: "Factory reset", Value: reset},
 	)

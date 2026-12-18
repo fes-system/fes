@@ -59,7 +59,7 @@ func TestKitNameDefaultsRenamesAndSurvivesFactoryReset(t *testing.T) {
 	focusSettingsRow(t, app, "factory-reset", now)
 	app.HandleCommand(CmdSelect, now)
 	app.HandleCommand(CmdSelect, now)
-	waitRoom(t, app, "example.welcome")
+	waitRoom(t, app, "example.setup-controllers")
 	prefs, err = loadTenfootPrefs(path)
 	if err != nil || prefs.KitName != "CBL bench" || prefs.SetupDone || prefs.SafeAreaPct == 0.08 {
 		t.Fatalf("after reset = %+v, %v", prefs, err)

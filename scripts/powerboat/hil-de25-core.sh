@@ -1066,7 +1066,7 @@ from de25_dreamcast_framebuffer import menu_label
 sys.stdout.write(menu_label(sys.stdin.read()))
 ' "$scripts"
 }
-# Prints welcome, home, room_failed or absent. Returns 2 when the reader
+# Prints setup, home, room_failed or absent. Returns 2 when the reader
 # could not share an unready allocation, and 1 when the read failed otherwise.
 read_menu_label(){
   local evidence=$1 name=$2 text label rc=0
@@ -1196,7 +1196,7 @@ check_restored_menu(){
       return 1
     fi
     case "$label" in
-      welcome|home)
+      setup|home)
         menu_verified "$evidence/$name.txt" "$label"
         return 0
         ;;

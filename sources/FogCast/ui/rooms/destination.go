@@ -88,6 +88,14 @@ var launcherActions = map[string]struct{}{
 	"setup_skip":     {},
 	"setup_finish":   {},
 	"setup_resume":   {},
+	// Setup's Network step: carry on without a network.
+	"setup_offline": {},
+	// Setup's Update step: the next update, and the next update channel.
+	"setup_update":  {},
+	"setup_channel": {},
+	// Setup's Start step: the guided path or setting up by hand.
+	"setup_guided": {},
+	"setup_manual": {},
 	// Setup's Controllers step: Swap A / B on the first listed pad.
 	"setup_swap_ab": {},
 }
