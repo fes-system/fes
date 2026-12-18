@@ -42,8 +42,8 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    `SDRAM_*`, its SDRAM read table (`config/port-sdram/<core_id>.toml`: CAS
    latency, capture edge, controller clock; see the shell's README), as the
    farm does. Keep the upstream controller's CAS latency and edges wherever
-   timing closes with them (CAS 2 does at about 86 MHz on the DE25, not at
-   100 MHz): the shell times the read from the table, with no extra clock.
+   timing closes with them (CAS 2 does at 86 MHz on the DE25, narrowly, and
+   not at 100 MHz): the shell times the read from the table, with no extra clock.
    Fork CI runs
    the same port check on the tree
    (`sources/misteross/boards/de25nano/mister_shell/build.py check --port .`).

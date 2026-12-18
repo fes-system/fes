@@ -658,10 +658,10 @@ class SdramReadTest(unittest.TestCase):
         # Upstream SNES and NES at CAS 2 take the word 3 clocks after READ's
         # edge; the NES fork at CAS 3 takes it 4 after; the probe on the falling
         # edge 2.5 after. All three are 1.5 or 1 clocks after the data's edge.
-        self.assertEqual(build.sdram_read_multicycle(table(2, 3), "t"), (2, 1, False))
-        self.assertEqual(build.sdram_read_multicycle(table(3, 4), "t"), (2, 1, False))
+        self.assertEqual(build.sdram_read_multicycle(table(2, 3), "t"), (2, 0, False))
+        self.assertEqual(build.sdram_read_multicycle(table(3, 4), "t"), (2, 0, False))
         self.assertEqual(build.sdram_read_multicycle(table(2, 2.5), "t"), (1, 0, True))
-        self.assertEqual(build.sdram_read_multicycle(table(2, 4), "t"), (3, 2, False))
+        self.assertEqual(build.sdram_read_multicycle(table(2, 4), "t"), (3, 0, False))
         for latency, read in ((2, 1), (2, 1.5), (3, 2)):
             with self.assertRaisesRegex(build.PortSpecError, "before CAS latency"):
                 build.sdram_read_multicycle(table(latency, read), "t")
@@ -739,7 +739,7 @@ class SdramReadTest(unittest.TestCase):
         self.assertIn("set_input_delay -clock DRAM_CLK -max 8.000 $sdram_data", read)
         self.assertIn("set_input_delay -clock DRAM_CLK -min 2.100 $sdram_data", read)
         self.assertIn("set_multicycle_path -setup -end 2 -from $sdram_data -rise_to $sdram_controller", read)
-        self.assertIn("set_multicycle_path -hold -end 1 -from $sdram_data -rise_to $sdram_controller", read)
+        self.assertIn("set_multicycle_path -hold -end 0 -from $sdram_data -rise_to $sdram_controller", read)
         self.assertTrue(combined.endswith(reviewed))
         self.assertNotIn("set_input_delay", shell)
         self.assertEqual(build.record_parameters(spec)["port_sdram_sha256"], build.sha(SDRAM_TABLE.encode()))
@@ -778,7 +778,7 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
             "set_input_delay -clock DRAM_CLK -max 6.000 dq",
             "set_input_delay -clock DRAM_CLK -min 2.100 dq",
             "set_multicycle_path -setup -end 2 -from dq -rise_to ctl",
-            "set_multicycle_path -hold -end 1 -from dq -rise_to ctl"])
+            "set_multicycle_path -hold -end 0 -from dq -rise_to ctl"])
         refused = run("set ::reference 0\n")
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("declares an SDRAM read but forwards no SDRAM clock", refused.stderr)
@@ -807,7 +807,7 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
         # The repository's own tables: NES (CAS 3, word 4 clocks after READ)
         # and the probe (CAS 2, falling edge 2.5 clocks after).
         nes = build.port_sdram("mister.nes")[1]
-        self.assertEqual(build.sdram_read_multicycle(nes, "t"), (2, 1, False))
+        self.assertEqual(build.sdram_read_multicycle(nes, "t"), (2, 0, False))
         probe = build.port_spec(HERE / "sim/sdram_probe", "mister.sdram-probe")
         self.assertEqual(build.sdram_read_multicycle(probe.PORT_SDRAM[1], "t"), (1, 0, True))
         self.assertIn(b"-fall_to $sdram_controller", probe.sdc_bytes(shell_sources()))

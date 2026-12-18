@@ -1010,14 +1010,20 @@ def sdram_read_multicycle(table, where):
     after the DRAM_CLK edge CAS latency - 1 clocks after that: read_clock -
     cas_latency + 1/2 clocks before the capture edge. The analysis's default
     is the next capture edge after a DRAM_CLK edge, half a clock later for a
-    rising-edge register and a whole clock for a falling-edge one."""
+    rising-edge register and a whole clock for a falling-edge one.
+
+    The hold multicycle is always 0. The chips replace the word tOH after the
+    next DRAM_CLK edge, one clock after its launch, and the setup multicycle
+    already moves the hold check to the capture edge against that next word.
+    A hold multicycle of 1 would move it a clock earlier, to an edge whose
+    sample nothing reads, and time nothing."""
     gap = table["read_clock"] - table["cas_latency"] + 0.5
     falling = int(table["read_clock"] * 2) % 2 == 1
     setup = int(gap - (1.0 if falling else 0.5)) + 1
     if setup < 1:
         raise PortSpecError(f"{where}: read_clock {table['read_clock']} takes the word before CAS latency "
                             f"{table['cas_latency']} returns it")
-    return setup, setup - 1, falling
+    return setup, 0, falling
 
 
 def sdram_controller_problems(pll, table, profiles, where):
@@ -1077,7 +1083,8 @@ def sdram_read_sdc(core_id, table):
 # the DRAM_CLK edge {latency - 1} clocks after they take READ, and hold it
 # tOH >= {SDRAM_TOH_NS:.1f} ns past the next one (IS42/45VM16320G Rev. 0A, Table 11,
 # worst grade). The capture edge is {read - latency + 0.5:g} clocks after that DRAM_CLK
-# edge: a setup multicycle of {setup} from the default, and hold one clock earlier.
+# edge: a setup multicycle of {setup} from the default. Hold is checked at that
+# edge against the next DRAM_CLK edge's word (a hold multicycle of 0, stated).
 # Only registers on the controller clock (DRAM_CLK's master) take it, and
 # only on that edge; any other capture of DRAM_DQ keeps the default analysis.
 if {{[get_collection_size $sdram_reference] != 1}} {{error "{core_id} declares an SDRAM read but forwards no SDRAM clock"}}

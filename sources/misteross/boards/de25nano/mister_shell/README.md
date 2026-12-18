@@ -88,10 +88,13 @@ records why ports are forks behind one versioned shell. The contract is
   clock faster than the CAS latency allows on every grade (100 MHz at 2,
   133 MHz at 3) in any PLL setting. The table's digest is the build parameter
   `port_sdram_sha256`. Upstream controllers take the word `cas_latency + 1`
-  clocks after READ (SNES and NES: 3 at CAS 2). Measured on the DE25
-  (December 2026), the forwarded clock's pin delay moves about 3 ns between
-  the slow and fast corners, which leaves CAS 2 reads about 1 ns of window at
-  86 MHz and none at 100 MHz; STA decides, and nothing is relaxed.
+  clocks after READ (SNES and NES: 3 at CAS 2). The hold check stays at the
+  capture edge against the next DRAM_CLK edge's word (hold multicycle 0).
+  Measured on the DE25 (December 2026, Quartus Pro 26.3), the forwarded
+  clock's pin delay moves about 3 ns between the slow and fast corners. An
+  upstream-shaped CAS 2 read at 85.909 MHz closes with +0.07 ns setup
+  (Slow 100C) and +0.10 ns hold (Fast 0C); NES at CAS 3 with +1.11 / +0.33.
+  At 100 MHz CAS 2 has no window. STA decides, and nothing is relaxed.
 
 ## What a port may contain
 
