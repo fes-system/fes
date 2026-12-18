@@ -41,6 +41,7 @@ import (
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 	"github.com/fes-system/fes/sources/software/ui/theme"
+	"github.com/google/uuid"
 )
 
 // Remain rooted even if the UI stops with an uncertain native transition.
@@ -346,7 +347,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	}
 	targetOpts.ContentPage = contentPageProvider
 	devInputProxy := &programDevInputProxy{}
+	remoteInputProxy := &programRemoteInputProxy{}
 	targetOpts.DevInput = devInputProxy
+	targetOpts.RemoteInput = remoteInputProxy
 	iface, sntpSyncer, publishNetwork, cleanupNetwork, err := startProgramNetwork(activeGIC, startup.Agent, targetOpts)
 	if err != nil {
 		panic(err)
@@ -561,7 +564,15 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			sharedMulti = &sharedProgramMulti{hub: hub, metrics: &sharedInputMetrics, diag: &sharedInputDiagnostics}
 			virtMulti := nativefabric.NewVirtualMultiSource(sharedMulti)
 			devInputProxy.set(virtMulti)
+			remoteBootID := programCardBootID
+			if remoteBootID == "" {
+				if id := de25nano.BootID(); id != ([16]byte{}) {
+					remoteBootID = uuid.UUID(id).String()
+				}
+			}
+			remoteInputProxy.set(nativefabric.NewRemoteInputBridge(virtMulti, programService, remoteBootID))
 			stopVirtMulti = sync.OnceFunc(func() {
+				remoteInputProxy.set(nil)
 				devInputProxy.set(nil)
 				virtMulti.Close()
 			})
@@ -612,7 +623,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		platform = menu
 		display = "fpga-menu"
 	}
-	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, &sharedInputDiagnostics, devInputProxy, programVolume, programWritableFS, programWritableVol, bootSwitch, targetOpts.OnBootSwitchReboot, contentPageProvider, lease)
+	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, &sharedInputDiagnostics, remoteInputProxy, devInputProxy, programVolume, programWritableFS, programWritableVol, bootSwitch, targetOpts.OnBootSwitchReboot, contentPageProvider, lease)
 	if err != nil {
 		panic(err)
 	}

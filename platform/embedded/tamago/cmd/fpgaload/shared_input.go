@@ -4,9 +4,11 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"sync/atomic"
 	"time"
 
@@ -408,4 +410,65 @@ func (p *programDevInputProxy) DevInputReset(ctx context.Context) (agentapi.DevI
 		return agentapi.DevInputStatus{}, p.unavailable()
 	}
 	return v.DevInputReset(ctx)
+}
+
+type programRemoteInputProxy struct {
+	target atomic.Pointer[nativefabric.RemoteInputBridge]
+}
+
+func (p *programRemoteInputProxy) set(b *nativefabric.RemoteInputBridge) {
+	if p != nil {
+		p.target.Store(b)
+	}
+}
+
+func (p *programRemoteInputProxy) bridge() (*nativefabric.RemoteInputBridge, error) {
+	if p == nil {
+		return nil, errors.New("remote input is unavailable")
+	}
+	b := p.target.Load()
+	if b == nil {
+		return nil, errors.New("remote input is unavailable")
+	}
+	return b, nil
+}
+
+func (p *programRemoteInputProxy) Attach(ctx context.Context, spec agentapi.RemoteInputSpec) (*agentapi.LocalKeyboardBinding, error) {
+	b, err := p.bridge()
+	if err != nil {
+		return nil, err
+	}
+	return b.Attach(ctx, spec)
+}
+
+func (p *programRemoteInputProxy) GrantLocalKeyboard(ctx context.Context, session uint64, binding agentapi.LocalKeyboardBinding) error {
+	b, err := p.bridge()
+	if err != nil {
+		return err
+	}
+	return b.GrantLocalKeyboard(ctx, session, binding)
+}
+
+func (p *programRemoteInputProxy) Detach(ctx context.Context, session uint64) error {
+	b, err := p.bridge()
+	if err != nil {
+		return err
+	}
+	return b.Detach(ctx, session)
+}
+
+func (p *programRemoteInputProxy) ValidateStream(session uint64) error {
+	b, err := p.bridge()
+	if err != nil {
+		return err
+	}
+	return b.ValidateStream(session)
+}
+
+func (p *programRemoteInputProxy) ServeStream(ctx context.Context, session uint64, conn net.Conn, buffered *bufio.Reader) error {
+	b, err := p.bridge()
+	if err != nil {
+		return err
+	}
+	return b.ServeStream(ctx, session, conn, buffered)
 }

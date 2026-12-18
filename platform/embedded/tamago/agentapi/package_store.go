@@ -438,6 +438,40 @@ func (s *FATPackageStore) Install(ctx context.Context, size int64, r io.Reader) 
 	return insp.Clone(), true, nil
 }
 
+func (s *FATPackageStore) persistSelectionsLocked(ctx context.Context, nextSelections map[string]string) *protocol.APIError {
+	coreIDs := make([]string, 0, len(nextSelections))
+	for k := range nextSelections {
+		coreIDs = append(coreIDs, k)
+	}
+	sort.Strings(coreIDs)
+	ordered := make([]protocol.KitCoreSelection, 0, len(coreIDs))
+	for _, cid := range coreIDs {
+		ordered = append(ordered, protocol.KitCoreSelection{
+			CoreID:    cid,
+			PackageID: nextSelections[cid],
+		})
+	}
+	encoded, err := json.Marshal(selectionFile{Version: 1, Selections: ordered})
+	if err != nil {
+		return &protocol.APIError{Code: protocol.CodeCorePackageStoreUnavailable, Message: err.Error()}
+	}
+	if len(encoded) > maxSelectionsFileBytes {
+		return &protocol.APIError{Code: protocol.CodeCacheFull, Message: "core selection catalog exceeds size limit"}
+	}
+	if err := s.fsys.MkdirAll(ctx, s.root); err != nil {
+		return apiErrorForWrite(err)
+	}
+	if err := s.fsys.ReplaceFile(ctx, s.selectionsPath(), encoded); err != nil {
+		return apiErrorForWrite(err)
+	}
+	if fl, ok := s.fsys.(ota.Flusher); ok {
+		if err := fl.Flush(); err != nil {
+			return apiErrorForWrite(err)
+		}
+	}
+	return nil
+}
+
 // Select atomically updates the selected package for coreID using CAS semantics
 // matching the host kitpackages store and persists SELECTIONS.JSON to FAT32.
 func (s *FATPackageStore) Select(ctx context.Context, coreID string, req protocol.KitCoreSelectionRequest) *protocol.APIError {
@@ -479,30 +513,87 @@ func (s *FATPackageStore) Select(ctx context.Context, coreID string, req protoco
 	}
 	nextSelections[coreID] = req.PackageID
 
-	coreIDs := make([]string, 0, len(nextSelections))
-	for k := range nextSelections {
-		coreIDs = append(coreIDs, k)
+	if apiErr := s.persistSelectionsLocked(ctx, nextSelections); apiErr != nil {
+		return apiErr
 	}
-	sort.Strings(coreIDs)
-	ordered := make([]protocol.KitCoreSelection, 0, len(coreIDs))
-	for _, cid := range coreIDs {
-		ordered = append(ordered, protocol.KitCoreSelection{
-			CoreID:    cid,
-			PackageID: nextSelections[cid],
-		})
+	s.selections[coreID] = req.PackageID
+	return nil
+}
+
+// Deselect removes the durable package selection for coreID using CAS on
+// expectedID without deleting retained package bytes.
+func (s *FATPackageStore) Deselect(ctx context.Context, coreID, expectedID string) (bool, *protocol.APIError) {
+	if err := ctxErrOrNil(ctx); err != nil {
+		return false, &protocol.APIError{Code: protocol.CodeCorePackageStoreUnavailable, Message: err.Error()}
 	}
-	encoded, err := json.Marshal(selectionFile{Version: 1, Selections: ordered})
-	if err != nil {
-		return &protocol.APIError{Code: protocol.CodeCorePackageStoreUnavailable, Message: err.Error()}
-	}
-	if len(encoded) > maxSelectionsFileBytes {
-		return &protocol.APIError{Code: protocol.CodeCacheFull, Message: "core selection catalog exceeds size limit"}
+	if !isCoreID(coreID) || (expectedID != "" && !isPackageID(expectedID)) {
+		return false, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "deselection requires valid core and expected package identities"}
 	}
 
-	if err := s.fsys.MkdirAll(ctx, s.root); err != nil {
-		return apiErrorForWrite(err)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return false, &protocol.APIError{Code: protocol.CodeCorePackageStoreUnavailable, Message: err.Error()}
 	}
-	if err := s.fsys.ReplaceFile(ctx, s.selectionsPath(), encoded); err != nil {
+	current, exists := s.selections[coreID]
+	if !exists {
+		if expectedID == "" {
+			return false, nil
+		}
+		return false, &protocol.APIError{
+			Code:    protocol.CodeCoreSelectionConflict,
+			Message: "core selection changed; refresh before selecting",
+		}
+	}
+	if current != expectedID {
+		return false, &protocol.APIError{
+			Code:    protocol.CodeCoreSelectionConflict,
+			Message: "core selection changed; refresh before selecting",
+		}
+	}
+
+	nextSelections := make(map[string]string, len(s.selections))
+	for k, v := range s.selections {
+		if k != coreID {
+			nextSelections[k] = v
+		}
+	}
+	if apiErr := s.persistSelectionsLocked(ctx, nextSelections); apiErr != nil {
+		return false, apiErr
+	}
+	delete(s.selections, coreID)
+	return true, nil
+}
+
+// Remove deletes an unselected, unprotected durable core package from FAT32.
+func (s *FATPackageStore) Remove(ctx context.Context, packageID string, protectedIDs map[string]struct{}) *protocol.APIError {
+	if err := ctxErrOrNil(ctx); err != nil {
+		return &protocol.APIError{Code: protocol.CodeCorePackageStoreUnavailable, Message: err.Error()}
+	}
+	if !isPackageID(packageID) {
+		return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "core package removal requires a valid package identity"}
+	}
+	if _, protected := protectedIDs[packageID]; protected {
+		return &protocol.APIError{Code: protocol.CodeCorePackageInUse, Message: "core package is currently in use"}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return &protocol.APIError{Code: protocol.CodeCorePackageStoreUnavailable, Message: err.Error()}
+	}
+	for _, selID := range s.selections {
+		if selID == packageID {
+			return &protocol.APIError{Code: protocol.CodeCorePackageSelected, Message: "core package is currently selected"}
+		}
+	}
+	rec, ok := s.packages[packageID]
+	if !ok {
+		return &protocol.APIError{Code: protocol.CodeCorePackageNotFound, Message: "core package is not installed"}
+	}
+	if err := s.fsys.RemoveFile(ctx, rec.filePath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return apiErrorForWrite(err)
 	}
 	if fl, ok := s.fsys.(ota.Flusher); ok {
@@ -510,9 +601,61 @@ func (s *FATPackageStore) Select(ctx context.Context, coreID string, req protoco
 			return apiErrorForWrite(err)
 		}
 	}
-
-	s.selections[coreID] = req.PackageID
+	delete(s.packages, packageID)
 	return nil
+}
+
+// PruneUnselected deletes every installed durable package that is neither
+// selected nor in protectedIDs and returns the sorted removed package IDs.
+func (s *FATPackageStore) PruneUnselected(ctx context.Context, protectedIDs map[string]struct{}) ([]string, *protocol.APIError) {
+	if err := ctxErrOrNil(ctx); err != nil {
+		return nil, &protocol.APIError{Code: protocol.CodeCorePackageStoreUnavailable, Message: err.Error()}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return nil, &protocol.APIError{Code: protocol.CodeCorePackageStoreUnavailable, Message: err.Error()}
+	}
+	selected := make(map[string]struct{}, len(s.selections))
+	for _, selID := range s.selections {
+		selected[selID] = struct{}{}
+	}
+	candidates := make([]string, 0, len(s.packages))
+	for id := range s.packages {
+		if _, isSelected := selected[id]; isSelected {
+			continue
+		}
+		if _, isProtected := protectedIDs[id]; isProtected {
+			continue
+		}
+		candidates = append(candidates, id)
+	}
+	sort.Strings(candidates)
+
+	pruned := make([]string, 0, len(candidates))
+	for _, id := range candidates {
+		rec := s.packages[id]
+		if err := s.fsys.RemoveFile(ctx, rec.filePath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if len(pruned) > 0 {
+				if fl, ok := s.fsys.(ota.Flusher); ok {
+					_ = fl.Flush()
+				}
+			}
+			return pruned, apiErrorForWrite(err)
+		}
+		delete(s.packages, id)
+		pruned = append(pruned, id)
+	}
+	if len(pruned) > 0 {
+		if fl, ok := s.fsys.(ota.Flusher); ok {
+			if err := fl.Flush(); err != nil {
+				return pruned, apiErrorForWrite(err)
+			}
+		}
+	}
+	return pruned, nil
 }
 
 // Stats returns package, selection, and stored byte counts for diagnostics.
