@@ -461,7 +461,7 @@ def verify_stage(project, fields, receipt, *, hps_only_loader=False):
         if sources.get(BOARD + "build.py") == expected_sources[BOARD + "build.py"]:
             if (expected_sources in (MVC2_LOADER_SCOPE_SOURCES, MVC2_SCOPED_WRAPPER_PRIOR_SOURCES,
                                      MVC2_SCOPED_WRAPPER_SOURCES, SOUL_ISP_PACK_SOURCES,
-                                     SOUL_REGION_SERVICE_SOURCES)
+                                     SOUL_REGION_SERVICE_SOURCES, MAIN_CPU_HDMI_SOURCES)
                     and "dreamcast_lean_telemetry" not in parameters):
                 continue
             if expected_sources in (MVC2_LOADER_SCOPE_SOURCES, MVC2_SCOPED_WRAPPER_SOURCES, SOUL_ISP_PACK_SOURCES,

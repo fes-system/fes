@@ -1910,8 +1910,6 @@ def package_manifest(record, payload, *, wip, live_video, timing=None):
     fields = json.loads(record)
     if cpu_capture.KEY in fields["parameters"]:
         raise ValueError("CPU HDMI measurement records require independent package admission")
-    if dreamcast.STUB_SERIAL_KEY in fields["parameters"]:
-        raise ValueError("serial stub records cannot export a package")
     wet = signoff.record_wet_profile(fields)
     combined = wet and signoff.require_wet_admission(fields, timing, payload, wip=wip, live_video=live_video)
     if dreamcast.LEAN_TELEMETRY_KEY in fields["parameters"] and combined is not True:

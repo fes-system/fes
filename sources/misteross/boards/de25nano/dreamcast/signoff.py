@@ -1772,7 +1772,8 @@ def verify_project_sources(project, *, gdrom, live_video, wip=False, native_aica
         sources = sources | HPS_ONLY_LOADER_WRAPPERS
     if (city_renderer and wet and source_inputs and holly_city.soul_combat_sources(source_inputs) in
             (holly_city.SOUL_ISP_PACK_SOURCES, holly_city.SOUL_PERSPECTIVE_SOURCES,
-             holly_city.SOUL_REGION_SERVICE_SOURCES, holly_city.SOUL_LEAN_AICA_SOURCES)):
+             holly_city.SOUL_REGION_SERVICE_SOURCES, holly_city.SOUL_LEAN_AICA_SOURCES,
+             holly_city.MAIN_CPU_HDMI_SOURCES)):
         sources['dreamcast/' + holly_city.SYSTEM_RTL] = holly_city.board_source_hashes(
             source_inputs, hps_only_loader=not jtag_loader)[holly_city.SYSTEM_RTL]
     names = ('dreamcast/de25nano_dreamcast.sv', 'dreamcast/fes_de25_dreamcast_system.sv',
