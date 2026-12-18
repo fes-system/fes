@@ -5801,6 +5801,34 @@ pool across generations, and serialize atomic generation-directory symlink
 swaps so readers always see matching canonical `index.json`, Ed25519
 `index.json.sig` (`corecatalog.SignIndexV2`/`VerifyIndexV2`), and
 prior-generation blobs.
+Catalog firmware (ADR 0014): a spec's `[[firmware]] dir = "..."` rows name
+bundled-firmware object directories (`internal/bundledfirmware.LoadDir`);
+`publish` packs each into a deterministic tar (`bundledfirmware.Archive`:
+manifest, image, licence), stages it as a blob and lists it in the index's
+optional `firmware` array (`corecatalog.FirmwareV2`: id, kind `firmware` or
+`disk`, core_id, rom_id, licence, url, sha256, size; omitted when empty so
+older kits keep decoding the index). `verify` checks each firmware blob's digest
+and size and, for local blobs, unpacks it with `bundledfirmware.Extract` and
+checks the manifest matches the entry (`Manifest.MatchesEntry`). Starter
+games publish the same way from `[[starter_games]] dir = "..."` rows into the
+optional `starter_games` array (`corecatalog.StarterGameV2`: id, name, version,
+system, author, licence, url, sha256, size), packed by `internal/startergame`
+(which, like bundled firmware, uses `internal/objectarchive` for the tar); a
+starter game must ship its licence text, NonCommercial licences are refused,
+and GPL-family games must name their source archives. On managed
+Linux kits, `internal/catalogmanager` installs a core's firmware entries (those
+naming its core_id) right after the core, and catches up already installed
+cores in `RecordInstalledCores`: it fetches the archive
+(`corecatalog.FetchFirmwareArchive`), checks digest and size, and uploads it with
+`hostclient.InstallCatalogFirmware` to `PUT /api/v1/library/firmware/catalog/{id}`
+(`application/x-tar`, launcher-admitted). The host
+(`fogcast.InstallCatalogFirmware`) extracts it under `[firmware] catalog_dir`
+(kit: `/run/fogcast/fesdata3/firmware`), swaps it in atomically in place of the
+same id and of any other object for the same kind, core and ROM, and reloads;
+if the reload does not import it, the store goes back to what it held and the
+install fails;
+catalog objects win over bundled objects with the same kind, core and ROM, and
+listings mark them `catalog: true`. A core job whose firmware fails is failed.
 In native builds (`!wasip1 && !tamago`),
 `ui/tenfoot`'s `configuredApp` wires `App.SetCatalogService` from optional
 `catalog-sources.json` (or `Options.CatalogSourcesPath`, seeding `org.fes.official`),
@@ -5835,7 +5863,23 @@ kit LAN content page (`ContentPage.systemFolder`) use `add_library` serialized u
 `fogcast.Service`'s library-settings lock instead of read-modify-writing the full
 `libraries` slice, while full-list `libraries` rewrites from Settings carry the
 content-derived `libraries_revision` digest in `expected_libraries_revision` so stale
-rewrites fail with `409 STALE_REVISION` (including across host restarts). Embedded
+rewrites fail with `409 STALE_REVISION` (including across host restarts).
+`catalog.snapshot` core rows carry `firmware_file` (the file a person brings)
+and `firmware` (the catalog's firmware entries for that core), and the snapshot
+lists the catalog's `starter_games` where the kit installs them
+(`can_install_starter_games`, managed kits only). `RoomsAdapter` implements
+`rooms.CatalogStarterGames` (`catalog.install_starter_game(source_id, id, cb)`):
+a `starter-game` job fetches the archive (`corecatalog.FetchStarterGameArchive`,
+digest-checked) and uploads it with `hostclient.InstallStarterGame` to the kit
+host's loopback-only `PUT /api/v1/library/starter-games/{id}`
+(`ContentPage.StarterGameHandler`). The host unpacks it
+(`internal/startergame.Extract`: manifest, game file, licence text), refuses
+unknown systems and file kinds, writes the manifest and licence to
+`<system folder>/Starter games/.licences/<id>/` (hidden from the scanner),
+then the game to `<system folder>/Starter games/`, and rescans. The same
+game again is a no-op; a different file under its name is `409 EXISTS`.
+Starter games install only when asked, so one a person deletes stays gone.
+Embedded
 `wasip1 || tamago` builds keep a no-op catalog wiring stub so `corecatalog`, SQLite,
 `kitpackages`, and `catalogmanager` stay excluded from bare-metal images.
 

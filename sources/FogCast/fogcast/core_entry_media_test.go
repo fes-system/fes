@@ -312,7 +312,7 @@ func pcxtLaunchBody(t *testing.T, boot []byte) ([]byte, catalog.CoreEntry) {
 	if boot != nil {
 		root := t.TempDir()
 		addBundledDisk(t, root, pcxtCoreID, boot)
-		s.LoadBundledFirmware(context.Background(), root)
+		s.LoadFirmware(context.Background(), root, "")
 	}
 	var body []byte
 	client.coreLoad = func(_ context.Context, _ int64, r io.Reader) (protocol.Status, error) {
@@ -363,7 +363,7 @@ func TestPcxtTitleWithoutADiskLaunchesOnTheBundledFreeDOSDisk(t *testing.T) {
 	s, client, entry, inspection := newCoreEntryLaunchFixture(t, pcxtShelfPackage(t, true), "PC/XT")
 	root := t.TempDir()
 	addBundledDisk(t, root, pcxtCoreID, boot)
-	s.LoadBundledFirmware(context.Background(), root)
+	s.LoadFirmware(context.Background(), root, "")
 	active := func(base string) protocol.Status {
 		status := coreEntryActiveStatus(inspection, 3, false)
 		cp := status.CorePackage

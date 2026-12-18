@@ -611,7 +611,7 @@ func (f shelfFixture) withPcxt(t *testing.T, boot []byte) string {
 	if boot != nil {
 		root := t.TempDir()
 		addBundledDisk(t, root, pcxtCoreID, boot)
-		f.s.LoadBundledFirmware(ctx, root)
+		f.s.LoadFirmware(ctx, root, "")
 	}
 	return inspection.PackageID
 }

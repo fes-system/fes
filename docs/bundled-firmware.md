@@ -169,6 +169,19 @@ older host binaries reject unknown config keys. Roll back the whole software
 bundle, including its config, when selecting an older host; remove the section
 if managing that config separately.
 
+### From the catalog
+
+Catalog v2 can also list each object as a `firmware` entry ([ADR 0014](adr/0014-firmware-from-the-catalog.md)), so kits fetch a core's firmware with the core instead of every kit carrying all of it. A publisher spec names each staged directory:
+
+```toml
+[[firmware]]
+dir = "staged-firmware/emutos-192us"
+```
+
+`fes-catalog-publish` checks the object as a host does, packs it as one tar (`manifest.json`, the image, any licence text) and lists it. `verify` unpacks each local archive and holds it to its entry. No channel lists firmware until kits read it; bundled objects stay in kit software until then.
+
+On a kit, Tenfoot's catalog manager installs a core's firmware entries with the core, and catches up for cores already installed, through the kit host (`PUT /api/v1/library/firmware/catalog/{id}`, body the archive). The host unpacks it under `[firmware] catalog_dir` (`/run/fogcast/fesdata3/firmware` on kits, on FESDATA3 so it outlives a restart), checks it beside any older copy before replacing it, and imports it. A catalog object wins over a bundled one for the same core and ROM; `GET /api/v1/library/firmware/bundled` marks it `"catalog": true`.
+
 ## Host behaviour
 
 At start the host imports every valid object into the core-media store; the

@@ -10,9 +10,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/internal/bundledfirmware"
+	"github.com/fes-system/fes/sources/software/internal/startergame"
 )
 
 // Verify checks a published directory's canonical index.json, Ed25519 signature,
@@ -199,7 +202,64 @@ func verifyLocalBlobs(ctx context.Context, root *os.Root, idx corecatalog.IndexV
 			return 0, fmt.Errorf("os_image %s payload: %w", img.ID, err)
 		}
 	}
+	for _, fw := range idx.Firmware {
+		if err := checkOne(fw.URL, fw.SHA256, fw.Size); err != nil {
+			return 0, fmt.Errorf("firmware %s: %w", fw.ID, err)
+		}
+		if strings.HasPrefix(fw.URL, "https://") {
+			continue
+		}
+		// Unpack the archive as a kit would and hold it to its entry.
+		raw, err := readRootRegularBounded(root, fw.URL, corecatalog.MaxFirmwareArchive)
+		if err != nil {
+			return 0, fmt.Errorf("firmware %s: %w", fw.ID, err)
+		}
+		if err := checkFirmwareArchive(raw, fw); err != nil {
+			return 0, fmt.Errorf("firmware %s: %w", fw.ID, err)
+		}
+	}
+	for _, game := range idx.StarterGames {
+		if err := checkOne(game.URL, game.SHA256, game.Size); err != nil {
+			return 0, fmt.Errorf("starter game %s: %w", game.ID, err)
+		}
+		if strings.HasPrefix(game.URL, "https://") {
+			continue
+		}
+		raw, err := readRootRegularBounded(root, game.URL, corecatalog.MaxStarterGameArchive)
+		if err != nil {
+			return 0, fmt.Errorf("starter game %s: %w", game.ID, err)
+		}
+		if err := checkStarterGameArchive(raw, game); err != nil {
+			return 0, fmt.Errorf("starter game %s: %w", game.ID, err)
+		}
+	}
 	return len(checked), nil
+}
+
+func checkStarterGameArchive(raw []byte, entry corecatalog.StarterGameV2) error {
+	tmp, err := os.MkdirTemp("", "fes-starter-verify-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	game, err := startergame.Extract(raw, filepath.Join(tmp, entry.ID))
+	if err != nil {
+		return err
+	}
+	return game.MatchesEntry(entry)
+}
+
+func checkFirmwareArchive(raw []byte, entry corecatalog.FirmwareV2) error {
+	tmp, err := os.MkdirTemp("", "fes-firmware-verify-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	fw, err := bundledfirmware.Extract(raw, filepath.Join(tmp, entry.ID))
+	if err != nil {
+		return err
+	}
+	return fw.MatchesEntry(entry)
 }
 
 func verifyRootBlob(root *os.Root, rel, wantSHA string, wantSize int64) error {
