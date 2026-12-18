@@ -27,6 +27,7 @@ def load(path, name):
 
 build = load(HERE.parent / "build.py", "de25_combined_builder")
 helpers = load(HERE.parent.parent / "zx81-hps/client_proof.py", "de25_combined_proof_helpers")
+policy = load(ROOT / "scripts/test_policy.py", "de25_combined_proof_policy")
 
 
 def execute(args):
@@ -63,12 +64,9 @@ def execute(args):
     if not inputs["source_committed"] and not args.allow_working_copy:
         raise ValueError("commit captured production sources before producing evidence")
     snapshot = output / "functional-source"
-    paths = list(HERE.glob("*.cpp")) + list(HERE.glob("*.hpp")) + [HERE / "sim_top.v", HERE / "proof.py"]
-    runtime = ROOT / "sources/libmister-runtime"
-    paths += list((runtime / "src/native").rglob("*.hpp"))
-    paths += list((HERE.parent.parent / "zx81-hps/cosim").glob("*.hpp"))
-    paths += [runtime / "include/libmister-runtime/runtime.h", runtime / "src/native/de25_computer.cpp", runtime / "src/native/de25_pr_control.cpp",
-              HERE.parent.parent / "zx81-hps/cosim/wire.hpp", HERE.parent.parent / "zx81-hps/client_proof.py"]
+    # scripts/test_policy.py declares the capture set once; build_test.py and
+    # affected.plan read the same declaration.
+    paths = policy.de25_combined_proof_paths(ROOT)
     captured = {}
     for path in paths:
         relative = path.relative_to(ROOT).as_posix()
