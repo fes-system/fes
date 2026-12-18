@@ -91,7 +91,12 @@ def capture(revision: str | None = None) -> dict[str, bytes]:
         raise ValueError("unsafe HPS source closure")
     paths = (
         {HPS + name for name in names}
-        | {BOARD + "build.py", BOARD + "quartus.lock", "sources/misteross/scripts/quartus_tools.py"}
+        | {
+            BOARD + "build.py",
+            BOARD + "quartus.lock",
+            "sources/misteross/scripts/quartus_tools.py",
+            "sources/misteross/scripts/qsys_java.py",
+        }
         | {DISPLAY + name for name in ("build.py", "vendor.lock.toml")}
         | {SCANOUT + name for name in ("hdmi_inputs.py", "linux_dma.py")}
         | {SPLASH + name for name in ("build.py", "fes_de25_splash_board.v", "clocks.sdc")}
