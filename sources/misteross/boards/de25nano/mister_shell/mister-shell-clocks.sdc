@@ -236,12 +236,12 @@ if {[get_collection_size $sdram_reference] == 1} {
     # ISSI IS42/45VM16320G data sheet Rev. 0A, Table 11, taking the worst of
     # the -5, -6 and -75 grades, as the DE25's own SDRAM machines do (see
     # ../atari-st/atari-st-clocks.sdc): command, address and data-in setup
-    # 2.0 ns and hold 1.0 ns; at CAS latency 2, access time tAC <= 8 ns and
-    # data-out hold tOH >= 2.1 ns. No board trace delay is documented, so the
-    # pin budget assumes zero external flight time for every signal. Which
-    # core edge captures a read word is the core's own design: its reviewed
-    # port constraints bind it, and without them a read is timed to the next
-    # edge and fails, as it should.
+    # 2.0 ns and hold 1.0 ns. No board trace delay is documented, so the pin
+    # budget assumes zero external flight time for every signal. The read is
+    # not timed here: its access time depends on the core's CAS latency and
+    # its capture edge on the core's controller, so build.py writes the read
+    # constraints after this file from the port's reviewed SDRAM table
+    # (config/port-sdram/<core_id>.toml), and refuses an SDRAM port without one.
     set sdram_outputs [get_ports {DRAM_ADDR[*] DRAM_BA[*] DRAM_CS_n[*] DRAM_CKE DRAM_RAS_n DRAM_CAS_n DRAM_WE_n
         DRAM_LDQM DRAM_UDQM DRAM_DQ[*]}]
     set sdram_data [get_ports {DRAM_DQ[*]}]
@@ -250,8 +250,6 @@ if {[get_collection_size $sdram_reference] == 1} {
     }
     set_output_delay -clock DRAM_CLK -max 2.000 $sdram_outputs
     set_output_delay -clock DRAM_CLK -min -1.000 $sdram_outputs
-    set_input_delay -clock DRAM_CLK -max 8.000 $sdram_data
-    set_input_delay -clock DRAM_CLK -min 2.100 $sdram_data
 }
 
 # A retunable core whose clocks need a first IOPLL: that IOPLL's output, halved
