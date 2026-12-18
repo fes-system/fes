@@ -119,9 +119,9 @@ enum : uint8_t {
     OP_DISK_CONTROL = 17, OP_DISK_COMMIT = 22, OP_DISK_DIRTY = 23, OP_DATA_CONTROL = 24, OP_DATA_READ = 25,
     OP_DATA_WRITE = 26, OP_WALL_CLOCK = 28,
 };
-enum : uint16_t { PREPARE = 0, COMMIT = 1, FREEZE = 3, SAVED = 5 };
+enum : uint16_t { PREPARE = 0, COMMIT = 1, EJECT = 2, FREEZE = 3, SAVED = 5 };
 enum : uint16_t { DATA_FREEZE = 0, DATA_BEGIN = 1, DATA_COMMIT = 2 };
-constexpr uint16_t READY = 3, LOADING = 2, VERIFYING = 4, FLAG_ERROR = 8, INVALID_INDEX = 2;
+constexpr uint16_t EMPTY = 1, LOADING = 2, READY = 3, VERIFYING = 4, FLAG_ERROR = 8, INVALID_INDEX = 2, INVALID_STATE = 4;
 constexpr bool FITTED_FLOPPIES = true;
 constexpr unsigned WORDS = 72;
 // Holds swept across port 2's write bursts after the round trip, one clock
@@ -510,9 +510,9 @@ private:
         }
         std::printf("IDENTITY %s\n", words.c_str());
         // Magic, transport 1.0, fes.computer 1.1, then the capability words:
-        // video, gamepad ports, audio, mouse, HPS DDR and session display; bits 16-19 and
-        // 24 (key events), plus 22 where floppy drives are fitted.
-        constexpr uint16_t high = FITTED_FLOPPIES ? 0x014f : 0x010f;
+        // video, gamepad ports, audio, mouse, HPS DDR and session display; bits 16-19,
+        // 24 (key events) and 25 (atapi-cd), plus 22 where floppy drives are fitted.
+        constexpr uint16_t high = FITTED_FLOPPIES ? 0x034f : 0x030f;
         if (w[0] != 0x4546 || w[1] != 0x3153 || w[2] != 1 || w[3] != 0 || w[4] != 4 || w[5] != 1 || w[6] != 1 ||
             w[7] != 0x310d || w[16] != high)
             throw MailboxError("identity is not fes.computer 1.1 with the pc386 interfaces");
@@ -619,6 +619,12 @@ private:
                     throw MailboxError("an unfitted floppy has a live storage endpoint");
             }
             std::printf("CHECK PASS only ATA unit zero exposes storage\n");
+        }
+        if (FITTED_FLOPPIES) {
+            // Unit 3 ATAPI CD starts unattached with empty tray until Prepare/Eject.
+            if (exchange(OP_DISK_INFO, 3 * 8 + 5, 0) != EMPTY ||
+                exchange(OP_DISK_INFO, 3 * 8 + 0, 0) != 2048u)
+                throw MailboxError("unexpected initial ATAPI CD unit 3 info");
         }
         std::vector<uint16_t> record(WORDS, 0);
         std::copy(settings, settings + 8, record.begin());
@@ -960,6 +966,23 @@ private:
                   cmos(again, 0x07) == 0x31 && cmos(again, 0x08) == 0x10 && cmos(again, 0x09) == 0x26,
               "the running clock keeps valid seconds, minutes, hours, weekday and date after restore");
         hold_trials();
+        if (FITTED_FLOPPIES) {
+            // Exercise unit 3 ATAPI CD mailbox transitions while held at teardown.
+            exchange(OP_DISK_CONTROL, 3, PREPARE);
+            check(exchange(OP_DISK_INFO, 3 * 8 + 5, 0) == LOADING,
+                  "ATAPI CD unit 3 enters LOADING on Prepare");
+            uint16_t freeze_err = 0;
+            exchange(OP_DISK_CONTROL, 3, FREEZE, &freeze_err);
+            check(freeze_err == INVALID_STATE, "ATAPI CD unit 3 rejects Freeze");
+            exchange(OP_DISK_CONTROL, 3, COMMIT);
+            check(exchange(OP_DISK_INFO, 3 * 8 + 5, 0) == READY &&
+                  exchange(OP_DISK_INFO, 3 * 8 + 7, 0) == 1,
+                  "ATAPI CD unit 3 enters READY with epoch 1 on Commit");
+            exchange(OP_DISK_CONTROL, 3, EJECT);
+            check(exchange(OP_DISK_INFO, 3 * 8 + 5, 0) == EMPTY &&
+                  exchange(OP_DISK_INFO, 3 * 8 + 7, 0) == 2,
+                  "ATAPI CD unit 3 returns to EMPTY with epoch 2 on Eject");
+        }
     }
 
 #ifdef FES_PC386_DE25

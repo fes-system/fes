@@ -120,6 +120,10 @@ module fes_x87_trans (
     logic [1:0]         init_n;
     logic [79:0]        a_val, b_val, b_now;
     logic [15:0]        flags;
+    // One comparison of the two significands serves both orders.
+    logic               ym_above, xm_above;
+    assign ym_above = ym > xm;
+    assign xm_above = !ym_above && xm != ym;
     always_comb begin
         flags = '0;
         flags[FL_SWAP] = f_swap;
@@ -134,7 +138,7 @@ module fes_x87_trans (
         flags[FL_EZ] = e == 18'sd0;
         flags[FL_EBIG] = e > 18'sd70;
         flags[FL_ESMALL] = e < -18'sd70;
-        flags[FL_YGTX] = ye > xe || (ye == xe && ym > xm);
+        flags[FL_YGTX] = ye > xe || (ye == xe && ym_above);
         flags[FL_M1] = f_m1;
         flags[FL_J64] = j == 8'd64;
         flags[FL_X63] = xe >= 18'sd63;
@@ -212,7 +216,10 @@ module fes_x87_trans (
     logic [66:0] divisor;
     assign divisor = prem ? {2'b0, p_div} : PM;
     assign tr_next = {tr_r, tr_d[63]};
-    assign tr_ge = tr_next >= {1'b0, divisor};
+    // The step's subtraction: no borrow, and the divisor goes.
+    logic [68:0] tr_diff;
+    assign tr_diff = {1'b0, tr_next} - {2'b0, divisor};
+    assign tr_ge = !tr_diff[68];
     logic [66:0] back;
     assign back = divisor - tr_r;
 
@@ -272,20 +279,21 @@ module fes_x87_trans (
     end
 
     // ---- The request. ----
-    // RSUB is b - a: the operands change places.
+    // RSUB is b - a, which is -a + b exactly: a's sign changes rather than
+    // the operands their places.
     logic       fin_backend;
     logic [2:0] fin_kind;
     assign fin_kind = u_dst[2:0];
     assign fin_backend = u_op == U_FIN && fin_kind <= UF_DIV;
     assign req_valid = state == S_ISSUE;
-    assign req_a = u_op == U_RSUB ? b_val : a_val;
-    assign req_b = u_op == U_RSUB ? a_val : b_val;
+    assign req_a = {a_val[79] ^ (u_op == U_RSUB), a_val[78:0]};
+    assign req_b = b_val;
     always_comb begin
         logic [4:0] what;
         what = u_op == U_FIN ? (fin_kind == UF_ADD ? U_ADD : fin_kind == UF_SUB ? U_SUB
                                 : fin_kind == UF_MUL ? U_MUL : U_DIV) : u_op;
         req_op = what == U_MUL ? 3'(fes_x87_pkg::OP_MUL) : what == U_DIV ? 3'(fes_x87_pkg::OP_DIV)
-               : (what == U_ADD || what == U_ADDRC) ? 3'(fes_x87_pkg::OP_ADD) : 3'(fes_x87_pkg::OP_SUB);
+               : (what == U_ADD || what == U_ADDRC || what == U_RSUB) ? 3'(fes_x87_pkg::OP_ADD) : 3'(fes_x87_pkg::OP_SUB);
     end
 
     assign busy = state != S_IDLE;
@@ -439,7 +447,7 @@ module fes_x87_trans (
                             d = xe - ye;
                             n = d >= 18'sd64 ? (7'd32 | {2'b0, d[4:0]}) : d < 18'sd0 ? 7'd0 : 7'(d[6:0]);
                             pc <= pc;
-                            if (ye == 18'sd16384 || d < -18'sd1 || (d == -18'sd1 && !(u_a[0] && xm > ym))) begin
+                            if (ye == 18'sd16384 || d < -18'sd1 || (d == -18'sd1 && !(u_a[0] && xm_above))) begin
                                 fin_zero <= 1'b0;
                                 fin_sign <= xs;
                                 fin_exp <= xe + 18'sd16383;
@@ -546,7 +554,7 @@ module fes_x87_trans (
                 // One quotient bit a clock: the significand's 64 bits, then
                 // the zeros below it down to the units of P.
                 S_TDIV: begin
-                    tr_r <= tr_ge ? 67'(tr_next - {1'b0, divisor}) : tr_next[66:0];
+                    tr_r <= tr_ge ? tr_diff[66:0] : tr_next[66:0];
                     tr_q <= {tr_q[1:0], tr_ge};
                     tr_d <= {tr_d[62:0], 1'b0};
                     tr_n <= tr_n - 8'd1;
@@ -560,8 +568,9 @@ module fes_x87_trans (
                 S_PFIX: begin
                     logic       rup;
                     logic [63:0] rem;
-                    rup = p_one && ({tr_r[64:0], 1'b0} > {1'b0, p_div}
-                                    || ({tr_r[64:0], 1'b0} == {1'b0, p_div} && tr_q[0]));
+                    // tr_d has shifted out x's 64 bits and more, so the
+                    // step's subtraction is 2r less the divisor.
+                    rup = p_one && tr_ge && (tr_diff != 69'd0 || tr_q[0]);
                     rem = rup ? back[63:0] : tr_r[63:0];
                     prem_q <= tr_q + 3'(rup);
                     if (rem == 64'd0) begin

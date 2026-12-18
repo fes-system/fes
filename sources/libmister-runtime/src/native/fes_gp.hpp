@@ -186,6 +186,11 @@ public:
 		std::uint16_t sectors_per_track, std::uint32_t crc, bool write_protected, std::uint64_t deadline);
 	// DiskInfo field 6 of a floppy unit: bit 0 dirty, 1 frozen, 3 CRC error.
 	Error ReadFloppyFlags(std::uint8_t unit, std::uint64_t deadline, std::uint16_t* flags);
+	// fes.media.atapi-cd 1.0: secondary-IDE ATAPI CD-ROM (unit 3) serviced over
+	// the HPS DDR window while execution runs.
+	bool AtapiCdCapable() const { return atapi_cd_; }
+	Error AtapiCdControl(std::uint16_t argument, std::uint64_t deadline);
+	Error ReadAtapiCdInfo(std::uint64_t deadline, AtaDiskInfo* info);
 	// fes.rtc.wall-clock 1.0: the four words of a local time, while held. A
 	// time before kWallClockSyncedFloor is an unsynced kit clock and sends the
 	// floor instead.
@@ -278,6 +283,7 @@ private:
 	bool ata_disk_ = false;
 	bool ata_disk_paged_ = false;
 	bool pc_floppy_ = false;
+	bool atapi_cd_ = false;
 	bool firmware_upload_ = false;
 	// This session saw the endpoint report a ready image.
 	bool firmware_ready_ = false;

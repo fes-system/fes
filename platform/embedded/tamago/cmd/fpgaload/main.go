@@ -254,6 +254,9 @@ func main() {
 		if err == nil && expectedDE25StandardCores == "1" {
 			loader, err = loader.WithDE25StandardCores()
 		}
+		if err == nil && expectedHdmiPrShell == "1" {
+			loader, err = loader.WithDE25StandardScanout()
+		}
 		if err != nil {
 			panic(err)
 		}

@@ -303,7 +303,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	pcxt := protocol.DeclaresPcxtMachine(staged.Descriptor)
 	perGame := pc386 || pcxt
 	diskOnly := machine != nil && machine.Disk != nil && protocol.DeclaresAtaDisk(staged.Descriptor) &&
-		!perGame && len(machine.Floppies) == 0 && staged.InitialMedia == nil
+		!perGame && len(machine.Floppies) == 0 && machine.CD == nil && staged.InitialMedia == nil
 	if machine != nil && (libraryID == "" || composed || parts || romInit != nil || staged.ROMLinks != nil || (!perGame && !diskOnly) ||
 		(staged.ROMLink != nil && (!pcxt || staged.FirmwarePath == ""))) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "a library game binds only a machine library package", Phase: "admission"}
@@ -314,11 +314,14 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	if machine != nil && machine.Disk != nil && !protocol.DeclaresAtaDisk(staged.Descriptor) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "package declares no hard disk", Phase: "admission"}
 	}
-	if machine != nil && staged.InitialMedia != nil && (machine.Disk != nil || len(machine.Floppies) != 0 || staged.InitialMedia.GameID != machine.GameID) {
+	if machine != nil && staged.InitialMedia != nil && (machine.Disk != nil || len(machine.Floppies) != 0 || machine.CD != nil || staged.InitialMedia.GameID != machine.GameID) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "initial media does not match the library game binding", Phase: "admission"}
 	}
 	if machine != nil && len(machine.Floppies) != 0 && !protocol.DeclaresPcFloppy(staged.Descriptor) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "package declares no floppy drives", Phase: "admission"}
+	}
+	if machine != nil && machine.CD != nil && !protocol.DeclaresAtapiCd(staged.Descriptor) {
+		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "package declares no ATAPI CD-ROM drive", Phase: "admission"}
 	}
 	disk, diskErr := r.resolveStagedDisk(machine, protocol.AtaDiskMaxBytesFor(staged.Descriptor))
 	if diskErr != nil {
@@ -327,6 +330,10 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	floppies, floppyErr := r.resolveStagedFloppies(machine)
 	if floppyErr != nil {
 		return CoreActivation{}, false, floppyErr
+	}
+	cd, cdErr := r.resolveStagedCD(machine)
+	if cdErr != nil {
+		return CoreActivation{}, false, cdErr
 	}
 	if machine != nil {
 		_, loads := r.control.(protocol2MachineLibraryControl)
@@ -436,7 +443,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 		if pcxtInitial && machine != nil {
 			m := staged.InitialMedia
 			initial := &InitialMediaRequest{Path: m.Path, Size: uint32(m.Size), Unit: m.Unit, DataRoot: MediaDataRoot, GameID: m.GameID, BaseMediaID: m.BaseMediaID}
-			response, callErr = r.control.(protocol2MachineLibraryControl).LoadLibraryMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, nil, initial, nil)
+			response, callErr = r.control.(protocol2MachineLibraryControl).LoadLibraryMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, nil, initial, nil, nil)
 			r.noteDispatch("load_library_core", callErr == nil)
 		} else if pcxtInitial {
 			response, callErr = r.loadInitialCore(operationOwner, staged)
@@ -512,7 +519,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 		response, callErr = r.control.(protocol2CompositionControl).LoadComposedCore(operationOwner, staged.Directory, staged.PackageID, staged.ExpansionDirectory, staged.PayloadPath, *staged.Composition)
 		r.noteDispatch("load_composed_core", callErr == nil)
 	} else if machine != nil {
-		response, callErr = r.control.(protocol2MachineLibraryControl).LoadLibraryMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, disk, nil, floppies)
+		response, callErr = r.control.(protocol2MachineLibraryControl).LoadLibraryMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, disk, nil, floppies, cd)
 		r.noteDispatch("load_library_core", callErr == nil)
 	} else if libraryID != "" {
 		response, callErr = r.control.(protocol2LibraryControl).LoadLibraryCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot)

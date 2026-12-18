@@ -47,9 +47,10 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	var media *coreEntryMedia
 	var hardDisk *hardDiskSource
 	var floppy *floppySource
+	var cd *cdSource
 	var imageSHA string
 	defer func() {
-		resultErr = errors.Join(resultErr, hardDisk.Close(), floppy.Close())
+		resultErr = errors.Join(resultErr, hardDisk.Close(), floppy.Close(), cd.Close())
 		if media != nil {
 			resultErr = errors.Join(resultErr, media.Close())
 		}
@@ -148,6 +149,8 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			// A floppy entry boots its disk 1 with the hard disk empty.
 			if entry.MediaRole == protocol.FloppyRole && protocol.DeclaresPcFloppy(inspection.Descriptor) {
 				floppy, err = s.readLaunchFloppy(ctx, entry)
+			} else if entry.MediaRole == protocol.CDRole && protocol.DeclaresAtapiCd(inspection.Descriptor) {
+				cd, err = s.readLaunchCD(ctx, entry)
 			} else if protocol.DeclaresAtaDisk(inspection.Descriptor) {
 				hardDisk, err = s.readHardDisk(ctx, entry, protocol.AtaDiskMaxBytesFor(inspection.Descriptor))
 			} else if entry.MediaID != "" {
@@ -166,8 +169,13 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			if floppy != nil {
 				machine.Floppies = []protocol.StagedFloppy{floppy.floppy}
 			}
+			if cd != nil {
+				c := cd.cd
+				machine.CD = &c
+				budget = max(budget, CdImportBudget(c.Size))
+			}
 			return coreLoadSource{activationBudget: budget, size: int64(len(data)), body: bytes.NewReader(data),
-				entry: &entry, machine: machine, hardDisk: hardDisk, floppy: floppy}, nil
+				entry: &entry, machine: machine, hardDisk: hardDisk, floppy: floppy, cd: cd}, nil
 		}
 		disk := s.pcxtStartDisk(inspection.Descriptor, entry)
 		if snap.directCD != nil {
@@ -429,6 +437,8 @@ type coreLoadSource struct {
 	hardDisk   *hardDiskSource
 	// floppy uploads a floppy entry's disk 1 for its drive.
 	floppy *floppySource
+	// cd stages a cd entry's ISO/CUE disc for unit 3.
+	cd *cdSource
 }
 
 // stopRejectedCore owns recovery when package activation cannot be accepted,

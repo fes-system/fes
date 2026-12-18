@@ -35,6 +35,18 @@ func (l *ProgramLoader) WithDE25StandardCores() (*ProgramLoader, error) {
 	return &paired, nil
 }
 
+// WithDE25StandardScanout enables F2SDRAM (scanout bridge) release alongside
+// standard cores when paired with the FES_NANO_PR_SHELL continuous SMMU SID 13
+// firmware profile.
+func (l *ProgramLoader) WithDE25StandardScanout() (*ProgramLoader, error) {
+	if l == nil || l.boot == nil || l.menu == nil || !l.de25Standard || l.de25StandardScanout {
+		return nil, errors.New("native fabric: DE25 standard scanout requires DE25 standard core loading")
+	}
+	paired := *l
+	paired.de25StandardScanout = true
+	return &paired, nil
+}
+
 func (l *ProgramLoader) decodeStandardShell(compiled []byte, requireFirmware bool) (*uploadShellProgram, error) {
 	var record uploadShellRecord
 	if err := decodeCompleteRecord(compiled, 8192, &record); err != nil {
@@ -283,6 +295,7 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 	p := &selectedProgram{
 		role:             programRoleStandard,
 		standardCore:     true,
+		standardScanout:  l.de25StandardScanout,
 		hasHPSWindow:     hasWindow,
 		hasAtaPaged:      hasAta,
 		hasFirmware:      hasFirmware,

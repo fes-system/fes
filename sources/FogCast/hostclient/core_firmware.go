@@ -49,6 +49,16 @@ func (c *Client) ImportHardDiskMedia(ctx context.Context, size int64, content io
 	return c.importCoreMedia(ctx, "/api/v1/core-media/hard-disk", size, content, &client)
 }
 
+// ImportCdMedia uses the ATAPI CD-ROM route without widening ordinary imports.
+func (c *Client) ImportCdMedia(ctx context.Context, size int64, content io.Reader) (CoreMedia, error) {
+	if !protocol.AdmitAtapiCdSize(size) || content == nil {
+		return CoreMedia{}, fmt.Errorf("CD image must be 2048 bytes to %d MiB", protocol.AtapiCdMaxBytes>>20)
+	}
+	client := *c.LaunchHTTPClient()
+	client.Timeout = HardDiskImportBudget(size)
+	return c.importCoreMedia(ctx, "/api/v1/core-media/cd", size, content, &client)
+}
+
 func (c *Client) importCoreMedia(ctx context.Context, path string, size int64, content io.Reader, client *http.Client) (CoreMedia, error) {
 	req, err := c.NewRequest(ctx, http.MethodPost, path, content)
 	if err != nil {

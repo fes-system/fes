@@ -210,6 +210,13 @@ struct InitialComputerMedia {
     MediaDataBinding binding;
 };
 
+// Optional read-only ATAPI CD-ROM image (.iso or .cue) staged for a pc386 launch.
+struct Pc386CdImage {
+    std::string path;
+    std::string base_media_id;
+    std::uint64_t size = 0;
+};
+
 // One removable-media unit of an active fes.computer generation. Limits and
 // state come from the unit's live MediaInfo, not from its declaration.
 struct MediaUnitCapability {
@@ -778,6 +785,9 @@ public:
 	// inserted while the machine is held so the BIOS boots from A:.
 	virtual Error PreparePc386Floppies(AdmittedCorePackage*, const std::vector<InitialComputerMedia>&)
 	{ return {ErrorCode::unsupported_interface, "pc386 floppy drives unavailable", "admission"}; }
+	// Optional pc386 ATAPI CD-ROM launch disc (unit 3), attached while held.
+	virtual Error PreparePc386Cd(AdmittedCorePackage*, const Pc386CdImage&)
+	{ return {ErrorCode::unsupported_interface, "pc386 ATAPI CD-ROM unavailable", "admission"}; }
     virtual Error QueueDreamcastFrame(std::future<DreamcastFrame>*)
     { return {ErrorCode::unsupported_interface, "Dreamcast framebuffer unavailable", "capture"}; }
     virtual Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&)
@@ -1043,7 +1053,8 @@ public:
 	Error LoadLibraryCore(const std::string&, const std::string&, const std::string&,
 		const std::string& game_id = "", const AtaDiskImage* disk = nullptr,
 		const InitialComputerMedia* initial_media = nullptr,
-		const std::vector<InitialComputerMedia>* floppies = nullptr);
+		const std::vector<InitialComputerMedia>* floppies = nullptr,
+		const Pc386CdImage* cd_image = nullptr);
 	Error LoadComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&);
 	Error LoadLibraryPartsCore(const std::string&, const std::string&, const std::string&, const CoreCompositionRequest&);
 	Error InspectPartsCore(const std::string&, const std::string&, const CoreCompositionRequest&, CorePackageInspection*);

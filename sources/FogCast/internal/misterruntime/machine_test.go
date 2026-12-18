@@ -149,7 +149,7 @@ func TestMachineRequestsCarryGameAndDisk(t *testing.T) {
 	floppies := []floppyRequest{
 		{Unit: 1, Path: DiskImageRoot + "/" + strings.Repeat("d", 64) + ".img", Size: 1474560, DataRoot: MediaDataRoot, BaseMediaID: strings.Repeat("d", 64)},
 		{Unit: 2, Path: DiskImageRoot + "/" + strings.Repeat("e", 64) + ".img", Size: 1228800, DataRoot: MediaDataRoot, BaseMediaID: strings.Repeat("e", 64), WriteProtected: true}}
-	_, _ = client.LoadLibraryMachineCore(ctxShort, "/tmp/package", fixturePackageID, CoreDataRoot, "ultima-vi", disk, nil, floppies)
+	_, _ = client.LoadLibraryMachineCore(ctxShort, "/tmp/package", fixturePackageID, CoreDataRoot, "ultima-vi", disk, nil, floppies, nil)
 	requests := fixture.wait(t)
 	if len(requests) < 4 {
 		t.Fatalf("requests %v", requests)
@@ -186,7 +186,7 @@ func TestMachineRequestsCarryGameAndDisk(t *testing.T) {
 		{Path: disk.Path, Size: 64<<20 + 1, BaseMediaID: disk.BaseMediaID, DataRoot: MediaDataRoot, Cylinders: 130, Heads: 16, SectorsPerTrack: 63},
 		{Path: disk.Path, Size: 64 << 20, BaseMediaID: disk.BaseMediaID, DataRoot: MediaDataRoot, Cylinders: 131, Heads: 16, SectorsPerTrack: 63},
 	} {
-		if _, err := client.LoadLibraryMachineCore(ctx, "/tmp/package", fixturePackageID, CoreDataRoot, "ultima-vi", bad, nil, nil); err != errInvalidRuntimeRequest {
+		if _, err := client.LoadLibraryMachineCore(ctx, "/tmp/package", fixturePackageID, CoreDataRoot, "ultima-vi", bad, nil, nil, nil); err != errInvalidRuntimeRequest {
 			t.Errorf("sent %+v: %v", bad, err)
 		}
 	}
@@ -194,7 +194,7 @@ func TestMachineRequestsCarryGameAndDisk(t *testing.T) {
 	wrongDrive = append(wrongDrive, floppies[0])
 	wrongDrive[1].Unit = 2
 	for _, bad := range [][]floppyRequest{{floppies[0], floppies[0]}, wrongDrive, {floppies[0], floppies[1], floppies[1]}} {
-		if _, err := client.LoadLibraryMachineCore(ctx, "/tmp/package", fixturePackageID, CoreDataRoot, "ultima-vi", nil, nil, bad); err != errInvalidRuntimeRequest {
+		if _, err := client.LoadLibraryMachineCore(ctx, "/tmp/package", fixturePackageID, CoreDataRoot, "ultima-vi", nil, nil, bad, nil); err != errInvalidRuntimeRequest {
 			t.Errorf("sent %+v: %v", bad, err)
 		}
 	}

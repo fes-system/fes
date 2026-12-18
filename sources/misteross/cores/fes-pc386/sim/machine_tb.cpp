@@ -394,6 +394,7 @@ public:
             if (!floppy[drive].path.empty())
                 load_floppy(drive, floppy[drive].path, floppy[drive].write_protected);
         top.cd_present = cd_enabled ? 1 : 0;
+        top.cd_hold = 0;
         if (cd_enabled) {
             atapi_service.Init(atapi_region.data(), atapi_region.size());
             if (!cd_path.empty()) {

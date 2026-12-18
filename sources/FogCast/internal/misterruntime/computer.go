@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -61,11 +62,18 @@ func (client *Client) SetKeyboardHID(ctx context.Context, instance, packageID st
 	return response, nil
 }
 
+func maxMediaBytesForUnit(unit uint8) int64 {
+	if unit == protocol.AtapiCdUnit {
+		return protocol.AtapiCdMaxBytes
+	}
+	return protocol.MaxComputerMediaBytes
+}
+
 // InsertMedia transfers an already staged exact image into one unit while the
 // machine runs. The runtime ejects the unit once on any failure.
 func (client *Client) InsertMedia(ctx context.Context, path, packageID string, generation uint64, unit uint8, size uint32) (Protocol2Response, error) {
 	if !validRuntimePath(path) || !protocol2Hex64.MatchString(packageID) || generation == 0 || unit > 7 ||
-		size < 1 || int64(size) > protocol.MaxComputerMediaBytes {
+		size < 1 || int64(size) > maxMediaBytesForUnit(unit) {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
 	line, _, err := client.callRawTracked(ctx, struct {
@@ -174,7 +182,7 @@ func (r *Runtime) InsertMedia(ctx, owner context.Context, size int64, body io.Re
 	return r.insertMedia(ctx, owner, size, body, b, nil)
 }
 func (r *Runtime) insertMedia(ctx, owner context.Context, size int64, body io.Reader, b protocol.MediaUnitBinding, library *protocol.LibraryMediaBinding) (units []protocol.MediaUnitStatus, apiErr *protocol.APIError) {
-	if !b.Valid() || body == nil || size < 1 || size > protocol.MaxComputerMediaBytes {
+	if !b.Valid() || body == nil || size < 1 || size > maxMediaBytesForUnit(b.Unit) {
 		return nil, protocol.MediaUnitRequestError()
 	}
 	control, ok := r.control.(protocol2ComputerMediaControl)
@@ -211,7 +219,18 @@ func (r *Runtime) insertMedia(ctx, owner context.Context, size int64, body io.Re
 		return nil, err
 	}
 	root, err := filepath.Abs(os.TempDir())
-	if err != nil {
+	if b.Unit == protocol.AtapiCdUnit && r.diskImageRoot != "" {
+		if err := os.MkdirAll(r.diskImageRoot, 0o700); err != nil {
+			return nil, diskImageStorageError()
+		}
+		var stat syscall.Statfs_t
+		if err := syscall.Statfs(r.diskImageRoot, &stat); err == nil {
+			if uint64(stat.Bavail)*uint64(stat.Bsize) < uint64(size)+(16<<20) {
+				return nil, &protocol.APIError{Code: protocol.CodeCacheFull, Message: protocol.DiskImageStorageFullMessage, Phase: "request"}
+			}
+		}
+		root = r.diskImageRoot
+	} else if err != nil {
 		return nil, unavailableError()
 	}
 	dir, err := os.MkdirTemp(root, "fogcast-media-unit-")
@@ -249,6 +268,9 @@ func (r *Runtime) insertMedia(ctx, owner context.Context, size int64, body io.Re
 		return nil, err
 	}
 	budget := computerMediaBudget
+	if b.Unit == protocol.AtapiCdUnit {
+		budget = 6 * computerMediaBudget
+	}
 	if library != nil {
 		budget = 2 * computerMediaBudget
 	}

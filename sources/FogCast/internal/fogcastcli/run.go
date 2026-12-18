@@ -25,7 +25,7 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-const usageText = "usage: fogcast [--config path] [--api origin] [--json] {scan|games|search <text>|launch <game-id>|favorite <game-id>|unfavorite <game-id>|recents|media-scan|facets-sync|health|status|stop|recording start|recording status [<capture-id>]|recording stop <capture-id>|change-tape <media-id-or-.p-path>|eject-tape|change-disk <media-id-or-.dsk/.do/.d64/.st/.img/.ima/.trd/.scl-path>|eject-disk|save-disk|mouse <dx> <dy> <buttons>|insert-library-disk <game-id> <base-media-id>|insert-floppy <A|B> <game-id> <base-media-id> [write-protected]|eject-floppy <A|B>|change-cassette <media-id-or-.tzx/.tap/.pzx/.csw-path>|eject-cassette|core-inspect <path>|core-load <path>|core-media <path>|core-install <path>|core-media-install <path>|core-hard-disk-install <path>|core-disk-geometry <game-id> <expected-package-id> <expected-media-id> <cylinders/heads/sectors|infer>|core-media-capabilities <package-id>|core-media-select <game-id> <expected-package-id> <expected-media-id-or-none> <media-id-or-none> [blob|disk|cassette|hard-disk|floppy]|core-disk-set <game-id> <expected-package-id> <disk-1-media-id> <expected-more-media-ids-or-none> <media-id=name,...-or-none>|video-parts|video-part-install <direct|scanlines> <path>|video-profile [direct|scanlines]|core-video <game-id>|core-list|core-check <package-id>|core-entry <title> <package-id> [<role> <media-id>] [firmware]|core-select <game-id> <expected-package-id> <package-id>|core-remove <game-id>|core-settings <game-id>|core-settings-set <game-id> <expected-package-id> <expected-revision> <speed>|core-progress <game-id>|create-blank-st-disk <name> [<tracks> <heads> <sectors>] [bind <game-id> <expected-package-id> <expected-media-id-or-none>]|shelf <core-id>|shelf-new <core-id> <title> <package-id> [<tracks> <heads> <sectors>|blank|freedos]|shelf-copy <core-id> <game-id> <title>|shelf-revert <core-id> <game-id> <kept-revision>|shelf-rename <core-id> <game-id> <kept-revision-or-none> <title>|shelf-delete <core-id> <game-id> <kept-revision-or-none>}\n       fogcast --version [--json]\n"
+const usageText = "usage: fogcast [--config path] [--api origin] [--json] {scan|games|search <text>|launch <game-id>|favorite <game-id>|unfavorite <game-id>|recents|media-scan|facets-sync|health|status|stop|recording start|recording status [<capture-id>]|recording stop <capture-id>|change-tape <media-id-or-.p-path>|eject-tape|change-disk <media-id-or-.dsk/.do/.d64/.st/.img/.ima/.trd/.scl-path>|eject-disk|save-disk|mouse <dx> <dy> <buttons>|insert-library-disk <game-id> <base-media-id>|insert-floppy <A|B> <game-id> <base-media-id> [write-protected]|eject-floppy <A|B>|insert-cd <game-id> <media-id>|eject-cd|change-cassette <media-id-or-.tzx/.tap/.pzx/.csw-path>|eject-cassette|core-inspect <path>|core-load <path>|core-media <path>|core-install <path>|core-media-install <path>|core-hard-disk-install <path>|core-cd-install <path>|core-disk-geometry <game-id> <expected-package-id> <expected-media-id> <cylinders/heads/sectors|infer>|core-media-capabilities <package-id>|core-media-select <game-id> <expected-package-id> <expected-media-id-or-none> <media-id-or-none> [blob|disk|cassette|hard-disk|floppy|cd]|core-disk-set <game-id> <expected-package-id> <disk-1-media-id> <expected-more-media-ids-or-none> <media-id=name,...-or-none>|video-parts|video-part-install <direct|scanlines> <path>|video-profile [direct|scanlines]|core-video <game-id>|core-list|core-check <package-id>|core-entry <title> <package-id> [<role> <media-id>] [firmware]|core-select <game-id> <expected-package-id> <package-id>|core-remove <game-id>|core-settings <game-id>|core-settings-set <game-id> <expected-package-id> <expected-revision> <speed>|core-progress <game-id>|create-blank-st-disk <name> [<tracks> <heads> <sectors>] [bind <game-id> <expected-package-id> <expected-media-id-or-none>]|shelf <core-id>|shelf-new <core-id> <title> <package-id> [<tracks> <heads> <sectors>|blank|freedos]|shelf-copy <core-id> <game-id> <title>|shelf-revert <core-id> <game-id> <kept-revision>|shelf-rename <core-id> <game-id> <kept-revision-or-none> <title>|shelf-delete <core-id> <game-id> <kept-revision-or-none>}\n       fogcast --version [--json]\n"
 
 const maxPublicGameIDBytes = 128
 
@@ -272,7 +272,7 @@ func validCommand(args []string) bool {
 	case "core-settings-set":
 		return len(args) == 5
 	case "core-media-select":
-		return len(args) == 5 || (len(args) == 6 && (args[5] == "blob" || args[5] == "disk" || args[5] == "cassette" || args[5] == protocol.HardDiskRole || args[5] == protocol.FloppyRole))
+		return len(args) == 5 || (len(args) == 6 && (args[5] == "blob" || args[5] == "disk" || args[5] == "cassette" || args[5] == protocol.HardDiskRole || args[5] == protocol.FloppyRole || args[5] == protocol.CDRole))
 	case "core-disk-geometry":
 		return len(args) == 5
 	case "core-disk-set":
@@ -306,7 +306,7 @@ func validCommand(args []string) bool {
 		return recordingCommandValid(args[1:])
 	case "mouse":
 		return mouseCommandValid(args)
-	case "insert-library-disk":
+	case "insert-library-disk", "insert-cd":
 		return len(args) == 3
 	case "insert-floppy":
 		return len(args) == 4 || (len(args) == 5 && args[4] == "write-protected")
@@ -314,9 +314,9 @@ func validCommand(args []string) bool {
 		return len(args) == 2
 	case "core-select":
 		return len(args) == 4
-	case "save-disk", "video-parts", "core-list", "scan", "games", "health", "status", "stop", "recents", "media-scan", "facets-sync", "eject-tape", "eject-disk", "eject-cassette":
+	case "save-disk", "video-parts", "core-list", "scan", "games", "health", "status", "stop", "recents", "media-scan", "facets-sync", "eject-tape", "eject-disk", "eject-cassette", "eject-cd":
 		return len(args) == 1
-	case "core-media-capabilities", "core-media-install", "core-hard-disk-install", "core-install", "core-check", "search", "launch", "favorite", "unfavorite", "core-inspect", "core-load", "core-media", "change-tape", "change-disk", "change-cassette":
+	case "core-media-capabilities", "core-media-install", "core-hard-disk-install", "core-cd-install", "core-install", "core-check", "search", "launch", "favorite", "unfavorite", "core-inspect", "core-load", "core-media", "change-tape", "change-disk", "change-cassette":
 		return len(args) == 2
 	default:
 		return false
