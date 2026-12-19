@@ -232,6 +232,16 @@ module fes_mister_window #(
             pending_writes <= 5'd0;
             active <= 1'b0;
             abort <= 1'b0;
+            // Every register this block writes is reset here, so the reset
+            // never doubles as a clock enable (Design Assistant LNT-30010).
+            burst_offset <= 28'd0;
+            burst_count <= 8'd0;
+            act_write <= 1'b0;
+            act_unit <= 24'd0;
+            act_left <= 8'd0;
+            act_first <= 1'b0;
+            act_first_high <= 1'b0;
+            act_last_low <= 1'b0;
         end else begin
             if (beat_taken) begin
                 if (!burst_active) begin
@@ -289,6 +299,8 @@ module fes_mister_window #(
             tag_seen <= 8'd0;
             discard <= 1'b0;
             rdata_push <= 1'b0;
+            rdata <= 128'd0;     // as above: no reset-as-enable
+            rdata_mask <= 2'b00;
         end else begin
             if (tag_push) tag_tail <= tag_tail + 5'd1;
             rdata_push <= 1'b0;
