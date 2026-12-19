@@ -54,11 +54,16 @@ func (s *Service) InstallCatalogFirmware(ctx context.Context, id string, size in
 	// store goes back to what it held, so the old default stays. The store
 	// has changed on disk by now, so the reloads run to the end even if the
 	// request goes away: a cancelled reload would publish no firmware at all.
-	reloadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), firmwareReloadTimeout)
-	defer cancel()
-	if !s.reloadFirmware(reloadCtx)[id] {
+	// The rollback reload gets its own deadline: the first one may have
+	// failed by running out of time.
+	reload := func() map[string]bool {
+		reloadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), firmwareReloadTimeout)
+		defer cancel()
+		return s.reloadFirmware(reloadCtx)
+	}
+	if !reload()[id] {
 		undo()
-		s.reloadFirmware(reloadCtx)
+		reload()
 		return canonicalError(protocol.CodeCorePackageStoreUnavailable, fmt.Errorf("firmware %s did not import", id))
 	}
 	return nil
