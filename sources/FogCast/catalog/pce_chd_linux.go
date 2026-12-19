@@ -44,7 +44,7 @@ func checkPceCHD(source *os.File) error {
 	return nil
 }
 
-func openPceCHD(ctx context.Context, libraryRoot, discPath, systemCard string, megaCD bool) (*PceCDImage, error) {
+func openPceCHD(ctx context.Context, libraryRoot, discPath, systemCard string, kind rawCDKind) (*PceCDImage, error) {
 	root, err := os.OpenRoot(libraryRoot)
 	if err != nil {
 		return nil, err
@@ -84,5 +84,5 @@ func openPceCHD(ctx context.Context, libraryRoot, discPath, systemCard string, m
 		}
 		return nil, fmt.Errorf("could not extract CD CHD: %w", err)
 	}
-	return openPceCue(ctx, dir, "disc.cue", systemCard, megaCD)
+	return openPceCue(ctx, dir, "disc.cue", systemCard, kind)
 }

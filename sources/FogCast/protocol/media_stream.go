@@ -13,6 +13,7 @@ const MaxMediaStreamBytes int64 = int64(generated.FesSimpleComputerMediaStreamMa
 const PceCDPlatform System = "pcecd"
 const MegaCDPlatform System = "segacd"
 const MegaCDProfile = "mister-megacd-v1"
+const MisterShellProfile = "de25-mister-shell-v1"
 const (
 	GbaDiagnosticROMBytes = 32 << 10
 	GbaRetailROMBytes     = 8 << 20
@@ -48,7 +49,8 @@ func (c *MediaStreamCapability) Valid() bool {
 }
 
 func (c *MediaStreamCapability) ValidForProfile(profile string) bool {
-	if profile == "mister-pce-v1" || profile == MegaCDProfile {
+	// The MiSTer shell advertises a raw-CD bound for the PSX core's disc.
+	if profile == "mister-pce-v1" || profile == MegaCDProfile || profile == MisterShellProfile {
 		return c.validWithin(PceCDMaxBytes)
 	}
 	return c.Valid()
@@ -71,7 +73,8 @@ func (b DevelopmentMediaBinding) AcceptsSize(s Status, size int64) bool {
 	c := s.CorePackage.MediaStream
 	maxBytes := int64(c.MaxBytes)
 	declaredMax := mediaStreamProfileMaximum(s.CorePackage.ProgrammingProfile)
-	if s.CorePackage.ProgrammingProfile == "mister-pce-v1" && b.GameID != "" {
+	if (s.CorePackage.ProgrammingProfile == "mister-pce-v1" || s.CorePackage.ProgrammingProfile == MisterShellProfile) &&
+		b.GameID != "" {
 		declaredMax = PceCDMaxBytes
 	}
 	if s.CorePackage.ProgrammingProfile == MegaCDProfile && b.GameID == "" {
@@ -126,7 +129,7 @@ func mediaStreamProfileMaximum(profile string) int64 {
 	}
 	// A MiSTer port's core takes what its upstream takes; the stream's own
 	// limit is the only bound.
-	if profile == "de25-mister-shell-v1" {
+	if profile == MisterShellProfile {
 		return MaxMediaStreamBytes
 	}
 	return MaxDeclaredMediaStreamBytes
