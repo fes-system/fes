@@ -53,13 +53,6 @@ def prepare(bench, output=None):
 
 
 def run(bench):
-    if bench == "standard-expansion":
-        from standard_expansion_sim import run as expansion
-        expansion()
-        return
-    if bench == "standard":
-        run_standard()
-        return
     if bench == "min-standard":
         run_min_standard()
         return
@@ -102,32 +95,6 @@ def run_board():
                     str(board), str(display_models), str(reset), str(HERE / "board_tb.cpp")],
                    cwd=ROOT, check=True)
     subprocess.run([str(output / "Vfes_de25_zx81_board")], cwd=output, check=True)
-
-
-def run_standard():
-    output, sources = prepare("standard")
-    scanout = HERE.parent / "scanout"
-    display = load(HERE.parent / "display/build.py", "standard_session_display_ram")
-    reader = output / "fes_menu_reader_de25.v"
-    reader.write_bytes(display.retarget_menu_ram((SHARED_RTL / "fes_menu_reader.v").read_bytes())[0])
-    # DI; marker=5a at5000; continuously increment5001 without firmware services.
-    program = bytes.fromhex("f3 31 ff 7f 3e 5a 32 00 50 3a 01 50 3c 32 01 50 c3 09 00")
-    (output / "standard-session-rom.hex").write_text("".join(f"{b:02x}\n" for b in program + bytes(8192-len(program))))
-    sources += [HERE / "fes_de25_zx81_standard.v", HERE / "standard_session_harness.v",
-        SHARED_RTL / "fes_zx81_core.v", ZX81 / "zx81_video_720p.v",
-        scanout / "fes_de25_session_display.v", scanout / "fes_de25_scanout.v",
-        SHARED_RTL / "fes_display_plane.v", COMMON / "rtl/fes_display_cdc.v",
-        SHARED_RTL / "fes_menu_control.v", SHARED_RTL / "fes_menu_video.v", reader]
-    waivers = ("UNUSEDSIGNAL", "UNUSEDPARAM", "UNOPTFLAT", "CASEINCOMPLETE", "WIDTHTRUNC",
-        "WIDTHEXPAND", "SYNCASYNCNET", "PINCONNECTEMPTY", "DECLFILENAME", "IMPLICITSTATIC", "VARHIDDEN", "CASEX", "BLKSEQ")
-    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-j", "2", "--public-flat-rw",
-        "-O3", "-Wall", *["-Wno-" + name for name in waivers],
-        "--top-module", "fes_de25_standard_session_harness", "--Mdir", str(output),
-        "-I" + str(HERE), "-I" + str(COMMON / "generated"), "-I" + str(ZX81),
-        "-I" + str(Z80), "-I" + str(scanout),
-        "-CFLAGS", "-O2 -DFES_DE25_STANDARD_CORE -I" + str(scanout),
-        *map(str, sources), str(scanout / "session_tb.cpp")], cwd=ROOT, check=True)
-    subprocess.run([str(output / "Vfes_de25_standard_session_harness")], cwd=output, check=True)
 
 
 def run_min_standard():
@@ -186,9 +153,9 @@ def run_min_standard():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bench", choices=("all", "endpoint", "machine", "board", "standard", "min-standard", "standard-expansion"), default="all")
+    parser.add_argument("--bench", choices=("all", "endpoint", "machine", "board", "min-standard"), default="all")
     selected = parser.parse_args().bench
-    for bench in (("endpoint", "machine", "board", "standard", "min-standard", "standard-expansion") if selected == "all" else (selected,)):
+    for bench in (("endpoint", "machine", "board", "min-standard") if selected == "all" else (selected,)):
         run(bench)
 
 

@@ -675,7 +675,7 @@ def fpga_cores(path):
             name = parts[3]
             if name in ('build_menu_package.py', 'core_package.py', 'export_core_package.py'):
                 return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'DE25 package producer and format implementation'
-            if name in ('build_zx81_package.py', 'build_zx81_static_package.py', 'export_static_persona.py'):
+            if name == 'build_zx81_package.py':
                 return ('zx81',), 'DE25 ZX81 package producer'
             if name == 'review_audio_clocks.py':
                 return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest'), 'DE25 qualified audio clock review'

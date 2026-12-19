@@ -827,8 +827,6 @@ class AffectedTests(unittest.TestCase):
         cases = {
             'boards/de25nano/producers/build_menu_package.py': {'menu', 'zx81', 'sh4', *standard},
             'boards/de25nano/producers/build_zx81_package.py': {'zx81'},
-            'boards/de25nano/producers/build_zx81_static_package.py': {'zx81'},
-            'boards/de25nano/producers/export_static_persona.py': {'zx81'},
             'boards/de25nano/producers/review_audio_clocks.py': {'zx81', *standard},
             'boards/de25nano/package/core_package.py': {'menu', 'zx81', 'sh4', *standard},
             'boards/de25nano/package/export_core_package.py': {'menu', 'zx81', 'sh4', *standard},
