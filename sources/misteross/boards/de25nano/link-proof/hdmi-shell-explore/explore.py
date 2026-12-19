@@ -229,6 +229,10 @@ def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: d
             shutil.copyfile(SHELL_RTL / "personas_realcore.v", local / "personas_realcore.v")
             shutil.copyfile(SHELL_RTL / "clocks_b2_static.sdc", local / "clocks_b2_static.sdc")
             shutil.copyfile(SHELL_RTL / "persona_idle_b2.sdc", local / "persona_idle_b2.sdc")
+            shutil.copyfile(BOARD / "mister_shell/machine_pll.ip", local / "machine_pll.ip")
+            shutil.copyfile(BOARD / "shared-rtl/fes_de25_machine_audio.v", local / "fes_de25_machine_audio.v")
+            shutil.copyfile(MISTEROSS / "cores/fes-common/rtl/fes_audio_output.v", local / "fes_audio_output.v")
+            shutil.copyfile(MISTEROSS / "cores/fes-common/rtl/fes_audio_i2s.v", local / "fes_audio_i2s.v")
             if persona_entity == "hdmi_pr_persona_idle":
                 persona_entity = "hdmi_pr_realcore_slot_idle"
         else:
@@ -338,6 +342,10 @@ wire [31:0] pr_rsp_data, pr_isolated_data, pr_static_count, pr_retired, pr_last_
         parts = [f".{k}({v})" for k, v in persona_params.items()]
         param_str = "#(" + ", ".join(parts) + ") "
     if realcore_shell:
+        for pin in ("HDMI_MCLK", "HDMI_SCLK", "HDMI_LRCLK", "HDMI_I2S"):
+            if top.count(f".{pin}({pin})") != 1:
+                raise RuntimeError(f"unexpected {pin} port anchor in golden_top.v")
+            top = top.replace(f".{pin}({pin})", f".{pin}()", 1)
         vid_anchor = ".video_rgb(scanout_rgb), .video_de(scanout_de), .video_hs(scanout_hs), .video_vs(scanout_vs),"
         if top.count(vid_anchor) != 1:
             raise RuntimeError("unexpected fes_video_inst video port anchor in golden_top.v")
@@ -379,6 +387,18 @@ fes_hdmi_pr_video_mux pr_video_mux_inst (
     .out_hs(muxed_hs),
     .out_vs(muxed_vs),
     .latched_audio(mux_latched_audio)
+);
+wire pr_audio_clk, pr_audio_pll_locked;
+machine_pll fes_machine_pll (
+    .refclk(CLOCK1_50), .rst(!top_reset_n), .outclk_0(), .outclk_1(pr_audio_clk),
+    .locked(pr_audio_pll_locked)
+);
+fes_de25_machine_audio fes_audio_inst (
+    .source_clk(system_clk_100_internal), .audio_clk(pr_audio_clk), .locked(pr_audio_pll_locked),
+    .hold(pr_frozen), .fault(scanout_clock_fault),
+    .left_sample(mux_latched_audio), .right_sample(mux_latched_audio),
+    .HDMI_MCLK(HDMI_MCLK), .HDMI_SCLK(HDMI_SCLK),
+    .HDMI_LRCLK(HDMI_LRCLK), .HDMI_I2S(HDMI_I2S)
 );
 {persona_entity} {param_str}slot_inst (
     .clk(system_clk_100_internal),
@@ -478,7 +498,14 @@ endmodule
     # Update golden_top.qsf
     qsf = (project / "golden_top.qsf").read_text()
     if ddr_bridge and realcore_shell:
+        if (not re.search(r"set_location_assignment\s+PIN_V16\s+-to\s+CLOCK1_50\s*$", qsf, re.M) or
+                not re.search(r'set_instance_assignment -name IO_STANDARD "3\.3-V LVCMOS" -to CLOCK1_50\s*$', qsf, re.M)):
+            raise RuntimeError("GHRD CLOCK1_50 pin assignment missing or changed")
         extra_files = (
+            'set_global_assignment -name IP_FILE fes_link/machine_pll.ip\n'
+            'set_global_assignment -name VERILOG_FILE fes_link/fes_de25_machine_audio.v\n'
+            'set_global_assignment -name VERILOG_FILE fes_link/fes_audio_output.v\n'
+            'set_global_assignment -name VERILOG_FILE fes_link/fes_audio_i2s.v\n'
             'set_global_assignment -name VERILOG_FILE fes_link/fes_de25_pr_core_bridge.v\n'
             'set_global_assignment -name VERILOG_FILE fes_link/pr_video_mux.v\n'
             'set_global_assignment -name VERILOG_FILE fes_link/personas_realcore.v\n'

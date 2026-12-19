@@ -296,6 +296,7 @@ private:
 	Error LoadMisterShellMedia(const std::string&, std::uint32_t, const MediaDataQuery&);
 	Error LoadGba(const std::string&, std::uint32_t, const MediaDataQuery&);
 	Error LoadMegaCd(const std::string&, std::uint32_t, const MediaDataQuery&);
+	Error LoadMisterPsx(const std::string&, std::uint32_t, const MediaDataQuery&);
 	CoreDriver* fes_gp_driver_;
 	CoreDriver* pr_shell_driver_ = nullptr;
 	ContainedCoreDriver contained_driver_;

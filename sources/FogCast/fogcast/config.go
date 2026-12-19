@@ -184,6 +184,7 @@ type FirmwareConfig struct {
 	CatalogDir      string
 	PceCDSystemCard string
 	MegaCDBIOS      string
+	PsxBIOS         string
 }
 
 // FolderWatchConfig is [library] folder_watch_seconds. Off stops the watch:
@@ -254,6 +255,7 @@ type fileFirmware struct {
 	CatalogDir      string `toml:"catalog_dir"`
 	PceCDSystemCard string `toml:"pce_cd_system_card"`
 	MegaCDBIOS      string `toml:"mega_cd_bios"`
+	PsxBIOS         string `toml:"psx_bios"`
 }
 
 type fileCorePackages struct {

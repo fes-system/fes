@@ -303,7 +303,8 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	// save path, so the profile, not the id, decides.
 	profile := status.CorePackage.ProgrammingProfile
 	if media.stream && (profile == "mister-megadrive-v1" || profile == "mister-gameboy-v1" || profile == "mister-snes-v1" || profile == "mister-nes-v1" || profile == "mister-pce-v1" || profile == protocol.MegaCDProfile ||
-		(profile == "mister-gba-v1" && (media.size == protocol.GbaRetailROMBytes || media.size == protocol.GbaFlashROMBytes))) {
+		(profile == "mister-gba-v1" && (media.size == protocol.GbaRetailROMBytes || media.size == protocol.GbaFlashROMBytes)) ||
+		protocol.MisterPsxActive(status.CorePackage)) {
 		binding.GameID, binding.BaseMediaID = entry.GameID, entry.MediaID
 	}
 	mediaCtx := ctx

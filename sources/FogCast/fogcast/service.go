@@ -286,6 +286,7 @@ type Service struct {
 	bundledFirmware   []protocol.BundledFirmware
 	pceCDSystemCard   string
 	megaCDBIOS        string
+	psxBIOS           string
 	// bundledDisks are the imported disks, at most one per core.
 	bundledDisks []protocol.BundledDisk
 	// firmwareBundledDir and firmwareCatalogDir are where the objects come

@@ -76,3 +76,54 @@ func TestPceCueRejectsEscapingCompanion(t *testing.T) {
 		}
 	}
 }
+
+func TestPsxCDTakesModeTwoAndItsBios(t *testing.T) {
+	root := t.TempDir()
+	write := func(name string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("scph.bin", bytes.Repeat([]byte{9}, 512<<10))
+	write("game.cue", []byte(`FILE "game (Track 1).bin" BINARY
+  TRACK 01 MODE2/2352
+    INDEX 01 00:00:00
+FILE "game (Track 2).bin" BINARY
+  TRACK 02 AUDIO
+    INDEX 00 00:00:00
+    INDEX 01 00:00:02
+`))
+	data := bytes.Repeat([]byte{1}, 4*pceSectorBytes)
+	audio := bytes.Repeat([]byte{2}, 3*pceSectorBytes)
+	write("game (Track 1).bin", data)
+	write("game (Track 2).bin", audio)
+	disc, err := OpenPsxCD(t.Context(), root, "game.cue", filepath.Join(root, "scph.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer disc.Close()
+	body, err := io.ReadAll(disc)
+	if err != nil || int64(len(body)) != disc.Size || fmt.Sprintf("%x", sha256.Sum256(body)) != disc.Digest {
+		t.Fatalf("disc size/digest mismatch: %v", err)
+	}
+	if string(body[:8]) != "FESPSX1\x00" {
+		t.Fatal("wrong raw disc signature")
+	}
+	// Two tracks over seven sectors; the audio track's pregap at 4, index 1 at 6.
+	for i, want := range []uint32{2, 7, 0, 0, 1, 4, 6, 0} {
+		if got := binary.LittleEndian.Uint32(body[8+4*i:]); got != want {
+			t.Errorf("TOC field %d = %d, want %d", i, got, want)
+		}
+	}
+	raw := body[16+2*12+512<<10:]
+	if !bytes.Equal(raw, append(append([]byte(nil), data...), audio...)) {
+		t.Fatal("raw sectors differ from the BIN files")
+	}
+	if _, err := OpenPceCD(t.Context(), root, "game.cue", filepath.Join(root, "scph.bin")); err == nil {
+		t.Fatal("PC Engine path accepted a Mode 2 track")
+	}
+	if _, err := OpenPsxCD(t.Context(), root, "game.cue", filepath.Join(root, "game (Track 2).bin")); err == nil {
+		t.Fatal("PSX path accepted a BIOS that is not 512 KiB")
+	}
+}
