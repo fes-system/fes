@@ -31,7 +31,7 @@ quartus = { version = "26.3.0", edition = "pro", device_family = "agilex5", seed
 core_id = "mister.template"
 origin = "mister-port"
 repo = "https://github.com/fes-system/Template_MiSTer"
-commit = "f4e5e76fcfdb38296f3782e3b467e351f9269989"
+commit = "0b8b8782f3415cf3fe3e4154a8c6c65f12b1913d"
 boards = ["de25-nano"]
 release_scope = "held-back"
 
