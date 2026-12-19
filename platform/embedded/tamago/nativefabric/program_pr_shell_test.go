@@ -12,6 +12,7 @@ import (
 	"errors"
 	stdimage "image"
 	"io/fs"
+	"net/http"
 	"os/exec"
 	"path"
 	"path/filepath"
@@ -23,9 +24,12 @@ import (
 	"time"
 
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/tamago/prshell"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 type prShellMemFS struct {
@@ -315,6 +319,7 @@ type fakePRShellHardware struct {
 	ctrlSeq     uint32
 	ctrlPersona uint32
 	gpCaps      uint32
+	personaCaps uint32
 	gpGpo       uint32
 	gpGpi       uint32
 	scanoutOn   bool
@@ -323,6 +328,7 @@ type fakePRShellHardware struct {
 	staticLoads int
 	swaps       int
 	releases    int
+	gpExchanges [][3]uint32
 }
 
 type fakePRCtrlIO struct{ hw *fakePRShellHardware }
@@ -459,6 +465,9 @@ func (io fakePRBridgeIO) Write32(off, val uint32) error {
 		}
 	case cg.FesComputerOpcodeExecution:
 		resp = 0
+	case cg.FesComputerOpcodeKeyboardHid, cg.FesComputerOpcodeControllerButtons, cg.FesComputerOpcodeMouseRelative:
+		io.hw.gpExchanges = append(io.hw.gpExchanges, [3]uint32{opcode, index, uint32(val & cg.FesComputerArgumentMask)})
+		resp = 0
 	}
 	io.hw.gpGpi = cg.FesComputerSignature | ackMask | gpError | uint32(resp)
 	return nil
@@ -488,6 +497,8 @@ func (f fakePRFPGA) ProgramPersona(_ context.Context, p prshell.Persona) error {
 	f.hw.ctrlPersona = p.HardwareID
 	if p.HardwareID == 0xc0030003 {
 		f.hw.gpCaps = cg.FesComputerCapabilityMemoryHpsDdr | cg.FesComputerCapabilityPc386Machine
+	} else if f.hw.personaCaps != 0 {
+		f.hw.gpCaps = f.hw.personaCaps
 	} else {
 		f.hw.gpCaps = cg.FesComputerCapabilityVideoFixed720p60 | cg.FesComputerCapabilityKeyboardHid
 	}
@@ -815,6 +826,175 @@ func TestPRShellMenuFrameIntervalBackoff(t *testing.T) {
 		t.Fatalf("expected >=40ms 50ms backoff during non-idle persona zx81, took %v", elapsed)
 	}
 
+	if st, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "shutdown"}); apiErr != nil || st.Active {
+		t.Fatalf("shutdown st=%+v err=%v", st, apiErr)
+	}
+}
+
+func TestProgramServicePRShellStatusStopAndMultiInput(t *testing.T) {
+	f, _, _ := newSharedMenuFixture(t)
+	ctx := context.Background()
+
+	prDecoder := buildPRShellDecoder(t)
+	f.r.cpu.decoder = prDecoder
+	f.cpu.selectedMenuCPU.configuration.decoder = prDecoder
+	f.cpu.selectedMenuCPU.configuration.sharedShell = true
+
+	shellPayload := make([]byte, f.r.f.loader.configuration.CoreSize)
+	copy(shellPayload, []byte("pr-shell-static"))
+	archive := buildTestFHShellArchive(t, shellPayload)
+
+	memfs := newPrShellMemFS()
+	store, err := prshell.OpenStore(memfs, prshell.StoreConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, _, err := store.Install(ctx, int64(len(archive)), bytes.NewReader(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Select(ctx, info.PackageID); err != nil {
+		t.Fatal(err)
+	}
+
+	progStatic, relStatic := f.s.PRShellStaticCallbacks()
+	hw := &fakePRShellHardware{
+		s:          f.s,
+		progStatic:  progStatic,
+		relStatic:   relStatic,
+		personaCaps: cg.FesComputerCapabilityVideoFixed720p60 | cg.FesComputerCapabilityKeyboardHid | cg.FesComputerCapabilityGamepadPorts | cg.FesComputerCapabilityMouseRelative,
+	}
+	prCtrl, err := prshell.NewController(prshell.ControllerConfig{IO: fakePRCtrlIO{hw}, AllowCorePersonas: true, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gp, err := prshell.NewBridgeGP(prshell.BridgeGPConfig{IO: fakePRBridgeIO{hw}, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := prshell.NewSession(prshell.SessionConfig{
+		FPGA:      fakePRFPGA{hw},
+		PRControl: prCtrl,
+		Scanout:   fakePRScanout{hw},
+		HPSWindow: fakePRWindow{hw},
+		GP:        gp,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SetHdmiPrShell(store, sess, func(context.Context, *stdimage.RGBA) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	backend, err := NewProgramBackend(f.s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := f.s.Status().Owner
+	target := controllableProgramTarget{
+		programTarget: programTarget{service: f.s, owner: owner, bootID: "test-boot-id"},
+		backend:       backend,
+	}
+	src := newFakeMultiSource()
+	base := &programInputBase{}
+	multi, err := NewProgramMultiInputPlatform(base, backend, src, multiTestConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Start PR shell -> idle persona: status is idle.
+	if st, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "start"}); apiErr != nil || st.ActivePersona != "idle" {
+		t.Fatalf("start st=%+v err=%v", st, apiErr)
+	}
+	if got := target.Status(); got.State != protocol.StateIdle {
+		t.Fatalf("idle PR shell status=%+v, want idle", got)
+	}
+
+	// Switch to zx81: Protocol-2 status and backend session become active.
+	if st, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "switch", Persona: "zx81"}); apiErr != nil || !st.CoreRunning {
+		t.Fatalf("switch zx81 st=%+v err=%v", st, apiErr)
+	}
+	stActive := target.Status()
+	if stActive.State != protocol.StateActive || stActive.ObservedCore == nil || *stActive.ObservedCore != "fes.zx81" || stActive.CorePackage == nil || !stActive.CorePackage.Gamepad {
+		t.Fatalf("active PR shell status=%+v", stActive)
+	}
+	if cached := backend.cached(); cached["state"] != "active" {
+		t.Fatalf("backend.cached()=%+v, want active", cached)
+	}
+
+	// Cross the PR-shell boundary while neutral so inputs arm and core is neutralized.
+	if _, err := multi.Next(ctx); err != nil {
+		t.Fatalf("multi.Next boundary arm: %v", err)
+	}
+	// Deliver keyboard, controller, and mouse updates to active PR-shell persona.
+	hw.mu.Lock()
+	hw.gpExchanges = nil
+	hw.mu.Unlock()
+	src.keys([8]byte{0, 0, 0x13}) // 'p'
+	src.pads(usbhub.GamepadUpdate{
+		State: usb.GamepadState{Hat: -1},
+		Ports: [usbhub.MaxPlayerPorts]uint8{0x01},
+	})
+	src.mice(usbhub.MouseUpdate{DX: 2, DY: -3, Buttons: 1})
+	if _, err := multi.Next(ctx); err != nil {
+		t.Fatalf("multi.Next active PR shell: %v", err)
+	}
+	hw.mu.Lock()
+	seenKB, seenPad, seenMouse := false, false, false
+	for _, ex := range hw.gpExchanges {
+		if ex[0] == cg.FesComputerOpcodeKeyboardHid && ex[1] == 1 && ex[2] == 0x0008 {
+			seenKB = true
+		}
+		if ex[0] == cg.FesComputerOpcodeControllerButtons && ex[1] == 0 && ex[2] == 0x0001 {
+			seenPad = true
+		}
+		if ex[0] == cg.FesComputerOpcodeMouseRelative && ex[1] == 1 {
+			seenMouse = true
+		}
+	}
+	hw.mu.Unlock()
+	if !seenKB || !seenPad || !seenMouse {
+		t.Fatalf("missing PR shell GP input: kb=%t pad=%t mouse=%t exchanges=%v", seenKB, seenPad, seenMouse, hw.gpExchanges)
+	}
+
+	// Ctrl+Alt+Esc neutralizes core input and emits return command ("s").
+	src.keys([8]byte{0x05, 0, 0x29}) // LShift=0x02? No: LCtrl=0x01 | LAlt=0x04 = 0x05, Esc=0x29
+	frame, err := multi.Next(ctx)
+	if err != nil {
+		t.Fatalf("multi.Next Ctrl+Alt+Esc: %v", err)
+	}
+	if !slices.Contains(frame.Commands, tenfoot.CommandFromKey("s")) {
+		t.Fatalf("expected return command from Ctrl+Alt+Esc, got %+v", frame.Commands)
+	}
+
+	// POST /v1/stop routes via /api/v1/session/stop -> PRShellStopToIdle.
+	if st, apiErr := target.Stop(ctx); apiErr != nil || st.State != protocol.StateIdle {
+		t.Fatalf("target.Stop st=%+v err=%v", st, apiErr)
+	}
+	if cached := backend.cached(); cached["state"] != "idle" {
+		t.Fatalf("backend.cached() after stop=%+v, want idle", cached)
+	}
+	if prSt, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "status"}); apiErr != nil || !prSt.Active || prSt.CoreRunning || prSt.ActivePersona != "idle" {
+		t.Fatalf("pr shell status after stop=%+v err=%v", prSt, apiErr)
+	}
+
+	// Release key before menu test and verify menu keyboard delivery resumes.
+	src.keys([8]byte{0, 0, 0})
+	_, _ = multi.Next(ctx)
+	src.keys([8]byte{0, 0, 0x52}) // Up arrow
+	frameMenu, err := multi.Next(ctx)
+	if err != nil {
+		t.Fatalf("multi.Next menu after stop: %v", err)
+	}
+	if !slices.Contains(frameMenu.Commands, tenfoot.CommandFromKey("up")) {
+		t.Fatalf("expected menu 'up' command after stop_to_idle, got %+v", frameMenu.Commands)
+	}
+
+	// Ensure /api/v1/session GET also works cleanly.
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://native.invalid/api/v1/session", nil)
+	if resp, err := backend.RoundTrip(req); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/session resp=%v err=%v", resp, err)
+	}
 	if st, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "shutdown"}); apiErr != nil || st.Active {
 		t.Fatalf("shutdown st=%+v err=%v", st, apiErr)
 	}
