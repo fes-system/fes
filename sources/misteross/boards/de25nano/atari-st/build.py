@@ -50,8 +50,8 @@ SOURCES = ({BOARD + "atari-st/" + name for name in LOCAL_FILES} |
                                                     "st_io.sv")} |
            {CPU + name for name in CPU_FILES + ("fx68k.sv",)} |
            {SDRAM,
-            BOARD + "pc386/fes_de25_hps_window_control.v",
-            BOARD + "pc386/generated/fes_de25_hps_window.vh",
+            BOARD + "shared-rtl/fes_de25_hps_window_control.v",
+            BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
             COMMON + "rtl/fes_hps_ddr_guard.v",
             "sources/misteross/cores/fes-common/rtl/ay/zonx_ay.v"})
 
@@ -74,9 +74,9 @@ def component_files(sources):
         files[name] = sources[BOARD + "atari-st/" + name]
     for name in SHARED_FILES + WINDOW_SHARED_FILES:
         files[name] = sources[BOARD + "shared-rtl/" + name]
-    files["fes_de25_hps_window_control.v"] = sources[BOARD + "pc386/fes_de25_hps_window_control.v"]
+    files["fes_de25_hps_window_control.v"] = sources[BOARD + "shared-rtl/fes_de25_hps_window_control.v"]
     files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]
-    files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "pc386/generated/fes_de25_hps_window.vh"]
+    files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "shared-rtl/generated/fes_de25_hps_window.vh"]
     for name in MACHINE_FILES:
         files[name] = sources[CORE + name]
     for name in CPU_FILES:

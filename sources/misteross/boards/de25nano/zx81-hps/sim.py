@@ -101,7 +101,6 @@ def run_min_standard():
     output, _ = prepare("min-standard")
     adapted = [output / "zx81_dpram.v", output / "zx81_tape_store.v"]
     scanout = HERE.parent / "scanout"
-    pc386 = HERE.parent / "pc386"
     # 1. Unit-test fes_zx81_raw_capture (PAL 270, NTSC 254->270 pad, FAST skip).
     raw_dir = output / "raw-capture"
     raw_dir.mkdir()
@@ -122,7 +121,7 @@ def run_min_standard():
         SHARED_RTL / "fes_menu_control.v",
         SHARED_RTL / "fes_de25_raw_capture_dyn.v",
         SHARED_RTL / "fes_de25_hps_window_capture.v",
-        pc386 / "fes_de25_hps_window_control.v",
+        SHARED_RTL / "fes_de25_hps_window_control.v",
         COMMON / "rtl/fes_hps_ddr_guard.v",
         COMMON / "rtl/fes_display_cdc.v",
         scanout / "fes_de25_min_session_display.v",
@@ -143,7 +142,7 @@ def run_min_standard():
                     "--top-module", "fes_de25_zx81_min_standard", "--Mdir", str(output),
                     "-I" + str(HERE), "-I" + str(HERE / "generated"),
                     "-I" + str(COMMON / "generated"), "-I" + str(ZX81), "-I" + str(Z80),
-                    "-I" + str(scanout), "-I" + str(scanout / "generated"), "-I" + str(pc386), "-I" + str(pc386 / "generated"),
+                    "-I" + str(scanout), "-I" + str(scanout / "generated"), "-I" + str(SHARED_RTL), "-I" + str(SHARED_RTL / "generated"),
                     "-CFLAGS", "-O3 -std=c++17 -I" + str(output),
                     *map(str, sources), str(HERE / "min_standard_tb.cpp")], cwd=ROOT, check=True)
     started = time.monotonic()
