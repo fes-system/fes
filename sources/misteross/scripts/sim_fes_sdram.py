@@ -129,6 +129,21 @@ def cases(tier):
                                 'de25-board', 'de25-board', entry['clk_ps'], burst=burst,
                                 open_row=open_row, de25_phy=1,
                                 override=de25_phy(entry, BANK_LOW=0 if open_row else 1)))
+    # The sweep PHY (fes_sdram_de25_sweep) at 100 MHz, CAS 2, against a word
+    # held for one clock centred 17.5 ns after the chip edge that launches it:
+    # 32.5 ns, 3 clocks and a quarter, after the READ's edge. Samples inside
+    # that clock, on each phase path (early fall, rise, late fall) and both
+    # whole-clock settings, read every word; samples outside it read the
+    # neighbouring word.
+    for steps, expect in ((180, 'pass'), (196, 'pass'), (208, 'pass'), (216, 'pass'),
+                          (232, 'pass'), (236, 'pass'), (170, 'mismatch'), (246, 'mismatch')):
+        clock, phase = divmod(steps, DE25_STEPS)
+        if tier == 'smoke' and steps not in (180, 208, 232, 246):
+            continue
+        out.append(case(f'de25-sweep-s{steps}-{expect}', 'de25-board', 'de25-board', 10000,
+                        de25_phy=2, expect=expect, ops=None if expect == 'pass' else 2000,
+                        override={'CAS': 2, 'READ_SAMPLE_PS': 17500, 'SWEEP_PHASE': phase,
+                                  'SWEEP_CLOCK': clock}))
     # PHY depth and burst corners at the common DE10 rate.
     for burst, out_regs, in_regs in ((1, 0, 0), (2, 0, 1), (8, 2, 1)):
         if tier == 'smoke' and burst != 8:
@@ -229,7 +244,10 @@ def parameters(spec, parts, boards):
     if spec['de25_phy']:
         # The capture clock rises at the step nearest its phase after clk.
         params['STEPS'] = DE25_STEPS
-        cap_step = round(params.get('CAPTURE_PS', clk // 2) * DE25_STEPS / clk) % DE25_STEPS
+        if spec['de25_phy'] == 2:
+            cap_step = params['SWEEP_PHASE']
+        else:
+            cap_step = round(params.get('CAPTURE_PS', clk // 2) * DE25_STEPS / clk) % DE25_STEPS
         defines.update(STEPS=DE25_STEPS, CAP_STEP=cap_step or DE25_STEPS)
     return params, defines
 
@@ -242,7 +260,7 @@ def run(spec, verilator, parts, boards, output_root):
     output = output_root / spec['name']
     output.mkdir(parents=True, exist_ok=True)
     cflags = '-std=c++17 -O2 ' + ' '.join(f'-D{k}={v}' for k, v in defines.items())
-    rtl = {name: RTL / name for name in ('fes_sdram.v', 'fes_sdram_de25.v')}
+    rtl = {name: RTL / name for name in ('fes_sdram.v', 'fes_sdram_de25.v', 'fes_sdram_de25_sweep.v')}
     if spec['mutate']:
         old, new, count, *target = spec['mutate']
         target = target[0] if target else 'fes_sdram.v'
