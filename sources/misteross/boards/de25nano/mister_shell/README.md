@@ -1,4 +1,4 @@
-# DE25 MiSTer shell (`fes.mister-shell` 1.4)
+# DE25 MiSTer shell (`fes.mister-shell` 1.5)
 
 This shell runs an upstream-shaped MiSTer core on the DE25-Nano. The core
 keeps its own `emu` module and its `hps_io`. The shell stands in for
@@ -172,7 +172,18 @@ A port must meet all of these:
   core's clocks near where one HVIO IOPLL on `CLK_50M` puts them; NES comes to
   24.5 ppm (NTSC) and 14.1 ppm (PAL). A setting still more than 200 ppm off is
   refused.
-  These wrapper renames are the only edits the shell makes to a port's
+- A port may carry a second PLL module, `pll2` in `rtl/pll2.v` and
+  `rtl/pll2/` (1.5), with exactly one instance and the same rules. The shell
+  renames it to `fes_mister_core_pll2` and plans its IOPLLs on their own
+  (`fes_mister_core_pll2_s1`, `_s2`, `_hvio`), so a core can retune one clock
+  without stopping the others: PSX retunes its video clock between NTSC
+  (53.693175 MHz), PAL (53.203425 MHz) and fast forward (85 MHz) while its
+  CPU clocks run on. One of `pll` and `pll2` at most has reconfig ports, and
+  the core's one `pll_cfg` retunes it; `fes/pll_reconfig_profiles.json` and
+  `--reconfig-profiles` describe that module's settings. `--pll-mode` and the
+  SDRAM table's `controller_clock` refer to `pll`. `build.py plan` prints
+  each module's plan.
+- These wrapper renames are the only edits the shell makes to a port's
   source.
 - A core that drives `SDRAM_*` forwards `SDRAM_CLK`
   through exactly one `altddio_out`, width 1 with `datain_h` 0 and
@@ -213,7 +224,7 @@ The farm producer is `../producers/build_mister_port_package.py`. It reads
 `fes/port.toml` and the licence gate, and calls `authenticate`,
 `create_build_record(..., port=...)` and `build_port` here. The build
 record's `parameters.port` is the port's provenance. The package manifest
-names ABI `fes.mister-shell` 1.4 and the shell's interfaces. Its build
+names ABI `fes.mister-shell` 1.5 and the shell's interfaces. Its build
 record's `guest_memory` is `board-sdram` for a core that drives `SDRAM_*` and
 `core-block-ram` otherwise. The runtime runs a package on any image of the
 same major whose VERSION minor is at least the one the package declares.
