@@ -88,7 +88,7 @@ MINIMAL_SOURCES = {
     'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard.v': '3ceccdc7d5196fdc58b787367a4425ce132e84fd699d6fb88fb46575f3eefda7',
     'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard_hw.tcl': 'c5eac12e8ed541495044629348d2749be7ada74a62d5354a069b56763f340c9c',
     'boards/de25nano/zx81-hps/standard-min-clocks.sdc': '7b6f64db6de79aabf8f7801077f45707458d945c1fcf4547caaec02500c54c41',
-    'boards/de25nano/zx81-hps/min_build.py': 'e4f9e7799091f0980424f1df01b1ab9b43d6754e33b00a8f9274060871d28433',
+    'boards/de25nano/zx81-hps/min_build.py': '4094085e2d0565712fea33ade076e5f9b796734401a116d8a65ebccc1474b861',
 }
 MINIMAL_STAGED_NAMES = {
     'boards/de25nano/zx81-hps/standard-min-clocks.sdc': 'standard-clocks.sdc',
