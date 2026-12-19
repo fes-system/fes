@@ -505,6 +505,8 @@ NES_FONT = {
     "L": [0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x7E, 0x00],
     "P": [0x7C, 0x66, 0x66, 0x7C, 0x60, 0x60, 0x60, 0x00],
     "T": [0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00],
+    "B": [0x7C, 0x66, 0x66, 0x7C, 0x66, 0x66, 0x7C, 0x00],
+    "G": [0x3C, 0x66, 0x60, 0x6E, 0x66, 0x66, 0x3E, 0x00],
 }
 
 
@@ -629,6 +631,56 @@ def snes_text_rom(message: str) -> bytes:
     return bytes(rom)
 
 
+def gba_text_rom(message: str) -> bytes:
+    """A 128 KiB GBA cartridge that shows `message` in black 16x16 letters
+    across the middle of a white 240x160 screen, laid out as nes_text_rom lays
+    out its message (each letter its 8x8 glyph doubled).
+
+    The program sets bitmap mode 3 with BG2 on, copies the 240x160 15-bit
+    picture from ROM offset 0x200 into VRAM a word at a time and idles. Its
+    header holds no Nintendo logo: the core's open-source BIOS does not check
+    one. Assembled from ARM source; ROM offset 0 is 0x08000000.
+    """
+    if len(message) > 15:
+        raise ValueError("a GBA text line holds 15 letters")
+    white, black = 0x7FFF, 0x0000
+    picture = [[white] * 240 for _ in range(160)]
+    left = (240 - 16 * len(message)) // 2
+    for i, letter in enumerate(message):
+        if letter == " ":
+            continue
+        glyph = NES_FONT[letter]
+        for y in range(16):
+            for x in range(16):
+                if (glyph[y // 2] >> (7 - x // 2)) & 1:
+                    picture[72 + y][left + 16 * i + x] = black
+    code = bytes.fromhex("".join(struct.pack("<I", word).hex() for word in (
+        0xE3A00301,  # 080000C0: mov r0, #0x04000000
+        0xE3A01B01,  # 080000C4: mov r1, #0x400
+        0xE3811003,  # 080000C8: orr r1, r1, #3: DISPCNT = mode 3, BG2 on
+        0xE1C010B0,  # 080000CC: strh r1, [r0]
+        0xE3A00406,  # 080000D0: mov r0, #0x06000000: VRAM
+        0xE3A01302,  # 080000D4: mov r1, #0x08000000
+        0xE2811C02,  # 080000D8: add r1, r1, #0x200: the picture
+        0xE3A02B4B,  # 080000DC: mov r2, #0x12C00: 240 x 160 x 2 bytes
+        0xE4913004,  # 080000E0: ldr r3, [r1], #4
+        0xE4803004,  # 080000E4: str r3, [r0], #4
+        0xE2522004,  # 080000E8: subs r2, r2, #4
+        0x1AFFFFFB,  # 080000EC: bne 080000E0
+        0xEAFFFFFE,  # 080000F0: b 080000F0
+    )))
+    rom = bytearray(0x20000)
+    rom[0:4] = struct.pack("<I", 0xEA00002E)        # 08000000: b 080000C0
+    rom[0xA0:0xAC] = b"FES TEXT".ljust(12, b"\0")   # title
+    rom[0xAC:0xB0] = b"FEST"                         # game code
+    rom[0xB0:0xB2] = b"00"                           # maker
+    rom[0xB2] = 0x96                                 # fixed value
+    rom[0xBD] = (-(sum(rom[0xA0:0xBD]) + 0x19)) & 0xFF  # header complement
+    rom[0xC0:0xC0 + len(code)] = code
+    struct.pack_into("<38400H", rom, 0x200, *[pixel for row in picture for pixel in row])
+    return bytes(rom)
+
+
 NES_PAL_TEXT = "FES NES PAL"
 NES_NTSC_TEXT = "FES NES NTSC"
 
@@ -740,6 +792,7 @@ FIXTURES = {
     "nes-fes-pal.nes": nes_region_rom,
     "nes-240p-suite.nes": nes_240p_suite,
     "snes-fes-text.sfc": lambda: snes_text_rom("FES SNES OK"),
+    "gba-fes-text.gba": lambda: gba_text_rom("FES GBA OK"),
 }
 
 
