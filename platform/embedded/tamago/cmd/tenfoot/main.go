@@ -161,12 +161,12 @@ func (p *framePlatform) Next(ctx context.Context) (tenfoot.PlatformInput, error)
 			if closeConsole {
 				p.app.CloseConsole(now)
 			}
-			return tenfoot.PlatformInput{At: now}, ctx.Err()
-		}
-		var err error
-		events, err = p.keyboard.Poll()
-		if err != nil {
-			return tenfoot.PlatformInput{}, fmt.Errorf("USB keyboard: %w", err)
+		} else {
+			var err error
+			events, err = p.keyboard.Poll()
+			if err != nil {
+				return tenfoot.PlatformInput{}, fmt.Errorf("USB keyboard: %w", err)
+			}
 		}
 	} else if p.app != nil && p.app.ConsoleOpen() {
 		var raw []byte
@@ -188,7 +188,6 @@ func (p *framePlatform) Next(ctx context.Context) (tenfoot.PlatformInput, error)
 		if closeConsole {
 			p.app.CloseConsole(now)
 		}
-		return tenfoot.PlatformInput{At: now}, ctx.Err()
 	} else if p.localShell != nil {
 		if event, ok := p.uartDecoder.Flush(now); ok {
 			events = append(events, event)
