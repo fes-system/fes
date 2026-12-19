@@ -361,6 +361,85 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
             with self.subTest(bad=bad[:120]), self.assertRaises(producer.BuildError):
                 min_scanout_findings.findings(self.root, bad)
 
+    def test_admits_single_row_cdc_50001_subset_for_menu_and_standard_core(self):
+        std_sdc = Path(__file__).resolve().parents[1] / 'boards/de25nano/zx81-hps/standard-min-clocks.sdc'
+        proof = {
+            'vendor_hdmi_reference': {'policy': producer.async_inputs.vendor_reference.POLICY,
+                                      'independent_pcb_timing_qualified': False},
+            'output_reset_review': {'finding': {'id': 'RDC-50003', 'violations': 1}},
+        }
+        for standard_core in (False, True):
+            prefix = min_scanout_findings.STANDARD_BASE if standard_core else min_scanout_findings.BASE
+            rows_50001, _, _ = min_scanout_findings._expected_rows(prefix)
+            _, cdc_50008, cdc_50102 = _format_cdc_sections(prefix)
+            if standard_core:
+                (self.mailbox / 'standard-clocks.sdc').write_bytes(std_sdc.read_bytes())
+                record = {
+                    'format': 2,
+                    'recipe': 'boards/de25nano/producers/build_zx81_package.py',
+                    'parameters': {
+                        'core_id': 'fes.zx81',
+                        'standard_core': True,
+                        'minimal_scanout': True,
+                        'minimal_scanout_cdc_review_policy': min_scanout_findings.POLICY,
+                    },
+                    'source_inputs': {
+                        'boards/de25nano/scanout/fes_de25_min_scanout.v': _sha(self.rtl_src),
+                        'boards/de25nano/scanout/clocks_min.sdc': _sha(self.sdc_src),
+                        'boards/de25nano/zx81-hps/standard-min-clocks.sdc': _sha(std_sdc),
+                    },
+                }
+                (self.root.parent / 'build-inputs.json').write_text(json.dumps(record))
+            else:
+                self.write_record()
+
+            for single_row in rows_50001:
+                section = (
+                    '\t\tFAIL\nSeverity:\t\tHigh\nNumber of violations:\t1\n'
+                    '; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ;\n'
+                    '; ' + ' ; '.join(min_scanout_findings.CDC_50001_HEADER) + ' ;\n'
+                    '; ' + ' ; '.join(single_row) + ' ;\n'
+                )
+                drc = 'Status:' + '\nStatus:'.join((section, cdc_50008, cdc_50102))
+                entries = min_scanout_findings.findings(self.root, drc)
+                self.assertEqual([e['id'] for e in entries], ['CDC-50001', 'CDC-50008', 'CDC-50102'])
+                self.assertEqual(entries[0]['violations'], 1)
+                self.assertEqual([c['source_nodes'] for c in entries[0]['crossings']], [single_row[0]])
+                if not standard_core:
+                    full_drc = _replace_section(self.minimal_signoff_report(), 'CDC-50001', section)
+                    full_drc = re.sub(r'(?m)^(; CDC-50001 - [^;]+; High\s*;)\s*\d+\s*;', r'\g<1> 1 ;', full_drc)
+                    (self.reports / 'golden_top.tq.drc.signoff.rpt').write_text(full_drc)
+                    with mock.patch.object(producer.async_inputs, 'verify', return_value=proof):
+                        evidence = producer.timing_evidence(self.root, async_review='unit-wiring')
+                    self.assertTrue(evidence['package_timing_admission'])
+                    self.assertEqual(evidence['unreviewed_failed_rules'], 0)
+                    [c50001] = [r for r in evidence['reviewed_findings'] if r['id'] == 'CDC-50001']
+                    self.assertEqual(c50001['violations'], 1)
+
+            # Fail closed on empty FAIL table, duplicate rows, unknown row, or waived row.
+            dup_row = rows_50001[1]
+            unknown_row = (prefix + 'frame_complete_ok_pix', prefix + 'frame_complete_ok_cap',
+                           min_scanout_findings.PIXEL_CLOCK, min_scanout_findings.SYS_CLOCK,
+                           'Asynchronous transfer', '')
+            waived_row = (*rows_50001[0][:-1], 'Yes')
+            for bad_rows in (
+                (),
+                (dup_row, dup_row),
+                (rows_50001[0], unknown_row),
+                (waived_row,),
+            ):
+                body = ''.join('; ' + ' ; '.join(row) + ' ;\n' for row in bad_rows)
+                bad_sec = (
+                    f'\t\tFAIL\nSeverity:\t\tHigh\nNumber of violations:\t{len(bad_rows)}\n'
+                    '; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ;\n'
+                    '; ' + ' ; '.join(min_scanout_findings.CDC_50001_HEADER) + ' ;\n'
+                    + body
+                )
+                bad_drc = 'Status:' + '\nStatus:'.join((bad_sec, cdc_50008, cdc_50102))
+                with self.subTest(standard_core=standard_core, bad_rows=bad_rows), self.assertRaises(
+                        producer.BuildError):
+                    min_scanout_findings.findings(self.root, bad_drc)
+
     def test_sdc_files_keep_exact_24_reg_frame_end_meta_and_optional_ack_guard(self):
         scanout = Path(__file__).resolve().parents[1] / 'boards/de25nano/scanout'
         rtl = (scanout / 'fes_de25_min_scanout.v').read_text()

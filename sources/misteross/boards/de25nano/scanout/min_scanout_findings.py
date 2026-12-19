@@ -178,16 +178,25 @@ def _bind_compiled_sources(directory, record):
     return digests
 
 
-def _verify_rule_table(drc, rule, expected_header, expected_rows, qualifiers):
+def _verify_rule_table(drc, rule, expected_header, expected_rows, qualifiers, *, allow_subset=False):
     header, rows = machine_findings.table(drc, rule)
     _require(header == expected_header, rule + ' detail columns changed')
-    _require(len(rows) == len(expected_rows), f'{rule} expected {len(expected_rows)} rows, got {len(rows)}')
     _require(all(not r[-1] for r in rows), rule + ' findings must not be waived')
     actual_tuples = [tuple(r) for r in rows]
-    _require(len(set(actual_tuples)) == len(expected_rows) and set(actual_tuples) == set(expected_rows),
-             rule + ' rows differ from reviewed minimal scanout crossings')
+    actual_set = set(actual_tuples)
+    if allow_subset:
+        _require(1 <= len(rows) <= len(expected_rows),
+                 f'{rule} expected 1..{len(expected_rows)} rows, got {len(rows)}')
+        _require(len(actual_set) == len(rows) and actual_set <= set(expected_rows),
+                 rule + ' rows differ from reviewed minimal scanout crossings')
+        selected_rows = [row for row in expected_rows if row in actual_set]
+    else:
+        _require(len(rows) == len(expected_rows), f'{rule} expected {len(expected_rows)} rows, got {len(rows)}')
+        _require(len(actual_set) == len(expected_rows) and actual_set == set(expected_rows),
+                 rule + ' rows differ from reviewed minimal scanout crossings')
+        selected_rows = expected_rows
     result = []
-    for row in expected_rows:
+    for row in selected_rows:
         entry = {
             'source_nodes': row[0],
             'synchronization_nodes': row[1],
@@ -246,10 +255,11 @@ def findings(directory, drc):
                 prefix + 'frame_started_ok_pix': FRAME_STATUS_QUALIFIER,
                 prefix + 'frame_underflow_pix': FRAME_STATUS_QUALIFIER,
             },
+            allow_subset=True,
         )
         result.append({
             'id': 'CDC-50001',
-            'violations': len(rows_50001),
+            'violations': len(single_bit_crossings),
             'basis': POLICY,
             'compiled_files_sha256': digests,
             'crossings': single_bit_crossings,

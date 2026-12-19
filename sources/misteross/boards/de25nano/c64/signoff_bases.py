@@ -120,12 +120,15 @@ BASES = (
      'qualifier': WINDOW_FAULT,
      'match': {0: nodes(WINDOW + r'fault_launch\[\d+\]'), 1: nodes(WINDOW + r'machine_fault\[\d+\]'),
                2: re.escape(MACHINE), 3: re.escape(SYS)}},
-    {'rule': 'CDC-50001', 'name': 'min-scanout-frame-started-ok', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+    # Quartus reports these two status crossings in some fits and treats them as
+    # synchronised in others; each is reviewed for 0 or 1 rows while clocks_min.sdc
+    # bounds both (Deano, 16-17 Dec 2026; #548).
+    {'rule': 'CDC-50001', 'name': 'min-scanout-frame-started-ok', 'count': 1, 'minimum': 0, 'sdc': MIN_SCANOUT_SDC,
      'qualifier': MIN_SCANOUT_FRAME_STATUS,
      'match': {0: nodes(MIN_SCANOUT_MEM + 'frame_started_ok_pix'),
                1: nodes(MIN_SCANOUT_MEM + 'frame_started_ok_cap'),
                2: re.escape(PIXEL), 3: re.escape(SYS)}},
-    {'rule': 'CDC-50001', 'name': 'min-scanout-frame-underflow', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+    {'rule': 'CDC-50001', 'name': 'min-scanout-frame-underflow', 'count': 1, 'minimum': 0, 'sdc': MIN_SCANOUT_SDC,
      'qualifier': MIN_SCANOUT_FRAME_STATUS,
      'match': {0: nodes(MIN_SCANOUT_MEM + 'frame_underflow_pix'),
                1: nodes(MIN_SCANOUT_MEM + 'frame_underflow_cap'),
