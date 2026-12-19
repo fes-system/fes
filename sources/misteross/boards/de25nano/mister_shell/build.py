@@ -123,7 +123,7 @@ PORT_SDC = "config/port-sdc"
 PORT_SDRAM = "config/port-sdram"
 SDRAM_TABLE_KEYS = {"version", "cas_latency", "read_clock", "controller_clock"}
 # The board's two ISSI IS42VM16320G-6BLI chips (data sheet Rev. 0A, Table 11;
-# the de25-board entry in cores/fes-common/rtl/sdram/parts.toml, which
+# the de25-board entry in the shared SDRAM part table, parts.toml, which
 # test_build.py keeps equal; docs/de25-sdram.md): by CAS latency, the shortest
 # clock period tCK and the longest access time from the clock tAC. Data-out
 # hold tOH >= 2.5 ns at either latency.
