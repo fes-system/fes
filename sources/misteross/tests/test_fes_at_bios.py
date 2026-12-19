@@ -141,10 +141,10 @@ class Machine:
 
 
 @contextlib.contextmanager
-def machine(rom, disk=None, cpu='pentium', *, instruction_clock=False):
+def machine(rom, disk=None, cpu='pentium', *, instruction_clock=False, ram_mib=16):
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
-        command = bios.qemu_command(work, rom, disk, cpu)
+        command = bios.qemu_command(work, rom, disk, cpu, ram_mib=ram_mib)
         command += ['-display', 'none', '-rtc', 'base=1995-08-24T09:30:00',
                     '-qmp', 'stdio', '-debugcon', f'file:{work}/guest.log']
         if instruction_clock:
@@ -202,6 +202,14 @@ class BootTest(unittest.TestCase):
             pc.wait('to enter SETUP')
             pc.keys('f2')
             pc.wait('[Off]')
+
+    def test_32mib_ram(self):
+        with machine(self.rom, self.disk, ram_mib=32) as pc:
+            post = pc.wait('to enter SETUP')
+            self.assertIn('32768K', post)
+            self.assertIn('31744K', post)
+            pc.keys('ret')
+            self.assertEqual(pc.guest_report(), 'AT BIOS PASS')
 
     def test_video(self):
         from scripts import pc386_wfw as screens

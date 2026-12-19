@@ -75,12 +75,12 @@ def simulation_rom(output=BUILD, download=False, jobs=4, *, pinned=False):
     return path
 
 
-def qemu_command(work, rom, disk, cpu='pentium'):
+def qemu_command(work, rom, disk, cpu='pentium', ram_mib=16):
     """Supply the VGA option ROM by name and map it into ISA memory before POST."""
     vga = work / 'vgabios.bin'
     vga.symlink_to(rom.resolve().with_name('fes-vga.bin'))
     command = ['qemu-system-i386', '-L', str(work), '-nodefaults', '-machine', 'isapc',
-               '-cpu', cpu + ',-apic', '-m', '16M', '-vga', 'std', '-bios', str(rom),
+               '-cpu', cpu + ',-apic', '-m', f'{ram_mib}M', '-vga', 'std', '-bios', str(rom),
                '-device', f'loader,file={vga},addr=0xc0000,force-raw=on']
     if disk:
         command += ['-drive', f'file={disk},format=raw,if=ide,snapshot=on']

@@ -72,7 +72,9 @@ module pc386_system #(
     parameter bit VBE = 1'b0,
     // Optional set-associative DDR port 0 read cache (2^L2_INDEX_BITS sets * L2_WAYS * 32 bytes; 0 = off).
     parameter integer L2_INDEX_BITS = 0,
-    parameter integer L2_WAYS = 1
+    parameter integer L2_WAYS = 1,
+    // Guest physical RAM size in MiB (power of two: 16, 32, or 64 MiB).
+    parameter integer RAM_MIB = 32
 ) (
     input wire clk, pixel_clk, pixel_locked,
     // The HPS's GP mailbox
@@ -416,8 +418,8 @@ module pc386_system #(
         .mouse_valid(mouse_valid), .mouse_dx(mouse_dx[7:0]),
         .mouse_dy(mouse_dy[7:0]), .mouse_buttons(mouse_buttons), .mouse_ready(mouse_ready),
         .controller_buttons(controller_buttons),
-        // 640 KiB and 15 MiB of extended memory: 16 MiB of RAM, ram_top below.
-        .base_kib(16'd640), .extended_kib(16'd15360), .above16m_64k(16'd0),
+        // 640 KiB base memory, extended memory up to 16 MiB, and 64 KiB blocks above 16 MiB.
+        .base_kib(16'd640), .extended_kib(EXTENDED_KIB), .above16m_64k(ABOVE16M_64K),
         .sb_base_high(sb_base_high), .sb_irq(sb_irq), .sb_dma(sb_dma), .ems_pages(EMS_PAGES), .cmos_busy(cmos_busy),
         // The i386dx+387 identity, off in the package until slice 5 of the
         // x87 phase (#1768): with it clear the CPU is a 386 with an empty
@@ -556,7 +558,9 @@ module pc386_system #(
 
     // The attribute map, 640 KiB to 1 MiB in 16 KiB slots: VGA memory MMIO,
     // the VGA and system BIOS read-only, upper RAM on, and the EMS board's
-    // frame (E0000h-EFFFFh) MMIO when it is fitted; 16 MiB of RAM.
+    // frame (E0000h-EFFFFh) MMIO when it is fitted; RAM_MIB of guest RAM.
+    localparam [15:0] EXTENDED_KIB = RAM_MIB > 16 ? 16'd15360 : 16'((RAM_MIB - 1) * 1024);
+    localparam [15:0] ABOVE16M_64K = RAM_MIB > 16 ? 16'((RAM_MIB - 16) * 16) : 16'd0;
     localparam [47:0] ATTR_UPPER = {{4{2'd1}}, {4{EMS_PAGES != 8'd0 ? 2'd2 : 2'd0}}, {6{2'd0}}, {2{2'd1}},
                                     {8{2'd2}}};
     wire [27:0] cpu_ddr_address;
@@ -606,7 +610,7 @@ module pc386_system #(
         .init_ldtr_sel(16'h0), .init_ldtr_base(32'h0), .init_ldtr_limit(32'hffff), .init_ldtr_ar(16'h0082),
         .init_ldtr_valid(1'b1), .init_tr_sel(16'h0), .init_tr_base(32'h0), .init_tr_limit(32'hffff),
         .init_tr_ar(16'h008b),
-        .a20m(a20m), .attr_upper(ATTR_UPPER), .ram_top(7'd16), .lfb(VBE), .queue16(queue16),
+        .a20m(a20m), .attr_upper(ATTR_UPPER), .ram_top(7'(RAM_MIB)), .lfb(VBE), .queue16(queue16),
         .gov_preset(gov_preset), .gov_frequency(gov_frequency), .gov_turbo(gov_turbo),
         .ddr_address(cpu_ddr_address), .ddr_burstcount(cpu_ddr_burstcount), .ddr_read(cpu_ddr_read),
         .ddr_write(cpu_ddr_write), .ddr_writedata(cpu_ddr_writedata), .ddr_byteenable(cpu_ddr_byteenable),
@@ -666,6 +670,7 @@ module pc386_system #(
         pc386_read_cache #(
             .INDEX_BITS(L2_INDEX_BITS > 0 ? L2_INDEX_BITS : 10),
             .WAYS(L2_WAYS),
+            .RAM_MIB(RAM_MIB),
             .MAX_BURST(2),
             .BANK_HIGH_INDEX(L2_WAYS > 1 ? 1'b1 : 1'b0)
         ) read_cache (
