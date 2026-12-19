@@ -608,7 +608,9 @@ class RecipeDataTest(unittest.TestCase):
         )
         document["recipes"].append(fifth)
         loaded = self.load_document(document)
-        self.assertEqual(tuple(loaded), (*recipes.FORMAT2_RECIPES, "fes.fixture"))
+        # In-tree family rows (ADR 0013) follow the registry's own rows.
+        self.assertEqual(tuple(core for core in loaded if core != "fes.fixture"), tuple(recipes.FORMAT2_RECIPES))
+        self.assertIn("fes.fixture", loaded)
         self.assertEqual(loaded["fes.fixture"], recipes.Format2Recipe(**fifth))
         with patch.object(recipes, "FORMAT2_RECIPES", loaded):
             # The same invariants used for the real registry must accept a

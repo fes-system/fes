@@ -43,9 +43,14 @@ core_id = "fes.spectrum"
 board = "de25-nano"
 # ... same schema as config/core-recipes.toml
 
-[simulations]      # family name -> make targets (scripts/ci_simulations.py form)
-spectrum = ["sim-fes-spectrum-smoke"]
+[simulations.spectrum]   # simulation family -> make targets per CI tier
+full = ["sim-fes-spectrum"]          # nightly and manual runs
+smoke = ["sim-fes-spectrum-smoke"]   # pull requests; optional, defaults to full
 ```
+
+Every listed core needs at least one recipe, and every recipe names a listed
+core. `scripts/ci_simulations.py` takes each simulation family's targets from
+here; a family name it also declares itself is refused.
 
 The catalog spec rows (`config/catalog-v2/official.toml`), the port-style
 signoff and SDC tables, and the conformance rows stay in fes. The catalog
@@ -91,7 +96,10 @@ Each step is its own fes PR:
    rows in `config/core-recipes.toml` and its entries in
    `scripts/ci_simulations.py` are read from
    `sources/misteross/cores/fes-spectrum/fes/core.toml`, which has the same
-   schema as above minus `fes_ref`.
+   schema as above minus `fes_ref`. The registry names each in-tree family
+   file in its top-level `families` list, so a producer under the read audit
+   reads named files and never lists directories
+   (`sources/misteross/scripts/core_family.py`).
 4. **Assembly tool and native rows.** `scripts/native_core.py`,
    `config/cores.toml` accepts `origin = "native"`, and the farm builds
    native cells. Tests use a throwaway local repository.
