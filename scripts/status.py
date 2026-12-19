@@ -163,7 +163,12 @@ def locks(root):
         try:
             raw = committed_bytes(root, 'config/core-recipes.toml') if selected else regular_bytes(root / 'config/core-recipes.toml')
             registry = tomllib.loads(raw.decode())
-            for recipe in registry['recipes']:
+            family_rows = []
+            for name in registry.get('families', []):
+                paths.add(name)
+                data = committed_bytes(root, name) if selected else regular_bytes(root / name)
+                family_rows.extend(tomllib.loads(data.decode()).get('recipes', []))
+            for recipe in [*registry['recipes'], *family_rows]:
                 lock = Path(recipe['lock_path'])
                 if lock.is_absolute() or '..' in lock.parts:
                     raise ValueError('unsafe recipe lock path')

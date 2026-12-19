@@ -1,4 +1,9 @@
-"""DE25 HDMI+PR persona definition and source staging for ZX Spectrum (0xc0030006)."""
+"""DE25 HDMI+PR persona definition and source staging for ZX Spectrum (0xc0030006).
+
+The Spectrum family owns this directory (ADR 0013): the persona wrapper, its
+SDC and the tape store live here, not in the shell's hdmi_pr_shell directory.
+The family's fes/core.toml names this module so the shell build finds it.
+"""
 from __future__ import annotations
 
 import importlib.util
@@ -7,7 +12,7 @@ import shutil
 
 
 def _load_common():
-    path = Path(__file__).resolve().parent / "_common.py"
+    path = Path(__file__).resolve().parents[2] / "producers/hdmi_pr_personas/_common.py"
     spec = importlib.util.spec_from_file_location("de25_hdmi_pr_personas_common", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -20,6 +25,8 @@ SHELL_RTL = _common.SHELL_RTL
 ROOT = _common.ROOT
 load = _common.load
 
+HERE = Path(__file__).resolve().parent
+
 PERSONA_ID = "spectrum"
 SPEC = {
     "hardware_id": 0xc0030006,
@@ -28,9 +35,6 @@ SPEC = {
     "entity": "hdmi_pr_realcore_slot_spectrum",
 }
 SHELL_FILES = (
-    "spectrum_pr_tape_store.v",
-    "persona_spectrum_wrapper.v",
-    "persona_spectrum_b2.sdc",
     "fes_pr_computer_mailbox.v",
     "fes_pr_firmware_upload.v",
 )
@@ -38,6 +42,7 @@ SHELL_FILES = (
 
 def source_roots() -> set[str]:
     return {
+        "boards/de25nano/spectrum/hdmi_pr_persona",
         "boards/de25nano/spectrum/derive.py",
         "boards/de25nano/shared-rtl/fes_computer_mailbox.v",
         "boards/de25nano/shared-rtl/fes_firmware_upload.v",
@@ -173,11 +178,11 @@ def stage_sources(project: Path, output: Path) -> str:
         spec_rtl / "spectrum_upd765.sv",
         spec_rtl / "spectrum_keyboard.v",
         spec_rtl / "spectrum_audio.v",
-        SHELL_RTL / "spectrum_pr_tape_store.v",
+        HERE / "spectrum_pr_tape_store.v",
         SHELL_RTL / "fes_pr_computer_mailbox.v",
         SHELL_RTL / "fes_pr_firmware_upload.v",
-        SHELL_RTL / "persona_spectrum_wrapper.v",
-        SHELL_RTL / "persona_spectrum_b2.sdc",
+        HERE / "persona_spectrum_wrapper.v",
+        HERE / "persona_spectrum_b2.sdc",
     ):
         shutil.copyfile(rel, dst / rel.name)
 
