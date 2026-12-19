@@ -31,6 +31,8 @@ class CoreFamilyTest(unittest.TestCase):
                           ("fes.spectrum-plus3", "de10-nano"), ("fes.spectrum128", "de10-nano")])
         self.assertEqual(core_family.simulations(registry, FES),
                          {"spectrum": {"full": ("sim-fes-spectrum",), "smoke": ("sim-fes-spectrum-smoke",)}})
+        self.assertEqual(core_family.hdmi_pr_personas(registry, FES),
+                         ["boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py"])
 
     def test_refuses_malformed_files_and_lists(self):
         good = ('version = 1\nfamily = "demo"\ncores = ["fes.demo"]\n'
@@ -40,7 +42,11 @@ class CoreFamilyTest(unittest.TestCase):
             listed = self.write(root, "demo", good)
             self.assertEqual(core_family.recipes({"families": [listed]}, root), [{"core_id": "fes.demo"}])
             for name, text, message in (
-                    ("fes_ref", 'fes_ref = "x"\n' + good, "fields must be exactly"),
+                    ("fes_ref", 'fes_ref = "x"\n' + good, "fields must be"),
+                    ("persona dir", 'hdmi_pr_personas = ["boards/de25nano/other/hdmi_pr_persona/persona_demo.py"]\n' + good,
+                     "hdmi_pr_personas must list"),
+                    ("persona name", 'hdmi_pr_personas = ["boards/de25nano/demo/persona_demo.py"]\n' + good,
+                     "hdmi_pr_personas must list"),
                     ("family", good.replace('family = "demo"', 'family = "other"'), "belongs in"),
                     ("unlisted", good + '[[recipes]]\ncore_id = "fes.other"\n', "does not list"),
                     ("no recipe", good.replace('["fes.demo"]', '["fes.demo", "fes.demo2"]'), "have no recipe"),

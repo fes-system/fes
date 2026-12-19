@@ -5,6 +5,8 @@
 version = 1
 family = "spectrum"
 cores = ["fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3", "fes.pentagon"]
+# DE25 HDMI+PR shell personas this family supplies (paths from sources/misteross).
+hdmi_pr_personas = ["boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py"]
 
 [simulations.spectrum]
 full = ["sim-fes-spectrum"]

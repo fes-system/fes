@@ -37,6 +37,8 @@ version = 1
 family = "spectrum"
 fes_ref = "<40-hex fes-system/fes commit>"   # what it builds against
 cores = ["fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3", "fes.pentagon"]
+# optional: DE25 HDMI+PR shell persona modules (paths from sources/misteross)
+hdmi_pr_personas = ["boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py"]
 
 [[recipes]]        # the family's rows, moved from config/core-recipes.toml
 core_id = "fes.spectrum"
@@ -86,9 +88,15 @@ Each step is its own fes PR:
    - `boards/de25nano/shared-rtl/fes_spectrum_core.v` and
      `fes_spectrum_firmware_rom.v` (move them under `boards/de25nano/spectrum/`)
    - the HDMI PR persona files `hdmi_pr_shell/persona_spectrum_*`,
-     `spectrum_pr_tape_store.v` and `producers/hdmi_pr_personas/persona_spectrum.py`
-     (these move with the family, or become shell-owned if the persona is
-     generic)
+     `spectrum_pr_tape_store.v` and `producers/hdmi_pr_personas/persona_spectrum.py`.
+     Personas move with their family (Deano, 2026-12-19): they live in
+     `boards/de25nano/<family>/hdmi_pr_persona/`, the family's `fes/core.toml`
+     names each module in `hdmi_pr_personas`, and the shell build reads that
+     list. The shell still builds every persona in one sealed root project, so
+     once families have their own repositories it assembles each family at its
+     pin before building. Shell-provided helpers the personas share
+     (`fes_pr_computer_mailbox.v`, `fes_pr_firmware_upload.v`) stay in
+     `hdmi_pr_shell/`.
 2. **Split the Makefile.** The Spectrum section of `sources/misteross/Makefile`
    moves to `cores/fes-spectrum/core.mk`, which the Makefile includes.
    Behaviour does not change.
