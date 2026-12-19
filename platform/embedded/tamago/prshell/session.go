@@ -9,6 +9,7 @@ import (
 	"time"
 
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	rag "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -268,7 +269,7 @@ func (s *Session) SwitchPersonaWithFirmware(ctx context.Context, personaIDOrCore
 			s.poisoned = true
 			return s.statusLocked(), err
 		}
-		if caps&cg.FesComputerCapabilityPc386Machine != 0 {
+		if desc.ABI.ID == cg.FesComputerABIID && caps&cg.FesComputerCapabilityPc386Machine != 0 {
 			if s.hpsWindow == nil || !s.hpsWindow.IsOpen() {
 				s.poisoned = true
 				return s.statusLocked(), fmt.Errorf("%w: pc386 persona requires an open HPS DDR window", ErrInvalidRequest)
@@ -278,7 +279,7 @@ func (s *Session) SwitchPersonaWithFirmware(ctx context.Context, personaIDOrCore
 				return s.statusLocked(), err
 			}
 		}
-		if caps&cg.FesComputerCapabilityRtcWallClock != 0 {
+		if desc.ABI.ID == cg.FesComputerABIID && caps&cg.FesComputerCapabilityRtcWallClock != 0 {
 			now := s.wallClock()
 			if now.Year() < WallClockFloor.Year() {
 				now = WallClockFloor
@@ -296,10 +297,14 @@ func (s *Session) SwitchPersonaWithFirmware(ctx context.Context, personaIDOrCore
 			s.poisoned = true
 			return s.statusLocked(), err
 		}
-		progress("release", len(firmware))
-		if err := s.gp.Release(ctx); err != nil {
-			s.poisoned = true
-			return s.statusLocked(), err
+		defersReleaseForMedia := (desc.ABI.ID == rag.FesApplicationABIID && caps&rag.FesApplicationCapabilityMediaBlob != 0) ||
+			(desc.ABI.ID == rag.FesSimpleComputerABIID && caps&rag.FesSimpleComputerCapabilityMediaBlobStream != 0)
+		if !defersReleaseForMedia {
+			progress("release", len(firmware))
+			if err := s.gp.Release(ctx); err != nil {
+				s.poisoned = true
+				return s.statusLocked(), err
+			}
 		}
 		s.activeDesc = desc
 		s.hasDescriptor = true

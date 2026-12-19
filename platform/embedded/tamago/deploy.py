@@ -177,6 +177,8 @@ def build_bl31_nano_flags(args: argparse.Namespace) -> list[str]:
         "--nano-capability-observe",
         "--nano-sdm-input-transfer",
         "--nano-sdm-source-rearm",
+        "--nano-jitter",
+        "seed",
         "--nano-mac-handoff",
         "--nano-mac-table-trial",
         "--nano-mac-coexistence-trial",

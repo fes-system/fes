@@ -49,6 +49,63 @@ def source_roots() -> set[str]:
     }
 
 
+def retarget_spectrum_video_m20k(source: bytes) -> bytes:
+    """Retarget spectrum_video.v RAM hints to M20K and apply held-bank CDC crossing."""
+    replacements = (
+        (b'ramstyle = "M10K"', b'ramstyle = "M20K"', 1),
+        (b"    reg [1:0] shown_bank = 2'd2;\n"
+         b'    (* async_reg = "true" *) reg [1:0] shown_meta = 2\'d2;\n'
+         b'    (* async_reg = "true" *) reg [1:0] shown_sync = 2\'d2;\n',
+         b"    (* preserve, dont_merge *) reg [1:0] ready_code = 2'd0;\n"
+         b"    (* preserve, dont_merge *) reg [1:0] shown_code = 2'd0;\n"
+         b"    reg shown_loaded = 1'b0;\n"
+         b"    wire [1:0] shown_bank = shown_code ^ {~shown_loaded, shown_loaded};\n"
+         b'    (* async_reg = "true" *) reg shown_meta = 1\'b0;\n'
+         b'    (* async_reg = "true" *) reg shown_arrived = 1\'b0;\n'
+         b"    reg shown_taken = 1'b0;\n"
+         b"    (* preserve, dont_merge *) reg [1:0] shown_code_sys = 2'd0;\n"
+         b"    reg shown_loaded_sys = 1'b0;\n"
+         b"    wire [1:0] shown_sync = shown_code_sys ^ {~shown_loaded_sys, shown_loaded_sys};\n", 1),
+        (b"        shown_meta <= shown_bank;\n"
+         b"        shown_sync <= shown_meta;\n",
+         b"        shown_meta <= ready_seen;\n"
+         b"        shown_arrived <= shown_meta;\n"
+         b"        shown_taken <= shown_arrived;\n"
+         b"        if (shown_arrived != shown_taken) begin\n"
+         b"            shown_code_sys <= shown_code;\n"
+         b"            shown_loaded_sys <= 1'b1;\n"
+         b"        end\n", 1),
+        (b"            ready_bank <= target_bank;\n",
+         b"            ready_bank <= target_bank;\n"
+         b"            ready_code <= target_bank ^ 2'd1;\n", 1),
+        (b'    (* async_reg = "true" *) reg [2:0] ready_meta = 3\'b001;\n'
+         b'    (* async_reg = "true" *) reg [2:0] ready_sync = 3\'b001;\n',
+         b'    (* async_reg = "true" *) reg ready_meta = 1\'b0;\n'
+         b'    (* async_reg = "true" *) reg ready_sync = 1\'b0;\n'
+         b"    reg frame_last = 1'b0;\n", 1),
+        (b"        ready_meta <= {ready_toggle, ready_bank};\n"
+         b"        ready_sync <= ready_meta;\n",
+         b"        ready_meta <= ready_toggle;\n"
+         b"        ready_sync <= ready_meta;\n"
+         b"        frame_last <= h == H_TOTAL - 2'd2 && v == V_TOTAL - 1'b1;\n"
+         b"        if (ready_sync != ready_seen && frame_last) begin\n"
+         b"            ready_seen <= ready_sync;\n"
+         b"            shown_code <= ready_code;\n"
+         b"            shown_loaded <= 1'b1;\n"
+         b"        end\n", 1),
+        (b"                if (ready_sync[2] != ready_seen) begin\n"
+         b"                    ready_seen <= ready_sync[2];\n"
+         b"                    shown_bank <= ready_sync[1:0];\n"
+         b"                end\n", b"", 1),
+    )
+    out = source
+    for before, after, count in replacements:
+        if out.count(before) != count:
+            raise ValueError(f"spectrum_video PR retarget contract changed near {before!r}")
+        out = out.replace(before, after)
+    return out
+
+
 def retarget_spectrum_ula_100mhz(source: bytes) -> bytes:
     """Retarget ZX Spectrum 48K ULA from 52.224 MHz to exact 3.5 MHz on 100 MHz clk."""
     replacements = (
@@ -88,9 +145,12 @@ def stage_sources(project: Path, output: Path) -> str:
     for name in ("spectrum_machine.sv",):
         derived, _ = spec_derive.retarget_machine((spec_rtl / name).read_bytes())
         (dst / name).write_bytes(derived)
-    for name in ("spectrum_ram.v", "spectrum_video.v", "spectrum_tape.v"):
+    for name in ("spectrum_ram.v", "spectrum_tape.v"):
         derived, _ = spec_derive.retarget_ram(name, (spec_rtl / name).read_bytes())
         (dst / name).write_bytes(derived)
+    (dst / "spectrum_video.v").write_bytes(
+        retarget_spectrum_video_m20k((spec_rtl / "spectrum_video.v").read_bytes())
+    )
     (dst / "spectrum_ula.sv").write_bytes(retarget_spectrum_ula_100mhz((spec_rtl / "spectrum_ula.sv").read_bytes()))
 
     for rel in (
