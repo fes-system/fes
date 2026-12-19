@@ -388,14 +388,35 @@ class Comparison {
         ++trigonometric;
     }
 
+    static uint8_t operand_class_bits(X87Register v) {
+        const uint16_t exp = v.sign_exponent & 0x7fffu;
+        const bool sign = (v.sign_exponent >> 15) & 1u;
+        const bool zero = exp == 0 && v.significand == 0;
+        const bool normal = (v.significand >> 63) && exp != 0 && exp != 0x7fffu;
+        const bool denormal = exp == 0 && v.significand != 0;
+        const bool inf = exp == 0x7fffu && v.significand == 0x8000000000000000ull;
+        return uint8_t((sign << 4) | (zero << 3) | (normal << 2) | (denormal << 1) | inf);
+    }
+    const auto &read_reg(unsigned idx) const {
+        return ((d.rootp->pcp5_exec__DOT__floats__DOT__reg_bank >> idx) & 1u)
+            ? d.rootp->pcp5_exec__DOT__floats__DOT__bank_b[idx]
+            : d.rootp->pcp5_exec__DOT__floats__DOT__bank_a[idx];
+    }
+    void write_reg(unsigned idx, X87Register value) {
+        auto &v = ((d.rootp->pcp5_exec__DOT__floats__DOT__reg_bank >> idx) & 1u)
+            ? d.rootp->pcp5_exec__DOT__floats__DOT__bank_b[idx]
+            : d.rootp->pcp5_exec__DOT__floats__DOT__bank_a[idx];
+        v[0] = uint32_t(value.significand);
+        v[1] = uint32_t(value.significand >> 32);
+        v[2] = value.sign_exponent;
+        d.rootp->pcp5_exec__DOT__floats__DOT__register_class[idx] = operand_class_bits(value);
+    }
+
     void extended_store(X87Register source, bool empty, bool fail_upper = false) {
         prepare(0x037f);
         if (!empty) {
             both({0xd9,0xe8});
-            auto &v = d.rootp->pcp5_exec__DOT__floats__DOT__regs[7];
-            v[0] = uint32_t(source.significand);
-            v[1] = uint32_t(source.significand >> 32);
-            v[2] = source.sign_exponent;
+            write_reg(7, source);
             ref->set_x87_register(7, source);
             tick(d);
         }
@@ -436,10 +457,7 @@ class Comparison {
     void double_store(X87Register source, unsigned cw, bool pop) {
         prepare(cw);
         both({0xd9,0xe8});
-        auto &v = d.rootp->pcp5_exec__DOT__floats__DOT__regs[7];
-        v[0] = uint32_t(source.significand);
-        v[1] = uint32_t(source.significand >> 32);
-        v[2] = source.sign_exponent;
+        write_reg(7, source);
         ref->set_x87_register(7, source);
         tick(d);
         constexpr uint16_t address=0x4ffd;
@@ -474,10 +492,7 @@ class Comparison {
         prepare(0x037f);
         if (!empty) {
             both({0xd9,0xe8});
-            auto &v=d.rootp->pcp5_exec__DOT__floats__DOT__regs[7];
-            v[0]=uint32_t(source.significand);
-            v[1]=uint32_t(source.significand>>32);
-            v[2]=source.sign_exponent;
+            write_reg(7, source);
             ref->set_x87_register(7,source);
             tick(d);
         }
@@ -540,10 +555,7 @@ class Comparison {
     void integer_store(X87Register source, unsigned cw, bool word, bool pop) {
         prepare(cw);
         both({0xd9,0xe8});
-        auto &v=d.rootp->pcp5_exec__DOT__floats__DOT__regs[7];
-        v[0]=uint32_t(source.significand);
-        v[1]=uint32_t(source.significand>>32);
-        v[2]=source.sign_exponent;
+        write_reg(7, source);
         ref->set_x87_register(7,source);
         tick(d);
         const Bytes store={uint8_t(word ? 0xdf : 0xdb),uint8_t(pop ? 0x1d : 0x15),0,0x50,0,0};
@@ -605,7 +617,9 @@ class Comparison {
         for (unsigned n=0;n<8 && same;++n) {
             const unsigned at=root.pcp5_exec__DOT__floats__DOT__names[n];
             const bool valid=root.pcp5_exec__DOT__floats__DOT__valid>>at&1;
-            const auto &value=root.pcp5_exec__DOT__floats__DOT__regs[at];
+            const auto &value=((root.pcp5_exec__DOT__floats__DOT__reg_bank>>at)&1u)
+                ? root.pcp5_exec__DOT__floats__DOT__bank_b[at]
+                : root.pcp5_exec__DOT__floats__DOT__bank_a[at];
             same=valid==(((state.tag>>(2*n))&3)!=3) &&
                  (!valid || (value[0]==uint32_t(state.r[n].significand) &&
                              value[1]==uint32_t(state.r[n].significand>>32) &&
@@ -623,10 +637,7 @@ class Comparison {
         both({0xd9,0xe8});
         both({0xd9,0xe8});
         for (auto [at,value] : {std::pair<unsigned,X87Register>{7,upper},{6,top}}) {
-            auto &v=d.rootp->pcp5_exec__DOT__floats__DOT__regs[at];
-            v[0]=uint32_t(value.significand);
-            v[1]=uint32_t(value.significand>>32);
-            v[2]=value.sign_exponent;
+            write_reg(at, value);
             ref->set_x87_register(at,value);
         }
         tick(d);
@@ -680,10 +691,7 @@ class Comparison {
     void examine(const Bytes &op, X87Register source, bool empty, unsigned cw) {
         prepare(cw);
         both({0xd9,0xe8});
-        auto &v=d.rootp->pcp5_exec__DOT__floats__DOT__regs[7];
-        v[0]=uint32_t(source.significand);
-        v[1]=uint32_t(source.significand>>32);
-        v[2]=source.sign_exponent;
+        write_reg(7, source);
         ref->set_x87_register(7,source);
         tick(d);
         if (empty) both({0xdd,0xc0});
@@ -706,14 +714,14 @@ class Comparison {
         prepare(cw);
         if (!empty) {
             both({0xd9,0xe8});
-            auto &v = d.rootp->pcp5_exec__DOT__floats__DOT__regs[7];
-            v[0] = uint32_t(source.significand);
-            v[1] = uint32_t(source.significand >> 32);
-            v[2] = source.sign_exponent;
+            write_reg(7, source);
             ref->set_x87_register(7, source);
             tick(d);
         }
         both({0xd9,0xfc});
+        for (unsigned cycles = 0; d.fp_busy && cycles < 20000; ++cycles)
+            tick(d);
+        require(!d.fp_busy, "FRNDINT microsequence did not drain");
         const auto fpu = ref->x87_state();
         const auto st = fpu.r[(fpu.status >> 11) & 7];
         if (!d.fp_st0_valid || d.fp_status != fpu.status || d.fp_st0[0] != uint32_t(st.significand) ||
@@ -830,10 +838,7 @@ class Comparison {
         prepare(cw);
         if (!empty) {
             both({0xd9, 0xe8}); // FLD1 allocates physical register 7 at TOP.
-            auto &v = d.rootp->pcp5_exec__DOT__floats__DOT__regs[7];
-            v[0] = uint32_t(source.significand);
-            v[1] = uint32_t(source.significand >> 32);
-            v[2] = source.sign_exponent;
+            write_reg(7, source);
             ref->set_x87_register(7, source);
             tick(d); // settle the test-only deposit before presenting the store
         }
