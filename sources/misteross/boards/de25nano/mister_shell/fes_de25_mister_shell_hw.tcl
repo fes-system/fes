@@ -18,6 +18,7 @@ add_fileset QUARTUS_SYNTH QUARTUS_SYNTH
 set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_mister_shell
 add_fileset_file fes_de25_mister_shell.v VERILOG PATH fes_de25_mister_shell.v TOP_LEVEL_FILE
 foreach file {fes_mister_transport.v fes_mister_uart_rx.v fes_mister_gp_crossing.v fes_mister_hps_link.v fes_mister_capture.v
+    fes_mister_ddram.v fes_mister_window.v
     fes_de25_hps_window_capture.v fes_de25_hps_window_control.v fes_hps_ddr_guard.v fes_de25_raw_capture_dyn.v
     fes_de25_min_scanout.v fes_display_cdc.v} {
     add_fileset_file $file VERILOG PATH $file
@@ -82,7 +83,8 @@ foreach {signal direction width} {address Output 32 burstcount Output 7 read Out
     waitrequest Input 1 readdata Input 128 readdatavalid Input 1 response Input 2} {
     add_interface_port avm avm_$signal $signal $direction $width
 }
-# Write-only 128-bit HPS DDR capture window master in machine_clk.
+# The 128-bit HPS DDR window master in machine_clk: capture writes and, from
+# 1.4, the core's DDRAM reads and writes.
 foreach {name width} {win 128} {
     add_interface $name avalon start
     set_interface_property $name associatedClock machine_clk
