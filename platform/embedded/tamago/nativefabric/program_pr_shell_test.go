@@ -1285,6 +1285,12 @@ func TestProgramServiceHdmiPrShellCpuHdmiAndSessionDisplay(t *testing.T) {
 	if err := f.s.SetHdmiPrShell(store, sess, func(context.Context, *stdimage.RGBA) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
+	frame := stdimage.NewRGBA(stdimage.Rect(0, 0, cpuhdmi.OutWidth, cpuhdmi.OutHeight))
+	frame.Pix[0], frame.Pix[3] = 255, 255
+	menuPlatform, err := NewProgramMenuPlatform(f.s, &programInputBase{}, func() *stdimage.RGBA { return frame })
+	if err != nil {
+		t.Fatalf("NewProgramMenuPlatform: %v", err)
+	}
 
 	cpuBackend := newTestCpuHdmiBackend(t)
 	openCalls := 0
@@ -1333,17 +1339,21 @@ func TestProgramServiceHdmiPrShellCpuHdmiAndSessionDisplay(t *testing.T) {
 		t.Fatalf("expected CodeBusy for wrong generation, got %v", apiErr)
 	}
 
-	// Session display focus + PresentSessionDisplay + close work without direct scanout.
+	// Session display focus + ProgramMenuPlatform.Present routes Tenfoot frames into CPU-HDMI overlay.
 	if apiErr := f.s.SetSessionDisplay(ctx, protocol.SessionDisplayFocused, binding); apiErr != nil {
 		t.Fatalf("SetSessionDisplay(focused): %v", apiErr)
 	}
 	if !f.s.SessionDisplayFocused() {
 		t.Fatal("expected SessionDisplayFocused true")
 	}
-	frame := stdimage.NewRGBA(stdimage.Rect(0, 0, cpuhdmi.OutWidth, cpuhdmi.OutHeight))
-	frame.Pix[0], frame.Pix[3] = 255, 255
-	if err := f.s.PresentSessionDisplay(ctx, frame); err != nil {
-		t.Fatalf("PresentSessionDisplay: %v", err)
+	if err := menuPlatform.Present(ctx, tenfoot.Snapshot{}); err != nil {
+		t.Fatalf("menuPlatform.Present: %v", err)
+	}
+	f.s.state.cpuHdmi.mu.Lock()
+	hasOverlay := f.s.state.cpuHdmi.hasOverlay
+	f.s.state.cpuHdmi.mu.Unlock()
+	if !hasOverlay {
+		t.Fatal("expected ProgramMenuPlatform.Present to push Tenfoot frame to CPU-HDMI overlay")
 	}
 	if apiErr := f.s.SetSessionDisplay(ctx, protocol.SessionDisplayClosed, binding); apiErr != nil {
 		t.Fatalf("SetSessionDisplay(closed): %v", apiErr)
@@ -1370,6 +1380,28 @@ func TestProgramServiceHdmiPrShellCpuHdmiAndSessionDisplay(t *testing.T) {
 	}
 	if cSt, apiErr := f.s.CpuHdmi(ctx, protocol.CpuHdmiRequest{Action: "status"}, binding); apiErr != nil || cSt.State != "running" || cSt.Scale != "nearest" || cSt.CRT != "scanlines" {
 		t.Fatalf("expected CPU-HDMI restored with custom config after rejected switch, got (%+v, %v)", cSt, apiErr)
+	}
+
+	// If stopCpuHdmi fails (e.g. canceled context before worker confirms exit),
+	// switch/stop_to_idle/shutdown must fail closed and retain worker ownership.
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	f.s.state.cpuHdmi.mu.Lock()
+	origWorker := f.s.state.cpuHdmi.worker
+	f.s.state.cpuHdmi.mu.Unlock()
+	if stopErr := f.s.state.stopCpuHdmi(cancelCtx); stopErr == nil {
+		// In case the loop exited before observing cancelCtx, skip the negative check.
+		t.Log("worker stopped before observing pre-canceled context")
+	} else {
+		f.s.state.cpuHdmi.mu.Lock()
+		kept := f.s.state.cpuHdmi.worker
+		f.s.state.cpuHdmi.mu.Unlock()
+		if kept != origWorker || kept == nil {
+			t.Fatalf("stopCpuHdmi cleared worker on error: got %v, want %v", kept, origWorker)
+		}
+	}
+	if _, apiErr := f.s.HdmiPrShell(cancelCtx, protocol.HdmiPrShellRequest{Action: "stop_to_idle"}); apiErr == nil {
+		t.Fatal("expected stop_to_idle error with canceled context")
 	}
 
 	// StopToIdle stops CPU-HDMI without revoking persistent shell scanout.

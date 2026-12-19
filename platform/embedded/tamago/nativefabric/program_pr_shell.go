@@ -290,7 +290,9 @@ func (p *programService) hdmiPrShellSwitchLocked(
 	prevRunning := p.prShellRunning
 	p.viewMu.Unlock()
 	prevCfg, prevCpuHdmi := p.activeCpuHdmiConfig()
-	_ = p.stopCpuHdmi(ctx)
+	if stopErr := p.stopCpuHdmi(ctx); stopErr != nil {
+		return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: stopErr.Error(), Phase: "display"}
+	}
 	p.resetSessionDisplayState()
 
 	st, err := session.SwitchPersonaWithFirmware(ctx, req.Persona, requiresWindow, firmware)
@@ -340,7 +342,9 @@ func (p *programService) hdmiPrShellStopToIdleLocked(ctx context.Context, sessio
 		return session.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "persistent HDMI+PR shell is not active"}
 	}
 	prevCfg, prevCpuHdmi := p.activeCpuHdmiConfig()
-	_ = p.stopCpuHdmi(ctx)
+	if stopErr := p.stopCpuHdmi(ctx); stopErr != nil {
+		return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: stopErr.Error(), Phase: "display"}
+	}
 	p.resetSessionDisplayState()
 
 	st, err := session.StopToIdle(ctx)
@@ -379,6 +383,10 @@ func (p *programService) hdmiPrShellShutdownLocked(ctx context.Context, s *Progr
 	if !p.prShellActive {
 		return session.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "persistent HDMI+PR shell is not active"}
 	}
+	if stopErr := p.stopCpuHdmi(ctx); stopErr != nil {
+		return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: stopErr.Error(), Phase: "display"}
+	}
+	p.resetSessionDisplayState()
 	if err := p.pauseNetwork(ctx); err != nil {
 		return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error()}
 	}
@@ -393,9 +401,6 @@ func (p *programService) hdmiPrShellShutdownLocked(ctx context.Context, s *Progr
 	view := s.Status()
 	view.State, view.Error = ProgramReturning, ""
 	p.publish(view)
-
-	_ = p.stopCpuHdmi(ctx)
-	p.resetSessionDisplayState()
 
 	if err := session.Shutdown(ctx); err != nil {
 		p.viewMu.Lock()

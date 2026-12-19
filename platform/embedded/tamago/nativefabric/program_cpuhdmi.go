@@ -296,6 +296,24 @@ func (s *ProgramService) PresentOverlay(ctx context.Context, frame *stdimage.RGB
 func (p *programService) stopCpuHdmi(ctx context.Context) error {
 	p.cpuHdmi.mu.Lock()
 	w := p.cpuHdmi.worker
+	p.cpuHdmi.mu.Unlock()
+	if w != nil {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		stopCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		err := w.Stop(stopCtx)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
+
+	p.cpuHdmi.mu.Lock()
+	if p.cpuHdmi.worker != w {
+		p.cpuHdmi.mu.Unlock()
+		return nil
+	}
 	p.cpuHdmi.worker = nil
 	p.cpuHdmi.hasOverlay = false
 	p.cpuHdmi.lastView = cpuhdmi.OverlayView{}
@@ -304,22 +322,12 @@ func (p *programService) stopCpuHdmi(ctx context.Context) error {
 	p.cpuHdmi.overlayBufs = [2][]uint32{}
 	p.cpuHdmi.mu.Unlock()
 
-	defer func() {
-		for _, b := range bufs {
-			if len(b) > 0 {
-				smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&b[0]))
-			}
+	for _, b := range bufs {
+		if len(b) > 0 {
+			smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&b[0]))
 		}
-	}()
-	if w == nil {
-		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	stopCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	return w.Stop(stopCtx)
+	return nil
 }
 
 func parseCpuHdmiConfig(req protocol.CpuHdmiRequest) (cpuhdmi.Config, error) {
