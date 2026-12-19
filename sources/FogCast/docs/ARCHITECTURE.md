@@ -214,10 +214,17 @@ startup, surfacing a Settings › Bluetooth section only on platforms that provi
 one: the bare-metal DE25-Nano multi-input USB/Bluetooth hub and Linux kits
 talking to the base-image `fes-bluetooth` daemon over `/run/fes-bluetooth.sock`.
 Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
-`Pair controller` requires confirmation before opening a bounded 30-second
-pairing window (SSP on DE25-Nano; BlueZ discovery and gamepad-policy pairing in
-`fes-bluetooth` on Linux kits, where bonded pads still auto-reconnect when idle).
-Both adapters admit only controller/gamepad candidates, and paired controllers
+`Pair a device` requires confirmation before opening a bounded 30-second
+pairing window (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
+`fes-bluetooth` on Linux kits, where bonded devices still auto-reconnect when
+idle). While a first-run setup room shows, Tenfoot also keeps a window open on
+Linux kits: off the frame it asks `fes-bluetooth` to extend the window
+(`POST /pairing/start` with `extend`, which moves an open window's end later
+without restarting discovery or clearing forgotten devices) whenever under a
+minute is left, and stops the window once no setup room shows. The DE25-Nano
+adapter admits controllers and keyboards; `fes-bluetooth` admits gamepads,
+joysticks, keyboards and mice (by Class of Device or LE appearance) and nothing
+else, and pairs new ones only inside a window. Paired devices
 use a two-press Forget confirmation (removing BlueZ bonds and suppressing re-pair
 during the active window in `fes-bluetooth`, or updating `FES/BTBONDS.JSON` with
 bond-save state surfaced in the Settings footer on DE25-Nano). On Linux kits,
