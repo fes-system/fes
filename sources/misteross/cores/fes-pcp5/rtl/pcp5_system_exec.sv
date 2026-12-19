@@ -18,7 +18,7 @@ module pcp5_system_exec (
     input logic [71:0] scalar_meta_bytes,
 `endif
     input logic [4:0] insn_count,
-    input logic [247:0] insn_window,
+    input logic [127:0] insn_head_line, insn_ahead_line,
     input logic [5:0] insn_extent,
     input logic insn_any, insn_full, insn_locked,
     input logic [4:0] insn_held_count,
@@ -129,69 +129,39 @@ module pcp5_system_exec (
     logic [3:0] flat_fp_length;
     // Decode reads one registered packet: the bytes at head_eip with their
     // fetched count, segment room and first length. While it decodes, the
-    // packets that would follow it alone or as a pair are cut from the live
-    // window at pc, and the one decode took becomes the next head. A transfer
-    // elsewhere leaves a head that is not at pc, replaced from the window.
-    localparam int TAPS = 16;
+    // packets that would follow it alone or as a pair are cut directly from
+    // the raw head and ahead lines, and the one decode took becomes the next
+    // head. A transfer elsewhere leaves a head that is not at pc, replaced
+    // from the live lines.
+    function automatic logic [4:0] remaining_at(input logic [5:0] total, input logic [3:0] step);
+        logic [5:0] rem;
+        if (total <= {2'b0,step}) return 5'd0;
+        rem = total - {2'b0,step};
+        return rem >= 6'd16 ? 5'd16 : rem[4:0];
+    endfunction
+    function automatic logic [127:0] cut_line_bytes(
+        input logic [127:0] hline, aline, input logic [4:0] off
+    );
+        logic [127:0] merged;
+        for (int k = 0; k < 16; k++)
+            merged[k*8+:8] = (!off[4] && 4'(k) >= off[3:0]) ? hline[k*8+:8] : aline[k*8+:8];
+        return 128'({merged, merged} >> {off[3:0], 3'b000});
+    endfunction
     logic head_valid;
     logic [31:0] head_eip;
     logic [127:0] head_bytes;
     logic [4:0] head_count, head_room;
     logic [3:0] head_length;
     pcp5_fp_geometry_pkg::geometry_t head_fp_geometry;
-    wire [TAPS-1:0][3:0] live_lengths;
-    wire [TAPS-1:0][4:0] live_counts, live_rooms;
-    pcp5_fp_geometry_pkg::geometry_t live_fp_geometry[TAPS];
-    for (genvar n=0; n<TAPS; n++) begin : predecode
-        pcp5_u_length length (.bytes(insn_window[n*8+:40]),.u_length(live_lengths[n]));
-        assign live_counts[n] = insn_extent >= 6'(16+n) ? 5'd16 :
-                                insn_extent <= 6'(n) ? 5'd0 : 5'(insn_extent - 6'(n));
-        assign live_rooms[n] = code_room >= 6'(16+n) ? 5'd16 :
-                               code_room <= 6'(n) ? 5'd0 : 5'(code_room - 6'(n));
-        if (STAGE_FP_GEOMETRY) begin : x87
-            pcp5_fp_geometry decode (.bytes(insn_window[n*8+:32]),
-                .count(live_counts[n]),.room(live_rooms[n]),.geometry(live_fp_geometry[n]));
-        end else begin : no_x87
-            assign live_fp_geometry[n] = '0;
-        end
-    end
     // A line reaches the head on the edge the window takes it. The line
     // holding pc gives a head as far as its own end. The line after it
     // completes a head at pc that ended there, or the packet that follows
     // one instruction of that head.
     wire [3:0] arriving_offset = fetch_addr[3:0];
     wire [4:0] arriving_count = 5'd16 - {1'b0,arriving_offset};
-    // The arriving line turned to put its byte at pc's offset first. The
-    // bytes from there to its end are a head in the line holding pc. The
-    // rest, the bytes before that offset, are those the line after pc gives
-    // a head that ended with pc's own line.
-    wire [127:0] arriving_turned = 128'({insn_arriving_line,insn_arriving_line} >> {arriving_offset,3'b000});
-    wire [127:0] arriving_absent = {128{1'b1}} << {arriving_count,3'b000};
-    // The bytes at pc as they stand after this edge: those the window holds,
-    // then the line that arrives in place of those it does not. A line only
-    // arrives to follow the held ones, so where none arrives the bytes it
-    // would give lie past the window's extent, and no count includes them.
-    // Every head is cut from these, at pc or one or two instructions on.
-    logic [247:0] next_window;
-    always_comb begin
-        for (int n=0; n<31; n++) begin
-            if (!insn_any) next_window[n*8+:8] = n < 16 && !arriving_absent[n*8] ? arriving_turned[n*8+:8] : 8'd0;
-            else if (insn_ahead_held || (n < 16 && !arriving_absent[n*8])) next_window[n*8+:8] = insn_window[n*8+:8];
-            else next_window[n*8+:8] = arriving_turned[(n%16)*8+:8];
-        end
-    end
-    wire [3:0] arriving_length;
-    pcp5_u_length arriving_predecode (.bytes(next_window[39:0]),.u_length(arriving_length));
-    pcp5_fp_geometry_pkg::geometry_t arriving_fp_geometry, joined_fp_geometry;
-    if (STAGE_FP_GEOMETRY) begin : arriving_x87
-        pcp5_fp_geometry arriving_decode (.bytes(next_window[31:0]),
-            .count(arriving_count),.room(live_rooms[0]),.geometry(arriving_fp_geometry));
-        pcp5_fp_geometry joined_decode (.bytes(next_window[31:0]),
-            .count(5'd16),.room(head_room),.geometry(joined_fp_geometry));
-    end else begin : no_arriving_x87
-        assign arriving_fp_geometry = '0;
-        assign joined_fp_geometry = '0;
-    end
+    wire [127:0] next_head_line  = insn_any ? insn_head_line : insn_arriving_line;
+    wire [127:0] next_ahead_line = insn_ahead_held ? insn_ahead_line :
+                                   insn_arriving_ahead ? insn_arriving_line : 128'd0;
     // An operand owns its packet until the completion edge clears the claim.
     wire front_matches = head_valid && (front_claimed || head_eip == flat_fetch);
     wire [127:0] front_bytes = head_bytes;
@@ -202,35 +172,47 @@ module pcp5_system_exec (
     // that packet's length reaches the one after a pair. A pair ending
     // sixteen or more bytes on leaves no successor here.
     wire [3:0] step_one = flat_fp ? flat_fp_length : head_length;
-    wire [4:0] step_two = {1'b0,step_one} + {1'b0,live_lengths[step_one]};
+    wire [39:0] v_head_tap = 40'(head_bytes >> {head_length, 3'b000});
+    wire [3:0] v_head_length;
+    pcp5_u_length v_head_predecode (.bytes(v_head_tap), .u_length(v_head_length));
+    wire [3:0] second_step = flat_fp ? 4'd2 : v_head_length;
+    wire [4:0] step_two = {1'b0, step_one} + {1'b0, second_step};
     wire head_ends_line = front_matches && head_count == arriving_count;
     wire join_head = insn_arriving_ahead && head_ends_line && head_count != 5'd16;
     wire join_next = insn_arriving_ahead && head_ends_line;
-    // The heads after this one and after a pair, cut side by side from the
-    // bytes at pc. Decode says last whether it paired, so flat_pair only
-    // picks one of them at the head registers.
-    (* keep *) wire [127:0] single_head_bytes = 128'(next_window >> {step_one,3'b000});
-    (* keep *) wire [127:0] pair_head_bytes = 128'(next_window >> {step_two[3:0],3'b000});
+    // The heads at pc, after this one, and after a pair, cut side by side
+    // directly from the raw head/ahead lines in one byte-rotate each. Decode
+    // says last whether it paired, so flat_pair only picks one at the head regs.
+    wire [127:0] tap0_bytes = cut_line_bytes(next_head_line, next_ahead_line, {1'b0, arriving_offset});
+    (* keep *) wire [127:0] single_head_bytes = cut_line_bytes(next_head_line, next_ahead_line, {1'b0, arriving_offset} + {1'b0, step_one});
+    (* keep *) wire [127:0] pair_head_bytes = cut_line_bytes(next_head_line, next_ahead_line, {1'b0, arriving_offset} + {1'b0, step_two[3:0]});
     (* keep *) wire [31:0] single_head_eip = flat_fetch + 32'(step_one);
     (* keep *) wire [31:0] pair_head_eip = flat_fetch + 32'(step_two[3:0]);
-    (* keep *) wire [3:0] single_head_length = live_lengths[step_one];
-    (* keep *) wire [3:0] pair_head_length = live_lengths[step_two[3:0]];
-    (* keep *) wire [4:0] single_head_count = live_counts[step_one];
-    (* keep *) wire [4:0] pair_head_count = live_counts[step_two[3:0]];
-    (* keep *) wire [4:0] single_head_room = live_rooms[step_one];
-    (* keep *) wire [4:0] pair_head_room = live_rooms[step_two[3:0]];
-    (* keep *) wire pcp5_fp_geometry_pkg::geometry_t single_head_fp_geometry = live_fp_geometry[step_one];
-    (* keep *) wire pcp5_fp_geometry_pkg::geometry_t pair_head_fp_geometry = live_fp_geometry[step_two[3:0]];
-    // The few bytes the joined head's length is decoded from.
-    wire [39:0] next_joined_tap = single_head_bytes[39:0];
-    wire [3:0] next_joined_length;
-    pcp5_u_length next_joined_predecode (.bytes(next_joined_tap),.u_length(next_joined_length));
-    pcp5_fp_geometry_pkg::geometry_t next_joined_fp_geometry;
-    if (STAGE_FP_GEOMETRY) begin : next_joined_x87
-        pcp5_fp_geometry decode (.bytes(next_joined_tap[31:0]),
-            .count(5'd16),.room(single_head_room),.geometry(next_joined_fp_geometry));
-    end else begin : no_next_joined_x87
-        assign next_joined_fp_geometry = '0;
+    wire [4:0] tap0_count = insn_extent >= 6'd16 ? 5'd16 : insn_extent[4:0];
+    wire [4:0] tap0_room = code_room >= 6'd16 ? 5'd16 : code_room[4:0];
+    (* keep *) wire [4:0] single_head_count = remaining_at(insn_extent, step_one);
+    (* keep *) wire [4:0] pair_head_count = remaining_at(insn_extent, step_two[3:0]);
+    (* keep *) wire [4:0] single_head_room = remaining_at(code_room, step_one);
+    (* keep *) wire [4:0] pair_head_room = remaining_at(code_room, step_two[3:0]);
+    wire [3:0] tap0_length, single_head_length, pair_head_length;
+    pcp5_u_length tap0_predecode (.bytes(tap0_bytes[39:0]), .u_length(tap0_length));
+    pcp5_u_length single_predecode (.bytes(single_head_bytes[39:0]), .u_length(single_head_length));
+    pcp5_u_length pair_predecode (.bytes(pair_head_bytes[39:0]), .u_length(pair_head_length));
+    pcp5_fp_geometry_pkg::geometry_t tap0_fp_geometry, single_head_fp_geometry, pair_head_fp_geometry;
+    if (STAGE_FP_GEOMETRY) begin : tap_x87
+        wire [4:0] tap0_fp_count = insn_arriving_head ? arriving_count : join_head ? 5'd16 : tap0_count;
+        wire [4:0] tap0_fp_room = join_head ? head_room : tap0_room;
+        wire [4:0] single_fp_count = join_next ? 5'd16 : single_head_count;
+        pcp5_fp_geometry tap0_decode (.bytes(tap0_bytes[31:0]),
+            .count(tap0_fp_count), .room(tap0_fp_room), .geometry(tap0_fp_geometry));
+        pcp5_fp_geometry single_decode (.bytes(single_head_bytes[31:0]),
+            .count(single_fp_count), .room(single_head_room), .geometry(single_head_fp_geometry));
+        pcp5_fp_geometry pair_decode (.bytes(pair_head_bytes[31:0]),
+            .count(pair_head_count), .room(pair_head_room), .geometry(pair_head_fp_geometry));
+    end else begin : no_tap_x87
+        assign tap0_fp_geometry = '0;
+        assign single_head_fp_geometry = '0;
+        assign pair_head_fp_geometry = '0;
     end
     wire front_visible = flat_active && front_matches &&
                          (front_claimed || !(front_block || fetch_invalidate));
@@ -379,12 +361,12 @@ module pcp5_system_exec (
             if (reset) head_length <= 4'd1;
         end else if (!flat_active) begin
             front_claimed <= 0;
-            head_valid <= !front_block && !fetch_invalidate && live_counts[0] != 0;
+            head_valid <= !front_block && !fetch_invalidate && tap0_count != 0;
             head_eip <= handoff_pc;
-            head_bytes <= next_window[127:0];
-            head_count <= live_counts[0];
+            head_bytes <= tap0_bytes;
+            head_count <= tap0_count;
             head_room <= resume_room;
-            head_length <= live_lengths[0];
+            head_length <= tap0_length;
         end else begin
             if (flat_finish) front_claimed <= 0;
             else if (flat_start) front_claimed <= 1;
@@ -406,8 +388,8 @@ module pcp5_system_exec (
                     head_bytes <= single_head_bytes;
                     head_count <= 5'd16;
                     head_room <= single_head_room;
-                    head_length <= next_joined_length;
-                    if (STAGE_FP_GEOMETRY) head_fp_geometry <= next_joined_fp_geometry;
+                    head_length <= single_head_length;
+                    if (STAGE_FP_GEOMETRY) head_fp_geometry <= single_head_fp_geometry;
                 end else begin
                     head_eip <= single_head_eip;
                     head_valid <= single_head_count != 0;
@@ -420,44 +402,57 @@ module pcp5_system_exec (
             end else if (!front_claimed && !flat_start && insn_arriving_head) begin
                 head_valid <= 1;
                 head_eip <= flat_fetch;
-                head_bytes <= next_window[127:0];
+                head_bytes <= tap0_bytes;
                 head_count <= arriving_count;
-                head_room <= live_rooms[0];
-                head_length <= arriving_length;
-                if (STAGE_FP_GEOMETRY) head_fp_geometry <= arriving_fp_geometry;
+                head_room <= tap0_room;
+                head_length <= tap0_length;
+                if (STAGE_FP_GEOMETRY) head_fp_geometry <= tap0_fp_geometry;
             end else if (!front_claimed && !flat_start && join_head) begin
-                head_bytes <= next_window[127:0];
+                head_bytes <= tap0_bytes;
                 head_count <= 5'd16;
-                head_length <= arriving_length;
-                if (STAGE_FP_GEOMETRY) head_fp_geometry <= joined_fp_geometry;
-            end else if (!front_claimed && !flat_start && (!front_matches || head_count != live_counts[0])) begin
+                head_length <= tap0_length;
+                if (STAGE_FP_GEOMETRY) head_fp_geometry <= tap0_fp_geometry;
+            end else if (!front_claimed && !flat_start && (!front_matches || head_count != tap0_count)) begin
                 // Not at pc, or the window has since fetched more of it.
-                head_valid <= live_counts[0] != 0;
+                head_valid <= tap0_count != 0;
                 head_eip <= flat_fetch;
-                head_bytes <= next_window[127:0];
-                head_count <= live_counts[0];
-                head_room <= live_rooms[0];
-                head_length <= live_lengths[0];
-                if (STAGE_FP_GEOMETRY) head_fp_geometry <= live_fp_geometry[0];
+                head_bytes <= tap0_bytes;
+                head_count <= tap0_count;
+                head_room <= tap0_room;
+                head_length <= tap0_length;
+                if (STAGE_FP_GEOMETRY) head_fp_geometry <= tap0_fp_geometry;
             end
         end
     end
 `ifndef SYNTHESIS
-    // The bytes at pc keep every byte the window holds, and a head that
-    // ended its line is the window's bytes too, so a joined head is what
-    // that head and the arriving line make.
-    wire [127:0] joined_head_bytes = (head_bytes & ~arriving_absent) | (arriving_turned & arriving_absent);
-    wire [255:0] joined_wide = {arriving_turned & ~arriving_absent,joined_head_bytes};
+    // Verify the single-rotate raw-line cuts match the reference 256-bit
+    // shifted window across every valid byte, and that the registered-head
+    // V-length shortcut matches the live stream whenever a pair finishes.
+    wire [255:0] ref_next_wide = {next_ahead_line, next_head_line};
+    wire [247:0] ref_next_window = 248'(ref_next_wide >> {arriving_offset, 3'b000});
+    wire [127:0] ref_tap0_bytes = ref_next_window[127:0];
+    wire [127:0] ref_single_bytes = 128'(ref_next_window >> {step_one, 3'b000});
+    wire [127:0] ref_pair_bytes = 128'(ref_next_window >> {step_two[3:0], 3'b000});
+    wire [5:0] ref_next_extent = insn_arriving_head ? {1'b0, arriving_count} :
+                                 insn_arriving_ahead ? (6'd32 - {2'b0, arriving_offset}) : insn_extent;
+    wire [127:0] ref_single_mask = ref_next_extent >= {2'b0, step_one} + 6'd16 ? '1 :
+                                   ref_next_extent <= {2'b0, step_one} ? '0 :
+                                   ~({128{1'b1}} << {(ref_next_extent - {2'b0, step_one}), 3'b000});
+    wire [127:0] ref_pair_mask = ref_next_extent >= {1'b0, step_two} + 6'd16 ? '1 :
+                                 ref_next_extent <= {1'b0, step_two} ? '0 :
+                                 ~({128{1'b1}} << {(ref_next_extent - {1'b0, step_two}), 3'b000});
+    wire [127:0] ref_tap0_mask = ref_next_extent >= 6'd16 ? '1 :
+                                 ~({128{1'b1}} << {ref_next_extent, 3'b000});
     wire head_updates = !reset && !reclaim && flat_active && !(front_block || fetch_invalidate);
     always_ff @(posedge clk) begin
-        for (int n=0; n<31; n++)
-            if (!reset && n < int'(insn_extent)) assert (next_window[n*8+:8] == insn_window[n*8+:8]);
-        if (head_updates && flat_finish && !flat_pair && join_next)
-            assert (single_head_bytes == 128'(joined_wide >> {step_one,3'b000}));
-        if (head_updates && !flat_finish && !front_claimed && !flat_start && !insn_arriving_head && join_head)
-            assert (next_window[127:0] == joined_head_bytes);
-        if (!reset && insn_arriving_head)
-            assert (next_window[127:0] == (arriving_turned & ~arriving_absent));
+        if (head_updates && !flat_finish && !front_claimed && !flat_start && (insn_arriving_head || join_head || !front_matches || head_count != tap0_count))
+            assert ((tap0_bytes & ref_tap0_mask) == (ref_tap0_bytes & ref_tap0_mask));
+        if (head_updates && flat_finish && !flat_pair)
+            assert ((single_head_bytes & ref_single_mask) == (ref_single_bytes & ref_single_mask));
+        if (head_updates && flat_finish && flat_pair && !step_two[4])
+            assert ((pair_head_bytes & ref_pair_mask) == (ref_pair_bytes & ref_pair_mask));
+        if (head_updates && flat_finish && flat_pair)
+            assert (second_step == single_head_length);
     end
 `endif
 
