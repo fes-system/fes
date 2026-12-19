@@ -97,6 +97,12 @@ def sdram_timing(model=None):
             "setup_multicycle": (sample - first) // clk + 1}
 
 
+def sdram_label(model=None):
+    """The screen's 14-character rate and CAS latency, in whole MHz: the RAM tester font has no point."""
+    entry = CLOCKS.MODEL_CLOCKS[selected(model)]
+    return f"{round(entry['hz'] / 1e6):>3} MHZ CAS {entry['cas']}".ljust(14)
+
+
 def sdram_header(model=None):
     timing = sdram_timing(model)
     return (f"// The {selected(model)} model's SDRAM timing (ramtest_managed/build.py, model_clocks.py).\n"
@@ -104,7 +110,8 @@ def sdram_header(model=None):
             f"`define FES_RAMTEST_SDRAM_CAS {timing['cas']}\n"
             f"`define FES_RAMTEST_SDRAM_READ_SAMPLE_PS {timing['read_sample_ps']}\n"
             f"`define FES_RAMTEST_SDRAM_CAPTURE_PS {timing['capture_ps']}\n"
-            f"`define FES_RAMTEST_SDRAM_POWERUP_CYCLES {timing['powerup_cycles']}\n").encode()
+            f"`define FES_RAMTEST_SDRAM_POWERUP_CYCLES {timing['powerup_cycles']}\n"
+            f"`define FES_RAMTEST_SDRAM_LABEL \"{sdram_label(model)}\"\n").encode()
 
 
 def sdram_constraints(model=None):
