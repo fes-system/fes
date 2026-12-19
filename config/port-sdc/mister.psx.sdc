@@ -11,6 +11,6 @@ set_false_path -to $psx_init_sync
 
 # The PAL switch: the CLK_50M block samples isPal (clk_1x) into pald, then
 # pald2, before it drives pll_cfg; pald is the synchroniser's first register.
-set psx_pald [get_registers -nowarn "${base}|emu|cfg_block.pald"]
+set psx_pald [get_registers -nowarn "${base}|emu|*pald"]
 if {[get_collection_size $psx_pald] != 1} {error "mister.psx PAL switch synchroniser changed"}
 set_false_path -to $psx_pald
