@@ -106,6 +106,35 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 	return cps
 }
 
+func buildPRShellCorePackageStatus(desc corepackage.Descriptor, pkgID string, gen uint64) *protocol.CorePackageStatus {
+	ifaces := make([]protocol.RuntimeInterface, 0, len(desc.Interfaces))
+	gamepad := false
+	for _, it := range desc.Interfaces {
+		if it.ID == "fes.video.session-display" {
+			continue
+		}
+		ifaces = append(ifaces, protocol.RuntimeInterface{
+			ID:    it.ID,
+			Major: uint16(it.Major),
+			Minor: uint16(it.Minor),
+		})
+		if (it.ID == "fes.gamepad" || it.ID == "fes.gamepad.ports") && it.Major == 1 && it.Minor == 0 {
+			gamepad = true
+		}
+	}
+	return &protocol.CorePackageStatus{
+		CoreID:             desc.Core.ID,
+		PackageID:          pkgID,
+		ProgrammingProfile: desc.Target.ProgrammingProfile,
+		Generation:         gen,
+		ABI:                protocol.RuntimeContract{ID: desc.ABI.ID, Major: uint16(desc.ABI.Major), Minor: uint16(desc.ABI.Minor)},
+		BuildID:            desc.Build.ID,
+		ActiveInterfaces:   ifaces,
+		Gamepad:            gamepad,
+		PersistenceMode:    "volatile",
+	}
+}
+
 func hasPongPersistence(desc corepackage.Descriptor) bool {
 	return descriptorDeclaresInterface(desc, "fes.persistence.words") &&
 		descriptorDeclaresInterface(desc, "fes.pong.progress")

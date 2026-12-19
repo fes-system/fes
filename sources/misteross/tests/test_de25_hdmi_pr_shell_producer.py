@@ -98,6 +98,10 @@ class ProducerUnitTests(unittest.TestCase):
             'boards/de25nano/hdmi_pr_shell/persona_idle_b2.sdc': '6' * 64,
             'boards/de25nano/hdmi_pr_shell/persona_zx81_wrapper.v': '7' * 64,
             'cores/fes-zx81/rtl/zx81.v': '8' * 64,
+            'boards/de25nano/mister_shell/machine_pll.ip': 'a' * 64,
+            'boards/de25nano/shared-rtl/fes_de25_machine_audio.v': 'b' * 64,
+            'cores/fes-common/rtl/fes_audio_output.v': 'c' * 64,
+            'cores/fes-common/rtl/fes_audio_i2s.v': 'd' * 64,
         }
         tools = {'quartus': 'Version 26.3.0 sha256:' + 'b' * 64}
         params = {name: 'value-' + name for name in producer.STATIC_PARAMETERS}
@@ -131,6 +135,10 @@ class ProducerUnitTests(unittest.TestCase):
         # vendor archive and Quartus, the tool identity and the build settings.
         for path in ('boards/de25nano/hdmi_pr_shell/personas_realcore.v',
                      'boards/de25nano/hdmi_pr_shell/persona_idle_b2.sdc',
+                     'boards/de25nano/mister_shell/machine_pll.ip',
+                     'boards/de25nano/shared-rtl/fes_de25_machine_audio.v',
+                     'cores/fes-common/rtl/fes_audio_output.v',
+                     'cores/fes-common/rtl/fes_audio_i2s.v',
                      producer.VENDOR_LOCK, producer.QUARTUS_LOCK, producer.RECIPE):
             with self.subTest(static_input=path):
                 self.assertNotEqual(cid(inputs={**source_inputs, path: 'f' * 64}), base)
@@ -540,6 +548,18 @@ class ProducerUnitTests(unittest.TestCase):
                     capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+
+        with self.subTest(file='fes_de25_machine_audio.v'):
+            res = subprocess.run(
+                [
+                    'verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME',
+                    str(MISTEROSS / 'boards/de25nano/shared-rtl/fes_de25_machine_audio.v'),
+                    str(MISTEROSS / 'cores/fes-common/rtl/fes_audio_output.v'),
+                    str(MISTEROSS / 'cores/fes-common/rtl/fes_audio_i2s.v'),
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
 
         with self.subTest(file='persona_pcxt_wrapper.v'):
             explore = producer._load_explore(MISTEROSS)
@@ -3039,6 +3059,14 @@ int main(int argc, char** argv) {
 
         derive = load_mod('boards/de25nano/pc386/derive.py', 'test_pc386_derive_retarget')
         p486 = load_mod('boards/de25nano/producers/hdmi_pr_personas/persona_486sx.py', 'test_persona_486sx')
+        p486_roots = p486.source_roots()
+        for required in (
+            'cores/fes-pc386/firmware/fes_at/roms.lock',
+            'cores/fes-pc386/firmware/fes_at/bios.asm',
+            'cores/fes-pc386/firmware/fes_at/vga.asm',
+        ):
+            self.assertIn(required, p486_roots)
+        self.assertNotIn('scripts/build_pc386_firmware.py', p486_roots)
         machine_486 = p486._retarget_pr_machine(
             derive, (MISTEROSS / 'cores/fes-pc386/rtl/pc386_machine.sv').read_bytes()
         )

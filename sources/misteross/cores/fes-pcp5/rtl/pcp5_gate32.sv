@@ -28,19 +28,19 @@ module pcp5_gate32 (
     input logic ss_big, ss_expand_down,
     input logic [31:0] idtr_base,
     input logic [15:0] idtr_limit,
-    output logic [31:0] next_eip, next_esp, next_flags, next_cs_base, next_cs_limit,
-    output logic [15:0] next_cs, next_cs_ar,
+    output wire [31:0] next_eip, next_esp, next_flags, next_cs_base, next_cs_limit,
+    output wire [15:0] next_cs, next_cs_ar,
     output logic change_stack,
-    output logic [15:0] next_ss, next_ss_ar,
-    output logic [31:0] next_ss_base, next_ss_limit,
+    output wire [15:0] next_ss, next_ss_ar,
+    output wire [31:0] next_ss_base, next_ss_limit,
     // v86_return: the returned CS, SS and next_es to next_gs are 8086
     // segments. v86_entry: the event left a virtual 8086 task, whose data
     // segments the handler starts without.
     output logic v86_return,
     output wire v86_entry,
-    output logic [15:0] next_es, next_ds, next_fs, next_gs,
+    output wire [15:0] next_es, next_ds, next_fs, next_gs,
     output logic [4:0] fault_vector,
-    output logic [31:0] fault_error,
+    output wire [31:0] fault_error,
     output logic mem_valid, mem_write, mem_user, mem_lock,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
@@ -71,7 +71,24 @@ module pcp5_gate32 (
     logic [15:0] target_selector;
     logic [3:0] slot;
     logic [31:0] frame_sp;
-    logic [15:0] saved_ss;
+    logic [15:0] saved_ss, fault_error_q;
+    logic [15:0] cs_sel_q, cs_ar_q;
+    logic [31:0] cs_base_q, cs_limit_q;
+    assign fault_error = {16'd0, fault_error_q};
+    assign next_eip = v86_return ? {16'd0, target_ip[15:0]} : target_ip;
+    assign next_esp = v86_return ? gate_low : frame_sp;
+    assign next_es = gate_high[15:0];
+    assign next_ds = gate_high[31:16];
+    assign next_fs = cs_base_q[15:0];
+    assign next_gs = cs_base_q[31:16];
+    assign next_cs = v86_return ? target_selector : cs_sel_q;
+    assign next_cs_base = v86_return ? {12'd0, target_selector, 4'd0} : cs_base_q;
+    assign next_cs_limit = v86_return ? 32'h0000_ffff : cs_limit_q;
+    assign next_cs_ar = v86_return ? 16'h00f3 : cs_ar_q;
+    assign next_ss = v86_return ? saved_ss : desc_selector;
+    assign next_ss_ar = v86_return ? 16'h00f3 : desc_ar;
+    assign next_ss_base = v86_return ? {12'd0, saved_ss, 4'd0} : desc_base;
+    assign next_ss_limit = v86_return ? 32'h0000_ffff : desc_limit;
     wire new_stack_write = change_stack && !returning;
     wire [1:0] destination_cpl = change_stack ? (returning ? 2'd3 : 2'd0) : cpl;
     wire [15:0] gate_index = {5'd0,vector,3'b000};
@@ -87,10 +104,9 @@ module pcp5_gate32 (
     // Outer IRETD reads the saved SS as a word; ESP follows its descriptor check.
     wire return_ss_word = returning && change_stack && slot==4;
     wire [32:0] frame_last = {1'b0,frame_offset} + (wide_frame && !return_ss_word ? 33'd3 : 33'd1);
-    wire [31:0] stack_max = frame_big ? 32'hffff_ffff : 32'h0000_ffff;
-    wire stack_allowed = frame_down ?
-                         (frame_offset > frame_limit && frame_last <= {1'b0,stack_max}) :
-                         (frame_last <= {1'b0,frame_limit} && frame_last <= {1'b0,stack_max});
+    wire frame_in_bounds = !frame_last[32] && (frame_big || frame_last[31:16] == 16'd0);
+    wire stack_allowed = frame_in_bounds &&
+                         (frame_down ? (frame_offset > frame_limit) : (frame_last <= {1'b0,frame_limit}));
     wire stack_transfer = (phase == PUSH_FRAME || phase == POP_FRAME || phase == V86_POP) && stack_allowed;
     wire descriptor_selected = phase == WAIT_CS_RAW || phase == WAIT_CS || phase == WAIT_SS;
     // A call gate frame has no EFLAGS slot: SS, ESP, CS, EIP on a new
@@ -109,6 +125,9 @@ module pcp5_gate32 (
     wire [31:0] iret_flag_mask = 32'h0025_4dd5 |
         (cpl <= eflags[13:12] ? 32'h200 : 32'd0) | (cpl == 0 ? 32'h0018_3000 : 32'd0);
     wire [31:0] return_flag_mask = wide_frame ? iret_flag_mask : {16'd0,iret_flag_mask[15:0]};
+    assign next_flags = returning ? ((eflags & ~return_flag_mask) | (popped_flags & return_flag_mask) | (v86_return ? 32'h0002_0002 : 32'd2)) :
+                        calling   ? eflags :
+                                    (eflags & ~(trap_gate ? 32'h0003_4100 : 32'h0003_4300));
 
     assign desc_start = desc_ready && (phase == READ_CS_RAW || phase == CHECK_CS || phase == CHECK_SS);
     assign desc_operation = phase == READ_CS_RAW ? 3'd5 : phase == CHECK_SS ? 3'd1 : 3'd2;
@@ -153,7 +172,7 @@ module pcp5_gate32 (
     task automatic finish_fault(input logic [4:0] exception, input logic [31:0] code);
         fault <= 1;
         fault_vector <= exception;
-        fault_error <= code;
+        fault_error_q <= code[15:0];
         done <= 1;
         phase <= IDLE;
     endtask
@@ -229,17 +248,16 @@ module pcp5_gate32 (
                 if (!stack_allowed) finish_fault(12,0);
                 else if (mem_ready) begin
                     case (slot)
-                        0: target_ip <= wide_frame ? mem_rdata : {16'd0,mem_rdata[15:0]};
-                        1: target_selector <= mem_rdata[15:0];
+                        0: begin target_ip <= wide_frame ? mem_rdata : {16'd0,mem_rdata[15:0]}; frame_sp <= following_sp; end
+                        1: begin target_selector <= mem_rdata[15:0]; frame_sp <= following_sp; end
                         3: if (target_ip>next_cs_limit) finish_fault(13,0);
                         else begin
-                            next_esp <= next_ss_ar[14] ? mem_rdata : {esp[31:16],mem_rdata[15:0]};
+                            frame_sp <= next_ss_ar[14] ? mem_rdata : {esp[31:16],mem_rdata[15:0]};
                             done <= 1; phase <= IDLE;
                         end
-                        4: begin saved_ss <= mem_rdata[15:0]; phase <= CHECK_SS; end
-                        default: begin popped_flags <= wide_frame ? mem_rdata : {16'd0,mem_rdata[15:0]}; phase <= RETURN_CHECK; end
+                        4: begin saved_ss <= mem_rdata[15:0]; frame_sp <= following_sp; phase <= CHECK_SS; end
+                        default: begin popped_flags <= wide_frame ? mem_rdata : {16'd0,mem_rdata[15:0]}; frame_sp <= following_sp; phase <= RETURN_CHECK; end
                     endcase
-                    frame_sp <= following_sp;
                     slot <= slot + 1'b1;
                 end
             end
@@ -261,22 +279,13 @@ module pcp5_gate32 (
                 if (!stack_allowed) finish_fault(12,0);
                 else if (mem_ready) begin
                     case (slot)
-                        0: next_esp <= mem_rdata;
-                        1: next_ss <= mem_rdata[15:0];
-                        2: next_es <= mem_rdata[15:0];
-                        3: next_ds <= mem_rdata[15:0];
-                        4: next_fs <= mem_rdata[15:0];
+                        0: gate_low <= mem_rdata;
+                        1: saved_ss <= mem_rdata[15:0];
+                        2: gate_high[15:0] <= mem_rdata[15:0];
+                        3: gate_high[31:16] <= mem_rdata[15:0];
+                        4: cs_base_q[15:0] <= mem_rdata[15:0];
                         default: begin
-                            next_gs <= mem_rdata[15:0];
-                            next_cs <= target_selector;
-                            next_cs_base <= {12'd0,target_selector,4'd0};
-                            next_cs_limit <= 32'h0000_ffff;
-                            next_cs_ar <= 16'h00f3;
-                            next_eip <= {16'd0,target_ip[15:0]};
-                            next_ss_base <= {12'd0,next_ss,4'd0};
-                            next_ss_limit <= 32'h0000_ffff;
-                            next_ss_ar <= 16'h00f3;
-                            next_flags <= (eflags & ~return_flag_mask) | (popped_flags & return_flag_mask) | 32'h0002_0002;
+                            cs_base_q[31:16] <= mem_rdata[15:0];
                             change_stack <= 1;
                             v86_return <= 1;
                             done <= 1;
@@ -300,8 +309,6 @@ module pcp5_gate32 (
                                  desc_fault_vector==14 ? desc_fault_error :
                                  desc_fault_error | {31'd0,external_event && !returning});
                 end else begin
-                    next_ss <= desc_selector; next_ss_ar <= desc_ar;
-                    next_ss_base <= desc_base; next_ss_limit <= desc_limit;
                     if (returning) begin
                         slot <= 3; phase <= POP_FRAME;
                     end else if (target_ip>next_cs_limit) finish_fault(13,0);
@@ -326,20 +333,19 @@ module pcp5_gate32 (
                     end
                     else phase <= CHECK_CS;
                 end else begin
-                    next_cs <= desc_selector;
-                    next_cs_base <= desc_base;
-                    next_cs_limit <= desc_limit;
-                    next_cs_ar <= desc_ar;
-                    next_eip <= target_ip;
+                    cs_sel_q <= desc_selector;
+                    cs_base_q <= desc_base;
+                    cs_limit_q <= desc_limit;
+                    cs_ar_q <= desc_ar;
                     if (returning) begin
-                        next_esp <= ss_big ? frame_sp : {esp[31:16],frame_sp[15:0]};
-                        next_flags <= (eflags & ~return_flag_mask) | (popped_flags & return_flag_mask) | 2;
                         if (change_stack) begin
                             frame_sp <= following_sp;
                             slot <= 4;
                             phase <= POP_FRAME; // Validate SS before reading ESP.
+                        end else begin
+                            frame_sp <= ss_big ? frame_sp : {esp[31:16],frame_sp[15:0]};
+                            done <= 1; phase <= IDLE;
                         end
-                        else begin done <= 1; phase <= IDLE; end
                     end else if (change_stack) begin
                         if (!tr_valid || tr_limit<32'd11) finish_fault(10,{16'd0,tr[15:2],1'b0,external_event});
                         else if (!tr_is_32) finish_unsupported();
@@ -355,8 +361,7 @@ module pcp5_gate32 (
                 if (!stack_allowed) finish_fault(12,{16'd0,(new_stack_write ? next_ss[15:2] : 14'd0),1'b0,external_event});
                 else if (mem_ready) begin
                     if (!v86_segment_slot && frame_field == (extended_error ? 3 : 2)) begin
-                        next_esp <= frame_big ? frame_sp : {esp[31:16],frame_sp[15:0]};
-                        next_flags <= calling ? eflags : eflags & ~(trap_gate ? 32'h0003_4100 : 32'h0003_4300);
+                        frame_sp <= frame_big ? frame_sp : {esp[31:16],frame_sp[15:0]};
                         done <= 1;
                         phase <= IDLE;
                     end else begin

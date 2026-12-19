@@ -152,6 +152,9 @@ MACHINE_SOURCES = {
     'cores/fes-common/rtl/fes_audio_output.v': 'e686a035484907d1690d7e0cd8e91d6ace86146b38bf4d85d4f500690ddfb0dd',
     'cores/fes-common/rtl/fes_audio_i2s.v': '14c24da8c166a623c41bc0ae57fc26c345ed6c419f825f2ba1f4f5057c4435f4',
 }
+# Machines wired with separate left/right PCM channels into the same unchanged
+# fes_de25_machine_audio/fes_audio_output/fes_audio_i2s RTL and PLL IPs.
+STEREO_AUDIO_CORES = {'fes.pc386', 'fes.pcp5'}
 
 
 def require(condition, message):
@@ -244,6 +247,9 @@ def eligible_machine(directory, record):
     text = ' '.join(top.read_text().split())
     port = async_inputs.mister_port(params)
     require(not port or text.count('assign machine_clk = CLOCK1_50;') == 1, 'MiSTer shell machine clock changed')
+    stereo = params.get('core_id') in STEREO_AUDIO_CORES
+    samples = ('.left_sample(standard_audio_left), .right_sample(standard_audio_right),'
+               if stereo else '.left_sample(standard_audio_sample), .right_sample(standard_audio_sample),')
     wiring = '''machine_pll fes_machine_pll (
       .refclk(CLOCK1_50), .rst(!top_reset_n), ''' + ('.outclk_0()' if port else '.outclk_0(machine_clk)') + ''', .outclk_1(machine_audio_clk),
       ''' + machine_pll_outputs(params) + '''
@@ -251,7 +257,7 @@ def eligible_machine(directory, record):
       fes_de25_machine_audio fes_audio_inst (
       .source_clk(machine_clk), .audio_clk(machine_audio_clk), .locked(machine_pll_locked),
       .hold(standard_exec_reset), .fault(scanout_clock_fault),
-      .left_sample(standard_audio_sample), .right_sample(standard_audio_sample),
+      ''' + samples + '''
       .HDMI_MCLK(HDMI_MCLK), .HDMI_SCLK(HDMI_SCLK),
       .HDMI_LRCLK(HDMI_LRCLK), .HDMI_I2S(HDMI_I2S) );'''
     require(text.count(' '.join(wiring.split())) == 1, 'compiled machine audio wrapper wiring changed')

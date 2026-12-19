@@ -241,6 +241,7 @@ new_frames = old_frames + """
         deadline = ramtest_deadline
         identity, end_identity = None, None
         stable, count, running_seen, continuity = 0, 0, False, False
+        last_detail, settled = "", 0
         observations = []
         def observe_ramtest(frame):
             bs = subprocess.run([sys.executable, tool, "--core", core_id, str(frame)],
@@ -260,6 +261,8 @@ new_frames = old_frames + """
             advance = ramtest_helpers["ramtest_transition"]
             session_bound = ramtest_helpers["ramtest_session_bound"]
             session_identity = ramtest_helpers["ramtest_session_identity"]
+            settle = ramtest_helpers["ramtest_settled"]
+            settled_frames = ramtest_helpers["RAMTEST_SETTLED_FRAMES"]
             identity = session_identity(ss)
             initial_after = req("/api/v1/session", "ramtest-session-initial-after")
             continuity = session_bound(ss, initial_after, game, pid, TARGET, os.environ.get("C_TARGET_ID", ""))
@@ -272,7 +275,10 @@ new_frames = old_frames + """
                     continue
                 rc, detail = observe_ramtest(frame)
                 running_seen, stable = advance(running_seen, stable, rc == 0, detail)
-            while continuity and time.monotonic() < deadline and stable < 2:
+                last_detail, settled = settle(last_detail, settled, detail)
+            # Stop once two passing frames follow RUNNING, or once the tester's
+            # result has settled (it has finished; waiting changes nothing).
+            while continuity and time.monotonic() < deadline and stable < 2 and settled < settled_frames:
                 name = f"ramtest-{count:03d}"
                 count += 1
                 before_frame = req("/api/v1/session", name + "-session-before")
@@ -293,6 +299,7 @@ new_frames = old_frames + """
                     continue
                 rc, detail = observe_ramtest(frame)
                 running_seen, stable = advance(running_seen, stable, rc == 0 and time.monotonic() < deadline, detail)
+                last_detail, settled = settle(last_detail, settled, detail)
         end = req("/api/v1/session", "ramtest-session-after")
         if tool and os.path.isfile(tool):
             end_identity = session_identity(end)
@@ -300,10 +307,19 @@ new_frames = old_frames + """
                      time.monotonic() < deadline)
         (OUT / "ramtest-screen.json").write_text(json.dumps({"observations": observations,
             "identity": identity, "final_identity": end_identity, "running_seen": running_seen,
-            "stable_pass": stable >= 2, "bound": bound}, indent=2))
-        check("ramtest_sdram", bound and running_seen and stable >= 2,
-              "fresh 128-MiB SDRAM RUNNING to two PASS frames; both LPDDR banks untested" if bound and running_seen and stable >= 2
-              else "no bound RUNNING to stable PASS transition before deadline")
+            "stable_pass": stable >= 2, "bound": bound, "settled": settled >= settled_frames,
+            "final_detail": last_detail}, indent=2))
+        passed = bound and running_seen and stable >= 2
+        if passed:
+            why = "fresh 128-MiB SDRAM RUNNING to two PASS frames; both LPDDR banks untested"
+        elif settled >= settled_frames and not running_seen:
+            why = ("tester finished before the first captured frame (no RUNNING seen), so the result is "
+                   "not proven to be this launch's; final screen: " + last_detail)
+        elif settled >= settled_frames:
+            why = "tester finished without two PASS frames; final screen: " + last_detail
+        else:
+            why = "no bound RUNNING to stable PASS transition before deadline"
+        check("ramtest_sdram", passed, why)
     elif tool and os.path.isfile(tool):
         frames = [str(FR / (n + ".png")) for n in ("10-core", "11-core") if (FR / (n + ".png")).is_file()]
         bs = subprocess.run([sys.executable, tool, "--core", core_id, *frames], capture_output=True, text=True, timeout=180)

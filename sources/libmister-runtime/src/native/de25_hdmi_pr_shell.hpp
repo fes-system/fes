@@ -34,6 +34,7 @@ struct De25HdmiPrShellPersona {
 	std::string core_id;
 	std::string file;
 	std::string sha256;
+	std::string capture;
 	std::uint64_t size = 0;
 	std::uint32_t hardware_id = 0;
 	Artifact artifact;

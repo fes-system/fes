@@ -107,5 +107,5 @@ module at_span_probe(
     assign fp_control=boot.cpu.engine.fast.fp_control;
     assign fp_status=boot.cpu.engine.fast.fp_status;
     assign fp_valid=boot.cpu.engine.fast.floats.valid;
-    assign fp_value=boot.cpu.engine.fast.floats.regs[debug_reg];
+    assign fp_value=boot.cpu.engine.fast.floats.reg_bank[debug_reg] ? boot.cpu.engine.fast.floats.bank_b[debug_reg] : boot.cpu.engine.fast.floats.bank_a[debug_reg];
 endmodule

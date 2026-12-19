@@ -1999,3 +1999,50 @@ the overlay updates even while game capture is paused. Core `Stop`, faults,
 explicit `cpu_hdmi_stop`, or worker failures synchronously stop both threads,
 zero scanout slots before closing presenter suppression, and unmap both views
 before releasing kernel grants.
+
+### Persistent HDMI+PR shell (`de25-hdmi-pr-shell-v1`) CPU-HDMI path
+
+Sealed `.fhshell` bundles may declare an optional per-persona `"capture"` string
+field in `manifest.json` (`personas[]`): `""` (or omitted) keeps the legacy
+fabric-video behavior, `"de25-native"` enables raw-capture CPU-HDMI for any
+supported PR ABI (`fes.computer` `1.0`/`1.1`, `fes.application` `1.0`,
+`fes.simple-computer` `1.0`, or `fes.simple-game` `1.0`), and `"pc386-native"`
+enables pc386 capture (requiring `fes.computer` `1.1` and `fes.pc386.machine`).
+Non-string values, unknown strings, and any non-empty value on `"idle"`
+(`0xc0030001`) fail closed during bundle admission.
+
+When `De25HdmiPrShellSession::SwitchPersona` targets a capture-enabled persona:
+- It automatically opens the 256 MiB HPS DDR window before `PR_RESUME` even when
+  `requires_hps_window` is `false` (and rejects non-`fes.simple-game` capture
+  personas whose GP capability word lacks `fes.memory.hps-ddr`).
+- `DiscoverDe25PrPersonaDescriptor` emits `fes.fabric.de25-hps-window` `1.0`,
+  `fes.memory.hps-ddr` `1.0` (synthesized for `fes.simple-game`, which has no
+  HPS DDR GP capability bit), `fes.fabric.de25-scanout` `1.3`,
+  `fes.video.session-display` `1.0`, and the declared `fes.capture.*` `1.0`
+  interface. `FesGp::Identify()`/`Start()` receive a copy (`gp_desc`) with
+  `fes.video.session-display` stripped when the persona's own GP capability word
+  lacks that bit (because the static shell owns scanout), while the returned
+  active descriptor retains `fes.video.session-display` for capture personas
+  (legacy non-capture personas still have it stripped).
+- `NativeHardware::AttachPersistentShellDriver` reads the live persistent
+  scanout (`MenuDisplayInfo::displayed_slot`, `displayed_sequence`) into
+  `menu_status_`/`menu_slot_` and rolls back on failure. `HasSessionDisplay`
+  permits `fes.simple-game` only on `de25-hdmi-pr-shell-v1`. Because
+  `De25HdmiPrShellSession` owns the scanout allocation until `Shutdown`,
+  `SetSessionDisplay(false, false)`, `DetachPersistentShellDriver`, and
+  `FailMenuPresent` do not revoke or quiesce it.
+- `NativeHardware::capabilities()` merges required PR persona interfaces across
+  all four ABIs (including `fes.simple-computer` and bumping `target->minor`
+  when needed). `Runtime::HdmiPrShell` refreshes `status_.capabilities` before
+  `NegotiateActiveInterfaces`, admits `de25-hdmi-pr-shell-v1` in
+  `IsDe25PC386CaptureTarget` and `IsDe25NativeCaptureTarget`, stops any active
+  `CpuHdmiWorker` on switch/stop/shutdown even when `!prev_persona_running`,
+  auto-starts CPU-HDMI on switch without pre-setting
+  `status_.menu_display.available`, and restores CPU-HDMI after a failed
+  precheck switch (`!mutation_attempted && prev_persona_running`).
+
+*Evidence boundary*: this Linux runtime + FogCast path is currently host
+unit-tested only (`de25_hdmi_pr_shell_test`, `native_hardware_test`,
+`runtime_test`, and FogCast Go tests). Bare-metal TamaGo PR-shell CPU-HDMI,
+capture-enabled `.fhshell` persona builds/seals, and live DE25 kit HIL remain
+pending.

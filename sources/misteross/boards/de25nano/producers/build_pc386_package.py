@@ -93,10 +93,10 @@ class Pc386Machine(Machine):
 MACHINE = Pc386Machine(
     recipe=RECIPE, directory='pc386', core_id='fes.pc386', rom_id=None,
     name='FES pc386', version='0.1.0',
-    descriptions={'486sx': 'Standard DE25 pc386: fes_i386_cpu as a 486SX (I486 = 1) with no 387, the Bochs '
-                           'BIOS and LGPL VGABios, all memory in a window in HPS DDR. Development only.',
+    descriptions={'486sx': 'Standard DE25 pc386: fes_i386_cpu as a 486SX (I486 = 1) with no 387, the FES AT '
+                           'BIOS and Super VGA BIOS, all memory in a window in HPS DDR. Development only.',
                   '486dx': 'Standard DE25 pc386: the i486DX (fes_i486dx_cpu: the 486 identity, the 387 on, '
-                           '8 KiB two-way L1I, 16 KiB four-way L1D, no load forwarding), the Bochs BIOS and LGPL VGABios, all memory '
+                           '8 KiB two-way L1I, 16 KiB four-way L1D, no load forwarding), the FES AT BIOS and Super VGA BIOS, all memory '
                            'in a window in HPS DDR. Development only.'},
     interfaces=tuple((name, 1, 0) for name in INTERFACES) + (
         ('fes.fabric.de25-ata-paged', 1, 0), ('fes.capture.pc386-native', 1, 0, False)),
