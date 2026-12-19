@@ -23,11 +23,16 @@
 // that no window burst crosses a BOUNDARY_BYTES (4 KiB) boundary.
 //
 // Arbitration. A write burst is never interleaved: the master is given to
-// capture or DDRAM at a burst start, in turn when both wait. Outstanding
+// capture or DDRAM at a burst start, in turn when both wait. A command the
+// window stalls keeps the master: its source is latched when it is first
+// presented and kept until the window takes it, so another request or a
+// hold arriving during the stall never replaces or withdraws it (the
+// waitrequest rule of the shell's zero-allowance Avalon master). Outstanding
 // write bursts (both sources) stay below MAX_WRITES and outstanding DDRAM
 // read bursts below MAX_READS (the read tags).
 //
-// Hold. While hold is high nothing new starts. Capture keeps its guard's
+// Hold. While hold is high nothing new starts; a command or beat already
+// stalled on the master is still presented, unchanged, until it is taken. Capture keeps its guard's
 // semantics (fes_hps_ddr_guard). A DDRAM write burst in progress is finished
 // with byte enables cleared, read data still owed is discarded, and the DDRAM
 // FIFOs are flushed. idle proves nothing is in flight on the master.
@@ -98,7 +103,6 @@ module fes_mister_window #(
     always @(posedge clk) hold_sync <= local_reset ? 2'b11 : {hold_sync[0], hold};
     wire held = local_reset || hold_sync[1];
     assign p0_reset = held;
-    assign ddram_flush = held;
 
     // ------------------------------------------------------------ capture
     wire [27:0]  g0_address;
@@ -165,6 +169,9 @@ module fes_mister_window #(
     reg       burst_ddram = 1'b0;   // that burst is DDRAM's
     reg       last_ddram = 1'b0;    // the last burst start went to DDRAM
     reg [4:0] pending_writes = 5'd0;
+    reg       stalled = 1'b0;        // a command or beat was presented and not taken
+    reg       stalled_ddram = 1'b0;  // ... and it is DDRAM's
+    reg       stalled_filler = 1'b0; // ... a DDRAM filler beat
     wire      burst_active = burst_rem != 8'd0;
     wire      write_room = pending_writes < MAX_WRITES[4:0];
 
@@ -185,14 +192,20 @@ module fes_mister_window #(
     wire d_wants_read = active && !act_write && !held && !abort && tag_room && pending_writes == 5'd0;
     // At a burst start the master goes to one source; DDRAM reads take one
     // command cycle and never hold it.
+    // A stalled start keeps its source until it is taken.
     wire start_free = !burst_active;
-    wire pick_ddram = start_free && (d_wants_write || d_wants_read) &&
-                      (!c_wants || !write_room || !last_ddram);
-    wire pick_capture = start_free && c_wants && write_room && !pick_ddram;
+    wire choose_ddram = (d_wants_write || d_wants_read) && (!c_wants || !write_room || !last_ddram);
+    wire pick_ddram = start_free && (stalled ? stalled_ddram : choose_ddram);
+    wire pick_capture = start_free && (stalled ? !stalled_ddram : c_wants && write_room && !choose_ddram);
+    wire stalled_on_ddram = stalled && stalled_ddram;
+    // A stalled DDRAM beat is read from the write FIFO's head, so a hold
+    // flushes the FIFOs only once that beat has been taken.
+    assign ddram_flush = held && !stalled_on_ddram;
 
     // The DDRAM write beat: the queued data, or, under hold, a beat with its
-    // byte enables cleared that finishes a burst already on the master.
-    wire        d_filler = held || abort;
+    // byte enables cleared that finishes a burst already on the master. A
+    // stalled beat stays what it was presented as: data or filler.
+    wire        d_filler = stalled_on_ddram ? stalled_filler : (held || abort);
     wire        d_beat_ready = d_filler || wdata_valid;
     wire        on_ddram = burst_active ? burst_ddram : pick_ddram;
     wire        on_capture = burst_active ? !burst_ddram : pick_capture;
@@ -214,7 +227,7 @@ module fes_mister_window #(
     assign win_read = !burst_active && pick_ddram && !act_write;
     assign win_write = on_capture ? g0_write && (burst_active || c_ok) :
                        on_ddram ? act_write_beat : 1'b0;
-    assign win_writedata = on_capture ? g0_writedata : wdata;
+    assign win_writedata = on_capture ? g0_writedata : (d_filler ? 128'd0 : wdata);
     assign win_byteenable = on_capture ? g0_byteenable : ((d_filler || !wdata_valid) ? 16'd0 : wdata_be);
     assign g0_waitrequest = !(on_capture && !win_waitrequest && (burst_active || c_ok));
     assign wdata_pop = on_ddram && act_write_beat && !win_waitrequest && !d_filler && wdata_valid;
@@ -229,6 +242,9 @@ module fes_mister_window #(
             burst_rem <= 8'd0;
             burst_ddram <= 1'b0;
             last_ddram <= 1'b0;
+            stalled <= 1'b0;
+            stalled_ddram <= 1'b0;
+            stalled_filler <= 1'b0;
             pending_writes <= 5'd0;
             active <= 1'b0;
             abort <= 1'b0;
@@ -254,6 +270,11 @@ module fes_mister_window #(
                 end
             end
             if (!burst_active && (beat_taken || read_taken)) last_ddram <= on_ddram;
+            stalled <= (win_read || win_write) && win_waitrequest;
+            if (win_read || win_write) begin
+                stalled_ddram <= on_ddram;
+                stalled_filler <= d_filler;
+            end
             pending_writes <= pending_writes + {4'd0, burst_done} - {4'd0, win_writeresponsevalid};
 
             // DDRAM command progress: take a checked command, then issue its
@@ -273,7 +294,7 @@ module fes_mister_window #(
                 if (seg_last) active <= 1'b0;
             end
             if (held && (active || (burst_active && burst_ddram))) abort <= 1'b1;
-            if ((held || abort) && !(burst_active && burst_ddram)) begin
+            if ((held || abort) && !(burst_active && burst_ddram) && !stalled_on_ddram) begin
                 active <= 1'b0;
                 if (!held) abort <= 1'b0;
             end

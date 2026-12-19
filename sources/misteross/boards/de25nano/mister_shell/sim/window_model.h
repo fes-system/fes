@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The HPS window model the DDRAM benches share (ddram_tb.cpp, ddram_probe_tb.cpp):
-// random waitrequest, reads returned in order after a random latency, and each
-// write burst applied only when its write response goes out. TOP is the
+// random waitrequest (sometimes held for many cycles), reads returned in order
+// after a random latency, and each write burst applied only when its write
+// response goes out. It checks the Avalon waitrequest rule: a command or beat
+// the window stalled is presented unchanged until it is taken. TOP is the
 // bench's Verilated top, which brings out the shell's win_* master.
 #pragma once
 #include <cstdint>
@@ -64,7 +66,13 @@ struct Window {
     std::deque<WriteBurst> responses;
     std::deque<ReadJob> reads;
     bool wait = false;
+    int wait_left = 0;
     uint64_t cycle = 0;
+    // The command or beat stalled at the last edge, which must come again unchanged.
+    bool stalled = false, st_read = false, st_write = false;
+    uint32_t st_address = 0, st_data[4] = {};
+    int st_count = 0, st_be = 0;
+    uint64_t stalls_checked = 0;
     uint64_t read_bursts = 0, write_bursts = 0;
 } win;
 
@@ -80,6 +88,29 @@ uint32_t to_offset(uint32_t address, int beats, const char *what) {
 // drives them in this cycle: the transfers at this edge.
 template <class TOP> void window_edge(TOP *top) {
     ++win.cycle;
+    if (win.stalled) {
+        bool same = top->win_read == win.st_read && top->win_write == win.st_write &&
+                    top->win_address == win.st_address && int(top->win_burstcount) == win.st_count;
+        if (win.st_write)
+            same = same && int(top->win_byteenable) == win.st_be &&
+                   top->win_writedata[0] == win.st_data[0] && top->win_writedata[1] == win.st_data[1] &&
+                   top->win_writedata[2] == win.st_data[2] && top->win_writedata[3] == win.st_data[3];
+        CHECK(same, "a stalled %s at 0x%08x x%d changed under waitrequest (now %s%s at 0x%08x x%d, "
+              "be %04x -> %04x, data %08x -> %08x, in burst %d beat %d)",
+              win.st_read ? "read" : "write", win.st_address, win.st_count, top->win_read ? "read" : "",
+              top->win_write ? "write" : "", top->win_address, int(top->win_burstcount), win.st_be,
+              int(top->win_byteenable), win.st_data[0], top->win_writedata[0], int(win.in_burst), win.burst_beat);
+        ++win.stalls_checked;
+    }
+    win.stalled = (top->win_read || top->win_write) && win.wait;
+    if (win.stalled) {
+        win.st_read = top->win_read;
+        win.st_write = top->win_write;
+        win.st_address = top->win_address;
+        win.st_count = top->win_burstcount;
+        win.st_be = top->win_byteenable;
+        for (int w = 0; w < 4; ++w) win.st_data[w] = top->win_writedata[w];
+    }
     if (top->win_read && !win.wait) {
         CHECK(!win.in_burst, "read inside a write burst");
         int beats = top->win_burstcount;
@@ -136,7 +167,9 @@ template <class TOP> void window_drive(TOP *top) {
         top->win_readdatavalid = 1;
         if (++job.sent == job.beats) win.reads.pop_front();
     }
-    win.wait = rnd(10) < 3;
+    if (win.wait_left == 0 && rnd(10) < 3) win.wait_left = 1 + (rnd(8) == 0 ? rnd(24) : 0);
+    win.wait = win.wait_left > 0;
+    if (win.wait_left > 0) --win.wait_left;
     top->win_waitrequest = win.wait;
 }
 

@@ -10,8 +10,10 @@
 // own order; every word it reads must match it. The bench also checks that
 // no window burst crosses 4 KiB or leaves the grant, that capture's pattern
 // survives, that a DDRAM command outside the window or into the capture slots
-// faults without being issued, and that a hold in the middle of traffic
-// leaves no stray data and a working port behind it.
+// faults without being issued, that a hold in the middle of traffic
+// leaves no stray data and a working port behind it, and (in the window
+// model) that a command the window stalls is never withdrawn or replaced,
+// across a capture request or a hold arriving during the stall.
 #include "Vddram_bench.h"
 #include "verilated.h"
 
@@ -232,10 +234,11 @@ int main(int argc, char **argv) {
     run_until(20000);
     settle();
     std::printf("traffic: %llu reads, %llu writes, %llu words checked, %llu/%llu window read/write bursts, "
-                "%llu capture bursts\n",
+                "%llu capture bursts, %llu stalled cycles checked\n",
                 (unsigned long long)core.reads, (unsigned long long)core.writes,
                 (unsigned long long)core.words_checked, (unsigned long long)win.read_bursts,
-                (unsigned long long)win.write_bursts, (unsigned long long)cap.bursts);
+                (unsigned long long)win.write_bursts, (unsigned long long)cap.bursts,
+                (unsigned long long)win.stalls_checked);
     CHECK(core.stray == 0, "%llu stray read words", (unsigned long long)core.stray);
     CHECK(top->fault_port == 0, "fault %d during legal traffic", top->fault_port);
 
