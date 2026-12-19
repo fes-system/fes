@@ -61,6 +61,25 @@ class De25HilqTests(unittest.TestCase):
                 self.assertIsNone(pb.kit_target([path], ["lane:lander"]))
                 self.assertIsNone(pb.de25_producer([path], ["lane:lander"]))
 
+    def test_recipe_registry_and_family_files_route_to_d25_and_de25_pr(self):
+        pb = load_powerboat_hilq()
+        for path in (
+            "config/core-recipes.toml",
+            "sources/misteross/cores/fes-spectrum/fes/core.toml",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(kit_target([path], ["lane:lander"]), "D25")
+                self.assertEqual(pb.kit_target([path], ["lane:lander"]), "D25")
+                self.assertEqual(pb.de25_producer([path], ["lane:lander"]), "de25:pr")
+        for path in (
+            "docs/native-core-repos.md",
+            "sources/misteross/cores/fes-spectrum/rtl/spectrum.v",
+            "sources/misteross/scripts/core_family.py",
+        ):
+            with self.subTest(non_d25_path=path):
+                self.assertIsNone(kit_target([path], ["lane:lander"]))
+                self.assertIsNone(pb.kit_target([path], ["lane:lander"]))
+
     def test_quartus_producer_mapping_and_ambiguity(self):
         self.assertEqual(de25_producer([
             "sources/misteross/boards/de25nano/producers/build_menu_package.py"]),

@@ -13,6 +13,8 @@ _NON_DEPLOYED = re.compile(r"(^docs/|\.md$|^tests?/|/_test\.|/test_)", re.I)
 _D25_DEPLOYED = re.compile(
     r"(^image/de25-nano/|^platform/.*de25|^sources/misteross/boards/de25nano/|"
     r"^sources/misteross/cores/fes-pcp5/|"
+    # The recipe registry and each in-tree core family file are DE25 build inputs.
+    r"^config/core-recipes\.toml$|^sources/misteross/cores/[^/]+/fes/|"
     r"^sources/mister-packages/.*de25|^sources/libmister-runtime/.*de25|"
     r"^sources/FogCast/.*de25)", re.I
 )
