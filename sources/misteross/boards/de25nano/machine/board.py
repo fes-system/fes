@@ -677,6 +677,11 @@ def verify(spec, output, scanout, hps, display):
             del expected["dq_o"], expected["dq_oe"], expected["dq_i"]
             expected["dq"] = ("Bidir", 16)
         expected.update({role: ("Input", 1) for role, _ in clocks(spec, model)[3]})
+        if per_model_clocks(spec) and spec.model_clock(model).get("pll_reconf"):
+            expected.update({"pll_" + role: ("Input" if role == "readdata" else "Output",
+                                             int(width.strip(" []").split(":")[0]) + 1 if width else 1)
+                             for _, width, role in PLL_RECONF})
+            expected["pll_locked"] = ("Input", 1)
         if sdram != expected:
             raise ValueError("generated machine SDRAM pin geometry differs")
     else:
