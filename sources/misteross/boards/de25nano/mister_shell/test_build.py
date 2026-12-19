@@ -1198,5 +1198,35 @@ foreach c $::CALLS {puts $c}
         })
 
 
+    def test_signoff_bases_cover_gp_request_ce_transfer(self):
+        from boards.de25nano.scanout import machine_findings as mf
+        sdc_text = (HERE / "mister-shell-clocks.sdc").read_text()
+        prefix = "soc_inst|subsys_periph|fes_scanout|fes_scanout|"
+        core_clk = prefix + "emu|pll|fes_mister_core_pll_outclk0"
+
+        def report(rows):
+            return (
+                "Status: Failed\n"
+                f"; CDC-50003 - CE-Type CDC Transfer with Insufficient Constraints ; High ; {len(rows)} ; 0 ; cdc ;\n"
+                "; CDC-50003 - CE-Type CDC Transfer with Insufficient Constraints ;\n"
+                "; From ; To ; From Clock ; To Clock ; Control Signal ; Transfer Width ; Max Skew ; Net Delay ; "
+                "Data Delay ; Waived ;\n" + "".join(rows))
+
+        # The row as a GBA fit reported it (19 Dec 2026).
+        row = (f"; {prefix}gp_crossing|request_payload[*] ; {prefix}gp_crossing|core_gpo[*] ; "
+               f"pll_inst|iopll_0_outclk0 ; {core_clk} ; {prefix}gp_crossing|request_seen ; 21 ; "
+               "Unconstrained ; Unconstrained ; Unconstrained ; ;\n")
+        bases = [b for b in signoff_bases.BASES if b["rule"] == "CDC-50003"]
+        [entry] = mf.review(report([row]), sdc_text, bases, mf.PORT_POLICY)
+        self.assertEqual([(g["name"], g["rows"]) for g in entry["groups"]], [("gp-request", 1)])
+        self.assertEqual(mf.review(report([]), sdc_text, bases, mf.PORT_POLICY), [])
+        with self.assertRaises(Exception):
+            mf.review(report([row, row]), sdc_text, bases, mf.PORT_POLICY)
+        # The reverse direction is the reply word's, not this basis's.
+        reverse = row.replace("pll_inst|iopll_0_outclk0 ; " + core_clk, core_clk + " ; pll_inst|iopll_0_outclk0")
+        with self.assertRaises(Exception):
+            mf.review(report([reverse]), sdc_text, bases, mf.PORT_POLICY)
+
+
 if __name__ == "__main__":
     unittest.main()
