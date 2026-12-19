@@ -124,12 +124,13 @@ PORT_SDC = "config/port-sdc"
 #   controller_clock = N        the core PLL output that clocks the controller
 PORT_SDRAM = "config/port-sdram"
 SDRAM_TABLE_KEYS = {"version", "cas_latency", "read_clock", "controller_clock"}
-# ISSI IS42/45VM16320G data sheet Rev. 0A, Table 11, the worst of the -5, -6
-# and -75 grades (the fitted grade is unread): by CAS latency, the shortest
+# The board's two ISSI IS42VM16320G-6BLI chips (data sheet Rev. 0A, Table 11;
+# the de25-board entry in the shared SDRAM part table, parts.toml, which
+# test_build.py keeps equal; docs/de25-sdram.md): by CAS latency, the shortest
 # clock period tCK and the longest access time from the clock tAC. Data-out
-# hold tOH >= 2.1 ns at either latency.
-SDRAM_CAS = {2: {"tck_ns": 10.0, "tac_ns": 8.0}, 3: {"tck_ns": 7.5, "tac_ns": 6.0}}
-SDRAM_TOH_NS = 2.1
+# hold tOH >= 2.5 ns at either latency.
+SDRAM_CAS = {2: {"tck_ns": 10.0, "tac_ns": 8.0}, 3: {"tck_ns": 6.0, "tac_ns": 5.5}}
+SDRAM_TOH_NS = 2.5
 # What a reviewed port SDC may not name: the shell times the SDRAM pins.
 PORT_SDC_SDRAM = re.compile(r"\bDRAM_(?:CLK|DQ)\b")
 REPOSITORY = HERE.parents[4]
@@ -1072,7 +1073,7 @@ def sdram_controller_problems(pll, table, profiles, where):
     settings += [(f"K={entry['k']}", float(entry["targets_hz"][index])) for entry in profiles or ()]
     tck_ns = SDRAM_CAS[latency]["tck_ns"]
     return [f"{where}: outclk_{index} runs at {hz / 1e6:.6f} MHz in {label}; CAS latency {latency} allows "
-            f"{1e3 / tck_ns:.3f} MHz at most on every IS42/45VM16320G grade"
+            f"{1e3 / tck_ns:.3f} MHz at most on the board's IS42VM16320G-6"
             for label, hz in settings if hz * tck_ns > 1e9 * (1 + 1e-9)]
 
 
@@ -1118,8 +1119,8 @@ def sdram_read_sdc(core_id, table):
 # controller takes the word on the {edge} edge {read:g} clocks after the edge
 # that puts READ on the pins. The chips drive it from tAC <= {tac:.1f} ns after
 # the DRAM_CLK edge {latency - 1} clocks after they take READ, and hold it
-# tOH >= {SDRAM_TOH_NS:.1f} ns past the next one (IS42/45VM16320G Rev. 0A, Table 11,
-# worst grade). The capture edge is {read - latency + 0.5:g} clocks after that DRAM_CLK
+# tOH >= {SDRAM_TOH_NS:.1f} ns past the next one (IS42VM16320G-6, Rev. 0A,
+# Table 11). The capture edge is {read - latency + 0.5:g} clocks after that DRAM_CLK
 # edge: a setup multicycle of {setup} from the default. Hold is checked at that
 # edge against the next DRAM_CLK edge's word (a hold multicycle of 0, stated).
 # Only registers on the controller clock (DRAM_CLK's master) take it, and

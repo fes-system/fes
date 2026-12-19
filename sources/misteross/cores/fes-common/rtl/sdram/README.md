@@ -50,7 +50,7 @@ lookup is pipelined.
 
 [`fes_sdram_de25.v`](fes_sdram_de25.v) is the DE25-Nano board SDRAM's PHY:
 
-- **Pins.** Two IS42/45VM16320G chips on separate chip selects
+- **Pins.** Two ISSI IS42VM16320G-6BLI chips on separate chip selects
   (`CS_BROADCAST=1`), with their own DQML/DQMH pins. CKE stays high through
   the power-up wait, and the extended mode register is programmed after the
   mode register (full drive strength, all-bank PASR), as the parts require.
@@ -62,8 +62,8 @@ lookup is pipelined.
   shell owns the DQ tristate. This is the scheme the old `fes_de25_sdram`
   used at the managed tester's 52.222 MHz machine clock; faster rates are
   the S3 sweep's.
-- **Timing defaults.** The `de25-board` composite in
-  [`parts.toml`](parts.toml), until Kit D25's fitted grade is read;
+- **Timing defaults.** The `de25-board` entry in [`parts.toml`](parts.toml),
+  the fitted -6 grade ([DE25 board SDRAM](../../../../../../docs/de25-sdram.md));
   `tests/test_fes_sdram_de25.py` keeps them equal.
 
 [`fes_sdram_de25_avalon.v`](fes_sdram_de25_avalon.v) puts the PHY behind
@@ -95,10 +95,13 @@ Timing comes from the datasheet, in picoseconds. The controller turns it into
 clock counts at elaboration, rounding up, so a rate change is a parameter
 change. `CLK_PS` is the clock period rounded down. [`parts.toml`](parts.toml)
 holds the part tables. Each entry cites its datasheet by SHA-256 and table:
-the ISSI IS42/45VM16320G on the DE25, and the Etron EM63B165TS and Alliance
+the ISSI IS42/45VM16320G on the DE25 (the -6 grade is fitted), and the Etron EM63B165TS and Alliance
 AS4C32M16SB on DE10 addons. A composite entry takes the most demanding value
-of its members: `de10-addon` for any reviewed addon part, and `de25-board`
-until Kit D25's fitted grade is read.
+of its members: `de10-addon` for any reviewed addon part, and `de25-board`,
+which names only the DE25's fitted IS42VM16320G-6.
+Each ISSI grade also holds its read window (`t_ac_ps` per CAS latency,
+`t_oh_ps`), which the DE25 RAM tester and the MiSTer shell constrain the
+read to.
 
 | Parameter | Use |
 | --- | --- |

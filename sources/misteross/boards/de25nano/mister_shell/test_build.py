@@ -844,6 +844,14 @@ class SdramReadTest(unittest.TestCase):
             finally:
                 build.REPOSITORY = saved
 
+    def test_sdram_timing_is_the_boards_part(self):
+        """The shell's chip figures are parts.toml's de25-board entry, the fitted IS42VM16320G-6."""
+        from scripts.sim_fes_sdram import load_parts
+        part = load_parts()[0]["de25-board"]
+        self.assertEqual({cl: {"tck_ns": part["tck_min_ps"][str(cl)] / 1000, "tac_ns": part["t_ac_ps"][str(cl)] / 1000}
+                          for cl in (2, 3)}, build.SDRAM_CAS)
+        self.assertEqual(part["t_oh_ps"] / 1000, build.SDRAM_TOH_NS)
+
     def test_controller_clock_must_exist_and_suit_the_cas_latency(self):
         pll = build.port.CorePll(50.0, (build.port.PllOutput(0, 107.386, 0, 50),
                                         build.port.PllOutput(1, 85.909, 0, 50)), (), False, None, False)
@@ -878,7 +886,7 @@ class SdramReadTest(unittest.TestCase):
         self.assertTrue(combined.startswith(shell))
         read = combined[len(shell):combined.index("# mister.core's reviewed constraints")]
         self.assertIn("set_input_delay -clock DRAM_CLK -max 8.000 $sdram_data", read)
-        self.assertIn("set_input_delay -clock DRAM_CLK -min 2.100 $sdram_data", read)
+        self.assertIn("set_input_delay -clock DRAM_CLK -min 2.500 $sdram_data", read)
         self.assertIn("set_multicycle_path -setup -end 2 -from $sdram_data -rise_to $sdram_controller", read)
         self.assertIn("set_multicycle_path -hold -end 0 -from $sdram_data -rise_to $sdram_controller", read)
         self.assertTrue(combined.endswith(reviewed))
@@ -916,8 +924,8 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
         ran = run("")
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertEqual(ran.stdout.splitlines(), [
-            "set_input_delay -clock DRAM_CLK -max 6.000 dq",
-            "set_input_delay -clock DRAM_CLK -min 2.100 dq",
+            "set_input_delay -clock DRAM_CLK -max 5.500 dq",
+            "set_input_delay -clock DRAM_CLK -min 2.500 dq",
             "set_multicycle_path -setup -end 2 -from dq -rise_to ctl",
             "set_multicycle_path -hold -end 0 -from dq -rise_to ctl"])
         refused = run("set ::reference 0\n")
