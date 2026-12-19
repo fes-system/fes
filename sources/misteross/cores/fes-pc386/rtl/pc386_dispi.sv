@@ -15,7 +15,7 @@
 module pc386_dispi #(
     parameter integer MAX_XRES = 800,
     parameter integer MAX_YRES = 600,
-    parameter integer MAX_BPP = 8,
+    parameter integer MAX_BPP = 16,
     parameter integer MEMORY_64K = 32
 ) (
     input wire clk, reset,
@@ -50,11 +50,12 @@ module pc386_dispi #(
     reg [15:0] offset_x, offset_y, virtual_xres, virtual_yres;
     reg wide_mask;                // Bochs's vgamem_mask: all memory while enabled, else 256 KiB
 
-    // Bochs's line offset for a virtual width at the current depth (8 bpp only).
-    function automatic [20:0] line_bytes(input [15:0] width);
-        line_bytes = {5'b0, width};
+    // Bochs's line offset for a virtual width at the current depth (8, 15, or 16 bpp).
+    wire bpp_two = bpp == 6'd15 || bpp == 6'd16;
+    function automatic [20:0] line_bytes(input [15:0] width, input two_bytes);
+        line_bytes = two_bytes ? {4'b0, width, 1'b0} : {5'b0, width};
     endfunction
-    localparam [22:0] PIXELS_OF_MEMORY = 23'(MEMORY_BYTES);
+    wire [22:0] pixels_of_memory = bpp_two ? 23'(MEMORY_BYTES >> 1) : 23'(MEMORY_BYTES);
 
     // ---- Arithmetic: restoring divider + 1-clock registered offset multiply --
     localparam [1:0] S_IDLE = 2'd0, S_DIVIDE_HEIGHT = 2'd1, S_DIVIDE_WIDTH = 2'd2;
@@ -83,7 +84,8 @@ module pc386_dispi #(
             offset_pending <= 0;
         end else begin
             if (offset_pending) begin
-                virtual_start <= (21'(offset_y * line_offset[15:0]) + 21'(offset_x)) &
+                virtual_start <= (21'(offset_y * line_offset[15:0]) +
+                                  (bpp_two ? {4'b0, offset_x, 1'b0} : {5'b0, offset_x})) &
                                  (wide_mask ? 21'(MEMORY_BYTES - 1) : 21'h3ffff);
                 offset_pending <= 0;
             end
@@ -98,12 +100,12 @@ module pc386_dispi #(
                             if ({quotient[14:0], take} >= {4'b0, yres}) begin
                                 virtual_xres <= requested_width;
                                 virtual_yres <= {quotient[14:0], take};
-                                line_offset <= line_bytes(requested_width);
+                                line_offset <= line_bytes(requested_width, bpp_two);
                                 state <= S_IDLE;
                             end else begin
                                 // No decent height: the width the memory gives at yres.
                                 virtual_yres <= {4'b0, yres};
-                                quotient <= PIXELS_OF_MEMORY;
+                                quotient <= pixels_of_memory;
                                 remainder_bits <= 0;
                                 divisor <= {11'b0, yres};
                                 step <= 0;
@@ -111,7 +113,7 @@ module pc386_dispi #(
                             end
                         end else begin
                             virtual_xres <= {quotient[14:0], take};
-                            line_offset <= line_bytes({quotient[14:0], take});
+                            line_offset <= line_bytes({quotient[14:0], take}, bpp_two);
                             state <= S_IDLE;
                         end
                     end
@@ -128,8 +130,10 @@ module pc386_dispi #(
                     {12'd0, INDEX_YRES}:
                         if (!enabled && wdata >= 16'd200 && wdata <= 16'(MAX_YRES)) yres <= wdata[11:0];
                     {12'd0, INDEX_BPP}:
-                        if (!enabled && MAX_BPP >= 8 && (wdata == 16'd0 || wdata == 16'd8))
-                            bpp <= 6'd8;   // this scanout supports only 8 bpp; Bochs maps 0 to 8
+                        if (!enabled && (wdata == 16'd0 || wdata == 16'd8 ||
+                                         (MAX_BPP >= 15 && wdata == 16'd15) ||
+                                         (MAX_BPP >= 16 && wdata == 16'd16)))
+                            bpp <= wdata == 16'd0 ? 6'd8 : wdata[5:0];   // Bochs maps 0 to 8
                     {12'd0, INDEX_BANK}: begin
                         // Bochs: banks = memory / granularity; bits 15:14 pick
                         // the write and read banks, both when neither is set.
@@ -143,7 +147,7 @@ module pc386_dispi #(
                             virtual_xres <= {4'b0, xres};
                             virtual_yres <= {4'b0, yres};
                             offset_x <= 0; offset_y <= 0; virtual_start <= 0;
-                            line_offset <= line_bytes({4'b0, xres});
+                            line_offset <= line_bytes({4'b0, xres}, bpp_two);
                             wide_mask <= 1;
                         end else if (!wdata[0] && enabled) wide_mask <= 0;
                         enabled <= wdata[0];
@@ -157,7 +161,7 @@ module pc386_dispi #(
                     end
                     {12'd0, INDEX_VIRT_WIDTH}: begin
                         requested_width <= wdata == 0 ? {4'b0, xres} : wdata;
-                        quotient <= PIXELS_OF_MEMORY;
+                        quotient <= pixels_of_memory;
                         remainder_bits <= 0;
                         divisor <= {7'b0, wdata == 0 ? {4'b0, xres} : wdata};
                         step <= 0;

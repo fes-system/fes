@@ -676,6 +676,12 @@ class PortInterfacesTest(unittest.TestCase):
         self.assertEqual(files[-2:], (("fes.media.blob", 1, 0), ("fes.media.blob-stream", 1, 0)))
 
 
+class PortMachineTest(unittest.TestCase):
+    def test_a_port_machine_programs_with_the_shell_profile(self):
+        machine = build._machine()
+        self.assertEqual(machine.programming_profile, build.PROGRAMMING_PROFILE)
+
+
 class SdramReadTest(unittest.TestCase):
     """The read constraints the shell writes from a port's reviewed SDRAM table."""
 

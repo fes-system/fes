@@ -286,13 +286,14 @@ AT_RTL = (
     CORE / 'rtl/pc386_fdc.sv',
     CORE / 'rtl/pc386_atapi.sv',
     CORE / 'rtl/pc386_gameport.sv',
+    CORE / 'rtl/pc386_uart.sv',
     CORE / 'rtl/pc386_at_core.sv',
 )
 OPL2_RTL = (
     OPL2_VENDOR / 'opl2_pkg.sv',
     *(OPL2_VENDOR / f'{name}.sv' for name in (
         'pipeline_sr', 'mem_simple_dual_port', 'mem_simple_dual_port_async_read', 'mem_single_bank',
-        'mem_single_bank_reset', 'ksl_add_rom', 'tremolo', 'vibrato',
+        'ksl_add_rom', 'tremolo', 'vibrato',
         'calc_phase_inc', 'calc_envelope_shift', 'calc_rhythm_phase', 'envelope_generator', 'phase_generator',
         'operator', 'control_operators', 'dac_prep', 'channels')),
     CORE / 'rtl/pc386_rate.sv',
@@ -398,14 +399,15 @@ PLANE_RTL = PRESENTER_RTL + (
 VGA_SNAPS = ('text', 'text-font', 'text-bright', 'mode13', 'mode13-cycle', 'modey', 'modey-flip',
              'modey-split', 'modey-fade', 'mode12', 'final')
 # sim/vbe_test.asm's pictures and the checks it makes itself.
-VBE_SNAPS = ('vbe-banked', 'vbe-lfb', 'vbe-dac8', 'vbe-flip', 'vbe-320', 'vbe-400', 'vbe-virtual', 'final')
+VBE_SNAPS = ('vbe-banked', 'vbe-lfb', 'vbe-dac8', 'vbe-flip', 'vbe-320', 'vbe-400', 'vbe-virtual',
+             'vbe-15bpp', 'vbe-16bpp', 'final')
 VBE_CHECKS = ('vbe-info', 'vbe-caps', 'vbe-dac8', 'vbe-state')
 
 
 # The suites that build and run machine_tb (machine_testbench).
 MACHINE_SUITES = frozenset(('boot', 'vga', 'vbe', 'sound', 'game', 'wfw', 'rtl-stops', 'a20', 'c2xx', 'floppy',
                             'floppy-boot', 'cd-boot', 'cdrom', 'ems', 'share', 'wait', 'speaker', 'x87', 'scroll',
-                            'cpu-profile'))
+                            'cpu-profile', 'uart'))
 
 
 class SimError(RuntimeError):
@@ -893,7 +895,7 @@ def boot_suite(args) -> str:
 
 
 def run_boot(args, linked: list[Path]) -> dict:
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     disk = (freedos.build if args.rebuild_image else freedos.image)(args.download, args.jobs, args.image)
     testbench = machine_testbench(args, linked)
     suite = boot_suite(args)
@@ -1013,7 +1015,7 @@ def run_rtl_stops(args, linked: list[Path]) -> dict:
         raise SimError('nasm failed on rtl_stop_test.asm\n' + result.stderr)
     disk = directory / 'rtl_stop_test.img'
     disk.write_bytes(binary.read_bytes().ljust(1 << 20, b'\0'))
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     runs = {}
     for cpu in ('oracle', 'rtl'):
@@ -1044,7 +1046,7 @@ A20_LAUNCH_SHUTDOWN = 0x09
 
 def run_a20(args, linked: list[Path]) -> dict:
     """A20TEST.COM at the FreeDOS prompt on the boot and games images."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     rtl = '-rtl' if args.cpu == 'rtl' else ''
     profiles = tuple(A20_CHECKS)
@@ -1108,7 +1110,7 @@ EMS_CHECKS = ('detect', 'frame', 'counts', 'allocate', 'pattern', 'alias', 'unma
 def run_ems(args, linked: list[Path]) -> dict:
     """EMSTEST.COM at the prompt of the games image's entry 3: the EMS board through FESEMS.SYS. With
     --cpu rtl the oracle boots and fes_i386_cpu runs from the prompt."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     rtl = '-rtl' if args.cpu == 'rtl' else ''
     disk = fixture_with(args, f'ems{rtl}', 'ems_test.asm', 'EMSTEST.COM',
@@ -1154,7 +1156,7 @@ def run_floppy(args, linked: list[Path]) -> dict:
     configuration, the BIOS change line across four swaps, a write-protected
     disk, a 360K medium in the 1.2M drive, a format, and a write to B: that
     must reach the image."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     rtl = '-rtl' if args.cpu == 'rtl' else ''
     suite = f'floppy{rtl}'
@@ -1215,7 +1217,7 @@ def run_floppy(args, linked: list[Path]) -> dict:
 def run_floppy_boot(args, linked: list[Path]) -> dict:
     """Boot the FreeDOS floppy in A: with the launch's boot device set to A:,
     and run a command at its prompt."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     rtl = '-rtl' if args.cpu == 'rtl' else ''
     suite = f'floppy-boot{rtl}'
@@ -1339,7 +1341,7 @@ def build_cd_noemu_iso(args, directory: Path) -> Path:
 
 def run_cd_boot(args, linked: list[Path]) -> dict:
     """El Torito CD boot: no-emulation INT 13h 42h read and 1.44M FreeDOS floppy emulation."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     rtl = '-rtl' if args.cpu == 'rtl' else ''
     suite = f'cd-boot{rtl}'
@@ -1381,7 +1383,7 @@ def run_cd_boot(args, linked: list[Path]) -> dict:
 
 def run_cdrom(args, linked: list[Path]) -> dict:
     """Mount .iso and MODE1/2352 .cue/.bin images through machine_tb ATAPI CD window service."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     suite = 'cdrom' + ('-rtl' if args.cpu == 'rtl' else '')
     disk = freedos.image(args.download, args.jobs, 'boot')
@@ -1413,7 +1415,7 @@ def run_cdrom(args, linked: list[Path]) -> dict:
 
 def run_c2xx(args, linked: list[Path]) -> dict:
     """C2TEST.COM at the FreeDOS prompt: INT 15h C2xx with keyboard bytes at the 8042."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     suite = 'c2xx' + ('-rtl' if args.cpu == 'rtl' else '')
     disk = fixture_with(args, suite, 'c2xx_test.asm', 'C2TEST.COM')
@@ -1442,7 +1444,7 @@ def default_limit_seconds(suite: str) -> int:
         return 14
     if suite in ('floppy', 'floppy-boot', 'cd-boot', 'cdrom'):
         return 30
-    if suite in ('boot', 'governor', 'wait', 'speaker', 'x87', 'scroll', 'cpu-profile'):
+    if suite in ('boot', 'governor', 'wait', 'speaker', 'x87', 'scroll', 'cpu-profile', 'uart'):
         return 8
     if suite == 'rtl-stops':
         return 2
@@ -1458,7 +1460,7 @@ SHARE_CHECKS = ('create', 'del-open', 'ren-open', 'close', 'rename', 'delete', '
 def run_share(args, linked: list[Path]) -> dict:
     """SHRTEST.COM at the prompt of the games image's entry 4, which loads SHARE: delete and rename (#1777).
     With --cpu rtl the oracle boots and fes_i386_cpu runs from the prompt."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     rtl = '-rtl' if args.cpu == 'rtl' else ''
     disk = fixture_with(args, f'share{rtl}', 'share_test.asm', 'SHRTEST.COM',
@@ -1482,7 +1484,7 @@ def run_share(args, linked: list[Path]) -> dict:
 
 def run_wait(args, linked: list[Path]) -> dict:
     """WAITTEST.COM at the FreeDOS prompt: INT 15h AH=86h waits against PIT counter 0 and the BIOS tick."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     suite = 'wait' + ('-rtl' if args.cpu == 'rtl' else '')
     disk = fixture_with(args, suite, 'wait_test.asm', 'WAITTEST.COM')
@@ -1507,7 +1509,7 @@ SPEAKER_CHECKS = ('post', 'rise', 'carrier', 'DONE')
 
 def run_speaker(args, linked: list[Path]) -> dict:
     """SPKTEST.COM at the FreeDOS prompt: PIT counter 2 as POST leaves it, and the carrier a count-only write gives."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     suite = 'speaker' + ('-rtl' if args.cpu == 'rtl' else '')
     disk = fixture_with(args, suite, 'speaker_test.asm', 'SPKTEST.COM')
@@ -1526,13 +1528,38 @@ def run_speaker(args, linked: list[Path]) -> dict:
     return {'run': run, 'checks': lines, 'failures': failures}
 
 
+# UARTTEST.COM's checks, in the order it runs them.
+UART_CHECKS = ('bda', 'init', 'loop', 'irq', 'DONE')
+
+
+def run_uart(args, linked: list[Path]) -> dict:
+    """UARTTEST.COM at the FreeDOS prompt: COM1 NS16550A detection, INT 14h, 16-byte FIFO and IRQ 4."""
+    images = selected_firmware(args)
+    testbench = machine_testbench(args, linked)
+    suite = 'uart' + ('-rtl' if args.cpu == 'rtl' else '')
+    disk = fixture_with(args, suite, 'uart_test.asm', 'UARTTEST.COM')
+    print(f'Running UARTTEST.COM on the {args.cpu} CPU', flush=True)
+    run = run_machine(testbench, suite, ['--disk', str(disk), '--limit-seconds', str(args.limit_seconds),
+                                         '--type', 'uarttest|', '--expect', 'UART DONE ok', '--cpu', args.cpu],
+                      images)
+    lines = [entry['text'] for entry in run['debug'] if entry['port'] == '0e9']
+    run['lines'] = lines
+    failures = run['failures'] + [line for line in lines if not line.endswith(' ok')]
+    names = [line.split()[1] for line in lines if line.startswith('UART ')]
+    if names != list(UART_CHECKS):
+        failures.append(f'UARTTEST.COM ran {names}, expected {list(UART_CHECKS)}')
+    if args.cpu == 'rtl':
+        failures += rtl_failures(run, 'uart run')
+    return {'run': run, 'checks': lines, 'failures': failures}
+
+
 # X87TEST.COM's checks, in the order it runs them.
 X87_CHECKS = ('equip', 'bios', 'bios-sw', 'raw', 'raw-ip', 'raw-sw', 'held', 'f1-cw', 'f1-sw', 'DONE')
 
 
 def run_x87(args, linked: list[Path]) -> dict:
     """X87TEST.COM at the FreeDOS prompt: the AT error path of the oracle's 387 (IRQ 13, ports F0h and F1h)."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     disk = fixture_with(args, 'x87', 'x87_test.asm', 'X87TEST.COM')
     print('Running X87TEST.COM on the oracle CPU', flush=True)
@@ -1556,12 +1583,19 @@ SCROLL_CHECKS = ('modeset', 'mode13', 'mode12', 'mode04', 'DONE')
 def run_scroll(args, linked: list[Path]) -> dict:
     """SCROLLT.COM at the FreeDOS prompt: INT 10h AH=00h keeps the caller's registers, and AH=07h
     from row 0 returns in each graphics memory model."""
-    images = firmware.images(args.download, args.jobs)
-    # The pc386 seal reads the ROM hex these images make and checks it against
-    # firmware.lock's pin (#1984 S1); writing it here confirms that pin on every
-    # host that runs this suite, CI's runners included.
-    rom = firmware.write_rom_hex(images)
-    print(f'ROM hex {rom.name} {hashlib.sha256(rom.read_bytes()).hexdigest()} matches firmware.lock', flush=True)
+    images = selected_firmware(args)
+    # The pc386 seal reads the ROM hex and checks it against the locked pin;
+    # writing it here confirms that pin on every host that runs this suite.
+    if getattr(args, 'bochs_bios', False):
+        rom = firmware.write_rom_hex(images)
+        print(f'ROM hex {rom.name} {hashlib.sha256(rom.read_bytes()).hexdigest()} matches firmware.lock', flush=True)
+    else:
+        from importlib import import_module
+        from scripts import pc386_quartus as producer
+        build = import_module('cores.fes-pc386.firmware.fes_at.build')
+        rom = build.simulation_rom(download=args.download, jobs=args.jobs, pinned=True)
+        producer.check_fes_rom(ROOT)
+        print(f'ROM hex {rom.name} {hashlib.sha256(rom.read_bytes()).hexdigest()} matches fes_at/roms.lock', flush=True)
     testbench = machine_testbench(args, linked)
     suite = 'scroll' + ('-rtl' if args.cpu == 'rtl' else '')
     disk = fixture_with(args, suite, 'scroll_test.asm', 'SCROLLT.COM')
@@ -1597,7 +1631,7 @@ def run_cpu_profile(args, linked: list[Path]) -> dict:
     """machine_tb --cpu-profile's short window: CPUPROF.COM at the FreeDOS prompt on the oracle, then the
     RTL from its fourth page flip, every clock sorted into a cause (scripts/pc386_cpu_profile.py)."""
     from scripts import pc386_cpu_profile as cpu_profile
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     suite = 'cpu-profile'
     disk = fixture_with(args, suite, 'cpu_profile_test.asm', 'CPUPROF.COM')
@@ -1795,8 +1829,14 @@ def governor_arguments(args) -> list[str]:
 def system_testbench(args) -> Path:
     """system_tb on pc386_system at the sealed clock and guest rates."""
     from scripts import pc386_quartus as producer
-    images = firmware.images(args.download, args.jobs)
-    rom = firmware.write_rom_hex(images)
+    if getattr(args, 'bochs_bios', False):
+        images = selected_firmware(args)
+        rom = firmware.write_rom_hex(images)
+    else:
+        from importlib import import_module
+        build = import_module('cores.fes-pc386.firmware.fes_at.build')
+        rom = build.simulation_rom(download=args.download, jobs=args.jobs, pinned=True)
+        producer.check_fes_rom(ROOT)
     # The bench checks the status ring, so it builds with it on.
     parameters = {**producer.guest_rates(producer.SYSTEM_CLOCK_HZ), 'ROM_HEX': f'"{rom}"', 'STATUS_RING': "1'b1"}
     # The OPL2 import declares a timescale and the CPU and KF imports do not.
@@ -2012,18 +2052,29 @@ def run_governor(args) -> dict:
     return {'runs': results, 'checks': checks, 'failures': failures}
 
 
-def video_machine(args, linked: list[Path], *, vbe=False):
-    """Keep the GPL ROM pair and its test results out of the locked firmware runs."""
-    if not getattr(args, 'fes_bios', False):
-        return firmware.images(args.download, args.jobs), machine_testbench(args, linked, vbe=vbe)
+def selected_firmware(args) -> dict:
+    """Build the FES AT BIOS and VGA BIOS images by default, or Bochs with --bochs-bios."""
+    if getattr(args, 'bochs_bios', False):
+        return firmware.images(args.download, args.jobs)
     from importlib import import_module
     build = import_module('cores.fes-pc386.firmware.fes_at.build')
-    testbench = machine_testbench(args, linked, vbe=True)
-    directory = OUTPUT / (wfw_suite(args) if args.suite == 'wfw' else args.suite) / 'rom'
-    images = {'bios': build.build(directory, args.download, args.jobs),
-              'vgabios': build.vga_image(directory, args.download, args.jobs)}
+    suite = getattr(args, 'suite', 'pc386')
+    if suite == 'wfw':
+        suite = wfw_suite(args)
+    directory = OUTPUT / suite / 'rom'
+    images = {
+        'bios': build.build(directory, args.download, args.jobs),
+        'vgabios': build.vga_image(directory, args.download, args.jobs),
+    }
     images['fes_at'] = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in images.items()}
-    return images, testbench
+    return images
+
+
+def video_machine(args, linked: list[Path], *, vbe=False):
+    """Select FES AT/VGA (with DISPI VBE) by default, or Bochs with --bochs-bios."""
+    if getattr(args, 'bochs_bios', False):
+        return selected_firmware(args), machine_testbench(args, linked, vbe=vbe)
+    return selected_firmware(args), machine_testbench(args, linked, vbe=True)
 
 
 def run_vga(args, linked: list[Path]) -> dict:
@@ -2385,6 +2436,7 @@ def run_opl2(args) -> dict:
     log.write_text('')
     report = {'checks': [], 'failures': [], 'runs': []}
     runs = [['--random', str(seed), str(OPL2_SAMPLES)] for seed in OPL2_SEEDS]
+    runs += [['--opl3-random', str(seed), str(OPL2_SAMPLES)] for seed in OPL2_SEEDS]
     runs += [['--log', str(path)] for path in sorted((CORE / 'sim/fixtures').glob('*-opl2.log'))]
     for arguments in runs:
         checks, failures, stdout = run_checks([str(testbench), *arguments], OUTPUT / 'opl2', log)
@@ -2426,7 +2478,7 @@ def tone(samples: list[int]) -> dict:
 
 
 def run_sound(args, linked: list[Path]) -> dict:
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     wav = OUTPUT / 'sound/sound.wav'
     opl2_log = OUTPUT / 'sound/sound-opl2.log'
@@ -2508,7 +2560,7 @@ def run_game(args, linked: list[Path]) -> dict:
     work.mkdir(parents=True, exist_ok=True)
     args.limit_seconds = args.limit_seconds_given or title.get('limit', 20.0)
     args.type, args.expect = title['launch'], ''
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     wav, opl2_log = work / f'{args.game}.wav', work / f'{args.game}-opl2.log'
     keys = [arg for seconds, text in ([key.split(':', 1) for key in args.game_keys] or title.get('keys', []))
@@ -2686,7 +2738,7 @@ def main() -> int:
                                             'audio', 'opl2',
                                             'benches', 'boot', 'rtl-stops',
                                             'a20', 'c2xx', 'ems', 'share', 'wait', 'speaker', 'x87', 'scroll',
-                                            'cpu-profile',
+                                            'cpu-profile', 'uart',
                                             'sound', 'game', 'wfw', 'vga', 'vbe', 'system', 'governor', 'all'),
                         default='all',
                         help='simulation suite to run')
@@ -2730,7 +2782,9 @@ def main() -> int:
                         help="machine_tb's RTL CPU: the integer core (fes_i386_cpu), or the DE25's i486DX "
                              '(boards/de25nano/pc386/i486dx), built in machine-i486dx/')
     parser.add_argument('--fes-bios', action='store_true',
-                        help='vga, vbe and wfw: test the FES AT and VGA ROMs on the 486 with DISPI')
+                        help='select the FES AT and VGA ROMs (now the default across suites)')
+    parser.add_argument('--bochs-bios', action='store_true',
+                        help='use the legacy Bochs BIOS and LGPL VGABios instead of FES AT/VGA')
     parser.add_argument('--cpu-level', type=int, choices=(3, 4),
                         help='boot, game and wfw: the oracle\'s Bochs CPU level. 4 is the 486 oracle '
                              '(scripts/fes_i486_oracle.py), built and run under build/sim/fes-pc386-level4; with '
@@ -2749,17 +2803,19 @@ def main() -> int:
                              'oracle runs slower (about 3x at 4 threads), as each clock has too little RTL work to '
                              'split. Default 1')
     args = parser.parse_args()
-    if args.fes_bios and (args.suite not in ('vga', 'vbe', 'wfw') or args.cpu_level == 3 or args.cpu_core != 'i386'):
-        parser.error('--fes-bios selects the level-4 integer machine for vga, vbe and wfw')
+    if args.fes_bios and args.bochs_bios:
+        parser.error('--fes-bios and --bochs-bios are mutually exclusive')
+    if args.fes_bios and (args.cpu_level == 3 or args.cpu_core != 'i386'):
+        parser.error('--fes-bios selects the level-4 integer machine')
     args.cpu_level = args.cpu_level or (4 if args.fes_bios else 3)
     if args.threads < 1:
         parser.error('--threads is 1 or more')
     if args.threads > 1 and args.suite not in MACHINE_SUITES:
         parser.error('--threads builds machine_tb: ' + ', '.join(sorted(MACHINE_SUITES)) + ' only')
     if args.cpu == 'rtl' and args.suite not in ('boot', 'game', 'wfw', 'a20', 'c2xx', 'ems', 'share', 'wait',
-                                                'speaker', 'scroll', 'floppy', 'floppy-boot', 'cd-boot'):
+                                                'speaker', 'scroll', 'floppy', 'floppy-boot', 'cd-boot', 'uart'):
         parser.error('--cpu rtl runs the boot, game, wfw, a20, c2xx, ems, share, wait, speaker, scroll, floppy, '
-                     'floppy-boot and cd-boot suites only')
+                     'floppy-boot, cd-boot and uart suites only')
     if args.x87_fitted and args.suite != 'game':
         parser.error('--x87-fitted is for the game suite; the x87 suite fits a 387 by itself')
     if args.oracle_profile and not (args.suite == 'game' and args.cpu == 'oracle'):
@@ -2854,6 +2910,8 @@ def main() -> int:
                 report = run_wait(args, oracle.link_inputs(args.jobs, args.download))
             elif suite == 'speaker':
                 report = run_speaker(args, oracle.link_inputs(args.jobs, args.download))
+            elif suite == 'uart':
+                report = run_uart(args, oracle.link_inputs(args.jobs, args.download))
             elif suite == 'x87':
                 report = run_x87(args, oracle.link_inputs(args.jobs, args.download))
             elif suite == 'scroll':

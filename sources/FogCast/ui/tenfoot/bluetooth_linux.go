@@ -209,6 +209,25 @@ func (c *linuxBluetoothController) StartBluetoothPairing(duration time.Duration)
 	return nil
 }
 
+// ExtendBluetoothPairing keeps a pairing window open for at least duration
+// more, opening one if none is open, without restarting an open one.
+func (c *linuxBluetoothController) ExtendBluetoothPairing(duration time.Duration) error {
+	if c == nil {
+		return errors.New("bluetooth controller is nil")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), c.callTimeout)
+	defer cancel()
+	wire, err := c.doJSON(ctx, http.MethodPost, "/pairing/start", struct {
+		DurationMS int64 `json:"duration_ms"`
+		Extend     bool  `json:"extend"`
+	}{DurationMS: duration.Milliseconds(), Extend: true})
+	if err != nil {
+		return err
+	}
+	c.applyWireStatus(wire)
+	return nil
+}
+
 func (c *linuxBluetoothController) StopBluetoothPairing() error {
 	if c == nil {
 		return errors.New("bluetooth controller is nil")

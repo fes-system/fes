@@ -1,6 +1,7 @@
 package corecatalog
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -71,6 +72,43 @@ func (c *RemoteClient) FetchOSImagePayload(ctx context.Context, src Source, d OS
 // Content-Length) never receives a complete image.
 func (c *RemoteClient) OpenOSImagePayload(ctx context.Context, src Source, d OSImageDescriptor) (io.ReadCloser, error) {
 	return c.openVerifiedBlob(ctx, src, d.Payload.URL, d.Payload.SHA256, d.Payload.Size)
+}
+
+// FetchVerifiedBlob streams a catalog blob into memory without touching local
+// temporary files, enforcing exact byte count and SHA-256 verification before
+// returning the bytes.
+func (c *RemoteClient) FetchVerifiedBlob(ctx context.Context, src Source, ref, wantSHA string, size int64, onProgress func(downloaded, total int64)) ([]byte, error) {
+	r, err := c.openVerifiedBlob(ctx, src, ref, wantSHA, size)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	if onProgress != nil {
+		onProgress(0, size)
+	}
+	var buf bytes.Buffer
+	if size > 0 && size <= 64<<20 {
+		buf.Grow(int(size))
+	}
+	var chunk [32 << 10]byte
+	var downloaded int64
+	for {
+		n, readErr := r.Read(chunk[:])
+		if n > 0 {
+			buf.Write(chunk[:n])
+			downloaded += int64(n)
+			if onProgress != nil {
+				onProgress(downloaded, size)
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return nil, readErr
+		}
+	}
+	return buf.Bytes(), nil
 }
 
 func (c *RemoteClient) fetchBlobBytes(ctx context.Context, src Source, ref, wantSHA string, size int64) ([]byte, error) {

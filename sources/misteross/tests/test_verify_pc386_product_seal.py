@@ -159,6 +159,12 @@ class VerifySealTest(unittest.TestCase):
         with self.assertRaisesRegex(seal.VerificationError, "full lowercase Git SHA"):
             seal.verify(self.summary, self.inputs, "2e9b086", self.firmware_lock)
 
+    def test_toml_roms_lock_is_accepted(self):
+        toml_lock = self.root / "roms.lock"
+        toml_lock.write_text(f'bios = "{BIOS}"\n', encoding="utf-8")
+        summary = seal.verify(self.summary, self.inputs, self.head, toml_lock, self.repository, "sources/misteross")
+        self.assertEqual(summary["status"], "pass")
+
 
 if __name__ == "__main__":
     unittest.main()

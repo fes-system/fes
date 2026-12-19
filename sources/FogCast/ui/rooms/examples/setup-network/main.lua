@@ -13,6 +13,13 @@ local function buttons()
   if st.network == "connected" then
     return { { label = "Continue", action = "setup_continue" }, { label = "Back", action = "setup_back" } }
   end
+  if st.static_address then
+    return {
+      { label = "Continue offline", action = "setup_offline" },
+      { label = "Set a static address", action = "setup_static" },
+      { label = "Back", action = "setup_back" },
+    }
+  end
   return { { label = "Continue offline", action = "setup_offline" }, { label = "Back", action = "setup_back" } }
 end
 
@@ -25,7 +32,7 @@ end
 
 function update()
   local now = S.status()
-  local changed = now.network ~= st.network
+  local changed = now.network ~= st.network or now.static_address ~= st.static_address
   st = now
   if changed then
     F.at = 1

@@ -45,6 +45,7 @@ TARGETS = {
     'de25-clktest': ('sim-fes-de25-clktest',),
     'clock': ('sim-fes-clock',),
     'sdram': ('sim-fes-sdram',),
+    'de25-combined': ('sim-fes-de25-combined',),
 }
 
 # Slow families' PR-tier targets (each about 2.5 minutes or less on a runner).

@@ -52,8 +52,9 @@
 // 400 pixels wide doubles each pixel and one up to 300 high each line. A
 // second fetcher reads each line's bytes from vbe_start + row x
 // vbe_line_offset, beats in order, into its own two-line buffer, and each
-// pixel is that byte through the PEL mask and the DAC; a depth other than 8
-// bits shows black. The mode (and with it the raster) changes only as line
+// pixel is that byte through the PEL mask and the DAC (8 bpp), or a
+// little-endian 5:5:5 / 5:6:5 direct-color word (15 / 16 bpp); other depths
+// show black. The mode (and with it the raster) changes only as line
 // 0's fetch is triggered with both fetchers idle, and vbe_start latches at
 // vertical retrace, as the CRTC start address does.
 //
@@ -125,7 +126,9 @@ module pc386_vga_scanout #(
 );
     // ---- Timing from the CRTC, or VBE's -------------------------------------------
     reg vbe;                     // this frame is VBE's
-    reg vbe_double_x, vbe_double_y, vbe_fast, vbe_bpp8;
+    reg vbe_double_x, vbe_double_y, vbe_fast, vbe_bpp8, vbe_bpp15, vbe_bpp16;
+    wire vbe_direct = vbe_bpp15 || vbe_bpp16;
+    wire vbe_bpp_ok = vbe_bpp8 || vbe_bpp15 || vbe_bpp16;
     reg [11:0] vbe_width;        // pixels a line
     reg [11:0] vbe_lines;        // display lines, doubled ones counted
     reg [10:0] vbe_vtotal;       // registered vtotal for VBE frames
@@ -266,15 +269,15 @@ module pc386_vga_scanout #(
     wire old_request = (!font_queue_empty || (columns_left && (!f_text || chars_in_flight_bound < 5'd15)))
                        && outstanding < 5'd12;
     wire [14:0] old_beat = !font_queue_empty ? font_address[15:1] : column_address[15:1];
-    // VBE's fetcher: beats in order into its own buffer.
+    // VBE's fetcher: beats in order into its own buffer (up to 201 beats/line at 800 x 16 bpp).
     reg v_busy, v_slot;
     reg [17:0] v_first;                 // the line's first beat
-    reg [6:0] v_count, v_issued, v_received;
+    reg [7:0] v_count, v_issued, v_received;
     reg [2:0] slot_low [0:1];           // the line's first byte within its first beat
-    wire [6:0] v_outstanding = v_issued - v_received;
-    wire v_request = v_busy && v_issued != v_count && v_outstanding < 7'd12;
+    wire [7:0] v_outstanding = v_issued - v_received;
+    wire v_request = v_busy && v_issued != v_count && v_outstanding < 8'd12;
     assign fetch_request = vbe ? v_request : old_request;
-    assign fetch_beat = vbe ? v_first + {11'b0, v_issued} : {3'b0, old_beat};
+    assign fetch_beat = vbe ? v_first + {10'b0, v_issued} : {3'b0, old_beat};
 
     wire [31:0] response_word = tag_half ? fetch_data[63:32] : fetch_data[31:0];
     wire map_a = response_word[11];   // attribute bit 3 selects character map A
@@ -305,12 +308,14 @@ module pc386_vga_scanout #(
     wire vbe_next = vbe_switch ? VBE && vbe_enabled : vbe;
     wire [20:0] v_next_address = fetch_target == 0 ? (vbe_switch && !vbe ? vbe_start : v_start) :
                                  vbe_double_y && !v_second ? v_line_address : v_line_address + vbe_line_offset;
-    wire [12:0] v_span = {10'b0, pending_vaddress[2:0]} + {1'b0, vbe_width} + 13'd7;
+    wire [12:0] v_line_bytes = vbe_direct ? {vbe_width, 1'b0} : {1'b0, vbe_width};
+    wire [12:0] v_span = {10'b0, pending_vaddress[2:0]} + v_line_bytes + 13'd7;
     wire vbe_next_fast = (vbe_xres <= 12'd400 ? {vbe_xres[10:0], 1'b0} : vbe_xres) > 12'd640;
     wire [11:0] vbe_next_lines = vbe_yres <= 12'd300 ? {vbe_yres[10:0], 1'b0} : vbe_yres;
     always @(posedge clk) begin
         if (reset) begin
-            vbe <= 0; vbe_double_x <= 0; vbe_double_y <= 0; vbe_fast <= 0; vbe_bpp8 <= 0;
+            vbe <= 0; vbe_double_x <= 0; vbe_double_y <= 0; vbe_fast <= 0;
+            vbe_bpp8 <= 0; vbe_bpp15 <= 0; vbe_bpp16 <= 0;
             vbe_width <= 0; vbe_lines <= 0; vbe_vtotal <= 11'd45;
         end else if (vbe_switch) begin
             vbe <= VBE && vbe_enabled;
@@ -318,6 +323,8 @@ module pc386_vga_scanout #(
             vbe_double_y <= vbe_yres <= 12'd300;
             vbe_fast <= vbe_next_fast;
             vbe_bpp8 <= vbe_bpp == 6'd8;
+            vbe_bpp15 <= vbe_bpp == 6'd15;
+            vbe_bpp16 <= vbe_bpp == 6'd16;
             vbe_width <= vbe_xres;
             vbe_lines <= vbe_next_lines;
             vbe_vtotal <= 11'(vbe_next_lines + (vbe_next_fast ? 12'd28 : vbe_next_lines <= 12'd400 ? 12'd49 : 12'd45));
@@ -353,12 +360,12 @@ module pc386_vga_scanout #(
                 v_busy <= 1; pending_valid <= 0;
                 v_slot <= pending_slot;
                 v_first <= pending_vaddress[20:3];
-                v_count <= v_span[9:3];
+                v_count <= v_span[10:3];
                 v_issued <= 0; v_received <= 0;
                 slot_low[pending_slot] <= pending_vaddress[2:0];
             end
-            if (vbe && fetch_grant) v_issued <= v_issued + 7'd1;
-            if (vbe && fetch_valid) v_received <= v_received + 7'd1;
+            if (vbe && fetch_grant) v_issued <= v_issued + 8'd1;
+            if (vbe && fetch_valid) v_received <= v_received + 8'd1;
             if (v_busy && v_issued == v_count && v_received == v_count) begin
                 v_busy <= 0;
                 slot_done[v_slot] <= 1;
@@ -450,11 +457,12 @@ module pc386_vga_scanout #(
     // VBE's pixel: v_x is the next dot's source pixel, v_phase its doubled dot.
     reg [9:0] v_x;
     reg v_phase;
-    wire [10:0] v_position = {8'b0, slot_low[display_slot]} + {1'b0, v_x};
+    wire [10:0] v_byte_offset = vbe_direct ? {v_x, 1'b0} : {1'b0, v_x};
+    wire [10:0] v_position = {8'b0, slot_low[display_slot]} + v_byte_offset;
     wire [63:0] v_beat_data;
-    pc386_ram #(.WIDTH(64), .DEPTH(256)) vbe_line (
+    pc386_ram #(.WIDTH(64), .DEPTH(512)) vbe_line (
         .clk(clk), .write(vbe && fetch_valid), .waddress({v_slot, v_received}), .wdata(fetch_data),
-        .wbyteenable(1'b1), .read(1'b1), .raddress({display_slot, v_position[9:3]}), .rdata(v_beat_data)
+        .wbyteenable(1'b1), .read(1'b1), .raddress({display_slot, v_position[10:3]}), .rdata(v_beat_data)
     );
     reg [63:0] a_vbe_beat;
     reg [2:0] a_vbe_byte;
@@ -480,6 +488,8 @@ module pc386_vga_scanout #(
     reg [31:0] a_word;
     reg [7:0] a_font;
     reg b_black;
+    reg b_direct;
+    reg [23:0] b_rgb;
     reg [7:0] dac_index;
     wire [23:0] dac_rgb;
     reg [9:0] source;   // 256-colour: the source pixel; its plane is source mod 4
@@ -544,13 +554,25 @@ module pc386_vga_scanout #(
     wire [7:0] attribute_index = attr_mode[7] ? {color_select, palette_value[3:0]} :
                                  {color_select[3:2], palette_value[5:0]};
     wire [7:0] pixel_byte = a_word[8 * a_plane +: 8];
+    function automatic [7:0] widen(input [5:0] value);
+        widen = {value, value[5:4]};
+    endfunction
+    function automatic [7:0] widen5(input [4:0] value);
+        widen5 = {value, value[4:2]};
+    endfunction
+    // 15/16 bpp direct-color pixel (even-aligned within the 64-bit beat).
+    wire [15:0] vbe_word16 = a_vbe_beat[16 * a_vbe_byte[2:1] +: 16];
+    wire [23:0] vbe_rgb15 = {widen5(vbe_word16[14:10]), widen5(vbe_word16[9:5]), widen5(vbe_word16[4:0])};
+    wire [23:0] vbe_rgb16 = {widen5(vbe_word16[15:11]), widen(vbe_word16[10:5]), widen5(vbe_word16[4:0])};
     wire screen_off = !video_enable || seq_reset != 2'b11 || seq_clocking[5];
     always @(posedge clk) begin
         if (reset) begin
-            b_valid <= 0; b_black <= 0; dac_index <= 0;
+            b_valid <= 0; b_black <= 0; b_direct <= 0; b_rgb <= 0; dac_index <= 0;
         end else if (dot) begin
             b_valid <= a_valid;
-            b_black <= vbe ? line_blank || !vbe_bpp8 : screen_off || line_blank;
+            b_black <= vbe ? line_blank || !vbe_bpp_ok : screen_off || line_blank;
+            b_direct <= vbe && vbe_direct;
+            b_rgb <= vbe_bpp16 ? vbe_rgb16 : vbe_rgb15;
             dac_index <= (vbe ? a_vbe_beat[8 * a_vbe_byte +: 8] :
                           !attr_pas ? {2'b0, overscan} : mode256 ? pixel_byte : attribute_index) & pel_mask;
         end
@@ -568,10 +590,9 @@ module pc386_vga_scanout #(
         .read(1'b1), .raddress(dac_read_index), .rdata(dac_cpu)
     );
     assign dac_read_data = dac_read_cycle == 2'd0 ? dac_cpu[23:16] : dac_read_cycle == 2'd1 ? dac_cpu[15:8] : dac_cpu[7:0];
-    function automatic [7:0] widen(input [5:0] value);
-        widen = {value, value[5:4]};
-    endfunction
-    wire [31:0] pixel_word = b_black ? 32'd0 : dac_8bit ? {8'd0, dac_rgb} :
+    wire [31:0] pixel_word = b_black ? 32'd0 :
+                             b_direct ? {8'd0, b_rgb} :
+                             dac_8bit ? {8'd0, dac_rgb} :
                              {8'd0, widen(dac_rgb[23:18]), widen(dac_rgb[15:10]), widen(dac_rgb[7:2])};
 
     // ---- Capture ---------------------------------------------------------------------

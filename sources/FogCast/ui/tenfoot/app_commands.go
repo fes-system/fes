@@ -67,6 +67,17 @@ func (a *App) handleCommandLocked(cmd Command, now time.Time) {
 	if a.consumeAttractLocked(cmd, now) {
 		return
 	}
+	if a.console.open {
+		switch cmd {
+		case CmdBack:
+			a.closeConsoleLocked()
+		case CmdUp:
+			a.scrollConsoleLocked(3)
+		case CmdDown:
+			a.scrollConsoleLocked(-3)
+		}
+		return
+	}
 	if a.searchOpen || a.nameEntryOpenLocked() || a.settingsOSKOpenLocked() {
 		switch cmd {
 		case CmdSafeAreaIn, CmdSafeAreaOut, CmdLayoutCycle:

@@ -122,4 +122,7 @@ const (
 	// ActionChangeDisk puts one library medium, by ID and file name, in the
 	// running machine's drive: the next disk of a set.
 	ActionChangeDisk
+	// ActionLaunchCartridge starts a scanned cartridge (GameID) on one
+	// installed kit core (CoreID) that boots a cartridge image.
+	ActionLaunchCartridge
 )

@@ -99,6 +99,11 @@ struct MisterFileEntry {
 	std::string extension;
 };
 bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, MisterFileEntry* entry);
+// What Main_MiSTer sends the SNES core for a ROM file (support/snes/snes.cpp):
+// a 512-byte block naming the cartridge's map, chips, sizes and region, then
+// the ROM without its copier header, mirrored up to a power of two. The core
+// takes its map from that block and does not read the ROM's own header.
+std::vector<std::uint8_t> MisterSnesImage(const std::vector<std::uint8_t>& file);
 // The FES gamepad bits of the shell's input recipe (fes.gamepad 1.0).
 constexpr std::uint16_t kMisterShellPadUp = 0x1, kMisterShellPadDown = 0x2, kMisterShellPadLeft = 0x4,
 	kMisterShellPadRight = 0x8, kMisterShellPadA = 0x10, kMisterShellPadB = 0x20, kMisterShellPadSelect = 0x40,

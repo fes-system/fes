@@ -88,6 +88,9 @@ const (
 	settingsOSKDriveField
 	settingsOSKCatalogSourceLabel
 	settingsOSKCatalogSourceURL
+	settingsOSKNetAddress
+	settingsOSKNetGateway
+	settingsOSKNetDNS
 	settingsOSKCatalogSourceKey
 )
 
@@ -473,7 +476,7 @@ func stepSettingsGridVertical(rows []SettingsRow, idx, delta int) int {
 func settingsRowWaitsOnHost(id string) bool {
 	switch id {
 	case "idle", "regions", "target", "prepare-target", "add-target", "save-targets",
-		"add-library", "save-libraries", "rescan-folders", "development-rbf", "systems", "release-kit":
+		"add-library", "save-libraries", "rescan-folders", "development-rbf", "systems", "release-kit", "local-shell":
 		return true
 	}
 	if _, ok := parseSettingsFamilyFolderRowID(id); ok {
@@ -510,6 +513,8 @@ func (a *App) openSettingsSectionLocked(id string) {
 	}
 	if id == settingsSectionNetwork {
 		a.refreshSettingsWiredLocked()
+		a.network.editing = false
+		a.refreshKitNetworkLocked()
 	}
 	if id == settingsSectionUpdates && !a.updatesLoading {
 		a.refreshSettingsUpdatesLocked(false)

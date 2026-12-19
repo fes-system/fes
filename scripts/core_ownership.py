@@ -26,12 +26,12 @@ OWNERSHIP = ROOT / "config/core-ownership.toml"
 CONTRACTS = ROOT / "sources/mister-packages/packages"
 MISTEROSS = "sources/misteross"
 try:
-    import ports
+    import cores
 except ImportError:  # loaded as scripts.core_ownership
-    from scripts import ports
+    from scripts import cores
 
 # The generic producer every MiSTer port builds with.
-PORT_PRODUCER = ports.PRODUCER_MODULE
+PORT_PRODUCER = cores.PRODUCER_MODULE
 # Acceptance requirements and machine-local locations never rebuild a package.
 NON_BUILD_RECIPE_FIELDS = frozenset({"hil_check", "hil_kits", "cache_root"})
 

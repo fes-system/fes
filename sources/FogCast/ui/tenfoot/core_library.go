@@ -315,7 +315,10 @@ func (a *App) loadCoreSetupLocked(install bool) {
 			}
 		}
 		a.coreLibrary.Index = 0
-		a.coreLibrary.Status = "Choose the required ROMs, then add the game."
+		a.coreLibrary.Status = "Check the title, then add the game."
+		if len(setup.ROMs) != 0 {
+			a.coreLibrary.Status = "Choose the required ROMs, then add the game."
+		}
 	})
 }
 func (a *App) handleCoreLibraryLocked(cmd Command) {

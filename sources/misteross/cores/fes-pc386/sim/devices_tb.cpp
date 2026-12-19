@@ -1593,6 +1593,201 @@ void atapi(Bench &b) {
     while (b.top.cmos_busy) b.clock();
 }
 
+void uart(Bench &b) {
+    constexpr uint16_t COM1 = 0x3f8;
+    constexpr uint16_t RBR = COM1 + 0, THR = COM1 + 0, DLL = COM1 + 0;
+    constexpr uint16_t IER = COM1 + 1, DLM = COM1 + 1;
+    constexpr uint16_t IIR = COM1 + 2, FCR = COM1 + 2;
+    constexpr uint16_t LCR = COM1 + 3, MCR = COM1 + 4;
+    constexpr uint16_t LSR = COM1 + 5, MSR = COM1 + 6, SCR = COM1 + 7;
+
+    // Reset state and COM2 open bus
+    check("UART reset register defaults",
+          b.in(LSR) == 0x60 && b.in(IIR) == 0x01 && b.in(IER) == 0x00 &&
+              b.in(LCR) == 0x00 && b.in(MCR) == 0x00 && b.in(MSR) == 0x00 && b.in(SCR) == 0x00,
+          hex(b.in(LSR)) + " " + hex(b.in(IIR)) + " " + hex(b.in(MSR)));
+    check("COM2 2F8h remains open bus FFh", b.in(0x2f8) == 0xff);
+
+    // SCR R/W, DLAB isolation, reserved-bit masking
+    b.out(SCR, 0x55);
+    bool scr_55 = b.in(SCR) == 0x55;
+    b.out(SCR, 0xaa);
+    bool scr_aa = b.in(SCR) == 0xaa;
+    b.out(SCR, 0x00);
+    check("UART SCR read/write", scr_55 && scr_aa && b.in(SCR) == 0x00);
+
+    b.out(IER, 0xff);
+    uint8_t ier_masked = b.in(IER);
+    b.out(IER, 0x00);
+    b.out(MCR, 0xff);
+    uint8_t mcr_masked = b.in(MCR);
+    b.out(MCR, 0x00);
+    check("UART masks upper reserved bits on IER and MCR", ier_masked == 0x0f && mcr_masked == 0x1f,
+          hex(ier_masked) + " " + hex(mcr_masked));
+
+    b.out(LCR, 0x83);  // DLAB = 1, 8N1
+    uint8_t dll_def = b.in(DLL), dlm_def = b.in(DLM);
+    b.out(DLL, 0x34);
+    b.out(DLM, 0x12);
+    uint8_t dll_rb = b.in(DLL), dlm_rb = b.in(DLM);
+    b.out(LCR, 0x03);  // DLAB = 0, 8N1
+    check("UART DLAB selects DLL/DLM with 9600-baud default",
+          dll_def == 0x0c && dlm_def == 0x00 && dll_rb == 0x34 && dlm_rb == 0x12 && b.in(IER) == 0x00,
+          hex(dll_def) + " " + hex(dlm_def) + " " + hex(dll_rb) + " " + hex(dlm_rb));
+
+    // 16550A FIFO identification
+    b.out(FCR, 0xc7);
+    uint8_t iir_fifo = b.in(IIR);
+    b.out(FCR, 0x00);
+    uint8_t iir_nofifo = b.in(IIR);
+    check("UART 16550A identification via FCR/IIR[7:6]",
+          (iir_fifo & 0xc0) == 0xc0 && (iir_nofifo & 0xc0) == 0x00,
+          hex(iir_fifo) + " " + hex(iir_nofifo));
+
+    // Modem loopback, deltas, TERI trailing edge only, MS IRQ
+    b.in(MSR);
+    b.out(MCR, 0x10);  // LOOP only
+    uint8_t msr_lo = b.in(MSR);
+    b.out(MCR, 0x1e);  // LOOP | OUT2(DCD) | OUT1(RI) | RTS(CTS) | DTR(DSR)
+    uint8_t msr_hi = b.in(MSR);
+    // Raising OUT1 (RI 0->1) must NOT set TERI; clearing OUT1 (RI 1->0) MUST set TERI.
+    b.out(MCR, 0x1a);  // drop OUT1 (RI 1->0)
+    uint8_t msr_teri = b.in(MSR);
+    uint8_t msr_cleared = b.in(MSR);
+    b.out(IER, 0x08);  // enable modem status IRQ
+    b.out(MCR, 0x1b);  // toggle DTR (DSR 0->1) with OUT2=1
+    uint8_t iir_ms = b.in(IIR);
+    b.in(MSR);
+    uint8_t iir_ms_clr = b.in(IIR);
+    b.out(IER, 0x00);
+    b.out(MCR, 0x00);
+    b.in(MSR);
+    check("UART modem loopback, deltas, TERI trailing edge, and MS IRQ",
+          (msr_lo & 0xf0) == 0x00 && msr_hi == 0xd9 && (msr_teri & 0x0f) == 0x04 &&
+              (msr_cleared & 0x0f) == 0x00 && iir_ms == 0x00 && iir_ms_clr == 0x01,
+          hex(msr_lo) + " " + hex(msr_hi) + " " + hex(msr_teri) + " " + hex(iir_ms));
+
+    // Non-FIFO loopback at 115,200 baud: timing, 7-bit masking, and overrun
+    b.out(LCR, 0x82);  // DLAB=1, 7N1
+    b.out(DLL, 0x01);
+    b.out(DLM, 0x00);
+    b.out(LCR, 0x02);  // DLAB=0, 7N1
+    b.out(FCR, 0x00);
+    b.out(MCR, 0x10);  // loopback
+    b.out(THR, 0xc5);  // 7-bit mask -> 0x45
+    b.run(6800);
+    uint8_t lsr_busy = b.in(LSR);
+    b.run(3200);
+    uint8_t lsr_done = b.in(LSR);
+    check("UART 115200 baud 7N1 TX/RX timing (busy at 69 us, done by 101 us)",
+          (lsr_busy & 0x41) == 0x00 && (lsr_done & 0x61) == 0x61,
+          hex(lsr_busy) + " " + hex(lsr_done));
+    // Send second byte without reading RBR to trigger overrun error (OE)
+    b.out(THR, 0xa3);  // 7-bit mask -> 0x23
+    b.run(11000);
+    uint8_t lsr_oe = b.in(LSR);
+    uint8_t lsr_oe_clr = b.in(LSR);
+    uint8_t rx_7bit = b.in(RBR);
+    check("UART non-FIFO 7-bit mask and overrun error cleared by LSR read",
+          (lsr_oe & 0x03) == 0x03 && (lsr_oe_clr & 0x03) == 0x01 && rx_7bit == 0x23,
+          hex(lsr_oe) + " " + hex(lsr_oe_clr) + " " + hex(rx_7bit));
+
+    // Switch to 8N1 for FIFO tests
+    b.out(LCR, 0x03);
+    b.out(FCR, 0xc7);  // FIFO on, clear RX/TX, trigger 14
+    for (unsigned i = 0; i < 16; ++i) b.out(THR, uint8_t(0xa0 + i));
+    // 16 chars at 115200 8N1 = ~1389 us -> wait 1600 us
+    b.run(160000);
+    // Now RX FIFO holds 16 bytes; 17th byte must set OE without corrupting queued bytes.
+    b.out(THR, 0xee);
+    b.run(12000);
+    uint8_t lsr_fifo_oe = b.in(LSR);
+    bool burst_ok = (lsr_fifo_oe & 0x03) == 0x03;
+    for (unsigned i = 0; i < 16; ++i) burst_ok = burst_ok && (b.in(RBR) == uint8_t(0xa0 + i));
+    burst_ok = burst_ok && ((b.in(LSR) & 0x01) == 0x00);
+    check("UART 16-byte FIFO burst order and 17th-byte overrun preservation", burst_ok, hex(lsr_fifo_oe));
+
+    // RX FIFO trigger level = 4 bytes
+    b.out(FCR, 0x47);  // trigger = 4, clear RX/TX
+    b.out(IER, 0x01);  // RDA/CTI enable
+    b.out(MCR, 0x18);  // LOOP | OUT2
+    for (unsigned i = 0; i < 3; ++i) b.out(THR, uint8_t(0x30 + i));
+    b.run(32000);
+    uint8_t iir_below = b.in(IIR);
+    b.out(THR, 0x33);
+    b.run(12000);
+    uint8_t iir_at_trig = b.in(IIR);
+    bool trig_dr = true;
+    for (unsigned i = 0; i < 4; ++i) trig_dr = trig_dr && (b.in(RBR) == uint8_t(0x30 + i));
+    uint8_t iir_after_drain = b.in(IIR);
+    check("UART RX FIFO trigger level 4 (RDA at 4 bytes, clears on drain)",
+          iir_below == 0xc1 && iir_at_trig == 0xc4 && trig_dr && iir_after_drain == 0xc1,
+          hex(iir_below) + " " + hex(iir_at_trig) + " " + hex(iir_after_drain));
+
+    // RX FIFO Character Timeout Interrupt (CTI): trigger 14, send 2 bytes, wait > 4 char times
+    b.out(FCR, 0xc7);  // trigger = 14, clear RX/TX
+    b.out(THR, 0x51);
+    b.out(THR, 0x52);
+    b.run(22000);  // 2 bytes arrive (~174 us), timeout not yet reached
+    uint8_t iir_pre_cti = b.in(IIR);
+    b.run(45000);  // > 4 char times (~347 us)
+    uint8_t iir_cti = b.in(IIR);
+    uint8_t cti_b0 = b.in(RBR);
+    uint8_t iir_cti_clr = b.in(IIR);
+    uint8_t cti_b1 = b.in(RBR);
+    check("UART RX FIFO character timeout interrupt (CTI IIR=CCh)",
+          iir_pre_cti == 0xc1 && iir_cti == 0xcc && cti_b0 == 0x51 && iir_cti_clr == 0xc1 && cti_b1 == 0x52,
+          hex(iir_pre_cti) + " " + hex(iir_cti) + " " + hex(iir_cti_clr));
+
+    // THRE IRQ: IER[1] 0->1 when THRE=1 fires immediately with OUT2=1; IIR read clears; OUT2=0 masks IRQ
+    b.out(IER, 0x00);
+    b.out(MCR, 0x10);  // LOOP, OUT2=0
+    b.out(IER, 0x02);  // enable THRE
+    uint8_t iir_thre_masked = b.in(IIR);
+    b.run(2);
+    bool irq_masked_ok = (iir_thre_masked == 0xc2) && !b.top.intr;
+    b.out(IER, 0x00);
+    b.out(MCR, 0x18);  // LOOP | OUT2=1
+    pic_init(b);
+    b.out(0x21, 0xef);  // unmask IRQ 4 only
+    b.out(0xa1, 0xff);
+    b.out(IER, 0x02);  // 0->1 edge fires THRE IRQ 4
+    b.run(10);
+    bool intr_before = b.top.intr;
+    uint8_t vec = intr_before ? b.inta() : 0x00;
+    uint8_t iir_thre_seen = b.in(IIR);  // reading C2h clears THRE pending
+    uint8_t iir_thre_clr = b.in(IIR);
+    b.out(0x20, 0x20);  // EOI
+    check("UART THRE IRQ, OUT2 gating, IIR clear, and PIC IRQ 4 vector 0Ch",
+          irq_masked_ok && intr_before && vec == 0x0c && iir_thre_seen == 0xc2 && iir_thre_clr == 0xc1,
+          hex(iir_thre_masked) + " " + hex(vec) + " " + hex(iir_thre_seen) + " " + hex(iir_thre_clr));
+
+    // Break interrupt in loopback: highest-priority RLS IRQ (C6h), BI+RXFE set, cleared by LSR read
+    b.out(FCR, 0xc7);
+    b.out(IER, 0x05);  // RDA + RLS
+    b.out(MCR, 0x18);  // LOOP | OUT2
+    b.out(LCR, 0x43);  // Set Break
+    b.run(4);
+    uint8_t iir_brk = b.in(IIR);
+    uint8_t lsr_brk = b.in(LSR);
+    uint8_t lsr_brk_clr = b.in(LSR);
+    uint8_t rbr_brk = b.in(RBR);
+    uint8_t iir_brk_clr = b.in(IIR);
+    b.out(LCR, 0x03);
+    check("UART loopback break sets BI+RXFE and RLS IRQ C6h cleared by LSR",
+          iir_brk == 0xc6 && (lsr_brk & 0x91) == 0x91 && (lsr_brk_clr & 0x90) == 0x00 &&
+              rbr_brk == 0x00 && iir_brk_clr == 0xc1,
+          hex(iir_brk) + " " + hex(lsr_brk) + " " + hex(lsr_brk_clr) + " " + hex(iir_brk_clr));
+
+    // Leave UART clean
+    b.out(IER, 0x00);
+    b.out(MCR, 0x00);
+    b.out(FCR, 0x00);
+    b.in(LSR);
+    b.in(MSR);
+    b.in(RBR);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -1610,6 +1805,7 @@ int main(int argc, char **argv) {
         disk_and_record(b);
         gameport(b);
         atapi(b);
+        uart(b);
     }
     std::printf("%s %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;

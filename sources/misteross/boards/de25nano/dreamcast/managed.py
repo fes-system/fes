@@ -199,8 +199,8 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         source_roots.extend(holly_city.ROOTS)
     if cpu_hdmi:
         source_roots.extend(BOARD + path for path in (
-            "machine/board.py", "pc386/fes_de25_hps_window_control.v",
-            "pc386/generated/fes_de25_hps_window.vh"))
+            "machine/board.py", "shared-rtl/fes_de25_hps_window_control.v",
+            "shared-rtl/generated/fes_de25_hps_window.vh"))
         fields["parameters"][cpu_capture.KEY] = cpu_capture.POLICY
         fields["parameters"][cpu_capture.WRITE_FIFO_KEY] = cpu_capture.WRITE_FIFO_POLICY
     roots, closure = menu.captured_source_closure(ROOT, source_roots, captured, RECIPE, menu.REVIEW_INPUTS)

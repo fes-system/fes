@@ -176,6 +176,7 @@ func (a *App) Snapshot() Snapshot {
 		Preview:             a.previewSnapshotLocked(),
 		Theme:               a.theme.Complete(),
 		DebugHUD:            a.debugHUDSnapshotLocked(),
+		Console:             a.consoleSnapshotLocked(),
 		Room:                a.roomSnapshotLocked(true),
 		RoomPicker:          a.roomPickerSnapshotLocked(),
 		Storage:             a.driveSettingsSnapshotLocked(),
@@ -226,6 +227,12 @@ func (a *App) oskSnapshotLocked() shared.OSKSnapshot {
 			}
 		case settingsOSKTargetAddress:
 			snap.Prompt = "Target address"
+		case settingsOSKNetAddress:
+			snap.Prompt = "IP address (192.168.1.50/24)"
+		case settingsOSKNetGateway:
+			snap.Prompt = "Gateway (your router, 192.168.1.1)"
+		case settingsOSKNetDNS:
+			snap.Prompt = "DNS server (empty for the gateway)"
 		case settingsOSKTargetAgent:
 			snap.Prompt = "Agent password"
 			snap.Masked = true

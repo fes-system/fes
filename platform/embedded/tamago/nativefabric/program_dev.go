@@ -14,6 +14,7 @@ import (
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -347,14 +348,9 @@ func buildMediaUnitStatuses(
 	}
 }
 
-func (t programTarget) Capabilities(ctx context.Context) (protocol.TargetCapabilities, *protocol.APIError) {
-	if ctx != nil && ctx.Err() != nil {
-		return protocol.TargetCapabilities{}, &protocol.APIError{Code: protocol.CodeUnavailable, Message: ctx.Err().Error()}
-	}
-	v, ok := t.observe()
-	if !ok || v.Owner != t.owner {
-		return protocol.TargetCapabilities{}, &protocol.APIError{Code: protocol.CodeUnavailable, Message: "target runtime is unavailable"}
-	}
+// DE25TargetCapabilities returns the target capabilities advertised by bare-metal
+// DE25 TamaGo. hasPRShell indicates whether the persistent HDMI+PR shell is enabled.
+func DE25TargetCapabilities(hasPRShell bool) protocol.TargetCapabilities {
 	seen := map[string]protocol.RuntimeInterface{
 		cg.FesComputerInterfaceVideoFixed720p60ID:     {ID: cg.FesComputerInterfaceVideoFixed720p60ID, Major: 1},
 		cg.FesComputerInterfaceKeyboardHidID:        {ID: cg.FesComputerInterfaceKeyboardHidID, Major: 1},
@@ -385,11 +381,9 @@ func (t programTarget) Capabilities(ctx context.Context) (protocol.TargetCapabil
 		runtimeadmission.DE25LinuxMenuProfile,
 		runtimeadmission.DE25MisterShellProfile,
 	}
-	t.service.state.viewMu.Lock()
-	if t.service.state.prShellSession != nil {
+	if hasPRShell {
 		profiles = append(profiles, "de25-hdmi-pr-shell-v1")
 	}
-	t.service.state.viewMu.Unlock()
 	sort.Strings(profiles)
 	misterIfaces := make([]protocol.RuntimeInterface, 0, len(runtimeadmission.DE25MisterShellInterfaces()))
 	for _, iface := range runtimeadmission.DE25MisterShellInterfaces() {
@@ -415,7 +409,49 @@ func (t programTarget) Capabilities(ctx context.Context) (protocol.TargetCapabil
 		Platform:            "de25_nano",
 		ProgrammingProfiles: profiles,
 		ABIs:                abis,
-	}, nil
+	}
+}
+
+// DE25RuntimeCapabilities returns the Catalog v2 compatibility capabilities
+// corresponding to DE25TargetCapabilities.
+func DE25RuntimeCapabilities(hasPRShell bool) corecatalog.RuntimeCapabilities {
+	live := DE25TargetCapabilities(hasPRShell)
+	abis := make([]corecatalog.RuntimeABI, 0, len(live.ABIs))
+	for _, abi := range live.ABIs {
+		ifaces := make([]corecatalog.InterfaceContract, 0, len(abi.Interfaces))
+		for _, iface := range abi.Interfaces {
+			ifaces = append(ifaces, corecatalog.InterfaceContract{
+				ID:    iface.ID,
+				Major: int64(iface.Major),
+				Minor: int64(iface.Minor),
+			})
+		}
+		abis = append(abis, corecatalog.RuntimeABI{
+			ID:         abi.ID,
+			Major:      int64(abi.Major),
+			Minor:      int64(abi.Minor),
+			Interfaces: ifaces,
+		})
+	}
+	return corecatalog.RuntimeCapabilities{
+		Platform:            live.Platform,
+		ProgrammingProfiles: live.ProgrammingProfiles,
+		ABIs:                abis,
+	}
+}
+
+func (t programTarget) Capabilities(ctx context.Context) (protocol.TargetCapabilities, *protocol.APIError) {
+	if ctx != nil && ctx.Err() != nil {
+		return protocol.TargetCapabilities{}, &protocol.APIError{Code: protocol.CodeUnavailable, Message: ctx.Err().Error()}
+	}
+	v, ok := t.observe()
+	if !ok || v.Owner != t.owner {
+		return protocol.TargetCapabilities{}, &protocol.APIError{Code: protocol.CodeUnavailable, Message: "target runtime is unavailable"}
+	}
+	t.service.state.viewMu.Lock()
+	hasPRShell := t.service.state.prShellSession != nil
+	t.service.state.viewMu.Unlock()
+	return DE25TargetCapabilities(hasPRShell), nil
 }
 
 func (t programTarget) InspectCore(ctx context.Context, size int64, r io.Reader) (protocol.CoreInspection, *protocol.APIError) {

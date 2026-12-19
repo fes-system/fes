@@ -664,6 +664,16 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 	mux := http.NewServeMux()
 	mux.Handle("/", hostapi.UIHandler())
 	mux.Handle("/api/", handler)
+	if *kitMode {
+		// The kit's own screen sets its wired address; this listener is
+		// loopback only.
+		if network := startKitNetwork(ctx, stderr); network != nil {
+			defer network.Close()
+			kitNetwork := hostapi.KitNetworkHandler(network)
+			mux.Handle("/api/v1/kit/network", kitNetwork)
+			mux.Handle("/api/v1/kit/network/", kitNetwork)
+		}
+	}
 	var contentServer *http.Server
 	if *contentListen != "" {
 		content, ok := fogcastService.(hostapi.ContentPageService)

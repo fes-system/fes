@@ -281,108 +281,11 @@ one pixel clock to the readiness observation; it does not change video pins or
 qualify physical display output. The earlier uncorrected fabric1.1 compilation
 at 16838e82c has negative crossing setup and is not suitable for board testing.
 
-## Standard-core board integration
-
-`fes_de25_zx81_standard.v` connects the shared standard `fes_zx81_core`, extracted
-atomic register transport and kernel-owned session display. The standard core
-runs with the 100 MHz clock fraction and no DE10 reserved DDR window. PCM,
-expansion signals and separately qualified system/pixel reset releases remain
-board interfaces. A transport fault fences machine execution and scanout.
-The reduced wrapper shares the extracted transport; no second protocol was added.
-
-`python3 sim.py --bench standard` uses the actual combined RTL with a CPU/RAM
-loop diagnostic and internal16K memory. It checks running CPU writes and a retained
-RAM marker across allocated display open/drain/CLEAR/new-generation reopen,
-transparent/opaque/alpha frames and kernel-only publication. The normal `all`
-selection includes this case. This is digital integration evidence; the wrapper
-is selected by the standard canonical producer and explicit runtime profile. Physical
-reset/clock/audio, ROM/RAM-pack composition, Quartus and native BASIC testing
-remain required.
-
-The existing builder exposes `prepare_standard_component(output, revision)` for
-Quartus integration. It stages the new Qsys component from captured sources,
-reuses guarded M20K machine/tape/video/reader adaptations, and records source and
-derived-file hashes. Its ROM uses the same captured OpenROM assembly as the
-diagnostic lane, including matching HEX/MIF bytes and the guarded 8 KiB address
-window. The Qsys interfaces declare separate computer/scanout clocks
-and reset releases, one read-only memory master, finished video, PCM and expansion
-conduits. It creates component files only, without selecting a canonical board
-recipe, compiling an image, admitting a runtime profile or programming hardware.
-
 `fes_de25_audio.v` supplies the board audio wrapper: the exact Terasic HDMI_ASx4
 `av_pll` driven by `CLOCK1_50`, plus the existing coherent stereo PCM crossing
 and I2S serializer. The vendor PLL requests12.288MHz; its integer ratio is
 50MHz×58/236 (about12.2881356MHz). Guest HOLD mutes samples rather than resetting
-that clock/handshake. The standard-board integration below selects this module;
-physical reset/timing, transmitter integration and native audio capture remain.
-
-The same builder's `--standard-core` option composes that component into the
-managed allocated-display GHRD, including the stock audio PLL. It selects the
-standard internal-16K base configuration; expansion personas are not linked.
-The Quartus RAM branch uses the guarded Agilex/M20K adaptations. Firmware keeps
-all original 12 KiB and explicitly zero-fills its unreachable 4 KiB tail to
-match the 16 KiB ROM primitive without an implicit initialization warning.
-`standard-clocks.sdc` selects the standard memory-fault hierarchy in the common
-board constraints, cuts only the five added synchronizer ingress paths and
-bounds both held display-command/response bundles to 10 ns. Fault and drained
-status launch from dedicated registers. The internal-16K base requires a
-constant PCM path and constrains its two audio reset-release ingress pins;
-live sound personas require their own coherent-transfer timing. These source
-constraints still require mapped/fitted checks and external timing admission.
-The I2S bit/word clock outputs are declared from the actual counter clock with
-divide-by-4/256 ratios. Board visibility is registered before its readiness
-crossing. Standard-board bridge FIFOs of depth four or less select MLAB storage;
-the larger response FIFO keeps M20K, with unchanged clocks, depths and latency.
-For a fresh output directory, run:
-
-```sh
-python3 build.py generate --standard-core \
-  --vendor-archive /absolute/DE25-Nano_revB_v.1.0.0_ResourcePackage.zip \
-  --quartus-root /absolute/altera_pro/26.3 --output /new/private/path
-```
-
-This generates the complete GHRD from committed sources and checks the actual
-computer/scanout slaves, clock/reset routes, memory credits and managed master
-inventory. It never programs the kit. `project` also allows local inspection.
-`build` compiles this checked project and retains separate Linux phase artifacts.
-It is a diagnostic candidate, with no package/timing admission. The canonical
-producer separately binds its functional package identity and strict export
-gates. Runtime software admits the standard profile; the board stays on its
-working baseline until exact-artifact qualification and hardware acceptance.
-
-
-## Standard-core expansion diagnostic
-
-`make standard-expansion-sim OUTPUT=/new/private/path` connects the actual
-standard core, atomic GP transport and display component to the existing PR
-controller and real empty/16K RAM personas. The real `FesGpCoreDriver` and
-`De25PrControl` identify and control both endpoints through an Avalon pin adapter;
-the bench implements no GP or PR command protocol. `sim.py --bench standard-expansion`
-and the default `sim.py` suite also run it. It checks 1K mirroring versus 16K
-separation, empty/RAM/empty reselection, six live-write freeze phases, independent
-client HOLD/PR freeze, and a poisoned GP transport with the PR controller still
-running. A wrong persona or a callback failure after selection must leave the
-machine held in Frozen or sticky Fault and poison the PR client; another request must perform no writes
-or configuration callback. The bench uses one simulation worker, including under
-AArch64 emulation. Two randomized initial-memory seeds are required.
-The runtime sources, RTL and bench compile from the retained source snapshot;
-source, derived-memory/firmware, tool, binary and log identities are retained in
-`proof.json`.
-
-The standard component exports `bus_reset` on its expansion conduit, explicitly
-associated with the system clock and system reset rather than the pixel reset.
-It includes software HOLD, transport failure and expansion freeze. The model
-uses that public port to fence the static bus and checks it against the actual
-machine reset after every clock evaluation; the private signal never controls
-the bus. The internal-16K board connects the unused export explicitly.
-
-This uses a 17-byte diagnostic ROM, behavioral memory and a selection mux.
-Component generation, physical registered-boundary setup/hold, placement and
-physical PR remain separate gates; this is not a BASIC or dynamic on-board
-selection proof. The canonical producer continues to select internal 16K.
-The [existing native result](../../../../../docs/validation/2026-11-04-de25-standard-zx81/README.md#native-lost-process-recovery)
-identifies its older sealed core and does not accept a rebuild with this export.
-
+that clock/handshake.
 
 ## Option 2 minimal scanout and FVI1 CPU-HDMI capture
 
@@ -393,6 +296,5 @@ Standalone DE25 ZX81-family packages (`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes
 in `fes_de25_min_scanout`, removing `zx81_video_720p_de25`, `fes_menu_reader`, `fes_menu_video`, `fes_ctrl_cdc`, and
 `fes_mem_cdc`. Raw monochrome frames (`328x270`, `INDEX8`, 2-entry white/black palette, white-padded for NTSC models)
 stream into the `fes.fabric.de25-hps-window` DDR ring for `fes.capture.de25-native` (`FVI1`) CPU-HDMI scaling and
-presentation. `zx81-hps/build.py` and the files pinned by `link-proof/zx81-standard/reviewed-inputs.json` stay
-unchanged for `--static-expansion` builds (`build_zx81_static_package.py`). Simulate locally with
+presentation. Simulate locally with
 `python3 sources/misteross/boards/de25nano/zx81-hps/sim.py --bench min-standard`.

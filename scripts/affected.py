@@ -365,8 +365,13 @@ def tamago_input(path):
 # Simulation-only families use the simulation planner rather than the generic
 # build_fes_* package producer classifier.
 CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'menu', 'z80', 'atari-st', 'ramtest', 'riscv', 'pcxt',
-         'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram')
-SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram'})
+         'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
+         'de25-combined')
+# Simulations of runtime (not RTL) inputs: the plan selects them without the
+# fpga lane, whose producer suites they do not need.
+RUNTIME_SIMULATION_CORES = frozenset({'de25-combined'})
+SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
+                                   'de25-combined'})
 EXPANSION_ROOT = 'sources/misteross/expansion'
 EMBEDDED_CONTROL_INPUTS = frozenset({
     'sources/mister-packages/packages/fabric/fes_fabric_embedded_control.yaml',
@@ -579,10 +584,10 @@ MENU_SESSION_INPUTS = frozenset({
     'rtl/fes_menu_reader.v', 'rtl/fes_menu_control.v', 'rtl/fes_menu_video.v',
     'sim/ddr_model.v',
 })
-# ST reuses existing board clock, PSG and rate-0 SDRAM implementations.
+# ST reuses existing board clock and rate-0 SDRAM implementations (its PSG is
+# the shared AY engine in fes-common rtl/ay).
 ATARI_ST_SHARED_INPUTS = frozenset({
     'cores/fes-c64/rtl/c64_system_pll.v',
-    'cores/fes-zx81/expansions/zonx_ay.v',
     'cores/fes-ramtest/rtl/sdram_addon_port.v',
 })
 SHARED_RTL = {
@@ -670,7 +675,7 @@ def fpga_cores(path):
             name = parts[3]
             if name in ('build_menu_package.py', 'core_package.py', 'export_core_package.py'):
                 return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'DE25 package producer and format implementation'
-            if name in ('build_zx81_package.py', 'build_zx81_static_package.py', 'export_static_persona.py'):
+            if name == 'build_zx81_package.py':
                 return ('zx81',), 'DE25 ZX81 package producer'
             if name == 'review_audio_clocks.py':
                 return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest'), 'DE25 qualified audio clock review'
@@ -724,8 +729,6 @@ def fpga_cores(path):
                 return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 local display, menu, standard machine and Dreamcast consumers'
             if name == 'fes_menu_control.v':
                 return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 local display, menu and standard machine consumers'
-            if name in ('fes_spectrum_core.v', 'fes_spectrum_firmware_rom.v'):
-                return ('spectrum',), 'DE25 Spectrum machine shell'
             if name in ('fes_atari_st_core.v', 'fes_st_rom_sdram.v'):
                 return ('atari-st',), 'DE25 Atari ST machine shell'
             if name in ('fes_c64_core.v', 'fes_c64_firmware_rom.v'):
@@ -737,6 +740,10 @@ def fpga_cores(path):
             if (parts[3:] == ('generated', 'fes_firmware_upload.vh')
                     or name in ('fes_firmware_upload.v', 'fes_gp_crossing.v', 'fes_de25_machine_audio.v')):
                 return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 standard machine shell'
+            if (parts[3:] == ('generated', 'fes_de25_hps_window.vh')
+                    or name in ('fes_de25_hps_window_control.v', 'window_control_tb.cpp')):
+                # Every DE25 machine's HPS DDR window, and the Dreamcast CPU HDMI capture.
+                return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 HPS window consumers'
             if name in ('fes_computer_mailbox.v', 'fes_display_plane.v'):
                 return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 computer mailbox and display-plane consumers'
             if name in ('fes_zx81_core.v', 'zx81_machine.sv', 'zx81_machine_clock.v',
@@ -755,7 +762,7 @@ def fpga_cores(path):
         return ('ramtest', 'pcxt'), 'shared CAS-3 retained-word consumers'
     if relative.as_posix() == 'cores/fes-ramtest/rtl/sdram_addon_port.v':
         return ('ramtest', 'atari-st', 'pcxt'), 'shared SDRAM controller consumers'
-    if relative.as_posix() == 'cores/fes-zx81/expansions/zonx_ay.v':
+    if parts[:2] == ('cores', 'fes-common') and parts[2:3] in (('rtl',), ('sim',)) and parts[3:4] == ('ay',):
         return ('zx81', 'atari-st', 'spectrum'), 'shared AY/YM sound engine consumers'
     if relative.as_posix() in ATARI_ST_SHARED_INPUTS:
         original = CORE_DIRECTORIES.get(parts[1], CORES)
@@ -996,13 +1003,13 @@ def runtime_test_source(path):
 def de25_combined_proof_source(path):
     """Captured inputs of the DE25 combined client proof receipt.
 
-    `boards/de25nano/link-proof/build_test.py` asserts that
-    `tests/fixtures/de25-combined-proof.json` still matches these files, and
-    that test belongs to the fpga lane while most of the files belong to the
-    runtime module. Without this the lane that checks them is not selected: the
-    break stays latent on main and surfaces on the next pull request whose diff
-    does reach `sources/misteross/`, where it reads as that PR's regression
-    (DeanoC/fes#1842, and #1804 which caused it).
+    A pull request that changes one of the runtime files runs the proof itself
+    (the `de25-combined` simulation, native client), not a hash check of the
+    committed receipt. `boards/de25nano/link-proof/build_test.py` compares the
+    receipt with the runtime files only in the nightly (a stale receipt fails
+    the nightly and is refreshed by rerunning the proof with both clients); on
+    pull requests it checks the ZX81 bench's own inputs. That keeps a runtime change from failing every
+    later pull request's fpga lane (DeanoC/fes#1842, and fes#531, #529, #538).
 
     The set is not restated here. `scripts/test_policy.py` declares it once and
     the proof, this planner and that test all derive from the declaration, so a
@@ -1170,11 +1177,11 @@ def plan(paths, producer=True):
             cores.add('sh4')
             reasons.append(f'{path}: native Dreamcast media service and SH-4 simulation model')
         elif owner == 'runtime' and de25_combined_proof_source(path):
-            selected.update(('parent', 'host', 'runtime', 'fpga'))
-            cores.update(('menu', 'zx81'))
-            reasons.append(f'{path}: captured input of the DE25 combined client '
-                           'proof receipt; runtime, host protocol consumers and '
-                           'the fpga lane that checks the receipt')
+            selected.update(('parent', 'host', 'runtime'))
+            cores.add('de25-combined')
+            reasons.append(f'{path}: compiled by the DE25 combined client proof; '
+                           'runtime, host protocol consumers and the native proof '
+                           'run (the nightly checks the committed receipt)')
         elif owner == 'runtime' and runtime_test_source(path):
             selected.update(('parent', 'runtime'))
             reasons.append(f'{path}: native runtime tests and parent integration; host inputs unchanged')
