@@ -238,3 +238,8 @@ and immutable ROM digest.
 The PC Engine HuCard trial uses magic `FESPCBR1` and layout
 `mister.pce.bram` 1.0 for the internal 2 KiB backup memory. A record binds
 the core, library game ID and ROM digest. Memory Base 128 is disabled.
+
+The MiSTer PSX port uses magic `FESPSMC1` and layout `mister.psx.memcard`
+1.0 for memory card 1, the complete 128 KiB card image the core reads and
+writes through its SD slot. A record binds the core, library game ID and
+disc digest, so each game keeps its own card.
