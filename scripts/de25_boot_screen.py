@@ -235,7 +235,7 @@ def ramtest_transition(running_seen, stable, ok, detail):
     return running_seen, stable + 1 if running_seen and ok else 0
 
 
-# Consecutive identical final frames (pass, fail or stopped, no RUNNING) after
+# Consecutive identical final frames (pass, fail or stopped; never waiting or running) after
 # which the tester has finished and its screen will not change again.
 RAMTEST_SETTLED_FRAMES = 6
 
@@ -247,7 +247,7 @@ def ramtest_settled(previous, streak, detail):
     stop waiting. A settled screen is still no pass without a RUNNING frame:
     only the transition proves the result is this launch's.
     """
-    final = detail.startswith("SDRAM 128 MiB ") and not detail.startswith("SDRAM 128 MiB running;")
+    final = detail.startswith(("SDRAM 128 MiB pass;", "SDRAM 128 MiB fail;", "SDRAM 128 MiB stopped;"))
     if not final:
         return detail, 0
     return detail, streak + 1 if detail == previous else 1

@@ -198,6 +198,8 @@ class RamtestScreenTests(unittest.TestCase):
             state = settle(*state, ok)
         self.assertEqual(state, (ok, boot.RAMTEST_SETTLED_FRAMES))
         self.assertEqual(settle(*state, run), (run, 0))
+        wait = "SDRAM 128 MiB waiting; FPGA LPDDR and HPS LPDDR not tested; errors 00000000"
+        self.assertEqual(settle(*state, wait), (wait, 0))
         self.assertEqual(settle(*state, bad), (bad, 1))
         self.assertEqual(settle(*state, "line 2 is not 'DE25 RAM TEST'"), ("line 2 is not 'DE25 RAM TEST'", 0))
         # Settling ends the wait; the pass itself still needs RUNNING first.
