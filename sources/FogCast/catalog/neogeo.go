@@ -21,7 +21,8 @@ const (
 	neoGeoMVSSystem  = "sp-s2.sp1"
 	neoGeoAESSystem  = "neo-epo.sp1"
 	neoGeoLO         = "000-lo.lo"
-	neoGeoSFIX       = "sfix.sfx"
+	neoGeoSFIX       = "sfix.sfix"
+	neoGeoOldSFIX    = "sfix.sfx" // older MAME sets' name for the same ROM
 	neoGeoHeaderSize = 4096
 )
 
@@ -85,12 +86,17 @@ func OpenNeoGeo(ctx context.Context, libraryRoot, neoPath, biosDir string) (_ *P
 		return nil, err
 	}
 	image.files = append(image.files, system)
-	lo, err := openNeoGeoBIOS(biosDir, neoGeoLO, 64<<10)
+	// Newer MAME sets carry a 128 KiB LO whose first 64 KiB is the ROM;
+	// Main_MiSTer reads only those.
+	lo, err := openNeoGeoBIOS(biosDir, neoGeoLO, 64<<10, 128<<10)
 	if err != nil {
 		return nil, err
 	}
 	image.files = append(image.files, lo)
 	sfix, err := openNeoGeoBIOS(biosDir, neoGeoSFIX, 128<<10)
+	if errors.Is(err, os.ErrNotExist) {
+		sfix, err = openNeoGeoBIOS(biosDir, neoGeoOldSFIX, 128<<10)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -123,16 +129,20 @@ func OpenNeoGeo(ctx context.Context, libraryRoot, neoPath, biosDir string) (_ *P
 	return image, nil
 }
 
-// openNeoGeoBIOS opens one BIOS file of the exact size Main_MiSTer loads.
-// A missing file keeps os.ErrNotExist, so the caller can fall back from MVS
-// to AES.
-func openNeoGeoBIOS(dir, name string, size int64) (*os.File, error) {
+// openNeoGeoBIOS opens one BIOS file of a size Main_MiSTer accepts; the
+// first size bytes are the ROM. A missing file keeps os.ErrNotExist, so the
+// caller can fall back to another name.
+func openNeoGeoBIOS(dir, name string, size int64, larger ...int64) (*os.File, error) {
 	f, err := os.Open(filepath.Join(dir, name))
 	if err != nil {
 		return nil, err
 	}
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() != size {
+	ok := err == nil && info.Mode().IsRegular() && info.Size() == size
+	for _, other := range larger {
+		ok = ok || (err == nil && info.Mode().IsRegular() && info.Size() == other)
+	}
+	if !ok {
 		return nil, errors.Join(fmt.Errorf("Neo Geo BIOS %s must be a %d KiB file", name, size>>10), f.Close())
 	}
 	return f, nil

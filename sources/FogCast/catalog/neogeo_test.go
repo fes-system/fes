@@ -81,6 +81,22 @@ func TestNeoGeoStreamFallsBackToAESAndChecksFiles(t *testing.T) {
 	}
 	image.Close()
 
+	// A 128 KiB LO (newer MAME sets) and the older SFIX name are accepted.
+	if err := os.WriteFile(filepath.Join(bios, neoGeoLO), bytes.Repeat([]byte{'L'}, 128<<10), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(bios, neoGeoSFIX), filepath.Join(bios, neoGeoOldSFIX)); err != nil {
+		t.Fatal(err)
+	}
+	image, err = OpenNeoGeo(context.Background(), root, "games/test.neo", bios)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image.Size != 32+(128+64+128)<<10+neoGeoHeaderSize+16 {
+		t.Fatalf("128 KiB LO stream is %d bytes", image.Size)
+	}
+	image.Close()
+
 	if err := os.WriteFile(filepath.Join(bios, neoGeoLO), []byte("short"), 0o644); err != nil {
 		t.Fatal(err)
 	}
