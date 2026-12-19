@@ -40,13 +40,6 @@ COMMON_LIBRARY_INPUTS = ['boards/de25nano/shared-rtl/' + name for name in (
     'fes_computer_mailbox.v', 'fes_display_plane.v')] + ['cores/fes-common/rtl/' + name for name in (
     'fes_display_cdc.v',
     'fes_audio_output.v', 'fes_audio_i2s.v')]
-STATIC_SOURCE_ROOTS = sorted([*common.SOURCE_ROOTS, ABI, 'cores/fes-common/rtl/z80',
-                              'cores/fes-zx81/rtl/zx81_keyboard.v', 'cores/fes-zx81/rtl/zx81_tape_store.v',
-                              'cores/fes-zx81/rtl/zx81_dpram.v', 'cores/fes-zx81/rtl/zx81_model.vh',
-                              'cores/fes-zx81/rtl/zx81_bus_pack.vh', 'cores/fes-zx81/rtl/zx81_video_720p.v',
-                              'boards/de25nano/shared-rtl/fes_zx81_core.v',
-                              'boards/de25nano/shared-rtl/zx81_machine.sv',
-                              'boards/de25nano/shared-rtl/zx81_machine_clock.v', *COMMON_LIBRARY_INPUTS])
 SOURCE_ROOTS = sorted([*common.SOURCE_ROOTS, ABI, 'cores/fes-common/rtl/z80',
                       'cores/fes-zx81/rtl/zx81_keyboard.v', 'cores/fes-zx81/rtl/zx81_tape_store.v',
                       'cores/fes-zx81/rtl/zx81_dpram.v', 'cores/fes-zx81/rtl/zx81_model.vh',
@@ -71,10 +64,10 @@ SOURCE_ROOTS = sorted([*common.SOURCE_ROOTS, ABI, 'cores/fes-common/rtl/z80',
                       'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard_hw.tcl',
                       'boards/de25nano/zx81-hps/standard-min-clocks.sdc',
                       *COMMON_LIBRARY_INPUTS])
-STATIC_REVIEW_INPUTS = (*common.REVIEW_INPUTS, 'boards/de25nano/scanout/audio_reference.py',
-                        'boards/de25nano/scanout/audio_clocks.tcl',
-                        'boards/de25nano/producers/review_audio_clocks.py')
-REVIEW_INPUTS = (*STATIC_REVIEW_INPUTS, 'boards/de25nano/scanout/min_scanout_findings.py')
+REVIEW_INPUTS = (*common.REVIEW_INPUTS, 'boards/de25nano/scanout/audio_reference.py',
+                 'boards/de25nano/scanout/audio_clocks.tcl',
+                 'boards/de25nano/producers/review_audio_clocks.py',
+                 'boards/de25nano/scanout/min_scanout_findings.py')
 DEVICE = common.DEVICE
 FABRIC = common.MANAGED_FABRIC
 sha = common.sha
@@ -152,20 +145,13 @@ def computer(root):
     return module
 
 
-def static_computer(root):
-    spec = importlib.util.spec_from_file_location('de25_canonical_zx81_static', Path(root) / 'boards/de25nano/zx81-hps/build.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def _authenticate_tools(root, *, cache_root=None):
     paths, identities = common.authenticate_tools(computer(root), os.environ.get('QUARTUS_ROOTDIR', ''))
     return {name: AuthenticatedTool(path, identities[name]) for name, path in paths.items()}
 
 
 def create_build_record(root, repository, revision, identities, execution, captured=None, *, identity_version=2,
-                        model='zx81', static_expansion=False):
+                        model='zx81'):
     machine = model_for(model)
     if type(identity_version) is not int or identity_version != 2:
         raise BuildError('DE25 ZX81 requires functional build identity 2')
@@ -173,37 +159,25 @@ def create_build_record(root, repository, revision, identities, execution, captu
         raise BuildError('DE25 ZX81 requires actual controlled Quartus execution inputs')
     root = Path(root).resolve()
     if captured is None:
-        selected_builder = static_computer(root) if static_expansion else computer(root)
-        captured = selected_builder.capture_standard_board(revision)
+        captured = computer(root).capture_standard_board(revision)
     top = Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], cwd=root, text=True).strip())
-    source_roots = STATIC_SOURCE_ROOTS if static_expansion else SOURCE_ROOTS
-    review_inputs = STATIC_REVIEW_INPUTS if static_expansion else REVIEW_INPUTS
-    roots, closure = common.captured_source_closure(root, source_roots, captured, RECIPE, review_inputs)
+    roots, closure = common.captured_source_closure(root, SOURCE_ROOTS, captured, RECIPE, REVIEW_INPUTS)
     roots = sorted(set(roots) | {'boards/de25nano/package/core_package.py',
                                  'boards/de25nano/package/export_core_package.py'})
     for module in ('quartus_tools', 'fes_build_common', 'functional_execution',
                    'source_closure', 'compiler_read_audit'):
         roots = sorted(set(roots) | set(common.script_imports(module, root)))
     closure = common.source_input_closure(root, roots, policy=common.SOURCE_POLICY)
-    mode_parameters = (
-        {
-            'f2sdram_master_profile': 'scanout-only',
-            'fifo_reset_sharing': common.SHARED_FIFO_RESETS,
-            'f2sdram_data_width': 256,
-            'audio_clock_reference_policy': audio_reference.POLICY,
-        }
-        if static_expansion else
-        {
-            'f2sdram_master_profile': 'scanout+window',
-            'f2sdram_data_width': 128,
-            'guest_memory': 'hps-window',
-            'window_contract': 'fes.fabric.de25-hps-window 1.0',
-            'minimal_scanout': True,
-            'minimal_scanout_cdc_review_policy': min_scanout_findings.POLICY,
-            'standard_scanout_reset': async_inputs.output_reset.SPLIT_RELEASE,
-            'audio_clock_reference_policy': audio_reference.MINIMAL_POLICY,
-        }
-    )
+    mode_parameters = {
+        'f2sdram_master_profile': 'scanout+window',
+        'f2sdram_data_width': 128,
+        'guest_memory': 'hps-window',
+        'window_contract': 'fes.fabric.de25-hps-window 1.0',
+        'minimal_scanout': True,
+        'minimal_scanout_cdc_review_policy': min_scanout_findings.POLICY,
+        'standard_scanout_reset': async_inputs.output_reset.SPLIT_RELEASE,
+        'audio_clock_reference_policy': audio_reference.MINIMAL_POLICY,
+    }
     fields = {'format': 2, 'toolchain': 'quartus', 'repository': repository, 'revision': revision,
         'source_path': root.relative_to(top).as_posix(), 'source_roots': roots, 'source_inputs': closure,
         'recipe': RECIPE, 'recipe_sha256': sha(root / RECIPE), 'abi_definition': ABI,
@@ -257,17 +231,8 @@ def manifest(record, payload):
 
 
 def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_output=None, compile_only=False,
-          license_file=None, static_expansion=False, placement=None, routing=None, model='zx81'):
+          license_file=None, model='zx81'):
     machine = model_for(model)
-    if static_expansion and machine.key != 'zx81':
-        raise BuildError('the static expansion profile is ZX81 only')
-    if static_expansion:
-        from boards.de25nano.producers.build_zx81_static_package import build_static
-        return build_static(root, quartus_root=quartus_root, vendor_archive=vendor_archive,
-            output=output, package_output=package_output, compile_only=compile_only,
-            license_file=license_file, placement=placement, routing=routing)
-    if placement is not None or routing is not None:
-        raise BuildError('PR placement/routing require --static-expansion')
     root = Path(root).resolve()
     if vendor_archive is None:
         raise BuildError('DE25 ZX81 requires --vendor-archive or FES_DE25_VENDOR_ARCHIVE')
@@ -347,16 +312,11 @@ def main(argv=None):
     parser.add_argument('--output', type=Path)
     parser.add_argument('--package-output', type=Path)
     parser.add_argument('--compile-only', action='store_true')
-    parser.add_argument('--static-expansion', action='store_true',
-                        help='qualification-only standard base plus default empty persona; strict whole-board gates')
-    parser.add_argument('--placement', help='explicit tool-verified static PR placement region')
-    parser.add_argument('--routing', help='explicit tool-verified static PR routing region')
     args = parser.parse_args(argv)
     try:
         print(build(root=args.root, quartus_root=args.quartus_root, vendor_archive=args.vendor_archive,
                     output=args.output, package_output=args.package_output, compile_only=args.compile_only,
-                    license_file=args.license_file, static_expansion=args.static_expansion,
-                    placement=args.placement, routing=args.routing, model=args.model))
+                    license_file=args.license_file, model=args.model))
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         parser.exit(1, 'de25-zx81: ' + str(error) + '\n')
 
