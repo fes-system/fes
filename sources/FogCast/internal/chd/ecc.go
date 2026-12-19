@@ -67,12 +67,22 @@ func computeECCBlock(src []byte, majorCount, minorCount, majorMult, minorInc int
 	}
 }
 
-// eccRestore restores the Mode 1 sync header and regenerates P/Q ECC bytes
-// from bytes [12:2076] (preserving the sector header, mode, user data, and EDC).
+// eccRestore restores the sync header and regenerates P/Q ECC bytes from bytes
+// [12:2076] (preserving the sector header, mode, user data, and EDC). A Mode 2
+// sector's ECC is computed with its 4 header bytes taken as zero, as MAME's
+// ecc_source_byte does, so a PlayStation data track's Form 1 sectors restore.
 func eccRestore(sec []byte) {
 	copy(sec[0:12], mode1Sync[:])
-	computeECCBlock(sec[12:2076], 86, 24, 2, 86, sec[2076:2248])
-	computeECCBlock(sec[12:2248], 52, 43, 86, 88, sec[2248:2352])
+	if sec[15] != 2 {
+		computeECCBlock(sec[12:2076], 86, 24, 2, 86, sec[2076:2248])
+		computeECCBlock(sec[12:2248], 52, 43, 86, 88, sec[2248:2352])
+		return
+	}
+	var work [2236]byte
+	copy(work[4:2064], sec[16:2076])
+	computeECCBlock(work[0:2064], 86, 24, 2, 86, work[2064:2236])
+	copy(sec[2076:2248], work[2064:2236])
+	computeECCBlock(work[0:2236], 52, 43, 86, 88, sec[2248:2352])
 }
 
 func toBCD(v int) byte {
