@@ -8081,6 +8081,179 @@ void TestPersistentShellDriverAttachDetachAndFloppyIO()
 		mister::ErrorCode::unsupported_interface);
 }
 
+void TestPersistentShellCaptureSessionDisplayAndCapabilities()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+
+	struct PersistentDisplay final : MenuDisplay {
+		mister::MenuDisplayInfo info;
+		int quiesce_calls = 0;
+		int submit_calls = 0;
+		int poll_calls = 0;
+		bool read_fail = false;
+		PersistentDisplay()
+		{
+			info.geometry = {1280, 720, 5120, 1280u * 720u * 4u, 1280u * 720u * 4u};
+			info.configured = true;
+			info.enabled = true;
+			info.displayed_slot = 1;
+			info.displayed_sequence = 7;
+		}
+		mister::Error ReadInfo(std::uint64_t, mister::MenuDisplayInfo* out) override
+		{
+			if (read_fail) return {mister::ErrorCode::io_failed, "display down", "menu"};
+			*out = info;
+			return {};
+		}
+		mister::Error PollScanout(std::uint64_t, mister::MenuDisplayInfo* out) override
+		{
+			++poll_calls;
+			*out = info;
+			return {};
+		}
+		mister::Error Configure(std::uint64_t) override { return {}; }
+		mister::Error Enable(std::uint64_t) override { return {}; }
+		mister::Error Submit(std::uint8_t slot, std::uint32_t seq, std::uint64_t) override
+		{
+			++submit_calls;
+			info.displayed_slot = slot;
+			info.displayed_sequence = seq;
+			info.pending = false;
+			return {};
+		}
+		mister::Error Quiesce(std::uint64_t, const mister::CoreDescriptor*, mister::MenuDisplayInfo*) override
+		{
+			++quiesce_calls;
+			return {};
+		}
+		mister::Error RunBlit(std::uint32_t, std::uint32_t, std::uint8_t, std::uint64_t) override { return {}; }
+		mister::Error ReadBlit(std::uint64_t, MenuBlitState*) override { return {}; }
+	};
+	struct PersistentMemory final : MenuMemory {
+		int share_calls = 0;
+		int revoke_calls = 0;
+		int clean_calls = 0;
+		mister::Error Activate(bool, bool) override { return {}; }
+		mister::Error Revoke() override { ++revoke_calls; return {}; }
+		mister::Error Share(int* fd) const override
+		{
+			++const_cast<PersistentMemory*>(this)->share_calls;
+			*fd = 42;
+			return {};
+		}
+		mister::Error Clean(std::uint8_t, const std::vector<mister::MenuRect>&) const override
+		{
+			++const_cast<PersistentMemory*>(this)->clean_calls;
+			return {};
+		}
+		mister::Error CleanBlit(std::uint32_t, std::uint32_t, const std::vector<mister::MenuSpan>&) const override { return {}; }
+	};
+
+	Fixture base;
+	PersistentDisplay display;
+	PersistentMemory memory;
+	De25VideoBringup video;
+	RecordingDriver driver(base.events);
+	NativeHardware hw(base.opener, base.fpga, video, video, base.input, base.input_identity,
+		base.clock, base.log, base.idle, {30000, 10000, 10000}, nullptr, {"/tmp"},
+		SplashIdle(), &display, &memory, nullptr, NativePlatform::de25_nano);
+	hw.SetPrShellDriver(&driver);
+
+	auto make_iface = [](const char* id, std::uint16_t major, std::uint16_t minor, bool req) {
+		CoreInterface i;
+		i.id = id; i.major = major; i.minor = minor; i.required = req;
+		return i;
+	};
+	auto has_cap_iface = [](const mister::Capabilities& caps, const std::string& abi_id,
+		const char* iface_id, std::uint16_t major, std::uint16_t minor) {
+		for (const auto& abi : caps.abis) {
+			if (abi.id != abi_id) continue;
+			for (const auto& iface : abi.interfaces) {
+				if (iface.id == iface_id && iface.major == major && iface.minor == minor) return true;
+			}
+		}
+		return false;
+	};
+
+	const std::string pkg_id(64, 'a');
+
+	// 1. fes.simple-game capture persona binds live scanout slot/sequence & capabilities.
+	CoreDescriptor pong;
+	pong.format = 2;
+	pong.core.id = "fes.pong";
+	pong.core.system = "pong";
+	pong.target.platform = "de25_nano";
+	pong.target.programming_profile = "de25-hdmi-pr-shell-v1";
+	pong.abi = {FesGpABIID, 1, 0};
+	pong.build.id = "000000000000000000000000c0030004";
+	pong.interfaces = {
+		make_iface(FesGpInterfaceGamepadID, 1, 0, true),
+		make_iface(FesComputerInterfaceMemoryHpsDdrID, 1, 0, true),
+		make_iface(kDe25HpsWindowInterfaceID, 1, 0, true),
+		make_iface("fes.fabric.de25-scanout", 1, 3, true),
+		make_iface(FesComputerInterfaceVideoSessionDisplayID, 1, 0, true),
+		make_iface("fes.capture.de25-native", 1, 0, false),
+	};
+	assert(hw.AttachPersistentShellDriver(&driver, pong, 21, pkg_id).ok());
+	assert(hw.menu_display().available && hw.menu_display().session);
+	assert(hw.menu_display().core_generation == 21 && hw.menu_display().package_id == pkg_id);
+	assert(hw.menu_display().displayed_sequence == 7);
+
+	int fd = -1;
+	assert(hw.ShareMenuWindow(&fd).ok() && fd == 42 && memory.share_calls == 1);
+	std::uint8_t back = 99;
+	assert(hw.MenuBackSlot(&back).ok() && back == 0);
+	mister::MenuDisplayInfo info;
+	assert(hw.PresentMenuSlotPaced(back, 50, &info).ok());
+	assert(display.submit_calls == 1 && info.displayed_sequence == 8 && memory.clean_calls == 1);
+	assert(hw.PollMenuScanout(&info).ok() && display.poll_calls >= 1);
+
+	// SetSessionDisplay(true, true) neutralizes input; hide clears focus WITHOUT revoke/quiesce.
+	assert(hw.SetSessionDisplay(true, true).ok() && hw.menu_display().launcher_focus);
+	assert(hw.SetSessionDisplay(false, false).ok());
+	assert(!hw.menu_display().launcher_focus && hw.menu_display().available);
+	assert(memory.revoke_calls == 0 && display.quiesce_calls == 0);
+
+	const auto pong_caps = hw.capabilities();
+	assert(has_cap_iface(pong_caps, FesGpABIID, FesComputerInterfaceVideoSessionDisplayID, 1, 0));
+	assert(has_cap_iface(pong_caps, FesGpABIID, "fes.fabric.de25-scanout", 1, 3));
+	assert(has_cap_iface(pong_caps, FesGpABIID, kDe25HpsWindowInterfaceID, 1, 0));
+
+	// 2. fes.simple-computer capture persona publishes required interfaces in capabilities().
+	CoreDescriptor sms;
+	sms.format = 2;
+	sms.core.id = "fes.sms";
+	sms.core.system = "sms";
+	sms.target.platform = "de25_nano";
+	sms.target.programming_profile = "de25-hdmi-pr-shell-v1";
+	sms.abi = {FesSimpleComputerABIID, 1, 0};
+	sms.build.id = "000000000000000000000000c003000e";
+	sms.interfaces = {
+		make_iface(FesSimpleComputerInterfaceKeyboardID, 1, 0, true),
+		make_iface(FesSimpleComputerInterfaceMemoryHpsDdrID, 1, 0, true),
+		make_iface(kDe25HpsWindowInterfaceID, 1, 0, true),
+		make_iface("fes.fabric.de25-scanout", 1, 3, true),
+		make_iface(FesSimpleComputerInterfaceVideoSessionDisplayID, 1, 0, true),
+		make_iface("fes.capture.de25-native", 1, 0, false),
+	};
+	assert(hw.AttachPersistentShellDriver(&driver, sms, 22, pkg_id).ok());
+	const auto sms_caps = hw.capabilities();
+	assert(has_cap_iface(sms_caps, FesSimpleComputerABIID, FesSimpleComputerInterfaceVideoSessionDisplayID, 1, 0));
+	assert(has_cap_iface(sms_caps, FesSimpleComputerABIID, "fes.fabric.de25-scanout", 1, 3));
+	assert(has_cap_iface(sms_caps, FesSimpleComputerABIID, kDe25HpsWindowInterfaceID, 1, 0));
+
+	// 3. Detach clears menu_status_ without revoking persistent scanout.
+	assert(hw.DetachPersistentShellDriver(1000).ok());
+	assert(!hw.menu_display().available && !hw.menu_display().session);
+	assert(memory.revoke_calls == 0 && display.quiesce_calls == 0);
+
+	// 4. Failed ReadInfo during attach rolls back cleanly.
+	display.read_fail = true;
+	assert(!hw.AttachPersistentShellDriver(&driver, sms, 23, pkg_id).ok());
+	assert(!hw.menu_display().available && !hw.menu_display().session);
+}
+
 int main(int argc,char** argv)
 {
  if(argc==2&&std::strcmp(argv[1],"--dreamcast-input")==0) {
@@ -8214,6 +8387,7 @@ int main(int argc,char** argv)
 	TestActivationRechecksRetainedPayloadIdentityBeforeMutation();
 	TestLiveComputerStatusResponsesMatchRuntime();
 	TestPersistentShellDriverAttachDetachAndFloppyIO();
+	TestPersistentShellCaptureSessionDisplayAndCapabilities();
 	TestDe25IdleDisplayHealthRecoversFaultedAllocation();
 	TestDe25ShareFailureClearsUnreadyMenuAvailability();
 	TestDe25QuiesceFailureAfterMenuRevokeRecoversIdleMenu();

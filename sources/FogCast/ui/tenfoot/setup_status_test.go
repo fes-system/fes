@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 // The Update step brings the kit up to date one piece at a time: storage
@@ -211,6 +213,58 @@ func TestSetupUpdateStepFollowsRunningDownloads(t *testing.T) {
 	svc.snap.Jobs[0].Phase = "done"
 	svc.mu.Unlock()
 	wait("current")
+}
+
+// Pick your systems lists the catalog a family a row and installs the
+// ticked ones, then follows their jobs to the end.
+func TestSetupSystemsStepInstallsFromTheCatalog(t *testing.T) {
+	svc := &fakeUpdatesCatalogSvc{snap: rooms.CatalogSnapshot{
+		Sources: []rooms.CatalogSourceItem{{ID: "official", Official: true}},
+		Cores: []rooms.CatalogCoreItem{
+			{SourceID: "official", CoreID: "mister.nes", System: "nes", FamilyID: "nes", Label: "NES", Status: "ready", Size: 900 << 10},
+			{SourceID: "official", CoreID: "fes.spectrum-48k", System: "zx-spectrum", FamilyID: "zx-spectrum", Label: "ZX Spectrum", Status: "ready", Size: 2 << 20,
+				Firmware: []rooms.CatalogFirmwareItem{{ID: "amstrad-spectrum-48k", Name: "Spectrum ROMs", Licence: "LicenseRef-Amstrad", LicenceName: "Amstrad permission"}}},
+			{SourceID: "official", CoreID: "fes.pentagon", System: "zx-spectrum", FamilyID: "zx-spectrum", Label: "Pentagon", Status: "ready", FirmwareFile: "TR-DOS ROM"},
+			{SourceID: "official", CoreID: "fes.atari-st", System: "atari-st", FamilyID: "atari-st", Label: "Atari ST", Status: "ready", Size: 3 << 20,
+				Firmware: []rooms.CatalogFirmwareItem{{ID: "emutos-192us", Name: "EmuTOS 1.4", Licence: "GPL-2.0-or-later"}}},
+			{SourceID: "official", CoreID: "fes.pcxt-dos", System: "pc-xt", FamilyID: "pc-xt", Label: "PC/XT", Status: "ready", Size: 2 << 20,
+				Firmware: []rooms.CatalogFirmwareItem{{ID: "freedos-xt-360", Kind: "disk", Name: "FreeDOS disk", Licence: "GPL-2.0-only"}}},
+			{SourceID: "official", CoreID: "fes.c64", System: "c64", FamilyID: "c64", Label: "Commodore 64", Status: "ready", FirmwareFile: "KERNAL, BASIC and character ROMs"},
+			{SourceID: "official", CoreID: "fes.zx81", System: "zx81", FamilyID: "zx81", Label: "ZX81", Status: "ready", Size: 1 << 20,
+				Firmware: []rooms.CatalogFirmwareItem{{ID: "fes-open-zx81", Name: "FES Open ROM", Licence: "GPL-2.0-or-later"}}},
+		},
+	}}
+	app := newTestApp(nil, 1280, 720, 0)
+	app.SetTheme(theme.Retro())
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
+	app.SetCatalogService(svc)
+	app.mu.Lock()
+	opened := app.openSetupStepLocked(setupStepIndex("systems"))
+	app.mu.Unlock()
+	if !opened {
+		t.Fatal("Pick your systems did not open")
+	}
+	snap := waitFor(t, app, "Systems listed", func(s Snapshot) bool {
+		return roomTextHas(s, "Commodore 64") && roomTextHas(s, "Install 5")
+	})
+	assertSetupTextClearOfButtons(t, snap)
+	writeHomeScreenshot(t, snap, "setup-systems")
+	app.HandleCommand(CmdSelect, time.Now())
+	waitFor(t, app, "Installing", func(s Snapshot) bool { return roomTextHas(s, "Carry on") })
+	svc.mu.Lock()
+	if len(svc.installed) != 5 || slices.Contains(svc.installed, "core:official:fes.c64") || slices.Contains(svc.installed, "core:official:fes.pentagon") {
+		t.Errorf("installed %v", svc.installed)
+	}
+	for i := range svc.snap.Jobs {
+		svc.snap.Jobs[i].Phase = "ready"
+	}
+	svc.mu.Unlock()
+	snap = waitFor(t, app, "Installed", func(s Snapshot) bool { return roomTextHas(s, "Installed") && roomTextHas(s, "Continue") })
+	writeHomeScreenshot(t, snap, "setup-systems-done")
+	if d := snap.Room.Destination; d.LauncherAction != "setup_continue" {
+		t.Fatalf("done focuses %+v", d)
+	}
 }
 
 // extendingBluetooth is a BluetoothController that can extend a window;

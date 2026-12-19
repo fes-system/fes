@@ -46,7 +46,8 @@ current dedicated definition remains classified as a standalone diagnostic.
 The separate `fes.ramtest` DE25 producer uses the managed computer shell and
 its existing kernel-owned display allocation. It runs the diagnostic scan
 engine over the 128 MiB board SDRAM, then renders the scoped result and
-marks both LPDDR banks untested. Host capture analysis requires a RUNNING frame followed by two stable PASS
+marks both LPDDR banks untested. Host capture analysis reads the screen's text
+with the tester's own font and requires a RUNNING frame followed by two stable PASS
 frames on the same active host session, flight, target and runtime incarnation; it does not infer
 LPDDR or analogue acceptance. Execution Hold waits
 for accepted SDRAM traffic to drain before the mailbox acknowledges it.

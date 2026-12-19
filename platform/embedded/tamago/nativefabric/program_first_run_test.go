@@ -295,6 +295,12 @@ func TestProgramFirstRunGuidedFoldersPath(t *testing.T) {
 		return s.Room.Open && s.Room.ID == "example.setup-start" && s.Room.Err == ""
 	})
 	h.triggerAction(t, "setup_guided")
+	// This harness has no catalog service, so Pick your systems only says
+	// it can't reach the catalog; Continue goes on to Folders.
+	h.waitUntil(t, "setup-systems open", func(s tenfoot.Snapshot) bool {
+		return s.Room.Open && s.Room.ID == "example.setup-systems" && s.Room.Err == ""
+	})
+	h.triggerAction(t, "setup_continue")
 	h.waitUntil(t, "setup-folders open", func(s tenfoot.Snapshot) bool {
 		return s.Room.Open && s.Room.ID == "example.setup-folders" && s.Room.Err == ""
 	})

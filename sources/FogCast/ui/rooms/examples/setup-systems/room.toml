@@ -1,0 +1,7 @@
+id = "example.setup-systems"
+title = "Pick your systems"
+author = "FES"
+description = "First-run setup, guided path (under Start): pick the systems to install from the catalog, with their free system files and starter games, in one go."
+version = 1
+main = "main.lua"
+destination_panel = "none"

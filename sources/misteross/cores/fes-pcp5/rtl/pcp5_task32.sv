@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Memory phase of a JMP between 32-bit protected tasks. The caller validates
 // and installs the incoming segment caches under the incoming paging context.
-// The incoming general registers go to the caller's staging store as they
-// are read: load_gpr writes mem_rdata to register load_gpr_index.
+// The incoming general registers and segment selectors go to the caller's
+// staging store as they are read: load_slot_we writes mem_rdata to slot
+// load_slot_index (0..7 = GPRs, 8..14 = ES,CS,SS,DS,FS,GS,LDT).
 module pcp5_task32 (
     input logic clk, reset, start, paging,
     output logic ready, done, fault,
@@ -18,10 +19,10 @@ module pcp5_task32 (
     input logic [5:0][15:0] old_segments,
     output logic [2:0] save_reg,
     input logic [31:0] save_value,
-    output logic load_gpr,
-    output logic [2:0] load_gpr_index,
+    output logic load_slot_we,
+    output logic [3:0] load_slot_index,
+    output logic [1:0] new_cs_rpl,
     output logic [31:0] new_base, new_limit, new_cr3, new_eip, new_flags,
-    output logic [6:0][15:0] new_segments,
     output logic trap_after_switch,
     output logic mem_valid, mem_write, mem_lock,
     output logic [31:0] mem_addr, mem_wdata,
@@ -35,6 +36,8 @@ module pcp5_task32 (
     phase_t phase;
     logic [4:0] field;
     logic [31:0] old_high;
+    logic [15:0] fault_error_q;
+    assign fault_error = {16'd0, fault_error_q};
 
     wire [7:0] access_byte = target_descriptor[47:40];
     wire [19:0] limit20 = {target_descriptor[51:48],target_descriptor[15:0]};
@@ -42,30 +45,33 @@ module pcp5_task32 (
     wire [15:0] new_offset = {target_tr[15:3],3'b000};
     wire [31:0] old_error = {16'd0,old_tr[15:2],2'd0};
     wire [31:0] new_error = {16'd0,target_tr[15:2],2'd0};
-    wire [31:0] task_slot = {25'd0,field,2'b00};
     wire [2:0] save_index = field[2:0] - 3'd2;
     wire [2:0] load_index = field[2:0] - 3'd3;
     assign new_base = {target_descriptor[63:56],target_descriptor[39:16]};
     assign new_limit = target_descriptor[55] ? {limit20,12'hfff} : {12'd0,limit20};
     assign save_reg = save_index;
-    assign load_gpr = !reset && phase == LOAD_TASK && mem_ready && !mem_fault && field >= 3 && field < 11;
-    assign load_gpr_index = load_index;
+    assign load_slot_we = !reset && phase == LOAD_TASK && mem_ready && !mem_fault && field >= 3 && field < 18;
+    assign load_slot_index = {field >= 11, load_index};
     assign ready = phase == IDLE && !reset;
     assign mem_valid = phase != IDLE && !reset;
     assign mem_lock = mem_valid;
     assign mem_write = phase inside {CLEAR_OLD_BUSY,SAVE_TASK,SET_NEW_BUSY};
+    logic [31:0] addr_base, addr_off;
     always_comb begin
-        mem_addr = gdtr_base + {16'd0,old_offset} + 32'd4;
+        addr_base = gdtr_base;
+        addr_off = {16'd0,old_offset | 16'd4};
         mem_wdata = old_high & ~32'h00000200;
         mem_be = 4'hf;
         mem_span = 0;
         case (phase)
             PROBE_NEW: begin
-                mem_addr = new_base;
+                addr_base = new_base;
+                addr_off = 32'd0;
                 mem_span = 7'd104; // Check both ends of the incoming TSS.
             end
             SAVE_TASK: begin
-                mem_addr = old_base + 32'h20 + task_slot;
+                addr_base = old_base;
+                addr_off = {24'd0,({1'b0,field} + 6'd8),2'b00};
                 if (field == 0) mem_span = 7'd62; // Through the last saved selector.
                 if (field == 0) mem_wdata = return_eip;
                 else if (field == 1) mem_wdata = old_flags;
@@ -76,21 +82,24 @@ module pcp5_task32 (
                 end
             end
             LOAD_TASK: begin
-                mem_addr = new_base + 32'h1c + task_slot;
+                addr_base = new_base;
+                addr_off = {24'd0,({1'b0,field} + 6'd7),2'b00};
                 if (field >= 11) mem_be = 4'h3;
             end
             SET_NEW_BUSY: begin
-                mem_addr = gdtr_base + {16'd0,new_offset} + 32'd4;
+                addr_base = gdtr_base;
+                addr_off = {16'd0,new_offset | 16'd4};
                 mem_wdata = target_descriptor[63:32] | 32'h00000200;
             end
             default: ;
         endcase
+        mem_addr = addr_base + addr_off;
     end
 
     task automatic fail(input logic [4:0] vector, input logic [31:0] code);
         fault <= 1;
         fault_vector <= vector;
-        fault_error <= code;
+        fault_error_q <= code[15:0];
         done <= 1;
         phase <= IDLE;
     endtask
@@ -133,8 +142,8 @@ module pcp5_task32 (
                 if (field == 0) new_cr3 <= mem_rdata;
                 else if (field == 1) new_eip <= mem_rdata;
                 else if (field == 2) new_flags <= mem_rdata;
-                // Fields 3 to 10 are the general registers: load_gpr.
-                else if (field >= 11 && field < 18) new_segments[load_index] <= mem_rdata[15:0];
+                // Fields 3 to 10 are the general registers, 11 to 17 the selectors: load_slot_we.
+                else if (field == 12) new_cs_rpl <= mem_rdata[1:0];
                 else if (field >= 18) begin
                     trap_after_switch <= mem_rdata[0];
                     phase <= SET_NEW_BUSY;

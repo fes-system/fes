@@ -73,6 +73,14 @@ GP_REPLY = ('Core to transport: the GP reply word. fes_mister_gp_crossing.v load
             'transport has copied it: gpi takes reply_payload only when the two-stage reply_sync has seen the '
             'new toggle. The bundle is bounded to 10 ns of flight and skew, less than the two-stage delay. '
             'Its width is the bits the core drives (the SDC requires 17 to 32 registers).')
+GP_REQUEST = ('Transport to core: the GP request word. fes_mister_gp_crossing.v loads request_payload only while '
+              'request_toggle equals its synchronised echo, flips the toggle, and holds the word until the core '
+              'has copied it: core_gpo takes request_payload only when the two-stage request_sync has seen the '
+              'new toggle (request_seen differs from it). Quartus reports this as a CE-type transfer under '
+              'request_seen and lists its skew and delays as unconstrained, but the held bundle\'s own '
+              'set_net_delay, set_data_delay, set_max_skew and set_max_delay of 10 ns cover every '
+              'request_payload to core_gpo path, which is less than the two-stage delay. Some fits report it '
+              '(a GBA fit on 19 Dec 2026, 21 bits wide) and others do not.')
 PICTURE_SIZE = ('Machine to transport: the picture size. fes_mister_capture.v holds pic_w_r/pic_h_r '
                 'steady while pic_valid_r is high; fes_mister_transport.v copies them into picture_q '
                 'only while the two-stage picture_valid_sync is high. The bundle is bounded to 10 ns '
@@ -105,6 +113,10 @@ MIN_SCANOUT_CROP = ('Sys to pixel held crop control in fes_de25_min_scanout.v: a
                     'frame-arm toggle round trip, and sampled into armed_crop_pix two pixel clocks after '
                     'frame_arm_sync reaches stage 2 (before active raster starts). clocks_min.sdc bounds net, '
                     'data, skew and max delay to 9.500 ns.')
+MIN_SCANOUT_CROP_SINGLE_PATH = (MIN_SCANOUT_CROP + ' When the fitter leaves arm_crop_sys unduplicated, '
+                                'Quartus Pro 26.3 ignores set_max_skew on its one path (Warning 332182) and '
+                                'reports the crossing under CDC-50002, not CDC-50102; the net, data and max '
+                                'delay bounds still hold it. One rule or the other carries it (#622).')
 MIN_SCANOUT_FAULT = ('Pixel to sys held fault-coordinate metadata in fes_de25_min_scanout.v: fault_h_pix, '
                      'fault_v_pix and fault_lane_pix are latched on the first underflow in pixel_clk and stay '
                      'constant while the sticky fault flag is held across the frame_end_toggle_pix synchroniser; '
@@ -155,6 +167,9 @@ MENU_REPLY_PIPELINE['match'][3] = '16'
 BASES = (
     crossing('CDC-50001', 'gp-reply', reg('gp_crossing|reply_payload[*]'), reg('gp_crossing|gpi[*]'),
              (CORE, SYS), None, BUNDLE_SDC, GP_REPLY),
+    # One row or none: which fits report it varies (GP_REQUEST).
+    {**crossing('CDC-50003', 'gp-request', reg('gp_crossing|request_payload[*]'), reg('gp_crossing|core_gpo[*]'),
+                (SYS, CORE), 1, BUNDLE_SDC, GP_REQUEST), 'minimum': 0},
     crossing('CDC-50001', 'capture-desc',
              '(?:%s|%s|%s|%s|%s|%s)' % (reg('capture|desc_eof'), reg('capture|desc_bank'),
                                         reg('capture|desc_y[*]'), reg('capture|desc_w[*]'),
@@ -198,11 +213,18 @@ BASES = (
      'match': {0: nodes(MIN_SCANOUT_MEM + r'rd_gray_pix\[\*\]'),
                1: nodes(MIN_SCANOUT_MEM + r'rd_gray_sync0\[\*\]'),
                2: PIXEL, 3: SYS, 4: '2'}},
-    {'rule': 'CDC-50102', 'name': 'min-scanout-arm-crop', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+    # Quartus Pro reports the crop crossing under CDC-50102 or, in a fit that leaves arm_crop_sys
+    # unduplicated, under CDC-50002; each basis admits 0..1 rows (#622, as #614 for CDC-50001).
+    {'rule': 'CDC-50102', 'name': 'min-scanout-arm-crop', 'count': 1, 'minimum': 0, 'sdc': MIN_SCANOUT_SDC,
      'qualifier': MIN_SCANOUT_CROP,
      'match': {0: nodes(MIN_SCANOUT_MEM + 'arm_crop_sys'),
                1: nodes(MIN_SCANOUT_MEM + 'armed_crop_pix'),
                2: SYS, 3: PIXEL}},
+    {'rule': 'CDC-50002', 'name': 'min-scanout-arm-crop-single-path', 'count': 1, 'minimum': 0,
+     'sdc': MIN_SCANOUT_SDC, 'qualifier': MIN_SCANOUT_CROP_SINGLE_PATH,
+     'match': {0: nodes(MIN_SCANOUT_MEM + 'arm_crop_sys'),
+               1: nodes(MIN_SCANOUT_MEM + 'armed_crop_pix'),
+               2: SYS, 3: PIXEL, 4: re.escape('Asynchronous transfer')}},
     {'rule': 'CDC-50102', 'name': 'min-scanout-fault-h', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
      'qualifier': MIN_SCANOUT_FAULT,
      'match': {0: nodes(MIN_SCANOUT_MEM + r'fault_h_pix\[\*\]'),

@@ -78,6 +78,7 @@ DX_MODEL = "486dx"
 BOARD_SDRAM = False
 WINDOW = True
 MINIMAL_SCANOUT = True
+STEREO_AUDIO = True
 # q16 samples the queue mode on a BIU reset, which also clears other
 # state. Implement q16's hold in its data path, not a physical enable
 # on the same reset net. This changes mapping, not the RTL or checks.

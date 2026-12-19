@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"io/fs"
 	"net"
 	"net/http"
@@ -36,6 +37,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
 	"github.com/fes-system/fes/platform/embedded/tamago/serial"
+	"github.com/fes-system/fes/platform/embedded/tamago/shell"
 	"github.com/fes-system/fes/platform/embedded/tamago/smp"
 	"github.com/fes-system/fes/platform/embedded/tamago/sshd"
 	fogcastcp "github.com/fes-system/fes/sources/software/contentpage"
@@ -443,6 +445,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		}
 	}
 	defer stopContentPage()
+	shellRuntime := &programShellRuntime{
+		backend: nativeProgramBackend,
+		busHost: programBusHost,
+	}
 	shellDeps := programShellDeps{
 		iface:          iface,
 		service:        programService,
@@ -454,6 +460,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		hdmiCtrl:       hdmiCtrl,
 		sntpSyncer:     sntpSyncer,
 		serialPlatform: serialPlatform,
+		runtime:        shellRuntime,
 	}
 	stopSSH, sshErr := startProgramSSH(
 		context.Background(),
@@ -620,6 +627,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 				panic(hubErr)
 			}
 			activeHub = hub
+			shellRuntime.setHub(hub)
 			keys := nativefabric.ProgramGamepadKeys{Up: 0x52, Down: 0x51, Left: 0x50, Right: 0x4f}
 			keys.Buttons[0], keys.Buttons[1] = 0x16, 0x2c
 			sharedMulti = &sharedProgramMulti{hub: hub, metrics: &sharedInputMetrics, diag: &sharedInputDiagnostics}
@@ -698,6 +706,11 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		bootSwitch.FinalizeStartupTrial(context.Background())
 		startOSImageFollower(app, iface, bootSwitch, targetOpts.OnBootSwitchReboot)
 	}
+	frameCapture := shell.NewFrameCapture()
+	shellRuntime.setFrameCapture(frameCapture, func() (*image.RGBA, string) {
+		return device.Framebuffer(), "tenfoot"
+	})
+	platform = capturePlatform{inner: platform, capture: frameCapture, fb: device.Framebuffer}
 	startProgramLocalShell(app, shellDeps, uartIRQ)
 	fmt.Printf("FES_NATIVE_TENFOOT_BEGIN display=%s input=%s preferences=%s home=%s home_room=%s entries=%d\n", display, inputMode, startup.PreferencesMode, uiHome, uiHomeRoom, len(startup.Entries))
 	stopPrefsCheckpoint := func() {}

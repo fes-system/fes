@@ -124,6 +124,30 @@ func ParseProvisioning(raw []byte) (Provisioning, error) {
 	return cfg, nil
 }
 
+// EncodeProvisioning validates cfg and encodes it as FES/SSH.JSON bytes.
+func EncodeProvisioning(cfg Provisioning) ([]byte, error) {
+	type wireProvisioning struct {
+		Port           uint16   `json:"port,omitempty"`
+		Username       string   `json:"username,omitempty"`
+		Password       string   `json:"password,omitempty"`
+		AuthorizedKeys []string `json:"authorized_keys,omitempty"`
+	}
+	raw, err := json.MarshalIndent(wireProvisioning{
+		Port:           cfg.Port,
+		Username:       strings.TrimSpace(cfg.Username),
+		Password:       cfg.Password,
+		AuthorizedKeys: cfg.AuthorizedKeys,
+	}, "", "  ")
+	if err != nil {
+		return nil, ErrInvalidConfig
+	}
+	raw = append(raw, '\n')
+	if _, err := ParseProvisioning(raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
 // Config configures an SSH Server.
 type Config struct {
 	Port                 uint16

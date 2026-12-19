@@ -178,26 +178,48 @@ class MenuReplyHoldTests(unittest.TestCase):
 
 
 CDC_COLUMNS = ['From', 'To', 'From Clock', 'To Clock', 'Synchronizer Chain Length', 'Waived']
+CDC_50002_COLUMNS = ['From', 'To', 'From Clock', 'To Clock', 'Reason', 'Waived']
+CDC_50102_COLUMNS = ['Source Nodes', 'Synchronization Nodes', 'From Clock', 'To Clock',
+                     'Chain Length', 'CDC Type', 'Transfer Width', 'Waived']
 
 
-def cdc_report(rows):
-    rule = 'CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized'
+def cdc_report(rows, *, rule='CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized', columns=CDC_COLUMNS):
     body = ''.join('; ' + ' ; '.join(row) + ' ;\n' for row in rows)
     return (f'; {rule} ; High ; {len(rows)} ; 0 ; synchronizer ;\n'
-            f'Status: FAIL\n; {rule} ;\n; ' + ' ; '.join(CDC_COLUMNS) + ' ;\n' + body)
+            f'Status: FAIL\n; {rule} ;\n; ' + ' ; '.join(columns) + ' ;\n' + body)
 
 
 class FrameStatusTests(unittest.TestCase):
-    NAMES = ('min-scanout-frame-started-ok', 'min-scanout-frame-underflow')
+    OPTIONAL_CROSSINGS = {
+        'min-scanout-frame-started-ok': 'CDC-50001',
+        'min-scanout-frame-underflow': 'CDC-50001',
+        'min-scanout-arm-crop': 'CDC-50102',
+        'min-scanout-arm-crop-single-path': 'CDC-50002',
+        # The GP request word's CE-type row is reported by some fits and not others (signoff_bases.GP_REQUEST).
+        'gp-request': 'CDC-50003',
+    }
 
     def setUp(self):
         self.shell = m.table_module(m.PORT_SHELL_TABLE, 'de25_mister_shell_signoff_frame_status')
         self.by_name = {basis['name']: basis for basis in self.shell.BASES}
 
-    def test_only_the_frame_status_crossings_may_be_absent(self):
-        self.assertEqual({b['name'] for b in self.shell.BASES if 'minimum' in b}, set(self.NAMES))
-        for name in self.NAMES:
-            self.assertEqual((self.by_name[name]['minimum'], self.by_name[name]['count']), (0, 1))
+    def test_only_the_frame_status_crop_and_gp_request_crossings_may_be_absent(self):
+        self.assertEqual({b['name'] for b in self.shell.BASES if 'minimum' in b},
+                         set(self.OPTIONAL_CROSSINGS))
+        for name, rule in self.OPTIONAL_CROSSINGS.items():
+            basis = self.by_name[name]
+            self.assertEqual((basis['rule'], basis['minimum'], basis['count']), (rule, 0, 1))
+
+    def _assert_covers_none_or_one(self, basis, row, other, *, rule_title, columns):
+        rest = m.advisory(basis['rule'], 'rest', 0, re.escape(other[0]), 'test')
+        sdc = '\n'.join(basis['sdc'])
+        for rows, covered in (([other], 0), ([row, other], 1)):
+            [entry] = m.review(cdc_report(rows, rule=rule_title, columns=columns), sdc, (basis, rest), m.PORT_POLICY)
+            self.assertEqual(entry['groups'][0]['rows'], covered)
+        with self.assertRaisesRegex(m.BuildError, 'covers 2 rows, reviewed 0..1'):
+            m.review(cdc_report([row, row], rule=rule_title, columns=columns), sdc, (basis, rest), m.PORT_POLICY)
+        with self.assertRaisesRegex(m.BuildError, 'constraint not in the compiled SDC'):
+            m.review(cdc_report([other], rule=rule_title, columns=columns), '', (basis, rest), m.PORT_POLICY)
 
     def test_a_frame_status_basis_covers_none_or_one_row_never_two(self):
         basis = self.by_name['min-scanout-frame-started-ok']
@@ -205,15 +227,26 @@ class FrameStatusTests(unittest.TestCase):
         pixel, sys_clock = (basis['match'][i].replace('\\', '') for i in (2, 3))
         row = [mem + 'frame_started_ok_pix', mem + 'frame_started_ok_cap', pixel, sys_clock, '2', '']
         other = [mem + 'other_pix', mem + 'other_cap', pixel, sys_clock, '2', '']
-        rest = m.advisory('CDC-50001', 'rest', 0, re.escape(mem + 'other_pix'), 'test')
-        sdc = '\n'.join(basis['sdc'])
-        for rows, covered in (([other], 0), ([row, other], 1)):
-            [entry] = m.review(cdc_report(rows), sdc, (basis, rest), m.PORT_POLICY)
-            self.assertEqual(entry['groups'][0]['rows'], covered)
-        with self.assertRaisesRegex(m.BuildError, 'covers 2 rows, reviewed 0..1'):
-            m.review(cdc_report([row, row]), sdc, (basis, rest), m.PORT_POLICY)
-        with self.assertRaisesRegex(m.BuildError, 'constraint not in the compiled SDC'):
-            m.review(cdc_report([other]), '', (basis, rest), m.PORT_POLICY)
+        self._assert_covers_none_or_one(
+            basis, row, other,
+            rule_title='CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized',
+            columns=CDC_COLUMNS,
+        )
+
+    def test_the_crop_crossing_bases_cover_none_or_one_row_never_two(self):
+        mem = E + 'display|memory|'
+        for name, rule_title, columns, tail in (
+            ('min-scanout-arm-crop', 'CDC-50102 - Synchronizer after CDC Topology with Control Signal',
+             CDC_50102_COLUMNS, ['2', 'CE-Type CDC Bus', '1', '']),
+            ('min-scanout-arm-crop-single-path', 'CDC-50002 - Asynchronous Transfer Without Synchronizer',
+             CDC_50002_COLUMNS, ['Asynchronous transfer', '']),
+        ):
+            basis = self.by_name[name]
+            sys_clock, pixel = (basis['match'][i].replace('\\', '') for i in (2, 3))
+            row = [mem + 'arm_crop_sys', mem + 'armed_crop_pix', sys_clock, pixel, *tail]
+            other = [mem + 'other_sys', mem + 'other_pix', sys_clock, pixel, *tail]
+            with self.subTest(basis=name):
+                self._assert_covers_none_or_one(basis, row, other, rule_title=rule_title, columns=columns)
 
 
 if __name__ == '__main__':

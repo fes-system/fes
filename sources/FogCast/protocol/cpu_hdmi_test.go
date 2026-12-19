@@ -59,6 +59,31 @@ func TestCpuHdmiCapableRequiresExactDE25CaptureContracts(t *testing.T) {
 	if CpuHdmiCapable(shell) {
 		t.Fatal("expected fes.mister-shell to require fes.capture.de25-native, not pc386-native")
 	}
+	for _, tc := range []struct {
+		name    string
+		coreID  string
+		abi     RuntimeContract
+		capture string
+		want    bool
+	}{
+		{"pr computer 1.1 pc386-native", "fes.pc386", RuntimeContract{ID: ComputerABIID, Major: 1, Minor: 1}, "fes.capture.pc386-native", true},
+		{"pr computer 1.0 de25-native", "fes.zx81", RuntimeContract{ID: ComputerABIID, Major: 1, Minor: 0}, "fes.capture.de25-native", true},
+		{"pr application de25-native", "fes.coleco", RuntimeContract{ID: "fes.application", Major: 1, Minor: 0}, "fes.capture.de25-native", true},
+		{"pr simple-computer de25-native", "fes.sms", RuntimeContract{ID: "fes.simple-computer", Major: 1, Minor: 0}, "fes.capture.de25-native", true},
+		{"pr simple-game de25-native", "fes.pong", RuntimeContract{ID: "fes.simple-game", Major: 1, Minor: 0}, "fes.capture.de25-native", true},
+		{"pr application rejects pc386-native", "fes.coleco", RuntimeContract{ID: "fes.application", Major: 1, Minor: 0}, "fes.capture.pc386-native", false},
+		{"pr simple-computer rejects pc386-native", "fes.sms", RuntimeContract{ID: "fes.simple-computer", Major: 1, Minor: 0}, "fes.capture.pc386-native", false},
+		{"pr simple-game rejects pc386-native", "fes.pong", RuntimeContract{ID: "fes.simple-game", Major: 1, Minor: 0}, "fes.capture.pc386-native", false},
+	} {
+		pr := testCpuHdmiPackage()
+		pr.CoreID = tc.coreID
+		pr.ProgrammingProfile = "de25-hdmi-pr-shell-v1"
+		pr.ABI = tc.abi
+		pr.ActiveInterfaces[1] = RuntimeInterface{ID: tc.capture, Major: 1, Minor: 0}
+		if got := CpuHdmiCapable(pr); got != tc.want {
+			t.Fatalf("%s: CpuHdmiCapable = %v, want %v", tc.name, got, tc.want)
+		}
+	}
 	p.ProgrammingProfile = ""
 	if !CpuHdmiCapable(p) {
 		t.Fatal("expected omitted hostclient profile with DE25 scanout 1.3 + capture to be capable")
