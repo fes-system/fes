@@ -167,23 +167,26 @@ def _relative_path(value):
                and part not in (".", "..") for part in value.split("/"))
 
 
-def load_recipes(path=REGISTRY_PATH, *, board=DEFAULT_BOARD, cores_path=cores.REGISTRY):
+def load_recipes(path=REGISTRY_PATH, *, board=DEFAULT_BOARD, cores_path=cores.REGISTRY, fes_root=cores.ROOT):
     """Load the closed version-1 data schema; never import or execute producers.
 
     MiSTer ports (config/cores.toml) add one generic producer recipe each on
-    their board; they pass the same checks as the registry's own rows.
+    their board; they pass the same checks as the registry's own rows. So do
+    the rows of the in-tree native family files the registry lists in
+    ``families`` (paths from ``fes_root``, ADR 0013).
     """
     if board not in BOARDS:
         raise ValueError("unknown recipe board: " + str(board))
     with Path(path).open("rb") as source:
         document = tomllib.load(source)
-    if set(document) != {"version", "recipes"}:
-        raise ValueError("recipe registry requires exactly version and recipes")
+    if not {"version", "recipes"} <= set(document) <= {"version", "recipes", "families"}:
+        raise ValueError("recipe registry requires version and recipes, and may list families")
     if type(document["version"]) is not int or document["version"] != 1:
         raise ValueError("unsupported recipe registry version")
     entries = document["recipes"]
     if not isinstance(entries, list) or not entries:
         raise ValueError("recipes must be a nonempty array of tables")
+    entries = [*entries, *cores.core_family.recipes(document, fes_root)]
     if cores_path is not None:
         port_rows, quartus = cores.load(cores_path)
         entries = [*entries, *(cores.recipe_entry(port, quartus) for port in port_rows)]

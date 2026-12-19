@@ -37,6 +37,12 @@ class DE25SourceWorkflowTests(unittest.TestCase):
             path.write_text('# fixture recipe\n')
         (self.root / 'config').mkdir()
         (self.root / 'config/core-recipes.toml').write_text('# fixture registry\n')
+        for name in native_dev.DE25_SOURCE_RECIPES:
+            # In-tree family files the real registry lists (ADR 0013).
+            path = self.root / name
+            if not path.exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('# fixture family file\n')
         inputs = self.root / 'inputs'
         self.base_image = inputs / 'base'
         self.base_image.mkdir(parents=True)

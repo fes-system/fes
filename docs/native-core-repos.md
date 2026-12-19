@@ -37,15 +37,22 @@ version = 1
 family = "spectrum"
 fes_ref = "<40-hex fes-system/fes commit>"   # what it builds against
 cores = ["fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3", "fes.pentagon"]
+# optional: DE25 HDMI+PR shell persona modules (paths from sources/misteross)
+hdmi_pr_personas = ["boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py"]
 
 [[recipes]]        # the family's rows, moved from config/core-recipes.toml
 core_id = "fes.spectrum"
 board = "de25-nano"
 # ... same schema as config/core-recipes.toml
 
-[simulations]      # family name -> make targets (scripts/ci_simulations.py form)
-spectrum = ["sim-fes-spectrum-smoke"]
+[simulations.spectrum]   # simulation family -> make targets per CI tier
+full = ["sim-fes-spectrum"]          # nightly and manual runs
+smoke = ["sim-fes-spectrum-smoke"]   # pull requests; optional, defaults to full
 ```
+
+Every listed core needs at least one recipe, and every recipe names a listed
+core. `scripts/ci_simulations.py` takes each simulation family's targets from
+here; a family name it also declares itself is refused.
 
 The catalog spec rows (`config/catalog-v2/official.toml`), the port-style
 signoff and SDC tables, and the conformance rows stay in fes. The catalog
@@ -81,9 +88,15 @@ Each step is its own fes PR:
    - `boards/de25nano/shared-rtl/fes_spectrum_core.v` and
      `fes_spectrum_firmware_rom.v` (move them under `boards/de25nano/spectrum/`)
    - the HDMI PR persona files `hdmi_pr_shell/persona_spectrum_*`,
-     `spectrum_pr_tape_store.v` and `producers/hdmi_pr_personas/persona_spectrum.py`
-     (these move with the family, or become shell-owned if the persona is
-     generic)
+     `spectrum_pr_tape_store.v` and `producers/hdmi_pr_personas/persona_spectrum.py`.
+     Personas move with their family (Deano, 2026-12-19): they live in
+     `boards/de25nano/<family>/hdmi_pr_persona/`, the family's `fes/core.toml`
+     names each module in `hdmi_pr_personas`, and the shell build reads that
+     list. The shell still builds every persona in one sealed root project, so
+     once families have their own repositories it assembles each family at its
+     pin before building. Shell-provided helpers the personas share
+     (`fes_pr_computer_mailbox.v`, `fes_pr_firmware_upload.v`) stay in
+     `hdmi_pr_shell/`.
 2. **Split the Makefile.** The Spectrum section of `sources/misteross/Makefile`
    moves to `cores/fes-spectrum/core.mk`, which the Makefile includes.
    Behaviour does not change.
@@ -91,7 +104,10 @@ Each step is its own fes PR:
    rows in `config/core-recipes.toml` and its entries in
    `scripts/ci_simulations.py` are read from
    `sources/misteross/cores/fes-spectrum/fes/core.toml`, which has the same
-   schema as above minus `fes_ref`.
+   schema as above minus `fes_ref`. The registry names each in-tree family
+   file in its top-level `families` list, so a producer under the read audit
+   reads named files and never lists directories
+   (`sources/misteross/scripts/core_family.py`).
 4. **Assembly tool and native rows.** `scripts/native_core.py`,
    `config/cores.toml` accepts `origin = "native"`, and the farm builds
    native cells. Tests use a throwaway local repository.

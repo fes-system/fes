@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts import pnr_recipe
+from scripts import core_family, pnr_recipe
 
 
 ROOT = pnr_recipe.FES_ROOT
@@ -229,7 +229,10 @@ def _core_on_nextpnr(directory, core_id, pin, *, omit=(), values=None):
     """Copy the registry and locks, then give one core the supplied nextpnr pin."""
     root = Path(directory)
     registry = tomllib.loads((ROOT / "config/core-recipes.toml").read_text())
-    for entry in registry["recipes"]:
+    for family in registry.get("families", []):
+        (root / family).parent.mkdir(parents=True, exist_ok=True)
+        (root / family).write_bytes((ROOT / family).read_bytes())
+    for entry in [*registry["recipes"], *core_family.recipes(registry, ROOT)]:
         lock = root / "sources/misteross" / entry["lock_path"]
         lock.parent.mkdir(parents=True, exist_ok=True)
         lock.write_bytes((ROOT / "sources/misteross" / entry["lock_path"]).read_bytes())
@@ -280,7 +283,8 @@ class PnrRecipeTests(unittest.TestCase):
         # Advisory OSS rows (config/advisory-pnr-recipes.toml) keep a nextpnr
         # lane for cores whose registered producer is Quartus.
         advisory = tomllib.loads((ROOT / "config/advisory-pnr-recipes.toml").read_text())
-        entries = [entry for entry in registry["recipes"] if entry.get("toolchain", "oss") == "oss"]
+        entries = [entry for entry in [*registry["recipes"], *core_family.recipes(registry, ROOT)]
+                   if entry.get("toolchain", "oss") == "oss"]
         entries += advisory["recipes"]
         self.assertEqual(set(GOLDENS), {entry["core_id"] for entry in entries})
         self.assertEqual(set(LOCK_SHA256), set(GOLDENS))

@@ -169,8 +169,12 @@ class PlanError(ValueError):
 
 
 def registered(path=None, *, allow_empty=False):
-    """Return the registered DE25 Quartus Pro recipes, refusing malformed rows."""
-    recipes = load_recipes(path, board=BOARD) if path else load_recipes(board=BOARD)
+    """Return the registered DE25 Quartus Pro recipes, refusing malformed rows.
+
+    With a path, in-tree family rows come from that registry's checkout.
+    """
+    recipes = (load_recipes(path, board=BOARD, fes_root=Path(path).resolve().parents[1])
+               if path else load_recipes(board=BOARD))
     result = {}
     for core_id, recipe in sorted(recipes.items()):
         if recipe.producer_module == cores.PRODUCER_MODULE:
