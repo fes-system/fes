@@ -75,11 +75,12 @@ names the first sources and counts the rest ([+ N more])."""
 rule = "LNT-30010"
 name = "fifo-resets"
 count = 7
-match = { 0 = '<emu>psx\|ipsx_top\|(?:igpu\|fifoOut_reset|ispu\|ispu_ram\|fifoOut_reset|idma\|fifoOut_reset|icd_top\|FifoData_reset|icd_top\|icd_xa\|FifoADPCM_L_reset|igpu\|igpu_vram2cpu\|Fifo_Reset|imdec\|reset_calc)' }
+match = { 0 = '<emu>psx\|ipsx_top\|(?:igpu\|fifoOut_reset|ispu\|ispu_ram\|fifoOut_reset|idma\|fifoOut_reset|icd_top\|FifoData_reset|icd_top\|icd_xa\|Fifo(?:ADPCM_[LR]|Out)_reset|igpu\|igpu_vram2cpu\|Fifo_Reset|imdec\|reset_calc)' }
 qualifier = """Each FIFO's registered reset (the GPU's, SPU's, DMA's, CD data and XA \
 ADPCM FIFOs', the GPU's VRAM-to-CPU FIFO's, the MDEC's) clears the FIFO's counters and \
 also gates its fill-level enables, as upstream's syncfifo resets them. One registered \
-net in the FIFO's own logic, not two resets."""
+net in the FIFO's own logic, not two resets. The XA block's FIFO resets are equal \
+registers, and synthesis keeps whichever one it names."""
 
 [[basis]]
 rule = "LNT-30010"
@@ -117,3 +118,16 @@ match = { 0 = '<emu>psx\|ipsx_top\|(?:ce|isavestates\|(?:SS_Adr\[\d+\]|loading_s
 qualifier = """Placement advisory: the core's clock enable, the savestate address and \
 its load/reset flags each reach thousands of registers across the core. Their paths \
 meet timing; the fitter already duplicates them."""
+
+[[basis]]
+rule = "CDC-50008"
+name = "video-out-bundles"
+count = 3
+match = { 0 = '<emu>(?:hps_io\|status\[\*\]|psx\|ipsx_top\|igpu\|[hv]DisplayRange\[\*\]|psx\|ipsx_top\|igpu\|igpu_videoout\|igpu_videoout_async\|(?:videoout_request\.lineInNext\[\*\]|xmax\[\*\](?:~DUPLICATE)?))', 1 = '<emu>psx\|ipsx_top\|igpu\|igpu_videoout\|igpu_videoout_async\|(?:videoout_settings_s2\.(?:vCrop|hDisplayRange|vDisplayRange)|videoout_request_s1\.(?:lineInNext|fetchsize))\[\*\]', 2 = '(?:soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll\|u_s2\|fes_mister_core_pll_s2_outclk[01]|soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll2\|u_hvio\|fes_mister_core_pll2_hvio_outclk0)', 3 = '(?:soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll\|u_s2\|fes_mister_core_pll_s2_outclk[01]|soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll2\|u_hvio\|fes_mister_core_pll2_hvio_outclk0)' }
+qualifier = """gpu_videoout_async's multi-bit settings and line requests (vertical \
+crop, display ranges, next line, fetch size) cross between clk_1x/clk_2x and clk_vid \
+through upstream's three-stage per-bit synchronisers, bounded in config/port-sdc/ \
+mister.psx.sdc to 10 ns net and data delay and 5 ns skew, under clk_2x's 14.76 ns, so \
+the bits reach the first stage within one capture edge of each other. The values change \
+on a GPU display-mode write or once per line and are read again before they are used. \
+Five bundles are bounded; the fit reports those Quartus forms into buses."""
