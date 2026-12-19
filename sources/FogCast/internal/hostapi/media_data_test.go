@@ -107,8 +107,8 @@ func TestDiskDataResponsesPreserveSessionExecution(t *testing.T) {
 			for _, operation := range []struct{ path, body, contentType string }{
 				{"/api/v1/session/disk/insert", `{"game_id":"pcxt","base_media_id":"` + b.BaseMediaID + `"}`, "application/json"},
 				{"/api/v1/session/disk/save", "", ""},
-				{"/api/v1/session/live-media", `{"media_id":"` + strings.Repeat("c", 64) + `","name":"test.dsk"}`, "application/json"},
-				{"/api/v1/session/live-media/clear", "", ""},
+				{"/api/v1/session/live-media", `{"unit":0,"media_id":"` + strings.Repeat("c", 64) + `","name":"test.dsk"}`, "application/json"},
+				{"/api/v1/session/live-media/clear", `{"unit":0}`, "application/json"},
 				{"/api/v1/session/development-media", "raw", "application/octet-stream"},
 				{"/api/v1/session/display", `{"visible":false,"focus":"machine"}`, "application/json"},
 			} {
@@ -168,7 +168,7 @@ func TestDiskDataHostRoutesKeepSessionAndRejectStaleBinding(t *testing.T) {
 		return sendContext(context.Background(), path, body, change)
 	}
 	liveInsert := func(name string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest("POST", "/api/v1/session/live-media", strings.NewReader(`{"media_id":"`+strings.Repeat("c", 64)+`","name":"`+name+`"}`))
+		r := httptest.NewRequest("POST", "/api/v1/session/live-media", strings.NewReader(`{"unit":0,"media_id":"`+strings.Repeat("c", 64)+`","name":"`+name+`"}`))
 		r.Host = "127.0.0.1"
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set(protocol.HostSessionIDHeader, session.ID)

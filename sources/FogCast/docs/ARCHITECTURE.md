@@ -1534,19 +1534,23 @@ TR-DOS, or through the +3 menu's Loader), and gives a TR-DOS disk without a
 13) validates the size and source offline. Writable ST initial disks are
 restored and inserted before CPU release; other home computers program the
 package and then insert their selected medium into unit 0. A failed insertion
-is a failed launch and follows existing library-slot Stop/recovery. The same session accepts later swaps:
-`POST /api/v1/session/live-media` with a `.dsk`/`.do`, `.d64` or `.st` name inserts a
-household disk, and `…/live-media/clear` ejects the unit-0 medium the active
-generation declares (Apple II floppy, C64 disk, Atari ST floppy, Spectrum tape, or ZX81 tape). `.p` names
-insert `fes.media.zx81-tape` when that unit is active, and otherwise keep the
-legacy ZX81 blob path. A `.tzx`, `.tap`, `.pzx`, `.csw`, `.z80`, `.sna` or
-`.szx` name, or no name, inserts the Spectrum cassette on unit 0. A `.trd`
-or `.scl` name inserts the TR-DOS disk on unit 1, and a `.dsk` name the +3
-disk there when the package has a +3 drive. Clear does not eject the Spectrum
-disk, and neither does `fogcast eject-disk`; a live insert replaces it.
-Library disk inserts retain the confirmed session filename on failures before
-target dispatch. After dispatch, the target's `no_change` result determines
-whether the host can retain that filename.
+is a failed launch and follows existing library-slot Stop/recovery. A `fes.computer` package projects media slots keyed by `(unit, role)`
+(`protocol.MediaSlot` and `protocol.DeclaredMediaSlots`, derived from
+`protocol.DeclaredCoreMediaCapabilities`). PC floppy support (`fes.media.pc-floppy`
+1.0) declares two explicit `floppy` slots, unit 1 (A:) and unit 2 (B:).
+`POST /api/v1/session/live-media` requires `{"unit": <n>, "media_id": "<sha256>", "name": "..."}`
+and `POST /api/v1/session/live-media/clear` requires `{"unit": <n>}`. Unit
+dispatch is driven solely by the runtime's observed interface for that unit (or
+legacy unit 0 `fes.media.blob`); extension-based cross-unit routing and the
+fixed eject order are removed, so file extensions only select the admitted
+format or converter within the addressed unit's interface. `live-media/clear`
+ejects that explicit unit (including Spectrum disk unit 1 and pc386 floppies
+A:/B:), and refuses fixed ATA hard disks (unit 0) with `no_change:true`. The
+CLI `fogcast eject-disk` targets unit 1 on a Spectrum with a disk drive and
+unit 0 on single-disk home computers.
+`sessionCoordinator` tracks confirmed live media filenames per unit so
+inserting or ejecting unit 1 does not overwrite or clear unit 0's `media_name`.
+
 The CLI equivalents are `fogcast change-disk MEDIA_ID_OR_DISK_PATH` and
 `fogcast eject-disk` for a disk, and `fogcast change-cassette` and
 `fogcast eject-cassette` for a Spectrum tape. `fogcast change-disk` also

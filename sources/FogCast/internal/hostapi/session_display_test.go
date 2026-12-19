@@ -52,13 +52,13 @@ func (s *displayHostService) SetSessionDisplay(ctx context.Context, display prot
 	return s.status, nil
 }
 
-func (s *displayHostService) ReplaceLiveMedia(_ context.Context, _, _ string, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
+func (s *displayHostService) ReplaceLiveMedia(_ context.Context, _ uint8, _, _ string, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
 	s.mediaCalls++
 	s.target = b.Target
 	return s.status, nil
 }
 
-func (s *displayHostService) ClearLiveMedia(_ context.Context, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
+func (s *displayHostService) ClearLiveMedia(_ context.Context, _ uint8, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
 	s.mediaCalls++
 	s.target = b.Target
 	return s.status, nil
@@ -85,8 +85,8 @@ func TestPublicCapturedMutationRejectsAnotherTargetsSessionID(t *testing.T) {
 	for _, tc := range []struct{ path, body string }{
 		{"/api/v1/session/display", `{"visible":true,"focus":"launcher"}`},
 		{"/api/v1/session/display", `{"visible":false,"focus":"machine"}`},
-		{"/api/v1/session/live-media", `{"media_id":"` + strings.Repeat("b", 64) + `","name":"second.p"}`},
-		{"/api/v1/session/live-media/clear", ""},
+		{"/api/v1/session/live-media", `{"unit":0,"media_id":"` + strings.Repeat("b", 64) + `","name":"second.p"}`},
+		{"/api/v1/session/live-media/clear", `{"unit":0}`},
 	} {
 		for _, target := range []string{"kit-a", "kit-b"} {
 			other, targetID := "kit-b", launcherID
@@ -147,8 +147,8 @@ func TestPublicCapturedMutationRejectsReboundTargetID(t *testing.T) {
 				for _, mutation := range []struct{ path, body string }{
 					{"/api/v1/session/display", `{"visible":true,"focus":"launcher"}`},
 					{"/api/v1/session/display", `{"visible":false,"focus":"machine"}`},
-					{"/api/v1/session/live-media", `{"media_id":"` + strings.Repeat("b", 64) + `","name":"second.p"}`},
-					{"/api/v1/session/live-media/clear", ""},
+					{"/api/v1/session/live-media", `{"unit":0,"media_id":"` + strings.Repeat("b", 64) + `","name":"second.p"}`},
+					{"/api/v1/session/live-media/clear", `{"unit":0}`},
 				} {
 					for _, binding := range []struct {
 						id   string
