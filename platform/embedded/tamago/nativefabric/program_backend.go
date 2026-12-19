@@ -523,6 +523,32 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 	return programResponse(r, 200, b.snapshot())
 }
 
+// StopSession stops any active core session through the same serialized path
+// used by Tenfoot so UI state and pending persistence stay consistent.
+func (b *ProgramBackend) StopSession(ctx context.Context) error {
+	if b == nil {
+		return errors.New("backend unavailable")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid/api/v1/session/stop", strings.NewReader("{}"))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := b.RoundTrip(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("stop session: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	return nil
+}
+
 func uniqueProgramJSON(raw []byte) bool {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()

@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"io/fs"
 	"path"
@@ -97,15 +98,22 @@ type Command struct {
 
 // Tools holds optional runtime/hardware callbacks used by built-in tools.
 type Tools struct {
-	ConsoleLog   *serial.LogRing
-	Now          func() time.Time
-	NetworkInfo  func() (NetworkStatus, bool)
-	NetConfig    *NetConfigOps
-	Boot         *BootOps
-	SystemInfo   func() []InfoRow
-	ListPackages func(ctx context.Context) ([]PackageSummary, error)
-	Reboot       func() error
-	PowerOff     func() error
+	ConsoleLog    *serial.LogRing
+	Now           func() time.Time
+	NetworkInfo   func() (NetworkStatus, bool)
+	NetConfig     *NetConfigOps
+	NetDiag       *NetDiagOps
+	Boot          *BootOps
+	FSCheck       *FSCheckOps
+	CaptureScreen func(ctx context.Context) (*image.RGBA, string, error)
+	Hardware      *HardwareOps
+	Core          *CoreOps
+	Packages      *PackageOps
+	SSH           *SSHOps
+	SystemInfo    func() []InfoRow
+	ListPackages  func(ctx context.Context) ([]PackageSummary, error)
+	Reboot        func() error
+	PowerOff      func() error
 }
 
 // Config configures a shell Session.
@@ -121,9 +129,10 @@ type Config struct {
 
 // Session holds per-connection shell state (working directory and history).
 type Session struct {
-	cfg   Config
-	cwd   string
-	extra map[string]Command
+	cfg         Config
+	cwd         string
+	extra       map[string]Command
+	interactive bool
 }
 
 // NewSession constructs a new shell session rooted at "/".
@@ -166,6 +175,8 @@ func (s *Session) prompt() string {
 // RunInteractive runs an interactive REPL over rw. When pty is true, a minimal
 // VT100 line editor and LF->CRLF translation are enabled.
 func (s *Session) RunInteractive(ctx context.Context, rw io.ReadWriter, pty bool) int {
+	s.interactive = true
+	defer func() { s.interactive = false }()
 	var out io.Writer = rw
 	if pty {
 		out = crlfWriter{w: rw}
@@ -264,6 +275,20 @@ func (s *Session) dispatch(ctx context.Context, args []string, stdin io.Reader, 
 		return s.cmdSHA256(ctx, rest, stdout, stderr)
 	case "df":
 		return s.cmdDF(ctx, stdout, stderr)
+	case "du":
+		return s.cmdDU(ctx, rest, stdout, stderr)
+	case "find":
+		return s.cmdFind(ctx, rest, stdout, stderr)
+	case "grep":
+		return s.cmdGrep(ctx, rest, stdout, stderr)
+	case "unzip":
+		return s.cmdUnzip(ctx, rest, stdout, stderr)
+	case "fsck":
+		return s.cmdFSCheck(ctx, rest, stdout, stderr)
+	case "sync":
+		return s.cmdSync(ctx, stdout, stderr)
+	case "screenshot":
+		return s.cmdScreenshot(ctx, rest, stdout, stderr)
 	case "mkdir":
 		return s.cmdMkdir(ctx, rest, stderr)
 	case "rm":
@@ -282,6 +307,22 @@ func (s *Session) dispatch(ctx context.Context, args []string, stdin io.Reader, 
 		return s.cmdStatus(stdout)
 	case "net":
 		return s.cmdNet(ctx, rest, stdout, stderr)
+	case "ping":
+		return s.cmdPing(ctx, rest, stdout, stderr)
+	case "dns":
+		return s.cmdDNS(ctx, rest, stdout, stderr)
+	case "ntp":
+		return s.cmdNTP(ctx, rest, stdout, stderr)
+	case "usb", "lsusb":
+		return s.cmdUSB(stdout, stderr)
+	case "hdmi":
+		return s.cmdHDMI(ctx, rest, stdout, stderr)
+	case "bt":
+		return s.cmdBT(ctx, rest, stdout, stderr)
+	case "core":
+		return s.cmdCore(ctx, rest, stdout, stderr)
+	case "ssh":
+		return s.cmdSSH(ctx, rest, stdout, stderr)
 	case "boot":
 		return s.cmdBoot(ctx, rest, stdout, stderr)
 	case "clear":
@@ -290,7 +331,7 @@ func (s *Session) dispatch(ctx context.Context, args []string, stdin io.Reader, 
 	case "date":
 		return s.cmdDate(stdout)
 	case "packages":
-		return s.cmdPackages(ctx, stdout, stderr)
+		return s.cmdPackages(ctx, rest, stdout, stderr)
 	case "uname":
 		fmt.Fprintf(stdout, "FES-TamaGo %s %s/%s\n", s.cfg.Hostname, runtime.GOOS, runtime.GOARCH)
 		return 0
@@ -325,6 +366,13 @@ var builtinDocs = []builtinDoc{
 	{"hexdump", "hexdump [-n bytes] [-s offset] <path>", "Hex dump of a file"},
 	{"sha256", "sha256 <path...>", "Compute SHA-256 digest"},
 	{"df", "df", "Show filesystem free space"},
+	{"du", "du [-s] [path...]", "Show directory/file sizes"},
+	{"find", "find [path] [-name glob] [-type f|d]", "Search files and directories"},
+	{"grep", "grep [-i] [-n] [-l] <pattern> <path...>", "Search lines inside files"},
+	{"unzip", "unzip [-l] <archive.zip> [-d dest]", "List or extract a zip archive"},
+	{"fsck", "fsck [-y|--fix] [fat|ext4|all]", "Check FAT32/ext4 consistency (safe FAT32 repair)"},
+	{"sync", "sync", "Flush pending storage writes"},
+	{"screenshot", "screenshot [--raw] [-|path]", "Capture current screen as PNG"},
 	{"mkdir", "mkdir [-p] <dir...>", "Create directory (writable storage)"},
 	{"rm", "rm [-r] <path...>", "Remove file or directory (writable storage)"},
 	{"mv", "mv <src> <dst>", "Rename or move file/directory (writable storage)"},
@@ -334,10 +382,18 @@ var builtinDocs = []builtinDoc{
 	{"dmesg", "dmesg [-n lines]", "Show recent console log ring buffer"},
 	{"status", "status", "Show system diagnostics (alias: diag)"},
 	{"net", "net [status|dhcp|static ...]", "Show or configure wired network"},
+	{"ping", "ping [-c count] [-W timeout_ms] <host|ip>", "Send ICMP echo requests"},
+	{"dns", "dns <host> [@server]", "Resolve IPv4 A records"},
+	{"ntp", "ntp [status|sync]", "Inspect or trigger SNTP time sync"},
+	{"usb", "usb", "List USB input devices (alias: lsusb)"},
+	{"hdmi", "hdmi [status|reinit]", "Inspect or re-initialize HDMI output"},
+	{"bt", "bt [status|pair [secs]|stop|forget <mac>]", "Inspect or manage Bluetooth devices"},
+	{"core", "core [status|media|stop]", "Inspect or stop active FPGA core"},
+	{"ssh", "ssh [status|enable|password|port|disable]", "Inspect or configure FES/SSH.JSON"},
 	{"boot", "boot [status|next|default|switch]", "Inspect or update dual-boot config"},
 	{"clear", "clear", "Clear terminal screen (Ctrl-L)"},
 	{"date", "date", "Show current UTC time"},
-	{"packages", "packages", "List installed core packages"},
+	{"packages", "packages [list|select <core> <pkg>|rm <pkg>]", "List, select, or remove core packages"},
 	{"uname", "uname", "Show runtime identity"},
 	{"echo", "echo [text...]", "Print arguments"},
 	{"reboot", "reboot", "Reboot the console"},
@@ -1476,28 +1532,68 @@ func (s *Session) cmdDate(stdout io.Writer) int {
 	return 0
 }
 
-func (s *Session) cmdPackages(ctx context.Context, stdout, stderr io.Writer) int {
-	if s.cfg.Tools.ListPackages == nil {
-		fmt.Fprintln(stderr, "packages: package store unavailable")
-		return 1
+func (s *Session) cmdPackages(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	sub := "list"
+	if len(args) > 0 {
+		sub = args[0]
 	}
-	pkgs, err := s.cfg.Tools.ListPackages(ctx)
-	if err != nil {
-		fmt.Fprintf(stderr, "packages: %v\n", err)
-		return 1
-	}
-	if len(pkgs) == 0 {
-		fmt.Fprintln(stdout, "(no installed packages)")
-		return 0
-	}
-	for _, p := range pkgs {
-		mark := " "
-		if p.Selected {
-			mark = "*"
+	switch sub {
+	case "list":
+		if s.cfg.Tools.ListPackages == nil {
+			fmt.Fprintln(stderr, "packages: package store unavailable")
+			return 1
 		}
-		fmt.Fprintf(stdout, "%s %-20s %-12s %s\n", mark, p.CoreID, p.Version, p.PackageID)
+		pkgs, err := s.cfg.Tools.ListPackages(ctx)
+		if err != nil {
+			fmt.Fprintf(stderr, "packages: %v\n", err)
+			return 1
+		}
+		if len(pkgs) == 0 {
+			fmt.Fprintln(stdout, "(no installed packages)")
+			return 0
+		}
+		for _, p := range pkgs {
+			mark := " "
+			if p.Selected {
+				mark = "*"
+			}
+			fmt.Fprintf(stdout, "%s %-20s %-12s %s\n", mark, p.CoreID, p.Version, p.PackageID)
+		}
+		return 0
+	case "select":
+		if len(args) != 3 {
+			fmt.Fprintln(stderr, "usage: packages select <core_id> <package_id>")
+			return 1
+		}
+		if s.cfg.Tools.Packages == nil || s.cfg.Tools.Packages.Select == nil {
+			fmt.Fprintln(stderr, "packages: select unavailable")
+			return 1
+		}
+		if err := s.cfg.Tools.Packages.Select(ctx, args[1], args[2]); err != nil {
+			fmt.Fprintf(stderr, "packages select: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "selected %s -> %s\n", args[1], args[2])
+		return 0
+	case "rm", "remove":
+		if len(args) != 2 {
+			fmt.Fprintln(stderr, "usage: packages rm <package_id>")
+			return 1
+		}
+		if s.cfg.Tools.Packages == nil || s.cfg.Tools.Packages.Remove == nil {
+			fmt.Fprintln(stderr, "packages: remove unavailable")
+			return 1
+		}
+		if err := s.cfg.Tools.Packages.Remove(ctx, args[1]); err != nil {
+			fmt.Fprintf(stderr, "packages rm: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "removed %s\n", args[1])
+		return 0
+	default:
+		fmt.Fprintln(stderr, "usage: packages [list|select <core_id> <package_id>|rm <package_id>]")
+		return 1
 	}
-	return 0
 }
 
 func (s *Session) cmdReboot(stdout, stderr io.Writer) int {

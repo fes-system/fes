@@ -6,13 +6,29 @@ SCP transfer (`-t`/`-f`, `-r`, `-p`), and built-in diagnostic tools — no pipes
 subshells, globs, or scripting.
 
 - **Filesystem (read-only always):** `pwd`, `cd`, `ls [-l] [-a]`, `stat`, `cat`,
-  `head`, `tail`, `hexdump`, `sha256`, `df`.
+  `head`, `tail`, `hexdump`, `sha256`, `df`, `du [-s]`, `find [path] [-name glob] [-type f|d]`,
+  `grep [-i] [-n] [-l] <pattern> <path...>`, `unzip -l <archive.zip>`.
 - **Filesystem (when `FS.Writable()` is true):** `mkdir [-p]`, `rm [-r]`, `mv`,
-  `cp`, `write <path>` (reads stdin up to `MaxWriteBytes`, default 16 MiB), and
+  `cp`, `write <path>` (reads stdin up to `MaxWriteBytes`, default 16 MiB),
+  `unzip <archive.zip> [-d dest]` (zip-slip protected), `sync`, and
   `scp -t|-f [-r] [-p] <path>`.
-- **Tools:** `help`, `dmesg [-n]`, `status` (`diag`), `net [status|dhcp|static ...]`,
-  `boot [status|next|default|switch]`, `clear`, `date`, `packages`, `uname`,
-  `echo`, `reboot`, `poweroff`, `exit` (`quit`).
+- **Filesystem check:** `fsck [-y|--fix] [fat|ext4|all]` (FAT32 check + safe
+  repair of dirty bit, secondary FAT mirror mismatches, orphan clusters when no
+  cross-links/broken chains exist, and FSInfo hints; ext4 is read-only
+  superblock/group-checksum/root-inode verification — use `boot next linux` for
+  `e2fsck`).
+- **Capture:** `screenshot [--raw] [-|path]` (PNG grab from the live Tenfoot
+  framebuffer; defaults to `/FES/SCREEN.PNG`; `-` streams raw PNG bytes over
+  non-interactive SSH or with `--raw`).
+- **Network & time:** `net [status|dhcp|static ...]`, `ping [-c count] [-W timeout_ms] <host|ip>`,
+  `dns <host> [@server]`, `ntp [status|sync]`, `date`.
+- **Hardware & core control:** `usb` (`lsusb`), `hdmi [status|reinit]`,
+  `bt [status|pair [secs]|stop|forget <mac>]`, `core [status|media|stop]`,
+  `packages [list|select <core> <pkg>|rm <pkg>]`.
+- **System & recovery:** `help`, `dmesg [-n]`, `status` (`diag`),
+  `ssh [status|enable <user> <pw> [port]|password <pw>|port <p>|disable]`,
+  `boot [status|next|default|switch]`, `clear`, `uname`, `echo`, `reboot`,
+  `poweroff`, `exit` (`quit`).
 - **Interactive editor:** Lightweight VT100 line editor with history (32 entries),
   backspace, cursor movement (`Ctrl-A`/`Ctrl-E`/arrows), `Ctrl-L` (clear screen),
   `Ctrl-U`, `Ctrl-C`, and `Ctrl-D`.
