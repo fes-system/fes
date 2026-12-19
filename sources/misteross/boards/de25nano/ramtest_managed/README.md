@@ -1,9 +1,13 @@
 # Managed DE25 board-SDRAM test
 
 This development producer adds a `fes.ramtest` package for the managed DE25
-computer profile. It destructively tests the **128 MiB board SDRAM**; it does not test either LPDDR bank. The screen says
-`SDRAM 128M PASS`, `FAIL`, `RUNNING`, `WAIT` or `STOPPED`, and marks FPGA and HPS
-LPDDR `NOT TESTED`. A quiet tone accompanies failure. This is a board-SDRAM test,
+computer profile. It destructively tests the **128 MiB board SDRAM**; it does not test either LPDDR bank. The text
+screen names the build's SDRAM rate and CAS latency, then says `SDRAM 128M PASS`,
+`FAIL`, `RUNNING`, `WAIT` or `STOPPED` in green, red, amber, blue or white. Below
+that, in hexadecimal: the pattern (of eight) and address being tested, the error
+count, the first error's address with the expected and read words, the bits that
+have failed anywhere, and the shortest and longest read latency in controller
+clocks. FPGA and HPS LPDDR are marked `NOT TESTED`. A quiet tone accompanies failure. This is a board-SDRAM test,
 not whole-board acceptance or a replacement for the standalone three-bank
 [JTAG diagnostic](../ramtest/README.md).
 
@@ -22,7 +26,7 @@ computer mailbox use the existing interface and programming profile.
 make sim
 ```
 
-This runs the real scan controller against a backpressured model, a real-mailbox burst-drain test, raster status test, and the actual three-clock standard shell
+This runs the real scan controller against a backpressured model, a real-mailbox burst-drain test, a raster test that renders a frame in each result state and reads it with the kit runner's screen check (`scripts/de25_boot_screen.py`), and the actual three-clock standard shell
 against the board-SDRAM pin model, including corruption and interruption. A shorter scan is selected only in
 simulation; the producer selects the complete bank. The high-address pattern,
 together with the address-XOR pattern, distinguishes every halfword address

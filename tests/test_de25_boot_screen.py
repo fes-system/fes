@@ -107,29 +107,74 @@ class GemDesktopTests(unittest.TestCase):
         self.assertEqual(luma((0, 0, 0)), 0)
 
 
+def resize(raw, size, source=(WIDTH, HEIGHT)):
+    """A frame resampled to size by nearest neighbour, for checks that read another frame size."""
+    if size == source:
+        return raw
+    (w, h), (sw, sh) = size, source
+    out = bytearray(w * h * 3)
+    for y in range(h):
+        row = (y * sh // h) * sw
+        for x in range(w):
+            i = (row + x * sw // w) * 3
+            out[(y * w + x) * 3:(y * w + x) * 3 + 3] = raw[i:i + 3]
+    return bytes(out)
+
+
+def check_size(core):
+    return boot.SIZES.get(core, (WIDTH, HEIGHT))
+
+
 class RamtestScreenTests(unittest.TestCase):
-    @staticmethod
-    def result_frame(status=(0, 224, 0), missing=None):
-        raw = bytearray(WIDTH * HEIGHT * 3)
-        for index, (y, color) in enumerate(zip((28, 36, 76, 116, 156),
-                ((208, 32, 208), (32, 208, 208), status, (96, 96, 96), (96, 96, 96)))):
-            if index == missing:
+    WHITE, GREY = (255, 255, 255), (160, 160, 160)
+    COLOURS = {"waiting": (128, 128, 255), "running": (255, 176, 0), "pass": (64, 255, 64),
+               "fail": (255, 64, 64), "stopped": (255, 255, 255)}
+
+    @classmethod
+    def result_frame(cls, state="pass", colour=None, missing=None, errors="00000000"):
+        """The tester's text screen at 720p, drawn with its font as status_video.v draws it."""
+        font = boot.ram_font()
+        lines = {1: ("DE25 RAM TEST", cls.WHITE), 3: ("BOARD SDRAM 128M  100 MHZ CAS 3", cls.WHITE),
+                 5: (boot.RAMTEST_RESULTS[state], colour or cls.COLOURS[state]),
+                 9: ("ERRORS   " + errors, cls.WHITE),
+                 18: ("FPGA LPDDR NOT TESTED", cls.GREY), 19: ("HPS LPDDR NOT TESTED", cls.GREY)}
+        width, height = boot.RAMTEST_SIZE
+        raw = bytearray(width * height * 3)
+        for row, (text, rgb) in lines.items():
+            if row == missing:
                 continue
-            cx = round((160 + 3*276) * WIDTH / 1280)
-            cy = round(3*y * HEIGHT / 720)
-            for yy in range(cy-3, cy+4):
-                for xx in range(cx-3, cx+4):
-                    offset = (yy * WIDTH + xx)*3
-                    raw[offset:offset+3] = bytes(color)
+            for column, ch in enumerate(text):
+                bits = font[ch]
+                for by in range(8):
+                    for bx in range(8):
+                        if bits >> (63 - by * 8 - bx) & 1:
+                            for y in range(3 * (row * 8 + by), 3 * (row * 8 + by) + 3):
+                                x = 160 + 3 * (16 + column * 8 + bx)
+                                raw[(y * width + x) * 3:(y * width + x + 3) * 3] = bytes(rgb) * 3
         return bytes(raw)
 
     def test_only_pass_is_accepted_and_reports_scope(self):
         ok, detail = boot.ramtest_screen(self.result_frame())
         self.assertTrue(ok, detail)
         self.assertIn("FPGA LPDDR and HPS LPDDR not tested", detail)
-        for color in ((32, 32, 224), (224, 160, 0), (224, 0, 0), (224, 224, 224), (0, 0, 0)):
-            with self.subTest(color=color):
-                self.assertFalse(boot.ramtest_screen(self.result_frame(color))[0])
+        for state in ("waiting", "running", "fail", "stopped"):
+            with self.subTest(state=state):
+                ok, detail = boot.ramtest_screen(self.result_frame(state))
+                self.assertFalse(ok)
+                self.assertTrue(detail.startswith(f"SDRAM 128 MiB {state};"), detail)
+
+    def test_the_error_count_is_read(self):
+        ok, detail = boot.ramtest_screen(self.result_frame("fail", errors="0001F3A0"))
+        self.assertFalse(ok)
+        self.assertTrue(detail.endswith("errors 0001F3A0"), detail)
+
+    def test_a_pass_line_that_is_not_green_is_refused(self):
+        self.assertFalse(boot.ramtest_screen(self.result_frame(colour=(255, 255, 255)))[0])
+
+    def test_font_is_the_testers(self):
+        font = boot.ram_font()
+        self.assertEqual(font["0"], 0x7E666E7E76667E00)
+        self.assertTrue(set("DE25RAMTESTPASFILNOGWUHXBC0123456789 ") <= set(font))
 
     def test_stale_pass_and_discontinuous_results_are_refused(self):
         advance = boot.ramtest_transition
@@ -166,11 +211,12 @@ class RamtestScreenTests(unittest.TestCase):
         self.assertFalse(boot.ramtest_session_bound(status, {**status, "runtime_input": None}, "game", "pkg", "de25", "kit-id"))
         self.assertFalse(boot.ramtest_session_bound(status, {**status, "state": "idle"}, "game", "pkg", "de25", "kit-id"))
 
-    def test_missing_identity_or_untested_bank_is_not_a_pass(self):
-        for missing in (0, 1, 3, 4):
+    def test_missing_title_or_untested_bank_is_not_a_pass(self):
+        for missing in (1, 5, 18, 19):
             with self.subTest(missing=missing):
                 self.assertFalse(boot.ramtest_screen(self.result_frame(missing=missing))[0])
-        self.assertFalse(boot.ramtest_screen(bytes(WIDTH * HEIGHT * 3))[0])
+        width, height = boot.RAMTEST_SIZE
+        self.assertFalse(boot.ramtest_screen(bytes(width * height * 3))[0])
 
 
 FRAMES = {
@@ -193,12 +239,16 @@ class BootScreenTests(unittest.TestCase):
 
     def test_each_check_accepts_its_own_core_and_refuses_every_other_screen(self):
         frames = {core: frame(name) for core, name in FRAMES.items()}
-        frames["fes.ramtest"] = RamtestScreenTests.result_frame()
+        frames["fes.ramtest"] = resize(RamtestScreenTests.result_frame(), (WIDTH, HEIGHT), boot.RAMTEST_SIZE)
         self.assertEqual(set(frames), set(boot.CHECKS))
         frames["home"] = frame("home")
         for core, check in boot.CHECKS.items():
             for other, raw in frames.items():
                 with self.subTest(core=core, frame=other):
+                    if other == "fes.ramtest" and check_size(core) == boot.RAMTEST_SIZE:
+                        raw = RamtestScreenTests.result_frame()
+                    else:
+                        raw = resize(raw, check_size(core))
                     ok, detail = check(raw)
                     # The ZX81-family models share one check and one screen.
                     self.assertEqual(ok, boot.CHECKS.get(other) is check, detail)
@@ -223,7 +273,8 @@ class BootScreenTests(unittest.TestCase):
     def test_a_black_frame_is_refused_by_every_check(self):
         for core, check in boot.CHECKS.items():
             with self.subTest(core):
-                self.assertFalse(check(bytes(WIDTH * HEIGHT * 3))[0])
+                width, height = check_size(core)
+                self.assertFalse(check(bytes(width * height * 3))[0])
 
     def test_zx81_refuses_a_listing_on_the_screen(self):
         def text(x, y, p):
