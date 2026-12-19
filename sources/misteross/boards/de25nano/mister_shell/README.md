@@ -144,6 +144,12 @@ A port must meet all of these:
   50 ppm on Agilex 5 (`A5EB013BB23BE4SCS`), and otherwise selects either two
   cascaded integer IOPLLs (`fes_clock_cascade_ctrl`) or single-output HVIO
   `C <-> C+1` divider modulation (`fes_hvio_cdiv_mod` + `fes_dps_hvio_avl`).
+  The DE25 has one IOPLL location that drives another over the dedicated
+  cascade path, and the GHRD's own PLL holds it, so a cascade's first stage
+  runs at twice the second's reference and `mid_div` halves it onto the core
+  clock network, as for an HVIO first stage below. The sequencer permits the
+  second stage's calibration once the first has locked. PSX's 1x/2x/3x clocks
+  come to 1.1 ppm.
   If the port exposes `reconfig_to_pll` / `reconfig_from_pll` and one
   `pll_cfg` instance, the shell selects `hvio-reconfig` mode, renames
   `pll_cfg` to `fes_mister_core_pll_cfg` (`fes_pll_reconfig_hvio`), and
