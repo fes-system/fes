@@ -181,6 +181,13 @@ module fes_de25_mister_shell #(
     wire sdram_ncs;
     assign dram_cs_n = {1'b1, sdram_ncs};
     wire [3:0] adc_unused;
+    // The core's DDRAM, declared before emu names it: Quartus Pro keeps the
+    // implicit net of a name used first and drops a later declaration's
+    // connection (Warning 16746).
+    wire ddram_clk, ddram_busy, ddram_rd, ddram_we, ddram_dout_ready;
+    wire [7:0] ddram_burstcnt, ddram_be;
+    wire [28:0] ddram_addr;
+    wire [63:0] ddram_din, ddram_dout;
     /* verilator lint_off PINCONNECTEMPTY */
     emu emu (
         .CLK_50M(machine_clk), .RESET(exec_reset_source), .HPS_BUS(hps_bus),
@@ -384,10 +391,6 @@ module fes_de25_mister_shell #(
     /* verilator lint_on PINCONNECTEMPTY */
 
     // The window master: capture on p0 and, from 1.4, the core's DDRAM.
-    wire ddram_clk, ddram_busy, ddram_rd, ddram_we, ddram_dout_ready;
-    wire [7:0] ddram_burstcnt, ddram_be;
-    wire [28:0] ddram_addr;
-    wire [63:0] ddram_din, ddram_dout;
     wire ddram_flush, ddram_flushing, ddram_cmd_valid, ddram_cmd_write, ddram_cmd_pop;
     wire ddram_wdata_valid, ddram_wdata_pop, ddram_rdata_push;
     wire [28:0] ddram_cmd_addr;

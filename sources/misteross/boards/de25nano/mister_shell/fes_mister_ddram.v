@@ -67,6 +67,7 @@ module fes_mister_ddram #(
     // fallen and the core side has acknowledged it; flushing lasts until the
     // acknowledgement has fallen too.
     (* preserve, dont_merge *) reg flush_req = 1'b1;
+    (* preserve, dont_merge *) reg flush_ack = 1'b0;   // DDRAM_CLK, below
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] flush_ack_sync = 2'b00;
     always @(posedge machine_clk) begin
         flush_ack_sync <= {flush_ack_sync[0], flush_ack};
@@ -77,7 +78,6 @@ module fes_mister_ddram #(
 
     // DDRAM_CLK: the core side is reset while it sees the request.
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] flush_req_sync = 2'b11;
-    (* preserve, dont_merge *) reg flush_ack = 1'b0;
     always @(posedge ddram_clk) begin
         flush_req_sync <= {flush_req_sync[0], flush_req};
         flush_ack <= flush_req_sync[1];
@@ -135,7 +135,8 @@ module fes_mister_ddram #(
     wire first_beat = write_left == 8'd0;
     wire beat_high = first_beat ? ddram_addr[0] : write_high;
     wire last_beat = first_beat ? ddram_burstcnt == 8'd1 : write_left == 8'd1;
-    wire [8:0] read_entries = ({8'd0, ddram_addr[0]} + {1'b0, ddram_burstcnt} + 9'd1) >> 1;
+    wire [8:0] read_pairs = ({8'd0, ddram_addr[0]} + {1'b0, ddram_burstcnt} + 9'd1) >> 1;
+    wire [RDATA_AW:0] read_entries = {{(RDATA_AW - 8){1'b0}}, read_pairs};
 
     // The return side: each entry gives the core one or two words.
     wire take_low = rdata_out[128] && !out_high;
@@ -235,9 +236,12 @@ module fes_mister_afifo #(
         end
     endfunction
 
+    // The Gray pointers each side passes to the other.
+    (* preserve, dont_merge *) reg [AW:0] wgray = {(AW + 1){1'b0}};
+    (* preserve, dont_merge *) reg [AW:0] rgray = {(AW + 1){1'b0}};
+
     // Write side.
     reg [AW:0] wbin = {(AW + 1){1'b0}};
-    (* preserve, dont_merge *) reg [AW:0] wgray = {(AW + 1){1'b0}};
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [AW:0] rgray_sync0 = {(AW + 1){1'b0}};
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [AW:0] rgray_sync1 = {(AW + 1){1'b0}};
     wire [AW:0] rbin_w = from_gray(rgray_sync1);
@@ -258,7 +262,6 @@ module fes_mister_afifo #(
 
     // Read side.
     reg [AW:0] rbin = {(AW + 1){1'b0}};
-    (* preserve, dont_merge *) reg [AW:0] rgray = {(AW + 1){1'b0}};
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [AW:0] wgray_sync0 = {(AW + 1){1'b0}};
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [AW:0] wgray_sync1 = {(AW + 1){1'b0}};
     wire empty = rgray == wgray_sync1;

@@ -21,6 +21,8 @@ assign {AUDIO_L, AUDIO_R, AUDIO_S, AUDIO_MIX, LED_USER, LED_POWER, LED_DISK, BUT
 assign {SD_SCK, SD_MOSI, SD_CS, UART_RTS, UART_DTR, USER_OUT} = '0;
 assign ADC_BUS = 'Z;
 
+wire clk, clk_vid, locked;
+
 `include "build_id.v"
 localparam CONF_STR = {"DdramProbe;;", "V,v", `BUILD_DATE};
 hps_io #(.CONF_STR(CONF_STR)) hps_io
@@ -31,7 +33,6 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 	.gamma_bus()
 );
 
-wire clk, clk_vid, locked;
 pll pll
 (
 	.refclk(CLK_50M),
