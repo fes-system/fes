@@ -201,8 +201,9 @@ type Options struct {
 	StorePath string
 	// Local is the kit-local control socket. Nil on a host launcher: kit
 	// is absent and inventory is unavailable.
-	Local   LocalCores
-	Catalog CatalogService
+	LocalShell bool
+	Local      LocalCores
+	Catalog    CatalogService
 	Budget  Budget
 	Now     func() time.Time
 	Stderr  io.Writer

@@ -16,7 +16,6 @@
     "control_operators.sv: the operator alignment assertion is simulation-only (`ifndef SYNTHESIS`), as Yosys has no concurrent assertions; $bits(fnum[9:8]) is the constant 2, since the locked Yosys cannot take $bits of a part select.",
     "envelope_generator.sv: The AM bit is pipelined to stage 2 with the operator; upstream read the register memory there, which by then shows the next operator.",
     "envelope_generator.sv: the state memory's width is the constant 4 instead of $bits(state_t), which the locked Yosys cannot take in an expression.",
-    "mem_single_bank_reset.sv: state and self get their power-on values from initial statements instead of initializers on their anonymous enum and packed struct declarations, which the locked Yosys rejects. Same registers and values.",
     "operator.sv: In rhythm mode a drum operator is keyed by its drum bit OR its channel key-on, as Nuked-OPL3 ORs the two key sources.",
     "opl2_pkg.sv: INSTANTIATE_SAMPLE_DAC_CDC = 0: the sample stays in the machine clock domain; the mixer resamples it.",
     "phase_generator.sv: $bits(operator_t) is the constant 3 (OPERATOR_T_BITS), since the locked Yosys cannot take $bits of a type in an expression.",
@@ -30,7 +29,18 @@
     "mem_simple_dual_port_async_read.sv: a RAMSTYLE_MLAB parameter puts Quartus's ramstyle \"MLAB, no_rw_check\" on the array, the only form Quartus 17.0.2 infers as an asynchronous-read MLAB (276009 without no_rw_check); upstream's syn_ramstyle comment, which the Yosys netlist drops, is gone. The read and write are unchanged.",
     "mem_single_bank.sv: passes RAMSTYLE_MLAB to the asynchronous-read memory.",
     "control_operators.sv: RAMSTYLE_MLAB(1) on the asynchronous-read register memories Quartus left as logic (am_vib_egt_ksr_mult, ar_dr, sl_rr, fnum_low, block_fnum_high); the 9x1 kon memory stays registers.",
-    "envelope_generator.sv: RAMSTYLE_MLAB(1) on the envelope state memory, which Quartus left as logic."
+    "envelope_generator.sv: RAMSTYLE_MLAB(1) on the envelope state memory, which Quartus left as logic.",
+    "opl2_pkg.sv: Upgraded to OPL3 (NUM_BANKS = 2, 36 operators, 18 channels, REG_WS_WIDTH = 3, opl2_reg_wr_t.bank bit, 6-bit op_num).",
+    "calc_envelope_shift.sv: End-of-sample advance changed to NUM_OPERATORS - 1 (35) for two OPL3 banks.",
+    "calc_rhythm_phase.sv: Removed the 18 extra OPL2 noise LFSR steps; steps once per slot across all 36 OPL3 slots.",
+    "channels.sv: Upgraded to 18-channel stereo OPL3 accumulator with newm (105h), connection_sel (104h), 4-op algorithms, L/R panning (C0h-C8h, 1C0h-1C8h), and double-buffered operator_out_mem matching Nuked-OPL3 OPL_QUIRK_CHANNELSAMPLEDELAY.",
+    "control_operators.sv: Upgraded to 36-operator / 18-channel two-bank OPL3 control with 4-op chaining, Bank 0-only rhythm, 3-bit ws_mem gated by newm, and FF-backed kon_ch replacing mem_single_bank_reset.",
+    "dac_prep.sv: Registers stereo sample_left and sample_right instead of a single mono sample.",
+    "envelope_generator.sv: Doubled state_mem and env_int_mem DEPTH to NUM_OPERATORS (36).",
+    "operator.sv: Doubled feedback_mem DEPTH to NUM_OPERATORS (36).",
+    "phase_generator.sv: Doubled phase_acc_mem DEPTH to NUM_OPERATORS (36) and added OPL3 waveforms 4-7 matching Nuked-OPL3.",
+    "tremolo.sv: End-of-sample advance changed to NUM_OPERATORS - 1 (35).",
+    "vibrato.sv: End-of-sample advance changed to NUM_OPERATORS - 1 (35)."
   ],
   "files": [
     {
@@ -41,7 +51,7 @@
     {
       "path": "calc_envelope_shift.sv",
       "upstream_path": "src/calc_envelope_shift.sv",
-      "sha256": "148e8a9e9d7cf5dc3dce43c4b5469df48dd9be6bc7b29561aa33932a2e730949",
+      "sha256": "dcd632446f47397e47d61366f32d64c08e9291f61bbb5eb2c6f380155125f3f4",
       "upstream_sha256": "9ac8e66697d4dda48f60a76c63ee115716eacd99a28484ee5310255dfaf30741"
     },
     {
@@ -53,30 +63,31 @@
     {
       "path": "calc_rhythm_phase.sv",
       "upstream_path": "src/calc_rhythm_phase.sv",
-      "sha256": "76e002cbe36c14293e690efa17f5015b24c4d8a7041ffd24d2a0272cba4a3b04",
+      "sha256": "a910bc18f15c5e6458b25a6e139e5ba061e7cc1ac9305546701b978b7f71e5f0",
       "upstream_sha256": "212ad04f77933d2d5254d8ce902ac431c2415fb69aa2ff30c5b5938f043ecf36"
     },
     {
       "path": "channels.sv",
       "upstream_path": "src/channels.sv",
-      "sha256": "fc50881f3f52bfaabaa1cc35f720d6306e90566bf6ec9c5aadb6ce4011b53837",
+      "sha256": "3ad3a3811e66ef5d64d90e1cae1c408a209aa6718a0ea1645f6fdb88a32f0c18",
       "upstream_sha256": "fb739d78ad69eb407f27cdbe451957d8ca478909dff0991ce98138aec085a378"
     },
     {
       "path": "control_operators.sv",
       "upstream_path": "src/control_operators.sv",
-      "sha256": "0809c39415a34ca5cd193e9ca140490695cf65e63aaa12176409e0bcbc0809a5",
+      "sha256": "9300c3d10659db77b32ac5723deae2006c271bf63735143f962a22b176a1ad32",
       "upstream_sha256": "b1fdf7de931f3cf5502d1441949a0a61c406ffaffc4af394f17600dc5fb035ca"
     },
     {
       "path": "dac_prep.sv",
       "upstream_path": "src/dac_prep.sv",
-      "sha256": "d135293b56505c9bcd1c4154616d73ba66a467bd4a1c9cd12a6abaf56714c252"
+      "sha256": "e3cd4c362d6b163ed5487fec5aba21615f44bcc9788c04b223896f526d6eec77",
+      "upstream_sha256": "d135293b56505c9bcd1c4154616d73ba66a467bd4a1c9cd12a6abaf56714c252"
     },
     {
       "path": "envelope_generator.sv",
       "upstream_path": "src/envelope_generator.sv",
-      "sha256": "64b24dccbdab85f32d96fbb557ae6a5d680661c9370c7aba8bfa594b8be419e3",
+      "sha256": "c7179bce817b934a5859f0f57a5fb0e0645d744aef8baa938b7a4fe36455b749",
       "upstream_sha256": "bb69d72c35a3a6f4aa6e4bee91e0c8a3bd6b4254691bbf003b91a517a7394b7e"
     },
     {
@@ -102,27 +113,21 @@
       "upstream_sha256": "e8a70ba17fd0e708ea3b35ae739c64ff970064b79310b921bbadeb8917c9dea7"
     },
     {
-      "path": "mem_single_bank_reset.sv",
-      "upstream_path": "src/mem_single_bank_reset.sv",
-      "sha256": "344f6153c89fdc6a1469c093f1b7a9a8d5fd4bcf4ed0777e46b8bf372744d26c",
-      "upstream_sha256": "eda3334f0a8ddcdb2ae6789b29031a2a7abd3074174c78d4e53cd7212664e7c2"
-    },
-    {
       "path": "operator.sv",
       "upstream_path": "src/operator.sv",
-      "sha256": "b1fc81fade73f8e779f1b05f2502182567a510a85118c3a2b380594423f45722",
+      "sha256": "09c2596abdff72a9a13653aeaf8d98ec5585a48be7601f54de8aaeb2a4d8bdaf",
       "upstream_sha256": "5c2a441756d2c4186af187460d334d9acb6d0f8b7b31396aac2d050e0ae83d79"
     },
     {
       "path": "opl2_pkg.sv",
       "upstream_path": "src/opl2_pkg.sv",
-      "sha256": "18fdd374ee0416ee7914eec2df2a0e5052e0c4916b444e0426c86d56ec4e43e5",
+      "sha256": "0d8eb575abe41e6273f983d721566098bcfd9361e1941a8ceaa36b9837c1915b",
       "upstream_sha256": "de4578787a2e73bdf867c19df2eee256fccdd5ebebda46cc183efa4bfa513472"
     },
     {
       "path": "phase_generator.sv",
       "upstream_path": "src/phase_generator.sv",
-      "sha256": "f8708e152e235e98b40511768d6c32f111b742bd3948e7716ca893d0c3031b96",
+      "sha256": "2fd24a0a9579d169d08cac3fd9cbcd51b31be79efc72f8fdfeee1a83bff3c085",
       "upstream_sha256": "adf9ba1892ad71a07bf2d80ad7c8c117a4a16f5421efa48d89bf374289b1ca3f"
     },
     {
@@ -134,13 +139,13 @@
     {
       "path": "tremolo.sv",
       "upstream_path": "src/tremolo.sv",
-      "sha256": "6c7afcc694ad272155e0a812051d984b59115c4e4ea67bb76ac72ef6d53ac534",
+      "sha256": "1bd267e73a51b5ec401792199323ed9be1ae895bdfb861087195dbe32c7e964b",
       "upstream_sha256": "4ea265e99ad0ada71f994b7cf0436cfb38290ca91ec7040f2b2d4cee1f14f71e"
     },
     {
       "path": "vibrato.sv",
       "upstream_path": "src/vibrato.sv",
-      "sha256": "2d3c26c2a3c7184877194d857ad6ff03fd41d42b06d38b0c977d14a562f1e577",
+      "sha256": "e725d8416b854316b700bc7b37e0de38a688332e656c6626626d28b17e57ebca",
       "upstream_sha256": "cbf03f893dfafab8e4d9fd7a853491dfef4d27982e002a9c6ebcf4cbc8122f00"
     }
   ]

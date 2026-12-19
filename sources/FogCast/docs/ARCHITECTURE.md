@@ -317,6 +317,36 @@ timer goroutines progress during rendering; they do not change pixel
 calculations or promise a frame deadline. Other Go targets retain their normal
 preemptive behavior.
 
+### On-screen local system shell (Tenfoot)
+
+Tenfoot exposes an optional local command-shell overlay (`ui/tenfoot/console.go`,
+`console_draw.go`) for no-password, no-SSH, no-network diagnostics and repair:
+
+- **Registration & gating:** Platforms register a `LocalShell` callback
+  (`func(ctx context.Context, rw io.ReadWriter) int`) via `App.SetLocalShell`.
+  When unset, no UI entry point is shown. Opening is refused while a game/core
+  session is active (`sessionStopOfferedLocked`).
+- **Entry points:** `rooms.Options.LocalShell` sets `room.has_local_shell`, which
+  adds the allowlisted `local_shell` launcher action tile (**System Shell**,
+  `>_`) under **Home → Systems → Utilities**. **Settings → About → Diagnostics**
+  also exposes a **System shell** row when registered. On DE25-Nano multi-input
+  keyboards, `Ctrl-Alt-T` opens the overlay outside active gameplay.
+- **Input routing:** While `App.ConsoleOpen()` is true, `App.handleCommandLocked`
+  consumes all navigation commands (only `CmdBack` closes and `CmdUp`/`CmdDown`
+  scroll the 200-line scrollback buffer) and `App.typeTextLocked` forwards text
+  directly into the console input buffer. Platform layers (`ProgramMultiInputPlatform`
+  and QEMU `cmd/tenfoot`) bypass `CommandFromKey` while open, forwarding raw
+  VT100 terminal bytes (`FeedConsoleBytes`) and closing on `Escape` (USB) or
+  `Ctrl-]` (USB/UART) so keys like `q` and `Space` never trigger navigation or quit.
+- **Session lifecycle & rendering:** `openConsoleLocked` closes other overlays,
+  allocates a 74×30 VT100-subset `termScreen` and bounded `consoleIO` pipe, and
+  runs the registered `LocalShell` callback on a goroutine under a cancelable
+  context guarded by a monotonic generation counter. Exiting the shell,
+  closing the overlay, or calling `App.Stop` cancels the context and closes
+  `consoleIO` (unblocking reads with `io.EOF`); stale exits cannot clobber a
+  newer session. `drawConsole` renders the screen over the frame using
+  `gfx.Device.DebugText` and a solid block cursor when scrolled to the bottom.
+
 ## Normal FPGA game launch
 
 ```text
@@ -5860,6 +5890,16 @@ pool across generations, and serialize atomic generation-directory symlink
 swaps so readers always see matching canonical `index.json`, Ed25519
 `index.json.sig` (`corecatalog.SignIndexV2`/`VerifyIndexV2`), and
 prior-generation blobs.
+Catalog firmware (ADR 0014): a spec's `[[firmware]] dir = "..."` rows name
+bundled-firmware object directories (`internal/bundledfirmware.LoadDir`);
+`publish` packs each into a deterministic tar (`bundledfirmware.Archive`:
+manifest, image, licence), stages it as a blob and lists it in the index's
+optional `firmware` array (`corecatalog.FirmwareV2`: id, kind `firmware` or
+`disk`, core_id, rom_id, licence, url, sha256, size; omitted when empty so
+older kits keep decoding the index). `verify` checks each firmware blob's digest
+and size and, for local blobs, unpacks it with `bundledfirmware.Extract` and
+checks the manifest matches the entry (`Manifest.MatchesEntry`). Kits do not
+install these entries yet; that comes in a separate change.
 In native builds (`!wasip1 && !tamago`),
 `ui/tenfoot`'s `configuredApp` wires `App.SetCatalogService` from optional
 `catalog-sources.json` (or `Options.CatalogSourcesPath`, seeding `org.fes.official`),

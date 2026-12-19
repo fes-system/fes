@@ -202,7 +202,7 @@ module operator
 
     mem_single_bank #(
         .DATA_WIDTH(OP_OUT_WIDTH*2),
-        .DEPTH(NUM_OPERATORS_PER_BANK),
+        .DEPTH(NUM_OPERATORS),
         .OUTPUT_DELAY(1),
         .DEFAULT_VALUE(0)
     ) feedback_mem (

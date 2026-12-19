@@ -57,6 +57,7 @@ var programBlockMetrics *block.Metrics
 var programVolume fs.FS
 var programWritableFS agentapi.PackageFS
 var programWritableVol *storagepolicy.Volume
+var programSDLease *sdcontrol.Session
 
 type meteredSDDevice struct {
 	*block.Metrics
@@ -88,9 +89,18 @@ func main() {
 	if panicReboot {
 		defer func() {
 			if r := recover(); r != nil {
+				_ = runProgramRescueShell(fmt.Sprint(r), true, programSDLease)
 				_ = psci.RecoverAndReset(r, debug.Stack(), func(format string, args ...any) {
 					fmt.Printf(format, args...)
 				}, de25nano.Reset)
+				panic(r)
+			}
+		}()
+	} else if expectedTenfootSerial == "1" {
+		defer func() {
+			if r := recover(); r != nil {
+				fmt.Printf("panic: %v\n%s\n", r, debug.Stack())
+				_ = runProgramRescueShell(fmt.Sprint(r), false, programSDLease)
 				panic(r)
 			}
 		}()
@@ -308,6 +318,7 @@ func main() {
 	if !ok {
 		panic(errors.New("FPGA load requires owned SD storage"))
 	}
+	programSDLease = lease
 	if err := lease.EnableCache(block.CacheConfig{Capacity: 2048}); err != nil {
 		panic(err)
 	}

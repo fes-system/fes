@@ -415,11 +415,15 @@ func (a *App) settingsDiagnosticRowsLocked() []SettingsRow {
 	if a.retainedIdleLease || a.stopResponseLost {
 		release = "A release"
 	}
-	return []SettingsRow{
+	rows := []SettingsRow{
 		{ID: "all-cores", Label: "Show all cores · not in this release", Value: allCores},
 		{ID: "development-rbf", Label: "DIAGNOSTIC RBF", Value: devValue},
 		{ID: "release-kit", Label: "Release kit", Value: release},
 	}
+	if a.localShell != nil {
+		rows = append(rows, SettingsRow{ID: "local-shell", Label: "System shell", Value: "A open"})
+	}
+	return rows
 }
 
 func (a *App) settingsBrowseRowsLocked() []SettingsRow {
@@ -772,6 +776,8 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "type path", "", leave) + " · not a game session · HDMI/input may be down"
 	case "release-kit":
 		return settingsActionHint(kind, "release kit", "Returning to the menu keeps it", leave)
+	case "local-shell":
+		return settingsActionHint(kind, "open system shell", "Local console (no SSH/network)", leave)
 	case "storage-space", "storage-media", "storage-page":
 		return backWord(kind) + " " + leave
 	case "storage-unused":

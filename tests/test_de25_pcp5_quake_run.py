@@ -434,6 +434,12 @@ class Preflight(Fixture):
         self.assertEqual(sum("'soundinfo'" in line for line in text), 1)
         self.assertEqual(sum("session/launch" in line for line in text), 2)
         self.assertEqual(sum(line.startswith("DELETE ") for line in text), 1)
+        blaster = [index for index, line in enumerate(text)
+                   if repr(run.benchmark.SB16_BLASTER_COMMAND) in line]
+        clock_a = [index for index, line in enumerate(text) if repr("time /t > clocka.log") in line]
+        self.assertEqual(len(blaster), 2)
+        self.assertEqual(len(clock_a), 2)
+        self.assertTrue(all(config < clock for config, clock in zip(blaster, clock_a)))
         tail = text[next(index for index, line in enumerate(text) if line.startswith("DELETE ")):]
         self.assertTrue(any("restore-verification.json" in line for line in tail))
         # Escape clears FreeCOM's line; inside Quake it would close the console.
@@ -830,11 +836,11 @@ class Keyboard(Fixture):
         self.assertGreaterEqual(taps[0][0] - 1000.0, 60)
         enter = run.conformance.key_tap("enter")[0]
         enters = [at for at, code in taps if code == enter]
-        self.assertEqual(len(enters), 8)                 # four DOS lines, the timedemo, the mode query, quit, clock b
-        demo = enters[4]
+        self.assertEqual(len(enters), 9)                 # five DOS lines, the timedemo, the mode query, quit, clock b
+        demo = enters[5]
         after = min(at for at, _ in taps if at > demo)
         self.assertGreaterEqual(after - demo, 300)
-        self.assertGreaterEqual(demo - enters[3], 120)
+        self.assertGreaterEqual(demo - enters[4], 120)
         record = session.arms["sound_off"]
         self.assertGreater(record["host_bracket_seconds"], 300 + 120)
         self.assertEqual(calls[-2][1], "/api/v1/session/stop")

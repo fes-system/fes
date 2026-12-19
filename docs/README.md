@@ -15,6 +15,7 @@ a dated record. A dated record is not the schedule.
 | See who may drive a running session's input (kit pad, paired UI, host) and the open decisions | [Session input rules](design/session-input-rules.md) |
 | Plan core catalog, MiSTer RBF distribution, themes/rooms and game-core UI | [Core catalog and game UI](design/core-catalog-and-game-ui.md) |
 | Port a MiSTer core to the DE25 (fork, port metadata, licence gate, pin) | [MiSTer ports](mister-ports.md) |
+| Build a native core family from its own repository (layout, `fes/core.toml`, assembly, Spectrum prep) | [Native core repositories](native-core-repos.md) |
 | See which cores exist, their ABI, interfaces and standing | [Core status](core-status.md) |
 | See which boards and toolchains each core supports, and its support tier | [Core support matrix](support-matrix.md) |
 | Read the accepted Quartus policy, front-end lanes, identity policies, host leases and GCP burst setup | [Quartus-built cores](design/quartus-cores.md), [RTL front-end lanes](design/rtl-frontend-lanes.md), [Quartus hosts and leases](design/quartus-hosts.md), [GCP burst host](gcp-burst-host.md) |

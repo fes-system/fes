@@ -14,7 +14,6 @@ import tomllib
 import unittest
 from unittest import mock
 from boards.de25nano.producers import build_zx81_package as producer
-from boards.de25nano.producers import build_zx81_static_package as static
 from boards.de25nano.package.export_core_package import build_identity,verify_record_source_at_revision
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -27,7 +26,6 @@ class ZX81ProducerTests(unittest.TestCase):
         data={producer.RECIPE:b'# fixture recipe\n',producer.ABI:b'fixture ABI',
               'boards/de25nano/producers/__init__.py':b'',
               'boards/de25nano/producers/build_menu_package.py':b'# common helper fixture\n',
-              'boards/de25nano/producers/build_zx81_static_package.py':b'# static helper fixture\n',
               'cores/fes-zx81/rtl/machine.v':b'fixture machine',
               'cores/fes-common/rtl/z80/engine.sv':b'fixture CPU',
               'boards/de25nano/fixture.v':b'fixture board',
@@ -37,13 +35,12 @@ class ZX81ProducerTests(unittest.TestCase):
               'boards/de25nano/package/export_core_package.py':b'# export helper fixture\n',
               'cores/fes-menu/rtl/fixture.v':b'fixture reader',
               'cores/fes-splash/rtl/fixture.v':b'fixture display'}
-        for root in (*producer.SOURCE_ROOTS, *producer.STATIC_SOURCE_ROOTS):
+        for root in producer.SOURCE_ROOTS:
             path=Path(root)
             name=root if path.suffix else f'{root}/fixture.v'
             data.setdefault(name,b'# source closure fixture\n')
         data.update({name:b'fixture shared library' for name in producer.COMMON_LIBRARY_INPUTS})
-        data.update({name:b'# fitted review fixture\n' for name in (*producer.REVIEW_INPUTS, *producer.STATIC_REVIEW_INPUTS)})
-        data.update({name:b'# static review fixture\n' for name in static.REVIEW_INPUTS})
+        data.update({name:b'# fitted review fixture\n' for name in producer.REVIEW_INPUTS})
         for name,value in data.items():
             p=self.root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(value)
         for command in (['git','init','-q'],['git','add','.'],
@@ -107,7 +104,6 @@ class ZX81ProducerTests(unittest.TestCase):
         self.assertLess(producer.DE25_ZX81_TAPE_MAX_BYTES, 16384)
         root = Path(__file__).resolve().parents[1]
         for core_rel, wrap_rel in (
-            ("boards/de25nano/shared-rtl/fes_zx81_core.v", "boards/de25nano/zx81-hps/fes_de25_zx81_standard.v"),
             ("boards/de25nano/shared-rtl/fes_zx81_min_core.v", "boards/de25nano/zx81-hps/fes_de25_zx81_min_standard.v"),
         ):
             core = (root / core_rel).read_text()
@@ -250,8 +246,6 @@ class ZX81ProducerTests(unittest.TestCase):
         with mock.patch.object(producer,'computer',side_effect=AssertionError('builder ran')):
             with self.assertRaisesRegex(producer.BuildError,'must be one of'):
                 producer.build(quartus_root='',vendor_archive=None,model='spectrum')
-            with self.assertRaisesRegex(producer.BuildError,'ZX81 only'):
-                producer.build(quartus_root='',vendor_archive=Path('unopened.zip'),static_expansion=True,model='zx80')
         with self.assertRaises(SystemExit):
             producer.main(['--model','zx82'])
 
@@ -269,54 +263,6 @@ class ZX81ProducerTests(unittest.TestCase):
             for model in producer.MODELS:
                 self.assertEqual(producer._require_clean_source(self.root,model=model),'checked')
         self.assertEqual(check.call_count,len(producer.MODELS))
-
-    def test_static_record_has_independent_control_identity_and_no_constant_pcm_policy(self):
-        def record(controller='1' * 32, placement='X2 Y7 X26 Y12'):
-            return static.create_build_record(self.root, 'https://github.com/fes-system/fes', self.revision,
-                self.tools, self.execution, self.captured, control_build_id=controller,
-                placement=placement, routing='X1 Y6 X27 Y13')
-        raw = record(); fields = verify_record_source_at_revision(self.root, raw)
-        p = fields['parameters']
-        self.assertEqual(p['programming_profile'], static.PROGRAMMING_PROFILE)
-        self.assertTrue(p['expansion_socket'])
-        self.assertEqual(p['static_default_persona_id'], 0xc001a001)
-        self.assertEqual(p['signoff_policy'], static.SIGNOFF_POLICY)
-        self.assertTrue(set(static.REVIEW_INPUTS) <= set(fields['source_inputs']))
-        self.assertNotEqual(build_identity(raw), p['static_control_build_id'])
-        for name in ('audio_clock_reference_policy', 'hdmi_output_policy', 'internal_ram_kib'):
-            self.assertNotIn(name, p)
-        self.assertNotEqual(build_identity(raw), build_identity(record('2' * 32)))
-        self.assertNotEqual(build_identity(raw), build_identity(record(placement='X3 Y7 X26 Y12')))
-        with self.assertRaises(producer.BuildError): record('not-an-id')
-        with self.assertRaises(producer.BuildError): record(placement='X2 Y7 X26 Y12; ignored')
-
-    def test_static_manifest_post_fit_seals_do_not_change_the_functional_id(self):
-        record = static.create_build_record(self.root, 'https://github.com/fes-system/fes', self.revision,
-            self.tools, self.execution, self.captured, control_build_id='1' * 32,
-            placement='X2 Y7 X26 Y12', routing='X1 Y6 X27 Y13')
-        base = self.root / 'core.rbf'; base.write_bytes(b'synthetic base, never deploy')
-        persona = self.root / 'persona.rbf'; persona.write_bytes(b'synthetic empty persona, never deploy')
-        shell = dict(control_build_id='1' * 32, root_qdb_sha256='2' * 64,
-            interface_sha256='3' * 64, clock_reset_sha256='4' * 64, vendor_pof={'hash': '5' * 64})
-        first = static.manifest(record, base, persona, {'shell': shell})
-        fields = tomllib.loads(first.decode())
-        self.assertEqual(fields['format'], 5)
-        self.assertEqual(fields['build']['id'], build_identity(record))
-        self.assertEqual(fields['static_expansion']['control_build_id'], '1' * 32)
-        self.assertEqual(fields['target']['programming_profile'], static.PROGRAMMING_PROFILE)
-        self.assertEqual([i for i in fields['interfaces'] if i['id'] == 'fes.expansion.zx81-bus'],
-                         [dict(id='fes.expansion.zx81-bus', major=2, minor=0, required=False)])
-        shell['root_qdb_sha256'] = '6' * 64
-        second = static.manifest(record, base, persona, {'shell': shell})
-        self.assertNotEqual(first, second)
-        self.assertEqual(tomllib.loads(second.decode())['build']['id'], fields['build']['id'])
-
-    def test_static_selection_requires_explicit_regions_before_any_build(self):
-        with mock.patch.object(static, 'builder', side_effect=AssertionError('builder ran')):
-            with self.assertRaisesRegex(producer.BuildError, 'placement and --routing'):
-                producer.build(quartus_root='', vendor_archive=Path('unopened.zip'), static_expansion=True)
-        with self.assertRaisesRegex(producer.BuildError, 'require --static-expansion'):
-            producer.build(quartus_root='', vendor_archive=None, placement='X2 Y7 X26 Y12')
 
     def test_capture_contains_the_real_profile_and_hdmi_helpers(self):
         captured=producer.computer(ROOT).capture_standard_board()

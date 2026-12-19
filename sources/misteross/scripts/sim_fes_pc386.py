@@ -293,7 +293,7 @@ OPL2_RTL = (
     OPL2_VENDOR / 'opl2_pkg.sv',
     *(OPL2_VENDOR / f'{name}.sv' for name in (
         'pipeline_sr', 'mem_simple_dual_port', 'mem_simple_dual_port_async_read', 'mem_single_bank',
-        'mem_single_bank_reset', 'ksl_add_rom', 'tremolo', 'vibrato',
+        'ksl_add_rom', 'tremolo', 'vibrato',
         'calc_phase_inc', 'calc_envelope_shift', 'calc_rhythm_phase', 'envelope_generator', 'phase_generator',
         'operator', 'control_operators', 'dac_prep', 'channels')),
     CORE / 'rtl/pc386_rate.sv',
@@ -399,7 +399,8 @@ PLANE_RTL = PRESENTER_RTL + (
 VGA_SNAPS = ('text', 'text-font', 'text-bright', 'mode13', 'mode13-cycle', 'modey', 'modey-flip',
              'modey-split', 'modey-fade', 'mode12', 'final')
 # sim/vbe_test.asm's pictures and the checks it makes itself.
-VBE_SNAPS = ('vbe-banked', 'vbe-lfb', 'vbe-dac8', 'vbe-flip', 'vbe-320', 'vbe-400', 'vbe-virtual', 'final')
+VBE_SNAPS = ('vbe-banked', 'vbe-lfb', 'vbe-dac8', 'vbe-flip', 'vbe-320', 'vbe-400', 'vbe-virtual',
+             'vbe-15bpp', 'vbe-16bpp', 'final')
 VBE_CHECKS = ('vbe-info', 'vbe-caps', 'vbe-dac8', 'vbe-state')
 
 
@@ -2435,6 +2436,7 @@ def run_opl2(args) -> dict:
     log.write_text('')
     report = {'checks': [], 'failures': [], 'runs': []}
     runs = [['--random', str(seed), str(OPL2_SAMPLES)] for seed in OPL2_SEEDS]
+    runs += [['--opl3-random', str(seed), str(OPL2_SAMPLES)] for seed in OPL2_SEEDS]
     runs += [['--log', str(path)] for path in sorted((CORE / 'sim/fixtures').glob('*-opl2.log'))]
     for arguments in runs:
         checks, failures, stdout = run_checks([str(testbench), *arguments], OUTPUT / 'opl2', log)

@@ -2,7 +2,7 @@
 """Build a MiSTer port for the DE25 against the FES MiSTer shell (ADR 0011).
 
 One producer serves every port. Its recipe comes from the port's row in
-config/ports.toml and carries the fork and pinned commit as producer options,
+config/cores.toml and carries the fork and pinned commit as producer options,
 so a moved pin is a new recipe and a new build. This module:
 
 1. fetches the fork into the shared cache and checks the pin is on its `fes`

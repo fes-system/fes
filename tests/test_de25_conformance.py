@@ -837,6 +837,9 @@ class Frames(unittest.TestCase):
         self.assertEqual(conf.frame_delta(a, a), 0.0)
         b = bytes([255]) * 300
         self.assertEqual(conf.frame_delta(a, b), 1.0)
+        dark = bytes([10]) * 300
+        self.assertEqual(conf.frame_delta(a, dark), 0.0)
+        self.assertEqual(conf.frame_delta(a, dark, threshold=24), 1.0)
         self.assertIsNone(conf.frame_delta(a, bytes(3)))
         self.assertIsNone(conf.frame_delta(b"", b""))
 

@@ -654,6 +654,20 @@ def run_tenfoot_program(ctx):
                         ["go", "test", "-v", "-count=1", "-timeout", "25s", "-run", "^TestLiveSSH$", "./sshd"],
                         extra_env=ssh_env)
             record["ssh"] = {"port": 2222, "host_port": ssh_host_port, "live_check": "passed"}
+            if args.input == "uart":
+                guest.wait(lambda text: "FES_LOCAL_SHELL_READY trigger=ctrl-]" in text, args.timeout, "local UART shell ready")
+                guest.serial.sendall(b"\x1d")
+                guest.wait(lambda text: "FES_LOCAL_SHELL_ENTER" in text and "local@" in text, args.timeout, "local UART shell prompt")
+                for cmd, marker in (
+                    (b"uname\r", "FES-TamaGo "),
+                    (b"ls /FES\r", "BOOT.JSON"),
+                    (b"echo LOCAL_SHELL_OK\r", "LOCAL_SHELL_OK"),
+                    (b"exit\r", "FES_LOCAL_SHELL_EXIT"),
+                ):
+                    offset = len(guest.text)
+                    guest.serial.sendall(cmd)
+                    guest.wait(lambda text, off=offset, m=marker: m in text[off:], args.timeout, f"local shell {marker}")
+                record["local_shell"] = {"trigger": "ctrl-]", "uart_check": "passed"}
             guest.press("right")
             record["input_events"] = [{"source": args.input, "key": "right"}]
             guest.wait(lambda text: any(f["seq"] > first["seq"] and f["focus"] != first["focus"]

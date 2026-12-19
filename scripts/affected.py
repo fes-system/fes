@@ -675,7 +675,7 @@ def fpga_cores(path):
             name = parts[3]
             if name in ('build_menu_package.py', 'core_package.py', 'export_core_package.py'):
                 return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'DE25 package producer and format implementation'
-            if name in ('build_zx81_package.py', 'build_zx81_static_package.py', 'export_static_persona.py'):
+            if name == 'build_zx81_package.py':
                 return ('zx81',), 'DE25 ZX81 package producer'
             if name == 'review_audio_clocks.py':
                 return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest'), 'DE25 qualified audio clock review'
@@ -740,6 +740,10 @@ def fpga_cores(path):
             if (parts[3:] == ('generated', 'fes_firmware_upload.vh')
                     or name in ('fes_firmware_upload.v', 'fes_gp_crossing.v', 'fes_de25_machine_audio.v')):
                 return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 standard machine shell'
+            if (parts[3:] == ('generated', 'fes_de25_hps_window.vh')
+                    or name in ('fes_de25_hps_window_control.v', 'window_control_tb.cpp')):
+                # Every DE25 machine's HPS DDR window, and the Dreamcast CPU HDMI capture.
+                return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 HPS window consumers'
             if name in ('fes_computer_mailbox.v', 'fes_display_plane.v'):
                 return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 computer mailbox and display-plane consumers'
             if name in ('fes_zx81_core.v', 'zx81_machine.sv', 'zx81_machine_clock.v',

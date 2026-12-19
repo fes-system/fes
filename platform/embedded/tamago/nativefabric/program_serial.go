@@ -76,6 +76,10 @@ func decodeProgramCatalogMode(raw []byte, choices []packagestore.Request, allowE
 // the full App on the native CPU. Its output is not an HDMI/display grant.
 // Read must be nonblocking; Emit must honor ctx and return its write failure.
 // Keep the service rooted after exit, including uncertain return failures.
+// LocalShellTriggerByte is Ctrl-] (GS, 0x1d), which enters the local UART
+// rescue/maintenance shell when ProgramSerialPlatform.SetLocalShell is armed.
+const LocalShellTriggerByte byte = 0x1d
+
 type ProgramSerialPlatform struct {
 	service             *ProgramService
 	read                func() (byte, bool)
@@ -117,6 +121,8 @@ type ProgramSerialPlatform struct {
 	bootSwitchPersist   bool
 	devRebootRequested  bool
 	bootSwitchWake      chan struct{}
+	localShellMu        sync.Mutex
+	localShell          func(context.Context)
 }
 
 func NewProgramSerialPlatform(service *ProgramService, read func() (byte, bool), emit func(context.Context, []byte) error) (*ProgramSerialPlatform, error) {
@@ -134,6 +140,34 @@ func NewProgramSerialPlatform(service *ProgramService, read func() (byte, bool),
 // EnableInstallerViews selects read-only navigation diagnostics before the App
 // starts. It grants no storage, installation or firmware capability.
 func (p *ProgramSerialPlatform) EnableInstallerViews() { p.installerViews = true }
+
+// SetLocalShell installs a callback invoked synchronously on the UART loop
+// when LocalShellTriggerByte (Ctrl-], 0x1d) is received. Passing nil disables it.
+func (p *ProgramSerialPlatform) SetLocalShell(fn func(context.Context)) {
+	p.localShellMu.Lock()
+	p.localShell = fn
+	p.localShellMu.Unlock()
+}
+
+func (p *ProgramSerialPlatform) runLocalShell(ctx context.Context, fn func(context.Context)) {
+	shellCtx, cancelShell := context.WithCancel(ctx)
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		select {
+		case <-shellCtx.Done():
+		case <-p.bootSwitchWake:
+			cancelShell()
+			select {
+			case p.bootSwitchWake <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	fn(shellCtx)
+	cancelShell()
+	<-watchDone
+}
 
 // EnableBootSwitch arms the Ctrl-B (0x02) UART shortcut to cleanly stop and
 // request switching to Linux on dual-boot cards.
@@ -322,6 +356,22 @@ func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput
 			break
 		}
 		p.bootSwitchMu.Unlock()
+		if value == LocalShellTriggerByte {
+			p.localShellMu.Lock()
+			shellFn := p.localShell
+			p.localShellMu.Unlock()
+			if shellFn != nil {
+				p.runLocalShell(ctx, shellFn)
+				p.last = time.Now()
+				p.bootSwitchMu.Lock()
+				wantQuit := (p.bootSwitchRequested || p.devRebootRequested) && !p.quit
+				p.bootSwitchMu.Unlock()
+				if wantQuit {
+					triggerQuit()
+				}
+				return p.observedFrame(ctx, frame)
+			}
+		}
 		if e, ok := p.decoder.Feed(value, now); ok {
 			event(e)
 		}

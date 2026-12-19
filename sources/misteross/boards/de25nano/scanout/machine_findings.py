@@ -47,7 +47,7 @@ TABLES = {CORE: 'boards/de25nano/pc386/signoff_bases.py', 'fes.pcp5': 'boards/de
           'fes.ramtest': 'boards/de25nano/ramtest_managed/signoff_bases.py'}
 # MiSTer ports (ADR 0011). Deano chose (11 Dec 2026) to admit a port's own
 # findings, those inside its core (emu), by a reviewed table per port in fes,
-# beside its config/ports.toml row and reviewed in the PR that pins the port.
+# beside its config/cores.toml row and reviewed in the PR that pins the port.
 # The shell's own findings, the upstream hps_io it supplies included, are in
 # the shell's table. Every row of a port table's basis names nodes only inside
 # emu, and each basis's row count is exact. A bus a rule names (FLP-40006's

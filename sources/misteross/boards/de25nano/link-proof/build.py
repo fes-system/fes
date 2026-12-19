@@ -966,7 +966,7 @@ def main() -> int:
     parser.add_argument("--placement")
     parser.add_argument("--routing")
     parser.add_argument("--only", choices=("base",))
-    parser.add_argument("--profile", choices=("zx81-ram", "zx81-computer", "zx81-standard"))
+    parser.add_argument("--profile", choices=("zx81-ram", "zx81-computer"))
     args = parser.parse_args()
     if args.profile:
         global PROFILE

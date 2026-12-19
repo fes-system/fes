@@ -193,7 +193,7 @@ The canonical standard ZX81 producer is `boards/de25nano/producers/build_zx81_pa
 Its `--model zx81|zx80|ts1000|ts1500` selects the ZX81-family machine; each model
 is its own package (`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`) with the
 model's open ROM linked and its `zx81_model.vh` define in the QSF. The ZX80 package
-declares no tape write, and the static expansion profile is ZX81 only.
+declares no tape write.
 It selects the shared computer core, the model's stock internal RAM (1 KiB ZX81 and
 ZX80, 2 KiB TS1000, 16 KiB TS1500, mirrored through `$4000`–`$7FFF`), allocated session
 display and fixed audio under `de25-linux-computer-v1`. The board recipe binds
@@ -204,13 +204,6 @@ fresh fitted input/output-reference review and an independently identical RBF.
 Compile-only retains an unadmitted candidate; native catalog acceptance remains
 separate. The standalone BRAM maintenance recipe remains diagnostic.
 
-The explicit `--static-expansion` variant also requires `--placement` and
-`--routing`. It compiles the base and empty/16K personas with independent
-controller and package identities and sealed fitted root/POF bindings. All
-three revisions must pass all 88 raw signoff rules and independent RBF equality
-before format5 export. It inherits no internal16K timing exceptions. Current
-live-audio/reset findings still block static package and partial-asset
-publication; runtime dispatch remains an explicit qualification build.
 Both canonical DE25 producers accept `--license-file /absolute/license.dat`
 for an existing local Quartus license. They copy it into the private build
 home, use that same snapshot for both fits and bind its hash and size to the
