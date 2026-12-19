@@ -4,6 +4,7 @@ package nativefabric
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -11,7 +12,9 @@ import (
 	"encoding/json"
 	"errors"
 	stdimage "image"
+	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"os/exec"
 	"path"
@@ -24,6 +27,7 @@ import (
 	"time"
 
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
 	"github.com/fes-system/fes/platform/embedded/tamago/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/tamago/prshell"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
@@ -830,7 +834,6 @@ func TestPRShellMenuFrameIntervalBackoff(t *testing.T) {
 		t.Fatalf("shutdown st=%+v err=%v", st, apiErr)
 	}
 }
-
 func TestProgramServicePRShellStatusStopAndMultiInput(t *testing.T) {
 	f, _, _ := newSharedMenuFixture(t)
 	ctx := context.Background()
@@ -999,7 +1002,6 @@ func TestProgramServicePRShellStatusStopAndMultiInput(t *testing.T) {
 		t.Fatalf("shutdown st=%+v err=%v", st, apiErr)
 	}
 }
-
 func TestProgramServicePRShellContentionAndRejectedSwitch(t *testing.T) {
 	f, _, _ := newSharedMenuFixture(t)
 	ctx := context.Background()
@@ -1167,6 +1169,262 @@ func TestProgramServicePRShellContentionAndRejectedSwitch(t *testing.T) {
 	// Stop still returns zx81 cleanly to idle.
 	if st, apiErr := target.Stop(ctx); apiErr != nil || st.State != protocol.StateIdle {
 		t.Fatalf("target.Stop after rejected switch st=%+v err=%v", st, apiErr)
+	}
+	if st, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "shutdown"}); apiErr != nil || st.Active {
+		t.Fatalf("shutdown st=%+v err=%v", st, apiErr)
+	}
+}
+
+func TestRemoteInputBridgePRShellPersonas(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	f, _, _ := newSharedMenuFixture(t)
+	prDecoder := buildPRShellDecoder(t)
+	f.r.cpu.decoder = prDecoder
+	f.cpu.selectedMenuCPU.configuration.decoder = prDecoder
+	f.cpu.selectedMenuCPU.configuration.sharedShell = true
+
+	shellPayload := make([]byte, f.r.f.loader.configuration.CoreSize)
+	copy(shellPayload, []byte("pr-shell-remote-input"))
+	archive := buildTestFHShellArchive(t, shellPayload)
+
+	memfs := newPrShellMemFS()
+	store, err := prshell.OpenStore(memfs, prshell.StoreConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, _, err := store.Install(ctx, int64(len(archive)), bytes.NewReader(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Select(ctx, info.PackageID); err != nil {
+		t.Fatal(err)
+	}
+
+	progStatic, relStatic := f.s.PRShellStaticCallbacks()
+	hw := &fakePRShellHardware{
+		s:           f.s,
+		progStatic:  progStatic,
+		relStatic:   relStatic,
+		personaCaps: cg.FesComputerCapabilityVideoFixed720p60,
+	}
+	prCtrl, err := prshell.NewController(prshell.ControllerConfig{IO: fakePRCtrlIO{hw}, AllowCorePersonas: true, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gp, err := prshell.NewBridgeGP(prshell.BridgeGPConfig{IO: fakePRBridgeIO{hw}, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := prshell.NewSession(prshell.SessionConfig{
+		FPGA:      fakePRFPGA{hw},
+		PRControl: prCtrl,
+		Scanout:   fakePRScanout{hw},
+		HPSWindow: fakePRWindow{hw},
+		GP:        gp,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SetHdmiPrShell(store, sess, func(context.Context, *stdimage.RGBA) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	backend, err := NewProgramBackend(f.s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := f.s.Status().Owner
+	target := controllableProgramTarget{
+		programTarget: programTarget{service: f.s, owner: owner, bootID: "test-boot-id"},
+		backend:       backend,
+	}
+	src := newFakeMultiSource()
+	src.enumerated = true
+	virt := NewVirtualMultiSource(src)
+	defer virt.Close()
+	multi, err := NewProgramMultiInputPlatform(&programInputBase{}, backend, virt, multiTestConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const bootID = "boot-pr-shell-remote-input"
+	bridge := NewRemoteInputBridge(virt, f.s, bootID)
+	bridge.heartbeatTimeout = 250 * time.Millisecond
+
+	tok := bytes.Repeat([]byte{0x5a}, 32)
+	tokHex := hex.EncodeToString(tok)
+
+	// Start -> idle: Attach returns nil LocalKeyboardBinding.
+	if st, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "start"}); apiErr != nil || st.ActivePersona != "idle" {
+		t.Fatalf("start st=%+v err=%v", st, apiErr)
+	}
+	binding, err := bridge.Attach(ctx, agentapi.RemoteInputSpec{Session: 10, Token: tok, Core: "fes.zx81"})
+	if err != nil || binding != nil {
+		t.Fatalf("Attach idle = (%+v, %v), want nil binding", binding, err)
+	}
+
+	// Switch to zx81 without KeyboardHid cap: Attach returns nil & GrantLocalKeyboard fails.
+	if st, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "switch", Persona: "zx81"}); apiErr != nil || !st.CoreRunning {
+		t.Fatalf("switch zx81 (no HID) st=%+v err=%v", st, apiErr)
+	}
+	if binding, err = bridge.Attach(ctx, agentapi.RemoteInputSpec{Session: 11, Token: tok, Core: "fes.zx81"}); err != nil || binding != nil {
+		t.Fatalf("Attach non-HID PR persona = (%+v, %v), want nil binding", binding, err)
+	}
+	stNoHID := target.Status()
+	if err := bridge.GrantLocalKeyboard(ctx, 11, agentapi.LocalKeyboardBinding{
+		RuntimeInstance: InputAgentInstanceID(bootID),
+		PackageID:       stNoHID.CorePackage.PackageID,
+		Generation:      stNoHID.CorePackage.Generation,
+	}); err == nil {
+		t.Fatal("expected GrantLocalKeyboard failure without KeyboardHid cap")
+	}
+
+	// Stop to idle and switch to zx81 WITH KeyboardHid cap.
+	if _, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "stop_to_idle"}); apiErr != nil {
+		t.Fatalf("stop_to_idle: %v", apiErr)
+	}
+	hw.mu.Lock()
+	hw.personaCaps = cg.FesComputerCapabilityVideoFixed720p60 | cg.FesComputerCapabilityKeyboardHid
+	hw.mu.Unlock()
+	if st, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "switch", Persona: "zx81"}); apiErr != nil || !st.CoreRunning {
+		t.Fatalf("switch zx81 (with HID) st=%+v err=%v", st, apiErr)
+	}
+	stHID := target.Status()
+	binding, err = bridge.Attach(ctx, agentapi.RemoteInputSpec{Session: 12, Token: tok, Core: "fes.zx81"})
+	if err != nil || binding == nil || binding.PackageID != stHID.CorePackage.PackageID || binding.Generation != stHID.CorePackage.Generation {
+		t.Fatalf("Attach HID PR persona = (%+v, %v), want pkg=%s gen=%d", binding, err, stHID.CorePackage.PackageID, stHID.CorePackage.Generation)
+	}
+	if err := bridge.GrantLocalKeyboard(ctx, 12, *binding); err != nil {
+		t.Fatalf("GrantLocalKeyboard HID PR persona: %v", err)
+	}
+	wrongGen := *binding
+	wrongGen.Generation++
+	if err := bridge.GrantLocalKeyboard(ctx, 12, wrongGen); err == nil {
+		t.Fatal("expected GrantLocalKeyboard failure on wrong PR-shell generation")
+	}
+	wrongPkg := *binding
+	wrongPkg.PackageID = strings.Repeat("0", 64)
+	if err := bridge.GrantLocalKeyboard(ctx, 12, wrongPkg); err == nil {
+		t.Fatal("expected GrantLocalKeyboard failure on wrong PR-shell package ID")
+	}
+
+	// Arm multi input on neutral PR-shell boundary.
+	if _, err := multi.Next(ctx); err != nil {
+		t.Fatalf("boundary multi.Next: %v", err)
+	}
+
+	sendStreamHello := func(cli net.Conn) *bufio.Reader {
+		t.Helper()
+		if _, wErr := io.WriteString(cli, `{"version":1,"session":12,"core":"fes.zx81","proof":"`+tokHex+`"}`+"\n"); wErr != nil {
+			t.Fatalf("write hello: %v", wErr)
+		}
+		r := bufio.NewReader(cli)
+		if w, rErr := r.ReadString('\n'); rErr != nil || strings.TrimSpace(w) != `{"ok":true}` {
+			t.Fatalf("welcome = (%q, %v)", w, rErr)
+		}
+		return r
+	}
+	sendFrame := func(cli net.Conn, fr protocol.InputFrame) {
+		t.Helper()
+		wire, encErr := protocol.EncodeInputFrame(fr)
+		if encErr != nil {
+			t.Fatalf("EncodeInputFrame: %v", encErr)
+		}
+		if _, wErr := cli.Write(wire); wErr != nil {
+			t.Fatalf("write frame: %v", wErr)
+		}
+	}
+
+	// Wrong ServerMonoNS on InputTypeTap must return InputFlagReceiptRejected.
+	cliBad, srvBad := net.Pipe()
+	badDone := make(chan error, 1)
+	go func() {
+		badDone <- bridge.ServeStream(ctx, 12, srvBad, nil)
+		_ = srvBad.Close()
+	}()
+	rBad := sendStreamHello(cliBad)
+	sendFrame(cliBad, protocol.InputFrame{
+		Header:       protocol.InputHeader{Type: protocol.InputTypePing, Flags: protocol.InputFlagTapProbe, Session: 12},
+		ClientMonoNS: 1,
+	})
+	rcpt, err := protocol.DecodeInputFrame(rBad, 4096)
+	if err != nil || rcpt.Header.Flags != protocol.InputFlagTapSupported {
+		t.Fatalf("tap probe receipt = (%+v, %v)", rcpt, err)
+	}
+	sendFrame(cliBad, protocol.InputFrame{
+		Header:       protocol.InputHeader{Type: protocol.InputTypeTap, Session: 12},
+		Seq:          1,
+		ClientMonoNS: 2,
+		ServerMonoNS: binding.Generation + 99,
+		Action:       1,
+		Code:         0x1013, // 'p'
+		Value:        protocol.InputTapHoldMS,
+	})
+	rcpt, err = protocol.DecodeInputFrame(rBad, 4096)
+	if err != nil || rcpt.Header.Flags&protocol.InputFlagReceiptRejected == 0 {
+		t.Fatalf("wrong-gen tap receipt = (%+v, %v), want rejected", rcpt, err)
+	}
+	_ = cliBad.Close()
+	<-badDone
+
+	// Valid InputTypeTap with binding.Generation delivers press & release via multi.Next -> GP bridge.
+	hw.mu.Lock()
+	hw.gpExchanges = nil
+	hw.mu.Unlock()
+	cliOK, srvOK := net.Pipe()
+	okDone := make(chan error, 1)
+	go func() {
+		okDone <- bridge.ServeStream(ctx, 12, srvOK, nil)
+		_ = srvOK.Close()
+	}()
+	rOK := sendStreamHello(cliOK)
+	sendFrame(cliOK, protocol.InputFrame{
+		Header:       protocol.InputHeader{Type: protocol.InputTypePing, Flags: protocol.InputFlagTapProbe, Session: 12},
+		ClientMonoNS: 10,
+	})
+	if rcpt, err = protocol.DecodeInputFrame(rOK, 4096); err != nil || rcpt.Header.Flags != protocol.InputFlagTapSupported {
+		t.Fatalf("ok tap probe = (%+v, %v)", rcpt, err)
+	}
+	sendFrame(cliOK, protocol.InputFrame{
+		Header:       protocol.InputHeader{Type: protocol.InputTypeTap, Session: 12},
+		Seq:          1,
+		ClientMonoNS: 11,
+		ServerMonoNS: binding.Generation,
+		Action:       1,
+		Code:         0x1013, // 'p'
+		Value:        protocol.InputTapHoldMS,
+	})
+	if rcpt, err = protocol.DecodeInputFrame(rOK, 4096); err != nil || rcpt.Header.Flags != 0 {
+		t.Fatalf("valid PR tap receipt = (%+v, %v)", rcpt, err)
+	}
+	_ = cliOK.Close()
+	<-okDone
+
+	if _, err := multi.Next(ctx); err != nil {
+		t.Fatalf("multi.Next after remote PR tap: %v", err)
+	}
+	hw.mu.Lock()
+	seenPress, seenRelease := false, false
+	for _, ex := range hw.gpExchanges {
+		if ex[0] == cg.FesComputerOpcodeKeyboardHid && ex[1] == 1 && ex[2] == 0x0008 {
+			seenPress = true
+		}
+		if seenPress && ex[0] == cg.FesComputerOpcodeKeyboardHid && ex[1] == 1 && ex[2] == 0 {
+			seenRelease = true
+		}
+	}
+	hw.mu.Unlock()
+	if !seenPress || !seenRelease {
+		t.Fatalf("remote PR tap missing GP press/release: press=%t release=%t exchanges=%v", seenPress, seenRelease, hw.gpExchanges)
+	}
+
+	// Stop to idle: Attach returns nil binding again.
+	if st, apiErr := target.Stop(ctx); apiErr != nil || st.State != protocol.StateIdle {
+		t.Fatalf("target.Stop st=%+v err=%v", st, apiErr)
+	}
+	if binding, err = bridge.Attach(ctx, agentapi.RemoteInputSpec{Session: 13, Token: tok, Core: "fes.zx81"}); err != nil || binding != nil {
+		t.Fatalf("Attach after stop_to_idle = (%+v, %v), want nil binding", binding, err)
 	}
 	if st, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "shutdown"}); apiErr != nil || st.Active {
 		t.Fatalf("shutdown st=%+v err=%v", st, apiErr)
