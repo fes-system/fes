@@ -130,10 +130,30 @@ void fes_nano_usb_service_sip(struct fes_nano_usb_service *s,uint64_t operation,
     int error=0;
     if (operation==FES_EMBEDDED_USB_ACQUIRE) {
         if (p->active) return;
+        uint64_t before_generation=p->generation;
         /* Reserve before the platform's first potentially mutating callback. */
         if (s->shared.valid) s->reservation=1;
         else b->device_lease=1;
         error=s->ops.acquire(p,s->owner,p->generation);
+        if (error==FES_NANO_USB_ERR_ABSENT && !p->active && !p->confirmed &&
+            !p->failed && p->generation==before_generation) {
+            if (s->shared.valid) s->reservation=0;
+            else {
+                struct fes_nano_bridge_snapshot observed;
+                b->device_lease=0;
+                if (fes_nano_bridges_observe(b,&observed)) {
+                    b->device_lease=1;
+                    fail(s);r[0]=FES_EMBEDDED_USB_ERROR;return;
+                }
+            }
+            if (healthy(s)) {
+                if (s->shared.valid) s->reservation=1;
+                else b->device_lease=1;
+                fail(s);r[0]=FES_EMBEDDED_USB_ERROR;return;
+            }
+            r[0]=FES_EMBEDDED_USB_NOT_READY;
+            return;
+        }
     } else if (operation==FES_EMBEDDED_USB_CONFIRM) {
         if (!p->active || p->confirmed) return;
         error=s->ops.confirm(p,s->owner,p->generation);

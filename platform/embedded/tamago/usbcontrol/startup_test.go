@@ -8,6 +8,7 @@ import (
 
 	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
 )
 
 // The existing RPC runs the actual C dispatcher, service and board policies.
@@ -121,5 +122,43 @@ func TestCanceledKnownAcquisitionRecordsStopWithoutDriver(t *testing.T) {
 	}
 	if _, known := failure.StopReceipt(); !known || !failure.StopAttempted() {
 		t.Fatal(failure)
+	}
+}
+
+func TestOpenBusAcquireNotReadyRetiresWithoutCallingFactory(t *testing.T) {
+	p := newRPC(t)
+	cpu := callerFunc(func(a [7]uint64) ([4]uint64, error) {
+		if a[1] == uint64(g.FesEmbeddedUsbAcquire) {
+			return [4]uint64{uint64(g.FesEmbeddedUsbNotReady), uint64(g.FesEmbeddedUsbTag) << 32, 0, 0}, nil
+		}
+		return p.Invoke(a)
+	})
+	c, err := New(context.Background(), cpu, 17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	factoryCalled := false
+	bus, err := OpenBus(context.Background(), c, func() (usb.BusHost, error) {
+		factoryCalled = true
+		return nil, nil
+	})
+	if bus == nil {
+		t.Fatal("expected retained BusHost wrapper on acquire NOT_READY")
+	}
+	if factoryCalled {
+		t.Fatal("factory must not be called when acquire returns NOT_READY")
+	}
+	var failure *StartupFailure
+	if !errors.As(err, &failure) || failure.Stage() != "acquire" || failure.StopAttempted() {
+		t.Fatalf("unexpected StartupFailure: %v", err)
+	}
+	if !errors.Is(err, ErrNotReady) || !errors.Is(err, ErrRetired) {
+		t.Fatalf("expected ErrNotReady and ErrRetired, got %v", err)
+	}
+	if _, valid := c.LastReceipt(); valid {
+		t.Fatal("client must be retired after acquire NOT_READY")
+	}
+	if closeErr := bus.Close(context.Background()); !errors.Is(closeErr, ErrNotReady) {
+		t.Fatalf("expected retained BusHost.Close to report ErrNotReady, got %v", closeErr)
 	}
 }
