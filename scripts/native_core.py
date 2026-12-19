@@ -18,7 +18,12 @@ simulations and tests run unchanged:
    and simulations are read like an in-tree family's.
 
 The output also gets ``native-core-assembly.json`` naming the repository,
-commit and ``fes_ref``: what a farm cell for the family is built from.
+commit and ``fes_ref``: what a farm cell for the family is built from. The
+output is then made a Git checkout with one deterministic commit (author and
+date fixed, message naming the family commit and ``fes_ref``) and ``origin``
+set to the family repository, so the producers' clean-source and provenance
+checks run on it unchanged. The same family commit and ``fes_ref`` always give
+the same assembled commit.
 """
 import argparse
 import io
@@ -82,6 +87,30 @@ def owned(path, family):
     return False
 
 
+def _repository(repo):
+    """A local repository path made absolute; URLs and scp-style remotes as given."""
+    text = str(repo)
+    if "://" not in text and not re.match(r"[^/]+@[^/:]+:", text) and Path(text).exists():
+        return str(Path(text).resolve())
+    return text
+
+
+def _commit_output(output, repo, commit, fes_ref):
+    """Make output a checkout with one deterministic commit and origin = the family repository."""
+    when = "1970-01-01T00:00:00+0000"
+    env = {"GIT_AUTHOR_NAME": "FES native core assembly", "GIT_AUTHOR_EMAIL": "assembly@fes-system.org",
+           "GIT_COMMITTER_NAME": "FES native core assembly", "GIT_COMMITTER_EMAIL": "assembly@fes-system.org",
+           "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when, "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_CONFIG_GLOBAL": "/dev/null", "PATH": "/usr/bin:/bin:/usr/local/bin"}
+    for args in (("init", "-q", "-b", "assembly", "."), ("add", "-A", "-f", "."),
+                 ("commit", "-q", "--no-gpg-sign", "-m", f"Assemble {repo} {commit} on fes {fes_ref}"),
+                 ("remote", "add", "origin", repo)):
+        result = subprocess.run(["git", *args], cwd=output, env=env, capture_output=True, check=False)
+        if result.returncode != 0:
+            raise AssemblyError(f"git {args[0]} in output: {result.stderr.decode(errors='replace').strip()}")
+    return _git("rev-parse", "HEAD", cwd=output).strip()
+
+
 def _family_tree(repo, commit, work):
     """Fetch repo at commit into work; return {path: mode} of its tree."""
     if not _COMMIT.fullmatch(commit):
@@ -138,7 +167,7 @@ def _list_family(registry_path, listed):
 
 def assemble(fes, repo, commit, output):
     """Assemble the family repository at commit into a fresh fes tree at output."""
-    fes, output = Path(fes).resolve(), Path(output)
+    fes, output, repo = Path(fes).resolve(), Path(output).resolve(), _repository(repo)
     if output.exists() and any(output.iterdir()):
         raise AssemblyError(f"{output}: output must be absent or empty")
     with tempfile.TemporaryDirectory(prefix="native-core-") as scratch:
@@ -184,9 +213,10 @@ def assemble(fes, repo, commit, output):
             if tree[source] == "100755":
                 path.chmod(0o755)
         _list_family(output / REGISTRY, f"{MISTEROSS}/{target}")
-    record = {"repository": str(repo), "commit": commit, "family": family_name,
+    record = {"repository": repo, "commit": commit, "family": family_name,
               "fes_ref": family["fes_ref"], "files": sorted(files.values())}
     (output / RECORD).write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    record["assembled_commit"] = _commit_output(output, repo, commit, family["fes_ref"])
     return record
 
 

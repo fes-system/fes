@@ -95,8 +95,28 @@ class NativeCoreTest(unittest.TestCase):
         self.assertEqual(registry["recipes"], [{"core_id": "fes.menu"}])
         rows = native_core.core_family.recipes({"families": registry["families"][1:]}, out)
         self.assertEqual(rows, [{"core_id": "fes.demo", "producer_script": "scripts/build_fes_demo_oss.py"}])
-        self.assertEqual(json.loads((out / native_core.RECORD).read_text()), record)
+        written = json.loads((out / native_core.RECORD).read_text())
+        self.assertEqual({**written, "assembled_commit": record["assembled_commit"]}, record)
         self.assertEqual((record["commit"], record["fes_ref"], record["family"]), (commit, self.fes_ref, "demo"))
+
+    def test_output_is_a_clean_deterministic_checkout(self):
+        repo, commit = self.family()
+        record, out = self.assemble(repo, commit)
+        git = lambda *args, cwd=out: subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()
+        self.assertEqual(git("status", "--porcelain", "--untracked-files=all"), "")
+        self.assertEqual(git("rev-parse", "HEAD"), record["assembled_commit"])
+        self.assertEqual(git("remote", "get-url", "--all", "origin"), str(repo.resolve()))
+        self.assertTrue(git("ls-tree", "HEAD", "--", "sources/misteross").startswith("040000 tree "))
+        self.assertIn(native_core.RECORD, git("ls-files"))
+        self.assertIn(commit, git("log", "-1", "--format=%s"))
+        # A relative repository path is the caller's, and the same inputs give the same commit.
+        here = os.getcwd()
+        os.chdir(repo.parent)
+        try:
+            again, _ = self.assemble(Path(repo.name), commit, self.root / "out-again")
+        finally:
+            os.chdir(here)
+        self.assertEqual(again["assembled_commit"], record["assembled_commit"])
 
     def test_registry_without_families_gains_the_list(self):
         fes = self.root / "fes"
