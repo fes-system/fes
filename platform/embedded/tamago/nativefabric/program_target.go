@@ -63,9 +63,13 @@ type TargetServiceOptions struct {
 	Input              agentapi.InputDiagnosticsProvider
 	RemoteInput        agentapi.RemoteInputController
 	DevInput           agentapi.DevelopmentInputController
-	HdmiPrShell        agentapi.HdmiPrShellController
-	HdmiPrShellStore   agentapi.HdmiPrShellStore
-	ContentPage        func() (port int, pin string)
+	HdmiPrShell         agentapi.HdmiPrShellController
+	HdmiPrShellStore    agentapi.HdmiPrShellStore
+	KitLeaseManager     *agentapi.KitLeaseManager
+	FlightDiag          *agentapi.FlightRecorder
+	FlightSnapshotStore agentapi.FlightSnapshotStore
+	OnKitReboot         func()
+	ContentPage         func() (port int, pin string)
 }
 
 // NewTargetService publishes the running native launcher on its controlled
@@ -97,6 +101,7 @@ func (s *ProgramService) NewTargetServiceWithOptions(endpoint agentapi.Endpoint,
 		Development:     controllableProgramTarget{programTarget: target},
 		HdmiPrShell:     opts.HdmiPrShell,
 		HdmiPrShellStore: opts.HdmiPrShellStore,
+		FlightDiag:      opts.FlightDiag,
 		ContentPage:     opts.ContentPage,
 		HDMI:            opts.HDMI,
 		Storage:         opts.Storage,
@@ -220,6 +225,32 @@ func (b *ProgramBackend) NewControllableTargetServiceWithOptions(endpoint agenta
 		programTarget: programTarget{b.service, bootOwner, bootID},
 		backend:       b,
 	}
+	flightDiag := opts.FlightDiag
+	if flightDiag == nil {
+		flightDiag = agentapi.NewFlightRecorder(agentapi.FlightRecorderConfig{
+			ConsoleLog: opts.ConsoleLog,
+			Store:      opts.FlightSnapshotStore,
+		})
+	}
+	leaseMgr := opts.KitLeaseManager
+	if leaseMgr == nil {
+		leaseMgr = agentapi.NewKitLeaseManager(agentapi.KitLeaseManagerConfig{
+			BootID: bootID,
+			Base:   controllableKitLease{target: target.programTarget, backend: b},
+			Events: flightDiag,
+			Cleanup: func(ctx context.Context) error {
+				st := target.Status()
+				if st.State == protocol.StateIdle {
+					return nil
+				}
+				_, apiErr := target.Stop(ctx)
+				if apiErr != nil {
+					return fmt.Errorf("%s: %s", apiErr.Code, apiErr.Message)
+				}
+				return nil
+			},
+		})
+	}
 	return agentapi.NewService(agentapi.ServiceConfig{
 		Endpoint:           endpoint,
 		Port:               config.Port,
@@ -229,6 +260,9 @@ func (b *ProgramBackend) NewControllableTargetServiceWithOptions(endpoint agenta
 		Packages:           opts.Packages,
 		Launcher:           target,
 		KitLease:           controllableKitLease{target: target.programTarget, backend: b},
+		KitLeaseManager:    leaseMgr,
+		FlightDiag:         flightDiag,
+		OnKitReboot:        opts.OnKitReboot,
 		ReadOnly:           false,
 		BootSwitch:         opts.BootSwitch,
 		OnBootSwitchReboot: opts.OnBootSwitchReboot,

@@ -155,40 +155,58 @@ func startProgramAgent(
 		if bootID == "" {
 			return func() {}, errors.New("native controllable agentapi requires non-empty boot ID")
 		}
+		triggerReboot := func(reason string) {
+			go func() {
+				time.Sleep(250 * time.Millisecond)
+				if lease != nil {
+					if err := lease.Quiesce(); err != nil && !errors.Is(err, sdhci.ErrQuiesced) {
+						fmt.Printf("FES_NATIVE_%s_REBOOT_WARN quiesce=%v\n", reason, err)
+					}
+				}
+				fmt.Printf("FES_NATIVE_%s_REBOOT\n", reason)
+				if err := de25nano.Reset(); err != nil {
+					fmt.Printf("FES_NATIVE_%s_REBOOT_WARN reset=%v\n", reason, err)
+				}
+			}()
+		}
+		var snapshotStore agentapi.FlightSnapshotStore
+		if programStorageCtrl != nil {
+			snapshotStore = programStorageCtrl
+		}
+		flightDiag := agentapi.NewFlightRecorder(agentapi.FlightRecorderConfig{
+			Now: func() time.Time {
+				if t, ok := de25nano.WallTime(); ok {
+					return t
+				}
+				return time.Now()
+			},
+			Store:      snapshotStore,
+			ConsoleLog: serial.ConsoleLog(),
+		})
 		svc, err = nativeProgramBackend.NewControllableTargetServiceWithOptions(iface, agentapi.Provisioning{
 			TargetID: spec.TargetID,
 			Token:    token,
 			Port:     spec.Port,
 		}, programNetworkBootOwner, bootID, nativefabric.TargetServiceOptions{
-			Packages:           pkgStore,
-			BootSwitch:         bootSwitch,
-			OnBootSwitchReboot: onBootSwitchReboot,
-			StorageExpander:    programStorageCtrl,
-			ConsoleLog:         serial.ConsoleLog(),
-			HDMI:               hdmiCtrl,
-			ContentPage:        contentPage,
-			Storage:            storageMetrics,
-			Watchdog:           wdtSup,
-			Clock:              de25nano.WallClock(),
-			SNTP:               sntpSyncer,
-			GIC:                g,
-			Input:              inputDiag,
-			RemoteInput:        remoteInput,
-			DevInput:           devInput,
-			OnDevReboot: func() {
-				go func() {
-					time.Sleep(250 * time.Millisecond)
-					if lease != nil {
-						if err := lease.Quiesce(); err != nil && !errors.Is(err, sdhci.ErrQuiesced) {
-							fmt.Printf("FES_NATIVE_DEV_REBOOT_WARN quiesce=%v\n", err)
-						}
-					}
-					fmt.Println("FES_NATIVE_DEV_REBOOT")
-					if err := de25nano.Reset(); err != nil {
-						fmt.Printf("FES_NATIVE_DEV_REBOOT_WARN reset=%v\n", err)
-					}
-				}()
-			},
+			Packages:            pkgStore,
+			BootSwitch:          bootSwitch,
+			OnBootSwitchReboot:  onBootSwitchReboot,
+			StorageExpander:     programStorageCtrl,
+			ConsoleLog:          serial.ConsoleLog(),
+			FlightDiag:          flightDiag,
+			FlightSnapshotStore: snapshotStore,
+			HDMI:                hdmiCtrl,
+			ContentPage:         contentPage,
+			Storage:             storageMetrics,
+			Watchdog:            wdtSup,
+			Clock:               de25nano.WallClock(),
+			SNTP:                sntpSyncer,
+			GIC:                 g,
+			Input:               inputDiag,
+			RemoteInput:         remoteInput,
+			DevInput:            devInput,
+			OnKitReboot:         func() { triggerReboot("KIT") },
+			OnDevReboot:         func() { triggerReboot("DEV") },
 		}, func(err error) {
 			fmt.Printf("FES_NATIVE_AGENT_ERROR err=%q\n", err)
 		})

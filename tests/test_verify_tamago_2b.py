@@ -28,6 +28,7 @@ def _mock_tamago_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, threa
         "dev": False,
         "unit0": "empty",
         "gen": 0,
+        "lease_token": "",
         "logs": "FES dual-boot: cleared one-shot next in FES/BOOT.CFG\nFES_NATIVE_AGENT_READY\n",
     }
 
@@ -87,15 +88,28 @@ def _mock_tamago_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, threa
                 return
             n = int(self.headers.get("Content-Length", "0"))
             body = self.rfile.read(n) if n > 0 else b""
+            if self.path == "/v1/kit/claim":
+                state["lease_token"] = "mock-lease-2b"
+                self._json(200, {"token": state["lease_token"], "status": {"state": "held", "generation": "g1"}})
+                return
+            if self.path == "/v1/kit/renew":
+                if not state["lease_token"] or self.headers.get("X-FogCast-Kit-Lease") != state["lease_token"]:
+                    self._json(403, {"error": {"code": "KIT_LEASE_REQUIRED"}})
+                    return
+                self._json(200, {"token": state["lease_token"], "status": {"state": "held", "generation": "g1"}})
+                return
+            if self.path == "/v1/development/core/inspect":
+                self._json(200, {"compatible": True, "package_id": pkg_id, "descriptor": {"core": {"id": "fes.zx81"}}})
+                return
+            if not state["lease_token"] or self.headers.get("X-FogCast-Kit-Lease") != state["lease_token"]:
+                self._json(403, {"error": {"code": "KIT_LEASE_REQUIRED"}})
+                return
             if self.path == "/v1/session/cpu-hdmi":
                 req = json.loads(body)
                 if req.get("action") not in ("status", "enable", "disable"):
                     self._json(400, {"error": {"code": "bad_request"}})
                     return
                 self._json(409, {"error": {"code": "conflict"}})
-                return
-            if self.path == "/v1/development/core/inspect":
-                self._json(200, {"compatible": True, "package_id": pkg_id, "descriptor": {"core": {"id": "fes.zx81"}}})
                 return
             if self.path == "/v1/development/core":
                 state["status"] = "active"

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"sync"
 	"time"
 
@@ -246,4 +247,33 @@ func (s *programStorageController) ExpandDataPartition(ctx context.Context) (hos
 		Action:  string(executedAction),
 		Storage: st,
 	}, nil
+}
+
+// WriteSnapshot implements agentapi.FlightSnapshotStore on writable FESDATA3 ext4.
+func (s *programStorageController) WriteSnapshot(ctx context.Context, relDir string, manifest []byte, artifacts map[string][]byte) (string, string, error) {
+	baseRel := path.Join("fogcast/evidence", relDir)
+	err := s.runExt4(ctx, func(runCtx context.Context, vol *ext4.Volume) error {
+		if err := vol.MkdirAll(runCtx, baseRel); err != nil {
+			return err
+		}
+		if len(artifacts) > 0 {
+			if err := vol.MkdirAll(runCtx, path.Join(baseRel, "paths")); err != nil {
+				return err
+			}
+			for relPath, data := range artifacts {
+				if err := vol.WriteFile(path.Join(baseRel, relPath), data); err != nil {
+					return err
+				}
+			}
+		}
+		if err := vol.WriteFile(path.Join(baseRel, "manifest.json"), manifest); err != nil {
+			return err
+		}
+		return vol.Sync()
+	})
+	if err != nil {
+		return "", "", err
+	}
+	dir := "/media/fat/" + baseRel
+	return dir, dir + "/manifest.json", nil
 }

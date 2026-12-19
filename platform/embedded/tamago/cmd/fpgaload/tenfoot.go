@@ -321,10 +321,28 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			serialPlatform.RequestReboot()
 		}()
 	}
+	targetOpts.OnKitReboot = func() {
+		go func() {
+			time.Sleep(250 * time.Millisecond)
+			fmt.Println("FES_NATIVE_KIT_REBOOT")
+			serialPlatform.RequestReboot()
+		}()
+	}
 	if programStorageCtrl != nil {
 		programStorageCtrl.setRuntime(programService, lease)
 		targetOpts.StorageExpander = programStorageCtrl
+		targetOpts.FlightSnapshotStore = programStorageCtrl
 	}
+	targetOpts.FlightDiag = agentapi.NewFlightRecorder(agentapi.FlightRecorderConfig{
+		Now: func() time.Time {
+			if t, ok := de25nano.WallTime(); ok {
+				return t
+			}
+			return time.Now()
+		},
+		Store:      targetOpts.FlightSnapshotStore,
+		ConsoleLog: serial.ConsoleLog(),
+	})
 	var bootSwitch *programBootSwitcher
 	if programWritableVol != nil {
 		bootSwitch = newProgramBootSwitcher(
