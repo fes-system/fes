@@ -49,31 +49,25 @@ module fes_x87_fast #(
     logic subtract;
 
     function automatic logic [6:0] leading_zeroes(input logic [66:0] x);
-        logic found;
-        logic [6:0] n;
-        found = 0;
-        n = 7'd67;
-        for (int i = 66; i >= 0; i--)
-            if (!found && x[i]) begin
-                found = 1;
-                n = 7'(66-i);
-            end
-        return n;
+        if (x[66]) return 7'd0;
+        if (x[65]) return 7'd1;
+        if (x[64]) return 7'd2;
+        if (x[63:0] == 64'd0) return 7'd67;
+        return 7'd3 + {1'b0, normalization_shift(x[63:0])};
     endfunction
 
     // Comparisons use all 64 operand bits, independently of precision control.
     // Zero needs explicit handling: its unpacked exponent is immaterial.
     function automatic logic [2:0] compare_finite(
-        input logic [79:0] a, b,
         input unpack_t a_unpacked, b_unpacked
     );
         logic magnitude_less, equal_value;
-        equal_value = (is_zero(a) && is_zero(b)) ||
+        equal_value = (a_unpacked.is_zero && b_unpacked.is_zero) ||
             (a_unpacked.sign == b_unpacked.sign &&
              a_unpacked.exponent == b_unpacked.exponent &&
              a_unpacked.significand == b_unpacked.significand);
-        magnitude_less = is_zero(a) ? !is_zero(b) :
-            (!is_zero(b) &&
+        magnitude_less = a_unpacked.is_zero ? !b_unpacked.is_zero :
+            (!b_unpacked.is_zero &&
              (a_unpacked.exponent < b_unpacked.exponent ||
               (a_unpacked.exponent == b_unpacked.exponent &&
                a_unpacked.significand < b_unpacked.significand)));
@@ -87,15 +81,15 @@ module fes_x87_fast #(
         ua = req.ua;
         ub = req.ub;
         b_sign = ub.sign ^ (req.op == OP_SUB);
-        a_larger = is_zero(req.b) ||
-            (!is_zero(req.a) &&
+        a_larger = ub.is_zero ||
+            (!ua.is_zero &&
              (ua.exponent > ub.exponent ||
               (ua.exponent == ub.exponent && ua.significand >= ub.significand)));
         large_sig = a_larger ? ua.significand : ub.significand;
         small_sig = a_larger ? ub.significand : ua.significand;
         // A zero operand may have an arbitrary unpacked exponent. It must
         // never cause a backwards shift of the nonzero operand.
-        distance = (is_zero(req.a) || is_zero(req.b)) ? 18'd0 :
+        distance = (ua.is_zero || ub.is_zero) ? 18'd0 :
             18'(a_larger ? ua.exponent - ub.exponent : ub.exponent - ua.exponent);
         subtract = ua.sign != b_sign;
 
@@ -111,44 +105,44 @@ module fes_x87_fast #(
             decoded.exponent = ua.exponent + ub.exponent - 18'sd16383;
         end
 
-        if (is_unsupported(req.a) || is_unsupported(req.b) ||
-            is_nan(req.a) || is_nan(req.b)) begin
+        if (ua.is_unsupported || ub.is_unsupported ||
+            ua.is_nan || ub.is_nan) begin
             decoded.special = 1;
-            decoded.value = nan_value(req.a, req.b);
-            decoded.flags[0] = is_unsupported(req.a) || is_unsupported(req.b) ||
-                is_snan(req.a) || is_snan(req.b) || req.op == OP_CMP;
+            decoded.value = nan_value_u(ua, ub);
+            decoded.flags[0] = ua.is_unsupported || ub.is_unsupported ||
+                is_snan_u(ua) || is_snan_u(ub) || req.op == OP_CMP;
             if (req.op == OP_CMP || req.op == OP_UCMP) begin
                 decoded.value = 0;
                 decoded.cc = 3'b111;
             end
         end else begin
-            decoded.flags[1] = is_denormal(req.a) || is_denormal(req.b);
+            decoded.flags[1] = ua.is_denormal || ub.is_denormal;
             if (req.op == OP_CMP || req.op == OP_UCMP) begin
                 decoded.special = 1;
-                decoded.cc = compare_finite(req.a, req.b, ua, ub);
+                decoded.cc = compare_finite(ua, ub);
             end else if (req.op == OP_MUL) begin
-                if ((is_inf(req.a) && is_zero(req.b)) ||
-                    (is_inf(req.b) && is_zero(req.a))) begin
+                if ((ua.is_inf && ub.is_zero) ||
+                    (ub.is_inf && ua.is_zero)) begin
                     decoded.special = 1;
                     decoded.value = 80'hffffc000000000000000;
                     decoded.flags = 6'b000001;
-                end else if (is_inf(req.a) || is_inf(req.b)) begin
+                end else if (ua.is_inf || ub.is_inf) begin
                     decoded.special = 1;
                     decoded.value = {decoded.sign, 15'h7fff, 64'h8000000000000000};
-                end else if (is_zero(req.a) || is_zero(req.b)) begin
+                end else if (ua.is_zero || ub.is_zero) begin
                     decoded.special = 1;
                     decoded.value = {decoded.sign, 79'd0};
                 end
-            end else if (is_inf(req.a) || is_inf(req.b)) begin
+            end else if (ua.is_inf || ub.is_inf) begin
                 decoded.special = 1;
-                if (is_inf(req.a) && is_inf(req.b) && subtract) begin
+                if (ua.is_inf && ub.is_inf && subtract) begin
                     decoded.value = 80'hffffc000000000000000;
                     decoded.flags = 6'b000001;
                 end else begin
-                    decoded.value = {is_inf(req.a) ? ua.sign : b_sign,
+                    decoded.value = {ua.is_inf ? ua.sign : b_sign,
                                      15'h7fff, 64'h8000000000000000};
                 end
-            end else if (is_zero(req.a) && is_zero(req.b)) begin
+            end else if (ua.is_zero && ub.is_zero) begin
                 decoded.special = 1;
                 decoded.value = {subtract ? req.rc == 2'b01 : ua.sign, 79'd0};
             end

@@ -50,7 +50,8 @@
 module fes_x87_core #(
     parameter bit PIPELINED = 1'b1,
     parameter bit SHORT_NORMALIZE = 1'b0,
-    parameter bit NORMAL_BYPASS = 1'b0
+    parameter bit NORMAL_BYPASS = 1'b0,
+    parameter bit SERIAL_DENORM = !PIPELINED
 ) (
     input  logic clk, reset, flush,
     // Admission. `ext_ready` is the consumer's own back pressure: the
@@ -70,28 +71,21 @@ module fes_x87_core #(
     output fes_x87_pkg::raw_t raw
 );
     import fes_x87_pkg::*;
-    request_t request, encoded, normalized;
-    logic [5:0] shift_a, shift_b;
-    // This is the external request timing boundary. Let Quartus retime the
-    // arithmetic stages, but keep normalization behind the captured request.
-    (* preserve, dont_retime *) request_t dispatch;
+    request_t normalized;
     raw_t fast_raw, slow_raw;
     logic fast_valid, slow_valid, slow_ready;
-    logic accept, is_slow, dispatch_valid, encoded_valid, normalized_valid;
+    logic accept, is_slow, normalized_valid;
     logic normalized_slow, slow_reserved;
+    logic serial_busy;
     if (NORMAL_BYPASS && !SHORT_NORMALIZE) begin : g_bypass_needs_short
         $error("NORMAL_BYPASS needs SHORT_NORMALIZE");
     end
-    // The data takes the bypass whenever the capture stage is empty; only
-    // the valid bits see the request itself.
-    wire bypass_open = NORMAL_BYPASS && !dispatch_valid;
-    wire bypass = bypass_open && accept && req_a[63] && req_b[63];
 
     assign is_slow = req_op == OP_DIV || req_op == OP_SQRT;
     assign normalized_slow = normalized.op == OP_DIV || normalized.op == OP_SQRT;
     // Reserve the slow lane from admission through completion arbitration,
     // including every registered front-end stage before its busy bit rises.
-    assign req_ready = !reset && !flush && ext_ready && req_op != 3'd7 &&
+    assign req_ready = !reset && !flush && ext_ready && !serial_busy && req_op != 3'd7 &&
         (!is_slow || (slow_ready && !slow_reserved));
     assign accept = req_valid && req_ready;
     // The fast lane wins the single result port; a waiting slow result takes
@@ -99,16 +93,7 @@ module fes_x87_core #(
     // the slow lane starving, so it is the consumer's to supply.
     assign raw_valid = (fast_valid || slow_valid) && !reset && !flush;
     assign raw = fast_valid ? fast_raw : slow_raw;
-    always_comb begin
-        request.op = op_t'(req_op);
-        request.a = req_a;
-        request.b = req_b;
-        request.pc = req_pc;
-        request.rc = req_rc;
-        request.slot = req_slot;
-        request.ua = '0;
-        request.ub = '0;
-    end
+
     fes_x87_fast #(.PIPELINED(PIPELINED)) fast (
         .clk, .reset, .flush, .in_valid(normalized_valid && !normalized_slow), .req(normalized),
         .out_valid(fast_valid), .res(fast_raw)
@@ -121,45 +106,126 @@ module fes_x87_core #(
     function automatic logic signed [17:0] biased(input logic [14:0] field);
         return field == 0 ? 18'sd1 : $signed({3'd0,field});
     endfunction
-    // The request and shifts the normalizing stage applies.
-    // A bypassing request joins after the shifters, which only a staged
-    // request needs.
-    request_t staged, aligning;
-    logic [5:0] apply_a, apply_b;
-    always_comb begin
-        staged = SHORT_NORMALIZE ? dispatch : encoded;
-        aligning = bypass_open ? request : staged;
-        apply_a = SHORT_NORMALIZE ? normalization_shift(dispatch.a[63:0]) : shift_a;
-        apply_b = SHORT_NORMALIZE ? normalization_shift(dispatch.b[63:0]) : shift_b;
-    end
-    always_ff @(posedge clk) begin
-        // Isolate virtual/CPU request wiring from unpacking and classification.
-        // Only valid is reset; operands need no enable or reset fanout.
-        dispatch <= request;
-        // Normalize once for both lanes: encode the shift, then apply it.
-        encoded <= dispatch;
-        shift_a <= normalization_shift(dispatch.a[63:0]);
-        shift_b <= normalization_shift(dispatch.b[63:0]);
-        normalized <= aligning;
-        normalized.ua.sign <= aligning.a[79];
-        normalized.ub.sign <= aligning.b[79];
-        normalized.ua.significand <= bypass_open ? request.a[63:0] : staged.a[63:0] << apply_a;
-        normalized.ub.significand <= bypass_open ? request.b[63:0] : staged.b[63:0] << apply_b;
-        normalized.ua.exponent <= bypass_open ? biased(request.a[78:64]) :
-            biased(staged.a[78:64]) - $signed({12'd0,apply_a});
-        normalized.ub.exponent <= bypass_open ? biased(request.b[78:64]) :
-            biased(staged.b[78:64]) - $signed({12'd0,apply_b});
-        if (reset || flush) begin
-            dispatch_valid <= 0;
-            encoded_valid <= 0;
-            normalized_valid <= 0;
-            slow_reserved <= 0;
-        end else begin
-            dispatch_valid <= accept && !bypass;
-            encoded_valid <= dispatch_valid;
-            normalized_valid <= bypass || (SHORT_NORMALIZE ? dispatch_valid : encoded_valid);
-            if (slow_valid && !fast_valid) slow_reserved <= 0;
-            if (accept && is_slow) slow_reserved <= 1;
+
+    generate
+        if (SERIAL_DENORM) begin : g_serial
+            // Non-pipelined consumers normalize extended denormals serially
+            // with one 8/1-bit shifter instead of two 64-bit LZCs and barrel
+            // shifters. Normal operands still take the zero-cycle bypass.
+            request_t request;
+            (* preserve, dont_retime *) request_t dispatch;
+            logic dispatch_valid;
+            wire bypass_open = NORMAL_BYPASS && !dispatch_valid;
+            wire bypass = bypass_open && accept && req_a[63] && req_b[63];
+            wire op_needs_norm = (dispatch.op != OP_CMP) && (dispatch.op != OP_UCMP);
+            wire need_norm_a = dispatch_valid && op_needs_norm && dispatch.ua.is_denormal && !dispatch.ua.significand[63];
+            wire need_norm_b = dispatch_valid && op_needs_norm && (dispatch.op != OP_SQRT) &&
+                               dispatch.ub.is_denormal && !dispatch.ub.significand[63];
+            assign serial_busy = need_norm_a || need_norm_b;
+            wire [63:0] norm_sig = need_norm_a ? dispatch.ua.significand : dispatch.ub.significand;
+            wire signed [17:0] norm_exp = need_norm_a ? dispatch.ua.exponent : dispatch.ub.exponent;
+            wire shift_byte = norm_sig[63:56] == 8'd0;
+            wire [63:0] norm_sig_next = shift_byte ? {norm_sig[55:0], 8'd0} : {norm_sig[62:0], 1'b0};
+            wire signed [17:0] norm_exp_next = norm_exp - (shift_byte ? 18'sd8 : 18'sd1);
+            always_comb begin
+                request.op = op_t'(req_op);
+                request.pc = req_pc;
+                request.rc = req_rc;
+                request.slot = req_slot;
+                request.ua = make_unpack(req_a, req_a[63:0], biased(req_a[78:64]));
+                request.ub = make_unpack(req_b, req_b[63:0], biased(req_b[78:64]));
+            end
+            always_ff @(posedge clk) begin
+                if (serial_busy) begin
+                    if (need_norm_a) begin
+                        dispatch.ua.significand <= norm_sig_next;
+                        dispatch.ua.exponent <= norm_exp_next;
+                    end else begin
+                        dispatch.ub.significand <= norm_sig_next;
+                        dispatch.ub.exponent <= norm_exp_next;
+                    end
+                end else begin
+                    dispatch <= request;
+                end
+                normalized <= bypass_open ? request : dispatch;
+                if (reset || flush) begin
+                    dispatch_valid <= 1'b0;
+                    normalized_valid <= 1'b0;
+                    slow_reserved <= 1'b0;
+                end else begin
+                    if (!serial_busy) begin
+                        dispatch_valid <= accept && !bypass;
+                        normalized_valid <= bypass || dispatch_valid;
+                    end else begin
+                        normalized_valid <= 1'b0;
+                    end
+                    if (slow_valid && !fast_valid) slow_reserved <= 1'b0;
+                    if (accept && is_slow) slow_reserved <= 1'b1;
+                end
+            end
+        end else begin : g_parallel
+            typedef struct packed {
+                op_t op;
+                logic [79:0] a, b;
+                logic [1:0] pc, rc;
+                logic [3:0] slot;
+            } raw_request_t;
+            raw_request_t request, encoded, staged, aligning;
+            (* preserve, dont_retime *) raw_request_t dispatch;
+            logic [5:0] shift_a, shift_b, apply_a, apply_b;
+            logic dispatch_valid, encoded_valid;
+            assign serial_busy = 1'b0;
+            // The data takes the bypass whenever the capture stage is empty; only
+            // the valid bits see the request itself.
+            wire bypass_open = NORMAL_BYPASS && !dispatch_valid;
+            wire bypass = bypass_open && accept && req_a[63] && req_b[63];
+            always_comb begin
+                request.op = op_t'(req_op);
+                request.a = req_a;
+                request.b = req_b;
+                request.pc = req_pc;
+                request.rc = req_rc;
+                request.slot = req_slot;
+                staged = SHORT_NORMALIZE ? dispatch : encoded;
+                aligning = bypass_open ? request : staged;
+                apply_a = SHORT_NORMALIZE ? normalization_shift(dispatch.a[63:0]) : shift_a;
+                apply_b = SHORT_NORMALIZE ? normalization_shift(dispatch.b[63:0]) : shift_b;
+            end
+            always_ff @(posedge clk) begin
+                // Isolate virtual/CPU request wiring from unpacking and classification.
+                // Only valid is reset; operands need no enable or reset fanout.
+                dispatch <= request;
+                // Normalize once for both lanes: encode the shift, then apply it.
+                encoded <= dispatch;
+                shift_a <= normalization_shift(dispatch.a[63:0]);
+                shift_b <= normalization_shift(dispatch.b[63:0]);
+                normalized.op <= aligning.op;
+                normalized.pc <= aligning.pc;
+                normalized.rc <= aligning.rc;
+                normalized.slot <= aligning.slot;
+                normalized.ua <= make_unpack(
+                    aligning.a,
+                    bypass_open ? request.a[63:0] : staged.a[63:0] << apply_a,
+                    bypass_open ? biased(request.a[78:64]) :
+                                  biased(staged.a[78:64]) - $signed({12'd0, apply_a}));
+                normalized.ub <= make_unpack(
+                    aligning.b,
+                    bypass_open ? request.b[63:0] : staged.b[63:0] << apply_b,
+                    bypass_open ? biased(request.b[78:64]) :
+                                  biased(staged.b[78:64]) - $signed({12'd0, apply_b}));
+                if (reset || flush) begin
+                    dispatch_valid <= 1'b0;
+                    encoded_valid <= 1'b0;
+                    normalized_valid <= 1'b0;
+                    slow_reserved <= 1'b0;
+                end else begin
+                    dispatch_valid <= accept && !bypass;
+                    encoded_valid <= dispatch_valid;
+                    normalized_valid <= bypass || (SHORT_NORMALIZE ? dispatch_valid : encoded_valid);
+                    if (slow_valid && !fast_valid) slow_reserved <= 1'b0;
+                    if (accept && is_slow) slow_reserved <= 1'b1;
+                end
+            end
         end
-    end
+    endgenerate
 endmodule
