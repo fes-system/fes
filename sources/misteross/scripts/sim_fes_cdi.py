@@ -17,6 +17,7 @@ CPU = ('fes_68070.sv', 'fes_68070_onchip.sv', 'fes_68070_timer.sv', 'fes_68070_u
 # case: (top module, RTL, bench)
 BENCHES = {
     'mcd212': ('cdi_mcd212', (RTL / 'cdi_mcd212.sv', RTL / 'cdi_mcd212_control.sv', RTL / 'cdi_mcd212_picture.sv'), 'mcd212_tb.cpp'),
+    'fmv_idct': ('cdi_fmv_idct', (RTL / 'cdi_fmv_idct.sv',), 'fmv_idct_tb.cpp'),
     'm48t08': ('cdi_m48t08', (RTL / 'cdi_m48t08.sv',), 'm48t08_tb.cpp'),
     'hc05i8_host': ('cdi_hc05i8_host', (RTL / 'cdi_hc05i8_host.sv',), 'hc05i8_host_tb.cpp'),
     'slave': ('cdi_slave', (RTL / 'cdi_slave.sv', RTL / 'cdi_hc05i8_host.sv'), 'slave_tb.cpp'),
