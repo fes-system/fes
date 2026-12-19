@@ -210,8 +210,14 @@ class FrameStatusTests(unittest.TestCase):
         self.shell = m.table_module(m.PORT_SHELL_TABLE, 'de25_mister_shell_signoff_frame_status')
         self.by_name = {basis['name']: basis for basis in self.shell.BASES}
 
+    # The DDRAM Gray pointers' held-bundle exceptions are reported in some
+    # fits and not others (0..6 rows each); no other shell basis may be absent.
+    DDRAM = ('ddram-pointer-hold-multicycle', 'ddram-pointer-max-delay-no-min')
+
     def test_only_the_frame_status_crossings_may_be_absent(self):
-        self.assertEqual({b['name'] for b in self.shell.BASES if 'minimum' in b}, set(self.NAMES))
+        self.assertEqual({b['name'] for b in self.shell.BASES if 'minimum' in b}, set(self.NAMES + self.DDRAM))
+        for name in self.DDRAM:
+            self.assertEqual((self.by_name[name]['minimum'], self.by_name[name]['count']), (0, 6))
         for name in self.NAMES:
             self.assertEqual((self.by_name[name]['minimum'], self.by_name[name]['count']), (0, 1))
 
