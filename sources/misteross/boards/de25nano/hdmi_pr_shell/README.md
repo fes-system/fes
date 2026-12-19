@@ -177,6 +177,27 @@ Adds `sg1000` (`0xc003000c`, `fes.sg1000`, `fes.application` `1.0` `caps=0x0036`
 | `persona_coleco_b2` | `0xc003000d` | `fes.coleco` (`persona_coleco.rbf`, `946,176` B, 8 KiB reset ROM + 32 KiB `fes.media.blob`/`blob-stream`) | `19` | `0` | `1` | `+0.002 ns` |
 | `persona_sms_b2` | `0xc003000e` | `fes.sms` (`persona_sms.rbf`, `1,011,712` B, 32 KiB `fes.media.blob`/`blob-stream` + Mode 4 VDP) | `19` | `0` | `1` | `+0.002 ns` |
 
+### 14-Persona Sealed Build with HDMI I2S Audio (`bc8a028b5a39acdf362747d53dfbed4e`)
+Wires `machine_pll` (`CLOCK1_50` -> `12.288 MHz` `outclk_1`) and `fes_de25_machine_audio` in `pr_base_b2` to `mux_latched_audio` and `{HDMI_MCLK, HDMI_SCLK, HDMI_LRCLK, HDMI_I2S}` (preserving `INTERFACE_SPEC`, `CLOCK_RESET_SPEC`, and all frozen DE25 audio RTL/IP files; `#619`), sealed with Quartus Prime Pro `26.3.0 Build 114` (`format: 2`, `package_timing_admission: true`, `control_build_id=447424b3e0680408a19fa14b8e3b6764`, `package_id=70a2f4debb9c226ed4861f01fd42353331664844fdd42f6879447556cfdd3a77`, `root_qdb_sha256=66423df890aa98a85b5215258a9314d6e9e4cadd740cc81dda13cf0c9a5a947f`, `pof0=0x01000000` / `b4039267b8b3a39a5520ad04ec10cb8a114f31d40cc71bc13222e62b8634a728`, `100.00%` static `root_partition` reuse, `0/24` negative STA rows across all 15 revisions, `--verify` & `--verify-archive` clean, `de25-hdmi-pr-shell-14p.fhshell` SHA-256 `32ffb9f0b0a4b325330863464832035fc66749efa17a66594f2520d344762c1a`):
+
+| Revision | Persona ID | Core / Role | `sta_rows` | Negative STA Rows | Critical Warnings | Worst STA Slack |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `pr_base_b2` | — | static base (`shell.core.rbf`, `1,368,064` B) | `24` | `0` | `0` | `+0.003 ns` |
+| `persona_idle_b2` | `0xc0030001` | `fes.menu` (`persona_idle.rbf`, `712,704` B) | `24` | `0` | `0` | `+0.003 ns` |
+| `persona_zx81_b2` | `0xc0030002` | `fes.zx81` (`persona_zx81.rbf`, `1,052,672` B) | `24` | `0` | `1` | `+0.003 ns` |
+| `persona_486sx_b2` | `0xc0030003` | `fes.pc386` (`persona_486sx.rbf`, `3,432,448` B, 256 MiB HPS window) | `24` | `0` | `6` | `+0.002 ns` |
+| `persona_pong_b2` | `0xc0030004` | `fes.pong` (`persona_pong.rbf`, `757,760` B) | `24` | `0` | `1` | `+0.003 ns` |
+| `persona_riscv_b2` | `0xc0030005` | `fes.riscv` (`persona_riscv.rbf`, `864,256` B) | `24` | `0` | `1` | `+0.003 ns` |
+| `persona_spectrum_b2` | `0xc0030006` | `fes.spectrum` (`persona_spectrum.rbf`, `1,105,920` B, 16 KiB ROM + 128 KiB M20K store) | `24` | `0` | `1` | `+0.003 ns` |
+| `persona_c64_b2` | `0xc0030007` | `fes.c64` (`persona_c64.rbf`, `1,433,600` B, 36 KiB ROM + 174,848 B M20K D64 store) | `24` | `0` | `1` | `+0.003 ns` |
+| `persona_pcxt_b2` | `0xc0030008` | `fes.pcxt-dos` (`persona_pcxt.rbf`, `1,404,928` B, 73,728 B ROM + HPS DDR window) | `24` | `0` | `1` | `+0.003 ns` |
+| `persona_atari_st_b2` | `0xc0030009` | `fes.atari-st` (`persona_atari_st.rbf`, `1,392,640` B, 192 KiB ROM + HPS DDR window/floppy) | `24` | `0` | `2` | `+0.001 ns` |
+| `persona_apple2_b2` | `0xc003000a` | `fes.apple2` (`persona_apple2.rbf`, `987,136` B, 16 KiB ROM + 143,360 B M20K Disk II store) | `24` | `0` | `1` | `+0.003 ns` |
+| `persona_pc286_b2` | `0xc003000b` | `fes.pc286` (`persona_pc286.rbf`, `2,039,808` B, 96 KiB M20K ROM + HPS DDR window + paged ATA) | `24` | `0` | `2` | `+0.003 ns` |
+| `persona_sg1000_b2` | `0xc003000c` | `fes.sg1000` (`persona_sg1000.rbf`, `962,560` B, 16 KiB `fes.media.blob` + M20K VDP/media RAM) | `24` | `0` | `1` | `+0.003 ns` |
+| `persona_coleco_b2` | `0xc003000d` | `fes.coleco` (`persona_coleco.rbf`, `946,176` B, 8 KiB reset ROM + 32 KiB `fes.media.blob`/`blob-stream`) | `24` | `0` | `1` | `+0.003 ns` |
+| `persona_sms_b2` | `0xc003000e` | `fes.sms` (`persona_sms.rbf`, `1,011,712` B, 32 KiB `fes.media.blob`/`blob-stream` + Mode 4 VDP) | `24` | `0` | `1` | `+0.000 ns` |
+
 ## Live DE25-Nano Hardware Acceptance (`de25-cbl` / `TRWU8CBL`)
 Verified live on `de25-cbl` at code commit `1d9134ab1` using `de25-hdmi-pr-shell` against
 the sealed 5-persona bundle (`--verify-only` + `--run-cycle` with persistent 720p60 scanout
@@ -196,6 +217,10 @@ Milestone #3 (`.fhshell` packaging, Ed25519 signing/trust policy, trusted-root `
 Live interactive persona driver and Protocol 2 acceptance verified on `de25-cbl` (`TRWU8CBL`) at code commit `ed2818e85`:
 - `De25HdmiPrShellSession` attaches `FesGpCoreDriver`, runs `ZeroPc386GuestMemory` + `SetWallClock` for `486sx`, exposes `ActiveFesGpDriver()` / `ReportPc386Floppies()` / `NativeInputSession` / `NativeHardware` capabilities (`de25-hdmi-pr-shell-v1`), populates Protocol 2 `active_package` (`volatile`) and `capabilities.active_interfaces` / `media_units` (withholding unwired `fes.video.session-display`), and flushes unsaved state (`FlushSave()`) before switching or shutting down an active persona so `mister-agent` and `fogcast-api` reconcile `GET /api/v1/session` to `active` (`runtime_input.kind=described`).
 - Verified end-to-end across all 5 personas (`hot_swap_count=5`, MS2109 HDMI captures for all 6 states + `stop_to_idle` + `shutdown`): `zx81` (`fes.zx81`, live `set_keyboard_hid` typing `NEW BL`, `set_controller`, unit-0 tape `insert_media`/`eject_media`), `486sx` (`fes.pc386`, 256 MiB HPS window, paged ATA unit-0 `1 MiB..2048 MiB`, `fes.fabric.de25-ata-paged` + `fes.fabric.de25-hps-window`, `set_keyboard_hid`, `send_mouse_relative`, live Bochs VGABios/BIOS POST), `pong` (`fes.pong`, `fes.simple-game` `1.0`), and `riscv` (`fes.riscv`, `fes.application` `1.0`), followed by byte-exact stock restore and `scripts/de25_restore.py` **21/21 PASS**.
+
+HDMI I2S audio acceptance (`#619`) verified live on `de25-j8g` (`TRWU8J8G`) inside TamaGo (`--pr-shell`, commit `de416ad56`, `hw:CARD=MS2109,DEV=0` capture via `AudioRecorder("D25")`):
+- `idle`: `39` windows (3 s); after window 0's MS2109 stream startup click (`851.1` RMS), windows `1..38` are all `0.0` RMS (`silent: true`, `mean_db=-47.7`, `max_db=-10.2`).
+- `spectrum` (`440.92 Hz` Z80 beeper ROM): `49` windows (4 s); `judge_audio` **PASS** (`440.0 Hz` held `4.8 s`, mean `440.62 Hz`, range `440.0–445.0 Hz`, RMS `5257.1–5270.9`, mean `5262.9`, `mean_db=-15.9`, `max_db=-12.3`), distinct HDMI frame, clean `shutdown -> 200`, `DELETE -> 204`, `reboot -> 202`, `0` panics, and verified restore (`de25_restore` **21/21**, `syssmoke` **11/11**).
 
 ## Sealed Producer & Verifier
 Build and verify sealed `HPS FIRST` static base + `slot0` persona bundles using
