@@ -41,7 +41,7 @@ module pcp5_cached_exec (
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low(5'd0),.scalar_meta_bytes(),
 `endif
-        .insn_bytes(window_bytes),.insn_count(window_count),.insn_window(),.insn_extent(),
+        .insn_bytes(window_bytes),.insn_count(window_count),.insn_head_line(),.insn_ahead_line(),.insn_extent(),
         .insn_any(),.insn_full(),.insn_locked(window_locked),.insn_held_count(),
         .arriving_head(),.arriving_ahead(),.arriving_line(),.ahead_held(),.held_lines()
     );
@@ -79,7 +79,9 @@ endmodule
 
 // Tag both lookahead lines by physical address. The selected execution
 // owner supplies the translated address for each side of a line boundary.
-module pcp5_fetch_window (
+module pcp5_fetch_window #(
+    parameter bit LOCK_BYTES = 1
+) (
     input logic clk, reset,
     input logic [31:0] pc,
     input logic [27:0] head, ahead,
@@ -112,7 +114,8 @@ module pcp5_fetch_window (
     output logic [4:0] insn_count,
     // The bytes at pc as the lines stand now, held operand or not, and
     // how many of them are fetched.
-    output logic [247:0] insn_window,
+    output logic [127:0] insn_head_line,
+    output logic [127:0] insn_ahead_line,
     output logic [5:0] insn_extent,
     output logic insn_any, insn_full, insn_locked,
     output logic [4:0] insn_held_count,
@@ -145,22 +148,35 @@ module pcp5_fetch_window (
                          !have_ahead ? ahead : after_ahead;
     always_ff @(posedge clk) looked_line <= lookup_line;
     wire [255:0] stream = {line_buf[!bank],line_buf[bank]};
-    wire [247:0] window = 248'(stream >> {pc[3:0],3'b000});
+    wire [127:0] window = 128'(stream >> {pc[3:0],3'b000});
     wire [5:0] window_extent = !have_head ? 6'd0 :
                                (have_ahead ? 6'd32 : 6'd16) - {2'b0,pc[3:0]};
     wire [4:0] window_count = window_extent >= 6'd16 ? 5'd16 : window_extent[4:0];
     wire window_full = have_head && (have_ahead || pc[3:0] == 0);
     logic locked;
-    logic [127:0] locked_bytes;
     logic [4:0] locked_count;
-    assign insn_bytes = locked ? locked_bytes : window[127:0];
 `ifdef PCP5_HIGH_CLOCK
     // The physical banks form a circular 32-byte sequence. A nine-byte
     // metadata tap starting in bank 1 may wrap into the low bytes of bank 0.
     wire [319:0] scalar_ring = {line_buf[0][63:0],line_buf[1],line_buf[0]};
     wire [71:0] scalar_meta_window = 72'(scalar_ring >> {scalar_fetch_low,3'b000});
-    assign scalar_meta_bytes = locked ? locked_bytes[71:0] : scalar_meta_window;
 `endif
+    if (LOCK_BYTES) begin : hold_bytes
+        logic [127:0] locked_bytes;
+        assign insn_bytes = locked ? locked_bytes : window;
+`ifdef PCP5_HIGH_CLOCK
+        assign scalar_meta_bytes = locked ? locked_bytes[71:0] : scalar_meta_window;
+`endif
+        always_ff @(posedge clk) begin
+            if (!reset && !locked && data_valid && !data_ready)
+                locked_bytes <= window;
+        end
+    end else begin : no_hold_bytes
+        assign insn_bytes = window;
+`ifdef PCP5_HIGH_CLOCK
+        assign scalar_meta_bytes = scalar_meta_window;
+`endif
+    end
     assign insn_count = locked ? locked_count : window_count;
     // Live window predicates. A held packet uses the exact saved count
     // instead, even if the currently addressed lines are different.
@@ -168,7 +184,8 @@ module pcp5_fetch_window (
     assign insn_full = window_full;
     assign insn_locked = locked;
     assign insn_held_count = locked_count;
-    assign insn_window = window;
+    assign insn_head_line = line_buf[bank];
+    assign insn_ahead_line = line_buf[!bank];
     assign insn_extent = window_extent;
     // A store or snoop of the requested line drops it as it arrives, so it
     // is offered to no one.
@@ -197,7 +214,6 @@ module pcp5_fetch_window (
             // Freeze the decoded instruction group across waits, even if
             // the lookahead completes or the store modifies its own code.
             if (!locked && data_valid && !data_ready) begin
-                locked_bytes <= window[127:0];
                 locked_count <= window_count;
                 locked <= 1;
             end else if (data_ready) locked <= 0;
