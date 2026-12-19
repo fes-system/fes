@@ -5827,7 +5827,9 @@ uploading core archives and optional video parts to the host via
 `POST /api/v1/core-packages` / `POST /api/v1/core-packages/with-video-parts`,
 reading live target capabilities, installed packages, and selections
 (`GET /api/v1/target/capabilities`, `GET /api/v1/target/core-packages`,
-`GET /api/v1/target/core-selections`), selecting/deselecting/deleting/pruning
+`GET /api/v1/target/core-selections`; a core install reads capabilities again
+after 1, 2 and 4 seconds while the read fails, since the target answers 503 for
+a few seconds after a restart), selecting/deselecting/deleting/pruning
 target core packages (`PUT/DELETE /api/v1/target/core-selections/{core_id}`,
 `DELETE /api/v1/target/core-packages/{package_id}`,
 `POST /api/v1/target/core-packages/prune`) with paired launcher requests scoped
