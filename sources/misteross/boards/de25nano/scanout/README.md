@@ -40,7 +40,7 @@ for 1280×720 BGRX8888 frames. Base address zero is allowed; physical backing,
 translation and permission are separate admission requirements. The first
 submission selects slot 1 before any fetch. Accepted, current and
 displayed sequences are distinct. Standalone DE25 MENU sets
-`COMPLETE_FRAME_ACK=0` in `fes_de25_scanout_hw.tcl` for early back-slot
+`COMPLETE_FRAME_ACK=0` in `fes_de25_min_scanout_hw.tcl` for early back-slot
 handoff at active-scan start (`FETCH -> DISPLAY`) so double-buffered software
 can present at 60.0 Hz while retaining full-frame underflow and memory-response
 fencing; software retains the prior slot until that completion. One flip may be
@@ -484,23 +484,14 @@ output as its source/master. It preserves the clock's phase and rate and the
 same receiver setup/hold requirements; it prevents Quartus implicitly choosing
 an unrelated intermediate counter clock and assuming zero source latency.
 
-## Standard-core session display adapter
+## Session display adapter
 
-`fes_de25_session_display.v` combines the existing kernel-owned scanout CSR,
-shared GP display control/CDC and the shared premultiplied compositor. It follows
-the incoming machine raster. Kernel publication supplies the only memory source;
-GP submit commands are rejected, and GP observations use actual kernel pending
-and displayed counters. A close waits for STOP/drain and frame-boundary hiding.
-A subsequent CLEAR and new grant restart the scanout sequence without resetting
-the incoming machine video. Standalone MENU retains its existing internal-raster
-configuration; unused session ports are terminated by its Qsys component.
-
-Run `python3 sim.py --case session` for the actual RTL test of transparent/alpha
-blending, continuous sync, relocated bounded memory reads, rejected GP publication,
-held-response close and new-generation allocation/reopen. The normal `sim.py`
-run includes it. Memory backing and machine video are test models. The adapter is
-not yet selected by the ZX81 package producer or production runtime; no new
-Quartus artifact or hardware support is claimed.
+The legacy non-minimal `fes_de25_scanout.v`, `fes_de25_scanout_hw.tcl`,
+`fes_de25_session_display.v`, `integrate.tcl`, `clocks.sdc`, `endpoint_tb.cpp`,
+and `session_tb.cpp` paths have been retired. All DE25 builds use
+`fes_de25_min_scanout` (`integrate_min.tcl`, `clocks_min.sdc`) and
+`fes_de25_min_session_display` (simulated via `python3 sim.py --case min-scanout`
+and `python3 sim.py --case min-session`).
 
 Scanout1.3 separates transmitter configuration visibility from the existing
 clock/epoch transport qualification. A configuration interval keeps the grant

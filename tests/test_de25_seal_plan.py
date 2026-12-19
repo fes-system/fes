@@ -478,7 +478,7 @@ class PrScopeTests(unittest.TestCase):
         self.assertIsNone(sp.parse_selection('auto', self.recipes))
         self.assertEqual({core for core, _ in sp.parse_selection('all', self.recipes)}, set(self.recipes))
         # The same shared path that the nightly identity plan would spread is one PR job.
-        shared, scope = self.jobs(['sources/misteross/boards/de25nano/scanout/fes_de25_scanout.v'])
+        shared, scope = self.jobs(['sources/misteross/boards/de25nano/scanout/fes_de25_min_scanout.v'])
         self.assertEqual([j['slug'] for j in shared], ['fes.menu'])
         self.assertGreater(len(jobs), len(shared))
         self.assertNotEqual(scope['jobs'], [j['slug'] for j in jobs])

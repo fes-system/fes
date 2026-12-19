@@ -385,7 +385,7 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     build_id = package_build_id or sha(json.dumps(
         {"sources": {name: sha(data) for name, data in sorted(sources.items())},
          "model": model, **({"external": external} if external else {})}, sort_keys=True).encode())[:32]
-    scanout.capture = lambda revision=None, *, minimal_scanout=False: sources.copy()
+    scanout.capture = lambda revision=None, *, minimal_scanout=True: sources.copy()
     observed = identity() if revision is None else {}
     selected_revision = revision or observed.get("base_revision", observed.get("fes_revision"))
     is_window = has_window(spec, model)
@@ -408,7 +408,6 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
         (project / name).write_bytes(data)
     # The standalone reader component definition is unused; its implementation
     # remains selected by the machine component's fileset.
-    (local / "fes_de25_scanout_hw.tcl").unlink()
     (local / "fes_de25_min_scanout_hw.tcl").unlink()
     script_path = project / "integrate-mailbox.tcl"
     script = script_path.read_text()
