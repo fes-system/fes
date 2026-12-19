@@ -274,11 +274,15 @@ RULES = [
     ('sources/misteross/scripts/build_coleco_bus_diagnostic.py', 'full', 'expansion-archive'),
     ('sources/misteross/scripts/build_coleco_sgm.py', 'full', 'expansion-archive'),
     ('sources/misteross/scripts/build_zx81_bus_validation_cart.py', 'full', 'expansion-archive'),
+    # fes.pcp5 is registered only for de25-nano in config/core-recipes.toml, so
+    # its deployed RTL routes to core:de25-pcp5 rather than a DE10 core.
+    ('sources/misteross/cores/fes-pcp5/**', 'overlay', 'core:de25-pcp5'),
     ('sources/misteross/cores/*/**', 'overlay', 'core:{core}'),
     ('sources/misteross/scripts/build_fes_*', 'overlay', 'core:{script}'),
     ('sources/misteross/scripts/**', 'overlay', 'core:ALL'),
     ('sources/misteross/boards/**', 'overlay', 'core:ALL'),
     # The sealed splash is the boot /idle.rbf, owned by the image, not a core package.
+    ('sources/misteross/sealed/fes-de25-splash*', 'full', 'de25-nano-linux'),
     ('sources/misteross/sealed/**', 'full', 'image-splash'),
     ('sources/misteross/Makefile', 'overlay', 'core:ALL'),
 ]

@@ -89,6 +89,7 @@ PINNED_INPUTS = tuple(sorted(set(machine.PINNED_INPUTS) | {
     "cores/fes-pc386/tools/pc386_seal_evidence.py",
     "scripts/functional_execution.py", "scripts/input_identity.py",
     "scripts/export_core_package.py", "scripts/core_package.py", "scripts/run_logged.sh",
+    *machine.fes_bios_sources(ROOT),
 }))
 
 def script_imports(root: Path) -> set[str]:
@@ -238,14 +239,15 @@ def create_build_record(root: Path, repository: str, revision: str, identities: 
         "compiler": quartus_lock(root).compiler, "quartus_version": q["version"], "quartus_threads": q["threads"],
         "quartus_recipe_sha256": hashlib.sha256(json.dumps(recipe_choices, sort_keys=True).encode()).hexdigest(),
         "execution_sha256": execution_digest(execution), "front_end": "yosys", "device_family": q["device_family"],
-        "front_end_program_sha256": hashlib.sha256(machine_program(Path(MACHINE_NETLIST), "$MACHINE_SOURCES").encode()).hexdigest(),
+        "front_end_program_sha256": hashlib.sha256(
+            machine_program(Path(MACHINE_NETLIST), "$MACHINE_SOURCES", fes_bios=True).encode()).hexdigest(),
         "quartus_qsf_sha256": hashlib.sha256(qsf.encode()).hexdigest(),
         "system_clock_hz": SYSTEM_CLOCK_HZ, "pixel_clock_hz": 74_250_000, "audio_clock_hz": 12_288_000,
         "reference_clock_hz": 50_000_000, "audio_sample_hz": 48_000,
         "guest_rates": json.dumps(guest_rates(), sort_keys=True, separators=(",", ":")),
-        # design-v2 binds the firmware by its output: the images and the ROM hex
-        # Yosys reads, as firmware.lock pins them (#1984 F2).
-        "firmware": json.dumps({**firmware_digests(root), "rom_hex": pinned_rom_digest(root)},
+        # DE10 fes.pc386 links the FES AT & Super VGA ROM pair pinned in fes_at/roms.lock.
+        "firmware_profile": "fes-at",
+        "firmware": json.dumps({**fes_firmware_digests(root), "rom_hex": fes_pinned_rom_digest(root)},
                                sort_keys=True, separators=(",", ":")),
         "machine_sources_sha256": hashlib.sha256("\n".join(MACHINE_SOURCES).encode()).hexdigest(),
     }
@@ -345,17 +347,18 @@ def build(root: Path = ROOT, package_store=None, *, cache_root: Path | None = No
             actual_qsf = (project / "top.qsf").read_text(encoding="utf-8").replace(build_id, "0" * 32)
             if hashlib.sha256(actual_qsf.encode()).hexdigest() != json.loads(record)["parameters"]["quartus_qsf_sha256"]:
                 raise board.BuildError("Quartus project differs from the canonical record")
-            # build_pc386_with_lockstep runs the firmware recipe first, as its
-            # own process; the seal checks its output against the pin.
-            rom = check_rom(root)
-            elaborate_machine(root, output, project, tools["yosys"].path)
-            check_rom(root)
+            # build_pc386_with_lockstep builds the FES AT ROMs first, as its own
+            # process; the seal checks their output against fes_at/roms.lock.
+            rom = check_fes_rom(root)
+            elaborate_machine(root, output, project, tools["yosys"].path, fes_bios=True)
+            check_fes_rom(root)
             run_quartus(paths["quartus"], paths["quartus"].parent.parent, project, output / "quartus.log")
             board._write_atomic(output / "quartus-version.log", (quartus_lock(root).version + "\n").encode())
             evidence = validate_build_evidence(output, project)
             evidence.update({"build_id": build_id, "device": board.TARGET, "top": board.TOP, "seed": seed,
                              "gpu_backend": gpu_choice(router)[0],
-                             "firmware": {**firmware_digests(root), "rom_hex": board._sha256(rom)},
+                             "firmware_profile": "fes-at",
+                             "firmware": {**fes_firmware_digests(root), "rom_hex": board._sha256(rom)},
                              "inputs": {p: board._sha256(root / p) for p in sorted(PINNED_INPUTS)},
                              "tools": identities, "toolchain": manifest_toolchain(record),
                              "netlist": {"program_sha256": yosys_netlist.program_sha256(yosys_netlist.SEAL),

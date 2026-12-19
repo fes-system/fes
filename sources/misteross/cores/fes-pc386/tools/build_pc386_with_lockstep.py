@@ -29,7 +29,7 @@ def _build(root: Path, *, cache_root: Path | None, gpu_router: str | None,
     i486_runner = root / 'scripts/test_fes_i486_lockstep.py'
     sealer = root / 'cores/fes-pc386/tools/build_pc386_product.py'
     launcher = root / 'cores/fes-pc386/tools/pc386_run_lockstep.py'
-    firmware = root / 'scripts/build_pc386_firmware.py'
+    firmware = root / 'cores/fes-pc386/firmware/fes_at/build.py'
     for source in (runner, i486_runner, sealer, firmware, launcher):
         current = root
         parts = source.relative_to(root).parts
@@ -56,11 +56,10 @@ def _build(root: Path, *, cache_root: Path | None, gpu_router: str | None,
         common.extend(('--cache-root', str(cache_root)))
     if gpu_router is not None:
         common.extend(('--gpu-router', gpu_router))
-    # A cache miss must work from a clean checkout. The stock firmware builder
-    # checks source provenance and the locked image and ROM hashes, and writes
-    # the ROM hex the seal checks but never writes itself (#1984 S1). Do this
-    # before the expensive lockstep suite and never update the lock.
-    command = [sys.executable, str(firmware), '--jobs', '2']
+    # A cache miss must work from a clean checkout. Build the pinned FES AT
+    # BIOS and VGA BIOS ROM hex before the expensive lockstep suite, without
+    # modifying fes_at/roms.lock.
+    command = [sys.executable, str(firmware), '--rom']
     if download:
         command.append('--download')
     try:

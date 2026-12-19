@@ -36,6 +36,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
 	"github.com/fes-system/fes/platform/embedded/tamago/serial"
 	"github.com/fes-system/fes/platform/embedded/tamago/smp"
+	"github.com/fes-system/fes/platform/embedded/tamago/sshd"
 	fogcastcp "github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
@@ -99,6 +100,14 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	var initialTrialPresent bool
 	var initialTrialErr error
 	var initialBackupAvail bool
+	var sshProv *sshd.Provisioning
+	if err == nil && programVolume != nil {
+		var sshErr error
+		sshProv, sshErr = loadProgramSSHProvisioning(programVolume)
+		if sshErr != nil {
+			fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", sshErr)
+		}
+	}
 	if err == nil && programWritableVol != nil {
 		if cleared, clearErr := bootconfig.ClearNextIfTarget(ctx, programWritableVol, bootconfig.OSTamago); clearErr != nil {
 			fmt.Printf("FES_NATIVE_BOOT_CFG_WARN err=%v\n", clearErr)
@@ -407,6 +416,25 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		}
 	}
 	defer stopContentPage()
+	stopSSH, sshErr := startProgramSSH(
+		context.Background(),
+		sshProv,
+		iface,
+		programService,
+		lease,
+		programBlockMetrics,
+		openedPkgStore,
+		activeGIC,
+		wdtSup,
+		hdmiCtrl,
+		sntpSyncer,
+		serialPlatform,
+	)
+	if sshErr != nil {
+		fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", sshErr)
+		stopSSH = func() {}
+	}
+	defer stopSSH()
 	if err := publishNetwork(); err != nil {
 		panic(err)
 	}
@@ -455,7 +483,8 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		fmt.Printf("FES_NATIVE_TENFOOT_ASSETS rooms=%d themes=%d covers=%d thumbs=%d\n",
 			len(startup.Rooms), len(startup.Themes), len(startup.GameCovers), thumbCount)
 		app.EnableNativeLocalCores()
-		app.SetAllCores(startup.Preferences.ResolveAllCores(true))
+		allCores := startup.Preferences.ResolveAllCores(true)
+		app.SetAllCores(allCores)
 		app.SetNativeSessionDisplay(true, programService.SessionDisplayPicture)
 		targetID := ""
 		if startup.Agent != nil {
@@ -486,7 +515,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			return "FES Kit"
 		})
 		if useRooms, homeRoom := startup.Preferences.ResolveNativeHome(); useRooms {
+			startup.Preferences.PromoteBootstrapHome(homeRoom, allCores)
 			app.SetHomeRooms(true)
+			app.SetFirstRun(true)
 			uiHome = "rooms"
 			if homeRoom != "" {
 				app.SetHomeRoom(homeRoom)
@@ -667,6 +698,13 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		panic(err)
 	}
 	stopPrefsCheckpoint()
+	if store != nil && store.Shared() && startup.Preferences != nil &&
+		startup.Preferences.PreferenceSaveState().Pending &&
+		programService.Status().State == nativefabric.ProgramReady {
+		ckCtx, ckCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_ = programService.CheckpointPendingPreferences(ckCtx)
+		ckCancel()
+	}
 	stopVirtMulti()
 	serial.FlushTX()
 	// ProgramSerialPlatform turns Quit during a running core into owned Stop,

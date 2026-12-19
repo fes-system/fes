@@ -53,7 +53,7 @@ SOURCES = ({BOARD + "atari-st/" + name for name in LOCAL_FILES} |
             BOARD + "pc386/fes_de25_hps_window_control.v",
             BOARD + "pc386/generated/fes_de25_hps_window.vh",
             COMMON + "rtl/fes_hps_ddr_guard.v",
-            "sources/misteross/cores/fes-zx81/expansions/zonx_ay.v"})
+            "sources/misteross/cores/fes-common/rtl/ay/zonx_ay.v"})
 
 
 def load(path, name):
@@ -81,7 +81,7 @@ def component_files(sources):
         files[name] = sources[CORE + name]
     for name in CPU_FILES:
         files[name] = sources[CPU + name]
-    files["zonx_ay.v"] = sources["sources/misteross/cores/fes-zx81/expansions/zonx_ay.v"]
+    files["zonx_ay.v"] = sources["sources/misteross/cores/fes-common/rtl/ay/zonx_ay.v"]
     files["st_native_low_video_de25.sv"], derived["st_native_low_video_de25.sv"] = derive.retarget_native_low_stream(
         sources[CORE + "st_native_low_video.sv"])
     files["st_system_de25.sv"], derived["st_system_de25.sv"] = derive.retarget_system(sources[CORE + "st_system.sv"])

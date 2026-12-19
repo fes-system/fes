@@ -80,6 +80,12 @@ ABI_DEFINITION = "cores/fes-common/generated/fes_computer.vh"
 FIRMWARE_LOCK = "cores/fes-pc386/firmware/firmware.lock"
 FIRMWARE_RECIPE = "scripts/build_pc386_firmware.py"
 FIRMWARE_IMAGES = ("bios", "vgabios")
+FES_BIOS_SOURCE = "cores/fes-pc386/firmware/fes_at/"
+FES_BIOS_OUTPUT = "build/firmware/fes-at/"
+FES_BIOS_LOCK = FES_BIOS_SOURCE + "roms.lock"
+FES_BIOS_HEX = FES_BIOS_OUTPUT + "fes-at.hex"
+FES_BIOS_RECIPE = FES_BIOS_SOURCE + "build.py"
+FES_BIOS_IMAGES = {"bios": "fes-at.bin", "vgabios": "fes-vga.bin", "rom_hex": "fes-at.hex"}
 # The lockstep oracle and suite, as data: the seal hashes these files and
 # never imports their provisioner, scripts/fes_i386_oracle.py, which reads the
 # same data file.
@@ -157,7 +163,7 @@ MACHINE_SOURCES = (
     "cores/fes-common/rtl/fes_dma8237.sv",
     *(f"cores/fes-pc386/rtl/{name}.sv" for name in (
         "pc386_rate", "pc386_io", "pc386_pic", "pc386_sysctl", "pc386_kbc", "pc386_rtc",
-        "pc386_ata", "pc386_fdc", "pc386_atapi", "pc386_cdda", "pc386_gameport", "pc386_at_core", "pc386_ram", "pc386_dispi", "pc386_vga",
+        "pc386_ata", "pc386_fdc", "pc386_atapi", "pc386_cdda", "pc386_gameport", "pc386_uart", "pc386_at_core", "pc386_ram", "pc386_dispi", "pc386_vga",
         "pc386_vga_scanout", "pc386_presenter", "pc386_plane_bridge", "pc386_ems", "pc386_port2",
         "pc386_floppy_verify", "pc386_machine")),
     "cores/fes-common/rtl/fes_display_plane.v",
@@ -319,7 +325,8 @@ def _check_seed(seed: int) -> int:
     return seed
 
 
-def machine_program(netlist: Path, sources: str | None = None, x87: dict[str, int] | None = None) -> str:
+def machine_program(netlist: Path, sources: str | None = None, x87: dict[str, int] | None = None,
+                    *, staged_sources: tuple[str, ...] | None = None, fes_bios: bool = False) -> str:
     """The Yosys program that elaborates the machine at the sealed guest rates. pc386_rom
     reads ROM_HEX while it is read in. sources stands in for MACHINE_SOURCES. x87 sets
     pc386_system's X87_PRESENT for a diagnostic fit; the DE10 seal passes none, so
@@ -330,8 +337,13 @@ def machine_program(netlist: Path, sources: str | None = None, x87: dict[str, in
         if set(x87) - {"X87_PRESENT"} or set(x87.values()) - {0, 1}:
             raise board.BuildError(f"the x87 setting is X87_PRESENT, 0 or 1: {x87!r}")
         parameters = {**parameters, **x87}
+    chosen_sources = staged_sources if staged_sources is not None else (
+        MACHINE_SOURCES if sources is None else (sources,)
+    )
+    if fes_bios and sources is not None and staged_sources is None:
+        chosen_sources = (*chosen_sources, FES_BIOS_HEX)
     return yosys_netlist.program(yosys_netlist.SEAL, top=MACHINE_TOP,
-                                 sources=MACHINE_SOURCES if sources is None else (sources,),
+                                 sources=chosen_sources,
                                  includes=INCLUDE_DIRS, parameters=parameters, netlist=netlist.as_posix())
 
 
@@ -358,6 +370,48 @@ def firmware_digests(root: Path) -> dict[str, str]:
     """The BIOS and VGA BIOS digests firmware.lock pins: the ROM's contents."""
     lock = _firmware_lock(root)
     return {name: _pinned_sha256(lock, "images", name, "sha256") for name in FIRMWARE_IMAGES}
+
+
+def fes_bios_sources(root: Path) -> set[str]:
+    """Every committed input that builds and pins the FES AT and VGA ROM pair."""
+    directory = root / FES_BIOS_SOURCE
+    if not directory.is_dir():
+        return set()
+    return {
+        FES_BIOS_SOURCE + path.name
+        for path in directory.iterdir()
+        if path.suffix == ".inc" or path.name in ("bios.asm", "vga.asm", "font.py", "build.py", "roms.lock")
+    }
+
+
+def _fes_firmware_lock(root: Path) -> dict:
+    try:
+        lock = tomllib.loads(board._regular_input(root, FES_BIOS_LOCK).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise board.BuildError(f"cannot read {FES_BIOS_LOCK}: {exc}") from exc
+    if not isinstance(lock, dict):
+        raise board.BuildError(f"{FES_BIOS_LOCK} is not a TOML table")
+    return lock
+
+
+def fes_firmware_digests(root: Path) -> dict[str, str]:
+    """The BIOS and VGA BIOS digests fes_at/roms.lock pins."""
+    lock = _fes_firmware_lock(root)
+    digests = {}
+    for name in FIRMWARE_IMAGES:
+        value = lock.get(name)
+        if not isinstance(value, str) or board.HEX64_RE.fullmatch(value) is None:
+            raise board.BuildError(f"{FES_BIOS_LOCK} does not pin {name}")
+        digests[name] = value
+    return digests
+
+
+def fes_pinned_rom_digest(root: Path) -> str:
+    """The digest fes_at/roms.lock pins for fes-at.hex."""
+    value = _fes_firmware_lock(root).get("rom_hex")
+    if not isinstance(value, str) or board.HEX64_RE.fullmatch(value) is None:
+        raise board.BuildError(f"{FES_BIOS_LOCK} does not pin rom_hex")
+    return value
 
 
 def pinned_rom_digest(root: Path) -> str:
@@ -433,12 +487,49 @@ def check_rom(root: Path) -> Path:
     return rom
 
 
-def elaborate_machine(root: Path, output: Path, project: Path, yosys: Path) -> None:
+def check_fes_rom(root: Path) -> Path:
+    """Check the built FES AT BIOS, VGA BIOS and combined hex against fes_at/roms.lock."""
+    for reader in ROM_HEX_READERS:
+        defaults = ROM_HEX_PARAMETER_RE.findall(board._regular_input(root, reader).read_text(encoding="utf-8"))
+        if defaults != [ROM_HEX]:
+            raise board.BuildError(f"{reader} reads the ROM from {defaults}, but the seal expects {ROM_HEX}")
+    expected = {**fes_firmware_digests(root), "rom_hex": fes_pinned_rom_digest(root)}
+    for name, basename in FES_BIOS_IMAGES.items():
+        rel = FES_BIOS_OUTPUT + basename
+        path = root / rel
+        if board._contains_symlink(root, rel) or not path.is_file():
+            raise board.BuildError(f"{rel} is missing; run {FES_BIOS_RECIPE} --rom before the seal")
+        actual = board._sha256(path)
+        if actual != expected[name]:
+            raise board.BuildError(f"{rel} is {actual}, not the {expected[name]} {FES_BIOS_LOCK} pins; "
+                                   f"run {FES_BIOS_RECIPE} --rom")
+    return root / FES_BIOS_HEX
+
+
+def elaborate_machine(root: Path, output: Path, project: Path, yosys: Path,
+                      *, fes_bios: bool = False) -> None:
     """Yosys writes project/pc386_system.v, run from the repository root with
     paths relative to it, so the program and argv name no checkout."""
     netlist = project / MACHINE_NETLIST
+    staged_sources = None
+    if fes_bios:
+        stage_dir = project / "fes-rom-stage"
+        if stage_dir.exists():
+            shutil.rmtree(stage_dir)
+        stage_dir.mkdir()
+        default_param = f'parameter ROM_HEX = "{ROM_HEX}"'
+        target_param = f'parameter ROM_HEX = "{FES_BIOS_HEX}"'
+        swap = {}
+        for reader in ROM_HEX_READERS:
+            text = board._regular_input(root, reader).read_text(encoding="utf-8")
+            if text.count(default_param) != 1:
+                raise board.BuildError(f"{reader} is missing expected {default_param!r}")
+            dest = stage_dir / Path(reader).name
+            dest.write_text(text.replace(default_param, target_param), encoding="utf-8")
+            swap[reader] = dest.relative_to(root).as_posix()
+        staged_sources = tuple(swap.get(path, path) for path in MACHINE_SOURCES)
     try:
-        yosys_netlist.run(yosys, machine_program(netlist.relative_to(root)), cwd=root,
+        yosys_netlist.run(yosys, machine_program(netlist.relative_to(root), staged_sources=staged_sources), cwd=root,
                           program_file=output / "machine.ys", log=output / "yosys.log")
     except yosys_netlist.NetlistError as exc:
         raise board.BuildError(f"Yosys could not elaborate {MACHINE_TOP}: {exc}") from exc

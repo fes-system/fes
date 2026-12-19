@@ -62,8 +62,11 @@ class Machine:
 
     def __init__(self, *, recipe, directory, core_id, rom_id, name, version, descriptions, interfaces,
                  model_core_ids=None, model_rom_ids=None, model_interfaces=None,
-                 guest_memory='board-sdram', shell=SHELL, abi_minor=0, gpu_router='HIP'):
+                 guest_memory='board-sdram', shell=SHELL, abi_minor=0, gpu_router='HIP',
+                 programming_profile='de25-linux-computer-v1'):
         self.recipe, self.directory, self.core_id, self.rom_id = recipe, directory, core_id, rom_id
+        # The kit's programming profile for every model: MiSTer ports use the shell's.
+        self.programming_profile = programming_profile
         # Where the guest's RAM and media live: the board SDRAM, or the
         # machine's own block RAM as on the DE10 (the C64).
         self.guest_memory = guest_memory
@@ -170,7 +173,7 @@ class Machine:
                 'model': model, 'device': DEVICE,
                 'hps_initialization': 'HPS FIRST', 'source_closure_policy': common.SOURCE_POLICY,
                 'fabric_initiator_policy': common.MANAGED_FABRIC,
-                'programming_profile': 'de25-linux-computer-v1', 'standard_core': True, 'linux_dma': True,
+                'programming_profile': self.programming_profile, 'standard_core': True, 'linux_dma': True,
                 'expansion_socket': False, **self.memory_parameters(root, spec, model),
                 'machine_clock_hz': spec.board.clocks(spec, model)[0], 'audio_clock_requested_hz': 12288000,
                 'minimal_scanout': True,
