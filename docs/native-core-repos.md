@@ -60,15 +60,25 @@ describes what fes publishes, not how a core is built.
 
 ## Assembly
 
-`scripts/native_core.py assemble` is planned with these steps:
+`scripts/native_core.py assemble --repo <family repository> --commit <sha>
+--output <dir> [--fes <local fes repository>]`:
 
-1. Fetch the family repository at its pinned commit and read `fes/core.toml`.
-2. Export fes at the family's `fes_ref`.
-3. Copy the family tree into `sources/misteross`, refusing paths outside the
-   allowed roots and paths fes already has.
-4. Write `fes/core.mk` to `sources/misteross/cores/fes-<family>/core.mk`. The
-   misteross Makefile includes `cores/*/core.mk`.
-5. Merge the family's recipes into the recipe registry.
+1. Fetches the family repository at the commit and checks `fes/core.toml`,
+   which must pin `fes_ref`.
+2. Exports fes at `fes_ref` (`git archive` of the local fes repository).
+3. Copies the family tree into `sources/misteross`, refusing paths outside the
+   allowed roots, paths fes already has, links and submodules. Repository
+   files such as `README*`, `LICENSE*` and `.github/` are not copied.
+4. Places `fes/core.toml` at `cores/fes-<family>/fes/core.toml`, where an
+   in-tree family file lives, and `fes/core.mk` at `cores/fes-<family>/core.mk`.
+   The misteross Makefile includes every `cores/*/core.mk`.
+5. Adds the family file to the recipe registry's `families` list, so its
+   recipes, simulations and personas are read like an in-tree family's.
+6. Writes `native-core-assembly.json` (repository, commit, family, `fes_ref`,
+   files) at the top of the output.
+
+Assembling today's in-tree Spectrum files as a family repository against a fes
+commit without them gives back the same `sources/misteross` tree.
 
 The farm builds a native cell from that tree. The cell identity names the
 family repository, the pinned commit and `fes_ref`. A family repository's CI
@@ -108,8 +118,8 @@ Each step is its own fes PR:
    file in its top-level `families` list, so a producer under the read audit
    reads named files and never lists directories
    (`sources/misteross/scripts/core_family.py`).
-4. **Assembly tool and native rows.** `scripts/native_core.py`,
-   `config/cores.toml` accepts `origin = "native"`, and the farm builds
+4. **Assembly tool and native rows.** `scripts/native_core.py` (done),
+   then `config/cores.toml` accepts `origin = "native"` and the farm builds
    native cells. Tests use a throwaway local repository.
 5. **Gate (Deano):** create `fes-system/fes-spectrum` from a filtered history,
    pin it, and delete the in-tree copy in the same PR.
