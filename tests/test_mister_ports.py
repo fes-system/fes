@@ -509,14 +509,39 @@ class PortInitTest(unittest.TestCase):
                 self.assertIn("fes-system/fes/.github/workflows/port-",
                               (Path(tmp) / ".github/workflows" / workflow).read_text())
             self.assertEqual(port_licenses.check(tmp, "NES")["expression"], record["expression"])
-            ci = self.init.ci_workflow("port-workflows-v3")
-            self.assertIn("port-ci.yml@port-workflows-v3\n    with:\n      fes_ref: port-workflows-v3\n", ci)
+            ci = self.init.ci_workflow("port-workflows-v4")
+            self.assertIn("port-ci.yml@port-workflows-v4\n    with:\n      fes_ref: port-workflows-v4\n", ci)
             with self.assertRaisesRegex(mister_port.PortError, "family_id, system"):
                 mister_port.validate_tree(tmp)
             (Path(tmp) / "fes/README.md").write_text("mine\n")
             again, _ = self.init.init(tmp, "mister.nes", "https://github.com/MiSTer-devel/NES_MiSTer")
             self.assertEqual((Path(tmp) / "fes/README.md").read_text(), "mine\n")
             self.assertEqual(again, [str(Path(tmp) / port_licenses.RECORD)])
+
+
+class PortCiSparseTest(unittest.TestCase):
+    def test_port_ci_sparse_checkout_loads_its_tools(self):
+        """port-ci.yml runs fes tools from a sparse checkout; every file they load must be in it."""
+        workflow = (ROOT / ".github/workflows/port-ci.yml").read_text()
+        block = workflow.split("sparse-checkout: |\n", 1)[1]
+        dirs = []
+        for line in block.splitlines():
+            if not line.startswith(" " * 12) or not line.strip():
+                break
+            dirs.append(line.strip())
+        self.assertIn("sources/misteross/boards/de25nano", dirs)
+        tools = ["sources/misteross/scripts/mister_port.py",
+                 "sources/misteross/scripts/port_licenses.py",
+                 "sources/misteross/boards/de25nano/mister_shell/build.py"]
+        for tool in tools:
+            self.assertIn(f".fes-tools/{tool}", workflow)
+        with tempfile.TemporaryDirectory() as tmp:
+            for rel in dirs:
+                subprocess.run(["cp", "-r", "--parents", rel, tmp], cwd=ROOT, check=True)
+            for tool in tools:
+                result = subprocess.run([sys.executable, str(Path(tmp) / tool), "--help"],
+                                        capture_output=True, text=True, cwd=tmp)
+                self.assertEqual(result.returncode, 0, f"{tool}: {result.stderr[-2000:]}")
 
 
 class PinTest(unittest.TestCase):

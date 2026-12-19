@@ -23,7 +23,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import mister_port, port_licenses  # noqa: E402
 
-DEFAULT_WORKFLOW_REF = "port-workflows-v3"
+DEFAULT_WORKFLOW_REF = "port-workflows-v4"
 _CONF_STR = re.compile(r"\bCONF_STR\s*=\s*\{(.*?)\}\s*;", re.S)
 _STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 _PREFIX = re.compile(r"^(?:[HhDd][0-9A-Za-z]|P[0-9]+)+")
