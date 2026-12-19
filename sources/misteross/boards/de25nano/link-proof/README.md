@@ -102,4 +102,3 @@ binds the previous FPGA-only, 50 MHz source and its successful compiler/QEMU
 results. It does not qualify this changed HPS base. Physical CPU/SDM execution,
 firmware pairing, electrical timing, MTBF and exact-artifact board acceptance
 remain separate gates for the arriving board.
-
