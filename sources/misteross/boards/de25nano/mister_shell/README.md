@@ -170,7 +170,11 @@ A port must meet all of these:
   stage uses normal compensation and the HVIO IOPLL direct, which keeps the
   core's clocks near where one HVIO IOPLL on `CLK_50M` puts them; NES comes to
   24.5 ppm (NTSC) and 14.1 ppm (PAL). A setting still more than 200 ppm off is
-  refused.
+  refused. A port whose IOPLLs would not all fit with that first stage writes
+  `"first_stage": false` in the object form of its profiles file and keeps one
+  HVIO IOPLL on `CLK_50M`: PSX's cascade already takes the IOPLLs the core
+  clock network can feed, and its video clock comes to -167 ppm (NTSC) and
+  +32 ppm (PAL).
 - A port may carry a second PLL module, `pll2` in `rtl/pll2.v` and
   `rtl/pll2/` (1.5), with exactly one instance and the same rules. The shell
   renames it to `fes_mister_core_pll2` and plans its IOPLLs on their own

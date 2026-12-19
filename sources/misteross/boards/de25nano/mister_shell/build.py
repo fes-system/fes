@@ -362,6 +362,16 @@ def _constraint_problems(tree):
             if not SDC_ALLOWED.match(line)]
 
 
+class ReconfigProfiles(list):
+    """A retuned PLL module's K profiles, and whether a fixed first IOPLL may
+    make its reference (`"first_stage": false` in the file's object form keeps
+    one HVIO IOPLL on CLK_50M: PSX has no IOPLL left for it beside its cascade)."""
+
+    def __init__(self, entries=(), first_stage=True):
+        super().__init__(entries)
+        self.first_stage = first_stage
+
+
 def load_reconfig_profiles(tree, path=None):
     """Load Cyclone V K -> target Hz profiles from fes/pll_reconfig_profiles.json or explicit path."""
     source = Path(path) if path is not None else (Path(tree) / RECONFIG_PROFILES_FILE)
@@ -377,6 +387,11 @@ def load_reconfig_profiles(tree, path=None):
     entries = raw.get("profiles") if isinstance(raw, dict) else raw
     if not isinstance(entries, list):
         raise PortSpecError(f"reconfig profiles in {source} must be a list or {{\"profiles\": [...]}}")
+    first_stage = raw.get("first_stage", True) if isinstance(raw, dict) else True
+    if not isinstance(first_stage, bool):
+        raise PortSpecError(f"first_stage in {source} must be true or false")
+    if isinstance(raw, dict) and set(raw) - {"profiles", "first_stage"}:
+        raise PortSpecError(f"reconfig profiles in {source} name unknown keys: {sorted(set(raw) - {'profiles', 'first_stage'})}")
     for idx, entry in enumerate(entries):
         if not isinstance(entry, dict) or "k" not in entry or "targets_hz" not in entry:
             raise PortSpecError(f"reconfig profile #{idx} in {source} must define 'k' and 'targets_hz'")
@@ -384,7 +399,7 @@ def load_reconfig_profiles(tree, path=None):
             raise PortSpecError(f"reconfig profile #{idx} in {source} has non-integer k")
         if not isinstance(entry["targets_hz"], list) or not entry["targets_hz"]:
             raise PortSpecError(f"reconfig profile #{idx} in {source} must list 1..7 targets_hz")
-    return entries
+    return ReconfigProfiles(entries, first_stage)
 
 
 def _inspect(tree, *, reconfig_profiles=None):
@@ -522,7 +537,8 @@ def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
         sols = [pll_calc.best_single_multi(t, ref_hz=50_000_000.0, vco_max_hz=pll_calc.VCO_MAX_SG4_HZ)
                 for t in target_sets]
         stage1 = None
-        if max(sol["max_err_ppm"] for sol in sols) > single_tol_ppm:
+        first_stage = getattr(reconfig_profiles, "first_stage", True)
+        if first_stage and max(sol["max_err_ppm"] for sol in sols) > single_tol_ppm:
             cascade = pll_calc.best_retune_cascade(target_sets, ref_hz=50_000_000.0,
                                                    vco_max_hz=pll_calc.VCO_MAX_SG4_HZ,
                                                    mid_divider=MID_DIVIDER)
