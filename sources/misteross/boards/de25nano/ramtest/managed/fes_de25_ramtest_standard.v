@@ -12,6 +12,8 @@ module fes_de25_ramtest_standard #(
     parameter integer SDRAM_READ_SAMPLE_PS = `FES_RAMTEST_SDRAM_READ_SAMPLE_PS,
     parameter integer SDRAM_CAPTURE_PS = `FES_RAMTEST_SDRAM_CAPTURE_PS,
     parameter integer SDRAM_POWERUP_CYCLES = `FES_RAMTEST_SDRAM_POWERUP_CYCLES,
+    // The screen's rate and CAS latency, 14 characters.
+    parameter [8*14-1:0] SDRAM_LABEL = `FES_RAMTEST_SDRAM_LABEL,
     parameter [31:0] SDRAM_TEST_BYTES = 32'h08000000
 ) (
     // Board-owned releases are qualified independently in their clock domains.
@@ -138,6 +140,8 @@ module fes_de25_ramtest_standard #(
     wire [31:0] mailbox_gpo;
     wire hold_requested, scan_drained;
     wire [4:0] scan_flags;
+    wire [178:0] scan_detail;
+    wire scan_detail_toggle, scan_detail_ack;
     // A quiet 800 Hz fault cue accompanies the visible FAIL indicator.
     reg [15:0] tone_phase = 0;
     always @(posedge machine_clk) tone_phase <= tone_phase + 1'b1;
@@ -172,14 +176,16 @@ module fes_de25_ramtest_standard #(
         .clk(machine_clk), .reset_n(machine_reset_n),
         .run_permitted(!exec_reset && !core_reset_hold), .hold_requested(hold_requested),
         .calibrated(sdram_initialized), .drained(scan_drained), .result(), .result_flags(scan_flags),
+        .detail_payload(scan_detail), .detail_toggle(scan_detail_toggle), .detail_ack(scan_detail_ack),
         .address(sdram_address), .burstcount(sdram_burstcount), .read(sdram_read),
         .write(sdram_write), .writedata(sdram_writedata), .byteenable(sdram_byteenable),
         .waitrequest(sdram_waitrequest), .readdatavalid(sdram_readdatavalid),
         .writeresponsevalid(sdram_writeresponsevalid), .readdata(sdram_readdata),
         .response(sdram_response)
     );
-    fes_de25_ramtest_video status_video (
-        .pixel_clk(pixel_clk), .result_flags(scan_flags),
+    fes_de25_ramtest_video #(.LABEL(SDRAM_LABEL)) status_video (
+        .pixel_clk(pixel_clk), .result_flags(scan_flags), .detail_payload(scan_detail),
+        .detail_toggle(scan_detail_toggle), .detail_ack(scan_detail_ack),
         .sync_en(1'b1), .sync_vs_fall(sync_vs_fall), .video(machine_video)
     );
     // fes_sdram (#2451 S3) behind the old controller's Avalon port, on the

@@ -37,7 +37,8 @@ module fes_de25_ramtest_hold_scan_harness (
     fes_de25_managed_ram_scan #(.TEST_BYTES(32), .MAX_BURST(16), .TIMEOUT(64),
         .LATENCY_SAMPLES(1)) scan (.clk(clk), .reset_n(reset_n),
         .run_permitted(!exec_reset && transport_ok), .hold_requested(hold_requested), .calibrated(1'b1),
-        .drained(drained), .result(), .result_flags(), .address(address), .burstcount(burstcount),
+        .drained(drained), .result(), .result_flags(), .detail_payload(), .detail_toggle(), .detail_ack(1'b0),
+        .address(address), .burstcount(burstcount),
         .read(read), .write(write), .writedata(writedata), .byteenable(byteenable),
         .waitrequest(waitrequest), .readdatavalid(readdatavalid),
         .writeresponsevalid(writeresponsevalid), .readdata(readdata), .response(response));

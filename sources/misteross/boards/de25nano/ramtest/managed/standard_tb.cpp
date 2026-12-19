@@ -143,7 +143,7 @@ struct Board {
                 prev_hs = hs;
                 if (dut.video_de) {
                     saw_video_de = true;
-                    if (dut.video_rgb == 0xd020d0u || dut.video_rgb == 0x20d0d0u)
+                    if (dut.video_rgb == 0xffffffu)
                         saw_marker_rgb = true;
                 }
             }

@@ -86,6 +86,33 @@ foreach {bit chain} {1 run_sync 2 pass_sync 3 fail_sync 4 stop_sync} {
     set_false_path -from $launch -to $first
 }
 
+# The text screen's detail snapshot: a toggle into the pixel domain and its
+# acknowledgement back, each into a two-stage synchronizer whose first D pin
+# alone is cut, and a 179-bit payload the scanner holds from the toggle until
+# the acknowledgement returns. The payload keeps the bounds of the bundles
+# below.
+foreach {label source head second} {
+    detail_toggle {scanner|detail_toggle} {status_video|detail_sync[0]} {status_video|detail_sync[1]}
+    detail_ack {status_video|detail_ack} {scanner|detail_ack_sync[0]} {scanner|detail_ack_sync[1]}
+} {
+    set launch [get_registers "${base}|${source}"]
+    set first [get_pins -compatibility_mode -nocase "${base}|${head}|d"]
+    set next [get_registers "${base}|${second}"]
+    if {[get_collection_size $launch] != 1 || [get_collection_size $first] != 1 ||
+        [get_collection_size $next] != 1} {error "DE25 RAM Tester $label crossing changed"}
+    set_false_path -from $launch -to $first
+}
+set launch [get_registers "${base}|scanner|detail_payload\[*\]"]
+set captures [get_registers "${base}|status_video|detail\[*\]"]
+if {[get_collection_size $launch] != 179 || [get_collection_size $captures] != 179} {
+    error "DE25 RAM Tester detail snapshot endpoints changed"
+}
+set_net_delay -max 10.000 -from $launch -to $captures
+set_data_delay 10.000 -from $launch -to $captures
+set_max_skew 10.000 -from $launch -to $captures
+set_max_delay 10.000 -from $launch -to $captures
+set_min_delay 0.000 -from $launch -to $captures
+
 # Bundles are held throughout their toggle round trip. A ten-nanosecond flight
 # is at most one fast system period, less than either two-stage control delay.
 # Keep physical net, data, skew and min/max path bounds, rather than cutting
