@@ -642,21 +642,31 @@ module pcp5_exec #(
     end
     wire entry_announce = entering_load && !queue_discard &&
                           (queue_unanswered || (!head_early && entering_first && early_due == 0));
+    // A request's last reply frees the port on its own clock.
+    wire request_ends = operand_reply && operand_last && !mem_fault;
     // The oldest falls back to a request once no early answer is due, or
     // as its own answer misses when no other is.
     wire oldest_missed = early_arrives && arriving_slot == ring_first && !early_answer &&
                          early_due[EARLY_CLOCKS-2:0] == 0;
     wire need_announce = operand_valid && !queue_discard &&
                          ((oldest_state == OP_NEED && early_due == 0) || oldest_missed);
-    wire early_port_free = mem_early_enable && !queue_discard && !operand_request && !need_announce && !entry_announce;
+    // The next one, waiting to request, is announced as the oldest leaves,
+    // on its last reply or its early answer, so its request follows at once.
+    wire [1:0] second_slot = ring_index(ring_first,2'd1);
+    wire handoff_announce = !queue_discard && operand_advance && ring_count >= 2 &&
+                            slot_state[second_slot] == OP_NEED && (!operand_request || request_ends) &&
+                            early_due[EARLY_CLOCKS-2:0] == 0;
+    wire early_port_free = mem_early_enable && !queue_discard && (!operand_request || request_ends) &&
+                           !need_announce && !handoff_announce && !entry_announce;
     wire send_slot = early_port_free && unsent_any;
     wire send_head = early_port_free && !unsent_any && entering_load && head_early && !queue_unanswered;
     wire x87_early = send_slot || send_head;
     wire [31:0] x87_early_offset = send_slot ? slot[unsent_slot].address : addr;
     wire x87_early_two = send_slot ? slot[unsent_slot].two : head_class.two_words;
-    wire queue_announce = operand_announce || entry_announce || need_announce;
-    wire announce_held = movs_active || (operand_request && !operand_last) || need_announce;
+    wire queue_announce = operand_announce || entry_announce || need_announce || handoff_announce;
+    wire announce_held = movs_active || (operand_request && !operand_last) || need_announce || handoff_announce;
     wire [31:0] held_announce_addr = movs_active ? (movs_announce_write ? movs_dest : movs_source) :
+                                     handoff_announce ? slot[second_slot].address :
                                      need_announce ? operand_address : operand_next;
     // The integer pipes announce from their own registers, and may have an
     // x87 instruction at the head behind them.
@@ -752,6 +762,7 @@ module pcp5_exec #(
                     slot_state[i] <= OP_NEED;
             end
             if (need_announce) slot_state[ring_first] <= OP_REQUEST;
+            if (handoff_announce) slot_state[second_slot] <= OP_REQUEST;
             if (operand_advance) begin
                 ring_first <= ring_index(ring_first,2'd1);
                 issue_valid <= 1;
@@ -920,7 +931,7 @@ module pcp5_exec #(
         // No early answer is due while the ring's request owns the reply.
         assert (!operand_request || early_due == 0);
         // A fallback request takes the port only with no early answer to come.
-        assert (!need_announce || early_due[EARLY_CLOCKS-2:0] == 0);
+        assert (!(need_announce || handoff_announce) || early_due[EARLY_CLOCKS-2:0] == 0);
     end
 `endif
 endmodule
