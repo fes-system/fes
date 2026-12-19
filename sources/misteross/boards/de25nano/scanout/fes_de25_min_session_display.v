@@ -11,7 +11,11 @@ module fes_de25_min_session_display #(
     parameter [15:0] PICTURE_WIDTH = 16'd656,
     parameter [15:0] PICTURE_HEIGHT = 16'd540,
     parameter [31:0] FIXED_GRANT_BASE = 32'd0,
-    parameter [0:0] COMPLETE_FRAME_ACK = 1'b0
+    parameter [0:0] COMPLETE_FRAME_ACK = 1'b0,
+    // Set where crop_960 is tied to a constant: a constant crop arm register
+    // with an asynchronous reset is a reset synchroniser with constant output
+    // (Design Assistant RES-50010). See fes_de25_min_scanout.v.
+    parameter [0:0] CROP_RESET_SYNC = 1'b0
 ) (
     input  wire         machine_clk, clk_sys, reset_n, pixel_clk, pixel_reset_n, exec_reset,
     input  wire         clock_fault, display_ready, stream_ready,
@@ -98,7 +102,8 @@ module fes_de25_min_session_display #(
     );
 
     fes_de25_min_scanout #(.BUILD_ID(BUILD_ID),
-        .FIXED_GRANT_BASE(FIXED_GRANT_BASE), .COMPLETE_FRAME_ACK(COMPLETE_FRAME_ACK)) memory (
+        .FIXED_GRANT_BASE(FIXED_GRANT_BASE), .COMPLETE_FRAME_ACK(COMPLETE_FRAME_ACK),
+        .CROP_RESET_SYNC(CROP_RESET_SYNC)) memory (
         .clk_sys(clk_sys), .reset_n(reset_n), .pixel_clk(pixel_clk), .pixel_reset_n(pixel_reset_n),
         .clock_fault(clock_fault), .display_ready(display_ready), .stream_ready(stream_ready),
         .crop_960(crop_960), .address(address), .read(read), .write(write),

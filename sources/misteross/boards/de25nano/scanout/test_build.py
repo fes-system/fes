@@ -390,9 +390,14 @@ class ScanoutBuildTests(unittest.TestCase):
         qsf = (project / "golden_top.qsf").read_text()
         top = (project / "golden_top.v").read_text()
         self.assertNotIn("fes_menu_pattern_memory", qsf)
+        self.assertNotIn("fes_splash_core", qsf)
         self.assertNotIn("fes_de25_combined_video", top)
         self.assertFalse((project / "fes_combined/video.v").exists())
         self.assertFalse((project / "fes_combined/fes_menu_pattern_memory.v").exists())
+        self.assertFalse((project / "fes_combined/fes_splash_core.v").exists())
+        for unused in ("fes_menu_reader_de25.v", "fes_menu_video.v"):
+            self.assertFalse((project / "fes_mailbox" / unused).exists())
+            self.assertNotIn(unused, inputs["scanout"]["source_sha256"])
         self.assertIn("fes_de25_scanout_board fes_video_inst", top)
         self.assertIn(".h2f_warm_reset_handshake_reset_ack         (1'b1)", top)
         self.assertIn(".fes_scanout_pixel_clk_clk (scanout_pixel_clk)", top)
@@ -403,6 +408,7 @@ class ScanoutBuildTests(unittest.TestCase):
         self.assertTrue(inputs["combined_display"]["ddr_scanout"])
         self.assertFalse(inputs["scanout"]["default_enabled"])
         self.assertNotIn("reviewed_video_derivation", inputs["combined_display"])
+        self.assertNotIn("reviewed_menu_ram_hint_repair", inputs["combined_display"])
         # Preserve the original HPS producer files and its receipt: the new
         # producer must not overwrite fes_mailbox/build.py or integrate.tcl.
         for name, value in inputs["source_sha256"].items():

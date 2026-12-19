@@ -244,7 +244,7 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
         target = snapshot / name; target.parent.mkdir(parents=True, exist_ok=True); target.write_bytes(data)
     combined = load(snapshot / BOARD / "combined/build.py", "scanout_retained_combined")
     combined.identity = lambda: selected.copy()
-    upstream, hps, display = combined.prepare(archive, "menu-pattern", output / "combined")
+    upstream, hps, display = combined.prepare(archive, "idle", output / "combined")
     directory = upstream / "hps"; project = directory / "project"
     original_inputs = (directory / "inputs.json").read_bytes()
     (output / "upstream-preparation-inputs.json").write_bytes(original_inputs)
@@ -268,10 +268,7 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
     hdmi_files, hdmi_inputs = hdmi.derive(vendor_hdmi["I2C_HDMI_Config.v"], vendor_hdmi["I2C_Controller.v"])
     for name, data in hdmi_files.items():
         (local / name).write_bytes(data)
-    # The endpoint's Qsys fileset owns the actual generic reader/video RTL.
-    for name in ("fes_menu_reader_de25.v", "fes_menu_video.v"):
-        (local / name).write_bytes((project / "fes_combined" / name).read_bytes())
-    for name in ("video.v", "fes_menu_reader_de25.v", "fes_menu_video.v", "fes_menu_pattern_memory.v"):
+    for name in ("video.v", "fes_splash_core.v"):
         (project / "fes_combined" / name).unlink()
     qsf = (project / "golden_top.qsf").read_text()
     for before, after in (("I2C_HDMI_Config.v", "fes_de25_scanout_hdmi_config.v"),
@@ -279,7 +276,7 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
         qsf = replace_once(qsf, "set_global_assignment -name VERILOG_FILE fes_combined/" + before + "\n",
                            "set_global_assignment -name VERILOG_FILE fes_mailbox/" + after + "\n")
         (project / "fes_combined" / before).unlink()
-    for name in ("video.v", "fes_menu_reader_de25.v", "fes_menu_video.v", "fes_menu_pattern_memory.v"):
+    for name in ("video.v", "fes_splash_core.v"):
         qsf = replace_once(qsf, "set_global_assignment -name VERILOG_FILE fes_combined/" + name + "\n", "")
     qsf = replace_once(qsf, "set_global_assignment -name SDC_FILE fes_combined/clocks.sdc\n",
                        "set_global_assignment -name SDC_FILE fes_mailbox/clocks.sdc\n")
@@ -294,7 +291,7 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
         qsf += "set_global_assignment -name SEED 1\n"
     (project / "golden_top.qsf").write_text(qsf)
     top = (project / "golden_top.v").read_text()
-    top = replace_once(top, "fes_de25_combined_video #(.MENU_PATTERN(1'b1)) fes_video_inst (",
+    top = replace_once(top, "fes_de25_combined_video #(.MENU_PATTERN(1'b0)) fes_video_inst (",
         "fes_de25_scanout_board fes_video_inst (\n"
         "  .system_clk(system_clk_100_internal), .top_reset_n(top_reset_n),\n"
         "  .pixel_clk(scanout_pixel_clk), .scanout_reset_n(scanout_reset_n), .clock_fault(scanout_clock_fault), .display_ready(scanout_display_ready), .stream_ready(scanout_stream_ready),\n"
@@ -356,7 +353,7 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
     inputs.pop("base_revision", None); inputs.update(selected)
     inputs["functional_snapshot_sha256"] = {name: sha(data) for name, data in sources.items()}
     inputs["combined_display"] = {name: value for name, value in inputs["combined_display"].items()
-        if name in ("vendor_source_sha256", "reviewed_pll_device_repair", "reviewed_menu_ram_hint_repair",
+        if name in ("vendor_source_sha256", "reviewed_pll_device_repair",
                     "pixel_pll_parameters", "pixel_clock_hz", "i2c_internal_clock", "configuration_release",
                     "warm_reset_ack_n", "debug_paths")}
     inputs["combined_display"].update(mode="allocated-buffer-scanout", ddr_scanout=True, runtime_menu=False)
@@ -372,8 +369,7 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
         "allocation_bytes": 8388608,
         "reset_release": {"assertion": "asynchronous",
             "deassertion": {"pixel": "synchronous to 74250000 Hz", "peripheral": "synchronous to 100000000 Hz"}},
-        "source_sha256": {staged_names[name]: hps.digest(local / staged_names[name]) for name in LOCAL} |
-                         {name: hps.digest(local / name) for name in ("fes_menu_reader_de25.v", "fes_menu_video.v")},
+        "source_sha256": {staged_names[name]: hps.digest(local / staged_names[name]) for name in LOCAL},
         "compiled_top_sha256": hps.digest(project / "golden_top.v"), "rendered_integration_sha256": hps.digest(project / "integrate-mailbox.tcl"),
         "clock_loss": "sticky fault/blank/drain when pixel resumes; never reset live bridges",
         "global_reset_ownership": "not-qualified; active-low warm acknowledgement remains inactive1",

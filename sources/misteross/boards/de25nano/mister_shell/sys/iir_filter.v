@@ -51,6 +51,14 @@ module IIR_filter
 	output [15:0] output_l, output_r  // signed samples
 );
 
+// FES: Quartus Pro keeps a net or variable used before its declaration as an implicit net
+// and drops the declaration's assignment (Warning 16746), so these are declared first.
+wire [39:0] tap0;
+wire [39:0] tap1;
+wire [39:0] tap2;
+reg ch = 0;
+reg [15:0] inp;
+
 localparam  [39:0] pcoeff_x  = coeff_x  * 40'h8000000000;
 localparam  [31:0] pcoeff_y0 = coeff_y0 * 24'h200000;
 localparam  [31:0] pcoeff_y1 = coeff_y1 * 24'h200000;
@@ -66,7 +74,6 @@ wire [59:0] inp_mul = $signed(inp) * $signed(vcoeff);
 wire [39:0] x = inp_mul[59:20];
 wire [39:0] y = x + tap0;
 
-wire [39:0] tap0;
 iir_filter_tap iir_tap_0
 (
 	.clk(clk),
@@ -81,7 +88,6 @@ iir_filter_tap iir_tap_0
 	.tap(tap0)
 );
 
-wire [39:0] tap1;
 iir_filter_tap iir_tap_1
 (
 	.clk(clk),
@@ -96,7 +102,6 @@ iir_filter_tap iir_tap_1
 	.tap(tap1)
 );
 
-wire [39:0] tap2;
 iir_filter_tap iir_tap_2
 (
 	.clk(clk),
@@ -113,9 +118,8 @@ iir_filter_tap iir_tap_2
 
 wire [15:0] y_clamp = (~y[39] & |y[38:35]) ? 16'h7FFF : (y[39] & ~&y[38:35]) ? 16'h8000 : y[35:20];
 
-reg        ch = 0;
 reg [15:0] out_l, out_r, out_m;
-reg [15:0] inp, inp_m;
+reg [15:0] inp_m;
 always @(posedge clk) if (ce) begin
 	if(!stereo) begin
 		ch    <= 0;
@@ -197,12 +201,16 @@ module DC_blocker
 	output [15:0] dout
 );
 
+// FES: Quartus Pro keeps a net or variable used before its declaration as an implicit net
+// and drops the declaration's assignment (Warning 16746), so these are declared first.
+reg [39:0] x1;
+reg [39:0] y;
+
 wire [39:0] x  = {din[15], din, 23'd0};
 wire [39:0] x0 = x - (sample_rate ? {{11{x[39]}}, x[39:11]} : {{10{x[39]}}, x[39:10]});
 wire [39:0] y1 = y - (sample_rate ? {{10{y[39]}}, y[39:10]} : {{09{y[39]}}, y[39:09]});
 wire [39:0] y0 = x0 - x1 + y1;
 
-reg  [39:0] x1, y;
 always @(posedge clk) if(ce) begin
 	x1 <= x0;
 	y  <= ^y0[39:38] ? {{2{y0[39]}},{38{y0[38]}}} : y0;
