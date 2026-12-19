@@ -384,3 +384,68 @@ func TestVirtualMultiSourceStateGenerationAndInterruptedTaps(t *testing.T) {
 		t.Fatalf("delayed mouse click cleared newer state: %+v", st)
 	}
 }
+
+func TestVirtualMultiSourceNilBaseHeadlessFallback(t *testing.T) {
+	ctx := context.Background()
+	_, b, c := backendFixture(t)
+	virt := NewVirtualMultiSource(nil)
+	defer virt.Close()
+
+	client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 5 * time.Second})
+	app := tenfoot.NewApp(client, 1280, 720, 40)
+	cfg := multiTestConfig()
+	cfg.App = app
+	p, err := NewProgramMultiInputPlatform(&programInputBase{}, b, virt, cfg)
+	if err != nil {
+		t.Fatalf("NewProgramMultiInputPlatform(nil base): %v", err)
+	}
+	if err := app.SetBluetooth(p); err != nil {
+		t.Fatalf("SetBluetooth: %v", err)
+	}
+
+	// Arm startup neutral fences with no physical USB source attached.
+	multiNext(t, p, "arm neutral")
+
+	// Bluetooth status and pairing queries must work without panicking when base is nil.
+	if st := p.BluetoothStatus(); st.DongleConnected {
+		t.Fatalf("expected Bluetooth dongle disconnected in headless mode, got %+v", st)
+	}
+	if err := p.StartBluetoothPairing(30 * time.Second); err != nil {
+		t.Fatalf("unexpected error from StartBluetoothPairing in headless mode: %v", err)
+	}
+	if st := p.BluetoothStatus(); st.PairingActive || st.DongleConnected {
+		t.Fatalf("expected headless Bluetooth pairing inactive and disconnected, got %+v", st)
+	}
+
+	// Virtual keyboard input works end-to-end in menu and running core.
+	if _, apiErr := virt.DevInputKeyboard(ctx, agentapi.DevKeyboardRequest{Action: "tap", Key: "o", HoldMS: 15}); apiErr != nil {
+		t.Fatalf("virtual tap 'o': %v", apiErr)
+	}
+	multiNext(t, p, "headless menu tap 'o' opens Settings", tenfoot.CmdSettings)
+
+	// Virtual gamepad attach and tap work without a physical USB source.
+	if st, apiErr := virt.DevInputGamepad(ctx, agentapi.DevGamepadRequest{
+		Action: "attach",
+		ID:     VirtualGamepadBaseID,
+		Kind:   "hid",
+		Name:   "Headless Pad",
+	}); apiErr != nil || len(st.Gamepads) != 1 {
+		t.Fatalf("attach virtual gamepad: st=%+v err=%v", st, apiErr)
+	}
+	multiNext(t, p, "sync headless virtual pad")
+	if got := app.Snapshot().Gamepads; got != 1 {
+		t.Fatalf("Tenfoot Gamepads = %d, want 1", got)
+	}
+
+	if _, err := c.Launch(ctx, "native-0"); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	multiNext(t, p, "enter ProgramRunning")
+	if _, apiErr := virt.DevInputKeyboard(ctx, agentapi.DevKeyboardRequest{Action: "tap", Key: "escape", Modifiers: 0x05, HoldMS: 15}); apiErr != nil {
+		t.Fatalf("virtual Ctrl+Alt+Esc: %v", apiErr)
+	}
+	multiNext(t, p, "Ctrl+Alt+Esc emits CmdStop", tenfoot.CmdStop)
+	if _, err := c.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
