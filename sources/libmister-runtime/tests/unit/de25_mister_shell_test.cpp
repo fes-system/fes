@@ -627,7 +627,7 @@ void TestTheNeoGeoPlanIsMainsOrderWithItsQuirks()
 	MisterNeoGeoLoad load;
 	assert(MisterNeoGeoPlan(container, &load).ok());
 	assert(load.mvs);
-	// V2 is present, so the cartridge uses V1 for ADPCM-A only (no PCM bits).
+	// An ADPCM-B ROM is present, so the ADPCM-A ROM is not played as PCM.
 	assert(load.config == (1u << 28 | 1u << 29));
 	const std::uint8_t order[] = {4, 8, 9, 16, 48, 15, 0, 2, 1};
 	assert(load.sections.size() == sizeof order);
@@ -637,7 +637,7 @@ void TestTheNeoGeoPlanIsMainsOrderWithItsQuirks()
 	assert(load.sections[6].offset == 32 && load.sections[6].size == kMisterNeoGeoSystemBytes);
 	assert(load.sections[8].kind == MisterNeoGeoKind::bytes);
 	// Blue's Journey's V ROMs are not mirrored: each fills 16 MiB with 0x08,
-	// and with no V2 the core plays V1 as PCM.
+	// and with no ADPCM-B ROM the core plays the ADPCM-A ROM as PCM.
 	const auto blue = NeoGeoContainer(0, 0x022, 0x100, 0, 0, 0x100, 0, 0x80);
 	assert(MisterNeoGeoPlan(blue, &load).ok());
 	assert(!load.mvs && load.config == 1u << 23);

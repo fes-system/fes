@@ -122,8 +122,9 @@ Error MisterNeoGeoPlan(const std::vector<std::uint8_t>& container, MisterNeoGeoL
 	const std::uint32_t psize = Le32(container, neo_at + kNeoPSize), ssize = Le32(container, neo_at + kNeoSSize),
 		msize = Le32(container, neo_at + kNeoMSize), v1size = Le32(container, neo_at + kNeoV1Size),
 		v2size = Le32(container, neo_at + kNeoV2Size), csize = Le32(container, neo_at + kNeoCSize);
-	// The core's regions: S1 512 KiB, M1 512 KiB, V1 16 MiB (32 with no V2),
-	// V2 16 MiB, and P then the sprites in the one SDRAM chip.
+	// The core's regions: S1 512 KiB, M1 512 KiB, the ADPCM-A ROM 16 MiB (32
+	// with no ADPCM-B ROM), the ADPCM-B ROM 16 MiB, and P then the sprites in
+	// the one SDRAM chip.
 	if (!psize || ssize > (512u << 10) || msize > (512u << 10) || v2size > kVromBytes ||
 		v1size > (v2size ? kVromBytes : 2 * kVromBytes))
 		return Refused("a cartridge section is larger than the core's region for it");
@@ -143,7 +144,7 @@ Error MisterNeoGeoPlan(const std::vector<std::uint8_t>& container, MisterNeoGeoL
 		std::size_t padded, std::uint8_t fill) {
 		if (size) plan.sections.push_back({index, kind, at, size, std::max(size, padded), fill});
 	};
-	// load_neo's order: P, S, M, V1, V2, C. P is padded to whole MiB, as
+	// load_neo's order: P, S, M, ADPCM-A, ADPCM-B, C. P is padded to whole MiB, as
 	// Main_MiSTer's copy of it is, so the sprites start after it.
 	std::size_t at = neo_at + kNeoHeaderBytes;
 	add(4, MisterNeoGeoKind::words, at, psize, ppadded, 0);
