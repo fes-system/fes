@@ -245,6 +245,9 @@ class Runner:
         self.mutated = False
         self.restore_verified = False
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self._lease_token = ""
+        self._lease_stop: threading.Event | None = None
+        self._lease_thread: threading.Thread | None = None
 
     def log(self, msg: str) -> None:
         line = f"{now_iso()} {msg}"
@@ -590,7 +593,35 @@ class Runner:
         assert st == 200, f"POST /v1/kit/claim status={st} body={raw[:300]!r}"
         lease_tok = str(json.loads(raw).get("token", "") or "")
         assert lease_tok, "POST /v1/kit/claim returned no token"
+        self.stop_lease_renewal()
+        self._lease_token = lease_tok
+        stop_ev = threading.Event()
+        self._lease_stop = stop_ev
+
+        def _renew_loop() -> None:
+            while not stop_ev.wait(20.0):
+                try:
+                    rst, _, _ = self.http_req(
+                        base_url, tok, "POST", "/v1/kit/renew",
+                        body=None, headers={"X-FogCast-Kit-Lease": lease_tok}, timeout=10.0,
+                    )
+                    if rst != 200:
+                        return
+                except Exception:  # noqa: BLE001
+                    return
+
+        th = threading.Thread(target=_renew_loop, daemon=True)
+        self._lease_thread = th
+        th.start()
         return lease_tok
+
+    def stop_lease_renewal(self) -> None:
+        if self._lease_stop is not None:
+            self._lease_stop.set()
+            self._lease_stop = None
+        if self._lease_thread is not None:
+            self._lease_thread.join(timeout=2.0)
+            self._lease_thread = None
 
     def exercise_tamago_http(self, base_url: str, tok: str, fcore_bytes: bytes, expected_pkg_id: str) -> dict:
         res: dict = {"base_url": base_url, "fcore_pkg_id": expected_pkg_id, "checks": {}}
@@ -810,6 +841,8 @@ class Runner:
 
         st, _, raw_rb = self.http_req(base_url, tok, "POST", "/v1/development/reboot", body=None, headers=lease_hdr, timeout=20.0)
         assert st == 200, f"POST /v1/development/reboot status={st} body={raw_rb[:300]!r}"
+        self.stop_lease_renewal()
+        self._lease_token = ""
         jrb = json.loads(raw_rb)
         assert jrb.get("state") == "idle", f"bad development/reboot response: {jrb}"
         res["checks"]["dev_reboot_linux"] = jrb
@@ -1008,7 +1041,7 @@ class Runner:
                         tamago_base_url = parse_agent_base_url(self.uart_text(boot_off))
                     if tamago_base_url:
                         try:
-                            cleanup_lease = self.claim_lease(tamago_base_url, tamago_tok, "verify-tamago-2b-cleanup")
+                            cleanup_lease = self._lease_token or self.claim_lease(tamago_base_url, tamago_tok, "verify-tamago-2b-cleanup")
                             st_b, _, _ = self.http_req(
                                 tamago_base_url,
                                 tamago_tok,
@@ -1021,6 +1054,9 @@ class Runner:
                             reboot_sent = st_b == 200
                         except Exception:  # noqa: BLE001
                             pass
+                        finally:
+                            self.stop_lease_renewal()
+                            self._lease_token = ""
                     if not reboot_sent and self.uart is not None:
                         utext_now = self.uart_text(boot_off)
                         if not any(tok in utext_now for tok in ("FES_DUALBOOT_TRAMPOLINE", "U-Boot 2025", "panic:")):

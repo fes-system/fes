@@ -12,6 +12,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -338,7 +339,31 @@ def deploy(args: argparse.Namespace) -> dict:
     if not lease_token:
         raise RuntimeError("POST /v1/kit/claim returned no lease token")
 
+    renew_stop = threading.Event()
+
+    def _renew_loop() -> None:
+        while not renew_stop.wait(20.0):
+            try:
+                _http_request(
+                    opener,
+                    f"{target}/v1/kit/renew",
+                    token,
+                    method="POST",
+                    headers={"X-FogCast-Kit-Lease": lease_token},
+                    timeout=10.0,
+                )
+            except Exception:  # noqa: BLE001
+                return
+
+    renew_thread = threading.Thread(target=_renew_loop, daemon=True)
+    renew_thread.start()
+
+    def _stop_renew() -> None:
+        renew_stop.set()
+        renew_thread.join(timeout=2.0)
+
     def _release_lease() -> None:
+        _stop_renew()
         if not lease_token:
             return
         try:
@@ -373,6 +398,7 @@ def deploy(args: argparse.Namespace) -> dict:
     except Exception:
         _release_lease()
         raise
+    _stop_renew()
     upload_s = time.monotonic() - up_started
     if st != 200:
         _release_lease()

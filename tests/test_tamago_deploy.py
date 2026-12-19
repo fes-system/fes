@@ -95,6 +95,12 @@ def _start_mock_target(state: _MockTargetState) -> tuple[ThreadingHTTPServer, th
                 state.lease_released = False
                 self._send_json(200, {"token": state.lease_token, "status": {"state": "held", "generation": "g1"}})
                 return
+            if self.path == "/v1/kit/renew":
+                if self.headers.get("X-FogCast-Kit-Lease") != state.lease_token or not state.lease_token:
+                    self._send_json(403, {"error": {"code": "KIT_LEASE_REQUIRED", "message": "lease required"}})
+                    return
+                self._send_json(200, {"token": state.lease_token, "status": {"state": "held", "generation": "g1"}})
+                return
             if self.path == "/v1/kit/release":
                 if self.headers.get("X-FogCast-Kit-Lease") != state.lease_token or not state.lease_token:
                     self._send_json(403, {"error": {"code": "KIT_LEASE_REQUIRED", "message": "lease required"}})

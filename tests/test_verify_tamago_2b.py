@@ -92,6 +92,12 @@ def _mock_tamago_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, threa
                 state["lease_token"] = "mock-lease-2b"
                 self._json(200, {"token": state["lease_token"], "status": {"state": "held", "generation": "g1"}})
                 return
+            if self.path == "/v1/kit/renew":
+                if not state["lease_token"] or self.headers.get("X-FogCast-Kit-Lease") != state["lease_token"]:
+                    self._json(403, {"error": {"code": "KIT_LEASE_REQUIRED"}})
+                    return
+                self._json(200, {"token": state["lease_token"], "status": {"state": "held", "generation": "g1"}})
+                return
             if self.path == "/v1/development/core/inspect":
                 self._json(200, {"compatible": True, "package_id": pkg_id, "descriptor": {"core": {"id": "fes.zx81"}}})
                 return
