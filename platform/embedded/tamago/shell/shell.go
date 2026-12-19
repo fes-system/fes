@@ -54,6 +54,39 @@ type PackageSummary struct {
 	Selected  bool
 }
 
+// BootStatus summarizes the dual-boot selector configuration for the boot command.
+type BootStatus struct {
+	Default     string
+	Next        string
+	Source      string
+	TrialState  string
+	BackupAvail bool
+}
+
+// BootOps holds optional dual-boot inspection and update callbacks.
+type BootOps struct {
+	Status    func(ctx context.Context) (BootStatus, error)
+	Set       func(ctx context.Context, target string, persist bool) (BootStatus, error)
+	ClearNext func(ctx context.Context) (BootStatus, error)
+	Switch    func(ctx context.Context, target string, persist bool) error
+}
+
+// NetConfigSummary describes the saved wired IPv4 configuration.
+type NetConfigSummary struct {
+	Mode    string
+	Address string
+	Gateway string
+	DNS     []string
+	Source  string
+}
+
+// NetConfigOps holds optional wired IPv4 configuration read/write callbacks.
+type NetConfigOps struct {
+	Get       func(ctx context.Context) (NetConfigSummary, error)
+	SetDHCP   func(ctx context.Context) error
+	SetStatic func(ctx context.Context, address, gateway string, dns []string) (NetConfigSummary, error)
+}
+
 // Command allows callers to register additional simple tools on the shell.
 type Command struct {
 	Name  string
@@ -67,6 +100,8 @@ type Tools struct {
 	ConsoleLog   *serial.LogRing
 	Now          func() time.Time
 	NetworkInfo  func() (NetworkStatus, bool)
+	NetConfig    *NetConfigOps
+	Boot         *BootOps
 	SystemInfo   func() []InfoRow
 	ListPackages func(ctx context.Context) ([]PackageSummary, error)
 	Reboot       func() error
@@ -246,7 +281,12 @@ func (s *Session) dispatch(ctx context.Context, args []string, stdin io.Reader, 
 	case "status", "diag":
 		return s.cmdStatus(stdout)
 	case "net":
-		return s.cmdNet(stdout)
+		return s.cmdNet(ctx, rest, stdout, stderr)
+	case "boot":
+		return s.cmdBoot(ctx, rest, stdout, stderr)
+	case "clear":
+		_, _ = io.WriteString(stdout, "\x1b[2J\x1b[H")
+		return 0
 	case "date":
 		return s.cmdDate(stdout)
 	case "packages":
@@ -293,7 +333,9 @@ var builtinDocs = []builtinDoc{
 	{"scp", "scp -t|-f [-r] [-p] <path>", "SCP file transfer handler"},
 	{"dmesg", "dmesg [-n lines]", "Show recent console log ring buffer"},
 	{"status", "status", "Show system diagnostics (alias: diag)"},
-	{"net", "net", "Show network interface status"},
+	{"net", "net [status|dhcp|static ...]", "Show or configure wired network"},
+	{"boot", "boot [status|next|default|switch]", "Inspect or update dual-boot config"},
+	{"clear", "clear", "Clear terminal screen (Ctrl-L)"},
 	{"date", "date", "Show current UTC time"},
 	{"packages", "packages", "List installed core packages"},
 	{"uname", "uname", "Show runtime identity"},
@@ -1186,41 +1228,237 @@ func (s *Session) cmdStatus(stdout io.Writer) int {
 	return 0
 }
 
-func (s *Session) cmdNet(stdout io.Writer) int {
-	if s.cfg.Tools.NetworkInfo == nil {
-		fmt.Fprintln(stdout, "net: network status unavailable")
-		return 0
+func (s *Session) cmdNet(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	sub := "status"
+	if len(args) > 0 {
+		sub = args[0]
 	}
-	st, ok := s.cfg.Tools.NetworkInfo()
-	if !ok {
-		fmt.Fprintln(stdout, "net: disconnected")
-		return 0
-	}
-	fmt.Fprintf(stdout, "%-14s %s\n", "Address:", st.Address)
-	if st.Gateway != "" {
-		fmt.Fprintf(stdout, "%-14s %s\n", "Gateway:", st.Gateway)
-	}
-	fmt.Fprintf(stdout, "%-14s %s\n", "MAC:", st.MAC)
-	fmt.Fprintf(stdout, "%-14s %t\n", "DHCP:", st.DHCP)
-	if st.DHCP {
-		if st.DHCPServer != "" {
-			fmt.Fprintf(stdout, "%-14s %s\n", "DHCP Server:", st.DHCPServer)
+	switch sub {
+	case "status":
+		if s.cfg.Tools.NetworkInfo == nil {
+			fmt.Fprintln(stdout, "net: network status unavailable")
+		} else if st, ok := s.cfg.Tools.NetworkInfo(); !ok {
+			if s.cfg.Tools.NetConfig != nil {
+				fmt.Fprintln(stdout, "net: network unavailable")
+			} else {
+				fmt.Fprintln(stdout, "net: disconnected")
+			}
+		} else {
+			fmt.Fprintf(stdout, "%-14s %s\n", "Address:", st.Address)
+			if st.Gateway != "" {
+				fmt.Fprintf(stdout, "%-14s %s\n", "Gateway:", st.Gateway)
+			}
+			fmt.Fprintf(stdout, "%-14s %s\n", "MAC:", st.MAC)
+			fmt.Fprintf(stdout, "%-14s %t\n", "DHCP:", st.DHCP)
+			if st.DHCP {
+				if st.DHCPServer != "" {
+					fmt.Fprintf(stdout, "%-14s %s\n", "DHCP Server:", st.DHCPServer)
+				}
+				if st.LeaseRemain > 0 {
+					fmt.Fprintf(stdout, "%-14s %s\n", "Lease Left:", st.LeaseRemain.Round(time.Second))
+				}
+			}
+			if st.RXBytes > 0 || st.TXBytes > 0 {
+				fmt.Fprintf(stdout, "%-14s %d packets (%s)\n", "RX:", st.RXPackets, formatBytes(st.RXBytes))
+				fmt.Fprintf(stdout, "%-14s %d packets (%s)\n", "TX:", st.TXPackets, formatBytes(st.TXBytes))
+			} else {
+				fmt.Fprintf(stdout, "%-14s %d packets\n", "RX:", st.RXPackets)
+				fmt.Fprintf(stdout, "%-14s %d packets\n", "TX:", st.TXPackets)
+			}
+			for _, row := range st.Extra {
+				fmt.Fprintf(stdout, "%-14s %s\n", row.Key+":", row.Value)
+			}
 		}
-		if st.LeaseRemain > 0 {
-			fmt.Fprintf(stdout, "%-14s %s\n", "Lease Left:", st.LeaseRemain.Round(time.Second))
+		if s.cfg.Tools.NetConfig != nil && s.cfg.Tools.NetConfig.Get != nil {
+			cfg, err := s.cfg.Tools.NetConfig.Get(ctx)
+			if err != nil {
+				fmt.Fprintf(stderr, "net: saved config: %v\n", err)
+				return 1
+			}
+			fmt.Fprintf(stdout, "%-14s %s\n", "Saved Mode:", cfg.Mode)
+			if cfg.Address != "" {
+				fmt.Fprintf(stdout, "%-14s %s\n", "Saved Addr:", cfg.Address)
+			}
+			if cfg.Gateway != "" {
+				fmt.Fprintf(stdout, "%-14s %s\n", "Saved GW:", cfg.Gateway)
+			}
+			if len(cfg.DNS) > 0 {
+				fmt.Fprintf(stdout, "%-14s %s\n", "Saved DNS:", strings.Join(cfg.DNS, ", "))
+			}
+			if cfg.Source != "" {
+				fmt.Fprintf(stdout, "%-14s %s\n", "Config Src:", cfg.Source)
+			}
 		}
+		return 0
+	case "dhcp":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: net dhcp")
+			return 1
+		}
+		if s.cfg.Tools.NetConfig == nil || s.cfg.Tools.NetConfig.SetDHCP == nil {
+			fmt.Fprintln(stderr, "net: network configuration unavailable")
+			return 1
+		}
+		if err := s.cfg.Tools.NetConfig.SetDHCP(ctx); err != nil {
+			fmt.Fprintf(stderr, "net: dhcp: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, "Saved DHCP network config (reboot to apply).")
+		return 0
+	case "static":
+		if len(args) < 3 {
+			fmt.Fprintln(stderr, "usage: net static <ip[/prefix]> <gateway> [dns...]")
+			return 1
+		}
+		if s.cfg.Tools.NetConfig == nil || s.cfg.Tools.NetConfig.SetStatic == nil {
+			fmt.Fprintln(stderr, "net: network configuration unavailable")
+			return 1
+		}
+		cfg, err := s.cfg.Tools.NetConfig.SetStatic(ctx, args[1], args[2], args[3:])
+		if err != nil {
+			fmt.Fprintf(stderr, "net: static: %v\n", err)
+			return 1
+		}
+		dnsText := ""
+		if len(cfg.DNS) > 0 {
+			dnsText = " dns=" + strings.Join(cfg.DNS, ",")
+		}
+		fmt.Fprintf(stdout, "Saved static network config: address=%s gateway=%s%s (reboot to apply).\n", cfg.Address, cfg.Gateway, dnsText)
+		return 0
+	default:
+		fmt.Fprintln(stderr, "usage: net [status | dhcp | static <ip[/prefix]> <gateway> [dns...]]")
+		return 1
 	}
-	if st.RXBytes > 0 || st.TXBytes > 0 {
-		fmt.Fprintf(stdout, "%-14s %d packets (%s)\n", "RX:", st.RXPackets, formatBytes(st.RXBytes))
-		fmt.Fprintf(stdout, "%-14s %d packets (%s)\n", "TX:", st.TXPackets, formatBytes(st.TXBytes))
-	} else {
-		fmt.Fprintf(stdout, "%-14s %d packets\n", "RX:", st.RXPackets)
-		fmt.Fprintf(stdout, "%-14s %d packets\n", "TX:", st.TXPackets)
+}
+
+func printBootStatus(stdout io.Writer, st BootStatus) {
+	def := st.Default
+	if def == "" {
+		def = "(unset)"
 	}
-	for _, row := range st.Extra {
-		fmt.Fprintf(stdout, "%-14s %s\n", row.Key+":", row.Value)
+	next := st.Next
+	if next == "" {
+		next = "(none)"
 	}
-	return 0
+	fmt.Fprintf(stdout, "%-14s %s\n", "Default:", def)
+	fmt.Fprintf(stdout, "%-14s %s\n", "Next:", next)
+	if st.Source != "" {
+		fmt.Fprintf(stdout, "%-14s %s\n", "Source:", st.Source)
+	}
+	if st.TrialState != "" {
+		fmt.Fprintf(stdout, "%-14s %s\n", "Trial:", st.TrialState)
+	}
+	if st.BackupAvail {
+		fmt.Fprintf(stdout, "%-14s %t\n", "Backup:", st.BackupAvail)
+	}
+}
+
+func validBootTarget(t string) bool {
+	return t == "linux" || t == "tamago"
+}
+
+func (s *Session) cmdBoot(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if s.cfg.Tools.Boot == nil {
+		fmt.Fprintln(stderr, "boot: dual-boot configuration unavailable")
+		return 1
+	}
+	sub := "status"
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	switch sub {
+	case "status":
+		if len(args) > 1 {
+			fmt.Fprintln(stderr, "usage: boot [status]")
+			return 1
+		}
+		if s.cfg.Tools.Boot.Status == nil {
+			fmt.Fprintln(stderr, "boot: status unavailable")
+			return 1
+		}
+		st, err := s.cfg.Tools.Boot.Status(ctx)
+		if err != nil {
+			fmt.Fprintf(stderr, "boot: %v\n", err)
+			return 1
+		}
+		printBootStatus(stdout, st)
+		return 0
+	case "next":
+		if len(args) != 2 {
+			fmt.Fprintln(stderr, "usage: boot next <linux|tamago|clear>")
+			return 1
+		}
+		if args[1] == "clear" {
+			if s.cfg.Tools.Boot.ClearNext == nil {
+				fmt.Fprintln(stderr, "boot: clear unavailable")
+				return 1
+			}
+			st, err := s.cfg.Tools.Boot.ClearNext(ctx)
+			if err != nil {
+				fmt.Fprintf(stderr, "boot: %v\n", err)
+				return 1
+			}
+			printBootStatus(stdout, st)
+			return 0
+		}
+		if !validBootTarget(args[1]) {
+			fmt.Fprintf(stderr, "boot: invalid target %q (expected linux, tamago, or clear)\n", args[1])
+			return 1
+		}
+		if s.cfg.Tools.Boot.Set == nil {
+			fmt.Fprintln(stderr, "boot: update unavailable")
+			return 1
+		}
+		st, err := s.cfg.Tools.Boot.Set(ctx, args[1], false)
+		if err != nil {
+			fmt.Fprintf(stderr, "boot: %v\n", err)
+			return 1
+		}
+		printBootStatus(stdout, st)
+		return 0
+	case "default":
+		if len(args) != 2 || !validBootTarget(args[1]) {
+			fmt.Fprintln(stderr, "usage: boot default <linux|tamago>")
+			return 1
+		}
+		if s.cfg.Tools.Boot.Set == nil {
+			fmt.Fprintln(stderr, "boot: update unavailable")
+			return 1
+		}
+		st, err := s.cfg.Tools.Boot.Set(ctx, args[1], true)
+		if err != nil {
+			fmt.Fprintf(stderr, "boot: %v\n", err)
+			return 1
+		}
+		printBootStatus(stdout, st)
+		return 0
+	case "switch":
+		if len(args) < 2 || len(args) > 3 || !validBootTarget(args[1]) {
+			fmt.Fprintln(stderr, "usage: boot switch <linux|tamago> [--persist]")
+			return 1
+		}
+		persist := false
+		if len(args) == 3 {
+			if args[2] != "--persist" {
+				fmt.Fprintf(stderr, "boot: unknown flag %q\n", args[2])
+				return 1
+			}
+			persist = true
+		}
+		if s.cfg.Tools.Boot.Switch == nil {
+			fmt.Fprintln(stderr, "boot: switch unavailable")
+			return 1
+		}
+		fmt.Fprintf(stdout, "Switching to %s (persist=%t)...\n", args[1], persist)
+		if err := s.cfg.Tools.Boot.Switch(ctx, args[1], persist); err != nil {
+			fmt.Fprintf(stderr, "boot: switch: %v\n", err)
+			return 1
+		}
+		return 0
+	default:
+		fmt.Fprintln(stderr, "usage: boot [status | next <linux|tamago|clear> | default <linux|tamago> | switch <linux|tamago> [--persist]]")
+		return 1
+	}
 }
 
 func (s *Session) cmdDate(stdout io.Writer) int {

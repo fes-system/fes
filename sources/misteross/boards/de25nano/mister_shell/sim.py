@@ -56,7 +56,7 @@ def run(core, bench="shell_tb.cpp"):
                HERE / "sys/altddio_out.v",
                SHARED / "fes_menu_control.v", SHARED / "fes_de25_hps_window_capture.v",
                SHARED / "fes_de25_raw_capture_dyn.v",
-               BOARD / "pc386/fes_de25_hps_window_control.v",
+               BOARD / "shared-rtl/fes_de25_hps_window_control.v",
                COMMON / "rtl/fes_hps_ddr_guard.v",
                BOARD / "scanout/fes_de25_min_session_display.v",
                BOARD / "scanout/fes_de25_min_scanout.v",

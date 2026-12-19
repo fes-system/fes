@@ -52,11 +52,11 @@ def sources(output):
     transport = output / "fes_de25_computer_transport.v"
     transport.write_bytes(derive.transport((BOARD / "zx81-hps/fes_de25_computer.v").read_bytes())[0])
     (output / "generated").mkdir(exist_ok=True)
-    window_header = BOARD / "pc386/generated/fes_de25_hps_window.vh"
+    window_header = BOARD / "shared-rtl/generated/fes_de25_hps_window.vh"
     (output / "generated/fes_de25_hps_window.vh").write_bytes(window_header.read_bytes())
     extra = [HERE / "fes_de25_spectrum_standard.v",
              SHARED / "fes_de25_hps_window_capture.v", SHARED / "fes_de25_raw_capture.v",
-             BOARD / "pc386/fes_de25_hps_window_control.v", COMMON / "rtl/fes_hps_ddr_guard.v",
+             BOARD / "shared-rtl/fes_de25_hps_window_control.v", COMMON / "rtl/fes_hps_ddr_guard.v",
              BOARD / "scanout/fes_de25_min_session_display.v", BOARD / "scanout/fes_de25_min_scanout.v"]
     return [*extra, transport, BOARD / "ramtest/sdram.v",
             HERE / "fes_spectrum_core.v", SHARED / "fes_gp_crossing.v", SHARED / "fes_firmware_upload.v",

@@ -100,6 +100,8 @@ var launcherActions = map[string]struct{}{
 	"setup_manual": {},
 	// Setup's Controllers step: Swap A / B on the first listed pad.
 	"setup_swap_ab": {},
+	// Local on-screen system shell overlay (no SSH/network/password).
+	"local_shell": {},
 }
 
 // LauncherActionAllowed reports whether id is one of those operations.

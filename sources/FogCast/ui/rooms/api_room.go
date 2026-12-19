@@ -107,6 +107,7 @@ func (r *Instance) installRoom() *lua.LTable {
 	// this release; Home then leaves out its Library and Systems routes.
 	t.RawSetString("release_only", lua.LBool(r.opts.ReleaseOnly))
 	t.RawSetString("has_catalog", lua.LBool(r.opts.Catalog != nil))
+	t.RawSetString("has_local_shell", lua.LBool(r.opts.LocalShell))
 	t.RawSetString("live_controls", lua.LBool(!r.opts.SessionDisplayRequired))
 	t.RawSetString("overlay", lua.LBool(false))
 	t.RawSetString("initial_game_id", lua.LString(r.opts.InitialGameID))

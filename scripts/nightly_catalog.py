@@ -25,7 +25,7 @@ import tomllib
 
 import nightly_qualification as nq
 from core_dev_accept import candidate_arguments
-import ports
+import cores
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -205,7 +205,7 @@ def qualified_cells(store):
     return cells
 
 
-def port_rows(cells, registry=ports.REGISTRY, cache_root=None):
+def port_rows(cells, registry=cores.REGISTRY, cache_root=None):
     """Catalog rows for the qualified MiSTer port cells, from each fork's fes/port.toml at its pin.
 
     A port's cell is qualified for the pin it was built at; a pin moved since
@@ -215,13 +215,13 @@ def port_rows(cells, registry=ports.REGISTRY, cache_root=None):
     import recipes
     if cache_root is None:
         cache_root = recipes.TOOLCHAIN_CACHE_ROOT
-    registered = recipes.load_recipes(board=ports.BOARD, ports_path=registry)
+    registered = recipes.load_recipes(board=cores.BOARD, cores_path=registry)
     rows = []
-    for port in ports.load(registry)[0]:
-        cell = cells.get((ports.PLATFORM, port.core_id))
+    for port in cores.load(registry)[0]:
+        cell = cells.get((cores.PLATFORM, port.core_id))
         if cell is None or cell.get("recipe") != core_ownership.recipe_digest(registered[port.core_id]):
             continue
-        rows.append(ports.fetch_catalog_row(port, cache_root))
+        rows.append(cores.fetch_catalog_row(port, cache_root))
     return rows
 
 

@@ -856,8 +856,8 @@ class HilPlanTest(unittest.TestCase):
                 ('ramtest/sdram.v', 'core:de25-ALL'),
                 ('ramtest_managed/build.py', 'core:de25-ramtest'),
                 ('producers/build_ramtest_package.py', 'core:de25-ramtest'),
-                ('zx81-hps/fes_de25_zx81_standard.v', 'core:de25-zx81'),
-                ('zx81-hps/standard-clocks.sdc', 'core:de25-zx81'),
+                ('zx81-hps/fes_de25_zx81_min_standard.v', 'core:de25-zx81'),
+                ('zx81-hps/standard-min-clocks.sdc', 'core:de25-zx81'),
                 ('zx81/build.py', 'core:de25-zx81'),
                 ('scanout/fes_de25_session_display.v', 'core:de25-ALL'),
                 ('scanout/generated/fes_de25_scanout.vh', 'core:de25-ALL'),
@@ -870,9 +870,7 @@ class HilPlanTest(unittest.TestCase):
                 result = planner.plan(['sources/misteross/boards/de25nano/' + name], texts={})
                 self.assertEqual(result['decision'], 'OVERLAY ' + component)
                 self.assertNotIn('core:ALL', result['components'])
-        for name in ('zx81-hps/standard_expansion_harness.v',
-                     'zx81-hps/standard_expansion_tb.cpp', 'zx81-hps/standard_expansion_sim.py',
-                     'zx81-hps/sim.py', 'scanout/test_build.py'):
+        for name in ('zx81-hps/sim.py', 'scanout/test_build.py'):
             with self.subTest(name=name):
                 self.assertEqual(planner.plan([
                     'sources/misteross/boards/de25nano/' + name], texts={})['class'], 'none')
@@ -881,7 +879,7 @@ class HilPlanTest(unittest.TestCase):
         import importlib.util
         planner = hil_module()
         board = ROOT / 'sources/misteross/boards/de25nano'
-        for relative, capture in (('zx81-hps/build.py', 'capture_standard_board'),
+        for relative, capture in (('zx81-hps/min_build.py', 'capture_standard_board'),
                                   ('scanout/build.py', 'capture')):
             spec = importlib.util.spec_from_file_location('hil_de25_closure', board / relative)
             module = importlib.util.module_from_spec(spec)

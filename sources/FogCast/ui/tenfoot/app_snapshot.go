@@ -176,6 +176,7 @@ func (a *App) Snapshot() Snapshot {
 		Preview:             a.previewSnapshotLocked(),
 		Theme:               a.theme.Complete(),
 		DebugHUD:            a.debugHUDSnapshotLocked(),
+		Console:             a.consoleSnapshotLocked(),
 		Room:                a.roomSnapshotLocked(true),
 		RoomPicker:          a.roomPickerSnapshotLocked(),
 		Storage:             a.driveSettingsSnapshotLocked(),

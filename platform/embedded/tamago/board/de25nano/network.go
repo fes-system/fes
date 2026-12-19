@@ -108,8 +108,14 @@ func OpenNetworkWithControl(ctx, lifetime context.Context, bootOwner uint64) (*n
 // OpenNetworkWithControlOptions is the link-policy parameterized counterpart to
 // OpenNetworkWithControl for static IPv4 startup.
 func OpenNetworkWithControlOptions(ctx, lifetime context.Context, bootOwner uint64, opts NetworkOptions) (*network.Interface, *network.Controller, error) {
+	return OpenNetworkWithControlStaticOptions(ctx, lifetime, bootOwner, profileNetworkAddress, profileNetworkGateway, opts)
+}
+
+// OpenNetworkWithControlStaticOptions opens the controlled XGMAC interface with
+// an explicit runtime-configured static IPv4 prefix and gateway.
+func OpenNetworkWithControlStaticOptions(ctx, lifetime context.Context, bootOwner uint64, address, gateway string, opts NetworkOptions) (*network.Interface, *network.Controller, error) {
 	return openControlledNetwork(ctx, lifetime, bootOwner, opts, false, func(_ context.Context, factory func() (network.Device, error)) (*network.Interface, error) {
-		return network.OpenDevice(lifetime, profileNetworkAddress, profileNetworkGateway, factory)
+		return network.OpenDevice(lifetime, address, gateway, factory)
 	})
 }
 

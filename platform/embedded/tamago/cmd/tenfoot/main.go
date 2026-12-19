@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -98,6 +99,7 @@ func (p preferenceStore) WritePreferences(data []byte) error {
 }
 
 type framePlatform struct {
+	app           *tenfoot.App
 	model         *modelbackend.Backend
 	frame         *modelbackend.Frame
 	oldFrame      *modelbackend.Frame
@@ -107,7 +109,9 @@ type framePlatform struct {
 	display       board.Display
 	network       board.Network
 	uart          input.UART
+	uartDecoder   input.Decoder
 	uartIRQ       bool
+	localShell    func(context.Context)
 	keyboard      *input.USBKeyboard
 	lastFrame     time.Time
 	lastState     string
@@ -146,10 +150,64 @@ func (p *framePlatform) Next(ctx context.Context) (tenfoot.PlatformInput, error)
 	frame := tenfoot.PlatformInput{At: now}
 	var events []input.Event
 	if p.keyboard != nil {
-		var err error
-		events, err = p.keyboard.Poll()
-		if err != nil {
-			return tenfoot.PlatformInput{}, fmt.Errorf("USB keyboard: %w", err)
+		if p.app != nil && p.app.ConsoleOpen() {
+			raw, closeConsole, err := p.keyboard.PollTerminalBytes()
+			if err != nil {
+				return tenfoot.PlatformInput{}, fmt.Errorf("USB keyboard: %w", err)
+			}
+			if len(raw) > 0 {
+				p.app.FeedConsoleBytes(raw, now)
+			}
+			if closeConsole {
+				p.app.CloseConsole(now)
+			}
+		} else {
+			var err error
+			events, err = p.keyboard.Poll()
+			if err != nil {
+				return tenfoot.PlatformInput{}, fmt.Errorf("USB keyboard: %w", err)
+			}
+		}
+	} else if p.app != nil && p.app.ConsoleOpen() {
+		var raw []byte
+		closeConsole := false
+		for i := 0; i < 64; i++ {
+			value, ready := serial.Read()
+			if !ready {
+				break
+			}
+			if value == 0x1d {
+				closeConsole = true
+				break
+			}
+			raw = append(raw, value)
+		}
+		if len(raw) > 0 {
+			p.app.FeedConsoleBytes(raw, now)
+		}
+		if closeConsole {
+			p.app.CloseConsole(now)
+		}
+	} else if p.localShell != nil {
+		if event, ok := p.uartDecoder.Flush(now); ok {
+			events = append(events, event)
+		}
+		for i := 0; i < 64; i++ {
+			value, ready := serial.Read()
+			if !ready {
+				break
+			}
+			if value == 0x1d {
+				p.localShell(ctx)
+				p.lastFrame = time.Now()
+				return tenfoot.PlatformInput{At: p.lastFrame}, ctx.Err()
+			}
+			if event, ok := p.uartDecoder.Feed(value, now); ok {
+				events = append(events, event)
+			}
+		}
+		if event, ok := p.uartDecoder.Flush(now); ok {
+			events = append(events, event)
 		}
 	} else {
 		events = p.uart.Poll(now)
@@ -255,6 +313,76 @@ func (p *framePlatform) Present(ctx context.Context, snapshot tenfoot.Snapshot) 
 		fmt.Println("FES_TENFOOT_READY")
 	}
 	return nil
+}
+
+func buildQEMUShellConfig(
+	volume *fat.Volume,
+	iface board.Network,
+	diskMetrics *block.Metrics,
+	g *gic.Controller,
+	gicActive bool,
+	bootTime time.Time,
+	username, banner string,
+) shell.Config {
+	vfs := shell.NewVolumeFS(volume, shell.VolumeFSOptions{
+		RootMount:  "/",
+		RootFSType: "fat32",
+	})
+	return shell.Config{
+		FS:       vfs,
+		Hostname: board.Name,
+		Username: username,
+		Banner:   banner,
+		Tools: shell.Tools{
+			ConsoleLog: serial.ConsoleLog(),
+			Now: func() time.Time {
+				t, _ := board.WallTime()
+				return t
+			},
+			NetworkInfo: func() (shell.NetworkStatus, bool) {
+				if iface == nil {
+					return shell.NetworkStatus{}, false
+				}
+				st := shell.NetworkStatus{
+					Address: iface.Address(),
+					MAC:     iface.MAC(),
+				}
+				if statFn, ok := iface.(interface{ Statistics() network.Stats }); ok {
+					ns := statFn.Statistics()
+					st.RXPackets = ns.Received
+					st.TXPackets = ns.Transmitted
+					st.Extra = append(st.Extra, shell.InfoRow{Key: "Dropped", Value: strconv.FormatUint(ns.Dropped, 10)})
+				}
+				if leaseInfo, ok := iface.Lease(); ok {
+					st.DHCP = true
+					st.Address = leaseInfo.Address
+					st.Gateway = leaseInfo.Gateway
+					st.DHCPServer = leaseInfo.Server
+				}
+				return st, true
+			},
+			SystemInfo: func() []shell.InfoRow {
+				var ms runtime.MemStats
+				runtime.ReadMemStats(&ms)
+				bs := diskMetrics.Stats()
+				rows := []shell.InfoRow{
+					{Key: "Board", Value: board.Name},
+					{Key: "Uptime", Value: time.Since(bootTime).Round(time.Second).String()},
+					{Key: "Runtime", Value: runtime.GOOS + "/" + runtime.GOARCH},
+					{Key: "Goroutines", Value: strconv.Itoa(runtime.NumGoroutine())},
+					{Key: "HeapAlloc", Value: fmt.Sprintf("%d KiB", ms.HeapAlloc>>10)},
+					{Key: "Entropy", Value: board.EntropySource().String()},
+					{Key: "BlockIO", Value: fmt.Sprintf("r=%d(%ds) w=%d(%ds) err=%d", bs.ReadOps, bs.SectorsRead, bs.WriteOps, bs.SectorsWritten, bs.ReadErrors+bs.WriteErrors+bs.FlushErrors)},
+				}
+				if gicActive {
+					rows = append(rows, shell.InfoRow{Key: "GICWakeups", Value: strconv.FormatUint(g.IdleWakeups(), 10)})
+				}
+				return rows
+			},
+			Reboot:   board.Reset,
+			PowerOff: board.PowerOff,
+		},
+	}
 }
 
 func run() (result error) {
@@ -539,12 +667,9 @@ func run() (result error) {
 		}()
 		fmt.Printf("FES_AGENT_READY addr=%s target_id=%s mdns=%t packages=%t\n", agentSvc.Addr(), config.AgentTargetID, config.AgentMDNS, config.AgentPackages)
 	}
+	shellBootTime := time.Now()
 	if iface != nil && config.SSHPort != 0 {
-		sshBootTime := time.Now()
-		sshVFS := shell.NewVolumeFS(volume, shell.VolumeFSOptions{
-			RootMount:  "/",
-			RootFSType: "fat32",
-		})
+		sshCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, config.SSHUsername, "FES-TamaGo console (simple shell; type 'help')")
 		sshSrv, err := sshd.NewServer(sshd.Config{
 			Port:                 config.SSHPort,
 			Username:             config.SSHUsername,
@@ -555,58 +680,7 @@ func run() (result error) {
 			OnError: func(err error) {
 				fmt.Printf("FES_SSH_ERROR err=%q\n", err)
 			},
-			Shell: shell.Config{
-				FS:       sshVFS,
-				Hostname: board.Name,
-				Username: config.SSHUsername,
-				Banner:   "FES-TamaGo console (simple shell; type 'help')",
-				Tools: shell.Tools{
-					ConsoleLog: serial.ConsoleLog(),
-					Now: func() time.Time {
-						t, _ := board.WallTime()
-						return t
-					},
-					NetworkInfo: func() (shell.NetworkStatus, bool) {
-						st := shell.NetworkStatus{
-							Address: iface.Address(),
-							MAC:     iface.MAC(),
-						}
-						if statFn, ok := iface.(interface{ Statistics() network.Stats }); ok {
-							ns := statFn.Statistics()
-							st.RXPackets = ns.Received
-							st.TXPackets = ns.Transmitted
-							st.Extra = append(st.Extra, shell.InfoRow{Key: "Dropped", Value: strconv.FormatUint(ns.Dropped, 10)})
-						}
-						if leaseInfo, ok := iface.Lease(); ok {
-							st.DHCP = true
-							st.Address = leaseInfo.Address
-							st.Gateway = leaseInfo.Gateway
-							st.DHCPServer = leaseInfo.Server
-						}
-						return st, true
-					},
-					SystemInfo: func() []shell.InfoRow {
-						var ms runtime.MemStats
-						runtime.ReadMemStats(&ms)
-						bs := diskMetrics.Stats()
-						rows := []shell.InfoRow{
-							{Key: "Board", Value: board.Name},
-							{Key: "Uptime", Value: time.Since(sshBootTime).Round(time.Second).String()},
-							{Key: "Runtime", Value: runtime.GOOS + "/" + runtime.GOARCH},
-							{Key: "Goroutines", Value: strconv.Itoa(runtime.NumGoroutine())},
-							{Key: "HeapAlloc", Value: fmt.Sprintf("%d KiB", ms.HeapAlloc>>10)},
-							{Key: "Entropy", Value: board.EntropySource().String()},
-							{Key: "BlockIO", Value: fmt.Sprintf("r=%d(%ds) w=%d(%ds) err=%d", bs.ReadOps, bs.SectorsRead, bs.WriteOps, bs.SectorsWritten, bs.ReadErrors+bs.WriteErrors+bs.FlushErrors)},
-						}
-						if gicActive {
-							rows = append(rows, shell.InfoRow{Key: "GICWakeups", Value: strconv.FormatUint(g.IdleWakeups(), 10)})
-						}
-						return rows
-					},
-					Reboot:   board.Reset,
-					PowerOff: board.PowerOff,
-				},
-			},
+			Shell: sshCfg,
 		})
 		if err != nil {
 			return fmt.Errorf("configure SSH server: %w", err)
@@ -671,11 +745,34 @@ func run() (result error) {
 		fmt.Printf("FES_SMP_WORKERS online=%d a76=%d\n", workerPool.OnlineCount(), len(workerPool.CortexA76Workers()))
 	}
 	app := tenfoot.NewApp(client, width, height, 400)
+	localShellCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, "local", "FES-TamaGo local shell (no password/SSH/network; type 'help', 'exit' to return)")
+	app.SetLocalShell(func(shellCtx context.Context, rw io.ReadWriter) int {
+		return shell.NewSession(localShellCfg).RunInteractive(shellCtx, rw, true)
+	})
+	var localUART func(context.Context)
+	if config.Input == "uart" {
+		var readyCh <-chan struct{}
+		if uartIRQ {
+			readyCh = serial.Ready()
+		}
+		localUART = func(shellCtx context.Context) {
+			serial.SetConsoleMuted(true)
+			defer serial.SetConsoleMuted(false)
+			serial.WriteDirect([]byte("\r\nFES_LOCAL_SHELL_ENTER\r\n"))
+			rw := shell.NewUARTConsoleRW(shellCtx, serial.Read, readyCh, func(p []byte) error {
+				serial.WriteDirect(p)
+				return nil
+			})
+			_ = shell.NewSession(localShellCfg).RunInteractive(shellCtx, rw, true)
+			serial.WriteDirect([]byte("\r\nFES_LOCAL_SHELL_EXIT\r\n"))
+		}
+		fmt.Println("FES_LOCAL_SHELL_READY trigger=ctrl-]")
+	}
 	if err := app.SetPreferenceStore(preferenceStore{volume}); err != nil {
 		return fmt.Errorf("load preferences: %w", err)
 	}
 	fmt.Printf("FES_PREFERENCES_LOADED layout=%s\n", app.Snapshot().Grid.Mode)
-	return tenfoot.RunPlatform(ctx, app, device, &framePlatform{device: device, display: screen, network: iface, uartIRQ: uartIRQ, keyboard: keyboard, model: backend})
+	return tenfoot.RunPlatform(ctx, app, device, &framePlatform{app: app, device: device, display: screen, network: iface, uartIRQ: uartIRQ, localShell: localUART, keyboard: keyboard, model: backend})
 }
 
 func main() {

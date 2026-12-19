@@ -13,7 +13,7 @@ ROOT = HERE.parents[4]
 @unittest.skipUnless(shutil.which("verilator"), "Verilator is required")
 class AudioClockTests(unittest.TestCase):
     def test_generated_clock_edges_match_serializer_rtl(self):
-        sdc = (HERE / "standard-clocks.sdc").read_text()
+        sdc = (HERE / "standard-min-clocks.sdc").read_text()
         self.assertIn("-source $source_clock -edges $edges $phase", sdc)
         rows = re.findall(
             r"^    (bit_clock|word_clock) \d+ \{([0-9 ]+)\} HDMI_(?:SCLK|LRCLK)$",

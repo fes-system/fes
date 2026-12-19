@@ -39,7 +39,7 @@ identities decide, and in practice they move together.
 Only registered DE25 Quartus Pro producers are accepted. Anything else is
 refused, never mapped to a fallback.
 
-MiSTer ports (config/ports.toml, ADR 0011) are not planned here: their one
+MiSTer ports (config/cores.toml, ADR 0011) are not planned here: their one
 generic producer is built per pinned fork commit by the farm's nightly cell,
 which passes each port's producer options. A selection naming a port is
 refused with that reason.
@@ -61,7 +61,7 @@ if str(ROOT) not in sys.path:
 
 from scripts.hil_plan_rules import classify_path  # noqa: E402
 from scripts.recipes import load_recipes  # noqa: E402
-from scripts import ports  # noqa: E402
+from scripts import cores  # noqa: E402
 
 BOARD = 'de25-nano'
 PRODUCER_DIR = 'boards/de25nano/producers/'
@@ -173,7 +173,7 @@ def registered(path=None, *, allow_empty=False):
     recipes = load_recipes(path, board=BOARD) if path else load_recipes(board=BOARD)
     result = {}
     for core_id, recipe in sorted(recipes.items()):
-        if recipe.producer_module == ports.PRODUCER_MODULE:
+        if recipe.producer_module == cores.PRODUCER_MODULE:
             continue  # built by the farm's port cell, never by the exact-head seal
         quartus = recipe.quartus or {}
         script = recipe.producer_script

@@ -135,6 +135,17 @@ older host binaries reject unknown config keys. Roll back the whole software
 bundle, including its config, when selecting an older host; remove the section
 if managing that config separately.
 
+### From the catalog
+
+Catalog v2 can also list each object as a `firmware` entry ([ADR 0014](adr/0014-firmware-from-the-catalog.md)), so kits fetch a core's firmware with the core instead of every kit carrying all of it. A publisher spec names each staged directory:
+
+```toml
+[[firmware]]
+dir = "staged-firmware/emutos-192us"
+```
+
+`fes-catalog-publish` checks the object as a host does, packs it as one tar (`manifest.json`, the image, any licence text) and lists it. `verify` unpacks each local archive and holds it to its entry. No channel lists firmware until kits read it; bundled objects stay in kit software until then.
+
 ## Host behaviour
 
 At start the host imports every valid object into the core-media store; the

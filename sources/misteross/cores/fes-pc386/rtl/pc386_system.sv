@@ -466,7 +466,7 @@ module pc386_system #(
     // The 48 kHz frame request is a rational enable of clk; fes_audio_output
     // carries the newest sample into the I2S clock.
     wire request, sample_valid, opl2_valid;
-    wire signed [15:0] mixed, mixed_left, mixed_right, opl2_sample;
+    wire signed [15:0] mixed, mixed_left, mixed_right, opl2_sample, opl2_sample_left, opl2_sample_right;
     wire [7:0] dsp_dac;
     pc386_rate #(.N(AUDIO_N), .D(AUDIO_D)) audio_rate (.clk(clk), .reset(reset), .tick(request));
     pc386_audio #(.US_N(US_N), .US_D(US_D), .OPL2_N(OPL2_N), .OPL2_D(OPL2_D)) audio (
@@ -480,7 +480,8 @@ module pc386_system #(
         .cdda_left(cdda_left), .cdda_right(cdda_right),
         .speaker(speaker), .request(request), .sample_valid(sample_valid),
         .sample(mixed), .sample_left(mixed_left), .sample_right(mixed_right),
-        .opl2_valid(opl2_valid), .opl2_sample(opl2_sample), .dsp_dac(dsp_dac)
+        .opl2_valid(opl2_valid), .opl2_sample(opl2_sample),
+        .opl2_sample_left(opl2_sample_left), .opl2_sample_right(opl2_sample_right), .dsp_dac(dsp_dac)
     );
     reg signed [15:0] held, held_left, held_right;
     always @(posedge clk)
@@ -782,7 +783,7 @@ module pc386_system #(
         assign disk_aux_readdatavalid = aux_readdatavalid;
     end endgenerate
 
-    wire unused = ^{cdda_underruns, fdc_fenced, dma_ack_tc, dma_ack16_tc, mouse_dx[15:8], mouse_dy[15:8], start_latched, frame_start, frame_done, presenter_video, debug_port, opl2_sample,
+    wire unused = ^{cdda_underruns, fdc_fenced, dma_ack_tc, dma_ack16_tc, mouse_dx[15:8], mouse_dy[15:8], start_latched, frame_start, frame_done, presenter_video, debug_port, opl2_sample, opl2_sample_left, opl2_sample_right,
                     dsp_dac, frame_count, frame_buffer, frame_width, frame_height,
                     nmi_mask, cpu_mmio_address[fes_i386_pkg::PA-3:15], cpu_sel[5:2], cpu_sel[0],
                     settings[15:3], settings[31:26], settings[63:49], settings[127:104], settings[47:33], settings[79:76],
