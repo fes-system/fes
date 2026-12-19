@@ -195,13 +195,15 @@ class FrameStatusTests(unittest.TestCase):
         'min-scanout-frame-underflow': 'CDC-50001',
         'min-scanout-arm-crop': 'CDC-50102',
         'min-scanout-arm-crop-single-path': 'CDC-50002',
+        # The GP request word's CE-type row is reported by some fits and not others (signoff_bases.GP_REQUEST).
+        'gp-request': 'CDC-50003',
     }
 
     def setUp(self):
         self.shell = m.table_module(m.PORT_SHELL_TABLE, 'de25_mister_shell_signoff_frame_status')
         self.by_name = {basis['name']: basis for basis in self.shell.BASES}
 
-    def test_only_the_frame_status_and_crop_crossings_may_be_absent(self):
+    def test_only_the_frame_status_crop_and_gp_request_crossings_may_be_absent(self):
         self.assertEqual({b['name'] for b in self.shell.BASES if 'minimum' in b},
                          set(self.OPTIONAL_CROSSINGS))
         for name, rule in self.OPTIONAL_CROSSINGS.items():

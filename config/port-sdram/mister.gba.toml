@@ -1,0 +1,12 @@
+# GBA (fes-system/GBA_MiSTer, branch fes), built as mister.gba. rtl/sdram.sv
+# is upstream's controller moved to CAS latency 3: the core's clock is
+# 100.66 MHz, above CAS 2's 100 MHz on every IS42/45VM16320G grade. It puts
+# READ on the pins at the clock edge where state holds STATE_RW1, starts
+# data_ready_delay at bit CAS_LATENCY + BURST_LENGTH (7) on that edge, and
+# registers SDRAM_DQ into dq_reg on every edge; a word is kept from dq_reg when
+# bit 3 is set, so the word kept is the one registered 4 clocks after READ's
+# edge. clk_sys is the PLL's outclk_0.
+version = 1
+cas_latency = 3
+read_clock = 4
+controller_clock = 0

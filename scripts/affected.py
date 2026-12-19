@@ -695,6 +695,9 @@ def fpga_cores(path):
                 return ('zx81', 'pc386'), 'DE25 persistent HDMI+PR shell and core persona producer'
         if len(parts) >= 4 and parts[2] == 'package':
             return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'DE25 package format implementation'
+        if len(parts) >= 4 and parts[3] == 'hdmi_pr_persona':
+            # A family's HDMI+PR persona (ADR 0013); the shell producer suites stage it.
+            return (parts[2], 'zx81', 'pc386'), 'DE25 family HDMI+PR shell persona'
         if parts[2] == 'spectrum':
             # C64 native and pc386 (so pcp5) reuse the Spectrum transport derivation.
             if parts[3:] == ('derive.py',):

@@ -347,7 +347,8 @@ def classify_path(path):
                       'zx81_machine_clock.v'):
             local = ('core:de25-zx81', ())
     if (local is None
-            and path.startswith('sources/misteross/boards/de25nano/hdmi_pr_shell/')
+            and (path.startswith('sources/misteross/boards/de25nano/hdmi_pr_shell/')
+                 or re.match(r'sources/misteross/boards/de25nano/[^/]+/hdmi_pr_persona/', path))
             and not path.endswith('.md')):
         local = ('core:de25-hdmi-pr-shell', ())
     if local is not None:

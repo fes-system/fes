@@ -188,6 +188,23 @@ class RamtestScreenTests(unittest.TestCase):
         self.assertEqual(advance(*state, True, ok), (True, 2))
         self.assertEqual(advance(*state, False, "unknown"), (True, 0))
 
+    def test_a_finished_result_settles_without_counting_as_a_pass(self):
+        settle = boot.ramtest_settled
+        run = "SDRAM 128 MiB running; FPGA LPDDR and HPS LPDDR not tested"
+        ok = "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested; errors 00000000"
+        bad = "SDRAM 128 MiB fail; FPGA LPDDR and HPS LPDDR not tested; errors 00000000"
+        state = ("", 0)
+        for _ in range(boot.RAMTEST_SETTLED_FRAMES):
+            state = settle(*state, ok)
+        self.assertEqual(state, (ok, boot.RAMTEST_SETTLED_FRAMES))
+        self.assertEqual(settle(*state, run), (run, 0))
+        wait = "SDRAM 128 MiB waiting; FPGA LPDDR and HPS LPDDR not tested; errors 00000000"
+        self.assertEqual(settle(*state, wait), (wait, 0))
+        self.assertEqual(settle(*state, bad), (bad, 1))
+        self.assertEqual(settle(*state, "line 2 is not 'DE25 RAM TEST'"), ("line 2 is not 'DE25 RAM TEST'", 0))
+        # Settling ends the wait; the pass itself still needs RUNNING first.
+        self.assertEqual(boot.ramtest_transition(False, 0, True, ok), (False, 0))
+
     def test_package_session_and_runtime_incarnation_must_remain_bound(self):
         status = {"id": "session", "flight_id": "flight", "target": "de25", "target_id": "kit-id",
                   "state": "active", "game_id": "game", "core_package":

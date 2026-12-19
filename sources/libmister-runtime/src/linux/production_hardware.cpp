@@ -512,7 +512,8 @@ public:
 			PopulateShellStatusLocked(output);
 			return {{ErrorCode::invalid_request, "unknown PR persona: " + persona_or_core_id, "admission"}, false, ""};
 		}
-		if (candidate->id == "idle" && requires_hps_window) {
+		const bool needs_window = requires_hps_window || !candidate->capture.empty();
+		if (candidate->id == "idle" && needs_window) {
 			PopulateShellStatusLocked(output);
 			return {{ErrorCode::invalid_request, "idle persona cannot claim an HPS DDR window", "admission"}, false, ""};
 		}
@@ -520,7 +521,7 @@ public:
 			PopulateShellStatusLocked(output);
 			return {{ErrorCode::invalid_request, "idle persona cannot accept firmware_path", "admission"}, false, ""};
 		}
-		if (requires_hps_window && !de25_window_) {
+		if (needs_window && !de25_window_) {
 			PopulateShellStatusLocked(output);
 			return {{ErrorCode::unsupported_interface, "HPS DDR window is unavailable", "admission"}, false, ""};
 		}
@@ -559,7 +560,8 @@ public:
 		}
 		if (st.core_running && de25_pr_bridge_driver_) {
 			const Error attached = hardware_->AttachPersistentShellDriver(
-				de25_pr_bridge_driver_.get(), active_desc, generation);
+				de25_pr_bridge_driver_.get(), active_desc, generation,
+				de25_shell_bundle_->package_id);
 			if (!attached.ok()) {
 				CleanupDetachedShellToIdleLocked(output);
 				return {attached, true, ""};

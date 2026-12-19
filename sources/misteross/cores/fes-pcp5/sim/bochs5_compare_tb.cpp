@@ -54,10 +54,32 @@ struct Bench {
         s.gpr[REG_EAX]=0x6a7c1234; ref->set_state(s);
         send(0xdb,0xe3);
     }
+    static uint8_t operand_class_bits(X87Register v) {
+        const uint16_t exp = v.sign_exponent & 0x7fffu;
+        const bool sign = (v.sign_exponent >> 15) & 1u;
+        const bool zero = exp == 0 && v.significand == 0;
+        const bool normal = (v.significand >> 63) && exp != 0 && exp != 0x7fffu;
+        const bool denormal = exp == 0 && v.significand != 0;
+        const bool inf = exp == 0x7fffu && v.significand == 0x8000000000000000ull;
+        return uint8_t((sign << 4) | (zero << 3) | (normal << 2) | (denormal << 1) | inf);
+    }
+    const auto &read_reg(unsigned idx) const {
+        return ((d.rootp->pcp5_fp__DOT__reg_bank >> idx) & 1u)
+            ? d.rootp->pcp5_fp__DOT__bank_b[idx]
+            : d.rootp->pcp5_fp__DOT__bank_a[idx];
+    }
+    void write_reg(unsigned idx, X87Register value) {
+        auto &r = ((d.rootp->pcp5_fp__DOT__reg_bank >> idx) & 1u)
+            ? d.rootp->pcp5_fp__DOT__bank_b[idx]
+            : d.rootp->pcp5_fp__DOT__bank_a[idx];
+        r[0] = uint32_t(value.significand);
+        r[1] = uint32_t(value.significand >> 32);
+        r[2] = value.sign_exponent;
+        d.rootp->pcp5_fp__DOT__register_class[idx] = operand_class_bits(value);
+    }
     void seed(unsigned physical,X87Register value) {
         ref->set_x87_register(physical,value);
-        auto &r=d.rootp->pcp5_fp__DOT__regs[physical];
-        r[0]=uint32_t(value.significand); r[1]=uint32_t(value.significand>>32); r[2]=value.sign_exponent;
+        write_reg(physical, value);
         d.rootp->pcp5_fp__DOT__valid|=uint8_t(1u<<physical);
     }
     void status() {
@@ -80,7 +102,7 @@ struct Bench {
             bool valid=d.rootp->pcp5_fp__DOT__valid&(1u<<tag);
             check(valid==(((state.tag>>(2*i))&3)!=3),"stack tag differs");
             if (valid) {
-                const auto &r=d.rootp->pcp5_fp__DOT__regs[tag];
+                const auto &r=read_reg(tag);
                 check(r[2]==state.r[i].sign_exponent && ((uint64_t(r[1])<<32)|r[0])==state.r[i].significand,
                       "compare modified a live register");
             }

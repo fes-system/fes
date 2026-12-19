@@ -12,6 +12,7 @@
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_computer.hpp"
+#include "native/generated/fes_gp.hpp"
 #include "native/generated/fes_mister_shell.hpp"
 
 #include <algorithm>
@@ -146,7 +147,8 @@ bool SameCpuHdmiConfig(const CpuHdmiRequest& a, const CpuHdmiRequest& b)
 bool IsDe25PC386CaptureTarget(const CoreDescriptor& descriptor)
 {
 	return descriptor.target.platform == "de25_nano" &&
-		descriptor.target.programming_profile == "de25-linux-computer-v1";
+		(descriptor.target.programming_profile == "de25-linux-computer-v1" ||
+			descriptor.target.programming_profile == "de25-hdmi-pr-shell-v1");
 }
 
 bool IsAsciiWordChar(unsigned char ch)
@@ -226,6 +228,16 @@ bool IsDe25NativeCaptureTarget(const CoreDescriptor& descriptor, const Supported
 			descriptor.abi.major == 1 &&
 			descriptor.abi.minor >= 3 &&
 			descriptor.abi.minor <= native::generated::FesMisterShellABIMinor;
+	}
+	if (descriptor.target.programming_profile == "de25-hdmi-pr-shell-v1") {
+		if (abi.id == native::generated::FesComputerABIID) {
+			return descriptor.abi.major == 1 &&
+				descriptor.abi.minor <= native::generated::FesComputerABIMinor;
+		}
+		return (abi.id == native::generated::FesApplicationABIID ||
+				abi.id == native::generated::FesSimpleComputerABIID ||
+				abi.id == native::generated::FesGpABIID) &&
+			descriptor.abi.major == 1 && descriptor.abi.minor == 0;
 	}
 	return false;
 }
@@ -2076,6 +2088,17 @@ public:
 				return RestoreAfterSaveFailure("hdmi_pr_shell", previous_status.system,
 					previous_status.core, retired_generation, saved);
 			}
+		} else if (request.action == HdmiPrShellAction::switch_persona ||
+			request.action == HdmiPrShellAction::stop_to_idle ||
+			request.action == HdmiPrShellAction::shutdown) {
+			std::lock_guard<std::mutex> lock(mutex_);
+			if (cpu_hdmi_active_ || cpu_hdmi_.Running()) {
+				(void)cpu_hdmi_.Stop();
+				cpu_hdmi_active_ = false;
+				cpu_hdmi_overlay_visible_ = false;
+				cpu_hdmi_active_request_ = CpuHdmiRequest{};
+				preparation_.reset();
+			}
 		}
 
 		if (request.action == HdmiPrShellAction::switch_persona ||
@@ -2090,6 +2113,7 @@ public:
 				: hardware_.StopHdmiPrShellToIdle(20000, result);
 			const char* phase = request.action == HdmiPrShellAction::switch_persona ? "switch" : "stop_to_idle";
 			if (res.error.ok()) {
+				bool auto_start_cpu_hdmi = false;
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
 					if (request.action == HdmiPrShellAction::switch_persona && result->core_running) {
@@ -2103,16 +2127,20 @@ public:
 						status_.package_id = result->package_id;
 						status_.active_package.package_id = result->package_id;
 						status_.core_data.mode = "volatile";
+						const Capabilities observed = hardware_.capabilities();
 						if (result->has_active_descriptor) {
+							status_.capabilities = observed;
 							status_.active_package.descriptor = result->active_descriptor;
 							if (!result->package_id.empty()) {
 								status_.active_package.observed.abi = result->active_descriptor.abi;
 								status_.active_package.observed.build_id = result->active_descriptor.build.id;
 							}
 							NegotiateActiveInterfaces(result->active_descriptor, test_capture_reader_, status_.capabilities);
+						} else {
+							status_.capabilities.media_units = observed.media_units;
 						}
-						status_.capabilities.media_units = hardware_.capabilities().media_units;
 						hdmi_pr_shell_persona_running_ = true;
+						auto_start_cpu_hdmi = !cpu_hdmi_active_ && SupportsCpuHdmiLocked();
 					} else {
 						RetireCoreGeneration();
 						pending_fault_generation_ = 0;
@@ -2120,10 +2148,15 @@ public:
 						hdmi_pr_shell_persona_running_ = false;
 					}
 					status_.error = {};
-					busy_ = false;
+					busy_ = auto_start_cpu_hdmi;
 				}
-				condition_.notify_all();
-				Log("hdmi_pr_shell", "", res.observed_core, phase);
+				if (auto_start_cpu_hdmi) {
+					Log("hdmi_pr_shell", "", res.observed_core, phase);
+					MaybeAutoStartCpuHdmi(next_gen, true);
+				} else {
+					condition_.notify_all();
+					Log("hdmi_pr_shell", "", res.observed_core, phase);
+				}
 				return {};
 			}
 			Log("hdmi_pr_shell", "", "", phase, res.error);
@@ -2161,6 +2194,7 @@ public:
 					return recovery;
 				}
 			}
+			bool restore_cpu_hdmi = false;
 			{
 				std::lock_guard<std::mutex> lock(mutex_);
 				if (res.mutation_attempted) {
@@ -2180,10 +2214,17 @@ public:
 					status_ = previous_status;
 					status_.error = res.error;
 					hdmi_pr_shell_persona_running_ = prev_persona_running;
+					if (prev_persona_running) {
+						restore_cpu_hdmi = !cpu_hdmi_active_ && SupportsCpuHdmiLocked();
+					}
 				}
-				busy_ = false;
+				busy_ = restore_cpu_hdmi;
 			}
-			condition_.notify_all();
+			if (restore_cpu_hdmi) {
+				MaybeAutoStartCpuHdmi(retired_generation, true);
+			} else {
+				condition_.notify_all();
+			}
 			return res.error;
 		}
 

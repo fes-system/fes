@@ -34,6 +34,7 @@ def _misteross_module(name):
 
 mister_port = _misteross_module("mister_port")
 port_licenses = _misteross_module("port_licenses")
+core_family = _misteross_module("core_family")
 
 BOARD = "de25-nano"
 PLATFORM = "de25_nano"
