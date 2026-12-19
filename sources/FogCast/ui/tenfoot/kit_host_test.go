@@ -818,3 +818,27 @@ func TestCartridgeCoreSkipsCoresWithoutACartridge(t *testing.T) {
 		t.Fatalf("zx81 offered=%v; nes=%q ok=%v", zx, nes, ok)
 	}
 }
+
+// The system view's Start names its model: that core's package plays a
+// cartridge only when it boots one and its catalog system is the game's.
+func TestCartridgePackageNamesTheChosenCore(t *testing.T) {
+	app := newTestApp(nil, 1280, 720, 50)
+	defer app.Stop()
+	app.SetCoreRecords([]corecatalog.CoreRecord{
+		{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "fes.nes", System: "nes", Origin: corecatalog.OriginFESNative}},
+		{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "mister.nes", System: "nes", Origin: corecatalog.OriginMiSTerPort}},
+		{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "fes.zx81", System: "zx81", Origin: corecatalog.OriginFESNative}},
+	})
+	native, port := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	app.mu.Lock()
+	app.localInstallKnown = true
+	app.localInstalled = map[string]string{"fes.nes": native, "mister.nes": port, "fes.zx81": strings.Repeat("c", 64)}
+	app.localCartridges = map[string]string{"fes.nes": native, "mister.nes": port}
+	got, ok := app.cartridgePackageLocked("mister.nes", "nes")
+	_, wrongSystem := app.cartridgePackageLocked("mister.nes", "sms")
+	_, tape := app.cartridgePackageLocked("fes.zx81", "zx81")
+	app.mu.Unlock()
+	if !ok || got != port || wrongSystem || tape {
+		t.Fatalf("port=%q ok=%v wrong system=%v tape=%v", got, ok, wrongSystem, tape)
+	}
+}

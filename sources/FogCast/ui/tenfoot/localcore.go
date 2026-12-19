@@ -246,15 +246,7 @@ func (a *App) cartridgeCoreLocked(system string) (string, bool) {
 		if pkg == "" {
 			continue
 		}
-		sys, port := "", false
-		if a.coreInfo != nil {
-			if e, ok, err := a.coreInfo.Get(id); err == nil && ok {
-				sys, port = strings.ToLower(strings.TrimSpace(e.Core.System)), e.Core.Origin != corecatalog.OriginFESNative
-			}
-		}
-		if sys == "" && id == "fes.sms" {
-			sys = "sms"
-		}
+		sys, port := a.cartridgeSystemLocked(id)
 		if sys == system {
 			picks = append(picks, pick{id, pkg, port})
 		}
@@ -269,6 +261,38 @@ func (a *App) cartridgeCoreLocked(system string) (string, bool) {
 		return picks[i].id < picks[j].id
 	})
 	return picks[0].pkg, true
+}
+
+// cartridgePackageLocked is the selected package of one installed cartridge
+// core (by core id) when that core plays system: the system view's Start on
+// a scanned cartridge with the model the player chose.
+func (a *App) cartridgePackageLocked(coreID, system string) (string, bool) {
+	system = strings.ToLower(strings.TrimSpace(system))
+	if system == "" || !a.localInstallKnown {
+		return "", false
+	}
+	pkg := a.localCartridges[coreID]
+	if pkg == "" {
+		return "", false
+	}
+	if sys, _ := a.cartridgeSystemLocked(coreID); sys != system {
+		return "", false
+	}
+	return pkg, true
+}
+
+// cartridgeSystemLocked is the system an installed cartridge core plays, from
+// its catalog entry, and whether it is not FES-native (a port).
+func (a *App) cartridgeSystemLocked(id string) (system string, port bool) {
+	if a.coreInfo != nil {
+		if e, ok, err := a.coreInfo.Get(id); err == nil && ok {
+			system, port = strings.ToLower(strings.TrimSpace(e.Core.System)), e.Core.Origin != corecatalog.OriginFESNative
+		}
+	}
+	if system == "" && id == "fes.sms" {
+		system = "sms"
+	}
+	return system, port
 }
 
 // systemLabel is a system's display name, such as "Master System" for sms.

@@ -332,7 +332,7 @@ func (a *App) refreshInstalledCoreSetupLocked() {
 	}, func() {
 		s.Cores = cores
 		s.Online = true
-		s.Status = "Choose an installed " + label + " and its required ROMs. Adding a setup does not start it."
+		s.Status = "Choose an installed " + label + ". Adding a setup does not start it."
 		if len(cores) == 0 {
 			s.Status = "No " + label + " package is installed. Browse published systems to install one."
 			if skipped > 0 {
