@@ -141,6 +141,9 @@ public:
 	const std::string& config() const { return config_; }
 private:
 	Error Status(bool reset, std::uint64_t deadline);
+	// The NEOGEO core's FESNEO1 launch: its downloads, then its status.
+	Error LoadNeoGeo(const std::vector<std::uint8_t>& container, std::uint64_t deadline);
+	Error Download(std::uint8_t index, const std::vector<std::uint16_t>& words, std::uint64_t deadline);
 	void EndUartLine(bool overflow, std::vector<ConsoleLine>* lines);
 	De25MisterShellSpi& shell_;
 	De25MisterShellDisplay* display_;
@@ -150,6 +153,9 @@ private:
 	std::string config_;
 	// hps_io's WIDE: the file port takes 16-bit words, low byte first.
 	bool wide_ = false;
+	// Status bits the session's media sets beside reset (bit 0): the Neo Geo
+	// core's bit 1 selects MVS, which the core latches while it is in reset.
+	std::uint16_t status_ = 0;
 	std::vector<std::pair<std::uint16_t, std::uint32_t>> joystick_;
 	std::string uart_line_;
 	// After a reported loss, drop bytes through the next newline.
