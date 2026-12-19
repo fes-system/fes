@@ -5,14 +5,11 @@
 #
 # The SDRAM controller and the DDRAM side run on outclk_0 (CLK_96M) and the
 # core on outclk_1 (CLK_48M), half of it from the same VCO in both settings.
-
-# The SDRAM controller's reset: the PLL lock enters CLK_96M through
-# init_sync, whose first register is the synchroniser's (the fork's
-# rtl/mem/sdram.sv). The backslashes keep Tcl from reading [0] as a command;
-# the name pattern gets the bus index as written.
-set neogeo_init_sync [get_registers -nowarn "${base}|emu|ram1|init_sync\[0\]"]
-if {[get_collection_size $neogeo_init_sync] != 1} {error "mister.neogeo SDRAM init synchroniser changed"}
-set_false_path -to $neogeo_init_sync
+#
+# Not carried: upstream's false path from cfg[*] and its Z80 multicycle, and
+# fx68k.sdc's multicycles. The core meets timing on the DE25 without them,
+# so every one of those paths is timed as a single cycle. The SDRAM read's
+# constraints are the shell's, from config/port-sdram/mister.neogeo.toml.
 
 # The AES/MVS switch: the CLK_50M block samples SYSTEM_MVS (CLK_48M) into
 # sys_mvs, then sys_mvs2, before it drives pll_cfg; sys_mvs is the
