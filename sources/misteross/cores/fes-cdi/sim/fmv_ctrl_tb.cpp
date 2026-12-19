@@ -111,7 +111,7 @@ struct Pic { int id; unsigned tref, type; int64_t pts; uint64_t start; bool nose
 struct Expect { bool ok; int fwd, bwd; bool known; };
 struct Twin {
     uint64_t es_pos = 0; uint32_t shift = 0xffffffff; int code = -1; std::vector<uint8_t> hdr; uint64_t code_at = 0;
-    bool have_seq = false; unsigned width = 0, height = 0, rate = 0, vbv = 0;
+    bool have_seq = false; unsigned width = 0, height = 0, rate = 0, vbv = 0, tc = 0;   // tc: the group header's first 25 bits
     int64_t gop_base = -1;
     std::deque<std::pair<uint64_t, uint64_t>> pts_q;
     bool pic_open = false; Pic cur{};
@@ -150,6 +150,7 @@ struct Twin {
             have_seq = true;
             seqs.push_back({code_at, (width + 15) / 16 << 8 | (height + 15) / 16});
         } else if (code == 0xb8) {
+            tc = unsigned(h[0]) << 17 | unsigned(h[1]) << 9 | unsigned(h[2]) << 1 | h[3] >> 7;
             // The group before's pictures still untimed will never be shown: let go (decoded first, if not yet).
             for (int g : groupless) {
                 for (Pic &w : waiting) if (w.id == g) w.drop = true;
@@ -318,6 +319,7 @@ void run(uint32_t seed) {
     struct Given { int id; unsigned type; bool ok; int fwd, bwd; };
     std::vector<Given> part_refs;
     uint64_t now = 0, last_go = 0, last_show = 0, last_took = 0;
+    long settled_checks = 0, settled_bad = 0;
     bool displaying = false;
     uint64_t last_tick = 0; long double_ticks = 0;
     const uint64_t TICK_LATE = 400;
@@ -395,7 +397,16 @@ void run(uint32_t seed) {
             if (!same && ++run_bad <= 5) std::printf("     run: twin %lld+%u (%04x), part %d +%u %04x\n", (long long)r.first, r.second, r.first >= 0 ? tw.a0(r.first, now) : 0, top.run_any, top.run_a4, top.run_a0);
         }
         // (when the part has started just the pictures the twin has decoded: the twin decodes at once)
-        if (last_go != now && now - last_took > 64 && (tw.waiting.empty() ? tw.finished == ids : tw.waiting.front().id == ids) && chance(300)) { ++room_reads; ++(top.room ? room_yes : room_no); if (bool(top.room) != tw.room() && ++room_bad <= 3) {
+        // Settled, and no byte for two clocks: the registers are the twin's (which takes each byte at once).
+        if (top.settled && now - last_took >= 2) {
+            ++settled_checks;
+            const unsigned tc = unsigned(top.tc_drop) << 24 | unsigned(top.tc_h) << 19 | unsigned(top.tc_m) << 13 | 1u << 12 | unsigned(top.tc_s) << 6 | unsigned(top.tc_p);
+            const unsigned twtc = (tw.tc & ~(1u << 12)) | 1u << 12;
+            if ((bool(top.have_seq) != tw.have_seq || tc != twtc || (tw.have_seq && (top.width != tw.width || top.height != tw.height || top.rate != tw.rate))) && ++settled_bad <= 5)
+                std::printf("     settled at %llu: sequence %d %ux%u rate %u, twin %d %ux%u rate %u\n", (unsigned long long)now, int(top.have_seq), unsigned(top.width), unsigned(top.height), unsigned(top.rate),
+                            int(tw.have_seq), tw.width, tw.height, tw.rate);
+        }
+        if (last_go != now && top.settled && now - last_took >= 2 && (tw.waiting.empty() ? tw.finished == ids : tw.waiting.front().id == ids)) { ++room_reads; ++(top.room ? room_yes : room_no); if (bool(top.room) != tw.room() && ++room_bad <= 3) {
             uint64_t first = tw.es_pos; for (const Pic &p : tw.waiting) if (p.start < first) first = p.start;
             std::printf("     room at %llu: part %d, twin %d (es_pos %llu, first waiting %llu, open %d at %llu, vbv %u; %zu waiting, %zu decoded, decoder %d)\n", (unsigned long long)now, top.room, tw.room(),
                         (unsigned long long)tw.es_pos, (unsigned long long)first, tw.pic_open, (unsigned long long)tw.cur.start, tw.vbv, tw.waiting.size(), tw.decoded.size(), fk.state);
@@ -489,6 +500,7 @@ void run(uint32_t seed) {
     check("each period shows the twin's picture", show_bad == 0, std::to_string(show_bad));
     check("the run as the twin's", run_bad == 0, std::to_string(run_bad) + " of " + std::to_string(runs));
     check("room as the twin's", room_bad == 0, std::to_string(room_bad) + " of " + std::to_string(room_reads));
+    check("settled: the sequence registers as the twin's", settled_bad == 0 && settled_checks > 1000, std::to_string(settled_bad) + " of " + std::to_string(settled_checks));
     check("room read both ways", room_yes && room_no, std::to_string(room_yes) + " with room, " + std::to_string(room_no) + " without");
     check("no stalls for the table or a store", top.stalls_table == 0 && top.stalls_store == 0);
     check("the stream covered every kind", never_timed && repeats && noseq_pics && noseq_shown && untimed && shows && empties && runs && b_with_refs);

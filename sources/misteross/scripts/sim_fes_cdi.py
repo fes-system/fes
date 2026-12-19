@@ -20,6 +20,9 @@ BENCHES = {
     'fmv_idct': ('cdi_fmv_idct', (RTL / 'cdi_fmv_idct.sv',), 'fmv_idct_tb.cpp'),
     'fmv_demux': ('cdi_fmv_demux', (RTL / 'cdi_fmv_demux.sv',), 'fmv_demux_tb.cpp'),
     'fmv_ctrl': ('cdi_fmv_ctrl', (RTL / 'cdi_fmv_ctrl.sv',), 'fmv_ctrl_tb.cpp'),
+    'fmv_regs': ('cdi_fmv_regs', (RTL / 'cdi_fmv_regs.sv', RTL / 'cdi_fmv_wordq.sv'), 'fmv_regs_tb.cpp'),
+    'fmv_board': ('cdi_fmv_board', tuple(RTL / f for f in ('cdi_fmv_board.sv', 'cdi_fmv_regs.sv', 'cdi_fmv_wordq.sv', 'cdi_fmv_video.sv',
+                  'cdi_fmv_demux.sv', 'cdi_fmv_ctrl.sv', 'cdi_fmv_fifo.sv', 'cdi_fmv_parse.sv', 'cdi_fmv_recon.sv', 'cdi_fmv_idct.sv')), 'fmv_board_tb.cpp'),
     'fmv_parse': ('cdi_fmv_parse', (RTL / 'cdi_fmv_parse.sv',), 'fmv_parse_tb.cpp'),
     'fmv_recon': ('cdi_fmv_recon', (RTL / 'cdi_fmv_recon.sv', RTL / 'cdi_fmv_idct.sv'), 'fmv_recon_tb.cpp'),
     'm48t08': ('cdi_m48t08', (RTL / 'cdi_m48t08.sv',), 'm48t08_tb.cpp'),
@@ -31,7 +34,7 @@ BENCHES = {
                 'machine_tb.cpp'),
 }
 # Parameters a unit bench sets (the control unit's clock: a million, for short periods).
-PARAMS = {'fmv_ctrl': {'HZ': 1000000}}
+PARAMS = {'fmv_ctrl': {'HZ': 1000000}, 'fmv_regs': {'HZ': 1000000}}
 MACHINE = BENCHES['machine'][1]
 SDRAM_RTL = ROOT / 'cores/fes-common/rtl/sdram'
 SDRAM_SIM = ROOT / 'cores/fes-common/sim/sdram'

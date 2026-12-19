@@ -61,6 +61,7 @@ module cdi_fmv_video #(
     output logic [5:0]  tc_p,
     output logic        tc_drop,
     output logic        room,
+    output logic        drained,            // the bytes given are all in the registers' state (see cdi_fmv_regs)
     output logic        mapped,
     input  logic        run_req,
     output logic        run_done,
@@ -107,6 +108,7 @@ module cdi_fmv_video #(
     logic [5:0] coef_index;
     logic signed [11:0] coef_level;
     logic recon_busy;
+    logic settled;                      // the control has no header or picture end in hand
     /* verilator lint_off UNUSEDSIGNAL */
     logic parse_have_seq;               // (the registers take the sequence from the control, as it arrives)
     logic [11:0] parse_width, parse_height;
@@ -141,9 +143,14 @@ module cdi_fmv_video #(
         .cur_store, .fwd_store, .bwd_store,
         .shown_valid, .shown_store, .plane_valid, .plane_store, .show, .show_type, .empty,
         .have_seq, .seq_event, .width, .height, .aspect, .rate, .period90, .tc_h, .tc_m, .tc_s, .tc_p, .tc_drop,
-        .room, .mapped, .run_req, .run_done, .run_any, .run_a0, .run_a4,
+        .room, .settled, .mapped, .run_req, .run_done, .run_any, .run_a0, .run_a4,
         .stalls_table, .stalls_store, .pairing_error
     );
+    // Drained: no byte held in the demux, none taken in the last two clocks (a pack header's last byte gives
+    // its pack a clock later, and the control takes the pack the clock after that), and the control settled.
+    logic [1:0] took;
+    always_ff @(posedge clk) took <= reset || flush ? 2'b00 : {took[0], in_valid && in_ready};
+    assign drained = !dm_valid && took == 2'b00 && settled;
     assign shown_mbw = mbw;
     assign shown_mbh = mbh;
 endmodule

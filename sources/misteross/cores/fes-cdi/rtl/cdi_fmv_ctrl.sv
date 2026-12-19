@@ -99,6 +99,7 @@ module cdi_fmv_ctrl #(
     output logic [5:0]  tc_p,
     output logic        tc_drop,
     output logic        room,
+    output logic        settled,             // the bytes taken are all in the registers (no header or picture end in hand)
     output logic        mapped,
     input  logic        run_req,
     output logic        run_done,            // one clock, with the run
@@ -215,6 +216,10 @@ module cdi_fmv_ctrl #(
     // a period or a run (what came before that is all in the table first).
     logic        scan_stall;
     assign scan_stall = busy || do_header || do_finish || (sq == S_IDLE && (ticks != 2'd0 || run_pending));
+    // (a picture end waiting for a place in a full table does not count: the registers do not wait on it, as
+    // the stream itself waits until a period frees a place)
+    assign settled = !do_header && !(do_finish && count != 6'(N)) &&
+                     sq != S_PTS && sq != S_RETIME && sq != S_PUSH && sq != S_CLEARG;
     assign es_out_valid = es_in_valid && !scan_stall;
     assign es_in_ready = es_out_ready && !scan_stall;
     logic [21:0] tp;                         // tref x period
