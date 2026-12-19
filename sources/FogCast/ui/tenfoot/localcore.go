@@ -3,27 +3,32 @@ package tenfoot
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
+	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/remoteinput"
 	"github.com/fes-system/fes/sources/software/ui/localfeed"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 const (
-	localCoreMissingCopy    = "The Master System core is not installed."
-	localCoreMissingAction  = "Install the Master System core."
-	localCoreCheckingCopy   = "Checking whether the Master System core is installed."
+	localCoreCheckingCopy   = "Checking which systems this kit can play."
 	localCoreCheckingAction = "Wait — still checking."
-	localInUseCopy          = rooms.InUseStatus + ". " + rooms.InUseDetail
-	machineStatusUnknown    = "Can't tell if this machine is free."
-	savedListOfflineCopy    = "Offline, showing your saved list"
-	shelfEmptyCopy          = "No games in this library yet."
-	shelfMissingCopy        = "The game files for this library can't be found."
-	sessionStopChordHold    = time.Second
+	// localInventoryRecheck spaces inventory reads asked for by a cartridge
+	// whose system has no installed core.
+	localInventoryRecheck = 30 * time.Second
+	localInUseCopy        = rooms.InUseStatus + ". " + rooms.InUseDetail
+	machineStatusUnknown  = "Can't tell if this machine is free."
+	savedListOfflineCopy  = "Offline, showing your saved list"
+	shelfEmptyCopy        = "No games in this library yet."
+	shelfMissingCopy      = "The game files for this library can't be found."
+	sessionStopChordHold  = time.Second
 )
 
 // localPadSender is the kit-local input socket. *localfeed.Feed implements it.
@@ -98,6 +103,7 @@ func (a *App) setLocalCores(cores rooms.LocalCores, feed localPadSender, nativeO
 	a.localFeed = feed
 	a.localInstallKnown = false
 	a.localInstalled = nil
+	a.localCartridges = nil
 	a.mu.Unlock()
 	if previous != nil {
 		previous()
@@ -155,6 +161,7 @@ func (a *App) refreshKitInventoryLocked(parent context.Context) {
 		gen := a.localInstallGen
 		a.localInstallKnown = false
 		a.localInstalled = nil
+		a.localCartridges = nil
 		go func() {
 			listed, err := cores.List(ctx)
 			if ctx.Err() != nil {
@@ -173,11 +180,15 @@ func (a *App) refreshKitInventoryLocked(parent context.Context) {
 }
 
 func (a *App) rememberInstalled(cores rooms.LocalCores, gen uint64, listed []localcores.Core) {
-	ids := make(map[string]struct{}, len(listed))
+	ids := make(map[string]string, len(listed))
+	carts := map[string]string{}
 	for _, core := range listed {
 		id := strings.TrimSpace(core.CoreID)
 		if id != "" {
-			ids[id] = struct{}{}
+			ids[id] = strings.TrimSpace(core.PackageID)
+			if core.Cartridge {
+				carts[id] = ids[id]
+			}
 		}
 	}
 	a.mu.Lock()
@@ -186,6 +197,8 @@ func (a *App) rememberInstalled(cores rooms.LocalCores, gen uint64, listed []loc
 		return
 	}
 	a.localInstalled = ids
+	a.localCartridges = carts
+	a.localInstalledAt = time.Now()
 	a.localInstallKnown = true
 }
 
@@ -211,4 +224,57 @@ func (a *App) HandleLocalPad(e remoteinput.Event, now time.Time) bool {
 		}
 	}
 	return handled
+}
+
+// cartridgeCoreLocked picks the installed core that plays a scanned
+// cartridge's system: one that boots a single cartridge image (the
+// inventory's cartridge flag) and whose catalog entry names that system, native
+// cores before MiSTer ports, then by core id. It returns that core's selected
+// package. The Master System core, which the catalog does not list yet, plays
+// "sms" without an entry.
+func (a *App) cartridgeCoreLocked(system string) (string, bool) {
+	system = strings.ToLower(strings.TrimSpace(system))
+	if system == "" || !a.localInstallKnown {
+		return "", false
+	}
+	type pick struct {
+		id, pkg string
+		port    bool // not FES-native
+	}
+	var picks []pick
+	for id, pkg := range a.localCartridges {
+		if pkg == "" {
+			continue
+		}
+		sys, port := "", false
+		if a.coreInfo != nil {
+			if e, ok, err := a.coreInfo.Get(id); err == nil && ok {
+				sys, port = strings.ToLower(strings.TrimSpace(e.Core.System)), e.Core.Origin != corecatalog.OriginFESNative
+			}
+		}
+		if sys == "" && id == "fes.sms" {
+			sys = "sms"
+		}
+		if sys == system {
+			picks = append(picks, pick{id, pkg, port})
+		}
+	}
+	if len(picks) == 0 {
+		return "", false
+	}
+	sort.Slice(picks, func(i, j int) bool {
+		if picks[i].port != picks[j].port {
+			return !picks[i].port
+		}
+		return picks[i].id < picks[j].id
+	})
+	return picks[0].pkg, true
+}
+
+// systemLabel is a system's display name, such as "Master System" for sms.
+func systemLabel(system string) string {
+	if row, ok := systems.Lookup(protocol.System(strings.TrimSpace(system))); ok && row.Label != "" {
+		return row.Label
+	}
+	return strings.ToUpper(strings.TrimSpace(system))
 }
