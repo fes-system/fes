@@ -1,9 +1,11 @@
 # FES AT and Super VGA BIOS 1.00
 
-These two experimental ISA ROMs target the FES DE25 486SX, 486DX and
-Pentium-class machines. The reset vector enters the system ROM, which
-initializes the AT, checks the option ROM header and checksum, calls
-`C000:0003`, selects colour text mode and boots the primary IDE disk.
+These two ISA ROMs are the default firmware for the DE10 `fes.pc386` and
+DE25 486SX/486DX packages and optional for Pentium-class machines. The reset
+vector enters the system ROM, which initializes the AT, checks the option ROM
+header and checksum, calls `C000:0003`, selects colour text mode and boots
+floppy, primary IDE disk or ATAPI CD-ROM (El Torito no-emulation and floppy
+emulation) according to CMOS `3Dh`/`38h`.
 The option ROM installs INT 10h, supplies the fonts and programs VGA
 and the FES DISPI extension. POST reports VESA support from the controller
 query and Setup uses an 80 × 25 text display.

@@ -21,6 +21,10 @@ SPLASH_FAT_NAME = "SPLASH  RBF"
 SPLASH_LOAD_ADDR = "${kernel_addr_r}"
 SPLASH_FPGA_DEVICE = 0
 MAX_SPLASH_BYTES = 16 << 20
+SEALED_SPLASH_REL = Path("sources/misteross/sealed/fes-de25-splash.core.rbf")
+SEALED_SPLASH_SUMMARY_REL = Path(
+    "sources/misteross/sealed/fes-de25-splash.build-summary.json"
+)
 
 BOOT_SCRIPT_TEXT = (
     'echo "Trying to boot Linux from device ${target}";\n'
@@ -149,6 +153,47 @@ def validate_splash_file(path: Path) -> tuple[int, str]:
         for chunk in iter(lambda: stream.read(1 << 20), b""):
             digest.update(chunk)
     return info.st_size, digest.hexdigest()
+
+
+def _is_64_hex(value: object) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(
+        c in "0123456789abcdef" for c in value
+    )
+
+
+def sealed_splash(root: Path) -> tuple[Path, dict]:
+    """Return and verify the in-tree sealed HPS-first DE25 boot splash."""
+    root = Path(root).resolve()
+    summary_path = root / SEALED_SPLASH_SUMMARY_REL
+    for parent in (summary_path, *summary_path.parents):
+        if parent.is_symlink():
+            raise ValueError(
+                f"sealed splash summary must not be or traverse a symlink: {summary_path}"
+            )
+    info = summary_path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"sealed splash summary must be a regular file: {summary_path}")
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    if not isinstance(summary, dict):
+        raise ValueError("sealed splash summary must be a JSON object")
+    if summary.get("board") != "de25_nano" or summary.get("hps_initialization") != "HPS FIRST":
+        raise ValueError("sealed splash summary board or HPS initialization differs")
+    rbf = summary.get("rbf")
+    if not isinstance(rbf, dict) or rbf.get("path") != SEALED_SPLASH_REL.name:
+        raise ValueError("sealed splash summary rbf entry differs")
+    expected_size = rbf.get("size")
+    expected_sha = rbf.get("sha256")
+    if type(expected_size) is not int or expected_size <= 0 or not _is_64_hex(expected_sha):
+        raise ValueError("sealed splash summary rbf size or sha256 invalid")
+
+    splash_path = root / SEALED_SPLASH_REL
+    actual_size, actual_sha = validate_splash_file(splash_path)
+    if (actual_size, actual_sha) != (expected_size, expected_sha):
+        raise ValueError(
+            f"sealed DE25 splash digest or size mismatch: expected ({expected_size}, {expected_sha}), "
+            f"got ({actual_size}, {actual_sha})"
+        )
+    return splash_path, summary
 
 
 def verify_fit_bytes(data: bytes) -> dict:

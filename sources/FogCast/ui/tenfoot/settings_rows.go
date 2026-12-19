@@ -320,6 +320,7 @@ func (a *App) settingsNetworkRowsLocked() []SettingsRow {
 	var rows []SettingsRow
 	if a.kitDisplay {
 		rows = append(rows, SettingsRow{ID: "wired", Label: "Wired", Value: a.settingsWired})
+		rows = append(rows, a.settingsKitNetworkRowsLocked()...)
 	}
 	if !a.settingsHostRowsLocked() {
 		return rows
@@ -395,7 +396,7 @@ func (a *App) settingsAboutRowsLocked() []SettingsRow {
 		reset = "A again to erase"
 	}
 	return append(rows,
-		SettingsRow{ID: "setup-again", Label: "Run setup again", Value: "A start from the welcome screen"},
+		SettingsRow{ID: "setup-again", Label: "Run setup again", Value: "Start again from Controls"},
 		SettingsRow{ID: settingsSectionRowPrefix + settingsSectionDiagnostics, Label: "Diagnostics", Value: "Diagnostic RBF, release kit, all cores"},
 		SettingsRow{ID: "factory-reset", Label: "Factory reset", Value: reset},
 	)
@@ -709,6 +710,14 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "go home", "Left/Right start screen", leave)
 	case "kit-name":
 		return settingsActionHint(kind, "rename", "", leave)
+	case netModeRow:
+		return settingsActionHint(kind, "switch", "Left/Right", leave)
+	case netAddressRow, netGatewayRow, netDNSRow:
+		return settingsActionHint(kind, "type", "", leave)
+	case netApplyRow:
+		return settingsActionHint(kind, "apply", "", leave)
+	case netKeepRow:
+		return settingsActionHint(kind, "keep", "", leave)
 	case "resolution":
 		if !a.displayModesEnabled {
 			return backWord(kind) + " " + leave

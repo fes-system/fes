@@ -167,7 +167,7 @@ func TestSettingsFactoryResetAsksTwiceThenErasesMenuSettings(t *testing.T) {
 	}
 	app.HandleCommand(CmdSelect, now)
 	app.HandleCommand(CmdSelect, now)
-	waitRoom(t, app, "example.welcome")
+	waitRoom(t, app, "example.setup-controllers")
 	snap := app.Snapshot()
 	if snap.Settings.Open || snap.ReducedMotion || snap.SafeAreaPct != DefaultSafeAreaPct {
 		t.Fatalf("after reset: settings=%v motion=%v safe=%v", snap.Settings.Open, snap.ReducedMotion, snap.SafeAreaPct)

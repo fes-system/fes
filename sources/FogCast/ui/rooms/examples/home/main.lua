@@ -294,9 +294,15 @@ local function load_continue()
   end)
 end
 
+-- maker_of is the first maker among a tile's cores, with that core's
+-- class; a tile whose cores name no maker (a MiSTer port's catalog row
+-- often names none) still takes its first core's class.
 local function maker_of(core_ids)
   for _, id in ipairs(core_ids) do
     if (core_maker[id] or "") ~= "" then return core_maker[id], core_class[id] end
+  end
+  for _, id in ipairs(core_ids) do
+    if core_class[id] then return "", core_class[id] end
   end
   return "", nil
 end
@@ -708,14 +714,16 @@ local function kit_name()
 end
 
 -- The banner names the setup steps Skip setup left, in words.
-local SKIPPED_WORDS = { controllers = "your controller", folders = "your games folders" }
+local SKIPPED_WORDS = { controllers = "your controller", update = "updates", folders = "your games folders" }
 local function banner_line()
   local left = {}
   for _, id in ipairs(room.setup.skipped or {}) do
     if SKIPPED_WORDS[id] then left[#left + 1] = SKIPPED_WORDS[id] end
   end
   if #left == 0 then return "Setup isn't finished." end
-  return "Setup isn't finished: " .. table.concat(left, " and ") .. "."
+  local last = table.remove(left)
+  if #left == 0 then return "Setup isn't finished: " .. last .. "." end
+  return "Setup isn't finished: " .. table.concat(left, ", ") .. " and " .. last .. "."
 end
 
 local function draw_continue(grid)

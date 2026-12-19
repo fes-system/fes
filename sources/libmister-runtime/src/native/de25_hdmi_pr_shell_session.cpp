@@ -81,6 +81,9 @@ std::string PersonaSystemName(const De25HdmiPrShellPersona& persona)
 	if (persona.core_id == "fes.atari-st") return "atari-st";
 	if (persona.core_id == "fes.apple2") return "apple2";
 	if (persona.core_id == "fes.pc286") return "pc286";
+	if (persona.core_id == "fes.sg1000") return "sg1000";
+	if (persona.core_id == "fes.coleco") return "coleco";
+	if (persona.core_id == "fes.sms") return "sms";
 	return persona.id;
 }
 
@@ -757,7 +760,7 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 			if (active_descriptor) *active_descriptor = active_descriptor_;
 		} else {
 			gp_->BeginSession();
-			std::uint16_t magic0 = 0, magic1 = 0, caps = 0, resp = 0;
+			std::uint16_t magic0 = 0, magic1 = 0, abi_tag = 0, caps = 0, resp = 0;
 			error = gp_->Exchange(generated::FesSimpleComputerOpcodeIdentity,
 				generated::FesSimpleComputerIdentityMagic0Index, 0, deadline, &magic0);
 			if (error.ok()) {
@@ -768,6 +771,10 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 				magic1 != generated::FesSimpleComputerIdentityMagic1)) {
 				error = SessionFailure(ErrorCode::core_mismatch,
 					"PR persona GP identity magic differs", "identity");
+			}
+			if (error.ok()) {
+				error = gp_->Exchange(generated::FesSimpleComputerOpcodeIdentity,
+					generated::FesSimpleComputerIdentityAbiTagIndex, 0, deadline, &abi_tag);
 			}
 			if (error.ok()) {
 				error = gp_->Exchange(generated::FesSimpleComputerOpcodeIdentity,
@@ -801,7 +808,12 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 			if (upload_fw) {
 				error = SendRawFirmwareOverGp(*gp_, *upload_fw, clock_, deadline);
 			}
-			if (error.ok()) {
+			const bool defers_release_for_media =
+				(abi_tag == generated::FesApplicationAbiTag &&
+					(caps & generated::FesApplicationCapabilityMediaBlob)) ||
+				(abi_tag == generated::FesSimpleComputerAbiTag &&
+					(caps & generated::FesSimpleComputerCapabilityMediaBlobStream));
+			if (error.ok() && !defers_release_for_media) {
 				error = gp_->Exchange(generated::FesSimpleComputerOpcodeExecution,
 					generated::FesSimpleComputerControlIndex,
 					generated::FesSimpleComputerExecutionRelease, deadline, &resp);

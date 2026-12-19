@@ -155,6 +155,99 @@ class De25CoreRestoreTests(unittest.TestCase):
                 self.assertEqual((bound["verdict"], bound["core_id"], bound["package_id"]),
                                  (verdict, "fes.pc386", package_id))
 
+    def test_smoke_driver_patch_accepts_menu_splash_and_rejects_black_frames(self) -> None:
+        source = DRIVER.read_text()
+        marker = 'python3 - "$SMOKE_DRIVER" <<\'PY\''
+        start = source.index("\n", source.index(marker)) + 1
+        patcher = source[start:source.index("\nPY\n", start)]
+
+        base_hilcore = "\n".join((
+            "import json, os, subprocess, sys, time",
+            "from pathlib import Path",
+            'ORIGIN = "http://127.0.0.1:8787"',
+            "R = {'checks': {}}",
+            "PKG = Path('/tmp/core.fcore')",
+            "TARGET = 'de25'",
+            "VID = '/dev/null'",
+            "FOGCAST = '/bin/false'",
+            "OUT = Path(os.environ['TEST_OUT'])",
+            "FR = OUT / 'fr'",
+            "FR.mkdir(parents=True, exist_ok=True)",
+            "FRAMES_BY_NAME = json.loads(os.environ['TEST_FRAMES'])",
+            "def grab(name, attempts=1, settle_bad_shas=None):",
+            "    return FRAMES_BY_NAME.get(name)",
+            "def check(name, ok, detail=''):",
+            "    R['checks'][name] = bool(ok)",
+            "def cli(*args): return {'package_id': 'a' * 64}",
+            "def req(path, label): return {'state': 'idle'}",
+            "def kit(cmd): return 0, ''",
+            "def run():",
+            "    ss = {'session_id': 's1'}",
+            "    game = {'id': 'g1'}",
+            "    bad = []",
+            "    ok = True",
+            '    s = HOME = grab("00-home", 3); check("home_renders", s and s["bright_frac"] > 0.01, str(s))',
+            '    inst = cli("core-install", "core-install", str(PKG)); pid = inst.get("package_id"); R["package_id"] = pid',
+            '    s1 = grab("10-core", 1, settle_bad_shas=bad); s2 = grab("11-core", 10, settle_bad_shas=bad)',
+            '    check("core_video", ok, f"{s1} / {s2} (bright_frac info only)")',
+            '    rc, lc = kit("curl -s -m5 --unix-socket /run/fogcast/local-control.sock http://local-control/v1/local/status")',
+            '    check("idle_after_stop", \'"phase":"idle"\' in lc, lc[:160])',
+            '    if True:',
+            '        s = grab("20-home-after-stop", 2); check("home_after_stop", s and s["bright_frac"] > 0.01, str(s))',
+            "run()",
+            "(OUT / 'checks.json').write_text(json.dumps(R['checks']))",
+        )) + "\n"
+
+        with tempfile.TemporaryDirectory(prefix="fes-de25-smoke-patch-") as temporary:
+            root = Path(temporary)
+            driver = root / "hil-de25-core.py"
+            driver.write_text(base_hilcore)
+            subprocess.run(["python3", "-c", patcher, str(driver)], check=True)
+
+            splash = {"w": 1920, "h": 1080, "center_sha": "df04564b8abaa67f", "bright_frac": 0.0073}
+            full_menu = {"w": 1920, "h": 1080, "center_sha": "aef856d4318483c5", "bright_frac": 0.9927}
+            black = {"w": 1920, "h": 1080, "center_sha": "0000000000000000", "bright_frac": 0.0}
+            core = {"w": 1920, "h": 1080, "center_sha": "7eb3680242523250", "bright_frac": 0.0754}
+
+            cases = (
+                ("splash", splash, splash, True, True),
+                ("full_menu", full_menu, full_menu, True, True),
+                ("black_frames", black, black, False, False),
+                ("black_after_stop", splash, black, True, False),
+                ("capture_failed", None, None, False, False),
+            )
+            for label, home_frame, after_frame, expect_home, expect_after in cases:
+                with self.subTest(label=label):
+                    out = root / label
+                    out.mkdir()
+                    frames = {"00-home": home_frame, "10-core": core, "11-core": core, "20-home-after-stop": after_frame}
+                    env = {
+                        **os.environ,
+                        "C_API": "http://127.0.0.1:19789",
+                        "C_CORE_ID": "fes.zx81",
+                        "C_KIT": "D25",
+                        "C_PKG": "/tmp/core.fcore",
+                        "TEST_OUT": str(out),
+                        "TEST_FRAMES": json.dumps(frames),
+                    }
+                    subprocess.run(["python3", str(driver)], check=True, env=env)
+                    checks = json.loads((out / "checks.json").read_text())
+                    self.assertIs(checks["home_renders"], expect_home)
+                    self.assertIs(checks["home_after_stop"], expect_after)
+
+            for missing_line in (
+                's = HOME = grab("00-home", 3); check("home_renders", s and s["bright_frac"] > 0.01, str(s))',
+                's = grab("20-home-after-stop", 2); check("home_after_stop", s and s["bright_frac"] > 0.01, str(s))',
+            ):
+                with self.subTest(missing=missing_line):
+                    broken = root / "broken.py"
+                    broken.write_text(base_hilcore.replace(missing_line, "# removed"))
+                    failed = subprocess.run(
+                        ["python3", "-c", patcher, str(broken)],
+                        check=False, capture_output=True, text=True,
+                    )
+                    self.assertNotEqual(failed.returncode, 0)
+
     def test_exact_head_runner_rejects_measurement_before_preflight(self) -> None:
         for flag in ("FES_DE25_QUAKE_PAIR", "FES_DE25_QUAKE_CONSOLE_TIMING"):
             with self.subTest(flag=flag), tempfile.TemporaryDirectory() as temporary:
@@ -351,7 +444,7 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertEqual(verdict, "FAIL\n")
 
     def test_missing_marker_keeps_kit_claimed(self) -> None:
-        for serial in ("", "Step 1 of 4\nRoom failed: Welcome\n"):
+        for serial in ("", "FES SETUP 1 CONTROLS 2 NETWORK 3 UPDATE\nRoom failed: Controllers\n"):
             with self.subTest(serial=serial):
                 result, ledger, log, verdict = self.run_restore_epilogue(
                     verifier_rc=0, status_rc=1, serial=serial)
@@ -379,7 +472,7 @@ class De25CoreRestoreTests(unittest.TestCase):
             }
         })
         result, ledger, log, verdict = self.run_restore_epilogue(
-            verifier_rc=0, status=unhealthy, serial="Welcome to FES\nHome\n")
+            verifier_rc=0, status=unhealthy, serial="FES SETUP 1 CONTROLS 2 NETWORK\nHome\n")
 
         self.assertEqual(result.returncode, 1, log)
         self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
@@ -408,8 +501,8 @@ class De25CoreRestoreTests(unittest.TestCase):
             status_rc=1,
             ocr_script=ONE_SHARE_READER,
             extra_env={
-                "START_OCR": "Room failed: Welcome",
-                "AFTER_BACK_OCR": "Welcome to FES",
+                "START_OCR": "Room failed: Controllers",
+                "AFTER_BACK_OCR": "FES SETUP 1 CONTROLS 2 NETWORK 3 UPDATE",
                 "AFTER_RESTART_OCR": "unused",
             },
         )
@@ -420,7 +513,7 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertEqual(log.splitlines().count("capture"), 2)
         self.assertNotIn("restarting fogcast-tenfoot", log)
         self.assertNotIn(READER_ERROR, log)
-        self.assertIn("(welcome)", log)
+        self.assertIn("(setup)", log)
         self.assertEqual(verdict, "PASS\n")
 
     def test_unready_opening_share_restarts_tenfoot_once(self) -> None:
@@ -432,7 +525,7 @@ class De25CoreRestoreTests(unittest.TestCase):
                 "FAIL_FIRST_SHARE": "1",
                 "START_OCR": "unused",
                 "AFTER_BACK_OCR": "unused",
-                "AFTER_RESTART_OCR": "Step 1 of 4\nSome computers have their built-in software",
+                "AFTER_RESTART_OCR": "FES SETUP 1 CONTROLS 2 NETWORK 3 UPDATE",
                 "HIL_DE25_UNREADY_READS": "3",
             },
         )
@@ -444,7 +537,7 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertEqual(log.splitlines().count("capture"), 2)
         self.assertEqual(sum(line.startswith("restart ") for line in log.splitlines()), 1)
         self.assertIn(READER_ERROR, log)
-        self.assertIn("(welcome)", log)
+        self.assertIn("(setup)", log)
         self.assertEqual(verdict, "PASS\n")
 
     def test_unready_after_the_restart_names_the_reader_error(self) -> None:
@@ -478,7 +571,7 @@ class De25CoreRestoreTests(unittest.TestCase):
             verifier_rc=0,
             status=ready_status(),
             ocr_script=ONE_SHARE_READER,
-            extra_env={"START_OCR": "Room failed: Welcome", "AFTER_BACK_OCR": "unused", "AFTER_RESTART_OCR": "unused"},
+            extra_env={"START_OCR": "Room failed: Controllers", "AFTER_BACK_OCR": "unused", "AFTER_RESTART_OCR": "unused"},
         )
 
         self.assertEqual(result.returncode, 0, log)
@@ -489,7 +582,7 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertIn("KIT D25 FREE (baseline verified)", ledger)
 
     def test_rejected_status_and_marker_are_not_replaced_by_a_share(self) -> None:
-        welcome = {"START_OCR": "Welcome to FES", "AFTER_BACK_OCR": "unused", "AFTER_RESTART_OCR": "unused"}
+        setup = {"START_OCR": "FES SETUP 1 CONTROLS 2 NETWORK 3 UPDATE", "AFTER_BACK_OCR": "unused", "AFTER_RESTART_OCR": "unused"}
         unhealthy = json.dumps({
             "menu_display": {
                 "available": True,
@@ -521,7 +614,7 @@ class De25CoreRestoreTests(unittest.TestCase):
                     serial=case["serial"],
                     package=case["package"],
                     ocr_script=ONE_SHARE_READER,
-                    extra_env=welcome,
+                    extra_env=setup,
                 )
                 self.assertEqual(result.returncode, 1, log)
                 self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)

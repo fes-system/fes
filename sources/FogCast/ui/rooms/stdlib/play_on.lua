@@ -6,7 +6,9 @@
 -- release names its core_id; any other release pairs with every installed
 -- core whose catalog `system` is the release's system. Rows are
 -- {game, core_id, system, label, model, origin, port, ready, word}, FES
--- native cores before ports, then by label. `word` is Ready or Unavailable;
+-- native cores before ports, then by label. A release is Ready when the
+-- library can launch it, or when it is a kit cartridge (kit_cartridge) paired
+-- with an installed core that boots a cartridge. `word` is Ready or Unavailable;
 -- the host's destination check still decides at Play.
 --
 -- play_on.default(rows) is the row to pre-select: the core last picked for
@@ -28,8 +30,16 @@ local function cores_by_id()
   return by_id, by_system
 end
 
+-- carts: core ids of installed kit cores that boot one cartridge image
+-- (kit.cores `cartridge`), read by load at most every CARTS_EVERY seconds.
+-- nil until read, or where the room has no kit.
+local carts, carts_at = nil, nil
+local CARTS_EVERY = 30
+
 local function row_for(game, core, system)
-  local ready = game.launchable == true
+  -- A scanned cartridge on a kit plays on its system's installed core when
+  -- that core boots a cartridge image.
+  local ready = game.launchable == true or (core ~= nil and game.kit_cartridge == true and carts ~= nil and carts[core.id] == true)
   local origin = core and core.origin or ""
   return {
     game = game,
@@ -71,13 +81,31 @@ function M.rows(releases)
   return rows
 end
 
+local function load_carts(fn)
+  if kit == nil or kit.cores == nil or (carts_at and room.time - carts_at < CARTS_EVERY) then
+    fn()
+    return
+  end
+  carts_at = room.time
+  kit.cores(function(list, err)
+    if not err then
+      local set = {}
+      for _, c in ipairs(list or {}) do
+        if c.cartridge then set[c.core_id] = true end
+      end
+      carts = set
+    end
+    fn()
+  end)
+end
+
 function M.load(game_key, fn)
   library.releases(game_key, function(releases, err)
     if err then
       fn({}, err)
       return
     end
-    fn(M.rows(releases), nil)
+    load_carts(function() fn(M.rows(releases), nil) end)
   end)
 end
 

@@ -113,6 +113,40 @@ class BootScriptTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "outside"):
                 boot_script.validate_splash_file(oversized)
 
+    def test_sealed_splash_matches_committed_summary_and_rejects_tamper(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        splash_path, summary = boot_script.sealed_splash(repo_root)
+        self.assertEqual(splash_path, repo_root / boot_script.SEALED_SPLASH_REL)
+        self.assertEqual(summary["board"], "de25_nano")
+        self.assertEqual(summary["hps_initialization"], "HPS FIRST")
+        self.assertEqual(summary["rbf"]["size"], 1044480)
+        self.assertEqual(
+            hashlib.sha256(splash_path.read_bytes()).hexdigest(),
+            summary["rbf"]["sha256"],
+        )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            sealed_dir = root / "sources/misteross/sealed"
+            sealed_dir.mkdir(parents=True)
+            tampered_rbf = sealed_dir / "fes-de25-splash.core.rbf"
+            tampered_rbf.write_bytes(b"ABCD" * 4)
+            bad_summary = dict(summary, rbf={
+                "path": "fes-de25-splash.core.rbf",
+                "size": 16,
+                "sha256": "0" * 64,
+            })
+            summary_file = sealed_dir / "fes-de25-splash.build-summary.json"
+            summary_file.write_text(json.dumps(bad_summary), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "digest or size mismatch"):
+                boot_script.sealed_splash(root)
+
+            summary_file.unlink()
+            link_summary = sealed_dir / "fes-de25-splash.build-summary.json"
+            link_summary.symlink_to(repo_root / boot_script.SEALED_SPLASH_SUMMARY_REL)
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                boot_script.sealed_splash(root)
+
 
 if __name__ == "__main__":
     unittest.main()

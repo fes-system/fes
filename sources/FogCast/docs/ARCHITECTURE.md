@@ -214,10 +214,17 @@ startup, surfacing a Settings › Bluetooth section only on platforms that provi
 one: the bare-metal DE25-Nano multi-input USB/Bluetooth hub and Linux kits
 talking to the base-image `fes-bluetooth` daemon over `/run/fes-bluetooth.sock`.
 Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
-`Pair controller` requires confirmation before opening a bounded 30-second
-pairing window (SSP on DE25-Nano; BlueZ discovery and gamepad-policy pairing in
-`fes-bluetooth` on Linux kits, where bonded pads still auto-reconnect when idle).
-Both adapters admit only controller/gamepad candidates, and paired controllers
+`Pair a device` requires confirmation before opening a bounded 30-second
+pairing window (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
+`fes-bluetooth` on Linux kits, where bonded devices still auto-reconnect when
+idle). While a first-run setup room shows, Tenfoot also keeps a window open on
+Linux kits: off the frame it asks `fes-bluetooth` to extend the window
+(`POST /pairing/start` with `extend`, which moves an open window's end later
+without restarting discovery or clearing forgotten devices) whenever under a
+minute is left, and stops the window once no setup room shows. The DE25-Nano
+adapter admits controllers and keyboards; `fes-bluetooth` admits gamepads,
+joysticks, keyboards and mice (by Class of Device or LE appearance) and nothing
+else, and pairs new ones only inside a window. Paired devices
 use a two-press Forget confirmation (removing BlueZ bonds and suppressing re-pair
 during the active window in `fes-bluetooth`, or updating `FES/BTBONDS.JSON` with
 bond-save state surfaced in the Settings footer on DE25-Nano). On Linux kits,
@@ -226,6 +233,22 @@ BlueZ `0x0553` `ManufacturerData` discovery, raw L2CAP ATT (`BT_SECURITY_LOW`)
 OOB bonding persisted in `/var/lib/bluetooth/fes-switch2.json`, and a
 `BUS_BLUETOOTH` `/dev/uinput` gamepad because Switch 2 pads disconnect if standard
 SMP pairing is attempted.
+
+A kit host (`fogcast-kit host`) also owns the kit's wired address
+(`internal/kitnetwork`). The image starts eth0 on DHCP; a static IPv4
+address the person types in **Settings › Network** (or from setup's Network
+step, which opens it) is kept in `/run/fogcast/fesdata3/network/wired.json`
+because the root filesystem is read-only. `PUT /api/v1/kit/network` applies
+DHCP at once, or a static address as a two-minute trial: the host stops the
+image's `udhcpc` (`/run/udhcpc.pid`), sets the address, default route and
+`# eth0` name-server lines in the tmpfs `resolv.conf`, and goes back to DHCP
+(restarting `S20mister-network` in its own session, outside the kit software
+process group) unless `POST /api/v1/kit/network/confirm` keeps it. At start
+the host reapplies a kept address and reverts a trial left by a restart or an
+unreadable file. The routes are mounted only on a kit host's loopback
+listener. Settings › Network shows Address (Automatic or Static), IP
+address, Gateway and DNS server rows typed on the on-screen keyboard, Use
+this address, and Keep with the trial's countdown.
 
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
@@ -871,7 +894,7 @@ that span a control transition. It maps the validated loader fault to
 MENU, `idle` once it is ready, or `failed` if recovery requires a reboot.
 The host exposes the code on `/api/v1/status` and as an optional `notice_code`
 on `/api/v1/session`. Tenfoot reads the notice on its next session poll.
-When the display is available, rooms including Welcome and Home show the
+When the display is available, rooms including setup and Home show the
 recovery instructions across the footer. The kit pauses MENU presentation
 during Stop. The notice clears on a clean session and carries no private
 media paths or input authority. Only the local launcher can restart this profile.
@@ -2071,10 +2094,10 @@ picker is the fallback.
 On a kit, Tenfoot waits for the local host to report an idle or failed
 session before opening the initial room. An unavailable host or a running
 game keeps the menu hidden and consumes none of the room's retry window.
-During the first five seconds from opening the initial Home or first-run
-Welcome, Tenfoot can retry a room that fails with `rooms.ErrBudget`. The
+During the first five seconds from opening the initial Home or the
+first-run setup step it opens at, Tenfoot can retry a room that fails with `rooms.ErrBudget`. The
 watchdog stays active and logs each failure. While a retry is pending the
-launcher displays “Starting FES…” in the Home and Welcome theme and ignores
+launcher displays “Starting FES…” in the Home and setup theme and ignores
 Confirm. The next three attempts use fresh instances after waits of 250 ms,
 500 ms and 1 s. The original deadline includes time inside callbacks.
 A retry waits for Settings or the picker to close and expires at that same
@@ -2087,7 +2110,7 @@ Outside startup, a root Home that fails on its time budget shows the error
 panel and retries after 2 s, 10 s and 30 s (`ui/tenfoot/home_recover.go`).
 Home shares one limit of three automatic reopens per launcher process across
 both schedules. The count resets after ten minutes of healthy Home operation.
-An installed Home or initial Welcome that misses its trial deadline keeps its
+An installed Home or initial setup step that misses its trial deadline keeps its
 selected revision. Retries open that pack directly without triggering an
 update or rollback. Back or Confirm on a failed Home panel reopens Home
 without spending an automatic retry. On any other failed room Back returns
@@ -2130,12 +2153,9 @@ Rooms reuse immutable compiled Lua code for embedded standard library
 modules. Each VM creates its own functions and module tables. Pack files
 are read from the selected snapshot on every open. Dithered gradients
 calculate one four-pixel Bayer period per row and repeat it with row copies.
-Welcome wraps its copy and both focus hints, fits its tile labels and
-measures its tabs and buttons on load, on resize and when the kit changes
+The setup rooms measure their step tabs and buttons on load and on resize
 (the `setup` stdlib remembers wrapped paragraphs, `retro.measure` remembers
-measurements). The chrome, the introduction and the machine wall are
-`gfx.segment` runs, so changing focus draws only the hint and the buttons,
-and a settled frame is reused. The room builds its
+measurements). The room builds its
 display list before the renderer draws it. The DE25 Linux MENU runtime
 accepts pixel frames only. Tenfoot rasterizes them on the CPU and the FPGA
 scans them out. Runtimes that offer a blitter can accept drawing commands.
@@ -2194,9 +2214,10 @@ grid. Those rooms draw the same layout in every theme, so each text colour
 goes through `room.ink` (`ui/rooms/theme_ink.go`): it stays when it reaches
 WCAG contrast 4.5 (3 for secondary text) on the surface under it, else the
 theme's own colour that reads there takes its place. The built-in first-run
-setup rooms (`example.welcome`, `example.setup-controllers`,
-`example.setup-folders`, `example.setup-ready`) also inherit the active
-theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
+setup rooms (`example.setup-controllers`, `example.setup-network`,
+`example.setup-update`, `example.setup-start`, `example.setup-folders`,
+`example.setup-ready`) also inherit the active
+theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. Tenfoot moves between them on the `setup_*` actions (`ui/tenfoot/setup.go`): Controls, Network only without a wired address, Update, Start, the guided Games folders step, Ready. While one is open, `Tick` publishes `room.setup_status()` (`ui/tenfoot/setup_status.go`) every 500 ms and grows the data partition once through the host's storage expand, before any update blocks it; the Update step's `setup_update` runs kit software, then the system image, then the installed cores' updates. An unfinished first run saves its step in `tenfoot.json` so a restart reopens it ([kit-launcher.md](kit-launcher.md)). The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
 that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the
@@ -2262,7 +2283,7 @@ therefore cannot invalidate a scene whose visible header has not changed.
 Texture mutations preserve draw order and invalidate
 reuse. Settings marks a backdrop checkpoint after dimming and painting its
 fixed panel border, background and title. When two complete scenes differ
-only by the insertion or removal of one mask, such as the blinking Welcome
+only by the insertion or removal of one mask, such as a blinking
 cursor, the cache can also place a checkpoint immediately before that mask.
 An explicit checkpoint takes precedence. CPU devices retain one RGBA
 framebuffer copy (3.52 MiB at 1280×720). When only the panel changes, the cache
@@ -3455,9 +3476,28 @@ its installed-core cache and the visible Home room's kit and library data. A
 successful empty startup inventory does not remain cached after that transition;
 unchanged ready health does not poll inventory. Suspended Home rooms refresh
 both sources when resumed, preserving their instance and selection. Core and
-local SMS cartridge selections are resolved into host
+local cartridge selections are resolved into host
 catalog entries through `POST /api/v1/library/local-core-entry`, then use the
-host session launch and Stop paths. The host checks the selected package and
+host session launch and Stop paths. Every request names the installed package.
+For a scanned folder game (any system, including starter games), tenfoot picks
+the installed core whose package boots one cartridge image (the kit inventory's
+`cartridge` flag, `corepackage.TakesCartridge`) and whose catalog `system`
+matches the game's system, preferring FES-native cores, then core id; `fes.sms` without a catalog record counts as
+`sms`. When no installed core matches, tenfoot refreshes its inventory at most
+every 30 seconds before reporting that the system is missing. Library rows carry
+`kit_cartridge` for scanned games a kit host can prepare this way, and the
+Play-on list counts such a game as ready on an installed core with the
+`cartridge` flag (read from `kit.cores` at most every 30 seconds). The system
+view of such a core lists its system's scanned games (library rows by
+`system`, not core entries) and starts the focused one on the chosen model
+with `session.launch_cartridge(game_id, core_id)`, which prepares the entry with
+that core's package. A
+`STALE_REVISION` answer (the core's package changed since the inventory was
+read) makes tenfoot read the inventory again and asks for Play again. Tape,
+disk and format-4 (BIOS plus cartridge list) packages are not prepared this
+way. The host refuses
+a package that takes no cartridge (no `cartridge` ROM role and no required
+`fes.media.blob` 1) and core-package rows, and
 resolves a cartridge by catalog identity, imports its content, and reuses its
 own generated entry without changing an independently configured entry. These
 helper entries are omitted from ordinary library and core-entry lists, while
@@ -4016,7 +4056,7 @@ one fresh read after its callback. Home discards the superseded response and
 clears old host admission if the fresh read fails. The
 default scope shows the ZX81 and Spectrum families, Atari ST, C64, PC/XT and
 PC 386. Both open the system view and retain
-each package's disk and launch checks. Welcome, the Games step and the setup-completion summary list whatever is installed instead of a fixed set.
+each package's disk and launch checks. The Games step and the setup-completion summary list whatever is installed instead of a fixed set.
 PC 386 has quality tier 1 on DE10 with documented gameplay timing exceptions;
 release-plan scopes and board-specific acceptance are independent of this
 visibility.
@@ -4036,7 +4076,9 @@ catalog store) gets no family row; Home still lists it from `kit.cores`, and
 official catalog's `config/catalog-v2/icons`; `stdlib/families.lua` holds
 only marks and grounds keyed by family id, and a family without a stored
 icon (a kit with no catalog store, or before the download) draws its mark.
-The system view repaints its machine panel when that icon arrives.
+A presentation without a `mark` (MiSTer ports have none yet) gets the core
+id's short name, upper-cased and at most four letters (`mister.nes` reads NES),
+as `families.extra_cores` already does. The system view repaints its machine panel when that icon arrives.
 
 A family tile summarizes its models and readiness. Its Open action enters the
 system view (`example.core`); a catalog `presentation.room` is not read. It opens with a machine entry's
@@ -4072,7 +4114,20 @@ ground colour from a hash of its id when it is first drawn.
 The launcher converts family rows and editions to Lua in batches of at most
 128 items per Step, and Home and setup publish only completed counts.
 Machine admission remains independent in `hardware.computers`; catalog rows,
-cache refreshes and editions never establish that readiness. A refresh discards
+cache refreshes and editions never establish that readiness. A core with no
+library entry yet falls back to its kit row; while the host answers the
+hardware read, a `fes.computer` kit row blocked only by "Needs host media
+delivery" (such as the DE25 ZX81's writable tape) counts as ready, since the
+host delivers that media once the system view sets up its entry. A kit row that needs firmware
+counts as ready when `GET /api/v1/library/hardware` lists the core under
+`built_in_firmware` (bundled or catalog firmware that fits its installed
+package, from the host's bundled-firmware list), as on a new kit straight after
+setup installs it. The kit inventory marks only the DE10 format-2 ZX81 package
+as needing its machine ROM; the DE25 one carries it in the bitstream, as the
+host's `zx81FirmwareReady` already assumed. The setup Ready step's games total is Home's by-game library
+window total less its saved bare machines (`core_entry_kind = "machine"`), so
+folder games such as starter games count too; family counts
+still list games by machine. A refresh discards
 unfinished batches from the prior read. On refresh, prior library and kit results give way
 to Checking until fresh reads finish. Once the host machine and library reads
 have answered, an admitted ready host machine can be opened while kit inventory
@@ -5766,7 +5821,9 @@ active `fes.media.zx81-tape`, or the `fes.media.blob` cassette of an older
 blob alone is not a ZX81 tape: the SMS package declares the same ABI and blob);
 any other core, or one with no catalog entry, uses the system room. The firmware card's "needs a
 ... ROM" copy is the entry's `media_profile.firmware_file`
-(`coreinfo.Store.FirmwareFile`). Whether a model's firmware is built in comes
+(`coreinfo.Store.FirmwareFile`), dropped on a kit whose inventory lists the
+core's installed package as needing no firmware (the DE25 ZX81 carries its ROM
+in the bitstream). Whether a model's firmware is built in comes
 from the host: `GET /api/v1/library/firmware/bundled` marks each image
 `fits_installed` when an installed package of its core names its ROM id at its
 exact size (the match a launch makes), and the card and Settings › Firmware
@@ -5814,7 +5871,9 @@ uploading core archives and optional video parts to the host via
 `POST /api/v1/core-packages` / `POST /api/v1/core-packages/with-video-parts`,
 reading live target capabilities, installed packages, and selections
 (`GET /api/v1/target/capabilities`, `GET /api/v1/target/core-packages`,
-`GET /api/v1/target/core-selections`), selecting/deselecting/deleting/pruning
+`GET /api/v1/target/core-selections`; a core install reads capabilities again
+after 1, 2 and 4 seconds while the read fails, since the target answers 503 for
+a few seconds after a restart), selecting/deselecting/deleting/pruning
 target core packages (`PUT/DELETE /api/v1/target/core-selections/{core_id}`,
 `DELETE /api/v1/target/core-packages/{package_id}`,
 `POST /api/v1/target/core-packages/prune`) with paired launcher requests scoped
@@ -5858,8 +5917,8 @@ from the paired-launcher allowlist) and typed `hostclient` wrappers
 (`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`). In `ui/rooms`,
 optional `rooms.FolderScanServices` powers `library.folders_state`,
 `library.save_folders`, `library.start_scan`, and `library.scan_status`, used by
-the built-in first-run step 3 room `example.setup-folders` (`setupSteps` step 3
-in `ui/tenfoot/setup.go`, between `controllers` and `ready`). The
+the built-in first-run room `example.setup-folders` (the guided path's step
+in `ui/tenfoot/setup.go` `setupSteps`, between `start` and `ready`). The
 `library.save_folders` write is accepted only from that compiled-in example
 pack, identified by loader-set embedded provenance plus its room ID; a disk
 pack cannot gain that provenance from its ID, source string, or empty revision.
@@ -6002,7 +6061,7 @@ component traversal across `/usr/share/mister-runtime/hdmi-pr-shells`,
 verifies `signature.json` structure and SHA-256 bindings before loading PR
 bitstreams.
 
-When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`, `spectrum`, `c64`, `pcxt`, `atari_st`, `apple2`, `pc286`) is active,
+When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`, `spectrum`, `c64`, `pcxt`, `atari_st`, `apple2`, `pc286`, `sg1000`, `coleco`, `sms`) is active,
 `De25HdmiPrShellSession` binds `FesGpCoreDriver`, constructs the live persona's
 `CoreDescriptor` (`de25-hdmi-pr-shell-v1`, including `fes.fabric.de25-hps-window`
 and `fes.fabric.de25-ata-paged` for `486sx` and `pc286` 2048 MiB paged ATA discovery,
@@ -6015,9 +6074,13 @@ on the 174,848-byte M20K dual-bank store for `c64` (`fes.c64`), `pcxt`
 `fes.fabric.firmware-upload` `1.0` plus `fes.fabric.de25-hps-window` (`fes.memory.hps-ddr`)
 and writable `fes.media.atari-st-floppy` for `atari_st` (`fes.atari-st`),
 `fes.fabric.firmware-upload` `1.0` plus `fes.media.apple2-disk` on the 143,360-byte
-M20K dual-bank Disk II store for `apple2` (`fes.apple2`), and built-in 96 KiB M20K
+M20K dual-bank Disk II store for `apple2` (`fes.apple2`), built-in 96 KiB M20K
 VGA+AT BIOS ROM with `fes.computer` `1.1` (`fes.keyboard.events`, `fes.media.ata-disk`,
-`fes.fabric.de25-ata-paged`, `fes.fabric.de25-hps-window`) for `pc286` (`fes.pc286`), while withholding
+`fes.fabric.de25-ata-paged`, `fes.fabric.de25-hps-window`) for `pc286` (`fes.pc286`),
+and media-staged `sg1000` (`0xc003000c`, `fes.sg1000`, `fes.application` `1.0` `caps=0x0036`),
+`coleco` (`0xc003000d`, `fes.coleco`, `fes.application` `1.0` `caps=0x007e`), and
+`sms` (`0xc003000e`, `fes.sms`, `fes.simple-computer` `1.0` `caps=0x001f`) with
+deferred `ExecutionRelease` until cartridge commit, while withholding
 `fes.video.session-display` until the
 persistent shell wires session menu state), and publishes Protocol 2
 `active_package` (`volatile` `core_data`) and `media_units`; `Runtime::HdmiPrShell`

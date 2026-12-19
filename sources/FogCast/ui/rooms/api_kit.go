@@ -38,10 +38,24 @@ func (r *Instance) installKit() *lua.LTable {
 	return t
 }
 
-// kit.cores(function(rows, err) end) lists installed cores. rows are
-// {package_id, core_id, name, needs, launchable, block, inputs}.
+// kit.cores([{core_ids = {...}},] function(rows, err) end) lists installed
+// cores, or only those named. rows are
+// {package_id, core_id, name, needs, launchable, cartridge, block, inputs}.
 func (r *Instance) kitCores(L *lua.LState) int {
-	cb := L.CheckFunction(1)
+	var only map[string]bool
+	cbArg := 1
+	if opts, ok := L.Get(1).(*lua.LTable); ok {
+		cbArg = 2
+		if ids, ok := opts.RawGetString("core_ids").(*lua.LTable); ok {
+			only = map[string]bool{}
+			ids.ForEach(func(_, v lua.LValue) {
+				if s, ok := v.(lua.LString); ok {
+					only[string(s)] = true
+				}
+			})
+		}
+	}
+	cb := L.CheckFunction(cbArg)
 	client := r.opts.Local
 	if client == nil {
 		r.deliver(asyncResult{api: "kit.cores", cb: cb, err: ErrNoLocalCores})
@@ -52,6 +66,15 @@ func (r *Instance) kitCores(L *lua.LState) int {
 		if err != nil {
 			r.deliver(asyncResult{api: "kit.cores", cb: cb, err: err})
 			return
+		}
+		if only != nil {
+			kept := make([]localcores.Core, 0, len(only))
+			for _, c := range cores {
+				if only[c.CoreID] {
+					kept = append(kept, c)
+				}
+			}
+			cores = kept
 		}
 		if cores == nil {
 			cores = []localcores.Core{}
@@ -102,6 +125,7 @@ func (r *Instance) coresTable(cores []localcores.Core) *lua.LTable {
 		row.RawSetString("abi", lua.LString(c.ABI))
 		row.RawSetString("needs", lua.LString(c.Needs))
 		row.RawSetString("launchable", lua.LBool(c.Launchable))
+		row.RawSetString("cartridge", lua.LBool(c.Cartridge))
 		row.RawSetString("block", lua.LString(c.Block))
 		inputs := r.L.NewTable()
 		for _, name := range c.Inputs {

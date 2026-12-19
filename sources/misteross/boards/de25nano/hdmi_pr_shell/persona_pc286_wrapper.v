@@ -74,6 +74,7 @@ module hdmi_pr_realcore_slot_pc286 (
     /* verilator lint_off PINCONNECTEMPTY */
     pc286_system system (
         .clk(clk),
+        .slot_reset(reset_q),
         .pixel_clk(pixel_clk),
         .pixel_locked(pix_reset_n_q),
         .gpo(gpo_q),

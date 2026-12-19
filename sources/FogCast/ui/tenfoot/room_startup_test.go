@@ -14,7 +14,7 @@ import (
 )
 
 // Drive the real startup path and Lua watchdog with a controllable tick clock.
-func startupWelcome(t *testing.T, pack rooms.Pack) *homeRecoverFixture {
+func startupSetup(t *testing.T, pack rooms.Pack) *homeRecoverFixture {
 	t.Helper()
 	h := newRoomHost(t)
 	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
@@ -30,9 +30,9 @@ func startupWelcome(t *testing.T, pack rooms.Pack) *homeRecoverFixture {
 	return &homeRecoverFixture{t: t, app: app, now: time.Now().Add(time.Second)}
 }
 
-func TestStartupWelcomeRetriesDrawOnFreshVM(t *testing.T) {
-	pack := testRoomPack(t, "example.welcome", spinningRoomScript)
-	f := startupWelcome(t, pack)
+func TestStartupSetupRetriesDrawOnFreshVM(t *testing.T) {
+	pack := testRoomPack(t, "example.setup-controllers", spinningRoomScript)
+	f := startupSetup(t, pack)
 	f.tick(0)
 	failed := f.room()
 	if !errors.Is(failed.Err(), rooms.ErrBudget) {
@@ -64,12 +64,12 @@ func TestStartupWelcomeRetriesDrawOnFreshVM(t *testing.T) {
 	snap = f.app.Snapshot()
 	if f.room() == failed || snap.Room.Starting || snap.Room.Err != "" || !snap.Room.Frame.HasClear ||
 		snap.Room.Frame.Clear != gfx.RGB(0x12, 0x34, 0x56) || f.app.setup.done {
-		t.Fatalf("expected a fresh Welcome frame on the retry tick: %+v", snap.Room)
+		t.Fatalf("expected a fresh setup frame on the retry tick: %+v", snap.Room)
 	}
 }
 
-func TestStartupWelcomePersistentTimeout(t *testing.T) {
-	f := startupWelcome(t, testRoomPack(t, "example.welcome", spinningRoomScript))
+func TestStartupSetupPersistentTimeout(t *testing.T) {
+	f := startupSetup(t, testRoomPack(t, "example.setup-controllers", spinningRoomScript))
 	f.tick(0)
 	for _, delay := range []time.Duration{250 * time.Millisecond, 500 * time.Millisecond, time.Second} {
 		failed := f.room()
@@ -91,9 +91,9 @@ func TestStartupWelcomePersistentTimeout(t *testing.T) {
 	f.wantSame(failed, "exhausted retries")
 }
 
-func TestStartupWelcomeDeadlineAndNavigation(t *testing.T) {
+func TestStartupSetupDeadlineAndNavigation(t *testing.T) {
 	t.Run("settings cannot extend grace", func(t *testing.T) {
-		f := startupWelcome(t, testRoomPack(t, "example.welcome", spinningRoomScript))
+		f := startupSetup(t, testRoomPack(t, "example.setup-controllers", spinningRoomScript))
 		f.tick(0)
 		failed := f.room()
 		f.app.HandleCommand(CmdSettings, f.now)
@@ -108,7 +108,7 @@ func TestStartupWelcomeDeadlineAndNavigation(t *testing.T) {
 		}
 	})
 	t.Run("back cancels", func(t *testing.T) {
-		f := startupWelcome(t, testRoomPack(t, "example.welcome", spinningRoomScript))
+		f := startupSetup(t, testRoomPack(t, "example.setup-controllers", spinningRoomScript))
 		f.tick(0)
 		f.app.HandleCommand(CmdBack, f.now)
 		f.tick(time.Second)
@@ -117,7 +117,7 @@ func TestStartupWelcomeDeadlineAndNavigation(t *testing.T) {
 		}
 	})
 	t.Run("input ends grace", func(t *testing.T) {
-		f := startupWelcome(t, testRoomPack(t, "example.welcome", failingHomeScript))
+		f := startupSetup(t, testRoomPack(t, "example.setup-controllers", failingHomeScript))
 		f.tick(0)
 		f.app.HandleCommand(CmdSortCycle, f.now)
 		f.tick(0)
@@ -127,9 +127,9 @@ func TestStartupWelcomeDeadlineAndNavigation(t *testing.T) {
 	})
 }
 
-func TestStartupWelcomeLoadTimeoutThenScriptError(t *testing.T) {
-	pack := testRoomPack(t, "example.welcome", "function load() while true do end end")
-	f := startupWelcome(t, pack)
+func TestStartupSetupLoadTimeoutThenScriptError(t *testing.T) {
+	pack := testRoomPack(t, "example.setup-controllers", "function load() while true do end end")
+	f := startupSetup(t, pack)
 	if snap := f.app.Snapshot(); !snap.Room.Starting || snap.Room.Err != "" || strings.Contains(snap.Status, "budget") {
 		t.Fatalf("load failure leaked before first tick: %+v status=%q", snap.Room, snap.Status)
 	}
@@ -143,22 +143,22 @@ func TestStartupWelcomeLoadTimeoutThenScriptError(t *testing.T) {
 	f.wantSame(failed, "script errors are final")
 }
 
-func TestStartupInstalledWelcomeRetainsSelectedRevision(t *testing.T) {
+func TestStartupInstalledSetupRetainsSelectedRevision(t *testing.T) {
 	root := t.TempDir()
-	installedTestRoom(t, root, "example.welcome", "Previous", "function draw() end")
-	selected := installedTestRoom(t, root, "example.welcome", "Selected", spinningRoomScript)
-	f := startupWelcome(t, selected)
+	installedTestRoom(t, root, "example.setup-controllers", "Previous", "function draw() end")
+	selected := installedTestRoom(t, root, "example.setup-controllers", "Selected", spinningRoomScript)
+	f := startupSetup(t, selected)
 	if snap := f.app.Snapshot(); !snap.Room.Starting || snap.Room.Title != "Selected" {
 		t.Fatalf("installed trial did not enter startup recovery: %+v", snap.Room)
 	}
 	f.tick(0)
 	if f.room().Revision() != selected.Revision || !f.app.Snapshot().Room.Starting {
-		t.Fatal("startup retry lost the installed Welcome selection")
+		t.Fatal("startup retry lost the installed setup step selection")
 	}
 }
 
-func TestStartupWelcomeNoTimeForAnotherRetry(t *testing.T) {
-	f := startupWelcome(t, testRoomPack(t, "example.welcome", spinningRoomScript))
+func TestStartupSetupNoTimeForAnotherRetry(t *testing.T) {
+	f := startupSetup(t, testRoomPack(t, "example.setup-controllers", spinningRoomScript))
 	f.now = f.app.roomStartup.until.Add(-100 * time.Millisecond)
 	f.tick(0)
 	if snap := f.app.Snapshot(); snap.Room.Starting || !strings.Contains(snap.Room.Err, "budget") {
@@ -166,7 +166,7 @@ func TestStartupWelcomeNoTimeForAnotherRetry(t *testing.T) {
 	}
 }
 
-func TestStartupScreenMatchesWelcomePalette(t *testing.T) {
+func TestStartupScreenMatchesSetupPalette(t *testing.T) {
 	for _, th := range []theme.Theme{theme.Default(), theme.Paper(), theme.Retro(), theme.Night(), theme.Arcade()} {
 		snap := Snapshot{Grid: testDrawGrid(), Theme: th, Room: RoomSnapshot{Open: true, Starting: true}}
 		rec := gfx.NewRecorder()

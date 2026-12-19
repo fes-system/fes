@@ -498,7 +498,8 @@ type App struct {
 	firmwarePickerOpen       bool
 	firmwareCard             firmwareCardState
 	firmwareCardSeen         map[string]bool
-	setup                    setupState // first-run setup (setup.go)
+	setup                    setupState  // first-run setup (setup.go)
+	setupPairingBusy         atomic.Bool // a setup Bluetooth pairing call runs
 	firmwarePickerAtRoots    bool
 	firmwarePickerBusy       bool
 	firmwarePickerIndex      int
@@ -630,7 +631,10 @@ type App struct {
 	kitMenuReadyLogAt                 time.Time
 	localFeed                         localPadSender
 	localInstallKnown                 bool
-	localInstalled                    map[string]struct{}
+	localInstalled                    map[string]string // core id -> selected package id
+	localCartridges                   map[string]string // core id -> package, for cores that boot one cartridge
+	localInstalledAt                  time.Time         // when localInstalled was read
+	localNeeds                        map[string]string // core id -> kit inventory needs (firmware, media, ...)
 	localInstallGen                   uint64
 	localInstallCancel                context.CancelFunc
 
@@ -640,6 +644,8 @@ type App struct {
 	settingsConfirm string
 	// settingsWired is the kit's wired link, read as Settings or Network opens.
 	settingsWired string
+	// network is the kit's wired address choice in Settings › Network.
+	network settingsNetworkState
 	// storage is the host library storage shown by Settings → Storage.
 	storage settingsStorageState
 	// settingsFirmware is the host's bundled firmware for Settings › Firmware.
@@ -665,6 +671,8 @@ type App struct {
 	// kitShown is the name rooms read (room.kit_name) without a.mu.
 	kitName  string
 	kitShown atomic.Value
+	// setupShown is what room.setup_status() reads without a.mu.
+	setupShown atomic.Value
 }
 
 // SetTheme installs the sofa look. Zero Theme is Default.

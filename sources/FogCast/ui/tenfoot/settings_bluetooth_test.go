@@ -100,7 +100,7 @@ func TestSettingsBluetoothPairingAndForgetLifecycle(t *testing.T) {
 
 	// Open Bluetooth section with no adapter -> bt-pair refuses gracefully.
 	focusSettingsRow(t, app, "bt-pair", now)
-	if snap := app.Snapshot(); snap.Settings.Title != "Bluetooth" || settingsLabels(snap) != "Adapter, Pair controller, Paired devices" {
+	if snap := app.Snapshot(); snap.Settings.Title != "Bluetooth" || settingsLabels(snap) != "Adapter, Pair a device, Paired devices" {
 		t.Fatalf("no-adapter rows = %#v", snap.Settings)
 	}
 	app.HandleCommand(CmdSelect, now)
@@ -139,7 +139,7 @@ func TestSettingsBluetoothPairingAndForgetLifecycle(t *testing.T) {
 	if len(bt.starts) != 0 {
 		t.Fatal("first Select should only confirm the nearby-controller pairing action")
 	}
-	if got := settingsRowByID(t, app, "bt-pair").Value; got != "A again to pair nearby controller" {
+	if got := settingsRowByID(t, app, "bt-pair").Value; got != "A again to pair a nearby pad or keyboard" {
 		t.Fatalf("pairing confirmation = %q", got)
 	}
 	app.HandleCommand(CmdSelect, now)

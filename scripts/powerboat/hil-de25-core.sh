@@ -209,9 +209,20 @@ if [ "$NEEDS_CORE_SMOKE" = 1 ]; then
   python3 - "$SMOKE_DRIVER" <<'PY' || { echo NOTSTARTED > "$D/verdict"; echo "D25 smoke patch generation failed"; exit 3; }
 from pathlib import Path
 import sys
-p=Path(sys.argv[1]); s=p.read_text(); old='ORIGIN = "http://127.0.0.1:8787"'; new='ORIGIN = os.environ.get("C_API", "http://127.0.0.1:8787")'
+p=Path(sys.argv[1]); s=p.read_text(); old='ORIGIN = "http://127.0.0.1:8787"'
+new='ORIGIN = os.environ.get("C_API", "http://127.0.0.1:8787")\ndef home_frame_ok(s):\n    return bool(s) and (s.get("bright_frac") or 0) > 0.001'
 if old not in s: raise SystemExit('HIL smoke API declaration changed')
 s=s.replace(old,new,1)
+for old_home, new_home, err in (
+    ('s = HOME = grab("00-home", 3); check("home_renders", s and s["bright_frac"] > 0.01, str(s))',
+     's = HOME = grab("00-home", 3); check("home_renders", home_frame_ok(s), str(s))',
+     'HIL smoke home renders check changed'),
+    ('s = grab("20-home-after-stop", 2); check("home_after_stop", s and s["bright_frac"] > 0.01, str(s))',
+     's = grab("20-home-after-stop", 2); check("home_after_stop", home_frame_ok(s), str(s))',
+     'HIL smoke home after stop check changed'),
+):
+    if old_home not in s: raise SystemExit(err)
+    s=s.replace(old_home,new_home,1)
 old_idle = """    rc, lc = kit("curl -s -m5 --unix-socket /run/fogcast/local-control.sock http://local-control/v1/local/status")
     check("idle_after_stop", '"phase":"idle"' in lc, lc[:160])"""
 new_idle = "    idle = req('/api/v1/session', 'session-after-stop')\n    check('idle_after_stop', idle.get('state') == 'idle', str(idle.get('state')))"
@@ -333,7 +344,7 @@ new_video = """
 if old_video not in s: raise SystemExit('HIL smoke core video check changed')
 s=s.replace(old_video,new_video,1)
 compile(s, str(p), 'exec')
-if 'C_API' not in s or 'session-after-stop' not in s or 'boot-screen.json' not in s or 'C_CONFORMANCE_TOOL' not in s or 'ramtest_sdram' not in s or 'ramtest_deadline' not in s: raise SystemExit('D25 smoke patch verification failed')
+if 'C_API' not in s or 'session-after-stop' not in s or 'boot-screen.json' not in s or 'C_CONFORMANCE_TOOL' not in s or 'ramtest_sdram' not in s or 'ramtest_deadline' not in s or 'home_frame_ok' not in s: raise SystemExit('D25 smoke patch verification failed')
 p.write_text(s)
 PY
 fi
@@ -1066,7 +1077,7 @@ from de25_dreamcast_framebuffer import menu_label
 sys.stdout.write(menu_label(sys.stdin.read()))
 ' "$scripts"
 }
-# Prints welcome, home, room_failed or absent. Returns 2 when the reader
+# Prints setup, home, room_failed or absent. Returns 2 when the reader
 # could not share an unready allocation, and 1 when the read failed otherwise.
 read_menu_label(){
   local evidence=$1 name=$2 text label rc=0
@@ -1196,7 +1207,7 @@ check_restored_menu(){
       return 1
     fi
     case "$label" in
-      welcome|home)
+      setup|home)
         menu_verified "$evidence/$name.txt" "$label"
         return 0
         ;;

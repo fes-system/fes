@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"net/url"
 	"runtime"
+	"strconv"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/kitlease"
@@ -27,11 +28,14 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/gic"
 	"github.com/fes-system/fes/platform/embedded/tamago/input"
 	"github.com/fes-system/fes/platform/embedded/tamago/modelbackend"
+	"github.com/fes-system/fes/platform/embedded/tamago/network"
 	"github.com/fes-system/fes/platform/embedded/tamago/ota"
 	"github.com/fes-system/fes/platform/embedded/tamago/psci"
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 	"github.com/fes-system/fes/platform/embedded/tamago/serial"
+	"github.com/fes-system/fes/platform/embedded/tamago/shell"
+	"github.com/fes-system/fes/platform/embedded/tamago/sshd"
 )
 
 type bootConfig struct {
@@ -50,8 +54,13 @@ type bootConfig struct {
 	AgentPackages bool   `json:"agent_packages"`
 	HDMIBus       *int   `json:"hdmi_bus"`
 	HDMIClockHz   uint64 `json:"hdmi_clock_hz"`
-	HDMIAddr      uint8  `json:"hdmi_addr"`
-	HDMIAudio     bool   `json:"hdmi_audio"`
+	HDMIAddr                uint8    `json:"hdmi_addr"`
+	HDMIAudio               bool     `json:"hdmi_audio"`
+	SSHPort                 uint16   `json:"ssh_port"`
+	SSHUsername             string   `json:"ssh_username"`
+	SSHPassword             string   `json:"ssh_password"`
+	SSHAuthorizedKeys       []string `json:"ssh_authorized_keys"`
+	SSHAllowFallbackEntropy bool     `json:"ssh_allow_fallback_entropy"`
 }
 
 // This Tenfoot frontend runs games on its configured remote host. It never
@@ -529,6 +538,88 @@ func run() (result error) {
 			_ = agentSvc.Stop(stopCtx)
 		}()
 		fmt.Printf("FES_AGENT_READY addr=%s target_id=%s mdns=%t packages=%t\n", agentSvc.Addr(), config.AgentTargetID, config.AgentMDNS, config.AgentPackages)
+	}
+	if iface != nil && config.SSHPort != 0 {
+		sshBootTime := time.Now()
+		sshVFS := shell.NewVolumeFS(volume, shell.VolumeFSOptions{
+			RootMount:  "/",
+			RootFSType: "fat32",
+		})
+		sshSrv, err := sshd.NewServer(sshd.Config{
+			Port:                 config.SSHPort,
+			Username:             config.SSHUsername,
+			Password:             config.SSHPassword,
+			AuthorizedKeys:       config.SSHAuthorizedKeys,
+			EntropySource:        board.EntropySource,
+			AllowFallbackEntropy: config.SSHAllowFallbackEntropy,
+			OnError: func(err error) {
+				fmt.Printf("FES_SSH_ERROR err=%q\n", err)
+			},
+			Shell: shell.Config{
+				FS:       sshVFS,
+				Hostname: board.Name,
+				Username: config.SSHUsername,
+				Banner:   "FES-TamaGo console (simple shell; type 'help')",
+				Tools: shell.Tools{
+					ConsoleLog: serial.ConsoleLog(),
+					Now: func() time.Time {
+						t, _ := board.WallTime()
+						return t
+					},
+					NetworkInfo: func() (shell.NetworkStatus, bool) {
+						st := shell.NetworkStatus{
+							Address: iface.Address(),
+							MAC:     iface.MAC(),
+						}
+						if statFn, ok := iface.(interface{ Statistics() network.Stats }); ok {
+							ns := statFn.Statistics()
+							st.RXPackets = ns.Received
+							st.TXPackets = ns.Transmitted
+							st.Extra = append(st.Extra, shell.InfoRow{Key: "Dropped", Value: strconv.FormatUint(ns.Dropped, 10)})
+						}
+						if leaseInfo, ok := iface.Lease(); ok {
+							st.DHCP = true
+							st.Address = leaseInfo.Address
+							st.Gateway = leaseInfo.Gateway
+							st.DHCPServer = leaseInfo.Server
+						}
+						return st, true
+					},
+					SystemInfo: func() []shell.InfoRow {
+						var ms runtime.MemStats
+						runtime.ReadMemStats(&ms)
+						bs := diskMetrics.Stats()
+						rows := []shell.InfoRow{
+							{Key: "Board", Value: board.Name},
+							{Key: "Uptime", Value: time.Since(sshBootTime).Round(time.Second).String()},
+							{Key: "Runtime", Value: runtime.GOOS + "/" + runtime.GOARCH},
+							{Key: "Goroutines", Value: strconv.Itoa(runtime.NumGoroutine())},
+							{Key: "HeapAlloc", Value: fmt.Sprintf("%d KiB", ms.HeapAlloc>>10)},
+							{Key: "Entropy", Value: board.EntropySource().String()},
+							{Key: "BlockIO", Value: fmt.Sprintf("r=%d(%ds) w=%d(%ds) err=%d", bs.ReadOps, bs.SectorsRead, bs.WriteOps, bs.SectorsWritten, bs.ReadErrors+bs.WriteErrors+bs.FlushErrors)},
+						}
+						if gicActive {
+							rows = append(rows, shell.InfoRow{Key: "GICWakeups", Value: strconv.FormatUint(g.IdleWakeups(), 10)})
+						}
+						return rows
+					},
+					Reboot:   board.Reset,
+					PowerOff: board.PowerOff,
+				},
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("configure SSH server: %w", err)
+		}
+		if err := sshSrv.Start(ctx, iface); err != nil {
+			return fmt.Errorf("start SSH server: %w", err)
+		}
+		defer func() {
+			stopCtx, stopCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer stopCancel()
+			_ = sshSrv.Stop(stopCtx)
+		}()
+		fmt.Printf("FES_SSH_READY addr=%s entropy=%s fp=%s\n", sshSrv.Addr(), board.EntropySource(), sshSrv.HostKeyFingerprint())
 	}
 	var keyboard *input.USBKeyboard
 	uartIRQ := false

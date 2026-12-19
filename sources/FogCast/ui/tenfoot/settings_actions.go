@@ -56,6 +56,8 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.openKitNameOSKLocked()
 		}
+	case netModeRow, netAddressRow, netGatewayRow, netDNSRow, netApplyRow, netKeepRow:
+		a.handleKitNetworkRowLocked(id, cmd)
 	case "reduced-motion":
 		switch cmd {
 		case CmdLeft, CmdRight, CmdSelect:
@@ -475,7 +477,12 @@ func (a *App) cycleUpdateChannelLocked(delta int) {
 	if idx < 0 {
 		idx = 0
 	}
-	a.updateChannel = channels[(idx+delta+len(channels))%len(channels)]
+	a.setUpdateChannelLocked(channels[(idx+delta+len(channels))%len(channels)])
+}
+
+// setUpdateChannelLocked saves the channel, tells the catalog and checks it.
+func (a *App) setUpdateChannelLocked(channel string) {
+	a.updateChannel = channel
 	setCatalogChannel := a.catalogSetChannel
 	nextChannel := a.updateChannel
 	a.persistPrefsLocked("update-channel")

@@ -1,4 +1,4 @@
--- First-run setup chrome (#1345) in Home's late-90s look: the header with
+-- First-run setup chrome in Home's late-90s look: the header with
 -- the steps as tabs, the bevelled panels, the button row, the footer legend
 -- and wrapped copy. Each setup screen is its own room (destination_panel =
 -- "none"); FES moves between them on the setup_* launcher actions and
@@ -11,8 +11,10 @@ local retro = require "retro"
 
 local M = {}
 
--- Step names, by position, for the header tabs.
-local STEPS = { "WELCOME", "CONTROLLER", "GAMES", "READY" }
+-- The header tabs, and the tab each step id sits under: the guided
+-- path's steps sit under START.
+local TABS = { "CONTROLS", "NETWORK", "UPDATE", "START", "READY" }
+local TAB_OF = { controllers = 1, network = 2, update = 3, start = 4, folders = 4, ready = 5 }
 
 local function th() return room.theme or {} end
 
@@ -31,9 +33,27 @@ function M.kit_name()
   return kit_name()
 end
 
--- The background, the header (FES, SETUP and one tab per step, the open
--- step on the selection bar) and the footer with legend and the kit name.
--- Outside setup (step 0) the header names the screen instead of the steps.
+-- Setup screens are mostly still, and a kit's first draw of one can miss
+-- the frame budget. reuse(key) keeps the frame already presented while key
+-- (with the size, theme, kit name and focus blink) is unchanged; a draw
+-- that goes on ends with painted(), so even a slow first frame is
+-- presented and the next unchanged draw reuses it.
+local painted_key
+function M.reuse(key)
+  local parts = { key or "", room.width, room.height, th().background or "", kit_name(), tostring(retro.cursor_on()) }
+  local now = table.concat(parts, "|")
+  if room.presented and painted_key == now and gfx.reuse() then return true end
+  painted_key = now
+  return false
+end
+
+function M.painted()
+  gfx.paint({ { "c", th().background } })
+end
+
+-- The background, the header (FES, SETUP and the five tabs, the open
+-- step's on the selection bar) and the footer with legend and the kit name.
+-- Outside setup the header names the screen instead of the steps.
 function M.frame(g, title, legend)
   gfx.clear(th().background)
   M.chrome(g, title, legend)
@@ -48,25 +68,22 @@ function M.chrome(g, title, legend)
   retro.rect(g, 0, 20, g.w, 1, t.secondary)
   retro.text(g, "FES", 8, 6, { title = true, color = t.highlight, on = "header_bar" })
   retro.text(g, "SETUP", 44, 6, { title = true, color = t.secondary, on = "header_bar" })
-  local step, steps = room.setup.step or 0, room.setup.steps or 0
+  local open = TAB_OF[room.setup.id or ""]
   local x = 104
-  if step < 1 or steps < 1 then
+  if not open then
     retro.text(g, string.upper(title or ""), x, 6, { title = true, color = t.bevel_light, on = "header_bar", dim = true })
   else
-    for i = 1, steps do
-      -- Named tabs for the four steps; any other count shows its position.
-      local label = steps == #STEPS and (i .. " " .. STEPS[i]) or (i == step and ("STEP " .. i .. " OF " .. steps) or nil)
-      if label then
+    for i, name in ipairs(TABS) do
+      local label = i .. " " .. name
       local w = retro.measure(g, label, 8, t.title_face) + 12
       if x + w > g.w - 4 then label = tostring(i); w = retro.measure(g, label, 8, t.title_face) + 12 end
-      if i == step then
+      if i == open then
         retro.select_bar(g, x - 6, 3, w, 14)
         retro.text(g, label, x, 6, { title = true, color = t.on_accent, on = "highlight" })
       else
         retro.text(g, label, x, 6, { title = true, color = t.bevel_light, on = "header_bar", dim = true })
       end
       x = x + w + 6
-      end
     end
   end
   retro.footer(g, legend or "", kit_name())
@@ -128,20 +145,80 @@ end
 -- from load and on_resize with their buttons.
 function M.prepare(g, list)
   local t = th()
-  local steps = room.setup.steps or 0
-  for i = 1, steps do
-    if steps == #STEPS then
-      retro.measure(g, i .. " " .. STEPS[i], 8, t.title_face)
+  if TAB_OF[room.setup.id or ""] then
+    for i, name in ipairs(TABS) do
+      retro.measure(g, i .. " " .. name, 8, t.title_face)
       retro.measure(g, tostring(i), 8, t.title_face)
     end
-  end
-  local step = room.setup.step or 0
-  if step >= 1 and steps ~= #STEPS then
-    retro.measure(g, "STEP " .. step .. " OF " .. steps, 8, t.title_face)
   end
   for _, b in ipairs(list or {}) do
     retro.measure(g, b.label, 8, t.title_face)
   end
+end
+
+-- room.setup_status() with every line present: "" where the launcher
+-- gives none (outside setup, or off a kit).
+local STATUS_KEYS = { "network", "address", "storage", "storage_text", "channel", "kit_software",
+  "kit_software_text", "os_image", "os_image_text", "cores", "cores_text", "next", "next_label", "note" }
+function M.status()
+  local st = room.setup_status and room.setup_status() or {}
+  for _, k in ipairs(STATUS_KEYS) do
+    if st[k] == nil then st[k] = "" end
+  end
+  st.offline = st.offline == true
+  return st
+end
+
+-- status_key is one string of every status line, for reuse keys.
+function M.status_key(st)
+  local parts = {}
+  for i, k in ipairs(STATUS_KEYS) do parts[i] = tostring(st[k]) end
+  parts[#parts + 1] = tostring(st.offline)
+  parts[#parts + 1] = tostring(st.static_address)
+  return table.concat(parts, "\1")
+end
+
+-- focus keeps the focused button of a row that list() returns ({label,
+-- action} each) and publishes its action. Rooms call publish from load and
+-- whenever the row changes, input from on_input (Left/Right/Up/Down move),
+-- and hit from on_hover and on_activate.
+function M.focus(list)
+  local f = { at = 1 }
+  function f.publish()
+    local l = list()
+    f.at = math.max(1, math.min(f.at, #l))
+    local b = l[f.at]
+    if b then destination.set{ kind = "action", action = b.action, label = b.label, status = b.label } end
+  end
+  function f.input(cmd)
+    if cmd == "left" or cmd == "up" then
+      f.at = math.max(1, f.at - 1)
+    elseif cmd == "right" or cmd == "down" then
+      f.at = math.min(#list(), f.at + 1)
+    else
+      return false
+    end
+    f.publish()
+    return true
+  end
+  function f.hit(id)
+    local n = tonumber(string.match(id or "", "^button:(%d+)$"))
+    if n and list()[n] then
+      f.at = n
+      f.publish()
+    end
+  end
+  return f
+end
+
+-- A status line: a state chip, then the line, on a bevelled plate. Returns
+-- the y below it.
+function M.status_row(g, x, y, w, chip, line, lit)
+  local t = th()
+  retro.bevel(g, x, y, w, 18)
+  local cw = M.chip(g, chip, x + w - 4, y + 3, lit and t.highlight or t.bevel_dark, lit and t.on_accent or t.bevel_light)
+  retro.text(g, retro.fit(g, line or "", w - cw - 16), x + 6, y + 3, { color = t.on_accent, on = "raised" })
+  return y + 22
 end
 
 -- The height of a button row.
