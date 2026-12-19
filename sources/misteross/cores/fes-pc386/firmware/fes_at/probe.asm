@@ -38,8 +38,13 @@ start:
     cmp ax, 639
     jne fail
     ; Read CMOS memory sizes so the probe checks 16 MiB and >16 MiB alike.
+    ; Clamp 17h-18h to 15 MiB because QEMU stores total extended KiB there too.
     mov al, 0x17
     call cmos_word
+    cmp bx, 0x3c00
+    jbe .ext_cmos_ok
+    mov bx, 0x3c00
+.ext_cmos_ok:
     mov [ext_kib_cmos], bx
     mov al, 0x34
     call cmos_word
@@ -64,10 +69,6 @@ start:
     int 0x15
     jc fail
     mov bp, [ext_kib_cmos]
-    cmp bp, 0x3c00
-    jbe .e801_expect
-    mov bp, 0x3c00
-.e801_expect:
     cmp ax, bp
     jne fail
     cmp cx, bp

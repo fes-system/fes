@@ -81,6 +81,10 @@ box:
 ext_kib_total:
     push edx
     movzx eax, word [ext_kib]
+    cmp eax, 0x3c00
+    jbe .low_ok
+    mov eax, 0x3c00
+.low_ok:
     movzx edx, word [above16m_64k]
     shl edx, 6
     add eax, edx
