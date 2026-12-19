@@ -13,6 +13,10 @@ const MaxMediaStreamBytes int64 = int64(generated.FesSimpleComputerMediaStreamMa
 const PceCDPlatform System = "pcecd"
 const MegaCDPlatform System = "segacd"
 const MegaCDProfile = "mister-megacd-v1"
+
+// NeoGeoPlatform games are .neo cartridges. The host joins each one with the
+// user's own BIOS into one FESNEO1 stream for the MiSTer port's runtime.
+const NeoGeoPlatform System = "neogeo"
 const (
 	GbaDiagnosticROMBytes = 32 << 10
 	GbaRetailROMBytes     = 8 << 20
@@ -21,6 +25,12 @@ const (
 
 func IsDirectCDPlatform(system System) bool {
 	return system == PceCDPlatform || system == MegaCDPlatform
+}
+
+// IsDirectMediaPlatform is a platform whose scanned games launch straight on
+// an installed core package, the host building the media with firmware.
+func IsDirectMediaPlatform(system System) bool {
+	return IsDirectCDPlatform(system) || system == NeoGeoPlatform
 }
 
 const PceCDMaxBytes int64 = 900 << 20

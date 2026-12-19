@@ -305,7 +305,11 @@ func normalizeFirmware(raw *fileFirmware) (FirmwareConfig, error) {
 	if path := raw.MegaCDBIOS; path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
 		return FirmwareConfig{}, fmt.Errorf("firmware mega_cd_bios must be a clean absolute path")
 	}
-	return FirmwareConfig{BundledDir: raw.BundledDir, CatalogDir: raw.CatalogDir, PceCDSystemCard: raw.PceCDSystemCard, MegaCDBIOS: raw.MegaCDBIOS}, nil
+	if path := raw.NeoGeoBIOS; path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
+		return FirmwareConfig{}, fmt.Errorf("firmware neogeo_bios must be a clean absolute path")
+	}
+	return FirmwareConfig{BundledDir: raw.BundledDir, CatalogDir: raw.CatalogDir, PceCDSystemCard: raw.PceCDSystemCard, MegaCDBIOS: raw.MegaCDBIOS,
+		NeoGeoBIOS: raw.NeoGeoBIOS}, nil
 }
 
 func normalizeLibraryMedia(raw []fileLibraryMedia) ([]librarymedia.Root, error) {
