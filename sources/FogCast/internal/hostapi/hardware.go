@@ -3,6 +3,7 @@ package hostapi
 import (
 	"context"
 	"net/http"
+	"sort"
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/fogcast"
@@ -52,10 +53,11 @@ func registerHardware(mux *http.ServeMux, service Service, session *sessionCoord
 			Machines           []fogcast.HardwareMachine `json:"machines"`
 			Computers          []fogcast.ShelfComputer   `json:"computers,omitempty"`
 			Packages           []fogcast.ComputerPackage `json:"packages,omitempty"`
+			BuiltInFirmware    []string                  `json:"built_in_firmware,omitempty"`
 			Session            *sessionResult            `json:"session,omitempty"`
 			SessionError       string                    `json:"session_error,omitempty"`
 			ExpansionSelection bool                      `json:"expansion_selection"`
-		}{Machines: machines, Computers: computers, Packages: packages, ExpansionSelection: selectable}
+		}{Machines: machines, Computers: computers, Packages: packages, BuiltInFirmware: builtInFirmwareCores(r.Context(), service), ExpansionSelection: selectable}
 		if result.Machines == nil {
 			result.Machines = []fogcast.HardwareMachine{}
 		}
@@ -125,4 +127,29 @@ func registerHardware(mux *http.ServeMux, service Service, session *sessionCoord
 		}
 		writeJSON(w, http.StatusOK, value)
 	}))
+}
+
+// builtInFirmwareCores lists the cores whose installed package's firmware ROM
+// the host fills by default (bundled or catalog firmware that fits it), so a
+// kit can call such a core ready before any library entry exists for it. A
+// failed read lists none: the kit then falls back to the package's needs.
+func builtInFirmwareCores(ctx context.Context, service Service) []string {
+	s, ok := service.(bundledFirmwareService)
+	if !ok {
+		return nil
+	}
+	list, err := s.BundledFirmware(ctx)
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, fw := range list.Firmware {
+		if fw.FitsInstalled && fw.CoreID != "" && !seen[fw.CoreID] {
+			seen[fw.CoreID] = true
+			out = append(out, fw.CoreID)
+		}
+	}
+	sort.Strings(out)
+	return out
 }

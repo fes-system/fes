@@ -16,6 +16,32 @@ local BUTTONS = {
 local focus = 1
 local generation = 0
 
+-- Every game in the library, counted as Home's GAMES tab counts them (one
+-- per game, folder games included), less the saved bare machines, which
+-- are no game. nil until both reads answer.
+local all_games = nil
+local count_gen = 0
+local function count_games()
+  count_gen = count_gen + 1
+  local gen = count_gen
+  all_games = nil
+  if library == nil or library.window == nil then return end
+  local total, machines = nil, nil
+  local function settle()
+    if total and machines then all_games = math.max(0, total - machines) end
+  end
+  library.window({ by_game = true, limit = 1 }, function(page, err)
+    if gen ~= count_gen or err or not page then return end
+    total = page.total or 0
+    settle()
+  end)
+  library.window({ by_game = true, limit = 1, core_entry_kind = "machine" }, function(page, err)
+    if gen ~= count_gen or err or not page then return end
+    machines = page.total or 0
+    settle()
+  end)
+end
+
 -- Steps skipped earlier, other than this one, make the title "You can play
 -- now".
 local function skipped_any()
@@ -32,10 +58,14 @@ end
 
 function load()
   F.load(function() generation = generation + 1 end)
+  count_games()
   publish()
 end
 
-function on_resume() F.reload() end
+function on_resume()
+  F.reload()
+  count_games()
+end
 
 function update() F.update() end
 
@@ -112,6 +142,11 @@ function draw()
   y = y + 4
 
   local sum = summary()
+  -- The family counts cover machine titles only; the library total also
+  -- counts games found in folders, such as starter games.
+  if all_games and all_games > sum.games then
+    sum.games, sum.known, sum.more = all_games, true, false
+  end
   local bw = math.floor((w - 16) / 3)
   local bh = 54
   -- No count from any machine is an unreachable library only when the

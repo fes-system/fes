@@ -4053,7 +4053,9 @@ catalog store) gets no family row; Home still lists it from `kit.cores`, and
 official catalog's `config/catalog-v2/icons`; `stdlib/families.lua` holds
 only marks and grounds keyed by family id, and a family without a stored
 icon (a kit with no catalog store, or before the download) draws its mark.
-The system view repaints its machine panel when that icon arrives.
+A presentation without a `mark` (MiSTer ports have none yet) gets the core
+id's short name, upper-cased and at most four letters (`mister.nes` reads NES),
+as `families.extra_cores` already does. The system view repaints its machine panel when that icon arrives.
 
 A family tile summarizes its models and readiness. Its Open action enters the
 system view (`example.core`); a catalog `presentation.room` is not read. It opens with a machine entry's
@@ -4089,7 +4091,17 @@ ground colour from a hash of its id when it is first drawn.
 The launcher converts family rows and editions to Lua in batches of at most
 128 items per Step, and Home and setup publish only completed counts.
 Machine admission remains independent in `hardware.computers`; catalog rows,
-cache refreshes and editions never establish that readiness. A refresh discards
+cache refreshes and editions never establish that readiness. A core with no
+library entry yet falls back to its kit row; a kit row that needs firmware
+counts as ready when `GET /api/v1/library/hardware` lists the core under
+`built_in_firmware` (bundled or catalog firmware that fits its installed
+package, from the host's bundled-firmware list), as on a new kit straight after
+setup installs it. The kit inventory marks only the DE10 format-2 ZX81 package
+as needing its machine ROM; the DE25 one carries it in the bitstream, as the
+host's `zx81FirmwareReady` already assumed. The setup Ready step's games total is Home's by-game library
+window total less its saved bare machines (`core_entry_kind = "machine"`), so
+folder games such as starter games count too; family counts
+still list games by machine. A refresh discards
 unfinished batches from the prior read. On refresh, prior library and kit results give way
 to Checking until fresh reads finish. Once the host machine and library reads
 have answered, an admitted ready host machine can be opened while kit inventory
@@ -5831,7 +5843,9 @@ uploading core archives and optional video parts to the host via
 `POST /api/v1/core-packages` / `POST /api/v1/core-packages/with-video-parts`,
 reading live target capabilities, installed packages, and selections
 (`GET /api/v1/target/capabilities`, `GET /api/v1/target/core-packages`,
-`GET /api/v1/target/core-selections`), selecting/deselecting/deleting/pruning
+`GET /api/v1/target/core-selections`; a core install reads capabilities again
+after 1, 2 and 4 seconds while the read fails, since the target answers 503 for
+a few seconds after a restart), selecting/deselecting/deleting/pruning
 target core packages (`PUT/DELETE /api/v1/target/core-selections/{core_id}`,
 `DELETE /api/v1/target/core-packages/{package_id}`,
 `POST /api/v1/target/core-packages/prune`) with paired launcher requests scoped
