@@ -4,8 +4,9 @@ Each family that is being made ready for its own repository keeps its rows in
 ``cores/fes-<family>/fes/core.toml`` (relative to sources/misteross), not in
 the parent's ``config/core-recipes.toml`` and ``scripts/ci_simulations.py``.
 The file has the schema of a family repository's ``fes/core.toml``
-(docs/native-core-repos.md) minus ``fes_ref``, which only a family repository
-pins. The registry names each family file in its ``families`` list (paths from
+(docs/native-core-repos.md). ``fes_ref`` is optional: a family repository
+pins it, and scripts/native_core.py keeps it when it assembles the family into
+a fes tree; an in-tree family file has none. The registry names each family file in its ``families`` list (paths from
 the FES root), so a producer reads named files and never lists directories.
 Readers merge the family recipes with the registry's and refuse duplicates.
 
@@ -20,7 +21,8 @@ import tomllib
 
 _LISTED = re.compile(r"sources/misteross/cores/fes-([a-z0-9][a-z0-9-]*)/fes/core\.toml")
 FIELDS = {"version", "family", "cores", "recipes", "simulations"}
-OPTIONAL = {"hdmi_pr_personas"}
+OPTIONAL = {"hdmi_pr_personas", "fes_ref"}
+_COMMIT = re.compile(r"[0-9a-f]{40}")
 _PERSONA = re.compile(r"boards/de25nano/([a-z0-9][a-z0-9-]*)/hdmi_pr_persona/persona_[a-z0-9][a-z0-9_]*\.py")
 TIERS = ("full", "smoke")
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
@@ -60,6 +62,8 @@ def load(path, data=None):
         raise FamilyError(f"{path}: fields must be {sorted(FIELDS)}, optionally {sorted(OPTIONAL)}")
     if type(document["version"]) is not int or document["version"] != 1:
         raise FamilyError(f"{path}: unsupported version")
+    if "fes_ref" in document and not (isinstance(document["fes_ref"], str) and _COMMIT.fullmatch(document["fes_ref"])):
+        raise FamilyError(f"{path}: fes_ref must be a 40-hex fes-system/fes commit")
     family = document["family"]
     if not isinstance(family, str) or not _NAME.fullmatch(family):
         raise FamilyError(f"{path}: family must be a lower-case name")
@@ -92,7 +96,7 @@ def load(path, data=None):
         raise FamilyError(f"{path}: hdmi_pr_personas must list distinct "
                           f"boards/de25nano/{family}/hdmi_pr_persona/persona_<id>.py modules")
     return {"family": family, "cores": tuple(cores), "recipes": recipes, "simulations": sims,
-            "hdmi_pr_personas": tuple(personas)}
+            "hdmi_pr_personas": tuple(personas), "fes_ref": document.get("fes_ref")}
 
 
 def recipes(registry, fes_root, reader=None):

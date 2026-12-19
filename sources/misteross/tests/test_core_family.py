@@ -42,7 +42,8 @@ class CoreFamilyTest(unittest.TestCase):
             listed = self.write(root, "demo", good)
             self.assertEqual(core_family.recipes({"families": [listed]}, root), [{"core_id": "fes.demo"}])
             for name, text, message in (
-                    ("fes_ref", 'fes_ref = "x"\n' + good, "fields must be"),
+                    ("fes_ref", 'fes_ref = "x"\n' + good, "fes_ref must be"),
+                    ("field", 'extra = 1\n' + good, "fields must be"),
                     ("persona dir", 'hdmi_pr_personas = ["boards/de25nano/other/hdmi_pr_persona/persona_demo.py"]\n' + good,
                      "hdmi_pr_personas must list"),
                     ("persona name", 'hdmi_pr_personas = ["boards/de25nano/demo/persona_demo.py"]\n' + good,

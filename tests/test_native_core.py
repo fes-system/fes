@@ -1,0 +1,165 @@
+"""scripts/native_core.py assembles a family repository into a fes tree (ADR 0013)."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+import native_core  # noqa: E402
+
+GIT_ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+
+
+def commit_tree(root, files, links=()):
+    root.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    for path, text in files.items():
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+    for path, dest in links:
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).symlink_to(dest)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "x"], cwd=root, check=True, env=GIT_ENV)
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+
+
+CONTRACT = """version = 1
+family = "demo"
+fes_ref = "{ref}"
+cores = ["fes.demo"]
+
+[simulations.demo]
+full = ["sim-fes-demo"]
+smoke = ["sim-fes-demo-smoke"]
+
+[[recipes]]
+core_id = "fes.demo"
+producer_script = "scripts/build_fes_demo_oss.py"
+"""
+
+
+class NativeCoreTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.fes_ref = commit_tree(self.root / "fes", {
+            "config/core-recipes.toml": 'version = 1\nfamilies = ["sources/misteross/cores/fes-spectrum/fes/core.toml"]\n\n[[recipes]]\ncore_id = "fes.menu"\n',
+            "sources/misteross/Makefile": "include $(sort $(wildcard cores/*/core.mk))\n",
+            "sources/misteross/cores/fes-common/rtl/z80.sv": "// shared\n",
+            "sources/misteross/cores/fes-spectrum/fes/core.toml": "# in-tree family\n",
+        })
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def family(self, extra=None, contract=None, links=()):
+        files = {
+            "fes/core.toml": contract if contract is not None else CONTRACT.format(ref=self.fes_ref),
+            "fes/core.mk": "sim-fes-demo:\n\t@true\n",
+            "README.md": "# demo\n",
+            "cores/fes-demo/rtl/demo.sv": "module demo; endmodule\n",
+            "boards/de25nano/demo/derive.py": "# derive\n",
+            "boards/de25nano/producers/build_demo_package.py": "# producer\n",
+            "scripts/build_fes_demo_oss.py": "# oss producer\n",
+            "tests/test_demo_build.py": "# test\n",
+        }
+        files.update(extra or {})
+        repo = self.root / f"family-{len(list(self.root.iterdir()))}"
+        return repo, commit_tree(repo, files, links)
+
+    def assemble(self, repo, commit, output=None):
+        output = output or self.root / "out"
+        return native_core.assemble(self.root / "fes", repo, commit, output), output
+
+    def test_assembles_family_into_fes_tree(self):
+        repo, commit = self.family()
+        record, out = self.assemble(repo, commit)
+        tree = out / "sources/misteross"
+        self.assertEqual((tree / "cores/fes-demo/rtl/demo.sv").read_text(), "module demo; endmodule\n")
+        self.assertTrue((tree / "cores/fes-common/rtl/z80.sv").is_file())
+        self.assertIn('fes_ref = "' + self.fes_ref, (tree / "cores/fes-demo/fes/core.toml").read_text())
+        self.assertTrue((tree / "cores/fes-demo/core.mk").read_text().startswith("sim-fes-demo:"))
+        self.assertFalse((tree / "README.md").exists())
+        self.assertFalse((tree / "fes").exists())
+        registry = tomllib.loads((out / "config/core-recipes.toml").read_text())
+        self.assertEqual(registry["families"], ["sources/misteross/cores/fes-spectrum/fes/core.toml",
+                                                "sources/misteross/cores/fes-demo/fes/core.toml"])
+        self.assertEqual(registry["recipes"], [{"core_id": "fes.menu"}])
+        rows = native_core.core_family.recipes({"families": registry["families"][1:]}, out)
+        self.assertEqual(rows, [{"core_id": "fes.demo", "producer_script": "scripts/build_fes_demo_oss.py"}])
+        self.assertEqual(json.loads((out / native_core.RECORD).read_text()), record)
+        self.assertEqual((record["commit"], record["fes_ref"], record["family"]), (commit, self.fes_ref, "demo"))
+
+    def test_registry_without_families_gains_the_list(self):
+        fes = self.root / "fes"
+        (fes / "config/core-recipes.toml").write_text('version = 1\n\n[[recipes]]\ncore_id = "fes.menu"\n')
+        subprocess.run(["git", "commit", "-qam", "y"], cwd=fes, check=True, env=GIT_ENV)
+        self.fes_ref = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=fes, text=True).strip()
+        repo, commit = self.family()
+        _, out = self.assemble(repo, commit)
+        self.assertEqual(tomllib.loads((out / "config/core-recipes.toml").read_text())["families"],
+                         ["sources/misteross/cores/fes-demo/fes/core.toml"])
+
+    def test_refusals(self):
+        cases = {
+            "outside roots": ({"cores/fes-other/rtl/x.sv": "x"}, None, (), "outside the demo family"),
+            "shared rtl": ({"cores/fes-common/rtl/new.sv": "x"}, None, (), "outside the demo family"),
+            "unnamed script": ({"scripts/helper.py": "x"}, None, (), "outside the demo family"),
+            "contract twice": ({"cores/fes-demo/fes/core.toml": "x"}, None, (), "outside the demo family"),
+            "no fes_ref": ({}, CONTRACT.replace('fes_ref = "{ref}"\n', ""), (), "must pin fes_ref"),
+            "bad contract": ({}, CONTRACT.replace("cores =", "kernels ="), (), "fields must be"),
+            "link": ({}, None, (("cores/fes-demo/rtl/link.sv", "demo.sv"),), "links and submodules"),
+        }
+        for name, (extra, contract, links, message) in cases.items():
+            with self.subTest(name):
+                if contract is not None:
+                    contract = contract.format(ref=self.fes_ref)
+                repo, commit = self.family(extra, contract, links)
+                with self.assertRaisesRegex(native_core.AssemblyError, message):
+                    self.assemble(repo, commit, self.root / f"out-{name.replace(' ', '-')}")
+
+    def test_refuses_paths_fes_already_has(self):
+        fes = self.root / "fes"
+        (fes / "sources/misteross/cores/fes-demo/rtl").mkdir(parents=True)
+        (fes / "sources/misteross/cores/fes-demo/rtl/demo.sv").write_text("// fes copy\n")
+        self.fes_ref = commit_tree(fes, {})
+        repo, commit = self.family()
+        with self.assertRaisesRegex(native_core.AssemblyError, "already has: cores/fes-demo/rtl/demo.sv"):
+            self.assemble(repo, commit)
+        self.assertFalse((self.root / "out").exists())
+
+    def test_refuses_nonempty_output_and_short_commit(self):
+        repo, commit = self.family()
+        out = self.root / "busy"
+        out.mkdir()
+        (out / "x").write_text("x")
+        with self.assertRaisesRegex(native_core.AssemblyError, "absent or empty"):
+            self.assemble(repo, commit, out)
+        with self.assertRaisesRegex(native_core.AssemblyError, "40-hex"):
+            self.assemble(repo, commit[:12])
+
+    def test_owned_roots(self):
+        for path, expected in (
+                ("cores/fes-atari-st/rtl/st.sv", True),
+                ("boards/de25nano/atari-st/derive.py", True),
+                ("boards/de25nano/producers/build_atari_st_package.py", True),
+                ("scripts/build_fes_atari_st_oss.py", True),
+                ("tests/test_atari_st_media.py", True),
+                ("scripts/build_fes_atari_stx.py", False),
+                ("boards/de25nano/producers/hdmi_pr_shell_personas.py", False),
+                ("boards/de25nano/atari-st", False),
+                ("Makefile", False)):
+            with self.subTest(path):
+                self.assertEqual(native_core.owned(path, "atari-st"), expected)
+
+
+if __name__ == "__main__":
+    unittest.main()
