@@ -163,3 +163,23 @@ func TestSharedStreamSizeVectors(t *testing.T) {
 		}
 	}
 }
+
+func TestPsxDiscsLaunchOnlyOnTheShellPsxPort(t *testing.T) {
+	if !IsDirectCDPlatform(PsxPlatform) || IsDirectCDPlatform("saturn") {
+		t.Fatal("direct CD platforms")
+	}
+	for _, test := range []struct {
+		name string
+		p    *CorePackageStatus
+		want bool
+	}{
+		{"shell PSX", &CorePackageStatus{ProgrammingProfile: MisterShellProfile, CoreID: MisterPsxCore}, true},
+		{"shell SNES", &CorePackageStatus{ProgrammingProfile: MisterShellProfile, CoreID: "mister.snes"}, false},
+		{"PSX id on another profile", &CorePackageStatus{ProgrammingProfile: "mister-pce-v1", CoreID: MisterPsxCore}, false},
+		{"no package", nil, false},
+	} {
+		if got := MisterPsxActive(test.p); got != test.want {
+			t.Errorf("%s: MisterPsxActive = %v", test.name, got)
+		}
+	}
+}

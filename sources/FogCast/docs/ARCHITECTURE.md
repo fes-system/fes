@@ -386,6 +386,9 @@ The `segacd` library shares disc preparation and streaming. It resolves
 the installed `mister.megacd` package and combines its disc with the
 configured `firmware.mega_cd_bios` before sending it to the target.
 The runtime selects the Mega-CD drive and backup protocol for this package.
+The `psx` library does the same for the `mister.psx` port behind the DE25
+MiSTer shell (`de25-mister-shell-v1`), with the configured `firmware.psx_bios`.
+The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
 
 Writable PC/XT library floppy launches (any package requiring
 `fes.media.pcxt-floppy` and `fes.media.pcxt-floppy-write` 1.0; the core ID is

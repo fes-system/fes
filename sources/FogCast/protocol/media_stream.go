@@ -14,6 +14,10 @@ const PceCDPlatform System = "pcecd"
 const MegaCDPlatform System = "segacd"
 const MegaCDProfile = "mister-megacd-v1"
 const MisterShellProfile = "de25-mister-shell-v1"
+
+// PsxPlatform discs launch on the PSX port behind the DE25 MiSTer shell.
+const PsxPlatform System = "psx"
+const MisterPsxCore = "mister.psx"
 const (
 	GbaDiagnosticROMBytes = 32 << 10
 	GbaRetailROMBytes     = 8 << 20
@@ -21,7 +25,13 @@ const (
 )
 
 func IsDirectCDPlatform(system System) bool {
-	return system == PceCDPlatform || system == MegaCDPlatform
+	return system == PceCDPlatform || system == MegaCDPlatform || system == PsxPlatform
+}
+
+// MisterPsxActive reports the PSX port behind the DE25 MiSTer shell, which
+// takes a disc bound to its game and saves that game's memory card.
+func MisterPsxActive(p *CorePackageStatus) bool {
+	return p != nil && p.ProgrammingProfile == MisterShellProfile && p.CoreID == MisterPsxCore
 }
 
 const PceCDMaxBytes int64 = 900 << 20
