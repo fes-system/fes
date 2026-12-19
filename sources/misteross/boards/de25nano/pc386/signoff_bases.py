@@ -49,7 +49,7 @@ SOURCES = {
     'cores/fes-pc386/rtl/pc386_machine.sv': '6ce361e808007b279a39518da7736cb282f6420dc1e18f378707041ea518f99c',
     'cores/fes-pc386/rtl/pc386_io.sv': '2fdd7aedbb19c3f542636018b3fe920e6bb6540cd28c8abed6e8520ea20ca8f2',
     'cores/fes-pc386/rtl/pc386_audio.sv': 'da58dcaba5fe720979a020f881234dd0afce911f72adedef73b62e54d35d5fb4',
-    'boards/de25nano/pc386/fes_de25_hps_window_control.v':
+    'boards/de25nano/shared-rtl/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
         '153cdc092c6c0fa6d91c13e03d718b68e930182e052114e0950620452b7fb2e9',

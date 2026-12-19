@@ -66,9 +66,9 @@ COMPONENT_SOURCES = (
     BOARD + "scanout/integrate_min.tcl",
     BOARD + "scanout/generated/fes_de25_scanout.vh",
     BOARD + "shared-rtl/fes_de25_hps_window_capture.v",
-    BOARD + "pc386/fes_de25_hps_window_control.v",
+    BOARD + "shared-rtl/fes_de25_hps_window_control.v",
     "sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v",
-    BOARD + "pc386/generated/fes_de25_hps_window.vh",
+    BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
     BOARD + "machine/board.py",
     BOARD + "zx81/build.py",
     BOARD + "zx81/firmware.py",
@@ -143,7 +143,7 @@ def prepare_standard_component(output, revision=None, *, model="zx81"):
     for name in ("fes_de25_min_session_display.v", "fes_de25_min_scanout.v", "generated/fes_de25_scanout.vh"):
         files[name] = sources[BOARD + "scanout/" + name]
     for name in ("fes_de25_hps_window_control.v", "generated/fes_de25_hps_window.vh"):
-        files[name] = sources[BOARD + "pc386/" + name]
+        files[name] = sources[BOARD + "shared-rtl/" + name]
 
     repairs = {}
     if core_data("zx81_machine.sv").count(b".address_a({1'b0, rom_a[12], rom_a[11:0]}),") != 1:
