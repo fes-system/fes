@@ -485,6 +485,8 @@ func (a *App) submitSettingsOSKLocked() {
 		a.submitTargetNameOSKLocked()
 	case settingsOSKKitName:
 		a.submitKitNameOSKLocked()
+	case settingsOSKNetAddress, settingsOSKNetGateway, settingsOSKNetDNS:
+		a.submitKitNetworkOSKLocked()
 	case settingsOSKTargetAddress:
 		a.submitTargetAddressOSKLocked()
 	case settingsOSKTargetAgent:

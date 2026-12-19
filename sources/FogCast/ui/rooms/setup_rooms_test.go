@@ -86,6 +86,24 @@ func TestSetupNetworkWaitsThenContinues(t *testing.T) {
 	}
 }
 
+// Where the kit can take a static address, Network offers it between
+// Continue offline and Back.
+func TestSetupNetworkOffersAStaticAddress(t *testing.T) {
+	feed := &setupStatusFeed{st: SetupStatus{Network: "waiting"}}
+	r := setupRoom(t, "example.setup-network", "network", feed)
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "WAITING FOR AN ADDRESS") })
+	if strings.Contains(frameText(f), "Set a static address") {
+		t.Fatal("static address offered by a kit that cannot take one")
+	}
+	feed.set(SetupStatus{Network: "waiting", StaticAddress: true})
+	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Set a static address") })
+	wantText(t, f, "Continue offline")
+	r.Input("right")
+	if d := r.Destination(); d.LauncherAction != "setup_static" {
+		t.Fatalf("right %+v", d)
+	}
+}
+
 // Update lists storage and each piece, focuses the next update while there
 // is one, and offers the lane and Continue.
 func TestSetupUpdateFollowsTheNextUpdate(t *testing.T) {
