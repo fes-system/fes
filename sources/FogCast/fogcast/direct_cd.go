@@ -2,7 +2,6 @@ package fogcast
 
 import (
 	"context"
-	"errors"
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -64,9 +63,6 @@ func (s *Service) readDirectCD(ctx context.Context, id string) (*coreEntryMedia,
 		open, bios = catalog.OpenMegaCD, s.megaCDBIOS
 	}
 	image, err := open(ctx, root.Path, game.RelativePath, bios)
-	if errors.Is(err, catalog.ErrPceCHDUnavailable) {
-		return nil, "", directCDPackageError(err.Error())
-	}
 	if err != nil {
 		return nil, "", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
 			Message: "could not prepare CD disc and BIOS", Cause: err}
