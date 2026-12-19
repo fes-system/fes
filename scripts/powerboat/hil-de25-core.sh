@@ -210,15 +210,15 @@ if [ "$NEEDS_CORE_SMOKE" = 1 ]; then
 from pathlib import Path
 import sys
 p=Path(sys.argv[1]); s=p.read_text(); old='ORIGIN = "http://127.0.0.1:8787"'
-new='ORIGIN = os.environ.get("C_API", "http://127.0.0.1:8787")\ndef home_frame_ok(s):\n    return bool(s) and (s.get("bright_frac") or 0) > 0.001'
+new='ORIGIN = os.environ.get("C_API", "http://127.0.0.1:8787")\ndef fes_hil_menu_frame_visible(s):\n    return bool(s) and (s.get("bright_frac") or 0) > 0.001'
 if old not in s: raise SystemExit('HIL smoke API declaration changed')
 s=s.replace(old,new,1)
 for old_home, new_home, err in (
     ('s = HOME = grab("00-home", 3); check("home_renders", s and s["bright_frac"] > 0.01, str(s))',
-     's = HOME = grab("00-home", 3); check("home_renders", home_frame_ok(s), str(s))',
+     's = HOME = grab("00-home", 3); check("home_renders", fes_hil_menu_frame_visible(s), str(s))',
      'HIL smoke home renders check changed'),
     ('s = grab("20-home-after-stop", 2); check("home_after_stop", s and s["bright_frac"] > 0.01, str(s))',
-     's = grab("20-home-after-stop", 2); check("home_after_stop", home_frame_ok(s), str(s))',
+     's = grab("20-home-after-stop", 2); check("home_after_stop", fes_hil_menu_frame_visible(s), str(s))',
      'HIL smoke home after stop check changed'),
 ):
     if old_home not in s: raise SystemExit(err)
@@ -344,7 +344,7 @@ new_video = """
 if old_video not in s: raise SystemExit('HIL smoke core video check changed')
 s=s.replace(old_video,new_video,1)
 compile(s, str(p), 'exec')
-if 'C_API' not in s or 'session-after-stop' not in s or 'boot-screen.json' not in s or 'C_CONFORMANCE_TOOL' not in s or 'ramtest_sdram' not in s or 'ramtest_deadline' not in s or 'home_frame_ok' not in s: raise SystemExit('D25 smoke patch verification failed')
+if 'C_API' not in s or 'session-after-stop' not in s or 'boot-screen.json' not in s or 'C_CONFORMANCE_TOOL' not in s or 'ramtest_sdram' not in s or 'ramtest_deadline' not in s or 'fes_hil_menu_frame_visible' not in s: raise SystemExit('D25 smoke patch verification failed')
 p.write_text(s)
 PY
 fi

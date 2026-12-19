@@ -165,6 +165,7 @@ class De25CoreRestoreTests(unittest.TestCase):
             "import json, os, subprocess, sys, time",
             "from pathlib import Path",
             'ORIGIN = "http://127.0.0.1:8787"',
+            "def home_frame_ok(s): return bool(s) and (s.get('bright_frac') or 0) > 0.01",
             "R = {'checks': {}}",
             "PKG = Path('/tmp/core.fcore')",
             "TARGET = 'de25'",
