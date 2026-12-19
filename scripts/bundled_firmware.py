@@ -11,11 +11,15 @@ that the host imports and uses by default. Users can still choose their own
 image for any title.
 """
 import argparse
+import contextlib
 import hashlib
+import io
 from io import BytesIO
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.request
@@ -113,6 +117,41 @@ FIRMWARE = (
 )
 
 
+# FES's own clean-room ROMs (GPL-2.0-or-later), built from this tree. They
+# reach kits only through the catalog (ADR 0014), never kit software: stage
+# them with --catalog. The image is assembled at staging time, so its digest
+# is whatever the tree at --commit builds; the manifest's origin and sources
+# are that commit's files on GitHub, each with its SHA-256.
+OPEN_ROM_SOURCES = (
+    'sources/misteross/cores/fes-zx81/openrom/font.txt',
+    'sources/misteross/scripts/build_zx81_openrom.py',
+    'sources/misteross/scripts/z80asm.py',
+)
+OPEN_ROM_NOTICE = ('An original ROM written for FES, not derived from Sinclair\'s. It is free '
+                   'software under GPL-2.0-or-later; its source is listed with it.')
+CATALOG_FIRMWARE = (
+    dict(kind='firmware', id='fes-open-zx81', name='FES Open ZX81 ROM',
+         version='open ROM: no trig functions, string arrays or printer yet',
+         core_id='fes.zx81', rom_id='machine-rom', file='zx81-openrom.bin', size=8192,
+         open_rom='zx81', source_dirs=('sources/misteross/cores/fes-zx81/openrom',),
+         licence='GPL-2.0-or-later', licence_name='GNU General Public License v2 or later',
+         notice=OPEN_ROM_NOTICE),
+    dict(kind='firmware', id='fes-open-ts1000', name='FES Open ZX81 ROM',
+         version='open ROM: no trig functions, string arrays or printer yet',
+         core_id='fes.ts1000', rom_id='ts1000-firmware', file='zx81-openrom.bin', size=8192,
+         open_rom='zx81', source_dirs=('sources/misteross/cores/fes-zx81/openrom',),
+         licence='GPL-2.0-or-later', licence_name='GNU General Public License v2 or later',
+         notice=OPEN_ROM_NOTICE),
+    dict(kind='firmware', id='fes-open-zx80', name='FES Open ZX80 ROM',
+         version='open ROM, work in progress: SAVE does nothing yet',
+         core_id='fes.zx80', rom_id='zx80-rom', file='zx80-openrom.bin', size=4096,
+         open_rom='zx80', source_dirs=('sources/misteross/cores/fes-zx81/openrom-zx80',),
+         licence='GPL-2.0-or-later', licence_name='GNU General Public License v2 or later',
+         notice=OPEN_ROM_NOTICE),
+)
+GITHUB_RAW = 'https://raw.githubusercontent.com/fes-system/fes'
+
+
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -176,6 +215,76 @@ def build(entry, fetched, archives=ARCHIVES, root=ROOT):
     if entry.get('licence_member'):
         licence = member(entry.get('licence_archive', entry.get('archive')), entry['licence_member'])
     return image, licence
+
+
+def git_file(root, commit, path):
+    """A file's bytes at commit, which must match the working tree."""
+    data = subprocess.run(['git', '-C', str(root), 'show', f'{commit}:{path}'],
+                          check=True, capture_output=True).stdout
+    if (Path(root) / path).read_bytes() != data:
+        raise ValueError(f'{path} differs from {commit}; stage open ROMs from a clean, pushed commit')
+    return data
+
+
+def open_rom_files(entry, root):
+    """The tree files an open ROM is built from: its source folder's
+    assembler files, the shared font and the build scripts."""
+    paths = []
+    for folder in entry['source_dirs']:
+        paths += sorted(str(p.relative_to(root)) for p in (Path(root) / folder).iterdir()
+                        if p.suffix in ('.asm', '.inc'))
+    return paths + list(OPEN_ROM_SOURCES)
+
+
+def assemble_open_rom(model, root):
+    """Run the tree's assembler for one open ROM model (slow: minutes)."""
+    sys.path.insert(0, str(Path(root) / 'sources/misteross/scripts'))
+    import build_zx81_openrom
+    with tempfile.TemporaryDirectory() as out:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return build_zx81_openrom.build(Path(out), model)
+
+
+def build_open_rom(entry, root, commit, images):
+    """Assemble an open ROM from the tree (once per model, kept in images)
+    and return its image and the manifest's origins and sources (the
+    commit's files on GitHub)."""
+    model = entry['open_rom']
+    if model not in images:
+        images[model] = assemble_open_rom(model, root)
+    image = images[model]
+    if len(image) != entry['size']:
+        raise ValueError(f"{entry['id']} built {len(image)} bytes, want {entry['size']}")
+    sources = [{'url': f'{GITHUB_RAW}/{commit}/{path}', 'sha256': sha256(git_file(root, commit, path))}
+               for path in open_rom_files(entry, root)]
+    return image, sources[:1], sources
+
+
+def stage_catalog(output, root=ROOT, commit=None, firmware=CATALOG_FIRMWARE):
+    """Write each catalog-only object under output and return their manifests."""
+    output = Path(output)
+    if output.exists() and any(output.iterdir()):
+        raise ValueError(f'{output} is not empty')
+    output.mkdir(parents=True, exist_ok=True)
+    commit = subprocess.run(['git', '-C', str(root), 'rev-parse', '--verify', f'{commit or "HEAD"}^{{commit}}'],
+                            check=True, capture_output=True, text=True).stdout.strip()
+    licence = Path(root) / 'sources/FogCast/licenses/spdx/GPL-2.0.txt'
+    staged, images = [], {}
+    for entry in firmware:
+        image, origins, sources = build_open_rom(entry, root, commit, images)
+        keys = ['kind', 'id', 'name', 'version', 'core_id', 'rom_id', 'file', 'licence', 'licence_name', 'notice']
+        data = {key: entry[key] for key in keys}
+        data.update(format=2, size=len(image), sha256=sha256(image), origins=origins, sources=sources)
+        data['licence_file'] = 'LICENSE.txt'
+        files = {entry['file']: image, 'LICENSE.txt': licence.read_bytes(),
+                 'manifest.json': (json.dumps(data, indent=2, ensure_ascii=False) + '\n').encode()}
+        directory = output / entry['id']
+        directory.mkdir()
+        for name, content in files.items():
+            (directory / name).write_bytes(content)
+            (directory / name).chmod(0o444)
+        staged.append(data)
+    return staged
 
 
 def manifest(entry, archives):
@@ -254,7 +363,14 @@ def main():
     parser.add_argument('--output', type=Path, required=True, help='new directory for the bundled objects')
     parser.add_argument('--cache', type=Path, default=default_cache_dir())
     parser.add_argument('--sources', type=Path, help='also copy corresponding source archives here')
+    parser.add_argument('--catalog', action='store_true',
+                        help="stage the catalog-only objects (FES's open ROMs, built from this tree) instead")
+    parser.add_argument('--commit', help='the pushed commit the open ROMs are built from (default HEAD)')
     args = parser.parse_args()
+    if args.catalog:
+        staged = stage_catalog(args.output, commit=args.commit)
+        print(json.dumps({'output': str(args.output.resolve()), 'firmware': [{'id': m['id'], 'sha256': m['sha256']} for m in staged]}, indent=2))
+        return
     staged = stage(args.output, args.cache)
     result = {'output': str(args.output.resolve()), 'firmware': [{'id': m['id'], 'sha256': m['sha256']} for m in staged]}
     if args.sources:
@@ -265,5 +381,5 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         raise SystemExit('bundled-firmware: ' + str(error))
