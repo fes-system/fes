@@ -375,9 +375,9 @@ func (v *Volume) Check(ctx context.Context, opts CheckOptions) (CheckReport, err
 	// Optional safe repairs.
 	if opts.Fix {
 		mutated := false
-		reclaimOrphans := report.OrphanClusters > 0 && report.CrossLinkedClusters == 0 && report.BrokenChains == 0
+		reclaimOrphans := report.OrphanClusters > 0 && !structuralErrors
 		if report.OrphanClusters > 0 && !reclaimOrphans {
-			report.addIssue("refused to reclaim orphan clusters because cross-links or broken chains were detected")
+			report.addIssue("refused to reclaim orphan clusters because structural errors or incomplete traversal were detected")
 		}
 		clearDirty := report.DirtyBefore && !structuralErrors && (report.OrphanClusters == 0 || reclaimOrphans)
 		syncMirrors := report.FATCopyMismatches > 0 || reclaimOrphans || clearDirty

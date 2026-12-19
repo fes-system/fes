@@ -163,3 +163,36 @@ func TestCheckReadOnlyFixFails(t *testing.T) {
 		t.Fatalf("expected ErrReadOnly on Fix against RO device, got %v", err)
 	}
 }
+
+func TestCheckMaxDepthRefusesOrphanReclaim(t *testing.T) {
+	_, v := newRecordingDisk(t, 4)
+	ctx := context.Background()
+	dir := ""
+	for i := 0; i <= fatCheckMaxDepth; i++ {
+		if dir == "" {
+			dir = "D"
+		} else {
+			dir += "/D"
+		}
+		if err := v.Mkdir(ctx, dir); err != nil {
+			t.Fatalf("mkdir depth %d: %v", i, err)
+		}
+	}
+	filePath := dir + "/DATA.TXT"
+	want := []byte("keep-deep-file")
+	if err := v.CreateFile(ctx, filePath, want); err != nil {
+		t.Fatalf("create deep file: %v", err)
+	}
+
+	rep, err := v.Check(ctx, CheckOptions{Fix: true})
+	if err != nil {
+		t.Fatalf("Check Fix: %v", err)
+	}
+	if rep.Clean || rep.InvalidEntries == 0 || rep.OrphanClusters == 0 {
+		t.Fatalf("expected incomplete traversal refusal, got %+v", rep)
+	}
+	got, err := v.ReadFile(filePath)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("deep file damaged after Check Fix: err=%v got=%q", err, got)
+	}
+}
