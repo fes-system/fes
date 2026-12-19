@@ -36,6 +36,8 @@
 //   hDA       GCR: its first write lets the board's RAM answer (ram_on)
 //   hDC       ICR: bits 10-3 the level 4 vector
 //   hDE       a word of the system stream
+//   h66-h6A, h74-h7E  the FMV window's (cdi_fmv_window), given out as
+//             their storage words
 // The audio's, as storage, a strobe with every write (a_write) and these:
 //   h11E      a word of the audio stream     h200 bit 15: DMA to the audio
 //   h210/h212 AVR, the audio's clock: reading h212 takes the whole of it,
@@ -92,6 +94,16 @@ module cdi_fmv_regs #(
     output logic        ram_on,
     output logic        overrun,            // a stream word dropped: by DMA into a full queue (never, by dreq), or given up on
     output logic        gave_up,            // a cycle answered at WAIT_LIMIT, the decoder not ready (sticky)
+    // The window's registers, each its storage word (h66, h68, h6A, h74-h7E).
+    output logic [15:0] border_r,
+    output logic [15:0] border_g,
+    output logic [15:0] border_b,
+    output logic [15:0] win_y,
+    output logic [15:0] win_x,
+    output logic [15:0] win_h,
+    output logic [15:0] win_w,
+    output logic [15:0] src_y,
+    output logic [15:0] src_x,
     // The video decoder.
     output logic [7:0]  v_stream_id,
     output logic        v_flush,
@@ -138,7 +150,9 @@ module cdi_fmv_regs #(
                             W_CLOCK = 13'h4C, W_NEWEST = 13'h50, W_AFTER = 13'h52, W_PERIOD = 13'h54, W_PERIOD2 = 13'h55,
                             W_VCMD = 13'h60, W_VSEL = 13'h62, W_GCR = 13'h6D, W_ICR = 13'h6E, W_VDATA = 13'h6F,
                             W_ADATA = 13'h8F, W_ACMD = 13'h100, W_AVR_HI = 13'h108, W_AVR_LO = 13'h109,
-                            W_AISR = 13'h10D, W_AIER = 13'h10E;
+                            W_AISR = 13'h10D, W_AIER = 13'h10E,
+                            W_BORDER_R = 13'h33, W_BORDER_G = 13'h34, W_BORDER_B = 13'h35, W_WIN_Y = 13'h3A,
+                            W_WIN_X = 13'h3B, W_WIN_H = 13'h3C, W_WIN_W = 13'h3D, W_SRC_Y = 13'h3E, W_SRC_X = 13'h3F;
 
     // ---- Storage.
     logic [15:0] store [8192];
@@ -305,6 +319,19 @@ module cdi_fmv_regs #(
                     W_AIER: aier <= merged;
                     default: ;
                 endcase
+                // The window's: the storage word, whichever byte was written.
+                unique case (c_w)
+                    W_BORDER_R: border_r <= merged;
+                    W_BORDER_G: border_g <= merged;
+                    W_BORDER_B: border_b <= merged;
+                    W_WIN_Y: win_y <= merged;
+                    W_WIN_X: win_x <= merged;
+                    W_WIN_H: win_h <= merged;
+                    W_WIN_W: win_w <= merged;
+                    W_SRC_Y: src_y <= merged;
+                    W_SRC_X: src_x <= merged;
+                    default: ;
+                endcase
             end else begin
                 rdata <= c_word ? value : {8'd0, c_odd ? value[7:0] : value[15:8]};
                 if (!c_odd && c_w == W_VISR) visr_was = 16'h0000;
@@ -320,6 +347,8 @@ module cdi_fmv_regs #(
             visr <= '0; aisr <= '0; vier <= '0; aier <= '0; vector <= '0; vtim_on <= 1'b0;
             vdma <= 1'b0; adma <= 1'b0; ram_on <= 1'b0; overrun <= 1'b0; gave_up <= 1'b0; v_stream_id <= 8'hE0;
             run_any <= 1'b0; run_a0 <= '0; run_a4 <= '0; avr_high <= '0;
+            border_r <= '0; border_g <= '0; border_b <= '0; win_y <= '0; win_x <= '0; win_h <= '0; win_w <= '0;
+            src_y <= '0; src_x <= '0;
             v_flush <= 1'b0; v_display_on <= 1'b0; v_display_off <= 1'b0; v_clock_given <= 1'b0; v_run_req <= 1'b0;
             a_write <= 1'b0; vq_push <= 1'b0; aq_push <= 1'b0; vq_clear <= 1'b0;
         end

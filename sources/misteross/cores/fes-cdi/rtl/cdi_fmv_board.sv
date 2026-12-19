@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The CDI 490's FMV board in the digital-video slot, as cdi_core's slot_*
 // ports have it: the registers (cdi_fmv_regs), the video decoder
-// (cdi_fmv_video) and the board's address decode. Its memories are the
-// shell's, through the mem_* port: a processor cycle there, as it came,
-// held until mem_ack. The decoder's picture stores are on its own port.
+// (cdi_fmv_video), the window that shows its pictures where the MCD212
+// asks (cdi_fmv_window, with the 490's switch) and the board's address
+// decode. Its memories are the shell's, through the mem_* port: a
+// processor cycle there, as it came, held until mem_ack. The picture
+// stores are on two ports of their own: the decoder's (rd_*, wr_*) and
+// the window's reads (win_rd_*), which have a line's time to be answered
+// and should go first.
 //
 // The decode (the board model's; CHOICE, from the drivers and the ROM's
 // own tests, as the board's documents are not to hand):
@@ -62,12 +66,25 @@ module cdi_fmv_board #(
     output logic [23:0] wr_addr,
     output logic [15:0] wr_data,
     input  logic        wr_ack,
-    // The picture, for the window and the mixer.
-    input  logic        field_start,
-    output logic        plane_valid,
-    output logic [2:0]  plane_store,
-    output logic [5:0]  shown_mbw,
-    output logic [5:0]  shown_mbh,
+    output logic        win_rd_req,
+    output logic [23:0] win_rd_addr,
+    output logic [3:0]  win_rd_len,
+    input  logic        win_rd_ack,
+    input  logic        win_rd_valid,
+    input  logic [15:0] win_rd_data,
+    // The MCD212's picture in, and the 490's switch's out (in the same clock).
+    input  logic        pixel_ce,
+    input  logic        hblank,
+    input  logic        vblank,
+    input  logic        vsync,
+    input  logic        ext_video,
+    input  logic [7:0]  in_red,
+    input  logic [7:0]  in_green,
+    input  logic [7:0]  in_blue,
+    output logic [7:0]  red,
+    output logic [7:0]  green,
+    output logic [7:0]  blue,
+    output logic        late,
     // The audio decoder (not here yet): its stream, its register writes, its status.
     output logic        a_in_valid,
     input  logic        a_in_ready,
@@ -109,11 +126,13 @@ module cdi_fmv_board #(
     logic        v_tc_drop;
     logic [14:0] v_run_a0;
     logic [15:0] v_run_a4;
+    logic [15:0] border_r, border_g, border_b, win_y, win_x, win_h, win_w, src_y, src_x;
     cdi_fmv_regs #(.HZ(HZ)) regs (
         .clk, .reset,
         .sel(to_regs && !slot_iack), .iack(to_regs && slot_iack), .we(slot_we), .word(slot_word),
         .addr(slot_addr[13:0]), .wdata(slot_wdata), .ack(r_ack), .rdata(r_rdata),
         .dreq(slot_dreq), .dack(slot_dack), .dtc(slot_dtc), .ddata(slot_ddata), .irq(slot_irq), .ram_on, .overrun, .gave_up,
+        .border_r, .border_g, .border_b, .win_y, .win_x, .win_h, .win_w, .src_y, .src_x,
         .v_stream_id, .v_flush, .v_display_on, .v_display_off, .v_clock_given, .v_clock_value,
         .v_in_valid, .v_in_ready, .v_in_data, .v_drained,
         .v_show, .v_show_type, .v_empty, .v_seq_event, .v_width, .v_height, .v_aspect, .v_rate, .v_period90,
@@ -127,18 +146,32 @@ module cdi_fmv_board #(
     logic shown_valid, have_seq, mapped, ended;
     logic [2:0] shown_store;
     /* verilator lint_on UNUSEDSIGNAL */
+    logic field_start, plane_valid;
+    logic [2:0] plane_store;
+    logic [5:0] plane_mbw, plane_mbh;
+    logic [11:0] plane_width, plane_height;
     cdi_fmv_video #(.HZ(HZ), .BUFFER_LOG2(BUFFER_LOG2)) video (
         .clk, .reset, .stream_id(v_stream_id), .flush(v_flush), .display_on(v_display_on), .display_off(v_display_off),
         .field_start, .clock_given(v_clock_given), .clock_value(v_clock_value),
         .in_valid(v_in_valid), .in_ready(v_in_ready), .in_data(v_in_data), .ended,
         .store_base, .rd_req, .rd_addr, .rd_len, .rd_ack, .rd_valid, .rd_data, .wr_req, .wr_addr, .wr_data, .wr_ack,
-        .shown_valid, .shown_store, .plane_valid, .plane_store, .shown_mbw, .shown_mbh,
+        .shown_valid, .shown_store, .plane_valid, .plane_store, .plane_mbw, .plane_mbh, .plane_width, .plane_height,
         .show(v_show), .show_type(v_show_type), .empty(v_empty),
         .have_seq, .seq_event(v_seq_event), .width(v_width), .height(v_height), .aspect(v_aspect), .rate(v_rate),
         .period90(v_period90), .tc_h(v_tc_h), .tc_m(v_tc_m), .tc_s(v_tc_s), .tc_p(v_tc_p), .tc_drop(v_tc_drop),
         .room(v_room), .drained(v_drained), .mapped, .run_req(v_run_req), .run_done(v_run_done), .run_any(v_run_any),
         .run_a0(v_run_a0), .run_a4(v_run_a4),
         .stalls_table, .stalls_store, .pairing_error, .error
+    );
+
+    // ---- The window and the switch.
+    cdi_fmv_window window (
+        .clk, .reset, .pixel_ce, .hblank, .vblank, .vsync, .ext_video, .in_red, .in_green, .in_blue,
+        .red, .green, .blue, .field_start, .late,
+        .border_r, .border_g, .border_b, .win_y, .win_x, .win_h, .win_w, .src_y, .src_x,
+        .plane_valid, .plane_store, .plane_mbw, .plane_mbh, .plane_width, .plane_height, .store_base,
+        .rd_req(win_rd_req), .rd_addr(win_rd_addr), .rd_len(win_rd_len), .rd_ack(win_rd_ack),
+        .rd_valid(win_rd_valid), .rd_data(win_rd_data)
     );
 
     // ---- The memories, the latches, and what nothing answers.

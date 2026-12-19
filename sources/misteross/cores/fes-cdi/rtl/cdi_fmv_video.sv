@@ -42,8 +42,10 @@ module cdi_fmv_video #(
     output logic [2:0]  shown_store,
     output logic        plane_valid,
     output logic [2:0]  plane_store,
-    output logic [5:0]  shown_mbw,           // the stores' layout (the decoder's sequence)
-    output logic [5:0]  shown_mbh,
+    output logic [5:0]  plane_mbw,           // the plane's picture: its stores' layout and its size, as decoded
+    output logic [5:0]  plane_mbh,
+    output logic [11:0] plane_width,
+    output logic [11:0] plane_height,
     output logic        show,
     output logic [2:0]  show_type,
     output logic        empty,
@@ -111,8 +113,8 @@ module cdi_fmv_video #(
     logic settled;                      // the control has no header or picture end in hand
     /* verilator lint_off UNUSEDSIGNAL */
     logic parse_have_seq;               // (the registers take the sequence from the control, as it arrives)
-    logic [11:0] parse_width, parse_height;
     /* verilator lint_on UNUSEDSIGNAL */
+    logic [11:0] parse_width, parse_height;
     cdi_fmv_parse parse (
         .clk, .reset, .flush,
         .es_valid(fo_valid), .es_ready(fo_ready), .es_data(fo_data),
@@ -151,6 +153,18 @@ module cdi_fmv_video #(
     logic [1:0] took;
     always_ff @(posedge clk) took <= reset || flush ? 2'b00 : {took[0], in_valid && in_ready};
     assign drained = !dm_valid && took == 2'b00 && settled;
-    assign shown_mbw = mbw;
-    assign shown_mbh = mbh;
+    // Each store's picture's layout and size, from the parser's sequence when the picture was given a store
+    // (the clock after pic_go, when cur_store has it). A picture with no sequence has no store (cur_store
+    // may name one in use), so it records nothing.
+    logic        went;
+    logic [5:0]  st_mbw [7], st_mbh [7];
+    logic [11:0] st_width [7], st_height [7];
+    always_ff @(posedge clk) begin
+        went <= pic_go && !pic_noseq && !reset;
+        if (went) begin st_mbw[cur_store] <= mbw; st_mbh[cur_store] <= mbh; st_width[cur_store] <= parse_width; st_height[cur_store] <= parse_height; end
+    end
+    assign plane_mbw = st_mbw[plane_store];
+    assign plane_mbh = st_mbh[plane_store];
+    assign plane_width = st_width[plane_store];
+    assign plane_height = st_height[plane_store];
 endmodule

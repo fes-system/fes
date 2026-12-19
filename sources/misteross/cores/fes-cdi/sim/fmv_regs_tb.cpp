@@ -46,7 +46,9 @@ enum : unsigned { O_WIDTH = 0x52, O_HEIGHT = 0x54, O_ASPECT = 0x56, O_TC0 = 0x58
                   O_ACMD = 0x200, O_AVR_HI = 0x210, O_AVR_LO = 0x212, O_AISR = 0x21A, O_AIER = 0x21C };
 const unsigned REGS[] = {O_WIDTH, O_HEIGHT, O_ASPECT, O_TC0, O_TC1, O_ROOM, O_VIER, O_VISR, O_VTIM, O_RUN, O_CLOCK, O_NEWEST,
                          O_AFTER, O_PERIOD, O_PERIOD2, O_VCMD, O_VSEL, O_GCR, O_ICR, O_VDATA, O_ADATA, O_ACMD, O_AVR_HI,
-                         O_AVR_LO, O_AISR, O_AIER};
+                         O_AVR_LO, O_AISR, O_AIER, 0x66, 0x68, 0x6A, 0x74, 0x76, 0x78, 0x7A, 0x7C, 0x7E};
+// The window's registers, given out as their storage words.
+const unsigned WINDOW[] = {0x66, 0x68, 0x6A, 0x74, 0x76, 0x78, 0x7A, 0x7C, 0x7E};
 
 // The decoder's side, as given in one clock.
 struct In {
@@ -123,7 +125,7 @@ void run(uint32_t seed) {
     int asks = 0; long bad_ask = 0, gave_ups = 0, drops = 0, during_clear = 0; bool exp_overrun = false; long gave_since = 0;
     int vcount_prev = 0, acount_prev = 0;
     const long LIMIT = 1024;   // the block's WAIT_LIMIT
-    long bad_read = 0, bad_write = 0, bad_irq = 0, bad_dreq = 0, bad_stream = 0, bad_wait = 0, bad_latency = 0, bad_level = 0, unknown = 0;
+    long bad_read = 0, bad_write = 0, bad_irq = 0, bad_dreq = 0, bad_stream = 0, bad_wait = 0, bad_latency = 0, bad_level = 0, unknown = 0, bad_window = 0, window_set = 0;
     const long CLOCKS = 400000;
     // A pending expectation from the clock before (the decision) to be checked in this one (the acknowledge).
     long clear_until = 8200, warm = 0;
@@ -286,6 +288,14 @@ void run(uint32_t seed) {
         const bool want_dreq = s.vdma ? 16 - vcount - (vpush > 0 ? vpush : 0) >= 4 : s.adma && 16 - acount - apush >= 4;
         if (bool(top.dreq) != want_dreq && ++bad_dreq <= 5) std::printf("     dreq at %ld: %d, twin %d (video words %d)\n", now, int(top.dreq), int(want_dreq), vcount);
         if ((bool(top.ram_on) != s.ram_on || top.v_stream_id != s.stream) && ++bad_level <= 5) std::printf("     levels at %ld\n", now);
+        {
+            const unsigned got[9] = {top.border_r, top.border_g, top.border_b, top.win_y, top.win_x, top.win_h, top.win_w, top.src_y, top.src_x};
+            for (int k = 0; k < 9; ++k) {
+                const unsigned want = s.store.count(WINDOW[k]) ? s.store.at(WINDOW[k]) : 0;
+                if (got[k] != want && ++bad_window <= 5) std::printf("     window register %02x at %ld: %04x, twin %04x\n", WINDOW[k], now, got[k], want);
+                if (want) ++window_set;
+            }
+        }
 
         // The stream all in, as the block sees it in this clock (for a cycle answered in the next).
         // (nothing given and not taken as the clock began, and the decoder settled)
@@ -305,6 +315,7 @@ void run(uint32_t seed) {
     check("the interrupt every clock" + at, bad_irq == 0, std::to_string(bad_irq));
     check("the DMA request every clock" + at, bad_dreq == 0, std::to_string(bad_dreq));
     check("RAM enable and the stream chosen every clock" + at, bad_level == 0, std::to_string(bad_level));
+    check("the window's registers every clock, as their storage" + at, bad_window == 0 && window_set > 1000, std::to_string(bad_window));
     check("the streams taken in order, a flush dropping what was queued" + at, bad_stream == 0 && bool(top.overrun) == exp_overrun, std::to_string(bad_stream));
     check("a cycle on the stream answered after it is all in" + at, bad_wait == 0, std::to_string(bad_wait));
     check("each run read asks the decoder once, and nothing else does" + at, bad_ask == 0, std::to_string(bad_ask));
