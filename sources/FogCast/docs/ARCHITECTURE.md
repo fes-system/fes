@@ -5872,14 +5872,17 @@ checks the manifest matches the entry (`Manifest.MatchesEntry`). On managed
 Linux kits, `internal/catalogmanager` installs a core's firmware entries (those
 naming its core_id) right after the core, and catches up already installed
 cores in `RecordInstalledCores`: it fetches the archive
-(`corecatalog.FetchFirmwareArchive`), checks digest and size, and uploads it with
+(`corecatalog.FetchFirmwareArchive`), checks digest and size, unpacks it to a
+temporary directory to check its manifest matches the signed entry
+(`Manifest.MatchesEntry`, so an object listed for one core or ROM never
+replaces another's default), and uploads it with
 `hostclient.InstallCatalogFirmware` to `PUT /api/v1/library/firmware/catalog/{id}`
 (`application/x-tar`, launcher-admitted). The host
 (`fogcast.InstallCatalogFirmware`) extracts it under `[firmware] catalog_dir`
 (kit: `/run/fogcast/fesdata3/firmware`), swaps it in atomically in place of the
 same id and of any other object for the same kind, core and ROM, and reloads;
-if the reload does not import it, the store goes back to what it held and the
-install fails;
+if the reload does not import it, the store goes back to what it held, is
+reloaded again under a fresh deadline, and the install fails;
 catalog objects win over bundled objects with the same kind, core and ROM, and
 listings mark them `catalog: true`. A core job whose firmware fails is failed.
 In native builds (`!wasip1 && !tamago`),

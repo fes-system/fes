@@ -7,9 +7,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/internal/bundledfirmware"
 	"github.com/fes-system/fes/sources/software/internal/coreinfo"
 )
 
@@ -37,14 +39,46 @@ func (f *fakeFirmwareKit) InstallCatalogFirmware(_ context.Context, id string, a
 	return nil
 }
 
-func firmwareSource(t *testing.T, entries ...corecatalog.FirmwareV2) (string, []corecatalog.FirmwareV2) {
+// firmwareArchive packs a real object whose manifest repeats fw.
+func firmwareArchive(t *testing.T, fw corecatalog.FirmwareV2) []byte {
+	t.Helper()
+	image := []byte("image of " + fw.ID)
+	sum := sha256.Sum256(image)
+	data, err := bundledfirmware.Archive(bundledfirmware.Firmware{
+		Manifest: bundledfirmware.Manifest{
+			Format: bundledfirmware.Format, Kind: fw.Kind, ID: fw.ID, Name: fw.Name, Version: fw.Version,
+			CoreID: fw.CoreID, ROMID: fw.ROMID, File: "image.bin", Size: int64(len(image)), SHA256: hex.EncodeToString(sum[:]),
+			Licence: fw.Licence, LicenceName: fw.LicenceName, Notice: "Test notice.",
+			Origins: []bundledfirmware.Location{{URL: "https://example.invalid/a.zip", SHA256: strings.Repeat("a", 64)}},
+		},
+		Image: image,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// firmwareSource writes a real archive for each entry and fills in its
+// url, digest and size. archive, when set, replaces what an entry's
+// archive holds.
+func firmwareSource(t *testing.T, archive func(corecatalog.FirmwareV2) []byte, entries ...corecatalog.FirmwareV2) (string, []corecatalog.FirmwareV2) {
 	t.Helper()
 	base := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(base, "blobs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for i := range entries {
-		data := []byte("archive of " + entries[i].ID)
+		if entries[i].Name == "" {
+			entries[i].Name = "Test " + entries[i].ID
+		}
+		entries[i].Licence, entries[i].LicenceName = "GPL-2.0-or-later", "GNU General Public License v2 or later"
+		var data []byte
+		if archive != nil {
+			data = archive(entries[i])
+		} else {
+			data = firmwareArchive(t, entries[i])
+		}
 		sum := sha256.Sum256(data)
 		entries[i].URL = "blobs/" + entries[i].ID + ".tar"
 		entries[i].SHA256, entries[i].Size = hex.EncodeToString(sum[:]), int64(len(data))
@@ -56,7 +90,7 @@ func firmwareSource(t *testing.T, entries ...corecatalog.FirmwareV2) (string, []
 }
 
 func TestRecordInstalledCoresInstallsMissingFirmware(t *testing.T) {
-	base, fws := firmwareSource(t,
+	base, fws := firmwareSource(t, nil,
 		corecatalog.FirmwareV2{ID: "emutos-192us", Kind: "firmware", CoreID: "fes.atari-st", ROMID: "atari-st-firmware", Version: "1.4"},
 		corecatalog.FirmwareV2{ID: "amstrad-spectrum-48k", Kind: "firmware", CoreID: "fes.spectrum", ROMID: "spectrum-firmware", Version: "1"},
 		corecatalog.FirmwareV2{ID: "freedos-xt-360", Kind: "disk", CoreID: "fes.pcxt-dos", Version: "1.4"},
@@ -77,7 +111,7 @@ func TestRecordInstalledCoresInstallsMissingFirmware(t *testing.T) {
 	if err := mgr.RecordInstalledCores(context.Background(), map[string]string{"fes.atari-st": "p1", "fes.spectrum": "p2"}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if len(kit.installed) != 1 || string(kit.installed["emutos-192us"]) != "archive of emutos-192us" {
+	if len(kit.installed) != 1 || kit.installed["emutos-192us"] == nil {
 		t.Fatalf("installed %v", kit.installed)
 	}
 	if kit.reads != 1 {
@@ -93,8 +127,8 @@ func TestRecordInstalledCoresInstallsMissingFirmware(t *testing.T) {
 }
 
 func TestInstallFirmwareRefusesADamagedArchive(t *testing.T) {
-	base, fws := firmwareSource(t, corecatalog.FirmwareV2{ID: "emutos-192us", Kind: "firmware", CoreID: "fes.atari-st", ROMID: "atari-st-firmware", Version: "1.4"})
-	if err := os.WriteFile(filepath.Join(base, "blobs", "emutos-192us.tar"), []byte("archive of emutos-192uX"), 0o644); err != nil {
+	base, fws := firmwareSource(t, nil, corecatalog.FirmwareV2{ID: "emutos-192us", Kind: "firmware", CoreID: "fes.atari-st", ROMID: "atari-st-firmware", Version: "1.4"})
+	if err := os.WriteFile(filepath.Join(base, "blobs", "emutos-192us.tar"), []byte("damaged"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	idx := corecatalog.IndexV2{Firmware: fws}
@@ -102,5 +136,22 @@ func TestInstallFirmwareRefusesADamagedArchive(t *testing.T) {
 	mgr := &Manager{remote: &corecatalog.RemoteClient{}, firmware: kit}
 	if err := mgr.installFirmware(context.Background(), corecatalog.Source{ID: "official", BaseURL: base}, idx, "fes.atari-st", map[string]string{}); err == nil || len(kit.installed) != 0 {
 		t.Fatalf("installed a damaged archive: %v", err)
+	}
+}
+
+// An archive that is sound and matches its digest, but whose manifest
+// names another core, is refused before it reaches the kit (ADR 0014).
+func TestInstallFirmwareRefusesAnArchiveForAnotherEntry(t *testing.T) {
+	entry := corecatalog.FirmwareV2{ID: "emutos-192us", Kind: "firmware", CoreID: "fes.atari-st", ROMID: "atari-st-firmware", Version: "1.4"}
+	base, fws := firmwareSource(t, func(fw corecatalog.FirmwareV2) []byte {
+		fw.CoreID, fw.ROMID = "fes.spectrum", "spectrum-firmware"
+		return firmwareArchive(t, fw)
+	}, entry)
+	idx := corecatalog.IndexV2{Firmware: fws}
+	kit := &fakeFirmwareKit{installed: map[string][]byte{}}
+	mgr := &Manager{remote: &corecatalog.RemoteClient{}, firmware: kit}
+	err := mgr.installFirmware(context.Background(), corecatalog.Source{ID: "official", BaseURL: base}, idx, "fes.atari-st", map[string]string{})
+	if err == nil || !strings.Contains(err.Error(), "does not match") || len(kit.installed) != 0 {
+		t.Fatalf("installed an archive for another entry: %v", err)
 	}
 }
