@@ -1438,12 +1438,10 @@ class PullRequestNarrowingTests(unittest.TestCase):
     def test_shared_clock_library_selects_its_bench_and_clktest(self):
         for path in ('cores/fes-common/rtl/clock/fes_clock_cascade_ctrl.v',
                      'cores/fes-common/rtl/clock/fes_hvio_cdiv_mod.v',
+                     'cores/fes-common/rtl/clock/fes_dps_hvio_avl.v',
                      'cores/fes-common/rtl/clock/fes_clock_measure.v'):
             with self.subTest(path=path):
                 self.assertEqual(graph(['sources/misteross/' + path])['cores'], ['clock', 'de25-clktest'])
-        # The RAM tester's sweep models move their capture clock with it.
-        self.assertEqual(graph(['sources/misteross/cores/fes-common/rtl/clock/fes_dps_hvio_avl.v'])['cores'],
-                         ['clock', 'de25-clktest', 'de25-ramtest'])
         for path in ('cores/fes-common/rtl/clock/fes_dps_frac_stepper.v',
                      'cores/fes-common/rtl/clock/fes_dps_native_phy.v',
                      'cores/fes-common/rtl/clock/fes_pll_reconfig_hvio.v'):

@@ -221,12 +221,13 @@ module fes_de25_ramtest_standard #(
     wire sweep_read, sweep_write;
     wire [15:0] sweep_writedata;
     wire [1:0] sweep_byteenable;
-    // The capture clock is PLL output 2, its C counter 2.
-    fes_dps_hvio_avl #(.COUNTER_INDEX(2)) capture_phase (
-        .clk(machine_clk), .rst_n(machine_reset_n), .pll_locked(pll_locked),
+    // The capture clock is output 2 of the capture PLL, its C counter 2. The PLL
+    // takes each phase by relocking; the machine PLL never stops.
+    fes_de25_capture_pll_phase #(.COUNTER_INDEX(2)) capture_phase (
+        .clk(machine_clk), .reset_n(machine_reset_n), .pll_locked(pll_locked),
+        .ready(pll_ready), .initial_word(pll_initial),
         .step_req(step_req), .phase_mux(phase_mux), .counter_preset(counter_preset),
-        .step_ack(step_ack), .init_done(pll_ready), .busy(), .shadow_word(),
-        .init_shadow_word(pll_initial), .init_rd_raw(),
+        .step_ack(step_ack), .mismatch(), .timeout(),
         .core_avl_address(pll_avl_address), .core_avl_read(pll_avl_read),
         .core_avl_write(pll_avl_write), .core_avl_writedata(pll_avl_writedata),
         .core_avl_readdata(pll_avl_readdata)

@@ -10,9 +10,10 @@
 // CLK_PS / PHASE_STEPS after the clock edge that registers a READ
 // (fes_sdram_de25_sweep). For each position the sweep moves the capture clock
 // through the PLL's C counter (phase_mux and counter_preset, in eighths of a
-// VCO period and whole VCO periods, as fes_dps_hvio_avl writes them; one VCO
+// VCO period and whole VCO periods, as fes_de25_capture_pll_phase writes them; one VCO
 // period is 8 steps), waits SETTLE clocks, and only then reads. No read is
-// in flight while the clock moves.
+// in flight while the clock moves. The PLL takes a phase only by relocking
+// (fes_de25_capture_pll_phase), so step_ack comes after the relock.
 //
 // The eye is kept per 8 steps (one VCO period): 2'b11 every step passed,
 // 2'b01 some did, 2'b00 none. Positions are linear, p = (cap_clock -
@@ -43,7 +44,7 @@ module fes_de25_ramtest_sweep #(
     output wire quiet,
     output reg [7:0] cap_phase = 8'd0,
     output reg [3:0] cap_clock = CLOCK_MIN,
-    // The PLL's C counter, through fes_dps_hvio_avl.
+    // The capture PLL's C counter, through fes_de25_capture_pll_phase.
     input wire pll_ready,
     input wire [31:0] pll_initial,
     output reg step_req = 1'b0,
@@ -105,10 +106,12 @@ module fes_de25_ramtest_sweep #(
     assign quiet = state == S_IDLE || state == S_DONE;
 
     // The PLL setting for a phase: the counter's initial phase plus the step,
-    // wrapped to one clock.
+    // wrapped to one clock that starts at the initial preset, so the preset
+    // stays in the range the IP's own setting uses (first + 0 to C - 1).
     wire [10:0] initial_eighths = {pll_initial[18:11], pll_initial[21:19]};
+    wire [10:0] wrap_base = {pll_initial[18:11], 3'd0};
     wire [10:0] eighths_raw = initial_eighths + {3'd0, cap_phase};
-    wire [10:0] eighths = eighths_raw >= PHASE_STEPS ? eighths_raw - PHASE_STEPS : eighths_raw;
+    wire [10:0] eighths = eighths_raw >= wrap_base + PHASE_STEPS ? eighths_raw - PHASE_STEPS : eighths_raw;
 
     // The decimal conversion: one value at a time, femtoseconds down to whole
     // picoseconds, by repeated subtraction.

@@ -29,12 +29,12 @@ READ_WINDOW_PS = {2: (8000, 2500), 3: (5500, 2500)}
 POWERUP_PS = 10500 * 19148
 ASSIGNMENTS = ()
 LOCAL = ("fes_de25_ramtest_standard.v", "fes_de25_ramtest_standard_hw.tcl",
-         "scan_control.v", "hold_guard.v", "status_video.v", "sweep_control.v", "ramtest-clocks.sdc")
+         "scan_control.v", "hold_guard.v", "status_video.v", "sweep_control.v", "capture_pll_phase.v",
+         "ramtest-clocks.sdc")
 SOURCES = ({BOARD + "ramtest/managed/" + name for name in LOCAL} |
            {BOARD + "ramtest/scan.v"} |
            {COMMON + name for name in ("fes_sdram.v", "fes_sdram_de25.v", "fes_sdram_de25_sweep.v",
                                         "fes_sdram_de25_avalon.v")} |
-           {ROOT + "cores/fes-common/rtl/clock/fes_dps_hvio_avl.v"} |
            {BOARD + "ramtest_managed/" + name for name in ("build.py", "model_clocks.py", "signoff_bases.py")} |
            {BOARD + "spectrum/derive.py", ROOT + "cores/fes-ramtest/rtl/ram_font.v"})
 
@@ -218,13 +218,13 @@ set_min_delay 0.000 -from $launch -to $captures
 # A sweep model's component also carries the PLL's reconfiguration bus and lock,
 # as roles of its SDRAM conduit (machine/board.py wires them to the PLL).
 SWEEP_CONDUIT = """
-# The sweep model's machine PLL reconfiguration bus and lock (ramtest_managed/build.py).
+# The sweep model's capture PLL reconfiguration bus and lock (ramtest_managed/build.py).
 foreach {port role direction width} {pll_avl_address pll_address Output 9 pll_avl_read pll_read Output 1
     pll_avl_write pll_write Output 1 pll_avl_writedata pll_writedata Output 8
     pll_avl_readdata pll_readdata Input 8 pll_locked pll_locked Input 1} {
     add_interface_port sdram $port $role $direction $width
 }
-foreach file {fes_de25_ramtest_sweep.v fes_dps_hvio_avl.v fes_sdram_de25_sweep.v} {
+foreach file {fes_de25_ramtest_sweep.v fes_de25_capture_pll_phase.v fes_sdram_de25_sweep.v} {
     add_fileset_file $file VERILOG PATH $file
 }
 """
@@ -249,7 +249,7 @@ def component_files(sources, model=None):
         files[dest] = sources[source]
     if "sweep" in CLOCKS.MODEL_CLOCKS[model]:
         files["fes_de25_ramtest_sweep.v"] = sources[local + "sweep_control.v"]
-        files["fes_dps_hvio_avl.v"] = sources[ROOT + "cores/fes-common/rtl/clock/fes_dps_hvio_avl.v"]
+        files["fes_de25_capture_pll_phase.v"] = sources[local + "capture_pll_phase.v"]
         files["fes_sdram_de25_sweep.v"] = sources[COMMON + "fes_sdram_de25_sweep.v"]
         files["fes_de25_ramtest_standard_hw.tcl"] += SWEEP_CONDUIT.encode()
     files["fes_de25_ramtest_sdram.vh"] = sdram_header(model)

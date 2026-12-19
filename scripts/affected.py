@@ -829,10 +829,7 @@ def fpga_cores(path):
             return ('sdram', 'ramtest'), 'shared SDRAM controller, its bench and the DE10 RAM tester'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'clock':
             name = '/'.join(parts[2:])
-            if name == 'rtl/clock/fes_dps_hvio_avl.v':
-                return (('clock', 'de25-clktest', 'de25-ramtest'),
-                        'shared HVIO phase-shift RTL, its bench, DE25 clock test and RAM tester sweep')
-            if name in ('rtl/clock/fes_clock_cascade_ctrl.v', 'rtl/clock/fes_hvio_cdiv_mod.v',
+            if name in ('rtl/clock/fes_dps_hvio_avl.v', 'rtl/clock/fes_clock_cascade_ctrl.v', 'rtl/clock/fes_hvio_cdiv_mod.v',
                         'rtl/clock/fes_clock_measure.v'):
                 return ('clock', 'de25-clktest'), 'shared fractional-clock synthesis RTL, its bench and DE25 clock test'
             return ('clock',), 'shared fractional-clock synthesis unit bench'

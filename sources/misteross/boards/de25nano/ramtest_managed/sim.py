@@ -70,6 +70,10 @@ def run():
         ('video-sweep', 'fes_de25_ramtest_video', ['-GSWEEP_CELLS=90', '-GSWEEP_ROW_CELLS=30', '-GSWEEP_CLOCK_MIN=2',
                                                    '-CFLAGS', '-O2 -DSWEEP_CELLS=90'],
          ['fes_de25_ramtest_video.v', 'ram_font.v'], 'status_video_tb.cpp'),
+        # The sweep's capture PLL: each phase set by relocking (capture_pll_phase.v).
+        ('capture-pll', 'fes_de25_capture_pll_phase', ['-GRST_PULSE_CYCLES=4', '-GLOCK_TIMEOUT=2000',
+                                                       '-GRETRY_CYCLES=20'],
+         [], 'capture_pll_phase_tb.cpp'),
         # The bench's SDRAM answers on the falling machine clock: the
         # 52.222 MHz CAS-2 timing with the capture on the inverted clock, at
         # any model.
@@ -83,6 +87,7 @@ def run():
         print('DE25 managed RAM test simulation:', name, flush=True)
         subprocess.run(base + ['--top-module', top, '--Mdir', str(mdir), *flags,
                               *([str(LOCAL / 'hold_scan_harness.v')] if name == 'hold-scan' else []),
+                              *([str(LOCAL / 'capture_pll_phase.v')] if name == 'capture-pll' else []),
                               *[str(staged / source) for source in inputs], str(LOCAL / bench)], check=True)
         subprocess.run([str(mdir / ('V' + top))], check=True, cwd=mdir)
         if name == 'video':
