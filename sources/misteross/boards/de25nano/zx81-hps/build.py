@@ -105,7 +105,7 @@ def capture(revision=None):
               ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos")}
     paths.add(BOARD + "shared-rtl/fes_computer_mailbox.v")
     paths |= {BOARD + "scanout/" + name for name in
-              ("build.py", "linux_dma.py", "hdmi_inputs.py", "clocks.sdc", "fes_de25_scanout_board.v")}
+              ("build.py", "linux_dma.py", "hdmi_inputs.py", "clocks_min.sdc", "fes_de25_scanout_board.v")}
     return {p: hps_source if p == hps_path else read(p) for p in sorted(paths)}
 
 
@@ -313,9 +313,9 @@ def prepare_canonical(directory, hps, sources, snapshot, build_id):
         raise ValueError("canonical computer macro identity differs")
     (project / "golden_top.qsf").write_text(qsf)
     (directory / "prepared-computer.qsf").write_text(qsf)
-    clock_source = sources[BOARD + "scanout/clocks.sdc"].decode()
-    start = clock_source.index("# The two external inputs terminate")
-    stop = clock_source.index("# Configuration release,", start)
+    clock_source = sources[BOARD + "scanout/clocks_min.sdc"].decode()
+    start = clock_source.index("foreach {port head} {HDMI_I2C_SDA hdmi_sda_sync HDMI_TX_INT hdmi_int_sync}")
+    stop = clock_source.index("# Retained pixel/config reset-bridge clear pins", start)
     (local / "clocks.sdc").write_text(timed_computer_sdc(
         sources[BOARD + "zx81-hps/clocks.sdc"].decode()) + "\n" + clock_source[start:stop])
     hw = local / "fes_de25_computer_hw.tcl"
@@ -425,9 +425,9 @@ def verify_generated_reset_timing(directory):
                 (project / name).read_bytes() != changed):
             raise ValueError("generated computer reset constraints changed: " + name)
     raw = directory.parent / "functional-source" / BOARD
-    scanout_sdc = (raw / "scanout/clocks.sdc").read_text()
-    start = scanout_sdc.index("# The two external inputs terminate")
-    stop = scanout_sdc.index("# Configuration release,", start)
+    scanout_sdc = (raw / "scanout/clocks_min.sdc").read_text()
+    start = scanout_sdc.index("foreach {port head} {HDMI_I2C_SDA hdmi_sda_sync HDMI_TX_INT hdmi_int_sync}")
+    stop = scanout_sdc.index("# Retained pixel/config reset-bridge clear pins", start)
     expected = timed_computer_sdc((raw / "zx81-hps/clocks.sdc").read_text()) + "\n" + scanout_sdc[start:stop]
     if (project / "fes_mailbox/clocks.sdc").read_text() != expected:
         raise ValueError("computer same-clock reset SDC differs from captured source")

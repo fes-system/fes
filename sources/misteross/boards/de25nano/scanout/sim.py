@@ -42,7 +42,7 @@ def run(case, top, rtl, bench, extra=(), shared=True, arguments=(), run_timeout=
 
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--case", choices=("frame-ack", "endpoint", "early-ack", "latency", "board", "guard", "session", "min-scanout", "min-session", "raw-capture", "raw-capture-dyn", "raw-capture-dyn-rgb565", "all"), default="all")
+parser.add_argument("--case", choices=("frame-ack", "board", "guard", "min-scanout", "min-session", "raw-capture", "raw-capture-dyn", "raw-capture-dyn-rgb565", "all"), default="all")
 parser.add_argument("--output-root", type=Path, default=ROOT,
                     help="private simulation build directory (default: normal ignored build/sim path)")
 args = parser.parse_args()
@@ -50,18 +50,6 @@ ROOT = args.output_root.resolve()
 if args.case in ("frame-ack", "all"):
     run("frame-ack", "fes_menu_video", [MISTEROSS / "cores/fes-menu/rtl/fes_menu_pattern_memory.v"],
         "frame_ack_tb.cpp", ("-GTEST_PATTERN=1'b1", "-GCOMPLETE_FRAME_ACK=1'b1"))
-if args.case in ("endpoint", "all"):
-    run("endpoint", "fes_de25_scanout", [HERE / "fes_de25_scanout.v"], "endpoint_tb.cpp", ("-GBUILD_ID=128'h0123456789abcdeffedcba9876543210",))
-if args.case in ("early-ack", "all"):
-    run("early-ack", "fes_de25_scanout", [HERE / "fes_de25_scanout.v"], "endpoint_tb.cpp",
-        ("-GBUILD_ID=128'h0123456789abcdeffedcba9876543210", "-GCOMPLETE_FRAME_ACK=1'b0"), arguments=("--early-ack",))
-if args.case in ("latency", "all"):
-    identity = ("-GBUILD_ID=128'h0123456789abcdeffedcba9876543210",)
-    run("latency-old-window", "fes_de25_scanout", [HERE / "fes_de25_scanout.v"], "endpoint_tb.cpp",
-        (*identity, "-GMAX_BURST_BEATS=8'd16", "-GMAX_OUTSTANDING_BEATS=9'd256"), arguments=("--latency-old",))
-    if args.case == "latency":
-        run("latency-new-window", "fes_de25_scanout", [HERE / "fes_de25_scanout.v"], "endpoint_tb.cpp",
-            identity, arguments=("--latency-new",))
 if args.case in ("board", "all"):
     run("board", "fes_de25_scanout_board", [HERE / "fes_de25_scanout_board.v",
         HERE / "board_sim_models.v",
@@ -70,13 +58,6 @@ if args.case in ("board", "all"):
 if args.case in ("guard", "all"):
     run("guard", "fes_de25_scanout_guard", [HERE / "fes_de25_scanout_guard.v"],
         "guard_tb.cpp", ("-GTIMEOUT_CYCLES=16",), shared=False)
-
-if args.case in ("session", "all"):
-    common = MISTEROSS / "cores/fes-common"
-    run("session", "fes_de25_session_display", [HERE / "fes_de25_session_display.v",
-        HERE / "fes_de25_scanout.v", MISTEROSS / "boards/de25nano/shared-rtl/fes_display_plane.v",
-        common / "rtl/fes_display_cdc.v", MISTEROSS / "boards/de25nano/shared-rtl/fes_menu_control.v"],
-        "session_tb.cpp", ("-I" + str(common / "generated"),))
 
 if args.case in ("min-scanout", "all"):
     run("min-scanout", "fes_de25_min_scanout", [HERE / "fes_de25_min_scanout.v"], "min_scanout_tb.cpp",

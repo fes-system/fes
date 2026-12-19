@@ -23,7 +23,8 @@ module pcp5_page_walk (
 );
     typedef enum logic [2:0] {IDLE, READ_PDE, READ_PTE, WRITE_PDE, WRITE_LEAF, DONE} state_t;
     state_t state;
-    logic [31:0] pde_addr, pte_addr, pde, leaf;
+    logic [31:0] pde_addr, pde, leaf;
+    wire [31:0] pte_addr = {pde[31:12], resolved_linear[21:12], 2'b00};
     logic user_q, write_q, wp_q, pse_q, leaf_large;
     logic leaf_missing_bits;
 
@@ -42,6 +43,8 @@ module pcp5_page_walk (
     assign mem_write = state == WRITE_PDE || state == WRITE_LEAF;
     assign mem_addr = state == READ_PTE || (state == WRITE_LEAF && !leaf_large) ? pte_addr : pde_addr;
     assign mem_wdata = state == WRITE_PDE ? pde | 32'h20 : leaf | (write_q ? 32'h60 : 32'h20);
+    assign physical = leaf_large ? {leaf[31:22], resolved_linear[21:0]} :
+                                   {leaf[31:12], resolved_linear[11:0]};
 
 `ifdef PCP5_HIGH_CLOCK
     // Sample the prospective PDE address while idle. The arbiter's live
@@ -77,14 +80,11 @@ module pcp5_page_walk (
                     state <= DONE;
                 end else if (state == READ_PDE && !large_leaf) begin
                     pde <= mem_rdata;
-                    pte_addr <= {mem_rdata[31:12],resolved_linear[21:12],2'b00};
                     state <= READ_PTE;
                 end else begin
                     leaf <= mem_rdata;
                     leaf_large <= large_leaf;
                     leaf_missing_bits <= need_leaf;
-                    physical <= large_leaf ? {mem_rdata[31:22],resolved_linear[21:0]} :
-                                             {mem_rdata[31:12],resolved_linear[11:0]};
                     allow_user <= shared_user;
                     allow_write <= shared_write;
                     dirty <= mem_rdata[6] || write_q;

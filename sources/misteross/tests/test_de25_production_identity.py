@@ -105,8 +105,7 @@ class ProductionIdentityTests(unittest.TestCase):
                 directory = Path(temp)
                 root, captured = self.repository(producer, directory)
                 original = self.record(producer, root, captured)
-                name = ('boards/de25nano/scanout/fes_de25_min_scanout.v' if producer is menu else
-                        'boards/de25nano/scanout/fes_de25_scanout.v')
+                name = 'boards/de25nano/scanout/fes_de25_min_scanout.v'
                 path = root / name
                 path.write_bytes(path.read_bytes() + b'\n// Changed production input.\n')
                 self.commit(directory)

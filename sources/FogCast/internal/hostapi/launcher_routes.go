@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/fogcast"
@@ -55,6 +56,15 @@ func launcherPairedRead(method, path string) bool {
 	}
 	return launcherArtworkPath(path) || launcherPresentationGamePath(path) || launcherGamePath(path) || launcherCoreEntryPath(path) || launcherCorePackageReadPath(path) || launcherROMSelectionPath(path) || launcherExpansionReadPath(path) || launcherCoreCatalogSetupPath(path)
 }
+
+// launcherCatalogFirmwarePath is one catalog firmware object (ADR 0014),
+// which the launcher installs with its core.
+func launcherCatalogFirmwarePath(path string) bool {
+	id, ok := strings.CutPrefix(path, "/api/v1/library/firmware/catalog/")
+	return ok && catalogFirmwareIDRE.MatchString(id)
+}
+
+var catalogFirmwareIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
 
 func launcherGamePath(path string) bool {
 	const prefix = "/api/v1/games/"
@@ -211,6 +221,9 @@ func launcherOperation(method, path string) bool {
 		return true
 	}
 	if method == http.MethodDelete && launcherTargetCorePackagePath(path) {
+		return true
+	}
+	if method == http.MethodPut && launcherCatalogFirmwarePath(path) {
 		return true
 	}
 	switch method + " " + path {
