@@ -642,13 +642,17 @@ func TestControllableTargetServiceKitLeaseAndReboot(t *testing.T) {
 
 	owner := svc.Status().Owner
 	var reboots atomic.Int32
+	rebooted := make(chan struct{}, 2)
 	cfg := agentapi.Provisioning{
 		TargetID: "63e03f44-8b14-4d04-bea4-1f0707bb00f8",
 		Token:    "controller-secret",
 		Port:     8284,
 	}
 	agentSvc, err := backend.NewControllableTargetServiceWithOptions(agentapi.NewLinkEndpoint(linkSrv, macSrv), cfg, owner, testProgramBootID, TargetServiceOptions{
-		OnKitReboot: func() { reboots.Add(1) },
+		OnKitReboot: func() {
+			reboots.Add(1)
+			rebooted <- struct{}{}
+		},
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -718,6 +722,11 @@ func TestControllableTargetServiceKitLeaseAndReboot(t *testing.T) {
 	defer func() { _ = lease2.Close(context.Background()) }()
 	if err := client2.RebootKit(ctx); err != nil {
 		t.Fatalf("RebootKit when idle: %v", err)
+	}
+	select {
+	case <-rebooted:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for reboot callback")
 	}
 	if reboots.Load() != 1 {
 		t.Fatalf("reboot callback count = %d, want 1", reboots.Load())
