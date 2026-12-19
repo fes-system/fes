@@ -33,7 +33,8 @@ bits 16
 cpu 386
 
 PROGRAM_SECTORS equ 32
-HOLD_FRAMES     equ 8
+HOLD_FRAMES       equ 8
+BLINK_HOLD_FRAMES equ 26
 DEBUG_PORT      equ 0xe9
 LFB             equ 0x03e00000
 DISPI_INDEX     equ 0x1ce
@@ -519,7 +520,7 @@ banked:
     jmp .done_char
 .done_shown:
     mov si, name_final
-    call snap
+    call snap_blink
     mov si, done_text
     call debug_line
 .idle:
@@ -624,14 +625,21 @@ debug_line:
     out dx, al
     ret
 
-; "SNAP <name>" on port E9h, then hold for HOLD_FRAMES retraces.
+; "SNAP <name>" on port E9h, then hold for HOLD_FRAMES retraces (or
+; BLINK_HOLD_FRAMES on text frames so the replay sees a matching blink phase).
 snap:
+    mov cx, HOLD_FRAMES
+    jmp short snap_hold
+snap_blink:
+    mov cx, BLINK_HOLD_FRAMES
+snap_hold:
+    push cx
     push si
     mov si, snap_prefix
     call put_debug
     pop si
     call debug_line
-    mov cx, HOLD_FRAMES
+    pop cx
 .hold:
     push cx
     call wait_retrace

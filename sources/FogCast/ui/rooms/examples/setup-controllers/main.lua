@@ -284,9 +284,9 @@ local function draw_screen()
     y = y + 4
     y = S.text(g, "No pad? The keyboard works everywhere: arrows move and Enter chooses. A USB mouse points and clicks.", x, y, left_w, { color = t.secondary, dim = true })
     y = y + 8
-    local note = "Hold a Bluetooth pad's pairing button until the light flashes quickly. FES pairs it by itself. Pads paired before connect when you switch them on."
+    local note = "Hold the pairing button of a Bluetooth pad, keyboard or mouse until its light flashes. FES pairs it by itself while setup is open. Ones paired before connect when switched on."
     local nh = #retro.wrap(g, note, left_w - 12, t.body_face) * 13 + 24
-    local ty = S.panel(g, x, y, left_w, nh, "BLUETOOTH PAD?")
+    local ty = S.panel(g, x, y, left_w, nh, "BLUETOOTH?")
     S.text(g, note, x + 6, ty, left_w - 12, { on = "raised" })
 
     local iy = S.panel(g, px, g.top, pw, ph, "TRY YOUR BUTTONS")

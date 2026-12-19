@@ -124,7 +124,18 @@ local games = {}
 --   row_at: id -> place of a loaded row
 --   jumped: the letter X last jumped to
 --   running: the running title when no window read holds it
+--   carts: core ids of installed kit cores that boot one cartridge image
+--     (kit.cores `cartridge`), read with the machine rows; nil off a kit
 local lst = {PAGE = 50, KEEP = 6, machine_rows = {}, title_total = nil, pages = {}, letters = {}, seek = nil, row_at = {}, generation = 0}
+-- cart_system is the system whose scanned cartridges the selected model
+-- lists: set only for a kit core that boots one cartridge image. Its games
+-- are the library's rows of that system (the folders the kit scans), not
+-- core entries, and they start through session.launch_cartridge.
+lst.cart_system = function()
+  if not (lst.carts and lst.carts[selected_core]) then return nil end
+  local sys = spec().system
+  return (sys and sys ~= "") and sys or nil
+end
 local game_i, scroll, scroll_pending = 1, 0, true
 local focus = "game"
 local right_focus = "game"
@@ -546,6 +557,8 @@ local function readiness()
     return "Unavailable", "Needs its firmware files before it can start."
   end
   if c or game then return "Ready", "" end
+  -- A cartridge console needs no set-up: only games in its folder.
+  if lst.cart_system() then return "No games yet", "Add games to its folder in Settings › Games folders." end
   return "Unavailable", "Not set up on this kit yet."
 end
 
@@ -580,6 +593,8 @@ local function launch(game)
     message = "Stop the running game before starting another."
   elseif not game.launchable then
     message = "This game can't start yet."
+  elseif game.cartridge_core then
+    session.launch_cartridge(game.id, game.cartridge_core)
   else
     session.launch(game.id)
   end
@@ -797,6 +812,8 @@ local function left_buttons()
   if running_game() then
     out[#out + 1] = {id = "stop", label = "Stop the " .. name, enabled = true, fn = function() if live then session.stop(live) end end}
     out[#out + 1] = {id = "start", label = "Return to play", enabled = true, primary = true, fn = function() session.resume() end}
+  elseif game_count() == 0 and lst.cart_system() then
+    out[#out + 1] = {id = "start", label = "No games yet", enabled = false, primary = true}
   elseif game_count() == 0 then
     out[#out + 1] = {id = "start", label = "Set up the " .. name, enabled = idle and library_loaded, primary = true, fn = function()
       hardware.setup({core_id = selected_core})
@@ -903,7 +920,7 @@ local function drive_part()
   y = y + 11
   local role = drive_role(game)
   local lead = role == "disk" and (spec().drive or "Drive") or (role == "cassette" and "Cassette")
-    or (role == "cartridge" and "Cartridge")
+    or ((role == "cartridge" or lst.cart_system()) and "Cartridge")
     or (spec().disk and "Media" or spec().drive or "Cassette")
   local name = drive_name(game)
   local can_change = can_change_media(game)
@@ -1254,9 +1271,11 @@ end
 -- for a game asked for by id the window of its title's letter.
 read_window = function(p)
   lst.pages[p] = "reading"
-  local generation, core = lst.generation, selected_core
-  library.window({platform = "fpga", core_ids = {core}, core_entry_kind = "title", sort = "title",
-      editions = true, limit = lst.PAGE, offset = p * lst.PAGE}, function(page, err)
+  local generation, core, cart = lst.generation, selected_core, lst.cart_system()
+  local q = {platform = "fpga", core_ids = {core}, core_entry_kind = "title", sort = "title",
+    editions = true, limit = lst.PAGE, offset = p * lst.PAGE}
+  if cart then q = {platform = cart, sort = "title", editions = true, limit = lst.PAGE, offset = p * lst.PAGE} end
+  library.window(q, function(page, err)
     if generation ~= lst.generation then return end
     library_loaded = true
     if err then
@@ -1273,6 +1292,8 @@ read_window = function(p)
     local base = machine_count() + p * lst.PAGE
     for k, g in ipairs(page.games or {}) do
       g.core_entry_kind = "title"
+      -- A scanned cartridge starts on this model through the kit host.
+      if cart and not g.launchable and g.kit_cartridge then g.launchable, g.cartridge_core = true, core end
       games[base + k], lst.row_at[g.id] = g, base + k
     end
     if lst.seek then lst.seek_step(p) end
@@ -1359,6 +1380,23 @@ end
 local function load_library()
   library_generation = library_generation + 1
   local generation = library_generation
+  -- Each load (opening, resume) reads the models' kit inventory first, so a
+  -- core installed or discovered since is seen; a failed read keeps the last.
+  if kit and kit.cores and lst.carts_read ~= generation then
+    kit.cores({core_ids = variant_ids()}, function(list, err)
+      if generation ~= library_generation then return end
+      if not err then
+        lst.carts = {}
+        for _, c in ipairs(list or {}) do
+          if c.cartridge then lst.carts[c.core_id] = true end
+        end
+      end
+      -- The load below is the next generation; it reads the library.
+      lst.carts_read = generation + 1
+      load_library()
+    end)
+    return
+  end
   library.query({platform = "fpga", core_ids = variant_ids(), core_entry_kind = "machine", limit = 200}, function(found, err)
     if generation ~= library_generation then return end
     lst.machine_rows = {}

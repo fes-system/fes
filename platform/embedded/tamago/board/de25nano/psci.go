@@ -28,3 +28,12 @@ func Shutdown(ctx context.Context, action psci.PowerAction, cfg psci.ShutdownCon
 
 // EntropySource reports the active entropy backend discovered at boot.
 func EntropySource() psci.EntropySource { return psci.HardwareEntropySource() }
+
+// RefreshEntropySource returns the active hardware entropy source, re-probing
+// TF-A BL31 once if early initRNG ran before the SDM TRNG became available.
+func RefreshEntropySource() psci.EntropySource {
+	if src := psci.HardwareEntropySource(); src.IsHardware() {
+		return src
+	}
+	return psci.InitHardwareEntropy(psci.ConduitSMC)
+}

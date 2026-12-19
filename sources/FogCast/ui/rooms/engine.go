@@ -46,6 +46,9 @@ type SetupStatus struct {
 	Network, Address string
 	// Offline is set once the person chose to carry on without a network.
 	Offline bool
+	// StaticAddress is set when the kit can take a static address
+	// (Settings › Network, which setup_static opens).
+	StaticAddress bool
 	// Storage is checking, growing, grown, restart (grown, used after a
 	// restart), later (waits for the update), full or unknown.
 	Storage, StorageText string

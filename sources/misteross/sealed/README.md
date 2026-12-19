@@ -24,3 +24,22 @@ from the rootfs. IdleRecipe must omit Probe (`0x0014`) and HPS framebuffer
 
 Rebuild with `make build-fes-splash`, then replace these files and update
 digests here and in the FES pin.
+
+## `fes-de25-splash.core.rbf`
+
+| Field | Value |
+| --- | --- |
+| Source recipe | `python3 sources/misteross/boards/de25nano/splash/build.py --output <dir>` (`de25-hps-first-pure-fpga-splash-v1`, 720p60 ADV7513 HDMI) |
+| Sealed | FES `1c46f6e9c8e65b2f304f12f60e737ae1b15911f7` (PR #536; Dual-Boot Selector verified on PR #545) |
+| sha256 | `99542a5dbd64cbe288b98253c260a4d7f0843471410e2a2cd6899b8aaa52e8c8` |
+| size | 1044480 |
+| Provenance | `sealed/fes-de25-splash.build-summary.json` |
+| Lane | Quartus Prime Pro 26.3 (`A5EB013BB23BE4SCS`, `hps/linux-boot.core.rbf`) |
+
+DE25 managed appliance media (`scripts/de25_appliance.py` / `scripts/appliance_media.py`)
+and Dual-Boot SD image assembly (`platform/embedded/nano/dualboot_image.py`) stage this
+core as `/splash.rbf` on FAT partition 1 by default so U-Boot (`boot.scr.uimg` or
+Dual-Boot Selector `FES_DUALBOOT_SMC_SPLASH`) displays early HDMI before Linux or
+TamaGo takes over. Rebuild with `sources/misteross/boards/de25nano/splash/build.py`,
+then copy `hps/linux-boot.core.rbf` here and update `fes-de25-splash.build-summary.json`
+and this table.

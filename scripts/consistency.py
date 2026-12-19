@@ -263,8 +263,10 @@ def check(root: Path, sources: dict[str, Path] | None = None):
 def main():
     try:
         from inputs import validate
+        import de25_boot_script
         root = Path(__file__).resolve().parents[1]
         validate(root)
+        de25_boot_script.sealed_splash(root)
         result = check(root)
         import sys
         subprocess.run([sys.executable, str(root / 'scripts/hil_go_inventory.py'), '--check'],

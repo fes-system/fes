@@ -373,11 +373,34 @@ def load_tamago_staging(staging_dir):
 
 
 def load_boot_splash(path):
-    """Read and validate an optional HPS-first FPGA boot splash .core.rbf."""
+    """Read and validate an HPS-first FPGA boot splash .core.rbf."""
     data = read_regular(path, MAX_SPLASH_BYTES)
     if len(data) < 4 or (len(data) & 3) != 0:
         raise ValueError(f"boot splash must be at least 4 bytes and 32-bit aligned: {path}")
     return data
+
+
+def load_sealed_boot_splash():
+    """Load and verify the committed sealed HPS-first DE25 boot splash."""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from scripts import de25_boot_script
+
+    splash_path, _ = de25_boot_script.sealed_splash(ROOT)
+    return load_boot_splash(splash_path)
+
+
+def resolve_boot_splash(orig_by_cf, *, boot_splash=None, no_boot_splash=False):
+    """Resolve /splash.rbf payload (explicit override, preserved, or sealed default)."""
+    if boot_splash is not None and no_boot_splash:
+        raise ValueError("--boot-splash and --no-boot-splash are mutually exclusive")
+    if boot_splash is not None:
+        if "splash.rbf" in orig_by_cf:
+            raise ValueError(f"Linux SD image already contains {orig_by_cf['splash.rbf']}")
+        return load_boot_splash(Path(boot_splash).resolve())
+    if no_boot_splash or "splash.rbf" in orig_by_cf:
+        return None
+    return load_sealed_boot_splash()
 
 
 def canonical_boot_cfg(default_os):
@@ -480,8 +503,11 @@ def assemble(
     tamago_staging=None,
     default_os="linux",
     boot_splash=None,
+    no_boot_splash=False,
 ):
     experiment.require_experiment()
+    if boot_splash is not None and no_boot_splash:
+        raise ValueError("--boot-splash and --no-boot-splash are mutually exclusive")
     linux_image = Path(linux_image).resolve()
     selector_uboot_build = Path(selector_uboot_build).resolve()
     tamago_uboot_build = Path(tamago_uboot_build).resolve()
@@ -494,7 +520,6 @@ def assemble(
     selector_fit, selector_receipt = validate_selector_build(selector_uboot_build)
     tamago_fit, tamago_receipt, tamago_meta = validate_tamago_build(tamago_uboot_build)
     staged_files = load_tamago_staging(tamago_staging.resolve()) if tamago_staging else {}
-    splash_bytes = load_boot_splash(boot_splash.resolve()) if boot_splash else None
     boot_cfg = canonical_boot_cfg(default_os)
 
     output.mkdir(mode=0o755, parents=True)
@@ -512,8 +537,9 @@ def assemble(
         for protected in ("fes/linux.itb", "fes/upload.bin", "fes/boot.cfg"):
             if protected in orig_by_cf:
                 raise ValueError(f"Linux SD image already contains {orig_by_cf[protected]}")
-        if splash_bytes is not None and "splash.rbf" in orig_by_cf:
-            raise ValueError(f"Linux SD image already contains {orig_by_cf['splash.rbf']}")
+        splash_bytes = resolve_boot_splash(
+            orig_by_cf, boot_splash=boot_splash, no_boot_splash=no_boot_splash
+        )
 
         linux_fit_name = orig_by_cf["u-boot.itb"]
         linux_fit = read_fat_file(fat_spec, linux_fit_name, scratch / "linux-uboot.itb")
@@ -613,7 +639,9 @@ def parse_args(description):
     parser.add_argument("--selector-uboot-build", required=True, type=Path)
     parser.add_argument("--tamago-uboot-build", required=True, type=Path)
     parser.add_argument("--tamago-staging", type=Path)
-    parser.add_argument("--boot-splash", type=Path)
+    splash_group = parser.add_mutually_exclusive_group()
+    splash_group.add_argument("--boot-splash", type=Path)
+    splash_group.add_argument("--no-boot-splash", action="store_true")
     parser.add_argument("--default-os", choices=("linux", "tamago"), default="linux")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
@@ -623,6 +651,7 @@ def parse_args(description):
         tamago_uboot_build=args.tamago_uboot_build,
         tamago_staging=args.tamago_staging,
         boot_splash=args.boot_splash,
+        no_boot_splash=args.no_boot_splash,
         default_os=args.default_os,
         output=args.output,
     )

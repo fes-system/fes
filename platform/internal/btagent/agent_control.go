@@ -62,7 +62,7 @@ func (a *agent) handleControl(ctx context.Context, req controlRequest) {
 	}
 	switch req.kind {
 	case controlStartPairing:
-		st, err := a.startPairing(opCtx, req.duration)
+		st, err := a.startPairing(opCtx, req.duration, req.extend)
 		req.reply <- controlResult{status: st, err: err}
 		if err == nil {
 			for _, dev := range a.devices {
@@ -80,15 +80,27 @@ func (a *agent) handleControl(ctx context.Context, req controlRequest) {
 	}
 }
 
-func (a *agent) startPairing(ctx context.Context, duration time.Duration) (Status, error) {
+func (a *agent) startPairing(ctx context.Context, duration time.Duration, extend bool) (Status, error) {
 	if a.bluezOwner == "" || len(a.adapters) == 0 {
 		return a.snapshot(), &controlError{code: http.StatusConflict, err: errors.New("no Bluetooth adapter available")}
+	}
+	now := a.clock()
+	if extend && a.pairingActive(now) {
+		// Extending an open window keeps it as it is: discovery already
+		// runs, and a device forgotten in it stays forgotten. First-run
+		// setup keeps one open this way for as long as it shows. A plain
+		// start is a fresh window.
+		if until := now.Add(duration); until.After(a.pairingUntil) {
+			a.pairingUntil = until
+			a.resetPairingTimer(duration)
+		}
+		a.publishSnapshot()
+		return a.snapshot(), nil
 	}
 	a.switch2.CancelConnecting()
 	clear(a.switch2PausedDiscovery)
 	prevForgotten := maps.Clone(a.forgotten)
 	clear(a.forgotten)
-	now := a.clock()
 	a.pairingUntil = now.Add(duration)
 	a.resetPairingTimer(duration)
 	started := false
@@ -229,7 +241,7 @@ func (a *agent) publishSnapshot() {
 		if _, isSw2 := parseSwitch2Adv(dev.ManufacturerData); isSw2 {
 			continue
 		}
-		if !isGamepad(dev) || (!dev.Paired && !dev.Connected) {
+		if !isInputDevice(dev) || (!dev.Paired && !dev.Connected) {
 			continue
 		}
 		addr := deviceAddress(dev)

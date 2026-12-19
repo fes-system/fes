@@ -48,7 +48,7 @@ def source_roots() -> set[str]:
         "cores/fes-common/rtl/fes_video_part_direct.v",
         "cores/fes-common/rtl/fx68k",
         "cores/fes-atari-st/rtl",
-        "cores/fes-zx81/expansions/zonx_ay.v",
+        "cores/fes-common/rtl/ay/zonx_ay.v",
     }
 
 
@@ -139,7 +139,7 @@ def stage_sources(project: Path, output: Path) -> str:
         st_rtl / "st_media_writer.sv",
         st_rtl / "st_media_port.sv",
         st_rtl / "st_video.sv",
-        ROOT / "sources/misteross/cores/fes-zx81/expansions/zonx_ay.v",
+        ROOT / "sources/misteross/cores/fes-common/rtl/ay/zonx_ay.v",
         ROOT / "sources/misteross/cores/fes-common/rtl/fes_video_part_direct.v",
         BOARD / "shared-rtl/fes_computer_mailbox.v",
         BOARD / "shared-rtl/fes_firmware_upload.v",

@@ -517,7 +517,7 @@ def _build_package(source, recipe=None, env=None):
         else []
     )
     try:
-        if recipe.board == 'de25-nano' and recipe.core_id == 'fes.pc386':
+        if recipe.core_id == 'fes.pc386':
             subprocess.run(
                 [sys.executable, "cores/fes-pc386/firmware/fes_at/build.py", "--rom", "--download"],
                 cwd=source, check=True, env=child_env)

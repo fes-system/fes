@@ -190,6 +190,18 @@ disk:
     cld
     push word EBDA
     pop ds
+    cmp ah, 0x4b
+    je cdrom_int13_4b
+    cmp byte [cd_emu_active], 1
+    jne .check_cd_floppy
+    cmp dl, 0xe0
+    je cdrom_noemu_int13
+.check_cd_floppy:
+    cmp byte [cd_emu_active], 2
+    jne .no_cd_emu
+    test dl, dl
+    jz cdrom_floppy_int13
+.no_cd_emu:
     cmp dl, 0x80
     jb floppy_disk
     jne .bad

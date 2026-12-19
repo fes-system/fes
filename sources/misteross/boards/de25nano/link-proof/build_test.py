@@ -1,6 +1,7 @@
 """Focused fail-closed controls for the real Quartus proof recipe."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -244,11 +245,50 @@ class RecipeTests(unittest.TestCase):
         # assertion and the proof that produces the receipt cannot disagree.
         paths = _test_policy(root).de25_combined_proof_paths(root)
         runtime_hashes = {path.relative_to(root).as_posix(): build.sha(path.read_bytes()) for path in paths}
-        self.assertEqual(receipt["test_runtime_source_sha256"], runtime_hashes)
+        recorded = receipt["test_runtime_source_sha256"]
+        self.assertEqual(set(recorded), set(runtime_hashes))
+        if os.environ.get("FES_DE25_COMBINED_RECEIPT", "strict") != "strict":
+            # Pull requests: a runtime change runs the proof itself (make
+            # sim-fes-de25-combined), so only the ZX81 bench's own inputs
+            # must match here. The nightly sets strict and checks every file.
+            runtime = "sources/libmister-runtime/"
+            recorded = {k: v for k, v in recorded.items() if not k.startswith(runtime)}
+            runtime_hashes = {k: v for k, v in runtime_hashes.items() if not k.startswith(runtime)}
+        self.assertEqual(recorded, runtime_hashes)
         self.assertEqual(len(receipt["results"]), 14)
         self.assertTrue(all(result["result"] == "passed" for result in receipt["results"]))
         self.assertEqual({result["architecture"] for result in receipt["results"]},
                          {"native", "aarch64-cortex-a76"})
+
+    @unittest.skipUnless(shutil.which("c++"), "requires a C++ compiler")
+    def test_captured_runtime_headers_are_the_client_include_closure(self):
+        """The receipt pins the runtime headers the client compiles, no more.
+
+        A header outside this closure cannot change what the proof built, so
+        hashing it only made the ZX81 receipt stale whenever another core's
+        header changed. A header missing from it would leave the proof's
+        source snapshot unable to build. Ask the compiler, so the declared list
+        in scripts/test_policy.py follows every #include change.
+        """
+        root = Path(__file__).resolve().parents[5]
+        runtime = root / "sources/libmister-runtime"
+        bench = Path(__file__).resolve().parent / "zx81-computer"
+        units = [bench / "client.cpp", runtime / "src/native/de25_computer.cpp",
+                 runtime / "src/native/de25_pr_control.cpp"]
+        found = set()
+        for unit in units:
+            output = subprocess.run(
+                ["c++", "-std=c++14", "-MM", "-MG", "-I" + str(runtime / "src"),
+                 "-I" + str(runtime / "include"), str(unit)],
+                cwd=root, capture_output=True, text=True, check=True).stdout
+            for token in output.replace("\\\n", " ").split()[1:]:
+                path = (root / token).resolve()
+                if path.is_relative_to(runtime.resolve()) and path.suffix in (".h", ".hpp"):
+                    found.add(path.relative_to(root.resolve()).as_posix())
+        policy = _test_policy(root)
+        declared = set(policy.DE25_COMBINED_PROOF_RUNTIME_HEADERS)
+        declared.add("sources/libmister-runtime/include/libmister-runtime/runtime.h")
+        self.assertEqual(declared, found)
 
     def test_real_preparation_declares_both_personas_reconfigurable(self):
         with tempfile.TemporaryDirectory() as tmp:

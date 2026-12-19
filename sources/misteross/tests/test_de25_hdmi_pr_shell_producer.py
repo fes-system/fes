@@ -78,8 +78,8 @@ class ProducerUnitTests(unittest.TestCase):
 
     def test_selected_personas_and_control_build_id(self):
         self.assertEqual(
-            producer.selected_personas('pc286,apple2,c64,atari_st,riscv,pcxt,486sx,idle,spectrum,pong,zx81'),
-            ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum', 'c64', 'pcxt', 'atari_st', 'apple2', 'pc286'),
+            producer.selected_personas('sms,coleco,sg1000,pc286,apple2,c64,atari_st,riscv,pcxt,486sx,idle,spectrum,pong,zx81'),
+            ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum', 'c64', 'pcxt', 'atari_st', 'apple2', 'pc286', 'sg1000', 'coleco', 'sms'),
         )
         self.assertEqual(producer.selected_personas(['idle', 'pong', 'riscv']), ('idle', 'pong', 'riscv'))
         self.assertEqual(producer.selected_personas(['idle', 'zx81']), ('idle', 'zx81'))
@@ -163,7 +163,7 @@ class ProducerUnitTests(unittest.TestCase):
         for tool in producer.PERSONA_TOOL_ROOTS:
             self.assertIn(tool, json.loads(small)['source_inputs'])
             self.assertNotIn(tool, static_full['source_inputs'])
-        persona_words = ('pc386', 'zx81', '486', 'pong', 'riscv', 'spectrum', 'c64', 'atari', 'apple2', 'pc286', 'fes_pr_')
+        persona_words = ('pc386', 'zx81', '486', 'pong', 'riscv', 'spectrum', 'c64', 'atari', 'apple2', 'pc286', 'sg1000', 'coleco', 'sms', 'fes_pr_')
         self.assertEqual([path for path in static_full['source_inputs']
                           if any(word in path for word in persona_words)], [])
         other_execution = {'version': 2, 'toolchain': 'quartus', 'kernel': 'other-host'}
@@ -185,7 +185,7 @@ class ProducerUnitTests(unittest.TestCase):
         self.assertEqual(a, b)
         decoded = json.loads(a)
         self.assertEqual(decoded['parameters']['contract'], producer.CONTRACT)
-        self.assertEqual(decoded['parameters']['personas'], 'idle,zx81,486sx,pong,riscv,spectrum,c64,pcxt,atari_st,apple2,pc286')
+        self.assertEqual(decoded['parameters']['personas'], 'idle,zx81,486sx,pong,riscv,spectrum,c64,pcxt,atari_st,apple2,pc286,sg1000,coleco,sms')
         closure = set(decoded['source_inputs'])
         from boards.de25nano.pc386 import build as pc386_build
         from boards.de25nano.zx81 import firmware as zx81_firmware
@@ -224,12 +224,12 @@ class ProducerUnitTests(unittest.TestCase):
             'boards/de25nano/hdmi_pr_shell/persona_spectrum_b2.sdc',
             'boards/de25nano/spectrum/derive.py',
             'boards/de25nano/shared-rtl/fes_firmware_upload.v',
-            'boards/de25nano/shared-rtl/fes_spectrum_firmware_rom.v',
+            'boards/de25nano/spectrum/fes_spectrum_firmware_rom.v',
             'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh',
             'cores/fes-spectrum/rtl/spectrum_machine.sv',
             'cores/fes-spectrum/rtl/spectrum_ula.sv',
             'cores/fes-spectrum/rtl/spectrum_video.v',
-            'cores/fes-zx81/expansions/zonx_ay.v',
+            'cores/fes-common/rtl/ay/zonx_ay.v',
             'boards/de25nano/hdmi_pr_shell/c64_pr_disk_store.v',
             'boards/de25nano/hdmi_pr_shell/persona_c64_wrapper.v',
             'boards/de25nano/hdmi_pr_shell/persona_c64_b2.sdc',
@@ -282,6 +282,17 @@ class ProducerUnitTests(unittest.TestCase):
             'cores/fes-pc286/rtl/pc286_system.sv',
             'cores/fes-pc286/firmware.lock',
             'scripts/pc286_pipeline.py',
+            'boards/de25nano/hdmi_pr_shell/persona_sg1000_wrapper.v',
+            'boards/de25nano/producers/hdmi_pr_personas/persona_sg1000.py',
+            'cores/fes-sg1000/rtl/sg1000_machine.sv',
+            'boards/de25nano/hdmi_pr_shell/persona_coleco_wrapper.v',
+            'boards/de25nano/producers/hdmi_pr_personas/persona_coleco.py',
+            'cores/fes-coleco/rtl/coleco_machine.sv',
+            'cores/fes-coleco/rtl/coleco_reset_rom.hex',
+            'boards/de25nano/hdmi_pr_shell/persona_sms_wrapper.v',
+            'boards/de25nano/producers/hdmi_pr_personas/persona_sms.py',
+            'cores/fes-sms/rtl/sms_machine.sv',
+            'cores/fes-sms/rtl/sms_vdp.sv',
         ):
             self.assertIn(required, closure)
         with self.assertRaises(BuildError):
@@ -931,6 +942,44 @@ class ProducerUnitTests(unittest.TestCase):
                     capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+
+        import importlib.util
+        for pid, folder, top_name in (
+            ('sg1000', 'fes_sg1000', 'hdmi_pr_realcore_slot_sg1000'),
+            ('coleco', 'fes_coleco', 'hdmi_pr_realcore_slot_coleco'),
+            ('sms', 'fes_sms', 'hdmi_pr_realcore_slot_sms'),
+        ):
+            with self.subTest(file=f'persona_{pid}_wrapper.v'):
+                spec = importlib.util.spec_from_file_location(
+                    f'test_lint_{pid}',
+                    MISTEROSS / f'boards/de25nano/producers/hdmi_pr_personas/persona_{pid}.py',
+                )
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                with tempfile.TemporaryDirectory() as temp:
+                    stage_root = Path(temp)
+                    qsf = mod.stage_sources(stage_root, stage_root / 'out')
+                    p_dir = stage_root / folder
+                    rtl_files = [
+                        str(p_dir / line.split(f'{folder}/', 1)[1])
+                        for line in qsf.splitlines()
+                        if f'{folder}/' in line and line.endswith(('.sv', '.v'))
+                    ]
+                    res = subprocess.run(
+                        [
+                            'verilator', *lint_config(), '--lint-only', '-Wall',
+                            '-Wno-DECLFILENAME', '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL',
+                            '-Wno-UNUSEDPARAM', '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND',
+                            '-Wno-BLKSEQ', '-Wno-CASEINCOMPLETE', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
+                            f'-I{p_dir}',
+                            '-DQUARTUS=1',
+                            '--top-module', top_name,
+                            *rtl_files,
+                        ],
+                        cwd=stage_root,
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
 
     def test_pr_core_bridge_registered_waitrequest_and_bounds_sim(self):
         if shutil.which('verilator') is None:
@@ -2919,6 +2968,9 @@ int main(int argc, char** argv) {
             derive, (MISTEROSS / 'cores/fes-pc386/rtl/pc386_presenter.sv').read_bytes()
         )
         derived_map = {
+            'cores/fes-common/rtl/fes_computer_mailbox.v': p286.retarget_pr_computer_mailbox(
+                (MISTEROSS / 'boards/de25nano/shared-rtl/fes_computer_mailbox.v').read_bytes()
+            ),
             'cores/fes-common/rtl/fes_computer_storage.v': storage_derived,
             'cores/fes-pc386/rtl/pc386_ata.sv': ata_derived,
             'cores/fes-pc386/rtl/pc386_rtc.sv': rtc_derived,
@@ -3137,6 +3189,245 @@ int main(int argc, char** argv) {
             )
             self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
             self.assertIn('PASS pc286_pr_slot', res.stdout)
+
+    def test_sg1000_coleco_sms_pr_slots_sim(self):
+        if shutil.which('verilator') is None:
+            self.skipTest('verilator unavailable')
+        import importlib.util
+
+        def load_py(path: Path, name: str):
+            spec = importlib.util.spec_from_file_location(name, path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        cases = (
+            ('sg1000', 'fes_sg1000', 'hdmi_pr_realcore_slot_sg1000', '0xc003000cu', '0x4546u', '0x3153u', 3, '0x0036u', False,
+             MISTEROSS / 'cores/fes-sg1000/diagnostic/generate.py'),
+            ('coleco', 'fes_coleco', 'hdmi_pr_realcore_slot_coleco', '0xc003000du', '0x4546u', '0x3153u', 3, '0x007eu', False,
+             MISTEROSS / 'cores/fes-coleco/diagnostic/generate.py'),
+            ('sms', 'fes_sms', 'hdmi_pr_realcore_slot_sms', '0xc003000eu', '0x4546u', '0x3153u', 2, '0x001fu', True,
+             MISTEROSS / 'cores/fes-sms/diagnostic/generate.py'),
+        )
+        for pid, folder, top_name, pr_id, magic0, magic1, abi_tag, want_caps, use_stream, diag_path in cases:
+            with self.subTest(persona=pid):
+                diag_mod = load_py(diag_path, f'diag_{pid}')
+                rom = diag_mod.cartridge()
+                mod = load_py(MISTEROSS / f'boards/de25nano/producers/hdmi_pr_personas/persona_{pid}.py', f'sim_{pid}')
+                rom_bytes = ', '.join(f'0x{b:02x}' for b in rom)
+                use_stream_str = 'true' if use_stream else 'false'
+                tb_src = f'''
+#include "V{top_name}.h"
+#include "verilated.h"
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <set>
+
+static void fail(const char* msg, std::uint64_t tick) {{
+    std::fprintf(stderr, "FAIL[{pid}] tick=%llu: %s\\n", static_cast<unsigned long long>(tick), msg);
+    std::exit(1);
+}}
+
+static std::uint32_t ieee_crc32(const std::uint8_t* data, std::size_t n) {{
+    std::uint32_t c = 0xffffffffu;
+    for (std::size_t i = 0; i < n; ++i) {{
+        c ^= data[i];
+        for (int b = 0; b < 8; ++b) c = (c & 1u) ? ((c >> 1) ^ 0xedb88320u) : (c >> 1);
+    }}
+    return c ^ 0xffffffffu;
+}}
+
+int main(int argc, char** argv) {{
+    Verilated::commandArgs(argc, argv);
+    auto* top = new V{top_name};
+    std::uint64_t tick = 0;
+    std::uint32_t pix_phase = 0;
+    const std::uint8_t kRom[] = {{ {rom_bytes} }};
+    const std::size_t kRomLen = sizeof(kRom);
+
+    top->clk = 0;
+    top->pixel_clk = 0;
+    top->reset = 1;
+    top->pixel_reset_n = 0;
+    top->pr_req = 0;
+    top->pr_address = 0;
+    top->gpo = 0;
+    top->win_grant_valid = 0;
+    top->win_waitrequest = 0;
+    for (int i = 0; i < 4; ++i) top->win_readdata[i] = 0;
+    top->win_readdatavalid = 0;
+    top->win_writeresponsevalid = 0;
+
+    auto step_clk = [&](int n) {{
+        for (int i = 0; i < n; ++i) {{
+            pix_phase += 7425u;
+            bool adv_pix = (pix_phase >= 10000u);
+            if (adv_pix) pix_phase -= 10000u;
+            top->clk = 1;
+            if (adv_pix) top->pixel_clk = 1;
+            top->eval();
+            top->clk = 0;
+            if (adv_pix) top->pixel_clk = 0;
+            top->eval();
+            ++tick;
+        }}
+    }};
+
+    step_clk(20);
+    top->reset = 0;
+    top->pixel_reset_n = 1;
+    step_clk(16);
+
+    top->pr_req = 1;
+    top->pr_address = 0;
+    step_clk(1);
+    top->pr_req = 0;
+    bool got_valid = false;
+    std::uint32_t got_id = 0;
+    for (int i = 0; i < 8; ++i) {{
+        step_clk(1);
+        if (top->pr_rsp_valid) {{
+            got_valid = true;
+            got_id = top->pr_rsp_data;
+            break;
+        }}
+    }}
+    if (!got_valid || got_id != {pr_id})
+        fail("PR persona ID mismatch", tick);
+
+    std::uint32_t req_bit = 0;
+    auto gp = [&](std::uint8_t op, std::uint8_t idx, std::uint16_t arg) -> std::uint16_t {{
+        req_bit ^= 0x80000000u;
+        top->gpo = req_bit | (static_cast<std::uint32_t>(op) << 24) |
+                   (static_cast<std::uint32_t>(idx) << 16) | arg;
+        for (int i = 0; i < 64; ++i) {{
+            step_clk(1);
+            std::uint32_t obs = top->gpi;
+            if ((obs & 0x00800000u) == (req_bit ? 0x00800000u : 0u)) {{
+                if ((obs & 0x00400000u) != 0u) fail("GP command error response", tick);
+                return static_cast<std::uint16_t>(obs & 0xffffu);
+            }}
+        }}
+        fail("GP command timed out", tick);
+        return 0;
+    }};
+
+    if (gp(1, 0, 0) != {magic0} || gp(1, 1, 0) != {magic1}) fail("GP magic mismatch", tick);
+    if (gp(1, 4, 0) != {abi_tag}) fail("ABI tag mismatch", tick);
+    if (gp(1, 7, 0) != {want_caps}) fail("capabilities mismatch", tick);
+
+    gp(2, 0, 0); // HoldReset
+    if ({use_stream_str}) {{
+        std::uint32_t crc = ieee_crc32(kRom, kRomLen);
+        std::uint16_t hdr[4] = {{
+            static_cast<std::uint16_t>(kRomLen),
+            static_cast<std::uint16_t>(kRomLen >> 16),
+            static_cast<std::uint16_t>(crc),
+            static_cast<std::uint16_t>(crc >> 16),
+        }};
+        for (std::uint8_t idx = 0; idx < 4; ++idx) gp(8, idx, hdr[idx]);
+        for (std::size_t off = 0; off < kRomLen; off += 512) {{
+            std::size_t len = (kRomLen - off < 512) ? (kRomLen - off) : 512;
+            gp(9, 0, static_cast<std::uint16_t>(off));
+            gp(9, 1, static_cast<std::uint16_t>(off >> 16));
+            gp(9, 2, static_cast<std::uint16_t>(len));
+            for (std::size_t b = 0; b < len; b += 2) {{
+                std::uint16_t w = static_cast<std::uint16_t>(kRom[off + b]) |
+                    ((b + 1 < len) ? static_cast<std::uint16_t>(kRom[off + b + 1]) << 8 : 0u);
+                gp(10, static_cast<std::uint8_t>(b / 2), w);
+            }}
+        }}
+        gp(11, 0, 0); // StreamCommit
+    }} else {{
+        gp(4, 0, static_cast<std::uint16_t>(kRomLen)); // MediaBegin
+        for (std::size_t off = 0; off + 1 < kRomLen; off += 2) {{
+            std::uint16_t w = static_cast<std::uint16_t>(kRom[off]) |
+                (static_cast<std::uint16_t>(kRom[off + 1]) << 8);
+            gp(5, 0, w);
+        }}
+        if (kRomLen & 1u) gp(5, 1, kRom[kRomLen - 1]);
+        gp(6, 0, 0); // MediaCommit
+    }}
+    gp(2, 0, 1); // Release
+
+    // Clear-VRAM warmup (~715k Z80 cycles at 3.58 MHz ~= 20M 100 MHz ticks) before display enable.
+    step_clk(22000000);
+
+    std::size_t de_seen = 0, nonzero_px = 0;
+    std::set<std::uint32_t> colors;
+    bool vs_seen = false, hs_seen = false;
+    for (std::uint64_t step = 0; step < 4000000ull; ++step) {{
+        pix_phase += 7425u;
+        bool adv_pix = (pix_phase >= 10000u);
+        if (adv_pix) pix_phase -= 10000u;
+        top->clk = 1;
+        if (adv_pix) top->pixel_clk = 1;
+        top->eval();
+        if (adv_pix && top->video_active) {{
+            std::uint32_t mv = top->machine_video;
+            bool vs = (mv >> 26) & 1u;
+            bool hs = (mv >> 25) & 1u;
+            bool de = (mv >> 24) & 1u;
+            std::uint32_t rgb = mv & 0xffffffu;
+            if (vs) vs_seen = true;
+            if (hs) hs_seen = true;
+            if (de) {{
+                ++de_seen;
+                colors.insert(rgb);
+                if (rgb != 0u) ++nonzero_px;
+            }}
+        }}
+        top->clk = 0;
+        if (adv_pix) top->pixel_clk = 0;
+        top->eval();
+    }}
+    if (!vs_seen || !hs_seen || de_seen < 900000 || colors.size() < 3 || nonzero_px < 10000) {{
+        std::fprintf(stderr, "FAIL[{pid}] video vs=%d hs=%d de=%zu colors=%zu nz=%zu\\n",
+            vs_seen, hs_seen, de_seen, colors.size(), nonzero_px);
+        return 1;
+    }}
+    std::printf("PASS {pid}_pr_slot id=%#x caps=%#x de=%zu colors=%zu nz=%zu\\n",
+        {pr_id}, {want_caps}, de_seen, colors.size(), nonzero_px);
+    delete top;
+    return 0;
+}}
+'''
+                with tempfile.TemporaryDirectory() as temp:
+                    work = Path(temp)
+                    qsf = mod.stage_sources(work, work / 'out')
+                    p_dir = work / folder
+                    rtl_files = [
+                        str(p_dir / line.split(f'{folder}/', 1)[1])
+                        for line in qsf.splitlines()
+                        if f'{folder}/' in line and line.endswith(('.sv', '.v'))
+                    ]
+                    tb_path = work / f'{pid}_tb.cpp'
+                    tb_path.write_text(tb_src, encoding='utf-8')
+                    build = subprocess.run(
+                        [
+                            'verilator', *lint_config(), '--cc', '--exe', '--build', '-O2', '-Wall',
+                            '-Wno-DECLFILENAME', '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL',
+                            '-Wno-UNUSEDPARAM', '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND',
+                            '-Wno-BLKSEQ', '-Wno-CASEINCOMPLETE', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
+                            f'-I{p_dir}',
+                            '-DQUARTUS=1',
+                            '--top-module', top_name,
+                            '--Mdir', str(work / f'obj-{pid}'),
+                            *rtl_files,
+                            str(tb_path),
+                        ],
+                        cwd=work,
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(build.returncode, 0, msg=build.stdout + build.stderr)
+                    res = subprocess.run(
+                        [str(work / f'obj-{pid}' / f'V{top_name}')],
+                        cwd=work,
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+                    self.assertIn(f'PASS {pid}_pr_slot', res.stdout)
 
 
 if __name__ == '__main__':

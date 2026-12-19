@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -210,4 +211,111 @@ func TestSetupUpdateStepFollowsRunningDownloads(t *testing.T) {
 	svc.snap.Jobs[0].Phase = "done"
 	svc.mu.Unlock()
 	wait("current")
+}
+
+// extendingBluetooth is a BluetoothController that can extend a window;
+// setup's calls run off the frame, so it locks.
+type extendingBluetooth struct {
+	mu      sync.Mutex
+	status  BluetoothStatus
+	extends []time.Duration
+	stops   int
+}
+
+func (f *extendingBluetooth) BluetoothStatus() BluetoothStatus {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.status
+}
+func (f *extendingBluetooth) StartBluetoothPairing(time.Duration) error { return nil }
+func (f *extendingBluetooth) ForgetBluetoothDevice(string) error        { return nil }
+func (f *extendingBluetooth) StopBluetoothPairing() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stops++
+	f.status.PairingActive = false
+	return nil
+}
+func (f *extendingBluetooth) ExtendBluetoothPairing(d time.Duration) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.extends = append(f.extends, d)
+	f.status.PairingActive = true
+	f.status.PairingRemaining = d
+	return nil
+}
+func (f *extendingBluetooth) counts() (int, int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.extends), f.stops
+}
+
+func waitSetupPairingIdle(t *testing.T, app *App) {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); app.setupPairingBusy.Load(); {
+		if time.Now().After(deadline) {
+			t.Fatal("setup pairing call never finished")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// While setup shows, a Bluetooth pairing window stays open so a pad,
+// keyboard or mouse in pairing mode just appears; it closes when setup
+// leaves the screen.
+func TestSetupKeepsABluetoothPairingWindowOpen(t *testing.T) {
+	bt := &extendingBluetooth{status: BluetoothStatus{DongleConnected: true}}
+	app := &App{bluetooth: bt}
+	now := time.Unix(1_700_000_000, 0)
+	app.keepSetupPairingLocked(now)
+	waitSetupPairingIdle(t, app)
+	if n, _ := bt.counts(); n != 1 || bt.extends[0] != setupPairingWindow {
+		t.Fatalf("setup did not open a window: %v", bt.extends)
+	}
+	app.keepSetupPairingLocked(now.Add(setupPairingAskEvery / 2))
+	app.keepSetupPairingLocked(now.Add(setupPairingAskEvery))
+	waitSetupPairingIdle(t, app)
+	if n, _ := bt.counts(); n != 1 {
+		t.Fatalf("setup asked again while plenty of the window was left: %d", n)
+	}
+	bt.mu.Lock()
+	bt.status.PairingRemaining = setupPairingRenewBelow - time.Second
+	bt.mu.Unlock()
+	app.keepSetupPairingLocked(now.Add(2 * setupPairingAskEvery))
+	waitSetupPairingIdle(t, app)
+	if n, _ := bt.counts(); n != 2 {
+		t.Fatalf("setup did not extend a closing window: %d", n)
+	}
+	// Setup off screen (ended, or Settings over it): the window setup
+	// opened closes, once, and is not reopened while Settings shows.
+	app.setup.step = -1
+	app.tickSetupLocked(now.Add(3 * setupPairingAskEvery))
+	waitSetupPairingIdle(t, app)
+	app.followSetupPairingLocked(now.Add(4*setupPairingAskEvery), false)
+	waitSetupPairingIdle(t, app)
+	if n, stops := bt.counts(); stops != 1 || n != 2 {
+		t.Fatalf("stops = %d (want 1), extends = %d (want 2)", stops, n)
+	}
+	// Back on screen, setup opens its window again.
+	app.followSetupPairingLocked(now.Add(5*setupPairingAskEvery), true)
+	waitSetupPairingIdle(t, app)
+	if n, _ := bt.counts(); n != 3 {
+		t.Fatalf("setup did not reopen its window: %d", n)
+	}
+
+	// Without an adapter, or with a stack that cannot extend, setup leaves
+	// Bluetooth alone.
+	none := &extendingBluetooth{}
+	app = &App{bluetooth: none}
+	app.keepSetupPairingLocked(now)
+	waitSetupPairingIdle(t, app)
+	if n, _ := none.counts(); n != 0 || app.setup.pairing {
+		t.Fatal("setup opened a window with no adapter")
+	}
+	plain := &fakeBluetoothController{status: BluetoothStatus{DongleConnected: true}}
+	app = &App{bluetooth: plain}
+	app.keepSetupPairingLocked(now)
+	if len(plain.starts) != 0 || app.setup.pairing {
+		t.Fatal("setup opened a window on a stack that cannot extend one")
+	}
 }

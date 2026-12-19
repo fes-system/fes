@@ -1,12 +1,13 @@
 # pc386 firmware
 
 The [FES AT and Super VGA BIOS](fes_at/README.md) pair builds from
-original GPL-3.0-only sources, including the fonts. The DE25 486SX and
-486DX package recipe links it by default. Select it with `--fes-bios`
-in the DE25 486 and Pentium simulators or the VGA, VBE and WfW machine
-suites.
+original GPL-3.0-only sources, including the fonts. Both the DE10 and
+DE25 486 package recipes (`fes.pc386`) link it by default, and
+`sim_fes_pc386.py` selects it by default across its suites (`--bochs-bios`
+selects the legacy Bochs BIOS and LGPL VGABios). Select FES AT/VGA with
+`--fes-bios` in the DE25 Pentium simulator.
 
-The DE10 pc386 and DE25 Pentium package recipes default to the locked
+The DE25 Pentium package recipe (`fes.pcp5`) defaults to the locked
 Bochs BIOS and LGPL VGABios below. See the [pc386 machine firmware design](../../../docs/pc386-machine-design.md#firmware)
 and [firmware builder](../../../scripts/build_pc386_firmware.py).
 

@@ -1448,7 +1448,7 @@ def _machine(spec=None, port_source=None, root=None):
     return PortMachine(recipe=recipe, directory=DIRECTORY, core_id=core_id, rom_id=None,
                        name=fields.get("name") or core_id, version=fields.get("version") or "unversioned",
                        descriptions={"port": fields.get("description") or "MiSTer core port " + core_id},
-                       interfaces=(INTERFACE,), model_profiles={"port": PROGRAMMING_PROFILE},
+                       interfaces=(INTERFACE,), programming_profile=PROGRAMMING_PROFILE,
                        guest_memory=getattr(selected, "GUEST_MEMORY", "core-block-ram"), shell=SHELL_INTERFACES)
 
 
