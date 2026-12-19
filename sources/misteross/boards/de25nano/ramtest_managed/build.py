@@ -90,8 +90,10 @@ def sdram_timing(model=None):
         if (sweep["phase_steps"] % 8 or sweep["phase_steps"] > 256 or sweep["phase_steps"] // 8 > 32 or
                 sweep["clock_min"] < entry["cas"] or sweep["clock_max"] - sweep["clock_min"] > 3 or entry["capture_ps"]):
             raise ValueError(f"RAM Tester {model}: sweep settings out of range")
+        access, hold = READ_WINDOW_PS[entry["cas"]]
         return {"clk_ps": entry["clk_ps"], "cas": entry["cas"], "read_sample_ps": None, "capture_ps": 0,
-                "powerup_cycles": -(-POWERUP_PS // entry["clk_ps"]), "sweep": dict(sweep)}
+                "powerup_cycles": -(-POWERUP_PS // entry["clk_ps"]), "access_ps": access, "hold_ps": hold,
+                "sweep": dict(sweep)}
     clk, cas, sample, phase = entry["clk_ps"], entry["cas"], entry["read_sample_ps"], entry["capture_ps"]
     # The sample's phase after the machine clock: the chip edge that launches the word is
     # CAS - 0.5 clocks after the controller registers the READ.
@@ -169,6 +171,10 @@ def sweep_constraints(model, timing):
     return f"""# The {model} model's SDRAM read path (ramtest_managed/build.py). It sweeps its
 # read sample at run time (sweep_control.v): the capture clock (PLL output {CLOCKS.CAPTURE_OUTPUT}) starts in
 # phase with the machine clock and moves through the PLL's reconfiguration bus.
+# The DQ pins carry the chip's real read window (ISSI IS42/45VM16320G Rev. 0A,
+# Table 11, -6 grade): at CAS latency {timing['cas']}, tAC <= {timing['access_ps'] / 1000:.3f} ns and tOH >= {timing['hold_ps'] / 1000:.3f} ns.
+set_input_delay -clock DRAM_CLK -max {timing['access_ps'] / 1000:.3f} $sdram_data
+set_input_delay -clock DRAM_CLK -min {timing['hold_ps'] / 1000:.3f} $sdram_data
 set sdram_capture_clock [get_pins {{fes_machine_pll|machine_pll|tennm_ph2_iopll|out_clk[{CLOCKS.CAPTURE_OUTPUT}]}}]
 if {{[get_collection_size $sdram_capture_clock] != 1}} {{error "DE25 RAM Tester SDRAM capture clock changed"}}
 set sdram_capture [get_registers "${{base}}|sdram|*phy|dq_capture\\[*\\]"]
@@ -187,6 +193,11 @@ set sdram_handoff [get_registers "${{base}}|sdram|*phy|rise_q\\[*\\] ${{base}}|s
 if {{[get_collection_size $sdram_handoff] != 32}} {{error "DE25 RAM Tester SDRAM handoff registers changed"}}
 set_max_delay -from $sdram_capture -to $sdram_handoff {quarter:.3f}
 set_min_delay -from $sdram_capture -to $sdram_handoff 0.000
+# The PLL reconfiguration bus has its own reset release (phase_release), so no
+# net drives both its asynchronous clear and the SDRAM controller's enables.
+set phase_release [get_pins -compatibility_mode -nocase -nowarn "${{base}}|phase_release\\[*\\]|aclr ${{base}}|phase_release\\[*\\]|clrn"]
+if {{[get_collection_size $phase_release] != 2}} {{error "DE25 RAM Tester PLL reconfiguration release endpoints changed"}}
+set_false_path -to $phase_release
 # The sweep's result: a level into a two-stage pixel-clock synchronizer whose
 # first D pin alone is cut, and a {2 * cells + 61}-bit result held from that level's
 # rise until reset, kept to the held-bundle bounds of ramtest-clocks.sdc.
