@@ -3059,6 +3059,14 @@ int main(int argc, char** argv) {
 
         derive = load_mod('boards/de25nano/pc386/derive.py', 'test_pc386_derive_retarget')
         p486 = load_mod('boards/de25nano/producers/hdmi_pr_personas/persona_486sx.py', 'test_persona_486sx')
+        p486_roots = p486.source_roots()
+        for required in (
+            'cores/fes-pc386/firmware/fes_at/roms.lock',
+            'cores/fes-pc386/firmware/fes_at/bios.asm',
+            'cores/fes-pc386/firmware/fes_at/vga.asm',
+        ):
+            self.assertIn(required, p486_roots)
+        self.assertNotIn('scripts/build_pc386_firmware.py', p486_roots)
         machine_486 = p486._retarget_pr_machine(
             derive, (MISTEROSS / 'cores/fes-pc386/rtl/pc386_machine.sv').read_bytes()
         )
