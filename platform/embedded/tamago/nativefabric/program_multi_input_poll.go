@@ -16,6 +16,10 @@ import (
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
+func isTransientPRShellInputErr(prActive bool, err error) bool {
+	return prActive && (errors.Is(err, ErrProgramBusy) || errors.Is(err, ErrProgramSession))
+}
+
 func (p *ProgramMultiInputPlatform) serviceMenuInput(ctx context.Context) error {
 	if !p.operation.TryLock() {
 		return ErrProgramBusy
@@ -108,7 +112,11 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	if v.State != ProgramReady && v.State != ProgramRunning {
 		return nil, nil
 	}
+	if b.service.PRShellBusy() {
+		return nil, nil
+	}
 	prRunning, prGen, prABI, prCaps := b.service.PRShellInputState()
+	prevPRActive, prevPRGen := p.prActive, p.prGen
 	gameplay := v.State == ProgramRunning || prRunning
 	boundaryChanged := p.boundary != b.inputBoundary || p.mode != v.State || p.generation != v.Generation || p.prActive != prRunning || p.prGen != prGen
 	if boundaryChanged {
@@ -159,6 +167,10 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.prUseKeyEvents = prABI == cg.FesComputerABIID && prCaps&cg.FesComputerCapabilityKeyboardEvents != 0
 		if boundaryChanged {
 			if err := b.service.PRShellNeutralizeInput(ctx); err != nil {
+				if isTransientPRShellInputErr(true, err) {
+					p.prActive, p.prGen = prevPRActive, prevPRGen
+					return nil, nil
+				}
 				b.inputFault = err
 				return nil, err
 			}
@@ -286,6 +298,9 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			for _, edge := range edgeBuf[:edgeCount] {
 				if edge.Pressed && edge.Usage == 0x29 && edge.Modifiers&0x11 != 0 && edge.Modifiers&0x44 != 0 {
 					if err := p.neutralizeCore(ctx); err != nil {
+						if isTransientPRShellInputErr(p.prActive, err) {
+							return events, nil
+						}
 						b.inputFault = err
 						return nil, err
 					}
@@ -296,6 +311,9 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 				}
 				if (p.multiMedia || p.sessionDisplayCapable) && edge.Pressed && (edge.Usage == 0x45 || (edge.Usage == 0x10 && edge.Modifiers&0x11 != 0 && edge.Modifiers&0x44 != 0)) {
 					if err := p.neutralizeCore(ctx); err != nil {
+						if isTransientPRShellInputErr(p.prActive, err) {
+							return events, nil
+						}
 						b.inputFault = err
 						return nil, err
 					}
@@ -308,11 +326,15 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			if p.returnRequested || mediaPickerRequested {
 				continue
 			}
-			p.kbRows = bootReportToRows(rep)
-			if err := p.writeCoreRows(ctx, combineRows(p.kbRows, p.padRows)); err != nil {
+			nextKBRows := bootReportToRows(rep)
+			if err := p.writeCoreRows(ctx, combineRows(nextKBRows, p.padRows)); err != nil {
+				if isTransientPRShellInputErr(p.prActive, err) {
+					return events, nil
+				}
 				b.inputFault = err
 				return nil, err
 			}
+			p.kbRows = nextKBRows
 			p.coreKB = next
 			continue
 		}
@@ -407,6 +429,9 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			}
 			if homeOrCombo && !p.prevHome {
 				if err := p.neutralizeCore(ctx); err != nil {
+					if isTransientPRShellInputErr(p.prActive, err) {
+						return events, nil
+					}
 					b.inputFault = err
 					return nil, err
 				}
@@ -419,16 +444,23 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			p.rawCtrlPorts = upd.Ports
 			if p.nativeControllers {
 				if err := p.writeControllerPorts(ctx, p.effectiveControllerPortsFromStates(p.rawCtrlPorts, states)); err != nil {
+					if isTransientPRShellInputErr(p.prActive, err) {
+						return events, nil
+					}
 					b.inputFault = err
 					return nil, err
 				}
 				continue
 			}
-			p.padRows = p.effectiveCoreRowsFromStates(upd.State, states)
-			if err := p.writeCoreRows(ctx, combineRows(p.kbRows, p.padRows)); err != nil {
+			nextPadRows := p.effectiveCoreRowsFromStates(upd.State, states)
+			if err := p.writeCoreRows(ctx, combineRows(p.kbRows, nextPadRows)); err != nil {
+				if isTransientPRShellInputErr(p.prActive, err) {
+					return events, nil
+				}
 				b.inputFault = err
 				return nil, err
 			}
+			p.padRows = nextPadRows
 			continue
 		}
 
@@ -482,17 +514,23 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		if gameplay && !p.overlayFocused && p.padArmed && !p.returnRequested && len(live) > 0 {
 			if p.nativeControllers {
 				if err := p.writeControllerPorts(ctx, p.effectiveControllerPortsFromStates(p.rawCtrlPorts, live)); err != nil {
+					if isTransientPRShellInputErr(p.prActive, err) {
+						return events, nil
+					}
 					b.inputFault = err
 					return nil, err
 				}
 			} else if p.hasActivePadProfile(live) {
 				nextRows := p.effectiveCoreRowsFromStates(usb.GamepadState{Hat: -1}, live)
 				if nextRows != p.padRows {
-					p.padRows = nextRows
-					if err := p.writeCoreRows(ctx, combineRows(p.kbRows, p.padRows)); err != nil {
+					if err := p.writeCoreRows(ctx, combineRows(p.kbRows, nextRows)); err != nil {
+						if isTransientPRShellInputErr(p.prActive, err) {
+							return events, nil
+						}
 						b.inputFault = err
 						return nil, err
 					}
+					p.padRows = nextRows
 				}
 			}
 		}
@@ -538,6 +576,9 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 					err = b.service.MouseRelative(ctx, p.session, upd.DX, upd.DY, upd.Buttons)
 				}
 				if err != nil {
+					if isTransientPRShellInputErr(p.prActive, err) {
+						return events, nil
+					}
 					b.inputFault = err
 					return nil, err
 				}
@@ -555,6 +596,9 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 
 	if p.prActive && p.prUseKeyEvents && !p.overlayFocused && !p.returnRequested {
 		if _, err := b.service.PRShellServiceKeyboard(ctx); err != nil {
+			if isTransientPRShellInputErr(true, err) {
+				return events, nil
+			}
 			b.inputFault = err
 			return nil, err
 		}

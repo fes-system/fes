@@ -289,11 +289,13 @@ func (p *programService) hdmiPrShellSwitchLocked(
 	st.Supported = true
 	desc, hasDesc := session.ActiveDescriptor()
 	_, caps32, capsOK := session.ActiveCaps()
+	nowRunning := st.Active && !st.Poisoned && st.CoreRunning && hasDesc && capsOK
 	p.viewMu.Lock()
 	if st.PackageID == "" {
 		st.PackageID = p.prShellPackageID
 	}
-	if err == nil && st.CoreRunning && hasDesc && capsOK {
+	changed := err == nil || p.prShellRunning != nowRunning || (nowRunning && (p.prShellDesc.Build.ID != desc.Build.ID || p.prShellCaps != caps32))
+	if nowRunning {
 		p.prShellRunning = true
 		p.prShellDesc = desc
 		p.prShellCaps = caps32
@@ -302,7 +304,9 @@ func (p *programService) hdmiPrShellSwitchLocked(
 		p.prShellDesc = corepackage.Descriptor{}
 		p.prShellCaps = 0
 	}
-	p.prShellGen++
+	if changed {
+		p.prShellGen++
+	}
 	p.viewMu.Unlock()
 	if err != nil {
 		return st, prShellSessionAPIError(err)
@@ -316,14 +320,26 @@ func (p *programService) hdmiPrShellStopToIdleLocked(ctx context.Context, sessio
 	}
 	st, err := session.StopToIdle(ctx)
 	st.Supported = true
+	desc, hasDesc := session.ActiveDescriptor()
+	_, caps32, capsOK := session.ActiveCaps()
+	nowRunning := st.Active && !st.Poisoned && st.CoreRunning && hasDesc && capsOK
 	p.viewMu.Lock()
 	if st.PackageID == "" {
 		st.PackageID = p.prShellPackageID
 	}
-	p.prShellRunning = false
-	p.prShellDesc = corepackage.Descriptor{}
-	p.prShellCaps = 0
-	p.prShellGen++
+	changed := err == nil || p.prShellRunning != nowRunning || (nowRunning && (p.prShellDesc.Build.ID != desc.Build.ID || p.prShellCaps != caps32))
+	if nowRunning {
+		p.prShellRunning = true
+		p.prShellDesc = desc
+		p.prShellCaps = caps32
+	} else {
+		p.prShellRunning = false
+		p.prShellDesc = corepackage.Descriptor{}
+		p.prShellCaps = 0
+	}
+	if changed {
+		p.prShellGen++
+	}
 	p.viewMu.Unlock()
 	if err != nil {
 		return st, prShellSessionAPIError(err)
@@ -351,6 +367,12 @@ func (p *programService) hdmiPrShellShutdownLocked(ctx context.Context, s *Progr
 	p.publish(view)
 
 	if err := session.Shutdown(ctx); err != nil {
+		p.viewMu.Lock()
+		p.prShellRunning = false
+		p.prShellDesc = corepackage.Descriptor{}
+		p.prShellCaps = 0
+		p.prShellGen++
+		p.viewMu.Unlock()
 		opErr = p.fail(err)
 		return session.Status(), prShellSessionAPIError(err)
 	}
@@ -598,6 +620,11 @@ func (s *ProgramService) prShellCoreStatus() (corepackage.Descriptor, string, ui
 		return corepackage.Descriptor{}, "", 0, 0, false
 	}
 	return p.prShellDesc, p.prShellPackageID, p.prShellCaps, p.prShellGen, true
+}
+
+// PRShellBusy reports whether a PR-shell lifecycle transition currently holds the service.
+func (s *ProgramService) PRShellBusy() bool {
+	return s != nil && s.state != nil && s.state.prShellBusy.Load()
 }
 
 // PRShellInputState returns a non-blocking snapshot of the active PR-shell persona
