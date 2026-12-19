@@ -488,7 +488,9 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 
 	httpCli := &http.Client{Transport: ep}
 	baseURL, _ := url.Parse("http://native.invalid")
-	client := targetclient.NewClient(baseURL, cfg.Token, httpCli)
+	lease := targetclient.NewKitLease(baseURL, cfg.Token, httpCli, "test@host", "mister-shell")
+	defer func() { _ = lease.Close(context.Background()) }()
+	client := targetclient.NewClient(baseURL, cfg.Token, httpCli).WithKitLease(lease)
 
 	// 1. Capabilities advertises de25-mister-shell-v1 + fes.mister-shell 1.3.
 	capReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://native.invalid/v1/capabilities", nil)
@@ -534,6 +536,7 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 		strings.NewReader(`{"action":"start","mode":"beam","scale":"bilinear","crt":"none","stripes":8}`))
 	cpuReq.Header.Set("Authorization", "Bearer "+cfg.Token)
 	cpuReq.Header.Set("Content-Type", "application/json")
+	cpuReq.Header.Set(agentapi.KitLeaseHeader, lease.CurrentToken())
 	protocol.DevelopmentMediaBinding{PackageID: pkgID, Generation: st.CorePackage.Generation}.SetHeaders(cpuReq.Header)
 	cpuResp, err := httpCli.Do(cpuReq)
 	if err != nil || cpuResp.StatusCode != http.StatusOK {
@@ -561,6 +564,7 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 	msReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid/v1/development/media-stream", bytes.NewReader(rom))
 	msReq.Header.Set("Authorization", "Bearer "+cfg.Token)
 	msReq.Header.Set("Content-Type", "application/octet-stream")
+	msReq.Header.Set(agentapi.KitLeaseHeader, lease.CurrentToken())
 	protocol.DevelopmentMediaBinding{PackageID: pkgID, Generation: st.CorePackage.Generation}.SetHeaders(msReq.Header)
 	msResp, err := httpCli.Do(msReq)
 	if err != nil || msResp.StatusCode != http.StatusOK {

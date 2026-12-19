@@ -396,7 +396,8 @@ Both models' board builds select `response-fifo-memory-blocks-v1`
 machine boards do not). Platform Designer generates two FIFOs on the memory
 path with register storage: the F2SDRAM adapter's AXI agent holds each pending
 write's command packet (16 entries, with a 16-entry read FIFO beside it), and
-the agent in front of `fes_mem_cdc` holds one entry per pending read (193).
+the agent in front of `fes_mem_cdc` (on older non-minimal builds) or the
+scanout read path holds one entry per pending read (193).
 After generation and the shared FIFO reset derivation, `machine/board.py` sets
 `USE_MEMORY_BLOCKS` on those two instances' parameter lists and changes nothing
 else, so the compiled project differs from Platform Designer's output in those
@@ -432,141 +433,20 @@ standard computer core at a 100 MHz system clock with unrelated 74.25 MHz pixels
 The latter uses a modeled DE10 DDR adapter to exercise the shared display plane;
 it does not qualify the DE25 allocation/transport adapters or a DE25 RBF.
 
-`boards/de25nano/zx81-hps/fes_de25_zx81_standard.v` connects that shared core
-to the extracted atomic `fes_de25_computer_transport` and allocated session
-adapter. It selects the 100 MHz guest fraction and disables the DE10 reserved
-window. System and pixel reset releases are separate board-owned inputs; HDMI
-readiness must be pixel-qualified. PCM samples and the standard expansion bus
-remain explicit board outputs. The expansion conduit explicitly associates with
-the system clock and system reset and exports `bus_reset` in that domain, using the same hold term supplied to the shared core
-plus its execution reset. It therefore includes transport failure and expansion
-freeze, independently of the software HOLD bit. The expansion simulation uses
-this public reset to fence its registered bus and checks equivalence to the
-actual private machine reset on every evaluation. Transport faults hold the machine and stop the
-allocated scanout through its sticky clock-fault path. The reduced wrapper uses
-the same extracted transport; its readiness CDC timing endpoints include the
-new instance hierarchy, with the same two-stage chain and first-stage-only cut.
-
-`zx81-hps/sim.py --bench standard` combines the actual standard core, atomic
-register path and allocated display RTL. Its diagnostic ROM/internal16K model
-checks real CPU writes and retained RAM across kernel-only display publication,
-drain, new grant bases and sequence restart. It reuses the allocated frame bench;
-`--bench all` includes it. These simulations do not qualify a package. The
-canonical `boards/de25nano/producers/build_zx81_package.py` selects each model's stock internal
-RAM (1 KiB ZX81 and ZX80, 2 KiB TS1000, 16 KiB TS1500),
-and the explicit runtime profile uses the shared computer driver. The
-[dated native evidence](../../../../docs/validation/2026-11-04-de25-standard-zx81/README.md#native-lost-process-recovery)
-identifies its exact older sealed core; a rebuild with the new reset export
-needs its own fit and hardware evidence. Physical PR and ROM/persona composition
-remain open. The expansion simulation runs the actual `FesGpCoreDriver` over
-its DE25 atomic transport and the actual `De25PrControl` against the standard
-core, PR shell and empty/16K RAM personas. Its MMIO adapter only drives Avalon
-pins; shared clients own identification, Start/Quiesce and freeze/configure/resume.
-The captured runtime sources compile alongside the retained RTL. This diagnostic
-ROM test is not a BASIC or physical RAM-pack proof.
-
-`prepare_standard_component(output, revision)` in the existing ZX81-HPS builder
-stages a source-captured Qsys component. Its two Avalon slaves retain separate
-100 MHz computer and pixel-clock scanout interfaces, with independent reset
-releases, the read-only allocated memory master, video/PCM and expansion conduits.
-The expansion conduit carries the full machine reset as well as bus signals.
-Source and derived-file hashes accompany the component. Existing guarded M20K
-adaptations handle machine/tape/video RAM and the allocated reader; helpers run
-from the retained source tree. This prepares component files only. The canonical
-board recipe consumes it with the expansion socket disabled; exposing the reset
-does not select a PR partition or enable dynamic persona loading.
-
-The explicit experimental `link-proof` profile `zx81-standard` selects that same
-managed standard board with `expansion_socket=True`. Its default-off selection
-reuses the existing PR compiler and the canonical board's Linux DMA/display,
-HPS/EMIF/boot preservation and reset verifiers. The canonical package's default
-verifier still requires the socket disabled. An expected mode is supplied by the
-selected recipe, never inferred from a mutable preparation receipt.
-
-`link-proof/zx81-standard/bus.v` is the shared static registered boundary in the
-project and expansion simulation. It fences the whole packed bus with the
-public machine reset and captures persona responses. The project ties peek
-address bits to zero; the model drives them for read-only RAM observations.
-Every boundary FF, including constants, remains subject to existing synthesis
-and paired all-corner timing checks. The PR parent has its own exact generated
-source pin; the ten bridge/FIFO inputs retain their original pins. Only this PR
-profile permits the five exact Pro26.3 HPS defaults found in byte-identical IP
-from an independent internal16K generation control. Original HPS parameter
-deltas still require the existing closed managed-Linux policy. The generated
-PR-control aperture stays at
-peripheral offset `0x10700` and adds no DMA initiator. This new profile is
-unqualified: normal runtime builds keep physical PR dispatch disabled, and
-standalone composition does not provide normal FES admission. Independent fits,
-whole-board timing and physical acceptance remain required; internal16K audio
-clock exceptions do not apply to this profile.
-
-The standard PR base selects the same shared HPS-first split conversion as the
-normal Linux package producer. Its payload is the fabric `linux-boot.core.rbf`,
-with vendor-decoded POF0 identity and integrity checked against the compiled
-base and personas. HPS boot artifacts remain separate, unprogrammed candidates;
-the direct SOF-to-RBF boot phase is never selected as the Linux fabric payload.
-
-The PR profile registers its combined system-domain execution/fault mute
-before the audio synchronizer; the audit checks both incoming paths as well
-as the two synchronizer stages. The default internal16K wrapper is unchanged.
-The PR profile derives its shell SDC by replacing only the internal16K
-constant-PCM assertion with `pcm-clocks.sdc`. The default source remains
-unchanged. The mapped standard PCM is mono eight-bit data in bits14:7, with
-merged stereo register aliases. The PR constraints enumerate every physical
-payload register and all eight semantic bits, cut only the three control
-synchronizers' first-D inputs, and retain 10 ns net/data/skew/min-max bundle
-bounds. Its timing audit appends paired all-corner payload and interstage
-coverage to the existing boundary report. This supplies internal crossing
-checks; fitted numerical results and HDMI data-output timing remain required.
-
-The PR profile opts into retiring the exact ignored manual EMIF reference-clock
-declaration after the canonical managed-constraint source audit. The shared
-auditor derives and checks the complete file from the locked original and binds
-the generated-clock ownership in its receipt. The generated 6.000 ns clock
-continues to be required by both PR clock constraints and the fitted boundary
-audit. The ordinary internal16K constraint derivation stays unchanged; no
-timing exception or warning exemption is introduced.
+The legacy DE25 `fes_de25_zx81_standard.v` wrapper, `zx81-hps/build.py --standard-core`,
+`prepare_standard_component`, `standard-clocks.sdc`, `zx81-standard` link-proof
+profile, and `--static-expansion` producer have been retired; standalone DE25
+ZX81-family packages (`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`) build
+through `boards/de25nano/zx81-hps/min_build.py` and the Option-2 minimal-scanout
+CPU-HDMI (`FVI1`) path (`fes_de25_zx81_min_standard`).
 
 `fes_de25_audio.v` connects the standard coherent stereo PCM/I2S path to
 Terasic HDMI_ASx4's separate `av_pll`, using `CLOCK1_50`. The resource PLL
 requests 12.288 MHz from 50 MHz; its supplied integer dividers produce about
 12.2881356 MHz (nominal48k samples). Device-only R1-to-SCS retargeting preserves
 all clock parameters. Guest HOLD mutes samples without resetting the PLL or
-transfer handshake. The standard-board integration below includes this wrapper;
-audio pin/timing, transmitter integration and native capture remain unqualified.
-
-`zx81-hps/build.py --standard-core` extends the managed allocated-display GHRD
-with the standard ZX81 component at computer offset `0x10300`, preserving the
-scanout guard at `0x10200`, its read-only memory master, SID and crossing FIFOs.
-It captures the complete combined source closure before choosing the integration
-identity, exports PCM to the stock audio PLL and selects internal 16K RAM, as the
-standard DE10 base does without an expansion socket. The expansion bus is tied
-inactive until a persona is linked. `project` permits inspection; `generate`
-requires committed sources and checks the actual whole-GHRD handoff, slaves,
-clocks, resets, credits and managed initiator inventory. The canonical package
-producer separately requires complete timing and input-review evidence plus an
-independent matching RBF. A generated component or diagnostic build alone cannot
-admit a package. Existing scanout-only evidence cannot qualify machine, session
-display, audio or PR crossings added by another configuration.
-
-The standard board now selects `standard-clocks.sdc`, sourcing the same common
-board/fabric constraints with the standard memory-fault endpoints. A system
-register launches the sticky fault, and a pixel register launches drain
-completion before the two-stage return synchronizer. Five additional first-D
-crossings leave interstage and consumer paths timed. Display command/reply
-bundles keep 10 ns net/data/skew and min/max path bounds during their toggle
-round trips. The internal-16K base asserts that its unused PCM crossing is
-optimized away; a live sound persona cannot inherit this timing selection.
-Mapped and fitted validation, external timing admission and runtime acceptance
-remain separate requirements.
-
-The standard wrapper also registers pixel visibility before transport readiness
-crosses into the system clock. Its I2S outputs are generated clocks at MCLK/4
-and MCLK/256 from the serializer counter. Only this integration selects MLAB
-for generated bridge FIFOs of depth four or less; all clock/port/depth/latency
-parameters and the larger M20K response storage remain unchanged. The exact
-guarded derivation and fitted signoff are required; resource warnings are not
-waived by changing their thresholds.
+transfer handshake. Audio pin/timing, transmitter integration and native capture
+remain unqualified.
 
 The standard core's `HPS_DDR_WINDOW` parameter defaults to one for DE10. Setting
 it to zero leaves the session-display capability intact and clears only the
@@ -687,16 +567,6 @@ checks captured bytes and verifies the recorded Git revision. The audio-clock
 review helper selects the DE25 ZX81 hardware gate; it is a qualification input.
 Existing sealed artifacts retain their original identities. These producer
 changes require fresh fitting, independent reproduction and native acceptance.
-The same ZX81 producer accepts `--static-expansion` with explicit `--placement`
-and `--routing` regions. It uses the standard PR compiler and separate pre-IP
-computer/package and controller identities: the controller ID is a functional
-record input, while the computer exposes the resulting package build ID.
-Its compile-only candidate retains all three revisions and raw reports. Format5
-export requires every revision's complete numerical and whole-board signoff
-checks plus independently identical base, empty and 16K RBFs. Internal16K review
-receipts are refused for these revisions. Current raw findings still block
-export; partial-asset publication and physical PR acceptance remain open.
-This option never programs hardware and does not enable runtime static dispatch.
 
 The parent recipe registry selects this producer explicitly for
 `recipe_for("fes.menu", board="de25-nano")`; default lookup remains DE10.
@@ -722,10 +592,10 @@ recipe keeps its original reset constraints.
 Canonical MENU selects `minimal_scanout = true` (`fes_de25_min_scanout`): direct
 100 MHz `clk_sys` Avalon-MM control and 128-bit F2SDRAM read-master ports with
 an internal dual-clock 3-M20K pixel FIFO bridging `clk_sys` to the 74.25 MHz
-pixel clock. This removes the external `fes_ctrl_cdc` and `fes_mem_cdc`
-clock-crossing bridges and drops `fifo_reset_sharing` (`shared-fifo-reset-release-v2`
-remains only for non-minimal scanout builds and diagnostics that still
-instantiate those bridges). Canonical MENU also selects
+pixel clock. The legacy non-minimal `fes_de25_scanout.v` /
+`fes_de25_session_display.v` path and external `fes_ctrl_cdc` / `fes_mem_cdc`
+bridges have been retired (`shared-fifo-reset-release-v2` remains only for
+Dreamcast GD-ROM's `fes_gdrom_cdc` bridge). Canonical MENU also selects
 `menu_scanout_reset = first-lock-split-v1` (`output_reset.separate_scanout_reset`),
 splitting the first-lock scanout reset release from the `system_ack` clock
 enable in `fes_de25_scanout_board.v` so `first_lock_seen` does not drive both
@@ -1053,7 +923,7 @@ remain separate gates. No normal runtime profile is admitted by these models.
 
 `boards/de25nano/producers/build_mister_port_package.py` is the one producer
 every MiSTer port builds with (ADR 0011). Its options are the port's core id,
-fork and pinned commit from `config/ports.toml` in the FES parent. It fetches
+fork and pinned commit from `config/cores.toml` in the FES parent. It fetches
 the fork into the shared cache (`scripts/mister_port.py`), requires the pin on
 the fork's `fes` branch, exports the commit without upstream `sys/`, reads
 `fes/port.toml`, and requires the committed `fes/licenses.json` to equal a

@@ -15,6 +15,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/internal/bundledfirmware"
+	"github.com/fes-system/fes/sources/software/internal/startergame"
 )
 
 // Verify checks a published directory's canonical index.json, Ed25519 signature,
@@ -217,7 +218,35 @@ func verifyLocalBlobs(ctx context.Context, root *os.Root, idx corecatalog.IndexV
 			return 0, fmt.Errorf("firmware %s: %w", fw.ID, err)
 		}
 	}
+	for _, game := range idx.StarterGames {
+		if err := checkOne(game.URL, game.SHA256, game.Size); err != nil {
+			return 0, fmt.Errorf("starter game %s: %w", game.ID, err)
+		}
+		if strings.HasPrefix(game.URL, "https://") {
+			continue
+		}
+		raw, err := readRootRegularBounded(root, game.URL, corecatalog.MaxStarterGameArchive)
+		if err != nil {
+			return 0, fmt.Errorf("starter game %s: %w", game.ID, err)
+		}
+		if err := checkStarterGameArchive(raw, game); err != nil {
+			return 0, fmt.Errorf("starter game %s: %w", game.ID, err)
+		}
+	}
 	return len(checked), nil
+}
+
+func checkStarterGameArchive(raw []byte, entry corecatalog.StarterGameV2) error {
+	tmp, err := os.MkdirTemp("", "fes-starter-verify-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	game, err := startergame.Extract(raw, filepath.Join(tmp, entry.ID))
+	if err != nil {
+		return err
+	}
+	return game.MatchesEntry(entry)
 }
 
 func checkFirmwareArchive(raw []byte, entry corecatalog.FirmwareV2) error {

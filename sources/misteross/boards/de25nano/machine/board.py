@@ -146,8 +146,8 @@ def capture(spec, revision=None, *, model=None):
               BOARD + "zx81-hps/fes_de25_computer.v", BOARD + "zx81-hps/generated/fes_de25_computer.vh",
               BOARD + "zx81-hps/build.py", BOARD + "zx81/build.py", COMMON + "rtl/fes_display_cdc.v"}
     if is_window:
-        paths |= {BOARD + "pc386/generated/fes_de25_hps_window.vh",
-                  BOARD + "pc386/fes_de25_hps_window_control.v",
+        paths |= {BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
+                  BOARD + "shared-rtl/fes_de25_hps_window_control.v",
                   COMMON + "rtl/fes_hps_ddr_guard.v"}
     paths |= {COMMON + "rtl/" + name for name in ("fes_audio_output.v", "fes_audio_i2s.v")}
     paths |= {COMMON + "generated/" + name for name in
@@ -303,7 +303,7 @@ def connect_window_reset(top):
 
 def window_offset(sources):
     """The window control block's peripheral offset (fes.fabric.de25-hps-window)."""
-    text = sources[BOARD + "pc386/generated/fes_de25_hps_window.vh"].decode()
+    text = sources[BOARD + "shared-rtl/generated/fes_de25_hps_window.vh"].decode()
     values = re.findall(r"^`define FES_DE25_HPS_WINDOW_PERIPHERAL_OFFSET 32'h([0-9a-f]{8})$", text, re.M)
     if len(values) != 1:
         raise ValueError("missing generated window constant: PERIPHERAL_OFFSET")
@@ -385,7 +385,7 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     build_id = package_build_id or sha(json.dumps(
         {"sources": {name: sha(data) for name, data in sorted(sources.items())},
          "model": model, **({"external": external} if external else {})}, sort_keys=True).encode())[:32]
-    scanout.capture = lambda revision=None, *, minimal_scanout=False: sources.copy()
+    scanout.capture = lambda revision=None, *, minimal_scanout=True: sources.copy()
     observed = identity() if revision is None else {}
     selected_revision = revision or observed.get("base_revision", observed.get("fes_revision"))
     is_window = has_window(spec, model)
@@ -408,7 +408,6 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
         (project / name).write_bytes(data)
     # The standalone reader component definition is unused; its implementation
     # remains selected by the machine component's fileset.
-    (local / "fes_de25_scanout_hw.tcl").unlink()
     (local / "fes_de25_min_scanout_hw.tcl").unlink()
     script_path = project / "integrate-mailbox.tcl"
     script = script_path.read_text()

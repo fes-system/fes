@@ -13,7 +13,8 @@ This is the first PC/XT compile after #2481 (closing #2453). That change:
 - constrains the ADV7513 Rev. B video inputs to setup tVSU ≥ 1.8 ns and
   hold tVHLD ≥ 1.3 ns
   (`set_output_delay -max 1.800` / `-min -1.300` in
-  [`boards/de25nano/scanout/clocks.sdc`](../../../boards/de25nano/scanout/clocks.sdc)).
+  `boards/de25nano/scanout/clocks.sdc`, since retired in favor of
+  [`clocks_min.sdc`](../../../boards/de25nano/scanout/clocks_min.sdc)).
 
 The previous package's fit (`0f30e763…`,
 [record](../2026-11-29-de25-pcxt-reseal/README.md)) missed that hold by

@@ -8,7 +8,7 @@
 module pc386_mixer (
     input wire clk, reset,
     input wire request,
-    input wire signed [15:0] opl2, dsp_left, dsp_right,
+    input wire signed [15:0] opl2_left, opl2_right, dsp_left, dsp_right,
     input wire signed [15:0] cdda_left, cdda_right,
     input wire speaker,
     input wire [4:0] mix_master_l, mix_master_r,
@@ -52,11 +52,12 @@ module pc386_mixer (
 
     wire signed [17:0] mean_raw = negative ? -(18'(quotient[17:0])) : 18'(quotient[17:0]);
     wire signed [17:0] att_x = div_finish ? mean_raw :
-        (scale_phase == 3'd2 ? {{2{dsp_left[15]}}, dsp_left} :
+        (scale_phase == 3'd1 ? {{2{opl2_right[15]}}, opl2_right} :
+         scale_phase == 3'd2 ? {{2{dsp_left[15]}}, dsp_left} :
          scale_phase == 3'd3 ? {{2{dsp_right[15]}}, dsp_right} :
          scale_phase == 3'd4 ? {{2{cdda_left[15]}}, cdda_left} :
          scale_phase == 3'd5 ? {{2{cdda_right[15]}}, cdda_right} :
-                               {{2{opl2[15]}}, opl2});
+                               {{2{opl2_left[15]}}, opl2_left});
     wire [3:0] att_v = div_finish ? (div_ch ? mix_master_r[4:1] : mix_master_l[4:1]) :
         (scale_phase == 3'd0 ? mix_fm_l[4:1] :
          scale_phase == 3'd1 ? mix_fm_r[4:1] :

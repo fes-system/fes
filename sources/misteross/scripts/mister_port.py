@@ -1,7 +1,7 @@
 """A MiSTer port's fork: fetching it at its pin and reading fes/port.toml (ADR 0011).
 
 A port is a fork of a MiSTer core in the fes-system organization. Its pinned
-commit (config/ports.toml in fes-system/fes) must be on the fork's protected
+commit (config/cores.toml in fes-system/fes) must be on the fork's protected
 `fes` branch. The fork's `fes/port.toml` holds the core's catalog metadata;
 the farm reads it at the pinned commit, never at a branch tip.
 
@@ -35,7 +35,7 @@ BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$")
 CORE_CLASSES = ("computer", "console", "handheld", "arcade", "utility")
 STANDINGS = ("tier1", "supported", "experimental", "diagnostic")
 # Catalog fields a port's metadata carries. Everything else is the farm's:
-# the core id and release scope come from config/ports.toml, the licence
+# the core id and release scope come from config/cores.toml, the licence
 # expression from fes/licenses.json, the source from the pin.
 TOP_FIELDS = {"version", "core_id", "project", "name", "version_label", "system", "family_id", "label",
               "description", "core_class", "standing", "upstream_repo", "mirror_branch", "credits",

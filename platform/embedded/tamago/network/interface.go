@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -24,6 +25,8 @@ type Interface struct {
 	stop         context.CancelCauseFunc
 	irqEnabled   atomic.Bool
 	leaseState   interfaceLease
+	staticDNSMu  sync.RWMutex
+	staticDNS    []string
 	current      *atomic.Pointer[Interface]
 	receiverDone chan struct{}
 }
@@ -66,6 +69,34 @@ func newInterface(ctx context.Context, c Config, nic Device, lease DHCPLease, le
 }
 
 func (i *Interface) Address() string { return i.config.Address }
+
+// SetStaticDNS stores DNSv4 servers used by ResolveA when no DHCP lease DNS is present.
+func (i *Interface) SetStaticDNS(servers []string) {
+	if i == nil {
+		return
+	}
+	var out []string
+	for _, s := range servers {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	i.staticDNSMu.Lock()
+	i.staticDNS = out
+	i.staticDNSMu.Unlock()
+}
+
+func (i *Interface) getStaticDNS() []string {
+	if i == nil {
+		return nil
+	}
+	i.staticDNSMu.RLock()
+	defer i.staticDNSMu.RUnlock()
+	if len(i.staticDNS) == 0 {
+		return nil
+	}
+	return append([]string(nil), i.staticDNS...)
+}
 
 // Lease returns the acquired DHCPv4 lease and true if the interface was opened
 // via DHCP, or the zero value and false for static IPv4 configurations.

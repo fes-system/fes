@@ -18,6 +18,7 @@ import (
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/internal/bundledfirmware"
+	"github.com/fes-system/fes/sources/software/internal/startergame"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/theme"
 )
@@ -104,7 +105,33 @@ func (p *publisher) buildIndex(spec Spec, publishedAt string) (corecatalog.Index
 	}
 	sort.Slice(idx.Firmware, func(i, j int) bool { return idx.Firmware[i].ID < idx.Firmware[j].ID })
 
+	for i, g := range spec.StarterGames {
+		entry, err := p.buildStarterGame(g)
+		if err != nil {
+			return corecatalog.IndexV2{}, fmt.Errorf("catalogpublish: starter_games[%d]: %w", i, err)
+		}
+		idx.StarterGames = append(idx.StarterGames, entry)
+	}
+	sort.Slice(idx.StarterGames, func(i, j int) bool { return idx.StarterGames[i].ID < idx.StarterGames[j].ID })
+
 	return idx, nil
+}
+
+// buildStarterGame lists one staged starter game object as an archive blob.
+func (p *publisher) buildStarterGame(g StarterGameSpec) (corecatalog.StarterGameV2, error) {
+	if strings.TrimSpace(g.Dir) == "" {
+		return corecatalog.StarterGameV2{}, errors.New("dir is required")
+	}
+	game, err := startergame.LoadDir(p.resolvePath(g.Dir))
+	if err != nil {
+		return corecatalog.StarterGameV2{}, err
+	}
+	data, err := startergame.Archive(game)
+	if err != nil {
+		return corecatalog.StarterGameV2{}, err
+	}
+	blob := p.stageBytesBlob(data, ".tar")
+	return startergame.Entry(game, p.blobURL(blob.relPath), blob.sha256, blob.size), nil
 }
 
 // buildFirmware lists one staged bundled-firmware object as an archive blob.

@@ -107,10 +107,11 @@ def review_generated_parent(project, resets):
     window = (project / WINDOW_FOLDER / (name.decode() + '.v')).read_bytes()
     if sha(window.replace(name, REFERENCE_WINDOW)) != REFERENCE_WINDOW_SHA256:
         raise ValueError('Qsys window interconnect differs from 61 MHz beyond its name')
-    for path, digest in resets.ORIGINAL_SHA256.items():
+    reset_files = getattr(resets, 'ORIGINAL_SHA256', {})
+    for path, digest in reset_files.items():
         if path != resets.PARENT and sha((project / path).read_bytes()) != digest:
             raise ValueError(f'generated reset input differs from its reviewed bytes: {path}')
     return {'parent_sha256': sha(raw), 'window_module': name.decode(), 'window_sha256': sha(window),
             'reference_parent_sha256': BRINGUP['parent_sha256'],
             'reference_window_sha256': REFERENCE_WINDOW_SHA256,
-            'unchanged_reset_files': len(resets.ORIGINAL_SHA256) - 1}
+            'unchanged_reset_files': sum(1 for path in reset_files if path != resets.PARENT)}

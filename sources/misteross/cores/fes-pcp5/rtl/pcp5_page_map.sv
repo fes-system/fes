@@ -25,8 +25,8 @@ module pcp5_tlb import fes_i386_pkg::*; #(parameter int SET_BITS = 4) (
     localparam int TAG = 20 - SET_BITS;
     typedef struct packed {
         logic [TAG-1:0] tag;
-        logic [PA-12:0] pp;
-        attr_e at;
+        logic [11:0] pp;
+        logic hole;
         logic u, w, d;
     } stored_t;
     (* ramstyle = "MLAB, no_rw_check" *) logic [$bits(stored_t)-1:0] way0 [SETS];
@@ -43,7 +43,7 @@ module pcp5_tlb import fes_i386_pkg::*; #(parameter int SET_BITS = 4) (
         wire stored_t found = in_first ? first : second;
         assign hit[p] = in_first || in_second;
         assign way[p] = !in_first;
-        assign q[p] = hit[p] ? '{lp: lookup[p], pp: found.pp, at: found.at,
+        assign q[p] = hit[p] ? '{lp: lookup[p], pp: (PA-11)'(found.pp), at: found.hole ? ATTR_HOLE : ATTR_RAM,
                                  u: found.u, w: found.w, d: found.d} : '0;
 `ifndef SYNTHESIS
         always_ff @(posedge clk) assert (flush || !(in_first && in_second));
@@ -52,11 +52,14 @@ module pcp5_tlb import fes_i386_pkg::*; #(parameter int SET_BITS = 4) (
 
     wire [SET_BITS-1:0] fill_set = entry.lp[SET_BITS-1:0];
     wire fill_way = known ? known_way : !valid0[fill_set] ? 1'b0 : !valid1[fill_set] ? 1'b1 : turn[fill_set];
-    wire stored_t fill_data = '{tag: entry.lp[19:SET_BITS], pp: entry.pp, at: entry.at,
+    wire stored_t fill_data = '{tag: entry.lp[19:SET_BITS], pp: entry.pp[11:0], hole: (entry.at == ATTR_HOLE),
                                 u: entry.u, w: entry.w, d: entry.d};
     always_ff @(posedge clk) begin
         if (fill && !flush && !fill_way) way0[fill_set] <= fill_data;
         if (fill && !flush && fill_way) way1[fill_set] <= fill_data;
+`ifndef SYNTHESIS
+        assert (flush || !fill || entry.at == ATTR_HOLE || (entry.at == ATTR_RAM && entry.pp[PA-12:12] == '0));
+`endif
     end
     always_ff @(posedge clk) begin
         settling <= fill && !flush;

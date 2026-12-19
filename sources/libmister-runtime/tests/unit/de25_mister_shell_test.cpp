@@ -6,6 +6,7 @@
 #include <assert.h>
 #include <stdio.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -508,6 +509,81 @@ void TestACoreWithoutAFileEntryRefusesMedia()
 	assert(fake.files.empty());
 }
 
+std::vector<std::uint8_t> SnesRom(std::size_t size, std::uint32_t header, std::uint8_t mapper, std::uint8_t type,
+	std::uint8_t ram, std::uint8_t region)
+{
+	std::vector<std::uint8_t> rom(size);
+	for (std::size_t i = 0; i < size; ++i) rom[i] = std::uint8_t(i >> 15);
+	rom[header + 0x15] = mapper;
+	rom[header + 0x16] = type;
+	rom[header + 0x17] = 0x0a;
+	rom[header + 0x18] = ram;
+	rom[header + 0x19] = region;
+	rom[header + 0x1a] = 0x01;
+	rom[header + 0x1c] = 0x34; rom[header + 0x1d] = 0x12;
+	rom[header + 0x1e] = 0xcb; rom[header + 0x1f] = 0xed;
+	rom[header + 0x3c] = 0x00; rom[header + 0x3d] = 0x80;
+	rom[header & ~0x7fffu] = 0x78;  // sei at the reset vector
+	return rom;
+}
+
+std::uint32_t Le32(const std::vector<std::uint8_t>& bytes, std::size_t at)
+{
+	return bytes[at] | bytes[at + 1] << 8 | bytes[at + 2] << 16 | std::uint32_t(bytes[at + 3]) << 24;
+}
+
+void TestTheSnesImageIsMainsBlockThenTheRomMirroredToAPowerOfTwo()
+{
+	// 96 KiB LoROM with 8 KiB of RAM, behind a copier's 512 bytes.
+	std::vector<std::uint8_t> file(512, 0xee);
+	const auto rom = SnesRom(0x18000, 0x7fc0, 0x20, 0x02, 0x03, 0x01);
+	file.insert(file.end(), rom.begin(), rom.end());
+	const auto image = mister::native::MisterSnesImage(file);
+	assert(image.size() == 512 + 0x20000);
+	assert(image[0] == 0x37 && image[1] == 0 && image[2] == 0 && image[3] == 0);
+	assert(Le32(image, 4) == 0x7fc0 && Le32(image, 8) == 0x18000);
+	assert(std::equal(rom.begin(), rom.end(), image.begin() + 512));
+	// Past the ROM, Main repeats its last part: 0x18000 on reads 0x10000.
+	assert(std::equal(rom.begin() + 0x10000, rom.end(), image.begin() + 512 + 0x18000));
+}
+
+void TestTheSnesBlockNamesTheMapAndChip()
+{
+	// HiROM SA-1, PAL.
+	auto image = mister::native::MisterSnesImage(SnesRom(0x10000, 0xffc0, 0x23, 0x34, 0x03, 0x02));
+	assert(image[1] == 0x61 && image[3] == 1 && Le32(image, 4) == 0xffc0 && image.size() == 512 + 0x10000);
+	// LoROM DSP1.
+	image = mister::native::MisterSnesImage(SnesRom(0x8000, 0x7fc0, 0x20, 0x03, 0x00, 0x01));
+	assert(image[1] == 0x84 && image[3] == 0);
+	// No plausible header: only the size.
+	image = mister::native::MisterSnesImage(std::vector<std::uint8_t>(0x8000, 0));
+	assert(image[0] == 0 && image[1] == 0 && Le32(image, 4) == 0 && Le32(image, 8) == 0x8000);
+}
+
+void TestTheSnesCoreLoadsMainsImage()
+{
+	FakeShell fake;
+	fake.wide = true;
+	fake.osd_mask = 1u << 1;
+	fake.config = "SNES;UART31250,MIDI;FS,SFCSMCBIN;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	const auto rom = SnesRom(0x8000, 0x7fc0, 0x20, 0x02, 0x00, 0x01);
+	assert(driver.LoadMedia(rom, 100).ok());
+	const auto image = mister::native::MisterSnesImage(rom);
+	std::vector<std::uint8_t> sent;
+	for (const auto& words : fake.files)
+		if (words.size() > 1 && words[0] == 0x54)
+			for (std::size_t i = 1; i < words.size(); ++i) {
+				sent.push_back(std::uint8_t(words[i]));
+				sent.push_back(std::uint8_t(words[i] >> 8));
+			}
+	assert(sent == image);
+}
+
 int main()
 {
 	TestIdentifyReadsTheConfigurationStringAndHoldsReset();
@@ -526,6 +602,9 @@ int main()
 	TestAFileGoesToTheFirstEntryAsMainSendsIt();
 	TestAWideCoreTakesWordsLowByteFirst();
 	TestACoreWithoutAFileEntryRefusesMedia();
+	TestTheSnesImageIsMainsBlockThenTheRomMirroredToAPowerOfTwo();
+	TestTheSnesBlockNamesTheMapAndChip();
+	TestTheSnesCoreLoadsMainsImage();
 	puts("de25_mister_shell_test: PASS");
 	return 0;
 }

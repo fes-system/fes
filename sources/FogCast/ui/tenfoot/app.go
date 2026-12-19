@@ -575,6 +575,8 @@ type App struct {
 	previewNext        time.Time
 
 	localCores         rooms.LocalCores
+	localShell         LocalShell
+	console            consoleState
 	nativeLocalOnly    bool
 	kitHost            bool
 	managedKitSoftware bool
@@ -819,6 +821,63 @@ func (a *App) SetCatalogSourcesService(svc CatalogSourcesService) {
 	a.catalogSourcesSvc = svc
 }
 
+// SetCatalogChannelSetter registers a callback invoked when the user switches
+// the update channel in Settings or First-Run Setup.
+func (a *App) SetCatalogChannelSetter(fn func(string)) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.catalogSetChannel = fn
+}
+
+// ActiveThemeName returns the active theme spec or built-in theme name.
+func (a *App) ActiveThemeName() string {
+	if a == nil {
+		return ""
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if spec := strings.TrimSpace(a.themeSpec); spec != "" {
+		return spec
+	}
+	return a.theme.Name
+}
+
+// ActiveRoomID returns the currently open room ID, or "".
+func (a *App) ActiveRoomID() string {
+	if a == nil {
+		return ""
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.room == nil {
+		return ""
+	}
+	return a.room.ID()
+}
+
+// ApplyThemeBySpec resolves spec and previews it as the active theme.
+func (a *App) ApplyThemeBySpec(spec string) error {
+	if a == nil {
+		return errors.New("tenfoot app is nil")
+	}
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return errors.New("theme name is required")
+	}
+	a.mu.Lock()
+	th, err := a.resolveThemeLocked(spec)
+	if err != nil {
+		a.mu.Unlock()
+		return err
+	}
+	a.applyThemePreviewLocked(th, spec, a.clockNowLocked())
+	a.mu.Unlock()
+	return nil
+}
+
 // UpdateChannel is the channel Settings selects: stable, experimental or
 // nightly.
 func (a *App) UpdateChannel() string {
@@ -1000,6 +1059,7 @@ func (a *App) Stop() {
 	a.hideAttractLocked()
 	a.stopPreviewLocked()
 	a.cancelPlayHIDLocked()
+	a.closeConsoleLocked()
 	a.closeAllRoomsLocked()
 	a.discardLibraryOriginLocked()
 	a.attractClosed = true

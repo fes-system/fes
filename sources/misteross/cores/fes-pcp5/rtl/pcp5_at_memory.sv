@@ -33,7 +33,7 @@ module pcp5_at_memory #(
     output logic [71:0] scalar_meta_bytes,
 `endif
     output logic [4:0] insn_count,
-    output logic [247:0] insn_window,
+    output logic [127:0] insn_head_line, insn_ahead_line,
     output logic [5:0] insn_extent,
     output logic insn_any, insn_full, insn_locked,
     output logic [4:0] insn_held_count,
@@ -140,8 +140,10 @@ module pcp5_at_memory #(
         return RAM;
     endfunction
 
+    localparam int RAM_LINE_BITS = 20;
     logic fetch_request, cache_if_ready, cache_if_beat_exact, store_pulse, cache_idle;
-    logic [27:0] fetch_line, fetch_lookup_line, store_line, ram_line;
+    logic [27:0] fetch_line, fetch_lookup_line;
+    logic [RAM_LINE_BITS-1:0] store_line, ram_line;
     logic [127:0] cache_if_data, cache_if_beat_data;
     logic prior_a20;
     always_ff @(posedge clk) prior_a20 <= a20m;
@@ -166,9 +168,12 @@ module pcp5_at_memory #(
     localparam bit WRITE_BACK = 1;
     logic [WB_CAP:0] acked_pending;
     logic commit_held;
-    logic [WB_CAP:0][27:0] acked_line;
-    function automatic logic at_code(input logic [27:0] line);
-        return line == held_lines[0] || line == held_lines[1];
+    logic [WB_CAP:0][RAM_LINE_BITS-1:0] acked_line;
+    wire held0_in_ram = held_lines[0][27:RAM_LINE_BITS] == '0;
+    wire held1_in_ram = held_lines[1][27:RAM_LINE_BITS] == '0;
+    function automatic logic at_code(input logic [RAM_LINE_BITS-1:0] line);
+        return (held0_in_ram && line == held_lines[0][RAM_LINE_BITS-1:0]) ||
+               (held1_in_ram && line == held_lines[1][RAM_LINE_BITS-1:0]);
     endfunction
     wire store_at_code = at_code(store_line);
     always_comb begin
@@ -374,12 +379,12 @@ module pcp5_at_memory #(
     // Speculative lookahead must never read side-effecting VGA registers.
     // The core exposes execution from that aperture as an unsupported fetch.
     wire if_cached = if_kind == RAM || if_kind == ROM;
-    pcp5_fetch_window fetch (
+    pcp5_fetch_window #(.LOCK_BYTES(0)) fetch (
         .clk,.reset,.pc,.head(head[31:4]),.ahead(ahead[31:4]),.head_valid,.ahead_valid,
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
-        .snoop(1'b0),.snoop_line(28'd0),.store_pulse,.store_line,
+        .snoop(1'b0),.snoop_line(28'd0),.store_pulse,.store_line(28'(store_line)),
         .data_valid(cpu_fetch_hold),.data_ready(cpu_hold_ready),
         .target_valid(fetch_target_valid && !hold),.target(fetch_target),
         .if_valid(fetch_request),.requested_line(fetch_line),.lookup_line(fetch_lookup_line),
@@ -388,7 +393,7 @@ module pcp5_at_memory #(
         // The class of the requested line follows the live translation, so
         // only a cached line is offered to the packet as it arrives.
         .if_early_data(cache_if_beat_data),.if_early_exact(if_cached && cache_if_beat_exact),
-        .insn_bytes,.insn_count,.insn_window,.insn_extent,
+        .insn_bytes,.insn_count,.insn_head_line,.insn_ahead_line,.insn_extent,
         .insn_any,.insn_full,.insn_locked,.insn_held_count,
         .arriving_head(insn_arriving_head),.arriving_ahead(insn_arriving_ahead),
         .arriving_line(insn_arriving_line),.ahead_held(insn_ahead_held),.held_lines
@@ -414,36 +419,37 @@ module pcp5_at_memory #(
     logic [31:0] walk_linear, walk_fault_linear, walker_addr, walker_write_data;
     logic [3:0] walker_fault_code;
     logic page_fault_cached;
-    logic [31:0] accepted_if_pc;
-    logic accepted_if_user, failed_if_user;
-    logic [31:0] failed_if_pc;
-    logic [19:0] failed_if_page;
+    logic [31:0] if_walk_pc;
+    logic if_walk_user, failed_is_ahead;
     logic [3:0] failed_if_code;
     always_ff @(posedge clk) begin
         if (reset || translation_flush || !paging) page_fault_cached <= 0;
-        else if (walk_response && walk_fault && walk_is_if &&
-                 (!FETCH_PIPELINE || (accepted_if_pc == pc && accepted_if_user == fetch_user))) begin
-            page_fault_cached <= 1;
-            failed_if_pc <= pc;
-            failed_if_page <= walk_fault_linear[31:12];
-            failed_if_code <= walker_fault_code;
-            failed_if_user <= fetch_user;
-        end else if (failed_if_pc != pc || (FETCH_PIPELINE && failed_if_user != fetch_user))
+        else if (walk_request && walk_ready && walk_fetch) begin
+            page_fault_cached <= 0;
+            if_walk_pc <= pc;
+            if_walk_user <= fetch_user;
+        end else if (walk_response && walk_fault && walk_is_if &&
+                     (!FETCH_PIPELINE || (if_walk_pc == pc && if_walk_user == fetch_user))) begin
+            if (walk_fault_linear[31:12] == fetch_linear[0][31:12] ||
+                walk_fault_linear[31:12] == fetch_linear[1][31:12]) begin
+                page_fault_cached <= 1;
+                if_walk_pc <= pc;
+                if_walk_user <= fetch_user;
+                failed_is_ahead <= (walk_fault_linear[31:12] != fetch_linear[0][31:12]);
+                failed_if_code <= walker_fault_code;
+            end
+        end else if (if_walk_pc != pc || (FETCH_PIPELINE && if_walk_user != fetch_user))
             page_fault_cached <= 0;
         if (walk_request && walk_ready) begin
             walk_is_if <= walk_fetch;
-            if (walk_fetch) begin
-                accepted_if_pc <= pc;
-                accepted_if_user <= fetch_user;
-            end
         end
     end
     // Keep an absent instruction page only for the current attempt. A handler
     // can install the mapping and return without reloading CR3.
-    wire current_fetch_fault = page_fault_cached && failed_if_pc == pc &&
-                               (!FETCH_PIPELINE || failed_if_user == fetch_user);
-    wire fault_at_head = current_fetch_fault && failed_if_page == fetch_linear[0][31:12];
-    wire fault_at_ahead = current_fetch_fault && failed_if_page == fetch_linear[1][31:12];
+    wire current_fetch_fault = page_fault_cached && if_walk_pc == pc &&
+                               (!FETCH_PIPELINE || if_walk_user == fetch_user);
+    wire fault_at_head = current_fetch_fault && !failed_is_ahead;
+    wire fault_at_ahead = current_fetch_fault && (failed_is_ahead || !(&pc[11:4]));
     wire need_ahead = head_valid && fetch_required != 0 && insn_count != 0 && insn_count < fetch_required;
     wire want_head = !fetch_hit[0] && !fault_at_head;
     wire want_ahead = need_ahead && !fetch_hit[1] && !fault_at_ahead;
@@ -610,7 +616,7 @@ module pcp5_at_memory #(
         endcase
     end
     assign idle = phase == AVAILABLE && cache_idle && !walk_pending && !pending_cpu;
-    assign av_address = RAM_BASE[31:4] + ram_line;
+    assign av_address = RAM_BASE[31:4] + 28'(ram_line);
     // Unpaged CPU requests use the registered transfer address. DMA and
     // page walks select their physical addresses at arbitration.
     wire [31:0] paged_lookup_addr = physical(data_phys[0],a20m);
@@ -623,7 +629,8 @@ module pcp5_at_memory #(
     // The 256 KiB D-cache index includes six bits above the 4 KiB page
     // offset. Predict only those six bits while capturing the linear request.
     // The translated index, physical tag and permissions qualify every reply.
-    logic [5:0] set_color[64];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [5:0] set_color_xor [64];
+    initial for (int n = 0; n < 64; n++) set_color_xor[n] = 6'd0;
     // The early load's own registers. A line that cannot hold all of its
     // bytes is never read for it.
     logic early_valid, early_inline, early_pair, early_store, early_intent;
@@ -654,22 +661,16 @@ module pcp5_at_memory #(
                            kind(early_lookup_addr)==RAM;
     wire early_promise = early_valid && early_store && early_share && data_writable[1] &&
                          kind(early_lookup_addr)==RAM;
+    wire [5:0] color_wr_idx = early_alone ? early_addr[17:12] : request_addr[17:12];
+    wire [5:0] color_wr_val = (early_alone ? early_lookup_addr[17:12] : paged_lookup_addr[17:12]) ^ color_wr_idx;
     always_ff @(posedge clk) begin
-        if (reset) begin
-            for (int n=0; n<64; n++) set_color[n] <= 6'(n);
-        end else if (early_cpu_read || early_only_read) begin
-            if (early_alone) set_color[early_addr[17:12]] <= early_lookup_addr[17:12];
-            else set_color[request_addr[17:12]] <= paged_lookup_addr[17:12];
-        end
+        if (!reset && (early_cpu_read || early_only_read))
+            set_color_xor[color_wr_idx] <= color_wr_val;
     end
-    wire [31:0] predicted_early = {cpu_early_addr[31:18],set_color[cpu_early_addr[17:12]],cpu_early_addr[11:0]};
     // An announced or pending load, a bus transfer and a walk read the cache
     // first. A store reads nothing, so an early load is read beside one.
     wire early_lookup = cpu_early && !cpu_early_write && !hold && !(read_announced && !cpu_announce_write) && phase == AVAILABLE &&
                         !take_dma && !walker_valid && !(pending_cpu && !request_write);
-    wire [31:0] predicted_addr = {cpu_addr[31:18],set_color[cpu_addr[17:12]],cpu_addr[11:0]};
-    wire [31:0] predicted_announced = {cpu_announce_addr[31:18],set_color[cpu_announce_addr[17:12]],
-                                       cpu_announce_addr[11:0]};
     // The clock returning registered read data needs no further lookup, and
     // it is the clock on which the next announcement can arrive. Registered
     // state alone selects the announced address for the synchronous read.
@@ -680,12 +681,16 @@ module pcp5_at_memory #(
     // request pending, only a request presented on this clock can use the
     // read, so the address on the handshake is read whether or not it is
     // valid.
-    wire [31:0] lookup_addr = early_lookup ? predicted_early :
-        read_announced || read_returning ? predicted_announced :
+    wire [31:0] predict_src = early_lookup ? cpu_early_addr :
+                              (read_announced || read_returning) ? cpu_announce_addr :
+                              cpu_addr;
+    wire [5:0] predicted_color = set_color_xor[predict_src[17:12]] ^ predict_src[17:12];
+    wire [31:0] predicted_va = {predict_src[31:18], predicted_color, predict_src[11:0]};
+    wire [31:0] lookup_addr = (early_lookup || read_announced || read_returning) ? predicted_va :
         phase != AVAILABLE ? pa :
         take_dma ? {8'd0,dma_addr} :
         walker_valid ? physical(walker_addr,a20m) :
-        paging && !pending_cpu ? predicted_addr :
+        paging && !pending_cpu ? predicted_va :
         paging ? paged_lookup_addr : pa;
     // An in-line paged store can present the translated payload to the existing
     // Avalon write holding register on the CPU grant edge. Its response still
@@ -702,15 +707,15 @@ module pcp5_at_memory #(
     wire grant_store_pair = grant_detached && request_store_pair;
     assign cpu_pair_done = (request_early_done && request_pair) || (detached_store && request_store_pair);
     assign cpu_early_pair_done = cpu_early_hit && early_pair;
-    pcp5_ram #(.WB_CAP(WB_CAP),.WB_COMBINE(WB_COMBINE),.WRITE_BACK(WRITE_BACK)) ram (
+    pcp5_ram #(.LINE_BITS(RAM_LINE_BITS),.WB_CAP(WB_CAP),.WB_COMBINE(WB_COMBINE),.WRITE_BACK(WRITE_BACK)) ram (
         .clk,.reset,.flush,.idle(cache_idle),
-        .if_valid(fetch_request && if_cached && !hold),.if_line(fetch_line),.if_lookup_line(fetch_lookup_line),
+        .if_valid(fetch_request && if_cached && !hold),.if_line(fetch_line[RAM_LINE_BITS-1:0]),.if_lookup_line(fetch_lookup_line[RAM_LINE_BITS-1:0]),
         .if_ready(cache_if_ready),.if_data(cache_if_data),
         .if_beat_data(cache_if_beat_data),.if_beat_exact(cache_if_beat_exact),
         .d_valid((phase == TRANSFER && cacheable) || grant_store),.d_write((phase == TRANSFER && store) || grant_store),
-        .d_addr(grant_payload ? paged_lookup_addr : pa),.d_prefetch_line(lookup_addr[31:4]),
+        .d_addr(grant_payload ? paged_lookup_addr : pa),.d_prefetch_line(lookup_addr[RAM_LINE_BITS+3:4]),
         .d_early_read(early_cpu_read || early_only_read),
-        .d_early_line(early_alone ? early_lookup_addr[31:4] : paged_lookup_addr[31:4]),
+        .d_early_line(early_alone ? early_lookup_addr[RAM_LINE_BITS+3:4] : paged_lookup_addr[RAM_LINE_BITS+3:4]),
         .d_early_offset(early_alone ? early_addr[3:0] : request_addr[3:0]),
         .d_early_fast(early_alone || request_fast),.d_early_done(ram_early_done),.d_early_rdata(ram_early_rdata),
         .d_early_second(early_alone ? early_second : request_second),.d_early_second_rdata(cpu_second_rdata),
@@ -719,7 +724,7 @@ module pcp5_at_memory #(
         .d_be(grant_payload ? request_be : split ? 4'd1 : enables),
         .d_ready(ram_ready),.d_read_done(ram_read_done),.d_store_taken(ram_store_taken),
         .store_pending(ram_store_pending),.store_room(cpu_store_room),.acked_pending,.acked_line,.d_detach(grant_detached),.d_rdata(ram_rdata),
-        .snoop(1'b0),.snoop_line(28'd0),.store_pulse,.store_line,
+        .snoop(1'b0),.snoop_line(RAM_LINE_BITS'(0)),.store_pulse,.store_line,
         .av_address(ram_line),.av_read,.av_write,.av_be,.av_burst,.av_wdata,.av_wait,.av_rvalid,.av_rdata
     );
 `ifndef SYNTHESIS
@@ -729,6 +734,7 @@ module pcp5_at_memory #(
     always_ff @(posedge clk) begin
         announced <= !reset && capture_announced;
         if (!reset) begin
+            assert (!(current_fetch_fault && walk_request && walk_ready && walk_fetch));
             assert (!capture_announced || !pending_cpu || cpu_ready || commit_done);
             // A commit comes only with the first clock of an announced store
             // in one line, and never faults.

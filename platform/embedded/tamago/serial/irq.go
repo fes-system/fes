@@ -257,6 +257,31 @@ func FlushTX() {
 	}
 }
 
+// WriteDirect writes raw interactive console bytes synchronously to the UART
+// without appending them to ConsoleLog (keeping dmesg clean and avoiding
+// buffering lag during interactive shell echo).
+func WriteDirect(p []byte) {
+	if len(p) == 0 {
+		return
+	}
+	FlushTX()
+	if !txHWAcquire() {
+		return
+	}
+	for _, b := range p {
+		writeTXBlocking(b)
+		if b == '\n' {
+			txSyncInLine.Store(false)
+		} else {
+			txSyncInLine.Store(true)
+		}
+	}
+	if irqActive.Load() && !txSyncInLine.Load() && !txRing.emptyNoSplit() {
+		setTXIRQ(true)
+	}
+	txHWRelease()
+}
+
 func handleRXIRQ() {
 	irqCount.Add(1)
 	clearHWIRQ()
