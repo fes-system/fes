@@ -436,3 +436,14 @@ func (s *programStorageController) StatFS(ctx context.Context) (uint64, uint64, 
 	st := s.ext4Vol.StatFS()
 	return st.TotalBytes, st.FreeBytes, nil
 }
+
+// CheckExt4 runs a read-only integrity check against FESDATA3 under the storage lock.
+func (s *programStorageController) CheckExt4(ctx context.Context) (ext4.CheckReport, error) {
+	var rep ext4.CheckReport
+	err := s.runExt4(ctx, func(runCtx context.Context, vol *ext4.Volume) error {
+		var checkErr error
+		rep, checkErr = vol.Check(runCtx)
+		return checkErr
+	})
+	return rep, err
+}

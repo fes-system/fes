@@ -211,6 +211,23 @@ func (i *Interface) ResolveA(ctx context.Context, name string, cfg DNSConfig) ([
 	return ResolveA(ctx, i.bridge, cfg, name)
 }
 
+// PingOnce sends one ICMPv4 Echo Request to target over this interface's active *Link.
+func (i *Interface) PingOnce(ctx context.Context, target netip.Addr, id, seq uint16, timeout time.Duration) (PingResult, error) {
+	if i == nil || i.bridge == nil || i.device == nil {
+		return PingResult{}, fmt.Errorf("%w: interface unavailable", ErrPingInvalidConfig)
+	}
+	if err := i.Err(); err != nil {
+		return PingResult{}, err
+	}
+	cfg := PingConfig{
+		LocalMAC:    i.device.MAC(),
+		LocalPrefix: i.config.Address,
+		Gateway:     i.config.Gateway,
+		Timeout:     timeout,
+	}
+	return PingOnce(ctx, i.bridge, cfg, target, id, seq)
+}
+
 // QuerySNTP executes one RFC 4330 SNTPv4 UTC time query over this interface's
 // active *Link. Unset LocalMAC, LocalPrefix, and Gateway default to the
 // interface's active configuration.
