@@ -221,7 +221,8 @@ module fes_de25_ramtest_standard #(
     // The PLL reconfiguration bus's own reset release: machine_release also
     // drives the SDRAM controller's synchronous clears and enables, and one net
     // must not drive those and this bus's asynchronous clears (LNT-30010).
-    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] phase_release = 2'b00;
+    // preserve/dont_merge: it would otherwise merge into its twin, machine_release.
+    (* preserve, dont_merge, async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] phase_release = 2'b00;
     always @(posedge machine_clk or negedge reset_n)
         if (!reset_n) phase_release <= 2'b00;
         else phase_release <= {phase_release[0], 1'b1};
